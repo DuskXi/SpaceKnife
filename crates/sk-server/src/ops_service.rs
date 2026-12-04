@@ -899,18 +899,24 @@ impl OpsService {
             let Some(h) = server.scans.lookup(scan_id) else {
                 continue;
             };
-            if h.running() || server.monitors.status(scan_id).is_some() {
-                continue; // the file change hooks see it
+            if h.running() {
+                continue; // the scan's own monitor takes changes in once it is done
             }
+            // the folders that held what went away, one level each, now: also with live
+            // monitoring on, whose watchers may see it late (a deletion of many files is a
+            // storm, and a storm's subtree waits for a quiet moment a system drive never has)
             let mut parents: Vec<String> = parents.into_iter().collect();
             parents.sort();
-            for parent in parents {
-                let node = h.store.read().find_path(Path::new(&parent));
-                if let Some(node) = node
-                    && let Err(e) = server.monitors.rescan(server, &h, node)
-                {
-                    tracing::warn!("re-reading {parent} after a file operation: {}", e.message);
-                }
+            let folders: Vec<std::path::PathBuf> = {
+                let nodes = h.store.read();
+                parents
+                    .iter()
+                    .filter(|p| nodes.find_path(Path::new(p.as_str())).is_some())
+                    .map(std::path::PathBuf::from)
+                    .collect()
+            };
+            if let Err(e) = server.monitors.relist(server, &h, &folders) {
+                tracing::warn!("re-reading folders after a file operation: {}", e.message);
             }
         }
     }

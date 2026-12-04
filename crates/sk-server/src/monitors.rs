@@ -375,6 +375,40 @@ impl MonitorManager {
     /// Read a folder again with everything below it (F5); with live monitoring off a monitor
     /// without watchers does it. Node 0, the top of a scan of several roots, reads every root.
     pub fn rescan(&self, server: &Arc<Server>, h: &Arc<ScanHandle>, node: NodeId) -> RpcResult<()> {
+        let mon = self.monitor_for(server, h)?;
+        let paths: Vec<std::path::PathBuf> = {
+            let nodes = h.store.read();
+            if node == 0 {
+                h.roots.read().iter().map(|r| nodes.path(r.node)).collect()
+            } else {
+                vec![nodes.path(node)]
+            }
+        };
+        for p in paths {
+            mon.handle.rescan(&p);
+        }
+        Ok(())
+    }
+
+    /// Read folders again, one level each, right away: an operation of ours (a deletion from
+    /// the basket) changed their entries. Done whether live monitoring is on or not: its
+    /// watchers may report the change late (a storm, a volume that is never quiet), and the
+    /// folder's subtree need not be read again.
+    pub fn relist(
+        &self,
+        server: &Arc<Server>,
+        h: &Arc<ScanHandle>,
+        folders: &[std::path::PathBuf],
+    ) -> RpcResult<()> {
+        let mon = self.monitor_for(server, h)?;
+        for p in folders {
+            mon.handle.relist(p);
+        }
+        Ok(())
+    }
+
+    /// The scan's monitor: the live one, else one without watchers, started for rescans.
+    fn monitor_for(&self, server: &Arc<Server>, h: &Arc<ScanHandle>) -> RpcResult<Arc<Mon>> {
         if h.running() {
             return Err(RpcError::new(
                 ErrorCode::ScanBusy,
@@ -400,18 +434,7 @@ impl MonitorManager {
                 m
             }
         };
-        let paths: Vec<std::path::PathBuf> = {
-            let nodes = h.store.read();
-            if node == 0 {
-                h.roots.read().iter().map(|r| nodes.path(r.node)).collect()
-            } else {
-                vec![nodes.path(node)]
-            }
-        };
-        for p in paths {
-            mon.handle.rescan(&p);
-        }
-        Ok(())
+        Ok(mon)
     }
 
     /// `scan.monitor` switched: start or stop monitoring every open scan.
