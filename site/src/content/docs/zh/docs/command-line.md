@@ -50,6 +50,7 @@ deb / rpm 安装后，`spaceknife`（`/usr/bin/spaceknife`）启动的是应用�
 | `version` | 显示 SpaceKnife 和协议的版本 |
 | `serve` | 单独运行后端服务，接入自己的客户端或调试时用 |
 | `headless` | 不开窗口，把界面提供给浏览器（见[无头模式](../headless/)） |
+| `mcp` | 通过 MCP 把 SpaceKnife 提供给 AI 助手，由助手启动（见[AI 助手](../ai-assistants/)） |
 
 `spaceknife-cli <命令> --help` 列出该命令的全部选项。
 

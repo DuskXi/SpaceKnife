@@ -342,6 +342,17 @@ Settings file, logs, cache and snapshots.
 | Keep large scans in mapped files | Off | On `true` · Off `false` | When on, scans whose node table passes 256 MB (about two million items) go to memory-mapped files on disk and take no private memory; after the scan this writes about 200 bytes per item to disk once. Applies from the next scan. | `advanced.map_large_scans` |
 | Scan data memory limit | 25 % | 5 to 90 %, step 5 | Once scan data passes this share of physical memory, new node tables go to memory-mapped files on disk: they take no private commit, and the system keeps the parts in use in memory. Applies from the next scan. | `advanced.memory_budget` |
 
+#### AI assistants (MCP)
+
+An assistant that starts `spaceknife-cli mcp` itself doesn't need this switch. See [AI assistants](../ai-assistants/).
+
+| Setting | Default | Values | Description | Key |
+| --- | --- | --- | --- | --- |
+| MCP server | Off | On `true` · Off `false` | Lets AI assistants that speak MCP connect to SpaceKnife while it runs: ask about the open scans, find folders that can be cleaned up, and put items into the deletion basket for you to delete. It cannot delete anything. It listens on this computer only (127.0.0.1), and a connection needs the token. | `advanced.mcp_enabled` |
+| MCP port | 47330 | 1024 to 65535 | The port the MCP server listens on, on this computer. | `advanced.mcp_port` |
+
+Below them, **AI assistant connections** shows whether the server listens and copies the configuration for an assistant (with the token), the token alone, or the configuration for `spaceknife-cli mcp`; **New token…** replaces the token.
+
 ### About & updates
 
 Version, updates and the release timeline.

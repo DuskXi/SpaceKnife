@@ -6,7 +6,7 @@ What is already done for the next version, **0.3.7**, and not in a release yet. 
 
 ### What's new
 
-(nothing yet)
+- **AI assistants (MCP).** Assistants that speak MCP (Claude, Cursor, VS Code and others) can now work with SpaceKnife: scan a drive or folder, see where the space went, search with the filter syntax, and list the folders SpaceKnife knows can be cleaned up (caches, temporary files, build output), with what each is and how to clean it. Two ways in: the assistant starts `spaceknife-cli mcp` itself, or connects to SpaceKnife while it runs (Settings › Advanced › AI assistants (MCP), off by default; this computer only, with a token the settings page copies), where it also sees the scans you have open and can put items into the deletion basket for you. Nothing can be deleted through MCP: what goes into the basket waits for you in the app.
 
 ### Fixes
 
@@ -21,7 +21,7 @@ What is already done for the next version, **0.3.7**, and not in a release yet. 
 
 ### 新功能
 
-（暂无）
+- **AI 助手（MCP）。** 支持 MCP 的 AI 助手（Claude、Cursor、VS Code 等）现在可以使用 SpaceKnife：扫描盘或文件夹、查看空间去了哪里、用过滤语法查找、列出 SpaceKnife 认得出能清理的文件夹（缓存、临时文件、构建产物），附上它是什么、怎么清理。两种接入方式：助手自己启动 `spaceknife-cli mcp`；或者连到正在运行的 SpaceKnife（「设置 › 高级 › AI 助手（MCP）」，默认关；只在本机，要带令牌，设置页可以复制），这时它还能看到你打开的扫描，并替你把项放进删除篮。通过 MCP 删除不了任何东西：放进删除篮的项在应用里等你处理。
 
 ### 修复
 

@@ -228,5 +228,21 @@
  "添加文件夹的完整路径": "Full path of a folder to add",
  "输入文件夹的完整路径，回车添加": "Type a folder's full path and press Enter",
  "添加": "Add",
- "请写完整路径，例如 {example}": "Write the full path, for example {example}"
+ "请写完整路径，例如 {example}": "Write the full path, for example {example}",
+ "正在 {url} 上等待 AI 助手连接": "Waiting for AI assistants at {url}",
+ "打开上面的「MCP 服务器」后，AI 助手可以连到正在运行的 SpaceKnife": "Turn on “MCP server” above to let AI assistants connect to SpaceKnife while it runs",
+ "已复制，粘贴到 AI 助手的 MCP 配置里": "Copied. Paste it into the AI assistant's MCP configuration",
+ "令牌已复制": "Token copied",
+ "已换成新令牌，用旧令牌的 AI 助手要换上新的": "New token made. Assistants with the old one need the new one",
+ "AI 助手连接": "AI assistant connections",
+ "连到正在运行的 SpaceKnife": "Connect to SpaceKnife while it runs",
+ "复制配置": "Copy configuration",
+ "复制令牌": "Copy token",
+ "更换令牌": "New token",
+ "换了以后，用旧令牌的 AI 助手都连不上，要换上新的": "Assistants with the old token can no longer connect until they get the new one",
+ "更换令牌…": "New token…",
+ "用旧令牌的 AI 助手都要换上新的，确定？": "Every assistant with the old token will need the new one. Go ahead?",
+ "由 AI 助手自己启动": "Started by the AI assistant",
+ "AI 助手运行 {cli} mcp：不用开着 SpaceKnife，也不用打开上面的开关": "The assistant runs {cli} mcp: SpaceKnife needn't be open, and the switch above can stay off",
+ "找不到 spaceknife-cli": "spaceknife-cli not found"
 }

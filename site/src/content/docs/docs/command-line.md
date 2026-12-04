@@ -50,6 +50,7 @@ Messages appear in the language chosen in **Settings › General › Interface l
 | `version` | Print the SpaceKnife and protocol versions |
 | `serve` | Run the backend server on its own, for your own client or for debugging |
 | `headless` | Serve the interface to a browser, without a window ([Headless mode](../headless/)) |
+| `mcp` | Serve SpaceKnife to an AI assistant over MCP; the assistant starts it ([AI assistants](../ai-assistants/)) |
 
 `spaceknife-cli <command> --help` lists every option of a command.
 

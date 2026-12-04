@@ -3254,6 +3254,69 @@
       ],
       "type": "object"
     },
+    "McpStatus": {
+      "description": "The app's MCP server for AI assistants (setting `advanced.mcp_enabled`; docs/mcp.md).",
+      "properties": {
+        "cli": {
+          "description": "This program as an assistant starts it for `spaceknife-cli mcp` (stdio); empty when there\nis none next to the app",
+          "type": "string"
+        },
+        "enabled": {
+          "description": "The setting is on (and this backend serves MCP: not `spaceknife-cli mcp`'s own)",
+          "type": "boolean"
+        },
+        "error": {
+          "description": "Why it is not running although enabled (the port is taken …); empty otherwise",
+          "type": "string"
+        },
+        "port": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "running": {
+          "description": "Listening now",
+          "type": "boolean"
+        },
+        "url": {
+          "description": "`http://127.0.0.1:<port>/mcp` (also when not running: what an assistant is given)",
+          "type": "string"
+        }
+      },
+      "required": [
+        "enabled",
+        "running",
+        "url",
+        "port",
+        "error",
+        "cli"
+      ],
+      "type": "object"
+    },
+    "McpToken": {
+      "properties": {
+        "token": {
+          "description": "What an assistant sends as `Authorization: Bearer <token>`",
+          "type": "string"
+        }
+      },
+      "required": [
+        "token"
+      ],
+      "type": "object"
+    },
+    "McpTokenParams": {
+      "additionalProperties": false,
+      "properties": {
+        "regenerate": {
+          "default": false,
+          "description": "Make a new token first (assistants given the old one are refused from now on)",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
     "MonitorStatus": {
       "description": "Live change monitoring of a scan (M5): the status bar's 「实时监控」 item.",
       "properties": {
@@ -7963,6 +8026,18 @@
       "params": "#/$defs/ReadHealthParams",
       "requiresSession": true,
       "result": "#/$defs/ReadHealthResult"
+    },
+    "mcp.status": {
+      "doc": "The app's MCP server for AI assistants: on, listening, where (docs/mcp.md).",
+      "params": "#/$defs/Empty",
+      "requiresSession": true,
+      "result": "#/$defs/McpStatus"
+    },
+    "mcp.token": {
+      "doc": "The token assistants send to the app's MCP server; a new one with regenerate.",
+      "params": "#/$defs/McpTokenParams",
+      "requiresSession": true,
+      "result": "#/$defs/McpToken"
     },
     "ops.cancel": {
       "doc": "Stop a running file operation.",

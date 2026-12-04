@@ -50,3 +50,40 @@ pub struct SystemInfo {
 pub struct ShutdownResult {
     pub accepted: bool,
 }
+
+/// The app's MCP server for AI assistants (setting `advanced.mcp_enabled`; docs/mcp.md).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct McpStatus {
+    /// The setting is on (and this backend serves MCP: not `spaceknife-cli mcp`'s own)
+    pub enabled: bool,
+    /// Listening now
+    pub running: bool,
+    /// `http://127.0.0.1:<port>/mcp` (also when not running: what an assistant is given)
+    pub url: String,
+    pub port: u16,
+    /// Why it is not running although enabled (the port is taken …); empty otherwise
+    pub error: String,
+    /// This program as an assistant starts it for `spaceknife-cli mcp` (stdio); empty when there
+    /// is none next to the app
+    pub cli: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct McpTokenParams {
+    /// Make a new token first (assistants given the old one are refused from now on)
+    #[serde(default)]
+    pub regenerate: bool,
+}
+
+impl Validate for McpTokenParams {
+    fn validate(&self) -> ValidationResult {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct McpToken {
+    /// What an assistant sends as `Authorization: Bearer <token>`
+    pub token: String,
+}

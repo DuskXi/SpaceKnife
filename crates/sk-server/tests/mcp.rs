@@ -1,0 +1,516 @@
+//! MCP for AI assistants (docs/mcp.md): `spaceknife-cli mcp` over stdio as a subprocess (the
+//! legacy handshake and the stateless 2026-07-28 form, the tools on a scanned folder, only protocol
+//! on stdout, exit on stdin EOF), and the app's MCP server over HTTP (off until the setting turns
+//! it on; the token, a foreign Origin; the app's scans and basket; nothing deleted).
+
+mod common;
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
+
+use common::{Client, TOKEN, make_tree};
+use serde_json::{Value, json};
+use sk_server::ServeOptions;
+
+// ---------------------------------------------------------------------------- stdio (CLI)
+
+struct Stdio1 {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    lines: mpsc::Receiver<String>,
+    next: u64,
+    /// `_meta` every request carries (2026-07-28), or none (legacy)
+    meta: Option<Value>,
+}
+
+impl Stdio1 {
+    fn spawn(home: &Path) -> Stdio1 {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_spaceknife-cli"));
+        for (k, _) in std::env::vars() {
+            if k.starts_with("SPACEKNIFE_") {
+                c.env_remove(k);
+            }
+        }
+        let mut child = c
+            .arg("mcp")
+            .env("SPACEKNIFE_HOME", home)
+            .env("SPACEKNIFE_LANGUAGE", "en")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spaceknife-cli mcp starts");
+        let out = child.stdout.take().unwrap();
+        let (tx, lines) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        Stdio1 {
+            stdin: child.stdin.take(),
+            child,
+            lines,
+            next: 1,
+            meta: None,
+        }
+    }
+
+    fn send(&mut self, msg: &Value) {
+        let stdin = self.stdin.as_mut().unwrap();
+        writeln!(stdin, "{msg}").unwrap();
+        stdin.flush().unwrap();
+    }
+
+    /// A request and its answer (every line before it must be a JSON-RPC message too).
+    fn request(&mut self, method: &str, params: Value) -> Value {
+        let id = self.next;
+        self.next += 1;
+        let mut params = params;
+        if let Some(meta) = &self.meta {
+            params["_meta"] = meta.clone();
+        }
+        self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        loop {
+            let line = self
+                .lines
+                .recv_timeout(Duration::from_secs(60))
+                .unwrap_or_else(|_| panic!("no answer to {method}"));
+            let msg: Value = serde_json::from_str(&line)
+                .unwrap_or_else(|_| panic!("stdout carries only protocol, got {line:?}"));
+            assert_eq!(msg["jsonrpc"], "2.0", "{line}");
+            if msg["id"] == json!(id) {
+                return msg;
+            }
+        }
+    }
+
+    fn tool(&mut self, name: &str, args: Value) -> Value {
+        let r = self.request("tools/call", json!({"name": name, "arguments": args}));
+        assert!(r["error"].is_null(), "{name}: {r}");
+        r["result"].clone()
+    }
+
+    /// Closes stdin: the server ends by itself.
+    fn finish(mut self) {
+        drop(self.stdin.take());
+        for _ in 0..200 {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                assert!(status.success(), "exit status {status}");
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = self.child.kill();
+        panic!("spaceknife-cli mcp did not exit when stdin closed");
+    }
+}
+
+fn tree(root: &Path) {
+    make_tree(
+        root,
+        &[
+            ("media/movie.iso", 300_000),
+            ("logs/app.log", 40_000),
+            ("proj/src/main.rs", 100),
+            ("proj/node_modules/pkg/index.js", 120_000),
+        ],
+    );
+}
+
+fn tool_names(list: &Value) -> Vec<String> {
+    list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn the_cli_answers_an_assistant_over_stdio() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("tree");
+    tree(&root);
+    let mut m = Stdio1::spawn(&tmp.path().join("home"));
+    let init = m.request(
+        "initialize",
+        json!({"protocolVersion": "2025-11-25", "capabilities": {},
+               "clientInfo": {"name": "test", "version": "0"}}),
+    );
+    assert_eq!(init["result"]["protocolVersion"], "2025-11-25");
+    assert_eq!(init["result"]["serverInfo"]["name"], "spaceknife");
+    assert!(init["result"]["capabilities"]["tools"].is_object());
+    assert!(
+        init["result"]["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("Nothing here deletes anything")
+    );
+    m.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+    assert!(m.request("ping", json!({}))["result"].is_object());
+
+    let list = m.request("tools/list", json!({}));
+    let names = tool_names(&list);
+    for t in [
+        "list_drives",
+        "scan",
+        "describe",
+        "find",
+        "cleanup_candidates",
+    ] {
+        assert!(names.contains(&t.to_owned()), "{t} in {names:?}");
+    }
+    // the CLI has no basket: nothing to stage in, and never anything that deletes
+    assert!(
+        !names
+            .iter()
+            .any(|n| n.contains("delet") || n.contains("basket"))
+    );
+    for t in list["result"]["tools"].as_array().unwrap() {
+        assert_eq!(t["inputSchema"]["type"], "object", "{}", t["name"]);
+        assert_eq!(t["annotations"]["destructiveHint"], false, "{}", t["name"]);
+    }
+
+    let scan = m.tool(
+        "scan",
+        json!({"paths": [root.to_string_lossy()], "wait_seconds": 120}),
+    );
+    let st = &scan["structuredContent"];
+    assert_eq!(st["state"], "done", "{scan}");
+    assert_eq!(st["files"], 4);
+    let id = st["scan_id"].as_str().unwrap().to_owned();
+    // the text block carries the same JSON
+    let text: Value = serde_json::from_str(scan["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(&text, st);
+
+    let d = m.tool("describe", json!({"scan_id": id, "top": 2}))["structuredContent"].clone();
+    let largest = d["largest_files"][0]["path"].as_str().unwrap();
+    assert!(largest.ends_with("movie.iso"), "{d}");
+    assert!(Path::new(largest).is_file(), "absolute paths: {largest}");
+    let nm = root.join("proj").join("node_modules");
+    let about = m.tool(
+        "describe",
+        json!({"scan_id": id, "path": nm.to_string_lossy()}),
+    )["structuredContent"]["about"]
+        .clone();
+    assert_eq!(about["cleanup"], "safe", "node_modules is known: {about}");
+
+    let kids = m.tool(
+        "list_children",
+        json!({"scan_id": id, "path": root.to_string_lossy()}),
+    )["structuredContent"]
+        .clone();
+    assert_eq!(kids["items"][0]["name"], "media", "largest first: {kids}");
+
+    let found =
+        m.tool("find", json!({"scan_id": id, "query": "*.iso;*.log"}))["structuredContent"].clone();
+    let paths: Vec<&str> = found["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths.len(), 2, "{found}");
+    assert!(paths[0].ends_with("movie.iso") && Path::new(paths[0]).is_file());
+    let under = m.tool(
+        "find",
+        json!({"scan_id": id, "query": "*", "path": root.join("logs").to_string_lossy()}),
+    )["structuredContent"]
+        .clone();
+    assert_eq!(under["results"].as_array().unwrap().len(), 1, "{under}");
+
+    // a query that does not parse is the tool's error, an unknown tool the protocol's
+    let bad = m.tool("find", json!({"scan_id": id, "query": ">abc"}));
+    assert_eq!(bad["isError"], true, "{bad}");
+    let unknown = m.request(
+        "tools/call",
+        json!({"name": "delete_everything", "arguments": {}}),
+    );
+    assert_eq!(unknown["error"]["code"], -32602);
+
+    let closed = m.tool("close_scan", json!({"scan_id": id}));
+    assert_eq!(closed["structuredContent"]["closed"], id.as_str());
+    m.finish();
+    // the scan read the folder: nothing in it changed
+    assert!(root.join("media/movie.iso").is_file());
+}
+
+#[test]
+fn the_cli_speaks_the_stateless_protocol_too() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut m = Stdio1::spawn(&tmp.path().join("home"));
+    m.meta = Some(json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+    }));
+    let d = m.request("server/discover", json!({}));
+    assert!(
+        d["result"]["supportedVersions"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("2026-07-28")),
+        "{d}"
+    );
+    let list = m.request("tools/list", json!({}));
+    assert_eq!(list["result"]["resultType"], "complete");
+    assert!(tool_names(&list).contains(&"scan".to_owned()));
+    let drives = m.tool("list_drives", json!({}));
+    assert_eq!(drives["resultType"], "complete");
+    assert!(drives["structuredContent"]["drives"].is_array());
+    m.finish();
+}
+
+// ---------------------------------------------------------------------------- HTTP (the app)
+
+/// A POST to the MCP endpoint; (status, session id, the JSON-RPC answer in it).
+async fn post(
+    port: u16,
+    body: &Value,
+    headers: &[(&str, &str)],
+) -> (u16, Option<String>, Option<Value>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let body = body.to_string();
+    let mut req = format!(
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\
+         Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n\
+         Content-Length: {}\r\n",
+        body.len()
+    );
+    for (k, v) in headers {
+        req.push_str(&format!("{k}: {v}\r\n"));
+    }
+    req.push_str("\r\n");
+    req.push_str(&body);
+    s.write_all(req.as_bytes()).await.unwrap();
+    let mut buf = Vec::new();
+    // an answer streamed as events ends with the response; the connection then closes
+    let _ = tokio::time::timeout(Duration::from_secs(20), s.read_to_end(&mut buf)).await;
+    let text = String::from_utf8_lossy(&buf).into_owned();
+    let (head, rest) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+    let status = head.split_whitespace().nth(1).unwrap().parse().unwrap();
+    let session = head.lines().find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        k.trim()
+            .eq_ignore_ascii_case("mcp-session-id")
+            .then(|| v.trim().to_owned())
+    });
+    let msg = rest
+        .lines()
+        .filter_map(|l| {
+            let l = l.trim();
+            let j = l.strip_prefix("data:").map(str::trim).unwrap_or(l);
+            serde_json::from_str::<Value>(j).ok()
+        })
+        .find(|m| m.get("id").is_some_and(|id| !id.is_null()));
+    (status, session, msg)
+}
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_apps_mcp_server_needs_the_setting_and_the_token() {
+    let handle = common::server_tuned(
+        ServeOptions {
+            token: TOKEN.to_owned(),
+            ..ServeOptions::default()
+        },
+        |t| t.mcp_server = true,
+    )
+    .await;
+    let c = Client::open(&handle.url).await;
+    let off = c.ok("mcp.status", json!({})).await;
+    assert_eq!(
+        (&off["enabled"], &off["running"]),
+        (&json!(false), &json!(false))
+    );
+
+    let port = free_port();
+    c.ok(
+        "settings.update",
+        json!({"values": {"advanced.mcp_enabled": true, "advanced.mcp_port": port}}),
+    )
+    .await;
+    let mut on = Value::Null;
+    for _ in 0..50 {
+        on = c.ok("mcp.status", json!({})).await;
+        if on["running"] == true {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(on["running"], true, "{on}");
+    assert_eq!(on["url"], format!("http://127.0.0.1:{port}/mcp"));
+    let token = c.ok("mcp.token", json!({})).await["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(token.len() >= 16);
+    let auth = format!("Bearer {token}");
+
+    // the user's scan, open in the app
+    let tmp = tempfile::tempdir().unwrap();
+    tree(tmp.path());
+    let st = common::scan(&c, tmp.path()).await;
+    let scan_id = st["scan_id"].as_str().unwrap().to_owned();
+
+    let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-11-25", "capabilities": {},
+                   "clientInfo": {"name": "test", "version": "0"}}});
+    assert_eq!(post(port, &init, &[]).await.0, 401, "no token");
+    assert_eq!(
+        post(
+            port,
+            &init,
+            &[("Authorization", "Bearer wrong-wrong-wrong-wrong")]
+        )
+        .await
+        .0,
+        401
+    );
+    assert_eq!(
+        post(
+            port,
+            &init,
+            &[("Authorization", &auth), ("Origin", "https://evil.example")]
+        )
+        .await
+        .0,
+        403,
+        "a web page's request"
+    );
+
+    let (status, session, answer) = post(port, &init, &[("Authorization", &auth)]).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        answer.unwrap()["result"]["serverInfo"]["name"],
+        "spaceknife"
+    );
+    let session = session.expect("a legacy session");
+    let with = [
+        ("Authorization", auth.as_str()),
+        ("Mcp-Session-Id", session.as_str()),
+        ("MCP-Protocol-Version", "2025-11-25"),
+    ];
+    let (s, _, _) = post(
+        port,
+        &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        &with,
+    )
+    .await;
+    assert_eq!(s, 202);
+    let (_, _, list) = post(
+        port,
+        &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+        &with,
+    )
+    .await;
+    let names = tool_names(&list.unwrap());
+    assert!(
+        names.contains(&"stage_for_deletion".to_owned()),
+        "{names:?}"
+    );
+
+    // the app's scans are there, and staging puts into the app's basket: nothing is deleted
+    let (_, _, scans) = post(
+        port,
+        &json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                "params": {"name": "list_scans", "arguments": {}}}),
+        &with,
+    )
+    .await;
+    assert_eq!(
+        scans.unwrap()["result"]["structuredContent"]["scans"][0]["scan_id"],
+        scan_id.as_str()
+    );
+    let logs = tmp.path().join("logs");
+    let (_, _, staged) = post(
+        port,
+        &json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                "params": {"name": "stage_for_deletion",
+                           "arguments": {"scan_id": scan_id, "paths": [logs.to_string_lossy()]}}}),
+        &with,
+    )
+    .await;
+    let staged = staged.unwrap();
+    assert_eq!(
+        staged["result"]["structuredContent"]["added"], 1,
+        "{staged}"
+    );
+    let basket = c.ok("basket.list", json!({})).await;
+    assert_eq!(basket["items"].as_array().unwrap().len(), 1);
+    assert!(logs.join("app.log").is_file(), "staged, not deleted");
+    // the user's scan is the user's to close
+    let (_, _, closing) = post(
+        port,
+        &json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call",
+                "params": {"name": "close_scan", "arguments": {"scan_id": scan_id}}}),
+        &with,
+    )
+    .await;
+    assert_eq!(closing.unwrap()["result"]["isError"], true);
+
+    // a new token locks out the old one
+    let new = c.ok("mcp.token", json!({"regenerate": true})).await["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(new, token);
+    assert_eq!(post(port, &init, &[("Authorization", &auth)]).await.0, 401);
+
+    // off: the port closes
+    c.ok(
+        "settings.update",
+        json!({"values": {"advanced.mcp_enabled": false}}),
+    )
+    .await;
+    let mut closed = false;
+    for _ in 0..50 {
+        if tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .is_err()
+        {
+            closed = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(closed, "the MCP server stops when the setting is off");
+    handle.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_backend_that_is_not_the_apps_serves_no_mcp() {
+    // tests' and `spaceknife-cli mcp`'s own backends: the setting on does not start it
+    let handle = common::server().await;
+    let c = Client::open(&handle.url).await;
+    c.ok(
+        "settings.update",
+        json!({"values": {"advanced.mcp_enabled": true, "advanced.mcp_port": free_port()}}),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let st = c.ok("mcp.status", json!({})).await;
+    assert_eq!(st["running"], false, "{st}");
+    // settings are shared with the other tests' servers of this binary: back to the default
+    c.ok(
+        "settings.update",
+        json!({"values": {"advanced.mcp_enabled": false}}),
+    )
+    .await;
+    handle.shutdown();
+}

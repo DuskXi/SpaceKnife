@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "8d474495f35a20bf";
+export const SCHEMA_HASH = "f91fb6087710b3ef";
 
 export interface AgeCond {
   end: number;
@@ -866,6 +866,34 @@ export interface MaskCond {
   start: number;
   /** Canonical spelling of this single condition */
   text: string;
+}
+
+/** The app's MCP server for AI assistants (setting `advanced.mcp_enabled`; docs/mcp.md). */
+export interface McpStatus {
+  /**
+   * This program as an assistant starts it for `spaceknife-cli mcp` (stdio); empty when there
+   * is none next to the app
+   */
+  cli: string;
+  /** The setting is on (and this backend serves MCP: not `spaceknife-cli mcp`'s own) */
+  enabled: boolean;
+  /** Why it is not running although enabled (the port is taken …); empty otherwise */
+  error: string;
+  port: number;
+  /** Listening now */
+  running: boolean;
+  /** `http://127.0.0.1:<port>/mcp` (also when not running: what an assistant is given) */
+  url: string;
+}
+
+export interface McpToken {
+  /** What an assistant sends as `Authorization: Bearer <token>` */
+  token: string;
+}
+
+export interface McpTokenParams {
+  /** Make a new token first (assistants given the old one are refused from now on) */
+  regenerate?: boolean;
 }
 
 /** Live change monitoring of a scan (M5): the status bar's 「实时监控」 item. */
@@ -2067,6 +2095,10 @@ export interface Methods {
   "machine.disks": { params: Empty; result: MachineDisks };
   /** Read the disks' own records that need administrator rights (Linux: the elevated helper, behind polkit's password prompt). Only when the user asks; the answer is the whole page again. */
   "machine.read_health": { params: ReadHealthParams; result: ReadHealthResult };
+  /** The app's MCP server for AI assistants: on, listening, where (docs/mcp.md). */
+  "mcp.status": { params: Empty; result: McpStatus };
+  /** The token assistants send to the app's MCP server; a new one with regenerate. */
+  "mcp.token": { params: McpTokenParams; result: McpToken };
   /** Stop a running file operation. */
   "ops.cancel": { params: OpTaskParams; result: EmptyResult };
   /** Undo a file operation: put trashed items back, or call off a permanent deletion still waiting. */

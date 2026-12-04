@@ -219,5 +219,6 @@
  "云同步程序（如 OneDrive）现在不允许改动它：{detail}": "The cloud sync program (OneDrive, for example) doesn't allow changing it now: {detail}",
  "内部错误：{detail}": "Internal error: {detail}",
  "{reason}（系统的说法：{detail}）": "{reason} (the system says: {detail})",
- "这个卷不支持废纸篓，只能永久删除": "This volume has no Trash; it can only be deleted permanently"
+ "这个卷不支持废纸篓，只能永久删除": "This volume has no Trash; it can only be deleted permanently",
+ "无法在 127.0.0.1:{port} 上监听：{reason}": "Cannot listen on 127.0.0.1:{port}: {reason}"
 }
