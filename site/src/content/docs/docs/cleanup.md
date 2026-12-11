@@ -133,7 +133,7 @@ Only one file operation runs at a time.
 
 Whichever way you delete, every item is checked once more right before it is touched: it must still exist, still not be protected, and not be in use. Items that fail a check are skipped and stay in the basket.
 
-Afterwards the map follows: with [live monitoring](../monitoring/) on, the changes arrive as file changes (blocks disappear, parents flash); with it off, SpaceKnife reads the affected parent folders again.
+Afterwards the map follows at once: SpaceKnife reads the folders that held the deleted items again right away, whether [live monitoring](../monitoring/) is on or off. With it on, later changes keep arriving as file changes.
 
 ## Protected locations
 

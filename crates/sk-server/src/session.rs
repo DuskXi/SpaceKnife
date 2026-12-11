@@ -128,6 +128,8 @@ pub struct Session {
     tasks: Mutex<HashMap<RequestId, oneshot::Sender<()>>>,
     subs: Mutex<HashMap<String, Subscription>>,
     closing: AtomicBool,
+    /// a session of this process (the MCP server's): nothing it is sent goes anywhere
+    discard: bool,
 }
 
 impl std::fmt::Debug for Session {
@@ -147,7 +149,20 @@ impl Session {
             tasks: Mutex::new(HashMap::new()),
             subs: Mutex::new(HashMap::new()),
             closing: AtomicBool::new(false),
+            discard: false,
         }
+    }
+
+    /// A session inside this process (the MCP server calls the methods through it): already
+    /// past the handshake, as `client`, with no capabilities; the events and frames it is sent
+    /// (a view's frames, progress) are dropped.
+    pub(crate) fn internal(client: ClientInfo) -> Session {
+        let s = Session {
+            discard: true,
+            ..Session::new()
+        };
+        let _ = s.hello.set((client, Vec::new()));
+        s
     }
 
     /// The client of the handshake.
@@ -164,6 +179,11 @@ impl Session {
         self.capabilities().iter().any(|c| c == cap)
     }
 
+    /// A session of this process ([`Session::internal`]: the MCP server's).
+    pub fn is_internal(&self) -> bool {
+        self.discard
+    }
+
     pub fn is_closing(&self) -> bool {
         self.closing.load(Ordering::SeqCst)
     }
@@ -175,7 +195,7 @@ impl Session {
 
     /// Queue an event by name.
     pub fn emit_named<P: Serialize + ?Sized>(&self, name: &str, payload: &P) {
-        if self.is_closing() {
+        if self.is_closing() || self.discard {
             return;
         }
         let frame = encode_notification(name, payload);
@@ -184,11 +204,17 @@ impl Session {
 
     /// Queue a binary frame (`sk_protocol::binary`).
     pub fn send_binary(&self, frame: impl Into<Bytes>) {
+        if self.discard {
+            return;
+        }
         self.out.push(Priority::Bulk, Out::Binary(frame.into()));
     }
 
     /// Queue an already encoded response frame.
     pub fn send_response(&self, frame: String) {
+        if self.discard {
+            return;
+        }
         self.out.push(Priority::Response, Out::Text(frame.into()));
     }
 

@@ -103,7 +103,7 @@ CI：「Portable build」（[portable.yml](../.github/workflows/portable.yml)）
 1. **WebView2**：缺少时用内嵌的引导程序安装（要联网），更新时也装（0.3.4 的 Electron 版不需要它）；已装但低于 89.0.774.44 时先请 WebView2 自己的更新程序（EdgeUpdate）升级，升级后再读一次版本（`SkWebView2Minimum`；只在以管理员运行时带 `needsadmin=true`，当前用户的安装不替 EdgeUpdate 要它用不着的权限）。引导程序下载运行时（约 150 MB）时自己没有窗口：静默运行时这期间显示一个小横幅。装不上或仍然太旧就中止：静默更新时重新启动 0.3.4，交互运行时可以重试。
 2. 剩余空间至少是估计大小加 64 MB。
 3. 新文件解到同盘的暂存文件夹 `<上级>\<目录名>.sk-staging`，逐个核对（`SkMakeStage`、`SkCheckStaged`）；建不了（权限，或那里有别的构建留下的文件）就解到插件目录，之后复制而不是改名。暂存文件夹只按这次暂存的名字清空，里面有别的文件就原样留着。然后问暂存里的新程序能不能在这台机器上启动：`<暂存>\SpaceKnife.exe --startup-check`（第 3 节，`nsExec`，最多等 20 秒，`SkStartupCheck`；和便携版的检查一样不让系统弹错误框：它继承 `SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX`，崩溃时直接以状态码结束，而不是在静默更新中弹出「已停止工作」再等满 20 秒），回 `{"ok":true}` 并以 0 退出才往下走；否则什么都不改就中止（原因是程序自己回的 `error`，或按安装程序的语言写的退出码、超时、无法运行），注册表里有 WebView2 的版本号而运行时缺失或损坏时就是在这里拦下的。
-4. 关掉从这个目录和旧安装的目录运行的 SpaceKnife，和 0.3.4 的安装程序一样按目录认进程（`SkCloseIn`）：程序在目录下面、文件名里有「spaceknife」（SpaceKnife.exe、SpaceKnife.com、spaceknife-cli.exe、0.3.4 的后端）或是 0.3.4 的 `resources\elevate.exe`；安装程序自己（也可能放在那个目录里，如 0.3.4 装在数据目录时的 `updates`）和它的另一份副本、用户放在目录里的别的程序都不算。先礼后兵：给它们可见的顶层窗口发 WM_CLOSE（和不带 /F 的 taskkill 一样），有窗口的等 5 秒、正在退出的等 2 秒，再 TerminateProcess（每次先在同一个句柄上核对程序路径），最多三轮，每轮等 3 秒让 Electron 的子进程跟着退出；交互运行时先问一句。只有真的结束不了（如安装程序没提权而它提了权）才中止，什么都没改；每一步写进日志。别的程序占着目录里的文件不归它关：0.3.4 的卸载程序有一个文件被占用就全部放回；fork 原地更新时 `SkCheckReplaceable` 先确认要替换的文件没有被不许删除的句柄占着（等 5 秒），否则中止，什么都没改。
+4. 关掉从这个目录和旧安装的目录运行的 SpaceKnife，和 0.3.4 的安装程序一样按目录认进程（`SkCloseIn`）：程序在目录下面、文件名里有「spaceknife」（SpaceKnife.exe、SpaceKnife.com、spaceknife-cli.exe、0.3.4 的后端）或是 0.3.4 的 `resources\elevate.exe`；安装程序自己（也可能放在那个目录里，如 0.3.4 装在数据目录时的 `updates`）和它的另一份副本、用户放在目录里的别的程序都不算。先礼后兵：给它们可见、没有所属窗口的顶层窗口发 WM_CLOSE（`SkPostClose`），但不发给 tao 的事件循环窗口（类名「Tao Thread Event Target」，可见但分层、看不到）：0.3.5 和 0.3.6 的这个窗口收到 WM_CLOSE 就被销毁，主窗口自己的关闭从此走不完，只能被结束（0.3.7 起应用自己不理会发给它的 WM_CLOSE，`window.rs` 的 `keep_event_target`）；有窗口的等 5 秒、正在退出的等 2 秒，再 TerminateProcess（每次先在同一个句柄上核对程序路径），最多三轮，每轮等 3 秒让 Electron 的子进程跟着退出；交互运行时先问一句。只有真的结束不了（如安装程序没提权而它提了权）才中止，什么都没改；每一步写进日志。别的程序占着目录里的文件不归它关：0.3.4 的卸载程序有一个文件被占用就全部放回；fork 原地更新时 `SkCheckReplaceable` 先确认要替换的文件没有被不许删除的句柄占着（等 5 秒），否则中止，什么都没改。
 5. **移除 0.3.4**：用它自己的卸载程序（从一份副本运行 `/S /KEEP_APP_DATA <范围> --keep-shortcuts --updated _?=<目录>`：数据、快捷方式和固定都留着；失败时重试 3 次，它的 `--updated` 模式有一个文件被占用就全部放回，0.3.4 仍完好）。它的每次运行最后都 `RMDir /r` 整个目录，所以在这几种情况下不用它，只按 `files-0.3.4.nsh` 删 0.3.4 自己的文件、删空了的文件夹（`SkOldUninstallerUse`、`SkRemove034Files`）：目录不安全（数据目录、系统文件夹）、路径里没有「SpaceKnife」（静默 `/D=` 装进 `D:\Tools` 这样和别的程序共用的文件夹）、卸载程序不在了。之后删掉 0.3.4 的卸载项，但 `Software\{GUID}` 的 `InstallLocation` 重新写回它的目录（0.3.4 的卸载程序自己会删两个键），直到这一版放好之后由新的键值覆盖：放置失败时再运行安装程序仍能找到原来的目录、装回那里，保留下来的快捷方式也能改指新程序。从这里起 0.3.4 回不来了，剩下的都是同盘改名。
 6. 旧的 fork 安装（以后的版本更新 0.3.5 时）：按它的清单删它装的文件和空了的文件夹（`SkRemoveListed`，见下）；目录改了的（旧目录不安全）运行它自己的卸载程序（`--updated`）。原版 Tauri 的测试构建用它自己的卸载程序移除。
 7. 暂存的文件放到位（`SkPlaceAll`）：目录不在或空着时整个暂存文件夹改名成它，否则逐个文件改名（失败几次后复制）。整个改名成功以后再不退回逐个放置，缺了哪个文件（如被杀毒软件拿走）就报告、已在的留着；逐个放置时只在暂存里确有替换文件时才删已装的那个。
@@ -229,6 +229,17 @@ CI：「Portable build」（[portable.yml](../.github/workflows/portable.yml)）
 
 手动运行 Release（Actions › Release › Run workflow）给已经在 GitHub 上的 tag 发布：可以填同一份文件树的四个构建运行号，直接用它们的文件，不再构建（工作流核对四个运行成功、构建的提交和 tag 的文件完全相同；这时没有构建来源证明）。`dry_run` 只核对和汇总，不建发布；`publish` 不留草稿，直接发布并立刻读回检查（由 Release 自己的 read-back 作业：`release_check` 和 `compat034`，没有 `compat035`；用工作流的令牌建的发布不会触发 Release check，要按 0.3.5 的方式读，手动运行一次 Release check）。两者在本机也能跑：`node tools/release.mjs assemble` 接 `gh run download` 下载的产物；`cargo run -p sk-core --example release_check -- <版本> [--sums DIR] [--download]` 读真实的发布列表。
 
+**下载镜像**（网站的下载按钮用，`.github/workflows/download-mirror.yml`）：发布或编辑一个版本时，Download mirror 工作流把它的全部文件下载下来，按 GitHub 给每个文件记的 SHA-256 和发布里的 `SHA256SUMS*.txt` 核对，传到 Cloudflare R2 存储桶的 `<R2_PREFIX><tag>/` 下，最后写 `manifest.json`（每个文件的名字、大小和 SHA-256）；再从 `DOWNLOAD_BASE_URL` 读回清单和一个文件，确认下载域名真的能访问，然后重建网站。网站构建时（`site/src/data/release.ts`）读这个版本的清单：大小和 SHA-256 都和 GitHub 上一致的文件链接到镜像，下面另有「也可从 GitHub 下载」；其余的文件、还没镜像完的版本、没设 `DOWNLOAD_BASE_URL` 时都链接 GitHub。这样中国大陆等从 GitHub 下载很慢的地方也能经 Cloudflare 下载。网站取清单时带着这次构建的编号，下载链接带着文件 SHA-256 的前 16 位，Cloudflare 和浏览器的缓存都不会给出旧的清单或换掉的旧文件。桶里只留最新的两个版本（`KEEP`：新版本发布后，网站重新部署好之前的页面、浏览器缓存里的旧页面仍链接着上一个版本），更早的删掉，旧版本去 GitHub 上找；不是 `v<版本>/` 形式的文件夹不动。应用里的更新检查和下载照旧走 GitHub。
+
+没有下面的 secrets 和 variables 时，工作流只留一条 notice，什么也不传。Release 以 `publish` 自己发布的版本不会触发它（用工作流的令牌建的发布不触发别的工作流），要手动运行一次。设置一次（Cloudflare 和仓库设置，都由账号的主人来做）：
+
+1. Cloudflare R2 建一个存储桶，在桶的设置里连接一个自定义域名（`kaltsit.dev` 下的子域）作为下载域名；公开访问只开这个域名，不开 `r2.dev`。
+2. 建一个 R2 API 令牌：权限 Object Read & Write，只给这个桶。
+3. 仓库 Settings › Secrets and variables › Actions：secrets `R2_ACCOUNT_ID`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`；variables `R2_BUCKET`、`DOWNLOAD_BASE_URL`（https 的下载域名，加上 `R2_PREFIX` 对应的路径，例如 `https://<下载域名>/spaceknife`），可选 `R2_PREFIX`（桶里的文件夹，例如 `spaceknife`，不设就放在桶的根上）。
+4. 可选：Cloudflare 默认按扩展名决定缓存哪些文件，`.AppImage`、`.deb`、`.rpm` 这类不一定在内；给下载域名加一条缓存规则（Cache Rules，Eligible for cache），让文件都在边缘缓存（清单和下载链接都带着随内容变化的查询串，缓存不会让它们过时）。
+5. Actions › Download mirror › Run workflow，tag 留空（最新的版本），把已经发布的版本放上去；它结束时会重建网站。
+6. 删掉安装页（`site/src/content/docs/docs/install.md`、`zh/docs/install.md`）和两份 README 里镜像上线前写的「（暂未上线，近期将会上线）」「(not live yet, coming soon)」。
+
 ## 10. 数据位置
 
 `SPACEKNIFE_HOME` 会把这些全部放进同一个目录；后端的位置和 0.3.x 相同（`crates/sk-core/src/paths.rs`）：
@@ -248,7 +259,7 @@ CI：「Portable build」（[portable.yml](../.github/workflows/portable.yml)）
 node packaging/smoke-app.mjs <打包好的应用>
 ```
 
-[packaging/smoke-app.mjs](../packaging/smoke-app.mjs) 最小化启动打包好的应用（`--portable`：便携版，用它旁边的 `data`；否则用临时目录作 `SPACEKNIFE_HOME`），从就绪文件读后端的地址和 token，`session.hello`、`volume.list` 列出卷、`update.status` 的安装方式（`--kind`），再像系统那样关掉应用，确认后端的地址随之关闭；便携版还要在 `data` 里看到应用写的东西。两个外壳都能用。窗口本身不检查：Linux 和 macOS 上的系统 WebView 没有 DevTools 端口。Linux 上用 `xvfb-run -a`。
+[packaging/smoke-app.mjs](../packaging/smoke-app.mjs) 最小化启动打包好的应用（`--portable`：便携版，用它旁边的 `data`；否则用临时目录作 `SPACEKNIFE_HOME`），从就绪文件读后端的地址和 token，`session.hello`、`volume.list` 列出卷、`update.status` 的安装方式（`--kind`），再像系统那样请求关闭（Windows 上和安装程序一样给它的可见顶层窗口发 WM_CLOSE，`lib.mjs` 的 `askToClose`；不用 taskkill，它只挑一个窗口，有输入法指示窗口时挑中的是那个；其他系统 SIGTERM），应用必须自己在 15 秒内退出（0.3.5、0.3.6 在 Windows 上不会，这个测试原来用 taskkill 请求、不退就直接结束而不报错），并确认后端的地址随之关闭；便携版还要在 `data` 里看到应用写的东西。两个外壳都能用。窗口本身不检查：Linux 和 macOS 上的系统 WebView 没有 DevTools 端口。Linux 上用 `xvfb-run -a`。
 
 ```bash
 node packaging/smoke-headless.mjs <spaceknife-cli> [--ui <界面文件夹>]

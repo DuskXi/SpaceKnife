@@ -100,12 +100,24 @@ jobs:
         working-directory: apps/desktop
         run: pnpm install --frozen-lockfile
 
-      # ad hoc signature ("-"): Gatekeeper still asks once, but the bundle's signature is whole
+      # ad hoc signature ("-"): Gatekeeper still asks once, but the bundle's signature is whole.
+      # hdiutil on GitHub's macOS runners now and then fails with "Resource busy" (something on the
+      # runner still holds the new image; the same tree builds on the next try): that, and only
+      # that, is tried again, three times at most
       - name: Build the app and the dmg
         working-directory: apps/desktop
+        shell: bash
         env:
           APPLE_SIGNING_IDENTITY: "-"
-        run: pnpm bundle
+        run: |
+          for attempt in 1 2 3; do
+            if pnpm bundle 2>&1 | tee "$RUNNER_TEMP/bundle.log"; then exit 0; fi
+            grep -q "hdiutil: create failed - Resource busy" "$RUNNER_TEMP/bundle.log" || exit 1
+            echo "::warning::hdiutil was busy making the dmg (try $attempt of 3): trying again"
+            rm -f "$GITHUB_WORKSPACE"/target/release/bundle/dmg/*.dmg
+            sleep 20
+          done
+          exit 1
 
       - name: Build the portable zip
         working-directory: apps/desktop

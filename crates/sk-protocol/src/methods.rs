@@ -327,6 +327,10 @@ methods! {
         "Delete the cache files nothing uses right now.";
     TAGS_CLEAR_SAVED / TagsClearSaved = "tags.clear_saved"(Empty) -> MaintenanceInfo;
         "Forget every remembered tag (all scan roots).";
+    MCP_STATUS / McpStatusMethod = "mcp.status"(Empty) -> McpStatus;
+        "The app's MCP server for AI assistants: on, listening, where (docs/mcp.md).";
+    MCP_TOKEN / McpTokenMethod = "mcp.token"(McpTokenParams) -> McpToken;
+        "The token assistants send to the app's MCP server; a new one with regenerate.";
 }
 
 // ------------------------------------------------------------------------ notifications
@@ -396,7 +400,7 @@ mod tests {
     fn names_are_unique() {
         let names: HashSet<_> = METHODS.iter().map(|m| m.name).collect();
         assert_eq!(names.len(), METHODS.len());
-        assert_eq!(METHODS.len(), 91);
+        assert_eq!(METHODS.len(), 93);
         let events: HashSet<_> = EVENTS.iter().map(|e| e.name).collect();
         assert_eq!(events.len(), EVENTS.len());
         assert_eq!(EVENTS.len(), 11);

@@ -12,6 +12,7 @@ pub mod compute;
 pub mod diag;
 pub mod handlers;
 pub mod http;
+pub mod mcp;
 pub mod monitors;
 pub mod ops_service;
 pub mod rpc;

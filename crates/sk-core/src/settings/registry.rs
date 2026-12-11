@@ -381,5 +381,13 @@ pub(crate) fn registry() -> Vec<Spec> {
         Spec::new("treemap.hidden_folders", C::Treemap, "隐藏的文件夹", "要隐藏的文件夹", "扫描视图里这些文件夹整个不占画面，其余的块放大填满；工具栏的「隐藏文件夹」（H）随时可以让它们回来。默认一个也没有", Folders, s(""))
             .note("只影响画面：扫描到的数据、详情面板和各个列表都不变")
             .syn(&["hide", "hidden", "exclude", "ignore", "skip", "whitelist", "blacklist", "忽略", "排除", "白名单", "黑名单", "不扫描"]),
+        // ------------------------------------------------------------ 高级 · AI 助手（MCP）
+        Spec::new("advanced.mcp_enabled", C::Advanced, "AI 助手（MCP）", "MCP 服务器", "让支持 MCP 的 AI 助手连到正在运行的 SpaceKnife：查询打开的扫描、找出能清理的文件夹、把项放进删除篮由你来删。它不能删除任何东西。只在本机 127.0.0.1 上监听，连接要带令牌", Switch, b(false))
+            .note("AI 助手自己启动 spaceknife-cli mcp 时用不着这个开关")
+            .syn(&["mcp", "ai", "llm", "assistant", "agent", "claude", "cursor", "copilot", "助手", "人工智能", "大模型"]),
+        Spec::new("advanced.mcp_port", C::Advanced, "AI 助手（MCP）", "MCP 端口", "MCP 服务器在本机监听的端口", Number, i(47330))
+            .range(1024.0, 65535.0, 1.0)
+            .depends("advanced.mcp_enabled")
+            .syn(&["mcp", "port", "端口"]),
     ]
 }

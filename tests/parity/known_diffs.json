@@ -28,6 +28,22 @@
     {
       "path": "**/defaults/treemap.hidden_folders",
       "why": "0.3.6 by design (issue #26): the new setting's default, no folders."
+    },
+    {
+      "path": "**/values/advanced.mcp_enabled",
+      "why": "0.3.7 by design (AI assistants, docs/mcp.md): the new setting advanced.mcp_enabled, the app's MCP server, off by default."
+    },
+    {
+      "path": "**/defaults/advanced.mcp_enabled",
+      "why": "0.3.7 by design (AI assistants, docs/mcp.md): the new setting advanced.mcp_enabled, the app's MCP server, off by default."
+    },
+    {
+      "path": "**/values/advanced.mcp_port",
+      "why": "0.3.7 by design (AI assistants, docs/mcp.md): the new setting advanced.mcp_port, the port of the app's MCP server, 47330 by default."
+    },
+    {
+      "path": "**/defaults/advanced.mcp_port",
+      "why": "0.3.7 by design (AI assistants, docs/mcp.md): the new setting advanced.mcp_port, the port of the app's MCP server, 47330 by default."
     }
   ]
 }

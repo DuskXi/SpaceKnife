@@ -50,7 +50,7 @@ SpaceKnife picks the best mechanism the system offers and falls back to polling 
 - A scanned folder gets its watch a moment after the scan read it. Once the watch is on, SpaceKnife checks the folder's modification time against what the scan recorded, so a file created, deleted or renamed in that moment is not missed either: the folder is read again. A file that only changed size in that moment is picked up at its next change, or by a rescan.
 - All open scans share a budget of 80 % of `fs.inotify.max_user_watches`. Folders beyond the budget are polled, and the status bar shows "partly polling".
 - Network file systems (NFS, SMB) and Windows drives under WSL are always polled: the kernel never hears about changes made by other machines (or by Windows).
-- When the kernel's event queue overflows, SpaceKnife reads the watched tree again once things are quiet. Lost events are never ignored silently.
+- When the kernel's event queue overflows, SpaceKnife reads the watched tree again once things are quiet, or after 10 seconds when they never are (waiting longer each time while the drive stays that busy, up to 5 minutes). Lost events are never ignored silently.
 
 :::tip[Watch more folders on Linux]
 If you see "Not enough inotify watches", raise the limit, for example:
@@ -79,7 +79,7 @@ Polling sees files being added, deleted and renamed, but **not** a file that cha
 
 1. **Merging.** Events are collected until nothing has happened for the **Event merge interval** (default 150 ms). Under a steady stream of events, they are still applied at least once per second.
 2. **Updating.** A file whose size or time changed is updated in place. A folder whose entries changed is listed again, one level only, with the same code the scan uses. New folders are then scanned.
-3. **Storms.** When one batch would touch more than 2000 folders or holds more than 20 000 events (an unpacked archive, a big `git checkout`), SpaceKnife stops chasing single events. It marks their common folder and reads it again once there has been 2 seconds of quiet. The log panel (<kbd>Ctrl</kbd>+<kbd>J</kbd>) records this as "Too many file changes".
+3. **Storms.** When one batch would touch more than 2000 folders or holds more than 20 000 events (an unpacked archive, a big `git checkout`), SpaceKnife stops chasing single events. It marks their common folder and reads it again once there has been 2 seconds of quiet, or 10 seconds after marking it on a drive that is never quiet (a system drive, for example; longer each time while it stays that busy, up to 5 minutes). The log panel (<kbd>Ctrl</kbd>+<kbd>J</kbd>) records this as "Too many file changes".
 4. **While a scan runs.** Changes inside folders the scan has not read yet are simply picked up by the scan. During an MFT quick scan, all changes wait until the whole tree has arrived (a few seconds), then they are applied.
 
 ## Rescanning by hand

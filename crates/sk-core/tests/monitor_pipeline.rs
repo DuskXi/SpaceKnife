@@ -449,6 +449,199 @@ fn storm_rescans_quietly() {
     check_invariants(&s.store().read()).unwrap();
 }
 
+/// A monitor without watchers whose dirty subtrees wait at most `dirty_max_wait`.
+fn monitor_waiting(s: &Scanner, dirty_max_wait: Duration) -> ScanMonitor {
+    let mut m = ScanMonitor::new(
+        s.store().clone(),
+        s.roots(),
+        s.root_options(),
+        MonitorOptions {
+            watch: false,
+            coalesce: Duration::from_millis(50),
+            dirty_max_wait,
+            ..Default::default()
+        },
+    );
+    m.start();
+    m
+}
+
+/// Steps the monitor until `cond` holds, a change somewhere else coming in before every step
+/// (a system drive, where something always changes: never quiet).
+fn until_busy(
+    mon: &mut ScanMonitor,
+    hooks: &mut dyn MonitorHooks,
+    elsewhere: &Path,
+    secs: u64,
+    cond: impl Fn() -> bool,
+) {
+    let end = Instant::now() + Duration::from_secs(secs);
+    loop {
+        mon.handle()
+            .push(vec![Change::new(ChangeKind::Dir, elsewhere, Some(true))]);
+        std::thread::sleep(Duration::from_millis(100));
+        mon.step(hooks);
+        if cond() {
+            return;
+        }
+        assert!(Instant::now() < end, "the tree did not catch up");
+    }
+}
+
+/// F5 on a volume that is never quiet: done at the next turn, not once quiet.
+#[test]
+fn an_asked_rescan_is_done_while_changes_keep_coming() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tree(tmp.path());
+    let s = scanned(&[&root]);
+    let mut mon = monitor_waiting(&s, Duration::from_secs(3600));
+    let mut hooks = Recorder::default();
+    std::fs::write(deepest_dir(&root).join("new.bin"), vec![b'n'; 4321]).unwrap();
+    mon.handle().rescan(&root);
+    let store = s.store().clone();
+    let r2 = root.clone();
+    until_busy(&mut mon, &mut hooks, &root, 3, move || {
+        same_as_disk(&store, &[&r2])
+    });
+    check_invariants(&s.store().read()).unwrap();
+}
+
+/// A storm's subtree on a volume that is never quiet: listed again at the latest after
+/// `dirty_max_wait` (it waited for a quiet moment for good: deleted items stayed, issue 29).
+#[test]
+fn a_storms_subtree_is_listed_again_at_the_latest_on_a_busy_volume() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tree(tmp.path());
+    let s = scanned(&[&root]);
+    let mut mon = monitor_waiting(&s, Duration::from_millis(500));
+    let mut hooks = Recorder::default();
+    let gone = deepest_dir(&root);
+    std::fs::remove_dir_all(&gone).unwrap();
+    let storm: Vec<Change> = (0..20_001)
+        .map(|i| {
+            Change::new(
+                ChangeKind::Deleted,
+                gone.join(format!("f{i}.txt")),
+                Some(false),
+            )
+        })
+        .collect();
+    mon.handle().push(storm);
+    let store = s.store().clone();
+    let r2 = root.clone();
+    let t0 = Instant::now();
+    until_busy(&mut mon, &mut hooks, &root, 5, move || {
+        same_as_disk(&store, &[&r2])
+    });
+    assert!(
+        t0.elapsed() >= Duration::from_millis(400),
+        "not before the wait"
+    );
+    assert_eq!(hooks.messages.lock().unwrap().len(), 1);
+    check_invariants(&s.store().read()).unwrap();
+}
+
+/// 20 001 events in `dir`: a storm, whose subtree is marked dirty.
+fn storm_in(dir: &Path) -> Vec<Change> {
+    (0..20_001)
+        .map(|i| {
+            Change::new(
+                ChangeKind::Deleted,
+                dir.join(format!("f{i}.txt")),
+                Some(false),
+            )
+        })
+        .collect()
+}
+
+/// A volume that stays busy: a storm's subtree listed without a quiet moment makes the next one
+/// wait twice as long (a storm's subtree is often a whole drive, which would be read again every
+/// `dirty_max_wait` for as long as the drive stays busy).
+#[test]
+fn listings_without_a_quiet_moment_back_off() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tree(tmp.path());
+    let s = scanned(&[&root]);
+    let mut mon = monitor_waiting(&s, Duration::from_millis(300));
+    let mut hooks = Recorder::default();
+    let deep = deepest_dir(&root);
+    let mut waited = Vec::new();
+    for name in ["a.bin", "b.bin"] {
+        // a file only a listing of the storm's subtree finds (the busy events list the root)
+        std::fs::write(deep.join(name), vec![b'x'; 1000]).unwrap();
+        mon.handle().push(storm_in(&deep));
+        let t0 = Instant::now();
+        let store = s.store().clone();
+        let r2 = root.clone();
+        until_busy(&mut mon, &mut hooks, &root, 5, move || {
+            same_as_disk(&store, &[&r2])
+        });
+        waited.push(t0.elapsed());
+    }
+    assert!(waited[0] >= Duration::from_millis(250), "{waited:?}");
+    assert!(
+        waited[1] >= Duration::from_millis(550),
+        "the second storm's subtree waits twice as long: {waited:?}"
+    );
+    check_invariants(&s.store().read()).unwrap();
+}
+
+/// F5 on a folder whose subtree holds a dirty one: listed once with it, nothing left waiting.
+#[test]
+fn an_asked_rescan_takes_the_dirty_subtrees_inside_it_along() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tree(tmp.path());
+    let s = scanned(&[&root]);
+    let mut mon = monitor_waiting(&s, Duration::from_secs(3600));
+    let mut hooks = Recorder::default();
+    mon.handle().push(storm_in(&deepest_dir(&root)));
+    std::thread::sleep(Duration::from_millis(100));
+    mon.step(&mut hooks);
+    assert!(mon.status().pending > 0, "the storm's subtree waits");
+    mon.handle().rescan(&root);
+    std::thread::sleep(Duration::from_millis(100));
+    mon.step(&mut hooks);
+    assert_eq!(mon.status().pending, 0, "listed with the subtree asked for");
+}
+
+/// A folder an operation of ours changed (a deletion from the basket) is listed again at the
+/// next turn, also when the same turn's changes are a storm whose subtree waits.
+#[test]
+fn a_relist_is_done_at_once_even_in_a_storm() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tree(tmp.path());
+    let s = scanned(&[&root]);
+    let mut mon = monitor_waiting(&s, Duration::from_secs(3600));
+    let mut hooks = Recorder::default();
+    let gone = deepest_dir(&root);
+    let parent = gone.parent().unwrap().to_path_buf();
+    std::fs::remove_dir_all(&gone).unwrap();
+    // the deletion as a storm of events, and the folder that held it asked for
+    let storm: Vec<Change> = (0..20_001)
+        .map(|i| {
+            Change::new(
+                ChangeKind::Deleted,
+                gone.join(format!("f{i}.txt")),
+                Some(false),
+            )
+        })
+        .collect();
+    mon.handle().push(storm);
+    mon.handle().relist(&parent);
+    std::thread::sleep(Duration::from_millis(100));
+    mon.step(&mut hooks);
+    assert!(
+        same_as_disk(s.store(), &[&root]),
+        "the folder that held it was listed again in the same turn"
+    );
+    assert_eq!(
+        hooks.messages.lock().unwrap().len(),
+        1,
+        "the storm was seen"
+    );
+    check_invariants(&s.store().read()).unwrap();
+}
+
 #[test]
 fn rescan_a_folder_without_monitoring_and_several_roots() {
     let tmp = tempfile::tempdir().unwrap();
