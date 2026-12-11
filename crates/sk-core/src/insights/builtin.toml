@@ -211,8 +211,11 @@ node = "dir"
 names = ["node_modules"]
 exclude = [
   "?:/{Program Files,Program Files (x86),ProgramData,Windows}/**", "AppData/Local/Programs/**",
-  "AppData/Roaming/{npm,nvm}/**", "{.nvm,.npm-global,.volta,.fnm}/**", "pnpm/global/**",
+  "AppData/{Local,Roaming}/{npm,nvm}/**", "{.nvm,.npm-global,.volta,.fnm}/**", "pnpm/global/**",
   "{.npm,npm-cache}/**",
+  # installed apps that carry their own: Electron's unpacked resources, Squirrel installs
+  # (AppData/Local/<app>/app-<version>)
+  "*.asar.unpacked/**", "resources/app/**", "AppData/Local/*/app-*/**",
   "/{usr,opt,snap,Applications,System,Library}/**",
 ]
 priority = 1
@@ -1545,6 +1548,27 @@ paths = ["?:/{AMD,NVIDIA}", "?:/ProgramData/NVIDIA Corporation/Downloader"]
 i18n.en.title = "Graphics driver installers"
 i18n.en.note = "Driver installers"
 i18n.en.reason = "Packages graphics driver installers extracted or downloaded. They are not needed once the driver is installed and can be deleted."
+
+[[rule]]
+id = "gpu-shader-cache"
+kind = "cache"
+title = "显卡着色器缓存"
+note = "着色器缓存"
+cleanup = "safe"
+reason = "显卡驱动为游戏和程序编译好的着色器。删除是安全的，用到时会重新编译，删除后头几次打开游戏可能稍卡；正在使用的文件删不掉，跳过即可。系统「磁盘清理」里的「DirectX 着色器缓存」清理的是其中的 D3DSCache，NVIDIA 控制面板的「着色器缓存大小」可以限制它的上限。"
+platforms = "windows"
+node = "dir"
+paths = [
+  "AppData/Local/NVIDIA/{DXCache,GLCache,OptixCache}",
+  "AppData/LocalLow/NVIDIA/PerDriverVersion/{DXCache,GLCache}",
+  "AppData/Local/AMD/{DxCache,DxcCache,GLCache,VkCache}",
+  "AppData/Local/Intel/ShaderCache",
+  "AppData/Local/D3DSCache",
+  "?:/ProgramData/NVIDIA Corporation/NV_Cache",
+]
+i18n.en.title = "Graphics shader cache"
+i18n.en.note = "Shader cache"
+i18n.en.reason = "Shaders the graphics driver compiled for games and programs. Deleting them is safe: they are compiled again when needed, so the first runs of a game afterwards may stutter a little; files in use fail to delete, skip them. Disk Cleanup's DirectX Shader Cache covers the D3DSCache part, and the NVIDIA Control Panel's Shader Cache Size setting caps it."
 
 [[rule]]
 id = "crash-dumps"

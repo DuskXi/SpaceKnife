@@ -237,7 +237,7 @@ pub struct RuleSet // rules(), get(id), match_path / match_many / match_node（�
 | `xcode-archives` | Xcode 归档 | macOS | 0 | 确认后再删 |
 | `unity-project-cache` | Unity 项目缓存 | 全部 | 0 | 可直接删 |
 
-### 缓存（`cache`，41 条）
+### 缓存（`cache`，42 条）
 
 | id | 标题 | 平台 | 优先级 | 清理 |
 |---|---|---|---|---|
@@ -277,6 +277,7 @@ pub struct RuleSet // rules(), get(id), match_path / match_many / match_node（�
 | `windows-temp` | 临时文件 | Windows | 0 | 可直接删 |
 | `explorer-thumbcache` | 缩略图缓存 | Windows | 0 | 可直接删 |
 | `driver-installers` | 显卡驱动安装包 | Windows | 0 | 可直接删 |
+| `gpu-shader-cache` | 显卡着色器缓存 | Windows | 0 | 可直接删 |
 | `apt-cache` | APT 软件包缓存 | Linux | 0 | 可直接删 |
 | `dnf-cache` | DNF / YUM 软件包缓存 | Linux | 0 | 可直接删 |
 | `posix-temp` | 临时目录 | Linux / macOS | 0 | 确认后再删 |
