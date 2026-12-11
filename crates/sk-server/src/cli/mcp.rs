@@ -19,6 +19,9 @@ pub struct McpArgs {
 
 /// Runs until the assistant closes stdin; returns the exit code.
 pub fn mcp(args: McpArgs) -> i32 {
+    // a portable copy's data folder, as the app and headless mode use it: its settings and
+    // snapshots, and nothing written to the user's folders
+    super::headless::prepare_home();
     super::serve::init_logging(&args.log_level, "plain");
     let rt = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()

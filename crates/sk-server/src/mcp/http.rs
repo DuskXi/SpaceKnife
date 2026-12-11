@@ -12,10 +12,17 @@
 //!   first use and kept in the config folder (`mcp.json`, only the user can read it); the
 //!   settings page copies it, and a new one locks out every assistant given the old;
 //! - a `Host` other than the loopback address (DNS rebinding) and a browser `Origin` that is not a
-//!   loopback one are refused (the SDK's checks: 400 for the `Host`, 403 for the `Origin`).
+//!   loopback one are refused (the SDK's checks: 403; 400 for a malformed `Host`);
+//! - connections are counted and timed as the app's other server's are
+//!   ([`crate::http::Limits`]: a program of this computer can't hold the app's sockets open),
+//!   with the time a tool may take to answer.
+//!
+//! Another user of this computer can listen on the port first, while the server is off, and read
+//! the token of an assistant that connects (the settings page says when the port is taken).
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::Request;
 use axum::http::{StatusCode, header};
@@ -145,8 +152,14 @@ impl McpHttp {
     }
 }
 
-/// `spaceknife-cli` next to this program (what an assistant starts for stdio), or "".
+/// `spaceknife-cli` next to this program (what an assistant starts for stdio), or "" when there is
+/// none that stays: an AppImage's is in its mount point (gone when the app quits, another one at
+/// every start), and a macOS app opened where it was downloaded runs from a random place
+/// (App Translocation).
 fn cli_program() -> String {
+    if sk_core::update::install_kind() == sk_protocol::update::InstallKind::Appimage {
+        return String::new();
+    }
     let name = if cfg!(windows) {
         "spaceknife-cli.exe"
     } else {
@@ -160,7 +173,9 @@ fn cli_program() -> String {
                 .to_string_lossy()
                 .eq_ignore_ascii_case(name);
             let p = if me { exe } else { exe.parent()?.join(name) };
-            p.is_file().then(|| p.to_string_lossy().into_owned())
+            let text = p.to_string_lossy().into_owned();
+            let passing = text.contains("/AppTranslocation/") || text.contains("/.mount_");
+            (p.is_file() && !passing).then_some(text)
         })
         .unwrap_or_default()
 }
@@ -254,9 +269,14 @@ async fn serve(
         "MCP server serving {}",
         SocketAddr::from((Ipv4Addr::LOCALHOST, port))
     );
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown)
-        .await?;
+    // counted and timed as the app's other server is; a tool may take as long as a scan it
+    // waits for (`scan`'s wait_seconds, at most an hour)
+    let limits = crate::http::Limits {
+        max_sockets: 32,
+        header_timeout: Duration::from_secs(20),
+        request_timeout: Duration::from_secs(super::SCAN_WAIT_MAX as u64 + 60),
+    };
+    crate::http::serve_guarded(listener, app, None, limits, shutdown).await;
     shared.close();
     Ok(())
 }

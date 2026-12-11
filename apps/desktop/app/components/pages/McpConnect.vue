@@ -87,7 +87,7 @@ async function regenerate(): Promise<void> {
       </SetRow>
       <SetRow
         :name="t('由 AI 助手自己启动')"
-        :desc="status?.cli ? t('AI 助手运行 {cli} mcp：不用开着 SpaceKnife，也不用打开上面的开关', { cli: status.cli }) : t('找不到 spaceknife-cli')"
+        :desc="status?.cli ? t('AI 助手运行 {cli} mcp：不用开着 SpaceKnife，也不用打开上面的开关', { cli: status.cli }) : t('这份 SpaceKnife 旁边没有能一直用的 spaceknife-cli：AppImage 先用 --appimage-extract 解包，再让助手运行解出来的 squashfs-root/spaceknife-cli；macOS 上先把应用移到「应用程序」文件夹再打开')"
       >
         <button class="ghost small" :disabled="!status?.cli" @click="copyCliConfig"><Icon name="copy" :size="14" /> {{ t("复制配置") }}</button>
       </SetRow>

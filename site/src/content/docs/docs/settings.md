@@ -348,7 +348,7 @@ An assistant that starts `spaceknife-cli mcp` itself doesn't need this switch. S
 
 | Setting | Default | Values | Description | Key |
 | --- | --- | --- | --- | --- |
-| MCP server | Off | On `true` · Off `false` | Lets AI assistants that speak MCP connect to SpaceKnife while it runs: ask about the open scans, find folders that can be cleaned up, and put items into the deletion basket for you to delete. It cannot delete anything. It listens on this computer only (127.0.0.1), and a connection needs the token. | `advanced.mcp_enabled` |
+| MCP server | Off | On `true` · Off `false` | Lets AI assistants that speak MCP connect to SpaceKnife while it runs: ask about the open scans, find folders that can be cleaned up, and put items into the Delete basket for you to delete. It cannot delete anything. It listens on this computer only (127.0.0.1), and a connection needs the token. | `advanced.mcp_enabled` |
 | MCP port | 47330 | 1024 to 65535 | The port the MCP server listens on, on this computer. | `advanced.mcp_port` |
 
 Below them, **AI assistant connections** shows whether the server listens and copies the configuration for an assistant (with the token), the token alone, or the configuration for `spaceknife-cli mcp`; **New token…** replaces the token.

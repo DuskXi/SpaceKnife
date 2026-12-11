@@ -244,5 +244,5 @@
  "用旧令牌的 AI 助手都要换上新的，确定？": "Every assistant with the old token will need the new one. Go ahead?",
  "由 AI 助手自己启动": "Started by the AI assistant",
  "AI 助手运行 {cli} mcp：不用开着 SpaceKnife，也不用打开上面的开关": "The assistant runs {cli} mcp: SpaceKnife needn't be open, and the switch above can stay off",
- "找不到 spaceknife-cli": "spaceknife-cli not found"
+ "这份 SpaceKnife 旁边没有能一直用的 spaceknife-cli：AppImage 先用 --appimage-extract 解包，再让助手运行解出来的 squashfs-root/spaceknife-cli；macOS 上先把应用移到「应用程序」文件夹再打开": "There is no spaceknife-cli next to this SpaceKnife that stays put: unpack an AppImage with --appimage-extract and have the assistant run squashfs-root/spaceknife-cli; on macOS, move the app to the Applications folder and open it from there"
 }

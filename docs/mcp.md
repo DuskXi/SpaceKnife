@@ -24,7 +24,11 @@ SpaceKnife 通过 [MCP](https://modelcontextprotocol.io)（Model Context Protoco
 { "mcpServers": { "spaceknife": { "type": "http", "url": "http://127.0.0.1:47330/mcp", "headers": { "Authorization": "Bearer <令牌>" } } } }
 ```
 
-只有应用的后端才开应用内服务器（`Tuning::mcp_server`）：`spaceknife-cli mcp` 自己的后端和测试里的后端读的也是这份设置，但不会去抢这个端口。
+大多数客户端认这种 `mcpServers` 写法；VS Code 的 `mcp.json` 顶层叫 `servers`，Claude Desktop 的配置文件只认 stdio（`command`）那种。
+
+`spaceknife-cli mcp` 在便携版里和应用、无头模式一样用程序旁边的 `data`（`cli::headless::prepare_home`）。AppImage 里的 `spaceknife-cli` 在挂载点里，应用一关就没了；macOS 上从下载位置直接打开的应用被系统挪到临时位置运行（App Translocation）：这两种情况 `mcp.status` 不给路径，设置页说明先解包或先移进「应用程序」。
+
+只有应用的后端才开应用内服务器（`Tuning::mcp_server`：桌面应用和 `spaceknife-cli serve` / `headless` 这些带界面的后端）：`spaceknife-cli mcp` 自己的后端和测试里的后端读的也是这份设置，但不会去抢这个端口。
 
 ## 2. 工具
 
@@ -33,18 +37,18 @@ SpaceKnife 通过 [MCP](https://modelcontextprotocol.io)（Model Context Protoco
 | 工具 | 作用 | 用到的协议方法 |
 |---|---|---|
 | `list_drives` | 本机的盘和卷：容量、已用、可用、文件系统、介质、是否系统盘 / 可移动 / 网络 | `volume.list` |
-| `scan` | 扫描文件夹或盘（只读），默认等到扫完（最多 300 s，可设 0–3600），没扫完就返回进度。`method` 默认 `hard`；`auto` 在 Windows 上读整盘 NTFS 的 $MFT，可能请求管理员权限 | `scan.start`、`scan.status` |
+| `scan` | 扫描文件夹或盘（只读），默认等 45 s（很多客户端一个请求只等 60 s；可设 0–3600），没扫完就返回进度、扫描 id 和提示。同一组路径已经在扫时（助手等不及、又调了一次）直接用那个扫描。`method` 默认 `hard`；`auto` 只在已经有管理员权限（或提权助手还在）时读整盘 NTFS 的 $MFT，从不为助手弹出授权，否则照常逐个文件夹列出。不自动保存快照（助手反复扫描会把用户自己同一文件夹的快照挤掉）。网络路径（`\\server\share`）不扫：Windows 会用用户的账号去登录那台电脑 | `scan.list`、`scan.start`、`scan.status` |
 | `scan_status`、`list_scans` | 扫描的状态和总量；打开着的扫描（应用内：包括用户打开的） | `scan.status`、`scan.list` |
-| `describe` | 一个路径：大小、文件和文件夹数、最大的文件、按类别的空间、最大的子项、它是什么、能不能清理、怎么清理 | `tree.find`、`tree.summary`、`tree.children`、洞察规则 |
+| `describe` | 一个路径：大小、文件和文件夹数、最大的文件、按类别的空间、最大的子项、它是什么、能不能清理、怎么清理。多根扫描不给路径时报错并列出各个根 | `tree.find`、`tree.summary`、`tree.children`、洞察规则 |
 | `list_children` | 文件夹的子项，按大小或名称，分页 | `tree.children` |
-| `find` | 用过滤语法（[filter-syntax.md](filter-syntax.md)）查找，按大小 / 名称 / 数目排序，可限定在某个路径下；一个文件夹里大量小的匹配合成一行 | 临时视图上的 `view.filter`、`view.results` |
-| `cleanup_candidates` | 洞察规则（[insights.md](insights.md)）认得出、不是「保留」的文件夹，从大到小，带说明、清理方式和命令（只显示，不执行）；命中的文件夹不再往下看 | 洞察规则 |
-| `list_snapshots`、`open_snapshot` | 保存的快照；把一个快照当作扫描打开 | `snapshot.list`、`snapshot.load` |
+| `find` | 用过滤语法（[filter-syntax.md](filter-syntax.md)）查找文件，按大小或名称排序、分页，可限定在某个路径下，并给出全部匹配的文件数和大小。过滤式在一个临时视图上应用（用户的文件类别、标签照样算），结果直接从视图的过滤结果里沿「子树里有匹配」的节点收集：不经过画面，画不出来的深处的文件也一个不漏 | 临时视图上的 `view.filter`，`FilterResult` |
+| `cleanup_candidates` | 洞察规则（[insights.md](insights.md)）认得出、不是「保留」的文件夹，从大到小，带说明、清理方式和命令（只显示，不执行）；命中的文件夹不再往下看。不给路径时看整个扫描（多根扫描的每个根） | 洞察规则 |
+| `list_snapshots`、`open_snapshot` | 保存的快照；把一个快照当作扫描打开。只打开 `list_snapshots` 列出的（别处的文件可能是谁都能伪造的名称和大小，网络路径还会让 Windows 去登录） | `snapshot.list`、`snapshot.load` |
 | `close_scan` | 关闭这个助手打开的扫描（应用内不能关用户打开的） | `scan.close` |
-| `stage_for_deletion`（仅应用内） | 把文件或文件夹放进删除篮；受保护的项照常被拒绝并给出原因。不删除任何东西 | `tree.find`、`basket.add` |
+| `stage_for_deletion`（仅应用内） | 把文件或文件夹放进删除篮；受保护的项照常被拒绝并给出原因。不删除任何东西。节点号随读到它们时树的编号（`generation`）一起交给删除篮：期间树重新编号了就被拒绝，重新查一次 | `tree.find`、`basket.add` |
 | `deletion_basket`（仅应用内） | 删除篮现在有什么、删掉能腾出多少 | `basket.list` |
 
-工具通过本进程内的一个会话（`Session::internal`）调用后端自己的协议方法：参数校验、保护规则、并发限制都和界面的请求一样。这个会话收不到事件和视图帧（直接丢弃）；`find` 用完就关掉它开的视图。工具执行失败（路径不在扫描里、过滤式写错）返回 `isError: true` 和原因；未知工具、参数类型不对是协议错误（-32602）。工具都标了注解：只读的 `readOnlyHint`，全部 `destructiveHint: false`。
+每次工具调用在本进程内的一个自己的会话（`Session::internal`）里调用后端自己的协议方法：参数校验、保护规则、并发限制都和界面的请求一样；后端「后来的请求优先」按会话算，同时进行的调用（同一个助手并行调用，或应用里的几个助手）不会互相取消。这个会话收不到事件和视图帧（直接丢弃），调用结束时（出错、panic 也一样）关掉它开的视图。工具执行失败（路径不在扫描里、过滤式写错、参数用不了）返回 `isError: true` 和原因（后端给的细节也带上），模型能据此改正；只有未知工具是协议错误（-32602）。没有参数的工具忽略多给的参数（有的客户端每次都加一个）。工具都标了注解：只读的 `readOnlyHint`，全部 `destructiveHint: false`。
 
 不提供执行删除、清空删除篮、改设置的工具。
 
@@ -52,7 +56,7 @@ SpaceKnife 通过 [MCP](https://modelcontextprotocol.io)（Model Context Protoco
 
 - 版本：2026-07-28（无握手：每个请求带 `_meta` 里的协议版本和客户端能力，`server/discover`），以及 2025-11-25、2025-06-18、2025-03-26、2024-11-05（`initialize` 握手）。由 SDK 协商。
 - stdio：一行一条 JSON-RPC 消息；stdout 上只有协议（日志写 stderr，默认 WARN，`--log-level` 可改）；stdin 关闭即退出。
-- Streamable HTTP：旧版本的客户端有会话（`Mcp-Session-Id`），2026-07-28 的请求无状态。`Host` 只接受本机回环地址（防 DNS 重绑定），带 `Origin` 的请求只接受本机来源（网页里的脚本来不了），没有令牌或令牌不对返回 401。服务器只监听 127.0.0.1。
+- Streamable HTTP：旧版本的客户端有会话（`Mcp-Session-Id`），2026-07-28 的请求无状态。`Host` 只接受本机回环地址（防 DNS 重绑定），带 `Origin` 的请求只接受本机来源（网页里的脚本来不了），没有令牌或令牌不对返回 401（在 Host、Origin 的检查之前；外站的 Host、Origin 是 403，格式不对的 Host 是 400）。服务器只监听 127.0.0.1，连接数和请求头的时间和应用的另一个服务器一样有上限（`http::Limits`：32 个连接，请求头 20 s；一个请求最长等到 `scan` 的最长等待）。同一台电脑的其他用户可以在服务器关着时先占这个端口，读到连过来的助手带的令牌：端口被占时设置页会说明。
 
 ## 4. 设置与协议方法
 
@@ -62,4 +66,4 @@ SpaceKnife 通过 [MCP](https://modelcontextprotocol.io)（Model Context Protoco
 
 ## 5. 测试
 
-`crates/sk-server/tests/mcp.rs`：作为子进程的 `spaceknife-cli mcp`（旧版握手与无状态两种、扫描一个文件夹后的各个工具、stdout 上只有协议、stdin 关闭后退出）；应用内服务器（设置打开前不监听、令牌、外来的 Origin、看得到用户的扫描、放进删除篮但文件还在、不能关用户的扫描、换令牌、关掉后端口释放）；不是应用的后端不开服务器。界面：`McpConnect.test.ts`。
+`crates/sk-server/tests/mcp.rs`：作为子进程的 `spaceknife-cli mcp`（旧版握手与无状态两种、扫描一个文件夹后的各个工具、stdout 上只有协议、stdin 关闭后退出；深处的匹配、对文件的 `describe`、多根扫描、用不了的参数是工具错误、多给的参数、不存快照、别处的「快照」、网络路径）；应用内服务器（不是应用的后端不开、设置打开前不监听、令牌、外来的 Origin、看得到用户的扫描、放进删除篮但文件还在、不能关用户的扫描、换令牌、关掉后端口释放；同一个测试里按顺序做，因为这些服务器共用一份设置文件）。界面：`McpConnect.test.ts`。

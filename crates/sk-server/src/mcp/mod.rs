@@ -6,7 +6,7 @@
 //!   app's snapshots and answers what is where;
 //! - **the app's MCP server** ([`Mode::App`], setting `mcp.enabled`, [`http`]): Streamable HTTP on
 //!   127.0.0.1 into the running app. The same tools on the scans open in the app, and a little
-//!   more: putting items into the deletion basket for the user to look at and delete in the app.
+//!   more: putting items into the Delete basket for the user to look at and delete in the app.
 //!
 //! The tools call the backend's own protocol methods through a session of this process
 //! ([`Session::internal`]): what an assistant asks for is checked and done exactly as the
@@ -23,6 +23,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use futures_util::FutureExt as _;
 use parking_lot::Mutex;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
@@ -47,18 +48,21 @@ use crate::session::Session;
 pub enum Mode {
     /// `spaceknife-cli mcp`: a backend of its own
     Cli,
-    /// the running app's MCP server: the app's scans and its deletion basket
+    /// the running app's MCP server: the app's scans and its Delete basket
     App,
 }
 
-/// How long [`scan`](Tools::scan) waits for a scan by default, and at most.
-const SCAN_WAIT_DEFAULT: u32 = 300;
+/// How long [`scan`](Tools::scan) waits for a scan by default (under the 60 s many clients give
+/// a request), and at most.
+const SCAN_WAIT_DEFAULT: u32 = 45;
 const SCAN_WAIT_MAX: u32 = 3600;
 /// Rows a listing returns by default, and at most.
 const ROWS_DEFAULT: u32 = 50;
 const ROWS_MAX: u32 = 500;
 /// Nodes [`cleanup_candidates`](Tools::cleanup_candidates) looks at, at most.
 const CLEANUP_VISIT_MAX: usize = 5_000_000;
+/// How far [`find`](Tools::find) pages, at most (the matches before a page are kept in memory).
+const FIND_OFFSET_MAX: usize = 100_000;
 
 const INSTRUCTIONS: &str = "SpaceKnife shows where the disk space went. Typical use: `list_drives`, \
 then `scan` a drive or folder (or `list_scans` for scans already open, `list_snapshots` + \
@@ -70,10 +74,11 @@ unless it says logical. Paths are absolute, as the system writes them. Nothing h
 anything.";
 
 const INSTRUCTIONS_APP: &str = " In the app, `stage_for_deletion` puts items into SpaceKnife's \
-deletion basket for the user to review: the user deletes them in the app (or not); \
+Delete basket for the user to review: the user deletes them in the app (or not); \
 `deletion_basket` shows what is in it.";
 
-/// SpaceKnife's MCP service: one per assistant connection (stdio), or per HTTP session.
+/// SpaceKnife's MCP service: one per assistant connection (stdio), or one for every assistant of
+/// the app's server.
 #[derive(Clone)]
 pub struct SpaceKnifeMcp {
     inner: Arc<Inner>,
@@ -81,10 +86,12 @@ pub struct SpaceKnifeMcp {
 
 struct Inner {
     server: Arc<Server>,
-    session: Arc<Session>,
+    client: ClientInfo,
     mode: Mode,
     /// scans this assistant opened (in the app, the only ones it may close)
     opened: Mutex<HashSet<String>>,
+    /// the sessions of the tool calls under way (each call has its own)
+    calls: Mutex<HashSet<String>>,
     ids: AtomicU64,
 }
 
@@ -98,9 +105,10 @@ impl SpaceKnifeMcp {
         SpaceKnifeMcp {
             inner: Arc::new(Inner {
                 server,
-                session: Arc::new(Session::internal(client)),
+                client,
                 mode,
                 opened: Mutex::new(HashSet::new()),
+                calls: Mutex::new(HashSet::new()),
                 ids: AtomicU64::new(1),
             }),
         }
@@ -110,8 +118,8 @@ impl SpaceKnifeMcp {
         self.inner.mode
     }
 
-    /// A protocol method, as the interface would call it.
-    async fn call(&self, method: &str, params: Value) -> RpcResult<Value> {
+    /// A protocol method, as the interface would call it, in a tool call's session.
+    async fn call(&self, session: &Arc<Session>, method: &str, params: Value) -> RpcResult<Value> {
         let inner = &self.inner;
         let handler = inner
             .server
@@ -123,7 +131,7 @@ impl SpaceKnifeMcp {
             .map_err(|e| RpcError::internal(e.to_string()))?;
         let call = Call {
             server: inner.server.clone(),
-            session: inner.session.clone(),
+            session: session.clone(),
             id: RequestId::Int(inner.ids.fetch_add(1, Ordering::Relaxed)),
         };
         let frame = handler(call, Some(raw)).await?;
@@ -132,13 +140,50 @@ impl SpaceKnifeMcp {
         Ok(v.get_mut("result").map(Value::take).unwrap_or(Value::Null))
     }
 
-    /// Closes what this connection left open: its views (one-off: none stay), and in the CLI the
-    /// scans it opened (the backend goes with it anyway).
+    /// Closes what tool calls still under way have open (their views): the connection or the
+    /// server goes.
     pub fn close(&self) {
-        self.inner
-            .server
-            .views
-            .close_session(&self.inner.session.id);
+        let calls: Vec<String> = self.inner.calls.lock().drain().collect();
+        for id in calls {
+            self.inner.server.views.close_session(&id);
+        }
+    }
+
+    /// Runs one tool in a session of its own: calls of one assistant, or of several, never
+    /// supersede each other's requests (the backend's "latest wins" is per session), and what a
+    /// call opens is closed when it ends, also when it fails or panics (or the client gave up).
+    async fn run(&self, name: String, args: Value) -> RpcResult<Value> {
+        let session = Arc::new(Session::internal(self.inner.client.clone()));
+        let sid = session.id.clone();
+        self.inner.calls.lock().insert(sid.clone());
+        let me = self.clone();
+        let task = tokio::spawn(async move {
+            let tools = Tools {
+                mcp: me.clone(),
+                session,
+            };
+            let out = std::panic::AssertUnwindSafe(tools.dispatch(&name, args))
+                .catch_unwind()
+                .await;
+            me.inner.server.views.close_session(&sid);
+            me.inner.calls.lock().remove(&sid);
+            out.unwrap_or_else(|_| {
+                tracing::error!("MCP tool {name} panicked");
+                Err(RpcError::internal(
+                    "the tool failed with an internal error (SpaceKnife's log has the details)",
+                ))
+            })
+        });
+        task.await
+            .unwrap_or_else(|e| Err(RpcError::internal(format!("the tool was stopped: {e}"))))
+    }
+}
+
+/// What an assistant reads when a tool fails: the reason, and the details the backend gave.
+fn error_text(e: &RpcError) -> String {
+    match &e.data {
+        Some(d) if !d.is_null() => format!("{} ({d})", e.message),
+        _ => e.message.clone(),
     }
 }
 
@@ -182,63 +227,65 @@ impl ServerHandler for SpaceKnifeMcp {
             ));
         }
         let args = Value::Object(request.arguments.unwrap_or_default());
-        let t = Tools(self);
-        let out = match name.as_str() {
-            "list_drives" => t.list_drives().await,
-            "scan" => t.scan(parse(args)?).await,
-            "scan_status" => t.scan_status(parse(args)?).await,
-            "list_scans" => t.list_scans().await,
-            "describe" => t.describe(parse(args)?).await,
-            "list_children" => t.list_children(parse(args)?).await,
-            "find" => t.find(parse(args)?).await,
-            "cleanup_candidates" => t.cleanup_candidates(parse(args)?).await,
-            "list_snapshots" => t.list_snapshots().await,
-            "open_snapshot" => t.open_snapshot(parse(args)?).await,
-            "close_scan" => t.close_scan(parse(args)?).await,
-            "stage_for_deletion" => t.stage_for_deletion(parse(args)?).await,
-            "deletion_basket" => t.deletion_basket().await,
-            _ => unreachable!("listed tools are handled"),
-        };
-        Ok(match out {
+        Ok(match self.run(name, args).await {
             Ok(v) => {
                 let text = serde_json::to_string(&v).unwrap_or_default();
                 let mut r = CallToolResult::success(vec![ContentBlock::text(text)]);
                 r.structured_content = Some(v);
                 r
             }
-            // a tool that ran and failed: the assistant reads why (not a protocol error)
-            Err(e) => CallToolResult::error(vec![ContentBlock::text(e.message)]),
+            // a tool that ran and failed, arguments it could not use included: the assistant
+            // reads why and can correct the call (a protocol error many clients show as an
+            // opaque failure)
+            Err(e) => CallToolResult::error(vec![ContentBlock::text(error_text(&e))]),
         }
         .into())
     }
 }
 
-/// A tool's arguments; a malformed call is a protocol error (invalid params).
-fn parse<T: DeserializeOwned>(args: Value) -> Result<T, McpError> {
+/// A tool's arguments; ones it cannot use are the tool's error, with why.
+fn parse<T: DeserializeOwned>(args: Value) -> RpcResult<T> {
     serde_json::from_value(args)
-        .map_err(|e| McpError::invalid_params(format!("invalid arguments: {e}"), None))
+        .map_err(|e| RpcError::invalid_params(format!("invalid arguments: {e}")))
+}
+
+/// One path or a list of them.
+fn one_or_many<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum OneOrMany {
+        One(String),
+        Many(Vec<String>),
+    }
+    Ok(match OneOrMany::deserialize(d)? {
+        OneOrMany::One(s) => vec![s],
+        OneOrMany::Many(v) => v,
+    })
 }
 
 // ------------------------------------------------------------------------------- the tools
 
+/// No arguments; any given are ignored (some clients add one to every call).
 #[derive(Deserialize, JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
-#[serde(deny_unknown_fields)]
 struct NoArgs {}
 
 #[derive(Deserialize, JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
 #[serde(deny_unknown_fields)]
 struct ScanArgs {
-    /// Folders or drives to scan, as absolute paths: `C:\`, `D:\Games`, `/home/lenny`, `/`.
+    /// Folders or drives to scan, as absolute paths: `C:\`, `D:\Games`, `/home/lenny`, `/` (one
+    /// path, or a list). Network paths (`\\server\share`) are not scanned here.
+    #[serde(deserialize_with = "one_or_many")]
     paths: Vec<String>,
     /// How to read: `hard` (list every folder; the default) or `auto` (on Windows, read a whole
-    /// NTFS drive's master file table, much faster; it may ask the user for administrator
-    /// rights).
+    /// NTFS drive's master file table, much faster, when SpaceKnife already has administrator
+    /// rights; it never asks for them here: without them every folder is listed).
     #[serde(default)]
     method: Option<String>,
-    /// Seconds to wait for the scan to finish (default 300, at most 3600; 0: return at once).
-    /// A scan still running is answered with its progress; ask `scan_status` later.
+    /// Seconds to wait for the scan to finish (default 45, at most 3600; 0: return at once).
+    /// A scan still running is answered with its progress and id: ask `scan_status` later
+    /// (many clients give up on a call after 60 seconds).
     #[serde(default)]
     wait_seconds: Option<u32>,
 }
@@ -296,10 +343,10 @@ struct FindArgs {
     /// than a year ago; `m<10min` within 10 minutes; `c` created, `a` accessed), `\temp` (inside
     /// a folder named temp, at any level), `|*.exe` (not), `:class:Video`, `:attr:h` (hidden).
     query: String,
-    /// Only results under this absolute path (default: the whole scan).
+    /// Only files under this absolute path (default: the whole scan).
     #[serde(default)]
     path: Option<String>,
-    /// `size` (largest first; the default), `name` or `count`.
+    /// `size` (largest first; the default) or `name`.
     #[serde(default)]
     sort: Option<String>,
     /// Rows to skip (paging).
@@ -338,7 +385,8 @@ struct SnapshotArgs {
 struct StageArgs {
     /// A scan's id (open in the app).
     scan_id: String,
-    /// Absolute paths of files or folders inside the scan.
+    /// Absolute paths of files or folders inside the scan (one path, or a list).
+    #[serde(deserialize_with = "one_or_many")]
     paths: Vec<String>,
 }
 
@@ -419,7 +467,7 @@ fn tools(mode: Mode) -> Vec<Tool> {
             "find",
             "Find",
             "Find files in a scan with SpaceKnife's filter syntax (see the query parameter), \
-             largest first. Many small matching files of one folder come as one group row.",
+             largest first (or by name), with the number and size of all the matching files.",
             true,
         ),
         tool::<CleanupArgs>(
@@ -440,8 +488,9 @@ fn tools(mode: Mode) -> Vec<Tool> {
         tool::<SnapshotArgs>(
             "open_snapshot",
             "Open a snapshot",
-            "Open a saved scan as a scan (no rescan; it shows the disk as it was then).",
-            true,
+            "Open a saved scan, one `list_snapshots` lists, as a scan (no rescan; it shows the \
+             disk as it was then).",
+            false,
         ),
         tool::<ScanIdArgs>(
             "close_scan",
@@ -454,15 +503,15 @@ fn tools(mode: Mode) -> Vec<Tool> {
         v.push(tool::<StageArgs>(
             "stage_for_deletion",
             "Stage for deletion",
-            "Put files or folders into SpaceKnife's deletion basket for the user to review in the \
+            "Put files or folders into SpaceKnife's Delete basket for the user to review in the \
              app. Nothing is deleted: the user decides there and deletes (or takes them out). \
              Protected items (system folders, programs, drive roots) are refused, with why.",
             false,
         ));
         v.push(tool::<NoArgs>(
             "deletion_basket",
-            "Deletion basket",
-            "What is in SpaceKnife's deletion basket now, and how much space deleting it would \
+            "Delete basket",
+            "What is in SpaceKnife's Delete basket now, and how much space deleting it would \
              free.",
             true,
         ));
@@ -552,17 +601,105 @@ fn join(parent: &str, name: &str) -> String {
     }
 }
 
-struct Tools<'a>(&'a SpaceKnifeMcp);
+/// A path as given, made plain: Windows' `\\?\C:\…` is `C:\…`.
+fn plain_path(p: &str) -> String {
+    let p = p.trim();
+    if cfg!(windows)
+        && let Some(rest) = p.strip_prefix(r"\\?\").or_else(|| p.strip_prefix("//?/"))
+        && rest.as_bytes().get(1) == Some(&b':')
+    {
+        return rest.to_owned();
+    }
+    p.to_owned()
+}
 
-impl Tools<'_> {
-    async fn call(&self, method: &str, params: Value) -> RpcResult<Value> {
-        self.0.call(method, params).await
+/// A path the tools may open on disk: not a network one. On Windows, opening
+/// `\\server\share` signs in to that computer with the user's account, unasked (a path planted
+/// in what an assistant reads would send the user's credentials out); a share the user mapped
+/// to a drive letter is theirs to scan.
+fn local_path(p: &str) -> RpcResult<String> {
+    let p = plain_path(p);
+    let network = cfg!(windows)
+        && ["\\\\", "//", "\\/", "/\\"]
+            .iter()
+            .any(|start| p.starts_with(start));
+    if network {
+        return Err(RpcError::invalid_params(format!(
+            "{p} is a network path: SpaceKnife does not open those for an assistant (Windows \
+             would sign in to that computer with the user's account). Map the share to a drive \
+             letter, or scan it in the app."
+        )));
+    }
+    Ok(p)
+}
+
+/// Two paths of the same folder, as the system compares them (roughly: case on Windows only).
+fn same_path(a: &str, b: &str) -> bool {
+    let norm = |s: &str| {
+        let t = plain_path(s);
+        let t = t.trim_end_matches(['\\', '/']);
+        if cfg!(windows) {
+            t.replace('/', "\\").to_lowercase()
+        } else {
+            t.to_owned()
+        }
+    };
+    norm(a) == norm(b)
+}
+
+/// One tool call: its session, and the service it belongs to.
+struct Tools {
+    mcp: SpaceKnifeMcp,
+    session: Arc<Session>,
+}
+
+impl Tools {
+    async fn dispatch(&self, name: &str, args: Value) -> RpcResult<Value> {
+        match name {
+            "list_drives" => self.list_drives().await,
+            "scan" => self.scan(parse(args)?).await,
+            "scan_status" => self.scan_status(parse(args)?).await,
+            "list_scans" => self.list_scans().await,
+            "describe" => self.describe(parse(args)?).await,
+            "list_children" => self.list_children(parse(args)?).await,
+            "find" => self.find(parse(args)?).await,
+            "cleanup_candidates" => self.cleanup_candidates(parse(args)?).await,
+            "list_snapshots" => self.list_snapshots().await,
+            "open_snapshot" => self.open_snapshot(parse(args)?).await,
+            "close_scan" => self.close_scan(parse(args)?).await,
+            "stage_for_deletion" => self.stage_for_deletion(parse(args)?).await,
+            "deletion_basket" => self.deletion_basket().await,
+            _ => Err(RpcError::invalid_params(format!("unknown tool {name}"))),
+        }
     }
 
-    /// The node at `path` of a scan (None: its first root), with its path.
-    async fn resolve(&self, scan_id: &str, path: Option<&str>) -> RpcResult<(Value, String)> {
+    async fn call(&self, method: &str, params: Value) -> RpcResult<Value> {
+        self.mcp.call(&self.session, method, params).await
+    }
+
+    fn server(&self) -> &Arc<Server> {
+        &self.mcp.inner.server
+    }
+
+    fn scan_handle(&self, scan_id: &str) -> RpcResult<Arc<crate::scans::ScanHandle>> {
+        self.server()
+            .scans
+            .lookup(scan_id)
+            .ok_or_else(|| RpcError::invalid_params(format!("no scan {scan_id}")))
+    }
+
+    /// The node at `path` of a scan, with its path. Without a path: the scan's root; a scan of
+    /// several roots is taken whole (node 0, every root) when `whole`, else the roots are named
+    /// for the assistant to pick one.
+    async fn resolve(
+        &self,
+        scan_id: &str,
+        path: Option<&str>,
+        whole: bool,
+    ) -> RpcResult<(Value, String)> {
         match path.filter(|p| !p.trim().is_empty()) {
             Some(p) => {
+                let p = plain_path(p);
                 let r = self
                     .call("tree.find", json!({"scan_id": scan_id, "path": p}))
                     .await?;
@@ -579,7 +716,7 @@ impl Tools<'_> {
                     )
                     .await?["path"]
                     .as_str()
-                    .unwrap_or(p)
+                    .unwrap_or(&p)
                     .to_owned();
                 Ok((r["node"].clone(), path))
             }
@@ -587,20 +724,26 @@ impl Tools<'_> {
                 let st = self
                     .call("scan.status", json!({"scan_id": scan_id}))
                     .await?;
-                let root = st["roots"]
-                    .get(0)
-                    .cloned()
-                    .ok_or_else(|| RpcError::invalid_params("the scan has no root"))?;
-                let node = self
-                    .call(
-                        "tree.node",
-                        json!({"scan_id": scan_id, "node": root["node"]}),
-                    )
-                    .await?;
-                Ok((
-                    node["node"].clone(),
-                    root["path"].as_str().unwrap_or("").to_owned(),
-                ))
+                let roots = st["roots"].as_array().cloned().unwrap_or_default();
+                let names: Vec<&str> = roots.iter().filter_map(|r| r["path"].as_str()).collect();
+                match roots.len() {
+                    0 => Err(RpcError::invalid_params("the scan has no root")),
+                    1 => {
+                        let node = self
+                            .call(
+                                "tree.node",
+                                json!({"scan_id": scan_id, "node": roots[0]["node"]}),
+                            )
+                            .await?;
+                        Ok((node["node"].clone(), names.join("")))
+                    }
+                    _ if whole => Ok((json!({"id": 0, "kind": "dir"}), names.join(", "))),
+                    n => Err(RpcError::invalid_params(format!(
+                        "scan {scan_id} has {n} roots ({}): give the path of one of them, or a \
+                         path inside one",
+                        names.join(", ")
+                    ))),
+                }
             }
         }
     }
@@ -641,20 +784,64 @@ impl Tools<'_> {
         if a.paths.is_empty() {
             return Err(RpcError::invalid_params("give at least one path to scan"));
         }
+        let paths = a
+            .paths
+            .iter()
+            .map(|p| local_path(p))
+            .collect::<RpcResult<Vec<String>>>()?;
+        let mut notes: Vec<&str> = Vec::new();
         let method = match a.method.as_deref().unwrap_or("hard") {
             "hard" => "hard",
-            "auto" => "auto",
+            // the quick scan only where it asks nothing: an assistant never brings up the
+            // administrator prompt (again and again, until the user gives in)
+            "auto" if self.server().scans.mft_ready() => "auto",
+            "auto" => {
+                notes.push(
+                    "The quick scan (auto) needs administrator rights SpaceKnife doesn't have \
+                     now: every folder is listed instead.",
+                );
+                "hard"
+            }
             other => {
                 return Err(RpcError::invalid_params(format!(
                     "method {other:?}: use \"hard\" or \"auto\""
                 )));
             }
         };
-        let st = self
-            .call("scan.start", json!({"roots": a.paths, "method": method}))
-            .await?;
+        // the same paths already being scanned (an earlier call that gave up waiting): that scan
+        let open = self.call("scan.list", json!({})).await?;
+        let running = open["scans"].as_array().and_then(|scans| {
+            scans
+                .iter()
+                .find(|s| {
+                    let roots = s["roots"].as_array().cloned().unwrap_or_default();
+                    (s["state"] == "scanning" || s["state"] == "queued")
+                        && roots.len() == paths.len()
+                        && paths.iter().all(|p| {
+                            roots
+                                .iter()
+                                .any(|r| same_path(r["path"].as_str().unwrap_or(""), p))
+                        })
+                })
+                .cloned()
+        });
+        let st = match running {
+            Some(st) => st,
+            None => {
+                // not saved as a snapshot: an assistant's scans would push the user's own
+                // snapshots of the same folders out (only so many are kept per folder)
+                let st = self
+                    .call(
+                        "scan.start",
+                        json!({"roots": paths, "method": method, "auto_snapshot": false}),
+                    )
+                    .await?;
+                let id = st["scan_id"].as_str().unwrap_or_default().to_owned();
+                self.mcp.inner.opened.lock().insert(id);
+                st
+            }
+        };
         let id = st["scan_id"].as_str().unwrap_or_default().to_owned();
-        self.0.inner.opened.lock().insert(id.clone());
         let wait = a
             .wait_seconds
             .unwrap_or(SCAN_WAIT_DEFAULT)
@@ -665,7 +852,17 @@ impl Tools<'_> {
             tokio::time::sleep(Duration::from_millis(500)).await;
             st = self.call("scan.status", json!({"scan_id": id})).await?;
         }
-        Ok(scan_json(&st))
+        let mut out = scan_json(&st);
+        if st["state"] == "scanning" || st["state"] == "queued" {
+            notes.push(
+                "Still scanning: ask scan_status with this scan_id (scanning the same paths again \
+                 waits for this scan too).",
+            );
+        }
+        if !notes.is_empty() {
+            out["note"] = json!(notes.join(" "));
+        }
+        Ok(out)
     }
 
     async fn scan_status(&self, a: ScanIdArgs) -> RpcResult<Value> {
@@ -685,7 +882,7 @@ impl Tools<'_> {
     }
 
     async fn describe(&self, a: DescribeArgs) -> RpcResult<Value> {
-        let (node, path) = self.resolve(&a.scan_id, a.path.as_deref()).await?;
+        let (node, path) = self.resolve(&a.scan_id, a.path.as_deref(), false).await?;
         let id = node["id"].clone();
         let top = a.top.unwrap_or(10).min(100);
         let s = self
@@ -695,6 +892,15 @@ impl Tools<'_> {
             )
             .await?;
         let mut out = node_json(&s["node"], Some(path.clone()));
+        // the folder the files' places are given from: a file's own (its largest file is itself)
+        let base = if node["kind"] == "dir" {
+            path.clone()
+        } else {
+            std::path::Path::new(&path)
+                .parent()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
         let files: Vec<Value> = s["top_files"]
             .as_array()
             .map(|f| {
@@ -702,9 +908,9 @@ impl Tools<'_> {
                     .map(|t| {
                         let rel = t["rel_parent"].as_str().unwrap_or("");
                         let parent = if rel.is_empty() {
-                            path.clone()
+                            base.clone()
                         } else {
-                            join(&path, rel)
+                            join(&base, rel)
                         };
                         let name = t["node"]["name"].as_str().unwrap_or("");
                         let mut v = node_json(&t["node"], Some(join(&parent, name)));
@@ -758,7 +964,7 @@ impl Tools<'_> {
 
     /// What SpaceKnife's insight rules say about a node.
     async fn insight(&self, scan_id: &str, node: &Value) -> Option<Value> {
-        let h = self.0.inner.server.scans.lookup(scan_id)?;
+        let h = self.server().scans.lookup(scan_id)?;
         let id = node["id"].as_u64()? as u32;
         crate::compute::compute(move || {
             let nodes = h.store.read();
@@ -773,7 +979,7 @@ impl Tools<'_> {
     }
 
     async fn list_children(&self, a: ChildrenArgs) -> RpcResult<Value> {
-        let (node, path) = self.resolve(&a.scan_id, a.path.as_deref()).await?;
+        let (node, path) = self.resolve(&a.scan_id, a.path.as_deref(), false).await?;
         if node["kind"] != "dir" {
             return Err(RpcError::invalid_params(format!("{path} is not a folder")));
         }
@@ -815,126 +1021,58 @@ impl Tools<'_> {
                 serde_json::to_string(d).unwrap_or_default()
             )));
         }
-        let sort = match a.sort.as_deref().unwrap_or("size") {
-            s @ ("size" | "name" | "count") => s,
+        let by_name = match a.sort.as_deref().unwrap_or("size") {
+            "size" => false,
+            "name" => true,
             other => {
                 return Err(RpcError::invalid_params(format!(
-                    "sort {other:?}: use \"size\", \"name\" or \"count\""
+                    "sort {other:?}: use \"size\" or \"name\""
                 )));
             }
         };
         let limit = a.limit.unwrap_or(ROWS_DEFAULT).clamp(1, ROWS_MAX) as usize;
-        let offset = a.offset.unwrap_or(0) as usize;
+        let offset = (a.offset.unwrap_or(0) as usize).min(FIND_OFFSET_MAX);
+        let h = self.scan_handle(&a.scan_id)?;
+        let (node, under) = self.resolve(&a.scan_id, a.path.as_deref(), true).await?;
+        let top = node["id"].as_u64().unwrap_or(0) as u32;
+        // the filter as a view applies it (the user's file classes and tags included); the
+        // matches are read from its result, every one of them, not from a drawn frame (which
+        // folds what it does not draw into the blocks around it)
         let v = self
             .call(
                 "view.open",
                 json!({"scan_id": a.scan_id,
-                       "viewport": {"width": 1024, "height": 768, "dpr": 1}}),
+                       "viewport": {"width": 64, "height": 64, "dpr": 1}}),
             )
             .await?;
         let view_id = v["state"]["view_id"]
             .as_str()
             .unwrap_or_default()
             .to_owned();
-        let result = self.find_in(&view_id, &a, sort, offset, limit).await;
-        let _ = self.call("view.close", json!({"view_id": view_id})).await;
-        result
-    }
-
-    async fn find_in(
-        &self,
-        view_id: &str,
-        a: &FindArgs,
-        sort: &str,
-        offset: usize,
-        limit: usize,
-    ) -> RpcResult<Value> {
-        self.call("view.filter", json!({"view_id": view_id, "text": a.query}))
-            .await?;
-        let h = self
-            .0
-            .inner
-            .server
-            .scans
-            .lookup(&a.scan_id)
-            .ok_or_else(|| RpcError::invalid_params(format!("no scan {}", a.scan_id)))?;
-        let scope = match a.path.as_deref().filter(|p| !p.trim().is_empty()) {
-            Some(p) => Some(
-                self.resolve(&a.scan_id, Some(p)).await?.0["id"]
-                    .as_u64()
-                    .unwrap_or(0) as u32,
-            ),
-            None => None,
+        let found = match self
+            .call("view.filter", json!({"view_id": view_id, "text": a.query}))
+            .await
+        {
+            Ok(_) => match self.server().views.lookup(&view_id) {
+                Some(host) => {
+                    crate::compute::compute(move || matches(&h, &host, top, by_name, offset, limit))
+                        .await
+                        .and_then(|r| r)
+                }
+                None => Err(RpcError::internal("the view went away")),
+            },
+            Err(e) => Err(e),
         };
-        let mut rows: Vec<Value> = Vec::new();
-        let mut skipped = 0usize;
-        let mut at = 0u32;
-        let mut summary = Value::Null;
-        // whole pages until enough rows (under `scope`) are found
-        'pages: loop {
-            let r = self
-                .call(
-                    "view.results",
-                    json!({"view_id": view_id, "sort": sort, "offset": at, "limit": ROWS_MAX}),
-                )
-                .await?;
-            if summary.is_null() {
-                let alloc = r["alloc"].as_i64().unwrap_or(0);
-                summary = json!({"matches": r["total"], "files": r["files"],
-                                 "size_on_disk": alloc, "size_on_disk_text": size_text(alloc)});
-            }
-            let page = r["rows"].as_array().cloned().unwrap_or_default();
-            if page.is_empty() {
-                break;
-            }
-            at += page.len() as u32;
-            let ids: Vec<u32> = page
-                .iter()
-                .map(|r| r["node"].as_u64().unwrap_or(0) as u32)
-                .collect();
-            let h2 = h.clone();
-            let places = crate::compute::compute(move || placed(&h2, &ids, scope)).await?;
-            for (row, (path, inside)) in page.iter().zip(places) {
-                if !inside {
-                    continue;
-                }
-                if skipped < offset {
-                    skipped += 1;
-                    continue;
-                }
-                let alloc = row["alloc"].as_i64().unwrap_or(0);
-                let mut v = json!({"path": path, "name": row["name"], "kind": row["kind"],
-                                   "size_on_disk": alloc, "size_on_disk_text": size_text(alloc),
-                                   "logical_size": row["size"]});
-                if row["kind"] == "group" || row["kind"] == "rest" {
-                    // many small matches of one folder: the folder's path
-                    v["files"] = row["count"].clone();
-                }
-                rows.push(v);
-                if rows.len() >= limit {
-                    break 'pages;
-                }
-            }
-            if scope.is_none() && at as usize >= offset + limit {
-                break;
-            }
-        }
-        let mut out = json!({"query": a.query, "results": rows});
-        if scope.is_none() {
-            out["total"] = summary;
-        }
+        let _ = self.call("view.close", json!({"view_id": view_id})).await;
+        let mut out = found?;
+        out["query"] = json!(a.query);
+        out["under"] = json!(under);
         Ok(out)
     }
 
     async fn cleanup_candidates(&self, a: CleanupArgs) -> RpcResult<Value> {
-        let (node, path) = self.resolve(&a.scan_id, a.path.as_deref()).await?;
-        let h = self
-            .0
-            .inner
-            .server
-            .scans
-            .lookup(&a.scan_id)
-            .ok_or_else(|| RpcError::invalid_params(format!("no scan {}", a.scan_id)))?;
+        let (node, path) = self.resolve(&a.scan_id, a.path.as_deref(), true).await?;
+        let h = self.scan_handle(&a.scan_id)?;
         let top = node["id"].as_u64().unwrap_or(0) as u32;
         let limit = a.limit.unwrap_or(30).clamp(1, 200) as usize;
         let found = crate::compute::compute(move || cleanup_walk(&h, top, limit))
@@ -967,22 +1105,35 @@ impl Tools<'_> {
     }
 
     async fn open_snapshot(&self, a: SnapshotArgs) -> RpcResult<Value> {
-        let st = self.call("snapshot.load", json!({"path": a.path})).await?;
+        // only SpaceKnife's own snapshots: a file elsewhere could be anyone's, with names and
+        // sizes made up (and on Windows a network path signs in to that computer)
+        let path = local_path(&a.path)?;
+        let listed = self.call("snapshot.list", json!({})).await?;
+        let known = listed["snapshots"].as_array().is_some_and(|s| {
+            s.iter()
+                .any(|x| same_path(x["path"].as_str().unwrap_or(""), &path))
+        });
+        if !known {
+            return Err(RpcError::invalid_params(format!(
+                "{path} is not one of SpaceKnife's snapshots: open one `list_snapshots` lists"
+            )));
+        }
+        let st = self.call("snapshot.load", json!({"path": path})).await?;
         let id = st["scan_id"].as_str().unwrap_or_default().to_owned();
-        self.0.inner.opened.lock().insert(id);
+        self.mcp.inner.opened.lock().insert(id);
         Ok(scan_json(&st))
     }
 
     async fn close_scan(&self, a: ScanIdArgs) -> RpcResult<Value> {
-        let mine = self.0.inner.opened.lock().contains(&a.scan_id);
-        if self.0.inner.mode == Mode::App && !mine {
+        let mine = self.mcp.inner.opened.lock().contains(&a.scan_id);
+        if self.mcp.inner.mode == Mode::App && !mine {
             return Err(RpcError::invalid_params(
                 "this scan was opened in the app: only the user closes it",
             ));
         }
         self.call("scan.close", json!({"scan_id": a.scan_id}))
             .await?;
-        self.0.inner.opened.lock().remove(&a.scan_id);
+        self.mcp.inner.opened.lock().remove(&a.scan_id);
         Ok(json!({"closed": a.scan_id}))
     }
 
@@ -990,22 +1141,43 @@ impl Tools<'_> {
         if a.paths.is_empty() {
             return Err(RpcError::invalid_params("give the paths to stage"));
         }
-        let mut nodes = Vec::new();
-        let mut missing = Vec::new();
-        for p in &a.paths {
-            let r = self
-                .call("tree.find", json!({"scan_id": a.scan_id, "path": p}))
-                .await?;
-            match r["node"]["id"].as_u64() {
-                Some(id) => nodes.push(id),
-                None => missing.push(p.clone()),
+        let h = self.scan_handle(&a.scan_id)?;
+        // the ids go with the numbering they were read in: a tree renumbered meanwhile (compacted
+        // after many changes, or replaced by a quick scan) is refused, and read again once
+        let mut attempt = 0;
+        let (r, missing) = loop {
+            let generation = h.store.generation();
+            let mut nodes = Vec::new();
+            let mut missing = Vec::new();
+            for p in &a.paths {
+                let p = plain_path(p);
+                let r = self
+                    .call("tree.find", json!({"scan_id": a.scan_id, "path": p}))
+                    .await?;
+                match r["node"]["id"].as_u64() {
+                    Some(id) => nodes.push(id),
+                    None => missing.push(p),
+                }
             }
-        }
+            if nodes.is_empty() {
+                break (None, missing);
+            }
+            match self
+                .call(
+                    "basket.add",
+                    json!({"scan_id": a.scan_id, "nodes": nodes, "generation": generation}),
+                )
+                .await
+            {
+                Ok(r) => break (Some(r), missing),
+                Err(_) if attempt == 0 && h.store.generation() != generation => {
+                    attempt += 1;
+                }
+                Err(e) => return Err(e),
+            }
+        };
         let mut out = json!({});
-        if !nodes.is_empty() {
-            let r = self
-                .call("basket.add", json!({"scan_id": a.scan_id, "nodes": nodes}))
-                .await?;
+        if let Some(r) = r {
             let state = &r["state"];
             out = json!({"added": r["added"], "merged": r["merged"],
                          "already_covered": r["absorbed"],
@@ -1050,18 +1222,93 @@ fn basket_json(state: &Value) -> Value {
     out
 }
 
-/// The path of each node and whether it is `scope` or below it (no scope: everything is).
-fn placed(h: &crate::scans::ScanHandle, ids: &[u32], scope: Option<u32>) -> Vec<(String, bool)> {
+/// The files below `top` that a view's filter matches: the page `offset..offset + limit`,
+/// largest first (or by name), and how many match in all.
+fn matches(
+    h: &crate::scans::ScanHandle,
+    host: &crate::views::ViewHost,
+    top: u32,
+    by_name: bool,
+    offset: usize,
+    limit: usize,
+) -> RpcResult<Value> {
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+    let Some(result) = host.view.lock().filter.result.clone() else {
+        return Err(RpcError::invalid_params(
+            "the query has no condition: it would match every file",
+        ));
+    };
     let nodes = h.store.read();
-    ids.iter()
-        .map(|&n| {
-            if n as usize >= nodes.len() {
-                return (String::new(), false);
+    let (count, alloc, size) = if (top as usize) < nodes.len() {
+        result.totals(top)
+    } else {
+        (0, 0, 0)
+    };
+    // the best offset + limit, kept as the walk goes (only into folders that hold a match)
+    let keep = offset + limit;
+    let mut largest: BinaryHeap<Reverse<(i64, Reverse<u32>)>> = BinaryHeap::new();
+    let mut first: BinaryHeap<(String, u32)> = BinaryHeap::new();
+    let mut stack = vec![top];
+    while let Some(n) = stack.pop() {
+        let i = n as usize;
+        if i >= result.n || i >= nodes.len() || result.count[i] == 0 {
+            continue;
+        }
+        if result.matched[i] {
+            if by_name {
+                first.push((nodes.name(n).to_lowercase(), n));
+                if first.len() > keep {
+                    first.pop();
+                }
+            } else {
+                largest.push(Reverse((nodes.alloc(n), Reverse(n))));
+                if largest.len() > keep {
+                    largest.pop();
+                }
             }
-            let inside = scope.is_none_or(|s| n == s || nodes.ancestors(n).any(|a| a == s));
-            (nodes.path_printable(n), inside)
+        }
+        if nodes.is_dir(n) {
+            stack.extend(nodes.children(n));
+        }
+    }
+    let ordered: Vec<u32> = if by_name {
+        first
+            .into_sorted_vec()
+            .into_iter()
+            .map(|(_, n)| n)
+            .collect()
+    } else {
+        largest
+            .into_sorted_vec()
+            .into_iter()
+            .map(|Reverse((_, Reverse(n)))| n)
+            .collect()
+    };
+    let rows: Vec<Value> = ordered
+        .into_iter()
+        .skip(offset)
+        .map(|n| {
+            let (logical, on_disk) = nodes.effective_size(n);
+            let mut v = json!({"path": nodes.path_printable(n), "name": nodes.name(n),
+                               "size_on_disk": on_disk, "size_on_disk_text": size_text(on_disk),
+                               "logical_size": logical});
+            if nodes.mtime(n) > 0 {
+                v["modified"] = unix_time(nodes.mtime(n) as i64);
+            }
+            v
         })
-        .collect()
+        .collect();
+    let more = offset + rows.len() < count as usize;
+    Ok(json!({
+        "matching_files": count,
+        "matching_size_on_disk": alloc,
+        "matching_size_on_disk_text": size_text(alloc),
+        "matching_logical_size": size,
+        "offset": offset,
+        "results": rows,
+        "more": more,
+    }))
 }
 
 fn insight_json(i: &sk_core::insights::Insight) -> Value {
@@ -1091,7 +1338,12 @@ fn cleanup_walk(h: &crate::scans::ScanHandle, top: u32, limit: usize) -> Vec<Val
         return Vec::new();
     }
     let mut found: Vec<(i64, Value)> = Vec::new();
-    let mut queue: VecDeque<u32> = VecDeque::from([top]);
+    // node 0 is above the roots of a scan (no folder of its own): its roots, then
+    let mut queue: VecDeque<u32> = if top == 0 {
+        nodes.roots().collect()
+    } else {
+        VecDeque::from([top])
+    };
     let mut seen = 0usize;
     while let Some(n) = queue.pop_front() {
         seen += 1;

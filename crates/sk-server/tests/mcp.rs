@@ -241,6 +241,140 @@ fn the_cli_answers_an_assistant_over_stdio() {
     assert!(root.join("media/movie.iso").is_file());
 }
 
+/// What the error text of a tool's answer says.
+fn error_of(r: &Value) -> String {
+    assert_eq!(r["isError"], true, "an error: {r}");
+    r["content"][0]["text"].as_str().unwrap_or("").to_owned()
+}
+
+/// Beyond the simple cases: a file far below what a drawn frame shows, a file described, a scan
+/// of two roots, arguments a tool can't use (its error, with why), snapshots, network paths.
+#[test]
+fn the_tools_hold_up_beyond_the_simple_cases() {
+    let tmp = tempfile::tempdir().unwrap();
+    let one = tmp.path().join("one");
+    let two = tmp.path().join("two");
+    make_tree(
+        &one,
+        &[
+            ("a/b/c/d/e/f/g/h/deep.log", 5_000),
+            ("a/top.log", 10),
+            ("proj/node_modules/x/i.js", 50_000),
+        ],
+    );
+    make_tree(
+        &two,
+        &[("web/node_modules/y/j.js", 70_000), ("notes.txt", 10)],
+    );
+    let mut m = Stdio1::spawn(&tmp.path().join("home"));
+    m.request(
+        "initialize",
+        json!({"protocolVersion": "2025-11-25", "capabilities": {},
+               "clientInfo": {"name": "test", "version": "0"}}),
+    );
+    m.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+
+    // one path given as a string
+    let scan = m.tool(
+        "scan",
+        json!({"paths": one.to_string_lossy(), "wait_seconds": 120}),
+    );
+    assert_eq!(scan["structuredContent"]["state"], "done", "{scan}");
+    let id = scan["structuredContent"]["scan_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // a match deep below the folder asked about (a drawn frame folds it into a block above)
+    let deep = m.tool(
+        "find",
+        json!({"scan_id": id, "query": "*.log", "path": one.join("a/b/c/d/e/f").to_string_lossy()}),
+    )["structuredContent"]
+        .clone();
+    assert_eq!(deep["matching_files"], 1, "{deep}");
+    let p = deep["results"][0]["path"].as_str().unwrap();
+    assert!(p.ends_with("deep.log") && Path::new(p).is_file(), "{deep}");
+    let all = m.tool(
+        "find",
+        json!({"scan_id": id, "query": "*.log", "sort": "name"}),
+    )["structuredContent"]
+        .clone();
+    assert_eq!(all["matching_files"], 2, "{all}");
+    assert_eq!(all["results"][0]["name"], "deep.log", "by name: {all}");
+    let page = m.tool(
+        "find",
+        json!({"scan_id": id, "query": "*.log", "offset": 1, "limit": 1}),
+    )["structuredContent"]
+        .clone();
+    assert_eq!(page["results"].as_array().unwrap().len(), 1, "{page}");
+    assert_eq!(page["more"], false, "{page}");
+
+    // a file described: its largest file is itself, at its own path
+    let file = one.join("a/b/c/d/e/f/g/h/deep.log");
+    let d = m.tool(
+        "describe",
+        json!({"scan_id": id, "path": file.to_string_lossy()}),
+    )["structuredContent"]
+        .clone();
+    let largest = d["largest_files"][0]["path"].as_str().unwrap();
+    assert!(
+        largest.matches("deep.log").count() == 1 && Path::new(largest).is_file(),
+        "{d}"
+    );
+
+    // a scan of two roots: taken whole for cleanup; describe asks for one of them
+    let both = m.tool(
+        "scan",
+        json!({"paths": [one.to_string_lossy(), two.to_string_lossy()], "wait_seconds": 120}),
+    );
+    let id2 = both["structuredContent"]["scan_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(id2, id);
+    let c = m.tool("cleanup_candidates", json!({"scan_id": id2}))["structuredContent"].clone();
+    let found: Vec<&str> = c["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["path"].as_str().unwrap())
+        .collect();
+    // (under the system's temporary folder, a root may itself be the candidate)
+    assert!(
+        found.iter().any(|p| Path::new(p).starts_with(&one))
+            && found.iter().any(|p| Path::new(p).starts_with(&two)),
+        "both roots: {c}"
+    );
+    let pick = error_of(&m.tool("describe", json!({"scan_id": id2})));
+    assert!(pick.contains("2 roots"), "{pick}");
+
+    // arguments a tool can't use: its error, with why (not the protocol's)
+    let bad = m.tool("describe", json!({"scan_id": id, "depth": 3}));
+    assert!(error_of(&bad).contains("depth"), "{bad}");
+    // something added to a call of a tool without arguments is no matter
+    let drives = m.tool("list_drives", json!({"random_string": "x"}));
+    assert_ne!(drives["isError"], true, "{drives}");
+
+    // an assistant's scans are not saved as snapshots; only SpaceKnife's snapshots open
+    let snaps = m.tool("list_snapshots", json!({}))["structuredContent"]["snapshots"].clone();
+    assert_eq!(snaps.as_array().unwrap().len(), 0, "{snaps}");
+    let fake = m.tool(
+        "open_snapshot",
+        json!({"path": one.join("a/top.log").to_string_lossy()}),
+    );
+    assert!(error_of(&fake).contains("not one of SpaceKnife's snapshots"));
+
+    // a network path is never opened (Windows would sign in to that computer)
+    if cfg!(windows) {
+        let unc = m.tool(
+            "scan",
+            json!({"paths": "\\\\example.invalid\\share", "wait_seconds": 0}),
+        );
+        assert!(error_of(&unc).contains("network path"), "{unc}");
+    }
+    m.finish();
+}
+
 #[test]
 fn the_cli_speaks_the_stateless_protocol_too() {
     let tmp = tempfile::tempdir().unwrap();
@@ -322,8 +456,31 @@ fn free_port() -> u16 {
         .port()
 }
 
+/// One test, in order: the servers of this test binary share one settings file, and a server
+/// that sees it change applies it (another test turning the setting on or off would move or stop
+/// this one's MCP server under it).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_apps_mcp_server_needs_the_setting_and_the_token() {
+    // tests' and `spaceknife-cli mcp`'s own backends: the setting on does not start it
+    {
+        let other = common::server().await;
+        let c = Client::open(&other.url).await;
+        c.ok(
+            "settings.update",
+            json!({"values": {"advanced.mcp_enabled": true, "advanced.mcp_port": free_port()}}),
+        )
+        .await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let st = c.ok("mcp.status", json!({})).await;
+        assert_eq!(st["running"], false, "{st}");
+        c.ok(
+            "settings.update",
+            json!({"values": {"advanced.mcp_enabled": false}}),
+        )
+        .await;
+        other.shutdown();
+    }
+
     let handle = common::server_tuned(
         ServeOptions {
             token: TOKEN.to_owned(),
@@ -490,27 +647,5 @@ async fn the_apps_mcp_server_needs_the_setting_and_the_token() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert!(closed, "the MCP server stops when the setting is off");
-    handle.shutdown();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_backend_that_is_not_the_apps_serves_no_mcp() {
-    // tests' and `spaceknife-cli mcp`'s own backends: the setting on does not start it
-    let handle = common::server().await;
-    let c = Client::open(&handle.url).await;
-    c.ok(
-        "settings.update",
-        json!({"values": {"advanced.mcp_enabled": true, "advanced.mcp_port": free_port()}}),
-    )
-    .await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    let st = c.ok("mcp.status", json!({})).await;
-    assert_eq!(st["running"], false, "{st}");
-    // settings are shared with the other tests' servers of this binary: back to the default
-    c.ok(
-        "settings.update",
-        json!({"values": {"advanced.mcp_enabled": false}}),
-    )
-    .await;
     handle.shutdown();
 }
