@@ -1,0 +1,181 @@
+# The download mirror: a published release's files copied to a Cloudflare R2 bucket and served
+# from the bucket's own domain (repository variable DOWNLOAD_BASE_URL). The website's download
+# buttons link there once the release's manifest.json is up (site/src/data/release.ts), so the
+# files come through Cloudflare's network, also where GitHub's file host is slow (mainland China).
+# GitHub keeps every release; the mirror keeps the newest KEEP (the newest and the one before it,
+# which a website built before this run still links to). docs/packaging.md section 9.
+#
+# Runs when a release is published or edited, and by hand for a tag: the release out before the
+# mirror was set up, or one the Release workflow published itself (a release made with the
+# workflow's token starts no workflow). Then rebuilds the website.
+#
+# Needs the secrets R2_ACCOUNT_ID, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY (an R2 API token with
+# Object Read & Write on this bucket only) and the variables R2_BUCKET and DOWNLOAD_BASE_URL
+# (R2_PREFIX, optional: a folder in the bucket, the one DOWNLOAD_BASE_URL serves). Without them it
+# says so in a notice and copies nothing.
+name: Download mirror
+
+on:
+  release:
+    types: [published, edited]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release's tag (vX.Y.Z); empty for the newest release
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: download-mirror
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    name: Copy the release to the download mirror
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write # rebuilds the website
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+      KEEP: "2"
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      # R2 takes the checksums S3 requires; aws-cli 2.23+ sends more by default
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+      BUCKET: ${{ vars.R2_BUCKET }}
+      PREFIX: ${{ vars.R2_PREFIX }}
+      BASE: ${{ vars.DOWNLOAD_BASE_URL }}
+    steps:
+      - name: Which release
+        id: which
+        run: |
+          set -euo pipefail
+          if [ -z "$R2_ACCOUNT_ID" ] || [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ] || [ -z "$BUCKET" ] || [ -z "$BASE" ]; then
+            echo "::notice::The download mirror is not set up (secrets R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY; variables R2_BUCKET, DOWNLOAD_BASE_URL): nothing copied"
+            echo "go=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # the releases the mirror keeps: the newest KEEP that are not drafts (the website links
+          # the newest)
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" \
+            | jq -r --argjson keep "$KEEP" '[.[] | select(.draft | not) | .tag_name] | .[:$keep] | .[]' > "$RUNNER_TEMP/keep.txt"
+          if [ ! -s "$RUNNER_TEMP/keep.txt" ]; then
+            echo "::error::No published release"
+            exit 1
+          fi
+          tag="${TAG:-$(head -n1 "$RUNNER_TEMP/keep.txt")}"
+          prefix="$PREFIX"
+          if [ -n "$prefix" ] && [ "${prefix%/}" = "$prefix" ]; then prefix="$prefix/"; fi
+          {
+            echo "tag=$tag"
+            echo "prefix=$prefix"
+            echo "endpoint=https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+            echo "base=${BASE%/}"
+          } >> "$GITHUB_OUTPUT"
+          if grep -qxF "$tag" "$RUNNER_TEMP/keep.txt"; then
+            echo "copy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::$tag is not one of the newest $KEEP releases: not copied"
+            echo "copy=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "go=true" >> "$GITHUB_OUTPUT"
+          echo "Keeping: $(tr '\n' ' ' < "$RUNNER_TEMP/keep.txt")"
+
+      - name: Download and check the release's files
+        if: steps.which.outputs.go == 'true' && steps.which.outputs.copy == 'true'
+        env:
+          RELEASE_TAG: ${{ steps.which.outputs.tag }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/files"
+          mkdir -p "$dir"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$dir"
+          cd "$dir"
+          # GitHub's digest of each file, and the release's own checksum files
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" \
+            | jq -r '.assets[] | select((.digest // "") | startswith("sha256:")) | "\(.digest[7:])  \(.name)"' > "$RUNNER_TEMP/digests.txt"
+          if [ -s "$RUNNER_TEMP/digests.txt" ]; then sha256sum --check --strict --quiet "$RUNNER_TEMP/digests.txt"; fi
+          for sums in SHA256SUMS*.txt; do
+            [ -e "$sums" ] || continue
+            sha256sum --check --strict --quiet "$sums"
+          done
+          # the manifest the website reads: every file with its size and SHA-256
+          for f in *; do
+            printf '%s\t%s\t%s\n' "$f" "$(stat -c %s "$f")" "$(sha256sum "$f" | cut -d' ' -f1)"
+          done | jq -R -s --arg tag "$RELEASE_TAG" \
+            '{tag: $tag, files: [split("\n")[] | select(length > 0) | split("\t") | {name: .[0], size: (.[1] | tonumber), sha256: .[2]}]}' \
+            > "$RUNNER_TEMP/manifest.json"
+          echo "$(jq '.files | length' "$RUNNER_TEMP/manifest.json") files, $(du -sh . | cut -f1)"
+
+      - name: Copy them to the bucket
+        if: steps.which.outputs.go == 'true' && steps.which.outputs.copy == 'true'
+        env:
+          RELEASE_TAG: ${{ steps.which.outputs.tag }}
+          AWS_ENDPOINT_URL: ${{ steps.which.outputs.endpoint }}
+          DEST: s3://${{ vars.R2_BUCKET }}/${{ steps.which.outputs.prefix }}${{ steps.which.outputs.tag }}/
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/files"
+          for f in *; do
+            case "$f" in
+              *.txt) type="text/plain; charset=utf-8" ;;
+              *) type="application/octet-stream" ;;
+            esac
+            aws s3 cp --only-show-errors --no-guess-mime-type --content-type "$type" \
+              --cache-control "public, max-age=86400" "$f" "$DEST$f"
+          done
+          # files a new version of the release no longer has
+          { aws s3 ls "$DEST" || true; } | awk '{print $4}' | while read -r name; do
+            [ -n "$name" ] && [ "$name" != manifest.json ] || continue
+            jq -e --arg n "$name" 'any(.files[]; .name == $n)' "$RUNNER_TEMP/manifest.json" > /dev/null \
+              || aws s3 rm --only-show-errors "$DEST$name"
+          done
+          # last: the website links the files once it is there
+          aws s3 cp --only-show-errors --no-guess-mime-type --content-type "application/json" \
+            --cache-control "public, max-age=300" "$RUNNER_TEMP/manifest.json" "${DEST}manifest.json"
+
+      - name: Remove older releases
+        if: steps.which.outputs.go == 'true'
+        env:
+          AWS_ENDPOINT_URL: ${{ steps.which.outputs.endpoint }}
+          ROOT: s3://${{ vars.R2_BUCKET }}/${{ steps.which.outputs.prefix }}
+        run: |
+          set -euo pipefail
+          # only folders named like a tag: anything else in the bucket is not this workflow's
+          { aws s3 ls "$ROOT" || true; } | sed -n 's|^ *PRE \(v[0-9][^/]*\)/$|\1|p' | while read -r old; do
+            grep -qxF "$old" "$RUNNER_TEMP/keep.txt" && continue
+            echo "Removing $old"
+            aws s3 rm --only-show-errors --recursive "$ROOT$old/"
+          done
+
+      - name: The download domain serves them
+        if: steps.which.outputs.go == 'true' && steps.which.outputs.copy == 'true'
+        env:
+          URL: ${{ steps.which.outputs.base }}/${{ steps.which.outputs.tag }}/
+          RELEASE_TAG: ${{ steps.which.outputs.tag }}
+        run: |
+          set -euo pipefail
+          # past any cached copy (the query is part of Cloudflare's cache key)
+          fresh="?run=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          curl -fsS --retry 3 --retry-delay 5 "${URL}manifest.json$fresh" -o "$RUNNER_TEMP/served.json"
+          cmp <(jq -S . "$RUNNER_TEMP/manifest.json") <(jq -S . "$RUNNER_TEMP/served.json")
+          # one file: its size as the manifest says
+          read -r name size < <(jq -r '.files | min_by(.size) | "\(.name) \(.size)"' "$RUNNER_TEMP/manifest.json")
+          got="$(curl -fsSI --retry 3 "$URL$name$fresh" | tr -d '\r' | awk 'tolower($1) == "content-length:" {print $2}' | tail -n1)"
+          if [ "$got" != "$size" ]; then
+            echo "::error::$URL$name: Content-Length ${got:-missing}, expected $size"
+            exit 1
+          fi
+          echo "Served at ${URL}"
+
+      - name: Rebuild the website
+        if: steps.which.outputs.go == 'true' && steps.which.outputs.copy == 'true'
+        run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main

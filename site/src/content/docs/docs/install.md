@@ -3,7 +3,7 @@ title: Install and upgrade
 description: Pick the right download for Windows, macOS or Linux, get past the first-launch checks, upgrade to a new version (also from 0.3.4) and uninstall.
 ---
 
-SpaceKnife is published on the [Releases page](https://github.com/DuskXi/SpaceKnife/releases). Each release has installers and portable archives for Windows, Linux and macOS, and SHA-256 checksum files for all of them. The interface follows the system language (English or Simplified Chinese); change it any time in **Settings › General › Interface language**.
+Download SpaceKnife from the [website's download section](https://spaceknife.kaltsit.dev/#download) or from the [Releases page](https://github.com/DuskXi/SpaceKnife/releases) on GitHub: they are the same files, with the same SHA-256 checksums. The website serves the newest version through Cloudflare (not live yet, coming soon), often much faster where downloads from GitHub are slow (in mainland China, for example); GitHub has every version. Each release has installers and portable archives for Windows, Linux and macOS, and SHA-256 checksum files for all of them. The interface follows the system language (English or Simplified Chinese); change it any time in **Settings › General › Interface language**.
 
 ## Which file to download
 

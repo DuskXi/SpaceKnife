@@ -85,6 +85,7 @@ export interface Content {
     copied: string;
     allReleases: string;
     checksums: string;
+    github: string; // under a file the download mirror serves: the same file on GitHub
     prerelease: string;
     mac: string; // once a release has the dmgs
     macNone: string;
@@ -181,6 +182,7 @@ export const content: Record<Lang, Content> = {
       copied: "Copied",
       allReleases: "All releases",
       checksums: "SHA256SUMS.txt",
+      github: "Also on GitHub",
       prerelease: "This is a pre-release: the installers are not code-signed yet, so Windows SmartScreen asks once (More info › Run anyway).",
       mac: "macOS: not notarized yet, so allow it once at the first launch (System Settings › Privacy & Security › Open Anyway).",
       macNone: "macOS is not supported yet.",
@@ -302,6 +304,7 @@ export const content: Record<Lang, Content> = {
       copied: "已复制",
       allReleases: "全部版本",
       checksums: "SHA256SUMS.txt",
+      github: "也可从 GitHub 下载",
       prerelease: "这是预发布版：安装包还没有代码签名，Windows 第一次运行时 SmartScreen 会提示一次（更多信息 › 仍要运行）。",
       mac: "macOS 版还没经过苹果公证：第一次打开时要在「系统设置 › 隐私与安全性」里点「仍要打开」。",
       macNone: "暂不支持 macOS。",

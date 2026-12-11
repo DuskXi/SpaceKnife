@@ -818,6 +818,18 @@ html[data-os="windows"] .dl:not(.dl-windows) .btn.primary {
   overflow-wrap: anywhere;
 }
 
+/* the same file on GitHub, under one the download mirror serves */
+.dl-alt {
+  align-self: flex-start;
+  margin-top: -8px; /* with the file name above */
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.dl-alt:hover {
+  color: var(--accent);
+}
+
 .sha {
   display: flex;
   align-items: center;

@@ -3,7 +3,7 @@ title: 安装与升级
 description: Windows、macOS、Linux 各下载哪个文件，第一次打开要放行什么，怎么升级到新版本（包括从 0.3.4 升级），怎么卸载。
 ---
 
-SpaceKnife 发布在 [Releases 页面](https://github.com/DuskXi/SpaceKnife/releases)。每个版本都有 Windows、Linux、macOS 的安装包和便携包，以及它们的 SHA-256 校验文件。界面语言默认跟随系统（简体中文或英文），随时可以在「设置 › 常规 › 界面语言」里切换。
+从[网站的下载区](https://spaceknife.kaltsit.dev/zh/#download)或 GitHub 的 [Releases 页面](https://github.com/DuskXi/SpaceKnife/releases)下载 SpaceKnife：两边是同样的文件，SHA-256 校验和也一样。网站经 Cloudflare 提供最新的版本（暂未上线，近期将会上线），在从 GitHub 下载很慢的地方（比如中国大陆）通常快得多；GitHub 上有全部版本。每个版本都有 Windows、Linux、macOS 的安装包和便携包，以及它们的 SHA-256 校验文件。界面语言默认跟随系统（简体中文或英文），随时可以在「设置 › 常规 › 界面语言」里切换。
 
 ## 下载哪个文件
 
