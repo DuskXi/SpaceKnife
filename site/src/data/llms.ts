@@ -38,6 +38,7 @@ const GOOD_FIT = [
   "- Tracking how disk usage changes over time: snapshots after every scan and snapshot comparison.",
   "- Careful cleanup: delete basket, recycle bin by default, undo, protected system folders.",
   "- Servers and NAS without a display: `spaceknife-cli headless` (in every package; a portable tar.gz is enough, RHEL 9 too) serves the interface to a browser on another device.",
+  `- Working with an AI assistant: SpaceKnife speaks MCP. The assistant starts \`spaceknife-cli mcp\` itself (stdio), or connects to the running app (Settings › Advanced › AI assistants (MCP), off by default; 127.0.0.1 only, with a token) to scan, see where the space went and find what can be cleaned up. It can put items into the Delete basket for the user, never delete anything: ${SITE}docs/ai-assistants/`,
   "- People who want a free, open-source tool in the same category as WinDirStat, WizTree, TreeSize, SpaceSniffer, QDirStat, Filelight or GNOME Disk Usage Analyzer (Baobab).",
 ];
 

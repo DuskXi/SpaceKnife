@@ -2,8 +2,9 @@
 # from the bucket's own domain (repository variable DOWNLOAD_BASE_URL). The website's download
 # buttons link there once the release's manifest.json is up (site/src/data/release.ts), so the
 # files come through Cloudflare's network, also where GitHub's file host is slow (mainland China).
-# GitHub keeps every release; the mirror keeps the newest KEEP (the newest and the one before it,
-# which a website built before this run still links to). docs/packaging.md section 9.
+# GitHub keeps every release; the mirror keeps the newest KEEP (the newest and the one before it:
+# the pages built before the newest came out, until the new ones are deployed and in browsers'
+# caches, still link to it). docs/packaging.md section 9.
 #
 # Runs when a release is published or edited, and by hand for a tag: the release out before the
 # mirror was set up, or one the Release workflow published itself (a release made with the
@@ -28,8 +29,9 @@ on:
 permissions:
   contents: read
 
+# one group per release: in a shared group, a run waiting there is cancelled by the next one
 concurrency:
-  group: download-mirror
+  group: download-mirror-${{ inputs.tag || github.event.release.tag_name || 'newest' }}
   cancel-in-progress: false
 
 jobs:
@@ -149,8 +151,9 @@ jobs:
           ROOT: s3://${{ vars.R2_BUCKET }}/${{ steps.which.outputs.prefix }}
         run: |
           set -euo pipefail
-          # only folders named like a tag: anything else in the bucket is not this workflow's
-          { aws s3 ls "$ROOT" || true; } | sed -n 's|^ *PRE \(v[0-9][^/]*\)/$|\1|p' | while read -r old; do
+          # only folders named like a release tag (v<major>.<minor>.<patch>…): anything else in the
+          # bucket is not this workflow's
+          { aws s3 ls "$ROOT" || true; } | sed -n 's|^ *PRE \(v[0-9]\+\.[0-9]\+\.[0-9]\+[^/]*\)/$|\1|p' | while read -r old; do
             grep -qxF "$old" "$RUNNER_TEMP/keep.txt" && continue
             echo "Removing $old"
             aws s3 rm --only-show-errors --recursive "$ROOT$old/"

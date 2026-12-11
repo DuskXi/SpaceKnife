@@ -77,7 +77,7 @@ SpaceKnife 用嵌套树图实时展示每个文件夹、每个文件占了多少
 
 ## 下载
 
-安装包在 [Releases](https://github.com/DuskXi/SpaceKnife/releases)（目前是预发布版）；最新的版本也可以从[官网](https://spaceknife.kaltsit.dev/zh/#download)下载，经 Cloudflare 提供（暂未上线，近期将会上线），在从 GitHub 下载很慢的地方（比如国内）通常快得多。各系统的文件：
+安装包在 [Releases](https://github.com/DuskXi/SpaceKnife/releases)（目前是预发布版）；最新版本的主要安装包也可以从[官网](https://spaceknife.kaltsit.dev/zh/#download)下载，经 Cloudflare 提供（暂未上线，近期将会上线），在从 GitHub 下载很慢的地方（比如国内）通常快得多。各系统的文件：
 
 | 系统 | 文件 |
 |---|---|

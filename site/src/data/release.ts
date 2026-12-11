@@ -132,8 +132,11 @@ async function useMirror(release: Release): Promise<void> {
     return;
   }
   const folder = `${base}/${encodeURIComponent(release.tag)}/`;
+  // past any copy Cloudflare keeps (the query is part of its cache key): a 404 cached before the
+  // mirror had the release would otherwise keep this build on GitHub's files
+  const build = process.env.GITHUB_RUN_ID ?? String(Date.now());
   try {
-    const res = await fetch(`${folder}manifest.json`, { headers: { "User-Agent": "spaceknife-site" }, signal: AbortSignal.timeout(15000) });
+    const res = await fetch(`${folder}manifest.json?build=${encodeURIComponent(build)}`, { headers: { "User-Agent": "spaceknife-site" }, signal: AbortSignal.timeout(15000) });
     if (!res.ok) throw new Error(`manifest.json: HTTP ${res.status}`);
     const manifest = (await res.json()) as Manifest;
     if (manifest.tag !== release.tag) throw new Error(`manifest.json is ${manifest.tag}'s`);
@@ -142,7 +145,9 @@ async function useMirror(release: Release): Promise<void> {
     for (const a of Object.values(release.assets)) {
       const f = a && files.get(a.name);
       if (!a || !f || f.size !== a.size || (a.sha256 && f.sha256 !== a.sha256)) continue;
-      a.url = folder + encodeURIComponent(a.name);
+      // the query changes with the file: a file replaced under the same name is never served from
+      // a cached copy of the old one (Cloudflare's and the browser's caches key on it)
+      a.url = `${folder}${encodeURIComponent(a.name)}?v=${f.sha256.slice(0, 16)}`;
       linked++;
     }
     console.log(`[release] ${linked} of ${Object.keys(release.assets).length} files of ${release.tag} from the download mirror`);
