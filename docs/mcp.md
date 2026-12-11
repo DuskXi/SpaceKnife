@@ -37,12 +37,12 @@ SpaceKnife 通过 [MCP](https://modelcontextprotocol.io)（Model Context Protoco
 | 工具 | 作用 | 用到的协议方法 |
 |---|---|---|
 | `list_drives` | 本机的盘和卷：容量、已用、可用、文件系统、介质、是否系统盘 / 可移动 / 网络 | `volume.list` |
-| `scan` | 扫描文件夹或盘（只读），默认等 45 s（很多客户端一个请求只等 60 s；可设 0–3600），没扫完就返回进度、扫描 id 和提示。同一组路径已经在扫时（助手等不及、又调了一次）直接用那个扫描。`method` 默认 `hard`；`auto` 只在已经有管理员权限（或提权助手还在）时读整盘 NTFS 的 $MFT，从不为助手弹出授权，否则照常逐个文件夹列出。不自动保存快照（助手反复扫描会把用户自己同一文件夹的快照挤掉）。网络路径（`\\server\share`）不扫：Windows 会用用户的账号去登录那台电脑 | `scan.list`、`scan.start`、`scan.status` |
+| `scan` | 扫描文件夹或盘（只读），默认等 45 s（很多客户端一个请求只等 60 s；可设 0–3600），没扫完就返回进度、扫描 id 和提示。同一组路径已经在扫时（助手等不及、又调了一次）直接用那个扫描。`method` 默认 `auto`：已经有管理员权限（或提权助手还在）时读整盘 NTFS 的 $MFT（快得多，硬链接只算一次），从不为助手弹出授权，没有权限时照常逐个文件夹列出（`hard`；明确要了 `auto` 才附一句说明）。Windows 上逐个文件夹的扫描认不出硬链接（没有 inode，docs/manage.md），一个文件有几处链接就算几次：结果里的 `hard_links` 说明这一点，总量可能超过盘的已用空间。结果的 `items` 是文件数加文件夹数（后端的 `items` 是节点表的行数，实时监控追加新行、整理之前不减）。不自动保存快照（助手反复扫描会把用户自己同一文件夹的快照挤掉）。网络路径（`\\server\share`）不扫：Windows 会用用户的账号去登录那台电脑 | `scan.list`、`scan.start`、`scan.status` |
 | `scan_status`、`list_scans` | 扫描的状态和总量；打开着的扫描（应用内：包括用户打开的） | `scan.status`、`scan.list` |
-| `describe` | 一个路径：大小、文件和文件夹数、最大的文件、按类别的空间、最大的子项、它是什么、能不能清理、怎么清理。多根扫描不给路径时报错并列出各个根 | `tree.find`、`tree.summary`、`tree.children`、洞察规则 |
-| `list_children` | 文件夹的子项，按大小或名称，分页 | `tree.children` |
+| `describe` | 一个路径：大小、文件和文件夹数、最大的文件、按类别的空间（`by_class`：SpaceKnife 的文件类别，认得出的文件夹，如程序、游戏、代码仓库，里面的文件随它的类别）、最大的子项（没有子文件夹时不列，和最大的文件相同）、它是什么、能不能清理、怎么清理。对文件只给它自己和它的类别。多根扫描不给路径时报错并列出各个根 | `tree.find`、`tree.summary`、`tree.children`、洞察规则 |
+| `list_children` | 文件夹的子项，按大小或名称，分页；多根扫描不给路径时列出各个根 | `tree.children` |
 | `find` | 用过滤语法（[filter-syntax.md](filter-syntax.md)）查找文件，按大小或名称排序、分页，可限定在某个路径下，并给出全部匹配的文件数和大小。过滤式在一个临时视图上应用（用户的文件类别、标签照样算），结果直接从视图的过滤结果里沿「子树里有匹配」的节点收集：不经过画面，画不出来的深处的文件也一个不漏 | 临时视图上的 `view.filter`，`FilterResult` |
-| `cleanup_candidates` | 洞察规则（[insights.md](insights.md)）认得出、不是「保留」的文件夹，从大到小，带说明、清理方式和命令（只显示，不执行）；命中的文件夹不再往下看。不给路径时看整个扫描（多根扫描的每个根） | 洞察规则 |
+| `cleanup_candidates` | 洞察规则（[insights.md](insights.md)）认得出、不是「保留」的文件夹，从大到小，带说明、清理方式和命令（只显示，不执行）；命中的文件夹不再往下看。不给路径时看整个扫描（多根扫描的每个根）。可以按清理方式（`safe` / `tool` / `review`）筛选、分页（默认 15 条），给出全部候选的个数和大小；每种候选的长说明只在 `about` 里出现一次（同一段说明挂在每个 `node_modules`、`target` 下面，答复会大到客户端放不下） | 洞察规则 |
 | `list_snapshots`、`open_snapshot` | 保存的快照；把一个快照当作扫描打开。只打开 `list_snapshots` 列出的（别处的文件可能是谁都能伪造的名称和大小，网络路径还会让 Windows 去登录） | `snapshot.list`、`snapshot.load` |
 | `close_scan` | 关闭这个助手打开的扫描（应用内不能关用户打开的） | `scan.close` |
 | `stage_for_deletion`（仅应用内） | 把文件或文件夹放进删除篮；受保护的项照常被拒绝并给出原因。不删除任何东西。节点号随读到它们时树的编号（`generation`）一起交给删除篮：期间树重新编号了就被拒绝，重新查一次 | `tree.find`、`basket.add` |

@@ -309,18 +309,30 @@ fn the_tools_hold_up_beyond_the_simple_cases() {
     assert_eq!(page["results"].as_array().unwrap().len(), 1, "{page}");
     assert_eq!(page["more"], false, "{page}");
 
-    // a file described: its largest file is itself, at its own path
+    // a file described: itself, with its class (no list of largest files: that is itself)
     let file = one.join("a/b/c/d/e/f/g/h/deep.log");
     let d = m.tool(
         "describe",
         json!({"scan_id": id, "path": file.to_string_lossy()}),
     )["structuredContent"]
         .clone();
-    let largest = d["largest_files"][0]["path"].as_str().unwrap();
+    let at = d["path"].as_str().unwrap();
     assert!(
-        largest.matches("deep.log").count() == 1 && Path::new(largest).is_file(),
+        at.matches("deep.log").count() == 1 && Path::new(at).is_file(),
         "{d}"
     );
+    assert!(
+        d["class"].is_string() && d["largest_files"].is_null(),
+        "{d}"
+    );
+    // a folder with no folders in it: its largest files, not the same list twice
+    let h = m.tool(
+        "describe",
+        json!({"scan_id": id, "path": one.join("a/b/c/d/e/f/g/h").to_string_lossy()}),
+    )["structuredContent"]
+        .clone();
+    assert_eq!(h["largest_files"].as_array().unwrap().len(), 1, "{h}");
+    assert!(h["largest_items"].is_null(), "{h}");
 
     // a scan of two roots: taken whole for cleanup; describe asks for one of them
     let both = m.tool(
@@ -345,8 +357,31 @@ fn the_tools_hold_up_beyond_the_simple_cases() {
             && found.iter().any(|p| Path::new(p).starts_with(&two)),
         "both roots: {c}"
     );
+    assert!(
+        c["count"].as_u64().unwrap() >= 2 && c["about"].is_object(),
+        "{c}"
+    );
+    assert!(
+        c["candidates"][0]["why"].is_null(),
+        "explained once, under about: {c}"
+    );
+    let only = m.tool(
+        "cleanup_candidates",
+        json!({"scan_id": id2, "cleanup": "tool"}),
+    )["structuredContent"]
+        .clone();
+    assert!(
+        only["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|x| x["cleanup"] == "tool"),
+        "{only}"
+    );
     let pick = error_of(&m.tool("describe", json!({"scan_id": id2})));
     assert!(pick.contains("2 roots"), "{pick}");
+    let tops = m.tool("list_children", json!({"scan_id": id2}))["structuredContent"].clone();
+    assert_eq!(tops["roots"], 2, "the roots are the top level: {tops}");
 
     // arguments a tool can't use: its error, with why (not the protocol's)
     let bad = m.tool("describe", json!({"scan_id": id, "depth": 3}));

@@ -70,8 +70,12 @@ then `scan` a drive or folder (or `list_scans` for scans already open, `list_sna
 SpaceKnife's filter syntax (e.g. `*.iso;>1gb`, `\\node_modules`, `m>1y;>100mb`), and \
 `cleanup_candidates` for folders SpaceKnife knows how to clean (caches, temp files, build output) \
 with the reason and the safe way to clean them. Every size is the space taken on disk (allocated) \
-unless it says logical. Paths are absolute, as the system writes them. Nothing here deletes \
-anything.";
+unless it says logical. Paths are absolute, as the system writes them. On Windows, a scan that \
+lists every folder (method `hard`) can't tell hard links apart: a file linked in several places \
+(uv, pnpm and other caches do this) counts once per link, so totals can exceed the drive's used \
+space; the MFT scan (method `auto`, the default when SpaceKnife has administrator rights) counts \
+each file once. A cleanup candidate is SpaceKnife's guess from the folder's name and place: tell \
+the user what it is and how to clean it, and let them decide. Nothing here deletes anything.";
 
 const INSTRUCTIONS_APP: &str = " In the app, `stage_for_deletion` puts items into SpaceKnife's \
 Delete basket for the user to review: the user deletes them in the app (or not); \
@@ -263,6 +267,13 @@ fn one_or_many<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D:
     })
 }
 
+/// [`one_or_many`] of an optional argument.
+fn one_or_many_opt<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Vec<String>>, D::Error> {
+    one_or_many(d).map(Some)
+}
+
 // ------------------------------------------------------------------------------- the tools
 
 /// No arguments; any given are ignored (some clients add one to every call).
@@ -278,9 +289,9 @@ struct ScanArgs {
     /// path, or a list). Network paths (`\\server\share`) are not scanned here.
     #[serde(deserialize_with = "one_or_many")]
     paths: Vec<String>,
-    /// How to read: `hard` (list every folder; the default) or `auto` (on Windows, read a whole
-    /// NTFS drive's master file table, much faster, when SpaceKnife already has administrator
-    /// rights; it never asks for them here: without them every folder is listed).
+    /// How to read: `auto` (the default: on Windows, a whole NTFS drive is read from its master
+    /// file table, much faster and counting hard links once, when SpaceKnife already has
+    /// administrator rights; it never asks for them here) or `hard` (list every folder).
     #[serde(default)]
     method: Option<String>,
     /// Seconds to wait for the scan to finish (default 45, at most 3600; 0: return at once).
@@ -304,7 +315,8 @@ struct ScanIdArgs {
 struct DescribeArgs {
     /// A scan's id.
     scan_id: String,
-    /// An absolute path inside the scan; omitted: the scan's root.
+    /// An absolute path inside the scan; omitted: the scan's root (a scan of several roots needs
+    /// one of them, or a path inside one).
     #[serde(default)]
     path: Option<String>,
     /// How many of the largest files to list (default 10, at most 100).
@@ -318,7 +330,8 @@ struct DescribeArgs {
 struct ChildrenArgs {
     /// A scan's id.
     scan_id: String,
-    /// An absolute path of a folder inside the scan; omitted: the scan's root.
+    /// An absolute path of a folder inside the scan; omitted: the scan's root (for a scan of
+    /// several roots: the roots).
     #[serde(default)]
     path: Option<String>,
     /// `size` (largest first; the default) or `name`.
@@ -338,10 +351,12 @@ struct ChildrenArgs {
 struct FindArgs {
     /// A scan's id.
     scan_id: String,
-    /// SpaceKnife's filter syntax: conditions separated by `;` must all hold. `*.mp4;*.mkv`
-    /// (name masks), `>1gb`, `<10mb` (size on disk; `s>1gb` logical size), `m>1y` (modified more
-    /// than a year ago; `m<10min` within 10 minutes; `c` created, `a` accessed), `\temp` (inside
-    /// a folder named temp, at any level), `|*.exe` (not), `:class:Video`, `:attr:h` (hidden).
+    /// SpaceKnife's filter syntax, conditions separated by `;`. Conditions of one kind match any
+    /// of them (`*.mp4;*.mkv`: mp4 or mkv files), different kinds must all hold (`*.iso;>1gb`:
+    /// ISO files over 1 GB). Name masks; `>1gb`, `<10mb` (size on disk; also `d>` or `disk>`;
+    /// `s>1gb` or `size>1gb` logical size); `m>1y` (modified more than a year ago, also
+    /// `modified>`; `m<10min` within 10 minutes; `c`/`created`, `a`/`accessed`); `\temp` (inside
+    /// a folder named temp, at any level); `|*.exe` (not); `:class:Video`; `:attr:h` (hidden).
     query: String,
     /// Only files under this absolute path (default: the whole scan).
     #[serde(default)]
@@ -366,7 +381,14 @@ struct CleanupArgs {
     /// Only below this absolute path (default: the whole scan).
     #[serde(default)]
     path: Option<String>,
-    /// Folders to return, largest first (default 30, at most 200).
+    /// Only these ways of cleaning (one, or a list): `safe` (can be deleted as it is), `tool`
+    /// (clean with the app's own setting or command), `review` (look before deleting).
+    #[serde(default, deserialize_with = "one_or_many_opt")]
+    cleanup: Option<Vec<String>>,
+    /// Folders to skip (paging).
+    #[serde(default)]
+    offset: Option<u32>,
+    /// Folders to return, largest first (default 15, at most 200).
     #[serde(default)]
     limit: Option<u32>,
 }
@@ -451,9 +473,10 @@ fn tools(mode: Mode) -> Vec<Tool> {
             "describe",
             "Describe a path",
             "What is at a path of a scan: size on disk and logical, files and folders below, the \
-             largest files, the space by file type, the largest items in it, and what SpaceKnife \
-             knows about the folder (which app it belongs to, whether and how it can be cleaned \
-             up).",
+             largest files, the space by class (SpaceKnife's file classes: the files of a \
+             recognised folder, such as a program, a game or a code repository, take its class \
+             whatever their extension), the largest items in it, and what SpaceKnife knows about \
+             the folder (which app it belongs to, whether and how it can be cleaned up).",
             true,
         ),
         tool::<ChildrenArgs>(
@@ -476,13 +499,15 @@ fn tools(mode: Mode) -> Vec<Tool> {
             "Folders of a scan that SpaceKnife recognises (caches, temporary files, build output, \
              installers, app data), largest first, with what each is, whether it is safe to \
              clean, and how (some only with the app's own tool or command, which is shown, not \
-             run).",
+             run); how many there are and how large in all. Each kind's explanation is given \
+             once, under `about`.",
             true,
         ),
         tool::<NoArgs>(
             "list_snapshots",
             "List snapshots",
-            "Saved scans (SpaceKnife keeps one after every scan): when, which roots, how large.",
+            "Saved scans (the app keeps one after every scan; an assistant's scans are not \
+             saved): when, which roots, how large.",
             true,
         ),
         tool::<SnapshotArgs>(
@@ -530,20 +555,35 @@ fn scan_json(st: &Value) -> Value {
         .map(|r| r.iter().map(|x| x["path"].clone()).collect())
         .unwrap_or_default();
     let alloc = st["bytes_alloc"].as_i64().unwrap_or(0);
+    let (files, folders) = (
+        st["files"].as_i64().unwrap_or(0),
+        st["dirs"].as_i64().unwrap_or(0),
+    );
     let mut out = json!({
         "scan_id": st["scan_id"],
         "state": st["state"],
         "source": st["source"],
+        "method": st["method"],
         "roots": roots,
-        "items": st["items"],
-        "files": st["files"],
-        "folders": st["dirs"],
+        // files and folders (the backend's `items` counts the rows of its node table, which
+        // live monitoring adds to until it compacts them)
+        "items": files + folders,
+        "files": files,
+        "folders": folders,
         "size_on_disk": alloc,
         "size_on_disk_text": size_text(alloc),
         "logical_size": st["bytes_size"],
         "errors": st["errors"],
         "elapsed_s": st["elapsed_s"],
     });
+    if cfg!(windows) && st["method"] == "hard" {
+        out["hard_links"] = json!(
+            "counted once per link: a folder-by-folder scan on Windows can't tell them apart, so \
+             caches that link files into many places (uv, pnpm) count several times and the \
+             total can exceed the drive's used space; an MFT scan (method auto, with \
+             administrator rights) counts each file once"
+        );
+    }
     if st["state"] == "scanning" || st["state"] == "queued" {
         out["progress"] = st["progress"].clone();
         out["remaining_s"] = st["remaining_s"].clone();
@@ -768,6 +808,12 @@ impl Tools {
                             "free": free,
                             "free_text": size_text(free),
                             "used": d["used"],
+                            "used_text": size_text(d["used"].as_i64().unwrap_or(0)),
+                            "used_percent": if total > 0 {
+                                json!(((total - free) as f64 * 1000.0 / total as f64).round() / 10.0)
+                            } else {
+                                Value::Null
+                            },
                             "media": d["media"],
                             "system": d["is_system"],
                             "removable": d["is_removable"],
@@ -790,19 +836,21 @@ impl Tools {
             .map(|p| local_path(p))
             .collect::<RpcResult<Vec<String>>>()?;
         let mut notes: Vec<&str> = Vec::new();
-        let method = match a.method.as_deref().unwrap_or("hard") {
-            "hard" => "hard",
-            // the quick scan only where it asks nothing: an assistant never brings up the
-            // administrator prompt (again and again, until the user gives in)
-            "auto" if self.server().scans.mft_ready() => "auto",
-            "auto" => {
+        // the quick scan only where it asks nothing: an assistant never brings up the
+        // administrator prompt (again and again, until the user gives in)
+        let ready = self.server().scans.mft_ready();
+        let method = match a.method.as_deref() {
+            None if ready => "auto",
+            None | Some("hard") => "hard",
+            Some("auto") if ready => "auto",
+            Some("auto") => {
                 notes.push(
                     "The quick scan (auto) needs administrator rights SpaceKnife doesn't have \
                      now: every folder is listed instead.",
                 );
                 "hard"
             }
-            other => {
+            Some(other) => {
                 return Err(RpcError::invalid_params(format!(
                     "method {other:?}: use \"hard\" or \"auto\""
                 )));
@@ -914,26 +962,34 @@ impl Tools {
                         };
                         let name = t["node"]["name"].as_str().unwrap_or("");
                         let mut v = node_json(&t["node"], Some(join(&parent, name)));
-                        v["type"] = t["class_id"].clone();
+                        v["class"] = t["class_id"].clone();
                         v
                     })
                     .collect()
             })
             .unwrap_or_default();
-        out["largest_files"] = json!(files);
         let classes: Vec<Value> = s["classes"]
             .as_array()
             .map(|c| {
                 c.iter()
                     .map(|c| {
                         let b = c["bytes"].as_i64().unwrap_or(0);
-                        json!({"type": c["class_id"], "size_on_disk": b,
+                        json!({"class": c["class_id"], "size_on_disk": b,
                                "size_on_disk_text": size_text(b), "files": c["files"]})
                     })
                     .collect()
             })
             .unwrap_or_default();
-        out["by_file_type"] = json!(classes);
+        if node["kind"] != "dir" {
+            // a file: its class (its largest file would be itself)
+            out["class"] = classes
+                .first()
+                .map(|c| c["class"].clone())
+                .unwrap_or(Value::Null);
+        } else {
+            out["largest_files"] = json!(files);
+            out["by_class"] = json!(classes);
+        }
         if node["kind"] == "dir" {
             let kids = self
                 .call(
@@ -949,7 +1005,10 @@ impl Tools {
                         .collect()
                 })
                 .unwrap_or_default();
-            out["largest_items"] = json!(items);
+            // with no folders in it, its largest items are its largest files, listed above
+            if node["dirs"].as_i64() != Some(0) {
+                out["largest_items"] = json!(items);
+            }
             out["item_count"] = kids["total"].clone();
         }
         if !s["folder_class"].is_null() {
@@ -979,6 +1038,27 @@ impl Tools {
     }
 
     async fn list_children(&self, a: ChildrenArgs) -> RpcResult<Value> {
+        // a scan of several roots, no path: its roots are the top level
+        if a.path.as_deref().is_none_or(|p| p.trim().is_empty()) {
+            let st = self
+                .call("scan.status", json!({"scan_id": a.scan_id}))
+                .await?;
+            let roots = st["roots"].as_array().cloned().unwrap_or_default();
+            if roots.len() > 1 {
+                let mut items = Vec::new();
+                for r in &roots {
+                    let n = self
+                        .call(
+                            "tree.node",
+                            json!({"scan_id": a.scan_id, "node": r["node"]}),
+                        )
+                        .await?;
+                    items.push(node_json(&n["node"], r["path"].as_str().map(str::to_owned)));
+                }
+                items.sort_by_key(|i| std::cmp::Reverse(i["size_on_disk"].as_i64().unwrap_or(0)));
+                return Ok(json!({"roots": items.len(), "total": items.len(), "items": items}));
+            }
+        }
         let (node, path) = self.resolve(&a.scan_id, a.path.as_deref(), false).await?;
         if node["kind"] != "dir" {
             return Err(RpcError::invalid_params(format!("{path} is not a folder")));
@@ -1074,16 +1154,58 @@ impl Tools {
         let (node, path) = self.resolve(&a.scan_id, a.path.as_deref(), true).await?;
         let h = self.scan_handle(&a.scan_id)?;
         let top = node["id"].as_u64().unwrap_or(0) as u32;
-        let limit = a.limit.unwrap_or(30).clamp(1, 200) as usize;
-        let found = crate::compute::compute(move || cleanup_walk(&h, top, limit))
-            .await
-            .map_err(|e| RpcError::internal(e.to_string()))?;
-        let total: i64 = found
+        let limit = a.limit.unwrap_or(15).clamp(1, 200) as usize;
+        let offset = a.offset.unwrap_or(0) as usize;
+        let ways: Option<Vec<String>> = a
+            .cleanup
+            .map(|v| v.iter().map(|w| w.trim().to_lowercase()).collect());
+        if let Some(bad) = ways
+            .iter()
+            .flatten()
+            .find(|w| !["safe", "review", "tool"].contains(&w.as_str()))
+        {
+            return Err(RpcError::invalid_params(format!(
+                "cleanup {bad:?}: use \"safe\", \"tool\" or \"review\""
+            )));
+        }
+        let found = crate::compute::compute(move || cleanup_walk(&h, top)).await?;
+        let wanted: Vec<Value> = found
+            .into_iter()
+            .filter(|f| {
+                ways.as_ref()
+                    .is_none_or(|w| w.iter().any(|x| f["cleanup"] == x.as_str()))
+            })
+            .collect();
+        let count = wanted.len();
+        let total: i64 = wanted
             .iter()
             .map(|f| f["size_on_disk"].as_i64().unwrap_or(0))
             .sum();
-        Ok(json!({"under": path, "candidates": found,
-                  "listed_size_on_disk": total, "listed_size_on_disk_text": size_text(total)}))
+        // each kind's explanation once (the same paragraph under every node_modules or target
+        // folder made the answer too large for clients to show)
+        let mut about = serde_json::Map::new();
+        let page: Vec<Value> = wanted
+            .into_iter()
+            .skip(offset)
+            .take(limit)
+            .map(|mut f| {
+                if let Some(o) = f.as_object_mut()
+                    && let Some(why) = o.remove("why")
+                {
+                    let what = o
+                        .get("what")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_owned();
+                    about.entry(what).or_insert(why);
+                }
+                f
+            })
+            .collect();
+        let more = offset + page.len() < count;
+        Ok(json!({"under": path, "count": count, "size_on_disk": total,
+                  "size_on_disk_text": size_text(total), "offset": offset, "more": more,
+                  "candidates": page, "about": about}))
     }
 
     async fn list_snapshots(&self) -> RpcResult<Value> {
@@ -1320,7 +1442,8 @@ fn insight_json(i: &sk_core::insights::Insight) -> Value {
     if !i.app.is_empty() {
         v["app"] = json!(i.app);
     }
-    if !i.note.is_empty() {
+    // the short note, where it says more than the title
+    if !i.note.is_empty() && i.note != i.title {
         v["note"] = json!(i.note);
     }
     if !i.command.is_empty() {
@@ -1331,7 +1454,7 @@ fn insight_json(i: &sk_core::insights::Insight) -> Value {
 
 /// Folders below `top` that an insight rule names and that may be cleaned (not `keep`),
 /// largest first; a folder named is not looked into further.
-fn cleanup_walk(h: &crate::scans::ScanHandle, top: u32, limit: usize) -> Vec<Value> {
+fn cleanup_walk(h: &crate::scans::ScanHandle, top: u32) -> Vec<Value> {
     use sk_core::insights::Cleanup;
     let nodes = h.store.read();
     if top as usize >= nodes.len() {
@@ -1367,6 +1490,5 @@ fn cleanup_walk(h: &crate::scans::ScanHandle, top: u32, limit: usize) -> Vec<Val
         }
     }
     found.sort_by_key(|f| std::cmp::Reverse(f.0));
-    found.truncate(limit);
     found.into_iter().map(|(_, v)| v).collect()
 }
