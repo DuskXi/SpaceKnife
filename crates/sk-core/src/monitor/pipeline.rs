@@ -10,7 +10,9 @@
 //! - a lost batch (`overflow`) is replayed from the NTFS change journal when the elevated helper
 //!   can read it ([`UsnSource`]), else it (or an event storm) marks a subtree dirty, listed again
 //!   folder by folder once [`QUIET_RESCAN`] passed without events, or at the latest
-//!   [`MonitorOptions::dirty_max_wait`] after it was marked (a system drive is never quiet);
+//!   [`MonitorOptions::dirty_max_wait`] after it was marked (a system drive is never quiet; each
+//!   listing without a quiet moment doubles the next wait, up to [`DIRTY_BACKOFF_MAX`], so a drive
+//!   that stays busy is not read again and again);
 //! - what is asked for is done at the next turn, quiet or not: a subtree to list again (F5,
 //!   [`MonitorHandle::rescan`]) and a folder whose entries an operation of ours changed
 //!   ([`MonitorHandle::relist`]: one level, never folded into a storm's subtree).
@@ -55,6 +57,9 @@ pub const STORM_EVENTS: usize = 20_000;
 pub const QUIET_RESCAN: Duration = Duration::from_secs(2);
 /// [`MonitorOptions::dirty_max_wait`] by default.
 pub const DIRTY_MAX_WAIT: Duration = Duration::from_secs(10);
+/// The longest wait for a dirty subtree on a volume that stays busy: each listing without a
+/// quiet moment doubles the next wait (from `dirty_max_wait`) up to this, until a quiet moment.
+pub const DIRTY_BACKOFF_MAX: Duration = Duration::from_secs(300);
 /// Folders listed per round of a subtree rescan.
 pub const LIST_BATCH: usize = 64;
 pub const FREE_REFRESH: Duration = Duration::from_secs(1);
@@ -335,6 +340,9 @@ pub struct ScanMonitor {
     trees: HashSet<PathBuf>,
     /// when the oldest of `trees` was marked
     dirty_at: Option<Instant>,
+    /// how long `trees` wait without a quiet moment: `dirty_max_wait`, doubled after each listing
+    /// without one (up to [`DIRTY_BACKOFF_MAX`])
+    forced_wait: Duration,
     /// subtrees asked to be listed again: done at the next turn (once a running scan is done)
     asked: HashSet<PathBuf>,
     /// folders asked to be listed again, one level: done at the next turn
@@ -462,6 +470,7 @@ impl ScanMonitor {
         let listed_after = began
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos().min(i64::MAX as u128) as i64);
+        let forced_wait = opts.dirty_max_wait;
         ScanMonitor {
             store,
             roots,
@@ -480,6 +489,7 @@ impl ScanMonitor {
             deferred: HashSet::new(),
             trees: HashSet::new(),
             dirty_at: None,
+            forced_wait,
             asked: HashSet::new(),
             relists: HashSet::new(),
             events: 0,
@@ -709,7 +719,7 @@ impl ScanMonitor {
             let since = self.last_event.map_or(QUIET_RESCAN, |t| t.elapsed());
             let quiet_in = QUIET_RESCAN.saturating_sub(since);
             let overdue_in = self.dirty_at.map_or(Duration::ZERO, |t| {
-                self.opts.dirty_max_wait.saturating_sub(t.elapsed())
+                self.forced_wait.saturating_sub(t.elapsed())
             });
             Some(quiet_in.min(overdue_in).max(Duration::from_millis(50)))
         } else if hooks.scan_running()
@@ -950,19 +960,38 @@ impl ScanMonitor {
             flashes.extend(got);
         }
         let mut targets = self.targets(&folders);
-        let quiet = self
+        let calm = self
             .last_event
-            .is_none_or(|t| now.duration_since(t) >= QUIET_RESCAN)
-            || (n_batch == 0 && !self.trees.is_empty());
+            .is_none_or(|t| now.duration_since(t) >= QUIET_RESCAN);
+        let quiet = calm || (n_batch == 0 && !self.trees.is_empty());
+        if calm {
+            self.forced_wait = self.opts.dirty_max_wait;
+        }
         let overdue = self
             .dirty_at
-            .is_some_and(|t| now.duration_since(t) >= self.opts.dirty_max_wait);
+            .is_some_and(|t| now.duration_since(t) >= self.forced_wait);
         let mut trees: Vec<PathBuf> = Vec::new();
         if !running {
-            trees.extend(self.asked.drain());
+            let asked: Vec<PathBuf> = self.asked.drain().collect();
+            if !asked.is_empty() {
+                // listed with the subtrees asked for: the dirty ones inside them
+                self.trees
+                    .retain(|t| !asked.iter().any(|a| t.starts_with(a)));
+                if self.trees.is_empty() {
+                    self.dirty_at = None;
+                }
+            }
+            trees.extend(asked);
             if !self.trees.is_empty() && (quiet || overdue) {
                 trees.extend(self.trees.drain());
                 self.dirty_at = None;
+                if !quiet {
+                    // listed without a quiet moment (a storm's subtree is often a whole drive): the
+                    // next such listing waits twice as long, so a volume that stays busy is not
+                    // read again and again, until it is quiet once
+                    self.forced_wait =
+                        (self.forced_wait * 2).min(DIRTY_BACKOFF_MAX.max(self.opts.dirty_max_wait));
+                }
             }
         }
         // subtrees this turn: the folders that stayed below them are listed too

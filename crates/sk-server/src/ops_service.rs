@@ -869,19 +869,21 @@ impl OpsService {
             }
         }
         run.emit(true);
-        let done: Vec<String> = run
+        // every item's folder, not only those done: a deletion that failed or was cancelled partway
+        // may have removed part of it (listing one level again where nothing changed costs little)
+        let touched: Vec<String> = run
             .st
             .lock()
             .results
             .iter()
-            .filter(|r| r.ok)
             .map(|r| r.path.clone())
             .collect();
-        self.after(server, &run, &done);
+        self.after(server, &run, &touched);
         let _ = self.broadcast(server).await;
     }
 
-    /// The tree follows what changed: monitored scans see it, the others read the parents again.
+    /// The tree follows what changed: the folders that held the items are listed again, one level
+    /// each, at once (live monitoring on or off).
     fn after(&self, server: &Arc<Server>, run: &OpRun, paths: &[String]) {
         let mut by_scan: HashMap<&str, HashSet<String>> = HashMap::new();
         for p in paths {
