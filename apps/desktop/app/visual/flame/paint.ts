@@ -2,6 +2,7 @@
 // treemap/gl.ts's rounded-rectangle program, with their labels and markers; and the overlay the
 // pointer changes (halo, hover inset), the selection on top. Pure: no GL, no DOM.
 
+import { FONT_MONO, FONT_UI } from "@/lib/fonts";
 import { palette } from "@/lib/theme";
 import { fillOf, labelColors, type Painted, Pattern, type RGBA, rgba, STRIDE, type TagItem, type TextItem } from "@/treemap/paint";
 import type { PreparedText } from "@/treemap/text";
@@ -13,8 +14,6 @@ import { type DrawPass, HIT_ROOT, type Hit, type PaintSettings, type RectFrame, 
 import { flameGeometry, flameOf, rootBar } from "./geometry";
 
 // as treemap/paint.ts
-const FONT_UI = '"Geist", "Geist Variable", "Noto Sans SC", "Noto Sans SC Variable", system-ui, sans-serif';
-const FONT_MONO = '"Geist Mono", "Geist Mono Variable", ui-monospace, "Cascadia Mono", monospace';
 const NONE: RGBA = [0, 0, 0, 0];
 
 /** Instances the selection adds to the overlay: shadow, the selected bar again, outer and inner ring. */

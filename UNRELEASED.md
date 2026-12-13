@@ -10,7 +10,7 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
 
 ### Fixes
 
-(nothing yet)
+- **Chinese in paths and numbers no longer falls back to a serif font (mostly on Windows).** Paths, sizes and the other monospaced text showed their Chinese characters in SimSun; they now use the bundled Noto Sans SC, like the rest of the interface ([#31](https://github.com/DuskXi/SpaceKnife/issues/31)).
 
 ---
 
@@ -24,4 +24,4 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
 
 ### 修复
 
-（暂无）
+- **路径和数字里的中文不再落到宋体（主要在 Windows 上）。** 路径、大小等等宽文字里的中文以前显示成系统的宋体，现在和界面其他地方一样用内置的 Noto Sans SC（[#31](https://github.com/DuskXi/SpaceKnife/issues/31)）。

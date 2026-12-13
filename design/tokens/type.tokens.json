@@ -4,7 +4,7 @@
     "family": {
       "$type": "fontFamily",
       "ui": { "$value": ["Geist", "Geist Variable", "Noto Sans SC", "Noto Sans SC Variable", "system-ui", "sans-serif"] },
-      "mono": { "$value": ["Geist Mono", "Geist Mono Variable", "ui-monospace", "Cascadia Mono", "monospace"], "$description": "所有大小、数字（tabular）" },
+      "mono": { "$value": ["Geist Mono", "Geist Mono Variable", "ui-monospace", "Cascadia Mono", "Noto Sans SC", "Noto Sans SC Variable", "monospace"], "$description": "所有大小、数字（tabular）；中文没有等宽字体可配，落到内置的 Noto Sans SC（否则系统的等宽回退在中文 Windows 上是宋体，issue #31）" },
       "cjk": { "$value": ["Noto Sans SC", "Noto Sans SC Variable", "sans-serif"] }
     },
     "size": {

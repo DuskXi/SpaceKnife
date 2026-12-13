@@ -79,6 +79,8 @@ export const tokens = {
         "Geist Mono Variable",
         "ui-monospace",
         "Cascadia Mono",
+        "Noto Sans SC",
+        "Noto Sans SC Variable",
         "monospace"
       ],
       "ui": [
@@ -486,6 +488,8 @@ export const themes: Readonly<Record<ThemeName, Theme>> = {
           "Geist Mono Variable",
           "ui-monospace",
           "Cascadia Mono",
+          "Noto Sans SC",
+          "Noto Sans SC Variable",
           "monospace"
         ],
         "ui": [
