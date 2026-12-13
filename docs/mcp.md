@@ -43,6 +43,7 @@ SpaceKnife 通过 [MCP](https://modelcontextprotocol.io)（Model Context Protoco
 | `list_children` | 文件夹的子项，按大小或名称，分页；多根扫描不给路径时列出各个根 | `tree.children` |
 | `find` | 用过滤语法（[filter-syntax.md](filter-syntax.md)）查找文件，按大小或名称排序、分页，可限定在某个路径下，并给出全部匹配的文件数和大小。过滤式在一个临时视图上应用（用户的文件类别、标签照样算），结果直接从视图的过滤结果里沿「子树里有匹配」的节点收集：不经过画面，画不出来的深处的文件也一个不漏 | 临时视图上的 `view.filter`，`FilterResult` |
 | `cleanup_candidates` | 洞察规则（[insights.md](insights.md)）认得出、不是「保留」的文件夹，从大到小，带说明、清理方式和命令（只显示，不执行）；命中的文件夹不再往下看。不给路径时看整个扫描（多根扫描的每个根）。可以按清理方式（`safe` / `tool` / `review`）筛选、分页（默认 15 条），给出全部候选的个数和大小；每种候选的长说明只在 `about` 里出现一次（同一段说明挂在每个 `node_modules`、`target` 下面，答复会大到客户端放不下） | 洞察规则 |
+| `compare_folders` | 两个文件夹（两次扫描，或一次扫描里的两个位置）按各自下面的相对路径逐项比：只在一边的项（整个文件夹只在一边时算一项，带上它的文件数和大小）、大小不同的文件（`check: size_and_time` 时还比修改时间，相差 2 秒以内算相同：FAT 的时间精度是 2 秒）、相同的有多少；比的是逻辑大小（不同的盘上占用会因簇大小、压缩而不同）；名字在 Windows 上不分大小写；读不了（或还没读到）的文件夹单独列出。每类按大小列出前 `limit` 项，个数和大小总是全部的。只看名称、大小和时间，不读文件内容。扫描还在进行时拒绝 | 两棵树的节点表（`diff_folders`） |
 | `list_snapshots`、`open_snapshot` | 保存的快照；把一个快照当作扫描打开。只打开 `list_snapshots` 列出的（别处的文件可能是谁都能伪造的名称和大小，网络路径还会让 Windows 去登录） | `snapshot.list`、`snapshot.load` |
 | `close_scan` | 关闭这个助手打开的扫描（应用内不能关用户打开的） | `scan.close` |
 | `stage_for_deletion`（仅应用内） | 把文件或文件夹放进删除篮；受保护的项照常被拒绝并给出原因。不删除任何东西。节点号随读到它们时树的编号（`generation`）一起交给删除篮：期间树重新编号了就被拒绝，重新查一次 | `tree.find`、`basket.add` |

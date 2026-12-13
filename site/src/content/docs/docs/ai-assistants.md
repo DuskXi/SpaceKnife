@@ -43,6 +43,7 @@ The program is next to the app: see [Where the program is](../command-line/#wher
 | List children | A folder's items, largest first or by name |
 | Find | Files matching a [filter](../filtering/), such as `*.iso;>1gb` or `m>1y;>100mb`, optionally only under a path, largest first or by name, with how many match and their size |
 | Cleanup candidates | Folders the [cleanup rules](../cleanup/) recognise, largest first, with whether and how they can be cleaned, how many there are and how large in all; only one way of cleaning if asked. Commands are shown, never run |
+| Compare two folders | Two folders matched item by item by their path inside each: what is only in one of them (a whole folder there counts once, with its files), the files whose size differs (or also their modified time, if asked), and how many are the same. For checking a copy or a backup. Names, sizes and times only: the files' contents are not read |
 | List snapshots, Open a snapshot | The saved [snapshots](../snapshots-compare/), and one of them opened as a scan |
 | Close a scan | Closes a scan the assistant opened. In the app, only you close the scans you opened |
 | Stage for deletion (app only) | Puts files or folders into the Delete basket. Protected items (system folders, programs, drive roots) are refused, with why |

@@ -410,6 +410,134 @@ fn the_tools_hold_up_beyond_the_simple_cases() {
     m.finish();
 }
 
+/// A copy checked against its original: what is missing, extra or different, by path below
+/// each folder; a folder missing counts once, with its files; times only when asked.
+#[test]
+fn an_assistant_compares_a_copy_with_its_original() {
+    let tmp = tempfile::tempdir().unwrap();
+    let orig = tmp.path().join("orig");
+    let copy = tmp.path().join("copy");
+    make_tree(
+        &orig,
+        &[
+            ("docs/x.bin", 1000),
+            ("docs/deep/y.txt", 10),
+            ("left-only/z1.bin", 500),
+            ("left-only/z2.bin", 300),
+            ("same.txt", 5),
+            ("grown.bin", 100),
+            ("kind/inside.txt", 3),
+        ],
+    );
+    make_tree(
+        &copy,
+        &[
+            // the folder's name differs in case: on Windows it is the same folder
+            (
+                if cfg!(windows) {
+                    "DOCS/x.bin"
+                } else {
+                    "docs/x.bin"
+                },
+                1000,
+            ),
+            (
+                if cfg!(windows) {
+                    "DOCS/deep/y.txt"
+                } else {
+                    "docs/deep/y.txt"
+                },
+                10,
+            ),
+            ("same.txt", 5),
+            ("grown.bin", 101),
+            ("extra.log", 7),
+            ("kind", 4),
+        ],
+    );
+    // the copy's same.txt has another modified time (its size is the same)
+    let hour_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
+    std::fs::File::options()
+        .write(true)
+        .open(copy.join("same.txt"))
+        .unwrap()
+        .set_modified(hour_ago)
+        .unwrap();
+    let mut m = Stdio1::spawn(&tmp.path().join("home"));
+    m.request(
+        "initialize",
+        json!({"protocolVersion": "2025-11-25", "capabilities": {},
+               "clientInfo": {"name": "test", "version": "0"}}),
+    );
+    m.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+    let scan = m.tool(
+        "scan",
+        json!({"paths": [orig.to_string_lossy(), copy.to_string_lossy()], "wait_seconds": 120}),
+    );
+    let id = scan["structuredContent"]["scan_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let both = json!({"left_scan_id": id, "left_path": orig.to_string_lossy(),
+                      "right_path": copy.to_string_lossy()});
+
+    let c = m.tool("compare_folders", both.clone())["structuredContent"].clone();
+    assert_eq!(c["identical"], false, "{c}");
+    assert_eq!(c["same"]["files"], 3, "x.bin, y.txt and same.txt: {c}");
+    let left = &c["only_left"];
+    assert_eq!(
+        (&left["count"], &left["files"], &left["size"]),
+        (&json!(1), &json!(2), &json!(800)),
+        "left-only, one folder of two files: {c}"
+    );
+    assert_eq!(left["items"][0]["path"], "left-only");
+    assert_eq!(left["items"][0]["kind"], "folder");
+    assert_eq!(c["only_right"]["count"], 1, "{c}");
+    assert_eq!(c["only_right"]["items"][0]["path"], "extra.log");
+    let diff: Vec<&str> = c["different"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(c["different"]["count"], 2, "{c}");
+    assert!(
+        diff.contains(&"grown.bin") && diff.contains(&"kind"),
+        "a size and a folder that became a file: {c}"
+    );
+
+    // with times: same.txt differs too
+    let mut timed = both.clone();
+    timed["check"] = json!("size_and_time");
+    let t = m.tool("compare_folders", timed)["structuredContent"].clone();
+    assert_eq!(t["different"]["count"], 3, "{t}");
+    assert_eq!(t["same"]["files"], 2, "{t}");
+
+    // the lists stop at the limit; the counts don't
+    let mut one = both.clone();
+    one["limit"] = json!(1);
+    let o = m.tool("compare_folders", one)["structuredContent"].clone();
+    assert_eq!(o["different"]["items"].as_array().unwrap().len(), 1, "{o}");
+    assert_eq!(o["different"]["more"], 1, "{o}");
+
+    // two folders alike: identical
+    let sub = json!({"left_scan_id": id,
+                     "left_path": orig.join("docs").to_string_lossy(),
+                     "right_path": copy.join(if cfg!(windows) { "DOCS" } else { "docs" }).to_string_lossy()});
+    let s = m.tool("compare_folders", sub)["structuredContent"].clone();
+    assert_eq!(s["identical"], true, "{s}");
+    assert_eq!(s["same"]["files"], 2, "{s}");
+
+    // a file is not a folder; the same folder twice is no compare
+    let file = json!({"left_scan_id": id, "left_path": orig.join("same.txt").to_string_lossy(),
+                      "right_path": copy.to_string_lossy()});
+    assert!(error_of(&m.tool("compare_folders", file)).contains("not a folder"));
+    let twice = json!({"left_scan_id": id, "left_path": orig.to_string_lossy(),
+                       "right_path": orig.to_string_lossy()});
+    assert!(error_of(&m.tool("compare_folders", twice)).contains("same folder"));
+    m.finish();
+}
+
 #[test]
 fn the_cli_speaks_the_stateless_protocol_too() {
     let tmp = tempfile::tempdir().unwrap();

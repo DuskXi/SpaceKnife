@@ -69,7 +69,8 @@ then `scan` a drive or folder (or `list_scans` for scans already open, `list_sna
 `open_snapshot` for earlier ones), then `describe` a path, `list_children` to go down, `find` with \
 SpaceKnife's filter syntax (e.g. `*.iso;>1gb`, `\\node_modules`, `m>1y;>100mb`), and \
 `cleanup_candidates` for folders SpaceKnife knows how to clean (caches, temp files, build output) \
-with the reason and the safe way to clean them. Every size is the space taken on disk (allocated) \
+with the reason and the safe way to clean them; `compare_folders` tells two folders apart (a copy \
+and its original, a backup), item by item. Every size is the space taken on disk (allocated) \
 unless it says logical. Paths are absolute, as the system writes them. On Windows, a scan that \
 lists every folder (method `hard`) can't tell hard links apart: a file linked in several places \
 (uv, pnpm and other caches do this) counts once per link, so totals can exceed the drive's used \
@@ -412,6 +413,30 @@ struct StageArgs {
     paths: Vec<String>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+#[serde(deny_unknown_fields)]
+struct CompareArgs {
+    /// The scan holding the first folder.
+    left_scan_id: String,
+    /// The first folder (for a copy: the original), an absolute path inside that scan.
+    left_path: String,
+    /// The scan holding the second folder (default: the same scan as the first).
+    #[serde(default)]
+    right_scan_id: Option<String>,
+    /// The second folder (for a copy: the copy), an absolute path inside its scan.
+    right_path: String,
+    /// What makes two files differ: `size` (the default; logical size, the same on any
+    /// drive) or `size_and_time` (also the modified time, 2 seconds apart at most: FAT keeps
+    /// 2-second times; copies made with Explorer, robocopy or rsync -t keep the time).
+    #[serde(default)]
+    check: Option<String>,
+    /// Items to list per kind of difference, largest first (default 50, at most 500); the
+    /// counts and sizes always cover everything.
+    #[serde(default)]
+    limit: Option<u32>,
+}
+
 fn schema<T: JsonSchema>() -> Arc<JsonObject> {
     let v = serde_json::to_value(schemars::schema_for!(T)).unwrap_or_else(|_| json!({}));
     let mut obj = match v {
@@ -516,6 +541,17 @@ fn tools(mode: Mode) -> Vec<Tool> {
             "Open a saved scan, one `list_snapshots` lists, as a scan (no rescan; it shows the \
              disk as it was then).",
             false,
+        ),
+        tool::<CompareArgs>(
+            "compare_folders",
+            "Compare two folders",
+            "Compare two folders item by item, matched by their path inside each folder: what is \
+             only on one side (a folder only there counts as one item, with its files), and the \
+             files whose size (or also modified time) differs; how many are the same. For \
+             checking a copy or a backup, or two versions of a folder. The folders come from \
+             scans: two scans, or one scan holding both. Names, sizes and times only: the \
+             files' contents are not read.",
+            true,
         ),
         tool::<ScanIdArgs>(
             "close_scan",
@@ -707,6 +743,7 @@ impl Tools {
             "list_snapshots" => self.list_snapshots().await,
             "open_snapshot" => self.open_snapshot(parse(args)?).await,
             "close_scan" => self.close_scan(parse(args)?).await,
+            "compare_folders" => self.compare_folders(parse(args)?).await,
             "stage_for_deletion" => self.stage_for_deletion(parse(args)?).await,
             "deletion_basket" => self.deletion_basket().await,
             _ => Err(RpcError::invalid_params(format!("unknown tool {name}"))),
@@ -1259,6 +1296,62 @@ impl Tools {
         Ok(json!({"closed": a.scan_id}))
     }
 
+    async fn compare_folders(&self, a: CompareArgs) -> RpcResult<Value> {
+        let right_scan = a
+            .right_scan_id
+            .clone()
+            .unwrap_or_else(|| a.left_scan_id.clone());
+        let by_time = match a.check.as_deref().unwrap_or("size") {
+            "size" => false,
+            "size_and_time" => true,
+            other => {
+                return Err(RpcError::invalid_params(format!(
+                    "check {other:?}: use \"size\" or \"size_and_time\""
+                )));
+            }
+        };
+        let limit = a.limit.unwrap_or(50).clamp(1, ROWS_MAX) as usize;
+        let (left, left_path) = self
+            .resolve(&a.left_scan_id, Some(&a.left_path), false)
+            .await?;
+        let (right, right_path) = self
+            .resolve(&right_scan, Some(&a.right_path), false)
+            .await?;
+        for (n, p) in [(&left, &left_path), (&right, &right_path)] {
+            if n["kind"] != "dir" {
+                return Err(RpcError::invalid_params(format!("{p} is not a folder")));
+            }
+        }
+        let lh = self.scan_handle(&a.left_scan_id)?;
+        let rh = self.scan_handle(&right_scan)?;
+        if lh.running() || rh.running() {
+            return Err(RpcError::invalid_params(
+                "a scan is still running: compare once it is done (scan_status)",
+            ));
+        }
+        let (l, r) = (
+            left["id"].as_u64().unwrap_or(0) as u32,
+            right["id"].as_u64().unwrap_or(0) as u32,
+        );
+        if Arc::ptr_eq(&lh, &rh) && l == r {
+            return Err(RpcError::invalid_params("that is the same folder twice"));
+        }
+        let mut out = crate::compute::compute(move || {
+            let lg = lh.store.read();
+            if Arc::ptr_eq(&lh, &rh) {
+                diff_folders(&lg, l, &lg, r, by_time, limit)
+            } else {
+                let rg = rh.store.read();
+                diff_folders(&lg, l, &rg, r, by_time, limit)
+            }
+        })
+        .await??;
+        out["left"] = json!(left_path);
+        out["right"] = json!(right_path);
+        out["check"] = json!(if by_time { "size_and_time" } else { "size" });
+        Ok(out)
+    }
+
     async fn stage_for_deletion(&self, a: StageArgs) -> RpcResult<Value> {
         if a.paths.is_empty() {
             return Err(RpcError::invalid_params("give the paths to stage"));
@@ -1450,6 +1543,213 @@ fn insight_json(i: &sk_core::insights::Insight) -> Value {
         v["command"] = json!(i.command);
     }
     v
+}
+
+/// One side's item in a folder compare: its place below the compared folder, what it is, and
+/// its size (a folder: its files and their size in all).
+struct Item {
+    rel: String,
+    dir: bool,
+    files: i64,
+    size: i64,
+    mtime: u32,
+}
+
+/// The largest `limit` of a kind of difference, and how many and how large in all.
+struct Kind {
+    count: i64,
+    files: i64,
+    size: i64,
+    top: std::collections::BinaryHeap<std::cmp::Reverse<(i64, String)>>,
+    rows: std::collections::HashMap<String, Value>,
+    limit: usize,
+    /// whether a size in all means something (only on one side: yes; differing files: no)
+    sized: bool,
+}
+
+impl Kind {
+    fn new(limit: usize, sized: bool) -> Kind {
+        Kind {
+            count: 0,
+            files: 0,
+            size: 0,
+            top: std::collections::BinaryHeap::new(),
+            rows: std::collections::HashMap::new(),
+            limit,
+            sized,
+        }
+    }
+
+    /// Counts an item; keeps its row if it is among the largest.
+    fn add(&mut self, weight: i64, files: i64, size: i64, rel: &str, row: impl FnOnce() -> Value) {
+        self.count += 1;
+        self.files += files;
+        self.size += size;
+        if self.top.len() < self.limit
+            || self
+                .top
+                .peek()
+                .is_some_and(|std::cmp::Reverse((w, _))| weight > *w)
+        {
+            self.top.push(std::cmp::Reverse((weight, rel.to_owned())));
+            self.rows.insert(rel.to_owned(), row());
+            if self.top.len() > self.limit
+                && let Some(std::cmp::Reverse((_, gone))) = self.top.pop()
+            {
+                self.rows.remove(&gone);
+            }
+        }
+    }
+
+    fn json(mut self) -> Value {
+        let mut order: Vec<(i64, String)> =
+            self.top.drain().map(|std::cmp::Reverse(x)| x).collect();
+        order.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        let rows: Vec<Value> = order
+            .into_iter()
+            .filter_map(|(_, rel)| self.rows.remove(&rel))
+            .collect();
+        let mut v = json!({"count": self.count, "files": self.files});
+        if self.sized {
+            v["size"] = json!(self.size);
+            v["size_text"] = json!(size_text(self.size));
+        }
+        if (rows.len() as i64) < self.count {
+            v["more"] = json!(self.count - rows.len() as i64);
+        }
+        v["items"] = json!(rows);
+        v
+    }
+}
+
+/// Two folders compared by the paths below them (names case-insensitive on Windows): what is
+/// only in one, which files differ (logical size; with `by_time` also the modified time, 2 s
+/// apart at most), how much is the same, and the folders that couldn't be read on either side.
+fn diff_folders(
+    ln: &sk_store::Nodes,
+    l: u32,
+    rn: &sk_store::Nodes,
+    r: u32,
+    by_time: bool,
+    limit: usize,
+) -> RpcResult<Value> {
+    use sk_store::Flags;
+    use std::collections::HashMap;
+    let fold = cfg!(windows);
+    let key = |s: &str| if fold { s.to_lowercase() } else { s.to_owned() };
+    let item = |n: &sk_store::Nodes, id: u32, rel: String| {
+        let dir = n.is_dir(id);
+        Item {
+            rel,
+            dir,
+            files: if dir { n.tot_files(id) as i64 } else { 1 },
+            size: if dir { n.tot_size(id) } else { n.size(id) },
+            mtime: n.mtime(id),
+        }
+    };
+    let sep = if ln.path_printable(l).contains('\\') {
+        '\\'
+    } else {
+        '/'
+    };
+    let mut only_left = Kind::new(limit, true);
+    let mut only_right = Kind::new(limit, true);
+    let mut differ = Kind::new(limit, false);
+    let (mut same_files, mut same_size) = (0i64, 0i64);
+    let mut unread: Vec<Value> = Vec::new();
+    let side_row = |it: &Item| {
+        json!({"path": it.rel, "kind": if it.dir { "folder" } else { "file" },
+               "files": it.files, "size": it.size, "size_text": size_text(it.size)})
+    };
+    let mut stack: Vec<(u32, u32, String)> = vec![(l, r, String::new())];
+    while let Some((a, b, prefix)) = stack.pop() {
+        for (side, n, id) in [("left", ln, a), ("right", rn, b)] {
+            let f = n.flags(id);
+            let denied = f.intersects(Flags::ACCESS_DENIED);
+            if (denied || f.intersects(Flags::PENDING)) && unread.len() < limit {
+                let path = if prefix.is_empty() {
+                    "."
+                } else {
+                    prefix.as_str()
+                };
+                let why = if denied {
+                    "could not be read"
+                } else {
+                    "not read yet"
+                };
+                unread.push(json!({"path": path, "side": side, "why": why}));
+            }
+        }
+        let mut right: HashMap<String, u32> =
+            rn.children(b).map(|c| (key(&rn.name(c)), c)).collect();
+        for c in ln.children(a) {
+            let name = ln.name(c);
+            let rel = if prefix.is_empty() {
+                name.to_string()
+            } else {
+                format!("{prefix}{sep}{name}")
+            };
+            let li = item(ln, c, rel.clone());
+            match right.remove(&key(&name)) {
+                None => only_left.add(li.size, li.files, li.size, &rel, || side_row(&li)),
+                Some(d) => {
+                    let ri = item(rn, d, rel.clone());
+                    match (li.dir, ri.dir) {
+                        (true, true) => stack.push((c, d, rel)),
+                        (false, false) => {
+                            let time_differs =
+                                by_time && (li.mtime as i64 - ri.mtime as i64).abs() > 2;
+                            if li.size == ri.size && !time_differs {
+                                same_files += 1;
+                                same_size += li.size;
+                            } else {
+                                differ.add(li.size.max(ri.size), 1, 0, &rel, || {
+                                    let mut v = json!({"path": rel, "left_size": li.size,
+                                                       "right_size": ri.size});
+                                    if by_time {
+                                        v["left_modified"] = unix_time(li.mtime as i64);
+                                        v["right_modified"] = unix_time(ri.mtime as i64);
+                                    }
+                                    v
+                                });
+                            }
+                        }
+                        _ => differ.add(li.size.max(ri.size), 1, 0, &rel, || {
+                            json!({"path": rel,
+                                   "left_kind": if li.dir { "folder" } else { "file" },
+                                   "right_kind": if ri.dir { "folder" } else { "file" }})
+                        }),
+                    }
+                }
+            }
+        }
+        for (_, d) in right {
+            let name = rn.name(d);
+            let rel = if prefix.is_empty() {
+                name.to_string()
+            } else {
+                format!("{prefix}{sep}{name}")
+            };
+            let ri = item(rn, d, rel.clone());
+            only_right.add(ri.size, ri.files, ri.size, &rel, || side_row(&ri));
+        }
+    }
+    let identical = only_left.count == 0 && only_right.count == 0 && differ.count == 0;
+    let mut out = json!({
+        "identical": identical && unread.is_empty(),
+        "same": {"files": same_files, "size": same_size, "size_text": size_text(same_size)},
+        "only_left": only_left.json(),
+        "only_right": only_right.json(),
+        "different": differ.json(),
+    });
+    if !unread.is_empty() {
+        out["not_compared"] = json!(unread);
+        out["note"] = json!(
+            "Some folders could not be read (or were not read yet): their contents are not \
+             compared, so the folders may differ there."
+        );
+    }
+    Ok(out)
 }
 
 /// Folders below `top` that an insight rule names and that may be cleaned (not `keep`),
