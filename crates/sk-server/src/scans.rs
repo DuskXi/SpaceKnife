@@ -1061,7 +1061,7 @@ impl ScanManager {
             let created = chrono::DateTime::from_timestamp(header.created_at as i64, 0);
             let saved = ScanProgress {
                 state,
-                items: nodes.len() as i64 - 1,
+                items: nodes.items() as i64,
                 files: nodes.tot_files(0) as i64,
                 dirs: nodes.tot_dirs(0) as i64,
                 bytes_alloc: nodes.tot_alloc(0),

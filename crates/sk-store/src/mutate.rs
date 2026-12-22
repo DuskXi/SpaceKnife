@@ -62,6 +62,7 @@ pub fn is_gone(flags: u32) -> bool {
     flags & Flags::GONE.0 != 0
 }
 
+/// The rows marked `GONE`, counted ([`Nodes::gone`] knows without looking at every row).
 pub fn gone_count(nodes: &Nodes) -> usize {
     nodes
         .flags_col()
@@ -71,7 +72,7 @@ pub fn gone_count(nodes: &Nodes) -> usize {
 }
 
 pub fn needs_compaction(nodes: &Nodes) -> bool {
-    let gone = gone_count(nodes);
+    let gone = nodes.gone();
     gone >= COMPACT_MIN && gone as f64 >= COMPACT_RATIO * nodes.len() as f64
 }
 
@@ -165,7 +166,9 @@ fn own_totals(nodes: &Nodes, children: std::ops::Range<NodeId>) -> [i64; 4] {
 }
 
 fn mark_gone(w: &mut Writer<'_>, ids: &[NodeId]) {
+    let mut fresh = 0;
     for &id in ids {
+        fresh += !is_gone(w.flags_raw(id)) as usize;
         w.set_raw::<u32>(Col::Flags, id, Flags::GONE.0);
         w.set_raw::<u8>(Col::Kind, id, Kind::Other as u8);
         w.set_raw::<i32>(Col::Parent, id, -1);
@@ -179,6 +182,7 @@ fn mark_gone(w: &mut Writer<'_>, ids: &[NodeId]) {
         w.set_raw::<i32>(Col::TotFiles, id, 0);
         w.set_raw::<i32>(Col::TotDirs, id, 0);
     }
+    w.add_gone(fresh);
 }
 
 /// Replaces a listed folder's children by a fresh listing of it (same batch as a scan).

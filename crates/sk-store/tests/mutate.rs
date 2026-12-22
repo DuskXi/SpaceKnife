@@ -364,6 +364,7 @@ fn compact_of_churned_stores() {
         let g = got.read();
         assert_eq!(gone_count(&g), 0);
         assert_eq!(facts(&g), facts(&r));
+        assert_eq!((g.items(), g.len()), (r.items(), r.items() + 1));
         assert_eq!(remap.iter().filter(|&&x| x >= 0).count(), g.len());
         testing::check_invariants(&g).unwrap();
         // the image is `\0name` per node in the new order
@@ -374,6 +375,28 @@ fn compact_of_churned_stores() {
             want.extend_from_slice(g.name_bytes(i));
         }
         assert_eq!(image, want);
+    }
+}
+
+/// How many items there are, whatever rows the changes left behind: also in a snapshot saved
+/// with such rows, and after the store takes over another one's content.
+#[test]
+fn items_leaves_out_the_rows_left_behind() {
+    let store = churned_store(3, 60, 120, StoreOptions::default());
+    let items = facts(&store.read()).len();
+    assert_eq!(store.read().items(), items);
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("s.sks");
+    snapshot::save(&store.read(), &path, &Default::default()).unwrap();
+    let (loaded, _) = snapshot::load(&path).unwrap();
+    assert!(gone_count(&loaded.read()) > 0);
+    assert_eq!(loaded.read().items(), items);
+    testing::check_invariants(&loaded.read()).unwrap();
+    let (fresh, _) = compact(&store.read()).unwrap();
+    store.write().adopt(&fresh);
+    for s in [&store, &fresh] {
+        assert_eq!(s.read().items(), items);
+        testing::check_invariants(&s.read()).unwrap();
     }
 }
 

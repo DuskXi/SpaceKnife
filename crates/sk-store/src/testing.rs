@@ -410,9 +410,13 @@ pub fn facts(nodes: &Nodes) -> BTreeMap<String, [i64; 8]> {
 }
 
 /// Every live node is exactly one folder's child with the right parent and depth; `GONE` rows
-/// are in no range; the totals equal a recount.
+/// are in no range and as many as the store says; the totals equal a recount.
 pub fn check_invariants(nodes: &Nodes) -> Result<(), String> {
     let n = nodes.len();
+    let gone = crate::mutate::gone_count(nodes);
+    if nodes.gone() != gone {
+        return Err(format!("{gone} GONE rows, the store says {}", nodes.gone()));
+    }
     let mut seen = vec![0u32; n];
     for d in 0..n as NodeId {
         let gone = nodes.flags(d).intersects(Flags::GONE);

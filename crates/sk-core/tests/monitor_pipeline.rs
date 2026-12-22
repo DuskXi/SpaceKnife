@@ -854,6 +854,7 @@ fn modified_files_reach_the_tree_without_extended_information() {
         });
         check_invariants(&s.store().read()).unwrap();
     };
+    let items = s.progress().items;
     let one = root.join("a/one.bin");
     std::fs::write(&one, vec![b'g'; 101_000]).unwrap();
     follows("written over, with another size");
@@ -871,6 +872,8 @@ fn modified_files_reach_the_tree_without_extended_information() {
         .unwrap();
     drop(f);
     follows("only its time");
+    // its folder was listed four times over: still the same items
+    assert_eq!(s.progress().items, items);
     assert!(mon.status().changes >= 3, "{:?}", mon.status());
 }
 

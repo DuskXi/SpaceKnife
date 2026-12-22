@@ -1279,7 +1279,7 @@ impl Scanner {
         let (items, files, dirs, alloc, size) = {
             let r = self.store.read();
             (
-                r.len() as i64 - 1,
+                r.items() as i64,
                 r.tot_files(0) as i64,
                 r.tot_dirs(0) as i64,
                 r.tot_alloc(0),

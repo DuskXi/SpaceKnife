@@ -112,7 +112,7 @@ def create_watcher(root: str, *, poll_interval: float = 30.0, poll_rate: int = 2
 
 1. **行只追加，id 不复用，已有行的名字永不改写。**
 2. 每个目录的子项仍是一段连续 id（`child_start` / `child_count`）。通常在目录之后；被 relist 搬到新 id 的目录保留原来的子项区间，可能在它之前，所以读方的防护是「区间不从 0 开始、不越过 `n`」。
-3. 已删除或被搬走的行打 `Flag.GONE`：`depth = 0`、`parent = -1`、`kind = OTHER`、大小与合计清零、`child_count = 0`；它们不在任何目录的子项区间里，树遍历到不了；过滤、命令面板搜索屏蔽 `GONE`。
+3. 已删除或被搬走的行打 `Flag.GONE`：`depth = 0`、`parent = -1`、`kind = OTHER`、大小与合计清零、`child_count = 0`；它们不在任何目录的子项区间里，树遍历到不了；过滤、命令面板搜索屏蔽 `GONE`。存储记着有多少这样的行（`Nodes::gone`），项数（`Nodes::items`，状态栏的「N 项」）不算它们。
 
 操作：
 
