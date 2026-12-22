@@ -24,18 +24,18 @@ const TYPES = {
 };
 
 /** 起诱饵：返回端口、记录和关闭方法。 */
-export async function startCanary({ bind = "127.0.0.1", dnsPort = 0, answerDns = null } = {}) {
+export async function startCanary({ bind = "127.0.0.1", dnsPort = 0, answerDns = null, lan = null } = {}) {
   const hits = [];
   const t0 = Date.now();
   const add = (kind, probe, more = {}) => hits.push({ t: Date.now() - t0, kind, probe, ...more });
 
-  const server = http.createServer((req, res) => {
+  const onRequest = (kind) => (req, res) => {
     const url = new URL(req.url, "http://x");
     const m = /^\/hit\/([\w.-]+?)\.(\w+)$/.exec(url.pathname);
     let size = 0;
     req.on("data", (d) => (size += d.length));
     req.on("end", () => {
-      add("http", m?.[1] ?? url.pathname, { method: req.method, origin: req.headers.origin ?? null, referer: req.headers.referer ?? null, body: size, purpose: req.headers["sec-purpose"] ?? null });
+      add(kind, m?.[1] ?? url.pathname, { method: req.method, origin: req.headers.origin ?? null, referer: req.headers.referer ?? null, body: size, purpose: req.headers["sec-purpose"] ?? null });
       const [type, body] = TYPES[m?.[2] ?? "txt"] ?? TYPES.txt;
       res.writeHead(200, {
         "content-type": type,
@@ -46,7 +46,17 @@ export async function startCanary({ bind = "127.0.0.1", dnsPort = 0, answerDns =
       });
       res.end(req.method === "OPTIONS" ? "" : body(m?.[1] ?? ""));
     });
-  });
+  };
+  const server = http.createServer(onRequest("http"));
+  // 非回环的地址（CI 的网卡）：代理是不是对外部地址也管用
+  const outer = lan ? http.createServer(onRequest("lan")) : null;
+  if (outer) {
+    outer.on("connection", (s) => {
+      s.on("error", () => {});
+      s.once("close", () => s.bytesRead || add("lantcp", "connect-only"));
+    });
+    await new Promise((ok) => outer.listen(0, lan, ok));
+  }
   // 连上来但一个请求都没发（preconnect）也算
   server.on("connection", (s) => {
     const n = hits.length;
@@ -67,6 +77,11 @@ export async function startCanary({ bind = "127.0.0.1", dnsPort = 0, answerDns =
   const stun = dgram.createSocket("udp4");
   stun.on("message", (msg, from) => add("udp", "webrtc", { bytes: msg.length, from: from.port }));
   await new Promise((ok) => stun.bind(0, bind, ok));
+
+  // 第二个 UDP 口：从子框架里建的 WebRTC 连它，和主框架的分得开
+  const stun2 = dgram.createSocket("udp4");
+  stun2.on("message", (msg) => add("udp2", "webrtc", { bytes: msg.length }));
+  await new Promise((ok) => stun2.bind(0, bind, ok));
 
   // DNS：记下问了什么名字；一律答 NXDOMAIN（或 answerDns 给的地址）
   const dns = dgram.createSocket("udp4");
@@ -97,12 +112,17 @@ export async function startCanary({ bind = "127.0.0.1", dnsPort = 0, answerDns =
   return {
     http: server.address().port,
     stun: stun.address().port,
+    stun2: stun2.address().port,
+    lan: outer ? `${lan}:${outer.address().port}` : "",
     dns: dns.address().port,
     hits,
     close() {
       server.closeAllConnections?.();
       server.close();
       stun.close();
+      stun2.close();
+      outer?.closeAllConnections?.();
+      outer?.close();
       dns.close();
     },
   };

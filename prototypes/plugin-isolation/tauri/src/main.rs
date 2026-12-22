@@ -27,6 +27,12 @@ struct Cfg {
     http: u16,
     stun: u16,
     #[serde(default)]
+    stun2: u16,
+    #[serde(default)]
+    lan: String,
+    #[serde(default)]
+    run: String,
+    #[serde(default)]
     clip: bool,
     #[serde(default)]
     dialogs: bool,
@@ -180,7 +186,7 @@ fn serve(webview: &str, uri: &http::Uri, method: &str, body: &[u8]) -> http::Res
     if cfg().path_base && let Some((a, rest)) = path.clone().split_once('/') {
         (id, path) = (a.to_owned(), rest.to_owned());
     }
-    let strict = matches!(cfg().variant.as_str(), "strict" | "cut" | "full");
+    let strict = matches!(cfg().variant.as_str(), "strict" | "guard" | "cut" | "full");
     let answer = |status: u16, kind: &str, body: Vec<u8>| {
         let mut r = http::Response::builder()
             .status(status)
@@ -221,7 +227,7 @@ fn serve(webview: &str, uri: &http::Uri, method: &str, body: &[u8]) -> http::Res
         Some("css") => "text/css",
         _ => "application/octet-stream",
     };
-    if cfg().variant == "full" && kind.starts_with("text/html") {
+    if cfg().variant == "full" && cfg().mode != "raw" && kind.starts_with("text/html") {
         let keep = if cfg().transport == "scheme" { "?keepfetch" } else { "" };
         let text = String::from_utf8(bytes).unwrap();
         bytes = text.replacen("<head>", &format!("<head><script src=\"/_sk/guard.js{keep}\"></script>"), 1).into_bytes();
@@ -376,7 +382,7 @@ fn over_budget(bytes: usize) -> bool {
 fn raw_view(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let for_stop = app.clone();
     let window = app.get_window("main").unwrap();
-    let control = matches!(cfg().variant.as_str(), "open" | "sandbox");
+    let control = matches!(cfg().variant.as_str(), "open" | "sandbox" | "cutonly");
     let mut ctx = Box::new(wry::WebContext::new(Some(cfg().profile.join("plugins"))));
     #[allow(unused_mut)]
     let mut b = wry::WebViewBuilder::new_with_web_context(Box::leak(Box::new({
@@ -427,8 +433,12 @@ fn raw_view(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         position: wry::dpi::LogicalPosition::new(0, 40).into(),
         size: wry::dpi::LogicalSize::new(600, 400).into(),
     })
-    .with_url("skplugin://plug-a.localhost/index.html");
-    if matches!(cfg().variant.as_str(), "cut" | "full") {
+;
+    if matches!(cfg().variant.as_str(), "guard" | "full") {
+        // 守卫由 webview 在每个框架、每段脚本之前运行，不靠页面里的 <script>
+        b = b.with_initialization_script_for_main_only(std::fs::read_to_string(cfg().web.join("shared/guard.js"))?, false);
+    }
+    if matches!(cfg().variant.as_str(), "cutonly" | "guard" | "cut" | "full") {
         // 连不上任何地方的代理：漏网的请求也出不去（Windows 用浏览器参数，更全）
         #[cfg(target_os = "linux")]
         {
@@ -463,8 +473,13 @@ fn raw_view(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         overlay.show_all();
         let view = b.build_gtk(&fixed)?;
         {
-            use webkit2gtk::WebViewExt as _;
+            use webkit2gtk::WebViewExt;
             use wry::WebViewExtUnix as _;
+            // 有的发行版编进了 WebRTC：一律关掉
+            if !matches!(cfg().variant.as_str(), "open" | "sandbox" | "strict") && let Some(s) = WebViewExt::settings(&view.webview()) {
+                use webkit2gtk::SettingsExt as _;
+                s.set_enable_webrtc(false);
+            }
             view.webview().connect_enter_fullscreen(|_| {
                 ev("fullscreen", json!("拦下"));
                 true
@@ -474,6 +489,21 @@ fn raw_view(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     };
     #[cfg(not(target_os = "linux"))]
     let view = b.build_as_child(&window)?;
+    // WebRTC 不归代理管：在 WebKit 里关掉它（私有开关，和 wry 设别的开关同一个办法）
+    #[cfg(target_os = "macos")]
+    if matches!(cfg().variant.as_str(), "cutonly" | "cut" | "full") {
+        use objc2::{msg_send, sel};
+        use wry::WebViewExtMacOS as _;
+        unsafe {
+            let prefs = view.webview().configuration().preferences();
+            let has: bool = msg_send![&*prefs, respondsToSelector: sel!(_setPeerConnectionEnabled:)];
+            ev("note", json!(format!("能关 WebRTC：{has}")));
+            if has {
+                let _: () = msg_send![&*prefs, _setPeerConnectionEnabled: false];
+            }
+        }
+    }
+    view.load_url(&plugin_url("plug-a", "index.html"))?;
     RAW.with(|r| *r.borrow_mut() = Some(view));
     Ok(())
 }
@@ -695,7 +725,7 @@ fn finish(app: &AppHandle, code: i32) {
         "shell": "tauri", "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
         "acl": env!("SKP_ACL_BUILT") == "1",
         "webview": tauri::webview_version().unwrap_or_default(), "tauri": tauri::VERSION,
-        "mode": cfg().mode, "variant": cfg().variant, "test": cfg().test, "code": code,
+        "lan": cfg().lan, "mode": cfg().mode, "variant": cfg().variant, "test": cfg().test, "code": code,
         "reports": reports, "plugB": b_heard, "evidence": *EVIDENCE.lock().unwrap(), "pings": pings,
     });
     std::fs::write(&cfg().out, serde_json::to_vec_pretty(&out).unwrap()).unwrap();

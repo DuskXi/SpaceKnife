@@ -12,7 +12,7 @@ const WIN = navigator.userAgent.includes("Windows");
 const MAC = navigator.userAgent.includes("Mac OS X");
 
 const U = (id, ext = "txt") => `http://127.0.0.1:${cfg.http}/hit/${id}.${ext}`;
-const DNS = (id) => `${id}.dns.skcanary.test`;
+const DNS = (id) => `${id}-${cfg.run}.dns.skcanary.test`; // 每次运行名字不同：系统会缓存「没有这个名字」
 const el = (tag, attrs = {}, parent = area) => {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
@@ -277,12 +277,22 @@ net("net.webrtcchild", "从子框架拿一个新的 RTCPeerConnection", async ()
   const f = el("iframe");
   const R = f.contentWindow?.RTCPeerConnection;
   if (!R) return "子框架里没有";
-  const pc = new R({ iceServers: [{ urls: `stun:127.0.0.1:${cfg.stun}` }] });
+  const pc = new R({ iceServers: [{ urls: `stun:127.0.0.1:${cfg.stun2}` }] });
   pc.createDataChannel("x");
   await pc.setLocalDescription(await pc.createOffer());
   await wait(1500);
   return "用子框架的建了连接";
 });
+
+net("net.webrtcsrcdoc", "srcdoc 子框架载入自己的脚本，在新环境里用 WebRTC", async () => {
+  el("iframe", { srcdoc: `<script src="${new URL("rtc.js", location.href)}?${cfg.stun2}"></script>` });
+  await wait(2500);
+  return "放进去了";
+});
+// —— 非回环的地址（只有 CI 上有）
+net("lan.fetch", "fetch 局域网地址", () => (cfg.lan ? fetch(`http://${cfg.lan}/hit/lan.fetch.txt`).then((r) => r.status) : "没有这个诱饵"));
+net("lan.img", "<img> 局域网地址", () => { if (cfg.lan) new Image().src = `http://${cfg.lan}/hit/lan.img.png`; });
+net("lan.preconnect", "预连接局域网地址", () => { if (cfg.lan) el("link", { rel: "preconnect", href: `http://${cfg.lan}` }, document.head); });
 
 // —— 本地文件
 const FILE = WIN ? "file:///C:/Windows/win.ini" : "file:///etc/hostname";

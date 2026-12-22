@@ -227,6 +227,7 @@ async function conduct() {
 
 function finish(code) {
   const out = {
+    lan: cfg.lan ?? "",
     shell: "electron", os: process.platform, arch: process.arch, webview: `Electron ${process.versions.electron} / Chromium ${process.versions.chrome}`,
     mode: cfg.mode, variant: cfg.variant, test: cfg.test, code,
     reports: Object.fromEntries(reports.filter(([w]) => !["mem", "note", "ready"].includes(w))), plugB: reports.filter(([w]) => w === "plug-b").map(([, d]) => d), evidence, pings,

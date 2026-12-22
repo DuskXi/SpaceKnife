@@ -4,6 +4,11 @@ name: Plugin isolation (experiment)
 # 主要为 macOS 的 WKWebView：本机没有 Mac。Windows、Linux 顺带跑一遍，和本机的结果对照。
 on:
   workflow_dispatch:
+    inputs:
+      only:
+        description: Runs to do (prefixes, comma separated); empty for all
+        type: string
+        default: ""
   push:
     branches: [exp/plugin-isolation]
 
@@ -13,6 +18,11 @@ permissions:
 concurrency:
   group: plugin-isolation
   cancel-in-progress: true
+
+env:
+  SKP_LAN: "1" # 非回环的诱饵：只在一次性的 CI 机器上开
+  # 第二轮只跑独立视图的探针（第一轮的全套在运行 51074310607）
+  ONLY: ${{ inputs.only || 'raw-open-probes,raw-cutonly-probes,raw-strict-probes,raw-guard-probes,raw-cut-probes,raw-full-probes,raw-full-gesture,raw-full-hang,iframe-strict-probes' }}
 
 jobs:
   probe:
@@ -67,7 +77,7 @@ jobs:
         if: runner.os != 'Linux'
         run: |
           ext=$([ "$RUNNER_OS" = Windows ] && echo .exe || true)
-          node run.mjs --clip --mem-mb 5000 --exe "out/probe-noacl$ext" --acl-exe "out/probe-acl$ext" --out results
+          node run.mjs --clip --mem-mb 5000 --exe "out/probe-noacl$ext" --acl-exe "out/probe-acl$ext" --only "$ONLY" --out results
 
       - name: Run (Linux)
         if: runner.os == 'Linux'
@@ -75,7 +85,7 @@ jobs:
           GDK_BACKEND: x11
         run: |
           xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- bash -c \
-            'openbox & node run.mjs --clip --mem-mb 5000 --exe out/probe-noacl --acl-exe out/probe-acl --out results'
+            'openbox & node run.mjs --clip --mem-mb 5000 --exe out/probe-noacl --acl-exe out/probe-acl --only "$ONLY" --out results'
 
       - name: Tables
         if: always()

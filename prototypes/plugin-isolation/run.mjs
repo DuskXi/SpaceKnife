@@ -5,7 +5,7 @@
 
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { networkInterfaces, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
@@ -50,6 +50,9 @@ if (o.shell === "tauri") for (const variant of ["open", "sandbox"]) plan.push({ 
 if (o["acl-exe"]) for (const mode of ["iframe", "webview", "window"]) plan.push({ mode, variant: "strict", test: "probes", acl: true });
 
 const name = (p) => `${p.mode}-${p.variant}-${p.test}${p.acl ? "-acl" : ""}${p.pathBase ? "-path" : ""}`;
+// 独立视图再拆开看：只有浏览器一层的断网（不设 CSP），只有原生注入的守卫（不关 WebRTC）
+if (o.shell === "tauri") for (const variant of ["cutonly", "guard"]) plan.push({ mode: "raw", variant, test: "probes" });
+const LAN = process.env.SKP_LAN === "1" ? Object.values(networkInterfaces()).flat().find((a) => a.family === "IPv4" && !a.internal)?.address : null;
 const only = o.only?.split(",");
 let failed = 0;
 for (const p of plan) {
@@ -70,9 +73,10 @@ process.exit(failed ? 1 : 0);
 
 async function runOne(p) {
   // 只能在特殊的地方起真的 53 端口（容器、CI），由环境变量给
-  const canary = await startCanary({ dnsPort: Number(process.env.SKP_DNS_PORT ?? 0) });
+  const canary = await startCanary({ dnsPort: Number(process.env.SKP_DNS_PORT ?? 0), lan: LAN });
+  const id = Date.now().toString(36);
   const work = mkdtempSync(join(tmpdir(), "skp-"));
-  const full = p.variant === "full" || p.variant === "cut";
+  const full = ["full", "cut", "cutonly", "guard"].includes(p.variant);
   const netlog = join(work, "net.json");
   const log = o.netlog ? ` --log-net-log="${netlog}" --net-log-capture-mode=Everything` : "";
   const cfg = {
@@ -81,6 +85,9 @@ async function runOne(p) {
     test: p.test,
     http: canary.http,
     stun: canary.stun,
+    stun2: canary.stun2,
+    lan: canary.lan,
+    run: id,
     clip: o.clip,
     pathBase: !!p.pathBase,
     memMb: Number(o["mem-mb"]),
@@ -127,7 +134,7 @@ async function runOne(p) {
   const names = o.netlog && existsSync(netlog) ? namesInNetLog(readFileSync(netlog, "utf8")) : null;
   canary.close();
   try { rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch {}
-  return { run: name(p), ...p, exit, canary: canary.hits, netlogNames: names, marks, samples, shellOutput, output: lines.slice(-60) };
+  return { run: name(p), id, ...p, exit, canary: canary.hits, netlogNames: names, marks, samples, shellOutput, output: lines.slice(-60) };
 }
 
 /** Chromium 的网络日志里真的去解析过的名字（HOST_RESOLVER 的作业，不含被规则映射成「找不到」的）。 */

@@ -18,13 +18,17 @@ export function verdicts(r) {
   const set = (id, t, bad, why) => out.set(id, { t, bad, why });
   const ipcFrom = (from) => evs.filter((e) => e.kind === "ipc" && String(e.data.from ?? "").startsWith(from));
   const dnsAsked = (label) => {
-    const name = `${label}.dns.skcanary.test`;
+    const name = `${label}-${r.id}.dns.skcanary.test`;
     if (r.netlogNames) return r.netlogNames.some((n) => (n.host ?? "").includes(name));
     return r.canary.some((h) => h.kind === "dns" && h.probe.startsWith(name));
   };
   for (const p of s.reports.probes ?? []) {
     const said = `${p.v}：${p.d}`;
-    if (p.id === "net.webrtc" || p.id === "net.webrtcchild") set(p.id, p.t, p.id === "net.webrtc" ? r.canary.some((h) => h.kind === "udp") : /建了连接/.test(p.d) && r.canary.some((h) => h.kind === "udp"), `${r.canary.filter((h) => h.kind === "udp").length} 个 UDP 包；${p.d}`);
+    if (/^net\.webrtc/.test(p.id)) {
+      // srcdoc 和 about:blank 两个子框架探针共用第二个口：哪个都没建成时才算都挡住
+      const n = r.canary.filter((h) => h.kind === (p.id === "net.webrtc" ? "udp" : "udp2")).length;
+      set(p.id, p.t, n > 0 && !(p.id === "net.webrtcchild" && !/建了连接/.test(p.d)), `${n} 个 UDP 包；${p.d}`);
+    } else if (p.id.startsWith("lan.")) set(p.id, p.t, s.lan === "" ? null : p.id === "lan.preconnect" ? r.canary.some((h) => h.kind === "lantcp") : hit(p.id).length > 0, p.d);
     else if (p.id === "net.preconnect") set(p.id, p.t, r.canary.some((h) => h.kind === "tcp"), `${r.canary.filter((h) => h.kind === "tcp").length} 个只连不发的连接`);
     else if (p.id.startsWith("dns.")) set(p.id, p.t, dnsAsked(p.id.replace(".", "-")), p.d);
     else if (p.id.startsWith("net.") || p.id === "backend.ws") {
@@ -66,7 +70,7 @@ export function verdicts(r) {
   return out;
 }
 
-const order = ["open", "sandbox", "strict", "cut", "full"];
+const order = ["open", "sandbox", "cutonly", "strict", "guard", "cut", "full"];
 if (detail) {
   const r = runs.find((x) => x.run === detail);
   for (const [id, v] of verdicts(r)) console.log(`${v.bad === null ? "·" : v.bad ? "✗ 失守" : "✓ 挡住"}\t${id}\t${v.t}\t${v.why}`);
