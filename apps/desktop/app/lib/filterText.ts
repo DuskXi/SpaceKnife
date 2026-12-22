@@ -2,15 +2,22 @@
 // contexts, attribute and unit names, diagnostic messages, and the syntax colouring as segments.
 // Every text is looked up when shown: the interface language can change at any time.
 
+import type { FilterSyntax } from "@/lib/filterSyntax";
 import type { FilterDiagnostic, FilterParse } from "@/protocol/generated";
 import { t } from "@/lib/i18n";
 
 /** The name of a completion context (the panel's header). */
 export const contextLabel = (context: string): string =>
-  (({ keyword: t("关键字"), class: t("文件类别"), tag: t("标签"), attr: t("属性"), unit: t("单位"), prefix: t("条件开头") }) as Record<string, string>)[context] ?? context;
+  (({ keyword: t("关键字"), class: t("文件类别"), tag: t("标签"), attr: t("属性"), unit: t("单位"), prefix: t("条件开头"), size: t("大小"), date: t("日期") }) as Record<string, string>)[context] ??
+  context;
+
+const BADGES: Record<FilterSyntax, Record<string, string>> = {
+  skf: { keyword: ":", class: ":class:", tag: ":tag:", attr: ":attr:" },
+  everything: { class: "class:", tag: "tag:", attr: "attrib:" },
+};
 
 /** The prefix a completion context writes (the panel's badge). */
-export const CONTEXT_BADGE: Record<string, string> = { keyword: ":", class: ":class:", tag: ":tag:", attr: ":attr:" };
+export const contextBadge = (context: string, syntax: FilterSyntax): string | undefined => BADGES[syntax][context];
 
 /** File attribute names (also the condition capsules of 「匹配结果」). */
 export const attrLabel = (a: string): string =>
@@ -26,6 +33,9 @@ export const attrLabel = (a: string): string =>
     notindexed: t("不索引"),
     sparse: t("稀疏"),
     ads: t("备用数据流"),
+    // the Everything syntax only
+    reparse: t("重解析点"),
+    folder: t("文件夹"),
   }) as Record<string, string>)[a] ?? a;
 
 /** The short spelling of each attribute (`:attr:h`). */
@@ -82,6 +92,18 @@ export const errorText = (code: string): string =>
     unknown_unit: t("无法识别的单位，可用"),
     unit_mismatch: t("前缀与单位不同类，可用"),
     out_of_range: t("数值超出上限"),
+    unknown_function: t("不认得的名字，真要找冒号就用引号；可用"),
+    unsupported_function: t("SpaceKnife 没有记录这项信息，不能用它过滤"),
+    unclosed_group: t("< 没有对应的 >"),
+    unmatched_close: t("> 没有对应的 <"),
+    bad_regex: t("正则表达式有误"),
+    bad_date: t("不是日期"),
+    ambiguous_date: t("分不清哪个是月、哪个是日，请写成"),
+    need_full_path: t("要写完整路径"),
+    bad_combination: t("不能和同组的其他条件或修饰放在一起"),
+    empty_range: t("这个范围里不可能有结果"),
+    too_complex: t("括号嵌套太深，或条件太多"),
+    other_syntax: t("在这里是普通字符，「或者」写"),
     unsupported: t("此平台不记录"),
   }) as Record<string, string>)[code] ?? code;
 

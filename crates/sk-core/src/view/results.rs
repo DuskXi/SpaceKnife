@@ -4,7 +4,8 @@
 //! in a collapsed folder, a "N small items" / "+N items" block, or under a sliver too small to draw
 //! are grouped into the visible block that holds them (the last kind: one "rest" row for the zoom
 //! root). Every match below the zoom root lands in exactly one row, so the rows add up to the
-//! frame totals.
+//! frame totals. A folder that matches as a whole (Everything syntax: by its name, or a `folder:`
+//! condition) is one row, whatever is drawn in it; one that holds no files is a row of its own.
 
 use std::sync::Arc;
 
@@ -79,12 +80,38 @@ pub fn result_rows(view: &View) -> Vec<ResultEntry> {
     }
     // undrawn nodes belong to the nearest drawn ancestor; nodes outside the zoom root stay -1
     let parent = nodes.parents();
+    let folders = !res.folders.is_empty();
+    let mut within = vec![false; if folders { n } else { 0 }]; // in a folder that is one row
+    // matching folders without files, but for those in a folder that matches as a whole
+    let mut empty: Vec<NodeId> = Vec::new();
+    let mut inside = within.clone();
     Order::of(&nodes, n).down(n, |i| {
+        let p = parent[i];
+        if folders && p >= 0 && inside[p as usize] {
+            inside[i] = true;
+        }
+        if folders && p >= 0 && within[p as usize] {
+            owner[i] = owner[p as usize];
+            within[i] = true;
+            return;
+        }
         if owner[i] < 0 {
-            let p = parent[i];
             if p >= 0 {
                 owner[i] = owner[p as usize];
             }
+        } else if folders {
+            let r = owner[i];
+            within[i] = r != rest
+                && draw.kind[r as usize] <= kind::PENDING
+                && res.count[i] > 0
+                && res.whole_folder(i as NodeId);
+        }
+        if folders && !inside[i] && owner[i] >= 0 && res.whole_folder(i as NodeId) {
+            if res.count[i] == 0 {
+                empty.push(i as NodeId);
+            }
+            // of the folder the view shows, everything is listed
+            inside[i] = i as NodeId != z.node;
         }
     });
     // group the matches by their row: (row, count, alloc, size, first match)
@@ -98,6 +125,17 @@ pub fn result_rows(view: &View) -> Vec<ResultEntry> {
         }
     }
     let mut out = Vec::with_capacity(groups.len());
+    // these have no size, so nothing of them is drawn
+    out.extend(empty.into_iter().map(|node| ResultEntry {
+        key: node,
+        node,
+        kind: ResultKind::Folder,
+        name: nodes.name_printable(node).into_owned(),
+        count: 0,
+        alloc: 0,
+        size: 0,
+        parent: nodes.parent(node).max(0) as NodeId,
+    }));
     for (row, (count, alloc, size, first)) in groups {
         if row == rest {
             out.push(ResultEntry {

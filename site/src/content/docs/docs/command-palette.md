@@ -75,7 +75,7 @@ The gray text after a command name is its current status, worked out when the pa
 | Command | Status |
 | --- | --- |
 | Rescan everything | How the current scan reads the disk, "MFT quick scan" or "Full scan"; once the scan is done, with the time it took, like "MFT quick scan · about 5 s" |
-| Cycle coloring, Cycle visualization | "Current: File classes", "Current: Treemap" |
+| Cycle coloring, Cycle visualization, Switch filter syntax | "Current: File classes", "Current: Treemap", "Current: SpaceSniffer style" |
 | Show/hide free space, Show/hide unknown space, Show/hide the Recycle Bin, Show/hide the folders listed in settings | "Current: shown" or "Current: hidden" (for the listed folders: whether they are drawn) |
 | Open delete basket | The number of items in the delete basket, or "Empty" |
 | Compare with snapshot… | How many snapshots this scan target has, like "3 snapshots" |
@@ -155,7 +155,7 @@ When the input contains filter syntax, the first row is Filter. The condition is
 :class:video;>500mb
 ```
 
-The filter syntax is described in [Filtering](../filtering/).
+What you type is read in the syntax the filter box uses (the setting General › Filter › Filter syntax): the [SpaceSniffer style](../filtering/) or the [Everything style](../filtering-everything/). A row in the Everything style says so, and recent filters remember theirs.
 
 ## Recent
 

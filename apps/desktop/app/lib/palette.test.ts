@@ -4,8 +4,8 @@ import type { PaletteCommand, PaletteDirect, PalettePaths, PaletteRecent, Palett
 
 import { firstRunnable, hitParts, paletteLines, withSep } from "./palette";
 
-const direct = (patch: Partial<PaletteDirect>): PaletteDirect => ({ alloc: null, complete: null, diagnostics: [], is_dir: true, kind: "path", node: null, state: null, text: "x", tokens: [], valid: true, ...patch });
-const recent = (patch: Partial<PaletteRecent>): PaletteRecent => ({ alloc: null, exists: true, hits: [], is_dir: true, kind: "jump", node: 1, text: "C:\\a", tokens: [], ...patch });
+const direct = (patch: Partial<PaletteDirect>): PaletteDirect => ({ alloc: null, complete: null, diagnostics: [], is_dir: true, kind: "path", node: null, state: null, syntax: "skf", text: "x", tokens: [], valid: true, ...patch });
+const recent = (patch: Partial<PaletteRecent>): PaletteRecent => ({ alloc: null, exists: true, hits: [], is_dir: true, kind: "jump", node: 1, syntax: "skf", text: "C:\\a", tokens: [], ...patch });
 const cmd = (id: string, enabled = true): PaletteCommand => ({ id, name: id, enabled, hits: [], icon: "", keys: [], more: false, status: "" });
 const res = (patch: Partial<PaletteResult>): PaletteResult => ({ text: "", commands: [], direct: [], recent: [], paths: false, seed: null, ...patch });
 

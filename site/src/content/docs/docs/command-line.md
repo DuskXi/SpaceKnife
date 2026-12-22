@@ -44,7 +44,7 @@ Messages appear in the language chosen in **Settings › General › Interface l
 | Command | What it does |
 |---|---|
 | `scan <paths>…` | Scan folders or drives and print where the space goes; saves a snapshot |
-| `run <commands>…` | Run a sequence of `scan`, `load`, `filter`, `save` and `export` commands without a window |
+| `run <commands>…` | Run a sequence of `scan`, `load`, `filter`, `search`, `save` and `export` commands without a window |
 | `snapshot list` | List the saved snapshots, newest first |
 | `snapshot show <file>` | Show where the space went in a snapshot, without rescanning |
 | `version` | Print the SpaceKnife and protocol versions |
@@ -143,7 +143,7 @@ The app writes the same numbers to its log file after every full scan; [Scan spe
 spaceknife-cli run <command> [<command> …]
 ```
 
-`run` executes a sequence of commands in order, without opening a window. `scan` and `load` each open a **view**; `filter`, `save` and `export` act on the view opened last. The whole sequence is checked before anything runs: an unknown command, a missing parameter, or a `filter`, `save` or `export` with no `scan` or `load` before it stops everything, and nothing runs.
+`run` executes a sequence of commands in order, without opening a window. `scan` and `load` each open a **view**; `filter`, `search`, `save` and `export` act on the view opened last. The whole sequence is checked before anything runs: an unknown command, a missing parameter, or a `filter`, `save` or `export` with no `scan` or `load` before it stops everything, and nothing runs.
 
 | Command | What it does |
 |---|---|
@@ -151,6 +151,7 @@ spaceknife-cli run <command> [<command> …]
 | `scan "<path>"` | Scan a folder or drive and open a view. Separate several paths with `;` for one view with several roots. A path that is itself an existing folder is never split, so folder names may contain `;` |
 | `load "<snapshot>"` | Open a SpaceKnife snapshot (`.sks`) as a view; one snapshot per `load` |
 | `filter "<expression>"` | Filter the view, with the same syntax as the filter box ([Filters](../filtering/)). Errors are listed with their position and stop the run; warnings are shown and the run goes on |
+| `search "<expression>"` | The same as `filter`, with the expression in the [Everything style](../filtering-everything/) |
 | `save "<file>"` | Save the view's full result as a snapshot. The filter doesn't apply: the whole tree is saved |
 | `export "<template>" "<file>"` | Export the view to a file, with only what the filter left. `<template>` is a built-in template name, `csv`, `json`, `html`, or the path of a template file |
 | `autoclose` | Don't print the view summaries at the end |

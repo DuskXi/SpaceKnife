@@ -6,8 +6,9 @@
 //!
 //! The commands are SpaceSniffer 2.0.5.18's (docs/export-templates.md, section 6): `scan`, `load`,
 //! `filter`, `save`, `export`, `autoclose` and `help`, plus the meta commands `@delim=` and
-//! `@parser=OS`. They run in order; `filter`, `save` and `export` act on the view opened by the
-//! preceding `scan` / `load`. The whole sequence is checked before anything runs.
+//! `@parser=OS`, and one of our own: `search`, a `filter` in the Everything syntax. They run in
+//! order; `filter`, `search`, `save` and `export` act on the view opened by the preceding `scan` /
+//! `load`. The whole sequence is checked before anything runs.
 //!
 //! SpaceSniffer reads the raw command line with its own parser (parameters in delimiters, no
 //! escape character), so `scan "C:\" …` is not mangled by the C runtime's backslash rules. On
@@ -26,6 +27,7 @@ use sk_core::fmt;
 use sk_core::i18n::{self, Arg, t};
 use sk_core::scan::{ScanOptions, ScanState, Scanner};
 use sk_core::tr;
+use sk_protocol::filter::FilterSyntax;
 use sk_store::snapshot;
 use sk_store::{NodeId, Store};
 
@@ -34,7 +36,7 @@ use super::rich::{Column, Console, MUTED, Style, Table, Text, WARN};
 /// User-facing texts of this module (Chinese source text; translated when shown).
 pub mod text {
     pub const UNKNOWN: &str =
-        "未知的命令「{word}」（可用：help scan load filter save export autoclose）";
+        "未知的命令「{word}」（可用：help scan load filter search save export autoclose）";
     pub const INCOMPLETE: &str = "命令 {name} 不完整，写法：{usage}";
     pub const NO_VIEW: &str = "{name} 前面没有 scan 或 load：它要作用于前一个打开的视图";
     pub const UNCLOSED: &str = "参数缺少结尾的分隔符 {delim}";
@@ -54,6 +56,7 @@ pub mod text {
     pub const FILTER_FAILED: &str = "过滤表达式有误：{expr}";
     pub const FILTER_DIAG: &str = "  第 {start} 个字符起「{text}」：{reason}";
     pub const FILTERED: &str = "过滤 {expr}：{count} 个文件，占用 {size}";
+    pub const FOUND: &str = "过滤 {expr}：{folders} 个文件夹，{count} 个文件，占用 {size}";
     pub const SAVED: &str = "已保存快照 {path}（{size}）";
     pub const SAVE_FAILED: &str = "无法保存快照 {path}：{reason}";
     pub const TEMPLATE_ERRORS: &str = "模板「{name}」有错误，没有导出：";
@@ -70,7 +73,7 @@ pub mod text {
     pub const VIEW_FOLDERS: &str = "{folders} 个文件夹";
     pub const VIEW_FILTER: &str = "过滤 {expr}";
     pub const REST: &str = "…其余 {count} 项";
-    pub const HELP: &str = "spaceknife run <命令序列>\n\n按顺序执行与 SpaceSniffer 相同的命令，不打开窗口。整个序列先检查一遍，有错就一条也不执行。\n\n  help                       显示本帮助\n  scan \"<路径>\"              扫描文件夹或磁盘，打开一个视图；多个路径用 ; 分隔（同一个视图）\n  load \"<快照>\"              打开 SpaceKnife 快照（.sks），打开一个视图\n  filter \"<表达式>\"          对前一个视图应用过滤（语法见 docs/filter-syntax.md）\n  save \"<文件>\"              把前一个视图的完整结果保存为快照（不受过滤影响）\n  export \"<模板>\" \"<文件>\"   把前一个视图导出到文件（过滤后的内容）；<模板> 是内置模板名、\n                             csv / json / html，或模板文件的路径（语法见 docs/export-templates.md）\n  autoclose                  结束时不显示视图摘要\n\n元命令（必须是一个不带分隔符的词）：\n  @delim=X  @delim=XY        之后的参数改用 X 作分隔符（或 X 开头、Y 结尾），默认是 \"\n  @parser=OS                 改用系统拆分的参数从头再解析一次，之后不再接受元命令\n\n内置模板：{builtins}\n导出格式：{formats}\n\n例：spaceknife run scan \"D:\\Photos\" filter \"*.jpg;>5mb\" export \"Simple file list\" big.txt autoclose\n";
+    pub const HELP: &str = "spaceknife run <命令序列>\n\n按顺序执行与 SpaceSniffer 相同的命令，不打开窗口。整个序列先检查一遍，有错就一条也不执行。\n\n  help                       显示本帮助\n  scan \"<路径>\"              扫描文件夹或磁盘，打开一个视图；多个路径用 ; 分隔（同一个视图）\n  load \"<快照>\"              打开 SpaceKnife 快照（.sks），打开一个视图\n  filter \"<表达式>\"          对前一个视图应用过滤（语法见 docs/filter-syntax.md）\n  search \"<表达式>\"          同上，按兼容 Everything 的语法写（见 docs/filter-syntax-everything.md）\n  save \"<文件>\"              把前一个视图的完整结果保存为快照（不受过滤影响）\n  export \"<模板>\" \"<文件>\"   把前一个视图导出到文件（过滤后的内容）；<模板> 是内置模板名、\n                             csv / json / html，或模板文件的路径（语法见 docs/export-templates.md）\n  autoclose                  结束时不显示视图摘要\n\n元命令（必须是一个不带分隔符的词）：\n  @delim=X  @delim=XY        之后的参数改用 X 作分隔符（或 X 开头、Y 结尾），默认是 \"\n  @parser=OS                 改用系统拆分的参数从头再解析一次，之后不再接受元命令\n\n内置模板：{builtins}\n导出格式：{formats}\n\n例：spaceknife run scan \"D:\\Photos\" filter \"*.jpg;>5mb\" export \"Simple file list\" big.txt autoclose\n";
 }
 
 /// docs/filter-syntax.md, section 8 (the frontends localise by code).
@@ -94,6 +97,18 @@ pub fn filter_reason(code: &str) -> &'static str {
         "unknown_unit" => "未知单位",
         "unit_mismatch" => "前缀与单位不同类",
         "out_of_range" => "数值超出上限",
+        "unknown_function" => "未知的函数或修饰；真要找冒号就用引号",
+        "unsupported_function" => "SpaceKnife 没有记录这项信息，不能用它过滤",
+        "unclosed_group" => "< 没有对应的 >",
+        "unmatched_close" => "> 没有对应的 <",
+        "bad_regex" => "正则表达式有误",
+        "bad_date" => "不是日期",
+        "ambiguous_date" => "分不清哪个是月、哪个是日，请写成 YYYY-MM-DD",
+        "need_full_path" => "要写完整路径",
+        "bad_combination" => "不能和同组的其他条件或修饰放在一起",
+        "empty_range" => "这个范围里不可能有结果",
+        "too_complex" => "括号嵌套太深，或条件太多",
+        "other_syntax" => "这里的 ; 是普通字符，「或者」写 |（警告）",
         "unsupported" => "当前平台不记录这项属性或时间（警告）",
         _ => "",
     }
@@ -105,6 +120,7 @@ pub fn usage(name: &str) -> &str {
         "scan" => "scan \"<路径>\"",
         "load" => "load \"<快照>\"",
         "filter" => "filter \"<表达式>\"",
+        "search" => "search \"<表达式>\"",
         "save" => "save \"<文件>\"",
         "export" => "export \"<模板>\" \"<文件>\"",
         other => other,
@@ -114,7 +130,7 @@ pub fn usage(name: &str) -> &str {
 fn arity(name: &str) -> Option<usize> {
     Some(match name {
         "help" | "autoclose" => 0,
-        "scan" | "load" | "filter" | "save" => 1,
+        "scan" | "load" | "filter" | "search" | "save" => 1,
         "export" => 2,
         _ => return None,
     })
@@ -306,7 +322,8 @@ fn os_words<S: AsRef<str>>(tokens: &[S]) -> (Vec<String>, Vec<String>) {
     (words, errors)
 }
 
-/// Words → commands by arity, then the order check (`filter` / `save` / `export` need a view).
+/// Words → commands by arity, then the order check (`filter`, `search`, `save` and `export` need a
+/// view).
 pub fn group<S: AsRef<str>>(words: &[S]) -> (Vec<Command>, Vec<String>) {
     let mut commands = Vec::new();
     let mut errors = Vec::new();
@@ -337,7 +354,7 @@ pub fn group<S: AsRef<str>>(words: &[S]) -> (Vec<Command>, Vec<String>) {
     for cmd in &commands {
         if cmd.name == "scan" || cmd.name == "load" {
             view = true;
-        } else if matches!(cmd.name.as_str(), "filter" | "save" | "export") && !view {
+        } else if matches!(cmd.name.as_str(), "filter" | "search" | "save" | "export") && !view {
             errors.push(f(text::NO_VIEW, &[("name", s(cmd.name.as_str()))]));
         }
     }
@@ -438,6 +455,8 @@ pub struct View {
     pub stats: serde_json::Map<String, serde_json::Value>,
     pub checkpoints: serde_json::Map<String, serde_json::Value>,
     pub filter_text: String,
+    pub filter_syntax: FilterSyntax,
+    /// what the filter shows ([`sk_core::filter::FilterResult::export_mask`])
     pub matched: Option<Vec<bool>>,
 }
 
@@ -520,7 +539,8 @@ impl Runner<'_> {
                 }
                 "scan" => self.cmd_scan(&a[0]),
                 "load" => self.cmd_load(&a[0]),
-                "filter" => self.cmd_filter(&a[0]),
+                "filter" => self.cmd_filter(FilterSyntax::Skf, &a[0]),
+                "search" => self.cmd_filter(FilterSyntax::Everything, &a[0]),
                 "save" => self.cmd_save(&a[0]),
                 "export" => self.cmd_export(&a[0], &a[1]),
                 _ => Ok(()),
@@ -663,6 +683,7 @@ impl Runner<'_> {
             stats,
             checkpoints: Default::default(),
             filter_text: String::new(),
+            filter_syntax: FilterSyntax::Skf,
             matched: None,
         });
         Ok(())
@@ -713,12 +734,13 @@ impl Runner<'_> {
             stats: header.stats.clone(),
             checkpoints: header.checkpoints.clone(),
             filter_text: String::new(),
+            filter_syntax: FilterSyntax::Skf,
             matched: None,
         });
         Ok(())
     }
 
-    fn cmd_filter(&mut self, expr: &str) -> Result<(), CommandFailed> {
+    fn cmd_filter(&mut self, syntax: FilterSyntax, expr: &str) -> Result<(), CommandFailed> {
         let table = sk_core::classes::active();
         let lang = i18n::language().as_str();
         let vocab = sk_core::filter::vocab::compiled_vocab(
@@ -726,7 +748,7 @@ impl Runner<'_> {
             sk_core::classes::version(),
             lang,
         );
-        let parsed = vocab.parse(expr, None);
+        let parsed = vocab.parse_as(syntax, expr, None);
         let lines: Vec<String> = parsed
             .diagnostics
             .iter()
@@ -746,7 +768,7 @@ impl Runner<'_> {
                 )
             })
             .collect();
-        let Some(normal) = parsed.normal else {
+        let Some(query) = parsed.query else {
             let mut all = vec![f(text::FILTER_FAILED, &[("expr", s(expr))])];
             all.extend(lines);
             return Err(CommandFailed(all.join("\n")));
@@ -757,17 +779,24 @@ impl Runner<'_> {
         let found = {
             let view = self.view();
             let r = view.store.read();
-            sk_core::filter::evaluate(&r, &normal, &sk_core::filter::FilterContext::current())
+            sk_core::filter::evaluate_query(&r, &query, &sk_core::filter::FilterContext::current())
         };
         let (count, alloc, _) = found.totals(0);
+        let folders = found.folder_total(0);
         let view = self.view();
-        view.matched = Some(found.matched);
+        view.matched = Some(found.export_mask().into_owned());
         view.filter_text = expr.to_owned();
+        view.filter_syntax = syntax;
         self.say(
-            text::FILTERED,
+            if folders > 0 {
+                text::FOUND
+            } else {
+                text::FILTERED
+            },
             MUTED,
             &[
                 ("expr", s(expr)),
+                ("folders", s(fmt::count(folders))),
                 ("count", s(fmt::count(count))),
                 ("size", s(fmt::size(alloc as f64))),
             ],
@@ -853,11 +882,14 @@ impl Runner<'_> {
         let shown = py_path(&path);
         let view = self.view();
         let mask = view.matched.as_deref();
-        let filter_text = view.filter_text.clone();
+        let filter = export::FilterLabel {
+            text: &view.filter_text,
+            syntax: view.filter_syntax,
+        };
         let written = {
             let r = view.store.read();
             export::write_export(&path, target.bom(), |sink| {
-                export::export_chunks(&target, &r, 0, mask, &filter_text, sink)
+                export::export_chunks(&target, &r, 0, mask, filter, sink)
             })
         };
         let written = written.map_err(|e| {

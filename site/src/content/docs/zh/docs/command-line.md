@@ -44,7 +44,7 @@ deb / rpm 安装后，`spaceknife`（`/usr/bin/spaceknife`）启动的是应用�
 | 命令 | 作用 |
 |---|---|
 | `scan <路径>…` | 扫描文件夹或磁盘，列出空间去了哪里；保存快照 |
-| `run <命令>…` | 不开窗口，按顺序执行 `scan`、`load`、`filter`、`save`、`export` |
+| `run <命令>…` | 不开窗口，按顺序执行 `scan`、`load`、`filter`、`search`、`save`、`export` |
 | `snapshot list` | 列出已保存的快照，最新的在前 |
 | `snapshot show <文件>` | 不重新扫描，查看快照里空间的分布 |
 | `version` | 显示 SpaceKnife 和协议的版本 |
@@ -143,7 +143,7 @@ sudo spaceknife-cli scan / --no-snapshot
 spaceknife-cli run <命令> [<命令> …]
 ```
 
-`run` 按顺序执行一串命令，不打开窗口。`scan` 和 `load` 各打开一个**视图**；`filter`、`save`、`export` 作用于最后打开的那个视图。整串命令先检查一遍：有未知命令、缺参数，或者 `filter` / `save` / `export` 前面没有 `scan` / `load`，就一条也不执行。
+`run` 按顺序执行一串命令，不打开窗口。`scan` 和 `load` 各打开一个**视图**；`filter`、`search`、`save`、`export` 作用于最后打开的那个视图。整串命令先检查一遍：有未知命令、缺参数，或者 `filter` / `save` / `export` 前面没有 `scan` / `load`，就一条也不执行。
 
 | 命令 | 作用 |
 |---|---|
@@ -151,6 +151,7 @@ spaceknife-cli run <命令> [<命令> …]
 | `scan "<路径>"` | 扫描文件夹或磁盘，打开一个视图。多个路径用 `;` 分隔，属于同一个视图（多个扫描根）。路径本身就是一个存在的文件夹时不拆分，所以文件夹名里可以有 `;` |
 | `load "<快照>"` | 把 SpaceKnife 快照（`.sks`）打开为一个视图；一个 `load` 只打开一个快照 |
 | `filter "<表达式>"` | 过滤视图，语法和过滤框相同（见[过滤](../filtering/)）。有错误时列出每处错误的位置并停止；只有警告时显示警告并继续 |
+| `search "<表达式>"` | 同 `filter`，表达式用 [Everything 式](../filtering-everything/)写 |
 | `save "<文件>"` | 把视图的完整结果保存为快照。不受过滤影响，保存的是整棵树 |
 | `export "<模板>" "<文件>"` | 把视图导出到文件，只含过滤后留下的内容。`<模板>` 可以是内置模板名、`csv`、`json`、`html`，或模板文件的路径 |
 | `autoclose` | 结束时不显示视图摘要 |

@@ -38,8 +38,9 @@ const size = computed(() => {
     <span class="pane-size muted">{{ size }}</span>
     <span class="flex" />
     <span v-if="filter?.active" class="pane-match" role="status"
-      ><template v-for="(part, k) in splitPlaceholders(t('匹配 {n} 项 · {size}'))" :key="k"
+      ><template v-for="(part, k) in splitPlaceholders(filter.folders ? t('匹配 {d} 个文件夹、{n} 项 · {size}') : t('匹配 {n} 项 · {size}'))" :key="k"
         ><template v-if="!part.slot">{{ part.text }}</template
+        ><span v-else-if="part.text === 'd'" class="mono">{{ fmtInt(filter.folders) }}</span
         ><span v-else-if="part.text === 'n'" class="mono">{{ fmtInt(filter.files) }}</span
         ><span v-else-if="part.text === 'size'" class="mono">{{ fmtSize(filter.alloc) }}</span></template
       ></span

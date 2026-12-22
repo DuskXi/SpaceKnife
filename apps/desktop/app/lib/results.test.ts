@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import type { FilterNormal, ResultRow } from "@/protocol/generated";
+import type { FilterChip, FilterNormal, ResultRow } from "@/protocol/generated";
 
-import { capsules, describeRow, extClasses, OVERSCAN, PAGE, pagesFor, pagesReady, rangeAt, renderedRows, ROW_H, rowAt, scrollToRow, timeSpan } from "./results";
+import { capsules, chipCapsules, describeRow, extClasses, OVERSCAN, PAGE, pagesFor, pagesReady, rangeAt, renderedRows, ROW_H, rowAt, scrollToRow, timeSpan } from "./results";
 
 const row = (patch: Partial<ResultRow> = {}): ResultRow => ({ alloc: 1024, count: 1, key: 7, kind: "file", name: "a.MP4", node: 3, path: "Videos", size: 1000, tag: null, tag_inherited: false, ...patch });
 
@@ -93,6 +93,31 @@ describe("condition capsules", () => {
       { label: "类别", joiner: "或", values: [{ text: "视频", cls: "t-value" }] },
       { label: "大小", joiner: "且", values: [{ text: "> 1 GB", cls: "t-compare" }] },
     ]);
+  });
+
+  it("shows the chips of the Everything syntax, exclusions named as such", () => {
+    const value = (text: string, kind = "mask") => ({ text, kind }) as FilterChip["values"][number];
+    const chip = (patch: Partial<FilterChip>): FilterChip => ({ category: "name", field: null, joiner: "or", negated: false, values: [], ...patch });
+    const caps = chipCapsules(
+      [
+        chip({ values: [value("*.mkv"), value("*.mp4")] }),
+        chip({ category: "size", field: "logical", joiner: "and", values: [value(">= 1 GB", "compare"), value("< 2 GB", "compare")] }),
+        chip({ category: "age", field: "modify", joiner: "and", values: [value("lastweek", "compare")] }),
+        chip({ category: "folder", joiner: "and", values: [value("temp", "folder"), value("size:>1gb", "folder")] }),
+        chip({ category: "class", negated: true, values: [value("video", "value")] }),
+        chip({ category: "attr", joiner: "and", values: [value("hidden", "value")] }),
+      ],
+      (id) => (id === "video" ? "视频" : id),
+    );
+    expect(caps.map((c) => [c.label, c.values.map((v) => v.text).join(` ${c.joiner} `)])).toEqual([
+      ["名称", "*.mkv 或 *.mp4"],
+      ["逻辑大小", ">= 1 GB 且 < 2 GB"],
+      ["修改时间", "lastweek"],
+      ["文件夹", "temp 且 size:>1gb"],
+      ["排除类别", "视频"],
+      ["属性", "隐藏"],
+    ]);
+    expect(caps[1]!.values[0]!.cls).toBe("t-compare");
   });
 
   it("says ages in words and all four tags as 任意", () => {

@@ -78,7 +78,7 @@ describe("hiddenGap", () => {
     expect(hiddenGap({ hide_folders: true, hidden_folders: 0 }, null, true, 1050, 100)).toBe(0);
     expect(hiddenGap(undefined, null, true, 1050, 100)).toBe(0);
     expect(hiddenGap(on, null, true, undefined, 100)).toBe(0);
-    const filter: FilterInfo = { active: true, mode: "hide", alloc: 0, diagnostics: [], files: 0, size: 0, stale: false, text: "*.mp4" };
+    const filter: FilterInfo = { active: true, mode: "hide", alloc: 0, diagnostics: [], files: 0, folders: 0, size: 0, stale: false, syntax: "skf", text: "*.mp4" };
     expect(hiddenGap(on, filter, true, 1050, 100)).toBe(0);
     expect(hiddenGap(on, { ...filter, mode: "dim" }, true, 1050, 100)).toBe(950);
   });

@@ -9,7 +9,8 @@
 //! * per-area message types: [`session`], [`system`], [`streams`], [`scan`], [`io`], [`machine`],
 //!   [`filter`], [`view`], [`palette`], [`settings`], [`ops`], [`compare`], [`classes`], [`export`],
 //!   [`update`].
-//! * [`filter_syntax`] — the filter language parser / normaliser.
+//! * [`filter_syntax`], [`everything_syntax`] — the two filter languages; both compile to a
+//!   condition tree ([`filter_expr`]).
 //! * [`validate`] — params validation ([`Validate`], [`parse_params`], [`ParamsError`]).
 //! * [`schema`] / [`ts`] — JSON Schema export, schema hash, TypeScript generation.
 //!
@@ -25,8 +26,10 @@ pub mod classes;
 pub mod compare;
 pub mod envelope;
 pub mod errors;
+pub mod everything_syntax;
 pub mod export;
 pub mod filter;
+pub mod filter_expr;
 pub mod filter_syntax;
 pub mod io;
 pub mod machine;

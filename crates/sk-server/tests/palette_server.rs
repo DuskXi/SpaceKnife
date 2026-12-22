@@ -172,6 +172,47 @@ async fn palette_round_trip() {
         (&update["filter"]["files"], &update["filter"]["alloc"])
     );
 
+    // the setting says how a typed filter is read; a preview says it itself
+    c.ok(
+        "settings.update",
+        json!({"values": {"general.filter_syntax": "everything"}}),
+    )
+    .await;
+    let res = query(&c, "ext:mp4 size:>100kb", &ctx).await;
+    let direct = &res["direct"][0];
+    assert_eq!(
+        (direct["syntax"].as_str(), direct["valid"].as_bool()),
+        (Some("everything"), Some(true)),
+        "{direct}"
+    );
+    let preview = c
+        .ok(
+            "palette.preview",
+            json!({"scan_id": scan_id, "text": "ext:mp4 size:>100kb", "syntax": "everything"}),
+        )
+        .await;
+    assert_eq!(
+        (&preview["valid"], &preview["files"]),
+        (&json!(true), &json!(1))
+    );
+    let update = c
+        .ok(
+            "view.filter",
+            json!({"view_id": view_id, "text": "folder:wfn:a", "syntax": "everything"}),
+        )
+        .await;
+    let f = &update["filter"];
+    assert_eq!(
+        (&f["syntax"], &f["folders"]),
+        (&json!("everything"), &json!(1)),
+        "{f}"
+    );
+    c.ok(
+        "settings.update",
+        json!({"values": {"general.filter_syntax": "skf"}}),
+    )
+    .await;
+
     // path direct item and folder listing
     let root = tmp.path().join("root").display().to_string();
     let res = query(&c, &root, &ctx).await;

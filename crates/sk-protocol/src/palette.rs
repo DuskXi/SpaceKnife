@@ -8,7 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::base::yes;
-use crate::filter::{FilterDiagnostic, FilterToken};
+use crate::filter::{FilterDiagnostic, FilterSyntax, FilterToken};
 use crate::macros::str_enum;
 use crate::validate::{self as v, Validate, ValidationResult};
 
@@ -128,6 +128,9 @@ pub struct PaletteRecent {
     pub kind: RecentKind,
     /// Absolute path (jump) or filter expression (filter)
     pub text: String,
+    /// filter: the language it is written in
+    #[serde(default)]
+    pub syntax: FilterSyntax,
     #[serde(default)]
     pub hits: Vec<Span>,
     /// Filter colouring (W3 rules)
@@ -151,6 +154,9 @@ pub struct PaletteDirect {
     pub kind: DirectKind,
     pub text: String,
     // filter
+    /// The language it was read in: the setting `general.filter_syntax`
+    #[serde(default)]
+    pub syntax: FilterSyntax,
     #[serde(default)]
     pub tokens: Vec<FilterToken>,
     #[serde(default)]
@@ -245,6 +251,8 @@ pub struct PalettePaths {
 pub struct PalettePreviewParams {
     pub scan_id: String,
     pub text: String,
+    #[serde(default)]
+    pub syntax: FilterSyntax,
 }
 
 impl Validate for PalettePreviewParams {
@@ -257,6 +265,8 @@ impl Validate for PalettePreviewParams {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PalettePreview {
     pub text: String,
+    #[serde(default)]
+    pub syntax: FilterSyntax,
     pub valid: bool,
     #[serde(default)]
     pub files: i64,
@@ -271,6 +281,9 @@ pub struct PalettePreview {
 pub struct PaletteRememberParams {
     pub kind: RecentKind,
     pub text: String,
+    /// filter: the language it is written in
+    #[serde(default)]
+    pub syntax: FilterSyntax,
     /// jump: the scan the path belongs to
     #[serde(default)]
     pub scan_id: Option<String>,

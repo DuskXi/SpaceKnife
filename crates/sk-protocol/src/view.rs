@@ -14,7 +14,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::compare::CompareDirection;
-use crate::filter::{FilterDiagnostic, TagColor};
+use crate::filter::{FilterDiagnostic, FilterSyntax, TagColor};
 use crate::macros::{const_str, str_enum};
 use crate::validate::{self as v, Validate, ValidationResult};
 
@@ -301,6 +301,8 @@ pub struct ViewFilterParams {
     pub view_id: String,
     pub text: String,
     #[serde(default)]
+    pub syntax: FilterSyntax,
+    #[serde(default)]
     pub cursor: Option<u32>,
 }
 
@@ -383,12 +385,18 @@ pub struct Crumb {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct FilterInfo {
     pub text: String,
+    #[serde(default)]
+    pub syntax: FilterSyntax,
     pub active: bool,
     /// The text has errors; the previous valid filter is still shown
     pub stale: bool,
     pub mode: FilterModeName,
     #[serde(default)]
     pub files: i64,
+    /// Everything syntax: the folders that match (by name, or a `folder:` condition); what is in
+    /// them counts in `files`
+    #[serde(default)]
+    pub folders: i64,
     #[serde(default)]
     pub alloc: i64,
     #[serde(default)]

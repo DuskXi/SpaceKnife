@@ -113,7 +113,7 @@ What "Match system" means for two of them:
 
 ### General
 
-Language, hover tips, window alerts and logs.
+Language, hover tips, window alerts, logs and the filter syntax.
 
 #### Language
 
@@ -141,6 +141,12 @@ Language, hover tips, window alerts and logs.
 | --- | --- | --- | --- | --- |
 | Open the log panel on new events | On | On `true` · Off `false` | Opens the log panel on a warning or an error. The same setting as the switch in the log panel. | `general.log_auto_open` |
 | Log scan warnings | On | On `true` · Off `false` | For example "Can't access …: Access denied". | `general.log_scan_warnings` |
+
+#### Filter
+
+| Setting | Default | Values | Description | Key |
+| --- | --- | --- | --- | --- |
+| Filter syntax | SpaceSniffer style | SpaceSniffer style `"skf"` · Everything style `"everything"` | The syntax for filters in new views and in the command palette. Click the icon at the left of the filter box to switch any time; this setting follows. Filters already written stay as they are. See [Filters](../filtering/) and [Filters (Everything style)](../filtering-everything/). | `general.filter_syntax` |
 
 ### Appearance
 

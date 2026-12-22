@@ -3,6 +3,7 @@
 import type { BackendInfo, BackendState } from "@/shared/api";
 import type { BasketConfirm, FrameInfo, MethodName, Methods, OpProgressEvent, ScanStartParams, ScanStatus, SettingsState, UpdateStatus, ViewSettingsParams, ViewState, ViewUpdate } from "@/protocol/generated";
 import { changedBasket } from "@/lib/basketDrawer";
+import { classCondition, type FilterSyntax, isSyntax, SYNTAX_SETTING } from "@/lib/filterSyntax";
 import { fmtInt, setUnitBase } from "@/lib/format";
 import { Rpc, RpcError } from "@/protocol/rpc";
 // the built-in visualizations register before the first hello announces their layouts
@@ -12,6 +13,7 @@ import { componentFor } from "@/visual/registry";
 
 import {
   activeTab,
+  type AppState,
   addLocalLog,
   addLog,
 
@@ -231,7 +233,7 @@ export async function openView(scanId: string, settings?: ViewSettingsParams): P
   set((s) => ({
     views: {
       ...s.views,
-      [viewId]: { state: upd.state, info: null, frame: null, filter: null, parse: null, filterText: "", hoverKey: null },
+      [viewId]: { state: upd.state, info: null, frame: null, filter: null, parse: null, filterText: "", filterSyntax: defaultFilterSyntax(s), hoverKey: null },
     },
   }));
   if (upd.frame) await applyFrame(upd.frame);
@@ -408,23 +410,53 @@ export function clearFilter(viewId: string): void {
   void editFilter(viewId, "", null, true);
 }
 
-export async function editFilter(viewId: string, text: string, cursor: number | null, immediate = false): Promise<void> {
-  patchView(viewId, { filterText: text });
+/** The language filters are typed in, as the settings have it. */
+export function defaultFilterSyntax(s: AppState): FilterSyntax {
+  const v = setting<string>(s, SYNTAX_SETTING, "skf");
+  return isSyntax(v) ? v : "skf";
+}
+
+/** `syntax`: the language of `text` (the view's when not given); the view takes it over. */
+export async function editFilter(viewId: string, text: string, cursor: number | null, immediate = false, syntax?: FilterSyntax): Promise<void> {
+  const before = get().views[viewId];
+  const lang = syntax ?? before?.filterSyntax ?? "skf";
+  // an empty box is no filter in either language: nothing to come back to
+  const other = !text ? undefined : before && before.filterSyntax !== lang ? before.filterText : before?.otherFilterText;
+  patchView(viewId, { filterText: text, filterSyntax: lang, otherFilterText: other || undefined });
   try {
-    const parse = await call("filter.parse", { text, cursor });
-    if (get().views[viewId]?.filterText === text) patchView(viewId, { parse });
+    const parse = await call("filter.parse", { text, syntax: lang, cursor });
+    const now = get().views[viewId];
+    if (now?.filterText === text && now.filterSyntax === lang) patchView(viewId, { parse });
   } catch {
     /* not connected */
   }
   clearTimeout(filterTimers.get(viewId));
   const run = () => {
     filterCalls.get(viewId)?.();
-    const job = cancellable("view.filter", { view_id: viewId, text, cursor });
+    const job = cancellable("view.filter", { view_id: viewId, text, syntax: lang, cursor });
     filterCalls.set(viewId, job.cancel);
     void job.promise.then((upd) => upd && applyUpdate(viewId, upd)).catch(() => {});
   };
   if (immediate) run();
   else filterTimers.set(viewId, setTimeout(run, 140));
+}
+
+/** Read this view's filter box in the other language, from now on for new filters too. What was
+ * typed in that language comes back; with nothing to come back to, the text in the box goes along
+ * (`report` finds the names that hold it as soon as it is read the Everything way). */
+export async function switchFilterSyntax(viewId: string, to: FilterSyntax): Promise<void> {
+  const v = get().views[viewId];
+  if (!v) return;
+  if (defaultFilterSyntax(get()) !== to) void updateSettings({ [SYNTAX_SETTING]: to });
+  if (v.filterSyntax === to) return;
+  const text = v.otherFilterText || v.filterText;
+  if (!text) return patchView(viewId, { filterSyntax: to, parse: null });
+  await editFilter(viewId, text, text.length, true, to);
+}
+
+/** Filter by one file class (「类别统计」), in the view's language. */
+export function filterByClass(viewId: string, name: string): void {
+  void editFilter(viewId, classCondition(get().views[viewId]?.filterSyntax ?? "skf", name), null, true);
 }
 
 // ------------------------------------------------------------------ scans and tabs

@@ -87,7 +87,7 @@ description: 把整次扫描或过滤匹配的部分导出为文本模板、CSV�
 ```
 
 - 每个元素一行，按层级缩进。只有根带 `path`；文件夹带 `files`、`folders`、`children`。
-- 字段含义与 CSV 的列相同。未知的时间为 `null`；应用了过滤时，`filter` 是过滤表达式。
+- 字段含义与 CSV 的列相同。未知的时间为 `null`；应用了过滤时，`filter` 是过滤表达式；表达式是 [Everything 式](../filtering-everything/)时，另有 `filter_syntax` 写明。
 - 键名在任何界面语言下都是英文，方便工具处理。
 
 ### HTML 报告

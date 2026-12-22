@@ -1056,6 +1056,54 @@ fn json() {
     assert!(filtered["filter"].is_null());
 }
 
+/// The Everything syntax is named beside the expression, and a mask can show folders that match
+/// without holding a match.
+#[test]
+fn json_of_an_everything_search() {
+    use sk_core::export::FilterLabel;
+    use sk_core::filter::{FilterContext, evaluate_query};
+    use sk_protocol::filter::FilterSyntax;
+    let s = build_with(
+        &d([
+            ("a", d([("none", d([])), ("x.txt", f(5))])),
+            ("b", d([("y.bin", f(5))])),
+        ]),
+        R,
+        4096,
+        &[],
+    );
+    let n = s.read();
+    let text = "empty:";
+    let vocab = sk_protocol::filter_syntax::CompiledVocab::builtin();
+    let query = vocab.parse_everything(text, None).query.unwrap();
+    let found = evaluate_query(&n, &query, &FilterContext::at(0));
+    let filter = FilterLabel {
+        text,
+        syntax: FilterSyntax::Everything,
+    };
+    let mask = found.export_mask();
+    let doc: serde_json::Value =
+        serde_json::from_str(&export_json(&n, root_of(&n), Some(&mask), filter).unwrap()).unwrap();
+    assert_eq!(doc["filter"], text);
+    assert_eq!(doc["filter_syntax"], "everything");
+    let names = |v: &serde_json::Value| -> Vec<String> {
+        let l = v["children"].as_array().unwrap().iter();
+        l.map(|c| c["name"].as_str().unwrap().to_owned()).collect()
+    };
+    let tree = &doc["roots"][0];
+    assert_eq!(names(tree), ["a"]);
+    assert_eq!(names(&tree["children"][0]), ["none"]);
+    let page = export_html(
+        &n,
+        root_of(&n),
+        Some(&mask),
+        filter,
+        &HtmlOptions::default(),
+    )
+    .unwrap();
+    assert!(page.contains("empty:") && page.contains("Everything"));
+}
+
 #[test]
 fn json_streams_large_trees() {
     let spec = Spec::Dir(

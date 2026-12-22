@@ -44,6 +44,26 @@
     {
       "path": "**/defaults/advanced.mcp_port",
       "why": "0.3.7 by design (AI assistants, docs/mcp.md): the new setting advanced.mcp_port, the port of the app's MCP server, 47330 by default."
+    },
+    {
+      "path": "**/syntax",
+      "why": "0.3.8 by design (the second filter syntax, docs/filter-syntax-everything.md): which language a filter is written in: \"skf\" here, the only one 0.3.4 had. A new field of FilterParse, FilterInfo and the palette's filters."
+    },
+    {
+      "path": "**/chips",
+      "why": "0.3.8 by design (the second filter syntax, docs/filter-syntax-everything.md): the conditions of an Everything-syntax expression, empty for this one. A new field of FilterParse."
+    },
+    {
+      "path": "**/filter/folders",
+      "why": "0.3.8 by design (the second filter syntax, docs/filter-syntax-everything.md): the folders that match, 0 in this syntax, which counts files. A new field of FilterInfo."
+    },
+    {
+      "path": "**/values/general.filter_syntax",
+      "why": "0.3.8 by design (the second filter syntax, docs/filter-syntax-everything.md): the new setting general.filter_syntax, \"skf\" by default."
+    },
+    {
+      "path": "**/defaults/general.filter_syntax",
+      "why": "0.3.8 by design (the second filter syntax, docs/filter-syntax-everything.md): the new setting's default."
     }
   ]
 }

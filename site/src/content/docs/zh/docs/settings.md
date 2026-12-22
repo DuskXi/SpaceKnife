@@ -113,7 +113,7 @@ SpaceKnife 的设置都在一个「设置」标签页里。改动立即保存，
 
 ### 常规
 
-语言、悬停提示、窗口提醒与日志。
+语言、悬停提示、窗口提醒、日志与过滤框的语法。
 
 #### 语言
 
@@ -141,6 +141,12 @@ SpaceKnife 的设置都在一个「设置」标签页里。改动立即保存，
 | --- | --- | --- | --- | --- |
 | 有新事件时自动打开日志面板 | 开 | 开 `true` · 关 `false` | 收到警告或错误时自动展开日志面板；与日志面板里的开关是同一个设置。 | `general.log_auto_open` |
 | 记录扫描警告 | 开 | 开 `true` · 关 `false` | 例如「无法访问 …：拒绝访问」。 | `general.log_scan_warnings` |
+
+#### 过滤
+
+| 设置 | 默认值 | 可选值 | 说明 | 设置键 |
+| --- | --- | --- | --- | --- |
+| 过滤框的语法 | SpaceSniffer 式 | SpaceSniffer 式 `"skf"` · Everything 式 `"everything"` | 新视图和命令面板里的过滤按哪种语法写。点过滤框左边的图标可以随时换，这里跟着改；已经写好的过滤不受影响。见[过滤](../filtering/)和[过滤（Everything 式）](../filtering-everything/)。 | `general.filter_syntax` |
 
 ### 外观
 

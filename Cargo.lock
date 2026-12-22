@@ -4114,6 +4114,8 @@ name = "sk-protocol"
 version = "0.3.7"
 dependencies = [
  "chrono",
+ "regex",
+ "regex-syntax",
  "schemars 1.2.3",
  "serde",
  "serde_json",

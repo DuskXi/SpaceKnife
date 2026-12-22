@@ -37,6 +37,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sk_protocol::envelope::RequestId;
+use sk_protocol::filter::FilterSyntax;
 use sk_protocol::session::{ClientInfo, ClientKind};
 
 use crate::app::Server;
@@ -357,7 +358,17 @@ struct FindArgs {
     /// `s>1gb` or `size>1gb` logical size); `m>1y` (modified more than a year ago, also
     /// `modified>`; `m<10min` within 10 minutes; `c`/`created`, `a`/`accessed`); `\temp` (inside
     /// a folder named temp, at any level); `|*.exe` (not); `:class:Video`; `:attr:h` (hidden).
+    /// With `syntax` "everything": the search syntax of voidtools' Everything instead.
     query: String,
+    /// The language of `query`: `skf` (SpaceKnife's own, the default) or `everything`: a space is
+    /// "and", `|` "or" (binds tighter), `!` "not", `< >` groups, `" "` quotes; `report` (in the
+    /// file's name or a folder's it is in), `*.iso`, `ext:mp4;mkv`, `size:>1gb` (file length;
+    /// `size-on-disk:`), `dm:<2024` `dm:lastweek` `dm:last3days` (modified; `dc:`, `da:`),
+    /// `C:\Users\` (path), `path:`, `file:` (own name only), `folder:node_modules size:>1gb`
+    /// (whole folders), `empty:`, `child:*.sln`, `parent:`, `attrib:h`, `class:video`, `regex:"…"`,
+    /// `case:`. What SpaceKnife does not record (contents, duplicates, media tags) is an error.
+    #[serde(default)]
+    syntax: Option<String>,
     /// Only files under this absolute path (default: the whole scan).
     #[serde(default)]
     path: Option<String>,
@@ -513,8 +524,10 @@ fn tools(mode: Mode) -> Vec<Tool> {
         tool::<FindArgs>(
             "find",
             "Find",
-            "Find files in a scan with SpaceKnife's filter syntax (see the query parameter), \
-             largest first (or by name), with the number and size of all the matching files.",
+            "Find files in a scan with SpaceKnife's filter syntax or Everything's (see the query and \
+             syntax parameters), largest first (or by name), with the number and size of all the \
+             matching files. In the Everything syntax a folder that matches as a whole is one \
+             result, with everything in it.",
             true,
         ),
         tool::<CleanupArgs>(
@@ -1131,7 +1144,15 @@ impl Tools {
     }
 
     async fn find(&self, a: FindArgs) -> RpcResult<Value> {
-        let parsed = self.call("filter.parse", json!({"text": a.query})).await?;
+        let syntax = a.syntax.as_deref().unwrap_or("skf");
+        if FilterSyntax::from_str(syntax).is_none() {
+            return Err(RpcError::invalid_params(format!(
+                "syntax {syntax:?}: use \"skf\" or \"everything\""
+            )));
+        }
+        let parsed = self
+            .call("filter.parse", json!({"text": a.query, "syntax": syntax}))
+            .await?;
         if let Some(d) = parsed["diagnostics"].as_array().filter(|d| {
             d.iter()
                 .any(|x| x["severity"] == "error" || x["level"] == "error")
@@ -1170,7 +1191,10 @@ impl Tools {
             .unwrap_or_default()
             .to_owned();
         let found = match self
-            .call("view.filter", json!({"view_id": view_id, "text": a.query}))
+            .call(
+                "view.filter",
+                json!({"view_id": view_id, "text": a.query, "syntax": syntax}),
+            )
             .await
         {
             Ok(_) => match self.server().views.lookup(&view_id) {
@@ -1186,6 +1210,7 @@ impl Tools {
         let _ = self.call("view.close", json!({"view_id": view_id})).await;
         let mut out = found?;
         out["query"] = json!(a.query);
+        out["syntax"] = json!(syntax);
         out["under"] = json!(under);
         Ok(out)
     }
@@ -1440,8 +1465,9 @@ fn basket_json(state: &Value) -> Value {
     out
 }
 
-/// The files below `top` that a view's filter matches: the page `offset..offset + limit`,
-/// largest first (or by name), and how many match in all.
+/// What a view's filter matches below `top`: the page `offset..offset + limit`, largest first (or
+/// by name), and how many files match in all. A folder that matches as a whole (Everything syntax)
+/// is one result, what is in it is not listed again.
 fn matches(
     h: &crate::scans::ScanHandle,
     host: &crate::views::ViewHost,
@@ -1465,28 +1491,41 @@ fn matches(
     };
     // the best offset + limit, kept as the walk goes (only into folders that hold a match)
     let keep = offset + limit;
+    let mut found = 0usize;
+    let size_of = |n: u32| {
+        if nodes.is_dir(n) {
+            result.alloc[n as usize]
+        } else {
+            nodes.alloc(n)
+        }
+    };
     let mut largest: BinaryHeap<Reverse<(i64, Reverse<u32>)>> = BinaryHeap::new();
     let mut first: BinaryHeap<(String, u32)> = BinaryHeap::new();
     let mut stack = vec![top];
     while let Some(n) = stack.pop() {
         let i = n as usize;
-        if i >= result.n || i >= nodes.len() || result.count[i] == 0 {
+        if i >= result.n
+            || i >= nodes.len()
+            || (result.count[i] == 0 && result.folder_total(n) == 0)
+        {
             continue;
         }
-        if result.matched[i] {
+        let whole = n != top && result.whole_folder(n);
+        if result.matched[i] || whole {
+            found += 1;
             if by_name {
                 first.push((nodes.name(n).to_lowercase(), n));
                 if first.len() > keep {
                     first.pop();
                 }
             } else {
-                largest.push(Reverse((nodes.alloc(n), Reverse(n))));
+                largest.push(Reverse((size_of(n), Reverse(n))));
                 if largest.len() > keep {
                     largest.pop();
                 }
             }
         }
-        if nodes.is_dir(n) {
+        if nodes.is_dir(n) && !whole {
             stack.extend(nodes.children(n));
         }
     }
@@ -1507,18 +1546,29 @@ fn matches(
         .into_iter()
         .skip(offset)
         .map(|n| {
-            let (logical, on_disk) = nodes.effective_size(n);
+            let dir = nodes.is_dir(n);
+            // a folder: the files in it, all of which match
+            let (logical, on_disk) = if dir {
+                let (_, on_disk, logical) = result.totals(n);
+                (logical, on_disk)
+            } else {
+                nodes.effective_size(n)
+            };
             let mut v = json!({"path": nodes.path_printable(n), "name": nodes.name(n),
                                "size_on_disk": on_disk, "size_on_disk_text": size_text(on_disk),
                                "logical_size": logical});
             if nodes.mtime(n) > 0 {
                 v["modified"] = unix_time(nodes.mtime(n) as i64);
             }
+            if dir {
+                v["kind"] = json!("folder");
+                v["files"] = json!(result.totals(n).0);
+            }
             v
         })
         .collect();
-    let more = offset + rows.len() < count as usize;
-    Ok(json!({
+    let more = offset + rows.len() < found;
+    let mut out = json!({
         "matching_files": count,
         "matching_size_on_disk": alloc,
         "matching_size_on_disk_text": size_text(alloc),
@@ -1526,7 +1576,11 @@ fn matches(
         "offset": offset,
         "results": rows,
         "more": more,
-    }))
+    });
+    if result.folder_total(top) > 0 {
+        out["matching_folders"] = json!(result.folder_total(top));
+    }
+    Ok(out)
 }
 
 fn insight_json(i: &sk_core::insights::Insight) -> Value {

@@ -10,6 +10,7 @@ use sk_core::palette::commands::{
 use sk_core::palette::fuzzy::{score, utf16_spans};
 use sk_core::palette::paths::{self as ppaths, SearchOptions};
 use sk_core::palette::recents::Recents;
+use sk_protocol::filter::FilterSyntax;
 use sk_protocol::palette::{PaletteTab, PathState};
 use sk_store::testing::{Spec, build_with, d, f, find};
 use sk_store::{Entry, EntryBatch, Flags, Kind, Nodes, Store, Times};
@@ -733,10 +734,11 @@ fn recents_order_dedupe_clear_and_persistence() {
     let tmp = tempfile::tempdir().unwrap();
     let file = tmp.path().join("recent.json");
     let r = Recents::open(&file);
-    r.add_filter("*.iso;>1gb").unwrap();
+    let skf = FilterSyntax::Skf;
+    r.add_filter(skf, "*.iso;>1gb").unwrap();
     r.add_jump("C-abc", "C:\\Users\\lenny\\Videos").unwrap();
-    r.add_filter("*.mp4").unwrap();
-    r.add_filter("*.iso;>1gb").unwrap(); // again: moves to the front, no duplicate
+    r.add_filter(skf, "*.mp4").unwrap();
+    r.add_filter(skf, "*.iso;>1gb").unwrap(); // again: moves to the front, no duplicate
     let texts = |e: Vec<sk_core::palette::recents::Entry>| {
         e.into_iter().map(|e| e.text).collect::<Vec<_>>()
     };
@@ -750,6 +752,22 @@ fn recents_order_dedupe_clear_and_persistence() {
         r.add_jump("C-abc", "c:\\users\\lenny\\Videos\\").unwrap(); // the same place
         assert_eq!(texts(r.entries(Some("C-abc"))).len(), 3);
     }
+    // the same text in the other syntax is another filter, kept in a list of its own
+    r.add_filter(FilterSyntax::Everything, "*.mp4").unwrap();
+    let all = Recents::open(&file).entries(None);
+    let kinds: Vec<_> = all.iter().map(|e| (e.text.as_str(), e.syntax)).collect();
+    assert_eq!(
+        kinds,
+        [
+            ("*.mp4", FilterSyntax::Everything),
+            ("*.iso;>1gb", skf),
+            ("*.mp4", skf)
+        ]
+    );
+    let saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(saved["filters"].as_array().unwrap().len(), 2);
+    assert_eq!(saved["everything_filters"][0]["text"], "*.mp4");
     r.clear(Some("C-abc")).unwrap();
     assert!(Recents::open(&file).entries(Some("C-abc")).is_empty());
     std::fs::write(&file, "{broken").unwrap();

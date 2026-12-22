@@ -11,6 +11,7 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
+use sk_protocol::filter::FilterSyntax;
 use sk_store::{Flags, Kind, NodeId, Nodes};
 
 use super::template::{html_escape, json_escape_into, local_time};
@@ -27,6 +28,7 @@ mod text {
     pub const ROOTS: &str = "{count} 个位置";
     pub const GENERATED: &str = "生成于 {time}";
     pub const FILTER: &str = "过滤：{expr}";
+    pub const FILTER_EVERYTHING: &str = "过滤（Everything 式语法）：{expr}";
     pub const DISK: &str = "占用空间";
     pub const LOGICAL: &str = "逻辑大小";
     pub const FILES: &str = "文件";
@@ -324,13 +326,30 @@ fn quoted_time(times: &mut LocalTimes, ts: i64, out: &mut String) {
     }
 }
 
+/// The filter an export was made with, as it is written into the file ("" for none).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FilterLabel<'a> {
+    pub text: &'a str,
+    pub syntax: FilterSyntax,
+}
+
+impl<'a> From<&'a str> for FilterLabel<'a> {
+    /// An SKF 1 expression.
+    fn from(text: &'a str) -> Self {
+        FilterLabel {
+            text,
+            ..FilterLabel::default()
+        }
+    }
+}
+
 /// A JSON document: metadata and `roots`, each a nested tree (folders carry `children`). One
 /// element per line, indented by its level.
 pub fn json_chunks(
     nodes: &Nodes,
     root: NodeId,
     mask: Mask<'_>,
-    filter_text: &str,
+    filter: FilterLabel<'_>,
     now: Option<f64>,
     sink: &mut Sink<'_>,
 ) -> Result<(), ExportError> {
@@ -340,12 +359,15 @@ pub fn json_chunks(
         buf,
         "{{\"format\": \"{JSON_FORMAT}\", \"version\": {JSON_VERSION}, \"generator\": \"SpaceKnife {VERSION}\", \"generated_at\": \"{generated}\", \"filter\": "
     );
-    if filter_text.is_empty() {
+    if filter.text.is_empty() {
         buf.push_str("null");
     } else {
         buf.push('"');
-        json_escape_into(filter_text, &mut buf);
+        json_escape_into(filter.text, &mut buf);
         buf.push('"');
+        if filter.syntax != FilterSyntax::Skf {
+            let _ = write!(buf, ", \"filter_syntax\": \"{}\"", filter.syntax);
+        }
     }
     buf.push_str(",\n\"roots\": [");
     let mut times = LocalTimes::new();
@@ -421,13 +443,14 @@ pub fn json_chunks(
     Ok(())
 }
 
-pub fn export_json(
+pub fn export_json<'a>(
     nodes: &Nodes,
     root: NodeId,
     mask: Mask<'_>,
-    filter_text: &str,
+    filter: impl Into<FilterLabel<'a>>,
 ) -> Result<String, ExportError> {
-    collect(|sink| json_chunks(nodes, root, mask, filter_text, None, sink))
+    let filter = filter.into();
+    collect(|sink| json_chunks(nodes, root, mask, filter, None, sink))
 }
 
 // ---------------------------------------------------------------------------------- HTML
@@ -679,13 +702,14 @@ fn extensions(tree: &ExportTree<'_>, out: &mut String, limit: usize) {
 
 /// A self-contained HTML report: totals, the folder structure (`depth` levels, `top` largest
 /// children each), the `largest` files and the `extensions` largest extensions.
-pub fn export_html(
+pub fn export_html<'a>(
     nodes: &Nodes,
     root: NodeId,
     mask: Mask<'_>,
-    filter_text: &str,
+    filter: impl Into<FilterLabel<'a>>,
     opts: &HtmlOptions,
 ) -> Result<String, ExportError> {
+    let filter = filter.into();
     let roots = export_roots(nodes, root);
     let now = opts.now.unwrap_or_else(now_secs);
     let stamp = local_time(now as i64, "%Y-%m-%d %H:%M");
@@ -707,8 +731,12 @@ pub fn export_html(
         html_escape(&subject)
     );
     let mut meta = vec![fill(&tr(text::GENERATED), &[("time", &stamp)])];
-    if !filter_text.is_empty() {
-        meta.push(fill(&tr(text::FILTER), &[("expr", filter_text)]));
+    if !filter.text.is_empty() {
+        let shown = match filter.syntax {
+            FilterSyntax::Skf => text::FILTER,
+            FilterSyntax::Everything => text::FILTER_EVERYTHING,
+        };
+        meta.push(fill(&tr(shown), &[("expr", filter.text)]));
     }
     for r in roots {
         let tree = ExportTree::new(nodes, r, mask, REPORT_ORDER, true, Some(now))?;
@@ -811,19 +839,20 @@ impl ExportFormat {
     }
 
     /// The output for the tree below `root` (0: every scan root), in pieces.
-    pub fn chunks(
+    pub fn chunks<'a>(
         &self,
         nodes: &Nodes,
         root: NodeId,
         mask: Mask<'_>,
-        filter_text: &str,
+        filter: impl Into<FilterLabel<'a>>,
         sink: &mut Sink<'_>,
     ) -> Result<(), ExportError> {
+        let filter = filter.into();
         match self.which {
             FormatKey::Csv => csv_chunks(nodes, root, mask, sink),
-            FormatKey::Json => json_chunks(nodes, root, mask, filter_text, None, sink),
+            FormatKey::Json => json_chunks(nodes, root, mask, filter, None, sink),
             FormatKey::Html => {
-                let page = export_html(nodes, root, mask, filter_text, &HtmlOptions::default())?;
+                let page = export_html(nodes, root, mask, filter, &HtmlOptions::default())?;
                 sink(&page)?;
                 Ok(())
             }
