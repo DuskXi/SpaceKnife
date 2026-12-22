@@ -4,10 +4,9 @@ import { computed } from "vue";
 
 import FilterBox from "@/components/shell/FilterBox.vue";
 import Icon from "@/components/ui/Icon.vue";
-import { fmtInt, fmtSize } from "@/lib/format";
-import { splitPlaceholders } from "@/lib/hoverCard";
+import { fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
-import { crumbLabel, jumpUp } from "@/lib/scanPage";
+import { crumbLabel, jumpUp, matchedParts } from "@/lib/scanPage";
 import { closePane } from "@/state/actions";
 import { type Tab, useApp } from "@/state/store";
 
@@ -38,11 +37,9 @@ const size = computed(() => {
     <span class="pane-size muted">{{ size }}</span>
     <span class="flex" />
     <span v-if="filter?.active" class="pane-match" role="status"
-      ><template v-for="(part, k) in splitPlaceholders(filter.folders ? t('匹配 {d} 个文件夹、{n} 项 · {size}') : t('匹配 {n} 项 · {size}'))" :key="k"
-        ><template v-if="!part.slot">{{ part.text }}</template
-        ><span v-else-if="part.text === 'd'" class="mono">{{ fmtInt(filter.folders) }}</span
-        ><span v-else-if="part.text === 'n'" class="mono">{{ fmtInt(filter.files) }}</span
-        ><span v-else-if="part.text === 'size'" class="mono">{{ fmtSize(filter.alloc) }}</span></template
+      ><template v-for="(part, k) in matchedParts(filter)" :key="k"
+        ><span v-if="part.value" class="mono">{{ part.text }}</span
+        ><template v-else>{{ part.text }}</template></template
       ></span
     >
     <FilterBox :view-id="viewId" :pane="side" />

@@ -2,9 +2,9 @@
      FilterFloater in pages/ScanPage.tsx). -->
 <script setup lang="ts">
 import Icon from "@/components/ui/Icon.vue";
-import { fmtInt, fmtShare, fmtSize } from "@/lib/format";
-import { splitPlaceholders } from "@/lib/hoverCard";
+import { fmtShare } from "@/lib/format";
 import { t } from "@/lib/i18n";
+import { matchedParts } from "@/lib/scanPage";
 import { clearFilter, setViewSettings } from "@/state/actions";
 import { useApp } from "@/state/store";
 
@@ -18,11 +18,9 @@ const MODES = ["dim", "hide"] as const;
 <template>
   <div v-if="filter?.active" class="floater" role="group" :aria-label="t('过滤结果')">
     <span class="floater-stat" role="status" aria-live="polite"
-      ><template v-for="(part, k) in splitPlaceholders(filter.folders ? t('匹配 {d} 个文件夹、{n} 项 · {size}') : t('匹配 {n} 项 · {size}'))" :key="k"
-        ><template v-if="!part.slot">{{ part.text }}</template
-        ><span v-else-if="part.text === 'd'" class="mono strong">{{ fmtInt(filter.folders) }}</span
-        ><span v-else-if="part.text === 'n'" class="mono strong">{{ fmtInt(filter.files) }}</span
-        ><span v-else-if="part.text === 'size'" class="mono strong">{{ fmtSize(filter.alloc) }}</span></template
+      ><template v-for="(part, k) in matchedParts(filter)" :key="k"
+        ><span v-if="part.value" class="mono strong">{{ part.text }}</span
+        ><template v-else>{{ part.text }}</template></template
       ><span class="muted"> · {{ t("占 {share}", { share: fmtShare(filter.alloc, scanned) }) }}</span
       ><span v-if="filter.stale" class="warn"> · {{ t("表达式有误，显示的是上一次的结果") }}</span></span
     >

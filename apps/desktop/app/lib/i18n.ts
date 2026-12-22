@@ -35,12 +35,35 @@ export function setLang(value: Lang): void {
 export function t(zh: string, fields?: Record<string, string | number>): string {
   const text = current.value === "en" ? (EN[zh] ?? zh) : zh;
   if (!fields) return text;
-  return text.replace(/\{(\w+)(?:\|([^{}|]*)\|([^{}|]*))?\}/g, (m, k: string, one?: string, more?: string) => {
-    if (!(k in fields)) return m;
-    const value = String(fields[k]);
-    if (one === undefined || more === undefined) return value;
-    return (value === "1" ? one : more).replaceAll("#", () => value);
-  });
+  return fillParts(text, fields)
+    .map((p) => p.text)
+    .join("");
+}
+
+/** A text of t() (asked for without fields) with its placeholders filled in, in pieces: the
+ *  `value` ones are the fields', for a template that styles them. A placeholder with no field
+ *  stays as it is. */
+export function fillParts(text: string, fields: Record<string, string | number>): { text: string; value: boolean }[] {
+  const out: { text: string; value: boolean }[] = [];
+  const add = (piece: string, value: boolean) => {
+    if (piece) out.push({ text: piece, value });
+  };
+  let from = 0;
+  for (const m of text.matchAll(/\{(\w+)(?:\|([^{}|]*)\|([^{}|]*))?\}/g)) {
+    const [whole, name, one, more] = m;
+    if (!(name! in fields)) continue;
+    add(text.slice(from, m.index), false);
+    from = m.index + whole.length;
+    const value = String(fields[name!]);
+    // {n|# item|# items}: the words around the number go with it
+    const words = one === undefined || more === undefined ? "#" : value === "1" ? one : more;
+    words.split("#").forEach((word, i) => {
+      if (i) add(value, true);
+      add(word, false);
+    });
+  }
+  add(text.slice(from), false);
+  return out;
 }
 
 /** Pick per language when the two texts differ in structure, not just words. */

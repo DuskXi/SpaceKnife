@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { byLang, englishCatalog, getLang, setLang, t } from "./i18n";
+import { byLang, englishCatalog, fillParts, getLang, setLang, t } from "./i18n";
+import { matchedParts } from "./scanPage";
 
 afterEach(() => setLang("zh-CN"));
 
@@ -32,6 +33,22 @@ describe("i18n", () => {
     expect(text(0, 21)).toBe("0 files · 21 folders");
     expect(t("{n} 项")).toBe("{n|# item|# items}"); // nothing to fill in: as it is
     expect(t("隐藏设置里列出的 {n} 个文件夹（H）", { n: 1 })).toBe("Hide the folder listed in settings (H)");
+  });
+
+  it("gives the numbers apart from the words around them", () => {
+    expect(fillParts("{n|# match|# matches} · {size}, {x}", { n: "1", size: "2 GB" })).toEqual([
+      { text: "1", value: true },
+      { text: " match", value: false },
+      { text: " · ", value: false },
+      { text: "2 GB", value: true },
+      { text: ", {x}", value: false },
+    ]);
+    // the strip over the picture and the split view's header, which style them
+    const shown = (f: Parameters<typeof matchedParts>[0]) => matchedParts(f).map((p) => (p.value ? `[${p.text}]` : p.text)).join("");
+    expect(shown({ folders: 0, files: 12, alloc: 0 })).toBe("匹配 [12] 项 · [0 B]");
+    setLang("en");
+    expect(shown({ files: 1, alloc: 0 })).toBe("[1] match · [0 B]");
+    expect(shown({ folders: 1, files: 1234, alloc: 0 })).toBe("[1] folder, [1,234] items · [0 B]");
   });
 
   it("has no Chinese in any English entry and keeps the placeholders", () => {
