@@ -813,6 +813,38 @@ fn any_name_can_be_written_literally() {
     }
 }
 
+/// Every example in the first column of the help page's tables reads without an error.
+#[test]
+fn the_examples_of_the_help_page_parse() {
+    for page in [
+        include_str!("../../../site/src/content/docs/docs/filtering-everything.md"),
+        include_str!("../../../site/src/content/docs/zh/docs/filtering-everything.md"),
+        include_str!("../../../docs/filter-syntax-everything.md"),
+    ] {
+        let mut seen = 0;
+        for line in page.lines().filter(|l| l.starts_with("| `")) {
+            // the cell ends at the first `|` that is not escaped
+            let row = line[2..].replace("\\|", "\u{1}");
+            let cell = row.split('|').next().unwrap();
+            for code in cell.split('`').skip(1).step_by(2) {
+                let text = code.replace('\u{1}', "|");
+                let name = text.trim_end_matches(':');
+                if text.contains('…') || (name.len() < text.len() && !name.contains(' ')) {
+                    continue; // a name alone, or the ends of a list
+                }
+                if !text.contains(|c: char| c.is_alphabetic()) {
+                    continue; // an operator
+                }
+                let p = parse(&text);
+                let wrong = errors(&p);
+                assert!(wrong.is_empty(), "{text:?}: {wrong:?}\n{line}");
+                seen += 1;
+            }
+        }
+        assert!(seen > 40, "{seen}");
+    }
+}
+
 #[test]
 fn json_round_trip_leaves_the_tree_behind() {
     let p = parse("foo|size:>1gb");

@@ -6,10 +6,16 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
 
 ### What's new
 
+- **Filter with the search syntax of Everything.** The funnel at the left of the filter box switches between two syntaxes: the SpaceSniffer style as before, and one compatible with Everything, where a space means "and", `|` means "or", and a word finds every name that contains it.
+  - `report ext:pdf|ext:docx size:>1mb dm:lastyear`, `C:\Users\lenny\Downloads\ !ext:zip`, `regex:"^IMG_\d+"`, `empty:`, and the usual functions, modifiers and date words. What SpaceKnife doesn't record (file contents, duplicates, media details) is an error, never ignored silently.
+  - A word that matches a folder counts everything in it: `node_modules` shows how much all of them take. `folder:node_modules size:>1gb` finds the large ones, `file:` looks at a file's own name only.
+  - Every view keeps its own syntax, and switching brings back what you wrote in the other one. New views start with your last choice (Settings › General › Filter syntax); at first that is the SpaceSniffer style, whose filters work as before.
+  - Also in the command palette, on the command line (`run … search "…"`), and for AI assistants (`find` with `syntax`).
 - **AI assistants can compare two folders.** The new MCP tool `compare_folders` matches two folders item by item, by their path inside each, for example a copy and its original or a backup: what is only on one side (a whole folder counts once, with its files), the files whose size differs (or also their modified time), and how many are the same. It looks at names, sizes and times only, never at the files' contents.
 
 ### Fixes
 
+- **Folder masks with an extension find folders.** `\*.app` or `\*.photoslibrary` in the filter box matched nothing, because a mask that ends in an extension only looked at files.
 - **Chinese in paths and numbers no longer falls back to a serif font (mostly on Windows).** Paths, sizes and the other monospaced text showed their Chinese characters in SimSun; they now use the bundled Noto Sans SC, like the rest of the interface ([#31](https://github.com/DuskXi/SpaceKnife/issues/31)).
 - **Disks: no more garbled model and serial number for some NVMe drives (Windows).** When a drive's driver answered the identify request with the wrong page, its binary fields were shown as text; SpaceKnife now checks the answer and otherwise keeps the names Windows reports ([#33](https://github.com/DuskXi/SpaceKnife/issues/33)).
 - **Hard links count once in every scan.**
@@ -27,10 +33,16 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
 
 ### 新功能
 
+- **过滤可以用 Everything 的搜索语法写。** 点过滤框左边的漏斗图标，在两种语法之间切换：原来的 SpaceSniffer 式，和兼容 Everything 的写法：空格是「并且」，`|` 是「或者」，写一个词就是「名字里包含它」。
+  - `report ext:pdf|ext:docx size:>1mb dm:lastyear`、`C:\Users\lenny\Downloads\ !ext:zip`、`regex:"^IMG_\d+"`、`empty:`，以及常用的函数、修饰和日期的词。SpaceKnife 没有记录的（文件内容、重复文件、媒体信息）会报错，不会悄悄忽略。
+  - 一个词匹配到文件夹时，里面的内容整个算上：输入 `node_modules` 就知道它们一共占多少。`folder:node_modules size:>1gb` 找出其中大的，`file:` 只看文件自己的名字。
+  - 每个视图各记各的语法，切换时换回你在那种语法里写过的内容。新视图用你最后一次的选择（设置「常规 › 过滤框的语法」）；一开始仍是 SpaceSniffer 式，原来的过滤照常能用。
+  - 命令面板、命令行（`run … search "…"`）和 AI 助手（`find` 的 `syntax`）也能用。
 - **AI 助手可以比较两个文件夹。** 新的 MCP 工具 `compare_folders` 把两个文件夹按各自下面的相对路径逐项比，比如一份拷贝和它的原件、一个备份：只在一边的项（整个文件夹只在一边时算一项，带上它的文件数）、大小不同（也可以比修改时间）的文件、相同的有多少。只看名称、大小和时间，不读文件内容。
 
 ### 修复
 
+- **带扩展名的文件夹掩码找得到文件夹了。** 过滤框里的 `\*.app`、`\*.photoslibrary` 以前什么都匹配不到，因为以扩展名结尾的掩码只看了文件。
 - **路径和数字里的中文不再落到宋体（主要在 Windows 上）。** 路径、大小等等宽文字里的中文以前显示成系统的宋体，现在和界面其他地方一样用内置的 Noto Sans SC（[#31](https://github.com/DuskXi/SpaceKnife/issues/31)）。
 - **「本机磁盘」里部分 NVMe 盘的型号和序列号不再是乱码（Windows）。** 有的驱动对识别请求返回了另一种数据，里面的二进制内容被当成文字显示；现在先核对，不对就保留 Windows 报告的名称（[#33](https://github.com/DuskXi/SpaceKnife/issues/33)）。
 - **硬链接在哪种扫描里都只算一次。**

@@ -124,7 +124,7 @@ SpaceKnife 的大部分操作都能只用键盘完成。这一页按场景列出
 | <kbd>Tab</kbd> | 补全当前选中的候选 |
 | <kbd>Esc</kbd> | 依次：关闭补全列表 → 清空过滤 → 离开过滤框 |
 
-过滤语法见[过滤](../filtering/)。
+两种过滤语法见[过滤](../filtering/)和[过滤（Everything 式）](../filtering-everything/)。
 
 ## 日志面板
 
@@ -260,6 +260,7 @@ SpaceKnife 的大部分操作都能只用键盘完成。这一页按场景列出
 | 降低细节层级 | <kbd>Ctrl</kbd>+<kbd>-</kbd> | `less detail` | — |
 | 切换可视化 | <kbd>V</kbd> | `visualization` · `chart` · `treemap` · `flame` · `icicle` · `flame_polar` · `radial` · `rings` | — |
 | 聚焦过滤 | <kbd>/</kbd> · <kbd>Ctrl</kbd>+<kbd>F</kbd> | `filter` · `find` | — |
+| 切换过滤语法 | — | `filter syntax` · `search syntax` · `everything` · `spacesniffer` | — |
 | 编辑路径 | <kbd>Ctrl</kbd>+<kbd>L</kbd> | `path` · `go to` · `address` | — |
 | 放大进入 | <kbd>Enter</kbd> | `zoom` · `enter` | — |
 | 加入删除篮 | <kbd>Delete</kbd> | `delete` · `remove` · `trash` | — |

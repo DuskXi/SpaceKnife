@@ -9,7 +9,7 @@
     {
       "id": "use",
       "label": { "en": "Using SpaceKnife", "zh": "使用" },
-      "items": ["visualizations", "navigation", "filtering", "tags-classes", "monitoring", "snapshots-compare", "cleanup", "export", "disks"]
+      "items": ["visualizations", "navigation", "filtering", "filtering-everything", "tags-classes", "monitoring", "snapshots-compare", "cleanup", "export", "disks"]
     },
     {
       "id": "advanced",
