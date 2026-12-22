@@ -64,6 +64,9 @@ Windows-only options (docs/native.md 2.2; ignored on POSIX):
   `GetCompressedFileSizeW` by path for sparse and compressed files). The scanner
   (`sk_core::scan::winopts::listed_alloc`) turns it on for local NTFS, ReFS and Btrfs volumes;
   `SPACEKNIFE_WIN_LISTED_ALLOC=0` goes back to the estimate.
+- `RootOptions::btrfs_ids` (default off): files on WinBtrfs carry their listed id as `ino`, so
+  that `LinkSet` tells hard links there too. The scanner turns it on with
+  `SPACEKNIFE_WIN_BTRFS_LINKS=1`: not checked on a volume yet.
 - `skip_final`: on local NTFS, ReFS and Btrfs, a listing's last `NtQueryDirectoryFile` (which
   would only return `STATUS_NO_MORE_FILES`) is left out when the previous buffer still had room
   for an entry with a 255-unit name. Not for listings of reparse points; per call and root the
@@ -99,7 +102,7 @@ cancelled: bool
 ```
 
 The columns are exactly the node store's `ENTRY_COLUMNS` (`kind flags size alloc mtime ctime atime
-ino nlink`, where nlink 0 means a listing that does not say, on NTFS) plus `dev` (for hard links), names and extension ids: the store can `extend_from_slice`
+ino nlink`, where nlink 0 means a listing that does not say, on NTFS and ReFS) plus `dev` (for hard links), names and extension ids: the store can `extend_from_slice`
 each column. `Entries::names()` iterates names, `name_offsets()` gives the offsets.
 `SliceResult::append(other)` concatenates slices (worker.merge_slices: refs shifted, one extension
 table).

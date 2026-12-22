@@ -611,15 +611,16 @@ fn scan_json(st: &Value) -> Value {
         "errors": st["errors"],
         "elapsed_s": st["elapsed_s"],
     });
-    let ntfs = |root: &Value| {
+    // Windows: the file systems with hard links whose listings don't tell them apart
+    let untold = |root: &Value| {
         let fs = root["volume"]["fs_type"].as_str();
-        fs.is_none_or(|t| t.is_empty() || t.eq_ignore_ascii_case("NTFS"))
+        fs.is_some_and(|t| t.eq_ignore_ascii_case("Btrfs"))
     };
     let roots = st["roots"].as_array();
-    if cfg!(windows) && st["method"] == "hard" && !roots.is_none_or(|r| r.iter().all(ntfs)) {
+    if cfg!(windows) && st["method"] == "hard" && roots.is_some_and(|r| r.iter().any(untold)) {
         out["hard_links"] = json!(
-            "counted once per link on the drives here that are not NTFS (ReFS, Btrfs): a file \
-             linked into several places counts several times there"
+            "counted once per link on the Btrfs drives here: a file linked into several places \
+             counts several times there"
         );
     }
     if st["state"] == "scanning" || st["state"] == "queued" {

@@ -5,9 +5,10 @@
 //! Two kinds of rows can be another name of a counted file:
 //!
 //! - `nlink > 1`: the listing says so (POSIX). Few, so their `(dev, ino)` go into a set;
-//! - `nlink == 0`: the listing gives the file's id but not how many names it has (NTFS). That is
-//!   every file of the volume, so a bit each: ids are record numbers, which lie close together
-//!   (8 KiB for every 65,536 of them, about 1 MB for a volume of 8 million files).
+//! - `nlink == 0`: the listing gives the file's id but not how many names it has (NTFS, ReFS).
+//!   That is every file of the volume, so a bit each, in blocks of 512 ids (80 bytes with their
+//!   key). NTFS's ids are record numbers, which lie close together: about 1.3 MB for 8 million
+//!   files. ReFS's lie together folder by folder: 1.2 bytes a file, counted on 80,000 files.
 //!
 //! What is marked while the scan runs depends on which name came in first, which differs from run
 //! to run. [`LinkSet::repeated`] names the files found under several names; once the tree is
@@ -19,9 +20,10 @@ use crate::util::{FxHashMap, FxHashSet};
 use super::Entries;
 use super::common::{flag, kind};
 
-/// Ids one block of bits covers, as a shift.
-const BLOCK: u32 = 16;
-type Bits = Box<[u64; 1 << (BLOCK - 6)]>;
+/// Ids one block of bits covers, as a shift: small, since a folder's files are often few and
+/// number on from where the folder's earlier files stopped.
+const BLOCK: u32 = 9;
+type Bits = [u64; 1 << (BLOCK - 6)];
 
 /// The files a scan has counted, across its slices (see the module docs).
 #[derive(Default, Debug, Clone)]
@@ -82,10 +84,7 @@ impl LinkSet {
     /// Sets the bit of an id; whether it was clear.
     #[inline]
     fn first_id(&mut self, dev: u64, key: u64) -> bool {
-        let block = self
-            .ids
-            .entry((dev, key >> BLOCK))
-            .or_insert_with(|| Box::new([0; 1 << (BLOCK - 6)]));
+        let block = self.ids.entry((dev, key >> BLOCK)).or_default();
         let at = (key & ((1 << BLOCK) - 1)) as usize;
         let (word, bit) = (&mut block[at / 64], 1u64 << (at % 64));
         let first = *word & bit == 0;

@@ -202,8 +202,8 @@
 - [x] Rust 单元测试（`cargo test --lib`，含 Windows 上相对打开的 ID 核对测试）在 CI 的 Python 任务里三个系统都跑（「Native unit tests」）。
 - [ ] WinBtrfs 上的硬扫描用时在约 1 s 和约 5.8 s（每次读 1.2 GB）之间跳，和开不开相对打开无关，看起来是 WinBtrfs 自己的缓存。查清楚是不是 `FileIdExtdDirectoryInformation` 让它多读了 inode。
 - [x] **Windows 硬扫描的硬链接只计一次**（2026-12-22，docs/native.md 2.2）：用目录列表里已有的文件 ID，不多花系统调用；硬扫描、MFT 扫描和三个平台的实时监控统一算在路径排在最前的名字上。
-  - [ ] ReFS 盘：文件 ID 是 128 位，`ino`（64 位）放不下，要先想好怎么存。
-  - [ ] WinBtrfs 盘：`FileIdExtdDirectoryInformation` 的 ID 不可信（每个子项填的都是被列目录自己的 ID），`FileIdBothDirectoryInformation` 的才对；要用相对打开的同一份判断（`win.rs` `shares_ids`），并在真的 WinBtrfs 盘上核对。
+  - [x] ReFS 盘：128 位的文件 ID 无损压进 `ino`（`refs_ino`）。
+  - [ ] WinBtrfs 盘：代码已写好，默认关（`SPACEKNIFE_WIN_BTRFS_LINKS=1`）。在真的 WinBtrfs 盘上只读核对一遍再默认打开：`FileIdBothDirectoryInformation` 给文件的 ID 和句柄上的一致、同一文件的几个名字相同、不同快照里的文件不同。
 - [ ] **文件夹的独占 / 共享占用**
   - 像 DISM `/AnalyzeComponentStore` 那样分开显示。本机 WinSxS：独占 17.15 GiB，与别处共享 8.00 GiB。
   - 范围：硬链接，加上块共享（ReFS 块克隆、Btrfs reflink、APFS clone、NTFS 重复数据删除）。口径和上面「索引扫描调研」「重复文件检测」里的独占大小一致。

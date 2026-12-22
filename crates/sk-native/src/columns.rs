@@ -7,7 +7,8 @@
 /// What of a row's `ino` names the file: two rows of one volume with the same key are two names
 /// of one file. NTFS file references carry the record's reuse count in their top 16 bits; the
 /// rows of an `$MFT` build hold the record number alone and those of a listing the whole
-/// reference, and a monitored tree has both. Elsewhere it is the inode number as it is.
+/// reference, and a monitored tree has both. The ids of the other Windows file systems are packed
+/// into the bits kept here (win.rs `listed_ino`). Elsewhere it is the inode number as it is.
 #[inline]
 pub const fn ino_key(ino: u64) -> u64 {
     if cfg!(windows) {

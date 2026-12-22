@@ -153,6 +153,11 @@ pub struct RootOptions {
     /// asked by name). [`ListedAlloc::Off`]: estimated from the size (`cluster_size`,
     /// `resident_max`, `GetCompressedFileSizeW` by path for sparse and compressed files).
     pub listed_alloc: ListedAlloc,
+    /// Windows: files on WinBtrfs carry the id their listing gives them, so hard links are told
+    /// there too ([`LinkSet`]). What the ids mean is known from the driver's source and has not
+    /// been checked on a volume, and a wrong one would leave files out of the totals: default
+    /// off (`SPACEKNIFE_WIN_BTRFS_LINKS=1`).
+    pub btrfs_ids: bool,
     /// The storage the root lies on (the walker's lanes start and go by it; docs/native.md 2.2
     /// 「列目录线程」, 设备提示). Calls on the shared carriers only.
     pub device: DeviceHint,
@@ -214,6 +219,7 @@ impl Default for RootOptions {
             path: None,
             verify_names: false,
             listed_alloc: ListedAlloc::Off,
+            btrfs_ids: false,
             device: DeviceHint::default(),
         }
     }
@@ -605,6 +611,7 @@ fn root_opts(r: &RootOptions) -> RootOpts {
         protect: bytes(&r.protect),
         path: r.path.as_deref().map(path_to_native).unwrap_or_default(),
         listed_alloc: r.listed_alloc.code(),
+        btrfs_ids: r.btrfs_ids,
     }
 }
 

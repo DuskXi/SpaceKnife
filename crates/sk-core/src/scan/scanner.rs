@@ -587,6 +587,7 @@ impl Scanner {
                     path: Some(path.clone()),
                     verify_names: verify_names(vol.as_ref()),
                     listed_alloc: super::winopts::listed_alloc(vol.as_ref()),
+                    btrfs_ids: super::winopts::env_switch("SPACEKNIFE_WIN_BTRFS_LINKS", false),
                     device: device_hint(vol.as_ref()),
                 });
                 queue.push_back(Task {

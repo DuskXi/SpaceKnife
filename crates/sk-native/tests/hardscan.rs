@@ -1186,7 +1186,7 @@ fn link_set_marks_slice_entries() {
     let marked = links.mark_entries(&mut res.entries);
     let known: Vec<u16> = res.entries.nlink.clone();
     if cfg!(windows) {
-        // an NTFS listing gives the file's id, not how many names it has
+        // an NTFS or ReFS listing gives the file's id, not how many names it has
         assert!(known.iter().all(|&n| n == 0) || known.iter().all(|&n| n == 1));
         assert_eq!(marked, usize::from(known[0] == 0));
     } else {
@@ -1332,7 +1332,7 @@ mod windows {
     }
 
     /// Rows carry the file id the listing gave (USN replay finds folders by it on hard-scanned
-    /// trees): on NTFS every row's `ino` is its file reference.
+    /// trees): on NTFS every row's `ino` is its file reference, on ReFS a file's is its id packed.
     #[test]
     fn rows_carry_the_file_id() {
         let _s = serial();
@@ -1357,6 +1357,19 @@ mod windows {
             if fs_name.eq_ignore_ascii_case("NTFS") {
                 assert_eq!(ino, id, "{name}");
                 assert_ne!(ino, 0, "{name}");
+            } else if fs_name.eq_ignore_ascii_case("ReFS") {
+                // the handle's 64-bit form: how many hex digits the folder's number takes, the
+                // file's number in the folder, the folder's number (0 for a folder's own id)
+                let bits = 4 * (id >> 60);
+                let (folder, file) = (id & ((1 << bits) - 1), (id << 4 >> 4) >> bits);
+                let digits = u64::from((u64::BITS - file.leading_zeros()).div_ceil(4));
+                let want = if file == 0 {
+                    0
+                } else {
+                    digits << 44 | folder << (4 * digits) | file
+                };
+                assert_eq!(ino, want, "{name}: {id:x}");
+                assert_eq!(ino == 0, !name.ends_with(".txt"), "{name}");
             } else {
                 assert!(ino == 0 || ino == id, "{name}: {ino} / {id} on {fs_name}");
             }
@@ -1903,6 +1916,31 @@ mod windows {
             },
             ..opts
         }
+    }
+
+    /// Two folders of a listing with one id: its files' ids are no names either, and files taken
+    /// for each other would be missing from the totals.
+    #[test]
+    fn files_are_not_told_by_ids_that_are_not_theirs() {
+        let _s = serial();
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("own-ids");
+        for d in ["x", "y"] {
+            fs::create_dir_all(root.join(d)).unwrap();
+        }
+        for f in ["1.bin", "2.bin", "3.bin"] {
+            create(&root.join(f), b"not the same file");
+        }
+        let opts = SliceOptions {
+            seams: hardscan::TestSeams {
+                extd_self_ids: true,
+                ..Default::default()
+            },
+            ..SliceOptions::unbounded(vec![root_opts(&root)])
+        };
+        let mut res = scan(vec![task(1, &root, 0)], &opts);
+        assert_eq!(res.entries.len(), 5);
+        assert_eq!(LinkSet::new().mark_entries(&mut res.entries), 0);
     }
 
     #[test]

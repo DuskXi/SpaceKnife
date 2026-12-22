@@ -1563,10 +1563,8 @@ struct Listing<'a> {
     /// (the estimate keeps the rounded size of compressed and sparse files: GetCompressedFileSizeW
     /// takes a path; the listing rule does not ask their files).
     pinned: bool,
-    btrfs: bool,
-    /// Local NTFS: a file's listed id names it on the volume, and it may have more names than this
-    /// one (a listing does not say how many: `nlink` 0, `LinkSet`).
-    ntfs: bool,
+    /// The volume's file system (`fs`): what the listed ids are worth (`listed_ino`, `hint_of`).
+    fs: u8,
     up: &'static [u16],
     /// When the listing was read (FILETIME, 100 ns since 1601; 0 = unknown): `listed_alloc`.
     now: i64,
@@ -1754,13 +1752,55 @@ fn filetime_now() -> i64 {
 
 /// The file id a listing gave, as the 64-bit `ino` of the row: on NTFS the file reference
 /// (record number in the low 48 bits, as the change journal names files; FileIdExtd's 128-bit id
-/// is it zero-extended). 0 where there is none, it does not fit in 64 bits (ReFS), or the
-/// listing's ids are not to be trusted (WinBtrfs: the listed folder's own in FileIdExtd).
-fn listed_ino(raw: &Raw<'_>, btrfs: bool) -> u64 {
-    if raw.id_bits == 0 || btrfs || raw.id >> 64 != 0 {
+/// is it zero-extended), on ReFS and, when asked for (`RootOpts::btrfs_ids`), WinBtrfs a file's
+/// id packed (`refs_ino`, `btrfs_ino`; a folder has none, nothing asks for it). 0 where there is
+/// none, it does not fit, or it is not to be trusted (WinBtrfs: every FileIdExtd id is the listed
+/// folder's own).
+fn listed_ino(raw: &Raw<'_>, fs: u8, kind: u8, btrfs_ids: bool) -> u64 {
+    let file = kind == kind::FILE;
+    match fs {
+        fs::REFS if file && raw.id_bits == 128 => refs_ino(raw.id),
+        fs::BTRFS if file && raw.id_bits == 64 && btrfs_ids => btrfs_ino(raw.id as u64),
+        fs::REFS | fs::BTRFS => 0,
+        _ if raw.id_bits == 0 || raw.id >> 64 != 0 => 0,
+        _ => raw.id as u64,
+    }
+}
+
+/// A ReFS file's 128-bit id in the 48 bits `ino_key` keeps, or 0 when it does not fit.
+///
+/// The id is the number of the folder the file was made in (upper half; it stays when the file
+/// moves, and all its names have it) and the file's number in that folder (lower half, 0 for the
+/// folder itself). Packed: how many hex digits the file's number takes (4 bits), then the folder
+/// and the file's number in 44 bits, so two files never share an `ino`; files of a folder lie next
+/// to each other, and small folders do too (`LinkSet`'s blocks). A volume on which 268 million
+/// folders were ever made (28 bits) still has room for file numbers up to 65,535.
+fn refs_ino(id: u128) -> u64 {
+    const ROOM: u32 = 44;
+    let (folder, file) = ((id >> 64) as u64, id as u64);
+    let digits = (u64::BITS - file.leading_zeros()).div_ceil(4);
+    let bits = 4 * digits;
+    if file == 0 || folder == 0 || bits >= ROOM || folder >> (ROOM - bits) != 0 {
         return 0;
     }
-    raw.id as u64
+    u64::from(digits) << ROOM | folder << bits | file
+}
+
+/// A WinBtrfs file's FileIdBoth id in the 48 bits `ino_key` keeps, or 0 when it does not fit.
+///
+/// The driver builds it from the subvolume's number (upper 24 bits) and the inode's (lower 40;
+/// `make_file_id` in its btrfs_drv.h): a file and its copy in a snapshot share the inode number,
+/// so the subvolume may lose no bit. Packed: how many hex digits it takes (4 bits), then it and
+/// the inode number in 44 bits.
+fn btrfs_ino(id: u64) -> u64 {
+    const ROOM: u32 = 44;
+    let (subvol, inode) = (id >> 40, id & ((1 << 40) - 1));
+    let digits = (u64::BITS - subvol.leading_zeros()).div_ceil(4);
+    let bits = ROOM - 4 * digits;
+    if subvol == 0 || inode == 0 || inode >> bits != 0 {
+        return 0;
+    }
+    u64::from(digits) << ROOM | subvol << bits | inode
 }
 
 fn add_entry(
@@ -1820,7 +1860,10 @@ fn add_entry(
     } else {
         0
     };
-    let ino = listed_ino(raw, how.btrfs);
+    let ino = listed_ino(raw, how.fs, kind, root.btrfs_ids);
+    // the id names the file on its volume, and the listing does not say how many names it has
+    // (`LinkSet`)
+    let named = kind == kind::FILE && ino != 0 && matches!(how.fs, fs::NTFS | fs::REFS | fs::BTRFS);
     let row = Row {
         kind,
         flags,
@@ -1830,7 +1873,7 @@ fn add_entry(
         ctime: ft_secs(raw.creation),
         atime: ft_secs(raw.access),
         ino,
-        nlink: u16::from(!(how.ntfs && kind == kind::FILE && ino != 0)),
+        nlink: u16::from(!named),
         dev: root.dev,
         ext_len,
     };
@@ -1849,7 +1892,7 @@ fn add_entry(
         subdirs.push((
             j,
             join_windows(dir, raw.name).into_boxed_slice(),
-            hint_of(raw, how.btrfs),
+            hint_of(raw, how.fs == fs::BTRFS),
         ));
     }
 }
@@ -2042,8 +2085,7 @@ fn list_into(
     let mut level = state.level.load(Ordering::Relaxed);
     let how = Listing {
         pinned,
-        btrfs: state.btrfs(),
-        ntfs: state.fs.load(Ordering::Acquire) == fs::NTFS,
+        fs: state.fs.load(Ordering::Acquire),
         up: upcase(),
         now: if root.listed_alloc != listed::OFF {
             filetime_now()
@@ -2184,6 +2226,12 @@ fn list_into(
             sub.2.id = 0;
             sub.2.bits = 0;
         }
+        // nor do its files' ids name them: a file taken for another would not be counted
+        for i in base..arena.len() {
+            if arena.nlink[i] == 0 {
+                (arena.ino[i], arena.nlink[i]) = (0, 1);
+            }
+        }
     }
     Ok(())
 }
@@ -2299,8 +2347,7 @@ mod tests {
         let state = RootState::new(&StateOpts::default());
         let how = |now: i64, pinned: bool| Listing {
             pinned,
-            btrfs: false,
-            ntfs: false,
+            fs: fs::UNKNOWN,
             up: &[],
             now,
             dir: ptr::null_mut(),
@@ -2740,6 +2787,98 @@ mod tests {
     }
 
     #[test]
+    fn refs_ids_are_packed_without_losing_any() {
+        let id = |folder: u64, file: u64| u128::from(folder) << 64 | u128::from(file);
+        // as W: (ReFS 3.14) listed a file made in folder 0x8f10f, whatever folder a name is in
+        assert_eq!(refs_ino(id(0x8_F10F, 2)), 0x1000_008F_10F2);
+        assert_eq!(refs_ino(id(0x8_F10F, 0x1234)), 0x4008_F10F_1234);
+        // no file, no folder, too big: no id rather than another file's
+        for (folder, file) in [
+            (0x8_F10F, 0),
+            (0, 2),
+            (1 << 40, 1),
+            (1 << 28, 0xFFFF),
+            (1, 1 << 40),
+            (u64::MAX, u64::MAX),
+        ] {
+            assert_eq!(refs_ino(id(folder, file)), 0, "{folder:x} {file:x}");
+        }
+        assert_ne!(refs_ino(id((1 << 28) - 1, 0xFFFF)), 0);
+        // around every edge: what gets a number has it alone, within the bits `ino_key` keeps
+        let edges: Vec<u64> = (0..64)
+            .flat_map(|b| [(1u64 << b) - 1, 1 << b, (1 << b) + 1])
+            .collect();
+        let mut seen = std::collections::HashMap::new();
+        for &folder in &edges {
+            for &file in &edges {
+                let ino = refs_ino(id(folder, file));
+                if ino == 0 {
+                    continue;
+                }
+                assert_eq!(crate::columns::ino_key(ino), ino);
+                let was = seen.insert(ino, (folder, file));
+                assert!(was.is_none_or(|w| w == (folder, file)), "{ino:x}");
+            }
+        }
+        assert!(seen.len() > 1000);
+    }
+
+    #[test]
+    fn listed_ids_by_file_system() {
+        let raw = |id: u128, id_bits: u8| Raw {
+            id,
+            id_bits,
+            ..raw(0x20, 0, 1)
+        };
+        let refs = 0x8_F10F_u128 << 64 | 2;
+        let of = |r: &Raw<'_>, fs: u8| listed_ino(r, fs, kind::FILE, false);
+        assert_eq!(of(&raw(5 << 48 | 77, 128), fs::NTFS), 5 << 48 | 77);
+        assert_eq!(of(&raw(refs, 128), fs::REFS), refs_ino(refs));
+        assert_eq!(listed_ino(&raw(refs, 128), fs::REFS, kind::DIR, true), 0);
+        // its 64-bit form packs the two parts another way
+        assert_eq!(of(&raw(0x5000_0000_0028_F10F, 64), fs::REFS), 0);
+        assert_eq!(of(&raw(refs, 128), fs::OTHER), 0);
+        assert_eq!(of(&raw(77, 64), fs::OTHER), 77);
+        assert_eq!(of(&raw(77, 0), fs::OTHER), 0);
+        // WinBtrfs: only when asked for, and only the ids that are the entry's own
+        let btrfs = 256 << 40 | 77;
+        for bits in [64, 128] {
+            assert_eq!(of(&raw(btrfs, bits), fs::BTRFS), 0);
+        }
+        let asked = |bits, kind| listed_ino(&raw(btrfs, bits), fs::BTRFS, kind, true);
+        assert_eq!(asked(64, kind::FILE), btrfs_ino(btrfs as u64));
+        assert_eq!((asked(128, kind::FILE), asked(64, kind::DIR)), (0, 0));
+    }
+
+    #[test]
+    fn btrfs_ids_keep_the_subvolume() {
+        let id = |subvol: u64, inode: u64| subvol << 40 | inode;
+        assert_eq!(btrfs_ino(id(5, 0x1234)), 0x1500_0000_1234);
+        assert_eq!(btrfs_ino(id(0x1AB, 0x1234)), 0x31AB_0000_1234);
+        // the same inode in snapshots whose numbers agree in their low bits
+        assert_ne!(btrfs_ino(id(256, 300)), btrfs_ino(id(512, 300)));
+        assert_eq!(btrfs_ino(id(0x1AB, 1 << 32)), 0); // does not fit
+        assert_eq!((btrfs_ino(0), btrfs_ino(id(5, 0))), (0, 0));
+        let edges = |bits: u32| {
+            (0..bits)
+                .flat_map(|b| [(1u64 << b) - 1, 1 << b, (1 << b) + 1])
+                .filter(move |v| v >> bits == 0)
+        };
+        let mut seen = std::collections::HashMap::new();
+        for subvol in edges(24) {
+            for inode in edges(40) {
+                let ino = btrfs_ino(id(subvol, inode));
+                if ino != 0 {
+                    assert_eq!(crate::columns::ino_key(ino), ino);
+                    let was = seen.insert(ino, (subvol, inode));
+                    assert!(was.is_none_or(|w| w == (subvol, inode)), "{ino:x}");
+                }
+            }
+        }
+        assert!(seen.len() > 1000);
+    }
+
+    #[test]
     fn one_id_for_several_subdirectories_is_not_trusted() {
         let sub = |id: u128, bits: u8| {
             (
@@ -2846,8 +2985,7 @@ mod tests {
         let state = RootState::new(&StateOpts::default());
         let how = Listing {
             pinned: false,
-            btrfs: false,
-            ntfs: false,
+            fs: fs::UNKNOWN,
             up: upcase(),
             now: 0,
             dir: ptr::null_mut(),

@@ -454,8 +454,8 @@ fn storm_rescans_quietly() {
 #[test]
 fn hard_links_stay_counted_once_while_files_change() {
     let tmp = tempfile::tempdir().unwrap();
-    let ntfs = |v: sk_core::volume::VolumeInfo| v.fs_type.eq_ignore_ascii_case("NTFS");
-    if cfg!(windows) && !sk_core::volume::volume_for(tmp.path()).is_ok_and(ntfs) {
+    let known = |v: sk_core::volume::VolumeInfo| matches!(v.fs_type.as_str(), "NTFS" | "ReFS");
+    if cfg!(windows) && !sk_core::volume::volume_for(tmp.path()).is_ok_and(known) {
         return; // no usable file ids in its listings
     }
     let root = tmp.path().join("root");

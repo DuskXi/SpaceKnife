@@ -332,10 +332,11 @@ fn posix_links_hardlinks_and_denied() {
 }
 
 /// Whether names of one file can be told here: everywhere but on Windows volumes other than NTFS
-/// (their listings give no usable file ids).
+/// and ReFS (their listings give no usable file ids).
 fn links_are_known(dir: &Path) -> bool {
     !cfg!(windows)
-        || sk_core::volume::volume_for(dir).is_ok_and(|v| v.fs_type.eq_ignore_ascii_case("NTFS"))
+        || sk_core::volume::volume_for(dir)
+            .is_ok_and(|v| matches!(v.fs_type.as_str(), "NTFS" | "ReFS"))
 }
 
 #[test]
