@@ -148,7 +148,7 @@
  "正在被 {names} 使用，需先退出": "In use by {names}; quit it first",
  "正在读取快照…": "Loading snapshot…",
  "正被其他程序使用，需先关闭": "In use by another program; close it first",
- "此卷不提供扩展变化信息，文件大小变化需重新列出目录": "This volume gives no extended change information; size changes need the folder to be listed again",
+ "此卷不提供扩展变化信息，改过的文件要逐个查询大小": "This volume gives no extended change information; each changed file is asked for its size",
  "此文件系统不支持变化通知": "This file system doesn't support change notifications",
  "没有介质": "No media",
  "没有权限": "Permission denied",

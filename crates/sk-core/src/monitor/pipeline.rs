@@ -5,7 +5,8 @@
 //! (`coalesce` of quiet, at most [`MAX_WAIT`]), then
 //!
 //! - a file whose size or times changed is updated in place ([`mutate::update_stats`]); on Windows
-//!   volumes whose events have no numbers (ReFS, network shares) its folder is listed again;
+//!   volumes whose events have no numbers (ReFS, network shares) the file is asked, or its folder
+//!   listed again when many of its files changed ([`ASK_FILES`]);
 //! - a folder whose entries changed is listed again — one level, with the scan's own lister — and
 //!   folded in by [`mutate::relist`] (deepest folders first); new folders are scanned;
 //! - a lost batch (`overflow`) is replayed from the NTFS change journal when the elevated helper
@@ -65,6 +66,15 @@ pub const DIRTY_MAX_WAIT: Duration = Duration::from_secs(10);
 pub const DIRTY_BACKOFF_MAX: Duration = Duration::from_secs(300);
 /// Folders listed per round of a subtree rescan.
 pub const LIST_BATCH: usize = 64;
+/// Changed files whose events have no numbers are asked, up to this many of a folder: listing it
+/// tells the same, but reads every entry and moves the folder's rows to new ids ...
+pub const ASK_FILES: usize = 16;
+/// ... and more of them while they are at most one in this many of its entries: opening a file
+/// costs a few times what a listing takes for an entry, over a network many times.
+pub const ASK_SHARE: usize = 64;
+/// Asked in up to this many threads, each with at least [`ASK_EACH`] files.
+const ASK_THREADS: usize = 8;
+const ASK_EACH: usize = 8;
 pub const FREE_REFRESH: Duration = Duration::from_secs(1);
 /// Checkpoints of the USN journal move on this often.
 pub const USN_PERIOD: Duration = Duration::from_secs(30);
@@ -451,6 +461,14 @@ pub fn hard_alloc(size: i64, alloc: i64, cloud: bool, opts: &RootOptions) -> Opt
         4096
     };
     Some((size + cluster - 1) / cluster * cluster)
+}
+
+#[cfg(windows)]
+use super::win::ask_file;
+/// Elsewhere the events that need it don't exist ([`ScanMonitor::process`]).
+#[cfg(not(windows))]
+fn ask_file(_path: &Path, _cluster: i64) -> Option<Change> {
+    None
 }
 
 /// Names of a one-folder listing no path stands for alone: held more than once, or with a
@@ -917,6 +935,8 @@ impl ScanMonitor {
         let mut stats: HashMap<PathBuf, Change> = HashMap::new();
         let mut lost: HashSet<PathBuf> = HashSet::new();
         let mut folders: HashSet<PathBuf> = std::mem::take(&mut self.deferred);
+        // folder → its files that changed, as events without numbers say
+        let mut bare: HashMap<PathBuf, HashSet<PathBuf>> = HashMap::new();
         let n_batch = batch.len();
         for ch in batch {
             match ch.kind {
@@ -925,9 +945,11 @@ impl ScanMonitor {
                     lost.insert(ch.path);
                 }
                 // Windows, a volume without the extended change information (ReFS, network
-                // shares): the event has no numbers, the folder's listing does
+                // shares): the event has no numbers
                 ChangeKind::Modified if cfg!(windows) && ch.size.is_none() => {
-                    folders.insert(parent_dir(&ch.path));
+                    bare.entry(parent_dir(&ch.path))
+                        .or_default()
+                        .insert(ch.path);
                 }
                 ChangeKind::Modified if ch.is_dir != Some(true) => {
                     stats.insert(ch.path.clone(), ch);
@@ -954,9 +976,11 @@ impl ScanMonitor {
             }
         }
         self.usn_tick(now);
-        if folders.len() > STORM_FOLDERS || n_batch > STORM_EVENTS {
+        bare.retain(|folder, _| !folders.contains(folder)); // listed anyway
+        if folders.len() + bare.len() > STORM_FOLDERS || n_batch > STORM_EVENTS {
             let mut all = folders.clone();
             all.extend(stats.keys().map(|p| parent_dir(p)));
+            all.extend(bare.drain().map(|(folder, _)| folder));
             self.trees.extend(common_roots(&all));
             self.dirty_at.get_or_insert(now);
             hooks.message(crate::tr!(
@@ -971,6 +995,9 @@ impl ScanMonitor {
         folders.extend(self.relists.drain());
 
         let t0 = Instant::now();
+        if !bare.is_empty() {
+            self.ask(bare, &mut stats, &mut folders);
+        }
         let mut changes = 0i64;
         let mut flashes: HashMap<NodeId, i64> = HashMap::new();
         if !stats.is_empty() {
@@ -1120,6 +1147,75 @@ impl ScanMonitor {
 
     fn root_index(&self, path: &Path) -> Option<usize> {
         self.roots.iter().position(|r| path_inside(path, &r.path))
+    }
+
+    /// Files that changed on a volume whose events have no numbers: those of each folder are
+    /// asked (into `stats`), or the folder is to be listed again (into `folders`).
+    fn ask(
+        &mut self,
+        bare: HashMap<PathBuf, HashSet<PathBuf>>,
+        stats: &mut HashMap<PathBuf, Change>,
+        folders: &mut HashSet<PathBuf>,
+    ) {
+        let mut files: Vec<(PathBuf, i64)> = Vec::new();
+        {
+            let r = self.store.read();
+            for (folder, changed) in bare {
+                let entries = match self.index.locate(&r, bytes(&folder)).0 {
+                    Some(n) if r.kind(n) == Kind::Dir => r.child_count(n) as usize,
+                    _ => 0,
+                };
+                if entries == 0
+                    || (changed.len() > ASK_FILES && changed.len() * ASK_SHARE > entries)
+                {
+                    folders.insert(folder);
+                    continue;
+                }
+                let cluster = self
+                    .root_index(&folder)
+                    .and_then(|i| self.root_opts.get(i))
+                    .map_or(0, |o| o.cluster_size);
+                for path in changed {
+                    match self.index.locate(&r, bytes(&path)).0 {
+                        Some(n) if r.kind(n) == Kind::File => files.push((path, cluster)),
+                        // a folder's own times changed: its entries tell the rest
+                        Some(n) if r.kind(n) == Kind::Dir => {}
+                        _ => {
+                            folders.insert(folder.clone());
+                        }
+                    }
+                }
+            }
+        }
+        files.retain(|(p, _)| !folders.contains(&parent_dir(p)));
+        let threads = (files.len() / ASK_EACH).clamp(1, ASK_THREADS);
+        let answers: Vec<Option<Change>> = if threads == 1 {
+            files.iter().map(|(p, c)| ask_file(p, *c)).collect()
+        } else {
+            std::thread::scope(|s| {
+                let hs: Vec<_> = files
+                    .chunks(files.len().div_ceil(threads))
+                    .map(|part| {
+                        s.spawn(|| {
+                            part.iter()
+                                .map(|(p, c)| ask_file(p, *c))
+                                .collect::<Vec<_>>()
+                        })
+                    })
+                    .collect();
+                hs.into_iter()
+                    .flat_map(|h| h.join().unwrap_or_default())
+                    .collect()
+            })
+        };
+        for ch in answers.into_iter().flatten() {
+            stats.insert(ch.path.clone(), ch);
+        }
+        for (path, _) in files {
+            if !stats.contains_key(&path) {
+                folders.insert(parent_dir(&path)); // no answer
+            }
+        }
     }
 
     /// Size and time changes of known files, in place; unknown paths make their folder dirty.

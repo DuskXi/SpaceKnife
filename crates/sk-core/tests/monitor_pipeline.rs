@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 #[cfg(windows)]
-use sk_core::monitor::pipeline::UsnRead;
+use sk_core::monitor::pipeline::{ASK_FILES, ASK_SHARE, UsnRead};
 use sk_core::monitor::pipeline::{MonitorHooks, MonitorOptions, ScanMonitor, UsnSource};
 #[cfg(windows)]
 use sk_core::monitor::win::RdcwWatcher;
@@ -460,7 +460,9 @@ fn storm_rescans_quietly() {
 #[test]
 fn hard_links_stay_counted_once_while_files_change() {
     let tmp = tempfile::tempdir().unwrap();
-    let known = |v: sk_core::volume::VolumeInfo| matches!(v.fs_type.as_str(), "NTFS" | "ReFS");
+    let known = |v: sk_core::volume::VolumeInfo| {
+        !v.is_remote && matches!(v.fs_type.as_str(), "NTFS" | "ReFS")
+    };
     if cfg!(windows) && !sk_core::volume::volume_for(tmp.path()).is_ok_and(known) {
         return; // no usable file ids in its listings
     }
@@ -815,8 +817,8 @@ fn sizes_follow_the_hard_scan_rule() {
 }
 
 /// A volume that refuses the extended change information (ReFS, network shares) reports that a
-/// file changed, without its numbers: its folder is listed again. Forced here, so that it is
-/// tested on NTFS too.
+/// file changed, without its numbers: the file is asked. Forced here, so that it is tested on
+/// NTFS too.
 #[cfg(windows)]
 #[test]
 fn modified_files_reach_the_tree_without_extended_information() {
@@ -872,7 +874,11 @@ fn modified_files_reach_the_tree_without_extended_information() {
         .unwrap();
     drop(f);
     follows("only its time");
-    // its folder was listed four times over: still the same items
+    // sizes the file system keeps in the file's record, whole clusters, and in between
+    for size in [0, 1, 600, 900, 4096, 4097, 70_000] {
+        std::fs::write(&one, vec![b'i'; size]).unwrap();
+        follows(&format!("{size} bytes"));
+    }
     assert_eq!(s.progress().items, items);
     assert!(mon.status().changes >= 3, "{:?}", mon.status());
 }
@@ -886,7 +892,127 @@ fn modified(files: &[PathBuf]) -> Vec<Change> {
         .collect()
 }
 
-/// They are listings like any other: too many folders in one batch are a storm.
+/// One file of a folder is asked for its numbers: its row stays where it is, whatever else the
+/// folder holds. A folder that says it changed has other events for what changed in it.
+#[cfg(windows)]
+#[test]
+fn a_file_changed_without_numbers_is_updated_in_place() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tree(tmp.path());
+    let s = scanned(&[&root]);
+    let mut mon = monitor(&s, false, None);
+    let mut hooks = Told::default();
+    let (a, one) = (root.join("a"), root.join("a/one.bin"));
+    let (row, rows) = (node(&s, &one), s.store().len());
+    std::fs::write(&one, vec![b'g'; 101_000]).unwrap();
+    mon.handle().push(modified(&[one.clone(), a]));
+    mon.step(&mut hooks);
+    assert_eq!(hooks.0, ["applied"]);
+    assert!(same_as_disk(s.store(), &[&root]));
+    // written again without taking more space: nothing to draw
+    std::fs::write(&one, vec![b'h'; 101_000]).unwrap();
+    mon.handle().push(modified(std::slice::from_ref(&one)));
+    mon.step(&mut hooks);
+    assert_eq!(hooks.0, ["applied"]);
+    assert_eq!((node(&s, &one), s.store().len()), (row, rows));
+    // gone meanwhile: its folder is listed
+    std::fs::remove_file(&one).unwrap();
+    mon.handle().push(modified(&[one]));
+    mon.step(&mut hooks);
+    assert!(same_as_disk(s.store(), &[&root]));
+    check_invariants(&s.store().read()).unwrap();
+}
+
+/// A file somebody goes on writing to: its folder's listing has the new size only once the file
+/// is flushed or closed, the file itself has it at once.
+#[cfg(windows)]
+#[test]
+fn a_file_that_stays_open_is_followed() {
+    use std::io::Write;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tree(tmp.path());
+    let s = scanned(&[&root]);
+    let mut mon = monitor(&s, false, None);
+    let mut hooks = Recorder::default();
+    let log = root.join("a/one.bin");
+    let row = node(&s, &log);
+    let mut size = s.store().read().size(row);
+    let mut f = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+    for _ in 0..3 {
+        f.write_all(&[b'l'; 50_000]).unwrap();
+        size += 50_000;
+        mon.handle().push(modified(std::slice::from_ref(&log)));
+        mon.step(&mut hooks);
+        assert_eq!(s.store().read().size(row), size);
+    }
+    drop(f);
+    mon.handle().push(modified(&[log]));
+    mon.step(&mut hooks);
+    assert!(same_as_disk(s.store(), &[&root]));
+}
+
+/// A few changed files are asked, more only in a large folder; otherwise it is listed once.
+#[cfg(windows)]
+#[test]
+fn many_files_changed_without_numbers_are_one_listing() {
+    let many = ASK_FILES + 1;
+    for (entries, cases) in [
+        (many, [(ASK_FILES, false), (many, true)]),
+        (many * ASK_SHARE, [(many, false), (many + 1, true)]),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let files: Vec<PathBuf> = (0..entries)
+            .map(|i| root.join(format!("{i}.bin")))
+            .collect();
+        for f in &files {
+            std::fs::write(f, b"").unwrap();
+        }
+        let s = scanned(&[&root]);
+        let mut mon = monitor(&s, false, None);
+        let mut hooks = Recorder::default();
+        for (count, listed) in cases {
+            let rows = s.store().len();
+            for f in &files[..count] {
+                std::fs::write(f, vec![b'x'; 1000 * count]).unwrap();
+            }
+            mon.handle().push(modified(&files[..count]));
+            mon.step(&mut hooks);
+            assert!(same_as_disk(s.store(), &[&root]), "{count} of {entries}");
+            assert_eq!(s.store().len() > rows, listed, "{count} of {entries}");
+        }
+        check_invariants(&s.store().read()).unwrap();
+    }
+}
+
+/// What a compressed file occupies is its folder's listing to tell.
+#[cfg(windows)]
+#[test]
+fn a_compressed_file_changed_without_numbers_is_right_too() {
+    use std::os::windows::fs::MetadataExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tree(tmp.path());
+    let file = root.join("a").join("one.bin");
+    let done = std::process::Command::new("compact")
+        .args(["/c", "/q"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    if std::fs::metadata(&file).unwrap().file_attributes() & 0x800 == 0 {
+        eprintln!("skipped: no compression here ({done:?})");
+        return;
+    }
+    let s = scanned(&[&root]);
+    let mut mon = monitor(&s, false, None);
+    let mut hooks = Recorder::default();
+    std::fs::write(&file, vec![b'c'; 1_000_000]).unwrap();
+    mon.handle().push(modified(&[file]));
+    mon.step(&mut hooks);
+    assert!(same_as_disk(s.store(), &[&root]));
+}
+
+/// Too many folders in one batch are a storm, as for any other change.
 #[cfg(windows)]
 #[test]
 fn many_modified_files_without_numbers_are_a_storm() {
@@ -920,9 +1046,8 @@ impl MonitorHooks for Told {
     }
 }
 
-/// A file written again and again without taking more space (a database, a virtual disk) has its
-/// folder listed every time, which moves the folder's rows: the views get a frame with the new
-/// ids, and the old rows are cleared away, although no size changed.
+/// A folder listed again moves its rows: the views get a frame with the new ids, and the old rows
+/// are cleared away, although no size changed.
 #[cfg(windows)]
 #[test]
 fn a_listing_that_changes_no_size_is_seen_and_cleaned_up_after() {
@@ -933,7 +1058,7 @@ fn a_listing_that_changes_no_size_is_seen_and_cleaned_up_after() {
     let s = scanned(&[&root]);
     let mut mon = monitor(&s, false, None);
     let mut hooks = Told::default();
-    let written = modified(&[root.join("busy/db")]);
+    let written = vec![Change::new(ChangeKind::Dir, root.join("busy"), Some(true))];
     let old = node(&s, &root.join("busy/db"));
     mon.handle().push(written.clone());
     mon.step(&mut hooks);
