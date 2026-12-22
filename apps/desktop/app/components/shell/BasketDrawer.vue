@@ -20,7 +20,7 @@ import {
   statusText,
   stillConfirmed,
 } from "@/lib/basketDrawer";
-import { fmtInt, fmtSize, plural, sizeParts } from "@/lib/format";
+import { fmtInt, fmtSize, sizeParts } from "@/lib/format";
 import { inBrowser, serverName } from "@/lib/host";
 import { byLang, t } from "@/lib/i18n";
 import { basketClear, basketExecute, basketRemove } from "@/state/actions";
@@ -160,7 +160,7 @@ async function trashNow(): Promise<void> {
       </div>
     </div>
     <div v-if="items.length > 0" class="bk-total">
-      <span>{{ plural(items.length, t("合计 {n} 项", { n: fmtInt(items.length) }), "Total: 1 item") }}</span>
+      <span>{{ t("合计 {n} 项", { n: fmtInt(items.length) }) }}</span>
       <span class="mono">{{ fmtSize(total) }}</span>
     </div>
     <div v-if="items.length > 0" class="bk-note">
@@ -178,7 +178,7 @@ async function trashNow(): Promise<void> {
     <div class="bk-actions">
       <div v-if="blocked.length > 0" class="bk-estimate warn-text">
         <Icon name="warning" :size="14" />
-        {{ plural(blocked.length, t("{n} 项现在不能删除，执行时会跳过", { n: fmtInt(blocked.length) }), "1 item can't be deleted now and will be skipped.") }}
+        {{ t("{n} 项现在不能删除，执行时会跳过", { n: fmtInt(blocked.length) }) }}
       </div>
       <div class="bk-buttons">
         <button class="primary flex" :disabled="!items.length || busy" @click="trashNow()"><Icon name="basket" :size="14" /> {{ t("移到回收站") }}</button>
@@ -188,7 +188,7 @@ async function trashNow(): Promise<void> {
     <div v-if="confirm" class="modal-back" role="presentation" @mousedown="confirm = false">
       <div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="bk-confirm" @mousedown.stop>
         <h3 id="bk-confirm">
-          {{ plural(asked.length, t("永久删除 {n} 项（{size}）？", { n: fmtInt(asked.length), size: fmtSize(askedSize) }), "Delete 1 item ({size}) permanently?", { size: fmtSize(askedSize) }) }}
+          {{ t("永久删除 {n} 项（{size}）？", { n: fmtInt(asked.length), size: fmtSize(askedSize) }) }}
         </h3>
         <p class="muted">{{ t("不进回收站，无法从回收站还原。执行前有 5 秒可以撤销。") }}</p>
         <p v-if="remote" class="remote-line">

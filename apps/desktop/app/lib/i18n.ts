@@ -3,7 +3,9 @@
 // The Chinese text in the code is the message id, gettext style: t("开始扫描") returns it as is in
 // Chinese and looks it up in the English catalog otherwise. The catalog is the JSON files under
 // locales/en/ (one per area, merged): {"中文原文": "English"}. Placeholders are {name} and stay
-// the same in both languages: t("已导出 {n} 项", { n: 3 }).
+// the same in both languages: t("已导出 {n} 项", { n: 3 }). Chinese has one form for any number; the
+// English entry gives two where it needs them, «#» standing for the number:
+// "Exported {n|# item|# items}".
 //
 // The language comes from the backend's settings (state.language: 「界面语言」 resolved, 跟随系统
 // included); until it answers, the browser's. The language is a Vue ref: every render that called
@@ -33,7 +35,12 @@ export function setLang(value: Lang): void {
 export function t(zh: string, fields?: Record<string, string | number>): string {
   const text = current.value === "en" ? (EN[zh] ?? zh) : zh;
   if (!fields) return text;
-  return text.replace(/\{(\w+)\}/g, (m, k: string) => (k in fields ? String(fields[k]) : m));
+  return text.replace(/\{(\w+)(?:\|([^{}|]*)\|([^{}|]*))?\}/g, (m, k: string, one?: string, more?: string) => {
+    if (!(k in fields)) return m;
+    const value = String(fields[k]);
+    if (one === undefined || more === undefined) return value;
+    return (value === "1" ? one : more).replaceAll("#", () => value);
+  });
 }
 
 /** Pick per language when the two texts differ in structure, not just words. */

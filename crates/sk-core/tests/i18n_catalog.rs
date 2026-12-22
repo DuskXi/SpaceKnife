@@ -1,6 +1,6 @@
 //! Every Chinese text the backend shows has an English entry (the check `tools/i18n_check.py` did
 //! for the Python backend): message ids at the translation call sites of sk-core and sk-server —
-//! `tr!(…)`, `t(…)`, `t_in(lang, …)`, `tr_with(…)`, `plural(n, …)`, the arms of
+//! `tr!(…)`, `t(…)`, `t_in(lang, …)`, `tr_with(…)`, the arms of
 //! `t(match key { … => "…" })` tables — and `const NAME: &str = "…"` texts (translated where they
 //! are used). Tests and the i18n module's own examples are skipped.
 
@@ -207,13 +207,7 @@ fn message_ids(src: &str) -> Vec<(usize, String)> {
     };
     let mut out = Vec::new();
     // call sites: (head, arguments before the text)
-    for (head, skip) in [
-        ("tr!(", 0),
-        ("t(", 0),
-        ("tr_with(", 0),
-        ("t_in(", 1),
-        ("plural(", 1),
-    ] {
+    for (head, skip) in [("tr!(", 0), ("t(", 0), ("tr_with(", 0), ("t_in(", 1)] {
         let mut from = 0;
         while let Some(found) = src[from..].find(head) {
             let at = from + found;
@@ -321,11 +315,10 @@ fn every_message_id_has_an_english_entry() {
 #[test]
 fn the_scanner_finds_each_form() {
     let src = r##"
-fn f(n: i64) {
+fn f() {
     let a = tr!("甲 {x}", x = 1);
     let b = crate::i18n::t("乙");
     let c = t_in(Language::En, "丙");
-    let d = plural(n, "{count} 丁", "1 thing", &[]);
     let e = tr!(
         "戊 \
          续",
@@ -344,8 +337,5 @@ mod tests {
         .into_iter()
         .map(|(_, t)| t)
         .collect();
-    assert_eq!(
-        got,
-        ["甲 {x}", "戊 续", "乙", "己", "丙", "{count} 丁", "辛"]
-    );
+    assert_eq!(got, ["甲 {x}", "戊 续", "乙", "己", "丙", "辛"]);
 }

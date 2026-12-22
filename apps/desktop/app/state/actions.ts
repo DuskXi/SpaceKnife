@@ -3,7 +3,7 @@
 import type { BackendInfo, BackendState } from "@/shared/api";
 import type { BasketConfirm, FrameInfo, MethodName, Methods, OpProgressEvent, ScanStartParams, ScanStatus, SettingsState, UpdateStatus, ViewSettingsParams, ViewState, ViewUpdate } from "@/protocol/generated";
 import { changedBasket } from "@/lib/basketDrawer";
-import { fmtInt, plural, setUnitBase } from "@/lib/format";
+import { fmtInt, setUnitBase } from "@/lib/format";
 import { Rpc, RpcError } from "@/protocol/rpc";
 // the built-in visualizations register before the first hello announces their layouts
 import "@/visual/builtins";
@@ -326,7 +326,7 @@ async function basketPut(params: Methods["basket.add"]["params"], generation: nu
     if (r.refused.length) toast(t("不能删除：{reason}", { reason: r.refused[0]!.reason }));
     else if (r.added === 0) toast(t("已经在删除篮里"));
     else if (r.absorbed > 0)
-      toast(plural(r.absorbed, t("已加入删除篮（并入了篮里的 {n} 项）", { n: fmtInt(r.absorbed) }), "Added to the delete basket (1 item already in it was merged)"));
+      toast(t("已加入删除篮（并入了篮里的 {n} 项）", { n: fmtInt(r.absorbed) }));
     else toast(t("已加入删除篮"));
   } catch (err) {
     toast(err instanceof RpcError ? err.message : String(err));
@@ -393,7 +393,7 @@ function onOpProgress(ev: OpProgressEvent): void {
     const failed = ev.results.filter((r) => !r.ok);
     if (failed.length) {
       const fields = { n: fmtInt(failed.length), reason: failed[0]!.message };
-      addLocalLog("WARNING", plural(failed.length, t("{n} 项没有删除：{reason}", fields), "1 item was not deleted: {reason}", fields));
+      addLocalLog("WARNING", t("{n} 项没有删除：{reason}", fields));
     }
   }
 }

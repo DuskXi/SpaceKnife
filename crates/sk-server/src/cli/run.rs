@@ -501,13 +501,9 @@ pub struct Runner<'c> {
 }
 
 impl Runner<'_> {
-    /// Print a text filled in; with a count `n`, English says `one` for a single thing.
-    fn say(&mut self, key: &str, style: Style, n: Option<i64>, one: &str, fields: &[(&str, Arg)]) {
-        let text = match n {
-            Some(n) => i18n::plural(n, key, one, fields),
-            None => f(key, fields),
-        };
-        self.err.text(&Text::styled(&text, style));
+    /// Print a text filled in.
+    fn say(&mut self, key: &str, style: Style, fields: &[(&str, Arg)]) {
+        self.err.text(&Text::styled(&f(key, fields), style));
     }
 
     pub fn run(&mut self, commands: &[Command]) -> i32 {
@@ -600,8 +596,6 @@ impl Runner<'_> {
         self.say(
             text::SCANNED,
             MUTED,
-            Some(result.items),
-            "Scanned {paths}: 1 item, {size} on disk, in {time}",
             &[
                 ("paths", s(roots.join("; "))),
                 ("items", s(fmt::count(result.items))),
@@ -613,8 +607,6 @@ impl Runner<'_> {
             self.say(
                 text::DENIED,
                 WARN,
-                Some(result.errors),
-                "1 folder couldn't be accessed, e.g. {example}",
                 &[
                     ("count", s(result.errors)),
                     (
@@ -707,8 +699,6 @@ impl Runner<'_> {
         self.say(
             text::LOADED,
             MUTED,
-            Some(items),
-            "Opened snapshot {path}: 1 item, {size} on disk",
             &[
                 ("path", s(shown.as_str())),
                 ("items", s(fmt::count(items))),
@@ -776,8 +766,6 @@ impl Runner<'_> {
         self.say(
             text::FILTERED,
             MUTED,
-            Some(count),
-            "Filter {expr}: 1 file, {size} on disk",
             &[
                 ("expr", s(expr)),
                 ("count", s(fmt::count(count))),
@@ -820,8 +808,6 @@ impl Runner<'_> {
         self.say(
             text::SAVED,
             MUTED,
-            None,
-            "",
             &[
                 ("path", s(shown.as_str())),
                 ("size", s(fmt::size(size as f64))),
@@ -887,8 +873,6 @@ impl Runner<'_> {
         self.say(
             text::EXPORTED,
             MUTED,
-            None,
-            "",
             &[
                 ("what", s(what)),
                 ("path", s(shown.as_str())),
@@ -986,16 +970,9 @@ impl Runner<'_> {
                 ]);
             }
             self.out.table(&table);
-            let files_text = i18n::plural(
-                files as i64,
-                text::VIEW_FILES,
-                "1 file",
-                &[("files", s(fmt::count(files as i64)))],
-            );
-            let folders_text = i18n::plural(
-                folders as i64,
+            let files_text = f(text::VIEW_FILES, &[("files", s(fmt::count(files as i64)))]);
+            let folders_text = f(
                 text::VIEW_FOLDERS,
-                "1 folder",
                 &[("folders", s(fmt::count(folders as i64)))],
             );
             let line = f(

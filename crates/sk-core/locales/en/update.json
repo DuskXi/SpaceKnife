@@ -4,7 +4,7 @@
  "GitHub 返回了错误：HTTP {code}": "GitHub answered with an error: HTTP {code}",
  "GitHub 返回的发布列表无法识别": "GitHub's release list couldn't be read",
  "{version} 不是现在可以更新到的版本": "{version} isn't the version this app can update to now",
- "下载不完整：收到 {received} 字节，应为 {expected} 字节": "The download is incomplete: {received} of {expected} bytes",
+ "下载不完整：收到 {received} 字节，应为 {expected} 字节": "The download is incomplete: {received} of {expected|# byte|# bytes}",
  "下载中断：{reason}": "The download was interrupted: {reason}",
  "下载失败：HTTP {code}": "The download failed: HTTP {code}",
  "下载失败：{reason}": "The download failed: {reason}",

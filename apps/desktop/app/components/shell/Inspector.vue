@@ -9,7 +9,7 @@ import Icon from "@/components/ui/Icon.vue";
 import Kbd from "@/components/ui/Kbd.vue";
 import { useThrottled } from "@/composables/useThrottled";
 import { classHex, inkOn } from "@/lib/classes";
-import { fmtAgo, fmtInt, fmtShare, fmtSize, plural, sizeParts } from "@/lib/format";
+import { fmtAgo, fmtInt, fmtShare, fmtSize, sizeParts } from "@/lib/format";
 import { inBrowser } from "@/lib/host";
 import { t } from "@/lib/i18n";
 import type { IconName } from "@/lib/icons";
@@ -149,10 +149,7 @@ const details = computed(() => {
   let stats: string;
   if (dir) {
     const fields = { files: fmtInt(n.files), dirs: fmtInt(n.dirs), ago: fmtAgo(s.latest_mtime) };
-    const text = t("{files} 个文件 · {dirs} 个文件夹 · 修改于 {ago}", fields);
-    const one =
-      n.files === 1 && n.dirs === 1 ? "{files} file · {dirs} folder · modified {ago}" : n.files === 1 ? "{files} file · {dirs} folders · modified {ago}" : "{files} files · {dirs} folder · modified {ago}";
-    stats = n.files === 1 || n.dirs === 1 ? plural(1, text, one, fields) : text;
+    stats = t("{files} 个文件 · {dirs} 个文件夹 · 修改于 {ago}", fields);
   } else stats = t("{cls} · 修改于 {ago}", { cls: className(cls ?? "other"), ago: fmtAgo(n.mtime) });
   const shares: { label: string; part: number; whole: number }[] = [];
   if (s.parent) shares.push({ label: t("占 {name}", { name: s.parent.name.split(/[\\/]/).filter(Boolean).pop() ?? s.parent.name }), part: n.alloc, whole: s.parent.alloc });
@@ -192,7 +189,7 @@ const syntheticView = computed(() => {
   const [num, unit] = sizeParts(Number(f.size[row]));
   const text =
     kind === Kind.SMALL
-      ? [plural(count, t("{n} 个小项", { n: fmtInt(count) }), "1 small item"), t("同一文件夹里单独画不下的小文件合并成一块。双击可以把它们逐个铺开。")]
+      ? [t("{n} 个小项", { n: fmtInt(count) }), t("同一文件夹里单独画不下的小文件合并成一块。双击可以把它们逐个铺开。")]
       : kind === Kind.MORE
         ? [t("+{n} 项", { n: fmtInt(count) }), t("同级里画不下的条目合并成一块。双击可以把它们铺开。")]
         : kind === Kind.FREE
@@ -320,7 +317,7 @@ const syntheticView = computed(() => {
       </template>
       <InspectorClassStats v-else-if="page === 'classes'" :s="summary" :view-id="viewId" :class-name="className" />
       <section v-else class="ins-section">
-        <h3>{{ plural(summary.top_files.length, t("最大的 {n} 个文件", { n: summary.top_files.length }), "1 largest file") }}</h3>
+        <h3>{{ t("最大的 {n} 个文件", { n: summary.top_files.length }) }}</h3>
         <div class="top-list">
           <InspectorTopRow
             v-for="f in summary.top_files"

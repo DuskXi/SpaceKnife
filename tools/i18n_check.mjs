@@ -14,6 +14,9 @@
 //   zh / en tables of its own (registries translated where shown, the terminal's texts), so only
 //   the ids are checked there, not hard-coded text.
 //
+// A count in an English entry gives both forms, {n|# item|# items} («#»: the number); a plain
+// "{n} items" is a problem (it would say "1 items").
+//
 // Exit status 1 when anything is wrong; --missing prints the ids without a translation as JSON
 // (a starting point for a catalog file).
 
@@ -30,7 +33,11 @@ const CRATES = join(ROOT, "crates");
 const CORE_CATALOG = join(CRATES, "sk-core", "locales", "en");
 
 export const CJK = /[㐀-鿿！-｠　-〿]/;
-const PLACEHOLDER = /\{(\w*)(?::[^{}]*)?\}/g;
+const PLACEHOLDER = /\{(\w*)(?::[^{}]*|\|[^{}|]*\|[^{}|]*)?\}/g;
+/** A plain number before the plural of something that is counted ("{n} more items"). */
+const COUNTED =
+  "batches branches bytes changes classes days dimensions disks drives entries errors events files findings folders hours items levels links locations matches minutes months names patterns problems releases results rows rules snapshots tags versions volumes warnings years";
+const ONE_FORM = new RegExp(`\\{\\w+\\} (?:(?!of )[a-z-]+ ){0,2}(?:${COUNTED.replaceAll(" ", "|")})\\b(?!/s)`);
 const rel = (p) => relative(ROOT, p).replaceAll("\\", "/");
 
 function* walk(dir, accept, skip = new Set()) {
@@ -199,7 +206,7 @@ export function loadCatalog(folder) {
   return { catalog: merged, conflicts };
 }
 
-const fields = (s) => [...s.matchAll(PLACEHOLDER)].map((m) => m[1]).sort().join(",");
+const fields = (s) => [...new Set([...s.matchAll(PLACEHOLDER)].map((m) => m[1]))].sort().join(",");
 
 export function checkCatalog(msgids, catalog, side) {
   const out = [];
@@ -207,6 +214,7 @@ export function checkCatalog(msgids, catalog, side) {
     const en = catalog.get(m);
     if (!en) out.push(`${side}: no English for ${JSON.stringify(m)}`);
     else if (fields(m) !== fields(en)) out.push(`${side}: placeholders differ: ${JSON.stringify(m)} -> ${JSON.stringify(en)}`);
+    else if (ONE_FORM.test(en)) out.push(`${side}: "1" would get the plural, write {n|# item|# items}: ${JSON.stringify(en)}`);
     else if (CJK.test(en)) out.push(`${side}: the English text still has Chinese: ${JSON.stringify(m)} -> ${JSON.stringify(en)}`);
   }
   return out;

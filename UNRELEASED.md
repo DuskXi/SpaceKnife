@@ -17,6 +17,7 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
   - Windows, Linux and macOS: live monitoring added a new hard link as if it were a new file, and deleting the name that counted took the file's size away although other names were left. Both are right now, without a rescan.
   - Every scan counts such a file at the path that sorts first, so two scans of the same drive no longer put its size in different folders. Compared with a snapshot from an earlier version, folders full of hard links can therefore show a change once.
 - **Two folders with the same path in an MFT scan.** SpaceKnife's own folders for NTFS metadata and orphaned files could have the same name as a real item in the drive's root; they now get a number, such as "(2)" ([#2](https://github.com/DuskXi/SpaceKnife/issues/2)).
+- **"1 item", not "1 items"**, everywhere in the English interface and the command line ([#1](https://github.com/DuskXi/SpaceKnife/issues/1)).
 
 ---
 
@@ -37,3 +38,4 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
   - Windows、Linux 和 macOS：实时监控把新建的硬链接当成新文件加进去；删掉计入大小的那个名字时，明明还有别的名字，大小却没了。现在都对，也不用重扫。
   - 所有扫描都把大小算在路径排在最前的那个名字上，同一个盘扫两次，大小不会再落在不同的文件夹里。因此和以前版本的快照对比时，硬链接多的文件夹可能会显示一次变化。
 - **MFT 扫描里不再有两个路径相同的文件夹。** SpaceKnife 自己加的「NTFS 元数据」「孤立文件」文件夹可能和盘根目录里真有的项同名，现在重名时会加上「(2)」这样的编号（[#2](https://github.com/DuskXi/SpaceKnife/issues/2)）。
+- **英文界面和命令行里不再出现「1 items」**，数目是 1 时用单数（[#1](https://github.com/DuskXi/SpaceKnife/issues/1)）。

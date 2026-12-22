@@ -389,6 +389,9 @@ fn python_float(f: f64) -> String {
 
 /// `str.format(**fields)` for `{name}` / `{name:spec}` placeholders (`{}`: the next field in order); `{{` and `}}` are braces. An
 /// unknown field is left as it is.
+///
+/// `{name|one|more}` is the first text when the field is 1 (or reads "1"), else the second, `#` in
+/// them standing for the field: English entries say `{n|# item|# items}`, Chinese has one form.
 pub fn format(template: &str, fields: &[(&str, Arg)]) -> String {
     let mut out = String::with_capacity(template.len() + 16);
     let mut rest = template;
@@ -411,6 +414,19 @@ pub fn format(template: &str, fields: &[(&str, Arg)]) -> String {
             return out;
         };
         let inner = &tail[1..end];
+        if let Some((name, forms)) = inner.split_once('|') {
+            let field = fields.iter().find(|(k, _)| *k == name);
+            match (field, forms.split_once('|')) {
+                (Some((_, v)), Some((one, more))) => {
+                    let value = format_arg(v, "");
+                    let form = if value == "1" { one } else { more };
+                    out.push_str(&form.replace('#', &value));
+                }
+                _ => out.push_str(&tail[..=end]),
+            }
+            rest = &tail[end + 1..];
+            continue;
+        }
         let (name, spec) = inner.split_once(':').unwrap_or((inner, ""));
         let found = if name.is_empty() {
             auto += 1;
@@ -438,19 +454,6 @@ pub fn tr_with(text: &str, fields: &[(&str, Arg)]) -> String {
     } else {
         format(out, fields)
     }
-}
-
-/// `tr(text, fields)`, except one of something in English: `one` (an English literal), e.g.
-/// `plural(n, "{count} 个快照", "1 snapshot", &[("count", n.into())])`.
-pub fn plural(count: i64, text: &str, one: &str, fields: &[(&str, Arg)]) -> String {
-    if count == 1 && language() == Language::En {
-        return if fields.is_empty() {
-            one.to_owned()
-        } else {
-            format(one, fields)
-        };
-    }
-    tr_with(text, fields)
 }
 
 /// `tr!("已导出 {n} 项", n = 3)`: the text in the current language with its fields filled in.
@@ -506,6 +509,25 @@ mod tests {
     }
 
     #[test]
+    fn one_or_more() {
+        let text = |files: Arg, dirs: Arg| {
+            format(
+                "{files|# file|# files} in {dirs|a folder|# folders}, {{{x|a|b}}} {files|a}",
+                &[("files", files), ("dirs", dirs)],
+            )
+        };
+        // numbers and numbers already written out; what cannot be filled in stays as it is
+        assert_eq!(
+            text(1.into(), "1".into()),
+            "1 file in a folder, {{x|a|b}} {files|a}"
+        );
+        assert_eq!(
+            text("1,001".into(), 0.into()),
+            "1,001 files in 0 folders, {{x|a|b}} {files|a}"
+        );
+    }
+
+    #[test]
     fn translation_helpers() {
         let _g = TEST_LOCK.lock();
         assert_eq!(t("未知空间"), "未知空间");
@@ -519,14 +541,10 @@ mod tests {
         }
         assert_eq!(t("没有这个词{n}"), "没有这个词{n}"); // no translation: the source text
         assert_eq!(tr!("没有这个词{n}", n = 3), "没有这个词3");
-        assert_eq!(
-            plural(1, "{count} 个快照", "1 snapshot", &[("count", 1.into())]),
-            "1 snapshot"
-        );
+        assert_eq!(tr!("{count} 个快照", count = 1), "1 snapshot");
+        assert_eq!(tr!("{count} 个快照", count = 0), "0 snapshots");
+        assert_eq!(tr!("{count} 个快照", count = "1,204"), "1,204 snapshots");
         set_language(Language::ZhCn);
-        assert_eq!(
-            plural(1, "{count} 个快照", "1 snapshot", &[("count", 1.into())]),
-            "1 个快照"
-        );
+        assert_eq!(tr!("{count} 个快照", count = 1), "1 个快照");
     }
 }

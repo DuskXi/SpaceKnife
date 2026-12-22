@@ -51,7 +51,7 @@
  "已复制版本信息": "Version info copied",
  "已更新到 SpaceKnife {version}": "Updated to SpaceKnife {version}",
  "新": "New",
- "最近 {n} 个版本": "The last {n} releases",
+ "最近 {n} 个版本": "The last {n|release|# releases}",
  "有新版本 {version}": "Version {version} is available",
  "检查更新": "Check for updates",
  "源码运行": "Run from source",

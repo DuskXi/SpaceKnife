@@ -20,7 +20,7 @@ use sk_protocol::CAP_VISUALS;
 use sk_protocol::palette::PaletteTab;
 
 use super::fuzzy::{Scored, runs, score};
-use crate::i18n::{self, Arg, plural, t, tr_with};
+use crate::i18n::{self, Arg, t, tr_with};
 
 /// Colour mode -> its name (message id).
 pub const COLOR_NAMES: [(&str, &str); 4] = [
@@ -403,20 +403,13 @@ fn status_basket(c: &Context) -> String {
     if c.basket == 0 {
         return t("空").to_owned();
     }
-    plural(
-        c.basket as i64,
+    tr_with(
         "{count} 项",
-        "1 item",
         &[("count", crate::fmt::count(c.basket as i64).into())],
     )
 }
 fn status_snapshots(c: &Context) -> String {
-    plural(
-        c.snapshots as i64,
-        "{count} 个快照",
-        "1 snapshot",
-        &[("count", Arg::from(c.snapshots))],
-    )
+    tr_with("{count} 个快照", &[("count", Arg::from(c.snapshots))])
 }
 fn status_update_check(c: &Context) -> String {
     if c.update_checking {

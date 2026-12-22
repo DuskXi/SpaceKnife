@@ -5,7 +5,7 @@
 import { computed, ref, watch } from "vue";
 
 import { classHex } from "@/lib/classes";
-import { fmtCount, fmtInt, fmtShare, fmtSize, plural } from "@/lib/format";
+import { fmtCount, fmtInt, fmtShare, fmtSize } from "@/lib/format";
 import { byLang, t } from "@/lib/i18n";
 import type { ClassStat, TreeSummaryResult } from "@/protocol/generated";
 import { editFilter } from "@/state/actions";
@@ -69,7 +69,7 @@ function toggle(): void {
       <h3 class="cstat-title" :title="s.path">{{ name }}</h3>
       <span class="cstat-total mono">{{ fmtSize(total) }}</span>
     </header>
-    <div class="cstat-sub">{{ plural(files, t("按文件类别 · {n} 个文件", { n: fmtInt(files) }), "By file class · 1 file") }}</div>
+    <div class="cstat-sub">{{ t("按文件类别 · {n} 个文件", { n: fmtInt(files) }) }}</div>
     <div class="cstat-stack" role="img" :aria-label="s.classes.map(describe).join(' · ')">
       <span
         v-for="c in s.classes.filter((x) => x.bytes > 0)"

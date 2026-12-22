@@ -4,13 +4,6 @@ import { shallowRef } from "vue";
 
 import { byLang, t } from "./i18n";
 
-/** English takes the singular for 1 ("1 item"), Chinese has one form: `text` is the translated
- * message, `one` its English singular with the same placeholders, filled from `fields`. */
-export function plural(n: number, text: string, one: string, fields: Record<string, string | number> = {}): string {
-  if (n !== 1) return text;
-  return byLang(text, one.replace(/\{(\w+)\}/g, (m, k: string) => (k in fields ? String(fields[k]) : m)));
-}
-
 /** Size unit base: Windows and Linux 1024, macOS 1000 (G13); settings may override. A Vue ref:
  * renders that formatted a size render again when it changes. */
 const base = shallowRef<1000 | 1024>(typeof window !== "undefined" && window.sk?.platform === "darwin" ? 1000 : 1024);
@@ -110,13 +103,13 @@ export function fmtAgo(unixSeconds: number, now = Date.now() / 1000): string {
   const s = Math.max(0, now - unixSeconds);
   if (s < 60) return t("刚刚");
   const [min, hour, day] = [Math.floor(s / 60), Math.floor(s / 3600), Math.floor(s / 86400)];
-  if (s < 3600) return plural(min, t("{n} 分钟前", { n: min }), "1 minute ago");
-  if (s < 86400) return plural(hour, t("{n} 小时前", { n: hour }), "1 hour ago");
-  if (s < 30 * 86400) return plural(day, t("{n} 天前", { n: day }), "1 day ago");
+  if (s < 3600) return t("{n} 分钟前", { n: min });
+  if (s < 86400) return t("{n} 小时前", { n: hour });
+  if (s < 30 * 86400) return t("{n} 天前", { n: day });
   const month = Math.floor(s / (30 * 86400));
-  if (s < 365 * 86400) return plural(month, t("{n} 个月前", { n: month }), "1 month ago");
+  if (s < 365 * 86400) return t("{n} 个月前", { n: month });
   const year = Math.floor(s / (365 * 86400));
-  return plural(year, t("{n} 年前", { n: year }), "1 year ago");
+  return t("{n} 年前", { n: year });
 }
 
 // ------------------------------------------------------------------ keys and paths

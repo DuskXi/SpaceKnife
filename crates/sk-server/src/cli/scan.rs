@@ -651,12 +651,7 @@ pub fn summary(
         lines.push(line);
     }
     if result.errors > 0 {
-        let denied = i18n::plural(
-            result.errors,
-            "{count} 个文件夹无法访问",
-            "1 folder couldn't be accessed",
-            &[("count", Arg::from(result.errors))],
-        );
+        let denied = tr!("{count} 个文件夹无法访问", count = result.errors);
         let example = result.denied.first().cloned().unwrap_or_default();
         lines.push(fill(
             t("{denied}（已计入未知空间），例如 {example}"),
@@ -1061,14 +1056,10 @@ pub fn snapshot_list() -> i32 {
         ]);
     }
     out.table(&table);
-    let total = i18n::plural(
-        found.len() as i64,
+    let total = tr!(
         "共 {count} 个快照，位于 {folder}",
-        "1 snapshot in {folder}",
-        &[
-            ("count", Arg::from(found.len())),
-            ("folder", Arg::from(&folder)),
-        ],
+        count = found.len(),
+        folder = &folder
     );
     out.text(&Text::styled(&total, MUTED));
     out.flush();
@@ -1102,15 +1093,11 @@ pub fn snapshot_show(file: &Path, top: usize, depth: usize) -> i32 {
     };
     let r = store.read();
     let items = header.node_count as i64 - 1;
-    let line = i18n::plural(
-        items,
+    let line = tr!(
         "保存于 {time} · {items} 项 · {size}",
-        "Saved {time} · 1 item · {size}",
-        &[
-            ("time", Arg::from(local_minutes(header.created_at))),
-            ("items", Arg::from(fmt::count(items))),
-            ("size", Arg::from(fmt::size(r.tot_alloc(0) as f64))),
-        ],
+        time = local_minutes(header.created_at),
+        items = fmt::count(items),
+        size = fmt::size(r.tot_alloc(0) as f64)
     );
     let name = file
         .file_name()

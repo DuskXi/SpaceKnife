@@ -5,7 +5,7 @@ import { computed, ref, watch } from "vue";
 
 import Icon from "@/components/ui/Icon.vue";
 import { opUndoable } from "@/lib/basketDrawer";
-import { fmtInt, fmtSize, plural } from "@/lib/format";
+import { fmtInt, fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { opCancel, opUndo } from "@/state/actions";
 import { set, useApp } from "@/state/store";
@@ -50,7 +50,7 @@ const text = computed(() => {
   const ok = o.results.filter((r) => r.ok).length;
   const failed = o.results.length - ok;
   const progress = { done: fmtInt(o.done), total: fmtInt(o.total) };
-  if (o.phase === "waiting") return plural(o.total, t("{n} 项将被永久删除", { n: fmtInt(o.total) }), "1 item will be deleted permanently");
+  if (o.phase === "waiting") return t("{n} 项将被永久删除", { n: fmtInt(o.total) });
   if (o.phase === "running") return o.mode === "trash" ? t("正在移到回收站 {done} / {total}…", progress) : t("正在删除 {done} / {total}…", progress);
   if (o.phase === "undone") return t("已撤销");
   if (o.phase === "cancelled") return t("已停止");
@@ -60,14 +60,14 @@ const text = computed(() => {
       freed: o.freed ? t("（{size}）", { size: fmtSize(o.freed) }) : "",
       failed: failed ? t("，{n} 项未移动（见日志）", { n: fmtInt(failed) }) : "",
     };
-    return plural(ok, t("已移到回收站 {n} 项{freed}{failed}", parts), "Moved 1 item to trash{freed}{failed}", parts);
+    return t("已移到回收站 {n} 项{freed}{failed}", parts);
   }
   const parts = {
     n: fmtInt(ok),
     freed: o.freed ? t("，释放 {size}", { size: fmtSize(o.freed) }) : "",
     failed: failed ? t("，{n} 项失败（见日志）", { n: fmtInt(failed) }) : "",
   };
-  return plural(ok, t("已永久删除 {n} 项{freed}{failed}", parts), "Deleted 1 item permanently{freed}{failed}", parts);
+  return t("已永久删除 {n} 项{freed}{failed}", parts);
 });
 </script>
 

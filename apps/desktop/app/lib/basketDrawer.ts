@@ -1,7 +1,7 @@
 // The pure parts of the delete basket drawer (shell/BasketDrawer in the Electron renderer).
 
 import type { BasketConfirm, BasketItem, BasketState, BasketVolume, OpProgressEvent } from "@/protocol/generated";
-import { fmtInt, plural } from "@/lib/format";
+import { fmtInt } from "@/lib/format";
 import { t } from "@/lib/i18n";
 
 export type BasketSort = "size" | "name" | "path";
@@ -9,7 +9,7 @@ export const BASKET_SORTS: readonly BasketSort[] = ["size", "name", "path"];
 export const basketSortLabel = (k: BasketSort): string => ({ size: t("按大小"), name: t("按名称"), path: t("按位置") })[k];
 
 /** 「3 项」 / "3 items", "1 item". */
-export const itemCount = (n: number): string => plural(n, t("{n} 项", { n: fmtInt(n) }), "1 item");
+export const itemCount = (n: number): string => t("{n} 项", { n: fmtInt(n) });
 
 /** Why an item cannot be deleted now, when the backend gave no note. */
 export const statusText = (status: BasketItem["status"]): string =>
