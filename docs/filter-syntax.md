@@ -1,6 +1,6 @@
 # SpaceKnife 过滤语法（SKF 1）
 
-本文是过滤语言的规范。参考实现是 `crates/sk-protocol/src/filter_syntax.rs`（解析、规范化、格式化，后端各处共用），求值在 `crates/sk-core/src/filter/`。界面通过协议方法 `filter.parse` 拿到同一份解析结果。
+本文是过滤语言的规范。过滤框还有第二种可以切换的语法，兼容 Everything 的搜索语法，见 [filter-syntax-everything.md](filter-syntax-everything.md)；两种语法编译成同一棵条件树（`crates/sk-protocol/src/filter_expr.rs`），由同一个引擎求值。参考实现是 `crates/sk-protocol/src/filter_syntax.rs`（解析、规范化、格式化，后端各处共用），求值在 `crates/sk-core/src/filter/`。界面通过协议方法 `filter.parse` 拿到同一份解析结果。
 
 ## 0. 设计原则与五条性质
 

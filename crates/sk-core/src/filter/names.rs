@@ -92,28 +92,70 @@ fn char_variants(ch: char) -> Vec<Vec<u8>> {
 enum Tok {
     Any,
     One,
+    /// `*` / `?` of a path pattern: they stop at a separator
+    Part,
+    OnePart,
+    /// a path separator
+    Sep,
+    /// a byte as it is (case-sensitive)
+    Exact(u8),
     /// ASCII-lower-cased byte (lower mode)
     Byte(u8),
     /// one character in any of its case variants
     Char(Vec<Vec<u8>>),
 }
 
-/// A normalised glob compiled for matching name bytes (`*` any bytes, `?` one character).
+/// A normalised glob compiled for matching name bytes (`*` any bytes, `?` one character), or, from
+/// [`Glob::path`], the bytes of a full path.
 #[derive(Clone, Debug)]
 pub struct Glob {
     toks: Vec<Tok>,
+    /// a path pattern that starts at the beginning of any component: its tokens from there
+    from_start: Option<Vec<Tok>>,
     /// `*text*` with an ASCII text: a plain substring search
     contains: Option<Vec<u8>>,
+    /// `contains` compares bytes as they are
+    exact: bool,
     /// `*`: every name
     all: bool,
 }
 
+/// The extension of a `*.ext` pattern the store's extension ids can answer.
+pub fn glob_of_ext(pattern: &str) -> Option<&str> {
+    let ext = pattern.strip_prefix("*.")?;
+    let plain = !ext.is_empty() && !ext.contains(['*', '?', '\\', '.']);
+    (plain && ext.chars().count() <= 16).then_some(ext)
+}
+
+/// The tokens of one literal character.
+fn push_char(toks: &mut Vec<Tok>, ch: char, ascii: bool, case: bool) {
+    if case {
+        let mut b = [0u8; 4];
+        toks.extend(ch.encode_utf8(&mut b).bytes().map(Tok::Exact));
+    } else if ascii {
+        toks.push(Tok::Byte(lower(ch as u8)));
+    } else {
+        toks.push(Tok::Char(char_variants(ch)));
+    }
+}
+
+#[inline]
+fn is_sep(b: u8) -> bool {
+    b == b'/' || (cfg!(windows) && b == b'\\')
+}
+
 impl Glob {
     pub fn new(pattern: &str) -> Glob {
+        Glob::name(pattern, false)
+    }
+
+    /// A name pattern; with `case` its letters are compared as they are.
+    pub fn name(pattern: &str, case: bool) -> Glob {
         let parts = glob_parts(pattern);
         let ascii = pattern.is_ascii();
         let all = parts == [GlobPart::Any];
         let contains = match parts.as_slice() {
+            [GlobPart::Any, GlobPart::Lit(t), GlobPart::Any] if case => Some(t.bytes().collect()),
             [GlobPart::Any, GlobPart::Lit(t), GlobPart::Any] if ascii => {
                 Some(t.bytes().map(lower).collect())
             }
@@ -124,22 +166,66 @@ impl Glob {
             match p {
                 GlobPart::Any => toks.push(Tok::Any),
                 GlobPart::One => toks.push(Tok::One),
-                GlobPart::Lit(t) => {
-                    for ch in t.chars() {
-                        if ascii {
-                            toks.push(Tok::Byte(lower(ch as u8)));
-                        } else {
-                            toks.push(Tok::Char(char_variants(ch)));
-                        }
-                    }
-                }
+                GlobPart::Lit(t) => t
+                    .chars()
+                    .for_each(|ch| push_char(&mut toks, ch, ascii, case)),
             }
         }
         Glob {
             toks,
-
+            from_start: None,
             contains,
+            exact: case,
             all,
+        }
+    }
+
+    /// A path pattern: `/` is the platform's separator, `*` and `?` stop at one, `**` does not; a
+    /// leading `**/` also stands for nothing.
+    pub fn path(pattern: &str, case: bool) -> Glob {
+        let p: Vec<char> = pattern.chars().collect();
+        let ascii = pattern.is_ascii();
+        let mut toks = Vec::new();
+        let mut i = 0;
+        while i < p.len() {
+            match p[i] {
+                '*' if p.get(i + 1) == Some(&'*') => {
+                    toks.push(Tok::Any);
+                    i += 1;
+                }
+                '*' => toks.push(Tok::Part),
+                '?' => toks.push(Tok::OnePart),
+                '/' => toks.push(Tok::Sep),
+                '\\' if i + 1 < p.len() => {
+                    push_char(&mut toks, p[i + 1], ascii, case);
+                    i += 1;
+                }
+                ch => push_char(&mut toks, ch, ascii, case),
+            }
+            i += 1;
+        }
+        let from_start = match toks.as_slice() {
+            [Tok::Any, Tok::Sep, rest @ ..] => Some(rest.to_vec()),
+            _ => None,
+        };
+        let contains = match toks.as_slice() {
+            [Tok::Any, mid @ .., Tok::Any] if from_start.is_none() => mid
+                .iter()
+                .map(|t| match t {
+                    Tok::Byte(b) | Tok::Exact(b) => Some(*b),
+                    // stored paths hold one kind of separator
+                    Tok::Sep => Some(std::path::MAIN_SEPARATOR as u8),
+                    _ => None,
+                })
+                .collect(),
+            _ => None,
+        };
+        Glob {
+            all: matches!(toks.as_slice(), [Tok::Any]),
+            toks,
+            from_start,
+            contains,
+            exact: case,
         }
     }
 
@@ -149,53 +235,76 @@ impl Glob {
             return true;
         }
         if let Some(lit) = &self.contains {
-            return contains_lower(name, lit);
+            return if self.exact {
+                contains_exact(name, lit)
+            } else {
+                contains_lower(name, lit)
+            };
         }
-        let toks = &self.toks;
-        let (mut ti, mut si) = (0usize, 0usize);
-        let mut star: Option<(usize, usize)> = None; // (token after the star, name position)
-        loop {
-            if ti < toks.len() {
-                match &toks[ti] {
-                    Tok::Any => {
-                        ti += 1;
-                        star = Some((ti, si));
-                        continue;
-                    }
-                    Tok::One => {
-                        if si < name.len() {
-                            si += one_char_len(name, si);
-                            ti += 1;
-                            continue;
-                        }
-                    }
-                    Tok::Byte(b) => {
-                        if si < name.len() && lower(name[si]) == *b {
-                            si += 1;
-                            ti += 1;
-                            continue;
-                        }
-                    }
-                    Tok::Char(vs) => {
-                        if let Some(v) = vs.iter().find(|v| name[si..].starts_with(v)) {
-                            si += v.len();
-                            ti += 1;
-                            continue;
-                        }
-                    }
-                }
-            } else if si == name.len() {
-                return true;
+        run(&self.toks, name) || self.from_start.as_ref().is_some_and(|t| run(t, name))
+    }
+}
+
+/// Length of the match of one single-character token at `name[si..]`.
+#[inline]
+fn step(tok: &Tok, name: &[u8], si: usize) -> Option<usize> {
+    let b = *name.get(si)?;
+    match tok {
+        Tok::Byte(x) => (lower(b) == *x).then_some(1),
+        Tok::Exact(x) => (b == *x).then_some(1),
+        Tok::Char(vs) => vs
+            .iter()
+            .find(|v| name[si..].starts_with(v))
+            .map(|v| v.len()),
+        Tok::One => Some(one_char_len(name, si)),
+        Tok::OnePart => (!is_sep(b)).then(|| one_char_len(name, si)),
+        Tok::Sep => is_sep(b).then_some(1),
+        Tok::Any | Tok::Part => None,
+    }
+}
+
+/// Whether the tokens cover all of `name`.
+fn run(toks: &[Tok], name: &[u8]) -> bool {
+    let (mut ti, mut si) = (0usize, 0usize);
+    // (token after the star, position): the last `*` that crosses separators, and the last one
+    // after it that does not
+    let mut star: Option<(usize, usize)> = None;
+    let mut part: Option<(usize, usize)> = None;
+    loop {
+        match toks.get(ti) {
+            Some(Tok::Any) => {
+                ti += 1;
+                star = Some((ti, si));
+                part = None;
+                continue;
             }
-            // mismatch: let the last star take one more byte
-            match star {
-                Some((t, s)) if s < name.len() => {
-                    star = Some((t, s + 1));
-                    ti = t;
-                    si = s + 1;
-                }
-                _ => return false,
+            Some(Tok::Part) => {
+                ti += 1;
+                part = Some((ti, si));
+                continue;
             }
+            Some(t) => {
+                if let Some(len) = step(t, name, si) {
+                    si += len;
+                    ti += 1;
+                    continue;
+                }
+            }
+            None if si == name.len() => return true,
+            None => {}
+        }
+        // mismatch: let the last star take one more byte
+        match (part, star) {
+            (Some((t, s)), _) if s < name.len() && !is_sep(name[s]) => {
+                part = Some((t, s + 1));
+                (ti, si) = (t, s + 1);
+            }
+            (_, Some((t, s))) if s < name.len() => {
+                star = Some((t, s + 1));
+                part = None;
+                (ti, si) = (t, s + 1);
+            }
+            _ => return false,
         }
     }
 }
@@ -224,6 +333,51 @@ fn contains_lower(name: &[u8], lit: &[u8]) -> bool {
         i += 1;
     }
     false
+}
+
+fn contains_exact(name: &[u8], lit: &[u8]) -> bool {
+    lit.is_empty() || name.windows(lit.len()).any(|w| w == lit)
+}
+
+/// A literal text standing as a word of its own: no letter, digit or `_` right before or after it.
+#[derive(Clone, Debug)]
+pub struct Word {
+    toks: Vec<Tok>,
+}
+
+impl Word {
+    pub fn new(text: &str, case: bool) -> Word {
+        let ascii = text.is_ascii();
+        let mut toks = Vec::new();
+        text.chars()
+            .for_each(|ch| push_char(&mut toks, ch, ascii, case));
+        Word { toks }
+    }
+
+    pub fn matches(&self, name: &[u8]) -> bool {
+        let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+        let before = |i: usize| {
+            let from = (i.saturating_sub(4)..i).rfind(|&k| !(0x80..0xc0).contains(&name[k]))?;
+            std::str::from_utf8(&name[from..i]).ok()?.chars().next()
+        };
+        let after = |i: usize| {
+            let end = (i + one_char_len(name, i.min(name.len().checked_sub(1)?))).min(name.len());
+            std::str::from_utf8(&name[i.min(end)..end])
+                .ok()?
+                .chars()
+                .next()
+        };
+        (0..name.len()).any(|start| {
+            let mut i = start;
+            for t in &self.toks {
+                match step(t, name, i) {
+                    Some(len) => i += len,
+                    None => return false,
+                }
+            }
+            i > start && !word(before(start)) && !word(after(i))
+        })
+    }
 }
 
 // --------------------------------------------------------------------------- character sets
@@ -732,6 +886,39 @@ mod tests {
         assert!(g("a?c*", "abcdef"));
         assert!(g("*", ""));
         assert!(g("*o*", "photo.jpg"));
+    }
+
+    #[test]
+    fn path_globs() {
+        let sep = std::path::MAIN_SEPARATOR_STR;
+        let m =
+            |p: &str, path: &str| Glob::path(p, false).matches(path.replace('/', sep).as_bytes());
+        assert!(m("**photos/b**", "/d/Photos/beach.jpg"));
+        assert!(!m("**photos/b**", "/d/photos/sub/beach.jpg"));
+        assert!(m("**/photos/*.jpg", "/d/photos/beach.jpg"));
+        assert!(!m("**/photos/*.jpg", "/d/photos/sub/deep.jpg"));
+        assert!(!m("**/photos/*.jpg", "/d/my photos/beach.jpg"));
+        assert!(m("**/photos/**.jpg", "/d/photos/sub/deep.jpg"));
+        assert!(m("**/c:/*/b.txt", "c:/a/b.txt"));
+        assert!(!m("**/c:/*/b.txt", "c:/a/x/b.txt"));
+        assert!(m("**/a/*/c/**/z?", "/a/b/c/a/x/c/q/r/z1"));
+        assert!(m("**é/?", "/x/É/中"));
+        assert!(
+            Glob::path("**B**", true).matches(b"aBc") && !Glob::path("**b**", true).matches(b"aBc")
+        );
+    }
+
+    #[test]
+    fn words() {
+        let m = |t: &str, name: &str| Word::new(t, false).matches(name.as_bytes());
+        for name in ["foo", "foo bar.txt", "a-FOO.d", "(foo)", "x foofoo foo"] {
+            assert!(m("foo", name), "{name}");
+        }
+        for name in ["foobar", "foo_bar", "foo1", "一foo二", "xfoo", ""] {
+            assert!(!m("foo", name), "{name}");
+        }
+        assert!(m("报告", "报告 2024") && !m("报告", "报告书"));
+        assert!(!Word::new("Foo", true).matches(b"foo"));
     }
 
     #[test]
