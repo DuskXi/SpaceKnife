@@ -66,7 +66,7 @@ def create_watcher(root: str, *, poll_interval: float = 30.0, poll_rate: int = 2
 
 ### 2.1 Windows：`ReadDirectoryChangesExW`（`monitor/win.rs`）
 
-- 每个扫描根一个目录句柄（`FILE_LIST_DIRECTORY`，`FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED`，共享读写删），`bWatchSubtree=TRUE`，`ReadDirectoryNotifyExtendedInformation`（Windows 10 1709+）。第一次读取被拒时依次退回：Ex 64 KiB → 旧接口 `ReadDirectoryChangesW`（`modified` 不带大小，状态说明「此卷不提供扩展变化信息」）。
+- 每个扫描根一个目录句柄（`FILE_LIST_DIRECTORY`，`FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED`，共享读写删），`bWatchSubtree=TRUE`，`ReadDirectoryNotifyExtendedInformation`（Windows 10 1709+）。第一次读取被拒时依次退回：Ex 64 KiB → 旧接口 `ReadDirectoryChangesW`（`modified` 不带大小，状态说明「此卷不提供扩展变化信息」）。实测（Windows 11，2026-12-22）ReFS 3.14 和 SMB 共享（本机回环）都拒绝带大小的通知（错误码 1，`ERROR_INVALID_FUNCTION`），走的就是旧接口；两者每次通知到时，目录列表里都已经是新的大小。
 - 关注：文件名、目录名、大小、最后写入时间、属性、创建。缓冲区 1 MiB（本地卷；网络卷 64 KiB）。读到 0 字节或 `ERROR_NOTIFY_ENUM_DIR` = 溢出：发 `overflow(root)`，继续监视。
 - 线程里用重叠 I/O + 事件等待；每次读取完成先复制数据、立即挂下一次读取，再解码交给 sink。`stop` 用 `CancelIoEx` 打断，1 秒内返回。
 - 停止事件由监视器和它的线程共有，两者都放手后才关闭：线程自己先结束了（比如根目录被删），`stop` 发的信号仍然落在自己的事件上，不会落到复用了这个句柄值的别的对象上（比如提权助手管道一次读写的事件）。事件被点亮不算完成：读取是否结束看 OVERLAPPED 本身（`helper/win32.rs` 的 `io_pending` / `wait_io`），取消后等它真正结束才释放缓冲区。
@@ -119,7 +119,7 @@ def create_watcher(root: str, *, poll_interval: float = 30.0, poll_rate: int = 2
 - `update_stats(store, nodes, size, alloc, mtime)`：原地改文件的大小、占用、时间，差值沿祖先链上推（向量化）。id 不变。
 - `relist(store, folder, names, entries, ext)`：按名字匹配旧子项。保留的复制到表尾新区间（目录连同子项区间与合计一起搬，孙辈的 `parent` 改指新行），新出现的建新行（新目录标 `PENDING`，交给增量扫描），消失的连同子树标 `GONE`，旧区间整体标 `GONE`；目录合计重算，差值上推。返回 `moved_from/moved_to`、`removed`（及其占用）、`added`、`pending`、`grown`（及占用差）。
 - `can_relist(store, folder)`：已列出、未 GONE、且没有 `PENDING` 子项（扫描的队列按 id 引用它们）。
-- `compact(store) -> (new_store, remap)`：`GONE` 行超过全表 25% 且多于 10 万行、扫描不在进行时，在计算池里按广度优先重排（重建名字堆），在结构锁下 `adopt`，名字索引重建，视图按 `remap` 换 id。
+- `compact(store) -> (new_store, remap)`：`GONE` 行超过全表 25% 且多于 10 万行、扫描不在进行时（每次重新列出之后都检查，占用没变也查：内容常变、大小不变的文件每次都让所在目录搬一次行），在计算池里按广度优先重排（重建名字堆），在结构锁下 `adopt`，名字索引重建，视图按 `remap` 换 id。
 
 结构锁（`crates/sk-store/src/lock.rs`）：读操作（渲染、汇总、过滤、搜索）持读锁运行；`relist` / `update_stats` / 压缩持写锁（`Writer`）独占它。扫描的追加不需要锁。写者只等它来时已经在跑的读者；这些读者没跑完时新读者照样开始（写者反正进不去），它们跑完后新读者才排到写者后面，所以一个很长的读者（在大盘上建清理方案之类）只耽误改动，不再让所有画面、汇总和别的扫描的视图一起等它，写者也不会被源源不断的短读者饿死。
 
@@ -129,10 +129,10 @@ def create_watcher(root: str, *, poll_interval: float = 30.0, poll_rate: int = 2
 
 1. **启动**：每个扫描（不含快照）一个 `ScanMonitor`，扫描一开始就启动；监视器在线程里启动，原生监视器一启动就失败 → 轮询。扫描进行中每 0.25 s、扫描结束时立即把新目录交给逐目录监视器（inotify、轮询；跳过挂载点和扫描列不出的文件夹：树里没有它们的内容要跟进，inotify 也加不上（EACCES），以前轮询它们只会在 mtime 变了时白白再列一次；它们自己的改名、删除由父目录的监视看到；文件夹等扫描列过之后才交，列之前不知道能不能读，以前提前交出去、后来发现列不出的会一直轮询），连同节点表里各目录的 mtime（Windows 除外：列目录给的目录时间可能来自父目录的索引项，比目录自己的旧；那里递归监视从扫描开始就覆盖整棵树）。`since_ns` 取扫描开始的时刻。
 2. **合并**：安静窗口 `scan.coalesce_ms`（默认 150 ms），持续有事件时最长 1 s 也要处理一次。MFT 扫描读取期间事件全部留到整树就绪后再处理。
-3. **归类**：文件的 `modified` → `update_stats`（硬扫描的树在 Windows 上按硬扫描的占用规则从大小推算：云占位 0、常驻 ≤ 512 B 为 0、其余按簇；占用未知的压缩/稀疏文件 → 重新列出所在目录）；其余 → 所在目录（`renamed` 两边、`dir` 本身）「要重新列出」。路径还没扫描到 → 交给扫描；目录有 `PENDING` 子项 → 延后到扫描读完；落在扫描列不出的文件夹里（递归监视器 FSEvents、`ReadDirectoryChangesW` 会报来）→ 不去打开它：macOS 的受保护位置一打开就弹授权，其余的本来就列不出。
+3. **归类**：文件的 `modified` → `update_stats`（硬扫描的树在 Windows 上按硬扫描的占用规则从大小推算：云占位 0、常驻 ≤ 512 B 为 0、其余按簇；占用未知的压缩/稀疏文件 → 重新列出所在目录；事件不带大小的卷（ReFS、网络共享，§2.1 的旧接口）→ 也重新列出所在目录，并计入下面的事件风暴。0.3.7 及以前这种事件被直接丢掉，已有文件改了大小，树里不变）；其余 → 所在目录（`renamed` 两边、`dir` 本身）「要重新列出」。路径还没扫描到 → 交给扫描；目录有 `PENDING` 子项 → 延后到扫描读完；落在扫描列不出的文件夹里（递归监视器 FSEvents、`ReadDirectoryChangesW` 会报来）→ 不去打开它：macOS 的受保护位置一打开就弹授权，其余的本来就列不出。
 4. **溢出**：有 USN 检查点 → 按日志补列被动过的目录；否则子树标脏。**事件风暴**（一个窗口里要列的目录 > 2000 或事件 > 20000）→ 公共祖先标脏。标脏的子树安静 2 秒后逐目录重新列出（新目录增量扫描）；一直不安静时（系统盘上总有文件在变）标脏后 10 秒（`MonitorOptions::dirty_max_wait`）照样重新列出，不再一直等下去；这样没等到安静就重列一次，下一次的等待就加倍，最长 5 分钟（`DIRTY_BACKOFF_MAX`），等到一次安静再回到 10 秒：风暴标脏的子树常常是整个盘，持续繁忙时不能每 10 秒整盘重读一遍（0.3.6 及以前会一直等，事件风暴之后删掉的项留在树里，issue #29）。
 5. **应用**：列目录用扫描的同一套代码（只列一层），扫描进行中经它的 IO 限速器；深的目录先 `relist`（祖先的 relist 会把它的新区间一起带走）；之后新目录增量扫描。
-6. **推送**：变化项（新 id）与占用差交给视图（`ViewManager.flash`），视图把它们映射到当前帧的行（块本身、所在聚合块或最近的已绘祖先），随下一帧的 `FrameInfo.flash` 下发；前端闪两次后淡出，「减少动画」时画静态角标（UI-TM-43/44）。可用空间最多每秒重读一次（UI-MAIN-63）。
+6. **推送**：变化项（新 id）与占用差交给视图（`ViewManager.flash`），视图把它们映射到当前帧的行（块本身、所在聚合块或最近的已绘祖先），随下一帧的 `FrameInfo.flash` 下发；重列搬了行、压缩换了编号时，占用没变也出一帧（屏幕上的帧还拿着旧编号）；前端闪两次后淡出，「减少动画」时画静态角标（UI-TM-43/44）。可用空间最多每秒重读一次（UI-MAIN-63）。
 7. **状态**：`ScanStatus.monitor`（`MonitorStatus`：state、detail、watcher、监视/轮询目录数、事件数、已应用变化数、溢出、待处理、最近一次耗时）。状态栏「实时监控中 / 部分轮询 / 失败 / 已关闭」，点击开关 `scan.monitor`（UI-MAIN-49/52、UI-W1-12）。各平台一样：根目录一加上监视就是 running，扫描进行中也是；逐目录监视器还没给某个文件夹加上监视之前，那里的改动由补查兜住（§2）。
 8. **F5 与继续扫描**：`scan.rescan(node)` 把一个文件夹连同子树重新读一遍（实时监控关闭时由不带监视器的被动监控执行），下一轮就做，不等安静（以前和标脏的子树一起等安静：盘上一直有事件时一直等不到）。删除篮执行之后，放过被删项的文件夹各重新列一层（`MonitorHandle::relist`），也是下一轮就做，不并进事件风暴的子树；实时监控开着时同样这样做，不只等监视器的事件。以前列不出、现在能列的文件夹（权限改了：chmod 不改 mtime，也没有它自己的事件，只能靠这里）列出后去掉 `ACCESS_DENIED`，交给逐目录监视器，之后和别的文件夹一样监视；`scan.continue` 让已停止的硬扫描接着读它队列里剩下的文件夹。
 

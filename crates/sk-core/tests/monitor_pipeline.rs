@@ -9,12 +9,18 @@ use std::time::{Duration, Instant};
 #[cfg(windows)]
 use sk_core::monitor::pipeline::UsnRead;
 use sk_core::monitor::pipeline::{MonitorHooks, MonitorOptions, ScanMonitor, UsnSource};
+#[cfg(windows)]
+use sk_core::monitor::win::RdcwWatcher;
 use sk_core::monitor::{Change, ChangeKind, Sink, WatchState, WatchStatus, Watcher};
 use sk_core::scan::{ScanOptions, Scanner};
-#[cfg(target_os = "linux")]
+#[cfg(any(windows, target_os = "linux"))]
 use sk_protocol::scan::MonitorState;
 use sk_store::testing::{build_disk_tree, check_invariants, facts};
+#[cfg(windows)]
+use sk_store::testing::{dirs_and_files, named_batch};
 use sk_store::{Flags, NodeId, Store};
+#[cfg(windows)]
+use sk_store::{Kind, mutate, mutate::COMPACT_MIN};
 
 fn scanned(roots: &[&Path]) -> Scanner {
     let roots: Vec<String> = roots
@@ -806,6 +812,148 @@ fn sizes_follow_the_hard_scan_rule() {
     until(&mut mon, &mut hooks, 20, move || {
         same_as_disk(&store, &[&r2])
     });
+}
+
+/// A volume that refuses the extended change information (ReFS, network shares) reports that a
+/// file changed, without its numbers: its folder is listed again. Forced here, so that it is
+/// tested on NTFS too.
+#[cfg(windows)]
+#[test]
+fn modified_files_reach_the_tree_without_extended_information() {
+    use std::io::Write;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tree(tmp.path());
+    let s = scanned(&[&root]);
+    let mut mon = ScanMonitor::new(
+        s.store().clone(),
+        s.roots(),
+        s.root_options(),
+        MonitorOptions {
+            coalesce: Duration::from_millis(50),
+            ..Default::default()
+        },
+    );
+    mon.start_with(&mut |r| {
+        let w = RdcwWatcher::new(Path::new(&r.path), None);
+        w.use_extended
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        Box::new(w)
+    });
+    let mut hooks = Recorder::default();
+    let end = Instant::now() + Duration::from_secs(10);
+    while mon.status().state != MonitorState::Running {
+        assert!(Instant::now() < end, "{:?}", mon.status());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut follows = |what: &str| {
+        eprintln!("{what}");
+        let store = s.store().clone();
+        let r2 = root.clone();
+        until(&mut mon, &mut hooks, 10, move || {
+            same_as_disk(&store, &[&r2])
+        });
+        check_invariants(&s.store().read()).unwrap();
+    };
+    let one = root.join("a/one.bin");
+    std::fs::write(&one, vec![b'g'; 101_000]).unwrap();
+    follows("written over, with another size");
+    {
+        let mut f = std::fs::OpenOptions::new().append(true).open(&one).unwrap();
+        f.write_all(&[b'h'; 50_000]).unwrap();
+    }
+    follows("appended to");
+    let f = std::fs::OpenOptions::new().write(true).open(&one).unwrap();
+    f.set_len(10).unwrap();
+    drop(f);
+    follows("cut short");
+    let f = std::fs::OpenOptions::new().write(true).open(&one).unwrap();
+    f.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000))
+        .unwrap();
+    drop(f);
+    follows("only its time");
+    assert!(mon.status().changes >= 3, "{:?}", mon.status());
+}
+
+/// Changes without numbers, as [`modified_files_reach_the_tree_without_extended_information`].
+#[cfg(windows)]
+fn modified(files: &[PathBuf]) -> Vec<Change> {
+    files
+        .iter()
+        .map(|f| Change::new(ChangeKind::Modified, f, None))
+        .collect()
+}
+
+/// They are listings like any other: too many folders in one batch are a storm.
+#[cfg(windows)]
+#[test]
+fn many_modified_files_without_numbers_are_a_storm() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tree(tmp.path());
+    // folders the tree does not know: what counts is how many the batch names
+    let files: Vec<PathBuf> = (0..2001).map(|i| root.join(format!("{i}/f"))).collect();
+    let s = scanned(&[&root]);
+    let mut mon = monitor(&s, false, None);
+    let mut hooks = Recorder::default();
+    mon.handle().push(modified(&files));
+    mon.step(&mut hooks);
+    assert_eq!(hooks.messages.lock().unwrap().len(), 1);
+}
+
+/// What the pipeline told the views, in order.
+#[cfg(windows)]
+#[derive(Default)]
+struct Told(Vec<&'static str>);
+
+#[cfg(windows)]
+impl MonitorHooks for Told {
+    fn remapped(&mut self, _: &sk_store::Nodes, _: &sk_core::monitor::pipeline::IdRemap) {
+        self.0.push("remapped");
+    }
+    fn compacted(&mut self, _: &sk_store::Nodes, _: &[i32]) {
+        self.0.push("compacted");
+    }
+    fn applied(&mut self, _: &HashMap<NodeId, i64>) {
+        self.0.push("applied");
+    }
+}
+
+/// A file written again and again without taking more space (a database, a virtual disk) has its
+/// folder listed every time, which moves the folder's rows: the views get a frame with the new
+/// ids, and the old rows are cleared away, although no size changed.
+#[cfg(windows)]
+#[test]
+fn a_listing_that_changes_no_size_is_seen_and_cleaned_up_after() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tree(tmp.path());
+    std::fs::create_dir(root.join("busy")).unwrap();
+    std::fs::write(root.join("busy/db"), b"").unwrap();
+    let s = scanned(&[&root]);
+    let mut mon = monitor(&s, false, None);
+    let mut hooks = Told::default();
+    let written = modified(&[root.join("busy/db")]);
+    let old = node(&s, &root.join("busy/db"));
+    mon.handle().push(written.clone());
+    mon.step(&mut hooks);
+    assert_ne!(node(&s, &root.join("busy/db")), old);
+    assert_eq!(hooks.0, ["remapped", "applied"]);
+    {
+        // what many listings leave behind: rows of a large folder that is back to its one file
+        let busy = node(&s, &root.join("busy"));
+        let mut w = s.store().write();
+        let many = dirs_and_files("old", 0, COMPACT_MIN);
+        mutate::relist(&mut w, busy, &many).unwrap();
+        let one = named_batch(&["db"], &[Kind::File], &[0], &[]);
+        mutate::relist(&mut w, busy, &one).unwrap();
+        assert!(mutate::needs_compaction(&w));
+    }
+    hooks.0.clear();
+    mon.handle().push(written);
+    mon.step(&mut hooks);
+    assert_eq!(hooks.0, ["remapped", "applied", "compacted", "applied"]);
+    assert_eq!(mon.status().changes, 0);
+    assert_eq!(mutate::gone_count(&s.store().read()), 0);
+    assert!(same_as_disk(s.store(), &[&root]));
+    check_invariants(&s.store().read()).unwrap();
 }
 
 #[cfg(windows)]

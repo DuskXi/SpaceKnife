@@ -4,7 +4,8 @@
 //! A platform watcher per scan root reports where something changed; batches are coalesced
 //! (`coalesce` of quiet, at most [`MAX_WAIT`]), then
 //!
-//! - a file whose size or times changed is updated in place ([`mutate::update_stats`]);
+//! - a file whose size or times changed is updated in place ([`mutate::update_stats`]); on Windows
+//!   volumes whose events have no numbers (ReFS, network shares) its folder is listed again;
 //! - a folder whose entries changed is listed again — one level, with the scan's own lister — and
 //!   folded in by [`mutate::relist`] (deepest folders first); new folders are scanned;
 //! - a lost batch (`overflow`) is replayed from the NTFS change journal when the elevated helper
@@ -159,7 +160,9 @@ pub trait MonitorHooks {
     /// The store was compacted and adopted: every id is new (`remap[old]` = new id or -1).
     /// Called with the writer held.
     fn compacted(&mut self, _nodes: &Nodes, _remap: &[i32]) {}
-    /// Changes were applied: node → change of allocation (new ids), for the views to flash.
+    /// Changes were applied: node → change of allocation (new ids), for the views to flash. Also
+    /// after every change of ids ([`MonitorHooks::remapped`], [`MonitorHooks::compacted`]), with
+    /// an empty map when no size changed: what is on screen still names the old ones.
     fn applied(&mut self, _flashes: &HashMap<NodeId, i64>) {}
     /// A root's volume was read again and its free or used space changed.
     fn volumes_changed(&mut self, _roots: &[RootInfo]) {}
@@ -921,6 +924,11 @@ impl ScanMonitor {
                     self.overflows += 1;
                     lost.insert(ch.path);
                 }
+                // Windows, a volume without the extended change information (ReFS, network
+                // shares): the event has no numbers, the folder's listing does
+                ChangeKind::Modified if cfg!(windows) && ch.size.is_none() => {
+                    folders.insert(parent_dir(&ch.path));
+                }
                 ChangeKind::Modified if ch.is_dir != Some(true) => {
                     stats.insert(ch.path.clone(), ch);
                 }
@@ -1020,8 +1028,10 @@ impl ScanMonitor {
                 }
             }
         }
+        let mut moved = false;
         while !targets.is_empty() {
             let applied = self.relist(&targets, hooks, running);
+            moved |= applied.moved;
             flashes.extend(applied.flashes);
             changes += applied.changes;
             self.hand_over(&applied.readable); // before their new subfolders (the next feed)
@@ -1043,14 +1053,18 @@ impl ScanMonitor {
                 *flashes.entry(id).or_default() += d;
             }
         }
-        if changes > 0 || !flashes.is_empty() {
+        // rows moved: the views need a frame with the new ids even when no size changed (a
+        // database, a virtual disk written in place where events have no numbers)
+        if changes > 0 || !flashes.is_empty() || moved {
             self.changes += changes;
             self.last_apply_ms = t0.elapsed().as_secs_f64() * 1000.0;
             if self.refresh_free() {
                 hooks.volumes_changed(&self.roots);
             }
             hooks.applied(&flashes);
-            self.maybe_compact(hooks, running);
+            if self.maybe_compact(hooks, running) {
+                hooks.applied(&HashMap::new()); // every id changed: a frame with the new ones
+            }
         }
     }
 
@@ -1306,6 +1320,7 @@ impl ScanMonitor {
                 }
             }
             remap.add(&rel.moved_from, &rel.moved_to);
+            out.moved |= rel.gone > 0;
             out.changes += (rel.added.len() + rel.removed.len() + rel.grown.len()) as i64;
             for &i in &rel.added {
                 out.flashes.insert(i, w.alloc(i));
@@ -1561,27 +1576,28 @@ impl ScanMonitor {
         changed
     }
 
-    fn maybe_compact(&mut self, hooks: &mut dyn MonitorHooks, running: bool) {
+    /// True when the store was compacted.
+    fn maybe_compact(&mut self, hooks: &mut dyn MonitorHooks, running: bool) -> bool {
         if running {
-            return;
+            return false;
         }
         let (version, fresh) = {
             let r = self.store.read();
             if !mutate::needs_compaction(&r) {
-                return;
+                return false;
             }
             match mutate::compact(&r) {
                 Ok(x) => (r.version(), x),
                 Err(e) => {
                     tracing::warn!("compaction failed: {e}");
-                    return;
+                    return false;
                 }
             }
         };
         let (store, remap) = fresh;
         let mut w = self.store.write();
         if w.version() != version {
-            return; // changed meanwhile: try again after the next batch
+            return false; // changed meanwhile: try again after the next batch
         }
         w.adopt(&store);
         hooks.compacted(&w, &remap);
@@ -1601,6 +1617,7 @@ impl ScanMonitor {
             })
             .collect();
         tracing::info!("compacted after changes, {} rows", w.len());
+        true
     }
 }
 
@@ -1616,6 +1633,8 @@ struct Applied {
     pending: Vec<NodeId>,
     kept_folders: Vec<NodeId>,
     changes: i64,
+    /// rows got new ids (a listing moves the folder's children, changed or not)
+    moved: bool,
     /// listed at last: the scan could not (rescans)
     readable: Vec<PathBuf>,
 }
