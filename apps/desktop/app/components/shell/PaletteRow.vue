@@ -5,18 +5,19 @@ import { computed } from "vue";
 
 import Icon from "@/components/ui/Icon.vue";
 import Kbd from "@/components/ui/Kbd.vue";
+import { type FilterSyntax, syntaxLabel } from "@/lib/filterSyntax";
 import { colourSegments, diagnosticText } from "@/lib/filterText";
 import { fmtInt, fmtKeys, fmtSize, middlePath } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import type { IconName } from "@/lib/icons";
-import { hitParts, type PaletteLine } from "@/lib/palette";
+import { hitParts, type PaletteLine, previewKey } from "@/lib/palette";
 import type { PalettePreview } from "@/protocol/generated";
 
 const props = defineProps<{ id: string; line: PaletteLine; on: boolean; previews: Record<string, PalettePreview> }>();
 defineEmits<{ hover: []; run: [] }>();
 
-const stats = (expr: string): string => {
-  const pv = props.previews[expr];
+const stats = (x: { text: string; syntax: FilterSyntax }): string => {
+  const pv = props.previews[previewKey(x)];
   return pv ? (pv.valid ? t("{n} 项 · {size}", { n: fmtInt(pv.files), size: fmtSize(pv.alloc) }) : "") : t("搜索中…");
 };
 
@@ -76,7 +77,8 @@ const meta = computed<{ icon: IconName; label: string; error: boolean }>(() => {
         <code class="pal-expr"><template v-for="s in colourSegments(line.row.d.text, line.row.d)" :key="s.start"><span v-if="s.cls !== null" :class="s.cls">{{ s.text }}</span><template v-else>{{ s.text }}</template></template></code>
       </span>
       <span v-if="meta.error" class="pal-sub"><span class="danger">{{ diagnosticText(line.row.d.diagnostics[0]!) }}</span></span>
-      <span class="pal-right"><span v-if="!meta.error" class="mono">{{ stats(line.row.d.text) }}</span></span>
+      <span v-else-if="line.row.d.syntax !== 'skf'" class="pal-sub"><span>{{ syntaxLabel(line.row.d.syntax) }}</span></span>
+      <span class="pal-right"><span v-if="!meta.error" class="mono">{{ stats(line.row.d) }}</span></span>
     </template>
     <template v-else-if="line.row.kind === 'goto'">
       <span class="pal-main">
@@ -95,7 +97,8 @@ const meta = computed<{ icon: IconName; label: string; error: boolean }>(() => {
         <span class="pal-verb">{{ t("过滤") }}</span>
         <code class="pal-expr"><template v-for="s in colourSegments(line.row.r.text, { text: line.row.r.text, tokens: line.row.r.tokens, diagnostics: [] })" :key="s.start"><span v-if="s.cls !== null" :class="s.cls">{{ s.text }}</span><template v-else>{{ s.text }}</template></template></code>
       </span>
-      <span class="pal-right"><span class="mono">{{ stats(line.row.r.text) }}</span></span>
+      <span v-if="line.row.r.syntax !== 'skf'" class="pal-sub"><span>{{ syntaxLabel(line.row.r.syntax) }}</span></span>
+      <span class="pal-right"><span class="mono">{{ stats(line.row.r) }}</span></span>
     </template>
     <template v-else-if="line.row.kind === 'recent'">
       <span class="pal-main">

@@ -8,7 +8,7 @@ import { classHex } from "@/lib/classes";
 import { fmtCount, fmtInt, fmtShare, fmtSize } from "@/lib/format";
 import { byLang, t } from "@/lib/i18n";
 import type { ClassStat, TreeSummaryResult } from "@/protocol/generated";
-import { editFilter } from "@/state/actions";
+import { filterByClass } from "@/state/actions";
 import { patchView, readFlag, useApp, writeFlag } from "@/state/store";
 
 const NICHE = new Set(["code", "data"]);
@@ -93,7 +93,7 @@ function toggle(): void {
         <button
           :class="['cstat-row', { hot: hot === c.class_id, minor: minor(c) }]"
           :title="t('{about}。点击按这一类过滤', { about: describe(c) })"
-          @click="editFilter(viewId, `:class:${className(c.class_id)}`, null, true)"
+          @click="filterByClass(viewId, className(c.class_id))"
           @mouseenter="setHot(c.class_id)"
           @mouseleave="setHot(null)"
           @focus="setHot(c.class_id)"
