@@ -92,7 +92,7 @@ Python 后端时期做过一套（分支 `plugin-integrate`、`dev-plugin`，没
 | 部分 | 放在哪 |
 |---|---|
 | 清单、安装、指纹、权限记录、插件的存储、密钥、联网代发 | `crates/sk-core/src/plugins/` |
-| 工具层：从 `mcp/mod.rs` 里把 `Tools` 和各个工具的参数、实现搬出来，不依赖 `rmcp`；`mcp/` 只剩协议 | `crates/sk-server/src/tools/` |
+| 工具层：各个工具的参数、说明和实现，不依赖 `rmcp`；一个调用者一个 `Toolbox`。`mcp/` 只剩协议（已做） | `crates/sk-server/src/tools/` |
 | 插件实例、消息、协议方法 `plugin.*`（只给主界面） | `crates/sk-server/src/plugins.rs` |
 | 建视图、供文件、杀进程 | `apps/desktop/src-tauri/src/plugin_view.rs`、`apps/electron-shell/src/main/pluginView.ts` |
 | 插件页、面板外框、设置、确认对话框 | `apps/desktop/app/components/plugins/` |
@@ -381,7 +381,7 @@ class-colors = "colors.toml"
 
 每一步都单独可用、可审查，合进 dev 时默认关着。
 
-1. **工具层独立出来**：`mcp/mod.rs` 拆成工具层和协议两部分，行为不变，现有的 MCP 测试原样通过。
+1. **工具层独立出来**（已做，2026-12-22）：`mcp/mod.rs` 拆成工具层和协议两部分，行为不变：两种模式的工具清单逐字节相同，现有的 MCP 测试一字未改并通过。
 2. **清单、安装、指纹、权限记录，和扩展包**：插件页、启用对话框、`plugin check`。没有任何代码运行。
 3. **插件视图**：四种外壳环境各建一个，供文件、收发消息、杀进程、浮层避让和焦点；A 组测试进 CI。**A 组在哪个平台没过，JS 插件就不在哪个平台开放。**
 4. **接口、权限、联网代发、密钥、存储**：B、C、D 组。

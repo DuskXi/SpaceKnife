@@ -12,6 +12,7 @@ sk-native = { workspace = true }
 anyhow = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["raw_value"] }
+schemars = { workspace = true }
 tokio = { workspace = true }
 axum = { workspace = true }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
