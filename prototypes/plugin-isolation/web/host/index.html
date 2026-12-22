@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>主界面（隔离验证）</title>
+    <style>
+      body { margin: 0; font: 14px sans-serif; background: #fff; }
+      #secret { position: absolute; top: 0; left: 0; }
+      #slots { position: absolute; top: 40px; left: 0; }
+      iframe { border: 0; width: 600px; height: 400px; display: block; }
+      iframe.small { width: 80px; height: 40px; display: inline-block; }
+    </style>
+  </head>
+  <body>
+    <div id="secret">MAIN-DOM-SECRET</div>
+    <div id="slots"></div>
+    <script src="host.js"></script>
+  </body>
+</html>

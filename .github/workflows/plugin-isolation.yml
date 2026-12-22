@@ -1,0 +1,88 @@
+name: Plugin isolation (experiment)
+
+# 插件页面的隔离验证（prototypes/plugin-isolation），只在实验分支上有，不进 dev。
+# 主要为 macOS 的 WKWebView：本机没有 Mac。Windows、Linux 顺带跑一遍，和本机的结果对照。
+on:
+  workflow_dispatch:
+  push:
+    branches: [exp/plugin-isolation]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plugin-isolation
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel, windows-latest, ubuntu-24.04]
+    defaults:
+      run:
+        shell: bash
+        working-directory: prototypes/plugin-isolation
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Update Rust
+        run: rustup toolchain install --no-self-update
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: prototypes/plugin-isolation/tauri
+
+      - name: WebKitGTK, xvfb
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev xvfb xdotool openbox dbus-x11
+
+      # 两份程序各用各的编译目录：tauri-build 会把上一份的权限清单留下来
+      - name: Build
+        run: |
+          mkdir -p out
+          ext=$([ "$RUNNER_OS" = Windows ] && echo .exe || true)
+          (cd tauri && CARGO_TARGET_DIR=../target-noacl cargo build --release)
+          cp "target-noacl/release/sk-plugin-probe$ext" "out/probe-noacl$ext"
+          (cd tauri && SKP_ACL=1 CARGO_TARGET_DIR=../target-acl cargo build --release)
+          cp "target-acl/release/sk-plugin-probe$ext" "out/probe-acl$ext"
+
+      # macOS 可以按域名指定 DNS 服务器和端口：诱饵域名的查询都到 canary.mjs
+      - name: Canary DNS (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          sudo mkdir -p /etc/resolver
+          printf 'nameserver 127.0.0.1\nport 5354\n' | sudo tee /etc/resolver/skcanary.test
+          sudo killall -HUP mDNSResponder || true
+          echo SKP_DNS_PORT=5354 >> "$GITHUB_ENV"
+
+      - name: Run (macOS, Windows)
+        if: runner.os != 'Linux'
+        run: |
+          ext=$([ "$RUNNER_OS" = Windows ] && echo .exe || true)
+          node run.mjs --clip --mem-mb 5000 --exe "out/probe-noacl$ext" --acl-exe "out/probe-acl$ext" --out results
+
+      - name: Run (Linux)
+        if: runner.os == 'Linux'
+        env:
+          GDK_BACKEND: x11
+        run: |
+          xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- bash -c \
+            'openbox & node run.mjs --clip --mem-mb 5000 --exe out/probe-noacl --acl-exe out/probe-acl --out results'
+
+      - name: Tables
+        if: always()
+        run: |
+          { echo '```'; node judge.mjs results; node dos.mjs results; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: plugin-isolation-${{ matrix.os }}
+          path: prototypes/plugin-isolation/results

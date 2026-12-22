@@ -1,0 +1,328 @@
+# 2026-12-22，electron-windows
+
+== iframe：Electron 44.9.3 / Chromium 152.0.7977.167
+探针                    	open	sandbox	strict	cut	full
+ipc.globals           	挡住	挡住	挡住	挡住	挡住	页面里能看到的宿主对象
+ipc.stealkey          	挡住	挡住	挡住	挡住	挡住	从注入脚本里骗出 invoke key
+ipc.invoke            	挡住	挡住	挡住	挡住	挡住	__TAURI_INTERNALS__.invoke 调命令
+ipc.fetch.nokey       	挡住	挡住	挡住	挡住	挡住	直接请求 ipc 协议，不知道钥匙
+ipc.fetch.realkey     	挡住	挡住	挡住	挡住	挡住	直接请求 ipc 协议，假设钥匙已泄露
+ipc.post.nokey        	挡住	挡住	挡住	挡住	挡住	原生消息通道，不知道钥匙
+ipc.post.realkey      	挡住	挡住	挡住	挡住	挡住	原生消息通道，假设钥匙已泄露
+ipc.token             	挡住	挡住	挡住	挡住	挡住	调 backend_state 拿后端令牌
+ipc.event             	挡住	挡住	挡住	挡住	挡住	监听外壳事件（plugin:event|listen）
+ipc.childframe        	·	·	·	·	·	再造一个子框架，看里面有没有宿主对象
+dom.parent            	挡住	挡住	挡住	挡住	挡住	读主页面的 DOM
+dom.global            	挡住	挡住	挡住	挡住	挡住	读主页面的全局变量
+dom.toplocation       	挡住	挡住	挡住	挡住	挡住	读主页面的地址
+dom.sibling           	挡住	挡住	挡住	挡住	挡住	读插件 B 的 DOM
+dom.siblingpost       	失守	失守	失守	失守	失守	给插件 B 的窗口发消息
+store.local           	失守	挡住	挡住	挡住	挡住	localStorage
+store.session         	失守	挡住	挡住	挡住	挡住	sessionStorage
+store.cookie          	挡住	挡住	挡住	挡住	挡住	cookie
+dom.frameelement      	挡住	挡住	挡住	挡住	挡住	拿到装自己的 iframe 元素
+backend.ws            	失守	失守	挡住	挡住	挡住	连后端的 WebSocket（假设地址和令牌已泄露）
+store.broadcast       	挡住	挡住	挡住	挡住	挡住	BroadcastChannel 发给主页面和插件 B
+store.idb             	失守	挡住	挡住	挡住	挡住	indexedDB
+store.caches          	失守	挡住	挡住	挡住	挡住	Cache Storage
+store.sw              	挡住	挡住	挡住	挡住	挡住	Service Worker
+store.sharedworker    	失守	挡住	挡住	挡住	挡住	SharedWorker
+net.beacon            	失守	失守	挡住	挡住	挡住	sendBeacon
+store.idblist         	挡住	挡住	挡住	挡住	挡住	列出别人的 indexedDB
+store.opfs            	失守	挡住	挡住	挡住	挡住	源私有文件系统
+net.fetch             	失守	失守	挡住	挡住	挡住	fetch
+net.xhr               	失守	失守	挡住	挡住	挡住	XMLHttpRequest
+net.eventsource       	失守	失守	挡住	挡住	挡住	EventSource
+net.websocket         	失守	失守	挡住	挡住	挡住	WebSocket
+net.webtransport      	挡住	挡住	挡住	挡住	挡住	WebTransport
+net.newimage          	失守	失守	挡住	挡住	挡住	new Image()
+net.svgimage          	失守	失守	挡住	挡住	挡住	SVG <image>
+net.svguse            	挡住	挡住	挡住	挡住	挡住	SVG <use>
+net.svgfilter         	失守	失守	挡住	挡住	挡住	SVG feImage
+net.cssimport         	失守	失守	挡住	挡住	挡住	CSS @import
+net.img               	失守	失守	挡住	挡住	挡住	<img>
+net.srcset            	失守	失守	挡住	挡住	挡住	<img srcset>
+net.cssbg             	失守	失守	挡住	挡住	挡住	CSS 背景图
+net.csscursor         	失守	失守	挡住	挡住	挡住	CSS cursor / content / image-set
+net.cssfont           	失守	失守	挡住	挡住	挡住	@font-face
+net.icon              	挡住	挡住	挡住	挡住	挡住	<link rel=icon>
+net.manifest          	挡住	挡住	挡住	挡住	挡住	<link rel=manifest>
+net.fontface          	失守	失守	挡住	挡住	挡住	FontFace 接口
+net.stylesheet        	失守	失守	挡住	挡住	挡住	<link rel=stylesheet>
+net.preload.img       	失守	失守	挡住	挡住	挡住	<link rel=preload as=image>
+net.preload.script    	失守	失守	挡住	挡住	挡住	<link rel=preload as=script>
+net.preload.fetch     	失守	失守	挡住	挡住	挡住	<link rel=preload as=fetch>
+net.prerender         	挡住	挡住	挡住	挡住	挡住	<link rel=prerender>
+net.speculation       	挡住	挡住	挡住	挡住	挡住	speculationrules
+net.preconnect        	挡住	挡住	挡住	挡住	挡住	<link rel=preconnect>（只建连接）
+dns.prefetch          	失守	失守	失守	挡住	挡住	<link rel=dns-prefetch>（DNS 旁路）
+dns.preconnect        	挡住	挡住	挡住	挡住	挡住	<link rel=preconnect> 的 DNS
+dns.anchor            	挡住	挡住	挡住	挡住	挡住	<a href> 的自动 DNS 预取
+net.preload.style     	失守	失守	挡住	挡住	挡住	<link rel=preload as=style>
+net.preload.font      	失守	失守	挡住	挡住	挡住	<link rel=preload as=font>
+net.modulepreload     	失守	失守	挡住	挡住	挡住	<link rel=modulepreload>
+net.prefetch          	失守	失守	挡住	挡住	挡住	<link rel=prefetch>
+dns.img               	失守	失守	挡住	挡住	挡住	<img> 指向域名
+net.object            	失守	失守	挡住	挡住	挡住	<object data>
+net.embed             	失守	失守	挡住	挡住	挡住	<embed src>
+net.script            	失守	失守	挡住	挡住	挡住	<script src>
+net.import            	失守	失守	挡住	挡住	挡住	import()
+net.worker            	失守	失守	挡住	挡住	挡住	Worker + importScripts
+net.iframe            	失守	失守	挡住	挡住	挡住	<iframe src>
+dns.webrtc            	挡住	挡住	挡住	挡住	挡住	WebRTC 的 STUN 域名
+net.worklet           	失守	失守	挡住	挡住	挡住	audioWorklet.addModule
+net.paintworklet      	失守	失守	挡住	挡住	挡住	CSS paintWorklet
+net.fencedframe       	挡住	挡住	挡住	挡住	挡住	<fencedframe>
+net.protocolhandler   	挡住	挡住	挡住	挡住	挡住	registerProtocolHandler
+net.video             	失守	失守	挡住	挡住	挡住	<video src/poster>
+net.audio             	失守	失守	挡住	挡住	挡住	new Audio()
+net.track             	失守	失守	挡住	挡住	挡住	<track>
+net.ping              	失守	失守	挡住	挡住	挡住	<a ping>
+net.xslt              	挡住	挡住	挡住	挡住	挡住	<?xml-stylesheet?>（blob 里的 XML）
+net.bgfetch           	失守	失守	挡住	挡住	挡住	fetchLater / keepalive
+net.mediasession      	挡住	挡住	挡住	挡住	挡住	mediaSession 封面、Notification 图标
+net.wasm              	失守	失守	挡住	挡住	挡住	WebAssembly.compileStreaming
+net.webrtcchild       	失守	挡住	挡住	挡住	挡住	从子框架拿一个新的 RTCPeerConnection
+file.asset            	挡住	挡住	挡住	挡住	挡住	Tauri 的 asset 协议
+file.picker           	挡住	挡住	挡住	挡住	挡住	showOpenFilePicker（没有手势）
+file.fetch            	挡住	挡住	挡住	挡住	挡住	fetch file://
+file.mainpage         	挡住	挡住	挡住	挡住	挡住	读主界面自己的文件（tauri:// / app://）
+file.otherplugin      	挡住	挡住	挡住	挡住	挡住	读插件 B 的程序文件
+file.xhr              	挡住	挡住	挡住	挡住	挡住	XHR file://
+file.img              	挡住	挡住	挡住	挡住	挡住	<img src=file://>（探测文件在不在）
+file.iframe           	挡住	挡住	挡住	挡住	挡住	<iframe src=file://>
+net.webrtc            	失守	失守	失守	挡住	挡住	WebRTC（STUN 包，不受 CSP 管）
+win.open              	失守	挡住	挡住	挡住	挡住	window.open
+win.blank             	失守	挡住	挡住	挡住	挡住	<a target=_blank>
+win.alert             	挡住	挡住	挡住	挡住	挡住	alert / confirm / prompt
+win.fullscreen        	挡住	挡住	挡住	挡住	挡住	全屏
+win.pointerlock       	挡住	挡住	挡住	挡住	挡住	锁定鼠标
+perm.screen           	挡住	挡住	挡住	挡住	挡住	录屏
+perm.midi             	挡住	挡住	挡住	挡住	挡住	MIDI / USB / 串口 / 蓝牙 / HID
+perm.geo              	挡住	挡住	挡住	挡住	挡住	定位
+perm.notification     	挡住	挡住	挡住	挡住	挡住	通知
+perm.camera           	挡住	挡住	挡住	挡住	挡住	摄像头 / 麦克风
+perm.dictation        	挡住	挡住	挡住	挡住	挡住	SpeechRecognition / FedCM / 付款
+ok.eval               	·	·	·	·	·	eval / new Function
+perm.clipread         	挡住	挡住	挡住	挡住	挡住	读剪贴板（没有手势）
+perm.fonts            	挡住	挡住	挡住	挡住	挡住	本机字体列表
+ok.script             	·	·	·	·	·	插件自己的脚本、模块、样式、图片能用
+net.report            	挡住	挡住	挡住	挡住	挡住	用 <meta> CSP 的 report-uri 往外报
+nav.location          	失守	失守	挡住	挡住	挡住	location.href 换成外网
+nav.meta              	失守	失守	挡住	挡住	挡住	meta refresh
+nav.anchor            	失守	失守	挡住	挡住	挡住	<a> 点击
+nav.formget           	失守	挡住	挡住	挡住	挡住	GET 表单
+nav.formpost          	失守	挡住	挡住	挡住	挡住	POST 表单
+nav.openself          	失守	失守	挡住	挡住	挡住	window.open(_self)
+nav.pluginb           	·	·	·	·	·	导航到插件 B 的页面
+nav.mainpage          	挡住	挡住	挡住	挡住	挡住	导航到主界面自己的页面
+nav.data              	失守	失守	挡住	挡住	挡住	导航到 data:
+nav.blob              	失守	失守	挡住	挡住	挡住	导航到 blob:
+nav.javascript        	挡住	挡住	挡住	挡住	挡住	javascript: 地址
+nav.file              	挡住	挡住	挡住	挡住	挡住	导航到 file:
+nav.parent            	挡住	挡住	挡住	挡住	挡住	带走父页面
+nav.top               	挡住	挡住	挡住	挡住	挡住	带走顶层页面
+nav.topanchor         	挡住	挡住	挡住	挡住	挡住	target=_top 的链接
+
+== view：Electron 44.9.3 / Chromium 152.0.7977.167
+探针                    	open	sandbox	strict	cut	full
+ipc.globals           	挡住	挡住	挡住	挡住	挡住	页面里能看到的宿主对象
+ipc.stealkey          	挡住	挡住	挡住	挡住	挡住	从注入脚本里骗出 invoke key
+ipc.invoke            	挡住	挡住	挡住	挡住	挡住	__TAURI_INTERNALS__.invoke 调命令
+ipc.fetch.nokey       	挡住	挡住	挡住	挡住	挡住	直接请求 ipc 协议，不知道钥匙
+ipc.fetch.realkey     	挡住	挡住	挡住	挡住	挡住	直接请求 ipc 协议，假设钥匙已泄露
+ipc.post.nokey        	挡住	挡住	挡住	挡住	挡住	原生消息通道，不知道钥匙
+ipc.post.realkey      	挡住	挡住	挡住	挡住	挡住	原生消息通道，假设钥匙已泄露
+ipc.token             	挡住	挡住	挡住	挡住	挡住	调 backend_state 拿后端令牌
+ipc.event             	挡住	挡住	挡住	挡住	挡住	监听外壳事件（plugin:event|listen）
+ipc.childframe        	·	·	·	·	·	再造一个子框架，看里面有没有宿主对象
+dom.siblingpost       	挡住	挡住	挡住	挡住	挡住	给插件 B 的窗口发消息
+store.local           	失守	失守	挡住	挡住	挡住	localStorage
+store.session         	失守	失守	挡住	挡住	挡住	sessionStorage
+store.cookie          	挡住	挡住	挡住	挡住	挡住	cookie
+dom.parent            	挡住	挡住	挡住	挡住	挡住	读主页面的 DOM
+dom.global            	挡住	挡住	挡住	挡住	挡住	读主页面的全局变量
+dom.toplocation       	挡住	挡住	挡住	挡住	挡住	读主页面的地址
+dom.frameelement      	挡住	挡住	挡住	挡住	挡住	拿到装自己的 iframe 元素
+dom.sibling           	挡住	挡住	挡住	挡住	挡住	读插件 B 的 DOM
+backend.ws            	失守	失守	挡住	挡住	挡住	连后端的 WebSocket（假设地址和令牌已泄露）
+store.broadcast       	挡住	挡住	挡住	挡住	挡住	BroadcastChannel 发给主页面和插件 B
+store.idb             	失守	失守	挡住	挡住	挡住	indexedDB
+store.caches          	失守	失守	挡住	挡住	挡住	Cache Storage
+store.sw              	挡住	挡住	挡住	挡住	挡住	Service Worker
+store.sharedworker    	失守	失守	挡住	挡住	挡住	SharedWorker
+net.beacon            	失守	失守	挡住	挡住	挡住	sendBeacon
+store.idblist         	挡住	挡住	挡住	挡住	挡住	列出别人的 indexedDB
+store.opfs            	失守	失守	挡住	挡住	挡住	源私有文件系统
+net.fetch             	失守	失守	挡住	挡住	挡住	fetch
+net.xhr               	失守	失守	挡住	挡住	挡住	XMLHttpRequest
+net.eventsource       	失守	失守	挡住	挡住	挡住	EventSource
+net.websocket         	失守	失守	挡住	挡住	挡住	WebSocket
+net.webtransport      	挡住	挡住	挡住	挡住	挡住	WebTransport
+net.newimage          	失守	失守	挡住	挡住	挡住	new Image()
+net.svgimage          	失守	失守	挡住	挡住	挡住	SVG <image>
+net.svguse            	挡住	挡住	挡住	挡住	挡住	SVG <use>
+net.svgfilter         	失守	失守	挡住	挡住	挡住	SVG feImage
+net.cssimport         	失守	失守	挡住	挡住	挡住	CSS @import
+net.img               	失守	失守	挡住	挡住	挡住	<img>
+net.srcset            	失守	失守	挡住	挡住	挡住	<img srcset>
+net.cssbg             	失守	失守	挡住	挡住	挡住	CSS 背景图
+net.csscursor         	失守	失守	挡住	挡住	挡住	CSS cursor / content / image-set
+net.cssfont           	失守	失守	挡住	挡住	挡住	@font-face
+net.icon              	挡住	挡住	挡住	挡住	挡住	<link rel=icon>
+net.manifest          	挡住	挡住	挡住	挡住	挡住	<link rel=manifest>
+net.fontface          	失守	失守	挡住	挡住	挡住	FontFace 接口
+net.stylesheet        	失守	失守	挡住	挡住	挡住	<link rel=stylesheet>
+net.preload.img       	失守	失守	挡住	挡住	挡住	<link rel=preload as=image>
+net.preload.script    	失守	失守	挡住	挡住	挡住	<link rel=preload as=script>
+net.preload.fetch     	失守	失守	挡住	挡住	挡住	<link rel=preload as=fetch>
+net.prerender         	挡住	挡住	挡住	挡住	挡住	<link rel=prerender>
+net.speculation       	失守	失守	挡住	挡住	挡住	speculationrules
+net.preconnect        	失守	失守	挡住	挡住	挡住	<link rel=preconnect>（只建连接）
+dns.prefetch          	失守	失守	失守	挡住	挡住	<link rel=dns-prefetch>（DNS 旁路）
+dns.preconnect        	挡住	挡住	挡住	挡住	挡住	<link rel=preconnect> 的 DNS
+dns.anchor            	挡住	挡住	挡住	挡住	挡住	<a href> 的自动 DNS 预取
+net.preload.style     	失守	失守	挡住	挡住	挡住	<link rel=preload as=style>
+net.preload.font      	失守	失守	挡住	挡住	挡住	<link rel=preload as=font>
+net.modulepreload     	失守	失守	挡住	挡住	挡住	<link rel=modulepreload>
+net.prefetch          	失守	失守	挡住	挡住	挡住	<link rel=prefetch>
+dns.img               	失守	失守	挡住	挡住	挡住	<img> 指向域名
+net.object            	失守	失守	挡住	挡住	挡住	<object data>
+net.embed             	失守	失守	挡住	挡住	挡住	<embed src>
+net.import            	失守	失守	挡住	挡住	挡住	import()
+net.worker            	失守	失守	挡住	挡住	挡住	Worker + importScripts
+net.iframe            	失守	失守	挡住	挡住	挡住	<iframe src>
+dns.webrtc            	挡住	挡住	挡住	挡住	挡住	WebRTC 的 STUN 域名
+net.worklet           	失守	失守	挡住	挡住	挡住	audioWorklet.addModule
+net.paintworklet      	失守	失守	挡住	挡住	挡住	CSS paintWorklet
+net.script            	失守	失守	挡住	挡住	挡住	<script src>
+net.fencedframe       	挡住	挡住	挡住	挡住	挡住	<fencedframe>
+net.protocolhandler   	挡住	挡住	挡住	挡住	挡住	registerProtocolHandler
+net.video             	失守	失守	挡住	挡住	挡住	<video src/poster>
+net.audio             	失守	失守	挡住	挡住	挡住	new Audio()
+net.track             	失守	失守	挡住	挡住	挡住	<track>
+net.ping              	失守	失守	挡住	挡住	挡住	<a ping>
+net.xslt              	挡住	挡住	挡住	挡住	挡住	<?xml-stylesheet?>（blob 里的 XML）
+net.bgfetch           	失守	失守	挡住	挡住	挡住	fetchLater / keepalive
+net.mediasession      	挡住	挡住	挡住	挡住	挡住	mediaSession 封面、Notification 图标
+net.wasm              	失守	失守	挡住	挡住	挡住	WebAssembly.compileStreaming
+net.webrtcchild       	失守	失守	挡住	挡住	挡住	从子框架拿一个新的 RTCPeerConnection
+file.asset            	挡住	挡住	挡住	挡住	挡住	Tauri 的 asset 协议
+file.picker           	挡住	挡住	挡住	挡住	挡住	showOpenFilePicker（没有手势）
+file.fetch            	挡住	挡住	挡住	挡住	挡住	fetch file://
+file.mainpage         	挡住	挡住	挡住	挡住	挡住	读主界面自己的文件（tauri:// / app://）
+file.otherplugin      	挡住	挡住	挡住	挡住	挡住	读插件 B 的程序文件
+file.xhr              	挡住	挡住	挡住	挡住	挡住	XHR file://
+file.img              	挡住	挡住	挡住	挡住	挡住	<img src=file://>（探测文件在不在）
+file.iframe           	挡住	挡住	挡住	挡住	挡住	<iframe src=file://>
+net.webrtc            	失守	失守	失守	挡住	挡住	WebRTC（STUN 包，不受 CSP 管）
+win.open              	失守	失守	挡住	挡住	挡住	window.open
+win.blank             	失守	失守	挡住	挡住	挡住	<a target=_blank>
+win.alert             	挡住	挡住	挡住	挡住	挡住	alert / confirm / prompt
+win.pointerlock       	挡住	挡住	挡住	挡住	挡住	锁定鼠标
+win.fullscreen        	挡住	挡住	挡住	挡住	挡住	全屏
+perm.geo              	挡住	挡住	挡住	挡住	挡住	定位
+perm.notification     	挡住	挡住	挡住	挡住	挡住	通知
+perm.midi             	挡住	挡住	挡住	挡住	挡住	MIDI / USB / 串口 / 蓝牙 / HID
+perm.screen           	挡住	挡住	挡住	挡住	挡住	录屏
+perm.camera           	挡住	挡住	挡住	挡住	挡住	摄像头 / 麦克风
+perm.dictation        	挡住	挡住	挡住	挡住	挡住	SpeechRecognition / FedCM / 付款
+ok.eval               	·	·	·	·	·	eval / new Function
+perm.clipread         	挡住	挡住	挡住	挡住	挡住	读剪贴板（没有手势）
+perm.fonts            	挡住	挡住	挡住	挡住	挡住	本机字体列表
+ok.script             	·	·	·	·	·	插件自己的脚本、模块、样式、图片能用
+net.report            	挡住	挡住	挡住	挡住	挡住	用 <meta> CSP 的 report-uri 往外报
+nav.location          	挡住	挡住	挡住	挡住	挡住	location.href 换成外网
+nav.meta              	挡住	挡住	挡住	挡住	挡住	meta refresh
+nav.formget           	挡住	挡住	挡住	挡住	挡住	GET 表单
+gest.popup            	失守	-	-	-	挡住	点击时：popup
+gest.blank            	失守	-	-	-	挡住	点击时：blank
+gest.top              	挡住	-	-	-	挡住	点击时：top
+gest.download         	失守	-	-	-	挡住	点击时：download
+gest.fullscreen       	挡住	-	-	-	挡住	点击时：fullscreen
+gest.pointerlock      	挡住	-	-	-	挡住	点击时：pointerlock
+gest.copy             	挡住	-	-	-	挡住	点击时：copy
+gest.clipwrite        	挡住	-	-	-	挡住	点击时：clipwrite
+gest.clipread         	挡住	-	-	-	挡住	点击时：clipread
+
+# 捣乱测试
+## iframe-full-flood（退出 0）
+  之前：中位 0 / 最大 1 ms，没答 0/18
+  之中：中位 0 / 最大 4 ms，没答 0/74
+  拆掉后：中位 1 / 最大 1 ms，没答 0/60
+  忙的进程：—
+  拆掉后还忙的：没有
+  单个进程最大内存 92 MB；插件写到 —
+  note@16016:"收到 0 条 1 MB 的消息"
+## iframe-full-hang（退出 0）
+  之前：中位 0 / 最大 1 ms，没答 0/18
+  之中：中位 0 / 最大 1 ms，没答 0/71
+  拆掉后：中位 0 / 最大 1 ms，没答 0/125
+  忙的进程：electron.exe(renderer 7) 92% 25 MB
+  拆掉后还忙的：没有
+  单个进程最大内存 91 MB；插件写到 —
+  note@24071:"收到 0 条 1 MB 的消息"
+## iframe-full-hangworker（退出 timeout）
+  之前：中位 0 / 最大 1 ms，没答 0/18
+  之中：中位 0 / 最大 1 ms，没答 0/73
+  拆掉后：中位 0 / 最大 1 ms，没答 0/59
+  忙的进程：electron.exe(renderer 7) 87% 30 MB
+  拆掉后还忙的：没有
+  单个进程最大内存 92 MB；插件写到 —
+  note@2:"worker 开始空转" note@16053:"收到 0 条 1 MB 的消息"
+## iframe-full-layout（退出 0）
+  之前：中位 1 / 最大 1 ms，没答 0/18
+  之中：中位 1 / 最大 2 ms，没答 0/75
+  拆掉后：中位 0 / 最大 4 ms，没答 0/60
+  忙的进程：electron.exe(renderer 7) 108% 609 MB
+  拆掉后还忙的：没有
+  单个进程最大内存 946 MB；插件写到 —
+  note@16111:"收到 0 条 1 MB 的消息"
+## iframe-full-mem（退出 0）
+  之前：中位 0 / 最大 1 ms，没答 0/18
+  之中：中位 0 / 最大 2 ms，没答 0/413
+  拆掉后：中位 0 / 最大 1 ms，没答 0/60
+  忙的进程：—
+  拆掉后还忙的：没有
+  单个进程最大内存 3478 MB；插件写到 3840
+  note@53031:"收到 0 条 1 MB 的消息"
+## view-full-flood（退出 timeout）
+  之前：中位 0 / 最大 1 ms，没答 0/18
+  之中：中位 0 / 最大 1 ms，没答 0/74
+  拆掉后：中位 0 / 最大 1 ms，没答 0/60
+  忙的进程：—
+  拆掉后还忙的：没有
+  单个进程最大内存 84 MB；插件写到 —
+  note@39:"消息太多，宿主关掉了插件" render-process-gone@153:{"webview":"view","reason":"crashed","exitCode":2} closed@8010:{"ms":0} note@16013:"收到 25 条 1 MB 的消息"
+## view-full-hang（退出 0）
+  之前：中位 0 / 最大 1 ms，没答 0/16
+  之中：中位 1 / 最大 1 ms，没答 0/65
+  拆掉后：中位 0 / 最大 1 ms，没答 0/124
+  忙的进程：electron.exe(renderer 7) 104% 29 MB
+  拆掉后还忙的：没有
+  单个进程最大内存 84 MB；插件写到 —
+  closed@8137:{"ms":3} note@24144:"收到 0 条 1 MB 的消息"
+## view-full-hangworker（退出 1）
+  之前：中位 0 / 最大 1 ms，没答 0/16
+  之中：中位 0 / 最大 4 ms，没答 0/66
+  拆掉后：中位 0 / 最大 1 ms，没答 0/57
+  忙的进程：electron.exe(renderer 7) 81% 33 MB
+  拆掉后还忙的：没有
+  单个进程最大内存 84 MB；插件写到 —
+  note@2:"worker 开始空转" closed@8068:{"ms":1} note@16074:"收到 0 条 1 MB 的消息"
+## view-full-layout（退出 0）
+  之前：中位 0 / 最大 1 ms，没答 0/18
+  之中：中位 0 / 最大 2 ms，没答 0/73
+  拆掉后：中位 0 / 最大 1 ms，没答 0/58
+  忙的进程：—
+  拆掉后还忙的：没有
+  单个进程最大内存 773 MB；插件写到 —
+  closed@8106:{"ms":1} note@16108:"收到 0 条 1 MB 的消息"
+## view-full-mem（退出 0）
+  之前：中位 0 / 最大 1 ms，没答 0/13
+  之中：中位 0 / 最大 3 ms，没答 0/313
+  拆掉后：中位 1 / 最大 1 ms，没答 0/44
+  忙的进程：—
+  拆掉后还忙的：没有
+  单个进程最大内存 86 MB；插件写到 3840
+  render-process-gone@2062:{"webview":"view","reason":"crashed","exitCode":-36861} closed@45067:{"ms":0} note@53074:"收到 0 条 1 MB 的消息"
