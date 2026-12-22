@@ -257,8 +257,10 @@ fn scan_counts_hard_links_once() {
     let (above, files) = text
         .split_once("Largest files")
         .expect("the largest files table");
+    // 2 MiB, which macOS counts in thousands by default
+    let once = ["Size on disk 2.0 MB", "Size on disk 2.1 MB"];
     assert!(
-        above.contains("Size on disk 2.0 MB"),
+        once.iter().any(|t| above.contains(t)),
         "the total has the file once: {text}"
     );
     assert_eq!(files.matches("big.bin").count(), 1, "{text}");
