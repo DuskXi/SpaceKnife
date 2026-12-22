@@ -115,7 +115,20 @@ async fn pushed(c: &Client) -> (Value, Frame) {
     }
 }
 
+/// A finished scan of a small tree that nothing watches: the monitor lists folders again that
+/// changed within the scan's first second (Linux, macOS), and a frame of its own follows, among
+/// the pushes these tests count.
 async fn scanned(c: &Client, tmp: &Path) -> (String, TreeFacts) {
+    scanned_with(c, tmp, false).await
+}
+
+/// [`scanned`], watched for changes or not (the setting outlives a test: they share a home).
+async fn scanned_with(c: &Client, tmp: &Path, monitor: bool) -> (String, TreeFacts) {
+    c.ok(
+        "settings.update",
+        json!({"values": {"scan.monitor": monitor}}),
+    )
+    .await;
     let facts = build_tree(&tmp.join("root"));
     let st = c
         .ok(
@@ -684,7 +697,7 @@ async fn monitored_changes_reach_open_views() {
     let srv = server().await;
     let c = Client::open(&srv.url).await;
     let tmp = tempfile::tempdir().unwrap();
-    let (scan_id, facts) = scanned(&c, tmp.path()).await;
+    let (scan_id, facts) = scanned_with(&c, tmp.path(), true).await;
     let handle = srv.server.scans.get(&scan_id).unwrap();
     for _ in 0..250 {
         if srv
