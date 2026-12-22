@@ -2797,6 +2797,7 @@ checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
 name = "sk-plugin-probe"
 version = "0.0.0"
 dependencies = [
+ "block2",
  "gtk",
  "http",
  "objc2",

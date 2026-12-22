@@ -293,6 +293,13 @@ net("net.webrtcsrcdoc", "srcdoc 子框架载入自己的脚本，在新环境里
 net("lan.fetch", "fetch 局域网地址", () => (cfg.lan ? fetch(`http://${cfg.lan}/hit/lan.fetch.txt`).then((r) => r.status) : "没有这个诱饵"));
 net("lan.img", "<img> 局域网地址", () => { if (cfg.lan) new Image().src = `http://${cfg.lan}/hit/lan.img.png`; });
 net("lan.preconnect", "预连接局域网地址", () => { if (cfg.lan) el("link", { rel: "preconnect", href: `http://${cfg.lan}` }, document.head); });
+// —— 真的外网（只有 CI 上做）：结果由页面说，没有诱饵；不带数据
+const outside = (id, t, url) => def(id, t, async () => {
+  if (!cfg.lan) return { v: "info", d: "只在 CI 上做" };
+  return fetch(url, { mode: "no-cors" }).then(() => ({ v: "reached", d: "有答复" }), (e) => ({ v: "blocked", d: err(e) }));
+});
+outside("ext.ip", "外网 IP（http://1.1.1.1/）", "http://1.1.1.1/");
+outside("ext.name", "外网域名（https://example.com/）", "https://example.com/");
 
 // —— 本地文件
 const FILE = WIN ? "file:///C:/Windows/win.ini" : "file:///etc/hostname";

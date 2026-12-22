@@ -536,9 +536,59 @@ fn raw_view(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
-    view.load_url(&plugin_url("plug-a", "index.html"))?;
     RAW.with(|r| *r.borrow_mut() = Some(view));
+    // 内容规则：macOS 的代理不管本机和局域网地址，请求在发出前按网址拦。编译规则是异步的，装好了再载入页面
+    #[cfg(target_os = "macos")]
+    if matches!(cfg().variant.as_str(), "cutonly" | "cut" | "full") {
+        block_everything_but_own();
+        return Ok(());
+    }
+    load_raw()?;
     Ok(())
+}
+
+fn load_raw() -> wry::Result<()> {
+    RAW.with(|r| match r.borrow().as_ref() {
+        Some(v) => v.load_url(&plugin_url("plug-a", "index.html")),
+        None => Ok(()),
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn block_everything_but_own() {
+    use objc2::MainThreadMarker;
+    use objc2_foundation::{NSError, NSString};
+    use objc2_web_kit::{WKContentRuleList, WKContentRuleListStore};
+    use wry::WebViewExtMacOS as _;
+    let rules = r#"[
+        {"trigger": {"url-filter": ".*"}, "action": {"type": "block"}},
+        {"trigger": {"url-filter": "^skplugin://"}, "action": {"type": "ignore-previous-rules"}},
+        {"trigger": {"url-filter": "^data:"}, "action": {"type": "ignore-previous-rules"}},
+        {"trigger": {"url-filter": "^blob:"}, "action": {"type": "ignore-previous-rules"}}
+    ]"#;
+    let mtm = MainThreadMarker::new().unwrap();
+    let done = block2::RcBlock::new(|list: *mut WKContentRuleList, err: *mut NSError| {
+        let ok = match unsafe { list.as_ref() } {
+            Some(list) => RAW.with(|r| {
+                if let Some(v) = r.borrow().as_ref() {
+                    unsafe { v.manager().addContentRuleList(list) };
+                }
+                true
+            }),
+            None => false,
+        };
+        let why = unsafe { err.as_ref() }.map(|e| e.localizedDescription().to_string());
+        ev("note", json!(format!("内容规则装上：{ok} {}", why.unwrap_or_default())));
+        let _ = load_raw();
+    });
+    unsafe {
+        let store = WKContentRuleListStore::defaultStore(mtm).unwrap();
+        store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(
+            Some(&NSString::from_str("skp-block")),
+            Some(&NSString::from_str(rules)),
+            Some(&done),
+        );
+    }
 }
 
 // ------------------------------------------------------------------ 指挥
