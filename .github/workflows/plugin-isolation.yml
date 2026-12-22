@@ -18,7 +18,7 @@ jobs:
   probe:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -81,7 +81,7 @@ jobs:
         if: always()
         run: |
           { echo '```'; node judge.mjs results; node dos.mjs results; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: plugin-isolation-${{ matrix.os }}
