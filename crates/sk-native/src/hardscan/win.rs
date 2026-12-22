@@ -1564,6 +1564,9 @@ struct Listing<'a> {
     /// takes a path; the listing rule does not ask their files).
     pinned: bool,
     btrfs: bool,
+    /// Local NTFS: a file's listed id names it on the volume, and it may have more names than this
+    /// one (a listing does not say how many: `nlink` 0, `LinkSet`).
+    ntfs: bool,
     up: &'static [u16],
     /// When the listing was read (FILETIME, 100 ns since 1601; 0 = unknown): `listed_alloc`.
     now: i64,
@@ -1817,6 +1820,7 @@ fn add_entry(
     } else {
         0
     };
+    let ino = listed_ino(raw, how.btrfs);
     let row = Row {
         kind,
         flags,
@@ -1825,9 +1829,9 @@ fn add_entry(
         mtime: ft_secs(raw.write),
         ctime: ft_secs(raw.creation),
         atime: ft_secs(raw.access),
-        ino: listed_ino(raw, how.btrfs),
-        nlink: 1,
-        dev: 0,
+        ino,
+        nlink: u16::from(!(how.ntfs && kind == kind::FILE && ino != 0)),
+        dev: root.dev,
         ext_len,
     };
     let j = (arena.len() - base) as u32;
@@ -2039,6 +2043,7 @@ fn list_into(
     let how = Listing {
         pinned,
         btrfs: state.btrfs(),
+        ntfs: state.fs.load(Ordering::Acquire) == fs::NTFS,
         up: upcase(),
         now: if root.listed_alloc != listed::OFF {
             filetime_now()
@@ -2295,6 +2300,7 @@ mod tests {
         let how = |now: i64, pinned: bool| Listing {
             pinned,
             btrfs: false,
+            ntfs: false,
             up: &[],
             now,
             dir: ptr::null_mut(),
@@ -2841,6 +2847,7 @@ mod tests {
         let how = Listing {
             pinned: false,
             btrfs: false,
+            ntfs: false,
             up: upcase(),
             now: 0,
             dir: ptr::null_mut(),

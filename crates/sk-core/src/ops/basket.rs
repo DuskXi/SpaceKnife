@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
+use sk_native::columns::ino_key;
 use sk_protocol::compare::ChangeKind;
 use sk_protocol::ops::{BasketItemStatus, OpCode};
 use sk_store::lookup::PathIndex;
@@ -513,7 +514,8 @@ fn measure(nodes: &Nodes, ids: &[NodeId], members: bool) -> Measure {
         let counted = !flags.intersects(Flags::HARDLINK_DUP);
         let cloud = flags.intersects(Flags::CLOUD) && kind != Kind::Dir;
         let nlink = nodes.nlink(i) as i64;
-        let ino = nodes.ino(i);
+        // a monitored MFT tree holds ids with and without the record's reuse count
+        let ino = ino_key(nodes.ino(i));
         let linked = kind == Kind::File && nlink > 1 && ino != 0 && !cloud;
         let alloc = nodes.alloc(i);
         if counted && (cloud || linked) {

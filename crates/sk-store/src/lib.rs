@@ -82,12 +82,14 @@
 //!   tail) and publishes them in the order above.
 //! * [`mutate`]: relist, stat updates, compaction (file-change monitor).
 //! * [`subtree`]: subtree walks (whole or chunked) and summaries.
+//! * [`links`]: which name of a hard-linked file counts.
 //! * [`lookup`]: path → node with per-folder name maps.
 //! * [`snapshot`]: `.sks` files (format 3) and their retention.
 //! * [`names`]: name bytes, `normcase`/`normpath`, paths.
 //! * `testing` (feature `test-support`): fixture trees for the tests of this and other crates.
 
 pub mod heap;
+pub mod links;
 mod lock;
 pub mod lookup;
 pub mod mapped;

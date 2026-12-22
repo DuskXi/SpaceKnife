@@ -57,7 +57,7 @@ AddResult(added: list[id], merged: list[Merged(path, into)], absorbed: list[id],
 ```
 
 - 去重：已在篮里的路径或其祖先在篮里 → merged；新加的是篮里条目的祖先 → 吸收（absorbed）。拒绝：节点 0、GONE 行、MFT 伪目录（VIRTUAL）里的项、受保护路径。
-- 可释放空间：文件为 `alloc`，云占位为 0；硬链接按（卷，ino）合并，只有全部名字都在篮里时计一次，否则注明「另有 N 个硬链接」。Windows 硬扫描没有 ino（=0），硬链接只在 MFT 扫描里可知。
+- 可释放空间：文件为 `alloc`，云占位为 0；硬链接按（卷，ino）合并，只有全部名字都在篮里时计一次，否则注明「另有 N 个硬链接」。Windows 上按记录号合并（`ino_key`：硬扫描的文件 ID 还带序列号，MFT 扫描的没有）。硬扫描不知道一个文件在扫描范围之外还有没有别的名字（目录列表里没有链接数，`nlink` 是树里找到的名字个数），注明的数目只包括树里的；NTFS 以外的盘上没有可用的 ino（=0），认不出硬链接。
 
 ### 2.3 占用检测与回收站（`ops/locks.rs`、`ops/trash.rs`）
 

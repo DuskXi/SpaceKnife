@@ -228,6 +228,43 @@ fn scan_exits_with_its_output_complete() {
     assert!(text[text.find("最大的文件").unwrap()..].contains("movie.mp4"));
 }
 
+/// A file with three names: one of them has its size, and the largest files name it once.
+#[test]
+fn scan_counts_hard_links_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ntfs = |v: sk_core::volume::VolumeInfo| v.fs_type.eq_ignore_ascii_case("NTFS");
+    if cfg!(windows) && !sk_core::volume::volume_for(tmp.path()).is_ok_and(ntfs) {
+        return; // no usable file ids in its listings
+    }
+    let root = tmp.path().join("root");
+    for d in ["cache", "env1", "env2"] {
+        std::fs::create_dir_all(root.join(d)).unwrap();
+    }
+    let big = root.join("cache").join("big.bin");
+    std::fs::write(&big, vec![1u8; 2 << 20]).unwrap();
+    for d in ["env1", "env2"] {
+        std::fs::hard_link(&big, root.join(d).join("big.bin")).unwrap();
+    }
+    let out = cli()
+        .args(["scan", root.to_str().unwrap(), "--no-snapshot"])
+        .env("SPACEKNIFE_HOME", tmp.path().join("home"))
+        .env("SPACEKNIFE_LANGUAGE", "en")
+        .env("COLUMNS", "200")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    let (above, files) = text
+        .split_once("Largest files")
+        .expect("the largest files table");
+    assert!(
+        above.contains("Size on disk 2.0 MB"),
+        "the total has the file once: {text}"
+    );
+    assert_eq!(files.matches("big.bin").count(), 1, "{text}");
+    assert!(files.contains("cache"), "{text}");
+}
+
 /// `spaceknife scan <folder> > NUL` (`>/dev/null` in Git Bash): the null device is not a console
 /// and the scan ends normally with its snapshot.
 #[test]

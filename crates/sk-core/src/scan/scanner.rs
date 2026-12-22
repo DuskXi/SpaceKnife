@@ -16,7 +16,7 @@ use sk_store::{Flags, Kind, NodeId, Store, Times};
 use super::gate::{IoGate, Permit};
 use super::{
     MAX_CALLERS, ScanState, calls_follow_the_walker, device_hint, fold_slice, native_threads,
-    normalise_root, path_inside, verify_names,
+    normalise_root, path_inside, settle_links, verify_names,
 };
 use crate::volume::{self, VolumeInfo};
 
@@ -497,14 +497,23 @@ fn created(meta: &std::fs::Metadata) -> u32 {
     }
 }
 
+/// The root's device number ([`RootOptions::dev`]): `st_dev`; on Windows one made of the volume's
+/// mount point (two cloned disks may share a serial number), or of the root itself when its
+/// volume is not known.
 #[cfg(unix)]
-fn dev_of(m: &std::fs::Metadata) -> u64 {
+fn dev_of(m: &std::fs::Metadata, _: &Path, _: Option<&VolumeInfo>) -> u64 {
     use std::os::unix::fs::MetadataExt;
     m.dev()
 }
 #[cfg(not(unix))]
-fn dev_of(_: &std::fs::Metadata) -> u64 {
-    0
+fn dev_of(_: &std::fs::Metadata, root: &Path, vol: Option<&VolumeInfo>) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    match vol {
+        Some(v) if !v.mount_point.is_empty() => v.mount_point.to_uppercase().hash(&mut h),
+        _ => root.hash(&mut h),
+    }
+    h.finish()
 }
 
 impl Scanner {
@@ -564,7 +573,7 @@ impl Scanner {
                         .collect()
                 };
                 root_opts.push(RootOptions {
-                    dev: dev_of(&meta),
+                    dev: dev_of(&meta, &path, vol.as_ref()),
                     cluster_size: vol.as_ref().map_or(4096, |v| v.cluster_size),
                     resident_max: if ntfs { 512 } else { 0 },
                     cross_mounts: opts.cross_mounts,
@@ -672,6 +681,35 @@ impl Scanner {
     /// Listing options per scan root (the monitor lists folders the same way).
     pub fn root_options(&self) -> Arc<Vec<RootOptions>> {
         self.root_opts.clone()
+    }
+
+    /// Every hard-linked file counts once (else each of its names does).
+    pub fn links_once(&self) -> bool {
+        !self.opts.count_links_each
+    }
+
+    /// Lets one name of every hard-linked file count, whichever came in first
+    /// ([`super::settle_links`]). A stopped scan that goes on later settles again at its end.
+    fn settle(&self) {
+        let mut links = self.links.lock().unwrap_or_else(|e| e.into_inner());
+        let inos = links.repeated();
+        if !self.cancelled() {
+            links.clear(); // nothing more to list
+        }
+        drop(links);
+        if inos.is_empty() {
+            return;
+        }
+        let t0 = Instant::now();
+        let files = inos.len();
+        let nodes: Vec<NodeId> = self.roots().iter().map(|r| r.node).collect();
+        let roots: Vec<(NodeId, &RootOptions)> =
+            nodes.into_iter().zip(self.root_opts.iter()).collect();
+        let moved = settle_links(&mut self.store.write(), inos, &roots).len();
+        tracing::info!(
+            "scan: {files} files with several names counted once, {moved} names settled in {:.0} ms",
+            t0.elapsed().as_secs_f64() * 1000.0
+        );
     }
 
     /// Listing calls in flight at most (following the walker: up to [`MAX_CALLERS`]).
@@ -928,6 +966,9 @@ impl Scanner {
             fail
         });
         *self.wake.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        if failure.is_none() && self.links_once() {
+            self.settle();
+        }
         {
             let mut st = self.st();
             st.state = if let Some(msg) = failure {

@@ -449,6 +449,63 @@ fn storm_rescans_quietly() {
     check_invariants(&s.store().read()).unwrap();
 }
 
+/// Names of a file that come and go while the tree is monitored: always counted once, by the name
+/// a fresh scan would count.
+#[test]
+fn hard_links_stay_counted_once_while_files_change() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ntfs = |v: sk_core::volume::VolumeInfo| v.fs_type.eq_ignore_ascii_case("NTFS");
+    if cfg!(windows) && !sk_core::volume::volume_for(tmp.path()).is_ok_and(ntfs) {
+        return; // no usable file ids in its listings
+    }
+    let root = tmp.path().join("root");
+    for d in ["cache", "env", "other"] {
+        std::fs::create_dir_all(root.join(d)).unwrap();
+    }
+    let write = |p: &str, n: usize| std::fs::write(root.join(p), vec![b'x'; n]).unwrap();
+    let link = |a: &str, b: &str| std::fs::hard_link(root.join(a), root.join(b)).unwrap();
+    write("cache/big", 100_000);
+    write("cache/small", 20_000);
+    let s = scanned(&[&root]);
+    let mut mon = monitor(&s, false, None);
+    let mut hooks = Recorder::default();
+    let mut check = |folders: &[&str], what: &str| {
+        for f in folders {
+            mon.handle().relist(&root.join(f));
+        }
+        mon.step(&mut hooks);
+        check_invariants(&s.store().read()).unwrap();
+        assert!(same_as_disk(s.store(), &[&root]), "{what}");
+    };
+    // an environment made of links to the cache adds nothing
+    link("cache/big", "env/big");
+    link("cache/small", "env/small");
+    check(&["env"], "new names");
+    // a new folder of them neither
+    std::fs::create_dir(root.join("other/new")).unwrap();
+    link("cache/big", "other/new/big");
+    check(&["other"], "new names in a new folder");
+    // the counted name goes: another one counts, the space is still taken
+    std::fs::remove_file(root.join("cache/big")).unwrap();
+    check(&["cache"], "the counted name removed");
+    // a name that did not count is saved as a new file
+    write("env/tmp", 50_000);
+    std::fs::rename(root.join("env/tmp"), root.join("env/small")).unwrap();
+    check(&["env", "cache"], "a name that is a new file now");
+    // moved from folder to folder
+    std::fs::rename(root.join("other/new/big"), root.join("cache/big")).unwrap();
+    check(&["other/new", "cache"], "a name moved");
+    // a whole folder with the counted names
+    link("env/small", "other/small");
+    check(&["other"], "one more name");
+    std::fs::remove_dir_all(root.join("env")).unwrap();
+    check(&["."], "a folder with counted names removed");
+    drop(check);
+    // files whose size did not change anything did not flash by it either
+    let flashes = hooks.flashes.lock().unwrap();
+    assert!(flashes[0].values().all(|&d| d == 0), "{:?}", flashes[0]);
+}
+
 /// A monitor without watchers whose dirty subtrees wait at most `dirty_max_wait`.
 fn monitor_waiting(s: &Scanner, dirty_max_wait: Duration) -> ScanMonitor {
     let mut m = ScanMonitor::new(

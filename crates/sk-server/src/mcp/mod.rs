@@ -71,12 +71,11 @@ SpaceKnife's filter syntax (e.g. `*.iso;>1gb`, `\\node_modules`, `m>1y;>100mb`),
 `cleanup_candidates` for folders SpaceKnife knows how to clean (caches, temp files, build output) \
 with the reason and the safe way to clean them; `compare_folders` tells two folders apart (a copy \
 and its original, a backup), item by item. Every size is the space taken on disk (allocated) \
-unless it says logical. Paths are absolute, as the system writes them. On Windows, a scan that \
-lists every folder (method `hard`) can't tell hard links apart: a file linked in several places \
-(uv, pnpm and other caches do this) counts once per link, so totals can exceed the drive's used \
-space; the MFT scan (method `auto`, the default when SpaceKnife has administrator rights) counts \
-each file once. A cleanup candidate is SpaceKnife's guess from the folder's name and place: tell \
-the user what it is and how to clean it, and let them decide. Nothing here deletes anything.";
+unless it says logical. Paths are absolute, as the system writes them. A file with several hard \
+links (uv, pnpm and other caches make them) counts once, at the path that sorts first, and its \
+other names show 0; `scan` says so where they can't be told apart. A cleanup candidate is \
+SpaceKnife's guess from the folder's name and place: tell the user what it is and how to clean \
+it, and let them decide. Nothing here deletes anything.";
 
 const INSTRUCTIONS_APP: &str = " In the app, `stage_for_deletion` puts items into SpaceKnife's \
 Delete basket for the user to review: the user deletes them in the app (or not); \
@@ -291,8 +290,8 @@ struct ScanArgs {
     #[serde(deserialize_with = "one_or_many")]
     paths: Vec<String>,
     /// How to read: `auto` (the default: on Windows, a whole NTFS drive is read from its master
-    /// file table, much faster and counting hard links once, when SpaceKnife already has
-    /// administrator rights; it never asks for them here) or `hard` (list every folder).
+    /// file table, much faster, when SpaceKnife already has administrator rights; it never asks
+    /// for them here) or `hard` (list every folder).
     #[serde(default)]
     method: Option<String>,
     /// Seconds to wait for the scan to finish (default 45, at most 3600; 0: return at once).
@@ -612,12 +611,15 @@ fn scan_json(st: &Value) -> Value {
         "errors": st["errors"],
         "elapsed_s": st["elapsed_s"],
     });
-    if cfg!(windows) && st["method"] == "hard" {
+    let ntfs = |root: &Value| {
+        let fs = root["volume"]["fs_type"].as_str();
+        fs.is_none_or(|t| t.is_empty() || t.eq_ignore_ascii_case("NTFS"))
+    };
+    let roots = st["roots"].as_array();
+    if cfg!(windows) && st["method"] == "hard" && !roots.is_none_or(|r| r.iter().all(ntfs)) {
         out["hard_links"] = json!(
-            "counted once per link: a folder-by-folder scan on Windows can't tell them apart, so \
-             caches that link files into many places (uv, pnpm) count several times and the \
-             total can exceed the drive's used space; an MFT scan (method auto, with \
-             administrator rights) counts each file once"
+            "counted once per link on the drives here that are not NTFS (ReFS, Btrfs): a file \
+             linked into several places counts several times there"
         );
     }
     if st["state"] == "scanning" || st["state"] == "queued" {

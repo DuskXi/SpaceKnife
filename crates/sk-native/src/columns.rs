@@ -4,6 +4,19 @@
 //! (sk-store) owns the memory and lends the slices. Nothing here knows the store's types: the
 //! values are the store's `Kind` / `Flags` values (sk-store's tests check that they agree).
 
+/// What of a row's `ino` names the file: two rows of one volume with the same key are two names
+/// of one file. NTFS file references carry the record's reuse count in their top 16 bits; the
+/// rows of an `$MFT` build hold the record number alone and those of a listing the whole
+/// reference, and a monitored tree has both. Elsewhere it is the inode number as it is.
+#[inline]
+pub const fn ino_key(ino: u64) -> u64 {
+    if cfg!(windows) {
+        ino & 0xFFFF_FFFF_FFFF
+    } else {
+        ino
+    }
+}
+
 /// Entry kinds (the store's `Kind`; each lister produces a subset).
 pub mod kind {
     pub const FILE: u8 = 0;

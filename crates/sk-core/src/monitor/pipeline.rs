@@ -45,7 +45,9 @@ use sk_store::{Flags, Kind, NodeId, Nodes, Store, mutate};
 
 use super::poll::PollWatcher;
 use super::{Change, ChangeKind, LockExt, Sink, WatchState, Watcher, create_watcher, unpoison};
-use crate::scan::{IoGate, RootInfo, entry_batch, fold_slice, path_inside};
+use crate::scan::{
+    IoGate, RootInfo, entry_batch, fold_slice, maybe_linked, path_inside, settle_links,
+};
 use crate::volume;
 
 /// A steady stream of events is still applied this often.
@@ -214,6 +216,8 @@ pub struct MonitorOptions {
     pub poll_rate: u32,
     /// The tree came from a hard scan: file sizes from events follow its allocation rule.
     pub hard_rule: bool,
+    /// Hard links count once ([`crate::scan::Scanner::links_once`]).
+    pub links_once: bool,
     /// The disk-load limit of the scan (asked before each listing batch while it runs).
     pub gate: Option<Arc<dyn IoGate>>,
     /// The change journal (Windows, elevated helper running).
@@ -238,6 +242,7 @@ impl Default for MonitorOptions {
             poll_interval: 30.0,
             poll_rate: 2000,
             hard_rule: true,
+            links_once: true,
             gate: None,
             usn: None,
             listed_after: None,
@@ -347,6 +352,9 @@ pub struct ScanMonitor {
     asked: HashSet<PathBuf>,
     /// folders asked to be listed again, one level: done at the next turn
     relists: HashSet<PathBuf>,
+    /// files that gained or lost a name (`ino_key`s): which name counts is settled at the end of
+    /// the turn (once a running scan is done: it counts the names it meets by itself)
+    linked: Vec<u64>,
     pub events: i64,
     pub changes: i64,
     pub overflows: i64,
@@ -492,6 +500,7 @@ impl ScanMonitor {
             forced_wait,
             asked: HashSet::new(),
             relists: HashSet::new(),
+            linked: Vec::new(),
             events: 0,
             changes: 0,
             overflows: 0,
@@ -633,6 +642,7 @@ impl ScanMonitor {
         self.index.forget();
         self.fed = 0;
         self.waiting.clear();
+        self.linked.clear();
         self.ino = None;
     }
 
@@ -727,6 +737,7 @@ impl ScanMonitor {
             || !self.fed()
             || !self.asked.is_empty()
             || !self.relists.is_empty()
+            || !self.linked.is_empty()
         {
             Some(SCAN_TICK)
         } else {
@@ -1026,6 +1037,12 @@ impl ScanMonitor {
                 }
             }
         }
+        if !running {
+            // a new name of a file that counts already flashes by 0, not by its size
+            for (id, d) in self.settle_links() {
+                *flashes.entry(id).or_default() += d;
+            }
+        }
         if changes > 0 || !flashes.is_empty() {
             self.changes += changes;
             self.last_apply_ms = t0.elapsed().as_secs_f64() * 1000.0;
@@ -1035,6 +1052,22 @@ impl ScanMonitor {
             hooks.applied(&flashes);
             self.maybe_compact(hooks, running);
         }
+    }
+
+    /// Lets one name count of every file that gained or lost one; the files whose folder's
+    /// allocation changed by it, and by how much.
+    fn settle_links(&mut self) -> Vec<(NodeId, i64)> {
+        if self.linked.is_empty() {
+            return Vec::new();
+        }
+        let inos = std::mem::take(&mut self.linked);
+        let roots: Vec<(NodeId, &RootOptions)> = self
+            .roots
+            .iter()
+            .map(|r| r.node)
+            .zip(self.root_opts.iter())
+            .collect();
+        settle_links(&mut self.store.write(), inos, &roots)
     }
 
     /// Folders to list again, by node: missing ones resolve to their deepest known ancestor;
@@ -1253,6 +1286,9 @@ impl ScanMonitor {
             let Ok(rel) = mutate::relist(&mut w, node, &batch) else {
                 continue;
             };
+            if self.opts.links_once {
+                self.linked.extend(&rel.links);
+            }
             if w.flags(node).intersects(Flags::ACCESS_DENIED) {
                 // a rescan of a folder the scan could not list, readable now: watched from now on
                 w.clear(node, Flags::ACCESS_DENIED);
@@ -1345,6 +1381,9 @@ impl ScanMonitor {
             let Ok(res) = hardscan::scan_slice(batch, &opts) else {
                 return;
             };
+            if self.opts.links_once {
+                self.linked.extend(maybe_linked(&res.entries));
+            }
             // under the writer, like every other change of the monitor: never while a reader
             // (render, summary, a compaction's copy) runs on the store (7ded44c)
             let mut w = self.store.write();

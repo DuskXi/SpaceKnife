@@ -187,6 +187,7 @@ impl MonitorManager {
             watch,
             coalesce: coalesce(server),
             hard_rule: h.st.lock().method == ScanMethodUsed::Hard,
+            links_once: scanner.links_once(),
             gate: h
                 .governor
                 .clone()

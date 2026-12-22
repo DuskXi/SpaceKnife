@@ -5,8 +5,9 @@
 //! Record 5 becomes the root named `root_path`; metafiles (records 0–15 and the `$Extend` tree)
 //! go under `$NTFS 元数据`; names whose parent is missing, not a folder or part of a parent
 //! cycle go under `$孤立文件` (each pseudo folder only when non-empty). Sizes follow the hard
-//! scan: folders and links occupy nothing, the second and later names of a file are
-//! `HARDLINK_DUP`; alternate data streams count only with `include_ads`, except in the metafile
+//! scan: folders and links occupy nothing, one name of a file counts and the others are
+//! `HARDLINK_DUP` (the one whose path sorts first counts, as in a hard scan:
+//! [`sk_store::links`]); alternate data streams count only with `include_ads`, except in the metafile
 //! folder, where they always count toward allocation (`$UsnJrnl:$J`, `$Secure:$SDS` …).
 //! `$BadClus:$Bad` never counts (it is as long as the volume).
 //!
@@ -24,6 +25,7 @@ use sk_native::columns::NodeColumns;
 pub use sk_native::mft::build::{BADCLUS_RECORD, CYCLE_LIMIT, FIRST_USER_RECORD, ROOT_RECORD};
 use sk_native::mft::{BuildError, PseudoNames, TreeOptions, TreeSink, build_tree};
 pub use sk_native::mft::{MftTable, ScanStats, VolumeInfo as MftVolumeInfo};
+use sk_store::links::LinkRules;
 use sk_store::{Store, StoreBuilder, StoreError, StoreOptions};
 
 use crate::i18n::t;
@@ -171,6 +173,9 @@ pub fn table_to_store_with(
         .builder
         .ok_or(StoreError::Inconsistent("the build asked for no columns"))?
         .finish()?;
+    if !opts.count_links_each {
+        sk_store::links::settle_marked(&mut store.write(), &LinkRules::default());
+    }
     if report.cycles > 0 {
         tracing::warn!(
             "MFT: {} parent cycles broken (corrupt directory entries)",

@@ -15,6 +15,8 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::Ordering;
 
+use sk_native::columns::ino_key;
+
 use crate::store::{Nodes, Store, StoreBuilder, StoreOptions, Writer};
 use crate::types::*;
 
@@ -24,9 +26,8 @@ pub const COMPACT_RATIO: f64 = 0.25;
 pub const COMPACT_MIN: usize = 100_000;
 
 /// State a row carries over when it is copied to a new id (the attributes come from the new
-/// listing).
-const KEEP: u32 =
-    Flags::PENDING.0 | Flags::ACCESS_DENIED.0 | Flags::ERROR.0 | Flags::HARDLINK_DUP.0;
+/// listing); `HARDLINK_DUP` too while the name still is the same file.
+const KEEP: u32 = Flags::PENDING.0 | Flags::ACCESS_DENIED.0 | Flags::ERROR.0;
 
 /// What [`relist`] did to one folder.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -51,6 +52,9 @@ pub struct Relist {
     pub grown_by: Vec<i64>,
     /// rows marked `GONE` by this change
     pub gone: usize,
+    /// files that may have another name in the tree and gained or lost one here (their
+    /// `ino_key`s): which of their names counts is to be settled ([`crate::links::settle`])
+    pub links: Vec<u64>,
 }
 
 #[inline]
@@ -182,7 +186,8 @@ fn mark_gone(w: &mut Writer<'_>, ids: &[NodeId]) {
 /// Entries are matched by name (a name held twice pairs in listing order); a name that changed
 /// between file and folder counts as removed and added. New folders are `PENDING` (to be
 /// scanned) unless they are mount points. New files take `HARDLINK_DUP` from the batch, kept
-/// ones keep theirs.
+/// ones keep theirs unless the name is another file now. Which names of the files in
+/// [`Relist::links`] count is the caller's to settle, once every folder is listed.
 ///
 /// Kept entries change ids. While a scan runs, its queue names `PENDING` folders by id: do not
 /// relist a folder with a `PENDING` child before the scan is done (see [`can_relist`]).
@@ -236,6 +241,13 @@ pub fn relist(
         })
         .collect();
     let dead_below = descendants(w, &removed); // before anything moves
+    let is_file = |k: usize| batch.kind[k] == Kind::File as u8;
+    let mut links: Vec<u64> = removed
+        .iter()
+        .chain(&dead_below)
+        .filter(|&&i| w.kind(i) == Kind::File && w.nlink(i) > 1)
+        .map(|&i| ino_key(w.ino(i)))
+        .collect();
 
     let n0 = w.append_rows_unlinked(folder, batch)?;
     let mut out = Relist {
@@ -246,8 +258,14 @@ pub fn relist(
     };
     for (k, o) in kept_old.iter().enumerate() {
         let new = (n0 + k) as NodeId;
+        if batch.nlink[k] == 0 {
+            w.set_raw::<u16>(Col::Nlink, new, 1);
+        }
         let Some(old) = *o else {
             out.added.push(new);
+            if is_file(k) && batch.nlink[k] != 1 {
+                links.push(ino_key(batch.ino[k]));
+            }
             if batch.kind[k] == Kind::Dir as u8 && batch.flags[k] & Flags::MOUNT.0 == 0 {
                 out.pending.push(new);
                 let f = w.flags_raw(new) | Flags::PENDING.0;
@@ -257,8 +275,31 @@ pub fn relist(
         };
         out.moved_from.push(old);
         out.moved_to.push(new);
-        let f = w.flags_raw(new) | (w.flags_raw(old) & KEEP);
+        let (was, is) = (ino_key(w.ino(old)), ino_key(batch.ino[k]));
+        let same_file = was == is || was == 0 || is == 0;
+        let keep = if same_file {
+            KEEP | Flags::HARDLINK_DUP.0
+        } else {
+            KEEP
+        };
+        let f = w.flags_raw(new) | (w.flags_raw(old) & keep);
         w.set_raw::<u32>(Col::Flags, new, f);
+        if is_file(k) {
+            let (had, has) = (w.nlink(old), batch.nlink[k]);
+            if !same_file {
+                // the name is another file now (saved by writing a new one and renaming it)
+                if had > 1 {
+                    links.push(was);
+                }
+                if has != 1 {
+                    links.push(is);
+                }
+            } else if has == 0 {
+                w.set_raw::<u16>(Col::Nlink, new, had);
+            } else if has != had {
+                links.push(is); // names came or went elsewhere
+            }
+        }
         if w.is_dir(old) {
             let (s, c) = (w.child_start(old), w.child_count(old));
             w.set_raw::<i32>(Col::ChildStart, new, s);
@@ -316,6 +357,8 @@ pub fn relist(
         w.propagate(parent, delta);
     }
     w.touch();
+    links.retain(|&i| i != 0);
+    out.links = links;
     Ok(out)
 }
 

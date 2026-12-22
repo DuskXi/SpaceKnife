@@ -52,6 +52,7 @@ use std::time::{Duration, Instant};
 use common::{Arena, NativePath, RootOpts, StateOpts};
 use walk::{Ctx, Node};
 
+pub use crate::columns::ino_key;
 pub use common::{flag, kind};
 pub use links::LinkSet;
 pub use slots::ListingGate;
@@ -125,6 +126,8 @@ impl Prior {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RootOptions {
     /// POSIX: `st_dev` of the root; directories on another device are not entered (MOUNT).
+    /// Windows: any number that roots on the same volume share and others do not; the entries
+    /// carry it as their `dev` (hard links across roots, [`LinkSet`]).
     pub dev: u64,
     /// Windows: allocation = size rounded up to clusters (0 is treated as 1).
     pub cluster_size: i64,

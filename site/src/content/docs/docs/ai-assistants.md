@@ -37,7 +37,7 @@ The program is next to the app: see [Where the program is](../command-line/#wher
 | Tool | What it does |
 |---|---|
 | List drives | The drives of this computer with their size, used and free space |
-| Scan | Scans folders or drives (reading only) and waits for the result, up to 45 seconds unless the assistant asks for longer. On Windows it reads a whole drive from the MFT, much faster, when SpaceKnife already has administrator rights, and never asks for them: otherwise it lists every folder, and then a file with several hard links counts once per link (SpaceKnife says so in the result). An assistant's scans are not saved as snapshots, and network paths (`\\server\share`) are not scanned |
+| Scan | Scans folders or drives (reading only) and waits for the result, up to 45 seconds unless the assistant asks for longer. On Windows it reads a whole drive from the MFT, much faster, when SpaceKnife already has administrator rights, and never asks for them: otherwise it lists every folder. A file with several hard links counts once. An assistant's scans are not saved as snapshots, and network paths (`\\server\share`) are not scanned |
 | Scan status, List scans | A scan's progress or totals; the scans open now |
 | Describe | A path: its size, files and folders, the largest files, the space by file class, the largest items, and what SpaceKnife knows about the folder |
 | List children | A folder's items, largest first or by name |

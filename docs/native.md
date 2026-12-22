@@ -96,7 +96,7 @@ def parse_mft(data, record_size: int, cluster_size: int) -> MftTable:
 
 - 按父子关系做 BFS，保证每个目录的子项连续，一次 `NodeStore.from_columns`（新建的列直接接管，不再复制）+ 子树合计。
 - 记录 5 是根；元文件（记录 0–15 与 `$Extend` 树）放进伪目录 `$NTFS 元数据`；父项缺失、不是目录或成环的名字放进 `$孤立文件`（成环时每个环断开一个成员）。伪目录只在非空时创建，带 `Flag.VIRTUAL`；它们下面的项没有真实路径（`tree.node` / `tree.summary` 的 `on_disk = false`，界面禁用「在资源管理器中显示」和「加入删除篮」）。
-- 占用规则同硬扫描：目录与链接不占空间，同一文件的第二个及以后的名字标 `HARDLINK_DUP`；`ino` 是记录号。
+- 占用规则同硬扫描：目录与链接不占空间，同一文件只有路径排在最前的名字计入，其余标 `HARDLINK_DUP`（2.2）；`ino` 是记录号。
 - 备用数据流只在 `include_ads`（设置「扫描 NTFS 备用数据流」）时计入；元文件夹里的流总是计入占用（`$UsnJrnl:$J`、`$Secure:$SDS` 等）。例外是 `$BadClus:$Bad`：它和卷一样长、只映射坏簇，却不带稀疏标志，allocated size 等于整卷大小，所以从不计入（坏簇本身也不计）。
 - `consume=True`：调用方把表交出来，列在拷进节点顺序后立即释放（C: 级的表约 1 GB，建树峰值相应降低）。
 - 环：不经根可达的父链环里，每个环断开最小的那一行放进 `$孤立文件`；环长超过 4096 时（numpy 建树的标签传播到此为止）整个环的成员都断开。两种建树相同。
@@ -186,7 +186,12 @@ def scan_slice(
 - POSIX：`openat` + `getdents64`（Linux）/ `readdir`（macOS）+ `fstatat`，按 fd 相对路径遍历；不跨设备（除非 `cross_mounts`）；不跟随符号链接，调用内新发现的子目录用 `O_NOFOLLOW` 打开。
   - 路径达到 PATH_MAX 的文件夹（0.3.4）：`open()` 对 4,096 字节（macOS 1,024）及以上的路径报 ENAMETOOLONG，但文件夹在、能列。以前两个遍历器都把它记成列目录错误（「File name too long」），下面整个漏掉（独立参照遍历器逐项比对时发现，2026-10-22）。现在只在 ENAMETOOLONG 时退回 `open_long`（`worker.open_dir`）：按不超过 1,000 字节、在 `/` 处切开的若干段，每段 `openat` 相对上一段打开的文件夹；中间的段用 `O_PATH`（Linux；只要求搜索权限，与按完整路径解析相同，其他系统用 `O_RDONLY`），最后一段用原来的标志（`O_NOFOLLOW` 只管最后一个名字，与一次打开相同），中间的符号链接照样跟随。正常路径一次 `open()`，不多花。Windows 不同：NT 路径本身最长 32,767 个单位，见上。测试：`test_posix_folders_past_path_max_are_listed`（调用内发现的和作为任务交来的长路径文件夹，两个遍历器逐列一致）、Rust `paths_past_path_max_open_piece_by_piece`（双斜杠、中间的符号链接、错误码与一次打开相同）。
 - Linux 保留最后访问时间（`keep_access_time`，0.3.4）：目录打开后用 `fcntl(F_SETFL, O_NOATIME)` 补上 `O_NOATIME`，通过它列目录就不更新访问时间。内核只允许目录的属主和有 `CAP_FOWNER` 的进程这样做，别人被拒（EPERM），那个目录照旧列、访问时间照旧更新；打开后再设，不用事先知道属主，也不会多打开一次。`relatime`（大多数发行版的默认）下，一天里第一次扫描会改写所有一天没访问过的目录的 inode，Btrfs 上还要写时复制元数据、拆开快照之间共享的元数据。WSL 的根分区上 4.7 万个目录里 3.3 万个属于当前用户（家目录、uv 缓存），扫描家目录时几乎全部受益；系统目录属于 root，标准用户没有办法。测试（`test_listing_keeps_folder_access_times`）把测试目录的访问时间设成 2001 年再扫：默认选项一个都不变，关掉时都被改写（文件系统根本不更新访问时间时跳过）。macOS 没有对应的开关。
-- 硬链接只计一次（`LinkSet`，0.3.4）：扫描器把计过的 `(dev, ino)` 记在原生的 `LinkSet` 里，`mark(dev, ino, nlink, kind, flags)` 按切片顺序给后来者标 `HARDLINK_DUP`，与原来 `Scanner._fold` 里 Python 集合加逐项循环的结果逐项相同（随机数据与真实扫描两种等价性测试）；没有原生扩展时仍用 Python 集合。原来的循环每个多链接文件约 0.5 µs：WSL 根分区（60 万项，其中 16 万个文件有多个链接，uv 的缓存与各个虚拟环境共享）热缓存扫描中位数 0.37 s → 0.29 s。计在哪个名字上仍取决于先合并进来的是哪个，原生与 Python 遍历器顺序不同，所以真实目录比对（`test_native_scan_of_a_real_tree_matches_the_python_walker`）不比较这一项和由它决定的合计。
+- 硬链接只计一次，算在路径排在最前的那个名字上（逐级按文件夹名的字节比；MFT 的伪目录排在最后），硬扫描、MFT 扫描、实时监控都是这一条规则（UI-SPEC UI-W7-18）。分两步：
+  - 边扫边标：`LinkSet` 记下见过的 `(dev, ino)`，`mark` 按切片顺序给后来者标 `HARDLINK_DUP`，扫描中的合计就不多算；并行时谁先到不一定，所以它还记下有重复的 ino（`repeated`）。
+  - 扫描结束时 `sk_store::links::settle` 只看这些 ino，把计数挪到该算的那个名字上，合计按文件夹攒好再逐级上传。MFT 扫描在建树后做同一步（`settle_marked`）。监控每一批更新完也做一次，只管这一批里碰到的 ino：新建链接、删掉或改名计数的那个名字，都不用重扫。
+  - 识别用 `(dev, ino)`。Linux 和 macOS 用 `stat` 的，`nlink` 为 1 的不用记。Windows 用目录列表里的文件 ID（不多花系统调用），`dev` 是卷挂载点的哈希；列表不给链接数，写 `nlink = 0` 表示「不知道」，每个文件都要记：按记录号每 65,536 个一段的位图，800 万个文件约 1 MB。`settle` 之后 `nlink` 是树里找到的名字个数。`ino_key` 去掉文件 ID 高 16 位的序列号，和 MFT 扫描的记录号可比。
+  - 只对 NTFS 这样做：ReFS 的文件 ID 是 128 位，`ino` 放不下；WinBtrfs 的 ID 要先判断可不可信（见上）。这两种盘上的硬扫描仍然每个名字算一次。
+  - 实测（C:，1220 万项，2026-12-21）：硬扫描的合计从超过已用空间变成比它少 18.8 GB（MFT 扫描少 5.7 GB，差在无权访问的文件夹和元数据），`C:\Windows` 66.0 GB → 54.8 GB（MFT 扫描 54.9 GB）；用时 19.7 s → 20.9 s，MFT 建树 0.55 s → 0.82 s。
 - Linux 上的瓶颈（2026-10-22，WSL2 的 ext4 根分区，60 万项，16 个 vCPU）：热缓存约 0.3–0.4 s，列目录线程只忙 8–17%，主线程归并占 73–95%；线程数 4 / 8 / 16 / 32 用时没有差别（0.32–0.41 s），所以更快的 `fstatat`（例如只要所需字段的 `statx`）在热缓存下改变不了总用时。冷缓存（`drop_caches` 加清宿主机缓存）3.4–5.9 s，读 327 MB，列目录线程忙 83–91%，是读盘。原生与 Python 遍历器冷热各两遍逐个文件夹一致。
 - 名字编码同 worker.py（Windows surrogatepass，POSIX 原始字节等价的 surrogateescape）；非 ASCII 扩展名用 Python 自己的 `str.lower` 小写，避免 Unicode 版本差异。
 - 有意差异（未截断的切片与 worker 完全一致）：(1) 被预算截断的切片是「已列目录的先序子树」而不是 worker 的 DFS 前缀，引用仍然有效；每个线程按目录检查预算，`max_entries` 最多超出每线程一个目录。(2) Windows 上空的 FAT 根是空列表而不是错误。（名字以点或空格结尾的目录以前也在这里：Win32 会去掉结尾的点和空格，worker 按普通路径打开 `odd.` 列出的是旁边的 `odd`；0.3.4 起 worker 对这样的路径也加 `\\?\` 前缀，两边相同。）(3) Windows 上 NT 路径 32,763–32,767 个单位的目录，worker 报「系统找不到指定的路径」（`os.scandir` 在路径后加 `\*.*` 再交给 `FindFirstFileW`，超出上限）；原生列得出，32,767 时报错误 206。再长的两边都报错误 206。 (4) Windows 上只差大小写、按名字打不到的文件夹（输掉的那一个）、名字完全相同的（DUP）和名字里有路径不能有的字符的（BADNAME）：原生按文件 ID 打开并列出，worker 不能按 ID 打开，报 CASE、DUP、BADNAME 错误（见上「只差大小写的同名项」）。(5) Windows 本地 NTFS、ReFS、Btrfs 上，只有收尾那次目录查询才会报的错误（两次查询之间文件夹被删、被拒绝访问），原生不再报，列出此前读到的内容（见上「省掉收尾的目录查询」）。

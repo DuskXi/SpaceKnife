@@ -331,10 +331,19 @@ fn posix_links_hardlinks_and_denied() {
     }
 }
 
-#[cfg(unix)]
+/// Whether names of one file can be told here: everywhere but on Windows volumes other than NTFS
+/// (their listings give no usable file ids).
+fn links_are_known(dir: &Path) -> bool {
+    !cfg!(windows)
+        || sk_core::volume::volume_for(dir).is_ok_and(|v| v.fs_type.eq_ignore_ascii_case("NTFS"))
+}
+
 #[test]
 fn hard_links_count_once_in_many_slices_or_one() {
     let tmp = tempfile::tempdir().unwrap();
+    if !links_are_known(tmp.path()) {
+        return;
+    }
     let root = tmp.path().join("links");
     std::fs::create_dir_all(root.join("a")).unwrap();
     std::fs::create_dir_all(root.join("b/c")).unwrap();
@@ -362,6 +371,52 @@ fn hard_links_count_once_in_many_slices_or_one() {
             r.tot_size(s.roots()[0].node),
             (0..30).map(|i| 100 + i).sum::<i64>() + 7
         );
+        // the first path counts, in every scan; each name knows how many there are
+        for i in 0..30 {
+            let dup = |p: String| {
+                let n = find(&r, &root.join(p));
+                assert_eq!(r.nlink(n), 4);
+                r.flags(n).intersects(Flags::HARDLINK_DUP)
+            };
+            assert!(!dup(format!("a/f{i}")));
+            assert!(dup(format!("a/f{i}-again")));
+            assert!(dup(format!("b/g{i}")) && dup(format!("b/c/h{i}")));
+        }
+        assert_eq!(r.nlink(find(&r, &root.join("single"))), 1);
+    }
+}
+
+#[test]
+fn hard_links_across_roots_and_each_name_when_asked() {
+    let tmp = tempfile::tempdir().unwrap();
+    if !links_are_known(tmp.path()) {
+        return;
+    }
+    let (one, two) = (tmp.path().join("one"), tmp.path().join("two"));
+    std::fs::create_dir(&one).unwrap();
+    std::fs::create_dir(&two).unwrap();
+    std::fs::write(two.join("data"), vec![b'x'; 20_000]).unwrap();
+    std::fs::hard_link(two.join("data"), one.join("same")).unwrap();
+    let roots = [two.to_string_lossy(), one.to_string_lossy()];
+    for each in [false, true] {
+        let s = Scanner::new(
+            &roots,
+            ScanOptions {
+                count_links_each: each,
+                ..ScanOptions::default()
+            },
+        )
+        .unwrap();
+        run(&s);
+        let r = s.store().read();
+        assert_eq!(r.tot_size(0), if each { 40_000 } else { 20_000 });
+        assert_eq!(r.tot_size(find(&r, &one)), 20_000);
+        for name in [two.join("data"), one.join("same")] {
+            assert_eq!(
+                r.nlink(find(&r, &name)),
+                if each && cfg!(windows) { 1 } else { 2 }
+            );
+        }
     }
 }
 

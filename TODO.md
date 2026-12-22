@@ -201,25 +201,13 @@
 - [x] **保留访问时间在受保护的系统文件夹里不起作用**：`C:\Windows\WinSxS`、`DriverStore\FileRepository` 等只给 TrustedInstaller 写权限，管理员打开 `FILE_WRITE_ATTRIBUTES` 也被拒（系统盘上约 16% 的文件夹），硬扫描整个 C: 仍写 0.25–0.7 GB。不启用 `SeRestorePrivilege`（2026-10-22 用户决定）：这些文件夹照常列，关键是结果不能错、扫描要快，WinSxS 这类文件夹不占多数。
 - [x] Rust 单元测试（`cargo test --lib`，含 Windows 上相对打开的 ID 核对测试）在 CI 的 Python 任务里三个系统都跑（「Native unit tests」）。
 - [ ] WinBtrfs 上的硬扫描用时在约 1 s 和约 5.8 s（每次读 1.2 GB）之间跳，和开不开相对打开无关，看起来是 WinBtrfs 自己的缓存。查清楚是不是 `FileIdExtdDirectoryInformation` 让它多读了 inode。
-- [ ] **Windows 硬扫描的硬链接只计一次**（PLAN.md 的正确性要求，现在没做到）
-  - 现状：每行都是 `ino=0, nlink=1`，每个名字都算一次。本机 WinSxS 的情况：
-    - 每个名字都算：27.21 GiB；
-    - 同一文件只算一次：25.15 GiB；
-    - 其中与 System32 等共享：8.00 GiB（33,920 个文件）。
-  - 后果：整盘合计会多算 10 GiB 以上，可能超过卷的已用空间（违反 UI-W7-18 的验收）。删除篮在 Windows 硬扫描下也判断不了硬链接（docs/manage.md）。
-  - [ ] 原生遍历器把 `FileIdExtdDirectoryInformation` 已经给出的文件 ID 填进 `ino`，不多花系统调用。
-    - 注意 WinBtrfs（2026-10-22 实测）：它的 `FileIdExtdDirectoryInformation` 给每个子项填的都是被列目录自己的 ID（`usr` 下 bin、games、include 都是 `usr` 的 `…0775`），`FileIdBothDirectoryInformation` 和句柄上查到的 ID 才是对的。照搬就会把整个文件夹当成同一个文件的硬链接。相对打开已经按「一次列表里两个子目录同一 ID」识别它并改用 FileIdBoth（`win.rs` `shares_ids`），硬链接要用同一份判断；文件之间的重复 ID 本来就可能是硬链接，只能从子目录判断。
-  - [ ] 没有 nlink，要自己找重复：扫描结束时按 `ino` 排序（870 万项约 70 MB、1 秒量级），或者边扫边找；然后修正 `HARDLINK_DUP` 和各级合计。内存按 docs/memory.md 估算。
-  - [ ] 三种扫描统一归属规则。现在：
-    - MFT 快扫：算在 MFT 记录里第一个名字上；
-    - POSIX 硬扫描：算在先合并进来的那个上，并行时每次可能不同。
-    - 改为都按 UI-SPEC 待定 15 的建议，算在路径字典序最小的那一处，三种扫描结果一致。
-  - [ ] 测试要覆盖：跨文件夹的硬链接、同一文件夹里的多个名字、扫描中途新增的链接；整盘合计不超过已用空间。
+- [x] **Windows 硬扫描的硬链接只计一次**（2026-12-22，docs/native.md 2.2）：用目录列表里已有的文件 ID，不多花系统调用；硬扫描、MFT 扫描和三个平台的实时监控统一算在路径排在最前的名字上。
+  - [ ] ReFS 盘：文件 ID 是 128 位，`ino`（64 位）放不下，要先想好怎么存。
+  - [ ] WinBtrfs 盘：`FileIdExtdDirectoryInformation` 的 ID 不可信（每个子项填的都是被列目录自己的 ID），`FileIdBothDirectoryInformation` 的才对；要用相对打开的同一份判断（`win.rs` `shares_ids`），并在真的 WinBtrfs 盘上核对。
 - [ ] **文件夹的独占 / 共享占用**
   - 像 DISM `/AnalyzeComponentStore` 那样分开显示。本机 WinSxS：独占 17.15 GiB，与别处共享 8.00 GiB。
   - 范围：硬链接，加上块共享（ReFS 块克隆、Btrfs reflink、APFS clone、NTFS 重复数据删除）。口径和上面「索引扫描调研」「重复文件检测」里的独占大小一致。
   - [ ] 先做设计调研：各文件系统用什么接口拿到共享 / 私有的大小、要不要提权、每个文件多花多少；每个文件夹的独占部分怎样高效算（每组共享的文件求最近公共祖先）；详情面板、树图提示和删除篮怎么显示。结论写进 docs/。
-  - 依赖上一项（硬链接只计一次）。
 - [x] **Linux 硬扫描不改目录的访问时间**（0.3.4：打开后 `fcntl(F_SETFL, O_NOATIME)`，被拒照旧；测试见 docs/native.md 2.2）
   - 做法：目录属于当前用户（父目录列表里有 `st_uid`）或有 `CAP_FOWNER`（提权助手）时，用 `O_NOATIME` 打开；被拒就照旧打开。
   - 为什么要做：`relatime` 下每个目录每天最多写一次，但一天里的第一次扫描会改写自己所有目录的 inode。Btrfs 上更新访问时间还要写时复制元数据，并拆开快照之间共享的元数据。

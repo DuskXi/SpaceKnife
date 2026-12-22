@@ -125,12 +125,13 @@ fn store_values() {
         )
     );
     assert_eq!(s.ino(node(&s, "docs/big.iso")), 66);
+    // of a file's names the one whose path sorts first counts, not the record's first name
     assert!(
-        !s.flags(node(&s, "hl-a.bin"))
+        s.flags(node(&s, "hl-a.bin"))
             .intersects(Flags::HARDLINK_DUP)
     );
     assert!(
-        s.flags(node(&s, "docs/hl-b.bin"))
+        !s.flags(node(&s, "docs/hl-b.bin"))
             .intersects(Flags::HARDLINK_DUP)
     );
     assert!(

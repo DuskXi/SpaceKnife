@@ -6,7 +6,6 @@ pub use crate::columns::{flag, kind};
 /// Per-root options (worker.RootOptions).
 #[derive(Clone, Debug)]
 pub struct RootOpts {
-    #[cfg_attr(windows, allow(dead_code))]
     pub dev: u64,
     /// Read by the Windows lister only (allocation estimated from the size).
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -97,6 +96,7 @@ pub struct Row {
     pub ctime: u32,
     pub atime: u32,
     pub ino: u64,
+    /// Names the file has; 0: the listing gives its id but not their number (NTFS).
     pub nlink: u16,
     pub dev: u64,
     /// Byte length of the raw (not yet lowercased) extension at the end of the name; 0 = id 0.

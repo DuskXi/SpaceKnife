@@ -676,9 +676,9 @@ pub fn summary(
             .is_some_and(|v| v.fs_type.to_uppercase() == "NTFS")
     });
     if !method.mft && ntfs {
-        // hard scan on Windows: explain the accounting limits honestly
+        // hard scan on Windows: what it can't see
         lines.push(Text::styled(
-            t("说明：这是硬扫描。NTFS 的硬链接按每个链接计入，占用按簇推算；扫整个本地 NTFS 卷时加 --mft 改用 MFT 快速扫描，会给出精确值（需要管理员权限）。"),
+            t("说明：这是硬扫描。扫整个本地 NTFS 卷时可以加 --mft 改用 MFT 快速扫描，无权访问的文件夹和 NTFS 元数据也会算进来（需要管理员权限）。"),
             MUTED,
         ));
     }
@@ -894,7 +894,8 @@ pub fn top_table(r: &Nodes, node: NodeId, limit: usize, depth: usize, title: &st
     table
 }
 
-/// The `limit` largest files of the whole store (by allocation; ties: the earlier node first).
+/// The `limit` largest files of the whole store (by allocation; ties: the earlier node first). A
+/// file with several hard links is there once, by the name that counts.
 pub fn largest(r: &Nodes, limit: usize) -> Vec<NodeId> {
     if limit == 0 {
         return Vec::new();
@@ -906,7 +907,7 @@ pub fn largest(r: &Nodes, limit: usize) -> Vec<NodeId> {
     let mut heap: BinaryHeap<std::cmp::Reverse<(i64, std::cmp::Reverse<NodeId>)>> =
         BinaryHeap::with_capacity(limit + 1);
     for (i, (&k, &a)) in kinds.iter().zip(allocs).enumerate() {
-        if k != file {
+        if k != file || r.flags(i as NodeId).intersects(Flags::HARDLINK_DUP) {
             continue;
         }
         let key = (a, std::cmp::Reverse(i as NodeId));

@@ -99,7 +99,7 @@ cancelled: bool
 ```
 
 The columns are exactly the node store's `ENTRY_COLUMNS` (`kind flags size alloc mtime ctime atime
-ino nlink`) plus `dev` (for hard links), names and extension ids: the store can `extend_from_slice`
+ino nlink`, where nlink 0 means a listing that does not say, on NTFS) plus `dev` (for hard links), names and extension ids: the store can `extend_from_slice`
 each column. `Entries::names()` iterates names, `name_offsets()` gives the offsets.
 `SliceResult::append(other)` concatenates slices (worker.merge_slices: refs shifted, one extension
 table).
@@ -126,7 +126,11 @@ are listed up to a cap, past that they are errors with `messages::CAP`. The othe
   tests check they agree).
 - `LinkSet` — `(dev, ino)` of hard-linked files already counted, across slices:
   `mark(&dev, &ino, &nlink, &kind, &mut flags) -> usize` or `mark_entries(&mut Entries)` sets
-  `HARDLINK_DUP` on every repeat (panics if the columns differ in length); `len`, `contains`.
+  `HARDLINK_DUP` on every repeat (panics if the columns differ in length); a file with `nlink` 1 is
+  not kept, one with 0 (not known) is. `repeated` gives the inos seen more than once, for
+  `sk_store::links` to choose which name counts; `len`, `contains`, `clear`.
+- `ino_key(ino)` — what names the file in an `ino`: on Windows the record number, without the
+  sequence number a listing's file id has above it.
 - `lower_ext(&[u8]) -> Vec<u8>` — Python's `str.lower()` on extension bytes.
 - `Entries::map_ext(&[u16])` — moves the extension ids onto another table (a store's; ids past
   the map become 0).
