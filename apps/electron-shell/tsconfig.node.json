@@ -15,5 +15,5 @@
     "composite": true,
     "noEmit": true
   },
-  "include": ["electron.vite.config.ts", "vitest.config.ts", "src/main/**/*", "src/preload/**/*", "../desktop/app/shared/*.ts"]
+  "include": ["electron.vite.config.ts", "vitest.config.ts", "vitest.setup.ts", "src/main/**/*", "src/preload/**/*", "../desktop/app/shared/*.ts"]
 }
