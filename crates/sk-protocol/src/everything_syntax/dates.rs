@@ -130,7 +130,7 @@ fn year(y: i64) -> Span {
 }
 
 fn month(y: i64, m: i64) -> Option<Span> {
-    if !(1..=12).contains(&m) {
+    if y < 1 || !(1..=12).contains(&m) {
         return None;
     }
     let first = days(y, m, 1);
@@ -138,7 +138,8 @@ fn month(y: i64, m: i64) -> Option<Span> {
 }
 
 fn day(y: i64, m: i64, d: i64) -> Option<i64> {
-    ((1..=12).contains(&m) && (1..=month_days(y, m)).contains(&d)).then(|| days(y, m, d) * DAY)
+    (y >= 1 && (1..=12).contains(&m) && (1..=month_days(y, m)).contains(&d))
+        .then(|| days(y, m, d) * DAY)
 }
 
 // --------------------------------------------------------------------------- reading
@@ -460,6 +461,8 @@ fn back(months: i32, secs: i64) -> String {
 /// The largest stretch of time that has a name and starts at `at`.
 pub(super) fn starting(at: Moment) -> Option<String> {
     match at {
+        // years have four digits: what follows 9999 has no name
+        Moment::Civil(t) if civil(t.div_euclid(DAY)).0 > 9999 => None,
         Moment::Civil(t) => FORMS
             .iter()
             .find_map(|f| f(t))

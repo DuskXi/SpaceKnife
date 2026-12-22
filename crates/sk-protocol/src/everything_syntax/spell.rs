@@ -4,7 +4,9 @@
 use super::dates;
 use super::words::{Mark, macro_of};
 use crate::filter::{AgeField, AttrName, Bound, BoundOp, TagColor};
-use crate::filter_expr::{Expr, Moment, NumField, Side, Text, TextKind};
+use crate::filter_expr::{
+    Expr, Moment, NumField, Side, Text, TextKind, folder_pattern, is_drive, is_literal,
+};
 use crate::filter_syntax::{SIZE_CANON, format_lower, format_upper, is_space};
 
 /// What the surrounding list is about.
@@ -74,16 +76,18 @@ fn folders_only(e: &Expr) -> bool {
     )
 }
 
-/// The members of an "and", one after the other.
-fn list(l: &[Expr], scope: Scope) -> String {
+/// The members of an "and", one after the other, and whether they came down to one term.
+fn list(l: &[Expr], scope: Scope) -> (String, bool) {
     let (own, lent) = l
         .iter()
         .map(texts)
         .fold((false, false), |a, b| (a.0 | b.0, a.1 | b.1));
     if scope == Scope::Plain && own && !lent {
-        return format!("file: {}", pieces(l, Scope::Of(Mark::File)).join(" "));
+        let p = pieces(l, Scope::Of(Mark::File));
+        return (format!("file: {}", p.join(" ")), false);
     }
-    pieces(l, scope).join(" ")
+    let p = pieces(l, scope);
+    (p.join(" "), p.len() == 1)
 }
 
 /// The members of an "and", those that share a spelling joined, in order.
@@ -204,12 +208,8 @@ pub(super) fn member(e: &Expr, scope: Scope, at: At) -> String {
         Expr::All => "*".to_owned(),
         Expr::None => "!*".to_owned(),
         Expr::And(l) => {
-            let s = list(l, scope);
-            if at == At::Alone || pieces(l, scope).len() == 1 && !s.starts_with("file: ") {
-                s
-            } else {
-                shut(s)
-            }
+            let (s, one) = list(l, scope);
+            if at == At::Alone || one { s } else { shut(s) }
         }
         Expr::Or(l) => alternatives(l, scope).join("|"),
         Expr::Not(x) => format!("!{}", member(x, scope, At::Operand)),
@@ -259,11 +259,12 @@ pub(super) fn member(e: &Expr, scope: Scope, at: At) -> String {
 /// `ancestor:`: in the folder with exactly this path.
 pub(super) fn ancestor(e: &Expr) -> Option<String> {
     match e {
-        Expr::Text(t)
-            if t.path && !t.case && t.kind == TextKind::Glob && is_literal(&t.pattern) =>
-        {
+        Expr::Text(t) if t.path && !t.case && t.is_exact() => {
             let p = unescape(&t.pattern);
-            Some(format!("ancestor:{}", folder_text(p.trim_end_matches('/'))))
+            let folder = p.trim_end_matches('/');
+            // only what `ancestor:` reads as this very path
+            (is_full_path(&p) && folder_pattern(folder) == t.pattern)
+                .then(|| format!("ancestor:{}", folder_text(folder)))
         }
         _ => None,
     }
@@ -321,7 +322,7 @@ pub(super) fn text(t: &Text) -> String {
             }
         }
         TextKind::Glob => {
-            let implied = |s: &str| if path_like(&unescape(s)) { "" } else { "path:" };
+            let implied = |s: &str| if glob_is_path(s) { "" } else { "path:" };
             if let Some(inner) = p.strip_prefix("**").and_then(|x| x.strip_suffix("**"))
                 && is_literal(inner)
             {
@@ -330,6 +331,7 @@ pub(super) fn text(t: &Text) -> String {
             } else if let Some(rest) = p.strip_prefix("**/")
                 && !is_literal(rest)
                 && !rest.is_empty()
+                && from_any_folder(rest) == *p
             {
                 out.push_str(implied(rest));
                 out.push_str(&glob_text(rest, true));
@@ -342,18 +344,27 @@ pub(super) fn text(t: &Text) -> String {
     out
 }
 
-/// A pattern without wildcards, not empty.
-pub(super) fn is_literal(p: &str) -> bool {
-    let mut chars = p.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            // what looked like a wildcard before a cut is an escaped one
-            '\\' if chars.next().is_none() => return false,
-            '*' | '?' => return false,
-            _ => {}
-        }
+/// The pattern of a path with wildcards that says nothing of where it starts: from the start of
+/// any folder's name to the end of the path.
+pub(super) fn from_any_folder(p: &str) -> String {
+    // `**\\` also stands for nothing
+    let p = p.trim_start_matches("**/").trim_start_matches("/**/");
+    let p = match p.strip_prefix('/') {
+        Some(rest) if rest.starts_with("**") => rest,
+        _ => p,
+    };
+    if p.starts_with("**") {
+        p.to_owned()
+    } else if p.starts_with('/') {
+        format!("**{p}")
+    } else {
+        format!("**/{p}")
     }
-    !p.is_empty()
+}
+
+/// A path from its drive or from `/`.
+pub(super) fn is_full_path(p: &str) -> bool {
+    p.starts_with('/') || starts_with_drive(p) && (p.len() == 2 || p[2..].starts_with('/'))
 }
 
 pub(super) fn unescape(p: &str) -> String {
@@ -371,6 +382,19 @@ pub(super) fn unescape(p: &str) -> String {
 /// A text that is a path by the look of it: a separator in it, or a drive before it.
 pub(super) fn path_like(s: &str) -> bool {
     s.contains('/') || starts_with_drive(s)
+}
+
+/// The same for a pattern, where `\\/` is no separator.
+fn glob_is_path(p: &str) -> bool {
+    let mut chars = p.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '/' => return true,
+            '\\' => _ = chars.next(),
+            _ => {}
+        }
+    }
+    starts_with_drive(p)
 }
 
 pub(super) fn starts_with_drive(s: &str) -> bool {
@@ -468,7 +492,7 @@ pub(super) fn glob_text(p: &str, path: bool) -> String {
 
 /// The full path of a folder: a drive and the root with their separator.
 pub(super) fn folder_text(p: &str) -> String {
-    if p.is_empty() || p.ends_with(':') {
+    if p.is_empty() || is_drive(p) {
         plain(&format!("{p}/"), true)
     } else {
         plain(p, true)

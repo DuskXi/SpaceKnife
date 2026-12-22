@@ -340,17 +340,23 @@ fn contains_exact(name: &[u8], lit: &[u8]) -> bool {
 }
 
 /// A literal text standing as a word of its own: no letter, digit or `_` right before or after it.
+/// In a path, `/` is the separator.
 #[derive(Clone, Debug)]
 pub struct Word {
     toks: Vec<Tok>,
 }
 
 impl Word {
-    pub fn new(text: &str, case: bool) -> Word {
+    pub fn new(text: &str, path: bool, case: bool) -> Word {
         let ascii = text.is_ascii();
         let mut toks = Vec::new();
-        text.chars()
-            .for_each(|ch| push_char(&mut toks, ch, ascii, case));
+        for ch in text.chars() {
+            if path && ch == '/' {
+                toks.push(Tok::Sep);
+            } else {
+                push_char(&mut toks, ch, ascii, case);
+            }
+        }
         Word { toks }
     }
 
@@ -910,7 +916,7 @@ mod tests {
 
     #[test]
     fn words() {
-        let m = |t: &str, name: &str| Word::new(t, false).matches(name.as_bytes());
+        let m = |t: &str, name: &str| Word::new(t, false, false).matches(name.as_bytes());
         for name in ["foo", "foo bar.txt", "a-FOO.d", "(foo)", "x foofoo foo"] {
             assert!(m("foo", name), "{name}");
         }
@@ -918,7 +924,7 @@ mod tests {
             assert!(!m("foo", name), "{name}");
         }
         assert!(m("报告", "报告 2024") && !m("报告", "报告书"));
-        assert!(!Word::new("Foo", true).matches(b"foo"));
+        assert!(!Word::new("Foo", false, true).matches(b"foo"));
     }
 
     #[test]

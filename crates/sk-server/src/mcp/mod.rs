@@ -1509,7 +1509,7 @@ fn matches(
         {
             continue;
         }
-        let whole = n != top && result.whole_folder(&nodes, n);
+        let whole = n != top && result.whole_folder(n);
         if result.matched[i] || whole {
             found += 1;
             if by_name {

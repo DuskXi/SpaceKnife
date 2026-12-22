@@ -114,6 +114,9 @@ pub struct FilterResult {
     /// folders of `folder_hit` in the subtree, the folder itself included; empty for SKF 1, which
     /// counts files only
     pub folders: Vec<u32>,
+    /// a folder of `folder_hit` with nothing left out: every file in it matches, or it holds none
+    /// (empty for SKF 1)
+    whole: Vec<bool>,
     pub elapsed_s: f64,
 }
 
@@ -146,12 +149,8 @@ impl FilterResult {
 
     /// `node` is a matching folder and every file in it matches (an empty one too): the folder as
     /// a whole is the match.
-    pub fn whole_folder(&self, nodes: &Nodes, node: NodeId) -> bool {
-        let i = node as usize;
-        !self.folders.is_empty()
-            && i < self.n
-            && self.folder_hit[i]
-            && self.count[i] as i64 >= nodes.tot_files(node) as i64
+    pub fn whole_folder(&self, node: NodeId) -> bool {
+        self.whole.get(node as usize).copied().unwrap_or(false)
     }
 }
 
@@ -250,8 +249,9 @@ enum Cond<'a> {
     Any(Vec<Cond<'a>>),
     Not(Box<Cond<'a>>),
     Col(Vec<bool>),
-    /// the column's value of the node's parent
-    OfParent(Vec<bool>),
+    /// the column's value of the node's parent; and the scan roots whose parent, which is not in
+    /// the scan, has it
+    OfParent(Vec<bool>, Vec<usize>),
     /// `flags & mask == want`
     Flags {
         mask: u32,
@@ -611,17 +611,31 @@ impl<'a> Eval<'a> {
             h.add(&dirs, false);
         }
         for e in list {
-            if let Expr::InFolder(inner) = e
-                && files
-            {
-                let folders = self.folders(inner);
-                if let Some(h) = hits.as_deref_mut() {
-                    h.add(&folders, sure);
-                }
-                match &mut lift {
-                    Some(l) => or_into(l, &folders),
-                    None => lift = Some(folders),
-                }
+            let Expr::InFolder(inner) = e else {
+                continue;
+            };
+            let mut folders = self.folders(inner);
+            if files && let Some(h) = hits.as_deref_mut() {
+                h.add(&folders, sure);
+            }
+            let inside = self.roots_inside(inner);
+            for &r in &inside {
+                folders[r] = true;
+            }
+            if !files {
+                // a folder is in the folders above it, not in itself
+                down(&self.order, self.parent, &mut folders);
+                let parent = self.parent;
+                out.par_iter_mut()
+                    .enumerate()
+                    .with_min_len(1 << 14)
+                    .for_each(|(i, o)| *o |= parent[i] > 0 && folders[parent[i] as usize]);
+                inside.iter().for_each(|&r| out[r] = true);
+                continue;
+            }
+            match &mut lift {
+                Some(l) => or_into(l, &folders),
+                None => lift = Some(folders),
             }
         }
         if let Some(mut l) = lift {
@@ -645,6 +659,26 @@ impl<'a> Eval<'a> {
             .with_min_len(1 << 14)
             .for_each(|(i, o)| *o = kind[i] == Kind::Dir as u8 && self.holds(&cond, i, false));
         out
+    }
+
+    /// The scan roots in the one folder `expr` gives the full path of (`ancestor:`), where that
+    /// folder is above them and so not in the scan.
+    fn roots_inside(&self, expr: &Expr) -> Vec<usize> {
+        match expr {
+            Expr::Text(t) if t.path && t.is_exact() => {
+                let m = Matcher::new(t);
+                self.roots_where(|root| paths_above(root).any(|p| m.matches(p)))
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The scan roots whose stored path meets `want`.
+    fn roots_where(&self, want: impl Fn(&[u8]) -> bool) -> Vec<usize> {
+        (self.nodes.roots())
+            .filter(|&r| (r as usize) < self.n && want(self.nodes.name_bytes(r)))
+            .map(|r| r as usize)
+            .collect()
     }
 
     fn plan(&self, expr: &Expr, files: bool, mut hits: Option<(&mut Hits, bool)>) -> Cond<'a> {
@@ -727,8 +761,11 @@ impl<'a> Eval<'a> {
             &Expr::NoTime(field) => Cond::NoTime(self.times(field)),
             Expr::Parent(path) => {
                 let mut dirs = vec![false; self.n];
-                self.path_into(&Matcher::folder(path), &mut dirs, true);
-                Cond::OfParent(dirs)
+                let folder = Matcher::folder(path);
+                self.path_into(&folder, &mut dirs, true);
+                let roots =
+                    self.roots_where(|r| paths_above(r).last().is_some_and(|p| folder.matches(p)));
+                Cond::OfParent(dirs, roots)
             }
         }
     }
@@ -805,7 +842,10 @@ impl<'a> Eval<'a> {
             Cond::Any(l) => l.iter().any(|c| self.holds(c, i, file)),
             Cond::Not(c) => !self.holds(c, i, file),
             Cond::Col(v) => v[i],
-            Cond::OfParent(v) => self.parent[i] > 0 && v[self.parent[i] as usize],
+            Cond::OfParent(v, roots) => match self.parent[i] {
+                p if p > 0 => v[p as usize],
+                _ => roots.contains(&i),
+            },
             Cond::Flags { mask, want } => self.nodes.flags_raw(i as NodeId) & mask == *want,
             Cond::Reparse => {
                 self.kind[i] == Kind::Link as u8
@@ -893,6 +933,19 @@ fn folders_above(root: &[u8]) -> i64 {
     (parts - top).max(0)
 }
 
+/// The paths of the folders a scan root is in, as stored, from the top (`C:\a\b` → `C:\`, `C:\a`).
+fn paths_above(root: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let sep = |b: u8| b == b'/' || (cfg!(windows) && b == b'\\');
+    let end = root.iter().rposition(|&b| !sep(b)).map_or(0, |i| i + 1);
+    let share = root.len() > 2 && sep(root[0]) && sep(root[1]);
+    let from = if share { 2 } else { 0 };
+    (from..end).filter(move |&i| sep(root[i])).map(move |i| {
+        // a drive and `/` keep their separator
+        let top = i == 0 || (cfg!(windows) && i == 2 && root[1] == b':');
+        &root[..i + usize::from(top)]
+    })
+}
+
 fn or_into(a: &mut [bool], b: &[bool]) {
     a.par_iter_mut()
         .zip(b.par_iter())
@@ -964,7 +1017,7 @@ pub fn evaluate_query(nodes: &Nodes, query: &Query, ctx: &FilterContext) -> Filt
     });
     let Hits { maybe, sure } = hits;
     let mut folder_hit = maybe.unwrap_or_else(|| vec![false; n]);
-    let mut folders = Vec::new();
+    let (mut folders, mut whole) = (Vec::new(), Vec::new());
     if query.syntax == FilterSyntax::Skf {
         // its folder masks are bold wherever they match
         if let Some(sure) = &sure {
@@ -979,12 +1032,34 @@ pub fn evaluate_query(nodes: &Nodes, query: &Query, ctx: &FilterContext) -> Filt
         if let Some(sure) = &sure {
             or_into(&mut folder_hit, sure);
         }
-        folders = folder_hit.iter().map(|&h| u32::from(h)).collect();
-        ev.order.up(n, |i| {
-            if folders[i] != 0 && parent[i] >= 0 {
-                folders[parent[i] as usize] += folders[i];
-            }
-        });
+        folders = vec![0; n];
+        whole = vec![false; n];
+        if folder_hit.par_iter().any(|&h| h) {
+            // `whole` is first: holds an item that does not match
+            folders
+                .par_iter_mut()
+                .zip(whole.par_iter_mut())
+                .enumerate()
+                .with_min_len(1 << 14)
+                .for_each(|(i, (f, w))| {
+                    *f = u32::from(folder_hit[i]);
+                    *w = is_leaf(ev.kind[i])
+                        && !matched[i]
+                        && flags[i].load(Relaxed) & Flags::GONE.bits() == 0;
+                });
+            ev.order.up(n, |i| {
+                if parent[i] >= 0 {
+                    let p = parent[i] as usize;
+                    folders[p] += folders[i];
+                    whole[p] |= whole[i];
+                }
+            });
+            whole
+                .par_iter_mut()
+                .zip(folder_hit.par_iter())
+                .with_min_len(1 << 14)
+                .for_each(|(w, &hit)| *w = hit && !*w);
+        }
     }
     FilterResult {
         n,
@@ -994,6 +1069,7 @@ pub fn evaluate_query(nodes: &Nodes, query: &Query, ctx: &FilterContext) -> Filt
         size,
         folder_hit,
         folders,
+        whole,
         elapsed_s: t0.elapsed().as_secs_f64(),
     }
 }

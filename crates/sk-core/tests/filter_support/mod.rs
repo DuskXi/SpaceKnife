@@ -336,6 +336,14 @@ pub enum Reading {
     Folder,
 }
 
+/// The path of a condition that names one folder in full.
+fn full_path(e: &Expr) -> Option<String> {
+    match e {
+        Expr::Text(t) if t.path && t.is_exact() && !t.case => Some(t.pattern.replace('\\', "")),
+        _ => None,
+    }
+}
+
 pub struct Table {
     pub items: Vec<Item>,
     /// the entries of each folder
@@ -450,7 +458,9 @@ impl Table {
                 })
             }
             TextKind::Regex => {
-                let native = it.path.replace('/', std::path::MAIN_SEPARATOR_STR);
+                // a regular expression sees the separators of the system the path is from
+                let windows = it.path.as_bytes().get(1) == Some(&b':');
+                let native = it.path.replace('/', if windows { "\\" } else { "/" });
                 regex
                     .as_ref()
                     .unwrap()
@@ -518,6 +528,14 @@ impl Table {
                 .rsplit_once('/')
                 .is_some_and(|(up, _)| up.to_lowercase() == p.to_lowercase()),
             Expr::Child(t) => self.kids[i].iter().any(|&c| self.own_text(t, c)),
+            // one folder by its full path, which may be above the scan root
+            Expr::InFolder(e) if how == Reading::Files && full_path(e).is_some() => {
+                let folder = full_path(e).unwrap();
+                let path = it.path.to_lowercase();
+                path != folder
+                    && path.starts_with(&folder)
+                    && (folder.ends_with('/') || path[folder.len()..].starts_with('/'))
+            }
             Expr::InFolder(e) => match how {
                 Reading::Items => it.dir && self.holds(e, i, Reading::Folder),
                 Reading::Folder => self.holds(e, i, how),

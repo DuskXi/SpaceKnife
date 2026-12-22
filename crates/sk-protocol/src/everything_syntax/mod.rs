@@ -16,7 +16,10 @@ use dates::{BadDate, Span};
 use words::{Function, Mark, Modifier, Name};
 
 use crate::filter::*;
-use crate::filter_expr::{Expr, NumField, Query, REGEX_SIZE_LIMIT, Side, Text, TextKind};
+use crate::filter_expr::{
+    Expr, NumField, Query, REGEX_SIZE_LIMIT, Side, Text, TextKind, folder_pattern, is_drive,
+    is_literal,
+};
 use crate::filter_syntax::{
     CompiledVocab, MAX_BYTES, SIZE_UNITS, TAG_WORDS, U16, casefold, is_space,
 };
@@ -432,31 +435,48 @@ impl<'v> Parser<'v> {
         }
     }
 
-    fn brackets(&mut self, mods: Mods) -> Ast {
-        let from = self.p;
-        self.token(TokenKind::Separator, (from, from + 1));
-        self.p += 1;
-        self.depth += 1;
-        if self.depth > MAX_DEPTH {
-            if self.depth == MAX_DEPTH + 1 {
-                let at = (from, from + 1);
-                self.report(
-                    Severity::Error,
-                    FilterErrorCode::TooComplex,
-                    at,
-                    at,
-                    Vec::new(),
-                );
-            }
-            // no deeper: skip to the end
-            self.p = self.t.len();
+    /// One level deeper. False when there are too many: that is reported, and the rest skipped.
+    fn enter(&mut self) -> bool {
+        if self.depth < MAX_DEPTH {
+            self.depth += 1;
+            return true;
+        }
+        if !self.too_deep {
+            let at = (self.p, self.p + 1);
+            let code = FilterErrorCode::TooComplex;
+            self.report(Severity::Error, code, at, at, Vec::new());
             self.too_deep = true;
-            self.depth -= 1;
+        }
+        self.p = self.t.len();
+        false
+    }
+
+    /// What follows a prefix in its term, a `!` or a group too: `zip:live`, `ww:!a`.
+    fn nested(&mut self, mods: Mods) -> R<Ast> {
+        if !self.enter() {
+            return Err(Fail);
+        }
+        let term = self.term;
+        let a = self.operand(mods);
+        self.term = term;
+        self.depth -= 1;
+        match a {
+            Ast::Missing => Err(Fail),
+            a => Ok(a),
+        }
+    }
+
+    fn brackets(&mut self, mods: Mods) -> Ast {
+        let (from, term) = (self.p, self.term);
+        self.token(TokenKind::Separator, (from, from + 1));
+        if !self.enter() {
             return Ast::Missing;
         }
+        self.p += 1;
         let inner = self.list(mods);
         self.depth -= 1;
-        if self.peek() == Some('>') {
+        let closed = self.peek() == Some('>');
+        if closed {
             self.token(TokenKind::Separator, (self.p, self.p + 1));
             self.p += 1;
         } else if !self.too_deep && !self.cursor_in((from, self.p)) {
@@ -470,7 +490,28 @@ impl<'v> Parser<'v> {
                 Vec::new(),
             );
         }
-        Ast::Group(Box::new(inner))
+        // with nothing in it yet, or only what is unfinished itself, the group is unfinished too
+        let typing = self.cursor.is_some_and(|c| {
+            if closed {
+                from < c && c < self.p
+            } else {
+                from <= c
+            }
+        });
+        match &inner {
+            Ast::List(l) if l.is_empty() && typing => {
+                self.pending = Some(PendingCond {
+                    category: Some(Category::Name),
+                    start: self.u16.to16(term),
+                    end: self.u16.to16(self.p),
+                });
+                Ast::Missing
+            }
+            Ast::List(l) if !l.is_empty() && l.iter().all(|a| matches!(a, Ast::Missing)) => {
+                Ast::Missing
+            }
+            _ => Ast::Group(Box::new(inner)),
+        }
     }
 
     // ------------------------------------------------------------- terms
@@ -530,13 +571,8 @@ impl<'v> Parser<'v> {
                     if self.at_end_of_term() {
                         return Ok(Ast::Mark(m, at, None));
                     }
-                    let term = self.term;
-                    let a = self.operand(mods);
-                    self.term = term;
-                    return match a {
-                        Ast::Missing => Err(Fail),
-                        a => Ok(Ast::Mark(m, at, Some(Box::new(a)))),
-                    };
+                    let a = self.nested(mods)?;
+                    return Ok(Ast::Mark(m, at, Some(Box::new(a))));
                 }
                 Name::Modifier(m) => {
                     match m {
@@ -608,24 +644,13 @@ impl<'v> Parser<'v> {
                         return Ok(leaf);
                     }
                     // `audio:live` is `<audio: live>`
-                    let term = self.term;
-                    let rest = self.operand(mods);
-                    self.term = term;
-                    return match rest {
-                        Ast::Missing => Err(Fail),
-                        rest => Ok(Ast::Group(Box::new(Ast::List(vec![leaf, rest])))),
-                    };
+                    let rest = self.nested(mods)?;
+                    return Ok(Ast::Group(Box::new(Ast::List(vec![leaf, rest]))));
                 }
             }
             if self.peek() == Some('!') {
                 // `case:!Foo`: not a name that starts with `!`
-                let term = self.term;
-                let a = self.operand(mods);
-                self.term = term;
-                return match a {
-                    Ast::Missing => Err(Fail),
-                    a => Ok(a),
-                };
+                return self.nested(mods);
             }
         }
         // a function or modifiers on a group: on each condition in it
@@ -769,13 +794,18 @@ impl<'v> Parser<'v> {
 
     // ------------------------------------------------------------- texts
 
-    fn text(&mut self, mods: Mods) -> R<Leaf> {
-        let from = self.p;
+    /// Count a condition that every name or path has to be read for.
+    fn count_text(&mut self, at: At) -> R<()> {
         self.texts += 1;
         if self.texts > MAX_TEXTS {
-            let at = (from, self.term_end());
             return Err(self.fail(FilterErrorCode::TooComplex, at, Vec::new(), None));
         }
+        Ok(())
+    }
+
+    fn text(&mut self, mods: Mods) -> R<Leaf> {
+        let from = self.p;
+        self.count_text((from, self.term_end()))?;
         let child = mods.function == Some(Function::Child);
         let category = if child {
             Category::Folder
@@ -917,9 +947,15 @@ impl<'v> Parser<'v> {
         let any = if path { "**" } else { "*" };
         let tidy = |p: String| tidy(p, path);
         let anchored = mods.whole || (mods.start && mods.end);
-        let literal = spell::is_literal(&p);
-        if path && anchored && literal && p.len() > 1 && p.ends_with('/') && !p.ends_with(":/") {
-            p.pop(); // the folder itself
+        let literal = is_literal(&p);
+        if path && anchored && literal {
+            // the folder itself
+            let ends = chars.iter().rev().take_while(|c| sep(c)).count();
+            for _ in 0..ends {
+                if p.len() > 1 && !is_drive(&p[..p.len() - 1]) {
+                    p.pop();
+                }
+            }
         }
         let pattern = if anchored {
             p
@@ -930,20 +966,7 @@ impl<'v> Parser<'v> {
         } else if literal {
             format!("{any}{p}{any}")
         } else if path {
-            // from the start of any folder's name to the end of the path
-            // `**\\` also stands for nothing
-            let p = p.trim_start_matches("**/").trim_start_matches("/**/");
-            let p = match p.strip_prefix('/') {
-                Some(rest) if rest.starts_with("**") => rest,
-                _ => p,
-            };
-            if p.starts_with("**") {
-                p.to_owned()
-            } else if p.starts_with('/') {
-                format!("**{p}")
-            } else {
-                format!("**/{p}")
-            }
+            spell::from_any_folder(&p)
         } else {
             p
         };
@@ -1076,6 +1099,10 @@ impl<'v> Parser<'v> {
                 false,
                 *at,
             )?;
+            // the others are looked up by extension, all in one go
+            if t.case || !is_literal(&t.pattern) {
+                self.count_text(*at)?;
+            }
             out.push(Expr::Text(Text {
                 pattern: format!("*.{}", t.pattern),
                 own: true,
@@ -1246,28 +1273,19 @@ impl<'v> Parser<'v> {
             let unfinished = Some(Category::Path);
             return Err(self.fail(FilterErrorCode::Incomplete, at, Vec::new(), unfinished));
         }
-        let drive = spell::starts_with_drive(&p) && (p.len() == 2 || p[2..].starts_with('/'));
-        if !p.starts_with('/') && !drive || p.contains(['*', '?']) {
+        let wild = chars.iter().any(|c| "*?".contains(c.c) && !c.literal);
+        if !spell::is_full_path(&p) || wild {
             let unfinished = (p.len() < 3).then_some(Category::Path);
             return Err(self.fail(FilterErrorCode::NeedFullPath, at, Vec::new(), unfinished));
         }
+        self.count_text(at)?;
         let p = p.trim_end_matches('/').to_owned();
         if f == Function::Parent {
             return Ok(Leaf::Any(Expr::Parent(p)));
         }
-        let mut pattern = String::new();
-        for c in p.chars() {
-            if c == '\\' {
-                pattern.push('\\');
-            }
-            pattern.push(c);
-        }
-        if p.is_empty() || p.ends_with(':') {
-            pattern.push('/');
-        }
         Ok(Leaf::Any(Expr::in_folder(Expr::Text(Text {
             kind: TextKind::Glob,
-            pattern,
+            pattern: folder_pattern(&p),
             path: true,
             case: false,
             own: true,
@@ -1530,11 +1548,12 @@ impl<'v> Parser<'v> {
             return;
         }
         let from = s.rfind("..").map_or(0, |i| i + 2);
-        let typed = s[from..].to_lowercase();
+        let typed = &s[from..];
         if typed.starts_with(|c: char| c.is_ascii_digit()) {
             return;
         }
         let at = (at.1 - typed.chars().count(), at.1);
+        let typed = typed.to_lowercase();
         let list = dates::OFFERED
             .iter()
             .filter(|w| w.starts_with(&typed))
@@ -1803,7 +1822,9 @@ impl Amount {
                     step,
                     scale,
                 };
-                num(Some(self.at_least()), Some(next.below()))
+                // nothing is larger than the largest number that can be written
+                let hi = Some(next.below()).filter(|&hi| hi <= MAX_BYTES);
+                num(Some(self.at_least()), hi)
             }
             Amount::Word(lo, hi) => num(Some(lo), hi),
         }

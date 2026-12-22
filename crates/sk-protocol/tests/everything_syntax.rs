@@ -393,6 +393,13 @@ fn unfinished_conditions_under_the_caret() {
         ("foo child:", "foo"),
         ("foo parent:c", "foo"),
         ("foo <bar baz", "<bar baz> foo"),
+        // a group with nothing finished in it says nothing yet
+        ("foo !<", "foo"),
+        ("foo !<<", "foo"),
+        ("foo|<", "foo"),
+        ("foo !<size:>", "foo"),
+        ("foo folder:<", "foo"),
+        ("foo !<bar size:", "foo !bar"),
         ("<foo|size:>", "foo"),
     ] {
         let p = typed(text);
@@ -406,6 +413,11 @@ fn unfinished_conditions_under_the_caret() {
         (pending.category, pending.start, pending.end),
         (Some(Category::Age), 10, 18)
     );
+    // between the two brackets
+    let p = CompiledVocab::builtin().parse_everything("foo !<>", Some(6));
+    let pending = p.pending.unwrap();
+    assert_eq!((pending.start, pending.end), (4, 7));
+    assert_eq!(p.query.unwrap().canonical, "foo");
     // elsewhere the caret does not excuse anything
     let p = CompiledVocab::builtin().parse_everything("size: foo", Some(9));
     assert_eq!(errors(&p).len(), 1);
@@ -578,6 +590,133 @@ fn check_canonical(text: &str, p: &FilterParse) {
     };
     assert_eq!(r.canonical, q.canonical, "{text:?}");
     assert_eq!(r.expr, q.expr, "{text:?} -> {:?}", q.canonical);
+}
+
+/// Nesting has a limit whatever it is made of, and what is within it stays quick.
+#[test]
+fn deep_nesting() {
+    let deep =
+        |open: &str, close: &str, n: usize| format!("{}a{}", open.repeat(n), close.repeat(n));
+    for text in [
+        deep("<", ">", 65),
+        deep("zip:", "", 2_000),
+        deep("ww:!", "", 2_000),
+        deep("folder:", "", 2_000),
+        deep("empty:!<", ">", 1_000),
+        deep("case:<", ">", 1_000),
+    ] {
+        let p = parse(&text);
+        let codes: Vec<_> = p.diagnostics.iter().map(|d| d.code).collect();
+        assert_eq!(codes, [FilterErrorCode::TooComplex], "{}", &text[..40]);
+    }
+    let started = std::time::Instant::now();
+    for (open, close) in [
+        ("<", ">"),
+        ("!<b ", ">"),
+        ("b|<c ", ">"),
+        ("<b|", ">"),
+        ("b <c|", ">"),
+        ("file:!<b ", ">"),
+        ("folder:!<b|", ">"),
+    ] {
+        // every prefix with a group after it is a level more
+        let text = deep(open, close, 30);
+        let p = parse(&text);
+        assert!(p.query.is_some(), "{text}: {:?}", p.diagnostics);
+        check_canonical(&text, &p);
+    }
+    assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+}
+
+/// Conditions that need every name or path read are counted wherever they come from.
+#[test]
+fn how_many_texts() {
+    let codes = |text: &str| -> Vec<FilterErrorCode> {
+        let mut v: Vec<_> = parse(text).diagnostics.iter().map(|d| d.code).collect();
+        v.dedup();
+        v
+    };
+    for (one, sep) in [("a", " "), ("parent:c:\\a", "|"), ("ancestor:\\a", "|")] {
+        assert_eq!(codes(&vec![one; 128].join(sep)), []);
+        let more = codes(&vec![one; 129].join(sep));
+        assert_eq!(more, [FilterErrorCode::TooComplex], "{one}");
+    }
+    let list = vec!["a"; 200].join(";");
+    assert_eq!(codes(&format!("ext:{list}")), []);
+    let more = codes(&format!("case:ext:{list}"));
+    assert_eq!(more, [FilterErrorCode::TooComplex]);
+}
+
+/// Spellings found by review that did not read back, or read back as something else.
+#[test]
+fn spellings_that_read_back() {
+    for (text, want) in [
+        ("folder:wfn:photos\\2024", "folder:wfn:path:photos\\2024"),
+        ("folder:wfn:C:\\a", "ancestor:c:\\a"),
+        ("folder:wfn:C:\\a&ast:b", "ancestor:c:\\a&ast:b"),
+        ("parent:\\a&quest:", "parent:\\a&quest:"),
+        ("dm:>9999", "dm:>9999"),
+        ("dm:<=9999", "dm:<=9999"),
+        ("size:4096pb", "size:>=4096pb"),
+        ("size:>4096pb", "size:>4096pb"),
+        ("wfn:**\\**\\foo*", "wfn:path:**\\**\\foo*"),
+        ("wfn:path:**\\**foo*", "wfn:path:**\\**foo*"),
+        ("wfn:**\\foo*", "path:foo*"),
+        ("path:a&#47:b*", "path:a&#47:b*"),
+        ("wfn:x\\a&#47:", "wfn:path:x\\a&#47:"),
+        ("ancestor:\\a:\\", "ancestor:\"\\a:\""),
+    ] {
+        let p = parse(text);
+        assert!(p.query.is_some(), "{text:?}: {:?}", p.diagnostics);
+        check_canonical(text, &p);
+        assert_eq!(p.query.unwrap().canonical, want, "{text:?}");
+    }
+    for text in ["dm:00000101", "dm:000005", "dm:0000"] {
+        let p = parse(text);
+        assert_eq!(errors(&p)[0].0, FilterErrorCode::BadDate, "{text}");
+    }
+    // a letter whose lower case is two
+    typed("dm:İİİİ");
+}
+
+/// Paths and patterns of every shape under every modifier.
+#[test]
+fn random_patterns_have_one_spelling() {
+    const MODS: &[&str] = &[
+        "",
+        "",
+        "wfn:",
+        "path:",
+        "case:",
+        "startwith:",
+        "endwith:",
+        "ww:",
+        "folder:",
+        "file:",
+        "nowildcards:",
+        "ancestor:",
+        "parent:",
+        "ext:",
+        "child:",
+    ];
+    const BITS: &[&str] = &[
+        "*", "**", "?", "\\", "/", "a", "B", ".", "c:", "&ast:", "&quest:", "&#92:", "&#47:",
+        "&#58:", "\"", "\" \"", "İ", "foo",
+    ];
+    let mut rng = Rng(0xfeed);
+    let mut read = 0;
+    for _ in 0..40_000 {
+        let mods: String = (0..rng.below(3)).map(|_| rng.pick(MODS)).collect();
+        let n = 1 + rng.below(7);
+        let body: String = (0..n).map(|_| rng.pick(BITS)).collect();
+        let text = mods + &body;
+        let p = parse(&text);
+        read += usize::from(p.query.is_some());
+        check_well_formed(&text, &p);
+        check_canonical(&text, &p);
+        check_well_formed(&text, &typed(&text));
+    }
+    assert!(read > 10_000, "{read}");
 }
 
 #[test]

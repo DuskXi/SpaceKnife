@@ -50,6 +50,47 @@ impl Text {
             own: true,
         }
     }
+
+    /// One name or path, written in full.
+    pub fn is_exact(&self) -> bool {
+        self.kind == TextKind::Glob && is_literal(&self.pattern)
+    }
+}
+
+/// A glob without wildcards, not empty.
+pub fn is_literal(p: &str) -> bool {
+    let mut chars = p.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            // what looked like a wildcard before a cut is an escaped one
+            '\\' if chars.next().is_none() => return false,
+            '*' | '?' => return false,
+            _ => {}
+        }
+    }
+    !p.is_empty()
+}
+
+/// The path pattern of exactly this folder (`/` separators, none at the end; "" is `/`, `c:` the
+/// drive).
+pub fn folder_pattern(path: &str) -> String {
+    let mut p = String::with_capacity(path.len() + 4);
+    for c in path.chars() {
+        if matches!(c, '*' | '?' | '\\') {
+            p.push('\\');
+        }
+        p.push(c);
+    }
+    // a drive and `/` are stored with their separator
+    if p.is_empty() || is_drive(&p) {
+        p.push('/');
+    }
+    p
+}
+
+/// `C:`
+pub fn is_drive(p: &str) -> bool {
+    matches!(p.as_bytes(), [letter, b':'] if letter.is_ascii_alphabetic())
 }
 
 /// Integer properties.

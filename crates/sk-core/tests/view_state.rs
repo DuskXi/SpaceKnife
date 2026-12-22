@@ -846,6 +846,45 @@ fn empty_folders_are_listed() {
     check_totals(&v);
 }
 
+/// A folder that is a match as a whole is one row: nothing in it is listed again.
+#[test]
+fn whole_folders_hide_the_empty_ones_in_them() {
+    let none = || S::D(Vec::new());
+    let spec = dir([
+        (
+            "temp",
+            dir([
+                ("temp", none()),
+                ("x.bin", S::F(5000)),
+                ("deep", dir([("temp", dir([("temp", none())]))])),
+            ]),
+        ),
+        ("other", dir([("temp", dir([("temp", none())]))])),
+        ("y.bin", S::F(9000)),
+    ]);
+    let mut v = plain(&spec, &[]);
+    let listed = |v: &View| {
+        let mut l: Vec<(u32, i64)> = result_rows(v).iter().map(|r| (r.node, r.count)).collect();
+        l.sort();
+        l
+    };
+    searched(&mut v, "folder:temp");
+    let mut want = [(node(&v, "temp"), 1), (node(&v, "other/temp"), 0)];
+    want.sort();
+    assert_eq!(listed(&v), want);
+    check_totals(&v);
+    // inside it, what it holds is listed
+    v.zoom_to_node(node(&v, "temp"));
+    v.render();
+    let mut want = [
+        (node(&v, "temp/x.bin"), 1),
+        (node(&v, "temp/temp"), 0),
+        (node(&v, "temp/deep/temp"), 0),
+    ];
+    want.sort();
+    assert_eq!(listed(&v), want);
+}
+
 #[test]
 fn rows_inside_an_aggregate_zoom() {
     let mut v = results_view();

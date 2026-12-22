@@ -21,7 +21,8 @@ fn parse(text: &str) -> FilterParse {
 }
 
 fn query(text: &str) -> Query {
-    let p = parse(text);
+    let above = ROOT.rsplit_once(['\\', '/']).unwrap().0;
+    let p = parse(&text.replace("@\\..", above).replace('@', ROOT));
     p.query
         .unwrap_or_else(|| panic!("{text:?}: {:?}", p.diagnostics))
 }
@@ -54,6 +55,29 @@ fn check(nodes: &Nodes, tags: &[u8], table: &Table, text: &str) {
     // an empty one
     let hits: Vec<usize> = (1..nodes.len()).filter(|&i| res.folder_hit[i]).collect();
     assert_eq!(res.folder_total(0), hits.len() as i64, "{text}");
+    // a folder is the match as a whole when no item in it is left out
+    let mut partly = vec![false; nodes.len()];
+    for (it, _) in table
+        .items
+        .iter()
+        .zip(&want)
+        .filter(|(it, w)| !it.dir && !**w)
+    {
+        let mut up = it.parent;
+        while let Some(p) = up {
+            partly[p] = true;
+            up = table.items[p].parent;
+        }
+    }
+    for (i, partly) in partly.into_iter().enumerate() {
+        let whole = res.folder_hit[i] && !partly;
+        assert_eq!(
+            res.whole_folder(i as NodeId),
+            whole,
+            "{text}: {}",
+            table.items[i].path
+        );
+    }
     for &i in &hits {
         assert!(table.items[i].dir);
         assert!(
@@ -107,7 +131,17 @@ const ANY: &[&str] = &[
     "path:regex:\"temp\"",
     "len:>8",
     "depth:<=5",
-    "ancestor:C:\\Data\\Scan Root\\temp",
+    "ww:a\\x",
+    "path:ww:program",
+    // `@`: the scan root
+    "ancestor:\"@\"",
+    "ancestor:\"@\\temp\"",
+    "ancestor:\"@\\a\\b\"",
+    "ancestor:\"@\\..\"",
+    "ancestor:\\elsewhere",
+    "parent:\"@\"",
+    "parent:\"@\\temp\"",
+    "parent:\"@\\..\"",
 ];
 const FILES: &[&str] = &[
     "ext:txt",
@@ -280,7 +314,7 @@ fn folders_that_match() {
         (
             names(&|i| r.matched[i]).join(" "),
             names(&|i| r.folder_hit[i]).join(" "),
-            names(&|i| r.whole_folder(&nodes, i as NodeId)).join(" "),
+            names(&|i| r.whole_folder(i as NodeId)).join(" "),
         )
     };
     let hits = "/app/node_modules /node_modules";

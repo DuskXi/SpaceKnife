@@ -1,6 +1,6 @@
 //! One compiled name or path condition.
 
-use sk_protocol::filter_expr::{Text, TextKind};
+use sk_protocol::filter_expr::{Text, TextKind, folder_pattern};
 
 use super::names::{Glob, Word};
 
@@ -17,7 +17,7 @@ impl Matcher {
         match t.kind {
             TextKind::Glob if t.path => Matcher::Glob(Glob::path(&t.pattern, t.case)),
             TextKind::Glob => Matcher::Glob(Glob::name(&t.pattern, t.case)),
-            TextKind::Word => Matcher::Word(Word::new(&t.pattern, t.case)),
+            TextKind::Word => Matcher::Word(Word::new(&t.pattern, t.path, t.case)),
             TextKind::Regex => Matcher::Regex(
                 regex::bytes::RegexBuilder::new(&t.pattern)
                     .case_insensitive(!t.case)
@@ -30,18 +30,7 @@ impl Matcher {
 
     /// The folder with this full path (`/` separators, no trailing one; `C:` is the drive).
     pub fn folder(path: &str) -> Matcher {
-        let mut p = String::with_capacity(path.len() + 4);
-        for c in path.chars() {
-            if matches!(c, '*' | '?' | '\\') {
-                p.push('\\');
-            }
-            p.push(c);
-        }
-        // a drive and `/` are stored with their separator
-        if p.is_empty() || p.ends_with(':') {
-            p.push('/');
-        }
-        Matcher::Glob(Glob::path(&p, false))
+        Matcher::Glob(Glob::path(&folder_pattern(path), false))
     }
 
     pub fn matches(&self, text: &[u8]) -> bool {
