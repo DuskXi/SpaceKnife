@@ -40,18 +40,20 @@
 # Linux：在断了真网的容器里（docker/Dockerfile，docker/linux.sh）
 docker build -t sk-plugin-probe:24.04 docker && bash docker/build.sh
 
+# Linux 上的 Electron：同一个容器，SKP_ELECTRON_ARGS="--no-sandbox --disable-gpu"，--shell electron --exe <electron>
+
 node judge.mjs <结果目录>                       # 对照表
 node judge.mjs <结果目录> --detail raw-full-probes
 node dos.mjs <结果目录>                         # 捣乱测试
 ```
 
-2026-12-22 的结果在 `results/`（`judge.mjs` 和 `dos.mjs` 的输出）：Windows 11 + WebView2 159、Ubuntu 24.04 容器 + WebKitGTK 2.52.6、Windows 上的 Electron 44.9.3。跑的时候机器上还有别的重活，延迟的数字只看量级。
+2026-12-22 的结果在 `results/`（`judge.mjs` 和 `dos.mjs` 的输出）：Windows 11 + WebView2 159、Ubuntu 24.04 容器 + WebKitGTK 2.52.6、Electron 44.9.3（Windows，和 Linux 容器里 `--no-sandbox`）。跑的时候机器上还有别的重活，延迟的数字只看量级。
 
 macOS 只能在 CI 上跑：`.github/workflows/plugin-isolation.yml`（推送这个分支时触发）。
 
 ## 没弄清的
 
-- Electron：插件进程被强行结束，或 Worker 还在空转时关掉插件，之后程序退出偶尔卡住（约三次一次，和网络日志无关）。主界面一直正常，只是 `app.exit()` 不返回。原因没查。
+- Electron：插件进程被强行结束，或 Worker 还在空转时关掉插件，之后程序退出偶尔卡住（Windows 上约三次一次，和网络日志无关；Linux 上 24 次没有出现）。主界面一直正常，只是 `app.exit()` 不返回。原因没查。
 - Linux 上 Ubuntu 的 WebKitGTK 没有编进 WebRTC，别的发行版若编进去，要在那里重测。
 
 ## 踩过的坑
