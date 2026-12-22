@@ -21,8 +21,8 @@ concurrency:
 
 env:
   SKP_LAN: "1" # 非回环的诱饵：只在一次性的 CI 机器上开
-  # 第二轮只跑独立视图的探针（第一轮的全套在运行 51074310607）
-  ONLY: ${{ inputs.only || 'raw-open-probes,raw-cutonly-probes,raw-strict-probes,raw-guard-probes,raw-cut-probes,raw-full-probes,raw-full-gesture,raw-full-hang,iframe-strict-probes' }}
+  # 第三轮：当场结束进程的刷消息（全套在运行 51074310607，每一层拆开看在 51083216060）
+  ONLY: ${{ inputs.only || 'raw-full-flood,raw-full-hang,raw-full-mem,raw-full-probes' }}
 
 jobs:
   probe:

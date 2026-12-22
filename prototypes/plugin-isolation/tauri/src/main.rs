@@ -367,6 +367,38 @@ fn plugin_view(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// 在主线程上、插件自己的消息回调里调用：立刻结束它的网页进程，不拆视图。
+fn stop_process_now() -> String {
+    #[cfg(target_os = "linux")]
+    return RAW.with(|r| {
+        use webkit2gtk::WebViewExt as _;
+        use wry::WebViewExtUnix as _;
+        r.borrow().as_ref().map(|v| v.webview().terminate_web_process());
+        "terminate_web_process".into()
+    });
+    #[cfg(target_os = "macos")]
+    return RAW.with(|r| {
+        use objc2::{msg_send, sel};
+        use wry::WebViewExtMacOS as _;
+        unsafe extern "C" {
+            fn kill(pid: i32, sig: i32) -> i32;
+        }
+        let r = r.borrow();
+        let Some(v) = r.as_ref() else { return "没有视图".into() };
+        unsafe {
+            let w = v.webview();
+            let has: bool = msg_send![&*w, respondsToSelector: sel!(_webProcessIdentifier)];
+            if !has {
+                return "没有 _webProcessIdentifier".into();
+            }
+            let pid: i32 = msg_send![&*w, _webProcessIdentifier];
+            format!("kill {pid} → {}", if pid > 1 { kill(pid, 9) } else { -1 })
+        }
+    });
+    #[cfg(windows)]
+    return "只排队拆视图".into();
+}
+
 static STOPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 fn over_budget(bytes: usize) -> bool {
     static WINDOW: Mutex<(u64, usize)> = Mutex::new((0, 0));
@@ -399,7 +431,8 @@ fn raw_view(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         // 消息都排在主线程上，收的一方慢不下来：一秒里超过 16 MB 就把这个插件关掉
         if cfg().variant == "full" && over_budget(req.body().len()) {
             if !STOPPED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                ev("note", json!("消息太多，宿主关掉了插件"));
+                // 当场结束它的网页进程：「拆掉视图」要排在已经到的一长串消息后面（慢的 Mac 上等过 15 秒）
+                ev("note", json!(format!("消息太多，宿主关掉了插件：{}", stop_process_now())));
                 let a = for_stop.clone();
                 // 不能在它自己的回调里拆它：换个线程排回主线程
                 std::thread::spawn(move || kill(&a));
