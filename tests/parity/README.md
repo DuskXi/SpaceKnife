@@ -175,6 +175,9 @@ built-in insight rule `posix-temp` (`/tmp`, `/var/tmp`, `/private/tmp`, `/privat
 fixture of the goldens is a temporary file, and `compare` gives that note as a change's reason
 ("Temporary files"). A fixture outside those paths has no reason.
 
+On Windows the temp folder may be on another NTFS drive than the recording's C: (the replayer takes
+that drive for it), as long as its path ends like the system's: `TEMP=G:\work\AppData\Local\Temp`.
+
 CI's Linux job makes an ext4 with the recording's hash seed (`mkfs.ext4 -E hash_seed=…`,
 `.github/workflows/ci.yml`), mounts it at `/tmp/sk-parity` and sets `SPACEKNIFE_PARITY_TMP` to
 it; Windows needs nothing (NTFS). On the machine the Linux goldens were recorded on (WSL's ext4)
