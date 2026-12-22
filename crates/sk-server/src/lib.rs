@@ -18,6 +18,7 @@ pub mod ops_service;
 pub mod rpc;
 pub mod scans;
 pub mod session;
+pub mod tools;
 pub mod topics;
 pub mod updates;
 pub mod util;

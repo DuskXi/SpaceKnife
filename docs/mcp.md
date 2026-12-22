@@ -2,7 +2,7 @@
 
 SpaceKnife 通过 [MCP](https://modelcontextprotocol.io)（Model Context Protocol）把扫描结果交给 AI 助手：Claude Desktop、Claude Code、Cursor、VS Code 等支持 MCP 的客户端可以让 AI 扫描文件夹和磁盘、查看哪里占了空间、用过滤语法查找、找出 SpaceKnife 认得出能清理的文件夹（缓存、临时文件、构建产物……，附带说明和清理方式）。**通过 MCP 删除不了任何东西**：最多是在应用内把项放进删除篮，看不看、删不删由用户在应用里决定。
 
-实现在 `crates/sk-server/src/mcp/`（工具层 `mod.rs`，应用内服务器 `http.rs`）和 `crates/sk-server/src/cli/mcp.rs`。协议本身（版本协商、两种传输、会话）用官方 Rust SDK（`rmcp`）。
+工具本身在 `crates/sk-server/src/tools/`，不依赖 MCP（将来的插件用同一份，见 [plugins.md](plugins.md)）；MCP 这一层在 `crates/sk-server/src/mcp/`（协议 `mod.rs`，应用内服务器 `http.rs`）和 `crates/sk-server/src/cli/mcp.rs`。协议本身（版本协商、两种传输、会话）用官方 Rust SDK（`rmcp`）。
 
 ## 1. 两种接入方式
 
