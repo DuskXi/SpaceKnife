@@ -1,4 +1,6 @@
-//! Palette recents (UI-W4-08): path jumps per scan target, filters shared by all.
+//! Palette recents (UI-W4-08): path jumps per scan target, filters shared by all. Filters of the
+//! Everything syntax are a list of their own in the file: versions that know one syntax leave them
+//! out instead of reading them as something else.
 //!
 //! Kept newest first, without duplicates (running an entry again moves it to the front), in one
 //! JSON file in the data directory. Writes go through a temporary file and an atomic rename.
@@ -8,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use sk_protocol::filter::FilterSyntax;
 use sk_protocol::palette::RecentKind;
 
 /// Entries kept per list.
@@ -17,6 +20,8 @@ pub const KEEP: usize = 50;
 pub struct Entry {
     pub kind: RecentKind,
     pub text: String,
+    /// of a filter
+    pub syntax: FilterSyntax,
     /// unix seconds, strictly increasing
     pub at: f64,
 }
@@ -35,6 +40,8 @@ struct Payload {
     jumps: BTreeMap<String, Vec<Item>>,
     #[serde(default)]
     filters: Vec<Item>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    everything_filters: Vec<Item>,
 }
 
 #[derive(Default)]
@@ -86,6 +93,7 @@ impl Recents {
         let entry = Entry {
             kind: RecentKind::Jump,
             text: path.to_owned(),
+            syntax: FilterSyntax::Skf,
             at,
         };
         st.jumps.insert(
@@ -95,7 +103,7 @@ impl Recents {
         save(&self.file, &st)
     }
 
-    pub fn add_filter(&self, text: &str) -> std::io::Result<()> {
+    pub fn add_filter(&self, syntax: FilterSyntax, text: &str) -> std::io::Result<()> {
         let mut st = self.state.lock();
         let at = now(&mut st);
         let items = std::mem::take(&mut st.filters);
@@ -104,9 +112,10 @@ impl Recents {
             Entry {
                 kind: RecentKind::Filter,
                 text: text.to_owned(),
+                syntax,
                 at,
             },
-            |e| e.text != text,
+            |e| e.text != text || e.syntax != syntax,
         );
         save(&self.file, &st)
     }
@@ -163,17 +172,29 @@ fn load(file: &Path) -> State {
             .map(|i| Entry {
                 kind,
                 text: i.text,
+                syntax: FilterSyntax::Skf,
                 at: i.at,
             })
             .collect()
     };
+    let mut filters = entries(RecentKind::Filter, data.filters);
+    filters.extend(
+        entries(RecentKind::Filter, data.everything_filters)
+            .into_iter()
+            .map(|e| Entry {
+                syntax: FilterSyntax::Everything,
+                ..e
+            }),
+    );
+    filters.sort_by(|a, b| b.at.total_cmp(&a.at));
+    filters.truncate(KEEP);
     State {
         jumps: data
             .jumps
             .into_iter()
             .map(|(k, v)| (k, entries(RecentKind::Jump, v)))
             .collect(),
-        filters: entries(RecentKind::Filter, data.filters),
+        filters,
         last: 0.0,
     }
 }
@@ -183,6 +204,10 @@ fn save(file: &Path, st: &State) -> std::io::Result<()> {
         text: e.text.clone(),
         at: e.at,
     };
+    let of = |syntax| {
+        let l = st.filters.iter().filter(|e| e.syntax == syntax);
+        l.map(item).collect()
+    };
     let payload = Payload {
         version: 1,
         jumps: st
@@ -191,7 +216,8 @@ fn save(file: &Path, st: &State) -> std::io::Result<()> {
             .filter(|(_, v)| !v.is_empty())
             .map(|(k, v)| (k.clone(), v.iter().map(item).collect()))
             .collect(),
-        filters: st.filters.iter().map(item).collect(),
+        filters: of(FilterSyntax::Skf),
+        everything_filters: of(FilterSyntax::Everything),
     };
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;

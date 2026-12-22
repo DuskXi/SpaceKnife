@@ -4,7 +4,8 @@
 //! in a collapsed folder, a "N small items" / "+N items" block, or under a sliver too small to draw
 //! are grouped into the visible block that holds them (the last kind: one "rest" row for the zoom
 //! root). Every match below the zoom root lands in exactly one row, so the rows add up to the
-//! frame totals.
+//! frame totals. A folder that matches as a whole (Everything syntax: by its name, or a `folder:`
+//! condition) is one row, whatever is drawn in it; one that holds no files is a row of its own.
 
 use std::sync::Arc;
 
@@ -79,12 +80,25 @@ pub fn result_rows(view: &View) -> Vec<ResultEntry> {
     }
     // undrawn nodes belong to the nearest drawn ancestor; nodes outside the zoom root stay -1
     let parent = nodes.parents();
+    let folders = !res.folders.is_empty();
+    let mut within = vec![false; if folders { n } else { 0 }]; // in a folder that is one row
     Order::of(&nodes, n).down(n, |i| {
+        let p = parent[i];
+        if folders && p >= 0 && within[p as usize] {
+            owner[i] = owner[p as usize];
+            within[i] = true;
+            return;
+        }
         if owner[i] < 0 {
-            let p = parent[i];
             if p >= 0 {
                 owner[i] = owner[p as usize];
             }
+        } else if folders {
+            let r = owner[i];
+            within[i] = r != rest
+                && draw.kind[r as usize] <= kind::PENDING
+                && res.count[i] > 0
+                && res.whole_folder(&nodes, i as NodeId);
         }
     });
     // group the matches by their row: (row, count, alloc, size, first match)
@@ -98,6 +112,24 @@ pub fn result_rows(view: &View) -> Vec<ResultEntry> {
         }
     }
     let mut out = Vec::with_capacity(groups.len());
+    if folders {
+        // matching folders without files have no size, so nothing of them is drawn
+        for (i, &o) in owner.iter().enumerate() {
+            if o >= 0 && res.folder_hit[i] && res.count[i] == 0 {
+                let node = i as NodeId;
+                out.push(ResultEntry {
+                    key: node,
+                    node,
+                    kind: ResultKind::Folder,
+                    name: nodes.name_printable(node).into_owned(),
+                    count: 0,
+                    alloc: 0,
+                    size: 0,
+                    parent: nodes.parent(node).max(0) as NodeId,
+                });
+            }
+        }
+    }
     for (row, (count, alloc, size, first)) in groups {
         if row == rest {
             out.push(ResultEntry {

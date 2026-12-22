@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "01c5d17e72d5bbe5";
+export const SCHEMA_HASH = "604aa15bed6976ce";
 
 export interface AgeCond {
   end: number;
@@ -598,10 +598,16 @@ export interface FilterInfo {
   alloc: number;
   diagnostics: FilterDiagnostic[];
   files: number;
+  /**
+   * Everything syntax: the folders that match (by name, or a `folder:` condition); what is in
+   * them counts in `files`
+   */
+  folders: number;
   mode: "dim" | "hide";
   size: number;
   /** The text has errors; the previous valid filter is still shown */
   stale: boolean;
+  syntax: "skf" | "everything";
   text: string;
 }
 
@@ -1047,6 +1053,8 @@ export interface PaletteDirect {
   kind: "filter" | "path";
   node: number | null;
   state: "in_scan" | "outside" | "missing" | null;
+  /** The language it was read in: the setting `general.filter_syntax` */
+  syntax: "skf" | "everything";
   text: string;
   tokens: FilterToken[];
   valid: boolean;
@@ -1090,12 +1098,14 @@ export interface PalettePreview {
   alloc: number;
   files: number;
   size: number;
+  syntax: "skf" | "everything";
   text: string;
   valid: boolean;
 }
 
 export interface PalettePreviewParams {
   scan_id: string;
+  syntax?: "skf" | "everything";
   text: string;
 }
 
@@ -1113,6 +1123,8 @@ export interface PaletteRecent {
   is_dir: boolean;
   kind: "jump" | "filter";
   node: number | null;
+  /** filter: the language it is written in */
+  syntax: "skf" | "everything";
   /** Absolute path (jump) or filter expression (filter) */
   text: string;
   /** Filter colouring (W3 rules) */
@@ -1123,6 +1135,8 @@ export interface PaletteRememberParams {
   kind: "jump" | "filter";
   /** jump: the scan the path belongs to */
   scan_id?: string | null;
+  /** filter: the language it is written in */
+  syntax?: "skf" | "everything";
   text: string;
 }
 
@@ -1817,6 +1831,7 @@ export interface UpdateVersionParams {
 
 export interface ViewFilterParams {
   cursor?: number | null;
+  syntax?: "skf" | "everything";
   text: string;
   view_id: string;
 }

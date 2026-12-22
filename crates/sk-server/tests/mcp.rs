@@ -225,6 +225,30 @@ fn the_cli_answers_an_assistant_over_stdio() {
         .clone();
     assert_eq!(under["results"].as_array().unwrap().len(), 1, "{under}");
 
+    // the other syntax: a folder that matches as a whole is one result
+    let search = |m: &mut Stdio1, query: &str| {
+        m.tool(
+            "find",
+            json!({"scan_id": id, "query": query, "syntax": "everything"}),
+        )
+    };
+    let found = search(&mut m, "node_modules|ext:iso size:>0")["structuredContent"].clone();
+    let rows = found["results"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{found}");
+    assert_eq!(found["syntax"], "everything");
+    assert_eq!(found["matching_folders"], 1);
+    let folder = rows.iter().find(|r| r["kind"] == "folder").unwrap();
+    assert!(folder["path"].as_str().unwrap().ends_with("node_modules"));
+    assert_eq!(folder["files"], 1);
+    assert!(rows.iter().any(|r| r["name"] == "movie.iso"));
+    let error = search(&mut m, "content:abc");
+    assert_eq!(error["isError"], true, "{error}");
+    let odd = m.tool(
+        "find",
+        json!({"scan_id": id, "query": "*", "syntax": "regex"}),
+    );
+    assert_eq!(odd["isError"], true, "{odd}");
+
     // a query that does not parse is the tool's error, an unknown tool the protocol's
     let bad = m.tool("find", json!({"scan_id": id, "query": ">abc"}));
     assert_eq!(bad["isError"], true, "{bad}");

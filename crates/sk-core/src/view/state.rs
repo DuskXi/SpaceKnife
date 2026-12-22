@@ -17,7 +17,8 @@ use std::sync::Arc;
 use parking_lot::{Mutex, RwLock};
 use sk_protocol::CAP_VISUALS;
 use sk_protocol::compare::CompareDirection;
-use sk_protocol::filter::{FilterDiagnostic, FilterNormal, TagColor};
+use sk_protocol::filter::{FilterDiagnostic, FilterSyntax, TagColor};
+use sk_protocol::filter_expr::Query;
 use sk_protocol::filter_syntax::CompiledVocab;
 use sk_protocol::view::{ColorModeName, DRAWLIST_LAYOUT, FilterModeName, ResultsSortName};
 use sk_store::{Flags, NodeId, Nodes, Store};
@@ -27,7 +28,7 @@ use super::compare::CompareSource;
 use super::tags::{TagStore, tag_index};
 use super::trash::{TrashCache, WithoutBins};
 use crate::filter::vocab::platform_vocab;
-use crate::filter::{FilterContext, FilterResult, NameIndex, evaluate, unix_now};
+use crate::filter::{FilterContext, FilterResult, NameIndex, evaluate_query, unix_now};
 use crate::layout::api::{ArraySizes, LayoutParams, OptValue, RootSpec, SizeSource, StoreSizes};
 use crate::layout::registry;
 use crate::layout::rows::{DrawList, KEY_MORE, KEY_NODE_MASK, KEY_SMALL, KEY_TAG_BITS, kind};
@@ -240,17 +241,19 @@ pub struct RootRow {
 #[derive(Clone, Debug, Default)]
 pub struct FilterState {
     pub text: String,
-    /// last valid, non-empty normal form (None: no filtering)
-    pub normal: Option<FilterNormal>,
+    /// the language `text` is written in
+    pub syntax: FilterSyntax,
+    /// last valid, non-empty filter (None: no filtering)
+    pub query: Option<Query>,
     pub result: Option<Arc<FilterResult>>,
     pub diagnostics: Vec<FilterDiagnostic>,
-    /// the text has errors: `normal` / `result` belong to an earlier text
+    /// the text has errors: `query` / `result` belong to an earlier text
     pub stale: bool,
 }
 
 impl FilterState {
     pub fn active(&self) -> bool {
-        self.normal.is_some()
+        self.query.is_some()
     }
 }
 
@@ -272,6 +275,8 @@ pub struct Frame {
     pub breadcrumb: Vec<(u32, String)>,
     /// (files, allocated, logical) below the zoom root
     pub filter_totals: Option<(i64, i64, i64)>,
+    /// matching folders below the zoom root (Everything syntax)
+    pub filter_folders: i64,
     /// allocated bytes below the zoom root
     pub scanned_total: i64,
     /// (row, allocation change): file changes; row -1 is the zoom root (partition layouts)
@@ -850,13 +855,7 @@ impl View {
             }
             changed
         };
-        if changed
-            && self
-                .filter
-                .normal
-                .as_ref()
-                .is_some_and(|n| n.tags.is_some() || !n.not_tags.is_empty())
-        {
+        if changed && self.filter.query.as_ref().is_some_and(Query::uses_tags) {
             self.refilter(None);
         }
         changed
@@ -864,35 +863,46 @@ impl View {
 
     // ------------------------------------------------------------- filter
 
-    /// Apply a filter text. With errors the previous valid filter stays in effect (UI-TM-48).
+    /// Apply an SKF 1 filter text ([`View::set_filter_as`]).
     pub fn set_filter(&mut self, text: &str, cursor: Option<u32>) -> &FilterState {
+        self.set_filter_as(FilterSyntax::Skf, text, cursor)
+    }
+
+    /// Apply a filter text. With errors the previous valid filter stays in effect (UI-TM-48).
+    pub fn set_filter_as(
+        &mut self,
+        syntax: FilterSyntax,
+        text: &str,
+        cursor: Option<u32>,
+    ) -> &FilterState {
         let vocab = self.ctx.vocab.read().clone();
-        let parsed = vocab.parse(text, cursor);
+        let parsed = vocab.parse_as(syntax, text, cursor);
         let f = &mut self.filter;
         f.text = text.to_owned();
+        f.syntax = syntax;
         f.diagnostics = parsed.diagnostics;
-        let Some(normal) = parsed.normal else {
+        let Some(query) = parsed.query else {
             f.stale = true;
             return &self.filter;
         };
         f.stale = false;
-        if normal.is_empty() {
-            f.normal = None;
+        if query.is_empty() {
+            f.query = None;
             f.result = None;
             return &self.filter;
         }
-        f.normal = Some(normal);
+        f.query = Some(query);
         self.refilter(None);
         &self.filter
     }
 
     /// Re-evaluate the current filter (data changed, time passed, tags changed).
     pub fn refilter(&mut self, now: Option<i64>) {
-        let Some(normal) = &self.filter.normal else {
+        let Some(query) = &self.filter.query else {
             return;
         };
         let nodes = self.ctx.store.read();
-        let tags = if normal.tags.is_some() || !normal.not_tags.is_empty() {
+        let tags = if query.uses_tags() {
             Some(self.ctx.tags.lock().bits(&nodes))
         } else {
             None
@@ -904,7 +914,7 @@ impl View {
             tags,
             names: Some(self.ctx.names.clone()),
         };
-        self.filter.result = Some(Arc::new(evaluate(&nodes, normal, &ctx)));
+        self.filter.result = Some(Arc::new(evaluate_query(&nodes, query, &ctx)));
     }
 
     // ------------------------------------------------------------- rendering
@@ -1180,6 +1190,7 @@ impl View {
         }
         // filter state
         let mut totals = None;
+        let mut folders = 0;
         if let Some(res) = res {
             let rn = res.n;
             for i in 0..n {
@@ -1202,6 +1213,10 @@ impl View {
                     }
                 }
             }
+            folders = match &self.zoom.members {
+                None => res.folder_total(self.zoom.node),
+                Some(m) => m.iter().map(|&x| res.folder_total(x)).sum(),
+            };
             match &self.zoom.members {
                 None if (self.zoom.node as usize) < rn => totals = Some(res.totals(self.zoom.node)),
                 None => {}
@@ -1251,6 +1266,7 @@ impl View {
         frame.selected_row = selected_row;
         frame.breadcrumb = self.breadcrumb_in(nodes);
         frame.filter_totals = totals;
+        frame.filter_folders = folders;
         frame.scanned_total = scanned;
         frame.delta = delta;
         frame.dstat = dstat;

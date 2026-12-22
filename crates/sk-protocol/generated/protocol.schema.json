@@ -2182,6 +2182,12 @@
           "format": "int64",
           "type": "integer"
         },
+        "folders": {
+          "default": 0,
+          "description": "Everything syntax: the folders that match (by name, or a `folder:` condition); what is in\nthem counts in `files`",
+          "format": "int64",
+          "type": "integer"
+        },
         "mode": {
           "enum": [
             "dim",
@@ -2197,6 +2203,14 @@
         "stale": {
           "description": "The text has errors; the previous valid filter is still shown",
           "type": "boolean"
+        },
+        "syntax": {
+          "default": "skf",
+          "enum": [
+            "skf",
+            "everything"
+          ],
+          "type": "string"
         },
         "text": {
           "type": "string"
@@ -3924,6 +3938,15 @@
             "null"
           ]
         },
+        "syntax": {
+          "default": "skf",
+          "description": "The language it was read in: the setting `general.filter_syntax`",
+          "enum": [
+            "skf",
+            "everything"
+          ],
+          "type": "string"
+        },
         "text": {
           "type": "string"
         },
@@ -4087,6 +4110,14 @@
           "format": "int64",
           "type": "integer"
         },
+        "syntax": {
+          "default": "skf",
+          "enum": [
+            "skf",
+            "everything"
+          ],
+          "type": "string"
+        },
         "text": {
           "type": "string"
         },
@@ -4104,6 +4135,14 @@
       "additionalProperties": false,
       "properties": {
         "scan_id": {
+          "type": "string"
+        },
+        "syntax": {
+          "default": "skf",
+          "enum": [
+            "skf",
+            "everything"
+          ],
           "type": "string"
         },
         "text": {
@@ -4175,6 +4214,15 @@
             "null"
           ]
         },
+        "syntax": {
+          "default": "skf",
+          "description": "filter: the language it is written in",
+          "enum": [
+            "skf",
+            "everything"
+          ],
+          "type": "string"
+        },
         "text": {
           "description": "Absolute path (jump) or filter expression (filter)",
           "type": "string"
@@ -4211,6 +4259,15 @@
             "string",
             "null"
           ]
+        },
+        "syntax": {
+          "default": "skf",
+          "description": "filter: the language it is written in",
+          "enum": [
+            "skf",
+            "everything"
+          ],
+          "type": "string"
         },
         "text": {
           "type": "string"
@@ -6939,6 +6996,14 @@
             "integer",
             "null"
           ]
+        },
+        "syntax": {
+          "default": "skf",
+          "enum": [
+            "skf",
+            "everything"
+          ],
+          "type": "string"
         },
         "text": {
           "type": "string"

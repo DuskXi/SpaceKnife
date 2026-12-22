@@ -389,5 +389,9 @@ pub(crate) fn registry() -> Vec<Spec> {
             .range(1024.0, 65535.0, 1.0)
             .depends("advanced.mcp_enabled")
             .syn(&["mcp", "port", "端口"]),
+        // ------------------------------------------------------------ 常规 · 过滤
+        Spec::new("general.filter_syntax", C::General, "过滤", "过滤框的语法", "新视图和命令面板里的过滤按哪种语法写。点过滤框左边的图标可以随时换，这里跟着改；已经写好的过滤不受影响", Segmented, s("skf"))
+            .opts(&[("skf", "SpaceSniffer 式"), ("everything", "Everything 式")])
+            .syn(&["filter", "search", "syntax", "everything", "spacesniffer", "query"]),
     ]
 }

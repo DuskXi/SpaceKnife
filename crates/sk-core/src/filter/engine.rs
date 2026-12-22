@@ -132,6 +132,18 @@ impl FilterResult {
         self.folders.get(node as usize).copied().unwrap_or(0) as i64
     }
 
+    /// What an export shows: the matching files, and the matching folders that hold none.
+    pub fn export_mask(&self) -> std::borrow::Cow<'_, [bool]> {
+        if self.folders.is_empty() {
+            return self.matched.as_slice().into();
+        }
+        let mut mask = self.matched.clone();
+        for (i, m) in mask.iter_mut().enumerate() {
+            *m |= self.folder_hit[i] && self.count[i] == 0;
+        }
+        mask.into()
+    }
+
     /// `node` is a matching folder and every file in it matches (an empty one too): the folder as
     /// a whole is the match.
     pub fn whole_folder(&self, nodes: &Nodes, node: NodeId) -> bool {

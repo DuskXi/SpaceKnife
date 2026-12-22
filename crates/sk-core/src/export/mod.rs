@@ -20,9 +20,9 @@ use std::path::{Path, PathBuf};
 use sk_store::{NodeId, Nodes};
 
 pub use formats::{
-    ATTRIBUTES, CSV_COLUMNS, ExportFormat, FORMATS, FormatKey, HtmlOptions, JSON_FORMAT,
-    JSON_VERSION, LocalTimes, REPORT_ORDER, attributes, csv_chunks, export_csv, export_html,
-    export_json, format, iso_time, json_chunks, kind_name,
+    ATTRIBUTES, CSV_COLUMNS, ExportFormat, FORMATS, FilterLabel, FormatKey, HtmlOptions,
+    JSON_FORMAT, JSON_VERSION, LocalTimes, REPORT_ORDER, attributes, csv_chunks, export_csv,
+    export_html, export_json, format, iso_time, json_chunks, kind_name,
 };
 pub use template::{
     BAD_CALL, BAD_IF, BAD_PAD, BAD_TAG, CHUNK_BYTES, ExportTemplate, MAX_PAD, Section, Severity,
@@ -224,17 +224,17 @@ pub fn resolve(name: &str, cwd: Option<&Path>) -> Result<Target, ExportError> {
 }
 
 /// The output of `target` for the tree below `root` (0: every scan root), in pieces.
-pub fn export_chunks(
+pub fn export_chunks<'a>(
     target: &Target,
     nodes: &Nodes,
     root: NodeId,
     mask: Mask<'_>,
-    filter_text: &str,
+    filter: impl Into<FilterLabel<'a>>,
     sink: &mut Sink<'_>,
 ) -> Result<(), ExportError> {
     match target {
         Target::Template(t) => render_chunks(nodes, root, t, mask, None, CHUNK_BYTES, sink),
-        Target::Format(f) => f.chunks(nodes, root, mask, filter_text, sink),
+        Target::Format(f) => f.chunks(nodes, root, mask, filter, sink),
     }
 }
 

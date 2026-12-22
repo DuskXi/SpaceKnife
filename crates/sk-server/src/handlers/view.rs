@@ -159,13 +159,15 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
                 if h.filter_gen.load(Ordering::SeqCst) != generation {
                     return Ok((false, "filter")); // a newer expression is already waiting: skip this one
                 }
-                let canon =
-                    |v: &sk_core::view::View| v.filter.normal.as_ref().map(|n| n.canonical.clone());
+                let canon = |v: &sk_core::view::View| {
+                    let q = v.filter.query.as_ref();
+                    q.map(|q| (q.syntax, q.canonical.clone()))
+                };
                 let before = (
                     canon(v),
                     v.filter.result.as_ref().map(|r| Arc::as_ptr(r) as usize),
                 );
-                v.set_filter(&p.text, p.cursor);
+                v.set_filter_as(p.syntax, &p.text, p.cursor);
                 let after = (
                     canon(v),
                     v.filter.result.as_ref().map(|r| Arc::as_ptr(r) as usize),

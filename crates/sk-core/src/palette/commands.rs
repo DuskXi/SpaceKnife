@@ -17,6 +17,7 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use sk_protocol::CAP_VISUALS;
+use sk_protocol::filter::FilterSyntax;
 use sk_protocol::palette::PaletteTab;
 
 use super::fuzzy::{Scored, runs, score};
@@ -68,6 +69,8 @@ pub struct ViewFacts {
     pub hide_folders: bool,
     /// how many of them the scan holds
     pub hidden_folders: u32,
+    /// the language of what is in its filter box, when something is
+    pub filter_syntax: Option<FilterSyntax>,
 }
 
 /// Where the palette was opened.
@@ -91,6 +94,8 @@ pub struct Context {
     pub caps: Vec<String>,
     /// the visualizations this window can show (see [`ShownVisual`])
     pub visuals: Vec<ShownVisual>,
+    /// the language filters are typed in (settings)
+    pub filter_syntax: FilterSyntax,
     /// the running app's version
     pub app_version: String,
     /// a newer release, "" when there is none
@@ -114,6 +119,7 @@ impl Context {
             basket: 0,
             caps: Vec::new(),
             visuals: Vec::new(),
+            filter_syntax: FilterSyntax::Skf,
             app_version: String::new(),
             update_version: String::new(),
             update_checking: false,
@@ -363,6 +369,17 @@ pub fn visual_name(c: &Context, visual: &str) -> String {
         .find(|v| v.id == visual)
         .map_or_else(|| visual.to_owned(), |v| v.title.clone())
 }
+fn status_syntax(c: &Context) -> String {
+    let syntax = (c.view.as_ref())
+        .and_then(|v| v.filter_syntax)
+        .unwrap_or(c.filter_syntax);
+    let name = match syntax {
+        FilterSyntax::Skf => "SpaceSniffer 式",
+        FilterSyntax::Everything => "Everything 式",
+    };
+    tr_with("当前：{name}", &[("name", Arg::from(t(name)))])
+}
+
 fn status_visual(c: &Context) -> String {
     c.view.as_ref().map_or_else(String::new, |v| {
         tr_with(
@@ -1077,6 +1094,20 @@ const DEFS: &[Def] = &[
         ],
         needs: &[need_hidden_folders_view],
         status: Some(status_hidden_folders),
+        ..D
+    },
+    Def {
+        id: "filter.syntax",
+        name: "切换过滤语法",
+        icon: "filter",
+        aliases: &[
+            "filter syntax",
+            "search syntax",
+            "everything",
+            "spacesniffer",
+        ],
+        needs: VIEW,
+        status: Some(status_syntax),
         ..D
     },
 ];
