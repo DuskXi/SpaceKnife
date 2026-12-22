@@ -303,6 +303,50 @@ fn cycles_and_odd_parents() {
     assert_eq!(s.tot_alloc(node(&s, ORPHAN_FOLDER)), 8192);
 }
 
+/// The volume's root may really have an entry named like a pseudo folder (issue 2).
+#[test]
+fn a_pseudo_folder_never_shares_a_name_with_a_real_entry() {
+    let build_with = |real: Vec<Rec>| {
+        let mut recs = im::metafile_records();
+        recs.extend(real);
+        recs.push(file(90, 1 << 40, "lost", 5000));
+        let table = parse_mft(&im::build_mft(&recs, RS, CS, 0), RS, CS).unwrap();
+        let opts = MftBuild {
+            folder_names: Some(("$NTFS metadata".into(), "$Orphaned files".into())),
+            ..Default::default()
+        };
+        table_to_store(table, "D:\\", &opts).unwrap()
+    };
+    // nothing in the way: the names as they are
+    let store = build_with(vec![file(70, im::ROOT, "$NTFS metadata.txt", 1)]);
+    let s = store.read();
+    assert!(set(&["$NTFS metadata", "$Orphaned files"]).is_subset(&child_names(&s, "")));
+    assert_eq!(child_names(&s, "$Orphaned files"), set(&["lost"]));
+    drop(s);
+    // a folder and a file named alike, in another case; « (2)» of one of them is taken too
+    let store = build_with(vec![
+        dir(70, im::ROOT, "$ntfs METADATA"),
+        file(71, 70, "inside", 100),
+        file(72, im::ROOT, "$NTFS metadata (2)", 100),
+        file(73, im::ROOT, "$Orphaned files", 9000),
+    ]);
+    let s = store.read();
+    check_invariants(&s).unwrap();
+    let root = s.roots().next().unwrap();
+    let names: Vec<String> = s
+        .children(root)
+        .map(|c| wname(&s, c).to_lowercase())
+        .collect();
+    let distinct: std::collections::BTreeSet<&String> = names.iter().collect();
+    assert_eq!(distinct.len(), names.len(), "{names:?}");
+    let pseudo = |name: &str| s.flags(node(&s, name)) == Flags::VIRTUAL;
+    assert!(pseudo("$NTFS metadata (3)") && pseudo("$Orphaned files (2)"));
+    assert!(!pseudo("$ntfs METADATA") && !pseudo("$Orphaned files"));
+    assert_eq!(child_names(&s, "$ntfs METADATA"), set(&["inside"]));
+    assert_eq!(child_names(&s, "$Orphaned files (2)"), set(&["lost"]));
+    assert_eq!(s.alloc(node(&s, "$Orphaned files")), 12_288);
+}
+
 #[test]
 fn minimal_tables() {
     let empty = parse_mft(&[], RS, CS).unwrap();

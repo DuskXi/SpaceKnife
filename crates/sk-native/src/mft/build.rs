@@ -62,7 +62,8 @@ pub struct TreeOptions {
     pub count_links_each: bool,
 }
 
-/// Names of the three nodes no row of the table stands for (bytes in the store's encoding).
+/// Names of the three nodes no row of the table stands for (bytes in the store's encoding). A
+/// pseudo folder whose name the root really has an entry of gets ` (2)`, ` (3)` … after it.
 #[derive(Clone, Copy, Debug)]
 pub struct PseudoNames<'a> {
     /// The volume's root (record 5), e.g. `C:\`.
@@ -401,13 +402,30 @@ fn build<S: TreeSink>(
     drop(numbered);
 
     // ------------------------------------------------------------------ 4. names and columns
+    let [meta_name, orphans_name] = {
+        let below_root = if nlevels > 1 {
+            topo.levels[1]..topo.levels[2]
+        } else {
+            0..0
+        };
+        let taken = rows[below_root]
+            .iter()
+            .filter(|&&r| (r as usize) < n)
+            .map(|&r| name_of(r as usize));
+        free_names([extra.meta, extra.orphans], taken)
+    };
+    for name in [&meta_name, &orphans_name] {
+        if name.len() > u16::MAX as usize {
+            return Err(BuildError::NameTooLong(name.len()));
+        }
+    }
     let extra_name = |row: usize| -> &[u8] {
         if row == root_row {
             extra.root
         } else if row == meta_row {
-            extra.meta
+            &meta_name
         } else {
-            extra.orphans
+            &orphans_name
         }
     };
     let node_len = |r: usize| {
@@ -596,6 +614,30 @@ fn build<S: TreeSink>(
         nodes: count,
         orphans,
         cycles,
+    })
+}
+
+/// `names` as they can stand next to the entries `taken` and each other: one that is there
+/// already, in any case (as NTFS compares names), gets the first free ` (2)`, ` (3)` … after it.
+fn free_names<'a, const N: usize>(
+    names: [&[u8]; N],
+    taken: impl Iterator<Item = &'a [u8]>,
+) -> [Vec<u8>; N] {
+    let fold = |name: &[u8]| String::from_utf8_lossy(name).to_lowercase();
+    let wanted: Vec<String> = names.iter().map(|n| fold(n)).collect();
+    // only entries that start like one of the names can be in the way
+    let mut there: HashSet<String> = taken
+        .map(fold)
+        .filter(|t| wanted.iter().any(|w| t.starts_with(w.as_str())))
+        .collect();
+    names.map(|name| {
+        let mut free = name.to_vec();
+        let mut k = 2;
+        while !there.insert(fold(&free)) {
+            free = [name, format!(" ({k})").as_bytes()].concat();
+            k += 1;
+        }
+        free
     })
 }
 

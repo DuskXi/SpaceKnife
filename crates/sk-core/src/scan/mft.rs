@@ -4,7 +4,8 @@
 //!
 //! Record 5 becomes the root named `root_path`; metafiles (records 0–15 and the `$Extend` tree)
 //! go under `$NTFS 元数据`; names whose parent is missing, not a folder or part of a parent
-//! cycle go under `$孤立文件` (each pseudo folder only when non-empty). Sizes follow the hard
+//! cycle go under `$孤立文件` (each pseudo folder only when non-empty; with ` (2)` after its name
+//! when the volume's root has an entry of that name). Sizes follow the hard
 //! scan: folders and links occupy nothing, one name of a file counts and the others are
 //! `HARDLINK_DUP` (the one whose path sorts first counts, as in a hard scan:
 //! [`sk_store::links`]); alternate data streams count only with `include_ads`, except in the metafile
