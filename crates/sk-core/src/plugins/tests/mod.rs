@@ -1082,6 +1082,32 @@ fn messages_about_a_manifest() {
     }
 }
 
+/// Things can be pointed out to a plugin that says it takes them, and the user reads that before.
+#[test]
+fn what_the_user_points_out() {
+    let b = bench();
+    let entry = "entry = \"index.html\"\n";
+    let with = |takes: &str| page_files(&PAGE.replace(entry, &format!("{entry}takes = {takes}\n")));
+    let look = b.look(&with("[\"quote\"]")).unwrap();
+    let m = &look.manifest;
+    assert!(m.page.as_ref().unwrap().quotes);
+    let said = |allowed: bool| {
+        let lines = explain::notices(
+            m,
+            &Content::default(),
+            &Source::File,
+            |_| allowed,
+            explain::fixed_addresses(m),
+        );
+        lines.iter().any(|l| l.text.contains("指东西给它"))
+    };
+    assert!(said(true) && !said(false));
+    let plain = b.look(&page_files(PAGE)).unwrap();
+    assert!(!plain.manifest.page.as_ref().unwrap().quotes);
+    let (_, problems) = check(&b.folder(&with("[\"files\"]")), &Host::new("0.3.8"));
+    assert!(problems[0].contains("page.takes"), "{problems:?}");
+}
+
 #[test]
 fn what_a_pack_may_not_bring() {
     let b = bench();

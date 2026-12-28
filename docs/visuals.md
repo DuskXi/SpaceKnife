@@ -215,6 +215,7 @@ interface VisualGeometry<F> {                 // 纯函数，物理像素
   cell(f, hit, part?, least?): Cell | null;   // 这一行是一格（visual/cells.ts）：矩形，或一段角度加一段半径；part（0–1）只要它的一部分，沿自己的方向从一头取，至少 least 像素长
   space(f): Space;                            // 格子的坐标系，和相邻两格隔多少
   filled(f, row): boolean;                    // 有自己的填充（对比色阶只算这些）
+  touches(f, frame): Uint8Array;              // 图上的一个框碰到哪些行：0 没碰到，1 一部分，2 整个在里面（引用，plugins.md 5.5）
 }
 interface VisualInstance<F> {
   setFrame(f, s: PaintSettings): void;        // 新帧对象 = 新帧；同一帧对象 = 只改了绘制设置

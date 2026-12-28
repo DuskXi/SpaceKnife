@@ -15,6 +15,7 @@ pub mod http;
 mod looking;
 pub mod net;
 pub mod outside;
+pub mod quote;
 pub mod repo;
 pub mod scans;
 pub mod shelf;

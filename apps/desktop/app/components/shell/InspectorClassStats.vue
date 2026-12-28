@@ -11,7 +11,8 @@ import { byLang, t } from "@/lib/i18n";
 import { nodeMarks } from "@/lib/places";
 import type { ClassStat, TreeSummaryResult } from "@/protocol/generated";
 import { filterByClass } from "@/state/actions";
-import { patchView, readFlag, useApp, writeFlag } from "@/state/store";
+import { takers } from "@/state/quote";
+import { get, patchView, readFlag, set, useApp, writeFlag } from "@/state/store";
 
 const NICHE = new Set(["code", "data"]);
 const NICHE_SHARE = 0.02;
@@ -66,6 +67,15 @@ function toggle(): void {
   writeFlag(ALL_KEY, !all.value);
   all.value = !all.value;
 }
+
+/** Pointed out to a plugin (docs/plugins.md, section 5.5). */
+function onMenu(which: string, e: MouseEvent): void {
+  const s = get();
+  const generation = s.views[props.viewId]?.info?.generation;
+  if (generation == null || !takers(s, props.viewId).length) return;
+  e.preventDefault();
+  set({ quoteMenu: { quote: { viewId: props.viewId, generation, from: "class", which }, x: e.clientX, y: e.clientY } });
+}
 </script>
 
 <template>
@@ -100,6 +110,7 @@ function toggle(): void {
           :class="['cstat-row', { hot: hot === c.class_id, minor: minor(c) }]"
           :title="t('{about}。点击按这一类过滤', { about: describe(c) })"
           @click="filterByClass(viewId, className(c.class_id))"
+          @contextmenu="onMenu(c.class_id, $event)"
           @mouseenter="setHot(c.class_id)"
           @mouseleave="setHot(null)"
           @focus="setHot(c.class_id)"

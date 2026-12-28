@@ -362,6 +362,8 @@ methods! {
         "Where the user is, for the open plugin (which hears of it what it may).";
     PLUGIN_COMMAND / PluginCommandMethod = "plugin.command"(PluginCommandParams) -> EmptyResult;
         "Run one of the open plugin's commands.";
+    PLUGIN_QUOTE / PluginQuote = "plugin.quote"(PluginQuoteParams) -> PluginQuoted;
+        "What the user points a plugin to in the window.";
     PLUGIN_ANSWER / PluginAnswer = "plugin.answer"(PluginAnswerParams) -> EmptyResult;
         "The user's answer to a plugin.ask.";
     PLUGIN_REQUESTS / PluginRequestsMethod = "plugin.requests"(PluginIdParams) -> PluginRequests;
@@ -461,7 +463,7 @@ mod tests {
     fn names_are_unique() {
         let names: HashSet<_> = METHODS.iter().map(|m| m.name).collect();
         assert_eq!(names.len(), METHODS.len());
-        assert_eq!(METHODS.len(), 120);
+        assert_eq!(METHODS.len(), 121);
         let events: HashSet<_> = EVENTS.iter().map(|e| e.name).collect();
         assert_eq!(events.len(), EVENTS.len());
         assert_eq!(EVENTS.len(), 14);
