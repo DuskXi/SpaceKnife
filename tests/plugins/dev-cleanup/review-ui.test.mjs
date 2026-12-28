@@ -268,6 +268,18 @@ test("宽的页面：在详情里勾，点图表只筛不勾，放进去的就�
   assert.deepEqual(page.basket.map((b) => b.path), [join(disk, "few", "tool", "target")]);
 });
 
+test("DC-43 窄的页面：刚点开的说明，不会过一会儿自己合上", { skip }, async () => {
+  let slow = false; // 展开以后才问的那几样答得慢一点
+  const page = await open({ size: "500,900", change: async (_name, _args, go) => (slow && (await later(400)), go()) });
+  slow = true;
+  await page.eval(`(${row("tool")}, document.querySelector(".project details.facts summary").click())`);
+  await later(100);
+  assert.equal(await page.eval(`document.querySelector(".project details.facts").open`), true, "对照：点开了");
+  await page.until(`document.querySelector(".project .parts")`); // 问到的都写上了
+  await later(300);
+  assert.equal(await page.eval(`document.querySelector(".project details.facts").open`), true, "答复来了以后重画了一遍，用户点开的又合上了");
+});
+
 test("DC-34 在开始页点它的卡片，别的标签里有扫描时，不能说还没有打开的扫描", { skip }, async () => {
   const page = await start({ look: null, command: "whole" });
   await page.until(`document.body.innerText.trim() !== "" && !document.querySelector(".status").textContent`);
