@@ -269,7 +269,8 @@ export async function look({ tools, scan, under = null, signal, step = () => {},
   };
   const findPlace = async (path) => {
     const top = path === under || scan.roots.includes(path);
-    const above = top ? { holds: true } : await placeOf(parentOf(path));
+    const from = parentOf(path); // (null above `~`: what lies there isn't known, so it is asked for itself)
+    const above = top || !from ? { holds: true } : await placeOf(from);
     if (!above?.holds) return above;
     const r = await tried(() => call("describe", { path, top: 0 }), null);
     if (!r) out.unplaced = true;

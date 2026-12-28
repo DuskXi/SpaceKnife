@@ -7,6 +7,8 @@
 // SK_TEST_WEBVIEW_ARGS、SK_TEST_PLUGIN_ARGS 接在启动参数后面），只在测试时改，不提交。
 // Windows 本机要在隐藏桌面里跑（packaging/hidden-desktop.ps1）。SK_TEST_WORK：假项目和数据放哪，不能在
 // 系统的临时文件夹里（见 tree.mjs）。--out：每一步的面板存成图片。
+// --in-home：用户文件夹就是假项目里的 disk/code。程序默认把它换成 `~` 再给插件，大多数人的代码就在那里
+// （审查 DC-37 是这样漏掉的）。
 // --many <文件夹>：改为扫描一棵很大的树（many.mjs 造的），看面板里多快、能不能停、主界面卡不卡。
 
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -17,7 +19,7 @@ import { Page, sleep, startProgram, until } from "./program.mjs";
 import { cloudIn, makeTree, workFolder } from "./tree.mjs";
 
 const ROOT = resolve(import.meta.dirname, "../../..");
-const { values: o } = parseArgs({ options: { shell: { type: "string", default: "electron" }, cli: { type: "string" }, app: { type: "string" }, out: { type: "string" }, many: { type: "string" } } });
+const { values: o } = parseArgs({ options: { shell: { type: "string", default: "electron" }, cli: { type: "string" }, app: { type: "string" }, out: { type: "string" }, many: { type: "string" }, "in-home": { type: "boolean" } } });
 // 从本地装的不能用 spaceknife. 开头的 id，也不能自称 SpaceKnife：测试装的是改了这两处的一份
 const ID = "lenny.dev-cleanup";
 const problems = [];
@@ -27,12 +29,17 @@ const listing = (dir) => readdirSync(dir, { recursive: true }).map((f) => `${f} 
 const work = workFolder();
 const disk = o.many ? resolve(o.many) : join(work.dir, "disk");
 if (!o.many) makeTree(disk);
+// （WebView2 按 USERPROFILE 找这几个文件夹，没有就起不来）
+if (o["in-home"]) for (const d of ["Local/Temp", "LocalLow", "Roaming"]) mkdirSync(join(disk, "code", "AppData", d), { recursive: true });
 const before = o.many ? "" : listing(disk);
 const dir = join(work.dir, "plugin");
 cpSync(join(ROOT, "plugins", "spaceknife.dev-cleanup"), dir, { recursive: true });
 const toml = join(dir, "plugin.toml");
 writeFileSync(toml, readFileSync(toml, "utf8").replace('id = "spaceknife.dev-cleanup"', `id = "${ID}"`).replace('author = "SpaceKnife"', 'author = "Lenny"').replace('host = ">=0.3.8"', 'host = ">=0.3.7"')); // 开发中的程序版本号还没改
 const under = (...p) => join(disk, ...p);
+const homeDir = o["in-home"] ? under("code") : null;
+/** 同一个地方，插件看到的写法。 */
+const seen = (...p) => (homeDir && p[0] === "code" ? join("~", ...p.slice(1)) : under(...p));
 if (o.out) mkdirSync(o.out, { recursive: true });
 
 let app, ui;
@@ -85,7 +92,7 @@ const set = (label, value) => ui.eval(`(() => { const s = [...document.querySele
 /** 一项的勾选框锁着，并写着已经在删除篮里。 */
 const locked = async (name, ...path) => {
   await openProject(name);
-  const wanted = JSON.stringify(under("code", name, ...path));
+  const wanted = JSON.stringify(seen("code", name, ...path));
   return ui.eval(`(() => { const b = [...document.querySelectorAll("[data-path]")].find((e) => e.dataset.path === ${wanted}); return b.disabled && b.parentElement.innerText.includes(document.documentElement.lang.startsWith("zh") ? "已经在删除篮里" : "In the Delete basket already"); })()`);
 };
 const names = () => ui.eval(`[...document.querySelectorAll(".project .name")].map((e) => e.innerText)`);
@@ -131,6 +138,7 @@ const STEPS = {
     const offer = await app.main.eval(`document.querySelector(".scan-done .plugin-offer")?.innerText ?? ""`);
     check(offer.includes("找能重新生成的开发文件") && offer.includes("开发者清理"), `扫完时图的上方有它的按钮：${offer}`);
     const all = await names();
+    if (homeDir) check((await rowText("web-app")).includes("~") || (await ui.eval(`!!document.querySelector('.path[title*="~"]')`)), "用户文件夹写成 ~");
     check(all.includes("web-app") && all.includes("mono/packages/a") && all.includes("cargo-out"), `列出了项目：${all.length} 个`);
     check(!all.some((n) => /家庭照片|in-place|stuff|library|靶场/.test(n)), "不该认的没有列");
     const web = await rowText("web-app");
@@ -170,7 +178,7 @@ const STEPS = {
     check((await basket()).length === 0, "之前删除篮是空的");
     // 先答一次「不放」，用另外一项：说过不放的，5 分钟内再要，程序不问就拒绝
     await openProject("java");
-    await ui.click(`[data-path=${JSON.stringify(under("code", "java", "target"))}]`);
+    await ui.click(`[data-path=${JSON.stringify(seen("code", "java", "target"))}]`);
     await put(false);
     await until(() => ui.has("一项也没有放"), "说没有放");
     check((await basket()).length === 0 && (await foot()).includes("选了 1 项") && !(await foot()).includes("等你回答"), "答「不放」：一项没进去，勾着的还在，按钮又能按了");
@@ -183,9 +191,9 @@ const STEPS = {
     check((await basket()).length === 0 && (await foot()).includes("选了 1 项") && said.includes("没有同意") && !/the user/.test(said), "说过两次「不放」再按：说清楚原因和怎么办，勾还在");
     await ui.click("全部不选");
     await openProject("rust-tool");
-    await ui.click(`[data-path=${JSON.stringify(under("code", "rust-tool", "target"))}]`);
+    await ui.click(`[data-path=${JSON.stringify(seen("code", "rust-tool", "target"))}]`);
     await openProject("web-app");
-    await ui.click(`[data-path=${JSON.stringify(under("code", "web-app", "node_modules"))}]`);
+    await ui.click(`[data-path=${JSON.stringify(seen("code", "web-app", "node_modules"))}]`);
     check(/选了 2 项/.test(await foot()), `合计跟着勾选变：${(await foot()).split("\n")[0]}`);
     check(await ui.eval(`${row("web-app")}.querySelector("[data-all]").indeterminate`), "项目的框：选了一部分");
     const asked = await put();
@@ -209,7 +217,7 @@ const STEPS = {
     const left = await basket();
     check(left.length === 1 && left[0].path.endsWith("target") && left[0].path.includes("java"), "取出的是这里放的全部，用户自己放的还在");
     check(!(await foot()).includes("从这里放进去的"), "取出以后不再写");
-    await ui.click(`[data-path=${JSON.stringify(under("code", "rust-tool", "target"))}]`);
+    await ui.click(`[data-path=${JSON.stringify(seen("code", "rust-tool", "target"))}]`);
     await put();
     await until(async () => (await basket()).length === 2, "取出来的可以再放");
     check(true, "取出来的可以再勾、再放");
@@ -221,7 +229,7 @@ const STEPS = {
     const { scan_id } = (await app.backend.call("scan.list")).scans[0];
     const node = async (...path) => (await app.backend.call("tree.find", { scan_id, path: under(...path) })).node.id;
     await openProject("old-app");
-    await ui.click(`[data-path=${JSON.stringify(under("code", "old-app", "node_modules"))}]`);
+    await ui.click(`[data-path=${JSON.stringify(seen("code", "old-app", "node_modules"))}]`);
     await app.backend.call("basket.add", { scan_id, nodes: [await node("code", "old-app")] });
     // 用户在插件页关掉了询问：直接放，不弹框
     await app.backend.call("plugin.ask_basket", { id: ID, ask: false });
@@ -254,7 +262,7 @@ const STEPS = {
     await ui.click("项目");
     await ui.click("把现在的列表存成 CSV");
     const csv = await until(() => existsSync(file) && readFileSync(file, "utf8"), "CSV 存下来了");
-    check(csv.startsWith("\ufeff项目,") && csv.includes(under("code", "web-app", "node_modules")) && csv.split("\r\n").length > 15, `导出：${csv.split("\r\n").length - 2} 行`);
+    check(csv.startsWith("\ufeff项目,") && csv.includes(seen("code", "web-app", "node_modules")) && csv.split("\r\n").length > 15, `导出：${csv.split("\r\n").length - 2} 行`);
     await openProject("java");
     await ui.eval(`${row("java")}.querySelector(".folder .path").setAttribute("data-c", "")`);
     await ui.click("[data-c]");
@@ -281,17 +289,17 @@ const STEPS = {
     await openProject("web-app");
     await ui.eval(`[...${row("web-app")}.querySelectorAll(".path.narrow")][0].setAttribute("data-w", "")`);
     await ui.click("[data-w]");
-    await until(async () => (await where()).selected === under("code", "web-app"), "选中 web-app");
+    await until(async () => (await where()).selected === seen("code", "web-app"), "选中 web-app");
     await app.main.eval(`document.querySelector(".plugin-panel [aria-label='显示详情栏，插件继续运行']").click()`);
     await leave();
     await app.main.eval(`(document.querySelector("canvas")?.closest("[tabindex]") ?? document.querySelector("canvas")).focus()`);
     await app.main.key("Enter", { vk: 13, text: "\r" });
-    await until(async () => (await where()).folder === under("code", "web-app"), "放大到 web-app");
+    await until(async () => (await where()).folder === seen("code", "web-app"), "放大到 web-app");
     for (let i = 0; i < 3 && (await where()).selected; i++) await app.main.key("Escape", { vk: 27 }).then(() => sleep(300));
     const now = await where();
-    check(now.folder === under("code", "web-app") && !now.selected, `放大了，没有选中东西：${JSON.stringify(now)}`);
+    check(now.folder === seen("code", "web-app") && !now.selected, `放大了，没有选中东西：${JSON.stringify(now)}`);
     await app.main.eval(`[...document.querySelectorAll(".inspector:not(.plugin-panel) button")].find((b) => b.innerText.includes("在这里找能重新生成的")).click()`);
-    await until(async () => (await ui.eval(`document.querySelector(".top select").value`)) === under("code", "web-app") && (await names()).join() === "web-app", "只看 web-app");
+    await until(async () => (await ui.eval(`document.querySelector(".top select").value`)) === seen("code", "web-app") && (await names()).join() === "web-app", "只看 web-app");
     check(true, "没有选中时从详情栏打开：只看当前文件夹");
 
     // 扫描开着，从新的开始页打开：直接看那个扫描（DC-34）
@@ -307,7 +315,7 @@ const STEPS = {
 
   async 整页的标签() {
     await openProject("web-app");
-    await ui.click(`[data-path=${JSON.stringify(under("code", "web-app", ".next"))}]`);
+    await ui.click(`[data-path=${JSON.stringify(seen("code", "web-app", ".next"))}]`);
     await app.main.eval(`document.querySelector(".plugin-panel [aria-label='在标签页里打开']").click()`);
     await until(async () => (await ui.eval("innerWidth")) >= 760, "变宽");
     check((await foot()).includes("选了 1 项"), "挪成整页：不重新载入，勾还在");
@@ -437,7 +445,7 @@ const MANY = {
 };
 
 try {
-  app = await startProgram({ ...o, home: join(work.dir, "home"), env: o.many ? {} : cloudIn(work.dir, join(disk, "cloud")) });
+  app = await startProgram({ ...o, home: join(work.dir, "home"), env: { ...(!o.many && cloudIn(work.dir, join(disk, "cloud"))), ...(homeDir && { USERPROFILE: homeDir, HOME: homeDir }) } });
   for (const [name, run] of Object.entries(o.many ? MANY : STEPS)) {
     const t = Date.now();
     await run();
@@ -458,7 +466,10 @@ try {
     check(!errors.length, `插件的输出里没有错${errors.map((l) => `\n  ${l.text}`).join("")}`);
     const { requests } = await app.backend.call("plugin.requests", { id: ID }).catch(() => ({ requests: [] }));
     check(!requests.length, "没有发过任何联网请求");
-    if (!o.many) check(listing(disk) === before, "从头到尾，硬盘上一个文件没少");
+    // （用户文件夹在里面时，系统和显卡驱动会往里写自己的东西：只看原来的少没少）
+    const after = o.many ? "" : listing(disk);
+    const lost = before.split("\n").filter((line) => !after.split("\n").includes(line));
+    if (!o.many) check(!lost.length && (homeDir || after === before), `从头到尾，硬盘上一个文件没少${lost.slice(0, 5).map((l) => `\n  ${l}`).join("")}`);
     await app.stop();
   }
   try {
