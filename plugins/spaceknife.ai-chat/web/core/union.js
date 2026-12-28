@@ -62,14 +62,18 @@ export async function union(terms, askIn, files) {
     const all = [...places, ...(queries.every((x) => x.files) ? queries.flatMap((x) => x.files.map((y) => ({ ...y, scan }))) : [])];
     if (!(await whereHomeIs(all, ask))) unclear = true;
     const one = once(all);
-    for (const x of all.filter((y) => !one.includes(y))) {
+    const chosen = new Set(one);
+    // (one of them is enough to say it)
+    const out = all.filter((y) => !chosen.has(y));
+    for (const x of out.slice(0, 2)) {
       const of = one.find((y) => samePath(x.path, y.path)) ?? one.find((y) => within(x.full ?? x.path, y.full ?? y.path));
       again.push(of && !samePath(x.path, of.path) ? { inside: x.path, of: of.path } : { both: [x.path] });
     }
     if (queries.every((x) => x.files)) {
-      for (const x of one.filter((y) => places.includes(y))) add(x);
+      const own = new Set(places);
+      for (const x of one.filter((y) => own.has(y))) add(x);
       // (filters stay what they are, to be held against others later; their files are counted here)
-      const rest = one.filter((y) => !places.includes(y)).reduce((n, x) => n + x.value, 0);
+      const rest = one.filter((y) => !own.has(y)).reduce((n, x) => n + x.value, 0);
       value += rest;
       kept.push(...queries);
       continue;
@@ -130,7 +134,11 @@ export async function union(terms, askIn, files) {
   return { value, terms: kept, again, unclear };
 }
 
-/** What stands in both lists of terms, taken off both: as large, too, for what a drive uses is more than what a
+const placeOf = (x) => x.path ?? x.under;
+/** Whether anything of one list may lie in anything of the other: filters by where they look. */
+export const touches = (a, b) => a.some((x) => b.some((y) => (x.id !== undefined || y.id !== undefined ? x.id === y.id : x.scan === y.scan && (samePath(placeOf(x), placeOf(y)) || within(placeOf(x), placeOf(y)) || within(placeOf(y), placeOf(x))))));
+
+/** What stands in both lists of terms, taken off both (what is left of each, and what that was): as large, too, for what a drive uses is more than what a
  *  scan of it found. */
 export function cancel(plus, minus) {
   const key = (x) => (x.id !== undefined ? x.id : `${x.scan} ${x.path !== undefined ? flat(x.path) : `${flat(x.under)} ${x.query}`}`);
@@ -140,5 +148,5 @@ export function cancel(plus, minus) {
     if (i >= 0) rest.splice(i, 1);
     return i < 0;
   });
-  return [left, rest];
+  return [left, rest, plus.filter((x) => !left.includes(x))];
 }

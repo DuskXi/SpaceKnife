@@ -525,9 +525,9 @@ const CASES = {
     p.ask("envs 有多大");
     await p.idle();
     // 不用展开就看得到；没有话要说的那一条不写
-    assert.equal(p.text(".log .card"), "一起：torch21 在 envs 里面，只算了一次平均的：可能有重复算的，说不清");
+    assert.equal(p.text(".log .card"), "一起：torch21 在 envs 里面，只算了一次平均的：可能多算或少算，说不清");
     // 正文里说不清的那个数也有记号，鼠标停上去写着为什么
-    assert.deepEqual(p.all(".md .unsure.number").map((e) => [e.textContent, e.title || e.getAttribute("aria-label")]), [["≈", "这个合计里可能有重复算的，说不清"]]);
+    assert.deepEqual(p.all(".md .unsure.number").map((e) => [e.textContent, e.title || e.getAttribute("aria-label")]), [["≈", "这个合计可能多算或少算，说不清"]]);
     assert.doesNotMatch(p.text(".log"), /到了上限/);
     // 一次问 80 条、每条十二个算式，个个不同
     let n = 0;

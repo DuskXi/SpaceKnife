@@ -23,7 +23,7 @@ export function sign(u, tip) {
 /** The sign beside a number that is not the program's: `est`, only estimated; else nobody checked it
  *  (core/numbers.js). */
 export function numberSign(kind) {
-  const words = kind === "est" ? t("这是模型估的，不是扫描得来的") : kind === "maybe" ? t("这个合计里可能有重复算的，说不清") : t("这个数是模型自己写的，没有和扫描核对上");
+  const words = kind === "est" ? t("这是模型估的，不是扫描得来的") : kind === "maybe" ? t("这个合计可能多算或少算，说不清") : t("这个数是模型自己写的，没有和扫描核对上");
   return h("span", { class: "unsure number", role: "img", title: words, "aria-label": words }, kind === "unknown" ? "?" : "≈");
 }
 

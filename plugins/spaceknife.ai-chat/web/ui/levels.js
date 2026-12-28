@@ -31,7 +31,10 @@ export function flameOf(p, { ink, tip, go, dim }) {
 export function polarOf(p, { ink, tip, go, dim }) {
   const deep = Math.max(...p.rows.map((r) => r.level));
   const [middle, edge] = [26, 98];
-  const ring = (edge - middle) / deep;
+  // (the first ring has the names, and more room for them)
+  const ring = (edge - middle) / (deep + 0.7);
+  const starts = (level) => middle + (level === 1 ? 0 : (level - 0.3) * ring);
+  const wide1 = 1.7 * ring;
   const at = (turn, r) => `${(100 + r * Math.sin(2 * Math.PI * turn)).toFixed(2)},${(100 - r * Math.cos(2 * Math.PI * turn)).toFixed(2)}`;
   const svg = draw("svg", { viewBox: "0 0 200 200", "aria-hidden": "true" });
   const names = [];
@@ -41,15 +44,15 @@ export function polarOf(p, { ink, tip, go, dim }) {
     if (!r.level) e = draw("circle", { cx: 100, cy: 100, r: middle - 2, class: "root" });
     else {
       const [a, b] = [r.from, r.from + Math.min(part, 0.9999)];
-      const [from, to] = [middle + (r.level - 1) * ring, middle + r.level * ring - 1];
+      const [from, to] = [starts(r.level), starts(r.level + 1) - 1];
       const wide = b - a > 0.5 ? 1 : 0;
       e = draw("path", { d: `M${at(a, from)} A${from},${from} 0 ${wide} 1 ${at(b, from)} L${at(b, to)} A${to},${to} 0 ${wide} 0 ${at(a, to)} Z`, class: `ring ${dim(r) ? "dim" : ""}` });
       e.style.fill = `color-mix(in oklab, ${ink(r)} 62%, var(--surface))`;
       // (a name where there is room for it, on the first ring)
-      if (r.level === 1 && part > 0.12) {
+      if (r.level === 1 && part > 0.1) {
         const turn = a + part / 2;
         const far = (from + to) / 2;
-        names.push(h("bdi", { class: "on-ring", style: `left:${pct((100 + far * Math.sin(2 * Math.PI * turn)) / 200)};top:${pct((100 - far * Math.cos(2 * Math.PI * turn)) / 200)}` }, visible(r.name)));
+        names.push(h("bdi", { class: "on-ring", style: `max-width:${pct((0.92 * wide1) / 200)};left:${pct((100 + far * Math.sin(2 * Math.PI * turn)) / 200)};top:${pct((100 - far * Math.cos(2 * Math.PI * turn)) / 200)}` }, visible(r.name)));
       }
     }
     e.dataset.i = i;

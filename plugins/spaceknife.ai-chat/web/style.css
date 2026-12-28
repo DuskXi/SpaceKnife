@@ -214,7 +214,8 @@ pre { margin: 0; padding: 8px; overflow: auto; border-radius: var(--radius); bac
 .bar-of.holds > span { border-radius: 0; }
 .bar-of.holds.tight { --ink: var(--class-video); }
 /* begins further up than zero: torn off at the start */
-.bar-of.float.broken.stands > span { border-radius: 0 3px 3px 0; mask: linear-gradient(90deg, #000 6px, transparent 6px 8px, #000 8px 11px, transparent 11px 13px, #000 13px); }
+.bar-of.float.broken { height: 11px; }
+.bar-of.float.broken.stands > span { border-radius: 0 3px 3px 0; mask: linear-gradient(112deg, #000 14px, transparent 14px 18px, #000 18px 23px, transparent 23px 27px, #000 27px); }
 .bar-of.dim > span, .spot.dim { opacity: 0.4; }
 /* only an estimate: striped, with a broken edge */
 .bar-of.est > span, .strip > .est, .box-of.est { background: repeating-linear-gradient(135deg, var(--ink, var(--accent)) 0 3px, transparent 3px 7px); outline: 1px dashed var(--ink, var(--accent)); outline-offset: -1px; }
@@ -256,7 +257,7 @@ pre { margin: 0; padding: 8px; overflow: auto; border-radius: var(--radius); bac
 .plot-polar path.on { opacity: 1; }
 .plot-polar path.mine { stroke: var(--text); stroke-width: 1.4; }
 .plot-polar circle { fill: var(--sunken); cursor: pointer; }
-.on-ring { position: absolute; max-width: 80px; transform: translate(-50%, -50%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: 10px; pointer-events: none; }
+.on-ring { position: absolute; transform: translate(-50%, -50%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: 10px; pointer-events: none; }
 .plot-columns .slot { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
 .plot-columns .column { position: relative; width: calc(100% - 2px); max-width: 38px; border-radius: 3px 3px 0 0; background: var(--accent); }
 .plot-columns .dim .column { opacity: 0.4; }

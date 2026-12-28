@@ -709,7 +709,7 @@ const FOLDER = { path: "C:\\data", kind: "dir", size_on_disk: 1000, files: 9 };
 const kids = (...list) => list.map(([name, size_on_disk]) => ({ name, path: `C:\\data\\${name}`, kind: "dir", size_on_disk, size_on_disk_text: `${size_on_disk} B` }));
 const DRAWN = {
   list_children: { run: (a) => (a.scan_id === "s0" ? { folder: { ...FOLDER, size_on_disk: 900 }, total: 3, items: kids(["a", 300], ["b", 300], ["old", 300]) } : { folder: FOLDER, total: 5, items: kids(["a", 600], ["b", 300], ["c", 50]) }) },
-  describe: { run: () => ({ ...FOLDER, item_count: 5, largest_items: kids(["a", 600], ["b", 300]), largest_files: kids(["a\\x.iso", 500], ["b\\y.iso", 100]), by_class: [{ class: "video", size_on_disk: 700 }, { class: "mine", size_on_disk: 300 }] }) },
+  describe: { run: ({ path }) => (/old$/.test(path ?? "") ? Promise.reject(new Error(`${path} is not in scan s1`)) : { ...FOLDER, item_count: 5, largest_items: kids(["a", 600], ["b", 300]), largest_files: kids(["a\\x.iso", 500], ["b\\y.iso", 100]), by_class: [{ class: "video", size_on_disk: 700 }, { class: "mine", size_on_disk: 300 }] }) },
   cleanup_candidates: { run: () => ({ under: "C:\\data", count: 4, size_on_disk: 500, candidates: kids(["a\\cache", 300], ["b\\tmp", 100]).map((x) => ({ ...x, what: "Cache" })) }) },
   find: { run: (a) => ({ under: "C:\\data", query: a.query, matching_files: 7, matching_size_on_disk: { "m>30d": 800, "m>180d": 500, "m>365d": 500, "m>730d": 100, "m>1825d": 0 }[a.query] ?? 400, results: kids(["a\\x.iso", 300], ["b\\y.iso", 100]) }) },
 };

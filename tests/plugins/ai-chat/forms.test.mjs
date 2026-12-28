@@ -5,12 +5,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import * as disk from "./disk.mjs";
+import { D as ROOT, filesDisk, minus, plus, randomly, worth } from "./files.mjs";
 import { MIXED } from "./mixed.mjs";
 
 const core = (f) => import(`../../../plugins/spaceknife.ai-chat/web/core/${f}`);
 globalThis.sk = { tools: {} };
-const { design, designText, designToModel, sound, tells, trueOf } = await core("design.js");
-const { untrue, withoutTrueHalves } = await core("claims.js");
+const { cutOf, design, designText, designToModel, sound, tells, trueOf } = await core("design.js");
+const { untrue, withoutTrueCounts, withoutTrueHalves } = await core("claims.js");
 const { calculate } = await core("calc.js");
 const { MARKS } = await core("reading.js");
 
@@ -183,7 +184,7 @@ test("算式写成人话：两次扫描的写明是哪天的；长的一句带�
   assert.match(r.calc[1].how, /^现在的 code \+ 现在的 Pictures$/);
   assert.equal((await calculate({ scan_id: "scan-now", formulas: [`一起 = size('${U}\\code') + size('${U}\\Pictures')`] })).calc[0].how, "code + Pictures");
   const p = await draw({ mark: "bars", data: [{ from: "calc", name: "很多处", formula: ["code", "Pictures", "Videos", "Downloads", "Documents", "Desktop"].map((n) => `size('${U}\\${n}') * 0.5`).join(" + "), why: "大约一半" }] }, MIXED.系统盘, { scan_id: "scan-now" });
-  assert.equal(trueOf(p.rows[0]), "凭 12 个数估的：大约一半");
+  assert.equal(trueOf(p.rows[0]), "凭 code、Pictures 等 12 处估的：大约一半");
   assert.match(p.rows[0].made, /code × 0\.5.*Desktop × 0\.5/);
 });
 
@@ -214,4 +215,226 @@ test("几个文件夹各自的变化能放在一张图里：加起来对得上�
     assert.ok(p.rows.some((r) => r.name === "runs\\first-try" && r.value === -48 * GB), mark);
   }
   await assert.rejects(draw({ mark: "bars", data: [{ from: "changes", older_scan_id: "scan-then" }, data[0]] }, d, { scan_id: "scan-now" }), /lies inside another of these folders/);
+});
+
+test("变化追到底：在哪个文件夹里变的就写哪个；一增一减都看得见，整个来了、没了的是一行；加起来还是总数", async () => {
+  for (const [name, some] of [["系统盘", [["Windows.old", -22], ["Users\\lenny\\AppData\\Local\\Temp", 7.4]]], ["工作盘", [["runs\\first-try", -48], ["runs\\final", 40.9]]], ["资料盘", [["games\\Lost Coast", -63], ["video-projects\\clip-5", 38]]]]) {
+    const d = MIXED[name];
+    const data = [{ from: "where_changed", older_scan_id: "scan-then" }];
+    const p = await draw({ mark: "bars", data }, d, { scan_id: "scan-now" });
+    const at = (scan_id, path) => { try { return d.tools.describe.run({ scan_id, path }).size_on_disk; } catch { return 0; } };
+    for (const r of p.rows) assert.deepEqual([r.was, r.now], [at("scan-then", `${d.HOME}${r.name}`), at("scan-now", `${d.HOME}${r.name}`)], r.name);
+    for (const [path, gb] of some) assert.ok(p.rows.some((r) => r.name === path && Math.abs(r.value / GB - gb) < 0.06), `${name}：${path}；有 ${p.rows.map((r) => r.name)}`);
+    assert.ok(Math.abs(sum(p.rows) + (p.rest?.value ?? 0) - (at("scan-now", d.HOME) - at("scan-then", d.HOME))) < 3, name);
+    // 哪一行也不在另一行里面
+    for (const a of p.rows) for (const b of p.rows) assert.ok(a === b || !a.name.startsWith(`${b.name}\\`), `${a.name} 在 ${b.name} 里`);
+    assert.ok(tells(p.chart));
+    for (const mark of ["before_after", "waterfall"]) assert.equal((await draw({ mark, data }, d, { scan_id: "scan-now" })).mark, mark);
+  }
+});
+
+test("算式里的函数也写成人话：没有一个英文的函数名露出来", async () => {
+  use(MIXED.工作盘);
+  const said = async (formula) => (await calculate({ scan_id: "scan-now", formulas: [`x = ${formula}`] })).calc[0].how;
+  assert.equal(await said("free('W:')"), "W: 的剩余空间");
+  assert.equal(await said("free('W:') + cleanup('W:\\')"), "W: 的剩余空间 + W: 里能清理的");
+  assert.equal(await said("share(size('W:\\runs'), size('W:\\'))"), "runs 占 W: 的比例");
+  for (const f of ["free('W:')", "used('W:')", "capacity('W:')", "cleanup('W:\\')", "files('W:\\runs')", "days('W:\\runs')", "share('W:\\runs', 'W:\\')", "growth('W:\\runs', 'scan-then::W:\\runs')", "avg('W:\\runs', 'W:\\envs')", "min('W:\\runs', 'W:\\envs')", "max('W:\\runs', 'W:\\envs')", "count('W:\\runs', 'W:\\envs')", "percent('W:\\runs', 'W:\\')", "mean('W:\\runs', 'W:\\envs')", "age('W:\\runs')"]) assert.doesNotMatch(await said(f), /[a-z]+\(/, f);
+});
+
+test("一张图里几块同样的条共用一把尺；差得太多的各画各的，写明不能跨块比", async () => {
+  const { scalesOf, madeBy, nameOfPanel } = await core("design.js");
+  const of = (n) => ({ mark: "before_after", data: [{ from: "changes", path: `W:\\${n}`, older_scan_id: "scan-then" }] });
+  let c = (await draw([of("runs"), of("docker"), of("cache")], MIXED.工作盘, { scan_id: "scan-now" })).chart;
+  assert.equal(new Set(c.panels.map((p) => scalesOf(c).of(p))).size, 1);
+  assert.deepEqual([scalesOf(c).apart, /各画各的刻度/.test(madeBy(c))], [false, false]);
+  assert.deepEqual(c.panels.map(nameOfPanel), ["runs 以前和现在", "docker 以前和现在", "cache 以前和现在"]);
+  // 48 GB 和 600 MB：共用的话小的看不见
+  c = (await draw([{ mark: "bars", data: [{ from: "children", path: "W:\\datasets" }] }, { mark: "bars", data: [{ from: "total", path: "W:\\runs\\draft\\events" }, { from: "total", path: "W:\\runs\\final\\events" }] }], MIXED.工作盘, { scan_id: "scan-now" })).chart;
+  assert.ok(scalesOf(c).apart && /各画各的刻度/.test(madeBy(c)));
+  // 个数和大小不是一把尺
+  c = (await draw([{ mark: "bars", data: [{ from: "children" }] }, { mark: "bars", measure: "files", data: [{ from: "children" }] }])).chart;
+  assert.deepEqual([scalesOf(c).apart, nameOfPanel(c.panels[1])], [false, "各有多少个文件"]);
+});
+
+test("估的记号跟着数走（AI-72）：有一步是估的，后面算出来的、标题、表格、给模型的、存成文字的、正文、下一条算式，每一处都是估的", async () => {
+  const { doubtful, sourcesOf } = await core("numbers.js");
+  const steps = [{ from: "total", name: "环境", path: `${D}\\envs` }, { from: "calc", name: "数据", formula: `-size('${D}\\datasets')` }];
+  // 估的那一步放在第几步都一样；没有估的就一个「约」也没有
+  for (const at of [null, 0, 1, 2]) {
+    const l = steps.slice();
+    if (at !== null) l.splice(at, 0, { from: "calc", name: "能清的", formula: "-90 GB" });
+    const left = Math.round((size(D) - size(`${D}\\envs`) - size(`${D}\\datasets`)) / GB) - (at === null ? 0 : 90);
+    const p = await draw({ mark: "waterfall", data: [{ from: "total", name: "现在" }, ...l] }, disk, { title: `清理以后剩 ${left} GB` });
+    const est = at !== null;
+    assert.equal(!!p.rows.at(-1).est, est);
+    assert.deepEqual(p.rows.slice(1, -1).map((r) => [r.name, !!r.est]), l.map((x) => [x.name, x.name === "能清的"]));
+    assert.equal(p.chart.title, `清理以后剩${est ? "约" : ""} ${left} GB`);
+    for (const text of [designText(p.chart), designToModel(p.chart)]) assert.equal(new RegExp(`约 ${left} GB`).test(text), est, text);
+    const from = sourcesOf([{ role: "tool", ok: true, text: designToModel(p.chart), chart: p.chart }]);
+    assert.deepEqual(doubtful(`清完剩 ${left} GB。`, from), est ? { [`${left} GB`]: "est" } : {});
+  }
+  // 拿估的再算，隔几条都是估的；不出自扫描里任何一处的才写「另有」
+  const r = await calculate({ scan_id: "s1", formulas: ["一半 = 300 GB * 0.5", `再减 = 一半 - size('${D}\\envs')`, `占比 = share('${D}\\envs', 再减)`, `真的 = size('${D}\\envs')`] });
+  assert.deepEqual(r.calc.map((x) => !!x.own), [true, true, true, false]);
+  const bars = (formula) => draw({ mark: "bars", data: [{ from: "calc", name: "压缩以后", formula }, { from: "total", name: "runs", path: `${D}\\runs` }] });
+  assert.ok(!(await bars(`size('${D}\\runs') * 0.4`)).guessed);
+  assert.equal((await bars("40 GB")).guessed, 40 * GB);
+});
+
+// 两次扫描的假盘：`now`、`then` 写 路径 → GB（只写最里面的），`shut` 是没能读的，`more` 是别的情况
+function twoScans(now, then, { shut = {}, mounted = {}, state = {}, unread = {}, limit = 500, root = "D:\\r" } = {}) {
+  const has = { new: now, old: then };
+  const calls = [];
+  const under = (s, path) => Object.entries(has[s]).filter(([p]) => p === path || p.startsWith(`${path}\\`));
+  const node = (s, path) => {
+    const l = under(s, path);
+    const closed = (shut[s] ?? []).includes(path);
+    const away = (mounted[s] ?? []).includes(path);
+    if (!l.length && !closed && !away && path !== root) throw new Error(`${path} is not in scan ${s} (paths are absolute)`);
+    return { path, name: path.split("\\").at(-1), kind: l.length === 1 && l[0][0] === path ? "file" : "dir", files: l.length, size_on_disk: closed || away ? 0 : sum(l, 1) * GB, ...(closed && { flags: ["access_denied"] }), ...(away && { location: { not_scanned: "another drive is mounted here" } }) };
+  };
+  const tools = {
+    list_scans: () => ({ scans: Object.keys(has).map((s) => ({ scan_id: s, state: state[s] ?? "done", roots: [root], finished_at: s === "new" ? "2026-12-28T10:00:00Z" : "2026-12-01T10:00:00Z", ...(unread[s] && { unreadable_folders: unread[s] }) })) }),
+    describe: ({ scan_id: s, path = root }) => ({ ...node(s, path), ...(mounted[s] && { not_scanned: mounted[s].filter((p) => p.startsWith(`${path}\\`)).map((p) => ({ path: p })) }) }),
+    list_children: ({ scan_id: s, path = root }) => {
+      const inside = [...new Set([...Object.keys(has[s]), ...(shut[s] ?? []), ...(mounted[s] ?? [])].filter((p) => p.startsWith(`${path}\\`)).map((p) => p.split("\\").slice(0, path.split("\\").length + 1).join("\\")))];
+      const items = inside.map((p) => node(s, p)).sort((a, b) => b.size_on_disk - a.size_on_disk);
+      return { folder: node(s, path), total: items.length, items: (shut[s] ?? []).includes(path) ? [] : items.slice(0, limit) };
+    },
+  };
+  globalThis.sk = { tools: { call: async (name, a) => (calls.push(name), structuredClone(tools[name](a ?? {}))) } };
+  return calls;
+}
+const R = "D:\\r";
+const changed = async (mark, from = "changes") => (await design({ scan_id: "new", title: "看看", panels: [{ mark, data: [{ from, older_scan_id: "old" }] }] }, { now: disk.NOW, missing: [], notes: {} })).panels[0];
+
+test("没看到不等于没有了（AI-76）：没能读的、没进去的不画也不算进合计，图下面写明；真的删了的照样是没有了", async () => {
+  const then = { [`${R}\\keep\\a`]: 10, [`${R}\\gone\\b`]: 7, [`${R}\\secret\\c`]: 40, [`${R}\\usb\\d`]: 20 };
+  const now = { [`${R}\\keep\\a`]: 15 };
+  for (const from of ["changes", "where_changed"]) {
+    twoScans(now, then, { shut: { new: [`${R}\\secret`] }, mounted: { new: [`${R}\\usb`] } });
+    let p = await changed("waterfall", from);
+    assert.deepEqual(p.rows.map((r) => [r.name.split("\\")[0], r.value / GB]), [["以前", 17], ["gone", -7], ["keep", 5], ["现在", 15]], from);
+    assert.match(cutOf(p), /这次没能读 D:\\r\\secret；这次没有进 D:\\r\\usb 里面去扫：有多大不知道，没有画，也没有算进去。/);
+    // （倒过来：以前没能读，这次读到了，不是「新来的」）
+    twoScans(then, now, { shut: { old: [`${R}\\secret`] } });
+    p = await changed("bars", from);
+    assert.ok(!p.rows.some((r) => /secret/.test(r.name)), from);
+    assert.match(cutOf(p), /以前那次没能读 D:\\r\\secret/);
+  }
+  // 两次都没能读的，不啰嗦
+  twoScans(now, { [`${R}\\keep\\a`]: 10 }, { shut: { new: [`${R}\\secret`], old: [`${R}\\secret`] } });
+  assert.equal(cutOf(await changed("bars")), "");
+  // 固定的那种「变化」图也一样
+  twoScans(now, then, { shut: { new: [`${R}\\secret`] } });
+  const { collect, unseenOf, toModel, chartText, totalOf } = await core("charts.js");
+  const c = await collect({ kind: "changes", scan_id: "new", older_scan_id: "old", path: R });
+  assert.deepEqual(c.rows.map((r) => [r.name, (r.bytes - r.was) / GB]).sort(), [["gone", -7], ["keep", 5], ["usb", -20]]);
+  assert.match(totalOf(c), /37\.0 GB → 15\.0 GB/);
+  for (const text of [unseenOf(c), toModel(c), chartText(c)]) assert.match(text, /这次没能读 D:\\+r\\+secret/);
+});
+
+test("没看到的在很里面：追下去才碰到的，也从一路上的文件夹和合计里拿掉", async () => {
+  const then = { [`${R}\\u\\app\\x`]: 30, [`${R}\\u\\app\\locked\\y`]: 50, [`${R}\\u\\doc\\z`]: 5 };
+  twoScans({ [`${R}\\u\\app\\x`]: 34, [`${R}\\u\\doc\\z`]: 5 }, then, { shut: { new: [`${R}\\u\\app\\locked`] } });
+  const p = await changed("waterfall", "where_changed");
+  assert.deepEqual(p.rows.map((r) => r.value / GB), [35, 4, 39]);
+  assert.match(cutOf(p), /这次没能读 D:\\r\\u\\app\\locked/);
+});
+
+test("一边列不全：不在单子里的不当成没有了，一个个去问；没扫完的扫描不拿来比", async () => {
+  const then = Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`${R}\\f${i}`, 10 + i]));
+  twoScans({ ...then, [`${R}\\f0`]: 1, [`${R}\\big`]: 50 }, then, { limit: 4 });
+  const p = await changed("bars");
+  assert.deepEqual(p.rows.map((r) => [r.name, r.value / GB]), [["big", 50]]); // （f0 两边都没列出来，没有说它变了）
+  for (const s of ["new", "old"]) {
+    twoScans(then, { ...then, [`${R}\\f0`]: 1 }, { state: { [s]: "cancelled" } });
+    await assert.rejects(changed("bars"), /wasn't finished[^]*isn't known, it is not 0/);
+  }
+});
+
+test("两次没能读的文件夹不一样多：变化图和算式都写明，变了的可能有一部分只是没读到", async () => {
+  twoScans({ [`${R}\\a`]: 4 }, { [`${R}\\a`]: 9 }, { unread: { new: 12 } });
+  assert.match(cutOf(await changed("bars")), /没能读的文件夹，以前那次 0 个，这次 12 个/);
+  const r = JSON.parse((await calculate({ scan_id: "new", formulas: [`x = size('${R}\\a') - size('old::${R}\\a')`] })).text).results[0];
+  assert.equal(r.is, "−5.0 GB");
+  assert.match(JSON.stringify(r), /couldn't read the same folders \(0 then, 12 now\)/);
+});
+
+test("算式里没看到的不是 0：没能读的、上一层没能读的、没进去的、没扫的盘；真的没有了才是 0", async () => {
+  const then = { [`${R}\\a\\b\\c`]: 30, [`${R}\\usb\\d`]: 20, [`${R}\\del\\e`]: 6 };
+  const of = async (path) => (await calculate({ scan_id: "new", formulas: [`x = size('${path}') - size('old::${path}')`] })).text;
+  const go = (more) => twoScans({ [`${R}\\z`]: 1 }, then, more);
+  go();
+  assert.match(await of(`${R}\\del\\e`), /−6\.0 GB/);
+  go({ shut: { new: [`${R}\\a`] } });
+  assert.match(await of(`${R}\\a`), /couldn't read [^]*it is not 0/);
+  assert.match(await of(`${R}\\a\\b\\c`), /couldn't read [^]*it is not 0/);
+  go({ mounted: { new: [`${R}\\usb`] } });
+  assert.match(await of(`${R}\\usb\\d`), /didn't go into [^]*it is not 0/);
+  go({ state: { new: "cancelled" } });
+  assert.match(await of(`${R}\\del\\e`), /wasn't finished/);
+  // 图里那一行不画，写明；一行也没有就不画
+  go({ shut: { new: [`${R}\\a`] } });
+  const { panels: [p] } = await design({ scan_id: "new", title: "看看", panels: [{ mark: "bars", data: [{ from: "calc", name: "a 的变化", formula: `size('${R}\\a') - size('old::${R}\\a')` }, { from: "calc", name: "删了的", formula: `size('${R}\\del') - size('old::${R}\\del')` }, { from: "calc", name: "新来的", formula: `size('${R}\\z')` }, { from: "total", path: `${R}\\a`, name: "a" }] }] }, { now: disk.NOW, missing: [], notes: {} });
+  assert.deepEqual(p.rows.map((r) => r.name).sort(), ["删了的", "新来的"].sort());
+  assert.match(cutOf(p), /这次没能读 D:\\r\\a：有多大不知道，没有画，也没有算进去。/);
+  assert.match(trueOf(p.rows.find((r) => r.name === "删了的")), /del 在这次扫描里没有，按 0 算/);
+});
+
+test("标题里的「大半」「几十」：说的是谁就看谁，别的一块不替它作保；带单位的约数怎么写都不放过", async () => {
+  const rows = (l) => ({ total: 100, mark: "bars", measure: "size", rows: l.map(([name, value]) => ({ name, value })) });
+  const [a, b] = [rows([["runs", 40], ["models", 30], ["envs", 6]]), rows([["cache", 90], ["logs", 10]])];
+  const left = (text, ...panels) => withoutTrueHalves(text, panels) !== text;
+  assert.deepEqual(["envs 占了一大半", "runs 占了一大半", "runs 和 models 占了一大半", "几个文件夹占了大半", "占了大半"].map((x) => left(x, a)), [false, false, true, true, false]);
+  assert.deepEqual([left("envs 占了一大半", a, b), left("cache 占了一大半", a, b), left("占了一大半", b)], [false, true, true]);
+  for (const bad of ["几十 GB", "几十来 GB", "几十个 GB", "dozens of GB", "dozens of gigabytes", "几十年"]) assert.equal(withoutTrueCounts(bad, [50]), bad);
+  for (const fine of ["几十个文件", "dozens of files", "几十来个"]) assert.notEqual(withoutTrueCounts(fine, [50]), fine);
+});
+
+test("算式里有列不全的过滤式：没核对到的有多少，数得出来", async () => {
+  const files = filesDisk(randomly(3), true);
+  globalThis.sk = { tools: { call: async (name, a) => structuredClone(files.tools[name](a ?? {})) } };
+  const c = await design({ scan_id: "s1", title: "看看", panels: [{ mark: "bars", data: [{ from: "calc", name: "能删的", formula: `size('*.iso') + size('${ROOT}\\a')` }, { from: "calc", name: "别的", formula: `size('${ROOT}\\d')` }] }] }, { missing: [] });
+  const [r] = c.panels[0].rows.filter((x) => x.name === "能删的");
+  assert.ok(r.members.length === 1 && r.count > 500, JSON.stringify(r).slice(0, 300));
+});
+
+test("瀑布图里量过的、过滤式的、清理建议的、算式的步子随便混着放（AI-78）：每一步只减还没减过的，最后剩的和逐个文件算的一样", async () => {
+  const by = randomly(7);
+  const tally = { exact: 0, unclear: 0, refused: 0 };
+  for (let round = 0; round < 120; round++) {
+    const files = filesDisk(by, round % 3 === 0);
+    globalThis.sk = { tools: { call: async (name, a) => structuredClone(files.tools[name](a ?? {})) } };
+    const steps = Array.from({ length: 2 + by.rand(3) }, (_, i) => {
+      const l = files.leaf();
+      const text = `size('${l.query ? `${l.query} in ${l.at}` : l.at}')`;
+      const kind = i ? by.rand(4) : 0;
+      // （最后一步是很大的正数时，它说的是「现在一共」，不是又多了多少：这里不放）
+      if (kind === 1 && worth(l.is) > 0.3 * worth({ R: new Set(files.all), N: new Set() })) return { d: { from: "calc", name: `步${i}`, formula: `-${text}` }, less: true, is: l.is };
+      if (kind === 0) return { d: { from: "calc", name: `步${i}`, formula: `-${text}` }, less: true, is: l.is };
+      if (kind === 1) return { d: { from: "calc", name: `步${i}`, formula: text }, less: false, is: l.is };
+      if (kind === 2) return { d: { from: "cleanup", name: `步${i}` }, less: true, is: { R: new Set(files.candidates().flatMap((p) => files.under(p))), N: new Set(), O: new Set() } };
+      return { d: { from: "total", name: `步${i}`, path: l.at, ...(l.query && { query: l.query }) }, less: true, is: l.is };
+    });
+    if (steps.some((x) => !x.is.R.size)) continue;
+    const whole = { R: new Set(files.all), N: new Set(), O: new Set() };
+    const after = steps.reduce((l, x) => [...l, (x.less ? minus : plus)(l.at(-1), x.is)], [whole]);
+    const c = await design({ scan_id: "s1", title: "看看", panels: [{ mark: "waterfall", data: [{ from: "total", name: "现在" }, ...steps.map((x) => x.d)] }] }, { missing: [] }).catch(() => null);
+    const rows = c?.panels[0]?.rows;
+    const say = () => JSON.stringify(steps.map((x) => x.d)).replaceAll(ROOT.replace("\\", "\\\\"), "~");
+    if (!rows) {
+      tally.refused++;
+      continue;
+    }
+    const last = rows.at(-1);
+    if (last.est) assert.ok(last.maybe, say()), tally.unclear++;
+    else assert.ok(Math.abs(last.value - worth(after.at(-1))) < 1, `${say()}：剩 ${last.value / GB}，应该是 ${worth(after.at(-1)) / GB}`), tally.exact++;
+    assert.ok(Math.abs(sum(rows.slice(0, -1)) - last.value) < 1, `一步一步加起来不是最后的：${say()}`);
+    // （一步说不清，后面的「最后」就说不清，不会又变准）
+    if (rows.slice(1, -1).some((r) => r.maybe)) assert.ok(last.maybe, say());
+  }
+  console.log(`随机瀑布图：对 ${tally.exact}，说不清 ${tally.unclear}，不画 ${tally.refused}`);
+  assert.ok(tally.exact > 60, JSON.stringify(tally));
 });

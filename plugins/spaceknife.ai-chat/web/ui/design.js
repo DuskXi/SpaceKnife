@@ -2,7 +2,7 @@
 // asked for: one hue from strong to pale, the program's colours for kinds of files, stripes for what
 // the model only estimates. Every number also stands in rows of text, which are the chart's table.
 
-import { amount, cutOf, freed, fromOf, linesOfPanel, freedWords, madeBy, nameOfPanel, SHORT, short as shortOf, sound, telling, trueOf } from "../core/design.js";
+import { amount, cutOf, freed, fromOf, linesOfPanel, freedWords, madeBy, nameOfPanel, scalesOf, SHORT, short as shortOf, sound, telling, trueOf } from "../core/design.js";
 import { partly } from "../core/doubt.js";
 import { CLASS_NAMES, percent } from "../core/charts.js";
 import { count, isEnglish, size, t } from "../core/i18n.js";
@@ -315,12 +315,12 @@ function heat(p, lines, reveal, marked, title) {
 
 /** The bar beside a row: from the start, both ways from the middle, or where it floats; cut into its columns, from
  *  where the one before ended, from then to now, or what is used of a drive. */
-function barOf(p, r) {
+function barOf(p, r, scale) {
   if (!r) return null;
   const cls = `${r.est ? "est" : ""} ${dim(p, r) ? "dim" : ""}`;
   const own = inkOf(p, r);
   if (p.mark === "stack") {
-    const top = Math.max(1, ...p.rows.map((x) => x.value));
+    const top = scale;
     return h("span", { class: `bar-of cut ${cls}`, "aria-hidden": "true" }, r.cells.map((v, k) => v > 0 && h("span", { "data-k": k, "data-tip": tip(r.name, p.columns[k], amount(p, v)), style: `width:${pct(v / top)};--ink:${ofColumn(p, k)}` })));
   }
   if (p.mark === "pareto") {
@@ -328,7 +328,7 @@ function barOf(p, r) {
     return h("span", { class: `bar-of ladder ${cls}`, "aria-hidden": "true" }, h("span", { class: "past", style: `width:${pct(before / p.total)}` }), h("span", { style: `width:${pct(Math.max(0.004, r.value / p.total))};${r.rest ? "--ink:var(--rest)" : own ? `--ink:${own}` : ""}` }));
   }
   if (p.mark === "before_after") {
-    const top = Math.max(1, ...p.rows.map((x) => Math.max(x.was, x.now)));
+    const top = scale;
     const [a, b] = [r.was / top, r.now / top];
     return h("span", { class: `bar-of moved ${b < a ? "less" : "grown"} ${cls}`, "aria-hidden": "true" }, h("span", { class: "way", style: `left:${pct(Math.min(a, b))};width:${pct(Math.abs(b - a))}` }), h("span", { class: "then", style: `left:${pct(a)}` }), h("span", { class: "now", style: `left:${pct(b)}` }));
   }
@@ -342,14 +342,13 @@ function barOf(p, r) {
     const [a, b] = [Math.max(0, Math.min(r.from, r.end) - base) / top, (Math.max(r.from, r.end) - base) / top];
     return h("span", { class: `bar-of float ${base ? "broken" : ""} ${r.stand ? "stands" : r.value < 0 ? "less" : "grown"} ${cls}`, "aria-hidden": "true" }, h("span", { style: `margin-left:${pct(a)};width:${pct(Math.max(0.004, b - a))}` }));
   }
-  const most = Math.max(1, ...p.rows.map((x) => Math.abs(x.value)));
-  const part = Math.abs(r.value) / most;
+  const part = Math.abs(r.value) / scale;
   if (p.measure === "change" || p.rows.some((x) => x.value < 0)) return h("span", { class: `bar-of both ${r.value < 0 ? "less" : "grown"} ${cls}`, "aria-hidden": "true" }, h("span", { style: `width:${pct(part / 2)}` }));
   return h("span", { class: `bar-of ${cls}`, "aria-hidden": "true" }, h("span", { style: `width:${pct(Math.max(0.005, part))};${own ? `--ink:${own}` : ""}` }));
 }
 
 /** @param marks path → what SpaceKnife itself says (doubt.js) */
-function panelView(c, p, reveal, marks) {
+function panelView(c, p, reveal, marks, scale) {
   const lines = linesOfPanel(p);
   const n = p.rows.length;
   const placesOf = (r) => r?.members?.map((m) => m.path) ?? [r?.path];
@@ -365,7 +364,7 @@ function panelView(c, p, reveal, marks) {
   const few = telling(p, 12).map((l) => ({ ...l, i: p.rows.indexOf(l.row) }));
   const shown = p.mark !== "capacity" && few.length < lines.length ? few : lines;
   const table = () =>
-    rowsOf(shown.map((l) => ({ ...l, path: l.row?.path, scan: l.row?.scan ?? c.scan, note: noteOf(l.row, marks, c, reveal, p), on: l.row?.on, called: l.row?.named, after: [marked(l.row), say(l.row)], bar: BARS.includes(p.mark) && (l.row ? barOf(p, l.row) : p.mark === "pareto" && barOf(p, { value: l.bytes, name: l.name, rest: true })) })), { title, change: p.measure === "change", share: lines.some((l) => l.share), colours: swatches, reveal });
+    rowsOf(shown.map((l) => ({ ...l, path: l.row?.path, scan: l.row?.scan ?? c.scan, note: noteOf(l.row, marks, c, reveal, p), on: l.row?.on, called: l.row?.named, after: [marked(l.row), say(l.row)], bar: BARS.includes(p.mark) && (l.row ? barOf(p, l.row, scale) : p.mark === "pareto" && barOf(p, { value: l.bytes, name: l.name, rest: true }, scale)) })), { title, change: p.measure === "change", share: lines.some((l) => l.share), colours: swatches, reveal });
   // (a mark is seen at once)
   const numbers = () => h("details", { class: "numbers", open: shown.some((l) => l.row && marked(l.row)) || null }, h("summary", null, icon("right", 12), t("看数字")), table(), lines.length > shown.length && h("p", { class: "muted small" }, t("只列出最大的 {n} 个，一共 {m} 个。", { n: shown.length, m: lines.length })));
   const strip = () => h("div", { class: "strip", "aria-hidden": "true" }, lines.map((l, i) => l.bytes > 0 && h("span", { "data-i": i, class: l.what === "free" ? "free" : null, "data-tip": tip(l.name, l.value, l.share), style: `flex:${l.bytes} 1 0;--ink:${colours[i]}` })));
@@ -392,7 +391,7 @@ function panelView(c, p, reveal, marks) {
     heat: () => heat(p, lines, reveal, marked, title),
   }[p.mark];
   // (one panel alone: that stands in the caption)
-  const view = h("section", { class: "panel" }, c.panels.length > 1 && h("div", { class: "head" }, h("span", { class: "strong" }, title !== visible(c.title) && title, p.title_est && numberSign("est")), h("span", { class: "muted" }, wholeOf(p))), fromOf(p) && h("p", { class: "muted source", title: visible(fromOf(p)) }, visible(fromOf(p, p === c.panels[0] ? null : c.panels[0].from.at(-1)?.path))), graphic(), cutOf(p) && h("p", { class: "muted small" }, cutOf(p)));
+  const view = h("section", { class: "panel" }, c.panels.length > 1 && h("div", { class: "head" }, h("span", { class: "strong" }, title !== visible(c.title) && !c.panels.slice(0, c.panels.indexOf(p)).some((x) => nameOfPanel(x) === nameOfPanel(p)) && title, p.title_est && numberSign("est")), h("span", { class: "muted" }, wholeOf(p))), fromOf(p) && h("p", { class: "muted source", title: visible(fromOf(p)) }, visible(fromOf(p, p === c.panels[0] ? null : c.panels[0].from.at(-1)?.path))), graphic(), cutOf(p) && h("p", { class: "muted small" }, visible(cutOf(p))));
   // every mark says what it stands for: a row, a column, or where the two meet
   for (const e of view.querySelectorAll("[data-i], [data-k]")) {
     const i = e.closest("[data-i]")?.dataset.i;
@@ -428,21 +427,23 @@ function noteOf(r, marks, c, reveal, p) {
   return is ? h("span", { class: "why" }, visible(r.note), is) : r.note;
 }
 
+/** What a row is made of, those with a mark first, then the largest. */
+function listOf(r, marks, c, reveal) {
+  const first = (m) => (marks.has(m.path) ? 0 : 1);
+  const all = [...r.members].sort((a, b) => first(a) - first(b) || b.value - a.value);
+  return h("ul", null, all.map((m) => h("li", null, traced(pathLink(m.path, t("在视图里定位"), () => reveal(m.path, r.scan ?? c.scan)), () => ({ scan_id: r.scan ?? c.scan, paths: [m.path] })), marks.has(m.path) && sign(marks.get(m.path), true), h("span", { class: "muted" }, ` ${size(m.value)}`))), r.count > all.length && h("li", { class: "muted" }, t("还有 {n} 项太多，没有列出来", { n: count(r.count - all.length) })));
+}
+
 /** What a row really is, beside the name the model gave it: of a group all that is in it, those with a
  *  mark first, then the largest. */
 function whatIs(r, marks, c, reveal) {
   const words = trueOf(r);
-  if (r.made?.length > SHORT) return h("details", { class: "members" }, h("summary", { title: t("看怎么算的") }, h("span", null, visible(words)), icon("right", 12)), h("p", { class: "muted" }, visible(r.made)));
-  if (r.est) return h("span", { class: "why" }, visible(words));
+  const many = r.members?.length > 2;
+  const list = () => listOf(r, marks, c, reveal);
+  if (r.made !== undefined && (r.made.length > SHORT || many)) return h("details", { class: "members" }, h("summary", { title: t("看怎么算的") }, h("span", null, visible(words)), icon("right", 12)), r.made.length > SHORT && h("p", { class: "muted" }, visible(r.made)), r.members?.length > 0 && list());
+  if (r.est || r.made !== undefined) return h("span", { class: "why" }, visible(words));
   if (!words || !r.members || r.members.length < 2) return words;
-  const first = (m) => (marks.has(m.path) ? 0 : 1);
-  const all = [...r.members].sort((a, b) => first(a) - first(b) || b.value - a.value);
-  return h(
-    "details",
-    { class: "members" },
-    h("summary", { title: t("看里面有什么") }, h("span", null, visible(words)), icon("right", 12)),
-    h("ul", null, all.map((m) => h("li", null, traced(pathLink(m.path, t("在视图里定位"), () => reveal(m.path, r.scan ?? c.scan)), () => ({ scan_id: r.scan ?? c.scan, paths: [m.path] })), marks.has(m.path) && sign(marks.get(m.path), true), h("span", { class: "muted" }, ` ${size(m.value)}`))), r.count > all.length && h("li", { class: "muted" }, t("还有 {n} 项太多，没有列出来", { n: count(r.count - all.length) }))),
-  );
+  return h("details", { class: "members" }, h("summary", { title: t("看里面有什么") }, h("span", null, visible(words)), icon("right", 12)), list());
 }
 
 /** The whole of a panel, in words; "" where a sum says nothing. */
@@ -456,7 +457,8 @@ function wholeOf(p) {
 
 /** One below the other in their order; where there is room, in two columns. */
 function panelsOf(c, reveal, marks) {
-  const all = c.panels.map((p) => panelView(c, p, reveal, marks));
+  const scales = scalesOf(c);
+  const all = c.panels.map((p) => panelView(c, p, reveal, marks, scales.of(p)));
   if (all.length < 2) return h("div", { class: "panels" }, all);
   const side = sides(c.panels.map(heightOf));
   all.forEach((e, i) => (e.style.order = String(i)));

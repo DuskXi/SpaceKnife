@@ -21,6 +21,7 @@ export const TAKES = {
   months: ["path", "query", "step"],
   days: ["path", "query", "month"],
   changes: ["path", "older_scan_id"],
+  where_changed: ["path", "older_scan_id"],
   total: ["path", "paths", "query", "name", "could_go"],
   calc: ["name", "formula", "why"],
   drives: [],
@@ -29,7 +30,7 @@ export const FROM = Object.keys(TAKES);
 /** These say which data is meant; the others only what it is called or how it counts. */
 const WHICH = ["path", "paths", "query", "month", "step", "older_scan_id"];
 /** Their rows are no places: they can't be put beside other data. */
-export const ALONE = ["kinds", "ages", "sizes", "months", "days", "changes", "drives"];
+export const ALONE = ["kinds", "ages", "sizes", "months", "days", "changes", "where_changed", "drives"];
 
 const text = (description) => ({ type: "string", description });
 const texts = (description) => ({ type: "array", items: { type: "string" }, description });
@@ -84,7 +85,7 @@ export const designTool = {
                     type: "string",
                     enum: FROM,
                     description:
-                      "children, files (the largest), kinds, ages: of `path`. matches: files that fit `query`. sizes: by size of file. months: changed in each `step`. days: on each day of `month`. changes: since `older_scan_id`. cleanup: what SpaceKnife can clean; with a `name` as one row. total: one row called `name`, of a `path`, several `paths` or what fits `query`. calc: one row called `name`, by a `formula` as in `calc`; your own number in it makes it an estimate, say `why`. drives: the drives of this computer, for the form of that name alone",
+                      "children, files (the largest), kinds, ages: of `path`. matches: files that fit `query`. sizes: by size of file. months: changed in each `step`. days: on each day of `month`. changes: how much each thing directly in `path` grew or shrank since `older_scan_id`. where_changed: the same followed down to the folders in which it happened, so that growth and loss beside each other both show. cleanup: what SpaceKnife can clean; with a `name` as one row. total: one row called `name`, of a `path`, several `paths` or what fits `query`. calc: one row called `name`, by a `formula` as in `calc`; your own number in it makes it an estimate, say `why`. drives: the drives of this computer, for the form of that name alone",
                   },
                   path: text("The folder this is about; without it the whole scan"),
                   paths: texts("Only for total: several files or folders in one row, each counted once"),
@@ -94,7 +95,7 @@ export const designTool = {
                   why: text("Only for calc, when it is an estimate: what the estimate rests on"),
                   step: { type: "string", enum: ["month", "quarter", "year"], description: "Only for months: how long one step of time is" },
                   month: text("Only for days: the month, as YYYY-MM"),
-                  older_scan_id: text("Only for changes: the `scan_id` of the earlier scan or opened snapshot"),
+                  older_scan_id: text("Only for changes and where_changed: the `scan_id` of the earlier scan or opened snapshot"),
                   could_go: { type: "boolean", description: "Only for total, in a chart of a drive: this is what could be cleaned up" },
                 },
               },
@@ -135,7 +136,7 @@ const WORDS = {
     file: "files", largest_files: "files", top_files: "files", find: "matches", search: "matches", match: "matches", query: "matches", filter: "matches",
     cleanup_candidates: "cleanup", cleanable: "cleanup", clean: "cleanup", clean_up: "cleanup", type: "kinds", types: "kinds", classes: "kinds", class: "kinds", categories: "kinds", kind: "kinds", file_types: "kinds",
     age: "ages", by_age: "ages", size: "sizes", by_size: "sizes", month: "months", monthly: "months", by_month: "months", day: "days", daily: "days", by_day: "days",
-    change: "changes", diff: "changes", difference: "changes", compare: "changes", sum: "total", totals: "total", path: "total", paths: "total", guess: "calc", estimate: "calc", estimated: "calc", formula: "calc", computed: "calc", calculation: "calc", calculated: "calc", list_drives: "drives", disks: "drives", all_drives: "drives",
+    change: "changes", diff: "changes", difference: "changes", compare: "changes", deep_changes: "where_changed", changed: "where_changed", growth: "where_changed", sum: "total", totals: "total", path: "total", paths: "total", guess: "calc", estimate: "calc", estimated: "calc", formula: "calc", computed: "calc", calculation: "calc", calculated: "calc", list_drives: "drives", disks: "drives", all_drives: "drives",
   },
   step: { monthly: "month", months: "month", quarterly: "quarter", quarters: "quarter", yearly: "year", annually: "year", annual: "year", years: "year" },
   columns: { type: "kinds", types: "kinds", class: "kinds", classes: "kinds", kind: "kinds", age: "ages", folder: "folders", subfolders: "folders", names: "folders" },
@@ -249,7 +250,7 @@ export function meant(row, { mark, many }, said) {
     if (WHICH.includes(k)) return { error: `${d.from} takes no ${k}`, without: Object.fromEntries(Object.entries(d).filter(([x]) => x !== k)) };
     drop(k);
   }
-  const missing = { matches: "query", changes: "older_scan_id", calc: "formula" }[d.from];
+  const missing = { matches: "query", changes: "older_scan_id", where_changed: "older_scan_id", calc: "formula" }[d.from];
   if (missing && !has(missing)) return { error: `${d.from} needs ${missing}${d.from === "calc" ? ": size(…) of what it is made of, or your own estimate with its unit (3 GB), and why" : ""}` };
   if (d.from === "calc" && !has("name")) return { error: "calc needs a name" };
   if (d.from === "total" && (d.paths?.length ?? 0) > 1 && !has("name")) return { error: "a total of several paths needs a name" };
@@ -334,7 +335,7 @@ export function readDesign(args) {
     if (mark === "strip" && p.columns !== undefined) (mark = "stack"), said.read.push("strip with columns as stack");
     if (mark === "flow" && p.columns === "ages") (mark = "stack"), said.read.push("flow by ages as stack");
     // (what is taken away needs something to be taken from: the whole)
-    if (mark === "waterfall" && data.length && !["total", "changes", "calc"].includes(data[0].from)) data.unshift({ from: "total" }), clear.unshift({ from: "total" }), said.read.push("the waterfall starts with the whole scan");
+    if (mark === "waterfall" && data.length && !["total", "changes", "where_changed", "calc"].includes(data[0].from)) data.unshift({ from: "total" }), clear.unshift({ from: "total" }), said.read.push("the waterfall starts with the whole scan");
     // (a drive shows what is left anyway)
     if (mark === "drive" && p.rest_of !== undefined) (delete out.rest_of), (delete p.rest_of), said.ignored.push("rest_of: a drive shows what else is in it by itself");
     if (p.rest_of !== undefined && data.some((d) => !["total", "calc"].includes(d.from))) (delete out.rest_of), said.ignored.push("rest_of: only totals leave a rest");
@@ -364,7 +365,7 @@ export function readDesign(args) {
     const alone = p.data.filter((d) => ALONE.includes(d.from));
     if (!alone.length || p.data.length < 2 || p.wrong.length) return [p];
     // (what changed in several folders since the same scan can stand together)
-    if (p.data.every((d) => d.from === "changes" && d.older_scan_id === p.data[0].older_scan_id)) return [p];
+    if (p.data.every((d) => ["changes", "where_changed"].includes(d.from) && d.older_scan_id === p.data[0].older_scan_id)) return [p];
     const others = p.data.filter((d) => !ALONE.includes(d.from));
     const parts = [...(others.length ? [others] : []), ...alone.map((d) => [d])];
     if (panels.length - 1 + parts.length > 4) return [{ ...p, wrong: [`${alone[0].from} can't be put together with other data: use a panel for each`] }];
