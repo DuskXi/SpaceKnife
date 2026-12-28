@@ -65,6 +65,7 @@ export function toSummarise(chat, room) {
   const line = (who, text) => `${who}: ${JSON.stringify(text)}`;
   const lines = part.flatMap((m) => {
     if (m.role === "user") return [line("User", m.text), m.quotes && line("User attached", asData(saidOf(m.quotes))), m.view && line("User was looking at", asData(m.view))];
+    if (m.role === "more") return []; // (the plugin's own words, not the user's)
     if (m.role === "tool") return [line(`Result of ${JSON.stringify(m.name)}`, m.text.length > 1200 ? `${m.text.slice(0, 1200)} …` : m.text)];
     const calls = callsOf(m).map((c) => `${c.name} ${JSON.stringify(ordered(c.args))}`);
     return [textOf(m) && line("Assistant", textOf(m)), calls.length && line("Assistant looked up", calls.join("; "))];

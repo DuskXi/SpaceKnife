@@ -151,7 +151,8 @@ export const forget = () => known.clear();
  *  much at once. */
 const ABLE = 20;
 
-/** Who decides about the charts of an answer: "model" (it has a tool for them), "auto" (the plugin
+/** Who decides about the charts of an answer: "eager" (the model, and an open question gets a set of
+ *  them unasked), "model" (the model, where one is needed), "auto" (the plugin
  *  draws what was looked up: small models of one's own, and all that can't call tools) or "off".
  *  The user's word first. */
 export function chartsOf(by, facts, limit, place) {
@@ -160,7 +161,7 @@ export function chartsOf(by, facts, limit, place) {
   if (charts === "off" || (charts === "model" && tools)) return charts;
   if (charts === "auto" || !tools || limit < SMALL) return "auto";
   const own = !SERVICES[by.service]?.fixed && !place?.cloud && ["loopback", "lan"].includes(place?.reach);
-  return own && !(facts.billions >= ABLE) ? "auto" : "model";
+  return own && !(facts.billions >= ABLE) ? "auto" : "eager";
 }
 
 /** How long the model's input may be here: `{ limit, ask, from }`. */

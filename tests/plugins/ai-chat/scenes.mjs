@@ -145,7 +145,7 @@ export const SCENES = {
   ...Object.fromEntries(
     Object.entries(process.env.DRAWN ? JSON.parse(readFileSync(process.env.DRAWN, "utf8")) : {}).map(([name, list]) => [
       `真测-${name}`,
-      { scan, models, sizes: [[400, 620]], store: kept([user(name, { ...scan, folder: home }), ...list.flatMap((c, i) => [answer(call(`d${i}`, "design_chart", { title: c.title })), { ...result(`d${i}`, "design_chart", {}), chart: c }]), answer(text("看图。"))]) },
+      { scan, models, sizes: [[360, 1500], [760, 900]], store: kept([user(name, { ...scan, folder: home }), ...list.flatMap((c, i) => [answer(call(`d${i}`, "design_chart", { title: c.title })), { ...result(`d${i}`, "design_chart", {}), chart: c }]), answer(text("看图。"))]) },
     ]),
   ),
   切换视图: { scan, store: kept([user("能清理的在图上是哪几块？"), answer(call("v", "show", { path: home, visual: "flame", highlight: ["a", "b", "c"] })), result("v", "show", { shown: false }, { later: true }), answer(text("最大的三块是 `engine\\target`、`npm-cache` 和 `pip\\cache`。"))]), models },

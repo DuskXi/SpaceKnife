@@ -176,7 +176,7 @@ const CASES = {
   async "AI-08 点了「不带位置」，点建议的问题也不带"() {
     const p = await open("openai", { scan: { ...scan, folder: "C:\\private" } });
     p.click("提问时不带位置");
-    p.click("空间都被什么占了？");
+    p.click(p.all(".suggestion.first")[0]);
     await until(() => fake.chats().length, "发出去");
     assert.ok(!userWords(fake.chats()[0]).includes("private"));
   },

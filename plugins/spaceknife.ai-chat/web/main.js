@@ -294,6 +294,7 @@ function again() {
   if (last < 0) return;
   // looked up anew, for the model that is chosen now
   delete chat.messages[last].data;
+  delete chat.messages[last].how;
   cutAt(last + 1);
   void answer();
 }
@@ -507,7 +508,7 @@ async function save(id, kind) {
  *  whatever it says. The path goes along marked as data (messages.js, `view`). */
 const QUESTIONS = {
   what: (v) => (v?.selected ? t("选中的这一项是什么？能不能删，删了会怎样？") : null),
-  overview: () => t("空间都被什么占了？"),
+  overview: () => t("给我一份概览：空间都用在哪些事情上，哪些放了很久，能腾出多少。"),
   cleanup: () => t("有哪些可以清理的？按能腾出多少空间排一下，说明各是什么、怎么清理。"),
   old: () => t("找出一年多没有改过的大文件。"),
 };
@@ -531,9 +532,10 @@ function suggest() {
   const view = composer.place;
   const ask = (id) => {
     const text = QUESTIONS[id](view);
+    if (id === "overview") return h("button", { type: "button", class: "suggestion first", onclick: () => send(text, view, t("概览")) }, icon("chart"), h("span", null, h("span", { class: "strong" }, t("给我一份概览")), h("span", { class: "muted small" }, t("按用途分组、放了多久、能腾出多少，画成几张图"))));
     return text && h("button", { type: "button", class: "suggestion", onclick: () => send(text, view, titleFor(id, view)) }, text, id === "what" && h("bdi", { class: "muted small mono" }, visible(nameOf(view.selected))));
   };
-  return h("div", { class: "empty" }, h("h2", null, t("问问你的磁盘")), context.scan ? h("div", { class: "suggestions" }, ["what", "overview", "cleanup", "old"].map(ask)) : drives());
+  return h("div", { class: "empty" }, h("h2", null, t("问问你的磁盘")), context.scan ? h("div", { class: "suggestions" }, ["overview", "what", "cleanup", "old"].map(ask)) : drives());
 }
 
 /** Nothing is open: the drives to scan, one click each. Where a drive is goes along as data, not in the

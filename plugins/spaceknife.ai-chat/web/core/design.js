@@ -54,16 +54,16 @@ export const designTool = {
     required: ["scan_id", "title", "panels"],
     properties: {
       scan_id: { type: "string", description: "The scan the numbers come from" },
-      title: { type: "string", description: "What the chart shows, in a few words, without numbers" },
+      title: { type: "string", description: "What the chart shows, in a few words, without numbers; like every name in it, in the language the user writes in" },
       panels: {
         type: "array",
-        description: "1 to 4 small charts, side by side where there is room. Usually one",
+        description: "1 to 4 small charts, side by side where there is room",
         items: {
           type: "object",
           required: ["mark", "data"],
           properties: {
             mark: { type: "string", enum: MARKS, description: "bars: compare amounts. strip: parts of a whole, up to 8. tree: parts of a whole, more of them. line or area: over time. histogram: columns, for sizes, ages, months or days. calendar: when it piled up; months give a table of years, days one month or the last weeks. scatter: single files by age and size. heat: a table of rows by `columns`. flow: from folders or your groups to the kinds of files in them. waterfall: a start (total of a folder), what is taken away from it (minus), and what is left; or `changes`. capacity: a whole drive: totals in it, what could be cleaned up (cleanup, or totals with minus), other used space and free space" },
-            title: { type: "string", description: "Only with several panels" },
+            title: { type: "string", description: "With several panels: what this one shows, in a few words" },
             data: {
               type: "array",
               description: "Where the rows come from; several are put together in this order",
@@ -75,11 +75,11 @@ export const designTool = {
                   path: { type: "string", description: "The folder; without it the top of the scan" },
                   paths: { type: "array", items: { type: "string" }, description: "For total: several folders or files as one row, such as all that belongs to one purpose" },
                   query: { type: "string", description: "For matches, sizes, months, days and total: as for `find`" },
-                  name: { type: "string", description: "For total and estimate: what the row is called. The user sees the real place beside it" },
+                  name: { type: "string", description: "For total and estimate: what the row is called. With cleanup: all of it as one row of this name. The user sees the real place beside it" },
                   older_scan_id: { type: "string", description: "For changes" },
                   step: { type: "string", enum: ["month", "quarter", "year"], description: "For months" },
                   month: { type: "string", description: "For days: such as 2026-07; without it the last five weeks" },
-                  minus: { type: "boolean", description: "For waterfall: taken away, it must lie in the start. For capacity: could be cleaned up" },
+                  minus: { type: "boolean", description: "For waterfall: taken away, as all after the start is; it must lie in the start. For capacity: could be cleaned up" },
                   bytes: { type: "number", description: "For estimate only: your estimate in bytes" },
                 },
               },
@@ -103,6 +103,9 @@ export const designTool = {
     },
   },
 };
+
+/** The same without the drive, for when the plugin may not ask about drives. */
+export const designOnly = JSON.parse(JSON.stringify(designTool), (k, v) => (k === "enum" && v.includes("capacity") ? v.filter((x) => x !== "capacity") : typeof v === "string" ? v.replace(/ capacity: a whole drive:.*$/, "").replace(/ For capacity: could be cleaned up/, "").replace(" how full the drive is,", "") : v));
 
 /** A list; some models write one as a text that holds it. */
 function list(v) {
@@ -208,7 +211,7 @@ const TAKES = {
   children: ["path"],
   files: ["path"],
   matches: ["path", "query"],
-  cleanup: ["path", "minus"],
+  cleanup: ["path", "minus", "name"],
   kinds: ["path"],
   ages: ["path"],
   sizes: ["path", "query"],
@@ -287,6 +290,7 @@ async function source(d, ask, { mark, measure, scan_id, now }) {
   if (d.from === "cleanup") {
     const said = await ask("cleanup_candidates", { path, limit: 200 });
     const rows = once(said.candidates ?? []).map((c) => ({ ...row(said.under)(c), note: c.from_extension_pack ? t("扩展包「{name}」说是「{what}」", { name: c.from_extension_pack, what: c.what }) : c.what }));
+    if (name && rows.length) return { rows: [{ name, named: true, group: true, scan: scan_id, value: sum(rows), parts: rows.flatMap((r) => r.parts).sort((a, b) => b.value - a.value) }], total: sum(rows), under: said.under, ...(said.count > rows.length && { missed: { shown: rows.length, of: said.count } }) };
     return { rows, total: said.more && !files ? said.size_on_disk : sum(rows), under: said.under, count: said.count };
   }
   if (d.from === "kinds") {
@@ -431,7 +435,7 @@ const OVER = ["line", "area", "histogram", "calendar"];
 /** A part of the whole that is worth a word: less is rounding. */
 const worth = (left, total) => left > total / 2000;
 
-async function panel(p, ask, { scan_id, now }, problems) {
+async function panel(p, ask, { scan_id, now, folders = true, several = false }, problems) {
   const mark = p.mark;
   const wrong = (text) => void problems.push(text);
   if (!MARKS.includes(mark)) return wrong(`mark ${JSON.stringify(mark)}: use ${MARKS.join(", ")}`);
@@ -441,6 +445,7 @@ async function panel(p, ask, { scan_id, now }, problems) {
   if (!data.length) return wrong("a panel needs data");
   if (data.length > MOST.sources) return wrong(`at most ${MOST.sources} sources in a panel`);
   const alone = data.find((d) => ALONE.includes(d.from));
+  if (!folders && ["strip", "tree", "bars"].includes(mark) && !list(p.groups).length && data.every((d) => d.from === "children")) return wrong("the map beside the chat shows the folders by size already, so this tells the user nothing new: group by what they are for instead, a total with a name and all its paths for each");
   if (alone && data.length > 1) return wrong(`${alone.from} can't be put together with other data: use a panel for each`);
   if (!["waterfall", "capacity"].includes(mark) && data.some((d) => d.minus === true)) return wrong("minus is for waterfall and capacity");
   const measure = p.measure === "files" ? "files" : "size";
@@ -504,6 +509,8 @@ async function panel(p, ask, { scan_id, now }, problems) {
     out.from.push({ from: "rest", path: whole.path });
   }
 
+  const missed = got.find((g) => g.missed)?.missed;
+  if (missed) out.cut = missed;
   if (groups.length) {
     if (rows.some((r) => !r.path)) return wrong("only files and folders can be grouped: children, files, matches or cleanup");
     if (one && one.count > rows.length) out.cut = { shown: rows.length, of: one.count, grouped: true };
@@ -568,7 +575,7 @@ async function panel(p, ask, { scan_id, now }, problems) {
     const chosen = got.every((g) => ["total", "estimate"].includes(g.d.from)); // (one by one: none is dropped)
     const sort = p.sort ?? (out.axis || (chosen && !restOf) ? "as_given" : "largest");
     if (SORT[sort]) rows.sort(SORT[sort]);
-    const most = Math.min(Number.isInteger(p.top) && p.top > 0 ? p.top : 10, { strip: 8, heat: 8, flow: 8, tree: 24 }[mark] ?? MOST.rows);
+    const most = Math.min(Number.isInteger(p.top) && p.top > 0 ? p.top : several && mark === "bars" ? 6 : 10, { strip: 8, heat: 8, flow: 8, tree: 24 }[mark] ?? MOST.rows);
     const of = Math.max(rows.length, (!groups.length && one?.count) || 0);
     if (!out.axis && !chosen) rows = rows.slice(0, mark === "heat" && p.columns === "ages" ? Math.min(6, most) : most);
     const rest = out.total != null ? out.total - sum(rows) : 0;
@@ -639,6 +646,7 @@ async function panel(p, ask, { scan_id, now }, problems) {
   }
   for (const n of list(p.notes).slice(0, 4)) {
     const r = find(n?.at);
+    if (!r && /^(?:others?|(?:the )?rest|其余|其他)$/i.test(n?.at ?? "")) continue; // (what is left over has no place for one)
     if (r) r.say = words(n.text, 60);
     else wrong(`note at ${JSON.stringify(n?.at)}: no such row; there are ${there()}`);
   }
@@ -660,9 +668,9 @@ async function inDrive(got, ask, wrong) {
   for (const g of got) {
     if (g.d.from === "total") rows.push({ ...g.rows[0], ...(g.d.minus === true && { away: true }) });
     else if (g.rows.length) {
-      const parts = g.rows.map(({ path, value }) => ({ path, value })).sort((a, b) => b.value - a.value);
-      rows.push({ name: t("认得出、能清理的"), group: true, away: true, scan: g.rows[0].scan, value: sum(parts), parts });
-      if (g.count > parts.length) cut = { shown: parts.length, of: g.count };
+      const parts = g.rows.flatMap((r) => r.parts).sort((a, b) => b.value - a.value);
+      rows.push({ name: t("认得出、能清理的"), ...(g.rows[0].named && { name: g.rows[0].name, named: true }), group: true, away: true, scan: g.rows[0].scan, value: sum(parts), parts });
+      cut = g.missed ?? (g.count > parts.length ? { shown: parts.length, of: g.count } : null);
     }
   }
   if (!rows.length) return wrong("SpaceKnife knows nothing there that could be cleaned up");
@@ -686,7 +694,7 @@ function taken(got, wrong) {
   const [first, ...others] = got;
   const start = first.rows[0];
   if (first.d.from !== "total" || !start.path || first.d.minus === true) return wrong("waterfall starts with a total of one folder");
-  if (!others.length || others.some((g) => g.d.minus !== true)) return wrong("after the start, waterfall takes only what is taken away: set minus");
+  if (!others.length) return wrong("waterfall needs something that is taken away from the start");
   let away = others.flatMap((g) => g.rows).sort((a, b) => (a.named || b.named ? 0 : b.value - a.value));
   const loose = away.find((r) => !r.parts);
   if (loose && away.length > 1) return wrong(`${JSON.stringify(loose.query)} matches too many files to tell whether one of them is taken away twice: use folders (paths)`);
@@ -694,21 +702,29 @@ function taken(got, wrong) {
   const stray = places.find((x) => !within(x.path, start.path) && !samePath(x.path, start.path));
   if (stray) return wrong(`${JSON.stringify(stray.path)} is not in ${JSON.stringify(start.path)}, so it can't be taken away from it`);
   if (!loose && !apart(away)) return wrong("some of what is taken away lies inside other things that are: it would count twice");
-  if (away.length > 10) {
-    const more = away.slice(9);
-    away = [...away.slice(0, 9), { name: t("其余"), value: sum(more), group: true, scan: more[0].scan, parts: more.flatMap((r) => r.parts).sort((a, b) => b.value - a.value) }];
+  // (those the model chose stay; of those SpaceKnife knows, the small ones go together, to be opened)
+  const most = away.some((r) => r.named) ? 10 : 6;
+  if (away.length > most) {
+    const more = away.slice(most - 1);
+    away = [...away.slice(0, most - 1), { name: t("其余"), value: sum(more), group: true, scan: more[0].scan, parts: more.flatMap((r) => r.parts).sort((a, b) => b.value - a.value) }];
   }
   const left = start.value - sum(away);
   if (left < 0) return wrong("more is taken away than there is");
   return [{ ...start, stand: true }, ...away.map((r) => ({ ...r, value: -r.value })), { name: t("剩下"), value: left, stand: true }];
 }
 
-/** A design with its numbers. Fails with every reason at once, for the model to do better. */
-export async function design(args, { signal, now = Date.now() / 1000 } = {}) {
+/** What a panel shows, whatever it is called. */
+const keyOf = (p) => JSON.stringify([p.mark, p.data, p.groups ?? null, p.columns ?? null, p.measure ?? null]);
+
+/** A design with its numbers. Fails with every reason at once, for the model to do better. With a list
+ *  `missing` it only fails when nothing can be drawn: which panels are not in it, and why, goes there.
+ *  `folders`: false refuses a chart of nothing but the folders and their sizes. `there`: the panels that
+ *  were drawn before (`keyOf`), which are not drawn again; those of this one are added. */
+export async function design(args, { signal, now = Date.now() / 1000, missing = null, folders = true, there = new Set() } = {}) {
   const problems = [];
   const odd = Object.keys(args).filter((k) => !["scan_id", "title", "panels"].includes(k));
   const panels = list(args.panels).filter((p) => p && typeof p === "object");
-  const title = words(args.title);
+  const title = words(args.title) || words(panels[0]?.title);
   if (odd.length) problems.push(`${DESIGN} takes no ${odd.join(", ")}`);
   if (!title) problems.push("a title is missing");
   if (!panels.length || panels.length > MOST.panels) problems.push(`1 to ${MOST.panels} panels`);
@@ -716,12 +732,40 @@ export async function design(args, { signal, now = Date.now() / 1000 } = {}) {
   if (problems.length) throw new Error(problems.join("; "));
   const ask = asker(args.scan_id, signal);
   const out = [];
-  for (const p of panels) out.push(await panel(p, ask, { scan_id: args.scan_id, now }, problems));
+  const keys = [];
+  if (panels.every((p) => there.has(keyOf(p)))) throw new Error("all of this is drawn already");
+  for (const [i, p] of panels.entries()) {
+    if (there.has(keyOf(p))) continue;
+    const wrong = [];
+    const made = await panel(p, ask, { scan_id: args.scan_id, now, folders, several: panels.length > 1 }, wrong);
+    if (made) out.push(made);
+    if (!wrong.length) {
+      keys.push(keyOf(p));
+      continue;
+    }
+    if (made && missing) out.pop();
+    missing?.push(`panel ${i + 1}${words(p.title) ? ` ${JSON.stringify(words(p.title))}` : ""}: ${wrong.slice(0, 4).join("; ")}`);
+    problems.push(...wrong);
+  }
   signal?.throwIfAborted();
-  check(title, out.filter(Boolean), problems); // (with what else is wrong: the model hears it all at once)
+  if (missing && out.length) problems.length = 0;
+  check(title, out, problems); // (with what else is wrong: the model hears it all at once)
   if (problems.length) throw new Error([...new Set(problems)].slice(0, 6).join("; "));
+  for (const k of keys) there.add(k);
   const said = [title, ...out.flatMap((p) => [p.title, ...p.rows.flatMap((r) => [r.say, r.named && r.name])])].filter(Boolean);
   return { kind: "design", title, scan: args.scan_id, panels: out, words: said };
+}
+
+/** Whether a chart shows what the space is used for: two groups or more that are not just folders under
+ *  other names, of a whole. */
+export function byPurpose(c) {
+  return c?.kind === "design" && c.panels.some((p) => {
+    if (p.measure === "change" || p.axis || !(["strip", "tree", "flow", "capacity"].includes(p.mark) || p.grouped || p.from.some((f) => f.from === "rest"))) return false;
+    const mine = p.rows.filter((r) => r.named && !r.stand && !r.away && !r.est && trueOf(r));
+    // (put together from several places, or taken from different folders)
+    const parent = (path) => flat(path).split(/[\\/]/).slice(0, -1).join("/");
+    return mine.length >= 2 && (mine.some((r) => r.query || r.count > 1) || new Set(mine.map((r) => parent(r.path ?? r.members?.[0]?.path ?? ""))).size > 1);
+  });
 }
 
 /** Whether a chart that was kept can be drawn: it comes back from the disk. */
@@ -778,8 +822,26 @@ export function trueOf(r) {
   return r.path && lastOf(r.path) !== r.name ? short(r.path) : "";
 }
 
-/** Where a panel's rows are from, in the plugin's words. */
-export function fromOf(p) {
+/** What a panel is called: as the model said, or by what it shows when it said nothing. */
+export function nameOfPanel(p) {
+  if (p.title) return p.title;
+  const from = p.from[0]?.from;
+  if (p.mark === "capacity") return t("这个盘用了多少");
+  if (p.mark === "waterfall") return p.measure === "change" ? t("变了多少") : t("清理以后剩多少");
+  if (p.mark === "scatter") return t("文件多大、多久没改");
+  if (p.axis === "span" || p.spans) return t("多久没改过");
+  if (p.axis === "bins") return t("文件有多大");
+  if (p.axis === "time") return t("什么时候改的");
+  if (["heat", "flow"].includes(p.mark) || from === "kinds") return t("各是哪类文件");
+  if (from === "changes") return t("变了多少");
+  if (from === "files") return t("最大的文件");
+  if (from === "cleanup") return t("能清理的");
+  return p.grouped || p.rows.some((r) => r.named) ? t("用在哪些事情上") : t("各占多少");
+}
+
+/** Where a panel's rows are from, in the plugin's words. `known`: a folder that was named in full just
+ *  before: its last name is enough. */
+export function fromOf(p, known = null) {
   const words = {
     children: (f) => t("{folder} 里的每一项", f),
     files: (f) => t("{folder} 里最大的文件", f),
@@ -794,7 +856,7 @@ export function fromOf(p) {
     rest: (f) => t("「其余」是 {folder} 里剩下的", f),
     drive: (f) => t("{folder} 有多大、还空着多少，是画图时查的", f),
   };
-  const all = p.from.filter((f) => words[f.from]).map((f) => words[f.from]({ folder: f.path ?? "", query: f.query ?? "" }));
+  const all = p.from.filter((f) => words[f.from]).map((f) => words[f.from]({ folder: known && f.path && samePath(f.path, known) ? lastOf(f.path) : (f.path ?? ""), query: f.query ?? "" }));
   return [...new Set(all)].slice(0, 6).join(t("；"));
 }
 
@@ -842,7 +904,7 @@ export function madeBy(c) {
 export function designToModel(c) {
   return JSON.stringify({
     shown: true,
-    note: "The user sees this chart here, with all of these numbers. Say what it means; don't list them again.",
+    note: "The user sees this chart here, with all of these names and numbers. Don't list them again, in a table or otherwise: say what they mean, and what a chart can't show.",
     title: c.title,
     panels: c.panels.map((p) => ({
       mark: p.mark,
@@ -858,4 +920,4 @@ export function designToModel(c) {
 }
 
 export const designText = (c) =>
-  [`[${c.title}]`, ...c.panels.flatMap((p) => [...(p.title ? [p.title] : []), fromOf(p), ...telling(p, 40).map((l) => `  ${l.value.padStart(9)}  ${l.share.padStart(4)}  ${l.row?.named || !l.row?.path ? `${l.name}${l.row && trueOf(l.row) ? `（${trueOf(l.row)}）` : ""}` : l.row.path}${l.row?.cells ? `  (${p.columns.map((n, i) => `${n} ${amount(p, l.row.cells[i])}`).join(", ")})` : ""}`), cutOf(p)].filter(Boolean)), madeBy(c)].join("\n");
+  [`[${c.title}]`, ...c.panels.flatMap((p) => [...(c.panels.length > 1 ? [nameOfPanel(p)] : []), fromOf(p), ...telling(p, 40).map((l) => `  ${l.value.padStart(9)}  ${l.share.padStart(4)}  ${l.row?.named || !l.row?.path ? `${l.name}${l.row && trueOf(l.row) ? `（${trueOf(l.row)}）` : ""}` : l.row.path}${l.row?.cells ? `  (${p.columns.map((n, i) => `${n} ${amount(p, l.row.cells[i])}`).join(", ")})` : ""}`), cutOf(p)].filter(Boolean)), madeBy(c)].join("\n");

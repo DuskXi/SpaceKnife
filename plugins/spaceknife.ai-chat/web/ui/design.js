@@ -2,7 +2,7 @@
 // asked for: one hue from strong to pale, the program's colours for kinds of files, stripes for what
 // the model only estimates. Every number also stands in rows of text, which are the chart's table.
 
-import { amount, cutOf, freed, fromOf, linesOfPanel, madeBy, sound, telling, trueOf } from "../core/design.js";
+import { amount, cutOf, freed, fromOf, linesOfPanel, madeBy, nameOfPanel, sound, telling, trueOf } from "../core/design.js";
 import { partly } from "../core/doubt.js";
 import { CLASS_NAMES } from "../core/charts.js";
 import { count, isEnglish, size, t } from "../core/i18n.js";
@@ -299,12 +299,12 @@ function panelView(c, p, reveal, marks) {
   // (one that stands out has the full colour, the others together the pale end)
   const own = p.rows.filter((r) => !r.away).length;
   const colours = lines.map((l, i) => (l.what === "free" ? "var(--free)" : !l.row ? "var(--rest)" : l.row.away ? "var(--class-image)" : p.mark === "capacity" && !some ? tint(1 - i / Math.max(1, own - 1)) : some ? (l.row.on ? "var(--accent)" : tint(0.25 * (1 - i / Math.max(1, n - 1)))) : l.row.id && !p.axis ? `var(--class-${l.row.id}, var(--class-other))` : tint(p.axis ? i / Math.max(1, n - 1) : 1 - i / Math.max(1, n - 1))));
-  const title = visible(p.title || c.title);
+  const title = visible(c.panels.length > 1 ? nameOfPanel(p) : c.title);
   const swatches = ["strip", "capacity"].includes(p.mark) ? colours : p.kinds ? lines.map((l) => (l.row ? ofKind(l.row.kind) : "var(--rest)")) : null;
   const few = telling(p, 12).map((l) => ({ ...l, i: p.rows.indexOf(l.row) }));
   const shown = p.mark !== "capacity" && few.length < lines.length ? few : lines;
   const table = () =>
-    rowsOf(shown.map((l) => ({ ...l, path: l.row?.path, scan: l.row?.scan ?? c.scan, note: l.row?.note ?? (l.row && whatIs(l.row, marks, c, reveal)), on: l.row?.on, after: [marked(l.row), say(l.row)], bar: ["bars", "waterfall"].includes(p.mark) && barOf(p, l.row) })), { title, change: p.measure === "change", share: lines.some((l) => l.share), colours: swatches, reveal });
+    rowsOf(shown.map((l) => ({ ...l, path: l.row?.path, scan: l.row?.scan ?? c.scan, note: l.row?.note ?? (l.row && whatIs(l.row, marks, c, reveal)), on: l.row?.on, called: l.row?.named, after: [marked(l.row), say(l.row)], bar: ["bars", "waterfall"].includes(p.mark) && barOf(p, l.row) })), { title, change: p.measure === "change", share: lines.some((l) => l.share), colours: swatches, reveal });
   const numbers = () => h("details", { class: "numbers" }, h("summary", null, icon("right", 12), t("看数字")), table(), lines.length > shown.length && h("p", { class: "muted small" }, t("只列出最大的 {n} 个，一共 {m} 个。", { n: shown.length, m: lines.length })));
   const strip = () => h("div", { class: "strip", "aria-hidden": "true" }, lines.map((l, i) => l.bytes > 0 && h("span", { "data-i": i, class: l.what === "free" ? "free" : null, "data-tip": tip(l.name, l.value, l.share), style: `flex:${l.bytes} 1 0;--ink:${colours[i]}` })));
   const graphic = {
@@ -319,11 +319,11 @@ function panelView(c, p, reveal, marks) {
     line: () => [overTime(p, lines), numbers()],
     area: () => [overTime(p, lines), numbers()],
     scatter: () => [dots(p, lines, reveal), numbers()],
-    tree: () => [tree(p, lines, reveal), p.kinds && legend(p.kinds), lines.length > 8 ? numbers() : table()],
+    tree: () => [tree(p, lines, reveal), p.kinds && legend(p.kinds), lines.length > 8 && !p.rows.some((r) => trueOf(r)) ? numbers() : table()],
     heat: () => heat(p, lines, reveal, marked, title),
   }[p.mark];
   // (one panel alone: that stands in the caption)
-  return h("section", { class: "panel" }, c.panels.length > 1 && h("div", { class: "head" }, h("span", { class: "strong" }, p.title ? title : ""), h("span", { class: "muted" }, wholeOf(p))), fromOf(p) && h("p", { class: "muted source" }, visible(fromOf(p))), graphic(), cutOf(p) && h("p", { class: "muted small" }, cutOf(p)));
+  return h("section", { class: "panel" }, c.panels.length > 1 && h("div", { class: "head" }, h("span", { class: "strong" }, title), h("span", { class: "muted" }, wholeOf(p))), fromOf(p) && h("p", { class: "muted source", title: visible(fromOf(p)) }, visible(fromOf(p, p === c.panels[0] ? null : c.panels[0].from.at(-1)?.path))), graphic(), cutOf(p) && h("p", { class: "muted small" }, cutOf(p)));
 }
 
 /** What a row really is, beside the name the model gave it: of a group all that is in it, those with a

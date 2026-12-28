@@ -793,8 +793,9 @@ const GROUPS = { openai: {
   async 命令和主题() {
     fake.answer = () => ({ text: "这是一个 `文件夹`。" });
     await app.backend.call("plugin.command", { view: await viewId(), command: "overview" });
+    await until(async () => (await ui.text(".question")).includes("给我一份概览"), "命令问的那一句");
     await done();
-    check((await ui.text(".question")).includes("空间都被什么占了？"), "命令：开一个新对话，直接问");
+    check(true, "命令：开一个新对话，直接问");
     // 换语言时程序不通知开着的面板（已经告诉插件系统），重新打开就是新的语言
     await app.backend.call("settings.update", { values: { "general.language": "en" } });
     await closePanel();
@@ -1152,7 +1153,7 @@ async 不带位置() {
     const { scan_id } = (await context()).scan;
     const cache = under("web-app", "node_modules");
     fake.answer = ({ turn }) => [{ thinking: "先看缓存。", text: "我找一下。", calls: [{ name: "cleanup_candidates", args: { scan_id } }] }, { thinking: "再看两处。", calls: [{ name: "describe", args: { scan_id, path: cache } }, { name: "describe", args: { scan_id, path: under("photos") } }] }, { text: `最大的缓存是 \`${cache}\`。` }][turn];
-    const text = await ask("哪些缓存可以清理");
+    const text = await ask("哪些缓存可以清理，不用画图");
     check(text.includes("最大的缓存是") && (await ui.eval(`document.querySelectorAll(".call").length`)) === 3, "Claude 走通：思考带着签名来回，并行的两个工具");
     const sent = fake.chats().at(-1);
     check(sent.headers["x-api-key"] === KEY && !sent.headers.authorization, "密钥放在 x-api-key 里，由程序带上");
@@ -1167,6 +1168,17 @@ async 不带位置() {
     ui = await plugin(app);
     await until(async () => (await ui.text(".log")).includes("最大的缓存是"), "对话还在");
     await ask("第三个问题");
+    // 开放式的问题，它只写了字：插件替用户再请它补一次按用途分的图，对话里看得到，只补一次
+    fake.answer = ({ turn, body }) => {
+      const more = JSON.stringify(body.messages).includes("there is no chart by purpose yet");
+      if (!more) return [{ calls: [{ name: "describe", args: { scan_id, path: under("web-app") } }] }, { text: "网页项目最大。" }][turn] ?? { text: "网页项目最大。" };
+      if (body.messages.at(-1).content.some((x) => x.type === "tool_result")) return { text: "多半是开发用的。" };
+      return { thinking: "按用途分。", calls: [{ name: "design_chart", args: { scan_id, title: "空间用在哪", panels: [{ mark: "strip", data: [{ from: "total", name: "写代码", paths: [under("web-app"), under("tool")] }, { from: "total", name: "相册", paths: [under("photos")] }], rest_of: "" }] } }] };
+    };
+    const answered = await ask("帮我分析一下");
+    check((await ui.has("再补几张图")) && (await ui.eval(`document.querySelectorAll(".chart.design").length`)) === 1 && answered.includes("多半是开发用的"), "开放式的问题没有按用途分的图：自动补一次");
+    check((await ui.text(".chart.design")).includes("web-app、tool"), "起了名字的一类，写着真的是哪几个文件夹");
+    await ui.shot("23-自动补图");
     const no = (await requests()).some((r) => r.status >= 400);
     check(!no, "关掉再打开，签名还对得上");
     if (no) {

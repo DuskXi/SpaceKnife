@@ -121,7 +121,7 @@ export class Log {
       if (m.role === "tool") continue;
       let v = this.views.get(m.id);
       if (!v) {
-        v = m.role === "user" ? new Question(m, this) : new Answer(m, this);
+        v = m.role === "user" ? new Question(m, this) : m.role === "more" ? more() : new Answer(m, this);
         this.views.set(m.id, v);
       }
       v.update();
@@ -151,7 +151,7 @@ export class Log {
     const shown = messages.filter((m) => m.role !== "tool");
     shown.forEach((m, i) => {
       if (m.role !== "assistant") return;
-      const last = shown[i + 1]?.role !== "assistant";
+      const last = !["assistant", "more"].includes(shown[i + 1]?.role);
       this.views.get(m.id)?.end(last ? this.turn(m) : null, i === shown.length - 1);
     });
   }
@@ -165,6 +165,9 @@ export class Log {
     return { last, output: sum("output"), input: sum("input"), speed: last.usage?.speed ?? null, cost: sumOf(all.map((m) => m.cost)), usage: all, unsure: all.flatMap((m) => m.unsure ?? []) };
   }
 }
+
+/** Where the plugin asked for the charts that an open question calls for and the answer didn't have. */
+const more = () => ({ element: h("p", { class: "more muted small", title: t("这样的问题用图看得更清楚。刚才的回答里没有按用途分的图，插件请模型补一次；不想要就点停止。") }, icon("chart", 14), t("再补几张图")), update() {} });
 
 const idsOf = (m) => (m.role === "assistant" ? callsOf(m).map((c) => c.id) : []);
 

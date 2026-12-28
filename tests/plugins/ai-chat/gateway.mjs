@@ -81,6 +81,14 @@ export async function startGateway({ key, budget, ledger, upstream = UPSTREAM })
     const began = Date.now();
     let first = null;
     let status = 0;
+    // 记一次账：服务说完了就记（连接过很久才关），没说完的在断开时记
+    let booked = false;
+    const settle = () => {
+      if (booked) return;
+      booked = true;
+      g.held -= hold;
+      if (asks) book({ model, status, usage, cost: usage.input_tokens === undefined ? 0 : costOf(model, usage), ms: Date.now() - began, first, stopped: stop.signal.aborted });
+    };
     try {
       const headers = { "content-type": "application/json", accept: q.headers.accept ?? "*/*", "anthropic-version": q.headers["anthropic-version"] ?? "", "x-api-key": g.badKey ? "sk-ant-not-a-key" : key(), "user-agent": "spaceknife-plugin-test" };
       const a = await fetch(upstream + path, { method: q.method, headers, body: asks ? body : undefined, signal: stop.signal, redirect: "error" });
@@ -101,6 +109,7 @@ export async function startGateway({ key, budget, ledger, upstream = UPSTREAM })
           const v = JSON.parse(l.slice(5));
           Object.assign(usage, v.message?.usage, v.usage);
           if (v.delta?.stop_reason) whole = true; // 最后的用量到了：这以后断开，不用估
+          if (v.type === "message_stop") settle();
           written += (v.delta?.text ?? v.delta?.thinking ?? v.delta?.partial_json ?? "").length;
         }
       }
@@ -111,13 +120,12 @@ export async function startGateway({ key, budget, ledger, upstream = UPSTREAM })
       if (!r.headersSent) no(502, "api_error", `the test could not reach the service: ${e.cause?.code ?? e.name}`);
       else r.destroy();
     } finally {
-      g.held -= hold;
       // 中途断开的没有最后的用量：输出按写了多少字往多里估
       if (stop.signal.aborted && !whole) {
         usage.output_tokens = Math.max(usage.output_tokens ?? 0, written);
         usage.input_tokens ??= Math.ceil(body.length / 2);
       }
-      if (asks) book({ model, status, usage, cost: usage.input_tokens === undefined ? 0 : costOf(model, usage), ms: Date.now() - began, first, stopped: stop.signal.aborted });
+      settle();
     }
   });
   await new Promise((ok) => server.listen(0, "127.0.0.1", ok));

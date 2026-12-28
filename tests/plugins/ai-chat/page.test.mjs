@@ -50,7 +50,7 @@ const CASES = {
     p.host.tools.cleanup_candidates = { run: () => KNOWN };
     p.host.tools.describe = { run: () => ({ path: "C:\\data", kind: "dir", largest_items: ["Documents", "web\\node_modules", "Work"].map((n) => ({ path: `C:\\data\\${n}`, name: n, kind: "dir", size_on_disk: 5 })) }) };
     fake.answer = ({ turn }) => (turn ? { text: "`Documents` 是缓存，可以放心删。\n\n`web\\node_modules` 也可以清理。\n\n`Work` 是最大的一个。" } : { calls: [{ name: "describe", args: { scan_id: "s1" } }] });
-    p.ask("什么最占地方");
+    p.ask("哪几项最大，不用画图");
     await p.idle();
     await until(() => p.all(".md .unsure").length, "记号");
     assert.deepEqual(p.all(".md .unsure").map((e) => e.previousSibling.textContent), ["Documents"]);
@@ -368,7 +368,7 @@ const CASES = {
     const p = await open("claude");
     p.host.tools.list_children = { run: () => ({ folder: { path: "C:\\data", size_on_disk: 1000 }, total: 3, items: [["alpha", 600], ["cod\u202egpj.exe", 300], ["c", 100]].map(([name, size_on_disk]) => ({ name, path: `C:\\data\\${name}`, size_on_disk })) }) };
     fake.answer = ({ turn }) => (turn ? { text: "`alpha` 最大。" } : { calls: [{ name: "chart", args: { kind: "share", scan_id: "s1" } }] });
-    p.ask("什么最占地方");
+    p.ask("哪几项最大，不用画图");
     await until(() => p.all(".chart .path").length === 3 && p.text(".md").includes("alpha"), "图");
     assert.match(p.text(".chart"), /data 里各占多少1000 B.*alpha600 B60%.*u\{202e\}/s);
     assert.deepEqual(p.all(".strip > span").map((e) => e.style.cssText.includes("flex")), [true, true, true]);
