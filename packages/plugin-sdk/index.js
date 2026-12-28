@@ -43,3 +43,18 @@ export async function survey(sk, question, how) {
   all.next = null;
   return all;
 }
+
+const UNITS = ["B", "KB", "MB", "GB", "TB", "PB"];
+
+export function size(bytes, base = /Mac/.test(globalThis.navigator?.userAgent) ? 1000 : 1024) {
+  let value = Math.abs(bytes);
+  let unit = 0;
+  for (; value >= base && unit < UNITS.length - 1; unit++) value /= base;
+  const sign = bytes < 0 ? "-" : "";
+  if (!unit) return `${sign}${Math.trunc(value)} B`;
+  // what lies exactly in the middle goes to the even one, as SpaceKnife rounds it
+  const digits = value >= 100 ? 0 : 1;
+  const tenths = value * 10 ** digits;
+  const n = tenths % 1 === 0.5 && Math.floor(tenths) % 2 === 0 ? Math.floor(tenths) : Math.round(tenths);
+  return `${sign}${(n / 10 ** digits).toFixed(digits)} ${UNITS[unit]}`;
+}

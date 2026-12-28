@@ -2,7 +2,7 @@
 // refuses.
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { survey, teller } from "../index.js";
+import { size, survey, teller } from "../index.js";
 import { standIn } from "../testing.js";
 
 // as much of a page as v1.js touches
@@ -76,4 +76,10 @@ test("survey: every page, until there is no next", async () => {
   assert.deepEqual(all.tables.t.rows.map((r) => r.path), ["a", "b", "c"]);
   assert.equal(all.tables.t.more, false);
   assert.equal(called("survey").length, 2);
+});
+
+test("size: as crates/sk-core/src/fmt.rs writes it", () => {
+  const MB = 1024 ** 2;
+  for (const [bytes, text] of [[0, "0 B"], [1023, "1023 B"], [1024, "1.0 KB"], [1.25 * MB, "1.2 MB"], [1.75 * MB, "1.8 MB"], [99.96 * MB, "100.0 MB"], [100.5 * MB, "100 MB"], [101.5 * MB, "102 MB"], [-2048, "-2.0 KB"], [574 * 1024 * MB, "574 GB"], [3000 * 1024 ** 5, "3000 PB"]]) assert.equal(size(bytes, 1024), text, String(bytes));
+  assert.equal(size(1_500_000, 1000), "1.5 MB");
 });

@@ -196,6 +196,10 @@ export function teller(sk: Sk): Teller;
 /** All pages of a survey: goes on until every table has all of its rows. */
 export function survey(sk: Sk, question: ArgsOf<"survey">, how?: Stoppable): Promise<AnswerOf<"survey">>;
 
+/** `1.5 GB`, as SpaceKnife writes it, for sums of your own; answers often have it already
+ *  (`size_on_disk_text`). */
+export function size(bytes: number, base?: 1000 | 1024): string;
+
 export type { Permission };
 
 declare global {
