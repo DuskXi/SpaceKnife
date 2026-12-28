@@ -4172,6 +4172,7 @@ dependencies = [
  "serde_json",
  "sha1-checked",
  "sha2 0.10.9",
+ "sk-identify",
  "sk-native",
  "sk-protocol",
  "sk-store",

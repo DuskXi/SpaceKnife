@@ -120,7 +120,8 @@ pub fn identify(
     guess.extension = compare(&guess, sample, ext, &known);
     if guess.kind.is_none()
         && guess.extension != Match::Differs
-        && let Some(kind) = known.first()
+        // contents without a type are not text: of what the extension may be, not a kind of text
+        && let Some(kind) = known.iter().find(|k| !k.text).or(known.first())
         && !listed(GENERIC, ext)
     {
         guess.kind = Some(kind);

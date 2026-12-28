@@ -31,6 +31,7 @@ pub mod export;
 pub mod filter;
 pub mod filter_expr;
 pub mod filter_syntax;
+pub mod identify;
 pub mod io;
 pub mod machine;
 pub mod methods;

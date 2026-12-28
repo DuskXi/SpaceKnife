@@ -22,6 +22,7 @@ use crate::classes::*;
 use crate::compare::*;
 use crate::export::*;
 use crate::filter::*;
+use crate::identify::*;
 use crate::io::*;
 use crate::machine::*;
 use crate::ops::*;
@@ -212,6 +213,8 @@ methods! {
         "Look up a node by absolute path.";
     TREE_SUMMARY / TreeSummary = "tree.summary"(TreeSummaryParams) -> TreeSummaryResult;
         "Details-panel data of a node: parent, largest files, per-class totals, newest change, tag, volume.";
+    IDENTIFY_FILES / IdentifyFiles = "identify.files"(IdentifyParams) -> IdentifyResult;
+        "What files are, from their first and last bytes (docs/identify.md): at most 4 KB are read from each end, only when the user asks. $/cancel stops it.";
     SNAPSHOT_LIST / SnapshotList = "snapshot.list"(Empty) -> SnapshotListResult;
         "Auto-saved snapshots, newest first (W1).";
     SNAPSHOT_SAVE / SnapshotSave = "snapshot.save"(SnapshotSaveParams) -> SnapshotInfo;
@@ -459,7 +462,7 @@ mod tests {
     fn names_are_unique() {
         let names: HashSet<_> = METHODS.iter().map(|m| m.name).collect();
         assert_eq!(names.len(), METHODS.len());
-        assert_eq!(METHODS.len(), 119);
+        assert_eq!(METHODS.len(), 120);
         let events: HashSet<_> = EVENTS.iter().map(|e| e.name).collect();
         assert_eq!(events.len(), EVENTS.len());
         assert_eq!(EVENTS.len(), 14);

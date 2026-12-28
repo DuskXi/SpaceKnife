@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "f561fface2eb8093";
+export const SCHEMA_HASH = "72b7b4717eedfca5";
 
 export interface AgeCond {
   end: number;
@@ -820,6 +820,47 @@ export interface HelloResult {
   schema_hash: string;
   server: ServerInfo;
   session_id: string;
+}
+
+/** What one file looks like. */
+export interface IdentifiedFile {
+  basis: "signature" | "model" | "text" | "extension" | null;
+  /** The file class the type belongs to; `other` without a type */
+  class_id: string;
+  /** 0 to 1; never a promise */
+  confidence: number;
+  /** The file's extension, lower case, without the dot */
+  extension: string;
+  extension_match: "none" | "unknown" | "agrees" | "differs" | "unchecked";
+  /** What files with this extension usually are ("PDF 文档"); empty when not known */
+  extension_name: string;
+  /** Id of the type ("pebin"); None: neither contents nor extension tell */
+  kind: string | null;
+  /** Its name ("Windows 程序"); empty without a type */
+  name: string;
+  /** Its node, when it was asked for by node */
+  node: number | null;
+  path: string;
+  state: "ok" | "empty" | "missing" | "denied" | "busy" | "online" | "not_file" | "error";
+  sure: "high" | "medium" | "low" | null;
+  /** The conclusion in a sentence, or why there is none; ready to show */
+  text: string;
+}
+
+/**
+ * The files to look at: nodes of a scan, absolute paths, or both. Each is opened and at most
+ * 4 KB read from each end; ask only for what the user asked for.
+ */
+export interface IdentifyParams {
+  nodes?: number[];
+  paths?: string[];
+  /** The scan `nodes` are of */
+  scan_id?: string | null;
+}
+
+/** In the order asked for: the nodes, then the paths. */
+export interface IdentifyResult {
+  files: IdentifiedFile[];
 }
 
 /** Disk-load state of one physical disk (W2 curve, status bar UI-MAIN-50). */
@@ -2914,6 +2955,8 @@ export interface Methods {
   "filter.parse": { params: FilterParseParams; result: FilterParse };
   /** File classes and platform limits for the filter. */
   "filter.vocab": { params: Empty; result: FilterVocab };
+  /** What files are, from their first and last bytes (docs/identify.md): at most 4 KB are read from each end, only when the user asks. $/cancel stops it. */
+  "identify.files": { params: IdentifyParams; result: IdentifyResult };
   /** Load state of every local disk, with history. */
   "io.status": { params: Empty; result: IoStatusList };
   /** This computer's disks with their links, the volumes on each and what scans tell of each volume. */

@@ -147,7 +147,7 @@ pub static KINDS: &[Kind] = &[
     ),
     t("autoit", "code", "AutoIt 脚本", "AutoIt script", "au3"),
     t("awk", "code", "AWK 脚本", "AWK script", "awk"),
-    t("batch", "code", "批处理文件", "Batch file", "bat cmd nt"),
+    t("batch", "exec", "批处理文件", "Batch file", "bat cmd nt"),
     t(
         "bazel",
         "code",
@@ -267,7 +267,7 @@ pub static KINDS: &[Kind] = &[
     t("dart", "code", "Dart 源代码", "Dart source", "dart"),
     b(
         "deb",
-        "archive",
+        "exec",
         "Debian 软件包",
         "Debian package",
         "deb udeb ipk",
@@ -855,7 +855,7 @@ pub static KINDS: &[Kind] = &[
     ),
     t(
         "powershell",
-        "code",
+        "exec",
         "PowerShell 脚本",
         "PowerShell script",
         "ps1 psm1 psd1 ps1xml",
@@ -953,13 +953,7 @@ pub static KINDS: &[Kind] = &[
         "RDF data",
         "rdf owl ttl nt n3 xml",
     ),
-    b(
-        "rpm",
-        "archive",
-        "RPM 软件包",
-        "RPM package",
-        "rpm srpm drpm",
-    ),
+    b("rpm", "exec", "RPM 软件包", "RPM package", "rpm srpm drpm"),
     t(
         "rst",
         "doc",
@@ -1006,7 +1000,7 @@ pub static KINDS: &[Kind] = &[
     ),
     t(
         "shell",
-        "code",
+        "exec",
         "Shell 脚本",
         "Shell script",
         "sh bash zsh ksh fish command csh bashrc zshrc profile in run install ebuild",
@@ -1987,7 +1981,7 @@ pub static KINDS: &[Kind] = &[
     ),
     b(
         "wwise",
-        "other",
+        "audio",
         "Wwise 游戏音频包",
         "Wwise game audio package",
         "bnk pck wem",

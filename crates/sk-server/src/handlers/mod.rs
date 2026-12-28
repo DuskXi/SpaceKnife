@@ -4,6 +4,7 @@ pub mod classes;
 pub mod compare;
 pub mod export;
 pub mod filter;
+pub mod identify;
 pub mod machine;
 pub mod maintenance;
 pub mod ops;
@@ -33,5 +34,6 @@ pub fn install(r: &mut Router, t: &mut TopicRegistry) {
     maintenance::install(r, t);
     plugins::install(r, t);
     machine::install(r, t);
+    identify::install(r, t);
     update::install(r, t);
 }

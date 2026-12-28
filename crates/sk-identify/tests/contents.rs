@@ -308,6 +308,12 @@ fn noise_is_nothing() {
     );
     assert!(g.confidence < 0.5);
     assert_eq!(g.extension, Match::Unchecked);
+    // of two formats that share it, the one these bytes can be
+    let g = look(&bytes, "ts");
+    assert_eq!(
+        (g.kind.unwrap().id, g.extension),
+        ("mpegts", Match::Unchecked)
+    );
 }
 
 #[test]
