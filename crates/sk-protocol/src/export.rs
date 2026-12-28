@@ -31,6 +31,9 @@ pub struct ExportTarget {
     /// Also built into SpaceSniffer
     #[serde(default)]
     pub spacesniffer: bool,
+    /// The extension pack it comes from, by its name; "" for the program's own
+    #[serde(default)]
+    pub pack: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

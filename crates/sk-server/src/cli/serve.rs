@@ -235,6 +235,7 @@ pub fn serve(args: ServeArgs) -> i32 {
         system_locale: args.system_locale.clone(),
         static_dir: None,
         tls: None,
+        no_plugin_code: Some(sk_core::plugins::NoCode::NotHere),
     };
     let tuning = Tuning {
         hello_timeout: Duration::from_secs_f64(args.hello_timeout.max(0.1)),

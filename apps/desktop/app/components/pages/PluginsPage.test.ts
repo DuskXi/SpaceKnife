@@ -1,0 +1,151 @@
+// @vitest-environment happy-dom
+// 「设置 › 插件」: looking at a plugin before it is installed, what the user agreed to is what is
+// sent, and an installed one's switches (docs/plugins.md).
+
+import { flushPromises, mount } from "@vue/test-utils";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { PluginInfo, PluginList, PluginPreview } from "@/protocol/generated";
+
+const sent = vi.hoisted(() => ({ calls: [] as [string, Record<string, unknown>][], answers: {} as Record<string, unknown>, updates: [] as unknown[] }));
+vi.mock("@/state/actions", () => ({
+  call: vi.fn(async (method: string, params: Record<string, unknown>) => {
+    sent.calls.push([method, params]);
+    const a = sent.answers[method];
+    if (a instanceof Error) throw a;
+    return a;
+  }),
+  updateSettings: vi.fn(async (v: unknown) => void sent.updates.push(v)),
+  onPluginsChanged: () => () => undefined,
+}));
+
+import PluginsPage from "./PluginsPage.vue";
+
+const plugin = (p: Partial<PluginInfo> = {}): PluginInfo => ({
+  id: "lenny.page",
+  name: "页面",
+  description: "",
+  version: "1.0.0",
+  author: "Lenny",
+  license: "MIT",
+  homepage: "",
+  icon: "",
+  source: { kind: "file", url: "", path: "", tag: "", commit: "", verified: false },
+  code: true,
+  contents: "",
+  permissions: [
+    { name: "scan.read", title: "读扫描结果", what: "能看到文件名", why: "看", allowed: true, new: false },
+    { name: "net", title: "联网", what: "能发到列出的地址", why: "发", allowed: true, new: true },
+  ],
+  notices: [{ kind: "send", text: "它会联网，只到：api.example.com。", strong: "上面这些都可能被发过去。" }],
+  hide_home: true,
+  files: 2,
+  bytes: 100,
+  enabled: true,
+  state: "good",
+  problem: "",
+  changed_files: [],
+  installed_at: 0,
+  ...p,
+});
+const list = (plugins: PluginInfo[], enabled = true): PluginList => ({ enabled, no_code: "", plugins, problem: "" });
+const preview = (p: Partial<PluginPreview> = {}): PluginPreview => ({ preview_id: "1-1", plugin: plugin(), replaces: null, problems: [], ...p });
+
+async function page(l: PluginList) {
+  sent.answers["plugin.list"] = l;
+  const w = mount(PluginsPage);
+  await flushPromises();
+  return w;
+}
+const button = (w: Awaited<ReturnType<typeof page>>, text: string) => w.findAll("button").find((b) => b.text().includes(text))!;
+const last = () => sent.calls.at(-1)!;
+
+beforeEach(() => {
+  sent.calls = [];
+  sent.updates = [];
+  sent.answers = {};
+  vi.stubGlobal("window", Object.assign(window, { sk: { dialog: { openFile: async () => "/tmp/a.skplugin", openFolders: async () => [] } } }));
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe("PluginsPage", () => {
+  it("installs what was looked at, with the permissions left ticked", async () => {
+    const w = await page(list([], false));
+    sent.answers["plugin.inspect"] = preview();
+    await button(w, "选文件").trigger("click");
+    await flushPromises();
+    const dialog = w.find('[role="dialog"]');
+    expect(dialog.text()).toContain("启用「页面」？");
+    expect(dialog.text()).toContain("第三方，未经审核");
+    expect(dialog.find("strong").text()).toBe("上面这些都可能被发过去。");
+    expect(dialog.text()).toContain("插件作者的说法：发");
+    expect(dialog.text()).toContain("新增");
+    // nothing is sent before the button
+    expect(last()[0]).toBe("plugin.inspect");
+    await dialog.findAll('input[type="checkbox"]')[1]!.setValue(false);
+    sent.answers["plugin.install"] = list([plugin()], false);
+    await button(w, "安装并启用").trigger("click");
+    await flushPromises();
+    expect(sent.calls.find(([m]) => m === "plugin.install")![1]).toEqual({
+      preview_id: "1-1",
+      permissions: { "scan.read": true, net: false },
+      hide_home: true,
+      keep_data: false,
+    });
+    // the switch over all plugins goes on with the first one, as the dialog said
+    expect(sent.updates).toEqual([{ "plugins.enabled": true }]);
+    expect(w.find('[role="dialog"]').exists()).toBe(false);
+  });
+
+  it("does not offer to install what can't be", async () => {
+    const w = await page(list([]));
+    sent.answers["plugin.inspect"] = preview({ problems: ["要 SpaceKnife >=0.4，现在是 0.3.8"] });
+    await button(w, "选文件").trigger("click");
+    await flushPromises();
+    expect(w.find('[role="dialog"]').text()).toContain("要 SpaceKnife >=0.4");
+    expect(button(w, "安装并启用")).toBeUndefined();
+  });
+
+  it("asks about the data of one that may be another author's, and not to hand it over by default", async () => {
+    const w = await page(list([plugin()]));
+    const source = plugin().source;
+    sent.answers["plugin.inspect"] = preview({ replaces: { version: "0.9.0", source, same_source: false, ask_data: true } });
+    await button(w, "选文件").trigger("click");
+    await flushPromises();
+    const boxes = w.find('[role="dialog"]').findAll('input[type="checkbox"]');
+    expect((boxes.at(-1)!.element as HTMLInputElement).checked).toBe(false);
+    expect(w.find('[role="dialog"]').text()).toContain("0.9.0");
+  });
+
+  it("switches one off, and a permission", async () => {
+    const w = await page(list([plugin()]));
+    sent.answers["plugin.enable"] = list([plugin({ enabled: false })]);
+    await w.find('[role="switch"]').trigger("click");
+    await flushPromises();
+    expect(last()).toEqual(["plugin.enable", { id: "lenny.page", enabled: false }]);
+    expect(w.find('[role="switch"]').attributes("aria-checked")).toBe("false");
+    await button(w, "详情").trigger("click");
+    sent.answers["plugin.permission"] = list([plugin()]);
+    await w.find('.plugin-more input[type="checkbox"]').trigger("change");
+    await flushPromises();
+    expect(last()).toEqual(["plugin.permission", { id: "lenny.page", permission: "scan.read", allowed: false }]);
+  });
+
+  it("shows changed files, off, and looks at them before they are used", async () => {
+    const w = await page(list([plugin({ state: "changed", problem: "它的文件和你同意的不一样了，已经停用", changed_files: [{ change: "changed", path: "web/a.js" }] })]));
+    expect(w.find('[role="switch"]').attributes("aria-checked")).toBe("false");
+    sent.answers["plugin.inspect"] = preview();
+    await w.find('[role="switch"]').trigger("click");
+    await flushPromises();
+    expect(last()).toEqual(["plugin.inspect", { path: "", id: "lenny.page" }]);
+    expect(sent.calls.some(([m]) => m === "plugin.enable")).toBe(false);
+    await button(w, "详情").trigger("click");
+    expect(w.text()).toContain("改了 web/a.js");
+  });
+
+  it("shows a plugin's words as text", async () => {
+    const w = await page(list([plugin({ name: "<img src=x onerror=alert(1)>", description: "<b>x</b>" })]));
+    expect(w.find("img").exists()).toBe(false);
+    expect(w.find("b").exists()).toBe(false);
+  });
+});

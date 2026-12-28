@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "604aa15bed6976ce";
+export const SCHEMA_HASH = "510b856bd3346aef";
 
 export interface AgeCond {
   end: number;
@@ -543,6 +543,8 @@ export interface ExportTarget {
   kind: "template" | "format";
   /** What export.run takes: the template's SpaceSniffer name, or csv / json / html */
   name: string;
+  /** The extension pack it comes from, by its name; "" for the program's own */
+  pack: string;
   /** Also built into SpaceSniffer */
   spacesniffer: boolean;
   title: string;
@@ -1256,6 +1258,148 @@ export interface PlatformInfo {
   system: string;
 }
 
+export interface PluginChangedFile {
+  change: "added" | "removed" | "changed";
+  path: string;
+}
+
+export interface PluginEnableParams {
+  enabled: boolean;
+  id: string;
+}
+
+export interface PluginHideHomeParams {
+  hide_home: boolean;
+  id: string;
+}
+
+export interface PluginInfo {
+  author: string;
+  bytes: number;
+  /** `state` changed: which files, as far as that is known */
+  changed_files: PluginChangedFile[];
+  /** It has a page of its own; else it is an extension pack */
+  code: boolean;
+  /** What it brings («12 条清理规则、类别配色»); "" for nothing */
+  contents: string;
+  description: string;
+  enabled: boolean;
+  files: number;
+  /** Paths are given to it with the user's folder as `~` */
+  hide_home: boolean;
+  homepage: string;
+  /** A `data:` address of its icon; "" for none */
+  icon: string;
+  id: string;
+  /** Unix seconds */
+  installed_at: number;
+  license: string;
+  /** The plugin's own words, in the interface language where it has them */
+  name: string;
+  notices: PluginNotice[];
+  permissions: PluginPermission[];
+  /** Why it can't be used; "" when it can */
+  problem: string;
+  source: PluginSource;
+  state: "good" | "unfit" | "changed" | "broken";
+  version: string;
+}
+
+export interface PluginInspectParams {
+  /** Or an installed plugin whose files were changed, to agree to them as they are */
+  id?: string;
+  /** A folder or `.skplugin` file */
+  path?: string;
+}
+
+export interface PluginInstallParams {
+  hide_home?: boolean;
+  /** Where `ask_data`: go on with the data and keys of the one it replaces */
+  keep_data?: boolean;
+  /** Permission name → allowed; one that isn't named is not allowed */
+  permissions?: Record<string, boolean>;
+  preview_id: string;
+}
+
+export interface PluginList {
+  /** The switch over all plugins (`plugins.enabled`) */
+  enabled: boolean;
+  /** Why plugins with code can't run here; "" when they can */
+  no_code: string;
+  plugins: PluginInfo[];
+  /** Why the list can't be read; "" when it can */
+  problem: string;
+}
+
+/** A line of what the program says about a plugin (docs/plugins.md, section 9). */
+export interface PluginNotice {
+  kind: "see" | "send" | "do" | "content" | "risk" | "source";
+  /** Said after `text`, stressed; "" for nothing */
+  strong: string;
+  text: string;
+}
+
+export interface PluginPermission {
+  allowed: boolean;
+  /** `scan.read`, `net` … */
+  name: string;
+  /** The version it replaces did not ask for it */
+  new: boolean;
+  title: string;
+  /** What it lets a plugin do, in the program's words */
+  what: string;
+  /** Why, in the author's words */
+  why: string;
+}
+
+export interface PluginPermissionParams {
+  allowed: boolean;
+  id: string;
+  /** `scan.read`, `net` … */
+  permission: string;
+}
+
+/** A plugin that was looked at; `plugin.install` installs exactly this. */
+export interface PluginPreview {
+  plugin: PluginInfo;
+  preview_id: string;
+  /** Why it can't be installed; empty: it can */
+  problems: string[];
+  replaces: PluginReplaces | null;
+}
+
+/** What installing would replace. */
+export interface PluginReplaces {
+  /** Whether it is the same author's isn't known: ask whether to go on with the data and keys */
+  ask_data: boolean;
+  /** The same source: its data and keys go on */
+  same_source: boolean;
+  source: PluginSource;
+  version: string;
+}
+
+export interface PluginSource {
+  commit: string;
+  kind: "file" | "official" | "listed" | "repository";
+  path: string;
+  tag: string;
+  /** A repository's address, the plugin's folder in it, the release's tag and the commit */
+  url: string;
+  /** The commit was confirmed with the repository's own host */
+  verified: boolean;
+}
+
+export interface PluginUninstallParams {
+  id: string;
+  /** Leave what it stored */
+  keep_data?: boolean;
+}
+
+export interface PluginsEvent {
+  /** The switch over all plugins */
+  enabled: boolean;
+}
+
 /** ``polar.v1``: the zoom root is the centre disc, level k the k-th ring around it. */
 export interface PolarGeometry {
   /** Centre, physical px */
@@ -1463,7 +1607,7 @@ export interface SettingChange {
 
 export interface SettingMeta {
   applies: "now" | "next_scan" | "new_views";
-  category: "general" | "appearance" | "treemap" | "scan" | "classes" | "tags" | "keys" | "advanced" | "about";
+  category: "general" | "appearance" | "treemap" | "scan" | "classes" | "tags" | "keys" | "plugins" | "advanced" | "about";
   control: "switch" | "segmented" | "number" | "slider" | "color" | "text" | "folders";
   /** 'key' (a switch that must be on) or 'key=value' for this row to be editable */
   depends: string | null;
@@ -1518,7 +1662,7 @@ export interface SettingsImportResult {
 
 export interface SettingsResetParams {
   /** None resets every setting */
-  category?: "general" | "appearance" | "treemap" | "scan" | "classes" | "tags" | "keys" | "advanced" | "about" | null;
+  category?: "general" | "appearance" | "treemap" | "scan" | "classes" | "tags" | "keys" | "plugins" | "advanced" | "about" | null;
 }
 
 export interface SettingsState {
@@ -2160,6 +2304,20 @@ export interface Methods {
   "palette.remember": { params: PaletteRememberParams; result: EmptyResult };
   /** A node's path four ways (copy path, W5-09…14). */
   "path.forms": { params: PathFormsParams; result: PathForms };
+  /** Switch a plugin on or off; on only while its files are the ones the user agreed to. */
+  "plugin.enable": { params: PluginEnableParams; result: PluginList };
+  /** Give a plugin paths with the user's folder as ~, or as they are. */
+  "plugin.hide_home": { params: PluginHideHomeParams; result: PluginList };
+  /** Look at a plugin (a folder or .skplugin file) without installing it: what it is, asks for and brings. */
+  "plugin.inspect": { params: PluginInspectParams; result: PluginPreview };
+  /** Install a plugin that was looked at, exactly those files, with what the user agreed to; it is switched on. */
+  "plugin.install": { params: PluginInstallParams; result: PluginList };
+  /** The installed plugins and how they are (docs/plugins.md). */
+  "plugin.list": { params: Empty; result: PluginList };
+  /** Allow or refuse a permission the plugin asks for. */
+  "plugin.permission": { params: PluginPermissionParams; result: PluginList };
+  /** Remove a plugin, and what it stored unless asked to keep it. */
+  "plugin.uninstall": { params: PluginUninstallParams; result: PluginList };
   /** Stop a running scan (partial tree stays). */
   "scan.cancel": { params: ScanIdParams; result: ScanStatus };
   /** Validate typed paths and merge nested ones (UI-W1-25). */
@@ -2289,6 +2447,8 @@ export interface Events {
   "log.record": LogRecordEvent;
   /** Progress and results of a file operation. */
   "ops.progress": OpProgressEvent;
+  /** The installed plugins or their switches changed (every session); plugin.list has them. */
+  "plugins.changed": PluginsEvent;
   /** Status of a scan for a 'scan' subscription. */
   "scan.progress": ScanProgressEvent;
   /** Settings changed (any client, or the file was edited). */

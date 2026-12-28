@@ -59,6 +59,9 @@ pub struct ServeOptions {
     pub static_dir: Option<PathBuf>,
     /// HTTPS / WSS: (certificate chain PEM, private key PEM)
     pub tls: Option<(PathBuf, PathBuf)>,
+    /// why plugins with code can't run in this frontend (docs/plugins.md, section 10); None: its
+    /// shell gives them views of their own
+    pub no_plugin_code: Option<sk_core::plugins::NoCode>,
 }
 
 impl Default for ServeOptions {
@@ -73,6 +76,7 @@ impl Default for ServeOptions {
             system_locale: None,
             static_dir: None,
             tls: None,
+            no_plugin_code: Some(sk_core::plugins::NoCode::NoWindow),
         }
     }
 }
@@ -174,6 +178,8 @@ pub struct Config {
     /// [`Tuning::io_sampler`]
     pub io_sampler: Option<IoSamplerFactory>,
     pub on_socket: Option<crate::http::SocketHook>,
+    /// [`ServeOptions::no_plugin_code`]
+    pub no_plugin_code: Option<sk_core::plugins::NoCode>,
 }
 
 /// Everything the sessions share.
@@ -192,6 +198,7 @@ pub struct Server {
     pub summaries: VolumeSummaries,
     /// the app's MCP server ([`crate::mcp::http`])
     pub mcp: crate::mcp::http::McpHttp,
+    pub plugins: sk_core::plugins::Plugins,
     pub server_info: ServerInfo,
     pub schema_hash: String,
     pub started_at: sk_protocol::DateTime,
@@ -387,6 +394,7 @@ pub async fn start_with(opts: ServeOptions, tuning: Tuning) -> anyhow::Result<Se
         scan_fault: tuning.scan_fault,
         io_sampler: tuning.io_sampler,
         on_socket: tuning.on_socket,
+        no_plugin_code: opts.no_plugin_code,
     };
     let server = build(config, tuning.routes, tuning.settings_file, tuning.log_bus);
     server.port.store(port, Ordering::SeqCst);
@@ -468,6 +476,7 @@ fn build(
         updates: UpdateService::new(&config, &settings),
         summaries: VolumeSummaries::new(&config, &settings),
         mcp: crate::mcp::http::McpHttp::default(),
+        plugins: crate::handlers::plugins::manager(&config),
         server_info: ServerInfo {
             name: "spaceknife-backend".to_owned(),
             version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -508,6 +517,8 @@ fn after_start(server: &Arc<Server>) {
             tokio::time::sleep(Duration::from_secs(2)).await;
             let Some(server) = weak.upgrade() else { return };
             let st = server.settings.clone();
+            // and of the plugins' (another copy of the app, the command line)
+            crate::handlers::plugins::poll(&server).await;
             drop(server);
             let _ = tokio::task::spawn_blocking(move || st.poll()).await;
         }

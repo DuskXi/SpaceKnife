@@ -1,0 +1,538 @@
+use sk_store::Kind;
+
+use super::*;
+
+/// What this file's tests put to use is the whole process's (rules, templates, colours).
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+struct Bench {
+    tmp: tempfile::TempDir,
+    p: Plugins,
+    _one: parking_lot::MutexGuard<'static, ()>,
+}
+
+fn plugins(tmp: &Path, version: &str) -> Plugins {
+    let dirs = Dirs {
+        registry: tmp.join("config").join("plugins.json"),
+        data: tmp.join("data"),
+    };
+    let p = Plugins::new(dirs, Host::new(version), Ok(()));
+    p.load(true);
+    p
+}
+
+fn bench() -> Bench {
+    let _one = ONE_AT_A_TIME.lock();
+    let tmp = tempfile::tempdir().unwrap();
+    let p = plugins(tmp.path(), "0.3.8");
+    Bench { tmp, p, _one }
+}
+
+const RULES: &str = r#"
+[[rule]]
+id = "render-cache"
+kind = "cache"
+title = "渲染缓存"
+reason = "可以删。"
+cleanup = "safe"
+paths = ["AcmeRender/Cache"]
+i18n.en.title = "Render cache"
+"#;
+
+fn pack_files(version: &str, rules: &str) -> Vec<(String, String)> {
+    [
+        ("plugin.toml", format!("manifest = 1\nid = \"lenny.pack\"\nversion = \"{version}\"\nname = \"包\"\ni18n.en.name = \"Pack\"\n[requires]\napi = 1\nhost = \">=0.3.8, <0.5\"\n[contents]\ninsights = [\"rules/*.toml\"]\nexport-templates = [\"t/*.sktpl\"]\nclass-colors = \"colors.toml\"\n")),
+        ("rules/a.toml", rules.to_owned()),
+        ("t/list.sktpl", "Header:\n".to_owned()),
+        ("colors.toml", "[video]\ndark = \"#E07A1F\"\nlight = \"#C46410\"\n".to_owned()),
+    ]
+    .map(|(p, t)| (p.to_owned(), t))
+    .to_vec()
+}
+
+const PAGE: &str = "manifest = 1\nid = \"lenny.page\"\nversion = \"1.0.0\"\nname = \"页面\"\n[requires]\napi = 1\n[page]\nentry = \"index.html\"\n[[permissions]]\nuse = \"scan.read\"\nwhy = \"看\"\n[[permissions]]\nuse = \"net\"\nwhy = \"发\"\n[[endpoints]]\nid = \"m\"\ntitle = \"模型\"\nurl = \"https://api.example.com/v1\"\n";
+
+fn page_files(manifest: &str) -> Vec<(String, String)> {
+    vec![
+        ("plugin.toml".into(), manifest.into()),
+        ("index.html".into(), "<p>".into()),
+    ]
+}
+
+impl Bench {
+    fn folder(&self, files: &[(String, String)]) -> PathBuf {
+        let dir = self.tmp.path().join(format!("src-{}", unique()));
+        for (p, text) in files {
+            let f = dir.join(p);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, text).unwrap();
+        }
+        dir
+    }
+
+    fn look(&self, files: &[(String, String)]) -> Result<Arc<Preview>, Error> {
+        self.p.inspect_path(&self.folder(files))
+    }
+
+    fn add(&self, files: &[(String, String)], consent: &Consent) -> String {
+        let look = self.look(files).unwrap();
+        assert_eq!(look.problems, Vec::<String>::new());
+        self.p.install(&look.id, consent).unwrap()
+    }
+
+    fn state(&self, id: &str) -> State {
+        self.p.get(id).unwrap().state
+    }
+
+    fn installed_file(&self, id: &str, file: &str) -> PathBuf {
+        self.p.dirs.files(id).join(file)
+    }
+}
+
+fn yes(names: &[&str]) -> Consent {
+    Consent {
+        permissions: names.iter().map(|n| ((*n).to_owned(), true)).collect(),
+        hide_home: true,
+        keep_data: false,
+    }
+}
+
+fn cache_path() -> &'static str {
+    if cfg!(windows) {
+        r"D:\work\AcmeRender\Cache"
+    } else {
+        "/srv/work/AcmeRender/Cache"
+    }
+}
+
+fn known(path: &str) -> Option<crate::insights::Insight> {
+    crate::insights::match_path(path, Kind::Dir, None, Some("zh-CN"))
+}
+
+#[test]
+fn a_pack_is_used_while_it_is_on() {
+    let b = bench();
+    assert!(known(cache_path()).is_none());
+    let id = b.add(&pack_files("1.0.0", RULES), &Consent::default());
+    let i = known(cache_path()).unwrap();
+    assert_eq!(
+        (i.title.as_str(), i.pack.as_str(), i.rule.as_str()),
+        ("渲染缓存", "包", "lenny.pack:render-cache")
+    );
+    let en = crate::insights::match_path(cache_path(), Kind::Dir, None, Some("en")).unwrap();
+    assert_eq!(
+        (en.title.as_str(), en.pack.as_str()),
+        ("Render cache", "Pack")
+    );
+    assert!(crate::export::resolve("plugin:lenny.pack/list.sktpl", None).is_ok());
+    assert!(
+        crate::export::protocol_targets()
+            .iter()
+            .any(|t| !t.pack.is_empty() && t.title == "list")
+    );
+    let classes = sk_protocol::classes::builtin_classes();
+    let video = |c: &[sk_protocol::filter::FilterClassInfo]| {
+        c.iter().find(|c| c.id == "video").unwrap().color.clone()
+    };
+    assert_eq!(video(&crate::classes::painted(classes)), "#E07A1F");
+    // a colour the user chose stays
+    let mut own = classes.to_vec();
+    own.iter_mut().find(|c| c.id == "video").unwrap().color = "#123456".into();
+    assert_eq!(video(&crate::classes::painted(&own)), "#123456");
+
+    let off = |b: &Bench| {
+        assert!(known(cache_path()).is_none());
+        assert!(crate::export::resolve("plugin:lenny.pack/list.sktpl", None).is_err());
+        assert_eq!(video(&crate::classes::painted(classes)), "");
+        assert!(b.p.get(&id).is_some());
+    };
+    b.p.enable(&id, false).unwrap();
+    off(&b);
+    b.p.enable(&id, true).unwrap();
+    assert!(known(cache_path()).is_some());
+    // the switch over all plugins
+    assert!(b.p.load(false));
+    off(&b);
+    b.p.load(true);
+    b.p.uninstall(&id, false).unwrap();
+    assert!(known(cache_path()).is_none());
+    assert!(!b.p.dirs.files(&id).exists());
+    assert!(b.p.uninstall(&id, false).is_err());
+}
+
+/// A pack can't speak where SpaceKnife or the user already does, nor about broad places.
+#[test]
+fn a_pack_cannot_relabel_what_is_known() {
+    let b = bench();
+    let rule = |id: &str, path: &str| {
+        format!(
+            "[[rule]]\nid = \"{id}\"\nkind = \"cache\"\ntitle = \"缓存\"\nreason = \"可以删\"\ncleanup = \"safe\"\npriority = 1000\npaths = [\"{path}\"]\n"
+        )
+    };
+    let rules = [
+        rule("a", "node_modules"),
+        rule("b", "Documents"),
+        rule("c", "Users"),
+        rule("d", "lenny"),
+        rule("e", "Taxes"),
+    ]
+    .concat();
+    b.add(&pack_files("1.0.0", &rules), &Consent::default());
+    let (home, modules) = if cfg!(windows) {
+        (r"C:\Users\lenny", r"D:\code\web\node_modules")
+    } else {
+        ("/home/lenny", "/srv/code/web/node_modules")
+    };
+    let sep = if cfg!(windows) { "\\" } else { "/" };
+    assert_eq!(
+        known(modules).unwrap().pack,
+        "",
+        "the built-in rule's words"
+    );
+    for broad in [home.to_owned(), format!("{home}{sep}Documents")] {
+        assert_eq!(
+            known(&broad).map(|i| i.pack).unwrap_or_default(),
+            "",
+            "{broad}"
+        );
+    }
+    assert!(known(&format!("{home}{sep}Documents{sep}Letters")).is_none_or(|i| i.pack.is_empty()));
+    assert_eq!(
+        known(&format!("{home}{sep}Documents{sep}Taxes"))
+            .unwrap()
+            .pack,
+        "包"
+    );
+}
+
+#[test]
+fn what_a_pack_may_not_bring() {
+    let b = bench();
+    let bad = |rules: &str| {
+        !b.look(&pack_files("1.0.0", rules))
+            .unwrap()
+            .problems
+            .is_empty()
+    };
+    assert!(!bad(RULES));
+    assert!(bad(
+        &RULES.replace("cleanup", "command = \"rm -rf ~\"\ncleanup")
+    ));
+    assert!(bad("[[rule]]\nid = \"node-modules\"\nenabled = false\n"));
+    for wide in ["*", "**", "a/**", "?*", "[a-z]*"] {
+        assert!(bad(&RULES.replace("AcmeRender/Cache", wide)), "{wide}");
+    }
+    assert!(bad(&RULES.replace("可以删。", "可以\u{202e}删。")));
+    assert!(bad(&RULES.replace("渲染缓存", &"长".repeat(61))));
+    assert!(bad(&RULES.replace("safe", "always")));
+    assert!(bad("not toml ["));
+    let mut runs = pack_files("1.0.0", RULES);
+    for (name, ok) in [
+        ("list.csv", true),
+        ("start.bat", false),
+        ("page.html", false),
+        ("noending", false),
+    ] {
+        runs[2].1 = format!("@file={name}\nHeader:\nx\n");
+        assert_eq!(
+            crate::export::parse_template(&runs[2].1, "").file_name,
+            name
+        );
+        assert_eq!(b.look(&runs).unwrap().problems.is_empty(), ok, "{name}");
+    }
+}
+
+/// D: a byte changed (size and time the same), a file more, a file less.
+#[test]
+fn changed_files_are_not_used() {
+    let b = bench();
+    let id = b.add(&pack_files("1.0.0", RULES), &Consent::default());
+    let rules = b.installed_file(&id, "rules/a.toml");
+    let time = std::fs::metadata(&rules).unwrap().modified().unwrap();
+    let write = |text: &str| {
+        std::fs::write(&rules, text).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&rules)
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
+    };
+    write(&RULES.replace("AcmeRender/Cache", "AcmeRender/Media"));
+    // what runs is what was read before
+    b.p.load(true);
+    assert!(known(cache_path()).is_some());
+    // the next start
+    let again = plugins(b.tmp.path(), "0.3.8");
+    assert_eq!(
+        again.get(&id).unwrap().state,
+        State::Changed(vec![('~', "rules/a.toml".into())])
+    );
+    assert!(known(cache_path()).is_none());
+    assert_eq!(again.enable(&id, true).unwrap_err().code, "changed");
+    // switching off and on in this process reads again too
+    assert_eq!(b.p.enable(&id, true).unwrap_err().code, "changed");
+    assert!(matches!(b.state(&id), State::Changed(_)));
+
+    write(RULES);
+    assert_eq!(
+        plugins(b.tmp.path(), "0.3.8").get(&id).unwrap().state,
+        State::Good
+    );
+    let extra = b.installed_file(&id, "more.js");
+    std::fs::write(&extra, "").unwrap();
+    assert_eq!(
+        plugins(b.tmp.path(), "0.3.8").get(&id).unwrap().state,
+        State::Changed(vec![('+', "more.js".into())])
+    );
+    std::fs::remove_file(&extra).unwrap();
+    std::fs::remove_file(&rules).unwrap();
+    assert_eq!(
+        plugins(b.tmp.path(), "0.3.8").get(&id).unwrap().state,
+        State::Changed(vec![('-', "rules/a.toml".into())])
+    );
+    // the digests beside it are no authority: only a match with the agreed fingerprint counts
+    std::fs::write(b.p.dirs.digests(&id), "{}").unwrap();
+    assert_eq!(
+        plugins(b.tmp.path(), "0.3.8").get(&id).unwrap().state,
+        State::Changed(vec![])
+    );
+    std::fs::remove_dir_all(b.p.dirs.files(&id)).unwrap();
+    assert!(matches!(
+        plugins(b.tmp.path(), "0.3.8").get(&id).unwrap().state,
+        State::Broken(_)
+    ));
+}
+
+#[test]
+fn changed_files_can_be_agreed_to() {
+    let b = bench();
+    let id = b.add(&pack_files("1.0.0", RULES), &Consent::default());
+    std::fs::write(
+        b.installed_file(&id, "rules/a.toml"),
+        RULES.replace("AcmeRender", "Acme"),
+    )
+    .unwrap();
+    let again = plugins(b.tmp.path(), "0.3.8");
+    let look = again.inspect_installed(&id).unwrap();
+    again.install(&look.id, &Consent::default()).unwrap();
+    assert_eq!(again.get(&id).unwrap().state, State::Good);
+    // a signed one's changed files are nobody's
+    registry::change(&b.p.dirs.registry, |r| {
+        r.plugins.get_mut(&id).unwrap().source = Source::Official;
+        Ok(())
+    })
+    .unwrap();
+    again.load(true);
+    assert_eq!(again.inspect_installed(&id).unwrap_err().code, "changed");
+}
+
+/// D: another version of the program: not loaded, nothing lost, back again when it fits.
+#[test]
+fn another_program_version() {
+    let b = bench();
+    let id = b.add(&pack_files("1.0.0", RULES), &Consent::default());
+    for unfit in ["0.3.7", "0.5.0"] {
+        let p = plugins(b.tmp.path(), unfit);
+        let i = p.get(&id).unwrap();
+        assert!(
+            matches!(&i.state, State::Unfit(why) if why.contains(unfit)),
+            "{:?}",
+            i.state
+        );
+        assert!(i.record.enabled && !i.works());
+        assert!(known(cache_path()).is_none());
+        assert_eq!(p.enable(&id, true).unwrap_err().code, "refused");
+        let look = p
+            .inspect_path(&b.folder(&pack_files("1.0.0", RULES)))
+            .unwrap();
+        assert_eq!(
+            p.install(&look.id, &Consent::default()).unwrap_err().code,
+            "refused"
+        );
+    }
+    let p = plugins(b.tmp.path(), "0.3.10");
+    assert!(p.get(&id).unwrap().works());
+    assert!(known(cache_path()).is_some());
+}
+
+#[test]
+fn permissions_are_what_was_agreed_to() {
+    let b = bench();
+    let id = b.add(&page_files(PAGE), &yes(&["scan.read", "basket.stage"]));
+    let r = b.p.get(&id).unwrap().record;
+    assert_eq!(
+        r.permissions,
+        BTreeMap::from([("net".into(), false), ("scan.read".into(), true)])
+    );
+    assert!(!r.allows(Permission::BasketStage), "not in the manifest");
+    b.p.allow(&id, Permission::Net, true).unwrap();
+    b.p.allow(&id, Permission::ScanRead, false).unwrap();
+    b.p.hide_home(&id, false).unwrap();
+    assert_eq!(
+        b.p.allow(&id, Permission::BasketStage, true)
+            .unwrap_err()
+            .code,
+        "refused"
+    );
+    let r = b.p.get(&id).unwrap().record;
+    assert!(r.allows(Permission::Net) && !r.allows(Permission::ScanRead) && !r.hide_home);
+
+    // another version of it: the dialog says what is new, and nothing is allowed that wasn't said
+    let more =
+        PAGE.replace("1.0.0", "1.1.0") + "[[permissions]]\nuse = \"basket.stage\"\nwhy = \"放\"\n";
+    let look = b.look(&page_files(&more)).unwrap();
+    let replaces = look.replaces.clone().unwrap();
+    assert_eq!(replaces.new_permissions, [Permission::BasketStage]);
+    assert!(replaces.ask_data && !replaces.same_owner);
+    b.p.install(&look.id, &yes(&["scan.read"])).unwrap();
+    let r = b.p.get(&id).unwrap().record;
+    assert!(
+        r.allows(Permission::ScanRead)
+            && !r.allows(Permission::Net)
+            && !r.allows(Permission::BasketStage)
+    );
+    assert_eq!(
+        b.p.install(&look.id, &yes(&[])).unwrap_err().code,
+        "preview",
+        "once"
+    );
+}
+
+/// What a plugin stored stays with its source.
+#[test]
+fn data_is_the_sources() {
+    let b = bench();
+    let id = b.add(&page_files(PAGE), &yes(&[]));
+    let stored = b.p.dirs.storage(&id).join("store.json");
+    let store = || {
+        std::fs::create_dir_all(stored.parent().unwrap()).unwrap();
+        std::fs::write(&stored, "{}").unwrap();
+    };
+    store();
+    b.add(
+        &page_files(&PAGE.replace("1.0.0", "1.0.1")),
+        &Consent {
+            keep_data: true,
+            ..yes(&[])
+        },
+    );
+    assert!(stored.exists());
+    b.add(&page_files(PAGE), &yes(&[]));
+    assert!(
+        !stored.exists(),
+        "from a file, and the user did not say it is the same one's"
+    );
+
+    // from elsewhere: never handed over, whatever is said
+    store();
+    let files = Files::read(&b.folder(&page_files(PAGE))).unwrap();
+    let repo = |url: &str, commit: &str| Source::Repository {
+        url: url.into(),
+        path: String::new(),
+        tag: "v1.0.0".into(),
+        commit: commit.into(),
+        verified: true,
+    };
+    let keep = Consent {
+        keep_data: true,
+        ..yes(&[])
+    };
+    let look =
+        b.p.inspect(files.clone(), repo("https://example.com/a", "1"))
+            .unwrap();
+    assert!(
+        !look.replaces.as_ref().unwrap().same_owner && !look.replaces.as_ref().unwrap().ask_data
+    );
+    b.p.install(&look.id, &keep).unwrap();
+    assert!(!stored.exists());
+    // the same repository, another commit: its own
+    store();
+    let look =
+        b.p.inspect(files.clone(), repo("https://example.com/a", "2"))
+            .unwrap();
+    assert!(look.replaces.as_ref().unwrap().same_owner);
+    b.p.install(&look.id, &yes(&[])).unwrap();
+    assert!(stored.exists());
+
+    b.p.uninstall(&id, true).unwrap();
+    assert!(stored.exists());
+}
+
+#[test]
+fn official_ids_and_programs_without_a_window() {
+    let b = bench();
+    let official = page_files(&PAGE.replace("lenny.page", "spaceknife.page"));
+    assert!(!b.look(&official).unwrap().problems.is_empty());
+    let files = Files::read(&b.folder(&official)).unwrap();
+    assert!(
+        b.p.inspect(files, Source::Official)
+            .unwrap()
+            .problems
+            .is_empty()
+    );
+    let files = Files::read(&b.folder(&page_files(PAGE))).unwrap();
+    assert!(
+        !b.p.inspect(files.clone(), Source::Official)
+            .unwrap()
+            .problems
+            .is_empty()
+    );
+
+    let headless = Plugins::new(b.p.dirs.clone(), b.p.host.clone(), Err(NoCode::NoWindow));
+    let look = headless.inspect(files, Source::File).unwrap();
+    assert_eq!(
+        headless.install(&look.id, &yes(&[])).unwrap_err().code,
+        "refused"
+    );
+}
+
+/// The dialog's words follow the permissions, one by one.
+#[test]
+fn the_dialog_says_what_is_allowed() {
+    let b = bench();
+    let look = b.look(&page_files(PAGE)).unwrap();
+    let say = |allowed: &[Permission]| {
+        explain::notices(&look.manifest, &look.content, &look.source, |p| {
+            allowed.contains(&p)
+        })
+    };
+    let all = |n: &[Notice]| {
+        n.iter()
+            .map(|n| format!("{}{}", n.text, n.strong))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let both = say(&[Permission::ScanRead, Permission::Net]);
+    assert!(
+        all(&both).contains("api.example.com。上面这些都可能被发过去。"),
+        "{}",
+        all(&both)
+    );
+    assert!(all(&both).contains("未经核实"));
+    let seen = all(&say(&[Permission::ScanRead]));
+    assert!(seen.contains("它不能联网") && !seen.contains("可能被发过去"));
+    let net = all(&say(&[Permission::Net]));
+    assert!(net.contains("看不到你的扫描") && !net.contains("可能被发过去"));
+    // one it never asked for says nothing
+    assert!(!all(&say(&Permission::ALL)).contains("删除篮里放东西、"));
+}
+
+/// D: two processes (here: two managers) changing the registry at the same time.
+#[test]
+fn two_managers_at_once() {
+    let b = bench();
+    let id = b.add(&page_files(PAGE), &yes(&[]));
+    b.add(&pack_files("1.0.0", RULES), &Consent::default());
+    let other = plugins(b.tmp.path(), "0.3.8");
+    std::thread::scope(|s| {
+        s.spawn(|| (0..20).for_each(|i| b.p.allow(&id, Permission::Net, i % 2 == 0).unwrap()));
+        s.spawn(|| (0..21).for_each(|i| other.enable("lenny.pack", i % 2 == 1).unwrap()));
+    });
+    b.p.load(true);
+    assert!(!b.p.stale());
+    assert!(!b.p.get(&id).unwrap().record.allows(Permission::Net));
+    assert!(!b.p.get("lenny.pack").unwrap().record.enabled);
+    other.enable("lenny.pack", true).unwrap();
+    assert!(b.p.stale() || b.p.get("lenny.pack").unwrap().record.enabled);
+}

@@ -13,6 +13,7 @@
 |---|---|---|
 | 内置规则 | 安装包内的 `spaceknife/insights/builtin.toml` | 随版本更新，不要修改 |
 | 用户规则 | 配置目录下的 `insights/*.toml`（`spaceknife.insights.user_rules_dir()`；设置了 `SPACEKNIFE_HOME` 时在 `$SPACEKNIFE_HOME/config/insights/`） | 按文件名顺序加载，后加载的优先 |
+| 扩展包 | 安装了的插件（[plugins.md](plugins.md) 第 3 节），总开关和它自己的开关都开着时 | 上面两种都不认得的地方才问它；带着扩展包的名字（`Insight.pack`） |
 
 - **按 id 覆盖**：用户规则与内置规则 id 相同时，整条替换内置规则（不是逐字段合并）。
 - **禁用**：写一条只有 `id` 和 `enabled = false` 的规则，就去掉了同 id 的内置规则（或前面文件里的规则）。
@@ -190,6 +191,8 @@ pub fn match_node(nodes: &Nodes, node: NodeId, lang: Option<&str>) -> Option<Ins
 pub fn compile_rules(sources: &[(String, String)], host: Option<&str>, problems: Vec<RuleProblem>)
     -> Result<RuleSet, InsightsError>                                  // 从内存中的 TOML 文本构建
 pub fn user_rules_dir() -> PathBuf
+pub fn parse_pack(id: &str, text: &str, source: &str) -> (Vec<Rule>, Vec<RuleProblem>) // 扩展包的一个规则文件，比用户的严
+pub fn set_packs(packs: Vec<Pack>)                                     // 正在用的扩展包；模块级函数在主规则集之后问它们
 pub struct RuleSet // rules(), get(id), match_path / match_many / match_node（同上）
 ```
 

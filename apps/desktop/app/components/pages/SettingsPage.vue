@@ -13,6 +13,7 @@ import AdvancedTools from "@/components/pages/AdvancedTools.vue";
 import ClassesEditor from "@/components/pages/ClassesEditor.vue";
 import ClearTags from "@/components/pages/ClearTags.vue";
 import McpConnect from "@/components/pages/McpConnect.vue";
+import PluginsPage from "@/components/pages/PluginsPage.vue";
 import SettingsFiles from "@/components/pages/SettingsFiles.vue";
 import SettingsFooter from "@/components/pages/SettingsFooter.vue";
 import SettingsGroup from "@/components/pages/SettingsGroup.vue";
@@ -107,6 +108,7 @@ const openFile = () => state.value && void window.sk.shell.openPath(state.value.
           <div v-if="p.id !== 'keys'" class="settings-columns">
             <SettingsGroup v-for="[group, items] in groups" :key="group" :title="group" :note="items[0]?.group_note ?? ''" :rows="items" />
             <ClearTags v-if="p.id === 'tags'" />
+            <PluginsPage v-if="p.id === 'plugins'" />
             <McpConnect v-if="p.id === 'advanced'" />
             <AdvancedTools v-if="p.id === 'advanced'" />
             <SettingsFiles v-if="p.id === 'advanced'" />

@@ -93,6 +93,14 @@ async function onBackend(st: BackendState): Promise<void> {
 
 let connectedOnce = false;
 
+const pluginListeners = new Set<() => void>();
+
+/** Told when the installed plugins or their switches changed; returns the unsubscribe. */
+export function onPluginsChanged(f: () => void): () => void {
+  pluginListeners.add(f);
+  return () => void pluginListeners.delete(f);
+}
+
 async function connect(): Promise<void> {
   if (!backendInfo) return;
   const r = new Rpc();
@@ -119,6 +127,7 @@ async function connect(): Promise<void> {
   r.on("update.changed", (ev) => applyUpdateStatus(ev.status));
   // the file class table changed (W7): the parser vocabulary and the colours follow
   r.on("classes.changed", () => void r.call("filter.vocab", {}).then((vocab) => set({ vocab })).catch(() => undefined));
+  r.on("plugins.changed", () => pluginListeners.forEach((f) => f()));
   r.on("log.record", (ev) => addLog(ev));
   r.onClose(() => {
     if (rpc !== r) return;

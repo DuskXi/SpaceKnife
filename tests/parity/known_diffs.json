@@ -64,6 +64,18 @@
     {
       "path": "**/defaults/general.filter_syntax",
       "why": "0.3.8 by design (the second filter syntax, docs/filter-syntax-everything.md): the new setting's default."
+    },
+    {
+      "path": "**/values/plugins.enabled",
+      "why": "0.3.8 by design (plugins, docs/plugins.md): the new setting plugins.enabled, the switch over all plugins, off by default."
+    },
+    {
+      "path": "**/defaults/plugins.enabled",
+      "why": "0.3.8 by design (plugins, docs/plugins.md): the new setting's default."
+    },
+    {
+      "path": "**/targets/*/pack",
+      "why": "0.3.8 by design (plugins, docs/plugins.md): the extension pack an export template comes from, \"\" for the program's own. A new field of ExportTarget."
     }
   ]
 }

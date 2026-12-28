@@ -1,0 +1,176 @@
+<!-- 「设置 › 插件」, below the switch over all plugins (docs/plugins.md): what is installed, each with
+     its switches, and installing one from a file or folder. What a plugin may do is said by the
+     backend in the program's words; the plugin's own words are marked as such. -->
+<script setup lang="ts">
+import { computed, onMounted, onScopeDispose, ref, shallowRef } from "vue";
+
+import ConfirmButton from "@/components/pages/ConfirmButton.vue";
+import PluginDialog, { type PluginConsent } from "@/components/pages/PluginDialog.vue";
+import SetRow from "@/components/pages/SetRow.vue";
+import Icon from "@/components/ui/Icon.vue";
+import { fail } from "@/composables/useMaintenance";
+import { fmtSize } from "@/lib/format";
+import { t } from "@/lib/i18n";
+import { sourceBadge } from "@/lib/plugins";
+import type { PluginInfo, PluginList, PluginPreview } from "@/protocol/generated";
+import { call, onPluginsChanged, updateSettings } from "@/state/actions";
+import { toast } from "@/state/store";
+
+const list = shallowRef<PluginList | null>(null);
+const preview = shallowRef<PluginPreview | null>(null);
+const open = ref(new Set<string>());
+const busy = ref(false);
+
+const load = (): void => {
+  void call("plugin.list", {})
+    .then((r) => (list.value = r))
+    .catch(() => undefined);
+};
+onMounted(load);
+onScopeDispose(onPluginsChanged(load));
+
+const plugins = computed(() => list.value?.plugins ?? []);
+
+/** Runs a change; a refusal is said, and the list read again (a switch goes back to where it was). */
+async function change(run: () => Promise<PluginList>): Promise<boolean> {
+  busy.value = true;
+  try {
+    list.value = await run();
+    return true;
+  } catch (err) {
+    fail(err);
+    load();
+    return false;
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function look(params: { path?: string; id?: string }): Promise<void> {
+  try {
+    preview.value = await call("plugin.inspect", { path: params.path ?? "", id: params.id ?? "" });
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function pickFile(): Promise<void> {
+  const path = await window.sk.dialog.openFile({ title: t("选择插件"), filters: [{ name: t("SpaceKnife 插件"), extensions: ["skplugin", "zip"] }] });
+  if (path) await look({ path });
+}
+
+async function pickFolder(): Promise<void> {
+  const [path] = await window.sk.dialog.openFolders(t("选择插件的文件夹"));
+  if (path) await look({ path });
+}
+
+async function install(consent: PluginConsent): Promise<void> {
+  const p = preview.value;
+  if (!p) return;
+  if (!(await change(() => call("plugin.install", { preview_id: p.preview_id, ...consent })))) return;
+  preview.value = null;
+  if (!list.value?.enabled) await updateSettings({ "plugins.enabled": true });
+  toast(t("已启用插件「{name}」", { name: p.plugin.name }));
+}
+
+function enable(p: PluginInfo, enabled: boolean): void {
+  // files that are not the ones agreed to: look at them first
+  if (enabled && p.state === "changed") void look({ id: p.id });
+  else void change(() => call("plugin.enable", { id: p.id, enabled }));
+}
+
+const allow = (p: PluginInfo, permission: string, allowed: boolean) => void change(() => call("plugin.permission", { id: p.id, permission, allowed }));
+const hideHome = (p: PluginInfo, hide_home: boolean) => void change(() => call("plugin.hide_home", { id: p.id, hide_home }));
+const uninstall = (p: PluginInfo, keep_data: boolean) => void change(() => call("plugin.uninstall", { id: p.id, keep_data }));
+
+function toggle(id: string): void {
+  const s = new Set(open.value);
+  if (!s.delete(id)) s.add(id);
+  open.value = s;
+}
+
+const seesPaths = (p: PluginInfo) => p.permissions.some((x) => x.name === "scan.read" || x.name === "snapshots.read");
+const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), changed: t("改了") }) as Record<string, string>)[c] ?? c;
+</script>
+
+<template>
+  <section class="set-group" :aria-label="t('已安装的插件')">
+    <div class="set-group-head">
+      <h2>{{ t("已安装的插件") }}</h2>
+      <span v-if="list && !list.enabled && plugins.length" class="muted small">{{ t("总开关关着，现在都不起作用") }}</span>
+    </div>
+    <div v-if="list?.problem" class="settings-banner warn">{{ list.problem }}</div>
+    <div class="set-card">
+      <div v-if="list && !plugins.length" class="set-row"><span class="muted small">{{ t("还没有装插件") }}</span></div>
+      <div v-for="p in plugins" :key="p.id" class="plugin-item">
+        <div class="set-row">
+          <img v-if="p.icon" class="plugin-icon" :src="p.icon" alt="" />
+          <Icon v-else class="plugin-icon" name="plugin" :size="20" />
+          <div class="set-text">
+            <div class="set-name">
+              {{ p.name }}
+              <span class="muted small mono">{{ p.version }}</span>
+              <span :class="['set-badge', { warn: p.source.kind !== 'official' }]">{{ sourceBadge(p.source.kind) }}</span>
+            </div>
+            <div v-if="p.problem" class="set-note">{{ p.problem }}</div>
+            <div v-if="p.description" class="set-desc">{{ p.description }}</div>
+          </div>
+          <div class="set-control">
+            <button class="ghost small" :aria-expanded="open.has(p.id)" @click="toggle(p.id)">{{ open.has(p.id) ? t("收起") : t("详情") }}</button>
+            <button
+              :class="['switch', { on: p.enabled && p.state === 'good' }]"
+              role="switch"
+              :aria-checked="p.enabled && p.state === 'good'"
+              :aria-label="t('启用「{name}」', { name: p.name })"
+              :disabled="busy || p.state === 'unfit' || p.state === 'broken'"
+              @click="enable(p, !(p.enabled && p.state === 'good'))"
+            >
+              <span />
+            </button>
+          </div>
+        </div>
+        <div v-if="open.has(p.id)" class="plugin-more">
+          <ul v-if="p.changed_files.length" class="plugin-files mono">
+            <li v-for="f in p.changed_files.slice(0, 20)" :key="f.path">{{ changeText(f.change) }} {{ f.path }}</li>
+            <li v-if="p.changed_files.length > 20">{{ t("还有 {n} 个文件", { n: p.changed_files.length - 20 }) }}</li>
+          </ul>
+          <button v-if="p.state === 'changed'" class="ghost small" @click="look({ id: p.id })">{{ t("看看现在的内容…") }}</button>
+          <p v-for="(n, i) in p.notices" :key="i" :class="['plugin-notice', n.kind]">
+            {{ n.text }}<strong v-if="n.strong">{{ n.strong }}</strong>
+          </p>
+          <label v-for="x in p.permissions" :key="x.name" class="plugin-permission">
+            <input type="checkbox" :checked="x.allowed" :disabled="busy" @change="allow(p, x.name, !x.allowed)" />
+            <span>
+              {{ x.title }}<span class="muted small">{{ x.what }}</span>
+              <span class="muted small">{{ t("插件作者的说法：{why}", { why: x.why }) }}</span>
+            </span>
+          </label>
+          <label v-if="seesPaths(p)" class="plugin-permission">
+            <input type="checkbox" :checked="p.hide_home" :disabled="busy" @change="hideHome(p, !p.hide_home)" />
+            <span>{{ t("把路径里的用户文件夹换成 ~ 再给它") }}</span>
+          </label>
+          <p class="muted small plugin-facts">
+            {{ [p.author && t("作者 {author}", { author: p.author }), p.license, t("{n} 个文件", { n: p.files }), fmtSize(p.bytes), p.id].filter(Boolean).join(" · ") }}
+          </p>
+          <div class="plugin-buttons">
+            <ConfirmButton v-if="p.code" :label="t('卸载，留着数据…')" :ask="t('删掉插件，留着它存的数据？')" :disabled="busy" @yes="uninstall(p, true)" />
+            <ConfirmButton :label="t('卸载…')" :ask="p.code ? t('删掉插件和它存的数据、密钥？') : t('删掉这个扩展包？')" :disabled="busy" @yes="uninstall(p, false)" />
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section class="set-group" :aria-label="t('安装插件')">
+    <div class="set-group-head">
+      <h2>{{ t("安装插件") }}</h2>
+    </div>
+    <div class="set-card">
+      <SetRow :name="t('从文件安装')" :desc="t('选一个 .skplugin 文件，或者插件的文件夹。装之前会先说明它能做什么；安装只复制文件，不运行任何东西')">
+        <button class="ghost small" :disabled="busy" @click="pickFile"><Icon name="file" :size="14" /> {{ t("选文件…") }}</button>
+        <button class="ghost small" :disabled="busy" @click="pickFolder"><Icon name="folder" :size="14" /> {{ t("选文件夹…") }}</button>
+      </SetRow>
+      <SetRow v-if="list?.no_code" :name="t('现在只能装扩展包')" :desc="list.no_code" />
+    </div>
+  </section>
+  <PluginDialog v-if="preview" :key="preview.preview_id" :preview="preview" :all-off="!list?.enabled" :busy="busy" @install="install" @close="preview = null" />
+</template>

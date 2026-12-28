@@ -201,6 +201,13 @@ pub fn resolve(name: &str, cwd: Option<&Path>) -> Result<Target, ExportError> {
     if let Some(f) = format(name) {
         return Ok(Target::Format(f));
     }
+    if name.starts_with(PACK_PREFIX) {
+        let packs = PACKS.read();
+        let found = packs.iter().find(|p| p.name == name);
+        return found
+            .map(|p| Target::Template(Box::new(parse_template(&p.source, &p.title))))
+            .ok_or_else(|| ExportError::NotFound(name.to_owned()));
+    }
     let mut path = expand_user(name);
     if let Some(cwd) = cwd
         && !path.is_absolute()
@@ -221,6 +228,26 @@ pub fn resolve(name: &str, cwd: Option<&Path>) -> Result<Target, ExportError> {
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
     Ok(Target::Template(Box::new(parse_template(&source, &stem))))
+}
+
+/// A template of an extension pack (docs/plugins.md, section 3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PackTemplate {
+    /// what [`resolve`] takes: `plugin:<plugin id>/<file name>`
+    pub name: String,
+    pub title: String,
+    pub pack: crate::plugins::manifest::Text,
+    pub source: String,
+}
+
+/// Names of extension packs' templates start with this.
+pub const PACK_PREFIX: &str = "plugin:";
+
+static PACKS: parking_lot::RwLock<Vec<PackTemplate>> = parking_lot::RwLock::new(Vec::new());
+
+/// The extension packs' templates in use.
+pub fn set_packs(templates: Vec<PackTemplate>) {
+    *PACKS.write() = templates;
 }
 
 /// The output of `target` for the tree below `root` (0: every scan root), in pieces.
@@ -296,9 +323,20 @@ pub fn protocol_targets() -> Vec<sk_protocol::export::ExportTarget> {
                 extension: "txt".into(),
                 file_name: t.file_name,
                 spacesniffer: b.spacesniffer,
+                pack: String::new(),
             }
         })
         .collect();
+    out.extend(PACKS.read().iter().map(|p| ExportTarget {
+        name: p.name.clone(),
+        title: p.title.clone(),
+        description: String::new(),
+        kind: ExportTargetKind::Template,
+        extension: "txt".into(),
+        file_name: parse_template(&p.source, &p.title).file_name,
+        spacesniffer: false,
+        pack: p.pack.shown(),
+    }));
     out.extend(FORMATS.iter().map(|f| ExportTarget {
         name: f.key.into(),
         title: f.title(),
@@ -307,6 +345,7 @@ pub fn protocol_targets() -> Vec<sk_protocol::export::ExportTarget> {
         extension: f.extension.into(), // with the dot, as the Python server sent it
         file_name: String::new(),
         spacesniffer: false,
+        pack: String::new(),
     }));
     out
 }

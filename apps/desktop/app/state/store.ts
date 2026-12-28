@@ -94,7 +94,7 @@ export interface ViewData {
 
 export type ConnState = "starting" | "ready" | "lost" | "failed";
 
-export const SETTINGS_PAGES = ["general", "appearance", "treemap", "scan", "classes", "tags", "keys", "advanced", "about"] as const;
+export const SETTINGS_PAGES = ["general", "appearance", "treemap", "scan", "classes", "tags", "keys", "plugins", "advanced", "about"] as const;
 export type SettingsPageId = (typeof SETTINGS_PAGES)[number];
 
 /** The page shown when settings open: the last one visited, else 「常规」 (UI-W7-01). */

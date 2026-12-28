@@ -26,6 +26,7 @@ use crate::io::*;
 use crate::machine::*;
 use crate::ops::*;
 use crate::palette::*;
+use crate::plugins::*;
 use crate::scan::*;
 use crate::session::*;
 use crate::settings::*;
@@ -315,6 +316,20 @@ methods! {
         "Diagnostics of a template's text.";
     EXPORT_RUN / ExportRun = "export.run"(ExportRunParams) -> ExportRunResult;
         "Write a view's tree (zoom root or everything, filtered or not) to a file with a template or format.";
+    PLUGIN_LIST / PluginListMethod = "plugin.list"(Empty) -> PluginList;
+        "The installed plugins and how they are (docs/plugins.md).";
+    PLUGIN_INSPECT / PluginInspect = "plugin.inspect"(PluginInspectParams) -> PluginPreview;
+        "Look at a plugin (a folder or .skplugin file) without installing it: what it is, asks for and brings.";
+    PLUGIN_INSTALL / PluginInstall = "plugin.install"(PluginInstallParams) -> PluginList;
+        "Install a plugin that was looked at, exactly those files, with what the user agreed to; it is switched on.";
+    PLUGIN_ENABLE / PluginEnable = "plugin.enable"(PluginEnableParams) -> PluginList;
+        "Switch a plugin on or off; on only while its files are the ones the user agreed to.";
+    PLUGIN_PERMISSION / PluginPermissionMethod = "plugin.permission"(PluginPermissionParams) -> PluginList;
+        "Allow or refuse a permission the plugin asks for.";
+    PLUGIN_HIDE_HOME / PluginHideHome = "plugin.hide_home"(PluginHideHomeParams) -> PluginList;
+        "Give a plugin paths with the user's folder as ~, or as they are.";
+    PLUGIN_UNINSTALL / PluginUninstall = "plugin.uninstall"(PluginUninstallParams) -> PluginList;
+        "Remove a plugin, and what it stored unless asked to keep it.";
     SETTINGS_EXPORT / SettingsExport = "settings.export"(SettingsFileParams) -> EmptyResult;
         "Write the settings (and edited file classes) to a file.";
     SETTINGS_IMPORT / SettingsImport = "settings.import"(SettingsImportParams) -> SettingsImportResult;
@@ -377,6 +392,8 @@ events! {
         "A comparison is computing, ready (with its totals) or failed.";
     EVENT_CLASSES / ClassesChanged = "classes.changed"(ClassesEvent);
         "The file class table changed (every session).";
+    EVENT_PLUGINS / PluginsChanged = "plugins.changed"(PluginsEvent);
+        "The installed plugins or their switches changed (every session); plugin.list has them.";
     EVENT_UPDATE / UpdateChanged = "update.changed"(UpdateChangedEvent);
         "Update check result or download progress (sessions with updates.v1).";
 }
@@ -400,10 +417,10 @@ mod tests {
     fn names_are_unique() {
         let names: HashSet<_> = METHODS.iter().map(|m| m.name).collect();
         assert_eq!(names.len(), METHODS.len());
-        assert_eq!(METHODS.len(), 93);
+        assert_eq!(METHODS.len(), 100);
         let events: HashSet<_> = EVENTS.iter().map(|e| e.name).collect();
         assert_eq!(events.len(), EVENTS.len());
-        assert_eq!(EVENTS.len(), 11);
+        assert_eq!(EVENTS.len(), 12);
         assert!(!method(SESSION_HELLO).unwrap().requires_session);
         assert!(method(SCAN_START).unwrap().requires_session);
         assert_eq!(method("visual.list").unwrap().name, VisualList::NAME);

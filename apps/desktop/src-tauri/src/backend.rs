@@ -145,6 +145,7 @@ pub fn start(app: &AppHandle) {
             app_version: Some(facts.app_version),
             install_kind: Some(facts.install_kind),
             system_locale: facts.system_locale,
+            no_plugin_code: Some(sk_core::plugins::NoCode::NotHere),
             ..Default::default()
         };
         let backend = app.state::<Backend>();

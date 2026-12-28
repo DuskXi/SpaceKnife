@@ -1,0 +1,1259 @@
+//! `plugin.toml`: what a plugin is, what it asks for, what it brings (docs/plugins.md, section 4).
+//!
+//! Strict on purpose: an unknown field is an error, not ignored, so a misspelt permission never
+//! quietly means "none declared". Everything a person reads (names, reasons) is bounded and holds
+//! no invisible characters: the dialogs show it as the author's words, and it must not be able to
+//! look like anything else.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::LazyLock;
+
+use regex::Regex;
+use semver::{Op, Version, VersionReq};
+use serde::Deserialize;
+use toml::Value;
+
+use super::package::{self, Files};
+use crate::i18n::t;
+use crate::tr;
+
+/// The manifest's file name, at the top of a plugin.
+pub const FILE: &str = "plugin.toml";
+/// The manifest format this program reads.
+pub const FORMAT: i64 = 1;
+/// The plugin interface this program offers (`requires.api`), and the oldest it still does.
+pub const API: u32 = 1;
+pub const API_OLDEST: u32 = 1;
+/// Longest manifest read.
+pub const MAX_BYTES: usize = 256 << 10;
+/// Ids starting with this belong to the official plugins (docs/plugins.md, section 8.1).
+pub const OFFICIAL_PREFIX: &str = "spaceknife.";
+
+/// What a plugin may be allowed (docs/plugins.md, section 6). Nothing here deletes, moves, runs or
+/// reads a file's content: no switch can turn on what has no permission.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Permission {
+    /// file names, paths, sizes, times of the open scans; what the user is looking at
+    ScanRead,
+    /// start scans, list the drives, close its own scans
+    ScanStart,
+    /// list and open saved snapshots
+    SnapshotsRead,
+    /// put items into the Delete basket, see it (never empty or execute it)
+    BasketStage,
+    /// send requests through the program, only to the addresses listed
+    Net,
+    /// save a text file where the user says, every time
+    FilesSave,
+}
+
+impl Permission {
+    pub const ALL: [Permission; 6] = [
+        Permission::ScanRead,
+        Permission::ScanStart,
+        Permission::SnapshotsRead,
+        Permission::BasketStage,
+        Permission::Net,
+        Permission::FilesSave,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Permission::ScanRead => "scan.read",
+            Permission::ScanStart => "scan.start",
+            Permission::SnapshotsRead => "snapshots.read",
+            Permission::BasketStage => "basket.stage",
+            Permission::Net => "net",
+            Permission::FilesSave => "files.save",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Permission> {
+        Permission::ALL.into_iter().find(|p| p.as_str() == s)
+    }
+
+    /// What it is called on the plugins page, in the interface language.
+    pub fn title(self) -> &'static str {
+        t(match self {
+            Permission::ScanRead => "读扫描结果",
+            Permission::ScanStart => "发起扫描",
+            Permission::SnapshotsRead => "读以前的扫描",
+            Permission::BasketStage => "放进删除篮",
+            Permission::Net => "联网",
+            Permission::FilesSave => "保存文件",
+        })
+    }
+}
+
+/// A text with its translations (`i18n.<language>.<field>`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Text {
+    pub own: String,
+    /// language tag (lower case) → text
+    pub i18n: BTreeMap<String, String>,
+}
+
+impl Text {
+    /// In `lang` (`en`, `zh-CN` …): that tag, its primary language, else the plugin's own text.
+    pub fn get(&self, lang: &str) -> &str {
+        let tag = lang.replace('_', "-").to_lowercase();
+        let primary = tag.split('-').next().unwrap_or("");
+        self.i18n
+            .get(&tag)
+            .or_else(|| self.i18n.get(primary))
+            .unwrap_or(&self.own)
+    }
+
+    /// In the interface language.
+    pub fn shown(&self) -> String {
+        self.get(crate::i18n::language().as_str()).to_owned()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Page {
+    /// the page's file (`web/index.html`)
+    pub entry: String,
+    /// an SVG or PNG file; "" for none
+    pub icon: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asked {
+    pub permission: Permission,
+    /// why, in the author's words
+    pub why: Text,
+}
+
+/// An address the plugin may reach: fixed by the author, or typed by the user in the settings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Endpoint {
+    pub id: String,
+    pub title: Text,
+    /// fixed by the author; "": the user types it
+    pub url: String,
+    pub placeholder: String,
+}
+
+/// A key the user types into the program; the plugin never sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Secret {
+    pub id: String,
+    pub title: Text,
+    /// the one endpoint it is ever sent to
+    pub endpoint: String,
+    pub header: String,
+    /// the header's value, `{}` where the key goes
+    pub format: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum SettingKind {
+    Text {
+        default: String,
+    },
+    Number {
+        default: f64,
+        min: f64,
+        max: f64,
+    },
+    Switch {
+        default: bool,
+    },
+    Choice {
+        default: String,
+        options: Vec<(String, Text)>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Setting {
+    pub key: String,
+    pub title: Text,
+    pub description: Text,
+    pub kind: SettingKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum When {
+    Always,
+    /// a scan is open
+    Scan,
+    /// something is selected in it
+    Selection,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Command {
+    pub id: String,
+    pub title: Text,
+    pub when: When,
+}
+
+/// What an extension pack brings, as the files it names (the patterns are expanded).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Contents {
+    pub insights: Vec<String>,
+    pub export_templates: Vec<String>,
+    /// "" for none
+    pub class_colors: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Manifest {
+    pub id: String,
+    pub version: Version,
+    pub name: Text,
+    pub description: Text,
+    pub author: String,
+    pub license: String,
+    pub homepage: String,
+    pub api: u32,
+    pub host: Option<VersionReq>,
+    /// as written, for the messages
+    pub host_text: String,
+    /// `windows`, `linux`, `macos`; empty: all
+    pub platforms: Vec<String>,
+    pub page: Option<Page>,
+    pub permissions: Vec<Asked>,
+    pub endpoints: Vec<Endpoint>,
+    pub secrets: Vec<Secret>,
+    pub settings: Vec<Setting>,
+    pub commands: Vec<Command>,
+    pub contents: Contents,
+}
+
+/// The program a plugin runs in: what `requires` is compared with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Host {
+    pub version: Version,
+    pub platform: &'static str,
+}
+
+impl Host {
+    /// This program, at `version` (a version that doesn't parse counts as this crate's).
+    pub fn new(version: &str) -> Host {
+        let mut version =
+            Version::parse(version.trim().trim_start_matches('v')).unwrap_or_else(|_| {
+                Version::parse(env!("CARGO_PKG_VERSION")).expect("the crate's version is one")
+            });
+        // a pre-release or a local build of 0.3.8 is 0.3.8 to a plugin
+        version.pre = semver::Prerelease::EMPTY;
+        version.build = semver::BuildMetadata::EMPTY;
+        Host {
+            version,
+            platform: crate::insights::host_platform(),
+        }
+    }
+}
+
+/// Why a manifest can't be used. `newer`: it was written for a later SpaceKnife.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refused {
+    pub newer: bool,
+    /// one line each, in the interface language
+    pub problems: Vec<String>,
+}
+
+// ----------------------------------------------------------------------------- as written
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawManifest {
+    #[allow(dead_code)]
+    manifest: i64,
+    id: String,
+    version: String,
+    name: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    author: String,
+    #[serde(default)]
+    license: String,
+    #[serde(default)]
+    homepage: String,
+    #[serde(default)]
+    i18n: BTreeMap<String, BTreeMap<String, String>>,
+    requires: RawRequires,
+    page: Option<RawPage>,
+    #[serde(default)]
+    permissions: Vec<RawPermission>,
+    #[serde(default)]
+    endpoints: Vec<RawEndpoint>,
+    #[serde(default)]
+    secrets: Vec<RawSecret>,
+    #[serde(default)]
+    settings: Vec<RawSetting>,
+    #[serde(default)]
+    commands: Vec<RawCommand>,
+    #[serde(default)]
+    contents: RawContents,
+    /// a name kept for later (docs/plugins.md, section 3)
+    wasm: Option<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawRequires {
+    api: i64,
+    #[serde(default)]
+    host: String,
+    #[serde(default)]
+    platforms: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPage {
+    entry: String,
+    #[serde(default)]
+    icon: String,
+}
+
+type RawI18n = BTreeMap<String, BTreeMap<String, String>>;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPermission {
+    #[serde(rename = "use")]
+    name: String,
+    why: String,
+    #[serde(default)]
+    i18n: RawI18n,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawEndpoint {
+    id: String,
+    title: String,
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    placeholder: String,
+    #[serde(default)]
+    i18n: RawI18n,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSecret {
+    id: String,
+    title: String,
+    endpoint: String,
+    header: String,
+    #[serde(default = "just_the_key")]
+    format: String,
+    #[serde(default)]
+    i18n: RawI18n,
+}
+
+fn just_the_key() -> String {
+    "{}".to_owned()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSetting {
+    key: String,
+    #[serde(rename = "type")]
+    kind: String,
+    title: String,
+    #[serde(default)]
+    description: String,
+    default: Option<Value>,
+    min: Option<f64>,
+    max: Option<f64>,
+    #[serde(default)]
+    options: Vec<RawOption>,
+    #[serde(default)]
+    i18n: RawI18n,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawOption {
+    value: String,
+    title: String,
+    #[serde(default)]
+    i18n: RawI18n,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawCommand {
+    id: String,
+    title: String,
+    #[serde(default)]
+    when: String,
+    #[serde(default)]
+    i18n: RawI18n,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+struct RawContents {
+    #[serde(default)]
+    insights: Vec<String>,
+    #[serde(default)]
+    export_templates: Vec<String>,
+    #[serde(default)]
+    class_colors: String,
+}
+
+// ----------------------------------------------------------------------------- checks
+
+static ID: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^[a-z0-9]+(?:-[a-z0-9]+)*(?:\.[a-z0-9]+(?:-[a-z0-9]+)*)+$").unwrap()
+});
+static SLUG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[a-z0-9]+(?:[-_][a-z0-9]+)*$").unwrap());
+static LANG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$").unwrap());
+static HEADER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z][A-Za-z0-9-]{0,63}$").unwrap());
+
+/// Request headers a plugin may not name for a key: they steer the connection or say who asks.
+const RESERVED_HEADERS: [&str; 17] = [
+    "host",
+    "cookie",
+    "cookie2",
+    "origin",
+    "referer",
+    "content-length",
+    "content-type",
+    "transfer-encoding",
+    "connection",
+    "keep-alive",
+    "upgrade",
+    "te",
+    "trailer",
+    "expect",
+    "via",
+    "accept-encoding",
+    "user-agent",
+];
+
+/// Whether `id` can be a plugin's: lower-case letters, digits, `-`, at least one `.`; it is also
+/// the plugin's host name and folder, so none of Windows' device names.
+pub fn id_ok(id: &str) -> bool {
+    id.len() <= 60
+        && ID.is_match(id)
+        && id.split('.').all(|l| l.len() <= 40)
+        && !package::device_name(id)
+}
+
+/// A character nobody sees, or that turns the text around it: a name with one can pass for
+/// another.
+pub fn invisible(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+            | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}'
+            | '\u{fff0}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
+}
+
+struct Checker {
+    problems: Vec<String>,
+}
+
+impl Checker {
+    fn add(&mut self, problem: String) {
+        self.problems.push(problem);
+    }
+
+    /// A line of text people read: not longer than `max` characters, nothing invisible in it.
+    fn line(&mut self, field: &str, text: &str, max: usize, required: bool) -> String {
+        let text = text.trim();
+        if required && text.is_empty() {
+            self.add(tr!("{field} 不能为空", field = field));
+        }
+        let n = text.chars().count();
+        if n > max {
+            self.add(tr!(
+                "{field} 太长：{n} 个字，最多 {max} 个",
+                field = field,
+                n = n,
+                max = max
+            ));
+        }
+        if text.chars().any(invisible) {
+            self.add(tr!("{field} 里有看不见的控制字符", field = field));
+        }
+        text.to_owned()
+    }
+
+    fn text(
+        &mut self,
+        field: &str,
+        own: &str,
+        i18n: &RawI18n,
+        key: &str,
+        max: usize,
+        required: bool,
+    ) -> Text {
+        let own = self.line(field, own, max, required);
+        let mut out = Text {
+            own,
+            i18n: BTreeMap::new(),
+        };
+        for (lang, fields) in i18n {
+            if let Some(v) = fields.get(key) {
+                let v = self.line(&format!("{field} ({lang})"), v, max, false);
+                if !v.is_empty() {
+                    out.i18n.insert(lang.to_lowercase(), v);
+                }
+            }
+        }
+        out
+    }
+
+    /// The languages and fields of an `i18n` table.
+    fn i18n(&mut self, at: &str, i18n: &RawI18n, fields: &[&str]) {
+        for (lang, table) in i18n {
+            if !LANG.is_match(&lang.to_lowercase()) {
+                self.add(tr!(
+                    "{at} 的语言代码 {lang} 不对（例：en、zh-tw）",
+                    at = at,
+                    lang = lang.as_str()
+                ));
+            }
+            for k in table.keys().filter(|k| !fields.contains(&k.as_str())) {
+                self.add(tr!(
+                    "{at} 的 i18n.{lang} 里有不认识的字段 {key}",
+                    at = at,
+                    lang = lang.as_str(),
+                    key = k.as_str()
+                ));
+            }
+        }
+    }
+
+    fn slug(&mut self, at: &str, id: &str, seen: &mut BTreeSet<String>) {
+        if id.len() > 40 || !SLUG.is_match(id) {
+            self.add(tr!(
+                "{at} 的名字 {id} 不对：用小写字母、数字、- 和 _，最长 40",
+                at = at,
+                id = id
+            ));
+        } else if !seen.insert(id.to_owned()) {
+            self.add(tr!("{at} 的 {id} 写了两次", at = at, id = id));
+        }
+    }
+
+    fn file(&mut self, files: &Files, field: &str, path: &str, endings: &[&str]) -> String {
+        let lower = path.to_ascii_lowercase();
+        if !endings.iter().any(|e| lower.ends_with(e)) {
+            self.add(tr!(
+                "{field} 要是 {endings} 文件：{path}",
+                field = field,
+                endings = endings.join(" / "),
+                path = path
+            ));
+        } else if files.get(path).is_none() {
+            self.add(tr!(
+                "{field} 写的 {path} 不在插件里",
+                field = field,
+                path = path
+            ));
+        }
+        path.to_owned()
+    }
+
+    /// The files a list of patterns names (`rules/*.toml`: `*` in the last part only), sorted.
+    fn files(
+        &mut self,
+        files: &Files,
+        field: &str,
+        patterns: &[String],
+        ending: &str,
+    ) -> Vec<String> {
+        let mut out = BTreeSet::new();
+        for p in patterns {
+            let (dir, last) = p.rsplit_once('/').map_or(("", p.as_str()), |(d, l)| (d, l));
+            if dir.contains('*')
+                || last.matches('*').count() > 1
+                || !last.to_ascii_lowercase().ends_with(ending)
+            {
+                self.add(tr!(
+                    "{field} 的 {pattern} 不对：* 只能在最后一段用一次，并以 {ending} 结尾",
+                    field = field,
+                    pattern = p.as_str(),
+                    ending = ending
+                ));
+                continue;
+            }
+            let (before, after) = last.split_once('*').unwrap_or((last, ""));
+            let star = last.contains('*');
+            let found: Vec<&str> = files
+                .paths()
+                .filter(|f| {
+                    let (fdir, name) = f.rsplit_once('/').unwrap_or(("", f));
+                    fdir == dir
+                        && if star {
+                            name.len() >= before.len() + after.len()
+                                && name.starts_with(before)
+                                && name.ends_with(after)
+                        } else {
+                            name == last
+                        }
+                })
+                .collect();
+            if found.is_empty() {
+                self.add(tr!(
+                    "{field} 写的 {path} 不在插件里",
+                    field = field,
+                    path = p.as_str()
+                ));
+            }
+            out.extend(found.into_iter().map(str::to_owned));
+        }
+        out.into_iter().collect()
+    }
+}
+
+/// `requires.host`: comparisons only (`>=0.3.8, <0.5`); `^`, `~`, `*` and a bare version mean
+/// different things to different people.
+fn host_range(text: &str) -> Result<VersionReq, String> {
+    let bad = || {
+        tr!(
+            "requires.host 的 {text} 看不懂：用 >=、>、<=、<、= 加版本号，几个条件用逗号隔开",
+            text = text
+        )
+    };
+    let req = VersionReq::parse(text).map_err(|_| bad())?;
+    let written = text
+        .split(',')
+        .all(|p| p.trim_start().starts_with(['>', '<', '=']));
+    let known = req.comparators.iter().all(|c| {
+        matches!(
+            c.op,
+            Op::Exact | Op::Greater | Op::GreaterEq | Op::Less | Op::LessEq
+        ) && c.pre.is_empty()
+    });
+    if !written || !known || req.comparators.is_empty() || req.comparators.len() > 4 {
+        return Err(bad());
+    }
+    Ok(req)
+}
+
+/// A manifest version: `1.2.3`, `1.2.3-beta.1`; no build part (a tag could not say which).
+pub fn parse_version(text: &str) -> Option<Version> {
+    if text.len() > 40 {
+        return None;
+    }
+    Version::parse(text).ok().filter(|v| v.build.is_empty())
+}
+
+impl Manifest {
+    /// The manifest of a plugin's files.
+    pub fn read(files: &Files) -> Result<Manifest, Refused> {
+        let refuse = |p: String| Refused {
+            newer: false,
+            problems: vec![p],
+        };
+        let Some(bytes) = files.get(FILE) else {
+            return Err(refuse(no_manifest()));
+        };
+        if bytes.len() > MAX_BYTES {
+            return Err(refuse(tr!("{file} 太大", file = FILE)));
+        }
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            return Err(refuse(tr!("{file} 不是 UTF-8 编码", file = FILE)));
+        };
+        Manifest::parse(text, files)
+    }
+
+    /// As [`Manifest::read`], from the text; `files` are what its paths name.
+    pub fn parse(text: &str, files: &Files) -> Result<Manifest, Refused> {
+        let refuse = |p: String| Refused {
+            newer: false,
+            problems: vec![p],
+        };
+        let syntax = |e: String| {
+            tr!(
+                "{file} 有错：{error}",
+                file = FILE,
+                error = e.trim().replace('\n', " ")
+            )
+        };
+        let table: toml::Table = text
+            .parse()
+            .map_err(|e: toml::de::Error| refuse(syntax(e.to_string())))?;
+        // the format number first: a newer format may have fields this one doesn't know
+        match table.get("manifest").and_then(Value::as_integer) {
+            Some(FORMAT) => {}
+            Some(n) if n > FORMAT => {
+                return Err(Refused {
+                    newer: true,
+                    problems: vec![tr!(
+                        "它的清单格式（第 {n} 版）是给更新的 SpaceKnife 写的：先更新 SpaceKnife",
+                        n = n
+                    )],
+                });
+            }
+            _ => {
+                return Err(refuse(tr!(
+                    "{file} 要写明 manifest = {n}",
+                    file = FILE,
+                    n = FORMAT
+                )));
+            }
+        }
+        let raw: RawManifest = toml::from_str(text).map_err(|e| refuse(syntax(e.to_string())))?;
+        let mut c = Checker {
+            problems: Vec::new(),
+        };
+        let m = build(raw, files, &mut c);
+        if c.problems.is_empty() {
+            Ok(m)
+        } else {
+            Err(Refused {
+                newer: false,
+                problems: c.problems,
+            })
+        }
+    }
+
+    pub fn asks(&self, p: Permission) -> bool {
+        self.permissions.iter().any(|a| a.permission == p)
+    }
+
+    /// Whether it runs code (a page of its own), or only brings content.
+    pub fn has_code(&self) -> bool {
+        self.page.is_some()
+    }
+
+    pub fn endpoint(&self, id: &str) -> Option<&Endpoint> {
+        self.endpoints.iter().find(|e| e.id == id)
+    }
+
+    /// None when this version runs in `host`; else why not, in the interface language.
+    pub fn unfit(&self, host: &Host) -> Option<String> {
+        if self.api > API {
+            return Some(tr!(
+                "要更新的 SpaceKnife：它用第 {api} 版插件接口，这个程序只到第 {n} 版",
+                api = self.api,
+                n = API
+            ));
+        }
+        if self.api < API_OLDEST {
+            return Some(tr!(
+                "它用的第 {api} 版插件接口太旧，这个程序已经不支持了：等作者更新",
+                api = self.api
+            ));
+        }
+        if let Some(req) = &self.host
+            && !req.matches(&host.version)
+        {
+            return Some(tr!(
+                "要 SpaceKnife {range}，现在是 {version}",
+                range = self.host_text.as_str(),
+                version = host.version.to_string()
+            ));
+        }
+        if !self.platforms.is_empty() && !self.platforms.iter().any(|p| p == host.platform) {
+            return Some(tr!(
+                "不支持这个系统（只支持 {platforms}）",
+                platforms = self
+                    .platforms
+                    .iter()
+                    .map(|p| platform_name(p))
+                    .collect::<Vec<_>>()
+                    .join(t("、"))
+            ));
+        }
+        None
+    }
+}
+
+/// What a folder or archive without a manifest is told.
+pub fn no_manifest() -> String {
+    tr!("这里没有 {file}，不是插件", file = FILE)
+}
+
+pub fn platform_name(p: &str) -> &'static str {
+    match p {
+        "windows" => "Windows",
+        "macos" => "macOS",
+        _ => "Linux",
+    }
+}
+
+fn build(raw: RawManifest, files: &Files, c: &mut Checker) -> Manifest {
+    if !id_ok(&raw.id) {
+        c.add(tr!(
+            "id {id} 不对：用小写字母、数字、- 和 .，至少一个 .，最长 60（例：lenny.my-plugin）",
+            id = raw.id.as_str()
+        ));
+    }
+    let version = parse_version(&raw.version).unwrap_or_else(|| {
+        c.add(tr!(
+            "version {version} 不对：用 1.2.3 这样的语义化版本",
+            version = raw.version.as_str()
+        ));
+        Version::new(0, 0, 0)
+    });
+    c.i18n(FILE, &raw.i18n, &["name", "description"]);
+    let name = c.text("name", &raw.name, &raw.i18n, "name", 40, true);
+    let description = c.text(
+        "description",
+        &raw.description,
+        &raw.i18n,
+        "description",
+        300,
+        false,
+    );
+    let author = c.line("author", &raw.author, 80, false);
+    let license = c.line("license", &raw.license, 40, false);
+    let homepage = c.line("homepage", &raw.homepage, 200, false);
+    if !homepage.is_empty() && !homepage.starts_with("https://") {
+        c.add(tr!("homepage 要以 https:// 开头"));
+    }
+
+    let api = u32::try_from(raw.requires.api)
+        .ok()
+        .filter(|n| *n > 0)
+        .unwrap_or_else(|| {
+            c.add(tr!("requires.api 要是正整数"));
+            0
+        });
+    let host_text = raw.requires.host.trim().to_owned();
+    let host = if host_text.is_empty() {
+        None
+    } else {
+        host_range(&host_text).map_err(|e| c.add(e)).ok()
+    };
+    for p in raw
+        .requires
+        .platforms
+        .iter()
+        .filter(|p| !["windows", "linux", "macos"].contains(&p.as_str()))
+    {
+        c.add(tr!(
+            "requires.platforms 里的 {platform} 不认识（windows、linux、macos）",
+            platform = p.as_str()
+        ));
+    }
+
+    if raw.wasm.is_some() {
+        c.add(tr!("这个版本还不支持 WASM 插件"));
+    }
+    let page = raw.page.map(|p| Page {
+        entry: c.file(files, "page.entry", &p.entry, &[".html"]),
+        icon: if p.icon.is_empty() {
+            String::new()
+        } else {
+            c.file(files, "page.icon", &p.icon, &[".svg", ".png"])
+        },
+    });
+    if let Some(p) = &page
+        && files.get(&p.icon).is_some_and(|b| b.len() > 64 << 10)
+    {
+        c.add(tr!("图标不能超过 64 KB"));
+    }
+
+    let mut permissions = Vec::new();
+    for p in &raw.permissions {
+        let Some(permission) = Permission::parse(&p.name) else {
+            c.add(tr!(
+                "没有 {name} 这个权限（有：{all}）",
+                name = p.name.as_str(),
+                all = Permission::ALL.map(Permission::as_str).join(t("、"))
+            ));
+            continue;
+        };
+        if permissions
+            .iter()
+            .any(|a: &Asked| a.permission == permission)
+        {
+            c.add(tr!("权限 {name} 写了两次", name = p.name.as_str()));
+            continue;
+        }
+        let at = format!("permissions {}", p.name);
+        c.i18n(&at, &p.i18n, &["why"]);
+        let why = c.text(&format!("{at} why"), &p.why, &p.i18n, "why", 200, true);
+        permissions.push(Asked { permission, why });
+    }
+    permissions.sort_by_key(|a| a.permission);
+
+    let mut seen = BTreeSet::new();
+    let mut endpoints = Vec::new();
+    for e in &raw.endpoints {
+        c.slug("endpoints", &e.id, &mut seen);
+        c.i18n(&format!("endpoints {}", e.id), &e.i18n, &["title"]);
+        let title = c.text(
+            &format!("endpoints {} title", e.id),
+            &e.title,
+            &e.i18n,
+            "title",
+            60,
+            true,
+        );
+        let url = c.line(&format!("endpoints {} url", e.id), &e.url, 300, false);
+        if !url.is_empty() && !fixed_url_ok(&url) {
+            c.add(tr!(
+                "endpoints 的 {id}：写死的地址要是 https:// 开头的公网域名，不带用户名、密码、参数",
+                id = e.id.as_str()
+            ));
+        }
+        let placeholder = c.line(
+            &format!("endpoints {} placeholder", e.id),
+            &e.placeholder,
+            200,
+            false,
+        );
+        if !url.is_empty() && !placeholder.is_empty() {
+            c.add(tr!(
+                "endpoints 的 {id}：url 和 placeholder 只能写一个",
+                id = e.id.as_str()
+            ));
+        }
+        endpoints.push(Endpoint {
+            id: e.id.clone(),
+            title,
+            url,
+            placeholder,
+        });
+    }
+    let asks_net = permissions.iter().any(|a| a.permission == Permission::Net);
+    if asks_net && endpoints.is_empty() {
+        c.add(tr!("要了联网权限，就要在 [[endpoints]] 里写明去哪"));
+    }
+    if !asks_net && !endpoints.is_empty() {
+        c.add(tr!("写了 [[endpoints]]，就要声明联网权限 net"));
+    }
+
+    let mut seen = BTreeSet::new();
+    let mut secrets = Vec::new();
+    for s in &raw.secrets {
+        c.slug("secrets", &s.id, &mut seen);
+        c.i18n(&format!("secrets {}", s.id), &s.i18n, &["title"]);
+        let title = c.text(
+            &format!("secrets {} title", s.id),
+            &s.title,
+            &s.i18n,
+            "title",
+            60,
+            true,
+        );
+        if !endpoints.iter().any(|e| e.id == s.endpoint) {
+            c.add(tr!(
+                "secrets 的 {id}：没有叫 {endpoint} 的地址",
+                id = s.id.as_str(),
+                endpoint = s.endpoint.as_str()
+            ));
+        }
+        let lower = s.header.to_ascii_lowercase();
+        if !HEADER.is_match(&s.header)
+            || RESERVED_HEADERS.contains(&lower.as_str())
+            || lower.starts_with("proxy-")
+            || lower.starts_with("sec-")
+        {
+            c.add(tr!(
+                "secrets 的 {id}：不能用请求头 {header}",
+                id = s.id.as_str(),
+                header = s.header.as_str()
+            ));
+        }
+        if s.format.matches("{}").count() != 1
+            || s.format.len() > 100
+            || !s.format.chars().all(|ch| (' '..='~').contains(&ch))
+        {
+            c.add(tr!(
+                "secrets 的 {id}：format 里要正好有一个 {{}}，代表密钥",
+                id = s.id.as_str()
+            ));
+        }
+        secrets.push(Secret {
+            id: s.id.clone(),
+            title,
+            endpoint: s.endpoint.clone(),
+            header: s.header.clone(),
+            format: s.format.clone(),
+        });
+    }
+
+    let mut seen = BTreeSet::new();
+    let settings = raw
+        .settings
+        .iter()
+        .filter_map(|s| setting(s, c, &mut seen))
+        .collect();
+
+    let mut seen = BTreeSet::new();
+    let mut commands = Vec::new();
+    for x in &raw.commands {
+        c.slug("commands", &x.id, &mut seen);
+        c.i18n(&format!("commands {}", x.id), &x.i18n, &["title"]);
+        let title = c.text(
+            &format!("commands {} title", x.id),
+            &x.title,
+            &x.i18n,
+            "title",
+            60,
+            true,
+        );
+        let when = match x.when.as_str() {
+            "" | "always" => When::Always,
+            "scan" => When::Scan,
+            "selection" => When::Selection,
+            other => {
+                c.add(tr!(
+                    "commands 的 {id}：when 的 {when} 不认识（always、scan、selection）",
+                    id = x.id.as_str(),
+                    when = other
+                ));
+                When::Always
+            }
+        };
+        commands.push(Command {
+            id: x.id.clone(),
+            title,
+            when,
+        });
+    }
+    for (what, n, max) in [
+        ("endpoints", endpoints.len(), 8),
+        ("secrets", secrets.len(), 8),
+        ("settings", raw.settings.len(), 40),
+        ("commands", commands.len(), 20),
+    ] {
+        if n > max {
+            c.add(tr!("{what} 太多：最多 {max} 个", what = what, max = max));
+        }
+    }
+
+    let contents = Contents {
+        insights: c.files(files, "contents.insights", &raw.contents.insights, ".toml"),
+        export_templates: c.files(
+            files,
+            "contents.export-templates",
+            &raw.contents.export_templates,
+            ".sktpl",
+        ),
+        class_colors: if raw.contents.class_colors.is_empty() {
+            String::new()
+        } else {
+            c.file(
+                files,
+                "contents.class-colors",
+                &raw.contents.class_colors,
+                &[".toml"],
+            )
+        },
+    };
+    if page.is_none() {
+        if !permissions.is_empty()
+            || !secrets.is_empty()
+            || !raw.settings.is_empty()
+            || !commands.is_empty()
+        {
+            c.add(tr!(
+                "没有 [page] 的是扩展包，不运行代码：权限、地址、密钥、设置和命令都用不上，去掉它们"
+            ));
+        }
+        if contents == Contents::default() {
+            c.add(tr!("里面什么都没有：要么写 [page]，要么写 [contents]"));
+        }
+    }
+
+    Manifest {
+        id: raw.id,
+        version,
+        name,
+        description,
+        author,
+        license,
+        homepage,
+        api,
+        host,
+        host_text,
+        platforms: raw.requires.platforms,
+        page,
+        permissions,
+        endpoints,
+        secrets,
+        settings,
+        commands,
+        contents,
+    }
+}
+
+/// An address the author fixed: `https`, a host name with a dot (no IP address, nothing local),
+/// no user, query or fragment. Where the name leads is checked again at every request.
+fn fixed_url_ok(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let host_end = rest.find('/').unwrap_or(rest.len());
+    let (authority, path) = rest.split_at(host_end);
+    let (host, port) = authority
+        .split_once(':')
+        .map_or((authority, None), |(h, p)| (h, Some(p)));
+    let labels: Vec<&str> = host.split('.').collect();
+    let last = labels.last().copied().unwrap_or("");
+    labels.len() >= 2
+        && host.len() <= 200
+        && labels.iter().all(|l| {
+            !l.is_empty()
+                && l.len() <= 63
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+                && l.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+        && last.bytes().any(|b| b.is_ascii_lowercase())
+        && ![
+            "localhost",
+            "local",
+            "internal",
+            "lan",
+            "home",
+            "arpa",
+            "onion",
+        ]
+        .contains(&last)
+        && port.is_none_or(|p| !p.is_empty() && p.parse::<u16>().is_ok_and(|n| n > 0))
+        && path
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/-._~".contains(&b))
+        && !path.contains("//")
+        && !path.split('/').any(|s| s == "." || s == "..")
+}
+
+fn setting(s: &RawSetting, c: &mut Checker, seen: &mut BTreeSet<String>) -> Option<Setting> {
+    c.slug("settings", &s.key, seen);
+    let at = format!("settings {}", s.key);
+    c.i18n(&at, &s.i18n, &["title", "description"]);
+    let title = c.text(&format!("{at} title"), &s.title, &s.i18n, "title", 60, true);
+    let description = c.text(
+        &format!("{at} description"),
+        &s.description,
+        &s.i18n,
+        "description",
+        300,
+        false,
+    );
+    let bad = |c: &mut Checker| {
+        c.add(tr!(
+            "settings 的 {key}：default 和 type 对不上",
+            key = s.key.as_str()
+        ))
+    };
+    if s.kind != "number" && (s.min.is_some() || s.max.is_some()) {
+        c.add(tr!(
+            "settings 的 {key}：min 和 max 只有 number 能用",
+            key = s.key.as_str()
+        ));
+    }
+    if s.kind != "choice" && !s.options.is_empty() {
+        c.add(tr!(
+            "settings 的 {key}：options 只有 choice 能用",
+            key = s.key.as_str()
+        ));
+    }
+    let kind = match s.kind.as_str() {
+        "text" => match &s.default {
+            None => SettingKind::Text {
+                default: String::new(),
+            },
+            Some(Value::String(v)) => SettingKind::Text {
+                default: c.line(&format!("{at} default"), v, 1000, false),
+            },
+            Some(_) => {
+                bad(c);
+                return None;
+            }
+        },
+        "number" => {
+            let number = |v: &Value| {
+                v.as_float()
+                    .or_else(|| v.as_integer().map(|i| i as f64))
+                    .filter(|f| f.is_finite())
+            };
+            let (min, max) = (s.min.unwrap_or(-1e15), s.max.unwrap_or(1e15));
+            let Some(default) = s
+                .default
+                .as_ref()
+                .map_or(Some(min.max(0.0).min(max)), number)
+            else {
+                bad(c);
+                return None;
+            };
+            if !(min.is_finite() && max.is_finite() && min <= default && default <= max) {
+                c.add(tr!(
+                    "settings 的 {key}：default 不在 min 和 max 之间",
+                    key = s.key.as_str()
+                ));
+            }
+            SettingKind::Number { default, min, max }
+        }
+        "switch" => match &s.default {
+            None => SettingKind::Switch { default: false },
+            Some(Value::Boolean(b)) => SettingKind::Switch { default: *b },
+            Some(_) => {
+                bad(c);
+                return None;
+            }
+        },
+        "choice" => {
+            let mut options: Vec<(String, Text)> = Vec::new();
+            for o in &s.options {
+                let title = c.text(
+                    &format!("{at} options"),
+                    &o.title,
+                    &o.i18n,
+                    "title",
+                    60,
+                    true,
+                );
+                c.i18n(&format!("{at} options"), &o.i18n, &["title"]);
+                let value = c.line(&format!("{at} options"), &o.value, 100, true);
+                if options.iter().any(|(v, _)| *v == value) {
+                    c.add(tr!(
+                        "settings 的 {key}：选项 {value} 写了两次",
+                        key = s.key.as_str(),
+                        value = value.as_str()
+                    ));
+                }
+                options.push((value, title));
+            }
+            if options.len() < 2 || options.len() > 40 {
+                c.add(tr!(
+                    "settings 的 {key}：choice 要有 2 到 40 个 options",
+                    key = s.key.as_str()
+                ));
+                return None;
+            }
+            let default = match &s.default {
+                None => options[0].0.clone(),
+                Some(Value::String(v)) if options.iter().any(|(o, _)| o == v) => v.clone(),
+                Some(_) => {
+                    bad(c);
+                    return None;
+                }
+            };
+            SettingKind::Choice { default, options }
+        }
+        other => {
+            c.add(tr!(
+                "settings 的 {key}：type 的 {kind} 不认识（text、number、switch、choice）",
+                key = s.key.as_str(),
+                kind = other
+            ));
+            return None;
+        }
+    };
+    Some(Setting {
+        key: s.key.clone(),
+        title,
+        description,
+        kind,
+    })
+}
+
+#[cfg(test)]
+#[path = "tests/manifest.rs"]
+mod tests;

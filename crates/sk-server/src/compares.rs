@@ -801,7 +801,10 @@ fn item(h: &CompareHandle, tree: &ChangeTree, node: NodeId, scope: NodeId) -> Ch
         }))
         .ok()
         .flatten()
-        .map(|i| i.note)
+        .map(|i| match i.pack.is_empty() {
+            true => i.note,
+            false => sk_core::tr!("{note}（扩展包「{pack}」）", note = i.note, pack = i.pack),
+        })
         .unwrap_or_default()
     };
     change_item(tree, node, scope, reason, h.on_disk(tree, node))

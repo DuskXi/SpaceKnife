@@ -1,0 +1,89 @@
+<!-- 「启用「…」？」 (docs/plugins.md, section 9): what a plugin can see, send and do, before it is
+     installed. The lines are the backend's (made from the manifest); the plugin only gives its
+     name and its reasons, shown as the author's words. -->
+<script lang="ts">
+export interface PluginConsent {
+  permissions: Record<string, boolean>;
+  hide_home: boolean;
+  keep_data: boolean;
+}
+</script>
+
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref } from "vue";
+
+import { t } from "@/lib/i18n";
+import { sourceBadge } from "@/lib/plugins";
+import type { PluginPreview } from "@/protocol/generated";
+
+const props = defineProps<{ preview: PluginPreview; allOff: boolean; busy?: boolean }>();
+const emit = defineEmits<{ install: [PluginConsent]; close: [] }>();
+
+const p = computed(() => props.preview.plugin);
+const allowed = reactive<Record<string, boolean>>(Object.fromEntries(props.preview.plugin.permissions.map((x) => [x.name, true])));
+const hideHome = ref(true);
+const keepData = ref(false);
+const seesPaths = computed(() => p.value.permissions.some((x) => x.name === "scan.read" || x.name === "snapshots.read"));
+const refused = computed(() => props.preview.problems.length > 0);
+
+// 「取消」 has the focus: Enter alone installs nothing
+const cancel = ref<HTMLButtonElement | null>(null);
+onMounted(() => cancel.value?.focus());
+
+const install = () => emit("install", { permissions: { ...allowed }, hide_home: hideHome.value, keep_data: keepData.value });
+</script>
+
+<template>
+  <div class="modal-back" role="presentation" @mousedown="emit('close')">
+    <div class="modal plugin-dialog" role="dialog" aria-modal="true" aria-labelledby="plugin-title" @mousedown.stop @keydown.esc="emit('close')">
+      <h3 id="plugin-title">{{ refused ? t("不能安装「{name}」", { name: p.name }) : t("启用「{name}」？", { name: p.name }) }}</h3>
+      <p class="muted small plugin-facts">
+        {{ [p.version, p.author && t("作者 {author}", { author: p.author }), p.id].filter(Boolean).join(" · ") }}
+        <span :class="['set-badge', { warn: p.source.kind !== 'official' }]">{{ sourceBadge(p.source.kind) }}</span>
+      </p>
+      <div class="plugin-dialog-body">
+        <ul v-if="refused" class="plugin-problems">
+          <li v-for="x in preview.problems" :key="x">{{ x }}</li>
+        </ul>
+        <template v-else>
+          <p v-for="(n, i) in p.notices" :key="i" :class="['plugin-notice', n.kind]">
+            {{ n.text }}<strong v-if="n.strong">{{ n.strong }}</strong>
+          </p>
+          <template v-if="p.permissions.length">
+            <h4>{{ t("它要的权限，不想给的去掉") }}</h4>
+            <label v-for="x in p.permissions" :key="x.name" class="plugin-permission">
+              <input v-model="allowed[x.name]" type="checkbox" />
+              <span>
+                {{ x.title }}<span v-if="x.new" class="set-badge warn">{{ t("新增") }}</span>
+                <span class="muted small">{{ x.what }}</span>
+                <span class="muted small">{{ t("插件作者的说法：{why}", { why: x.why }) }}</span>
+              </span>
+            </label>
+          </template>
+          <label v-if="seesPaths" class="plugin-permission">
+            <input v-model="hideHome" type="checkbox" />
+            <span>{{ t("把路径里的用户文件夹换成 ~ 再给它") }}</span>
+          </label>
+          <template v-if="preview.replaces">
+            <p class="plugin-notice source">
+              {{ t("会换掉已经装的 {version}（{source}）。", { version: preview.replaces.version, source: sourceBadge(preview.replaces.source.kind) }) }}
+              <template v-if="!preview.replaces.same_source && !preview.replaces.ask_data">{{ t("两个的来源不同，原来那个存的数据和密钥会删掉，不交给它。") }}</template>
+            </p>
+            <label v-if="preview.replaces.ask_data && p.code" class="plugin-permission">
+              <input v-model="keepData" type="checkbox" />
+              <span>
+                {{ t("接着用原来的数据和密钥") }}
+                <span class="muted small">{{ t("两个都是从文件装的，看不出是不是同一个作者。确定是同一个插件的新版本才勾；不勾就删掉") }}</span>
+              </span>
+            </label>
+          </template>
+          <p v-if="allOff" class="muted small">{{ t("会同时打开「使用插件」这个总开关，随时可以在这一页关掉。") }}</p>
+        </template>
+      </div>
+      <div class="modal-buttons">
+        <button ref="cancel" class="ghost" @click="emit('close')">{{ refused ? t("关闭") : t("取消") }}</button>
+        <button v-if="!refused" class="primary" :disabled="busy" @click="install">{{ t("安装并启用") }}</button>
+      </div>
+    </div>
+  </div>
+</template>

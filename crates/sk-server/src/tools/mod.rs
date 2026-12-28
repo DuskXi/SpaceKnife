@@ -1187,6 +1187,12 @@ impl Tools {
                         .and_then(Value::as_str)
                         .unwrap_or("")
                         .to_owned();
+                    // an extension pack's explanation never stands for SpaceKnife's own of the
+                    // same title
+                    let what = match o.get("from_extension_pack").and_then(Value::as_str) {
+                        Some(pack) => format!("{what} [{pack}]"),
+                        None => what,
+                    };
                     about.entry(what).or_insert(why);
                 }
                 f
@@ -1523,6 +1529,10 @@ fn insight_json(i: &sk_core::insights::Insight) -> Value {
     }
     if !i.command.is_empty() {
         v["command"] = json!(i.command);
+    }
+    // the words are an extension pack's author's, not SpaceKnife's
+    if !i.pack.is_empty() {
+        v["from_extension_pack"] = json!(i.pack);
     }
     v
 }

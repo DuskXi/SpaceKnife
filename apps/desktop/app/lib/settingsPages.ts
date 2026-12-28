@@ -83,6 +83,16 @@ export const PAGES: { id: SettingsPageId; readonly name: string; icon: IconName;
     },
   },
   {
+    id: "plugins",
+    get name() {
+      return t("插件");
+    },
+    icon: "plugin",
+    get note() {
+      return t("扩展包和插件：装了什么，各自能做什么");
+    },
+  },
+  {
     id: "advanced",
     get name() {
       return t("高级");
@@ -106,7 +116,7 @@ export const PAGES: { id: SettingsPageId; readonly name: string; icon: IconName;
 export const GROUPS: SettingsPageId[][] = [
   ["general", "appearance", "treemap"],
   ["scan", "classes", "tags"],
-  ["keys", "advanced", "about"],
+  ["keys", "plugins", "advanced", "about"],
 ];
 export const pageName = (id: string): string => PAGES.find((p) => p.id === id)?.name ?? id;
 export const pageOf = (id: string) => PAGES.find((x) => x.id === id) ?? PAGES[0]!;

@@ -1,0 +1,289 @@
+//! `config/plugins.json`: which plugins are installed, from where, what the user agreed to
+//! (docs/plugins.md, sections 8.1 and 8.8).
+//!
+//! The app, a second copy of it and `spaceknife-cli` may change it at the same time. Every change
+//! reads the file again under a lock between processes, touches its own entry and replaces the
+//! file in one go, so none writes over another's (Python-era finding O1).
+
+use std::collections::BTreeMap;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use super::manifest::Permission;
+
+/// The file's format; a newer one is left alone (nothing is loaded, nothing written).
+const VERSION: u32 = 1;
+
+/// Where a plugin came from. An id belongs to the source it was installed from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Source {
+    /// a folder or `.skplugin` file on this computer
+    File,
+    /// SpaceKnife's own, from the signed catalog
+    Official,
+    /// a third party's, looked at and listed in the signed catalog
+    Listed,
+    /// a repository address the user typed, pinned to a commit
+    Repository {
+        url: String,
+        /// the plugin's folder in the repository; "": its top
+        #[serde(default)]
+        path: String,
+        /// the release's tag; "": no release, the commit as it was
+        #[serde(default)]
+        tag: String,
+        commit: String,
+        /// the commit was confirmed with the repository's own host, not only through a proxy
+        #[serde(default)]
+        verified: bool,
+    },
+}
+
+impl Source {
+    /// What owns the id: the same text, the same owner.
+    pub fn owner(&self) -> String {
+        match self {
+            Source::File => "file".to_owned(),
+            Source::Official => "official".to_owned(),
+            Source::Listed => "listed".to_owned(),
+            Source::Repository { url, path, .. } => format!("repository {url}#{path}"),
+        }
+    }
+
+    pub const fn kind(&self) -> &'static str {
+        match self {
+            Source::File => "file",
+            Source::Official => "official",
+            Source::Listed => "listed",
+            Source::Repository { .. } => "repository",
+        }
+    }
+}
+
+/// An installed plugin.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Record {
+    pub version: String,
+    pub source: Source,
+    /// of the files the user agreed to ([`super::package::Files::fingerprint`])
+    pub fingerprint: String,
+    pub enabled: bool,
+    /// every permission it asked for, allowed or not
+    #[serde(default)]
+    pub permissions: BTreeMap<String, bool>,
+    /// paths are given to it with the user's folder as `~`
+    #[serde(default = "yes")]
+    pub hide_home: bool,
+    /// Unix seconds
+    #[serde(default)]
+    pub installed_at: i64,
+    /// when it was last switched on, Unix seconds: the latest wins where only one can
+    #[serde(default)]
+    pub enabled_at: i64,
+    /// what a later version wrote
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Record {
+    pub fn allows(&self, p: Permission) -> bool {
+        self.permissions.get(p.as_str()).copied().unwrap_or(false)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Registry {
+    pub version: u32,
+    #[serde(default)]
+    pub plugins: BTreeMap<String, Record>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Default for Registry {
+    fn default() -> Self {
+        Registry {
+            version: VERSION,
+            plugins: BTreeMap::new(),
+            extra: Map::new(),
+        }
+    }
+}
+
+/// The file's modification time and length: changed when another process wrote it.
+pub type Stamp = Option<(SystemTime, u64)>;
+
+pub fn stamp(path: &Path) -> Stamp {
+    let m = std::fs::metadata(path).ok()?;
+    Some((m.modified().ok()?, m.len()))
+}
+
+fn parse(text: &str) -> io::Result<Registry> {
+    let r: Registry = serde_json::from_str(text)?;
+    if r.version > VERSION {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            crate::tr!("插件的记录是更新的 SpaceKnife 写的，这个版本不动它"),
+        ));
+    }
+    Ok(r)
+}
+
+/// The registry in `path`; an empty one when there is no file.
+pub fn read(path: &Path) -> io::Result<Registry> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => parse(&text),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Registry::default()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Changes the registry: read again under the lock, changed, written whole. A file that can't be
+/// read is moved aside, never written over; one of a newer format is an error and stays.
+pub fn change<T>(
+    path: &Path,
+    f: impl FnOnce(&mut Registry) -> io::Result<T>,
+) -> io::Result<(T, Registry)> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let _lock = lock(path)?;
+    let mut registry = match read(path) {
+        Ok(r) => r,
+        Err(e) if e.kind() == io::ErrorKind::Unsupported => return Err(e),
+        Err(_) => {
+            crate::userfile::keep_if_unreadable(path, |text| parse(text).is_ok())?;
+            Registry::default()
+        }
+    };
+    let before = registry.clone();
+    let out = f(&mut registry)?;
+    if registry != before {
+        crate::update::write_atomic(path, &serde_json::to_string_pretty(&registry)?)?;
+    }
+    Ok((out, registry))
+}
+
+/// Held until dropped; the system lets go of it when a process dies.
+fn lock(path: &Path) -> io::Result<std::fs::File> {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".lock");
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(PathBuf::from(name))?;
+    file.lock()?;
+    Ok(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(version: &str) -> Record {
+        Record {
+            version: version.into(),
+            source: Source::File,
+            fingerprint: "f".into(),
+            enabled: true,
+            permissions: BTreeMap::from([("net".into(), false)]),
+            hide_home: true,
+            installed_at: 1,
+            enabled_at: 2,
+            extra: Map::new(),
+        }
+    }
+
+    #[test]
+    fn changes_from_many_threads_all_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config").join("plugins.json");
+        std::thread::scope(|s| {
+            for t in 0..8 {
+                let file = &file;
+                s.spawn(move || {
+                    for i in 0..10 {
+                        change(file, |r| {
+                            r.plugins.insert(format!("t{t}.p{i}"), record("1.0.0"));
+                            Ok(())
+                        })
+                        .unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(read(&file).unwrap().plugins.len(), 80);
+    }
+
+    #[test]
+    fn a_newer_file_is_left_alone_and_a_broken_one_kept_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("plugins.json");
+        std::fs::write(&file, r#"{"version": 9, "plugins": {}}"#).unwrap();
+        assert!(read(&file).is_err());
+        assert!(change(&file, |_| Ok(())).is_err());
+        assert!(std::fs::read_to_string(&file).unwrap().contains('9'));
+
+        std::fs::write(&file, "{ half").unwrap();
+        change(&file, |r| {
+            r.plugins.insert("a.b".into(), record("1.0.0"));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(read(&file).unwrap().plugins.len(), 1);
+        let kept = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().contains("unreadable"));
+        assert!(kept);
+    }
+
+    #[test]
+    fn what_a_later_version_wrote_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("plugins.json");
+        let mut r = Registry::default();
+        let mut rec = record("1.0.0");
+        rec.extra.insert("later".into(), Value::from(7));
+        r.plugins.insert("a.b".into(), rec);
+        std::fs::write(&file, serde_json::to_string(&r).unwrap()).unwrap();
+        change(&file, |r| {
+            r.plugins.get_mut("a.b").unwrap().enabled = false;
+            Ok(())
+        })
+        .unwrap();
+        let back = read(&file).unwrap();
+        assert_eq!(back.plugins["a.b"].extra["later"], 7);
+        assert!(!back.plugins["a.b"].enabled);
+    }
+
+    #[test]
+    fn owners() {
+        let repo = |url: &str, path: &str, commit: &str| Source::Repository {
+            url: url.into(),
+            path: path.into(),
+            tag: String::new(),
+            commit: commit.into(),
+            verified: true,
+        };
+        assert_eq!(
+            repo("https://x/a", "", "1").owner(),
+            repo("https://x/a", "", "2").owner()
+        );
+        assert_ne!(
+            repo("https://x/a", "", "1").owner(),
+            repo("https://x/a", "p", "1").owner()
+        );
+        assert_ne!(Source::File.owner(), Source::Official.owner());
+    }
+}

@@ -58,6 +58,7 @@ pub fn apply_live(server: &Arc<Server>, st: &SettingsStore) {
     let mcp = (server.config.mcp_server && st.get_bool("advanced.mcp_enabled"))
         .then(|| st.get_int("advanced.mcp_port").clamp(1, u16::MAX as i64) as u16);
     server.mcp.apply(server, mcp);
+    super::plugins::apply(server, st.get_bool("plugins.enabled"));
     if monitor_changed {
         server.monitors.apply_settings(server);
     }

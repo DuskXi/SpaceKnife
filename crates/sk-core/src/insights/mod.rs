@@ -119,6 +119,8 @@ pub struct Insight {
     pub path: String,
     /// matched through an ancestor folder (`path` is that folder)
     pub inside: bool,
+    /// the extension pack whose words these are, by its name; "" for SpaceKnife's and the user's
+    pub pack: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1629,6 +1631,7 @@ impl RuleSet {
             command: rule.command.clone(),
             path: self.native(p, i),
             inside: i < p.segs.len() - 1,
+            pack: String::new(),
         }
     }
 }
@@ -1828,7 +1831,9 @@ pub fn match_path(
     size: Option<i64>,
     lang: Option<&str>,
 ) -> Option<Insight> {
-    active_rules().match_path(path, kind, size, lang)
+    active_rules()
+        .match_path(path, kind, size, lang)
+        .or_else(|| match_packs(path, kind, size, lang))
 }
 
 pub fn match_many<S: AsRef<str>>(
@@ -1837,11 +1842,189 @@ pub fn match_many<S: AsRef<str>>(
     sizes: Option<&[Option<i64>]>,
     lang: Option<&str>,
 ) -> Result<Vec<Option<Insight>>, InsightsError> {
-    active_rules().match_many(paths, kinds, sizes, lang)
+    let mut found = active_rules().match_many(paths, kinds, sizes, lang)?;
+    if PACKS.read().is_some() {
+        for (j, slot) in found.iter_mut().enumerate().filter(|(_, f)| f.is_none()) {
+            let kind = match kinds {
+                Kinds::One(k) => k,
+                Kinds::Each(k) => k[j],
+            };
+            *slot = match_packs(paths[j].as_ref(), kind, sizes.and_then(|s| s[j]), lang);
+        }
+    }
+    Ok(found)
 }
 
 pub fn match_node(nodes: &Nodes, node: NodeId, lang: Option<&str>) -> Option<Insight> {
-    active_rules().match_node(nodes, node, lang)
+    active_rules().match_node(nodes, node, lang).or_else(|| {
+        let packs = PACKS.read().clone()?;
+        packs.named(packs.set.match_node(nodes, node, lang)?, lang)
+    })
+}
+
+// --------------------------------------------------------------------------- extension packs
+
+/// The rules of an extension pack (docs/plugins.md, section 3).
+pub struct Pack {
+    /// the plugin's id
+    pub id: String,
+    pub name: crate::plugins::manifest::Text,
+    /// from [`parse_pack`]
+    pub rules: Vec<Rule>,
+}
+
+struct Packs {
+    set: RuleSet,
+    names: HashMap<String, crate::plugins::manifest::Text>,
+}
+
+impl Packs {
+    /// The insight with its pack's name; none for a place too broad for a pack to speak about.
+    fn named(&self, mut i: Insight, lang: Option<&str>) -> Option<Insight> {
+        if broad(&i.path) {
+            return None;
+        }
+        let id = i.rule.split(PACK_SEP).next().unwrap_or("");
+        i.pack = self.names.get(id)?.get(&text_language(lang)).to_owned();
+        Some(i)
+    }
+}
+
+static PACKS: RwLock<Option<Arc<Packs>>> = RwLock::new(None);
+
+/// Between a pack's id and its rule's id; in neither, so no two packs' rules share an id.
+const PACK_SEP: char = ':';
+/// Rules, and their patterns with the braces expanded, a pack may have.
+const PACK_RULES: usize = 2000;
+const PACK_PATTERNS: usize = 10_000;
+
+/// The extension packs' rules in use. They only speak where no built-in rule and none of the
+/// user's own does: a pack can't call something else what SpaceKnife knows.
+pub fn set_packs(packs: Vec<Pack>) {
+    let names = packs
+        .iter()
+        .map(|p| (p.id.clone(), p.name.clone()))
+        .collect();
+    let rules: Vec<Rule> = packs.into_iter().flat_map(|p| p.rules).collect();
+    let new = (!rules.is_empty()).then(|| {
+        let set = RuleSet::new(rules, Vec::new(), None).expect("the host platform is known");
+        Arc::new(Packs { set, names })
+    });
+    *PACKS.write() = new;
+}
+
+fn match_packs(path: &str, kind: Kind, size: Option<i64>, lang: Option<&str>) -> Option<Insight> {
+    let packs = PACKS.read().clone()?;
+    packs.named(packs.set.match_path(path, kind, size, lang)?, lang)
+}
+
+/// A drive, a top folder, a user's folder or one of the folders made in it for the user's own
+/// files: no pack may say what these are ("Documents: a cache, safe to delete").
+fn broad(path: &str) -> bool {
+    const OWN: [&str; 10] = [
+        "desktop",
+        "documents",
+        "downloads",
+        "pictures",
+        "music",
+        "videos",
+        "movies",
+        "onedrive",
+        "library",
+        "appdata",
+    ];
+    let low = path.to_lowercase();
+    let low = low.strip_prefix(r"\\?\").unwrap_or(&low);
+    let mut segs: Vec<&str> = low.split(['/', '\\']).filter(|s| !s.is_empty()).collect();
+    if low.starts_with(r"\\") {
+        segs.drain(..segs.len().min(2)); // \\server\share
+    } else if segs.first().is_some_and(|s| s.ends_with(':')) {
+        segs.remove(0);
+    }
+    match segs.as_slice() {
+        [] | [_] => true,
+        ["users" | "home", rest @ ..] => match rest {
+            [_] => true,
+            [_, last] => OWN.contains(last),
+            _ => false,
+        },
+        ["root", last] => OWN.contains(last),
+        ["volumes" | "mnt" | "media", _] => true,
+        _ => false,
+    }
+}
+
+/// The rules of one file of the pack `id`, and what is wrong with it. Stricter than the user's own
+/// files: a pack may not switch rules off, bring commands (they would be pasted and run) or match
+/// by nothing but wildcards, and its texts are short and hold nothing invisible.
+pub fn parse_pack(id: &str, text: &str, source: &str) -> (Vec<Rule>, Vec<RuleProblem>) {
+    let (parsed, mut problems) = parse_file(text, source);
+    let mut out = Vec::new();
+    let mut patterns = 0;
+    for (rule_id, rule) in parsed {
+        let mut wrong = |error: String| {
+            problems.push(RuleProblem {
+                source: source.to_owned(),
+                rule: rule_id.clone(),
+                message: crate::tr!(
+                    "{source} 的规则 {rule}：{error}",
+                    source = source,
+                    rule = rule_id.as_str(),
+                    error = error
+                ),
+            });
+        };
+        let Some(mut rule) = rule else {
+            wrong(t("扩展包不能关掉别的规则").to_owned());
+            continue;
+        };
+        if !rule.command.is_empty() {
+            wrong(t("扩展包的规则不能带命令").to_owned());
+            continue;
+        }
+        if rule
+            .patterns
+            .iter()
+            .any(|p| split_glob(p).is_ok_and(|(segs, _)| anchor_of(&segs).is_none()))
+        {
+            wrong(t("只有通配符，什么都会匹配上：写出文件夹名或扩展名").to_owned());
+            continue;
+        }
+        let own = [
+            (rule.text.title.as_str(), 60),
+            (rule.text.reason.as_str(), 600),
+            (rule.text.note.as_str(), 60),
+            (rule.text.app.as_str(), 60),
+        ];
+        let translated = rule
+            .i18n
+            .values()
+            .flatten()
+            .map(|(k, v)| (v.as_str(), if k == "reason" { 600 } else { 60 }));
+        if own.into_iter().chain(translated).any(|(text, max)| {
+            text.chars().count() > max || text.chars().any(crate::plugins::manifest::invisible)
+        }) {
+            wrong(t("文字太长，或者有看不见的控制字符（标题、短注、应用名最多 60 个字，说明最多 600 个）").to_owned());
+            continue;
+        }
+        patterns += rule.patterns.len() + rule.exclude.len() + rule.parents.len();
+        rule.id = format!("{id}{PACK_SEP}{rule_id}");
+        out.push(rule);
+    }
+    if out.len() > PACK_RULES || patterns > PACK_PATTERNS {
+        problems.push(RuleProblem {
+            source: source.to_owned(),
+            rule: String::new(),
+            message: crate::tr!(
+                "{source}：规则太多（最多 {rules} 条、{patterns} 个通配符）",
+                source = source,
+                rules = PACK_RULES,
+                patterns = PACK_PATTERNS
+            ),
+        });
+        out.clear();
+    }
+    (out, problems)
 }
 
 #[cfg(test)]

@@ -24,6 +24,7 @@ str_enum! {
         Classes = "classes",
         Tags = "tags",
         Keys = "keys",
+        Plugins = "plugins",
         Advanced = "advanced",
         About = "about",
     }

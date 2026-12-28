@@ -8,6 +8,7 @@ pub mod machine;
 pub mod maintenance;
 pub mod ops;
 pub mod palette;
+pub mod plugins;
 pub mod scan;
 pub mod settings;
 pub mod system;
@@ -30,6 +31,7 @@ pub fn install(r: &mut Router, t: &mut TopicRegistry) {
     ops::install(r, t);
     export::install(r, t);
     maintenance::install(r, t);
+    plugins::install(r, t);
     machine::install(r, t);
     update::install(r, t);
 }

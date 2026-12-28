@@ -36,6 +36,7 @@ pub mod machine;
 pub mod methods;
 pub mod ops;
 pub mod palette;
+pub mod plugins;
 pub mod scan;
 pub mod schema;
 pub mod session;

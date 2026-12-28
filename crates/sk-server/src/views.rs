@@ -180,7 +180,7 @@ pub struct ViewManager {
 pub fn current_vocab() -> Arc<CompiledVocab> {
     let map = ClassMap::active();
     sk_core::filter::vocab::compiled_vocab(
-        map.classes(),
+        &sk_core::classes::painted(map.classes()),
         sk_core::classes::version(),
         sk_core::i18n::language().as_str(),
     )

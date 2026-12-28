@@ -25,6 +25,7 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
 - **Live monitoring follows files that grow or shrink on ReFS drives and network shares (Windows).** There, a file that was already in the map kept its old size when it was written to, until something in its folder was added, deleted or renamed, or until a rescan. Its new size now shows up by itself, as on NTFS drives.
 - **The number of items stays right while live monitoring runs.** The count in the status bar grew with every change in a folder, although no items were added, and could stay too high for a long time.
 - **Two folders with the same path in an MFT scan.** SpaceKnife's own folders for NTFS metadata and orphaned files could have the same name as a real item in the drive's root; they now get a number, such as "(2)" ([#2](https://github.com/DuskXi/SpaceKnife/issues/2)).
+- **Your own insight rules are used.** Rule files in the `insights` folder of the settings folder (what a folder is and whether it can be cleaned up) were documented but never read; they are now, when the app starts.
 - **"1 item", not "1 items"**, everywhere in the English interface and the command line ([#1](https://github.com/DuskXi/SpaceKnife/issues/1)).
 
 ---
@@ -54,4 +55,5 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
 - **ReFS 盘和网络共享上，文件变大变小，实时监控跟得上了（Windows）。** 以前在这两种地方，图里已有的文件被改写后仍显示旧的大小，要等同一个文件夹里有新增、删除、改名，或者重新扫描才会更新。现在和 NTFS 盘一样自动更新。
 - **实时监控开着时，项数不再虚高。** 文件夹里每有变化，状态栏的「N 项」就跟着变大，哪怕没有多出东西，而且可能很久都降不回来。
 - **MFT 扫描里不再有两个路径相同的文件夹。** SpaceKnife 自己加的「NTFS 元数据」「孤立文件」文件夹可能和盘根目录里真有的项同名，现在重名时会加上「(2)」这样的编号（[#2](https://github.com/DuskXi/SpaceKnife/issues/2)）。
+- **自己写的洞察规则起作用了。** 设置文件夹里 `insights` 下的规则文件（说明某个文件夹是什么、能不能清理），文档里写了，程序却一直没有读；现在启动时会读。
 - **英文界面和命令行里不再出现「1 items」**，数目是 1 时用单数（[#1](https://github.com/DuskXi/SpaceKnife/issues/1)）。

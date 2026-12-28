@@ -1071,6 +1071,7 @@ pub fn cli(tokens: &[String]) -> i32 {
     super::apply_language();
     sk_core::classes::load_user(); // the user's file classes (W7) also apply to :class: here
     sk_core::pathclass::load_user(); // and their folder choices
+    super::plugin::use_packs(); // templates of the installed extension packs
     super::interrupt::install(String::new());
     let mut out = Console::stdout();
     let mut err = Console::stderr();

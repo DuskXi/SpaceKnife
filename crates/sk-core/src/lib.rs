@@ -20,6 +20,7 @@ pub mod ops;
 pub mod palette;
 pub mod pathclass;
 pub mod paths;
+pub mod plugins;
 pub mod privacy;
 pub mod scan;
 pub mod settings;

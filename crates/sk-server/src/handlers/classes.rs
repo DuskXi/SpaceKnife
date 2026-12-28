@@ -28,14 +28,17 @@ pub fn state() -> ClassesState {
     }
 }
 
-/// At start: the user's table and folder choices, if there are any.
+/// At start: the user's table and folder choices, if there are any, and their insight rules
+/// (docs/insights.md).
 pub fn load_saved() {
     classes::load_user();
     pathclass::load_user();
+    sk_core::insights::load_rules(Some(&sk_core::insights::user_rules_dir()), None)
+        .expect("the host platform is known");
 }
 
 /// Tell every session and recolour / refilter every view.
-async fn announce(server: &Arc<Server>) -> ClassesState {
+pub async fn announce(server: &Arc<Server>) -> ClassesState {
     let out = state();
     server.broadcast::<ClassesChanged>(&ClassesEvent { state: out.clone() }, None);
     server.views.reclassify(server).await; // colours, :class: filters, class totals

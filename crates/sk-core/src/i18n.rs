@@ -31,6 +31,7 @@ pub const LANGUAGES: [Language; 2] = [Language::ZhCn, Language::En];
 const EN_FILES: &[(&str, &str)] = &[
     ("cli.json", include_str!("../locales/en/cli.json")),
     ("core.json", include_str!("../locales/en/core.json")),
+    ("plugins.json", include_str!("../locales/en/plugins.json")),
     ("settings.json", include_str!("../locales/en/settings.json")),
     ("update.json", include_str!("../locales/en/update.json")),
 ];
