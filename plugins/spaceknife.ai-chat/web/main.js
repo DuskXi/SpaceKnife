@@ -24,6 +24,9 @@ import { Log } from "./ui/log.js";
 import { explain, placeName } from "./ui/problems.js";
 import { Settings } from "./ui/settings.js";
 
+// how the user got where the keyboard is (style.css)
+for (const [type, by] of [["pointerdown", "pointer"], ["keydown", "keys"]]) document.addEventListener(type, () => (document.documentElement.dataset.by = by), true);
+
 /** Conversations being answered: id → `{ chat, stop }`. */
 const going = new Map();
 let context = await sk.context();
@@ -48,7 +51,12 @@ const said = h("div", { class: "sr-only", role: "status" });
 // ------------------------------------------------------------------ the pages
 
 const log = new Log({ reveal, again, edit, act, suggest, unstage, switch: switchView });
-const composer = new Composer({ send, stop: () => going.get(chat.id)?.stop.abort(), models, summarise: () => void shorten(), placed: () => !chat.messages.length && log.order() });
+const placed = (off) => {
+  // (kept at once: closing the panel must not turn it on again)
+  config.set({ without: off }).catch((e) => tell(off ? t("「不带位置」没能存下来，关掉面板再打开又会带上：{why}", { why: e.message }) : t("没能存下来：{why}", { why: e.message })));
+  if (!chat.messages.length) log.order();
+};
+const composer = new Composer({ send, stop: () => going.get(chat.id)?.stop.abort(), models, summarise: () => void shorten(), placed }, config.settings.without);
 const history = new History({
   current: () => chat.id,
   going: (id) => going.has(id),
@@ -259,7 +267,8 @@ function edit(message, text) {
   const at = chat.messages.indexOf(message);
   if (at < 0) return;
   cutAt(at);
-  const { view } = message;
+  // (asked anew: where they were then goes along only when they let it now; a drive they picked is no such place)
+  const view = composer.without && !message.view?.drive ? null : message.view;
   chat.messages.push(userMessage(text, view));
   if (at === 0 && !chat.named) chat.title = visible(titleOf(text));
   void answer(at === 0);

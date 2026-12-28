@@ -8,8 +8,9 @@ import { fill, h, icon, ring, visible } from "./dom.js";
 
 export class Composer {
   /** @param on `send(text, view)`, `stop()`, `models()`: what the model button offers (menu.js),
-   *  `summarise()`, `placed()`: what is sent along changed */
-  constructor(on) {
+   *  `summarise()`, `placed(off)`: whether the place is sent along changed
+   *  @param without whether it is off from the start */
+  constructor(on, without) {
     this.on = on;
     this.box = h("textarea", { rows: "1", placeholder: t("问问这些空间…"), "aria-label": t("问题") });
     this.box.addEventListener("input", () => this.grow());
@@ -37,7 +38,7 @@ export class Composer {
     this.menu = new Menu(this.model, () => on.models());
     this.element = h("form", { class: "composer", onsubmit: (e) => e.preventDefault() }, this.notices, this.card, this.menu.element);
     this.view = null;
-    this.without = false;
+    this.without = !!without;
   }
 
   grow() {
@@ -75,7 +76,7 @@ export class Composer {
     const turn = (off) => () => {
       this.without = off;
       this.where();
-      this.on.placed();
+      this.on.placed(off);
       this.spot.querySelector("button").focus();
     };
     const label = this.without ? t("提问时带上位置") : t("提问时不带位置");

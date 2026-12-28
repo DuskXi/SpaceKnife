@@ -3,6 +3,7 @@
 // 审查提的那些在 review.test.mjs；这里是改的时候想到的边角。页面在一个进程里只能开一次，所以每条各起一个
 // 子进程，同时跑。
 
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { describe, test } from "node:test";
@@ -137,6 +138,50 @@ const CASES = {
     p.emit("command", { id: "what" });
     await until(() => sent().includes("草稿") && !p.busy(), "问那一项");
     assert.ok(!sent().includes("律师"));
+  },
+  async "盘的根、斜杠、以标点结尾的路径：从左往右写，不颠倒"() {
+    // 从末尾显示的地方是靠右往左排实现的，标点会跑到另一头，除非里面写明从左往右
+    const css = readFileSync(new URL("../../../plugins/spaceknife.ai-chat/web/style.css", import.meta.url), "utf8");
+    const turned = [...css.matchAll(/^([^{}\n]+)\{[^}]*direction: rtl/gm)].map((m) => m[1].trim());
+    assert.ok(turned.length >= 3);
+    const p = await open("openai");
+    for (const folder of ["G:\\", "/", "C:\\Program Files (x86)", "~/a!"]) {
+      p.emit("context", { language: "zh-CN", theme: "light", scan: { ...scan, folder } });
+      assert.equal(p.all(".composer .end-of bdi[dir=ltr]").map((e) => e.textContent).join(), folder);
+      p.ask("看看");
+      await p.idle();
+      const shown = turned.flatMap((x) => p.all(x)).filter((e) => e.textContent.trim());
+      assert.ok(shown.length >= 2 && shown.some((e) => e.textContent === folder), folder);
+      for (const e of shown) assert.equal([...e.childNodes].filter((n) => !(n.matches?.("bdi[dir=ltr]"))).length, 0, `${folder}：${e.outerHTML}`);
+    }
+  },
+  async "「不带位置」马上存下来；存不下时说出来"() {
+    const p = await open("claude", { scan: { ...scan, folder: "C:\\data\\离婚协议" } });
+    p.click("提问时不带位置");
+    await until(() => p.host.store.get("settings").without === true, "存下来");
+    p.click("提问时带上位置");
+    await until(() => p.host.store.get("settings").without === false, "带上也存下来");
+    const set = p.host.sk.store.set;
+    p.host.sk.store.set = async (k, v) => (k === "settings" ? Promise.reject(new Error("disk full")) : set(k, v));
+    p.click("提问时不带位置");
+    await until(() => /「不带位置」没能存下来，关掉面板再打开又会带上：disk full/.test(p.text(".notices")), "说没存下");
+  },
+  async "存过「不带位置」：重新打开面板，第一个问题就不带；把以前带着位置问的改了再问，也不带"() {
+    const at = { folder: "C:\\data\\离婚协议", selected: "C:\\data\\离婚协议\\草稿.docx", filter: "律师" };
+    const messages = [{ id: "q", role: "user", at: 1, text: "以前问的", view: { scan_id: "s1", ...at } }, { id: "a", role: "assistant", at: 2, by: { service: "claude", model: "claude-test-5" }, parts: [{ type: "text", text: "答" }], stop: "end" }];
+    const store = { settings: settings("claude", { without: true }), open: "c1", chats: [{ id: "c1", title: "以前", named: false, created: 1, updated: 2, pieces: 1, bytes: 100 }], "chat/c1/0": { summary: null, messages } };
+    const p = await open("claude", { scan: { ...scan, ...at }, store });
+    const leaks = () => ["离婚协议", "草稿", "律师"].filter((x) => JSON.stringify(fake.requests.map((r) => r.body)).includes(x));
+    assert.ok(p.button("提问时带上位置"), "一打开就是不带");
+    p.click("改了再问");
+    p.all(".editing textarea")[0].value = "改过的问题";
+    p.click(p.all(".editing .primary")[0]);
+    await until(() => fake.chats().length === 1 && !p.busy(), "改了再问");
+    assert.deepEqual(leaks(), []);
+    p.click("新对话");
+    p.ask("再问一个");
+    await until(() => fake.chats().length === 2 && !p.busy(), "再问");
+    assert.deepEqual(leaks(), []);
   },
   async "用户正忙时没有切：卡片上点「切过去」才切，用的是同样的参数"() {
     const p = await open("claude");

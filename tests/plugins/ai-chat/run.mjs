@@ -886,11 +886,14 @@ const GROUPS = { openai: {
 async 不带位置() {
     // 用户在「photos」里，选中一张，过滤框里有字；点了「提问时不带位置」以后，这三样一个字都不能发出去
     const { scan_id } = (await context()).scan;
-    await sleep(1100);
-    await ui.eval(`sk.tools.call("show", ${JSON.stringify({ path: under("photos"), filter: "*.jpg" })})`);
-    await sleep(1100);
-    await ui.eval(`sk.view.reveal(${JSON.stringify({ scan_id, path: under("photos", "trip two.jpg") })})`);
-    await until(async () => ((s) => s.folder === under("photos") && s.selected?.endsWith("trip two.jpg") && s.filter === "*.jpg")((await context()).scan), "在 photos 里选中一张");
+    const stand = async () => {
+      await sleep(1100);
+      await ui.eval(`sk.tools.call("show", ${JSON.stringify({ path: under("photos"), filter: "*.jpg" })})`);
+      await sleep(1100);
+      await ui.eval(`sk.view.reveal(${JSON.stringify({ scan_id, path: under("photos", "trip two.jpg") })})`);
+      await until(async () => ((s) => s.folder === under("photos") && s.selected?.endsWith("trip two.jpg") && s.filter === "*.jpg")((await context()).scan), "在 photos 里选中一张");
+    };
+    await stand();
     await ui.click("新对话");
     await ui.click("提问时不带位置");
     const from = fake.requests.length;
@@ -906,8 +909,21 @@ async 不带位置() {
     }
     const sent = JSON.stringify(fake.requests.slice(from).map((r) => r.body));
     const leaks = ["photos", "trip two", "*.jpg"].filter((x) => sent.includes(x));
-    check(!leaks.length && fake.requests.length - from > 30, `点了「不带位置」：发出去的 ${fake.requests.length - from} 个请求里没有当前文件夹、选中项和过滤式${leaks.length ? `；找到了 ${leaks.join("、")}` : ""}`);
+    await stand(); // （上面的 back 换回去了）
+    await closePanel();
+    await app.backend.call("plugin.show", { id: ID });
+    ui = await plugin(app);
+    await until(async () => (await context()).scan?.selected?.endsWith("trip two.jpg"), "还选中着那一张");
+    const again = fake.requests.length;
+    fake.answer = () => ({ text: "好" });
+    await ui.click("新对话");
+    await ask("还是不带吧");
+    const kept = JSON.stringify(fake.requests.slice(again).map((r) => r.body));
+    check(fake.requests.length > again && !["photos", "trip two", "*.jpg"].some((x) => kept.includes(x)), "关掉面板再打开，还是不带");
+    check(!leaks.length && again - from > 30, `点了「不带位置」：发出去的 ${fake.requests.length - from} 个请求里没有当前文件夹、选中项和过滤式${leaks.length ? `；找到了 ${leaks.join("、")}` : ""}`);
     await ui.click("带上正在看的位置");
+    await app.main.eval(`[...document.querySelectorAll(".plugin-moved button")].find((b) => b.innerText.trim() === "换回来")?.click()`);
+    await until(async () => !(await moved()) && (await context()).scan.folder === data, "换回原来的样子");
   },
 
   async 不要它动() {

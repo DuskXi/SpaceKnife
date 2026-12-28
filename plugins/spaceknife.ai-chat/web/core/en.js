@@ -459,4 +459,5 @@ export const en = {
   "切过去以后，图上方会写：{note}": "Over the map it will then say: {note}",
   "眼前已经是另一次扫描了，所以没有切": "Another scan is in front now, so nothing was changed",
   "没有切": "not shown",
+  "「不带位置」没能存下来，关掉面板再打开又会带上：{why}": "“Without where you are” could not be kept: it goes along again once the panel is closed and opened: {why}",
 };

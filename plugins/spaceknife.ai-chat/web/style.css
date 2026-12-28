@@ -56,6 +56,8 @@ main { flex: 1 1 0; min-height: 0; overflow: auto; }
 main:has(> .log) { overflow: hidden; }
 .log { height: 100%; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
 .log:focus-visible { outline-offset: -2px; }
+/* (what scrolls takes the keyboard on a click as well; the ring is for those who got there with it) */
+[data-by="pointer"] :is(.log, .table, pre):focus-visible { outline: none; }
 
 /* ------------------------------------------------------------ the conversation */
 .question { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; position: relative; }
@@ -114,7 +116,7 @@ pre { margin: 0; padding: 8px; overflow: auto; border-radius: var(--radius); bac
 .md pre code { padding: 0; background: none; }
 .md .url { color: var(--muted); overflow-wrap: anywhere; }
 .table { overflow: auto; border-radius: var(--radius); box-shadow: inset 0 0 0 1px var(--border); }
-.table table { border-collapse: collapse; font-size: 12px; }
+.table table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .table th, .table td { padding: 4px 8px; text-align: start; vertical-align: top; border-bottom: 1px solid var(--line); overflow-wrap: normal; min-width: 56px; }
 .table tr:last-child td { border-bottom: 0; }
 .table th { font-weight: 600; white-space: nowrap; }
