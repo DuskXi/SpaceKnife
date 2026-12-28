@@ -26,7 +26,8 @@ import { acquireGl, type GlContext } from "@/visual/glContext";
 import { pointerBox, scaled } from "@/visual/hit";
 import { type HostHandle, hosts } from "@/visual/hosts";
 import { hitOfKey, HoverLight, hoverTarget } from "@/visual/hover";
-import { bandColor, MarkLayers, tintsOf } from "@/visual/markPaint";
+import { cornerOf, type InsideSet, insideSet, said, shorten, withinOf } from "@/visual/inside";
+import { bandColor, CHIP_FONT, MarkLayers, tintsOf } from "@/visual/markPaint";
 import { type MarkPick, type MarkSet, markSet } from "@/visual/marks";
 import {
   type Breath,
@@ -37,12 +38,10 @@ import {
   drawBreath,
   drawClassMark,
   drawFlash,
-  drawInside,
   drawTrail,
   drawTrash,
   type Flash,
   flashOf,
-  insideRows,
   rowsOfClass,
   type TrailMark,
   trailMark,
@@ -98,9 +97,6 @@ interface HostState {
   marks: MarkLayers;
   marked: boolean;
   hinted: boolean;
-  /** folders in which something is that is pointed at elsewhere and has no block */
-  inside: Path2D[];
-  dashed: boolean;
   /** what lies in a recycle bin (「回收站特效」) */
   trash: TrashMark[];
   /** the class lit from 「类别统计」 (UI-MAIN-65): its index (-1: none) and the node whose make-up
@@ -157,8 +153,6 @@ const st: HostState = {
   marks: new MarkLayers(),
   marked: false,
   hinted: false,
-  inside: [],
-  dashed: false,
   trash: [],
   focusCls: -1,
   focusNode: -1,
@@ -214,7 +208,8 @@ function remark<F extends VisualFrame>(g: VisualGeometry<F>, f: F): void {
   const { width: w, height: h, dpr: px } = f.info;
   const make = (pick: MarkPick | null): MarkSet | null => {
     const set = pick && st.settings ? markSet(g, f, pick, px, tintsOf(f, st.settings, pick.light ? bandColor(view.value?.hint?.color) : undefined)) : null;
-    return set?.rows.length ? set : null;
+    if (set && pick!.inside && st.settings) set.inside = insideSet(g, f, pick!.inside, new Set(set.rows), px, tintsOf(f, st.settings, bandColor(view.value?.hint?.color)), measure(px), () => new Path2D());
+    return set?.rows.length || set?.inside ? set : null;
   };
   const m = view.value?.marks;
   const full = make(m && m.generation === f.info.generation ? { rows: m.nodes.map((k) => hitOfKey(f, k)), light: false } : null);
@@ -223,7 +218,7 @@ function remark<F extends VisualFrame>(g: VisualGeometry<F>, f: F): void {
   const light = make(hinted(f, hint));
   st.marks.put("light", light, w, h);
   st.hinted = !!light;
-  st.inside = hint && "nodes" in hint && hint.generation === f.info.generation ? insideRows(g, f, hint.inside ?? [], px) : [];
+  inner.value = light?.inside ?? null;
   if (full && m) noted.value = { said: m, set: full, w, h, drawn: f.layout === "drawlist.v1" ? undefined : (p) => g.hitTest(f, p.x, p.y) !== HIT_NONE };
   else if (m && view.value?.noted !== false) patchView(props.viewId, { noted: false }); // the line above the picture says it
   st.marked = !!full;
@@ -231,13 +226,32 @@ function remark<F extends VisualFrame>(g: VisualGeometry<F>, f: F): void {
 
 function hinted(f: VisualFrame, h: Hint | undefined): MarkPick | null {
   if (!h) return null;
-  if ("nodes" in h) return h.generation === f.info.generation ? { rows: h.nodes.map((k) => hitOfKey(f, k)), light: true } : null;
+  if ("nodes" in h) return h.generation === f.info.generation ? { rows: h.nodes.map((k) => hitOfKey(f, k)), light: true, inside: withinOf(h.inside) } : null;
   const at = f.rowOf(h.node);
   const cls = classIds.value.indexOf(h.cls);
   // within a folder that isn't drawn here, unless the picture lies in it: nothing
   if (cls < 0 || (at < 0 && h.node !== 0 && !f.info.breadcrumb.some((c) => c.key === h.node))) return null;
   return { rows: rowsOfClass(f, cls, at), light: true };
 }
+
+/** The width of the words in a block. */
+const measure = (dpr: number) => (text: string) => {
+  const ctx = textCanvas.value?.getContext("2d");
+  if (!ctx) return Infinity;
+  ctx.font = CHIP_FONT(dpr);
+  return ctx.measureText(text).width;
+};
+/** Blocks that something is in, and of that what had no room there. */
+const inner = shallowRef<InsideSet | null>(null);
+const unsaid = computed(() => inner.value?.left ?? []);
+const UNSAID = 3;
+/** 「ml-lab 里面：events.jsonl · 9.7 GB」, in the width of the corner. */
+const unsaidLine = ({ at, what }: { at: string; what: string }): string => {
+  const wide = measure(1);
+  const name = shorten(at, 120, wide) ?? at.slice(0, 12);
+  return said(shorten(what, 210, wide) ?? what, name);
+};
+const corner = ref<HTMLDivElement | null>(null);
 
 /** Who points at what is lit: said by the program, in a corner. */
 const pointing = computed(() => {
@@ -246,9 +260,25 @@ const pointing = computed(() => {
   const name = h.by;
   if ("cls" in h && !countOf(props.viewId, h.cls)) return t("插件「{name}」指着的都太小，这里没有画出来", { name });
   const inside = "nodes" in h && !!h.inside?.length;
+  const shares = "nodes" in h && !!h.inside?.some((x) => typeof x !== "number");
+  if (shares && "nodes" in h && !h.nodes.length) return t("插件「{name}」指着的在虚线框里面，条纹铺了多少就占多少", { name });
+  if (shares) return t("插件「{name}」指着亮着的这些；虚线框里，条纹铺了多少就占多少", { name });
   if (inside && "nodes" in h && !h.nodes.length) return t("插件「{name}」指着的在虚线框里面，没有单独画出来", { name });
   return inside ? t("插件「{name}」指着亮着的这些；虚线框里面还有，没有单独画出来", { name }) : t("插件「{name}」指着亮着的这些", { name });
 });
+
+// not over what it is about
+watch(
+  [pointing, inner],
+  () => {
+    const [el, f] = [corner.value, st.cur?.frame];
+    if (!el || !f) return;
+    const px = f.info.dpr;
+    const { right, up } = cornerOf(inner.value?.boxes ?? [], f.info.width, f.info.height, (el.offsetWidth + 16) * px, (el.offsetHeight + 16) * px);
+    Object.assign(el.style, { left: right ? "auto" : "8px", right: right ? "8px" : "auto", bottom: `${8 + up / px}px` });
+  },
+  { flush: "post" },
+);
 
 // a note that is only now there: as visible as its marks are
 watch(note, (n) => n?.fade(st.anim ? 0 : st.marks.level("full", performance.now())), { flush: "post" });
@@ -259,9 +289,7 @@ function showMarks(): void {
   const free = !st.anim && st.focusCls < 0;
   st.marks.show("full", free && st.marked, now, reduced.value);
   st.marks.show("light", free && st.hinted, now, reduced.value);
-  const dashes = st.dashed || st.inside.length > 0;
-  st.dashed = st.inside.length > 0;
-  if (!st.marks.live(now) && !noted.value && !dashes) return;
+  if (!st.marks.live(now) && !noted.value) return;
   loops.main.run();
   loops.breath.run();
 }
@@ -339,7 +367,7 @@ function drawBreathing(now: number): boolean {
   if (!marks) st.marks.rest();
   if (!marks && !st.marked) noted.value = null;
   if (note.value) note.value.fade(st.anim ? 0 : st.marks.level("full", now));
-  if (!st.breath.length && !st.trash.length && !st.focus && !marks && !st.inside.length) {
+  if (!st.breath.length && !st.trash.length && !st.focus && !marks) {
     fit(bc, 0, 0); // nothing over the view: no full-size layer kept (8–12 B a pixel)
     return false;
   }
@@ -354,7 +382,6 @@ function drawBreathing(now: number): boolean {
     drawTrash(ctx, st.trash, now, moving, cur.frame.info.dpr, binLabel);
     drawBreath(ctx, st.breath, now, still, cur.frame.info.dpr);
     st.marks.over(ctx, now);
-    if (!st.anim && st.inside.length) drawInside(ctx, st.inside, cur.frame.info.dpr);
   }
   return (st.breath.length > 0 && !still) || moving || focusFading() || st.marks.moving(now) || st.anim !== null; // after a transition: draw again
 }
@@ -760,7 +787,12 @@ const empty = computed(() => {
     <canvas ref="glCanvas" class="treemap-layer" />
     <canvas ref="textCanvas" class="treemap-layer" />
     <canvas ref="breathCanvas" class="treemap-layer" />
-    <div v-if="pointing" class="mark-from" role="status">{{ pointing }}</div>
+    <div v-if="pointing || unsaid.length" ref="corner" class="mark-from" role="status">
+      <template v-if="pointing">{{ pointing }}</template>
+      <span v-for="c in inner?.chips" :key="c.text" class="sr-only">{{ said(c.text) }}</span>
+      <span v-for="(what, i) in unsaid.slice(0, UNSAID)" :key="i" class="mark-what">{{ unsaidLine(what) }}</span>
+      <span v-if="unsaid.length > UNSAID" class="mark-what">{{ t("还有 {n} 处", { n: unsaid.length - UNSAID }) }}</span>
+    </div>
     <MarkNote v-if="noted?.said.note" ref="note" :about="noted" :view-id="viewId" />
     <div v-if="empty" class="treemap-empty">{{ view?.state.compare ? t("两次之间没有变化") : t("这里没有任何占用空间的内容") }}</div>
   </div>

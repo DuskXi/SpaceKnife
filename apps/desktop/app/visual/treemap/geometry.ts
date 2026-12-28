@@ -5,6 +5,9 @@ import { hitTest, Kind } from "@/treemap/frame";
 
 import type { Box, RectFrame, VisualGeometry } from "../types";
 
+/** A block this many times as wide as it is high is cut from the left. */
+const FLAT = 2.5;
+
 function bounds(f: RectFrame, hit: number): Box | null {
   if (hit < 0 || hit >= f.count) return null;
   return { x: f.x[hit]!, y: f.y[hit]!, w: f.w[hit]!, h: f.h[hit]! };
@@ -31,6 +34,17 @@ export const treemapGeometry: VisualGeometry<RectFrame> = {
     const b = bounds(f, hit);
     if (!b) return false;
     out.rect(b.x + inset, b.y + inset, Math.max(1, b.w - 2 * inset), Math.max(1, b.h - 2 * inset));
+    return true;
+  },
+  slice(f, hit, part, least, out) {
+    const b = bounds(f, hit);
+    if (!b || !(b.w > 0 && b.h > 0)) return false;
+    // like a level: blocks side by side can be compared, and their names are at the top
+    const flat = b.w > FLAT * b.h;
+    const long = flat ? b.w : b.h;
+    const n = Math.min(long, Math.max(least, long * part));
+    if (flat) out.rect(b.x, b.y, n, b.h);
+    else out.rect(b.x, b.y + b.h - n, b.w, n);
     return true;
   },
   // an open folder is a box with a header; its children cover its area

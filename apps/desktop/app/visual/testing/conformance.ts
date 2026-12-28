@@ -3,6 +3,7 @@
 // frames or HIT_NONE never throw. Run per registered component on its fixture scenes; [] = conforms.
 
 import { GEOMETRY_COLUMNS, isWithin } from "../frame";
+import { Rim } from "../marks";
 import { HIT_NONE, HIT_ROOT, type Box, type Hit, type Pt, type VisualComponent, type VisualFrame, type VisualGeometry } from "../types";
 import { PathRecorder } from "./fixtures";
 
@@ -50,6 +51,7 @@ export function checkGeometry<F extends VisualFrame>(component: Pick<VisualCompo
     if (g.bounds(f, HIT_NONE) !== null) errors.push("HIT_NONE has bounds");
     for (const slot of ["label", "tag", "badge"] as const) if (g.anchor(f, HIT_NONE, slot) !== null) errors.push(`HIT_NONE has a ${slot} anchor`);
     if (g.path(f, HIT_NONE, 0, new PathRecorder())) errors.push("HIT_NONE has an outline");
+    if (g.slice(f, HIT_NONE, 0.5, 4, new PathRecorder())) errors.push("HIT_NONE has a slice");
   });
 
   const empty = emptied(f);
@@ -61,6 +63,7 @@ export function checkGeometry<F extends VisualFrame>(component: Pick<VisualCompo
       g.anchor(empty, hit, "label");
       g.box(empty, hit);
       g.path(empty, hit, 0, new PathRecorder());
+      g.slice(empty, hit, 0.5, 4, new PathRecorder());
     }
   });
   return errors;
@@ -96,7 +99,28 @@ function checkTarget<F extends VisualFrame>(g: VisualGeometry<F>, f: F, hit: Hit
     const off = rec.points().find((p) => !inside(bounds, p, 1));
     if (off) errors.push(`${who}: outline point ${fmt(off)} outside its bounds`);
   }
+  // a part of it: that much of its area, inside it, and all of it at the end
+  const cut = (part: number, least = 0): Pt[][] => {
+    const rim = new Rim(4);
+    if (!g.slice(f, hit, part, least, rim)) errors.push(`${who}: no slice of ${part}`);
+    return rim.lines;
+  };
+  const whole = areaOf(cut(1));
+  for (const part of [0.25, 0.6]) {
+    const lines = cut(part);
+    const share = areaOf(lines) / whole;
+    // (the seams beside a sector are the same however little of it there is)
+    if (Math.abs(share - part) > 0.06 && b.minor >= 20) errors.push(`${who}: a slice of ${part} is ${share.toFixed(2)} of it`);
+    const off = bounds && lines.flat().find((p) => !inside(bounds, p, 1));
+    if (off) errors.push(`${who}: a slice reaches ${fmt(off)}, outside its bounds`);
+  }
+  if (areaOf(cut(0, 6)) <= 0) errors.push(`${who}: nothing of a slice with a least length`);
+  if (areaOf(cut(0, 1e6)) > whole * 1.01) errors.push(`${who}: a slice longer than the row`);
 }
+
+/** The area of an outline: lines the other way round are holes. */
+const areaOf = (lines: readonly (readonly Pt[])[]): number =>
+  Math.abs(lines.reduce((sum, l) => sum + l.reduce((s, p, i) => s + (p.x * l[(i + 1) % l.length]!.y - l[(i + 1) % l.length]!.x * p.y) / 2, 0), 0));
 
 /** The same frame with no rows (columns of length 0), info and root kept. */
 function emptied<F extends VisualFrame>(f: F): F {

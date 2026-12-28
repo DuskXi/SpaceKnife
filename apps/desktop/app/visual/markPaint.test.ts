@@ -13,7 +13,8 @@ import { labelColors, type RGBA, rgba } from "@/treemap/paint";
 import { center } from "./colors";
 import { Kind } from "./frame";
 import { flameGeometry } from "./flame/geometry";
-import { BAND, bandColor, bandOn, blend, contrastOn, COVER, coverOf, MarkLayers, ON_BANDS, paintOver, paintUnder, READABLE, type Skin, skinOf, tintsOf } from "./markPaint";
+import { insideSet } from "./inside";
+import { BAND, bandColor, bandOn, blend, contrastOn, COVER, coverOf, MarkLayers, ON_BANDS, paintOver, paintUnder, READABLE, REST, type Skin, skinOf, tintsOf } from "./markPaint";
 import { HINT_FADE_MS, HINT_HOLD_MS, MARK_FADE_MS, markSet } from "./marks";
 import { fromLch, toLch } from "./oklch";
 import { encodeFrame, PathRecorder, rectScene } from "./testing/fixtures";
@@ -117,6 +118,22 @@ describe("the bands of the light marks", () => {
       }
   });
 
+  it.each(THEMES)("stand out from the rest of a block that only partly is it, and its name can be read there (%s)", (theme) => {
+    applyTheme(theme);
+    // (nothing is known to be in free or unknown space, or in what waits for the scan)
+    for (const [name, s] of skins().filter(([n]) => !/^(free|unknown|pending)/.test(n))) {
+      const { over, both } = coverOf(s, accentHex());
+      const rest = blend(over, REST, s.bg);
+      for (const k of ["ink", "sub"] as const) expect(contrastOn(s[k], rest), `${name}, ${k}`).toBeGreaterThanOrEqual(Math.min(READABLE[k], contrastOn(s[k], s.bg)) - 0.6);
+      const band = blend(bandOn(s, both, accentHex()), BAND, both);
+      // the band or what is between two of them
+      const far = (c: RGBA) => Math.hypot(...[0, 1, 2].map((i) => c[i]! - rest[i]!));
+      expect(Math.max(far(band), far(both)), name).toBeGreaterThan(0.06);
+    }
+    // the words in a block, on their own ground
+    expect(contrastOn(palette().color.text.primary, rgba(palette().color.bg.raised))).toBeGreaterThanOrEqual(READABLE.ink);
+  });
+
   it("take a colour as six digits only, else the accent", () => {
     expect(bandColor("#1FAE8a")).toBe("#1FAE8a");
     for (const bad of [undefined, "", "red", "#fff", "#12345678", "url(x)", "#1FAE8A;"]) expect(bandColor(bad)).toBe(accentHex());
@@ -197,6 +214,20 @@ describe("the pictures of the marks", () => {
     expect(out.map((x) => x.path)).toEqual([full.area, light.area]);
     expect(out.every((x) => x.fill === "#000000")).toBe(true); // all of it, not as much as the veil is opaque
     expect(c.calls.filter((x) => x.op === "drawImage")).toHaveLength(2); // one outline each, made aside
+  });
+
+  it("take only part of the veil off a block that something is in, and all of it off that part", () => {
+    const f = rectScene({ layout: "flame.v1" }).frame;
+    const inside = insideSet(flameGeometry, f, [{ node: f.key[0]!, part: 0.3, label: "" }], new Set(), 1, tintsOf(f, settings, "#1FAE8A"), () => 10, recorder)!;
+    const light = { ...pick([], true), inside };
+    const [c, work, under, tile] = [sheet(), sheet(), sheet(), sheet()];
+    paintOver(c.ctx, work.ctx, null, light, 400, 200);
+    const out = c.calls.filter((x) => x.mode === "destination-out" && x.op === "fill");
+    expect(out.map((x) => [x.path, x.alpha])).toEqual([[light.area, 1], [inside.area, 0.55], [inside.strips, 1]]);
+    expect(c.calls.some((x) => x.op === "stroke" && x.path === inside.frame && x.fill === accentHex())).toBe(true);
+    paintUnder(under.ctx, work.ctx, tile.ctx, [light], 400, 200);
+    const laid = under.calls.filter((x) => x.op === "drawImage").map((x) => x.alpha);
+    expect(laid).toEqual([COVER, 0.86, REST, COVER, BAND]);
   });
 
   it("lay the colour on in one go, folders under their files", () => {

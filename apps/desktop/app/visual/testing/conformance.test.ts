@@ -38,6 +38,12 @@ const rects: VisualGeometry<RectFrame> = {
     out.rect(b.x + inset, b.y + inset, b.w - 2 * inset, b.h - 2 * inset);
     return true;
   },
+  slice(f, hit, part, least, out) {
+    const b = this.bounds(f, hit);
+    if (!b) return false;
+    out.rect(b.x, b.y, Math.min(b.w, Math.max(least, b.w * part)), b.h);
+    return true;
+  },
   filled: (f, row) => f.kind[row] !== Kind.FOLDER,
 };
 
@@ -102,6 +108,18 @@ const sectors: VisualGeometry<PolarFrame> = {
     const phi = (a: number) => (a / g.unit) * TURN - Math.PI / 2;
     out.arc(g.cx, g.cy, f.r1[hit]! - inset, phi(f.a0[hit]!), phi(f.a1[hit]!));
     out.arc(g.cx, g.cy, f.r0[hit]! + inset, phi(f.a1[hit]!), phi(f.a0[hit]!), true);
+    out.closePath();
+    return true;
+  },
+  slice(f, hit, part, least, out) {
+    const g = polarOf(f);
+    const root = hit === HIT_ROOT;
+    if (!g || (root ? !f.info.root : hit < 0 || hit >= f.count)) return false;
+    const [r0, r1, a0] = root ? [0, g.hole, 0] : [f.r0[hit]!, f.r1[hit]!, (f.a0[hit]! / g.unit) * TURN];
+    const all = root ? TURN : ((f.a1[hit]! - f.a0[hit]!) / g.unit) * TURN;
+    const [from, to] = [a0 - Math.PI / 2, a0 - Math.PI / 2 + Math.min(all, Math.max((2 * least) / (r0 + r1), all * part))];
+    out.arc(g.cx, g.cy, r1, from, to);
+    out.arc(g.cx, g.cy, r0, to, from, true);
     out.closePath();
     return true;
   },

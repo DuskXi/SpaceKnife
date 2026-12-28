@@ -75,7 +75,7 @@ export async function hoverForPlugin(ev: PluginAskEvent, name: string): Promise<
   const more = { color: h.color || undefined, by: name };
   const what: Hint = h.class_id ? { cls: h.class_id, node: 0, ...more } : { generation: h.generation, nodes: h.nodes, inside: h.inside, ...more };
   if (!ok) endHover();
-  else if (!lit || !flickers(`${h.class_id} ${h.nodes} ${h.inside}`)) {
+  else if (!lit || !flickers(JSON.stringify([h.class_id, h.nodes, h.inside]))) {
     if (lit !== h.view_id) endHover();
     lit = h.view_id;
     lightUp(lit, what);

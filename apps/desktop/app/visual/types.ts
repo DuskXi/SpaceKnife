@@ -104,6 +104,10 @@ export interface VisualGeometry<F extends VisualFrame = VisualFrame> {
   box(f: F, hit: Hit): { major: number; minor: number };
   /** the row's outline moved `inset` px inward; false when there is nothing to outline */
   path(f: F, hit: Hit, inset: number, out: PathSink): boolean;
+  /** `part` (0–1) of the row's area, from one end of it along its own direction: a block up from
+   * its bottom (a flat one from the left), a bar from the left, a sector clockwise. At
+   * least `least` px long, as long as the row is. False when there is nothing to cut */
+  slice(f: F, hit: Hit, part: number, least: number, out: PathSink): boolean;
   /** whether a row is painted with a fill of its own (the compare colour scale counts only those) */
   filled(f: F, row: number): boolean;
 }

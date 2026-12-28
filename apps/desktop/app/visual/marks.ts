@@ -13,6 +13,7 @@ import { tokens } from "@design/tokens";
 import { blockRadius } from "@/treemap/paint";
 
 import { Kind } from "./frame";
+import type { InsideSet, Within } from "./inside";
 import { type Box, HIT_NONE, HIT_ROOT, type Hit, type PathSink, type Pt, type VisualFrame, type VisualGeometry } from "./types";
 
 export type NewPath = () => Path2D;
@@ -30,6 +31,8 @@ export interface Tint {
 export interface MarkPick {
   rows: readonly Hit[];
   light: boolean;
+  /** with the light ones: blocks that something is in */
+  inside?: readonly Within[];
 }
 
 export interface Badge {
@@ -83,6 +86,8 @@ export interface MarkSet {
   pieces: number;
   outlined: number;
   marks: Mark[];
+  /** with the light ones: blocks that something is in (inside.ts) */
+  inside: InsideSet | null;
 }
 
 /** A piece of the light marks smaller than this (CSS px²) gets no outline; of more than FEW pieces
@@ -186,7 +191,7 @@ const union = (a: Box | null, b: Box | null): Box | null => {
   const [x, y] = [Math.min(a.x, b.x), Math.min(a.y, b.y)];
   return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
 };
-const overlap = (a: Box, b: Box, room = 0): boolean => a.x < b.x + b.w + room && b.x < a.x + a.w + room && a.y < b.y + b.h + room && b.y < a.y + a.h + room;
+export const overlap = (a: Box, b: Box, room = 0): boolean => a.x < b.x + b.w + room && b.x < a.x + a.w + room && a.y < b.y + b.h + room && b.y < a.y + a.h + room;
 
 // ------------------------------------------------------------------ what hangs together
 
@@ -259,7 +264,7 @@ export function markSet<F extends VisualFrame>(g: VisualGeometry<F>, f: F, pick:
 
   const [area, core] = [newPath(), newPath()];
   for (const r of units) (lay(r, area), add(r, core, 0.75 * dpr));
-  const set: MarkSet = { light: pick.light, dpr, rows, area, core, edge: area, inner: null, pad: gap / 2 + dpr / 4, tints: [], seams: [], bands: [], pieces: units.length ? inPiece.size : 0, outlined: units.length ? inPiece.size : 0, marks: [] };
+  const set: MarkSet = { light: pick.light, dpr, rows, area, core, edge: area, inner: null, pad: gap / 2 + dpr / 4, tints: [], seams: [], bands: [], pieces: units.length ? inPiece.size : 0, outlined: units.length ? inPiece.size : 0, marks: [], inside: null };
 
   // folders in their order (one lies over the other), then the rest, one path per colour
   const byColor = [new Map<string, Path2D>(), new Map<string, Path2D>()] as const;

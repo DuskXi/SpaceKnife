@@ -19,6 +19,7 @@ import { fillOf, labelColors, type RGBA, rgba } from "@/treemap/paint";
 import { center } from "./colors";
 import { fillFor } from "./flame/paint";
 import { Kind } from "./frame";
+import { type InsideSet, said } from "./inside";
 import { eased, Fade, HINT_FADE_MS, HINT_HOLD_MS, MARK_FADE_MS, type MarkSet, type Tint } from "./marks";
 import { fromLch, toLch } from "./oklch";
 import { rowPlace } from "./places";
@@ -230,14 +231,26 @@ export function paintUnder(ctx: Ctx, sheet: Ctx, tile: Ctx, sets: readonly MarkS
     sheet.globalCompositeOperation = "destination-out";
     for (const s of sets) sheet.fill(s.core);
   });
+  for (const s of sets) if (s.inside) insideUnder(lay, sheet, s.inside);
   for (const s of sets) {
-    if (!s.bands.length) continue;
+    const { inside } = s;
+    if (!s.bands.length && !inside?.bands.length) continue;
     const pattern = ctx.createPattern(bandTile(tile, s.dpr), "repeat");
     if (!pattern) continue;
     lay(BAND, () => {
       for (const { color, path, unit } of s.bands) {
         sheet.fillStyle = sheet.strokeStyle = color;
         spread(sheet, path, unit ? s.pad : 0);
+      }
+      // (the blocks of `inside` are none of those above)
+      if (inside) {
+        sheet.save();
+        sheet.clip(inside.strips);
+        for (const { color, path } of inside.bands) {
+          sheet.fillStyle = color;
+          sheet.fill(path);
+        }
+        sheet.restore();
       }
       // through all of it at once, whatever the blocks
       const [c, i] = [Math.cos(BANDS.angle), Math.sin(BANDS.angle)];
@@ -248,6 +261,29 @@ export function paintUnder(ctx: Ctx, sheet: Ctx, tile: Ctx, sets: readonly MarkS
     });
   }
   ctx.restore();
+}
+
+/** A block that something is in: the cover on the part that is it, a little of it on the rest. */
+export const REST = 0.2;
+/** How much of the veil is taken off that rest. */
+const CLEAR = 0.55;
+function insideUnder(lay: (alpha: number, draw: () => void) => void, sheet: Ctx, s: InsideSet): void {
+  const fill = (of: InsideSet["tints"]) => {
+    for (const { color, path } of of) {
+      sheet.fillStyle = color;
+      sheet.fill(path);
+    }
+  };
+  lay(REST, () => {
+    fill(s.tints);
+    sheet.globalCompositeOperation = "destination-out";
+    sheet.fill(s.strips);
+  });
+  lay(COVER, () => {
+    fill(s.tints);
+    sheet.globalCompositeOperation = "destination-in";
+    sheet.fill(s.strips);
+  });
 }
 
 /** Line widths, CSS px: the accent, the thin line of the opposite shade inside it, the glow. */
@@ -266,13 +302,93 @@ export function paintOver(ctx: Ctx, sheet: Ctx, full: MarkSet | null, light: Mar
   ctx.globalCompositeOperation = "destination-out";
   ctx.fillStyle = ctx.strokeStyle = "#000000";
   for (const s of [full, light]) if (s) spread(ctx, s.area, s.pad);
+  if (light?.inside) {
+    ctx.globalAlpha = CLEAR; // the block is only where it is
+    ctx.fill(light.inside.area);
+    ctx.globalAlpha = 1;
+    ctx.fill(light.inside.strips);
+  }
   ctx.globalCompositeOperation = "source-over";
+  if (light?.inside) insideOver(ctx, sheet, light.inside, light.dpr, W, H);
   for (const s of [full, light]) {
     if (!s) continue;
     if (s.edge) outline(ctx, sheet, s.edge, s.pad, s, W, H);
     if (s.inner) outline(ctx, sheet, s.inner, 0, s, W, H);
   }
   if (full) paintNumbers(ctx, full);
+  if (light?.inside) paintChips(ctx, light.inside, light.dpr);
+  ctx.restore();
+}
+
+/** Around a block that something is in: dashes in the accent, for it isn't the block; a whole line
+ *  along the part that is it, and one where that ends; a glow outside. */
+function insideOver(ctx: Ctx, sheet: Ctx, s: InsideSet, dpr: number, W: number, H: number): void {
+  const accent = accentHex();
+  const line = (s.many ? 1.25 : 2) * dpr;
+  if (!s.many) {
+    sheet.save();
+    sheet.clearRect(0, 0, W, H);
+    sheet.strokeStyle = sheet.shadowColor = accent;
+    sheet.shadowBlur = 12 * dpr;
+    sheet.lineWidth = 2 * dpr;
+    sheet.stroke(s.area);
+    sheet.globalCompositeOperation = "destination-out";
+    sheet.shadowBlur = 0;
+    sheet.shadowColor = "transparent";
+    sheet.fillStyle = "#000000";
+    sheet.fill(s.area);
+    sheet.restore();
+    ctx.drawImage(sheet.canvas, 0, 0);
+  }
+  const stroke = (color: string, width: number, path: Path2D, dash: number[] = []) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.setLineDash(dash);
+    ctx.stroke(path);
+  };
+  ctx.save();
+  if (s.many) {
+    // faint, or there would be nothing else to see
+    ctx.globalAlpha = 0.5;
+    stroke(accent, line, s.frame, [3 * dpr, 3 * dpr]);
+  } else {
+    // on a dim line, and that on the opposite shade: seen on every colour
+    ctx.globalAlpha = 0.6;
+    stroke(onAccentHex(), line + 1.5 * dpr, s.frame);
+    ctx.globalAlpha = 0.35;
+    stroke(accent, line, s.frame);
+    ctx.globalAlpha = 1;
+    stroke(accent, line, s.frame, [7 * dpr, 5 * dpr]);
+  }
+  ctx.globalAlpha = 1;
+  ctx.clip(s.strips);
+  stroke(accent, line, s.frame);
+  ctx.restore();
+  ctx.save();
+  ctx.clip(s.area);
+  stroke(accent, 1.5 * dpr, s.strips);
+  ctx.restore();
+}
+
+/** The words in the blocks, on a ground of their own. */
+export const CHIP_FONT = (dpr: number): string => `500 ${11 * dpr}px ${tokens.font.family.ui}`;
+function paintChips(ctx: Ctx, s: InsideSet, dpr: number): void {
+  const C = palette().color;
+  ctx.save();
+  ctx.font = CHIP_FONT(dpr);
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  for (const c of s.chips) {
+    ctx.beginPath();
+    ctx.roundRect(c.x, c.y, c.w, c.h, 5 * dpr);
+    ctx.fillStyle = C.bg.raised;
+    ctx.fill();
+    ctx.strokeStyle = accentHex();
+    ctx.lineWidth = dpr;
+    ctx.stroke();
+    ctx.fillStyle = C.text.primary;
+    ctx.fillText(said(c.text), c.x + 7 * dpr, c.y + c.h / 2 + 0.5 * dpr);
+  }
   ctx.restore();
 }
 

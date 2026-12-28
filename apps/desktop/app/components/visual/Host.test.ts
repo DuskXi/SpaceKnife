@@ -32,8 +32,6 @@ vi.mock("@/visual/overlays", () => ({
   trailMark: () => null,
   drawBreath: vi.fn(),
   drawClassMark: vi.fn(),
-  drawInside: vi.fn(),
-  insideRows: () => [],
   drawFlash: () => false,
   drawTrail: () => [],
   drawTrash: vi.fn(),
@@ -235,6 +233,41 @@ describe("Host", () => {
       putView(f, { hint: { generation: 1, nodes: [7] } });
       await nextTick();
       expect([canvas.width, layer().exists()]).toEqual([1000, false]);
+      host.unmount();
+    } finally {
+      component.geometry = was;
+    }
+  });
+
+  it("says in the corner what is in a block without room for it, and not over that block", async () => {
+    vi.stubGlobal("Path2D", class extends PathRecorder {});
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1000);
+    const ctx = new Proxy({}, { get: (_t, k) => (k === "measureText" ? (s: string) => ({ width: s.length * 6 }) : () => undefined), set: () => true });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(ctx as never);
+    const was = component.geometry;
+    component.geometry = treemapGeometry as never;
+    try {
+      const block = (key: number, geo: [number, number, number, number]) => ({ key, node: key, parent: -1, kind: 2, depth: 1, geo, size: 1n, name: `d${key}` });
+      const f = encodeFrame<RectFrame>("drawlist.v1", [block(7, [0, 560, 60, 40]), block(8, [200, 0, 400, 300])], { width: 1000, height: 600, generation: 1 }).frame;
+      const inside = [{ node: 7, part: 0.3, label: "<b>a</b>.bin · 1 GB" }, { node: 8, part: 0.2, label: "b.bin · 2 GB" }];
+      putView(f, { hint: { generation: 1, nodes: [], inside, by: "AI" } });
+      const host = mount(Host, { props: { viewId: VIEW } });
+      await nextTick();
+      await nextTick();
+      const corner = () => host.find<HTMLElement>(".mark-from");
+      const plain = () => corner().findAll("span").map((x) => [x.classes()[0], x.text().replace(/[\u2068\u2069]/g, "")]);
+      expect(plain()).toEqual([["sr-only", "里面：b.bin · 2 GB"], ["mark-what", "d7 里面：<b>a</b>.bin · 1 GB"]]); // the other one stands in its block
+      expect(corner().text()).toContain("条纹铺了多少就占多少");
+      expect([corner().element.style.left, corner().element.style.right]).toEqual(["auto", "8px"]);
+      // as it was told before: only where
+      putView(f, { hint: { generation: 1, nodes: [], inside: [8], by: "AI" } });
+      await nextTick();
+      await nextTick();
+      expect(corner().text()).toBe("插件「AI」指着的在虚线框里面，没有单独画出来");
+      expect(corner().element.style.left).toBe("8px");
+      putView(f, {});
+      await nextTick();
+      expect(corner().exists()).toBe(false);
       host.unmount();
     } finally {
       component.geometry = was;

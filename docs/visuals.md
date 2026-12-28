@@ -211,6 +211,7 @@ interface VisualGeometry<F> {                 // 纯函数，物理像素
   anchor(f, hit, "label" | "tag" | "badge"): Pt | null;
   box(f, hit): { major, minor };              // 长边和短边：呼吸挑选、最小尺寸、排序
   path(f, hit, inset, out: PathSink): boolean;// 轮廓，正 inset 向内收
+  slice(f, hit, part, least, out): boolean;   // 这一行面积的 part（0–1），沿自己的方向从一头切；至少 least 像素长
   filled(f, row): boolean;                    // 有自己的填充（对比色阶只算这些）
 }
 interface VisualInstance<F> {
@@ -235,7 +236,7 @@ interface VisualInstance<F> {
 
 **一致性测试**（`visual/testing/conformance.ts` 的 `checkGeometry`，每个组件在它的样例场景上跑）：
 
-- 短边 ≥ 4 px 的每一行（以及有 `info.root` 时的缩放根）：标签锚点不为 null；锚点处的 `hitTest` 是这一行或它的子孙（缩放根为 `HIT_ROOT`）；`bounds` 包含标签、标记和角标锚点；`path` 为真，轮廓上的点在 `bounds` 内（容差 1 px）。
+- 短边 ≥ 4 px 的每一行（以及有 `info.root` 时的缩放根）：标签锚点不为 null；锚点处的 `hitTest` 是这一行或它的子孙（缩放根为 `HIT_ROOT`）；`bounds` 包含标签、标记和角标锚点；`path` 为真，轮廓上的点在 `bounds` 内（容差 1 px）；`slice` 切出的面积和要的比例相差不到 6%，在 `bounds` 内，切到 1 就是整个。
 - 画布外的点给 `HIT_NONE`；`HIT_NONE` 没有 bounds、锚点和轮廓；空帧不抛异常。
 - 几何列的长度等于行数，组件的布局与帧相同。
 
