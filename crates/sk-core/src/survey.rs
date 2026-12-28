@@ -12,8 +12,10 @@
 //! Nothing here is code of whoever asks: sets and tables are data, checked and limited where they
 //! come in (sk-server, tools/survey.rs).
 
+use std::cell::OnceCell;
 use std::collections::{BinaryHeap, HashMap};
 use std::hash::{BuildHasherDefault, Hasher};
+use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 
@@ -23,11 +25,12 @@ use sk_store::{Flags, Kind, NodeId, Nodes};
 
 use crate::aside::{self, Stop};
 use crate::filter::engine::Order;
-use crate::filter::{FilterContext, Glob, evaluate_query};
+use crate::filter::{FilterContext, Glob, evaluate_query, glob_of_ext};
+use crate::insights::RuleSet;
 use crate::layout::basis::Classes;
 
 pub const MAX_SETS: usize = 32;
-pub const MAX_LISTS: usize = 128;
+pub const MAX_LISTS: usize = 256;
 /// Members of all sets together.
 pub const MAX_MEMBERS: usize = 1_000_000;
 /// Names that meet a condition.
@@ -36,60 +39,128 @@ const MAX_HITS: usize = 4_000_000;
 const MAX_GROUPS: usize = 250_000;
 const MAX_BYTES: usize = 512 << 20;
 /// Pairs of a set and what is left out of it, in all tables.
-pub const MAX_VIEWS: usize = 16;
+pub const MAX_VIEWS: usize = 24;
 const NONE: u32 = u32::MAX;
 const CHUNK: usize = 1 << 15;
 
 // ------------------------------------------------------------------ what is asked
 
-/// Names, any of them: `node_modules`, `*.sln`; ASCII letters in either case.
+/// Names, any of them: `node_modules`, `*.sln`; `CMakeFiles/` is a folder's only.
 #[derive(Clone, Debug, Default)]
 pub struct Names {
-    literal: Vec<Vec<u8>>,
-    globs: Vec<Glob>,
+    literal: Vec<(Vec<u8>, bool)>,
+    /// of `*.sln`: `sln`
+    exts: Vec<(Vec<u8>, bool)>,
+    globs: Vec<(Glob, bool)>,
+    /// the letters count as they are (else ASCII letters in either case)
+    exact: bool,
 }
 
 impl Names {
-    pub fn new<S: AsRef<str>>(all: &[S]) -> Names {
-        let mut out = Names::default();
+    pub fn new<S: AsRef<str>>(all: &[S], exact: bool) -> Names {
+        let mut out = Names {
+            exact,
+            ..Names::default()
+        };
         for p in all.iter().map(AsRef::as_ref) {
-            match p.contains(['*', '?', '\\']) || !p.is_ascii() {
-                true => out.globs.push(Glob::new(p)),
-                false => out.literal.push(p.to_ascii_lowercase().into_bytes()),
+            let (p, folder) = p.strip_suffix('/').map_or((p, false), |p| (p, true));
+            if let Some(ext) = glob_of_ext(p).filter(|x| exact || x.is_ascii()) {
+                out.exts.push((folded(ext.as_bytes(), exact), folder));
+            } else if p.contains(['*', '?', '\\']) || !exact && !p.is_ascii() {
+                out.globs.push((Glob::name(p, exact), folder));
+            } else {
+                out.literal.push((folded(p.as_bytes(), exact), folder));
             }
         }
         out
     }
 
-    pub fn matches(&self, name: &[u8]) -> bool {
-        self.literal.iter().any(|l| name.eq_ignore_ascii_case(l))
-            || self.globs.iter().any(|g| g.matches(name))
+    pub fn matches(&self, name: &[u8], folder: bool) -> bool {
+        let is = |l: &[u8]| match self.exact {
+            true => name == l,
+            false => name.eq_ignore_ascii_case(l),
+        };
+        let is_ext = |l: &[u8]| match self.exact {
+            true => ext_of(name) == Some(l),
+            false => ext_of(name).is_some_and(|x| x.eq_ignore_ascii_case(l)),
+        };
+        self.literal.iter().any(|(l, f)| (folder || !f) && is(l))
+            || self.exts.iter().any(|(l, f)| (folder || !f) && is_ext(l))
+            || self
+                .globs
+                .iter()
+                .any(|(g, f)| (folder || !f) && g.matches(name))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.literal.is_empty() && self.exts.is_empty() && self.globs.is_empty()
     }
 }
 
-/// Conditions on one item, all of which hold. Lists of names are numbers into [`Survey::lists`].
+/// What is after the last dot.
+fn ext_of(name: &[u8]) -> Option<&[u8]> {
+    let dot = name.iter().rposition(|b| *b == b'.')?;
+    Some(&name[dot + 1..])
+}
+
+fn folded(name: &[u8], exact: bool) -> Vec<u8> {
+    match exact {
+        true => name.to_vec(),
+        false => name.to_ascii_lowercase(),
+    }
+}
+
+/// Whether the names of a scan are told apart by the case of their letters: those of a system
+/// whose paths start with `/`.
+pub fn is_exact(nodes: &Nodes) -> bool {
+    let mut roots = nodes.roots();
+    roots
+        .next()
+        .is_some_and(|r| nodes.name_bytes(r).starts_with(b"/"))
+}
+
+/// The end of a path, or all of it below the drive: a name for each folder and the item.
+#[derive(Clone, Debug, Default)]
+pub struct Path {
+    pub whole: bool,
+    pub parts: Vec<Names>,
+}
+
+/// What a file or folder has to be; what is not given doesn't matter. Lists are numbers in
+/// [`Survey::lists`], `*_set` are bits of sets, of which only what they say of the item itself
+/// counts, not `within`, `not_in` and `directly_in`.
 #[derive(Clone, Debug, Default)]
 pub struct Is {
     pub name: Option<usize>,
-    /// it lies in folders of these names, the last one its parent (lower case)
-    pub below: Vec<Vec<u8>>,
-    /// directly in it is one of these; none of these
+    pub name_none: Option<usize>,
+    /// one of these
+    pub path: Vec<Path>,
+    /// none of these
+    pub path_none: Vec<Path>,
+    /// directly in it: one of the names, each of them, none of them, a member of one of the sets
     pub has: Option<usize>,
+    pub has_all: Vec<usize>,
     pub has_none: Option<usize>,
-    /// the same of the folder that it is in
+    pub has_set: u32,
+    /// the same for what lies in the same folder as it
     pub beside: Option<usize>,
+    pub beside_all: Vec<usize>,
     pub beside_none: Option<usize>,
-    /// so many levels below the scope
+    pub beside_set: u32,
+    /// levels below the scope
     pub level: Option<u32>,
-    /// allocated bytes, of a folder all in it
+    /// bytes on disk
     pub least: Option<i64>,
     pub most: Option<i64>,
-    /// modified, unix seconds: at or after, before
+    /// modified at or after, before (unix seconds)
     pub after: Option<i64>,
     pub before: Option<i64>,
     pub class: Option<u8>,
-    /// a file that this one of [`Survey::filters`] matches
+    /// a file that one of [`Survey::filters`] matches
     pub filter: Option<usize>,
+    /// bits of [`crate::insights::Word`]; 0: it doesn't matter
+    pub rule: u8,
+    pub rule_none: u8,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -100,15 +171,26 @@ pub struct Set {
     /// one of these as well, when there are any
     pub any: Vec<Is>,
     /// bits of sets: it lies in a member of one of these; of none of these (itself: only the
-    /// outermost are members)
+    /// outermost are members); directly in a member of one of these
     pub within: u32,
     pub not_in: u32,
+    pub directly_in: u32,
+}
+
+impl Set {
+    /// The sets that have to be known before this one.
+    pub fn needs(&self) -> u32 {
+        let of = |is: &Is| is.has_set | is.beside_set;
+        self.any.iter().fold(of(&self.all), |b, is| b | of(is))
+    }
 }
 
 /// The files in something, without those in members of some sets (bits).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Measure {
     pub without: u32,
+    /// only files in members of one of these sets
+    pub within: u32,
     /// only files that this filter matches
     pub filter: Option<usize>,
     /// so many of the files written last, and of the largest
@@ -127,24 +209,32 @@ pub enum Key {
     Member(usize),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Sort {
+    #[default]
     Alloc,
     Name,
     Modified,
 }
 
+/// A row for each member of a set.
+#[derive(Clone, Debug, Default)]
+pub struct Members {
+    pub of: usize,
+    /// the nearest member of these that each is in (or is)
+    pub owners: Vec<usize>,
+    pub measures: Vec<Measure>,
+    /// how many members of these lie in each, at any depth, and which is the first
+    pub holding: Vec<usize>,
+    /// only those that a member of this set lies in; that none lies in
+    pub owning: Option<usize>,
+    pub owning_none: Option<usize>,
+    pub sort: Sort,
+}
+
 #[derive(Clone, Debug)]
 pub enum Rows {
-    /// a row for each member of a set, with the nearest member of others that each is in (or is)
-    Members {
-        of: usize,
-        owners: Vec<usize>,
-        measures: Vec<Measure>,
-        /// only those that a member of this set belongs to
-        owning: Option<usize>,
-        sort: Sort,
-    },
+    Members(Members),
     /// a row for each value of these, over all files of the scope
     Groups {
         by: Vec<Key>,
@@ -155,7 +245,8 @@ pub enum Rows {
 
 #[derive(Default)]
 pub struct Survey {
-    /// 0: all of the scan
+    /// 0: all of the scan. What it lies in counts for `owners`, `within` and `not_in`, and is in no
+    /// row
     pub scope: NodeId,
     pub lists: Vec<Names>,
     pub sets: Vec<Set>,
@@ -170,124 +261,216 @@ impl Survey {
     pub fn views(&self) -> usize {
         let mut v = Views::default();
         for t in &self.tables {
-            match t {
-                Rows::Members {
-                    of,
-                    owners,
-                    measures,
-                    owning,
-                    ..
-                } => {
-                    for m in measures {
-                        v.of(*of, m.without);
-                    }
-                    for o in owners {
-                        v.of(*o, 0);
-                    }
-                    if owning.is_some() {
-                        v.of(*of, 0);
-                    }
-                }
-                Rows::Groups { by, .. } => {
-                    for k in by {
-                        if let Key::Member(set) = k {
-                            v.of(*set, 0);
-                        }
-                    }
-                }
-            }
+            v.of_table(t);
         }
         v.0.len()
+    }
+
+    /// The sets in the order in which they can be worked out, those that need no other of a round
+    /// together; None: they need each other in a circle.
+    pub fn rounds(&self) -> Option<Vec<u32>> {
+        let all = ((1u64 << self.sets.len()) - 1) as u32;
+        let (mut known, mut out) = (0u32, Vec::new());
+        while known != all {
+            let sets = self.sets.iter().enumerate();
+            let next = sets
+                .filter(|(k, s)| known & (1 << k) == 0 && s.needs() & !known == 0)
+                .fold(0, |b, (k, _)| b | 1 << k);
+            if next == 0 {
+                return None;
+            }
+            known |= next;
+            out.push(next);
+        }
+        Some(out)
     }
 }
 
 // ------------------------------------------------------------------ what comes of it
 
-#[derive(Clone, Debug, Default, PartialEq)]
+/// How much is in something.
+#[derive(Clone, Debug, Default)]
 pub struct Sum {
     pub files: u64,
+    /// a file with several hard links counts once
     pub size: i64,
     pub alloc: i64,
     /// folders in it that could not be read
     pub unread: u32,
-    /// (modified, file) of the newest and the oldest whose time is known
+    /// when the files in it were modified: the first and the last, with the file
     pub first: Option<(u32, NodeId)>,
     pub last: Option<(u32, NodeId)>,
-    /// (modified, file), newest first; (allocated bytes, file), largest first
+    /// (time, file), (bytes on disk, file)
     pub newest: Vec<(i64, NodeId)>,
     pub largest: Vec<(i64, NodeId)>,
-    /// (class, files, allocated bytes), largest first
+    /// (class, files, bytes on disk), the largest first
     pub classes: Vec<(u8, u64, i64)>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Row {
-    /// of members; of groups [`NONE`]
+    /// of a table of members
     pub node: NodeId,
-    /// of groups: a class, an extension's number, a year, months since year 0, a member
-    pub keys: Vec<i64>,
+    /// the first of [`Set::any`] that it is
+    pub alternative: Option<usize>,
     pub owners: Vec<Option<NodeId>>,
+    /// how many lie in it, and the first
+    pub holding: Vec<(u32, Option<NodeId>)>,
+    /// of a table of groups
+    pub keys: Vec<i64>,
+    /// one for each measure
     pub sums: Vec<Sum>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct Table {
-    /// how many there are; `rows` are the first [`Survey::keep`] of them
+    /// with those beyond [`Survey::keep`]
     pub total: usize,
     pub rows: Vec<Row>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Refused {
-    /// more names meet a condition, or more items are of the sets, than can be worked with
+    /// too many members, groups or names that meet a condition
     TooMany,
 }
 
-// ------------------------------------------------------------------ passes
+// ------------------------------------------------------------------ names
 
+/// Hashes the numbers of nodes: they are spread well enough by one multiplication.
 #[derive(Default)]
 struct IdHash(u64);
 impl Hasher for IdHash {
-    fn finish(&self) -> u64 {
-        self.0
-    }
     fn write(&mut self, bytes: &[u8]) {
-        for b in bytes {
-            self.0 = (self.0 ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3);
-        }
+        bytes.iter().for_each(|b| self.write_u32(u32::from(*b)));
     }
-    fn write_u32(&mut self, n: u32) {
-        self.0 = u64::from(n)
-            .wrapping_mul(0x9e37_79b9_7f4a_7c15)
-            .rotate_left(29);
+    fn write_u32(&mut self, v: u32) {
+        self.0 = (self.0 ^ u64::from(v)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 32)
     }
 }
 type ById<T> = HashMap<NodeId, T, BuildHasherDefault<IdHash>>;
 
-/// Which lists of names an item's own name is in, and what lies directly in a folder.
+/// Numbers of lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Bits([u64; MAX_LISTS / 64]);
+impl Bits {
+    fn one(i: usize) -> Bits {
+        let mut b = Bits::default();
+        b.0[i / 64] = 1 << (i % 64);
+        b
+    }
+    fn add(&mut self, o: Bits) {
+        for (a, b) in self.0.iter_mut().zip(o.0) {
+            *a |= b;
+        }
+    }
+    fn has(&self, i: usize) -> bool {
+        self.0[i / 64] & (1 << (i % 64)) != 0
+    }
+    fn none(&self) -> bool {
+        self.0 == [0; MAX_LISTS / 64]
+    }
+}
+
+/// Which lists have the name of an item, and the name of something directly in it.
 struct Hits {
-    own: ById<u128>,
-    inside: ById<u128>,
+    own: ById<Bits>,
+    inside: ById<Bits>,
 }
 
 fn is_gone(nodes: &Nodes, i: usize) -> bool {
     nodes.flags_col()[i].load(Relaxed) & Flags::GONE.bits() != 0
 }
 
-fn hits(nodes: &Nodes, lists: &[Names], stop: &Stop) -> Result<Hits, Refused> {
-    let mut exact: HashMap<&[u8], u128> = HashMap::new();
-    let mut lens = 0u64; // lengths there are, so that most names are not looked up at all
-    let mut globs: Vec<(&Glob, u128)> = Vec::new();
-    for (i, l) in lists.iter().enumerate() {
-        for name in &l.literal {
-            *exact.entry(name).or_default() |= 1 << i;
-            lens |= 1 << name.len().min(63);
+/// The names of an item and of the folders it is in, from the item up, to the drive.
+struct Up<'a> {
+    nodes: &'a Nodes,
+    at: Option<NodeId>,
+    /// of the name of the scan's root, which is a path
+    rest: &'a [u8],
+}
+
+impl<'a> Up<'a> {
+    fn from(nodes: &'a Nodes, i: NodeId) -> Up<'a> {
+        Up {
+            nodes,
+            at: Some(i),
+            rest: &[],
         }
-        globs.extend(l.globs.iter().map(|g| (g, 1u128 << i)));
     }
+}
+
+impl<'a> Iterator for Up<'a> {
+    type Item = &'a [u8];
+    fn next(&mut self) -> Option<&'a [u8]> {
+        if let Some(i) = self.at {
+            let name = self.nodes.name_bytes(i);
+            let p = self.nodes.parent(i);
+            if p > 0 {
+                self.at = Some(p as NodeId);
+                return Some(name);
+            }
+            (self.at, self.rest) = (None, name);
+        }
+        let posix = self.rest.starts_with(b"/");
+        let sep = |b: &u8| *b == b'/' || !posix && *b == b'\\';
+        let end = self.rest.iter().rposition(|b| !sep(b))? + 1;
+        let start = self.rest[..end].iter().rposition(sep).map_or(0, |k| k + 1);
+        let name = &self.rest[start..end];
+        // (the first one keeps the `/`: what is left still tells which system it is of)
+        self.rest = &self.rest[..start];
+        Some(name)
+    }
+}
+
+/// Names as they are written, each with the lists it is in: for files and folders, for folders only.
+#[derive(Default)]
+struct Lookup<'a> {
+    all: HashMap<&'a [u8], [Bits; 2]>,
+    /// lengths there are, so that most names are not looked up at all
+    lens: u64,
+}
+
+impl<'a> Lookup<'a> {
+    fn put(&mut self, name: &'a [u8], folder: bool, list: usize) {
+        self.all.entry(name).or_default()[usize::from(folder)].add(Bits::one(list));
+        self.lens |= 1 << name.len().min(63);
+    }
+
+    fn find(&self, name: &[u8], exact: bool, folder: bool, low: &mut Vec<u8>, to: &mut Bits) {
+        if self.lens & (1 << name.len().min(63)) == 0 {
+            return;
+        }
+        low.clear();
+        low.extend_from_slice(name);
+        if !exact {
+            low.make_ascii_lowercase();
+        }
+        if let Some([any, folders]) = self.all.get(low.as_slice()) {
+            to.add(*any);
+            if folder {
+                to.add(*folders);
+            }
+        }
+    }
+}
+
+fn hits(nodes: &Nodes, lists: &[Names], stop: &Stop) -> Result<Hits, Refused> {
+    let mut names = Lookup::default();
+    let mut exts = Lookup::default();
+    let mut globs: Vec<(&Glob, bool, usize)> = Vec::new();
+    for (i, l) in lists.iter().enumerate() {
+        l.literal.iter().for_each(|(x, f)| names.put(x, *f, i));
+        l.exts.iter().for_each(|(x, f)| exts.put(x, *f, i));
+        globs.extend(l.globs.iter().map(|(g, folder)| (g, *folder, i)));
+    }
+    let exact = lists.first().is_some_and(|l| l.exact);
     let n = nodes.len();
     let count = AtomicUsize::new(0);
-    let found: Vec<Vec<(NodeId, u128)>> = (0..n.div_ceil(CHUNK))
+    let found: Vec<Vec<(NodeId, Bits)>> = (0..n.div_ceil(CHUNK))
         .into_par_iter()
         .map(|c| {
             stop.check();
@@ -296,20 +479,23 @@ fn hits(nodes: &Nodes, lists: &[Names], stop: &Stop) -> Result<Hits, Refused> {
                 return out;
             }
             let mut low = Vec::with_capacity(64);
-            for i in c * CHUNK..((c + 1) * CHUNK).min(n) {
-                let name = nodes.name_bytes(i as NodeId);
-                let mut bits = 0;
-                if lens & (1 << name.len().min(63)) != 0 {
-                    low.clear();
-                    low.extend(name.iter().map(u8::to_ascii_lowercase));
-                    bits = exact.get(low.as_slice()).copied().unwrap_or(0);
+            for i in (c * CHUNK).max(1)..((c + 1) * CHUNK).min(n) {
+                let mut name = nodes.name_bytes(i as NodeId);
+                if nodes.parent(i as NodeId) == 0 {
+                    name = Up::from(nodes, i as NodeId).next().unwrap_or(name);
                 }
-                for (g, bit) in &globs {
-                    if bits & bit == 0 && g.matches(name) {
-                        bits |= bit;
+                let folder = nodes.is_dir(i as NodeId);
+                let mut bits = Bits::default();
+                names.find(name, exact, folder, &mut low, &mut bits);
+                if let Some(ext) = ext_of(name) {
+                    exts.find(ext, exact, folder, &mut low, &mut bits);
+                }
+                for (g, folders, list) in &globs {
+                    if (folder || !folders) && !bits.has(*list) && g.matches(name) {
+                        bits.add(Bits::one(*list));
                     }
                 }
-                if bits != 0 && !is_gone(nodes, i) {
+                if !bits.none() && !is_gone(nodes, i) {
                     out.push((i as NodeId, bits));
                 }
             }
@@ -329,135 +515,198 @@ fn hits(nodes: &Nodes, lists: &[Names], stop: &Stop) -> Result<Hits, Refused> {
         out.own.insert(i, bits);
         let p = nodes.parent(i);
         if p > 0 {
-            *out.inside.entry(p as NodeId).or_default() |= bits;
+            out.inside.entry(p as NodeId).or_default().add(bits);
         }
     }
     Ok(out)
 }
 
+// ------------------------------------------------------------------ what each is
+
 struct Facts<'a> {
     nodes: &'a Nodes,
     hits: Hits,
+    /// for each folder: the sets that something directly in it may be of
+    sets_in: ById<u32>,
     classes: Option<&'a Classes>,
     filters: &'a [Vec<bool>],
+    rules: Option<Arc<RuleSet>>,
     top: u32,
 }
 
+/// What is looked up of an item once for all conditions.
+struct Seen {
+    own: Bits,
+    inside: Bits,
+    beside: Bits,
+    sets_in: u32,
+    sets_beside: u32,
+    word: OnceCell<u8>,
+}
+
 impl Facts<'_> {
-    fn holds(&self, is: &Is, i: NodeId) -> bool {
+    fn see(&self, i: NodeId) -> Seen {
+        let up = self.nodes.parent(i).max(0) as NodeId;
+        let of = |map: &ById<Bits>, id| map.get(&id).copied().unwrap_or_default();
+        Seen {
+            own: of(&self.hits.own, i),
+            inside: of(&self.hits.inside, i),
+            beside: of(&self.hits.inside, up),
+            sets_in: self.sets_in.get(&i).copied().unwrap_or(0),
+            sets_beside: self.sets_in.get(&up).copied().unwrap_or(0),
+            word: OnceCell::new(),
+        }
+    }
+
+    fn holds(&self, is: &Is, i: NodeId, seen: &Seen) -> bool {
         let n = self.nodes;
-        let of = |map: &ById<u128>, id: NodeId, list: usize| {
-            map.get(&id).is_some_and(|b| b & (1 << list) != 0)
+        let time = || i64::from(n.mtime(i));
+        let word = || {
+            let of = |r: &Arc<RuleSet>| r.word_on(n, i).map_or(0, |w| w as u8);
+            *seen.word.get_or_init(|| self.rules.as_ref().map_or(0, of))
         };
-        let up = n.parent(i).max(0) as NodeId;
-        let time = i64::from(n.mtime(i));
-        is.name.is_none_or(|l| of(&self.hits.own, i, l))
-            && is.has.is_none_or(|l| of(&self.hits.inside, i, l))
-            && !is.has_none.is_some_and(|l| of(&self.hits.inside, i, l))
-            && is.beside.is_none_or(|l| of(&self.hits.inside, up, l))
-            && !is.beside_none.is_some_and(|l| of(&self.hits.inside, up, l))
+        let path = |p: &Path| {
+            let mut up = Up::from(n, i);
+            let mut parts = p.parts.iter().rev();
+            // (of a file only its own name can be one)
+            let own = parts.next().zip(up.next());
+            own.is_none_or(|(p, name)| p.matches(name, n.is_dir(i)))
+                && parts.all(|p| up.next().is_some_and(|name| p.matches(name, true)))
+                && (!p.whole
+                    || up
+                        .next()
+                        .is_none_or(|x| x.ends_with(b":") && up.next().is_none()))
+        };
+        is.name.is_none_or(|l| seen.own.has(l))
+            && !is.name_none.is_some_and(|l| seen.own.has(l))
+            && is.has.is_none_or(|l| seen.inside.has(l))
+            && is.has_all.iter().all(|l| seen.inside.has(*l))
+            && !is.has_none.is_some_and(|l| seen.inside.has(l))
+            && (is.has_set == 0 || is.has_set & seen.sets_in != 0)
+            && is.beside.is_none_or(|l| seen.beside.has(l))
+            && is.beside_all.iter().all(|l| seen.beside.has(*l))
+            && !is.beside_none.is_some_and(|l| seen.beside.has(l))
+            && (is.beside_set == 0 || is.beside_set & seen.sets_beside != 0)
             && is
                 .level
                 .is_none_or(|l| u32::from(n.depth(i)).checked_sub(self.top) == Some(l))
             && is.least.is_none_or(|b| n.effective_size(i).1 >= b)
             && is.most.is_none_or(|b| n.effective_size(i).1 <= b)
-            && is.after.is_none_or(|t| time >= t && time > 0)
-            && is.before.is_none_or(|t| time < t && time > 0)
+            && is.after.is_none_or(|t| time() >= t && time() > 0)
+            && is.before.is_none_or(|t| time() < t && time() > 0)
             && is
                 .class
                 .is_none_or(|c| self.classes.is_some_and(|k| k.cls_of(n, i) == c))
             && is
                 .filter
-                .is_none_or(|f| self.filters[f].get(i as usize).copied().unwrap_or(false))
-            && self.is_below(&is.below, i)
-    }
-
-    fn is_below(&self, names: &[Vec<u8>], i: NodeId) -> bool {
-        let mut at = i;
-        names.iter().rev().all(|name| {
-            let p = self.nodes.parent(at);
-            if p <= 0 {
-                return false;
-            }
-            at = p as NodeId;
-            self.nodes.name_bytes(at).eq_ignore_ascii_case(name)
-        })
+                .is_none_or(|f| self.filters[f].get(i as usize) == Some(&true))
+            && (is.path.is_empty() || is.path.iter().any(path))
+            && !is.path_none.iter().any(path)
+            && (is.rule == 0 || is.rule & word() != 0)
+            && (is.rule_none == 0 || is.rule_none & word() == 0)
     }
 
     /// As far as the item itself tells.
-    fn is_one(&self, s: &Set, i: NodeId) -> bool {
+    fn is_one(&self, s: &Set, i: NodeId, seen: &Seen) -> bool {
         let fits = if self.nodes.is_dir(i) {
             s.folders
         } else {
             s.files
         };
-        fits && self.holds(&s.all, i)
-            && (s.any.is_empty() || s.any.iter().any(|a| self.holds(a, i)))
+        fits && self.holds(&s.all, i, seen)
+            && (s.any.is_empty() || s.any.iter().any(|a| self.holds(a, i, seen)))
+    }
+
+    /// The first of a set's alternatives that a member is.
+    fn alternative(&self, s: &Set, i: NodeId) -> Option<usize> {
+        let seen = self.see(i);
+        s.any.iter().position(|a| self.holds(a, i, &seen))
     }
 
     /// Bits of the sets that an item may be of, for all that may be of any.
-    fn candidates(&self, sets: &[Set], stop: &Stop) -> Result<ById<u32>, Refused> {
+    fn candidates(
+        &mut self,
+        sets: &[Set],
+        rounds: &[u32],
+        stop: &Stop,
+    ) -> Result<ById<u32>, Refused> {
         // the names, or what lies in it, lead to those of most sets; the others look at everything
-        let by_name = |is: &Is| is.name.is_some() || is.has.is_some();
-        let led = |s: &Set| by_name(&s.all) || !s.any.is_empty() && s.any.iter().all(by_name);
-        let (mut near, mut far) = (0u32, 0u32);
-        for (k, s) in sets.iter().enumerate() {
-            *(if led(s) { &mut near } else { &mut far }) |= 1 << k;
-        }
-        let test = |i: NodeId, of: u32| -> u32 {
-            let bits = (0..sets.len()).filter(|k| of & (1 << k) != 0);
-            bits.filter(|k| self.is_one(&sets[*k], i))
-                .fold(0, |b, k| b | 1 << k)
+        let led_by = |is: &Is| {
+            is.name.is_some() || is.has.is_some() || !is.has_all.is_empty() || is.has_set != 0
         };
+        let led = |s: &Set| led_by(&s.all) || !s.any.is_empty() && s.any.iter().all(led_by);
+        let needed = sets.iter().fold(0, |b, s| b | s.needs());
         let mut out: ById<u32> = ById::default();
-        let mut put = |i: NodeId, bits: u32| {
-            if bits != 0 {
-                *out.entry(i).or_default() |= bits;
-            }
-            out.len() <= MAX_MEMBERS
-        };
-        if near != 0 {
-            for (round, i) in self
-                .hits
-                .own
-                .keys()
-                .chain(self.hits.inside.keys())
-                .enumerate()
-            {
-                stop.check_at(round);
-                if !put(*i, test(*i, near)) {
-                    return Err(Refused::TooMany);
+        for round in rounds {
+            let (mut near, mut far) = (Vec::new(), Vec::new());
+            for (k, s) in sets.iter().enumerate() {
+                if round & (1 << k) != 0 {
+                    let to = if led(s) { &mut near } else { &mut far };
+                    to.push((1u32 << k, s));
                 }
             }
-        }
-        if far != 0 {
-            let n = self.nodes.len();
-            let found: Vec<Vec<(NodeId, u32)>> = (0..n.div_ceil(CHUNK))
-                .into_par_iter()
-                .map(|c| {
-                    stop.check();
-                    (c * CHUNK..((c + 1) * CHUNK).min(n))
-                        .filter(|i| *i > 0 && !is_gone(self.nodes, *i))
-                        .map(|i| (i as NodeId, test(i as NodeId, far)))
-                        .filter(|x| x.1 != 0)
-                        .collect()
-                })
-                .collect();
+            let test = |i: NodeId, of: &[(u32, &Set)]| -> u32 {
+                let seen = self.see(i);
+                let all = of.iter().filter(|(_, s)| self.is_one(s, i, &seen));
+                all.fold(0, |b, (bit, _)| b | bit)
+            };
+            let count = AtomicUsize::new(0);
+            let some = |ids: &mut dyn Iterator<Item = NodeId>, of: &[(u32, &Set)]| {
+                stop.check();
+                let mut found = Vec::new();
+                if count.load(Relaxed) <= MAX_MEMBERS {
+                    found.extend(ids.map(|i| (i, test(i, of))).filter(|x| x.1 != 0));
+                    count.fetch_add(found.len(), Relaxed);
+                }
+                found
+            };
+            let mut found: Vec<Vec<(NodeId, u32)>> = Vec::new();
+            if !near.is_empty() {
+                let (own, inside) = (&self.hits.own, &self.hits.inside);
+                let mut ids: Vec<NodeId> = own.keys().copied().collect();
+                ids.extend(inside.keys().filter(|i| !own.contains_key(i)));
+                let known = |i: &NodeId| own.contains_key(i) || inside.contains_key(i);
+                ids.extend(self.sets_in.keys().filter(|i| !known(i)));
+                let parts = ids.par_chunks(4096);
+                found.par_extend(parts.map(|p| some(&mut p.iter().copied(), &near)));
+            }
+            if !far.is_empty() {
+                let n = self.nodes.len();
+                let parts = (0..n.div_ceil(CHUNK)).into_par_iter().map(|c| {
+                    let all = (c * CHUNK).max(1)..((c + 1) * CHUNK).min(n);
+                    let there = all.filter(|i| !is_gone(self.nodes, *i));
+                    some(&mut there.map(|i| i as NodeId), &far)
+                });
+                found.par_extend(parts);
+            }
+            if count.into_inner() > MAX_MEMBERS {
+                return Err(Refused::TooMany);
+            }
             for (i, bits) in found.into_iter().flatten() {
-                if !put(i, bits) {
-                    return Err(Refused::TooMany);
+                *out.entry(i).or_default() |= bits;
+                let p = self.nodes.parent(i);
+                if bits & needed != 0 && p > 0 {
+                    *self.sets_in.entry(p as NodeId).or_default() |= bits & needed;
                 }
+            }
+            if out.len() > MAX_MEMBERS {
+                return Err(Refused::TooMany);
             }
         }
         Ok(out)
     }
 }
 
+// ------------------------------------------------------------------ what is in what
+
 /// Where a folder is, the same for all that lie in the same things.
 #[derive(Clone)]
 struct Place {
     /// the sets with a member that it is in, or is
     in_sets: u32,
+    /// the member that this place is of, and its sets
+    node: NodeId,
+    sets: u32,
     /// for each view: the nearest member (a number in [`Down::members`]) with nothing left out
     /// between; [`NONE`]
     near: [u32; MAX_VIEWS],
@@ -468,6 +717,8 @@ struct Member {
     sets: u32,
     /// the place it lies in
     at: u32,
+    /// the scope lies in it: what is in it was not all looked at
+    above: bool,
 }
 
 /// Every set that somebody asks the nearest member of, with what is left out on the way.
@@ -480,6 +731,29 @@ impl Views {
             self.0.push(v);
             self.0.len() - 1
         })
+    }
+
+    /// Those of a table: of each measure, each owner, and of the set itself.
+    fn of_table(&mut self, t: &Rows) -> (Vec<usize>, Vec<usize>, usize) {
+        match t {
+            Rows::Members(t) => {
+                let measures = t
+                    .measures
+                    .iter()
+                    .map(|m| self.of(t.of, m.without))
+                    .collect();
+                let owners = t.owners.iter().map(|o| self.of(*o, 0)).collect();
+                let holds = !t.holding.is_empty() || t.owning.or(t.owning_none).is_some();
+                (measures, owners, if holds { self.of(t.of, 0) } else { 0 })
+            }
+            Rows::Groups { by, .. } => {
+                let of = |k: &Key| match k {
+                    Key::Member(set) => self.of(*set, 0),
+                    _ => 0,
+                };
+                (Vec::new(), by.iter().map(of).collect(), 0)
+            }
+        }
     }
 }
 
@@ -498,46 +772,53 @@ struct Down<'a> {
 }
 
 impl Down<'_> {
-    /// `i` lies in the place `p`.
-    fn visit(&mut self, i: usize, p: u32, dir: bool) {
-        let mut mine = p;
-        if self.may[i / 64] & (1 << (i % 64)) != 0 {
-            let place = &self.places[p as usize];
-            let cand = self.cand[&(i as NodeId)];
-            let mut is = 0u32;
-            for (k, s) in self.sets.iter().enumerate() {
-                if cand & (1 << k) != 0
-                    && (s.within == 0 || place.in_sets & s.within != 0)
-                    && place.in_sets & s.not_in == 0
-                {
-                    is |= 1 << k;
-                }
-            }
-            if is != 0 {
-                let me = self.members.len() as u32;
-                if dir {
-                    let mut place = place.clone();
-                    place.in_sets |= is;
-                    for (near, (set, without)) in place.near.iter_mut().zip(self.views) {
-                        if is & (1 << set) != 0 {
-                            *near = me; // (left out itself, it still has what is in it)
-                        } else if is & without != 0 {
-                            *near = NONE;
-                        }
-                    }
-                    mine = self.places.len() as u32;
-                    self.places.push(place);
-                }
-                self.members.push(Member {
-                    node: i as NodeId,
-                    sets: is,
-                    at: p,
-                });
+    /// `i` lies in the place `p`; the place of what is in it.
+    fn visit(&mut self, i: usize, p: u32, up: i32, dir: bool, above: bool) -> u32 {
+        if self.may[i / 64] & (1 << (i % 64)) == 0 {
+            return p;
+        }
+        let place = &self.places[p as usize];
+        let directly = if i64::from(place.node) == i64::from(up) {
+            place.sets
+        } else {
+            0
+        };
+        let cand = self.cand[&(i as NodeId)];
+        let mut is = 0u32;
+        for (k, s) in self.sets.iter().enumerate() {
+            if cand & (1 << k) != 0
+                && (s.within == 0 || place.in_sets & s.within != 0)
+                && (s.directly_in == 0 || directly & s.directly_in != 0)
+                && place.in_sets & s.not_in == 0
+            {
+                is |= 1 << k;
             }
         }
-        if dir {
-            self.at[i] = mine;
+        if is == 0 {
+            return p;
         }
+        let me = self.members.len() as u32;
+        self.members.push(Member {
+            node: i as NodeId,
+            sets: is,
+            at: p,
+            above,
+        });
+        if !dir {
+            return p;
+        }
+        let mut place = place.clone();
+        place.in_sets |= is;
+        (place.node, place.sets) = (i as NodeId, is);
+        for (near, (set, without)) in place.near.iter_mut().zip(self.views) {
+            if is & (1 << set) != 0 {
+                *near = me; // (left out itself, it still has what is in it)
+            } else if is & without != 0 {
+                *near = NONE;
+            }
+        }
+        self.places.push(place);
+        self.places.len() as u32 - 1
     }
 
     fn go(&mut self, nodes: &Nodes, scope: usize, stop: &Stop) {
@@ -547,11 +828,20 @@ impl Down<'_> {
         }
         let (parents, kinds) = (nodes.parents(), nodes.kinds_raw());
         let is_dir = |i: usize| kinds[i] == Kind::Dir as u8;
-        if scope == 0 {
-            self.at[0] = 0; // above the roots of the scan: no folder of its own
-        } else {
-            self.visit(scope, 0, is_dir(scope));
+        let mut p = 0; // above the roots of the scan: no folder of its own
+        if scope != 0 {
+            let mut above = Vec::new();
+            let mut up = parents[scope];
+            while up > 0 {
+                above.push(up as usize);
+                up = parents[up as usize];
+            }
+            for i in above.into_iter().rev() {
+                p = self.visit(i, p, parents[i], true, true);
+            }
+            p = self.visit(scope, p, parents[scope], is_dir(scope), false);
         }
+        self.at[scope] = p;
         let mut round = 0usize;
         Order::of(nodes, n).down(n, |i| {
             stop.check_at(round);
@@ -559,7 +849,11 @@ impl Down<'_> {
             if parents[i] >= 0 && i != scope && i != 0 {
                 let up = self.at[parents[i] as usize];
                 if up != NONE {
-                    self.visit(i, up, is_dir(i));
+                    let dir = is_dir(i);
+                    let place = self.visit(i, up, parents[i], dir, false);
+                    if dir {
+                        self.at[i] = place;
+                    }
                 }
             }
         });
@@ -733,6 +1027,52 @@ struct Grouping<'a> {
     views: Vec<usize>,
 }
 
+/// What is added up apart from other files: of a filter, of what lies in some sets.
+#[derive(Clone, Copy)]
+struct Slot {
+    filter: Option<usize>,
+    within: u32,
+    wants: Wants,
+}
+
+/// What a table of members is made from.
+#[derive(Default)]
+struct Plan {
+    /// view and slot
+    measures: Vec<(usize, usize)>,
+    owners: Vec<usize>,
+    /// the view of its set, with nothing left out
+    own: usize,
+}
+
+/// For each member of `of` (its view: `view`): how many members of `set` lie in it, at any depth,
+/// and the first, as a number of `members`.
+fn holding(
+    members: &[Member],
+    places: &[Place],
+    of: usize,
+    set: usize,
+    view: usize,
+) -> Vec<(u32, u32)> {
+    let mut out = vec![(0u32, NONE); members.len()];
+    for (k, m) in members.iter().enumerate().rev() {
+        let up = places[m.at as usize].near[view];
+        if up == NONE {
+            continue;
+        }
+        let mut add = (0, NONE);
+        if m.sets & (1 << set) != 0 {
+            add = (1, k as u32);
+        }
+        if m.sets & (1 << of) != 0 {
+            add = (add.0 + out[k].0, add.1.min(out[k].1));
+        }
+        let to = &mut out[up as usize];
+        *to = (to.0 + add.0, to.1.min(add.1));
+    }
+    out
+}
+
 pub fn run(
     nodes: &Nodes,
     s: &Survey,
@@ -747,73 +1087,68 @@ pub fn run(
         .iter()
         .map(|q| evaluate_query(nodes, q, ctx).matched)
         .collect();
-    let facts = Facts {
+    let asks = |is: &Is| is.rule | is.rule_none != 0;
+    let ruled = |s: &Set| asks(&s.all) || s.any.iter().any(asks);
+    let mut facts = Facts {
         nodes,
         hits,
+        sets_in: ById::default(),
         classes,
         filters: &filters,
+        rules: s.sets.iter().any(ruled).then(crate::insights::active_rules),
         top: u32::from(nodes.depth(s.scope.min(n.max(1) as NodeId - 1))),
     };
-    let cand = facts.candidates(&s.sets, &stop)?;
+    let rounds = s.rounds().expect("checked where the question came in");
+    let cand = facts.candidates(&s.sets, &rounds, &stop)?;
 
-    let mut views = Views::default();
-    let mut slots: Vec<(Option<usize>, Wants)> = Vec::new();
     let class_count = classes.map_or(0, Classes::len);
+    let wants = |m: &Measure| Wants {
+        newest: m.newest,
+        largest: m.largest,
+        classes: if m.by_class { class_count } else { 0 },
+    };
+    let mut slots: Vec<Slot> = Vec::new();
     let mut slot_of = |m: &Measure| {
-        let at = slots
-            .iter()
-            .position(|x| x.0 == m.filter)
-            .unwrap_or_else(|| {
-                slots.push((m.filter, Wants::default()));
-                slots.len() - 1
+        let same = |x: &Slot| x.filter == m.filter && x.within == m.within;
+        let at = slots.iter().position(same).unwrap_or_else(|| {
+            slots.push(Slot {
+                filter: m.filter,
+                within: m.within,
+                wants: Wants::default(),
             });
-        let w = &mut slots[at].1;
-        w.newest = w.newest.max(m.newest);
-        w.largest = w.largest.max(m.largest);
-        w.classes = w.classes.max(if m.by_class { class_count } else { 0 });
+            slots.len() - 1
+        });
+        let (w, more) = (&mut slots[at].wants, wants(m));
+        w.newest = w.newest.max(more.newest);
+        w.largest = w.largest.max(more.largest);
+        w.classes = w.classes.max(more.classes);
         at
     };
-    /// What a table of members is made from: per measure its view and slot; the owners' views.
-    struct Plan {
-        measures: Vec<(usize, usize)>,
-        owners: Vec<usize>,
-        owning: Option<usize>,
-    }
-    let mut plans: Vec<Option<Plan>> = Vec::new();
+    let mut views = Views::default();
+    let mut plans: Vec<Plan> = Vec::new();
     let mut groupings: Vec<Grouping<'_>> = Vec::new();
     for t in &s.tables {
+        let (measured, owners, own) = views.of_table(t);
         match t {
-            Rows::Members {
-                of,
-                owners,
-                measures,
-                owning,
-                ..
-            } => plans.push(Some(Plan {
-                measures: measures
-                    .iter()
-                    .map(|m| (views.of(*of, m.without), slot_of(m)))
-                    .collect(),
-                owners: owners.iter().map(|o| views.of(*o, 0)).collect(),
-                owning: owning.map(|_| views.of(*of, 0)),
-            })),
+            Rows::Members(t) => {
+                let slots = t.measures.iter().map(&mut slot_of);
+                plans.push(Plan {
+                    measures: measured.into_iter().zip(slots).collect(),
+                    owners,
+                    own,
+                });
+            }
             Rows::Groups {
                 by,
                 within,
                 measure,
             } => {
-                plans.push(None);
+                plans.push(Plan::default());
                 groupings.push(Grouping {
                     by,
                     within: *within,
                     measure: *measure,
-                    views: by
-                        .iter()
-                        .map(|k| match k {
-                            Key::Member(set) => views.of(*set, 0),
-                            _ => 0,
-                        })
-                        .collect(),
+                    views: owners,
                 });
             }
         }
@@ -836,6 +1171,8 @@ pub fn run(
         members: Vec::new(),
         places: vec![Place {
             in_sets: 0,
+            node: NONE,
+            sets: 0,
             near: [NONE; MAX_VIEWS],
         }],
         at: vec![NONE; n],
@@ -843,9 +1180,9 @@ pub fn run(
     d.go(nodes, s.scope as usize, &stop);
     drop(d.may);
     let (members, places, at) = (d.members, d.places, d.at);
-    let measured = plans.iter().flatten().flat_map(|p| &p.measures);
-    let bytes = places.len() * slots.iter().map(|s| s.1.bytes()).sum::<usize>()
-        + members.len() * measured.map(|m| slots[m.1].1.bytes()).sum::<usize>();
+    let measured = plans.iter().flat_map(|p| &p.measures);
+    let bytes = places.len() * slots.iter().map(|s| s.wants.bytes()).sum::<usize>()
+        + members.len() * measured.map(|m| slots[m.1].wants.bytes()).sum::<usize>();
     if bytes > MAX_BYTES {
         return Err(Refused::TooMany);
     }
@@ -867,11 +1204,6 @@ pub fn run(
             groupings.iter().map(|_| HashMap::new()).collect(),
         )
     };
-    let wants = |m: &Measure| Wants {
-        newest: m.newest,
-        largest: m.largest,
-        classes: if m.by_class { class_count } else { 0 },
-    };
     let unread = Flags::ACCESS_DENIED | Flags::ERROR;
     let group_most = |g: &Grouping<'_>| MAX_GROUPS.min(MAX_BYTES / 4 / wants(&g.measure).bytes());
     let over = AtomicBool::new(false);
@@ -886,8 +1218,11 @@ pub fn run(
             if kinds[i] == Kind::Dir as u8 {
                 let p = at[i];
                 if p != NONE && nodes.flags(id).intersects(unread) && !is_gone(nodes, i) {
-                    for (map, (_, w)) in out.0.iter_mut().zip(&slots) {
-                        map.entry(p).or_insert_with(|| Acc::new(*w)).unread += 1;
+                    let of = places[p as usize].in_sets;
+                    for (map, s) in out.0.iter_mut().zip(&slots) {
+                        if s.within == 0 || s.within & of != 0 {
+                            map.entry(p).or_insert_with(|| Acc::new(s.wants)).unread += 1;
+                        }
                     }
                 }
                 continue;
@@ -908,9 +1243,10 @@ pub fn run(
                 .iter()
                 .all(|x| *x == NONE)
             {
-                for (map, (f, w)) in out.0.iter_mut().zip(&slots) {
-                    if passes(*f) {
-                        let acc = map.entry(p).or_insert_with(|| Acc::new(*w));
+                let of = places[p as usize].in_sets;
+                for (map, s) in out.0.iter_mut().zip(&slots) {
+                    if (s.within == 0 || s.within & of != 0) && passes(s.filter) {
+                        let acc = map.entry(p).or_insert_with(|| Acc::new(s.wants));
                         acc.file(nodes, classes, id);
                     }
                 }
@@ -919,6 +1255,7 @@ pub fn run(
                 let place = &places[p as usize];
                 if g.within != 0 && place.in_sets & g.within == 0
                     || place.in_sets & g.measure.without != 0
+                    || g.measure.within != 0 && place.in_sets & g.measure.within == 0
                     || !passes(g.measure.filter)
                 {
                     continue;
@@ -963,7 +1300,7 @@ pub fn run(
 
     // what is in each member: the places next to it, and what is in the members in it
     let mut done: HashMap<(usize, usize), Vec<Option<Box<Acc>>>> = HashMap::new();
-    for (v, slot) in plans.iter().flatten().flat_map(|p| &p.measures) {
+    for (v, slot) in plans.iter().flat_map(|p| &p.measures) {
         if done.contains_key(&(*v, *slot)) {
             continue;
         }
@@ -980,7 +1317,11 @@ pub fn run(
                 give(m as usize, acc);
             }
         }
-        let (f, w) = slots[*slot];
+        let Slot {
+            filter: f,
+            wants: w,
+            ..
+        } = slots[*slot];
         for (k, m) in members.iter().enumerate().rev() {
             stop.check_at(k);
             if m.sets & (1 << set) == 0 {
@@ -1012,32 +1353,20 @@ pub fn run(
     let mut out = Vec::new();
     for (t, plan) in s.tables.iter().zip(&plans) {
         stop.check();
-        out.push(match (t, plan) {
-            (
-                Rows::Members {
-                    of,
-                    owners,
-                    measures,
-                    owning,
-                    sort,
-                },
-                Some(plan),
-            ) => {
-                let mut owns = vec![owning.is_none(); members.len()];
-                if let (Some(set), Some(v)) = (owning, plan.owning) {
-                    for m in members.iter().filter(|m| m.sets & (1 << set) != 0) {
-                        let near = places[m.at as usize].near[v];
-                        if near != NONE {
-                            owns[near as usize] = true;
-                        }
-                    }
-                }
+        out.push(match t {
+            Rows::Members(t) => {
+                let held = |set: usize| holding(&members, &places, t.of, set, plan.own);
+                let with = t.owning.map(held);
+                let but = t.owning_none.map(held);
+                let holds: Vec<Vec<(u32, u32)>> = t.holding.iter().map(|x| held(*x)).collect();
                 let mut all: Vec<usize> = (0..members.len())
-                    .filter(|k| members[*k].sets & (1 << of) != 0 && owns[*k])
+                    .filter(|k| members[*k].sets & (1 << t.of) != 0 && !members[*k].above)
+                    .filter(|k| with.as_ref().is_none_or(|h| h[*k].0 > 0))
+                    .filter(|k| but.as_ref().is_none_or(|h| h[*k].0 == 0))
                     .collect();
                 let total = all.len();
                 let id = |k: usize| members[k].node;
-                match sort {
+                match t.sort {
                     Sort::Alloc => all
                         .sort_by_cached_key(|k| std::cmp::Reverse(nodes.effective_size(id(*k)).1)),
                     Sort::Modified => {
@@ -1049,7 +1378,7 @@ pub fn run(
                 let rows = all.into_iter().map(|k| {
                     let m = &members[k];
                     let owner = |(set, v): (&usize, &usize)| {
-                        if set != of && m.sets & (1 << set) != 0 {
+                        if *set != t.of && m.sets & (1 << set) != 0 {
                             return Some(m.node);
                         }
                         match places[m.at as usize].near[*v] {
@@ -1061,11 +1390,17 @@ pub fn run(
                         let acc = done[at][k].as_deref().cloned().unwrap_or_default();
                         acc.done(m)
                     };
+                    let first = |h: &Vec<(u32, u32)>| {
+                        let (count, first) = h[k];
+                        (count, (count > 0).then(|| id(first as usize)))
+                    };
                     Row {
                         node: m.node,
+                        alternative: facts.alternative(&s.sets[t.of], m.node),
+                        owners: t.owners.iter().zip(&plan.owners).map(owner).collect(),
+                        holding: holds.iter().map(first).collect(),
                         keys: Vec::new(),
-                        owners: owners.iter().zip(&plan.owners).map(owner).collect(),
-                        sums: measures.iter().zip(&plan.measures).map(sum).collect(),
+                        sums: t.measures.iter().zip(&plan.measures).map(sum).collect(),
                     }
                 });
                 Table {
@@ -1073,7 +1408,7 @@ pub fn run(
                     rows: rows.collect(),
                 }
             }
-            (Rows::Groups { by, measure, .. }, _) => {
+            Rows::Groups { by, measure, .. } => {
                 let g = groups.next().unwrap_or_default();
                 let total = g.len();
                 let mut all: Vec<(GroupKey, Acc)> = g.into_iter().collect();
@@ -1081,8 +1416,10 @@ pub fn run(
                 all.truncate(s.keep);
                 let rows = all.into_iter().map(|(k, acc)| Row {
                     node: NONE,
-                    keys: k[..by.len()].to_vec(),
+                    alternative: None,
                     owners: Vec::new(),
+                    holding: Vec::new(),
+                    keys: k[..by.len()].to_vec(),
                     sums: vec![acc.done(measure)],
                 });
                 Table {
@@ -1090,7 +1427,6 @@ pub fn run(
                     rows: rows.collect(),
                 }
             }
-            (Rows::Members { .. }, None) => Table::default(),
         });
     }
     Ok(out)
@@ -1116,9 +1452,11 @@ fn merge<K: std::hash::Hash + Eq, H: std::hash::BuildHasher>(
 
 #[cfg(test)]
 mod tests {
-    use sk_store::testing::{build, d, f, find};
+    use sk_store::Store;
+    use sk_store::testing::{Spec, build, build_with, d, f, find};
 
     use super::*;
+    use crate::insights::Word;
 
     fn set(name: &[usize], has: Option<usize>) -> Set {
         Set {
@@ -1163,9 +1501,9 @@ mod tests {
         let nodes = store.read();
         let at = |p: &str| find(&nodes, p);
         let lists = [
-            Names::new(&["node_modules"]),
-            Names::new(&["Package.json", "*.sln"]),
-            Names::new(&[".git"]),
+            Names::new(&["node_modules"], false),
+            Names::new(&["Package.json", "*.sln"], false),
+            Names::new(&[".git"], false),
         ];
         const MADE: usize = 0;
         const PROJECT: usize = 1;
@@ -1185,12 +1523,14 @@ mod tests {
             keep: 100,
             ..Survey::default()
         };
-        let members = |of, owners: &[usize], measures: &[Measure], owning| Rows::Members {
-            of,
-            owners: owners.to_vec(),
-            measures: measures.to_vec(),
-            owning,
-            sort: Sort::Alloc,
+        let members = |of, owners: &[usize], measures: &[Measure], owning| {
+            Rows::Members(Members {
+                of,
+                owners: owners.to_vec(),
+                measures: measures.to_vec(),
+                owning,
+                ..Members::default()
+            })
         };
         let without = |sets: &[usize]| Measure {
             without: sets.iter().fold(0, |b, s| b | 1 << s),
@@ -1245,22 +1585,345 @@ mod tests {
                 (-1, 7)
             ]
         );
-        // below a folder only
-        let mut ask = survey(vec![members(MADE, &[PROJECT], &[], None)]);
-        ask.scope = at("code/site/node_modules/left-pad");
+        // below a folder only: what that lies in still counts, and is in no row
+        let mut ask = survey(vec![
+            members(MADE, &[PROJECT, REPO], &[Measure::default()], None),
+            members(PROJECT, &[REPO], &[], None),
+            members(REPO, &[], &[], None),
+        ]);
+        ask.scope = at("code/site");
         let t = run(&nodes, &ask, &FilterContext::current(), None).unwrap();
-        assert_eq!(
-            t[0].rows[0].node,
-            at("code/site/node_modules/left-pad/node_modules")
+        let of = |t: &Table| t.rows.iter().map(|r| r.node).collect::<Vec<_>>();
+        assert_eq!(of(&t[0]), [at("code/site/node_modules")]);
+        assert_eq!(t[0].rows[0].owners, [Some(ask.scope), Some(at("code"))]);
+        assert_eq!((of(&t[1]), of(&t[2])), (vec![ask.scope, pad], vec![]));
+        ask.scope = pad; // in a member: another in it is not the outermost
+        let t = run(&nodes, &ask, &FilterContext::current(), None).unwrap();
+        assert_eq!((t[0].total, t[1].total), (0, 1));
+    }
+
+    /// A scan of a root with this name, and where things are in it.
+    fn scan(root: &str, tree: Spec) -> (Store, impl Fn(&str) -> NodeId) {
+        let store = build_with(&tree, root, 1, &[]);
+        let same = store.clone();
+        (store, move |rel: &str| find(&same.read(), rel))
+    }
+
+    fn found(store: &Store, lists: &[Names], sets: Vec<Set>) -> Vec<Vec<NodeId>> {
+        let rows = |of| {
+            Rows::Members(Members {
+                of,
+                ..Members::default()
+            })
+        };
+        let ask = Survey {
+            lists: lists.to_vec(),
+            tables: (0..sets.len()).map(rows).collect(),
+            sets,
+            keep: 100,
+            ..Survey::default()
+        };
+        let t = run(&store.read(), &ask, &FilterContext::current(), None).unwrap();
+        t.iter()
+            .map(|t| {
+                let mut v: Vec<_> = t.rows.iter().map(|r| r.node).collect();
+                v.sort();
+                v
+            })
+            .collect()
+    }
+
+    #[test]
+    fn proof_a_level_deeper_and_what_lies_in_it() {
+        let (store, at) = scan(
+            "D:\\src",
+            d([
+                (
+                    "app",
+                    d([
+                        ("app.csproj", f(1)),
+                        ("obj", d([("x64", d([("Debug", d([("a", f(9))]))]))])),
+                        (
+                            "bin",
+                            d([
+                                ("notes", d([("Debug", d([("b", f(9))]))])),
+                                ("sub", d([(".git", f(1))])),
+                            ]),
+                        ),
+                    ]),
+                ),
+                ("odd", d([("obj", d([("x64", d([("c", f(9))]))]))])),
+                (
+                    "cmake",
+                    d([
+                        ("CMakeCache.txt", f(1)),
+                        ("CMakeFiles", d([("d", f(1))])),
+                        ("_deps", d([("lib", d([(".git", d([("e", f(5))]))]))])),
+                        ("mine", d([(".git", d([("g", f(7))]))])),
+                    ]),
+                ),
+                ("half", d([("CMakeCache.txt", f(1)), ("CMakeFiles", f(1))])),
+            ]),
         );
-        assert_eq!(t[0].rows[0].owners, [Some(ask.scope)]);
+        let name = |n: &[&str]| Names::new(n, false);
+        let lists = [
+            name(&["obj", "bin"]),
+            name(&["x64", "AnyCPU"]),
+            name(&["Debug/", "Release/"]),
+            name(&["*.csproj"]),
+            name(&["CMakeCache.txt"]),
+            name(&["CMakeFiles/"]),
+            name(&[".git"]),
+            name(&["_deps"]),
+        ];
+        let folders = |all: Is| Set {
+            folders: true,
+            all,
+            ..Set::default()
+        };
+        let (platform, made, vcs, deps, theirs) = (0, 1, 2, 3, 4);
+        let sets = vec![
+            folders(Is {
+                name: Some(1),
+                has: Some(2),
+                ..Is::default()
+            }),
+            Set {
+                any: vec![
+                    Is {
+                        name: Some(0),
+                        beside: Some(3),
+                        has_set: 1 << platform,
+                        ..Is::default()
+                    },
+                    Is {
+                        has_all: vec![4, 5],
+                        ..Is::default()
+                    },
+                    Is {
+                        name: Some(0),
+                        beside: Some(3),
+                        ..Is::default()
+                    },
+                ],
+                ..folders(Is::default())
+            },
+            Set {
+                files: true,
+                not_in: 1 << deps,
+                ..folders(Is {
+                    name: Some(6),
+                    ..Is::default()
+                })
+            },
+            Set {
+                directly_in: 1 << made,
+                ..folders(Is {
+                    name: Some(7),
+                    ..Is::default()
+                })
+            },
+            Set {
+                directly_in: 1 << made,
+                ..folders(Is {
+                    has: Some(6),
+                    name_none: Some(7),
+                    ..Is::default()
+                })
+            },
+        ];
+        let got = found(&store, &lists, sets.clone());
+        assert_eq!(got[platform], [at("app/obj/x64")]);
+        let mut all = [at("app/obj"), at("app/bin"), at("cmake")];
+        all.sort();
+        assert_eq!(got[made], all);
+        assert_eq!(got[deps], [at("cmake/_deps")]);
+        let mut own = [at("app/bin/sub"), at("cmake/mine")];
+        own.sort();
+        assert_eq!(got[theirs], own);
+
+        // by which of the ways it was recognised, and what of others' lies in it, however deep
+        let nodes = store.read();
+        let table = |owning, owning_none| {
+            Rows::Members(Members {
+                of: made,
+                holding: vec![vcs],
+                owning,
+                owning_none,
+                sort: Sort::Name,
+                measures: vec![Measure {
+                    within: 1 << vcs,
+                    ..Measure::default()
+                }],
+                ..Members::default()
+            })
+        };
+        let ask = Survey {
+            lists: lists.to_vec(),
+            sets,
+            keep: 100,
+            tables: vec![
+                table(None, None),
+                table(Some(vcs), None),
+                table(None, Some(vcs)),
+            ],
+            ..Survey::default()
+        };
+        let t = run(&nodes, &ask, &FilterContext::current(), None).unwrap();
+        let of = |k: usize| t[k].rows.iter().map(|r| r.node).collect::<Vec<_>>();
+        assert_eq!(of(0), [at("app/bin"), at("cmake"), at("app/obj")]);
+        assert_eq!(
+            (of(1), of(2)),
+            (vec![at("app/bin"), at("cmake")], vec![at("app/obj")])
+        );
+        let ways: Vec<_> = t[0].rows.iter().map(|r| r.alternative).collect();
+        assert_eq!(ways, [Some(2), Some(1), Some(0)]);
+        let held: Vec<_> = t[0].rows.iter().map(|r| r.holding[0]).collect();
+        // (the one in `_deps` is the tool's own)
+        assert_eq!(
+            held,
+            [
+                (1, Some(at("app/bin/sub/.git"))),
+                (1, Some(at("cmake/mine/.git"))),
+                (0, None)
+            ]
+        );
+        // only what is in version control
+        assert_eq!(t[0].rows[1].sums[0].size, 7);
+    }
+
+    #[test]
+    fn paths_and_letters() {
+        let tree = || {
+            d([(
+                "lenny",
+                d([
+                    ("package.json", f(1)),
+                    (".app", d([("extensions", d([("x", f(1))]))])),
+                    (
+                        "code",
+                        d([
+                            ("Users", d([("me", d([("y", f(1))]))])),
+                            ("Obj", d([("z", f(1))])),
+                        ]),
+                    ),
+                ]),
+            )])
+        };
+        let path = |whole, parts: &[&str], exact| Path {
+            whole,
+            parts: parts.iter().map(|p| Names::new(&[p], exact)).collect(),
+        };
+        let sets = |users: &str, exact| {
+            let of = |path: Path| Set {
+                folders: true,
+                all: Is {
+                    path: vec![path],
+                    ..Is::default()
+                },
+                ..Set::default()
+            };
+            let mut not_home = of(path(false, &["*"], exact));
+            not_home.all.path_none = vec![path(true, &[users, "*"], exact)];
+            not_home.all.level = Some(3); // (the roots are 1)
+            vec![
+                of(path(true, &[users, "*"], exact)),
+                of(path(false, &[".*", "extensions"], exact)),
+                of(path(false, &["obj"], exact)),
+                of(path(false, &[users], exact)),
+                not_home,
+            ]
+        };
+        let (store, at) = scan("C:\\Users", tree());
+        let got = found(&store, &[], sets("users", false));
+        assert_eq!(got[0], [at("lenny")]);
+        assert_eq!(got[1], [at("lenny/.app/extensions")]);
+        assert_eq!(got[2], [at("lenny/code/Obj")]);
+        assert_eq!(got[3], [at(""), at("lenny/code/Users")]);
+        let mut all = [at("lenny/.app"), at("lenny/code")];
+        all.sort();
+        assert_eq!(got[4], all);
+
+        let (store, at) = scan("/Users", tree());
+        assert!(is_exact(&store.read()));
+        let got = found(&store, &[], sets("Users", true));
+        assert_eq!((got[0].as_slice(), got[2].len()), (&[at("lenny")][..], 0));
+        assert_eq!(got[3], [at(""), at("lenny/code/Users")]);
+    }
+
+    #[test]
+    fn what_the_rules_say() {
+        let (store, at) = scan(
+            "C:\\",
+            d([
+                (
+                    "Program Files",
+                    d([("tool", d([("node_modules", d([("a", f(1))]))]))]),
+                ),
+                (
+                    "code",
+                    d([
+                        ("node_modules", d([("b", f(1))])),
+                        ("src", d([("c", f(1))])),
+                    ]),
+                ),
+                (
+                    "Users",
+                    d([(
+                        "lenny",
+                        d([(".cargo", d([("registry", d([("d", f(1))]))]))]),
+                    )]),
+                ),
+            ]),
+        );
+        let of = |word: Word| Set {
+            folders: true,
+            all: Is {
+                rule: word as u8,
+                ..Is::default()
+            },
+            ..Set::default()
+        };
+        let got = found(
+            &store,
+            &[],
+            vec![of(Word::Clean), of(Word::CleanByName), of(Word::LeftOut)],
+        );
+        assert_eq!(got[0], [at("Users/lenny/.cargo/registry")]);
+        assert_eq!(got[1], [at("code/node_modules")]);
+        assert_eq!(got[2], [at("Program Files/tool/node_modules")]);
+    }
+
+    #[test]
+    fn sets_that_need_each_other() {
+        let needs = |of: &[u32]| Survey {
+            sets: of
+                .iter()
+                .map(|b| Set {
+                    all: Is {
+                        has_set: *b,
+                        ..Is::default()
+                    },
+                    ..Set::default()
+                })
+                .collect(),
+            ..Survey::default()
+        };
+        assert_eq!(
+            needs(&[0b10, 0b100, 0, 0]).rounds(),
+            Some(vec![0b1100, 0b10, 0b1])
+        );
+        assert_eq!(needs(&[0b10, 0b01]).rounds(), None);
+        assert_eq!(needs(&[]).rounds(), Some(vec![]));
+        assert_eq!(needs(&[0; 32]).rounds(), Some(vec![u32::MAX]));
     }
 
     #[test]
     fn names_and_neighbours() {
-        let n = Names::new(&["target", "*.sln", "合同*"]);
-        assert!(n.matches(b"Target") && n.matches(b"a.SLN"));
-        assert!(n.matches("合同一.txt".as_bytes()) && !n.matches(b"targets"));
+        let n = Names::new(&["target", "*.sln", "合同*"], false);
+        assert!(n.matches(b"Target", false) && n.matches(b"a.SLN", false));
+        assert!(n.matches(b"a.b.sln", true) && !n.matches(b"sln", false));
+        assert!(n.matches("合同一.txt".as_bytes(), true) && !n.matches(b"targets", true));
         let store = build(&d([
             ("a", d([("Cargo.toml", f(1)), ("target", d([("x", f(9))]))])),
             ("b", d([("target", d([("y", f(9))]))])),
@@ -1272,21 +1935,24 @@ mod tests {
         let mut alone = set(&[0], None);
         alone.all.beside_none = Some(1);
         let mut ends = set(&[2], None);
-        ends.all.below = vec![b"app".to_vec()];
+        ends.all.path = vec![Path {
+            whole: false,
+            parts: vec![Names::new(&["app"], false), Names::new(&["cache"], false)],
+        }];
         let mut level = set(&[], None);
         level.all.level = Some(1);
-        let rows = |of| Rows::Members {
-            of,
-            owners: vec![],
-            measures: vec![],
-            owning: None,
-            sort: Sort::Name,
+        let rows = |of| {
+            Rows::Members(Members {
+                of,
+                sort: Sort::Name,
+                ..Members::default()
+            })
         };
         let ask = Survey {
             lists: vec![
-                Names::new(&["target"]),
-                Names::new(&["cargo.toml"]),
-                Names::new(&["cache"]),
+                Names::new(&["target"], false),
+                Names::new(&["cargo.toml"], false),
+                Names::new(&["cache"], false),
             ],
             sets: vec![beside, alone, ends, level],
             tables: (0..4).map(rows).collect(),

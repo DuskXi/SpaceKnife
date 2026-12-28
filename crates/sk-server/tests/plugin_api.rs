@@ -1901,14 +1901,17 @@ async fn many_questions_at_once() {
     let survey = |sets: Value, tables: Value| json!({"name": "survey", "args": {"scan_id": id, "sets": sets, "tables": tables}});
     let sets = json!({
         "project": {"has": ["package.json", "Cargo.toml"]},
-        "made": {"any": [{"name": ["node_modules"], "beside": ["package.json"]}], "outermost": true},
+        "made": {"any": [{"as": "cargo", "has_all": [".rustc_info.json"]}, {"as": "node", "name": ["node_modules"], "beside": ["package.json"]}], "outermost": true},
         "astray": {"name": ["node_modules"], "beside_none": ["package.json"], "not_in": ["made"]},
         "vcs": {"name": [".git"], "kind": "any"},
-        "cache": {"path_end": ["AppData/Local/npm-cache", ".cargo/registry"]},
+        "cache": {"path": ["AppData/Local/npm-cache", ".cargo/registry"]},
+        "deeper": {"name": ["node_modules/"], "directly_in": ["part"]},
+        "part": {"in": ["made"], "has_set": ["deeper"]},
         "scripts": {"kind": "file", "filter": "*.js", "min_size": 300 << 10},
     });
     let tables = json!({
-        "made": {"of": "made", "owner": ["project"], "limit": 2, "inside": ["*"], "beside": ["*.json", "src"], "cleanup": true},
+        "made": {"of": "made", "owner": ["project"], "limit": 2, "inside": ["*"], "inside_except": ["b/"], "beside": ["*.json", "src"], "cleanup": true, "holding": ["deeper", "vcs"]},
+        "outer": {"of": "project", "owning_none": "vcs", "owning": "made"},
         "projects": {"of": "project", "owning": "made", "sort": "name", "measures": {
             "all": {"by_class": true}, "sources": {"without": ["made", "vcs"], "newest": 1, "largest": 1}}},
         "astray": {"of": "astray"}, "cache": {"of": "cache"},
@@ -1932,7 +1935,18 @@ async fn many_questions_at_once() {
         (&first["path"], &first["owner"]["project"]),
         (&at("p0/node_modules"), &at("p0"))
     );
+    assert_eq!(first["as"], "node");
     assert_eq!(first["inside"], json!(["a"]));
+    assert_eq!(first["inside_except"], json!(["a"]));
+    let deeper = json!({"count": 1, "first": at("p0/node_modules/a/node_modules")});
+    assert_eq!(
+        first["holding"],
+        json!({"deeper": deeper, "vcs": {"count": 0, "first": null}})
+    );
+    assert_eq!(
+        (&t["outer"]["total"], &t["outer"]["cut"]),
+        (&json!(4), &json!(false))
+    );
     assert_eq!(first["beside"], json!(["package.json", "src"]));
     assert!(first["cleanup"]["cleanup"].is_string(), "{first}");
     let projects = t["projects"]["rows"].as_array().unwrap();
@@ -2020,11 +2034,26 @@ async fn many_questions_at_once() {
     assert_eq!(told.count(), 1, "{log}");
 
     for (sets, tables, says) in [
-        (json!({}), json!({}), "1 to 12 tables"),
+        (json!({}), json!({}), "1 to 16 tables"),
         (
             json!({"a": {"nam": ["x"]}}),
             json!({"t": {"of": "a"}}),
             "unknown field",
+        ),
+        (
+            json!({"a": {"has_set": ["b"]}, "b": {"beside_set": ["a"]}}),
+            json!({"t": {"of": "a"}}),
+            "in a circle",
+        ),
+        (
+            json!({"a": {"rule": ["maybe"]}}),
+            json!({"t": {"of": "a"}}),
+            "use \"clean\"",
+        ),
+        (
+            json!({"a": {"path": ["/"]}}),
+            json!({"t": {"of": "a"}}),
+            "not a path to look for",
         ),
         (
             json!({"a": {"name": ["*"]}}),
