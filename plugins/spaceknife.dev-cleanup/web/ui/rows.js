@@ -6,7 +6,7 @@ import { byKind, DAY } from "../core/choose.js";
 import { ago, date, size, t } from "../core/i18n.js";
 import { NEEDS } from "../core/kinds.js";
 import { nameOf, relative, way } from "../core/paths.js";
-import { proofText, reasonText } from "../core/words.js";
+import { placeText, proofText, reasonText } from "../core/words.js";
 import { bar, h, icon, pathButton, pathLine, visible } from "./dom.js";
 
 const LINKS = { worktree: "git 工作树", linked: "git 工作树或子模块" };
@@ -42,6 +42,11 @@ const facts = (kind, open) =>
   h("details", { class: "facts", open }, h("summary", null, t(kind.title), h("span", { class: "tag" }, t(NEEDS[kind.need]))),
     h("dl", null, [["它是", kind.what], ["怎么重新生成", kind.redo], ["会丢什么", kind.lost], ["大小", kind.size]].filter((x) => x[1]).map(([k, v]) => h("div", null, h("dt", null, t(k)), h("dd", null, t(v))))));
 
+/** Marks for where folders are, each once, and what that means when they are deleted. */
+const placesOf = (items) => [...new Map(items.map((i) => placeText(i.place)).filter(Boolean)).entries()];
+const placeTags = (items) => placesOf(items).map(([word]) => h("span", { class: "tag" }, icon("cloud", 12), word));
+const placeNotes = (items) => placesOf(items).map(([, sentence]) => h("p", { class: "warn" }, sentence));
+
 const notes = (item) => item.notes.map((n) => h("p", { class: "warn" }, reasonText(n)));
 
 function folderRow(item, project, page) {
@@ -62,12 +67,12 @@ export function projectRow({ project: p, items, size: sum }, largest, page) {
     head.setAttribute("aria-expanded", String(open));
     inside.hidden = !open;
     // (made when first opened: there can be thousands)
-    if (open && !inside.firstChild) inside.append(pathButton(p.path, t("在视图里定位"), reveal, { class: "path narrow" }), h("ul", null, items.map((i) => folderRow(i, p.path, page))), ...kinds.map(([kind]) => facts(kind, page.wide())));
+    if (open && !inside.firstChild) inside.append(pathButton(p.path, t("在视图里定位"), reveal, { class: "path narrow" }), ...placeNotes(items), h("ul", null, items.map((i) => folderRow(i, p.path, page))), ...kinds.map(([kind]) => facts(kind, page.wide())));
   };
   const head = h("button", { type: "button", class: "head", onclick: () => (page.open.has(p.path) ? page.open.delete(p.path) : page.open.add(p.path), show()) }, icon("right"), h("span", { class: "name" }, visible(p.name)));
   const row = h("li", { class: "project" },
     h("input", { type: "checkbox", "data-all": true, disabled: !free.length, "aria-label": t("选中 {name} 里的全部 {n} 项", { name: visible(p.name), n: items.length }), onchange: (e) => page.select(free, e.target.checked) }),
-    h("div", { class: "title" }, h("div", { class: "line" }, head, p.link && h("span", { class: "tag" }, t(LINKS[p.link])), p.alone && h("span", { class: "tag" }, t("不在项目里"))), pathLine(p.path, t("在视图里定位"), reveal)),
+    h("div", { class: "title" }, h("div", { class: "line" }, head, p.link && h("span", { class: "tag" }, t(LINKS[p.link])), p.alone && h("span", { class: "tag" }, t("不在项目里")), placeTags(items)), pathLine(p.path, t("在视图里定位"), reveal)),
     h("ul", { class: "kinds" }, kinds.map(([kind, bytes]) => h("li", null, h("span", { class: "text", title: t(kind.title) }, shortName(kind)), kinds.length > 1 && h("span", { class: "number" }, size(bytes))))),
     whenCell(p, page.snapshot()),
     sizeCell(sum, largest),
@@ -80,8 +85,8 @@ export function unsureRow(item, largest, page) {
   const name = item.project && item.project !== item.path ? `${nameOf(item.project)}/${way(item.path, item.project)}` : nameOf(item.path);
   return h("li", { class: "doubt" },
     tick(item.path, name, page),
-    h("div", { class: "title" }, h("strong", null, visible(name)), pathLine(item.path, t("在视图里定位"), () => page.reveal(item.path))),
-    h("div", { class: "why" }, h("p", null, reasonText(item.doubt)), page.inBasket(item.path) && h("p", { class: "quiet" }, t("已经在删除篮里")), item.kind && [notes(item), !item.lacks && facts(item.kind, false)]),
+    h("div", { class: "title" }, h("div", { class: "line" }, h("strong", null, visible(name)), placeTags([item])), pathLine(item.path, t("在视图里定位"), () => page.reveal(item.path))),
+    h("div", { class: "why" }, h("p", null, reasonText(item.doubt)), placeNotes([item]), page.inBasket(item.path) && h("p", { class: "quiet" }, t("已经在删除篮里")), item.kind && [notes(item), !item.lacks && facts(item.kind, false)]),
     sizeCell(item.size, largest));
 }
 

@@ -5,7 +5,8 @@
 //      made them (a few searches, not a walk: a scan can have hundreds of thousands of folders);
 //   2. what lies next to each and in it: the proof (recognise.js);
 //   3. the project each belongs to: the nearest folder above it with the mark of one;
-//   4. when a file of the project was last written.
+//   4. whether it is only on this computer: what a cloud program keeps in sync is deleted elsewhere too;
+//   5. when a file of the project was last written.
 
 import { cacheAt, cacheQuery } from "./caches.js";
 import { ALONE, DOUBTS, KINDS, LOCKS, PROJECT, PYTHON_LISTS, REPOSITORY, SOURCE, UNSURE } from "./kinds.js";
@@ -174,7 +175,7 @@ export async function look({ tools, scan, under = null, signal, step = () => {} 
     });
   };
 
-  // -------------------------------------------------- 3: whose they are
+  // -------------------------------------------------- 3, 4: whose they are, and where
 
   /** The nearest folder, from one on upwards, whose items pass a test. */
   const nearest = async (folder, test) => {
@@ -238,6 +239,23 @@ export async function look({ tools, scan, under = null, signal, step = () => {} 
     return doubts.filter((d, i) => doubts.findIndex((x) => x[0] === d[0]) === i); // each reason once
   };
 
+  /** Where a folder is, when that isn't only this computer (docs/places.md): `sync`: who keeps it in sync,
+   *  `drive`: what kind of drive it is on; null: an ordinary one. The top of the search says it for all
+   *  that is in it, but for one with a synced folder somewhere in it (`holds`): there it is asked further
+   *  down. */
+  const places = new Map();
+  const placeOf = (path) => {
+    if (!places.has(path)) places.set(path, findPlace(path));
+    return places.get(path);
+  };
+  const findPlace = async (path) => {
+    const top = path === under || scan.roots.includes(path);
+    const above = top ? { holds: true } : await placeOf(parentOf(path));
+    if (!above?.holds) return above;
+    const at = (await tried(() => call("describe", { path, top: 0 }), {})).location;
+    return at ? { sync: at.synced_by ?? [], drive: at.drive ?? null, holds: !!at.holds_synced_folder_of } : null;
+  };
+
   const sort = async () => {
     const places = await find(`folder:<${anyOf(REPOSITORY)}>|<file:wfn:.git>`);
     const repositories = places.map((g) => parentOf(g.path));
@@ -262,6 +280,7 @@ export async function look({ tools, scan, under = null, signal, step = () => {} 
         item.notes.push(...rest);
         if (kind.id === "node" && !(await findsUpTo(project ?? parentOf(path), repository, LOCKS))) item.notes.push(["没有找到锁文件（package-lock.json、pnpm-lock.yaml 等）：重新装到的版本可能和现在不一样。"]);
       }
+      item.place = await placeOf(path);
       if (item.doubt) return void out.unsure.push({ ...item, project });
       // what is in no project stands for itself
       const key = project ?? path;
@@ -279,7 +298,7 @@ export async function look({ tools, scan, under = null, signal, step = () => {} 
     out.caches = caches.map((r) => ({ path: r.path, size: r.size_on_disk, cache: cacheAt(r.path) })).filter((r) => r.cache);
   };
 
-  // -------------------------------------------------- 4: when somebody last worked on it
+  // -------------------------------------------------- 5: when somebody last worked on it
 
   /** The file in a folder that was written last, leaving out what `without` finds: { at (ms), path }, or
    *  null when there is none. */

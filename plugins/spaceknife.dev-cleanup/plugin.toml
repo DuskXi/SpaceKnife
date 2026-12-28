@@ -2,7 +2,7 @@
 # goes online. It uses only the interface every plugin has (docs/plugins.md, section 5).
 manifest = 1
 id = "spaceknife.dev-cleanup"
-version = "0.1.0"
+version = "0.1.1"
 name = "开发者清理"
 description = "按项目列出能重新生成的文件夹（target、node_modules、虚拟环境等）：占多少、源码多久没动、凭什么认出来、重新生成要付出什么。删不删由你决定。"
 author = "SpaceKnife"

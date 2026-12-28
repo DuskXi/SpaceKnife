@@ -11,11 +11,12 @@ const ROOT = join(import.meta.dirname, "../../..");
 const exe = process.platform === "win32" ? "spaceknife-cli.exe" : "spaceknife-cli";
 export const findCli = () => [process.env.SPACEKNIFE_CLI, ...["debug", "release"].map((p) => join(process.env.CARGO_TARGET_DIR ?? join(ROOT, "target"), p, exe))].find((p) => p && existsSync(p));
 
-export async function startTools(home) {
+/** @param env 另外的环境变量，比如 tree.mjs 的 cloudIn() */
+export async function startTools(home, env = {}) {
   const cli = findCli();
   if (!cli) throw new Error("没有 spaceknife-cli：先 cargo build -p sk-server --bin spaceknife-cli，或用 SPACEKNIFE_CLI 指出来");
   mkdirSync(home, { recursive: true });
-  const child = spawn(cli, ["mcp"], { env: { ...process.env, SPACEKNIFE_HOME: home }, stdio: ["pipe", "pipe", "ignore"] });
+  const child = spawn(cli, ["mcp"], { env: { ...process.env, ...env, SPACEKNIFE_HOME: home }, stdio: ["pipe", "pipe", "ignore"] });
   const waiting = new Map();
   createInterface({ input: child.stdout }).on("line", (line) => {
     const m = JSON.parse(line);

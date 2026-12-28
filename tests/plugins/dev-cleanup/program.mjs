@@ -115,13 +115,13 @@ const freePort = () => new Promise((ok) => {
   });
 });
 
-/** @param o `shell`: electron / tauri；`cli`：后端（electron）；`app`：带调试口的 Tauri 程序；`home`：它的数据放哪 */
-export async function startProgram({ shell, cli, app: file, home }) {
+/** @param o `shell`: electron / tauri；`cli`：后端（electron）；`app`：带调试口的 Tauri 程序；`home`：它的数据放哪；`env`：另外的环境变量 */
+export async function startProgram({ shell, cli, app: file, home, env: more = {} }) {
   const tauri = shell === "tauri";
   const ready = join(home, "ready.json");
   rmSync(ready, { force: true });
   mkdirSync(home, { recursive: true });
-  const env = { ...process.env, SPACEKNIFE_HOME: home, SPACEKNIFE_READY_FILE: ready, SPACEKNIFE_SYSTEM_LOCALE: "zh-CN", SPACEKNIFE_LANGUAGE: undefined, ELECTRON_RUN_AS_NODE: undefined };
+  const env = { ...process.env, ...more, SPACEKNIFE_HOME: home, SPACEKNIFE_READY_FILE: ready, SPACEKNIFE_SYSTEM_LOCALE: "zh-CN", SPACEKNIFE_LANGUAGE: undefined, ELECTRON_RUN_AS_NODE: undefined };
   const ports = tauri ? [await freePort(), await freePort()] : [];
   if (tauri) Object.assign(env, { SK_TEST_WEBVIEW_ARGS: `--remote-debugging-port=${ports[0]}`, SK_TEST_PLUGIN_ARGS: `--remote-debugging-port=${ports[1]}` });
   else Object.assign(env, { SPACEKNIFE_UI: join(ROOT, "apps", "desktop", ".output", "public"), ...(cli && { SPACEKNIFE_CLI: resolve(cli) }) });

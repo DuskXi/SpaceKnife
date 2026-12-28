@@ -6,14 +6,15 @@ import { cachesAsCsv, listAsCsv } from "./core/csv.js";
 import { setLanguage, size, t } from "./core/i18n.js";
 import { look, SMALLEST } from "./core/look.js";
 import { isInside, nameOf, parentOf } from "./core/paths.js";
+import { placeText } from "./core/words.js";
 import { fill, h, icon, iconButton, pick, visible } from "./ui/dom.js";
 import { cacheRow, projectRow, shortName, unsureRow, whenCell } from "./ui/rows.js";
 
 /** The program lets a plugin have this many items in the basket. */
 const MOST_IN_BASKET = 200;
-/** Why the program refuses, unasked, what the user said no to a few minutes ago (crates/sk-server/src/
- *  plugins/stage.rs). TODO: a code instead of these words, once it gives one. */
-const DECLINED_LATELY = "the user was asked a moment ago and does not want it there";
+/** Why the program refuses, unasked, what the user said no to twice in the last minutes (crates/sk-server/
+ *  src/plugins/stage.rs). TODO: a code instead of these words, once it gives one. */
+const SAID_NO = /^the user was asked/;
 const HALF_A_YEAR = 180;
 const ROWS = 100;
 
@@ -162,6 +163,7 @@ function drawSelection() {
   // what can be seen now: folders of a project that isn't unfolded show in its box
   const seen = new Set([...rows.flatMap((r) => r.items), ...(tab === "unsure" ? part : [])].map((i) => i.path));
   const hidden = items.filter((i) => !seen.has(i.path)).length;
+  const elsewhere = items.filter((i) => placeText(i.place)).length;
   const mine = basket.filter((b) => b.mine).length;
   const room = Math.max(0, MOST_IN_BASKET - mine);
   const many = items.length > room;
@@ -171,9 +173,10 @@ function drawSelection() {
     h("div", { class: "chosen" },
       h("p", { role: "status" }, items.length ? h("strong", null, t("选了 {n} 项，{size}", { n: items.length, size: size(items.reduce((n, i) => n + i.size, 0)) })) : t("还没有选"), items.length > 0 && h("button", { type: "button", class: "link", onclick: () => page.select([...selected], false) }, t("全部不选"))),
       hidden > 0 && h("p", { class: "quiet" }, t("其中 {n} 项现在看不见：在另一栏、被筛掉了，或者还没有显示出来", { n: hidden })),
-      many ? h("p", { class: "warn" }, t("一个插件最多往删除篮里放 {n} 项，已经放了 {mine} 项。", { n: MOST_IN_BASKET, mine })) : h("p", { class: "quiet" }, t("放进去还不会删。去删除篮里看一遍，由你决定删不删。")),
+      elsewhere > 0 && h("p", { class: "warn" }, t("其中 {n} 项由云盘同步，或者在网络盘上：删了，别处也会删", { n: elsewhere })),
+      page.snapshot() ? h("p", { class: "warn" }, t("这是一个快照，不能从这里放进删除篮：重新扫描这个地方，再来勾。")) : many ? h("p", { class: "warn" }, t("一个插件最多往删除篮里放 {n} 项，已经放了 {mine} 项。", { n: MOST_IN_BASKET, mine })) : h("p", { class: "quiet" }, t("放进去还不会删。去删除篮里看一遍，由你决定删不删。")),
       mine > 0 && h("p", { class: "quiet" }, t("删除篮里有 {n} 项是从这里放进去的", { n: mine }), h("button", { type: "button", class: "link", onclick: takeOut }, t("全部取出")))),
-    h("button", { type: "button", class: "primary", disabled: !now.length || asking, onclick: () => stage(now) }, icon("basket"), asking ? t("等你回答…") : many && room ? t("先放最大的 {n} 项", { n: room }) : t("放进删除篮")));
+    h("button", { type: "button", class: "primary", disabled: !now.length || asking || page.snapshot(), onclick: () => stage(now) }, icon("basket"), asking ? t("等你回答…") : many && room ? t("先放最大的 {n} 项", { n: room }) : t("放进删除篮")));
 }
 
 // ------------------------------------------------------------------ what it does
@@ -292,21 +295,22 @@ async function stage(items) {
     const kept = new Set(refused.map((x) => x.path));
     for (const i of items) if (!kept.has(i.path)) selected.delete(i.path);
     drawList();
-    const covered = (r.merged ?? 0) + (r.already_covered ?? 0);
-    const lately = refused.some((x) => x.reason === DECLINED_LATELY);
-    const why = [...refused.map((x) => [x.path, x.reason === DECLINED_LATELY ? t("你刚才选过「不放」") : x.reason]), ...(r.not_in_scan ?? []).map((p) => [p, t("已经不在扫描里了")])];
+    const covered = Math.max(r.merged ?? 0, r.already_covered ?? 0); // (two names for the same)
+    const saidNo = refused.some((x) => SAID_NO.test(x.reason));
+    const why = [...refused.map((x) => [x.path, SAID_NO.test(x.reason) ? t("你选过两次「不放」") : x.reason]), ...(r.not_in_scan ?? []).map((p) => [p, t("已经不在扫描里了")])];
     say(
       [
         r.added > 0 ? t("放进删除篮 {n} 项。去那里看一遍，再决定删不删。", { n: r.added }) : t("没有新放进去的。"),
         covered > 0 && t("另有 {n} 项已经在删除篮里了。", { n: covered }),
-        lately && t("刚选过「不放」的，程序几分钟内不再问，直接当作不放。过几分钟再按，或者在视图里自己把它放进删除篮。勾都还在。"),
+        saidNo && t("选过两次「不放」的，程序几分钟内不再问，直接当作不放。过几分钟再按，或者在视图里自己把它放进删除篮。勾都还在。"),
       ].filter(Boolean).join(" "),
       why.length > 0 && h("details", { open: true }, h("summary", null, t("{n} 项没有放进去", { n: why.length })), h("ul", null, why.map(([path, reason]) => h("li", null, h("code", null, visible(path)), ` ${reason}`)))),
     );
   } catch (e) {
     const texts = {
       PERMISSION_DENIED: "没有往删除篮里放东西的权限：在设置的「插件」页里打开它。",
-      DECLINED: "一项也没有放：你选了「不放」，或者没有回答。勾着的都还在。",
+      DECLINED: "一项也没有放：你选了「不放」，或者没有回答。勾着的都还在，去掉不要的可以再按。",
+      NOT_ASKED_NOW: "你连着几次选了「不放」，程序暂时不再问，一项也没有放。过一会儿再按，或者在视图里自己放进删除篮。勾都还在。",
       BUSY: "程序正在问你别的，答完再放。",
     };
     say(texts[e.code] ? t(texts[e.code]) : t("没有放进去：{why}", { why: e.message }));

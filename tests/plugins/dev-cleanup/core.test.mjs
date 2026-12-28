@@ -8,13 +8,14 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 
 import { startTools } from "./tools.mjs";
-import { makeTree, workFolder } from "./tree.mjs";
+import { cloudIn, makeTree, workFolder } from "./tree.mjs";
 
 const WEB = "../../../plugins/spaceknife.dev-cleanup/web/core";
 const { look, lastWork, RULED, SMALLEST } = await import(`${WEB}/look.js`);
 const { DOUBTS, KINDS } = await import(`${WEB}/kinds.js`);
 const paths = await import(`${WEB}/paths.js`);
 const { choose, isIdle, byKind, NO_FILTER, DAY } = await import(`${WEB}/choose.js`);
+const { placeText } = await import(`${WEB}/words.js`);
 const { listAsCsv, cachesAsCsv } = await import(`${WEB}/csv.js`);
 const { setLanguage, t, ago, size } = await import(`${WEB}/i18n.js`);
 const { en } = await import(`${WEB}/en.js`);
@@ -31,7 +32,7 @@ before(async () => {
   work = workFolder();
   disk = join(work.dir, "disk");
   makeTree(disk);
-  tools = await startTools(join(work.dir, "home"));
+  tools = await startTools(join(work.dir, "home"), cloudIn(work.dir, join(disk, "cloud")));
   const { scan_id } = await tools.call("scan", { paths: [disk] });
   scan = (await tools.call("list_scans")).scans.find((s) => s.scan_id === scan_id);
   result = await look({ tools, scan });
@@ -50,7 +51,7 @@ test("每一类都凭旁边或里面的东西认出来", () => {
     "code/net/bin": "dotnet", "code/net/obj": "dotnet", "code/unity/Library": "unity", "code/ue/Intermediate": "unreal",
     "code/php/vendor": "vendor", "code/go-app/vendor": "vendor", "code/gradle-app/app/build": "gradle", "code/java/target": "jvm",
     "code/nolock/node_modules": "node", "mono/packages/a/node_modules": "node", "code/x & !y; (z) #1/node_modules": "node",
-    "资料/build/inner-app/node_modules": "node",
+    "资料/build/inner-app/node_modules": "node", "cloud/notes-app/node_modules": "node",
   };
   assert.deepEqual(sure().sort(), Object.keys(expected).sort());
   for (const [path, kind] of Object.entries(expected)) assert.equal(kindOf(path), kind, path);
@@ -151,6 +152,23 @@ test("源码多久没动：不算生成的、git 自己的和里面的工作树"
   assert.equal(days(a.around), 1);
   assert.equal(days(lastWork(a)), 1, "仓库昨天还在改：不算很久没动");
   assert.equal(lastWork({ changed: undefined }), null);
+});
+
+test("由云盘同步的标出来；没有同步文件夹时只多问一次", { skip: process.platform === "darwin" && "macOS 上造不出来" }, async () => {
+  const where = result.projects.map((p) => [rel(p.path), p.items[0].place]).filter(([, place]) => placeText(place));
+  assert.deepEqual(where.map(([path]) => path), ["cloud/notes-app"]);
+  assert.equal(placeText(where[0][1])[0], "由 Nextcloud 同步");
+  tools.calls.length = 0;
+  await look({ tools, scan, under: join(disk, "code") });
+  assert.equal(tools.calls.filter((c) => c.name === "describe").length, 1);
+  tools.calls.length = 0;
+  const inside = await look({ tools, scan, under: join(disk, "cloud", "notes-app") });
+  assert.equal(tools.calls.filter((c) => c.name === "describe").length, 1, "整个都在同步文件夹里，也只问一次");
+  assert.deepEqual(inside.projects[0].items[0].place.sync, ["Nextcloud"]);
+  assert.equal(placeText({ sync: ["a cloud service"] })[0], "由云盘程序同步");
+  assert.match(placeText({ sync: [], drive: "lan" })[1], /那台服务器/);
+  assert.equal(placeText({ sync: [], drive: "other" }), null, "不知道在哪的不说");
+  assert.equal(placeText(null), null);
 });
 
 test("能停：停了以后不再发请求", async () => {

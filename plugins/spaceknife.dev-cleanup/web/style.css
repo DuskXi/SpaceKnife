@@ -41,6 +41,7 @@ input[type="checkbox"] { width: 16px; height: 16px; margin: 2px 0 0; accent-colo
 .quiet { color: var(--muted); font-size: 12px; }
 .warn { margin-top: 4px; padding-left: 8px; border-left: 2px solid var(--warning); font-size: 12px; }
 .tag { flex: none; padding: 1px 6px; border-radius: 999px; background: var(--active); color: var(--text); font-size: 11px; font-weight: 400; white-space: nowrap; }
+.tag svg { margin-right: 4px; vertical-align: -2px; }
 
 /* ------------------------------------------------------------ controls */
 .icon-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--radius); color: var(--muted); }
@@ -115,7 +116,7 @@ div.intro { display: flex; flex-wrap: wrap; align-items: center; justify-content
 .head { display: flex; align-items: flex-start; gap: 4px; min-width: 0; margin-left: -4px; border-radius: 4px; }
 .head svg { flex: none; margin-top: 1px; color: var(--muted); transition: transform 0.12s; }
 .head[aria-expanded="true"] svg { transform: rotate(90deg); }
-.name, .title > strong { font-weight: 600; overflow-wrap: anywhere; }
+.name, .title strong { font-weight: 600; overflow-wrap: anywhere; }
 .project .title .path { display: none; }
 
 .inside { grid-area: inside; display: flex; flex-direction: column; gap: 8px; margin-top: 6px; padding: 10px 12px; border-radius: var(--radius); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }

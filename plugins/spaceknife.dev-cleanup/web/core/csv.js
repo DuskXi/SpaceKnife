@@ -3,7 +3,7 @@
 
 import { ago, size, t } from "./i18n.js";
 import { NEEDS } from "./kinds.js";
-import { proofText, reasonText } from "./words.js";
+import { placeText, proofText, reasonText } from "./words.js";
 
 const cell = (v) => {
   let s = String(v ?? "");
@@ -15,11 +15,11 @@ const file = (rows) => `\ufeff${rows.map((r) => r.map(cell).join(",")).join("\r\
 const day = (at) => (at == null ? "" : new Date(at).toISOString().slice(0, 10));
 
 export function listAsCsv(chosen, unsure) {
-  const head = [t("项目"), t("项目位置"), t("文件夹"), t("类别"), t("大小（字节）"), t("大小"), t("源码上次改动"), t("多久以前"), t("产物上次写入"), t("所在仓库上次写入"), t("判断"), t("依据或原因"), t("重新生成"), t("怎么重新生成"), t("会丢什么"), t("另外注意")];
+  const head = [t("项目"), t("项目位置"), t("文件夹"), t("类别"), t("大小（字节）"), t("大小"), t("源码上次改动"), t("多久以前"), t("产物上次写入"), t("所在仓库上次写入"), t("判断"), t("依据或原因"), t("重新生成"), t("怎么重新生成"), t("会丢什么"), t("云盘、网络盘"), t("另外注意")];
   const rows = chosen.flatMap(({ project: p, items }) =>
-    items.map((i) => [p.name, p.path, i.path, t(i.kind.title), i.size, size(i.size), day(p.changed), p.changed == null ? "" : ago(p.changed), day(p.made), day(p.around), t("认出来了"), proofText(i.proof), t(NEEDS[i.kind.need]), t(i.kind.redo), t(i.kind.lost), i.notes.map(reasonText).join(" ")]),
+    items.map((i) => [p.name, p.path, i.path, t(i.kind.title), i.size, size(i.size), day(p.changed), p.changed == null ? "" : ago(p.changed), day(p.made), day(p.around), t("认出来了"), proofText(i.proof), t(NEEDS[i.kind.need]), t(i.kind.redo), t(i.kind.lost), placeText(i.place)?.[1], i.notes.map(reasonText).join(" ")]),
   );
-  const doubts = unsure.map((i) => ["", i.project, i.path, i.kind ? t(i.kind.title) : "", i.size, size(i.size), "", "", "", "", t("拿不准"), [i.doubt, ...i.notes].map(reasonText).join(" "), "", "", "", ""]);
+  const doubts = unsure.map((i) => ["", i.project, i.path, i.kind ? t(i.kind.title) : "", i.size, size(i.size), "", "", "", "", t("拿不准"), [i.doubt, ...i.notes].map(reasonText).join(" "), "", "", "", placeText(i.place)?.[1], ""]);
   return file([head, ...rows, ...doubts]);
 }
 

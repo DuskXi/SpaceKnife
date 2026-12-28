@@ -123,6 +123,11 @@ export function makeTree(root) {
   f("code/x & !y; (z) #1/a.js", 10, 90);
   big("code/x & !y; (z) #1/node_modules/x/x.js");
 
+  // 由云盘程序同步的文件夹里的（cloudIn）
+  f("cloud/notes-app/package.json", 10, 60);
+  f("cloud/notes-app/yarn.lock", 10, 60);
+  big("cloud/notes-app/node_modules/x/x.js", 60);
+
   // ---------------------------------------------------------------- 拿不准的
   f("code/odd/package.json");
   big("code/odd/target/x.bin"); // 没有旁证的 target
@@ -181,6 +186,15 @@ export function makeTree(root) {
   big("Users/lenny/AppData/Local/npm-cache/_cacache/x");
   big("Users/lenny/AppData/Local/Packages/Linux/LocalState/ext4.vhdx");
   big("Users/lenny/.cargo/registry-old/x");
+}
+
+/** 让程序以为 `folder` 由 Nextcloud 同步：写一份它的配置（docs/places.md 第 2 节），返回指过去的环境变量。
+ *  macOS 上配置的位置改不了，返回空的。 */
+export function cloudIn(dir, folder) {
+  const at = join(dir, "config", "Nextcloud", "nextcloud.cfg");
+  mkdirSync(dirname(at), { recursive: true });
+  writeFileSync(at, `[Accounts]\n0\\Folders\\1\\localPath=${folder.replaceAll("\\", "/")}/\n`);
+  return { win32: { APPDATA: join(dir, "config") }, linux: { XDG_CONFIG_HOME: join(dir, "config") } }[process.platform] ?? {};
 }
 
 /** 很多项目，每个里面很多文件夹：看大扫描里快不快。文件夹是空的，只有一个文件占地方。三个里有一个是

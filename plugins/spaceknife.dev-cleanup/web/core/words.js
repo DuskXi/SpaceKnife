@@ -21,3 +21,19 @@ export function proofText(proof) {
   if (proof.inside) parts.push(t("里面有 {names}", { names: list(proof.inside) }));
   return parts.join(t("，")) || t("按名字认的");
 }
+
+/** Where something is that isn't only on this computer (look.js, `placeOf`), in a word and in a sentence
+ *  that says what deleting it does; null: only here, or nothing is known. */
+export function placeText(place) {
+  const known = place?.sync.filter((s) => s !== "a cloud service") ?? []; // (one whose name the tools don't know)
+  const service = known.map(visible).join(t("、"));
+  if (place?.sync.length && !service) return [t("由云盘程序同步"), t("由云盘程序同步：在这里删掉，云端和你的其他设备上也会删。")];
+  if (service) return [t("由 {service} 同步", { service }), t("由 {service} 同步：在这里删掉，云端和你的其他设备上也会删。", { service })];
+  const texts = {
+    lan: ["网络盘", "在网络盘上：删掉的是那台服务器上的文件。"],
+    network: ["网络盘", "在网络盘上：删掉的是那台服务器上的文件。"],
+    cloud: ["云盘", "在云盘上：在这里删掉，就是从云端删掉。"],
+    host: ["宿主机共享", "在虚拟机的宿主机共享的文件夹里：删掉的是那台电脑上的文件。"],
+  }[place?.drive];
+  return texts ? texts.map((x) => t(x)) : null;
+}

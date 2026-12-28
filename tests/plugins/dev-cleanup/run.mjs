@@ -14,7 +14,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import { Page, sleep, startProgram, until } from "./program.mjs";
-import { makeTree, workFolder } from "./tree.mjs";
+import { cloudIn, makeTree, workFolder } from "./tree.mjs";
 
 const ROOT = resolve(import.meta.dirname, "../../..");
 const { values: o } = parseArgs({ options: { shell: { type: "string", default: "electron" }, cli: { type: "string" }, app: { type: "string" }, out: { type: "string" }, many: { type: "string" } } });
@@ -116,6 +116,7 @@ const STEPS = {
     check(/node_modules\s+\d/.test(web) && /前端框架的构建产物\s+\d/.test(web), "项目上写着各类占多少");
     check(/源码上次改动\s+7 个月前/.test(web), `写着源码多久没动：${web.replace(/\s+/g, " ")}`);
     check((await rowText("feature")).includes("git 工作树"), "工作树标出来了");
+    check(process.platform === "darwin" || (await rowText("notes-app")).includes("由 Nextcloud 同步"), "由云盘同步的标出来了");
     check((await foot()).includes("还没有选") && !(await ui.eval(`!!document.querySelector("input:checked")`)), "默认什么都没有勾");
     await shot("02-项目");
     await openProject("web-app");
@@ -152,11 +153,13 @@ const STEPS = {
     await put(false);
     await until(() => ui.has("一项也没有放"), "说没有放");
     check((await basket()).length === 0 && (await foot()).includes("选了 1 项") && !(await foot()).includes("等你回答"), "答「不放」：一项没进去，勾着的还在，按钮又能按了");
-    // 马上再按一次：程序不再问，直接当作不放（DC-29）
+    // 马上再按：还会问，变成面板上面的一条；同一样第二次说「不放」以后，不问就当作不放（DC-29）
+    await put(false);
+    await until(async () => !(await foot()).includes("等你回答"), "第二次也答了");
     await ui.click("放进删除篮");
     await until(() => ui.has("程序几分钟内不再问"), "说为什么没有放、怎么办");
     const said = await ui.text(".news");
-    check((await basket()).length === 0 && (await foot()).includes("选了 1 项") && !/the user/.test(said), "刚说过「不放」再按：说清楚原因和怎么办，勾还在");
+    check((await basket()).length === 0 && (await foot()).includes("选了 1 项") && !/the user/.test(said), "说过两次「不放」再按：说清楚原因和怎么办，勾还在");
     await ui.click("全部不选");
     await openProject("rust-tool");
     await ui.click(`[data-path=${JSON.stringify(under("code", "rust-tool", "target"))}]`);
@@ -280,7 +283,7 @@ const STEPS = {
     await until(async () => (await ui.eval(`document.querySelector(".top select").value`)) === at.selected && ui.has("没有找到，或者都被筛掉了"), "只看选中的");
     check(true, `命令「在这里找」：只看 ${at.selected}`);
     await app.backend.call("plugin.command", { view, command: "whole" });
-    await until(async () => (await names()).length === 21, "看整个扫描");
+    await until(async () => (await names()).length === 22, "看整个扫描");
     check(true, "命令「找能重新生成的开发文件」：看整个扫描");
     // 面板关着时，从命令面板选：打开面板的那个命令不能丢
     ui.close();
@@ -288,7 +291,7 @@ const STEPS = {
     await sleep(600);
     await palette("看当前文件夹");
     ui = await app.panel(ID);
-    await until(async () => (await ui.eval(`document.querySelector(".top select").value`)) === at.folder && (await names()).length === 21, "打开就只看当前文件夹");
+    await until(async () => (await ui.eval(`document.querySelector(".top select").value`)) === at.folder && (await names()).length === 22, "打开就只看当前文件夹");
     check(true, "从命令面板打开：命令没有丢");
   },
 };
@@ -328,7 +331,7 @@ const MANY = {
 };
 
 try {
-  app = await startProgram({ ...o, home: join(work.dir, "home") });
+  app = await startProgram({ ...o, home: join(work.dir, "home"), env: o.many ? {} : cloudIn(work.dir, join(disk, "cloud")) });
   for (const [name, run] of Object.entries(o.many ? MANY : STEPS)) {
     const t = Date.now();
     await run();
