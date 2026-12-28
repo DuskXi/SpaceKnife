@@ -601,4 +601,8 @@ export const en = {
   "删除篮": "Delete basket",
   "这么长的上下文最多约要 {n}，加上模型本身的 {m}，一共最多约 {k}；载入过一次以后就按实际的算。": "A context of this length takes at most about {n}; with the model’s own {m} that is at most about {k} in all. Once it was loaded, this goes by what it really took.",
   "读过的部分，服务可能还留着，不用再读，所以读的速度会显得很快。": "The service may still have what it read before and not read it again, so reading can look very fast.",
+  "旁边现在没有显示这次扫描，点一下过去": "The map beside this doesn’t show this scan now; click to go there",
+  "旁边现在没有显示这次扫描": "The map beside this doesn’t show this scan now",
+  "太小，图上没有单独画出来，点一下过去": "Too small to have a block of its own on the map; click to go there",
+  "太小，图上没有单独画出来": "Too small to have a block of its own on the map",
 };

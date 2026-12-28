@@ -51,6 +51,24 @@ export function traceOfChart(c, r) {
   return r.path ? traced(c.scan, [r.path]) : null;
 }
 
+/**
+ * The same as the program takes it: places, or a class, or a filter, just one of them. Null when it can't be
+ * said so: half of it would light up more than was meant.
+ * @param at what the map shows now: `{ scan_id, folder }`
+ */
+export function toHover(what, at) {
+  if (!what) return null;
+  let { scan_id, paths, class_id, filter } = what;
+  if (class_id && filter) (filter = `:class:${class_id};${filter}`), (class_id = undefined);
+  if (paths && (class_id || filter)) {
+    // (only what is drawn lights up: with the map in that folder, all of it is in there)
+    const inside = at?.folder && at.scan_id === scan_id && paths.some((p) => samePath(at.folder, p) || within(at.folder, p));
+    if (!inside) return null;
+    paths = undefined;
+  }
+  return { scan_id, ...(paths && { paths }), ...(class_id && { class_id }), ...(filter && { filter }) };
+}
+
 /** Which of `rows` the item at `path` belongs to: the one whose place is closest around it, or -1. */
 export function rowWith(rows, path) {
   let [best, at] = [-1, -1];

@@ -106,7 +106,7 @@ const header = h("header", { class: "bar-top" });
 const main = h("main", null, log.element);
 document.body.append(header, main, composer.element, said);
 // what is pointed at lights up on the map, and what is selected there stands out in the charts
-follow(document.body);
+follow(document.body, () => context.scan);
 log.pick(context.scan?.selected ?? "", context.scan?.scan_id);
 
 function head() {

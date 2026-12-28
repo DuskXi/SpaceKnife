@@ -245,7 +245,16 @@ const CASES = {
     const row = (panel, words) => [...panel.querySelectorAll('[role="row"]')].find((r) => r.textContent.includes(words));
     assert.deepEqual(await lit(row(strip, "训练"), "一类"), { scan_id: "s1", paths: [`${D}\\runs`, `${D}\\envs`] });
     assert.deepEqual(await lit(strip.querySelectorAll(".strip > span")[1], "一段"), { scan_id: "s1", paths: [`${D}\\datasets`] });
-    assert.deepEqual(await lit(heat.querySelector("tbody td"), "一格"), { scan_id: "s1", paths: [`${D}\\models`], class_id: "data" });
+    // 某个文件夹里的某一类：程序一次只收一样。图正好放大在那个文件夹里，说「这一类」就够了；不然不亮（亮整个文件夹就多了）
+    const look = (folder) => p.emit("context", { ...p.context, scan: { scan_id: "s1", folder, selected: "", filter: "" } });
+    p.hinted.length = 0;
+    point(p, heat.querySelector("tbody td"));
+    await sleep(120);
+    assert.deepEqual(p.hinted.filter(Boolean), []);
+    look(`${D}\\models`);
+    point(p, p.all(".composer textarea")[0]);
+    assert.deepEqual(await lit(heat.querySelector("tbody td"), "一格"), { scan_id: "s1", class_id: "data" });
+    look(D);
     assert.deepEqual(await lit(sizes.querySelectorAll(".slot")[4], "一柱"), { scan_id: "s1", filter: ">=1073741824b;<10737418240b" });
     assert.deepEqual(await lit(row(left, "torch21"), "减掉的一步"), { scan_id: "s1", paths: [`${D}\\envs\\torch21`] });
     assert.match((await lit(p.all(".chart.age .rows .on, .chart.age [data-i='1']")[0], "多久没改")).filter, /^m<=259\d{3}min;m>43\d{3}min$/);
@@ -260,25 +269,29 @@ const CASES = {
     assert.deepEqual(p.hinted, [null]);
     // 当前画面里看不到：写「点一下过去」；柱子点不了，不这样写
     p.hint = (x) => ({ shown: 0, nearest: 0, outside: x?.paths?.length ?? 0 });
+    // 就在旁边画着的文件夹里，还是一块都没亮：是太小了；不在里面的，才是「现在的画面里没有」
+    const tip = () => p.text(".tip.away:not([hidden])");
+    await lit(row(strip, "datasets"), "一个文件夹");
+    await until(() => tip() === "太小，图上没有单独画出来，点一下过去", "太小");
+    await lit(sizes.querySelectorAll(".slot")[4], "一柱");
+    await until(() => tip() === "太小，图上没有单独画出来", "过滤式");
+    look(`${D}\\envs\\torch21`);
     await lit(row(strip, "训练"), "一类");
     await until(() => p.text(".tip.away:not([hidden])"), "提示");
     assert.equal(p.text(".tip.away"), "现在的画面里没有它");
     await lit(row(strip, "datasets"), "一个文件夹");
     await until(() => /点一下过去/.test(p.text(".tip.away")), "能点的");
     // 扫描已经关了：什么也不说
-    p.hint = () => ({ shown: 0, why: "another_scan" });
+    p.hint = () => ({ shown: 0, why: "not_now" });
     await lit(row(strip, "训练"), "一类");
     await sleep(20);
     assert.ok(p.all(".tip.away")[0].hidden);
-    // 程序不认「这几个文件夹里的这一类」：只说一半会亮多了，就不亮；别的照旧
-    p.hint = (x) => { if (x?.paths && x.class_id) throw Object.assign(new Error("one of paths, class_id, filter"), { code: "BAD_REQUEST" }); };
-    await lit(heat.querySelector("tbody td"), "一格");
-    p.hinted.length = 0;
-    point(p, heat.querySelectorAll("tbody tr")[1].querySelector("td"));
-    await sleep(120);
-    assert.deepEqual(p.hinted, [null]);
-    assert.ok((await lit(sizes.querySelectorAll(".slot")[4], "一柱")).filter);
-    assert.ok(await lit(row(strip, "训练"), "一类"));
+    // 旁边显示的是别的扫描：说一声
+    p.hint = () => ({ shown: 0, why: "not_here" });
+    await lit(row(strip, "datasets"), "一个文件夹");
+    await until(() => /没有显示这次扫描，点一下过去/.test(p.text(".tip.away:not([hidden])")), "别的扫描");
+    p.hint = null;
+    look(D);
     // 反过来：主图上选中的，图表里它那一行亮；别的扫描里的不算
     const mine = () => p.all(".chart .mine[role=row]").map((e) => e.querySelector(".word, .path").textContent);
     const at = (selected, scan_id = "s1") => p.emit("context", { ...p.context, scan: { scan_id, folder: D, selected, filter: "" } });

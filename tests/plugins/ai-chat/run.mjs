@@ -154,6 +154,13 @@ class Page {
     for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await this.call("Input.dispatchMouseEvent", { type, x: at[0], y: at[1], button: type === "mouseMoved" ? "none" : "left", clickCount: 1 });
     await sleep(120);
   }
+  /** 真的鼠标停在元素上，不点；`where` 是选出那一个的表达式。 */
+  async point(where) {
+    const at = await this.eval(`(() => { const e = ${where}; if (!e) return null; e.scrollIntoView({ block: "center" }); const r = e.getClientRects()[0]; return [r.left + Math.min(r.width / 2, 60), r.top + r.height / 2]; })()`);
+    if (!at) throw new Error(`没有可指的：${where}`);
+    await this.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: at[0], y: at[1] - 1 });
+    await this.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: at[0], y: at[1] });
+  }
   async key(key, { code = key, vk, modifiers = 0, text } = {}) {
     const p = { key, code, windowsVirtualKeyCode: vk, modifiers, ...(text && { text }) };
     await this.call("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", ...p });
@@ -344,6 +351,34 @@ async function moving() {
   await ui.shot("12-上下文里都是什么");
   await ui.eval(`(document.querySelector(".gauge").click(), [...document.querySelectorAll(".took")].at(-1).click())`);
   check(/第 1 步[^]*读 [\d,]+[^]*写 [\d,]+[^]*第 2 步/.test(await ui.text(".steps")), "点开看得到每一步读和写各多少、多快");
+}
+/** 指着图表里的一行，旁边主图里对应的块亮起来，角上写着是谁指着；移开就灭；画面不动。 */
+async function lights(scan_id) {
+  const says = () => app.main.eval(`document.querySelector(".mark-from")?.textContent ?? ""`);
+  const off = async () => {
+    await ui.point(`document.querySelector(".composer textarea")`);
+    await until(async () => !(await says()), "移开就灭");
+  };
+  await app.main.eval(`document.documentElement.dispatchEvent(new PointerEvent("pointerleave"))`); // （鼠标不在主界面里）
+  const now = async () => JSON.stringify([(await context()).scan, await moved()]);
+  const before = await now();
+  const row = (words) => `[...document.querySelectorAll('.chart.design [role="row"]')].find((r) => r.innerText.trim().split("\\n")[0].trim() === ${JSON.stringify(words)})`;
+  const seen = [];
+  for (const [what, where] of [
+    ["自己分的一类（照片）", row("照片")],
+    ["分段条的一段", `document.querySelector(".chart.design .strip > span")`],
+    ["一个文件夹（photos）", row("photos")],
+    ["文件大小或时间的一柱", `[...document.querySelectorAll(".chart.design .slot, .chart.design .column")].at(-1)`],
+  ]) {
+    await off();
+    await ui.point(where);
+    const said = await until(says, `${what}亮了`, 5).catch(() => "");
+    seen.push([what, said]);
+    if (seen.length === 1 || what.includes("photos")) await app.main.shot(`46-指着图表-${seen.length}`);
+  }
+  await off();
+  for (const [what, said] of seen) check(said.includes("插件「AI 助手」指着"), `指着${what}，主图亮了：${said || "没有亮"}`);
+  check((await now()) === before, "移开就灭；没有换画面，也没有动选中的");
 }
 const viewId = async () => app.backend.events.findLast((e) => e.method === "plugin.view" && e.params.news === "ready").params.view;
 const context = () => ui.eval(`sk.context()`);
@@ -992,6 +1027,7 @@ async 不带位置() {
     const photos = first[0].rows.find(([name]) => name === "照片");
     check(photos?.[1] === (await ui.eval(`(async () => (await sk.tools.call("describe", { scan_id: ${JSON.stringify(scan_id)}, path: ${JSON.stringify(under("photos"))} })).size_on_disk_text)()`)), `分组的数字和程序自己说的一样（${photos}）`);
     check(third[1].rows.at(-1)[0] === "剩下", `瀑布图算到剩下多少（${third[1].rows.map((r) => r.join(" ")).join("；")}）`);
+    await lights(scan_id);
     // 用户在主图上点一下：图表里装着它的那一行亮，别的不亮
     const spot = await app.main.eval(`(() => { const r = document.querySelector(".app-main canvas").getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
     if (process.platform === "linux") mouse(...spot);

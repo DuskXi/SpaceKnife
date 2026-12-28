@@ -42,7 +42,7 @@ export async function openPage({ at, tools, scan = null, store = {}, reach = {},
     secrets: { has: async (id) => (page.keys ?? host.keys).has(id), ask: async (id) => void page.asked.push(id) },
     view: {
       reveal: async (x) => void page.revealed.push(x),
-      hover: async (x) => (page.hinted.push(x), page.hint?.(x) ?? { shown: 1, nearest: 0, outside: 0 }), // （docs/plugins.md 第 5.6 节，程序还没有做）
+      hover: async (x) => (page.hinted.push(x), page.hint?.(x) ?? { shown: 1, nearest: 0, outside: 0 }), // （docs/plugins.md 第 5.6 节）
     },
     files: { save: async (x) => (page.saved.push(x), true) },
     toast: async (x) => void page.toasts.push(x),
