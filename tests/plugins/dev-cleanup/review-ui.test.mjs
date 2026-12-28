@@ -293,6 +293,18 @@ test("DC-49 补查源码日期时又按了一次「存成 CSV」：只存一份�
   assert.deepEqual(page.saved.map((s) => s.text.trim().split("\r\n").length), [15], "每一份有几行（1 行表头、14 个项目）");
 });
 
+test("DC-51 面板变窄、变宽以后，键盘还停在原来那个项目上", { skip }, async () => {
+  const page = await open({ scan: few, size: "1500,1000" });
+  const at = `document.activeElement.closest(".project")?.querySelector(".name").innerText ?? document.activeElement.tagName`;
+  await page.eval(`document.querySelector(".project .head").focus()`);
+  const name = await page.eval(at);
+  for (const width of [1000, 500, 1000]) {
+    await page.resize(width, 900);
+    await later(400);
+    assert.equal(await page.eval(at), name, `宽 ${width}`);
+  }
+});
+
 test("DC-38 换到别的扫描以后，「整个扫描：甲」看的还是甲", { skip }, async () => {
   const page = await open({ scan: few });
   // 用户去看另一个扫描的标签，再回来：列表还是之前那个，下拉框里也写着它的名字
