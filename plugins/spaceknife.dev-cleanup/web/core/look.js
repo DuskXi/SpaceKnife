@@ -39,6 +39,11 @@ const FOLDERS = [
   `child:<${anyOf(KINDS.flatMap((k) => k.any ?? []))}>`,
 ].join("|");
 
+/** The names nothing but a tool's folder has, to leave out what lies in such folders below one. A name in a
+ *  query counts for every folder a file is in, those above it too: one that is in the path itself would
+ *  leave out everything. */
+const namesFor = (path) => wholeNames(SPECIAL.filter((n) => !path.split(separator(path)).some((part) => isSame(part, n, path))));
+
 async function each(items, f) {
   const queue = [...items];
   const work = async () => {
@@ -160,7 +165,7 @@ export async function look({ tools, scan, under = null, signal, step = () => {} 
     };
     await each(await search(null), consider);
     // names too common to search for (`bin`): next to the files that say what they are
-    const marks = await find(`<file:<${anyOf(FROM)}>> !<${anyOf(SPECIAL)}>`);
+    const marks = await find(`<file:<${anyOf(FROM)}>>`);
     await each(new Set(marks.map((m) => parentOf(m.path))), async (folder) => {
       const next = await list(folder);
       const kinds = KINDS.filter((k) => k.from?.some((f) => holds(next, f, folder)));
@@ -202,16 +207,18 @@ export async function look({ tools, scan, under = null, signal, step = () => {} 
 
   /** What else somebody has in a folder a tool made: a repository, or a project right below it. */
   const guestIn = async ({ kind, path }, repositories) => {
-    const fetched = (at) => at.slice(path.length).split(separator(path)).some((n) => kind.fetched?.includes(n));
-    const own = repositories.find((r) => (r === path || isInside(r, path)) && !fetched(r));
-    if (own) return [DOUBTS.repository, { name: way(own, path) }];
+    // where the tool puts such things itself: only right below the folder, `js` further down is anybody's
+    const own = (kind.fetched ?? []).map((n) => path + separator(path) + n);
+    const isOwn = (at) => own.some((o) => at === o || isInside(at, o));
+    const guest = repositories.find((r) => (r === path || isInside(r, path)) && !isOwn(r));
+    if (guest) return [DOUBTS.repository, { name: way(guest, path) }];
     if (!kind.common || kind.only || kind.deps) return null;
     // by their names only, how deep they lie is looked at here: a search for paths with a `*` in them takes
     // seconds in a large scan
-    const elsewhere = [...SPECIAL, ...(kind.fetched ?? [])];
-    const found = await tried(() => find(`<file:<${anyOf(SOURCE.filter((n) => !REPOSITORY.includes(n)))}>> !<${anyOf(elsewhere)}>`, path), null);
+    const elsewhere = [...namesFor(path), ...own.map(insideOf)];
+    const found = await tried(() => find(`<file:<${anyOf(SOURCE.filter((n) => !REPOSITORY.includes(n)))}>> !<${elsewhere.join("|")}>`, path), null);
     if (!found || found.length >= MOST) return [DOUBTS.unseen];
-    const right = found.map((r) => parentOf(r.path)).filter((r) => parentOf(r) === path && !fetched(r));
+    const right = found.map((r) => parentOf(r.path)).filter((r) => parentOf(r) === path && !isOwn(r));
     return right.length ? [DOUBTS.project, { name: nameOf(right[0]) }] : null;
   };
 
@@ -305,7 +312,7 @@ export async function look({ tools, scan, under = null, signal, step = () => {} 
     const isMade = made.some((m) => isInside(now.path, m)) || way(now.path, p.path).split("/").some((n) => SPECIAL.includes(n));
     if (!isMade) return { ...none, changed: now.at, around, blind };
     // the newest of all is known: this one is only to say when the sources themselves changed
-    const source = await newest(p.path, [...apart(p.path), ...wholeNames(SPECIAL), ...made.slice(0, 60).map(insideOf)]);
+    const source = await newest(p.path, [...apart(p.path), ...namesFor(p.path), ...made.slice(0, 60).map(insideOf)]);
     return { changed: source?.at ?? null, made: now.at, around, blind };
   };
   /** Finds out the dates of every project, the largest first; `f` hears of each. Only dates change: call
