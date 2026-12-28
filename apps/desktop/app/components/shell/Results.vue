@@ -43,6 +43,7 @@ import type { ResultRow, ViewResults } from "@/protocol/generated";
 import { colorsOf } from "@/state/classLevel";
 import { basketAdd, cancellable, clearFilter, viewCall } from "@/state/actions";
 import { get, patchView, set, useApp } from "@/state/store";
+import { addLongList, fits } from "@/state/under";
 
 const props = defineProps<{ viewId: string }>();
 const point = usePoint();
@@ -135,11 +136,11 @@ function changeSort(s: Sort): void {
 }
 
 /** The block a row stands for (UI-VZ-38), in the colour of its icon; a merged one is known by its key. */
-function inPicture(r: ResultRow | undefined, cls: string | null): Point {
+function inPicture(r: ResultRow | undefined, cls: string | null, name?: string): Point {
   if (!r || r.kind === "rest") return null;
   const color = cls ? iconHex(cls, r.key) : undefined;
   const generation = rowGeneration.get(r);
-  return { view: props.viewId, generation, color, ...(r.kind === "group" ? { keys: [r.key] } : { nodes: [r.node] }) };
+  return { view: props.viewId, name, generation, color, ...(r.kind === "group" ? { keys: [r.key] } : { nodes: [r.node] }) };
 }
 const locate = (r: ResultRow) => r.kind !== "rest" && void viewCall(props.viewId, "view.reveal", { key: r.key });
 // the unified context menu for a result: its block is located first, so the menu has it (UI-W5-01)
@@ -237,6 +238,27 @@ const iconStyle = (cls: string | null, key: number) => {
   const hex = iconHex(cls, key);
   return { background: hex, color: inkOn(hex) };
 };
+
+// the row for the block under the pointer can be one without an element: only the ones near the visible
+// ones have it. Of the pages that were read the place is known.
+onScopeDispose(
+  addLongList((u) => {
+    const el = list.value;
+    if (!el || u.view !== props.viewId) return null;
+    const [first, last] = renderedRows(range.value, total.value);
+    let best: { i: number; r: ResultRow; score: number } | null = null;
+    for (const [p, rows] of shown.value?.pages ?? [])
+      rows.forEach((r, k) => {
+        const p0 = inPicture(r, null);
+        const score = p0 ? fits(p0, u) : 0;
+        if (score > (best?.score ?? 0)) best = { i: p * PAGE + k, r, score };
+      });
+    const b = best as { i: number; r: ResultRow } | null;
+    if (!b || (b.i >= first && b.i < last)) return null; // (its element knows)
+    const d = describeRow(b.r, rootLabel.value, extClass.value);
+    return { box: el.getBoundingClientRect(), up: b.i < first, name: d.name, color: d.cls ? iconHex(d.cls, b.r.key) : undefined };
+  }),
+);
 
 function onRowClick(i: number, r: ResultRow | undefined): void {
   active.value = i;
@@ -371,7 +393,7 @@ const conditions = computed(() => {
           <div
             v-else
             :id="`${viewId}-res-${i}`"
-            v-point="inPicture(r, d.cls)"
+            v-point="inPicture(r, d.cls, d.name)"
             :class="['res-row', { on: i === active, rest: r.kind === 'rest' }]"
             :style="{ top: `${i * ROW_H}px` }"
             role="option"

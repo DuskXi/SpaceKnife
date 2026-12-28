@@ -19,6 +19,7 @@ import ContextMenu from "@/components/shell/ContextMenu.vue";
 import ExportDialog from "@/components/shell/ExportDialog.vue";
 import FullDiskAccessDialog from "@/components/shell/FullDiskAccessDialog.vue";
 import LogPanel from "@/components/shell/LogPanel.vue";
+import EdgeHints from "@/components/shell/EdgeHints.vue";
 import OpToast from "@/components/shell/OpToast.vue";
 import Palette from "@/components/shell/Palette.vue";
 import StatusBar from "@/components/shell/StatusBar.vue";
@@ -83,6 +84,7 @@ onScopeDispose(() => {
   <Palette />
   <ContextMenu />
   <OpToast />
+  <EdgeHints />
   <ExportDialog />
   <FullDiskAccessDialog />
   <PluginPointer />

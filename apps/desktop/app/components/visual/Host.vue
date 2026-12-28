@@ -25,6 +25,7 @@ import { shadesFor } from "@/state/classLevel";
 import { knownFor } from "@/state/known";
 import { type Hint, patchView, setting, useApp } from "@/state/store";
 import { lost } from "@/state/pointed";
+import { underPointer } from "@/state/under";
 import { type ColorMode, rgba } from "@/treemap/paint";
 import { acquireGl, type GlContext } from "@/visual/glContext";
 import { pointerBox, scaled } from "@/visual/hit";
@@ -839,6 +840,8 @@ function syncHover(why: HoverWhy): void {
     showHover();
     if (st.trail.length) loops.main.run();
   }
+  // the row of a list that stands for it is pointed out
+  if (hit !== before || why === "picture") underPointer(props.viewId, cur?.frame ?? null, hit);
   // the card is the pointer's: up for its row, with a new picture's numbers, and moving along
   // with a pointer it follows
   if (!p || !at || p.hit === HIT_NONE) {

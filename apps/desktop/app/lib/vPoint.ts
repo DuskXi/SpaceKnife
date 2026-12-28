@@ -1,19 +1,22 @@
 // `v-point`: the row lights the blocks of the picture it stands for while the pointer or the keyboard
 // is on it (state/pointAt.ts). In a row there may be others: the innermost counts, and out of it the
-// one around it again.
+// one around it again. The other way round, the pointer on a block of the picture points out the rows
+// that stand for it (state/under.ts).
 
 import { type Directive, getCurrentInstance, onBeforeUnmount } from "vue";
 
 import { pointAt, pointAway, pointChanged, type Row, type Stands } from "@/state/pointAt";
+import { addRow, dropRow, rowsChanged } from "@/state/under";
 
 /** null: this row stands for nothing in the picture. */
-export type Point = ({ view: string | null | undefined } & Stands) | null;
+export type Point = ({ view: string | null | undefined; name?: string } & Stands) | null;
 
 const rows = new WeakMap<Element, Row>();
 
 function read(row: Row, p: Point): void {
-  const { view, ...stands } = p ?? { view: "" };
+  const { view, name, ...stands } = p ?? { view: "" };
   row.view = view ?? "";
+  row.name = name;
   row.stands = p && view ? stands : null;
 }
 /** The row an element is in. */
@@ -61,6 +64,8 @@ export const vPoint: Directive<HTMLElement, Point> = {
     const row: Row = { view: "", stands: null };
     read(row, value);
     rows.set(el, row);
+    addRow(el, row);
+    rowsChanged();
     el.addEventListener("mouseenter", enter);
     el.addEventListener("mouseleave", leave);
     el.addEventListener("focusin", focus);
@@ -71,10 +76,12 @@ export const vPoint: Directive<HTMLElement, Point> = {
     if (!row) return;
     read(row, value);
     pointChanged(row);
+    rowsChanged();
   },
   beforeUnmount(el) {
     const row = rows.get(el);
     rows.delete(el);
+    dropRow(el);
     if (row) pointAway(row);
   },
 };

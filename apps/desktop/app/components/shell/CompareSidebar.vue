@@ -88,7 +88,7 @@ const go = (node: number) => void viewCall(viewId.value!, "view.reveal", { key: 
 /** What a row, a line of the legend and a sum stand for in the picture (UI-VZ-38). A move is lit where
  * it is now, and outlined where it was. */
 const inPicture = (x: Omit<NonNullable<Point>, "view">): Point => ({ view: viewId.value, ...x });
-const ends = (x: { m: MoveItem; size: number }) => inPicture({ nodes: [x.m.to.node, x.m.from.node], was: [x.m.from.node], color: moveColor(x.size, legend.value.tiers) });
+const ends = (x: { m: MoveItem; size: number; title?: string }) => inPicture({ name: x.title, nodes: [x.m.to.node, x.m.from.node], was: [x.m.from.node], color: moveColor(x.size, legend.value.tiers) });
 
 // ------------------------------------------------------------------ more menu
 
@@ -242,7 +242,7 @@ const pointName = (spec: string, at: string) => (spec === NOW ? t("现在") : sp
           <button
             v-for="it in l.items"
             :key="`${it.node}-${it.status}`"
-            v-point="inPicture({ nodes: [it.node], color: diffColor(it.delta, legend.tiers) })"
+            v-point="inPicture({ name: it.label, nodes: [it.node], color: diffColor(it.delta, legend.tiers) })"
             role="listitem"
             :class="['cmp-row', { on: selected === it.node }]"
             :title="it.path"
@@ -288,7 +288,7 @@ const pointName = (spec: string, at: string) => (spec === NOW ? t("现在") : sp
               </span>
               <span class="mono cmp-row-delta">{{ fmtSize(x.size) }}</span>
             </button>
-            <button v-point="ends(x)" class="icon-btn cmp-move-back" :aria-label="t('看原来的位置')" :title="t('看原来的位置')" @click="go(x.m.from.node)">
+            <button v-point="ends({ m: x.m, size: x.size })" class="icon-btn cmp-move-back" :aria-label="t('看原来的位置')" :title="t('看原来的位置')" @click="go(x.m.from.node)">
               <Icon name="back" :size="13" />
             </button>
           </div>

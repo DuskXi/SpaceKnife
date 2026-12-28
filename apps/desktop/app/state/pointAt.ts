@@ -66,6 +66,9 @@ const GAP_MS = 120;
 export interface Row {
   view: string;
   stands: Stands | null;
+  /** what it is called; with a name it is pointed out as well while the pointer is on one of its
+   * blocks (state/under.ts) */
+  name?: string;
 }
 
 let on: Row | null = null;

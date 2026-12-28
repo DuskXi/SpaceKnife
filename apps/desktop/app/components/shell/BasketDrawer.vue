@@ -79,7 +79,7 @@ const scanId = useApp((s) => (viewId.value ? s.views[viewId.value]?.state.scan_i
 const groupName = (it: BasketItem) => t("{n} 个小项", { n: fmtInt(it.members) });
 function inPicture(it: BasketItem): Point {
   if (it.scan_id !== scanId.value) return null;
-  return { view: viewId.value, paths: [it.path], ...(it.kind === "group" ? { some: { size: it.alloc, name: groupName(it) } } : {}) };
+  return { view: viewId.value, name: it.kind === "group" ? groupName(it) : it.name, paths: [it.path], ...(it.kind === "group" ? { some: { size: it.alloc, name: groupName(it) } } : {}) };
 }
 const everything = computed<Point>(() => {
   const here = items.value.filter((it) => it.scan_id === scanId.value);
