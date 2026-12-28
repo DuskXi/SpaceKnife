@@ -1,0 +1,69 @@
+// 在 happy-dom 里跑插件的整个页面（main.js 和界面），不用编译程序：审查用的测试拿它点按钮、看发出去了
+// 什么。`sk` 是 host.mjs 的替身，联网到本机的假服务。真程序里的验收还是 run.mjs。
+// 一个进程里只能开一次（页面的模块只载入一次），所以每个测试各用一个子进程：见 review.test.mjs。
+
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+import { makeHost } from "./host.mjs";
+
+const ROOT = join(import.meta.dirname, "../../..");
+const WEB = join(ROOT, "plugins/spaceknife.ai-chat/web");
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+export async function until(f, what, ms = 5000) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(10)) {
+    const v = await f();
+    if (v) return v;
+  }
+  throw new Error(`等不到：${what}`);
+}
+
+/** @param o `at`、`tools` 同 makeHost；`scan`：当前位置；`store`：打开之前就存着的；`reach`：地址在哪 */
+export async function openPage({ at, tools, scan = null, store = {}, reach = {}, language = "zh-CN" } = {}) {
+  const { Window } = await import(pathToFileURL(createRequire(join(ROOT, "apps/desktop/package.json")).resolve("happy-dom")).href);
+  const window = new Window({ url: "http://plugin.test/" });
+  for (const k of ["document", "location", "getSelection", "requestAnimationFrame", "HTMLElement", "Node"]) globalThis[k] = typeof window[k] === "function" && k !== "HTMLElement" && k !== "Node" ? window[k].bind(window) : window[k];
+  globalThis.window = window;
+
+  const host = makeHost({ at, tools });
+  const listeners = new Map();
+  const page = { host, window, document: window.document, asked: [], revealed: [], saved: [], toasts: [], context: { language, theme: "light", scan } };
+  Object.assign(host.sk, {
+    context: async () => structuredClone(page.context),
+    on(event, f) {
+      if (!listeners.has(event)) listeners.set(event, new Set());
+      listeners.get(event).add(f);
+      return () => listeners.get(event).delete(f);
+    },
+    endpoints: { get: async (id) => (host.at[id] ? { host: new URL(host.at[id]).host, reach: reach[id] ?? "loopback" } : null) },
+    secrets: { has: async (id) => page.keys?.has(id) ?? false, ask: async (id) => void page.asked.push(id) },
+    view: { reveal: async (x) => void page.revealed.push(x) },
+    files: { save: async (x) => (page.saved.push(x), true) },
+    toast: async (x) => void page.toasts.push(x),
+  });
+  for (const [k, v] of Object.entries(store)) host.store.set(k, structuredClone(v));
+  window.sk = host.sk;
+  window.early = Object.assign([], { stop() {} });
+  page.emit = (event, data) => {
+    if (event === "context") page.context = data;
+    for (const f of [...(listeners.get(event) ?? [])]) f(data);
+  };
+  await import(pathToFileURL(join(WEB, "main.js")).href);
+
+  const all = (sel) => [...window.document.querySelectorAll(sel)];
+  page.all = all;
+  page.text = (sel = "body") => all(sel).map((e) => e.textContent).join("\n");
+  /** 写着这几个字（或以它为名字）的按钮。 */
+  page.button = (what) => all("button").find((b) => b.textContent.trim() === what || b.getAttribute("aria-label") === what) ?? null;
+  page.click = (what) => {
+    const b = typeof what === "string" ? page.button(what) : what;
+    if (!b) throw new Error(`没有按钮「${what}」；有：${all("button").map((x) => x.textContent.trim() || x.getAttribute("aria-label")).join("、")}`);
+    b.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true }));
+  };
+  page.type = (text) => (window.document.querySelector(".composer textarea").value = text);
+  page.ask = (text) => (page.type(text), page.click("发送"));
+  page.busy = () => !!window.document.querySelector(".send.stop");
+  page.idle = () => until(() => !page.busy(), "回答完");
+  return page;
+}
