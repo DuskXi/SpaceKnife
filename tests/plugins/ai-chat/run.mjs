@@ -246,7 +246,7 @@ async function start(work) {
   const tauri = o.shell === "tauri";
   const ports = tauri ? [await freePort(), await freePort()] : [];
   if (GTK) env.WEBKIT_INSPECTOR_HTTP_SERVER = `127.0.0.1:${(ports[1] = ports[0])}`;
-  else if (tauri) Object.assign(env, { SK_TEST_IN_FRONT: "1", SK_TEST_WEBVIEW_ARGS: `--remote-debugging-port=${ports[0]}`, SK_TEST_PLUGIN_ARGS: `--remote-debugging-port=${ports[1]}` });
+  else if (tauri) Object.assign(env, { SK_TEST_IN_FRONT: "1", SK_TEST_WEBVIEW_ARGS: [`--remote-debugging-port=${ports[0]}`, ...extra].join(" "), SK_TEST_PLUGIN_ARGS: [`--remote-debugging-port=${ports[1]}`, ...extra].join(" ") });
   const file = tauri ? resolve(o.app) : (process.env.SKP_ELECTRON ?? createRequire(join(SHELL_DIR, "package.json"))("electron"));
   const child = spawn(file, tauri ? [] : [SHELL_DIR, "--remote-debugging-port=0", ...extra], { env, stdio: ["ignore", "pipe", "pipe"] });
   const lines = [];

@@ -55,7 +55,8 @@ const browser = o.browser ?? ["C:/Program Files (x86)/Microsoft/Edge/Application
 const work = resolve(o.work ?? o.out, "browser");
 mkdirSync(work, { recursive: true });
 const profile = mkdtempSync(join(work, "p-"));
-const child = spawn(browser, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--disable-extensions", "--disable-background-networking", "--force-color-profile=srgb", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+// （SKP_ELECTRON_ARGS：和 run.mjs 一样，比如只用核显）
+const child = spawn(browser, [...(process.env.SKP_ELECTRON_ARGS?.split(" ").filter(Boolean) ?? []), "--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--disable-extensions", "--disable-background-networking", "--force-color-profile=srgb", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
 const ws = new WebSocket(await new Promise((ok, no) => {
   let all = "";
   child.stderr.on("data", (d) => ((all += d), /DevTools listening on (ws:\S+)/.test(all) && ok(/DevTools listening on (ws:\S+)/.exec(all)[1])));
