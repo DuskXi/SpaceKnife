@@ -1068,6 +1068,7 @@ i18n.en.name = "Chrome user data"
 kind = "browser"
 paths = ["Google/Chrome/User Data", "(.config)/google-chrome", "(Application Support)/Google/Chrome"]
 signs = ["Local State"]
+closed = "projects"
 unknown = "app_data"
 
 [[place]]
@@ -1077,6 +1078,7 @@ i18n.en.name = "Edge user data"
 kind = "browser"
 paths = ["Microsoft/Edge/User Data", "(.config)/microsoft-edge", "(Application Support)/Microsoft Edge"]
 signs = ["Local State"]
+closed = "projects"
 unknown = "app_data"
 
 [[place]]
@@ -1086,6 +1088,7 @@ i18n.en.name = "Brave user data"
 kind = "browser"
 paths = ["BraveSoftware/Brave-Browser/User Data", "BraveSoftware/Brave-Browser"]
 signs = ["Local State"]
+closed = "projects"
 unknown = "app_data"
 
 [[place]]
@@ -1095,6 +1098,7 @@ i18n.en.name = "Chromium user data"
 kind = "browser"
 paths = ["Chromium/User Data", "(.config)/chromium", "(Application Support)/Chromium"]
 signs = ["Local State"]
+closed = "projects"
 unknown = "app_data"
 
 [[place]]
@@ -1104,6 +1108,7 @@ i18n.en.name = "Firefox user data"
 kind = "browser"
 paths = ["Mozilla/Firefox", ".mozilla/firefox", "(Application Support)/Firefox"]
 signs = ["profiles.ini", "Profiles/"]
+closed = "projects"
 unknown = "app_data"
 
 [[place]]
@@ -1113,6 +1118,7 @@ i18n.en.name = "WeChat files"
 kind = "chat"
 paths = ["WeChat Files", "xwechat_files"]
 signs = ["All Users/", "all_users/", "wxid_*/", "Applet/"]
+closed = "projects"
 unknown = "chat_data"
 
 [[place]]
@@ -1122,6 +1128,7 @@ i18n.en.name = "QQ files"
 kind = "chat"
 paths = ["Tencent Files"]
 signs = ["*/nt_qq/", "*/Image/", "nt_qq/"]
+closed = "projects"
 unknown = "chat_data"
 
 [[place]]
@@ -1131,6 +1138,7 @@ i18n.en.name = "Telegram data"
 kind = "chat"
 paths = ["Telegram Desktop", "TelegramDesktop"]
 signs = ["tdata/"]
+closed = "projects"
 unknown = "chat_data"
 
 [[place]]
@@ -1141,6 +1149,7 @@ kind = "chat"
 paths = ["discord"]
 signs = ["Local Storage/", "app-*/"]
 quiet = true
+closed = "projects"
 unknown = "chat_data"
 
 [[place]]
@@ -1150,6 +1159,7 @@ i18n.en.name = "Feishu (Lark) data"
 kind = "chat"
 paths = ["LarkShell"]
 signs = ["sdk_storage/", "aha/"]
+closed = "projects"
 unknown = "chat_data"
 
 [[place]]
@@ -1159,6 +1169,7 @@ i18n.en.name = "DingTalk data"
 kind = "chat"
 paths = ["DingTalk"]
 signs = ["*_v2/", "globalStorage/", "log/"]
+closed = "projects"
 unknown = "chat_data"
 
 [[place]]
@@ -1169,6 +1180,7 @@ kind = "chat"
 paths = ["({AppData/Roaming,.config,Application Support})/Slack"]
 signs = ["Local Storage/", "storage/"]
 quiet = true
+closed = "projects"
 unknown = "chat_data"
 
 # ---------------------------------------------------------------------- cloud drives (those the system knows of are marked by it, docs/places.md)

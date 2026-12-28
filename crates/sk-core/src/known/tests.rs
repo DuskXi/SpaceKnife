@@ -372,6 +372,9 @@ fn what_only_seems_to_be_something() {
             "code/llm/wandb/logger.py",
             "code/llm/main.py",
             "code/run/wandb/run-1/files/a",
+            // files somebody sent
+            "Users/lenny/Documents/xwechat_files/wxid_a/x",
+            "Users/lenny/Documents/xwechat_files/wxid_a/files/CMakeLists.txt",
             // Unity's own player
             "Program Files/Unity/Hub/Editor/6/Editor/Data/player/UnityPlayer.dll",
             "Program Files/Unity/Hub/Editor/6/Editor/Data/player/Data/a",
@@ -390,6 +393,10 @@ fn what_only_seems_to_be_something() {
     is(
         "code/lib/out",
         &["[2-2] cmake-project", "[3-3] cmake-build"],
+    );
+    is(
+        "Users/lenny/Documents/xwechat_files/wxid_a/files",
+        &["[4-4] wechat"],
     );
     is("code/llm", &[]);
     is("code/run", &["[2-2] training-run"]);

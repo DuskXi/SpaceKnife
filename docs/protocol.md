@@ -123,6 +123,7 @@ token 是这次启动生成的，放在打印出的链接的片段里（`#token=
 | `tree.node`、`tree.children`、`tree.find` | 节点详情与完整路径；按大小或名称排序、分页的子项；按绝对路径查找 |
 | `tree.look`、`tree.purposes` | 文件夹按里面的文件看起来是什么；它的空间按用途分类（[composition.md](composition.md)）。要看时才算，按扫描的版本记住；取值是固定的词，不说能不能删 |
 | `path.marks`、`classes.tree` | 路径里哪几段是认得的地方；类别的三级（[class-tree-and-places.md](class-tree-and-places.md) 第 4 节） |
+| `identify.files` | 按内容识别文件类型（[identify.md](identify.md)）：扫描里的节点或绝对路径，最多 500 个；每个读头尾各 4 KB，少数格式的细节最多再读 64 KB；只回结论（类型、类别、依据、把握、和扩展名对不对得上，固定取值的细节 `details`），从不回内容。文件里写的文字单独在 `texts` 里，只给界面显示，不许转给插件和 AI。只在用户要了才调；`$/cancel` 取消 |
 | `snapshot.list`、`snapshot.save`、`snapshot.load` | 自动保存的快照列表；保存；以「已完成的扫描」打开快照 |
 | `filter.parse` | 解析过滤式。`syntax` 说明是哪种语法：`skf`（[filter-syntax.md](filter-syntax.md)，不写时）或 `everything`（[filter-syntax-everything.md](filter-syntax-everything.md)）。返回语法着色 token、诊断（UTF-16 区间 + 错误码 + 可用值）、光标处未完成的条件、补全上下文，以及表达式的含义：`skf` 给规范化条件树与规范形式（`normal`），`everything` 给条件块（`chips`） |
 | `filter.vocab` | 过滤用的文件类别表，以及本平台不记录的属性和时间 |

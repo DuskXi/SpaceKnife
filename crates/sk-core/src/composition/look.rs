@@ -746,16 +746,18 @@ impl Look {
             of.map(|p| p.share).sum()
         };
         let told = self.parts.iter().filter(|p| !UNTOLD.has(p.material));
-        let largest: Vec<&str> = told
-            .filter(|p| p.share >= 0.1)
-            .take(3)
-            .map(|p| p.material.label())
-            .collect();
+        let largest: Vec<&Part> = told.filter(|p| p.share >= 0.1).take(3).collect();
+        // (two that make a third of it aren't what it is made of)
+        let much = largest.iter().map(|p| p.share).sum::<f64>() >= MOST;
+        let largest: Vec<&str> = largest.iter().map(|p| p.material.label()).collect();
         match (self.kind, largest.as_slice()) {
             (Kind::Mixed, []) => self.kind.label().into(),
             (Kind::Mixed, [one]) => tr!("一部分是{what}，其余很杂", what = *one),
             (Kind::Mixed, list) if share(UNTOLD) >= 0.3 => {
                 tr!("{what}，和认不出的文件混在一起", what = list.join(t("、")))
+            }
+            (Kind::Mixed, list) if !much => {
+                tr!("{what}较多，其余很杂", what = list.join(t("、")))
             }
             (Kind::Mixed, list) => tr!("{what}混在一起", what = list.join(t("、"))),
             (Kind::Unrecognised, _) if self.untold.is_empty() => {
