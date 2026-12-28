@@ -332,6 +332,10 @@ methods! {
         "Remove a plugin, and what it stored unless asked to keep it.";
     PLUGIN_UPDATES / PluginUpdatesMethod = "plugin.updates"(Empty) -> PluginList;
         "Look for newer versions of the plugins that came from a repository; nothing is fetched or installed.";
+    PLUGIN_CATALOG / PluginCatalogMethod = "plugin.catalog"(PluginCatalogParams) -> PluginList;
+        "Fetch the catalogs and advisories, when that is due (or `force`): the plugins page asks for it, nothing else does.";
+    PLUGIN_SEEN / PluginSeen = "plugin.seen"(PluginSeenParams) -> PluginList;
+        "The user has read these advisories about a plugin: they are not stressed any more.";
     PLUGIN_ROLLBACK / PluginRollback = "plugin.rollback"(PluginIdParams) -> PluginList;
         "Go back to the version before the installed one, with its settings and data of then.";
     PLUGIN_ENDPOINT / PluginEndpointMethod = "plugin.endpoint"(PluginEndpointParams) -> PluginEndpointResult;
@@ -443,7 +447,7 @@ mod tests {
     fn names_are_unique() {
         let names: HashSet<_> = METHODS.iter().map(|m| m.name).collect();
         assert_eq!(names.len(), METHODS.len());
-        assert_eq!(METHODS.len(), 111);
+        assert_eq!(METHODS.len(), 113);
         let events: HashSet<_> = EVENTS.iter().map(|e| e.name).collect();
         assert_eq!(events.len(), EVENTS.len());
         assert_eq!(EVENTS.len(), 14);

@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "a72ab27cab2589e0";
+export const SCHEMA_HASH = "d5185d36b75b138a";
 
 export interface AgeCond {
   end: number;
@@ -1262,6 +1262,18 @@ export interface PlatformInfo {
   system: string;
 }
 
+/** Something the user is told of a plugin, for them to decide what to do. */
+export interface PluginAdvisory {
+  advice: string;
+  /** The day it was written; "" when that isn't said */
+  date: string;
+  /** Its number in SpaceKnife's advisories; 0: the program found it out on this computer */
+  entry: number;
+  reason: string;
+  /** The user has read it and put it away (`plugin.seen`) */
+  seen: boolean;
+}
+
 export interface PluginAnswerParams {
   /** Where the user wants the file; None: nowhere */
   path?: string | null;
@@ -1281,6 +1293,27 @@ export interface PluginAskEvent {
   scan_id: string;
   view: string;
   what: "reveal" | "save" | "toast" | "fill";
+}
+
+/** What comes from SpaceKnife itself, signed. */
+export interface PluginCatalog {
+  /** When SpaceKnife's advisories were last fetched, Unix seconds; 0: never */
+  advisories_at: number;
+  /** The day they were made, as they say themselves */
+  advisories_made: string;
+  /** It is time to look again: the plugins page does with `plugin.catalog` */
+  due: boolean;
+  /** Those that aren't installed */
+  offers: PluginOffer[];
+  /** They are so old that something may be missing */
+  old: boolean;
+  /** Why the last try to fetch them came to nothing; "" else */
+  problem: string;
+}
+
+export interface PluginCatalogParams {
+  /** Also when it isn't due */
+  force?: boolean;
 }
 
 /** Something another version has otherwise than the installed one. */
@@ -1363,6 +1396,8 @@ export interface PluginIdParams {
 }
 
 export interface PluginInfo {
+  /** What the user is told of it: information and advice. It works all the same */
+  advisories: PluginAdvisory[];
   author: string;
   bytes: number;
   /** `state` changed: which files, as far as that is known */
@@ -1391,6 +1426,8 @@ export interface PluginInfo {
   permissions: PluginPermission[];
   /** The version `plugin.rollback` goes back to; "" for none */
   previous: string;
+  /** The same of the version `plugin.rollback` goes back to */
+  previous_advisories: PluginAdvisory[];
   /** Why it can't be used; "" when it can */
   problem: string;
   secrets: PluginSecret[];
@@ -1403,6 +1440,8 @@ export interface PluginInfo {
 }
 
 export interface PluginInspectParams {
+  /** Or the id of one in the catalogs; downloaded as well */
+  catalog?: string;
   /** Or an installed plugin whose files were changed, to agree to them as they are */
   id?: string;
   /** A folder or `.skplugin` file */
@@ -1412,7 +1451,7 @@ export interface PluginInspectParams {
    * Takes as long as the download does; `$/cancel` stops it
    */
   repository?: string;
-  /** The version to take from the repository; "": the newest that runs here */
+  /** The version to take from the repository or catalog; "": the newest that runs here */
   version?: string;
 }
 
@@ -1423,6 +1462,8 @@ export interface PluginInstallParams {
   /** Permission name → allowed; one that isn't named is not allowed */
   permissions?: Record<string, boolean>;
   preview_id: string;
+  /** The advisories the dialog showed: they are not said once more */
+  seen?: number[];
 }
 
 /** The data of a plugin that isn't installed any more. */
@@ -1433,6 +1474,8 @@ export interface PluginLeft {
 }
 
 export interface PluginList {
+  /** None: this build has no keys to check the catalogs with */
+  catalog: PluginCatalog | null;
   /** When newer versions were last looked for, Unix seconds; 0: not since the start */
   checked_at: number;
   /** The switch over all plugins (`plugins.enabled`) */
@@ -1466,6 +1509,19 @@ export interface PluginNotice {
   /** Said after `text`, stressed; "" for nothing */
   strong: string;
   text: string;
+}
+
+/** A plugin that can be had from one of the catalogs. */
+export interface PluginOffer {
+  description: string;
+  id: string;
+  /** A third party's that was looked at; else an official one */
+  listed: boolean;
+  name: string;
+  /** Why there is none; "" else */
+  problem: string;
+  /** The newest version that runs here; "" for none */
+  version: string;
 }
 
 export interface PluginPermission {
@@ -1562,6 +1618,12 @@ export interface PluginSecretParams {
   secret: string;
   /** The key; "": forgets it; None: the one that is there may go to the address there is now */
   value?: string | null;
+}
+
+export interface PluginSeenParams {
+  /** `PluginAdvisory::entry` of those the user has read */
+  entries: number[];
+  id: string;
 }
 
 export interface PluginSetting {
@@ -2538,6 +2600,8 @@ export interface Methods {
   "path.forms": { params: PathFormsParams; result: PathForms };
   /** The user's answer to a plugin.ask. */
   "plugin.answer": { params: PluginAnswerParams; result: EmptyResult };
+  /** Fetch the catalogs and advisories, when that is due (or `force`): the plugins page asks for it, nothing else does. */
+  "plugin.catalog": { params: PluginCatalogParams; result: PluginList };
   /** Run one of the open plugin's commands. */
   "plugin.command": { params: PluginCommandParams; result: EmptyResult };
   /** Where the user is, for the open plugin (which hears of it what it may). */
@@ -2564,6 +2628,8 @@ export interface Methods {
   "plugin.rollback": { params: PluginIdParams; result: PluginList };
   /** Type a key for a plugin, forget it, or let it go to a changed address. */
   "plugin.secret": { params: PluginSecretParams; result: PluginList };
+  /** The user has read these advisories about a plugin: they are not stressed any more. */
+  "plugin.seen": { params: PluginSeenParams; result: PluginList };
   /** Change one of a plugin's own settings. */
   "plugin.setting": { params: PluginSettingParams; result: PluginList };
   /** Ask the app's window to open a plugin's panel. */

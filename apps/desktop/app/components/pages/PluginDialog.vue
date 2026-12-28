@@ -6,14 +6,17 @@ export interface PluginConsent {
   permissions: Record<string, boolean>;
   hide_home: boolean;
   keep_data: boolean;
+  /** the advisories shown here */
+  seen: number[];
 }
 </script>
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
 
+import PluginAdvisories from "@/components/plugins/PluginAdvisories.vue";
 import { t } from "@/lib/i18n";
-import { authorText, sourceBadge } from "@/lib/plugins";
+import { authorText, entriesOf, sourceBadge } from "@/lib/plugins";
 import type { PluginPreview } from "@/protocol/generated";
 
 const props = defineProps<{ preview: PluginPreview; allOff: boolean; busy?: boolean }>();
@@ -28,6 +31,10 @@ const refused = computed(() => props.preview.problems.length > 0);
 /** another version of the installed one, by the same author as far as that can be known */
 const update = computed(() => !!props.preview.replaces?.same_source && !props.preview.replaces.left);
 const changes = computed(() => (props.preview.replaces?.same_source || props.preview.replaces?.ask_data ? props.preview.replaces.changes : []));
+const goText = computed(() => {
+  if (p.value.advisories.length) return update.value ? t("仍然更新") : t("仍然安装并启用");
+  return update.value ? t("更新") : t("安装并启用");
+});
 const title = computed(() => {
   const name = p.value.name;
   if (refused.value) return t("不能安装「{name}」", { name });
@@ -38,7 +45,7 @@ const title = computed(() => {
 const cancel = ref<HTMLButtonElement | null>(null);
 onMounted(() => cancel.value?.focus());
 
-const install = () => emit("install", { permissions: { ...allowed }, hide_home: hideHome.value, keep_data: keepData.value });
+const install = () => emit("install", { permissions: { ...allowed }, hide_home: hideHome.value, keep_data: keepData.value, seen: entriesOf(p.value.advisories) });
 </script>
 
 <template>
@@ -50,6 +57,7 @@ const install = () => emit("install", { permissions: { ...allowed }, hide_home: 
         <span :class="['set-badge', { warn: p.source.kind !== 'official' }]">{{ sourceBadge(p.source.kind) }}</span>
       </p>
       <div class="plugin-dialog-body">
+        <PluginAdvisories v-if="p.advisories.length" :advisories="p.advisories" />
         <label v-if="preview.versions.length > 1" class="plugin-version">
           {{ t("版本") }}
           <select class="set-text-input" :value="p.version" :disabled="busy" @change="emit('version', ($event.target as HTMLSelectElement).value)">
@@ -111,7 +119,7 @@ const install = () => emit("install", { permissions: { ...allowed }, hide_home: 
       </div>
       <div class="modal-buttons">
         <button ref="cancel" class="ghost" @click="emit('close')">{{ refused ? t("关闭") : t("取消") }}</button>
-        <button v-if="!refused" class="primary" :disabled="busy" @click="install">{{ update ? t("更新") : t("安装并启用") }}</button>
+        <button v-if="!refused" class="primary" :disabled="busy" @click="install">{{ goText }}</button>
       </div>
     </div>
   </div>

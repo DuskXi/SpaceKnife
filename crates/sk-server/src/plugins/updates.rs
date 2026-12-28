@@ -83,9 +83,11 @@ impl Updates {
     }
 }
 
-/// Looks at the repositories of the installed plugins, one after the other. When that is under way
+/// Fetches the catalogs and advisories ([`super::shelf`]), then looks at the repositories of
+/// the installed plugins, one after the other. When that is under way
 /// already, waits for it instead.
 pub async fn check(server: &Arc<Server>) {
+    super::shelf::refresh(server).await;
     let updates = &server.plugin_host.updates;
     let Ok(_under_way) = updates.under_way.try_lock() else {
         drop(updates.under_way.lock().await);
@@ -122,7 +124,9 @@ pub async fn check(server: &Arc<Server>) {
                     let (s, id) = (server.clone(), p.id.clone());
                     let (commit, on) = (commit.clone(), on.clone());
                     let done = crate::compute::blocking(move || {
-                        s.plugins.checked(&id, &commit, on.as_deref())
+                        let said = s.plugins.shelf.tag_is_on(&id, &commit, on.as_deref());
+                        s.plugins.load(s.plugins.on());
+                        said
                     });
                     if let Ok(Err(e)) = done.await {
                         tracing::warn!("plugin {}: {e}", p.id);
@@ -142,9 +146,9 @@ pub async fn check(server: &Arc<Server>) {
     }
 }
 
-/// The same with the program's own check: not while all plugins are switched off.
+/// The same with the program's own check: not while all plugins are switched off, or without one.
 pub async fn check_by_itself(server: &Arc<Server>) {
-    if server.plugins.on() {
+    if server.plugins.on() && !server.plugins.list().0.is_empty() {
         check(server).await;
     }
 }

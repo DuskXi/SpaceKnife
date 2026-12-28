@@ -5,6 +5,8 @@
 //! - [`package`], `zip` a plugin's files in memory, within limits; their fingerprint
 //! - [`registry`] `config/plugins.json`, shared between processes
 //! - [`git`] a plugin from a repository: what git sends, read and checked
+//! - [`signed`], [`shelf`] what comes from SpaceKnife itself, signed: the [`catalog`]s of official
+//!   and listed plugins, and what is known against certain plugins ([`advisories`])
 //! - [`content`] rules, export templates and colours of extension packs
 //! - `previous` the version before, to go back to
 //! - [`explain`] what the user is told before switching one on
@@ -15,6 +17,8 @@
 //! used, and what is used afterwards is that memory, never the disk again.
 
 pub mod address;
+pub mod advisories;
+pub mod catalog;
 pub mod content;
 pub mod explain;
 pub mod git;
@@ -23,11 +27,13 @@ pub mod package;
 pub mod page;
 mod previous;
 pub mod registry;
+pub mod shelf;
+pub mod signed;
 pub mod storage;
 pub mod vault;
 mod zip;
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -38,12 +44,14 @@ use parking_lot::Mutex;
 use crate::i18n::t;
 use crate::tr;
 use address::{Address, Reach};
+use advisories::{Told, What};
 use content::Content;
 use explain::{Change, Notice};
 use manifest::{Host, Manifest, OFFICIAL_PREFIX, Permission};
 pub use package::PackageError as Error;
 use package::{Digests, Files};
-use registry::{Bound, Doubt, Filled, Left, Record, Registry, Source, Stamp};
+use registry::{Bound, Filled, Left, Record, Registry, Source, Stamp};
+use shelf::{Checked, Shelf};
 use vault::Vault;
 
 /// Looked-at plugins kept in memory for an install to follow.
@@ -146,6 +154,10 @@ pub struct Installed {
     pub icon: Icon,
     pub files: usize,
     pub bytes: u64,
+    /// what the user is told of it; it works all the same
+    pub told: Vec<Told>,
+    /// one that came through a proxy: what its repository's own host says of it
+    pub checked: Checked,
 }
 
 impl Installed {
@@ -154,10 +166,23 @@ impl Installed {
         self.record.enabled && self.state == State::Good
     }
 
+    /// Where it came from, with what is known of that by now: one that came through a proxy may have
+    /// been checked since.
+    pub fn source(&self) -> Source {
+        let mut s = self.record.source.clone();
+        if let Source::Repository { verified, via, .. } = &mut s
+            && self.checked == Checked::Same
+        {
+            *verified = true;
+            via.clear();
+        }
+        s
+    }
+
     pub fn notices(&self) -> Vec<Notice> {
         self.manifest.as_ref().map_or_else(Vec::new, |m| {
             let allows = |p| self.record.allows(p);
-            explain::notices(m, &self.content, &self.record.source, allows, |e| {
+            explain::notices(m, &self.content, &self.source(), allows, |e| {
                 self.address(e)
             })
         })
@@ -257,6 +282,8 @@ pub struct Preview {
     pub icon: Icon,
     /// why it can't be installed; empty: it can
     pub problems: Vec<String>,
+    /// what the user is told of it first of all
+    pub told: Vec<Told>,
 }
 
 /// What the user said in the dialog.
@@ -268,6 +295,8 @@ pub struct Consent {
     pub hide_home: bool,
     /// hand it the data and keys of the one it replaces, where [`Replaces::ask_data`]
     pub keep_data: bool,
+    /// the advisories that were shown to them
+    pub seen: BTreeSet<u64>,
 }
 
 #[derive(Default)]
@@ -288,6 +317,7 @@ pub struct Plugins {
     pub host: Host,
     pub code: Result<(), NoCode>,
     pub vault: Vault,
+    pub shelf: Shelf,
     /// [`Plugins::recover`] was done
     recovered: std::sync::atomic::AtomicBool,
     inner: Mutex<Inner>,
@@ -305,12 +335,19 @@ fn unique() -> String {
 }
 
 impl Plugins {
-    pub fn new(dirs: Dirs, host: Host, code: Result<(), NoCode>, vault: Vault) -> Plugins {
+    pub fn new(
+        dirs: Dirs,
+        host: Host,
+        code: Result<(), NoCode>,
+        vault: Vault,
+        shelf: Shelf,
+    ) -> Plugins {
         Plugins {
             dirs,
             host,
             code,
             vault,
+            shelf,
             recovered: false.into(),
             inner: Mutex::default(),
         }
@@ -348,6 +385,7 @@ impl Plugins {
         if !self.recovered.swap(true, Ordering::Relaxed) {
             self.recover();
         }
+        self.shelf.load();
         let mut g = self.inner.lock();
         // before the file: a change after this is another stamp
         let stamp = registry::stamp(&self.dirs.registry);
@@ -374,6 +412,8 @@ impl Plugins {
                 });
                 match known {
                     Some(p) => Installed {
+                        told: self.told(id, record),
+                        checked: self.checked(id, record),
                         record: record.clone(),
                         ..p.clone()
                     },
@@ -388,10 +428,13 @@ impl Plugins {
             && g.left == left
             && g.previous == registry.previous
             && before.len() == installed.len()
-            && before
-                .iter()
-                .zip(&installed)
-                .all(|(a, b)| a.id == b.id && a.record == b.record && a.state == b.state);
+            && before.iter().zip(&installed).all(|(a, b)| {
+                a.id == b.id
+                    && a.record == b.record
+                    && a.state == b.state
+                    && a.told == b.told
+                    && a.checked == b.checked
+            });
         g.on = on;
         g.stamp = stamp;
         g.problem = problem;
@@ -406,7 +449,59 @@ impl Plugins {
 
     /// Whether another process changed the registry since it was read.
     pub fn stale(&self) -> bool {
-        registry::stamp(&self.dirs.registry) != self.inner.lock().stamp
+        registry::stamp(&self.dirs.registry) != self.inner.lock().stamp || self.shelf.stale()
+    }
+
+    /// What the user is told of an installed plugin (or the version of it that is kept).
+    fn told(&self, id: &str, r: &Record) -> Vec<Told> {
+        let what = What {
+            source: &r.source,
+            id,
+            version: &r.version,
+            fingerprint: &r.fingerprint,
+        };
+        let mut out = Vec::new();
+        if self.checked(id, r) == Checked::Other {
+            out.push(Told {
+                entry: 0,
+                date: String::new(),
+                reason: tr!(
+                    "它的标签现在指向另一份内容，和装着的不一样：可能是反代换了内容，也可能是作者改了标签"
+                ),
+                advice: tr!("先停用，看看现在的内容有什么不同"),
+                seen: r.seen.contains(&0),
+            });
+        }
+        out.extend(self.told_of(&what, &r.seen));
+        out
+    }
+
+    fn checked(&self, id: &str, r: &Record) -> Checked {
+        match &r.source {
+            Source::Repository { commit, via, .. } if !via.is_empty() => {
+                self.shelf.checked(id, commit)
+            }
+            _ => Checked::No,
+        }
+    }
+
+    /// What SpaceKnife's advisories say of a plugin, to a user who has read `seen`.
+    fn told_of(&self, what: &What<'_>, seen: &BTreeSet<u64>) -> Vec<Told> {
+        let all = self.shelf.advisories();
+        let told = all.about(what).into_iter().map(|a| Told {
+            entry: a.entry,
+            date: a.date.clone(),
+            reason: a.reason(),
+            advice: a.advice(),
+            seen: seen.contains(&a.entry),
+        });
+        told.collect()
+    }
+
+    /// The same of the version that is kept to go back to.
+    pub fn told_of_previous(&self, id: &str) -> Vec<Told> {
+        self.previous(id)
+            .map_or_else(Vec::new, |r| self.told(id, &r))
     }
 
     /// The files of an installed plugin, when they are the ones the user agreed to.
@@ -437,6 +532,8 @@ impl Plugins {
             icon: None,
             files: 0,
             bytes: 0,
+            told: self.told(id, record),
+            checked: self.checked(id, record),
         };
         let files = match self.verified_files(id, record) {
             Ok(f) => f,
@@ -548,10 +645,21 @@ impl Plugins {
                 .remove(&manifest.id)
                 .map(|l| replaces(l.version, l.source, true, Vec::new())),
         };
+        let fingerprint = files.fingerprint();
+        let told = {
+            let what = What {
+                source: &source,
+                id: &manifest.id,
+                version: &manifest.version.to_string(),
+                fingerprint: &fingerprint,
+            };
+            self.told_of(&what, &BTreeSet::new())
+        };
         let preview = Arc::new(Preview {
             id: unique(),
             icon: icon_of(&manifest, &files),
-            fingerprint: files.fingerprint(),
+            fingerprint,
+            told,
             manifest: Arc::new(manifest),
             content: Arc::new(content),
             files,
@@ -740,7 +848,7 @@ impl Plugins {
                 endpoints,
                 secrets,
                 settings,
-                doubt: Doubt::None,
+                seen: consent.seen.clone(),
                 extra: Default::default(),
             },
         );
@@ -865,10 +973,15 @@ impl Plugins {
             r.enabled = on;
             if on {
                 r.enabled_at = chrono::Utc::now().timestamp();
-                if r.doubt == Doubt::Other {
-                    r.doubt = Doubt::Kept; // the user was told, and wants it
-                }
             }
+            true
+        })
+    }
+
+    /// The user has read what they were told, and put it away: these entries.
+    pub fn seen(&self, id: &str, entries: &BTreeSet<u64>) -> Result<(), Error> {
+        self.edit(id, |r| {
+            r.seen.extend(entries);
             true
         })
     }
@@ -880,36 +993,6 @@ impl Plugins {
                 true
             }
             None => false,
-        })
-    }
-
-    /// The repository's own host was asked after all which commit a plugin's tag is on, one that came
-    /// through a proxy: `is` None for no such tag. Another commit than the installed one switches it
-    /// off. Nothing when it was changed since (`commit`: what was installed when it was asked).
-    pub fn checked(&self, id: &str, commit: &str, is: Option<&str>) -> Result<(), Error> {
-        self.edit(id, |r| {
-            let Source::Repository {
-                commit: here,
-                verified,
-                via,
-                ..
-            } = &mut r.source
-            else {
-                return true;
-            };
-            if here != commit || via.is_empty() {
-                return true;
-            }
-            match is {
-                Some(is) if is == here => {
-                    (*verified, r.doubt) = (true, Doubt::None);
-                    via.clear();
-                }
-                Some(_) if r.doubt != Doubt::Kept => (r.doubt, r.enabled) = (Doubt::Other, false),
-                Some(_) => {}
-                None => r.doubt = Doubt::Gone,
-            }
-            true
         })
     }
 
@@ -1078,6 +1161,7 @@ impl Plugins {
         aside.drop_all();
         self.forget_previous(id, None);
         remove(&self.dirs.digests(id)).ok();
+        self.shelf.forget(id);
         // keys go in any case: nothing is left to say what they are for
         for secret in gone.iter().flat_map(|g| g.secrets.keys()) {
             self.vault.forget(id, secret);

@@ -12,6 +12,7 @@ pub mod api;
 pub mod http;
 pub mod net;
 pub mod repo;
+pub mod shelf;
 pub mod updates;
 
 use std::collections::{HashMap, VecDeque};
@@ -299,6 +300,7 @@ pub struct PluginHost {
     logs: Mutex<HashMap<String, VecDeque<LogLine>>>,
     crashes: Mutex<HashMap<String, Vec<Instant>>>,
     pub updates: updates::Updates,
+    pub fetching: shelf::Fetching,
 }
 
 /// What a page may post (bridge.js, v1.js).

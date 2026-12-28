@@ -4,7 +4,8 @@
 
 import { t } from "@/lib/i18n";
 import { onThemeChange, themeName } from "@/lib/theme";
-import type { PluginAskEvent, PluginInfo, PluginViewEvent } from "@/protocol/generated";
+import { entriesOf, works } from "@/lib/plugins";
+import type { PluginAdvisory, PluginAskEvent, PluginInfo, PluginViewEvent } from "@/protocol/generated";
 import { activate, call, openSettingsTab, viewCall } from "@/state/actions";
 import { focusedViewId, get, set, subscribe, toast } from "@/state/store";
 
@@ -20,6 +21,8 @@ export interface OpenPlugin {
   message: string;
   /** the details have the column; the plugin goes on */
   hidden: boolean;
+  /** what the user is told of it (section 8.6) */
+  advisories: PluginAdvisory[];
   /** a file it wants to save, asked about in the panel */
   save?: { request: number; name: string } | null;
   /** the user turned one down: the next is asked about before a dialog opens */
@@ -39,12 +42,12 @@ const patch = (p: Partial<OpenPlugin>): void => set((s) => (s.plugin ? { plugin:
 export const canShowPlugins = (): boolean => !!window.sk.plugins;
 
 /** Opens a plugin's panel (or brings it back); the panel makes the view once it has a place. */
-export function openPlugin(p: Pick<PluginInfo, "id" | "name" | "icon" | "source">): void {
+export function openPlugin(p: Pick<PluginInfo, "id" | "name" | "icon" | "source" | "advisories">): void {
   if (!canShowPlugins()) return;
   const now = get().plugin;
   if (now?.id === p.id && now.phase !== "ended") return patch({ hidden: false });
   // the shell closes the one that is open when it makes the next
-  set({ plugin: { id: p.id, name: p.name, icon: p.icon, source: p.source.kind, view: "", phase: "opening", message: "", hidden: false } });
+  set({ plugin: { id: p.id, name: p.name, icon: p.icon, source: p.source.kind, view: "", phase: "opening", message: "", hidden: false, advisories: p.advisories } });
 }
 
 export async function openPluginById(id: string): Promise<void> {
@@ -152,8 +155,22 @@ export async function loadPluginCommands(): Promise<void> {
   if (!canShowPlugins()) return;
   const l = await call("plugin.list", {}).catch(() => null);
   if (!l) return;
-  const on = l.enabled ? l.plugins.filter((p) => p.code && p.enabled && p.state === "good" && p.commands.length) : [];
+  // what became known of the open one meanwhile
+  const open = l.plugins.find((p) => p.id === get().plugin?.id);
+  if (open) patch({ advisories: open.advisories });
+  const on = l.enabled ? l.plugins.filter((p) => p.code && works(p) && p.commands.length) : [];
   set({ pluginCommands: on.map((p) => ({ id: p.id, name: p.name, commands: p.commands })) });
+}
+
+const failed = (err: unknown) => toast(err instanceof Error ? err.message : String(err));
+/** The user has read what the panel says of its plugin; or they rather switch it off. */
+export async function pluginSeen(): Promise<void> {
+  const p = get().plugin;
+  if (p) await call("plugin.seen", { id: p.id, entries: entriesOf(p.advisories) }).catch(failed);
+}
+export async function switchOffPlugin(): Promise<void> {
+  const p = get().plugin;
+  if (p) await call("plugin.enable", { id: p.id, enabled: false }).catch(failed);
 }
 
 // ------------------------------------------------------------------ where the user is

@@ -138,6 +138,7 @@ const clock = (ms: number) => new Date(ms).toLocaleTimeString();
       <button class="ghost small" :aria-expanded="!!lines" @click="show('lines')">{{ t("插件的输出") }}</button>
     </div>
     <div v-if="requests" class="plugin-records">
+      <p class="muted small">{{ t("这些是插件「{name}」自己发起的，不是 SpaceKnife 在联网", { name: plugin.name }) }}</p>
       <p v-if="!requests.length" class="muted small">{{ t("这次启动以后还没有联网") }}</p>
       <table v-else>
         <thead>

@@ -158,6 +158,7 @@ pub fn start(app: &AppHandle) {
             no_plugins: std::env::args_os().any(|a| a == "--no-plugins"),
             local_repositories: false,
             local_proxy: None,
+            local_catalog: None,
             ..Default::default()
         };
         let backend = app.state::<Backend>();

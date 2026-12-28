@@ -4,13 +4,14 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref, watch } from "vue";
 
+import PluginAdvisories from "@/components/plugins/PluginAdvisories.vue";
 import ColumnResizer from "@/components/shell/ColumnResizer.vue";
 import Icon from "@/components/ui/Icon.vue";
 import { covered } from "@/lib/floats";
 import { t } from "@/lib/i18n";
-import { sourceBadge } from "@/lib/plugins";
+import { sourceBadge, unread } from "@/lib/plugins";
 import { columnWidth } from "@/lib/scanPage";
-import { closePlugin, hidePlugin, makeView, reopenPlugin, savePluginFile } from "@/state/plugins";
+import { closePlugin, hidePlugin, makeView, pluginSeen, reopenPlugin, savePluginFile, switchOffPlugin } from "@/state/plugins";
 import { useApp } from "@/state/store";
 
 const plugin = useApp((s) => s.plugin);
@@ -98,6 +99,10 @@ const focusView = () => window.sk.plugins?.focus(true);
           </button>
         </div>
       </div>
+      <PluginAdvisories v-if="unread(plugin.advisories).length" class="plugin-panel-told" :advisories="unread(plugin.advisories)">
+        <button class="ghost small" @click="switchOffPlugin()">{{ t("停用") }}</button>
+        <button class="ghost small" @click="pluginSeen()">{{ t("知道了") }}</button>
+      </PluginAdvisories>
       <div v-if="plugin.phase === 'silent'" class="plugin-notice-bar" role="alert">
         <span>{{ t("它没有响应") }}</span>
         <button class="ghost small" @click="closePlugin(true)">{{ t("停掉") }}</button>

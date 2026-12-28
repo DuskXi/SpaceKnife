@@ -20,6 +20,7 @@ use tokio::task::JoinHandle;
 use crate::compares::CompareManager;
 use crate::monitors::MonitorManager;
 use crate::ops_service::OpsService;
+use crate::plugins::shelf::LocalCatalog;
 use crate::rpc::Router;
 use crate::scans::ScanManager;
 use crate::session::Session;
@@ -72,6 +73,8 @@ pub struct ServeOptions {
     pub local_repositories: bool,
     /// with it: a proxy to those repositories, in the place of the setting for GitHub
     pub local_proxy: Option<String>,
+    /// other keys and places for the catalogs of plugins, also only for tests
+    pub local_catalog: Option<LocalCatalog>,
 }
 
 impl Default for ServeOptions {
@@ -91,6 +94,7 @@ impl Default for ServeOptions {
             no_plugins: false,
             local_repositories: false,
             local_proxy: None,
+            local_catalog: None,
         }
     }
 }
@@ -202,6 +206,8 @@ pub struct Config {
     pub local_repositories: bool,
     /// [`ServeOptions::local_proxy`]
     pub local_proxy: Option<String>,
+    /// [`ServeOptions::local_catalog`]
+    pub local_catalog: Option<LocalCatalog>,
 }
 
 /// Everything the sessions share.
@@ -424,6 +430,7 @@ pub async fn start_with(opts: ServeOptions, tuning: Tuning) -> anyhow::Result<Se
         no_plugins: opts.no_plugins,
         local_repositories: opts.local_repositories,
         local_proxy: opts.local_proxy,
+        local_catalog: opts.local_catalog,
     };
     let server = build(config, tuning.routes, tuning.settings_file, tuning.log_bus);
     server.port.store(port, Ordering::SeqCst);

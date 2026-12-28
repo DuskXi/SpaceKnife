@@ -50,6 +50,7 @@ features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Environmen
 libc = { workspace = true }
 
 [dev-dependencies]
+ring = "0.17"
 flate2 = { workspace = true }
 regex = { workspace = true }
 tokio-tungstenite = "0.29"

@@ -2,6 +2,8 @@ use sk_store::Kind;
 
 use super::*;
 
+mod catalog;
+
 /// What this file's tests put to use is the whole process's (rules, templates, colours).
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
@@ -9,6 +11,13 @@ struct Bench {
     tmp: tempfile::TempDir,
     p: Plugins,
     _one: parking_lot::MutexGuard<'static, ()>,
+}
+
+/// Without keys, as the program is now.
+fn no_shelf(tmp: &Path) -> Shelf {
+    let notes = tmp.join("config").join("plugin-catalog.json");
+    let dir = tmp.join("data").join("plugin-catalog");
+    Shelf::new(signed::Keys::OURS, notes, dir, false)
 }
 
 fn plugins(tmp: &Path, version: &str) -> Plugins {
@@ -24,6 +33,7 @@ fn plugins(tmp: &Path, version: &str) -> Plugins {
             vault::Kept::File,
             tmp.join("config").join("plugin-secrets.json"),
         ),
+        no_shelf(tmp),
     );
     p.load(true);
     p
@@ -102,6 +112,7 @@ fn yes(names: &[&str]) -> Consent {
         permissions: names.iter().map(|n| ((*n).to_owned(), true)).collect(),
         hide_home: true,
         keep_data: false,
+        seen: BTreeSet::new(),
     }
 }
 
@@ -581,20 +592,10 @@ fn going_back_gives_nothing_back() {
         b.p.vault.get(id, "k2").is_none(),
         "nothing asks for it any more"
     );
-    // one that was switched off for what came out about it is not switched on by going back to it
-    let doubt = |of: fn(&mut Registry) -> &mut Record, d: Doubt| {
-        registry::change(&b.p.dirs.registry, |r| {
-            of(r).doubt = d;
-            Ok(())
-        })
-        .unwrap();
-        b.p.load(true);
-    };
     b.p.enable(id, true).unwrap();
-    doubt(|r| r.previous.get_mut("lenny.page").unwrap(), Doubt::Other);
     b.p.rollback(id).unwrap();
-    let r = b.p.get(id).unwrap().record;
-    assert_eq!((r.version.as_str(), r.enabled), ("1.1.0", false));
+    let p = b.p.get(id).unwrap();
+    assert!(p.works() && p.record.version == "1.1.0");
 }
 
 #[test]
@@ -655,6 +656,31 @@ fn what_an_update_changes() {
             "{part}: {all:?}"
         );
     }
+    // another name and author come first; what had no code has some
+    let named = base
+        .replace("name = \"页面\"", "name = \"官方页面\"\nauthor = \"别人\"")
+        .replace("title = \"模型\"", "title = \"别处\"")
+        .replace("title = \"密钥\"", "title = \"口令\"");
+    let all = changes(&named);
+    let texts: Vec<&str> = all.iter().map(|c| c.1.as_str()).collect();
+    assert!(
+        texts[0].contains("页面 → 官方页面") && texts[1].contains("没有写 → 别人"),
+        "{texts:?}"
+    );
+    assert!(
+        texts[2].contains("「模型」改名叫「别处」") && texts[3].contains("「密钥」改名叫「口令」"),
+        "{texts:?}"
+    );
+    assert!(all.len() == 4 && all.iter().all(|c| !c.0), "{texts:?}");
+    b.p.uninstall("lenny.page", false).unwrap();
+    let pack: Vec<_> = pack_files("1.0.0", RULES);
+    let pack = pack
+        .into_iter()
+        .map(|(p, t)| (p, t.replace("lenny.pack", "lenny.page")));
+    b.add(&pack.collect::<Vec<_>>(), &Consent::default());
+    let all = changes(PAGE);
+    assert!(all.iter().any(|c| c.0 && c.1.contains("带代码")), "{all:?}");
+    b.p.uninstall("lenny.page", false).unwrap();
     let id = b.add(&pack_files("1.0.0", RULES), &Consent::default());
     let more = RULES.replace("可以删。", "改了。") + &RULES.replace("render-cache", "second");
     let p = b.look(&pack_files("1.1.0", &more)).unwrap();
@@ -690,28 +716,49 @@ fn checked_after_all() {
         );
         b.p.install(&p.id, &yes(&[])).unwrap();
     };
-    let now = || {
-        let r = b.p.get(id).unwrap().record;
-        let Source::Repository { verified, via, .. } = r.source else {
-            panic!()
-        };
-        (r.enabled, r.doubt, verified, via.is_empty())
+    // what is asked of the network: never written to the record of what is installed
+    let record = || std::fs::read(&b.p.dirs.registry).unwrap();
+    let said = |commit: &str, on: Option<&str>| {
+        let before = record();
+        b.p.shelf.tag_is_on(id, commit, on).unwrap();
+        b.p.load(true);
+        assert_eq!(record(), before);
+        let p = b.p.get(id).unwrap();
+        assert!(p.works(), "whatever came out");
+        p
     };
     install();
-    assert_eq!(now(), (true, Doubt::None, false, false));
-    b.p.checked(id, "bb", Some("cc")).unwrap(); // asked about another one
-    assert_eq!(now(), (true, Doubt::None, false, false));
-    b.p.checked(id, "aa", None).unwrap();
-    assert_eq!(now(), (true, Doubt::Gone, false, false));
-    b.p.checked(id, "aa", Some("cc")).unwrap();
-    assert_eq!(now(), (false, Doubt::Other, false, false));
-    b.p.enable(id, true).unwrap();
-    b.p.checked(id, "aa", Some("cc")).unwrap();
-    assert_eq!(now(), (true, Doubt::Kept, false, false), "the user knows");
-    b.p.checked(id, "aa", Some("aa")).unwrap();
-    assert_eq!(now(), (true, Doubt::None, true, true));
-    b.p.checked(id, "aa", Some("cc")).unwrap(); // known to be right: a tag moved since is an update's matter
-    assert_eq!(now(), (true, Doubt::None, true, true));
+    let told = |p: &Installed| p.told.iter().map(|t| (t.entry, t.seen)).collect::<Vec<_>>();
+    assert_eq!(
+        said("bb", Some("cc")).checked,
+        Checked::No,
+        "about another one"
+    );
+    let p = said("aa", None);
+    assert!(p.checked == Checked::Gone && p.told.is_empty());
+    let p = said("aa", Some("cc"));
+    assert!(p.checked == Checked::Other && told(&p) == [(0, false)]);
+    assert!(p.told[0].advice.contains("先停用"));
+    // the tag went after that: it still was on another one (9-03)
+    assert_eq!(told(&said("aa", None)), [(0, false)]);
+    b.p.seen(id, &BTreeSet::from([0])).unwrap();
+    assert_eq!(told(&said("aa", Some("cc"))), [(0, true)]);
+    let p = said("aa", Some("aa"));
+    assert!(p.checked == Checked::Same && p.told.is_empty());
+    let Source::Repository { verified, via, .. } = p.source() else {
+        panic!()
+    };
+    assert!(verified && via.is_empty());
+    assert!(
+        !p.notices()
+            .iter()
+            .any(|n| n.strong.contains("proxy.example"))
+    );
+    // the next start knows
+    let again = plugins(b.tmp.path(), "0.3.8");
+    assert_eq!(again.get(id).unwrap().checked, Checked::Same);
+    b.p.uninstall(id, false).unwrap();
+    assert_eq!(b.p.shelf.checked(id, "aa"), Checked::No);
 }
 
 /// A power cut in the middle: whichever half was written, the next start has one whole plugin, and
@@ -1165,6 +1212,7 @@ fn official_ids_and_programs_without_a_window() {
         b.p.host.clone(),
         Err(NoCode::NoWindow),
         Vault::new(vault::Kept::Memory, PathBuf::new()),
+        no_shelf(b.tmp.path()),
     );
     let look = headless.inspect(files, Source::File).unwrap();
     assert_eq!(

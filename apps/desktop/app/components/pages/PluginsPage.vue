@@ -8,12 +8,13 @@ import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch }
 import ConfirmButton from "@/components/pages/ConfirmButton.vue";
 import PluginDialog, { type PluginConsent } from "@/components/pages/PluginDialog.vue";
 import SetRow from "@/components/pages/SetRow.vue";
+import PluginAdvisories from "@/components/plugins/PluginAdvisories.vue";
 import PluginFields from "@/components/plugins/PluginFields.vue";
 import Icon from "@/components/ui/Icon.vue";
 import { fail } from "@/composables/useMaintenance";
 import { fmtAgo, fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
-import { authorText, repositoryOf, sourceBadge } from "@/lib/plugins";
+import { authorText, entriesOf, repositoryOf, sourceBadge, unread, works } from "@/lib/plugins";
 import type { PluginInfo, PluginList, PluginPreview } from "@/protocol/generated";
 import { call, cancellable, onPluginsChanged, updateSettings } from "@/state/actions";
 import { canShowPlugins, openPlugin } from "@/state/plugins";
@@ -70,9 +71,11 @@ interface Look {
   path?: string;
   id?: string;
   repository?: string;
+  /** the id of one in SpaceKnife's catalogs */
+  catalog?: string;
   version?: string;
 }
-/** what is being fetched from a repository (`id`: a newer version of that one), and how to give it up */
+/** what is being fetched (`id`: which plugin, where that is known), and how to give it up */
 const fetching = shallowRef<{ cancel: () => void; id: string } | null>(null);
 const repository = ref("");
 /** why nothing came of the repository: stays there, it can be a line for every version */
@@ -81,21 +84,21 @@ const nothing = ref("");
 const noUpdate = shallowRef<{ id: string; why: string } | null>(null);
 
 async function look(p: Look, update?: PluginInfo): Promise<void> {
-  const { promise, cancel } = cancellable("plugin.inspect", { path: p.path ?? "", id: p.id ?? "", repository: p.repository ?? "", version: p.version ?? "" });
-  const mine = { cancel, id: update?.id ?? "" };
-  if (p.repository) fetching.value = mine;
+  const { promise, cancel } = cancellable("plugin.inspect", { path: p.path ?? "", id: p.id ?? "", repository: p.repository ?? "", catalog: p.catalog ?? "", version: p.version ?? "" });
+  const mine = { cancel, id: update?.id ?? p.catalog ?? "" };
+  if (p.repository || p.catalog) fetching.value = mine;
   nothing.value = "";
   noUpdate.value = null;
   try {
     const found = await promise; // null: given up
     // the newest that runs here can be the one there is
-    const same = !!found && !!update && found.plugin.source.commit === update.source.commit;
+    const same = !!found && !!update && found.plugin.version === update.version && found.plugin.source.commit === update.source.commit;
     if (same) noUpdate.value = { id: update!.id, why: [t("没有能在这里用的新版本"), ...found!.skipped].join("\n") };
     else if (found) preview.value = found;
   } catch (err) {
     const why = err instanceof Error ? err.message : String(err);
     if (preview.value) fail(err);
-    else if (update) noUpdate.value = { id: update.id, why };
+    else if (update || p.catalog) noUpdate.value = { id: update?.id ?? p.catalog!, why };
     else if (p.repository) nothing.value = why;
     else fail(err);
   } finally {
@@ -106,14 +109,60 @@ onScopeDispose(() => fetching.value?.cancel());
 
 /** Another version of the plugin that is being looked at. */
 function lookAt(version: string): void {
-  const s = preview.value?.plugin.source;
-  if (s?.kind === "repository") void look({ repository: repositoryOf(s), version });
+  const p = preview.value?.plugin;
+  if (p?.source.kind === "repository") void look({ repository: repositoryOf(p.source), version });
+  else if (p) void look({ catalog: p.id, version });
+}
+
+/** Where an installed one, or another version of it, is fetched from. */
+const from = (p: PluginInfo): Look => (p.source.kind === "repository" ? { repository: repositoryOf(p.source) } : { catalog: p.id });
+
+// ------------------------------------------------------------------ what SpaceKnife offers and advises
+
+const checking = ref(false);
+const catalog = computed(() => list.value?.catalog ?? null);
+const offers = computed(() => {
+  const all = catalog.value?.offers ?? [];
+  return { official: all.filter((o) => !o.listed), listed: all.filter((o) => o.listed) };
+});
+const updateCheck = useApp((s) => s.settings?.values["general.update_check"] !== false);
+/** Fetched when this page is opened and it is time for it, or when the user says so. */
+async function fetchCatalog(force: boolean): Promise<void> {
+  checking.value = true;
+  try {
+    list.value = await call("plugin.catalog", { force });
+  } catch (err) {
+    if (force) fail(err);
+  } finally {
+    checking.value = false;
+  }
+}
+let asked = false;
+watch(catalog, (c) => {
+  if (!c?.due || asked) return;
+  asked = true;
+  void fetchCatalog(false);
+});
+
+const advisoriesText = computed(() => {
+  const c = catalog.value;
+  if (!c) return "";
+  const out = [c.advisories_at ? t("{ago}取到的，是 {date} 的那一份。", { ago: fmtAgo(c.advisories_at), date: c.advisories_made.slice(0, 10) }) : t("还没有取到过。")];
+  if (!updateCheck.value) out.push(t("「检查更新」关着，不会自己去取。"));
+  return out.join("");
+});
+
+const seen = (p: PluginInfo) => change(() => call("plugin.seen", { id: p.id, entries: entriesOf(p.advisories) }));
+/** the one the user is switching on while there is something they have not read yet */
+const switching = ref("");
+async function enableAnyway(p: PluginInfo): Promise<void> {
+  switching.value = "";
+  if (await seen(p)) enable(p, true);
 }
 
 // ------------------------------------------------------------------ newer versions
 
-const fromRepository = computed(() => plugins.value.some((p) => p.source.kind === "repository"));
-const checking = ref(false);
+const canUpdate = computed(() => plugins.value.some((p) => p.source.kind !== "file"));
 async function checkUpdates(): Promise<void> {
   checking.value = true; // (not `busy`: a host that doesn't answer takes a while)
   try {
@@ -140,9 +189,14 @@ function news(p: PluginInfo): string[] {
 function lookAtNews(p: PluginInfo): void {
   const u = p.update;
   const version = u?.retagged && !u.version ? p.version : "";
-  void look({ repository: repositoryOf(p.source), version }, p);
+  void look({ ...from(p), version }, p);
 }
 
+function rollbackAsk(p: PluginInfo): string {
+  const [first] = p.previous_advisories;
+  const known = first ? t("风险提示：{reason}（{advice}）。", { reason: first.reason, advice: first.advice }) : "";
+  return known + (p.code ? t("退回 {version}？它的设置和存的数据也回到更新之前", { version: p.previous }) : t("退回 {version}？", { version: p.previous }));
+}
 const rollback = (p: PluginInfo) => void change(() => call("plugin.rollback", { id: p.id }));
 
 async function pickFile(): Promise<void> {
@@ -165,9 +219,21 @@ async function install(consent: PluginConsent): Promise<void> {
   toast(update ? t("「{name}」换成了 {version}", { name: p.plugin.name, version: p.plugin.version }) : t("已启用插件「{name}」", { name: p.plugin.name }));
 }
 
+/** One whose files are not the ones agreed to: as they are now, or (from the catalogs) as they were. */
+function lookAtChanged(p: PluginInfo): void {
+  if (p.source.kind === "official" || p.source.kind === "listed") void look({ catalog: p.id, version: p.version });
+  else void look({ id: p.id });
+}
+
+function toggleOn(p: PluginInfo): void {
+  // what is known against it first; they can go on from there
+  if (!works(p) && p.state === "good" && unread(p.advisories).length) switching.value = p.id;
+  else enable(p, !works(p));
+}
+
 function enable(p: PluginInfo, enabled: boolean): void {
   // files that are not the ones agreed to: look at them first
-  if (enabled && p.state === "changed") void look({ id: p.id });
+  if (enabled && p.state === "changed") lookAtChanged(p);
   else void change(() => call("plugin.enable", { id: p.id, enabled }));
 }
 
@@ -190,7 +256,7 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
     <div class="set-group-head">
       <h2>{{ t("已安装的插件") }}</h2>
       <span v-if="list && !list.enabled && plugins.length" class="muted small">{{ t("总开关关着，现在都不起作用") }}</span>
-      <span v-if="fromRepository" class="plugin-check">
+      <span v-if="canUpdate" class="plugin-check">
         <span v-if="list?.checked_at && !checking" class="muted small">{{ t("{ago}查过新版本", { ago: fmtAgo(list.checked_at) }) }}</span>
         <button class="ghost small" :disabled="busy || checking" @click="checkUpdates">{{ checking ? t("正在查…") : t("检查新版本") }}</button>
       </span>
@@ -208,6 +274,16 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
               <span class="muted small mono">{{ p.version }}</span>
               <span :class="['set-badge', { warn: p.source.kind !== 'official' }]">{{ sourceBadge(p.source.kind) }}</span>
             </div>
+            <PluginAdvisories v-if="unread(p.advisories).length" :advisories="unread(p.advisories)">
+              <template v-if="switching === p.id">
+                <button class="ghost small" :disabled="busy" @click="enableAnyway(p)">{{ t("仍然启用") }}</button>
+                <button class="ghost small" @click="switching = ''">{{ t("取消") }}</button>
+              </template>
+              <template v-else>
+                <button v-if="works(p)" class="ghost small" :disabled="busy" @click="enable(p, false)">{{ t("停用") }}</button>
+                <button class="ghost small" :disabled="busy" @click="seen(p)">{{ t("知道了") }}</button>
+              </template>
+            </PluginAdvisories>
             <div v-if="p.problem" class="set-note">{{ p.problem }}</div>
             <div v-if="p.description" class="set-desc">{{ p.description }}</div>
             <div v-if="news(p).length || p.update?.retagged" class="plugin-news">
@@ -222,15 +298,15 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
             <div v-if="noUpdate?.id === p.id" class="set-note plugin-nothing" role="alert">{{ noUpdate.why }}</div>
           </div>
           <div class="set-control">
-            <button v-if="p.code && canShowPlugins()" class="ghost small" :disabled="!list?.enabled || !p.enabled || p.state !== 'good'" @click="openPlugin(p)">{{ t("打开") }}</button>
+            <button v-if="p.code && canShowPlugins()" class="ghost small" :disabled="!list?.enabled || !works(p)" @click="openPlugin(p)">{{ t("打开") }}</button>
             <button class="ghost small" :aria-expanded="open.has(p.id)" @click="toggle(p.id)">{{ open.has(p.id) ? t("收起") : t("详情") }}</button>
             <button
-              :class="['switch', { on: p.enabled && p.state === 'good' }]"
+              :class="['switch', { on: works(p) }]"
               role="switch"
-              :aria-checked="p.enabled && p.state === 'good'"
+              :aria-checked="works(p)"
               :aria-label="t('启用「{name}」', { name: p.name })"
               :disabled="busy || p.state === 'unfit' || p.state === 'broken'"
-              @click="enable(p, !(p.enabled && p.state === 'good'))"
+              @click="toggleOn(p)"
             >
               <span />
             </button>
@@ -241,7 +317,8 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
             <li v-for="f in p.changed_files.slice(0, 20)" :key="f.path">{{ changeText(f.change) }} {{ f.path }}</li>
             <li v-if="p.changed_files.length > 20">{{ t("还有 {n} 个文件", { n: p.changed_files.length - 20 }) }}</li>
           </ul>
-          <button v-if="p.state === 'changed'" class="ghost small" @click="look({ id: p.id })">{{ t("看看现在的内容…") }}</button>
+          <button v-if="p.state === 'changed'" class="ghost small" @click="lookAtChanged(p)">{{ p.source.kind === "official" || p.source.kind === "listed" ? t("重新下载…") : t("看看现在的内容…") }}</button>
+          <PluginAdvisories v-if="p.advisories.length && !unread(p.advisories).length" :advisories="p.advisories" />
           <p v-for="(n, i) in p.notices" :key="i" :class="['plugin-notice', n.kind]">
             {{ n.text }}<strong v-if="n.strong">{{ n.strong }}</strong>
           </p>
@@ -261,7 +338,7 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
             {{ [authorText(p), p.license, t("{n} 个文件", { n: p.files }), fmtSize(p.bytes), p.id].filter(Boolean).join(" · ") }}
           </p>
           <div class="plugin-buttons">
-            <ConfirmButton v-if="p.previous" :label="t('退回 {version}…', { version: p.previous })" :ask="p.code ? t('退回 {version}？它的设置和存的数据也回到更新之前', { version: p.previous }) : t('退回 {version}？', { version: p.previous })" :disabled="busy" @yes="rollback(p)" />
+            <ConfirmButton v-if="p.previous" :label="t('退回 {version}…', { version: p.previous })" :ask="rollbackAsk(p)" :disabled="busy" @yes="rollback(p)" />
             <ConfirmButton v-if="p.code" :label="t('卸载，留着数据…')" :ask="t('删掉插件，留着它存的数据？')" :disabled="busy" @yes="uninstall(p, true)" />
             <ConfirmButton :label="t('卸载…')" :ask="p.code ? t('删掉插件和它存的数据、密钥？') : t('删掉这个扩展包？')" :disabled="busy" @yes="uninstall(p, false)" />
           </div>
@@ -269,6 +346,47 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
       </div>
       <SetRow v-for="l in list?.left ?? []" :key="l.id" :name="t('「{name}」留下的数据', { name: l.name })" :desc="t('已经卸载（{version}），重新装的时候可以接着用', { version: l.version })">
         <ConfirmButton :label="t('删掉…')" :ask="t('删掉它存的数据？')" :disabled="busy" @yes="uninstall(l, false)" />
+      </SetRow>
+    </div>
+  </section>
+  <section v-if="catalog" class="set-group" :aria-label="t('官方插件')">
+    <div class="set-group-head">
+      <h2>{{ t("官方插件") }}</h2>
+      <span v-if="checking" class="muted small" role="status">{{ t("正在取…") }}</span>
+    </div>
+    <div class="set-card">
+      <div v-if="!offers.official.length" class="set-row">
+        <span class="muted small">{{ catalog.problem ? t("没有取到：{why}", { why: catalog.problem }) : catalog.advisories_at ? t("没有别的官方插件了") : t("还没有取到过。") }}</span>
+      </div>
+      <SetRow v-for="o in offers.official" :key="o.id" :name="o.name" :desc="o.description">
+        <span v-if="noUpdate?.id === o.id" class="set-error plugin-nothing" role="alert">{{ noUpdate.why }}</span>
+        <span v-if="!o.version" class="muted small">{{ o.problem }}</span>
+        <template v-else-if="fetching?.id === o.id">
+          <span class="muted small" role="status">{{ t("正在取…") }}</span>
+          <button class="ghost small" @click="fetching.cancel()">{{ t("取消") }}</button>
+        </template>
+        <button v-else class="switch" role="switch" aria-checked="false" :aria-label="t('启用「{name}」', { name: o.name })" :disabled="busy || !!fetching" @click="look({ catalog: o.id })"><span /></button>
+      </SetRow>
+      <SetRow :name="t('风险提示')" :desc="t('SpaceKnife 知道哪个插件有问题，会在它旁边写明原因和建议。程序不会替你停用它，用不用由你决定。{state}', { state: advisoriesText })">
+        <span v-if="catalog.old" class="set-error">{{ t("超过 14 天没有取到新的，可能漏掉了什么") }}</span>
+        <button class="ghost small" :disabled="busy || checking" @click="fetchCatalog(true)">{{ checking ? t("正在取…") : t("现在核对") }}</button>
+      </SetRow>
+    </div>
+  </section>
+  <section v-if="offers.listed.length" class="set-group" :aria-label="t('第三方插件')">
+    <div class="set-group-head">
+      <h2>{{ t("第三方插件") }}</h2>
+      <span class="muted small">{{ t("SpaceKnife 只做基本检查，不保证没有风险") }}</span>
+    </div>
+    <div class="set-card">
+      <SetRow v-for="o in offers.listed" :key="o.id" :name="o.name" :desc="o.description">
+        <span v-if="noUpdate?.id === o.id" class="set-error plugin-nothing" role="alert">{{ noUpdate.why }}</span>
+        <span v-if="!o.version" class="muted small">{{ o.problem }}</span>
+        <template v-else-if="fetching?.id === o.id">
+          <span class="muted small" role="status">{{ t("正在取…") }}</span>
+          <button class="ghost small" @click="fetching.cancel()">{{ t("取消") }}</button>
+        </template>
+        <button v-else class="ghost small" :disabled="busy || !!fetching" @click="look({ catalog: o.id })">{{ t("安装…") }}</button>
       </SetRow>
     </div>
   </section>

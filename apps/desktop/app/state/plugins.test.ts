@@ -21,7 +21,7 @@ import { closePlugin, makeView, onPluginAsk, onPluginView, openPlugin, reopenPlu
 import { get, set } from "./store";
 
 const source = { kind: "file" as const, url: "", path: "", tag: "", commit: "", verified: false, via: "" };
-const open = (id = "lenny.a") => openPlugin({ id, name: id, icon: "", source });
+const open = (id = "lenny.a") => openPlugin({ id, name: id, icon: "", source, advisories: [] });
 const place = { x: 1, y: 2, width: 300, height: 400 };
 const make = () => makeView(place, "#ffffff");
 const tell = (e: Partial<PluginViewEvent>) => onPluginView({ view: "v1", plugin: "lenny.a", news: "ready", detail: "", ...e });

@@ -4,8 +4,12 @@
 //! The app, a second copy of it and `spaceknife-cli` may change it at the same time. Every change
 //! reads the file again under a lock between processes, touches its own entry and replaces the
 //! file in one go, so none writes over another's (Python-era finding O1).
+//!
+//! Only what the user does here changes it, and what goes wrong on this computer (a plugin that
+//! keeps crashing). Nothing that comes from the network does: that is [`super::shelf`]'s, and only
+//! shown.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -99,32 +103,12 @@ pub struct Record {
     /// what the user chose of the plugin's settings
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub settings: BTreeMap<String, Value>,
-    /// what came out when the repository's own host could be asked after all
-    #[serde(default, skip_serializing_if = "Doubt::is_none")]
-    pub doubt: Doubt,
+    /// the entries of [`super::advisories`] about it that the user has read and put away
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub seen: BTreeSet<u64>,
     /// what a later version wrote
     #[serde(flatten)]
     pub extra: Map<String, Value>,
-}
-
-/// About a plugin that came through a proxy (docs/plugins.md, section 8.7).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Doubt {
-    #[default]
-    None,
-    /// the tag is on another commit: switched off until the user says otherwise
-    Other,
-    /// the user switched it on again, knowing that
-    Kept,
-    /// there is no such tag any more: it can't be checked
-    Gone,
-}
-
-impl Doubt {
-    fn is_none(&self) -> bool {
-        *self == Doubt::None
-    }
 }
 
 /// An address the user typed, and the kind of machine they agreed it is.
@@ -293,7 +277,7 @@ mod tests {
             endpoints: BTreeMap::new(),
             secrets: BTreeMap::new(),
             settings: BTreeMap::new(),
-            doubt: Doubt::None,
+            seen: BTreeSet::new(),
             extra: Map::new(),
         }
     }

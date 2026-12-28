@@ -434,6 +434,10 @@ pub fn differences(before: &Digests, now: &Digests) -> Vec<(char, String)> {
     out
 }
 
+pub fn sha256(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
+}
+
 pub fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
     bytes

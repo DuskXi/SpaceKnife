@@ -731,7 +731,7 @@ impl Checker {
 
 /// `requires.host`: comparisons only (`>=0.3.8, <0.5`); `^`, `~`, `*` and a bare version mean
 /// different things to different people.
-fn host_range(text: &str) -> Result<VersionReq, String> {
+pub fn host_range(text: &str) -> Result<VersionReq, String> {
     let bad = || {
         tr!(
             "requires.host 的 {text} 看不懂：用 >=、>、<=、<、= 加版本号，几个条件用逗号隔开",
@@ -873,33 +873,47 @@ impl Manifest {
 
     /// None when this version runs in `host`; else why not, in the interface language.
     pub fn unfit(&self, host: &Host) -> Option<String> {
-        if self.api > API {
-            return Some(newer_api(self.api));
-        }
-        if self.api < API_OLDEST {
-            return Some(tr!(
-                "它用的第 {api} 版插件接口太旧，这个程序已经不支持了：等作者更新",
-                api = self.api
-            ));
-        }
-        if let Some(req) = &self.host
-            && !req.matches(&host.version)
-        {
-            return Some(other_version(&self.host_text, host));
-        }
-        if !self.platforms.is_empty() && !self.platforms.iter().any(|p| p == host.platform) {
-            return Some(tr!(
-                "不支持这个系统（只支持 {platforms}）",
-                platforms = self
-                    .platforms
-                    .iter()
-                    .map(|p| platform_name(p))
-                    .collect::<Vec<_>>()
-                    .join(t("、"))
-            ));
-        }
-        None
+        unfit(
+            self.api,
+            self.host.as_ref(),
+            &self.host_text,
+            &self.platforms,
+            host,
+        )
     }
+}
+
+/// None when what asks for this (`requires` of a manifest) runs in `host`; else why not.
+pub fn unfit(
+    api: u32,
+    range: Option<&VersionReq>,
+    host_text: &str,
+    platforms: &[String],
+    host: &Host,
+) -> Option<String> {
+    if api > API {
+        return Some(newer_api(api));
+    }
+    if api < API_OLDEST {
+        return Some(tr!(
+            "它用的第 {api} 版插件接口太旧，这个程序已经不支持了：等作者更新",
+            api = api
+        ));
+    }
+    if range.is_some_and(|r| !r.matches(&host.version)) {
+        return Some(other_version(host_text, host));
+    }
+    if !platforms.is_empty() && !platforms.iter().any(|p| p == host.platform) {
+        return Some(tr!(
+            "不支持这个系统（只支持 {platforms}）",
+            platforms = platforms
+                .iter()
+                .map(|p| platform_name(p))
+                .collect::<Vec<_>>()
+                .join(t("、"))
+        ));
+    }
+    None
 }
 
 /// Only `requires` of a manifest, whatever else is in it: whether it asks for a later program.

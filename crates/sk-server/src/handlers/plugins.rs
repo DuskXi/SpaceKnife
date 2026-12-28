@@ -1,36 +1,42 @@
 //! plugin.*: the installed plugins and the user's switches over them (docs/plugins.md). The work is
 //! in [`sk_core::plugins`]; nothing here runs a plugin.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
 use sk_core::plugins::address::{Address, Reach};
+use sk_core::plugins::advisories::Told;
 use sk_core::plugins::explain::{NoticeKind, notices};
 use sk_core::plugins::git::repository::Repository;
 use sk_core::plugins::manifest::{Host, Manifest, Permission, SettingKind, When};
-use sk_core::plugins::registry::{Doubt, Source};
+use sk_core::plugins::registry::Source;
+use sk_core::plugins::shelf::{Checked, Shelf};
+use sk_core::plugins::signed::{Keys, Paper};
 use sk_core::plugins::vault::Vault;
 use sk_core::plugins::{Consent, Dirs, Error, Icon, Installed, KeyState, Plugins, Preview, State};
 use sk_core::plugins::{content::Content, explain};
 use sk_core::tr;
 use sk_protocol::EmptyResult;
 use sk_protocol::methods::{
-    PluginAnswer, PluginCommandMethod, PluginContextMethod, PluginEnable, PluginEndpointMethod,
-    PluginHideHome, PluginInspect, PluginInstall, PluginListMethod, PluginLogMethod,
-    PluginPermissionMethod, PluginRequestsMethod, PluginRollback, PluginSecretMethod,
-    PluginSettingMethod, PluginShow, PluginUninstall, PluginUpdatesMethod, PluginsChanged,
+    PluginAnswer, PluginCatalogMethod, PluginCommandMethod, PluginContextMethod, PluginEnable,
+    PluginEndpointMethod, PluginHideHome, PluginInspect, PluginInstall, PluginListMethod,
+    PluginLogMethod, PluginPermissionMethod, PluginRequestsMethod, PluginRollback,
+    PluginSecretMethod, PluginSeen, PluginSettingMethod, PluginShow, PluginUninstall,
+    PluginUpdatesMethod, PluginsChanged,
 };
 use sk_protocol::plugins::{
-    PluginChange, PluginChangedFile, PluginCommand, PluginEndpoint, PluginEndpointResult,
-    PluginFileChange, PluginInfo, PluginLeft, PluginList, PluginLog, PluginLogLine, PluginNotice,
-    PluginNoticeKind, PluginPermission, PluginPreview, PluginReplaces, PluginRequest,
-    PluginRequests, PluginSecret, PluginSetting, PluginSettingKind, PluginSettingOption,
-    PluginSource, PluginSourceKind, PluginState, PluginUpdate, PluginWhen, PluginsEvent,
+    PluginAdvisory, PluginCatalog, PluginChange, PluginChangedFile, PluginCommand, PluginEndpoint,
+    PluginEndpointResult, PluginFileChange, PluginInfo, PluginLeft, PluginList, PluginLog,
+    PluginLogLine, PluginNotice, PluginNoticeKind, PluginOffer, PluginPermission, PluginPreview,
+    PluginReplaces, PluginRequest, PluginRequests, PluginSecret, PluginSetting, PluginSettingKind,
+    PluginSettingOption, PluginSource, PluginSourceKind, PluginState, PluginUpdate, PluginWhen,
+    PluginsEvent,
 };
 
 use crate::app::{Config, Server};
 use crate::plugins::api::own_ports;
-use crate::plugins::{End, Whereabouts, net, repo, updates};
+use crate::plugins::{End, Whereabouts, net, repo, shelf, updates};
 use crate::rpc::{Call, Router, RpcError, RpcResult};
 use crate::topics::TopicRegistry;
 
@@ -42,11 +48,13 @@ pub fn manager(config: &Config) -> Plugins {
         .unwrap_or(env!("CARGO_PKG_VERSION"));
     let code = config.no_plugin_code.map_or(Ok(()), Err);
     let portable = config.install_kind.as_deref() == Some("portable");
+    let keys = config.local_catalog.as_ref().map_or(Keys::OURS, |l| l.keys);
     Plugins::new(
         Dirs::user(),
         Host::new(version),
         code,
         Vault::of_this_copy(portable),
+        Shelf::of_user(keys, config.local_repositories),
     )
 }
 
@@ -222,6 +230,8 @@ fn describe(
         installed_at: 0,
         update: None,
         previous: String::new(),
+        advisories: Vec::new(),
+        previous_advisories: Vec::new(),
     }
 }
 
@@ -345,7 +355,7 @@ async fn check_address(
 fn installed(p: &Installed) -> PluginInfo {
     let r = &p.record;
     let mut out = match &p.manifest {
-        Some(m) => describe(m, &p.content, &r.source, |x| r.allows(x), |_| false),
+        Some(m) => describe(m, &p.content, &p.source(), |x| r.allows(x), |_| false),
         // unreadable: what the record knows
         None => PluginInfo {
             id: p.id.clone(),
@@ -356,7 +366,7 @@ fn installed(p: &Installed) -> PluginInfo {
             license: String::new(),
             homepage: String::new(),
             icon: String::new(),
-            source: source(&r.source),
+            source: source(&p.source()),
             code: false,
             contents: String::new(),
             permissions: Vec::new(),
@@ -375,6 +385,8 @@ fn installed(p: &Installed) -> PluginInfo {
             installed_at: 0,
             update: None,
             previous: String::new(),
+            advisories: Vec::new(),
+            previous_advisories: Vec::new(),
         },
     };
     out.icon = icon(&p.icon);
@@ -385,22 +397,14 @@ fn installed(p: &Installed) -> PluginInfo {
     out.hide_home = r.hide_home;
     out.enabled = r.enabled;
     out.installed_at = r.installed_at;
+    out.advisories = told(&p.told);
     (out.files, out.bytes) = (p.files as i64, p.bytes as i64);
-    match r.doubt {
-        Doubt::None => {}
-        Doubt::Other if !r.enabled => {
-            out.problem = tr!(
-                "它的标签现在指向另一份内容，和装着的不一样，所以停用了：可能是反代换了内容，也可能是作者改了标签。确定要用可以再打开"
-            );
-        }
-        Doubt::Other | Doubt::Kept | Doubt::Gone => out.notices.push(PluginNotice {
+    if p.checked == Checked::Gone {
+        out.notices.push(PluginNotice {
             kind: PluginNoticeKind::Source,
             text: String::new(),
-            strong: match r.doubt {
-                Doubt::Gone => tr!("仓库里已经没有这个标签，没法核对是不是作者发布的。"),
-                _ => tr!("和作者现在发布的不一样。"),
-            },
-        }),
+            strong: tr!("仓库里已经没有这个标签，没法核对是不是作者发布的。"),
+        });
     }
     match &p.state {
         State::Good => {}
@@ -425,6 +429,62 @@ fn installed(p: &Installed) -> PluginInfo {
     out
 }
 
+fn told(all: &[Told]) -> Vec<PluginAdvisory> {
+    let one = |t: &Told| PluginAdvisory {
+        entry: t.entry as i64,
+        date: t.date.clone(),
+        reason: t.reason.clone(),
+        advice: t.advice.clone(),
+        seen: t.seen,
+    };
+    all.iter().map(one).collect()
+}
+
+/// What the plugins page shows of the catalogs.
+fn catalog(server: &Server, installed: &[Installed]) -> Option<PluginCatalog> {
+    let s = &server.plugins.shelf;
+    if !s.on() {
+        return None;
+    }
+    let mut offers = Vec::new();
+    for (paper, source) in [
+        (Paper::Official, Source::Official),
+        (Paper::Listed, Source::Listed),
+    ] {
+        let Some(c) = s.catalog(paper) else { continue };
+        for l in &c.plugins {
+            let there = |p: &Installed| p.id == l.id && p.record.source == source;
+            if installed.iter().any(there) {
+                continue;
+            }
+            let (newest, skipped) = shelf::newest(server, l);
+            offers.push(PluginOffer {
+                id: l.id.clone(),
+                name: l.name.shown(),
+                description: l.description.shown(),
+                listed: paper == Paper::Listed,
+                version: newest.map_or_else(String::new, |r| r.version.to_string()),
+                problem: match newest {
+                    Some(_) => String::new(),
+                    None => skipped.first().cloned().unwrap_or_default(),
+                },
+            });
+        }
+    }
+    Some(PluginCatalog {
+        offers,
+        advisories_at: s.fetched_at().0,
+        advisories_made: s.advisories().generated.clone(),
+        old: shelf::old(server),
+        due: shelf::due(server),
+        problem: server.plugin_host.fetching.problem(),
+    })
+}
+
+fn entries(said: &[i64]) -> BTreeSet<u64> {
+    said.iter().filter_map(|e| u64::try_from(*e).ok()).collect()
+}
+
 fn preview(p: &Preview) -> PluginPreview {
     let new = |x: Permission| {
         p.replaces
@@ -441,6 +501,7 @@ fn preview(p: &Preview) -> PluginPreview {
         plugin.hide_home = r.hide_home;
     }
     plugin.icon = icon(&p.icon);
+    plugin.advisories = told(&p.told);
     (plugin.files, plugin.bytes) = (p.files.len() as i64, p.files.bytes() as i64);
     PluginPreview {
         preview_id: p.id.clone(),
@@ -486,7 +547,9 @@ fn list(server: &Server) -> PluginList {
                     .plugins
                     .previous(&p.id)
                     .map_or_else(String::new, |r| r.version);
+                out.previous_advisories = told(&server.plugins.told_of_previous(&p.id));
                 let news = server.plugin_host.updates.of(&p.id, &p.record);
+                let news = news.or_else(|| shelf::news(server, p));
                 out.update = news.map(|n| PluginUpdate {
                     version: n.version,
                     commits: n.commits,
@@ -497,6 +560,7 @@ fn list(server: &Server) -> PluginList {
             })
             .collect(),
         checked_at: server.plugin_host.updates.checked_at(),
+        catalog: catalog(server, &plugins),
         left: server
             .plugins
             .left()
@@ -559,6 +623,15 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
             (out.versions, out.skipped) = (found.versions, found.skipped);
             return Ok(out);
         }
+        if !p.catalog.is_empty() {
+            let found = shelf::find(&server, &p.catalog, &p.version);
+            let found = found.await.map_err(refused)?;
+            let looked =
+                crate::compute::blocking(move || server.plugins.inspect(found.files, found.source));
+            let mut out = preview(&*looked.await?.map_err(refused)?);
+            (out.versions, out.skipped) = (found.versions, found.skipped);
+            return Ok(out);
+        }
         let found = crate::compute::blocking(move || match p.id.is_empty() {
             true => server.plugins.inspect_path(Path::new(&p.path)),
             false => server.plugins.inspect_installed(&p.id),
@@ -572,6 +645,7 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
                 permissions: p.permissions,
                 hide_home: p.hide_home,
                 keep_data: p.keep_data,
+                seen: entries(&p.seen),
             };
             plugins.install(&p.preview_id, &consent).map(|_| ())
         })
@@ -705,6 +779,20 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
         by_the_user(&call)?;
         updates::check(&call.server).await;
         Ok(list(&call.server))
+    });
+
+    r.add::<PluginCatalogMethod, _, _>(|call, p| async move {
+        by_the_user(&call)?;
+        if p.force || shelf::due(&call.server) {
+            shelf::refresh(&call.server).await;
+        }
+        Ok(list(&call.server))
+    });
+
+    r.add::<PluginSeen, _, _>(|call, p| {
+        change(call, move |plugins| {
+            plugins.seen(&p.id, &entries(&p.entries))
+        })
     });
 
     r.add::<PluginRollback, _, _>(|call, p| async move {

@@ -704,25 +704,23 @@ async fn through_a_proxy() {
         (&p["enabled"], &p["update"]["retagged"]),
         (&json!(true), &json!(false))
     );
-    // now it can: another commit than it says itself
+    // now it can: another commit than it says itself. The user is told, and it stays on
     git.state.odd.lock().clear();
     let l = c.ok("plugin.updates", json!({})).await;
     let p = &l["plugins"][0];
-    assert_eq!(p["enabled"], false);
-    assert!(p["problem"].as_str().unwrap().contains("停用"), "{p}");
-    // the user can say that they want it all the same
-    let l = c
-        .ok(
-            "plugin.enable",
-            json!({"id": "lenny.page", "enabled": true}),
-        )
-        .await;
+    let a = &p["advisories"][0];
     assert_eq!(
-        (&l["plugins"][0]["enabled"], &l["plugins"][0]["problem"]),
-        (&json!(true), &json!(""))
+        (&p["enabled"], &a["entry"], &a["seen"]),
+        (&json!(true), &json!(0), &json!(false))
     );
+    assert!(
+        a["reason"].as_str().unwrap().contains("和装着的不一样"),
+        "{p}"
+    );
+    let read = json!({"id": "lenny.page", "entries": [0]});
+    c.ok("plugin.seen", read).await;
     let l = c.ok("plugin.updates", json!({})).await;
-    assert_eq!(l["plugins"][0]["enabled"], true);
+    assert_eq!(l["plugins"][0]["advisories"][0]["seen"], true);
     c.ok("plugin.uninstall", json!({"id": "lenny.page"})).await;
 
     // it answers that there is no such repository: the proxy isn't asked instead

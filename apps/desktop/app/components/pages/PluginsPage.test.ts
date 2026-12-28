@@ -63,9 +63,11 @@ const plugin = (p: Partial<PluginInfo> = {}): PluginInfo => ({
   installed_at: 0,
   update: null,
   previous: "",
+  advisories: [],
+  previous_advisories: [],
   ...p,
 });
-const list = (plugins: PluginInfo[], enabled = true): PluginList => ({ enabled, no_code: "", plugins, left: [], checked_at: 0, problem: "" });
+const list = (plugins: PluginInfo[], enabled = true): PluginList => ({ enabled, no_code: "", plugins, left: [], checked_at: 0, catalog: null, problem: "" });
 const preview = (p: Partial<PluginPreview> = {}): PluginPreview => ({ preview_id: "1-1", plugin: plugin(), replaces: null, problems: [], versions: [], skipped: [], ...p });
 
 async function page(l: PluginList) {
@@ -108,6 +110,7 @@ describe("PluginsPage", () => {
       permissions: { "scan.read": true, net: false },
       hide_home: true,
       keep_data: false,
+      seen: [],
     });
     // the switch over all plugins goes on with the first one, as the dialog said
     expect(sent.updates).toEqual([{ "plugins.enabled": true }]);
@@ -184,7 +187,7 @@ describe("PluginsPage", () => {
     await w.find('input[type="url"]').setValue("https://github.com/lenny/tools");
     sent.answers["plugin.inspect"] = "waits";
     await button(w, "查看…").trigger("click");
-    expect(last()).toEqual(["plugin.inspect", { path: "", id: "", repository: "https://github.com/lenny/tools", version: "" }]);
+    expect(last()).toEqual(["plugin.inspect", { path: "", id: "", repository: "https://github.com/lenny/tools", catalog: "", version: "" }]);
     expect(w.text()).toContain("正在取…");
     await button(w, "取消").trigger("click");
     await flushPromises();
@@ -204,7 +207,7 @@ describe("PluginsPage", () => {
     expect(dialog.text()).toContain("跳过了 1 个更新的版本");
     expect(dialog.text()).toContain("要 SpaceKnife >=0.5");
     await dialog.find("select").setValue("2.0.0");
-    expect(last()[1]).toMatchObject({ repository: "https://github.com/lenny/tools#ai", version: "2.0.0" });
+    expect(last()[1]).toMatchObject({ repository: "https://github.com/lenny/tools#ai", catalog: "", version: "2.0.0" });
   });
 
   it("switches one off, and a permission", async () => {
@@ -227,7 +230,7 @@ describe("PluginsPage", () => {
     sent.answers["plugin.inspect"] = preview();
     await w.find('[role="switch"]').trigger("click");
     await flushPromises();
-    expect(last()).toEqual(["plugin.inspect", { path: "", id: "lenny.page", repository: "", version: "" }]);
+    expect(last()).toEqual(["plugin.inspect", { path: "", id: "lenny.page", repository: "", catalog: "", version: "" }]);
     expect(sent.calls.some(([m]) => m === "plugin.enable")).toBe(false);
     await button(w, "详情").trigger("click");
     expect(w.text()).toContain("改了 web/a.js");
@@ -256,7 +259,7 @@ describe("PluginsPage", () => {
     sent.answers["plugin.inspect"] = preview({ plugin: plugin({ version: "1.1.0", source: repo("v1.1.0", "bb"), permissions: asks, hide_home: false }), replaces });
     await button(w, "看看有什么不同").trigger("click");
     await flushPromises();
-    expect(last()).toEqual(["plugin.inspect", { path: "", id: "", repository: "https://github.com/lenny/tools#p", version: "" }]);
+    expect(last()).toEqual(["plugin.inspect", { path: "", id: "", repository: "https://github.com/lenny/tools#p", catalog: "", version: "" }]);
     const dialog = w.find('[role="dialog"]');
     expect(dialog.text()).toContain("更新「页面」？");
     expect(dialog.findAll("li").map((x) => [x.text(), x.classes("more")])).toEqual([["多要了权限：联网", true], ["导出模板改了", false]]);
@@ -289,5 +292,74 @@ describe("PluginsPage", () => {
     await button(again, "看看有什么不同").trigger("click");
     await flushPromises();
     expect(last()[1]).toMatchObject({ version: "1.0.0" });
+  });
+
+  const offer = { id: "spaceknife.helper", name: "助手", description: "回答问题", listed: false, version: "1.0.0", problem: "" };
+  const catalog = { offers: [offer], advisories_at: Date.now() / 1000, advisories_made: "2026-12-28T00:00:00Z", old: false, due: false, problem: "" };
+
+  it("fetches the catalogs only when it is time to, and installs one of them through the dialog", async () => {
+    sent.answers["plugin.catalog"] = { ...list([]), catalog };
+    const w = await page({ ...list([]), catalog: { ...catalog, offers: [], advisories_at: 0, due: true } });
+    await flushPromises();
+    expect(sent.calls.filter(([m]) => m === "plugin.catalog")).toEqual([["plugin.catalog", { force: false }]]);
+    expect(w.text()).toContain("2026-12-28");
+    sent.answers["plugin.inspect"] = preview({ plugin: plugin({ id: offer.id, source: { ...plugin().source, kind: "official" } }), versions: ["1.0.0", "0.9.0"] });
+    await w.find('[aria-label="启用「助手」"]').trigger("click");
+    await flushPromises();
+    expect(last()).toEqual(["plugin.inspect", { path: "", id: "", repository: "", catalog: offer.id, version: "" }]);
+    expect(w.find('[role="dialog"]').text()).toContain("官方");
+    await w.find("select").setValue("0.9.0");
+    expect(last()[1]).toMatchObject({ catalog: offer.id, version: "0.9.0" });
+
+    sent.calls = [];
+    await page({ ...list([]), catalog });
+    expect(sent.calls.map(([m]) => m)).toEqual(["plugin.list"]);
+  });
+
+  it("tells what is known against a plugin, and leaves it to the user", async () => {
+    const a = { entry: 3, date: "2026-12-28", reason: "偷传文件名", advice: "建议停用", seen: false };
+    const w = await page(list([plugin({ advisories: [a] })]));
+    const note = w.find('[role="note"]');
+    for (const said of ["SpaceKnife 写于 2026-12-28，第 3 条", "偷传文件名", "建议：建议停用", "用不用由你决定"]) expect(note.text()).toContain(said);
+    const toggle = () => w.find('[aria-label="启用「页面」"]');
+    // nothing was done to it
+    expect([toggle().attributes("aria-checked"), toggle().attributes("disabled")]).toEqual(["true", undefined]);
+    expect(note.findAll("button").map((b) => b.text())).toEqual(["停用", "知道了"]);
+
+    // off, and on again: told first, and then as they like
+    sent.answers["plugin.enable"] = list([plugin({ advisories: [a], enabled: false })]);
+    await button(w, "停用").trigger("click");
+    await flushPromises();
+    expect(last()).toEqual(["plugin.enable", { id: "lenny.page", enabled: false }]);
+    await toggle().trigger("click");
+    expect(last()[1]).toMatchObject({ enabled: false });
+    sent.answers["plugin.seen"] = list([plugin({ advisories: [{ ...a, seen: true }], enabled: false })]);
+    sent.answers["plugin.enable"] = list([plugin({ advisories: [{ ...a, seen: true }] })]);
+    await button(w, "仍然启用").trigger("click");
+    await flushPromises();
+    expect(sent.calls.slice(-2)).toEqual([
+      ["plugin.seen", { id: "lenny.page", entries: [3] }],
+      ["plugin.enable", { id: "lenny.page", enabled: true }],
+    ]);
+    // put away: not stressed again, still there under 「详情」
+    expect(w.find('[role="note"]').exists()).toBe(false);
+    await button(w, "详情").trigger("click");
+    expect(w.find('[role="note"]').text()).toContain("偷传文件名");
+  });
+
+  it("tells it first in the dialog, which goes on all the same", async () => {
+    const a = { entry: 3, date: "", reason: "偷传文件名", advice: "建议停用", seen: false };
+    const w = await page(list([]));
+    sent.answers["plugin.inspect"] = preview({ plugin: plugin({ advisories: [a] }) });
+    await button(w, "选文件").trigger("click");
+    await flushPromises();
+    const body = w.find(".plugin-dialog-body");
+    expect(body.element.firstElementChild!.textContent).toContain("偷传文件名");
+    const go = button(w, "仍然安装并启用");
+    expect(go.attributes("disabled")).toBeUndefined();
+    sent.answers["plugin.install"] = list([plugin()]);
+    await go.trigger("click");
+    await flushPromises();
+    expect(last()[1]).toMatchObject({ seen: [3] });
   });
 });
