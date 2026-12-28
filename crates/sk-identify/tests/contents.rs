@@ -318,11 +318,255 @@ fn noise_is_nothing() {
 
 #[test]
 fn empty_and_blank() {
-    let g = look(&[], "");
-    assert_eq!((g.kind, g.confidence), (None, 0.0));
-    let g = look(&[0; 50_000], "mp4");
-    assert_eq!((g.kind.unwrap().id, g.extension), ("blank", Match::Differs));
-    assert_eq!(look(&[0; 50_000], "bin").extension, Match::Unchecked);
+    // nothing in it: the name is no evidence either
+    for ext in ["", "pdf", "txt"] {
+        let g = look(&[], ext);
+        assert_eq!((g.kind, g.confidence), (None, 0.0), ".{ext}");
+        assert_ne!(g.extension, Match::Differs, ".{ext}");
+    }
+    // seen from end to end
+    assert_eq!(look(&[0; 8000], "").kind.unwrap().id, "blank");
+    // zeros at both ends say nothing of what lies between: discs and disks begin like that
+    let zeros = [0; 80_000];
+    let g = look(&zeros, "");
+    assert_eq!((g.kind, g.zero_ends, g.confidence), (None, true, 0.0));
+    let g = look(&zeros, "iso");
+    assert_eq!(
+        (g.kind.unwrap().id, g.basis),
+        ("iso", Some(Basis::Extension))
+    );
+    assert!(g.confidence < 0.5 && g.zero_ends);
+    // a film without its first bytes is none
+    assert_eq!(look(&zeros, "mp4").extension, Match::Differs);
+    assert_eq!(look(&zeros, "bin").extension, Match::Unchecked);
+}
+
+/// Notes and tables that begin with the very letters of a mark, or speak of one (from the
+/// independent review).
+#[test]
+fn texts_that_begin_like_a_mark() {
+    let texts = [
+        (
+            "csv",
+            "MAC Address,Host,Port\n00:11:22:33:44:55,printer,3\n",
+        ),
+        ("txt", "MAC users should read the second section first.\n"),
+        ("md", "BLENDER notes\n\n- export as FBX\n- check scale\n"),
+        ("csv", "070701,12.5,3\n070702,13.1,4\n070707,9.0,2\n"),
+        (
+            "txt",
+            "070707 is the day the store opened.\nNothing else happened.\n",
+        ),
+        ("txt", "FWS: Fish and Wildlife Service\n"),
+        ("csv", "CWS,station,temp\nA,1,2\n"),
+        (
+            "txt",
+            "AC1000 router manual\nPress the button for ten seconds.\n",
+        ),
+        ("txt", "MP+ is an old name of Musepack.\n"),
+        ("csv", "P1 1 20 30\nP2 2 21 31\nP3 3 22 32\n"),
+        ("txt", "P3 2 bugs left before the release\nP1 0 bugs\n"),
+        (
+            "md",
+            "GGUF is a file format for models.\n\n# Usage\n\nRun it.\n",
+        ),
+        ("txt", "SIT! Stay! Good dog.\n"),
+        ("txt", "ply\nplywood\nplus\nplum\n"),
+        ("txt", "icns\nico\npng\nsvg\n"),
+        ("txt", "PAR1 opens the gate, PAR2 closes it.\n"),
+        ("txt", "BKHD is the bank header chunk.\n"),
+        ("md", "REDIS0 is the first node.\n\n## Setup\n\nDo it.\n"),
+        ("txt", "SIMPLE  = easy to read\nHARD = the rest\n"),
+        ("txt", "CRID=100023; next=3\nCRID=100024; next=4\n"),
+        ("txt", "sprs and spruces are trees\n"),
+        ("txt", "regf is the magic of a registry hive\n"),
+        ("txt", "ID3 decision trees split by entropy.\n"),
+        (
+            "py",
+            "# a PDF starts with %PDF-1.7\nimport os\n\ndef main():\n    print('%PDF-')\n",
+        ),
+        (
+            "md",
+            "# How to read a PDF\n\nThe first bytes are `%PDF-1.4`.\n\n- open it\n- read it\n",
+        ),
+        (
+            "js",
+            "const head = '%PDF-1.3\\n';\nmodule.exports = function (a) { return head + a; };\n",
+        ),
+        (
+            "md",
+            "# Disk DescriptorFile\n\nA VMDK descriptor starts with this line.\n",
+        ),
+        ("txt", "{\\rtf is how an RTF file starts\n"),
+        ("txt", "TAPE 12 is full\nTAPE 13 is new\n"),
+        ("txt", "PACK the bags\nWAD3 of paper\nPA30 is a road\n"),
+        ("md", "PA30 is a road\nPA31 is another\n"),
+        ("txt", "KPKA, BIGF, PSAR and ftrt are marks\n"),
+        ("txt", "gpch\nCPCH\nVCPCH0 are marks of compilers\n"),
+        ("txt", "rust is a language\n"),
+    ];
+    for (ext, line) in texts {
+        for given in [ext, ""] {
+            let g = look(line.repeat(20).as_bytes(), given);
+            let kind = g.kind.unwrap();
+            assert!(kind.text, "{line:?} as .{given}: {}", kind.id);
+            assert_ne!(g.extension, Match::Differs, "{line:?} as .{given}");
+        }
+    }
+    let mut late = vec![0; 5000];
+    late.extend(b"started\n".repeat(700));
+    assert!(look(&late, "log").kind.is_none_or(|k| k.text));
+}
+
+/// The end of a disk image tells what it is; its start is the disk's own.
+#[test]
+fn images_by_their_end() {
+    let vhd = |start: &[(usize, &[u8])]| {
+        let mut b = put(90_512, start);
+        b[90_000..90_012].copy_from_slice(b"conectix\0\0\0\x02");
+        b
+    };
+    let mut partition = [0u8; 16];
+    (partition[0], partition[4], partition[9], partition[13]) = (0x80, 7, 8, 8);
+    for start in [
+        &[(446, &partition[..]), (510, &[0x55, 0xaa])][..],
+        &[(1048, &[2]), (1080, &[0x53, 0xef])],
+        &[(3, b"NTFS    "), (510, &[0x55, 0xaa])],
+        &[],
+    ] {
+        let g = look(&vhd(start), "vhd");
+        assert_eq!((g.kind.unwrap().id, g.extension), ("vhd", Match::Agrees));
+    }
+    let koly: &[u8] = b"koly\0\0\0\x04\0\0\x02\0";
+    for start in [
+        &b"BZh91AY&SY"[..],
+        b"\xfd7zXZ\0",
+        b"\x78\x01\x73\x0d",
+        b"\0\0\0\0",
+    ] {
+        let mut b = with(start);
+        b.extend([koly, &[0; 500]].concat());
+        let g = look(&b, "dmg");
+        assert_eq!(
+            (g.kind.unwrap().id, g.extension),
+            ("dmg", Match::Agrees),
+            "{start:?}"
+        );
+    }
+}
+
+/// Smaller things the review found.
+#[test]
+fn from_the_review() {
+    let id = |b: &[u8], ext: &str| look(b, ext).kind.map(|k| k.id);
+    // Windows' delta files keep the names of the files they change
+    for ext in ["dll", "exe", "manifest"] {
+        let g = look(&with(b"PA30\x40\x12\x9d\x4c"), ext);
+        assert_eq!(
+            (g.kind.unwrap().id, g.extension),
+            ("msdelta", Match::Agrees)
+        );
+    }
+    assert_eq!(id(&with(b"DCM\x01PA30"), "manifest"), Some("msdelta"));
+    // FLAC with an ID3 tag in front, near and far
+    let tag = |n: u8| [&b"ID3\x03\0\0\0\0\0"[..], &[n], &vec![0; usize::from(n)]].concat();
+    assert_eq!(
+        id(&[&tag(100)[..], &with(b"fLaC\0\0\0\x22")].concat(), ""),
+        Some("flac")
+    );
+    let mut far = b"ID3\x03\0\0\0\x02\0\0".to_vec();
+    far.extend(noise(40_000));
+    assert_eq!(id(&far, "flac"), Some("flac"));
+    assert_eq!(id(&far, "mp3"), Some("mp3"));
+    // a WebAssembly component
+    assert_eq!(id(&with(b"\0asm\x0d\0\x01\0"), "wasm"), Some("wasm"));
+    // PGP is no certificate
+    let key = format!(
+        "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n{}\n",
+        "mQINBFit2ioBEADhWpZ8\n".repeat(20)
+    );
+    assert_eq!(id(key.as_bytes(), "asc"), Some("pgp"));
+    // the words of a list in a .txt make it no list for Git
+    let g = look("icns\nico\npng\nsvg\n".repeat(20).as_bytes(), "txt");
+    assert_eq!(g.kind.unwrap().id, "txt");
+    // a program for every system, and a shell script
+    assert_eq!(id(&with(b"MZqFpD='\n\n\0\x10\0\xf8"), ""), Some("pebin"));
+    // an object file with very many sections
+    let object = with(&[&[0x64, 0x86, 0x10, 0x90][..], &[0; 16], b".text$mn"].concat());
+    assert_eq!(id(&object, "o"), Some("coff"));
+    // noise under a name several types share: no guess at another one
+    let bytes = noise(30_000);
+    for ext in ["sql", "aux", "sys", "ab", "dbx", "db"] {
+        assert_eq!(id(&bytes, ext), None, ".{ext}");
+    }
+    // text in UTF-16 without its mark
+    let wide: Vec<u8> = "SELECT * FROM items WHERE id = 1;\r\n"
+        .repeat(20)
+        .bytes()
+        .flat_map(|c| [c, 0])
+        .collect();
+    assert!(look(&wide, "sql").kind.unwrap().text);
+}
+
+/// Formats added after the review, from their specifications.
+#[test]
+fn added_formats() {
+    let be = |n: u32| n.to_be_bytes();
+    let le = |n: u32| n.to_le_bytes();
+    let mut unity = with(
+        &[
+            &be(0)[..],
+            &be(0),
+            &be(22),
+            &be(0),
+            &[0; 4],
+            &be(9000),
+            &[0; 24],
+            b"2021.3.1f1\0",
+        ]
+        .concat(),
+    );
+    let size = unity.len() as u64;
+    unity[24..32].copy_from_slice(&size.to_be_bytes());
+    let mut quake = with(&[&b"PACK"[..], &le(12), &le(64 * 30)].concat());
+    quake.truncate(10_000);
+    let mut sql = vec![0; 1 << 17];
+    sql[..4].copy_from_slice(&[1, 15, 0, 0]);
+    for (id, ext, bytes) in [
+        ("mtf", "bak", with(b"TAPE\0\0\x02\0")),
+        ("mssql", "mdf", sql),
+        ("vma", "vma", with(b"VMA\0\0\0\0\x01")),
+        ("androidupdate", "bin", with(b"CrAU\0\0\0\0\0\0\0\x02")),
+        (
+            "acronis",
+            "tib",
+            with(&[0xce, 0x24, 0xb9, 0xa2, 0x20, 0, 0, 0]),
+        ),
+        ("tensorrt", "engine", with(b"ftrt\xb3\0\0\0")),
+        ("r3d", "r3d", with(b"\0\0\x10\0RED2")),
+        ("unity", "assets", unity),
+        ("gamepack", "pak", quake),
+        ("gamepack", "rpf", with(b"7FPR\x58\x02\0\0")),
+        ("gamepack", "psarc", with(b"PSAR\0\x01\0\x04zlib")),
+        ("gamepack", "pak", with(b"KPKA\x04\0\0\0")),
+        ("gamepack", "big", with(b"BIGF\0\0\0\x01")),
+        ("wavebank", "xwb", with(b"WBND\x2e\0\0\0")),
+        ("fmod", "bank", with(b"RIFF\0\0\x01\0FEV FMT ")),
+        (
+            "lvm",
+            "img",
+            put(90_000, &[(512, b"LABELONE"), (536, b"LVM2 001")]),
+        ),
+        ("filesystem", "img", put(90_000, &[(3, b"ReFS\0\0\0\0")])),
+    ] {
+        let g = look(&bytes, "");
+        assert_eq!(g.kind.map(|k| k.id), Some(id), "{ext}");
+        assert_ne!(
+            look(&bytes, ext).extension,
+            Match::Differs,
+            "{id} as .{ext}"
+        );
+    }
 }
 
 #[test]
@@ -457,7 +701,7 @@ fn scores_are_the_official_ones() {
         let ours = MODEL.scores(&sk_identify::features(&Sample::of(&bytes)).unwrap());
         for (i, (a, b)) in ours.iter().zip(&theirs).enumerate() {
             assert!(
-                (a - b).abs() < 0.05,
+                (a - b).abs() < 0.005,
                 "{}: label {i}: {a} for {b}",
                 f.display()
             );
@@ -524,14 +768,14 @@ fn broken_files() {
     harass(&mut Rng(3), 20_000);
 }
 
-/// `cargo test --release -p sk-identify -- --ignored`: a minute of it on every processor.
+/// `cargo test --release -p sk-identify -- --ignored`: a minute of it on four threads.
 #[test]
 #[ignore = "takes a minute"]
 fn broken_files_for_a_minute() {
     let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
     let rounds = std::sync::atomic::AtomicU64::new(0);
     std::thread::scope(|s| {
-        for t in 0..std::thread::available_parallelism().map_or(4, |n| n.get().min(8)) as u64 {
+        for t in 0..std::thread::available_parallelism().map_or(4, |n| n.get().min(4)) as u64 {
             let rounds = &rounds;
             s.spawn(move || {
                 let mut rng = Rng(1000 + t);

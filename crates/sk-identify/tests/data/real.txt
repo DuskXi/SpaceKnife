@@ -170,14 +170,34 @@ d_dyn.vhdx: vhdx
   disk.layout = Word("dynamic")
   disk.parent = Flag(false)
   disk.size = Number(42949672960)
+d_exfat.img: filesystem
+  filesystem.type = Word("exfat")
+  disk.size = Number(67108864)
+d_ext4.img: filesystem
+  filesystem.type = Word("ext4")
+  disk.size = Number(67108864)
+  disk.label "data"
+d_fat.img: filesystem
+  filesystem.type = Word("fat32")
+  disk.size = Number(67108864)
 d_fix.vhd: vhd
   disk.size = Number(8390656)
   disk.layout = Word("fixed")
   disk.parent = Flag(false)
+d_fix.vhdx: vhdx
+  disk.layout = Word("fixed")
+  disk.parent = Flag(false)
+  disk.size = Number(8388608)
 d_flat.vmdk: vmdk
   disk.size = Number(8388608)
   disk.layout = Word("fixed")
   disk.parent = Flag(false)
+d_gpt.img: disk
+  disk.table = Word("gpt")
+  disk.partitions = Number(2)
+d_ntfs.img: filesystem
+  filesystem.type = Word("ntfs")
+  disk.size = Number(67108352)
 d_old.qcow: qcow2
   disk.size = Number(42949672960)
   disk.layout = Word("dynamic")
@@ -201,6 +221,61 @@ dark.fit: fits
   image.width = Number(60)
   image.height = Number(40)
   image.bits = Number(16)
+e_a.ac3: ac3
+e_a.dts: dts
+e_a.dv: dv
+e_a.w64: wav
+e_a.wtv: wtv
+e_apfs.img: filesystem
+  filesystem.type = Word("apfs")
+  disk.size = Number(2147483648)
+e_b.eac3: ac3
+e_delta.dll: msdelta
+e_erofs.img: filesystem
+  filesystem.type = Word("erofs")
+  disk.size = Number(102400)
+e_f.dpx: dpx
+e_f2fs.img: filesystem
+  filesystem.type = Word("f2fs")
+  disk.size = Number(134217728)
+e_file.arrow: arrow
+e_flat.faiss: faiss
+e_heap.hprof: hprof
+e_hfs.img: filesystem
+  filesystem.type = Word("hfsplus")
+  disk.size = Number(67108864)
+e_hnsw.faiss: faiss
+e_i.ibd: innodb
+e_id3.flac: flac
+  media.audio = Word("flac")
+  media.sample_rate = Number(48000)
+  media.channels = Number(1)
+  media.duration = Real(1.0)
+e_key.asc: pgp
+e_lib.rmeta: rmeta
+e_m.MYD: ?
+e_m.MYI: myisam
+e_modules: jimage
+e_raw.h264: h264stream
+e_raw.h265: h265stream
+e_real.onnx: onnx
+  model.opset = Number(19)
+e_repo.bundle: gitpack
+e_resources.pak: chromiumpak
+e_seg.m4s: mp4
+  media.video = Word("h264")
+  media.width = Number(720)
+  media.height = Number(576)
+e_sig.asc: pgp
+e_stream.arrow: arrow
+e_swap: swap
+  disk.size = Number(33554432)
+  disk.label "page"
+e_t.orc: orc
+e_t.parquet: parquet
+e_trace.etl: etl
+e_x.h.gch: pch
+e_zh.pak: chromiumpak
 exif.jpg: jpeg
   image.maker = Word("Canon")
   image.taken = Time(1767323045)
@@ -313,6 +388,12 @@ own.fits: fits
   image.channels = Number(3)
   image.bits = Number(16)
   image.filter_name "my own filter"
+photo.dng: raw
+  image.maker = Word("Nikon")
+  image.taken = Time(1782909045)
+  image.width = Number(8256)
+  image.height = Number(1376)
+  image.camera "NIKON Z 8"
 places.sqlite: sqlite
   database.program = Word("firefox")
 sha256-0a1b2c: gguf

@@ -81,13 +81,15 @@ pub struct Guess {
     /// None: neither the contents nor the extension say
     pub kind: Option<&'static Kind>,
     pub basis: Option<Basis>,
+    /// The first and the last 4 KB are nothing but zeros, and more lies between
+    pub zero_ends: bool,
     /// 0 to 1: how sure. 1 is a mark that hardly occurs by chance, never a promise.
     pub confidence: f32,
     pub extension: Match,
 }
 
 /// Extensions that say nothing about the contents.
-const GENERIC: &str = "bin dat data img raw tmp temp bak old orig out db cache dump file res pack pak pkg asset assets \
+const GENERIC: &str = "ab aux sys bin dat data img raw tmp temp bak old orig out db cache dump file res pack pak pkg asset assets \
     blob part partial crdownload download 001 rom image model map idx index sav save lock log 1 2 3";
 
 /// Extensions whose files always carry a mark we know: without it, the file is something else.
@@ -98,10 +100,10 @@ const MARKED: &str = "png jpg jpeg gif webp bmp tif tiff heic heif avif psd ico 
 /// The model's labels that count only with their mark, which [`signatures`] would have found.
 /// `iso` is here because its mark lies beyond the sample, and the model says it of any file that
 /// starts empty.
-const MARKED_LABELS: &str = "ace apk applebplist bmp bzip cab chm coff crx deb dex dicom doc docx dsstore dwg elf emf epub flac flv \
-    gif gzip h5 hlp icns ico iso jar javabytecode jp2 jpeg lha lnk macho midi mkv mscompress msi npy npz nupkg odp ods odt \
-    ogg one otf outlook parquet pcap pdb pdf pebin pickle png postscript ppt pptx psd pythonbytecode pytorch rar rpm \
-    rtf sevenzip snap sqlite squashfs stlbinary swf tar thumbsdb tiff ttf wasm wav webm webp woff woff2 xar xls xlsb \
+const MARKED_LABELS: &str = "3gp ace ai apk applebplist bmp bzip cab cat chm coff crt crx deb dex dicom dmg doc docx dsstore dwg elf emf epub flac flv \
+    gif gzip h5 hlp icns ico iso jar javabytecode jp2 jpeg lha lnk macho midi mkv mp3 mp4 mscompress msi npy npz nupkg odp ods odt \
+    ogg one onnx otf outlook parquet pcap pdb pdf pebin pickle png postscript ppt pptx psd pythonbytecode pytorch qt rar rpm \
+    rtf sevenzip snap sqlite squashfs stlbinary swf tar thumbsdb tiff torrent ttf wasm wav webm webp wmf woff woff2 xar xls xlsb \
     xlsx xpi xz zip";
 
 fn listed(list: &str, word: &str) -> bool {
@@ -140,7 +142,7 @@ pub fn look(
     let known: Vec<&'static Kind> = kinds::of_extension(ext).collect();
     let mut guess = by_contents(&sample, ext, &known, model);
     // Both leave the start of the file empty, or to a boot program: only then is it worth the pages.
-    let vague = guess.kind.is_none_or(|k| matches!(k.id, "blank" | "disk"));
+    let vague = guess.kind.is_none_or(|k| k.id == "disk");
     let empty = sample.head.len() == SAMPLE && sample.head[..512].iter().all(|b| *b == 0);
     if vague && (empty || ext == "iso" || guess.kind.is_some()) {
         if details::is_disc(source) {
@@ -150,21 +152,24 @@ pub fn look(
         }
     }
     let guess = with_extension(guess, &sample, ext, &known);
-    let details = match guess.kind {
+    let mut details = match guess.kind {
         // told by the extension alone: the contents have nothing to say
         Some(k) if guess.basis != Some(Basis::Extension) => details::of(source, k.id),
         _ => Details::default(),
     };
+    if guess.zero_ends {
+        details.zero_ends();
+    }
     (guess, details)
 }
 
 fn with_extension(mut guess: Guess, sample: &Sample, ext: &str, known: &[&'static Kind]) -> Guess {
     guess.extension = compare(&guess, sample, ext, known);
     if guess.kind.is_none()
+        && sample.size > 0
         && guess.extension != Match::Differs
-        // contents without a type are not text: of what the extension may be, not a kind of text
-        && let Some(kind) = known.iter().find(|k| !k.text).or(known.first())
         && !listed(GENERIC, ext)
+        && let Some(kind) = by_name(ext, known)
     {
         guess.kind = Some(kind);
         guess.basis = Some(Basis::Extension);
@@ -173,9 +178,22 @@ fn with_extension(mut guess: Guess, sample: &Sample, ext: &str, known: &[&'stati
     guess
 }
 
+/// Types whose files go by many names of other programs: only their own usual one speaks for them.
+const BROAD: &str = "sqlite zip gzip zstd tar pebin dll driver efi dos ole pickle pytorch h5 elf \
+    elfobject macho squashfs msdelta disk filesystem androidboot";
+
+/// What the extension stands for when the contents are not text and say nothing: a type that is
+/// not text, by its usual extension or, if it has a few, by another one.
+fn by_name(ext: &str, known: &[&'static Kind]) -> Option<&'static Kind> {
+    let usual = |k: &&&Kind| !k.text && k.usual_extension() == Some(ext);
+    let first = known.first().filter(|k| !k.text && !listed(BROAD, k.id));
+    known.iter().find(usual).or(first).copied()
+}
+
 const NOTHING: Guess = Guess {
     kind: None,
     basis: None,
+    zero_ends: false,
     confidence: 0.0,
     extension: Match::Unchecked,
 };
@@ -184,6 +202,7 @@ fn answer(id: &str, basis: Basis, confidence: f32) -> Guess {
     Guess {
         kind: kinds::by_id(id),
         basis: Some(basis),
+        zero_ends: false,
         confidence,
         extension: Match::Unchecked,
     }
@@ -199,7 +218,14 @@ fn by_contents(
         return NOTHING;
     }
     if sample.head.iter().chain(sample.tail).all(|b| *b == 0) {
-        return answer("blank", Basis::Signature, 1.0);
+        if sample.size <= (sample.head.len() + sample.tail.len()) as u64 {
+            return answer("blank", Basis::Signature, 1.0);
+        }
+        // Discs and some disks begin with 32 KB of nothing. What lies between is not known.
+        return Guess {
+            zero_ends: true,
+            ..NOTHING
+        };
     }
     match signatures::find(sample) {
         Some(signatures::Found::Kind(id)) => return answer(id, Basis::Signature, 1.0),
@@ -228,6 +254,8 @@ fn by_contents(
         k.text == text
             && !matches!(k.id, "randombytes" | "randomtxt" | "txt")
             && !listed(MARKED_LABELS, k.id)
+            // zlib has a header of two bytes, with a checksum of its own
+            && (k.id != "zlibstream" || zlib(sample.head))
     });
     if !text {
         return match best {
@@ -256,10 +284,18 @@ fn by_contents(
         // Languages resemble each other more than an extension errs.
         best => match (said, best) {
             (Some(k), _) if k.id != "txt" => answer(k.id, Basis::Extension, 0.8),
+            // a list of what to ignore goes by its name (".gitignore"), never by an extension
+            (_, Some((k, _))) if k.id == "ignorefile" && !ext.is_empty() => {
+                answer("txt", Basis::Text, 0.9)
+            }
             (_, Some((k, score))) if score >= needed(k) => answer(k.id, Basis::Model, score),
             _ => answer("txt", Basis::Text, 0.9),
         },
     }
+}
+
+fn zlib(h: &[u8]) -> bool {
+    matches!(h, [a, b, ..] if a & 15 == 8 && a >> 4 <= 7 && (u32::from(*a) << 8 | u32::from(*b)) % 31 == 0)
 }
 
 /// How sure the model has to be of a type the extension does not speak for.

@@ -14,7 +14,6 @@ const AT_HEAD: &[(usize, &[u8], &str)] = &[
     (0, b"conectix", "vhd"),
     (0, b"KDMV", "vmdk"),
     (0, b"COWD", "vmdk"),
-    (0, b"# Disk DescriptorFile", "vmdk"),
     (0x40, &[0x7f, 0x10, 0xda, 0xbe], "vdi"),
     (0, b"QFI\xfb", "qcow2"),
     (0, b"QED\0", "qcow2"),
@@ -85,7 +84,6 @@ const AT_HEAD: &[(usize, &[u8], &str)] = &[
     (0, b"CDF\x05", "netcdf"),
     (0, b"MATLAB 5.0 MAT-file", "mat"),
     (0, b"MATLAB 7.3 MAT-file", "mat"),
-    (0, b"SIMPLE  =", "fits"),
     (0, b"SQLite format 3\0", "sqlite"),
     (
         0,
@@ -131,7 +129,7 @@ const AT_HEAD: &[(usize, &[u8], &str)] = &[
     (0, &[0xc3, 0xca, 0x04, 0xc1], "chromecache"),
     // programs and system files
     (0, b"dex\n0", "dex"),
-    (0, b"\0asm\x01\0\0\0", "wasm"),
+    (0, b"\0asm", "wasm"),
     (0, b"BC\xc0\xde", "llvm"),
     (0, &[0xde, 0xc0, 0x17, 0x0b], "llvm"),
     (0, b"\x1bLua", "luac"),
@@ -153,7 +151,6 @@ const AT_HEAD: &[(usize, &[u8], &str)] = &[
     (0, b"\0\0\0\x01Bud1", "dsstore"),
     (0, b"bplist0", "applebplist"),
     // documents
-    (0, b"{\\rtf", "rtf"),
     (0, b"ITSF\x03\0\0\0", "chm"),
     (60, b"BOOKMOBI", "mobi"),
     (60, b"TEXtREAd", "mobi"),
@@ -197,8 +194,6 @@ const AT_HEAD: &[(usize, &[u8], &str)] = &[
     (0, b"BLENDER", "blend"),
     (0, b"Kaydara FBX Binary  \0", "fbx"),
     (0, b"glTF\x02\0\0\0", "gltf"),
-    (0, b"ply\n", "ply"),
-    (0, b"ply\r\n", "ply"),
     (0, b"PXR-USDC", "usd"),
     (0, b"icns", "icns"),
     (0, &[0xd7, 0xcd, 0xc6, 0x9a], "wmf"),
@@ -244,6 +239,67 @@ const AT_HEAD: &[(usize, &[u8], &str)] = &[
     (0, b"BTDX", "bethesda"),
     (0, b"MPQ\x1a", "mpq"),
     (0, b"MPQ\x1b", "mpq"),
+    // backups, updates, other disks
+    (0, b"TAPE\0\0", "mtf"),
+    (0, b"VMA\0\0\0\0\x01", "vma"),
+    (0, b"CrAU\0\0\0\0\0\0\0", "androidupdate"),
+    (0, &[0xce, 0x24, 0xb9, 0xa2, 0x20, 0, 0, 0], "acronis"),
+    (0, b"PA30", "msdelta"),
+    (0, b"PA31", "msdelta"),
+    (0, b"PA19", "msdelta"),
+    (0, b"DCM\x01", "msdelta"),
+    (0, b"DCN\x01", "msdelta"),
+    (0, b"DCS\x01", "msdelta"),
+    (0, b"DCH\x01", "msdelta"),
+    (0, b"DCD\x01", "msdelta"),
+    (0, b"DCX\x01", "msdelta"),
+    (3, b"ReFS\0\0\0\0", "filesystem"),
+    (32, b"NXSB", "filesystem"),
+    (1024, b"H+\0\x04", "filesystem"),
+    (1024, b"HX\0\x05", "filesystem"),
+    (1024, &[0x10, 0x20, 0xf5, 0xf2], "filesystem"),
+    (1024, &[0xe2, 0xe1, 0xf5, 0xe0], "filesystem"),
+    (4086, b"SWAPSPACE2", "swap"),
+    (4086, b"SWAP-SPACE", "swap"),
+    // what compilers and runtimes keep
+    (0, b"rust\0\0\0", "rmeta"),
+    (0, b"VCPCH0", "pch"),
+    (0, b"CPCH\x01", "pch"),
+    (0, b"gpch", "pch"),
+    (0, &[0xda, 0xda, 0xfe, 0xca], "jimage"),
+    (0, &[0xca, 0xfe, 0xda, 0xda], "jimage"),
+    (0, b"JAVA PROFILE 1.0.", "hprof"),
+    (0, b"PERFILE2", "perfdata"),
+    (0, b"# v2 git bundle\n", "gitpack"),
+    (0, b"# v3 git bundle\n", "gitpack"),
+    (0, b"ftrt", "tensorrt"),
+    (0, &[0xfe, 0xfe, 0x07, 0x01], "myisam"),
+    // film and sound without a container
+    (4, b"RED1", "r3d"),
+    (4, b"RED2", "r3d"),
+    (0, b"SDPX\0\0", "dpx"),
+    (0, b"XPDS", "dpx"),
+    (
+        0,
+        &[0xb7, 0xd8, 0, 0x20, 0x37, 0x49, 0xda, 0x11, 0xa6, 0x4e],
+        "wtv",
+    ),
+    (
+        0,
+        &[0x72, 0x69, 0x66, 0x66, 0x2e, 0x91, 0xcf, 0x11, 0xa5, 0xd6],
+        "wav",
+    ),
+    // more games
+    (0, b"FSB4", "fmod"),
+    (0, b"FSB3", "fmod"),
+    (0, b"WBND", "wavebank"),
+    (0, b"DNBW", "wavebank"),
+    (0, b"KPKA", "gamepack"),
+    (0, b"7FPR", "gamepack"),
+    (0, b"8FPR", "gamepack"),
+    (0, b"PSAR\0", "gamepack"),
+    (0, b"BIGF", "gamepack"),
+    (0, b"BIG4", "gamepack"),
     // science, maps, more databases
     (344, b"n+1\0", "nifti"),
     (344, b"ni1\0", "nifti"),
@@ -302,6 +358,7 @@ const AT_HEAD: &[(usize, &[u8], &str)] = &[
     ),
     (0, b"BEGIN:VCALENDAR", "ics"),
     (0, b"BEGIN:VCARD", "vcard"),
+    (0, b"-----BEGIN PGP ", "pgp"),
     (0, b"-----BEGIN ", "pem"),
     (0, b"<?php", "php"),
     (0, b"@echo off", "batch"),
@@ -369,12 +426,15 @@ fn contains_wide(b: &[u8], what: &str) -> bool {
 }
 
 /// Binary formats of which some files are text from one end to the other.
-const PLAIN_TEXT: &str = "pdf postscript vmdk fits ply usd staticlib";
+const PLAIN_TEXT: &str = "pdf postscript vmdk fits ply usd staticlib gitpack";
 
 /// What the signatures say; none when they say nothing.
 pub(crate) fn find(s: &Sample) -> Option<Found> {
-    // the few whose first bytes several formats share come before the plain table
-    let found = special(s)
+    // What stands in the last 512 bytes of a disk image tells more than its start, which is the
+    // disk's own: a boot sector, a filesystem, compressed data.
+    let found = trailer(s)
+        // the few whose first bytes several formats share come before the plain table
+        .or_else(|| special(s))
         .or_else(|| {
             AT_HEAD
                 .iter()
@@ -446,7 +506,15 @@ fn special(s: &Sample) -> Option<Found> {
             })
         }),
         // git's version 2 or 3, big endian; Quake's directory offset is a little endian number
-        b"PACK" => matches!(be32(h, 4), Some(2 | 3)).then_some(Kind("gitpack")),
+        b"PACK" if matches!(be32(h, 4), Some(2 | 3)) => Some(Kind("gitpack")),
+        b"PACK" => {
+            let (at, length) = (u64::from(le32(h, 4)?), u64::from(le32(h, 8)?));
+            (length > 0 && length % 64 == 0 && at >= 12 && at + length <= s.size)
+                .then_some(Kind("gamepack"))
+        }
+        b"WAD2" | b"WAD3" => {
+            (u64::from(le32(h, 8)?) < s.size && le32(h, 4)? < 1 << 20).then_some(Kind("gamepack"))
+        }
         b"IWAD" | b"PWAD" => {
             (u64::from(le32(h, 8)?) <= s.size && le32(h, 4)? < 1 << 20).then_some(Kind("wad"))
         }
@@ -485,6 +553,8 @@ fn special(s: &Sample) -> Option<Found> {
         [b'B', b'I', b'K', b'b'..=b'k'] | [b'K', b'B', b'2', b'a'..=b'z'] => Some(Kind("bink")),
         [0x47, ..] if transport_stream(h, 188, 0) => Some(Kind("mpegts")),
         [_, _, _, _] if has(h, 4, b"ftyp") => Some(iso_media(h)),
+        // a piece of a film that is sent in pieces
+        [0, 0, 0, _] if has(h, 4, b"styp") => Some(Kind("mp4")),
         _ => None,
     }
 }
@@ -501,7 +571,7 @@ fn structural(s: &Sample) -> Option<Found> {
     if transport_stream(h, 192, 4) || transport_stream(h, 188, 0) {
         return Some(Kind("mpegts"));
     }
-    if h[..h.len().min(1024)].windows(5).any(|w| w == b"%PDF-") {
+    if has(h, 0, b"%PDF-") && h.get(5).is_some_and(u8::is_ascii_digit) {
         return Some(OneOf("pdf", &["ai"]));
     }
     if let Some(k) = markup(h) {
@@ -522,8 +592,20 @@ fn structural(s: &Sample) -> Option<Found> {
     if pickle(s) {
         return Some(OneOf("pickle", &["pytorch"]));
     }
+    if let Some(k) = tagged(h) {
+        return Some(k);
+    }
     if mpeg_audio(h) {
         return Some(Kind("mp3"));
+    }
+    if dolby(h) {
+        return Some(Kind("ac3"));
+    }
+    if dts(h) {
+        return Some(Kind("dts"));
+    }
+    if let Some(k) = bare_video(h) {
+        return Some(k);
     }
     if adts(h) {
         return Some(Kind("aac"));
@@ -533,6 +615,12 @@ fn structural(s: &Sample) -> Option<Found> {
     }
     if has(h, 40, b" EMF") && le32(h, 0) == Some(1) {
         return Some(Kind("emf"));
+    }
+    // a metafile without the header for its place: in memory or on a disk, its version
+    if matches!(h, [1 | 2, 0, 9, 0, 0, 1 | 3, ..])
+        && le32(h, 6).map(|n| u64::from(n) * 2) == Some(s.size)
+    {
+        return Some(Kind("wmf"));
     }
     if has(h, 2, b"-lh") && has(h, 6, b"-") || has(h, 2, b"-lz") && has(h, 6, b"-") {
         return Some(Kind("lha"));
@@ -589,6 +677,23 @@ fn structural(s: &Sample) -> Option<Found> {
     if has(h, 0, &[0xff, 0x0a]) {
         return Some(Weak("jxl"));
     }
+    if has(h, 0, &[0xfe, 0xef, 1]) {
+        return Some(Weak("ghost"));
+    }
+    if let Some(k) = with_more_than_letters(s) {
+        return Some(k);
+    }
+    if let Some(k) = certificate(s) {
+        return Some(k);
+    }
+    // a PDF behind other bytes, as some mail programs leave it; not a text that speaks of one
+    if let Some(at) = h[..h.len().min(1024)]
+        .windows(5)
+        .position(|w| w == b"%PDF-")
+        && (h[..at].trim_ascii().is_empty() || !text_like(&h[..at]))
+    {
+        return Some(Kind("pdf"));
+    }
     disk(s)
 }
 
@@ -597,6 +702,9 @@ fn disk(s: &Sample) -> Option<Found> {
     let h = s.head;
     if has(h, 512, b"EFI PART") {
         return Some(Kind("disk"));
+    }
+    if (0..4).any(|i| has(h, 512 * i, b"LABELONE") && has(h, 512 * i + 24, b"LVM2 001")) {
+        return Some(Kind("lvm"));
     }
     if has(h, 1080, &[0x53, 0xef]) && matches!(le32(h, 1048), Some(0..=6)) {
         return Some(Kind("filesystem")); // ext2, 3, 4: the magic and a sane block size
@@ -623,16 +731,18 @@ fn disk(s: &Sample) -> Option<Found> {
     (used > 0).then_some(Kind("disk"))
 }
 
+/// The footers of a VHD of a fixed size and of a DMG.
+fn trailer(s: &Sample) -> Option<Found> {
+    let at = s.tail.len().checked_sub(512)?;
+    if has(s.tail, at, b"conectix") {
+        return Some(Kind("vhd"));
+    }
+    has(s.tail, at, b"koly\0\0\0\x04\0\0\x02\0").then_some(Kind("dmg"))
+}
+
 /// What stands at the end of the file.
 fn at_tail(s: &Sample) -> Option<Found> {
     let t = s.tail;
-    let from_end = |n: usize| t.len().checked_sub(n);
-    if from_end(512).is_some_and(|at| has(t, at, b"conectix")) {
-        return Some(Kind("vhd"));
-    }
-    if from_end(512).is_some_and(|at| has(t, at, b"koly\0\0\0\x04")) {
-        return Some(Kind("dmg"));
-    }
     if t.ends_with(b"TRUEVISION-XFILE.\0") {
         return Some(Kind("tga"));
     }
@@ -845,6 +955,7 @@ fn riff(h: &[u8]) -> Option<Found> {
         b"WEBP" => "webp",
         b"RMID" => "midi",
         b"sfbk" | b"DLS " => "soundfont",
+        b"FEV " => "fmod",
         b"ACON" => "ani",
         b"CDXA" => "mpegps",
         _ => return None,
@@ -937,6 +1048,10 @@ fn elf(h: &[u8]) -> Option<Found> {
 
 fn mz(s: &Sample) -> Option<Found> {
     let h = s.head;
+    // one program for all systems, a shell script as well: a llamafile with its model in it
+    if has(h, 0, b"MZqFpD=") {
+        return Some(Kind("pebin"));
+    }
     let at = le32(h, 0x3c)? as usize;
     if at >= 0x40 && (at as u64) < s.size {
         if has(h, at, b"PE\0\0") {
@@ -1075,12 +1190,8 @@ fn pickle(s: &Sample) -> bool {
     }
 }
 
-/// An MP3 tag, or two MPEG audio frames in a row.
+/// Two MPEG audio frames in a row.
 fn mpeg_audio(h: &[u8]) -> bool {
-    if has(h, 0, b"ID3") {
-        return matches!(h.get(3), Some(2..=4))
-            && h.get(6..10).is_some_and(|n| n.iter().all(|b| *b < 128));
-    }
     let Some(first) = frame_length(h, 0) else {
         return false;
     };
@@ -1197,7 +1308,7 @@ fn pyc(h: &[u8]) -> bool {
 fn coff(h: &[u8]) -> bool {
     let machine = |at| matches!(le16(h, at), Some(0x14c | 0x8664 | 0xaa64 | 0x1c4 | 0xa641));
     if machine(0) {
-        return matches!(le16(h, 2), Some(1..=0x7fff))
+        return matches!(le16(h, 2), Some(1..=0xfeff))
             && le16(h, 16) == Some(0)
             && h.get(20) == Some(&b'.')
             && h.get(21).is_some_and(u8::is_ascii_lowercase);
@@ -1289,7 +1400,10 @@ fn torrent(h: &[u8]) -> bool {
         b"d13:creation date",
         b"d4:infod",
     ];
-    KEYS.iter().any(|k| has(h, 0, k)) && (contains(h, b"4:info") || contains(h, b"8:announce"))
+    // other first keys there are ("d8:encoding"): any key, if a torrent's own come later
+    let any = matches!(h, [b'd', b'1'..=b'9', b':' | b'0'..=b'9', ..]) && contains(h, b"4:infod");
+    (any || KEYS.iter().any(|k| has(h, 0, k)))
+        && (contains(h, b"4:info") || contains(h, b"8:announce"))
 }
 
 /// Sequences of genomics: FASTQ (four lines a read, the quality as long as the bases) and FASTA
@@ -1350,6 +1464,240 @@ fn json(h: &[u8]) -> Option<Found> {
     Some(OneOf("json", &["ipynb", "jsonl"]))
 }
 
+/// Marks that are words: they count with what has to follow them.
+fn with_more_than_letters(s: &Sample) -> Option<Found> {
+    let h = s.head;
+    let line = |at: usize| h.get(at..).and_then(|b| b.split(|c| *c == b'\n').next());
+    if has(h, 0, b"ply\n") || has(h, 0, b"ply\r\n") {
+        let next = line(if h[3] == b'\r' { 5 } else { 4 })?;
+        return next.starts_with(b"format ").then_some(Kind("ply"));
+    }
+    if has(h, 0, b"SIMPLE  =") {
+        // the card says yes, and the next one how large a number is
+        return (h.get(29) == Some(&b'T') && has(h, 80, b"BITPIX  =")).then_some(Kind("fits"));
+    }
+    if has(h, 0, b"# Disk DescriptorFile") {
+        return contains(h, b"\nCID=").then_some(Kind("vmdk"));
+    }
+    if has(h, 0, b"{\\rtf") {
+        return h
+            .get(5)
+            .is_some_and(u8::is_ascii_digit)
+            .then_some(Kind("rtf"));
+    }
+    if unity_asset(s) {
+        return Some(Kind("unity"));
+    }
+    // a trace of Windows: the size of its buffers, first of all and again in the first event
+    if le32(h, 0).is_some_and(|n| n >= 1024 && n.is_multiple_of(1024))
+        && le32(h, 0) == le32(h, 0x68)
+        && matches!(h.get(0x48..0x4c), Some([2, 0, 1 | 2, 0xc0]))
+    {
+        return Some(Kind("etl"));
+    }
+    if chromium_pak(s) {
+        return Some(Kind("chromiumpak"));
+    }
+    if sql_server(s) {
+        return Some(Kind("mssql"));
+    }
+    if arrow_stream(h) {
+        return Some(Kind("arrow"));
+    }
+    faiss(h).then_some(Kind("faiss"))
+}
+
+/// A file of a Unity game: its own size, and the version of the engine as a text.
+fn unity_asset(s: &Sample) -> bool {
+    let h = s.head;
+    let (size, version) = match be32(h, 8) {
+        Some(9..=21) => (be32(h, 4).map(u64::from), 20),
+        Some(22..=99) => (
+            be32(h, 24)
+                .zip(be32(h, 28))
+                .map(|(a, b)| u64::from(a) << 32 | u64::from(b)),
+            48,
+        ),
+        _ => return false,
+    };
+    // "2021.3.1f1"
+    let name = h.get(version..).unwrap_or(&[]);
+    let end = name.iter().take(24).position(|c| *c == 0).unwrap_or(0);
+    size == Some(s.size)
+        && end >= 5
+        && name[0].is_ascii_digit()
+        && name[..end].contains(&b'.')
+        && name[..end]
+            .iter()
+            .all(|c| c.is_ascii_alphanumeric() || *c == b'.')
+}
+
+/// Chromium's resources: the first of them begins right behind the list.
+fn chromium_pak(s: &Sample) -> bool {
+    let h = s.head;
+    let (list, entries, aliases) = match le32(h, 0) {
+        Some(5) if matches!(le32(h, 4), Some(0..=2)) => {
+            (12, le16(h, 8).map(u64::from), le16(h, 10))
+        }
+        Some(4) if matches!(h.get(8), Some(0..=2)) => (9, le32(h, 4).map(u64::from), Some(0)),
+        _ => return false,
+    };
+    let (Some(n), Some(aliases)) = (entries, aliases) else {
+        return false;
+    };
+    n > 0
+        && le32(h, list + 2).map(u64::from)
+            == Some(list as u64 + (n + 1) * 6 + u64::from(aliases) * 4)
+}
+
+/// The first page of an SQL Server file: its kind (15), and page number 0.
+fn sql_server(s: &Sample) -> bool {
+    has(s.head, 0, &[1, 0x0f, 0, 0])
+        && le32(s.head, 32) == Some(0)
+        && s.size >= 64 << 10
+        && s.size.is_multiple_of(8192)
+}
+
+/// Arrow as a stream: a marker, the length of the first message, and where its table begins.
+fn arrow_stream(h: &[u8]) -> bool {
+    has(h, 0, &[0xff; 4])
+        && le32(h, 4).is_some_and(|n| n > 0 && n < 1 << 24 && n % 8 == 0)
+        && le32(h, 8).is_some_and(|n| (4..=64).contains(&n) && n % 4 == 0)
+}
+
+/// An index of FAISS: which kind, how many dimensions, how many vectors.
+fn faiss(h: &[u8]) -> bool {
+    const KINDS: [&[u8; 4]; 14] = [
+        b"IxFI", b"IxF2", b"IxFl", b"IwFl", b"IwPQ", b"IwSq", b"IHNf", b"IHNp", b"IHNs", b"IxPQ",
+        b"IxSQ", b"IxPT", b"IxMp", b"IxM2",
+    ];
+    KINDS.iter().any(|k| has(h, 0, *k))
+        && matches!(le32(h, 4), Some(1..=65_536))
+        && le64(h, 8).is_some_and(|n| n < 1 << 40)
+}
+
+/// Certificates and signed lists in DER: a sequence as long as the file, and what comes first in it.
+fn certificate(s: &Sample) -> Option<Found> {
+    const SIGNED_DATA: &[u8] = &[6, 9, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1, 7, 2];
+    const TRUST_LIST: &[u8] = &[6, 9, 0x2b, 6, 1, 4, 1, 0x82, 0x37, 0x0a, 1];
+    let h = s.head;
+    let (first, length) = match h.get(..2)? {
+        [0x30, 0x82] => (4, u64::from(be16(h, 2)?)),
+        [0x30, 0x83] => (5, u64::from(be32(h, 1)? & 0xff_ffff)),
+        [0x30, 0x84] => (6, u64::from(be32(h, 2)?)),
+        _ => return None,
+    };
+    // a few bytes may follow it
+    if !(first as u64 + length..=first as u64 + length + 8).contains(&s.size) {
+        return None;
+    }
+    if has(h, first, SIGNED_DATA) {
+        return Some(Kind(if contains(&h[..h.len().min(256)], TRUST_LIST) {
+            "cat"
+        } else {
+            "crt"
+        }));
+    }
+    // a certificate: a sequence in it that begins with its version; PKCS 12: version 3
+    let inner =
+        h.get(first..first + 2)? == [0x30, 0x82] && matches!(h.get(first + 4), Some(0xa0 | 2));
+    (inner || has(h, first, &[2, 1, 3, 0x30])).then_some(Kind("crt"))
+}
+
+/// Sound behind an ID3 tag: MP3 mostly, but others carry one as well.
+fn tagged(h: &[u8]) -> Option<Found> {
+    const OTHERS: &[&str] = &["flac", "aac", "ape", "tta", "wavpack"];
+    let head = h.get(..10).filter(|b| b.starts_with(b"ID3"))?;
+    if !matches!(head[3], 2..=4) || head[6..].iter().any(|b| *b >= 128) {
+        return None;
+    }
+    let length = head[6..]
+        .iter()
+        .fold(0usize, |n, b| n << 7 | usize::from(*b));
+    let behind = h.get(10 + length..).unwrap_or(&[]);
+    let from = behind.iter().position(|b| *b != 0);
+    let Some(sound) = from.map(|n| &behind[n..]).filter(|b| b.len() >= 8) else {
+        // beyond the sample: the extension may say
+        return Some(Named("mp3", OTHERS));
+    };
+    Some(match sound {
+        b if b.starts_with(b"fLaC") => Kind("flac"),
+        b if b.starts_with(b"MAC ") => Kind("ape"),
+        b if b.starts_with(b"TTA1") => Kind("tta"),
+        b if b.starts_with(b"wvpk") => Kind("wavpack"),
+        b if b[0] == 0xff && b[1] & 0xf6 == 0xf0 => Kind("aac"),
+        b if frame_length(b, 0).is_some() => Kind("mp3"),
+        _ => Named("mp3", OTHERS),
+    })
+}
+
+/// AC-3 and E-AC-3: two frames in a row.
+fn dolby(h: &[u8]) -> bool {
+    let frame = |at: usize| -> Option<usize> {
+        let b = h.get(at..at.checked_add(6)?)?;
+        if b[0] != 0x0b || b[1] != 0x77 {
+            return None;
+        }
+        if b[5] >> 3 > 10 {
+            // the newer kind has its length in it
+            return Some(2 * ((usize::from(b[2]) & 7) << 8 | usize::from(b[3])) + 2);
+        }
+        const RATES: [usize; 19] = [
+            32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 576, 640,
+        ];
+        let (sampling, code) = (b[4] >> 6, usize::from(b[4] & 63));
+        let rate = *RATES.get(code / 2)?;
+        Some(match sampling {
+            0 => rate * 4,
+            1 => (rate * 96_000 / 44_100 + (code & 1)) * 2,
+            2 => rate * 6,
+            _ => return None,
+        })
+    };
+    frame(0).is_some_and(|n| frame(n).is_some())
+}
+
+/// DTS: two frames in a row.
+fn dts(h: &[u8]) -> bool {
+    let frame = |at: usize| -> Option<usize> {
+        let b = h.get(at..at.checked_add(8)?)?;
+        (b[..4] == [0x7f, 0xfe, 0x80, 1]).then(|| {
+            ((usize::from(b[5]) & 3) << 12 | usize::from(b[6]) << 4 | usize::from(b[7]) >> 4) + 1
+        })
+    };
+    frame(0).is_some_and(|n| frame(n).is_some())
+}
+
+/// H.264 and H.265 without a container, told by the sets of parameters they begin with; DV by its
+/// blocks of 80 bytes.
+fn bare_video(h: &[u8]) -> Option<Found> {
+    if has(h, 0, &[0x1f, 7, 0]) {
+        return (h.get(80)? >> 5 == 1 && h.get(240)? >> 5 == 2).then_some(Kind("dv"));
+    }
+    if !has(h, 0, &[0, 0, 1]) && !has(h, 0, &[0, 0, 0, 1]) {
+        return None;
+    }
+    let units: Vec<(u8, u8)> = h
+        .windows(5)
+        .filter(|w| w.starts_with(&[0, 0, 1]))
+        .take(16)
+        .map(|w| (w[3], w[4]))
+        .collect();
+    let old = |n: u8| units.iter().any(|(a, _)| a & 0x9f == n && a & 0x60 != 0);
+    let new = |n: u8| {
+        units
+            .iter()
+            .any(|(a, b)| a >> 1 == n && a & 1 == 0 && (1..=7).contains(b))
+    };
+    if new(32) && new(33) && new(34) {
+        Some(Kind("h265stream"))
+    } else if old(7) && old(8) {
+        Some(Kind("h264stream"))
+    } else {
+        None
+    }
+}
+
 fn pnm(h: &[u8]) -> bool {
     matches!(h, [b'P', b'1'..=b'7', space, next, ..]
         if space.is_ascii_whitespace() && (next.is_ascii_digit() || *next == b'#' || *next == b'W'))
@@ -1363,6 +1711,19 @@ pub(crate) fn text_like(b: &[u8]) -> bool {
         return false;
     }
     if b.starts_with(&[0xff, 0xfe]) || b.starts_with(&[0xfe, 0xff]) {
+        return true;
+    }
+    // UTF-16 without the mark: every other byte is 0, the rest are plain characters
+    let half = b.len() / 2;
+    let plain = |from: usize| {
+        b.iter()
+            .skip(from)
+            .step_by(2)
+            .filter(|c| matches!(c, b' '..=b'~' | b'\t' | b'\r' | b'\n'))
+            .count()
+    };
+    let zeros = |from: usize| b.iter().skip(from).step_by(2).filter(|c| **c == 0).count();
+    if half >= 16 && (0..2).any(|i| plain(i) * 20 >= half * 19 && zeros(1 - i) * 20 >= half * 19) {
         return true;
     }
     let control = b

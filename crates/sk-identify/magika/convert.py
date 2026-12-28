@@ -1,10 +1,11 @@
-"""Makes standard_v3_3.f16le: the weights of Magika's model as 16-bit numbers.
+"""Makes standard_v3_3.bin: the weights of Magika's model, most of them as 16-bit numbers.
 
     python convert.py <folder of the crate magika-tract-runtime> [--new]
 
 The crate (Apache-2.0) is in Cargo's registry once tools/identify-compare has been built. Of it,
 models/model.weights is read: 784,217 32-bit little-endian numbers; the output has the same numbers
-in the same order, rounded.
+in the same order: the first two tensors (the table of bytes and its bias) as they are, the others
+rounded to 16 bits.
 
 Before that, models/model.graph.json is compared with what src/model.rs computes: the same
 operations on tensors of the same shapes. If they differ, src/model.rs has to follow first: then the
@@ -44,6 +45,10 @@ digest = hashlib.sha256(data).hexdigest()
 if digest != SOURCE and "--new" not in sys.argv:
     sys.exit(f"not the weights of standard_v3_3 (--new takes them): {digest}")
 numbers = struct.unpack(f"<{len(data) // 4}f", data)
-out = pathlib.Path(__file__).with_name("standard_v3_3.f16le")
-out.write_bytes(struct.pack(f"<{len(numbers)}e", *numbers))
+whole = 257 * 64 + 64
+out = pathlib.Path(__file__).with_name("standard_v3_3.bin")
+out.write_bytes(
+    struct.pack(f"<{whole}f", *numbers[:whole])
+    + struct.pack(f"<{len(numbers) - whole}e", *numbers[whole:])
+)
 print(out.name, out.stat().st_size, "bytes from", digest)

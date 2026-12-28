@@ -109,7 +109,7 @@ pub(super) fn answer(
             _ => Sureness::Low,
         });
     }
-    out.text = sentence(&out);
+    out.text = sentence(&out, guess.zero_ends);
     describe(&mut out, &details);
     out
 }
@@ -198,37 +198,45 @@ fn amount(n: u64) -> String {
     }
 }
 
-fn sentence(f: &IdentifiedFile) -> String {
+/// `zeros`: both ends are nothing but zeros, and what lies between was not looked at.
+fn sentence(f: &IdentifiedFile, zeros: bool) -> String {
     let (ext, usual) = (&f.extension, &f.extension_name);
     // a space before a Latin word, none between Chinese ones; the texts below leave it to the name
     let name = &match f.name.starts_with(|c: char| c.is_ascii()) {
         true => format!(" {}", f.name),
         false => f.name.clone(),
     };
-    let looks = match f.sure {
-        _ if f.kind.as_deref() == Some("blank") => tr!("开头和结尾都是 0"),
-        None => tr!("看不出是什么"),
-        _ if f.basis == Some(IdentifyBasis::Extension) => {
+    if f.basis == Some(IdentifyBasis::Extension) {
+        return if zeros {
+            tr!(
+                "开头和结尾都是 0，看不出是什么；按扩展名 .{ext} 应该是{name}",
+                ext = ext,
+                name = name
+            )
+        } else if f.extension_match == ExtensionMatch::Agrees {
             // for text the contents agree at least that far
-            return if f.extension_match == ExtensionMatch::Agrees {
-                tr!(
-                    "内容是文本；按扩展名 .{ext} 是{name}",
-                    ext = ext,
-                    name = name
-                )
-            } else {
-                tr!(
-                    "内容看不出是什么；按扩展名 .{ext} 应该是{name}",
-                    ext = ext,
-                    name = name
-                )
-            };
-        }
+            tr!(
+                "内容是文本；按扩展名 .{ext} 是{name}",
+                ext = ext,
+                name = name
+            )
+        } else {
+            tr!(
+                "内容看不出是什么；按扩展名 .{ext} 应该是{name}",
+                ext = ext,
+                name = name
+            )
+        };
+    }
+    let looks = match f.sure {
+        _ if f.kind.as_deref() == Some("blank") => tr!("内容全是 0"),
+        None if zeros => tr!("开头和结尾都是 0，看不出是什么"),
+        None => tr!("看不出是什么"),
         Some(Sureness::High) => tr!("看起来是{name}", name = name),
         Some(_) => tr!("可能是{name}", name = name),
     };
     match f.extension_match {
-        ExtensionMatch::Differs if f.kind.is_none() => tr!(
+        ExtensionMatch::Differs if f.kind.is_none() && !zeros => tr!(
             "扩展名是 .{ext}（{usual}），内容对不上，看不出是什么",
             ext = ext,
             usual = usual

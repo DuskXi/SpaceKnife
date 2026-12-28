@@ -8,11 +8,13 @@
 
 `crates/sk-identify`：不打开文件，不保存状态，没有依赖；给它字节，它给结论。依次看三样：
 
-1. **签名**（`signatures.rs`）：格式在固定位置留下的记号，约 300 条，再加上需要对照几处才算数的（ZIP 里面是什么、PE 是程序还是动态库还是驱动、分区表、tar 的校验和、连续两帧 MP3……）。有签名就以签名为准。二进制格式的记号碰上从头到尾都是文本的文件不算：一段以「AC10」开头的笔记不是 AutoCAD 图纸。太短的记号（JPEG XL 的两个字节）只在扩展名也这么说时才算。
-2. **模型**（`model.rs`）：没有签名的，主要是源代码和文本，交给 Google Magika 的模型 `standard_v3_3`。它的答案要和字节对得上才算：说是文本的，字节必须是文本；说是 PNG 而没有 PNG 签名的，不算。把握的门槛比 Magika 自己的高：没有别的旁证时要 0.9（Magika 大多是 0.5），`latex`、`pascal`、`ignorefile` 要 0.95（和 Magika 一样）；扩展名也对得上时 0.5。
+1. **签名**（`signatures.rs`）：格式在固定位置留下的记号，约 300 条，再加上需要对照几处才算数的（ZIP 里面是什么、PE 是程序还是动态库还是驱动、分区表、tar 的校验和、连续两帧 MP3……）。有签名就以签名为准。二进制格式的记号碰上从头到尾都是文本的文件不算：一段以「AC10」开头的笔记不是 AutoCAD 图纸。本身就是单词的记号（`SIMPLE  =`、`ply`、`{\rtf`）还要看它后面该有的东西。太短的记号（JPEG XL 的两个字节）只在扩展名也这么说时才算。磁盘映像结尾的记号（VHD 的 `conectix`、DMG 的 `koly`）最先看：它们的开头是盘里面的内容，会像别的东西。
+2. **模型**（`model.rs`）：没有签名的，主要是源代码和文本，交给 Google Magika 的模型 `standard_v3_3`。它的答案要和字节对得上才算：说是文本的，字节必须是文本；说是有固定记号的格式（几乎所有二进制格式）而没有那个记号的，不算。把握的门槛比 Magika 自己的高：没有别的旁证时要 0.9（Magika 大多是 0.5，12 种是 0.75 到 0.95），`latex`、`pascal`、`ignorefile` 要 0.95（和 Magika 一样）；扩展名也对得上时 0.5。
 3. **扩展名**：内容看不出来时，照扩展名说，把握写得很低。
 
-认错比认不出更糟，所以拿不准就说认不出。
+认错比认不出更糟，所以拿不准就说认不出。扩展名由几种格式共用时（`.sys`、`.db`、`.pak`），也不拿扩展名猜。
+
+**头尾都是 0** 说明不了中间是什么：光盘映像和很多磁盘映像都这样开头。这时不说「空白」，说不知道，附上「开头和结尾都是 0」这个事实（`file.zero_ends`）。只有整个文件都看过、全是 0 的小文件，才说「全是 0」。
 
 | 依据 `basis` | 意思 |
 |---|---|
@@ -27,7 +29,7 @@
 
 认不了的，如实记在这里：
 
-- 固定大小的 VHD 只在结尾有记号；VMDK 的 `-flat` 数据文件没有记号，看它的内容（通常是「整个磁盘的映像」）。
+- VMDK 的 `-flat` 数据文件没有记号，看它的内容（通常是「整个磁盘的映像」）。
 - 光盘映像（ISO）的记号在第 32 KB 处，Btrfs 的在第 64 KB 处：开头是空的、或者扩展名是 `.iso` 时，才去那里多看一页（4 KB）。
 - 加密容器（VeraCrypt）和随机数据没有区别。
 - Unreal 的 `.ucas`、很多游戏自己的格式没有记号。
@@ -38,7 +40,7 @@
 
 | | 官方库 | `sk-identify` |
 |---|---|---|
-| 每份程序多出（Windows x64） | 17.2 MB；按体积优化 11.5 MB | 1.8 MB（权重 1.6 MB） |
+| 每份程序多出（Windows x64） | 17.2 MB；按体积优化 11.5 MB | 约 1.9 MB（权重 1.6 MB） |
 | 压缩以后（zip / 安装包的 LZMA） | 6.9 / 5.4 MB | 约 1.5 MB |
 | 依赖 | 143 个包，其中一个已经没人维护（RUSTSEC-2024-0436） | 0 |
 | 读取范围 | 小于 64 KB 的整个读，签名部分最多读开头 64 KB 和结尾一段 | 开头 4 KB、结尾 4 KB |
@@ -48,11 +50,19 @@
 
 一个便携包里有三份程序都带着后端，所以官方库会让它多出约 20 MB，现在是约 5 MB；安装包里是两份，多约 3 MB。整个接进程序以后，`spaceknife-cli.exe` 从 32.2 MB 变成 34.4 MB（含第 8 节的细节），启动时间没有变化。
 
-**算得一样吗**：用官方仓库自己的测试样本（`tests_data`，953 个，没有拿来调过判定）对照，949 个有模型分数，首选类型不同的 3 个，过没过官方门槛不同的 2 个，单项分数最多差 0.036。3 个首选不同的，两边的把握都不到 0.35，谁也不会说出来；2 个过门槛不同的，分数都贴着 0.5。差别来自 16 位的舍入（试过每行带一个缩放的 16 位整数，没有更好；用 32 位权重时差别最多 0.002，每份程序再多 1.5 MB）。另有 3,707 个仓库文件、npm 包和编译产物，首选没有一次不同。
+**算得一样吗**：权重从 32 位舍入到 16 位，只有所有字节都要经过的头两张表（33 KB）留着 32 位：误差几乎都是从那里放大的。
 
-**认得准吗**：官方样本去掉扩展名后，757 个和官方库结论相同。其余 196 个大多是我们没收的冷门格式，或者说法不同（同一个文件，官方说 ZIP，我们说 OpenDocument 文档）；没有我们说成另一种格式的。官方样本里「看着像其实不是」的 30 个，没有误认。仓库文件和 npm 包两千多个，「和扩展名对不上」一个都没报。只用签名的现成库在 2,709 个仓库文件和 178 个造的二进制样本上，`infer` 认对 271 个和 99 个，`file-format` 375 个和 128 个，我们的签名是 641 个和 178 个，再加上模型认出的 1,902 个（错 2 个）。造的样本用来调过判定，不能当准确率。
+- 官方仓库自己的测试样本（`tests_data`，提交 d7f66fc，953 个，949 个有模型分数）：首选类型和官方库没有不同，过没过官方门槛也没有不同，单项分数最多差 0.003。用第 5 节的工具可以重跑。
+- 2026-12-28 有一次独立核对（核对的人没有参与写它），37,860 个系统、程序、源码和编译产物文件，和官方库比：现在这种存法，首选不同的 5 个，单项最多差 0.003；全部用 16 位是 23 个和 0.132；全部用 32 位是 0 个和 0.003。不同的都是前两名本来就几乎一样的。全部用 16 位时，带上扩展名以后用户看到的结论也一个没变。
+- 特征提取和官方的 13,146 条标准答案全部相同；AVX2、普通指令和 ARM64（模拟器）的结果相差在 1e-5 上下。
 
-**对坏文件稳吗**：2,600 多万个随机的、篡改过的、截断的文件，没有一次崩溃（`cargo test -p sk-identify --test contents -- --ignored` 再跑一分钟）。x64 用 AVX2（没有时用普通指令）、ARM64 用 NEON，结果相同。
+**认得准吗**：没有一个能代表用户硬盘的准确率，只有下面这些。
+
+- 官方样本去掉扩展名后，759 个和官方库结论相同。其余 194 个是我们没收的冷门格式，或者说法不同（同一个文件，官方说 ZIP，我们说 OpenDocument 文档）。样本里普通的那部分（`basic`、`mitra`，177 个），只有一个空文件和一个光盘映像说不出类型；光盘映像在程序里会多读一页，认得出。
+- 独立核对的人造的 380 个样本：文本误说成二进制的 0 个，「和扩展名对不上」误报 0 个。其中 28 段专门以各种记号开头的文字，已经放进 `tests/contents.rs`。
+- 核对时读过的 20 MB 以上的真实文件里，约两成的字节说不出类型：多是各个程序自己的格式。
+
+**对坏文件稳吗**：独立核对时喂了 5 亿多个随机的、篡改过的、截断的文件，改完以后又跑了 3,000 万个，没有一次崩溃（`cargo test -p sk-identify -- --ignored` 再跑两分钟）。
 
 ## 3. 读什么，不读什么
 
@@ -115,7 +125,7 @@ cargo run --release --manifest-path tools/identify-compare/Cargo.toml -- <文件
 ```
 
 - 只读文件，不跟着链接走；`--limit N` 只看前 N 个，`--tsv 文件` 把每个文件的两边结论写成表。
-- **只比模型**的部分必须一致：首选类型、过没过官方门槛、是不是两边都用了模型、我们有没有在官方认为把握不够时说出来。有不同时退出码是 1，逐个列出两边的分数；分数很低或贴着门槛的是舍入，别的要查清楚。
+- **只比模型**的部分必须一致：首选类型、过没过官方门槛、是不是两边都用了模型、我们有没有在官方认为把握不够时说出来。有不同时退出码是 1，逐个列出两边的分数；两边前两名几乎一样的是舍入，别的要查清楚。
 - **比结论**的部分两边的签名不一样，本来就会不同，按「官方说的 → 我们说的」归类列出来，供人看：重点看我们说成了**另一种**格式的。
 - 合适的文件夹：官方仓库的 `tests_data`（<https://github.com/google/magika>）、本仓库、`node_modules`。
 
@@ -127,7 +137,7 @@ Magika 出了新模型时，按这个顺序做：
 
 1. **换依赖**：`tools/identify-compare/Cargo.toml` 里的 `magika` 改成新版本，编译一次，新的权重就下载到了 Cargo 的目录里（`~/.cargo/registry/src/*/magika-tract-runtime-*`）。
 2. **转权重**：`python crates/sk-identify/magika/convert.py <那个目录> --new`。它先核对张量的形状和运算和 `src/model.rs` 写的是不是同一套：
-   - 一样：直接转成 16 位，写出 `.f16le`。改文件名、脚本里的 `SOURCE`（新权重的 SHA-256）和 `src/model.rs` 里引用的文件名；
+   - 一样：直接转换（头两张表 32 位，其余 16 位），写出 `.bin`。改文件名、脚本里的 `SOURCE`（新权重的 SHA-256）和 `src/model.rs` 里引用的文件名；
    - 不一样：先照新的结构改 `src/model.rs`（开头的常数：两头各取多少字节、嵌入宽度、卷积宽度和个数、类型数 `LABELS`），再改脚本里的 `SHAPES`、`OPERATIONS`。
 3. **换类型表**：`cargo run --release --manifest-path tools/identify-compare/Cargo.toml -- --make-tests` 重写 `tests/data/labels.txt`（类型的名字和顺序）和 `official.bin`（官方给十个样本的分数）。`src/kinds.rs` 开头那一段要和 `labels.txt` 同样的顺序；多出来的类型补上类别、中英文名字和扩展名。
 4. **看门槛**：官方 `src/model.rs` 里的 `THRESHOLDS`，大于 0.9 的写进 `src/lib.rs` 的 `STRICT_LABELS`。新类型里带固定记号的，加进 `MARKED_LABELS`，并确认 `src/signatures.rs` 有它的签名。
@@ -157,7 +167,7 @@ Magika 出了新模型时，按这个顺序做：
 
 - **读不出来就不写，不猜。** 从总大小推算出来的，单独叫「约」（`model.parameters_about`）。
 - **只解析格式，不运行。** pickle 只逐个跨过操作码、收集里面的名字，不创建任何对象，不调用任何函数。
-- 文件不可信：长度、个数、偏移先核对再用，循环有固定上限，不按文件说的大小分配内存。4,800 多万个改坏的真文件没有一次崩溃（`cargo test --release -p sk-identify --test details -- --ignored` 再跑一分钟）。
+- 文件不可信：长度、个数、偏移先核对再用，循环有固定上限，不按文件说的大小分配内存。6,800 多万个改坏的样本没有一次崩溃（`cargo test --release -p sk-identify --test details -- --ignored` 再跑一分钟）。
 - 字段名（`key`）是给规则和插件用的接口：只增加，不改名，不改意思。
 
 ### 每种格式多读多少
@@ -181,6 +191,7 @@ Magika 出了新模型时，按这个顺序做：
 
 | 字段 | 含义 | 取值 |
 |---|---|---|
+| `file.zero_ends` | 开头和结尾都是 0（中间没有看） | 是 |
 | `model.part` | 是什么 | `language_model` `checkpoint` `diffusion` `lora` `vae` `controlnet` `text_encoder` `embedding` `optimizer` `adapter` `projector` `vocabulary` `importance_matrix` |
 | `model.content` | 内容 | `weights` 权重；`training` 训练检查点，带优化器状态 |
 | `model.architecture` | 架构 | 程序里列着的架构名（`llama`、`qwen3`……），不在表里的不给 |
@@ -205,7 +216,7 @@ Magika 出了新模型时，按这个顺序做：
 | `disk.partitions` | 分区数 | 个数 |
 | `disk.bootable` | 可启动 | 是 / 否 |
 | `disk.created` | 制作时间 | 时间 |
-| `filesystem.type` | 文件系统 | `ntfs` `exfat` `fat32` `fat` `ext4` `ext3` `ext2` `xfs` `btrfs` |
+| `filesystem.type` | 文件系统 | `ntfs` `exfat` `fat32` `fat` `ext4` `ext3` `ext2` `xfs` `btrfs` `apfs` `hfsplus` `f2fs` `erofs` `refs` |
 | `archive.compression` | 压缩方式 | `none` `xpress` `lzx` `lzms` |
 | `image.width` | 宽 | 像素 |
 | `image.height` | 高 | 像素 |
@@ -261,4 +272,8 @@ Magika 出了新模型时，按这个顺序做：
 
 ### 怎样核对的
 
-`tests/data/real.bin` 是 76 个真文件压成的样本，只留下影响结论的字节（`examples/pack.rs`）。文件由通常做这种文件的程序造出来：PyTorch、safetensors、qemu-img、xorriso、mkfs、sgdisk、wimlib、astropy、tifffile、Pillow、SQLite、ffmpeg；答案和这些程序自己说的逐项对过（影音对 ffprobe，磁盘对 `qemu-img info`）。GGUF、XISF、SER、ONNX、CR3、PSD、内存转储和 rpm 没有现成的程序可用，是按格式手写的，还没有拿真文件核对过。
+`tests/data/real.bin` 是 120 个文件压成的样本，只留下影响结论的字节（`examples/pack.rs`），`real.txt` 是答案。
+
+- **通常做这种文件的程序造的**：PyTorch、safetensors、pyarrow（Arrow、ORC、Parquet）、faiss、onnx、qemu-img、xorriso、各种 mkfs、mkswap、sgdisk、wimlib、astropy、tifffile、Pillow、SQLite、MariaDB（MyISAM、InnoDB）、JDK（内存转储、`modules`）、GCC（预编译头）、rustc（`rmeta`）、Electron（`.pak`）、git、GnuPG、ffmpeg（影音、裸流、WTV、DPX、W64），Windows 的 `msdelta` 和 `logman`。答案和这些程序自己说的逐项对过（影音对 ffprobe，磁盘对 `qemu-img info`）。
+- **按格式手写的，还没有拿真文件核对过**：GGUF、XISF、SER、CR3、PSD、内存转储和 rpm。
+- **只有签名、按规范写的，也没有真文件**：SQL Server 的数据库和备份、LVM、ReFS、Proxmox、Acronis、Ghost、Android 更新包、TensorRT、RED、Unity 的 `.assets`、各种游戏资源包、Linux 的 `perf.data`。签名和独立核对的人各自写的一致。

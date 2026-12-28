@@ -367,6 +367,33 @@ pub(super) fn filesystem(s: &mut Source<'_>, d: &mut Details) -> Option<()> {
             s.be64(8)?.checked_mul(u64::from(s.be32(4)?)),
             Some(s.exactly::<12>(108)?.to_vec()),
         )
+    } else if boot[3..11] == *b"ReFS\0\0\0\0" {
+        (
+            "refs",
+            s.le64(24)?.checked_mul(u64::from(s.le32(32)?)),
+            None,
+        )
+    } else if boot[32..36] == *b"NXSB" {
+        (
+            "apfs",
+            s.le64(40)?.checked_mul(u64::from(s.le32(36)?)),
+            None,
+        )
+    } else if matches!(&s.exactly::<4>(1024)?, b"H+\0\x04" | b"HX\0\x05") {
+        (
+            "hfsplus",
+            u64::from(s.be32(1064)?).checked_mul(u64::from(s.be32(1068)?)),
+            None,
+        )
+    } else if s.le32(1024)? == 0xf2f5_2010 {
+        (
+            "f2fs",
+            s.le64(1060)?.checked_mul(1 << s.le32(1040)?.min(16)),
+            None,
+        )
+    } else if s.le32(1024)? == 0xe0f5_e1e2 {
+        let shift = s.exactly::<1>(1036)?[0].min(16);
+        ("erofs", Some(u64::from(s.le32(1060)?) << shift), None)
     } else if s.le16(1080)? == 0xef53 {
         let shift = s.le32(1048)?;
         let blocks = u64::from(s.le32(1028)?);
@@ -394,6 +421,16 @@ pub(super) fn filesystem(s: &mut Source<'_>, d: &mut Details) -> Option<()> {
     if let Some(l) = label.filter(|l| !l.starts_with(b"NO NAME")) {
         d.text("disk.label", l.split(|c| *c == 0).next()?);
     }
+    Some(())
+}
+
+/// Pages of 4 KB, and the number of the last one.
+pub(super) fn swap(s: &mut Source<'_>, d: &mut Details) -> Option<()> {
+    size(d, (u64::from(s.le32(1028)?) + 1).checked_mul(4096));
+    d.text(
+        "disk.label",
+        s.exactly::<16>(1052)?.split(|c| *c == 0).next()?,
+    );
     Some(())
 }
 

@@ -5,8 +5,8 @@
 //! convolution of width 5 runs over them, the largest value of each of its 512 outputs is kept, and
 //! one matrix turns those into 214 scores. The official crate runs it with a general inference
 //! engine (tract) of about a hundred crates and 15 MB of program; this file is the same arithmetic,
-//! for this model only. The weights are the official ones, rounded to 16 bits (`magika/NOTICE.md`).
-//! Over 3,708 files the best label was always the official crate's (docs/identify.md).
+//! for this model only. The weights are the official ones, most of them rounded to 16 bits
+//! (`magika/NOTICE.md`); how far that moves the scores is in docs/identify.md.
 //!
 //! The input is any 2048 bytes: there is no parsing here, no length taken from the file, nothing a
 //! malformed file could reach. The loops have fixed bounds.
@@ -34,7 +34,7 @@ const EPSILON: f32 = 1e-6;
 /// Filters computed together: two AVX registers, four SSE or NEON ones.
 const PANEL: usize = 16;
 
-static WEIGHTS: &[u8] = include_bytes!("../magika/standard_v3_3.f16le");
+static WEIGHTS: &[u8] = include_bytes!("../magika/standard_v3_3.bin");
 
 /// The weights, laid out for [`Model::scores`]: about 3 MB while it is kept.
 pub struct Model {
@@ -52,7 +52,8 @@ pub struct Model {
     dense_bias: Vec<f32>,
 }
 
-/// Reads the weights one tensor after another.
+/// Reads the weights one tensor after another. The first two, which every byte goes through and
+/// where rounding would show, are kept in 32 bits, all others in 16.
 struct Reader(&'static [u8]);
 
 impl Reader {
@@ -63,6 +64,16 @@ impl Reader {
             .0
             .iter()
             .map(|b| half(u16::from_le_bytes(*b)))
+            .collect()
+    }
+
+    fn take_whole(&mut self, n: usize) -> Vec<f32> {
+        let (head, rest) = self.0.split_at(4 * n);
+        self.0 = rest;
+        head.as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes(*b))
             .collect()
     }
 
@@ -99,8 +110,8 @@ impl Default for Model {
 impl Model {
     pub fn load() -> Model {
         let mut r = Reader(WEIGHTS);
-        let table = r.take(TOKENS * EMBED);
-        let bias = r.take(EMBED);
+        let table = r.take_whole(TOKENS * EMBED);
+        let bias = r.take_whole(EMBED);
         r.skip(2); // 0 and 1e-6, the normalisations' constants
         let norm0_scale = r.take(POSITIONS);
         let norm0_bias = r.take(POSITIONS);

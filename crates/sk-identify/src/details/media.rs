@@ -386,6 +386,9 @@ fn wave(d: &mut Details, f: &[u8]) {
 }
 
 pub(super) fn wav(s: &mut Source<'_>, d: &mut Details) -> Option<()> {
+    if s.exactly::<4>(8)? != *b"WAVE" {
+        return None; // Sony's W64, whose lengths are of another kind
+    }
     let (mut at, mut speed, mut long) = (12u64, 0u32, None);
     for _ in 0..64 {
         let (kind, size) = (s.exactly::<4>(at)?, s.le32(at + 4)?);
@@ -416,9 +419,25 @@ pub(super) fn wav(s: &mut Source<'_>, d: &mut Details) -> Option<()> {
 
 // --------------------------------------------------------------------------- FLAC, Ogg, MP3
 
+/// Where the sound begins behind an ID3 tag; 0 without one.
+fn behind_tag(s: &mut Source<'_>) -> Option<u64> {
+    let head = s.exactly::<10>(0)?;
+    if !head.starts_with(b"ID3") {
+        return Some(0);
+    }
+    let size = head[6..]
+        .iter()
+        .fold(0u64, |n, b| n << 7 | u64::from(b & 127));
+    Some(10 + size + if head[5] & 0x10 != 0 { 10 } else { 0 })
+}
+
 pub(super) fn flac(s: &mut Source<'_>, d: &mut Details) -> Option<()> {
     d.word("media.audio", "flac");
-    let bits = s.be64(18)?;
+    // some programs put an ID3 tag in front
+    let at = behind_tag(s)?;
+    let near = s.upto(at, 256);
+    let at = at + find(&near, b"fLaC")? as u64;
+    let bits = s.be64(at + 18)?;
     let hertz = bits >> 44;
     rate(d, hertz);
     channels(d, (bits >> 41 & 7) + 1);
@@ -476,14 +495,7 @@ pub(super) fn ogg(s: &mut Source<'_>, d: &mut Details) -> Option<()> {
 }
 
 pub(super) fn mp3(s: &mut Source<'_>, d: &mut Details) -> Option<()> {
-    let head = s.exactly::<10>(0)?;
-    let mut at = 0u64;
-    if head.starts_with(b"ID3") {
-        let size = head[6..]
-            .iter()
-            .fold(0u64, |n, b| n << 7 | u64::from(b & 127));
-        at = 10 + size + if head[5] & 0x10 != 0 { 10 } else { 0 };
-    }
+    let mut at = behind_tag(s)?;
     // some programs leave a few empty bytes behind the tag
     let near = s.upto(at, PAGE);
     let skip = near.iter().position(|b| *b == 0xff)?;

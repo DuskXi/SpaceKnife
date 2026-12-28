@@ -33,6 +33,12 @@ use Unit::{Bytes, Count, Degrees, Duration, Hertz, Hex, None as Plain, Pixels, S
 /// Every key, those of facts first, then those of texts. They are part of the interface to
 /// rules and plugins: none is renamed or given another meaning.
 pub static KEYS: &[Key] = &[
+    k(
+        "file.zero_ends",
+        "开头和结尾都是 0",
+        "Zeros at both ends",
+        Plain,
+    ),
     k("model.part", "是什么", "What it is", Plain),
     k("model.content", "内容", "Contents", Plain),
     k("model.architecture", "架构", "Architecture", Plain),
@@ -196,6 +202,11 @@ pub static WORDS: &[(&str, &str, &str)] = &[
     ("fat", "FAT", "FAT"),
     ("xfs", "XFS", "XFS"),
     ("btrfs", "Btrfs", "Btrfs"),
+    ("apfs", "APFS", "APFS"),
+    ("hfsplus", "HFS+", "HFS+"),
+    ("f2fs", "F2FS", "F2FS"),
+    ("erofs", "EROFS", "EROFS"),
+    ("refs", "ReFS", "ReFS"),
     ("none", "没有压缩", "not compressed"),
     ("light", "亮场", "light"),
     ("dark", "暗场", "dark"),

@@ -197,14 +197,14 @@ fn broken_files() {
     harass(&mut Rng(5), &real(), 20_000);
 }
 
-/// `cargo test --release -p sk-identify -- --ignored`: a minute of it on every processor.
+/// `cargo test --release -p sk-identify -- --ignored`: a minute of it on four threads.
 #[test]
 #[ignore = "takes a minute"]
 fn broken_files_for_a_minute() {
     let end = Instant::now() + Duration::from_secs(60);
     let (files, rounds) = (real(), AtomicU64::new(0));
     std::thread::scope(|s| {
-        for t in 0..std::thread::available_parallelism().map_or(4, |n| n.get().min(8)) as u64 {
+        for t in 0..std::thread::available_parallelism().map_or(4, |n| n.get().min(4)) as u64 {
             let (files, rounds) = (&files, &rounds);
             s.spawn(move || {
                 let mut rng = Rng(77 + t);

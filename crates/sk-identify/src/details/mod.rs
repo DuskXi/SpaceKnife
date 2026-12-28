@@ -68,6 +68,10 @@ impl Details {
         self.facts.is_empty() && self.texts.is_empty()
     }
 
+    pub(crate) fn zero_ends(&mut self) {
+        self.flag("file.zero_ends", true);
+    }
+
     /// The first value for a key stays.
     fn put(&mut self, key: &'static str, value: Value) {
         if self.facts.len() < MOST && self.get(key).is_none() {
@@ -241,6 +245,7 @@ pub fn of(source: &mut Source<'_>, id: &str) -> Details {
         "iso" => disks::iso(source, out),
         "disk" => disks::partitions(source, out),
         "filesystem" => disks::filesystem(source, out),
+        "swap" => disks::swap(source, out),
         "fits" => pictures::fits(source, out),
         "xisf" => pictures::xisf(source, out),
         "ser" => pictures::ser(source, out),

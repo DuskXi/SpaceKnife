@@ -110,7 +110,7 @@ fn both_languages() {
     assert_eq!(ask(&model).text, "看起来是大语言模型（GGUF）");
     assert_eq!(
         ask(&film).text,
-        "扩展名是 .mp4（MP4 视频），开头和结尾都是 0"
+        "扩展名是 .mp4（MP4 视频），开头和结尾都是 0，看不出是什么"
     );
     i18n::set_language(Language::En);
     let f = ask(&bill);
@@ -198,7 +198,14 @@ fn a_disc_by_its_mark() {
     assert_eq!(f.texts[0].text, "WIN11_24H2");
     disc[32_769] = b'X';
     let f = ask(&file(dir.path(), "zeros", &disc));
-    assert_eq!(f.kind.as_deref(), Some("blank"));
+    assert_eq!((f.state, f.kind), (IdentifyState::Ok, None), "not known");
+    assert_eq!(f.details[0].key, "file.zero_ends");
+    let f = ask(&file(dir.path(), "zeros.iso", &disc));
+    assert_eq!(
+        (f.kind.as_deref(), f.basis),
+        (Some("iso"), Some(IdentifyBasis::Extension))
+    );
+    assert_eq!(f.sure, Some(Sureness::Low));
 }
 
 #[test]
