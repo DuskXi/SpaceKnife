@@ -231,6 +231,43 @@ test("DC-38 换到别的扫描以后，「整个扫描：甲」看的还是甲",
   assert.deepEqual(await names(page), ["data", "tool"], `选的是「${label}」`);
 });
 
+test("DC-41 快照：图表也不能按多久没动来挑（DC-12）", { skip }, async () => {
+  const page = await open({ size: "1500,1000", change: async (name, _args, go) => {
+    const r = await go();
+    return name === "list_scans" ? { scans: r.scans.map((s) => ({ ...s, source: "snapshot", method: "snapshot" })) } : r;
+  } });
+  const offered = await page.eval(`[...document.querySelectorAll('[data-key^="age/"], .plot .area')].filter((e) => e.getClientRects().length && !e.disabled).length`);
+  assert.equal(offered, 0, "快照拍了多久不知道，图上却照现在的时间算，点一段就筛出来");
+});
+
+test("边找边勾：后来又找到的不会跟着勾上，放进去的就是勾着的", { skip }, async () => {
+  // 每次列文件夹都慢一点，先出来一部分
+  const page = await start({ scan: odd, change: async (name, _args, go) => (name === "list_children" && (await later(150)), go()) });
+  await page.until(`document.querySelectorAll(".project").length >= 1`);
+  const before = await page.eval(`document.querySelectorAll(".project").length`);
+  await page.eval(`document.querySelectorAll("[data-all]:not(:disabled)").forEach((b) => b.checked || b.click())`);
+  const said = Number(/选了 (\d+) 项/.exec(await foot(page))[1]);
+  await page.ready();
+  assert.ok(before < ODD.length, `勾的时候已经全出来了：${before}`);
+  assert.equal(Number(/选了 (\d+) 项/.exec(await foot(page))[1]), said);
+  await page.press("放进删除篮");
+  await page.until(`document.querySelector(".news").innerText.includes("放进删除篮 ${said} 项")`);
+  assert.equal(page.basket.length, said);
+});
+
+test("宽的页面：在详情里勾，点图表只筛不勾，放进去的就是勾着的", { skip }, async () => {
+  const page = await open({ scan: few, size: "1500,1000" });
+  await page.eval(`[...document.querySelectorAll(".project")].find((e) => e.querySelector(".name").innerText === "tool").querySelector(".head").click()`);
+  await page.until(`document.querySelector(".detail h2")?.innerText === "tool"`);
+  await page.eval(`document.querySelector(".detail [data-path]").click()`);
+  assert.match(await foot(page), /选了 1 项/);
+  for (const what of [`[data-key^="kind/"]`, `[data-key^="age/"]:not(:disabled)`, `[data-key^="top/"]`]) await page.eval(`document.querySelector('${what}').click()`);
+  assert.match(await foot(page), /选了 1 项/, "点图表以后勾的数变了");
+  await page.press("放进删除篮");
+  await page.until(`document.querySelector(".news").innerText.includes("放进删除篮 1 项")`);
+  assert.deepEqual(page.basket.map((b) => b.path), [join(disk, "few", "tool", "target")]);
+});
+
 test("DC-34 在开始页点它的卡片，别的标签里有扫描时，不能说还没有打开的扫描", { skip }, async () => {
   const page = await start({ look: null, command: "whole" });
   await page.until(`document.body.innerText.trim() !== "" && !document.querySelector(".status").textContent`);

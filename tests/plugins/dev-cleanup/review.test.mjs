@@ -188,6 +188,12 @@ function makeTree(disk) {
   big("holder/build/a.obj", 300);
   big("holder/build/我的同步/论文.docx", 300);
 
+  // DC-40　没认出来的文件夹里套着依赖包，包里又有 .NET 的工程
+  f("shell/package.json", 10, 300);
+  f("shell/out/app/package.json", 10, 300);
+  f("shell/out/app/node_modules/win-addon/Addon.csproj", 10, 300);
+  big("shell/out/app/node_modules/win-addon/bin/Debug/Addon.dll", 300);
+
   // DC-07　读不到的文件夹
   f("closed/Cargo.toml", 10, 300);
   f("closed/target/CACHEDIR.TAG", 10, 300);
@@ -305,6 +311,29 @@ test("DC-31 产物里包着云盘的整个同步文件夹，要提醒", { skip: 
   const at = await tools.call("describe", { scan_id: scan.scan_id, path: join(disk, "holder", "build"), top: 0 });
   assert.deepEqual(at.location?.holds_synced_folder_of, ["Nextcloud"], "对照：程序认得出来");
   assert.equal(sure("holder/build"), undefined, "删了它，云端和别的设备上的也可能跟着没有");
+});
+
+test("DC-39 拿不准的文件夹很多时，里面的项目照样找得到", async () => {
+  // 一条查询最长 8192 个字符（crates/sk-protocol 的过滤式）；文件夹都不深，路径也不算长
+  const lots = join(work.dir, "lots");
+  const f = writer(lots);
+  for (let i = 0; i < 100; i++) {
+    const at = `group-${i % 7}/客户项目 (${i})/packages/web-application`;
+    f(`${at}/package.json`);
+    f(`${at}/dist/demo/package.json`);
+    f(`${at}/dist/demo/node_modules/x/x.js`, BIG);
+  }
+  const { scan_id } = await tools.call("scan", { paths: [lots] });
+  const r = await look({ tools, scan: (await tools.call("list_scans")).scans.find((s) => s.scan_id === scan_id) });
+  const found = r.projects.flatMap((p) => p.items).length;
+  assert.equal(found, 100, `只找到 ${found} 个，没看成 ${r.missed} 处`);
+});
+
+test("DC-40 认出来的文件夹里面的，不再另外列一次", async () => {
+  const r = await look({ tools, scan, under: join(disk, "shell") });
+  assert.ok(sure("shell/out/app/node_modules", r), "对照：外面的要在");
+  const all = [...r.projects.flatMap((p) => p.items), ...r.unsure].map((i) => rel(i.path));
+  assert.deepEqual(all.filter((p) => p.startsWith("shell/out/app/node_modules/")), []);
 });
 
 // -------------------------------------------------------------------- 多久没动
