@@ -23,6 +23,7 @@ import { FONT_UI } from "@/lib/fonts";
 import { accentHex, onAccentHex, palette } from "@/lib/theme";
 import { setViewSettings, viewCall } from "@/state/actions";
 import { type Hint, patchView, setting, useApp } from "@/state/store";
+import { lost } from "@/state/pointed";
 import { type ColorMode, rgba } from "@/treemap/paint";
 import { acquireGl, type GlContext } from "@/visual/glContext";
 import { pointerBox, scaled } from "@/visual/hit";
@@ -31,11 +32,11 @@ import { Kind } from "@/visual/frame";
 import { hitOfKey, HoverLight, hoverTarget } from "@/visual/hover";
 import { HoverView, NO_HOVER } from "@/visual/hoverLook";
 import { cornerOf, said, shorten, type Unsaid, withinOf } from "@/visual/inside";
-import type { Shapes, Tier } from "@/visual/lit";
-import { Marking } from "@/visual/marking";
+import type { Shapes } from "@/visual/lit";
+import { type Made, Marking } from "@/visual/marking";
 import { MarkLayer } from "@/visual/markLayer";
 import { bandColor, tintsOf } from "@/visual/markPaint";
-import { type MarkPick, type MarkSet, markSet } from "@/visual/marks";
+import { carryRows, type MarkPick, type MarkSet, markSet } from "@/visual/marks";
 import {
   type Breath,
   breathingRows,
@@ -104,6 +105,11 @@ interface HostState {
   breath: Breath[];
   /** what a plugin marked, and what is lit lightly over it */
   marking: Marking | null;
+  /** the last pictures of other numberings of the tree, the latest first: an answer about one of them
+   * may still come */
+  before: VisualFrame[];
+  /** the labels are about to be drawn anyway */
+  quiet: boolean;
   /** what lies in a recycle bin (「回收站特效」) */
   trash: TrashMark[];
   /** the class lit from 「类别统计」 (UI-MAIN-65): its index (-1: none) and the node whose make-up
@@ -168,6 +174,8 @@ const st: HostState = {
   trail: [],
   breath: [],
   marking: null,
+  before: [],
+  quiet: false,
   trash: [],
   focusCls: -1,
   focusNode: -1,
@@ -217,26 +225,81 @@ function relight<F extends VisualFrame>(g: VisualGeometry<F>, frame: F, fading =
   else if (!fading) st.focus = null;
 }
 
-/** What a plugin marked, or what is lit lightly, in this picture; of another numbering of the tree,
- * in a picture that is on its way, under a class the user looks at: nothing. What isn't drawn here
- * (zoomed past, too small) is left out, the others keep their numbers. */
-function marksOf(light: boolean, was: Tier | null, out: Shapes): MarkSet | null {
+/** What a plugin marked, or what is lit lightly, in this picture; in a picture that is on its way,
+ * under a class the user looks at: nothing. What isn't drawn here (zoomed past, too small) is left
+ * out, the others keep their numbers.
+ *
+ * Both are of a numbering of the tree. A file change may number it anew, and a folder that is read
+ * again has new numbers in it without that: then what is on the screen stays till it is known what it
+ * is now. An answer that comes late, for the numbering before, is still worth it: it is drawn where
+ * that picture had it. What is pointed at stays so for a second (`held`), what a plugin marked for as
+ * long as it takes: it is places, and state/pointed.ts finds them again. */
+function marksOf(light: boolean, now: MarkSet | null, out: Shapes): Made {
   const cur = st.cur;
-  if (!cur || !st.settings || st.anim || st.focusCls >= 0) return null;
-  const { frame: f } = cur;
-  const m = view.value?.marks;
-  const pick = light ? hinted(f, view.value?.hint) : m && m.generation === f.info.generation ? { rows: m.nodes.map((k) => hitOfKey(f, k)), light } : null;
-  if (!pick) return null;
+  if (!cur || !st.settings || st.anim || st.focusCls >= 0) return { set: null };
+  const f = cur.frame;
+  const shown = now && alike(frameOf.get(now)!, f) ? now : null;
+  const pictureOf = (generation: number) => (generation === f.info.generation ? f : st.before.find((x) => x.info.generation === generation && alike(x, f)));
+  const make = (of: VisualFrame, pick: MarkPick, who: object) => {
+    const set = made(of, pick, now, out);
+    if (set) madeFor.set(set, who);
+    return set;
+  };
+  if (!light) {
+    const m = view.value?.marks;
+    if (!m) return { set: null };
+    const mine = shown && madeFor.get(shown) === m.places ? shown : null;
+    const of = pictureOf(m.generation);
+    if (!of || (mine && lost(of, m))) return { set: carried(mine, f) };
+    const set = make(of, { rows: m.nodes.map((k) => (k < 0 ? HIT_NONE : hitOfKey(of, k))), light }, m.places);
+    return { set: carried(set ?? (of === f ? null : mine), f) };
+  }
+  const h = view.value?.hint;
+  if (!h) return { set: null };
+  const of = "nodes" in h ? pictureOf(h.generation) : f;
+  let set: MarkSet | null = null;
+  let after: MarkSet | null = null;
+  if (of) {
+    const pick = hinted(of, h);
+    set = pick && make(of, pick, h);
+    const found = "nodes" in h ? [...h.nodes, ...(h.inside ?? []).map((x) => (typeof x === "number" ? x : x.node))].filter((k) => hitOfKey(of, k) !== HIT_NONE).length : 0;
+    if (set) foundOf.set(set, found);
+    // less of it than when it was drawn
+    const less = of === f && shown && madeFor.get(shown) === h && found < (foundOf.get(shown) ?? 0);
+    if (less) [set, after] = [shown, set];
+    else if (of === f || !set) return { set };
+  } else set = shown;
+  return set ? { set: carried(set, f), held: h, after } : { set };
+}
+/** Marks of another picture, where that had them; the labels go by the rows of this one. */
+function carried(set: MarkSet | null, f: VisualFrame): MarkSet | null {
+  const was = set && frameOf.get(set)!;
+  if (!set || !was || was === f) return set;
+  const here: MarkSet = { ...set, how: carryRows(st.cur!.component.geometry, was, set.how, f) };
+  frameOf.set(here, f);
+  const who = madeFor.get(set);
+  if (who) madeFor.set(here, who);
+  foundOf.set(here, foundOf.get(set) ?? 0);
+  return here;
+}
+/** What each was made for, a hint or the places of a plugin's marks: they are still there for a moment
+ * when it is over. */
+const madeFor = new WeakMap<MarkSet, object>();
+/** How many of the nodes it is for were there. */
+const foundOf = new WeakMap<MarkSet, number>();
+function made(f: VisualFrame, pick: MarkPick, now: MarkSet | null, out: Shapes): MarkSet | null {
   const px = f.info.dpr;
-  const ink = { accent: rgba(accentHex()), ink: rgba(onAccentHex()), tintOf: tintsOf(f, st.settings, light ? bandColor(view.value?.hint?.color) : undefined), measure: measure(px) };
-  const set = markSet(cur.component.geometry, f, pick, px, ink, was, out);
+  const ink = { accent: rgba(accentHex()), ink: rgba(onAccentHex()), tintOf: tintsOf(f, st.settings!, pick.light ? bandColor(view.value?.hint?.color) : undefined), measure: measure(px) };
+  const set = markSet(st.cur!.component.geometry, f, pick, px, ink, now?.tier ?? null, out);
   if (!set.shapes.count) return null;
-  if (light) hintOf.set(set, view.value!.hint!);
+  frameOf.set(set, f);
   return set;
 }
-/** What each of the light ones was made for: they are still there for a moment when it is over. */
-const hintOf = new WeakMap<MarkSet, Hint>();
-
+/** The picture the marks' rows are of. */
+const frameOf = new WeakMap<MarkSet, VisualFrame>();
+/** One picture in place of the other: the same view of the same size, only things in it changed. */
+const alike = (a: VisualFrame, b: VisualFrame): boolean => a.layout === b.layout && a.info.width === b.info.width && a.info.height === b.info.height && a.info.dpr === b.info.dpr && rootOf(a) === rootOf(b);
+const rootOf = (f: VisualFrame): string => f.info.breadcrumb.map((c) => c.label).join("/");
 /** Other marks are on the screen: what is said of them goes with them. */
 function marksShown(full: MarkSet | null, light: MarkSet | null): void {
   const cur = st.cur;
@@ -292,7 +355,6 @@ function remark(): void {
 function hinted(f: VisualFrame, h: Hint | undefined): MarkPick | null {
   if (!h) return null;
   if ("nodes" in h) {
-    if (h.generation !== f.info.generation) return null;
     const special = h.special === "free" ? Kind.FREE : h.special === "unknown" ? Kind.UNKNOWN : -1;
     const rows = h.nodes.map((k) => hitOfKey(f, k));
     for (let i = 0; special >= 0 && i < f.count; i++) if (f.kind[i] === special) rows.push(i);
@@ -313,7 +375,7 @@ const measure = (dpr: number) => (text: string) => {
   return ctx.measureText(text).width;
 };
 /** Of what is in blocks: what had no room there. */
-const words = computed(() => (tagged.value.light && hintOf.get(tagged.value.light) === view.value?.hint ? tagged.value.light : null));
+const words = computed(() => (tagged.value.light && madeFor.get(tagged.value.light) === view.value?.hint ? tagged.value.light : null));
 const unsaid = computed(() => words.value?.left ?? []);
 const UNSAID = 3;
 /** 「ml-lab 里面：events.jsonl · 9.7 GB」, in the width of the corner. */
@@ -415,7 +477,7 @@ function overLabels(tc: HTMLCanvasElement, now: number): boolean {
 function drawLabels(): void {
   const { cur } = st;
   const tc = textCanvas.value;
-  if (!cur || !tc || st.anim || tc.width !== cur.frame.info.width) return;
+  if (!cur || !tc || st.anim || st.quiet || tc.width !== cur.frame.info.width) return;
   const now = performance.now();
   clearLabels(tc);
   cur.instance.drawLabels({ now, alpha: 1, zoom: null, shade: st.marking?.shade });
@@ -494,6 +556,7 @@ function acquire(): boolean {
       showHover();
     },
     labels: drawLabels,
+    again: remark,
     level: (full, light) => {
       levels = [full, light];
       fadeTags();
@@ -651,14 +714,21 @@ function applyFrame(): void {
   st.anim = anim;
   st.settings = settings;
   st.flash = flashOf(g, f, f.info.flash ?? [], performance.now());
-  st.marking?.cut(); // where things are now; after a transition at its end
+  if (prev && prev.frame.info.generation !== f.info.generation) st.before = [prev.frame, ...st.before.filter((x) => x.info.generation !== prev.frame.info.generation)].slice(0, 2);
+  // a picture on its way in has no marks, they come at its end; one in place of the last has them at once
+  if (anim || !prev) st.marking?.cut();
+  else {
+    st.quiet = true; // (the labels are drawn with the picture)
+    remark();
+    st.quiet = false;
+  }
   loops.main.run();
   st.breath = breathingRows(g, f, f.info.dpr);
   st.trash = mode === "off" ? [] : trashMarks(g, f, f.info.dpr);
   relight(g, f);
   loops.breath.run();
   syncHover("picture");
-  if (!anim) remark();
+  if (!anim) remark(); // (as it was: nothing to do)
   warm?.();
 }
 watch(

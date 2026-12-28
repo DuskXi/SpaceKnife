@@ -1092,6 +1092,36 @@ async fn pointing_at_things() {
     );
     assert_eq!(r.await.unwrap()["shown"], 0);
     assert_eq!(asked(&p.c, "hover").await["hover"]["view_id"], "");
+    // a file changes while something is lit: the program lights the same in the new picture
+    let call = p.begin("view.hover", json!({"paths": [at("b")]}));
+    let q = asked(&p.c, "hover").await;
+    p.c.ok("plugin.answer", answer(&p, &q, true)).await;
+    p.over(call).await.1.unwrap();
+    let total = |q: &Value| q["hover"]["total"].as_i64().unwrap();
+    std::fs::write(at("b").join("new.bin"), vec![7u8; 300_000]).unwrap();
+    let new = loop {
+        let new = asked(&p.c, "hover").await;
+        assert_eq!(
+            (&new["hover"]["again"], &new["hover"]["view_id"]),
+            (&json!(true), &view)
+        );
+        p.c.ok("plugin.answer", answer(&p, &new, true)).await;
+        if total(&new) > total(&q) {
+            break new;
+        }
+    };
+    let find = json!({"scan_id": id, "path": at("b")});
+    let b = p.c.ok("tree.find", find).await["node"]["id"].clone();
+    assert!(
+        new["hover"]["nodes"].as_array().unwrap().contains(&b),
+        "{new}"
+    );
+    // the window has put it out: that is the end of it
+    std::fs::write(at("b").join("more.bin"), vec![7u8; 300_000]).unwrap();
+    let more = asked(&p.c, "hover").await;
+    p.c.ok("plugin.answer", answer(&p, &more, false)).await;
+    std::fs::write(at("b").join("most.bin"), vec![7u8; 300_000]).unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
     // nothing any more
     assert_eq!(p.call("view.hover", Value::Null).await, Ok(Value::Null));
     assert_eq!(asked(&p.c, "hover").await["hover"]["view_id"], "");
@@ -1901,14 +1931,17 @@ async fn many_questions_at_once() {
     let survey = |sets: Value, tables: Value| json!({"name": "survey", "args": {"scan_id": id, "sets": sets, "tables": tables}});
     let sets = json!({
         "project": {"has": ["package.json", "Cargo.toml"]},
-        "made": {"any": [{"name": ["node_modules"], "beside": ["package.json"]}], "outermost": true},
+        "made": {"any": [{"as": "cargo", "has_all": [".rustc_info.json"]}, {"as": "node", "name": ["node_modules"], "beside": ["package.json"]}], "outermost": true},
         "astray": {"name": ["node_modules"], "beside_none": ["package.json"], "not_in": ["made"]},
         "vcs": {"name": [".git"], "kind": "any"},
-        "cache": {"path_end": ["AppData/Local/npm-cache", ".cargo/registry"]},
+        "cache": {"path": ["AppData/Local/npm-cache", ".cargo/registry"]},
+        "deeper": {"name": ["node_modules/"], "directly_in": ["part"]},
+        "part": {"in": ["made"], "has_set": ["deeper"]},
         "scripts": {"kind": "file", "filter": "*.js", "min_size": 300 << 10},
     });
     let tables = json!({
-        "made": {"of": "made", "owner": ["project"], "limit": 2, "inside": ["*"], "beside": ["*.json", "src"], "cleanup": true},
+        "made": {"of": "made", "owner": ["project"], "limit": 2, "inside": ["*"], "inside_except": ["b/"], "beside": ["*.json", "src"], "cleanup": true, "holding": ["deeper", "vcs"]},
+        "outer": {"of": "project", "owning_none": "vcs", "owning": "made"},
         "projects": {"of": "project", "owning": "made", "sort": "name", "measures": {
             "all": {"by_class": true}, "sources": {"without": ["made", "vcs"], "newest": 1, "largest": 1}}},
         "astray": {"of": "astray"}, "cache": {"of": "cache"},
@@ -1932,7 +1965,18 @@ async fn many_questions_at_once() {
         (&first["path"], &first["owner"]["project"]),
         (&at("p0/node_modules"), &at("p0"))
     );
+    assert_eq!(first["as"], "node");
     assert_eq!(first["inside"], json!(["a"]));
+    assert_eq!(first["inside_except"], json!(["a"]));
+    let deeper = json!({"count": 1, "first": at("p0/node_modules/a/node_modules")});
+    assert_eq!(
+        first["holding"],
+        json!({"deeper": deeper, "vcs": {"count": 0, "first": null}})
+    );
+    assert_eq!(
+        (&t["outer"]["total"], &t["outer"]["cut"]),
+        (&json!(4), &json!(false))
+    );
     assert_eq!(first["beside"], json!(["package.json", "src"]));
     assert!(first["cleanup"]["cleanup"].is_string(), "{first}");
     let projects = t["projects"]["rows"].as_array().unwrap();
@@ -2020,11 +2064,26 @@ async fn many_questions_at_once() {
     assert_eq!(told.count(), 1, "{log}");
 
     for (sets, tables, says) in [
-        (json!({}), json!({}), "1 to 12 tables"),
+        (json!({}), json!({}), "1 to 16 tables"),
         (
             json!({"a": {"nam": ["x"]}}),
             json!({"t": {"of": "a"}}),
             "unknown field",
+        ),
+        (
+            json!({"a": {"has_set": ["b"]}, "b": {"beside_set": ["a"]}}),
+            json!({"t": {"of": "a"}}),
+            "in a circle",
+        ),
+        (
+            json!({"a": {"rule": ["maybe"]}}),
+            json!({"t": {"of": "a"}}),
+            "use \"clean\"",
+        ),
+        (
+            json!({"a": {"path": ["/"]}}),
+            json!({"t": {"of": "a"}}),
+            "not a path to look for",
         ),
         (
             json!({"a": {"name": ["*"]}}),

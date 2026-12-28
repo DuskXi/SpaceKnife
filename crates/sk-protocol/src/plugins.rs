@@ -805,6 +805,9 @@ pub struct PluginHover {
     /// It isn't known yet: a filter over a large scan takes a moment
     #[serde(default)]
     pub finding: bool,
+    /// What is lit already, in a picture that was drawn anew: the page did not say it again
+    #[serde(default)]
+    pub again: bool,
     /// The keys of the blocks that are it
     pub nodes: Vec<u32>,
     /// It is a part of these
