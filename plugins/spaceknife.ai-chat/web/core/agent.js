@@ -7,10 +7,10 @@ import { costOf, measure, reserve, sent, toSummarise } from "./context.js";
 import { netProblem, Problem } from "./errors.js";
 import { fit } from "./fit.js";
 import { gather } from "./gather.js";
-import { answerMessage, callsOf, markOf, newId, textOf } from "./messages.js";
+import { answerMessage, callsOf, cutShort, markOf, newId, STAGE, textOf } from "./messages.js";
 import { SUMMARY, systemPrompt } from "./prompt.js";
 import { toolsForModel } from "./schema.js";
-import { factsOf, limitOf, SERVICES } from "./services.js";
+import { factsOf, goesTo, limitOf, SERVICES } from "./services.js";
 import { learn } from "./tokens.js";
 
 /** Steps (answers with tool calls) before the user is asked whether to go on. */
@@ -50,6 +50,7 @@ export async function run(chat, { signal, changed, confirm }) {
     const facts = await factsOf(by, { signal });
     const { limit, ask } = limitOf(by, facts);
     const options = config.options(by);
+    const to = (await goesTo(by, facts))?.id;
     const asked = new Map(); // the calls so far and how often each came: small models go in circles
     for (let round = 0; ; round++) {
       const can = facts.tools !== false && learned.tools !== false;
@@ -61,6 +62,7 @@ export async function run(chat, { signal, changed, confirm }) {
       }
       const system = systemPrompt({ tools: tools.map((t) => t.name), extra: config.settings.extra });
       const messages = sent(chat, answer);
+      answer.to = to;
       answer.prefix = markOf(JSON.stringify([system, tools, chat.summary?.text ?? ""]));
       const cost = measure({ system, tools, messages }, learned.ratio);
       if (cost.all + reserve(limit) > limit) throw new Problem(toSummarise(chat, 1) ? "full" : "too_small", "", { used: cost.all, limit });
@@ -94,7 +96,7 @@ export async function run(chat, { signal, changed, confirm }) {
       const room = Math.min(12_000, Math.floor(limit * 0.3), Math.floor(free / calls.length));
       for (const call of calls) {
         signal?.throwIfAborted();
-        const result = { id: newId(), role: "tool", at: Date.now(), call: call.id, name: call.name, ok: false, text: "", state: "running", ...(call.keep?.id && { own: true }) };
+        const result = { id: newId(), role: "tool", at: Date.now(), call: call.id, name: call.name, ok: false, text: "", state: "running" };
         chat.messages.push(result);
         changed(result);
         try {
@@ -102,7 +104,7 @@ export async function run(chat, { signal, changed, confirm }) {
         } finally {
           delete result.state;
           result.took = Date.now() - result.at;
-          if (!result.text) result.text = '{"error":"stopped by the user"}';
+          if (!result.text) Object.assign(result, cutShort(call.name));
         }
         changed(result);
       }
@@ -149,6 +151,21 @@ async function patiently(answer, signal, changed, ask) {
   }
 }
 
+/** A path as it is compared: however its separators and, on Windows, its letters are written. */
+const same = (p) => (/^([A-Za-z]:|~\\)/.test(p) || p.includes("\\") ? p.replaceAll("/", "\\").toLowerCase() : p).replace(/(?<=.)[\\/]+$/, "");
+
+/** What the program said about putting `asked` into the Delete basket, for the user: from its whole
+ *  answer, not from what was shortened for the model. `inside`: which went in; null when that can't
+ *  be told from its answer. */
+export function stagedOf(asked, r) {
+  const refused = (r.refused ?? []).map(({ path, reason }) => ({ path, reason }));
+  const missing = r.not_in_scan ?? [];
+  const out = new Set([...refused.map((x) => x.path), ...missing].map(same));
+  const inside = asked.filter((p) => !out.has(same(p)));
+  const [added, before] = [r.added ?? 0, r.merged ?? 0];
+  return { added, before, inside: inside.length === added + before ? inside : null, refused: refused.slice(0, 200), refusedCount: refused.length, missing: missing.slice(0, 200) };
+}
+
 /** Runs one tool call: what of the result message it sets. */
 async function use(call, { tools, asked, room, ratio, signal, confirm, result, changed }) {
   const no = (error) => ({ ok: false, text: JSON.stringify({ error }) });
@@ -159,7 +176,7 @@ async function use(call, { tools, asked, room, ratio, signal, confirm, result, c
   asked.set(key, times);
   // (a scan's progress changes)
   if (times > 2 && !["scan", "scan_status"].includes(call.name)) return no("You asked for exactly this before; the result is above and has not changed. Use it, ask for something else, or answer.");
-  if (call.name === "stage_for_deletion" && config.settings.askFirst) {
+  if (call.name === STAGE && config.settings.askFirst) {
     result.state = "asking";
     changed(result);
     const yes = await confirm(call, signal);
@@ -168,8 +185,9 @@ async function use(call, { tools, asked, room, ratio, signal, confirm, result, c
     changed(result);
   }
   try {
-    const { text, cut } = fit(await sk.tools.call(call.name, call.args, { signal }), room, ratio);
-    return { ok: true, text, ...(cut && { cut }) };
+    const said = await sk.tools.call(call.name, call.args, { signal });
+    const { text, cut } = fit(said, room, ratio);
+    return { ok: true, text, ...(cut && { cut }), ...(call.name === STAGE && { staged: stagedOf([call.args.paths].flat().filter((p) => typeof p === "string"), said) }) };
   } catch (e) {
     signal?.throwIfAborted();
     // the reason, for the model to do better (a path that isn't in the scan, a permission it lacks)

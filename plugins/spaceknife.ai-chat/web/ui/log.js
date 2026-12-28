@@ -2,9 +2,9 @@
 // wrong. Only what changed is drawn, once a frame.
 
 import { count, t } from "../core/i18n.js";
-import { callsOf } from "../core/messages.js";
+import { callsOf, STAGE } from "../core/messages.js";
 import { Paths } from "../core/paths.js";
-import { fill, h, icon, iconButton, pathLink } from "./dom.js";
+import { fill, h, icon, iconButton, pathLink, visible } from "./dom.js";
 import { Markdown } from "./markdown.js";
 import { explain, whoSaid } from "./problems.js";
 
@@ -13,7 +13,7 @@ const SHOWN = 20_000;
 
 export class Log {
   /** @param on what the user can do here: `reveal(path, scan)`, `again()`, `edit(message, text)`,
-   *  `act(name)` (problems.js), `suggest()` (elements for an empty conversation) */
+   *  `act(name, by)` (problems.js; `by`: the service and model it went wrong with), `suggest()` (elements for an empty conversation) */
   constructor(on) {
     this.on = on;
     this.element = h("div", { class: "log", role: "log", "aria-live": "off", "aria-label": t("对话"), tabindex: "0" });
@@ -69,10 +69,16 @@ export class Log {
     const run = () => {
       if (!this.queued) return;
       this.queued = false;
+      const began = performance.now();
       this.draw();
+      this.cost = performance.now() - began;
     };
-    requestAnimationFrame(run);
-    setTimeout(run, 500);
+    // what took long to draw is drawn less often: the page has to answer in between
+    if (this.cost > 30) setTimeout(run, Math.min(2000, this.cost * 5));
+    else {
+      requestAnimationFrame(run);
+      setTimeout(run, 500);
+    }
   }
 
   draw() {
@@ -166,13 +172,14 @@ class Question {
   update() {
     if (this.editing) return;
     const { m } = this;
-    const place = m.view?.selected || m.view?.folder;
+    const place = m.view && (m.view.selected || m.view.folder);
+    const filter = m.view?.filter && t("过滤：{filter}", { filter: visible(m.view.filter) });
     const key = JSON.stringify([m.text, !!m.data]);
     if (key === this.key) return;
     this.key = key;
     fill(
       this.element,
-      h("div", { class: "bubble" }, h("div", { class: "plain" }, m.text), place && pathLink(place, `${t("提问时在看这里")}${t("：")}${place}`, () => this.log.on.reveal(place, m.view.scan_id), { class: "place path" }, false)),
+      h("div", { class: "bubble" }, h("div", { class: "plain" }, m.text), place && pathLink(place, `${t("提问时在看这里")}${t("：")}${place}`, () => this.log.on.reveal(place, m.view.scan_id), { class: "place path" }, false), filter && h("div", { class: "place", title: filter }, h("bdi", null, filter))),
       h("div", { class: "tools" }, iconButton("edit", t("改了再问"), () => this.edit())),
       m.data !== undefined &&
         h("details", { class: "call" }, h("summary", null, icon("search", 14), h("span", { class: "what" }, m.data ? t("这个模型不会用工具：SpaceKnife 先查好了再问") : t("这个模型不会用工具，现在也没有打开的扫描"))), m.data && h("pre", { tabindex: "0" }, m.data)),
@@ -273,7 +280,7 @@ class Answer {
       h("p", { class: "strong" }, icon("warning", 14), title),
       help && h("p", null, help),
       whoSaid(p) && h("p", { class: "said" }, whoSaid(p)),
-      can && h("div", { class: "row" }, actions.map((a, i) => h("button", { type: "button", class: i ? "ghost" : "primary", onclick: () => this.log.on.act(a) }, NAMES[a]))),
+      can && h("div", { class: "row" }, actions.map((a, i) => h("button", { type: "button", class: i ? "ghost" : "primary", onclick: () => this.log.on.act(a, this.m.by) }, NAMES[a]))),
     );
   }
 }
@@ -364,7 +371,7 @@ class Call {
     const { messages } = this.log.chat;
     const result = messages.slice(messages.indexOf(m) + 1).find((x) => x.role === "tool" && x.call === c.id) ?? null;
     const writing = m.stop === "" && !result;
-    const key = JSON.stringify([c.name, writing ? 0 : c.args, writing, result?.state, result?.text.length, m.stop]);
+    const key = JSON.stringify([c.name, writing ? 0 : c.args, writing, result?.state, result?.text.length, result?.staged, m.stop]);
     if (key === this.key) return;
     this.key = key;
     this.call = c;
@@ -373,9 +380,9 @@ class Call {
     this.head.title = this.head.textContent;
     const state = result?.state ?? (result ? (result.ok ? "ok" : "failed") : writing ? "running" : "none");
     this.box.dataset.state = state;
-    fill(this.icon, icon(c.name === "stage_for_deletion" ? "basket" : "search", 14));
+    fill(this.icon, icon(c.name === STAGE ? "basket" : "search", 14));
     this.state.textContent = { running: "…", asking: t("等你决定"), failed: result?.declined ? t("你没让") : t("没成"), none: t("没有做") }[state] ?? (result?.cut ? t("只取了一部分") : "");
-    fill(this.card, state === "asking" ? this.ask() : c.name === "stage_for_deletion" && result && !result.state ? this.staged() : null);
+    fill(this.card, state === "asking" ? this.ask() : c.name === STAGE && result && !result.state ? this.staged() : null);
     this.shown = false;
     this.open();
   }
@@ -415,23 +422,29 @@ class Call {
     return h("div", { class: "card", role: "alert" }, h("p", { class: "strong" }, t("要把这 {n} 项放进删除篮吗？", { n: this.paths.length })), this.list(this.paths), h("div", { class: "row" }, h("button", { type: "button", class: "primary", onclick: say(true) }, t("放进去")), h("button", { type: "button", class: "ghost", onclick: say(false) }, t("不放"))));
   }
 
+  /** What became of it, as the program said (agent.js, stagedOf). */
   staged() {
-    let r = {};
-    try {
-      r = JSON.parse(this.result.text);
-    } catch {}
-    if (!this.result.ok) return this.result.declined ? null : h("div", { class: "card" }, h("p", { class: "strong" }, t("没有放进删除篮")), h("p", { class: "muted" }, r.error ?? ""));
-    const refused = r.refused ?? [];
-    const missing = r.not_in_scan ?? [];
-    const out = new Set([...refused.map((x) => x.path), ...missing]);
-    const inside = this.paths.filter((p) => !out.has(p));
+    const { result } = this;
+    const s = result.staged;
+    if (s?.unknown) return h("div", { class: "card" }, h("p", { class: "strong" }, t("停下的时候，这几项可能已经放进删除篮了")), h("p", null, t("看一眼删除篮。不要的话，点它下面「插件…放了 n 项」旁边的「全部取出」。还没有删除任何东西。")), this.list(this.paths));
+    if (!s) {
+      let error = "";
+      try {
+        error = JSON.parse(result.text).error ?? "";
+      } catch {}
+      return result.declined ? null : h("div", { class: "card" }, h("p", { class: "strong" }, t("没有放进删除篮")), error && h("p", { class: "muted" }, error));
+    }
+    const some = s.added + s.before > 0;
     return h(
       "div",
       { class: "card" },
-      inside.length > 0 && [h("p", { class: "strong" }, t("放进删除篮 {n} 项，还没有删除任何东西", { n: inside.length })), this.list(inside), h("p", { class: "muted small" }, t("删不删由你在删除篮里决定。不要的话，点删除篮下面「插件…放了 n 项」旁边的「全部取出」。"))],
-      refused.length > 0 && [h("p", { class: "strong" }, t("{n} 项没有放", { n: refused.length })), h("ul", { class: "paths" }, refused.map((x) => h("li", null, h("span", { class: "mono" }, x.path), h("span", { class: "muted" }, ` ${x.reason}`))))],
-      missing.length > 0 && h("p", { class: "muted small" }, t("{n} 项不在这次扫描里", { n: missing.length })),
+      s.added > 0 && h("p", { class: "strong" }, t("放进删除篮 {n} 项，还没有删除任何东西", { n: count(s.added) })),
+      s.before > 0 && h("p", null, t("{n} 项本来就在里面", { n: count(s.before) })),
+      !some && h("p", { class: "strong" }, t("没有放进删除篮")),
+      some && (s.inside ? this.list(s.inside) : h("p", { class: "muted small" }, t("具体是哪些，看删除篮。"))),
+      some && h("p", { class: "muted small" }, t("删不删由你在删除篮里决定。不要的话，点删除篮下面「插件…放了 n 项」旁边的「全部取出」。")),
+      s.refusedCount > 0 && [h("p", { class: "strong" }, t("{n} 项没有放", { n: count(s.refusedCount) })), h("ul", { class: "paths" }, s.refused.map((x) => h("li", null, h("bdi", { class: "mono" }, visible(x.path)), h("span", { class: "muted" }, ` ${x.reason}`))))],
+      s.missing.length > 0 && h("p", { class: "muted small" }, t("{n} 项不在这次扫描里", { n: count(s.missing.length) })),
     );
   }
 }
-

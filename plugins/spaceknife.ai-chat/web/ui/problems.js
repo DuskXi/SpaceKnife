@@ -5,6 +5,9 @@ import { t, short } from "../core/i18n.js";
 
 export const serviceName = (id) => (id === "openai" ? t("OpenAI 兼容服务") : ({ ollama: "Ollama", claude: "Claude", gemini: "Gemini" }[id] ?? id));
 
+/** What a place questions go to (services.js, goesTo) is called. */
+export const placeName = (by, place) => (place?.cloud ? t("Ollama 的云端（ollama.com）") : by.service === "openai" || by.service === "ollama" ? `${serviceName(by.service)}${place?.host ? ` (${place.host})` : ""}` : serviceName(by.service));
+
 /** The words that came with a problem, and whose they are; "" for none worth showing. */
 export function whoSaid(p) {
   if (!p.detail || ["permission", "address_missing", "no_model"].includes(p.kind)) return "";

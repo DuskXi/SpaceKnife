@@ -10,7 +10,7 @@ const day = (ms) => {
 };
 
 export class History {
-  /** @param on `open(id)`, `remove(id)`, `rename(id, title)`, `save(id, kind)`, `current()` */
+  /** @param on `going(id)`: whether it is being answered, `stop(id)`, `open(id)`, `remove(id)`, `rename(id, title)`, `save(id, kind)`, `current()` */
   constructor(on) {
     this.on = on;
     this.element = h("div", { class: "page" });
@@ -26,7 +26,8 @@ export class History {
     const plain = () =>
       fill(
         li,
-        h("button", { type: "button", class: "open", onclick: () => this.on.open(e.id) }, h("span", { class: "name" }, e.title || t("对话")), h("span", { class: "muted small" }, day(e.updated))),
+        h("button", { type: "button", class: "open", onclick: () => this.on.open(e.id) }, h("span", { class: "name" }, e.title || t("对话")), h("span", { class: "muted small" }, this.on.going(e.id) ? t("还在问模型…") : day(e.updated))),
+        this.on.going(e.id) && iconButton("stop", t("停下"), () => this.on.stop(e.id)),
         iconButton("edit", t("改名"), rename),
         iconButton("save", t("存成文件"), save),
         iconButton("bin", t("删除"), remove),
@@ -54,7 +55,7 @@ export class History {
     };
     const save = () => {
       const as = (kind) => () => (this.on.save(e.id, kind), back());
-      fill(li, h("span", { class: "sure", onkeydown: keys() }, h("button", { type: "button", class: "ghost", onclick: as("txt") }, t("文字")), h("button", { type: "button", class: "ghost", onclick: as("full") }, t("文字和查到的结果")), h("button", { type: "button", class: "ghost", onclick: as("json") }, "JSON"), iconButton("close", t("取消"), back)));
+      fill(li, h("span", { class: "sure", onkeydown: keys() }, h("button", { type: "button", class: "ghost", onclick: as("txt") }, t("文字")), h("button", { type: "button", class: "ghost", onclick: as("full") }, t("文字和查到的结果")), h("button", { type: "button", class: "ghost", onclick: as("json") }, t("全部（JSON，含思考和查到的结果）")), iconButton("close", t("取消"), back)));
       li.querySelector("button").focus();
     };
     const remove = () => {

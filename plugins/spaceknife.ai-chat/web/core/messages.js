@@ -4,16 +4,19 @@
 //   { id, role: "user", at, text, view?, data? }
 //       view: where the user was in SpaceKnife when they asked (scan_id, folder, selected, filter)
 //       data: what the program collected first, for a model without tools (gather.js)
-//   { id, role: "assistant", at, by: { service, model }, prefix, parts, stop, usage?, error? }
+//   { id, role: "assistant", at, by: { service, model }, to, prefix, parts, stop, usage?, error? }
+//       to: where the request went (services.js, goesTo)
 //       prefix: a mark of what stood before the messages then: system prompt, tools, summary
 //       parts: { type: "thinking", text, keep? } | { type: "text", text, keep? }
-//            | { type: "call", id, name, args, bad?, keep? }
+//            | { type: "call", id, wire?, name, args, bad?, keep? }
+//       id: a call's number here, never twice; wire: the one the service gave, for sending back
 //       keep: what the service wants back exactly as it was (signatures and the like); it goes back
 //             to the same service and model only
 //       stop: "" while it comes; "end", "tools", "length", "refused", "stopped" (by the user),
 //             "cut" (the stream broke off), "error" (then `error`: { kind, detail … })
-//   { id, role: "tool", at, call, name, ok, text, cut? }
+//   { id, role: "tool", at, call, name, ok, text, cut?, staged? }
 //       text: exactly what the model gets; cut: entries left out of it (fit.js)
+//       staged: what the program said about the Delete basket, whole (agent.js, stagedOf)
 
 let count = 0;
 export const newId = () => `${Date.now().toString(36)}${(count++ % 1296).toString(36).padStart(2, "0")}${Math.floor(Math.random() * 46656).toString(36).padStart(3, "0")}`;
@@ -25,6 +28,36 @@ export const textOf = (m) => m.parts.filter((p) => p.type === "text").map((p) =>
 export const callsOf = (m) => m.parts.filter((p) => p.type === "call");
 
 export const sameModel = (a, b) => a?.service === b?.service && a?.model === b?.model;
+
+/** A part for a tool call that just came. `wire`: the number the service gave it: some give two the
+ *  same, or none, so nothing here goes by it. */
+export const callPart = (wire, name = "", args = {}) => ({ type: "call", id: newId(), ...(wire && { wire: String(wire) }), name, args });
+
+/** The tool that puts things into the Delete basket. */
+export const STAGE = "stage_for_deletion";
+
+/** What stands for the answer of a call that was under way when it was stopped. The program may have
+ *  done it already, only its answer never came. */
+export function cutShort(name) {
+  if (name !== STAGE) return { text: '{"error":"stopped by the user"}' };
+  return { text: '{"error":"stopped by the user; some of these may be in the Delete basket already, deletion_basket tells"}', staged: { unknown: true } };
+}
+
+/** The numbers calls go back under: the service's own where it is no other call's of the same
+ *  answer, else ours. By our number. */
+export function wireIds(messages) {
+  const out = new Map();
+  for (const m of messages) {
+    if (m.role !== "assistant") continue;
+    const taken = new Set();
+    for (const c of callsOf(m)) {
+      const wire = c.wire && !taken.has(c.wire) ? c.wire : c.id;
+      taken.add(wire);
+      out.set(c.id, wire);
+    }
+  }
+  return out;
+}
 
 /** A short mark of a text: the same text, the same mark. Not a secret's hash. */
 export function markOf(text) {

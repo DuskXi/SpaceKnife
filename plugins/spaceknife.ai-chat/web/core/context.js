@@ -2,7 +2,7 @@
 // the place of the earlier messages. Nothing is left out without the user knowing: when it gets
 // full, the conversation waits until they choose (agent.js, ui/chat.js).
 
-import { asData, callsOf, textOf, whole, wordsOfUser } from "./messages.js";
+import { asData, callsOf, ordered, textOf, whole, wordsOfUser } from "./messages.js";
 import { guess } from "./tokens.js";
 
 /** The messages that are sent: those after the summary, with it in front of the first question.
@@ -60,18 +60,20 @@ export function toSummarise(chat, room) {
   const open = !since.slice(last + 1).some((m) => m.role === "assistant" && !callsOf(m).length);
   const part = open && last > 0 ? since.slice(0, last) : since;
   if (!part.some((m) => m.role !== "user")) return null;
-  const lines = part.map((m) => {
-    if (m.role === "user") return `User: ${m.text}${m.view ? `\n(looking at ${asData(m.view)})` : ""}`;
-    if (m.role === "tool") return `Result of ${m.name}: ${m.text.slice(0, 1200)}${m.text.length > 1200 ? " …" : ""}`;
-    const calls = callsOf(m).map((c) => `${c.name} ${JSON.stringify(c.args)}`);
-    return [textOf(m) && `Assistant: ${textOf(m)}`, calls.length && `Assistant looked up: ${calls.join("; ")}`].filter(Boolean).join("\n");
-  });
-  const before = chat.summary ? [`Notes on what came before:\n${chat.summary.text}`] : [];
+  // a line each, the text as a JSON string: nothing quoted in an answer can pass for a line of its own
+  const line = (who, text) => `${who}: ${JSON.stringify(text)}`;
+  const lines = part.flatMap((m) => {
+    if (m.role === "user") return [line("User", m.text), m.view && line("User was looking at", asData(m.view))];
+    if (m.role === "tool") return [line(`Result of ${JSON.stringify(m.name)}`, m.text.length > 1200 ? `${m.text.slice(0, 1200)} …` : m.text)];
+    const calls = callsOf(m).map((c) => `${c.name} ${JSON.stringify(ordered(c.args))}`);
+    return [textOf(m) && line("Assistant", textOf(m)), calls.length && line("Assistant looked up", calls.join("; "))];
+  }).filter(Boolean);
+  const before = chat.summary ? [line("Summary of what came before", chat.summary.text)] : [];
   let skipped = 0;
   const size = () => [...before, ...lines].reduce((n, l) => n + guess(l), 0);
   while (lines.length > 1 && size() > room) {
     lines.shift();
     skipped++;
   }
-  return { text: [...before, ...lines].join("\n\n"), upTo: part.at(-1).id, skipped };
+  return { text: [...before, ...lines].join("\n"), upTo: part.at(-1).id, skipped };
 }

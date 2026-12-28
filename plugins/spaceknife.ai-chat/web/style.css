@@ -40,7 +40,7 @@ h1, h2, h3, h4, p { margin: 0; }
 textarea.field { display: block; resize: none; line-height: 1.5; }
 .sure { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .sure-text { overflow-wrap: anywhere; }
-.path { border-radius: 3px; color: var(--accent); font: 12px/1.5 var(--mono); overflow-wrap: anywhere; cursor: pointer; user-select: text; }
+.path { border-radius: 3px; color: var(--accent); font: 12px/1.5 var(--mono); overflow-wrap: anywhere; cursor: pointer; user-select: text; unicode-bidi: isolate; }
 .path:hover { text-decoration: underline; }
 
 /* ------------------------------------------------------------ frame */
@@ -120,18 +120,23 @@ pre { margin: 0; padding: 8px; overflow: auto; border-radius: var(--radius); bac
 .empty h2 { font-size: 15px; }
 .suggestions { display: flex; flex-direction: column; gap: 6px; align-self: stretch; }
 .suggestion { padding: 8px 10px; border: 0; border-radius: var(--radius); background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); text-align: start; overflow-wrap: anywhere; }
+.suggestion bdi { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .suggestion:hover { background: var(--hover); }
 
 /* ------------------------------------------------------------ the input */
 .composer { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 8px 12px 10px; border-top: 1px solid var(--line); }
 .composer .field { max-height: 200px; }
 .composer .row { flex-wrap: nowrap; }
-.notice { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--radius); background: var(--sunken); font-size: 12px; }
+.notices { display: flex; flex-direction: column; gap: 6px; }
+.notices:empty { display: none; }
+.notice { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; padding: 6px 8px; border-radius: var(--radius); background: var(--sunken); font-size: 12px; }
+.notice > span { flex: 1 1 160px; overflow-wrap: anywhere; }
 .notice .ghost { flex: none; }
 .place-row { display: flex; align-items: center; gap: 2px; min-height: 24px; }
 .place-row .icon-btn { width: 22px; height: 22px; }
 .chip { display: inline-flex; min-width: 0; gap: 6px; font-size: 11px; }
 .chip .muted { flex: none; }
+.chip .filter { flex: 0 1 auto; min-width: 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); color: var(--muted); }
 .chip.off { text-decoration: line-through; opacity: 0.6; }
 /* a long path shows its end */
 .end-of { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; font-family: var(--mono); }

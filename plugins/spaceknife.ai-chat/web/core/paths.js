@@ -49,8 +49,16 @@ export class Paths {
   at = (text, i) => {
     const c = text[i];
     if (!(c === "~" || c === "/" || text[i + 1] === ":") || (i > 0 && /[\p{L}\p{N}\\/~:.]/u.test(text[i - 1]))) return 0;
-    this.sorted ??= [...this.scans.keys()].sort((a, b) => b.length - a.length);
-    for (const p of this.sorted) {
+    // by their first letters: most places a path could start at are none
+    if (!this.sorted) {
+      this.sorted = new Map();
+      for (const p of [...this.scans.keys()].sort((a, b) => b.length - a.length)) {
+        const k = p.slice(0, 3);
+        if (!this.sorted.has(k)) this.sorted.set(k, []);
+        this.sorted.get(k).push(p);
+      }
+    }
+    for (const p of this.sorted.get(text.slice(i, i + 3)) ?? []) {
       if (!text.startsWith(p, i)) continue;
       const after = text[i + p.length];
       if (after === undefined || BOUNDARY.test(after) || (after === "." && !/[\w]/.test(text[i + p.length + 1] ?? ""))) return p.length;

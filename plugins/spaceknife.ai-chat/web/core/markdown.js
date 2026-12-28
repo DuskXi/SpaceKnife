@@ -8,11 +8,25 @@
 //   "br" | "path" (text) }
 
 const FENCE = /^( {0,3})(`{3,}|~{3,})\s*([^`]*)$/;
-const HEADING = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
+const HEADING = /^ {0,3}(#{1,6})\s+(\S.*)$/;
 const RULE = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/;
 const ITEM = /^( *)([-*+]|\d{1,9}[.)])(?:\s+(.*)|)$/;
 const QUOTE = /^ {0,3}> ?(.*)$/;
 const DIVIDER = /^ {0,3}\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+
+/** How far an inline mark looks for its other half, and how many it tries. Texts come from a model or a
+ *  file name: one full of marks must not take longer for every letter it has. */
+const FAR = 1000;
+const TRIES = 20;
+
+/** A heading's text without the `#`s that may close it. */
+function heading(text) {
+  let end = text.trimEnd().length;
+  let marks = end;
+  while (text[marks - 1] === "#") marks--;
+  if (marks === 0 || /\s/.test(text[marks - 1])) end = marks;
+  return text.slice(0, end).trimEnd();
+}
 
 /** Blocks of a text; each has its `source`, so that what hasn't changed needs no new elements. */
 export function blocks(text, depth = 0) {
@@ -43,7 +57,7 @@ function group(lines, depth) {
     const h = HEADING.exec(line);
     if (h) {
       i++;
-      add(from, { type: "h", level: h[1].length, text: h[2] });
+      add(from, { type: "h", level: h[1].length, text: heading(h[2]) });
       continue;
     }
     if (RULE.test(line)) {
@@ -109,7 +123,9 @@ function items(lines, from, depth) {
       const l = lines[i];
       if (!l.trim()) {
         // an empty line: the item goes on if what follows is set in
-        const next = lines.slice(i + 1).find((x) => x.trim());
+        let k = i + 1;
+        while (k < lines.length && !lines[k].trim()) k++;
+        const next = lines[k];
         if (next === undefined || next.search(/\S/) < Math.min(inner, base + 2)) break;
         body.push("");
         continue;
@@ -164,6 +180,7 @@ export function inlines(text, pathAt = () => 0, depth = 0) {
   };
   const put = (x) => (flush(), out.push(x));
   let i = 0;
+  const open = new Set(); // runs of ` that nothing closes any more
   while (i < text.length) {
     const c = text[i];
     if (c === "\n") {
@@ -180,8 +197,8 @@ export function inlines(text, pathAt = () => 0, depth = 0) {
     }
     if (c === "`") {
       const run = /^`+/.exec(text.slice(i))[0];
-      let end = i + run.length;
-      for (;;) {
+      let end = open.has(run) ? -1 : i + run.length;
+      while (end >= 0) {
         end = text.indexOf(run, end);
         if (end < 0 || text[end + run.length] !== "`") break;
         while (text[end] === "`") end++;
@@ -192,6 +209,7 @@ export function inlines(text, pathAt = () => 0, depth = 0) {
         put({ type: "code", text: code });
         i = end + run.length;
       } else {
+        open.add(run);
         plain += run;
         i += run.length;
       }
@@ -211,7 +229,7 @@ export function inlines(text, pathAt = () => 0, depth = 0) {
       }
     }
     if (depth < 8 && (c === "[" || (c === "!" && text[i + 1] === "["))) {
-      const m = /^!?\[((?:[^[\]]|\[[^[\]]*\])*)\]\(\s*<?([^\s)>]*)>?(?:\s+["'][^"']*["'])?\s*\)/.exec(text.slice(i));
+      const m = /^!?\[((?:[^[\]]|\[[^[\]]*\])*)\]\(\s*<?([^\s)>]*)>?(?:\s+["'][^"']*["'])?\s*\)/.exec(text.slice(i, i + 2 * FAR));
       if (m) {
         put({ type: "link", url: m[2], kids: inlines(m[1] || m[2], pathAt, depth + 1) });
         i += m[0].length;
@@ -225,29 +243,32 @@ export function inlines(text, pathAt = () => 0, depth = 0) {
   return out;
 }
 
-/** `**strong**`, `*em*`, `_em_`, `~~del~~` that starts at `i`. */
+/** `**strong**`, `*em*`, `_em_`, `~~del~~` that starts at `i`; looked for only as far as [FAR]. */
 function emphasis(text, i) {
   const c = text[i];
-  const run = text.slice(i).match(c === "*" ? /^\*+/ : c === "_" ? /^_+/ : /^~+/)[0].length;
-  const before = text[i - 1] ?? " ";
-  if (c === "_" && WORD.test(before)) return null;
+  let run = 1;
+  while (text[i + run] === c && run < 4) run++;
+  if (c === "_" && WORD.test(text[i - 1] ?? " ")) return null;
+  const near = text.slice(i, i + FAR);
   for (const n of c === "~" ? [2] : run >= 2 ? [2, 1] : [1]) {
-    if (run < n) continue;
+    if (run < n || /\s/.test(near[n] ?? " ")) continue;
     const mark = c.repeat(n);
-    if (/\s/.test(text[i + n] ?? " ")) continue;
-    for (let end = text.indexOf(mark, i + n); end >= 0; end = text.indexOf(mark, end + 1)) {
-      if (end === i + n || /\s/.test(text[end - 1])) continue;
-      if (text.slice(i, end).includes("\n\n")) break;
+    let ticks = 0; // up to `seen`
+    let seen = 0;
+    let end = near.indexOf(mark, n);
+    for (let tries = 0; end >= 0 && tries < TRIES; tries++, end = near.indexOf(mark, end + 1)) {
+      if (end === n || /\s/.test(near[end - 1])) continue;
       // `**a *b***`: the longer run closes at its end
-      if (n === 1 && (text[end + 1] === c || text[end - 1] === c)) {
-        while (text[end + 1] === c) end++;
+      if (n === 1 && (near[end + 1] === c || near[end - 1] === c)) {
+        while (near[end + 1] === c) end++;
         continue;
       }
-      while (n === 2 && text[end + 2] === c) end++;
-      if (c === "_" && WORD.test(text[end + n] ?? " ")) continue;
+      while (n === 2 && near[end + 2] === c) end++;
+      if (c === "_" && WORD.test(near[end + n] ?? " ")) continue;
       // a mark in code closes nothing
-      if ((text.slice(i, end).match(/`/g)?.length ?? 0) % 2) continue;
-      return { type: c === "~" ? "del" : n === 2 ? "strong" : "em", inner: text.slice(i + n, end), end: end + n };
+      for (; seen < end; seen++) if (near[seen] === "`") ticks++;
+      if (ticks % 2) continue;
+      return { type: c === "~" ? "del" : n === 2 ? "strong" : "em", inner: near.slice(n, end), end: i + end + n };
     }
   }
   return null;
