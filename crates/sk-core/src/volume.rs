@@ -720,9 +720,10 @@ fn is_remote(fs_type: &str, place: &Place) -> bool {
     place::linux_remote(fs_type, place)
 }
 
-/// [`place::linux_place`] of a mount (a Windows drive seen from WSL is one of this computer's).
+/// [`place::linux_place`] of a mount. What WSL mounts from Windows (its drives, but also the folder
+/// of the graphics drivers, Docker's) is on this computer.
 pub fn place_of_mount(m: &Mount, wsl: bool) -> Place {
-    let windows = wsl && (!wsl_drive(m).is_empty() || m.fs_type == "virtiofs");
+    let windows = wsl && matches!(m.fs_type.as_str(), "9p" | "drvfs" | "v9fs" | "virtiofs");
     place::linux_place(&m.fs_type, &m.source, windows)
 }
 
@@ -1280,6 +1281,10 @@ mod tests {
                 assert_eq!(c.note, tr(WSL_DRIVE_NOTE));
                 assert!(c.is_remote && c.remote_path.is_empty());
                 assert_eq!(c.place, PlaceKind::Local); // slow to reach, but on this computer
+                // everything of Windows' is here, whatever its source is called
+                for m in mounts().iter().filter(|m| m.fs_type == "9p") {
+                    assert_eq!(place_of_mount(m, true), Place::local(), "{}", m.mount_point);
+                }
                 let nas = listed
                     .iter()
                     .find(|v| v.mount_point == "/srv/share")
