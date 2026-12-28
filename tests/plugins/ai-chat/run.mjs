@@ -341,9 +341,9 @@ async function moving() {
   await ask("再看一遍，说说看到了什么", 60);
   const seen = JSON.parse(await ui.eval(`(clearInterval(window.watching), JSON.stringify(window.seen))`));
   const many = (list, how) => new Set(list.filter((x) => how.test(x))).size;
-  check(seen.now.some((x) => /在读 ≈?[\d,]+ 词元/.test(x)), `等第一个词时写明在读多少：${seen.now.find((x) => x.includes("在读"))}`);
-  check(many(seen.think, /每秒约 [\d,.]+ 词元 · 写了约 \d+/) >= 5, `想的时候每秒多少一直在变（${seen.think.length} 次）：${seen.think.at(-1)}`);
-  check(many(seen.now, /在写 · 每秒约 [\d,.]+ 词元 · 写了约 \d+/) >= 5, `写的时候每秒多少一直在变（${many(seen.now, /在写 · 每秒约/)} 次）：${seen.now.at(-1)}`);
+  check(seen.now.some((x) => /在读 ≈?[\d,]+ token/.test(x)), `等第一个词时写明在读多少：${seen.now.find((x) => x.includes("在读"))}`);
+  check(many(seen.think, /每秒约 [\d,.]+ token · 写了约 \d+/) >= 5, `想的时候每秒多少一直在变（${seen.think.length} 次）：${seen.think.at(-1)}`);
+  check(many(seen.now, /在写 · 每秒约 [\d,.]+ token · 写了约 \d+/) >= 5, `写的时候每秒多少一直在变（${many(seen.now, /在写 · 每秒约/)} 次）：${seen.now.at(-1)}`);
   check(seen.ring.length >= 4, `占了多少上下文也在变：${seen.ring.slice(0, 3).join("，")} … ${seen.ring.at(-1)}`);
   await ui.eval(`document.querySelector(".gauge").click()`);
   const made = await ui.text(".made");
@@ -762,7 +762,7 @@ const GROUPS = { openai: {
     await ui.click("回到对话");
     fake.answer = ({ turn }) => (turn === 0 ? { thinking: "看看有哪些扫描", calls: [{ name: "list_scans", args: {} }] } : { text: "现在没有打开的扫描。要我扫描一个文件夹吗？" });
     const text = await ask("空间都被什么占了？");
-    check(text.includes("要我扫描一个文件夹吗") && text.includes("每秒 20 词元"), "Ollama 走通：思考、工具、速度");
+    check(text.includes("要我扫描一个文件夹吗") && text.includes("每秒 20 token"), "Ollama 走通：思考、工具、速度");
     const { body } = fake.chats().at(-1);
     check(body.options.num_ctx === 16384 && body.truncate === false && body.shift === false, "自己设了 num_ctx，不许它悄悄截短");
     await moving();
@@ -1258,7 +1258,7 @@ async 不带位置() {
   },
 
   async 花费和价目表() {
-    // 本机的假服务不在价目表里：不猜，只记词元；用户填了价才算
+    // 本机的假服务不在价目表里：不猜，只记 token；用户填了价才算
     await ui.click("设置");
     await until(() => ui.has("价目表里没有这个地址上的这个型号，不猜"), "不知道价格");
     check((await ui.text(".spent")).includes("不知道价格"), "地址不在价目表里：不按型号的名字猜");

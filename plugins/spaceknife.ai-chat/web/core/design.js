@@ -21,7 +21,8 @@
 //       named: the name is the model's; members: [{ path, value }], what a group is made of, largest
 //       first, of `count`; at: when it was last changed, in seconds; est: the model's estimate, which
 //       is in no sum; on: to stand out; say: a note at it; cells: one number for each column; away: what
-//       could be cleaned up, in a drive; known: SpaceKnife's own rules say so, else it is only the model's idea
+//       could be cleaned up, in a drive; known: SpaceKnife's own rules say so; pack: this extension pack does;
+//       else it is only the model's idea
 //       of: what a row that is no place stands for: { in?, query?, class?, after?, before?, min?, max? }, of
 //       the folder `in`, or the whole scan, what fits it all; times in seconds, sizes in bytes
 
@@ -178,9 +179,9 @@ async function whereHomeIs(places, ask) {
   if (ask.home === undefined) {
     ask.home = null;
     const win = onWindows(plain[0]);
-    const usual = win ? plain.map((p) => `${p.slice(0, 2)}\\Users`) : ["/home", "/Users", "/"];
+    const usual = win ? plain.map((p) => `${p.slice(0, 2)}\\Users`) : ["/home", "/Users", "/var/home", "/"]; // (/var/home: Fedora's immutable editions)
     const top = (await ask("describe", { top: 1 })).path;
-    for (const path of [...new Set([...usual, top, ...plain])].filter((p) => p && !folded(p)).slice(0, 6)) {
+    for (const path of [...new Set([...usual, top, ...plain])].filter((p) => p && !folded(p)).slice(0, 7)) {
       const said = await ask("list_children", { path, limit: 500 }).catch((e) => {
         if (e?.name === "AbortError" || e?.gone) throw e;
         return null; // (not in this scan)
@@ -211,6 +212,10 @@ export function once(items) {
     return true;
   });
 }
+
+/** What could be cleaned up, by who says so: `[null, SpaceKnife's own], [extension pack, its], …` */
+const bySayer = (rows) => [null, ...new Set(rows.map((r) => r.pack).filter(Boolean))].map((pack) => [pack, rows.filter((r) => (r.pack ?? null) === pack)]).filter(([, some]) => some.length);
+const packSays = (name) => t("扩展包「{name}」说能清理的", { name });
 
 /** Whether the rows can be added up: made of places, none of which is in two of them. */
 function apart(rows) {
@@ -256,9 +261,11 @@ async function source(d, ask, { mark, measure, scan_id, now }) {
   }
   if (d.from === "cleanup") {
     const said = await ask("cleanup_candidates", { path, limit: 200 });
-    const rows = once(said.candidates ?? []).map((c) => ({ ...row(said.under)(c), note: c.from_extension_pack ? t("扩展包「{name}」说是「{what}」", { name: c.from_extension_pack, what: c.what }) : c.what }));
-    if (name && rows.length) return { rows: [{ name, named: true, group: true, scan: scan_id, value: sum(rows), parts: rows.flatMap((r) => r.parts).sort((a, b) => b.value - a.value) }], total: sum(rows), under: said.under, ...(said.count > rows.length && { missed: { shown: rows.length, of: said.count } }) };
-    return { rows, total: said.more && !files ? said.size_on_disk : sum(rows), under: said.under, count: said.count };
+    const rows = once(said.candidates ?? []).map((c) => ({ ...row(said.under)(c), note: c.from_extension_pack ? t("扩展包「{name}」说是「{what}」", { name: c.from_extension_pack, what: c.what }) : c.what, ...(c.from_extension_pack && { pack: c.from_extension_pack }) }));
+    const packs = rows.some((r) => r.pack);
+    // (what others say can go never counts as what SpaceKnife knows)
+    if (name && rows.length) return { rows: bySayer(rows).map(([pack, some]) => ({ ...(pack ? { pack, name: packSays(pack) } : { name, named: true }), group: true, scan: scan_id, value: sum(some), parts: some.flatMap((r) => r.parts).sort((a, b) => b.value - a.value) })), packs, total: sum(rows), under: said.under, ...(said.count > rows.length && { missed: { shown: rows.length, of: said.count } }) };
+    return { rows, packs, total: said.more && !files ? said.size_on_disk : sum(rows), under: said.under, count: said.count };
   }
   if (d.from === "kinds") {
     const said = await folder();
@@ -476,7 +483,7 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
   if (bad.length && (!got.length || (mark === "waterfall" && bad[0] === data[0]))) return wrong(skipped.map((x) => x.why).join("; "), less(bad));
   const one = got.length === 1 ? got[0] : null;
   const change = !!one?.change;
-  const out = { mark, title: words(p.title), measure: change ? "change" : measure, ...(one?.axis && { axis: one.axis }), from: got.map((g) => ({ from: g.d.from, path: g.under, ...(g.d.query && { query: words(g.d.query, 200) }) })), grouped: false, estimated: false };
+  const out = { mark, title: words(p.title), measure: change ? "change" : measure, ...(one?.axis && { axis: one.axis }), from: got.map((g) => ({ from: g.d.from, path: g.under, ...(g.packs && { packs: true }), ...(g.d.query && { query: words(g.d.query, 200) }) })), grouped: false, estimated: false };
   const groups = list(p.groups).filter((g) => g && words(g.name) && list(g.match).length).slice(0, MOST.groups);
   const restOf = typeof p.rest_of === "string";
   let rows = got.flatMap((g) => g.rows);
@@ -537,8 +544,11 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
       rows = totals;
     }
   }
-  const sure = !out.estimated && apart(rows);
-  if (mark !== "capacity") out.total = one ? (one.total ?? rows[0]?.value) : sure ? sum(rows) : undefined;
+  // (one of them may hold the others, when it isn't known where `~` is)
+  const spots = rows.flatMap((r) => r.parts ?? []);
+  const blurred = !told && spots.some((x) => folded(x.path)) && spots.some((x) => !folded(x.path));
+  const sure = !out.estimated && !blurred && apart(rows);
+  if (mark !== "capacity") out.total = one && !(blurred && one.d.from === "cleanup") ? (one.total ?? rows[0]?.value) : sure ? sum(rows) : undefined;
 
   if (restOf) {
     if (!got.every((g) => g.d.from === "total") || !["strip", "bars", "tree"].includes(mark)) return wrong("rest_of goes with totals, in a strip, bars or tree");
@@ -754,9 +764,13 @@ async function inDrive(got, ask, wrong, less) {
   for (const g of got) {
     if (g.d.from === "total") rows.push({ ...g.rows[0], ...(g.d.minus === true && { away: true }) });
     else if (g.rows.length) {
-      const parts = g.rows.flatMap((r) => r.parts).sort((a, b) => b.value - a.value);
-      rows.push({ known: true, name: t("认得出、能清理的"), ...(g.rows[0].named && { name: g.rows[0].name, named: true }), group: true, away: true, scan: g.rows[0].scan, value: sum(parts), parts });
-      cut = g.missed ?? (g.count > parts.length ? { shown: parts.length, of: g.count } : null);
+      let shown = 0;
+      for (const [pack, some] of bySayer(g.rows)) {
+        const parts = some.flatMap((r) => r.parts).sort((a, b) => b.value - a.value);
+        rows.push({ ...(pack ? { pack, name: packSays(pack) } : { known: true, name: t("认得出、能清理的"), ...(some[0].named && { name: some[0].name, named: true }) }), group: true, away: true, scan: some[0].scan, value: sum(parts), parts });
+        shown += parts.length;
+      }
+      cut = g.missed ?? (g.count > shown ? { shown, of: g.count } : null);
     }
   }
   const loose = rows.find((r) => !r.parts);
@@ -797,7 +811,8 @@ function taken(got, wrong, lies) {
   const most = away.some((r) => r.named) ? 10 : 6;
   if (away.length > most) {
     const more = away.slice(most - 1);
-    away = [...away.slice(0, most - 1), { name: t("其余"), value: sum(more), group: true, scan: more[0].scan, parts: more.flatMap((r) => r.parts).sort((a, b) => b.value - a.value) }];
+    const packs = [...new Set(more.map((r) => r.pack).filter(Boolean))];
+    away = [...away.slice(0, most - 1), { name: t("其余"), value: sum(more), group: true, scan: more[0].scan, parts: more.flatMap((r) => r.parts).sort((a, b) => b.value - a.value), ...(packs.length && { note: t("里面有扩展包「{names}」说的，SpaceKnife 不认得", { names: packs.join(t("、")) }) }) }];
   }
   const left = start.value - sum(away);
   if (left < 0) return wrong("more is taken away than there is");
@@ -943,7 +958,7 @@ export function nameOfPanel(p) {
   if (["heat", "flow"].includes(p.mark) || from === "kinds") return t("各是哪类文件");
   if (from === "changes") return t("变了多少");
   if (from === "files") return t("最大的文件");
-  if (from === "cleanup") return t("能清理的");
+  if (from === "cleanup") return p.from[0].packs ? t("SpaceKnife 或扩展包说能清理的") : t("能清理的");
   return p.grouped || p.rows.some((r) => r.named) ? t("用在哪些事情上") : t("各占多少");
 }
 
@@ -955,6 +970,7 @@ export function fromOf(p, known = null) {
     files: (f) => t("{folder} 里最大的文件", f),
     matches: (f) => t("{folder} 里符合过滤式「{query}」的", f),
     cleanup: (f) => t("{folder} 里认得出、能清理的", f),
+    packs: (f) => t("{folder} 里 SpaceKnife 认得的，和扩展包说能清理的", f),
     kinds: (f) => t("{folder}，按类别", f),
     ages: (f) => t("{folder}，按多久没改过", f),
     sizes: (f) => (f.query ? t("{folder} 里符合过滤式「{query}」的，按文件大小", f) : t("{folder}，按文件大小", f)),
@@ -964,7 +980,7 @@ export function fromOf(p, known = null) {
     rest: (f) => t("「其余」是 {folder} 里剩下的", f),
     drive: (f) => t("{folder} 有多大、还空着多少，是画图时查的", f),
   };
-  const all = p.from.filter((f) => words[f.from]).map((f) => words[f.from]({ folder: known && f.path && samePath(f.path, known) ? lastOf(f.path) : (f.path ?? ""), query: f.query ?? "" }));
+  const all = p.from.filter((f) => words[f.from]).map((f) => (f.packs ? words.packs : words[f.from])({ folder: known && f.path && samePath(f.path, known) ? lastOf(f.path) : (f.path ?? ""), query: f.query ?? "" }));
   return [...new Set(all)].slice(0, 6).join(t("；"));
 }
 
@@ -983,8 +999,9 @@ export function cutOf(p) {
 /** What would be free in a drive without all that could go; null where nothing could. */
 export const freed = (p) => (p.mark === "capacity" && p.rows.some((r) => r.away) ? p.free.value + sum(p.rows.filter((r) => r.away)) : null);
 
-/** That in words. What the model picked is not called ready to be cleaned up: nobody but it says so. */
-export const freedWords = (p) => (p.rows.every((r) => !r.away || r.known) ? t("能清理的都清掉的话，空着的大约是 {size}。", { size: amount(p, freed(p)) }) : t("模型标出来的这几项都清掉的话，空着的大约是 {size}。能不能清，要你自己看。", { size: amount(p, freed(p)) }));
+/** That in words. What the model picked, or an extension pack, is not called ready to be cleaned up:
+ *  nobody but they say so. */
+export const freedWords = (p) => (p.rows.every((r) => !r.away || r.known) ? t("能清理的都清掉的话，空着的大约是 {size}。", { size: amount(p, freed(p)) }) : p.rows.every((r) => !r.away || r.known || r.pack) ? t("标出来的都清掉的话，空着的大约是 {size}。里面有的只是扩展包说能清，SpaceKnife 不认得，要你自己看。", { size: amount(p, freed(p)) }) : t("模型标出来的这几项都清掉的话，空着的大约是 {size}。能不能清，要你自己看。", { size: amount(p, freed(p)) }));
 
 /** The rows of a panel with what stands beside them: `{ name, value, share, bytes, row?, what? }`; `what`:
  *  "rest" or "free", which is no row. */

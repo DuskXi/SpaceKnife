@@ -64,12 +64,12 @@ const CASES = {
     const p = await open("claude", { places: { claude: { host: "api.anthropic.com", reach: "public" } }, settings: { models: { claude: "claude-sonnet-5-6" } } });
     fake.answer = () => ({ text: "好", usage: { input: 10_000, output: 1000 } });
     p.ask("在吗");
-    await until(() => /claude-sonnet-5-6 · 读了 10,000 词元 · 写了 1,000 词元.*约 \$0\.011/.test(p.text(".answer .end")), "回答下面");
-    assert.match(p.all(".cost")[0].getAttribute("title"), /没缓存的输入 40，从缓存读 9,900，写进缓存 60，输出 1,000 词元.*\n按 \d{4}-\d\d-\d\d 的价目表算，以服务商的账单为准/);
+    await until(() => /claude-sonnet-5-6 · 读了 10,000 token · 写了 1,000 token.*约 \$0\.011/.test(p.text(".answer .end")), "回答下面");
+    assert.match(p.all(".cost")[0].getAttribute("title"), /没缓存的输入 40，从缓存读 9,900，写进缓存 60，输出 1,000 token.*\n按 \d{4}-\d\d-\d\d 的价目表算，以服务商的账单为准/);
     assert.match(p.text(".num"), /11k \/ .* · 约 \$0\.011/);
     p.click("设置");
     await until(() => /合计约 \$0\.011/.test(p.text(".spent")), "这个月");
-    assert.match(p.text(".spent"), /claude-sonnet-5-6api\.anthropic\.com约 \$0\.0111 次请求，11k 词元/);
+    assert.match(p.text(".spent"), /claude-sonnet-5-6api\.anthropic\.com约 \$0\.0111 次请求，11k token/);
     // 自己填价
     await until(() => p.all("input[aria-label='输入']").length, "价格");
     assert.deepEqual(["输入", "输出", "从缓存读", "写进缓存"].map((n) => p.all(`input[aria-label='${n}']`)[0].getAttribute("placeholder")), ["2", "10", "0.1", "2.5"]);
@@ -367,7 +367,7 @@ const CASES = {
     assert.match(text(), /一次最多看 32\.8k[^]*模型最多 1M。[^]*Ollama 现在按 32\.8k 载入；这里可以设得更长/);
     assert.match(text(), /加上模型本身的 34\.4 GB，一共大约 37\.0 GB。你的显卡上次大约放下了 22\.0 GB，光是模型就放不下/);
     assert.match(text(), /上下文各要多少：32k 约 2\.6 GB、128k 约 10\.4 GB、256k 约 20\.8 GB/);
-    const box = p.all('input[aria-label="上下文长度（词元）"]')[0];
+    const box = p.all('input[aria-label="上下文长度（token）"]')[0];
     assert.equal(box.getAttribute("max"), "1048576");
     box.value = "262144";
     box.dispatchEvent(new p.window.Event("change", { bubbles: true }));
@@ -398,14 +398,14 @@ const CASES = {
     await p.idle();
     clearInterval(watch);
     const all = [...seen.now].join("\n");
-    assert.match(all, /在读 ≈[\d,]+ 词元/);
+    assert.match(all, /在读 ≈[\d,]+ token/);
     assert.match(all, /在查/);
-    assert.match(all, /在写 · 每秒约 [\d,]+ 词元 · 写了约 \d+/);
-    assert.ok(seen.think.size >= 3 && [...seen.think].some((x) => /每秒约 [\d,]+ 词元/.test(x)), [...seen.think].slice(0, 5).join(" | "));
+    assert.match(all, /在写 · 每秒约 [\d,]+ token · 写了约 \d+/);
+    assert.ok(seen.think.size >= 3 && [...seen.think].some((x) => /每秒约 [\d,]+ token/.test(x)), [...seen.think].slice(0, 5).join(" | "));
     assert.ok(seen.ring.size >= 6, [...seen.ring].slice(0, 9).join(" | "));
     // 答完：不再动，写明读和写，点开看每一步
     assert.equal(p.all(".live:not([hidden])").length, 0);
-    assert.match(p.text(".answer .end"), /2 步 · 读了 [\d,]+ 词元 · 写了 [\d,]+ 词元 · 平均每秒 [\d,.]+ 词元/);
+    assert.match(p.text(".answer .end"), /2 步 · 读了 [\d,]+ token · 写了 [\d,]+ token · 平均每秒 [\d,.]+ token/);
     assert.equal(p.all(".steps").length, 0);
     p.click(p.all(".took").at(-1));
     assert.match(p.text(".steps"), /第 1 步读 [\d,]+[^]*写 [\d,]+[^]*第 2 步/);

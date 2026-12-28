@@ -74,12 +74,12 @@ export function explain(p, by) {
     case "full":
       return of(
         t("这个对话装不下了"),
-        p.limit ? t("模型一次最多看 {limit} 词元，这次要发的已经超过了。把前面的内容压缩成一份摘要就能接着问；原来的对话还留在这里给你看。", { limit: short(p.limit) }) : t("要发的内容超过了模型一次能看的长度。把前面的内容压缩成一份摘要就能接着问；原来的对话还留在这里给你看。"),
+        p.limit ? t("模型一次最多看 {limit} token，这次要发的已经超过了。把前面的内容压缩成一份摘要就能接着问；原来的对话还留在这里给你看。", { limit: short(p.limit) }) : t("要发的内容超过了模型一次能看的长度。把前面的内容压缩成一份摘要就能接着问；原来的对话还留在这里给你看。"),
         "summarise",
         "new",
       );
     case "too_small":
-      return of(t("上下文太短，一个问题都装不下"), t("现在设的是 {limit} 词元，光是工具的说明和问题就要 {used}。把上下文设长一些，或者换一个模型。", { limit: short(p.limit ?? 0), used: short(p.used ?? 0) }), "settings", "retry");
+      return of(t("上下文太短，一个问题都装不下"), t("现在设的是 {limit} token，光是工具的说明和问题就要 {used}。把上下文设长一些，或者换一个模型。", { limit: short(p.limit ?? 0), used: short(p.used ?? 0) }), "settings", "retry");
     case "too_large":
       return of(t("回答太长，收不下了"), t("一次回答最多 32 MB。"), "retry");
     case "too_many":

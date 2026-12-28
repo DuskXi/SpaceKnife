@@ -62,7 +62,7 @@ export function chartOf(name, args, said) {
   else if (name === "cleanup_candidates" && !args.offset) {
     const all = said.candidates ?? [];
     const rows = largest(all.map((x) => ({ ...row(said.under)(x), note: x.from_extension_pack ? t("扩展包「{name}」说是「{what}」", { name: x.from_extension_pack, what: x.what }) : x.what }))).slice(0, ROWS);
-    c = { kind: "ranking", of: "cleanup", path: said.under, scan, total: said.size_on_disk, count: said.count, rows };
+    c = { kind: "ranking", of: "cleanup", ...(all.some((x) => x.from_extension_pack) && { packs: true }), path: said.under, scan, total: said.size_on_disk, count: said.count, rows };
   } else if (name === "find" && !args.offset && args.sort !== "name") {
     const rows = largest((said.results ?? []).map(row(said.under))).slice(0, ROWS);
     c = { kind: "ranking", of: "query", query: said.query, path: said.under, scan, total: said.matching_size_on_disk, count: said.matching_files, rows };
@@ -168,7 +168,7 @@ export function titleOf(c) {
   if (c.kind === "types") return t("{name} 里是哪些文件", { name });
   if (c.kind === "age") return t("{name} 里的文件多久没改过", { name });
   if (c.kind === "changes") return t("{name} 里变大和变小的", { name });
-  if (c.of === "cleanup") return t("{name} 里认得出、能清理的", { name });
+  if (c.of === "cleanup") return c.packs ? t("{name} 里 SpaceKnife 认得的，和扩展包说能清理的", { name }) : t("{name} 里认得出、能清理的", { name });
   if (c.of === "query") return t("{name} 里符合过滤式「{query}」的", { name, query: c.query.length > 60 ? `${c.query.slice(0, 60)}…` : c.query });
   return c.of === "files" ? t("{name} 里最大的文件", { name }) : t("{name} 里最大的", { name });
 }

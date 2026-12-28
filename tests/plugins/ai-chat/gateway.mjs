@@ -5,7 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
 
 const UPSTREAM = "https://api.anthropic.com";
-/** 每百万词元的价钱（美元，2026-12-28）。Haiku 一次提示超过 10 万词元时贵 5 倍。 */
+/** 每百万 token 的价钱（美元，2026-12-28）。Haiku 一次提示超过 10 万 token 时贵 5 倍。 */
 const PRICES = [
   [/haiku/, { input: 0.1, output: 0.5, read: 0.01, write: 0.125, long: 5 }],
   [/sonnet/, { input: 2, output: 10, read: 0.1, write: 2.5, long: 1 }],

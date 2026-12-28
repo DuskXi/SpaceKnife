@@ -135,7 +135,7 @@ export class Composer {
   usage(used, cost, busy) {
     const part = used?.limit ? Math.min(1, used.tokens / used.limit) : 0;
     const words = used ? [`${used.exact ? "" : "≈"}${short(used.tokens)} / ${short(used.limit)}`, cost].filter(Boolean).join(" · ") : "";
-    const meaning = used ? (used.exact ? t("模型这次看了和写了多少，一共能装多少（词元）") : t("估计的用量，一共能装多少（词元）")) + (cost ? `\n${t("后面是这个对话到现在的花费，连同重新回答过的和压缩。")}` : "") : "";
+    const meaning = used ? (used.exact ? t("模型这次看了和写了多少，一共能装多少（token）") : t("估计的用量，一共能装多少（token）")) + (cost ? `\n${t("后面是这个对话到现在的花费，连同重新回答过的和压缩。")}` : "") : "";
     const there = used?.tokens > 0;
     this.gauge.hidden = !there;
     if (!there) return (this.made.hidden = true), part;
