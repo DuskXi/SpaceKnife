@@ -14,7 +14,7 @@ import { workFolder, writer } from "./tree.mjs";
 const BIG = 1_200_000;
 const skip = !findBrowser() && "没有浏览器";
 const ODD = ["a & !b; (c) #1", "x'y%20[z]", "App", "App2", "多字节 é \u202egnp", `long${"x".repeat(150)}`];
-let work, disk, tools, few, many, odd, all;
+let work, disk, tools, few, many, odd, all, busy;
 const pages = [];
 let opened = 0;
 const start = async (o) => {
@@ -65,7 +65,14 @@ before(async () => {
     f(`home/lenny/code/${name}/target/CACHEDIR.TAG`, 10, 201);
     f(`home/lenny/code/${name}/target/debug/a.rlib`, BIG, 201);
   }
-  [few, many, odd, all] = [await scan("few"), await scan("many"), await scan("odd"), await scan("home")];
+  // 产物里有一百多个文件比源码新：源码的日期要另外问
+  for (let i = 0; i < 14; i++) {
+    f(`busy/app${i}/package.json`, 10, 201);
+    f(`busy/app${i}/yarn.lock`, 10, 201);
+    f(`busy/app${i}/node_modules/big.js`, BIG, 5);
+    for (let k = 0; k < 110; k++) f(`busy/app${i}/node_modules/x/${k}.js`, 1, 5);
+  }
+  [few, many, odd, all, busy] = [await scan("few"), await scan("many"), await scan("odd"), await scan("home"), await scan("busy")];
   // 一秒最多约 30 次调用，这一页要十几秒：先在后面载入，别的测试接着跑，最后才用它
   slow = open({ scan: many });
   slow.catch(() => {});
@@ -224,6 +231,27 @@ test("DC-44 范围是用户文件夹外面的一层（在盘的最上层按「�
     const page = await open({ scan: all, change, command: "folder", look: hide({ folder }) });
     assert.deepEqual(await names(page), ["one", "two"], await page.eval(`document.querySelector(".news").innerText`));
   }
+});
+
+test("DC-45 导出的清单：没有滚到过的行，源码上次改动也要有", { skip }, async () => {
+  const page = await open({ scan: busy, size: "500,420" });
+  await later(1500); // 看得到的那几行都问完
+  await page.eval(`document.querySelector('[title="把现在的列表存成 CSV"]').click()`);
+  for (let i = 0; i < 100 && !page.saved.length; i++) await later(100);
+  const [head, ...lines] = page.saved[0].text.trim().split("\r\n").map((l) => l.split(","));
+  const at = head.findIndex((x) => x.includes("源码上次改动"));
+  assert.equal(lines.length, 14);
+  assert.equal(lines.filter((l) => !l[at]).length, 0, `${lines.filter((l) => !l[at]).length} 行是空的，看着像查不出来`);
+});
+
+test("DC-46 窄的页面：展开得快，后来问到的源码日期也要写进详情", { skip }, async () => {
+  // 源码的日期答得慢一点
+  const page = await open({ scan: busy, size: "500,900", change: async (name, args, go) => (name === "find" && args.sort === "modified" && /big|node_modules/.test(args.query) && (await later(1500)), go()) });
+  await page.eval(`(() => { const r = document.querySelector(".project"); r.querySelector(".head").click(); })()`);
+  await page.until(`document.querySelector(".project .parts li")`);
+  await page.until(`!document.querySelector(".project .when").innerText.includes("正在看")`);
+  await later(300);
+  assert.match(await page.eval(`document.querySelector(".project dl.about").innerText`), /源码上次改动/, "行上有了日期，展开的详情里没有");
 });
 
 test("DC-38 换到别的扫描以后，「整个扫描：甲」看的还是甲", { skip }, async () => {
