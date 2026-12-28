@@ -379,6 +379,18 @@ test("DC-56 还在查日期就存 CSV：补查先完，程序的进度条和「�
   assert.deepEqual([last[0], last[1]?.stop, last[1]?.bar], ["busy.set", true, true], "还在查，却说忙完了");
 });
 
+test("DC-57 报进度占查询的名额：一秒最多报四五次", { skip }, async () => {
+  // （v1.js 每发一条都扣一个名额，每秒只补 30 个。按时间算，不按占查询的几分之几：机器慢的时候查得少，报得不少。
+  // 以后程序不让进度占名额了，这条就可以去掉）
+  let [asked, told] = [0, 0];
+  await start({ scan: many, busy: true, heard: (m) => (m.call === "tools.call" && asked++, m.call === "busy.set" && told++) });
+  for (let i = 0; i < 600 && asked < 70; i++) await later(50); // 头几秒搜整个扫描，没有什么可报；然后一个一个核对
+  told = 0;
+  await later(5000);
+  assert.ok(told > 5, `对照：一直在报，${told} 次`);
+  assert.ok(told <= 30, `5 秒里报了 ${told} 次`);
+});
+
 test("DC-38 换到别的扫描以后，「整个扫描：甲」看的还是甲", { skip }, async () => {
   const page = await open({ scan: few });
   // 用户去看另一个扫描的标签，再回来：列表还是之前那个，下拉框里也写着它的名字
