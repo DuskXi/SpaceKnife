@@ -13,8 +13,11 @@ import { cloudIn, workFolder, writer } from "./tree.mjs";
 const skip = !findBrowser() && "没有浏览器";
 let work, disk, tools, scan;
 const pages = [];
+let opened = 0;
+/** 同时最多开两个浏览器：再开就先关最早的。 */
 const start = async (o) => {
-  const page = await openPage({ tools, scan, home: join(work.dir, `b${pages.length}`), ...o });
+  while (pages.length > 1) await pages.shift().close();
+  const page = await openPage({ tools, scan, home: join(work.dir, `b${++opened}`), ...o });
   pages.push(page);
   return page;
 };
@@ -86,22 +89,22 @@ test("眼前没有扫描：只有一个开着就直接看它，有几个就让�
   await tools.call("close_scan", { scan_id: other.scan_id });
 });
 
-test("看的那个扫描关掉了，只剩另一个：重新查时看整个新的，不拿旧的文件夹去找", { skip }, async () => {
+test("看的那个扫描关掉了，只剩另一个：重新查时看整个新的，不拿旧的文件夹去找；还开着就还是它", { skip }, async () => {
   const other = await tools.call("scan", { paths: [join(disk, "cloud")] });
   const page = await start({ look: { scan_id: other.scan_id, folder: join(disk, "cloud", "notes") }, command: "folder" });
   await page.ready();
   assert.equal(await page.eval(`document.querySelector(".top select").value`), join(disk, "cloud", "notes"));
   await tools.call("close_scan", { scan_id: other.scan_id });
   page.context.scan = { scan_id: scan.scan_id, folder: join(disk, "here"), selected: "" };
-  // （现在这个扫描的文件夹 here 不含刚才的 cloud\notes，但扫描含：照样看它）
   await page.press("重新查");
   await page.ready();
-  assert.deepEqual(await page.eval(`[...document.querySelectorAll(".project .name")].map((e) => e.innerText)`), ["notes"]);
+  assert.deepEqual((await page.eval(`[...document.querySelectorAll(".project .name")].map((e) => e.innerText)`)).sort(), ["app", "notes"]);
   const here = await tools.call("scan", { paths: [join(disk, "here")] });
   page.context.scan = { scan_id: here.scan_id, folder: join(disk, "here"), selected: "" };
   await page.press("重新查");
   await page.ready();
-  assert.deepEqual(await page.eval(`[...document.querySelectorAll(".project .name")].map((e) => e.innerText)`), ["app"]);
+  assert.equal(await page.eval(`document.querySelectorAll(".project").length`), 2, "用户去看了别的扫描：重新查的还是列着的这个");
+  assert.doesNotMatch(await page.eval(`document.querySelector(".top").innerText`), /当前文件夹/, "那个文件夹是别的扫描的");
   await tools.call("close_scan", { scan_id: here.scan_id });
 });
 

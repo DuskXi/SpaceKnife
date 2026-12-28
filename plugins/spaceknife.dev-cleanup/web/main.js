@@ -7,7 +7,7 @@ import { byKind, choose, isIdle, NO_FILTER, steady } from "./core/choose.js";
 import { cachesAsCsv, listAsCsv } from "./core/csv.js";
 import { setLanguage, size, t } from "./core/i18n.js";
 import { look, NO_DATES, SMALLEST } from "./core/look.js";
-import { isInside, nameOf, parentOf } from "./core/paths.js";
+import { nameOf, parentOf } from "./core/paths.js";
 import { placeText } from "./core/words.js";
 import { chartsView, colourOf, daysText, rangeText } from "./ui/charts.js";
 import { detailOf, shortName } from "./ui/detail.js";
@@ -120,15 +120,17 @@ function drawSwitch(what = ui.beside.dataset.shows) {
 }
 
 function drawTop() {
-  const here = context?.scan?.folder;
+  // (a folder of another scan is none of this one: the user may be looking at that now)
+  const here = !scan || context?.scan?.scan_id === scan.scan_id ? context?.scan?.folder : null;
+  const id = scan?.scan_id ?? context?.scan?.scan_id;
   // (which one: where the page has a tab of its own the picture of it isn't in sight)
   const options = [[null, scan ? t("整个扫描：{name}", { name: scanName(scan) }) : t("整个扫描")]];
   if (here) options.push([here, t("当前文件夹：{name}", { name: visible(nameOf(here)) })]);
   if (under && under !== here) options.push([under, visible(nameOf(under))]);
   ui.top.hidden = !context?.scan && !scan;
   fill(ui.top,
-    pick(t("看哪里"), options, under, start, "always-list"),
-    working ? iconButton("stop", t("停止"), () => working.abort(), null, t("停止")) : iconButton("refresh", t("重新查"), () => start(under), null, t("重新查")),
+    pick(t("看哪里"), options, under, (where) => start(where, id), "always-list"),
+    working ? iconButton("stop", t("停止"), () => working.abort(), null, t("停止")) : iconButton("refresh", t("重新查"), () => start(under, id), null, t("重新查")),
     iconButton("save", t("把现在的列表存成 CSV"), save, { disabled: !result }, t("存成 CSV")));
 }
 
@@ -300,9 +302,9 @@ function drawSoon() {
 
 // ------------------------------------------------------------------ what it does
 
-/** Looks through a scan, or a folder of it (`where`). `which`: the scan's id; without one the scan the user
- *  is looking at, or else the one that was looked through before. */
-async function start(where, which = null) {
+/** Looks through a scan, or a folder of it (`where`). `which`: the scan's id; without one (and then without a
+ *  folder) the scan the user is looking at, or else the one that was looked through before. */
+async function start(where = null, which = null) {
   working?.abort();
   const mine = (working = new AbortController());
   const { signal } = mine;
@@ -320,8 +322,9 @@ async function start(where, which = null) {
     for (const draw of [drawTop, drawTabs, drawSide, drawList, charts.draw, drawDetail]) draw();
     scan = await finishedScan(signal, which ?? context.scan?.scan_id ?? scan?.scan_id);
     if (!scan) return;
-    // (a folder of the scan before this one)
-    if (!scan.roots.some((r) => under === r || (under && isInside(under, r)))) under = null;
+    // The folder was one of a scan that is closed now. (Paths don't say it: the user's own folder may be
+    // written as `~` in one and not in the other.)
+    if (scan.scan_id !== which) under = null;
     drawTop();
     if (page.snapshot()) Object.assign(filter, { idle: 0, until: Infinity });
     await basket.read();
@@ -372,7 +375,7 @@ async function start(where, which = null) {
   }
 }
 
-const sayFailed = (e) => say(t(e.code === "PERMISSION_DENIED" ? "没有看扫描的权限：在设置的「插件」页里打开它。" : "没有查完：{why}", { why: e.message }), h("button", { type: "button", class: "ghost", onclick: () => start(under) }, t("再试一次")));
+const sayFailed = (e) => say(t(e.code === "PERMISSION_DENIED" ? "没有看扫描的权限：在设置的「插件」页里打开它。" : "没有查完：{why}", { why: e.message }), h("button", { type: "button", class: "ghost", onclick: () => start(under, scan?.scan_id) }, t("再试一次")));
 
 /** Nothing more will come: what there is to know about what did. `failed`: why not all of it did; `stopped`:
  *  because the user said so. */
@@ -454,9 +457,9 @@ async function command({ id }) {
     // (a file was selected: the folder it is in)
     if (id === "selected" && where && (await sk.tools.call("describe", { scan_id, path: where, top: 0 })).kind !== "dir") where = parentOf(where);
   } catch {
-    return say(t("选中的已经不在扫描里了，可能刚被删掉。"), h("button", { type: "button", class: "ghost", onclick: () => start(null) }, t("看整个扫描")));
+    return say(t("选中的已经不在扫描里了，可能刚被删掉。"), h("button", { type: "button", class: "ghost", onclick: () => start(null, scan_id) }, t("看整个扫描")));
   }
-  await start(where);
+  await start(where, scan_id);
 }
 
 /** All of the page anew: the language changed, or the room it has. */

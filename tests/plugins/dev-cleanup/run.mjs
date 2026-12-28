@@ -46,8 +46,11 @@ const switchTo = (title) =>
     const r = t.getBoundingClientRect();
     for (const type of ["pointerdown", "pointerup", "click"]) t.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, isPrimary: true, clientX: r.left + 20, clientY: r.top + 10 }));
   })()`);
+/** 面板离开原处以后，主界面半秒里不收点击和按键（docs/plugins.md 第 5.3 节）：等过去。 */
+const leave = () => sleep(700);
 /** 在命令面板里写几个字，按回车。 */
 async function palette(text) {
+  await leave();
   await app.main.eval(`window.focus()`);
   await app.main.key("k", { code: "KeyK", vk: 75, modifiers: 2 });
   await until(() => app.main.eval(`!!document.activeElement?.matches("input")`), "命令面板");
@@ -175,9 +178,9 @@ const STEPS = {
     await put(false);
     await until(async () => !(await foot()).includes("等你回答"), "第二次也答了");
     await ui.click("放进删除篮");
-    await until(() => ui.has("程序几分钟内不再问"), "说为什么没有放、怎么办");
+    await until(() => ui.has("过几分钟可以再按"), "说怎么办");
     const said = await ui.text(".news");
-    check((await basket()).length === 0 && (await foot()).includes("选了 1 项") && !/the user/.test(said), "说过两次「不放」再按：说清楚原因和怎么办，勾还在");
+    check((await basket()).length === 0 && (await foot()).includes("选了 1 项") && said.includes("没有同意") && !/the user/.test(said), "说过两次「不放」再按：说清楚原因和怎么办，勾还在");
     await ui.click("全部不选");
     await openProject("rust-tool");
     await ui.click(`[data-path=${JSON.stringify(under("code", "rust-tool", "target"))}]`);
@@ -280,6 +283,7 @@ const STEPS = {
     await ui.click("[data-w]");
     await until(async () => (await where()).selected === under("code", "web-app"), "选中 web-app");
     await app.main.eval(`document.querySelector(".plugin-panel [aria-label='显示详情栏，插件继续运行']").click()`);
+    await leave();
     await app.main.eval(`(document.querySelector("canvas")?.closest("[tabindex]") ?? document.querySelector("canvas")).focus()`);
     await app.main.key("Enter", { vk: 13, text: "\r" });
     await until(async () => (await where()).folder === under("code", "web-app"), "放大到 web-app");

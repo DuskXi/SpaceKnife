@@ -40,7 +40,7 @@ export async function openPage({ tools, scan, home, language = "zh-CN", look = {
   const profile = join(home, "browser");
   rmSync(profile, { recursive: true, force: true });
   mkdirSync(profile, { recursive: true });
-  const browser = spawn(findBrowser(), ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "--disable-background-networking", "--disable-component-update", "--disable-sync", `--window-size=${size}`, "about:blank"], { stdio: "ignore" });
+  const browser = spawn(findBrowser(), ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "--disable-background-networking", "--disable-component-update", "--disable-sync", `--window-size=${size}`, ...(process.env.SK_GPU_ARGS?.split(" ").filter(Boolean) ?? []), "about:blank"], { stdio: "ignore" });
   const gone = new Promise((r) => browser.once("exit", r));
   const portFile = join(profile, "DevToolsActivePort");
   for (let i = 0; !existsSync(portFile) && i < 200; i++) await sleep(50);

@@ -6,9 +6,6 @@ import { h, visible } from "./ui/dom.js";
 
 /** The program lets a plugin have this many items in it. */
 export const MOST_IN_BASKET = 200;
-/** Why the program refuses, unasked, what the user said no to twice in the last minutes (crates/sk-server/
- *  src/plugins/stage.rs). TODO: a code instead of these words, once it gives one. */
-const SAID_NO = /^the user was asked/;
 
 /** @param o `say(text, …more)` tells the user something; `changed()`: what is in it, or whether the program is
  *  asking, has changed */
@@ -43,13 +40,13 @@ export function basketOf({ say, changed }) {
         if (r.basket) basket.items = r.basket.items;
         const refused = r.refused ?? [];
         const covered = Math.max(r.merged ?? 0, r.already_covered ?? 0); // (two names for the same)
-        const saidNo = refused.some((x) => SAID_NO.test(x.reason));
-        const why = [...refused.map((x) => [x.path, SAID_NO.test(x.reason) ? t("你选过两次「不放」") : x.reason]), ...(r.not_in_scan ?? []).map((p) => [p, t("已经不在扫描里了")])];
+        // (the reasons are the program's, in the user's language: that they said no twice just now, for one)
+        const why = [...refused.map((x) => [x.path, x.reason]), ...(r.not_in_scan ?? []).map((p) => [p, t("已经不在扫描里了")])];
         say(
           [
             r.added > 0 ? t("放进删除篮 {n} 项。去那里看一遍，再决定删不删。", { n: r.added }) : t("没有新放进去的。"),
             covered > 0 && t("另有 {n} 项已经在删除篮里了。", { n: covered }),
-            saidNo && t("选过两次「不放」的，程序几分钟内不再问，直接当作不放。过几分钟再按，或者在视图里自己把它放进删除篮。勾都还在。"),
+            refused.length > 0 && t("没有放进去的都还勾着：过几分钟可以再按，或者在视图里自己把它放进删除篮。"),
           ].filter(Boolean).join(" "),
           why.length > 0 && h("details", { open: true }, h("summary", null, t("{n} 项没有放进去", { n: why.length })), h("ul", null, why.map(([path, reason]) => h("li", null, h("code", null, visible(path)), ` ${reason}`)))),
         );

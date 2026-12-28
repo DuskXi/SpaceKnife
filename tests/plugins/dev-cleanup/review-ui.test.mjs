@@ -170,7 +170,7 @@ test("DC-29 刚说过「不放」又按一次：程序不再问，要说清为�
   const page = await open(asks((paths) => {
     if (++n === 1) declined();
     // crates/sk-server/src/plugins/stage.rs：5 分钟内再要同样的，不问就拒绝
-    return { added: 0, merged: 0, already_covered: 0, refused: paths.map((path) => ({ path, reason: "the user was asked a moment ago and does not want it there" })), basket: { items: [] } };
+    return { added: 0, merged: 0, already_covered: 0, refused: paths.map((path) => ({ path, reason: "用户刚才两次没有同意放它" })), basket: { items: [] } };
   }));
   await page.eval(`${row("tool")}.querySelector("[data-path]").click()`);
   await page.press("放进删除篮");
@@ -178,7 +178,7 @@ test("DC-29 刚说过「不放」又按一次：程序不再问，要说清为�
   await page.press("放进删除篮");
   await page.until(`document.querySelector(".news").innerText.includes("没有放进去")`);
   const said = await news(page);
-  assert.doesNotMatch(said, /the user was asked/, `中文界面里是一句英文：${said}`);
+  assert.match(said, /过几分钟可以再按[^]*用户刚才两次没有同意放它/, `没有说怎么办：${said}`);
   assert.equal(await ticked(page), 1, "没有放进去，勾却没有了");
 });
 

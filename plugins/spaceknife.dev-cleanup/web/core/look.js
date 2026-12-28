@@ -19,6 +19,7 @@ import { holds, recognise } from "./recognise.js";
 
 /** Smaller folders are left out, and the page says so: thousands of them would hide the large ones. */
 export const SMALLEST = 1 << 20;
+
 /** The names SpaceKnife's own rules know (crates/sk-core/src/insights/builtin.toml). A folder with one
  *  of them that `cleanup_candidates` does not give is part of an installed program, or a rule of the
  *  user's keeps it. */
@@ -139,7 +140,7 @@ export async function look({ tools, scan, under = null, signal, step = () => {},
     };
 
     const seen = new Set();
-    let open = []; // what is none, or doubtful: projects may lie in it, a search gives the outermost only
+    const open = []; // what is none, or doubtful: projects may lie in it, a search gives the outermost only
     const consider = async (hit) => {
       if (isTaken(hit.path)) return say("check", 1);
       const is = await recognise(hit.path, listFor(hit.path));
@@ -157,8 +158,9 @@ export async function look({ tools, scan, under = null, signal, step = () => {},
       say("check", 0, rest.length);
       while (rest.length) {
         const waiting = new Set(rest.map((h) => h.path));
-        const inner = rest.filter((h) => lowerThan(h.path, waiting));
-        await each(rest.filter((h) => !inner.includes(h)).sort((a, b) => b.size_on_disk - a.size_on_disk), consider);
+        const [outer, inner] = [[], []];
+        for (const h of rest) (lowerThan(h.path, waiting) ? inner : outer).push(h);
+        await each(outer.sort((a, b) => b.size_on_disk - a.size_on_disk), consider);
         rest = inner.filter((h) => !lowerThan(h.path, recognised));
         say("check", inner.length - rest.length);
       }
