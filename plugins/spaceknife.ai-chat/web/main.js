@@ -210,14 +210,14 @@ async function finish(ids) {
 }
 
 /** Whether what is in a conversation may go to a place: not before the user could read that it does. */
-const mayGo = (c) => (to) => !newTo(c, to) || Date.now() - (shown.get(`${c.id} ${to.id}`) ?? Infinity) > READ;
+const mayGo = (c, alone = false) => (to, first = true) => (alone && first) || !newTo(c, to) || Date.now() - (shown.get(`${c.id} ${to.id}`) ?? Infinity) > READ;
 
 /** `title`: what the list calls the conversation, where the question itself says little. */
 function send(text, view, title = "") {
   if (going.has(chat.id)) return;
   const alone = !chat.messages.length;
   chat.messages.push(userMessage(text, view));
-  if (!chat.named) chat.title ||= titleOf(visible(title || text));
+  if (!chat.named) chat.title ||= visible(titleOf(title || text));
   composer.clear();
   void sk.store.set("open", chat.id).catch(() => undefined);
   void answer(alone);
@@ -230,7 +230,7 @@ function edit(message, text) {
   cutAt(at);
   const { view } = message;
   chat.messages.push(userMessage(text, view));
-  if (at === 0 && !chat.named) chat.title = titleOf(visible(text));
+  if (at === 0 && !chat.named) chat.title = visible(titleOf(text));
   void answer(at === 0);
 }
 
@@ -273,7 +273,7 @@ async function answer(alone = false) {
   let last = Date.now();
   await run(c, {
     signal: stop.signal,
-    mayGo: alone ? () => true : mayGo(c),
+    mayGo: mayGo(c, alone),
     confirm: async (call, signal) => {
       const g = going.get(c.id);
       g.asking = true;

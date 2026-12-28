@@ -100,11 +100,12 @@ export async function goesTo(by, facts = null) {
 
 /** Whether a conversation has something in it that was not meant for a place (`goesTo`) so far: any
  *  question before, answered or not, since it goes along with what was looked up for it. */
-export function newTo(chat, place) {
-  if (!place || !chat.messages.some((m) => m.role === "user")) return false;
-  const last = chat.messages.findLast((m) => m.role === "assistant" && m.by.service);
-  const before = chat.to ?? last?.to ?? (last ? `${last.by.service} ${place.host ?? ""}` : place.id);
-  return before !== place.id;
+export const newTo = (chat, place) => !!place && chat.messages.some((m) => m.role === "user") && meantFor(chat, place) !== place.id;
+
+/** Which place a conversation was meant for so far; `place` itself when nothing says otherwise. */
+export function meantFor(chat, place) {
+  const last = chat.messages.findLast((m) => m.role === "assistant" && (m.to || m.parts.length));
+  return chat.to ?? last?.to ?? (last?.by.service ? `${last.by.service} ${place?.host ?? ""}` : place?.id);
 }
 
 /** The lists as last read, by service. */

@@ -165,6 +165,29 @@ const CASES = {
     p.click("发过去");
     await until(() => fake.chats().length === 1, "发了");
   },
+  async "几行的问题：对话名是第一行；等着再试的时候改了地址也不直接发"() {
+    const other = await startFake(() => ({ text: "好" }));
+    fake.answer = () => ({ error: { status: 429, body: { error: { message: "slow down" } }, headers: { "retry-after": "1" } } });
+    const p = await open("openai");
+    p.ask("第一行\n第二行");
+    await until(() => p.text(".foot").includes("秒后再试"), "在等");
+    assert.equal(p.text("header h1"), "第一行");
+    p.host.at.openai = `http://127.0.0.1:${other.port}/v1/`;
+    p.emit("settings", {});
+    await until(() => p.button("发过去"), "让用户定");
+    assert.deepEqual(other.chats(), []);
+    p.click("发过去");
+    await p.idle();
+    assert.equal(other.chats().length, 1);
+  },
+  async "没记着去处的旧对话：按最后一个回答的算，照样拦"() {
+    const messages = [{ id: "q", role: "user", at: 1, text: "秘密" }, { id: "a", role: "assistant", at: 2, by: { service: "ollama", model: "fake:tools" }, to: "ollama 127.0.0.1:11434", parts: [{ type: "text", text: "答" }], stop: "end" }];
+    const store = { settings: settings("openai"), open: "c1", chats: [{ id: "c1", title: "问", named: false, created: 1, updated: 2, pieces: 1, bytes: 100 }], "chat/c1/0": { summary: null, messages } };
+    const p = await open("openai", { store });
+    p.ask("在吗");
+    await until(() => p.button("发过去"), "让用户定");
+    assert.deepEqual(fake.chats(), []);
+  },
   async "下载时固定在设置页最上面，下载完回到原处"() {
     const p = await open("ollama");
     await startDownload(p);

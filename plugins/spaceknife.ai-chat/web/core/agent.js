@@ -10,7 +10,7 @@ import { gather } from "./gather.js";
 import { answerMessage, callsOf, cutShort, markOf, newId, STAGE, textOf } from "./messages.js";
 import { SUMMARY, systemPrompt } from "./prompt.js";
 import { toolsForModel } from "./schema.js";
-import { factsOf, goesTo, limitOf, SERVICES } from "./services.js";
+import { factsOf, goesTo, limitOf, meantFor, SERVICES } from "./services.js";
 import { learn } from "./tokens.js";
 
 /** Steps (answers with tool calls) before the user is asked whether to go on. */
@@ -32,8 +32,9 @@ const sleep = (ms, signal) =>
  * Goes on with a conversation that ends in a question or in tool results.
  * @param chat the conversation; answers and tool results are added to `chat.messages`
  * @param on `signal`; `changed(message)` after every piece; `confirm(call)`: whether the user lets it;
- *   `mayGo(place)`: whether what is in the conversation may go there (services.js, goesTo). It is asked
- *   here, right before the first request that has any of it, whatever led to it
+ *   `mayGo(place, first)`: whether what is in the conversation may go there (services.js, goesTo). It
+ *   is asked right before a request, whatever led to it: before the first, and before any later one
+ *   when the address has changed since (the user can do that while the model looks things up)
  */
 export async function run(chat, { signal, changed, confirm, mayGo = () => true }) {
   const by = config.by;
@@ -50,13 +51,17 @@ export async function run(chat, { signal, changed, confirm, mayGo = () => true }
     next();
     if (!service || !by.model) throw new Problem("no_model");
     // whom it was meant for, should it never get there
-    chat.to ??= (await goesTo(by))?.id;
+    chat.to ??= meantFor(chat, await goesTo(by));
     const facts = await factsOf(by, { signal });
     const { limit, ask } = limitOf(by, facts);
     const options = config.options(by);
-    const place = await goesTo(by, facts);
-    if (!mayGo(place)) throw new Problem("moved", "", { place });
-    chat.to = place?.id;
+    let first = true;
+    const leave = async () => {
+      const place = await goesTo(by, facts);
+      if ((first || place?.id !== chat.to) && !mayGo(place, first)) throw new Problem("moved", "", { place });
+      first = false;
+      answer.to = chat.to = place?.id;
+    };
     const asked = new Map(); // the calls so far and how often each came: small models go in circles
     const refused = new Set(); // the steps in which the user said no to the Delete basket
     for (let round = 0; ; round++) {
@@ -69,15 +74,15 @@ export async function run(chat, { signal, changed, confirm, mayGo = () => true }
       }
       const system = systemPrompt({ tools: tools.map((t) => t.name), extra: config.settings.extra });
       const messages = sent(chat, answer);
-      answer.to = place?.id;
       answer.prefix = markOf(JSON.stringify([system, tools, chat.summary?.text ?? ""]));
       const cost = measure({ system, tools, messages }, learned.ratio);
       if (cost.all + reserve(limit) > limit) throw new Problem(toSummarise(chat, 1) ? "full" : "too_small", "", { used: cost.all, limit });
 
       try {
-        await patiently(answer, signal, changed, () =>
-          service.chat({ endpoint: service.endpoint, model: by.model, system, messages, tools, options, facts, context: ask, answer, quirks: learned.quirks, signal, changed: () => changed(answer) }),
-        );
+        await patiently(answer, signal, changed, async () => {
+          await leave(); // each time: it may have waited for a busy service
+          await service.chat({ endpoint: service.endpoint, model: by.model, system, messages, tools, options, facts, context: ask, answer, quirks: learned.quirks, signal, changed: () => changed(answer) });
+        });
       } catch (e) {
         if (e.kind !== "no_tools" || !tools.length) throw e;
         // it said so itself: from now on the program collects first
