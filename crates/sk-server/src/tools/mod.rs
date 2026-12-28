@@ -8,6 +8,7 @@
 //! basket; executing it stays in the user's hands, in the app.
 
 mod place;
+mod survey;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -110,7 +111,7 @@ pub fn need_of(tool: &str) -> Option<Need> {
     use Permission as P;
     Some(match tool {
         "list_scans" | "scan_status" | "describe" | "list_children" | "find"
-        | "cleanup_candidates" | "compare_folders" => Need::All(&[P::ScanRead]),
+        | "cleanup_candidates" | "compare_folders" | "survey" => Need::All(&[P::ScanRead]),
         "list_drives" | "scan" => Need::All(&[P::ScanStart]),
         "list_snapshots" | "open_snapshot" => Need::All(&[P::SnapshotsRead]),
         // only what the caller opened itself
@@ -169,6 +170,8 @@ struct Inner {
     opened: Mutex<HashMap<String, Opened>>,
     /// places for the scans a plugin has open or is opening
     places: Arc<tokio::sync::Semaphore>,
+    /// answers of `survey` with rows still to be fetched, the oldest first
+    surveys: Mutex<Vec<survey::Answer>>,
     /// its page is gone: what still opens is closed at once
     gone: std::sync::atomic::AtomicBool,
     /// the sessions of the tool calls under way (each call has its own)
@@ -193,6 +196,7 @@ impl Toolbox {
                 mode,
                 opened: Mutex::default(),
                 places: Arc::new(tokio::sync::Semaphore::new(PLUGIN_SCANS)),
+                surveys: Mutex::default(),
                 gone: false.into(),
                 calls: Mutex::new(HashSet::new()),
                 ids: AtomicU64::new(1),
@@ -828,6 +832,21 @@ fn tools(mode: Mode) -> Vec<ToolSpec> {
              the totals.",
             true,
         ),
+        tool::<survey::SurveyArgs>(
+            "survey",
+            "Survey a scan",
+            "Several questions about a whole scan, answered in one call: use it instead of \
+             `describe` or `find` for one folder after the other. First give names to `sets` of \
+             folders or files: by what they are called, by what lies in them (`has`) or next to \
+             them (`beside`), by size, age or class. Then ask for `tables`, each of one of two \
+             kinds. With `of`, a row for each member of a set: `owner` adds the nearest member of \
+             other sets that it lies in (or is), `measures` how much is in it, with other sets left \
+             out where you say so. With `group_by`, a row for each class, ext, year, month or member \
+             of a set, in which every file counts once. Sets may refer to each other, tables only \
+             to sets. Sizes are bytes. When the answer has a `next`, there are more rows: call \
+             again with scan_id and next only.",
+            true,
+        ),
         tool::<ChildrenArgs>(
             "list_children",
             "List a folder",
@@ -1157,6 +1176,7 @@ impl Tools {
             "describe" => self.describe(parse(args)?).await,
             "list_children" => self.list_children(parse(args)?).await,
             "find" => self.find(parse(args)?).await,
+            "survey" => self.survey(parse(args)?).await,
             "cleanup_candidates" => self.cleanup_candidates(parse(args)?).await,
             "list_snapshots" => self.list_snapshots().await,
             "open_snapshot" => self.open_snapshot(parse(args)?).await,

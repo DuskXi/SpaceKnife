@@ -1,6 +1,7 @@
 {
  "  {n} 个文件，{size}，指纹 {fingerprint}": "  {n|# file|# files}, {size}, fingerprint {fingerprint}",
  "# 后面要写插件在仓库里的文件夹，例如 #plugins/ai": "After # comes the plugin's folder in the repository, such as #plugins/ai",
+ "AI 助手这类插件查一个文件夹时，在图上描出那一块，查完就灭；状态栏也写着在看哪里": "While a plugin such as the AI assistant looks into a folder, its block is outlined in the picture, and the status bar says where; it goes when that is over",
  "PNG 图标的宽和高最多 {max} 像素，这个是 {w} × {h}": "a PNG icon is at most {max} pixels wide and high, this one is {w} × {h}",
  "SVG 图标不是 UTF-8 文字": "the SVG icon is no UTF-8 text",
  "SVG 图标不能超过 {max} KB": "an SVG icon is at most {max} KB",
@@ -228,6 +229,7 @@
  "权限 {name} 写了两次": "Permission {name} is there twice",
  "来自 {repository}，提交 {commit}。这个仓库没有发布过版本，装的是现在这一份。": "From {repository}, commit {commit}. This repository has no releases: this is what is there now.",
  "来自 {repository}，标签 {tag}，提交 {commit}。": "From {repository}, tag {tag}, commit {commit}.",
+ "标出插件正在看的文件夹": "Show which folder a plugin is looking at",
  "标签 {tag} 和清单里的版本 {version} 对不上": "The tag {tag} doesn't match the version {version} in the manifest",
  "标签太多，最多 {n} 个": "too many tags, at most {n}",
  "正在换它的文件，过一会儿再打开": "Its files are being changed; open it again in a moment",

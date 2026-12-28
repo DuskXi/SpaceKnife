@@ -29,7 +29,7 @@ const kinds = () => get().tabs.map((x) => x.kind);
 async function up(p: PluginInfo) {
   openPlugin(p);
   await makeView({ x: 0, y: 0, width: 300, height: 300 }, "#ffffff");
-  onPluginView({ view: `v-${p.id}`, plugin: p.id, news: "ready", detail: "", busy: null });
+  onPluginView({ view: `v-${p.id}`, plugin: p.id, news: "ready", detail: "", busy: null, looks: [] });
   await settle();
 }
 
@@ -91,7 +91,7 @@ describe("a plugin in a tab", () => {
 
   it("obeys the window's keys in its own tab only", async () => {
     await up(plugin("lenny.a"));
-    const key = (detail: string) => onPluginView({ view: "v-lenny.a", plugin: "lenny.a", news: "key", detail, busy: null });
+    const key = (detail: string) => onPluginView({ view: "v-lenny.a", plugin: "lenny.a", news: "key", detail, busy: null, looks: [] });
     newStartTab();
     const before = get().active;
     key("close");
@@ -109,7 +109,7 @@ describe("a plugin in a tab", () => {
 
   it("takes its tab along when it ends", async () => {
     await up(plugin("lenny.a", { opens: ["tab"] }));
-    onPluginView({ view: "v-lenny.a", plugin: "lenny.a", news: "ended", detail: "closed", busy: null });
+    onPluginView({ view: "v-lenny.a", plugin: "lenny.a", news: "ended", detail: "closed", busy: null, looks: [] });
     expect([get().plugin, kinds()]).toEqual([null, ["start"]]);
   });
 });
@@ -166,7 +166,7 @@ describe("another plugin", () => {
     switchPlugin(true);
     expect(get().plugin!.id).toBe("lenny.b");
     await makeView({ x: 0, y: 0, width: 300, height: 300 }, "#ffffff");
-    onPluginView({ view: "v-lenny.b", plugin: "lenny.b", news: "ready", detail: "", busy: null });
+    onPluginView({ view: "v-lenny.b", plugin: "lenny.b", news: "ready", detail: "", busy: null, looks: [] });
     await settle();
     expect(asked.calls.filter(([m]) => m === "plugin.command")).toEqual([["plugin.command", { view: "v-lenny.b", command: "go" }]]);
   });

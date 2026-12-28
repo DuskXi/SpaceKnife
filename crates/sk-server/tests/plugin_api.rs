@@ -253,6 +253,7 @@ fn calls() -> Vec<(&'static str, &'static str, Value)> {
         ("scan.read", "find"),
         ("scan.read", "cleanup_candidates"),
         ("scan.read", "compare_folders"),
+        ("scan.read", "survey"),
         ("scan.start", "list_drives"),
         ("scan.start", "scan"),
         ("scan.start", "close_scan"),
@@ -1091,6 +1092,36 @@ async fn pointing_at_things() {
     );
     assert_eq!(r.await.unwrap()["shown"], 0);
     assert_eq!(asked(&p.c, "hover").await["hover"]["view_id"], "");
+    // a file changes while something is lit: the program lights the same in the new picture
+    let call = p.begin("view.hover", json!({"paths": [at("b")]}));
+    let q = asked(&p.c, "hover").await;
+    p.c.ok("plugin.answer", answer(&p, &q, true)).await;
+    p.over(call).await.1.unwrap();
+    let total = |q: &Value| q["hover"]["total"].as_i64().unwrap();
+    std::fs::write(at("b").join("new.bin"), vec![7u8; 300_000]).unwrap();
+    let new = loop {
+        let new = asked(&p.c, "hover").await;
+        assert_eq!(
+            (&new["hover"]["again"], &new["hover"]["view_id"]),
+            (&json!(true), &view)
+        );
+        p.c.ok("plugin.answer", answer(&p, &new, true)).await;
+        if total(&new) > total(&q) {
+            break new;
+        }
+    };
+    let find = json!({"scan_id": id, "path": at("b")});
+    let b = p.c.ok("tree.find", find).await["node"]["id"].clone();
+    assert!(
+        new["hover"]["nodes"].as_array().unwrap().contains(&b),
+        "{new}"
+    );
+    // the window has put it out: that is the end of it
+    std::fs::write(at("b").join("more.bin"), vec![7u8; 300_000]).unwrap();
+    let more = asked(&p.c, "hover").await;
+    p.c.ok("plugin.answer", answer(&p, &more, false)).await;
+    std::fs::write(at("b").join("most.bin"), vec![7u8; 300_000]).unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
     // nothing any more
     assert_eq!(p.call("view.hover", Value::Null).await, Ok(Value::Null));
     assert_eq!(asked(&p.c, "hover").await["hover"]["view_id"], "");
@@ -1838,6 +1869,256 @@ async fn at_work() {
     assert_eq!(said(&p.c).await["bar"], false);
     p.post(json!({"ready": 1}));
     assert!(said(&p.c).await.is_null());
+    p.end().await;
+}
+
+/// Which folder it looks at is what it asks the tools for: until the next one, or until it is done.
+#[tokio::test(flavor = "multi_thread")]
+async fn where_it_looks() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&["scan.read"], &["scan.read"]).await;
+    let tmp = sample_tree();
+    let id = scan(&p.c, tmp.path()).await["scan_id"].clone();
+    let looks = async |c: &Client| {
+        let news = |e: &Value| e["news"] == "looks";
+        c.event_where("plugin.view", 20.0, news).await["looks"].clone()
+    };
+    let at = |rel: &str| json!([{"scan_id": id, "path": tmp.path().join(rel)}]);
+    let list = |rel: &str| json!({"name": "list_children", "args": {"scan_id": id, "path": tmp.path().join(rel)}});
+    // not at work: only for as long as that takes, and a moment
+    p.call("tools.call", list("a")).await.unwrap();
+    assert_eq!(looks(&p.c).await, at("a"));
+    assert_eq!(looks(&p.c).await, json!([]));
+    p.post(json!({"busy": {"text": "想"}}));
+    p.call("tools.call", list("a")).await.unwrap();
+    assert_eq!(looks(&p.c).await, at("a"));
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    // (one that isn't there is looked for as well)
+    let _ = p.call("tools.call", list("b")).await;
+    assert_eq!(looks(&p.c).await, at("b"));
+    p.post(json!({"idle": 1}));
+    assert_eq!(looks(&p.c).await, json!([]));
+    p.end().await;
+}
+
+/// Many questions in one call: folders by what is in and next to them, whose they are, and how much is
+/// in each with something left out; in pages, and refused with the reason.
+#[tokio::test(flavor = "multi_thread")]
+async fn many_questions_at_once() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&["scan.read"], &["scan.read"]).await;
+    let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let write = |rel: &str, kb: usize| {
+        let at = tmp.path().join(rel);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, vec![1u8; kb << 10]).unwrap();
+    };
+    for k in 0..5 {
+        write(&format!("p{k}/package.json"), 4);
+        write(&format!("p{k}/src/main.js"), 40 + 8 * k);
+        write(&format!("p{k}/node_modules/a/index.js"), 400 - 40 * k);
+        write(&format!("p{k}/node_modules/a/node_modules/b.js"), 8);
+    }
+    write("p0/.git/pack", 80);
+    write("loose/node_modules/c.js", 12);
+    write("npm/AppData/Local/npm-cache/x", 16);
+    let id = scan(&p.c, tmp.path()).await["scan_id"].clone();
+    let at = |rel: &str| {
+        let sep = std::path::MAIN_SEPARATOR_STR;
+        let all = format!("{}/{rel}", tmp.path().display());
+        json!(all.replace(['/', '\\'], sep))
+    };
+    let survey = |sets: Value, tables: Value| json!({"name": "survey", "args": {"scan_id": id, "sets": sets, "tables": tables}});
+    let sets = json!({
+        "project": {"has": ["package.json", "Cargo.toml"]},
+        "made": {"any": [{"as": "cargo", "has_all": [".rustc_info.json"]}, {"as": "node", "name": ["node_modules"], "beside": ["package.json"]}], "outermost": true},
+        "astray": {"name": ["node_modules"], "beside_none": ["package.json"], "not_in": ["made"]},
+        "vcs": {"name": [".git"], "kind": "any"},
+        "cache": {"path": ["AppData/Local/npm-cache", ".cargo/registry"]},
+        "deeper": {"name": ["node_modules/"], "directly_in": ["part"]},
+        "part": {"in": ["made"], "has_set": ["deeper"]},
+        "scripts": {"kind": "file", "filter": "*.js", "min_size": 300 << 10},
+    });
+    let tables = json!({
+        "made": {"of": "made", "owner": ["project"], "limit": 2, "inside": ["*"], "inside_except": ["b/"], "beside": ["*.json", "src"], "cleanup": true, "holding": ["deeper", "vcs"]},
+        "outer": {"of": "project", "owning_none": "vcs", "owning": "made"},
+        "projects": {"of": "project", "owning": "made", "sort": "name", "measures": {
+            "all": {"by_class": true}, "sources": {"without": ["made", "vcs"], "newest": 1, "largest": 1}}},
+        "astray": {"of": "astray"}, "cache": {"of": "cache"},
+        "scripts": {"of": "scripts", "owner": ["made", "project"]},
+        "by_project": {"group_by": ["project"], "measure": {"without": ["made"]}},
+        "by_month": {"group_by": ["month", "class"]},
+    });
+    let mut r = p
+        .call("tools.call", survey(sets.clone(), tables))
+        .await
+        .unwrap();
+    let t = r["tables"].take();
+    let made = &t["made"];
+    assert_eq!(
+        (&made["total"], &made["more"]),
+        (&json!(5), &json!(true)),
+        "{made}"
+    );
+    let first = &made["rows"][0];
+    assert_eq!(
+        (&first["path"], &first["owner"]["project"]),
+        (&at("p0/node_modules"), &at("p0"))
+    );
+    assert_eq!(first["as"], "node");
+    assert_eq!(first["inside"], json!(["a"]));
+    assert_eq!(first["inside_except"], json!(["a"]));
+    let deeper = json!({"count": 1, "first": at("p0/node_modules/a/node_modules")});
+    assert_eq!(
+        first["holding"],
+        json!({"deeper": deeper, "vcs": {"count": 0, "first": null}})
+    );
+    assert_eq!(
+        (&t["outer"]["total"], &t["outer"]["cut"]),
+        (&json!(4), &json!(false))
+    );
+    assert_eq!(first["beside"], json!(["package.json", "src"]));
+    assert!(first["cleanup"]["cleanup"].is_string(), "{first}");
+    let projects = t["projects"]["rows"].as_array().unwrap();
+    assert_eq!(projects.len(), 5);
+    let m = &projects[0]["measures"];
+    let of = json!({"name": "describe", "args": {"scan_id": id, "path": at("p0")}});
+    let whole = p.call("tools.call", of).await.unwrap();
+    assert_eq!(
+        (&m["all"]["files"], &m["all"]["size_on_disk"]),
+        (&whole["files"], &whole["size_on_disk"])
+    );
+    assert_eq!(
+        (&m["sources"]["files"], &m["sources"]["logical_size"]),
+        (&json!(2), &json!(44 << 10))
+    );
+    assert_eq!(m["sources"]["largest"][0]["path"], at("p0/src/main.js"));
+    assert!(m["sources"]["last_change"]["modified"].is_string());
+    assert!(
+        m["all"]["by_class"]
+            .as_array()
+            .is_some_and(|c| !c.is_empty())
+    );
+    let one = |name: &str| t[name]["rows"][0]["path"].clone();
+    assert_eq!(
+        (one("astray"), one("cache")),
+        (at("loose/node_modules"), at("npm/AppData/Local/npm-cache"))
+    );
+    let scripts = t["scripts"]["rows"].as_array().unwrap();
+    assert_eq!(
+        scripts[0]["owner"],
+        json!({"made": at("p0/node_modules"), "project": at("p0")})
+    );
+    // every file once
+    let sum = |t: &Value| {
+        t["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["files"].as_i64().unwrap())
+            .sum::<i64>()
+    };
+    assert_eq!((sum(&t["by_project"]), sum(&t["by_month"])), (13, 23));
+    let row = &t["by_month"]["rows"][0]["by"];
+    assert_eq!(row["month"].as_str().map(str::len), Some(7), "{row}");
+    assert!(row["class"].is_string(), "{row}");
+
+    // the rest of the rows
+    let next = json!({"name": "survey", "args": {"scan_id": id, "next": r["next"]}});
+    let r = p.call("tools.call", next.clone()).await.unwrap();
+    assert_eq!(r["tables"]["made"]["rows"].as_array().unwrap().len(), 2);
+    let r = p.call("tools.call", next).await.unwrap();
+    assert_eq!(
+        (
+            r["tables"]["made"]["rows"].as_array().unwrap().len(),
+            &r["next"]
+        ),
+        (1, &Value::Null)
+    );
+
+    // rows not fetched yet don't outlive the scan
+    let of = json!({"made": {"of": "made", "limit": 1}});
+    let r = p
+        .call("tools.call", survey(sets.clone(), of))
+        .await
+        .unwrap();
+    let next = json!({"name": "survey", "args": {"scan_id": id, "next": r["next"]}});
+    let (id, old) = (scan(&p.c, tmp.path()).await["scan_id"].clone(), id);
+    p.c.ok("scan.close", json!({"scan_id": old})).await;
+    let r = p.begin("tools.call", next);
+    let why = p.next(r).await["error"]["message"].to_string();
+    assert!(why.contains("the scan is closed"), "{why}");
+    let survey = |sets: Value, tables: Value| json!({"name": "survey", "args": {"scan_id": id, "sets": sets, "tables": tables}});
+
+    // asking for each by itself is told of in the plugin's log, once
+    let one = json!({"name": "list_children", "args": {"scan_id": id, "path": at("p0")}});
+    for _ in 0..170 {
+        p.call("tools.call", one.clone()).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(22)).await;
+    }
+    let log = p.c.ok("plugin.log", json!({"id": "lenny.page"})).await;
+    let lines = log["lines"].as_array().unwrap();
+    let told = lines
+        .iter()
+        .filter(|l| l["text"].as_str().unwrap().contains("`survey`"));
+    assert_eq!(told.count(), 1, "{log}");
+
+    for (sets, tables, says) in [
+        (json!({}), json!({}), "1 to 16 tables"),
+        (
+            json!({"a": {"nam": ["x"]}}),
+            json!({"t": {"of": "a"}}),
+            "unknown field",
+        ),
+        (
+            json!({"a": {"has_set": ["b"]}, "b": {"beside_set": ["a"]}}),
+            json!({"t": {"of": "a"}}),
+            "in a circle",
+        ),
+        (
+            json!({"a": {"rule": ["maybe"]}}),
+            json!({"t": {"of": "a"}}),
+            "use \"clean\"",
+        ),
+        (
+            json!({"a": {"path": ["/"]}}),
+            json!({"t": {"of": "a"}}),
+            "not a path to look for",
+        ),
+        (
+            json!({"a": {"name": ["*"]}}),
+            json!({"t": {"of": "a"}}),
+            "not a name to look for",
+        ),
+        (
+            json!({"a": {"name": ["x"]}}),
+            json!({"t": {"of": "b"}}),
+            "no set \"b\"",
+        ),
+        (
+            json!({"a": {"in": ["c"]}}),
+            json!({"t": {"of": "a"}}),
+            "set \"a\": there is no set \"c\"",
+        ),
+        (
+            json!({"a": {"class": "nosuch"}}),
+            json!({"t": {"of": "a"}}),
+            "no file class",
+        ),
+        (
+            json!({}),
+            json!({"t": {"group_by": ["class"], "of": "a"}}),
+            "table \"t\": give",
+        ),
+    ] {
+        let id = p.begin("tools.call", survey(sets.clone(), tables));
+        let m = p.next(id).await;
+        let why = m["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(why.contains(says), "{sets}: {m}");
+    }
     p.end().await;
 }
 

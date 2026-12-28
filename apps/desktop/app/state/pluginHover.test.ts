@@ -15,7 +15,7 @@ vi.mock("@/state/plugins", () => ({ pluginInSight: (s: { plugin: { hidden: boole
 import { endHover, hoverForPlugin, noteForHover, pointerAway } from "./pluginHover";
 import { get, resetState, set, type ViewData } from "./store";
 
-const view = { info: { generation: 3 }, frame: { count: 3, cls: [1, 1, 0], kind: [0, 1, 0] } } as unknown as ViewData;
+const view = { info: { generation: 3 }, frame: { count: 3, cls: [1, 1, 0], kind: [0, 1, 0], rowOf: (k: number) => (k > 90 ? -1 : 0) } } as unknown as ViewData;
 const hint = () => get().views.v1!.hint;
 async function hover(h: Partial<PluginHover>) {
   await hoverForPlugin({ view: "p", request: 1, hover: { view_id: "v1", generation: 3, nodes: [], inside: [], special: "", finding: false, levels: 5, total: 100, seen: 100, outside: 0, missing: 0, color: "", ...h } } as PluginAskEvent, "A");
@@ -78,13 +78,47 @@ describe("what the pointer is on in a plugin", () => {
 
   it("is of the picture on the screen, or nothing", async () => {
     expect((await hover({ nodes: [5], view_id: "v2" }))!.lit).toBe(false);
-    expect((await hover({ nodes: [5], generation: 2 }))!.lit).toBe(false);
+    // of the numbering before (a file changed meanwhile): the picture knows what to make of it
+    expect((await hover({ nodes: [5], generation: 2 }))!.lit).toBe(true);
+    expect(hint()).toMatchObject({ generation: 2, nodes: [5] });
     set({ plugin: { hidden: true } as never });
     expect((await hover({ nodes: [5] }))!.lit).toBe(false);
     set({ plugin: { hidden: false } as never });
     await hover({ nodes: [5] });
     set({ plugin: null });
     expect(hint()).toBeUndefined();
+  });
+
+  it("is lit anew in a new picture by the program itself, and for no longer than the page meant it", async () => {
+    await hover({ nodes: [5] });
+    vi.advanceTimersByTime(9000);
+    set({ views: { v1: { ...get().views.v1!, info: { generation: 4 } } as unknown as ViewData } });
+    expect((await hover({ nodes: [6], generation: 4, again: true }))!.lit).toBe(true);
+    expect(hint()).toMatchObject({ generation: 4, nodes: [6] });
+    vi.advanceTimersByTime(1100);
+    expect(hint()).toBeUndefined();
+    // it has gone out: a new picture is no reason to light it
+    expect((await hover({ nodes: [6], generation: 4, again: true }))!.lit).toBe(false);
+    expect(hint()).toBeUndefined();
+  });
+
+  it("isn't taken back while the same is looked for again in the tree numbered anew", async () => {
+    await hover({ nodes: [5] });
+    const was = hint();
+    set({ views: { v1: { ...get().views.v1!, info: { generation: 4 } } as unknown as ViewData } });
+    await hover({ finding: true, generation: 4 });
+    expect(hint()).toBe(was);
+    await hover({ nodes: [6], generation: 4 });
+    expect(hint()).toMatchObject({ nodes: [6] });
+    // so with new numbers for some of it only (a folder read again)
+    await hover({ nodes: [95], generation: 4 });
+    const some = hint();
+    await hover({ finding: true, generation: 4 });
+    expect(hint()).toBe(some);
+    await hover({ nodes: [6], generation: 4 });
+    // something else is pointed at: that is looked for
+    await hover({ finding: true, generation: 4 });
+    expect(hint()!.says).toContain("正在找");
   });
 
   it("is drawn once for the same, and only the last of what comes within a frame", async () => {

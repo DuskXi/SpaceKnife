@@ -43,7 +43,7 @@ const view = (scan: string): ViewData =>
   ({
     state: { scan_id: scan, visual: "treemap", detail: 5, color_mode: "class", zoom_node: 0, selected: 9 },
     info: { generation: 3, seq: 1 },
-    frame: { info: { seq: 1 }, rowOf: (n: number) => (n > 100 ? -1 : n) },
+    frame: { info: { seq: 1, generation: 3 }, rowOf: (n: number) => (n > 100 ? -1 : n) },
     filter: null,
     parse: null,
     filterText: "",
