@@ -1645,6 +1645,10 @@ body.row-resizing .col-resizer::after { background: var(--sk-color-accent-defaul
 .meter { display: block; height: 6px; border-radius: 3px; background: var(--sk-color-line-subtle); overflow: hidden; }
 .meter span { display: block; height: 100%; border-radius: 3px; }
 .stackbar { display: flex; gap: 2px; width: 100%; border-radius: 4px; background: var(--sk-color-line-subtle); overflow: hidden; }
+/* the pointer on one thing: the others fade, after a moment (passing over them changes nothing) */
+.stackbar > span, .mc-class-legend li, .mc-legend tr, .mc-class { transition: opacity 120ms 80ms; }
+.stackbar > span.dim { opacity: 0.2; }
+.mc-class-legend li.dim, .mc-legend tr.dim, .mc-class.dim { opacity: 0.45; }
 .stackbar span { flex: 0 1 auto; min-width: 2px; height: 100%; box-shadow: inset 0 0 0 1px var(--sk-color-line-swatch); }
 .sparkline { display: block; flex: none; }
 
