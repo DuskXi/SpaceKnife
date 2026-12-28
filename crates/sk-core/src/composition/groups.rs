@@ -216,6 +216,9 @@ pub struct Place {
     /// what it looks like
     pub kind: Option<Kind>,
     pub sure: Option<Sure>,
+    /// what the rule calls it, in the interface language ([`By::Rule`]): words of a rule, which may
+    /// be the user's, for the interface only
+    pub rule: Option<String>,
     /// only some of what is in it: the rest is in other groups
     pub partly: bool,
     /// allocated bytes
@@ -394,11 +397,7 @@ impl Sorting<'_> {
         let r =
             insights::match_node(self.nodes, node, None).filter(|r| !r.inside && r.pack.is_empty());
         let Some(r) = r else {
-            let found = self.found?;
-            let sure = found.ending(node).filter(|h| h.sure).map(|h| h.rule);
-            let each = found.room(self.nodes.parent(node).max(0) as NodeId);
-            let mut rules = sure.chain(each).map(|r| &found.lib.rules[r as usize]);
-            return rules.find_map(Purpose::of_place);
+            return place_rules(self.nodes, self.found?, node).find_map(Purpose::of_place);
         };
         let looks = &self.looks[i];
         if BY_COMMON_NAME.contains(&r.rule.as_str())
@@ -486,6 +485,7 @@ impl Sorting<'_> {
             by,
             kind: (!matches!(by, By::Files | By::Place)).then_some(look.kind),
             sure: look.sure.filter(|_| !matches!(by, By::Files | By::Place)),
+            rule: None,
             partly,
             bytes,
             weight,
@@ -673,6 +673,30 @@ impl Sorting<'_> {
     }
 }
 
+/// What the rule that put `node` in its group calls it: an insight rule before a known place.
+fn rule_name(nodes: &Nodes, found: Option<&Found>, node: NodeId) -> Option<String> {
+    let insight = insights::match_node(nodes, node, None);
+    if let Some(i) = insight.filter(|r| !r.inside && r.pack.is_empty()) {
+        return Some(i.title);
+    }
+    let found = found?;
+    let mut rules = place_rules(nodes, found, node);
+    let rule = rules.find(|r| Purpose::of_place(r).is_some())?;
+    Some(rule.name().to_owned())
+}
+
+/// The rules by which a folder is a known place.
+fn place_rules<'a>(
+    nodes: &Nodes,
+    found: &'a Found,
+    node: NodeId,
+) -> impl Iterator<Item = &'a Rule> {
+    let sure = found.ending(node).filter(|h| h.sure).map(|h| h.rule);
+    let each = found.room(nodes.parent(node).max(0) as NodeId);
+    let rules = &found.lib.rules;
+    sure.chain(each).map(move |r| &rules[r as usize])
+}
+
 /// Sorts what is in `node`, naming at most `most` places of each group. `found`: the known places
 /// of the scan.
 pub fn groups(
@@ -711,6 +735,7 @@ pub fn groups(
             by: By::Rule,
             kind: None,
             sure: None,
+            rule: None,
             partly: false,
             bytes,
             weight: if logical { size } else { bytes },
@@ -755,6 +780,9 @@ pub fn groups(
                 .take_while(|p| p.weight >= least)
                 .count();
             let rest = places.split_off(named);
+            for p in places.iter_mut().filter(|p| p.by == By::Rule) {
+                p.rule = rule_name(nodes, found, p.node);
+            }
             Group {
                 purpose,
                 bytes,

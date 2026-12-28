@@ -138,6 +138,15 @@ async fn a_look_and_the_purposes_over_the_protocol() {
     );
     assert_eq!(of("build_and_packages")["places"][0]["by"], "rule");
     assert_eq!(of("photos_and_pictures")["places"][0]["kind"], "photos");
+    assert_eq!(of("photos_and_pictures")["places"][0]["name"], "照片");
+    // what a rule put there has the rule's name
+    let name = |p: &str, at: &str| {
+        let places = of(p)["places"].as_array().unwrap();
+        let place = places.iter().find(|x| x["path"] == json!(at));
+        place.unwrap_or_else(|| panic!("{at}: {r}"))["name"].clone()
+    };
+    let modules = name("build_and_packages", &path(&["web", "node_modules"]));
+    assert_eq!(modules, "node_modules 依赖目录");
     let sum: i64 = groups.iter().map(|g| g["bytes"].as_i64().unwrap()).sum();
     assert_eq!(json!(sum), r["bytes"]);
     srv.shutdown();

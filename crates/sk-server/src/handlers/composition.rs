@@ -81,7 +81,7 @@ fn purposes(nodes: &Nodes, generation: u64, g: Groups) -> TreePurposesResult {
                             c::By::Files => SortedBy::Files,
                         },
                         kind: p.kind.map(|k| k.as_str().into()),
-                        name: p.kind.map(|k| k.label().into()),
+                        name: p.rule.clone().or_else(|| p.kind.map(|k| k.label().into())),
                         sure: p.sure.map(sure),
                         partly: p.partly,
                         files: i64::from(p.files),

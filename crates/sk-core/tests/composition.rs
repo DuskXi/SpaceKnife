@@ -873,3 +873,23 @@ fn a_folder_that_is_only_online() {
     let g = check_sums(&nodes, 0);
     assert_eq!(g.list[0].purpose, Purpose::Archives);
 }
+
+/// What a rule put in a group has the rule's name, one of a known place too; what was told by its
+/// contents has none.
+#[test]
+fn a_place_has_its_rules_name() {
+    let store = build(&dir([
+        at(
+            "One",
+            d([("goggame-1.info", f(9)), ("a.dat", f(400 << 20))]),
+        ),
+        at("trip", camera_photos()),
+    ]));
+    let nodes = store.read();
+    let g = check_sums(&nodes, 0);
+    let of = |p: Purpose| &g.list.iter().find(|x| x.purpose == p).unwrap().places[0];
+    let game = of(Purpose::Games);
+    assert_eq!(game.by, c::By::Rule);
+    assert_eq!(game.rule.as_deref(), Some("GOG 上的一个游戏"));
+    assert_eq!(of(Purpose::Photos).rule, None);
+}

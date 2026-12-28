@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "dc93c193f1c614f1";
+export const SCHEMA_HASH = "9782891a3e49223a";
 
 export interface AgeCond {
   end: number;
@@ -2380,8 +2380,9 @@ export interface PurposePlace {
   /** Allocated bytes */
   bytes: number;
   files: number;
-  /** What the folder looks like, and that in the interface language; None: it is a file, or `by` is `files` or `place` */
+  /** What the folder looks like; None: it is a file, or `by` is `files` or `place` */
   kind: string | null;
+  /** In the interface language what it is: what the rule calls it when `by` is `rule`, else what `kind` says */
   name: string | null;
   node: number;
   /** Only some of what is in the folder: the rest is in other groups */
