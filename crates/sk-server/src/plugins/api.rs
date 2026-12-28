@@ -81,7 +81,7 @@ impl From<RpcError> for CallError {
 pub fn needs(call: &str, args: &Value) -> Option<Need> {
     Some(match call {
         "tools.call" => return need_of(args["name"].as_str().unwrap_or("")),
-        "view.reveal" => Need::All(&[Permission::ScanRead]),
+        "view.reveal" | "view.hover" => Need::All(&[Permission::ScanRead]),
         "net.fetch" | "net.part" => Need::All(&[Permission::Net]),
         "files.part" | "files.save" => Need::All(&[Permission::FilesSave]),
         _ => return None,
@@ -202,6 +202,7 @@ pub async fn call(
             Ok(Value::Null)
         }
         "files.save" => save(server, view, a).await,
+        "view.hover" => super::hover::hover(server, view, a, &hide).await,
         "toast" => {
             let a: TextArg = args(a)?;
             view.not_again(&view.toast, TOAST_EVERY)?;
@@ -517,6 +518,7 @@ pub fn ask(
         scan: None,
         stage: None,
         show: None,
+        hover: None,
         front: false,
     };
     fill(&mut e);
@@ -947,6 +949,14 @@ mod tests {
             paths,
             ["~", &format!("~{sep}a"), "lenny2", &format!("x{sep}lenny")]
         );
+        // what moved has a path at both ends
+        let mut v = json!({
+            "left": up, "right": up,
+            "moved": {"items": [{"from": {"path": format!("lenny{sep}a")}, "to": {"path": format!("lenny{sep}b")}}]},
+            "only_left": {"items": [{"path": format!("lenny{sep}a"), "moved_to": {"path": format!("lenny{sep}b")}}]},
+        });
+        h.hide_below(&mut v);
+        assert!(!v.to_string().contains("lenny"), "{v}");
         // from the top
         let mut v = json!({"left": home.split(sep).next().unwrap().to_owned() + sep, "items": [{"path": home[up.rfind(sep).unwrap() + 1..].to_owned() + sep + "b"}]});
         h.hide_below(&mut v);

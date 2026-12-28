@@ -15,7 +15,7 @@
 
 use std::any::Any;
 use std::collections::HashSet;
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::Arc;
 
 use parking_lot::Mutex;
@@ -255,10 +255,15 @@ fn walk_with(
 ) -> Result<Summary, sk_store::StoreError> {
     let n = classes.len().max(1);
     let mut base = |id: NodeId| class_index(classes, nodes, id, true);
+    let (stop, mut round) = (crate::aside::here(), 0usize);
     summarize(
         nodes,
         node,
-        |id| class_index(classes, nodes, id, by_ext),
+        |id| {
+            stop.check_at(round);
+            round += 1;
+            class_index(classes, nodes, id, by_ext)
+        },
         n,
         top,
         if by_ext { None } else { Some(&mut base) },
@@ -270,6 +275,7 @@ fn attempt<T>(f: impl FnOnce() -> Result<T, sk_store::StoreError>) -> Result<T, 
     match catch_unwind(AssertUnwindSafe(f)) {
         Ok(Ok(v)) => Ok(v),
         Ok(Err(e)) => Err(Failure::error(e)),
+        Err(p) if crate::aside::is_stop(&*p) => resume_unwind(p),
         Err(p) => Err(Failure::panic(&*p)),
     }
 }

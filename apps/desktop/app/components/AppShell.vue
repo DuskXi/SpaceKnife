@@ -28,6 +28,7 @@ import UpdatePrompt from "@/components/shell/UpdatePrompt.vue";
 import { inBrowser } from "@/lib/host";
 import { t } from "@/lib/i18n";
 import { boot } from "@/state/actions";
+import { pointerAway } from "@/state/pluginHover";
 import { userActs } from "@/state/plugins";
 import { onKey } from "@/state/shortcuts";
 import { activeTab, useApp } from "@/state/store";
@@ -35,6 +36,7 @@ import { visibleSurface } from "@/state/updates";
 
 const tab = useApp((s) => activeTab(s));
 const plugin = useApp((s) => s.plugin !== null);
+const below = useApp((s) => s.plugin?.at === "bottom");
 const conn = useApp((s) => s.conn);
 const message = useApp((s) => s.connMessage);
 const toastText = useApp((s) => s.toast);
@@ -48,10 +50,12 @@ onMounted(() => {
   void boot();
   window.addEventListener("keydown", onKey);
   for (const e of ACTS) window.addEventListener(e, userActs, { capture: true, passive: e === "wheel" || e === "pointermove" });
+  document.documentElement.addEventListener("pointerleave", pointerAway);
 });
 onScopeDispose(() => {
   window.removeEventListener("keydown", onKey);
   for (const e of ACTS) window.removeEventListener(e, userActs, { capture: true });
+  document.documentElement.removeEventListener("pointerleave", pointerAway);
 });
 </script>
 
@@ -59,7 +63,7 @@ onScopeDispose(() => {
   <div class="app" :inert="inert || undefined">
     <TitleBar />
     <Toolbar />
-    <div class="app-main">
+    <div :class="['app-main', { 'plugin-below': below }]">
       <ScanPage v-if="tab.kind === 'scan'" :tab="tab" />
       <SettingsPage v-else-if="tab.kind === 'settings'" />
       <HelpPage v-else-if="tab.kind === 'help'" />

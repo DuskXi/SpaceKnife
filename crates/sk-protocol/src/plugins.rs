@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::macros::str_enum;
 use crate::place::PlaceKind;
 use crate::validate::{self as v, Validate, ValidationResult};
+use crate::view::LitPart;
 
 str_enum! {
     pub enum PluginSourceKind {
@@ -263,8 +264,11 @@ str_enum! {
 str_enum! {
     /// Where its page is shown.
     pub enum PluginOpens {
-        /// the column at the right
-        Panel = "panel",
+        /// a column beside the picture
+        Left = "left",
+        Right = "right",
+        /// a strip below it
+        Bottom = "bottom",
         /// a tab of the window's main part
         Tab = "tab",
     }
@@ -311,9 +315,18 @@ pub struct PluginInfo {
     pub places: Vec<PluginPlace>,
     /// Where its page can be, the first unless the user chose another
     pub opens: Vec<PluginOpens>,
+    /// How wide it would like its column to be, and how high its strip; 0: it doesn't say
+    #[serde(default)]
+    pub width: i64,
+    #[serde(default)]
+    pub height: i64,
     /// Its page is doing something now: to open another plugin ends that
     #[serde(default)]
     pub busy: bool,
+    /// The processor time of what was worked out for it since the program started (its own page
+    /// not counted), ms
+    #[serde(default)]
+    pub cpu_ms: i64,
     /// Paths are given to it with the user's folder as `~`
     pub hide_home: bool,
     /// The user is asked before it puts something into the Delete basket
@@ -718,6 +731,8 @@ str_enum! {
         /// change the picture as `show` says, when it is the moment for it; plugin.answer has
         /// what was done
         Show = "show",
+        /// light up what the pointer is on in its page, as `hover` says; plugin.answer has whether
+        Hover = "hover",
         /// question number `request` is not to be answered any more
         Gone = "gone",
         /// it scans `scan_id`: that gets a tab, and with `front` the user goes there
@@ -748,7 +763,51 @@ pub struct PluginAskEvent {
     #[serde(default)]
     pub show: Option<PluginShow>,
     #[serde(default)]
+    pub hover: Option<PluginHover>,
+    #[serde(default)]
     pub front: bool,
+}
+
+/// What lights up in a picture while the pointer is on something in the plugin's page
+/// (docs/plugins.md, section 5.6). Without a view: nothing any more.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginHover {
+    /// The window's view, and the numbering of the nodes
+    pub view_id: String,
+    pub generation: u64,
+    /// It isn't known yet: a filter over a large scan takes a moment
+    #[serde(default)]
+    pub finding: bool,
+    /// The keys of the blocks that are it
+    pub nodes: Vec<u32>,
+    /// It is a part of these
+    pub inside: Vec<LitPart>,
+    /// The block of the free space (`free`) or of the unknown (`unknown`); "" for neither
+    #[serde(default)]
+    pub special: String,
+    /// The picture shows so many levels
+    #[serde(default)]
+    pub levels: u32,
+    /// Allocated bytes of all of it, and of what is in those blocks
+    #[serde(default)]
+    pub total: i64,
+    #[serde(default)]
+    pub seen: i64,
+    /// So many of the places are not in the folder that the picture shows, or not in the scan
+    #[serde(default)]
+    pub outside: u32,
+    #[serde(default)]
+    pub missing: u32,
+    /// `#rrggbb` of what the pointer is on; "" for the program's own
+    pub color: String,
+}
+
+/// What became of it. (Whether the user is just doing something is not told apart from anything else:
+/// a page could ask fifteen times a second.)
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginHovered {
+    pub lit: bool,
 }
 
 str_enum! {
@@ -911,6 +970,9 @@ pub struct PluginAnswerParams {
     /// To a change of the picture; with the view that is on the screen after it
     #[serde(default)]
     pub shown: Option<PluginShown>,
+    /// Whether what the pointer is on was lit up
+    #[serde(default)]
+    pub hovered: Option<PluginHovered>,
     #[serde(default)]
     pub view_id: Option<String>,
     /// To a question about a scan or the Delete basket
@@ -1000,7 +1062,7 @@ pub struct PluginEndpointResult {
 
 /// A key the user types for a plugin. It is kept apart, never sent back, and the plugin never
 /// sees it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PluginKeysParams {
     pub place: PluginKeyPlace,
@@ -1009,13 +1071,25 @@ pub struct PluginKeysParams {
     pub passphrase: String,
 }
 
+/// What the user typed is not printed, whoever prints the rest.
+macro_rules! says_nothing {
+    ($($name:ident),*) => {$(
+        impl std::fmt::Debug for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.debug_struct(stringify!($name)).finish_non_exhaustive()
+            }
+        }
+    )*};
+}
+says_nothing!(PluginKeysParams, PluginUnlockParams, PluginSecretParams);
+
 impl Validate for PluginKeysParams {
     fn validate(&self) -> ValidationResult {
         v::str_len("passphrase", &self.passphrase, 0, 1000)
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PluginUnlockParams {
     /// None: the user doesn't want to type it now; an open plugin goes on as if there were no key
@@ -1040,7 +1114,7 @@ pub struct PluginForgetKeysParams {
 
 impl Validate for PluginForgetKeysParams {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PluginSecretParams {
     pub id: String,

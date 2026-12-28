@@ -81,7 +81,7 @@ fn each_place_keeps_its_own() {
         let mode = std::fs::metadata(&file).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
     }
-    v.forget("a.c/k");
+    v.forget("a.c/k").unwrap();
     assert!(Kept::ALL.iter().all(|k| !v.has(*k, "a.c/k")));
     assert!(!v.plain_file().exists() && store.keys.lock().is_empty());
 }

@@ -392,7 +392,6 @@ impl ScanHandle {
     /// A walk that needed the fallback by extension, or failed, is not cached
     /// ([`sk_core::summary::summarize_node`]).
     pub fn summary(&self, node: NodeId, top: usize, cache: bool) -> Walk {
-        let mut g = self.summaries.lock();
         let nodes = self.store.read();
         let map = self.ctx.basis.class_map();
         let key: SummaryKey = (
@@ -402,14 +401,20 @@ impl ScanHandle {
             Arc::as_ptr(&map) as usize,
             sk_core::pathclass::folders_version(),
         );
-        if cache && let Some(i) = g.iter().position(|(k, t, _)| *k == key && *t >= top) {
-            let hit = g.remove(i);
-            let s = hit.2.clone();
-            g.push(hit);
-            return Walk::Full(s);
-        }
+        // whoever asks for the same waits for this one, but nobody for what is computed aside
+        let held = {
+            let mut g = self.summaries.lock();
+            if cache && let Some(i) = g.iter().position(|(k, t, _)| *k == key && *t >= top) {
+                let hit = g.remove(i);
+                let s = hit.2.clone();
+                g.push(hit);
+                return Walk::Full(s);
+            }
+            (!sk_core::aside::is_aside()).then_some(g)
+        };
         let want = top.max(SUMMARY_TOP);
         let walk = sk_core::summary::summarize_node(&self.ctx.basis, &nodes, node, want);
+        let mut g = held.unwrap_or_else(|| self.summaries.lock());
         g.retain(|(k, _, _)| k.1 == key.1 && k.2 == key.2 && k.3 == key.3 && k.4 == key.4);
         if cache && let Walk::Full(s) = &walk {
             g.push((key, want, s.clone()));
@@ -1044,7 +1049,7 @@ impl ScanManager {
         self.make_room(server)?;
         let path = PathBuf::from(target);
         let pp = path.clone();
-        let (store, header) = crate::compute::blocking(move || snapshot::load(&pp))
+        let (store, header) = crate::compute::reading(move || snapshot::load(&pp))
             .await?
             .map_err(|e| {
                 RpcError::new(

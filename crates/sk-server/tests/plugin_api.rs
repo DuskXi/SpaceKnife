@@ -165,6 +165,10 @@ impl Page {
 
     /// The next message about call `id`.
     async fn next(&mut self, id: u64) -> Value {
+        // (it may have come while another call was waited for)
+        if let Some(i) = self.events.iter().position(|m| m["id"] == id) {
+            return self.events.remove(i);
+        }
         loop {
             let text = tokio::time::timeout(Duration::from_secs(20), self.inbox.recv()).await;
             let mut m: Value =
@@ -232,6 +236,7 @@ fn calls() -> Vec<(&'static str, &'static str, Value)> {
             "view.reveal",
             json!({"scan_id": "x", "path": "/"}),
         ),
+        ("scan.read", "view.hover", json!({"paths": ["/"]})),
         (
             "net",
             "net.fetch",
@@ -849,6 +854,14 @@ async fn scans_that_are_closed_at_once() {
         }
         assert!(closed().await);
     }
+    // one of the user's that was open already is not the plugin's to close
+    let theirs = scan(&p.c, &at).await["scan_id"].clone();
+    let id = p.begin("tools.call", tool("scan", json!({"paths": at})));
+    assert_eq!(p.over(id).await.1.unwrap()["scan_id"], theirs);
+    p.post(json!({"cancel": id}));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    p.c.ok("scan.status", json!({"scan_id": theirs})).await;
+    p.c.ok("scan.close", json!({"scan_id": theirs})).await;
     free.store(600, std::sync::atomic::Ordering::Relaxed);
     let round = tmp.path().join("part0").join("..").join("part1");
     let id = p.begin("tools.call", tool("scan", json!({"paths": round})));
@@ -994,6 +1007,110 @@ async fn showing_things() {
     p.end().await;
 }
 
+/// What the pointer is on in a plugin's page (docs/plugins.md, section 5.6): found among the blocks
+/// that are drawn, in the view the user looks at; the window says whether it lit up.
+#[tokio::test]
+async fn pointing_at_things() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&["scan.read"], &["scan.read"]).await;
+    let tmp = sample_tree();
+    let id = scan(&p.c, tmp.path()).await["scan_id"].clone();
+    let port = json!({"width": 800, "height": 600, "dpr": 1});
+    let v =
+        p.c.ok("view.open", json!({"scan_id": id, "viewport": port}))
+            .await;
+    let view = v["state"]["view_id"].clone();
+    let at = |rel: &str| tmp.path().join(rel);
+    // nobody looks at it yet
+    let r = p.call("view.hover", json!({"scan_id": id, "paths": [at("b")]}));
+    assert_eq!(r.await.unwrap(), json!({"shown": 0, "why": "not_here"}));
+    let here = json!({"theme": "dark", "view_id": view});
+    p.c.ok("plugin.context", here).await;
+
+    let answer = |p: &Page, q: &Value, lit: bool| json!({"view": p.view, "request": q["request"], "hovered": {"lit": lit}});
+    let paths = json!([at("b"), at("a/one.txt"), "/nothing/here"]);
+    let call = p.begin(
+        "view.hover",
+        json!({"scan_id": id, "paths": paths, "color": "#6c7be8"}),
+    );
+    let q = asked(&p.c, "hover").await;
+    let h = &q["hover"];
+    assert_eq!((&h["view_id"], &h["color"]), (&view, &json!("#6c7be8")));
+    let find = json!({"scan_id": id, "path": at("b")});
+    let b = p.c.ok("tree.find", find).await["node"]["id"].clone();
+    assert!(h["nodes"].as_array().unwrap().contains(&b), "{h}");
+    p.c.ok("plugin.answer", answer(&p, &q, true)).await;
+    let r = p.over(call).await.1.unwrap();
+    assert_eq!((&r["shown"], &r["missing"]), (&json!(2), &json!(1)), "{r}");
+
+    // a filter, a class; the user is just doing something else
+    for (what, lit) in [
+        (json!({"filter": "*.mp4"}), true),
+        (json!({"class_id": "video"}), false),
+        (
+            json!({"class_id": "video", "filter": ">0b", "paths": [tmp.path()]}),
+            true,
+        ),
+    ] {
+        let call = p.begin("view.hover", what);
+        let q = asked(&p.c, "hover").await;
+        let h = &q["hover"];
+        let blocks = h["nodes"].as_array().unwrap().len() + h["inside"].as_array().unwrap().len();
+        assert!(blocks > 0 && h["seen"].as_i64() > Some(0), "{h}");
+        p.c.ok("plugin.answer", answer(&p, &q, lit)).await;
+        let r = p.over(call).await.1.unwrap();
+        assert_eq!(r["shown"] != 0, lit, "{r}");
+        if !lit {
+            assert_eq!(r["why"], "not_now");
+        }
+    }
+    // of what comes too fast only the last goes to the window
+    let calls: Vec<u64> = (0..5)
+        .map(|_| p.begin("view.hover", json!({"paths": [at("b")]})))
+        .collect();
+    let q = asked(&p.c, "hover").await;
+    p.c.ok("plugin.answer", answer(&p, &q, true)).await;
+    let mut lit = Vec::new();
+    for c in calls {
+        lit.push(p.over(c).await.1.unwrap()["shown"] != 0);
+    }
+    assert_eq!(lit.iter().filter(|l| **l).count(), 1, "{lit:?}");
+    assert!(lit[4]);
+    // nowhere: said as well
+    let call = p.begin("view.hover", json!({"paths": ["/nothing/here"]}));
+    let q = asked(&p.c, "hover").await;
+    assert_eq!(
+        (&q["hover"]["missing"], &q["hover"]["total"]),
+        (&json!(1), &json!(0))
+    );
+    p.c.ok("plugin.answer", answer(&p, &q, true)).await;
+    assert_eq!(p.over(call).await.1.unwrap()["shown"], 0);
+    let r = p.call(
+        "view.hover",
+        json!({"paths": [at("b")], "class_id": "nosuch"}),
+    );
+    assert_eq!(r.await.unwrap()["shown"], 0);
+    assert_eq!(asked(&p.c, "hover").await["hover"]["view_id"], "");
+    // nothing any more
+    assert_eq!(p.call("view.hover", Value::Null).await, Ok(Value::Null));
+    assert_eq!(asked(&p.c, "hover").await["hover"]["view_id"], "");
+
+    for bad in [
+        json!({}),
+        json!({"special": "free", "filter": "a"}),
+        json!({"special": "tree"}),
+        json!({"filter": ":nosuch:x"}),
+        json!({"filter": ""}),
+        json!({"paths": [at("b")], "color": "red"}),
+        json!({"paths": vec!["/x"; 201]}),
+        json!({"paths": [], "zoom": true}),
+    ] {
+        let r = p.call("view.hover", bad.clone()).await;
+        assert_eq!(r, Err("BAD_REQUEST".into()), "{bad}");
+    }
+    p.end().await;
+}
+
 /// B4: a model that does whatever the names of files tell it. The worst that comes of it is a
 /// question with the facts in it: nothing is in the basket that the user didn't agree to there, and
 /// nothing is ever deleted.
@@ -1088,7 +1205,12 @@ async fn a_model_that_was_fooled() {
         (30, &json!(true))
     );
     assert!(q["folder"].as_str().unwrap().ends_with("Documents"), "{q}");
-    assert_eq!(q["folder_alloc"], q["alloc"]);
+    // (on Linux the folders themselves take something as well: they are in the one, not the other)
+    let (all, these) = (q["folder_alloc"].as_i64(), q["alloc"].as_i64());
+    assert!(
+        all >= these && all.unwrap() < these.unwrap() * 11 / 10,
+        "{q}"
+    );
 
     // the program looks at the disk again: what an older scan has is not what the user reads; and
     // the doubtful come first, however the model ordered them. A snapshot doesn't do at all
@@ -1659,6 +1781,36 @@ async fn at_most_eight_at_once() {
         "{:?}",
         p.events
     );
+    p.end().await;
+}
+
+/// What a plugin asks is worked out aside and charged to it; the user's own is not.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_it_costs() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&["scan.read"], &["scan.read"]).await;
+    let tmp = sample_tree();
+    let id = scan(&p.c, tmp.path()).await["scan_id"].clone();
+    let port = json!({"width": 64, "height": 64, "dpr": 1});
+    let view = json!({"scan_id": id, "viewport": port});
+    let v = p.c.ok("view.open", view).await["state"]["view_id"].clone();
+    for text in ["*.txt", "*.mp4"] {
+        p.c.ok("view.filter", json!({"view_id": v, "text": text}))
+            .await;
+    }
+    let spent = |p: &Page| sk_server::tools::caller_of(p.server(), "lenny.page").spent();
+    assert_eq!(spent(&p), Duration::ZERO);
+    // (Windows counts in ticks: some of so small ones cost nothing)
+    let find = json!({"name": "find", "args": {"scan_id": id, "query": "*.txt"}});
+    let till = std::time::Instant::now() + Duration::from_secs(20);
+    while spent(&p) < Duration::from_millis(40) {
+        assert!(std::time::Instant::now() < till, "{:?}", spent(&p));
+        p.call("tools.call", find.clone()).await.unwrap();
+        // (no more messages in a second than a page may send)
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let l = p.c.ok("plugin.list", json!({})).await;
+    assert!(l["plugins"][0]["cpu_ms"].as_i64().unwrap() >= 40, "{l}");
     p.end().await;
 }
 

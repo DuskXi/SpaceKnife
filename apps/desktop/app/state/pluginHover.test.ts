@@ -1,0 +1,119 @@
+// @vitest-environment happy-dom
+// What the pointer is on in a plugin's page is lit in the picture (docs/plugins.md, section 5.6):
+// only while the pointer is with the plugin, and gone with whatever the user does.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { PluginAskEvent, PluginHover } from "@/protocol/generated";
+
+const { said } = vi.hoisted(() => ({ said: [] as { lit: boolean }[] }));
+vi.mock("@/state/actions", () => ({
+  call: vi.fn(async (_: string, p: { hovered: { lit: boolean } }) => void said.push(p.hovered)),
+}));
+vi.mock("@/state/plugins", () => ({ pluginInSight: (s: { plugin: { hidden: boolean } | null }) => !!s.plugin && !s.plugin.hidden }));
+
+import { endHover, hoverForPlugin, noteForHover, pointerAway } from "./pluginHover";
+import { get, resetState, set, type ViewData } from "./store";
+
+const view = { info: { generation: 3 }, frame: { count: 3, cls: [1, 1, 0], kind: [0, 1, 0] } } as unknown as ViewData;
+const hint = () => get().views.v1!.hint;
+async function hover(h: Partial<PluginHover>) {
+  await hoverForPlugin({ view: "p", request: 1, hover: { view_id: "v1", generation: 3, nodes: [], inside: [], special: "", finding: false, levels: 5, total: 100, seen: 100, outside: 0, missing: 0, color: "", ...h } } as PluginAskEvent, "A");
+  vi.advanceTimersByTime(20); // a frame
+  return said.at(-1);
+}
+const user = (type: string) => noteForHover({ type, isTrusted: true } as Event);
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  resetState();
+  said.length = 0;
+  set({ tabs: [{ id: "t", kind: "scan", scanId: "s1", viewIds: ["v1"], focusedPane: 0, title: "x" }], active: "t", views: { v1: view }, plugin: { hidden: false } as never, vocab: { classes: [{ id: "a" }, { id: "video" }] } as never });
+  pointerAway();
+});
+afterEach(() => {
+  endHover();
+  vi.advanceTimersByTime(5000);
+  vi.useRealTimers();
+});
+
+describe("what the pointer is on in a plugin", () => {
+  it("is lit, and goes out when it leaves", async () => {
+    const part = { key: 7, part: 0.3, name: "b.txt", size: 2048, level: 8 };
+    expect(await hover({ nodes: [5], inside: [part], color: "#112233", total: 4096, seen: 2048 })).toEqual({ lit: true });
+    expect(hint()).toMatchObject({ generation: 3, nodes: [5], color: "#112233", by: "A" });
+    expect(hint()).toMatchObject({ inside: [{ node: 7, part: 0.3, label: "b.txt 2.0 KB（在第 8 层，现在显示 5 层）" }] });
+    expect(hint()!.says).toBe("插件「A」指着的一共 4.0 KB，图上亮着其中 50%。条纹铺多少，就占那一块多少");
+    expect(await hover({ special: "free" })).toEqual({ lit: true });
+    expect(hint()).toMatchObject({ nodes: [], special: "free" });
+    // looked for, nowhere, too little: said, nothing lit
+    said.length = 0;
+    expect(await hover({ finding: true })).toBeUndefined();
+    expect(hint()!.says).toContain("正在找");
+    for (const [h, says] of [[{ outside: 1 }, "放大的这个文件夹"], [{ missing: 1, total: 0 }, "这次扫描里"], [{}, "太少"]] as const) {
+      await hover(h);
+      expect(hint()!.says).toContain(says);
+    }
+    await hover({ view_id: "" });
+    expect(hint()).toBeUndefined();
+    await hover({ nodes: [5] });
+    vi.advanceTimersByTime(10_001); // not heard of any more
+    expect(hint()).toBeUndefined();
+  });
+
+  it("is not lit while the pointer is in the window, and ends with what the user does there", async () => {
+    await hover({ nodes: [5] });
+    user("pointermove");
+    expect(hint()).toBeUndefined();
+    expect(await hover({ nodes: [5] })).toEqual({ lit: false });
+    pointerAway();
+    expect((await hover({ nodes: [5] }))!.lit).toBe(true);
+    // a key: the pointer still rests on the plugin, and it must not come back at once
+    user("keydown");
+    expect(hint()).toBeUndefined();
+    expect((await hover({ nodes: [5] }))!.lit).toBe(false);
+    window.dispatchEvent(new Event("blur")); // the keyboard is with the plugin again
+    expect((await hover({ nodes: [5] }))!.lit).toBe(true);
+  });
+
+  it("is of the picture on the screen, or nothing", async () => {
+    expect((await hover({ nodes: [5], view_id: "v2" }))!.lit).toBe(false);
+    expect((await hover({ nodes: [5], generation: 2 }))!.lit).toBe(false);
+    set({ plugin: { hidden: true } as never });
+    expect((await hover({ nodes: [5] }))!.lit).toBe(false);
+    set({ plugin: { hidden: false } as never });
+    await hover({ nodes: [5] });
+    set({ plugin: null });
+    expect(hint()).toBeUndefined();
+  });
+
+  it("is drawn once for the same, and only the last of what comes within a frame", async () => {
+    await hover({ nodes: [5] });
+    const was = hint();
+    await hover({ nodes: [5] });
+    expect(hint()).toBe(was);
+    const send = (n: number) => hoverForPlugin({ view: "p", request: 1, hover: { view_id: "v1", generation: 3, nodes: [n], inside: [], special: "", finding: false, levels: 5, total: 1, seen: 1, outside: 0, missing: 0, color: "" } } as unknown as PluginAskEvent, "A");
+    await Promise.all([send(1), send(2), send(3)]);
+    expect(hint()).toBe(was);
+    vi.advanceTimersByTime(20);
+    expect(hint()).toMatchObject({ nodes: [3] });
+  });
+
+  it("goes down a list, and does not flicker", async () => {
+    for (let n = 1; n <= 8; n++) {
+      await hover({ nodes: [n] });
+      vi.advanceTimersByTime(80);
+      expect(hint()).toMatchObject({ nodes: [n] });
+    }
+    vi.advanceTimersByTime(2000);
+    const seen: unknown[] = [];
+    for (let i = 0; i < 20; i++) {
+      await hover({ nodes: [100 + (i % 2)] });
+      seen.push((hint() as unknown as { nodes: number[] }).nodes[0]);
+      vi.advanceTimersByTime(100);
+    }
+    const changes = seen.filter((x, i) => i && x !== seen[i - 1]).length;
+    expect(changes).toBeLessThanOrEqual(12); // of 19: three times each way, then it stands still for a second
+    expect(new Set(seen.slice(7, 14)).size).toBe(1);
+  });
+});

@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use parking_lot::{Mutex, RwLock};
 use sk_protocol::CAP_VISUALS;
-use sk_protocol::compare::CompareDirection;
+use sk_protocol::compare::{CompareDirection, DSTAT_CHANGED, DSTAT_MOSTLY_MOVED, DSTAT_MOVED_OUT};
 use sk_protocol::filter::{FilterDiagnostic, FilterSyntax, TagColor};
 use sk_protocol::filter_expr::Query;
 use sk_protocol::filter_syntax::CompiledVocab;
@@ -125,6 +125,20 @@ pub struct ViewContext {
 }
 
 impl ViewContext {
+    /// What a filter matches of the whole scan, with the user's classes and tags.
+    pub fn evaluate(&self, query: &Query, now: Option<i64>) -> FilterResult {
+        let nodes = self.store.read();
+        let tags = query.uses_tags().then(|| self.tags.lock().bits(&nodes));
+        let ctx = FilterContext {
+            now: now.unwrap_or_else(unix_now),
+            classes: self.basis.class_map(),
+            folder_classes: self.basis.folder_classes(),
+            tags,
+            names: Some(self.names.clone()),
+        };
+        evaluate_query(&nodes, query, &ctx)
+    }
+
     /// A context with the active class table, folder classes, a fresh name index and trash cache.
     pub fn new(store: Store, roots: Vec<RootInfo>, tags: TagStore) -> Arc<ViewContext> {
         ViewContext::with_basis(store, roots, tags, Arc::new(Basis::for_scan()))
@@ -910,23 +924,9 @@ impl View {
 
     /// Re-evaluate the current filter (data changed, time passed, tags changed).
     pub fn refilter(&mut self, now: Option<i64>) {
-        let Some(query) = &self.filter.query else {
-            return;
-        };
-        let nodes = self.ctx.store.read();
-        let tags = if query.uses_tags() {
-            Some(self.ctx.tags.lock().bits(&nodes))
-        } else {
-            None
-        };
-        let ctx = FilterContext {
-            now: now.unwrap_or_else(unix_now),
-            classes: self.ctx.basis.class_map(),
-            folder_classes: self.ctx.basis.folder_classes(),
-            tags,
-            names: Some(self.ctx.names.clone()),
-        };
-        self.filter.result = Some(Arc::new(evaluate_query(&nodes, query, &ctx)));
+        if let Some(query) = &self.filter.query {
+            self.filter.result = Some(Arc::new(self.ctx.evaluate(query, now)));
+        }
     }
 
     // ------------------------------------------------------------- rendering
@@ -1671,6 +1671,7 @@ fn aggregate_change(
     let mut d = 0i64;
     let mut first: Option<u8> = None;
     let mut same = true;
+    let mut moved = true;
     for &m in members {
         if m as usize >= t.len() {
             continue;
@@ -1682,6 +1683,7 @@ fn aggregate_change(
             _ => v,
         };
         let s = t.status(m);
+        moved &= s >= DSTAT_MOVED_OUT;
         match first {
             None => first = Some(s),
             Some(f) if f != s => same = false,
@@ -1689,8 +1691,9 @@ fn aggregate_change(
         }
     }
     let st = match first {
-        Some(f) if same && (f == 1 || f == 2) => f,
-        _ => 3,
+        Some(f) if same && f != 0 => f,
+        Some(_) if moved => DSTAT_MOSTLY_MOVED,
+        _ => DSTAT_CHANGED,
     };
     (d, st)
 }

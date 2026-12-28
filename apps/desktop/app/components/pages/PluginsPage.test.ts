@@ -54,8 +54,11 @@ const plugin = (p: Partial<PluginInfo> = {}): PluginInfo => ({
   settings: [],
   commands: [],
   places: [],
-  opens: ["panel"],
+  opens: ["right"],
+  width: 0,
+  height: 0,
   busy: false,
+  cpu_ms: 0,
   hide_home: true,
   ask_basket: true,
   files: 2,
@@ -120,6 +123,19 @@ describe("PluginsPage", () => {
     // the switch over all plugins goes on with the first one, as the dialog said
     expect(sent.updates).toEqual([{ "plugins.enabled": true }]);
     expect(w.find('[role="dialog"]').exists()).toBe(false);
+  });
+
+  it("says what a plugin's queries cost, read again when it is looked at", async () => {
+    const w = await page(list([plugin()]));
+    sent.answers["plugin.list"] = list([plugin({ cpu_ms: 83_400 })]);
+    await button(w, "详情").trigger("click");
+    await flushPromises();
+    expect(w.find(".plugin-cost").text()).toContain("用了 1 分 23 秒 处理器时间");
+    sent.answers["plugin.list"] = list([plugin()]);
+    await button(w, "收起").trigger("click");
+    await button(w, "详情").trigger("click");
+    await flushPromises();
+    expect(w.find(".plugin-cost").text()).toContain("还没有替它算过什么");
   });
 
   it("does not offer to install what can't be", async () => {
@@ -268,7 +284,7 @@ describe("PluginsPage", () => {
     const dialog = w.find('[role="dialog"]');
     expect(dialog.text()).toContain("更新「页面」？");
     expect(dialog.findAll("li").map((x) => [x.text(), x.classes("more")])).toEqual([["多要了权限：联网", true], ["导出模板改了", false]]);
-    sent.answers["plugin.install"] = list([plugin({ version: "1.1.0", source: repo("v1.1.0", "bb"), previous: "1.0.0" })]);
+    sent.answers["plugin.install"] = sent.answers["plugin.list"] = list([plugin({ version: "1.1.0", source: repo("v1.1.0", "bb"), previous: "1.0.0" })]);
     await dialog.findAll("button").find((b) => b.text() === "更新")!.trigger("click");
     await flushPromises();
     // what was refused before stays refused, unless the user ticks it now

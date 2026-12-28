@@ -230,6 +230,8 @@ pub struct Server {
     /// the open views of plugins
     pub plugin_host: crate::plugins::PluginHost,
     pub plugin_waiting: crate::plugins::http::Waiting,
+    /// what is computed for plugins and assistants, and what that cost
+    pub callers: crate::compute::Callers,
     pub server_info: ServerInfo,
     pub schema_hash: String,
     pub started_at: sk_protocol::DateTime,
@@ -514,6 +516,7 @@ fn build(
         mcp: crate::mcp::http::McpHttp::default(),
         plugins: crate::handlers::plugins::manager(&config),
         plugin_host: Default::default(),
+        callers: Default::default(),
         plugin_waiting: Default::default(),
         server_info: ServerInfo {
             name: "spaceknife-backend".to_owned(),

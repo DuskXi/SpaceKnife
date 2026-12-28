@@ -6,7 +6,8 @@ import type { FilterSyntax } from "@/lib/filterSyntax";
 import { t } from "@/lib/i18n";
 import type { PluginAskEvent, PluginShow, PluginShown, ViewSettingsParams } from "@/protocol/generated";
 import { activate, call, carried, closeTab, editFilter, openPluginScan, setViewSettings, viewCall } from "@/state/actions";
-import { movePlugin } from "@/state/plugins";
+import { dismissMarks } from "@/state/marks";
+import { movePlugin, putBeside } from "@/state/plugins";
 import { activeTab, focusedViewId, get, patchView, set, type Tab, toast } from "@/state/store";
 import { offered } from "@/state/visuals";
 import { hosts } from "@/visual/hosts";
@@ -58,6 +59,8 @@ export function noteUser(e: Event): boolean {
   const at = e.target instanceof Element ? e.target : null;
   if (!at) return false;
   const press = e.type === "pointerdown" || e.type === "wheel" || e.type === "keydown";
+  // the plugin's title or edge held: they are just putting it somewhere
+  if (e.type === "pointerdown" && at.closest(".plugin-placer, .col-resizer")) pressed = true;
   // the way back, another tab: theirs as well, but nothing of the picture
   if (press && at.closest(".plugin-moved, .titlebar")) theirs = { at: Date.now(), keyboard: document.hasFocus() };
   if (!inPicture(at, e.type)) return false;
@@ -69,7 +72,11 @@ export function noteUser(e: Event): boolean {
     theirs = { at: Date.now(), keyboard: document.hasFocus() };
     if (get().pointing) set({ pointing: null });
     if (held) stopped = true;
-    else acted = true;
+    else {
+      acted = true;
+      // seen: a click in the picture or Esc puts out what was marked
+      if (e.type === "pointerdown" ? at.closest(".treemap") : (e as KeyboardEvent).key === "Escape") dismissMarks();
+    }
     if (e.type === "pointerdown") [pressed, swallowed] = [true, held];
     return held;
   }
@@ -138,7 +145,7 @@ export async function putBack(): Promise<boolean> {
   for (const [id, k] of was.views) {
     const v = get().views[id];
     if (!v) continue;
-    patchView(id, { by: undefined, marks: undefined });
+    patchView(id, { by: undefined, marks: undefined, noted: undefined });
     await setViewSettings(id, k.settings);
     if (v.filterText !== k.text || v.filterSyntax !== k.syntax) await editFilter(id, k.text, null, true, k.syntax);
     patchView(id, { filterBy: k.filterBy });
@@ -155,8 +162,12 @@ export async function putBack(): Promise<boolean> {
   return true;
 }
 
-/** The line about it is closed; what was changed stays, and so does the way back for the plugin. */
-export const dismissMoved = (): void => set((s) => (s.moved ? { moved: { ...s.moved, shown: false } } : {}));
+/** The line about it is closed, the marks go; what was changed stays, and so does the way back for
+ *  the plugin. */
+export function dismissMoved(): void {
+  dismissMarks();
+  set((s) => (s.moved ? { moved: { ...s.moved, shown: false } } : {}));
+}
 
 // ------------------------------------------------------------------ doing it
 
@@ -198,10 +209,7 @@ async function change(q: PluginShow, by: Of): Promise<Pick<PluginShown, "done" |
   // one with two scans side by side is the user's work: not even gone to
   if (q.scan_id && get().tabs.some((x) => x.kind === "scan" && x.scanId === q.scan_id && x.compare)) return { done, not_done: [{ what: "picture", why: "comparing" }] };
   // from its own tab to beside the picture, where it can be there: the user sees both
-  if (activeTab().kind === "plugin") {
-    movePlugin("panel", false);
-    kept.tab = activeTab().kind !== "plugin";
-  }
+  if (activeTab().kind === "plugin") kept.tab = putBeside();
   let viewId = focusedViewId() ?? null;
   if (q.scan_id) {
     const at = await tabOf(q.scan_id, by);
@@ -259,7 +267,7 @@ async function change(q: PluginShow, by: Of): Promise<Pick<PluginShown, "done" |
         done.push(q.marks.length ? "place" : "path");
       }
     }
-    patchView(id, { marks: undefined });
+    patchView(id, { marks: undefined, noted: undefined });
     if (q.marks.length && stopped) no("highlight", "theirs");
     else if (q.marks.length) {
       await settled(() => {
@@ -275,7 +283,7 @@ async function change(q: PluginShow, by: Of): Promise<Pick<PluginShown, "done" |
       const seen = q.marks.filter((m) => room(m.node));
       for (const m of q.marks) if (!seen.includes(m)) no(m.path, "small");
       if (seen.length) {
-        patchView(id, { marks: { generation: q.generation, nodes: seen.map((m) => m.node) } });
+        patchView(id, { marks: { generation: q.generation, nodes: seen.map((m) => m.node), by, note: q.note } });
         done.push("highlight");
       }
     }

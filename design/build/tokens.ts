@@ -119,9 +119,9 @@ export const tokens = {
   "layout": {
     "filterMaxWidth": 420,
     "inspector": 320,
-    "inspectorMax": 640,
+    "inspectorMax": 1200,
     "inspectorMin": 280,
-    "mapMin": 360,
+    "mapMin": 320,
     "statusbar": 28,
     "tabHeight": 34,
     "titlebar": 40,
@@ -196,10 +196,19 @@ export const tokens = {
         "2": "#9A5313",
         "3": "#F08A2A"
       },
+      "move": {
+        "0": "#551652",
+        "1": "#70306C",
+        "2": "#92508C"
+      },
       "shrink": {
         "0": "#0F3050",
         "1": "#18497A",
         "2": "#236AA5"
+      },
+      "stripe": {
+        "onDark": "#00000029",
+        "onLight": "#FFFFFF4D"
       }
     },
     "dimOpacity": 0.12,
@@ -282,6 +291,10 @@ export const tokens = {
       "stripeB": "#12151B",
       "sub": "#808695",
       "text": "#9EA4B2"
+    },
+    "pointed": {
+      "veil": "#0607098C",
+      "veilLight": "#06070966"
     },
     "state": {
       "deletedBadgeBg": "#0B0C10B8",
@@ -533,9 +546,9 @@ export const themes: Readonly<Record<ThemeName, Theme>> = {
     "layout": {
       "filterMaxWidth": 420,
       "inspector": 320,
-      "inspectorMax": 640,
+      "inspectorMax": 1200,
       "inspectorMin": 280,
-      "mapMin": 360,
+      "mapMin": 320,
       "statusbar": 28,
       "tabHeight": 34,
       "titlebar": 40,
@@ -610,10 +623,19 @@ export const themes: Readonly<Record<ThemeName, Theme>> = {
           "2": "#ED8032",
           "3": "#D76900"
         },
+        "move": {
+          "0": "#F3C6F5",
+          "1": "#D29BD4",
+          "2": "#854888"
+        },
         "shrink": {
           "0": "#C6DCF3",
           "1": "#85B6E9",
           "2": "#2569A8"
+        },
+        "stripe": {
+          "onDark": "#00000029",
+          "onLight": "#FFFFFF4D"
         }
       },
       "dimOpacity": 0.12,
@@ -696,6 +718,10 @@ export const themes: Readonly<Record<ThemeName, Theme>> = {
         "stripeB": "#E9ECF2",
         "sub": "#616671",
         "text": "#4A4E59"
+      },
+      "pointed": {
+        "veil": "#FFFFFF99",
+        "veilLight": "#FFFFFF85"
       },
       "state": {
         "deletedBadgeBg": "#FFFFFFE0",
@@ -925,9 +951,14 @@ export const cssVar = {
   "treemap.diff.grow.1": "var(--sk-treemap-diff-grow-1)",
   "treemap.diff.grow.2": "var(--sk-treemap-diff-grow-2)",
   "treemap.diff.grow.3": "var(--sk-treemap-diff-grow-3)",
+  "treemap.diff.move.0": "var(--sk-treemap-diff-move-0)",
+  "treemap.diff.move.1": "var(--sk-treemap-diff-move-1)",
+  "treemap.diff.move.2": "var(--sk-treemap-diff-move-2)",
   "treemap.diff.shrink.0": "var(--sk-treemap-diff-shrink-0)",
   "treemap.diff.shrink.1": "var(--sk-treemap-diff-shrink-1)",
   "treemap.diff.shrink.2": "var(--sk-treemap-diff-shrink-2)",
+  "treemap.diff.stripe.onDark": "var(--sk-treemap-diff-stripe-on-dark)",
+  "treemap.diff.stripe.onLight": "var(--sk-treemap-diff-stripe-on-light)",
   "treemap.dimOpacity": "var(--sk-treemap-dim-opacity)",
   "treemap.dot.onDark": "var(--sk-treemap-dot-on-dark)",
   "treemap.dot.onLight": "var(--sk-treemap-dot-on-light)",
@@ -985,6 +1016,8 @@ export const cssVar = {
   "treemap.pending.stripeB": "var(--sk-treemap-pending-stripe-b)",
   "treemap.pending.sub": "var(--sk-treemap-pending-sub)",
   "treemap.pending.text": "var(--sk-treemap-pending-text)",
+  "treemap.pointed.veil": "var(--sk-treemap-pointed-veil)",
+  "treemap.pointed.veilLight": "var(--sk-treemap-pointed-veil-light)",
   "treemap.state.deletedBadgeBg": "var(--sk-treemap-state-deleted-badge-bg)",
   "treemap.state.flash": "var(--sk-treemap-state-flash)",
   "treemap.state.hoverInset": "var(--sk-treemap-state-hover-inset)",

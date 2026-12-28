@@ -27,6 +27,7 @@ use sk_protocol::filter::FilterSyntax;
 use sk_protocol::session::{ClientInfo, ClientKind};
 
 use crate::app::Server;
+use crate::compute::Caller;
 use crate::rpc::{Call, RpcError, RpcResult};
 use crate::session::Session;
 
@@ -79,6 +80,11 @@ pub fn plugin_of(session: &Session) -> Option<&str> {
     client.name.strip_prefix(PLUGIN_CLIENT)
 }
 
+/// Whom the computations for a plugin are charged to.
+pub fn caller_of(server: &Server, plugin: &str) -> Arc<Caller> {
+    server.callers.get(&format!("{PLUGIN_CLIENT}{plugin}"))
+}
+
 /// The permissions a call of a plugin needs.
 #[derive(Clone, Copy, Debug)]
 pub enum Need {
@@ -125,7 +131,7 @@ struct Fresh {
 }
 
 impl Fresh {
-    fn take(mut self) -> Value {
+    fn take(&mut self) -> Value {
         self.status.take().unwrap_or_default()
     }
 }
@@ -156,6 +162,8 @@ pub struct Toolbox {
 struct Inner {
     server: Arc<Server>,
     client: ClientInfo,
+    /// whom its computations are charged to
+    caller: Arc<Caller>,
     mode: Mode,
     /// scans this caller opened (in the app, the only ones it may close)
     opened: Mutex<HashMap<String, Opened>>,
@@ -171,6 +179,7 @@ struct Inner {
 impl Toolbox {
     /// `client`: the caller's name, as the backend's sessions carry it (`mcp`).
     pub fn new(server: Arc<Server>, mode: Mode, client: &str) -> Toolbox {
+        let caller = server.callers.get(client);
         let client = ClientInfo {
             name: client.to_owned(),
             version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -180,6 +189,7 @@ impl Toolbox {
             inner: Arc::new(Inner {
                 server,
                 client,
+                caller,
                 mode,
                 opened: Mutex::default(),
                 places: Arc::new(tokio::sync::Semaphore::new(PLUGIN_SCANS)),
@@ -197,6 +207,11 @@ impl Toolbox {
 
     pub fn mode(&self) -> Mode {
         self.inner.mode
+    }
+
+    /// Whom its computations are charged to.
+    pub fn caller(&self) -> Arc<Caller> {
+        self.inner.caller.clone()
     }
 
     /// The tools of this mode, in a fixed order.
@@ -269,8 +284,9 @@ impl Toolbox {
     /// supersede each other's requests (the backend's "latest wins" is per session), and what a
     /// call opens is closed when it ends, also when it fails or panics (or the client gave up).
     ///
-    /// An assistant that no longer waits leaves its call to finish. A plugin's stops where it is
-    /// when this future is dropped: the user closed the plugin or took the permission away.
+    /// A plugin's call stops where it is when this future is dropped: the user closed the plugin or
+    /// took the permission away. An assistant's too when it only reads; what else an assistant no
+    /// longer waits for (a scan) finishes.
     pub async fn run(&self, name: String, args: Value) -> RpcResult<Value> {
         /// Ends with the call, however that ends.
         struct Open(Toolbox, String);
@@ -293,11 +309,16 @@ impl Toolbox {
         self.inner.calls.lock().insert(sid.clone());
         let open = Open(self.clone(), sid);
         let me = self.clone();
-        let task = tokio::spawn(async move {
+        let fresh = Arc::<Mutex<Vec<Fresh>>>::default();
+        let all = fresh.clone();
+        let reads = self.list().iter().any(|t| t.name == name && t.read_only);
+        let caller = self.inner.caller.clone();
+        let work = async move {
             let _open = open;
             let tools = Tools {
                 toolbox: me,
                 session,
+                fresh: all,
             };
             let out = std::panic::AssertUnwindSafe(tools.dispatch(&name, args))
                 .catch_unwind()
@@ -308,10 +329,13 @@ impl Toolbox {
                     "the tool failed with an internal error (SpaceKnife's log has the details)",
                 ))
             })
-        });
-        let _stop = Stop(self.is_plugin().then(|| task.abort_handle()));
-        task.await
-            .unwrap_or_else(|e| Err(RpcError::internal(format!("the tool was stopped: {e}"))))
+        };
+        let task = tokio::spawn(crate::compute::on_behalf(caller, reads, work));
+        let _stop = Stop((reads || self.is_plugin()).then(|| task.abort_handle()));
+        let out = task.await;
+        // here it is, with whoever called: what was opened is theirs now
+        fresh.lock().drain(..).for_each(|mut f| drop(f.take()));
+        out.unwrap_or_else(|e| Err(RpcError::internal(format!("the tool was stopped: {e}"))))
     }
 
     fn is_plugin(&self) -> bool {
@@ -394,7 +418,15 @@ impl Toolbox {
         }
     }
 
-    pub fn close_scan(&self, id: String) {
+    /// Closes a scan that nobody was told of. Only one of its own: a call can also answer with one
+    /// the user has open.
+    pub fn close_own(&self, id: String) {
+        if self.inner.opened.lock().contains_key(&id) {
+            self.close_scan(id);
+        }
+    }
+
+    fn close_scan(&self, id: String) {
         let me = self.clone();
         self.inner
             .server
@@ -714,6 +746,11 @@ struct CompareArgs {
     /// counts and sizes always cover everything.
     #[serde(default)]
     limit: Option<u32>,
+    /// Whether to look for items that are on the other side under another path: `same_volume`
+    /// (the default: both folders are taken to be on one drive, or one to be a copy of the
+    /// other) or `off`. What moved to another drive is not looked for.
+    #[serde(default)]
+    moves: Option<String>,
 }
 
 fn schema<T: JsonSchema>() -> Arc<Map<String, Value>> {
@@ -840,9 +877,11 @@ fn tools(mode: Mode) -> Vec<ToolSpec> {
             "Compare two folders item by item, matched by their path inside each folder: what is \
              only on one side (a folder only there counts as one item, with its files), and the \
              files whose size (or also modified time) differs; how many are the same. For \
-             checking a copy or a backup, or two versions of a folder. The folders come from \
-             scans: two scans, or one scan holding both. Names, sizes and times only: the \
-             files' contents are not read.",
+             checking a copy or a backup, or two versions of a folder. What is on one side only \
+             may be on the other side under another path, moved or renamed: `moved` lists that \
+             (it stays in `only_left` and `only_right`, whose `moved` says how much of them it \
+             is). The folders come from scans: two scans, or one scan holding both. Names, \
+             sizes and times only: the files' contents are not read.",
             true,
         ),
         tool::<ScanIdArgs>(
@@ -1104,6 +1143,8 @@ fn same_path(a: &str, b: &str) -> bool {
 struct Tools {
     toolbox: Toolbox,
     session: Arc<Session>,
+    /// what a plugin's call opened, until [`Toolbox::run`] gives its answer to somebody
+    fresh: Arc<Mutex<Vec<Fresh>>>,
 }
 
 impl Tools {
@@ -1278,9 +1319,15 @@ impl Tools {
                 status: Some(st),
             })
         });
-        task.await
-            .unwrap_or_else(|e| Err(RpcError::internal(e.to_string())))
-            .map(Fresh::take)
+        let opened = task.await;
+        let mut fresh = opened.unwrap_or_else(|e| Err(RpcError::internal(e.to_string())))?;
+        if !self.toolbox.is_plugin() {
+            // an assistant that gave up waiting finds it again
+            return Ok(fresh.take());
+        }
+        let status = fresh.status.clone().unwrap_or_default();
+        self.fresh.lock().push(fresh);
+        Ok(status)
     }
 
     async fn scan(&self, a: ScanArgs) -> RpcResult<Value> {
@@ -1456,6 +1503,16 @@ impl Tools {
                 out["largest_items"] = json!(items);
             }
             out["item_count"] = kids["total"].clone();
+        }
+        if node["kind"] == "dir" {
+            // the newest change of anything in it
+            out["latest_change"] = unix_time(s["latest_mtime"].as_i64().unwrap_or(0));
+        }
+        let v = &s["volume"];
+        if v["mount_point"].is_string() {
+            let (total, free) = (v["total"].as_i64(), v["free"].as_i64());
+            out["drive"] = json!({"path": v["mount_point"], "total": total, "free": free,
+                "free_text": free.map(size_text)});
         }
         if !s["folder_class"].is_null() {
             out["folder_type"] = s["folder_class"].clone();
@@ -1751,6 +1808,15 @@ impl Tools {
                 )));
             }
         };
+        let moves = match a.moves.as_deref().unwrap_or("same_volume") {
+            "same_volume" => true,
+            "off" => false,
+            other => {
+                return Err(RpcError::invalid_params(format!(
+                    "moves {other:?}: use \"same_volume\" or \"off\""
+                )));
+            }
+        };
         let limit = a.limit.unwrap_or(50).clamp(1, ROWS_MAX) as usize;
         let (left, left_path) = self
             .resolve(&a.left_scan_id, Some(&a.left_path), false)
@@ -1780,10 +1846,10 @@ impl Tools {
         let mut out = crate::compute::compute(move || {
             let lg = lh.store.read();
             if Arc::ptr_eq(&lh, &rh) {
-                diff_folders(&lg, l, &lg, r, by_time, limit)
+                diff_folders(&lg, l, &lg, r, by_time, moves, limit)
             } else {
                 let rg = rh.store.read();
-                diff_folders(&lg, l, &rg, r, by_time, limit)
+                diff_folders(&lg, l, &rg, r, by_time, moves, limit)
             }
         })
         .await??;
@@ -1965,7 +2031,10 @@ fn matches(
     let mut largest: BinaryHeap<Reverse<(i64, Reverse<u32>)>> = BinaryHeap::new();
     let mut first: BinaryHeap<(String, u32)> = BinaryHeap::new();
     let mut stack = vec![top];
+    let (stop, mut round) = (sk_core::aside::here(), 0usize);
     while let Some(n) = stack.pop() {
+        stop.check_at(round);
+        round += 1;
         let i = n as usize;
         if i >= result.n
             || i >= nodes.len()
@@ -2083,7 +2152,26 @@ struct Item {
     dir: bool,
     files: i64,
     size: i64,
+    /// as every tool counts it: allocated, a further hard link 0
+    on_disk: i64,
     mtime: u32,
+}
+
+/// A part of what is only on one side.
+#[derive(Clone, Copy, Default)]
+struct Part {
+    /// items that are in it as a whole
+    count: i64,
+    files: i64,
+    size: i64,
+    on_disk: i64,
+}
+
+impl Part {
+    fn json(&self) -> Value {
+        json!({"files": self.files, "size": self.size, "size_text": size_text(self.size),
+               "size_on_disk": self.on_disk})
+    }
 }
 
 /// The largest `limit` of a kind of difference, and how many and how large in all.
@@ -2091,11 +2179,19 @@ struct Kind {
     count: i64,
     files: i64,
     size: i64,
+    on_disk: i64,
     top: std::collections::BinaryHeap<std::cmp::Reverse<(i64, String)>>,
-    rows: std::collections::HashMap<String, Value>,
+    /// the node, and what is said of it
+    rows: std::collections::HashMap<String, (u32, Value)>,
     limit: usize,
     /// whether a size in all means something (only on one side: yes; differing files: no)
     sized: bool,
+    /// what of it is on the other side under another path
+    moved: Option<Part>,
+    /// files that are another one than on the other side at the same path, and moved
+    replaced: i64,
+    /// nodes that are not an item of this kind although only on this side
+    apart: Vec<u32>,
 }
 
 impl Kind {
@@ -2104,18 +2200,29 @@ impl Kind {
             count: 0,
             files: 0,
             size: 0,
+            on_disk: 0,
             top: std::collections::BinaryHeap::new(),
             rows: std::collections::HashMap::new(),
             limit,
             sized,
+            moved: None,
+            replaced: 0,
+            apart: Vec::new(),
         }
     }
 
     /// Counts an item; keeps its row if it is among the largest.
-    fn add(&mut self, weight: i64, files: i64, size: i64, rel: &str, row: impl FnOnce() -> Value) {
+    fn add(
+        &mut self,
+        node: u32,
+        (weight, files, size, on_disk): (i64, i64, i64, i64),
+        rel: &str,
+        row: impl FnOnce() -> Value,
+    ) {
         self.count += 1;
         self.files += files;
         self.size += size;
+        self.on_disk += on_disk;
         if self.top.len() < self.limit
             || self
                 .top
@@ -2123,7 +2230,7 @@ impl Kind {
                 .is_some_and(|std::cmp::Reverse((w, _))| weight > *w)
         {
             self.top.push(std::cmp::Reverse((weight, rel.to_owned())));
-            self.rows.insert(rel.to_owned(), row());
+            self.rows.insert(rel.to_owned(), (node, row()));
             if self.top.len() > self.limit
                 && let Some(std::cmp::Reverse((_, gone))) = self.top.pop()
             {
@@ -2132,18 +2239,79 @@ impl Kind {
         }
     }
 
+    /// How much of what is only on this side moved: in all, of how many items nothing else is left,
+    /// and of each item listed. `moved`: the nodes that moved; `side`: everything only on this side.
+    fn mark_moved(
+        &mut self,
+        nodes: &sk_store::Nodes,
+        side: &sk_core::diff::Rows,
+        moved: impl Iterator<Item = u32>,
+    ) {
+        use sk_store::Kind::File;
+        let mut by_item: std::collections::HashMap<u32, Part> = Default::default();
+        // a file and a folder of one name are listed as different, not as missing
+        let apart: std::collections::HashSet<u32> = self.apart.iter().copied().collect();
+        for node in moved {
+            if !side.get(node) {
+                self.replaced += i64::from(!nodes.is_dir(node));
+                continue;
+            }
+            let mut top = node;
+            loop {
+                let up = nodes.parent(top);
+                if up <= 0 || !side.get(up as u32) {
+                    break;
+                }
+                top = up as u32;
+            }
+            if apart.contains(&top) {
+                continue;
+            }
+            let item = by_item.entry(top).or_default();
+            // as the item's own numbers count it: a folder's blocks go to the folder it is in
+            if nodes.is_dir(node) {
+                item.on_disk += nodes.alloc(node);
+                continue;
+            }
+            item.files += i64::from(top == node || nodes.kind(node) == File);
+            item.size += match top == node {
+                true => nodes.size(node),
+                false => nodes.effective_size(node).0,
+            };
+            item.on_disk += nodes.effective_size(node).1;
+        }
+        let mut all = Part::default();
+        for (&top, item) in &by_item {
+            all.count += i64::from(!nodes.is_dir(top) || item.files >= nodes.tot_files(top) as i64);
+            all.files += item.files;
+            all.size += item.size;
+            all.on_disk += item.on_disk;
+        }
+        for (node, row) in self.rows.values_mut() {
+            if let Some(item) = by_item.get(node) {
+                row["moved"] = item.json();
+            }
+        }
+        self.moved = Some(all);
+    }
+
     fn json(mut self) -> Value {
         let mut order: Vec<(i64, String)> =
             self.top.drain().map(|std::cmp::Reverse(x)| x).collect();
         order.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
         let rows: Vec<Value> = order
             .into_iter()
-            .filter_map(|(_, rel)| self.rows.remove(&rel))
+            .filter_map(|(_, rel)| Some(self.rows.remove(&rel)?.1))
             .collect();
         let mut v = json!({"count": self.count, "files": self.files});
         if self.sized {
             v["size"] = json!(self.size);
             v["size_text"] = json!(size_text(self.size));
+            v["size_on_disk"] = json!(self.on_disk);
+        }
+        if let Some(part) = self.moved.filter(|m| m.files > 0) {
+            v["moved"] = part.json();
+            v["moved"]["count"] = json!(part.count);
         }
         if (rows.len() as i64) < self.count {
             v["more"] = json!(self.count - rows.len() as i64);
@@ -2156,14 +2324,17 @@ impl Kind {
 /// Two folders compared by the paths below them (names case-insensitive on Windows): what is
 /// only in one, which files differ (logical size; with `by_time` also the modified time, 2 s
 /// apart at most), how much is the same, and the folders that couldn't be read on either side.
+/// With `moves`: what of all that is on the other side under another path ([`moved_json`]).
 fn diff_folders(
     ln: &sk_store::Nodes,
     l: u32,
     rn: &sk_store::Nodes,
     r: u32,
     by_time: bool,
+    moves: bool,
     limit: usize,
 ) -> RpcResult<Value> {
+    use sk_core::diff::{Leftovers, Rows, ids_hold, other_id};
     use sk_store::Flags;
     use std::collections::HashMap;
     let fold = cfg!(windows);
@@ -2175,6 +2346,7 @@ fn diff_folders(
             dir,
             files: if dir { n.tot_files(id) as i64 } else { 1 },
             size: if dir { n.tot_size(id) } else { n.size(id) },
+            on_disk: n.effective_size(id).1,
             mtime: n.mtime(id),
         }
     };
@@ -2188,12 +2360,20 @@ fn diff_folders(
     let mut differ = Kind::new(limit, false);
     let (mut same_files, mut same_size) = (0i64, 0i64);
     let mut unread: Vec<Value> = Vec::new();
+    // for the moves: what is on one side only, and what has another file number at its path
+    let bits = |n: &sk_store::Nodes| Rows::new(if moves { n.len() } else { 0 });
+    let (gone, new, other_l, other_r) = (bits(ln), bits(rn), bits(ln), bits(rn));
+    let (mut ids_same, mut ids_other) = (0u64, 0u64);
+    let ids_differ = |c: u32, d: u32| moves && other_id(ln.ino(c), rn.ino(d)) == Some(true);
     let side_row = |it: &Item| {
         json!({"path": it.rel, "kind": if it.dir { "folder" } else { "file" },
-               "files": it.files, "size": it.size, "size_text": size_text(it.size)})
+               "files": it.files, "size": it.size, "size_text": size_text(it.size),
+               "size_on_disk": it.on_disk})
     };
     let mut stack: Vec<(u32, u32, String)> = vec![(l, r, String::new())];
+    let stop = sk_core::aside::here();
     while let Some((a, b, prefix)) = stack.pop() {
+        stop.check();
         for (side, n, id) in [("left", ln, a), ("right", rn, b)] {
             let f = n.flags(id);
             let denied = f.intersects(Flags::ACCESS_DENIED);
@@ -2222,19 +2402,37 @@ fn diff_folders(
             };
             let li = item(ln, c, rel.clone());
             match right.remove(&key(&name)) {
-                None => only_left.add(li.size, li.files, li.size, &rel, || side_row(&li)),
+                None => {
+                    if moves {
+                        gone.set_below(ln, c);
+                    }
+                    only_left.add(c, (li.size, li.files, li.size, li.on_disk), &rel, || {
+                        side_row(&li)
+                    });
+                }
                 Some(d) => {
                     let ri = item(rn, d, rel.clone());
+                    if li.dir == ri.dir && ids_differ(c, d) {
+                        other_l.set(c);
+                        other_r.set(d);
+                    }
                     match (li.dir, ri.dir) {
                         (true, true) => stack.push((c, d, rel)),
                         (false, false) => {
+                            if moves && li.size == ri.size && li.mtime == ri.mtime {
+                                match other_id(ln.ino(c), rn.ino(d)) {
+                                    Some(true) => ids_other += 1,
+                                    Some(false) => ids_same += 1,
+                                    None => {}
+                                }
+                            }
                             let time_differs =
                                 by_time && (li.mtime as i64 - ri.mtime as i64).abs() > 2;
                             if li.size == ri.size && !time_differs {
                                 same_files += 1;
                                 same_size += li.size;
                             } else {
-                                differ.add(li.size.max(ri.size), 1, 0, &rel, || {
+                                differ.add(c, (li.size.max(ri.size), 1, 0, 0), &rel, || {
                                     let mut v = json!({"path": rel, "left_size": li.size,
                                                        "right_size": ri.size});
                                     if by_time {
@@ -2245,11 +2443,19 @@ fn diff_folders(
                                 });
                             }
                         }
-                        _ => differ.add(li.size.max(ri.size), 1, 0, &rel, || {
-                            json!({"path": rel,
-                                   "left_kind": if li.dir { "folder" } else { "file" },
-                                   "right_kind": if ri.dir { "folder" } else { "file" }})
-                        }),
+                        _ => {
+                            if moves {
+                                gone.set_below(ln, c);
+                                new.set_below(rn, d);
+                                only_left.apart.push(c);
+                                only_right.apart.push(d);
+                            }
+                            differ.add(c, (li.size.max(ri.size), 1, 0, 0), &rel, || {
+                                json!({"path": rel,
+                                       "left_kind": if li.dir { "folder" } else { "file" },
+                                       "right_kind": if ri.dir { "folder" } else { "file" }})
+                            });
+                        }
                     }
                 }
             }
@@ -2262,9 +2468,63 @@ fn diff_folders(
                 format!("{prefix}{sep}{name}")
             };
             let ri = item(rn, d, rel.clone());
-            only_right.add(ri.size, ri.files, ri.size, &rel, || side_row(&ri));
+            if moves {
+                new.set_below(rn, d);
+            }
+            only_right.add(d, (ri.size, ri.files, ri.size, ri.on_disk), &rel, || {
+                side_row(&ri)
+            });
         }
     }
+    let moved = moves.then(|| {
+        let ids = ids_hold(ids_same, ids_other);
+        let known = |bits: Rows| if ids { bits } else { Rows::new(0) };
+        let (was_gone, was_new) = (gone.clone(), new.clone());
+        let left = Leftovers {
+            gone,
+            new,
+            replaced_base: known(other_l),
+            replaced_target: known(other_r),
+            ids,
+        };
+        let found = sk_core::diff::find_moves(ln, rn, fold, left);
+        let parts = || found.each().flat_map(|(m, pairs)| below_top(ln, m, pairs));
+        only_left.mark_moved(ln, &was_gone, parts().map(|p| p.from));
+        only_right.mark_moved(rn, &was_new, parts().map(|p| p.to));
+        let below = |n: &sk_store::Nodes, top: u32, node: u32| {
+            let mut parts = Vec::new();
+            let mut at = node;
+            while at != top && at != 0 {
+                parts.push(n.name(at).into_owned());
+                at = n.parent(at).max(0) as u32;
+            }
+            parts.reverse();
+            // the folder itself: some of its files moved
+            let path = parts.join(sep.encode_utf8(&mut [0; 4]));
+            if path.is_empty() {
+                ".".to_owned()
+            } else {
+                path
+            }
+        };
+        moved_json(
+            (ln, rn),
+            &found,
+            limit,
+            |m| {
+                let (pl, pr) = (
+                    ln.parent(m.from).max(0) as u32,
+                    rn.parent(m.to).max(0) as u32,
+                );
+                (below(ln, l, m.from), below(rn, r, m.to), {
+                    m.from != l && m.to != r && key(&below(ln, l, pl)) == key(&below(rn, r, pr))
+                })
+            },
+            &mut only_left,
+            &mut only_right,
+        )
+    });
+    let replaced = (only_left.replaced, only_right.replaced);
     let identical = only_left.count == 0 && only_right.count == 0 && differ.count == 0;
     let mut out = json!({
         "identical": identical && unread.is_empty(),
@@ -2273,6 +2533,15 @@ fn diff_folders(
         "only_right": only_right.json(),
         "different": differ.json(),
     });
+    if let Some(moved) = moved {
+        out["moved"] = moved;
+        // another file at the same path: the one that was there is elsewhere now, or the one that
+        // is there was elsewhere
+        if replaced != (0, 0) {
+            out["different"]["moved"] =
+                json!({"left_files": replaced.0, "right_files": replaced.1});
+        }
+    }
     if !unread.is_empty() {
         out["not_compared"] = json!(unread);
         out["note"] = json!(
@@ -2281,6 +2550,126 @@ fn diff_folders(
         );
     }
     Ok(out)
+}
+
+/// The pairs of a move without the folder itself: like everywhere, a folder's size is that of what is
+/// in it, and its own blocks (Linux, macOS) are part of the folder it is in.
+fn below_top<'a>(
+    left: &sk_store::Nodes,
+    m: &sk_core::diff::Move,
+    pairs: &'a [sk_core::diff::MovedPair],
+) -> &'a [sk_core::diff::MovedPair] {
+    match pairs.first() {
+        Some(p) if p.from == m.from && left.is_dir(p.from) => &pairs[1..],
+        _ => pairs,
+    }
+}
+
+/// The moves for the answer, the largest first: `from` (below the left folder) and `to` (below the
+/// right one), each with how large what moved is there, how many files, what says that it is the
+/// same (`by`), and how many of the files the folder had are known to be there
+/// (`matched_percent`). The items listed as only on one side get their other end. `ends`: both
+/// paths, and whether it kept its folder.
+///
+/// Every file is in one move at most, so the numbers add up (docs/mcp.md): the sum of `from` and
+/// of `to` over all moves is what the totals say, and taking the moves out of the folders they
+/// are in, on both sides, leaves the change of the rest.
+fn moved_json(
+    (ln, rn): (&sk_store::Nodes, &sk_store::Nodes),
+    found: &sk_core::diff::Moves,
+    limit: usize,
+    ends: impl Fn(&sk_core::diff::Move) -> (String, String, bool),
+    only_left: &mut Kind,
+    only_right: &mut Kind,
+) -> Value {
+    use sk_core::diff::{Evidence, MoveKind};
+    let end = |size: i64, on_disk: i64| {
+        json!({"size": size, "size_text": size_text(size),
+               "size_on_disk": on_disk})
+    };
+    // (size, on disk) at both ends, and in all
+    let mut order: Vec<(&sk_core::diff::Move, [(i64, i64); 2])> = found
+        .each()
+        .map(|(m, pairs)| {
+            let mut at = [(m.base_size, m.base_alloc), (m.target_size, m.target_alloc)];
+            if below_top(ln, m, pairs).len() < pairs.len() {
+                at[0].1 -= ln.alloc(m.from);
+                at[1].1 -= rn.alloc(m.to);
+            }
+            (m, at)
+        })
+        .collect();
+    let mut sums = [(0i64, 0i64); 2];
+    for (_, at) in &order {
+        for (sum, x) in sums.iter_mut().zip(at) {
+            *sum = (sum.0 + x.0, sum.1 + x.1);
+        }
+    }
+    order.sort_by_key(|(m, at)| (std::cmp::Reverse(at[0].1.max(at[1].1)), m.from));
+    let mut rows = Vec::new();
+    let listed = |side: &Kind| -> std::collections::HashMap<u32, String> {
+        let row = |(rel, (node, _)): (&String, &(u32, Value))| (*node, rel.clone());
+        side.rows.iter().map(row).collect()
+    };
+    let (left, right) = (listed(only_left), listed(only_right));
+    for (i, (m, at)) in order.iter().enumerate() {
+        let whole = m.kind != MoveKind::Files;
+        let at_left = left.get(&m.from).filter(|_| whole);
+        let at_right = right.get(&m.to).filter(|_| whole);
+        if i >= limit && at_left.is_none() && at_right.is_none() {
+            continue;
+        }
+        let (from, to, renamed) = ends(m);
+        if let Some((_, row)) = at_left.and_then(|rel| only_left.rows.get_mut(rel)) {
+            row["moved_to"] = json!({ "path": to });
+        }
+        if let Some((_, row)) = at_right.and_then(|rel| only_right.rows.get_mut(rel)) {
+            row["moved_from"] = json!({ "path": from });
+        }
+        if i >= limit {
+            continue;
+        }
+        let [mut was, mut is] = [end(at[0].0, at[0].1), end(at[1].0, at[1].1)];
+        was["path"] = json!(from);
+        is["path"] = json!(to);
+        let mut v = json!({
+            "from": was,
+            "to": is,
+            "kind": match m.kind {
+                MoveKind::File => "file",
+                MoveKind::Folder => "folder",
+                MoveKind::Files => "files",
+            },
+            "renamed": renamed,
+            "files": m.files,
+            "by": match m.by {
+                Evidence::Id => "file_id",
+                Evidence::Content => "name_size_time",
+            },
+        });
+        if m.kind == MoveKind::Folder {
+            v["left_files"] = json!(m.of);
+            v["matched_percent"] = json!(m.known * 100 / m.of.max(1));
+        }
+        if m.changed > 0 {
+            v["changed_files"] = json!(m.changed);
+            v["grown"] = json!(m.grown);
+        }
+        rows.push(v);
+    }
+    let count = found.units.len();
+    // all of them, not only those listed
+    let mut out = json!({
+        "count": count,
+        "files": found.units.iter().map(|m| m.files).sum::<u64>(),
+        "from": end(sums[0].0, sums[0].1),
+        "to": end(sums[1].0, sums[1].1),
+    });
+    if rows.len() < count {
+        out["more"] = json!(count - rows.len());
+    }
+    out["items"] = json!(rows);
+    out
 }
 
 /// Folders below `top` that an insight rule names and that may be cleaned (not `keep`),
@@ -2323,7 +2712,9 @@ fn cleanup_walk(h: &crate::scans::ScanHandle, top: u32) -> Vec<Value> {
         VecDeque::from([(top, None)])
     };
     let mut seen = 0usize;
+    let stop = sk_core::aside::here();
     while let Some((n, within)) = queue.pop_front() {
+        stop.check_at(seen);
         seen += 1;
         if seen > CLEANUP_VISIT_MAX {
             // what is in the rest is not known
@@ -2379,4 +2770,254 @@ fn cleanup_walk(h: &crate::scans::ScanHandle, top: u32) -> Vec<Value> {
     found.extend(standing.map(|(c, _)| c.found));
     found.sort_by_key(|f| std::cmp::Reverse(f.0));
     found.into_iter().map(|(_, v)| v).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sk_store::{Entry, EntryBatch, Store};
+    use std::collections::{HashMap, VecDeque};
+
+    /// `(path, size, file number, modified)`; a path that ends in `/` is a folder.
+    type Items<'a> = &'a [(&'a str, i64, u64, u32)];
+
+    fn tree(items: Items<'_>) -> Store {
+        let store = Store::new();
+        {
+            let mut app = store.appender();
+            let root = app
+                .add_root_dir(if cfg!(windows) { "C:\\r" } else { "/r" })
+                .unwrap();
+            let mut kids: HashMap<&str, Vec<(&str, i64, u64, u32)>> = HashMap::new();
+            for &(path, size, ino, time) in items {
+                let whole = path.trim_end_matches('/');
+                let up = whole.rsplit_once('/').map_or("", |x| x.0);
+                kids.entry(up).or_default().push((path, size, ino, time));
+            }
+            let mut todo = VecDeque::from([(root, "")]);
+            while let Some((node, path)) = todo.pop_front() {
+                let list = kids.get(path).cloned().unwrap_or_default();
+                let mut batch = EntryBatch::new();
+                for (p, size, ino, time) in &list {
+                    let name = p.trim_end_matches('/').rsplit('/').next().unwrap();
+                    let e = match p.ends_with('/') {
+                        true => Entry::dir(name.as_bytes()),
+                        false => Entry::file(name.as_bytes(), *size, *size),
+                    };
+                    batch.push(Entry {
+                        ino: *ino,
+                        mtime: *time,
+                        ctime: 1_600_000_000 + *ino as u32,
+                        ..e
+                    });
+                }
+                let first = app.ingest_listing(node, &batch).unwrap();
+                for (i, (p, ..)) in list.iter().enumerate() {
+                    if let Some(p) = p.strip_suffix('/') {
+                        todo.push_back((first + i as u32, p));
+                    }
+                }
+            }
+        }
+        store
+    }
+
+    fn compared(left: &Store, right: &Store, moves: bool) -> Value {
+        let (l, r) = (left.read(), right.read());
+        let (a, b) = (l.roots().next().unwrap(), r.roots().next().unwrap());
+        let v = diff_folders(&l, a, &r, b, false, moves, 50).unwrap();
+        // one way to write the paths
+        serde_json::from_str(&v.to_string().replace("\\\\", "/")).unwrap()
+    }
+
+    const T: u32 = 1_700_000_000;
+
+    #[test]
+    fn a_comparison_says_what_moved_beside_the_old_numbers() {
+        let before = tree(&[
+            ("down/", 0, 1, T),
+            ("down/film.mkv", 900_000, 2, T),
+            ("down/disk.iso", 500_000, 3, T),
+            ("work/", 0, 4, T),
+            ("work/p/", 0, 5, T),
+            ("work/p/a", 10_000, 6, T),
+            ("work/p/b", 20_000, 7, T),
+            ("work/p/c", 30_000, 8, T),
+            ("gone/", 0, 9, T),
+            ("gone/x", 7000, 10, T),
+        ]);
+        let after = tree(&[
+            ("down/", 0, 1, T),
+            // another file of the name where one was that moved
+            ("down/disk.iso", 1000, 20, T + 9),
+            ("films/", 0, 21, T),
+            ("films/film.mkv", 900_000, 2, T),
+            ("films/disk.iso", 500_000, 3, T),
+            ("work/", 0, 4, T),
+            ("work/q/", 0, 5, T),
+            ("work/q/a", 10_000, 6, T),
+            ("work/q/b", 25_000, 7, T + 9),
+        ]);
+        let got = compared(&before, &after, true);
+        // everything an answer had before is as it was
+        let mut old = got.clone();
+        let strip = |v: &mut Value| {
+            for side in ["only_left", "only_right"] {
+                let o = v[side].as_object_mut().unwrap();
+                o.remove("moved");
+                for row in o["items"].as_array_mut().unwrap() {
+                    for k in ["moved", "moved_to", "moved_from"] {
+                        row.as_object_mut().unwrap().remove(k);
+                    }
+                }
+            }
+            v["different"].as_object_mut().unwrap().remove("moved");
+            v.as_object_mut().unwrap().remove("moved");
+        };
+        strip(&mut old);
+        assert_eq!(old, compared(&before, &after, false));
+
+        assert_eq!(got["only_left"]["size"], 900_000 + 60_000 + 7000);
+        // of the three items one moved as a whole: what is gone are the other two, less the part
+        // of `work/p` that moved
+        assert_eq!(got["only_left"]["count"], 3);
+        assert_eq!(
+            got["only_left"]["moved"],
+            json!({"count": 1, "files": 3, "size": 930_000, "size_text": size_text(930_000),
+                   "size_on_disk": 930_000})
+        );
+        assert_eq!(got["only_right"]["count"], 2);
+        assert_eq!(got["only_right"]["moved"]["count"], 2);
+        assert_eq!(got["only_right"]["moved"]["size_on_disk"], 1_435_000);
+        assert_eq!(
+            got["different"]["moved"],
+            json!({"left_files": 1, "right_files": 0})
+        );
+        let moved = &got["moved"];
+        assert_eq!((&moved["count"], &moved["files"]), (&json!(3), &json!(4)));
+        assert_eq!(moved["from"]["size_on_disk"], 1_430_000);
+        assert_eq!(moved["to"]["size_on_disk"], 1_435_000);
+        let end = |path: &str, size: i64| {
+            json!({"path": path, "size": size, "size_text": size_text(size),
+                   "size_on_disk": size})
+        };
+        assert_eq!(
+            moved["items"][0],
+            json!({"from": end("down/film.mkv", 900_000), "to": end("films/film.mkv", 900_000),
+                   "kind": "file", "renamed": false, "files": 1, "by": "file_id"})
+        );
+        assert_eq!(moved["items"][1]["from"]["path"], "down/disk.iso");
+        assert_eq!(
+            moved["items"][2],
+            json!({"from": end("work/p", 30_000), "to": end("work/q", 35_000),
+                   "kind": "folder", "renamed": true, "files": 2, "left_files": 3,
+                   "matched_percent": 66, "changed_files": 1, "grown": 5000, "by": "file_id"})
+        );
+        // the items listed know their other end, and how much of them it is
+        let of = |side: &str, path: &str| {
+            let rows = got[side]["items"].as_array().unwrap();
+            rows.iter().find(|r| r["path"] == path).unwrap().clone()
+        };
+        assert_eq!(of("only_left", "work/p")["moved_to"]["path"], "work/q");
+        assert_eq!(of("only_left", "work/p")["moved"]["files"], 2);
+        assert_eq!(of("only_right", "work/q")["moved_from"]["path"], "work/p");
+        assert_eq!(of("only_right", "films")["moved"]["size"], 1_400_000);
+        assert!(of("only_right", "films").get("moved_from").is_none());
+        assert!(of("only_left", "gone").get("moved").is_none());
+    }
+
+    /// What docs/mcp.md promises to who takes the moves out of a tree of changes: with `from` added
+    /// to the item it names and every folder above it, and `to` taken off likewise, each folder's
+    /// change is that of what did not move, and the whole adds up.
+    #[test]
+    fn a_folder_without_its_moves_changed_by_what_did_not_move() {
+        let before = tree(&[
+            ("a/", 0, 1, T),
+            ("a/one", 40_000, 2, T),
+            ("a/stays", 5000, 3, T),
+            ("a/in/", 0, 4, T),
+            ("a/in/x", 70_000, 5, T),
+            ("a/in/y", 80_000, 6, T),
+            ("a/in/gone", 900, 7, T),
+            ("b/", 0, 8, T),
+            ("b/cut", 60_000, 9, T),
+        ]);
+        let after = tree(&[
+            ("a/", 0, 1, T),
+            ("a/stays", 6500, 3, T + 5),
+            ("a/one", 123, 20, T + 5),
+            ("b/", 0, 8, T),
+            ("b/cut", 60_000, 9, T),
+            ("b/one", 40_000, 2, T),
+            ("c/", 0, 21, T),
+            ("c/in/", 0, 4, T),
+            ("c/in/x", 70_000, 5, T),
+            ("c/in/y", 81_000, 6, T + 5),
+            ("c/new", 333, 22, T),
+        ]);
+        let got = compared(&before, &after, true);
+        let size = |t: &Store, path: &str| {
+            let n = t.read();
+            let mut at = n.roots().next().unwrap();
+            for part in path.split('/').filter(|p| !p.is_empty()) {
+                match n.children(at).find(|&c| n.name(c) == part) {
+                    Some(c) => at = c,
+                    None => return 0,
+                }
+            }
+            n.effective_size(at).1
+        };
+        let moved = got["moved"]["items"].as_array().unwrap();
+        assert_eq!(moved.len(), 2, "{got}");
+        let rest = |folder: &str| {
+            let inside = |v: &Value| {
+                let p = v["path"].as_str().unwrap();
+                folder.is_empty() || p == folder || p.starts_with(&format!("{folder}/"))
+            };
+            let of = |end: &str| -> i64 {
+                let here = moved.iter().map(|m| &m[end]).filter(|e| inside(e));
+                here.map(|e| e["size_on_disk"].as_i64().unwrap()).sum()
+            };
+            size(&after, folder) - size(&before, folder) + of("from") - of("to")
+        };
+        assert_eq!(rest("a/in"), -900);
+        assert_eq!(rest("a"), -900 + 1500 + 123);
+        assert_eq!(rest("a/one"), 123);
+        assert_eq!(rest("b"), 0);
+        assert_eq!(rest("c/in"), 0);
+        assert_eq!(rest("c"), 333);
+        // everything that changed: the folders without their moves, and what the moves grew by
+        let (from, to) = (&got["moved"]["from"], &got["moved"]["to"]);
+        let grown = to["size_on_disk"].as_i64().unwrap() - from["size_on_disk"].as_i64().unwrap();
+        assert_eq!(grown, 1000);
+        assert_eq!(rest("") + grown, size(&after, "") - size(&before, ""));
+    }
+
+    #[test]
+    fn nothing_moved() {
+        let a = tree(&[("x", 5, 1, T), ("k/", 0, 2, T), ("k/in", 9, 3, T)]);
+        let b = tree(&[("y", 6, 9, T + 1), ("k", 9, 4, T)]);
+        let v = compared(&a, &b, true);
+        assert_eq!(v["moved"]["count"], 0);
+        assert_eq!(v["moved"]["items"], json!([]));
+        assert!(v["only_left"].get("moved").is_none());
+        assert!(compared(&a, &b, false).get("moved").is_none());
+    }
+
+    #[test]
+    fn one_kind_of_item_in_the_place_of_another() {
+        // a folder that is a file now, while its files are elsewhere: it is among the different
+        // ones, so it is no part of what is only on the left
+        let a = tree(&[("k/", 0, 2, T), ("k/in", 90_000, 3, T), ("z", 1, 8, T)]);
+        let b = tree(&[
+            ("k", 9, 4, T),
+            ("m/", 0, 5, T),
+            ("m/in", 90_000, 3, T),
+            ("z", 1, 8, T),
+        ]);
+        let v = compared(&a, &b, true);
+        assert_eq!(v["moved"]["count"], 1, "{v}");
+        assert!(v["only_left"].get("moved").is_none(), "{v}");
+        assert_eq!(v["only_right"]["moved"]["size_on_disk"], 90_000);
+    }
 }

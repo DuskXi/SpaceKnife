@@ -66,9 +66,9 @@
   --sk-font-weight-semibold: 600;
   --sk-layout-filter-max-width: 420px;
   --sk-layout-inspector: 320px;
-  --sk-layout-inspector-max: 640px;
+  --sk-layout-inspector-max: 1200px;
   --sk-layout-inspector-min: 280px;
-  --sk-layout-map-min: 360px;
+  --sk-layout-map-min: 320px;
   --sk-layout-statusbar: 28px;
   --sk-layout-tab-height: 34px;
   --sk-layout-titlebar: 40px;
@@ -112,9 +112,14 @@
   --sk-treemap-diff-grow-1: #F6A97A;
   --sk-treemap-diff-grow-2: #ED8032;
   --sk-treemap-diff-grow-3: #D76900;
+  --sk-treemap-diff-move-0: #F3C6F5;
+  --sk-treemap-diff-move-1: #D29BD4;
+  --sk-treemap-diff-move-2: #854888;
   --sk-treemap-diff-shrink-0: #C6DCF3;
   --sk-treemap-diff-shrink-1: #85B6E9;
   --sk-treemap-diff-shrink-2: #2569A8;
+  --sk-treemap-diff-stripe-on-dark: #00000029;
+  --sk-treemap-diff-stripe-on-light: #FFFFFF4D;
   --sk-treemap-dim-opacity: 0.12;
   --sk-treemap-dot-on-dark: #FFFFFF33;
   --sk-treemap-dot-on-light: #00000033;
@@ -172,6 +177,8 @@
   --sk-treemap-pending-stripe-b: #E9ECF2;
   --sk-treemap-pending-sub: #616671;
   --sk-treemap-pending-text: #4A4E59;
+  --sk-treemap-pointed-veil: #FFFFFF99;
+  --sk-treemap-pointed-veil-light: #FFFFFF85;
   --sk-treemap-state-deleted-badge-bg: #FFFFFFE0;
   --sk-treemap-state-flash: #AB6C00;
   --sk-treemap-state-hover-inset: #0A0B0DE6;
@@ -302,6 +309,9 @@
     --sk-treemap-diff-grow-1: #7A4312;
     --sk-treemap-diff-grow-2: #9A5313;
     --sk-treemap-diff-grow-3: #F08A2A;
+    --sk-treemap-diff-move-0: #551652;
+    --sk-treemap-diff-move-1: #70306C;
+    --sk-treemap-diff-move-2: #92508C;
     --sk-treemap-diff-shrink-0: #0F3050;
     --sk-treemap-diff-shrink-1: #18497A;
     --sk-treemap-diff-shrink-2: #236AA5;
@@ -344,6 +354,8 @@
     --sk-treemap-pending-stripe-b: #12151B;
     --sk-treemap-pending-sub: #808695;
     --sk-treemap-pending-text: #9EA4B2;
+    --sk-treemap-pointed-veil: #0607098C;
+    --sk-treemap-pointed-veil-light: #06070966;
     --sk-treemap-state-deleted-badge-bg: #0B0C10B8;
     --sk-treemap-state-flash: #F5C542;
     --sk-treemap-state-hover-inset: #FFFFFFE6;
@@ -444,6 +456,9 @@
   --sk-treemap-diff-grow-1: #7A4312;
   --sk-treemap-diff-grow-2: #9A5313;
   --sk-treemap-diff-grow-3: #F08A2A;
+  --sk-treemap-diff-move-0: #551652;
+  --sk-treemap-diff-move-1: #70306C;
+  --sk-treemap-diff-move-2: #92508C;
   --sk-treemap-diff-shrink-0: #0F3050;
   --sk-treemap-diff-shrink-1: #18497A;
   --sk-treemap-diff-shrink-2: #236AA5;
@@ -486,6 +501,8 @@
   --sk-treemap-pending-stripe-b: #12151B;
   --sk-treemap-pending-sub: #808695;
   --sk-treemap-pending-text: #9EA4B2;
+  --sk-treemap-pointed-veil: #0607098C;
+  --sk-treemap-pointed-veil-light: #06070966;
   --sk-treemap-state-deleted-badge-bg: #0B0C10B8;
   --sk-treemap-state-flash: #F5C542;
   --sk-treemap-state-hover-inset: #FFFFFFE6;
@@ -585,6 +602,9 @@
   --sk-treemap-diff-grow-1: #F6A97A;
   --sk-treemap-diff-grow-2: #ED8032;
   --sk-treemap-diff-grow-3: #D76900;
+  --sk-treemap-diff-move-0: #F3C6F5;
+  --sk-treemap-diff-move-1: #D29BD4;
+  --sk-treemap-diff-move-2: #854888;
   --sk-treemap-diff-shrink-0: #C6DCF3;
   --sk-treemap-diff-shrink-1: #85B6E9;
   --sk-treemap-diff-shrink-2: #2569A8;
@@ -627,6 +647,8 @@
   --sk-treemap-pending-stripe-b: #E9ECF2;
   --sk-treemap-pending-sub: #616671;
   --sk-treemap-pending-text: #4A4E59;
+  --sk-treemap-pointed-veil: #FFFFFF99;
+  --sk-treemap-pointed-veil-light: #FFFFFF85;
   --sk-treemap-state-deleted-badge-bg: #FFFFFFE0;
   --sk-treemap-state-flash: #AB6C00;
   --sk-treemap-state-hover-inset: #0A0B0DE6;

@@ -100,8 +100,39 @@ export interface ViewData {
    * in the filter; it marked these nodes (of this numbering) (docs/plugins.md, section 5.2) */
   by?: { id: string; name: string };
   filterBy?: { id: string; name: string };
-  marks?: { generation: number; nodes: number[] };
+  marks?: Pointed;
+  /** its words stand beside the marks; false: there was no room, the line above the picture has them */
+  noted?: boolean;
+  /** lit for as long as the pointer is on something elsewhere (a row of a plugin's chart):
+   * `lightUp` of state/marks.ts */
+  hint?: Hint;
 }
+
+/** What a plugin points out in a picture: nodes of this numbering, in its order, and its words. */
+export interface Pointed {
+  generation: number;
+  nodes: number[];
+  by: { id: string; name: string };
+  note: string;
+}
+
+/** What is lit lightly: nodes of this numbering, or a class within a node (0: everything); `color`:
+ * of its bands, `#rrggbb` (the accent without one). `inside`: folders that what is meant is somewhere
+ * in, but is not drawn: they get a dashed line and nothing else, for they are not it. `by`: the
+ * plugin that points, said in a corner of the picture. */
+/** It is a part of this block: of so much of it, 0 to 1; and which one it is. */
+export interface HintPart {
+  /** the block's key */
+  node: number;
+  part: number;
+  label?: string;
+}
+export type Hint = ({ generation: number; nodes: readonly number[]; inside?: readonly (number | HintPart)[]; special?: "free" | "unknown" } | { cls: string; node: number }) & {
+  color?: string;
+  /** whose pointer it is, and what is said of it in a corner */
+  by?: string;
+  says?: string;
+};
 
 export type ConnState = "starting" | "ready" | "lost" | "failed";
 
@@ -173,6 +204,8 @@ export interface AppState {
   pointing: { at: string; by: { id: string; name: string }; note: string } | null;
   /** the installed plugins that are on, and where the window offers them (state/plugins.ts) */
   pluginOffers: PluginOffer[];
+  /** the plugin's own page is on the screen, over whatever the window draws there */
+  pluginOnTop: boolean;
   /** the user wants another plugin while the open one is at work: they are asked first */
   pluginSwitch: PluginSwitch | null;
   /** the plugin that was just installed: its icon is pointed out until it is opened */
@@ -290,6 +323,7 @@ function initialState(): AppState {
     pointing: null,
     pluginOffers: [],
     pluginSwitch: null,
+    pluginOnTop: false,
     pluginNew: "",
     scanDone: null,
     pluginsToRead: false,

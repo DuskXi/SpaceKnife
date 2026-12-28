@@ -53,18 +53,29 @@ The map now shows a **change tree**: only items whose size changed, and their fo
 - **Area is the amount of change**, measured in allocated size. A 40 GB folder that grew by 2 MB is a tiny block; a 300 MB folder that is new is a big one.
 - **Colour is the direction and the amount.** Growth has four shades, decrease three. The legend in the side panel shows the steps: 1, 3 and 8 GB by default, scaled down when the largest change is smaller, so a comparison of a few megabytes still shows depth.
 - **New** and **Deleted** badges mark items that exist on one side only, on blocks large enough to hold the badge.
+- **Purple with fine stripes is what only moved.** It is on the map twice: **Moved out** where it was, **Moved in** where it is now. See [Moved and renamed items](#moved-and-renamed-items).
 - Navigation is the usual one: double-click or <kbd>Enter</kbd> to zoom in, <kbd>Backspace</kbd> to go back. All visualizations can show a comparison (<kbd>V</kbd> / <kbd>Shift</kbd>+<kbd>V</kbd>). Split view isn't available while comparing.
 
 How items are matched:
 
-- By path, level by level. A renamed or moved item counts as deleted at the old path and new at the new one.
+- By path, level by level. What is gone at one path and new at another is then checked: it may be [the same item, moved or renamed](#moved-and-renamed-items).
 - A file and a folder with the same name are two different items.
 - On Windows, a change of letter case only is not a change.
 - Only the modification time changed: not a change. A change in allocated or logical size is.
 
-### Growth or decrease only
+### Moved and renamed items
 
-**Changes shown: All | Growth | Decrease** sits in the toolbar. <kbd>C</kbd> cycles through the three (in compare mode it replaces the colour switch). With **Growth**, the map is laid out by growth alone, so what ate the space stands out even when other things were cleaned up in the same period.
+A folder you moved to another place, or a file you renamed, did not free any space and did not take any. SpaceKnife recognizes such items and counts them as **Moved**, not as decrease in one place and growth in another. What grew or shrank after the move still counts.
+
+- **A folder that moved as a whole is one entry**, however many files are in it. Several files that went from one folder to another are one entry, too.
+- **Where to, where from.** The hover card says "Moved to …" or "Moved from …". To jump to the other end, right-click the block and choose **Show where it moved to** or **Show where it moved from**, or use the **Moved** list in the side panel.
+- **How it is recognized.** Mostly by the number the file system gives every file and folder, which stays the same when an item moves on its drive. Where that isn't available (snapshots from before 0.3.5, FAT and exFAT drives, a copy whose original was deleted), by name, size and modified time: a folder counts when most of its files match, a single file when it is at least 1 MB. The hover card says which it was, and how much of a folder matched ("98% matched (49 of 50 files)").
+- **When in doubt, it isn't a move.** The item is then shown as deleted and new. That happens to small files copied elsewhere before the original was deleted, to files that were renamed and changed on Linux, and to folders in which most files were replaced since.
+- **On the same drive only.** What you moved to another drive is shown as deleted here.
+
+### Growth, decrease or moves only
+
+**Changes shown: All | Growth | Decrease | Moved** sits in the toolbar. <kbd>C</kbd> cycles through the four (in compare mode it replaces the colour switch). With **Growth**, the map is laid out by growth alone, so what ate the space stands out even when other things were cleaned up in the same period.
 
 ### Filtering a comparison
 
@@ -74,12 +85,13 @@ The filter box works as usual. In a comparison, **size conditions measure the ch
 
 The **Snapshot comparison** panel follows the folder you are zoomed into and the filter. When you are zoomed in, its header shows "Scope: name".
 
-- **Net change** in large type (**Net growth**, **Net decrease** or **No net change**), the time between the two ends ("6 d 12 h apart"), and a bar of growth against decrease.
+- **Net change** in large type (**Net growth**, **Net decrease** or **No net change**), the time between the two ends ("6 d 12 h apart"), and a bar of growth against decrease. What moved has a line of its own; click it to go to the list. When you are zoomed in, it says how much moved into the folder and out of it, which is part of the net change.
 - **Free space forecast.** When the target is **Now**, the ends are at least a day apart and the location grew, the panel estimates when free space runs out: "Daily average +4.2 GB · free space runs out in about 23 days". It is shown for up to a year ahead and turns into a warning at 30 days or less.
 - **Most growth** (top 12) and **Decrease**, depending on **Changes shown**. Each row has the change, a bar, and a **New** or **Deleted** badge. Click a row to show it on the map; hover it to highlight its block.
-- **Change units.** The lists don't just repeat the biggest folders. When a folder's change comes mostly from a few children, those children are listed instead, and what is left becomes one row such as "37 other items in Downloads". The rows add up to the total change without counting anything twice.
+- **Moved** (top 12): each entry with its size and where it came from. Click it to show where it is now, or the arrow at its right end to show where it was.
+- **Change units.** The lists don't just repeat the biggest folders. When a folder's change comes mostly from a few children, those children are listed instead, and what is left becomes one row such as "37 other items in Downloads". The rows of the two lists add up to the total change without counting anything twice.
 - **Change annotations.** Items that match SpaceKnife's built-in rules for well-known folders get a short grey note after their name: "Game update" after a game folder, "Package cache", "Browser cache", "System update", "Docker data" and so on. The notes are in the interface language. More in [Freeing up space](../cleanup/#known-folders).
-- The **…** menu has **Copy summary**: both ends, the time between them, net change, growth, decrease and both lists, as plain text.
+- The **…** menu has **Copy summary**: both ends, the time between them, net change, growth, decrease and the lists, as plain text.
 
 ### The timeline
 
@@ -95,6 +107,7 @@ Hover a block for a moment and a card shows:
 
 - the item, its change and a short path;
 - **Base** size › target size, and the change in percent;
+- of an item that moved, where to or where from, and how it was recognized;
 - up to four children with the largest changes, and how many new items each has;
 - "Double-click to zoom in · right-click for more".
 
@@ -116,7 +129,7 @@ Click **Exit comparison**, or press <kbd>Esc</kbd>. The first <kbd>Esc</kbd> cle
 
 | Key | Action |
 |---|---|
-| <kbd>C</kbd> | Changes shown: All → Growth → Decrease |
+| <kbd>C</kbd> | Changes shown: All → Growth → Decrease → Moved |
 | <kbd>V</kbd> / <kbd>Shift</kbd>+<kbd>V</kbd> | Next / previous visualization |
 | <kbd>Enter</kbd> | Zoom into the selected item |
 | <kbd>Backspace</kbd> | Back |

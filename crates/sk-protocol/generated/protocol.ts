@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "183383867f6a8a9d";
+export const SCHEMA_HASH = "a1b7b80949d65a74";
 
 export interface AgeCond {
   end: number;
@@ -197,6 +197,11 @@ export interface ChangeItem {
   label: string;
   /** Kind 'group': changed small items in it */
   members: number;
+  /** It moved here ('new') or away from here ('deleted') */
+  moved: ItemMove | null;
+  /** Allocated bytes in it that moved here from elsewhere, and away from here */
+  moved_in: number;
+  moved_out: number;
   /** Files below it that are new */
   new_files: number;
   /** Node of the change tree (kind 'group': the folder holding them) */
@@ -321,16 +326,18 @@ export interface CompareInfo {
   /** Items that changed (files and folders) */
   changed: number;
   compare_id: string;
-  /** Allocated bytes added, every file */
+  /** Allocated bytes added, every file, without what moved */
   grow: number;
   /** The target is 'now' and follows file changes */
   live: boolean;
+  /** Allocated bytes that only changed their place */
+  moved: number;
   /** Rows of the change tree */
   nodes: number;
   /** Bumped each time live changes recompute it */
   revision: number;
   scan_id: string;
-  /** Allocated bytes gone, every file (≥ 0) */
+  /** Allocated bytes gone, every file (≥ 0), without what moved */
   shrink: number;
   target: CompareSide;
 }
@@ -352,6 +359,8 @@ export interface CompareNodeResult {
 export interface CompareOpenParams {
   /** A snapshot file, or 'now' */
   base: string;
+  /** Where moved and renamed items are looked for; 'off': they are deleted and new */
+  moves?: "off" | "same_volume";
   /** The tab's scan (its roots, its live tree) */
   scan_id: string;
   /** Same as base */
@@ -401,10 +410,23 @@ export interface CompareSummary {
   days_to_full: number | null;
   /** Free bytes of the volume now (live target) */
   free: number | null;
+  /** Without what moved */
   grow: number;
   /** Change units that grew (the list shows the first ones) */
   grow_count: number;
   grow_items: ChangeItem[];
+  /** How many moves there are (the list shows the first ones), and files in all of them */
+  move_count: number;
+  moved_files: number;
+  /**
+   * Allocated bytes that changed their place: into the scope and away from it. What moved
+   * inside it is in both, so for the whole comparison the two are the same.
+   */
+  moved_in: number;
+  moved_out: number;
+  /** What moved into, out of and inside the scope, the largest first */
+  moves: MoveItem[];
+  /** grow − shrink + moved_in − moved_out */
   net: number;
   /** Path of the zoom root the numbers cover */
   scope: string;
@@ -908,10 +930,35 @@ export interface ItemKnown {
   title: string;
 }
 
+/** Where an item that moved is, or was. */
+export interface ItemMove {
+  /** The same item at the other end */
+  other: MoveEnd;
+  /** The move it is part of */
+  part_of: MoveItem;
+  way: "out" | "in";
+}
+
 export interface Limits {
   hello_timeout_s: number;
   max_inbound_message_bytes: number;
   max_outbound_chunk_bytes: number;
+}
+
+/** A block that something is a part of. */
+export interface LitPart {
+  /**
+   * The block's key: a file or folder, some that share a block («+152 items»), or the folder
+   * that the picture shows
+   */
+  key: number;
+  /** So many levels below the picture's folder it is (the deepest of several); 0: not said */
+  level: number;
+  /** The one file or folder that it is, with its allocated bytes; "" for more than one */
+  name: string;
+  /** Of the block's size, 0 to 1 */
+  part: number;
+  size: number;
 }
 
 /** One second of the W2 load curve. */
@@ -1017,6 +1064,41 @@ export interface MonitorStatus {
   watched_dirs: number;
   /** rdcw | inotify | fsevents | poll (one per kind in use) */
   watcher: string;
+}
+
+/** One end of a move. */
+export interface MoveEnd {
+  /** Like [`ChangeItem::label`] */
+  label: string;
+  /** Node of the change tree (kind 'files': the folder) */
+  node: number;
+  path: string;
+}
+
+/** Something that moved or was renamed: a file, a folder as a whole, or some files of a folder. */
+export interface MoveItem {
+  /** Allocated bytes before it moved */
+  base: number;
+  /** Files written to since */
+  changed: number;
+  evidence: "file_id" | "name_size_time";
+  /** Files that moved */
+  files: number;
+  from: MoveEnd;
+  /** Logical bytes they grew by since (negative: shrank) */
+  grown: number;
+  kind: "file" | "folder" | "files";
+  /** Files recognised one by one (≤ `files`; the others have the same name in the same place) */
+  known: number;
+  /** Files the folder had before (else: `files`) */
+  of: number;
+  /** Still on disk where it is (file operations allowed) */
+  on_disk: boolean;
+  /** In the same folder under another name */
+  renamed: boolean;
+  /** Allocated bytes where it is now */
+  target: number;
+  to: MoveEnd;
 }
 
 export interface NodeInfo {
@@ -1362,6 +1444,8 @@ export interface PluginAdvisory {
 }
 
 export interface PluginAnswerParams {
+  /** Whether what the pointer is on was lit up */
+  hovered?: PluginHovered | null;
   /** To a question about a scan or the Delete basket */
   may?: PluginMay | null;
   /** Where the user wants the file; None: nowhere */
@@ -1384,6 +1468,7 @@ export interface PluginAskBasketParams {
  */
 export interface PluginAskEvent {
   front: boolean;
+  hover: PluginHover | null;
   name: string;
   path: string;
   plugin: string;
@@ -1393,7 +1478,7 @@ export interface PluginAskEvent {
   show: PluginShow | null;
   stage: PluginStageAsk | null;
   view: string;
-  what: "reveal" | "save" | "toast" | "fill" | "unlock" | "scan" | "stage" | "show" | "gone" | "tab" | "untab";
+  what: "reveal" | "save" | "toast" | "fill" | "unlock" | "scan" | "stage" | "show" | "hover" | "gone" | "tab" | "untab";
 }
 
 /** What comes from SpaceKnife itself, signed. */
@@ -1510,6 +1595,42 @@ export interface PluginHideHomeParams {
   id: string;
 }
 
+/**
+ * What lights up in a picture while the pointer is on something in the plugin's page
+ * (docs/plugins.md, section 5.6). Without a view: nothing any more.
+ */
+export interface PluginHover {
+  /** `#rrggbb` of what the pointer is on; "" for the program's own */
+  color: string;
+  /** It isn't known yet: a filter over a large scan takes a moment */
+  finding: boolean;
+  generation: number;
+  /** It is a part of these */
+  inside: LitPart[];
+  /** The picture shows so many levels */
+  levels: number;
+  missing: number;
+  /** The keys of the blocks that are it */
+  nodes: number[];
+  /** So many of the places are not in the folder that the picture shows, or not in the scan */
+  outside: number;
+  seen: number;
+  /** The block of the free space (`free`) or of the unknown (`unknown`); "" for neither */
+  special: string;
+  /** Allocated bytes of all of it, and of what is in those blocks */
+  total: number;
+  /** The window's view, and the numbering of the nodes */
+  view_id: string;
+}
+
+/**
+ * What became of it. (Whether the user is just doing something is not told apart from anything else:
+ * a page could ask fifteen times a second.)
+ */
+export interface PluginHovered {
+  lit: boolean;
+}
+
 export interface PluginIdParams {
   id: string;
 }
@@ -1530,10 +1651,16 @@ export interface PluginInfo {
   commands: PluginCommand[];
   /** What it brings («12 条清理规则、类别配色»); "" for nothing */
   contents: string;
+  /**
+   * The processor time of what was worked out for it since the program started (its own page
+   * not counted), ms
+   */
+  cpu_ms: number;
   description: string;
   enabled: boolean;
   endpoints: PluginEndpoint[];
   files: number;
+  height: number;
   /** Paths are given to it with the user's folder as `~` */
   hide_home: boolean;
   homepage: string;
@@ -1547,7 +1674,7 @@ export interface PluginInfo {
   name: string;
   notices: PluginNotice[];
   /** Where its page can be, the first unless the user chose another */
-  opens: ("panel" | "tab")[];
+  opens: ("left" | "right" | "bottom" | "tab")[];
   permissions: PluginPermission[];
   /** Where else it is offered */
   places: PluginPlace[];
@@ -1564,6 +1691,8 @@ export interface PluginInfo {
   /** None: not looked for since the start */
   update: PluginUpdate | null;
   version: string;
+  /** How wide it would like its column to be, and how high its strip; 0: it doesn't say */
+  width: number;
 }
 
 export interface PluginInspectParams {
@@ -2633,6 +2762,43 @@ export interface ViewListResult {
   views: ViewState[];
 }
 
+/** Which blocks of the picture that is. Nothing in the view has changed. */
+export interface ViewLit {
+  generation: number;
+  /** It is a part of these */
+  inside: LitPart[];
+  /** The picture shows so many levels */
+  levels: number;
+  /** And so many are not in the scan */
+  missing: number;
+  /** The keys of the blocks that are it */
+  nodes: number[];
+  /** So many of the places are in the scan, but not in the folder that the picture shows */
+  outside: number;
+  seen: number;
+  /** Allocated bytes of all of it, and of what is in those blocks */
+  total: number;
+}
+
+/**
+ * What to find in a view's picture: files and folders (`nodes` or `paths`); with a condition
+ * (`class_id`, `filter`, `tag`: all that are given), what holds for it, in those or anywhere; or
+ * the block of the `free` or `unknown` space.
+ */
+export interface ViewLitParams {
+  class_id?: string | null;
+  filter?: string | null;
+  /** The numbering `nodes` were read in; needed with them */
+  generation?: number | null;
+  nodes?: number[] | null;
+  paths?: string[] | null;
+  /** `free` or `unknown`; alone */
+  special?: string;
+  syntax?: "skf" | "everything";
+  tag?: "red" | "yellow" | "green" | "blue" | null;
+  view_id: string;
+}
+
 export interface ViewOpenParams {
   scan_id: string;
   settings?: ViewSettingsParams | null;
@@ -2692,7 +2858,7 @@ export interface ViewSettingsParams {
   colors?: Record<string, "class" | "flat" | "time" | "branch"> | null;
   detail?: number | null;
   /** Compare views: changes shown */
-  direction?: "all" | "grow" | "shrink" | null;
+  direction?: "all" | "grow" | "shrink" | "moved" | null;
   filter_mode?: "dim" | "hide" | null;
   /** The folders of the setting treemap.hidden_folders: taken out of the picture, or drawn */
   hide_folders?: boolean | null;
@@ -2719,7 +2885,7 @@ export interface ViewState {
   /** A compare view: areas are changes (W6) */
   compare: boolean;
   detail: number;
-  direction: "all" | "grow" | "shrink";
+  direction: "all" | "grow" | "shrink" | "moved";
   filter_mode: "dim" | "hide";
   /** The scan holds a recycle bin / trash folder (the toggle is offered) */
   has_trash: boolean;
@@ -3088,6 +3254,8 @@ export interface Methods {
   "view.home": { params: ViewIdParams; result: ViewUpdate };
   /** Views of this session (optionally of one scan). */
   "view.list": { params: ViewListParams; result: ViewListResult };
+  /** Which blocks of a view's picture are something named elsewhere, whole or in part. Nothing changes; a newer one for the same view ends it. */
+  "view.lit": { params: ViewLitParams; result: ViewLit };
   /** Open a view (tab / pane) on a scan; sends its first frame. */
   "view.open": { params: ViewOpenParams; result: ViewUpdate };
   /** Send a fresh frame of a view. */

@@ -306,3 +306,95 @@ fn copy_folder(from: &Path, to: &Path) {
         }
     }
 }
+
+/// A power cut when the record says "encrypted" and the plain file is still there: the next start
+/// clears it. What has a record stays.
+#[test]
+fn a_power_cut_while_moving() {
+    let b = bench();
+    let home = b.tmp.path().join("copy");
+    let store = Pretend::default();
+    let p = copy(&home, Copy::Portable, &store);
+    install(&b, &p);
+    p.keep_keys(Kept::File, "").unwrap();
+    p.set_secret(ID, "a", Some("sk-plain-1")).unwrap();
+    let plain = holds(&home, "sk-plain-1");
+    assert_eq!(plain.len(), 1, "{plain:?}");
+    let before = std::fs::read(&plain[0]).unwrap();
+    p.keep_keys(Kept::Sealed, "offen sesam").unwrap();
+    assert!(holds(&home, "sk-plain-1").is_empty());
+    std::fs::write(&plain[0], &before).unwrap();
+    std::fs::write(plain[0].with_extension("json.tmp"), &before).unwrap();
+
+    let again = copy(&home, Copy::Portable, &store);
+    again.load(true);
+    assert!(holds(&home, "sk-plain-1").is_empty());
+    again.unlock_keys("offen sesam").unwrap();
+    assert_eq!(key(&again, "a").as_deref(), Some("sk-plain-1"));
+    // and once more: nothing that is meant to be there goes
+    let again = copy(&home, Copy::Portable, &store);
+    again.load(true);
+    again.unlock_keys("offen sesam").unwrap();
+    assert_eq!(key(&again, "a").as_deref(), Some("sk-plain-1"));
+}
+
+/// A plain file that can't be read is not an empty one.
+#[test]
+fn a_broken_file_is_left_alone() {
+    let b = bench();
+    let home = b.tmp.path().join("copy");
+    let p = copy(&home, Copy::Portable, &Pretend::default());
+    install(&b, &p);
+    p.keep_keys(Kept::File, "").unwrap();
+    p.set_secret(ID, "a", Some("sk-plain-1")).unwrap();
+    let file = holds(&home, "sk-plain-1").remove(0);
+    let mut text = std::fs::read_to_string(&file).unwrap();
+    text.pop();
+    std::fs::write(&file, &text).unwrap();
+    let e = p.set_secret(ID, "a", Some("sk-plain-2")).unwrap_err();
+    assert!(e.message.contains("plugin-secrets.json"), "{}", e.message);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    // and the record says what it said
+    assert_eq!(p.get(ID).unwrap().record.secrets["a"].kept, "file");
+}
+
+/// What the credential store doesn't give up is said; the plugin is gone all the same.
+#[test]
+fn not_deleted_is_said() {
+    let b = bench();
+    let store = Pretend::default();
+    let p = copy(&b.tmp.path().join("copy"), Copy::Installed, &store);
+    install(&b, &p);
+    p.set_secret(ID, "a", Some("sk-1")).unwrap();
+    *store.keeps.lock() = true;
+    let e = p.set_secret(ID, "a", None).unwrap_err();
+    assert_eq!(e.code, "left");
+    *store.keeps.lock() = false;
+    p.set_secret(ID, "a", Some("sk-2")).unwrap();
+    *store.keeps.lock() = true;
+    assert_eq!(p.uninstall(ID, false).unwrap_err().code, "left");
+    assert!(p.get(ID).is_none());
+}
+
+/// Two windows of one copy: the other one started over with another passphrase. What this one saves
+/// with the old key nobody could ever read again.
+#[test]
+fn a_passphrase_from_before() {
+    let b = bench();
+    let home = b.tmp.path().join("copy");
+    let store = Pretend::default();
+    let one = copy(&home, Copy::Portable, &store);
+    install(&b, &one);
+    one.keep_keys(Kept::Sealed, "offen sesam").unwrap();
+    one.set_secret(ID, "a", Some("sk-1")).unwrap();
+    let two = copy(&home, Copy::Portable, &store);
+    two.load(true);
+    two.drop_sealed_keys().unwrap();
+    two.keep_keys(Kept::Sealed, "another one").unwrap();
+    let e = one.set_secret(ID, "a", Some("sk-2")).unwrap_err();
+    assert_eq!(e.code, "locked");
+    one.unlock_keys("another one").unwrap();
+    one.set_secret(ID, "a", Some("sk-2")).unwrap();
+    two.load(true);
+    assert_eq!(key(&two, "a").as_deref(), Some("sk-2"));
+}

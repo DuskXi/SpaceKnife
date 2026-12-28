@@ -240,7 +240,10 @@ fn describe(
             .flat_map(|p| &p.opens)
             .filter_map(|o| PluginOpens::from_str(o.as_str()))
             .collect(),
+        width: m.page.as_ref().map_or(0, |p| i64::from(p.width)),
+        height: m.page.as_ref().map_or(0, |p| i64::from(p.height)),
         busy: false,
+        cpu_ms: 0,
         hide_home: true,
         ask_basket: true,
         files: 0,
@@ -403,7 +406,10 @@ fn installed(plugins: &Plugins, p: &Installed) -> PluginInfo {
             commands: Vec::new(),
             places: Vec::new(),
             opens: Vec::new(),
+            width: 0,
+            height: 0,
             busy: false,
+            cpu_ms: 0,
             hide_home: true,
             ask_basket: true,
             files: 0,
@@ -634,6 +640,8 @@ fn list(server: &Arc<Server>) -> PluginList {
             .map(|p| {
                 let mut out = installed(&server.plugins, p);
                 out.busy = server.plugin_host.busy(&p.id);
+                let spent = crate::tools::caller_of(server, &p.id).spent();
+                out.cpu_ms = i64::try_from(spent.as_millis()).unwrap_or(i64::MAX);
                 out.previous = server
                     .plugins
                     .previous(&p.id)
@@ -854,6 +862,12 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
 
     r.add::<PluginAnswer, _, _>(|call, p| async move {
         by_the_user(&call)?;
+        if let Some(h) = p.hovered {
+            if let Some(v) = call.server.plugin_host.get(&p.view) {
+                crate::plugins::hover::answered(&v, p.request, h);
+            }
+            return Ok(EmptyResult {});
+        }
         if let Some(shown) = p.shown {
             // the page hears of the picture as it is now before it hears what was done
             let server = call.server.clone();
