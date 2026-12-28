@@ -13,7 +13,7 @@ import { each } from "./core/reader.js";
 import { placeText } from "./core/words.js";
 import { chartsView, colourOf, daysText, rangeText } from "./ui/charts.js";
 import { detailOf, shortName } from "./ui/detail.js";
-import { arrange, fill, h, icon, iconButton, pick, refill, visible } from "./ui/dom.js";
+import { arrange, fill, h, icon, iconButton, keepFocus, pick, refill, visible } from "./ui/dom.js";
 import { cacheRow, marksOf, projectRow, unsureRow } from "./ui/rows.js";
 import { skeleton, stepsView } from "./ui/steps.js";
 
@@ -37,8 +37,10 @@ let shown = ROWS;
 let notes = () => []; // what to know about the result, below it
 const selected = new Set();
 
-/** One message in words, with buttons: what came of something, or what went wrong. */
-const say = (text, ...more) => fill(ui.news, text && h("div", { class: "note", role: "alert" }, h("p", null, text), more, iconButton("close", t("知道了"), () => say(null), { class: "icon-btn small" })));
+/** One message in words, with buttons: what came of something, or what went wrong. What there is to say about
+ *  saving the list has a place of its own: it may come long after, beside another. */
+const note = (place) => (text, ...more) => fill(ui[place], text && h("div", { class: "note", role: "alert" }, h("p", null, text), more, iconButton("close", t("知道了"), () => fill(ui[place]), { class: "icon-btn small" })));
+const [say, sayOfSaving] = [note("said"), note("saving")];
 const basket = basketOf({ say, changed: () => drawBasket() });
 
 // The page has room for tables from the first of these widths on, for charts and details beside the list
@@ -122,9 +124,10 @@ function redate(p) {
 
 // ------------------------------------------------------------------ the frame
 
-const ui = Object.fromEntries(["top", "news", "tabs", "side", "list", "detail", "switch", "foot"].map((name) => [name, h("div", { class: name })]));
+const ui = Object.fromEntries(["top", "news", "said", "saving", "tabs", "side", "list", "detail", "switch", "foot"].map((name) => [name, h("div", { class: name })]));
 const steps = stepsView(() => working?.abort());
 const charts = chartsView(page);
+fill(ui.news, ui.said, ui.saving);
 ui.list.id = "list";
 ui.list.setAttribute("role", "tabpanel");
 ui.tabs.setAttribute("role", "tablist");
@@ -352,7 +355,7 @@ async function start(where = null, which = null) {
   notes = () => [];
   dated = false;
   selected.clear();
-  say(null);
+  for (const tell of [say, sayOfSaving]) tell(null);
   let asked = 0;
   const tools = { call: (...a) => (asked++, sk.tools.call(...a)) };
   let clock;
@@ -479,11 +482,11 @@ async function findSources(missing) {
   const of = result;
   const { signal } = (saving = new AbortController());
   drawTop(); // (the button to save rests meanwhile)
-  const far = h("p", { class: "quiet" });
+  const far = h("p", { class: "quiet", "aria-live": "off" }); // (a screen reader reads the rest once, not each number)
   const draw = (n) => (far.textContent = `${n} / ${missing.length}`);
   let n = 0;
   draw(n);
-  say(t("正在补查没有看过的项目的源码日期，查完就存。"), far, h("button", { type: "button", class: "ghost", onclick: () => saving?.abort() }, t("不等了，现在就存")));
+  sayOfSaving(t("正在补查没有看过的项目的源码日期，查完就存。"), far, h("button", { type: "button", class: "ghost", onclick: () => saving?.abort() }, t("不等了，现在就存")));
   const enough = new Promise((r) => [signal, life.signal].forEach((s) => s.addEventListener("abort", r, { once: true })));
   await Promise.race([enough, each(missing, async (p) => {
     if (signal.aborted || result !== of) return;
@@ -493,7 +496,7 @@ async function findSources(missing) {
   })]);
   saving = null;
   drawTop();
-  if (result === of) say(null);
+  sayOfSaving(null);
   return result === of;
 }
 
@@ -504,9 +507,9 @@ async function save() {
   if (missing.length && !(await findSources(missing))) return; // another search began meanwhile
   const text = which === "caches" ? cachesAsCsv(caches) : listAsCsv(which === "projects" ? projects : [], which === "unsure" ? unsure : []);
   try {
-    if (await sk.files.save({ name: `${t("开发者清理")}.csv`, text })) say(t("存好了。"));
+    if (await sk.files.save({ name: `${t("开发者清理")}.csv`, text })) sayOfSaving(t("存好了。"));
   } catch (e) {
-    say(e.code === "PERMISSION_DENIED" ? t("没有存文件的权限：在设置的「插件」页里打开它。") : t("没有存好：{why}", { why: e.message }));
+    sayOfSaving(e.code === "PERMISSION_DENIED" ? t("没有存文件的权限：在设置的「插件」页里打开它。") : t("没有存好：{why}", { why: e.message }));
   }
 }
 
@@ -531,8 +534,10 @@ async function command({ id }) {
 
 /** All of the page anew: the language changed, or the room it has. */
 function drawAll() {
-  placeCharts();
-  for (const draw of [drawTop, drawTabs, drawSide, drawList, charts.draw, drawDetail]) draw();
+  keepFocus(document.body, () => {
+    placeCharts();
+    for (const draw of [drawTop, drawTabs, drawSide, drawList, charts.draw, drawDetail]) draw();
+  });
 }
 for (const width of [wide, roomy]) width.addEventListener("change", () => result && drawAll());
 
@@ -554,7 +559,7 @@ sk.on("context", (c) => {
   context = c;
   setLanguage(c.language);
   if (language && language !== c.language) {
-    say(null); // it was in the other one
+    for (const tell of [say, sayOfSaving]) tell(null); // they were in the other one
     if (result) drawAll();
   }
   drawTop();

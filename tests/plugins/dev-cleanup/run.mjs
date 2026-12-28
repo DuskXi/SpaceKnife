@@ -368,7 +368,9 @@ const STEPS = {
     const expanded = () => ui.eval(`document.activeElement.getAttribute("aria-expanded")`);
     const first = await expanded();
     await ui.key("Enter", { vk: 13, text: "\r" });
-    check(["true", "false"].includes(first) && (await expanded()) === (first === "true" ? "false" : "true"), "回车展开、收起一个项目，焦点还在原处");
+    const then = await expanded();
+    // （刚挪过面板，主界面有时把页面摆宽、摆窄再摆回来，那时按的不算数：写出当时多宽）
+    check(["true", "false"].includes(first) && then === (first === "true" ? "false" : "true"), `回车展开、收起一个项目，焦点还在原处：${first} → ${then}，宽 ${await ui.eval("innerWidth")}`);
     await app.backend.call("settings.update", { values: { "appearance.theme": "dark" } });
     await until(() => ui.eval(`document.documentElement.dataset.theme === "dark"`), "换成深色");
     await shot("08-深色");

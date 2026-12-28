@@ -218,7 +218,11 @@ test("存 CSV 时补查日期：写着补到第几个，按钮不能再按；可
   }
   const { scan_id } = await tools.call("scan", { paths: [lots] });
   let hold = null;
-  const page = await start({ scan: (await tools.call("list_scans")).scans.find((s) => s.scan_id === scan_id), size: "500,420", change: async (name, _args, go) => (name === "find" && (await hold), go()) });
+  const page = await start({ scan: (await tools.call("list_scans")).scans.find((s) => s.scan_id === scan_id), size: "500,420", change: async (name, args, go) => {
+    if (name === "find") await hold;
+    if (name === "stage_for_deletion") return { added: 0, merged: 0, refused: args.paths.map((path) => ({ path, reason: "受保护的位置" })), basket: { items: [] } };
+    return go();
+  } });
   await page.ready();
   await new Promise((r) => setTimeout(r, 1000)); // 看得见的那几行问完
   hold = new Promise(() => {}); // 以后问的一直没有答复
@@ -226,9 +230,15 @@ test("存 CSV 时补查日期：写着补到第几个，按钮不能再按；可
   await page.eval(`${button}.click()`);
   await page.until(`/正在补查[^]*0 \\/ \\d+/.test(document.querySelector(".news").innerText)`);
   assert.equal(await page.eval(`${button}.disabled`), true);
+  // 补查时又去放进删除篮：说为什么没有放的那几句，不能被存文件的提示盖掉
+  await page.eval(`document.querySelector("[data-all]:not(:disabled)").click()`);
+  await page.press("放进删除篮");
+  await page.until(`document.querySelector(".news").innerText.includes("受保护的位置")`);
+  assert.match(await text(page, ".news"), /正在补查/, "两边都在");
   await page.press("共用缓存");
   await page.press("不等了，现在就存");
   await page.until(`document.querySelector(".news").innerText.includes("存好了")`);
+  assert.match(await text(page, ".news"), /受保护的位置/);
   assert.equal(page.saved.length, 1);
   const lines = page.saved[0].text.trim().split("\r\n");
   assert.equal(lines.length, 13, "换到了别的栏，存的还是项目");

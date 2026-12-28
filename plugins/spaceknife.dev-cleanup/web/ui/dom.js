@@ -20,27 +20,32 @@ const there = (kids) => kids.flat(Infinity).filter((k) => k != null && k !== fal
 /** Puts `kids` in the place of what is in an element. */
 export const fill = (e, ...kids) => (e.replaceChildren(...there(kids)), e);
 
-/** The same for what is made anew while somebody may be using it: what has a `data-key` keeps the focus. */
-export function refill(e, ...kids) {
-  const key = e.contains(document.activeElement) && document.activeElement.dataset.key;
-  fill(e, ...kids);
-  if (key) [...e.querySelectorAll("[data-key]")].find((x) => x.dataset.key === key)?.focus({ preventScroll: true });
-  return e;
+/** Does something that may make parts of an element anew: the keyboard stays where it was, on what has the same
+ *  `data-key` as before. */
+export function keepFocus(e, work) {
+  const was = e.contains(document.activeElement) && document.activeElement;
+  const key = was && was.dataset.key;
+  work();
+  if (key && !(was.isConnected && document.activeElement === was)) [...e.querySelectorAll("[data-key]")].find((x) => x.dataset.key === key && x.getClientRects().length)?.focus({ preventScroll: true });
 }
 
+/** fill() for what is made anew while somebody may be using it. */
+export const refill = (e, ...kids) => (keepFocus(e, () => fill(e, ...kids)), e);
+
 /** Makes `kids` the children of an element without touching those that are in their place already. */
-export function arrange(e, kids) {
-  let next = e.firstChild;
-  for (const kid of there(kids)) {
-    if (kid === next) next = next.nextSibling;
-    else e.insertBefore(kid, next);
-  }
-  while (next) {
-    const gone = next;
-    next = next.nextSibling;
-    gone.remove();
-  }
-}
+export const arrange = (e, kids) =>
+  keepFocus(e, () => {
+    let next = e.firstChild;
+    for (const kid of there(kids)) {
+      if (kid === next) next = next.nextSibling;
+      else e.insertBefore(kid, next);
+    }
+    while (next) {
+      const gone = next;
+      next = next.nextSibling;
+      gone.remove();
+    }
+  });
 
 const PATHS = {
   refresh: "M13 8a5 5 0 1 1-1.5-3.55M13 2.5V5h-2.5",
