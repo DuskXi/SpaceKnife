@@ -6,7 +6,8 @@ import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import { cameFrom, Counts, started } from "./counts.js";
 import { answer, serve } from "./files.js";
 
-const counter = (env) => env.COUNTER.getByName("downloads");
+// another name starts another, empty count ("downloads" had the trials before the launch)
+const counter = (env) => env.COUNTER.getByName("releases");
 
 /** Asked only for what the cache doesn't have. */
 export class Files extends WorkerEntrypoint {
