@@ -36,9 +36,10 @@ export const callPart = (wire, name = "", args = {}) => ({ type: "call", id: new
 /** The tool that puts things into the Delete basket. */
 export const STAGE = "stage_for_deletion";
 
-/** What stands for the answer of a call that was under way when it was stopped. The program may have
- *  done it already, only its answer never came. */
-export function cutShort(name) {
+/** What stands for the answer of a call that was stopped in a `state`: "asking" the user, nothing has
+ *  happened yet; "running", the program may have done it already, only its answer never came. */
+export function cutShort(name, state) {
+  if (state !== "running") return { text: '{"error":"stopped before it ran"}', ...(name === STAGE && { staged: { none: true } }) };
   if (name !== STAGE) return { text: '{"error":"stopped by the user"}' };
   return { text: '{"error":"stopped by the user; some of these may be in the Delete basket already, deletion_basket tells"}', staged: { unknown: true } };
 }

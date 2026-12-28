@@ -687,6 +687,10 @@ const GROUPS = { openai: {
     await pickModel("gemini-test");
     check(!(await ui.has("imagen")), "不列画图、向量的模型");
     await ui.click("回到对话");
+    await until(() => ui.has("也会发给 Gemini"), "换了一家，先提醒");
+    check(true, "从 Claude 换到 Gemini：先写明前面的内容也会发过去");
+    await ui.shot("22b-换了一家");
+    await sleep(800);
     const { scan_id } = (await context()).scan;
     fake.answer = ({ turn }) => (turn < 2 ? { calls: [{ name: "find", args: { scan_id, query: turn ? "*.jpg" : "*.js" } }] } : { text: "找到了。" });
     const text = await ask("有哪些 js 文件");

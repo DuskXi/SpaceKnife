@@ -31,9 +31,11 @@ const sleep = (ms, signal) =>
 /**
  * Goes on with a conversation that ends in a question or in tool results.
  * @param chat the conversation; answers and tool results are added to `chat.messages`
- * @param on `signal`; `changed(message)` after every piece; `confirm(call)`: whether the user lets it
+ * @param on `signal`; `changed(message)` after every piece; `confirm(call)`: whether the user lets it;
+ *   `mayGo(place)`: whether what is in the conversation may go there (services.js, goesTo). It is asked
+ *   here, right before the first request that has any of it, whatever led to it
  */
-export async function run(chat, { signal, changed, confirm }) {
+export async function run(chat, { signal, changed, confirm, mayGo = () => true }) {
   const by = config.by;
   const service = SERVICES[by.service];
   const learned = config.of(by);
@@ -47,10 +49,14 @@ export async function run(chat, { signal, changed, confirm }) {
     };
     next();
     if (!service || !by.model) throw new Problem("no_model");
+    // whom it was meant for, should it never get there
+    chat.to ??= (await goesTo(by))?.id;
     const facts = await factsOf(by, { signal });
     const { limit, ask } = limitOf(by, facts);
     const options = config.options(by);
-    const to = (await goesTo(by, facts))?.id;
+    const place = await goesTo(by, facts);
+    if (!mayGo(place)) throw new Problem("moved", "", { place });
+    chat.to = place?.id;
     const asked = new Map(); // the calls so far and how often each came: small models go in circles
     const refused = new Set(); // the steps in which the user said no to the Delete basket
     for (let round = 0; ; round++) {
@@ -63,7 +69,7 @@ export async function run(chat, { signal, changed, confirm }) {
       }
       const system = systemPrompt({ tools: tools.map((t) => t.name), extra: config.settings.extra });
       const messages = sent(chat, answer);
-      answer.to = to;
+      answer.to = place?.id;
       answer.prefix = markOf(JSON.stringify([system, tools, chat.summary?.text ?? ""]));
       const cost = measure({ system, tools, messages }, learned.ratio);
       if (cost.all + reserve(limit) > limit) throw new Problem(toSummarise(chat, 1) ? "full" : "too_small", "", { used: cost.all, limit });
@@ -103,9 +109,9 @@ export async function run(chat, { signal, changed, confirm }) {
         try {
           Object.assign(result, await use(call, { tools, asked, refused, round, room: Math.max(200, room), ratio: learned.ratio, signal, confirm, result, changed }));
         } finally {
+          if (!result.text) Object.assign(result, cutShort(call.name, result.state));
           delete result.state;
           result.took = Date.now() - result.at;
-          if (!result.text) Object.assign(result, cutShort(call.name));
         }
         changed(result);
       }
@@ -128,7 +134,7 @@ export async function run(chat, { signal, changed, confirm }) {
       if (!(p instanceof Problem)) console.error(e);
       if (p.kind === "too_long" && p.limit) learned.limit = p.limit;
       answer.stop = "error";
-      answer.error = p instanceof Problem ? { kind: p.kind, detail: p.detail, status: p.status, wait: p.wait, used: p.used, limit: p.limit } : { kind: "bug", detail: String(e?.message ?? e) };
+      answer.error = p instanceof Problem ? { kind: p.kind, detail: p.detail, status: p.status, wait: p.wait, used: p.used, limit: p.limit, place: p.place } : { kind: "bug", detail: String(e?.message ?? e) };
       answer.parts = answer.parts.filter((x) => x.type !== "call");
     }
     changed(answer);
@@ -203,13 +209,16 @@ async function use(call, { tools, asked, refused, round, room, ratio, signal, co
 
 /** Takes the earlier messages together into notes that are sent in their place from now on. The
  *  messages stay where they are, for the user. */
-export async function summarise(chat, { signal, changed }) {
+export async function summarise(chat, { signal, changed, mayGo = () => true }) {
   const by = config.by;
   const service = SERVICES[by.service];
   if (!service || !by.model) throw new Problem("no_model");
   const learned = config.of(by);
   const facts = await factsOf(by, { signal });
   const { limit, ask } = limitOf(by, facts);
+  const place = await goesTo(by, facts);
+  if (!mayGo(place)) throw new Problem("moved", "", { place });
+  chat.to = place?.id;
   const part = toSummarise(chat, Math.floor((limit * 0.6) / learned.ratio));
   if (!part) throw new Problem("nothing");
   const answer = answerMessage(by);

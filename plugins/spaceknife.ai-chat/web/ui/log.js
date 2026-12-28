@@ -4,7 +4,7 @@
 import { count, t } from "../core/i18n.js";
 import { callsOf, STAGE } from "../core/messages.js";
 import { Paths } from "../core/paths.js";
-import { fill, h, icon, iconButton, pathLink, visible } from "./dom.js";
+import { fill, h, icon, iconButton, pathLink, straight, visible } from "./dom.js";
 import { Markdown } from "./markdown.js";
 import { explain, whoSaid } from "./problems.js";
 
@@ -13,7 +13,7 @@ const SHOWN = 20_000;
 
 export class Log {
   /** @param on what the user can do here: `reveal(path, scan)`, `again()`, `edit(message, text)`,
-   *  `act(name, by)` (problems.js; `by`: the service and model it went wrong with), `suggest()` (elements for an empty conversation) */
+   *  `act(name, by, error)` (problems.js; `by`: the service and model it went wrong with), `suggest()` (elements for an empty conversation) */
   constructor(on) {
     this.on = on;
     this.element = h("div", { class: "log", role: "log", "aria-live": "off", "aria-label": t("对话"), tabindex: "0" });
@@ -267,6 +267,8 @@ class Answer {
     const { title, help, actions } = explain(p, this.m.by);
     const NAMES = {
       retry: t("再试一次"),
+      send_on: t("发过去"),
+      ask_new: t("开新对话问"),
       address: t("去填地址"),
       key: t("去填密钥"),
       model: t("选模型"),
@@ -280,7 +282,7 @@ class Answer {
       h("p", { class: "strong" }, icon("warning", 14), title),
       help && h("p", null, help),
       whoSaid(p) && h("p", { class: "said" }, whoSaid(p)),
-      can && h("div", { class: "row" }, actions.map((a, i) => h("button", { type: "button", class: i ? "ghost" : "primary", onclick: () => this.log.on.act(a, this.m.by) }, NAMES[a]))),
+      can && h("div", { class: "row" }, actions.map((a, i) => h("button", { type: "button", class: i ? "ghost" : "primary", onclick: () => this.log.on.act(a, this.m.by, this.m.error) }, NAMES[a]))),
     );
   }
 }
@@ -308,7 +310,8 @@ class Thinking {
   }
   update(p, going) {
     this.head.textContent = going ? t("正在想…") : t("想的过程");
-    if (p.text !== this.text.textContent) this.text.textContent = p.text;
+    const text = straight(p.text);
+    if (text !== this.text.textContent) this.text.textContent = text;
     this.element.hidden = !p.text && !going;
   }
 }
@@ -376,7 +379,7 @@ class Call {
     this.key = key;
     this.call = c;
     this.result = result;
-    this.head.textContent = writing ? t("准备查…") : describeCall(c);
+    this.head.textContent = writing ? t("准备查…") : visible(describeCall(c));
     this.head.title = this.head.textContent;
     const state = result?.state ?? (result ? (result.ok ? "ok" : "failed") : writing ? "running" : "none");
     this.box.dataset.state = state;
@@ -402,9 +405,9 @@ class Call {
     fill(
       this.more,
       h("p", { class: "muted small" }, t("调用的工具和参数")),
-      h("pre", { tabindex: "0" }, `${call.name} ${JSON.stringify(call.args ?? {}, null, 2)}`),
+      h("pre", { tabindex: "0" }, straight(`${call.name} ${JSON.stringify(call.args ?? {}, null, 2)}`)),
       got && h("p", { class: "muted small" }, result.cut ? t("交给模型的结果（太长，省去了 {n} 项）", { n: count(result.cut) }) : t("交给模型的结果")),
-      got && h("pre", { tabindex: "0" }, got.length > SHOWN ? `${got.slice(0, SHOWN)}\n…` : got),
+      got && h("pre", { tabindex: "0" }, straight(got.length > SHOWN ? `${got.slice(0, SHOWN)}\n…` : got)),
     );
   }
 
@@ -426,6 +429,7 @@ class Call {
   staged() {
     const { result } = this;
     const s = result.staged;
+    if (s?.none) return h("div", { class: "card" }, h("p", { class: "strong" }, t("没有放进删除篮")));
     if (s?.unknown) return h("div", { class: "card" }, h("p", { class: "strong" }, t("停下的时候，这几项可能已经放进删除篮了")), h("p", null, t("看一眼删除篮。不要的话，点它下面「插件…放了 n 项」旁边的「全部取出」。还没有删除任何东西。")), this.list(this.paths));
     if (!s) {
       let error = "";

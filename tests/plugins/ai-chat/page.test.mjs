@@ -119,9 +119,76 @@ const CASES = {
     await until(() => /转给 ollama\.com/.test(p.text(".access")), "地址下面的说明");
     p.click("回到对话");
     await until(() => /前面的内容.*Ollama 的云端（ollama\.com）/.test(p.text(".notices")), "提醒");
+    // 提醒刚出来就按了回车：没来得及看，不算，先不发
+    const n = fake.chats().length;
     p.ask("接着问");
+    await until(() => p.button("发过去"), "让用户定");
+    assert.equal(fake.chats().length, n);
+    p.click("发过去");
     await p.idle();
-    await until(() => !/前面的内容/.test(p.text(".notices")), "问过了，不再提");
+    assert.equal(fake.chats().length, n + 1);
+    await until(() => !/前面的内容/.test(p.text(".notices") + p.text(".problem")), "问过了，不再提");
+    p.ask("再问");
+    await p.idle();
+    assert.equal(fake.chats().length, n + 2);
+  },
+  async "换了去处，选「开新对话问」：只带这个问题，前面的留在原来的对话里"() {
+    const p = await open("ollama");
+    p.ask("本机的秘密");
+    await p.idle();
+    await change(p, "claude");
+    p.click("回到对话");
+    p.ask("在吗");
+    await until(() => p.button("开新对话问"), "让用户定");
+    p.click("开新对话问");
+    await until(() => fake.chats().some((r) => r.path === "/v1/messages"), "发了");
+    await p.idle();
+    const sent = JSON.stringify(fake.chats().filter((r) => r.path === "/v1/messages").map((r) => r.body));
+    assert.ok(sent.includes("在吗") && !sent.includes("秘密"));
+    await until(() => p.host.store.get("chats").length === 2, "两个对话");
+    p.click("全部对话");
+    p.click([...p.all(".chats .open")].find((b) => b.textContent.includes("本机的秘密")));
+    await until(() => p.text(".question").includes("本机的秘密"), "原来的对话");
+    assert.ok(!p.text(".question").includes("在吗"));
+  },
+  async "换了去处，「重新回答」「压缩」也一样先让用户知道"() {
+    const used = { tokens: 30_000, limit: 32_768, exact: true };
+    const messages = [{ id: "q", role: "user", at: 1, text: "秘密" }, { id: "a", role: "assistant", at: 2, by: { service: "openai", model: "fake:tools" }, to: "openai 127.0.0.1:1", parts: [{ type: "text", text: "答" }], stop: "end" }];
+    const store = { settings: settings("openai"), open: "c1", chats: [{ id: "c1", title: "问", named: false, created: 1, updated: 2, pieces: 1, bytes: 100 }], "chat/c1/0": { summary: null, used, to: "openai 127.0.0.1:1", messages } }; // 同一家，换了地址
+    const p = await open("openai", { store });
+    p.click("压缩");
+    await until(() => /前面的内容也会发给/.test(p.text(".notices")), "说了");
+    p.click("重新回答");
+    await until(() => p.button("发过去"), "让用户定");
+    assert.deepEqual(fake.chats(), []);
+    await sleep(800); // 看得见了
+    p.click("发过去");
+    await until(() => fake.chats().length === 1, "发了");
+  },
+  async "下载时固定在设置页最上面，下载完回到原处"() {
+    const p = await open("ollama");
+    await startDownload(p);
+    assert.ok(p.all(".page > section")[0].contains(p.button("停下")));
+    p.click("再看一次");
+    await sleep(100);
+    assert.ok(p.all(".page > section")[0].contains(p.button("停下")));
+    await until(() => p.toasts.length, "下载好了", 8000);
+    await until(() => p.button("下载…"), "框");
+    assert.equal(p.all(".page > section")[0].childNodes.length, 0);
+    assert.equal(p.all("input[placeholder='qwen3:8b']").length, 1);
+  },
+  async "关在还没放进去的时候：重新打开，说没有放；关在正在放的时候，说可能放了"() {
+    const card = (id, state) => [
+      { id: `a${id}`, role: "assistant", at: 2, by: { service: "openai", model: "fake:tools" }, parts: [{ type: "call", id, name: "stage_for_deletion", args: { scan_id: "s1", paths: ["C:\\data\\a"] } }], stop: "tools" },
+      { id: `t${id}`, role: "tool", at: 3, call: id, name: "stage_for_deletion", ok: false, text: "", state },
+    ];
+    const messages = [{ id: "q", role: "user", at: 1, text: "放" }, ...card("1", "asking"), ...card("2", "running")];
+    const store = { settings: settings("openai"), open: "c1", chats: [{ id: "c1", title: "放", named: false, created: 1, updated: 2, pieces: 1, bytes: 100 }], "chat/c1/0": { summary: null, messages } };
+    const p = await open("openai", { store });
+    const cards = p.all(".card").map((c) => c.textContent);
+    assert.equal(cards.length, 2);
+    assert.match(cards[0], /^没有放进删除篮$/);
+    assert.match(cards[1], /可能已经放进删除篮/);
   },
   async "「不带位置」一直算数：换了文件夹也不会自己带上"() {
     const p = await open("openai", { scan: { ...scan, filter: "*.iso" } });

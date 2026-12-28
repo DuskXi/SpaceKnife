@@ -98,11 +98,13 @@ export async function goesTo(by, facts = null) {
   return { id: `${by.service} ${at?.host ?? ""}${cloud ? " cloud" : ""}`, host: at?.host ?? null, reach: at?.reach ?? null, cloud };
 }
 
-/** Whether the conversation has something in it that a place (`goesTo`) has not been sent yet: what
- *  was answered last came from somewhere else. */
+/** Whether a conversation has something in it that was not meant for a place (`goesTo`) so far: any
+ *  question before, answered or not, since it goes along with what was looked up for it. */
 export function newTo(chat, place) {
-  const last = chat.messages.findLast((m) => m.role === "assistant" && m.parts.length);
-  return !!last && !!place && (last.to ?? `${last.by.service} ${place.host ?? ""}`) !== place.id;
+  if (!place || !chat.messages.some((m) => m.role === "user")) return false;
+  const last = chat.messages.findLast((m) => m.role === "assistant" && m.by.service);
+  const before = chat.to ?? last?.to ?? (last ? `${last.by.service} ${place.host ?? ""}` : place.id);
+  return before !== place.id;
 }
 
 /** The lists as last read, by service. */

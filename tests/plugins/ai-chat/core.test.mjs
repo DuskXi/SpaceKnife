@@ -893,9 +893,12 @@ test("清单里的地址和密钥就是代码用的那些", () => {
   const ids = (table) => [...toml.matchAll(new RegExp(`\\[\\[${table}\\]\\]\\s+id = "([^"]+)"`, "g"))].map((m) => m[1]);
   assert.deepEqual(ids("endpoints").sort(), [...Object.values(SERVICES).map((s) => s.endpoint), "ollama-library"].sort());
   assert.deepEqual(ids("secrets").sort(), Object.values(SERVICES).map((s) => s.secret).sort());
+  // 最低支持的系统是 macOS 14，它最早的网页组件（Safari 17.0）没有这些；Chromium 里测不出来
+  const later = /AbortSignal\.any|Promise\.(withResolvers|try)|(Object|Map)\.groupBy|RegExp\.escape|URL\.parse|Iterator\.from|\.(keys|values|entries)\(\)\.(map|filter|toArray|some|find|every|reduce|take|drop|flatMap)\(/;
   // 插件自己不联网、不执行文字
   for (const f of readdirSync(join(PLUGIN, "web"), { recursive: true }).filter((x) => x.endsWith(".js"))) {
     const src = readFileSync(join(PLUGIN, "web", f), "utf8");
     assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|\beval\(|new Function|document\.write/.test(src), f);
+    assert.equal(later.exec(src.replace(/\/\/.*$/gm, ""))?.[0], undefined, f);
   }
 });

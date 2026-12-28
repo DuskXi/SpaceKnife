@@ -57,6 +57,10 @@ export const iconButton = (name, label, onclick, props) => h("button", { type: "
  *  (`\u{202e}`). Otherwise one file can look like another. (Joiners stay: emoji are made with them.) */
 export const visible = (name) => name.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, (c) => `\\u{${c.codePointAt(0).toString(16)}}`);
 
+/** A longer text, in which only what turns the letters around it is written out: an answer may quote a
+ *  name that does. */
+export const straight = (text) => text.replace(/[\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u{${c.codePointAt(0).toString(16)}}`);
+
 /** A path that is shown in the view on a click. Not a `<button>`: that can't run on over the ends of
  *  lines like the words around it. Lines break after a separator first; `wrap` false: one line that
  *  shows its end. */

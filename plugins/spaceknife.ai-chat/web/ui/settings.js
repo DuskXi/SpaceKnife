@@ -56,10 +56,10 @@ export class Settings {
     this.options = h("section");
     this.local = h("section");
     this.service = h("section");
-    // while another service is chosen, a download that goes on is still here to be stopped
-    this.elsewhere = h("section");
-    if (this.pulling && service !== "ollama") this.elsewhere.append(this.getting);
-    fill(this.element, h("h2", null, t("设置")), this.elsewhere, this.service, this.model, this.options, this.local, this.other(), this.data());
+    this.first = h("section");
+    this.slot = null;
+    this.settle();
+    fill(this.element, h("h2", null, t("设置")), this.first, this.service, this.model, this.options, this.local, this.other(), this.data());
     await this.services();
     if (service) await this.refresh();
   }
@@ -215,15 +215,18 @@ export class Settings {
     const { by } = this;
     const stop = (this.testing = new AbortController());
     button.textContent = t("停下");
+    // (`AbortSignal.any` is not in the web view of the first macOS 14)
+    const late = setTimeout(() => stop.abort(new DOMException("no answer within 10 minutes", "TimeoutError")), 10 * 60_000);
     try {
-      await this.tried(by, AbortSignal.any([stop.signal, AbortSignal.timeout(10 * 60_000)]), stop.signal);
+      await this.tried(by, stop.signal);
     } finally {
+      clearTimeout(late);
       if (this.testing === stop) this.testing = null;
       button.textContent = t("测试连接");
     }
   }
 
-  async tried(by, signal, stopped) {
+  async tried(by, signal) {
     const s = SERVICES[by.service];
     const say = (ok, text) => this.result.append(h("p", { class: ok ? "ok" : "bad" }, icon(ok ? "check" : "warning", 14), text));
     fill(this.result, h("p", { class: "muted" }, t("在试…")));
@@ -248,7 +251,7 @@ export class Settings {
       say(true, t("模型回答了，用了 {n} 秒", { n: ((performance.now() - began) / 1000).toFixed(1) }));
       if (by.service === "ollama") await this.ollama();
     } catch (e) {
-      if (stopped.aborted) return void this.result.append(h("p", { class: "muted" }, t("停下了")));
+      if (signal.aborted && e.name !== "TimeoutError") return void this.result.append(h("p", { class: "muted" }, t("停下了")));
       const p = netProblem(e);
       if (this.result.querySelector(".muted")) fill(this.result);
       this.result.append(this.problem(p instanceof Problem ? p : new Problem(e.name === "TimeoutError" ? "timeout" : "bug", String(e.message ?? e))));
@@ -354,8 +357,15 @@ export class Settings {
       h("h4", null, t("磁盘上的")),
       h("p", { class: "muted small" }, t("{n} 个模型，共 {size}。", { n: here.length, size: size(here.reduce((n, m) => n + m.size, 0)) }), here.length ? ` ${place?.reach === "loopback" ? t("要删掉哪个，在终端里运行下面的命令。") : t("要删掉哪个，到运行 Ollama 的那台电脑上，在终端里运行下面的命令。")}` : ""),
       here.length > 0 && h("details", null, h("summary", null, t("各占多少，怎么删")), h("ul", { class: "disk" }, [...here].sort((a, b) => b.size - a.size).map((m) => h("li", null, h("span", { class: "mono" }, size(m.size)), PLAIN.test(m.id) ? h("code", null, `ollama rm ${m.id}`) : h("span", { class: "muted" }, t("{name}：名字里有特别的字符，不写命令", { name: visible(m.id) })))))),
-      h("div", null, h("h4", null, t("下载模型")), this.getting),
+      h("div", null, h("h4", null, t("下载模型")), (this.slot = h("div"))),
     );
+    this.settle();
+  }
+
+  /** Where the download stands: at the top of the page while one goes on, whatever else the page shows
+   *  or can't show; else with Ollama's models. */
+  settle() {
+    (this.pulling ? this.first : this.slot)?.append(this.getting);
   }
 
   /** Downloading a model: the user writes its name, sees how large it is, and says yes. */
@@ -401,6 +411,8 @@ export class Settings {
   async pull(name) {
     const stop = new AbortController();
     this.pulling = name;
+    this.settle();
+    this.first?.scrollIntoView({ block: "nearest" });
     this.on.pulling();
     const bar = h("span", { style: "width:0" });
     const words = h("p", { class: "muted small", role: "status" }, t("在准备…"));
@@ -419,12 +431,14 @@ export class Settings {
       sk.toast(t("{name} 下载好了", { name })).catch(() => undefined);
       this.startDownload("", h("p", { class: "note" }, t("{name} 下载好了", { name })));
       this.pulling = "";
+      this.settle();
       if (config.settings.service === "ollama" && this.model) await this.refresh();
     } catch (e) {
       const p = netProblem(e);
       this.startDownload(name, stop.signal.aborted ? h("p", { class: "note" }, t("停下了。下载了一部分的留在 Ollama 里，再下载同一个会接着下。")) : this.problem(p instanceof Problem ? p : new Problem("bug", String(e.message ?? e))));
     } finally {
       this.pulling = "";
+      this.settle();
       this.on.pulling();
     }
   }

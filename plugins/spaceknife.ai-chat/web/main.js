@@ -32,6 +32,10 @@ let note = "";
 let noteTimer = 0;
 /** Where a question would go now (services.js, goesTo). */
 let place = null;
+/** Since when the user can read that a conversation would go to a new place: "<id> <place>" → when. */
+const shown = new Map();
+/** How long that has to have stood there before a question counts as asked with it in mind. */
+const READ = 700;
 /** Conversations the user deleted: whatever is still under way with one, it is not stored again. */
 const deleted = new Set();
 const said = h("div", { class: "sr-only", role: "status" });
@@ -118,7 +122,11 @@ function state() {
     if (id === chat.id) continue;
     notices.push({ key: id, text: (g.asking ? t("另一个对话「{title}」在等你决定", { title: g.chat.title || t("对话") }) : t("另一个对话「{title}」还在问模型", { title: g.chat.title || t("对话") })), actions: [[t("去看"), () => void show(id).then(() => open("chat"))], [t("停下"), () => going.get(id)?.stop.abort()]] });
   }
-  if (!busy && model && newTo(chat, place)) notices.push({ text: t("这个对话前面的内容，连同查到的文件名和路径，也会发给 {name}。", { name: placeName(config.by, place) }), actions: [[t("开新对话"), () => (fresh(), composer.focus())]] });
+  if (!busy && model && newTo(chat, place)) {
+    const key = `${chat.id} ${place.id}`;
+    if (page === "chat" && !shown.has(key)) shown.set(key, Date.now());
+    notices.push({ text: t("这个对话前面的内容，连同查到的文件名和路径，也会发给 {name}。", { name: placeName(config.by, place) }), actions: [[t("开新对话"), () => (fresh(), composer.focus())]] });
+  }
   if (settings.pulling) notices.push({ text: t("在下载 {name}", { name: settings.pulling }), actions: [[t("去看"), () => open("settings")]] });
   composer.state({ busy, model: service ? model : "", used: chat.used, notices });
 }
@@ -126,6 +134,10 @@ function state() {
 /** Finds out where questions go now, for `state`. */
 async function whither() {
   const by = config.by;
+  // what the address says at once; whether the model is one of the cloud's, when it has answered
+  place = await goesTo(by);
+  if (config.key(by) !== config.key(config.by)) return;
+  state();
   const facts = by.model ? await factsOf(by).catch(() => null) : null;
   const now = await goesTo(by, facts);
   if (config.key(by) !== config.key(config.by)) return;
@@ -197,14 +209,18 @@ async function finish(ids) {
   await Promise.all(ids.map((id) => saving.get(id)?.done));
 }
 
+/** Whether what is in a conversation may go to a place: not before the user could read that it does. */
+const mayGo = (c) => (to) => !newTo(c, to) || Date.now() - (shown.get(`${c.id} ${to.id}`) ?? Infinity) > READ;
+
 /** `title`: what the list calls the conversation, where the question itself says little. */
 function send(text, view, title = "") {
   if (going.has(chat.id)) return;
+  const alone = !chat.messages.length;
   chat.messages.push(userMessage(text, view));
-  if (!chat.named) chat.title ||= titleOf(title || text);
+  if (!chat.named) chat.title ||= titleOf(visible(title || text));
   composer.clear();
   void sk.store.set("open", chat.id).catch(() => undefined);
-  void answer();
+  void answer(alone);
 }
 
 function edit(message, text) {
@@ -214,8 +230,8 @@ function edit(message, text) {
   cutAt(at);
   const { view } = message;
   chat.messages.push(userMessage(text, view));
-  if (at === 0 && !chat.named) chat.title = titleOf(text);
-  void answer();
+  if (at === 0 && !chat.named) chat.title = titleOf(visible(text));
+  void answer(at === 0);
 }
 
 /** Takes away the messages from `at` on, and the summary if it covers any of them. */
@@ -243,7 +259,8 @@ function retry() {
   void answer();
 }
 
-async function answer() {
+/** `alone`: there is nothing in the conversation but the question the user just wrote. */
+async function answer(alone = false) {
   const c = chat;
   const stop = new AbortController();
   going.set(c.id, { chat: c, stop });
@@ -256,6 +273,7 @@ async function answer() {
   let last = Date.now();
   await run(c, {
     signal: stop.signal,
+    mayGo: alone ? () => true : mayGo(c),
     confirm: async (call, signal) => {
       const g = going.get(c.id);
       g.asking = true;
@@ -300,7 +318,7 @@ async function shorten() {
   state();
   let done = false;
   try {
-    await summarise(c, { signal: stop.signal });
+    await summarise(c, { signal: stop.signal, mayGo: mayGo(c) });
     done = true;
     note = "";
   } catch (e) {
@@ -321,7 +339,20 @@ async function shorten() {
 }
 
 /** `by`: the service and model the button is about, not the one that is chosen now. */
-function act(name, by) {
+function act(name, by, error) {
+  if (name === "send_on") {
+    shown.set(`${chat.id} ${error.place.id}`, 0);
+    return retry();
+  }
+  if (name === "ask_new") {
+    // the question goes along, what came before stays here
+    const at = chat.messages.findLastIndex((m) => m.role === "user");
+    const { text, view } = chat.messages[at];
+    cutAt(at);
+    void store(chat);
+    fresh();
+    return send(text, view);
+  }
   const service = SERVICES[by.service];
   const s = { address: service?.endpoint, key: service?.secret };
   if (name === "retry") retry();

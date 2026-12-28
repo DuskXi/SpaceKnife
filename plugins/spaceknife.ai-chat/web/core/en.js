@@ -323,4 +323,8 @@ export const en = {
   在等你决定: "Waiting for your decision",
   "往下翻，看完再决定：里面可能有你没想到的。": "Scroll through them all before you decide: there may be some you don't expect.",
   "关掉以后它可以直接放。文件名里可能有人写了骗它的话，建议开着；删不删总是由你在删除篮里决定。": "Switched off, it can put them in directly. A file's name can hold words meant to mislead it, so better leave this on; whether anything is deleted is always up to you, in the Delete basket.",
+  "这个对话前面的内容也会发给 {name}": "What came before in this conversation goes to {name} too",
+  "里面有查到的文件名和路径。现在什么都还没有发过去，由你决定。": "It has file names and paths that were looked up. Nothing has been sent there yet; it is up to you.",
+  发过去: "Send it",
+  开新对话问: "Ask in a new conversation",
 };

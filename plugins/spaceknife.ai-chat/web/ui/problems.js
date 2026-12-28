@@ -10,13 +10,13 @@ export const placeName = (by, place) => (place?.cloud ? t("Ollama 的云端（ol
 
 /** The words that came with a problem, and whose they are; "" for none worth showing. */
 export function whoSaid(p) {
-  if (!p.detail || ["permission", "address_missing", "no_model"].includes(p.kind)) return "";
+  if (!p.detail || ["permission", "address_missing", "no_model", "moved"].includes(p.kind)) return "";
   // (these come from the program, which sends the requests, not from the service)
   const ours = ["net_refused", "unreachable", "timeout", "too_large", "too_many", "bug", "bad_answer"].includes(p.kind);
   return ours ? t("详情：{text}", { text: p.detail }) : t("对方说：{text}", { text: p.detail });
 }
 
-/** `{ title, help, actions }`; actions: "address", "key", "model", "settings", "retry", "summarise",
+/** `{ title, help, actions }`; actions: "send_on", "ask_new", "address", "key", "model", "settings", "retry", "summarise",
  *  "new". `p`: `{ kind, detail, status, wait, used, limit }`; `by`: `{ service, model }`. */
 export function explain(p, by) {
   const local = by.service === "ollama";
@@ -31,6 +31,8 @@ export function explain(p, by) {
       return fixed
         ? of(t("还没有同意发到 {name}", { name }), t("在 SpaceKnife 的「设置 › 插件」里勾上它的地址，再试一次。"), "address", "retry")
         : of(t("还没有填 {name} 的地址", { name }), t("地址在 SpaceKnife 的设置里填，插件改不了它。"), "address");
+    case "moved":
+      return of(t("这个对话前面的内容也会发给 {name}", { name: placeName(by, p.place) }), t("里面有查到的文件名和路径。现在什么都还没有发过去，由你决定。"), "send_on", "ask_new");
     case "no_model":
       return of(t("还没有选模型"), t("先选一个服务和一个模型。"), "settings");
     case "key":
