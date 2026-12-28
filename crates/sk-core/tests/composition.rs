@@ -441,6 +441,34 @@ fn pictures_that_are_no_photos() {
     );
 }
 
+/// Named by the second: a phone's photos, and what a program keeps of a screen.
+#[test]
+fn pictures_named_by_the_second() {
+    let shots = |n: usize, ext: &str, size: i64| {
+        dir([(0..n)
+            .map(|i| {
+                (
+                    format!("20230514_12{:02}{:02}.{ext}", i / 60, i % 60),
+                    f(size),
+                )
+            })
+            .collect()])
+    };
+    is(shots(90, "jpg", 3 * MB), Kind::Photos, Sure::Medium);
+    is(shots(90, "jpg", 90 * KB), Kind::Pictures, Sure::High);
+    is(shots(90, "png", 3 * MB), Kind::Pictures, Sure::High);
+}
+
+/// Records of anything are data; a dataset is what was made to be one.
+#[test]
+fn data_that_is_no_dataset() {
+    is(
+        dir([many("session", 40, "jsonl", 9 * MB)]),
+        Kind::DataFiles,
+        Sure::High,
+    );
+}
+
 #[test]
 fn a_downloaded_model_is_no_training() {
     let l = is(
@@ -463,6 +491,31 @@ fn a_stray_project_file_makes_no_project() {
         Sure::High,
     );
     assert_eq!(l.also, None);
+}
+
+/// A disk has a game, a run and a project somewhere: it is none of them.
+#[test]
+fn signs_deep_down_say_nothing_of_the_whole() {
+    let deep = |s: Spec| d([("a", d([("b", d([("c", d([("d", s)]))]))]))]);
+    let l = is(
+        dir([
+            many("clip", 40, "mkv", 4 * GB),
+            at("one", deep(run())),
+            at("two", deep(dir([game("Star")]))),
+            at("three", deep(rust_project())),
+        ]),
+        Kind::Videos,
+        Sure::High,
+    );
+    assert_eq!((l.count, l.also), (1, None));
+    // right below it neither, while they are a small part
+    let l = look(dir([
+        many("clip", 9, "mkv", 4 * GB),
+        many("a", 9, "zip", 4 * GB),
+        game("Star"),
+        at("run", run()),
+    ]));
+    assert_eq!(l.kind, Kind::Mixed, "{}", told(&l));
 }
 
 /// A home folder with somebody's `package.json` lying about.

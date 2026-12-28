@@ -15,7 +15,10 @@ fixed! {
         /// what one or more runs saved, without a sign of the runs themselves
         Checkpoints = "training_checkpoints",
         Models = "models",
+        /// data somebody made to learn from or to test with
         Dataset = "dataset",
+        /// files of data, whatever for
+        DataFiles = "data_files",
         Photos = "photos",
         Astronomy = "astronomy",
         Pictures = "pictures",
@@ -73,6 +76,7 @@ impl Kind {
             Kind::Checkpoints => t("训练检查点"),
             Kind::Models => t("模型文件"),
             Kind::Dataset => t("数据集"),
+            Kind::DataFiles => t("数据文件"),
             Kind::Photos => t("照片"),
             Kind::Astronomy => t("天文图像"),
             Kind::Pictures => t("图片"),
@@ -332,7 +336,7 @@ const fn one(m: Material) -> Set {
 const PLAIN: &[(Kind, Set)] = &[
     (Kind::Models, one(Material::Weights)),
     (Kind::Checkpoints, one(Material::Checkpoint)),
-    (Kind::Dataset, one(Material::Dataset)),
+    (Kind::DataFiles, one(Material::Dataset)),
     (Kind::Science, one(Material::Science)),
     (Kind::Astronomy, one(Material::Astro)),
     (Kind::Pictures, PHOTO),
@@ -529,17 +533,28 @@ impl Tally {
         }
 
         // photos: not every picture is one
-        let named = if self.looked >= 10 {
-            f64::from(self.camera) / f64::from(self.looked)
+        let of_looked = |n: u32| {
+            if self.looked >= 10 {
+                f64::from(n) / f64::from(self.looked)
+            } else {
+                0.0
+            }
+        };
+        let named = of_looked(self.camera);
+        // a program's pictures of a screen are named by the second as well, but they are small
+        let pictures = i64::from(files(Material::Picture));
+        let size = self.sizes[Material::Picture as usize] / pictures.max(1);
+        let timed = if size >= 400 << 10 {
+            of_looked(self.camera + self.timed)
         } else {
-            0.0
+            named
         };
         let raw = files(Material::RawPhoto);
         let shots = self.share(SHOTS);
         let catalog = near(Mark::PhotoCatalog, Why::PhotoCatalog);
         let card = near(Mark::CameraCard, Why::CameraCard);
         let mut signs: Vec<Reason> = [
-            (named >= 0.4).then(|| Reason::of(Why::CameraNames, percent(named))),
+            (timed >= 0.4).then(|| Reason::of(Why::CameraNames, percent(timed))),
             catalog,
             card,
             near(Mark::Dated, Why::DatedFolders).filter(|r| r.value >= 3),
@@ -588,10 +603,7 @@ impl Tally {
         .into_iter()
         .flatten()
         .collect();
-        let pictures = i64::from(files(Material::Picture));
-        let small = pictures >= 1000
-            && named < 0.2
-            && self.sizes[Material::Picture as usize] / pictures.max(1) < 512 << 10;
+        let small = pictures >= 1000 && named < 0.2 && size < 512 << 10;
         if self.share(DATA) >= 0.3 && !info.is_empty() {
             found(Kind::Dataset, Sure::High, DATA, info);
         } else if small && !info.is_empty() && self.share(PHOTO) >= MOST {

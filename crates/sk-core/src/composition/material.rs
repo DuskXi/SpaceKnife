@@ -30,7 +30,7 @@ fixed! {
         Weights = "model_weights",
         Checkpoint = "training_checkpoints",
         TrainLog = "training_logs",
-        Dataset = "datasets",
+        Dataset = "data_files",
         Science = "scientific_data",
         Astro = "astronomy_images",
         RawPhoto = "raw_photos",
@@ -81,7 +81,7 @@ impl Material {
             Material::Weights => t("模型权重"),
             Material::Checkpoint => t("训练检查点"),
             Material::TrainLog => t("训练记录"),
-            Material::Dataset => t("数据集文件"),
+            Material::Dataset => t("数据文件"),
             Material::Science => t("科学数据"),
             Material::Astro => t("天文图像"),
             Material::RawPhoto => t("照片原片"),
@@ -456,8 +456,25 @@ pub fn tensorboard(name: &[u8]) -> bool {
     starts(name, "events.out.tfevents.")
 }
 
-/// Whether a camera or a phone named the picture: `IMG_1234`, `DSC01234`, `20190101_123456` …
-pub fn camera_named(name: &[u8]) -> bool {
+/// Who gave a picture its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Named {
+    /// a camera or a phone: `IMG_1234`, `DSC01234` …
+    Camera,
+    /// by the second it was taken in: `20190101_123456`; some phones do, and so does every program
+    /// that keeps pictures of a screen
+    Time,
+    Other,
+}
+
+pub fn named(name: &[u8]) -> Named {
+    // no camera writes these
+    if [".png", ".webp", ".gif", ".bmp"]
+        .iter()
+        .any(|e| name.len() > 4 && name[name.len() - e.len()..].eq_ignore_ascii_case(e.as_bytes()))
+    {
+        return Named::Other;
+    }
     let digits = |s: &[u8]| s.iter().take_while(|c| c.is_ascii_digit()).count();
     const MAKERS: &[(&str, usize)] = &[
         ("IMG_E", 4),
@@ -487,7 +504,7 @@ pub fn camera_named(name: &[u8]) -> bool {
         .iter()
         .any(|(m, n)| starts(name, m) && digits(&name[m.len()..]) >= *n)
     {
-        return true;
+        return Named::Camera;
     }
     // a date and a time: 20190101_123456, 2019-01-01 12.34.56
     let d: Vec<u8> = name
@@ -500,7 +517,11 @@ pub fn camera_named(name: &[u8]) -> bool {
         .iter()
         .take(15)
         .all(|c| c.is_ascii_digit() || b"-_ .".contains(c));
-    d.len() >= 14 && plain && date(&d[..8])
+    if d.len() >= 14 && plain && date(&d[..8]) {
+        Named::Time
+    } else {
+        Named::Other
+    }
 }
 
 /// Eight digits that are a day from 1990 to 2099.
@@ -616,29 +637,40 @@ mod tests {
 
     #[test]
     fn names() {
-        for n in [
-            "IMG_1234.jpg",
-            "DSC01234.ARW",
-            "_DSC1234.NEF",
-            "PXL_20230101_1.jpg",
-            "P1010001.RW2",
-            "IMG-20190101-WA0001.jpg",
-            "20190101_123456.jpg",
-            "2019-01-01 12.34.56.jpg",
-        ] {
-            assert!(camera_named(n.as_bytes()), "{n}");
-        }
-        for n in [
-            "00001234.jpg",
-            "cat.1234.jpg",
-            "banner.png",
-            "Screenshot_2023.png",
-            "img_a.jpg",
-            "12345678901234.jpg",
-            "图片1.jpg",
-        ] {
-            assert!(!camera_named(n.as_bytes()), "{n}");
-        }
+        let is = |all: &[&str], want: Named| {
+            for n in all {
+                assert_eq!(named(n.as_bytes()), want, "{n}");
+            }
+        };
+        is(
+            &[
+                "IMG_1234.jpg",
+                "DSC01234.ARW",
+                "_DSC1234.NEF",
+                "PXL_20230101_1.jpg",
+                "P1010001.RW2",
+                "IMG-20190101-WA0001.jpg",
+            ],
+            Named::Camera,
+        );
+        is(
+            &["20190101_123456.jpg", "2019-01-01 12.34.56.jpg"],
+            Named::Time,
+        );
+        is(
+            &[
+                "00001234.jpg",
+                "cat.1234.jpg",
+                "banner.png",
+                "Screenshot_2023.png",
+                "img_a.jpg",
+                "12345678901234.jpg",
+                "图片1.jpg",
+                "20190101_123456.png",
+                "IMG_1234.png",
+            ],
+            Named::Other,
+        );
         for n in [
             "checkpoint-1000",
             "step_500",

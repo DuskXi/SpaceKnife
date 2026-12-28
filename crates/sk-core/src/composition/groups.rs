@@ -17,7 +17,7 @@ fixed! {
     /// What space is used for.
     Purpose {
         Models = "models_and_training",
-        Data = "datasets",
+        Data = "data",
         Photos = "photos_and_pictures",
         Astronomy = "astronomy",
         Video = "video",
@@ -46,7 +46,7 @@ impl Purpose {
     pub fn label(self) -> &'static str {
         match self {
             Purpose::Models => t("模型和训练"),
-            Purpose::Data => t("数据集"),
+            Purpose::Data => t("数据文件和数据集"),
             Purpose::Photos => t("照片和图片"),
             Purpose::Astronomy => t("天文图像"),
             Purpose::Video => t("视频"),
@@ -99,9 +99,12 @@ impl Purpose {
     fn of_kind(k: Kind) -> Purpose {
         match k {
             Kind::TrainingProject | Kind::Checkpoints | Kind::Models => Purpose::Models,
-            Kind::Dataset | Kind::Science | Kind::Maps | Kind::Medical | Kind::Genome => {
-                Purpose::Data
-            }
+            Kind::Dataset
+            | Kind::DataFiles
+            | Kind::Science
+            | Kind::Maps
+            | Kind::Medical
+            | Kind::Genome => Purpose::Data,
             Kind::Photos | Kind::Pictures => Purpose::Photos,
             Kind::Astronomy => Purpose::Astronomy,
             Kind::Videos | Kind::VideoProject => Purpose::Video,

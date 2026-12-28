@@ -5,7 +5,7 @@ use std::collections::{BinaryHeap, HashMap};
 use sk_store::{Flags, Kind, NodeId, Nodes, StoreError};
 
 use super::marks::{Beside, Finder, MARKS, Mark};
-use super::material::{self, How, MATERIALS, Material, Set};
+use super::material::{self, How, MATERIALS, Material, Named, Set};
 
 /// What lies in a folder, counted.
 #[derive(Clone, Debug)]
@@ -18,9 +18,11 @@ pub struct Tally {
     pub marks: [u32; MARKS],
     /// how many folders below this one each mark is found at the nearest (0: right in it)
     pub depth: [u8; MARKS],
-    /// pictures and videos whose names were looked at, and those a camera had named
+    /// pictures and videos whose names were looked at, those a camera had named, and those named
+    /// by the second
     pub looked: u32,
     pub camera: u32,
+    pub timed: u32,
     pub folders: u32,
     /// further links to files that are counted elsewhere
     pub linked: u32,
@@ -38,6 +40,7 @@ impl Tally {
             depth: [u8::MAX; MARKS],
             looked: 0,
             camera: 0,
+            timed: 0,
             folders: 0,
             linked: 0,
             largest: (0, 0),
@@ -69,6 +72,7 @@ impl Tally {
         }
         self.looked += below.looked;
         self.camera += below.camera;
+        self.timed += below.timed;
         self.folders += below.folders;
         self.linked += below.linked;
         self.largest.0 = self.largest.0.max(below.largest.0);
@@ -332,7 +336,11 @@ impl Profiles {
                         if own.looked < NAMES || id.is_multiple_of(16) =>
                     {
                         own.looked += 1;
-                        own.camera += u32::from(material::camera_named(name));
+                        match material::named(name) {
+                            Named::Camera => own.camera += 1,
+                            Named::Time => own.timed += 1,
+                            Named::Other => {}
+                        }
                     }
                     Material::Model3d => solid = true,
                     _ if material::tensorboard(name) => m = Material::TrainLog,
