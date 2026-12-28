@@ -335,6 +335,385 @@ fn data_goes_last_and_only_when_asked() {
     assert_eq!(b.p.get(&id).unwrap().record.version, "1.1.0");
 }
 
+fn from_repository(commit: &str, via: &str) -> Source {
+    Source::Repository {
+        url: "https://github.com/lenny/tools".into(),
+        path: String::new(),
+        tag: "v1".into(),
+        commit: commit.into(),
+        verified: via.is_empty(),
+        via: via.into(),
+    }
+}
+
+/// An update keeps the version before, with its data; going back needs nothing else, and forward
+/// again neither.
+#[test]
+fn back_to_the_version_before() {
+    let b = bench();
+    let add = |version: &str, more: &str, source: Source, consent: &Consent| {
+        let text = PAGE.replace("1.0.0", version) + more;
+        let files = Files::read(&b.folder(&page_files(&text))).unwrap();
+        let p = b.p.inspect(files, source).unwrap();
+        assert_eq!(p.problems, Vec::<String>::new());
+        b.p.install(&p.id, consent).unwrap();
+        p
+    };
+    let repo = |c: &str| from_repository(c, "");
+    let id = "lenny.page";
+    let note = b.p.dirs.storage(id).join("chat.json");
+    let write = |text: &str| {
+        std::fs::create_dir_all(note.parent().unwrap()).unwrap();
+        std::fs::write(&note, text).unwrap();
+    };
+    let read = || std::fs::read_to_string(&note).unwrap();
+    let version = || b.p.get(id).unwrap().record.version;
+    let folders = |dir: &str| {
+        let d = std::fs::read_dir(b.p.dirs.data.join(dir))
+            .into_iter()
+            .flatten()
+            .flatten();
+        d.map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+    };
+    let key = "[[secrets]]\nid = \"k\"\ntitle = \"密钥\"\nendpoint = \"m\"\nheader = \"X-Key\"\n";
+    add("1.0.0", key, repo("a"), &yes(&["net"]));
+    b.p.set_secret(id, "k", Some("sk-1")).unwrap();
+    assert!(b.p.previous(id).is_none() && b.p.rollback(id).is_err());
+    write("旧");
+    let p = add(
+        "1.1.0",
+        "[[settings]]\nkey = \"s\"\ntype = \"text\"\ntitle = \"t\"\n",
+        repo("b"),
+        &yes(&["net", "scan.read"]),
+    );
+    let r = p.replaces.clone().unwrap();
+    assert!(r.same_owner && !r.ask_data);
+    assert_eq!(
+        r.allowed,
+        BTreeMap::from([("net".into(), true), ("scan.read".into(), false)])
+    );
+    write("新");
+    assert_eq!(b.p.previous(id).unwrap().version, "1.0.0");
+
+    b.p.rollback(id).unwrap();
+    let now = b.p.get(id).unwrap();
+    assert_eq!(
+        (version(), read(), &now.state),
+        ("1.0.0".into(), "旧".into(), &State::Good)
+    );
+    assert!(now.record.allows(Permission::Net) && !now.record.allows(Permission::ScanRead));
+    assert_eq!(now.record.source, repo("a"));
+    // the newer version did not ask for the key: it is gone, and not said to be there
+    assert_eq!(now.secret("k"), KeyState::None);
+    // another process sees the same
+    let again = plugins(b.tmp.path(), "0.3.8");
+    assert_eq!(
+        (
+            again.get(id).unwrap().state,
+            again.previous(id).unwrap().version
+        ),
+        (State::Good, "1.1.0".into())
+    );
+
+    b.p.rollback(id).unwrap();
+    assert_eq!((version(), read()), ("1.1.0".into(), "新".into()));
+    // the same files once more change nothing about it; a third version replaces the oldest
+    add(
+        "1.1.0",
+        "[[settings]]\nkey = \"s\"\ntype = \"text\"\ntitle = \"t\"\n",
+        repo("b"),
+        &yes(&[]),
+    );
+    assert_eq!(b.p.previous(id).unwrap().version, "1.0.0");
+    add("1.2.0", "", repo("c"), &yes(&[]));
+    assert_eq!(b.p.previous(id).unwrap().version, "1.1.0");
+    assert_eq!(folders(&format!("plugin-previous/{id}")).len(), 1);
+
+    // changed on the disk: not gone back to
+    let kept = b.p.dirs.data.join("plugin-previous").join(id);
+    let kept = kept
+        .join(&folders(&format!("plugin-previous/{id}"))[0])
+        .join("files/index.html");
+    let was = std::fs::read(&kept).unwrap();
+    std::fs::write(&kept, "evil").unwrap();
+    assert_eq!(b.p.rollback(id).unwrap_err().code, "changed");
+    std::fs::write(&kept, was).unwrap();
+    // nor half: the record can't be written
+    let blocked = b.p.dirs.registry.with_file_name("plugins.json.tmp");
+    std::fs::create_dir(&blocked).unwrap();
+    assert_eq!(b.p.rollback(id).unwrap_err().code, "io");
+    std::fs::remove_dir(&blocked).unwrap();
+    assert_eq!((version(), read()), ("1.2.0".into(), "新".into()));
+    let again = plugins(b.tmp.path(), "0.3.8");
+    assert_eq!(again.get(id).unwrap().state, State::Good);
+    b.p.rollback(id).unwrap();
+    assert_eq!(version(), "1.1.0");
+
+    // nor when the files there are can't be moved: what is there stays what it is
+    #[cfg(windows)]
+    {
+        let held = std::fs::File::open(b.p.dirs.files(id).join("index.html")).unwrap();
+        assert_eq!(b.p.rollback(id).unwrap_err().code, "io");
+        drop(held);
+        let held = std::fs::File::open(&note).unwrap();
+        assert_eq!(b.p.rollback(id).unwrap_err().code, "io");
+        drop(held);
+        assert_eq!((version(), read()), ("1.1.0".into(), "新".into()));
+        assert_eq!(
+            plugins(b.tmp.path(), "0.3.8").get(id).unwrap().state,
+            State::Good
+        );
+        assert_eq!(b.p.previous(id).unwrap().version, "1.2.0");
+    }
+    // a power cut before the record was written: both are where they were
+    write("今");
+    let r = registry::read(&b.p.dirs.registry).unwrap();
+    let kept = b.p.dirs.previous(id, &r.previous[id]);
+    std::fs::create_dir_all(kept.join("data")).unwrap();
+    std::fs::write(kept.join("data/chat.json"), "前").unwrap();
+    let aside = Aside::new(&b.p.dirs, id);
+    aside.begin_back(&r);
+    aside.move_files().unwrap();
+    aside.move_data().unwrap();
+    std::fs::rename(kept.join("files"), b.p.dirs.files(id)).unwrap();
+    std::fs::rename(kept.join("data"), b.p.dirs.storage(id)).unwrap();
+    let again = plugins(b.tmp.path(), "0.3.8");
+    assert_eq!(
+        (again.get(id).unwrap().state, version(), read()),
+        (State::Good, "1.1.0".into(), "今".into())
+    );
+    again.rollback(id).unwrap();
+    assert_eq!(
+        (again.get(id).unwrap().record.version, read()),
+        ("1.2.0".into(), "前".into())
+    );
+    b.p.load(true);
+
+    // somebody else's, and none: nothing is kept
+    add("9.0.0", "", Source::File, &yes(&[]));
+    assert!(b.p.previous(id).is_none() && !note.exists());
+    add(
+        "9.1.0",
+        "",
+        Source::File,
+        &Consent {
+            keep_data: true,
+            ..yes(&[])
+        },
+    );
+    assert_eq!(b.p.previous(id).unwrap().version, "9.0.0");
+    b.p.uninstall(id, false).unwrap();
+    assert!(
+        folders("plugin-previous").is_empty(),
+        "{:?}",
+        folders("plugin-previous")
+    );
+}
+
+/// What the user took away or changed since the update holds when they go back.
+#[test]
+fn going_back_gives_nothing_back() {
+    let b = bench();
+    let id = "lenny.page";
+    let v1 = PAGE.to_owned()
+        + "[[secrets]]\nid = \"k\"\ntitle = \"密钥\"\nendpoint = \"m\"\nheader = \"X-Key\"\n"
+        + "[[endpoints]]\nid = \"mine\"\ntitle = \"甲\"\n[[endpoints]]\nid = \"out\"\ntitle = \"乙\"\n[[endpoints]]\nid = \"later\"\ntitle = \"丙\"\n";
+    let v2 = v1
+        .replace("1.0.0", "1.1.0")
+        .replace("api.example.com", "new.example.com")
+        .replace("[[endpoints]]\nid = \"later\"\ntitle = \"丙\"\n", "")
+        + "[[secrets]]\nid = \"k2\"\ntitle = \"另一个\"\nendpoint = \"m\"\nheader = \"X-Key2\"\n";
+    let add = |text: &str, consent: &Consent, commit: &str| {
+        let files = Files::read(&b.folder(&page_files(text))).unwrap();
+        let p = b.p.inspect(files, from_repository(commit, "")).unwrap();
+        b.p.install(&p.id, consent).unwrap();
+    };
+    add(
+        &v1,
+        &Consent {
+            hide_home: false,
+            ..yes(&["net", "scan.read"])
+        },
+        "a",
+    );
+    b.p.set_secret(id, "k", Some("sk-old")).unwrap();
+    let fill = |endpoint: &str, to: Option<&str>| {
+        let to = to.map(|t| Address::parse(t).unwrap());
+        let to = to.as_ref().map(|a| (a, Reach::Public));
+        b.p.set_endpoint(id, endpoint, to).unwrap();
+    };
+    fill("mine", Some("https://first.test"));
+    fill("out", Some("https://out.test"));
+    fill("later", Some("https://later.test"));
+    add(
+        &v2,
+        &Consent {
+            hide_home: false,
+            ..yes(&["net", "scan.read"])
+        },
+        "b",
+    );
+    b.p.set_secret(id, "k", Some("sk-new")).unwrap();
+    fill("mine", Some("https://second.test"));
+    fill("out", None);
+    b.p.set_secret(id, "k2", Some("sk-2")).unwrap();
+    b.p.allow(id, Permission::ScanRead, false).unwrap();
+    b.p.hide_home(id, true).unwrap();
+    b.p.enable(id, false).unwrap();
+    b.p.rollback(id).unwrap();
+    let p = b.p.get(id).unwrap();
+    assert_eq!(p.record.version, "1.0.0");
+    assert!(p.record.allows(Permission::Net) && !p.record.allows(Permission::ScanRead));
+    assert!(p.record.hide_home && !p.record.enabled);
+    // an address of the user's is the one they typed last, and one they took out stays out
+    let own = |id: &str| p.address(id).map(|a| a.0.url());
+    assert_eq!(own("mine").as_deref(), Some("https://second.test"));
+    assert_eq!(own("out"), None);
+    assert_eq!(
+        own("later").as_deref(),
+        Some("https://later.test"),
+        "nobody asked for it since"
+    );
+    // typed for the new address: not sent to the old one unasked
+    assert_eq!(p.secret("k"), KeyState::OtherAddress);
+    assert!(
+        b.p.vault.get(id, "k2").is_none(),
+        "nothing asks for it any more"
+    );
+    // one that was switched off for what came out about it is not switched on by going back to it
+    let doubt = |of: fn(&mut Registry) -> &mut Record, d: Doubt| {
+        registry::change(&b.p.dirs.registry, |r| {
+            of(r).doubt = d;
+            Ok(())
+        })
+        .unwrap();
+        b.p.load(true);
+    };
+    b.p.enable(id, true).unwrap();
+    doubt(|r| r.previous.get_mut("lenny.page").unwrap(), Doubt::Other);
+    b.p.rollback(id).unwrap();
+    let r = b.p.get(id).unwrap().record;
+    assert_eq!((r.version.as_str(), r.enabled), ("1.1.0", false));
+}
+
+#[test]
+fn what_an_update_changes() {
+    let b = bench();
+    let base = PAGE.to_owned()
+        + "[[secrets]]\nid = \"k\"\ntitle = \"密钥\"\nendpoint = \"m\"\nheader = \"X-Key\"\n";
+    b.add(&page_files(&base), &yes(&["net"]));
+    let changes = |text: &str| {
+        let p = b.look(&page_files(text)).unwrap();
+        let c = p.replaces.clone().unwrap().changes;
+        c.into_iter().map(|c| (c.more, c.text)).collect::<Vec<_>>()
+    };
+    assert_eq!(changes(&base.replace("1.0.0", "1.0.1")), []);
+    for (from, to, more, part) in [
+        (
+            "[[endpoints]]",
+            "[[permissions]]\nuse = \"basket.stage\"\nwhy = \"x\"\n[[endpoints]]",
+            true,
+            "放进删除篮",
+        ),
+        (
+            "[[permissions]]\nuse = \"scan.read\"\nwhy = \"看\"\n",
+            "",
+            false,
+            "读扫描结果",
+        ),
+        (
+            "https://api.example.com/v1",
+            "https://evil.example.com/v1",
+            true,
+            "evil.example.com",
+        ),
+        (
+            "https://api.example.com/v1",
+            "https://api.example.com/v1\"\nheaders = [\"X-New\"]\n#",
+            true,
+            "x-new",
+        ),
+        ("X-Key", "X-Other", true, "密钥的用法"),
+        (
+            "[[secrets]]\nid = \"k\"",
+            "[[secrets]]\nid = \"k2\"",
+            true,
+            "多要了密钥",
+        ),
+        (
+            "[[endpoints]]",
+            "[[endpoints]]\nid = \"n\"\ntitle = \"新的\"\n[[endpoints]]",
+            true,
+            "多了联网地址",
+        ),
+    ] {
+        assert!(base.contains(from), "{from}");
+        let all = changes(&base.replacen(from, to, 1));
+        assert!(
+            all.iter().any(|c| c.0 == more && c.1.contains(part)),
+            "{part}: {all:?}"
+        );
+    }
+    let id = b.add(&pack_files("1.0.0", RULES), &Consent::default());
+    let more = RULES.replace("可以删。", "改了。") + &RULES.replace("render-cache", "second");
+    let p = b.look(&pack_files("1.1.0", &more)).unwrap();
+    let c = &p.replaces.as_ref().unwrap().changes;
+    assert!(
+        c.len() == 1 && !c[0].more && c[0].text.contains("多了 1 条"),
+        "{c:?}"
+    );
+    b.p.uninstall(&id, false).unwrap();
+}
+
+/// What came through a proxy, once the repository's own host says which commit it is.
+#[test]
+fn checked_after_all() {
+    let b = bench();
+    let id = "lenny.page";
+    let install = || {
+        let files = Files::read(&b.folder(&page_files(PAGE))).unwrap();
+        let p =
+            b.p.inspect(files, from_repository("aa", "proxy.example"))
+                .unwrap();
+        let said = p.manifest.clone();
+        let lines = explain::notices(
+            &said,
+            &p.content,
+            &p.source,
+            |_| true,
+            explain::fixed_addresses(&said),
+        );
+        assert!(
+            lines.iter().any(|l| l.strong.contains("proxy.example")),
+            "{lines:?}"
+        );
+        b.p.install(&p.id, &yes(&[])).unwrap();
+    };
+    let now = || {
+        let r = b.p.get(id).unwrap().record;
+        let Source::Repository { verified, via, .. } = r.source else {
+            panic!()
+        };
+        (r.enabled, r.doubt, verified, via.is_empty())
+    };
+    install();
+    assert_eq!(now(), (true, Doubt::None, false, false));
+    b.p.checked(id, "bb", Some("cc")).unwrap(); // asked about another one
+    assert_eq!(now(), (true, Doubt::None, false, false));
+    b.p.checked(id, "aa", None).unwrap();
+    assert_eq!(now(), (true, Doubt::Gone, false, false));
+    b.p.checked(id, "aa", Some("cc")).unwrap();
+    assert_eq!(now(), (false, Doubt::Other, false, false));
+    b.p.enable(id, true).unwrap();
+    b.p.checked(id, "aa", Some("cc")).unwrap();
+    assert_eq!(now(), (true, Doubt::Kept, false, false), "the user knows");
+    b.p.checked(id, "aa", Some("aa")).unwrap();
+    assert_eq!(now(), (true, Doubt::None, true, true));
+    b.p.checked(id, "aa", Some("cc")).unwrap(); // known to be right: a tag moved since is an update's matter
+    assert_eq!(now(), (true, Doubt::None, true, true));
+}
+
 /// A power cut in the middle: whichever half was written, the next start has one whole plugin, and
 /// data goes only to the one it was (4-05).
 #[test]
@@ -734,6 +1113,7 @@ fn data_is_the_sources() {
         tag: "v1.0.0".into(),
         commit: commit.into(),
         verified: true,
+        via: String::new(),
     };
     let keep = Consent {
         keep_data: true,

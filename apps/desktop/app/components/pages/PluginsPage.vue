@@ -1,5 +1,6 @@
 <!-- 「设置 › 插件」, below the switch over all plugins (docs/plugins.md): what is installed, each with
-     its switches, and installing one from a file or folder. What a plugin may do is said by the
+     its switches and the newer version there is, and installing one from a file, a folder or a
+     repository. What a plugin may do is said by the
      backend in the program's words; the plugin's own words are marked as such. -->
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch } from "vue";
@@ -10,9 +11,9 @@ import SetRow from "@/components/pages/SetRow.vue";
 import PluginFields from "@/components/plugins/PluginFields.vue";
 import Icon from "@/components/ui/Icon.vue";
 import { fail } from "@/composables/useMaintenance";
-import { fmtSize } from "@/lib/format";
+import { fmtAgo, fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
-import { authorText, sourceBadge } from "@/lib/plugins";
+import { authorText, repositoryOf, sourceBadge } from "@/lib/plugins";
 import type { PluginInfo, PluginList, PluginPreview } from "@/protocol/generated";
 import { call, cancellable, onPluginsChanged, updateSettings } from "@/state/actions";
 import { canShowPlugins, openPlugin } from "@/state/plugins";
@@ -71,22 +72,31 @@ interface Look {
   repository?: string;
   version?: string;
 }
-/** what is being fetched from a repository, and how to give it up */
-const fetching = shallowRef<{ cancel: () => void } | null>(null);
+/** what is being fetched from a repository (`id`: a newer version of that one), and how to give it up */
+const fetching = shallowRef<{ cancel: () => void; id: string } | null>(null);
 const repository = ref("");
 /** why nothing came of the repository: stays there, it can be a line for every version */
 const nothing = ref("");
+/** the same for a look at a newer version of an installed one */
+const noUpdate = shallowRef<{ id: string; why: string } | null>(null);
 
-async function look(p: Look): Promise<void> {
+async function look(p: Look, update?: PluginInfo): Promise<void> {
   const { promise, cancel } = cancellable("plugin.inspect", { path: p.path ?? "", id: p.id ?? "", repository: p.repository ?? "", version: p.version ?? "" });
-  const mine = { cancel };
+  const mine = { cancel, id: update?.id ?? "" };
   if (p.repository) fetching.value = mine;
   nothing.value = "";
+  noUpdate.value = null;
   try {
     const found = await promise; // null: given up
-    if (found) preview.value = found;
+    // the newest that runs here can be the one there is
+    const same = !!found && !!update && found.plugin.source.commit === update.source.commit;
+    if (same) noUpdate.value = { id: update!.id, why: [t("没有能在这里用的新版本"), ...found!.skipped].join("\n") };
+    else if (found) preview.value = found;
   } catch (err) {
-    if (p.repository && !preview.value) nothing.value = err instanceof Error ? err.message : String(err);
+    const why = err instanceof Error ? err.message : String(err);
+    if (preview.value) fail(err);
+    else if (update) noUpdate.value = { id: update.id, why };
+    else if (p.repository) nothing.value = why;
     else fail(err);
   } finally {
     if (fetching.value === mine) fetching.value = null;
@@ -97,8 +107,43 @@ onScopeDispose(() => fetching.value?.cancel());
 /** Another version of the plugin that is being looked at. */
 function lookAt(version: string): void {
   const s = preview.value?.plugin.source;
-  if (s?.kind === "repository") void look({ repository: s.path ? `${s.url}#${s.path}` : s.url, version });
+  if (s?.kind === "repository") void look({ repository: repositoryOf(s), version });
 }
+
+// ------------------------------------------------------------------ newer versions
+
+const fromRepository = computed(() => plugins.value.some((p) => p.source.kind === "repository"));
+const checking = ref(false);
+async function checkUpdates(): Promise<void> {
+  checking.value = true; // (not `busy`: a host that doesn't answer takes a while)
+  try {
+    list.value = await call("plugin.updates", {});
+  } catch (err) {
+    fail(err);
+  } finally {
+    checking.value = false;
+  }
+}
+
+/** What the last look at its repository found that is worth a line. */
+function news(p: PluginInfo): string[] {
+  const u = p.update;
+  const out: string[] = [];
+  if (u?.version) out.push(t("有新版本 {version}", { version: u.version }));
+  else if (u?.commits) out.push(t("仓库里有更新的内容"));
+  // (one that was switched off for it says so itself)
+  if (u?.retagged && !p.problem) out.push(t("作者改动了已经发布的版本 {version}：现在的内容和装着的不一样", { version: p.version }));
+  return out;
+}
+
+/** The newer version; or, where the author changed the installed one, that. */
+function lookAtNews(p: PluginInfo): void {
+  const u = p.update;
+  const version = u?.retagged && !u.version ? p.version : "";
+  void look({ repository: repositoryOf(p.source), version }, p);
+}
+
+const rollback = (p: PluginInfo) => void change(() => call("plugin.rollback", { id: p.id }));
 
 async function pickFile(): Promise<void> {
   const path = await window.sk.dialog.openFile({ title: t("选择插件"), filters: [{ name: t("SpaceKnife 插件"), extensions: ["skplugin", "zip"] }] });
@@ -116,7 +161,8 @@ async function install(consent: PluginConsent): Promise<void> {
   if (!(await change(() => call("plugin.install", { preview_id: p.preview_id, ...consent })))) return;
   preview.value = null;
   if (!list.value?.enabled) await updateSettings({ "plugins.enabled": true });
-  toast(t("已启用插件「{name}」", { name: p.plugin.name }));
+  const update = p.replaces?.same_source && !p.replaces.left;
+  toast(update ? t("「{name}」换成了 {version}", { name: p.plugin.name, version: p.plugin.version }) : t("已启用插件「{name}」", { name: p.plugin.name }));
 }
 
 function enable(p: PluginInfo, enabled: boolean): void {
@@ -144,6 +190,10 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
     <div class="set-group-head">
       <h2>{{ t("已安装的插件") }}</h2>
       <span v-if="list && !list.enabled && plugins.length" class="muted small">{{ t("总开关关着，现在都不起作用") }}</span>
+      <span v-if="fromRepository" class="plugin-check">
+        <span v-if="list?.checked_at && !checking" class="muted small">{{ t("{ago}查过新版本", { ago: fmtAgo(list.checked_at) }) }}</span>
+        <button class="ghost small" :disabled="busy || checking" @click="checkUpdates">{{ checking ? t("正在查…") : t("检查新版本") }}</button>
+      </span>
     </div>
     <div v-if="list?.problem" class="settings-banner warn">{{ list.problem }}</div>
     <div class="set-card">
@@ -160,6 +210,16 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
             </div>
             <div v-if="p.problem" class="set-note">{{ p.problem }}</div>
             <div v-if="p.description" class="set-desc">{{ p.description }}</div>
+            <div v-if="news(p).length || p.update?.retagged" class="plugin-news">
+              <span v-for="line in news(p)" :key="line">{{ line }}</span>
+              <template v-if="fetching?.id === p.id">
+                <span class="muted small" role="status">{{ t("正在取…") }}</span>
+                <button class="ghost small" @click="fetching.cancel()">{{ t("取消") }}</button>
+              </template>
+              <button v-else class="ghost small" :disabled="busy || !!fetching" @click="lookAtNews(p)">{{ t("看看有什么不同…") }}</button>
+            </div>
+            <div v-if="p.update?.problem" class="set-note">{{ t("没查到有没有新版本：{why}", { why: p.update.problem }) }}</div>
+            <div v-if="noUpdate?.id === p.id" class="set-note plugin-nothing" role="alert">{{ noUpdate.why }}</div>
           </div>
           <div class="set-control">
             <button v-if="p.code && canShowPlugins()" class="ghost small" :disabled="!list?.enabled || !p.enabled || p.state !== 'good'" @click="openPlugin(p)">{{ t("打开") }}</button>
@@ -201,6 +261,7 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
             {{ [authorText(p), p.license, t("{n} 个文件", { n: p.files }), fmtSize(p.bytes), p.id].filter(Boolean).join(" · ") }}
           </p>
           <div class="plugin-buttons">
+            <ConfirmButton v-if="p.previous" :label="t('退回 {version}…', { version: p.previous })" :ask="p.code ? t('退回 {version}？它的设置和存的数据也回到更新之前', { version: p.previous }) : t('退回 {version}？', { version: p.previous })" :disabled="busy" @yes="rollback(p)" />
             <ConfirmButton v-if="p.code" :label="t('卸载，留着数据…')" :ask="t('删掉插件，留着它存的数据？')" :disabled="busy" @yes="uninstall(p, true)" />
             <ConfirmButton :label="t('卸载…')" :ask="p.code ? t('删掉插件和它存的数据、密钥？') : t('删掉这个扩展包？')" :disabled="busy" @yes="uninstall(p, false)" />
           </div>
@@ -220,9 +281,9 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
         <button class="ghost small" :disabled="busy" @click="pickFile"><Icon name="file" :size="14" /> {{ t("选文件…") }}</button>
         <button class="ghost small" :disabled="busy" @click="pickFolder"><Icon name="folder" :size="14" /> {{ t("选文件夹…") }}</button>
       </SetRow>
-      <SetRow :name="t('从仓库地址安装')" :desc="t('https:// 开头的 git 仓库，插件不在最上面一层时后面加 #文件夹。装的是某一个版本，不会自己更新')">
+      <SetRow :name="t('从仓库地址安装')" :desc="t('https:// 开头的 git 仓库，插件不在最上面一层时后面加 #文件夹。装的是某一个版本，有新的会提示，不会自己更新')">
         <input v-model="repository" class="set-text-input" type="url" spellcheck="false" placeholder="https://github.com/lenny/tools" :aria-label="t('仓库地址')" :disabled="!!fetching" @keydown.enter="repository && look({ repository })" />
-        <button v-if="!fetching" class="ghost small" :disabled="busy || !repository.trim()" @click="look({ repository })">{{ t("查看…") }}</button>
+        <button v-if="!fetching || fetching.id" class="ghost small" :disabled="busy || !!fetching || !repository.trim()" @click="look({ repository })">{{ t("查看…") }}</button>
         <template v-else>
           <span class="muted small" role="status">{{ t("正在取…") }}</span>
           <button class="ghost small" @click="fetching.cancel()">{{ t("取消") }}</button>

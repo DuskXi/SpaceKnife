@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "dc121eb50ea6dd0a";
+export const SCHEMA_HASH = "a72ab27cab2589e0";
 
 export interface AgeCond {
   end: number;
@@ -1283,6 +1283,13 @@ export interface PluginAskEvent {
   what: "reveal" | "save" | "toast" | "fill";
 }
 
+/** Something another version has otherwise than the installed one. */
+export interface PluginChange {
+  /** It asks for more, or sends something elsewhere or in another way */
+  more: boolean;
+  text: string;
+}
+
 export interface PluginChangedFile {
   change: "added" | "removed" | "changed";
   path: string;
@@ -1382,12 +1389,16 @@ export interface PluginInfo {
   name: string;
   notices: PluginNotice[];
   permissions: PluginPermission[];
+  /** The version `plugin.rollback` goes back to; "" for none */
+  previous: string;
   /** Why it can't be used; "" when it can */
   problem: string;
   secrets: PluginSecret[];
   settings: PluginSetting[];
   source: PluginSource;
   state: "good" | "unfit" | "changed" | "broken";
+  /** None: not looked for since the start */
+  update: PluginUpdate | null;
   version: string;
 }
 
@@ -1422,6 +1433,8 @@ export interface PluginLeft {
 }
 
 export interface PluginList {
+  /** When newer versions were last looked for, Unix seconds; 0: not since the start */
+  checked_at: number;
   /** The switch over all plugins (`plugins.enabled`) */
   enabled: boolean;
   /** Uninstalled ones whose data the user kept; `plugin.uninstall` deletes it */
@@ -1494,6 +1507,8 @@ export interface PluginPreview {
 export interface PluginReplaces {
   /** Whether it is the same author's isn't known: ask whether to go on with the data and keys */
   ask_data: boolean;
+  /** What is otherwise than in the installed one */
+  changes: PluginChange[];
   /** It was uninstalled before; only its data is still there */
   left: boolean;
   /** The same source: its data and keys go on */
@@ -1580,12 +1595,26 @@ export interface PluginSource {
   url: string;
   /** The commit was confirmed with the repository's own host */
   verified: boolean;
+  /** The host of the user's proxy, when only that could be asked; "" else */
+  via: string;
 }
 
 export interface PluginUninstallParams {
   id: string;
   /** Leave what it stored */
   keep_data?: boolean;
+}
+
+/** What the last look at an installed plugin's repository found. */
+export interface PluginUpdate {
+  /** It was installed without a release, and there is another commit by now */
+  commits: boolean;
+  /** Why nothing is known; "" else */
+  problem: string;
+  /** The author put the tag of the installed version on another commit */
+  retagged: boolean;
+  /** A newer version there is; "" for none */
+  version: string;
 }
 
 /** Something about an open plugin view (docs/plugins.md, section 2). */
@@ -2531,6 +2560,8 @@ export interface Methods {
   "plugin.permission": { params: PluginPermissionParams; result: PluginList };
   /** The last requests sent for a plugin. */
   "plugin.requests": { params: PluginIdParams; result: PluginRequests };
+  /** Go back to the version before the installed one, with its settings and data of then. */
+  "plugin.rollback": { params: PluginIdParams; result: PluginList };
   /** Type a key for a plugin, forget it, or let it go to a changed address. */
   "plugin.secret": { params: PluginSecretParams; result: PluginList };
   /** Change one of a plugin's own settings. */
@@ -2539,6 +2570,8 @@ export interface Methods {
   "plugin.show": { params: PluginIdParams; result: EmptyResult };
   /** Remove a plugin, and what it stored unless asked to keep it. */
   "plugin.uninstall": { params: PluginUninstallParams; result: PluginList };
+  /** Look for newer versions of the plugins that came from a repository; nothing is fetched or installed. */
+  "plugin.updates": { params: Empty; result: PluginList };
   /** Stop a running scan (partial tree stays). */
   "scan.cancel": { params: ScanIdParams; result: ScanStatus };
   /** Validate typed paths and merge nested ones (UI-W1-25). */

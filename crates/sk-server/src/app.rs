@@ -70,6 +70,8 @@ pub struct ServeOptions {
     /// plugins may come from a repository on this computer, without TLS: only for tests, no command
     /// line or setting reaches it
     pub local_repositories: bool,
+    /// with it: a proxy to those repositories, in the place of the setting for GitHub
+    pub local_proxy: Option<String>,
 }
 
 impl Default for ServeOptions {
@@ -88,6 +90,7 @@ impl Default for ServeOptions {
             plugin_http: false,
             no_plugins: false,
             local_repositories: false,
+            local_proxy: None,
         }
     }
 }
@@ -197,6 +200,8 @@ pub struct Config {
     pub no_plugins: bool,
     /// [`ServeOptions::local_repositories`]
     pub local_repositories: bool,
+    /// [`ServeOptions::local_proxy`]
+    pub local_proxy: Option<String>,
 }
 
 /// Everything the sessions share.
@@ -418,6 +423,7 @@ pub async fn start_with(opts: ServeOptions, tuning: Tuning) -> anyhow::Result<Se
         plugin_http: opts.plugin_http,
         no_plugins: opts.no_plugins,
         local_repositories: opts.local_repositories,
+        local_proxy: opts.local_proxy,
     };
     let server = build(config, tuning.routes, tuning.settings_file, tuning.log_bus);
     server.port.store(port, Ordering::SeqCst);

@@ -2,13 +2,18 @@
 //! and the files of one, over git's own protocol. What comes is read by `sk_core::plugins::git`;
 //! connections are made as for plugins' requests ([`super::net`]): only to public addresses, looked
 //! at before they are connected to. Nothing is written to the disk here.
+//!
+//! With a proxy to GitHub in the settings the content comes through it. It can't change any: the
+//! commit's id is asked of GitHub itself, and everything is checked from there down. Only when
+//! GitHub can't be reached does the proxy say which commit a tag is on, and the user is told that
+//! nobody checked it.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use hyper::header::{HeaderMap, HeaderName, HeaderValue};
 use sk_core::plugins::address::{Address, Reach};
-use sk_core::plugins::git::repository::{Moved, Repository, may_ask, moved_text};
+use sk_core::plugins::git::repository::{Moved, Repository, may_ask, moved_text, proxy};
 use sk_core::plugins::git::{Error, Oid, pack, tree, wire};
 use sk_core::plugins::manifest::{Manifest, parse_version, visible};
 use sk_core::plugins::package::Files;
@@ -26,6 +31,8 @@ const FETCHED: usize = 100 << 20;
 /// Versions offered to choose from.
 const OFFERED: usize = 200;
 const REDIRECTS: usize = 3;
+/// For GitHub itself to answer, where there is a proxy to ask instead.
+const DIRECT: Duration = Duration::from_secs(20);
 
 /// A version of a plugin in a repository.
 #[derive(Debug)]
@@ -84,9 +91,7 @@ fn releases(tags: Vec<(String, Oid)>) -> Vec<Release> {
 }
 
 async fn look(server: &Arc<Server>, r: &Repository, version: &str) -> Result<Found, Error> {
-    let mut host = Host::new(server, r)?;
-    host.advertised().await?;
-    let refs = wire::read_refs(&host.ask(wire::refs_request(), wire::MAX_REFS_BYTES).await?)?;
+    let (refs, hosts, via) = refs(server, r).await?;
     let releases = releases(refs.tags);
     let versions: Vec<String> = releases
         .iter()
@@ -99,14 +104,15 @@ async fn look(server: &Arc<Server>, r: &Repository, version: &str) -> Result<Fou
         tag: tag.to_owned(),
         commit: commit.to_string(),
         // asked the repository's own host, just now
-        verified: !tag.is_empty(),
+        verified: via.is_empty() && !tag.is_empty(),
+        via: via.clone(),
     };
 
     if releases.is_empty() && version.is_empty() {
         let Some((_, commit)) = refs.head else {
             return fail("empty", tr!("这个仓库是空的"));
         };
-        let files = host.files(commit, &mut { FETCHED }).await?;
+        let files = files(&hosts, commit, &mut { FETCHED }).await?;
         return Ok(Found {
             files,
             source: source("", commit),
@@ -121,7 +127,7 @@ async fn look(server: &Arc<Server>, r: &Repository, version: &str) -> Result<Fou
                 tr!("仓库里没有 {version} 这个版本", version = visible(version)),
             );
         };
-        let files = host.files(it.commit, &mut { FETCHED }).await?;
+        let files = files(&hosts, it.commit, &mut { FETCHED }).await?;
         says_the_same(&files, it, server)?;
         return Ok(Found {
             files,
@@ -135,9 +141,9 @@ async fn look(server: &Arc<Server>, r: &Repository, version: &str) -> Result<Fou
     let mut room = FETCHED;
     let released = releases.iter().filter(|r| r.version.pre.is_empty());
     for it in released.take(LOOKED_INTO) {
-        let why = match host.files(it.commit, &mut room).await {
+        let why = match files(&hosts, it.commit, &mut room).await {
             // the connection, not this version
-            Err(e) if ["net", "refused"].contains(&e.code) => return Err(e),
+            Err(e) if ["connect", "net", "refused"].contains(&e.code) => return Err(e),
             Err(e) => e.message,
             Ok(files) => match says_the_same(&files, it, server) {
                 Err(e) => e.message,
@@ -174,6 +180,62 @@ async fn look(server: &Arc<Server>, r: &Repository, version: &str) -> Result<Fou
     )
 }
 
+/// What the repository has, the hosts its content may be asked of, best first, and who said it: "",
+/// its own host, or the proxy's.
+async fn refs<'a>(
+    server: &'a Arc<Server>,
+    r: &'a Repository,
+) -> Result<(wire::Refs, Vec<Host<'a>>, String), Error> {
+    let mut own = Host::new(server, r)?;
+    let Some(mut proxy) = Host::through_proxy(server, r)? else {
+        return Ok((own.refs().await?, vec![own], String::new()));
+    };
+    let direct = match tokio::time::timeout(DIRECT, own.refs()).await {
+        Ok(Err(e)) if e.code != "connect" => return Err(e), // it did answer
+        Ok(Ok(refs)) => return Ok((refs, vec![proxy, own], String::new())),
+        Ok(Err(e)) => e.message,
+        Err(_) => "no answer in time".to_owned(),
+    };
+    tracing::info!("plugins: GitHub can't be asked itself ({direct}): through the proxy");
+    let refs = proxy.refs().await?;
+    let name = proxy.name();
+    Ok((refs, vec![proxy], name))
+}
+
+/// What the repository has, for a look at newer versions; and whether its own host said so, not the
+/// user's proxy.
+pub async fn tags(server: &Arc<Server>, r: &Repository) -> Result<(wire::Refs, bool), Error> {
+    match tokio::time::timeout(Duration::from_secs(60), refs(server, r)).await {
+        Ok(all) => all.map(|(refs, _, via)| (refs, via.is_empty())),
+        Err(_) => fail("connect", tr!("{host} 没有回应", host = r.url.as_str())),
+    }
+}
+
+/// The newest released version among the tags.
+pub fn newest(refs: &wire::Refs) -> Option<semver::Version> {
+    let mut all = releases(refs.tags.clone()).into_iter();
+    all.find(|r| r.version.pre.is_empty()).map(|r| r.version)
+}
+
+/// The files of the plugin's folder at a commit, from the first host that has them. (What one of
+/// them changed or left out fails like a broken connection.)
+async fn files(hosts: &[Host<'_>], commit: Oid, room: &mut usize) -> Result<Files, Error> {
+    let mut last = None;
+    for (n, h) in hosts.iter().enumerate() {
+        match h.files(commit, room).await {
+            Err(e) if n + 1 < hosts.len() && *room > 0 => {
+                tracing::info!("plugins: {}: {}", h.name(), e.message);
+                last = Some(e);
+            }
+            r => return r,
+        }
+    }
+    Err(last.unwrap_or_else(|| Error {
+        code: "connect",
+        message: String::new(),
+    }))
+}
+
 /// The manifest of a release, when it is of the version the tag names.
 fn says_the_same(files: &Files, it: &Release, server: &Server) -> Result<Manifest, Error> {
     let m = Manifest::read_for(files, &server.plugins.host).map_err(|r| Error {
@@ -199,6 +261,8 @@ struct Host<'a> {
     repository: &'a Repository,
     /// where it answers: the address as typed, or where that was sent on to
     at: Address,
+    /// the user's proxy, when it is asked instead
+    proxy: Option<Address>,
 }
 
 fn address(text: &str) -> Result<Address, Error> {
@@ -214,7 +278,42 @@ impl<'a> Host<'a> {
             server,
             repository,
             at: address(&repository.url)?,
+            proxy: None,
         })
+    }
+
+    /// The same behind the user's proxy to GitHub, when there is one and it is for this repository.
+    fn through_proxy(
+        server: &'a Arc<Server>,
+        repository: &'a Repository,
+    ) -> Result<Option<Host<'a>>, Error> {
+        let local = server.config.local_repositories;
+        let set = match &server.config.local_proxy {
+            Some(p) if local => p.clone(),
+            _ if repository.on_github() => server.settings.get_str("plugins.github_proxy"),
+            _ => return Ok(None),
+        };
+        // (the settings file can be written by hand)
+        let set = proxy(&set, local).map_err(|message| Error {
+            code: "address",
+            message,
+        })?;
+        if set.is_empty() {
+            return Ok(None);
+        }
+        let mut host = Host::new(server, repository)?;
+        host.proxy = Some(address(&set)?);
+        Ok(Some(host))
+    }
+
+    /// Who is asked.
+    fn name(&self) -> String {
+        self.proxy.as_ref().unwrap_or(&self.at).authority()
+    }
+
+    async fn refs(&mut self) -> Result<wire::Refs, Error> {
+        self.advertised().await?;
+        wire::read_refs(&self.ask(wire::refs_request(), wire::MAX_REFS_BYTES).await?)
     }
 
     /// Finds the place that speaks git for this repository, and what it speaks.
@@ -223,6 +322,15 @@ impl<'a> Host<'a> {
             let path = format!("{}?service=git-upload-pack", &wire::ADVERTISE[1..]);
             let got = self.request(&path, None, wire::MAX_ADVERT).await?;
             if let 301 | 302 | 303 | 307 | 308 = got.status {
+                if let Some(p) = &self.proxy {
+                    return fail(
+                        "net",
+                        tr!(
+                            "反代 {host} 把请求转到了别处，没有跟过去",
+                            host = p.authority()
+                        ),
+                    );
+                }
                 let to = got.header("location").unwrap_or_default();
                 match self.repository.moved_to(&to, wire::ADVERTISE) {
                     Moved::Same(there) => self.at = address(&there)?,
@@ -288,13 +396,22 @@ impl<'a> Host<'a> {
         most: usize,
     ) -> Result<net::Whole, Error> {
         let local = self.server.config.local_repositories;
-        let reach = match self.at.ip() {
+        let to = self.proxy.as_ref().unwrap_or(&self.at);
+        let reach = match to.ip() {
             Some(ip) if local && ip.is_loopback() => Reach::Loopback,
             _ => Reach::Public,
         };
-        if !may_ask(&self.at, reach, local) {
+        if !may_ask(to, reach, local) {
             return fail("address", tr!("仓库地址要以 https:// 开头"));
         }
+        // to a proxy: the whole address behind its own
+        let whole = match &self.proxy {
+            Some(p) => p.before(&format!("{}/{path}", self.at.url())),
+            None => self.at.below(path),
+        };
+        let Some(whole) = whole else {
+            return fail("address", tr!("这个地址不是 git 仓库"));
+        };
         let mut headers = HeaderMap::new();
         let mut set = |n: &'static str, v: &'static str| {
             headers.insert(HeaderName::from_static(n), HeaderValue::from_static(v));
@@ -305,21 +422,21 @@ impl<'a> Host<'a> {
             set("content-type", "application/x-git-upload-pack-request");
         }
         let target = Target {
-            address: self.at.clone(),
+            address: to.clone(),
             reach,
         };
         let own = super::api::own_ports(self.server);
         // some hosts give a web page to whoever isn't git
         let got = net::whole(
             &target,
-            path,
+            whole,
             body,
             headers,
             "git/2.0 (SpaceKnife)",
             &own,
             most,
         );
-        let got = got.await.map_err(|e| told(&e, &self.at))?;
+        let got = got.await.map_err(|e| told(&e, to))?;
         match got.status {
             200 | 301 | 302 | 303 | 307 | 308 => Ok(got),
             401 | 403 | 404 => fail(
@@ -349,9 +466,9 @@ fn told(e: &NetError, at: &Address) -> Error {
             "net",
             tr!("{host} 不是公网的地址，不从那里安装", host = host),
         ),
-        "NET_TIMEOUT" => ("net", tr!("{host} 没有回应", host = host)),
+        "NET_TIMEOUT" => ("connect", tr!("{host} 没有回应", host = host)),
         _ => (
-            "net",
+            "connect",
             tr!(
                 "连不上 {host}：{reason}",
                 host = host,

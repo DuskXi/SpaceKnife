@@ -485,20 +485,18 @@ impl Whole {
 /// Between two pieces of an answer that is taken whole: nobody thinks there.
 const SILENT: Duration = Duration::from_secs(60);
 
-/// Sends one request of the program's own to such an address and takes the answer, `most` bytes of
-/// it at the longest. As [`send`]: no redirect is followed, dropping the future closes everything.
+/// Sends one request of the program's own to such an address (`path`: all of it, from the first
+/// slash) and takes the answer, `most` bytes of it at the longest. As [`send`]: no redirect is
+/// followed, dropping the future closes everything.
 pub async fn whole(
     target: &Target,
-    path: &str,
+    path: String,
     body: Option<Vec<u8>>,
     headers: HeaderMap,
     agent: &str,
     own: &OwnPorts,
     most: usize,
 ) -> Result<Whole, NetError> {
-    let Some(path) = target.address.below(path) else {
-        return fail("NET_REFUSED", "the path leaves the address");
-    };
     let stream = match tokio::time::timeout(CONNECT, connect(target, own)).await {
         Ok(s) => s?,
         Err(_) => return fail("NET_TIMEOUT", "no connection within 15 seconds"),

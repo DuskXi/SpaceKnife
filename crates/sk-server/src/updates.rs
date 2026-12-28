@@ -486,6 +486,12 @@ impl UpdateCore {
         if fresh {
             let me = self.clone();
             tokio::spawn(async move { me.run_check(target).await });
+            // the plugins', at the same time and as often
+            if let Some(server) = self.server() {
+                tokio::spawn(
+                    async move { crate::plugins::updates::check_by_itself(&server).await },
+                );
+            }
             self.broadcast(); // checking
         }
         let mut rx = self.done.subscribe();

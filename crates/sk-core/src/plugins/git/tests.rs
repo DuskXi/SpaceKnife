@@ -328,6 +328,24 @@ fn what_is_no_plugins() {
     assert_eq!(one("100000", b"a"), "garbled");
     // a blob where a folder should be
     assert_eq!(one(DIR, b"a"), "garbled");
+    // whatever a name is, a message has only so much of it (8-01)
+    for (mode, name) in [
+        (FILE, vec![b'a'; 1 << 20]),
+        ("120000", vec![b'a'; 1 << 20]),
+        ("160000", vec![0xff; 1 << 20]),
+        (FILE, vec![0x1b; 1 << 20]),
+    ] {
+        let r = files_of("", |m| {
+            let x = m.put(Kind::Blob, b"x");
+            m.tree(&[(mode, &name, x)])
+        });
+        let e = r.unwrap_err();
+        assert!(
+            e.message.chars().count() < 1200 && !e.message.contains('\u{1b}'),
+            "{}",
+            e.message.len()
+        );
+    }
     // the same name twice, as files, as folders, as both, in another case
     for (a, b) in [("a", "a"), ("a", "A")] {
         for (m1, m2) in [(FILE, FILE), (DIR, DIR), (FILE, DIR), (DIR, FILE)] {
@@ -516,6 +534,9 @@ fn addresses() {
         "https://github.com/a/b#../x",
         "https://github.com/a/b#x//y",
         "https://github.com/a/b#x\\y",
+        "https://github.com/a/to%6fls",
+        "https://github.com/a/b;x",
+        "https://github.com/a/工具",
         "http://127.0.0.1:1/a/b",
         "",
     ] {

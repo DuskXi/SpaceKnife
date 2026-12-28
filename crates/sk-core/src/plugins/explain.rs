@@ -195,7 +195,8 @@ pub fn notices(
                 path,
                 tag,
                 commit,
-                verified,
+                via,
+                ..
             } = source
             {
                 let from = Repository {
@@ -219,10 +220,13 @@ pub fn notices(
                             commit = commit
                         )
                     },
-                    if *verified || tag.is_empty() {
+                    if via.is_empty() {
                         none()
                     } else {
-                        t("没有核对过是不是作者发布的那一份。").to_owned()
+                        tr!(
+                            "内容经 {proxy} 取得，没法核对是不是作者发布的。",
+                            proxy = visible(via)
+                        )
                     },
                 );
             }
@@ -232,6 +236,127 @@ pub fn notices(
                 none(),
             );
         }
+    }
+    out
+}
+
+/// A line of what is otherwise in another version.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub text: String,
+    /// it asks for more, or sends something elsewhere or in another way
+    pub more: bool,
+}
+
+/// What `new` has otherwise than the installed `old` (docs/plugins.md, section 8.5): what it may do
+/// and where it connects to first, then what it brings.
+pub fn changes(old: (&Manifest, &Content), new: (&Manifest, &Content)) -> Vec<Change> {
+    let mut out = Vec::new();
+    let mut add = |more: bool, text: String| out.push(Change { text, more });
+    let ((m0, c0), (m1, c1)) = (old, new);
+    for a in &m1.permissions {
+        if !m0.asks(a.permission) {
+            add(true, tr!("多要了权限：{name}", name = a.permission.title()));
+        }
+    }
+    for a in &m0.permissions {
+        if !m1.asks(a.permission) {
+            add(
+                false,
+                tr!("不再要权限：{name}", name = a.permission.title()),
+            );
+        }
+    }
+    let typed = |url: &str| match url {
+        "" => t("由你填").to_owned(),
+        url => url.to_owned(),
+    };
+    for e in &m1.endpoints {
+        let title = e.title.shown();
+        match m0.endpoint(&e.id) {
+            None => add(
+                true,
+                tr!(
+                    "多了联网地址「{title}」：{url}",
+                    title = title,
+                    url = typed(&e.url)
+                ),
+            ),
+            Some(b) => {
+                if b.url != e.url {
+                    add(
+                        true,
+                        tr!(
+                            "联网地址「{title}」改了：{old} → {new}",
+                            title = title.as_str(),
+                            old = typed(&b.url),
+                            new = typed(&e.url)
+                        ),
+                    );
+                }
+                if b.headers != e.headers {
+                    add(
+                        true,
+                        tr!(
+                            "发给「{title}」的请求头改了：{headers}",
+                            title = title,
+                            headers = e.headers.join(t("、"))
+                        ),
+                    );
+                }
+            }
+        }
+    }
+    for e in m0.endpoints.iter().filter(|e| m1.endpoint(&e.id).is_none()) {
+        add(
+            false,
+            tr!("少了联网地址「{title}」", title = e.title.shown()),
+        );
+    }
+    for s in &m1.secrets {
+        let title = visible(&s.title.shown());
+        match m0.secret(&s.id) {
+            None => add(true, tr!("多要了密钥：{title}", title = title)),
+            Some(b) if b.endpoint != s.endpoint || b.how() != s.how() => {
+                add(true, tr!("密钥的用法改了：{title}", title = title));
+            }
+            Some(_) => {}
+        }
+    }
+    let rules = |c: &Content| {
+        let all = c.rules.iter().map(|r| (r.id.clone(), format!("{r:?}")));
+        all.collect::<std::collections::BTreeMap<String, String>>()
+    };
+    let (r0, r1) = (rules(c0), rules(c1));
+    let more = r1.keys().filter(|k| !r0.contains_key(*k)).count();
+    let less = r0.keys().filter(|k| !r1.contains_key(*k)).count();
+    let other = r1
+        .iter()
+        .filter(|(k, v)| r0.get(*k).is_some_and(|b| b != *v))
+        .count();
+    if more + less + other > 0 {
+        add(
+            false,
+            tr!(
+                "清理规则：多了 {more} 条，少了 {less} 条，改了 {other} 条",
+                more = more,
+                less = less,
+                other = other
+            ),
+        );
+    }
+    let templates = |c: &Content| {
+        let all = c
+            .templates
+            .iter()
+            .map(|t| (t.name.clone(), t.source.clone()));
+        all.collect::<std::collections::BTreeMap<_, _>>()
+    };
+    if templates(c0) != templates(c1) {
+        add(false, t("导出模板改了").to_owned());
+    }
+    if c0.paint != c1.paint {
+        add(false, t("类别配色改了").to_owned());
     }
     out
 }

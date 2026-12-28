@@ -384,6 +384,9 @@ pub(crate) fn registry() -> Vec<Spec> {
         // ------------------------------------------------------------ 插件
         Spec::new("plugins.enabled", C::Plugins, "插件", "使用插件", "总开关。关上以后所有插件都停用，它们的文件、数据和各自的开关都留着", Switch, b(false))
             .syn(&["plugin", "plugins", "extension", "addon", "add-on", "插件", "扩展", "扩展包"]),
+        Spec::new("plugins.github_proxy", C::Plugins, "从 GitHub 安装", "GitHub 反代", "从 GitHub 的仓库装插件时，内容经这个地址取：填 https://反代地址/，请求时把完整的 GitHub 地址接在后面。空着就直接连", Text, s(""))
+            .note("反代知道你装了什么，也可能换内容：能直接连上 GitHub 时会核对，连不上时会告诉你没法核对。程序自己的更新不走它")
+            .syn(&["proxy", "mirror", "github", "反代", "镜像", "加速", "代理"]),
         // ------------------------------------------------------------ 高级 · AI 助手（MCP）
         Spec::new("advanced.mcp_enabled", C::Advanced, "AI 助手（MCP）", "MCP 服务器", "让支持 MCP 的 AI 助手连到正在运行的 SpaceKnife：查询打开的扫描、找出能清理的文件夹、把项放进删除篮由你来删。它不能删除任何东西。只在本机 127.0.0.1 上监听，连接要带令牌", Switch, b(false))
             .note("AI 助手自己启动 spaceknife-cli mcp 时用不着这个开关")

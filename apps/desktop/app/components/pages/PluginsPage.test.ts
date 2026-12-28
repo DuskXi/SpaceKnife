@@ -41,7 +41,7 @@ const plugin = (p: Partial<PluginInfo> = {}): PluginInfo => ({
   license: "MIT",
   homepage: "",
   icon: "",
-  source: { kind: "file", url: "", path: "", tag: "", commit: "", verified: false },
+  source: { kind: "file", url: "", path: "", tag: "", commit: "", verified: false, via: "" },
   code: true,
   contents: "",
   permissions: [
@@ -61,9 +61,11 @@ const plugin = (p: Partial<PluginInfo> = {}): PluginInfo => ({
   problem: "",
   changed_files: [],
   installed_at: 0,
+  update: null,
+  previous: "",
   ...p,
 });
-const list = (plugins: PluginInfo[], enabled = true): PluginList => ({ enabled, no_code: "", plugins, left: [], problem: "" });
+const list = (plugins: PluginInfo[], enabled = true): PluginList => ({ enabled, no_code: "", plugins, left: [], checked_at: 0, problem: "" });
 const preview = (p: Partial<PluginPreview> = {}): PluginPreview => ({ preview_id: "1-1", plugin: plugin(), replaces: null, problems: [], versions: [], skipped: [], ...p });
 
 async function page(l: PluginList) {
@@ -124,7 +126,7 @@ describe("PluginsPage", () => {
   it("asks about the data of one that may be another author's, and not to hand it over by default", async () => {
     const w = await page(list([plugin()]));
     const source = plugin().source;
-    sent.answers["plugin.inspect"] = preview({ replaces: { version: "0.9.0", source, left: false, same_source: false, ask_data: true } });
+    sent.answers["plugin.inspect"] = preview({ replaces: { version: "0.9.0", source, left: false, same_source: false, ask_data: true, changes: [] } });
     await button(w, "选文件").trigger("click");
     await flushPromises();
     const boxes = w.find('[role="dialog"]').findAll('input[type="checkbox"]');
@@ -142,7 +144,7 @@ describe("PluginsPage", () => {
     expect(last()).toEqual(["plugin.uninstall", { id: "lenny.page", keep_data: false }]);
 
     const source = plugin().source;
-    sent.answers["plugin.inspect"] = preview({ replaces: { version: "0.9.0", source, left: true, same_source: false, ask_data: true } });
+    sent.answers["plugin.inspect"] = preview({ replaces: { version: "0.9.0", source, left: true, same_source: false, ask_data: true, changes: [] } });
     await button(w, "选文件").trigger("click");
     await flushPromises();
     const dialog = w.find('[role="dialog"]').text();
@@ -194,7 +196,7 @@ describe("PluginsPage", () => {
     await flushPromises();
     expect(w.find('[role="alert"]').text()).toContain("1.0.0：太旧");
 
-    const source = { kind: "repository" as const, url: "https://github.com/lenny/tools", path: "ai", tag: "v1.0.0", commit: "ab", verified: true };
+    const source = { kind: "repository" as const, url: "https://github.com/lenny/tools", path: "ai", tag: "v1.0.0", commit: "ab", verified: true, via: "" };
     sent.answers["plugin.inspect"] = preview({ plugin: plugin({ source }), versions: ["2.0.0", "1.0.0"], skipped: ["2.0.0：要 SpaceKnife >=0.5"] });
     await button(w, "查看…").trigger("click");
     await flushPromises();
@@ -235,5 +237,57 @@ describe("PluginsPage", () => {
     const w = await page(list([plugin({ name: "<img src=x onerror=alert(1)>", description: "<b>x</b>" })]));
     expect(w.find("img").exists()).toBe(false);
     expect(w.find("b").exists()).toBe(false);
+  });
+
+  const repo = (tag: string, commit: string) => ({ kind: "repository" as const, url: "https://github.com/lenny/tools", path: "p", tag, commit, verified: true, via: "" });
+
+  it("only says that there is a newer version, and shows what is otherwise in it before it is taken", async () => {
+    const old = plugin({ source: repo("v1.0.0", "aa") });
+    const w = await page(list([old]));
+    expect(w.text()).not.toContain("有新版本");
+    sent.answers["plugin.updates"] = { ...list([{ ...old, update: { version: "1.1.0", commits: false, retagged: false, problem: "" } }]), checked_at: Date.now() / 1000 };
+    await button(w, "检查新版本").trigger("click");
+    await flushPromises();
+    expect(w.text()).toContain("有新版本 1.1.0");
+    expect(sent.calls.some(([m]) => m === "plugin.inspect")).toBe(false);
+
+    const asks = plugin().permissions.map((x) => ({ ...x, allowed: x.name === "net" }));
+    const replaces = { version: "1.0.0", source: old.source, left: false, same_source: true, ask_data: false, changes: [{ text: "多要了权限：联网", more: true }, { text: "导出模板改了", more: false }] };
+    sent.answers["plugin.inspect"] = preview({ plugin: plugin({ version: "1.1.0", source: repo("v1.1.0", "bb"), permissions: asks, hide_home: false }), replaces });
+    await button(w, "看看有什么不同").trigger("click");
+    await flushPromises();
+    expect(last()).toEqual(["plugin.inspect", { path: "", id: "", repository: "https://github.com/lenny/tools#p", version: "" }]);
+    const dialog = w.find('[role="dialog"]');
+    expect(dialog.text()).toContain("更新「页面」？");
+    expect(dialog.findAll("li").map((x) => [x.text(), x.classes("more")])).toEqual([["多要了权限：联网", true], ["导出模板改了", false]]);
+    sent.answers["plugin.install"] = list([plugin({ version: "1.1.0", source: repo("v1.1.0", "bb"), previous: "1.0.0" })]);
+    await dialog.findAll("button").find((b) => b.text() === "更新")!.trigger("click");
+    await flushPromises();
+    // what was refused before stays refused, unless the user ticks it now
+    expect(last()[1]).toMatchObject({ permissions: { "scan.read": false, net: true }, hide_home: false });
+
+    await button(w, "详情").trigger("click");
+    await button(w, "退回 1.0.0…").trigger("click");
+    sent.answers["plugin.rollback"] = list([old]);
+    await button(w, "确定").trigger("click");
+    await flushPromises();
+    expect(last()).toEqual(["plugin.rollback", { id: "lenny.page" }]);
+  });
+
+  it("says why there is nothing newer to use, and that the author changed a released version", async () => {
+    const old = plugin({ source: repo("v1.0.0", "aa"), update: { version: "2.0.0", commits: false, retagged: true, problem: "" } });
+    const w = await page(list([old]));
+    expect(w.text()).toContain("作者改动了已经发布的版本 1.0.0");
+    sent.answers["plugin.inspect"] = preview({ plugin: old, skipped: ["2.0.0：要 SpaceKnife >=99"] });
+    await button(w, "看看有什么不同").trigger("click");
+    await flushPromises();
+    expect(w.find('[role="dialog"]').exists()).toBe(false);
+    expect(w.find('[role="alert"]').text()).toContain("要 SpaceKnife >=99");
+    // only that one was changed: it is looked at itself
+    sent.answers["plugin.list"] = list([{ ...old, update: { version: "", commits: false, retagged: true, problem: "" } }]);
+    const again = await page(sent.answers["plugin.list"] as PluginList);
+    await button(again, "看看有什么不同").trigger("click");
+    await flushPromises();
+    expect(last()[1]).toMatchObject({ version: "1.0.0" });
   });
 });

@@ -66,6 +66,30 @@ pub struct PluginSource {
     /// The commit was confirmed with the repository's own host
     #[serde(default)]
     pub verified: bool,
+    /// The host of the user's proxy, when only that could be asked; "" else
+    #[serde(default)]
+    pub via: String,
+}
+
+/// What the last look at an installed plugin's repository found.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginUpdate {
+    /// A newer version there is; "" for none
+    pub version: String,
+    /// It was installed without a release, and there is another commit by now
+    pub commits: bool,
+    /// The author put the tag of the installed version on another commit
+    pub retagged: bool,
+    /// Why nothing is known; "" else
+    pub problem: String,
+}
+
+/// Something another version has otherwise than the installed one.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginChange {
+    pub text: String,
+    /// It asks for more, or sends something elsewhere or in another way
+    pub more: bool,
 }
 
 /// A line of what the program says about a plugin (docs/plugins.md, section 9).
@@ -213,6 +237,12 @@ pub struct PluginInfo {
     pub changed_files: Vec<PluginChangedFile>,
     /// Unix seconds
     pub installed_at: i64,
+    /// None: not looked for since the start
+    #[serde(default)]
+    pub update: Option<PluginUpdate>,
+    /// The version `plugin.rollback` goes back to; "" for none
+    #[serde(default)]
+    pub previous: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -225,6 +255,9 @@ pub struct PluginList {
     /// Uninstalled ones whose data the user kept; `plugin.uninstall` deletes it
     #[serde(default)]
     pub left: Vec<PluginLeft>,
+    /// When newer versions were last looked for, Unix seconds; 0: not since the start
+    #[serde(default)]
+    pub checked_at: i64,
     /// Why the list can't be read; "" when it can
     pub problem: String,
 }
@@ -276,6 +309,9 @@ pub struct PluginReplaces {
     pub same_source: bool,
     /// Whether it is the same author's isn't known: ask whether to go on with the data and keys
     pub ask_data: bool,
+    /// What is otherwise than in the installed one
+    #[serde(default)]
+    pub changes: Vec<PluginChange>,
 }
 
 /// A plugin that was looked at; `plugin.install` installs exactly this.

@@ -20,11 +20,19 @@ const props = defineProps<{ preview: PluginPreview; allOff: boolean; busy?: bool
 const emit = defineEmits<{ install: [PluginConsent]; version: [string]; close: [] }>();
 
 const p = computed(() => props.preview.plugin);
-const allowed = reactive<Record<string, boolean>>(Object.fromEntries(props.preview.plugin.permissions.map((x) => [x.name, true])));
-const hideHome = ref(true);
+const allowed = reactive<Record<string, boolean>>(Object.fromEntries(props.preview.plugin.permissions.map((x) => [x.name, x.allowed])));
+const hideHome = ref(props.preview.plugin.hide_home);
 const keepData = ref(false);
 const seesPaths = computed(() => p.value.permissions.some((x) => x.shows));
 const refused = computed(() => props.preview.problems.length > 0);
+/** another version of the installed one, by the same author as far as that can be known */
+const update = computed(() => !!props.preview.replaces?.same_source && !props.preview.replaces.left);
+const changes = computed(() => (props.preview.replaces?.same_source || props.preview.replaces?.ask_data ? props.preview.replaces.changes : []));
+const title = computed(() => {
+  const name = p.value.name;
+  if (refused.value) return t("不能安装「{name}」", { name });
+  return update.value ? t("更新「{name}」？", { name }) : t("启用「{name}」？", { name });
+});
 
 // 「取消」 has the focus: Enter alone installs nothing
 const cancel = ref<HTMLButtonElement | null>(null);
@@ -36,7 +44,7 @@ const install = () => emit("install", { permissions: { ...allowed }, hide_home: 
 <template>
   <div class="modal-back" role="presentation" @mousedown="emit('close')">
     <div class="modal plugin-dialog" role="dialog" aria-modal="true" aria-labelledby="plugin-title" @mousedown.stop @keydown.esc="emit('close')">
-      <h3 id="plugin-title">{{ refused ? t("不能安装「{name}」", { name: p.name }) : t("启用「{name}」？", { name: p.name }) }}</h3>
+      <h3 id="plugin-title">{{ title }}</h3>
       <p class="muted small plugin-facts">
         {{ [p.version, authorText(p), p.id].filter(Boolean).join(" · ") }}
         <span :class="['set-badge', { warn: p.source.kind !== 'official' }]">{{ sourceBadge(p.source.kind) }}</span>
@@ -56,6 +64,14 @@ const install = () => emit("install", { permissions: { ...allowed }, hide_home: 
           <li v-for="x in preview.problems" :key="x">{{ x }}</li>
         </ul>
         <template v-else>
+          <div v-if="update || changes.length" class="plugin-changes">
+            <h4>{{ t("和装着的 {version} 有什么不同", { version: preview.replaces!.version }) }}</h4>
+            <p v-if="changes.some((c) => c.more)" class="plugin-notice"><strong>{{ t("这一版要的比原来多，或者改了发到哪里：不同意就留在原来的版本。") }}</strong></p>
+            <ul v-if="changes.length">
+              <li v-for="(c, i) in changes" :key="i" :class="{ more: c.more }">{{ c.text }}</li>
+            </ul>
+            <p v-else class="plugin-notice">{{ p.code ? t("要的权限、联网地址和密钥都没有变，只是程序不同。") : t("内容没有变，只是版本号不同。") }}</p>
+          </div>
           <p v-for="(n, i) in p.notices" :key="i" :class="['plugin-notice', n.kind]">
             {{ n.text }}<strong v-if="n.strong">{{ n.strong }}</strong>
           </p>
@@ -74,7 +90,8 @@ const install = () => emit("install", { permissions: { ...allowed }, hide_home: 
             <input v-model="hideHome" type="checkbox" />
             <span>{{ t("把路径里的用户文件夹换成 ~ 再给它") }}</span>
           </label>
-          <template v-if="preview.replaces">
+          <p v-if="update" class="plugin-notice source">{{ t("现在这一版会留着，随时可以连同它的数据退回去。") }}</p>
+          <template v-else-if="preview.replaces">
             <p class="plugin-notice source">
               <template v-if="preview.replaces.left">{{ t("上次卸载时留着它的数据（{version}，{source}）。", { version: preview.replaces.version, source: sourceBadge(preview.replaces.source.kind) }) }}</template>
               <template v-else>{{ t("会换掉已经装的 {version}（{source}）。", { version: preview.replaces.version, source: sourceBadge(preview.replaces.source.kind) }) }}</template>
@@ -94,7 +111,7 @@ const install = () => emit("install", { permissions: { ...allowed }, hide_home: 
       </div>
       <div class="modal-buttons">
         <button ref="cancel" class="ghost" @click="emit('close')">{{ refused ? t("关闭") : t("取消") }}</button>
-        <button v-if="!refused" class="primary" :disabled="busy" @click="install">{{ t("安装并启用") }}</button>
+        <button v-if="!refused" class="primary" :disabled="busy" @click="install">{{ update ? t("更新") : t("安装并启用") }}</button>
       </div>
     </div>
   </div>

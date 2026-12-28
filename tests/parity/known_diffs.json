@@ -74,6 +74,14 @@
       "why": "0.3.8 by design (plugins, docs/plugins.md): the new setting's default."
     },
     {
+      "path": "**/values/plugins.github_proxy",
+      "why": "0.3.8 by design (plugins, docs/plugins.md): the new setting plugins.github_proxy, the user's own proxy to GitHub for plugins, none by default."
+    },
+    {
+      "path": "**/defaults/plugins.github_proxy",
+      "why": "0.3.8 by design (plugins, docs/plugins.md): the new setting's default."
+    },
+    {
       "path": "**/targets/*/pack",
       "why": "0.3.8 by design (plugins, docs/plugins.md): the extension pack an export template comes from, \"\" for the program's own. A new field of ExportTarget."
     },

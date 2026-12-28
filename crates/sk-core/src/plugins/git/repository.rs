@@ -29,6 +29,10 @@ impl Repository {
         }
         let url = a.url();
         let url = url.strip_suffix(".git").unwrap_or(&url).to_owned();
+        // one repository, one spelling: `to%6fls` is `tools` to the host, and another text here
+        if url.contains(['%', ';']) {
+            return Err(tr!("仓库地址里不能有 % 和 ;，也不能有英文以外的字"));
+        }
         if url.matches('/').count() < 3 {
             return Err(tr!(
                 "这不是仓库的地址：要写到仓库那一级，例如 https://github.com/lenny/tools"
@@ -49,6 +53,12 @@ impl Repository {
             url,
             folder: folder.to_owned(),
         })
+    }
+
+    /// Whether the user's proxy to GitHub is for it.
+    pub fn on_github(&self) -> bool {
+        self.address()
+            .is_ok_and(|a| a.https && a.host == "github.com" && a.port == 443)
     }
 
     pub fn address(&self) -> Result<Address, String> {
@@ -90,6 +100,23 @@ impl Repository {
             Moved::Renamed(there.url)
         }
     }
+}
+
+/// The setting for a proxy to GitHub: "" for none, else an `https://` address that takes GitHub's
+/// whole address after it. As it is kept; the error is for the user.
+pub fn proxy(text: &str, local: bool) -> Result<String, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(String::new());
+    }
+    let a = Address::parse(text)?;
+    if !(a.https || local && a.ip().is_some_and(|ip| ip.is_loopback())) {
+        return Err(tr!("反代的地址要以 https:// 开头"));
+    }
+    if a.host == "github.com" {
+        return Err(tr!("这里填反代的地址，不是 GitHub 的"));
+    }
+    Ok(format!("{}/", a.url()))
 }
 
 /// What a redirect says.

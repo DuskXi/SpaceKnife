@@ -330,6 +330,10 @@ methods! {
         "Give a plugin paths with the user's folder as ~, or as they are.";
     PLUGIN_UNINSTALL / PluginUninstall = "plugin.uninstall"(PluginUninstallParams) -> PluginList;
         "Remove a plugin, and what it stored unless asked to keep it.";
+    PLUGIN_UPDATES / PluginUpdatesMethod = "plugin.updates"(Empty) -> PluginList;
+        "Look for newer versions of the plugins that came from a repository; nothing is fetched or installed.";
+    PLUGIN_ROLLBACK / PluginRollback = "plugin.rollback"(PluginIdParams) -> PluginList;
+        "Go back to the version before the installed one, with its settings and data of then.";
     PLUGIN_ENDPOINT / PluginEndpointMethod = "plugin.endpoint"(PluginEndpointParams) -> PluginEndpointResult;
         "Type the address a plugin sends requests to, or take it away.";
     PLUGIN_SECRET / PluginSecretMethod = "plugin.secret"(PluginSecretParams) -> PluginList;
@@ -439,7 +443,7 @@ mod tests {
     fn names_are_unique() {
         let names: HashSet<_> = METHODS.iter().map(|m| m.name).collect();
         assert_eq!(names.len(), METHODS.len());
-        assert_eq!(METHODS.len(), 109);
+        assert_eq!(METHODS.len(), 111);
         let events: HashSet<_> = EVENTS.iter().map(|e| e.name).collect();
         assert_eq!(events.len(), EVENTS.len());
         assert_eq!(EVENTS.len(), 14);

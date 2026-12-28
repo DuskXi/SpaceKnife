@@ -7,7 +7,8 @@ import { t } from "@/lib/i18n";
 import type { IconName } from "@/lib/icons";
 import type { SettingsPageId } from "@/state/store";
 
-export type SettingValue = boolean | number | string;
+// (a string before a boolean: Vue makes `true` of "" for a prop that takes a boolean first)
+export type SettingValue = string | number | boolean;
 
 // name and note translate each time they are read (getters), so a language switch applies (M7.5)
 export const PAGES: { id: SettingsPageId; readonly name: string; icon: IconName; readonly note: string }[] = [

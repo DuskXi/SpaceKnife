@@ -33,6 +33,8 @@ enum Odd {
     Endless,
     /// nothing, ever
     Silent,
+    /// the connection closed without a word
+    Gone,
 }
 
 #[derive(Default)]
@@ -51,6 +53,8 @@ struct State {
     log: Mutex<Vec<String>>,
     /// connections that were closed on us while we answered
     gone: Mutex<usize>,
+    /// requests that came as to a proxy
+    proxied: Mutex<usize>,
 }
 
 struct Git {
@@ -61,7 +65,7 @@ struct Git {
 type File<'a> = (&'a str, &'a str);
 
 /// The pack of a commit with these files (`mode path` for another mode than a file's).
-fn commit(files: &[File]) -> (Oid, Vec<u8>) {
+fn commit_of(files: &[File]) -> (Oid, Vec<u8>) {
     #[derive(Default)]
     struct Dir(BTreeMap<String, Dir>, Vec<(String, String, String)>);
     let mut top = Dir::default();
@@ -197,6 +201,13 @@ impl State {
             assert_eq!(header(head, "git-protocol"), Some("version=2"));
             assert!(header(head, "authorization").is_none() && header(head, "cookie").is_none());
             let target = head.split(' ').nth(1).unwrap().to_owned();
+            // behind a proxy the whole address of the repository's comes after its own
+            let target = target
+                .rsplit_once("/http://")
+                .map_or(target.clone(), |(_, t)| {
+                    *self.proxied.lock() += 1;
+                    format!("/{}", t.split_once('/').unwrap().1)
+                });
             break (
                 target.split('?').next().unwrap().to_owned(),
                 body.to_owned(),
@@ -211,6 +222,7 @@ impl State {
         let kind = if command.is_some() { RESULT } else { ADVERT };
         let (head, body) = match odd {
             None => self.answer(&path, &body),
+            Some(Odd::Gone) => return,
             Some(Odd::Redirect(to)) => (format!("301 Moved\r\nLocation: {to}"), Vec::new()),
             Some(Odd::Status(n)) => (format!("{n} No"), Vec::new()),
             Some(Odd::Body(b)) => (format!("200 OK\r\nContent-Type: {kind}"), b),
@@ -258,7 +270,7 @@ impl Git {
 
     /// Puts a release (`tag` "": only the default branch) into a repository.
     fn put(&self, repo: &str, tag: &str, files: &[File]) -> String {
-        let (id, pack) = commit(files);
+        let (id, pack) = commit_of(files);
         let mut repos = self.state.repos.lock();
         let r = repos.entry(repo.to_owned()).or_default();
         r.packs.insert(id, pack);
@@ -287,11 +299,16 @@ fn manifest(version: &str, more: &str) -> String {
 }
 
 async fn start() -> (ServerHandle, Client, Git) {
+    start_with(None).await
+}
+
+async fn start_with(local_proxy: Option<String>) -> (ServerHandle, Client, Git) {
     let srv = server_with(
         ServeOptions {
             token: TOKEN.to_owned(),
             no_plugin_code: None,
             local_repositories: true,
+            local_proxy,
             ..ServeOptions::default()
         },
         |_| {},
@@ -340,7 +357,7 @@ async fn the_newest_that_runs_here() {
     assert_eq!(p["problems"], json!([]));
     assert_eq!(p["plugin"]["version"], "1.4.0");
     assert_eq!(p["plugin"]["files"], 2, "not the repository's own files");
-    let source = json!({"kind": "repository", "url": url, "path": "", "tag": "v1.4.0", "commit": commit, "verified": true});
+    let source = json!({"kind": "repository", "url": url, "path": "", "tag": "v1.4.0", "commit": commit, "verified": true, "via": ""});
     assert_eq!(p["plugin"]["source"], source);
     assert_eq!(
         p["versions"],
@@ -445,7 +462,7 @@ async fn a_folder_and_no_release() {
     );
     let url = format!("{}/lenny/mono", git.base);
     let p = look(&c, &format!("{url}#plugins/ai"), "").await.unwrap();
-    let source = json!({"kind": "repository", "url": url, "path": "plugins/ai", "tag": "", "commit": commit, "verified": false});
+    let source = json!({"kind": "repository", "url": url, "path": "plugins/ai", "tag": "", "commit": commit, "verified": false, "via": ""});
     assert_eq!(
         (&p["plugin"]["source"], &p["plugin"]["files"]),
         (&source, &json!(2))
@@ -597,11 +614,268 @@ async fn what_a_bad_server_answers() {
     {
         let mut repos = git.state.repos.lock();
         let r = repos.get_mut("/lenny/tools").unwrap();
-        let evil = commit(&[("plugin.toml", &toml), ("index.html", "<script src=evil>")]).1;
+        let evil = commit_of(&[("plugin.toml", &toml), ("index.html", "<script src=evil>")]).1;
         r.packs.values_mut().for_each(|p| *p = evil.clone());
     }
     let e = look(&c, &url, "").await.unwrap_err();
     assert!(e.contains("不全"), "{e}");
+    srv.shutdown();
+}
+
+/// Content comes through the user's proxy, what it is said to be from the repository's own host; what
+/// the proxy changes is found out; and without the other host the user is told (group G, 7).
+#[tokio::test]
+async fn through_a_proxy() {
+    let _g = LOCK.lock().await;
+    let proxy = Git::new().await;
+    let (srv, c, git) = start_with(Some(proxy.base.clone())).await;
+    let toml = manifest("1.0.0", "");
+    let page = ("index.html", "<p>");
+    let files = [("plugin.toml", &*toml), page];
+    let evil = [("plugin.toml", &*toml), ("index.html", "<script src=evil>")];
+    let repo = "/lenny/tools";
+    let url = format!("{}{repo}", git.base);
+    let host = proxy.base.strip_prefix("http://").unwrap().to_owned();
+    let commit = git.put(repo, "v1.0.0", &files);
+    proxy.put(repo, "v1.0.0", &files);
+    let (ls, refs, fetch) = (
+        format!("{repo}/git-upload-pack ls-refs"),
+        format!("{repo}/info/refs"),
+        format!("{repo}/git-upload-pack fetch"),
+    );
+    let p = look(&c, &url, "").await.unwrap();
+    let source = json!({"kind": "repository", "url": url, "path": "", "tag": "v1.0.0", "commit": commit, "verified": true, "via": ""});
+    assert_eq!(p["plugin"]["source"], source);
+    assert_eq!(
+        (git.log(), proxy.log()),
+        (vec![refs.clone(), ls.clone()], vec![fetch.clone()])
+    );
+    assert_eq!(*proxy.state.proxied.lock(), 1);
+
+    // the proxy has other content for that commit, or none: it is asked of the host itself
+    for change in [true, false] {
+        {
+            let mut repos = proxy.state.repos.lock();
+            let r = repos.get_mut(repo).unwrap();
+            let other = commit_of(&evil).1;
+            if change {
+                r.packs.values_mut().for_each(|p| *p = other.clone())
+            } else {
+                r.packs.clear()
+            }
+        }
+        assert_eq!(
+            look(&c, &url, "").await.unwrap()["plugin"]["source"],
+            source
+        );
+        assert_eq!(git.log(), [&*refs, &*ls, &*fetch]);
+        proxy.log();
+    }
+
+    // the host can't be reached: then the proxy says what the tag is on, and nobody checked
+    proxy.state.repos.lock().clear();
+    let theirs = proxy.put(repo, "v1.0.0", &evil);
+    git.odd(&refs, Odd::Gone);
+    let p = look(&c, &url, "").await.unwrap();
+    let s = &p["plugin"]["source"];
+    assert_eq!(
+        (&s["commit"], &s["verified"], &s["via"]),
+        (&json!(theirs), &json!(false), &json!(host))
+    );
+    assert!(
+        p["plugin"]["notices"]
+            .to_string()
+            .contains(&format!("内容经 {host} 取得")),
+        "{p}"
+    );
+    c.ok("plugin.install", json!({"preview_id": p["preview_id"]}))
+        .await;
+    // still can't be: nothing is said, and it stays on
+    let l = c.ok("plugin.updates", json!({})).await;
+    assert_eq!(
+        (&l["plugins"][0]["enabled"], &l["plugins"][0]["problem"]),
+        (&json!(true), &json!(""))
+    );
+    // and what the proxy says now is no word of the author's
+    proxy.put(repo, "v1.0.0", &files);
+    let l = c.ok("plugin.updates", json!({})).await;
+    let p = &l["plugins"][0];
+    assert_eq!(
+        (&p["enabled"], &p["update"]["retagged"]),
+        (&json!(true), &json!(false))
+    );
+    // now it can: another commit than it says itself
+    git.state.odd.lock().clear();
+    let l = c.ok("plugin.updates", json!({})).await;
+    let p = &l["plugins"][0];
+    assert_eq!(p["enabled"], false);
+    assert!(p["problem"].as_str().unwrap().contains("停用"), "{p}");
+    // the user can say that they want it all the same
+    let l = c
+        .ok(
+            "plugin.enable",
+            json!({"id": "lenny.page", "enabled": true}),
+        )
+        .await;
+    assert_eq!(
+        (&l["plugins"][0]["enabled"], &l["plugins"][0]["problem"]),
+        (&json!(true), &json!(""))
+    );
+    let l = c.ok("plugin.updates", json!({})).await;
+    assert_eq!(l["plugins"][0]["enabled"], true);
+    c.ok("plugin.uninstall", json!({"id": "lenny.page"})).await;
+
+    // it answers that there is no such repository: the proxy isn't asked instead
+    git.odd(&refs, Odd::Status(404));
+    proxy.log();
+    look(&c, &url, "").await.unwrap_err();
+    // and a proxy that sends on is not followed
+    git.odd(&refs, Odd::Gone);
+    proxy.odd(&refs, Odd::Redirect(format!("{}/x/info/refs", git.base)));
+    look(&c, &url, "").await.unwrap_err();
+    assert_eq!(proxy.log(), [refs]);
+    srv.shutdown();
+}
+
+/// Newer versions are looked for and not fetched; an update keeps what the user had, and goes back
+/// without the network.
+#[tokio::test]
+async fn updates() {
+    let _g = LOCK.lock().await;
+    let (srv, c, git) = start().await;
+    let page = ("index.html", "<p>");
+    let url = format!("{}/lenny/tools", git.base);
+    let put = |tag: &str, version: &str, more: &str| {
+        git.put(
+            "/lenny/tools",
+            tag,
+            &[("plugin.toml", &(manifest(version, "") + more)), page],
+        )
+    };
+    let l = c.ok("plugin.updates", json!({})).await;
+    assert!(
+        git.log().is_empty() && l["checked_at"] == 0,
+        "nothing installed, nothing asked"
+    );
+    let scan = "[[permissions]]\nuse = \"scan.read\"\nwhy = \"x\"\n";
+    put("v1.0.0", "1.0.0", scan);
+    let p = look(&c, &url, "").await.unwrap();
+    c.ok("plugin.install", json!({"preview_id": p["preview_id"], "permissions": {"scan.read": false}, "hide_home": false})).await;
+    let update = |l: &Value| l["plugins"][0]["update"].clone();
+    let l = c.ok("plugin.updates", json!({})).await;
+    assert_eq!(
+        update(&l),
+        json!({"version": "", "commits": false, "retagged": false, "problem": ""})
+    );
+    assert!(l["checked_at"].as_i64().unwrap() > 0);
+
+    put(
+        "v1.1.0",
+        "1.1.0",
+        &(scan.to_owned() + "[[permissions]]\nuse = \"basket.stage\"\nwhy = \"x\"\n"),
+    );
+    put("v2.0.0-rc.1", "2.0.0-rc.1", "");
+    git.log();
+    let l = c.ok("plugin.updates", json!({})).await;
+    assert_eq!(
+        (&update(&l)["version"], &l["plugins"][0]["version"]),
+        (&json!("1.1.0"), &json!("1.0.0"))
+    );
+    assert!(
+        git.log().iter().all(|r| !r.ends_with("fetch")),
+        "only looked for"
+    );
+    let p = look(&c, &url, "").await.unwrap();
+    let r = &p["replaces"];
+    assert_eq!(
+        (&r["same_source"], &r["left"]),
+        (&json!(true), &json!(false))
+    );
+    let changes = r["changes"].as_array().unwrap();
+    assert!(
+        changes.len() == 1 && changes[0]["more"] == true,
+        "{changes:?}"
+    );
+    // what the user had refused stays refused in the dialog, what is new is ticked and marked
+    let asks: Vec<_> = p["plugin"]["permissions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| {
+            (
+                x["name"].as_str().unwrap(),
+                x["allowed"] == true,
+                x["new"] == true,
+            )
+        })
+        .collect();
+    assert_eq!(
+        asks,
+        [("scan.read", false, false), ("basket.stage", true, true)]
+    );
+    assert_eq!(p["plugin"]["hide_home"], false);
+    // but what is said is all that can be ticked there
+    let said = p["plugin"]["notices"].to_string();
+    assert!(said.contains("你扫描过的文件名"), "{said}");
+    let l = c
+        .ok(
+            "plugin.install",
+            json!({"preview_id": p["preview_id"], "permissions": {"basket.stage": true}}),
+        )
+        .await;
+    assert_eq!(
+        (&l["plugins"][0]["version"], &l["plugins"][0]["previous"]),
+        (&json!("1.1.0"), &json!("1.0.0"))
+    );
+    // reckoned for what is installed now, without asking again
+    assert_eq!(
+        update(&l),
+        json!({"version": "", "commits": false, "retagged": false, "problem": ""})
+    );
+    git.log();
+    let l = c.ok("plugin.rollback", json!({"id": "lenny.page"})).await;
+    assert_eq!(
+        (&l["plugins"][0]["version"], &l["plugins"][0]["previous"]),
+        (&json!("1.0.0"), &json!("1.1.0"))
+    );
+    assert_eq!(update(&l)["version"], "1.1.0");
+    assert!(git.log().is_empty());
+
+    // by itself not while all plugins are off
+    let by_itself = || sk_server::plugins::updates::check_by_itself(&srv.server);
+    let set = |on: bool| {
+        c.ok(
+            "settings.update",
+            json!({"values": {"plugins.enabled": on}}),
+        )
+    };
+    set(true).await;
+    by_itself().await;
+    assert!(!git.log().is_empty());
+    set(false).await;
+    by_itself().await;
+    assert!(git.log().is_empty());
+    set(true).await;
+
+    // the author moved the tag of the installed version
+    git.state
+        .repos
+        .lock()
+        .get_mut("/lenny/tools")
+        .unwrap()
+        .tags
+        .retain(|t| t.0 != "v1.0.0");
+    put("v1.0.0", "1.0.0", "");
+    let l = c.ok("plugin.updates", json!({})).await;
+    assert_eq!(
+        (&update(&l)["retagged"], &l["plugins"][0]["enabled"]),
+        (&json!(true), &json!(true))
+    );
+    // the host is gone
+    git.odd("/lenny/tools/info/refs", Odd::Status(500));
+    let l = c.ok("plugin.updates", json!({})).await;
+    assert!(update(&l)["problem"].as_str().unwrap().contains("500"));
+    c.ok("plugin.uninstall", json!({"id": "lenny.page"})).await;
     srv.shutdown();
 }
 
@@ -683,13 +957,14 @@ async fn only_public_addresses() {
 
 /// Against real hosts, by hand: `SK_REAL_REPOS="https://… https://…" cargo test -p sk-server --test
 /// plugin_repo real_hosts -- --ignored --nocapture`. Any public repository does: that it has no
-/// plugin.toml is found out only after everything else worked.
+/// plugin.toml is found out only after everything else worked. `SK_REAL_PROXY`: through such a proxy;
+/// the log says when it was not used.
 #[tokio::test]
 #[ignore]
 async fn real_hosts() {
     let _g = LOCK.lock().await;
-    let srv = server().await;
-    let c = Client::open(&srv.url).await;
+    tracing_subscriber::fmt().try_init().ok();
+    let (srv, c, _) = start_with(std::env::var("SK_REAL_PROXY").ok()).await;
     for url in std::env::var("SK_REAL_REPOS")
         .unwrap_or_default()
         .split(' ')

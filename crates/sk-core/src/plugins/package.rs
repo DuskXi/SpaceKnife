@@ -56,18 +56,28 @@ pub fn device_name(name: &str) -> bool {
         && s.as_bytes()[3].is_ascii_digit())
 }
 
+/// A name nobody checked yet, for a message: its first 100 characters, with nothing in them that
+/// can't be seen.
+pub fn shown(name: &str) -> String {
+    let mut out: String = name
+        .chars()
+        .take(100)
+        .flat_map(char::escape_debug)
+        .collect();
+    if name.chars().nth(100).is_some() {
+        out.push('…');
+    }
+    out
+}
+
 /// A path a plugin's file may have: ASCII letters, digits and a few signs, so that it is the same
 /// name on every system (no case folding or Unicode forms to disagree about), relative, no `..`.
 fn check_path(path: &str) -> Result<(), PackageError> {
     let bad = |why: &'static str| {
-        let shown: String = path
-            .chars()
-            .take(120)
-            .flat_map(char::escape_debug)
-            .collect();
+        let path = shown(path);
         fail(
             "path",
-            tr!("{path}：{why}", path = shown, why = crate::i18n::t(why)),
+            tr!("{path}：{why}", path = path, why = crate::i18n::t(why)),
         )
     };
     if path.is_empty() || path.len() > MAX_PATH {

@@ -39,9 +39,13 @@ pub enum Source {
         #[serde(default)]
         tag: String,
         commit: String,
-        /// the commit was confirmed with the repository's own host, not only through a proxy
+        /// the repository's own host said that the tag is on this commit
         #[serde(default)]
         verified: bool,
+        /// the host of the user's proxy, when only that could be asked which commit it is; "": the
+        /// repository's own host said so
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        via: String,
     },
 }
 
@@ -95,9 +99,32 @@ pub struct Record {
     /// what the user chose of the plugin's settings
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub settings: BTreeMap<String, Value>,
+    /// what came out when the repository's own host could be asked after all
+    #[serde(default, skip_serializing_if = "Doubt::is_none")]
+    pub doubt: Doubt,
     /// what a later version wrote
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+/// About a plugin that came through a proxy (docs/plugins.md, section 8.7).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Doubt {
+    #[default]
+    None,
+    /// the tag is on another commit: switched off until the user says otherwise
+    Other,
+    /// the user switched it on again, knowing that
+    Kept,
+    /// there is no such tag any more: it can't be checked
+    Gone,
+}
+
+impl Doubt {
+    fn is_none(&self) -> bool {
+        *self == Doubt::None
+    }
 }
 
 /// An address the user typed, and the kind of machine they agreed it is.
@@ -135,6 +162,9 @@ pub struct Registry {
     pub version: u32,
     #[serde(default)]
     pub plugins: BTreeMap<String, Record>,
+    /// the versions before the installed ones, by id ([`super::previous`])
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub previous: BTreeMap<String, Record>,
     /// uninstalled ones whose data the user kept, by id
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub left: BTreeMap<String, Left>,
@@ -147,6 +177,7 @@ impl Default for Registry {
         Registry {
             version: VERSION,
             plugins: BTreeMap::new(),
+            previous: BTreeMap::new(),
             left: BTreeMap::new(),
             extra: Map::new(),
         }
@@ -262,6 +293,7 @@ mod tests {
             endpoints: BTreeMap::new(),
             secrets: BTreeMap::new(),
             settings: BTreeMap::new(),
+            doubt: Doubt::None,
             extra: Map::new(),
         }
     }
@@ -337,6 +369,7 @@ mod tests {
             tag: String::new(),
             commit: commit.into(),
             verified: true,
+            via: String::new(),
         };
         assert_eq!(
             repo("https://x/a", "", "1").owner(),

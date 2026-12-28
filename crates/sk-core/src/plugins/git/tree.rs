@@ -83,7 +83,9 @@ pub fn files(objects: &Objects, commit: Oid, folder: &str) -> Result<Files, Erro
                     "path",
                     tr!(
                         "{path}：文件名读不懂",
-                        path = String::from_utf8_lossy(e.name).escape_debug().to_string()
+                        path = package::shown(&String::from_utf8_lossy(
+                            &e.name[..e.name.len().min(400)]
+                        ))
                     ),
                 );
             };
@@ -116,10 +118,19 @@ pub fn files(objects: &Objects, commit: Oid, folder: &str) -> Result<Files, Erro
                     out.add(&path, content.to_vec())?;
                 }
                 b"120000" => {
-                    return fail("link", tr!("{path} 是符号链接，插件里不能有", path = path));
+                    return fail(
+                        "link",
+                        tr!(
+                            "{path} 是符号链接，插件里不能有",
+                            path = package::shown(&path)
+                        ),
+                    );
                 }
                 b"160000" => {
-                    return fail("submodule", tr!("{path} 是子模块，不支持", path = path));
+                    return fail(
+                        "submodule",
+                        tr!("{path} 是子模块，不支持", path = package::shown(&path)),
+                    );
                 }
                 _ => return garbled("tree mode"),
             }

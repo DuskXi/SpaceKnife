@@ -185,6 +185,15 @@ impl Address {
         })
     }
 
+    /// The path of a request for a whole other address behind this one, as a proxy takes it:
+    /// `/https://github.com/a/b.git/info/refs?x=1`.
+    pub fn before(&self, url: &str) -> Option<String> {
+        let clean = url
+            .bytes()
+            .all(|b| b.is_ascii_graphic() && b != b'#' && b != b'\\');
+        (clean && url.len() < 4000).then(|| format!("{}/{url}", self.prefix))
+    }
+
     /// Whether a machine of this kind may be asked at this address. `http` stays in the house, and
     /// only where nobody outside decides which machine that is: the owner of `nas.example.com` could
     /// point it at the router later. (With `https` the certificate says who it is.)

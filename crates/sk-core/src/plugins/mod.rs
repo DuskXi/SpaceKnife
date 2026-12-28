@@ -6,6 +6,7 @@
 //! - [`registry`] `config/plugins.json`, shared between processes
 //! - [`git`] a plugin from a repository: what git sends, read and checked
 //! - [`content`] rules, export templates and colours of extension packs
+//! - `previous` the version before, to go back to
 //! - [`explain`] what the user is told before switching one on
 //! - [`page`] what a plugin's view may load, and with which policy
 //!
@@ -20,6 +21,7 @@ pub mod git;
 pub mod manifest;
 pub mod package;
 pub mod page;
+mod previous;
 pub mod registry;
 pub mod storage;
 pub mod vault;
@@ -37,11 +39,11 @@ use crate::i18n::t;
 use crate::tr;
 use address::{Address, Reach};
 use content::Content;
-use explain::Notice;
+use explain::{Change, Notice};
 use manifest::{Host, Manifest, OFFICIAL_PREFIX, Permission};
 pub use package::PackageError as Error;
 use package::{Digests, Files};
-use registry::{Bound, Filled, Left, Record, Registry, Source, Stamp};
+use registry::{Bound, Doubt, Filled, Left, Record, Registry, Source, Stamp};
 use vault::Vault;
 
 /// Looked-at plugins kept in memory for an install to follow.
@@ -234,6 +236,12 @@ pub struct Replaces {
     pub ask_data: bool,
     /// permissions the installed one did not ask for
     pub new_permissions: Vec<Permission>,
+    /// what the user allowed the installed one, and whether it gets paths with their folder as `~`:
+    /// where the same goes on
+    pub allowed: BTreeMap<String, bool>,
+    pub hide_home: bool,
+    /// what is otherwise than in the installed one
+    pub changes: Vec<Change>,
 }
 
 /// A plugin that was looked at and may be installed: exactly these bytes.
@@ -271,6 +279,7 @@ struct Inner {
     problem: String,
     installed: Vec<Installed>,
     left: BTreeMap<String, Left>,
+    previous: BTreeMap<String, Record>,
     previews: VecDeque<Arc<Preview>>,
 }
 
@@ -377,6 +386,7 @@ impl Plugins {
         let same = g.on == on
             && g.problem == problem
             && g.left == left
+            && g.previous == registry.previous
             && before.len() == installed.len()
             && before
                 .iter()
@@ -387,6 +397,7 @@ impl Plugins {
         g.problem = problem;
         g.installed = installed;
         g.left = left;
+        g.previous = registry.previous;
         if !same {
             use_content(on, &g.installed);
         }
@@ -513,6 +524,9 @@ impl Plugins {
                 ask_data: both_files,
                 new_permissions,
                 source: old,
+                allowed: BTreeMap::new(),
+                hide_home: true,
+                changes: Vec::new(),
             }
         };
         let replaces = match self.get(&manifest.id) {
@@ -520,7 +534,14 @@ impl Plugins {
                 let new = manifest.permissions.iter().map(|a| a.permission);
                 let new = new.filter(|p| !old.record.permissions.contains_key(p.as_str()));
                 let new = new.collect();
-                Some(replaces(old.record.version, old.record.source, false, new))
+                let was = old.manifest.as_ref();
+                let changes =
+                    was.map(|m| explain::changes((m, &old.content), (&manifest, &content)));
+                let r = old.record;
+                let mut out = replaces(r.version, r.source, false, new);
+                (out.allowed, out.hide_home) = (r.permissions, r.hide_home);
+                out.changes = changes.unwrap_or_default();
+                Some(out)
             }
             None => self
                 .left()
@@ -612,10 +633,22 @@ impl Plugins {
             )
         });
         remove(&new).ok();
-        let (gone, _) = done.map_err(|e| io_error(&e))?;
-        // written: what the new one doesn't get goes now, not before
+        if done.is_err() {
+            // the data as it was may have been copied there already
+            let keep = self.inner.lock().previous.get(&id).cloned();
+            let keep = keep.map(|p| self.dirs.previous(&id, &p));
+            self.forget_previous(&id, keep.as_deref());
+        }
+        let (put, _) = done.map_err(|e| io_error(&e))?;
+        // written: the version before is kept to go back to; what the new one doesn't get goes now,
+        // not before
+        match &put.before {
+            Before::Kept(b) => self.keep_files(&id, b, &aside.aside(&aside.files)),
+            Before::Same => {}
+            Before::Other => self.forget_previous(&id, None),
+        }
         aside.drop_all();
-        for secret in gone {
+        for secret in put.gone {
             self.vault.forget(&id, &secret);
         }
         self.inner.lock().previews.retain(|q| q.id != preview);
@@ -624,7 +657,6 @@ impl Plugins {
     }
 
     /// Under the registry's lock: the new files in place, what was there moved aside, the record.
-    /// The keys nobody is to have any more.
     fn put(
         &self,
         r: &mut Registry,
@@ -632,7 +664,7 @@ impl Plugins {
         consent: &Consent,
         new: &Path,
         aside: &Aside,
-    ) -> io::Result<Vec<String>> {
+    ) -> io::Result<Put> {
         let id = &p.manifest.id;
         let before = r.plugins.get(id);
         // asked again here: another process may have installed one since the dialog opened
@@ -642,6 +674,14 @@ impl Plugins {
         let keep = owner.is_some_and(|o| {
             o.owner() == p.source.owner() && (p.source != Source::File || consent.keep_data)
         });
+        let was = match before {
+            Some(b) if keep && b.fingerprint == p.fingerprint => Before::Same,
+            Some(b) if keep => Before::Kept(Box::new(b.clone())),
+            _ => Before::Other,
+        };
+        if let Before::Kept(b) = &was {
+            self.keep_data(id, b)?;
+        }
         if !keep {
             aside.move_data()?;
         }
@@ -700,17 +740,28 @@ impl Plugins {
                 endpoints,
                 secrets,
                 settings,
+                doubt: Doubt::None,
                 extra: Default::default(),
             },
         );
         r.left.remove(id);
-        Ok(gone)
+        match &was {
+            Before::Kept(b) => drop(r.previous.insert(id.clone(), (**b).clone())),
+            Before::Same => {}
+            Before::Other => drop(r.previous.remove(id)),
+        }
+        Ok(Put { gone, before: was })
     }
 
     /// What an interrupted install or uninstall left. Under the lock: nobody else has anything aside
     /// now, but may be writing new files (those go only when they are a day old). What was moved
     /// aside goes back where it was, unless the record was written: then it is not wanted.
     fn sweep(&self, r: &Registry) {
+        self.sweep_aside(r);
+        self.sweep_previous(r);
+    }
+
+    fn sweep_aside(&self, r: &Registry) {
         for dir in [self.dirs.plugins(), self.dirs.stored()] {
             for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
@@ -722,6 +773,7 @@ impl Plugins {
                 if let Some(rest) = name.strip_prefix(".old-") {
                     let mut parts = rest.split('~');
                     let (id, of) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+                    let back = parts.nth(1) == Some(BACK);
                     if manifest::id_ok(id) && of != "none" && standing(r, id) == of {
                         let place = dir.join(id);
                         let agreed = r.plugins.get(id).map(|p| p.fingerprint.as_str());
@@ -729,8 +781,15 @@ impl Plugins {
                         // plugin stored since is never replaced
                         let missing = if dir == self.dirs.plugins() {
                             let there = Files::read_folder(&place).map(|f| f.fingerprint());
-                            there.ok().as_deref() != agreed && remove(&place).is_ok()
+                            let other = there.ok().as_deref() != agreed;
+                            if other && back {
+                                self.kept_again(r, id, &place, "files");
+                            }
+                            other && remove(&place).is_ok()
                         } else {
+                            if back {
+                                self.kept_again(r, id, &place, "data");
+                            }
                             std::fs::symlink_metadata(&place).is_err()
                         };
                         if missing {
@@ -806,6 +865,9 @@ impl Plugins {
             r.enabled = on;
             if on {
                 r.enabled_at = chrono::Utc::now().timestamp();
+                if r.doubt == Doubt::Other {
+                    r.doubt = Doubt::Kept; // the user was told, and wants it
+                }
             }
             true
         })
@@ -818,6 +880,36 @@ impl Plugins {
                 true
             }
             None => false,
+        })
+    }
+
+    /// The repository's own host was asked after all which commit a plugin's tag is on, one that came
+    /// through a proxy: `is` None for no such tag. Another commit than the installed one switches it
+    /// off. Nothing when it was changed since (`commit`: what was installed when it was asked).
+    pub fn checked(&self, id: &str, commit: &str, is: Option<&str>) -> Result<(), Error> {
+        self.edit(id, |r| {
+            let Source::Repository {
+                commit: here,
+                verified,
+                via,
+                ..
+            } = &mut r.source
+            else {
+                return true;
+            };
+            if here != commit || via.is_empty() {
+                return true;
+            }
+            match is {
+                Some(is) if is == here => {
+                    (*verified, r.doubt) = (true, Doubt::None);
+                    via.clear();
+                }
+                Some(_) if r.doubt != Doubt::Kept => (r.doubt, r.enabled) = (Doubt::Other, false),
+                Some(_) => {}
+                None => r.doubt = Doubt::Gone,
+            }
+            true
         })
     }
 
@@ -961,6 +1053,7 @@ impl Plugins {
             |r| {
                 aside.begin(r);
                 let gone = r.plugins.remove(id);
+                r.previous.remove(id);
                 let left = r.left.remove(id);
                 aside.move_files()?;
                 let stored = std::fs::symlink_metadata(self.dirs.storage(id)).is_ok();
@@ -983,6 +1076,7 @@ impl Plugins {
         );
         let ((gone, forgot), _) = done.map_err(|e| io_error(&e))?;
         aside.drop_all();
+        self.forget_previous(id, None);
         remove(&self.dirs.digests(id)).ok();
         // keys go in any case: nothing is left to say what they are for
         for secret in gone.iter().flat_map(|g| g.secrets.keys()) {
@@ -996,6 +1090,26 @@ impl Plugins {
         }
     }
 }
+
+/// What an install did.
+struct Put {
+    /// the keys nobody is to have any more
+    gone: Vec<String>,
+    before: Before,
+}
+
+/// What an install put its files in the place of.
+enum Before {
+    /// another version of the same: kept to go back to
+    Kept(Box<Record>),
+    /// the very same files: what was kept before them stays
+    Same,
+    /// nothing, or somebody else's
+    Other,
+}
+
+/// At the end of the name of what was moved aside to go back to the version before.
+const BACK: &str = "back";
 
 /// A plugin's files and data moved out of the way while an install or uninstall is under way: gone
 /// for good only when everything is written, back in place when anything failed.
@@ -1031,6 +1145,13 @@ impl Aside {
     fn begin(&self, r: &Registry) {
         let of = standing(r, &self.id);
         let _ = self.name.set(format!(".old-{}~{of}~{}", self.id, unique()));
+    }
+
+    /// The same for going back to the version before, whose data comes into the place of this one's.
+    fn begin_back(&self, r: &Registry) {
+        let of = standing(r, &self.id);
+        let name = format!(".old-{}~{of}~{}~{BACK}", self.id, unique());
+        let _ = self.name.set(name);
     }
 
     fn aside(&self, place: &Path) -> PathBuf {

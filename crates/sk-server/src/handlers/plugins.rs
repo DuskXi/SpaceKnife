@@ -8,7 +8,7 @@ use sk_core::plugins::address::{Address, Reach};
 use sk_core::plugins::explain::{NoticeKind, notices};
 use sk_core::plugins::git::repository::Repository;
 use sk_core::plugins::manifest::{Host, Manifest, Permission, SettingKind, When};
-use sk_core::plugins::registry::Source;
+use sk_core::plugins::registry::{Doubt, Source};
 use sk_core::plugins::vault::Vault;
 use sk_core::plugins::{Consent, Dirs, Error, Icon, Installed, KeyState, Plugins, Preview, State};
 use sk_core::plugins::{content::Content, explain};
@@ -17,20 +17,20 @@ use sk_protocol::EmptyResult;
 use sk_protocol::methods::{
     PluginAnswer, PluginCommandMethod, PluginContextMethod, PluginEnable, PluginEndpointMethod,
     PluginHideHome, PluginInspect, PluginInstall, PluginListMethod, PluginLogMethod,
-    PluginPermissionMethod, PluginRequestsMethod, PluginSecretMethod, PluginSettingMethod,
-    PluginShow, PluginUninstall, PluginsChanged,
+    PluginPermissionMethod, PluginRequestsMethod, PluginRollback, PluginSecretMethod,
+    PluginSettingMethod, PluginShow, PluginUninstall, PluginUpdatesMethod, PluginsChanged,
 };
 use sk_protocol::plugins::{
-    PluginChangedFile, PluginCommand, PluginEndpoint, PluginEndpointResult, PluginFileChange,
-    PluginInfo, PluginLeft, PluginList, PluginLog, PluginLogLine, PluginNotice, PluginNoticeKind,
-    PluginPermission, PluginPreview, PluginReplaces, PluginRequest, PluginRequests, PluginSecret,
-    PluginSetting, PluginSettingKind, PluginSettingOption, PluginSource, PluginSourceKind,
-    PluginState, PluginWhen, PluginsEvent,
+    PluginChange, PluginChangedFile, PluginCommand, PluginEndpoint, PluginEndpointResult,
+    PluginFileChange, PluginInfo, PluginLeft, PluginList, PluginLog, PluginLogLine, PluginNotice,
+    PluginNoticeKind, PluginPermission, PluginPreview, PluginReplaces, PluginRequest,
+    PluginRequests, PluginSecret, PluginSetting, PluginSettingKind, PluginSettingOption,
+    PluginSource, PluginSourceKind, PluginState, PluginUpdate, PluginWhen, PluginsEvent,
 };
 
 use crate::app::{Config, Server};
 use crate::plugins::api::own_ports;
-use crate::plugins::{Whereabouts, net, repo};
+use crate::plugins::{End, Whereabouts, net, repo, updates};
 use crate::rpc::{Call, Router, RpcError, RpcResult};
 use crate::topics::TopicRegistry;
 
@@ -121,6 +121,7 @@ fn source(s: &Source) -> PluginSource {
         tag: String::new(),
         commit: String::new(),
         verified: false,
+        via: String::new(),
     };
     if let Source::Repository {
         url,
@@ -128,8 +129,10 @@ fn source(s: &Source) -> PluginSource {
         tag,
         commit,
         verified,
+        via,
     } = s
     {
+        out.via.clone_from(via);
         (out.url, out.path) = (url.clone(), path.clone());
         (out.tag, out.commit, out.verified) = (tag.clone(), commit.clone(), *verified);
     }
@@ -217,6 +220,8 @@ fn describe(
         problem: String::new(),
         changed_files: Vec::new(),
         installed_at: 0,
+        update: None,
+        previous: String::new(),
     }
 }
 
@@ -368,6 +373,8 @@ fn installed(p: &Installed) -> PluginInfo {
             problem: String::new(),
             changed_files: Vec::new(),
             installed_at: 0,
+            update: None,
+            previous: String::new(),
         },
     };
     out.icon = icon(&p.icon);
@@ -379,6 +386,22 @@ fn installed(p: &Installed) -> PluginInfo {
     out.enabled = r.enabled;
     out.installed_at = r.installed_at;
     (out.files, out.bytes) = (p.files as i64, p.bytes as i64);
+    match r.doubt {
+        Doubt::None => {}
+        Doubt::Other if !r.enabled => {
+            out.problem = tr!(
+                "它的标签现在指向另一份内容，和装着的不一样，所以停用了：可能是反代换了内容，也可能是作者改了标签。确定要用可以再打开"
+            );
+        }
+        Doubt::Other | Doubt::Kept | Doubt::Gone => out.notices.push(PluginNotice {
+            kind: PluginNoticeKind::Source,
+            text: String::new(),
+            strong: match r.doubt {
+                Doubt::Gone => tr!("仓库里已经没有这个标签，没法核对是不是作者发布的。"),
+                _ => tr!("和作者现在发布的不一样。"),
+            },
+        }),
+    }
     match &p.state {
         State::Good => {}
         State::Unfit(why) => (out.state, out.problem) = (PluginState::Unfit, why.clone()),
@@ -408,7 +431,15 @@ fn preview(p: &Preview) -> PluginPreview {
             .as_ref()
             .is_some_and(|r| r.new_permissions.contains(&x))
     };
+    // (the lines are of all it asks for: the user can still tick any of it)
     let mut plugin = describe(&p.manifest, &p.content, &p.source, |_| true, new);
+    // what the user chose for the installed one goes on; what is new is ticked and marked
+    if let Some(r) = p.replaces.as_ref().filter(|r| r.same_owner || r.ask_data) {
+        for x in &mut plugin.permissions {
+            x.allowed = r.allowed.get(&x.name).copied().unwrap_or(true);
+        }
+        plugin.hide_home = r.hide_home;
+    }
     plugin.icon = icon(&p.icon);
     (plugin.files, plugin.bytes) = (p.files.len() as i64, p.files.bytes() as i64);
     PluginPreview {
@@ -420,6 +451,14 @@ fn preview(p: &Preview) -> PluginPreview {
             left: r.left,
             same_source: r.same_owner,
             ask_data: r.ask_data,
+            changes: r
+                .changes
+                .iter()
+                .map(|c| PluginChange {
+                    text: c.text.clone(),
+                    more: c.more,
+                })
+                .collect(),
         }),
         problems: p.problems.clone(),
         versions: Vec::new(),
@@ -439,7 +478,25 @@ fn list(server: &Server) -> PluginList {
             .code
             .err()
             .map_or_else(String::new, |no| no.reason().to_owned()),
-        plugins: plugins.iter().map(installed).collect(),
+        plugins: plugins
+            .iter()
+            .map(|p| {
+                let mut out = installed(p);
+                out.previous = server
+                    .plugins
+                    .previous(&p.id)
+                    .map_or_else(String::new, |r| r.version);
+                let news = server.plugin_host.updates.of(&p.id, &p.record);
+                out.update = news.map(|n| PluginUpdate {
+                    version: n.version,
+                    commits: n.commits,
+                    retagged: n.retagged,
+                    problem: n.problem,
+                });
+                out
+            })
+            .collect(),
+        checked_at: server.plugin_host.updates.checked_at(),
         left: server
             .plugins
             .left()
@@ -642,6 +699,22 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
                 })
                 .collect(),
         })
+    });
+
+    r.add::<PluginUpdatesMethod, _, _>(|call, _| async move {
+        by_the_user(&call)?;
+        updates::check(&call.server).await;
+        Ok(list(&call.server))
+    });
+
+    r.add::<PluginRollback, _, _>(|call, p| async move {
+        by_the_user(&call)?;
+        // what the newer version still writes would go to the older one's data
+        let host = &call.server.plugin_host;
+        for v in host.all().iter().filter(|v| v.plugin == p.id) {
+            host.end(&call.server, &v.id, End::Closed);
+        }
+        change(call, move |plugins| plugins.rollback(&p.id)).await
     });
 
     r.add::<PluginUninstall, _, _>(|call, p| {

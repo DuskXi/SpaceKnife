@@ -116,6 +116,14 @@ pub fn check_value(spec: &Spec, value: &SettingValue) -> Result<SettingValue, St
             _ => Err(format!("Input should be {}", literal_list(&spec.options))),
         };
     }
+    if spec.key == "plugins.github_proxy" {
+        return match value {
+            SettingValue::Str(s) => {
+                crate::plugins::git::repository::proxy(s, false).map(SettingValue::Str)
+            }
+            _ => Err("Input should be a valid string".into()),
+        };
+    }
     match spec.kind {
         Kind::Bool => match value {
             SettingValue::Bool(_) => Ok(value.clone()),

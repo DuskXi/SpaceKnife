@@ -136,8 +136,9 @@ token 是这次启动生成的，放在打印出的链接的片段里（`#token=
 | `settings.get` / `settings.update` / `settings.reset` | 设置（W7）：值 + 元数据（名称、说明、控件、选项、范围、生效时机、是否可改及原因）一次下发，三端按元数据渲染同一页面；`update` 带版本号，冲突返回 −32013；按页恢复默认 |
 | `mcp.status` / `mcp.token` | 应用内的 MCP 服务器（[mcp.md](mcp.md)）：开没开、在不在监听、地址、端口被占用等原因、旁边的 `spaceknife-cli`；AI 助手要带的令牌（`regenerate` 换新的）。`mcp.token` 不给 MCP 自己的内部会话 |
 | `plugin.list` | 装着的插件（[plugins.md](plugins.md)）：名字、版本、来源、能不能用和原因、变过的文件、权限、按权限生成的说明；总开关；这里不能运行带代码的插件时的原因 |
-| `plugin.inspect` / `plugin.install` | 查看一个插件（`path`：文件夹或 `.skplugin`；`id`：装着的、文件变过的那个；`repository`：仓库的 `https://` 地址，可以带 `#文件夹`，`version` 空是最新的能用的），不安装。从仓库取要联网，可能很久，可以用 `$/cancel` 停下；答复里另有 `versions`（有哪些版本）和 `skipped`（跳过了哪些、为什么）；安装看过的那一份（`preview_id`），带上用户同意的权限，并启用。能装的就是看过的那些字节 |
+| `plugin.inspect` / `plugin.install` | 查看一个插件（`path`：文件夹或 `.skplugin`；`id`：装着的、文件变过的那个；`repository`：仓库的 `https://` 地址，可以带 `#文件夹`，`version` 空是最新的能用的），不安装。从仓库取要联网，可能很久，可以用 `$/cancel` 停下；答复里另有 `versions`（有哪些版本）和 `skipped`（跳过了哪些、为什么）；`replaces` 说明会换掉哪一个，`changes` 是和它的不同，`more` 的是多要的；安装看过的那一份（`preview_id`），带上用户同意的权限，并启用。能装的就是看过的那些字节 |
 | `plugin.enable` / `plugin.permission` / `plugin.hide_home` / `plugin.uninstall` | 开关一个插件（打开前重新核对文件）、它的一个权限、路径里的用户文件夹换不换成 `~`；卸载（对已经卸载、只剩数据的也能用：删掉 `plugin.list` 的 `left` 里那一份；`keep_data` 留着它存的数据）。都返回新的 `plugin.list`。`plugin.*` 一律不给 MCP 自己的内部会话 |
+| `plugin.updates` / `plugin.rollback` | 问一遍从仓库装的插件有没有新版本（只列标签，不下载；结果在 `plugin.list` 每一项的 `update` 和 `checked_at` 里；要联网，可能很久）；退回留着的上一版（`previous`），连同它当时的数据，不联网。都返回新的 `plugin.list` |
 | `plugin.endpoint` / `plugin.secret` / `plugin.setting` | 用户给插件填的：地址（内网的先答 `ask_lan`，带 `lan` 再来一次才算数；不能用时答 `problem`）、密钥（只进不出，`value` 空是忘掉、`null` 是「也发给新地址」）、它自己的设置 |
 | `plugin.context` / `plugin.command` / `plugin.answer` | 主窗口告诉打开着的插件：主题和正在看的视图（扫描、文件夹、选中项、过滤式由后端从视图里取，按权限给）；用户触发了它的一条命令；用户对 `plugin.ask` 的回答（存到哪） |
 | `plugin.requests` | 这次启动以来插件的联网记录：时间、去哪、发了收了多少、结果，不含内容 |
