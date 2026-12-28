@@ -12,7 +12,8 @@
 param(
     [Parameter(Mandatory = $true)][string]$Log,
     [Parameter(Mandatory = $true)][string]$CommandLine,
-    [int]$TimeoutMinutes = 30
+    [int]$TimeoutMinutes = 30,
+    [int]$Desktops = 2
 )
 
 $ErrorActionPreference = "Stop"
@@ -49,7 +50,19 @@ public static class SkHiddenDesktop {
 }
 "@
 
-$name = "spaceknife-tests-$PID"
+# One of a few desktops that stay the same, not a new one each time: Windows starts an input method
+# for every desktop, which stays there for minutes; dozens of them make typing stutter and use up what
+# windows are made of (0xc0000142). Taken for as long as this runs, so no more run at once either.
+$slot = $null
+for ($until = (Get-Date).AddMinutes($TimeoutMinutes); -not $slot; Start-Sleep -Milliseconds 500) {
+    foreach ($i in 1..$Desktops) {
+        $m = New-Object Threading.Mutex $false, "Local\spaceknife-tests-$i"
+        try { $free = $m.WaitOne(0) } catch [Threading.AbandonedMutexException] { $free = $true }
+        if ($free) { $slot = $m; $name = "spaceknife-tests-$i"; break }
+        $m.Dispose()
+    }
+    if (-not $slot -and (Get-Date) -gt $until) { throw "no hidden desktop was free for $TimeoutMinutes minutes" }
+}
 $desktop = [SkHiddenDesktop]::CreateDesktopW($name, [IntPtr]::Zero, [IntPtr]::Zero, 0, 0x10000000, [IntPtr]::Zero) # GENERIC_ALL
 if ($desktop -eq [IntPtr]::Zero) { throw "CreateDesktop failed: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())" }
 try {
@@ -81,4 +94,5 @@ try {
     }
 } finally {
     [SkHiddenDesktop]::CloseDesktop($desktop) | Out-Null
+    $slot.ReleaseMutex()
 }
