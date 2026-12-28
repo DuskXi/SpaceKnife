@@ -2,7 +2,7 @@
 //! window's own view.
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use gtk::prelude::*;
@@ -22,8 +22,8 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 thread_local! {
     /// The layer over the window's own view, made with the first plugin.
     static LAYER: RefCell<Option<gtk::Fixed>> = const { RefCell::new(None) };
-    /// The web processes there were before the open view's.
-    static BEFORE: RefCell<HashSet<i32>> = RefCell::new(HashSet::new());
+    /// WebKit's processes as they were before the open view, with their memory.
+    static BEFORE: RefCell<HashMap<i32, u64>> = RefCell::new(HashMap::new());
 }
 
 pub fn can_isolate() -> bool {
@@ -61,7 +61,12 @@ pub fn build(
     id: &str,
 ) -> Result<wry::WebView> {
     let layer = layer(window)?;
-    BEFORE.with(|b| *b.borrow_mut() = web_processes());
+    BEFORE.with(|b| {
+        *b.borrow_mut() = processes()
+            .into_iter()
+            .map(|p| (p.0, private(p.0)))
+            .collect()
+    });
     let view = builder
         // what slips past the policy goes to a proxy where nobody listens
         .with_proxy_config(wry::ProxyConfig::Http(wry::ProxyEndpoint {
@@ -118,42 +123,47 @@ pub fn end_process(shown: &Shown) {
     shown.view.webview().terminate_web_process();
 }
 
-/// The web processes this process started.
-fn web_processes() -> HashSet<i32> {
+/// The processes WebKit runs for this one: their ids, and whether one shows pages (else it is the
+/// one for the network, which keeps the pages' blobs too).
+fn processes() -> Vec<(i32, bool)> {
     let me = std::process::id().to_string();
     let Ok(all) = std::fs::read_dir("/proc") else {
-        return HashSet::new();
+        return Vec::new();
     };
     all.flatten()
-        .filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok())
-        .filter(|pid| {
+        .filter_map(|e| {
+            let pid = e.file_name().to_str()?.parse::<i32>().ok()?;
             // "pid (name) state ppid …": the name may hold spaces and brackets
-            std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| {
-                let Some((head, tail)) = s.rsplit_once(") ") else {
-                    return false;
-                };
-                head.contains("WebKitWebPro") && tail.split(' ').nth(1) == Some(me.as_str())
-            })
+            let s = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+            let (head, tail) = s.rsplit_once(") ")?;
+            let web = head.contains("WebKitWebPro");
+            let ours = tail.split(' ').nth(1) == Some(me.as_str());
+            (ours && (web || head.contains("WebKitNetwork"))).then_some((pid, web))
         })
         .collect()
 }
 
-/// Resident memory that isn't shared with other processes, of the web process that came with the
-/// open view.
+/// Resident memory that isn't shared with other processes.
+fn private(pid: i32) -> u64 {
+    let read = || {
+        let s = std::fs::read_to_string(format!("/proc/{pid}/statm")).ok()?;
+        let mut f = s.split(' ').skip(1).map(|n| n.parse::<u64>().unwrap_or(0));
+        let (resident, shared) = (f.next()?, f.next()?);
+        // SAFETY: a plain query
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(4096) as u64;
+        Some(resident.saturating_sub(shared) * page)
+    };
+    read().unwrap_or(0)
+}
+
+/// Of the web process that came with the open view, and what the network's grew by since.
 pub fn memory(_shown: &Shown) -> u64 {
     let before = BEFORE.with(|b| b.borrow().clone());
-    web_processes()
-        .difference(&before)
-        .filter_map(|pid| {
-            let s = std::fs::read_to_string(format!("/proc/{pid}/statm")).ok()?;
-            let mut f = s.split(' ').skip(1).map(|n| n.parse::<u64>().unwrap_or(0));
-            let (resident, shared) = (f.next()?, f.next()?);
-            // SAFETY: a plain query
-            let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(4096) as u64;
-            Some(resident.saturating_sub(shared) * page)
-        })
-        .max()
-        .unwrap_or(0)
+    processes()
+        .into_iter()
+        .filter(|(pid, web)| !web || !before.contains_key(pid))
+        .map(|(pid, _)| private(pid).saturating_sub(before.get(&pid).copied().unwrap_or(0)))
+        .sum()
 }
 
 #[cfg(feature = "probe")]

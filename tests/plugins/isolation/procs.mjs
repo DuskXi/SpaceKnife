@@ -35,6 +35,17 @@ export async function processes() {
   });
 }
 
+/** 这个桌面上的窗口数：多出来的就是系统的对话框（Windows 只数对话框类的，Linux 数全部看得见的）。 */
+export async function dialogs() {
+  if (process.platform === "win32") {
+    const cs = `using System;using System.Text;using System.Runtime.InteropServices;public static class W{public delegate bool F(IntPtr h,IntPtr l);[DllImport("user32.dll")]public static extern bool EnumWindows(F f,IntPtr l);[DllImport("user32.dll")]public static extern int GetClassName(IntPtr h,StringBuilder s,int n);[DllImport("user32.dll")]public static extern bool IsWindowVisible(IntPtr h);public static int Count(){int n=0;EnumWindows((h,l)=>{var s=new StringBuilder(64);GetClassName(h,s,64);if(s.ToString()=="#32770"&&IsWindowVisible(h))n++;return true;},IntPtr.Zero);return n;}}`;
+    const { stdout } = await run("powershell.exe", ["-NoProfile", "-Command", `Add-Type '${cs}'; [W]::Count()`]);
+    return Number(stdout.trim());
+  }
+  const { stdout } = await run("xdotool", ["search", "--onlyvisible", "--name", "."]).catch(() => ({ stdout: "" }));
+  return stdout.split("\n").filter(Boolean).length;
+}
+
 /** root 和它的全部子孙；macOS 的 WebKit 进程由 launchd 拉起，按名字算进来。 */
 export function tree(all, root) {
   const keep = new Set([root]);

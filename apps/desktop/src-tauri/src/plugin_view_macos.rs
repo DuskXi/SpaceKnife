@@ -5,10 +5,16 @@
 
 use std::sync::Arc;
 
+use objc2::rc::Retained;
 use objc2::runtime::AnyClass;
-use objc2::{MainThreadMarker, class, msg_send, sel};
-use objc2_foundation::{NSError, NSString};
-use objc2_web_kit::{WKContentRuleList, WKContentRuleListStore};
+use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
+use objc2::{MainThreadMarker, MainThreadOnly, class, define_class, msg_send, sel};
+use objc2_foundation::{NSArray, NSError, NSString, NSURL};
+use objc2_web_kit::{
+    WKContentRuleList, WKContentRuleListStore, WKFrameInfo, WKMediaCaptureType, WKNavigationAction,
+    WKOpenPanelParameters, WKPermissionDecision, WKSecurityOrigin, WKUIDelegate, WKWebView,
+    WKWebViewConfiguration, WKWindowFeatures,
+};
 use sk_server::app::Server;
 use sk_server::plugins::End;
 use tauri::WebviewWindow;
@@ -24,6 +30,59 @@ const RULES: &str = r#"[
     {"trigger": {"url-filter": "^data:"}, "action": {"type": "ignore-previous-rules"}},
     {"trigger": {"url-filter": "^blob:"}, "action": {"type": "ignore-previous-rules"}}
 ]"#;
+
+define_class!(
+    /// What the page asks of the program's window: nothing is given. In place of wry's delegate,
+    /// which opens the file dialog; what isn't answered here (alert, confirm, prompt) WebKit
+    /// answers without asking anyone.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "SKPluginUIDelegate"]
+    struct Deny;
+
+    unsafe impl NSObjectProtocol for Deny {}
+
+    unsafe impl WKUIDelegate for Deny {
+        #[unsafe(method(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:))]
+        fn open_panel(
+            &self,
+            _view: &WKWebView,
+            _parameters: &WKOpenPanelParameters,
+            _frame: &WKFrameInfo,
+            done: &block2::Block<dyn Fn(*mut NSArray<NSURL>)>,
+        ) {
+            done.call((std::ptr::null_mut(),));
+        }
+
+        #[unsafe(method(webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:))]
+        fn capture(
+            &self,
+            _view: &WKWebView,
+            _origin: &WKSecurityOrigin,
+            _frame: &WKFrameInfo,
+            _kind: WKMediaCaptureType,
+            decide: &block2::Block<dyn Fn(WKPermissionDecision)>,
+        ) {
+            decide.call((WKPermissionDecision::Deny,));
+        }
+
+        #[unsafe(method_id(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
+        fn window(
+            &self,
+            _view: &WKWebView,
+            _configuration: &WKWebViewConfiguration,
+            _action: &WKNavigationAction,
+            _features: &WKWindowFeatures,
+        ) -> Option<Retained<WKWebView>> {
+            None
+        }
+    }
+);
+
+thread_local! {
+    /// WebKit holds its delegate weakly: one for every view, kept for good.
+    static DENY: std::cell::OnceCell<Retained<Deny>> = const { std::cell::OnceCell::new() };
+}
 
 /// WebRTC can be switched off, and the web process ended: both by private methods (as wry sets
 /// other switches), so asked for first. A plugin is not run with one of them missing.
@@ -55,6 +114,18 @@ pub fn build(
         let preferences = view.webview().configuration().preferences();
         let _: () = msg_send![&*preferences, _setPeerConnectionEnabled: false];
     }
+    let mtm = MainThreadMarker::new().ok_or("not on the main thread")?;
+    DENY.with(|d| {
+        let deny = d.get_or_init(|| {
+            // SAFETY: NSObject's init on a new object without fields
+            unsafe { msg_send![Deny::alloc(mtm), init] }
+        });
+        // SAFETY: on the main thread; the delegate outlives every view
+        unsafe {
+            view.webview()
+                .setUIDelegate(Some(ProtocolObject::from_ref(&**deny)));
+        }
+    });
     Ok(view)
 }
 
@@ -74,8 +145,10 @@ pub fn load(server: &Arc<Server>, id: &str, url: String) -> Result<()> {
         super::with(&id, |v| {
             // SAFETY: on the main thread, a live content controller
             unsafe { v.view.manager().addContentRuleList(list) };
-            let _ = v.view.load_url(&url);
         });
+        if let Err(e) = super::load_now(&id, &url) {
+            tracing::error!("plugin view: {e}");
+        }
     });
     // SAFETY: on the main thread; the block is copied by WebKit
     unsafe {

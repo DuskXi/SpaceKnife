@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({ app: {}, session: {}, WebContentsView: class {} }));
 
-import { Budget, httpOf, mayRequest, placeOf, resolverRules } from "./pluginView";
+import { httpOf, mayRequest, placeOf, resolverRules } from "./pluginView";
+import { Rate } from "../shared/rate";
 
 describe("a plugin's view", () => {
   it("asks for its own files only", () => {
@@ -14,10 +15,17 @@ describe("a plugin's view", () => {
   });
 
   it("is stopped above 16 MB in a second", () => {
-    const b = new Budget();
+    const b = new Rate();
     expect(b.over(16 << 20, 1000)).toBe(false);
     expect(b.over(16 << 20, 2000)).toBe(false);
     expect(b.over(1, 2999)).toBe(true);
+  });
+
+  it("is stopped above 500 messages in a second, however short", () => {
+    const b = new Rate();
+    for (let i = 0; i < 500; i++) expect(b.over(0, 1000)).toBe(false);
+    expect(b.over(0, 1999)).toBe(true);
+    expect(b.over(0, 2000)).toBe(false);
   });
 
   it("resolves no names", () => {

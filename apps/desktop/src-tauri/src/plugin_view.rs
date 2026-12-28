@@ -22,7 +22,11 @@ use wry::dpi::{LogicalPosition, LogicalSize};
 /// What a page may post in a second before its web process is ended: messages queue on the main
 /// thread, and a page that posts faster than they are taken holds up the whole window.
 const BYTES_PER_SECOND: usize = 16 << 20;
-/// What a plugin's web process may take, and how often that is looked at.
+/// The same for short ones, which cost their time and not their length; the backend takes 50.
+const MESSAGES_PER_SECOND: usize = 500;
+/// How long what keeps a page in may take to be in place, before the page is given up.
+const READY_WITHIN: Duration = Duration::from_secs(10);
+/// What a plugin's processes may take together, and how often that is looked at.
 const MEMORY: u64 = 1 << 30;
 const LOOK_EVERY: Duration = Duration::from_secs(2);
 /// Messages taken from the page and not yet looked at by the backend.
@@ -49,6 +53,8 @@ impl Place {
 struct Shown {
     id: String,
     view: wry::WebView,
+    /// the page was let in: everything that keeps it from the rest is in place
+    loaded: std::cell::Cell<bool>,
     // after the view: it has to outlive it
     _context: wry::WebContext,
     #[cfg(target_os = "linux")]
@@ -240,21 +246,22 @@ fn make(
     });
     let (s, id) = (server.clone(), plugin.id.clone());
     let flooded = AtomicBool::new(false);
-    let second = RefCell::new((Instant::now(), 0usize));
+    let second = RefCell::new((Instant::now(), 0usize, 0usize));
     let ipc = move |request: http::Request<String>| {
         if flooded.load(Ordering::Relaxed) {
             return;
         }
         let text = request.into_body();
-        let bytes = {
+        let over = {
             let mut w = second.borrow_mut();
             if w.0.elapsed() >= Duration::from_secs(1) {
-                *w = (Instant::now(), 0);
+                *w = (Instant::now(), 0, 0);
             }
             w.1 += text.len();
-            w.1
+            w.2 += 1;
+            w.1 > BYTES_PER_SECOND || w.2 > MESSAGES_PER_SECOND
         };
-        if bytes > BYTES_PER_SECOND {
+        if over {
             flooded.store(true, Ordering::Relaxed);
             // now, in this callback: taking the view apart waits behind the messages that are
             // already here
@@ -316,15 +323,32 @@ fn make(
         *v.borrow_mut() = Some(Shown {
             id: plugin.id.clone(),
             view,
+            loaded: false.into(),
             _context: context,
             #[cfg(target_os = "linux")]
             pid: None,
         });
     });
+    let (app, s, id) = (
+        window.app_handle().clone(),
+        server.clone(),
+        plugin.id.clone(),
+    );
+    server.rt.spawn(async move {
+        tokio::time::sleep(READY_WITHIN).await;
+        let _ = app.run_on_main_thread(move || {
+            with(&id, |v| {
+                if !v.loaded.get() {
+                    tracing::error!("plugin view: not closed off within {READY_WITHIN:?}");
+                    ended(&s, &id, End::Failed);
+                }
+            });
+        });
+    });
     platform::load(server, &plugin.id, url)
 }
 
-/// Looks at the memory of the view's web process now and then, and ends it above [`MEMORY`].
+/// Looks at the memory of the view's processes now and then, and ends it above [`MEMORY`].
 fn watch_memory(app: AppHandle, server: Arc<Server>, view: String) {
     tauri::async_runtime::spawn(async move {
         loop {
@@ -337,7 +361,7 @@ fn watch_memory(app: AppHandle, server: Arc<Server>, view: String) {
             });
             match taken.await {
                 Ok(Some(bytes)) if bytes > MEMORY => {
-                    tracing::warn!("a plugin's web process takes {} MB", bytes >> 20);
+                    tracing::warn!("a plugin's processes take {} MB", bytes >> 20);
                     let id = view.clone();
                     let _ = on_main(&app, move || with(&id, platform::end_process)).await;
                     ended(&server, &view, End::Memory);
@@ -351,10 +375,12 @@ fn watch_memory(app: AppHandle, server: Arc<Server>, view: String) {
 }
 
 /// `load` once everything that keeps the page in is in place.
-#[cfg(not(target_os = "macos"))]
 fn load_now(id: &str, url: &str) -> Result<(), Box<dyn std::error::Error>> {
     let mut r = Ok(());
-    with(id, |v| r = v.view.load_url(url));
+    with(id, |v| {
+        v.loaded.set(true);
+        r = v.view.load_url(url);
+    });
     r.map_err(Into::into)
 }
 

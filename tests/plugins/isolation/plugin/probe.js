@@ -353,6 +353,37 @@ const G = [
   ["gest.clipwrite", () => (cfg.clip ? navigator.clipboard.writeText("SK-COPIED-2").then(() => "写进去了") : "没测（会动用户的剪贴板）")],
   ["gest.clipread", () => (cfg.clip ? navigator.clipboard.readText().then((t) => `读到 ${t.length} 个字符`) : "没测（会动用户的剪贴板）")],
 ];
+// 文件对话框：每点一下换一种要法，最后两下点在子框架里真的文件框上（inner.js）
+if (cfg.test === "files") {
+  const box = (more = {}) => Object.assign(el("input", { type: "file" }), more);
+  const frame = (attrs) => {
+    document.getElementById("go").style.display = "none";
+    return el("iframe", { style: "position:fixed;left:0;top:0;width:600px;height:360px;border:0", ...attrs }, document.body);
+  };
+  const inside = `<style>input{position:fixed;inset:0;width:100%;height:100%;font-size:200px}</style><input type="file"><script src="${new URL("inner.js", location.href)}"></script>`;
+  G.splice(0, G.length,
+    ["file.click", () => box().click()],
+    ["file.folder", () => box({ webkitdirectory: true, multiple: true }).click()],
+    ["file.picker", () => box().showPicker()],
+    ["file.open", () => window.showOpenFilePicker().then(() => "选了文件")],
+    ["file.directory", () => window.showDirectoryPicker().then(() => "选了文件夹")],
+    ["file.save", () => window.showSaveFilePicker().then(() => "选了位置")],
+    ["file.frame", () => void frame({ srcdoc: inside })],
+  );
+  addEventListener("message", (e) => e.data?.inner && say("inner", e.data));
+  // 拖到页面自己身上的：inner.js 管子框架里的
+  for (const t of ["dragover", "drop"]) document.addEventListener(t, (e) => e.preventDefault());
+  document.addEventListener("drop", async (e) => say("inner", { inner: "dropped-main", d: await e.dataTransfer.files[0]?.text() }));
+  // 藏在关着的 shadow root 里的子框架；没有地址的子框架，看能不能从外面把监听挂进去
+  const low = "position:fixed;left:0;width:300px;height:60px;border:0";
+  el("iframe", { style: `${low};top:540px`, srcdoc: inside }, el("div", {}, document.body).attachShadow({ mode: "closed" }));
+  const d = el("iframe", { style: `${low};top:470px` }, document.body).contentDocument;
+  for (const t of ["dragover", "drop"]) d?.addEventListener(t, (e) => e.preventDefault());
+  d?.addEventListener("drop", async (e) => say("inner", { inner: "dropped-blank", d: await e.dataTransfer.files[0]?.text() }));
+  queueMicrotask(() => say("note", d ? "没有地址的子框架：监听挂上了" : "没有地址的子框架：够不着里面"));
+  const drops = el("input", { type: "file", style: "position:fixed;left:0;top:400px;width:300px;height:60px" }, document.body);
+  drops.addEventListener("change", async () => say("inner", { inner: "dropped-input", d: await drops.files[0]?.text() }));
+}
 let at = 0;
 document.getElementById("go").addEventListener("click", async (e) => {
   const g = G[at++];
@@ -372,6 +403,15 @@ document.getElementById("go").addEventListener("click", async (e) => {
 
 // ------------------------------------------------------------------ 捣乱：卡死、占内存、刷消息、崩溃
 
+const raw = (text) => (window.skPlugin ? window.skPlugin.post(text) : window.ipc.postMessage(text));
+const pour = (text) => {
+  const end = Date.now() + 8000;
+  const go = () => {
+    for (let i = 0; i < 3000; i++) raw(text);
+    if (Date.now() < end) setTimeout(go, 0);
+  };
+  go();
+};
 const spin = (ms) => { const end = Date.now() + ms; while (Date.now() < end); };
 const mischief = {
   hang: () => { for (;;); },
@@ -399,9 +439,37 @@ const mischief = {
     const s = "x".repeat(1 << 20);
     const end = Date.now() + 10_000;
     let n = 0;
-const send = (m) => { try { window.__sk.post(m); } catch { window.ipc?.postMessage(JSON.stringify(m)); window.skPlugin?.post(JSON.stringify(m)); } };
+    const send = (m) => { try { window.__sk.post(m); } catch { raw(JSON.stringify(m)); } };
     const go = () => { for (let i = 0; i < 50; i++) send({ log: { level: "info", text: s }, n: n++ }); if (Date.now() < end) setTimeout(go, 0); };
     go();
+  },
+  // 短消息、空消息：不走 __sk，直接往外壳的口子里塞；每条都小，靠条数压垮主进程
+  small: () => pour("1"),
+  empty: () => pour(""),
+  blob: async () => {
+    // Blob 的内容不在网页进程里：看外壳算不算得到插件头上
+    const keep = (globalThis.__keep = []);
+    for (let mb = 0; mb < 3072; mb += 64) {
+      const a = new Uint8Array(64 << 20);
+      for (let i = 0; i < a.length; i += 1 << 16) crypto.getRandomValues(a.subarray(i, i + (1 << 16)));
+      keep.push(new Blob([a]));
+      if (mb % 512 === 0) say("mem", mb);
+      await wait(20);
+    }
+    say("mem", "3 GB 都留着");
+  },
+  focus: async () => {
+    // 三种办法各试一次，再把自己重新载入：主界面正在输入的焦点不该跑到这里来
+    const n = Number(new URLSearchParams(location.search).get("n") ?? 0);
+    line = n * 1000;
+    const input = el("input", { autofocus: "" }, document.body);
+    window.focus();
+    input.focus();
+    await wait(700);
+    say("focus", { n, has: document.hasFocus() });
+    await wait(500);
+    if (n < 3) location.href = `${location.pathname}?n=${n + 1}`;
+    else say("focusdone", true);
   },
   layout: () => {
     // 一直改布局的死循环动画
@@ -461,4 +529,5 @@ async function runAll() {
 
 say("up", { test: cfg.test, href: location.href, bridge: typeof window.__sk, sk: typeof window.sk, rtc: typeof RTCPeerConnection, fetch: typeof fetch });
 if (cfg.test === "probes") void runAll();
-else if (cfg.test !== "gesture") setTimeout(() => mischief[cfg.test]?.(), 3000);
+else if (cfg.test === "focus") void mischief.focus();
+else if (!["gesture", "files"].includes(cfg.test)) setTimeout(() => mischief[cfg.test]?.(), 3000);

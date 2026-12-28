@@ -267,6 +267,7 @@ function registerIpc(): void {
   on("sk:pluginFocus", (_e, plugin: unknown) => plugins.focus(plugin));
   // and what the plugin's page says, from its view only
   ipcMain.on("plugin:post", (e, text: unknown) => plugins.posted(e, text));
+  ipcMain.on("plugin:flood", (e) => plugins.flooded(e));
   handle("sk:backend", () => backendState);
   on("sk:win", (_e, action: string) => {
     if (!win) return;

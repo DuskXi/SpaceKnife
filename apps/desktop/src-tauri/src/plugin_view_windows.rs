@@ -9,7 +9,7 @@ use sk_server::app::Server;
 use sk_server::plugins::End;
 use tauri::WebviewWindow;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC, COREWEBVIEW2_PROCESS_KIND_RENDERER,
+    COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC, COREWEBVIEW2_PROCESS_KIND_RENDERER, ICoreWebView2,
     ICoreWebView2Environment, ICoreWebView2Environment8,
 };
 use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, ProcessFailedEventHandler};
@@ -59,26 +59,58 @@ pub fn build(
         Ok(())
     }));
     let mut token = 0;
-    // SAFETY: COM calls on the view just made, on its thread
-    unsafe {
-        core.add_ProcessFailed(&failed, &mut token)?;
-        // a plugin doesn't read files: no file dialog, whatever the page asks for
-        core.CallDevToolsProtocolMethod(
-            &HSTRING::from("Page.setInterceptFileChooserDialog"),
-            &HSTRING::from(r#"{"enabled":true}"#),
-            &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|r, _| {
-                if let Err(e) = r {
-                    tracing::warn!("plugin view: file dialogs can't be kept off: {e}");
-                }
-                Ok(())
-            })),
-        )?;
-    }
+    // SAFETY: a COM call on the view just made, on its thread
+    unsafe { core.add_ProcessFailed(&failed, &mut token)? };
     Ok(view)
 }
 
-pub fn load(_server: &Arc<Server>, id: &str, url: String) -> Result<()> {
-    super::load_now(id, &url)
+/// Runs a command of the devtools protocol; `then` hears whether it worked.
+fn devtools(
+    core: &ICoreWebView2,
+    method: &str,
+    params: &str,
+    then: impl FnOnce(windows_core::Result<()>) + 'static,
+) -> windows_core::Result<()> {
+    let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |r, _| {
+        then(r);
+        Ok(())
+    }));
+    // SAFETY: a COM call on a live view, on its thread; the texts live through the call
+    unsafe {
+        core.CallDevToolsProtocolMethod(&HSTRING::from(method), &HSTRING::from(params), &done)
+    }
+}
+
+/// A plugin doesn't read files: file dialogs are taken from the page first (the command only works
+/// with the domain switched on), and only then it is loaded.
+pub fn load(server: &Arc<Server>, id: &str, url: String) -> Result<()> {
+    let mut found = None;
+    super::with(id, |v| found = Some(v.view.webview()));
+    let core = found.ok_or("the view is gone")?;
+    let (s, id) = (server.clone(), id.to_owned());
+    let failed = move |s: &Arc<Server>, id: &str, why: String| {
+        tracing::error!("plugin view: file dialogs can't be kept off: {why}");
+        super::ended(s, id, End::Failed);
+    };
+    let next = core.clone();
+    devtools(&core, "Page.enable", "{}", move |r| {
+        let (s2, id2) = (s.clone(), id.clone());
+        let r = r.and_then(|()| {
+            let on = r#"{"enabled":true}"#;
+            devtools(&next, "Page.setInterceptFileChooserDialog", on, move |r| {
+                let loaded = r
+                    .map_err(|e| e.to_string())
+                    .and_then(|()| super::load_now(&id2, &url).map_err(|e| e.to_string()));
+                if let Err(e) = loaded {
+                    failed(&s2, &id2, e);
+                }
+            })
+        });
+        if let Err(e) = r {
+            failed(&s, &id, e.to_string());
+        }
+    })?;
+    Ok(())
 }
 
 pub fn place(view: &wry::WebView, place: Place) {
@@ -94,9 +126,9 @@ pub fn focus_main(main: tauri::webview::PlatformWebview) {
     }
 }
 
-/// The web processes of the plugins' browser process: the open view's (one view at a time), and at
-/// most a spare one.
-fn renderers(environment: &ICoreWebView2Environment) -> Vec<u32> {
+/// The processes of the plugins' own browser (one view at a time): all of them, or only the web
+/// processes, the open view's and at most a spare one.
+fn processes(environment: &ICoreWebView2Environment, only_web: bool) -> Vec<u32> {
     let mut out = Vec::new();
     // SAFETY: COM calls with out pointers to locals
     unsafe {
@@ -114,7 +146,7 @@ fn renderers(environment: &ICoreWebView2Environment) -> Vec<u32> {
             };
             let (mut kind, mut pid) = (Default::default(), 0);
             if p.Kind(&mut kind).is_ok()
-                && kind == COREWEBVIEW2_PROCESS_KIND_RENDERER
+                && (!only_web || kind == COREWEBVIEW2_PROCESS_KIND_RENDERER)
                 && p.ProcessId(&mut pid).is_ok()
                 && pid > 0
             {
@@ -126,7 +158,7 @@ fn renderers(environment: &ICoreWebView2Environment) -> Vec<u32> {
 }
 
 pub fn end_process(shown: &Shown) {
-    for pid in renderers(&shown.view.environment()) {
+    for pid in processes(&shown.view.environment(), true) {
         // SAFETY: a handle opened, used and closed here; the process is one of our browser's
         unsafe {
             let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
@@ -138,6 +170,8 @@ pub fn end_process(shown: &Shown) {
     }
 }
 
+/// Of all of them together: what a page keeps in blobs is the browser process's, what it draws the
+/// GPU process's.
 pub fn memory(shown: &Shown) -> u64 {
     let of = |pid: u32| {
         // SAFETY: a handle opened, used and closed here; the counters are a local of the size given
@@ -153,11 +187,10 @@ pub fn memory(shown: &Shown) -> u64 {
             if ok == 0 { 0 } else { c.PrivateUsage as u64 }
         }
     };
-    renderers(&shown.view.environment())
+    processes(&shown.view.environment(), false)
         .into_iter()
         .map(of)
-        .max()
-        .unwrap_or(0)
+        .sum()
 }
 
 #[cfg(feature = "probe")]
@@ -165,13 +198,6 @@ pub fn click(shown: &Shown) {
     let core = shown.view.webview();
     for kind in ["mousePressed", "mouseReleased"] {
         let at = serde_json::json!({"type": kind, "x": 60, "y": 60, "button": "left", "buttons": 1, "clickCount": 1});
-        // SAFETY: a COM call on the open view, on its thread
-        let _ = unsafe {
-            core.CallDevToolsProtocolMethod(
-                &HSTRING::from("Input.dispatchMouseEvent"),
-                &HSTRING::from(at.to_string()),
-                &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(()))),
-            )
-        };
+        let _ = devtools(&core, "Input.dispatchMouseEvent", &at.to_string(), |_| {});
     }
 }

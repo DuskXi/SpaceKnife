@@ -13,12 +13,16 @@ import { Worker } from "node:worker_threads";
 import { app, session, WebContentsView, type BrowserWindow, type IpcMainEvent, type Session } from "electron";
 
 import type { BackendInfo, ViewPlace } from "../../../desktop/app/shared/api";
+import { Rate } from "../shared/rate";
 
 export const PLUGIN_SCHEME = "skplugin";
 
-/** What a page may post in a second before its process is ended (the Tauri shell's limit). */
-const BYTES_PER_SECOND = 16 << 20;
-/** What a plugin's process may take, KB, and how often that is looked at. */
+/** What may wait on its way to the backend. */
+const WAITING_BYTES = 32 << 20;
+/** How long what keeps a page in may take to be in place, before the page is given up. */
+const READY_WITHIN = 10_000;
+/** What a plugin's process may take, with what the main process grew by, KB, and how often that is
+ *  looked at. */
 const MEMORY_KB = 1 << 20;
 const LOOK_EVERY = 2000;
 
@@ -35,18 +39,6 @@ export const httpOf = (ws: string): string => ws.replace(/^ws/, "http").replace(
 
 export const placeOf = (p: ViewPlace) => ({ x: Math.round(p.x), y: Math.round(p.y), width: Math.max(1, Math.round(p.width)), height: Math.max(1, Math.round(p.height)) });
 
-/** The bytes of the current second; `over` once they are too many. */
-export class Budget {
-  private second = 0;
-  private bytes = 0;
-  over(length: number, now = Date.now()): boolean {
-    const second = Math.floor(now / 1000);
-    if (second !== this.second) [this.second, this.bytes] = [second, 0];
-    this.bytes += length;
-    return this.bytes > BYTES_PER_SECOND;
-  }
-}
-
 /** What the backend says about a view it opened. */
 interface Opened {
   view: string;
@@ -61,7 +53,9 @@ interface Shown extends Opened {
   http: string;
   web: WebContentsView;
   channel: WebSocket;
-  budget: Budget;
+  rate: Rate;
+  /** the main process before the view, KB: what a page keeps in blobs is there */
+  before: number;
   watch: NodeJS.Timeout;
   over: boolean;
 }
@@ -108,7 +102,7 @@ export class PluginViews {
       return new Response(r.body, { status: r.status, headers: r.headers });
     });
     const web = new WebContentsView({
-      webPreferences: { session: ses, preload: this.preload, sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, devTools: false, focusOnNavigation: false },
+      webPreferences: { session: ses, preload: this.preload, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: true, spellcheck: false, devTools: false, focusOnNavigation: false },
     });
     const wc = web.webContents;
     wc.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -126,7 +120,7 @@ export class PluginViews {
     wc.setIgnoreMenuShortcuts(true);
     // undici's WebSocket takes headers, which the DOM's type doesn't know
     const channel = new WebSocket(`${http.replace(/^http/, "ws")}/sk/plugins/${o.view}/channel`, { headers: auth } as unknown as string[]);
-    const shown: Shown = { ...o, http, web, channel, budget: new Budget(), over: false, watch: setInterval(() => this.look(), LOOK_EVERY) };
+    const shown: Shown = { ...o, http, web, channel, rate: new Rate(), before: memoryOf(process.pid), over: false, watch: setInterval(() => this.look(), LOOK_EVERY) };
     this.shown = shown;
     await new Promise<void>((done, fail) => {
       channel.addEventListener("open", () => done(), { once: true });
@@ -134,15 +128,17 @@ export class PluginViews {
     });
     channel.addEventListener("message", (e) => !wc.isDestroyed() && wc.send("plugin:text", String(e.data)));
     channel.addEventListener("close", () => this.remove(o.view)); // the view has to go
-    // a plugin doesn't read files: no file dialog, whatever the page asks for
-    // (not awaited: without a page yet there is nobody to answer; the command waits for the page)
-    wc.debugger.attach("1.3");
-    wc.debugger
-      .sendCommand("Page.setInterceptFileChooserDialog", { enabled: true })
-      .catch((err: unknown) => !wc.isDestroyed() && console.warn(`[plugin] file dialogs can't be kept off: ${String(err)}`));
     win.contentView.addChildView(web);
     web.setBackgroundColor(background);
     web.setBounds(placeOf(place));
+    // a plugin doesn't read files: file dialogs are taken from the page first (which takes a page to
+    // be there, and the domain switched on), and only then it is loaded
+    await within(READY_WITHIN, async () => {
+      await wc.loadURL("about:blank");
+      wc.debugger.attach("1.3");
+      await wc.debugger.sendCommand("Page.enable");
+      await wc.debugger.sendCommand("Page.setInterceptFileChooserDialog", { enabled: true });
+    });
     void wc.loadURL(o.url).catch((err: unknown) => console.warn(`[plugin] ${o.url}: ${String(err)}`));
   }
 
@@ -160,14 +156,21 @@ export class PluginViews {
   posted(e: IpcMainEvent, text: unknown): void {
     const s = this.shown;
     if (!s || s.over || typeof text !== "string" || e.sender !== s.web.webContents || e.senderFrame !== s.web.webContents.mainFrame) return;
-    if (s.budget.over(text.length)) {
-      s.over = true;
-      // now: closing the view waits behind the messages that are already here
-      s.web.webContents.forcefullyCrashRenderer();
-      this.end(s, s.http, "flood");
-      return;
-    }
+    if (s.rate.over(text.length) || s.channel.bufferedAmount > WAITING_BYTES) return this.stop(s, "flood");
     if (s.channel.readyState === WebSocket.OPEN) s.channel.send(text);
+  }
+
+  /** The page's preload stopped it: it posted more than the window can take. */
+  flooded(e: IpcMainEvent): void {
+    const s = this.shown;
+    if (s && !s.over && e.sender === s.web.webContents) this.stop(s, "flood");
+  }
+
+  /** Ends the page's process now: closing the view waits behind the messages that are already here. */
+  private stop(s: Shown, how: End): void {
+    s.over = true;
+    this.end(s, s.http, how);
+    s.web.webContents.forcefullyCrashRenderer();
   }
 
   close(view: unknown, hung: unknown): void {
@@ -210,13 +213,25 @@ export class PluginViews {
   private look(): void {
     const s = this.shown;
     if (!s || s.over || s.web.webContents.isDestroyed()) return;
-    const pid = s.web.webContents.getOSProcessId();
-    const m = app.getAppMetrics().find((p) => p.pid === pid)?.memory;
-    if (m && (m.privateBytes ?? m.workingSetSize) > MEMORY_KB) {
-      s.over = true;
-      this.end(s, s.http, "memory");
-      s.web.webContents.forcefullyCrashRenderer();
-    }
+    const grown = Math.max(0, memoryOf(process.pid) - s.before);
+    if (memoryOf(s.web.webContents.getOSProcessId()) + grown > MEMORY_KB) this.stop(s, "memory");
+  }
+}
+
+/** What a process of the app takes, KB; 0 when there is no such one. */
+function memoryOf(pid: number): number {
+  const m = app.getAppMetrics().find((p) => p.pid === pid)?.memory;
+  return m ? (m.privateBytes ?? m.workingSetSize) : 0;
+}
+
+/** `work`, or an error when it takes longer than `ms`. */
+async function within(ms: number, work: () => Promise<void>): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_ok, no) => (timer = setTimeout(() => no(new Error("the plugin's page could not be closed off")), ms)));
+  try {
+    await Promise.race([work(), late]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 

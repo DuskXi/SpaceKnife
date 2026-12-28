@@ -1,8 +1,29 @@
-// Put into a plugin's page by the web view before anything of the plugin's runs (sk_core::plugins::page
-// BRIDGE). It makes the one channel to the program, window.__sk, and takes away the interfaces that
-// reach the network: what really stops them is the content policy and the web view's settings.
+// Put into every frame of a plugin's page by the web view before anything of the plugin's runs
+// (sk_core::plugins::page BRIDGE). It takes away the interfaces that reach the network (what really
+// stops them is the content policy and the web view's settings) and the files dropped on the page,
+// and makes the page's one channel to the program, window.__sk.
 "use strict";
 (() => {
+  const lock = (o, name, value) => Object.defineProperty(o, name, { value, writable: false, configurable: false, enumerable: false });
+
+  // files dropped on the page would hand it their contents
+  for (const type of ["dragenter", "dragover", "drop"]) {
+    addEventListener(type, (e) => {
+      if (![...(e.dataTransfer?.types ?? [])].includes("Files")) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      e.dataTransfer.dropEffect = "none";
+    }, true);
+  }
+
+  for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCRtpSender", "RTCRtpReceiver", "RTCIceTransport", "WebTransport", "fetch", "XMLHttpRequest", "WebSocket", "EventSource"]) {
+    try {
+      lock(window, name, undefined);
+    } catch {}
+  }
+
+  // from here on the page's own frame only: no other one gets a channel
+  if (window !== window.top) return;
   const native = window.skPlugin?.post // the Electron shell's preload
     ?? ((ipc) => ipc && ((text) => ipc.postMessage(text)))(window.ipc); // wry
   if (!native || Object.hasOwn(window, "__sk")) return;
@@ -14,7 +35,6 @@
   };
   let receive = null;
   const early = [];
-  const lock = (o, name, value) => Object.defineProperty(o, name, { value, writable: false, configurable: false, enumerable: false });
   lock(window, "__sk", Object.freeze({
     post,
     /** Who gets the program's messages (one receiver; those that came before it, first). */
@@ -60,16 +80,6 @@
   addEventListener("error", (e) => say("error", [e.error ?? e.message ?? "error"]));
   addEventListener("unhandledrejection", (e) => say("error", ["unhandled:", e.reason]));
 
-  // files dropped on the page would hand it their contents
-  for (const type of ["dragenter", "dragover", "drop"]) {
-    addEventListener(type, (e) => {
-      if (![...(e.dataTransfer?.types ?? [])].includes("Files")) return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      e.dataTransfer.dropEffect = "none";
-    }, true);
-  }
-
   // keys that belong to the window, while the focus is in here: the page may use Escape itself
   addEventListener("keydown", (e) => {
     const ctrl = e.ctrlKey || e.metaKey;
@@ -81,10 +91,4 @@
   addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !e.defaultPrevented) post({ key: "leave" });
   });
-
-  for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCRtpSender", "RTCRtpReceiver", "RTCIceTransport", "WebTransport", "fetch", "XMLHttpRequest", "WebSocket", "EventSource"]) {
-    try {
-      lock(window, name, undefined);
-    } catch {}
-  }
 })();

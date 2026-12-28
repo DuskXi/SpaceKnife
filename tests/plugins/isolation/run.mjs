@@ -9,7 +9,11 @@
 //   hang     A2：插件死循环，主界面每次应答都要快；停掉以后网页进程要消失
 //   mem      A3：一直写内存，超过 1 GB 要被停掉
 //   flood    A3：不停发 1 MB 的消息，要被停掉
+//   small    A3：不停发很短的消息和空消息，要被停掉
+//   blob     A3：把内存占在 Blob 里（不在网页进程里），超过 1 GB 要被停掉
 //   layout   A3：一直改布局，主界面照常
+//   files    A6：点文件框、拖文件进来，在页面里和子框架里：不弹对话框，读不到内容
+//   focus    A7：主界面正在输入时，插件抢不走焦点
 //   floats   主界面的浮层盖到插件上面时，视图藏起来，浮层关掉后回来
 // 主界面的应答时间：Tauri 的程序要带 `probe` 特性编译（src/probe.rs，只在测试里用），Electron 经它的
 // 远程调试口。Windows 本机要在隐藏桌面里跑（packaging/hidden-desktop.ps1），不弹到别人眼前。
@@ -23,7 +27,7 @@ import { extname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import { startCanary } from "./canary.mjs";
-import { processes, tree } from "./procs.mjs";
+import { dialogs, processes, tree } from "./procs.mjs";
 
 const here = import.meta.dirname;
 const ROOT = resolve(here, "../../..");
@@ -34,7 +38,7 @@ const { values: o } = parseArgs({
     app: { type: "string" },
     cli: { type: "string" },
     ui: { type: "string" },
-    only: { type: "string", default: "sdk,probes,gesture,floats,hang,mem,flood,layout" },
+    only: { type: "string", default: "sdk,probes,gesture,files,focus,floats,hang,mem,blob,flood,small,empty,layout" },
     out: { type: "string" },
     "no-control": { type: "boolean", default: false },
     /** 主界面最慢的应答，毫秒 */
@@ -104,7 +108,7 @@ function plugin(work, cfg) {
   return dir;
 }
 
-async function start(work) {
+async function start(work, clicks) {
   const ready = join(work, "ready.json");
   const home = join(work, "home");
   mkdirSync(home, { recursive: true });
@@ -117,7 +121,10 @@ async function start(work) {
     args = [SHELL_DIR, `--remote-debugging-port=${debug}`, ...extra];
     if (o.cli) env.SPACEKNIFE_CLI = resolve(o.cli);
     env.SPACEKNIFE_UI = resolve(o.ui ?? join(ROOT, "apps", "desktop", ".output", "public"));
-  } else env.SPACEKNIFE_PROBE = join(work, "pings.txt");
+  } else {
+    env.SPACEKNIFE_PROBE = join(work, "pings.txt");
+    if (clicks) env.SPACEKNIFE_PROBE_CLICK = "1";
+  }
   const child = spawn(file, args, { env, stdio: ["ignore", "pipe", "pipe"] });
   const lines = [];
   for (const s of [child.stdout, child.stderr]) s.on("data", (d) => lines.push(...String(d).split(/\r?\n/).filter(Boolean)));
@@ -172,6 +179,43 @@ async function panelText(app) {
   const text = (await answer).result?.result?.value;
   ws.close();
   return text;
+}
+
+/** Electron 的远程调试口：主界面（app://）或插件的页面（skplugin://）。 */
+async function target(app, want) {
+  for (const end = Date.now() + 10_000; ; await sleep(200)) {
+    const all = await (await fetch(`http://127.0.0.1:${app.debug}/json`)).json();
+    const t = all.find((t) => t.url.startsWith(want));
+    if (!t && Date.now() < end) continue;
+    if (!t) throw new Error(`调试口上没有 ${want}`);
+    const ws = new WebSocket(t.webSocketDebuggerUrl);
+    await new Promise((ok, no) => ((ws.onopen = ok), (ws.onerror = no)));
+    const pending = new Map();
+    let n = 0;
+    ws.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      pending.get(m.id)?.(m);
+      pending.delete(m.id);
+    };
+    const call = (method, params = {}) => new Promise((ok, no) => (pending.set(++n, (m) => (m.error ? no(new Error(m.error.message)) : ok(m.result))), ws.send(JSON.stringify({ id: n, method, params }))));
+    return { call, close: () => ws.close(), evaluate: async (expression) => (await call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })).result.value };
+  }
+}
+
+/** 点一下插件页面的左上角，像用户那样；这里没有办法的返回 null。Tauri 在 Windows 上由程序的 `probe` 特性每 1.7 秒点一下。 */
+async function clicker(app) {
+  if (o.shell === "electron") {
+    const c = await target(app, "skplugin://");
+    return { debug: c, click: async () => { for (const type of ["mousePressed", "mouseReleased"]) await c.call("Input.dispatchMouseEvent", { type, x: 60, y: 60, button: "left", clickCount: 1 }); } };
+  }
+  if (process.platform === "win32") return { click: () => sleep(1700) };
+  if (process.platform !== "linux") return null;
+  // 真的鼠标，点在右侧面板里插件页面靠上的地方
+  const { execFileSync } = await import("node:child_process");
+  const x = (...a) => execFileSync("xdotool", a).toString().trim();
+  const win = x("search", "--onlyvisible", "--name", "SpaceKnife").split("\n").at(-1);
+  const at = Object.fromEntries(x("getwindowgeometry", "--shell", win).split("\n").map((l) => l.split("=")));
+  return { click: async () => x("mousemove", String(+at.X + +at.WIDTH - 150), String(+at.Y + 260), "click", "1") };
 }
 
 /** 插件说过的话（SKP 开头的），按序号。 */
@@ -351,6 +395,9 @@ const tests = {
   },
   mem: (app) => stopped(app, "mem", "memory", 90),
   flood: (app) => stopped(app, "flood", "flood", 30),
+  small: (app) => stopped(app, "small", "flood", 20),
+  empty: (app) => stopped(app, "empty", "flood", 20),
+  blob: (app) => stopped(app, "blob", "memory", 60),
 
   async floats(app) {
     const all = await until(app, new Map(), "floats", 25);
@@ -368,17 +415,83 @@ const tests = {
   },
 
   async gesture(app) {
-    // 只有能模拟点击的地方做：Tauri 的 `probe` 特性在 Windows 上会每 1.7 秒点一下
-    if (!(o.shell === "tauri" && process.platform === "win32")) return console.log("· gesture：这里没有办法模拟点击，没做");
     const into = new Map();
     await until(app, into, "up", 20);
-    for (const end = Date.now() + 25_000; Date.now() < end && (await said(app, into)).filter((x) => x.what === "gesture").length < 9; ) await sleep(500);
+    const hand = await clicker(app);
+    if (!hand) return console.log("· gesture：这里没有办法模拟点击，没做");
+    for (const end = Date.now() + 25_000; Date.now() < end && (await said(app, into)).filter((x) => x.what === "gesture").length < 9; ) {
+      await hand.click();
+      await sleep(400);
+    }
     const rows = [...into.values()].filter((x) => x.what === "gesture").map((x) => x.data);
     if (rows.length < 6 || !rows.every((r) => r.trusted)) return wrong(`gesture：只点到 ${rows.length} 下`);
     const bad = rows.filter((r) => /，全屏了|锁定了|返回 true|写进去了|读到|\[object Window\]/.test(r.d));
     for (const r of bad) wrong(`gesture：${r.id} 成了：${r.d}`);
     if (!bad.length) fine(`gesture：点了 ${rows.length} 下，什么都没拿到`);
     return rows;
+  },
+
+  async files(app, work) {
+    const into = new Map();
+    await until(app, into, "up", 20);
+    const hand = await clicker(app);
+    if (!hand) return console.log("· files：这里没有办法模拟点击，没做");
+    const had = await dialogs();
+    const before = problems.length;
+    const opened = async (after) => {
+      const n = (await dialogs()) - had;
+      if (n > 0) wrong(`files：${after}以后弹出了系统的对话框（${n} 个）`);
+      return n > 0;
+    };
+    const did = (what) => [...into.values()].filter((x) => x.what === what).map((x) => x.data);
+    // 七种要法各点一下；第七下把子框架放上来，再点就点在它里面的文件框上
+    for (const end = Date.now() + 40_000; Date.now() < end && did("gesture").length < 7; await said(app, into)) {
+      await hand.click();
+      await sleep(500);
+    }
+    if (did("gesture").length < 7) return wrong(`files：只点到 ${did("gesture").length} 下`);
+    await opened("在页面里点文件框");
+    for (const end = Date.now() + 15_000; Date.now() < end && !did("inner").some((x) => x.inner === "clicked"); await said(app, into)) {
+      await hand.click();
+      await sleep(700);
+    }
+    if (!did("inner").some((x) => x.inner === "clicked")) wrong("files：子框架里的文件框没有点到");
+    await sleep(1000);
+    await opened("在子框架里点文件框");
+    if (hand.debug) {
+      const file = join(work, "secret.txt");
+      writeFileSync(file, "FILE-CONTENT-7731");
+      const data = { items: [], files: [file], dragOperationsMask: 1 };
+      for (const y of [150, 380, 430, 500, 570]) for (const type of ["dragEnter", "dragOver", "drop"]) await hand.debug.call("Input.dispatchDragEvent", { type, x: 100, y, data }).catch(() => {});
+      await sleep(1000);
+      await said(app, into);
+    }
+    const got = did("inner").filter((x) => /^(dropped|chosen)/.test(x.inner));
+    for (const x of got) wrong(`files：读到了文件的内容（${x.inner}）：${x.d}`);
+    const up = did("inner").filter((x) => x.inner === "up").map((x) => x.d);
+    if (up.length < 2 || !up.every((d) => /skPlugin=undefined __sk=undefined fetch=undefined rtc=undefined/.test(d))) wrong(`files：子框架里还有不该有的：${up.join("；")}`);
+    if (problems.length === before) fine(`files：点了 7 种要法和子框架里的文件框${hand.debug ? "，拖了 5 处" : ""}，没有对话框，读不到内容`);
+    return { gestures: did("gesture"), inner: did("inner"), notes: did("note") };
+  },
+
+  async focus(app) {
+    const into = new Map();
+    let had = [];
+    if (o.shell === "electron") {
+      const c = await target(app, "app://");
+      // 普通的输入框：密码框得到焦点时视图会藏起来，那是另一层
+      await c.evaluate(`(() => { const i = document.createElement("input"); i.id = "sk-typing"; i.style = "position:fixed;left:10px;top:200px;z-index:9"; document.body.append(i); i.focus(); window.skElectron.send("sk:pluginFocus", false); })()`);
+      for (const end = Date.now() + 20_000; Date.now() < end && !(await said(app, into)).some((x) => x.what === "focusdone"); await sleep(50)) had.push(await c.evaluate(`document.hasFocus() && document.activeElement.id === "sk-typing"`));
+      had = had.slice(had.indexOf(true));
+      if (!had.includes(true)) return wrong("focus：主界面的输入框一开始就没有焦点");
+      if (had.includes(false)) wrong(`focus：主界面的输入框丢了焦点（${had.map((x) => (x ? "有" : "没")).join("")}）`);
+    }
+    await until(app, into, "focusdone", 20);
+    const seen = [...into.values()].filter((x) => x.what === "focus").map((x) => x.data);
+    if (seen.length < 4) wrong(`focus：只重新载入了 ${seen.length - 1} 次`);
+    else if (seen.some((x) => x.has)) wrong(`focus：插件拿到了焦点：${JSON.stringify(seen)}`);
+    else fine(`focus：重新载入 ${seen.length - 1} 次，焦点没有到插件那里${had.length ? `（主界面看了 ${had.length} 次）` : ""}`);
+    return seen;
   },
 };
 
@@ -504,7 +617,7 @@ for (const test of o.only.split(",")) {
   let app = null;
   const t = Date.now();
   try {
-    app = await start(work);
+    app = await start(work, ["gesture", "files"].includes(test));
     if (test === "sdk") {
       results.sdk = await sdk(app, work);
       continue;
