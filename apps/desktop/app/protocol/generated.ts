@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "63ae46f5d9a0fe9e";
+export const SCHEMA_HASH = "ea064966ec3d097a";
 
 export interface AgeCond {
   end: number;
@@ -1621,6 +1621,8 @@ export interface PluginHideHomeParams {
  * (docs/plugins.md, section 5.6). Without a view: nothing any more.
  */
 export interface PluginHover {
+  /** What is lit already, in a picture that was drawn anew: the page did not say it again */
+  again: boolean;
   /** `#rrggbb` of what the pointer is on; "" for the program's own */
   color: string;
   /** It isn't known yet: a filter over a large scan takes a moment */

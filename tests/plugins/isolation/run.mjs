@@ -904,6 +904,39 @@ async function hover(app, work) {
   await sleep(200);
   if (back.shown === 1 && !(await says())) fine("hover：鼠标离开主界面又亮，说不要了就灭");
   else wrong(`hover：离开以后不对（${JSON.stringify(back)}，${await says()}）`);
+  // 盘上一直在变：插件只说了一次，画面换了程序自己重算，逐帧看有没有变暗
+  const still = await ask({ filter: "*.mp4" });
+  await sleep(600);
+  const before = await says();
+  await main.evaluate(`(() => {
+    const all = [...document.querySelectorAll(".mark-canvas, .mark-veil")];
+    const w = (window.__steady = { frames: 0, least: 1, silent: 0, gen: new Set() });
+    const lit = all.filter((e) => getComputedStyle(e).opacity === "1");
+    w.layers = lit.length;
+    const step = () => {
+      if (w.over) return;
+      w.frames++;
+      for (const e of lit) w.least = Math.min(w.least, Number(getComputedStyle(e).opacity));
+      if (!document.querySelector(".mark-from")?.textContent) w.silent++;
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  })()`);
+  const end = Date.now() + 7000;
+  let wrote = 0;
+  while (Date.now() < end) {
+    writeFileSync(at(`视频/新${wrote}.mp4`), Buffer.alloc(4e5));
+    if (wrote % 7 === 3) rmSync(at(`视频/新${wrote - 2}.mp4`));
+    wrote++;
+    await sleep(60);
+  }
+  const steady = await main.evaluate(`(() => { const w = window.__steady; w.over = true; return JSON.stringify({ frames: w.frames, layers: w.layers, least: w.least, silent: w.silent }); })()`).then(JSON.parse);
+  const after = await says();
+  out.steady = { ...steady, wrote, before, after };
+  await shot("一直在变");
+  await ask(null);
+  if (still.shown >= 1 && steady.layers > 0 && steady.frames > 60 && steady.least === 1 && steady.silent === 0 && after !== before) fine(`hover：写了 ${wrote} 次文件，${steady.frames} 帧里没有一帧变暗，大小跟着变（${before} → ${after}）`);
+  else wrong(`hover：盘上在变的时候不对（${JSON.stringify(out.steady)}）`);
   return out;
 }
 

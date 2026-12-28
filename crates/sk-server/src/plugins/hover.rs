@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sk_core::plugins::manifest::Permission;
 use sk_protocol::filter::FilterSyntax;
 use sk_protocol::filter_expr::Expr;
 use sk_protocol::plugins::{PluginAskWhat, PluginHover, PluginHovered};
@@ -17,7 +18,7 @@ use tokio::sync::{oneshot, watch};
 use super::View;
 use super::api::{self, CallResult, Home, error};
 use crate::app::Server;
-use crate::lit::{self, Ask, Meaning, Places, Special};
+use crate::lit::{self, Ask, Found, Meaning, Places, Special};
 use crate::views::ViewHost;
 
 const PATHS: usize = 200;
@@ -28,6 +29,8 @@ const WITHIN: Duration = Duration::from_millis(400);
 /// For a condition over the whole scan, while the pointer stays where it is; the user is told of it
 /// when it isn't there at once.
 const FIND_WITHIN: Duration = Duration::from_secs(10);
+/// What the page doesn't say again stays lit for so long; the window counts the same.
+const LASTS: Duration = Duration::from_secs(10);
 
 /// What a page asked to light up.
 #[derive(Default)]
@@ -196,6 +199,45 @@ pub async fn hover(
     out
 }
 
+/// What the window is told; None: nothing is like that.
+fn lit_now(view_id: &str, f: Found, special: Special, color: &str) -> Option<PluginHover> {
+    let lit = f.lit;
+    if lit.total == 0 && lit.missing == 0 && lit.nodes.is_empty() && f.inside.is_empty() {
+        return None;
+    }
+    Some(PluginHover {
+        view_id: view_id.to_owned(),
+        generation: f.generation,
+        finding: false,
+        again: false,
+        nodes: lit.nodes,
+        inside: f.inside,
+        special: match special {
+            Special::None => "",
+            Special::Free => "free",
+            Special::Unknown => "unknown",
+        }
+        .to_owned(),
+        levels: f.levels,
+        outside: lit.outside as u32,
+        missing: lit.missing as u32,
+        total: lit.total,
+        seen: lit.seen,
+        color: color.to_owned(),
+    })
+}
+
+/// Tells the window what is lit; whether it is, None: it didn't say.
+async fn show(server: &Arc<Server>, view: &View, h: PluginHover) -> Option<bool> {
+    let (tx, rx) = oneshot::channel();
+    api::ask(server, view, PluginAskWhat::Hover, |e| {
+        // (set before it goes out, or the answer could be there first)
+        *view.hovers.waits.lock() = Some((e.request, tx));
+        e.hover = Some(h);
+    });
+    Some(tokio::time::timeout(WITHIN, rx).await.ok()?.ok()?.lit)
+}
+
 async fn light(
     server: &Arc<Server>,
     view: &Arc<View>,
@@ -206,11 +248,8 @@ async fn light(
 ) -> CallResult {
     let newest = || *view.hovers.newest.borrow() == mine;
     let view_id = host.id.clone();
-    let special = match ask.special {
-        Special::None => "",
-        Special::Free => "free",
-        Special::Unknown => "unknown",
-    };
+    let until = Instant::now() + LASTS;
+    let redrawn = host.redrawn.subscribe();
     let mut said = false;
     let slow = |generation| {
         said = true;
@@ -224,8 +263,9 @@ async fn light(
     };
     // it ends as soon as the pointer is on something else
     let mut newer = view.hovers.newest.subscribe();
+    let find = lit::find(host.clone(), ask.clone(), slow);
     let found = tokio::select! {
-        r = tokio::time::timeout(FIND_WITHIN, lit::find(host, ask, slow)) => r,
+        r = tokio::time::timeout(FIND_WITHIN, find) => r,
         _ = newer.wait_for(|n| *n != mine) => return not_lit("not_now"),
     };
     if !newest() {
@@ -237,46 +277,95 @@ async fn light(
         }
         return not_lit("not_now");
     };
-    let lit = f.lit;
-    if lit.total == 0 && lit.missing == 0 && lit.nodes.is_empty() && f.inside.is_empty() {
+    let (outside, missing) = (f.lit.outside, f.lit.missing);
+    let Some(h) = lit_now(&view_id, f, ask.special, &color) else {
         // nothing is like that: what was lit before is not it
         tell(server, view, None);
-        return Ok(
-            json!({"shown": 0, "nearest": 0, "outside": lit.outside, "missing": lit.missing}),
-        );
-    }
-
-    let (tx, rx) = oneshot::channel();
-    let nearest = f.inside.len();
-    let shown = lit.nodes.len() + nearest + usize::from(!special.is_empty() && lit.total > 0);
-    let request = api::ask(server, view, PluginAskWhat::Hover, |e| {
-        // (set before it goes out, or the answer could be there first)
-        e.hover = Some(PluginHover {
-            view_id: view_id.clone(),
-            generation: f.generation,
-            finding: false,
-            nodes: lit.nodes,
-            inside: f.inside,
-            special: special.to_owned(),
-            levels: f.levels,
-            outside: lit.outside as u32,
-            missing: lit.missing as u32,
-            total: lit.total,
-            seen: lit.seen,
-            color,
-        });
-        *view.hovers.waits.lock() = Some((e.request, tx));
+        return Ok(json!({"shown": 0, "nearest": 0, "outside": outside, "missing": missing}));
+    };
+    let nearest = h.inside.len();
+    let block = usize::from(!h.special.is_empty() && h.total > 0);
+    let answer = json!({
+        "shown": h.nodes.len() + nearest + block,
+        "nearest": nearest,
+        "outside": outside,
+        "missing": missing,
+        "size_on_disk": h.total,
+        "in_view": h.seen,
     });
-    debug_assert!(request > 0);
-    match tokio::time::timeout(WITHIN, rx).await {
-        Ok(Ok(h)) if h.lit => Ok(json!({
-            "shown": shown,
-            "nearest": nearest,
-            "outside": lit.outside,
-            "missing": lit.missing,
-            "size_on_disk": lit.total,
-            "in_view": lit.seen,
-        })),
-        _ => not_lit("not_now"),
+    if show(server, view, h).await != Some(true) {
+        return not_lit("not_now");
+    }
+    let stays = Stays {
+        host,
+        ask,
+        color,
+        mine,
+        redrawn,
+    };
+    let work = stays.follow(server.clone(), view.clone());
+    let until = tokio::time::Instant::from_std(until);
+    let caller = view.toolbox.caller();
+    server
+        .rt
+        .spawn(crate::compute::on_behalf(caller, true, async move {
+            tokio::time::timeout_at(until, work).await
+        }));
+    Ok(answer)
+}
+
+/// Something that is lit, for as long as the page means it.
+struct Stays {
+    host: Arc<ViewHost>,
+    ask: Ask,
+    color: String,
+    mine: u64,
+    redrawn: watch::Receiver<u64>,
+}
+
+impl Stays {
+    /// While files change the picture is drawn anew again and again, and the page knows nothing of
+    /// it: the same is looked up in each new one. The window leaves what is lit as it is till then.
+    async fn follow(mut self, server: Arc<Server>, view: Arc<View>) {
+        let mut newer = view.hovers.newest.subscribe();
+        let other = newer.wait_for(|n| *n != self.mine);
+        let again = async {
+            let mut gone = false;
+            while self.redrawn.changed().await.is_ok() {
+                let there = !view.ended.load(std::sync::atomic::Ordering::Relaxed)
+                    && api::plugin_of(&server, &view)
+                        .is_ok_and(|p| api::allows(&p, Permission::ScanRead));
+                if !there {
+                    return;
+                }
+                let t = Instant::now();
+                let find = lit::find(self.host.clone(), self.ask.clone(), |_| ());
+                // (None: drawn anew once more meanwhile, and that one comes next)
+                if let Some(f) = find.await {
+                    let h = lit_now(&self.host.id, f, self.ask.special, &self.color);
+                    let blocks = |h: &PluginHover| {
+                        !h.nodes.is_empty() || !h.inside.is_empty() || !h.special.is_empty()
+                    };
+                    // (a folder that is read again is empty for a moment: only twice in a row counts)
+                    let was_gone = std::mem::replace(&mut gone, !h.as_ref().is_some_and(blocks));
+                    match h {
+                        _ if gone && !was_gone => (),
+                        None => return tell(&server, &view, None),
+                        Some(h) => {
+                            let h = PluginHover { again: true, ..h };
+                            if show(&server, &view, h).await == Some(false) {
+                                return;
+                            }
+                        }
+                    }
+                }
+                // a condition over a large scan is work: no more than a third of the time
+                tokio::time::sleep(EVERY.max(t.elapsed() * 2)).await;
+            }
+        };
+        tokio::select! {
+            () = again => (),
+            _ = other => (),
+        }
     }
 }

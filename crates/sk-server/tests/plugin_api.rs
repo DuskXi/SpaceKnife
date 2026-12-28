@@ -1092,6 +1092,36 @@ async fn pointing_at_things() {
     );
     assert_eq!(r.await.unwrap()["shown"], 0);
     assert_eq!(asked(&p.c, "hover").await["hover"]["view_id"], "");
+    // a file changes while something is lit: the program lights the same in the new picture
+    let call = p.begin("view.hover", json!({"paths": [at("b")]}));
+    let q = asked(&p.c, "hover").await;
+    p.c.ok("plugin.answer", answer(&p, &q, true)).await;
+    p.over(call).await.1.unwrap();
+    let total = |q: &Value| q["hover"]["total"].as_i64().unwrap();
+    std::fs::write(at("b").join("new.bin"), vec![7u8; 300_000]).unwrap();
+    let new = loop {
+        let new = asked(&p.c, "hover").await;
+        assert_eq!(
+            (&new["hover"]["again"], &new["hover"]["view_id"]),
+            (&json!(true), &view)
+        );
+        p.c.ok("plugin.answer", answer(&p, &new, true)).await;
+        if total(&new) > total(&q) {
+            break new;
+        }
+    };
+    let find = json!({"scan_id": id, "path": at("b")});
+    let b = p.c.ok("tree.find", find).await["node"]["id"].clone();
+    assert!(
+        new["hover"]["nodes"].as_array().unwrap().contains(&b),
+        "{new}"
+    );
+    // the window has put it out: that is the end of it
+    std::fs::write(at("b").join("more.bin"), vec![7u8; 300_000]).unwrap();
+    let more = asked(&p.c, "hover").await;
+    p.c.ok("plugin.answer", answer(&p, &more, false)).await;
+    std::fs::write(at("b").join("most.bin"), vec![7u8; 300_000]).unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
     // nothing any more
     assert_eq!(p.call("view.hover", Value::Null).await, Ok(Value::Null));
     assert_eq!(asked(&p.c, "hover").await["hover"]["view_id"], "");
