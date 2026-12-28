@@ -14,6 +14,29 @@ const STEPS = [
   ["dates", "查日期", "正在看源码多久没动…"],
 ];
 const SLOW = 4; // seconds, after which it says why
+const EVERY = 250; // milliseconds between two reports to the program: each takes the place of a question (v1.js)
+
+/** Tells the program what goes on: the last of what it is told, now and then. */
+function reporter() {
+  let next = null; // what is still to be told
+  let clock = null;
+  const send = () => {
+    clock = next && setTimeout(send, EVERY);
+    if (next) sk.busy.set(next);
+    next = null;
+  };
+  return {
+    set(what) {
+      next = what;
+      if (!clock) send();
+    },
+    done() {
+      clearTimeout(clock);
+      next = clock = null;
+      sk.busy.done();
+    },
+  };
+}
 
 /** @param stop what the button in it does
  *  → `told`: the way to tell the program what goes on (`set`, `done`), or null */
@@ -23,7 +46,7 @@ export function stepsView(stop) {
   const where = h("p", { class: "quiet at" });
   const why = h("p", { class: "quiet" });
   const list = h("ol");
-  const theirs = sk.has("busy.set") ? sk.busy : null;
+  const theirs = sk.has("busy.set") ? reporter() : null;
   const box = h("section", { class: `steps ${theirs ? "told" : ""}`, hidden: true }, h("div", { class: "line" }, line, h("button", { type: "button", class: "ghost", onclick: stop }, t("停止"))), list, where, found, why);
   if (theirs) sk.on("stop", stop);
   const tell = (more) => theirs?.set({ text: line.textContent, stop: true, ...more });

@@ -500,8 +500,8 @@ async function findSources(missing) {
   const text = t("正在补查没有看过的项目的源码日期，查完就存。");
   const draw = (n) => {
     far.textContent = `${n} / ${missing.length}`;
-    // (so that it goes on when it is put away; some still come after the end)
-    if (!signal.aborted && result === of) steps.told?.set({ text, done: n, total: missing.length, show: "icon" });
+    // (so that it goes on when it is put away; the search tells of itself, and some still come after the end)
+    if (!working && !signal.aborted && result === of) steps.told?.set({ text, done: n, total: missing.length, show: "icon" });
   };
   let n = 0;
   draw(n);
@@ -513,7 +513,7 @@ async function findSources(missing) {
     redate(p);
     draw(++n);
   })]);
-  if (result === of) steps.told?.done(); // (else another search is at it)
+  if (!working && result === of) steps.told?.done(); // (else a search is still at it, or another)
   saving = null;
   drawTop();
   sayOfSaving(null);
