@@ -30,6 +30,11 @@ export const tokens = {
     "meter": {
       "used": "#5A5F6B"
     },
+    "place": {
+      "cloud": "#7CCBF2",
+      "net": "#C9A9F7",
+      "other": "#B4B9C4"
+    },
     "scroll": {
       "thumb": "#454A55",
       "thumbHover": "#6B707C"
@@ -439,6 +444,11 @@ export const themes: Readonly<Record<ThemeName, Theme>> = {
       "meter": {
         "used": "#868A91"
       },
+      "place": {
+        "cloud": "#00618A",
+        "net": "#7440A6",
+        "other": "#4F5461"
+      },
       "scroll": {
         "thumb": "#A0A5AF",
         "thumbHover": "#7E838E"
@@ -823,6 +833,9 @@ export const cssVar = {
   "color.line.subtle": "var(--sk-color-line-subtle)",
   "color.line.swatch": "var(--sk-color-line-swatch)",
   "color.meter.used": "var(--sk-color-meter-used)",
+  "color.place.cloud": "var(--sk-color-place-cloud)",
+  "color.place.net": "var(--sk-color-place-net)",
+  "color.place.other": "var(--sk-color-place-other)",
   "color.scroll.thumb": "var(--sk-color-scroll-thumb)",
   "color.scroll.thumbHover": "var(--sk-color-scroll-thumb-hover)",
   "color.shadow": "var(--sk-color-shadow)",
