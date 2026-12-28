@@ -28,9 +28,13 @@ import { fmtInt, fmtSize, sizeParts } from "@/lib/format";
 import { inBrowser, serverName } from "@/lib/host";
 import { byLang, t } from "@/lib/i18n";
 import { itemMarks } from "@/lib/placeNotes";
+import { type Point, vPoint } from "@/lib/vPoint";
+import type { BasketItem } from "@/protocol/generated";
 import { basketClear, basketExecute, basketRemove } from "@/state/actions";
-import { set, toast, useApp } from "@/state/store";
+import { focusedViewId, set, toast, useApp } from "@/state/store";
 
+/** So many places are looked for at once at most (`view.lit`). */
+const MOST = 10_000;
 const basket = useApp((s) => s.basket);
 const busy = useApp((s) => !!s.op && (s.op.phase === "running" || s.op.phase === "waiting"));
 const sort = ref<BasketSort>("size");
@@ -67,6 +71,23 @@ const trashNote = computed(() =>
       })
     : vol.value?.trash_note || t("同一个卷上的回收站，随时可以还原"),
 );
+
+/** What an item, or all of them, stand for in the picture (UI-VZ-38), when that is of the same scan. A
+ * group is only some small items of its folder; which ones is not known here. */
+const viewId = useApp((s) => focusedViewId(s) ?? null);
+const scanId = useApp((s) => (viewId.value ? s.views[viewId.value]?.state.scan_id : undefined));
+const groupName = (it: BasketItem) => t("{n} 个小项", { n: fmtInt(it.members) });
+function inPicture(it: BasketItem): Point {
+  if (it.scan_id !== scanId.value) return null;
+  return { view: viewId.value, paths: [it.path], ...(it.kind === "group" ? { some: { size: it.alloc, name: groupName(it) } } : {}) };
+}
+const everything = computed<Point>(() => {
+  const here = items.value.filter((it) => it.scan_id === scanId.value);
+  const whole = here.filter((it) => it.kind !== "group");
+  if (!whole.length) return null;
+  const rest = items.value.length - whole.length;
+  return { view: viewId.value, paths: whole.slice(0, MOST).map((it) => it.path), short: rest ? t("另有 {n} 项没有标出来：别的扫描里的，或者一组小项", { n: fmtInt(rest) }) : undefined };
+});
 
 const cap = computed(() => {
   const v = vol.value;
@@ -163,13 +184,13 @@ async function trashNow(): Promise<void> {
     <div class="bk-list" role="list">
       <div v-if="items.length === 0" class="muted bk-empty">{{ t("在树图上右键「加入删除篮」，或选中后按 Delete") }}</div>
       <div v-for="it in items" :key="it.id" :class="['bk-row', { blocked: it.status !== 'ready' }]" role="listitem">
-        <div class="bk-row-main">
+        <div v-point="inPicture(it)" class="bk-row-main">
           <span :class="['bk-icon', it.kind]">
             <Icon :name="it.kind === 'dir' ? 'folder' : it.kind === 'group' ? 'layers' : 'file'" :size="15" />
           </span>
           <span class="bk-text">
             <span class="bk-name" :title="it.path"
-              >{{ it.kind === "group" ? t("{n} 个小项", { n: fmtInt(it.members) }) : it.name }}<span v-if="it.tag" :class="['tag-mini', it.tag]"
+              >{{ it.kind === "group" ? groupName(it) : it.name }}<span v-if="it.tag" :class="['tag-mini', it.tag]"
             /></span>
             <span class="bk-path mono">{{ parentOf(it.path, it.kind === "group" ? undefined : it.name) }}</span>
             <PlaceMark v-for="m in itemMarks(it)" :key="m.text" class="bk-place" :mark="m" :size="12" />
@@ -194,7 +215,7 @@ async function trashNow(): Promise<void> {
       <span class="flex">{{ t("插件「{name}」放了 {n} 项", { name: p.name, n: p.ids.length }) }}</span>
       <button class="ghost small" :disabled="busy" @click="basketRemove(p.ids)">{{ t("全部取出") }}</button>
     </div>
-    <div v-if="items.length > 0" class="bk-total">
+    <div v-if="items.length > 0" v-point="everything" class="bk-total">
       <span>{{ t("合计 {n} 项", { n: fmtInt(items.length) }) }}</span>
       <span class="mono">{{ fmtSize(total) }}</span>
     </div>

@@ -47,6 +47,8 @@ export interface Stands {
   was?: readonly number[];
   /** in a comparison: the blocks that grew, shrank, are new or moved */
   change?: Change;
+  /** what of it can't be shown, said in a corner */
+  short?: string;
   /** the row's own colour, `#rrggbb` */
   color?: string;
 }
@@ -176,7 +178,7 @@ function hintOf(viewId: string, r: ViewLit, s: Stands): Hint {
     inside = [...nodes.map((node) => ({ node, part: f && f.rowOf(node) < 0 ? null : of, label })), ...inside.map((i) => ({ node: i.node, part: i.part! * of, label }))];
     nodes = [];
   }
-  return { generation: r.generation, nodes, inside, special: s.special, color: s.color, says: nowhere(r) };
+  return { generation: r.generation, nodes, inside, special: s.special, color: s.color, says: nowhere(r) ?? s.short };
 }
 
 /** The blocks with a change of their own: the ones the others are drawn in say it by these. */

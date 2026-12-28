@@ -1172,7 +1172,8 @@ body.row-resizing .col-resizer::after { background: var(--sk-color-accent-defaul
    brightness(0.8) was) and the dialog carries a strong edge and shadow. The light theme's scrim is a
    light graphite over the background as it is: desaturated under it, orange and yellow blocks turn
    khaki and brown */
-.scrim { position: absolute; inset: 0; background: var(--sk-color-bg-scrim); }
+.scrim { position: absolute; inset: 0; background: var(--sk-color-bg-scrim); transition: opacity 120ms; }
+.scrim.thin { opacity: 0.35; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .scrim { backdrop-filter: grayscale(0.6); } }
 :root[data-theme="dark"] .scrim { backdrop-filter: grayscale(0.6); }
 .palette {
