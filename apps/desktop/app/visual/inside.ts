@@ -74,7 +74,7 @@ const plain = (text: string): string => {
 export function withinOf(list: readonly (number | HintPart)[] | undefined): Within[] {
   const by = new Map<number, Within>();
   for (const x of list ?? []) {
-    const one = typeof x === "number" ? { node: x, part: null, label: "" } : { node: x.node, part: Number.isFinite(x.part) ? Math.max(0, Math.min(1, x.part)) : null, label: plain(x.label ?? "") };
+    const one = typeof x === "number" ? { node: x, part: null, label: "" } : { node: x.node, part: x.part !== null && Number.isFinite(x.part) ? Math.max(0, Math.min(1, x.part)) : null, label: plain(x.label ?? "") };
     const was = by.get(one.node);
     if (!was) by.set(one.node, one);
     else {

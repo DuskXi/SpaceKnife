@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h, withDirectives } from "vue";
 
 import type { ViewLit, ViewLitParams } from "@/protocol/generated";
+import { DStat } from "@/visual/frame";
 import { type AppState, get, resetState, set, type ViewData } from "@/state/store";
 
 const none: ViewLit = { generation: 1, nodes: [], inside: [], levels: 5, outside: 0, missing: 0, total: 0, seen: 0 };
@@ -149,6 +150,23 @@ describe("a row that is pointed at", () => {
     expect(lit).toHaveBeenCalledTimes(n);
   });
 
+  it("is asked for again when there was no answer, but not for ever", async () => {
+    let n = 0;
+    found = () => (n++ < 1 ? Promise.reject(new Error("no")) : { ...none, nodes: [1], total: 1, seen: 1 });
+    await move(null, "r1");
+    await wait(PASS_MS);
+    expect(hint()).toBeUndefined();
+    await wait(AGAIN_MS);
+    expect(hint()).toMatchObject({ nodes: [1] });
+    await move("r1", null);
+    await wait(1000);
+    lit.mockClear();
+    found = () => Promise.reject(new Error("no"));
+    await move(null, "r2");
+    await wait(10_000);
+    expect(lit).toHaveBeenCalledTimes(3);
+  });
+
   it("is asked for again in every new picture, a few times a second at most, and stays lit meanwhile", async () => {
     await move(null, "r1");
     await wait(PASS_MS);
@@ -234,6 +252,41 @@ describe("a row that is pointed at", () => {
     expect(await asks({ cls: "code/rust" })).toEqual({ filter: ":class:code/rust" });
     expect(await asks({ tag: "red" })).toEqual({ tag: "red" });
     expect(await asks({ special: "free" })).toEqual({ special: "free" });
+  });
+
+  it("knows some blocks itself: of the picture as it is, and by what changed in a comparison", async () => {
+    // a folder with what grew and what moved in it, and what is new
+    const dstat = [DStat.CHANGED, DStat.CHANGED, DStat.MOVED_IN, DStat.NEW, DStat.CHANGED];
+    const f = { info: { seq: 1, generation: 1 }, count: 5, key: [10, 11, 12, 13, 14], parent: [-1, 0, 0, -1, -1], delta: [9n, 5n, 4n, 7n, -3n], dstat } as unknown as ViewData["frame"];
+    set({ views: { v1: { frame: f, info: f!.info } as unknown as ViewData } as unknown as AppState["views"] });
+    const lights = async (p: object) => {
+      await w.setProps({ rows: [{ id: "r1", p: { view: "v1", ...p } }] });
+      await move(null, "r1");
+      await wait(PASS_MS);
+      const nodes = hint()?.nodes;
+      await move("r1", null);
+      await wait(1000);
+      return nodes;
+    };
+    expect(await lights({ keys: [12], generation: 1 })).toEqual([12]);
+    expect(await lights({ change: "grow" })).toEqual([11, 13]);
+    expect(await lights({ change: "shrink" })).toEqual([14]);
+    expect(await lights({ change: "new" })).toEqual([13]);
+    expect(await lights({ change: "moved" })).toEqual([12]);
+    expect(lit).not.toHaveBeenCalled();
+  });
+
+  it("outlines where it was, and takes of a place only as much as is meant", async () => {
+    found = () => ({ ...none, nodes: [5, 6], inside: [{ key: 7, part: 0.5, level: 9, name: "x", size: 10 }], total: 4096, seen: 4096 });
+    await w.setProps({ rows: [{ id: "r1", p: { view: "v1", nodes: [5, 6], was: [6] } }] });
+    set({ views: { v1: { ...get().views.v1!, frame: { ...get().views.v1!.frame!, rowOf: (k: number) => (k === 6 ? -1 : 0) } } as ViewData } as unknown as AppState["views"] });
+    await move(null, "r1");
+    await wait(PASS_MS);
+    expect(hint()).toMatchObject({ nodes: [5], inside: [{ node: 7 }, { node: 6, part: null }] });
+    await w.setProps({ rows: [{ id: "r1", p: { view: "v1", nodes: [5, 6], some: { size: 1024, name: "12 个小项" } } }] });
+    await wait(1);
+    const label = "12 个小项 · 1.0 KB";
+    expect(hint()).toMatchObject({ nodes: [], inside: [{ node: 5, part: 0.25, label }, { node: 6, part: null, label }, { node: 7, part: 0.125, label }] });
   });
 
   it("says why nothing is lit, and what is in a block that isn't it", async () => {

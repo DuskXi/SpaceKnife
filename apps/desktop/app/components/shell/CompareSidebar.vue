@@ -8,11 +8,12 @@ import { day, fmtSpan, KIND_ICON, LIST_LIMIT, MOVE_ICON, movedInOut, moveEvidenc
 import { diffColor, diffTiers, growColors, maxChange, moveColor, moveColors, shrinkColors } from "@/lib/diff";
 import { fmtDelta, fmtInt, fmtSize, sizeParts } from "@/lib/format";
 import { byLang, t } from "@/lib/i18n";
+import { type Point, vPoint } from "@/lib/vPoint";
 import type { ChangeItem, CompareSummary, MoveItem } from "@/protocol/generated";
 import { call, setViewSettings, viewCall } from "@/state/actions";
 import { runCommand } from "@/state/commands";
 import { NOW, setCompareEnds, swapCompare } from "@/state/compare";
-import { patchView, type Tab, toast, useApp } from "@/state/store";
+import { type Tab, toast, useApp } from "@/state/store";
 import { componentFor } from "@/visual/registry";
 
 const props = defineProps<{ tab: Tab }>();
@@ -84,7 +85,10 @@ function showMoves(): void {
   else void setViewSettings(viewId.value!, { direction: "moved" });
 }
 const go = (node: number) => void viewCall(viewId.value!, "view.reveal", { key: node });
-const lit = (node: number | null) => patchView(viewId.value!, { hoverKey: node });
+/** What a row, a line of the legend and a sum stand for in the picture (UI-VZ-38). A move is lit where
+ * it is now, and outlined where it was. */
+const inPicture = (x: Omit<NonNullable<Point>, "view">): Point => ({ view: viewId.value, ...x });
+const ends = (x: { m: MoveItem; size: number }) => inPicture({ nodes: [x.m.to.node, x.m.from.node], was: [x.m.from.node], color: moveColor(x.size, legend.value.tiers) });
 
 // ------------------------------------------------------------------ more menu
 
@@ -198,11 +202,11 @@ const pointName = (spec: string, at: string) => (spec === NOW ? t("现在") : sp
           <span v-if="summary.total > 0 && sum.shrink > 0" :style="{ flexGrow: sum.shrink, background: shrinkColors()[2] }" />
         </div>
         <div class="row-between small">
-          <span><span class="cmp-swatch" :style="{ background: growColors()[3] }" /> {{ t("增长") }} <span class="mono">{{ fmtSize(sum.grow) }}</span></span>
-          <span><span class="cmp-swatch" :style="{ background: shrinkColors()[2] }" /> {{ t("减少") }} <span class="mono">{{ fmtSize(sum.shrink) }}</span></span>
+          <span v-point="inPicture({ change: 'grow', color: growColors()[3] })"><span class="cmp-swatch" :style="{ background: growColors()[3] }" /> {{ t("增长") }} <span class="mono">{{ fmtSize(sum.grow) }}</span></span>
+          <span v-point="inPicture({ change: 'shrink', color: shrinkColors()[2] })"><span class="cmp-swatch" :style="{ background: shrinkColors()[2] }" /> {{ t("减少") }} <span class="mono">{{ fmtSize(sum.shrink) }}</span></span>
         </div>
         <!-- the list is the last one, below the two others: this leads to it -->
-        <button v-if="summary.moves" class="small cmp-moved-sum" :title="t('看移动的项')" @click="showMoves">
+        <button v-if="summary.moves" v-point="inPicture({ change: 'moved', color: moveColors()[1] })" class="small cmp-moved-sum" :title="t('看移动的项')" @click="showMoves">
           <span><span class="cmp-swatch cmp-striped" :style="{ '--cmp-fill': moveColors()[1] }" /> {{ t("移动") }} <span class="mono">{{ summary.moves.size }}</span></span>
           <span class="muted">{{ summary.moves.note }}</span>
         </button>
@@ -223,7 +227,7 @@ const pointName = (spec: string, at: string) => (spec === NOW ? t("现在") : sp
           <span v-for="(col, i) in moveColors()" :key="col" class="cmp-chip cmp-striped" :style="{ '--cmp-fill': col, gridColumn: i === 2 ? 'span 2' : undefined }" />
         </div>
         <div class="cmp-legend-notes small">
-          <span><span class="cmp-badge new">{{ t("新增") }}</span> {{ t("新出现的项") }}</span>
+          <span v-point="inPicture({ change: 'new', color: growColors()[3] })"><span class="cmp-badge new">{{ t("新增") }}</span> {{ t("新出现的项") }}</span>
           <span :title="t('移动或改名的两头')"><span class="cmp-badge deleted">{{ t("搬走") }}</span> <span class="cmp-badge here">{{ t("搬来") }}</span></span>
           <span class="muted">{{ t("面积 = 变化量") }}</span>
         </div>
@@ -238,12 +242,11 @@ const pointName = (spec: string, at: string) => (spec === NOW ? t("现在") : sp
           <button
             v-for="it in l.items"
             :key="`${it.node}-${it.status}`"
+            v-point="inPicture({ nodes: [it.node], color: diffColor(it.delta, legend.tiers) })"
             role="listitem"
             :class="['cmp-row', { on: selected === it.node }]"
             :title="it.path"
             @click="viewCall(viewId!, 'view.reveal', { key: it.node })"
-            @mouseenter="patchView(viewId!, { hoverKey: it.node })"
-            @mouseleave="patchView(viewId!, { hoverKey: null })"
           >
             <Icon :name="KIND_ICON[it.kind]" :size="14" />
             <span class="cmp-row-main">
@@ -273,7 +276,7 @@ const pointName = (spec: string, at: string) => (spec === NOW ? t("现在") : sp
             :class="['cmp-move', { on: selected === x.m.to.node || selected === x.m.from.node }]"
             :title="x.tip"
           >
-            <button class="cmp-row" @click="go(x.m.to.node)" @mouseenter="lit(x.m.to.node)" @mouseleave="lit(null)">
+            <button v-point="ends(x)" class="cmp-row" @click="go(x.m.to.node)">
               <Icon :name="MOVE_ICON[x.m.kind]" :size="14" />
               <span class="cmp-row-main">
                 <span class="cmp-row-name">
@@ -285,7 +288,7 @@ const pointName = (spec: string, at: string) => (spec === NOW ? t("现在") : sp
               </span>
               <span class="mono cmp-row-delta">{{ fmtSize(x.size) }}</span>
             </button>
-            <button class="icon-btn cmp-move-back" :aria-label="t('看原来的位置')" :title="t('看原来的位置')" @click="go(x.m.from.node)" @mouseenter="lit(x.m.from.node)" @mouseleave="lit(null)">
+            <button v-point="ends(x)" class="icon-btn cmp-move-back" :aria-label="t('看原来的位置')" :title="t('看原来的位置')" @click="go(x.m.from.node)">
               <Icon name="back" :size="13" />
             </button>
           </div>

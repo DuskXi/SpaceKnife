@@ -38,12 +38,14 @@ import {
   sortLabel,
 } from "@/lib/results";
 import { isRunning } from "@/lib/scanProgress";
+import { type Point, usePoint, vPoint } from "@/lib/vPoint";
 import type { ResultRow, ViewResults } from "@/protocol/generated";
 import { colorsOf } from "@/state/classLevel";
 import { basketAdd, cancellable, clearFilter, viewCall } from "@/state/actions";
 import { get, patchView, set, useApp } from "@/state/store";
 
 const props = defineProps<{ viewId: string }>();
+const point = usePoint();
 
 const filter = useApp((s) => s.views[props.viewId]?.filter ?? null);
 const parse = useApp((s) => s.views[props.viewId]?.parse ?? null);
@@ -67,12 +69,7 @@ const tick = useThrottled(seq, () => (running.value ? 1000 : 0));
 const extClass = computed(() => extClasses(vocab.value?.classes));
 
 watch([() => props.viewId, storedSort], ([, s]) => (sort.value = s));
-// leaving (filter cleared, tab switched) must not leave a hover outline behind on the treemap
-watch(
-  () => props.viewId,
-  (id, _old, onCleanup) => onCleanup(() => patchView(id, { hoverKey: null })),
-  { immediate: true },
-);
+watch(() => props.viewId, () => point.away());
 // pages still on their way when the panel goes are not needed any more
 onScopeDispose(() => cache.inflight.forEach((cancel) => cancel()));
 
@@ -137,7 +134,13 @@ function changeSort(s: Sort): void {
   list.value?.scrollTo({ top: 0 });
 }
 
-const hover = (key: number | null) => patchView(props.viewId, { hoverKey: key });
+/** The block a row stands for (UI-VZ-38), in the colour of its icon; a merged one is known by its key. */
+function inPicture(r: ResultRow | undefined, cls: string | null): Point {
+  if (!r || r.kind === "rest") return null;
+  const color = cls ? iconHex(cls, r.key) : undefined;
+  const generation = rowGeneration.get(r);
+  return { view: props.viewId, generation, color, ...(r.kind === "group" ? { keys: [r.key] } : { nodes: [r.node] }) };
+}
 const locate = (r: ResultRow) => r.kind !== "rest" && void viewCall(props.viewId, "view.reveal", { key: r.key });
 // the unified context menu for a result: its block is located first, so the menu has it (UI-W5-01)
 async function menuFor(r: ResultRow, x: number, y: number): Promise<void> {
@@ -159,7 +162,7 @@ function moveTo(i: number): void {
     if (top !== null) el.scrollTop = top;
   }
   const r = rowAt(k);
-  if (r) hover(r.kind === "rest" ? null : r.key);
+  if (r) point.at(inPicture(r, describeRow(r, rootLabel.value, extClass.value).cls));
 }
 
 function onKey(e: KeyboardEvent): void {
@@ -225,10 +228,13 @@ const kinds = useFileKinds(
   () => ({ scanId: running.value ? undefined : scanId.value, generation: generation.value, nodes: drawnFiles.value.map((r) => r.node) }),
 );
 const kindOf = computed(() => new Map(drawnFiles.value.map((r, i) => [r.key, kinds.value[i]!])));
+function iconHex(cls: string, key: number): string {
+  const kind = kindOf.value.get(key) ?? NONE;
+  return kind === NONE ? colors.value.top(cls) : colors.value.hex(kind);
+}
 const iconStyle = (cls: string | null, key: number) => {
   if (!cls) return undefined;
-  const kind = kindOf.value.get(key) ?? NONE;
-  const hex = kind === NONE ? colors.value.top(cls) : colors.value.hex(kind);
+  const hex = iconHex(cls, key);
   return { background: hex, color: inkOn(hex) };
 };
 
@@ -357,8 +363,7 @@ const conditions = computed(() => {
       :aria-activedescendant="active >= 0 ? `${viewId}-res-${active}` : undefined"
       @scroll="onScroll"
       @keydown="onKey"
-      @mouseleave="hover(null)"
-      @blur="hover(null)"
+      @blur="point.away()"
     >
       <div :style="{ height: `${total * ROW_H}px` }" class="res-spacer">
         <template v-for="{ i, r, d } in rows" :key="i">
@@ -366,12 +371,12 @@ const conditions = computed(() => {
           <div
             v-else
             :id="`${viewId}-res-${i}`"
+            v-point="inPicture(r, d.cls)"
             :class="['res-row', { on: i === active, rest: r.kind === 'rest' }]"
             :style="{ top: `${i * ROW_H}px` }"
             role="option"
             :aria-selected="i === active"
             :aria-label="d.spoken"
-            @mouseenter="hover(r.kind === 'rest' ? null : r.key)"
             @click="onRowClick(i, r)"
             @dblclick="zoom(r)"
             @contextmenu.prevent="onRowMenu(i, r, $event)"

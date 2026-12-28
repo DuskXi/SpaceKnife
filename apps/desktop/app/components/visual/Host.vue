@@ -693,11 +693,6 @@ watch(
 
 watch([() => view.value?.marks, () => view.value?.hint], remark);
 
-// hover driven from outside (W3 result list): that row lit like a pointer hover (new pictures
-// light it again where the frame is taken in)
-const hoverKey = computed(() => view.value?.hoverKey ?? null);
-watch(hoverKey, () => syncHover("key"));
-
 // viewport: tell the backend (≥ 10 updates a second while resizing, UI-TM-05); a new device pixel
 // ratio (another monitor) is sent again even when the size stays
 watch(
@@ -813,7 +808,7 @@ function hoverInfo(p: At, clientX: number, clientY: number): HoverInfo {
 
 /** Why the hovered row is worked out again: a new picture (or the end of a transition, a context
  * back), the pointer moved or left, or the row lit from outside changed. */
-type HoverWhy = "picture" | "move" | "leave" | "key";
+type HoverWhy = "picture" | "move" | "leave";
 
 // The hovered row and its card, in one place for every cause (visual/hover.ts): worked out from
 // where the pointer is and the row lit from outside, for the picture on screen. So a new picture
@@ -834,7 +829,7 @@ function syncHover(why: HoverWhy): void {
   const moving = st.anim !== null;
   const p = cur && at && !moving ? toCanvasAt(at.x, at.y) : null;
   const before = st.light.row;
-  const hit = hoverTarget({ frame: cur?.frame ?? null, moving, pointer: p ? p.hit : null, key: hoverKey.value });
+  const hit = hoverTarget({ frame: cur?.frame ?? null, moving, pointer: p ? p.hit : null });
   if (cur && hit !== before) {
     if (why === "move" && trailOn.value && !reduced.value && before !== HIT_NONE) {
       const mark = trailMark(cur.component.geometry, cur.frame, before, performance.now());

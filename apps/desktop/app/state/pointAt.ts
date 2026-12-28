@@ -11,15 +11,19 @@
 // the view is changed.
 
 import type { ViewLit, ViewLitParams } from "@/protocol/generated";
+import { isMoved } from "@/lib/diff";
 import { fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { call } from "@/state/actions";
 import { lightUp } from "@/state/marks";
-import { get, type Hint, setting, subscribe } from "@/state/store";
+import { get, type Hint, type HintPart, setting, subscribe } from "@/state/store";
+import { DStat } from "@/visual/frame";
 import { partLabel } from "@/visual/inside";
+import type { VisualFrame } from "@/visual/types";
 
 export const POINT_KEY = "appearance.point_lights";
 
+export type Change = "grow" | "shrink" | "new" | "moved";
 /** What a row stands for: any of these, together what all of them hold for (a class in a folder). */
 export interface Stands {
   /** a class, or a group or a kind in one: `code`, `code/build`, `code/rust` (ClassNode.id; where a
@@ -30,9 +34,19 @@ export interface Stands {
   syntax?: ViewLitParams["syntax"];
   tag?: ViewLitParams["tag"];
   special?: "free" | "unknown";
-  /** files and folders, or where to look; `generation` they were read in */
+  /** files and folders, or where to look; `generation` they were read in (none: the picture's) */
   nodes?: readonly number[];
   generation?: number | null;
+  /** the same by their paths */
+  paths?: readonly string[];
+  /** only something in those places: so many bytes of them, called this */
+  some?: { size: number; name: string };
+  /** blocks as this picture has them (a merged block is no file or folder); not looked for */
+  keys?: readonly number[];
+  /** of `nodes`, where it isn't any more (it moved): outlined only */
+  was?: readonly number[];
+  /** in a comparison: the blocks that grew, shrank, are new or moved */
+  change?: Change;
   /** the row's own colour, `#rrggbb` */
   color?: string;
 }
@@ -62,6 +76,9 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 /** the picture that was asked about, and what about the row (nothing yet: "") */
 let seq = -1;
 let what = "";
+/** how often in a row there was no answer */
+let failed = 0;
+const TRIES = 3;
 
 const enabled = (): boolean => setting(get(), POINT_KEY, true);
 const seqOf = (viewId: string): number => get().views[viewId]?.frame?.info.seq ?? -1;
@@ -72,16 +89,17 @@ function later(ms: number): void {
 }
 const stop = () => (clearTimeout(timer), (timer = undefined));
 
-/** The pointer or the keyboard is on a row. */
-export function pointAt(row: Row): void {
+/** The pointer or the keyboard is on a row. `ms`: how long it has to stay. */
+export function pointAt(row: Row, ms = PASS_MS): void {
   if (on === row) return;
   if (lit && lit.view !== row.view) out();
   on = row;
   what = "";
+  failed = 0;
   stop();
   if (!enabled()) return;
   if (lit || performance.now() - left < GAP_MS) void ask();
-  else later(PASS_MS);
+  else later(ms);
 }
 
 /** It has left that row (or, without one, whatever it is on), or the row has gone. */
@@ -109,6 +127,7 @@ function paramsOf(viewId: string, s: Stands): ViewLitParams {
   return {
     view_id: viewId,
     nodes: s.nodes ? [...s.nodes] : null,
+    paths: s.paths ? [...s.paths] : null,
     generation: s.nodes ? (s.generation ?? get().views[viewId]?.info?.generation ?? null) : null,
     class_id: s.cls && !within ? s.cls : null,
     filter: s.filter ?? within,
@@ -126,18 +145,51 @@ async function ask(): Promise<void> {
   seq = seqOf(row.view);
   what = JSON.stringify(s ?? null);
   // (refused where the tree has been numbered anew since the list was read: it is read again soon)
-  const r = s ? await call("view.lit", paramsOf(row.view, s)).catch(() => null) : null;
+  const r = !s ? null : s.keys || s.change ? known(row.view, s) : await call("view.lit", paramsOf(row.view, s)).catch(() => null);
   if (me !== asked) return;
+  failed = r || !s ? 0 : failed + 1;
   if (r && s) {
     lit = { row, view: row.view };
-    lightUp(row.view, hintOf(r, s));
+    lightUp(row.view, hintOf(row.view, r, s));
   } else if (!s || lit?.row !== row) out(); // (its own light stays a moment: the picture sees to that)
-  if (seqOf(row.view) !== seq) later(AGAIN_MS); // another picture came meanwhile
+  // another picture came meanwhile; or no answer, and the pointer is still there
+  if (seqOf(row.view) !== seq || (failed && failed < TRIES)) later(AGAIN_MS);
 }
 
-function hintOf(r: ViewLit, s: Stands): Hint {
-  const inside = r.inside.map((i) => ({ node: i.key, part: i.part, label: i.name ? partLabel(i, r.levels) : undefined }));
-  return { generation: r.generation, nodes: r.nodes, inside, special: s.special, color: s.color, says: nowhere(r) };
+/** Blocks that are known need no answer. */
+function known(viewId: string, s: Stands): ViewLit {
+  const v = get().views[viewId];
+  const generation = s.generation ?? v?.info?.generation ?? 0;
+  const nodes = s.change && v?.frame ? changed(v.frame, s.change) : [...(s.keys ?? [])];
+  return { generation, nodes, inside: [], levels: 0, outside: 0, missing: 0, total: nodes.length, seen: nodes.length };
+}
+
+function hintOf(viewId: string, r: ViewLit, s: Stands): Hint {
+  let nodes = r.nodes.filter((k) => !s.was?.includes(k));
+  let inside: HintPart[] = r.inside.map((i) => ({ node: i.key, part: i.part, label: i.name ? partLabel(i, r.levels) : undefined }));
+  for (const node of s.was ?? []) if (r.nodes.includes(node)) inside.push({ node, part: null });
+  if (s.some && r.total > 0) {
+    // the places were looked for: of what they take only that much is meant
+    const f = get().views[viewId]?.frame;
+    const of = s.some.size / r.total;
+    const label = `${s.some.name} · ${fmtSize(s.some.size)}`;
+    inside = [...nodes.map((node) => ({ node, part: f && f.rowOf(node) < 0 ? null : of, label })), ...inside.map((i) => ({ node: i.node, part: i.part! * of, label }))];
+    nodes = [];
+  }
+  return { generation: r.generation, nodes, inside, special: s.special, color: s.color, says: nowhere(r) };
+}
+
+/** The blocks with a change of their own: the ones the others are drawn in say it by these. */
+function changed(f: VisualFrame, what: Change): number[] {
+  const holds = new Uint8Array(f.count);
+  for (let i = 0; i < f.count; i++) if (f.parent[i]! >= 0) holds[f.parent[i]!] = 1;
+  const is = (i: number): boolean => {
+    const [d, s] = [Number(f.delta?.[i] ?? 0), f.dstat?.[i] ?? DStat.SAME];
+    if (what === "moved") return isMoved(s);
+    if (what === "new") return s === DStat.NEW;
+    return !isMoved(s) && (what === "grow" ? d > 0 : d < 0);
+  };
+  return Array.from(f.key).filter((_, i) => !holds[i] && is(i));
 }
 
 /** Never just nothing: why no block is lit. */

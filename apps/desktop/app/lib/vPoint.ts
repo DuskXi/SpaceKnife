@@ -2,7 +2,7 @@
 // is on it (state/pointAt.ts). In a row there may be others: the innermost counts, and out of it the
 // one around it again.
 
-import type { Directive } from "vue";
+import { type Directive, getCurrentInstance, onBeforeUnmount } from "vue";
 
 import { pointAt, pointAway, pointChanged, type Row, type Stands } from "@/state/pointAt";
 
@@ -34,6 +34,27 @@ const leave = (e: Event) => go((e as MouseEvent).relatedTarget);
 // a click leaves the focus behind, and coming back to the window brings it back: not the keyboard
 const focus = (e: Event) => e.target instanceof Element && e.target.matches(":focus-visible") && go(e.target);
 const blur = (e: Event) => go((e as FocusEvent).relatedTarget);
+
+/** For a list that has the focus as a whole and moves a current row in it: that row, while it is. */
+export function usePoint(): { at(p: Point, ms?: number): void; away(): void } {
+  let row: Row | null = null;
+  const away = (): void => {
+    if (row) pointAway(row);
+    row = null;
+  };
+  if (getCurrentInstance()) onBeforeUnmount(away);
+  return {
+    at(p, ms) {
+      const next: Row = { view: "", stands: null };
+      read(next, p);
+      if (!next.stands) return away();
+      if (row && row.view === next.view && JSON.stringify(row.stands) === JSON.stringify(next.stands)) return;
+      row = next;
+      pointAt(row, ms);
+    },
+    away,
+  };
+}
 
 export const vPoint: Directive<HTMLElement, Point> = {
   mounted(el, { value }) {

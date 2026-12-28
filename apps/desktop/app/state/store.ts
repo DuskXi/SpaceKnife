@@ -92,8 +92,6 @@ export interface ViewData {
   filterSyntax: FilterSyntax;
   /** what was in the box in the other language when it was switched (none: nothing, or cleared) */
   otherFilterText?: string;
-  /** block highlighted from outside the treemap (W3 result list hover, UI-W3-33) */
-  hoverKey: number | null;
   /** 「只看这一类」: the class (its id) told apart in eight hues, the others grey (UI-VZ-35) */
   onlyClass?: string | null;
   /** a plugin changed this picture, and the user has not gone on in it themselves since; it filled
@@ -129,7 +127,8 @@ export interface Pointed {
 export interface HintPart {
   /** the block's key */
   node: number;
-  part: number;
+  /** null: not known */
+  part: number | null;
   label?: string | null;
 }
 
