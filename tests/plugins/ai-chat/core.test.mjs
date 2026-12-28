@@ -1713,7 +1713,7 @@ test("设计图表 · 时间、累计、散点、热力、瀑布：数字都从�
   assert.deepEqual([p.rest, p.estimated, p.guessed, p.rows.map((r) => !!r.est)], [undefined, true, 100 * GB, [false, true]].map((x, i) => (i === 3 ? p.rows.map((r) => !!r.est) : x)));
   assert.equal(p.rows.filter((r) => r.est).length, 1);
   const said = designs.designText({ kind: "design", title: "x", panels: [p] });
-  assert.match(said, /约 100 GB（模型估的）[^]*写着「约」的是模型估的，不是 SpaceKnife 量的，没有算进扫描的合计/);
+  assert.match(said, /约 100 GB（模型估的）[^]*写着「约」的不是 SpaceKnife 量的，没有算进扫描的合计/);
   assert.equal(designs.trueOf(p.rows.find((r) => r.est)), "凭什么估：每个模型都存了两份");
   // 要算占比、归类、其余的时候，估的单独一块；只是图形不合适，就换成横条
   const guess = [envs, { from: "calc", name: "重复的", formula: "100 GB" }];

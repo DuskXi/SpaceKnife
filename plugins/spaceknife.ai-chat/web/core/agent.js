@@ -247,6 +247,8 @@ async function answering(chat, { signal, changed, mayGo = () => true }) {
         changed(result);
         if (result.chart) for (const m of chat.messages) if (m.chart?.missed !== undefined && m !== result) changed(m);
       }
+      const total = asked.get("total");
+      if (total && (total.left < 0 || total.refused)) answer.spent = true;
       if (round + 1 >= ROUNDS) {
         answer.stop = "rounds";
         changed(answer);
@@ -445,7 +447,7 @@ async function perform(call, { tools, asked, declined, room, ratio, signal, pick
   try {
     if (call.name === DESIGN) return reminded(await designed(call.args, { asked, signal, wanted, question, rewrite, chat, only: tools.find((t) => t.name === DESIGN) }), { asked, wanted, question });
     if (call.name === CALC) {
-      return await calculate(call.args, { signal, known: sums(asked, chat) });
+      return await calculate(call.args, { signal, known: sums(asked, chat), total: totalOf(asked) });
     }
     if (call.name === CHART) {
       // (the folders by size are on the map already: said once, then it is its own affair)
@@ -463,6 +465,8 @@ async function perform(call, { tools, asked, declined, room, ratio, signal, pick
       if (n > VIEWS_PER_ANSWER) return no("You changed the view often enough for one answer. Leave it as it is and say the rest in words.");
       return { ok: true, text: JSON.stringify(heard(await calmly({ ...call, args: spoken(call.args) }, signal), call.args, view)) };
     }
+    const total = totalOf(asked);
+    if (total.left-- <= 0) return no("SpaceKnife was asked as often as it may be for one answer: go on with what you have.");
     const said = await calmly(call, signal);
     // (a scan says with `items` how many there are)
     for (const x of Array.isArray(said?.items) ? said.items : []) if (x?.path === "~") x.is = OWN;
@@ -493,6 +497,15 @@ async function perform(call, { tools, asked, declined, room, ratio, signal, pick
   }
 }
 
+/** So often the program is asked for one answer in all, and so many small charts are drawn: more is a model
+ *  going in circles. What was reached is said under the answer. */
+const ASKED = 1000;
+const PANELS = 60;
+function totalOf(asked) {
+  if (!asked.has("total")) asked.set("total", { left: ASKED, panels: PANELS });
+  return asked.get("total");
+}
+
 /** What was worked out in the conversation so far, by name. */
 function sums(asked, chat) {
   if (!asked.has("sums")) asked.set("sums", earlier(chat.messages));
@@ -517,7 +530,7 @@ async function specials(call, said, { asked, signal }) {
   const bytes = said.size_on_disk ?? said.folder?.size_on_disk ?? 0;
   if (seen.has(key) || seen.size >= LOOKED || bytes < PART * Math.max(0, ...seen.values())) return [];
   seen.set(key, bytes);
-  return inWords(await standsOut(at.scan_id, at.path, { signal }).catch((e) => (signal?.throwIfAborted(), [])));
+  return inWords(await standsOut(at.scan_id, at.path, { signal, total: totalOf(asked) }).catch((e) => (signal?.throwIfAborted(), [])));
 }
 
 /** What a tool that drew says, once with a reminder that a chart that says something is still to come. */
@@ -534,12 +547,18 @@ function reminded(result, { asked, wanted, question }) {
 async function designed(args, { asked, signal, wanted, question, rewrite, only, chat }) {
   const say = (ok, v) => ({ ok, text: JSON.stringify(v) });
   if (!asked.has("panels drawn")) asked.set("panels drawn", new Set());
+  const total = totalOf(asked);
+  if (total.panels <= 0) {
+    total.refused = true;
+    return say(false, { error: `There are ${PANELS} charts in this answer: that is as many as fit. Say the rest in words.` });
+  }
   const draw = async (what) => {
     const missing = [];
     const notes = {};
     const folders = !wanted() || asked.has("told of the map");
     if (!folders) asked.set("told of the map", 1);
-    const chart = await design(what, { signal, missing, folders, notes, there: asked.get("panels drawn"), known: sums(asked, chat) });
+    const chart = await design(what, { signal, missing, folders, notes, there: asked.get("panels drawn"), known: sums(asked, chat), total });
+    total.panels -= chart.panels.length;
     const other = !asked.has("told of the language") && inOtherLetters(question, chart.words);
     if (other) {
       asked.set("told of the language", 1);

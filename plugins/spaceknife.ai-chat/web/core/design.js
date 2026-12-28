@@ -26,7 +26,7 @@
 //       of: what a row that is no place stands for: { in?, query?, class?, after?, before?, min?, max? }, of
 //       the folder `in`, or the whole scan, what fits it all; times in seconds, sizes in bytes
 
-import { inWords, parse, work, written as writtenOut } from "./calc.js";
+import { work, written as writtenOut } from "./calc.js";
 import { size, t } from "./i18n.js";
 import { near, numbersOf } from "./numbers.js";
 import { flat, nameOf as lastOf, onWindows, samePath, within } from "./paths.js";
@@ -93,7 +93,7 @@ function belongs(row, match) {
 // ------------------------------------------------------------------ the numbers
 
 /** Asks the program, a few calls at a time and not without end. */
-export function asker(scan_id, signal, asks = MOST.asks) {
+export function asker(scan_id, signal, asks = MOST.asks, total = null) {
   let left = asks;
   const said = new Map();
   const waiting = [];
@@ -118,6 +118,7 @@ export function asker(scan_id, signal, asks = MOST.asks) {
     const key = JSON.stringify([name, args]);
     if (!said.has(key)) {
       if (left-- <= 0) throw new Error("this needs too many lookups: fewer rows, columns or steps of time");
+      if (total && total.left-- <= 0) throw Object.assign(new Error("SpaceKnife was asked as often as it may be for one answer: go on with what you have"), { spent: true });
       said.set(key, call(name, args));
     }
     return said.get(key);
@@ -175,7 +176,7 @@ const folded = (path) => /^~(?:[\\/]|$)/.test(path);
  *  in `C:\Users`. Where both kinds stand side by side it is looked up which folder `~` is in: among the
  *  usual ones, the top of the scan, and those at hand. Then the places get their `full` path, to be compared by.
  *  Resolves with whether everything can be told apart. */
-async function whereHomeIs(places, ask) {
+export async function whereHomeIs(places, ask) {
   const plain = places.filter((x) => !folded(x.path)).map((x) => x.path);
   if (!plain.length || plain.length === places.length) return true;
   if (ask.home === undefined) {
@@ -217,7 +218,7 @@ export function once(items) {
 
 /** Whether everything a filter found is in the answer. (A folder all of whose files fit is one entry: they
  *  can't be counted against the files.) */
-const listed = (said) => (typeof said.more === "boolean" ? !said.more : (said.matching_files ?? 0) <= (said.results ?? []).length);
+export const listed = (said) => (typeof said.more === "boolean" ? !said.more : (said.matching_files ?? 0) <= (said.results ?? []).length);
 
 /** What could be cleaned up, by who says so: `[null, SpaceKnife's own], [extension pack, its], …` */
 const bySayer = (rows) => [null, ...new Set(rows.map((r) => r.pack).filter(Boolean))].map((pack) => [pack, rows.filter((r) => (r.pack ?? null) === pack)]).filter(([, some]) => some.length);
@@ -247,7 +248,7 @@ function apart(rows) {
 
 /** One source → `{ rows, total, axis?, under, more? }`; `total`: of the whole, also of what is not in
  *  `rows`; `more`: there are more than were asked for. */
-export async function source(d, ask, { mark, measure, scan_id, now, known, signal }) {
+export async function source(d, ask, { mark, measure, scan_id, now, known, signal, total }) {
   const path = words(d.path, 4096) || undefined;
   const query = words(d.query, 1000);
   const name = words(d.name, 60);
@@ -357,12 +358,12 @@ export async function source(d, ask, { mark, measure, scan_id, now, known, signa
   if (d.from === "calc") {
     // (a plain number of bytes is a size)
     const formula = /^\s*\d{5,}(?:\.\d+)?\s*$/.test(String(d.formula)) ? `${d.formula} bytes` : String(d.formula);
-    const [r] = await work([{ name, formula }], scan_id, { signal, known: known ?? new Map(), now });
+    const [r] = await work([{ name, formula }], scan_id, { signal, known: known ?? new Map(), now, total });
     if (r.error) throw new Error(`${r.error}. Correct the formula; where none can say it, give your own number with its unit instead (3 GB), and why`);
-    const { value, unit, own, share } = r.x;
+    const { value, unit, own, share, maybe, how, said } = r.x;
     if (share || Object.entries(unit).some(([k, v]) => v !== (k === (files ? "n" : "b") ? 1 : 0)) || !unit[files ? "n" : "b"]) throw new Error(`${JSON.stringify(name)} is ${writtenOut(r.x)}: this chart shows ${files ? "numbers of files" : "sizes"}`);
     if (!(value > 0)) throw new Error(`${JSON.stringify(name)} is ${writtenOut(r.x)}: nothing to show`);
-    return { rows: [{ name, named: true, value, made: inWords(parse(formula)).slice(0, 160), ...(own && { est: true }), ...(words(d.why, 160) && { why: words(d.why, 160) }) }], notes: r.notes };
+    return { rows: [{ name, named: true, value, made: how, ...((own || maybe) && { est: true }), ...(maybe && !own && { maybe: true }), ...(said.length && { said }), ...(words(d.why, 160) && { why: words(d.why, 160) }) }], notes: r.notes };
   }
 }
 
@@ -426,10 +427,10 @@ function numbersIn(p) {
 /** What was worked out before (calc.js) and belongs here: of the same places, or only an estimate. */
 function sumsFor(panels, known) {
   const places = panels.flatMap((p) => [...p.from.map((f) => f.path), ...p.rows.flatMap((r) => [r.path, ...(r.members ?? []).map((m) => m.path)])]).filter(Boolean);
-  const out = { size: [], share: [], plain: [], guessed: { size: [], share: [], plain: [] } };
+  const out = { size: [], share: [], plain: [], other: [], guessed: { size: [], share: [], plain: [], other: [] } };
   for (const x of known?.values() ?? []) {
-    if (!x.own && !(x.places?.length && x.places.every((a) => places.some((b) => samePath(a, b) || within(a, b))))) continue;
-    (x.own ? out.guessed : out)[x.share ? "share" : x.unit.b === 1 ? "size" : "plain"].push(x.share ? x.value * 100 : x.value);
+    if (!x.own && !x.maybe && !(x.places?.length && x.places.every((a) => places.some((b) => samePath(a, b) || within(a, b))))) continue;
+    (x.own || x.maybe ? out.guessed : out)[x.share ? "share" : x.unit.b === 1 ? "size" : x.unit.n === 1 ? "plain" : "other"].push(x.share ? x.value * 100 : x.value);
   }
   return out;
 }
@@ -484,7 +485,7 @@ const worth = (left, total) => left > total / 2000;
 
 /** @param p a panel as reading.js read it; `p.fixed` becomes the panel as it could be drawn, when it can't
  *  @param said what was done to it: `{ ignored, read }`, in words for the model */
-async function panel(p, ask, { scan_id, now, folders = true, several = false, strict = false, known = null, signal = null }, problems, said) {
+async function panel(p, ask, { scan_id, now, folders = true, several = false, strict = false, known = null, signal = null, total = null }, problems, said) {
   let mark = p.mark === "drive" ? "capacity" : p.mark;
   p.fixed = null;
   const wrong = (text, fix = null) => {
@@ -522,7 +523,7 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
     try {
       if (d[LOOSE] && !callsIt((await ask("describe", { top: 1 })).path, d.name)) throw new Error(unsaid(d));
       if (d.path || d.paths) d = await present(d, ask, said);
-      got.push({ d: { ...d, was, minus: mark === "waterfall" ? got.length > 0 : d.could_go === true }, ...(await source(d, ask, { mark, measure, scan_id, now, known, signal })) });
+      got.push({ d: { ...d, was, minus: mark === "waterfall" ? got.length > 0 : d.could_go === true }, ...(await source(d, ask, { mark, measure, scan_id, now, known, signal, total })) });
       for (const n of got.at(-1).notes ?? []) said.read.push(`${d.name}: ${n}`);
     } catch (e) {
       if (e?.name === "AbortError" || e?.gone) throw e;
@@ -936,7 +937,7 @@ const keyOf = (p) => JSON.stringify([p.mark, p.data, p.groups ?? null, p.columns
  *  `folders`: false refuses a chart of nothing but the folders and their sizes. `there`: the panels that
  *  were drawn before (`keyOf`), which are not drawn again; those of this one are added. `notes`: gets
  *  what was done to the call: `{ ignored, read_as, rows_left_out }`. `known`: what was worked out before, by name (calc.js). */
-export async function design(args, { signal, now = Date.now() / 1000, missing = null, folders = true, there = new Set(), notes = {}, known = null } = {}) {
+export async function design(args, { signal, now = Date.now() / 1000, missing = null, folders = true, there = new Set(), notes = {}, known = null, total = null } = {}) {
   const read = readDesign(args);
   const said = { ignored: read.ignored, read: read.read, skipped: [...read.unused] };
   const { scan_id, panels } = read;
@@ -952,7 +953,7 @@ export async function design(args, { signal, now = Date.now() / 1000, missing = 
   };
   if (problems.length) fail(problems, scan_id ? panels.map((p) => p.clear) : []);
   if (panels.every((p) => there.has(keyOf(p)))) throw new Error("all of this is drawn already");
-  const ask = asker(scan_id, signal);
+  const ask = asker(scan_id, signal, MOST.asks, total);
   const out = [];
   const keys = [];
   const fixed = [];
@@ -961,7 +962,7 @@ export async function design(args, { signal, now = Date.now() / 1000, missing = 
   for (const [i, p] of panels.entries()) {
     if (there.has(keyOf(p))) continue;
     const wrong = [];
-    const made = await panel(p, ask, { scan_id, now, folders, several: panels.length > 1, strict: !missing, known, signal }, wrong, said);
+    const made = await panel(p, ask, { scan_id, now, folders, several: panels.length > 1, strict: !missing, known, signal, total }, wrong, said);
     if (made && !wrong.length) {
       out.push(made);
       fixed.push(p.clear);
@@ -1039,16 +1040,19 @@ const count = (n) => Math.round(n).toLocaleString("en-US");
 /** A number of a panel, as it is written. */
 export const amount = (p, value, stand = false) => (stand && p.measure !== "files" ? size(value) : p.measure === "change" ? signed(value) : p.measure === "files" ? t("{n} 个文件", { n: count(value) }) : value < 0 ? signed(value) : size(value));
 
-const written = (p, r) => (r.est ? t("约 {size}（模型估的）", { size: amount(p, r.value) }) : amount(p, r.value, r.stand));
+const written = (p, r) => (r.maybe ? t("约 {size}（可能有重复）", { size: amount(p, r.value) }) : r.est ? t("约 {size}（模型估的）", { size: amount(p, r.value) }) : amount(p, r.value, r.stand));
 
 /** The end of a path; `more`: with the folder it is in, where the names alone are alike. */
 const short = (path, more) => path.split(onWindows(path) ? /[\\/]+/ : /\/+/).filter(Boolean).slice(more ? -2 : -1).join(onWindows(path) ? "\\" : "/") || path;
 
 /** What a row really is, where the model gave it a name or put it together: "" when its name says it. */
 export function trueOf(r) {
-  // (a formula that is just a number says no more than the row does)
-  if (r.est && /^[\d.,]+(?:\s*[A-Z]+)?$/.test(r.made)) return r.why ? t("凭什么估：{why}", { why: r.why }) : t("没有说凭什么估");
-  if (beside(r)) return r.est ? (r.why ? t("凭 {how}：{why}", { how: r.made, why: r.why }) : t("凭 {how}，没有说为什么", { how: r.made })) : t("算出来的：{how}", { how: r.made });
+  if (beside(r)) {
+    // (a formula that is just a number says no more than the row does)
+    const bare = /^[\d.,]+(?:\s*[A-Z]+)?$/.test(r.made);
+    const how = r.maybe || !r.est ? t("算出来的：{how}", { how: r.made }) : bare ? (r.why ? t("凭什么估：{why}", { why: r.why }) : t("没有说凭什么估")) : r.why ? t("凭 {how}：{why}", { how: r.made, why: r.why }) : t("凭 {how}，没有说为什么", { how: r.made });
+    return [how, ...(r.said ?? [])].join(t("。"));
+  }
   if (r.group && r.members?.length === 1 && lastOf(r.members[0].path).toLowerCase() === r.name.toLowerCase()) return "";
   if (r.group && r.members?.length) {
     const last = r.members.map((m) => lastOf(m.path));
@@ -1145,7 +1149,7 @@ export function madeBy(c) {
   const out = [];
   if (c.missed > 0) out.push(t("还有 {n} 块没能画出来。", { n: c.missed }));
   if (c.panels.some((p) => p.grouped)) out.push(t("分组是模型分的。"));
-  if (c.panels.some((p) => p.estimated)) out.push(t("带斜纹、写着「约」的是模型估的，不是 SpaceKnife 量的，没有算进扫描的合计。"));
+  if (c.panels.some((p) => p.estimated)) out.push(t("带斜纹、写着「约」的不是 SpaceKnife 量的，没有算进扫描的合计。"));
   out.push(t("标题、名字和说明是模型写的，数字来自扫描。"));
   return out.join("");
 }

@@ -1096,7 +1096,7 @@ async 不带位置() {
     const size = (n) => ui.eval(`(async () => (await import("./core/i18n.js")).size(${n}))()`);
     check(two.is === (await size(photos[0] + web[0])) && part.is === `${Number(((100 * (photos[0] + web[0])) / whole[0]).toFixed(1))}%`, `合计和占比：${two.is}，${part.is}`);
     check(pics.is === (await size(jpg[0])) && mean.is === `${await size(jpg[0] / jpg[1])} per file`, `过滤式：${pics.is}，${mean.is}`);
-    check(/counted twice: .*photos is inside/.test(nested.note ?? ""), `一个装着另一个，说了：${nested.note}`);
+    check(nested.is === (await size(whole[0])) && /counted once: .*photos is inside/.test(nested.note ?? ""), `一个装着另一个：只算一次，说了：${nested.is}，${nested.note}`);
     check(none.error && mixed.error && guess.estimate, `找不到的、单位混着的说明白，自己写的数标成估的（${mixed.error}）`);
     await until(() => ui.has("77.7 GB"), "答完");
     const marks = await until(() => ui.eval(`(() => { const l = [...document.querySelectorAll(".md .unsure.number")].map((e) => e.parentNode.textContent); return l.length && l; })()`), "记号");

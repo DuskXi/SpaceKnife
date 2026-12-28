@@ -458,7 +458,7 @@ const CASES = {
     assert.match(p.text(".md"), /还剩 503 GB。[^]*扫描 34\.0 GB，另有估的约 40\.0 GB[^]*重复的大约/);
     // 标题里估的数加「约」和记号；那一行写明凭什么估；条是斜纹的
     assert.match(p.text(".chart.design figcaption .strong"), /envs 和重复的约 40 GB≈/);
-    assert.match(p.text(".chart.design"), /约 40\.0 GB（模型估的）[^]*凭 两份：模型常存两份/);
+    assert.match(p.text(".chart.design"), /约 40\.0 GB（模型估的）[^]*凭什么估：模型常存两份/);
     assert.equal(p.all(".chart.design .bar-of.est").length, 1);
     // 正文：算过的不动，估的「≈」，没影的「?」
     assert.deepEqual(p.all(".md .unsure.number").filter((e) => !e.closest(".chart")).map((e) => [e.parentNode.textContent, e.textContent]), [["40 GB≈", "≈"], ["77.7 GB?", "?"]]);
@@ -468,6 +468,25 @@ const CASES = {
     point(p, [...p.all('.chart.design [role="row"]')].find((r) => r.textContent.includes("重复的")));
     await until(() => p.text(".tip.away:not([hidden])") === "这是估的，图上没有", "说明");
     assert.deepEqual(p.hinted.filter(Boolean), []);
+  },
+  async "算式里有重复的、说不清的：那一步底下直接写着；问得没完没了时停下来，回答下面写明"() {
+    const p = await open("claude", { tools: { ...tools(), ...disk.tools } });
+    const D = disk.HOME.replaceAll("\\", "\\\\");
+    const formulas = [`一起 = size('${D}\\\\envs', '${D}\\\\envs\\\\torch21')`, `平均的 = avg(size('${D}\\\\envs')) + size('${D}\\\\envs')`, `单独 = size('${D}\\\\envs')`];
+    fake.answer = ({ turn }) => [{ calls: [{ name: "calc", args: { scan_id: "s1", formulas } }] }, { text: "envs 一共 34.0 GB，那样加是 68.0 GB。" }][turn];
+    p.ask("envs 有多大");
+    await p.idle();
+    // 不用展开就看得到；没有话要说的那一条不写
+    assert.equal(p.text(".log .card"), "一起：torch21 在 envs 里面，只算了一次平均的：可能有重复算的，说不清");
+    // 正文里说不清的那个数也有记号，鼠标停上去写着为什么
+    assert.deepEqual(p.all(".md .unsure.number").map((e) => [e.textContent, e.title || e.getAttribute("aria-label")]), [["≈", "这个合计里可能有重复算的，说不清"]]);
+    assert.doesNotMatch(p.text(".log"), /到了上限/);
+    // 一次问 80 条、每条十二个算式，个个不同
+    let n = 0;
+    fake.answer = ({ turn }) => (turn ? { text: "好了。" } : { calls: Array.from({ length: 80 }, () => ({ name: "calc", args: { scan_id: "s1", formulas: Array.from({ length: 12 }, () => `x${++n} = size('>${n}kb in ${D}') / size('>${n}mb in ${D}')`) } })) });
+    p.ask("全部算一遍");
+    await p.idle();
+    await until(() => /问 SpaceKnife 的次数或画的图到了上限，后面的没有再做/.test(p.text(".log")), "到了上限的说明");
   },
   async "进度：读对话、读上下文、回答时告诉程序在做什么，完了就说完了；程序的「停下」停得住；老程序没有这个接口也照常"() {
     const said = [];

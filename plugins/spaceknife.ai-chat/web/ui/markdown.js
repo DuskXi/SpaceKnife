@@ -23,8 +23,8 @@ export function sign(u, tip) {
 /** The sign beside a number that is not the program's: `est`, only estimated; else nobody checked it
  *  (core/numbers.js). */
 export function numberSign(kind) {
-  const words = kind === "est" ? t("这是模型估的，不是扫描得来的") : t("这个数是模型自己写的，没有和扫描核对上");
-  return h("span", { class: "unsure number", role: "img", title: words, "aria-label": words }, kind === "est" ? "≈" : "?");
+  const words = kind === "est" ? t("这是模型估的，不是扫描得来的") : kind === "maybe" ? t("这个合计里可能有重复算的，说不清") : t("这个数是模型自己写的，没有和扫描核对上");
+  return h("span", { class: "unsure number", role: "img", title: words, "aria-label": words }, kind === "unknown" ? "?" : "≈");
 }
 
 /** @param links `{ at(text, i), resolve(text), open(path), chart(title) }`: known paths, and what a click on one
@@ -112,7 +112,7 @@ export class Markdown {
         case "path":
           return this.path(x.text);
         case "code":
-          return this.links.resolve(x.text) ? this.path(x.text) : h("code", null, straight(x.text));
+          return this.links.resolve(x.text) ? this.path(x.text) : h("code", null, this.counted(x.text));
         case "link": {
           // the program opens no addresses for a plugin: it is there to read and copy
           const kids = this.kids(x.kids);

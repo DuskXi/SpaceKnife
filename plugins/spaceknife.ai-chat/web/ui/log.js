@@ -217,7 +217,7 @@ export class Log {
     const from = messages.slice(0, messages.indexOf(last)).findLastIndex((m) => m.role === "user");
     const all = messages.slice(from + 1, messages.indexOf(last) + 1).filter((m) => m.role === "assistant");
     const sum = (k) => all.reduce((n, m) => n + (m.usage?.[k] ?? 0), 0);
-    return { last, output: sum("output"), input: sum("input"), cost: sumOf(all.map((m) => m.cost)), usage: all, unsure: all.flatMap((m) => m.unsure ?? []), loose: all.some((m) => Object.values(m.numbers ?? {}).includes("unknown")) };
+    return { last, output: sum("output"), input: sum("input"), cost: sumOf(all.map((m) => m.cost)), usage: all, unsure: all.flatMap((m) => m.unsure ?? []), loose: all.some((m) => Object.values(m.numbers ?? {}).includes("unknown")), spent: all.some((m) => m.spent) };
   }
 }
 
@@ -328,7 +328,7 @@ class Answer {
   end(turn, latest) {
     const { m, log } = this;
     const busy = latest && log.busy();
-    const key = JSON.stringify([!!turn, latest, busy, m.stop, m.error, m.waiting, m.loading, m.left, m.partly, m.parts.length > 0, turn?.output, turn?.cost, turn?.unsure, turn?.loose, this.told]);
+    const key = JSON.stringify([!!turn, latest, busy, m.stop, m.error, m.waiting, m.loading, m.left, m.partly, m.parts.length > 0, turn?.output, turn?.cost, turn?.unsure, turn?.loose, turn?.spent, this.told]);
     if (key === this.key) return;
     this.key = key;
     const kids = [];
@@ -347,6 +347,7 @@ class Answer {
     const rank = (u) => (u.cleanup === "keep" ? 0 : u.what ? 1 : 2);
     const said = new Map((turn?.unsure ?? []).toSorted((a, b) => rank(a) - rank(b)).map((u) => [opinion(u), u]));
     for (const [words, u] of said) kids.push(h("p", { class: "muted small unsure-note" }, sign(u), " ", words, t("。删之前自己看一眼。")));
+    if (turn?.spent && !busy) kids.push(h("p", { class: "muted small" }, t("这个回答问 SpaceKnife 的次数或画的图到了上限，后面的没有再做。")));
     if (turn?.loose && !busy) kids.push(h("p", { class: "muted small unsure-note" }, t("带「?」的数是模型自己写的，没有和扫描核对上。")));
     if (turn && !busy && m.stop && (turn.output || m.parts.length)) {
       const steps = stepsOf(turn.usage);
@@ -523,7 +524,9 @@ class Call {
     // (where the answer has a place for it, it stands there)
     const slot = result?.chart && this.log.slots.get(result.chart);
     if (slot) fill(slot, this.log.chart(result.chart));
-    fill(this.card, slot ? null : result?.chart ? this.log.chart(result.chart) : result?.later ? this.later() : result?.unasked ? this.unasked() : name === STAGE && result && !result.state ? this.staged() : null);
+    const told = (Array.isArray(result?.calc) ? result.calc : []).filter((x) => x.said?.length);
+    const sums = told.length > 0 && h("div", { class: "card" }, told.map((x) => h("p", { class: "muted small" }, visible(String(x.name)), t("："), x.said.map(visible).join(t("。")))));
+    fill(this.card, slot ? null : sums ? sums : result?.chart ? this.log.chart(result.chart) : result?.later ? this.later() : result?.unasked ? this.unasked() : name === STAGE && result && !result.state ? this.staged() : null);
     this.shown = false;
     this.open();
   }

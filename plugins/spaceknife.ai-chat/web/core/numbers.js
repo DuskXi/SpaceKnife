@@ -48,9 +48,11 @@ function measured(v, key, take, given) {
   else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) measured(x, k === "what" && !("panel" in v || "panels" in v) ? "name" : k, take, given);
 }
 
-/** Everything a conversation has for a number to come from: `{ given, guessed }`, each `{ size, share, plain }`. */
+/** Everything a conversation has for a number to come from: `{ given, guessed, maybe, limits }`, each `{ size, share,
+ *  plain }`: the program's; estimates; sums in which something may be there twice; and what the model asked
+ *  for in a filter, which is a limit and no finding. */
 export function sourcesOf(messages) {
-  const [given, guessed] = [none(), none()];
+  const [given, guessed, maybe, limits] = [none(), none(), none(), none()];
   const take = (text, to = given) => {
     for (const n of numbersOf(text)) if (n.kind !== "other") to[n.kind].push({ value: n.value, half: n.value && n.half });
   };
@@ -59,13 +61,14 @@ export function sourcesOf(messages) {
     if (m.role === "user") take(m.text);
     if (m.role !== "tool") continue;
     for (const c of m.calc ?? []) {
-      const kind = c.share ? "share" : c.unit?.b === 1 ? "size" : "plain";
-      (c.own ? guessed : given)[kind].push(c.share ? c.value * 100 : c.value);
+      // (`3 times` is no number of files)
+      const kind = c.share ? "share" : c.unit?.b === 1 ? "size" : c.unit?.n === 1 ? "plain" : null;
+      if (kind) (c.own ? guessed : c.maybe ? maybe : given)[kind].push(c.share ? c.value * 100 : c.value);
     }
     for (const p of m.chart?.panels ?? []) {
       const kind = p.measure === "files" ? "plain" : "size";
       for (const r of p.rows ?? []) {
-        (r.est ? guessed : given)[kind].push(Math.abs(r.value), ...(r.cells ?? []));
+        (r.maybe ? maybe : r.est ? guessed : given)[kind].push(Math.abs(r.value), ...(r.cells ?? []));
         if (p.total > 0 && !r.est) given.share.push((100 * Math.abs(r.value)) / p.total);
       }
       for (const x of [p.total, p.rest?.value, p.free?.value, p.undrawn]) if (Number.isFinite(x)) given[kind].push(x), p.total > 0 && given.share.push((100 * x) / p.total);
@@ -78,18 +81,22 @@ export function sourcesOf(messages) {
     // (what a chart or a formula gave stands above, estimates by themselves)
     if (m.ok && !m.calc && !m.chart) {
       try {
-        measured(JSON.parse(m.text), "", take, given);
+        const v = JSON.parse(m.text);
+        measured(v, "", take, given);
+        if (typeof v?.query === "string") take(v.query, limits);
       } catch {} // (cut short in the middle: then nothing of it counts)
     }
   }
-  return { given, guessed };
+  return { given, guessed, maybe, limits };
 }
 
+const ALONE = /^\s*[≈~約约]?\s*\d[\d,]*(?:\.\d+)?\s*(?:[TGMK]i?B|[TGMK]|%)\s*$/i;
 /** The texts of an answer's Markdown, without code and paths. */
 function* textsOf(answer, at) {
   function* line(list) {
     for (const x of list) {
-      if (x.type === "text") yield x.text;
+      // (in code only what is nothing but a number: `900 GB`)
+      if (x.type === "text" || (x.type === "code" && ALONE.test(x.text))) yield x.text;
       else if (x.kids) yield* line(x.kids);
     }
   }
@@ -103,15 +110,23 @@ function* textsOf(answer, at) {
   for (const b of blocks(answer)) yield* block(b);
 }
 
-/** The numbers in an answer that need a mark: `{ said: "est" | "unknown" }`; counts only where they are too
- *  many to have been counted at a glance. */
-export function doubtful(answer, { given, guessed }, at = () => null) {
+/** `larger than 1 GB`: a limit that was asked for. What could be freed is never one. */
+const LIMIT = [/(?:超过|大于|小于|不到|至少|不足|高于|低于|over|under|above|below|than|at least|[<>≥≤])\s*$/i, /^\s*(?:以上|以下|or more|or less|and up)/i];
+const FREES = /腾|省|释放|清[掉理出]|删|\b(?:free|save|reclaim|clean|delete)/i;
+
+/** The numbers in an answer that need a mark: `{ said: "est" | "maybe" | "unknown" }`; counts only where they are
+ *  too many to have been counted at a glance. What was estimated stays that, also where something of the
+ *  program's happens to be as large. */
+export function doubtful(answer, { given, guessed, maybe = none(), limits = none() }, at = () => null) {
   const out = {};
   for (const text of textsOf(answer, at)) {
     for (const n of numbersOf(text)) {
       if (n.kind === "other" || (n.kind === "plain" && !(n.counts && n.value > 20)) || n.value === 0) continue;
-      if (near(given[n.kind], n) || (n.kind === "share" && n.value === 100)) continue;
-      out[n.said] = near(guessed[n.kind], n) ? "est" : "unknown";
+      if (near(guessed[n.kind], n)) out[n.said] = "est";
+      else if (near(maybe[n.kind], n)) out[n.said] = "maybe";
+      else if (near(given[n.kind], n) || (n.kind === "share" && n.value === 100)) continue;
+      else if (near(limits[n.kind], n) && !FREES.test(text) && (LIMIT[0].test(text.slice(0, n.at)) || LIMIT[1].test(text.slice(n.at + n.said.length)))) continue;
+      else out[n.said] = "unknown";
     }
   }
   return out;
