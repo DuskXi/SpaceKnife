@@ -48,6 +48,7 @@ export function makeHost({ at = {}, tools = {}, quota = Infinity } = {}) {
     },
     secrets: { has: async (id) => host.keys.has(id) },
     endpoints: { get: async (id) => (host.at[id] && host.places[id]) || (host.at[id] ? { host: new URL(host.at[id]).host, reach: "loopback" } : null) },
+    context: async () => ({ language: "zh-CN", theme: "light", scan: { scan_id: "s1" } }),
     tools: {
       list: async () => Object.entries(host.tools).map(([name, t]) => ({ name, title: name, description: t.description ?? name, input_schema: t.input_schema ?? { type: "object", properties: {} }, read_only: true })),
       async call(name, args, { signal } = {}) {

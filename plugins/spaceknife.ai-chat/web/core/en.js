@@ -455,4 +455,8 @@ export const en = {
   "SpaceKnife 认得这是「{what}」，建议保留": "SpaceKnife knows this as “{what}” and suggests keeping it",
   "SpaceKnife 认得这是「{what}」，建议先看过里面再决定": "SpaceKnife knows this as “{what}” and suggests looking inside before you decide",
   "没能向 SpaceKnife 核对，能不能删只是模型的看法": "This could not be checked with SpaceKnife; whether it can go is only the model's opinion",
+  "看对话里的说明": "See what is said in the conversation",
+  "切过去以后，图上方会写：{note}": "Over the map it will then say: {note}",
+  "眼前已经是另一次扫描了，所以没有切": "Another scan is in front now, so nothing was changed",
+  "没有切": "not shown",
 };

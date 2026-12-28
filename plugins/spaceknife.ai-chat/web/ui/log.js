@@ -9,6 +9,7 @@ import { Paths } from "../core/paths.js";
 import { SERVICES } from "../core/services.js";
 import { chartView } from "./chart.js";
 import { fill, h, icon, iconButton, pathLink, straight, visible } from "./dom.js";
+import { spoken } from "../core/show.js";
 import { Markdown, opinion, sign } from "./markdown.js";
 import { explain, whoSaid } from "./problems.js";
 
@@ -419,7 +420,7 @@ class Call {
     const state = result?.state ?? (result ? (result.ok ? "ok" : "failed") : writing ? "running" : "none");
     this.box.dataset.state = state;
     fill(this.icon, icon({ [STAGE]: "basket", [CHART]: "chart", [SHOW]: "target" }[c.name] ?? "search", 14));
-    this.state.textContent = { running: c.name === "scan" ? t("在扫描，或者在等你答应") : c.name === STAGE ? t("在等你决定") : "…", failed: result?.declined ? t("你没让") : t("没成"), none: t("没有做") }[state] ?? (result?.cut ? t("只取了一部分") : "");
+    this.state.textContent = { running: c.name === "scan" ? t("在扫描，或者在等你答应") : c.name === STAGE ? t("在等你决定") : "…", failed: result?.declined ? t("你没让") : t("没成"), none: t("没有做") }[state] ?? (result?.cut ? t("只取了一部分") : result?.later === false ? t("没有切") : "");
     fill(this.card, result?.chart ? this.log.chart(result.chart) : result?.later ? this.later() : c.name === STAGE && result && !result.state ? this.staged() : null);
     this.shown = false;
     this.open();
@@ -457,7 +458,9 @@ class Call {
 
   /** A change of the view that was not made, since the user was busy there. */
   later() {
-    return h("div", { class: "card" }, h("p", null, t("没有动那边的画面：你正在用它，或者它这会儿不在最前面。")), h("div", { class: "row" }, h("button", { type: "button", class: "ghost", onclick: () => void this.log.on.switch(this.result, this.call.args) }, t("切过去"))));
+    const { note } = spoken(this.call.args);
+    const says = typeof note === "string" && note.trim() && h("p", { class: "muted small" }, t("切过去以后，图上方会写：{note}", { note: visible(note.trim()) }));
+    return h("div", { class: "card" }, h("p", null, t("没有动那边的画面：你正在用它，或者它这会儿不在最前面。")), says, h("div", { class: "row" }, h("button", { type: "button", class: "ghost", onclick: () => void this.log.on.switch(this.result, this.call.args) }, t("切过去"))));
   }
 
   /** Out of the basket again: only what this plugin put there, the program sees to that. */

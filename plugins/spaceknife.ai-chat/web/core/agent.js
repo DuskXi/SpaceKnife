@@ -12,6 +12,7 @@ import { gather } from "./gather.js";
 import { answerMessage, callsOf, cutShort, markOf, newId, SHOW, STAGE, textOf } from "./messages.js";
 import { flat, winding } from "./paths.js";
 import { SUMMARY, systemPrompt } from "./prompt.js";
+import { heard, spoken, VIEWS_PER_ANSWER } from "./show.js";
 import { toolsForModel } from "./schema.js";
 import { chartsOf, factsOf, goesTo, limitOf, meantFor, ready, SERVICES, SMALL } from "./services.js";
 import { learn, sane } from "./tokens.js";
@@ -130,7 +131,7 @@ export async function run(chat, { signal, changed, mayGo = () => true }) {
         chat.messages.push(result);
         changed(result);
         try {
-          Object.assign(result, await use(call, { tools, asked, declined, room: Math.max(200, room), ratio: learned.ratio, signal, pick }));
+          Object.assign(result, await use(call, { tools, asked, declined, room: Math.max(200, room), ratio: learned.ratio, signal, pick, view: question?.view }));
         } finally {
           if (!result.text) Object.assign(result, cutShort(call.name, result.state));
           delete result.state;
@@ -217,7 +218,7 @@ async function calmly(call, signal) {
 }
 
 /** Runs one tool call: what of the result message it sets. */
-async function use(call, { tools, asked, declined, room, ratio, signal, pick }) {
+async function use(call, { tools, asked, declined, room, ratio, signal, pick, view }) {
   const no = (error) => ({ ok: false, text: JSON.stringify({ error }) });
   if (!tools.some((t) => t.name === call.name)) return no(`There is no tool ${JSON.stringify(call.name)}. The tools: ${tools.map((t) => t.name).join(", ")}.`);
   if (call.bad) return no("The arguments are not a JSON object. Write them again.");
@@ -237,6 +238,12 @@ async function use(call, { tools, asked, declined, room, ratio, signal, pick }) 
       const chart = await collect(call.args, { signal });
       return { ok: true, text: toModel(chart), chart };
     }
+    if (call.name === SHOW) {
+      const n = (asked.get("times shown") ?? 0) + 1;
+      asked.set("times shown", n);
+      if (n > VIEWS_PER_ANSWER) return no("You changed the view often enough for one answer. Leave it as it is and say the rest in words.");
+      return { ok: true, text: JSON.stringify(heard(await calmly({ ...call, args: spoken(call.args) }, signal), call.args, view)) };
+    }
     const said = await calmly(call, signal);
     pick.see(call.name, call.args, said);
     const { text, cut } = fit(said, room, ratio);
@@ -244,7 +251,8 @@ async function use(call, { tools, asked, declined, room, ratio, signal, pick }) 
   } catch (e) {
     signal?.throwIfAborted();
     // the user is busy in the window, which goes first: they get a button instead
-    if (call.name === SHOW && e.code === "NOT_NOW") return { ok: true, later: true, text: JSON.stringify({ shown: false, why: `Nothing was changed: ${e.message}. There is a button in the conversation now with which the user can switch to it. Don't try again; say in words where to look.` }) };
+    // (which scan was in front, for that button: it stays here, `text` is what the model gets)
+    if (call.name === SHOW && e.code === "NOT_NOW") return { ok: true, later: true, scan: call.args.scan_id || (await sk.context()).scan?.scan_id, text: JSON.stringify({ shown: false, why: `Nothing was changed: ${e.message}. There is a button in the conversation now with which the user can switch to it. Don't try again; say in words where to look.` }) };
     // asked by the program, and they said no
     if (e.code === "DECLINED") {
       declined.add(call.name);
