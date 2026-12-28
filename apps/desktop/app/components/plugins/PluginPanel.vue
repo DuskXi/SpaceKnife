@@ -6,6 +6,8 @@
 import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from "vue";
 
 import PluginAdvisories from "@/components/plugins/PluginAdvisories.vue";
+import PluginBusyBar from "@/components/plugins/PluginBusyBar.vue";
+import PluginLoading from "@/components/plugins/PluginLoading.vue";
 import PluginPlacer from "@/components/plugins/PluginPlacer.vue";
 import PluginResizer from "@/components/plugins/PluginResizer.vue";
 import PluginIcon from "@/components/plugins/PluginIcon.vue";
@@ -51,6 +53,10 @@ const typingKey = () => document.activeElement?.matches('input[type="password"]'
 // where the view is and whether it is seen, told to the shell when it changes
 let told = "";
 let queued = false;
+/** Two are enough for a page to count as seen (Electron 44, at 125 %); one is not. */
+const CORNER = 4;
+/** where it was last, for when it goes on without being seen */
+let lastAt = { x: 0, y: 0, width: 320, height: 600 };
 // what floats at the foot of the window is in the middle of what is left, or up in a tab's toolbar
 const root = document.documentElement;
 function makeRoom(): void {
@@ -69,12 +75,18 @@ function follow(): void {
   if (!e || !plugin.value) return;
   const r = e.getBoundingClientRect();
   const at = { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) };
+  if (at.width > 0 && at.height > 0) lastAt = at;
+  // As large as it is, all but a corner of it out of the window: a page that is hidden, or wholly
+  // outside, is slowed down by the web view, and this one is loading, or at work while it is put away
+  // (docs/plugins.md, section 5.7)
+  const beside = { ...lastAt, x: windowSize.value.w - CORNER, y: windowSize.value.h - CORNER };
   if (plugin.value.phase === "opening" && !plugin.value.view && shown.value && at.width > 0) {
-    void makeView(at, hex(getComputedStyle(e).backgroundColor)).then(later);
+    void makeView(beside, hex(getComputedStyle(e).backgroundColor)).then(later);
     return;
   }
   if (!plugin.value.view) return;
-  const there = shown.value && at.width > 0 && at.height > 0;
+  const loading = !!plugin.value.loading;
+  const there = shown.value && at.width > 0 && at.height > 0 && !loading;
   const under = there && covered(r);
   const typing = typingKey();
   // what lies over it is seen at once where it is, and over a picture of the page as soon as there
@@ -83,13 +95,16 @@ function follow(): void {
   if (under && !typing && !plugin.value.question?.dialog && seen === plugin.value.view && !still.value) return void takePicture(plugin.value.view);
   if (!under) taking = null;
   const visible = there && !under && !typing;
-  const now = JSON.stringify([plugin.value.view, at, visible]);
+  const goesOn = !visible && !typing && (loading || !!plugin.value.busy);
+  const now = JSON.stringify([plugin.value.view, goesOn ? beside : at, visible, goesOn]);
   if (now !== told) {
     told = now;
+    // the keyboard doesn't stay with a page that nobody sees
+    if (seen && goesOn && !document.hasFocus()) void window.sk.plugins?.inFront().then((front) => front && window.sk.plugins?.focus(false));
     seen = visible ? plugin.value.view : "";
     set({ pluginOnTop: visible });
     // hidden: it stays where it was, a view without a size may stop drawing for good
-    window.sk.plugins?.place(at.width > 0 ? at : { x: 0, y: 0, width: 1, height: 1 }, visible);
+    window.sk.plugins?.place(goesOn ? beside : at.width > 0 ? at : { x: 0, y: 0, width: 1, height: 1 }, visible || goesOn);
   }
   // (the view takes a moment to be drawn again: the picture lies under it till then)
   if (visible && still.value && !clearing) clearing = window.setTimeout(() => ((clearing = 0), seen && (still.value = "")), 300);
@@ -212,13 +227,14 @@ function focusView(): void {
         <button class="ghost small" @click="savePluginFile(plugin.save.request, plugin.save.name)">{{ t("选位置…") }}</button>
         <button class="ghost small" @click="savePluginFile(plugin.save.request, null)">{{ t("不存") }}</button>
       </div>
+      <PluginBusyBar v-if="!plugin.loading && plugin.phase !== 'ended'" />
       <div v-if="plugin.phase === 'ended'" class="plugin-ended" role="alert">
         <p>{{ plugin.message }}</p>
         <button class="ghost small" @click="reopenPlugin()">{{ t("重新打开") }}</button>
       </div>
       <!-- the shell's view lies exactly over this; Tab into it hands the keyboard over -->
       <div v-else ref="place" class="plugin-place" tabindex="0" :aria-label="t('插件的界面')" @focus="focusView">
-        <span v-if="plugin.phase === 'opening'" class="muted small">{{ t("正在打开…") }}</span>
+        <PluginLoading v-if="plugin.loading" :key="plugin.id" />
         <img v-if="still && !plugin.question?.dialog" class="plugin-still" :src="still" alt="" />
       </div>
     </aside>

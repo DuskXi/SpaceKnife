@@ -368,7 +368,33 @@ button.pane-crumb:hover { background: var(--sk-color-bg-hover); color: var(--sk-
 .plugin-notice-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 12px; background: color-mix(in srgb, var(--sk-color-status-warning-fill) 14%, var(--sk-color-status-warning-base)); font-size: 12px; }
 .plugin-ended { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 48px 24px; text-align: center; font-size: 13px; }
 .plugin-ended p { margin: 0; }
-.plugin-place { position: relative; flex: 1 1 auto; min-height: 160px; display: grid; place-items: center; overflow: hidden; background: var(--sk-color-bg-panel); outline: none; }
+.plugin-place { position: relative; flex: 1 1 auto; min-height: 160px; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; overflow: hidden; background: var(--sk-color-bg-panel); outline: none; }
+/* what a plugin is at: over its place while there is nothing to see in it, else in a bar above */
+.plugin-loading { display: flex; flex-direction: column; align-items: center; gap: 10px; width: min(320px, 100% - 32px); text-align: center; }
+.plugin-loading > .sb-bar, .plugin-loading > .plugin-progress { align-self: stretch; margin-top: 6px; }
+.plugin-loading > .sb-bar { height: 4px; }
+.plugin-loading p { margin: 0; }
+.plugin-loading .plugin-name { max-width: 100%; font-size: 15px; }
+.plugin-loading-icon { animation: plugin-breathe 1.8s ease-in-out infinite; }
+@keyframes plugin-breathe { 50% { opacity: 0.55; transform: scale(0.96); } }
+.plugin-busy { flex: none; padding: 6px 12px 8px; border-bottom: 1px solid var(--sk-color-line-subtle); background: var(--sk-color-bg-panel); }
+.plugin-progress { display: flex; flex-direction: column; gap: 5px; min-width: 0; font-size: 12px; }
+.plugin-progress .sb-bar { height: 4px; }
+.plugin-progress-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; min-height: 24px; }
+.plugin-progress-line > :not(.plugin-progress-text) { flex: none; }
+.plugin-progress-text, .plugin-progress-detail { min-width: 0; overflow: hidden; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
+.plugin-progress-text { flex: 1 1 auto; }
+.plugin-progress-detail { font-size: 11px; }
+/* Nothing in the title bar may move or turn: WebView2 works out anew with every frame where the window
+   can be dragged, and the whole program stands still (seen with 159, tests/plugins/isolation, loading).
+   Only how strong the dot is changes */
+.title-btn.working::after, .menu-item.working::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--sk-color-accent-default); box-shadow: 0 0 0 2px var(--sk-color-bg-chrome); animation: plugin-glow 1.4s ease-in-out infinite; }
+@keyframes plugin-glow { 50% { opacity: 0.3; } }
+.title-btn.working { position: relative; }
+.title-btn.working::after { position: absolute; right: 9px; top: 11px; }
+.menu-item.working::after { margin-left: auto; }
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion="full"]) :is(.plugin-loading-icon, .title-btn.working::after, .menu-item.working::after) { animation: none; } }
+[data-motion="reduce"] :is(.plugin-loading-icon, .title-btn.working::after, .menu-item.working::after) { animation: none; }
 /* the page while something lies over it: never more than its place, whatever is in it */
 .plugin-still { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 

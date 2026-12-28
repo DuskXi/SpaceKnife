@@ -21,6 +21,8 @@
 //            两边的页面都要有调试口（Tauri 只有本机测试用的那份有：--debug-port、--plugin-debug-port）
 //   typed    用鼠标、用 Tab 进过插件以后，在主界面打的字还是主界面的，按 F6 出得来。真的鼠标和键盘：
 //            只在 Linux 的容器里（xdotool），只有 Electron 有调试口
+//   loading  加载的时候、收起来接着忙的时候，页面不觉得自己被藏起来，不变慢；歇着又收起来的才藏。
+//            有调试口的另看加载画面从点下去就有、好了就让开
 //   cover    视图藏起来的时候，原处垫着它的静止画面；左右栏、底部、整页来回挪，页面还是那一个。要有主界面的调试口
 // 主界面的应答时间：Tauri 的程序要带 `probe` 特性编译（src/probe.rs，只在测试里用），Electron 经它的
 // 远程调试口。Windows 本机要在隐藏桌面里跑（packaging/hidden-desktop.ps1），不弹到别人眼前。
@@ -45,7 +47,7 @@ const { values: o } = parseArgs({
     app: { type: "string" },
     cli: { type: "string" },
     ui: { type: "string" },
-    only: { type: "string", default: "sdk,walls,sandbox,probes,gesture,files,reopen,focus,typed,floats,cover,hover,hang,mem,blob,flood,small,empty,layout" },
+    only: { type: "string", default: "sdk,walls,sandbox,probes,gesture,files,reopen,focus,typed,floats,loading,cover,hover,hang,mem,blob,flood,small,empty,layout" },
     out: { type: "string" },
     /** Tauri 的主界面的调试口：只有本机改过的测试程序才有 */
     "debug-port": { type: "string" },
@@ -748,6 +750,77 @@ async function typed(app, work) {
   return out;
 }
 
+/** 加载画面：页面在窗口外面照常跑，说好了才露面；收起来还在忙的也照常跑。 */
+async function loading(app, work) {
+  const b = app.backend;
+  const out = {};
+  const dir = join(work, "slow");
+  cpSync(join(here, "slow"), dir, { recursive: true });
+  const seen = await b.call("plugin.inspect", { path: dir });
+  await b.call("settings.update", { values: { "plugins.enabled": true } });
+  await b.call("plugin.install", { preview_id: seen.preview_id, permissions: {} });
+  const main = await mainPage(app).catch(() => null);
+  const shot = async (n) => main && o.out && writeFileSync(join(o.out, `loading-${o.shell}-${n}.png`), Buffer.from((await main.call("Page.captureScreenshot")).data, "base64"));
+  const shows = async (sel) => main && (await main.evaluate(`document.querySelector(${JSON.stringify(sel)})?.innerText ?? ""`));
+  // 从点下去到有加载画面、到页面说第一句话
+  if (main) await main.evaluate(`(window.__t = {}, new MutationObserver(() => { const l = document.querySelector(".plugin-loading"); if (l) window.__t.cover ??= performance.now(); if (l?.innerText.includes("插件说")) window.__t.said ??= performance.now(); }).observe(document.body, { childList: true, subtree: true, characterData: true }), window.__t.click = performance.now())`);
+  await b.call("plugin.show", { id: "lenny.slow" });
+  const up = await b.news(["ready", "ended"], 30);
+  if (up.news !== "ready") return wrong(`loading：没有打开（${up.detail}）`);
+  /** 页面自己最近报的一次，跳过换地方那一秒。 */
+  const says = async (what, good) => {
+    let last = null;
+    let at = b.events.length;
+    for (const end = Date.now() + 12_000; Date.now() < end && !(last && good(last)); await sleep(50)) {
+      const ev = b.events.slice(at).find((m) => m.method === "plugin.view" && m.params.busy?.detail);
+      if (!ev) continue;
+      at = b.events.indexOf(ev) + 1;
+      last = JSON.parse(ev.params.busy.detail);
+    }
+    out[what] = last;
+    if (last && good(last)) fine(`loading：${what}，页面觉得看得见，每秒 ${last.fps} 帧，定时器一秒 ${last.ticks} 次，宽 ${last.width}`);
+    else wrong(`loading：${what}，页面变慢了：${JSON.stringify(last)}`);
+  };
+  const quick = (s) => s.visible && s.fps >= 20 && s.ticks >= 15 && s.width > 200;
+  await says("加载的时候", quick);
+  if (main) {
+    const t = await main.evaluate("window.__t");
+    out.times = { cover: Math.round(t.cover - t.click), said: Math.round(t.said - t.click) };
+    const text = await shows(".plugin-loading");
+    await shot("1");
+    if (text.includes("慢慢来") && text.includes("插件说：数着帧")) fine(`loading：加载画面在（点下去 ${out.times.cover} 毫秒就有，页面 ${out.times.said} 毫秒说上话）`);
+    else wrong(`loading：加载画面不对（${text}）`);
+  }
+  const view = up.view;
+  await b.call("plugin.command", { view, command: "", stop: true });
+  await says("按了停下", (s) => quick(s) && s.stopped === 1);
+  await b.call("plugin.command", { view, command: "ready" });
+  await sleep(1500);
+  if (main) {
+    await shot("2");
+    if (!(await shows(".plugin-loading")) && (await shows(".plugin-busy")).includes("插件说：数着帧")) fine("loading：说好了，加载画面让开，在忙的变成一条");
+    else wrong("loading：说好了以后不对");
+  }
+  await says("看得见的时候", quick);
+  if (!main) return out;
+  const press = (label) => main.evaluate(`(document.querySelector('.plugin-panel [aria-label^="${label}"]').click(), 1)`);
+  await press("显示详情栏");
+  await sleep(500);
+  await says("收起来、还在忙", quick);
+  const spins = await main.evaluate(`!!document.querySelector(".title-btn.working")`);
+  if (spins) fine("loading：收起来的时候，标题栏的图标上看得出在忙");
+  else wrong("loading：标题栏的图标上看不出在忙");
+  await shot("3");
+  await b.call("plugin.command", { view, command: "rest" });
+  await sleep(4000);
+  const page = await pluginPage(app).catch(() => null);
+  const state = page && (await page.evaluate("document.visibilityState"));
+  if (!page) console.log("· loading：插件的页面没有调试口，歇着的时候藏没藏没有看");
+  else if (state === "hidden") fine("loading：收起来、歇着，页面藏起来了，不白花力气");
+  else wrong(`loading：收起来、歇着，页面还是 ${state}`);
+  return out;
+}
+
 /** 插件里指着一条，左边的图上就亮。 */
 async function hover(app, work) {
   if (o.shell !== "electron" && !o["plugin-debug-port"]) return console.log("· hover：插件的页面没有调试口，没做");
@@ -920,6 +993,10 @@ for (const test of o.only.split(",")) {
     }
     if (test === "typed") {
       results.typed = await typed(app, work);
+      continue;
+    }
+    if (test === "loading") {
+      results.loading = await loading(app, work);
       continue;
     }
     if (test === "hover") {

@@ -242,6 +242,7 @@ fn describe(
             .collect(),
         width: m.page.as_ref().map_or(0, |p| i64::from(p.width)),
         height: m.page.as_ref().map_or(0, |p| i64::from(p.height)),
+        waits: m.page.as_ref().is_some_and(|p| p.waits),
         busy: false,
         cpu_ms: 0,
         hide_home: true,
@@ -408,6 +409,7 @@ fn installed(plugins: &Plugins, p: &Installed) -> PluginInfo {
             opens: Vec::new(),
             width: 0,
             height: 0,
+            waits: false,
             busy: false,
             cpu_ms: 0,
             hide_home: true,
@@ -852,6 +854,10 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
 
     r.add::<PluginCommandMethod, _, _>(|call, p| async move {
         by_the_user(&call)?;
+        if p.stop {
+            call.server.plugin_host.stop_work(&p.view);
+            return Ok(EmptyResult {});
+        }
         if !call.server.plugin_host.command(&p.view, &p.command) {
             return Err(RpcError::invalid_params(tr!(
                 "插件没有开着，或者没有这个命令"
