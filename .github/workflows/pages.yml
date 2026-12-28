@@ -2,9 +2,8 @@
 # set in the repository's Pages settings; duskxi.github.io/SpaceKnife/ redirects there)
 # Rebuilt when the site, its screenshots or icons change, and when a release is published or edited
 # (the download buttons point at the newest release, read from the GitHub API at build time; a
-# release starts a rebuild on main, see from-main), and by the Download mirror workflow once the
-# release's files are on the mirror (download-mirror.yml): the buttons link to the mirror's copies
-# then (repository variable DOWNLOAD_BASE_URL; unset: GitHub's).
+# release starts a rebuild on main, see from-main). With the repository variable DOWNLOAD_BASE_URL
+# they link to the files through Cloudflare (workers/download), without it to GitHub's.
 name: Website
 
 on:

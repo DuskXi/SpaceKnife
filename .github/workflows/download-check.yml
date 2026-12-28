@@ -1,0 +1,56 @@
+# The download address (repository variable DOWNLOAD_BASE_URL: the Worker in workers/download, which
+# passes GitHub's release files on through Cloudflare's network; docs/packaging.md section 9): fetches
+# every file of a new release through it once. That compares each with GitHub's SHA-256, and leaves
+# them in Cloudflare's cache for the first visitors.
+#
+# Runs when a release is published, and by hand for a tag: a release the Release workflow published
+# itself starts no workflow. Nothing has to be uploaded: the website links to the address either way.
+name: Download check
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release's tag (vX.Y.Z); empty for the newest release
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Every file through the download address
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+      BASE: ${{ vars.DOWNLOAD_BASE_URL }}
+    steps:
+      - name: Fetch and compare
+        run: |
+          set -euo pipefail
+          if [ -z "$BASE" ]; then
+            echo "::notice::DOWNLOAD_BASE_URL is not set: the website links to GitHub"
+            exit 0
+          fi
+          tag="${TAG:-$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=10" --jq '[.[] | select(.draft | not)][0].tag_name')}"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$tag is not a release's tag"; exit 1; }
+          bad=0
+          while IFS=$'\t' read -r name digest; do
+            [[ "$digest" == sha256:* ]] || { echo "$name: GitHub states no SHA-256"; continue; }
+            sha="${digest#sha256:}"
+            # the website's link, so that it is this copy that stays in the cache
+            url="${BASE%/}/$tag/$name?v=${sha:0:16}"
+            got="$(curl -fsS --retry 3 --retry-delay 5 "$url" | sha256sum | cut -d' ' -f1)" || got=failed
+            if [ "$got" = "$sha" ]; then
+              echo "$name: right, now $(curl -fsSI "$url" | tr -d '\r' | awk 'tolower($1) == "cf-cache-status:" {print $2}')"
+            else
+              echo "::error::$url: $got, not $sha"
+              bad=1
+            fi
+          done < <(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq '.assets[] | [.name, .digest // ""] | @tsv')
+          exit "$bad"

@@ -1,0 +1,13 @@
+{
+  // The Worker behind the download links (worker.js; docs/packaging.md, section 9).
+  // Deployed by hand: `pnpm dlx wrangler@4 deploy` here, with CLOUDFLARE_API_TOKEN set.
+  "name": "spaceknife-download",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  // Cloudflare's cache in front of the Worker. A deployment starts with an empty one: that is also
+  // how to clear it, purging in the dashboard doesn't reach it.
+  "cache": { "enabled": true },
+  "routes": [{ "pattern": "dl.kaltsit.dev/*", "zone_name": "kaltsit.dev" }],
+  "workers_dev": false,
+  "preview_urls": false
+}
