@@ -11,6 +11,7 @@ authors = ["DuskXi"]
 repository = "https://github.com/DuskXi/SpaceKnife"
 
 [workspace.dependencies]
+sk-identify = { path = "crates/sk-identify" }
 sk-native = { path = "crates/sk-native" }
 sk-protocol = { path = "crates/sk-protocol" }
 sk-store = { path = "crates/sk-store" }
@@ -50,3 +51,7 @@ opt-level = 3
 
 [profile.dev.package."*"]
 opt-level = 2
+
+# the model's loops: 300 ms a file without it
+[profile.dev.package.sk-identify]
+opt-level = 3

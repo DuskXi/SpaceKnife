@@ -7,7 +7,7 @@
 // - src-tauri/target-bundle/SpaceKnife.com (Windows): the console launcher (packaging/console-launcher),
 //   remapped the same way;
 // - src-tauri/target-bundle/licenses/: LICENSE.txt (SpaceKnife, MIT), THIRD-PARTY-rust.txt (the crates linked
-//   into spaceknife and spaceknife-cli, from `cargo metadata`) and THIRD-PARTY-ui.txt (the npm
+//   into spaceknife and spaceknife-cli, from `cargo metadata`, and Magika's model in sk-identify) and THIRD-PARTY-ui.txt (the npm
 //   packages of the interface: the production dependencies, a superset of what is bundled, and the
 //   fonts, OFL-1.1). Identical licence texts are printed once, with the packages that share them;
 // - macOS: src-tauri/target-bundle/backend/spaceknife-backend, the swap helper of the app bundle
@@ -148,6 +148,12 @@ function rustPackages() {
     .map((p) => ({ name: p.name, version: p.version, license: p.license ?? "", texts: licenceTexts(dirname(p.manifest_path)) }));
 }
 
+/** Third-party data inside our own crates: the model that tells what a file is (crates/sk-identify). */
+function modelPackages() {
+  const dir = join(root, "crates", "sk-identify", "magika");
+  return [{ name: "Magika model standard_v3_3", version: "(magika 2.0.0-rc.1)", license: "Apache-2.0", texts: licenceTexts(dir) }];
+}
+
 function npmPackages() {
   // pnpm is a .cmd on Windows: through cmd.exe (fixed arguments)
   const args = ["licenses", "list", "--prod", "--json"];
@@ -169,7 +175,7 @@ function licences() {
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   copyFileSync(join(root, "LICENSE"), join(dir, "LICENSE.txt"));
-  writeFileSync(join(dir, "THIRD-PARTY-rust.txt"), render("Rust crates linked into spaceknife and spaceknife-cli", rustPackages()));
+  writeFileSync(join(dir, "THIRD-PARTY-rust.txt"), render("Rust crates linked into spaceknife and spaceknife-cli, and the model in them", [...rustPackages(), ...modelPackages()]));
   writeFileSync(join(dir, "THIRD-PARTY-ui.txt"), render("JavaScript packages and fonts of the interface (production dependencies)", npmPackages()));
   console.log(`[bundle] ${dir}`);
 }
