@@ -411,6 +411,31 @@ test("DC-59 查完的那一刻：鼠标正停在一个项目上，底下不能�
   }
 });
 
+test("DC-60 查的时候改了排序：查完那一刻重排，鼠标底下不能换成别的项目", { skip }, async () => {
+  // 越大的越新：按大小排和按多久没动排，正好相反
+  const at = join(work.dir, "sorted");
+  const f = writer(at);
+  for (let i = 0; i < 12; i++) {
+    f(`s${i}/Cargo.toml`, 10, 300 - i * 20);
+    f(`s${i}/target/CACHEDIR.TAG`, 10, 300 - i * 20);
+    f(`s${i}/target/debug/a.rlib`, BIG + i * 50_000, 300 - i * 20);
+  }
+  const { scan_id } = await tools.call("scan", { paths: [at] });
+  let answer;
+  const held = new Promise((r) => (answer = r)); // 日期都还没有答复
+  const page = await start({ scan: (await tools.call("list_scans")).scans.find((s) => s.scan_id === scan_id), size: "500,900", change: async (_name, args, go) => (args.sort === "modified" && (await held), go()) });
+  await page.until(`document.querySelectorAll(".project").length === 12`, 40);
+  await page.eval(`(() => { const s = [...document.querySelectorAll(".side select")].find((e) => [...e.options].some((o) => o.text.includes("最久没动"))); s.selectedIndex = [...s.options].findIndex((o) => o.text.includes("最久没动")); s.dispatchEvent(new Event("change", { bubbles: true })); s.blur(); })()`);
+  await later(300);
+  const [x, y] = JSON.parse(await page.eval(`(() => { const r = document.querySelectorAll(".project [data-all]")[2].getBoundingClientRect(); return JSON.stringify([r.left + r.width / 2, r.top + r.height / 2]); })()`));
+  const under = `document.elementFromPoint(${x}, ${y})?.closest(".project")?.querySelector(".name").innerText ?? "别的东西"`;
+  const before = await page.eval(`(document.elementFromPoint(${x}, ${y}).dispatchEvent(new PointerEvent("pointermove", { bubbles: true })), ${under})`);
+  answer();
+  await page.ready();
+  await later(1500); // 鼠标停着不动，正要点
+  assert.equal(await page.eval(under), before);
+});
+
 test("DC-38 换到别的扫描以后，「整个扫描：甲」看的还是甲", { skip }, async () => {
   const page = await open({ scan: few });
   // 用户去看另一个扫描的标签，再回来：列表还是之前那个，下拉框里也写着它的名字
