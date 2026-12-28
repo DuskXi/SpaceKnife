@@ -61,6 +61,11 @@ pub struct Kept {
     pub classes: Vec<ClassStat>,
     #[serde(default)]
     pub folders: Vec<FolderStat>,
+    /// files whose contents are only online, and their bytes that are not here
+    #[serde(default)]
+    pub online_files: i64,
+    #[serde(default)]
+    pub online_bytes: i64,
 }
 
 impl Kept {
@@ -79,6 +84,8 @@ impl Kept {
             method: self.method,
             classes: self.classes.iter().take(top).cloned().collect(),
             folders: self.folders.clone(),
+            online_files: self.online_files,
+            online_bytes: self.online_bytes,
         }
     }
 }

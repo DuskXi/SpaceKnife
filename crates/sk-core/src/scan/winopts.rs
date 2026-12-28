@@ -42,7 +42,9 @@ pub fn listed_alloc(volume: Option<&VolumeInfo>) -> ListedAlloc {
 
 fn listed_alloc_with(volume: Option<&VolumeInfo>, windows: bool, enabled: bool) -> ListedAlloc {
     match volume {
-        Some(v) if windows && enabled && !v.is_remote => ListedAlloc::from_fs_name(&v.fs_type),
+        Some(v) if windows && enabled && !v.is_remote && !v.place.away() => {
+            ListedAlloc::from_fs_name(&v.fs_type)
+        }
         _ => ListedAlloc::Off,
     }
 }

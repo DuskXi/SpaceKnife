@@ -25,6 +25,7 @@ use sk_store::{Flags, NodeId, Nodes, Store};
 
 use super::branch::BranchHues;
 use super::compare::CompareSource;
+use super::places::PlaceCache;
 use super::tags::{TagStore, tag_index};
 use super::trash::{TrashCache, WithoutBins};
 use crate::filter::vocab::platform_vocab;
@@ -63,6 +64,15 @@ pub mod flag {
     pub const TRASH: u16 = 128;
     /// the bin folder itself
     pub const TRASH_BIN: u16 = 256;
+    /// a folder a cloud service keeps in sync (the top one: not what is in it)
+    pub const SYNCED: u16 = 512;
+    /// a file whose contents are only online (with SYNCED: part of them is here), or a folder not
+    /// entered because it is
+    pub const ONLINE: u16 = 1024;
+    /// another drive is mounted here; the scan did not go in
+    pub const NOT_ENTERED: u16 = 2048;
+    /// a drive that is not this computer's is mounted here
+    pub const AWAY: u16 = 4096;
 }
 
 pub const DAY: i64 = 86_400;
@@ -109,6 +119,7 @@ pub struct ViewContext {
     pub names: Arc<NameIndex>,
     pub tags: Arc<Mutex<TagStore>>,
     pub trash: Arc<TrashCache>,
+    pub places: Arc<PlaceCache>,
     /// the filter parser's vocabulary (the server replaces it when classes or language change)
     pub vocab: RwLock<Arc<CompiledVocab>>,
 }
@@ -133,6 +144,7 @@ impl ViewContext {
             names: Arc::new(NameIndex::new()),
             tags: Arc::new(Mutex::new(tags)),
             trash: Arc::new(TrashCache::new()),
+            places: Arc::new(PlaceCache::new()),
             vocab: RwLock::new(Arc::new(vocab)),
         })
     }
@@ -1176,6 +1188,13 @@ impl View {
                 frame.flags[i] |= flag::TRASH_BIN;
             }
         }
+        // cloud services' folders, what is only online, drives mounted here
+        let known = self.ctx.places.known(nodes);
+        for i in 0..n {
+            if real(i) {
+                frame.flags[i] |= known.marks(nodes, draw.node[i] as NodeId);
+            }
+        }
         // time bands (files: own mtime; aggregates: the band holding most of their bytes)
         let now = unix_now();
         for i in 0..n {
@@ -1355,6 +1374,9 @@ impl View {
         }
         if is_bin[0] && z.members.is_none() {
             flags |= flag::TRASH_BIN;
+        }
+        if valid && z.members.is_none() {
+            flags |= self.ctx.places.known(nodes).marks(nodes, z.node);
         }
         RootRow {
             key: z.key,

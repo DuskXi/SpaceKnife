@@ -374,6 +374,18 @@ impl ScanHandle {
         roots.iter().find(|r| chain.contains(&r.node)).cloned()
     }
 
+    /// What is known of `node` when it is not only on this computer (docs/places.md).
+    pub fn place_of(
+        &self,
+        nodes: &Nodes,
+        node: NodeId,
+        online: Option<(i64, i64)>,
+    ) -> Option<sk_protocol::place::NodePlace> {
+        let root = self.root_of(nodes, node);
+        let volume = root.as_ref().and_then(|r| r.volume.as_ref());
+        sk_core::view::places::facts(nodes, node, volume, online)
+    }
+
     /// `subtree::summarize` below `node` with the scan's classes, at most once per store version
     /// (the details panel, the Disks page and the end of a scan ask for the same summary).
     /// Calls for one scan run one at a time; `cache` false while the scan still writes.
@@ -1179,10 +1191,7 @@ fn mft_eligible(roots: &[RootInfo]) -> bool {
         return false;
     }
     let r = &roots[0];
-    r.whole_volume
-        && r.volume
-            .as_ref()
-            .is_some_and(|v| !v.is_remote && v.fs_type.eq_ignore_ascii_case("NTFS"))
+    r.whole_volume && r.volume.as_ref().is_some_and(VolumeInfo::is_local_ntfs)
 }
 
 /// The auto-snapshot file of `roots` (the system's own strings) now.
@@ -1299,6 +1308,8 @@ pub fn last_scan<S: AsRef<std::ffi::OsStr>>(roots: &[S]) -> Option<SnapshotHeade
 
 pub fn snapshot_info(path: &Path, header: &SnapshotHeader) -> p::SnapshotInfo {
     let size = std::fs::metadata(path).map_or(0, |m| m.len() as i64);
+    let volume = header.volumes.first().map(crate::util::volume_from_json);
+    let volume = volume.unwrap_or_default();
     p::SnapshotInfo {
         path: path.display().to_string(),
         created_at: chrono::DateTime::from_timestamp(header.created_at as i64, 0)
@@ -1317,6 +1328,13 @@ pub fn snapshot_info(path: &Path, header: &SnapshotHeader) -> p::SnapshotInfo {
             .unwrap_or(0),
         file_bytes: size,
         method: saved_method(&header.stats),
+        place: volume.place,
+        service: volume.service,
+        server: if volume.place.away() {
+            sk_core::place::without_user(&volume.remote_path)
+        } else {
+            String::new()
+        },
     }
 }
 

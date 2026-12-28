@@ -1080,12 +1080,35 @@ fn json_of_an_everything_search() {
     let filter = FilterLabel {
         text,
         syntax: FilterSyntax::Everything,
+        drives: &[],
     };
     let mask = found.export_mask();
     let doc: serde_json::Value =
         serde_json::from_str(&export_json(&n, root_of(&n), Some(&mask), filter).unwrap()).unwrap();
     assert_eq!(doc["filter"], text);
     assert_eq!(doc["filter_syntax"], "everything");
+    assert!(doc.get("drives").is_none());
+    // a drive that is not this computer's is named, with where it is
+    let nas = sk_core::volume::VolumeInfo {
+        mount_point: "Z:\\".into(),
+        remote_path: r"\\nas\media".into(),
+        ..Default::default()
+    }
+    .at(sk_core::place::Place::new(
+        sk_protocol::place::PlaceKind::Lan,
+        "SMB",
+    ));
+    let drives = [sk_core::volume::VolumeInfo::default(), nas];
+    let with = FilterLabel {
+        drives: &drives,
+        ..filter
+    };
+    let text = export_json(&n, root_of(&n), Some(&mask), with).unwrap();
+    let doc2: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        doc2["drives"],
+        serde_json::json!([{"path": "Z:\\", "place": "lan", "service": "SMB", "server": r"\\nas\media"}])
+    );
     let names = |v: &serde_json::Value| -> Vec<String> {
         let l = v["children"].as_array().unwrap().iter();
         l.map(|c| c["name"].as_str().unwrap().to_owned()).collect()

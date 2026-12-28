@@ -181,7 +181,7 @@ impl Place {
         let vol = volume::volume_for(&real).ok();
         let home = sk_core::paths::home_dir();
         let kind = match &vol {
-            Some(v) if v.is_remote => Kind::Network,
+            Some(v) if v.is_remote || v.place.away() => Kind::Network,
             Some(v) if volume::is_volume_root(&real, v) && v.is_removable => Kind::Removable,
             Some(v) if volume::is_volume_root(&real, v) => Kind::Volume,
             _ if within(&home, &real) => Kind::Home,

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::base::yes;
 use crate::compare::ChangeKind;
 use crate::macros::str_enum;
+use crate::place::{NodePlace, PlaceKind};
 use crate::validate::{self as v, Validate, ValidationResult};
 
 /// Kinds of basket items: the same five as a change item.
@@ -124,6 +125,9 @@ pub struct BasketItem {
     /// Its name, in the interface language
     #[serde(default)]
     pub plugin_name: String,
+    /// What is known of it when it is not only on this computer; None: nothing to tell
+    #[serde(default)]
+    pub place: Option<NodePlace>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -138,6 +142,15 @@ pub struct BasketVolume {
     /// Where deleted items go (or why they cannot)
     #[serde(default)]
     pub trash_note: String,
+    /// Where its data is: this computer, a server, a cloud service
+    #[serde(default)]
+    pub place: PlaceKind,
+    /// The service or protocol behind it
+    #[serde(default)]
+    pub service: String,
+    /// Its server path
+    #[serde(default)]
+    pub server: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

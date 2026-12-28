@@ -325,6 +325,7 @@ fn ready_of(tree: ChangeTree, scan: &ScanHandle) -> Ready {
         names: Arc::new(NameIndex::new()),
         tags: scan.ctx.tags.clone(),
         trash: Arc::new(TrashCache::new()),
+        places: Arc::new(sk_core::view::places::PlaceCache::new()),
         vocab: RwLock::new(crate::views::current_vocab()),
     });
     let t = tree.clone();
@@ -628,6 +629,7 @@ impl CompareManager {
             node: node_info(nodes, node),
             path: nodes.path_printable(node),
             on_disk,
+            place: sk_core::view::places::facts(nodes, node, None, None),
         })
     }
 

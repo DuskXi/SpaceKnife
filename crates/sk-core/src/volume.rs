@@ -17,9 +17,14 @@
 
 use std::io;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
+use parking_lot::Mutex;
+use sk_protocol::place::PlaceKind;
 use sk_protocol::scan as p;
+
+use crate::place::{self, Place};
 
 /// `msg` (a Chinese message id) in the interface language.
 fn tr(msg: &str) -> String {
@@ -34,22 +39,6 @@ pub const TEXT_WSL_LABEL: &str = "{drive}（Windows 盘）";
 pub const WSL_DRIVE_NOTE: &str =
     "WSL 经 9P 协议访问的 Windows 盘，扫描会非常慢；建议用 Windows 版的 SpaceKnife 扫描";
 
-pub const NETWORK_FS: &[&str] = &[
-    "nfs",
-    "nfs4",
-    "cifs",
-    "smb3",
-    "smbfs",
-    "afpfs",
-    "webdav",
-    "davfs",
-    "9p",
-    "ceph",
-    "glusterfs",
-    "fuse.sshfs",
-    "fuse.rclone",
-    "fuse.gvfsd-fuse",
-];
 pub const PSEUDO_FS: &[&str] = &[
     "proc",
     "sysfs",
@@ -100,23 +89,38 @@ pub struct VolumeInfo {
     pub note: String,
     /// free only for the super-user (ext4 keeps 5 % by default): neither used nor free
     pub reserved: i64,
+    /// where its data is: this computer, a server, a cloud service ([`crate::place`])
+    pub place: PlaceKind,
+    /// the service or protocol behind it ("Google Drive", "SMB")
+    pub service: String,
 }
 
 impl VolumeInfo {
+    /// The volume at a place (its kind and the service behind it).
+    pub fn at(mut self, place: Place) -> VolumeInfo {
+        self.place = place.kind;
+        self.service = place.service;
+        self
+    }
+
     pub fn used(&self) -> i64 {
         (self.total - self.free - self.reserved).max(0)
     }
 
     /// Whether this is a local NTFS volume of a drive letter (`C:\`): MFT scans and the USN journal.
     pub fn is_local_ntfs(&self) -> bool {
+        // a program's drive may call its file system NTFS: there is no $MFT behind it
         !self.is_remote
+            && !self.place.away()
             && self.fs_type.eq_ignore_ascii_case("NTFS")
             && self.mount_point.as_bytes().get(1) == Some(&b':')
     }
 
     /// The protocol model (server `volume_model`): media probed (cached), the system volume marked.
     pub fn to_protocol(&self) -> p::VolumeInfo {
-        let media = if self.reason.is_empty() {
+        let media = if self.place.away() && !self.is_remote {
+            p::MediaName::Virtual // a program's drive: no disk to ask
+        } else if self.reason.is_empty() {
             crate::media::media_of(&self.mount_point, &self.device, self.is_remote)
         } else {
             p::MediaName::Unknown
@@ -140,6 +144,8 @@ impl VolumeInfo {
             reason: self.reason.clone(),
             note: self.note.clone(),
             reserved: self.reserved,
+            place: self.place,
+            service: self.service.clone(),
         }
     }
 }
@@ -170,8 +176,25 @@ pub fn os_message(err: &io::Error) -> String {
 
 // --------------------------------------------------------------------------- public
 
+static FIXED_VOLUMES: Mutex<Option<Vec<VolumeInfo>>> = Mutex::new(None);
+
+/// Tests and demonstrations: this computer's volumes are these (None: the real ones again).
+#[doc(hidden)]
+pub fn set_volumes(volumes: Option<Vec<VolumeInfo>>) {
+    *FIXED_VOLUMES.lock() = volumes;
+}
+
 /// Volume that contains `path`.
 pub fn volume_for(path: &Path) -> io::Result<VolumeInfo> {
+    if let Some(fixed) = &*FIXED_VOLUMES.lock() {
+        let at = norm_key(&path.to_string_lossy());
+        return fixed
+            .iter()
+            .filter(|v| at.starts_with(&norm_key(&v.mount_point)))
+            .max_by_key(|v| v.mount_point.len())
+            .cloned()
+            .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound));
+    }
     #[cfg(windows)]
     {
         win::volume(path)
@@ -191,8 +214,71 @@ pub fn volume_for(path: &Path) -> io::Result<VolumeInfo> {
     }
 }
 
+/// A mount point and what is mounted there ([`mount_places`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MountPlace {
+    pub mount_point: String,
+    pub place: Place,
+    /// the server path, without the user's name
+    pub server: String,
+}
+
+impl MountPlace {
+    pub fn new(mount_point: &str, place: Place, source: &str) -> MountPlace {
+        MountPlace {
+            mount_point: mount_point.to_owned(),
+            server: if place.kind.away() {
+                place::without_user(source)
+            } else {
+                String::new()
+            },
+            place,
+        }
+    }
+}
+
+/// What is mounted where, for the folders a scan met but did not enter (POSIX; elsewhere none:
+/// Windows shows a drive mounted on a folder as a link). Read from the system's table at most
+/// every few seconds; no mount is touched, one whose server is gone does not hold it up.
+pub fn mount_places() -> Arc<Vec<MountPlace>> {
+    static KEPT: Mutex<Option<(Instant, Arc<Vec<MountPlace>>)>> = Mutex::new(None);
+    if let Some(m) = &*FIXED_MOUNTS.lock() {
+        return m.clone();
+    }
+    let mut kept = KEPT.lock();
+    if let Some((at, m)) = &*kept
+        && at.elapsed() < Duration::from_secs(5)
+    {
+        return m.clone();
+    }
+    #[cfg(target_os = "macos")]
+    let found = darwin::places();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let found = linux::places();
+    #[cfg(not(unix))]
+    let found = Vec::new();
+    // unchanged: the same `Arc`, so what was worked out with it stays
+    let found = match &*kept {
+        Some((_, old)) if **old == found => old.clone(),
+        _ => Arc::new(found),
+    };
+    *kept = Some((Instant::now(), found.clone()));
+    found
+}
+
+static FIXED_MOUNTS: Mutex<Option<Arc<Vec<MountPlace>>>> = Mutex::new(None);
+
+/// Tests and demonstrations: what is mounted where (None: this computer's again).
+#[doc(hidden)]
+pub fn set_mount_places(places: Option<Vec<MountPlace>>) {
+    *FIXED_MOUNTS.lock() = places.map(Arc::new);
+}
+
 /// Volumes worth offering on the start page (no pseudo filesystems).
 pub fn list_volumes() -> Vec<VolumeInfo> {
+    if let Some(fixed) = &*FIXED_VOLUMES.lock() {
+        return fixed.clone();
+    }
     #[cfg(windows)]
     {
         win::list()
@@ -220,7 +306,8 @@ mod win {
     use windows_sys::Win32::NetworkManagement::WNet::WNetGetConnectionW;
     use windows_sys::Win32::Storage::FileSystem::{
         GetDiskFreeSpaceExW, GetDiskFreeSpaceW, GetDriveTypeW, GetLogicalDriveStringsW,
-        GetVolumeInformationW, GetVolumePathNameW,
+        GetVolumeInformationW, GetVolumeNameForVolumeMountPointW, GetVolumePathNameW,
+        QueryDosDeviceW,
     };
 
     const DRIVE_REMOVABLE: u32 = 2;
@@ -289,15 +376,18 @@ mod win {
             cluster = if c > 0 { c } else { 4096 };
         }
         let dt = drive_type(root);
+        let fs = if ok {
+            from_wide(&fsname)
+        } else {
+            String::new()
+        };
+        let label = if ok { from_wide(&label) } else { String::new() };
+        let (place, remote_path) = place_of(root, dt == DRIVE_REMOTE, &fs, &label);
         VolumeInfo {
             mount_point: root.to_owned(),
             device: root.trim_end_matches('\\').to_owned(),
-            fs_type: if ok {
-                from_wide(&fsname)
-            } else {
-                String::new()
-            },
-            label: if ok { from_wide(&label) } else { String::new() },
+            fs_type: fs,
+            label,
             total: total as i64,
             free: total_free as i64,
             cluster_size: cluster,
@@ -308,8 +398,89 @@ mod win {
             } else {
                 String::new()
             },
+            remote_path,
             ..Default::default()
         }
+        .at(place)
+    }
+
+    /// The device a name of the system's stands for (`C:` → `\Device\HarddiskVolume3`), or "".
+    fn dos_device(name: &str) -> String {
+        let w = wide(name.as_ref());
+        let mut buf = vec![0u16; 1024];
+        // SAFETY: NUL-terminated name, buffer of the stated size.
+        if unsafe { QueryDosDeviceW(w.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) } == 0 {
+            return String::new();
+        }
+        from_wide(&buf) // the first of a list: what the name stands for now
+    }
+
+    /// The device behind a volume root: a drive letter's, or that of the volume mounted on a folder.
+    fn device_of(root: &str) -> String {
+        let bare = root.trim_end_matches('\\');
+        if bare.len() == 2 && bare.ends_with(':') {
+            return dos_device(bare);
+        }
+        let w = wide(root.as_ref());
+        let mut buf = [0u16; 64];
+        // SAFETY: NUL-terminated path, buffer of the stated size (a volume's name has 49 units).
+        if unsafe { GetVolumeNameForVolumeMountPointW(w.as_ptr(), buf.as_mut_ptr(), 64) } == 0 {
+            return String::new();
+        }
+        let name = from_wide(&buf); // \\?\Volume{…}\
+        dos_device(name.trim_start_matches("\\\\?\\").trim_end_matches('\\'))
+    }
+
+    /// Where a volume's data is ([`place::windows_place`]), and the share when it is one. Asks the
+    /// system's tables only: a drive that is not connected answers as fast as any.
+    fn place_of(root: &str, remote: bool, fs: &str, label: &str) -> (Place, String) {
+        let device = device_of(root);
+        // `subst`: the letter stands for a folder of another drive, or of a share
+        if let Some(target) = device.strip_prefix("\\??\\") {
+            if let Some(share) = target.strip_prefix("UNC\\") {
+                let unc = format!("\\\\{share}");
+                let place = place::windows_place(&place::WinDrive {
+                    remote: true,
+                    unc: &unc,
+                    ..Default::default()
+                });
+                return (place, unc);
+            }
+            let on = target.get(..2).filter(|d| d.ends_with(':'));
+            return match on {
+                Some(d) if !root.starts_with(d) => {
+                    let up = format!("{d}\\");
+                    let there = drive_type(&up) == DRIVE_REMOTE;
+                    let unc = if there {
+                        remote_path(&up)
+                    } else {
+                        String::new()
+                    };
+                    let place = place::windows_place(&place::WinDrive {
+                        remote: there,
+                        device: &dos_device(d),
+                        fs,
+                        label,
+                        unc: &unc,
+                    });
+                    (place, unc)
+                }
+                _ => (Place::local(), String::new()),
+            };
+        }
+        let unc = match (remote, root.starts_with("\\\\")) {
+            (true, true) => root.trim_end_matches('\\').to_owned(),
+            (true, false) => remote_path(root),
+            _ => String::new(),
+        };
+        let place = place::windows_place(&place::WinDrive {
+            remote,
+            device: &device,
+            fs,
+            label,
+            unc: &unc,
+        });
+        (place, unc)
     }
 
     /// `\\server\share` behind a mapped drive letter, or "".
@@ -365,6 +536,7 @@ mod win {
                         reason,
                         ..Default::default()
                     }
+                    .at(place_of(&root, dt == DRIVE_REMOTE, "", "").0)
                 }
             };
             if vol.total == 0 && vol.reason.is_empty() {
@@ -509,8 +681,9 @@ pub fn volume_from_statvfs(
     mount_point: &str,
     fs_type: &str,
     source: &str,
-    remote: bool,
+    place: Place,
 ) -> VolumeInfo {
+    let remote = is_remote(fs_type, &place);
     let frsize = if st.frsize > 0 { st.frsize } else { st.bsize } as i64;
     let base = mount_point.trim_end_matches('/');
     let label = base.rsplit('/').next().unwrap_or("");
@@ -532,13 +705,34 @@ pub fn volume_from_statvfs(
             .iter()
             .any(|p| mount_point.starts_with(p)),
         dev,
-        remote_path: if remote {
-            source.to_owned()
+        remote_path: if remote || place.kind.away() {
+            place::without_user(source)
         } else {
             String::new()
         },
         ..Default::default()
     }
+    .at(place)
+}
+
+/// Whether the system treats a mount as a network one (polled for changes, no disk behind it).
+fn is_remote(fs_type: &str, place: &Place) -> bool {
+    place::linux_remote(fs_type, place)
+}
+
+/// [`place::linux_place`] of a mount (a Windows drive seen from WSL is one of this computer's).
+pub fn place_of_mount(m: &Mount, wsl: bool) -> Place {
+    let windows = wsl && (!wsl_drive(m).is_empty() || m.fs_type == "virtiofs");
+    place::linux_place(&m.fs_type, &m.source, windows)
+}
+
+/// [`mount_places`] from Linux' mounts.
+pub fn mount_places_from(mounts: &[Mount], wsl: bool) -> Vec<MountPlace> {
+    mounts
+        .iter()
+        .filter(|m| !PSEUDO_FS.contains(&m.fs_type.as_str()))
+        .map(|m| MountPlace::new(&m.mount_point, place_of_mount(m, wsl), &m.source))
+        .collect()
 }
 
 /// The Linux volume list from mounts (pure: `probe` makes a volume of a mount).
@@ -601,7 +795,7 @@ mod posix {
         mount_point: &str,
         fs_type: &str,
         source: &str,
-        remote: bool,
+        place: Place,
     ) -> io::Result<VolumeInfo> {
         let st = statvfs(path)?;
         let dev = std::fs::metadata(path)?.dev();
@@ -611,7 +805,7 @@ mod posix {
             mount_point,
             fs_type,
             source,
-            remote,
+            place,
         ))
     }
 
@@ -669,25 +863,31 @@ mod linux {
         match best {
             None => {
                 let point = posix::mount_point_by_dev(&real)?;
-                posix::from_statvfs(&real, &point, "", "", false)
+                posix::from_statvfs(&real, &point, "", "", Place::local())
             }
             Some(m) => {
-                let remote = NETWORK_FS.contains(&m.fs_type.as_str());
-                let vol =
-                    posix::from_statvfs(&real, &m.mount_point, &m.fs_type, &m.source, remote)?;
-                Ok(wsl_marked(&m, vol, in_wsl()))
+                let wsl = in_wsl();
+                // GNOME mounts every server below one FUSE mount: the folder there says which
+                let place = place::gvfs_place(&real_s).unwrap_or_else(|| place_of_mount(&m, wsl));
+                let vol = posix::from_statvfs(&real, &m.mount_point, &m.fs_type, &m.source, place)?;
+                Ok(wsl_marked(&m, vol, wsl))
             }
         }
     }
 
+    pub(super) fn places() -> Vec<MountPlace> {
+        mount_places_from(&mounts(), in_wsl())
+    }
+
     pub(super) fn list() -> Vec<VolumeInfo> {
-        linux_list_from(&mounts(), in_wsl(), |m| {
+        let wsl = in_wsl();
+        linux_list_from(&mounts(), wsl, |m| {
             posix::from_statvfs(
                 Path::new(&m.mount_point),
                 &m.mount_point,
                 &m.fs_type,
                 &m.source,
-                NETWORK_FS.contains(&m.fs_type.as_str()),
+                place_of_mount(m, wsl),
             )
         })
     }
@@ -716,24 +916,49 @@ mod darwin {
             .into_owned()
     }
 
-    /// (fs type, mount point, source, is_local) via statfs(2).
-    fn statfs(path: &Path) -> Option<(String, String, String, bool)> {
+    /// The file system holding `path`, via statfs(2).
+    fn statfs(path: &Path) -> Option<Entry> {
         let c = CString::new(path.as_os_str().as_bytes()).ok()?;
         // SAFETY: zeroed POD out struct.
         let mut st: libc::statfs = unsafe { std::mem::zeroed() };
         if unsafe { libc::statfs(c.as_ptr(), &mut st) } != 0 {
             return None;
         }
-        Some((
+        Some(entry(&st))
+    }
+
+    /// Mount point of every mounted file system.
+    pub(crate) fn mounts() -> Vec<String> {
+        table().into_iter().map(|m| m.1).collect()
+    }
+
+    pub(super) fn places() -> Vec<MountPlace> {
+        // the system's own parts of the disk (/System/Volumes/VM, …) are no drives to tell about
+        table()
+            .into_iter()
+            .filter(|(fs, point, ..)| {
+                !matches!(fs.as_str(), "devfs" | "autofs") && !point.starts_with("/System/Volumes/")
+            })
+            .map(|(fs, point, source, local)| {
+                MountPlace::new(&point, place::darwin_place(&fs, &source, local), &source)
+            })
+            .collect()
+    }
+
+    /// (fs type, mount point, source, is_local)
+    type Entry = (String, String, String, bool);
+
+    fn entry(st: &libc::statfs) -> Entry {
+        (
             cstr(&st.f_fstypename),
             cstr(&st.f_mntonname),
             cstr(&st.f_mntfromname),
             st.f_flags & MNT_LOCAL != 0,
-        ))
+        )
     }
 
-    /// Mount point of every mounted file system (getfsstat(2)).
-    pub(crate) fn mounts() -> Vec<String> {
+    /// Every mounted file system (getfsstat(2), without asking servers).
+    fn table() -> Vec<Entry> {
         for _ in 0..3 {
             // SAFETY: a NULL buffer asks for the count.
             let count = unsafe { libc::getfsstat(std::ptr::null_mut(), 0, MNT_NOWAIT) };
@@ -746,10 +971,7 @@ mod darwin {
             let bytes = (cap * std::mem::size_of::<libc::statfs>()) as libc::c_int;
             let got = unsafe { libc::getfsstat(buf.as_mut_ptr(), bytes, MNT_NOWAIT) };
             if got >= 0 && (got as usize) < cap {
-                return buf[..got as usize]
-                    .iter()
-                    .map(|s| cstr(&s.f_mntonname))
-                    .collect();
+                return buf[..got as usize].iter().map(entry).collect();
             }
         }
         Vec::new()
@@ -758,12 +980,15 @@ mod darwin {
     pub(super) fn volume(path: &Path) -> io::Result<VolumeInfo> {
         let Some((fs, mut point, source, local)) = statfs(path) else {
             let point = posix::mount_point_by_dev(path)?;
-            return posix::from_statvfs(path, &point, "", "", false);
+            return posix::from_statvfs(path, &point, "", "", Place::local());
         };
         if point == DARWIN_DATA {
             point = "/".into();
         }
-        posix::from_statvfs(path, &point, &fs, &source, !local)
+        let place = place::darwin_place(&fs, &source, local);
+        let mut vol = posix::from_statvfs(path, &point, &fs, &source, place)?;
+        vol.is_remote = !local;
+        Ok(vol)
     }
 
     pub(super) fn list() -> Vec<VolumeInfo> {
@@ -1015,7 +1240,8 @@ mod tests {
     }
 
     fn fake(m: &Mount) -> io::Result<VolumeInfo> {
-        let remote = NETWORK_FS.contains(&m.fs_type.as_str());
+        let place = place_of_mount(m, true);
+        let remote = is_remote(&m.fs_type, &place);
         Ok(VolumeInfo {
             mount_point: m.mount_point.clone(),
             device: m.source.clone(),
@@ -1031,7 +1257,8 @@ mod tests {
                 String::new()
             },
             ..Default::default()
-        })
+        }
+        .at(place))
     }
 
     #[test]
@@ -1052,6 +1279,12 @@ mod tests {
                 assert_eq!(c.label, tr(TEXT_WSL_LABEL).replace("{drive}", "C:"));
                 assert_eq!(c.note, tr(WSL_DRIVE_NOTE));
                 assert!(c.is_remote && c.remote_path.is_empty());
+                assert_eq!(c.place, PlaceKind::Local); // slow to reach, but on this computer
+                let nas = listed
+                    .iter()
+                    .find(|v| v.mount_point == "/srv/share")
+                    .unwrap();
+                assert_eq!((nas.place, nas.service.as_str()), (PlaceKind::Lan, "NFS"));
                 assert!(
                     listed
                         .iter()
@@ -1063,6 +1296,59 @@ mod tests {
                 assert!(listed.iter().all(|v| v.note.is_empty()));
             }
         }
+    }
+
+    /// What a scan of `/` meets: from the text of mountinfo to the places.
+    #[test]
+    fn mounts_say_where_their_data_is() {
+        let text = "\
+21 1 8:2 / / rw,relatime shared:1 - ext4 /dev/sda2 rw
+22 21 0:20 / /proc rw - proc proc rw
+30 21 0:45 / /mnt/nas rw,relatime - cifs //lenny@nas/media rw,username=lenny
+31 21 0:46 / /mnt/my\\040drive rw - fuse.rclone gdrive:Photos rw
+32 21 0:47 / /mnt/pool rw - fuse.mergerfs /mnt/d1:/mnt/d2 rw
+33 21 8:17 / /media/lenny/USB rw - fuseblk /dev/sdb1 rw
+34 21 0:48 / /mnt/app rw - fuse.somefs somefs rw
+35 21 0:49 / /mnt/work rw - vboxsf work rw
+";
+        let places = mount_places_from(&parse_mountinfo(text), false);
+        let got: Vec<(&str, PlaceKind, &str, &str)> = places
+            .iter()
+            .map(|m| {
+                (
+                    m.mount_point.as_str(),
+                    m.place.kind,
+                    m.place.service.as_str(),
+                    m.server.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("/", PlaceKind::Local, "", ""),
+                ("/mnt/nas", PlaceKind::Lan, "SMB", "//nas/media"), // without the user
+                ("/mnt/my drive", PlaceKind::Cloud, "rclone", "gdrive:Photos"),
+                ("/mnt/pool", PlaceKind::Local, "", ""),
+                ("/media/lenny/USB", PlaceKind::Local, "", ""),
+                ("/mnt/app", PlaceKind::Other, "", "somefs"),
+                ("/mnt/work", PlaceKind::Host, "", "work"),
+            ]
+        );
+    }
+
+    /// A program's drive that calls its file system NTFS has no $MFT and no USN journal.
+    #[test]
+    fn only_this_computers_ntfs_is_read_whole() {
+        let mut v = VolumeInfo {
+            mount_point: "C:\\".into(),
+            fs_type: "NTFS".into(),
+            ..Default::default()
+        };
+        assert!(v.is_local_ntfs());
+        v = v.at(Place::new(PlaceKind::Other, ""));
+        assert!(!v.is_local_ntfs());
+        assert_eq!(v.to_protocol().media, p::MediaName::Virtual);
     }
 
     #[test]
@@ -1082,7 +1368,7 @@ mod tests {
             bfree: 800,
             bavail: 750,
         };
-        let v = volume_from_statvfs(st, 1, "/", "ext4", "/dev/sda1", false);
+        let v = volume_from_statvfs(st, 1, "/", "ext4", "/dev/sda1", Place::local());
         assert_eq!(
             (v.total, v.free, v.reserved, v.used()),
             (1000 * 4096, 750 * 4096, 50 * 4096, 200 * 4096)

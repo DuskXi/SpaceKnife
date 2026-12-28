@@ -68,6 +68,9 @@ pub struct BasketItem {
     pub size: i64,
     pub files: i64,
     pub dirs: i64,
+    /// files in it whose contents are only online, and their bytes that are not here
+    pub online_files: i64,
+    pub online_bytes: i64,
     /// mount point of the volume holding it
     pub volume: String,
     /// the scan root it was found under
@@ -122,6 +125,7 @@ impl BasketItem {
             rev: self.rev as i64,
             plugin: self.plugin.clone(),
             plugin_name: String::new(), // the server knows it
+            place: None,                // and this
         }
     }
 }
@@ -202,6 +206,9 @@ struct Measure {
     link_alloc: Vec<i64>,
     nlink: Vec<i64>,
     member_sizes: Vec<i64>,
+    /// files whose contents are only online, and their bytes that are not here
+    online_files: i64,
+    online_bytes: i64,
     /// one item (Windows): the longest path below it, in UTF-16 units after its own
     longest: Option<usize>,
 }
@@ -218,6 +225,8 @@ impl Measure {
             link_alloc: cat(&a.link_alloc, &b.link_alloc),
             nlink: cat(&a.nlink, &b.nlink),
             member_sizes: cat(&a.member_sizes, &b.member_sizes),
+            online_files: a.online_files + b.online_files,
+            online_bytes: a.online_bytes + b.online_bytes,
             longest: None,
         }
     }
@@ -525,6 +534,10 @@ fn measure(nodes: &Nodes, ids: &[NodeId], members: bool) -> Measure {
         let ino = ino_key(nodes.ino(i));
         let linked = kind == Kind::File && nlink > 1 && ino != 0 && !cloud;
         let alloc = nodes.alloc(i);
+        if cloud && kind == Kind::File {
+            out.online_files += 1;
+            out.online_bytes += (nodes.size(i) - alloc).max(0);
+        }
         if counted && (cloud || linked) {
             // a placeholder frees nothing locally; links are counted by the basket-wide pass
             out.base -= alloc;
@@ -1294,6 +1307,8 @@ impl Inner {
             size: 0,
             files: 0,
             dirs: 0,
+            online_files: 0,
+            online_bytes: 0,
             volume: self.volume(nodes, id),
             root: root_path(nodes, id),
             status: ItemStatus::Ready,
@@ -1488,6 +1503,8 @@ impl Inner {
                     size: 0,
                     files: 0,
                     dirs: 0,
+                    online_files: 0,
+                    online_bytes: 0,
                     volume: volume.to_string(),
                     root: root.to_string(),
                     status: ItemStatus::Ready,
@@ -1702,6 +1719,8 @@ impl Inner {
             e.item.size = e.measure.size;
             e.item.files = e.measure.files;
             e.item.dirs = e.measure.dirs;
+            e.item.online_files = e.measure.online_files;
+            e.item.online_bytes = e.measure.online_bytes;
             e.link_note = if short[i] > 0 && live {
                 if e.item.kind == ChangeKind::File {
                     fill(text("links_file"), &[("count", lacking[i].into())])
