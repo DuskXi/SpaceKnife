@@ -24,7 +24,6 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vu
 import Icon from "@/components/ui/Icon.vue";
 import { fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
-import { call } from "@/state/actions";
 import { get, patchView, useApp } from "@/state/store";
 import { scaled } from "@/visual/hit";
 import { type NotePlace, placeNote } from "@/visual/marks";
@@ -50,29 +49,28 @@ const list = computed(() => {
   const { set } = props.about;
   return set.marks.some((m) => m.badge || m.ring) ? set.marks.slice(0, NAMED) : [];
 });
-const names = shallowRef<Record<number, { name: string; size: string }>>({});
-const nodes = computed(() => (list.value.length ? props.about.said.nodes.slice(0, 20) : []));
-watch(
-  [() => nodes.value.join(), () => props.about.said.generation],
-  async () => {
-    const scan_id = get().views[props.viewId]?.state.scan_id;
-    if (!scan_id || !nodes.value.length) return;
-    const found = await Promise.all(nodes.value.map((node) => call("tree.node", { scan_id, node }).catch(() => null)));
-    names.value = Object.fromEntries(found.flatMap((r) => (r ? [[r.node.id, { name: r.node.name || r.path, size: fmtSize(r.node.alloc) }]] : [])));
-  },
-  { immediate: true },
+const legend = computed(() =>
+  list.value.map((m) => {
+    const is = props.about.said.about?.[m.no - 1];
+    return { no: m.no, badge: !!m.badge, name: is?.name, size: is && fmtSize(is.size) };
+  }),
 );
-const legend = computed(() => list.value.map((m) => ({ no: m.no, badge: !!m.badge, ...names.value[props.about.said.nodes[m.no - 1]!] })));
 const rest = computed(() => props.about.set.marks.length - list.value.length);
 
 // ------------------------------------------------------------------ where it stands
 
+/** the room it was last placed in */
+let room = "";
 function put(): void {
   const [e, c] = [layer.value, card.value];
   const { set, w, h, said } = props.about;
-  if (!e || !c || !e.clientWidth || (list.value.length && !Object.keys(names.value).length)) return;
+  if (!e || !c || !e.clientWidth || (list.value.length && !said.about)) return;
   const k = e.clientWidth / w;
   const at = e.getBoundingClientRect();
+  // it is read there: another picture is no reason to go elsewhere, another room is
+  const was = room;
+  room = `${e.clientWidth} ${h * k} ${panel.value}`;
+  const stay = room === was;
   const floats = [...document.querySelectorAll(".floater, .inspector-open")].map((x) => x.getBoundingClientRect()).filter((r) => r.width > 0);
   place.value = placeNote({
     w: e.clientWidth,
@@ -90,12 +88,13 @@ function put(): void {
     panel: panel.value,
     drawn: props.about.drawn && ((p) => props.about.drawn!({ x: p.x / k, y: p.y / k })),
     last: place.value,
+    stay,
   });
   const v = get().views[props.viewId];
-  if (v?.marks === said && v.noted !== !!place.value) patchView(props.viewId, { noted: !!place.value });
+  if (v?.marks?.places === said.places && v.noted !== !!place.value) patchView(props.viewId, { noted: !!place.value });
 }
-watch(() => props.about.said, () => (place.value = null));
-watch([() => props.about, names, panel], put, { flush: "post" });
+watch(() => props.about.said.places, () => (place.value = null));
+watch([() => props.about, panel], put, { flush: "post" });
 let sizes: ResizeObserver | null = null;
 onMounted(() => {
   put();

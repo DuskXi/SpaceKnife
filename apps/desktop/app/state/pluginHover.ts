@@ -75,7 +75,6 @@ function may(h: PluginHover): boolean {
   const tab = activeTab(s);
   if (!pluginInSight(s) || pointerHere || theirs) return false;
   if (tab.kind !== "scan" || tab.compare || focusedViewId(s) !== h.view_id) return false;
-  if (s.views[h.view_id]?.info?.generation !== h.generation) return false;
   return !s.paletteOpen && !s.menu && !document.querySelector(".modal-back, .menu, .ctxmenu");
 }
 
@@ -113,11 +112,20 @@ function label(i: PluginHover["inside"][number], levels: number): string | undef
   return i.level > levels ? t("{it}（在第 {level} 层，现在显示 {levels} 层）", { it, level: i.level, levels }) : it;
 }
 
-/** `sk.view.hover` of a plugin's page. */
+/** What is lit is of a tree that has changed since: other numbers for all of it, or for some of that. */
+function outdated(viewId: string): boolean {
+  const { hint, info, frame } = get().views[viewId] ?? {};
+  return !!hint && "nodes" in hint && (hint.generation !== info?.generation || hint.nodes.some((k) => frame?.rowOf(k) === -1));
+}
+
+/** `sk.view.hover` of a plugin's page. What is lit stays through a file change: an answer for the
+ *  numbering before is drawn where that picture had it (components/visual/Host.vue), and while the
+ *  same is looked for again in the tree numbered anew, it isn't taken back. */
 export async function hoverForPlugin(ev: PluginAskEvent, name: string): Promise<void> {
   const h = ev.hover;
   if (!h?.view_id) return endHover();
   const ok = may(h);
+  if (ok && h.finding && lit === h.view_id && outdated(h.view_id)) return;
   const inside = h.inside.map((i) => ({ node: i.key, part: i.part, label: label(i, h.levels) }));
   const what: Hint = { generation: h.generation, nodes: h.nodes, inside, special: (h.special || undefined) as "free" | undefined, color: h.color || undefined, by: name, says: words(h, name) };
   if (!ok) endHover();
