@@ -32,7 +32,7 @@ import { inside, percent, signed, CLASS_NAMES, SPAN_NAMES, AGES } from "./charts
 import { isGone } from "./gone.js";
 import { isLost, lookFor } from "./lost.js";
 import { empty, notesOf } from "./mend.js";
-import { DESIGN, designOnly, designTool, MARKS, readDesign } from "./reading.js";
+import { DESIGN, designOnly, designTool, LOOSE, MARKS, readDesign } from "./reading.js";
 
 export { DESIGN, designOnly, designTool };
 /** How a chart is drawn, as it is kept with a conversation ("capacity" is called drive now). */
@@ -368,58 +368,38 @@ async function over(d, { ask, mark, path, query, files, older, now }) {
 
 // ------------------------------------------------------------------ as it was told
 
-/** What the user reads in a panel, for `check`: its sizes and shares as they are written, and every
- *  number in its names. */
-function writtenIn(p) {
-  const tight = (x) => x.normalize("NFKC").replace(/[\s,]/g, "").toUpperCase();
-  const lines = linesOfPanel(p);
-  const sizes = new Set([p.total != null && amount(p, p.total), p.undrawn && amount(p, p.undrawn), freed(p) != null && amount(p, freed(p)), ...lines.flatMap((l) => [l.value, l.share, ...(l.row?.cells ?? []).map((v) => amount(p, v))])].filter(Boolean).map(tight));
+/** The numbers of a panel, for `check`: sizes in bytes, shares in percent, how many there are of something,
+ *  and every number in its names. What the model only guessed is none of them. */
+function numbersIn(p) {
+  const lines = linesOfPanel(p).filter((l) => !l.row?.est);
+  const amounts = [p.total, p.undrawn, freed(p), ...lines.flatMap((l) => [l.bytes, ...(l.row?.cells ?? [])])].filter((x) => Number.isFinite(x) && x !== 0).map(Math.abs);
   const names = [...p.rows.flatMap((r) => [!r.named && r.name, r.path, r.query, ...(r.members ?? []).map((m) => m.path)]), ...p.from.flatMap((f) => [f.path, f.query]), ...(p.columns ?? [])].filter(Boolean);
-  return { sizes, numbers: new Set(names.flatMap((x) => tight(x).match(/\d+(?:\.\d+)?/g) ?? []).flatMap((x) => [x, String(Number(x))])) }; // (07 is 7, in a month)
+  const digits = names.flatMap((x) => x.normalize("NFKC").replace(/[\s,]/g, "").match(/\d+(?:\.\d+)?/g) ?? []);
+  return {
+    sizes: p.measure === "files" ? [] : amounts,
+    shares: p.total > 0 ? lines.filter((l) => l.share).map((l) => (100 * Math.abs(l.bytes)) / p.total) : [],
+    counts: new Set([...(p.measure === "files" ? amounts : []), p.rows.length, p.cut?.of, ...p.rows.flatMap((r) => [r.count, r.members?.length])].filter((x) => x > 0)),
+    digits: new Set(digits.flatMap((x) => [x, String(Number(x))])), // (07 is 7, in a month)
+  };
 }
 
 /** Numbers in words that say how much: "九成", "三百天", "half". */
 const HOW_MUCH = /百分之|分之|一半|大半|过半|翻[了一两几]*番|[零〇一二三四五六七八九十百千万亿两几]+(?:点[零一二三四五六七八九]+)?\s*(?:成|倍|折|[TGMK]B?(?![a-z]))|[三四五六七八九十百千万亿]+\s*(?:天|年|个月|个|项|份|次)|\b(?:half|twice|double|triple|dozens?|hundreds?|thousands?|millions?|billions?|per ?cent)\b/i;
 
 const UNITS = { B: 1, KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 };
-/** Every number the program gave in a conversation: `{ bytes, plain }`. Only what are numbers in its
- *  answers, and what was drawn from them: never a name with digits in it. */
-export function given(messages) {
-  const out = new Set();
-  const walk = (x) => {
-    if (typeof x === "number" && Number.isFinite(x)) out.add(x);
-    else if (x && typeof x === "object") Object.values(x).forEach(walk);
-  };
-  for (const m of messages) {
-    if (m.role !== "tool") continue;
-    if (m.chart) walk(m.chart.panels ?? m.chart.rows);
-    if (!m.ok || m.chart) continue;
-    try {
-      walk(JSON.parse(m.text));
-    } catch {}
-  }
-  return out;
-}
-
-/** What the model wrote on a chart may repeat a number that stands there, or one the program gave before in
- *  this conversation, rounded as it is written; any other is none of the program's: people would read it
- *  as measured. */
-function check(text, panels, problems, known = null) {
+/** What the model wrote on a chart may repeat a number that stands there, rounded as it is written: a size a
+ *  size, a share a share, a count a count. Any other is not of this chart, though it may be true of
+ *  something else: people would read it as measured. */
+function check(text, panels, problems) {
   const plain = text.normalize("NFKC");
   const no = (what) => problems.push(`${JSON.stringify(what)} in ${JSON.stringify(text)} is no number of this chart: leave numbers out of titles, names and notes, the chart shows them`);
-  const shown = panels.map(writtenIn);
-  const told = (n, unit) => {
-    if (!known) return false;
-    const [value, half] = [Number(n), 0.5 * 10 ** -(n.split(".")[1]?.length ?? 0)];
-    const one = UNITS[unit] ?? 1;
-    for (const x of known) if (Math.abs(Math.abs(x) / one - value) <= half * (1 + 1e-9) && (unit || Number.isInteger(value) === Number.isInteger(x))) return true;
-    return false;
-  };
+  const shown = panels.map(numbersIn);
   for (const [all, digits, unit] of plain.matchAll(/(\d[\d,]*(?:\.\d+)?)\s*([TGMK]i?B|[TGMK](?![a-z])|%|倍|成|折|[x×](?![a-z0-9]))?/gi)) {
     const n = digits.replaceAll(",", "");
     const u = unit?.toUpperCase().replace("IB", "B").replace(/^([TGMK])$/, "$1B");
-    if (shown.some((s) => (u ? s.sizes.has(n + u) : s.numbers.has(n)))) continue;
-    if (!u || u === "%" || UNITS[u] ? told(n, u === "%" ? "" : u) : false) continue;
+    const [value, half] = [Number(n), 0.5 * 10 ** -(n.split(".")[1]?.length ?? 0) * (1 + 1e-9)];
+    const near = (list, one = 1) => list.some((x) => Math.abs(x / one - value) <= half);
+    if (shown.some((s) => (UNITS[u] ? near(s.sizes, UNITS[u]) : u === "%" ? near(s.shares) : !u && (s.counts.has(value) || s.digits.has(n))))) continue;
     no(all.trim());
   }
   const word = HOW_MUCH.exec(plain);
@@ -438,7 +418,7 @@ const worth = (left, total) => left > total / 2000;
 
 /** @param p a panel as reading.js read it; `p.fixed` becomes the panel as it could be drawn, when it can't
  *  @param said what was done to it: `{ ignored, read }`, in words for the model */
-async function panel(p, ask, { scan_id, now, folders = true, several = false, strict = false, known = null }, problems, said) {
+async function panel(p, ask, { scan_id, now, folders = true, several = false, strict = false }, problems, said) {
   let mark = p.mark === "drive" ? "capacity" : p.mark;
   p.fixed = null;
   const wrong = (text, fix = null) => {
@@ -459,7 +439,9 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
     // never what could be cleaned up, whatever a row says
     const top = (await ask("describe", { top: 1 })).path;
     const all = (d) => d.from === "total" && !d.query && !d.paths && (!d.path || samePath(d.path, top) || within(top, d.path));
-    if (data.some(all)) said.ignored.push("the row of the whole drive: SpaceKnife shows other used space itself");
+    // (one that is called something else is no such row: which folder it is of has to be said)
+    data.filter((d) => all(d) && d[LOOSE] && !callsIt(top, d.name)).forEach((d) => skipped.push({ name: d.name, why: unsaid(d) }));
+    if (data.some((d) => all(d) && !(d[LOOSE] && !callsIt(top, d.name)))) said.ignored.push("the row of the whole drive: SpaceKnife shows other used space itself");
     data = data.filter((d) => !all(d));
   }
   if (!data.length && !(mark === "capacity" && (p.rest || p.data.length))) return wrong(skipped.length ? skipped.map((x) => x.why).join("; ") : "a panel needs data", (c) => (c.data.length ? c : null));
@@ -470,6 +452,7 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
   for (let d of data) {
     const was = d;
     try {
+      if (d[LOOSE] && !callsIt((await ask("describe", { top: 1 })).path, d.name)) throw new Error(unsaid(d));
       if (d.path || d.paths) d = await present(d, ask, said);
       got.push({ d: { ...d, was, minus: mark === "waterfall" ? got.length > 0 : d.could_go === true }, ...(await source(d, ask, { mark, measure, scan_id, now })) });
     } catch (e) {
@@ -480,7 +463,9 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
       if (mark === "waterfall" && !got.length) break;
     }
   }
-  if (bad.length && (!got.length || (mark === "waterfall" && bad[0] === data[0]))) return wrong(skipped.map((x) => x.why).join("; "), less(bad));
+  // (a waterfall can start with the whole scan, but under its own name)
+  const start = mark === "waterfall" && bad[0] === data[0] && data[0]?.[LOOSE] ? (c) => (c.data.length > 1 ? { ...c, data: [{ from: "total" }, ...c.data.slice(1)] } : null) : null;
+  if (bad.length && (!got.length || (mark === "waterfall" && bad[0] === data[0]))) return wrong(skipped.map((x) => x.why).join("; "), start ?? less(bad));
   const one = got.length === 1 ? got[0] : null;
   const change = !!one?.change;
   const out = { mark, title: words(p.title), measure: change ? "change" : measure, ...(one?.axis && { axis: one.axis }), from: got.map((g) => ({ from: g.d.from, path: g.under, ...(g.packs && { packs: true }), ...(g.d.query && { query: words(g.d.query, 200) }) })), grouped: false, estimated: false };
@@ -715,9 +700,20 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
     return { ...r, ...(all.length && { members: all.slice(0, KEPT), count: r.count ?? all.length }) };
   });
   if (skipped.length) (out.skipped = skipped.map((x) => words(x.name, 60)).filter(Boolean)), said.skipped.push(...skipped.map((x) => `${x.name ? `${JSON.stringify(x.name)}: ` : ""}${x.why}`));
-  if (strict) for (const text of [out.title, ...out.rows.flatMap((r) => [r.say, r.named && !r.query && r.name])]) text && check(text, [out], problems, known);
-  else mute(out, said, known);
+  if (strict) for (const text of [out.title, ...out.rows.flatMap((r) => [r.say, r.named && !r.query && r.name])]) text && check(text, [out], problems);
+  else mute(out, said);
   return out;
+}
+
+const unsaid = (d) => `the total called ${JSON.stringify(d.name)} doesn't say which folder it is of: give its path, paths or query`;
+
+/** Words for all of it, which say nothing about what it is. */
+const ALL = /全部|整个|所有|总共|总计|合计|总量|一共|现在|当前|目前|整块|占用|空间|大小|磁盘|硬盘|盘|文件夹|目录|扫描|的|在|用|\b(?:the|whole|entire|all|everything|total|now|current|currently|today|before|used|space|size|drive|disk|folder|directory|scan|of|in|on|it|is|this)\b/gi;
+/** Whether a name means the whole of a scan, whose top is `top`: it says just that, or calls it by its name. */
+export function callsIt(top, name) {
+  const bare = (x) => x.normalize("NFKC").toLowerCase().replace(/[\s\\/:"'()（）「」“”,，.。、·-]/g, "");
+  const left = bare(name.replace(ALL, " "));
+  return !left || [top, lastOf(top)].some((x) => bare(x) === left || bare(x) === bare(name));
 }
 
 /** A row whose places are there, or could be found, written as the program writes them. */
@@ -739,11 +735,11 @@ async function present(d, ask, said) {
 
 /** Takes away what the model wrote on a panel where it has a number that isn't there: its chart is right,
  *  its words are not. The plugin's own stand there then. */
-function mute(p, said, known) {
+function mute(p, said) {
   const false_ = (text) => {
     const found = [];
-    if (text) check(text, [p], found, known);
-    if (found.length) said.ignored.push(`${JSON.stringify(text)}, words with a number SpaceKnife never gave`);
+    if (text) check(text, [p], found);
+    if (found.length) said.ignored.push(`${JSON.stringify(text)}, words with a number that isn't in this chart`);
     return found.length > 0;
   };
   if (false_(p.title)) p.title = "";
@@ -828,9 +824,8 @@ const keyOf = (p) => JSON.stringify([p.mark, p.data, p.groups ?? null, p.columns
  *  the model's words that isn't in the chart is a reason to fail; with one, those words are left out.
  *  `folders`: false refuses a chart of nothing but the folders and their sizes. `there`: the panels that
  *  were drawn before (`keyOf`), which are not drawn again; those of this one are added. `notes`: gets
- *  what was done to the call: `{ ignored, read_as, rows_left_out }`. `known`: the numbers the program gave
- *  before (`given`). */
-export async function design(args, { signal, now = Date.now() / 1000, missing = null, folders = true, there = new Set(), notes = {}, known = null } = {}) {
+ *  what was done to the call: `{ ignored, read_as, rows_left_out }`. */
+export async function design(args, { signal, now = Date.now() / 1000, missing = null, folders = true, there = new Set(), notes = {} } = {}) {
   const read = readDesign(args);
   const said = { ignored: read.ignored, read: read.read, skipped: [...read.unused] };
   const { scan_id, panels } = read;
@@ -853,7 +848,7 @@ export async function design(args, { signal, now = Date.now() / 1000, missing = 
   for (const [i, p] of panels.entries()) {
     if (there.has(keyOf(p))) continue;
     const wrong = [];
-    const made = await panel(p, ask, { scan_id, now, folders, several: panels.length > 1, strict: !missing, known }, wrong, said);
+    const made = await panel(p, ask, { scan_id, now, folders, several: panels.length > 1, strict: !missing }, wrong, said);
     if (made && !wrong.length) {
       out.push(made);
       fixed.push(p.clear);
@@ -868,8 +863,8 @@ export async function design(args, { signal, now = Date.now() / 1000, missing = 
   if (missing && out.length) problems.length = 0;
   let title = words(read.title) || words(panels[0]?.title);
   const false_ = [];
-  if (title) check(title, out, false_, known);
-  if (false_.length && missing) said.ignored.push(`the title ${JSON.stringify(title)}: it has a number SpaceKnife never gave, so the chart has a title of its own`), (title = "");
+  if (title) check(title, out, false_);
+  if (false_.length && missing) said.ignored.push(`the title ${JSON.stringify(title)}: it has a number that isn't in the chart, so the chart has a title of its own`), (title = "");
   else problems.push(...false_);
   if (problems.length) fail(problems, fixed);
   title ||= nameOfPanel(out[0]);

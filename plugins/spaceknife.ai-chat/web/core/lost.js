@@ -57,8 +57,8 @@ export async function lookFor(path, ask) {
     const up = at.slice(0, cut);
     at = win && /^[A-Za-z]:$/.test(up) ? `${up}\\` : up || "/";
   }
-  if (!here && top) (here = await list(top)), names.splice(0, names.length, nameOf(wanted));
-  if (!here) return { words: `There is no ${JSON.stringify(path)} in this scan.`, nearest: null, there: [] };
+  // (a folder of the same name somewhere else is another folder)
+  if (!here) return { words: `There is no ${JSON.stringify(path)} in this scan${top ? `, nor any folder around it: this is a scan of ${JSON.stringify(top)}` : ""}.`, nearest: top, there: [] };
   // … and down again, as long as just one thing there has that name
   let found = here.path;
   while (names.length) {

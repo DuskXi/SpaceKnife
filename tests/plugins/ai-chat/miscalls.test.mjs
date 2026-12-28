@@ -178,9 +178,7 @@ const OTHERS = {
   describe: { scan_id: "s1", path: `${D}\\envs`, top: 3 },
   find: { scan_id: "s1", query: "*.ckpt", limit: 20 },
   cleanup_candidates: { scan_id: "s1", limit: 10 },
-  stage_for_deletion: { scan_id: "s1", paths: [`${D}\\envs`] },
-  scan: { paths: ["D:\\"] },
-  show: { path: `${D}\\runs`, highlight: [`${D}\\envs`], visual: "flame", depth: 4 },
+  compare_folders: { left_scan_id: "s1", left_path: `${D}\\runs`, right_path: `${D}\\envs`, limit: 5 },
 };
 test("别的工具：同样的意思读成同样的参数，拿不准的不猜", () => {
   const fits = (name, args) => mend(SCHEMAS[name], args);

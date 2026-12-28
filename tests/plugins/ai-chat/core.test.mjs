@@ -978,7 +978,8 @@ test("同步来的价目表：只收认得的，坏的数不收，不对就照�
 // ------------------------------------------------------------------ 切换用户的视图，和程序里的「不扫」
 
 const err = (code, message) => new SkError(code, message);
-const VIEW = { description: "Changes the view", input_schema: { type: "object", properties: Object.fromEntries(["scan_id", "path", "highlight", "visual", "depth", "colors", "filter", "point_at", "note", "back"].map((k) => [k, { type: "string" }])) } };
+// （参数格式是真的程序的：schemas.json）
+const VIEW = { description: "Changes the view", input_schema: JSON.parse(readFileSync(new URL("schemas.json", import.meta.url), "utf8")).show };
 const shows = (r) => r.body.tools.find((x) => (x.name ?? x.function.name) === "show");
 
 test("切换视图：大模型有全部参数，小模型只有三个；设置里说了算", async () => {
@@ -997,7 +998,7 @@ test("切换视图：大模型有全部参数，小模型只有三个；设置�
   await config.set({ views: "own" });
   await use("ollama");
   await go(talk());
-  assert.deepEqual(Object.keys(shows(fake.chats().at(-1)).function.parameters.properties), ["path", "highlight", "visual"]);
+  assert.deepEqual(Object.keys(shows(fake.chats().at(-1)).function.parameters.properties).sort(), ["highlight", "path", "visual"]);
 });
 
 test("切换视图：用户正忙就不动，留给用户自己点；太快了等一下再来一次", async () => {
@@ -1333,11 +1334,49 @@ test("只给小模型列了几个字段的工具，写了没列出来、程序�
   await use("ollama");
   const seen = [];
   host.tools.show = { ...VIEW, run: (a) => (seen.push(a), { done: ["depth"], not_done: [], on_screen: {} }) };
-  const args = { path: "C:\\data", depth: "4", note: "看这里", point_at: "colors" };
+  const args = { path: "C:\\data", depth: 4, note: "看这里", point_at: "colors" };
   fake.answer = ({ turn, body }) => (turn ? { text: "好了" } : (seen.push(Object.keys(body.tools.find((t) => t.function.name === "show").function.parameters.properties)), { calls: [{ name: "show", args }] }));
   await go(talk("给我看看"));
   assert.deepEqual(seen.slice(1), [args]);
   assert.ok(!seen[0].includes("depth"), "说明里没有列");
+});
+
+test("改数据的工具只按写的原样执行：名字、参数有一点不对就退回，什么都不做；只读的才容错", async () => {
+  await use("openai");
+  const ran = [];
+  const good = {
+    stage_for_deletion: { scan_id: "s1", paths: ["C:\\a"] },
+    unstage_own: { paths: ["C:\\a"] },
+    scan: { paths: ["D:\\"] },
+    show: { path: "C:\\a", depth: 4, note: "看这里" },
+  };
+  const { SCHEMAS } = { SCHEMAS: JSON.parse(readFileSync(new URL("schemas.json", import.meta.url), "utf8")) };
+  for (const name of Object.keys(good)) host.tools[name] = { description: name, input_schema: SCHEMAS[name] ?? { type: "object", required: ["paths"], properties: { paths: { type: "array", items: { type: "string" } } } }, run: (a) => (ran.push([name, a]), name === "stage_for_deletion" ? { added: 1, refused: [] } : { done: [] }) };
+  for (const [name, args] of Object.entries(good)) {
+    const wrong = [
+      [name.toUpperCase(), args], [`functions.${name}`, args], [name.replaceAll("_", "-") + (name.includes("_") ? "" : " "), args],
+      [name, { ...args, note2: "只要里面的 *.tmp" }], [name, { ...args, comment: "x" }], [name, { ...args, color: "red" }],
+      [name, { arguments: args }], [name, Object.fromEntries(Object.entries(args).map(([k, v]) => [k === "paths" ? "folders" : k === "path" ? "folder" : k, v]))],
+      [name, Object.fromEntries(Object.entries(args).map(([k, v]) => [k, Array.isArray(v) ? v[0] : typeof v === "number" ? String(v) : [v]]))],
+      ...(name === "show" ? [] : [[name, { ...args, note: "只要里面的 *.tmp" }], ...(name === "unstage_own" ? [] : [[name, { ...args, paths: undefined }]])]),
+    ];
+    for (const [called, a] of wrong) {
+      ran.length = 0;
+      fake.answer = ({ turn }) => (turn ? { text: "好" } : { calls: [{ name: called, args: a }] });
+      const chat = talk("放进去");
+      await go(chat);
+      const said = chat.messages.find((m) => m.role === "tool");
+      assert.deepEqual([ran, said.ok, !!said.staged], [[], false, false], `${called} ${JSON.stringify(a)}：${said.text}`);
+    }
+    ran.length = 0;
+    fake.answer = ({ turn }) => (turn ? { text: "好" } : { calls: [{ name, args }] });
+    await go(talk("放进去"));
+    assert.deepEqual(ran, [[name, args]], `${name}：写对了照做`);
+  }
+  // 参数外面包着别的字、多一个逗号：只读的解得开，改数据的不收
+  const { parseArgs } = await core("messages.js");
+  assert.deepEqual(parseArgs('{"a":1}'), { args: { a: 1 } });
+  for (const x of ['```json\n{"a":1}\n```', '{"a":1,}', JSON.stringify('{"a":1}')]) assert.deepEqual(parseArgs(x), { args: { a: 1 }, loose: true });
 });
 
 test("放进删除篮从不替它换编号和路径：别的工具会换，这一个只说清楚，什么都不放", async () => {
@@ -1358,8 +1397,8 @@ test("放进删除篮从不替它换编号和路径：别的工具会换，这�
   await go(chat);
   const said = chat.messages.filter((m) => m.role === "tool");
   assert.deepEqual([put.length, said.map((m) => m.ok)], [0, [false, false, false]]);
-  assert.match(said[0].text, /s9.*Nothing was put into the basket/);
-  assert.match(said[1].text, /nothing was put into the basket.*C:\\\\+data\\\\+Big/);
+  assert.match(said[0].text, /s9.*Nothing was done/);
+  assert.match(said[1].text, /nothing was done.*C:\\\\+data\\\\+Big/);
   assert.match(said[2].text, /no field force/);
   // 查东西的，照样替它换
   chat.messages.push(userMessage("它有多大"));
@@ -1575,6 +1614,29 @@ test("能清理的：扩展包说的从不算成 SpaceKnife 认得的，容量�
   assert.ok(!only.includes("可以清的") && !only.includes("认得出、能清理的"), only.join());
 });
 
+test("总数没写是哪个文件夹的：名字真的说的是整个扫描才算，别的不画", async () => {
+  const { callsIt, design } = await core("design.js");
+  for (const x of ["全部", "整个盘", "现在", "Total", "The whole drive", "current", "W 盘", "整个 W 盘现在的大小", "W:", "W:\\", "all of W:"]) assert.ok(callsIt("W:\\", x), x);
+  for (const x of ["Lenny", "Lenny 文件夹", "整个 lenny"]) assert.ok(callsIt("C:\\Users\\Lenny", x), x);
+  for (const x of ["npm 缓存", "所有视频", "Docker disk", "下载", "All videos", "D 盘", "scan results", "总账", "Windows"]) assert.ok(!callsIt("W:\\", x), x);
+  globalThis.sk = { tools: { call: async (name, a) => structuredClone(disk.tools[name].run(a)) } };
+  const draw = (panel) => {
+    const missing = [];
+    return design({ scan_id: "s1", title: "看看", panels: [panel] }, { missing, now: disk.NOW }).then((c) => c.panels[0], (e) => e);
+  };
+  const envs = { from: "total", path: `${D}\\envs` };
+  // 横条：那一行不画，写明；别的照画。整盘那张也一样
+  for (const mark of ["bars", "drive"]) {
+    const p = await draw({ mark, data: [{ from: "total", name: "npm 缓存" }, envs] });
+    assert.deepEqual([p.skipped, p.rows.map((x) => x.path)], [["npm 缓存"], [`${D}\\envs`]], mark);
+  }
+  // 瀑布图的起点说不清：不画，给的写法用整个扫描，但不许用那个名字
+  const e = await draw({ mark: "waterfall", data: [{ from: "total", name: "下载" }, envs] });
+  assert.match(e.message, /doesn't say which folder/);
+  assert.deepEqual(e.call.panels[0].data[0], { from: "total" });
+  assert.equal((await draw({ mark: "waterfall", data: [{ from: "total", name: "现在" }, envs] })).rows[0].name, "现在");
+});
+
 test("设计图表 · 分组：按路径和名字分，没分进去的单列，加起来等于全部", async () => {
   Object.assign(host.tools, disk.tools);
   const c = await drawn({ mark: "strip", data: [{ from: "matches", query: "*" }], groups: [{ name: "训练检查点", match: ["*.CKPT"] }, { name: "下载的模型", match: [`${D}\\models`] }, { name: "旧版的环境", match: ["old-py38", "torch21"] }], highlight: ["训练检查点"] });
@@ -1772,14 +1834,16 @@ test("主动画图：开放的问题要出一组；一组里错了一块，别�
   const twice = talk("分析一下");
   await go(twice);
   assert.deepEqual(twice.messages.filter((m) => m.role === "tool").map((m) => m.chart?.panels.map((p) => p.mark).join()), ["strip", "histogram", undefined]);
-  // 标题里有程序没给过的数字：图照画，只换掉那一句，告诉模型；程序给过的数字（四舍五入到写出来的那一位）留着
-  const step2 = { calls: [{ name: "describe", args: { scan_id: "s1", path: `${D}\\models` } }] };
-  for (const [title, keeps] of [["能腾出 900 GB", false], ["模型有 248 GB", true], ["占了九成", false], ["模型一共 0.2 TB", true]]) {
+  // 标题里有这张图上没有的数字：图照画，只换掉那一句，告诉模型。查到过、但不在这张图上的也不行：说的是别的东西。
+  // 图上有的（四舍五入到写出来的那一位）留着；大小、占比、个数各对各的
+  const gb = Math.round(disk.tools.describe.run({ path: `${D}\\datasets` }).size_on_disk / GB);
+  const step2 = { calls: [{ name: "describe", args: { scan_id: "s1", path: `${D}\\envs` } }] };
+  for (const [title, keeps] of [["能腾出 900 GB", false], ["环境有 34 GB", false], ["占了九成", false], [`素材有 ${gb} GB`, true], [`素材占 ${gb}%`, false], [`素材有 ${gb} 个`, false]]) {
     fake.answer = ({ turn }) => [step2, step([ages, good], title), { text: "好" }][turn];
     const talked = talk("分析一下");
     await go(talked);
     const { ok, chart, text } = talked.messages.findLast((m) => m.role === "tool");
-    assert.deepEqual([ok, chart.panels.length, chart.title === title, /never gave/.test(text)], [true, 2, keeps, !keeps], title);
+    assert.deepEqual([ok, chart.panels.length, chart.title === title, /isn.t in the chart/.test(text)], [true, 2, keeps, !keeps], title);
   }
   // 不能看盘的时候，不说能画容量条
   const drives = host.tools.list_drives;
