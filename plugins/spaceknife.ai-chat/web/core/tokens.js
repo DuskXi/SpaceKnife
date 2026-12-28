@@ -26,3 +26,17 @@ export function learn(ratio, guessed, counted) {
   if (seen < 0.4 || seen > 2.5) return ratio;
   return ratio === 1 ? seen : ratio * 0.5 + seen * 0.5;
 }
+
+/** More than any model reads or writes in one request. */
+const MOST = 1e9;
+
+/** What a service reported, as far as it is numbers of tokens: anything else counts as not reported. It
+ *  is shown, added up and kept, so a text or a negative number must not get that far. */
+export function sane(usage) {
+  if (!usage) return usage;
+  const n = (v) => (Number.isInteger(v) && v >= 0 && v <= MOST ? v : null);
+  const f = (v, most) => (typeof v === "number" && v >= 0 && v <= most ? v : null);
+  const out = { input: n(usage.input), output: n(usage.output), cached: n(usage.cached), written: n(usage.written), hour: n(usage.hour), speed: f(usage.speed, 1e6), load: f(usage.load, 1e9) };
+  const cost = f(usage.cost, 10_000);
+  return cost === null ? out : { ...out, cost };
+}

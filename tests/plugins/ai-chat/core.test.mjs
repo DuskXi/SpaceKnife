@@ -816,6 +816,22 @@ test("对话的合计连重新回答和压缩；按月合计，能清零；关�
   assert.equal(host.store.get("spent"), undefined);
 });
 
+test("服务报来的用量不可信：不是数、负的、大得离谱的都当没有报", async () => {
+  await spending.clear();
+  host.places.openai = online("api.openai.com");
+  await use("openai", "gpt-5.6-luna");
+  for (const [prompt, completion] of [["1000", 5], [-5, 5], [{}, 5], [1.5, 5], [1e12, 5], ["x".repeat(1e6), "y"], [null, null]]) {
+    fake.answer = () => ({ text: "好", usage: { input: prompt, output: completion } });
+    const chat = talk();
+    const last = await go(chat);
+    assert.equal(last.usage.input, null);
+    assert.match(money.costWords(last.cost), /^(不到 \$0\.001|至少 \$|约 \$0\.0|花费没有报全)/);
+    assert.ok(Number.isFinite(chat.used.tokens));
+  }
+  const kept = JSON.stringify(host.store.get("spent"));
+  assert.ok(kept.length < 500 && !/NaN|null|xxx/.test(kept), kept.slice(0, 200));
+});
+
 test("金额怎么写：不写 $0.00", () => {
   const w = (c) => money.costWords(c);
   assert.deepEqual([0.0001, 0.0006, 0.0123, 0.9996, 1.5].map((usd) => w({ usd })), ["不到 $0.001", "约 $0.001", "约 $0.012", "约 $1.000", "约 $1.50"]);

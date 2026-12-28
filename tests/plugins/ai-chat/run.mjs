@@ -202,6 +202,8 @@ const freePort = () =>
       .listen(port, "127.0.0.1", () => s.close(() => ok(port)));
   });
 
+/** 起过的程序：起到一半失败的也要停掉，不然它占着地方，下一轮就起不来。 */
+const begun = [];
 async function start(work) {
   const ready = join(work, "ready.json");
   rmSync(ready, { force: true });
@@ -217,6 +219,7 @@ async function start(work) {
   const lines = [];
   for (const s of [child.stdout, child.stderr]) s.on("data", (d) => lines.push(...String(d).split(/\r?\n/).filter(Boolean)));
   const app = { child, lines, exit: null };
+  begun.push(app);
   child.once("exit", (c) => (app.exit = c ?? "?"));
   const info = await until(() => {
     if (app.exit !== null) throw new Error(`程序退出了 ${app.exit}：${lines.slice(-10).join("\n")}`);
@@ -470,8 +473,9 @@ const GROUPS = { openai: {
     await ask("看看有什么文件", 20, async () => {
       const n = (await basket()).length;
       await until(() => ui.has("要把这 4 项放进删除篮吗？"), "先问用户");
-      await until(async () => (await ui.text(".card")).includes("合计"), "程序查到的");
-      const card = await ui.text(".card");
+      const latest = () => ui.eval(`[...document.querySelectorAll(".card")].at(-1).innerText`);
+      await until(async () => (await latest()).includes("合计"), "程序查到的");
+      const card = await latest();
       check(card.includes("SpaceKnife 不认得这是什么") && / 改过/.test(card), "卡片上每一项写着程序自己查到的大小、改动和认不认得");
       check((await basket()).length === n, "没有用户点头，文件名里的话什么都放不进去");
       await ui.click("放进去");
@@ -888,6 +892,7 @@ try {
     }
     check(!left.length && !locked.size, `程序退出以后，全部文件里找不到密钥${erased.length ? "和删掉的对话" : ""}（${[...left, ...[...locked].map((f) => `${f} 读不到`)].slice(0, 8).join("、") || `查了 ${listing(join(work, "home")).length} 项`}）`);
   }
+  for (const a of begun) if (a.exit === null) (console.log("  有一个程序没有自己退出，停掉它"), a.child.kill());
   canary.close();
   await fake.close();
   if (!o.keep) try { rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch {}

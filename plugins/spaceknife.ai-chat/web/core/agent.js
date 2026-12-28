@@ -14,7 +14,7 @@ import { answerMessage, callsOf, cutShort, markOf, newId, SHOW, STAGE, textOf } 
 import { SUMMARY, systemPrompt } from "./prompt.js";
 import { toolsForModel } from "./schema.js";
 import { chartsOf, factsOf, goesTo, limitOf, meantFor, ready, SERVICES, SMALL } from "./services.js";
-import { learn } from "./tokens.js";
+import { learn, sane } from "./tokens.js";
 
 /** Steps (answers with tool calls) before the user is asked whether to go on. */
 export const ROUNDS = 24;
@@ -174,6 +174,7 @@ async function converse(chat, { signal, changed, confirm, mayGo = () => true }) 
 /** Books what a request cost: with the answer, the conversation (also when the answer is asked for anew
  *  later) and the month. */
 export function pay(chat, answer, { by, place, before, part = answer.stop === "cut" }) {
+  answer.usage = sane(answer.usage); // (here, where every answer comes through)
   const cost = moneyOf({ by, place, usage: answer.usage, before, part });
   if (cost) {
     answer.cost = cost;

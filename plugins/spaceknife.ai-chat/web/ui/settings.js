@@ -582,6 +582,7 @@ export class Settings {
       h("h3", null, t("数据")),
       h("p", null, t("发给模型的：你的问题；提问时在看的文件夹、选中的项和过滤式；工具查到的文件名、路径、大小和时间，可能还有这台电脑有哪些盘、以前的扫描、删除篮里有什么（包括你自己放的）；这个对话前面的内容；你写的附加说明。不发文件的内容。")),
       h("p", null, t("存在这台电脑上的：{chats}，占 {size}。密钥由 SpaceKnife 保管，插件看不到；它在程序的设置页写明存在哪。", { chats: howMany(), size: size(chats.bytes()) })),
+      Object.keys(spending.months).length > 0 && h("p", null, t("另外还存着每个月花费的合计：用过哪些地址和型号、各请求几次。清空对话不会清掉它，在上面「花费」里点「清零…」。")),
       h("p", { class: "muted small" }, t("AI 会出错，文件名里也可能有人写了骗它的话。它给的是建议，删不删由你决定，删之前自己看一眼。")),
       chats.list.length > 0 && sureButton(t("清空全部对话…"), { text: t("全部删掉？找不回来。"), yes: t("清空"), no: t("取消") }, () => this.on.cleared()),
     );
