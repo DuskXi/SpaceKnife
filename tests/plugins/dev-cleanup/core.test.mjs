@@ -17,7 +17,7 @@ const { lastWork } = await import(`${WEB}/dates.js`);
 const { DOUBTS, KINDS } = await import(`${WEB}/kinds.js`);
 const paths = await import(`${WEB}/paths.js`);
 const { choose, isIdle, byKind, steady, NO_FILTER, DAY } = await import(`${WEB}/choose.js`);
-const { AGES, boxOf, byAge, dots } = await import(`${WEB}/figures.js`);
+const { AGES, boxOf, byAge, dots, roomOf } = await import(`${WEB}/figures.js`);
 const { aboutProjects } = await import(`${WEB}/about.js`);
 const { pythonIn, redoOf } = await import(`${WEB}/redo.js`);
 const { placeText } = await import(`${WEB}/words.js`);
@@ -423,6 +423,16 @@ test("图上的一段、一个框就是一个筛选", () => {
   const old = figure.dots.find((d) => d.c.project.name === "old");
   const box = boxOf(figure, [old.x - 0.02, old.x + 0.02], [0, 1]);
   assert.deepEqual(names(box), ["old"], "框住哪个就是哪个");
+});
+
+test("盘还剩多少：勾着的删掉以后约剩多少；不知道是哪块盘时只和这次扫描比", () => {
+  const drive = { total: 1000, free: 200 };
+  assert.deepEqual(roomOf({ all: 300, chosen: 100, scan: 700, drive }), { parts: [["chosen", 100], ["made", 200], ["rest", 500], ["free", 200]], whole: 1000, after: 300 });
+  assert.deepEqual(roomOf({ all: 300, chosen: 0, scan: 700, drive: null }), { parts: [["chosen", 0], ["made", 300], ["rest", 400]], whole: 700, after: null });
+  const old = roomOf({ all: 950, chosen: 950, scan: 990, drive }); // 扫描以后已经删过一些
+  assert.equal(old.after, 1000, "不会比整块盘还大");
+  assert.equal(Object.fromEntries(old.parts).rest, 0);
+  assert.equal(Object.fromEntries(roomOf({ all: 10, chosen: 60, scan: 700, drive }).parts).made, 0, "勾了拿不准的，比列出来的还多");
 });
 
 test("还在找的时候，已经列出来的不动，新的按大小插进去", () => {

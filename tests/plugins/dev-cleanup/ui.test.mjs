@@ -142,6 +142,32 @@ test("宽的时候：图表和详情在右边，点了只是看和筛，不替�
   assert.deepEqual(page.errors, []);
 });
 
+test("写着盘还剩多少：勾着的删掉以后约剩多少；回到窗口时再问一次；快照没有、问不到就不写", { skip }, async () => {
+  let drive = { path: "G:\\", total: 100 * 2 ** 30, free: 40 * 2 ** 30 };
+  const change = async (name, _args, go) => {
+    const { drive: _, ...r } = await go();
+    return name === "describe" && drive ? { ...r, drive } : r;
+  };
+  const page = await start({ size: "1900,1000", change });
+  await page.ready();
+  await page.until(`/G:\\\\ 在程序上次看时还剩 40 GB，共 100 GB/.test(document.querySelector(".of-room").innerText)`);
+  assert.match(await text(page, ".of-room .legend"), /盘上别的\s+60 GB\s+60%\s+空着的\s+40 GB\s+40%/);
+  await page.eval(`document.querySelector(".detail [data-path]").click()`);
+  assert.match(await text(page, ".of-room"), /删掉以后 G:\\ 约剩 40 GB：程序上次看时还剩 40 GB/);
+  drive = { ...drive, free: 55 * 2 ** 30 }; // 用户去删了别的，再回来
+  await page.eval(`void dispatchEvent(new Event("focus"))`);
+  await page.until(`document.querySelector(".of-room").innerText.includes("上次看时还剩 55 GB")`);
+  drive = { ...drive, free: null }; // 程序问不到还剩多少
+  const unknown = await start({ size: "1900,1000", change });
+  await unknown.ready();
+  assert.match(await text(unknown, ".of-room"), /占这次扫描的 [^]*这次扫描里别的/, "不知道剩多少，不写成 0");
+  drive = null;
+  const snapshot = await start({ size: "1900,1000", change });
+  await snapshot.ready();
+  assert.match(await text(snapshot, ".of-room"), /占这次扫描的 [^]*这次扫描里别的/);
+  assert.deepEqual([...page.errors, ...unknown.errors, ...snapshot.errors], []);
+});
+
 test("窄的时候：图表收在列表上面，详情在行里展开", { skip }, async () => {
   const page = await open();
   assert.equal(await page.eval(`getComputedStyle(document.querySelector(".beside")).display`), "none");

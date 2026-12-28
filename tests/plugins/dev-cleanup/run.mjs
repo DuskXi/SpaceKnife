@@ -59,6 +59,22 @@ const switchTo = (title) =>
   })()`);
 /** 面板离开原处以后，主界面半秒里不收点击和按键（docs/plugins.md 第 5.3 节）：等过去。 */
 const leave = () => sleep(700);
+/** 插件的页面跟上了主界面：看得见，和主界面给它的地方一样宽，也按这个宽度画完了。挪面板、切标签以后
+ *  要晚零点几秒，藏着的时候宽只有 2；没跟上就去点、去按，会落空。 */
+async function settled() {
+  await until(async () => {
+    const given = await app.main.eval(`Math.round(document.querySelector(".plugin-place")?.getBoundingClientRect().width ?? 0)`);
+    return given > 2 && (await ui.eval(`document.hidden ? 0 : innerWidth`)) === given;
+  }, "插件的页面跟上主界面");
+  await ui.eval(`Promise.race([new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(ok, 100)))), new Promise((ok) => setTimeout(ok, 1000))])`);
+}
+/** 像用户那样把面板挪到别处：它标题栏上的「放在哪」。 */
+async function moveTo(where) {
+  await app.main.eval(`document.querySelector(".plugin-where > button").click()`);
+  await until(() => app.main.eval(`(() => { const b = [...document.querySelectorAll(".plugin-where .menu-item")].find((e) => e.innerText.trim() === ${JSON.stringify(where)}); b?.click(); return !!b; })()`), `「放在哪」里的「${where}」`);
+  await until(() => app.main.eval(`!!document.querySelector(".plugin-column.in-tab") === ${where === "整页"}`), `面板在「${where}」`);
+  await settled();
+}
 /** 在命令面板里写几个字，按回车。 */
 async function palette(text) {
   await leave();
@@ -132,7 +148,7 @@ const STEPS = {
     check((await ui.eval("innerWidth")) >= 760 && (await app.main.eval(`!!document.querySelector(".plugin-column.in-tab")`)), "开成了整页的标签");
     await shot("01-没有扫描");
     // 后面几步在右侧的面板里走，整页的另有一步
-    await app.main.eval(`document.querySelector(".plugin-panel [aria-label='放到右侧的面板里']").click()`);
+    await moveTo("右栏");
     await until(async () => (await ui.eval("innerWidth")) < 760, "挪到右侧");
   },
 
@@ -320,9 +336,10 @@ const STEPS = {
   async 整页的标签() {
     await openProject("web-app");
     await ui.click(`[data-path=${JSON.stringify(seen("code", "web-app", ".next"))}]`);
-    await app.main.eval(`document.querySelector(".plugin-panel [aria-label='在标签页里打开']").click()`);
+    await moveTo("整页");
     await until(async () => (await ui.eval("innerWidth")) >= 760, "变宽");
     check((await foot()).includes("选了 1 项"), "挪成整页：不重新载入，勾还在");
+    check(/上次看时还剩 \d/.test(await ui.text(".of-room")), `写着盘还剩多少：${(await ui.text(".of-room")).split("\n").slice(1, 4).join(" ")}`);
     check(await ui.eval(`getComputedStyle(document.querySelector(".cols")).display === "grid" && getComputedStyle(document.querySelector(".side select")).display === "none"`), "宽的时候是表格，筛选在左边");
     await ui.eval(`[...document.querySelectorAll(".side .options button")].find((b) => b.innerText.startsWith("Rust")).click()`);
     check((await names()).every((n) => ["cargo-out", "rust-tool", "feature", "sub"].includes(n)), "点左边的类别就筛选");
@@ -354,9 +371,11 @@ const STEPS = {
     await until(() => app.main.eval(`document.querySelector(".tab.on")?.innerText.includes("disk")`), "切到扫描的标签");
     check(true, "整页里点路径：切到扫描的标签定位");
     await switchTo("开发者清理");
+    await settled();
     await ui.click("全部不选");
-    await app.main.eval(`document.querySelector(".plugin-panel [aria-label='放到右侧的面板里']").click()`);
-    await until(async () => (await ui.eval("innerWidth")) < 760, "挪回右侧");
+    check((await foot()).includes("还没有选"), "切回来马上点「全部不选」，点得到");
+    await moveTo("右栏");
+    check((await ui.eval("innerWidth")) < 760, "挪回右侧，变窄");
   },
 
   async 键盘和主题和英文() {
@@ -369,7 +388,6 @@ const STEPS = {
     const first = await expanded();
     await ui.key("Enter", { vk: 13, text: "\r" });
     const then = await expanded();
-    // （刚挪过面板，主界面有时把页面摆宽、摆窄再摆回来，那时按的不算数：写出当时多宽）
     check(["true", "false"].includes(first) && then === (first === "true" ? "false" : "true"), `回车展开、收起一个项目，焦点还在原处：${first} → ${then}，宽 ${await ui.eval("innerWidth")}`);
     await app.backend.call("settings.update", { values: { "appearance.theme": "dark" } });
     await until(() => ui.eval(`document.documentElement.dataset.theme === "dark"`), "换成深色");
@@ -379,7 +397,7 @@ const STEPS = {
     const now = await ui.text();
     check(!/[\u4e00-\u9fff]/.test(now.replaceAll("资料", "")), `开着的时候换语言，马上全是英文${/.*[\u4e00-\u9fff].*/.exec(now)?.[0] ?? ""}`);
     ui.close();
-    await app.main.eval(`document.querySelector(".plugin-panel .icon-btn:last-child").click()`);
+    await app.main.eval(`document.querySelector(".plugin-panel .inspector-tools > .icon-btn:last-child").click()`); // 关闭插件
     await sleep(600);
     await app.backend.call("plugin.show", { id: ID });
     ui = await app.panel(ID);
@@ -407,7 +425,7 @@ const STEPS = {
     check(true, "命令「找能重新生成的开发文件」：看整个扫描");
     // 面板关着时，从命令面板选：打开面板的那个命令不能丢
     ui.close();
-    await app.main.eval(`document.querySelector(".plugin-panel .icon-btn:last-child").click()`);
+    await app.main.eval(`document.querySelector(".plugin-panel .inspector-tools > .icon-btn:last-child").click()`); // 关闭插件
     await sleep(600);
     await palette("看当前文件夹");
     ui = await app.panel(ID);
@@ -460,6 +478,7 @@ try {
 } catch (e) {
   problems.push(String(e.message));
   console.log(`✗ ${e.stack}`);
+  if (ui) console.log(`  页面觉得自己${(await ui.eval("document.hidden").catch(() => null)) ? "看不见（查询会很慢）" : "看得见"}；主界面上：${await app.main.eval(`JSON.stringify({ 标签: document.querySelector(".tab.on")?.innerText, 面板: (() => { const r = document.querySelector(".plugin-place")?.getBoundingClientRect(); return r && [r.left, r.top, r.width, r.height].map(Math.round); })(), 浮着的: [...document.querySelectorAll(".menu, .dialog, .toast, .op-toast, .modal, [role=dialog]")].filter((e) => e.getClientRects().length).map((e) => e.className + "：" + e.innerText.slice(0, 40)) })`).catch(() => "？")}`);
   if (ui) console.log(`  面板上写着：${(await ui.text().catch(() => "（看不到）")).slice(0, 1500)}`);
   // 视图是不是被关掉了、为什么
   if (app) console.log(`  插件视图的事件：${app.backend.events.filter((e) => e.method.startsWith("plugin.")).slice(-8).map((e) => `${e.method} ${JSON.stringify(e.params)}`.slice(0, 300)).join("\n    ")}`);

@@ -23,6 +23,7 @@ const ROWS = 100;
 let context = null; // sk.context()
 let scan = null; // the scan that was looked through, and
 let under = null; // the folder of it, or null
+let drive = null; // the drive it is of: { path, total, free }; null: not known, or there are several
 let result = null; // look(), while it goes on too
 let about = null; // aboutProjects() of it
 let dated = false; // whether no more dates will come
@@ -60,6 +61,7 @@ const page = {
   snapshot: () => scan?.source === "snapshot",
   working: () => !!working,
   scan: () => scan,
+  drive: () => drive,
   projects: () => result?.projects ?? [],
   items: () => (result ? [...result.projects.flatMap((p) => p.items), ...result.unsure].filter((i) => selected.has(i.path)) : []),
   current: () => current,
@@ -350,7 +352,7 @@ async function start(where = null, which = null) {
   inSight.clear();
   const { signal } = mine;
   under = where;
-  result = current = null;
+  result = current = drive = null;
   picked = false;
   notes = () => [];
   dated = false;
@@ -369,6 +371,7 @@ async function start(where = null, which = null) {
     if (scan.scan_id !== which) under = null;
     drawTop();
     if (page.snapshot()) Object.assign(filter, { idle: 0, until: Infinity });
+    void readDrive(scan, ended);
     await basket.read();
     signal.throwIfAborted();
     steps.begin();
@@ -416,6 +419,15 @@ async function start(where = null, which = null) {
       charts.draw();
     }
   }
+}
+
+/** How much room there is on the drive of a scan. The number is of when it was scanned; that of a whole drive
+ *  goes on with it while the program watches it. Of a snapshot it isn't said, nor always how much is free. */
+async function readDrive(of, signal) {
+  const all = await Promise.all(of.roots.slice(0, 8).map((path) => sk.tools.call("describe", { scan_id: of.scan_id, path, top: 0 }, { signal }).then((r) => r.drive, () => null)));
+  if (scan !== of || signal.aborted || !all[0]?.total || all[0].free == null || all.some((d) => d?.path !== all[0].path)) return;
+  drive = all[0];
+  charts.selection();
 }
 
 const sayFailed = (e) => say(t(e.code === "PERMISSION_DENIED" ? "没有看扫描的权限：在设置的「插件」页里打开它。" : "没有查完：{why}", { why: e.message }), h("button", { type: "button", class: "ghost", onclick: () => start(under, scan?.scan_id) }, t("再试一次")));
@@ -544,6 +556,7 @@ for (const width of [wide, roomy]) width.addEventListener("change", () => result
 // back from the basket: some may have been taken out, or deleted
 addEventListener("focus", async () => {
   if (!result || working) return;
+  void readDrive(scan, life.signal);
   const paths = () => basket.items.map((b) => b.path).join("\n");
   const before = paths();
   await basket.read();

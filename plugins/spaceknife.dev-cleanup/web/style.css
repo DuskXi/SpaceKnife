@@ -147,6 +147,7 @@ main { flex: 1 1 0; min-height: 0; overflow: auto; }
 .strip > .chosen, .swatch.chosen { background: var(--accent); }
 .strip > .made, .swatch.made { background: color-mix(in oklab, var(--accent) 45%, var(--surface)); }
 .strip > .rest, .swatch.rest { background: var(--rest); }
+.strip > .free, .swatch.free { background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); }
 .strip > .history, .swatch.history { background: var(--of-other); }
 .strip > .doubtful, .swatch.doubtful { background: repeating-linear-gradient(135deg, color-mix(in oklab, var(--accent) 45%, var(--surface)) 0 3px, var(--surface) 3px 5px); }
 .pickable > span:not(.rest) { cursor: pointer; }

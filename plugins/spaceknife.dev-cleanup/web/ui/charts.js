@@ -3,7 +3,7 @@
 // Nothing here ticks anything. Every number also stands in the list or in words beside the picture.
 
 import { byKind, choose } from "../core/choose.js";
-import { boxOf, byAge, dots, familyOf, inOrder, placeIn } from "../core/figures.js";
+import { boxOf, byAge, dots, familyOf, inOrder, placeIn, roomOf } from "../core/figures.js";
 import { size, t } from "../core/i18n.js";
 import { fill, h, refill, visible } from "./dom.js";
 import { shortName } from "./detail.js";
@@ -27,7 +27,7 @@ export const daysText = (days) => (AGE_NAMES[days] ? t(AGE_NAMES[days]) : t("{n}
 export const rangeText = (from, to, text) => (from === 0 ? t("不到 {to}", { to: text(to) }) : to === Infinity ? t("{from} 以上", { from: text(from) }) : t("{from} 到 {to}", { from: text(from), to: text(to) })).replace(/(?<=\p{Script=Han}) (?=\p{Script=Han})/gu, "");
 
 /** @param page what main.js gives: `projects()`, `items()` that are ticked, `filter`, `set(changes)` of it,
- *    `current()`, `show(project)`, `scan()`, `snapshot()`, `working()`
+ *    `current()`, `show(project)`, `scan()`, `drive()`: the one it is on, `snapshot()`, `working()`
  *  → `box`; `draw()`: all of it anew; `selection()`: only what follows the ticks */
 export function chartsView(page) {
   const cards = Object.fromEntries(["room", "kinds", "ages", "plot", "top"].map((name) => [name, h("section", { class: `card of-${name}` })]));
@@ -41,16 +41,20 @@ export function chartsView(page) {
 
   // ---------------------------------------------------------------- how much could be freed
 
+  const PARTS = { chosen: "勾着的", made: "列出来、没有勾的", rest: "这次扫描里别的", free: "空着的" };
   function drawRoom() {
     const all = sum(page.projects());
     const chosen = sum(page.items());
-    const whole = page.scan()?.size_on_disk ?? 0;
+    const drive = page.drive();
+    const { parts, whole, after } = roomOf({ all, chosen, scan: page.scan()?.size_on_disk ?? 0, drive });
     const share = (n) => (whole ? percent(n / whole) : "");
-    const part = (name, n) => n > 0 && h("span", { class: name, style: `flex:${n} 1 0` });
+    const about = drive
+      ? t(chosen ? "删掉以后 {drive} 约剩 {after}：程序上次看时还剩 {free}，共 {total}" : "{drive} 在程序上次看时还剩 {free}，共 {total}", { drive: visible(drive.path), after: size(after), free: size(drive.free), total: size(drive.total) })
+      : chosen ? t("占这次扫描的 {share}；列出来的全部是 {all}", { all: size(all), share: share(chosen) }) : t("占这次扫描的 {share}", { share: share(all) });
     fill(cards.room, head(t(chosen ? "勾着的占多少" : "列出来的占多少")),
-      h("p", { class: "big" }, h("strong", null, size(chosen || all)), h("span", { class: "quiet" }, chosen ? t("占这次扫描的 {share}；列出来的全部是 {all}", { all: size(all), share: share(chosen) }) : t("占这次扫描的 {share}", { share: share(all) }))),
-      h("div", { class: "strip", "aria-hidden": "true" }, part("chosen", chosen), part("made", all - Math.min(all, chosen)), part("rest", Math.max(0, whole - Math.max(all, chosen)))),
-      h("ul", { class: "legend" }, [["chosen", "勾着的", chosen], ["made", "列出来、没有勾的", Math.max(0, all - chosen)], ["rest", "这次扫描里别的", Math.max(0, whole - Math.max(all, chosen))]].map(([name, text, n]) => h("li", null, h("span", { class: `swatch ${name}`, "aria-hidden": "true" }), h("span", { class: "text" }, t(text)), h("span", { class: "number" }, size(n)), h("span", { class: "share" }, share(n))))),
+      h("p", { class: "big" }, h("strong", null, size(chosen || all)), h("span", { class: "quiet" }, about)),
+      h("div", { class: "strip", "aria-hidden": "true" }, parts.map(([id, n]) => n > 0 && h("span", { class: id, style: `flex:${n} 1 0` }))),
+      h("ul", { class: "legend" }, parts.map(([id, n]) => h("li", null, h("span", { class: `swatch ${id}`, "aria-hidden": "true" }), h("span", { class: "text" }, t(drive && id === "rest" ? "盘上别的" : PARTS[id])), h("span", { class: "number" }, size(n)), h("span", { class: "share" }, share(n))))),
       h("p", { class: "quiet" }, t("真的删掉以后才会空出来。和别处是同一份的文件（硬链接，pnpm、uv 会这样）腾不出这么多。")));
   }
 

@@ -33,6 +33,16 @@ export function byAge(chosen, now = Date.now()) {
   return { columns, unknown };
 }
 
+/** What the ticked and the listed take of the drive they are on, or of the scan where the drive isn't known:
+ *  { parts: [[id, bytes]…], whole, after: what is free once the ticked are gone, or null }.
+ *  @param o bytes: `all` that is listed, `chosen` of it; `scan`: all of the scan; `drive`: { total, free } */
+export function roomOf({ all, chosen, scan, drive }) {
+  const listed = Math.max(all, chosen); // (what isn't sure can be ticked, too)
+  const whole = drive ? drive.total : scan;
+  const rest = Math.max(0, whole - (drive?.free ?? 0) - listed);
+  return { parts: [["chosen", chosen], ["made", listed - chosen], ["rest", rest], ...(drive ? [["free", drive.free]] : [])], whole, after: drive ? Math.min(drive.total, drive.free + chosen) : null };
+}
+
 /** A logarithmic axis: `at(value)` is 0…1 along it, `value(at)` the way back. */
 export function axis(from, to) {
   const [a, b] = [Math.log(from), Math.log(to)];
