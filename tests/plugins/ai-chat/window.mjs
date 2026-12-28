@@ -1,0 +1,66 @@
+// 真测里窗口的替身。真测不开窗口：`show` 照 docs/plugins.md 第 5.2 节答，只记下模型要做什么；程序自己有这个
+// 工具时用它的说明。「扫描」只在要的时候给，用户总说不扫，不会真的去扫。
+
+import { existsSync } from "node:fs";
+
+const SHOW = {
+  name: "show",
+  title: "Show",
+  description: "Change what the user sees in SpaceKnife's window: open a scan's tab, zoom to a folder or select a file, outline items, switch the chart, levels and colours, set the filter, point at a part of the window. Every argument is optional; only what you give is changed. The user sees that it was you and can go back with one click. The answer says what was done, what was not and why, and what is on the screen now.",
+  input_schema: {
+    type: "object",
+    properties: {
+      scan_id: { type: "string", description: "Which scan; without it the one in front" },
+      path: { type: "string", description: "A folder: zoom to it. A file: select it in its folder" },
+      highlight: { type: "array", items: { type: "string" }, description: "Up to 20 paths to outline on the map" },
+      visual: { type: "string", enum: ["treemap", "flame", "polar"], description: "The kind of chart: treemap, flame graph, polar flame graph" },
+      depth: { type: "integer", description: "How many levels are drawn, 1 to 15" },
+      colors: { type: "string", enum: ["type", "age", "branch", "flat"], description: "type: by class of file; age: by when it was changed; branch: one colour for each top folder; flat: folders and files only" },
+      filter: { type: "string", description: "A filter in SpaceKnife's syntax; empty clears it" },
+      point_at: { type: "string", enum: ["breadcrumbs", "filter", "visual", "depth", "legend", "basket", "details", "scan_progress", "free_space"], description: "A part of the window to point at" },
+      note: { type: "string", description: "One sentence shown beside what is outlined or pointed at" },
+      back: { type: "boolean", description: "true: back to how it was before you changed it" },
+    },
+  },
+};
+const SCAN = { name: "scan", title: "Scan", description: "Scan folders or drives. Large ones are first shown to the user, who may decline.", input_schema: { type: "object", required: ["paths"], properties: { paths: { type: "array", items: { type: "string" }, description: "Absolute paths" } } } };
+const DRIVES = { name: "list_drives", title: "List drives", description: "The drives of this computer: size, used and free space.", input_schema: { type: "object", properties: {} } };
+
+/** 包住全局的 `sk`；返回的对象记着现在屏幕上是什么（now）、要求切换的参数（shown）、要扫几次（scans）；`scan` 设成
+ *  true 时模型有「扫描」。 */
+export function standIn(root) {
+  const real = globalThis.sk;
+  const w = { scan: false };
+  w.reset = () => Object.assign(w, { shown: [], scans: 0, now: { folder: root, chart: "treemap", levels: 4, colors: "type", filter: "" } });
+  w.reset();
+  const mine = {
+    show(a) {
+      w.shown.push(a);
+      const [done, not_done] = [[], []];
+      const missing = (what, paths) => not_done.push({ what, why: "not in this scan", paths });
+      if (a.path) existsSync(a.path) ? (done.push("path"), (w.now.folder = a.path)) : missing("path", [a.path]);
+      const all = [a.highlight ?? []].flat();
+      const [yes, no] = [all.filter((p) => existsSync(p)), all.filter((p) => !existsSync(p))];
+      if (yes.length) (done.push("highlight"), (w.now.outlined = yes));
+      if (no.length) missing("highlight", no);
+      for (const [k, to] of [["visual", "chart"], ["depth", "levels"], ["colors", "colors"], ["filter", "filter"], ["point_at", "pointing_at"]]) if (a[k] !== undefined) (done.push(k), (w.now[to] = a[k]));
+      return { done, not_done, now: w.now };
+    },
+    scan() {
+      w.scans++;
+      throw Object.assign(new Error("The user was asked and said no to this scan. Don't ask for it again; the scans that are open can still be used (list_scans)."), { code: "DECLINED" });
+    },
+    list_drives: () => ({ drives: [{ path: "D:\\", label: "Data", total: 4e12, total_text: "3.6 TB", free: 1e12, free_text: "931 GB", used: 3e12, used_text: "2.7 TB", used_percent: 75 }] }),
+  };
+  globalThis.sk = {
+    ...real,
+    tools: {
+      async list() {
+        const all = await real.tools.list();
+        return [...all.filter((t) => !(t.name in mine)), all.find((t) => t.name === "show") ?? SHOW, ...(w.scan ? [SCAN, DRIVES] : [])];
+      },
+      call: async (name, args, o) => (name in mine ? mine[name](args) : real.tools.call(name, args, o)),
+    },
+  };
+  return w;
+}

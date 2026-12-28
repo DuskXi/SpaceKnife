@@ -8,7 +8,7 @@ import { costOf, measure, reserve, sent, toSummarise } from "./context.js";
 import { netProblem, Problem } from "./errors.js";
 import { fit } from "./fit.js";
 import { gather } from "./gather.js";
-import { answerMessage, callsOf, cutShort, markOf, newId, STAGE, textOf } from "./messages.js";
+import { answerMessage, callsOf, cutShort, markOf, newId, SHOW, STAGE, textOf } from "./messages.js";
 import { SUMMARY, systemPrompt } from "./prompt.js";
 import { toolsForModel } from "./schema.js";
 import { chartsOf, factsOf, goesTo, limitOf, meantFor, ready, SERVICES, SMALL } from "./services.js";
@@ -67,16 +67,17 @@ export async function run(chat, { signal, changed, confirm, mayGo = () => true }
     };
     const asked = new Map(); // the calls so far and how often each came: small models go in circles
     const refused = new Set(); // the steps in which the user said no to the Delete basket
+    const declined = new Set(); // what else they said no to while this question is answered
     for (let round = 0; ; round++) {
       const can = facts.tools !== false && learned.tools !== false;
       const charts = chartsOf(by, facts, limit, await goesTo(by, facts));
-      const tools = can ? [...toolsForModel(await sk.tools.list(), limit < SMALL), ...(charts === "model" ? [chartTool] : [])] : [];
+      const tools = can ? [...toolsForModel(await sk.tools.list(), { small: limit < SMALL, simple: charts === "auto", views: config.settings.views !== "never" }), ...(charts === "model" ? [chartTool] : [])] : [];
       if (!can && question && question.data === undefined) {
         question.data = await gather(question.view, Math.floor(limit * 0.4), { signal, seen: (name, args, said) => pick.see(name, args, said, true) });
         if (pick.chart) question.chart = pick.chart; // (kept: the question may be answered again)
         changed(question);
       }
-      const system = systemPrompt({ tools: tools.map((t) => t.name), charts, extra: config.settings.extra });
+      const system = systemPrompt({ tools: tools.map((t) => t.name), charts, views: config.settings.views, extra: config.settings.extra });
       const messages = sent(chat, answer);
       answer.prefix = markOf(JSON.stringify([system, tools, chat.summary?.text ?? ""]));
       const cost = measure({ system, tools, messages }, learned.ratio);
@@ -121,7 +122,7 @@ export async function run(chat, { signal, changed, confirm, mayGo = () => true }
         chat.messages.push(result);
         changed(result);
         try {
-          Object.assign(result, await use(call, { tools, asked, refused, round, room: Math.max(200, room), ratio: learned.ratio, signal, confirm, result, changed, pick }));
+          Object.assign(result, await use(call, { tools, asked, refused, declined, round, room: Math.max(200, room), ratio: learned.ratio, signal, confirm, result, changed, pick }));
         } finally {
           if (!result.text) Object.assign(result, cutShort(call.name, result.state));
           delete result.state;
@@ -187,8 +188,19 @@ export function stagedOf(asked, r) {
   return { added, before, inside: inside.length === added + before ? inside : null, refused: refused.slice(0, 200), refusedCount: refused.length, missing: missing.slice(0, 200) };
 }
 
+/** Calls a tool of the program; a change of the view, of which it takes one a second, once more. */
+async function calmly(call, signal) {
+  try {
+    return await sk.tools.call(call.name, call.args, { signal });
+  } catch (e) {
+    if (call.name !== SHOW || e.code !== "BUSY") throw e;
+    await sleep(1200, signal);
+    return sk.tools.call(call.name, call.args, { signal });
+  }
+}
+
 /** Runs one tool call: what of the result message it sets. */
-async function use(call, { tools, asked, refused, round, room, ratio, signal, confirm, result, changed, pick }) {
+async function use(call, { tools, asked, refused, declined, round, room, ratio, signal, confirm, result, changed, pick }) {
   const no = (error) => ({ ok: false, text: JSON.stringify({ error }) });
   if (!tools.some((t) => t.name === call.name)) return no(`There is no tool ${JSON.stringify(call.name)}. The tools: ${tools.map((t) => t.name).join(", ")}.`);
   if (call.bad) return no("The arguments are not a JSON object. Write them again.");
@@ -210,17 +222,25 @@ async function use(call, { tools, asked, refused, round, room, ratio, signal, co
     result.state = "running";
     changed(result);
   }
+  if (call.name === "scan" && declined.has("scan")) return { ...no("The user declined a scan just now. Don't ask for another one; use the scans that are open, or say what you would need and leave it to them."), declined: true };
   try {
     if (call.name === CHART) {
       const chart = await collect(call.args, { signal });
       return { ok: true, text: toModel(chart), chart };
     }
-    const said = await sk.tools.call(call.name, call.args, { signal });
+    const said = await calmly(call, signal);
     pick.see(call.name, call.args, said);
     const { text, cut } = fit(said, room, ratio);
     return { ok: true, text, ...(cut && { cut }), ...(call.name === STAGE && { staged: stagedOf([call.args.paths].flat().filter((p) => typeof p === "string"), said) }) };
   } catch (e) {
     signal?.throwIfAborted();
+    // the user is busy in the window, which goes first: they get a button instead
+    if (call.name === SHOW && e.code === "NOT_NOW") return { ok: true, later: true, text: JSON.stringify({ shown: false, why: "The user is doing something in the window themselves, so nothing was changed. There is a button in the conversation now with which they can switch to it. Don't try again; say in words where to look." }) };
+    // asked by the program, and they said no
+    if (e.code === "DECLINED") {
+      declined.add(call.name);
+      return { ...no(String(e.message)), declined: true };
+    }
     // the reason, for the model to do better (a path that isn't in the scan, a permission it lacks)
     return no(String(e.message ?? e).slice(0, 2000));
   }

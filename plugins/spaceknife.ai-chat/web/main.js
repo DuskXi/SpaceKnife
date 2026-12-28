@@ -42,7 +42,7 @@ const said = h("div", { class: "sr-only", role: "status" });
 
 // ------------------------------------------------------------------ the pages
 
-const log = new Log({ reveal, again, edit, act, suggest, unstage });
+const log = new Log({ reveal, again, edit, act, suggest, unstage, switch: switchView });
 const composer = new Composer({ send, stop: () => going.get(chat.id)?.stop.abort(), models, summarise: () => void shorten(), placed: () => !chat.messages.length && log.order() });
 const history = new History({
   current: () => chat.id,
@@ -387,6 +387,19 @@ function act(name, by, error) {
   else if (name === "new") (fresh(), composer.focus());
   else if (name === "model" || name === "settings") open("settings");
   else if (s[name]) sk[name === "key" ? "secrets" : "endpoints"].ask(s[name]).catch(() => tell(t("在「设置 › 插件」里填")));
+}
+
+/** The user wants the change of the view after all. */
+async function switchView(result, args) {
+  const c = chat;
+  try {
+    await sk.view.show(args);
+    delete result.later;
+    if (chat === c) log.changed(result);
+    void store(c);
+  } catch (e) {
+    tell(t("没能切过去：{why}", { why: e.message }));
+  }
 }
 
 /** Takes out of the Delete basket what a call put there; it is kept with the conversation. */

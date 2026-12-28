@@ -16,10 +16,11 @@
 //       stop: "" while it comes; "end", "tools", "length", "refused", "stopped" (by the user),
 //             "cut" (the stream broke off), "error" (then `error`: { kind, detail … })
 //       chart: one the plugin drew from what was looked up (charts.js)
-//   { id, role: "tool", at, call, name, ok, text, cut?, staged?, chart? }
+//   { id, role: "tool", at, call, name, ok, text, cut?, staged?, chart?, later? }
 //       text: exactly what the model gets; cut: entries left out of it (fit.js)
 //       staged: what the program said about the Delete basket, whole (agent.js, stagedOf)
 //       chart: what the model had drawn (charts.js)
+//       later: true while the user can still have a change of the view that was not made (`show`)
 
 let count = 0;
 export const newId = () => `${Date.now().toString(36)}${(count++ % 1296).toString(36).padStart(2, "0")}${Math.floor(Math.random() * 46656).toString(36).padStart(3, "0")}`;
@@ -35,6 +36,9 @@ export const sameModel = (a, b) => a?.service === b?.service && a?.model === b?.
 /** A part for a tool call that just came. `wire`: the number the service gave it: some give two the
  *  same, or none, so nothing here goes by it. */
 export const callPart = (wire, name = "", args = {}) => ({ type: "call", id: newId(), ...(wire && { wire: String(wire) }), name, args });
+
+/** The tool that changes what the user sees in the window (docs/plugins.md, section 5.2). */
+export const SHOW = "show";
 
 /** The tool that puts things into the Delete basket. */
 export const STAGE = "stage_for_deletion";

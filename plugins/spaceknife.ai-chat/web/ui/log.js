@@ -3,7 +3,7 @@
 
 import { CHART } from "../core/charts.js";
 import { count, t } from "../core/i18n.js";
-import { callsOf, STAGE } from "../core/messages.js";
+import { callsOf, SHOW, STAGE } from "../core/messages.js";
 import { Paths } from "../core/paths.js";
 import { SERVICES } from "../core/services.js";
 import { chartView } from "./chart.js";
@@ -16,7 +16,7 @@ const SHOWN = 20_000;
 
 export class Log {
   /** @param on what the user can do here: `reveal(path, scan)`, `again()`, `edit(message, text)`,
-   *  `unstage(result, paths)`: takes out of the Delete basket what a call put there; `act(name, by, error)` (problems.js; `by`: the service and model it went wrong with), `suggest()` (elements for an empty conversation) */
+   *  `switch(result, args)`: makes a change of the view that was put off; `unstage(result, paths)`: takes out of the Delete basket what a call put there; `act(name, by, error)` (problems.js; `by`: the service and model it went wrong with), `suggest()` (elements for an empty conversation) */
   constructor(on) {
     this.on = on;
     this.element = h("div", { class: "log", role: "log", "aria-live": "off", "aria-label": t("对话"), tabindex: "0" });
@@ -328,6 +328,14 @@ class Thinking {
 }
 
 /** What a tool call does, for people. */
+/** What a change of the view is about, in the words of the window. */
+function viewWords(a) {
+  const visual = { treemap: t("矩形树图"), flame: t("火焰图"), polar: t("火焰-极坐标图") }[a.visual];
+  const colors = { type: t("按类别配色"), age: t("按时间配色"), branch: t("按分支配色"), flat: t("扁平配色") }[a.colors];
+  const marked = [a.highlight].flat().filter((x) => typeof x === "string").length;
+  return [a.back === true && t("换回原来的样子"), visual, typeof a.path === "string" && a.path, marked > 0 && t("标出 {n} 项", { n: count(marked) }), a.depth && t("画 {n} 层", { n: a.depth }), colors, typeof a.filter === "string" && (a.filter ? t("过滤：{filter}", { filter: a.filter }) : t("清掉过滤")), a.point_at && t("指出界面上的一处")].filter(Boolean);
+}
+
 function describeCall(c) {
   const a = c.args ?? {};
   const list = (v) => (Array.isArray(v) ? v.join(t("、")) : (v ?? ""));
@@ -361,6 +369,8 @@ function describeCall(c) {
       return t("放进删除篮");
     case CHART:
       return t("画图");
+    case SHOW:
+      return [t("切换视图"), ...viewWords(a)].join(" · ");
     case "unstage_own":
       return t("从删除篮里取出它放的");
     case "deletion_basket":
@@ -389,7 +399,7 @@ class Call {
     const { messages } = this.log.chat;
     const result = messages.slice(messages.indexOf(m) + 1).find((x) => x.role === "tool" && x.call === c.id) ?? null;
     const writing = m.stop === "" && !result;
-    const key = JSON.stringify([c.name, writing ? 0 : c.args, writing, result?.state, result?.text.length, result?.staged, !!result?.chart, m.stop]);
+    const key = JSON.stringify([c.name, writing ? 0 : c.args, writing, result?.state, result?.text.length, result?.staged, !!result?.chart, result?.later, m.stop]);
     if (key === this.key) return;
     this.key = key;
     this.call = c;
@@ -398,9 +408,9 @@ class Call {
     this.head.title = this.head.textContent;
     const state = result?.state ?? (result ? (result.ok ? "ok" : "failed") : writing ? "running" : "none");
     this.box.dataset.state = state;
-    fill(this.icon, icon({ [STAGE]: "basket", [CHART]: "chart" }[c.name] ?? "search", 14));
-    this.state.textContent = { running: "…", asking: t("等你决定"), failed: result?.declined ? t("你没让") : t("没成"), none: t("没有做") }[state] ?? (result?.cut ? t("只取了一部分") : "");
-    fill(this.card, state === "asking" ? this.ask() : result?.chart ? this.log.chart(result.chart) : c.name === STAGE && result && !result.state ? this.staged() : null);
+    fill(this.icon, icon({ [STAGE]: "basket", [CHART]: "chart", [SHOW]: "target" }[c.name] ?? "search", 14));
+    this.state.textContent = { running: c.name === "scan" ? t("在扫描，或者在等你答应") : "…", asking: t("等你决定"), failed: result?.declined ? t("你没让") : t("没成"), none: t("没有做") }[state] ?? (result?.cut ? t("只取了一部分") : "");
+    fill(this.card, state === "asking" ? this.ask() : result?.chart ? this.log.chart(result.chart) : result?.later ? this.later() : c.name === STAGE && result && !result.state ? this.staged() : null);
     this.shown = false;
     this.open();
   }
@@ -438,6 +448,11 @@ class Call {
   ask() {
     const say = (yes) => () => this.log.confirms.get(this.id)?.(yes);
     return h("div", { class: "card", role: "alert" }, h("p", { class: "strong" }, t("要把这 {n} 项放进删除篮吗？", { n: count(this.paths.length) })), this.paths.length > 5 && h("p", { class: "muted small" }, t("往下翻，看完再决定：里面可能有你没想到的。")), this.list(this.paths), h("div", { class: "row" }, h("button", { type: "button", class: "primary", onclick: say(true) }, t("放进去")), h("button", { type: "button", class: "ghost", onclick: say(false) }, t("不放"))));
+  }
+
+  /** A change of the view that was not made, since the user was busy there. */
+  later() {
+    return h("div", { class: "card" }, h("p", null, t("你正在用那边的窗口，所以没有动它。")), h("div", { class: "row" }, h("button", { type: "button", class: "ghost", onclick: () => void this.log.on.switch(this.result, this.call.args) }, t("切过去"))));
   }
 
   /** Out of the basket again: only what this plugin put there, the program sees to that. */

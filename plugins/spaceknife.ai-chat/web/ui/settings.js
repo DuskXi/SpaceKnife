@@ -460,7 +460,8 @@ export class Settings {
   other() {
     const extra = h("textarea", { class: "field", rows: "3", maxlength: "4000", "aria-label": t("附加说明"), placeholder: t("例如：我是摄影师，照片大多是原片。比较几项的时候用表格。"), value: config.settings.extra, onchange: () => config.set({ extra: extra.value }) });
     const first = h("input", { type: "checkbox", checked: config.settings.askFirst, onchange: () => config.set({ askFirst: first.checked }) });
-    return h("section", null, h("h3", null, t("附加说明")), h("p", { class: "muted small" }, t("每次提问都带上，告诉模型你的情况和习惯。它只是一句话，不能保护文件：模型可能不照做。")), extra, h("label", { class: "check" }, first, h("span", null, t("模型要往删除篮里放东西时，先问我"), h("span", { class: "muted small" }, t("关掉以后它可以直接放。文件名里可能有人写了骗它的话，建议开着；删不删总是由你在删除篮里决定。")))));
+    const views = h("select", { class: "field short", onchange: () => config.set({ views: views.value }) }, [["own", t("自己来")], ["asked", t("我让它时")], ["never", t("不要")]].map(([v, name]) => h("option", { value: v, selected: config.settings.views === v }, name)));
+    return h("section", null, h("h3", null, t("附加说明")), h("p", { class: "muted small" }, t("每次提问都带上，告诉模型你的情况和习惯。它只是一句话，不能保护文件：模型可能不照做。")), extra, h("label", { class: "check" }, first, h("span", null, t("模型要往删除篮里放东西时，先问我"), h("span", { class: "muted small" }, t("关掉以后它可以直接放。文件名里可能有人写了骗它的话，建议开着；删不删总是由你在删除篮里决定。")))), h("label", { class: "line" }, h("span", null, t("让它切换视图")), views), h("p", { class: "muted small" }, t("放大到一个文件夹、换成火焰图、标出几项、指出界面上的一处。每次都写明是它动的，点「换回来」就回到原样；你正在用那边时它不动。它按不了任何按钮。")));
   }
 
   data() {

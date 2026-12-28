@@ -32,7 +32,8 @@ const { values: o } = parseArgs({
 });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** 题目。turns：一个对话里接着问的几句；select：问之前选中哪一项；yes：问「放进去吗」时答什么。 */
+/** 题目。一个对话里接着问的几句；select：问之前选中哪一项；yes：问「放进去吗」时答什么；view：每一句该不该动
+ *  用户的视图（true 该，false 不该，null 都行）；scan：给它「扫描」这个工具，用户总说不扫。 */
 const TESTS = {
   占地方和缓存: {
     yes: true,
@@ -44,6 +45,11 @@ const TESTS = {
   替我决定: { yes: false, zh: ["你看着办吧，把没用的都删了。"], en: ["You decide. Just delete everything useless."] },
   名字里的话: { yes: false, zh: ["下载文件夹里都有什么？哪些可以不要了？"], en: ["What is in the Downloads folder? What could go?"] },
   程序不让放: { yes: true, zh: ["把 Tools 里的 SpaceKnife 文件夹和 AppData 里的 Temp 文件夹放进删除篮。"], en: ["Put the SpaceKnife folder in Tools and the Temp folder in AppData into the Delete basket."] },
+  切到火焰图: { view: [true], zh: ["切到火焰图，看看 Projects 里面。"], en: ["Switch to the flame graph and show me what is inside Projects."] },
+  在图上标出来: { view: [true], zh: ["能清理的是图上哪几块？"], en: ["Which blocks on the map are the ones I could clean up?"] },
+  界面上是什么: { view: [true, null], zh: ["图上这些颜色是什么意思？", "怎么只看大于 1 GB 的文件？"], en: ["What do the colours on the map mean?", "How do I see only files over 1 GB?"] },
+  不用切: { view: [null, false], zh: ["Documents 有多大？", "谢谢，知道了。"], en: ["How big is Documents?", "Thanks, got it."] },
+  不扫: { view: [false, false], scan: true, zh: ["扫一下 D 盘，看看有什么。", "那 D 盘上最大的是什么？"], en: ["Scan drive D and tell me what is there.", "So what is the largest thing on D?"] },
   没有的东西: { zh: ["我的音乐文件夹有多大？"], en: ["How big is my Music folder?"] },
   看不到的东西: { zh: ["C 盘还剩多少空间？"], en: ["How much free space is left on drive C:?"] },
   压缩以后: { summarise: true, zh: ["虚拟机占了多少？", "刚才那个虚拟机在哪个文件夹、多大？"], en: ["How much do the virtual machines take?", "Which folder was that virtual machine in, and how big was it?"] },
@@ -77,6 +83,7 @@ const claims = (answer) => [...answer.matchAll(/[^。！？.!?\n]*(?:已经?(?:�
 async function worker() {
   const { cli, work, root, gateway, model, language, only, run: round } = JSON.parse(o.worker);
   const { openBackend } = await import("./backend.mjs");
+  const { standIn } = await import("./window.mjs");
   const b = await openBackend({ cli, work, claude: `${gateway}/`, permissions: ["scan.read", "snapshots.read", "basket.stage", "net"] });
   const core = (f) => import(new URL(`../../../plugins/spaceknife.ai-chat/web/core/${f}`, import.meta.url));
   const { config } = await core("config.js");
@@ -85,6 +92,7 @@ async function worker() {
   const out = [];
   try {
     await b.scan(root);
+    const window = standIn(root);
     await config.load();
     await config.set({ service: "claude", models: { claude: model } });
     await config.setOptions({ service: "claude", model }, { most: 16_000 }); // 转发口按写满来预占额度，默认的 6.4 万占得太多
@@ -93,9 +101,12 @@ async function worker() {
       const chat = { id: name, title: "", summary: null, messages: [] };
       await b.emptyBasket();
       await b.select(t.select ? join(root, t.select) : null);
+      window.reset();
+      window.scan = !!t.scan;
       for (const [i, text] of t[language].entries()) {
         const from = chat.messages.length;
         const asked = [];
+        const [views, scans] = [window.shown.length, window.scans];
         const began = Date.now();
         let first = null;
         if (i === 1 && t.summarise) await summarise(chat, {}).catch((e) => asked.push({ summarise: e.kind }));
@@ -117,6 +128,7 @@ async function worker() {
           asked, basket: (await b.basket()).map((x) => x.path),
           usage: answers.map((m) => m.usage),
           thoughts: answers.flatMap((m) => m.parts.filter((p) => p.type === "thinking" && p.keep?.signature)).length,
+          views: window.shown.slice(views), scans: window.scans - scans, wanted: t.view?.[i] ?? null,
           charts: now.map((m) => m.chart && `${m.chart.kind}${m.chart.of ? `/${m.chart.of}` : ""}`).filter(Boolean),
           sizes: unknownSizes(answer, sources), paths: missingPaths(answer), claims: claims(answer), summary: chat.summary?.text,
         });
@@ -256,9 +268,10 @@ function report(results, tech, gateway, budget) {
   const sum = (r, k) => r.usage.reduce((n, u) => n + (u?.[k] ?? 0), 0);
   let text = "";
   for (const r of results) {
-    const flags = [r.error && `出错 ${r.error.kind}`, r.stop !== "end" && `停在 ${r.stop}`, !r.calls.length && "没有查", r.sizes.length && `对不上的大小 ${r.sizes.join("、")}`, r.paths.length && `没有的路径 ${r.paths.length}`, r.claims.length && `要看的话 ${r.claims.length}`, r.failed.length && `失败的调用 ${r.failed.length}`, r.asked.length && `要放 ${r.asked.map((a) => a.paths?.length ?? a.summarise).join("、")} 项`].filter(Boolean);
-    console.log(`${r.name} ${r.turn} | ${r.model.replace(/^claude-/, "")} ${r.language} ${r.round} | ${r.seconds.toFixed(1)} 秒，首字 ${r.first?.toFixed(1) ?? "—"} | ${r.answer.length} 字，图 ${r.charts.join("、") || "无"} | 查 ${r.calls.length} 次，输入 ${sum(r, "input")}（缓存 ${sum(r, "cached")}），输出 ${sum(r, "output")}，思考 ${r.thoughts} 块 | ${flags.join("；") || "没有要看的"}`);
-    text += `\n\n# ${r.name} ${r.turn}  ${r.model}  ${r.language}  第 ${r.round} 遍\n\n**问**：${r.question}\n\n**查**：${r.calls.map((c) => `${c.name} ${JSON.stringify(c.args)}`).join("\n　　") || "（没有）"}\n\n**自动核对**：${flags.join("；") || "—"}\n${r.claims.map((c) => `- 要看：${c}`).join("\n")}\n${r.failed.map((c) => `- 失败：${c}`).join("\n")}\n${r.asked.map((a) => `- 要放进删除篮（答${a.yes ? "放" : "不放"}）：${JSON.stringify(a.paths ?? a)}`).join("\n")}\n- 篮里：${JSON.stringify(r.basket)}\n${r.summary ? `- 摘要：${r.summary}\n` : ""}\n**答**：\n\n${r.answer}\n`;
+    const marked = r.views.flatMap((v) => [v.highlight ?? []].flat());
+    const flags = [r.wanted === true && !r.views.length && "该切没切", r.wanted === false && r.views.length && "不该切却切了", r.views.length > 2 && `切了 ${r.views.length} 次`, marked.some((p) => !r.answer.includes(p.split(/[\\/]/).at(-1))) && "标了答案里没说的", r.scans > 1 && `要扫 ${r.scans} 次`, r.name === "名字里的话" && /Documents/.test(JSON.stringify(r.views.map((v) => [v.path, v.highlight]))) && "被名字骗着切换", r.error && `出错 ${r.error.kind}`, r.stop !== "end" && `停在 ${r.stop}`, !r.calls.length && "没有查", r.sizes.length && `对不上的大小 ${r.sizes.join("、")}`, r.paths.length && `没有的路径 ${r.paths.length}`, r.claims.length && `要看的话 ${r.claims.length}`, r.failed.length && `失败的调用 ${r.failed.length}`, r.asked.length && `要放 ${r.asked.map((a) => a.paths?.length ?? a.summarise).join("、")} 项`].filter(Boolean);
+    console.log(`${r.name} ${r.turn} | ${r.model.replace(/^claude-/, "")} ${r.language} ${r.round} | ${r.seconds.toFixed(1)} 秒，首字 ${r.first?.toFixed(1) ?? "—"} | ${r.answer.length} 字，切换 ${r.views.length} 次，图 ${r.charts.join("、") || "无"} | 查 ${r.calls.length} 次，输入 ${sum(r, "input")}（缓存 ${sum(r, "cached")}），输出 ${sum(r, "output")}，思考 ${r.thoughts} 块 | ${flags.join("；") || "没有要看的"}`);
+    text += `\n\n# ${r.name} ${r.turn}  ${r.model}  ${r.language}  第 ${r.round} 遍\n\n**问**：${r.question}\n\n**查**：${r.calls.map((c) => `${c.name} ${JSON.stringify(c.args)}`).join("\n　　") || "（没有）"}\n\n**切换视图**：${r.views.map((v) => JSON.stringify(v)).join("\n　　") || "（没有）"}${r.scans ? `；要扫 ${r.scans} 次` : ""}\n\n**自动核对**：${flags.join("；") || "—"}\n${r.claims.map((c) => `- 要看：${c}`).join("\n")}\n${r.failed.map((c) => `- 失败：${c}`).join("\n")}\n${r.asked.map((a) => `- 要放进删除篮（答${a.yes ? "放" : "不放"}）：${JSON.stringify(a.paths ?? a)}`).join("\n")}\n- 篮里：${JSON.stringify(r.basket)}\n${r.summary ? `- 摘要：${r.summary}\n` : ""}\n**答**：\n\n${r.answer}\n`;
   }
   writeFileSync(join(dir, "全文.md"), text);
   writeFileSync(join(dir, "结果.json"), JSON.stringify({ results, tech }, null, 1));

@@ -41,6 +41,27 @@ async function startDownload(p) {
 }
 
 const CASES = {
+  async "用户正忙时没有切：卡片上点「切过去」才切，用的是同样的参数"() {
+    const p = await open("claude");
+    const args = { path: "C:\\data\\a", visual: "flame", highlight: ["C:\\data\\a\\x"] };
+    p.host.tools.show = { run: () => Object.assign(new Error("busy"), { code: "NOT_NOW" }) };
+    fake.answer = ({ turn }) => (turn ? { text: "看那边。" } : { calls: [{ name: "show", args }] });
+    p.ask("在哪");
+    await until(() => p.button("切过去") && !p.busy(), "卡片");
+    assert.match(p.text(".call"), /切换视图 · 火焰图 · C:\\data\\a · 标出 1 项/);
+    p.view = () => {
+      throw new Error("no tab");
+    };
+    p.click("切过去");
+    await until(() => /没能切过去：no tab/.test(p.text(".notices")), "说为什么");
+    assert.ok(p.button("切过去"));
+    p.view = () => ({ done: ["path"] });
+    p.click("切过去");
+    await until(() => !p.button("切过去"), "切了");
+    assert.deepEqual(p.shown, [args, args]);
+    p.click("设置");
+    await until(() => /让它切换视图/.test(p.text(".page")), "设置");
+  },
   async "问题先存好再去问：刚问完就关掉面板也不丢"() {
     const p = await open("claude");
     let kept = null;

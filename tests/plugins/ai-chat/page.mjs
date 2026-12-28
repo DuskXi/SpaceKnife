@@ -29,7 +29,7 @@ export async function openPage({ at, tools, scan = null, store = {}, reach = {},
   const host = makeHost({ at, tools });
   if (keys) host.keys = keys; // 填过的密钥；不写就是 Claude、Gemini 都填过
   const listeners = new Map();
-  const page = { host, window, document: window.document, asked: [], revealed: [], saved: [], toasts: [], context: { language, theme: "light", scan } };
+  const page = { host, window, document: window.document, asked: [], revealed: [], shown: [], saved: [], toasts: [], context: { language, theme: "light", scan } };
   Object.assign(host.sk, {
     context: async () => structuredClone(page.context),
     on(event, f) {
@@ -39,7 +39,10 @@ export async function openPage({ at, tools, scan = null, store = {}, reach = {},
     },
     endpoints: { get: async (id) => (host.at[id] ? { host: new URL(host.at[id]).host, reach: reach[id] ?? "loopback" } : null), ask: async (id) => void page.asked.push(id) },
     secrets: { has: async (id) => (page.keys ?? host.keys).has(id), ask: async (id) => void page.asked.push(id) },
-    view: { reveal: async (x) => void page.revealed.push(x) },
+    view: {
+      reveal: async (x) => void page.revealed.push(x),
+      show: async (x) => (page.shown.push(x), page.view?.(x)),
+    },
     files: { save: async (x) => (page.saved.push(x), true) },
     toast: async (x) => void page.toasts.push(x),
   });

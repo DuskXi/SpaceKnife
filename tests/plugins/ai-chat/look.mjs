@@ -29,7 +29,7 @@ function mock(scene) {
     net: { fetch: async () => ({ ok: true, status: 200, headers: new Headers(), body: (async function* () {})(), text: async () => JSON.stringify(scene.models ?? { data: [] }) }) },
     tools: { list: async () => scene.tools ?? [], call: async (name) => { if (!(name in (scene.results ?? {}))) throw new Error(name); return copy(scene.results[name]); } },
     store: { get: async (k) => copy(store.get(k)), set: async (k, v) => void store.set(k, copy(v)), delete: async (k) => void store.delete(k), keys: async () => [...store.keys()], usage: async () => ({ used: 1000, quota: 16e6 }) },
-    view: { reveal: async () => {} },
+    view: { reveal: async () => {}, show: async () => ({}) },
     files: { save: async () => true },
     toast: async () => {},
   };

@@ -671,6 +671,64 @@ test("谁来画：在线的和自己机器上的大模型自己定，小的由�
   assert.equal(who("claude", { tools: false }, 1e6, at("public")), "auto");
 });
 
+// ------------------------------------------------------------------ 切换用户的视图，和程序里的「不扫」
+
+const err = (code, message) => new SkError(code, message);
+const VIEW = { description: "Changes the view", input_schema: { type: "object", properties: Object.fromEntries(["scan_id", "path", "highlight", "visual", "depth", "colors", "filter", "point_at", "note", "back"].map((k) => [k, { type: "string" }])) } };
+const shows = (r) => r.body.tools.find((x) => (x.name ?? x.function.name) === "show");
+
+test("切换视图：大模型有全部参数，小模型只有三个；设置里说了算", async () => {
+  await use("claude", MODELS.claude);
+  host.tools.show = { ...VIEW, run: () => ({ done: ["visual"] }) };
+  await go(talk());
+  assert.equal(Object.keys(shows(fake.chats().at(-1)).input_schema.properties).length, 10);
+  assert.match(fake.chats().at(-1).body.system[0].text, /when it helps them follow you/);
+  await config.set({ views: "asked" });
+  await go(talk());
+  assert.match(fake.chats().at(-1).body.system[0].text, /only when the user asks for it/);
+  await config.set({ views: "never" });
+  await go(talk());
+  assert.equal(shows(fake.chats().at(-1)), undefined);
+  assert.ok(!fake.chats().at(-1).body.system[0].text.includes("`show`"));
+  await config.set({ views: "own" });
+  await use("ollama");
+  await go(talk());
+  assert.deepEqual(Object.keys(shows(fake.chats().at(-1)).function.parameters.properties), ["path", "highlight", "visual"]);
+});
+
+test("切换视图：用户正忙就不动，留给用户自己点；太快了等一下再来一次", async () => {
+  await use("claude", MODELS.claude);
+  let n = 0;
+  host.tools.show = { ...VIEW, run: () => (n++ ? { done: ["path"], now: { visual: "flame" } } : err("BUSY", "once a second")) };
+  fake.answer = ({ turn }) => (turn ? { text: "好" } : { calls: [{ name: "show", args: { path: "C:\\cache" } }] });
+  let chat = talk();
+  await go(chat);
+  assert.deepEqual([n, chat.messages[2].ok, chat.messages[2].later], [2, true, undefined]);
+  host.tools.show.run = () => err("NOT_NOW", "the user clicked elsewhere");
+  chat = talk();
+  await go(chat);
+  assert.deepEqual([chat.messages[2].ok, chat.messages[2].later, JSON.parse(chat.messages[2].text).shown], [true, true, false]);
+  assert.match(chat.messages[2].text, /Don't try again/);
+});
+
+test("用户在程序的对话框里说了「不扫」：照原话交给模型，这个问题里不再要", async () => {
+  await use("claude", MODELS.claude);
+  let n = 0;
+  host.tools.scan = { run: () => (n++, err("DECLINED", "The user said no. Don't ask again.")) };
+  fake.answer = ({ turn }) => (turn < 3 ? { calls: [{ name: "scan", args: { paths: [`${"CDE"[turn]}:\\`] } }] } : { text: "好的，不扫。" });
+  const chat = talk("扫一下");
+  await go(chat);
+  const said = chat.messages.filter((m) => m.role === "tool");
+  assert.equal(n, 1); // 换个盘再要，也不去打扰用户
+  assert.ok(said.every((m) => m.declined && !m.ok));
+  assert.match(said[0].text, /The user said no/);
+  assert.match(said[2].text, /declined a scan just now/);
+  // 下一个问题可以再要
+  chat.messages.push(userMessage("那扫 D 盘吧"));
+  await go(chat);
+  assert.equal(n, 2);
+});
+
 test("短的路径也点得了：只有一个对得上时才算", () => {
   const p = new Paths();
   for (const x of ["C:\\Users\\lenny\\Projects\\engine\\target", "C:\\Users\\lenny\\Projects\\web\\target", "C:\\Users\\lenny\\Downloads", "~\\AppData\\Local\\npm-cache"]) p.add(x, "s1");

@@ -5,7 +5,10 @@
 // askFirst: whether the user is asked before the model puts something into the Delete basket. On unless
 // they switch it off: a file's name can talk a model into it, and this is what stops it before it
 // happens (docs/plugin-ai-chat.md, section 4)
-const EMPTY = { service: "", models: {}, options: {}, extra: "", askFirst: true };
+//
+// views: whether the model changes what the user sees in the window: "own" (when it helps), "asked"
+// (when they ask for it) or "never"
+const EMPTY = { service: "", models: {}, options: {}, extra: "", askFirst: true, views: "own" };
 
 export const config = {
   settings: structuredClone(EMPTY),
