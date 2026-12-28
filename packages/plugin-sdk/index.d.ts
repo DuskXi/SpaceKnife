@@ -6,7 +6,7 @@
 // What is answered comes from the program's own types (generated/tools.d.ts). This file is held against the
 // program's v1.js by tests/tsconfig.json, so neither can have something the other hasn't.
 
-import type { Context, Endpoint, Hovered, Permission, ShowArgs, Shown, ToolSpec, Tools } from "./generated/tools.js";
+import type { Chosen, Context, Endpoint, Hovered, Permission, Quote, ShowArgs, Shown, ToolSpec, Tools } from "./generated/tools.js";
 
 export type * from "./generated/tools.js";
 
@@ -59,7 +59,9 @@ export interface Events {
   /** Now, and whenever the user changes one. */
   settings: Settings;
   /** The user chose one of your commands; also the one that opened the page. */
-  command: { id: string };
+  command: Chosen;
+  /** The user pointed the plugin to something in the window; for a page with `takes = ["quote"]`. */
+  quote: Quote;
   /** The user pressed the button that `sk.busy.set({ stop: true })` shows. */
   stop: undefined;
 }

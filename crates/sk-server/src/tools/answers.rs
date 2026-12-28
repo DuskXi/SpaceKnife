@@ -107,6 +107,18 @@ words! {
     Check { Size SizeAndTime }
     Theme { Light Dark }
     WhyDark { NotHere NotNow }
+    Rest { Rest }
+    Class { Class }
+}
+
+/// One thing the user pointed to; `kind` tells which it is.
+#[derive(Deserialize, JsonSchema)]
+#[serde(untagged)]
+#[allow(dead_code)]
+pub enum QuoteItem {
+    Item(QuotedItem),
+    Rest(QuotedRest),
+    Class(QuotedClass),
 }
 
 answer! {
@@ -573,6 +585,46 @@ answer! {
         size_on_disk: i64,
         in_view: i64,
     }
+    Chosen { id: String, }
+
+    /// What the user pointed the plugin to in the window: the event `quote`, for a page that says
+    /// `takes = ["quote"]`.
+    Quote {
+        scan_id: String,
+        from: sk_protocol::plugins::PluginQuoteFrom,
+        /// So many were pointed to; `items` has the largest of them, 50 at most
+        total: i64,
+        items: Vec<QuoteItem>,
+    } + {
+        filter: String,
+        filter_syntax: String,
+        /// Of a snapshot: when the scan that it kept was made
+        snapshot_of: String,
+        view: QuotedView,
+        class: String,
+        special: QuotedSpace,
+    }
+    QuotedView { visual: String, levels: i64, color_mode: String, }
+    QuotedSpace { name: String, size_on_disk: i64, }
+    QuotedItem {
+        kind: NodeKindName,
+        path: String,
+        size_on_disk: i64,
+        logical_size: i64,
+        modified: Nullable<String>,
+    } + {
+        files: i64,
+        folders: i64,
+        class: Nullable<String>,
+        flags: Vec<String>,
+        location: Whereabouts,
+        about: Insight,
+    }
+    /// The many small ones of a folder that the picture shows as one.
+    QuotedRest { kind: Rest, r#in: String, size_on_disk: i64, count: i64, }
+    /// All files of a class in a folder.
+    QuotedClass { kind: Class, class: String, r#in: String, size_on_disk: i64, files: i64, }
+
     Endpoint { host: String, reach: sk_core::plugins::address::Reach, }
     Saved { saved: bool, }
     Stored { value: Value, }
@@ -638,6 +690,26 @@ const CALLS: &[Typed] = &[
     typed::<(), ()>("toast"),
 ];
 
+/// What a page is told without asking.
+const EVENTS: &[Typed] = &[
+    typed::<(), Context>("context"),
+    typed::<(), Map<String, Value>>("settings"),
+    typed::<(), Chosen>("command"),
+    typed::<(), Quote>("quote"),
+    typed::<(), ()>("stop"),
+];
+
+/// [`check`] for a message to a page; one that is no event is left alone.
+pub fn check_event(message: &Value) -> Result<(), String> {
+    let Some(name) = message["event"].as_str() else {
+        return Ok(());
+    };
+    match EVENTS.iter().find(|e| e.tool == name) {
+        Some(e) => (e.check)(&message["data"]).map_err(|e| format!("the event {name}: {e}")),
+        None => Err(format!("the event {name} has no type in tools/answers.rs")),
+    }
+}
+
 /// [`check`] for what a page gets: a call of `sk`, with the tool when it is `tools.call`.
 pub fn check_call(name: &str, tool: Option<&str>, answer: &Value) -> Result<(), String> {
     match (tool, CALLS.iter().find(|c| c.tool == name)) {
@@ -665,7 +737,7 @@ pub fn schema() -> Value {
             (t.tool.to_owned(), json!({"args": args, "answer": answer}))
         })
         .collect();
-    for c in CALLS {
+    for c in CALLS.iter().chain(EVENTS) {
         (c.answer)(&mut g); // (for its definitions: the calls themselves are in index.d.ts)
     }
     json!({"$defs": g.definitions(), "tools": tools})

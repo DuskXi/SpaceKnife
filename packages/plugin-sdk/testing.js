@@ -50,6 +50,7 @@ export function standIn({ answers = {}, scan = {}, language = "en", theme = "lig
     change: program.change,
     set: program.set,
     command: (id) => program.emit("command", { id }),
+    quote: (what) => program.emit("quote", what),
     stop: () => program.emit("stop"),
     allow: program.allow,
     deny: program.deny,

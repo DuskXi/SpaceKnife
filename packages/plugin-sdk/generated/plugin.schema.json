@@ -176,6 +176,12 @@
           },
           "type": "array"
         },
+        "takes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "waits": {
           "description": "SpaceKnife shows its loading screen until the page calls `sk.ready()`.",
           "type": "boolean"

@@ -1,5 +1,5 @@
 // For tests: `sk` with answers of your own.
-import type { AnswerOf, ArgsOf, Busy, Context, Permission, SettingValue, Sk, SkError, ToolName } from "./index.js";
+import type { AnswerOf, ArgsOf, Busy, Context, Permission, Quote, SettingValue, Sk, SkError, ToolName } from "./index.js";
 
 /** An answer, or what makes one of what was asked. A mistyped field is an error here as well. */
 export type Answers = { [N in ToolName]?: AnswerOf<N> | ((args: ArgsOf<N>, signal: AbortSignal) => AnswerOf<N> | Promise<AnswerOf<N>>) };
@@ -43,6 +43,8 @@ export interface Stand {
   set(key: string, value: SettingValue): void;
   /** The user chooses one of your commands. */
   command(id: string): void;
+  /** The user points your plugin to something in the window. */
+  quote(what: Quote): void;
   /** The user presses the button to stop. */
   stop(): void;
   allow(permission: Permission): void;

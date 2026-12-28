@@ -89,6 +89,10 @@ export interface ChildrenArgs {
   sort?: string | null;
 }
 
+export interface Chosen {
+  id: string;
+}
+
 export interface ClassSum {
   class: string;
   files: number;
@@ -612,6 +616,70 @@ export interface OnlineOnly {
 
 export interface OtherEnd {
   path: string;
+}
+
+/**
+ * What the user pointed the plugin to in the window: the event `quote`, for a page that says
+ * `takes = ["quote"]`.
+ */
+export interface Quote {
+  from: "items" | "view" | "class" | "special";
+  items: QuoteItem[];
+  scan_id: string;
+  /** So many were pointed to; `items` has the largest of them, 50 at most */
+  total: number;
+  class?: string;
+  filter?: string;
+  filter_syntax?: string;
+  /** Of a snapshot: when the scan that it kept was made */
+  snapshot_of?: string;
+  special?: QuotedSpace;
+  view?: QuotedView;
+}
+
+/** One thing the user pointed to; `kind` tells which it is. */
+export type QuoteItem = QuotedItem | QuotedRest | QuotedClass;
+
+/** All files of a class in a folder. */
+export interface QuotedClass {
+  class: string;
+  files: number;
+  in: string;
+  kind: "class";
+  size_on_disk: number;
+}
+
+export interface QuotedItem {
+  kind: "file" | "dir" | "link" | "other";
+  logical_size: number;
+  modified: string | null;
+  path: string;
+  size_on_disk: number;
+  about?: Insight;
+  class?: string | null;
+  files?: number;
+  flags?: string[];
+  folders?: number;
+  location?: Whereabouts;
+}
+
+/** The many small ones of a folder that the picture shows as one. */
+export interface QuotedRest {
+  count: number;
+  in: string;
+  kind: "rest";
+  size_on_disk: number;
+}
+
+export interface QuotedSpace {
+  name: string;
+  size_on_disk: number;
+}
+
+export interface QuotedView {
+  color_mode: string;
+  levels: number;
+  visual: string;
 }
 
 /** What kind of machine an address is. */

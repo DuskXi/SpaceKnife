@@ -49,7 +49,7 @@ test("v1.js is what the declarations say", () => {
     const lines = text.split("\n");
     const first = lines.findIndex((l) => l.startsWith("  const sk = {")) + 1;
     const last = lines.findIndex((l, i) => i > first && l.startsWith("  };")) + 1;
-    return problems({ "v1.check.js": text }, false).filter((d) => d.file === "v1.check.js" && d.line >= first && d.line <= last && !/cannot be used to index type '{}'/.test(d.text));
+    return problems({ "v1.check.js": text }, false).filter((d) => d.file === "v1.check.js" && d.line >= first && d.line <= last && !/^Type 'E' cannot be used to index type/.test(d.text));
   };
   assert.deepEqual(wrong(typed), []);
   // one more there, or one less, is found

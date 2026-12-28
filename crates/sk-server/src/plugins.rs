@@ -228,6 +228,12 @@ impl View {
 
     /// Sends the page a message; false when the view is gone or doesn't take any more.
     pub fn send(&self, message: &Value) -> bool {
+        // held against the types that plugins are written with, in every test
+        if cfg!(debug_assertions)
+            && let Err(e) = crate::tools::answers::check_event(message)
+        {
+            panic!("the event is not what its type says (tools/answers.rs): {e}");
+        }
         let out = self.out.lock();
         let Some(place) = out.as_ref().and_then(|o| o.try_reserve().ok()) else {
             return false;
