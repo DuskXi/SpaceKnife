@@ -351,10 +351,7 @@ const CASES = {
 
   // ------------------------------------------------------------------ 第五轮
   async "AI-22 没有密钥时，打开面板和设置页也不去找那家服务"() {
-    const opening = open("claude");
-    await until(() => globalThis.sk?.secrets, "页面的接口");
-    globalThis.sk.secrets.has = async () => false; // 在页面的代码载入以前就没有
-    const p = await opening;
+    const p = await open("claude", { keys: new Set() }); // 在页面的代码载入以前就没有
     p.click("设置");
     await until(() => p.all("input[name=service]").length === 4, "设置页");
     await sleep(300);

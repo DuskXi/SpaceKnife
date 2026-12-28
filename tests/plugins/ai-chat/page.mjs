@@ -20,13 +20,14 @@ export async function until(f, what, ms = 5000) {
 }
 
 /** @param o `at`、`tools` 同 makeHost；`scan`：当前位置；`store`：打开之前就存着的；`reach`：地址在哪 */
-export async function openPage({ at, tools, scan = null, store = {}, reach = {}, language = "zh-CN" } = {}) {
+export async function openPage({ at, tools, scan = null, store = {}, reach = {}, language = "zh-CN", keys = null } = {}) {
   const { Window } = await import(pathToFileURL(createRequire(join(ROOT, "apps/desktop/package.json")).resolve("happy-dom")).href);
   const window = new Window({ url: "http://plugin.test/" });
   for (const k of ["document", "location", "getSelection", "requestAnimationFrame", "HTMLElement", "Node"]) globalThis[k] = typeof window[k] === "function" && k !== "HTMLElement" && k !== "Node" ? window[k].bind(window) : window[k];
   globalThis.window = window;
 
   const host = makeHost({ at, tools });
+  if (keys) host.keys = keys; // 填过的密钥；不写就是 Claude、Gemini 都填过
   const listeners = new Map();
   const page = { host, window, document: window.document, asked: [], revealed: [], saved: [], toasts: [], context: { language, theme: "light", scan } };
   Object.assign(host.sk, {
