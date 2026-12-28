@@ -108,10 +108,18 @@ export interface ViewData {
   hint?: Hint;
 }
 
-/** What a plugin points out in a picture: nodes of this numbering, in its order, and its words. */
+/** What a plugin points out in a picture, in its order, and its words. They are places: which nodes
+ * they are in which numbering changes with the disk, and state/pointed.ts keeps up with it. */
 export interface Pointed {
+  /** their paths; the same list as long as they are the same marks */
+  places: readonly string[];
   generation: number;
-  nodes: number[];
+  /** below 0: not there any more, or not known just now */
+  nodes: readonly number[];
+  /** there, but without a block of its own in the picture */
+  away?: readonly boolean[];
+  /** the program's own names of them, not what the plugin wrote, with their allocated bytes */
+  about?: readonly ({ name: string; size: number } | null)[];
   by: { id: string; name: string };
   note: string;
 }

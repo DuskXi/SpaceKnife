@@ -8,6 +8,7 @@ import type { PluginAskEvent, PluginShow, PluginShown, ViewSettingsParams } from
 import { activate, call, carried, closeTab, editFilter, openPluginScan, setViewSettings, viewCall } from "@/state/actions";
 import { dismissMarks } from "@/state/marks";
 import { movePlugin, putBeside } from "@/state/plugins";
+import "@/state/pointed"; // keeps the marks on their places
 import { activeTab, focusedViewId, get, patchView, set, type Tab, toast } from "@/state/store";
 import { offered } from "@/state/visuals";
 import { hosts } from "@/visual/hosts";
@@ -193,6 +194,9 @@ async function tabOf(scanId: string, by: Of): Promise<{ tab: Tab; made: boolean 
  *  details have a button that leads there. */
 const OURS = ["basket", "details"];
 
+/** As the scan has it (tools/mod.rs `plain_path`): Windows' `\\?\C:\…` is `C:\…`. */
+const plain = (path: string): string => path.trim().replace(/^(?:\\\\|\/\/)\?[\\/](?=.:)/, "");
+
 async function change(q: PluginShow, by: Of): Promise<Pick<PluginShown, "done" | "not_done">> {
   const done: string[] = [];
   const not: PluginShown["not_done"] = [];
@@ -283,7 +287,7 @@ async function change(q: PluginShow, by: Of): Promise<Pick<PluginShown, "done" |
       const seen = q.marks.filter((m) => room(m.node));
       for (const m of q.marks) if (!seen.includes(m)) no(m.path, "small");
       if (seen.length) {
-        patchView(id, { marks: { generation: q.generation, nodes: seen.map((m) => m.node), by, note: q.note } });
+        patchView(id, { marks: { places: seen.map((m) => plain(m.path)), generation: q.generation, nodes: seen.map((m) => m.node), by, note: q.note } });
         done.push("highlight");
       }
     }

@@ -262,6 +262,11 @@ describe("the note", () => {
     const first = placeNote(room([mark(400, 250, 200, 100)]))!;
     const moved = placeNote(room([mark(390, 246, 204, 100)], { last: first }))!;
     expect([moved.x, moved.y]).toEqual([first.x, first.y]);
+    // in the same room it stays though it would stand better elsewhere, and only then
+    const far = mark(first.x - 100 - 200 - 40, 250, 200, 100);
+    const stays = placeNote(room([far], { last: first, stay: true }))!;
+    expect([stays.x, stays.y]).toEqual([first.x, first.y]);
+    expect(placeNote(room([mark(first.x + 10, first.y + 10, 200, 100)], { last: first, stay: true }))).not.toMatchObject({ x: first.x, y: first.y });
     const gone = placeNote(room([mark(first.x, first.y, 200, 100)], { last: first }))!;
     expect(hits(gone, { x: first.x, y: first.y, w: 200, h: 100 })).toBe(false);
   });
