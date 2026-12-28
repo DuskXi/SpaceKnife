@@ -4,8 +4,10 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::base::{DateTime, yes};
+use crate::class_tree::{ClassAt, ClassLevels};
 use crate::filter::TagColor;
 use crate::io::{IoStatus, LoadLevel};
+use crate::known::PathMarks;
 use crate::macros::str_enum;
 use crate::place::{NodePlace, PlaceKind};
 use crate::validate::{self as v, Validate, ValidationResult};
@@ -480,6 +482,12 @@ pub struct TreeNodeResult {
     /// What is known of it when it is not only on this computer; None: nothing to tell
     #[serde(default)]
     pub place: Option<NodePlace>,
+    /// Its class on every level; of a folder the one that takes the most. None: nothing in it
+    #[serde(default)]
+    pub class_at: Option<ClassAt>,
+    /// The known places its path leads through
+    #[serde(default)]
+    pub marks: Option<PathMarks>,
 }
 
 str_enum! {
@@ -660,6 +668,12 @@ pub struct TreeSummaryResult {
     /// Folders below it that the scan did not go into: network and cloud drives, other disks, folders only online (not the system's own, such as /proc); at most 50
     #[serde(default)]
     pub skipped: Vec<SkippedFolder>,
+    /// Its files by class on every level (`classes.tree`); `classes` above is the same as `tops`
+    #[serde(default)]
+    pub levels: Option<ClassLevels>,
+    /// The known places its path leads through
+    #[serde(default)]
+    pub marks: Option<PathMarks>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

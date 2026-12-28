@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "7b5914da2fb2b822";
+export const SCHEMA_HASH = "172011e40184b786";
 
 export interface AgeCond {
   end: number;
@@ -223,6 +223,15 @@ export interface ChipValue {
   text: string;
 }
 
+/** What an item is on each level, worked out for each by itself: the detail that takes the most need not be in the middle class that does. */
+export interface ClassAt {
+  detail: ClassShare;
+  mid: ClassShare;
+  top: ClassShare;
+  /** `ClassTree.version` the numbers belong to */
+  version: number;
+}
+
 export interface ClassCond {
   class_id: string;
   end: number;
@@ -252,10 +261,27 @@ export interface ClassFolder {
   path: string;
 }
 
+/** A folder's files by class, on every level; largest first, without the classes it has none of. */
+export interface ClassLevels {
+  details: LevelStat[];
+  mids: LevelStat[];
+  tops: LevelStat[];
+  /** `ClassTree.version` the numbers belong to */
+  version: number;
+}
+
 export interface ClassPart {
   bytes: number;
   /** The class the files would have by their extension */
   class_id: string;
+}
+
+/** The class that takes the most of an item on one level. */
+export interface ClassShare {
+  /** Its place in the list of its level */
+  index: number;
+  /** Percent of the item's allocated bytes, 1 to 100; a file: 100 */
+  percent: number;
 }
 
 export interface ClassStat {
@@ -281,6 +307,25 @@ export interface ClassTotal {
   online_files: number;
   /** Their mount points */
   volumes: string[];
+}
+
+/** All of it. An id is unique within its level; a middle class that holds one detail only has the same id as that. */
+export interface ClassTree {
+  details: ClassTreeNode[];
+  mids: ClassTreeNode[];
+  /** The file classes, in the order of `classes.get` */
+  tops: ClassTreeNode[];
+  /** Another one after the classes, the folder choices, the setting `classes.projects` or the language changed */
+  version: number;
+}
+
+/** One class of a level. */
+export interface ClassTreeNode {
+  id: string;
+  /** In the interface language */
+  name: string;
+  /** The class above it: its place in the list of the level above; 0 in `tops` */
+  up: number;
 }
 
 export interface ClassesEvent {
@@ -660,6 +705,19 @@ export interface FilterInfo {
   text: string;
 }
 
+/** A class inside a class, as a filter names it: `:class:code/rust` (docs/filter-syntax.md, 3.7). */
+export interface FilterKindInfo {
+  /** Other names that mean the same (its name in another language) */
+  aliases: string[];
+  /** The class it is in */
+  class_id: string;
+  /** `code/rust`: the class's id, a slash, and its own */
+  id: string;
+  /** 2: a middle class, 3: a language or format */
+  level: number;
+  name: string;
+}
+
 /**
  * The normal form: what the expression means, independent of how it was written.
  *
@@ -714,6 +772,8 @@ export interface FilterToken {
 /** Everything the parser needs besides the text; served by ``filter.vocab``. */
 export interface FilterVocab {
   classes: FilterClassInfo[];
+  /** The classes inside them, in the order of `classes.tree`: the middle classes, then the details */
+  kinds: FilterKindInfo[];
   unsupported_ages: ("modify" | "create" | "access")[];
   unsupported_attrs: ("archive" | "system" | "readonly" | "hidden" | "compressed" | "encrypted" | "offline" | "temporary" | "notindexed" | "sparse" | "ads" | "cloud")[];
 }
@@ -791,6 +851,11 @@ export interface FolderStat {
 
 export interface FrameInfo {
   breadcrumb: Crumb[];
+  /**
+   * `ClassTree.version` the columns top, mid and detail belong to: another one than
+   * `classes.tree` gave, ask for it again
+   */
+  class_tree: number;
   dpr: number;
   filter: FilterInfo | null;
   /** Rows changed by a file change since the last frame (UI-TM-43) */
@@ -810,6 +875,8 @@ export interface FrameInfo {
    * that answer with the view's state
    */
   hidden_folders: number;
+  /** The known places drawn in this frame (the column `place`) */
+  known: KnownPlace[];
   /** Layout of the binary frame that follows */
   layout: string;
   layout_ms: number;
@@ -840,6 +907,9 @@ export interface FrameRoot {
   key: number;
   kind: number;
   node: number;
+  /** As the columns `place` and `place_part` */
+  place: number;
+  place_part: number;
   size: number;
   tag: number;
   tone: number;
@@ -958,6 +1028,34 @@ export interface ItemMove {
   /** The move it is part of */
   part_of: MoveItem;
   way: "out" | "in";
+}
+
+/** A place somebody knows: one folder, or several one in the other (`Steam\steamapps\common`). */
+export interface KnownPlace {
+  /** The outermost folder of it, and the innermost (the same when it is one); None: the path is in no scan */
+  first: number | null;
+  /** The rule's id */
+  id: string;
+  kind: "game" | "dev" | "cache" | "vm" | "ai" | "browser" | "chat" | "cloud" | "media" | "backup" | "software" | "system";
+  last: number | null;
+  /** What it is called, in the interface language: the rule's words, never the folder's own name */
+  name: string;
+  /** A few words more ("4 个游戏"); empty: none */
+  note: string;
+  /** The extension pack whose words these are; None: SpaceKnife's or the user's own */
+  pack: string | null;
+  sure: "known" | "name_only";
+  /** What it was known by, in the interface language, a line each */
+  why: string[];
+}
+
+/** How much is in one class. */
+export interface LevelStat {
+  /** Allocated bytes */
+  bytes: number;
+  files: number;
+  /** Its place in the list of its level */
+  index: number;
 }
 
 export interface Limits {
@@ -1405,6 +1503,42 @@ export interface PathForms {
 export interface PathFormsParams {
   node: number;
   scan_id: string;
+}
+
+/** A path with what is known of its parts. */
+export interface PathMarks {
+  /** The item, when it is in the scan */
+  node: number | null;
+  /** The path in parts, the drive or "/" first */
+  parts: string[];
+  path: string;
+  /** From the outside in */
+  spans: PathSpan[];
+}
+
+export interface PathMarksParams {
+  /** Items of the scan */
+  nodes?: number[];
+  /** Paths as text; one that is in no scan is only looked at by its names (nothing is read from the disk) */
+  paths?: string[];
+  scan_id: string;
+}
+
+export interface PathMarksResult {
+  /** The numbering of the node ids in it (FrameInfo.generation) */
+  generation: number;
+  /** The nodes first, then the paths, each in the order given; a node that is not in the scan has no parts */
+  marks: PathMarks[];
+}
+
+/** Some parts of a path that are one known place. */
+export interface PathSpan {
+  /** The first and the last of `PathMarks.parts` in it, counted from 0; both belong to it */
+  from: number;
+  place: KnownPlace;
+  to: number;
+  /** The span it lies in, by its place in `PathMarks.spans` */
+  within: number | null;
 }
 
 /** The unfinished condition under the cursor: not an error, not evaluated (dashed chip). */
@@ -2690,6 +2824,10 @@ export interface TreeNodeParams {
 }
 
 export interface TreeNodeResult {
+  /** Its class on every level; of a folder the one that takes the most. None: nothing in it */
+  class_at: ClassAt | null;
+  /** The known places its path leads through */
+  marks: PathMarks | null;
   node: NodeInfo;
   /** False inside the MFT pseudo folders ($NTFS 元数据, $孤立文件): no such path exists */
   on_disk: boolean;
@@ -2734,6 +2872,10 @@ export interface TreeSummaryResult {
   generation: number;
   /** Newest modification time in the subtree (0 = unknown) */
   latest_mtime: number;
+  /** Its files by class on every level (`classes.tree`); `classes` above is the same as `tops` */
+  levels: ClassLevels | null;
+  /** The known places its path leads through */
+  marks: PathMarks | null;
   node: NodeInfo;
   /** False inside the MFT pseudo folders ($NTFS 元数据, $孤立文件): no such path exists */
   on_disk: boolean;
@@ -3182,6 +3324,8 @@ export interface Methods {
   "classes.get": { params: Empty; result: ClassesState };
   /** Back to the built-in file classes. */
   "classes.reset": { params: Empty; result: ClassesState };
+  /** The file classes in three levels, and what the numbers in frames and summaries stand for. */
+  "classes.tree": { params: Empty; result: ClassTree };
   /** Replace the file class table (order = colour precedence); views recolour and filters re-run. */
   "classes.update": { params: ClassesUpdateParams; result: ClassesState };
   /** Forget a comparison (or stop computing it). */
@@ -3236,6 +3380,8 @@ export interface Methods {
   "palette.remember": { params: PaletteRememberParams; result: EmptyResult };
   /** A node's path four ways (copy path, W5-09…14). */
   "path.forms": { params: PathFormsParams; result: PathForms };
+  /** The known places paths lead through (Steam's library, a Docker store): which parts, what it is, and what it was known by. */
+  "path.marks": { params: PathMarksParams; result: PathMarksResult };
   /** The user's answer to a plugin.ask. */
   "plugin.answer": { params: PluginAnswerParams; result: EmptyResult };
   /** Ask the user before a plugin puts something into the Delete basket, or don't. */

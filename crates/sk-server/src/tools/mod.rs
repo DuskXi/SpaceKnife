@@ -114,7 +114,7 @@ pub fn need_of(tool: &str) -> Option<Need> {
     use Permission as P;
     Some(match tool {
         "list_scans" | "scan_status" | "describe" | "list_children" | "find"
-        | "cleanup_candidates" | "compare_folders" => Need::All(&[P::ScanRead]),
+        | "cleanup_candidates" | "sort_by_purpose" | "compare_folders" => Need::All(&[P::ScanRead]),
         "list_drives" | "scan" => Need::All(&[P::ScanStart]),
         "list_snapshots" | "open_snapshot" => Need::All(&[P::SnapshotsRead]),
         // only what the caller opened itself

@@ -117,6 +117,14 @@ impl ClassMap {
         self.table.as_ref()
     }
 
+    /// The class table, made from the classes when the map was not made from one.
+    pub fn full_table(&self) -> Arc<ClassTable> {
+        self.table
+            .clone()
+            .or_else(|| ClassTable::new(self.classes.clone()).ok().map(Arc::new))
+            .unwrap_or_else(crate::classes::active)
+    }
+
     /// The built-in table (shared).
     pub fn builtin() -> &'static ClassMap {
         &BUILTIN

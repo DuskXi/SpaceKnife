@@ -9,6 +9,7 @@ use sk_core::tr;
 use sk_core::volume::{list_volumes, volume_for};
 use sk_protocol::EmptyResult;
 use sk_protocol::io::{IoStatusEvent, IoStatusList, IoTopicParams, TOPIC_IO};
+use sk_protocol::known::{PathMarks, PathMarksResult};
 use sk_protocol::methods::*;
 use sk_protocol::scan::{
     PathCheck, PathCheckResult, PathCheckState, ScanListResult, ScanProgressEvent, ScanStateName,
@@ -272,6 +273,10 @@ pub fn summary_of(h: &ScanHandle, node: NodeId, top: usize) -> Result<TreeSummar
         None,
     );
     let tag = tag_of(&mut gaps, node);
+    let levels = walk
+        .summary()
+        .filter(|s| !s.details.is_empty())
+        .map(|s| sk_core::summary::levels(&classes, s));
     let online = walk.summary().map(|s| (s.online_files, s.online_bytes));
     let place = h.place_of(&nodes, node, online);
     let skipped = walk.summary().map_or_else(Vec::new, |s| {
@@ -297,6 +302,8 @@ pub fn summary_of(h: &ScanHandle, node: NodeId, top: usize) -> Result<TreeSummar
         generation: h.store.generation(),
         place,
         skipped,
+        levels,
+        marks: Some(sk_core::known::marks(&nodes, node)),
     })
 }
 
@@ -495,6 +502,32 @@ pub fn install(r: &mut Router, t: &mut TopicRegistry) {
                 path: nodes.path_printable(p.node),
                 on_disk: on_disk(&nodes, p.node),
                 place: h.place_of(&nodes, p.node, None),
+                class_at: h.ctx.kinds.at(&nodes, &h.ctx.basis.classes(&nodes), p.node),
+                marks: Some(sk_core::known::marks(&nodes, p.node)),
+            }
+        })
+        .await
+    });
+
+    r.add::<PathMarksMethod, _, _>(|call, p| async move {
+        let h = call.server.scans.get(&p.scan_id)?;
+        crate::compute::compute(move || {
+            let nodes = h.store.read();
+            let here = |n: &NodeId| (*n as usize) < nodes.len();
+            let of_nodes = p.nodes.iter().map(|&n| match here(&n) {
+                true => sk_core::known::marks(&nodes, n),
+                false => PathMarks::default(),
+            });
+            let of_paths = p
+                .paths
+                .iter()
+                .map(|path| match nodes.find_shown(Path::new(path)) {
+                    Some(n) if n != 0 => sk_core::known::marks(&nodes, n),
+                    _ => sk_core::known::marks_of_text(path),
+                });
+            PathMarksResult {
+                marks: of_nodes.chain(of_paths).collect(),
+                generation: h.store.generation(),
             }
         })
         .await

@@ -252,6 +252,7 @@ fn calls() -> Vec<(&'static str, &'static str, Value)> {
         ("scan.read", "list_children"),
         ("scan.read", "find"),
         ("scan.read", "cleanup_candidates"),
+        ("scan.read", "sort_by_purpose"),
         ("scan.read", "compare_folders"),
         ("scan.start", "list_drives"),
         ("scan.start", "scan"),
@@ -270,9 +271,6 @@ fn calls() -> Vec<(&'static str, &'static str, Value)> {
 
 const DENIED: &str = "PERMISSION_DENIED";
 
-/// Tools for assistants over MCP only: no permission lets a plugin use them.
-const NOT_FOR_PLUGINS: [&str; 1] = ["sort_by_purpose"];
-
 /// B: asked for and not allowed; not asked for at all; taken away later; the plugin off; all off.
 #[tokio::test]
 async fn nothing_without_its_permission() {
@@ -287,7 +285,7 @@ async fn nothing_without_its_permission() {
         sk_server::tools::Toolbox::new(p.server().clone(), sk_server::tools::Mode::App, "test");
     for t in tools.list() {
         assert!(
-            known.iter().any(|k| k == t.name) || NOT_FOR_PLUGINS.contains(&t.name),
+            known.iter().any(|k| k == t.name),
             "{} is new: what does a plugin need for it?",
             t.name
         );
@@ -312,12 +310,6 @@ async fn nothing_without_its_permission() {
             json!({"id": "lenny.page", "permission": one, "allowed": true}),
         )
         .await;
-        for name in NOT_FOR_PLUGINS {
-            let r = p
-                .call("tools.call", json!({"name": name, "args": {}}))
-                .await;
-            assert_eq!(r, Err("UNKNOWN".into()), "{one}: {name}");
-        }
         for (need, call, args) in calls() {
             if call == "files.save" && need == one {
                 continue; // would wait for the user

@@ -156,7 +156,7 @@
 
 - `describe`、`list_children`、`cleanup_candidates` 的结果里，文件夹多一个 `contents`，原有的字段一个不变。`list_children` 和 `cleanup_candidates` 只说前 60 个文件夹，用简短的形式。
 - 哪些文件夹是清理候选、怎么清理，仍然只由规则决定：`crates/sk-server/tests/composition_server.rs` 用同一棵树换不同的扩展名，候选一个不多、一个不少、清理方式不变。
-- `sort_by_purpose`：按用途分类。现在只给 MCP；给不给插件另定（`tools::need_of` 里加一行）。
+- `sort_by_purpose`：按用途分类。插件用它要「读扫描结果」的权限，返回里只有固定的词、数字和路径。
 
 ## 8. 以后
 
