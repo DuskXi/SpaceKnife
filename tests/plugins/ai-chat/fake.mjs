@@ -45,7 +45,7 @@ function claudeRefuses(body, headers) {
 }
 const claudeSignature = (body) => hash([body.system.map(({ cache_control, ...x }) => x), body.tools ?? null, body.messages.map((m) => ({ ...m, content: m.content.filter((c) => !c.type.includes("thinking")).map(({ cache_control, ...c }) => c) }))]);
 
-export async function startFake(answer, { models = [{ name: "fake:tools", size: 5e9, capabilities: ["completion", "tools", "thinking"] }, { name: "fake:plain", size: 2e9, capabilities: ["completion"] }], context = 32768 } = {}) {
+export async function startFake(answer, { models = [{ name: "fake:tools", size: 5e9, capabilities: ["completion", "tools", "thinking"] }, { name: "fake:plain", size: 2e9, capabilities: ["completion"] }], context = 32768, claudes = null } = {}) {
   const fake = { refused: [], requests: [], dropped: 0, loaded: [], port: 0, answer, pulls: 0 };
   const server = http.createServer(async (q, r) => {
     // （攒齐了再解码：一个汉字会切在两段之间）
@@ -75,6 +75,7 @@ export async function startFake(answer, { models = [{ name: "fake:tools", size: 
     if (path === "/v1/models" && headersOf("anthropic-version")) {
       const yes = { supported: true };
       const no = { supported: false };
+      if (claudes) return json(200, { data: claudes.map((id) => ({ type: "model", id, display_name: id, max_input_tokens: 1_000_000, max_tokens: 64_000, capabilities: { effort: { supported: true, low: yes, medium: yes, high: yes }, thinking: { supported: true, types: { adaptive: yes, disabled: no } } } })), has_more: false });
       return json(200, {
         data: [
           { type: "model", id: "claude-test-5", display_name: "Claude Test 5", max_input_tokens: 1_000_000, max_tokens: 128_000, capabilities: { effort: { supported: true, low: yes, medium: yes, high: yes, xhigh: null, max: yes }, thinking: { supported: true, types: { adaptive: yes, disabled: no } } } },
@@ -122,6 +123,7 @@ export async function startFake(answer, { models = [{ name: "fake:tools", size: 
       fake.loaded = [{ name: body.model, model: body.model, size: 6e9, size_vram: 6e9, context_length: body.options?.num_ctx ?? 4096, expires_at: new Date(Date.now() + 3e5).toISOString() }];
     }
     if (service === "claude") {
+      if (headersOf("x-api-key") === "sk-ant-not-a-key") return json(401, { type: "error", error: { type: "authentication_error", message: "invalid x-api-key" }, request_id: "r" });
       const no = claudeRefuses(body, q.headers);
       if (no) fake.refused.push({ why: no, at: fake.requests.length });
       if (no) return json(400, { type: "error", error: { type: "invalid_request_error", message: no }, request_id: "r" });
