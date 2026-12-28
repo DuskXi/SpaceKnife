@@ -218,6 +218,7 @@ before(async () => {
   scan = (await tools.call("list_scans")).scans.find((s) => s.scan_id === scan_id);
   result = await look({ tools, scan });
   await result.dates(() => {});
+  await Promise.all(result.projects.map(result.source)); // 页面上看到哪一行才问
 });
 after(async () => {
   await tools?.stop();
@@ -281,7 +282,7 @@ test("DC-25 查不成的不能当成没有", async () => {
     return tools.call(name, args, o);
   } }, scan });
   // 查「里面有没有别的项目」时失败；.vs 列不出来
-  const a = await failing((name, args) => name === "find" && args.path === join(disk, "svc2", "build") && /package\.json/.test(args.query));
+  const a = await failing((name, args) => name === "find" && /svc2\\x5cbuild/.test(args.query) && /package\\x2ejson/.test(args.query));
   assert.equal(sure("svc2/build", a), undefined, "里面有没有别的项目没有查成，却当成没有");
   const b = await failing((name, args) => name === "list_children" && args.path === join(disk, "sln", ".vs"));
   assert.equal(sure("sln/.vs", b), undefined, "没有看到里面有什么，却当成没有手写的设置");

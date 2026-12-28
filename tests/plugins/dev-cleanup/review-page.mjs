@@ -26,10 +26,10 @@ export const asHome = (home) => {
 };
 
 /** @param o `tools`：startTools()；`scan`：现在打开的扫描；`change(name, args, answer)`：改动某次答复；
- *  `look`：用户正在看哪里，`{ folder, selected }`，null 是没有在看扫描；`command`：打开它的命令；
+ *  `look`：用户正在看哪里，`{ folder, selected }`，null 是没有在看扫描；`command`：打开它的命令；`heard(消息)`：页面发来的每一条；
  *  `size`：窗口多大
  *  @returns 页面：`eval`、`until`、`basket`、`saved`、`context` */
-export async function openPage({ tools, scan, home, language = "zh-CN", look = {}, command = null, size = "1000,900", change = async (_n, _a, answer) => answer() }) {
+export async function openPage({ tools, scan, home, language = "zh-CN", look = {}, command = null, size = "1000,900", change = async (_n, _a, answer) => answer(), heard = () => {} }) {
   const site = http.createServer((q, a) => {
     const path = new URL(q.url, "http://x").pathname;
     const file = path.startsWith("/_sk/") ? join(SDK, path.slice(5)) : join(WEB, path === "/" ? "index.html" : path);
@@ -94,6 +94,7 @@ export async function openPage({ tools, scan, home, language = "zh-CN", look = {
     if (m.method === "Runtime.exceptionThrown") page.errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
     if (m.method !== "Runtime.bindingCalled") return;
     const c = JSON.parse(m.params.payload);
+    heard(c);
     if (!c.call) return;
     try {
       await tell({ id: c.id, ok: (await answer(c)) ?? {} });

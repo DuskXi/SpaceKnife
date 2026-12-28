@@ -6,7 +6,8 @@ import { aboutProjects } from "./core/about.js";
 import { byKind, choose, isIdle, NO_FILTER, steady } from "./core/choose.js";
 import { cachesAsCsv, listAsCsv } from "./core/csv.js";
 import { setLanguage, size, t } from "./core/i18n.js";
-import { look, NO_DATES, SMALLEST } from "./core/look.js";
+import { NO_DATES } from "./core/dates.js";
+import { look, SMALLEST } from "./core/look.js";
 import { nameOf, parentOf } from "./core/paths.js";
 import { placeText } from "./core/words.js";
 import { chartsView, colourOf, daysText, rangeText } from "./ui/charts.js";
@@ -25,9 +26,11 @@ let result = null; // look(), while it goes on too
 let about = null; // aboutProjects() of it
 let dated = false; // whether no more dates will come
 let working = null; // an AbortController while it looks
+let life = null; // another, for what is asked about the result later
 let tab = "projects";
 let filter = { ...NO_FILTER };
-let current = null; // the project whose details stand beside the list
+let current = null; // the project whose details stand beside the list, and
+let picked = false; // whether the user chose it: else it is the first
 let shown = ROWS;
 let notes = () => []; // what to know about the result, below it
 const selected = new Set();
@@ -47,6 +50,8 @@ const page = {
   wide: () => wide.matches,
   roomy: () => roomy.matches,
   open: new Set(),
+  /** Which explanations the user folded (false) or unfolded, by project and kind. */
+  unfolded: new Map(),
   inBasket: basket.has,
   snapshot: () => scan?.source === "snapshot",
   working: () => !!working,
@@ -58,11 +63,13 @@ const page = {
   get filter() {
     return filter;
   },
+  /** A row that has come into being: when a project's sources changed is asked for once it can be seen. */
+  watch: (row) => inView.observe(row),
   /** Changes what is listed. */
   set(changes) {
     filter = { ...filter, ...changes };
     shown = ROWS;
-    if (!chosen().some((c) => c.project === current)) current = null; // (then the first that is listed)
+    if (!chosen().some((c) => c.project === current)) picked = false; // (then the first that is listed)
     drawSide();
     drawList();
     drawDetail(false);
@@ -84,7 +91,7 @@ const page = {
       rows.find((r) => r.project === p)?.scrollIntoView({ block: "nearest" });
       return;
     }
-    current = p;
+    [current, picked] = [p, true];
     drawSwitch("detail");
     drawDetail();
     for (const r of rows) r.show();
@@ -94,10 +101,25 @@ const page = {
   reveal: (path) => sk.view.reveal({ scan_id: scan.scan_id, path }).catch((e) => e.code !== "BUSY" && say(e.message)),
 };
 
+const inSight = new Set(); // projects whose rows can be seen
+const inView = new IntersectionObserver((rows) => {
+  for (const { target, isIntersecting } of rows) {
+    if (isIntersecting) inSight.add(target.project), findSource(target.project);
+    else inSight.delete(target.project);
+  }
+});
+function findSource(p) {
+  if (!result || p.last === undefined || p.changed !== undefined) return;
+  result.source(p).then(() => {
+    made.get(p)?.redate();
+    if (p === current) drawDetail(false);
+  });
+}
+
 // ------------------------------------------------------------------ the frame
 
 const ui = Object.fromEntries(["top", "news", "tabs", "side", "list", "detail", "switch", "foot"].map((name) => [name, h("div", { class: name })]));
-const steps = stepsView();
+const steps = stepsView(() => working?.abort());
 const charts = chartsView(page);
 ui.list.id = "list";
 ui.list.setAttribute("role", "tabpanel");
@@ -130,7 +152,7 @@ function drawTop() {
   ui.top.hidden = !context?.scan && !scan;
   fill(ui.top,
     pick(t("看哪里"), options, under, (where) => start(where, id), "always-list"),
-    working ? iconButton("stop", t("停止"), () => working.abort(), null, t("停止")) : iconButton("refresh", t("重新查"), () => start(under, id), null, t("重新查")),
+    iconButton("refresh", t("重新查"), () => start(under, id), { disabled: !!working }, t("重新查")),
     iconButton("save", t("把现在的列表存成 CSV"), save, { disabled: !result }, t("存成 CSV")));
 }
 
@@ -246,10 +268,11 @@ let drawn = ""; // what the details show, as they were drawn last
 function drawDetail(anew = true) {
   ui.beside.hidden = !working && !page.projects().length;
   if (!page.roomy()) return;
-  if (!page.projects().includes(current)) current = part[0]?.project ?? null;
+  if (!picked || !page.projects().includes(current)) [current, picked] = [(tab === "projects" && part[0]?.project) || page.projects().find((p) => p === current) || null, false];
   const now = [current?.path, current?.items.length, current?.changed, !!working, basket.items.length].join("\n");
   if (!anew && now === drawn) return;
   drawn = now;
+  if (current) findSource(current);
   const c = current && { project: current, items: current.items };
   refill(ui.detail, c ? detailOf(c.project, c.items, page) : working ? h("div", { class: "skeleton wait", "aria-hidden": "true" }, h("span"), h("span"), h("span")) : h("p", { class: "quiet" }, t("点左边的一个项目，这里写它的详情。")));
 }
@@ -302,20 +325,40 @@ function drawSoon() {
 
 // ------------------------------------------------------------------ what it does
 
+let unseen = new AbortController();
+document.addEventListener("visibilitychange", () => (document.hidden ? unseen.abort() : (unseen = new AbortController())));
+/** Calls a tool while the page can be seen. When it is folded away, what is under way is given up and asked
+ *  again once it is back: nobody waits for it, and a search takes all of the processor. */
+async function whileSeen(name, args, { signal } = {}) {
+  for (;;) {
+    while (document.hidden) await new Promise((r) => document.addEventListener("visibilitychange", r, { once: true }));
+    const hidden = unseen.signal;
+    try {
+      return await sk.tools.call(name, args, { signal: signal ? AbortSignal.any([signal, hidden]) : hidden });
+    } catch (e) {
+      if (signal?.aborted || !hidden.aborted) throw e;
+    }
+  }
+}
+
 /** Looks through a scan, or a folder of it (`where`). `which`: the scan's id; without one (and then without a
  *  folder) the scan the user is looking at, or else the one that was looked through before. */
 async function start(where = null, which = null) {
   working?.abort();
+  life?.abort();
   const mine = (working = new AbortController());
+  const ended = (life = new AbortController()).signal;
+  inSight.clear();
   const { signal } = mine;
   under = where;
   result = current = null;
+  picked = false;
   notes = () => [];
   dated = false;
   selected.clear();
   say(null);
   let asked = 0;
-  const tools = { call: (...a) => (asked++, sk.tools.call(...a)) };
+  const tools = { call: (...a) => (asked++, whileSeen(...a)) };
   let clock;
   try {
     context = await sk.context();
@@ -338,7 +381,7 @@ async function start(where = null, which = null) {
     const found = (out, p) => {
       if (signal.aborted) return;
       if (!result) {
-        [result, about] = [out, aboutProjects({ tools: sk.tools, scan, out })];
+        [result, about] = [out, aboutProjects({ tools: { call: whileSeen }, scan, out, ended })];
         drawTop();
       }
       made.delete(p);
@@ -346,9 +389,10 @@ async function start(where = null, which = null) {
     };
     let failed = null;
     try {
-      found(await look({ tools, scan, under, signal, step: (s) => signal.aborted || steps.step(s), found }));
+      found(await look({ tools, scan, under, signal, ended, step: (s) => signal.aborted || steps.step(s), found }));
       await result.dates((p) => {
         made.get(p)?.redate();
+        if (inSight.has(p)) findSource(p);
         drawSoon();
       });
     } catch (e) {
@@ -381,7 +425,7 @@ const sayFailed = (e) => say(t(e.code === "PERMISSION_DENIED" ? "没有看扫描
  *  because the user said so. */
 function finish(failed, stopped) {
   // (without some of the dates the list is as good as it was, only those never count as old)
-  const undated = page.projects().filter((p) => p.changed === undefined);
+  const undated = page.projects().filter((p) => p.last === undefined);
   for (const p of undated) made.delete(Object.assign(p, NO_DATES));
   dated = true;
   if (stopped) say(t("停下来了。已经找到的都在，照样能看、能勾。"));

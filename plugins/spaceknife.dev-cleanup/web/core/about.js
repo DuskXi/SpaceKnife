@@ -2,7 +2,7 @@
 // how it is made again. Asked only for a project the user looks at: it takes a few questions.
 
 import { REPOSITORY } from "./kinds.js";
-import { isInside, nameOf, parentOf } from "./paths.js";
+import { isInside, isSame, parentOf } from "./paths.js";
 import { reader } from "./reader.js";
 import { holds } from "./recognise.js";
 import { EXACT, LISTS, LOCKED, pythonIn, redoOf } from "./redo.js";
@@ -14,13 +14,15 @@ const LARGEST = 4;
 const FOLDERS = 8; // of a project, whose insides are looked at
 
 /** Answers questions about the projects of `out` (look.js). It has its own way to ask: it goes on when the
- *  search was stopped. */
-export function aboutProjects({ tools, scan, out }) {
-  const { call, find, list, tried } = reader({ tools, scan });
+ *  search was stopped, until `ended`. */
+export function aboutProjects({ tools, scan, out, ended }) {
+  const { call, list, tried } = reader({ tools, scan, signal: ended });
   const has = async (path, name) => holds(await list(path), name, path);
   const itemsIn = async (path) => [...(await list(path)).values()];
   /** The names of the files in a folder that are called like one of some names. */
   const namesIn = async (path, names) => (await itemsIn(path)).filter((i) => i.kind !== "dir" && names.some((n) => holds(new Map([[i.name, i]]), n, path))).map((i) => i.name);
+  /** The path of a folder in another; null: there is none. */
+  const inside = async (path, name) => (await itemsIn(path)).find((i) => i.kind === "dir" && isSame(i.name, name, path))?.path ?? null;
   const first = async (path, name) => (await namesIn(path, [name]))[0] ?? null;
 
   const sizeOf = async (path) => {
@@ -37,9 +39,16 @@ export function aboutProjects({ tools, scan, out }) {
 
   const pythonOf = async ({ kind, path }) => {
     if (!["venv", "pycache"].includes(kind.id)) return null;
-    const written = kind.id === "venv" && (await tried(() => call("find", { syntax: "everything", query: "file:*.cpython-3*.pyc", path, limit: 1 }), null));
-    const names = written ? written.results.map((i) => nameOf(i.path)) : (await itemsIn(path)).map((i) => i.name);
-    return names.map(pythonIn).find(Boolean) ?? null;
+    // (looked for where it mostly is: a search would go through the whole scan)
+    const at = [path];
+    if (kind.id === "venv") {
+      const lib = await inside(path, "lib");
+      const packages = lib && ((await inside(lib, "site-packages")) ?? null);
+      const pip = packages && (await inside(packages, "pip"));
+      at.splice(0, 1, lib, packages && (await inside(packages, "__pycache__")), pip && (await inside(pip, "__pycache__")));
+    }
+    for (const folder of at) for (const i of folder ? await itemsIn(folder) : []) if (pythonIn(i.name)) return pythonIn(i.name);
+    return null;
   };
 
   /** What is known of one folder: `redo` (redo.js), `largest`, `python`, `target` (.NET), `generator`. */

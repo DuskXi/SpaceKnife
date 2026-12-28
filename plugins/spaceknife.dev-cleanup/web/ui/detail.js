@@ -25,7 +25,10 @@ export function whenCell(p, snapshot) {
   const cell = h("div", { class: "when" }, !p.alone && h("span", { class: "quiet narrow" }, t("源码上次改动")));
   const more = (text, at) => cell.append(h("span", { class: "quiet", title: at && date(at) }, text));
   if (p.changed === undefined) more(t("正在看…"));
-  else if (p.changed === null) more(t("看不出来"));
+  else if (p.changed === null) {
+    more(t("看不出来"));
+    if (p.last) more(t("最近一次写入：{when}", { when: when(p.last, snapshot) }), p.last);
+  }
   else {
     const own = when(p.changed, snapshot);
     cell.append(h("span", { title: date(p.changed) }, own));
@@ -37,11 +40,10 @@ export function whenCell(p, snapshot) {
   return cell;
 }
 
-/** What a kind of folder is and what making it again costs, once for all folders of the kind; `redos`: the
- *  commands that do it in this project. */
-export const factsOf = (kind, open, redos = []) =>
-  h("details", { class: "facts", open }, h("summary", null, t(kind.title), h("span", { class: "tag" }, t(NEEDS[kind.need]))),
-    h("dl", null, [["它是", kind.what], ["怎么重新生成", kind.redo], ["会丢什么", kind.lost], ["大小", kind.size]].filter((x) => x[1]).map(([k, v]) => h("div", { class: v === kind.redo && "redo" }, h("dt", null, t(k)), h("dd", null, t(v), v === kind.redo && redos)))));
+/** What a kind of folder is and what making it again costs, once for all folders of the kind. */
+export const factsOf = (kind, open, props) =>
+  h("details", { class: "facts", open, ...props }, h("summary", null, t(kind.title), h("span", { class: "tag" }, t(NEEDS[kind.need]))),
+    h("dl", null, [["它是", kind.what], ["怎么重新生成", kind.redo], ["会丢什么", kind.lost], ["大小", kind.size]].filter((x) => x[1]).map(([k, v]) => h("div", { class: v === kind.redo && "redo" }, h("dt", null, t(k)), h("dd", null, t(v))))));
 
 /** Marks for where folders are, each once, and what that means when they are deleted. */
 const placesOf = (items) => [...new Map(items.map((i) => placeText(i.place)).filter(Boolean)).entries()];
@@ -72,13 +74,13 @@ function folderRow(item, project, page) {
 /** How a folder is made again, in commands, and what says so. */
 function redoView({ tool, by, where, commands }, project, page) {
   return h("div", { class: "commands" },
-    h("p", { class: "quiet" }, by ? t("看到 {by}，用的是 {tool}。", { by: visible(by), tool }) : tool, " ", where === project ? t("在项目文件夹里运行：") : [t("在这个文件夹里运行："), " ", pathButton(where, t("在视图里定位"), () => page.reveal(where))]),
+    h("p", { class: "quiet" }, by ? t("看到 {by}，用的是 {tool}。", { by: visible(by), tool }) : t("用的是 {tool}。", { tool }), " ", where === project ? t("在项目文件夹里运行：") : [t("在这个文件夹里运行："), " ", pathButton(where, t("在视图里定位"), () => page.reveal(where))]),
     commands.map(commandLine));
 }
 
 /** The parts a project's size is made of, as a bar and in words. */
 function partsView({ made, doubtful, history, rest }) {
-  const parts = [["made", made, "能重新生成的"], ["doubtful", doubtful, "拿不准的"], ["history", history, "版本库"], ["rest", rest, "其余的（源码、数据等）"]].filter((x) => x[1] > 0);
+  const parts = [["made", made, "一般能重新生成的"], ["doubtful", doubtful, "拿不准的"], ["history", history, "版本库"], ["rest", rest, "其余的（源码、数据等）"]].filter((x) => x[1] > 0);
   return h("div", { class: "parts" },
     h("div", { class: "strip", "aria-hidden": "true" }, parts.map(([id, n]) => h("span", { class: id, style: `flex:${n} 1 0` }))),
     h("ul", null, parts.map(([id, n, name]) => h("li", null, h("span", { class: `swatch ${id}`, "aria-hidden": "true" }), t(name), h("strong", null, size(n))))));
@@ -87,34 +89,39 @@ function partsView({ made, doubtful, history, rest }) {
 /** The body of a project's details. */
 export function insideOf(p, items, page) {
   const folders = items.map((i) => folderRow(i, p.path, page));
-  const kinds = byKind(items).map(([kind]) => kind);
   const parts = h("div");
-  const facts = h("dl", { class: "about" });
-  const kindsView = h("div", { class: "costs" });
   const file = p.file && !p.alone && pathButton(relative(p.file, p.path), t("在视图里定位"), () => page.reveal(p.file));
   const line = (name, ...what) => h("div", null, h("dt", null, name), h("dd", null, ...what));
+  const facts = h("dl", { class: "about" }, p.changed && [
+    line(p.alone ? t("上次写入") : t("源码上次改动"), `${date(p.changed)} `, !page.snapshot() && h("span", { class: "quiet" }, when(p.changed)), file && h("div", null, file)),
+    p.made > p.changed && line(t("产物上次写入"), date(p.made)),
+    p.around > p.changed && line(t("仓库里别处上次写入"), date(p.around)),
+  ]);
+  const costs = byKind(items).map(([kind]) => {
+    // what the user folded or unfolded stays so, also when this is made again
+    const key = `${p.path}\n${kind.id}`;
+    return Object.assign(factsOf(kind, page.unfolded.get(key) ?? page.wide(), { ontoggle: (e) => page.unfolded.set(key, e.target.open) }), { kind });
+  });
 
-  const draw = (about) => {
-    const dates = !p.changed ? [] : [
-      line(p.alone ? t("上次写入") : t("源码上次改动"), `${date(p.changed)} `, !page.snapshot() && h("span", { class: "quiet" }, when(p.changed)), file && h("div", null, file)),
-      p.made > p.changed && line(t("产物上次写入"), date(p.made)),
-      p.around > p.changed && line(t("仓库里别处上次写入"), date(p.around)),
-    ];
-    fill(facts,
-      dates,
-      about && !p.alone && line(t("版本库"), !about.control ? t("没有看到") : p.link ? t(LINKS[p.link]) : p.repository === p.path ? about.control : [t("{control}，仓库在上面：", { control: about.control }), " ", pathButton(p.repository, t("在视图里定位"), () => page.reveal(p.repository))]),
-      about && !p.alone && (about.locked || about.lists.length > 0) && line(t("依赖清单、工程文件"), about.lists.length ? chips(about.lists.map(visible)) : t("没有看到")),
-      about && !p.alone && (about.locked || about.exact.length > 0) && line(t("锁定版本的文件"), about.exact.length ? chips(about.exact.map((x) => visible(x.name))) : t("没有看到：重新生成时，装到的依赖版本可能和现在不一样。")));
-    fill(kindsView, kinds.map((kind) => {
-      const redos = new Map(items.filter((i) => i.kind === kind).map((i) => about?.folders.get(i.path)?.redo).filter((r) => r?.commands.length).map((r) => [r.where + r.commands.join(), r]));
-      return factsOf(kind, page.wide(), [...redos.values()].map((r) => redoView(r, p.path, page)));
-    }));
-    if (about?.parts && !p.alone) fill(parts, partsView(about.parts));
-    for (const f of folders) if (about?.folders.has(f.path)) f.tell(about.folders.get(f.path));
+  // (only added to what is there: somebody may be reading it)
+  const tell = (about) => {
+    if (!p.alone) {
+      facts.append(...[
+        line(t("版本库"), !about.control ? t("没有看到") : p.link ? t(LINKS[p.link]) : p.repository === p.path ? about.control : [t("{control}，仓库在上面：", { control: about.control }), " ", pathButton(p.repository, t("在视图里定位"), () => page.reveal(p.repository))]),
+        (about.locked || about.lists.length > 0) && line(t("依赖清单、工程文件"), about.lists.length ? chips(about.lists.map(visible)) : t("没有看到")),
+        (about.locked || about.exact.length > 0) && line(t("锁定版本的文件"), about.exact.length ? chips(about.exact.map((x) => visible(x.name))) : t("没有看到：重新生成时，装到的依赖版本可能和现在不一样。")),
+      ].filter(Boolean));
+      if (about.parts) fill(parts, partsView(about.parts));
+    }
+    for (const box of costs) {
+      const redos = items.filter((i) => i.kind === box.kind).map((i) => about.folders.get(i.path)?.redo).filter((r) => r?.commands.length);
+      const once = new Map(redos.map((r) => [r.where + r.commands.join(), r])).values();
+      box.querySelector(".redo dd").append(...[...once].map((r) => redoView(r, p.path, page)));
+    }
+    for (const f of folders) if (about.folders.has(f.path)) f.tell(about.folders.get(f.path));
   };
-  draw(null);
-  page.about(p).then(draw, () => {}); // (without the answers, what is there stays)
-  return [pathButton(p.path, t("在视图里定位"), () => page.reveal(p.path), { class: "path narrow" }), ...placeNotes(items), h("ul", { class: "folders" }, folders), parts, facts, kindsView];
+  page.about(p).then(tell, () => {}); // (without the answers, what is there stays)
+  return [pathButton(p.path, t("在视图里定位"), () => page.reveal(p.path), { class: "path narrow" }), ...placeNotes(items), h("ul", { class: "folders" }, folders), parts, facts, h("div", { class: "costs" }, costs)];
 }
 
 /** The same with a head, beside the list. */

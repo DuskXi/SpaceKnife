@@ -7,9 +7,13 @@ import { h, visible } from "./ui/dom.js";
 /** The program lets a plugin have this many items in it. */
 export const MOST_IN_BASKET = 200;
 
+/** For so long the program doesn't ask again about what the user said no to (asking.rs, NO_FOR). */
+const NO_FOR = 300_000;
+
 /** @param o `say(text, …more)` tells the user something; `changed()`: what is in it, or whether the program is
  *  asking, has changed */
 export function basketOf({ say, changed }) {
+  const declined = new Map(); // paths the user said no to, and when
   const basket = {
     items: [], // { path, mine } of what is in it
     asking: false, // whether the program is asking the user before it puts something there
@@ -46,13 +50,15 @@ export function basketOf({ say, changed }) {
           [
             r.added > 0 ? t("放进删除篮 {n} 项。去那里看一遍，再决定删不删。", { n: r.added }) : t("没有新放进去的。"),
             covered > 0 && t("另有 {n} 项已经在删除篮里了。", { n: covered }),
-            refused.length > 0 && t("没有放进去的都还勾着：过几分钟可以再按，或者在视图里自己把它放进删除篮。"),
+            refused.length > 0 && t("没有放进去的都还勾着，理由在下面。"),
+            refused.some((x) => performance.now() - (declined.get(x.path) ?? -Infinity) < NO_FOR) && t("你刚选过「不放」的，过几分钟可以再按，或者在视图里自己把它放进删除篮。"),
           ].filter(Boolean).join(" "),
           why.length > 0 && h("details", { open: true }, h("summary", null, t("{n} 项没有放进去", { n: why.length })), h("ul", null, why.map(([path, reason]) => h("li", null, h("code", null, visible(path)), ` ${reason}`)))),
         );
         const kept = new Set(refused.map((x) => x.path));
         return paths.filter((p) => !kept.has(p));
       } catch (e) {
+        if (e.code === "DECLINED") for (const path of paths) declined.set(path, performance.now());
         const texts = {
           PERMISSION_DENIED: "没有往删除篮里放东西的权限：在设置的「插件」页里打开它。",
           DECLINED: "一项也没有放：你选了「不放」，或者没有回答。勾着的都还在，去掉不要的可以再按。",

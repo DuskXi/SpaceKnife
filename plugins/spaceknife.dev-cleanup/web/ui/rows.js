@@ -39,7 +39,9 @@ export function projectRow({ project: p, items, size: sum }, page) {
     sizeCell(sum),
     inside);
   show();
-  return Object.assign(row, { all: row.querySelector("[data-all]"), paths: free, items, project: p, bytes: sum, show, redate: () => row.querySelector(":scope > .when").replaceWith(whenCell(p, page.snapshot())) });
+  Object.assign(row, { all: row.querySelector("[data-all]"), paths: free, items, project: p, bytes: sum, show, redate: () => row.querySelector(":scope > .when").replaceWith(whenCell(p, page.snapshot())) });
+  page.watch(row);
+  return row;
 }
 
 /** The arrows go from project to project. */

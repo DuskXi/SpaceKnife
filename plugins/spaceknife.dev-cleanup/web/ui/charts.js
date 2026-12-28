@@ -77,7 +77,7 @@ export function chartsView(page) {
     const { idle, until } = page.filter;
     const some = idle > 0 || until !== Infinity;
     const isOn = (c) => some && c.from >= idle && c.to <= until;
-    const notYet = page.projects().filter((p) => p.changed === undefined).length;
+    const notYet = page.projects().filter((p) => p.last === undefined).length;
     refill(cards.ages, head(t("多久没动"), t("源码、产物、所在仓库里最近一次写入。点一段就只看那一段")),
       h("div", { class: `columns ${some ? "some" : ""}` }, columns.map((c) => {
         const name = rangeText(c.from, c.to, daysText);
@@ -122,7 +122,7 @@ export function chartsView(page) {
         h("div", { class: "y" }, Y.filter((v) => v > y.from && v < y.to).map((v) => h("span", { style: `bottom:${100 * y.at(v)}%` }, size(v)))),
         area,
         h("div", { class: "x" }, X.filter((v) => v < x.to).map((v) => h("span", { style: `left:${100 * x.at(v)}%` }, daysText(v))))),
-      !page.snapshot() && h("button", { type: "button", class: "ghost", "data-key": "large and old", "aria-pressed": String(only), disabled: !big.length && !only, onclick: () => page.set(only ? { idle: 0, size: 0 } : { idle: HALF_A_YEAR, until: Infinity, size: LARGE, most: Infinity }) }, only ? t("看全部") : t("只看半年没动、1 GB 以上的（{n} 个）", { n: big.length })));
+      h("button", { type: "button", class: "ghost", "data-key": "large and old", "aria-pressed": String(only), disabled: !big.length && !only, onclick: () => page.set(only ? { idle: 0, size: 0 } : { idle: HALF_A_YEAR, until: Infinity, size: LARGE, most: Infinity }) }, only ? t("看全部") : t("只看半年没动、1 GB 以上的（{n} 个）", { n: big.length })));
     selection();
   }
 
@@ -211,8 +211,11 @@ export function chartsView(page) {
       if (dragging) return;
       const some = page.projects().length > 0;
       box.hidden = !some && !page.working();
+      // (a snapshot doesn't say when it was made: how long ago something was then is not known)
+      const timeless = page.snapshot();
+      cards.ages.hidden = cards.plot.hidden = timeless;
       if (!some) return Object.keys(cards).forEach(waiting);
-      for (const f of [drawKinds, drawAges, drawPlot, drawTop]) f();
+      for (const f of timeless ? [drawKinds, drawTop] : [drawKinds, drawAges, drawPlot, drawTop]) f();
     },
   };
 }

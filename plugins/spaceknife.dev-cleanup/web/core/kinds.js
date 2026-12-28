@@ -226,6 +226,9 @@ export const ALONE = {
   venv: "它不在任何项目里：可能是某个装好的工具的环境，pipx、uv tool 就是这样装的。",
 };
 
+/** Names nothing but a tool's folder has. */
+export const SPECIAL = KINDS.filter((k) => !k.common).flatMap((k) => k.names);
+
 /** Kinds of the same tools, in the order the charts have them; each has a colour (style.css, `--of-…`). */
 export const FAMILIES = {
   js: ["node", "web", "nitro"], rust: ["rust"], python: ["venv", "tox", "pycache"], native: ["cmake", "zig"],
