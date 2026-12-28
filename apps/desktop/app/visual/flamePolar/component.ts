@@ -82,13 +82,17 @@ class FlamePolarInstance implements VisualInstance<PolarFrame> {
     this.renderer.use(f.info.width, f.info.height, g.cx, g.cy);
     this.renderer.draw(this.picture, xf, p.alpha);
     if (this.overlay) this.renderer.draw(this.overlay, xf, p.alpha);
-    const text = p.alpha * (p.zoom ? Math.max(0, 1 - p.zoom.t / LABEL_FADE) : 1);
-    if (text > 0) {
-      drawLabels(this.ctx.text, this.labels, text, this.lit);
-      drawTags(this.ctx.text, this.tags, f.info.dpr, text);
-      drawLabels(this.ctx.text, this.centre, text);
-    }
+    this.drawLabels(p);
     return false;
+  }
+
+  drawLabels(p: DrawPass): void {
+    const f = this.frame;
+    const text = p.alpha * (p.zoom ? Math.max(0, 1 - p.zoom.t / LABEL_FADE) : 1);
+    if (!f || text <= 0) return;
+    drawLabels(this.ctx.text, this.labels, text, this.lit, p.shade);
+    drawTags(this.ctx.text, this.tags, f.info.dpr, text, p.shade);
+    drawLabels(this.ctx.text, this.centre, text, undefined, p.shade);
   }
 
   dispose(): void {

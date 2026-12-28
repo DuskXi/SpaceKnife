@@ -1,35 +1,31 @@
 // What a plugin points out in the picture (docs/plugins.md, section 5.2; UI-SPEC UI-VZ-33): which
 // blocks are lit, which of them hang together, their numbers, and where the note goes. Two weights:
 // the full marks of `show` (numbered, with a note, they stay) and the light ones of a row of a chart
-// the pointer is on (`hint`: neither numbers nor a note, there and gone at once). Pure: outlines come
-// from the component's geometry, so blocks, bars and sectors are treated alike; markPaint.ts draws.
+// the pointer is on (`hint`: neither numbers nor a note, there and gone at once). Pure: the cells come
+// from the component's geometry, so blocks, bars and sectors are treated alike; cells.ts says what
+// hangs together, lit.ts makes shapes of it, markLayer.ts draws them.
 //
-//   const set = markSet(geometry, frame, { rows, light: true }, dpr, tintOf);
+//   const set = markSet(geometry, frame, { rows, light: true }, dpr, ink);
 //
 // `rows` are rows of this frame (HIT_NONE for what isn't drawn: it only takes its number with it).
 
 import { tokens } from "@design/tokens";
 
-import { blockRadius } from "@/treemap/paint";
+import { blockRadius, type RGBA } from "@/treemap/paint";
 
+import { type Cell, piecesOf, type Space } from "./cells";
 import { Kind } from "./frame";
+import { hitOfKey } from "./hover";
+import { type Chip, partsOf, type Unsaid, type Within, wordsOf } from "./inside";
+import { type Pen, putDashes, putLit, putOutline, putParts, reachOf, Shapes, thick, type Tier, tierOf, type Tint, weightOf } from "./lit";
 import { type Box, HIT_NONE, HIT_ROOT, type Hit, type PathSink, type Pt, type VisualFrame, type VisualGeometry } from "./types";
-
-export type NewPath = () => Path2D;
-const path2d: NewPath = () => new Path2D();
-
-/** The colours that go on a block: laid on it, what it comes to with that, the bands of the light
- *  marks (markPaint.ts). */
-export interface Tint {
-  over: string;
-  both: string;
-  band?: string;
-}
 
 /** Rows to light, and how: the full marks in the plugin's order, or the light ones. */
 export interface MarkPick {
   rows: readonly Hit[];
   light: boolean;
+  /** with the light ones: blocks that something is in */
+  inside?: readonly Within[];
 }
 
 export interface Badge {
@@ -60,63 +56,35 @@ export interface Mark {
 export interface MarkSet {
   light: boolean;
   dpr: number;
+  space: Space;
   /** all that is lit, parents first */
   rows: Hit[];
-  /** the same as one shape: neighbours overlap once it is widened by `pad` */
-  area: Path2D;
-  /** the part of it that gets an outline: scattered crumbs only get the colour */
-  edge: Path2D | null;
-  /** marks within other marks: a line of their own */
-  inner: Path2D | null;
-  /** half the seam between two blocks, so that they run into one */
-  pad: number;
-  /** what lies between the blocks and their labels, by colour: folders first, then the rest */
-  tints: { color: string; path: Path2D }[];
-  /** the blocks once more by the colour that they come to with it: for the seams between them */
-  seams: { color: string; path: Path2D }[];
-  /** the light marks' bands, by colour, as the tints; `unit`: with the seams around these. None on
-   * crumbs */
-  bands: { color: string; path: Path2D; unit: boolean }[];
-  /** the blocks less their very edge: what the seams stay out of */
-  core: Path2D;
-  /** how many pieces the light marks fall into, and how many are outlined (0: not counted) */
+  /** each row of the frame: 0 under the veil, 1 lit, 2 only near what is lit */
+  how: Uint8Array;
+  /** what is drawn, and the part of the picture it takes (null: nothing) */
+  shapes: Shapes;
+  box: Box | null;
+  /** how many pieces it falls into, and how strong each one's line is */
   pieces: number;
-  outlined: number;
+  tier: Tier;
   marks: Mark[];
+  /** with the light ones: what is in blocks (inside.ts) */
+  chips: Chip[];
+  left: Unsaid[];
+  /** where it is lit: nothing is to lie over that (none of many) */
+  boxes: Box[];
+  /** the rest is under a veil; not when all that can be said is that it is somewhere in the picture */
+  veiled: boolean;
 }
 
-/** A piece of the light marks smaller than this (CSS px²) gets no outline; of more than FEW pieces
- *  only those get one that are a good part of all that is lit. */
-const EDGE_AREA = 900;
-const FEW = 24;
-const EDGE_SHARE = 1 / 40;
-/** Nor bands on one smaller than this, however many there are: they would only be spots. */
+/** Bands only on a piece of this size (CSS px²): on a smaller one they would be spots. */
 const BAND_AREA = 1600;
+/** So much of a folder has to be drawn and lit for the folder to be lit as a whole. */
+const ALL_OF_IT = 0.95;
 const BADGE = 18;
 const STEM = 9;
 
 // ------------------------------------------------------------------ outlines
-
-/** Rounds the corners of the rectangles that go through it, as the blocks are drawn. */
-export function rounded(out: PathSink, r: number): PathSink {
-  const Q = Math.PI / 2;
-  return {
-    moveTo: (x, y) => out.moveTo(x, y),
-    lineTo: (x, y) => out.lineTo(x, y),
-    arc: (x, y, radius, a, b, ccw) => out.arc(x, y, radius, a, b, ccw),
-    closePath: () => out.closePath(),
-    rect(x, y, w, h) {
-      const c = Math.min(r, w / 2, h / 2);
-      if (!(c > 0)) return out.rect(x, y, w, h);
-      out.moveTo(x + c, y);
-      out.arc(x + w - c, y + c, c, -Q, 0);
-      out.arc(x + w - c, y + h - c, c, 0, Q);
-      out.arc(x + c, y + h - c, c, Q, 2 * Q);
-      out.arc(x + c, y + c, c, 2 * Q, 3 * Q);
-      out.closePath();
-    },
-  };
-}
 
 /** Points along an outline, at most `step` apart (arcs also every 10°). */
 export class Rim implements PathSink {
@@ -186,141 +154,120 @@ const union = (a: Box | null, b: Box | null): Box | null => {
   const [x, y] = [Math.min(a.x, b.x), Math.min(a.y, b.y)];
   return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
 };
-const overlap = (a: Box, b: Box, room = 0): boolean => a.x < b.x + b.w + room && b.x < a.x + a.w + room && a.y < b.y + b.h + room && b.y < a.y + a.h + room;
-
-// ------------------------------------------------------------------ what hangs together
-
-/** Groups of outlines that come within `reach` of each other: the number of each one's group. */
-export function groups(rims: readonly (readonly Pt[][])[], reach: number): number[] {
-  const up = rims.map((_, i) => i);
-  const top = (i: number): number => {
-    while (up[i] !== i) i = up[i] = up[up[i]!]!;
-    return i;
-  };
-  // points by cell of `reach`: what is that near lies in the same cell or one beside it
-  const cells = new Map<number, { p: Pt; of: number }[]>();
-  const key = (x: number, y: number) => (Math.floor(x / reach) + 4) * 65536 + Math.floor(y / reach) + 4;
-  rims.forEach((rim, of) => {
-    for (const line of rim)
-      for (const p of line) {
-        for (let dx = -1; dx <= 1; dx++)
-          for (let dy = -1; dy <= 1; dy++)
-            for (const q of cells.get(key(p.x + dx * reach, p.y + dy * reach)) ?? []) if (q.of !== of && top(q.of) !== top(of) && Math.hypot(q.p.x - p.x, q.p.y - p.y) <= reach) up[top(of)] = top(q.of);
-        const at = key(p.x, p.y);
-        const there = cells.get(at);
-        if (!there) cells.set(at, [{ p, of }]);
-        else if (!there.some((q) => q.of === of && q.p.x === p.x && q.p.y === p.y)) there.push({ p, of });
-      }
-  });
-  return up.map((_, i) => top(i));
-}
+export const overlap = (a: Box, b: Box, room = 0): boolean => a.x < b.x + b.w + room && b.x < a.x + a.w + room && a.y < b.y + b.h + room && b.y < a.y + a.h + room;
 
 // ------------------------------------------------------------------ the marks
 
-/** Everything there is to draw of a pick; `tintOf`: the colours on a row. */
-export function markSet<F extends VisualFrame>(g: VisualGeometry<F>, f: F, pick: MarkPick, dpr: number, tintOf: (hit: Hit) => Tint, newPath: NewPath = path2d): MarkSet {
+/** The folders all of whose contents are lit, drawn and nearly all of it: they are lit themselves. */
+function whole(f: VisualFrame, how: Uint8Array): void {
+  const all = new Uint8Array(f.count).fill(1);
+  const sum = new Float64Array(f.count);
+  const has = new Uint8Array(f.count);
+  // children come after their parents: from the end each folder's contents are known when it comes
+  for (let i = f.count - 1; i >= 0; i--) {
+    if (!how[i] && f.kind[i] === Kind.FOLDER && has[i] && all[i] && sum[i]! >= ALL_OF_IT * Number(f.size[i]!)) how[i] = 1;
+    const p = f.parent[i]!;
+    if (p < 0) continue;
+    has[p] = 1;
+    sum[p]! += Number(f.size[i]!);
+    if (!how[i]) all[p] = 0;
+  }
+}
+
+export interface MarkInk {
+  accent: RGBA;
+  /** the opposite shade */
+  ink: RGBA;
+  tintOf: (hit: Hit) => Tint;
+  /** the width of the words in a block, device px */
+  measure: (text: string) => number;
+}
+
+/** Everything there is to draw of a pick. `was`: the tier of what was lit just before. */
+export function markSet<F extends VisualFrame>(g: VisualGeometry<F>, f: F, pick: MarkPick, dpr: number, ink: MarkInk, was: Tier | null = null, shapes = new Shapes()): MarkSet {
   const nested = f.layout === "drawlist.v1"; // the treemap draws a folder's blocks inside it
   const T = tokens.treemap.geometry;
-  const gap = (f.info.geometry as { gap?: number } | null)?.gap ?? T.gap * dpr;
   const radius = (r: Hit) => (nested && r >= 0 ? blockRadius(f.kind[r]!, T) : T.fileRadius) * dpr;
-  const add = (r: Hit, out: Path2D, inset = 0) => g.path(f, r, inset, rounded(out, radius(r) - inset));
-  // a block with a lit neighbour has square corners towards it, or the four round ones leave a hole
-  const lay = (r: Hit, out: Path2D) => (alone(r) ? add(r, out) : g.path(f, r, 0, out));
+  const space = g.space(f);
 
   // rows come before their children: one pass takes what lies in the picked ones along
-  const how = new Uint8Array(f.count); // 1: picked, 2: within one
-  for (const r of pick.rows) if (r >= 0 && r < f.count) how[r] = 1;
+  const how = new Uint8Array(f.count);
+  const picked = new Uint8Array(f.count);
+  for (const r of pick.rows) if (r >= 0 && r < f.count) how[r] = picked[r] = 1;
+  for (let i = 0; i < f.count; i++) if (!how[i] && f.parent[i]! >= 0 && how[f.parent[i]!]) how[i] = 1;
+  if (pick.light) whole(f, how);
+
   const rows: Hit[] = [];
   const units: Hit[] = [];
+  const cells: Cell[] = [];
   const inner: Hit[] = [];
-  const unitOf = new Int32Array(f.count); // the unit a lit row belongs to
-  if (pick.rows.includes(HIT_ROOT) && g.bounds(f, HIT_ROOT)) (rows.push(HIT_ROOT), units.push(HIT_ROOT));
+  const within: Hit[] = [];
+  const unit = (r: Hit) => {
+    const c = g.cell(f, r);
+    if (c) (units.push(r), cells.push(c));
+  };
+  if (pick.rows.includes(HIT_ROOT) && g.bounds(f, HIT_ROOT)) (rows.push(HIT_ROOT), unit(HIT_ROOT));
   for (let i = 0; i < f.count; i++) {
-    const p = f.parent[i]!;
-    const held = p >= 0 && how[p]! > 0;
-    if (how[i] === 1 && held) inner.push(i);
-    if (!how[i] && held) how[i] = 2;
     if (!how[i]) continue;
     rows.push(i);
-    if (!nested || !held) unitOf[i] = units.push(i) - 1;
-    else unitOf[i] = unitOf[p]!;
+    const held = f.parent[i]! >= 0 && how[f.parent[i]!]! > 0;
+    if (picked[i] && held) inner.push(i);
+    if (!nested || !held) unit(i);
+    else within.push(i);
   }
+  const pieces = piecesOf(space, cells);
+  const parts = pick.inside?.length ? partsOf(g, f, pick.inside, new Set(rows), dpr) : null;
 
-  const rims = units.map((r) => {
-    const rim = new Rim(4 * dpr);
-    g.path(f, r, 0, rim);
-    return rim.lines;
+  const small = [...cells, ...(parts?.cells ?? [])].map((c) => thick(space, c) / dpr).sort((a, b) => a - b);
+  const count = pieces.count + (parts?.rows.length ?? 0);
+  const tier = tierOf(count, small[small.length >> 1] ?? 0, was);
+  const weight = weightOf(tier, pick.light, dpr);
+  const pen: Pen = { accent: ink.accent, ink: ink.ink, weight };
+
+  // the area of each piece: no bands on crumbs
+  const area = new Float64Array(pieces.count);
+  units.forEach((r, i) => {
+    const b = g.box(f, r);
+    area[pieces.of[i]!]! += b.major * b.minor;
   });
-  const piece = units.length > 1 ? groups(rims, gap + 2 * dpr) : [0];
-  const inPiece = new Map<number, number>();
-  for (const k of piece) inPiece.set(k, (inPiece.get(k) ?? 0) + 1);
-  const single = new Set(units.filter((_, i) => inPiece.get(piece[i]!) === 1));
-  const alone = (r: Hit) => single.has(r);
+  const wide = (a: number) => a >= BAND_AREA * dpr * dpr;
 
-  const [area, core] = [newPath(), newPath()];
-  for (const r of units) (lay(r, area), add(r, core, 0.75 * dpr));
-  const set: MarkSet = { light: pick.light, dpr, rows, area, core, edge: area, inner: null, pad: gap / 2 + dpr / 4, tints: [], seams: [], bands: [], pieces: units.length ? inPiece.size : 0, outlined: units.length ? inPiece.size : 0, marks: [] };
-
-  // folders in their order (one lies over the other), then the rest, one path per colour
-  const byColor = [new Map<string, Path2D>(), new Map<string, Path2D>()] as const;
-  const into = (of: Map<string, Path2D>, color: string, r: Hit, draw: (r: Hit, out: Path2D) => boolean = add) => {
-    let path = of.get(color);
-    if (!path) of.set(color, (path = newPath()));
-    draw(r, path);
+  shapes.reset();
+  const nests = (r: Hit) => ({ cell: g.cell(f, r)!, radius: radius(r), tint: ink.tintOf(r) });
+  if (parts) {
+    const { rows: own } = parts;
+    putParts(shapes, space, { pieces: piecesOf(space, parts.cells, false), radius: (i) => radius(own[i]!), tint: (i) => ink.tintOf(own[i]!), nested: parts.nested.map(nests), own: parts.cells, part: parts.part, within: parts.within }, pen, (i) => wide(g.box(f, own[i]!).major * g.box(f, own[i]!).minor), dpr);
+  }
+  // Within a folder that is lit, what lies side by side runs together as well: to the middle of the
+  // gaps, within the folder's own edge and under its header. (Full marks leave it its blocks.)
+  const by = Math.ceil(space.gapX / 2);
+  const run = (r: Hit) => {
+    const n = nests(r);
+    const c = n.cell;
+    return pick.light && f.kind[r] !== Kind.FOLDER ? { ...n, cell: [c[0] - by, c[1] - by, c[2] + by, c[3] + by] as const, radius: 0 } : n;
   };
-  const colors = rows.map(tintOf);
-  rows.forEach((r, i) => {
-    const color = colors[i]!.over;
-    if (nested && r >= 0 && f.kind[r] === Kind.FOLDER) {
-      const path = newPath();
-      if (add(r, path)) set.tints.push({ color, path });
-    } else into(byColor[0], color, r);
-    if (!nested || r < 0 || !(how[f.parent[r]!] ?? 0)) into(byColor[1], colors[i]!.both, r, lay);
-  });
-  for (const [color, path] of byColor[0]) set.tints.push({ color, path });
-  for (const [color, path] of byColor[1]) set.seams.push({ color, path });
-
-  if (pick.light) {
-    // the pieces that are large enough get an outline, neighbours counted together: hundreds of
-    // scattered files would be nothing but lines otherwise
-    const size = new Map<number, number>();
-    let all = 0;
-    units.forEach((r, i) => {
-      const b = g.box(f, r);
-      size.set(piece[i]!, (size.get(piece[i]!) ?? 0) + b.major * b.minor);
-      all += b.major * b.minor;
-    });
-    const least = Math.max(EDGE_AREA * dpr * dpr, size.size > FEW ? all * EDGE_SHARE : 0);
-    const large = new Set([...size].filter(([, s]) => s >= least).map(([k]) => k));
-    const flat = new Map<string, { color: string; path: Path2D; unit: boolean }>();
-    rows.forEach((r, i) => {
-      const color = colors[i]!.band;
-      const u = r < 0 ? 0 : unitOf[r]!;
-      if (!color || size.get(piece[u]!)! < BAND_AREA * dpr * dpr) return;
-      const unit = units[u] === r;
-      const add_ = unit ? lay : add;
-      if (nested && r >= 0 && f.kind[r] === Kind.FOLDER) {
-        const path = newPath();
-        if (add_(r, path)) set.bands.push({ color, path, unit });
-        return;
-      }
-      const key = `${color} ${unit}`;
-      let of = flat.get(key);
-      if (!of) flat.set(key, (of = { color, path: newPath(), unit }));
-      add_(r, of.path);
-    });
-    set.bands.push(...flat.values());
-    if (large.size < size.size) {
-      const edge = newPath();
-      units.forEach((r, i) => large.has(piece[i]!) && lay(r, edge));
-      Object.assign(set, { edge: large.size ? edge : null, outlined: large.size });
-    }
-    return set;
+  putLit(shapes, space, { pieces, radius: (i) => radius(units[i]!), tint: (i) => ink.tintOf(units[i]!), nested: within.filter((r) => g.cell(f, r)).map(run) }, pen, (p) => wide(area[p]!));
+  if (!pick.light && inner.length) {
+    // one within another: a line of its own
+    const own = inner.map((r) => g.cell(f, r)).filter((c) => c !== null);
+    putOutline(shapes, space, piecesOf(space, own), pen);
   }
+  // somewhere in the folder that fills the treemap, which has no block there
+  const all = nested && !units.length && !parts && pick.inside?.find((x) => hitOfKey(f, x.node) === HIT_ROOT);
+  if (all) putDashes(shapes, space, piecesOf(space, [[0, 0, space.w, space.h]]), pen, dpr);
+  const box = all ? { x: 0, y: 0, w: space.w, h: space.h } : reachOf(space, [...pieces.wide, ...(parts?.cells ?? [])], weight.glow + space.gapY + 1);
+  if (parts) for (const r of [...parts.rows, ...parts.nested]) how[r] = 2;
+  const set: MarkSet = { light: pick.light, dpr, space, rows, how, shapes, box, pieces: pieces.count, tier, marks: [], chips: [], left: [], boxes: [], veiled: rows.length > 0 || !!parts };
+  if (parts) Object.assign(set, wordsOf(g, f, parts, dpr, ink.measure));
+  if (pick.light && count <= 8) set.boxes = [...units, ...(parts?.rows ?? [])].map((u) => g.bounds(f, u)).filter((b) => b !== null);
+  if (all && all.label) set.left = [{ at: f.info.breadcrumb.at(-1)?.label ?? "", what: all.label }];
+  if (!pick.light) numbers(g, f, pick, set, nested);
+  return set;
+}
 
-  // the full ones: each its number, the small ones a ring
-  if (inner.length) for (const r of inner) add(r, (set.inner ??= newPath()));
-  const edge = newPath();
+/** The full ones: each its number, the small ones a ring. */
+function numbers<F extends VisualFrame>(g: VisualGeometry<F>, f: F, pick: MarkPick, set: MarkSet, nested: boolean): void {
+  const { dpr } = set;
   // also when the others aren't drawn here; the same one twice is one
   const numbered = pick.rows.filter((r, i) => r === HIT_NONE || pick.rows.indexOf(r) === i).length > 1;
   pick.rows.forEach((hit, i) => {
@@ -344,11 +291,7 @@ export function markSet<F extends VisualFrame>(g: VisualGeometry<F>, f: F, pick:
   const rings = set.marks.filter((m) => m.ring);
   const mixed = rings.filter((m) => rings.some((o) => o !== m && Math.hypot(o.ring!.x - m.ring!.x, o.ring!.y - m.ring!.y) < o.ring!.r + m.ring!.r + 4 * dpr));
   for (const m of mixed) m.ring = null;
-  const ringed = new Set(set.marks.filter((m) => m.ring).map((m) => m.hit));
-  for (const r of units) if (!ringed.has(r)) lay(r, edge);
-  set.edge = edge;
   if (numbered) placeBadges(set.marks, f.info.width, f.info.height, dpr);
-  return set;
 }
 
 /** The numbers: on the block's top left corner (the outline's, wherever a sector has it), another

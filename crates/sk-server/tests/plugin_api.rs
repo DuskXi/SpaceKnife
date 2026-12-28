@@ -1785,6 +1785,63 @@ async fn at_most_eight_at_once() {
     p.end().await;
 }
 
+/// What a page says it is at: in one line, not too often, the last of it; and the user stops it.
+#[tokio::test(flavor = "multi_thread")]
+async fn at_work() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&[], &[]).await;
+    let said = async |c: &Client| {
+        let busy = |e: &Value| e["news"] == "busy";
+        c.event_where("plugin.view", 20.0, busy).await["busy"].clone()
+    };
+    let atwork =
+        async |c: &Client| c.ok("plugin.list", json!({})).await["plugins"][0]["busy"].clone();
+    p.post(json!({"drawn": 1}));
+    p.post(json!({"busy": {"text": "看\n项目\u{202e}", "detail": "x".repeat(400), "done": 3, "total": 2, "stop": true, "bar": true}}));
+    let b = said(&p.c).await;
+    assert_eq!(b["text"], "看 项目\\u{202e}");
+    assert_eq!(b["detail"].as_str().unwrap().chars().count(), 301);
+    // more than there is: nobody knows how much there is
+    assert_eq!(
+        (&b["done"], &b["total"], &b["stop"]),
+        (&json!(3), &Value::Null, &json!(true))
+    );
+    assert_eq!(atwork(&p.c).await, true);
+    // of many, a few and the last
+    for n in 0..30 {
+        p.post(json!({"busy": {"text": "a", "done": n, "total": 29, "bar": true}}));
+    }
+    let mut heard = 0;
+    loop {
+        heard += 1;
+        if said(&p.c).await["done"] == 29 {
+            break;
+        }
+    }
+    assert!(heard < 6, "{heard}");
+    p.c.ok(
+        "plugin.command",
+        json!({"view": p.view, "command": "", "stop": true}),
+    )
+    .await;
+    let m = loop {
+        let m: Value = serde_json::from_str(&p.inbox.recv().await.unwrap()).unwrap();
+        if m["event"] == "stop" {
+            break m;
+        }
+    };
+    assert!(m["data"].is_null());
+    p.post(json!({"idle": 1}));
+    assert!(said(&p.c).await.is_null());
+    assert_eq!(atwork(&p.c).await, false);
+    // a page that is loaded again is at nothing
+    p.post(json!({"busy": {"text": "b"}}));
+    assert_eq!(said(&p.c).await["bar"], false);
+    p.post(json!({"ready": 1}));
+    assert!(said(&p.c).await.is_null());
+    p.end().await;
+}
+
 /// What a plugin asks is worked out aside and charged to it; the user's own is not.
 #[tokio::test(flavor = "multi_thread")]
 async fn what_it_costs() {

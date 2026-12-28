@@ -26,9 +26,9 @@ function page() {
     sent.push(m);
   };
   const window = { __sk: { post, listen: (f: typeof receive) => (receive = f) } } as Record<string, unknown>;
-  const document = { documentElement: { dataset: {} as Record<string, string>, lang: "" } };
-  new Function("window", "document", source)(window, document);
-  const sk = window.sk as { on: (e: string, f: (d: unknown) => void) => void; tools: { call: Call }; context: () => Promise<unknown>; net: { fetch: (o: object) => Promise<{ text: () => Promise<string> }> } };
+  const document = { readyState: "complete", documentElement: { dataset: {} as Record<string, string>, lang: "" } };
+  new Function("window", "document", "requestAnimationFrame", source)(window, document, (f: () => void) => setTimeout(f, 16));
+  const sk = window.sk as { busy: { set: (b?: object) => void; done: () => void }; ready: () => void; on: (e: string, f: (d: unknown) => void) => void; tools: { call: Call }; context: () => Promise<unknown>; net: { fetch: (o: object) => Promise<{ text: () => Promise<string> }> } };
   const calls = () => sent.filter((m) => m.call === "tools.call");
   // its own first calls (context, settings)
   for (const m of sent.filter((x) => x.id)) receive({ id: m.id, ok: { theme: "dark", language: "en" } });
@@ -40,6 +40,28 @@ afterEach(() => void vi.useRealTimers());
 const settle = async () => {
   for (let i = 0; i < 5; i++) await Promise.resolve();
 };
+
+describe("what a page is at", () => {
+  it("is said ten times a second at most, the last of it, and that it is drawn", async () => {
+    const p = page();
+    const said = () => p.sent.filter((m) => "busy" in m || "idle" in m);
+    for (let i = 0; i <= 20; i++) p.sk.busy.set({ text: "a", done: i, total: 20 });
+    expect(said()).toEqual([{ busy: { text: "a", detail: "", done: 0, total: 20, stop: false, bar: true } }]);
+    vi.advanceTimersByTime(100);
+    expect(said().at(-1)).toMatchObject({ busy: { done: 20 } });
+    p.sk.busy.set({ text: "b", done: Number.NaN, show: "icon", stop: true });
+    p.sk.busy.done();
+    vi.advanceTimersByTime(100);
+    expect(said()).toHaveLength(3);
+    expect(said().at(-1)).toEqual({ idle: 1 });
+    vi.advanceTimersByTime(500);
+    expect(said()).toHaveLength(3);
+    expect(() => p.sk.busy.set({ text: " " })).toThrow(TypeError);
+    expect(p.sent).toContainEqual({ drawn: 1 });
+    p.sk.ready();
+    expect(p.sent.at(-1)).toEqual({ up: 1 });
+  });
+});
 
 describe("a plugin's calls", () => {
   it("go out eight at a time, the rest as answers come", async () => {
@@ -139,6 +161,7 @@ describe("a command", () => {
 describe("a request with a long body", () => {
   it("sends it ahead in pieces, one body after the other, no character cut", async () => {
     const p = page();
+    vi.advanceTimersByTime(50); // (it has said that it is drawn)
     await settle();
     const from = p.sent.length;
     const body = "x" + "\u{1f600}".repeat(120_000); // a cut after 170 000 would fall into one

@@ -368,7 +368,33 @@ button.pane-crumb:hover { background: var(--sk-color-bg-hover); color: var(--sk-
 .plugin-notice-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 12px; background: color-mix(in srgb, var(--sk-color-status-warning-fill) 14%, var(--sk-color-status-warning-base)); font-size: 12px; }
 .plugin-ended { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 48px 24px; text-align: center; font-size: 13px; }
 .plugin-ended p { margin: 0; }
-.plugin-place { position: relative; flex: 1 1 auto; min-height: 160px; display: grid; place-items: center; overflow: hidden; background: var(--sk-color-bg-panel); outline: none; }
+.plugin-place { position: relative; flex: 1 1 auto; min-height: 160px; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; overflow: hidden; background: var(--sk-color-bg-panel); outline: none; }
+/* what a plugin is at: over its place while there is nothing to see in it, else in a bar above */
+.plugin-loading { display: flex; flex-direction: column; align-items: center; gap: 10px; width: min(320px, 100% - 32px); text-align: center; }
+.plugin-loading > .sb-bar, .plugin-loading > .plugin-progress { align-self: stretch; margin-top: 6px; }
+.plugin-loading > .sb-bar { height: 4px; }
+.plugin-loading p { margin: 0; }
+.plugin-loading .plugin-name { max-width: 100%; font-size: 15px; }
+.plugin-loading-icon { animation: plugin-breathe 1.8s ease-in-out infinite; }
+@keyframes plugin-breathe { 50% { opacity: 0.55; transform: scale(0.96); } }
+.plugin-busy { flex: none; padding: 6px 12px 8px; border-bottom: 1px solid var(--sk-color-line-subtle); background: var(--sk-color-bg-panel); }
+.plugin-progress { display: flex; flex-direction: column; gap: 5px; min-width: 0; font-size: 12px; }
+.plugin-progress .sb-bar { height: 4px; }
+.plugin-progress-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; min-height: 24px; }
+.plugin-progress-line > :not(.plugin-progress-text) { flex: none; }
+.plugin-progress-text, .plugin-progress-detail { min-width: 0; overflow: hidden; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
+.plugin-progress-text { flex: 1 1 auto; }
+.plugin-progress-detail { font-size: 11px; }
+/* Nothing in the title bar may move or turn: WebView2 works out anew with every frame where the window
+   can be dragged, and the whole program stands still (seen with 159, tests/plugins/isolation, loading).
+   Only how strong the dot is changes */
+.title-btn.working::after, .menu-item.working::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--sk-color-accent-default); box-shadow: 0 0 0 2px var(--sk-color-bg-chrome); animation: plugin-glow 1.4s ease-in-out infinite; }
+@keyframes plugin-glow { 50% { opacity: 0.3; } }
+.title-btn.working { position: relative; }
+.title-btn.working::after { position: absolute; right: 9px; top: 11px; }
+.menu-item.working::after { margin-left: auto; }
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion="full"]) :is(.plugin-loading-icon, .title-btn.working::after, .menu-item.working::after) { animation: none; } }
+[data-motion="reduce"] :is(.plugin-loading-icon, .title-btn.working::after, .menu-item.working::after) { animation: none; }
 /* the page while something lies over it: never more than its place, whatever is in it */
 .plugin-still { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 
@@ -881,7 +907,18 @@ body.row-resizing .col-resizer::after { background: var(--sk-color-accent-defaul
 .mark-note li b { flex: none; min-width: 15px; padding: 0 3px; border-radius: 8px; background: var(--sk-color-accent-default); color: var(--sk-color-text-on-accent); font-size: 10px; font-weight: 600; line-height: 15px; text-align: center; }
 .mark-note li bdi { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mark-note li .mono { flex: none; font-size: 11px; color: var(--sk-color-text-secondary); }
-.mark-from { position: absolute; left: 8px; bottom: 8px; z-index: 5; max-width: min(420px, calc(100% - 16px)); padding: 4px 10px; border-radius: var(--sk-radius-md); background: var(--sk-color-bg-overlay); box-shadow: var(--sk-shadow-popover); color: var(--sk-color-text-secondary); font-size: 12px; overflow-wrap: anywhere; pointer-events: none; }
+.mark-veil, .mark-canvas { position: absolute; opacity: 0; visibility: hidden; pointer-events: none; }
+.mark-veil { inset: 0; }
+.mark-canvas { left: 0; top: 0; }
+.mark-tags { position: absolute; inset: 0; overflow: hidden; opacity: 0; pointer-events: none; }
+.mark-tags svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.mark-tags line { stroke: var(--sk-color-accent-default); stroke-width: 1.5; stroke-linecap: round; }
+.mark-tags line.under { stroke: var(--sk-color-text-on-accent); stroke-width: 3.5; }
+.mark-ring { position: absolute; border: 2px solid var(--sk-color-accent-default); border-radius: 50%; box-shadow: 0 0 0 1px var(--sk-color-text-on-accent), inset 0 0 0 1px var(--sk-color-text-on-accent), 0 0 10px 2px var(--sk-color-accent-default); }
+.mark-no { position: absolute; height: 18px; border-radius: 9px; background: var(--sk-color-accent-default); box-shadow: 0 0 0 1.5px var(--sk-color-text-on-accent); color: var(--sk-color-text-on-accent); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; }
+.mark-chip { position: absolute; box-sizing: border-box; height: 20px; padding: 0 6px; overflow: hidden; border: 1px solid var(--sk-color-accent-default); border-radius: 5px; background: var(--sk-color-bg-raised); color: var(--sk-color-text-primary); font-size: 11px; font-weight: 500; line-height: 18px; white-space: nowrap; }
+.mark-what { display: block; margin-top: 2px; color: var(--sk-color-text-primary); }
+.mark-from { position: absolute; left: 8px; bottom: 8px; z-index: 5; max-width: min(420px, calc(100% - 16px)); padding: 3px 9px; border-radius: var(--sk-radius-md); background: var(--sk-color-bg-overlay); border: 1px solid var(--sk-color-line-strong); color: var(--sk-color-text-secondary); font-size: 12px; overflow-wrap: anywhere; pointer-events: none; }
 .plugin-ring { position: fixed; z-index: 60; border: 2px dashed var(--sk-color-text-primary); border-radius: var(--sk-radius-md); pointer-events: none; }
 .plugin-bubble { position: fixed; z-index: 60; padding: 8px 12px; border: 1px solid var(--sk-color-border-subtle); border-radius: var(--sk-radius-md); background: var(--sk-color-bg-overlay); box-shadow: var(--sk-shadow-popover); font-size: 12px; overflow-wrap: anywhere; pointer-events: none; }
 .filter-by { position: absolute; right: 28px; top: 50%; z-index: 2; display: flex; align-items: center; gap: 4px; max-width: 55%; padding: 2px 6px; overflow: hidden; border-radius: var(--sk-radius-sm); transform: translateY(-50%); background: var(--sk-color-bg-field); color: var(--sk-color-status-warning); font-size: 11px; white-space: nowrap; }

@@ -8,7 +8,7 @@ import type { PolarGeometry } from "@/protocol/generated";
 
 import { Kind } from "../frame";
 import { checkGeometry } from "../testing/conformance";
-import { PathRecorder, polarScene, type SceneNode } from "../testing/fixtures";
+import { PathRecorder, polarScene, type SceneNode, random } from "../testing/fixtures";
 import { HIT_NONE, HIT_ROOT, type PolarFrame } from "../types";
 import { flamePolarComponent } from "./component";
 import { angleAt, discRadius, IDENTITY, pointAt, polarGeometry, ringAt, seamInset, sectorDistance, tangentWidth, TURN, zoomTransform } from "./geometry";
@@ -18,18 +18,6 @@ const G = polarGeometry;
 
 /** Lower edge of ring k's cell. */
 const cellLo = (g: PolarGeometry, k: number) => g.hole + (k - 1) * g.ring_w;
-
-/** Deterministic pseudo-random numbers in [0, 1). */
-function random(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = s;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 /** A random tree below a zoom root; the root keeps a random share of its own after its children. */
 function randomTree(rand: () => number): SceneNode {

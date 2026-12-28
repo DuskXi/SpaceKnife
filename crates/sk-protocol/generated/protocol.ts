@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "77f2a72d6f156222";
+export const SCHEMA_HASH = "172011e40184b786";
 
 export interface AgeCond {
   end: number;
@@ -1657,6 +1657,20 @@ export interface PluginAskEvent {
   what: "reveal" | "save" | "toast" | "fill" | "unlock" | "scan" | "stage" | "show" | "hover" | "gone" | "tab" | "untab";
 }
 
+/** What a plugin's page says it is at (docs/plugins.md, section 5.7), in its own words. */
+export interface PluginBusy {
+  /** With a bar over its page; else only its icon shows it */
+  bar: boolean;
+  /** Where it is just now; "" for nothing */
+  detail: string;
+  /** So much is done, of so much; without `total` nobody knows how much there is */
+  done: number | null;
+  /** The user may stop it (`plugin.command` with `stop`) */
+  stop: boolean;
+  text: string;
+  total: number | null;
+}
+
 /** What comes from SpaceKnife itself, signed. */
 export interface PluginCatalog {
   /** When SpaceKnife's advisories were last fetched, Unix seconds; 0: never */
@@ -1697,8 +1711,10 @@ export interface PluginCommand {
 }
 
 export interface PluginCommandParams {
-  /** The command's id in the manifest */
+  /** The command's id in the manifest; "" with `stop` */
   command: string;
+  /** Not a command: it should stop what it said it is busy with */
+  stop?: boolean;
   view: string;
 }
 
@@ -1867,6 +1883,8 @@ export interface PluginInfo {
   /** None: not looked for since the start */
   update: PluginUpdate | null;
   version: string;
+  /** Its page says itself when there is something to see in it */
+  waits: boolean;
   /** How wide it would like its column to be, and how high its strip; 0: it doesn't say */
   width: number;
 }
@@ -2297,9 +2315,10 @@ export interface PluginUpdate {
 
 /** Something about an open plugin view (docs/plugins.md, section 2). */
 export interface PluginViewEvent {
+  busy: PluginBusy | null;
   /** Which key, or how it ended */
   detail: string;
-  news: "show" | "ready" | "silent" | "answers" | "key" | "ended";
+  news: "show" | "ready" | "silent" | "answers" | "drawn" | "up" | "busy" | "key" | "ended";
   /** The plugin's id */
   plugin: string;
   view: string;
