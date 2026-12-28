@@ -10,6 +10,7 @@
 //
 // 还有一组只在 Linux、macOS 上跑、要写明才跑的 --group names：名字里有换行、反斜杠、引号，或者不是 UTF-8。
 // --group view：切换用户正在看的视图。
+// --group busy：程序画的加载画面、进度条和「停下」，面板收起来以后回答不变慢（plugins.md 第 5.7 节）。
 // 几组互不依赖，各起一份程序、一份数据、一个假服务；不写 --group 时一组接一组。要同时跑就各用一个桌面：
 // 同一个桌面上的两个窗口会抢焦点、互相遮住（被遮住的不出帧）。
 //
@@ -945,6 +946,96 @@ const GROUPS = { openai: {
     check(!!(await context()).scan && (await ui.eval(`document.documentElement.scrollWidth <= innerWidth`)), "放到左栏也行");
     await to("右");
   },
+}, busy: {
+  /** 程序替插件画的加载画面：从点下去就有，对话读出来（sk.ready()）才让开。 */
+  async 加载画面() {
+    await install();
+    await endpoint("ollama");
+    await scan();
+    await app.main.eval(`(window.covers = [], new MutationObserver(() => { const l = document.querySelector(".plugin-loading"); const x = l && l.innerText.replace(/\\s+/g, " "); if (x && window.covers.at(-1) !== x) window.covers.push(x); }).observe(document.body, { childList: true, subtree: true, characterData: true }), 1)`);
+    await app.backend.call("plugin.show", { id: ID });
+    ui = await plugin(app);
+    await until(() => app.main.eval(`!document.querySelector(".plugin-loading")`), "加载画面让开");
+    const covers = JSON.parse(await app.main.eval(`JSON.stringify(window.covers)`));
+    check(covers.length > 0 && covers.every((x) => x.includes("AI 助手")), `打开时先是加载画面，好了就让开：${covers.join("｜")}`);
+    // 重新载入：没能打开时「再试一次」就是这样，照样走完
+    await ui.eval(`(setTimeout(() => location.reload(), 50), 1)`);
+    await sleep(1500);
+    ui.close();
+    ui = await plugin(app);
+    await until(() => app.main.eval(`!document.querySelector(".plugin-loading")`), "重新载入以后让开");
+    check(true, "页面重新载入，照样打得开");
+    await ui.click("设置");
+    await until(() => ui.has("Ollama"), "设置页");
+    await pickService("Ollama");
+    await pickModel("fake:tools");
+    await ui.click("回到对话");
+  },
+  /** 读上下文时有一条进度，写字时只在图标上；按那一条上的「停下」停得住。 */
+  async 进度条() {
+    const bar = () => app.main.text(".plugin-busy").catch(() => "");
+    await app.main.eval(`(window.bars = [], window.barring = setInterval(() => { const x = document.querySelector(".plugin-busy")?.innerText.replace(/\\s+/g, " ") ?? ""; if (window.bars.at(-1) !== x) window.bars.push(x); }, 50), 1)`);
+    fake.answer = async () => (await sleep(2500), { pause: 60, text: "这里主要是照片。".repeat(20) });
+    // 本机模型第一次用，要先载入显存
+    await ask("你好", 40, async () => {
+      const loading = await until(async () => (await bar()).includes("载入显存") && bar(), "载入模型那一条");
+      check(loading.includes("fake:tools") && loading.includes("停下"), `第一次用本机模型时写着：${loading.replace(/\s+/g, " ")}`);
+      await app.main.shot("59-载入模型");
+    });
+    // （那一条收起来时页面往上挪：等它挪完再点输入框，不然点空）
+    const still = async () => (await until(async () => !(await bar()), "进度条收起来"), await sleep(400));
+    await still();
+    // 载入以后：在读、在查、在写都只在图标上，面板一次也不挪（挪了就容易点错）
+    const icon = () => app.main.eval(`document.querySelector(".title-btn.working")?.title ?? ""`);
+    const bars = JSON.parse(await app.main.eval(`JSON.stringify(window.bars)`)).length;
+    fake.answer = async ({ turn }) => (await sleep(1500), turn < 3 ? { calls: [{ name: "list_scans", args: {} }] } : { pause: 60, text: "这里主要是照片。".repeat(20) });
+    let reading = "";
+    await ask("看看这里有什么", 60, async () => {
+      reading = await until(async () => (await icon()).includes("在读") && icon(), "图标上写着在读");
+      await app.main.shot("60-在读上下文");
+    });
+    check(/「AI 助手」说：在读 ≈?[\d,]+ token/.test(reading), `等第一个字时，图标上写着：${reading}`);
+    const seen = JSON.parse(await app.main.eval(`(clearInterval(window.barring), JSON.stringify(window.bars))`));
+    check(seen.length === bars, `查了几步、写完了，进度条一次也没有出来，面板没有挪过（出现过的：${seen.filter(Boolean).join("｜")}）`);
+    // 模型被请出显存了：又要载入，按那一条上的「停下」
+    fake.loaded = [];
+    await still();
+    fake.answer = async () => (await sleep(20_000), { text: "不该看到这句。" });
+    const sent = fake.dropped ?? 0;
+    await ask("再看看", 15, async () => {
+      await until(async () => (await bar()).includes("停下"), "停下的按钮");
+      await app.main.eval(`[...document.querySelectorAll(".plugin-busy button")].find((b) => b.innerText.trim() === "停下").click()`);
+    });
+    const text = await ui.eval(`[...document.querySelectorAll(".answer")].at(-1)?.innerText ?? ""`);
+    check(text.includes("你停下了它") && !text.includes("不该看到"), `按进度条上的「停下」，回答停住（断开了 ${(fake.dropped ?? 0) - sent} 个请求）`);
+    await until(async () => !(await bar()), "停下以后收起来");
+  },
+  /** 面板收起来接着答：页面不变慢，图标上看得出在忙；答完了才歇着。 */
+  async 收起来() {
+    const press = (label) => app.main.eval(`(document.querySelector('.plugin-panel [aria-label^="${label}"]').click(), 1)`);
+    await ui.eval(`(window.ticks = 0, window.ticking = setInterval(() => window.ticks++, 50), 1)`);
+    const speed = async () => {
+      const [a, t] = [await ui.eval("window.ticks"), Date.now()];
+      await sleep(2000);
+      return Math.round(((await ui.eval("window.ticks")) - a) / ((Date.now() - t) / 1000));
+    };
+    const open = await speed();
+    fake.answer = () => ({ pause: 60, text: "一个字一个字慢慢地说。".repeat(60) });
+    let [closed, state, icon] = [0, "", false];
+    await ask("说长一点", 60, async () => {
+      await until(() => ui.eval(`[...document.querySelectorAll(".answer")].at(-1)?.innerText.includes("慢慢地")`), "在写");
+      await press("显示详情栏");
+      await sleep(1000);
+      [closed, state, icon] = [await speed(), await ui.eval("document.visibilityState"), await app.main.eval(`!!document.querySelector(".title-btn.working")`)];
+      await app.main.shot("61-收起来接着答");
+    });
+    check(state === "visible" && closed >= open * 0.7, `收起来接着答：定时器一秒 ${closed} 次（开着时 ${open} 次），页面不觉得自己被藏起来`);
+    check(icon, "收起来的时候，标题栏的图标上看得出在忙");
+    check((await ui.eval(`[...document.querySelectorAll(".answer")].at(-1).innerText.split("慢慢地").length - 1`)) === 60, "收着也答完整了");
+    await until(() => ui.eval(`document.visibilityState === "hidden"`), "答完歇着，页面藏起来", 15);
+    check(!(await app.main.eval(`!!document.querySelector(".title-btn.working")`)), "答完以后，图标上的记号没了，页面也歇着");
+    await ui.eval(`(clearInterval(window.ticking), 1)`);
+  },
 }, view: {
   /** 切换用户正在看的视图（plugins.md 第 5.2 节），在真的窗口里：切过去、标出来、指着说、换回来，用户自己动了就停。 */
   async 切过去() {
@@ -1096,7 +1187,7 @@ async 不带位置() {
     const size = (n) => ui.eval(`(async () => (await import("./core/i18n.js")).size(${n}))()`);
     check(two.is === (await size(photos[0] + web[0])) && part.is === `${Number(((100 * (photos[0] + web[0])) / whole[0]).toFixed(1))}%`, `合计和占比：${two.is}，${part.is}`);
     check(pics.is === (await size(jpg[0])) && mean.is === `${await size(jpg[0] / jpg[1])} per file`, `过滤式：${pics.is}，${mean.is}`);
-    check(/counted twice: .*photos is inside/.test(nested.note ?? ""), `一个装着另一个，说了：${nested.note}`);
+    check(nested.is === (await size(whole[0])) && /counted once: .*photos is inside/.test(nested.note ?? ""), `一个装着另一个：只算一次，说了：${nested.is}，${nested.note}`);
     check(none.error && mixed.error && guess.estimate, `找不到的、单位混着的说明白，自己写的数标成估的（${mixed.error}）`);
     await until(() => ui.has("77.7 GB"), "答完");
     const marks = await until(() => ui.eval(`(() => { const l = [...document.querySelectorAll(".md .unsure.number")].map((e) => e.parentNode.textContent); return l.length && l; })()`), "记号");

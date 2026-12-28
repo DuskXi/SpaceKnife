@@ -48,7 +48,7 @@ export function toolsForModel(tools, { small = false, scans = false, simple = fa
       const input_schema = plain(t.input_schema);
       if (small && t.name === "find" && input_schema.properties.query) {
         delete input_schema.properties.syntax;
-        input_schema.properties.query.description = "Conditions separated by `;`: name masks (`*.iso`), `>1gb`, `<10mb`, `m>1y` (changed more than a year ago), `\\temp` (in a folder named temp), `|*.exe` (not). One kind: any of them; different kinds: all.";
+        input_schema.properties.query.description = "Conditions, separated by `;`. A mask for the name of a file: `*` stands for any letters, `?` for one. `>` or `<` and a size: a number with kb, mb, gb or tb right after it. `m>` or `m<` and an age, a number with h, d, w, month or y: changed longer ago than that, or since. `\\` before a mask: inside a folder of that name. `|` before a condition: not. Of several of one kind, one has to fit; different kinds all have to.";
       }
       if (simple && t.name === SHOW) input_schema.properties = Object.fromEntries(Object.entries(input_schema.properties).filter(([k]) => SEEN.includes(k)));
       return { name: t.name, description: t.description.replace(/\s+/g, " ").trim(), input_schema };

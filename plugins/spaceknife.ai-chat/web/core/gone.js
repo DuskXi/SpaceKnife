@@ -44,7 +44,7 @@ export function instead(old, args, messages, open) {
   };
   const fit = open.filter(same);
   const where = (s) => (s.roots ?? []).join(", ");
-  if (fit.length === 1) return { now: fit[0].scan_id, words: `scan ${old} is closed; this is from ${fit[0].scan_id}, the open scan of ${where(fit[0])}. Use that number from now on` };
+  if (fit.length === 1) return { now: fit[0].scan_id, words: `scan ${old} is closed; this is from ${fit[0].scan_id}, the open scan of ${where(fit[0])}. Use that scan_id from now on` };
   const list = open.slice(0, 8).map((s) => ({ scan_id: s.scan_id, roots: s.roots }));
-  return { now: null, words: `The scan ${old}${roots ? ` of ${roots.join(", ")}` : ""} is closed: SpaceKnife was started again since, or the user closed it. No call with that number will work.`, open: list };
+  return { now: null, words: `The scan ${old}${roots ? ` of ${roots.join(", ")}` : ""} is closed: SpaceKnife was started again since, or the user closed it. No call with that scan_id will work.`, open: list };
 }

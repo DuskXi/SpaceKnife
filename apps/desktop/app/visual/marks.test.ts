@@ -6,18 +6,28 @@ import { describe, expect, it } from "vitest";
 import { flameGeometry } from "./flame/geometry";
 import { polarGeometry, polarOf } from "./flamePolar/geometry";
 import { Kind } from "./frame";
-import { Fade, groups, HINT_FADE_MS, HINT_HOLD_MS, MARK_FADE_MS, type MarkPick, markSet, type NoteRoom, placeNote, Rim, rounded, within } from "./marks";
-import { encodeFrame, type FixtureRow, PathRecorder, polarScene, rectScene } from "./testing/fixtures";
+import { Shape, STRIDE, type Tier, type Tint } from "./lit";
+import { Fade, HINT_FADE_MS, HINT_HOLD_MS, MARK_FADE_MS, type MarkPick, type MarkSet, markSet, type NoteRoom, placeNote, Rim, within } from "./marks";
+import { encodeFrame, type FixtureRow, polarScene, rectScene } from "./testing/fixtures";
 import { treemapGeometry } from "./treemap/geometry";
 import { type Box, HIT_NONE, HIT_ROOT, type RectFrame, type VisualFrame, type VisualGeometry } from "./types";
 
-const recorder = () => new PathRecorder() as unknown as Path2D;
-const ops = (p: Path2D | null) => (p as unknown as PathRecorder | null)?.ops ?? [];
-const tint = () => ({ over: "a", both: "b" });
-const set = <F extends VisualFrame>(g: VisualGeometry<F>, f: F, rows: number[], light = false, dpr = 1, of: (r: number) => { over: string; both: string } = tint) => markSet(g, f, { rows, light } satisfies MarkPick, dpr, of, recorder);
+const ACCENT = 0.9;
+const INK = 0.8;
+/** Colours that tell the row they are on. */
+const tint = (r: number): Tint => ({ both: [(r + 2) / 1024, 0, 0, 1], rest: [0, (r + 2) / 1024, 0, 1], band: null });
+const set = <F extends VisualFrame>(g: VisualGeometry<F>, f: F, rows: number[], light = false, dpr = 1, of = tint, was: Tier | null = null) =>
+  markSet(g, f, { rows, light } satisfies MarkPick, dpr, { accent: [ACCENT, ACCENT, ACCENT, 1], ink: [INK, INK, INK, 1], tintOf: of, measure: (x) => x.length * 6 }, was);
+/** The shapes of a set, read back. */
+const decoded = ({ shapes: s }: MarkSet) =>
+  Array.from({ length: s.count }, (_, i) => {
+    const v = [...s.data.subarray(i * STRIDE, (i + 1) * STRIDE)];
+    const color = Math.abs(v[4]! - ACCENT) < 1e-3 ? "accent" : Math.abs(v[4]! - INK) < 1e-3 ? "ink" : `row ${Math.round(v[4]! * 1024) - 2}`;
+    return { cell: v.slice(0, 4), color, alpha: v[7]!, banded: v[11] === 1, shape: v[12]! };
+  });
 
 /** Files of a treemap at these places (all in the zoom root unless `parent` says otherwise). */
-const blocks = (...at: ([number, number, number, number] | { geo: [number, number, number, number]; parent?: number; kind?: number; key?: number })[]): RectFrame =>
+const blocks = (...at: ([number, number, number, number] | { geo: [number, number, number, number]; parent?: number; kind?: number; key?: number; size?: bigint })[]): RectFrame =>
   encodeFrame<RectFrame>(
     "drawlist.v1",
     at.map((b, i): FixtureRow => {
@@ -28,17 +38,6 @@ const blocks = (...at: ([number, number, number, number] | { geo: [number, numbe
   ).frame;
 
 describe("outlines", () => {
-  it("rounds rectangles, and only them", () => {
-    const p = new PathRecorder();
-    rounded(p, 5).rect(10, 20, 100, 6); // no more than half of the short side
-    expect(p.ops.filter((o) => o.op === "arc").map((o) => o.args[2])).toEqual([3, 3, 3, 3]);
-    const at = p.points();
-    expect([Math.min(...at.map((q) => q.x)), Math.max(...at.map((q) => q.y))]).toEqual([10, 26]);
-    const square = new PathRecorder();
-    rounded(square, 0).rect(0, 0, 4, 4);
-    expect(square.ops.map((o) => o.op)).toEqual(["rect"]);
-  });
-
   it("walks along lines and arcs, and knows what is inside", () => {
     const r = new Rim(10);
     r.rect(0, 0, 100, 40);
@@ -61,81 +60,65 @@ describe("outlines", () => {
   });
 });
 
-describe("what hangs together", () => {
-  const rim = (x: number, y: number, w: number, h: number) => {
-    const r = new Rim(4);
-    r.rect(x, y, w, h);
-    return r.lines;
-  };
-  it("is what only a seam lies between", () => {
-    // 2 px apart, 2 px below, 6 px apart (another folder), far away; and by way of a third
-    const of = groups([rim(0, 0, 50, 50), rim(52, 10, 50, 7), rim(0, 52, 9, 9), rim(108, 0, 20, 20), rim(300, 300, 20, 20)], 4);
-    expect(of[1]).toBe(of[0]);
-    expect(of[2]).toBe(of[0]);
-    expect(new Set(of).size).toBe(3);
-  });
-  it("copes with thousands", () => {
-    const many = Array.from({ length: 3000 }, (_, i) => rim((i % 60) * 18, Math.floor(i / 60) * 18, 16, 16));
-    expect(new Set(groups(many, 4)).size).toBe(1);
-  });
-});
-
 describe("light marks", () => {
-  it("run into one piece with one outline, seams included", () => {
+  it("run into one piece, with one line of the same strength around each", () => {
     const f = blocks([0, 0, 50, 50], [52, 0, 50, 50], [0, 52, 102, 30], [400, 300, 80, 80]);
     const s = set(treemapGeometry, f, [0, 1, 2, 3], true);
-    expect([s.pieces, s.outlined, s.marks.length]).toEqual([2, 2, 0]);
-    expect(2 * s.pad).toBeGreaterThan(2); // neighbours overlap once widened
-    // towards a lit neighbour the corners are square: four round ones would leave a hole; one that
-    // stands alone keeps its own
-    expect(ops(s.area).filter((o) => o.op === "rect")).toHaveLength(3);
-    expect(ops(s.area).filter((o) => o.op === "arc")).toHaveLength(4);
-    expect(s.edge).toBe(s.area);
+    expect([s.pieces, s.tier, s.marks.length]).toEqual([2, 0, 0]);
+    expect(s.box).toEqual({ x: 0, y: 0, w: 480 + 13 + 1 + 3, h: 380 + 13 + 1 + 3 }); // with the glow and the gap
   });
 
-  it("leave crumbs without an outline: only the colour", () => {
-    // one large piece of two, and small ones all over
-    const crumbs = Array.from({ length: 200 }, (_, i): [number, number, number, number] => [300 + (i % 20) * 30, Math.floor(i / 20) * 50, 14, 14]);
-    const s = set(treemapGeometry, blocks([0, 0, 140, 140], [142, 0, 100, 140], ...crumbs), Array.from({ length: 202 }, (_, i) => i), true);
-    expect([s.pieces, s.outlined]).toEqual([201, 1]);
-    expect(ops(s.edge)).toHaveLength(2);
-    expect(ops(s.area).filter((o) => o.op === "closePath" || o.op === "rect")).toHaveLength(202);
-    // small ones that hang together are a piece like any other
-    const wall = Array.from({ length: 40 }, (_, i): [number, number, number, number] => [(i % 8) * 16, Math.floor(i / 8) * 16, 14, 14]);
-    expect(set(treemapGeometry, blocks(...wall), wall.map((_, i) => i), true)).toMatchObject({ pieces: 1, outlined: 1 });
-    // many of about the same size: none
-    const even = Array.from({ length: 60 }, (_, i): [number, number, number, number] => [(i % 10) * 90, Math.floor(i / 10) * 90, 60, 60]);
-    expect(set(treemapGeometry, blocks(...even), even.map((_, i) => i), true)).toMatchObject({ pieces: 60, outlined: 0, edge: null });
+  it("are weaker together when they are many, never some of them only", () => {
+    const at = (n: number, size: number) => blocks(...Array.from({ length: n }, (_, i): [number, number, number, number] => [(i % 30) * 33, Math.floor(i / 30) * 33, size, size]));
+    const all = (n: number, size = 28, was: 0 | 1 | 2 | null = null) => set(treemapGeometry, at(n, size), Array.from({ length: n }, (_, i) => i), true, 1, tint, was);
+    expect([5, 24, 60, 240].map((n) => all(n).tier)).toEqual([0, 0, 1, 2]);
+    expect(all(60, 8).tier).toBe(1); // small ones sooner
+    expect(all(60, 4).tier).toBe(2);
+    expect(all(3, 3).tier).toBe(0); // a few are to be found however small
+    // a few more or less of the next row change nothing
+    expect([all(28, 28, 0).tier, all(28, 28, 1).tier, all(20, 28, 1).tier, all(16, 28, 1).tier]).toEqual([0, 1, 1, 0]);
+    // each block its line, or all of it is one
+    const s = all(240);
+    const lines = decoded(s).filter((x) => x.color === "accent" && x.shape === Shape.FILL);
+    expect(new Set(lines.map((x) => Math.min(x.cell[2] - x.cell[0], x.cell[3] - x.cell[1])))).toEqual(new Set([1]));
+    expect(lines).toHaveLength(4 * 240);
   });
 
-  it("take each block's own colour, in few paths", () => {
-    const f = blocks({ geo: [0, 0, 300, 300], kind: Kind.FOLDER }, { geo: [2, 20, 100, 100], parent: 0 }, { geo: [104, 20, 100, 100], parent: 0 }, [400, 0, 50, 50]);
-    const s = set(treemapGeometry, f, [0, 3], true, 1, (r) => ({ over: r === 0 ? "folder" : "file", both: `sum ${r}` }));
-    expect(s.rows).toEqual([0, 1, 2, 3]); // what lies in a folder is lit with it
-    expect(s.tints.map((t) => t.color)).toEqual(["folder", "file"]); // the folder first: its files lie over it
-    expect(ops(s.tints[1]!.path).filter((o) => o.op === "closePath")).toHaveLength(3);
-    expect(s.bands).toEqual([]); // no colour for them
-    // seams only between what was picked, not between a folder's files
-    expect(s.seams.map((t) => t.color)).toEqual(["sum 0", "sum 3"]);
+  it("are the folder itself, its header too, once all that is in it is lit", () => {
+    const f = blocks({ geo: [0, 0, 300, 122], kind: Kind.FOLDER, size: 100n }, { geo: [3, 20, 100, 99], parent: 0, size: 60n }, { geo: [105, 20, 192, 99], parent: 0, size: 40n }, [400, 0, 50, 50]);
+    const s = set(treemapGeometry, f, [1, 2], true);
+    expect([s.rows, s.pieces]).toEqual([[0, 1, 2], 1]);
+    expect(decoded(s).find((x) => x.color === "row 0")!.cell).toEqual([0, 0, 301, 123]); // to the middle of the gap around it, inside the picture
+    expect([...s.how]).toEqual([1, 1, 1, 0]);
+    // side by side in it they meet in the middle of the gap, and leave the header alone
+    expect(decoded(s).filter((x) => /row [12]/.test(x.color)).map((x) => x.cell)).toEqual([[2, 19, 104, 120], [104, 19, 298, 120]]);
+    expect(decoded(set(treemapGeometry, f, [0])).find((x) => x.color === "row 1")!.cell).toEqual([3, 20, 103, 119]);
+    expect(set(treemapGeometry, f, [1], true).rows).toEqual([1]);
+    expect(set(treemapGeometry, f, [1, 3], true).boxes).toEqual([{ x: 3, y: 20, w: 100, h: 99 }, { x: 400, y: 0, w: 50, h: 50 }]);
+    // there is more in it than the picture shows
+    const half = blocks({ geo: [0, 0, 300, 122], kind: Kind.FOLDER, size: 400n }, { geo: [3, 20, 294, 99], parent: 0, size: 100n });
+    expect(set(treemapGeometry, half, [1], true).rows).toEqual([1]);
+  });
+
+  it("take each block's own colour, with bands on all but crumbs", () => {
+    const f = blocks({ geo: [0, 0, 300, 300], kind: Kind.FOLDER }, { geo: [2, 20, 100, 100], parent: 0 }, [400, 0, 20, 20]);
+    const banded = (r: number): Tint => ({ ...tint(r), band: [0, 0, 1, 1] });
+    const s = set(treemapGeometry, f, [0, 2], true, 1, banded);
+    const own = decoded(s).filter((x) => x.color.startsWith("row"));
+    expect(own.map((x) => [x.color, x.banded])).toEqual([["row 0", true], ["row 2", false], ["row 1", true]]); // what lies in a folder over it
+    expect(decoded(set(treemapGeometry, f, [0], false)).some((x) => x.banded)).toBe(false);
   });
 });
 
-describe("the bands of the light marks", () => {
-  const banded = (r: number) => ({ over: "a", both: "b", band: r === 0 ? "folder" : "file" });
-  it("lie on a folder and on all that is in it, in the pictures' order", () => {
-    const f = blocks({ geo: [0, 0, 300, 300], kind: Kind.FOLDER }, { geo: [2, 20, 100, 100], parent: 0 }, [400, 0, 50, 50]);
-    const s = set(treemapGeometry, f, [0, 2], true, 1, banded);
-    expect(s.bands.map((b) => [b.color, b.unit])).toEqual([["folder", true], ["file", false], ["file", true]]);
-    expect(set(treemapGeometry, f, [0, 2], false, 1, () => ({ over: "a", both: "b" })).bands).toEqual([]);
-  });
-  it("are left out on crumbs, which only get the colour", () => {
-    const crumbs = Array.from({ length: 30 }, (_, i): [number, number, number, number] => [300 + i * 20, 300, 10, 10]);
-    const s = set(treemapGeometry, blocks([0, 0, 200, 200], ...crumbs), Array.from({ length: 31 }, (_, i) => i), true, 1, banded);
-    expect(s.bands.map((b) => b.color)).toEqual(["folder"]); // (the first block's colour: only it)
-    expect(s.tints.length).toBeGreaterThan(0);
-    // many of a fair size have them, though no outline each
-    const even = Array.from({ length: 60 }, (_, i): [number, number, number, number] => [(i % 10) * 90, Math.floor(i / 10) * 90, 60, 60]);
-    expect(set(treemapGeometry, blocks(...even), even.map((_, i) => i), true, 1, banded)).toMatchObject({ edge: null, bands: [{ color: "folder" }, { color: "file" }] });
+describe("somewhere in the folder that fills the treemap", () => {
+  it("is dashes around the picture, without a veil, and its words", () => {
+    const f = blocks([0, 0, 500, 600], [502, 0, 498, 600]);
+    const withRoot = { ...f, info: { ...f.info, root: { key: 99 }, breadcrumb: [{ key: 99, label: "Downloads" }] } } as RectFrame;
+    const pick = { rows: [], light: true, inside: [{ node: 99, part: 0.1, label: "a.txt · 3 MB" }] };
+    const s = markSet(treemapGeometry, withRoot, pick, 1, { accent: [ACCENT, ACCENT, ACCENT, 1], ink: [INK, INK, INK, 1], tintOf: tint, measure: () => 6 });
+    expect([s.veiled, s.box, s.left]).toEqual([false, { x: 0, y: 0, w: 1000, h: 600 }, [{ at: "Downloads", what: "a.txt · 3 MB" }]]);
+    expect(decoded(s).every((d) => d.color === "accent" || d.color === "ink")).toBe(true); // nothing is covered
+    expect(decoded(s).some((d) => d.color === "accent")).toBe(true);
   });
 });
 
@@ -202,10 +185,6 @@ describe("full marks", () => {
     // a thin bar keeps its outline: a ring around it would be around its neighbours as well
     expect(thin!.ring).toBeNull();
     expect(thin!.badge!.stem).not.toBeNull();
-    // it is in no outline then, only in what is lit
-    const s = set(treemapGeometry, f, [0]);
-    expect(ops(s.edge)).toHaveLength(0);
-    expect(ops(s.area).length).toBeGreaterThan(0);
   });
 
   it("draw no rings that run into each other", () => {
@@ -216,9 +195,9 @@ describe("full marks", () => {
   it("give one within another a line of its own", () => {
     const f = blocks({ geo: [0, 0, 300, 300], kind: Kind.FOLDER }, { geo: [2, 20, 100, 100], parent: 0 });
     const s = set(treemapGeometry, f, [0, 1]);
-    expect(ops(s.inner)).not.toHaveLength(0);
+    const lines = (x: MarkSet) => decoded(x).filter((d) => d.color === "accent" && d.shape === Shape.FILL).length;
     expect(s.marks).toHaveLength(2);
-    expect(set(treemapGeometry, f, [0]).inner).toBeNull();
+    expect([lines(set(treemapGeometry, f, [0])), lines(s)]).toEqual([4, 8]);
   });
 
   it("scale with the pixels of the screen", () => {

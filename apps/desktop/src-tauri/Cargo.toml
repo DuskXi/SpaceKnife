@@ -19,6 +19,8 @@ path = "src/main.rs"
 [features]
 # the isolation tests measure the window and click into plugins (src/probe.rs; never in a release)
 probe = []
+# as sk-server's: official plugins from a folder, to try them out (never in a release)
+test-catalog = ["sk-server/test-catalog"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

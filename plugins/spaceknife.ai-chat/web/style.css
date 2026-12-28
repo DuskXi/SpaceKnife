@@ -285,6 +285,7 @@ pre { margin: 0; padding: 8px; overflow: auto; border-radius: var(--radius); bac
 
 .empty { margin: auto 0; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 .empty h2 { font-size: 15px; }
+.unopened { padding: 24px; }
 .suggestions { display: flex; flex-direction: column; gap: 6px; align-self: stretch; }
 .suggestion { padding: 8px 10px; border: 0; border-radius: var(--radius); background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); text-align: start; overflow-wrap: anywhere; }
 .suggestion bdi { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

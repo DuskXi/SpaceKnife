@@ -141,7 +141,8 @@ async function answering(chat, { signal, changed, mayGo = () => true }) {
         } catch (e) {
           if (gone && !paid && (signal?.aborted || extra.parts.length)) settle(true);
           signal?.throwIfAborted();
-          if ([400, 404, 422, 501].includes(e?.status)) {
+          // (only when the refusal is about the format: anything else may be over the next time)
+          if ([400, 404, 422, 501].includes(e?.status) && /format|schema|json|structured/i.test(e.detail ?? "")) {
             learned.quirks.no_format = true;
             void config.keepLearned();
           }
@@ -247,6 +248,8 @@ async function answering(chat, { signal, changed, mayGo = () => true }) {
         changed(result);
         if (result.chart) for (const m of chat.messages) if (m.chart?.missed !== undefined && m !== result) changed(m);
       }
+      const total = asked.get("total");
+      if (total && (total.left < 0 || total.refused)) answer.spent = true;
       if (round + 1 >= ROUNDS) {
         answer.stop = "rounds";
         changed(answer);
@@ -365,8 +368,8 @@ async function use(call, on) {
   }
   const moved = asked.get("scans moved") ?? new Map();
   asked.set("scans moved", moved);
+  // (only what stands for it is kept, never that nothing does: a scan of the place may be open by the next call)
   const told = moved.get(args.scan_id);
-  if (told && !told.now) return no(`${told.words} (As said before.)`, { open_scans: told.open });
   if (told && strict) return refused(`${told.words}. Nothing was done: look things up there first, then call this again.`);
   if (told) args = { ...args, scan_id: told.now };
   const run1 = () => perform({ ...call, name: tool.name, args }, on);
@@ -379,9 +382,12 @@ async function use(call, on) {
       signal?.throwIfAborted();
       const old = args.scan_id;
       const { scans = [] } = await sk.tools.call("list_scans", {}, { signal });
-      const to = scans.some((x) => x.scan_id === old) ? { now: null, words: String(e.message) } : instead(old, args, chat.messages, scans);
-      moved.set(old, to);
-      if (!to.now) return no(`${to.words} ${to.open?.length ? "Go on with one of the open scans if it is the right place; otherwise scan once more, or say so." : "No scan is open: scan once more, or say so."}`, { open_scans: to.open });
+      // The scan that was asked about is open: it was another number that is unknown, one inside the
+      // arguments. That call is wrong, and none after it.
+      if (scans.some((x) => x.scan_id === old)) return no(`${String(e.message)}. ${old} itself is open: only that other scan_id is wrong.`, { open_scans: openOf(scans) });
+      const to = instead(old, args, chat.messages, scans);
+      if (to.now) moved.set(old, to);
+      else return no(`${to.words} ${to.open?.length ? "Go on with one of the open scans if it is the right place; otherwise scan once more, or say so." : "No scan is open: scan once more, or say so."}`, { open_scans: to.open });
       if (strict) return refused(`${to.words}. Nothing was done: look things up there first, then call this again.`);
       args = { ...args, scan_id: to.now };
       more = { ...more, scan: to.words };
@@ -427,17 +433,30 @@ async function use(call, on) {
 }
 
 /** Runs one tool call: what of the result message it sets. */
-async function perform(call, { tools, asked, declined, room, ratio, signal, pick, view, wanted, question, open, rewrite, chat }) {
+/** What answers otherwise the next time: the same call again is no going in circles. */
+const CHANGES = ["scan", "scan_status", "list_scans"];
+/** Runs a call. The same one is answered twice at most, what is asked for is above by then; one that failed
+ *  doesn't count, for what was in its way may be gone. */
+async function perform(call, on) {
+  if (!on.asked.has("calls")) on.asked.set("calls", new Map());
+  const calls = on.asked.get("calls");
+  const key = call.name + JSON.stringify(call.args);
+  if (!CHANGES.includes(call.name) && calls.get(key) >= 2) return { ok: false, text: JSON.stringify({ error: "You asked for exactly this before; the result is above. Use it, ask for something else, or answer." }) };
+  const result = await carryOut(call, on);
+  if (result.ok) {
+    const n = (calls.get(key) ?? 0) + 1;
+    // (after something was done, the other answers may be new ones)
+    if (!READS.has(call.name)) calls.clear();
+    calls.set(key, n);
+  }
+  return result;
+}
+async function carryOut(call, { tools, asked, declined, room, ratio, signal, pick, view, wanted, question, open, rewrite, chat }) {
   const no = (error) => ({ ok: false, text: JSON.stringify({ error }) });
   // (what the program left unasked is no answer of the user's)
   if (declined.get(call.name) === "unasked") return { ...no("SpaceKnife still doesn't ask the user about this, since they said no several times in a row. Don't try again; say that they were not asked, and leave it to them."), unasked: true };
   const crooked = ["path", "paths", "highlight"].flatMap((k) => call.args[k] ?? []).find((p) => typeof p === "string" && winding(p));
   if (crooked !== undefined) return no(`Write paths exactly as the tools gave them, without "." or ".." on the way: ${JSON.stringify(crooked)}`);
-  const key = call.name + JSON.stringify(call.args);
-  const times = (asked.get(key) ?? 0) + 1;
-  asked.set(key, times);
-  // (a scan's progress changes)
-  if (times > 2 && !["scan", "scan_status"].includes(call.name)) return no("You asked for exactly this before; the result is above and has not changed. Use it, ask for something else, or answer.");
   // the program asks before it scans something large or puts anything into the basket; once they said no,
   // that is it for this question: asked again and again, people give in
   if (call.name === "scan" && declined.has("scan")) return { ...no("The user declined a scan just now. Don't ask for another one; use the scans that are open, or say what you would need and leave it to them."), declined: true };
@@ -445,7 +464,7 @@ async function perform(call, { tools, asked, declined, room, ratio, signal, pick
   try {
     if (call.name === DESIGN) return reminded(await designed(call.args, { asked, signal, wanted, question, rewrite, chat, only: tools.find((t) => t.name === DESIGN) }), { asked, wanted, question });
     if (call.name === CALC) {
-      return await calculate(call.args, { signal, known: sums(asked, chat) });
+      return await calculate(call.args, { signal, known: sums(asked, chat), total: totalOf(asked) });
     }
     if (call.name === CHART) {
       // (the folders by size are on the map already: said once, then it is its own affair)
@@ -458,11 +477,14 @@ async function perform(call, { tools, asked, declined, room, ratio, signal, pick
       return reminded({ ok: true, text: toModel(chart), chart }, { asked, wanted, question });
     }
     if (call.name === SHOW) {
-      const n = (asked.get("times shown") ?? 0) + 1;
-      asked.set("times shown", n);
-      if (n > VIEWS_PER_ANSWER) return no("You changed the view often enough for one answer. Leave it as it is and say the rest in words.");
-      return { ok: true, text: JSON.stringify(heard(await calmly({ ...call, args: spoken(call.args) }, signal), call.args, view)) };
+      const n = asked.get("times shown") ?? 0;
+      if (n >= VIEWS_PER_ANSWER) return no("You changed the view often enough for one answer. Leave it as it is and say the rest in words.");
+      const said = await calmly({ ...call, args: spoken(call.args) }, signal);
+      asked.set("times shown", n + 1);
+      return { ok: true, text: JSON.stringify(heard(said, call.args, view)) };
     }
+    const total = totalOf(asked);
+    if (total.left-- <= 0) return no("SpaceKnife was asked as often as it may be for one answer: go on with what you have.");
     const said = await calmly(call, signal);
     // (a scan says with `items` how many there are)
     for (const x of Array.isArray(said?.items) ? said.items : []) if (x?.path === "~") x.is = OWN;
@@ -493,6 +515,17 @@ async function perform(call, { tools, asked, declined, room, ratio, signal, pick
   }
 }
 
+const openOf = (scans) => scans.slice(0, 8).map((x) => ({ scan_id: x.scan_id, roots: x.roots }));
+
+/** So often the program is asked for one answer in all, and so many small charts are drawn: more is a model
+ *  going in circles. What was reached is said under the answer. */
+const ASKED = 1000;
+const PANELS = 60;
+function totalOf(asked) {
+  if (!asked.has("total")) asked.set("total", { left: ASKED, panels: PANELS });
+  return asked.get("total");
+}
+
 /** What was worked out in the conversation so far, by name. */
 function sums(asked, chat) {
   if (!asked.has("sums")) asked.set("sums", earlier(chat.messages));
@@ -503,7 +536,7 @@ function sums(asked, chat) {
 async function wholeOf(scan_id, said, { asked, signal }) {
   if (typeof scan_id !== "string" || !(said?.size_on_disk ?? said?.matching_size_on_disk ?? said?.folder?.size_on_disk)) return 0;
   const key = `whole ${scan_id}`;
-  if (!asked.has(key)) asked.set(key, sk.tools.call("describe", { scan_id, top: 1 }, { signal }).then((x) => x?.size_on_disk ?? 0, () => 0));
+  if (!asked.has(key)) asked.set(key, sk.tools.call("describe", { scan_id, top: 1 }, { signal }).then((x) => x?.size_on_disk ?? 0, () => (asked.delete(key), 0)));
   return asked.get(key);
 }
 
@@ -517,7 +550,7 @@ async function specials(call, said, { asked, signal }) {
   const bytes = said.size_on_disk ?? said.folder?.size_on_disk ?? 0;
   if (seen.has(key) || seen.size >= LOOKED || bytes < PART * Math.max(0, ...seen.values())) return [];
   seen.set(key, bytes);
-  return inWords(await standsOut(at.scan_id, at.path, { signal }).catch((e) => (signal?.throwIfAborted(), [])));
+  return inWords(await standsOut(at.scan_id, at.path, { signal, total: totalOf(asked) }).catch((e) => (signal?.throwIfAborted(), seen.delete(key), [])));
 }
 
 /** What a tool that drew says, once with a reminder that a chart that says something is still to come. */
@@ -534,12 +567,18 @@ function reminded(result, { asked, wanted, question }) {
 async function designed(args, { asked, signal, wanted, question, rewrite, only, chat }) {
   const say = (ok, v) => ({ ok, text: JSON.stringify(v) });
   if (!asked.has("panels drawn")) asked.set("panels drawn", new Set());
+  const total = totalOf(asked);
+  if (total.panels <= 0) {
+    total.refused = true;
+    return say(false, { error: `There are ${PANELS} charts in this answer: that is as many as fit. Say the rest in words.` });
+  }
   const draw = async (what) => {
     const missing = [];
     const notes = {};
     const folders = !wanted() || asked.has("told of the map");
     if (!folders) asked.set("told of the map", 1);
-    const chart = await design(what, { signal, missing, folders, notes, there: asked.get("panels drawn"), known: sums(asked, chat) });
+    const chart = await design(what, { signal, missing, folders, notes, there: asked.get("panels drawn"), known: sums(asked, chat), total });
+    total.panels -= chart.panels.length;
     const other = !asked.has("told of the language") && inOtherLetters(question, chart.words);
     if (other) {
       asked.set("told of the language", 1);

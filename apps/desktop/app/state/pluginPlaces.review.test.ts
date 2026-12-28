@@ -27,7 +27,7 @@ const shell = { opened: [] as string[], closed: [] as string[] };
 async function up(p: PluginInfo) {
   openPlugin(p);
   await makeView({ x: 0, y: 0, width: 300, height: 300 }, "#ffffff");
-  onPluginView({ view: `v-${p.id}`, plugin: p.id, news: "ready", detail: "" });
+  onPluginView({ view: `v-${p.id}`, plugin: p.id, news: "ready", detail: "", busy: null });
   await settle();
 }
 
@@ -44,7 +44,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const key = (detail: string) => onPluginView({ view: "v-lenny.a", plugin: "lenny.a", news: "key", detail });
+const key = (detail: string) => onPluginView({ view: "v-lenny.a", plugin: "lenny.a", news: "key", detail, busy: null });
 /** a click of the user where the plugin's page was a moment ago, and the scan's picture, details or basket are now */
 const click = () => {
   const target = document.querySelector(".app-main button")!;

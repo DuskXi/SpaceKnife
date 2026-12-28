@@ -31,11 +31,23 @@ for (const [type, by] of [["pointerdown", "pointer"], ["keydown", "keys"]]) docu
 
 /** Conversations being answered: id → `{ chat, stop }`. */
 const going = new Map();
-let context = await sk.context();
-setLanguage(context.language);
-say({ text: t("在读对话") });
-document.title = t("AI 助手");
-await Promise.all([config.load(), chats.load(), prices.load(), spending.load()]);
+let context = null;
+try {
+  context = await sk.context();
+  setLanguage(context.language);
+  say({ text: t("在读对话") });
+  document.title = t("AI 助手");
+  await Promise.all([config.load(), chats.load(), prices.load(), spending.load()]);
+} catch (e) {
+  // It ends here: going on without what is stored, the next thing saved would take its place.
+  if (!context) setLanguage(navigator.language);
+  document.body.append(
+    h("div", { class: "empty unopened", role: "alert" }, h("h2", null, t("AI 助手没能打开")), h("p", null, visible(String(e?.message ?? e))), h("p", { class: "muted small" }, t("存着的对话和设置都没有动。")), h("button", { type: "button", onclick: () => location.reload() }, t("再试一次"))),
+  );
+  say(null);
+  ready();
+  throw e;
+}
 
 let chat = chats.make();
 let page = "chat";
@@ -627,8 +639,10 @@ document.addEventListener("keydown", (e) => {
 });
 
 const before = await sk.store.get("open").catch(() => null);
-if (before && chats.list.some((c) => c.id === before)) await show(before);
-else {
+// (one that can't be read must not keep the others from being opened)
+const opened = !!before && chats.list.some((c) => c.id === before) && (await show(before).then(() => true, (e) => void tell(t("上次的对话读不出来：{why}", { why: e.message }))));
+if (!opened) {
+  if (chat.messages.length) chat = chats.make();
   composer.where(context.scan); // what an empty conversation offers is about it
   log.show(chat, () => going.has(chat.id));
 }

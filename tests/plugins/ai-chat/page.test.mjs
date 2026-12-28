@@ -60,6 +60,29 @@ const CASES = {
     assert.match(p.text(".foot"), /能不能删只是模型的看法。删之前自己看一眼。/);
     assert.ok(JSON.stringify([...p.host.store.values()]).includes('"unsure":[{"path":"C:'));
   },
+  async "算式里、参数里的编号写错：只有那一处不成，扫描本身开着，同一次里别的算式和后面的调用照常能用"() {
+    const p = await open("claude");
+    const said = [];
+    const known = (a) => { for (const id of [a.scan_id, a.older_scan_id, a.left_scan_id]) if (id !== undefined && id !== "s1") throw Object.assign(new Error(`unknown scan: ${id}`), { code: "UNKNOWN_SCAN" }); };
+    p.host.tools.list_scans = { run: () => ({ scans: [{ scan_id: "s1", roots: ["C:\\data"] }] }) };
+    p.host.tools.describe = { run: (a) => (known(a), { path: "C:\\data", kind: "dir", size_on_disk: 5, size_on_disk_text: "5 B", files: 1 }) };
+    p.host.tools.list_children = { run: (a) => (known(a), { folder: { path: "C:\\data", size_on_disk: 5 }, items: [] }) };
+    const calls = [
+      { name: "calc", args: { scan_id: "s1", formulas: ["d = size('C:\\data') - size('s2::C:\\data')", "e = size('C:\\data')"] } },
+      { name: "chart", args: { scan_id: "s1", kind: "changes", older_scan_id: "s2" } },
+      { name: "describe", args: { scan_id: "s1" } },
+      { name: "calc", args: { scan_id: "s1", formulas: ["a = size('C:\\data')"] } },
+    ];
+    fake.answer = ({ turn, last }) => (turn && said.push(last.content), turn < calls.length ? { calls: [calls[turn]] } : { text: "好" });
+    p.ask("比上次多了多少，不用画图");
+    await p.idle();
+    const texts = said.map((x) => (typeof x === "string" ? x : JSON.stringify(x)));
+    assert.equal(texts.length, 4);
+    assert.match(texts[0], /s2[^]*is not the scan_id of an open scan; these are open: s1 of/);
+    assert.match(texts[0], /name[^]{0,6}e[^]*5 B/); // 同一次里写对的那一条照样算出来
+    assert.match(texts[1], /unknown scan: s2[^]*s1 itself is open[^]*open_scans/);
+    for (const t of texts.slice(2)) assert.doesNotMatch(t, /unknown scan|As said before|"error/, t.slice(0, 300));
+  },
   async "花费：回答下面、圆环、设置里的合计；关掉就都没有"() {
     const p = await open("claude", { places: { claude: { host: "api.anthropic.com", reach: "public" } }, settings: { models: { claude: "claude-sonnet-5-6" } } });
     fake.answer = () => ({ text: "好", usage: { input: 10_000, output: 1000 } });
@@ -458,7 +481,7 @@ const CASES = {
     assert.match(p.text(".md"), /还剩 503 GB。[^]*扫描 34\.0 GB，另有估的约 40\.0 GB[^]*重复的大约/);
     // 标题里估的数加「约」和记号；那一行写明凭什么估；条是斜纹的
     assert.match(p.text(".chart.design figcaption .strong"), /envs 和重复的约 40 GB≈/);
-    assert.match(p.text(".chart.design"), /约 40\.0 GB（模型估的）[^]*凭 两份：模型常存两份/);
+    assert.match(p.text(".chart.design"), /约 40\.0 GB（模型估的）[^]*凭什么估：模型常存两份/);
     assert.equal(p.all(".chart.design .bar-of.est").length, 1);
     // 正文：算过的不动，估的「≈」，没影的「?」
     assert.deepEqual(p.all(".md .unsure.number").filter((e) => !e.closest(".chart")).map((e) => [e.parentNode.textContent, e.textContent]), [["40 GB≈", "≈"], ["77.7 GB?", "?"]]);
@@ -468,6 +491,50 @@ const CASES = {
     point(p, [...p.all('.chart.design [role="row"]')].find((r) => r.textContent.includes("重复的")));
     await until(() => p.text(".tip.away:not([hidden])") === "这是估的，图上没有", "说明");
     assert.deepEqual(p.hinted.filter(Boolean), []);
+  },
+  async "打不开：读不出存着的东西时说清楚、能再试，什么都不往回写；加载画面不会一直挂着"() {
+    const [said, wrote] = [[], []];
+    const store = { get: async (k) => { if (k === "chats") throw new Error("disk I/O error"); }, set: async (k) => void wrote.push(k), delete: async (k) => void wrote.push(k), keys: async () => [] };
+    const api = { store, busy: { set: async (x) => void said.push(x.text), done: async () => void said.push(null) }, has: () => true, ready: async () => void said.push("ready") };
+    await assert.rejects(open("claude", { sk: api }), /disk I\/O error/);
+    const { document } = globalThis.window;
+    assert.match(document.body.textContent, /AI 助手没能打开disk I\/O error存着的对话和设置都没有动。再试一次/);
+    assert.equal(document.querySelectorAll("textarea").length, 0);
+    assert.deepEqual(said, ["在读对话", null, "ready"]);
+    await sleep(300);
+    assert.deepEqual(wrote, []);
+  },
+  async "上次的对话坏了：开一个新的，说一声；别的对话照样打得开，坏的那个不动它"() {
+    const said = [];
+    const store = { settings: settings("claude"), open: "bad", chats: [{ id: "bad", title: "坏的", created: 1, updated: 2, pieces: 1 }, { id: "good", title: "好的", created: 1, updated: 1, pieces: 1 }], "chat/bad/0": { messages: 5 }, "chat/good/0": { messages: [{ role: "user", text: "以前问的" }] } };
+    const p = await open("claude", { store, sk: { ready: async () => void said.push("ready") } });
+    assert.deepEqual(said, ["ready"]);
+    assert.match(p.text(), /上次的对话读不出来/);
+    fake.answer = () => ({ text: "没事" });
+    p.ask("还好吗");
+    await p.idle();
+    assert.match(p.text(".log"), /没事/);
+    await until(() => p.host.store.get("chats").length === 3, "存下新的");
+    assert.deepEqual(p.host.store.get("chat/bad/0"), { messages: 5 });
+  },
+  async "算式里有重复的、说不清的：那一步底下直接写着；问得没完没了时停下来，回答下面写明"() {
+    const p = await open("claude", { tools: { ...tools(), ...disk.tools } });
+    const D = disk.HOME.replaceAll("\\", "\\\\");
+    const formulas = [`一起 = size('${D}\\\\envs', '${D}\\\\envs\\\\torch21')`, `平均的 = avg(size('${D}\\\\envs')) + size('${D}\\\\envs')`, `单独 = size('${D}\\\\envs')`];
+    fake.answer = ({ turn }) => [{ calls: [{ name: "calc", args: { scan_id: "s1", formulas } }] }, { text: "envs 一共 34.0 GB，那样加是 68.0 GB。" }][turn];
+    p.ask("envs 有多大");
+    await p.idle();
+    // 不用展开就看得到；没有话要说的那一条不写
+    assert.equal(p.text(".log .card"), "一起：torch21 在 envs 里面，只算了一次平均的：可能有重复算的，说不清");
+    // 正文里说不清的那个数也有记号，鼠标停上去写着为什么
+    assert.deepEqual(p.all(".md .unsure.number").map((e) => [e.textContent, e.title || e.getAttribute("aria-label")]), [["≈", "这个合计里可能有重复算的，说不清"]]);
+    assert.doesNotMatch(p.text(".log"), /到了上限/);
+    // 一次问 80 条、每条十二个算式，个个不同
+    let n = 0;
+    fake.answer = ({ turn }) => (turn ? { text: "好了。" } : { calls: Array.from({ length: 80 }, () => ({ name: "calc", args: { scan_id: "s1", formulas: Array.from({ length: 12 }, () => `x${++n} = size('>${n}kb in ${D}') / size('>${n}mb in ${D}')`) } })) });
+    p.ask("全部算一遍");
+    await p.idle();
+    await until(() => /问 SpaceKnife 的次数或画的图到了上限，后面的没有再做/.test(p.text(".log")), "到了上限的说明");
   },
   async "进度：读对话、读上下文、回答时告诉程序在做什么，完了就说完了；程序的「停下」停得住；老程序没有这个接口也照常"() {
     const said = [];
@@ -482,7 +549,7 @@ const CASES = {
     await p.idle();
     const texts = said.map((x) => x && `${x.text}${x.show === "icon" ? "（图标）" : ""}`);
     assert.deepEqual(texts.filter((x) => /压缩/.test(x)), []);
-    assert.ok(texts.some((x) => /^在读 ≈[\d,]+ token$/.test(x)), texts.join("、"));
+    assert.ok(texts.some((x) => /^在读 ≈[\d,]+ token（图标）$/.test(x)), texts.join("、"));
     assert.deepEqual(texts.slice(-2), ["在回答（图标）", null]);
     assert.ok(said.filter(Boolean).every((x) => x.stop && (x.detail === "claude-test-5" || x.text === "在连模型服务") && x.text.length <= 80), JSON.stringify(said));
     assert.ok(texts.every((x, i) => !i || x !== texts[i - 1]), texts.join("、")); // 没变的不重复说

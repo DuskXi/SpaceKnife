@@ -1,6 +1,5 @@
 // The marks' colour on the blocks keeps their labels readable, in both themes and with any accent,
-// and can be told from the blocks without it; the pictures of the marks are made once per change and
-// let go when nothing is to be seen (markPaint.ts).
+// and can be told from the blocks without it (markPaint.ts).
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -12,12 +11,10 @@ import { labelColors, type RGBA, rgba } from "@/treemap/paint";
 
 import { center } from "./colors";
 import { Kind } from "./frame";
-import { flameGeometry } from "./flame/geometry";
-import { BAND, bandColor, bandOn, blend, contrastOn, COVER, coverOf, MarkLayers, ON_BANDS, paintOver, paintUnder, READABLE, type Skin, skinOf, tintsOf } from "./markPaint";
-import { HINT_FADE_MS, HINT_HOLD_MS, MARK_FADE_MS, markSet } from "./marks";
+import { BAND } from "./markLayer";
+import { bandColor, bandOn, blend, contrastOn, coverOf, ON_BANDS, READABLE, REST, type Skin, skinOf, tintsOf } from "./markPaint";
 import { fromLch, toLch } from "./oklch";
-import { encodeFrame, PathRecorder, rectScene } from "./testing/fixtures";
-import { treemapGeometry } from "./treemap/geometry";
+import { encodeFrame } from "./testing/fixtures";
 import { HIT_ROOT, type PaintSettings, type RectFrame } from "./types";
 
 const THEMES = ["dark", "light"] as const;
@@ -117,6 +114,22 @@ describe("the bands of the light marks", () => {
       }
   });
 
+  it.each(THEMES)("stand out from the rest of a block that only partly is it, and its name can be read there (%s)", (theme) => {
+    applyTheme(theme);
+    // (nothing is known to be in free or unknown space, or in what waits for the scan)
+    for (const [name, s] of skins().filter(([n]) => !/^(free|unknown|pending)/.test(n))) {
+      const { over, both } = coverOf(s, accentHex());
+      const rest = blend(over, REST, s.bg);
+      for (const k of ["ink", "sub"] as const) expect(contrastOn(s[k], rest), `${name}, ${k}`).toBeGreaterThanOrEqual(Math.min(READABLE[k], contrastOn(s[k], s.bg)) - 0.6);
+      const band = blend(bandOn(s, both, accentHex()), BAND, both);
+      // the band or what is between two of them
+      const far = (c: RGBA) => Math.hypot(...[0, 1, 2].map((i) => c[i]! - rest[i]!));
+      expect(Math.max(far(band), far(both)), name).toBeGreaterThan(0.06);
+    }
+    // the words in a block, on their own ground
+    expect(contrastOn(palette().color.text.primary, rgba(palette().color.bg.raised))).toBeGreaterThanOrEqual(READABLE.ink);
+  });
+
   it("take a colour as six digits only, else the accent", () => {
     expect(bandColor("#1FAE8a")).toBe("#1FAE8a");
     for (const bad of [undefined, "", "red", "#fff", "#12345678", "url(x)", "#1FAE8A;"]) expect(bandColor(bad)).toBe(accentHex());
@@ -142,8 +155,8 @@ describe("the marks", () => {
     expect(skinOf(f, HIT_ROOT, s).bg).toEqual(center().bg);
     const diff = { ...s, diffTiers: diffTiers(8 * 2 ** 30).tiers } as PaintSettings;
     expect(skinOf(f, 1, diff).bg).not.toEqual(rgba("#112233"));
-    expect(tintsOf(f, s)(1)).toEqual({ over: expect.stringMatching(/^rgb\(/), both: expect.stringMatching(/^rgb\(/), band: undefined });
-    expect(tintsOf(f, s, "#1FAE8A")(1).band).toMatch(/^rgb\(/);
+    expect(tintsOf(f, s)(1)).toMatchObject({ both: coverOf(skinOf(f, 1, s), accentHex()).both, band: null });
+    expect(tintsOf(f, s, "#1FAE8A")(1).band).toHaveLength(4);
   });
 
   it("change lightness and chroma, not hue", () => {
@@ -154,121 +167,5 @@ describe("the marks", () => {
     // more than the screen has: less chroma, the hue stays
     const [, , h] = toLch(fromLch([0.7, 0.4, 0.9]));
     expect(h).toBeCloseTo(0.9, 1);
-  });
-});
-
-// ------------------------------------------------------------------ the pictures
-
-type Call = { op: string; alpha: number; mode: string; fill: string; width: number; path?: unknown };
-/** A canvas that keeps what is done to it. */
-function sheet() {
-  const calls: Call[] = [];
-  const state = { globalAlpha: 1, globalCompositeOperation: "source-over", fillStyle: "", strokeStyle: "", lineWidth: 1, shadowBlur: 0 };
-  const saved: (typeof state)[] = [];
-  const canvas = { width: 0, height: 0 } as HTMLCanvasElement & { ctx: CanvasRenderingContext2D; calls: Call[] };
-  const ctx = new Proxy(state as Record<string, unknown>, {
-    get(t, k: string) {
-      if (k in state) return t[k];
-      if (k === "canvas") return canvas;
-      if (k === "createPattern") return () => ({ setTransform() {} });
-      if (k === "save") return () => void saved.push({ ...state });
-      if (k === "restore") return () => void Object.assign(state, saved.pop());
-      return (path: unknown) => void calls.push({ op: k, alpha: state.globalAlpha, mode: state.globalCompositeOperation, fill: String(k === "stroke" ? state.strokeStyle : state.fillStyle), width: state.lineWidth, path });
-    },
-    set: (t, k: string, v) => ((t[k] = v), true),
-  }) as unknown as CanvasRenderingContext2D;
-  Object.assign(canvas, { getContext: () => ctx, ctx, calls });
-  return canvas;
-}
-const recorder = () => new PathRecorder() as unknown as Path2D;
-const settings = { colorMode: "class", classIds: [], classColors: [], diffTiers: null } as unknown as PaintSettings;
-const pick = (rows: number[], light: boolean) => {
-  const f = rectScene({ layout: "flame.v1" }).frame;
-  return markSet(flameGeometry, f, { rows, light }, 1, tintsOf(f, settings), recorder);
-};
-
-describe("the pictures of the marks", () => {
-  it("veil everything once per weight and take what is lit out of both", () => {
-    const [c, work] = [sheet(), sheet()];
-    const [full, light] = [pick([1], false), pick([0], true)];
-    paintOver(c.ctx, work.ctx, full, light, 400, 200);
-    expect(c.calls.filter((x) => x.op === "fillRect").map((x) => x.fill)).toEqual([palette().treemap.pointed.veil, palette().treemap.pointed.veilLight]);
-    const out = c.calls.filter((x) => x.mode === "destination-out" && x.op === "fill");
-    expect(out.map((x) => x.path)).toEqual([full.area, light.area]);
-    expect(out.every((x) => x.fill === "#000000")).toBe(true); // all of it, not as much as the veil is opaque
-    expect(c.calls.filter((x) => x.op === "drawImage")).toHaveLength(2); // one outline each, made aside
-  });
-
-  it("lay the colour on in one go, folders under their files", () => {
-    const f = encodeFrame<RectFrame>("drawlist.v1", [{ key: 1, node: 1, parent: -1, kind: Kind.FOLDER, depth: 1, geo: [0, 0, 100, 100], size: 2n }, { key: 2, node: 2, parent: 0, kind: Kind.FILE, depth: 2, geo: [2, 20, 90, 70], size: 1n }], { width: 400, height: 200 }).frame;
-    const s = markSet(treemapGeometry, f, { rows: [0], light: true }, 1, tintsOf(f, settings), recorder);
-    const [c, work, tile] = [sheet(), sheet(), sheet()];
-    paintUnder(c.ctx, work.ctx, tile.ctx, [s], 400, 200);
-    const laid = c.calls.filter((x) => x.op === "drawImage");
-    expect(laid).toHaveLength(2); // the cover, the seams; no bands were asked for
-    expect(laid[0]!.alpha).toBe(COVER);
-    const fills = work.calls.filter((x) => x.op === "fill" && x.mode === "source-over").slice(0, 2);
-    expect(fills.map((x) => [x.path, x.alpha])).toEqual(s.tints.map((t) => [t.path, 1]));
-  });
-
-  it("run the bands through all of a piece at once", () => {
-    const f = rectScene({ layout: "flame.v1" }).frame;
-    const s = markSet(flameGeometry, f, { rows: [0, 1], light: true }, 1, tintsOf(f, settings, "#1FAE8A"), recorder);
-    const [c, work, tile] = [sheet(), sheet(), sheet()];
-    paintUnder(c.ctx, work.ctx, tile.ctx, [s], 400, 200);
-    expect(c.calls.filter((x) => x.op === "drawImage").map((x) => x.alpha)).toEqual([COVER, expect.any(Number), BAND]);
-    // one rectangle keeps the bands of everything that was filled, whatever its colour
-    expect(work.calls.filter((x) => x.mode === "destination-in").map((x) => x.op)).toEqual(["fillRect"]);
-    expect([tile.width, tile.height]).toEqual([8, 24]);
-  });
-
-  it("are made once, faded by one number, and let go", () => {
-    const made: ReturnType<typeof sheet>[] = [];
-    const L = new MarkLayers(() => (made.push(sheet()), made.at(-1)!));
-    const c = sheet();
-    expect(L.live(0)).toBe(false);
-    L.over(c.ctx, 0);
-    expect(made).toHaveLength(0);
-
-    L.put("full", pick([1], false), 400, 200);
-    L.show("full", true, 0, false);
-    for (let t = 0; t <= MARK_FADE_MS; t += 20) (L.over(c.ctx, t), L.under(c.ctx, t));
-    expect(made).toHaveLength(4); // over, under, the one they are made on, the bands
-    const drawn = made.reduce((n, x) => n + x.calls.length, 0);
-    L.over(c.ctx, 5000);
-    expect(made.reduce((n, x) => n + x.calls.length, 0)).toBe(drawn);
-    expect([L.level("full", MARK_FADE_MS / 2), L.level("full", 5000), L.moving(5000), L.live(5000)]).toEqual([0.75, 1, false, true]);
-    // under the labels that are there already
-    c.calls.length = 0;
-    L.under(c.ctx, 5000);
-    expect(c.calls.filter((x) => x.op === "drawImage").map((x) => x.mode)).toEqual(["destination-over"]);
-
-    // the light ones over them, and back: the full ones are as they were, nothing is made again
-    L.put("light", pick([0], true), 400, 200);
-    L.show("light", true, 6000, false);
-    L.over(c.ctx, 6000 + HINT_FADE_MS);
-    const both = made.reduce((n, x) => n + x.calls.length, 0);
-    L.show("light", false, 7000, false);
-    expect(L.level("light", 7000 + HINT_HOLD_MS - 1)).toBe(1);
-    L.over(c.ctx, 7000 + HINT_HOLD_MS + HINT_FADE_MS);
-    expect([L.level("light", 8000), L.level("full", 8000)]).toEqual([0, 1]);
-    expect(made.reduce((n, x) => n + x.calls.length, 0)).toBe(both);
-
-    L.show("full", false, 9000, true); // 「减少动画」: gone at once
-    expect([L.live(9000), L.level("full", 9000)]).toEqual([false, 0]);
-    L.rest();
-    expect(made.every((x) => x.width === 0 && x.height === 0)).toBe(true);
-  });
-
-  it("are gone at once with another picture", () => {
-    const L = new MarkLayers(sheet);
-    L.put("full", pick([1], false), 400, 200);
-    L.show("full", true, 0, true);
-    expect(L.level("full", 1)).toBe(1);
-    L.cut();
-    expect(L.live(1)).toBe(false);
-    L.show("full", true, 2, true);
-    L.put("full", null, 800, 200); // another size: what there was is of no use
-    expect(L.live(3)).toBe(false);
   });
 });

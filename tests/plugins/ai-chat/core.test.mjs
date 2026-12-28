@@ -519,27 +519,42 @@ test("看不见的字、改方向的字写出来，表情留着", () => {
   assert.equal(visible("👩\u200d💻 照片.jpg"), "👩\u200d💻 照片.jpg");
 });
 
-test("给模型的说明只许变短：不超过现在的长度，里面没有写好的调用", async () => {
-  // 改短了就把这里的数跟着改小；要加长，先想想能不能由程序来做（容错、参数格式、报错里给改好的调用）
-  // （三种模型各自一共多长：系统说明、插件自己的工具、开放式的问题附上的要求。加了什么，就从别处省出来）
-  const MOST = { eager: 3288, model: 2810, auto: 1077 };
-  const { howTo } = await core("open.js");
-  const { designTool } = await core("reading.js");
+/** 写好的调用、示范用的假编号和假路径：模型会照抄（用户的 C 盘就是这样一张图也没画出来的）。 */
+const SAMPLES = [
+  [/[{,]\s*"?\w+"?\s*:\s*["[{]/, "写好的参数"],
+  [/\b[a-z_]+\(\s*['"]/i, "写好的调用"],
+  [/(?:^|[^\w])[A-Za-z]:\\|(?:^|[\s'"`(])\/(?:home|Users|usr|var|tmp|mnt|media)\b|~\/\w/, "示范用的路径"],
+  [/\w+\\\\?\w+/, "示范用的短路径"],
+  [/\bs\d+\b|\bscan-\w+|\w::/i, "示范用的扫描编号"],
+  [/\*\.\w+|\\\w+\\/, "示范用的过滤式"],
+  [/[<>]\s*\d+\s*(?:[kmgt]?b|h|d|w|mo\w*|y)\b|\b\d+(?:\.\d+)?\s*[KMGT]i?B\b/i, "示范用的大小或时间"],
+  [/for example|e\.g\.|such as this|do not write|don't write|like this/i, "举例子的话"],
+];
+const sampled = (text) => SAMPLES.filter(([re]) => re.test(text)).map(([re, what]) => `${what}：${re.exec(text)[0]}`);
+
+test("给模型的说明只有规则、含义和逻辑：没有写好的调用，没有示范用的假编号、假路径、假过滤式", async () => {
+  // 查的东西自己先查一遍：这些都要认得出
+  for (const bad of ["size('*.iso in D:\\a')", "'s2::D:\\a': in scan s2", "free('D:')", "(`engine\\target`)", "`>1gb`", "3 GB", '{"path": "x"}', "scan-00000000", "~/code", "/home/lenny"]) assert.ok(sampled(bad).length, bad);
+  for (const good of ["a number with kb, mb, gb or tb right after it", "put the `scan_id` that list_scans gives for it, in full, and two colons before the path", "on each day of `month`", "`m>` or `m<` and an age", "\\ before a mask"]) assert.deepEqual(sampled(good), [], good);
+  const { howTo, more, remind } = await core("open.js");
+  const { designTool, designOnly } = await core("reading.js");
   const { chartTool } = await core("charts.js");
   const { calcTool } = await core("calc.js");
+  const { toolsForModel } = await core("schema.js");
   const names = ["list_scans", "list_drives", "scan", "describe", "find", "calc", "show", "stage_for_deletion"];
-  const texts = { ...Object.fromEntries(["eager", "model", "auto"].map((charts) => [charts, systemPrompt({ tools: charts === "auto" ? names : [...names, "chart", "design_chart"], charts })])), howTo: howTo("分析") };
-  const tools = [chartTool, designTool, calcTool].map((x) => guess(JSON.stringify(x)));
-  const all = { eager: guess(texts.eager) + tools[0] + tools[1] + tools[2] + guess(texts.howTo), model: guess(texts.model) + tools[0] + tools[1] + tools[2], auto: guess(texts.auto) + tools[2] };
-  for (const [k, n] of Object.entries(all)) assert.ok(n <= MOST[k], `${k}：${n}，最多 ${MOST[k]}`);
-  // 写好的调用：带引号的字段名后面跟着值，或者反引号里的一整段参数（工具的参数格式本身不算）
-  const said = (v) => (typeof v === "string" ? [v] : v && typeof v === "object" ? Object.entries(v).flatMap(([k, x]) => (k === "description" || k === "content" || typeof x === "object" ? said(x) : [])) : []);
-  for (const text of [texts.eager, texts.model, texts.howTo, ...said(chartTool), ...said(designTool), ...said(calcTool)]) {
-    assert.doesNotMatch(text, /[{,]\s*"?\w+"?\s*:\s*["[{]/, text.slice(0, 80));
+  const prompts = Object.fromEntries(["eager", "model", "auto"].map((charts) => [charts, systemPrompt({ tools: charts === "auto" ? names : [...names, "chart", "design_chart"], charts })]));
+  const [find] = toolsForModel([{ name: "find", description: "Finds files.", input_schema: { type: "object", properties: { query: { type: "string", description: "x" } } } }], { small: true });
+  const said = (v) => (typeof v === "string" ? [v] : v && typeof v === "object" ? Object.entries(v).flatMap(([k, x]) => (k === "description" || typeof x === "object" ? said(x) : [])) : []);
+  const all = [...Object.values(prompts), systemPrompt({ tools: [], charts: "auto" }), ...["分析", "analyse"].flatMap((q) => [howTo(q), more(q), remind(q)]), ...[chartTool, designTool, designOnly, calcTool, find].flatMap(said)];
+  for (const text of all) {
+    assert.deepEqual(sampled(text), [], text.slice(0, 120));
     // （用户说过：一次对话里画多少张不用限制。说明里不许有「少画」的意思）
     assert.doesNotMatch(text, /one is enough|one chart or none|at most \w+ (?:charts?|panels?)|only one chart|few charts/i, text.slice(0, 80));
-    assert.doesNotMatch(text, /for example|e\.g\.|such as this|do not write|don't write/i, text.slice(0, 80));
   }
+  // 长短不是目的，该说清楚的写够。这个上限很宽，只防失控
+  const tools = [chartTool, designTool, calcTool].map((x) => guess(JSON.stringify(x))).reduce((n, x) => n + x, 0);
+  assert.ok(guess(prompts.eager) + tools + guess(howTo("分析")) < 8000);
+  assert.ok(guess(prompts.auto) + guess(JSON.stringify(calcTool)) < 3000);
 });
 
 test("文件名关不掉它所在的那一块，也进不了系统提示", () => {
@@ -1431,7 +1446,7 @@ test("装满了：不发出去，先说；压缩以后接着答", async () => {
   await use("ollama", "fake:tools", { context: 8192 });
   const chat = talk("一");
   await go(chat);
-  chat.messages.push(userMessage("长".repeat(7000)), Object.assign(answerMessage(config.by), { parts: [{ type: "text", text: "答" }], stop: "end" }), userMessage("最后一问"));
+  chat.messages.push(userMessage("长".repeat(12000)), Object.assign(answerMessage(config.by), { parts: [{ type: "text", text: "答" }], stop: "end" }), userMessage("最后一问"));
   const n = fake.chats().length;
   const last = await go(chat);
   assert.deepEqual([last.stop, last.error.kind, last.error.limit, fake.chats().length], ["error", "full", 8192, n]);
@@ -1448,6 +1463,71 @@ test("装满了：不发出去，先说；压缩以后接着答", async () => {
   await use("ollama", "fake:tools", { context: 2048 });
   for (const [name, t] of Object.entries(host.tools)) host.tools[name] = { ...t, description: "说明 ".repeat(1500) };
   assert.equal((await go(talk())).error.kind, "too_small");
+});
+
+test("一次失败不记成永久的：扫描后来开了就换过去，同样的调用失败过还能再问，切换视图没成的不算次数", async () => {
+  const said = (chat) => chat.messages.filter((m) => m.role === "tool").map((m) => m.text);
+  const before = { ...host.tools };
+  const gone = (id) => Object.assign(new Error(`unknown scan: ${id}`), { code: "UNKNOWN_SCAN" });
+  // 旧编号没有顶替的：说一次；模型重新扫过以后又写了旧编号，这回换得过去
+  let open = [];
+  host.tools.list_scans = { ...before.list_scans, run: () => ({ scans: open }) };
+  host.tools.describe = { ...before.describe, run: (a) => { if (a.scan_id !== "new") throw gone(a.scan_id); return { path: "C:\\data", kind: "dir", size_on_disk: 7, size_on_disk_text: "7 B", files: 1 }; } };
+  await use("openai", "fake:tools");
+  fake.answer = ({ turn }) => (turn === 2 && (open = [{ scan_id: "new", roots: ["C:\\data"] }]), turn < 3 ? { calls: [{ name: "describe", args: { scan_id: "old", path: "C:\\data" } }] } : { text: "好" });
+  let chat = talk("C:\\data 多大");
+  await go(chat);
+  assert.match(said(chat)[0], /is closed/);
+  assert.match(said(chat)[1], /is closed/);
+  assert.match(said(chat)[2], /7 B/);
+  assert.match(said(chat)[2], /from new, the open scan of/);
+  // 头两次没答出来（程序一时忙），第三次能答：不说「这个问过了」；答过两次的，才说
+  let n = 0;
+  host.tools.describe = { ...before.describe, run: () => { if (++n <= 2) throw new Error("busy just now"); return { path: "C:\\data", kind: "dir", size_on_disk: 7, size_on_disk_text: "7 B", files: 1 }; } };
+  fake.answer = ({ turn }) => (turn < 5 ? { calls: [{ name: "describe", args: { scan_id: "new", path: "C:\\data" } }] } : { text: "好" });
+  chat = talk("C:\\data 多大");
+  await go(chat);
+  const texts = said(chat);
+  assert.deepEqual(texts.map((x) => (/busy just now/.test(x) ? "忙" : /7 B/.test(x) ? "答" : /exactly this before/.test(x) ? "问过了" : x)), ["忙", "忙", "答", "答", "问过了"]);
+  // 有哪些扫描是会变的：问多少次都照答
+  fake.answer = ({ turn }) => (turn < 4 ? { calls: [{ name: "list_scans", args: {} }] } : { text: "好" });
+  chat = talk("有哪些扫描");
+  await go(chat);
+  assert.ok(said(chat).every((x) => /scans/.test(x) && !/exactly this/.test(x)), said(chat).join("\n"));
+  Object.assign(host.tools, before);
+});
+
+test("服务拒绝过的参数：去掉以后真的成了才记；改了选项就重新试", async () => {
+  const no = (message) => ({ status: 400, type: "application/json", body: JSON.stringify({ error: { message } }) });
+  // 去掉温度还是不行：不是温度的错，什么都不记
+  const { sk } = globalThis;
+  const r = await ask(openai, [no("temperature is not supported"), no("the server is broken")], { options: { temperature: 0.3 } });
+  assert.deepEqual([r.error.kind !== undefined, r.quirks], [true, {}]);
+  globalThis.sk = sk;
+  const by = { service: "openai", model: "学过的" };
+  Object.assign(config.of(by), { quirks: { no_temperature: true }, tools: false, limit: 4096, ratio: 1.3 });
+  await config.setOptions(by, { temperature: 0.7 });
+  assert.deepEqual(config.of(by), { ratio: 1.3, quirks: {} });
+});
+
+test("用户文件夹在哪：几处同时问，等同一个答案；问到一半断了，下一次重新问", async () => {
+  const { whereHomeIs } = await core("design.js");
+  let asked = 0;
+  let broken = true;
+  const ask = async (name, a) => {
+    asked++;
+    await new Promise((r) => setTimeout(r, 5));
+    if (broken) throw Object.assign(new Error("gone"), { gone: true });
+    return name === "describe" ? { path: "C:\\" } : a.path === "C:\\Users" ? { folder: { path: "C:\\Users" }, items: [{ path: "~" }] } : { items: [] };
+  };
+  const places = () => [{ path: "~\\a" }, { path: "C:\\x" }];
+  await assert.rejects(whereHomeIs(places(), ask), /gone/);
+  broken = false;
+  asked = 0;
+  const some = [places(), places(), places()];
+  assert.deepEqual(await Promise.all(some.map((x) => whereHomeIs(x, ask))), [true, true, true]);
+  assert.ok(some.every((x) => x[0].full === "C:\\Users\\~\\a"));
+  assert.equal(asked, 2);
 });
 
 test("出错：太忙等一下再试，别的直接说；权限关了、没填地址不崩", async () => {
@@ -1713,7 +1793,7 @@ test("设计图表 · 时间、累计、散点、热力、瀑布：数字都从�
   assert.deepEqual([p.rest, p.estimated, p.guessed, p.rows.map((r) => !!r.est)], [undefined, true, 100 * GB, [false, true]].map((x, i) => (i === 3 ? p.rows.map((r) => !!r.est) : x)));
   assert.equal(p.rows.filter((r) => r.est).length, 1);
   const said = designs.designText({ kind: "design", title: "x", panels: [p] });
-  assert.match(said, /约 100 GB（模型估的）[^]*写着「约」的是模型估的，不是 SpaceKnife 量的，没有算进扫描的合计/);
+  assert.match(said, /约 100 GB（模型估的）[^]*写着「约」的不是 SpaceKnife 量的，没有算进扫描的合计/);
   assert.equal(designs.trueOf(p.rows.find((r) => r.est)), "凭什么估：每个模型都存了两份");
   // 要算占比、归类、其余的时候，估的单独一块；只是图形不合适，就换成横条
   const guess = [envs, { from: "calc", name: "重复的", formula: "100 GB" }];

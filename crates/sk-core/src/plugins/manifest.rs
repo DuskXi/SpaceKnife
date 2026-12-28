@@ -139,6 +139,8 @@ pub struct Page {
     /// how wide it would like its column (how high: its strip), pixels; 0 when it doesn't say
     pub width: u32,
     pub height: u32,
+    /// it says itself when there is something to see (`sk.ready()`)
+    pub waits: bool,
 }
 
 /// Where a plugin's page is shown.
@@ -435,6 +437,8 @@ struct RawPage {
     width: i64,
     #[serde(default)]
     height: i64,
+    #[serde(default)]
+    waits: bool,
 }
 
 type RawI18n = BTreeMap<String, BTreeMap<String, String>>;
@@ -1178,6 +1182,7 @@ fn build(raw: RawManifest, files: &Files, c: &mut Checker) -> Manifest {
         opens: opens(c, &p.opens),
         width: c.side("page.width", p.width, 280..=1200),
         height: c.side("page.height", p.height, 120..=800),
+        waits: p.waits,
     });
     if let Some(p) = &page
         && files.get(&p.icon).is_some_and(|b| b.len() > 64 << 10)

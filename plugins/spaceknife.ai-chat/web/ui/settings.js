@@ -270,6 +270,7 @@ export class Settings {
       say(true, found ? t("连上了，有 {n} 个模型", { n: count(found.length) }) : t("连上了，它不列出模型"));
       if (!by.model) return say(false, t("还没有选模型"));
       forget();
+      config.unlearn(by);
       const facts = await factsOf(by, { signal });
       if (facts.tools === false) say(false, t("这个模型不会用工具：每次提问前，由 SpaceKnife 先查好一些数据一起发过去，回答会粗一些"));
       const answer = answerMessage(by);

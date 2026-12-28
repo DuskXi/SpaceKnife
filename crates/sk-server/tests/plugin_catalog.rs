@@ -194,6 +194,7 @@ async fn start(shop: &Shop) -> (ServerHandle, Client) {
             local_catalog: Some(LocalCatalog {
                 keys: keys(),
                 places: shop.places.iter().map(|p| p.base.clone()).collect(),
+                folder: None,
                 start: Duration::from_millis(400),
             }),
             ..ServeOptions::default()
@@ -236,17 +237,48 @@ async fn when_it_is_asked_for() {
     let l = c.ok("plugin.list", json!({})).await;
     let k = &l["catalog"];
     assert_eq!(
-        (&k["due"], &k["advisories_at"], &k["offers"]),
-        (&json!(true), &json!(0), &json!([]))
+        (
+            &k["due"],
+            &k["advisories_at"],
+            &k["catalog_at"],
+            &k["no_keys"]
+        ),
+        (&json!(true), &json!(0), &json!(0), &json!(false))
+    );
+    // (what the program knows by itself; none of it can be installed)
+    let offers = k["offers"].as_array().unwrap();
+    assert!(
+        offers
+            .iter()
+            .all(|o| o["by_name"] == true && o["version"] == "")
     );
     assert_eq!(shop.log(), [vec![], Vec::<String>::new()]);
 
     let l = c.ok("plugin.catalog", json!({})).await;
     let k = &l["catalog"];
-    let offer = json!({"id": ID, "name": "助手", "description": "回答问题", "listed": false, "version": "1.0.0", "problem": ""});
+    let offer = &k["offers"][0];
     assert_eq!(
-        (&k["offers"], &k["due"], &k["old"], &k["problem"]),
-        (&json!([offer]), &json!(false), &json!(false), &json!(""))
+        (
+            &offer["id"],
+            &offer["name"],
+            &offer["description"],
+            &offer["version"]
+        ),
+        (
+            &json!(ID),
+            &json!("助手"),
+            &json!("回答问题"),
+            &json!("1.0.0")
+        )
+    );
+    assert_eq!(
+        (&offer["installed"], &offer["by_name"]),
+        (&json!(""), &json!(false))
+    );
+    assert!(offer["size"].as_i64() > Some(0));
+    assert_eq!(
+        (&offer["listed"], &k["due"], &k["old"], &k["problem"]),
+        (&json!(false), &json!(false), &json!(false), &json!(""))
     );
     assert!(
         k["advisories_at"].as_i64().unwrap() > 0 && k["advisories_made"] == "2026-12-28T00:00:00Z"
@@ -378,7 +410,8 @@ async fn told_from_afar() {
     let (srv, c) = start(&shop).await;
     let l = c.ok("plugin.catalog", json!({})).await;
     let offers = l["catalog"]["offers"].as_array().unwrap();
-    let listed: Vec<_> = offers.iter().map(|o| o["listed"] == true).collect();
+    let offers = offers.iter().filter(|o| o["by_name"] == false);
+    let listed: Vec<_> = offers.map(|o| o["listed"] == true).collect();
     assert_eq!(listed, [false, true]);
     let l = install(&c, "lenny.helper", "").await;
     assert_eq!(l["plugins"][0]["source"]["kind"], "listed");

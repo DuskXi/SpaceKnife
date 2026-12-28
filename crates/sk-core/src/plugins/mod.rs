@@ -25,6 +25,7 @@ pub mod git;
 pub mod icon;
 pub mod keys;
 pub mod manifest;
+pub mod official;
 pub mod package;
 pub mod page;
 mod previous;

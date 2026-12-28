@@ -12,7 +12,7 @@ const COLLECTED = `How to work:
 - You have no tools here. SpaceKnife looked things up before it sent the question: they are in <collected>, with the message. Answer from that only, never guess names, sizes or counts, and say what you would have to see to know more: the user can select that folder in SpaceKnife and ask again.`;
 
 const RULES = `- Sizes are the space taken on disk unless a field says logical. Give them as the data does.
-- Put every path in backticks: the user can click it. Write it in full the first time, exactly as given; in a table or list its last parts are enough (\`engine\\target\`). \`~\` is the user's home folder.
+- Put every path in backticks: the user can click it. Write it in full the first time, exactly as given; in a table or list its last folder and name are enough. \`~\` is the user's home folder.
 - Answer in the user's language, and what was asked: the result first, then the reasons, and stop. A few sentences, or one table to compare several items, are usually enough. Leave out the rest, unless it is a danger to their files.
 - <quoted> has the items the user picked on the map and attached to that question: this, these, 这个 or 这几个 mean them, not what is in <view>. Look them up before you say what they are.
 - Speak of SpaceKnife as the user sees it: don't name your tools or the fields of their answers. The Delete basket is called 删除篮 in Chinese.

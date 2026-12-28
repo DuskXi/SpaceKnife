@@ -140,7 +140,7 @@ try {
   const dir = join(base, "results", o.tag);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "结果.json"), JSON.stringify(out, null, 1));
-  writeFileSync(join(dir, "全文.md"), out.map((r) => `# ${r.name} ${r.round}\n\n问：${r.question}\n\n算式：${JSON.stringify(r.sums)}\n\n图：${r.marks.join("、")}（${r.order}）\n\n看相：\n${r.saw.map((x) => `- ${x.what} ${JSON.stringify(x.panel ?? x.panels ?? null)}`).join("\n")}\n\n没成：${r.failed.join("\n")}\n\n${r.answer}\n`).join("\n"));
+  writeFileSync(join(dir, "全文.md"), out.map((r) => `# ${r.name} ${r.round}\n\n问：${r.question}\n\n算式：${JSON.stringify(r.sums)}\n\n图：${r.marks.join("、")}（${r.order}）\n\n看相：\n${r.saw.map((x) => `- ${x.found} ${JSON.stringify(x.panel ?? x.panels ?? null)}`).join("\n")}\n\n没成：${r.failed.join("\n")}\n\n${r.answer}\n`).join("\n"));
   console.log(`这次花了 $${gateway.here().toFixed(4)}，一共 $${gateway.spent.toFixed(4)}。全文：${join(dir, "全文.md")}`);
   await b?.close();
   await gateway.close();

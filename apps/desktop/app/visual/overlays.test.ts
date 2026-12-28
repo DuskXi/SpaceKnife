@@ -124,6 +124,8 @@ describe("folders being scanned", () => {
       anchor: () => null,
       box: () => ({ major: 100, minor: 20 }),
       path: (_f, _hit, _inset, out) => (out.arc(200, 200, 80, 0, 1), true),
+      cell: () => null,
+      space: () => ({ w: 400, h: 400, gapX: 2, gapY: 2, polar: null }),
       filled: () => true,
     };
     const marked = Array.from({ length: p.frame.count }, (_, i) => i).filter((i) => p.frame.flags[i]! & Flag.SCANNING);
@@ -260,6 +262,8 @@ describe("the class lit from 「类别统计」 (UI-MAIN-65)", () => {
       anchor: () => null,
       box: () => ({ major: 100, minor: 20 }),
       path: (_f, hit, inset, out) => (inset === 0 && hits.push(hit as number), out.arc(200, 200, 80, 0, 1), true),
+      cell: () => null,
+      space: () => ({ w: 400, h: 400, gapX: 2, gapY: 2, polar: null }),
       filled: () => true,
     };
     const m = classMarks(geometry, frameOf("flame.v1", ROWS), V, -1, 1, recorder);

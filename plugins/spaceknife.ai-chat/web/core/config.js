@@ -45,12 +45,23 @@ export const config = {
 
   async setOptions(by, patch) {
     this.settings.options[this.key(by)] = { ...this.options(by), ...patch };
+    this.unlearn(by);
     await sk.store.set("settings", this.settings).catch(this.failed);
   },
 
   /** What was learned about a model; the object itself, to change and then `keepLearned`. */
   of(by) {
     return (this.learned[this.key(by)] ??= { ratio: 1, quirks: {} });
+  },
+
+  /** What a model once refused may do with another value, or by now: it is tried again. */
+  unlearn(by) {
+    const x = this.learned[this.key(by)];
+    if (!x) return;
+    Object.assign(x, { quirks: {} });
+    delete x.tools;
+    delete x.limit;
+    void this.keepLearned();
   },
 
   keepLearned() {

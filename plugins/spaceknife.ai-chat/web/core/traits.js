@@ -93,7 +93,7 @@ const TRAITS = [
   function kinds(f) {
     const l = f.classes.filter((x) => x.size_on_disk >= 0.12 * f.all);
     if (!l.length || sum(l) < 0.9 * f.all || l.length > 3) return null;
-    const said = l.map((x) => `${x.class} ${percent(x.size_on_disk, f.all)}`).join(", ");
+    const said = l.map((x) => `${q(x.class)} ${percent(x.size_on_disk, f.all)}`).join(", ");
     return l.length === 1 ? { weight: 0.3, what: `almost all of it is of one kind: ${said}`, panels: [] } : { weight: 0.55, what: `only ${l.length} kinds of files matter: ${said}`, panels: [f.kids.filter((x) => x.kind === "dir").length > 1 ? { mark: "flow", data: [{ from: "children", path: f.path }] } : { mark: "strip", data: [{ from: "kinds", path: f.path }] }] };
   },
   // the drive is nearly full
@@ -101,7 +101,7 @@ const TRAITS = [
     const { drives = [] } = await ask("list_drives", {});
     const on = drives.filter((d) => d.total > 0 && (samePath(f.path, d.path) || within(f.path, d.path))).sort((a, b) => b.path.length - a.path.length)[0];
     if (!on || !(on.free <= 0.12 * on.total)) return null;
-    return { weight: 1 - on.free / on.total, what: `the drive ${on.path} is nearly full: ${size(on.free)} of ${size(on.total)} are free`, panels: [{ mark: "drive", data: [{ from: "cleanup", path: f.path }] }] };
+    return { weight: 1 - on.free / on.total, what: `the drive ${q(on.path)} is nearly full: ${size(on.free)} of ${size(on.total)} are free`, panels: [{ mark: "drive", data: [{ from: "cleanup", path: f.path }] }] };
   },
   // much of it SpaceKnife knows how to clean
   async function cleanup(f, ask) {
@@ -117,13 +117,13 @@ const TRAITS = [
     const same = (roots) => Array.isArray(roots) && roots.length === mine.length && roots.every((r) => mine.some((x) => samePath(r, x)));
     const other = scans.find((s) => s.scan_id !== f.scan_id && s.state !== "running" && same(s.roots));
     if (other) {
-      const was = (await sk.tools.call("describe", { scan_id: other.scan_id, path: f.path, top: 1 })).size_on_disk;
+      const was = (await ask("describe", { scan_id: other.scan_id, path: f.path, top: 1 })).size_on_disk;
       const more = f.all - was;
       if (Math.abs(more) >= 0.05 * Math.max(was, f.all)) return { weight: 0.98, what: `${size(Math.abs(more))} ${more > 0 ? "more" : "less"} than in the other open scan ${other.scan_id}`, panels: [{ mark: "waterfall", data: [{ from: "changes", path: f.path, older_scan_id: other.scan_id }] }] };
       return null;
     }
     if (!mine.some((r) => samePath(r, f.path))) return null;
-    const { snapshots = [] } = await sk.tools.call("list_snapshots", {});
+    const { snapshots = [] } = await sk.tools.call("list_snapshots", {}, { signal: f.signal });
     const last = snapshots.filter((s) => same(s.roots) && Math.abs(f.all - s.size_on_disk) >= 0.05 * f.all).sort((a, b) => String(b.saved).localeCompare(String(a.saved)))[0];
     return last ? { weight: 0.65, what: `${size(Math.abs(f.all - last.size_on_disk))} ${f.all > last.size_on_disk ? "more" : "less"} than in the snapshot of ${String(last.saved).slice(0, 10)}: open_snapshot it, and changes shows what`, panels: [] } : null;
   },
@@ -133,12 +133,12 @@ const TRAITS = [
  * What stands out in a folder: up to six lines, what is most special first, `[]` when nothing is.
  * @param path without it, the whole scan
  */
-export async function standsOut(scan_id, path, { signal, now = Date.now() / 1000, patience = PATIENCE } = {}) {
-  const ask = asker(scan_id, signal, 90);
+export async function standsOut(scan_id, path, { signal, now = Date.now() / 1000, patience = PATIENCE, total = null } = {}) {
+  const ask = asker(scan_id, signal, 90, total);
   const about = await ask("describe", { ...(path && { path }), top: 100 });
   if (about.kind !== "dir" || !(about.size_on_disk > 0) || !(about.files > 1)) return [];
   const { items = [] } = await ask("list_children", { path: about.path, limit: 500 });
-  const f = { scan_id, path: about.path, now, all: about.size_on_disk, count: about.files, kids: [...items].sort((a, b) => b.size_on_disk - a.size_on_disk), files: about.largest_files ?? [], classes: about.by_class ?? [] };
+  const f = { scan_id, path: about.path, now, all: about.size_on_disk, count: about.files, signal, kids: [...items].sort((a, b) => b.size_on_disk - a.size_on_disk), files: about.largest_files ?? [], classes: about.by_class ?? [] };
   const found = [];
   // (what can't be told, for want of a permission or of time, is not told)
   const all = Promise.all(TRAITS.map(async (t) => {
@@ -151,7 +151,7 @@ export async function standsOut(scan_id, path, { signal, now = Date.now() / 1000
 }
 
 /** Those as the model reads them. */
-export const inWords = (found) => found.map((x) => ({ what: x.what, ...(x.panels.length === 1 ? { panel: x.panels[0] } : x.panels.length && { panels: x.panels }) }));
+export const inWords = (found) => found.map((x) => ({ found: x.what, ...(x.panels.length === 1 ? { panel: x.panels[0] } : x.panels.length && { panels: x.panels }) }));
 
 /** Which folder the answer of a tool is about, if it is one that was looked at: `{ scan_id, path? }`. */
 export function lookedAt(name, args, said) {
