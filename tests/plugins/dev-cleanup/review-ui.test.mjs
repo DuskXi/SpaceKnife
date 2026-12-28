@@ -124,6 +124,55 @@ test("换排序、换筛选、重画以后，放进去的就是勾着的那几�
   assert.deepEqual(page.basket.map((b) => b.path), [join(disk, "odd", "App2", "target")], "用户自己放的还在");
 });
 
+/** 程序先问用户（docs/plugins.md 第 5.4 节）：`answer(paths)` 替用户答。 */
+const asks = (answer) => ({ change: async (name, args, go) => {
+  if (name !== "stage_for_deletion") return go();
+  const no = await answer(args.paths);
+  if (no) return no;
+  return go();
+} });
+const declined = () => { throw Object.assign(new Error("The user was asked and does not want these in the Delete basket."), { code: "DECLINED" }); };
+const news = (page) => page.eval(`document.querySelector(".news").innerText`);
+const ticked = (page) => page.eval(`[...document.querySelectorAll("[data-path]")].filter((e) => e.checked).length`);
+
+test("程序问的时候等着；答「不放」，一项没放，勾着的还在，可以再按", { skip }, async () => {
+  let say;
+  const page = await open(asks(() => new Promise((yes, no) => { say = { yes, no: () => { try { declined(); } catch (e) { no(e); } } }; })));
+  await page.eval(`${row("tool")}.querySelector("[data-path]").click()`);
+  await page.press("放进删除篮");
+  await page.until(`document.querySelector(".foot").innerText.includes("等你回答")`);
+  assert.equal(await page.press("等你回答"), false, "等的时候不能再按");
+  say.no();
+  await page.until(`document.querySelector(".news").innerText.includes("一项也没有放")`);
+  assert.equal(page.basket.length, 0);
+  assert.equal(await ticked(page), 1);
+  // 等的途中重新查了一遍：答了以后照样说得对，不出错
+  await page.press("放进删除篮");
+  await page.until(`document.querySelector(".foot").innerText.includes("等你回答")`);
+  await page.press("重新查");
+  await page.ready();
+  say.yes();
+  await page.until(`document.querySelector(".news").innerText.includes("放进删除篮 1 项")`);
+  assert.equal(page.basket.length, 1);
+});
+
+test("DC-29 刚说过「不放」又按一次：程序不再问，要说清为什么、怎么办，勾着的留着", { skip }, async () => {
+  let n = 0;
+  const page = await open(asks((paths) => {
+    if (++n === 1) declined();
+    // crates/sk-server/src/plugins/stage.rs：5 分钟内再要同样的，不问就拒绝
+    return { added: 0, merged: 0, already_covered: 0, refused: paths.map((path) => ({ path, reason: "the user was asked a moment ago and does not want it there" })), basket: { items: [] } };
+  }));
+  await page.eval(`${row("tool")}.querySelector("[data-path]").click()`);
+  await page.press("放进删除篮");
+  await page.until(`document.querySelector(".news").innerText.includes("一项也没有放")`);
+  await page.press("放进删除篮");
+  await page.until(`document.querySelector(".news").innerText.includes("没有放进去")`);
+  const said = await news(page);
+  assert.doesNotMatch(said, /the user was asked/, `中文界面里是一句英文：${said}`);
+  assert.equal(await ticked(page), 1, "没有放进去，勾却没有了");
+});
+
 test("DC-11 快捷按钮勾上了列表里还没画出来的，要写明有多少看不见；DC-20 超过 200 项时有办法先放一部分", { skip }, async (t) => {
   const page = await slow;
   const drawn = await page.eval(`document.querySelectorAll(".project").length`);
