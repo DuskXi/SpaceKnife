@@ -155,6 +155,14 @@ function makeTree(disk) {
   f("mobile/build.gradle", 10, 300);
   big("mobile/build/classes/a.class", 300);
   f("mobile/build/notes-app/package.json", 10, 300);
+  f("ci/.build/mobile/build.gradle", 10, 300); // 上级叫只有工具才用的名字
+  big("ci/.build/mobile/build/classes/a.class", 300);
+  f("ci/.build/mobile/build/notes-app/package.json", 10, 300);
+  f("deps/CMakeLists.txt", 10, 300);
+  f("deps/build/CMakeCache.txt", 10, 300);
+  f("deps/build/CMakeFiles/x", 10, 300);
+  big("deps/build/a.obj", 300);
+  f("deps/build/work/_deps/.git/HEAD", 10, 300); // 不是 CMake 自己的 build/_deps
   f("old/build.gradle", 10, 300);
   big("old/build/classes/a.class", 300);
   f("old/build/old-site/js/.git/HEAD", 10, 300); // 自己的仓库，不是 Kotlin/JS 的 build/js
@@ -277,6 +285,8 @@ test("DC-30 找里面有没有别的项目，不受项目放在哪个文件夹�
   assert.equal(sure("mobile/build"), undefined, "对照：notes-app 要提醒");
   assert.ok(sure("kjs/build"), "对照：build/js 是 Kotlin/JS 自己放的");
   assert.equal(sure("old/build"), undefined, "工具自己的 js 只在最上层，old-site/js 是别人的仓库");
+  assert.equal(sure("deps/build"), undefined, "CMake 自己的 _deps 也只在最上层");
+  assert.equal(sure("ci/.build/mobile/build"), undefined, "上级叫 .build，notes-app 就看不到了");
   assert.equal(sure("js/mobile/build"), undefined, "上级叫 js，notes-app 就看不到了");
   assert.equal(sure("server/site/.output"), undefined, "上级叫 server，notes-app 就看不到了");
 });
