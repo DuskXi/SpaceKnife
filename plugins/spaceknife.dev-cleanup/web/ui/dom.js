@@ -1,0 +1,70 @@
+// Elements, made without ever reading HTML: every text is a text, whoever wrote it.
+
+/** `h("button", { class: "x", onclick: f, disabled: true }, "text", child, …)` */
+export function h(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props ?? {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "value" || k === "checked") e[k] = v;
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  return fill(e, ...kids);
+}
+
+/** Puts `kids` in the place of what is in an element. */
+export const fill = (e, ...kids) => (e.replaceChildren(...kids.flat(Infinity).filter((k) => k != null && k !== false && k !== "")), e);
+
+const PATHS = {
+  refresh: "M13 8a5 5 0 1 1-1.5-3.55M13 2.5V5h-2.5",
+  stop: "M5.25 4h5.5A1.25 1.25 0 0 1 12 5.25v5.5A1.25 1.25 0 0 1 10.75 12h-5.5A1.25 1.25 0 0 1 4 10.75v-5.5A1.25 1.25 0 0 1 5.25 4z",
+  save: "M8 2.5v8M5 7.5l3 3 3-3M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2",
+  right: "m6 4 4 4-4 4",
+  down: "M8 3.5v9M4.5 9 8 12.5 11.5 9",
+  close: "m4 4 8 8M12 4l-8 8",
+  basket: "M2.5 4.5h11M6.5 4.5V3h3v1.5M4 4.5l.7 8.2a1 1 0 0 0 1 .8h4.6a1 1 0 0 0 1-.8l.7-8.2",
+  code: "M5.5 4 2 8l3.5 4M10.5 4 14 8l-3.5 4",
+};
+export function icon(name, side = 16) {
+  const NS = "http://www.w3.org/2000/svg";
+  const s = document.createElementNS(NS, "svg");
+  for (const [k, v] of Object.entries({ width: side, height: side, viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" })) s.setAttribute(k, v);
+  const p = document.createElementNS(NS, "path");
+  p.setAttribute("d", PATHS[name]);
+  s.append(p);
+  return s;
+}
+
+/** A button with a picture only; its name is what it does. Where the page is wide it has a word too. */
+export const iconButton = (name, label, onclick, props, word) => h("button", { type: "button", class: "icon-btn", title: label, "aria-label": label, onclick, ...props }, icon(name), word && h("span", { class: "word" }, word));
+
+/** A name as it can be shown: what nobody sees, or turns the letters around it, written out
+ *  (`\u{202e}`). Otherwise one folder can look like another. */
+export const visible = (name) => name.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, (c) => `\\u{${c.codePointAt(0).toString(16)}}`);
+
+/** A path that is shown in the view on a click; its lines break after a separator first. */
+export const pathButton = (text, title, onclick, props) =>
+  h("button", { type: "button", class: "path", title, onclick, ...props }, visible(text).split(/(?<=[\\/])/).flatMap((x, i) => (i ? [h("wbr"), x] : [x])));
+
+/** The same on one line, which shows its end. */
+export const pathLine = (text, title, onclick) => h("button", { type: "button", class: "path one-line", title: `${visible(text)}\n${title}`, onclick }, h("bdi", null, visible(text)));
+
+/** How large something is beside the largest: a thin bar under a number that says it. */
+export const bar = (share) => {
+  const b = h("span", { class: "bar", "aria-hidden": "true" }, h("span"));
+  b.firstChild.style.width = `${Math.max(2, Math.round(share * 100))}%`;
+  return b;
+};
+
+/** One of several: a drop-down list where the page is narrow, a list of buttons where it is wide
+ *  (style.css shows one of them). `options`: [value, text, a number to show, its share of the largest]… */
+export function pick(label, options, value, onpick, className = "") {
+  const buttons = options.map(([v, text, number, share]) => h("button", { type: "button", "aria-pressed": String(v === value), onclick: () => take(v) }, h("span", { class: "text" }, text), number && h("span", { class: "number" }, number), share != null && bar(share)));
+  const list = h("select", { "aria-label": label, onchange: () => take(options[list.selectedIndex][0]) }, options.map(([v, text]) => h("option", { value: v ?? "", selected: v === value }, text)));
+  const take = (v) => {
+    list.selectedIndex = options.findIndex((o) => o[0] === v);
+    buttons.forEach((b, i) => b.setAttribute("aria-pressed", String(options[i][0] === v)));
+    onpick(v);
+  };
+  return h("div", { class: `pick ${className}` }, h("span", { class: "label" }, label), list, h("div", { class: "options", role: "group", "aria-label": label }, buttons));
+}

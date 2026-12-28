@@ -1,0 +1,41 @@
+# Developer cleanup for SpaceKnife (docs/plugin-dev-cleanup.md), and an example of a plugin that never
+# goes online. It uses only the interface every plugin has (docs/plugins.md, section 5).
+manifest = 1
+id = "spaceknife.dev-cleanup"
+version = "0.1.0"
+name = "开发者清理"
+description = "按项目列出能重新生成的文件夹（target、node_modules、虚拟环境等）：占多少、源码多久没动、凭什么认出来、重新生成要付出什么。删不删由你决定。"
+author = "SpaceKnife"
+license = "MIT"
+homepage = "https://github.com/DuskXi/SpaceKnife"
+i18n.en.name = "Developer cleanup"
+i18n.en.description = "Lists, project by project, the folders that can be made again (target, node_modules, virtual environments …): how large they are, when the sources last changed, how each was recognised and what making it again costs. What is deleted is up to you."
+
+[requires]
+api = 1
+host = ">=0.3.8"
+
+[page]
+entry = "web/index.html"
+icon = "icon.svg"
+
+[[permissions]]
+use = "scan.read"
+why = "在扫描里找出能重新生成的文件夹，看它们多大、旁边有什么、多久没动。"
+i18n.en.why = "To find the folders that can be made again in a scan, and see how large they are, what is next to them and when they last changed."
+
+[[permissions]]
+use = "basket.stage"
+why = "你勾选并点了按钮以后，把选中的放进删除篮；删不删由你决定。"
+i18n.en.why = "To put what you ticked into the Delete basket when you press the button; whether it is deleted is up to you."
+
+[[permissions]]
+use = "files.save"
+why = "把清单存成 CSV 文件，存在哪由你选。"
+i18n.en.why = "To save the list as a CSV file where you choose."
+
+[[commands]]
+id = "folder"
+title = "开发者清理：看当前文件夹"
+when = "scan"
+i18n.en.title = "Developer cleanup: look in this folder"

@@ -1,0 +1,274 @@
+// 「开发者清理」插件的验收，在真的程序里走一遍：装上、扫描、列出、勾选、放进删除篮、取出、导出。
+//   node tests/plugins/dev-cleanup/run.mjs --cli <spaceknife-cli> [--out <文件夹>]
+//   node tests/plugins/dev-cleanup/run.mjs --shell tauri --app <带调试口的程序> [--out <文件夹>]
+//
+// 扫描的是 tree.mjs 建的假项目；从头到尾不真的删除任何东西，最后核对一个文件没少。
+// Tauri 的程序在 Windows 上要改两行才有调试口（window.rs、plugin_view_windows.rs 把
+// SK_TEST_WEBVIEW_ARGS、SK_TEST_PLUGIN_ARGS 接在启动参数后面），只在测试时改，不提交。
+// Windows 本机要在隐藏桌面里跑（packaging/hidden-desktop.ps1）。SK_TEST_WORK：假项目和数据放哪，不能在
+// 系统的临时文件夹里（见 tree.mjs）。--out：每一步的面板存成图片。
+// --many <文件夹>：改为扫描一棵很大的树（many.mjs 造的），看面板里多快、能不能停、主界面卡不卡。
+
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+
+import { Page, sleep, startProgram, until } from "./program.mjs";
+import { makeTree, workFolder } from "./tree.mjs";
+
+const ROOT = resolve(import.meta.dirname, "../../..");
+const { values: o } = parseArgs({ options: { shell: { type: "string", default: "electron" }, cli: { type: "string" }, app: { type: "string" }, out: { type: "string" }, many: { type: "string" } } });
+// 从本地装的不能用 spaceknife. 开头的 id，也不能自称 SpaceKnife：测试装的是改了这两处的一份
+const ID = "lenny.dev-cleanup";
+const problems = [];
+const check = (ok, text) => (ok ? console.log(`✓ ${text}`) : (problems.push(text), console.log(`✗ ${text}`)));
+const listing = (dir) => readdirSync(dir, { recursive: true }).map((f) => `${f} ${statSync(join(dir, f)).isFile() ? statSync(join(dir, f)).size : ""}`).sort().join("\n");
+
+const work = workFolder();
+const disk = o.many ? resolve(o.many) : join(work.dir, "disk");
+if (!o.many) makeTree(disk);
+const before = o.many ? "" : listing(disk);
+const dir = join(work.dir, "plugin");
+cpSync(join(ROOT, "plugins", "spaceknife.dev-cleanup"), dir, { recursive: true });
+const toml = join(dir, "plugin.toml");
+writeFileSync(toml, readFileSync(toml, "utf8").replace('id = "spaceknife.dev-cleanup"', `id = "${ID}"`).replace('author = "SpaceKnife"', 'author = "Lenny"').replace('host = ">=0.3.8"', 'host = ">=0.3.7"')); // 开发中的程序版本号还没改
+const under = (...p) => join(disk, ...p);
+if (o.out) mkdirSync(o.out, { recursive: true });
+
+let app, ui;
+const shot = async (name, page = ui) => o.out && page.shot(join(o.out, `${name}.png`)).catch(() => {});
+const basket = async () => (await app.backend.call("basket.list")).items;
+const done = (seconds = 30) => until(() => ui.has("没有读文件内容"), "查完", seconds);
+/** 像用户那样打开一次扫描：命令面板里写路径。 */
+async function scanDisk(seconds = 30) {
+  await app.main.eval(`window.focus()`);
+  await app.main.key("k", { code: "KeyK", vk: 75, modifiers: 2 });
+  await until(() => app.main.eval(`!!document.activeElement?.matches("input")`), "命令面板");
+  await app.main.call("Input.insertText", { text: disk });
+  await sleep(700);
+  await app.main.key("Enter", { vk: 13, text: "\r" });
+  await until(async () => (await app.backend.call("scan.list")).scans.some((s) => s.state === "done"), "扫描完", seconds);
+}
+/** 展开一个项目。 */
+const row = (name) => `[...document.querySelectorAll(".project")].find((e) => e.querySelector(".name").innerText === ${JSON.stringify(name)})`;
+const openProject = (name) => ui.eval(`(() => { const h = ${row(name)}.querySelector(".head"); if (h.getAttribute("aria-expanded") !== "true") h.click(); })()`);
+const rowText = (name) => ui.eval(`${row(name)}?.innerText ?? ""`);
+const foot = () => ui.text(".foot");
+const set = (label, value) => ui.eval(`(() => { const s = [...document.querySelectorAll(".pick")].find((e) => e.firstChild.textContent === ${JSON.stringify(label)}).querySelector("select"); s.value = ${JSON.stringify(value)}; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+/** 一项的勾选框锁着，并写着已经在删除篮里。 */
+const locked = async (name, ...path) => {
+  await openProject(name);
+  const wanted = JSON.stringify(under("code", name, ...path));
+  return ui.eval(`(() => { const b = [...document.querySelectorAll("[data-path]")].find((e) => e.dataset.path === ${wanted}); return b.disabled && b.parentElement.innerText.includes(document.documentElement.lang.startsWith("zh") ? "已经在删除篮里" : "In the Delete basket already"); })()`);
+};
+const names = () => ui.eval(`[...document.querySelectorAll(".project .name")].map((e) => e.innerText)`);
+
+const STEPS = {
+  async 启用对话框() {
+    const press = (text) => until(() => app.main.eval(`(() => { const b = [...document.querySelectorAll("button, .settings-nav-item")].find((e) => (e.innerText.trim().startsWith(${JSON.stringify(text)}) || e.getAttribute("aria-label")?.startsWith(${JSON.stringify(text)})) && !e.disabled); b?.click(); return !!b; })()`), `主界面的「${text}」`);
+    await press("设置");
+    await press("插件");
+    await app.main.eval(`window.sk.dialog.openFolders = async () => [${JSON.stringify(dir)}]`);
+    await press("选文件夹…");
+    await until(() => app.main.eval(`!!document.querySelector(".plugin-dialog")`), "启用的对话框");
+    const text = (await app.main.text(".plugin-dialog")).replace(/\s+/g, " ");
+    await shot("00-启用对话框", app.main);
+    const wanted = ["它不能联网", "你扫描过的文件名、路径、大小和时间", "删除篮", "它不能删除"];
+    const missing = wanted.filter((x) => !text.includes(x));
+    check(!missing.length, `启用对话框写着不能联网、看得到什么、不能删除${missing.length ? `；没有：${missing.join("、")}\n${text}` : ""}`);
+    await app.main.eval(`document.querySelector(".plugin-dialog .primary").click()`);
+    const mine = await until(async () => (await app.backend.call("plugin.list")).plugins.find((x) => x.id === ID && x.enabled), "启用了");
+    check(mine.permissions.map((p) => p.name).sort().join() === "basket.stage,files.save,scan.read", "只要三样权限");
+  },
+
+  async 没有扫描时说怎么开始() {
+    await app.backend.call("plugin.show", { id: ID });
+    ui = await app.panel(ID);
+    await until(() => ui.has("还没有打开的扫描"), "空的面板");
+    check(await ui.has("先在 SpaceKnife 里扫描你放代码的盘或文件夹"), "没有扫描：说明怎么开始");
+    await shot("01-没有扫描");
+  },
+
+  async 扫完自己开始找() {
+    await scanDisk();
+    await done();
+    const all = await names();
+    check(all.includes("web-app") && all.includes("mono/packages/a") && all.includes("cargo-out"), `列出了项目：${all.length} 个`);
+    check(!all.some((n) => /家庭照片|in-place|stuff|library|靶场/.test(n)), "不该认的没有列");
+    const web = await rowText("web-app");
+    check(/node_modules\s+\d/.test(web) && /前端框架的构建产物\s+\d/.test(web), "项目上写着各类占多少");
+    check(/源码上次改动\s+7 个月前/.test(web), `写着源码多久没动：${web.replace(/\s+/g, " ")}`);
+    check((await rowText("feature")).includes("git 工作树"), "工作树标出来了");
+    check((await foot()).includes("还没有选") && !(await ui.eval(`!!document.querySelector("input:checked")`)), "默认什么都没有勾");
+    await shot("02-项目");
+    await openProject("web-app");
+    await ui.eval(`${row("web-app")}.querySelectorAll("details").forEach((d) => (d.open = true))`);
+    const open = await rowText("web-app");
+    check(["旁边有 package.json", "要重新下载", "npm install", "会丢什么"].every((x) => open.includes(x)), "展开：凭什么认的、怎么重新生成、会丢什么");
+    await ui.eval(`${row("web-app")}.scrollIntoView()`);
+    await shot("03-展开");
+  },
+
+  async 筛选和半年没动的() {
+    await set("没动多久", "180");
+    check((await names()).join() === "web-app", `180 天以上：${(await names()).join("、")}（mono/packages/a 的仓库昨天还在改，不算）`);
+    await set("没动多久", "0");
+    await set("类别", "rust");
+    const rust = await names();
+    check(rust.length === 4 && rust.includes("cargo-out"), `只看 Rust：${rust.join("、")}`);
+    await set("类别", "");
+    await ui.click("选中半年没动的");
+    check(/选了 2 项/.test(await foot()), `快捷选择：${(await foot()).split("\n")[0]}`);
+    await set("类别", "rust");
+    check((await foot()).includes("2 项被筛掉了"), "选中的被筛掉时，下面写明");
+    await set("类别", "");
+    await shot("04-半年没动的");
+    await ui.click("全部不选");
+    check((await foot()).includes("还没有选"), "全部不选");
+  },
+
+  async 放进删除篮() {
+    check((await basket()).length === 0, "之前删除篮是空的");
+    await openProject("rust-tool");
+    await ui.click(`[data-path=${JSON.stringify(under("code", "rust-tool", "target"))}]`);
+    await openProject("web-app");
+    await ui.click(`[data-path=${JSON.stringify(under("code", "web-app", "node_modules"))}]`);
+    check(/选了 2 项/.test(await foot()), `合计跟着勾选变：${(await foot()).split("\n")[0]}`);
+    check(await ui.eval(`${row("web-app")}.querySelector("[data-all]").indeterminate`), "项目的框：选了一部分");
+    await ui.click("放进删除篮");
+    const items = await until(async () => ((await basket()).length === 2 ? basket() : null), "删除篮里有 2 项");
+    check(items.every((i) => i.plugin === ID), "标着是这个插件放的");
+    await until(() => ui.has("放进删除篮 2 项"), "面板上说放进了几项");
+    check(await locked("rust-tool", "target"), "放进去的不能再勾，写着已经在删除篮里");
+    await shot("05-放进去了");
+    check(existsSync(under("code", "rust-tool", "target", "CACHEDIR.TAG")), "放进去不等于删除：文件还在");
+  },
+
+  async 拿不准和共用缓存() {
+    await ui.click("拿不准");
+    const text = await ui.text(".list");
+    check(["odd", "Cargo.toml、pom.xml", "git 仓库（src\\mine）", "pipx"].every((x) => text.includes(x)), "拿不准的说明了原因");
+    await shot("06-拿不准");
+    await ui.click("共用缓存");
+    const caches = await ui.text(".list");
+    check(["Cargo 的下载缓存", "npm cache clean --force", "一整个 Linux 的虚拟盘", "这里不会替你运行"].every((x) => caches.includes(x)), "共用缓存写着官方命令，不能勾选");
+    check(!(await ui.eval(`!!document.querySelector(".list input")`)) && !(await ui.eval(`document.querySelector(".foot").offsetHeight`)), "这一栏没有勾选框和放进删除篮的按钮");
+    await ui.click(".commands code");
+    check((await ui.eval(`String(getSelection())`)).length > 5, "点一下命令就选中，可以复制");
+    await shot("07-共用缓存");
+  },
+
+  async 导出和定位() {
+    const file = join(work.dir, "list.csv");
+    await app.main.eval(`window.sk.dialog.saveFile = async () => ${JSON.stringify(file)}`);
+    await ui.click("项目");
+    await ui.click("把现在的列表存成 CSV");
+    const csv = await until(() => existsSync(file) && readFileSync(file, "utf8"), "CSV 存下来了");
+    check(csv.startsWith("\ufeff项目,") && csv.includes(under("code", "web-app", "node_modules")) && csv.split("\r\n").length > 15, `导出：${csv.split("\r\n").length - 2} 行`);
+    await openProject("java");
+    await ui.eval(`[...${row("java")}.querySelectorAll(".path")].at(-1).setAttribute("data-c", "")`);
+    await ui.click("[data-c]");
+    const at = await until(async () => (await ui.eval(`sk.context()`)).scan.selected?.length && ui.eval(`sk.context().then((c) => JSON.stringify(c.scan))`), "在视图里定位");
+    check(at.includes("java"), `点路径在视图里定位：${at.slice(0, 200)}`);
+  },
+
+  async 键盘和主题和英文() {
+    await ui.eval(`document.querySelector(".tabs [aria-selected=true]").focus()`);
+    await ui.key("ArrowRight", { vk: 39 });
+    check((await ui.eval(`document.activeElement.innerText`)).startsWith("拿不准"), "标签可以用方向键换");
+    await ui.key("ArrowLeft", { vk: 37 });
+    await ui.eval(`document.querySelector(".project .head").focus()`);
+    const expanded = () => ui.eval(`document.activeElement.getAttribute("aria-expanded")`);
+    const first = await expanded();
+    await ui.key("Enter", { vk: 13, text: "\r" });
+    check(["true", "false"].includes(first) && (await expanded()) === (first === "true" ? "false" : "true"), "回车展开、收起一个项目，焦点还在原处");
+    await app.backend.call("settings.update", { values: { "appearance.theme": "dark" } });
+    await until(() => ui.eval(`document.documentElement.dataset.theme === "dark"`), "换成深色");
+    await shot("08-深色");
+    await app.backend.call("settings.update", { values: { "general.language": "en" } });
+    ui.close();
+    await app.main.eval(`document.querySelector(".plugin-panel .icon-btn:last-child").click()`);
+    await sleep(600);
+    await app.backend.call("plugin.show", { id: ID });
+    ui = await app.panel(ID);
+    await until(() => ui.has("Only names, places"), "英文的面板", 30);
+    const text = (await ui.text()).replaceAll("资料", "");
+    check(!/[\u4e00-\u9fff]/.test(text), `界面全是英文${/.*[\u4e00-\u9fff].*/.exec(text)?.[0] ?? ""}`);
+    check(await locked("rust-tool", "target"), "重新打开也知道哪些已经在删除篮里");
+    await shot("09-英文");
+  },
+
+  async 命令() {
+    await app.backend.call("settings.update", { values: { "general.language": "zh-CN", "appearance.theme": "light" } });
+    const { view } = app.backend.events.findLast((e) => e.method === "plugin.view" && e.params.news === "ready").params;
+    await sleep(300);
+    const at = JSON.parse(await ui.eval(`sk.context().then((c) => JSON.stringify(c.scan))`));
+    await app.backend.call("plugin.command", { view, command: "folder" });
+    await until(async () => (await ui.eval(`document.querySelector(".top select").value`)) === (at.folder ?? ""), "看当前文件夹");
+    check(true, `命令「看当前文件夹」：${at.folder}`);
+  },
+};
+
+const MANY = {
+  启用对话框: STEPS.启用对话框,
+  没有扫描时说怎么开始: STEPS.没有扫描时说怎么开始,
+  async 很大的扫描() {
+    await scanDisk(120);
+    let from = Date.now();
+    const slowest = (async () => {
+      let worst = 0;
+      while (from) {
+        const t = Date.now();
+        await app.main.eval("1");
+        worst = Math.max(worst, Date.now() - t);
+        await sleep(50);
+      }
+      return worst;
+    })();
+    await until(async () => (await names()).length, "列出项目", 60);
+    const listed = Date.now() - from;
+    await done(90);
+    console.log(`  列出：${(listed / 1000).toFixed(1)} 秒；日期也查完：${((Date.now() - from) / 1000).toFixed(1)} 秒`);
+    from = 0;
+    const worst = await slowest;
+    check(worst < 500, `查的时候主界面最慢 ${worst} 毫秒就有应答`);
+    check((await ui.has("再显示一些")) && (await names()).length === 100, "列表一次画 100 个，其余按需显示");
+    await ui.click("再显示一些");
+    check((await names()).length === 200, "再显示一些");
+    await ui.click("重新查");
+    await until(() => ui.has("正在看旁边和里面有什么"), "又在查");
+    await ui.click("停止");
+    await until(() => ui.has("停下来了"), "停了", 2);
+    check(true, "查到一半能停");
+  },
+};
+
+try {
+  app = await startProgram({ ...o, home: join(work.dir, "home") });
+  for (const [name, run] of Object.entries(o.many ? MANY : STEPS)) {
+    const t = Date.now();
+    await run();
+    console.log(`  （${name}，${((Date.now() - t) / 1000).toFixed(1)} 秒）`);
+  }
+} catch (e) {
+  problems.push(String(e.message));
+  console.log(`✗ ${e.stack}`);
+  if (ui) console.log(`  面板上写着：${(await ui.text().catch(() => "（看不到）")).slice(0, 1500)}`);
+  if (ui) await shot("出错时");
+  if (app?.main) await shot("出错时-主界面", app.main);
+} finally {
+  if (app) {
+    const { lines } = await app.backend.call("plugin.log", { id: ID }).catch(() => ({ lines: [] }));
+    const errors = lines.filter((l) => l.level === "error" || l.level === "warn");
+    check(!errors.length, `插件的输出里没有错${errors.map((l) => `\n  ${l.text}`).join("")}`);
+    const { requests } = await app.backend.call("plugin.requests", { id: ID }).catch(() => ({ requests: [] }));
+    check(!requests.length, "没有发过任何联网请求");
+    if (!o.many) check(listing(disk) === before, "从头到尾，硬盘上一个文件没少");
+    await app.stop();
+  }
+  try {
+    work.remove();
+  } catch {}
+}
+console.log(problems.length ? `\n${problems.length} 项没过` : "\n全部通过");
+process.exit(problems.length ? 1 : 0);

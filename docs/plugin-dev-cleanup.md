@@ -1,0 +1,159 @@
+# 官方插件：开发者清理
+
+`plugins/spaceknife.dev-cleanup/`，随 0.3.8 发布，默认不装。它按项目列出能重新生成的文件夹（`target`、`node_modules`、虚拟环境等），用户勾选以后放进删除篮。它不能删除，不能联网，读不到文件内容。
+
+这份文档给两种人看：审查它的会话（第 1–6 节），和想照着它写插件的作者（第 9 节）。
+
+## 0. 几条原则
+
+- **只提供信息和建议，不替用户做决定，也不担保。** 文字写「能重新生成」和要付出的代价，不写「安全」「放心删」；测试检查源码里没有这些词。内置规则的说明里有「删除是安全的」，所以这里不直接引用规则的文字。
+- **靠证据认，不靠名字猜。** 名字只用来找，列不列看旁边和里面有什么。
+- **默认什么都不勾。** 有「选中半年没动的」按钮，按了才勾，勾了还要再按「放进删除篮」。
+- **不插手共用的缓存**：只写位置、大小和官方命令，没有勾选框，不能从这里放进删除篮。
+
+## 1. 认什么、凭什么认
+
+表在 `web/core/kinds.js`，一行一类。「旁边」是同一个上级里直接有，「里面」是这个文件夹里直接有。
+
+| 类 | 文件夹 | 凭什么（有一条就行） | 重新生成 |
+|---|---|---|---|
+| node_modules | `node_modules` | 旁边有 `package.json`；或里面有 `.package-lock.json`、`.modules.yaml`、`.yarn-integrity`、`.yarn-state.yml` | 下载 |
+| Rust | `target`，或**任何名字** | 旁边有 `Cargo.toml`；里面有 `.rustc_info.json` 或 `CACHEDIR.TAG`。不叫 `target` 的只凭 `.rustc_info.json`（`CARGO_TARGET_DIR` 指到别处时就是这样） | 编译 |
+| Maven、sbt | `target` | 旁边有 `pom.xml`、`build.sbt` | 编译 |
+| Gradle | `build`、`.gradle` | 旁边有 `build.gradle(.kts)`、`settings.gradle(.kts)` | 编译 |
+| CMake | **任何名字** | 里面有 `CMakeCache.txt` | 编译 |
+| Python 虚拟环境 | **任何名字** | 里面有 `pyvenv.cfg` | 下载 |
+| tox、nox | `.tox`、`.nox` | 旁边有 `tox.ini`、`noxfile.py`、`pyproject.toml`、`setup.cfg` | 下载 |
+| Python 字节码 | `__pycache__` | 名字就够，但要在项目里 | 自动 |
+| 检查和测试工具 | `.mypy_cache`、`.pytest_cache`、`.ruff_cache`、`.parcel-cache`、`.turbo` | 名字就够，但要在项目里 | 自动 |
+| 前端框架 | `.next`、`.nuxt`、`.output`、`.svelte-kit`、`.vite`、`.angular`、`.docusaurus` | 旁边有 `package.json` | 编译 |
+| .NET | `bin`、`obj` | 旁边有 `*.csproj`、`*.fsproj`、`*.vbproj` | 编译 |
+| Visual Studio | `.vs` | 旁边有 `*.sln`、`*.slnx`、`*.csproj`、`*.vcxproj`、`CMakeLists.txt` | 自动 |
+| Unity | `Library` | 旁边同时有 `Assets` 和 `ProjectSettings` | 导入 |
+| Unreal | `Intermediate`、`DerivedDataCache` | 旁边有 `*.uproject` | 编译 |
+| vendor | `vendor` | 旁边有 `composer.json` 并且里面有 `autoload.php`；或旁边有 `go.mod` 并且里面有 `modules.txt` | 下载 |
+| CocoaPods | `Pods` | 旁边有 `Podfile` | 下载 |
+| Swift | `.build` | 旁边有 `Package.swift` | 编译 |
+| Flutter、Dart | `build`、`.dart_tool` | 旁边有 `pubspec.yaml` | 编译 |
+| Zig | `.zig-cache`、`zig-cache` | 旁边有 `build.zig` | 编译 |
+
+有了证据还要过这几关：
+
+1. **它自己不是一个项目。** 名字普通的（`target`、`build`、`vendor`、任何名字的那几类……），里面直接有 `.git`、`package.json`、`Cargo.toml`、`CMakeLists.txt`、`requirements.txt` 这些标志，就不列。直接在源码文件夹里跑 `cmake .`、`python -m venv .` 时，证据和源码在同一个文件夹里，靠的就是这一条。
+2. **不在装好的程序里。** `Program Files`、`ProgramData`、`Windows`、`AppData\Local\Programs`、`/usr`、`/opt`、`/Applications` 等不看。
+3. **内置规则说不是的就不是。** 先取 `cleanup_candidates`：落在某个程序、游戏、缓存的整个文件夹里的不列（VS Code 扩展、Steam、Unreal 引擎、临时文件夹、`.cargo/registry`……）；名字是规则认得的、规则却没有给出来的也不列（nvm、npm 全局、Electron 应用解包的 `node_modules`，或者用户自己写了规则要留着的）。
+4. **里面没有别人的 git 仓库。** 有就放到「拿不准」，写明是哪一个。CMake 的 `_deps`、Swift 的 `checkouts`、`repositories` 是工具自己取来的，不算。
+5. **在一个项目里。** 不在项目里的，Rust、CMake 照列（证据够硬，用户常把产物放到别的盘），虚拟环境和 `node_modules` 放到「拿不准」（可能是 pipx、`uv tool` 装的工具），其余不列。
+
+### 拿不准的
+
+在项目里、名叫 `node_modules`、`target`、`build`、`dist`、`out`、`.venv`、`venv`，却没有上面的证据的，另放一栏，每一项写着为什么。`dist` 和 `out` 永远在这一栏：没有办法从名字和位置分出它是中间产物还是要发布的成品。用户仍然可以勾选它们，「选中半年没动的」不会选到它们。
+
+不在项目里的（用户自己起名叫 `build` 的资料夹）哪里都不列。
+
+## 2. 归到哪个项目，多久没动
+
+- **项目**：往上最近的、直接有项目标志（`.git`、`Cargo.toml`、`package.json`、`*.sln`、`*.uproject`、`ProjectSettings` 等，`kinds.js` 的 `PROJECT`）的文件夹。盘和用户文件夹本身不算，哪怕里面有 `package.json`。它在一个更大的仓库里时，名字写成 `仓库/里面的位置`。
+- **git 工作树**：`.git` 是文件而不是文件夹。子模块也是这样，插件读不到文件内容，靠主仓库的 `.git/worktrees` 里有没有同名的来分；分不出来就写「git 工作树或子模块」。
+- **源码上次改动**：项目里最近改过的文件的修改时间，不算认出来的文件夹、名字特殊的生成物、`.git` 和里面的其他工作树。没有认出来的（包括「拿不准」的）算在内，所以只会显得比实际更近，不会显得更久。
+- **多久没动**（筛选、排序和「选中半年没动的」用的）：项目自己和它所在仓库的，取更近的一个。一个仓库昨天还在改，里面的某个包 300 天没动，不算很久没动。日期看不出来的永远不算久。
+
+## 3. 怎么找
+
+`web/core/look.js`，只用 `find`、`list_children`、`cleanup_candidates`、`list_scans` 四个只读的工具：
+
+1. 搜几次整个扫描（名字、里面有什么、`.csproj` 这类标志文件），不逐个文件夹走；小于 1 MB 的不看，界面上写明。
+2. 每个可能的，取一次上级的列表，需要时再取一次它自己的；同一个文件夹只取一次。
+3. 搜索只给最外层的一个，所以名叫 `build` 却不是产物的文件夹，还要再搜它里面。
+4. 先列出来，再逐个项目查日期。随时可以停；停在查日期时，列表留着。
+
+每种搜索最多看最大的 4000 个，多了会写明。实测数字见第 7 节。
+
+## 4. 会认错的情形
+
+审查时请特别看这些。「多列」是把不该删的当成能重新生成的，「少列」是没找到。
+
+| 情形 | 结果 | 为什么、有没有别的防线 |
+|---|---|---|
+| 把要留的东西手工放进了 `target`、`bin`、`build` | 多列 | 看不出来。「会丢的」那一行写着这种可能 |
+| `bin`、`vendor`、`Pods`、`Library` 被提交进了仓库 | 多列 | 读不到 `.gitignore`。`vendor`、`Pods` 的说明里写了；git 里提交过的能恢复 |
+| 依赖的来源已经没有了（私有源关了、包被撤下） | 列得对，但生不回来 | 看不出来。没有锁文件、没有依赖清单时会提醒 |
+| 正在用的：开发服务器正从 `.next`、`target` 里运行 | 多列 | 修改时间近的不会被快捷按钮选到；Windows 上占用的文件本来就删不掉 |
+| 源码里有一个假的 `CMakeCache.txt`、`pyvenv.cfg`、`.rustc_info.json`（下载来的压缩包可以带） | 多列 | 里面有项目标志的不列；没有标志时会列出来，写着「里面有 CMakeCache.txt」 |
+| 文件的修改时间不可信（解压、拷贝、`git checkout` 都会改） | 多久没动不准 | 大多显得更近；从备份拷回来、保留了旧时间的会显得更久 |
+| 两个项目共用一个 `target`（`CARGO_TARGET_DIR`），或者 `node_modules` 装在上级 | 归到最近的上级 | 共用的 `target` 通常不在项目里，日期用它自己上次写入的 |
+| 扫描以后磁盘又变了 | 列的是扫描时的 | 放进删除篮时后端重新核对路径，执行删除之前再核对一次 |
+| 一个文件夹里直接有 4000 个以上的项 | 可能少列、归错项目 | 只看按名字排的前 4000 项 |
+| 硬链接（pnpm、uv） | 腾出来的比写的少 | 这两类的说明里写了 |
+
+## 5. 共用的缓存：命令的依据
+
+表在 `web/core/caches.js`。2026-12-28 逐个对照官方文档：
+
+| 工具 | 写给用户的命令 | 依据 |
+|---|---|---|
+| Cargo | 没有 | 稳定版没有清理命令；1.88 起自动清理，要下载的 3 个月、能在本机生成的 1 个月：<https://doc.rust-lang.org/cargo/reference/config.html> |
+| npm | `npm cache clean --force` | 文档说只有要腾空间时才需要：<https://docs.npmjs.com/cli/v11/commands/npm-cache> |
+| pnpm | `pnpm store prune` | 只删没有项目引用的：<https://pnpm.io/cli/store> |
+| Yarn | `yarn cache clean`；2 以上另加 `--mirror` | <https://classic.yarnpkg.com/en/docs/cli/cache>、<https://yarnpkg.com/cli/cache/clean> |
+| Bun、Deno | `bun pm cache rm`、`deno clean` | <https://bun.sh/docs/cli/pm>、<https://docs.deno.com/runtime/reference/cli/clean/> |
+| uv | `uv cache prune`、`uv cache clean` | **明确说不要直接改动这个文件夹**：<https://docs.astral.sh/uv/concepts/cache/> |
+| pip | `pip cache purge` | <https://pip.pypa.io/en/stable/cli/pip_cache/> |
+| conda | `conda clean --all`（先 `--dry-run`） | <https://docs.conda.io/projects/conda/en/stable/commands/clean.html> |
+| Go | `go clean -modcache`、`go clean -cache` | 编译缓存会自动清理：<https://pkg.go.dev/cmd/go> |
+| Gradle | 没有 | 自动清理，下载的 30 天、生成的 7 天：<https://docs.gradle.org/current/userguide/directory_layout.html> |
+| Maven | 没有 | `dependency:purge-local-repository` 只管当前项目的依赖，不写给用户 |
+| NuGet | `dotnet nuget locals all --clear`（先 `--list`） | <https://learn.microsoft.com/en-us/nuget/consume-packages/managing-the-global-packages-and-cache-folders> |
+| Homebrew | `brew cleanup --prune=all`（先 `--dry-run`） | 也删已安装软件的旧版本：<https://docs.brew.sh/Manpage> |
+| ccache、sccache | `ccache --clear`；sccache 没有 | <https://ccache.dev/manual/latest.html>、<https://github.com/mozilla/sccache> |
+| Docker | `docker system df`、`docker system prune` | 默认不动卷：<https://docs.docker.com/reference/cli/docker/system/prune/> |
+| WSL | 只有 `wsl --list --verbose` | 官方没有给缩小虚拟盘的办法，并建议不要用 Windows 的工具改动：<https://learn.microsoft.com/en-us/windows/wsl/disk-space> |
+
+没有逐条对照文档的：`pod cache clean --all`（取自内置规则），Xcode 的 Product › Clean Build Folder，`dotnet nuget locals all --list`，Maven「没有清空命令」和 `mvn install` 的那一句（没有查到官方说法，是常识）。
+
+## 6. 最坏会怎样
+
+假设这个插件写错了，或者被一棵特意布置的文件夹骗了：
+
+- **它自己删不掉任何东西**，接口里没有。最坏是删除篮里多出最多 200 项不该删的，每一项都标着是这个插件放的，删之前用户要在程序里确认。
+- **用户要做三步才会删**：勾选、放进删除篮、在程序里确认删除。插件不会替他勾。
+- **骗它的办法**：在下载来的文件夹里放 `CMakeCache.txt` 或 `pyvenv.cfg`，它就可能被列出来。文件夹是用户自己下载的，列出来时写着凭什么认的。它影响不到别的文件夹：证据只看这个文件夹里面和同一个上级里，但**往用户的项目旁边放一个 `Cargo.toml` 的人，能让旁边的 `target` 被认出来**。能往那里写文件的，本来就能直接删它。
+- **文件名里的话对它没有用**：没有模型，名字只当文字显示；看不见的字符和改变文字方向的字符写成 `\u{…}`。写进查询之前逐个字符转义。存成 CSV 时，会被表格软件当成公式的格子前面加 `'`。
+- **数据出不去**：没有联网权限，也没有用到存储。CSV 存在哪由用户在系统对话框里选。
+
+## 7. 测试
+
+- `node --test tests/plugins/dev-cleanup/core.test.mjs`：真的扫描引擎扫一棵假项目树（`tree.mjs`），每一类的正例，和这些反例：没有旁证的 `target`、用户自己起名叫 `build` 的资料夹、资料夹里又套着项目、直接在源码里编译的、把虚拟环境建在项目文件夹里的、`build` 里是另一个项目的、没有旁证的 `bin`、`vendor`、`Library`，装好的程序和编辑器扩展里的。先编出 `spaceknife-cli`。
+- `node tests/plugins/dev-cleanup/run.mjs`：在真的 Electron 和 Tauri 外壳里走一遍，最后核对硬盘上一个文件没少、没有联网请求。
+- `node tests/plugins/dev-cleanup/many.mjs`：大扫描的速度。
+
+假项目不能建在系统的临时文件夹里：规则把那里整个当成临时文件，什么都不会列。
+
+## 8. 页面和入口
+
+一份页面两种样子（`web/style.css`）：760 像素以上是带筛选栏的表格，给主区域的标签页用；更窄时每个项目收成几行，给右侧面板用，280 起不撑出去。
+
+想放的入口（等 `plugin.toml` 里的写法定了再填，由程序来画）：
+
+| 位置 | 写什么 | 点了以后 |
+|---|---|---|
+| 标题栏 | 图标，悬停「开发者清理」 | 打开标签页，看整个扫描 |
+| 扫描完成时 | 「看哪些开发文件能重新生成」 | 打开标签页，看整个扫描 |
+| 详情栏，选中文件夹时 | 「在这里找能重新生成的」 | 打开面板，只看这个文件夹 |
+| 开始页 | 「开发者清理」，下面「按项目列出 target、node_modules、虚拟环境」 | 打开标签页；没有扫描时说明怎么开始 |
+
+不要 `view.control` 权限：点路径定位用 `sk.view.reveal` 就够。
+
+## 9. 给写插件的人
+
+它是一个不联网的插件的例子，没有依赖，不用打包工具：
+
+| 文件 | 看什么 |
+|---|---|
+| `plugin.toml` | 只要三样权限，每样写明为什么；一个命令；中英文 |
+| `web/index.html`、`early.js` | 页面怎么引入 `/_sk/v1.js`；命令可能比页面先到 |
+| `web/core/look.js` | 怎么用 `find` 和 `list_children` 查一个很大的扫描：少搜几次，记住取过的列表，同时最多几个，能停 |
+| `web/core/paths.js` | 路径里的 `~`；把名字原样写进查询 |
+| `web/main.js` | 权限被用户关掉、扫描换了、用户从删除篮回来，各怎么办 |
+| `web/ui/dom.js` | 不用 `innerHTML` 建界面 |
+| `web/style.css` | 跟着程序的颜色和字体；同一份页面怎么既当面板又当整页 |
