@@ -10,6 +10,8 @@ import ScanPage from "@/components/pages/ScanPage.vue";
 import SettingsPage from "@/components/pages/SettingsPage.vue";
 import StartPage from "@/components/pages/StartPage.vue";
 import PluginPanel from "@/components/plugins/PluginPanel.vue";
+import PluginScanDialog from "@/components/plugins/PluginScanDialog.vue";
+import PluginStageDialog from "@/components/plugins/PluginStageDialog.vue";
 import BrowserLayer from "@/components/shell/BrowserLayer.vue";
 import ContextMenu from "@/components/shell/ContextMenu.vue";
 import ExportDialog from "@/components/shell/ExportDialog.vue";
@@ -24,6 +26,7 @@ import UpdatePrompt from "@/components/shell/UpdatePrompt.vue";
 import { inBrowser } from "@/lib/host";
 import { t } from "@/lib/i18n";
 import { boot } from "@/state/actions";
+import { userActs } from "@/state/plugins";
 import { onKey } from "@/state/shortcuts";
 import { activeTab, useApp } from "@/state/store";
 import { visibleSurface } from "@/state/updates";
@@ -38,11 +41,16 @@ const updateDialog = useApp((s) => visibleSurface(s.update, s.updateOpen) === "d
 // a modal layer above the window: nothing behind it takes the focus or the pointer
 const inert = computed(() => paletteOpen.value || updateDialog.value);
 
+const ACTS = ["pointerdown", "wheel", "keydown"];
 onMounted(() => {
   void boot();
   window.addEventListener("keydown", onKey);
+  for (const e of ACTS) window.addEventListener(e, userActs, { capture: true, passive: true });
 });
-onScopeDispose(() => window.removeEventListener("keydown", onKey));
+onScopeDispose(() => {
+  window.removeEventListener("keydown", onKey);
+  for (const e of ACTS) window.removeEventListener(e, userActs, { capture: true });
+});
 </script>
 
 <template>
@@ -70,6 +78,8 @@ onScopeDispose(() => window.removeEventListener("keydown", onKey));
   <OpToast />
   <ExportDialog />
   <FullDiskAccessDialog />
+  <PluginScanDialog />
+  <PluginStageDialog />
   <UpdatePrompt />
   <BrowserLayer />
 </template>

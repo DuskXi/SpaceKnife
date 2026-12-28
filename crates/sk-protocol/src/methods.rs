@@ -328,6 +328,8 @@ methods! {
         "Allow or refuse a permission the plugin asks for.";
     PLUGIN_HIDE_HOME / PluginHideHome = "plugin.hide_home"(PluginHideHomeParams) -> PluginList;
         "Give a plugin paths with the user's folder as ~, or as they are.";
+    PLUGIN_ASK_BASKET / PluginAskBasket = "plugin.ask_basket"(PluginAskBasketParams) -> PluginList;
+        "Ask the user before a plugin puts something into the Delete basket, or don't.";
     PLUGIN_UNINSTALL / PluginUninstall = "plugin.uninstall"(PluginUninstallParams) -> PluginList;
         "Remove a plugin, and what it stored unless asked to keep it.";
     PLUGIN_UPDATES / PluginUpdatesMethod = "plugin.updates"(Empty) -> PluginList;
@@ -453,7 +455,7 @@ mod tests {
     fn names_are_unique() {
         let names: HashSet<_> = METHODS.iter().map(|m| m.name).collect();
         assert_eq!(names.len(), METHODS.len());
-        assert_eq!(METHODS.len(), 116);
+        assert_eq!(METHODS.len(), 117);
         let events: HashSet<_> = EVENTS.iter().map(|e| e.name).collect();
         assert_eq!(events.len(), EVENTS.len());
         assert_eq!(EVENTS.len(), 14);

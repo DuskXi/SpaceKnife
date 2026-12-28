@@ -35,9 +35,10 @@ function tabState(tab: Tab): { suffix: string; title: string } {
   const scanning = status?.state === "scanning" || status?.state === "queued";
   const state = scanning ? (status?.paused ? t("已暂停") : t("扫描中")) : status?.state === "cancelled" ? t("未完成") : status?.state === "failed" ? t("扫描失败") : "";
   const suffix = state ? ` · ${state}` : "";
+  const by = tab.plugin ? `\n${t("插件「{name}」开的", { name: tab.plugin })}` : "";
   const vol = status?.roots[0]?.volume;
   const hint = vol ? `${vol.fs_type} · ${fmtSize(vol.total, true)}` : tab.title;
-  return { suffix, title: `${tab.title}${suffix}\n${hint}\n${t("拖动可调整顺序")}` };
+  return { suffix, title: `${tab.title}${suffix}\n${hint}${by}\n${t("拖动可调整顺序")}` };
 }
 
 const tabIcon = (tab: Tab): IconName => (tab.kind === "settings" ? "settings" : tab.kind === "help" ? "info" : tab.kind === "machine" ? "diskGauge" : "drive");
@@ -118,6 +119,7 @@ function endDrag(): void {
         @lostpointercapture="endDrag"
       >
         <Icon :name="tabIcon(tab)" :size="14" />
+        <Icon v-if="tab.plugin" class="tab-plugin" name="plugin" :size="11" :title="t('插件「{name}」开的', { name: tab.plugin })" />
         <span class="tab-title">
           {{ tab.title }}
           <span v-if="tabState(tab).suffix" class="tab-suffix">{{ tabState(tab).suffix }}</span>

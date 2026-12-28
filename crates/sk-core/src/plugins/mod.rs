@@ -890,6 +890,7 @@ impl Plugins {
                     })
                     .collect(),
                 hide_home: consent.hide_home,
+                ask_basket: kept.is_none_or(|b| b.ask_basket),
                 installed_at: now,
                 enabled_at: now,
                 endpoints,
@@ -1055,6 +1056,14 @@ impl Plugins {
                 r.addresses.insert(endpoint.to_owned(), allowed);
             }
             fixed
+        })
+    }
+
+    /// Whether the user is asked before it puts something into the Delete basket.
+    pub fn ask_basket(&self, id: &str, ask: bool) -> Result<(), Error> {
+        self.edit(id, |r| {
+            r.ask_basket = ask;
+            true
         })
     }
 

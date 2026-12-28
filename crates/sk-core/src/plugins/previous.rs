@@ -63,6 +63,7 @@ fn again(was: Record, m: &Manifest, now: &Record, newer: Option<&Manifest>) -> R
         *ticked &= now.addresses.get(endpoint) != Some(&false);
     }
     r.hide_home |= now.hide_home;
+    r.ask_basket |= now.ask_basket;
     // nothing goes to an address the user has replaced or taken out since: theirs are those of now,
     // but for one the newer version did not ask them for
     let theirs = |m: &Manifest, k: &str| m.endpoint(k).is_some_and(|e| e.url.is_empty());

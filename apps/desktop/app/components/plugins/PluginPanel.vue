@@ -11,7 +11,7 @@ import { covered } from "@/lib/floats";
 import { t } from "@/lib/i18n";
 import { sourceBadge, unread } from "@/lib/plugins";
 import { columnWidth } from "@/lib/scanPage";
-import { closePlugin, hidePlugin, makeView, pluginSeen, reopenPlugin, savePluginFile, switchOffPlugin, unlockKeys } from "@/state/plugins";
+import { closePlugin, hidePlugin, lookAtQuestion, makeView, pluginSeen, reopenPlugin, savePluginFile, switchOffPlugin, unlockKeys } from "@/state/plugins";
 import { useApp } from "@/state/store";
 
 const plugin = useApp((s) => s.plugin);
@@ -121,6 +121,11 @@ const focusView = () => window.sk.plugins?.focus(true);
         </span>
         <span v-if="plugin.unlock !== true" class="set-error">{{ plugin.unlock }}</span>
       </form>
+      <div v-if="plugin.question && !plugin.question.dialog && plugin.phase !== 'ended'" class="plugin-notice-bar" role="alert">
+        <span v-if="plugin.question.scan">{{ plugin.question.scan.places.length === 1 ? t("它要扫描 {path}", { path: plugin.question.scan.places[0]!.path }) : t("它要扫描 {n} 个地方", { n: plugin.question.scan.places.length }) }}</span>
+        <span v-else>{{ t("它要把 {n} 项放进删除篮", { n: plugin.question.stage?.items.length ?? 0 }) }}</span>
+        <button class="ghost small" @click="lookAtQuestion()">{{ t("看看…") }}</button>
+      </div>
       <div v-if="plugin.save && plugin.phase !== 'ended'" class="plugin-notice-bar" role="alert">
         <span>{{ t("它要把结果存成「{name}」", { name: plugin.save.name }) }}</span>
         <button class="ghost small" @click="savePluginFile(plugin.save.request, plugin.save.name)">{{ t("选位置…") }}</button>

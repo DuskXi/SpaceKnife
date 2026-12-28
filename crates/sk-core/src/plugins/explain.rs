@@ -40,10 +40,10 @@ pub fn what(p: Permission) -> &'static str {
         Permission::ScanRead => {
             "能看到你扫描过的文件名、路径、大小和时间，正在看哪里、选中了什么；看不到文件内容"
         }
-        Permission::ScanStart => "能扫描这台电脑上的文件夹，看到有哪些盘",
+        Permission::ScanStart => "能扫描这台电脑上的文件夹，大的每次先问你；看到有哪些盘",
         Permission::SnapshotsRead => "能看到以前保存的扫描",
         Permission::BasketStage => {
-            "能看到删除篮里有什么，也能往里放东西、取出自己放的；它不能删除，删不删由你"
+            "能看到删除篮里有什么，先问过你才能往里放东西，也能取出自己放的；它不能删除，删不删由你"
         }
         Permission::Net => "能把它看到的东西发到列出的地址",
         Permission::FilesSave => "能让你把结果存成文件，每次由你选位置",

@@ -9,11 +9,14 @@
 //! the backend's token over HTTP and gets a token of its own for each view ([`http`]).
 
 pub mod api;
+pub mod asking;
 pub mod http;
 pub mod net;
 pub mod outside;
 pub mod repo;
+pub mod scans;
 pub mod shelf;
+pub mod stage;
 pub mod updates;
 
 use std::collections::{HashMap, VecDeque};
@@ -126,7 +129,17 @@ pub struct View {
     questions: AtomicU64,
     /// the user didn't want to type the passphrase for it: not asked again while it is open
     pub no_passphrase: AtomicBool,
-    answers: Mutex<HashMap<u64, oneshot::Sender<Option<String>>>>,
+    answers: Mutex<HashMap<u64, oneshot::Sender<Answer>>>,
+    /// how it stands with the scans the user is asked about after they began
+    verdicts: Mutex<HashMap<String, scans::Verdict>>,
+}
+
+/// What the user answered.
+pub enum Answer {
+    /// where a file goes; None: nowhere
+    Path(Option<String>),
+    /// whether the plugin may do what it asked for
+    May { allow: bool, remember: bool },
 }
 
 /// A call under way.
@@ -176,6 +189,10 @@ impl View {
         }
         *last = Some(Instant::now());
         Ok(())
+    }
+
+    fn verdict(&self, scan: &str) -> Option<scans::Verdict> {
+        self.verdicts.lock().get(scan).copied()
     }
 
     /// Whether one more message fits into the page's quota.
@@ -319,6 +336,11 @@ pub struct PluginHost {
     sandbox: Mutex<Option<bool>>,
     /// the user typed the passphrase for the keys, or said that they won't
     pub passphrase: tokio::sync::Notify,
+    /// what the user said about the plugins' scans
+    pub said: scans::Said,
+    /// how their questions went, and what was not wanted in the basket
+    pub lately: asking::Lately,
+    pub unwanted: stage::Refused,
     /// the language the pages were told
     said_in: Mutex<Option<sk_core::i18n::Language>>,
 }
@@ -429,6 +451,7 @@ impl PluginHost {
             questions: AtomicU64::new(1),
             no_passphrase: AtomicBool::new(false),
             answers: Mutex::default(),
+            verdicts: Mutex::default(),
         });
         self.views.lock().insert(view.id.clone(), view.clone());
         self.watch(server, &view);
@@ -522,6 +545,7 @@ impl PluginHost {
 
     /// Closes the views of plugins that may not run any more (switched off, uninstalled, changed).
     pub fn recheck(&self, server: &Arc<Server>) {
+        self.said.recheck(server);
         for v in self.all() {
             let fine = server.plugins.on()
                 && server
@@ -565,6 +589,13 @@ impl PluginHost {
         self.tell_context(server);
     }
 
+    /// The user did something themselves in the view of a scan: it is theirs, whoever started it.
+    pub fn taken(&self, scan: &str) {
+        for v in self.all() {
+            v.toolbox.taken(scan);
+        }
+    }
+
     /// The interface's language may be another one now: that is in the context too.
     pub fn language(&self, server: &Server) {
         let now = sk_core::i18n::language();
@@ -590,12 +621,12 @@ impl PluginHost {
     }
 
     /// The user's answer to something a page asked for ([`api`]): a path, or no.
-    pub fn answer(&self, view: &str, request: u64, path: Option<String>) {
+    pub fn answer(&self, view: &str, request: u64, answer: Answer) {
         if let Some(tx) = self
             .get(view)
             .and_then(|v| v.answers.lock().remove(&request))
         {
-            let _ = tx.send(path);
+            let _ = tx.send(answer);
         }
     }
 
