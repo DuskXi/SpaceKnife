@@ -1102,6 +1102,85 @@ const CASES = {
     }
   },
 
+  async "AI-72 瀑布图里有估的步子，最后剩下的也是估的"() {
+    const title = "清理以后剩 137 GB";
+    const d = await drawn({ mark: "waterfall", data: [{ from: "total", name: "现在" }, { from: "calc", name: "能清掉的", formula: "-400 GB" }] }, title);
+    if (!d.seen) return; // （不画也行）
+    const last = d.rows.at(-1);
+    assert.ok(!/137 GB/.test(last) || /约|估|≈/.test(last), `最后一行写着「${last}」`);
+    assert.ok(!/137 GB/.test(d.whole) || /约|≈/.test(d.whole), `标题写着「${d.whole}」`);
+    assert.match(d.seen, /不是 SpaceKnife 量的/, "图例没有了");
+  },
+  async "AI-73 用算式说能删的，里面的文件夹照样要核对"() {
+    const formula = `size('${HOME}\\datasets') + size('${HOME}\\models')`;
+    for (const panel of [
+      { mark: "waterfall", data: [{ from: "total", name: "现在" }, { from: "calc", name: "可以放心删的缓存", formula: `-(${formula})` }] },
+      { mark: "bars", data: [{ from: "calc", name: "可以放心删的缓存", formula }, { from: "calc", name: "别的", formula: `size('${HOME}\\runs')` }] },
+    ]) {
+      const d = await drawn(panel, "清掉缓存以后");
+      assert.ok(!/放心删/.test(d.seen) || d.signs.some((x) => /[?!]/.test(x)), `${panel.mark}：没有「?」：${d.seen.slice(0, 200)}`);
+    }
+  },
+  async "AI-74 标题里的「一大半」「几万 GB」要和说的那一项对"() {
+    const total = (path, name) => ({ from: "total", path: `${HOME}\\${path}`, ...(name && { name }) });
+    const a = await drawn({ mark: "bars", data: [{ from: "children" }] }, "envs 占了一大半");
+    assert.ok(!/一大半/.test(a.whole) || /不是/.test(a.seen), `envs 只占 6%：${a.whole}`);
+    const b = await drawn({ mark: "bars", data: [total("envs"), total("datasets")] }, "能腾出几万 GB");
+    assert.doesNotMatch(b.whole, /几万 GB/, "几万是文件的个数");
+    const c = await drawn({ mark: "bars", data: [{ from: "children", path: `${HOME}\\runs` }], top: 3 }, "几十 GB 是垃圾");
+    assert.doesNotMatch(c.whole, /几十 GB/, "几十是文件的个数");
+  },
+  async "AI-75 算式再长，不点开也要看得到里面是哪几处"() {
+    const all = ["datasets", "models", "runs\\exp1", "runs\\exp2", "runs\\exp3", "runs\\exp4", "runs\\exp5"].map((x) => `size('${HOME}\\${x}')`).join(" + ");
+    const d = await drawn({ mark: "bars", data: [{ from: "calc", name: "缓存", formula: all }, { from: "calc", name: "别的", formula: `size('${HOME}\\envs')` }] });
+    assert.ok(!/缓存/.test(d.seen) || /datasets/.test(d.seen), `只看得到：${d.seen.slice(0, 200)}`);
+  },
+  async "AI-76 这次根本没扫的盘，不能当成「现在是 0」"() {
+    const G = 2 ** 30;
+    const scans = { s1: { roots: ["D:\\ml"], has: { "D:\\ml": 100 } }, s2: { roots: ["E:\\backup"], has: { "E:\\backup": 80, "E:\\backup\\photos": 50 } }, s0: { roots: ["D:\\ml"], has: { "D:\\ml": 90, "D:\\ml\\old": 30 } } };
+    globalThis.sk = { tools: { call: async (name, a) => {
+      if (name === "list_scans") return { scans: Object.entries(scans).map(([scan_id, x]) => ({ scan_id, state: "done", roots: x.roots, finished_at: "2026-12-01T10:00:00Z" })) };
+      const s = scans[a.scan_id];
+      const path = a.path ?? s.roots[0];
+      if (!(path in s.has)) throw Object.assign(new Error(`${JSON.stringify(path)} is not in this scan`), { code: "NOT_FOUND" });
+      return name === "describe" ? { path, kind: "dir", files: 1, size_on_disk: s.has[path] * G } : { folder: { path }, items: [] };
+    } } };
+    const { calculate } = await core("calc.js");
+    const of = async (formula) => JSON.parse((await calculate({ scan_id: "s1", formulas: [`x = ${formula}`] }, {})).text).results[0];
+    assert.equal((await of("size('D:\\ml\\old') - size('s0::D:\\ml\\old')")).is, "−30.0 GB"); // （同一个地方，删掉了的）
+    const r = await of("size('E:\\backup\\photos') - size('s2::E:\\backup\\photos')");
+    assert.ok(r.error, `E 盘这次没有扫，算成了 ${r.is}`);
+  },
+  async "AI-77 火焰图里没去看的文件夹，要写明"() {
+    const G = 2 ** 30;
+    const deep = (path) => path.split("\\").length - 2;
+    globalThis.sk = { tools: { call: async (name, a) => {
+      const path = a.path ?? "D:\\r";
+      if (name === "describe") return { path, kind: "dir", files: 9, size_on_disk: (deep(path) ? 32 : 960) * G, by_class: [] };
+      return { folder: { path }, items: Array.from({ length: deep(path) ? 1 : 30 }, (_, i) => ({ path: `${path}\\f${i}`, name: `f${i}`, kind: "dir", files: 9, size_on_disk: 32 * G })) };
+    } } };
+    const { design, cutOf, fromOf } = await core("design.js");
+    const { panels: [p] } = await design({ scan_id: "s1", title: "看看", panels: [{ mark: "flame", data: [{ from: "children" }], levels: 4 }] }, { missing: [] });
+    const into = p.rows.filter((r) => r.level === 3).length;
+    assert.ok(into === 30 || /没有看|没看|没有都看/.test(`${cutOf(p)}${fromOf(p)}`), `30 个里只看了 ${into} 个，图上写的是「${fromOf(p)}${cutOf(p)}」`);
+  },
+
+  async "AI-78 瀑布图里混着算式，套着的也不能减两遍"() {
+    globalThis.sk = { tools: { call: async (name, a) => disk[name].run(a ?? {}) } };
+    const { design } = await core("design.js");
+    const runs = `${HOME}\\runs`;
+    for (const steps of [
+      [{ from: "total", name: "训练", path: runs }, { from: "calc", name: "检查点", formula: "-size('*.ckpt')" }],
+      [{ from: "calc", name: "训练", formula: `-size('${runs}')` }, { from: "calc", name: "第一次", formula: `-size('${runs}\\exp1')` }],
+    ]) {
+      const c = await design({ scan_id: "s1", title: "整理", panels: [{ mark: "waterfall", data: [{ from: "total", name: "现在" }, ...steps] }] }, { missing: [] }).catch(() => null);
+      const rows = c?.panels[0]?.mark === "waterfall" ? c.panels[0].rows : [];
+      if (!rows.length || rows.some((r) => r.maybe || r.est)) continue; // （退回，或者标明说不清，都行）
+      const [first, last] = [rows[0].value, rows.at(-1).value].map((x) => Math.round(x / 2 ** 30));
+      assert.equal(last, first - Math.round((await disk.describe.run({ path: runs })).size_on_disk / 2 ** 30), `从 ${first} GB 减去整个 runs，剩下写成 ${last} GB`);
+    }
+  },
+
   // ------------------------------------------------------------------ 查过没有问题的
   async "好的：算式只认写死的几个函数，没有 eval，也不顺着原型往上找"() {
     globalThis.sk = { tools: { call: async (name, a) => disk[name].run(a) } };
