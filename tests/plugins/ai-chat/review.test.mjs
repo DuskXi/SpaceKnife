@@ -816,6 +816,90 @@ const CASES = {
     assert.doesNotMatch(JSON.stringify(fake.requests.map((r) => r.body)), /离婚协议/);
   },
 
+  // ------------------------------------------------------------------ 第十八轮：参数写错了也照意思用
+  async "AI-53 工具名换个写法也放得进篮的话，卡片和「取出来」一样要有"() {
+    for (const name of ["Stage_For_Deletion", "functions.stage_for_deletion"]) {
+      let got = null;
+      fake.answer = ({ turn }) => (turn ? { text: "好了" } : { calls: [{ name, args: { scan_id: "s1", paths: ["C:\\data\\a"] } }] });
+      const p = (open.kept ??= await open("openai", { tools: { ...tools(), stage_for_deletion: { run: (a) => (open.staged(a.paths), { added: a.paths.length, merged: 0, refused: [] }) } } }));
+      open.staged = (x) => (got = x);
+      if (p.all(".question").length) p.click("新对话");
+      const n = fake.chats().length;
+      p.ask("放进去");
+      await until(() => !p.busy() && fake.chats().length > n, "答完");
+      await sleep(150);
+      assert.ok(!got || (/放进删除篮 1 项/.test(p.text(".card")) && p.button("取出来")), `写成 ${name}：放进了 ${got}，卡片写的是「${p.text(".card")}」`);
+    }
+  },
+  async "AI-53 paths 写成别的字段名，放的时候点停：东西进了篮，不能写没有放"() {
+    let basket = [];
+    let asked = false;
+    fake.answer = ({ turn }) => (turn ? { text: "好" } : { calls: [{ name: "stage_for_deletion", args: { scan_id: "s1", folders: ["C:\\data\\a"] } }] });
+    const late = (_, signal) => new Promise((_ok, no) => ((asked = true), signal.addEventListener("abort", () => (setTimeout(() => (basket = [{ path: "C:\\data\\a", mine: true }]), 300), no(signal.reason)))));
+    const p = await open("openai", { tools: { ...tools(), stage_for_deletion: { run: late }, deletion_basket: { run: () => ({ items: basket }) } } });
+    p.ask("放进去");
+    await until(() => asked || !p.busy(), "程序在放");
+    if (!asked) return; // （不转给程序也对）
+    p.click("停下");
+    await p.idle();
+    await sleep(3000);
+    assert.doesNotMatch(p.text(".card"), /没有放进删除篮/, `篮里有 ${basket.map((x) => x.path)}`);
+  },
+  async "AI-54 模型自己估的数，下一张图的标题不能当成程序给过的"() {
+    const draw = (title, data) => ({ name: "design_chart", args: { scan_id: "s1", title, panels: [{ mark: "bars", data }] } });
+    const total = (x) => ({ from: "total", path: `${HOME}\\${x}` });
+    fake.answer = ({ turn }) => (turn < 2 ? { calls: [turn ? draw("能腾出 900 GB", [total("datasets"), total("envs")]) : draw("一", [total("envs"), { from: "estimate", name: "重复的", bytes: 900 * 2 ** 30 }])] } : { text: "看图。" });
+    const p = await open("claude", { tools: { ...tools(), ...disk } });
+    p.ask("画一张图");
+    await p.idle();
+    await sleep(200);
+    assert.doesNotMatch(p.all(".chart.design").slice(1).map((c) => c.textContent).join(), /900 GB/);
+  },
+  async "AI-54 百分数要和占比对，不能拿查到过的个数来对"() {
+    fake.answer = ({ turn }) => (turn === 0 ? { calls: [{ name: "find", args: { scan_id: "s1", query: "*" } }] } : turn === 1 ? { calls: [{ name: "design_chart", args: { scan_id: "s1", title: "垃圾占了 95%", panels: [{ mark: "bars", data: [{ from: "total", path: `${HOME}\\datasets` }, { from: "total", path: `${HOME}\\envs` }] }] } }] } : { text: "看图。" });
+    const p = await open("claude", { tools: { ...tools(), ...disk, find: { run: (a) => ({ ...disk.find.run(a), matching_files: 95 }) } } });
+    p.ask("画一张图");
+    await p.idle();
+    await sleep(200);
+    assert.doesNotMatch(p.text(".chart.design"), /95%/, "95 是文件个数");
+  },
+  async "AI-55 别的盘上的路径，不能拿这个盘的同名文件夹顶替"() {
+    const there = (path) => { try { return disk.describe.run({ path }).size_on_disk > 0; } catch { return false; } };
+    globalThis.sk = { tools: { call: async (name, a) => {
+      if (name === "list_scans") return { scans: [{ scan_id: "s1", roots: [HOME] }] };
+      if (a?.path && !there(a.path)) throw new Error(`${JSON.stringify(a.path)} is not in this scan`);
+      return disk[name].run(a);
+    } } };
+    const { design, linesOfPanel } = await core("design.js");
+    const total = (path, name) => ({ from: "total", path, ...(name && { name }) });
+    const c = await design({ scan_id: "s1", title: "看看", panels: [{ mark: "bars", data: [total("E:\\backup\\datasets", "E 盘的备份"), total(`${HOME}\\envs`)] }] }, { missing: [] }).catch(() => null);
+    assert.ok(!c?.panels[0].rows.some((r) => /datasets/.test(r.path ?? "")), `画出来的是 ${c && linesOfPanel(c.panels[0]).map((l) => `${l.name} ${l.value}（${l.row?.path}）`)}`);
+  },
+  async "AI-56 没写是哪个文件夹的，不能拿整个扫描顶替"() {
+    globalThis.sk = { tools: { call: async (name, a) => disk[name].run(a) } };
+    const { design } = await core("design.js");
+    const envs = { from: "total", path: `${HOME}\\envs` };
+    for (const [mark, data] of [["bars", [{ from: "total", name: "npm 缓存" }]], ["bars", [{ from: "total", name: "所有视频" }, envs]], ["bars", [{ from: "total", name: "Docker disk" }, envs]], ["waterfall", [{ from: "total", name: "下载" }, envs]]]) {
+      const c = await design({ scan_id: "s1", title: "看看", panels: [{ mark, data }] }, { missing: [] }).catch(() => null);
+      const row = c?.panels[0].rows.find((r) => r.name === data[0].name);
+      assert.ok(!row, `「${data[0].name}」写成了 ${Math.round((row?.value ?? 0) / 2 ** 30)} GB，那是整个扫描`);
+    }
+  },
+  async "AI-57 按格式重问的那一次，停下了也要记账"() {
+    const wrong = { name: "design_chart", args: { scan_id: "s1", title: "看看", panels: [{ mark: "bars", data: [{ from: "matches" }] }] } };
+    const again = (body) => !!(body.output_config?.format || body.response_format);
+    fake.answer = ({ turn, body }) => (again(body) ? { text: '{"scan_id":', endless: true } : turn < 2 ? { calls: [wrong] } : { text: "好" });
+    const p = await open("claude", { tools: { ...tools(), ...disk } });
+    p.ask("画一张图");
+    await until(() => fake.chats().some((r) => again(r.body)), "在重问");
+    await sleep(300);
+    p.click("停下");
+    await p.idle();
+    await sleep(500);
+    const asked = Object.values(p.host.store.get("spent") ?? {}).flatMap((m) => Object.values(m)).reduce((n, x) => n + (x.asked ?? 0), 0);
+    assert.equal(asked, fake.chats().length, `发了 ${fake.chats().length} 次，记了 ${asked} 次`);
+  },
+
   // ------------------------------------------------------------------ 查过没有问题的
   async "好的：四家服务，停下就断开"() {
     fake.answer = () => ({ text: "说", endless: true });
