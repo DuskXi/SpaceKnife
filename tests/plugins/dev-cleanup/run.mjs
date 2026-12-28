@@ -152,6 +152,11 @@ const STEPS = {
     await put(false);
     await until(() => ui.has("一项也没有放"), "说没有放");
     check((await basket()).length === 0 && (await foot()).includes("选了 1 项") && !(await foot()).includes("等你回答"), "答「不放」：一项没进去，勾着的还在，按钮又能按了");
+    // 马上再按一次：程序不再问，直接当作不放（DC-29）
+    await ui.click("放进删除篮");
+    await until(() => ui.has("程序几分钟内不再问"), "说为什么没有放、怎么办");
+    const said = await ui.text(".news");
+    check((await basket()).length === 0 && (await foot()).includes("选了 1 项") && !/the user/.test(said), "刚说过「不放」再按：说清楚原因和怎么办，勾还在");
     await ui.click("全部不选");
     await openProject("rust-tool");
     await ui.click(`[data-path=${JSON.stringify(under("code", "rust-tool", "target"))}]`);
@@ -197,7 +202,7 @@ const STEPS = {
     // 用户在插件页关掉了询问：直接放，不弹框
     await app.backend.call("plugin.ask_basket", { id: ID, ask: false });
     await ui.click("放进删除篮");
-    await until(() => ui.has("放进删除篮 0 项"), "说放进了几项");
+    await until(() => ui.has("没有新放进去的"), "说放进了几项");
     check(await ui.has("另有 1 项已经在删除篮里了"), "上级已经由用户放进去：说清楚这次没有新放的");
     const mine = (await basket()).filter((i) => i.path === under("code", "old-app"));
     await app.backend.call("basket.remove", { ids: mine.map((i) => i.id) });
