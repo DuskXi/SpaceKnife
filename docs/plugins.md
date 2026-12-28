@@ -558,6 +558,62 @@ waits = true                       # 什么时候可以看由插件说（sk.read
 - 「设置 › 插件 › 标出插件正在看的文件夹」可以关，默认开着。
 - 一秒最多换两次多一点，插件连着发几十个查询也不会乱闪。
 
+### 5.9 一次问完：`survey`
+
+**规矩：不要在循环里逐项问程序。** 「对每个文件夹调一次 `describe`」这种写法，扫描一大就是几千次调用，每次都要跨进程、排队、再看一遍整棵树；JS 里汇总又慢又占处理器。要跨很多文件夹算的，用工具 `survey` 一次说清楚要什么，程序在 Rust 里顺着数据走三遍算完，交回结果表。一分钟里 `describe`、`list_children`、`find` 加起来到 150 次，插件的日志里会提醒一次，指到这里。
+
+开发者清理就是这样改的来由（用户 2026-12-28 指出）：原来 1331 万项、400 个项目要问一千多次，79 秒、124 处理器秒。同样的问法用 `survey`，在合成的 1166 万项、1200 个项目上是 6 次调用、0.4 到 1.2 秒（看机器当时忙不忙）、2 到 4.2 处理器秒。
+
+```js
+const r = await sk.tools.call("survey", {
+  scan_id,                                    // path: "D:\\code" 只看它下面
+  sets: {
+    project: { has: ["package.json", "Cargo.toml", "*.sln"] },          // 里面直接有其中一个的文件夹
+    repo:    { has: [".git"] },
+    vcs:     { name: [".git", ".hg", ".svn"] },
+    made:    { any: [ { name: ["node_modules"], beside: ["package.json"] },   // 几种认法，符合一种就算
+                      { has: ["CMakeCache.txt"] } ],
+               not_in: ["vcs"], outermost: true, min_size: 1048576 },
+  },
+  tables: {
+    made:     { of: "made", owner: ["project", "repo"],                  // 每个产物一行，归到最近的项目和仓库
+                inside: ["*"], beside: ["*.lock"], cleanup: true, limit: 5000 },
+    projects: { of: "project", owning: "made",                           // 只要有产物的项目
+                measures: { all: {}, sources: { without: ["made", "vcs"], newest: 1 } } },
+    months:   { group_by: ["month", "class"] },                          // 每个文件算一次
+  },
+}, { signal });
+for (let page = r; ; ) { …; if (!page.next) break; page = await sk.tools.call("survey", { scan_id, next: page.next }); }
+```
+
+**集合 `sets`**（最多 32 个），给一类文件夹或文件起个名字。写了的条件都要符合：
+
+| 条件 | 意思 |
+|---|---|
+| `kind` | `folder`（默认）、`file`、`any` |
+| `name`、`path_end` | 名字是其中一个（`*`、`?`，不分大小写）；路径以其中一个结尾（`AppData/Local/npm-cache`） |
+| `has`、`has_none` | 里面直接有其中一个；一个都没有 |
+| `beside`、`beside_none` | 旁边（同一个上级里直接）有其中一个；一个都没有 |
+| `level` | 在要看的地方下面第几层，1 是直接在里面 |
+| `min_size`、`max_size` | 占用的字节，文件夹算里面全部 |
+| `older_than_days`、`newer_than_days`、`class`、`filter` | 改动时间；类别；`find` 那样的过滤式（只对文件，整个问题里最多 3 种） |
+| `any` | 几种认法，每种各有上面的条件，符合一种就行 |
+| `in`、`not_in` | 在（不在）某些集合的成员里面，隔多少层都算 |
+| `outermost` | 只要最外层的，套在里面的不算 |
+
+**结果表 `tables`**（最多 12 张），两种：
+
+- `of`：集合的每个成员一行。`owner`：它属于哪个（最近的、是它自己或包着它的成员）；`owning`：只要有某个集合的成员属于它的；`measures`：里面有多少，可以起几个名字、各自 `without` 排除别的集合（写自己这个集合，就是套在里面的各算各的）；`inside`、`beside`：里面、旁边有哪些这样的名字（最多 40 个）；`cleanup`：内置规则怎么说；`sort`、`limit`。
+- `group_by`：按 `class`、`ext`、`year`、`month` 或某个集合分组，最多两层，每个文件算一次，每行的值在 `by` 里（`{"month": "2026-12", "class": "code"}`）；`in`、`measure.without` 限定范围。
+
+**每个 `measure`** 给文件数、占用、大小、最后和最早一次改动（是哪个文件）、有几个文件夹读不到；还可以要 `newest`、`largest` 前几个，按类别分的 `by_class`，只算符合 `filter` 的。硬链接只算一次。
+
+**分批**：一页最多 700 KB，还有就带 `next`，拿它再要，不用重算；留 5 分钟，同时最多留 3 份。一页放不下时，排在后面的表这一页可能一行都没有，`more` 会说还有。扫描关了，或者文件重新编了号，就要重新问（没取完的不会让关掉的扫描留在内存里）。
+
+**限制**：名字一共 2000 个；同一个问题里不同的「归属」和「排除」合起来最多 16 种；对上名字的超过 400 万项、集合的成员超过 100 万个、分出的组超过 25 万，或者累加要用的内存超过 512 MB，就拒绝，要缩小范围。和别的查询一样在单独的低优先级线程里算，最多 60 秒，能从中间停。
+
+**权限**还是 `scan.read`：里面没有代码，问得到的东西 `describe` 和 `find` 本来就给；把用户文件夹换成 `~` 照旧。MCP 和 AI 助手也能用。
+
 ## 6. 权限
 
 | 权限 | 能做的 | 启用时怎么说 |

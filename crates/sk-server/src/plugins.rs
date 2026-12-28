@@ -64,6 +64,8 @@ const CRASHES: usize = 3;
 const CRASH_WINDOW: Duration = Duration::from_secs(300);
 /// Lines of a plugin's output kept for the plugins page.
 const LOG_LINES: usize = 200;
+/// Questions about single places in a minute that are a loop.
+const SINGLY: usize = 150;
 /// How often the interface hears what a page is at.
 const WORK_EVERY: Duration = Duration::from_millis(100);
 
@@ -129,6 +131,8 @@ pub struct View {
     work: Mutex<Work>,
     /// and which folders it looks at
     looks: Mutex<looking::Looks>,
+    /// its questions about single places in this minute, since when; told of it already
+    singly: Mutex<(usize, Option<Instant>, bool)>,
     /// the last question not answered yet, since when
     asked: Mutex<Option<Instant>>,
     hung: AtomicBool,
@@ -683,6 +687,7 @@ impl PluginHost {
             asked: Mutex::new(None),
             work: Mutex::default(),
             looks: Mutex::default(),
+            singly: Mutex::default(),
             hung: AtomicBool::new(false),
             toolbox: Toolbox::for_plugin(server.clone(), plugin),
             calls: Mutex::default(),
@@ -982,6 +987,47 @@ impl PluginHost {
         rt.spawn(tell);
     }
 
+    /// A page that asks about one place after the other in a loop does by hand, slowly, what
+    /// `survey` does in one call: its author reads that in the plugin's log, once while it is open.
+    fn count_single(&self, v: &View, tool: &str) {
+        if !["describe", "list_children", "find"].contains(&tool) {
+            return;
+        }
+        {
+            let mut s = v.singly.lock();
+            if s.1.is_none_or(|t| t.elapsed() > Duration::from_secs(60)) {
+                (s.0, s.1) = (0, Some(Instant::now()));
+            }
+            s.0 += 1;
+            if s.0 != SINGLY || s.2 {
+                return;
+            }
+            s.2 = true;
+        }
+        self.note(
+            &v.plugin,
+            "warn",
+            format!(
+                "SpaceKnife: {SINGLY} calls of describe, list_children and find within a minute. \
+                 Asking about one item after the other is slow and keeps the processor busy: ask \
+                 for all of them at once with the tool `survey` (docs/plugins.md, section 5.9)."
+            ),
+        );
+    }
+
+    fn note(&self, plugin: &str, level: &str, text: String) {
+        let mut logs = self.logs.lock();
+        let lines = logs.entry(plugin.to_owned()).or_default();
+        if lines.len() >= LOG_LINES {
+            lines.pop_front();
+        }
+        lines.push_back(LogLine {
+            at: chrono::Utc::now().timestamp_millis(),
+            level: level.to_owned(),
+            text,
+        });
+    }
+
     /// The user wants the page to stop what it is at.
     pub fn stop_work(&self, view: &str) {
         if let Some(v) = self.get(view) {
@@ -1062,19 +1108,9 @@ impl PluginHost {
             let level = ["debug", "info", "warn", "error"]
                 .into_iter()
                 .find(|x| *x == l.level);
-            let mut logs = self.logs.lock();
-            let lines = logs.entry(v.plugin.clone()).or_default();
-            if lines.len() >= LOG_LINES {
-                lines.pop_front();
-            }
-            lines.push_back(LogLine {
-                at: chrono::Utc::now().timestamp_millis(),
-                level: level.unwrap_or("info").to_owned(),
-                text: sk_core::plugins::manifest::visible(&l.text)
-                    .chars()
-                    .take(2000)
-                    .collect(),
-            });
+            let text = sk_core::plugins::manifest::visible(&l.text);
+            let text = text.chars().take(2000).collect();
+            self.note(&v.plugin, level.unwrap_or("info"), text);
         }
     }
 

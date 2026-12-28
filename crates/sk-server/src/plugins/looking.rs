@@ -64,7 +64,7 @@ fn places(tool: &str, a: &Value) -> Vec<PluginLook> {
         path: text(path),
     };
     let all = match tool {
-        "describe" | "list_children" | "find" | "cleanup_candidates" => {
+        "describe" | "list_children" | "find" | "cleanup_candidates" | "survey" => {
             vec![look("scan_id", "path")]
         }
         "compare_folders" => {

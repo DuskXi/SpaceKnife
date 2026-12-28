@@ -320,6 +320,7 @@ async fn tool(
     home.expand(&mut a.args);
     let compared = a.name == "compare_folders";
     let of = a.args["scan_id"].as_str().unwrap_or("");
+    server.plugin_host.count_single(view, &a.name);
     let _looks = super::looking::begin(server, view, &a.name, &a.args);
     let out = if a.name == "scan" {
         super::scans::scan(server, view, p, a.args).await
