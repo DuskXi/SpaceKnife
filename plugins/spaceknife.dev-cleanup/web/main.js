@@ -9,6 +9,7 @@ import { setLanguage, size, t } from "./core/i18n.js";
 import { NO_DATES } from "./core/dates.js";
 import { look, SMALLEST } from "./core/look.js";
 import { nameOf, parentOf } from "./core/paths.js";
+import { each } from "./core/reader.js";
 import { placeText } from "./core/words.js";
 import { chartsView, colourOf, daysText, rangeText } from "./ui/charts.js";
 import { detailOf, shortName } from "./ui/detail.js";
@@ -27,6 +28,7 @@ let about = null; // aboutProjects() of it
 let dated = false; // whether no more dates will come
 let working = null; // an AbortController while it looks
 let life = null; // another, for what is asked about the result later
+let saving = null; // another, while dates are looked for that a list to be saved needs
 let tab = "projects";
 let filter = { ...NO_FILTER };
 let current = null; // the project whose details stand beside the list, and
@@ -155,7 +157,7 @@ function drawTop() {
   fill(ui.top,
     pick(t("看哪里"), options, under, (where) => start(where, id), "always-list"),
     iconButton("refresh", t("重新查"), () => start(under, id), { disabled: !!working }, t("重新查")),
-    iconButton("save", t("把现在的列表存成 CSV"), save, { disabled: !result }, t("存成 CSV")));
+    iconButton("save", t("把现在的列表存成 CSV"), save, { disabled: !result || !!saving }, t("存成 CSV")));
 }
 
 function drawTabs() {
@@ -279,7 +281,7 @@ function drawDetail(anew = true) {
   ui.beside.hidden = !working && !page.projects().length;
   if (!page.roomy()) return;
   if (!picked || !page.projects().includes(current)) [current, picked] = [(tab === "projects" && part[0]?.project) || page.projects().find((p) => p === current) || null, false];
-  const now = [current?.path, current?.items.length, basket.items.length].join("\n");
+  const now = [current?.path, current && marksOf(current.items, page)].join("\n");
   if (!anew && now === drawn) return;
   drawn = now;
   if (current) findSource(current);
@@ -471,18 +473,36 @@ async function stage(items) {
   drawBasket();
 }
 
+/** Finds out when the sources of some projects changed, those whose rows nobody has seen. It says how far it is;
+ *  the user can go on without the rest. → whether the list is still the same */
+async function findSources(missing) {
+  const of = result;
+  const { signal } = (saving = new AbortController());
+  drawTop(); // (the button to save rests meanwhile)
+  const far = h("p", { class: "quiet" });
+  const draw = (n) => (far.textContent = `${n} / ${missing.length}`);
+  let n = 0;
+  draw(n);
+  say(t("正在补查没有看过的项目的源码日期，查完就存。"), far, h("button", { type: "button", class: "ghost", onclick: () => saving?.abort() }, t("不等了，现在就存")));
+  const enough = new Promise((r) => [signal, life.signal].forEach((s) => s.addEventListener("abort", r, { once: true })));
+  await Promise.race([enough, each(missing, async (p) => {
+    if (signal.aborted || result !== of) return;
+    await of.source(p);
+    redate(p);
+    draw(++n);
+  })]);
+  saving = null;
+  drawTop();
+  if (result === of) say(null);
+  return result === of;
+}
+
 async function save() {
-  // (asked only for the rows that were seen until now)
-  const missing = tab === "projects" ? chosen().map((c) => c.project).filter((p) => p.last !== undefined && p.changed === undefined) : [];
-  if (missing.length) {
-    const of = result;
-    say(t("正在补查 {n} 个项目的源码日期，查完就存。", { n: missing.length }));
-    await Promise.all(missing.map(of.source));
-    if (result !== of) return; // another search began meanwhile
-    say(null);
-    missing.forEach(redate);
-  }
-  const text = tab === "caches" ? cachesAsCsv(result.caches) : listAsCsv(tab === "projects" ? chosen() : [], tab === "unsure" ? result.unsure : []);
+  // what is listed now, whatever the user turns to while dates are looked for
+  const [which, projects, { unsure, caches }] = [tab, chosen(), result];
+  const missing = which === "projects" ? projects.map((c) => c.project).filter((p) => p.last !== undefined && p.changed === undefined) : [];
+  if (missing.length && !(await findSources(missing))) return; // another search began meanwhile
+  const text = which === "caches" ? cachesAsCsv(caches) : listAsCsv(which === "projects" ? projects : [], which === "unsure" ? unsure : []);
   try {
     if (await sk.files.save({ name: `${t("开发者清理")}.csv`, text })) say(t("存好了。"));
   } catch (e) {

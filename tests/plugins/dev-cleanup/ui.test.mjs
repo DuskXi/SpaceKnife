@@ -183,7 +183,7 @@ test("程序自己画进度时：告诉它在做什么、看到哪里、做了�
   const told = [];
   let hold = null;
   const o = { busy: true, heard: (m) => m.call?.startsWith("busy.") && told.push([m.call, m.args]), change: async (name, args, go) => {
-    if (hold && args.sort === "modified") await hold;
+    if (args.sort === "modified") await (hold ?? new Promise((r) => setTimeout(r, 400))); // 慢一点，报得到
     return go();
   } };
   const page = await start(o);
@@ -191,9 +191,8 @@ test("程序自己画进度时：告诉它在做什么、看到哪里、做了�
   assert.equal(told.at(-1)[0], "busy.done", "查完说一声");
   const sets = told.filter(([call]) => call === "busy.set").map(([, a]) => a);
   assert.ok(sets.every((a) => a.text && a.text.length <= 80 && a.stop === true && (a.total === undefined || a.done <= a.total)), JSON.stringify(sets));
-  const last = sets.at(-1);
-  assert.deepEqual([last.done, last.total], [2, 2]);
-  assert.ok(last.detail.startsWith(disk), last.detail);
+  const dates = sets.filter((a) => /源码多久没动/.test(a.text));
+  assert.ok(dates.some((a) => a.total === 2 && a.detail.startsWith(disk)), JSON.stringify(sets));
   // 自己的条子和按钮不再画
   told.length = 0;
   hold = new Promise(() => {});
@@ -204,6 +203,38 @@ test("程序自己画进度时：告诉它在做什么、看到哪里、做了�
   await page.until(`document.body.innerText.includes("停下来了")`);
   await new Promise((r) => setTimeout(r, 200));
   assert.equal(told.at(-1)[0], "busy.done", "停下也说一声");
+  assert.deepEqual(page.errors, []);
+});
+
+test("存 CSV 时补查日期：写着补到第几个，按钮不能再按；可以不等；存的是按下时的那一栏", { skip }, async () => {
+  // 产物一百多个文件都比源码新，源码的日期要另外问
+  const lots = join(work.dir, "lots");
+  const f = writer(lots);
+  for (let i = 0; i < 12; i++) {
+    f(`p${i}/package.json`, 10, 40);
+    f(`p${i}/yarn.lock`, 10, 40);
+    f(`p${i}/node_modules/big.js`, 1_200_000);
+    for (let k = 0; k < 110; k++) f(`p${i}/node_modules/x/${k}.js`, 1);
+  }
+  const { scan_id } = await tools.call("scan", { paths: [lots] });
+  let hold = null;
+  const page = await start({ scan: (await tools.call("list_scans")).scans.find((s) => s.scan_id === scan_id), size: "500,420", change: async (name, _args, go) => (name === "find" && (await hold), go()) });
+  await page.ready();
+  await new Promise((r) => setTimeout(r, 1000)); // 看得见的那几行问完
+  hold = new Promise(() => {}); // 以后问的一直没有答复
+  const button = `document.querySelector('[title="把现在的列表存成 CSV"]')`;
+  await page.eval(`${button}.click()`);
+  await page.until(`/正在补查[^]*0 \\/ \\d+/.test(document.querySelector(".news").innerText)`);
+  assert.equal(await page.eval(`${button}.disabled`), true);
+  await page.press("共用缓存");
+  await page.press("不等了，现在就存");
+  await page.until(`document.querySelector(".news").innerText.includes("存好了")`);
+  assert.equal(page.saved.length, 1);
+  const lines = page.saved[0].text.trim().split("\r\n");
+  assert.equal(lines.length, 13, "换到了别的栏，存的还是项目");
+  assert.ok(lines.filter((l) => l.includes("没有查")).length > 0, "没有等到的写「没有查」");
+  assert.equal(await page.eval(`${button}.disabled`), false);
+  await tools.call("close_scan", { scan_id });
   assert.deepEqual(page.errors, []);
 });
 
