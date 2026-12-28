@@ -2,11 +2,11 @@
 // the Delete basket, and `reveal(path)`. The same rows are lines of a table where the page is wide and
 // a few lines each where it is narrow (style.css).
 
-import { byKind } from "../core/choose.js";
+import { byKind, DAY } from "../core/choose.js";
 import { ago, date, size, t } from "../core/i18n.js";
 import { NEEDS } from "../core/kinds.js";
-import { nameOf, relative } from "../core/paths.js";
-import { proofText } from "../core/proof.js";
+import { nameOf, relative, way } from "../core/paths.js";
+import { proofText, reasonText } from "../core/words.js";
 import { bar, h, icon, pathButton, pathLine, visible } from "./dom.js";
 
 const LINKS = { worktree: "git 工作树", linked: "git 工作树或子模块" };
@@ -17,17 +17,23 @@ export const shortName = (kind) => t(kind.title).replace(/\s*[（(].*$/, "");
 const tick = (path, name, page) => h("input", { type: "checkbox", "data-path": path, "aria-label": t("选中 {name}", { name: visible(name) }), disabled: page.inBasket(path), checked: page.selected.has(path), onchange: (e) => page.select([path], e.target.checked) });
 const sizeCell = (bytes, largest) => h("span", { class: "size" }, size(bytes), largest && bar(bytes / largest));
 
-/** "5 个月前", as soon as it is known, and what else there is to say about it. */
-export function whenCell(p) {
+/** "5 个月前", as soon as it is known, and what else there is to say about it. In a snapshot, how long ago
+ *  that was tells nothing: there it is the day. */
+export function whenCell(p, snapshot) {
+  const when = (at) => (at > Date.now() + DAY ? t("日期在未来") : snapshot ? date(at) : ago(at));
   // (where the page is narrow there is no head above the column that says what it is)
   const cell = h("div", { class: "when" }, !p.alone && h("span", { class: "quiet narrow" }, t("源码上次改动")));
-  if (p.changed === undefined) cell.append(h("span", { class: "quiet" }, t("正在看…")));
-  else if (p.changed === null) cell.append(h("span", { class: "quiet" }, t("看不出来")));
+  const more = (text, at) => cell.append(h("span", { class: "quiet", title: at && date(at) }, text));
+  if (p.changed === undefined) more(t("正在看…"));
+  else if (p.changed === null) more(t("看不出来"));
   else {
-    cell.append(h("span", { title: date(p.changed) }, ago(p.changed)));
-    if (p.alone) cell.append(h("span", { class: "quiet" }, t("它自己上次写入")));
-    else if (p.around > p.changed && ago(p.around) !== ago(p.changed)) cell.append(h("span", { class: "quiet", title: date(p.around) }, t("仓库里别处：{when}", { when: ago(p.around) })));
+    const own = when(p.changed);
+    cell.append(h("span", { title: date(p.changed) }, own));
+    if (p.alone) more(t("它自己上次写入"));
+    if (p.made > p.changed && when(p.made) !== own) more(t("产物上次写入：{when}", { when: when(p.made) }), p.made);
+    if (p.around > p.changed && when(p.around) !== own) more(t("仓库里别处：{when}", { when: when(p.around) }), p.around);
   }
+  if (p.blind) more(t("有读不到的文件夹，不一定准"));
   return cell;
 }
 
@@ -36,7 +42,7 @@ const facts = (kind, open) =>
   h("details", { class: "facts", open }, h("summary", null, t(kind.title), h("span", { class: "tag" }, t(NEEDS[kind.need]))),
     h("dl", null, [["它是", kind.what], ["怎么重新生成", kind.redo], ["会丢什么", kind.lost], ["大小", kind.size]].filter((x) => x[1]).map(([k, v]) => h("div", null, h("dt", null, t(k)), h("dd", null, t(v))))));
 
-const notes = (item) => item.notes.map((n) => h("p", { class: "warn" }, t(n)));
+const notes = (item) => item.notes.map((n) => h("p", { class: "warn" }, reasonText(n)));
 
 function folderRow(item, project, page) {
   const name = item.path === project ? nameOf(item.path) : relative(item.path, project);
@@ -63,20 +69,19 @@ export function projectRow({ project: p, items, size: sum }, largest, page) {
     h("input", { type: "checkbox", "data-all": true, disabled: !free.length, "aria-label": t("选中 {name} 里的全部 {n} 项", { name: visible(p.name), n: items.length }), onchange: (e) => page.select(free, e.target.checked) }),
     h("div", { class: "title" }, h("div", { class: "line" }, head, p.link && h("span", { class: "tag" }, t(LINKS[p.link])), p.alone && h("span", { class: "tag" }, t("不在项目里"))), pathLine(p.path, t("在视图里定位"), reveal)),
     h("ul", { class: "kinds" }, kinds.map(([kind, bytes]) => h("li", null, h("span", { class: "text", title: t(kind.title) }, shortName(kind)), kinds.length > 1 && h("span", { class: "number" }, size(bytes))))),
-    whenCell(p),
+    whenCell(p, page.snapshot()),
     sizeCell(sum, largest),
     inside);
   show();
-  return Object.assign(row, { all: row.querySelector("[data-all]"), paths: free, project: p });
+  return Object.assign(row, { all: row.querySelector("[data-all]"), paths: free, items, project: p });
 }
 
 export function unsureRow(item, largest, page) {
-  const [why, values] = item.doubt;
-  const name = item.project && item.project !== item.path ? `${nameOf(item.project)}/${relative(item.path, item.project).replaceAll("\\", "/")}` : nameOf(item.path);
+  const name = item.project && item.project !== item.path ? `${nameOf(item.project)}/${way(item.path, item.project)}` : nameOf(item.path);
   return h("li", { class: "doubt" },
     tick(item.path, name, page),
     h("div", { class: "title" }, h("strong", null, visible(name)), pathLine(item.path, t("在视图里定位"), () => page.reveal(item.path))),
-    h("div", { class: "why" }, h("p", null, t(why, values && { name: visible(values.name) })), page.inBasket(item.path) && h("p", { class: "quiet" }, t("已经在删除篮里")), item.kind && [notes(item), facts(item.kind, false)]),
+    h("div", { class: "why" }, h("p", null, reasonText(item.doubt)), page.inBasket(item.path) && h("p", { class: "quiet" }, t("已经在删除篮里")), item.kind && [notes(item), !item.lacks && facts(item.kind, false)]),
     sizeCell(item.size, largest));
 }
 

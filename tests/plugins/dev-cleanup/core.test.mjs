@@ -12,7 +12,7 @@ import { makeTree, workFolder } from "./tree.mjs";
 
 const WEB = "../../../plugins/spaceknife.dev-cleanup/web/core";
 const { look, lastWork, RULED, SMALLEST } = await import(`${WEB}/look.js`);
-const { KINDS } = await import(`${WEB}/kinds.js`);
+const { DOUBTS, KINDS } = await import(`${WEB}/kinds.js`);
 const paths = await import(`${WEB}/paths.js`);
 const { choose, isIdle, byKind, NO_FILTER, DAY } = await import(`${WEB}/choose.js`);
 const { listAsCsv, cachesAsCsv } = await import(`${WEB}/csv.js`);
@@ -43,9 +43,9 @@ after(async () => {
 
 test("每一类都凭旁边或里面的东西认出来", () => {
   const expected = {
-    "code/web-app/node_modules": "node", "code/web-app/.next": "web",
+    "code/web-app/node_modules": "node", "code/web-app/.next": "web", "code/old-app/node_modules": "node",
     "code/rust-tool/target": "rust", "code/rust-tool/.trees/feature/target": "rust", "code/rust-tool/libs/sub/target": "rust", "builds/cargo-out": "rust",
-    "code/py-app/.venv": "venv", "code/py-app/pkg/__pycache__": "pycache", "code/py-list/env": "venv",
+    "code/py-app/.venv": "venv", "code/py-app/pkg/__pycache__": "pycache", "code/py-env/env": "venv",
     "code/cmake-app/build": "cmake", "code/cmake-vs/out/build/x64-Debug": "cmake",
     "code/net/bin": "dotnet", "code/net/obj": "dotnet", "code/unity/Library": "unity", "code/ue/Intermediate": "unreal",
     "code/php/vendor": "vendor", "code/go-app/vendor": "vendor", "code/gradle-app/app/build": "gradle", "code/java/target": "jvm",
@@ -58,18 +58,23 @@ test("每一类都凭旁边或里面的东西认出来", () => {
 
 test("说得出凭什么认的", () => {
   const proof = (path) => result.projects.flatMap((p) => p.items).find((i) => rel(i.path) === path).proof;
-  assert.deepEqual(proof("code/rust-tool/target"), { beside: ["Cargo.toml"] });
+  assert.deepEqual(proof("code/rust-tool/target"), { inside: ["CACHEDIR.TAG"] });
+  assert.deepEqual(proof("code/java/target"), { beside: ["pom.xml"], inside: ["classes"] });
   assert.deepEqual(proof("builds/cargo-out"), { inside: [".rustc_info.json"] });
-  assert.deepEqual(proof("code/unity/Library"), { beside: ["Assets", "ProjectSettings"] });
+  assert.deepEqual(proof("code/unity/Library"), { beside: ["Assets", "ProjectSettings"], inside: ["ArtifactDB"] });
   assert.deepEqual(proof("code/py-app/pkg/__pycache__"), {});
 });
 
 test("没有旁证、但在项目里的，放在「拿不准」里并说明原因", () => {
-  assert.deepEqual(result.unsure.map((i) => rel(i.path)).sort(), ["code/editable/.venv", "code/icons/build", "code/odd/target", "code/web-app/dist", "tools/some-tool"].sort());
+  assert.deepEqual(result.unsure.map((i) => rel(i.path)).sort(), ["code/editable/.venv", "code/icons/build", "code/mixed/target", "code/py-list/env", "code/vs/.vs", "code/odd/target", "code/web-app/dist", "tools/some-tool"].sort());
   for (const i of result.unsure) assert.ok(i.doubt?.[0], i.path);
-  assert.match(unsure("code/odd/target").doubt[0], /Cargo\.toml/);
-  assert.match(unsure("code/editable/.venv").doubt[0], /git 仓库/);
-  assert.equal(unsure("code/editable/.venv").doubt[1].name, paths.separator(disk) === "/" ? "src/mine" : "src\\mine");
+  assert.match(unsure("code/odd/target").doubt[0], /cargo/);
+  const editable = unsure("code/editable/.venv");
+  assert.deepEqual(editable.doubt[1].names, ["src"], "先说里面多了什么");
+  assert.deepEqual(editable.notes, [[DOUBTS.repository, { name: "src/mine" }]]);
+  assert.deepEqual(unsure("code/mixed/target").doubt, [DOUBTS.extra, { names: ["照片"] }]);
+  assert.deepEqual(unsure("code/vs/.vs").doubt, [DOUBTS.yours, { names: ["launch.vs.json"] }]);
+  assert.deepEqual(unsure("code/py-list/env").doubt, [DOUBTS.list]);
   assert.equal(unsure("tools/some-tool").project, null);
 });
 
@@ -101,10 +106,9 @@ test("git 工作树标出来；分不清是不是子模块时也照实说", () =
 
 test("要付出的代价：没有锁文件、没有依赖清单时写出来", () => {
   const notes = (path) => result.projects.flatMap((p) => p.items).find((i) => rel(i.path) === path).notes;
-  assert.match(notes("code/nolock/node_modules")[0], /锁文件/);
+  assert.match(notes("code/nolock/node_modules")[0][0], /锁文件/);
   assert.deepEqual(notes("code/web-app/node_modules"), []);
   assert.deepEqual(notes("mono/packages/a/node_modules"), [], "锁文件在仓库的根上");
-  assert.match(notes("code/py-list/env")[0], /依赖清单/);
   assert.deepEqual(notes("code/py-app/.venv"), []);
 });
 
@@ -133,7 +137,11 @@ test("源码多久没动：不算生成的、git 自己的和里面的工作树"
   const heard = new Set();
   await result.dates((p) => heard.add(p));
   assert.equal(heard.size, result.projects.length);
-  assert.equal(days(project("code/web-app").changed), 200, "node_modules、.next 是刚写的，不算");
+  const web = project("code/web-app");
+  assert.equal(days(web.changed), 200, "node_modules、.next 是刚写的，不算源码的");
+  assert.equal(days(web.made), 0);
+  assert.equal(days(lastWork(web)), 0, "……但刚装过、刚编过，不算很久没动");
+  assert.equal(days(lastWork(project("code/old-app"))), 200);
   assert.equal(days(project("code/rust-tool").changed), 40, "里面的工作树昨天改过，不算");
   assert.equal(days(project("code/rust-tool/.trees/feature").changed), 0);
   assert.equal(days(project("code/x & !y; (z) #1").changed), 90, "名字里有查询语法的字符");
@@ -167,9 +175,9 @@ test("规则认得的名字和内置规则一致", () => {
 
 test("盘、用户文件夹本身不算项目；装好的程序里的不看", () => {
   for (const p of ["C:\\", "~", "C:\\Users", "C:\\Users\\lenny", "/", "/home", "/home/lenny", "/Users/lenny", "/root"]) assert.ok(paths.isTooHigh(p), p);
-  for (const p of ["C:\\src", "~\\app", "C:\\Users\\lenny\\app", "/home/lenny/app", "/srv"]) assert.ok(!paths.isTooHigh(p), p);
-  for (const p of ["C:\\Program Files\\nodejs\\node_modules", "~\\AppData\\Local\\Programs\\x\\node_modules", "/usr/lib/node_modules", "/opt/x/vendor"]) assert.ok(paths.isInstalled(p), p);
-  for (const p of ["D:\\Program Files Backup\\x", "~\\src\\app", "/home/lenny/usr/x"]) assert.ok(!paths.isInstalled(p), p);
+  for (const p of ["C:\\src", "~\\app", "~/app", "C:\\Users\\lenny\\app", "/home/lenny/app", "/srv"]) assert.ok(!paths.isTooHigh(p), p);
+  for (const p of ["C:\\Program Files\\nodejs\\node_modules", "~\\AppData\\Local\\Programs\\x\\node_modules", "/usr/lib/node_modules", "/opt/x/vendor", "~\\.pyenv\\versions\\x", "/home/lenny/.oh-my-zsh/x", "/Users/lenny/Library/Application Support/x/y"]) assert.ok(paths.isInstalled(p), p);
+  for (const p of ["D:\\Program Files Backup\\x", "~\\src\\app", "/home/lenny/usr/x", "/home/lenny/app/.claude/worktrees/x"]) assert.ok(!paths.isInstalled(p), p);
 });
 
 test("路径：上级、相对、写进查询", () => {
@@ -179,9 +187,12 @@ test("路径：上级、相对、写进查询", () => {
   assert.equal(paths.parentOf("/a"), "/");
   assert.equal(paths.parentOf("~\\a"), "~");
   assert.equal(paths.parentOf("~"), null);
-  assert.equal(paths.insideOf("~\\app\\target", "~\\app"), "\\app\\target\\");
-  assert.equal(paths.insideOf("G:\\app\\target", "G:\\"), "\\app\\target\\");
-  assert.equal(paths.insideOf("/a/b c", "/a/b c"), "/b&#32:c/");
+  assert.equal(paths.insideOf("~\\app\\target"), "\\app\\target\\");
+  assert.equal(paths.insideOf("G:\\app"), "G&#58:\\app\\");
+  assert.equal(paths.insideOf("/a/b c"), "/a/b&#32:c/");
+  assert.equal(paths.insideOf("~/we\\ird\n"), "/we&#92:ird&#10:/", "反斜杠在这里是名字的一部分");
+  assert.equal(paths.parentOf("~/we\\ird/x"), "~/we\\ird");
+  assert.equal(paths.isInside("/a/Bin", "/a/B"), false);
 });
 
 const kind = (id) => KINDS.find((k) => k.id === id);
@@ -215,13 +226,13 @@ test("清单存成 CSV：引号、换行、会被当成公式的名字", () => {
   const p = some()[1];
   p.name = '=HYPERLINK("x")';
   p.items[0].path = 'C:\\a, "b"\\target';
-  const doubt = { path: "C:\\odd\\dist", project: "C:\\odd", size: 7, doubt: ["里面还有 git 仓库（{name}）：没有推送的提交和改动会跟着没有。", { name: "x" }] };
+  const doubt = { path: "C:\\odd\\dist", project: "C:\\odd", size: 7, notes: [], doubt: [DOUBTS.repository, { name: "x" }] };
   const csv = listAsCsv(choose([p], NO_FILTER), [doubt]);
   assert.ok(csv.startsWith("\ufeff项目,项目位置,文件夹,"));
   const lines = csv.trimEnd().split("\r\n");
   assert.equal(lines.length, 3);
   assert.ok(lines[1].startsWith(`"'=HYPERLINK(""x"")",C:\\old,"C:\\a, ""b""\\target",`), lines[1]);
-  assert.match(lines[2], /拿不准,里面还有 git 仓库（x）/);
+  assert.match(lines[2], /拿不准,里面还有版本库（x）/);
   assert.match(cachesAsCsv([{ path: "~\\.cargo\\registry", size: 5, cache: { title: "Cargo 的下载缓存", commands: ["a", "b"], text: "x" } }]), /~\\\.cargo\\registry,5,5 B,a ; b,x/);
 });
 

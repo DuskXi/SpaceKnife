@@ -102,7 +102,7 @@ function makeTree(disk) {
   // DC-09　名字重复的路径：项目叫 app，src/app/target 是今天写的源码
   f("app/Cargo.toml", 10, 300);
   f("app/target/CACHEDIR.TAG", 10, 300);
-  big("app/target/a.rlib", 300);
+  big("app/target/debug/a.rlib", 300);
   f("app/src/app/target/new.rs", 10, 0);
 
   // DC-06　一个仓库里 300 天没动的包，仓库今天还在改
@@ -114,7 +114,7 @@ function makeTree(disk) {
   // DC-07　读不到的文件夹
   f("closed/Cargo.toml", 10, 300);
   f("closed/target/CACHEDIR.TAG", 10, 300);
-  big("closed/target/a.rlib", 300);
+  big("closed/target/debug/a.rlib", 300);
   f("closed/src/.keep", 10, 300);
 }
 

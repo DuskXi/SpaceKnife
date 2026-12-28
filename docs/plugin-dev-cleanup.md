@@ -13,41 +13,50 @@
 
 ## 1. 认什么、凭什么认
 
-表在 `web/core/kinds.js`，一行一类。「旁边」是同一个上级里直接有，「里面」是这个文件夹里直接有。
+表在 `web/core/kinds.js`，一行一类。「旁边」是同一个上级里直接有，「里面」是这个文件夹里直接有。**旁边有工程文件还不够，里面也要有这个工具留下的东西**：没有的放到「拿不准」（只有工具才用的名字除外，如 `.next`、`.vs`）。
 
-| 类 | 文件夹 | 凭什么（有一条就行） | 重新生成 |
+| 类 | 文件夹 | 凭什么 | 核对过 |
 |---|---|---|---|
-| node_modules | `node_modules` | 旁边有 `package.json`；或里面有 `.package-lock.json`、`.modules.yaml`、`.yarn-integrity`、`.yarn-state.yml` | 下载 |
-| Rust | `target`，或**任何名字** | 旁边有 `Cargo.toml`；里面有 `.rustc_info.json` 或 `CACHEDIR.TAG`。不叫 `target` 的只凭 `.rustc_info.json`（`CARGO_TARGET_DIR` 指到别处时就是这样） | 编译 |
-| Maven、sbt | `target` | 旁边有 `pom.xml`、`build.sbt` | 编译 |
-| Gradle | `build`、`.gradle` | 旁边有 `build.gradle(.kts)`、`settings.gradle(.kts)` | 编译 |
-| CMake | **任何名字** | 里面有 `CMakeCache.txt` | 编译 |
-| Python 虚拟环境 | **任何名字** | 里面有 `pyvenv.cfg` | 下载 |
-| tox、nox | `.tox`、`.nox` | 旁边有 `tox.ini`、`noxfile.py`、`pyproject.toml`、`setup.cfg` | 下载 |
-| Python 字节码 | `__pycache__` | 名字就够，但要在项目里 | 自动 |
-| 检查和测试工具 | `.mypy_cache`、`.pytest_cache`、`.ruff_cache`、`.parcel-cache`、`.turbo` | 名字就够，但要在项目里 | 自动 |
-| 前端框架 | `.next`、`.nuxt`、`.output`、`.svelte-kit`、`.vite`、`.angular`、`.docusaurus` | 旁边有 `package.json` | 编译 |
-| .NET | `bin`、`obj` | 旁边有 `*.csproj`、`*.fsproj`、`*.vbproj` | 编译 |
-| Visual Studio | `.vs` | 旁边有 `*.sln`、`*.slnx`、`*.csproj`、`*.vcxproj`、`CMakeLists.txt` | 自动 |
-| Unity | `Library` | 旁边同时有 `Assets` 和 `ProjectSettings` | 导入 |
-| Unreal | `Intermediate`、`DerivedDataCache` | 旁边有 `*.uproject` | 编译 |
-| vendor | `vendor` | 旁边有 `composer.json` 并且里面有 `autoload.php`；或旁边有 `go.mod` 并且里面有 `modules.txt` | 下载 |
-| CocoaPods | `Pods` | 旁边有 `Podfile` | 下载 |
-| Swift | `.build` | 旁边有 `Package.swift` | 编译 |
-| Flutter、Dart | `build`、`.dart_tool` | 旁边有 `pubspec.yaml` | 编译 |
-| Zig | `.zig-cache`、`zig-cache` | 旁边有 `build.zig` | 编译 |
+| node_modules | `node_modules` | 旁边有 `package.json`；或里面有 `.package-lock.json`、`.modules.yaml`、`.yarn-integrity`、`.yarn-state.yml` | 名字没有别人用 |
+| Rust | `target`，或**任何名字** | 里面有 `.rustc_info.json`（任何名字都行），或叫 `target`、里面有 `CACHEDIR.TAG`；里面**没有别的东西** | 真的产物十几份 |
+| Maven、sbt | `target` | 旁边有 `pom.xml`，里面有 `classes`、`test-classes`、`maven-status`、`maven-archiver` 之一；旁边有 `build.sbt`，里面有 `scala-*` 或 `streams` | 凭经验，官方文档没有列 |
+| Gradle | `build` | 旁边有 `build.gradle(.kts)`，里面有 `classes`、`test-results`（文档）、`intermediates`、`kotlin`（凭经验）之一。`tmp`、`libs`、`reports` 太常见，不作数 | 一半有文档 |
+| Gradle 的缓存 | `.gradle` | 旁边有 `build.gradle(.kts)`、`settings.gradle(.kts)` | 文档 |
+| CMake | **任何名字** | 里面有 `CMakeCache.txt` 和 `CMakeFiles` | 真的产物 |
+| Python 虚拟环境 | **任何名字** | 里面有 `pyvenv.cfg`，**没有别的东西**；旁边有依赖清单 | 真的（venv、uv） |
+| tox、nox | `.tox`、`.nox` | 旁边有 `tox.ini`、`noxfile.py`、`pyproject.toml`、`setup.cfg` | |
+| Python 字节码 | `__pycache__` | 按名字认，但要在项目里 | |
+| 检查和测试工具 | `.mypy_cache`、`.pytest_cache`、`.ruff_cache`、`.parcel-cache`、`.turbo` | 按名字认，但要在项目里 | |
+| 前端框架 | `.next`、`.nuxt`、`.output`、`.svelte-kit`、`.vite`、`.angular`、`.docusaurus` | 旁边有 `package.json` | |
+| .NET | `bin`、`obj` | 旁边有 `*.csproj`、`*.fsproj`、`*.vbproj`，里面有 `Debug*`、`Release*`、平台名或 `project.assets.json`，**没有别的东西** | 真的产物（SDK 9） |
+| Visual Studio | `.vs` | 旁边有 `*.sln`、`*.slnx`、`*.csproj`、`*.vcxproj`、`CMakeLists.txt`；里面没有手写的 `launch.vs.json`、`tasks.vs.json` | 文档 |
+| Unity | `Library` | 旁边同时有 `Assets` 和 `ProjectSettings`，里面有 `ArtifactDB` 或 `ScriptAssemblies` | 凭经验 |
+| Unreal | `Intermediate` | 旁边有 `*.uproject`，里面有 `Build`、`ProjectFiles`、`CachedAssetRegistry*`、`ShaderAutogen` 之一 | 凭经验 |
+| Unreal 的素材 | `DerivedDataCache` | 旁边有 `*.uproject` | |
+| vendor | `vendor` | 旁边有 `composer.json` 并且里面有 `autoload.php`；或旁边有 `go.mod` 并且里面有 `modules.txt` | |
+| CocoaPods | `Pods` | 旁边有 `Podfile` 并且里面有 `Manifest.lock` | |
+| Swift | `.build` | 旁边有 `Package.swift` | |
+| Flutter | `build` | 旁边有 `pubspec.yaml`，里面有 `flutter_assets`（源码）、`.last_build_id`、`*.dill.track.dill`（凭经验）之一 | 一半有源码 |
+| Dart 的缓存 | `.dart_tool` | 旁边有 `pubspec.yaml` | 源码 |
+| Zig | `.zig-cache`、`zig-cache` | 旁边有 `build.zig` | |
+
+「凭经验」的写错了，结果是真的产物也进「拿不准」，不会反过来。
 
 有了证据还要过这几关：
 
-1. **它自己不是一个项目。** 名字普通的（`target`、`build`、`vendor`、任何名字的那几类……），里面直接有 `.git`、`package.json`、`Cargo.toml`、`CMakeLists.txt`、`requirements.txt` 这些标志，就不列。直接在源码文件夹里跑 `cmake .`、`python -m venv .` 时，证据和源码在同一个文件夹里，靠的就是这一条。
-2. **不在装好的程序里。** `Program Files`、`ProgramData`、`Windows`、`AppData\Local\Programs`、`/usr`、`/opt`、`/Applications` 等不看。
-3. **内置规则说不是的就不是。** 先取 `cleanup_candidates`：落在某个程序、游戏、缓存的整个文件夹里的不列（VS Code 扩展、Steam、Unreal 引擎、临时文件夹、`.cargo/registry`……）；名字是规则认得的、规则却没有给出来的也不列（nvm、npm 全局、Electron 应用解包的 `node_modules`，或者用户自己写了规则要留着的）。
-4. **里面没有别人的 git 仓库。** 有就放到「拿不准」，写明是哪一个。CMake 的 `_deps`、Swift 的 `checkouts`、`repositories` 是工具自己取来的，不算。
-5. **在一个项目里。** 不在项目里的，Rust、CMake 照列（证据够硬，用户常把产物放到别的盘），虚拟环境和 `node_modules` 放到「拿不准」（可能是 pipx、`uv tool` 装的工具），其余不列。
+1. **它自己不是一个项目。** 名字普通的（`target`、`build`、`vendor`、任何名字的那几类……），里面直接有 `.git`、`package.json`、`Cargo.toml`、`CMakeLists.txt`、`requirements.txt` 这些标志，就不列。直接在源码文件夹里跑 `cmake .` 时，证据和源码在同一个文件夹里，靠的就是这一条。
+2. **里面没有别的东西。** Rust、虚拟环境、.NET 的第一层该有什么是固定的，多出来的（`main.py`、`照片`）写出名字，放到「拿不准」。`target` 里不认识的文件夹再往里看一层：里面是 cargo 的东西（自定义的 profile、给别的系统编的）就算 cargo 的。别的几类第一层什么都可能有，管不了这么严，只查第 3 条。
+3. **里面没有别人的项目。** 有 `.git`、`.hg`、`.svn`、`.jj`，或者下一层的文件夹自己有项目标志，放到「拿不准」，写明是哪一个。CMake 的 `_deps`、Swift 的 `checkouts`、`repositories`、Kotlin/JS 的 `build/js` 是工具自己放的，不算；所以 CMake 和 Swift 的「会丢什么」写着直接改过的依赖。
+4. **不在装好的程序里。** `Program Files`、`ProgramData`、`Windows`、`/usr`、`/opt`、`/Applications`，和每个用户的 `AppData`、`Library/Application Support`、`~/.local/share`、`~/.config`、`~/.<程序>`、`.<程序>/extensions`，都不看。
+5. **内置规则说不是的就不是。** 先取 `cleanup_candidates`：落在某个程序、游戏、缓存的整个文件夹里的不列（Steam、Unreal 引擎、临时文件夹、`.cargo/registry`……）；名字是规则认得的、规则却没有给出来的也不列（npm 全局、Electron 应用解包的 `node_modules`，或者用户自己写了规则要留着的）。
+6. **查得到装过什么。** 虚拟环境旁边没有依赖清单的，放到「拿不准」：删了就生不回来。`node_modules` 没有锁文件但有 `package.json` 的照列，写上提醒。
+7. **在一个项目里。** 不在项目里的，Rust、CMake 照列（用户常把产物放到别的盘），虚拟环境和 `node_modules` 放到「拿不准」（可能是 pipx、`uv tool` 装的工具），其余不列。
+
+`/` 分隔路径的系统上，名字按原样比：`Obj` 不是 `obj`。名字里的换行、反斜杠照样是名字的一部分。
 
 ### 拿不准的
 
-在项目里、名叫 `node_modules`、`target`、`build`、`dist`、`out`、`.venv`、`venv`，却没有上面的证据的，另放一栏，每一项写着为什么。`dist` 和 `out` 永远在这一栏：没有办法从名字和位置分出它是中间产物还是要发布的成品。用户仍然可以勾选它们，「选中半年没动的」不会选到它们。
+上面说的那些，加上在项目里、名叫 `node_modules`、`target`、`build`、`dist`、`out`、`.venv`、`venv` 却没有证据的，另放一栏，每一项写着全部理由。`dist` 和 `out` 除非里面有第 1 节的标记，否则永远在这一栏：没有办法从名字和位置分出它是中间产物还是要发布的成品。用户仍然可以勾选它们，「选中半年没动的」不会选到它们。
 
 不在项目里的（用户自己起名叫 `build` 的资料夹）哪里都不列。
 
@@ -55,8 +64,11 @@
 
 - **项目**：往上最近的、直接有项目标志（`.git`、`Cargo.toml`、`package.json`、`*.sln`、`*.uproject`、`ProjectSettings` 等，`kinds.js` 的 `PROJECT`）的文件夹。盘和用户文件夹本身不算，哪怕里面有 `package.json`。它在一个更大的仓库里时，名字写成 `仓库/里面的位置`。
 - **git 工作树**：`.git` 是文件而不是文件夹。子模块也是这样，插件读不到文件内容，靠主仓库的 `.git/worktrees` 里有没有同名的来分；分不出来就写「git 工作树或子模块」。
-- **源码上次改动**：项目里最近改过的文件的修改时间，不算认出来的文件夹、名字特殊的生成物、`.git` 和里面的其他工作树。没有认出来的（包括「拿不准」的）算在内，所以只会显得比实际更近，不会显得更久。
-- **多久没动**（筛选、排序和「选中半年没动的」用的）：项目自己和它所在仓库的，取更近的一个。一个仓库昨天还在改，里面的某个包 300 天没动，不算很久没动。日期看不出来的永远不算久。
+- **三个日期**：源码上次改动（不算产物、版本库自己的数据和里面的其他工作树）；产物上次写入（比源码近时才写）；所在仓库里别处上次写入。
+- **没动多久**（筛选、排序和「选中半年没动的」用的）：**三个里取最近的**。做法是先问「这个项目里最近写过的是哪个文件」，不管它是源码还是产物，所以它不会因为分错了源码和产物而变旧。只有显示的「源码上次改动」要靠分得对。
+- **不知道的永远不算久**：日期没查到、查到一半停了、直接放着的文件夹里有读不到的。更深处读不到的查不出是哪几个，列表下面写明扫描时有几个读不到。
+- **快照**：不给「没动多久」的筛选和快捷按钮，日期写成那一天，不写「几个月前」：快照不说是哪天拍的，之后改没改过不知道。
+- 日期仍然可能**比实际旧**：文件的修改时间是从备份拷回来的、解压时保留的，而且产物也一起拷了过来。试过改用创建时间，不行：换一块盘拷一次，所有项目都变成刚建的。只运行、从不写文件的程序也看不出在用。
 
 ## 3. 怎么找
 
@@ -65,9 +77,12 @@
 1. 搜几次整个扫描（名字、里面有什么、`.csproj` 这类标志文件），不逐个文件夹走；小于 1 MB 的不看，界面上写明。
 2. 每个可能的，取一次上级的列表，需要时再取一次它自己的；同一个文件夹只取一次。
 3. 搜索只给最外层的一个，所以名叫 `build` 却不是产物的文件夹，还要再搜它里面。
-4. 先列出来，再逐个项目查日期。随时可以停；停在查日期时，列表留着。
+4. 名字普通的再搜一次它的下一层有没有项目标志。
+5. 先列出来，再逐个项目查日期，每个一到两次。随时可以停；停在查日期时，列表留着。
 
-每种搜索最多看最大的 4000 个，多了会写明。实测数字见第 7 节。
+单个文件夹取不到（刚被删掉）的跳过，下面写明有几处没有看成；整个查不下去时，其余还在问的一起停。
+
+每种搜索最多看最大的 4000 个，一个文件夹最多看 4000 项，没看全会写明，没看全的文件夹不算认出来。实测数字见第 7 节。
 
 ## 4. 会认错的情形
 
@@ -75,15 +90,18 @@
 
 | 情形 | 结果 | 为什么、有没有别的防线 |
 |---|---|---|
-| 把要留的东西手工放进了 `target`、`bin`、`build` | 多列 | 看不出来。「会丢的」那一行写着这种可能 |
-| `bin`、`vendor`、`Pods`、`Library` 被提交进了仓库 | 多列 | 读不到 `.gitignore`。`vendor`、`Pods` 的说明里写了；git 里提交过的能恢复 |
+| 把要留的东西手工放进了 Maven、Gradle、CMake、Flutter、Unity 的产物里 | 多列 | 这几类第一层什么都可能有，看不出来，除非放的是一个项目或版本库。「会丢什么」那一行写着这种可能 |
+| 把要留的东西放进了 Rust 的 `target/debug` 这种更深的地方，或虚拟环境的 `Lib`、`share` 里 | 多列 | 只看第一层 |
+| 照着工具的样子起了名字：手写的 `build/classes` 旁边正好有 `build.gradle` | 多列 | 看不出来 |
+| `vendor`、`Pods` 被提交进了仓库 | 多列 | 读不到 `.gitignore`。说明里写了；git 里提交过的能恢复 |
 | 依赖的来源已经没有了（私有源关了、包被撤下） | 列得对，但生不回来 | 看不出来。没有锁文件、没有依赖清单时会提醒 |
-| 正在用的：开发服务器正从 `.next`、`target` 里运行 | 多列 | 修改时间近的不会被快捷按钮选到；Windows 上占用的文件本来就删不掉 |
-| 源码里有一个假的 `CMakeCache.txt`、`pyvenv.cfg`、`.rustc_info.json`（下载来的压缩包可以带） | 多列 | 里面有项目标志的不列；没有标志时会列出来，写着「里面有 CMakeCache.txt」 |
-| 文件的修改时间不可信（解压、拷贝、`git checkout` 都会改） | 多久没动不准 | 大多显得更近；从备份拷回来、保留了旧时间的会显得更久 |
+| 正在用的：开发服务器正从 `.next`、`node_modules` 里运行 | 多列 | 最近写过的不会被快捷按钮选到；说明里写着会停。Windows 上占用的文件删不掉，Linux、macOS 上删得掉 |
+| 真的产物，第一层多了我们不知道的东西，或者少了我们以为该有的 | 进「拿不准」 | 宁可这样。遇到了请告诉我们，加进 `kinds.js` |
+| 下载来的压缩包里带着假的标记（`CMakeCache.txt` 和 `CMakeFiles`、`.rustc_info.json`） | 多列 | 里面有项目标志的不列；cargo 的多出别的东西就进「拿不准」；CMake 的会列出来，写着凭什么认的 |
+| 文件的修改时间不可信（解压、拷贝、`git checkout` 都会改） | 多久没动不准 | 见第 2 节 |
 | 两个项目共用一个 `target`（`CARGO_TARGET_DIR`），或者 `node_modules` 装在上级 | 归到最近的上级 | 共用的 `target` 通常不在项目里，日期用它自己上次写入的 |
 | 扫描以后磁盘又变了 | 列的是扫描时的 | 放进删除篮时后端重新核对路径，执行删除之前再核对一次 |
-| 一个文件夹里直接有 4000 个以上的项 | 可能少列、归错项目 | 只看按名字排的前 4000 项 |
+| 一个文件夹里直接有 4000 个以上的项 | 进「拿不准」；是上级时可能归错项目 | 只看按名字排的前 4000 项，页面写明没看全 |
 | 硬链接（pnpm、uv） | 腾出来的比写的少 | 这两类的说明里写了 |
 
 ## 5. 共用的缓存：命令的依据
@@ -118,17 +136,18 @@
 - **它自己删不掉任何东西**，接口里没有。最坏是删除篮里多出最多 200 项不该删的，每一项都标着是这个插件放的，删之前用户要在程序里确认。
 - **放进去的能一次全部取出**（`unstage_own`），用户自己放的不动。
 - **用户要做三步才会删**：勾选、放进删除篮、在程序里确认删除。插件不会替他勾。
-- **骗它的办法**：在下载来的文件夹里放 `CMakeCache.txt` 或 `pyvenv.cfg`，它就可能被列出来。文件夹是用户自己下载的，列出来时写着凭什么认的。它影响不到别的文件夹：证据只看这个文件夹里面和同一个上级里，但**往用户的项目旁边放一个 `Cargo.toml` 的人，能让旁边的 `target` 被认出来**。能往那里写文件的，本来就能直接删它。
-- **文件名里的话对它没有用**：没有模型，名字只当文字显示；看不见的字符和改变文字方向的字符写成 `\u{…}`。写进查询之前逐个字符转义。存成 CSV 时，会被表格软件当成公式的格子前面加 `'`。
+- **骗它的办法**：下载来的文件夹里可以带着 `CMakeCache.txt` 和 `CMakeFiles`，它就会被列出来，写着凭什么认的；那个文件夹是用户自己下载的。它影响不到别的文件夹：旁边放一个 `Cargo.toml` 或 `build.gradle` 没有用，证据要在那个文件夹里面。能往里面写文件的人，本来就能直接删它。
+- **文件名里的话对它没有用**：没有模型，名字只当文字显示；看不见的字符和改变文字方向的字符写成 `\u{…}`。写进查询之前逐个字符转义。存成 CSV 时，会被表格软件当成公式的格子前面加 `'`；名字里有 `;` 的，在用分号分列的 Excel 里可能从中间断开，这个没有挡。
 - **数据出不去**：没有联网权限，也没有用到存储。CSV 存在哪由用户在系统对话框里选。
 
 ## 7. 测试
 
 - `node --test tests/plugins/dev-cleanup/core.test.mjs`：真的扫描引擎扫一棵假项目树（`tree.mjs`），每一类的正例，和这些反例：没有旁证的 `target`、用户自己起名叫 `build` 的资料夹、资料夹里又套着项目、直接在源码里编译的、把虚拟环境建在项目文件夹里的、`build` 里是另一个项目的、没有旁证的 `bin`、`vendor`、`Library`，装好的程序和编辑器扩展里的。先编出 `spaceknife-cli`。
+- `node --test` 跑 `review.test.mjs`、`review-ui.test.mjs`：独立审查的每一条发现一个测试（[plugin-dev-cleanup-review.md](plugin-dev-cleanup-review.md)）。
 - `node tests/plugins/dev-cleanup/run.mjs`：在真的 Electron 和 Tauri 外壳里走一遍，最后核对硬盘上一个文件没少、没有联网请求。
 - `node tests/plugins/dev-cleanup/many.mjs`：大扫描的速度；`run.mjs --many <文件夹>`：同一棵树在真的面板里。
 
-实测（2026-12-28，优化版后端）：31.6 万个文件夹、300 个项目，查找 0.6–1.1 秒，日期 4.3 秒，单次调用最慢 0.4–0.7 秒。面板里因为每秒 30 次调用的限速，约 12 秒列出来，20 秒日期也齐了，期间主界面最慢 42 毫秒有应答，随时能停。135 万项（12 万个文件夹）的真实的盘上查找约 5 秒。
+实测（2026-12-28，优化版后端，300 个项目，产物都比源码新，是日期问得最多的情形）：查找约 1 秒、315 次调用，日期 5 秒、599 次调用，单次最慢 0.6 秒。面板里因为每秒 30 次调用的限速，约 11 秒列出来，再 20 秒日期查齐，期间主界面照常有应答，随时能停。独立审查量过 2500 个项目：约 84 秒列出来，日期还要更久，「选中半年没动的」要等日期查齐才能按。
 
 假项目不能建在系统的临时文件夹里：规则把那里整个当成临时文件，什么都不会列。
 

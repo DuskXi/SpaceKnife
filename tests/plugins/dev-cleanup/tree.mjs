@@ -37,6 +37,10 @@ export function makeTree(root) {
   f("code/web-app/.next/package.json");
   big("code/web-app/dist/app.js", 200);
 
+  f("code/old-app/package.json", 10, 210); // 源码和产物都很久没动
+  f("code/old-app/yarn.lock", 10, 210);
+  big("code/old-app/node_modules/x/x.js", 200);
+
   f("code/rust-tool/Cargo.toml", 10, 40);
   f("code/rust-tool/src/main.rs", 10, 40);
   f("code/rust-tool/.git/HEAD");
@@ -47,11 +51,13 @@ export function makeTree(root) {
   f("code/rust-tool/.trees/feature/.git");
   f("code/rust-tool/.trees/feature/Cargo.toml");
   f("code/rust-tool/.trees/feature/src/main.rs", 10, 1);
+  f("code/rust-tool/.trees/feature/target/.rustc_info.json");
   big("code/rust-tool/.trees/feature/target/debug/b.rlib");
   // 子模块的 .git 也是文件，主仓库的工作树名单里没有它
   f("code/rust-tool/libs/sub/.git", 10, 40);
   f("code/rust-tool/libs/sub/Cargo.toml", 10, 40);
-  big("code/rust-tool/libs/sub/target/debug/c.rlib");
+  f("code/rust-tool/libs/sub/target/CACHEDIR.TAG");
+  big("code/rust-tool/libs/sub/target/x86_64-pc-windows-msvc/debug/c.rlib"); // 给别的系统编的，多一层
   // 不叫 target 的 cargo 产物，不在任何项目里
   f("builds/cargo-out/.rustc_info.json", 10, 100);
   big("builds/cargo-out/debug/d.rlib", 100);
@@ -61,28 +67,32 @@ export function makeTree(root) {
   big("code/py-app/.venv/Lib/site-packages/x.py");
   f("code/py-app/pkg/__init__.py");
   big("code/py-app/pkg/__pycache__/x.pyc");
-  f("code/py-list/.git/HEAD");
-  f("code/py-list/env/pyvenv.cfg"); // 叫 env，旁边没有依赖清单
-  big("code/py-list/env/Lib/x.py");
+  f("code/py-env/.git/HEAD");
+  f("code/py-env/requirements-dev.txt");
+  f("code/py-env/env/pyvenv.cfg"); // 不叫 .venv
+  big("code/py-env/env/Lib/x.py");
 
   f("code/cmake-app/CMakeLists.txt");
   f("code/cmake-app/build/CMakeCache.txt");
+  f("code/cmake-app/build/CMakeFiles/cmake.check_cache");
   big("code/cmake-app/build/a.obj");
   f("code/cmake-app/build/App.sln"); // CMake 自己生成的，不说明这里是项目
   f("code/cmake-app/build/_deps/fmt-src/.git/HEAD"); // CMake 自己取来的仓库
   f("code/cmake-vs/CMakeLists.txt");
   f("code/cmake-vs/out/build/x64-Debug/CMakeCache.txt");
+  f("code/cmake-vs/out/build/x64-Debug/CMakeFiles/cmake.check_cache");
   big("code/cmake-vs/out/build/x64-Debug/a.obj");
 
   f("code/net/App.csproj");
-  big("code/net/bin/App.dll");
-  big("code/net/obj/App.dll");
+  big("code/net/bin/Debug/net9.0/App.dll");
+  f("code/net/obj/project.assets.json");
+  big("code/net/obj/Debug/net9.0/App.dll");
   f("code/unity/Assets/a.cs");
   f("code/unity/ProjectSettings/ProjectVersion.txt");
   f("code/unity/Library/ArtifactDB");
   big("code/unity/Library/x.bin");
   f("code/ue/Game.uproject");
-  big("code/ue/Intermediate/x.obj");
+  big("code/ue/Intermediate/Build/Win64/x.obj");
   big("code/ue/Saved/Autosaves/map.umap");
   f("code/php/composer.json");
   f("code/php/vendor/autoload.php");
@@ -92,8 +102,10 @@ export function makeTree(root) {
   big("code/go-app/vendor/x/x.go");
   f("code/gradle-app/settings.gradle");
   f("code/gradle-app/app/build.gradle");
-  big("code/gradle-app/app/build/app.apk");
+  f("code/gradle-app/app/build/intermediates/x");
+  big("code/gradle-app/app/build/outputs/app.apk");
   f("code/java/pom.xml");
+  f("code/java/target/classes/A.class");
   big("code/java/target/app.jar");
   f("code/nolock/package.json");
   big("code/nolock/node_modules/x/x.js");
@@ -104,7 +116,7 @@ export function makeTree(root) {
   f("mono/pnpm-lock.yaml", 10, 1);
   f("mono/packages/a/package.json", 10, 300);
   f("mono/packages/a/index.js", 10, 300);
-  big("mono/packages/a/node_modules/x/x.js");
+  big("mono/packages/a/node_modules/x/x.js", 300);
 
   f("code/x & !y; (z) #1/package.json", 10, 90);
   f("code/x & !y; (z) #1/a.js", 10, 90);
@@ -115,6 +127,17 @@ export function makeTree(root) {
   big("code/odd/target/x.bin"); // 没有旁证的 target
   f("code/icons/package.json");
   big("code/icons/build/icon.icns");
+  f("code/py-list/.git/HEAD");
+  f("code/py-list/env/pyvenv.cfg"); // 旁边没有依赖清单
+  big("code/py-list/env/Lib/x.py");
+  f("code/vs/App.sln"); // .vs 里有手写的调试设置
+  f("code/vs/.vs/launch.vs.json");
+  big("code/vs/.vs/App/index.db");
+  f("code/mixed/Cargo.toml"); // 真的 target，里面又放了自己的东西
+  f("code/mixed/target/CACHEDIR.TAG");
+  f("code/mixed/target/debug/.cargo-lock");
+  f("code/mixed/target/照片/1.jpg");
+  big("code/mixed/target/debug/a.rlib");
   f("tools/some-tool/pyvenv.cfg"); // 不在项目里的环境：可能是装好的工具
   big("tools/some-tool/Lib/x.py");
   f("code/editable/pyproject.toml");

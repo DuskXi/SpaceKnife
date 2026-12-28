@@ -1,5 +1,8 @@
 // Elements, made without ever reading HTML: every text is a text, whoever wrote it.
 
+import { visible } from "../core/words.js";
+export { visible };
+
 /** `h("button", { class: "x", onclick: f, disabled: true }, "text", child, …)` */
 export function h(tag, props, ...kids) {
   const e = document.createElement(tag);
@@ -37,10 +40,6 @@ export function icon(name, side = 16) {
 
 /** A button with a picture only; its name is what it does. Where the page is wide it has a word too. */
 export const iconButton = (name, label, onclick, props, word) => h("button", { type: "button", class: "icon-btn", title: label, "aria-label": label, onclick, ...props }, icon(name), word && h("span", { class: "word" }, word));
-
-/** A name as it can be shown: what nobody sees, or turns the letters around it, written out
- *  (`\u{202e}`). Otherwise one folder can look like another. */
-export const visible = (name) => name.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, (c) => `\\u{${c.codePointAt(0).toString(16)}}`);
 
 /** A path that is shown in the view on a click; its lines break after a separator first. */
 export const pathButton = (text, title, onclick, props) =>

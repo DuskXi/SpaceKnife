@@ -32,7 +32,9 @@ const page = {
   /** Whether the lists are tables now (style.css has the same width). */
   wide: () => matchMedia("(min-width: 760px)").matches,
   open: new Set(),
-  inBasket: (path) => basket.some((b) => b.path === path || isInside(path, b.path)),
+  // (a group is some small files of a folder, not the folder)
+  inBasket: (path) => basket.some((b) => b.kind !== "group" && (b.path === path || isInside(path, b.path))),
+  snapshot: () => scan?.source === "snapshot",
   select(paths, on) {
     for (const p of paths) on ? selected.add(p) : selected.delete(p);
     drawSelection();
@@ -94,7 +96,7 @@ function drawSide() {
   const kinds = byKind((result?.projects ?? []).flatMap((p) => p.items));
   const orMore = (n) => t("{size} 以上", { size: size(n) });
   fill(ui.side,
-    pick(t("没动多久"), [[0, t("不限时间")], [30, t("30 天以上没动")], [90, t("90 天以上没动")], [180, t("180 天以上没动")]], filter.idle, set("idle")),
+    !page.snapshot() && pick(t("没动多久"), [[0, t("不限时间")], [30, t("30 天以上没动")], [90, t("90 天以上没动")], [180, t("180 天以上没动")]], filter.idle, set("idle")),
     pick(t("大小"), [[0, t("不限大小")], ...[100 << 20, 2 ** 30, 10 * 2 ** 30].map((n) => [n, orMore(n)])], filter.size, set("size")),
     pick(t("排序"), ORDERS.map(([id, text]) => [id, t(text)]), filter.sort, set("sort"), "list-only"),
     pick(t("类别"), [["", t("全部类别")], ...kinds.map(([k, bytes]) => [k.id, shortName(k), size(bytes), bytes / kinds[0][1]])], filter.kind, set("kind")));
@@ -103,7 +105,8 @@ function drawSide() {
 // ------------------------------------------------------------------ the lists
 
 const ORDERS = [["size", "最大的在前"], ["idle", "最久没动的在前"], ["name", "按名字排"]];
-let rows = []; // of the projects listed
+let part = []; // what is listed now, and
+let rows = []; // the rows of the projects in it
 const chosen = () => (result ? choose(result.projects, filter) : []);
 
 const TABS = {
@@ -113,8 +116,8 @@ const TABS = {
     intro(all) {
       const old = all.filter((c) => isIdle(c.project, HALF_A_YEAR)).flatMap((c) => c.items.map((i) => i.path)).filter((p) => !page.inBasket(p));
       return h("div", { class: "intro" },
-        h("p", { class: "sum" }, h("strong", null, size(all.reduce((n, c) => n + c.size, 0))), ` ${t("能重新生成：{n} 个项目里的 {folders} 个文件夹", { n: all.length, folders: all.reduce((n, c) => n + c.items.length, 0) })}`),
-        h("button", { type: "button", class: "ghost", disabled: !dated || !old.length, onclick: () => page.select(old, true) }, t(dated ? "选中半年没动的（{n} 项）" : "选中半年没动的（正在看日期）", { n: old.length })));
+        h("p", { class: "sum" }, h("strong", null, size(all.reduce((n, c) => n + c.size, 0))), ` ${t("由工具生成，一般能重新生成：{n} 个项目里的 {folders} 个文件夹", { n: all.length, folders: all.reduce((n, c) => n + c.items.length, 0) })}`),
+        !page.snapshot() && h("button", { type: "button", class: "ghost", title: t("源码、工具生成的东西和所在的仓库，都半年以上没有写过"), disabled: !dated || !old.length, onclick: () => page.select(old, true) }, t(dated ? "选中半年没动的（{n} 项）" : "选中半年没动的（正在看日期）", { n: old.length })));
     },
     head: () => {
       const by = (sort, text, className) => h("button", { type: "button", class: className, "aria-pressed": String(filter.sort === sort), onclick: () => ((filter.sort = sort), drawSide(), drawList(), ui.list.querySelector(".cols [aria-pressed=true]").focus()) }, t(text), filter.sort === sort && icon("down"));
@@ -130,7 +133,7 @@ function drawList() {
   if (!result) return fill(ui.list), drawSelection();
   const { none, row, intro, head } = TABS[tab];
   const all = tab === "projects" ? chosen() : [...result[tab]].sort((a, b) => b.size - a.size);
-  const part = all.slice(0, shown);
+  part = all.slice(0, shown);
   const largest = Math.max(...all.map((x) => x.size));
   const list = part.map((x) => row(x, largest, page));
   rows = tab === "projects" ? list : [];
@@ -152,18 +155,21 @@ function drawSelection() {
     all.indeterminate = n > 0 && n < paths.length;
   }
   const items = result ? [...result.projects.flatMap((p) => p.items), ...result.unsure].filter((i) => selected.has(i.path)) : [];
-  const listed = new Set([...chosen().flatMap((c) => c.items), ...(result?.unsure ?? [])]);
-  const hidden = items.filter((i) => !listed.has(i)).length;
+  // what can be seen now: folders of a project that isn't unfolded show in its box
+  const seen = new Set([...rows.flatMap((r) => r.items), ...(tab === "unsure" ? part : [])].map((i) => i.path));
+  const hidden = items.filter((i) => !seen.has(i.path)).length;
   const mine = basket.filter((b) => b.mine).length;
-  const many = items.length + mine > MOST_IN_BASKET;
+  const room = Math.max(0, MOST_IN_BASKET - mine);
+  const many = items.length > room;
+  const now = many ? [...items].sort((a, b) => b.size - a.size).slice(0, room) : items;
   ui.foot.hidden = !result || tab === "caches";
   fill(ui.foot,
     h("div", { class: "chosen" },
       h("p", { role: "status" }, items.length ? h("strong", null, t("选了 {n} 项，{size}", { n: items.length, size: size(items.reduce((n, i) => n + i.size, 0)) })) : t("还没有选"), items.length > 0 && h("button", { type: "button", class: "link", onclick: () => page.select([...selected], false) }, t("全部不选"))),
-      hidden > 0 && h("p", { class: "quiet" }, t("其中 {n} 项被筛掉了，列表里看不见", { n: hidden })),
-      many ? h("p", { class: "warn" }, t("一个插件最多往删除篮里放 {n} 项，已经放了 {mine} 项：先少选一些。", { n: MOST_IN_BASKET, mine })) : h("p", { class: "quiet" }, t("放进去还不会删。去删除篮里看一遍，由你决定删不删。")),
+      hidden > 0 && h("p", { class: "quiet" }, t("其中 {n} 项现在看不见：在另一栏、被筛掉了，或者还没有显示出来", { n: hidden })),
+      many ? h("p", { class: "warn" }, t("一个插件最多往删除篮里放 {n} 项，已经放了 {mine} 项。", { n: MOST_IN_BASKET, mine })) : h("p", { class: "quiet" }, t("放进去还不会删。去删除篮里看一遍，由你决定删不删。")),
       mine > 0 && h("p", { class: "quiet" }, t("删除篮里有 {n} 项是从这里放进去的", { n: mine }), h("button", { type: "button", class: "link", onclick: takeOut }, t("全部取出")))),
-    h("button", { type: "button", class: "primary", disabled: !items.length || many, onclick: () => stage(items) }, icon("basket"), t("放进删除篮")));
+    h("button", { type: "button", class: "primary", disabled: !now.length, onclick: () => stage(now) }, icon("basket"), many && room ? t("先放最大的 {n} 项", { n: room }) : t("放进删除篮")));
 }
 
 // ------------------------------------------------------------------ what it does
@@ -183,6 +189,7 @@ async function start(where) {
     context = await sk.context();
     scan = await finishedScan(signal);
     if (!scan) return;
+    if (page.snapshot()) filter.idle = 0;
     const step = ({ what, done, total }) => {
       if (signal.aborted) return;
       const texts = { find: "正在扫描结果里找…", check: "正在看旁边和里面有什么：{done} / {total}", dates: "正在看源码多久没动：{done} / {total}" };
@@ -195,13 +202,15 @@ async function start(where) {
     const failed = await readDates();
     if (working !== mine) return;
     dated = true;
-    const { cut } = result;
+    const found = result;
     notes = () =>
       [
+        found.missed > 0 && t("有 {n} 处没有看成（可能刚被删掉）：和它们有关的不一定全。", { n: found.missed }),
+        scan.unreadable_folders > 0 && t("扫描时有 {n} 个文件夹读不到，里面有什么、什么时候改的都不知道。", { n: scan.unreadable_folders }),
         failed && t("有的日期没有看成：{why}", { why: signal.aborted ? t("停下来了。") : failed.message }),
-        cut && t("符合的太多，只看了最大的一部分。选一个小一点的文件夹再查，会更全。"),
+        found.cut && t("符合的太多，只看了最大的一部分。选一个小一点的文件夹再查，会更全。"),
         scan.state !== "done" && t("这次扫描没有扫完，没扫到的地方不在这里。"),
-        scan.source === "snapshot" && t("这是一个快照：写的是那时候的情况，现在可能不一样了。"),
+        page.snapshot() && t("这是一个快照：写的是那时候的情况，现在可能不一样了，所以不按多久没动来挑。"),
         t("小于 {size} 的没有列出。只看了名字、位置、大小和时间，没有读文件内容。", { size: size(SMALLEST) }),
       ].filter(Boolean);
     drawList();
@@ -223,7 +232,7 @@ async function readDates() {
   try {
     await result.dates((p) => {
       const row = rows.find((r) => r.project === p);
-      row?.querySelector(".when").replaceWith(whenCell(p));
+      row?.querySelector(".when").replaceWith(whenCell(p, page.snapshot()));
     });
   } catch (e) {
     for (const p of result?.projects ?? []) p.changed ??= null;
@@ -269,11 +278,12 @@ async function stage(items) {
   try {
     const r = await sk.tools.call("stage_for_deletion", { scan_id: scan.scan_id, paths: items.map((i) => i.path) });
     if (r.basket) basket = r.basket.items;
-    selected.clear();
+    for (const i of items) selected.delete(i.path);
     drawList();
+    const covered = (r.merged ?? 0) + (r.already_covered ?? 0);
     const why = [...(r.refused ?? []).map((x) => [x.path, x.reason]), ...(r.not_in_scan ?? []).map((p) => [p, t("已经不在扫描里了")])];
     say(
-      t("放进删除篮 {n} 项。去那里看一遍，再决定删不删。", { n: items.length - why.length }),
+      [t("放进删除篮 {n} 项。去那里看一遍，再决定删不删。", { n: r.added ?? 0 }), covered > 0 && t("另有 {n} 项已经在删除篮里了。", { n: covered })].filter(Boolean).join(" "),
       why.length > 0 && h("details", { open: true }, h("summary", null, t("{n} 项没有放进去", { n: why.length })), h("ul", null, why.map(([path, reason]) => h("li", null, h("code", null, visible(path)), ` ${reason}`)))),
     );
   } catch (e) {

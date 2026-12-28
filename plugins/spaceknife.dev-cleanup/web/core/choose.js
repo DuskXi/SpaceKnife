@@ -5,7 +5,8 @@ import { lastWork } from "./look.js";
 export const DAY = 86_400_000;
 export const NO_FILTER = { idle: 0, kind: "", size: 0, sort: "size" };
 
-/** Whether a project has not been worked on for some days. One whose dates aren't known never has. */
+/** Whether nothing was written in a project for some days: neither its sources, nor what tools made in
+ *  it, nor the repository around it. One whose dates aren't known never counts as such. */
 export const isIdle = (p, days, now = Date.now()) => lastWork(p) !== null && now - lastWork(p) >= days * DAY;
 
 /** The projects a filter lets through, with those of their folders it does; largest first, or longest

@@ -115,16 +115,16 @@ const STEPS = {
 
   async 筛选和半年没动的() {
     await set("没动多久", "180");
-    check((await names()).join() === "web-app", `180 天以上：${(await names()).join("、")}（mono/packages/a 的仓库昨天还在改，不算）`);
+    check((await names()).join() === "old-app", `180 天以上：${(await names()).join("、")}（web-app 的产物是刚写的，mono/packages/a 的仓库昨天还在改，都不算）`);
     await set("没动多久", "0");
     await set("类别", "rust");
     const rust = await names();
     check(rust.length === 4 && rust.includes("cargo-out"), `只看 Rust：${rust.join("、")}`);
     await set("类别", "");
     await ui.click("选中半年没动的");
-    check(/选了 2 项/.test(await foot()), `快捷选择：${(await foot()).split("\n")[0]}`);
+    check(/选了 1 项/.test(await foot()), `快捷选择：${(await foot()).split("\n")[0]}`);
     await set("类别", "rust");
-    check((await foot()).includes("2 项被筛掉了"), "选中的被筛掉时，下面写明");
+    check((await foot()).includes("其中 1 项现在看不见"), "选中的被筛掉时，下面写明");
     await set("类别", "");
     await shot("04-半年没动的");
     await ui.click("全部不选");
@@ -165,10 +165,27 @@ const STEPS = {
     check(true, "取出来的可以再勾、再放");
   },
 
+  async 用户自己也在往里放() {
+    // 真的删除篮：上级已经由用户放进去的，不说成新放的（DC-14）。一组小文件（DC-13）只能从视图的方块
+    // 放进去，在 review-ui.test.mjs 里用模拟的删除篮测
+    const { scan_id } = (await app.backend.call("scan.list")).scans[0];
+    const node = async (...path) => (await app.backend.call("tree.find", { scan_id, path: under(...path) })).node.id;
+    await openProject("old-app");
+    await ui.click(`[data-path=${JSON.stringify(under("code", "old-app", "node_modules"))}]`);
+    await app.backend.call("basket.add", { scan_id, nodes: [await node("code", "old-app")] });
+    await ui.click("放进删除篮");
+    await until(() => ui.has("放进删除篮 0 项"), "说放进了几项");
+    check(await ui.has("另有 1 项已经在删除篮里了"), "上级已经由用户放进去：说清楚这次没有新放的");
+    const mine = (await basket()).filter((i) => i.path === under("code", "old-app"));
+    await app.backend.call("basket.remove", { ids: mine.map((i) => i.id) });
+    await ui.eval(`dispatchEvent(new Event("focus"))`);
+    await sleep(500);
+  },
+
   async 拿不准和共用缓存() {
     await ui.click("拿不准");
     const text = await ui.text(".list");
-    check(["odd", "Cargo.toml、pom.xml", "git 仓库（src\\mine）", "pipx"].every((x) => text.includes(x)), "拿不准的说明了原因");
+    check(["odd", "没有看到 cargo、Maven 或 sbt 留下的东西", "版本库（src/mine）", "照片", "手写的 launch.vs.json", "旁边没有依赖清单", "pipx"].every((x) => text.includes(x)), "拿不准的说明了原因");
     await shot("06-拿不准");
     await ui.click("共用缓存");
     const caches = await ui.text(".list");
@@ -235,7 +252,7 @@ const STEPS = {
     await until(async () => (await ui.eval(`document.querySelector(".top select").value`)) === at.selected && ui.has("没有找到，或者都被筛掉了"), "只看选中的");
     check(true, `命令「在这里找」：只看 ${at.selected}`);
     await app.backend.call("plugin.command", { view, command: "whole" });
-    await until(async () => (await names()).length === 20, "看整个扫描");
+    await until(async () => (await names()).length === 21, "看整个扫描");
     check(true, "命令「找能重新生成的开发文件」：看整个扫描");
     // 面板关着时，从命令面板选：打开面板的那个命令不能丢
     ui.close();
@@ -243,7 +260,7 @@ const STEPS = {
     await sleep(600);
     await palette("看当前文件夹");
     ui = await app.panel(ID);
-    await until(async () => (await ui.eval(`document.querySelector(".top select").value`)) === at.folder && (await names()).length === 20, "打开就只看当前文件夹");
+    await until(async () => (await ui.eval(`document.querySelector(".top select").value`)) === at.folder && (await names()).length === 21, "打开就只看当前文件夹");
     check(true, "从命令面板打开：命令没有丢");
   },
 };
