@@ -111,6 +111,47 @@ function makeTree(disk) {
   f("mono/packages/a/package.json", 10, 300);
   big("mono/packages/a/node_modules/x/x.js", 300);
 
+  // DC-24　.NET：平台名、Release 开头的不一定是产物
+  f("native/Site.csproj", 10, 300);
+  big("native/bin/x64/VendorSdk.dll", 300); // 第三方的原生 DLL 常按平台手放成这样
+  big("native/bin/x86/VendorSdk.dll", 300);
+  f("shipped/App.csproj", 10, 300);
+  big("shipped/bin/Release-v1.2.zip", 300); // 存着的发布包：是文件，不是文件夹
+  f("shipped2/App.csproj", 10, 300);
+  big("shipped2/bin/Releases/v1.0/setup.exe", 300);
+  f("platform/App.csproj", 10, 300); // 对照：指定了平台时，产物真的在这一层下面
+  big("platform/bin/x64/Debug/net9.0/App.dll", 300);
+
+  // DC-26　target 里自己存的发布包，下面正好有个 release
+  f("kept/Cargo.toml", 10, 300);
+  f("kept/target/CACHEDIR.TAG", 10, 300);
+  big("kept/target/debug/a.rlib", 300);
+  big("kept/target/已发布/release/v1.0-setup.exe", 300);
+  // 对照：真的 cargo 给别的系统编的、另一个 profile
+  f("cross/Cargo.toml", 10, 300);
+  f("cross/target/CACHEDIR.TAG", 10, 300);
+  f("cross/target/aarch64-apple-darwin/CACHEDIR.TAG", 10, 300);
+  big("cross/target/aarch64-apple-darwin/debug/a.rlib", 300);
+  f("cross/target/dist/.cargo-lock", 10, 300);
+  big("cross/target/dist/deps/a.rlib", 300);
+
+  // DC-27　.output 不是只有 Nuxt 才用
+  f("study/package.json", 10, 300);
+  big("study/.output/实验结果/1.csv", 300);
+  f("nuxt/package.json", 10, 300);
+  f("nuxt/.output/nitro.json", 10, 300);
+  big("nuxt/.output/server/index.mjs", 300);
+
+  // DC-25　查不成的
+  f("sln/App.sln", 10, 300);
+  big("sln/.vs/App/v17/Browse.VC.db", 300);
+  f("sln/.vs/launch.vs.json", 500, 300);
+  f("svc2/CMakeLists.txt", 10, 300);
+  f("svc2/build/CMakeCache.txt", 10, 300);
+  f("svc2/build/CMakeFiles/x", 10, 300);
+  big("svc2/build/a.obj", 300);
+  f("svc2/build/notes-app/package.json", 10, 300);
+
   // DC-07　读不到的文件夹
   f("closed/Cargo.toml", 10, 300);
   f("closed/target/CACHEDIR.TAG", 10, 300);
@@ -183,6 +224,33 @@ test("DC-10 区分大小写的系统上，Bin 不是 bin，Obj 不是 obj", asyn
   const m = (...names) => new Map(names.map((n) => [n.toLowerCase(), { name: n }]));
   const list = async (path) => (path === "/home/lenny/net" ? m("App.csproj", "Bin", "Obj") : m("车.obj"));
   for (const path of ["/home/lenny/net/Bin", "/home/lenny/net/Obj"]) assert.ok(!(await recognise(path, list))?.kind, path);
+});
+
+test("DC-24 .NET 的 bin：平台名、Release 开头的文件和文件夹，单凭它们不算认出来", () => {
+  assert.ok(sure("platform/bin"), "对照：x64 下面有 Debug 的是产物");
+  for (const path of ["native/bin", "shipped/bin", "shipped2/bin"]) assert.equal(sure(path), undefined, path);
+});
+
+test("DC-25 查不成的不能当成没有", async () => {
+  const failing = (when) => look({ tools: { call: async (name, args, o) => {
+    if (when(name, args)) throw new Error("not in the scan");
+    return tools.call(name, args, o);
+  } }, scan });
+  // 查「里面有没有别的项目」时失败；.vs 列不出来
+  const a = await failing((name, args) => name === "find" && args.path === join(disk, "svc2", "build") && /package\.json/.test(args.query));
+  assert.equal(sure("svc2/build", a), undefined, "里面有没有别的项目没有查成，却当成没有");
+  const b = await failing((name, args) => name === "list_children" && args.path === join(disk, "sln", ".vs"));
+  assert.equal(sure("sln/.vs", b), undefined, "没有看到里面有什么，却当成没有手写的设置");
+});
+
+test("DC-26 target 里不认识的文件夹，要有 cargo 自己的标记才算 cargo 的", () => {
+  assert.ok(sure("cross/target"), "对照：给别的系统编的、另一个 profile，都有标记");
+  assert.equal(sure("kept/target"), undefined, "已发布/release 里是存着的安装包");
+});
+
+test("DC-27 .output 里要有 Nuxt（Nitro）的东西才算", () => {
+  assert.ok(sure("nuxt/.output"));
+  assert.equal(sure("study/.output"), undefined, "里面是实验结果");
 });
 
 // -------------------------------------------------------------------- 多久没动
