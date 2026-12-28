@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
-use sk_core::plugins::page::{Addresses, BRIDGE, SCHEME};
+use sk_core::plugins::page::{Addresses, BRIDGE, CHECK, CHECK_HOST, CHECK_ID, SCHEME};
 use sk_server::app::Server;
 use sk_server::plugins::{End, View as Plugin};
 use tauri::{AppHandle, Manager, WebviewWindow};
@@ -54,11 +54,60 @@ struct Shown {
     id: String,
     view: wry::WebView,
     /// the page was let in: everything that keeps it from the rest is in place
-    loaded: std::cell::Cell<bool>,
+    loaded: Arc<AtomicBool>,
+    /// what the check listens on, and the page to load after it
+    check: RefCell<Option<(Bait, String)>>,
     // after the view: it has to outlive it
     _context: wry::WebContext,
-    #[cfg(target_os = "linux")]
-    pid: Option<i32>,
+}
+
+/// The web view the walls were tried with and held (its version: WebView2 updates itself).
+static CHECKED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Two ports of this computer where nothing may arrive from a plugin's view. The system keeps what
+/// arrives until it is looked for.
+struct Bait {
+    tcp: std::net::TcpListener,
+    udp: std::net::UdpSocket,
+}
+
+impl Bait {
+    fn new() -> std::io::Result<Bait> {
+        let b = Bait {
+            tcp: std::net::TcpListener::bind(("127.0.0.1", 0))?,
+            udp: std::net::UdpSocket::bind(("127.0.0.1", 0))?,
+        };
+        b.tcp.set_nonblocking(true)?;
+        b.udp.set_nonblocking(true)?;
+        Ok(b)
+    }
+
+    /// `tcp-udp`, for the page that tries them.
+    fn ports(&self) -> std::io::Result<String> {
+        let (t, u) = (self.tcp.local_addr()?, self.udp.local_addr()?);
+        Ok(format!("{}-{}", t.port(), u.port()))
+    }
+
+    fn touched(&self) -> bool {
+        use std::io::Read as _;
+        while let Ok((mut s, _)) = self.tcp.accept() {
+            // WebKit's preconnects get through on macOS, with nothing in them (docs/plugins.md,
+            // section 1)
+            if cfg!(not(target_os = "macos")) {
+                return true;
+            }
+            let _ = s.set_nonblocking(true);
+            if matches!(s.read(&mut [0; 1]), Ok(n) if n > 0) {
+                return true;
+            }
+        }
+        self.udp.recv_from(&mut [0; 16]).is_ok()
+    }
+}
+
+/// A build for the tests can be told to leave the walls out, to see that the check says so.
+fn leaky() -> bool {
+    cfg!(feature = "probe") && std::env::var_os("SPACEKNIFE_PROBE_LEAK").is_some()
 }
 
 thread_local! {
@@ -184,6 +233,7 @@ pub fn plugin_focus(window: WebviewWindow, plugin: bool) {
 pub fn click() {
     SHOWN.with(|v| {
         if let Some(v) = v.borrow().as_ref() {
+            let _ = v.view.focus(); // a click made up for the page doesn't bring the keyboard
             platform::click(v);
         }
     });
@@ -247,11 +297,19 @@ fn make(
     let (s, id) = (server.clone(), plugin.id.clone());
     let flooded = AtomicBool::new(false);
     let second = RefCell::new((Instant::now(), 0usize, 0usize));
+    let loaded = Arc::new(AtomicBool::new(false));
+    let (let_in, app) = (loaded.clone(), window.app_handle().clone());
     let ipc = move |request: http::Request<String>| {
         if flooded.load(Ordering::Relaxed) {
             return;
         }
         let text = request.into_body();
+        if !let_in.load(Ordering::Relaxed) {
+            if text == "checked" {
+                after_check(&app, &s, &id);
+            }
+            return;
+        }
         let over = {
             let mut w = second.borrow_mut();
             if w.0.elapsed() >= Duration::from_secs(1) {
@@ -275,8 +333,19 @@ fn make(
     let (page, other) = (plugin.page.clone(), plugin.page.clone());
     let own = Addresses::Scheme.base(&plugin.plugin);
     let (d1, d2, d3, d4) = (deny.clone(), deny.clone(), deny.clone(), deny);
+    let check = Addresses::tauri().base(CHECK_ID);
+    let check_own = Addresses::Scheme.base(CHECK_ID);
+    let (in1, in2) = (loaded.clone(), loaded.clone());
     let builder = wry::WebViewBuilder::new_with_web_context(&mut context)
         .with_custom_protocol(SCHEME.into(), move |_, request| {
+            if request.uri().host() == Some(CHECK_HOST) {
+                let there = !in1.load(Ordering::Relaxed);
+                return http::Response::builder()
+                    .status(if there { 200 } else { 404 })
+                    .header("content-type", "text/html; charset=utf-8")
+                    .body(if there { CHECK } else { "" }.as_bytes().into())
+                    .unwrap_or_default();
+            }
             let a = page.answer(request.method().as_str(), request.uri().path());
             let mut r = http::Response::builder().status(a.status);
             for (k, v) in a.headers {
@@ -286,7 +355,9 @@ fn make(
         })
         .with_ipc_handler(ipc)
         .with_navigation_handler(move |url| {
-            let ok = other.owns(&url) || url.starts_with(&own);
+            let checks = !in2.load(Ordering::Relaxed)
+                && (url.starts_with(&check) || url.starts_with(&check_own));
+            let ok = other.owns(&url) || url.starts_with(&own) || checks;
             if !ok {
                 d1("going somewhere else");
             }
@@ -323,10 +394,9 @@ fn make(
         *v.borrow_mut() = Some(Shown {
             id: plugin.id.clone(),
             view,
-            loaded: false.into(),
+            loaded,
+            check: RefCell::new(None),
             _context: context,
-            #[cfg(target_os = "linux")]
-            pid: None,
         });
     });
     let (app, s, id) = (
@@ -338,7 +408,7 @@ fn make(
         tokio::time::sleep(READY_WITHIN).await;
         let _ = app.run_on_main_thread(move || {
             with(&id, |v| {
-                if !v.loaded.get() {
+                if !v.loaded.load(Ordering::Relaxed) {
                     tracing::error!("plugin view: not closed off within {READY_WITHIN:?}");
                     ended(&s, &id, End::Failed);
                 }
@@ -374,14 +444,56 @@ fn watch_memory(app: AppHandle, server: Arc<Server>, view: String) {
     });
 }
 
-/// `load` once everything that keeps the page in is in place.
+/// `load` once everything that keeps the page in is in place: the page, or first the program's own
+/// that tries whether it holds ([`after_check`]).
 fn load_now(id: &str, url: &str) -> Result<(), Box<dyn std::error::Error>> {
     let mut r = Ok(());
     with(id, |v| {
-        v.loaded.set(true);
-        r = v.view.load_url(url);
+        let held = CHECKED.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        r = if held == Some(platform::version(v)) {
+            v.loaded.store(true, Ordering::Relaxed);
+            v.view.load_url(url).map_err(Into::into)
+        } else {
+            try_walls(v, url)
+        };
     });
-    r.map_err(Into::into)
+    r
+}
+
+fn try_walls(v: &Shown, url: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let bait = Bait::new()?;
+    let at = format!("{}#{}", Addresses::tauri().base(CHECK_ID), bait.ports()?);
+    *v.check.borrow_mut() = Some((bait, url.to_owned()));
+    Ok(v.view.load_url(&at)?)
+}
+
+/// The program's page has tried everything: a moment later, for what is still on its way, either
+/// the plugin's is loaded or, when anything arrived, the view goes.
+fn after_check(app: &AppHandle, server: &Arc<Server>, id: &str) {
+    let (app, server, id) = (app.clone(), server.clone(), id.to_owned());
+    server.rt.clone().spawn(async move {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let _ = app.run_on_main_thread(move || {
+            with(&id, |v| {
+                let Some((bait, url)) = v.check.borrow_mut().take() else {
+                    return;
+                };
+                if bait.touched() {
+                    tracing::error!(
+                        "plugin view: a page reached this computer's ports: not opened"
+                    );
+                    ended(&server, &id, End::Exposed);
+                    return;
+                }
+                *CHECKED.lock().unwrap_or_else(|e| e.into_inner()) = Some(platform::version(v));
+                v.loaded.store(true, Ordering::Relaxed);
+                if let Err(e) = v.view.load_url(&url) {
+                    tracing::error!("plugin view: {e}");
+                    ended(&server, &id, End::Failed);
+                }
+            });
+        });
+    });
 }
 
 #[cfg(windows)]

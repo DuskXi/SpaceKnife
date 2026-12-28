@@ -67,18 +67,23 @@ pub fn build(
             .map(|p| (p.0, private(p.0)))
             .collect()
     });
-    let view = builder
-        // what slips past the policy goes to a proxy where nobody listens
-        .with_proxy_config(wry::ProxyConfig::Http(wry::ProxyEndpoint {
-            host: "127.0.0.1".into(),
-            port: "1".into(),
-        }))
-        .build_gtk(&layer)?;
+    // what slips past the policy goes to a proxy where nobody listens
+    let nowhere = wry::ProxyConfig::Http(wry::ProxyEndpoint {
+        host: "127.0.0.1".into(),
+        port: "1".into(),
+    });
+    let builder = if super::leaky() {
+        builder
+    } else {
+        builder.with_proxy_config(nowhere)
+    };
+    let view = builder.build_gtk(&layer)?;
     let web = view.webview();
     if let Some(s) = WebViewExt::settings(&web) {
         // some distributions build it in
         s.set_enable_webrtc(false);
         s.set_enable_media_stream(false);
+        s.set_enable_fullscreen(false);
     }
     web.connect_enter_fullscreen(|_| true);
     web.connect_permission_request(|_, r| {
@@ -103,6 +108,11 @@ pub fn build(
 
 pub fn load(_server: &Arc<Server>, id: &str, url: String) -> Result<()> {
     super::load_now(id, &url)
+}
+
+/// The library in this process: the same until the program ends.
+pub fn version(_shown: &Shown) -> String {
+    String::new()
 }
 
 pub fn place(view: &wry::WebView, place: Place) {

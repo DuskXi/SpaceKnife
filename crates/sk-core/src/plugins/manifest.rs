@@ -146,6 +146,8 @@ pub struct Endpoint {
     /// fixed by the author; "": the user types it
     pub url: String,
     pub placeholder: String,
+    /// the request headers the plugin sets itself there, besides [`PLAIN_HEADERS`]; lower case
+    pub headers: Vec<String>,
 }
 
 /// A key the user types into the program; the plugin never sees it.
@@ -379,6 +381,8 @@ struct RawEndpoint {
     #[serde(default)]
     placeholder: String,
     #[serde(default)]
+    headers: Vec<String>,
+    #[serde(default)]
     i18n: RawI18n,
 }
 
@@ -460,8 +464,12 @@ static LANG: LazyLock<Regex> =
 static HEADER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z][A-Za-z0-9-]{0,63}$").unwrap());
 
-/// Request headers a plugin may not name for a key: they steer the connection or say who asks.
-const RESERVED_HEADERS: [&str; 17] = [
+/// Request headers a plugin may set without saying so in its manifest.
+pub const PLAIN_HEADERS: [&str; 3] = ["accept", "accept-language", "content-type"];
+
+/// Request headers a plugin may not name: they steer the connection, say who asks, or have some
+/// servers take the request for another path or method.
+const RESERVED_HEADERS: [&str; 28] = [
     "host",
     "cookie",
     "cookie2",
@@ -479,16 +487,27 @@ const RESERVED_HEADERS: [&str; 17] = [
     "via",
     "accept-encoding",
     "user-agent",
+    "forwarded",
+    "client-ip",
+    "true-client-ip",
+    "x-real-ip",
+    "x-original-url",
+    "x-original-method",
+    "x-original-host",
+    "x-rewrite-url",
+    "x-http-method",
+    "x-http-method-override",
+    "x-method-override",
 ];
 
-/// Whether a plugin may name this request header (for a key, or set it itself): none of those that
-/// steer the connection or say who asks.
+/// Whether a plugin may name this request header in its manifest (for a key, or to set it itself).
 pub fn header_ok(name: &str) -> bool {
     let low = name.to_ascii_lowercase();
     HEADER.is_match(name)
         && !RESERVED_HEADERS.contains(&low.as_str())
         && !low.starts_with("proxy-")
         && !low.starts_with("sec-")
+        && !low.starts_with("x-forwarded-")
 }
 
 /// Whether `id` can be a plugin's: lower-case letters, digits, `-`, at least one `.`; it is also
@@ -1070,11 +1089,29 @@ fn build(raw: RawManifest, files: &Files, c: &mut Checker) -> Manifest {
                 id = e.id.as_str()
             ));
         }
+        for h in &e.headers {
+            // a key's goes through [[secrets]], where the plugin doesn't see it
+            if !header_ok(h) || h.eq_ignore_ascii_case("authorization") {
+                c.add(tr!(
+                    "endpoints 的 {id}：不能用请求头 {header}",
+                    id = e.id.as_str(),
+                    header = h.as_str()
+                ));
+            }
+        }
+        if e.headers.len() > 10 {
+            c.add(tr!(
+                "{what} 太多：最多 {max} 个",
+                what = "endpoints headers",
+                max = 10
+            ));
+        }
         endpoints.push(Endpoint {
             id: e.id.clone(),
             title,
             url,
             placeholder,
+            headers: e.headers.iter().map(|h| h.to_ascii_lowercase()).collect(),
         });
     }
     let asks_net = permissions.iter().any(|a| a.permission == Permission::Net);

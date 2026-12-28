@@ -16,7 +16,7 @@ use futures_util::future::poll_fn;
 use hyper::body::Body as _;
 use hyper::header::{HeaderMap, HeaderName, HeaderValue};
 use sk_core::plugins::address::{Address, Reach, reach_of};
-use sk_core::plugins::manifest::header_ok;
+use sk_core::plugins::manifest::{PLAIN_HEADERS, header_ok};
 use sk_core::update::proxy::{self, Route};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::net::TcpStream;
@@ -78,10 +78,11 @@ pub enum Part {
 /// Ports of this program, where no plugin has business.
 pub type OwnPorts = Vec<u16>;
 
-/// The headers a plugin may set itself: anything a service may ask for, but nothing that steers the
-/// connection, says who asks, or is a key's (`keys`).
+/// The headers a plugin sets itself: a few plain ones and those its manifest names for the address
+/// (`named`, which the user was shown), and none that is a key's (`keys`).
 pub fn headers_of<'a>(
     given: impl Iterator<Item = (&'a str, &'a str)>,
+    named: &[String],
     keys: &[(HeaderName, HeaderValue, String)],
 ) -> Result<HeaderMap, NetError> {
     let mut out = HeaderMap::new();
@@ -92,14 +93,12 @@ pub fn headers_of<'a>(
         ) else {
             return fail("BAD_REQUEST", format!("header {name:?} is not valid"));
         };
-        let plain = matches!(n.as_str(), "content-type");
-        if n == "authorization"
-            || (!plain && !header_ok(n.as_str()))
-            || keys.iter().any(|k| k.0 == n)
-        {
+        let plain = PLAIN_HEADERS.contains(&n.as_str());
+        let named = named.iter().any(|h| h == n.as_str()) && header_ok(n.as_str());
+        if !(plain || named) || n == "authorization" || keys.iter().any(|k| k.0 == n) {
             return fail(
                 "BAD_REQUEST",
-                format!("header {name:?} can't be set by a plugin"),
+                format!("header {name:?} is not in the manifest's `headers` of this endpoint"),
             );
         }
         if out.len() >= 32 || value.len() > 4096 {
@@ -157,7 +156,7 @@ async fn allowed(t: &Target, own: &OwnPorts) -> Result<Vec<SocketAddr>, NetError
     if !a.allows(t.reach) {
         return fail(
             "NET_REFUSED",
-            "http is only for this computer and the local network",
+            "http is only for this computer and the local network, by an IP address or a local name",
         );
     }
     let all = match resolve(a).await {
@@ -584,8 +583,16 @@ mod tests {
             HeaderValue::from_static("k"),
             "k".to_owned(),
         )];
-        let of = |n: &str, v: &str| headers_of([(n, v)].into_iter(), &keys).is_ok();
-        for ok in ["Accept", "content-type", "anthropic-version", "X-Title"] {
+        let named = [
+            "anthropic-version",
+            "x-key",
+            "host",
+            "authorization",
+            "x-original-url",
+        ]
+        .map(str::to_owned);
+        let of = |n: &str, v: &str| headers_of([(n, v)].into_iter(), &named, &keys).is_ok();
+        for ok in ["Accept", "content-type", "anthropic-version", "X-Key"] {
             assert!(of(ok, "x"), "{ok}");
         }
         for no in [
@@ -601,6 +608,10 @@ mod tests {
             "Proxy-Authorization",
             "Sec-Fetch-Mode",
             "User-Agent",
+            // named, and still not to be had; not named
+            "X-Original-URL",
+            "X-HTTP-Method-Override",
+            "X-Title",
             "a b",
             "",
         ] {

@@ -62,7 +62,10 @@ export async function makeView(place: { x: number; y: number; width: number; hei
     if (get().plugin?.id !== p.id || get().plugin?.phase === "ended") return window.sk.plugins!.close(view, false);
     patch({ view });
   } catch (err) {
-    if (get().plugin?.id === p.id) patch({ view: "", phase: "ended", message: String(err instanceof Error ? err.message : err) });
+    if (get().plugin?.id === p.id) {
+      const why = String(err instanceof Error ? err.message : err);
+      patch({ view: "", phase: "ended", message: ending(why) || why });
+    }
   } finally {
     if (making === p.id) making = null;
   }
@@ -86,6 +89,7 @@ const ending = (how: string): string =>
     flood: t("它一下子发来太多数据，已经停掉"),
     hung: t("已经停掉"),
     failed: t("它的界面打不开"),
+    exposed: t("这台电脑上的网页组件没能挡住插件自己联网，所以没有打开它。更新系统或 SpaceKnife 以后再试"),
   })[how] ?? "";
 
 /** plugin.view: what the backend says about the views. */
@@ -104,8 +108,9 @@ export function onPluginView(ev: PluginViewEvent): void {
   }
   else if (ev.news === "silent") patch({ phase: "silent" });
   else if (ev.news === "key") {
-    // the page can say this by itself: nothing is opened over a question to the user
-    if (document.querySelector(".modal-back")) return;
+    // the page can say this by itself: only while the keyboard is with it, and nothing is opened
+    // over a question to the user
+    if (document.hasFocus() || document.querySelector(".modal-back")) return;
     window.sk.plugins?.focus(false);
     if (ev.detail === "palette") set((s) => ({ paletteOpen: !s.paletteOpen })); // as Ctrl+K in the window
   } else if (ev.news === "ended") {
@@ -172,10 +177,14 @@ onThemeChange(() => void tellWhere());
 export async function onPluginAsk(ev: PluginAskEvent): Promise<void> {
   const p = get().plugin;
   if (!p || p.id !== ev.plugin) return;
+  // what takes the user somewhere waits for them to be there: not over a question, not while typing
+  const at = document.hasFocus() ? document.activeElement : null;
+  const busy = !!document.querySelector(".modal-back") || !!at?.matches("input, textarea, [contenteditable]");
   switch (ev.what) {
     case "toast":
       return toast(t("插件「{name}」：{message}", { name: p.name, message: ev.name }));
     case "fill":
+      if (busy) return toast(t("插件「{name}」要你在设置里填一项", { name: p.name }));
       set({ pluginFill: { plugin: ev.plugin, field: ev.name } });
       return openSettingsTab("plugins");
     case "save": {
@@ -184,6 +193,7 @@ export async function onPluginAsk(ev: PluginAskEvent): Promise<void> {
       return void call("plugin.answer", { view: ev.view, request: ev.request, path }).catch(() => undefined);
     }
     case "reveal":
+      if (busy) return;
       return revealPath(ev.scan_id, ev.path);
   }
 }

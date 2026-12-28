@@ -4,6 +4,8 @@
 // and makes the page's one channel to the program, window.__sk.
 "use strict";
 (() => {
+  // the program's own page that tries the walls (check.html) keeps everything
+  if (["skplugin://check.localhost/", "http://skplugin.check.localhost/"].includes(location.href.split("#")[0])) return;
   const lock = (o, name, value) => Object.defineProperty(o, name, { value, writable: false, configurable: false, enumerable: false });
 
   // files dropped on the page would hand it their contents

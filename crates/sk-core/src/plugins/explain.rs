@@ -119,6 +119,21 @@ pub fn notices(
                     none()
                 },
             );
+            let own: Vec<&str> = m
+                .endpoints
+                .iter()
+                .flat_map(|e| e.headers.iter().map(String::as_str))
+                .collect();
+            if !own.is_empty() {
+                add(
+                    NoticeKind::Send,
+                    tr!(
+                        "请求里带它自己写的请求头：{headers}。",
+                        headers = own.join(t("、"))
+                    ),
+                    none(),
+                );
+            }
         } else {
             add(NoticeKind::Send, t("它不能联网。").to_owned(), none());
         }

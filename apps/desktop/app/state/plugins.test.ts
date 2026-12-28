@@ -40,9 +40,13 @@ beforeEach(() => {
       },
     },
   }));
-  set({ plugin: null, paletteOpen: false });
+  set({ plugin: null, paletteOpen: false, pluginFill: null, toast: null });
+  vi.spyOn(document, "hasFocus").mockReturnValue(false); // the keyboard is with the plugin
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe("the open plugin", () => {
   it("makes one view, however often the panel moves meanwhile", async () => {
@@ -152,6 +156,19 @@ describe("what the open plugin asks of the window", () => {
     modal.remove();
     tell({ news: "key", detail: "palette" });
     expect(get().paletteOpen).toBe(true);
+  });
+
+  it("does not take the user away while they type in the window", async () => {
+    await up();
+    const box = document.body.appendChild(document.createElement("input"));
+    box.focus();
+    vi.mocked(document.hasFocus).mockReturnValue(true);
+    tell({ news: "key", detail: "palette" });
+    await ask({ what: "fill", name: "key" });
+    await ask({ what: "reveal", scan_id: "s1", path: "/a" });
+    expect([get().paletteOpen, get().pluginFill, asked.went]).toEqual([false, null, []]);
+    expect(get().toast).toContain("要你在设置里填一项");
+    box.remove();
   });
 
   it("runs a command after the page is up, when it wasn't", async () => {

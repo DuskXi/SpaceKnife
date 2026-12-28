@@ -47,7 +47,11 @@ pub fn build(
     id: &str,
 ) -> Result<wry::WebView> {
     let view = builder
-        .with_additional_browser_args(ARGUMENTS)
+        .with_additional_browser_args(if super::leaky() {
+            ARGUMENTS.split(" --").next().unwrap_or("")
+        } else {
+            ARGUMENTS
+        })
         .with_browser_accelerator_keys(false)
         .with_default_context_menus(false)
         .with_browser_extensions_enabled(false)
@@ -111,6 +115,16 @@ pub fn load(server: &Arc<Server>, id: &str, url: String) -> Result<()> {
         }
     })?;
     Ok(())
+}
+
+/// The version of the engine that shows it: WebView2's is not this program's.
+pub fn version(shown: &Shown) -> String {
+    let mut text = windows_core::PWSTR::null();
+    // SAFETY: an out pointer to a local; the text is freed by its owner below
+    unsafe {
+        let _ = shown.view.environment().BrowserVersionString(&mut text);
+    }
+    webview2_com::take_pwstr(text)
 }
 
 pub fn place(view: &wry::WebView, place: Place) {

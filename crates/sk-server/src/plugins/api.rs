@@ -31,8 +31,11 @@ pub const REQUESTS: usize = 4;
 const MAX_ANSWER: usize = 1 << 20;
 /// A file to be saved, as text.
 const MAX_FILE: usize = 20 << 20;
-/// Between two notices of a plugin.
+/// Between two notices of a plugin, two calls to show something in the window, two to open the
+/// settings: each takes the user away from what they were doing.
 const TOAST_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+const REVEAL_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+const FILL_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 /// How long the user may take in a file dialog.
 const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(600);
 
@@ -134,6 +137,7 @@ pub async fn call(
             if !p.manifest.as_deref().is_some_and(known) {
                 return error("BAD_REQUEST", "the manifest has no such secret or endpoint");
             }
+            view.not_again(&view.fill, FILL_EVERY)?;
             ask(server, view, PluginAskWhat::Fill, |e| e.name = a.id);
             Ok(Value::Null)
         }
@@ -172,11 +176,7 @@ pub async fn call(
         "files.save" => save(server, view, a).await,
         "toast" => {
             let a: TextArg = args(a)?;
-            let mut last = view.toast.lock();
-            if last.is_some_and(|t| t.elapsed() < TOAST_EVERY) {
-                return error("BUSY", "one notice every two seconds");
-            }
-            *last = Some(std::time::Instant::now());
+            view.not_again(&view.toast, TOAST_EVERY)?;
             let text: String = a
                 .text
                 .chars()
@@ -287,6 +287,7 @@ async fn tool(view: &View, p: &Installed, a: Value, home: &Home) -> CallResult {
         a.args = json!({});
     }
     home.expand(&mut a.args);
+    let compared = a.name == "compare_folders";
     let mut out = view
         .toolbox
         .run(a.name, a.args)
@@ -296,6 +297,9 @@ async fn tool(view: &View, p: &Installed, a: Value, home: &Home) -> CallResult {
         && let Some(o) = out.as_object_mut()
     {
         o.remove("current_path"); // the names in a folder being scanned
+    }
+    if compared {
+        home.hide_below(&mut out);
     }
     home.hide(&mut out);
     Ok(out)
@@ -342,6 +346,51 @@ impl Home {
         }
     }
 
+    /// The same in a comparison's paths, which are below its two folders: `lenny\Music` below
+    /// `C:\Users` is `~\Music`.
+    fn hide_below(&self, v: &mut Value) {
+        let Some(home) = &self.0 else { return };
+        let tail = |side: &Value| {
+            let folder = side.as_str()?.trim_end_matches(['/', '\\']);
+            let rest = home.get(folder.len()..).filter(|_| {
+                home.get(..folder.len())
+                    .is_some_and(|start| same(start, folder))
+            })?;
+            let rest = rest.strip_prefix(['/', '\\'])?;
+            (!rest.is_empty()).then(|| rest.replace('\\', "/"))
+        };
+        let tails: Vec<String> = [&v["left"], &v["right"]]
+            .into_iter()
+            .filter_map(tail)
+            .collect();
+        fn walk(v: &mut Value, tails: &[String]) {
+            match v {
+                Value::Array(a) => a.iter_mut().for_each(|x| walk(x, tails)),
+                Value::Object(o) => {
+                    if let Some(Value::String(p)) = o.get_mut("path") {
+                        for t in tails {
+                            let is_it = p
+                                .get(..t.len())
+                                .is_some_and(|s| same(&s.replace('\\', "/"), t))
+                                && p[t.len()..]
+                                    .chars()
+                                    .next()
+                                    .is_none_or(|c| "/\\".contains(c));
+                            if is_it {
+                                let last = t.rfind('/').map_or(0, |i| i + 1);
+                                *p = format!("{}~{}", &p[..last], &p[t.len()..]);
+                                break;
+                            }
+                        }
+                    }
+                    o.values_mut().for_each(|x| walk(x, tails));
+                }
+                _ => {}
+            }
+        }
+        walk(v, &tails);
+    }
+
     /// Why a tool failed often names the path, as it was understood.
     fn hide_error(&self, e: RpcError) -> CallError {
         let mut e = CallError::from(e);
@@ -359,6 +408,13 @@ impl Home {
                 if let Some(rest) = s.strip_prefix('~')
                     && (rest.is_empty() || rest.starts_with(['/', '\\']))
                 {
+                    *s = format!("{home}{rest}");
+                } else if let Some(at) = home.rfind(['/', '\\'])
+                    && s.get(..=at).is_some_and(|start| same(start, &home[..=at]))
+                    && let Some(rest) = s[at + 1..].strip_prefix('~')
+                    && (rest.is_empty() || rest.starts_with(['/', '\\']))
+                {
+                    // a comparison's path put together with its folder: `C:\Users\~\Music`
                     *s = format!("{home}{rest}");
                 }
             }
@@ -440,6 +496,7 @@ async fn reveal(server: &Arc<Server>, view: &View, a: Value, home: &Home) -> Cal
     home.expand(&mut path);
     let a: Reveal = args(a)?;
     let path = path.as_str().unwrap_or("").to_owned();
+    view.not_again(&view.reveal, REVEAL_EVERY)?;
     // only what is in the scan: nothing else is shown to the user as if it were
     let found = view
         .toolbox
@@ -598,6 +655,10 @@ async fn fetch(
     }
     let headers = net::headers_of(
         a.headers.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+        p.manifest
+            .as_ref()
+            .and_then(|m| m.endpoint(&a.endpoint))
+            .map_or(&[], |e| e.headers.as_slice()),
         &keys,
     )?;
     let own = own_ports(server);
@@ -730,6 +791,49 @@ mod tests {
         let mut same = json!([home]);
         Home(None).hide(&mut same);
         assert_eq!(same, json!([home]));
+    }
+
+    #[test]
+    fn a_comparisons_paths_hide_the_users_folder_too() {
+        let (home, up, sep) = if cfg!(windows) {
+            (r"C:\Users\lenny", r"C:\Users", "\\")
+        } else {
+            ("/home/lenny", "/home", "/")
+        };
+        let h = Home(Some(home.to_owned()));
+        let mut v = json!({
+            "left": up, "right": "/other",
+            "only_left": {"count": 1, "items": [
+                {"path": "lenny"}, {"path": format!("lenny{sep}a")}, {"path": "lenny2"}, {"path": format!("x{sep}lenny")},
+            ]},
+        });
+        h.hide_below(&mut v);
+        let paths: Vec<&str> = v["only_left"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["path"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            paths,
+            ["~", &format!("~{sep}a"), "lenny2", &format!("x{sep}lenny")]
+        );
+        // from the top
+        let mut v = json!({"left": home.split(sep).next().unwrap().to_owned() + sep, "items": [{"path": home[up.rfind(sep).unwrap() + 1..].to_owned() + sep + "b"}]});
+        h.hide_below(&mut v);
+        assert_eq!(
+            v["items"][0]["path"],
+            format!("{}{sep}~{sep}b", &up[up.rfind(sep).unwrap() + 1..])
+        );
+        // put together with its folder and given back
+        let mut a = json!({"path": format!("{up}{sep}~{sep}a"), "other": format!("{up}{sep}~a")});
+        h.expand(&mut a);
+        assert_eq!(
+            a,
+            json!({"path": format!("{home}{sep}a"), "other": format!("{up}{sep}~a")})
+        );
+        let e = h.hide_error(RpcError::invalid_params(format!("no {home}{sep}x")));
+        assert_eq!(e.message, format!("no ~{sep}x"));
     }
 
     #[test]

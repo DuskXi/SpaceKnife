@@ -318,6 +318,12 @@ async fn check_address(
             return Err(tr!("现在找不到这台主机：{host}", host = a.host.as_str()));
         }
     };
+    if reach != Reach::Public && !a.allows(reach) {
+        return Err(tr!(
+            "{host} 这样的域名以后能改成指向你网络里别的设备：不用 https 时，主机要写成 IP 地址（如 192.168.1.5），或者 .local 这类只在局域网里有的名字",
+            host = a.host.as_str()
+        ));
+    }
     if !a.allows(reach) {
         return Err(tr!("公网的地址要用 https://，不然密钥和文件名会明文传过去"));
     }

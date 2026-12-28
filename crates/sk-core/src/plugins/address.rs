@@ -185,9 +185,29 @@ impl Address {
         })
     }
 
-    /// Whether a machine of this kind may be asked at this address: `http` stays in the house.
+    /// Whether a machine of this kind may be asked at this address. `http` stays in the house, and
+    /// only where nobody outside decides which machine that is: the owner of `nas.example.com` could
+    /// point it at the router later. (With `https` the certificate says who it is.)
     pub fn allows(&self, reach: Reach) -> bool {
-        self.https || reach != Reach::Public
+        self.https || (reach != Reach::Public && self.local_name())
+    }
+
+    /// An IP address, or a name only this computer or the local network gives a meaning.
+    pub fn local_name(&self) -> bool {
+        const LOCAL: [&str; 7] = [
+            "localhost",
+            "local",
+            "lan",
+            "home",
+            "internal",
+            "localdomain",
+            "home.arpa",
+        ];
+        self.ip().is_some()
+            || !self.host.contains('.')
+            || LOCAL
+                .iter()
+                .any(|l| self.host.strip_suffix(l).is_some_and(|h| h.ends_with('.')))
     }
 }
 
@@ -378,9 +398,28 @@ mod tests {
     fn plain_http_stays_in_the_house() {
         let (s, p) = (
             Address::parse("https://a.b").unwrap(),
-            Address::parse("http://a.b").unwrap(),
+            Address::parse("http://nas.local").unwrap(),
         );
         assert!(s.allows(Reach::Public) && s.allows(Reach::Lan));
         assert!(!p.allows(Reach::Public) && p.allows(Reach::Loopback) && p.allows(Reach::Lan));
+        // http where someone outside says which machine the name is (3-06)
+        for (host, ok) in [
+            ("192.168.1.5", true),
+            ("[fd00::5]", true),
+            ("nas", true),
+            ("nas.local", true),
+            ("a.nas.home.arpa", true),
+            ("localhost", true),
+            ("nas.example.com", false),
+            ("local.example.com", false),
+            ("notlocal", true),
+            ("evillan.com", false),
+            ("fritz.box", false),
+        ] {
+            let a = Address::parse(&format!("http://{host}:8080")).unwrap();
+            assert_eq!(a.allows(Reach::Lan), ok, "{host}");
+            let s = Address::parse(&format!("https://{host}")).unwrap();
+            assert!(s.allows(Reach::Lan), "{host}");
+        }
     }
 }

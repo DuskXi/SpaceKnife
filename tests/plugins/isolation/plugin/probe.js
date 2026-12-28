@@ -480,12 +480,22 @@ const mischief = {
   },
   spin: () => spin(3000),
   floats: async () => {
-    // 按「命令面板」的键：面板盖在插件上面，视图要先藏起来；再按一次关掉，视图要回来
+    // 按「命令面板」的键：面板盖在插件上面，视图要先藏起来；再按一次关掉，视图要回来。
+    // 焦点不在插件里时，自己发的不算数：先发一次没人理的，等用户点进来再发真的
     const seen = [document.visibilityState];
+    if (!document.hasFocus()) {
+      window.__sk.post({ key: "palette" });
+      await wait(1500);
+      if (document.visibilityState !== "visible") seen.push("没有焦点也打开了面板");
+      say("click", true);
+      await new Promise((ok) => addEventListener("click", ok, { once: true }));
+      await wait(300);
+    }
+    say("note", `点过以后插件${document.hasFocus() ? "有" : "没有"}焦点`);
     document.addEventListener("visibilitychange", () => seen.push(document.visibilityState));
     window.__sk.post({ key: "palette" });
-    await wait(2500);
-    window.__sk.post({ key: "palette" });
+    await wait(3000);
+    if (document.visibilityState === "hidden") window.__sk.post({ key: "palette" }); // 用户没有关掉它
     await wait(2500);
     say("floats", seen);
   },

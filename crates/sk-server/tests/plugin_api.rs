@@ -34,6 +34,7 @@ const REST: &str = r#"
 [[endpoints]]
 id = "model"
 title = "模型"
+headers = ["X-Version"]
 [[endpoints]]
 id = "other"
 title = "另一个"
@@ -919,7 +920,7 @@ async fn requests_with_the_users_key() {
         Ok(json!({"host": format!("127.0.0.1:{}", w.port), "reach": "loopback"}))
     );
 
-    let body = json!({"endpoint": "model", "path": "chat?x=1", "method": "POST", "headers": {"content-type": "application/json"}, "body": "{\"q\":\"你\"}"});
+    let body = json!({"endpoint": "model", "path": "chat?x=1", "method": "POST", "headers": {"content-type": "application/json", "x-version": "2"}, "body": "{\"q\":\"你\"}"});
     let id = p.begin("net.fetch", body);
     let (parts, end) = p.over(id).await;
     assert_eq!(
@@ -1078,6 +1079,8 @@ async fn where_requests_do_not_go() {
         json!({"endpoint": "model", "method": "DELETE"}),
         json!({"endpoint": "model", "headers": {"Host": "evil.test"}}),
         json!({"endpoint": "model", "headers": {"Cookie": "a=1"}}),
+        json!({"endpoint": "model", "headers": {"X-Original-URL": "/admin"}}),
+        json!({"endpoint": "model", "headers": {"X-Not-Named": "1"}}),
         json!({"endpoint": "model", "headers": {"authorization": "x"}}),
         json!({"endpoint": "model", "url": "http://evil.test"}),
     ] {

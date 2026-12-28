@@ -17,6 +17,11 @@ const OWN: &str = "_sk/";
 /// channel to the program, and the interfaces that reach the network gone (the last line of
 /// defence, never the only one).
 pub const BRIDGE: &str = include_str!("bridge.js");
+/// The page that tries the walls before the first plugin's is shown (check.html), and the host it
+/// has: no plugin's, an id has a dot in it.
+pub const CHECK: &str = include_str!("check.html");
+pub const CHECK_ID: &str = "check";
+pub const CHECK_HOST: &str = "check.localhost";
 const V1_JS: &str = include_str!("v1.js");
 const V1_CSS: &str = include_str!("v1.css");
 

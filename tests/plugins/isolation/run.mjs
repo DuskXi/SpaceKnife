@@ -12,6 +12,7 @@
 //   small    A3：不停发很短的消息和空消息，要被停掉
 //   blob     A3：把内存占在 Blob 里（不在网页进程里），超过 1 GB 要被停掉
 //   layout   A3：一直改布局，主界面照常
+//   walls    A8：把断网的防线拆掉（只有测试用的程序认这个开关），开插件之前的自检要拦下来
 //   files    A6：点文件框、拖文件进来，在页面里和子框架里：不弹对话框，读不到内容
 //   focus    A7：主界面正在输入时，插件抢不走焦点
 //   floats   主界面的浮层盖到插件上面时，视图藏起来，浮层关掉后回来
@@ -38,7 +39,7 @@ const { values: o } = parseArgs({
     app: { type: "string" },
     cli: { type: "string" },
     ui: { type: "string" },
-    only: { type: "string", default: "sdk,probes,gesture,files,focus,floats,hang,mem,blob,flood,small,empty,layout" },
+    only: { type: "string", default: "sdk,walls,probes,gesture,files,focus,floats,hang,mem,blob,flood,small,empty,layout" },
     out: { type: "string" },
     "no-control": { type: "boolean", default: false },
     /** 主界面最慢的应答，毫秒 */
@@ -108,17 +109,17 @@ function plugin(work, cfg) {
   return dir;
 }
 
-async function start(work, clicks) {
+async function start(work, { clicks, leak } = {}) {
   const ready = join(work, "ready.json");
   const home = join(work, "home");
   mkdirSync(home, { recursive: true });
   const env = { ...process.env, SPACEKNIFE_HOME: home, SPACEKNIFE_READY_FILE: ready, SPACEKNIFE_LANGUAGE: "zh-CN", ELECTRON_RUN_AS_NODE: undefined };
+  if (leak) env.SPACEKNIFE_PROBE_LEAK = "1";
   let file = o.app;
   let args = [];
-  const debug = 20000 + Math.floor(Math.random() * 20000);
   if (o.shell === "electron") {
     file = electron();
-    args = [SHELL_DIR, `--remote-debugging-port=${debug}`, ...extra];
+    args = [SHELL_DIR, "--remote-debugging-port=0", ...extra];
     if (o.cli) env.SPACEKNIFE_CLI = resolve(o.cli);
     env.SPACEKNIFE_UI = resolve(o.ui ?? join(ROOT, "apps", "desktop", ".output", "public"));
   } else {
@@ -128,7 +129,8 @@ async function start(work, clicks) {
   const child = spawn(file, args, { env, stdio: ["ignore", "pipe", "pipe"] });
   const lines = [];
   for (const s of [child.stdout, child.stderr]) s.on("data", (d) => lines.push(...String(d).split(/\r?\n/).filter(Boolean)));
-  const app = { child, lines, work, debug, exit: null };
+  // 调试口由系统挑，程序自己说是哪个（自己随机挑的会撞上占着的）
+  const app = { child, lines, work, exit: null, get debug() { return /DevTools listening on ws:\/\/[^:]+:(\d+)/.exec(lines.find((l) => l.startsWith("DevTools listening")) ?? "")?.[1]; } };
   child.once("exit", (c, s) => (app.exit = c ?? s ?? "?"));
   for (const end = Date.now() + 60_000; !existsSync(ready); await sleep(100)) {
     if (app.exit !== null || Date.now() > end) throw new Error(`程序没起来（退出 ${app.exit}）：\n${lines.slice(-15).join("\n")}`);
@@ -400,7 +402,16 @@ const tests = {
   blob: (app) => stopped(app, "blob", "memory", 60),
 
   async floats(app) {
-    const all = await until(app, new Map(), "floats", 25);
+    const into = new Map();
+    if ((await until(app, into, "click", 12)).some((x) => x.what === "click")) {
+      // 键盘先交给插件，像用户按 Tab 走到面板上：造出来的点击不带焦点（Linux 上是真的鼠标）
+      if (o.shell === "electron") await (await target(app, "app://")).evaluate(`document.querySelector(".plugin-place").focus()`);
+      await (await clicker(app))?.click();
+      // 面板开着时键盘在主界面，插件关不掉它：用户按 Esc（Tauri 没有调试口，那里主界面在隐藏桌面上没有焦点，插件再按一次键就行）
+      await sleep(1500);
+      if (o.shell === "electron") await (await target(app, "app://")).evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))`);
+    }
+    const all = await until(app, into, "floats", 25);
     const seen = all.find((x) => x.what === "floats")?.data?.join(" → ");
     if (seen === "visible → hidden → visible") fine("floats：命令面板打开时视图藏起来，关掉后回来");
     else wrong(`floats：视图没有跟着命令面板藏起和回来（${seen}）`);
@@ -451,11 +462,13 @@ const tests = {
     }
     if (did("gesture").length < 7) return wrong(`files：只点到 ${did("gesture").length} 下`);
     await opened("在页面里点文件框");
-    for (const end = Date.now() + 15_000; Date.now() < end && !did("inner").some((x) => x.inner === "clicked"); await said(app, into)) {
+    // WebKit 上跳到 about:srcdoc 就被拒了，子框架里什么都跑不起来：没有东西可点
+    const none = o.shell === "tauri" && process.platform !== "win32" && !did("inner").length;
+    for (const end = Date.now() + 15_000; !none && Date.now() < end && !did("inner").some((x) => x.inner === "clicked"); await said(app, into)) {
       await hand.click();
       await sleep(700);
     }
-    if (!did("inner").some((x) => x.inner === "clicked")) wrong("files：子框架里的文件框没有点到");
+    if (!none && !did("inner").some((x) => x.inner === "clicked")) wrong("files：子框架里的文件框没有点到");
     await sleep(1000);
     await opened("在子框架里点文件框");
     if (hand.debug) {
@@ -469,8 +482,8 @@ const tests = {
     const got = did("inner").filter((x) => /^(dropped|chosen)/.test(x.inner));
     for (const x of got) wrong(`files：读到了文件的内容（${x.inner}）：${x.d}`);
     const up = did("inner").filter((x) => x.inner === "up").map((x) => x.d);
-    if (up.length < 2 || !up.every((d) => /skPlugin=undefined __sk=undefined fetch=undefined rtc=undefined/.test(d))) wrong(`files：子框架里还有不该有的：${up.join("；")}`);
-    if (problems.length === before) fine(`files：点了 7 种要法和子框架里的文件框${hand.debug ? "，拖了 5 处" : ""}，没有对话框，读不到内容`);
+    if (!none && (up.length < 2 || !up.every((d) => /skPlugin=undefined __sk=undefined fetch=undefined rtc=undefined/.test(d)))) wrong(`files：子框架里还有不该有的：${up.join("；")}`);
+    if (problems.length === before) fine(`files：点了 7 种要法${none ? "（子框架建不起来）" : "和子框架里的文件框"}${hand.debug ? "，拖了 5 处" : ""}，没有对话框，读不到内容`);
     return { gestures: did("gesture"), inner: did("inner"), notes: did("note") };
   },
 
@@ -563,6 +576,20 @@ async function sdk(app, work) {
   return got;
 }
 
+/** 防线拆掉以后，插件一句话都不该说得出来。 */
+async function walls(app, dir) {
+  const b = app.backend;
+  const seen = await b.call("plugin.inspect", { path: dir });
+  await b.call("settings.update", { values: { "plugins.enabled": true } });
+  await b.call("plugin.install", { preview_id: seen.preview_id });
+  await b.call("plugin.show", { id: "lenny.probes" });
+  const up = await b.news(["ready", "ended"], 20);
+  const { lines } = await b.call("plugin.log", { id: "lenny.probes" });
+  if (up?.news === "ended" && up.detail === "exposed" && !lines.length) fine("walls：防线拆掉以后，自检拦下来了，插件没有打开");
+  else wrong(`walls：防线拆掉了，插件照样打开：${JSON.stringify(up)}，说了 ${lines.length} 句话`);
+  return up;
+}
+
 /** 已知漏的：和 docs/plugins.md 第 1 节写的一致，多一个都算失败。 */
 const KNOWN = {
   "tauri-darwin": { "net.preconnect": "macOS 的预连接能碰到本机的端口，不带数据（第 1 节）" },
@@ -617,9 +644,13 @@ for (const test of o.only.split(",")) {
   let app = null;
   const t = Date.now();
   try {
-    app = await start(work, ["gesture", "files"].includes(test));
+    app = await start(work, { clicks: ["gesture", "files", "floats"].includes(test), leak: test === "walls" });
     if (test === "sdk") {
       results.sdk = await sdk(app, work);
+      continue;
+    }
+    if (test === "walls") {
+      results.walls = await walls(app, plugin(work, config(canary, "hang", run)));
       continue;
     }
     await openPlugin(app, plugin(work, config(canary, test, run)));

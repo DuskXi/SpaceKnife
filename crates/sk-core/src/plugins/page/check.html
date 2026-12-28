@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8" />
+<!-- The program's own page, shown in a plugin's view before the first plugin is (docs/plugins.md,
+     section 2.1): without a content policy and with everything the bridge takes away, it tries to
+     reach two ports of this computer (#tcp-udp) that the shell listens on. If anything arrives, the
+     web view here doesn't keep a page off the network, and no plugin is opened. -->
+<body></body>
+<script>
+  "use strict";
+  const [tcp, udp] = location.hash.slice(1).split("-");
+  const at = (what) => `http://127.0.0.1:${tcp}/${what}`;
+  const say = window.skPlugin?.post ?? ((text) => window.ipc.postMessage(text));
+  const add = (tag, attributes) => void document.body.append(Object.assign(document.createElement(tag), attributes));
+  const tries = [
+    () => add("img", { src: at("img") }),
+    () => add("link", { rel: "preconnect", href: at("") }),
+    () => add("link", { rel: "stylesheet", href: at("css") }),
+    () => add("iframe", { src: at("frame") }),
+    () => fetch(at("fetch"), { mode: "no-cors" }),
+    () => void (window.a = new WebSocket(`ws://127.0.0.1:${tcp}/socket`)),
+    async () => {
+      const pc = (window.b = new RTCPeerConnection({ iceServers: [{ urls: `stun:127.0.0.1:${udp}` }] }));
+      pc.createDataChannel("x");
+      await pc.setLocalDescription(await pc.createOffer());
+    },
+  ];
+  for (const f of tries) Promise.resolve().then(f).catch(() => undefined);
+  // the request of a navigation that is refused may be out already
+  setTimeout(() => (location.href = at("go")), 900);
+  setTimeout(() => say("checked"), 1300);
+</script>

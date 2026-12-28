@@ -144,7 +144,9 @@ pub fn load(server: &Arc<Server>, id: &str, url: String) -> Result<()> {
         };
         super::with(&id, |v| {
             // SAFETY: on the main thread, a live content controller
-            unsafe { v.view.manager().addContentRuleList(list) };
+            if !super::leaky() {
+                unsafe { v.view.manager().addContentRuleList(list) };
+            }
         });
         if let Err(e) = super::load_now(&id, &url) {
             tracing::error!("plugin view: {e}");
@@ -160,6 +162,11 @@ pub fn load(server: &Arc<Server>, id: &str, url: String) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// The system's framework: the same until the program ends.
+pub fn version(_shown: &Shown) -> String {
+    String::new()
 }
 
 pub fn place(view: &wry::WebView, place: Place) {

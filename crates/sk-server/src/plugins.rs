@@ -63,6 +63,8 @@ pub enum End {
     Hung,
     /// the shell could not make the view
     Failed,
+    /// the web view here did not keep a page off the network: nothing of the plugin ran
+    Exposed,
 }
 
 impl End {
@@ -79,6 +81,7 @@ impl End {
             End::Flood => "flood",
             End::Hung => "hung",
             End::Failed => "failed",
+            End::Exposed => "exposed",
         }
     }
 }
@@ -111,6 +114,8 @@ pub struct View {
     /// the text of a file it is about to save
     draft: Mutex<String>,
     toast: Mutex<Option<Instant>>,
+    reveal: Mutex<Option<Instant>>,
+    fill: Mutex<Option<Instant>>,
     /// numbers for what the interface is asked, and who waits for an answer
     questions: AtomicU64,
     answers: Mutex<HashMap<u64, oneshot::Sender<Option<String>>>>,
@@ -140,6 +145,20 @@ impl View {
                 Storage::open(server.plugins.dirs.storage(&self.plugin).join("store"))
             })
         })
+    }
+
+    /// Refuses what the page did less than `every` ago (`last`: when).
+    fn not_again(
+        &self,
+        last: &Mutex<Option<Instant>>,
+        every: Duration,
+    ) -> Result<(), api::CallError> {
+        let mut last = last.lock();
+        if last.is_some_and(|t| t.elapsed() < every) {
+            return api::error("BUSY", "too soon after the last one");
+        }
+        *last = Some(Instant::now());
+        Ok(())
     }
 
     /// Whether one more message fits into the page's quota.
@@ -368,6 +387,8 @@ impl PluginHost {
             store: Mutex::default(),
             draft: Mutex::default(),
             toast: Mutex::default(),
+            reveal: Mutex::default(),
+            fill: Mutex::default(),
             questions: AtomicU64::new(1),
             answers: Mutex::default(),
         });

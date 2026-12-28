@@ -7,15 +7,20 @@
 // backend (crates/sk-server/src/plugins/http.rs), places the view, and ends its process. One view
 // at a time.
 
+import { createSocket } from "node:dgram";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 
 import { app, session, WebContentsView, type BrowserWindow, type IpcMainEvent, type Session } from "electron";
 
 import type { BackendInfo, ViewPlace } from "../../../desktop/app/shared/api";
+import checkPage from "../../../../crates/sk-core/src/plugins/page/check.html?raw";
 import { Rate } from "../shared/rate";
 
 export const PLUGIN_SCHEME = "skplugin";
+/** The program's own page that tries the walls (check.html); no plugin has this host. */
+const CHECK_URL = `${PLUGIN_SCHEME}://check.localhost/`;
 
 /** What may wait on its way to the backend. */
 const WAITING_BYTES = 32 << 20;
@@ -47,7 +52,10 @@ interface Opened {
   base: string;
 }
 
-type End = "closed" | "crashed" | "memory" | "flood" | "hung" | "failed";
+type End = "closed" | "crashed" | "memory" | "flood" | "hung" | "failed" | "exposed";
+
+/** The web view here did not keep a page off the network. */
+class Exposed extends Error {}
 
 interface Shown extends Opened {
   http: string;
@@ -58,10 +66,14 @@ interface Shown extends Opened {
   before: number;
   watch: NodeJS.Timeout;
   over: boolean;
+  /** while the program's own page tries the walls: called when it has */
+  checked: (() => void) | null;
 }
 
 export class PluginViews {
   private shown: Shown | null = null;
+  /** the walls were tried, and held: once is enough, the engine is this program's */
+  private held = false;
 
   constructor(
     private readonly window: () => BrowserWindow | null,
@@ -84,9 +96,10 @@ export class PluginViews {
       return { view: o.view };
     } catch (err) {
       console.error(`[plugin] ${id}: its view could not be made: ${String(err)}`);
-      this.end(o, http, "failed");
+      const how = err instanceof Exposed ? "exposed" : "failed";
+      await this.end(o, http, how); // before the channel goes, which says "closed"
       this.remove(o.view);
-      return { error: err instanceof Error ? err.message : String(err) };
+      return { error: how === "exposed" ? how : err instanceof Error ? err.message : String(err) };
     }
   }
 
@@ -95,6 +108,7 @@ export class PluginViews {
     const ses = session.fromPartition(`plugin-${o.view}`); // no "persist:": in memory only
     await this.lock(ses, o.base);
     ses.protocol.handle(PLUGIN_SCHEME, async (request) => {
+      if (request.url.startsWith(CHECK_URL) && this.shown?.checked) return new Response(checkPage, { headers: { "content-type": "text/html; charset=utf-8" } });
       if (!request.url.startsWith(o.base)) return new Response(null, { status: 403 });
       const path = new URL(request.url).pathname;
       // status, headers (the policy) and body are the backend's
@@ -111,8 +125,8 @@ export class PluginViews {
     wc.on("will-attach-webview", (e) => e.preventDefault());
     wc.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
     wc.on("render-process-gone", () => {
-      if (this.shown?.view === o.view && !this.shown.over) this.end(o, http, "crashed");
-      this.remove(o.view);
+      const told = this.shown?.view === o.view && !this.shown.over ? this.end(o, http, "crashed") : undefined;
+      this.remove(o.view, told);
     });
     wc.on("preload-error", (_e, _path, err) => console.error(`[plugin] ${o.url}: preload: ${String(err)}`));
     wc.on("did-fail-load", (_e, code, what, url) => console.warn(`[plugin] ${url}: ${what} (${code})`));
@@ -120,7 +134,7 @@ export class PluginViews {
     wc.setIgnoreMenuShortcuts(true);
     // undici's WebSocket takes headers, which the DOM's type doesn't know
     const channel = new WebSocket(`${http.replace(/^http/, "ws")}/sk/plugins/${o.view}/channel`, { headers: auth } as unknown as string[]);
-    const shown: Shown = { ...o, http, web, channel, rate: new Rate(), before: memoryOf(process.pid), over: false, watch: setInterval(() => this.look(), LOOK_EVERY) };
+    const shown: Shown = { ...o, http, web, channel, rate: new Rate(), before: memoryOf(process.pid), over: false, checked: null, watch: setInterval(() => this.look(), LOOK_EVERY) };
     this.shown = shown;
     await new Promise<void>((done, fail) => {
       channel.addEventListener("open", () => done(), { once: true });
@@ -138,8 +152,32 @@ export class PluginViews {
       wc.debugger.attach("1.3");
       await wc.debugger.sendCommand("Page.enable");
       await wc.debugger.sendCommand("Page.setInterceptFileChooserDialog", { enabled: true });
+      if (!this.held) await this.tryWalls(shown);
     });
     void wc.loadURL(o.url).catch((err: unknown) => console.warn(`[plugin] ${o.url}: ${String(err)}`));
+  }
+
+  /** Shows the program's own page first, which tries to reach two ports of this computer: nothing
+   *  may arrive there. */
+  private async tryWalls(s: Shown): Promise<void> {
+    let touched = false;
+    const tcp = createServer((c) => ((touched = true), c.destroy()));
+    const udp = createSocket("udp4", () => (touched = true));
+    try {
+      await new Promise<void>((ok, no) => tcp.once("error", no).listen(0, "127.0.0.1", ok));
+      await new Promise<void>((ok, no) => udp.once("error", no).bind(0, "127.0.0.1", ok));
+      const ports = `${(tcp.address() as { port: number }).port}-${udp.address().port}`;
+      const done = new Promise<void>((ok) => (s.checked = ok));
+      void s.web.webContents.loadURL(`${CHECK_URL}#${ports}`).catch(() => undefined);
+      await done;
+      await new Promise((ok) => setTimeout(ok, 200)); // what is still on its way
+    } finally {
+      s.checked = null;
+      tcp.close();
+      udp.close();
+    }
+    if (touched) throw new Exposed("a page reached this computer's ports");
+    this.held = true;
   }
 
   /** What the session of a plugin may do: ask for its own files. */
@@ -148,7 +186,9 @@ export class PluginViews {
     ses.setPermissionCheckHandler(() => false);
     ses.setDevicePermissionHandler(() => false);
     ses.on("will-download", (e) => e.preventDefault());
-    ses.webRequest.onBeforeRequest((d, done) => done({ cancel: !mayRequest(d.url, base) }));
+    // (a build that isn't packaged can be told to leave the walls out, to see that tryWalls says so)
+    if (!app.isPackaged && process.env.SPACEKNIFE_PROBE_LEAK) return;
+    ses.webRequest.onBeforeRequest((d, done) => done({ cancel: !mayRequest(d.url, base) && !(d.url.startsWith(CHECK_URL) && this.shown?.checked) }));
     await ses.setProxy({ proxyRules: "127.0.0.1:1", proxyBypassRules: "<-loopback>" });
   }
 
@@ -156,6 +196,7 @@ export class PluginViews {
   posted(e: IpcMainEvent, text: unknown): void {
     const s = this.shown;
     if (!s || s.over || typeof text !== "string" || e.sender !== s.web.webContents || e.senderFrame !== s.web.webContents.mainFrame) return;
+    if (s.checked) return text === "checked" ? s.checked() : undefined;
     if (s.rate.over(text.length) || s.channel.bufferedAmount > WAITING_BYTES) return this.stop(s, "flood");
     if (s.channel.readyState === WebSocket.OPEN) s.channel.send(text);
   }
@@ -169,15 +210,14 @@ export class PluginViews {
   /** Ends the page's process now: closing the view waits behind the messages that are already here. */
   private stop(s: Shown, how: End): void {
     s.over = true;
-    this.end(s, s.http, how);
+    void this.end(s, s.http, how);
     s.web.webContents.forcefullyCrashRenderer();
   }
 
   close(view: unknown, hung: unknown): void {
     const s = this.shown;
     if (!s || s.view !== view) return;
-    this.end(s, s.http, hung === true ? "hung" : "closed");
-    this.remove(s.view);
+    this.remove(s.view, this.end(s, s.http, hung === true ? "hung" : "closed"));
   }
 
   place(place: ViewPlace, visible: unknown): void {
@@ -196,18 +236,19 @@ export class PluginViews {
   }
 
   /** Tells the backend how a view ended (it tells the interface). */
-  private end(o: Opened, http: string, how: End): void {
-    void fetch(`${http}/sk/plugins/${o.view}/end?how=${how}`, { method: "DELETE", headers: { authorization: `Bearer ${o.token}` } }).catch(() => undefined);
+  private async end(o: Opened, http: string, how: End): Promise<void> {
+    await fetch(`${http}/sk/plugins/${o.view}/end?how=${how}`, { method: "DELETE", headers: { authorization: `Bearer ${o.token}` } }).catch(() => undefined);
   }
 
-  private remove(view?: string): void {
+  /** `told`: the backend is being told how it ended; the channel, whose end says "closed", waits. */
+  private remove(view?: string, told: Promise<void> = Promise.resolve()): void {
     const s = this.shown;
     if (!s || (view !== undefined && s.view !== view)) return;
     this.shown = null;
     clearInterval(s.watch);
     this.window()?.contentView.removeChildView(s.web);
     if (!s.web.webContents.isDestroyed()) s.web.webContents.close({ waitForBeforeUnload: false });
-    s.channel.close();
+    void told.finally(() => s.channel.close());
   }
 
   private look(): void {

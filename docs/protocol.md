@@ -166,7 +166,7 @@ token 是这次启动生成的，放在打印出的链接的片段里（`#token=
 | `view.frame` | 不由请求触发的新帧（扫描进行中最多每秒 4 次，扫描结束时一次，设置改变几何参数时一次），随后到达对应的二进制帧 |
 | `settings.changed` | 任何一端修改设置、或设置文件被外部编辑后，推送给所有会话的完整设置文档 |
 | `plugins.changed` | `{enabled}`：装着的插件、它们的开关或总开关变了（也包括别的进程改的），推送给所有会话；内容用 `plugin.list` 取 |
-| `plugin.view` | `{view, plugin, news, detail}`：打开着的插件视图起来了（`ready`）、不答应了又答应了（`silent` / `answers`）、在里面按了窗口的键（`key`：`palette` / `leave`）、结束了（`ended`：`closed` / `crashed` / `memory` / `flood` / `hung` / `failed`）；`show` 是请窗口打开它的面板 |
+| `plugin.view` | `{view, plugin, news, detail}`：打开着的插件视图起来了（`ready`）、不答应了又答应了（`silent` / `answers`）、在里面按了窗口的键（`key`：`palette` / `leave`）、结束了（`ended`：`closed` / `crashed` / `memory` / `flood` / `hung` / `failed` / `exposed`：自检没过，没有打开）；`show` 是请窗口打开它的面板 |
 | `plugin.ask` | `{view, plugin, request, what, name, scan_id, path}`：插件的页面要主窗口做一件事：`reveal` 在视图里定位、`save` 问用户存到哪（用 `plugin.answer` 回）、`toast` 一句提示、`fill` 打开设置让用户填地址或密钥 |
 | `update.changed` | `{status}`：检查开始与结束、下载进度（最多每秒 4 次）、卡片关闭、跳过或恢复一个系列、相关设置或界面语言改变时，推送给所有声明了 `updates.v1` 的会话 |
 
