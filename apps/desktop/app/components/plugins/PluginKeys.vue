@@ -81,6 +81,8 @@ const forgotten = () => run(() => call("plugin.forget_keys", { sealed_only: true
         <ConfirmButton v-if="!fresh" :label="t('忘了口令…')" :ask="t('删掉用这个口令加密的密钥，重新填？')" :disabled="busy || under" @yes="forgotten" />
       </span>
       <span v-if="fresh && again && passphrase !== again" class="set-error">{{ t("两次输入的不一样") }}</span>
+      <span v-if="fresh" class="muted small">{{ t("短的、全是数字的，拿到文件的人很快能试出来；用几个词连起来更好。") }}</span>
+      <span class="muted small">{{ t("SpaceKnife 只在这里和插件的标题栏下面问口令，插件自己的页面不会问。") }}</span>
     </template>
     <span v-if="problem" class="set-error" role="alert">{{ problem }}</span>
   </div>

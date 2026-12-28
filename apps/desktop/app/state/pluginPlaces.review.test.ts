@@ -15,7 +15,7 @@ vi.mock("@/state/actions", async (actual) => ({
 }));
 
 // (before the actions: those import it too, and it is to have the ones above)
-import { makeView, movePlugin, onPluginView, openPlugin, pluginInSight } from "./plugins";
+import { closePlugin, hidePlugin, makeView, movePlugin, onPluginView, openPlugin, pluginInSight, putBeside } from "./plugins";
 import { noteUser } from "./pluginShow";
 import { activeTab, get, resetState, set } from "./store";
 
@@ -94,4 +94,31 @@ describe("review: a page that leaves its own tab under the user's clicks", () =>
     key("close");
     expect([activeTab().id, !!get().plugin]).toEqual(["scan", true]);
   });
+
+  // round 26: the same in every place beside the picture (e2503ed1)
+  let later = 0; // each on its own, long after what the one before held off
+  for (const at of ["left", "right", "bottom"] as const) {
+    it(`E ${at}: put away, closed, moved, or out of its tab, the click after it does nothing`, async () => {
+      const held: Record<string, boolean> = {};
+      const after = async (what: string, go: () => unknown, start: "left" | "right" | "bottom" | "tab" = at) => {
+        resetState();
+        document.body.innerHTML = '<div class="titlebar"></div><div class="app-main"><button>x</button></div>';
+        set({ tabs: [{ id: "scan", kind: "scan", scanId: "s1", viewIds: [], focusedPane: 0, title: "G:" }], active: "scan" });
+        await up(plugin("lenny.a", { opens: ["left", "right", "bottom", "tab"] }));
+        movePlugin(start);
+        vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + (later += 60_000) });
+        expect(click()).toBe(false); // nothing is held off before
+        go();
+        held[what] = click();
+        vi.useRealTimers();
+      };
+      await after("收起", () => hidePlugin(true));
+      await after("关掉", () => closePlugin());
+      await after("挪到整页", () => movePlugin("tab"));
+      await after("挪到另一边", () => movePlugin(at === "left" ? "bottom" : "left"));
+      await after("从整页出来", () => putBeside(), "tab");
+      console.log(`E ${at}：`, JSON.stringify(held));
+      expect(Object.values(held)).toEqual([true, true, true, true, true]);
+    });
+  }
 });

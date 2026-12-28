@@ -22,6 +22,7 @@ use serde_json::{Map, Value};
 use sha2::{Digest as _, Sha256};
 
 use super::registry::Bound;
+use crate::tr;
 pub use sealed::Cost;
 pub(super) use sealed::random;
 use sealed::{Key, Sealed};
@@ -310,9 +311,22 @@ impl Vault {
                 done?;
             }
             Kept::Sealed => {
-                let open = self.open.lock();
+                let mut open = self.open.lock();
                 let key = open.as_ref().ok_or(Fail::Locked)?;
-                self.change_sealed(|s| s.put(key, name, value))?;
+                let mut other = false;
+                self.change_sealed(|s| {
+                    // another window may have started over with another passphrase
+                    other = !s.opens(key);
+                    if other {
+                        Ok(())
+                    } else {
+                        s.put(key, name, value)
+                    }
+                })?;
+                if other {
+                    *open = None;
+                    return Err(Fail::Locked);
+                }
             }
             Kept::File => self.change_file(|all| {
                 all.insert(name.to_owned(), value.to_owned());
@@ -331,12 +345,17 @@ impl Vault {
                 .and_then(|full| self.system.get(&full)),
             Kept::Sealed => match Sealed::read(&self.sealed_file())? {
                 Some(s) if s.has(name) => {
-                    let open = self.open.lock();
-                    s.take(open.as_ref().ok_or(Fail::Locked)?, name)
+                    let mut open = self.open.lock();
+                    let key = open.as_ref().ok_or(Fail::Locked)?;
+                    if !s.opens(key) {
+                        *open = None;
+                        return Err(Fail::Locked);
+                    }
+                    s.take(key, name)
                 }
                 _ => None,
             },
-            Kept::File => read(&self.plain_file()).remove(name),
+            Kept::File => read(&self.plain_file())?.remove(name),
             Kept::Memory => self.memory.lock().get(name).cloned(),
         })
     }
@@ -351,7 +370,7 @@ impl Vault {
                 let s = Sealed::read(&self.sealed_file()).ok().flatten();
                 s.is_some_and(|s| s.has(name))
             }
-            Kept::File => read(&self.plain_file()).contains_key(name),
+            Kept::File => read(&self.plain_file()).is_ok_and(|all| all.contains_key(name)),
             Kept::Memory => self.memory.lock().contains_key(name),
         }
     }
@@ -373,7 +392,7 @@ impl Vault {
                 }
                 Ok(())
             }
-            Kept::File if !read(&self.plain_file()).contains_key(name) => Ok(()),
+            Kept::File if !read(&self.plain_file())?.contains_key(name) => Ok(()),
             Kept::File => self.change_file(|all| {
                 all.remove(name);
             }),
@@ -387,18 +406,49 @@ impl Vault {
     /// The one key in the plain file whose name begins so.
     #[cfg(test)]
     pub fn in_the_file(&self, start: &str) -> Option<String> {
-        let mut all = read(&self.plain_file()).into_iter();
+        let mut all = read(&self.plain_file()).unwrap().into_iter();
         all.find(|(name, _)| name.starts_with(start))
             .map(|(_, v)| v)
     }
 
-    /// Forgets it wherever it is.
-    pub fn forget(&self, name: &str) {
+    /// Forgets it wherever it is; where it still is and why, when it could not be deleted.
+    pub fn forget(&self, name: &str) -> Result<(), (Kept, io::Error)> {
+        let mut left = Ok(());
         for place in Kept::ALL {
             if let Err(e) = self.forget_in(place, name) {
                 tracing::warn!("the key {name} is still in {}: {e}", place.as_str());
+                left = Err((place, e));
             }
         }
+        left
+    }
+
+    /// At the start: what a power cut left when the keys were just being moved. In the plain file it
+    /// would stay readable although the user has them encrypted. `named`: whether a record says that
+    /// this key is in that place; every key has its record before it is saved.
+    pub fn clean(&self, named: impl Fn(Kept, &str) -> bool) -> io::Result<()> {
+        let (plain, sealed) = (self.plain_file(), self.sealed_file());
+        for file in [&plain, &sealed] {
+            if file.parent().is_some_and(Path::exists) {
+                let _lock = super::registry::lock(file)?;
+                gone(&unfinished(file))?;
+            }
+        }
+        if plain.exists() {
+            self.change_file(|all| all.retain(|name, _| named(Kept::File, name)))?;
+        }
+        let mut names = self.sealed_names();
+        names.retain(|name| !named(Kept::Sealed, name));
+        for name in names {
+            self.forget_in(Kept::Sealed, &name)?;
+        }
+        Ok(())
+    }
+
+    /// Whether there is anything [`Vault::clean`] would look at.
+    pub fn has_files(&self) -> bool {
+        let files = [self.plain_file(), self.sealed_file()];
+        files.iter().any(|f| f.exists() || unfinished(f).exists())
     }
 
     /// Everything of this copy, and all that any copy of this program ever put in this user's
@@ -436,7 +486,7 @@ impl Vault {
         std::fs::create_dir_all(&self.dir)?;
         // read again under the lock between processes, as the registry is
         let _lock = super::registry::lock(&file)?;
-        let before = read(&file);
+        let before = read(&file)?;
         let mut all = before.clone();
         f(&mut all);
         if all == before {
@@ -456,18 +506,30 @@ fn gone(file: &Path) -> io::Result<()> {
     }
 }
 
-fn read(file: &Path) -> BTreeMap<String, String> {
-    std::fs::read(file)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+/// The keys in the plain file. One that can't be read is an error, not no keys: the next one saved
+/// would take the place of all that are in there.
+fn read(file: &Path) -> io::Result<BTreeMap<String, String>> {
+    match std::fs::read(file) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(e) => Err(e),
+        Ok(b) => serde_json::from_slice(&b).map_err(|_| {
+            let name = file.file_name().unwrap_or_default().to_string_lossy();
+            let why = tr!("{name} 读不懂，没有动它", name = name.as_ref());
+            io::Error::new(io::ErrorKind::InvalidData, why)
+        }),
+    }
+}
+
+/// What a new file is called until it is whole.
+fn unfinished(file: &Path) -> PathBuf {
+    file.with_extension("json.tmp")
 }
 
 /// A new file only the user can read, then in the old one's place. (Where a file system knows no
 /// such thing, a USB drive's, and on Windows outside the user's own folders, anybody can.)
 fn write_private(file: &Path, text: &str) -> io::Result<()> {
     use std::io::Write as _;
-    let tmp = file.with_extension("json.tmp");
+    let tmp = unfinished(file);
     let _ = std::fs::remove_file(&tmp);
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);

@@ -4,6 +4,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from "vue";
 
+import PluginIcon from "@/components/plugins/PluginIcon.vue";
 import Icon from "@/components/ui/Icon.vue";
 import Kbd from "@/components/ui/Kbd.vue";
 import { classHexNow } from "@/lib/classes";
@@ -49,6 +50,8 @@ interface Item {
   danger?: boolean;
   disabled?: string; // why it is unavailable (tooltip)
   run?: () => void;
+  /** a plugin's: whose it is, said on a line of its own */
+  by?: { name: string; icon: string };
 }
 
 type Sub = "copy" | "tag" | "classify";
@@ -227,7 +230,7 @@ const items = computed<Item[]>(() => {
     ...pluginOffers.value.flatMap((p) =>
       p.commands
         .filter((c) => c.when === "selection")
-        .map((c): Item => ({ id: `plugin:${p.id}/${c.id}`, icon: "plugin", label: t("插件「{name}」：{command}", { command: c.title, name: p.name }), run: () => void askPlugin(m.viewId, m.key, p.id, c.id) })),
+        .map((c): Item => ({ id: `plugin:${p.id}/${c.id}`, icon: "plugin", label: c.title, by: { name: p.name, icon: p.icon }, run: () => void askPlugin(m.viewId, m.key, p.id, c.id) })),
     ),
     { id: "system", icon: "more", label: t("系统菜单…"), disabled: t("系统原生右键菜单还没有接入（见 TODO）") },
   ];
@@ -355,10 +358,10 @@ function onKey(e: KeyboardEvent): void {
       <span v-if="head.tag" :class="['tag-shape', head.tag]" :aria-label="t('标签：{tag}', { tag: head.tag })" />
     </div>
     <div v-for="(it, i) in items" :key="it.id">
-      <div v-if="it.id === 'basket' || it.id === 'system'" class="cm-sep" role="separator" />
+      <div v-if="it.id === 'basket' || it.id === 'system' || (it.by && !items[i - 1]?.by)" class="cm-sep" role="separator" />
       <button
         role="menuitem"
-        :class="['cm-item', { active: i === active && !sub, danger: it.danger }]"
+        :class="['cm-item', { active: i === active && !sub, danger: it.danger, by: it.by }]"
         :aria-disabled="!!it.disabled"
         :aria-haspopup="it.sub ? 'menu' : undefined"
         :title="it.disabled"
@@ -366,9 +369,14 @@ function onKey(e: KeyboardEvent): void {
         @click="activate(it)"
       >
         <span class="cm-icon">
-          <Icon :name="it.icon" :size="16" />
+          <PluginIcon v-if="it.by" :icon="it.by.icon" mark />
+          <Icon v-else :name="it.icon" :size="16" />
         </span>
-        <span class="flex">{{ it.label }}</span>
+        <span v-if="it.by" class="flex">
+          <span class="cm-line">{{ it.label }}</span>
+          <span class="cm-by">{{ t("插件 · {name}", { name: it.by.name }) }}</span>
+        </span>
+        <span v-else class="flex">{{ it.label }}</span>
         <Icon v-if="it.sub" name="chevronRight" :size="14" />
         <Kbd v-else-if="it.keys">{{ it.keys }}</Kbd>
       </button>

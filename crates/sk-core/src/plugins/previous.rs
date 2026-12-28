@@ -224,7 +224,7 @@ impl Plugins {
         aside.drop_all();
         self.forget_previous(id, Some(&there));
         for secret in gone {
-            self.vault.forget(&secret);
+            self.vault.forget(&secret).ok();
         }
         self.load(self.on());
         Ok(())

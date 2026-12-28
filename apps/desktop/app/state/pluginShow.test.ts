@@ -34,7 +34,7 @@ vi.mock("@/state/actions", async () => {
 });
 
 import { dismissMoved, noteUser, putBack, showForPlugin, turnToPlugin } from "./pluginShow";
-import { get, set, type ViewData } from "./store";
+import { get, patchView, set, type ViewData } from "./store";
 
 let front = true;
 let clock = 1_000_000;
@@ -52,7 +52,7 @@ const view = (scan: string): ViewData =>
   }) as never;
 const show = async (q: Partial<PluginShow>, p: { hidden?: boolean } = {}): Promise<PluginShown> => {
   const all: PluginShow = { back: false, scan_id: "s1", node: null, zoom: false, generation: 3, marks: [], visual: null, depth: null, colors: null, filter: null, point_at: "", note: "", ...q };
-  const ev = { view: "p", plugin: "a", request: 1, what: "show" as const, name: "", path: "", scan_id: "", scan: null, stage: null, front: false, show: all };
+  const ev = { view: "p", plugin: "a", request: 1, what: "show" as const, name: "", path: "", scan_id: "", scan: null, stage: null, hover: null, front: false, show: all };
   await showForPlugin(ev, { name: "A", view: "p", hidden: p.hidden ?? false });
   return did.answers.at(-1)!;
 };
@@ -162,6 +162,49 @@ describe("a plugin changes the picture", () => {
     vi.advanceTimersByTime(31_000);
     act("pointerup");
     expect((await show({ scan_id: "", point_at: "details" })).not_done).toEqual([{ what: "point_at", why: "not_there" }]);
+  });
+
+  it("puts out what was marked with a click in the picture, Esc or the line's ×, and with nothing else", async () => {
+    document.querySelector(".picture")!.classList.add("treemap");
+    const v = () => get().views.v1!;
+    const mark = async () => {
+      vi.advanceTimersByTime(31_000);
+      expect((await show({ marks: [{ path: "/a", node: 5 }], note: "看这里" })).done).toContain("highlight");
+      expect(v().marks).toEqual({ generation: 3, nodes: [5], by: { id: "a", name: "A" }, note: "看这里" });
+      patchView("v1", { noted: true }); // its words stand beside the mark
+    };
+    const key = (k: string) => noteUser({ type: "keydown", key: k, isTrusted: true, target: document.querySelector(".picture") } as unknown as Event);
+    await mark();
+    act("pointerdown"); // meant for the picture before: held off
+    expect(v().marks).toBeDefined();
+    vi.advanceTimersByTime(600);
+    act("pointermove");
+    act("wheel");
+    act("pointerdown", ".toolbar i"); // another visualization, more levels: the marks go along
+    key("v");
+    expect(v().marks).toBeDefined();
+    act("pointerup");
+    act("pointerdown");
+    expect(v()).toMatchObject({ marks: undefined, noted: undefined, by: { name: "A" } });
+    expect(get().moved).toMatchObject({ shown: true, note: "" }); // read there, not said again
+    act("pointerup");
+
+    await mark();
+    vi.advanceTimersByTime(600);
+    key("Escape");
+    expect(v().marks).toBeUndefined();
+
+    await mark();
+    dismissMoved();
+    expect([v().marks, get().moved!.shown]).toEqual([undefined, false]);
+
+    // words that had no room beside the marks are in the line, and stay there
+    await mark();
+    patchView("v1", { noted: false });
+    vi.advanceTimersByTime(600);
+    act("pointerdown");
+    expect(get().moved!.note).toBe("看这里");
+    act("pointerup");
   });
 
   it("takes a filter that can't be read away again", async () => {

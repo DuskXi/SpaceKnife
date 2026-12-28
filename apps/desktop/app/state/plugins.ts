@@ -8,6 +8,7 @@ import { INSPECTOR_DEFAULT } from "@/lib/inspectorWidth";
 import { marksOf, unread, works } from "@/lib/plugins";
 import type { PluginAdvisory, PluginAskEvent, PluginInfo, PluginScanAsk, PluginStageAsk, PluginViewEvent } from "@/protocol/generated";
 import { activate, call, dropPluginScan, dropTab, openPluginScan, openSettingsTab, viewCall } from "@/state/actions";
+import { hoverForPlugin, noteForHover } from "@/state/pluginHover";
 import { holdOff, noteUser, showForPlugin, turnToPlugin } from "@/state/pluginShow";
 import { activeTab, type AppState, focusedViewId, get, newTabId, set, subscribe, type Tab, toast } from "@/state/store";
 
@@ -397,6 +398,7 @@ onThemeChange(() => void tellWhere());
  *  something. A scan that a plugin opened is theirs from the first thing they do in its tab: that
  *  it is on the screen is not enough, the plugin may have put it there. */
 export function userActs(e: Event): void {
+  noteForHover(e);
   if (noteUser(e)) {
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -445,6 +447,8 @@ export async function onPluginAsk(ev: PluginAskEvent): Promise<void> {
     case "gone":
       if (p.question?.request === ev.request) patch({ question: null });
       return;
+    case "hover":
+      return hoverForPlugin(ev, p.name);
     case "show":
       await showForPlugin(ev, { name: p.name, view: p.view, hidden: !pluginInSight() });
       // the answer said where the user is, past what is remembered here

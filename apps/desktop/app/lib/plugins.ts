@@ -39,3 +39,6 @@ export function placeText(p: PluginPlace): string {
 
 /** Where a plugin's page is. */
 export const whereText = (at: PluginInfo["opens"][number]): string => ({ left: t("左栏"), right: t("右栏"), bottom: t("底部"), tab: t("整页") })[at];
+
+/** Where a key really is, for the line beside it. */
+export const keptText = (kept: string): string => ({ system: t("系统凭据库"), sealed: t("用口令加密的文件"), file: t("没有加密的文件"), memory: t("这次运行") })[kept] ?? kept;

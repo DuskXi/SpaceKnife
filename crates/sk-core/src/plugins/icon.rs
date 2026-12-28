@@ -55,6 +55,41 @@ const ATTRIBUTES: [&str; 34] = [
     "space",
 ];
 
+/// How far beyond its own frame a drawing may go, and how much of it may be enlarged: a thick round
+/// line blown up a million times takes seconds, although there is little of it.
+const BEYOND: f64 = 4.0;
+const ENLARGED: f64 = 8.0;
+const ENLARGED_TWICE: usize = 2;
+
+/// The numbers in an attribute, whatever is between them.
+fn numbers(text: &str) -> impl Iterator<Item = f64> + '_ {
+    let mut rest = text;
+    std::iter::from_fn(move || {
+        let start = rest.find(|c: char| c.is_ascii_digit() || c == '.')?;
+        rest = &rest[start..];
+        let mut end = 0;
+        let (mut dot, mut exponent) = (false, false);
+        let bytes = rest.as_bytes();
+        while let Some(c) = bytes.get(end) {
+            match c {
+                b'0'..=b'9' => {}
+                b'.' if !dot && !exponent => dot = true,
+                b'e' | b'E' if !exponent && end > 0 => {
+                    exponent = true;
+                    if matches!(bytes.get(end + 1), Some(b'+' | b'-')) {
+                        end += 1;
+                    }
+                }
+                _ => break,
+            }
+            end += 1;
+        }
+        let n = rest[..end].trim_end_matches(['e', 'E', '+', '-']).parse();
+        rest = &rest[end.max(1)..];
+        Some(n.unwrap_or(f64::INFINITY))
+    })
+}
+
 /// Why this is no icon; the file's name says which kind it is.
 pub fn check(name: &str, bytes: &[u8]) -> Result<(), String> {
     if name.to_ascii_lowercase().ends_with(".png") {
@@ -106,6 +141,27 @@ fn svg(bytes: &[u8]) -> Result<(), String> {
     if root.tag_name().name() != "svg" {
         return unfit(root.tag_name().name());
     }
+    // the frame it is drawn in: what is given in it can't be much larger
+    let of = |name: &str| numbers(root.attribute(name).unwrap_or_default()).collect::<Vec<_>>();
+    let frame = match (
+        of("viewBox").as_slice(),
+        of("width").as_slice(),
+        of("height").as_slice(),
+    ) {
+        ([_, _, w, h], ..) => w.max(*h),
+        (_, [w, ..], [h, ..]) => w.max(*h),
+        _ => 100.0,
+    };
+    if !(1.0..=4096.0).contains(&frame) {
+        return Err(tr!("SVG 图标的画框要在 1 到 4096 之间"));
+    }
+    let too_large = |name: &str| {
+        Err(tr!(
+            "SVG 图标的 {what} 里有太大的数：画框是 {frame}",
+            what = name,
+            frame = frame
+        ))
+    };
     for (n, e) in doc.descendants().filter(|e| e.is_element()).enumerate() {
         let name = e.tag_name().name();
         if e.tag_name().namespace() != Some(SVG) || (e != root && !SHAPES.contains(&name)) {
@@ -117,6 +173,28 @@ fn svg(bytes: &[u8]) -> Result<(), String> {
         for a in e.attributes() {
             if !ATTRIBUTES.contains(&a.name()) || a.value().to_ascii_lowercase().contains("url") {
                 return unfit(&format!("{}=\"…\"", a.name()));
+            }
+            let words = ["id", "role", "version", "color", "fill", "stroke"];
+            let mut all = numbers(a.value()).filter(|_| !words.contains(&a.name()));
+            if a.name() == "transform" {
+                // (rotations are in degrees; what enlarges is only taken small and seldom)
+                let enlarges = |e: &roxmltree::Node<'_, '_>| {
+                    let t = e.attribute("transform").unwrap_or_default();
+                    t.contains("scale") || t.contains("matrix")
+                };
+                let enlarged = enlarges(&e);
+                let twice = e.ancestors().filter(enlarges).count() > ENLARGED_TWICE;
+                let most = if enlarged {
+                    ENLARGED
+                } else {
+                    360.0_f64.max(BEYOND * frame)
+                };
+                let many = a.value().matches('(').count() > 4;
+                if twice || many || all.any(|n| n > most) {
+                    return too_large("transform");
+                }
+            } else if a.name() != "viewBox" && all.any(|n| n > BEYOND * frame) {
+                return too_large(a.name());
             }
             let side = matches!(a.name(), "width" | "height") && e == root;
             let number = a.value().trim().trim_end_matches("px").parse::<f64>();
@@ -171,6 +249,32 @@ mod tests {
         assert!(check("a.svg", wide.as_bytes()).is_err());
         assert!(check("a.svg", &vec![b' '; SVG_BYTES + 1]).is_err());
         assert!(check("a.svg", b"\xff\xfe").is_err());
+    }
+
+    /// Little of it, and blown up: every drawing of it would hold the window up for seconds.
+    #[test]
+    fn nothing_is_blown_up() {
+        for fine in [
+            r##"<path d="M3.5 2h9A1.5 1.5 0 0 1 14 3.5v7l-.5.5.25-1e-3" stroke-width="1.5"/>"##,
+            r##"<g transform="translate(3 4) rotate(90 8 8)"><path d="M0 0h9"/></g>"##,
+            r##"<g transform="scale(2)"><path transform="matrix(1 0 0 1 3 3)" d="M0 0h9"/></g>"##,
+        ] {
+            of(fine).unwrap();
+        }
+        for bad in [
+            r##"<path d="M0 0h9" stroke-width="1000000"/>"##,
+            r##"<path d="M0 0L99999 2"/>"##,
+            r##"<path d="M0 0L1e9 2"/>"##,
+            r##"<path d="M0 0L-1e99999 2"/>"##,
+            r##"<rect width="70" height="3"/>"##,
+            r##"<g transform="scale(1000)"/>"##,
+            r##"<g transform="scale(8) scale(8) scale(8) scale(8) scale(8)"/>"##,
+            r##"<g transform="scale(8)"><g transform="scale(8)"><g transform="scale(8)"/></g></g>"##,
+        ] {
+            assert!(of(bad).is_err(), "{bad}");
+        }
+        let tiny = format!(r#"<svg xmlns="{SVG}" viewBox="0 0 0.001 0.001"/>"#);
+        assert!(check("a.svg", tiny.as_bytes()).is_err());
     }
 
     #[test]
