@@ -45,7 +45,7 @@ const said = h("div", { class: "sr-only", role: "status" });
 
 // ------------------------------------------------------------------ the pages
 
-const log = new Log({ reveal, again, edit, act, suggest, unstage, switch: switchView });
+const log = new Log({ reveal, again, edit, act, suggest, unstage, look, switch: switchView });
 const composer = new Composer({ send, stop: () => going.get(chat.id)?.stop.abort(), models, summarise: () => void shorten(), placed: () => !chat.messages.length && log.order() });
 const history = new History({
   current: () => chat.id,
@@ -390,6 +390,16 @@ function act(name, by, error) {
   else if (name === "new") (fresh(), composer.focus());
   else if (name === "model" || name === "settings") open("settings");
   else if (s[name]) sk[name === "key" ? "secrets" : "endpoints"].ask(s[name]).catch(() => tell(t("在「设置 › 插件」里填")));
+}
+
+/** What the program knows of an item: `{ bytes, size, modified, files, what }`; null: it isn't there. */
+async function look(path, scan_id) {
+  try {
+    const i = await sk.tools.call("describe", { scan_id, path, top: 1 });
+    return { bytes: i.size_on_disk ?? 0, size: i.size_on_disk_text, modified: i.modified?.slice(0, 10), files: i.kind === "dir" ? i.files : 0, what: i.about && !i.about.from_extension_pack ? i.about.what : "" };
+  } catch {
+    return null;
+  }
 }
 
 /** The user wants the change of the view after all. */

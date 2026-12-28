@@ -5,10 +5,15 @@ import { blocks, inlines } from "../core/markdown.js";
 import { t } from "../core/i18n.js";
 import { h, pathLink, straight, visible } from "./dom.js";
 
+/** What the mark beside a path says. */
+export const UNSURE = () => t("SpaceKnife 不认得这是什么，能不能删只是模型的看法");
+
 /** @param links `{ at(text, i), resolve(text), open(path) }`: known paths, and what a click on one does */
 export class Markdown {
   constructor(links) {
     this.links = links;
+    /** paths that get the mark "SpaceKnife doesn't know this" */
+    this.unsure = new Set();
     this.element = h("div", { class: "md" });
     this.shown = [];
   }
@@ -89,6 +94,7 @@ export class Markdown {
 
   path(text) {
     const full = this.links.resolve(text) ?? text;
-    return pathLink(text, full === text ? t("在视图里定位") : `${t("在视图里定位")}\n${visible(full)}`, () => this.links.open(full));
+    const link = pathLink(text, full === text ? t("在视图里定位") : `${t("在视图里定位")}\n${visible(full)}`, () => this.links.open(full));
+    return this.unsure.has(full) ? [link, h("span", { class: "unsure", role: "img", title: UNSURE(), "aria-label": UNSURE() }, "?")] : link;
   }
 }

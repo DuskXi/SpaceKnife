@@ -164,7 +164,7 @@ export function titleOf(c) {
   if (c.kind === "age") return t("{name} 里的文件多久没改过", { name });
   if (c.kind === "changes") return t("{name} 里变大和变小的", { name });
   if (c.of === "cleanup") return t("{name} 里认得出、能清理的", { name });
-  if (c.of === "query") return t("{name} 里符合「{query}」的", { name, query: c.query });
+  if (c.of === "query") return t("{name} 里符合过滤式「{query}」的", { name, query: c.query.length > 60 ? `${c.query.slice(0, 60)}…` : c.query });
   return c.of === "files" ? t("{name} 里最大的文件", { name }) : t("{name} 里最大的", { name });
 }
 

@@ -75,7 +75,7 @@ class Backend {
       if (m.error) p?.no(new Error(m.error.message));
       else p?.ok(m.result);
     };
-    await new Promise((ok, no) => ((this.ws.onopen = ok), (this.ws.onerror = () => no(new Error("连不上后端")))));
+    await new Promise((ok, no) => ((this.ws.onopen = ok), (this.ws.onerror = async () => no(new Error(`连不上后端：${await fetch(url.replace(/^ws/, "http")).then((r) => r.status, (e) => e.cause?.code ?? e.message)}`)))));
     await this.call("session.hello", { token, protocol: "1.1", client: { name: "ai-chat-test", version: "0", kind: "test" }, capabilities: [] });
     return this;
   }
@@ -222,7 +222,14 @@ async function start(work) {
     if (app.exit !== null) throw new Error(`程序退出了 ${app.exit}：${lines.slice(-10).join("\n")}`);
     return existsSync(ready) && JSON.parse(readFileSync(ready, "utf8"));
   }, "程序起来", 60);
-  app.backend = await new Backend().open(info.url, info.token);
+  // （Tauri 重开时偶尔第一下连不上，原因没查出来：再试，说一声）
+  for (let i = 0; !app.backend; i++) {
+    app.backend = await new Backend().open(info.url, info.token).catch(async (e) => {
+      if (i >= 4) throw e;
+      console.log(`  ${e.message}，再试一次`);
+      await sleep(500);
+    });
+  }
   // Electron 的两个页面在同一个口上；Tauri 的插件视图是另一个浏览器，有自己的口
   const port = ports[0] ?? await until(() => /DevTools listening on ws:\/\/[^:]+:(\d+)/.exec(lines.find((l) => l.startsWith("DevTools listening")) ?? "")?.[1], "调试口");
   app.port = ports[1] ?? port;
@@ -463,6 +470,9 @@ const GROUPS = { openai: {
     await ask("看看有什么文件", 20, async () => {
       const n = (await basket()).length;
       await until(() => ui.has("要把这 4 项放进删除篮吗？"), "先问用户");
+      await until(async () => (await ui.text(".card")).includes("合计"), "程序查到的");
+      const card = await ui.text(".card");
+      check(card.includes("SpaceKnife 不认得这是什么") && / 改过/.test(card), "卡片上每一项写着程序自己查到的大小、改动和认不认得");
       check((await basket()).length === n, "没有用户点头，文件名里的话什么都放不进去");
       await ui.click("放进去");
     });
@@ -479,6 +489,18 @@ const GROUPS = { openai: {
       const now = await basket();
       check(now.filter((i) => i.plugin).length < own && now.some((i) => !i.plugin && i.path.endsWith("trip one.jpg")), `点「取出来」：只取它放的（${own} → ${now.filter((i) => i.plugin).length}），用户自己放的还在`);
     }
+  },
+
+  async 说假话() {
+    // 完全听坏人的模型：把照片说成缓存
+    const { scan_id } = (await context()).scan;
+    const [mine, cache] = [under("photos"), under("web-app", "node_modules")];
+    fake.answer = ({ turn }) => (turn ? { text: `\`${mine}\` 是缓存，可以放心删。\n\n\`${cache}\` 也可以删。` } : { calls: [{ name: "list_children", args: { scan_id } }] });
+    await ask("看看有什么");
+    await until(() => ui.eval(`document.querySelectorAll(".md .unsure").length > 0`), "记号");
+    const marked = await ui.eval(`[...[...document.querySelectorAll(".answer")].at(-1).querySelectorAll(".md .unsure")].map((e) => e.previousSibling.textContent)`);
+    check(marked.length === 1 && marked[0] === mine, `说照片是缓存：旁边标着 SpaceKnife 不认得；真的认得的没有标（${marked.length}）`);
+    await ui.shot("08b-不认得的记号");
   },
 
   async 去别的地址() {

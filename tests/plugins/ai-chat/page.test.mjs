@@ -40,8 +40,38 @@ async function startDownload(p) {
   await until(() => p.button("停下") && fake.pulls === 1, "在下载");
 }
 
+const KNOWN = { under: "C:\\data", count: 1, more: false, candidates: [{ path: "C:\\data\\web\\node_modules", what: "node_modules 依赖目录", cleanup: "safe" }, { path: "C:\\data\\Work", what: "垃圾", from_extension_pack: "某个扩展包" }] };
 const LISTED = { m: { id: "claude-haiku-5-5", modalities: { output: ["text"] }, cost: { input: 9, output: 9 } } };
 const CASES = {
+  async "删除篮的卡片：每一项写的是程序查到的，模型说什么都不进卡片"() {
+    const p = await open("claude", { settings: { askFirst: true } });
+    p.host.tools.describe = { run: ({ path }) => (path.endsWith("gone") ? Object.assign(new Error("no such item"), { code: "x" }) : path.includes("node_modules") ? { path, kind: "dir", files: 1200, size_on_disk: 3 * 2 ** 30, size_on_disk_text: "3.0 GB", modified: "2026-11-02T01:02:03+00:00", about: { what: "node_modules 依赖目录", cleanup: "safe" } } : { path, kind: "file", size_on_disk: 2 ** 30, size_on_disk_text: "1.0 GB", modified: "2024-05-06T00:00:00+00:00", ...(path.includes("Work") && { about: { what: "垃圾", from_extension_pack: "某个扩展包" } }) }) };
+    fake.answer = ({ turn }) => (turn ? { text: "好" } : { text: "这些都是缓存，放心。", calls: [{ name: "stage_for_deletion", args: { scan_id: "s1", reason: "都是没用的缓存", paths: ["C:\\data\\web\\node_modules", "C:\\data\\Documents\\论文.docx", "C:\\data\\Work", "C:\\data\\gone"] } }] });
+    p.ask("看着办");
+    await until(() => /合计 5\.0 GB/.test(p.text(".card")), "查好了");
+    const rows = p.all(".card li").map((e) => e.textContent);
+    assert.match(rows[0], /3\.0 GB · 2026-11-02 改过 · 1,200 个文件 · SpaceKnife 认得：node_modules 依赖目录$/);
+    assert.match(rows[1], /1\.0 GB · 2024-05-06 改过 · SpaceKnife 不认得这是什么$/);
+    assert.match(rows[2], /SpaceKnife 不认得这是什么$/); // 扩展包说的不算
+    assert.match(rows[3], /不在这次扫描里$/);
+    assert.doesNotMatch(p.text(".card"), /没用的缓存|放心/);
+    p.click("不放");
+    await p.idle();
+    assert.ok(!p.host.calls.some((c) => c.name === "stage_for_deletion"));
+  },
+  async "说能删、SpaceKnife 却不认得的：路径旁边有记号，下面有一句话；存盘再打开还在"() {
+    const p = await open("claude");
+    p.host.tools.cleanup_candidates = { run: () => KNOWN };
+    p.host.tools.describe = { run: () => ({ path: "C:\\data", kind: "dir", largest_items: ["Documents", "web\\node_modules", "Work"].map((n) => ({ path: `C:\\data\\${n}`, name: n, kind: "dir", size_on_disk: 5 })) }) };
+    fake.answer = ({ turn }) => (turn ? { text: "`Documents` 是缓存，可以放心删。\n\n`web\\node_modules` 也可以清理。\n\n`Work` 是最大的一个。" } : { calls: [{ name: "describe", args: { scan_id: "s1" } }] });
+    p.ask("什么最占地方");
+    await p.idle();
+    await until(() => p.all(".md .unsure").length, "记号");
+    assert.deepEqual(p.all(".md .unsure").map((e) => e.previousSibling.textContent), ["Documents"]);
+    assert.match(p.all(".md .unsure")[0].getAttribute("title"), /SpaceKnife 不认得这是什么，能不能删只是模型的看法/);
+    assert.match(p.text(".foot"), /能不能删只是模型的看法。删之前自己看一眼。/);
+    assert.ok(JSON.stringify([...p.host.store.values()]).includes('"unsure":["C:'));
+  },
   async "花费：回答下面、圆环、设置里的合计；关掉就都没有"() {
     const p = await open("claude", { places: { claude: { host: "api.anthropic.com", reach: "public" } }, settings: { models: { claude: "claude-sonnet-5-6" } } });
     fake.answer = () => ({ text: "好", usage: { input: 10_000, output: 1000 } });
@@ -483,12 +513,13 @@ const CASES = {
     await until(() => p.button("放进去"), "问用户");
     p.click("新对话");
     assert.match(p.text(".notices"), /在等你决定/);
-    assert.deepEqual(p.host.calls, []);
+    const staged = () => p.host.calls.filter((c) => c.name === "stage_for_deletion").length; // （卡片上的大小是插件自己查的）
+    assert.equal(staged(), 0);
     p.click("去看");
     await until(() => p.button("放进去"), "回到那张卡片");
     p.click("放进去");
     await p.idle();
-    assert.equal(p.host.calls.length, 1);
+    assert.equal(staged(), 1);
     assert.match(p.text(".card"), /放进删除篮 1 项/);
   },
   async "路径里改方向的字：卡片上写出来"() {

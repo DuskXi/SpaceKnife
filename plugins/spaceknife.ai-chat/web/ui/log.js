@@ -2,14 +2,14 @@
 // wrong. Only what changed is drawn, once a frame.
 
 import { CHART } from "../core/charts.js";
-import { count, t } from "../core/i18n.js";
+import { count, size, t } from "../core/i18n.js";
 import { callsOf, SHOW, STAGE } from "../core/messages.js";
 import { costReason, costWords, sumOf } from "../core/money.js";
 import { Paths } from "../core/paths.js";
 import { SERVICES } from "../core/services.js";
 import { chartView } from "./chart.js";
 import { fill, h, icon, iconButton, pathLink, straight, visible } from "./dom.js";
-import { Markdown } from "./markdown.js";
+import { Markdown, UNSURE } from "./markdown.js";
 import { explain, whoSaid } from "./problems.js";
 
 /** Longest tool result shown at once. */
@@ -17,7 +17,7 @@ const SHOWN = 20_000;
 
 export class Log {
   /** @param on what the user can do here: `reveal(path, scan)`, `again()`, `edit(message, text)`,
-   *  `switch(result, args)`: makes a change of the view that was put off; `unstage(result, paths)`: takes out of the Delete basket what a call put there; `act(name, by, error)` (problems.js; `by`: the service and model it went wrong with), `suggest()` (elements for an empty conversation) */
+   *  `look(path, scan)`: resolves with what the program knows of an item; `switch(result, args)`: makes a change of the view that was put off; `unstage(result, paths)`: takes out of the Delete basket what a call put there; `act(name, by, error)` (problems.js; `by`: the service and model it went wrong with), `suggest()` (elements for an empty conversation) */
   constructor(on) {
     this.on = on;
     this.element = h("div", { class: "log", role: "log", "aria-live": "off", "aria-label": t("对话"), tabindex: "0" });
@@ -158,7 +158,7 @@ export class Log {
     const from = messages.slice(0, messages.indexOf(last)).findLastIndex((m) => m.role === "user");
     const all = messages.slice(from + 1, messages.indexOf(last) + 1).filter((m) => m.role === "assistant");
     const sum = (k) => all.reduce((n, m) => n + (m.usage?.[k] ?? 0), 0);
-    return { last, output: sum("output"), input: sum("input"), speed: last.usage?.speed ?? null, cost: sumOf(all.map((m) => m.cost)), usage: all };
+    return { last, output: sum("output"), input: sum("input"), speed: last.usage?.speed ?? null, cost: sumOf(all.map((m) => m.cost)), usage: all, unsure: all.some((m) => m.unsure?.length) };
   }
 
   /** Asks in the conversation whether a call may run; resolves with the answer. */
@@ -256,7 +256,7 @@ class Answer {
   end(turn, latest) {
     const { m, log } = this;
     const busy = latest && log.busy();
-    const key = JSON.stringify([!!turn, latest, busy, m.stop, m.error, m.waiting, m.parts.length > 0, turn?.output, turn?.cost]);
+    const key = JSON.stringify([!!turn, latest, busy, m.stop, m.error, m.waiting, m.parts.length > 0, turn?.output, turn?.cost, turn?.unsure]);
     if (key === this.key) return;
     this.key = key;
     const kids = [];
@@ -269,6 +269,7 @@ class Answer {
     else if (m.stop === "refused") kids.push(h("p", { class: "note" }, t("模型拒绝回答这个问题。")));
     else if (m.stop === "rounds" && !busy) kids.push(h("div", { class: "note" }, h("p", null, t("已经查了很多步，先停下来。要接着查吗？")), latest && h("button", { type: "button", class: "ghost", onclick: () => log.on.act("go_on") }, t("接着查"))));
     else if (m.stop === "end" && !m.parts.some((p) => p.type === "text" && p.text.trim())) kids.push(h("p", { class: "note" }, t("它没有写出回答。再问一次，或者换一个模型。")));
+    if (turn?.unsure) kids.push(h("p", { class: "muted small unsure-note" }, h("span", { class: "unsure", "aria-hidden": "true" }, "?"), " ", UNSURE(), t("。删之前自己看一眼。")));
     if (turn && !busy && m.stop && (turn.output || m.parts.length)) {
       const words = [m.by.model, turn.output ? t("{n} 词元", { n: count(turn.output) }) : null, turn.speed ? t("每秒 {n} 词元", { n: turn.speed < 10 ? turn.speed.toFixed(1) : Math.round(turn.speed) }) : null].filter(Boolean);
       kids.push(h("div", { class: "end" }, h("span", { class: "muted small" }, words.join(" · "), turn.cost && [words.length > 0 && " · ", h("span", { class: "cost", tabindex: "0", title: this.why(turn) }, costWords(turn.cost))]), latest && !m.error && iconButton("refresh", t("重新回答"), () => log.on.again())));
@@ -315,10 +316,15 @@ class Text {
     this.md = new Markdown(log.links);
     this.element = this.md.element;
   }
-  update(p) {
-    if (p.text === this.text) return;
+  update(p, _going, m) {
+    const marks = (m.unsure ?? []).join("\n");
+    if (p.text === this.text && marks === this.marks) return;
+    const again = marks !== (this.marks ?? "");
     this.text = p.text;
-    this.md.update(p.text);
+    this.marks = marks;
+    this.md.unsure = new Set(m.unsure);
+    if (again) this.md.again(p.text);
+    else this.md.update(p.text);
   }
 }
 
@@ -450,6 +456,27 @@ class Call {
     return h("ul", { class: "paths" }, paths.map((p) => h("li", null, pathLink(p, t("在视图里定位"), () => this.log.on.reveal(p, this.call.args.scan_id)))));
   }
 
+  /** The items with what the program knows of them, asked for here: not a word of the model's. */
+  facts() {
+    const scan = this.call.args.scan_id;
+    const rows = this.paths.map((p) => ({ p, about: h("span", { class: "muted small", role: "status" }, "…") }));
+    const all = h("p", { class: "small" });
+    let sum = 0;
+    let next = 0;
+    const work = async () => {
+      for (let r; (r = rows[next++]); ) {
+        const i = await this.log.on.look(r.p, scan);
+        sum += i?.bytes ?? 0;
+        r.about.textContent = i ? [i.size, i.modified && t("{date} 改过", { date: i.modified }), i.files && t("{n} 个文件", { n: count(i.files) }), i.what ? t("SpaceKnife 认得：{what}", { what: i.what }) : t("SpaceKnife 不认得这是什么")].filter(Boolean).join(" · ") : t("不在这次扫描里");
+        if (i && !i.what) r.about.classList.add("doubtful");
+      }
+      if (next >= rows.length + 4) all.textContent = t("合计 {size}", { size: size(sum) });
+    };
+    // (the program answers eight calls at a time, for the whole page)
+    void Promise.all([work(), work(), work(), work()]);
+    return [h("ul", { class: "paths" }, rows.map((r) => h("li", null, pathLink(r.p, t("在视图里定位"), () => this.log.on.reveal(r.p, scan)), h("br"), r.about))), rows.length > 1 && all];
+  }
+
   get paths() {
     const p = this.call.args?.paths;
     return (Array.isArray(p) ? p : [p]).filter((x) => typeof x === "string");
@@ -457,7 +484,7 @@ class Call {
 
   ask() {
     const say = (yes) => () => this.log.confirms.get(this.id)?.(yes);
-    return h("div", { class: "card", role: "alert" }, h("p", { class: "strong" }, t("要把这 {n} 项放进删除篮吗？", { n: count(this.paths.length) })), this.paths.length > 5 && h("p", { class: "muted small" }, t("往下翻，看完再决定：里面可能有你没想到的。")), this.list(this.paths), h("div", { class: "row" }, h("button", { type: "button", class: "primary", onclick: say(true) }, t("放进去")), h("button", { type: "button", class: "ghost", onclick: say(false) }, t("不放"))));
+    return h("div", { class: "card", role: "alert" }, h("p", { class: "strong" }, t("要把这 {n} 项放进删除篮吗？", { n: count(this.paths.length) })), h("p", { class: "muted small" }, t("每一项下面是 SpaceKnife 自己查到的，不是模型说的。"), this.paths.length > 5 && ` ${t("往下翻，看完再决定：里面可能有你没想到的。")}`), this.facts(), h("div", { class: "row" }, h("button", { type: "button", class: "primary", onclick: say(true) }, t("放进去")), h("button", { type: "button", class: "ghost", onclick: say(false) }, t("不放"))));
   }
 
   /** A change of the view that was not made, since the user was busy there. */

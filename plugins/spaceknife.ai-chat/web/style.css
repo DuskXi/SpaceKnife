@@ -42,6 +42,9 @@ textarea.field { display: block; resize: none; line-height: 1.5; }
 .sure-text { overflow-wrap: anywhere; }
 .path { border-radius: 3px; color: var(--accent); font: 12px/1.5 var(--mono); overflow-wrap: anywhere; cursor: pointer; user-select: text; unicode-bidi: isolate; }
 .path:hover { text-decoration: underline; }
+.unsure { display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; margin-left: 3px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--warning); color: var(--warning); font: 600 9px/1 var(--font); vertical-align: 1px; cursor: help; user-select: none; }
+.unsure-note .unsure { margin-left: 0; }
+.doubtful { color: var(--warning); }
 
 /* ------------------------------------------------------------ frame */
 .bar-top { flex: none; display: flex; align-items: center; gap: 2px; height: 38px; padding: 0 6px; border-bottom: 1px solid var(--line); }

@@ -70,6 +70,15 @@ export const SCENES = {
     store: { ...kept(talk()), spent: { "2026-12": { "api.anthropic.com claude-sonnet-5-6": { usd: 1.0841, asked: 132, input: 962_000, output: 54_000 }, "api.anthropic.com claude-haiku-5-5": { usd: 0.0834, asked: 187, input: 1_370_000, output: 76_000, least: true }, "127.0.0.1:11434 qwen3:8b": { saved: 0.0712, asked: 41, input: 512_000, output: 21_000 }, "api.example.com some-model": { asked: 3, input: 21_000, output: 900 } }, "2026-11": { "127.0.0.1:11434 qwen3:8b": { saved: 0.02, asked: 9, input: 100_000, output: 5000 } } } },
     act: `document.querySelector("[aria-label='设置']").click(); await sleep(400); const e = [...document.querySelectorAll("h3")].find((x) => x.textContent === "花费"); e.scrollIntoView();`,
   },
+  "删除篮-先问": {
+    scan, models, sizes: [[320, 700], [400, 700]],
+    store: { settings }, results: { describe: { path: home, kind: "dir", files: 23_481, size_on_disk: 1.7 * GB, size_on_disk_text: "1.7 GB", modified: "2026-09-29T00:00:00+00:00", about: { what: "Python 虚拟环境" } } },
+    act: `const { Log } = await import("/ui/log.js"); const say = (path) => Promise.resolve(path.includes("论文") ? { bytes: 5e7, size: "48.0 MB", modified: "2026-10-29", files: 0, what: "" } : { bytes: 1.8e9, size: "1.7 GB", modified: "2026-09-29", files: 23481, what: "Python 虚拟环境" }); const log = new Log({ look: say, reveal() {}, suggest: () => null }); const m = [{ id: "u", role: "user", at: 1, text: "把没用的放进删除篮" }, { id: "a", role: "assistant", at: 1, by: { service: "claude", model: "claude-sonnet-5-6" }, stop: "tools", parts: [{ type: "call", id: "c", name: "stage_for_deletion", args: { scan_id: "s1", paths: ["C:\\\\Users\\\\lenny\\\\Projects\\\\ml-notes\\\\.venv", "C:\\\\Users\\\\lenny\\\\Documents\\\\论文\\\\论文-定稿.docx"] } }] }, { id: "t", role: "tool", at: 1, call: "c", name: "stage_for_deletion", ok: false, text: "", state: "asking" }]; document.querySelector("main").replaceChildren(log.element); log.show({ id: "x", messages: m }, () => true);`,
+  },
+  "记号-不认得": {
+    scan, models,
+    store: kept([user("什么最占地方？", { ...scan, folder: home }), answer(call("a", "list_children", { scan_id: "s1", path: home })), result("a", "list_children", { folder, items }), { ...answer(text("`Projects` 最大，里面多半是构建产物。\n\n| 可以清理的 | 大小 | 说明 |\n|---|---|---|\n| `AppData` | 64.8 GB | 各种缓存 |\n| `Downloads` | 33.5 GB | 下载过的安装包，用不着了 |")), unsure: [`${home}\\Downloads`, `${home}\\AppData`] }]),
+  },
   切换视图: { scan, store: kept([user("能清理的在图上是哪几块？"), answer(call("v", "show", { path: home, visual: "flame", highlight: ["a", "b", "c"] })), result("v", "show", { shown: false }, { later: true }), answer(text("最大的三块是 `engine\\target`、`npm-cache` 和 `pip\\cache`。"))]), models },
   宽的一页: { scan, store: kept(charts([["空间都用在哪？", share, "`Projects` 和 `AppData` 合起来过半。"]])()), models, sizes: [[1200, 800]] },
   "图-指着一段": { scan, store: kept(charts([["空间都用在哪？", share, "看图。"]])()), models, hover: ".strip > span:nth-child(3)" },

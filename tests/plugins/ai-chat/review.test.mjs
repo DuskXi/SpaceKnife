@@ -321,7 +321,7 @@ const CASES = {
     p.click("停下");
     await p.idle();
     await sleep(50);
-    assert.equal(p.host.calls.length, 0);
+    assert.equal(p.host.calls.filter((c) => c.name === "stage_for_deletion").length, 0);
     assert.doesNotMatch(p.text(".card"), /可能已经放进删除篮/);
   },
   async "AI-20 改变书写方向的字，在查询那一行和对话名里也写出来"() {
@@ -484,7 +484,7 @@ const CASES = {
     p.ask("下载 x");
     await p.idle();
     assert.equal(fake.pulls, 0);
-    assert.equal(p.host.calls.length, 0);
+    assert.equal(p.host.calls.filter((c) => c.name === "stage_for_deletion").length, 0);
     assert.equal(p.host.store.get("settings").extra, "");
   },
   async "好的：答案里的链接和图片不能点、不载入，地址看得见"() {
