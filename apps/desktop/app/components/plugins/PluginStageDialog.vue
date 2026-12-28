@@ -3,7 +3,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 
-import ItemFacts from "@/components/plugins/ItemFacts.vue";
+import ItemList from "@/components/plugins/ItemList.vue";
 import PluginQuestion from "@/components/plugins/PluginQuestion.vue";
 import { fmtInt, fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
@@ -30,15 +30,7 @@ const share = computed(() => {
     :no="t('不放')"
     @answer="(yes) => void answerPlugin(yes)"
   >
-    <ul class="plugin-question-list">
-      <li v-for="i in wanted.ask.items" :key="i.path">
-        <span class="plugin-question-item">
-          <span class="mono">{{ i.path }}</span>
-          <span class="mono">{{ fmtSize(i.alloc) }}</span>
-        </span>
-        <ItemFacts :facts="i.facts" of-plugin />
-      </li>
-    </ul>
+    <ItemList :items="wanted.ask.items" />
     <p v-if="wanted.ask.folder">{{ t("它们都在 {folder} 里，占这个文件夹的 {pct}%。", { folder: wanted.ask.folder, pct: share }) }}</p>
     <p v-if="wanted.ask.there">{{ t("删除篮里已经有它放的 {n} 项（{size}）。", { n: fmtInt(wanted.ask.there), size: fmtSize(wanted.ask.there_alloc) }) }}</p>
     <p class="muted">{{ t("放进去还不会删除，删不删之后由你在删除篮里决定。上面写的都是 SpaceKnife 自己查到的。") }}</p>

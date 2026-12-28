@@ -140,6 +140,10 @@ pub struct ItemFacts {
     pub files: i64,
     /// Newest modification in it, Unix seconds (0: unknown)
     pub latest_mtime: i64,
+    /// When this was seen on the disk, Unix seconds: the scan's time, or later when it was looked
+    /// at again (0: unknown)
+    #[serde(default)]
+    pub as_of: i64,
     /// Allocated bytes by file class, the largest first
     pub classes: Vec<ItemClass>,
     /// Much of it is documents, photos or videos
@@ -161,6 +165,9 @@ pub struct ItemKnown {
     pub reason: String,
     /// The rule says not to delete it
     pub keep: bool,
+    /// It goes by the name alone, and what is in it is not what such a folder has
+    #[serde(default)]
+    pub doubtful: bool,
     /// The folder the rule is about, when the item is inside it
     pub inside: String,
 }

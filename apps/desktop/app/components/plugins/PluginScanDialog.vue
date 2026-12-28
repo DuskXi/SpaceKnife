@@ -46,6 +46,7 @@ const answer = (allow: boolean) => void answerPlugin(allow, allow && remember.va
     <ul class="plugin-question-list">
       <li v-for="p in places" :key="p.path">
         <span v-if="places.length > 1" class="mono">{{ p.path }}</span>
+        <span v-if="p.given" class="muted">{{ t("它写的是 {path}，指到这里。", { path: p.given }) }}</span>
         <span v-if="about(p)">{{ about(p) }}</span>
         <span class="muted">{{ last(p) }}</span>
       </li>

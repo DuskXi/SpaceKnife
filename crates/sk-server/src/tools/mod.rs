@@ -351,6 +351,10 @@ impl Toolbox {
     /// Closes one of its scans, with the tab that nobody has looked at.
     pub async fn drop_scan(&self, id: &str) {
         let tab = self.inner.opened.lock().get(id).is_some_and(|o| o.tab);
+        if self.is_plugin() {
+            // however short it was open: what it read counts
+            self.inner.server.plugin_host.said.count(id, true);
+        }
         let session = Arc::new(Session::internal(self.inner.client.clone()));
         if let Err(e) = self
             .call(&session, "scan.close", json!({ "scan_id": id }))
@@ -889,6 +893,8 @@ fn scan_json(st: &Value) -> Value {
         "logical_size": st["bytes_size"],
         "errors": st["errors"],
         "elapsed_s": st["elapsed_s"],
+        // of a snapshot: when the scan that it kept was made
+        "finished_at": st["finished_at"],
     });
     // Windows: the file systems with hard links whose listings don't tell them apart
     let untold = |root: &Value| {
@@ -2299,7 +2305,7 @@ fn cleanup_walk(h: &crate::scans::ScanHandle, top: u32) -> Vec<Value> {
             if i.cleanup != Cleanup::Keep && (own || within.is_none() || !i.inside) {
                 let (size, alloc) = nodes.effective_size(n);
                 let mut v = insight_json(&i);
-                v["path"] = json!(nodes.path_lossy(n));
+                v["path"] = json!(nodes.path_printable(n));
                 v["size_on_disk"] = json!(alloc);
                 v["size_on_disk_text"] = json!(size_text(alloc));
                 v["logical_size"] = json!(size);

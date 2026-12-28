@@ -24,8 +24,9 @@ use sk_protocol::scan::ScanSource;
 
 use super::View;
 use super::api::{self, CallError, CallResult, error};
-use super::asking::{self, NO_FOR};
+use super::asking::{self, Meanwhile, NO_FOR};
 use crate::app::Server;
+use crate::scans::ScanHandle;
 use crate::tools::STILL_SCANNING;
 
 /// Known to be large: asked about before anything is read.
@@ -46,12 +47,22 @@ const LOOK_EVERY: Duration = Duration::from_millis(200);
 pub struct Said {
     /// [`FREE_ITEMS`]; the tests set another
     pub free_items: AtomicI64,
-    /// places a plugin needn't ask about: with the fingerprint of the files that asked
-    free: Mutex<Vec<(String, String, PathBuf)>>,
+    /// places a plugin needn't ask about: with the fingerprint of the files that asked, and the
+    /// drive they are on (another one can be mounted in a folder of it)
+    free: Mutex<Vec<(String, String, PathBuf, String)>>,
+    /// scans nobody was asked about, by id: whose, and how much of each is in `spent`
+    unasked: Mutex<HashMap<String, Unasked>>,
     no: Mutex<Vec<(String, PathBuf, Instant)>>,
     /// the scans in tabs, by plugin
     tabs: Mutex<HashMap<String, Vec<String>>>,
     spent: Mutex<HashMap<String, (i64, f64)>>,
+}
+
+struct Unasked {
+    plugin: String,
+    scan: Arc<ScanHandle>,
+    items: i64,
+    seconds: f64,
 }
 
 impl Default for Said {
@@ -59,6 +70,7 @@ impl Default for Said {
         Said {
             free_items: AtomicI64::new(FREE_ITEMS),
             free: Mutex::default(),
+            unasked: Mutex::default(),
             no: Mutex::default(),
             tabs: Mutex::default(),
             spent: Mutex::default(),
@@ -70,8 +82,9 @@ impl Said {
     fn is_free(&self, plugin: &str, places: &[Place]) -> bool {
         let free = self.free.lock();
         places.iter().all(|p| {
+            let on = p.drive();
             free.iter()
-                .any(|(who, _, at)| who == plugin && within(&p.real, at))
+                .any(|(who, _, at, drive)| who == plugin && *drive == on && within(&p.real, at))
         })
     }
 
@@ -100,6 +113,46 @@ impl Said {
         (over, s.0)
     }
 
+    /// A scan nobody was asked about begins: what it reads counts, however short it is open.
+    fn begins(&self, plugin: &str, scan: Arc<ScanHandle>) {
+        let least = self.free_items.load(Ordering::Relaxed) / 600;
+        self.spend(plugin, least, 0.0);
+        let one = Unasked {
+            plugin: plugin.to_owned(),
+            scan,
+            items: 0,
+            seconds: 0.0,
+        };
+        self.unasked.lock().insert(one.scan.id.clone(), one);
+    }
+
+    /// Adds what it has read since the last time; `over`: it reads no more (closed, or at its end).
+    pub fn count(&self, scan: &str, over: bool) {
+        let mut all = self.unasked.lock();
+        let Some(one) = all.get_mut(scan) else {
+            return;
+        };
+        let now = one.scan.progress();
+        let plugin = one.plugin.clone();
+        let more = (now.items - one.items, now.elapsed_s - one.seconds);
+        (one.items, one.seconds) = (now.items, now.elapsed_s);
+        if over {
+            all.remove(scan);
+        }
+        drop(all);
+        self.spend(&plugin, more.0, more.1);
+    }
+
+    /// Whether the plugin has read as much as it may without asking.
+    fn is_over(&self, plugin: &str) -> bool {
+        let of = |(id, u): (&String, &Unasked)| (u.plugin == plugin).then(|| id.clone());
+        let open: Vec<String> = self.unasked.lock().iter().filter_map(of).collect();
+        for id in open {
+            self.count(&id, false);
+        }
+        self.spend(plugin, 0, 0.0).0
+    }
+
     /// Only a "yes" lets it read on without asking: after a "no" it stays at its limit, or every
     /// "no" would give it as much again.
     fn answered(&self, plugin: &Installed, places: &[Place], allow: bool, remember: bool) {
@@ -115,7 +168,8 @@ impl Said {
             if remember {
                 let print = &plugin.record.fingerprint;
                 let mut free = self.free.lock();
-                free.extend(all.map(|at| (plugin.id.clone(), print.clone(), at)));
+                let all = places.iter().map(|p| (p.real.clone(), p.drive()));
+                free.extend(all.map(|(at, on)| (plugin.id.clone(), print.clone(), at, on)));
             }
         }
     }
@@ -140,7 +194,7 @@ impl Said {
 
     /// What was allowed for good ends with the plugin's permission, or when it is another version.
     pub fn recheck(&self, server: &Server) {
-        self.free.lock().retain(|(id, print, _)| {
+        self.free.lock().retain(|(id, print, ..)| {
             let p = server.plugins.get(id).filter(|_| server.plugins.on());
             p.is_some_and(|p| {
                 p.works()
@@ -180,7 +234,9 @@ impl Place {
             _ if within(&home, &real) => Kind::Home,
             _ => Kind::Folder,
         };
-        let last = crate::scans::last_scan(std::slice::from_ref(&path)).map(|h| {
+        let last = [path.as_str(), &real.to_string_lossy()];
+        let last = last.iter().find_map(|p| crate::scans::last_scan(&[p]));
+        let last = last.map(|h| {
             let n = |k: &str| h.stats.get(k).and_then(Value::as_f64).unwrap_or(0.0);
             PluginScanLast {
                 at: h.created_at as i64,
@@ -198,18 +254,30 @@ impl Place {
         })
     }
 
+    /// The drive it is on.
+    fn drive(&self) -> String {
+        let v = self.volume.as_ref();
+        v.map_or_else(String::new, |v| v.mount_point.clone())
+    }
+
     fn large(&self) -> bool {
         let known = self.last.as_ref();
         self.kind != Kind::Folder
             || known.is_some_and(|l| l.items >= MANY_ITEMS || l.bytes >= MANY_BYTES)
     }
 
-    /// For the question: names on the disk can hide what they are.
+    /// For the question: where it really is, not how the plugin wrote it. (Names on the disk can
+    /// hide what they are.)
     fn shown(&self) -> PluginScanPlace {
         let whole = matches!(self.kind, Kind::Volume | Kind::Removable);
         let vol = self.volume.as_ref().filter(|_| whole);
         PluginScanPlace {
-            path: visible(&self.path),
+            path: cut(&self.real),
+            given: if same_place(&self.path, &self.real) {
+                String::new()
+            } else {
+                cut(Path::new(&self.path))
+            },
             kind: self.kind,
             label: vol.map_or_else(String::new, |v| visible(&v.label)),
             total: vol.map(|v| v.total),
@@ -217,6 +285,31 @@ impl Place {
             last: self.last.clone(),
         }
     }
+}
+
+/// A path for people: what nobody sees in it written out, and not longer than they read.
+pub fn cut(path: &Path) -> String {
+    const MOST: usize = 260;
+    let text: Vec<char> = visible(&path.to_string_lossy()).chars().collect();
+    if text.len() <= MOST {
+        return text.into_iter().collect();
+    }
+    let (a, b) = text.split_at(MOST / 2);
+    let b = &b[b.len() - MOST / 2..];
+    format!(
+        "{} … {}",
+        a.iter().collect::<String>(),
+        b.iter().collect::<String>()
+    )
+}
+
+fn same_place(given: &str, real: &Path) -> bool {
+    let bare = |p: &str| {
+        p.trim_end_matches(['/', '\\'])
+            .replace('/', "\\")
+            .to_lowercase()
+    };
+    bare(given) == bare(&real.to_string_lossy())
 }
 
 /// `a` is `b`, or somewhere in it, as the system compares names.
@@ -310,17 +403,22 @@ async fn allow(
     };
     // the user may also go on with it, or stop it, in its tab
     let meanwhile = || {
-        let h = server.scans.lookup(begun?.0).filter(|h| h.running());
+        let h = server.scans.lookup(begun?.0);
         match h {
-            None => Some(false),
-            Some(h) => (!h.progress().paused).then_some(true),
+            None => Some(Meanwhile::No),
+            // what had been asked of the disk already was the rest of it: nobody decided anything
+            Some(h) if !h.running() => Some(Meanwhile::Moot),
+            Some(h) => (!h.progress().paused).then_some(Meanwhile::Yes),
         }
     };
     let need = Permission::ScanStart;
     let fill = |e: &mut PluginAskEvent| e.scan = Some(ask);
     let answer = asking::may(server, view, need, PluginAskWhat::Scan, fill, meanwhile).await?;
-    let Some((allow, remember)) = answer else {
-        return declined(p, &names(places));
+    let (allow, remember) = match answer {
+        asking::Said::Moot => return Ok(()),
+        asking::Said::Nobody => return declined(p, &names(places)),
+        asking::Said::No => (false, false),
+        asking::Said::Yes { remember } => (true, remember),
     };
     said.answered(p, places, allow, remember);
     if !allow {
@@ -367,7 +465,7 @@ pub async fn scan(server: &Arc<Server>, view: &Arc<View>, p: &Installed, a: Valu
         );
         return Ok(out);
     }
-    if said.refused(&view.plugin, &places) {
+    if said.refused(&view.plugin, &places) || server.plugin_host.lately.shut(&view.plugin) {
         return declined(p, &names(&places));
     }
     if !said.room(server, &view.plugin) {
@@ -379,7 +477,7 @@ pub async fn scan(server: &Arc<Server>, view: &Arc<View>, p: &Installed, a: Valu
         );
     }
     let free = said.is_free(&view.plugin, &places);
-    let over = said.spend(&view.plugin, 0, 0.0).0;
+    let over = said.is_over(&view.plugin);
     let large = |at: &Place| at.large() || (over && at.last.is_none());
     let large = places.iter().any(large) || said.inside_refused(&view.plugin, &places);
     let asked = large && !free;
@@ -410,11 +508,13 @@ pub async fn scan(server: &Arc<Server>, view: &Arc<View>, p: &Installed, a: Valu
             s.plugin_host.said.tab(&v.plugin, &id);
             api::ask(&s, &v, PluginAskWhat::Tab, |e| {
                 e.scan_id = id.clone();
+                e.name = v.manifest.name.shown();
                 e.front = asked;
             });
             if asked {
                 v.toolbox.taken(&id); // the user's from now on
-            } else if !free {
+            } else if !free && let Some(h) = s.scans.lookup(&id) {
+                s.plugin_host.said.begins(&v.plugin, h);
                 s.rt.clone().spawn(guard(s, v, p2, id, places));
             }
         }
@@ -455,22 +555,18 @@ pub async fn scan(server: &Arc<Server>, view: &Arc<View>, p: &Installed, a: Valu
 /// Stays with a scan that nobody was asked about, until it is over or the user was asked.
 async fn guard(server: Arc<Server>, view: Arc<View>, p: Installed, id: String, places: Vec<Place>) {
     let said = &server.plugin_host.said;
-    let mut last = (0, 0.0);
     loop {
         tokio::time::sleep(LOOK_EVERY).await;
-        let Some(h) = server.scans.lookup(&id) else {
-            return;
+        let running = server.scans.lookup(&id).filter(|h| h.running());
+        said.count(&id, running.is_none());
+        let Some(h) = running else {
+            return; // closed or at its end; all it read is counted
         };
-        let (now, running) = (h.progress(), h.running());
-        let (over, _) = said.spend(&p.id, now.items - last.0, now.elapsed_s - last.1);
-        last = (now.items, now.elapsed_s);
-        if !running {
-            return;
-        }
+        let now = h.progress();
         if !asking::still(&server, &view, Permission::ScanStart) {
             return view.toolbox.drop_scan(&id).await;
         }
-        if !over {
+        if !said.is_over(&p.id) {
             continue;
         }
         view.verdicts.lock().insert(id.clone(), Verdict::Asking);
@@ -483,12 +579,18 @@ async fn guard(server: Arc<Server>, view: Arc<View>, p: Installed, id: String, p
                 r => break r,
             }
         };
-        if answer.is_ok() {
+        let still = server.scans.lookup(&id).is_some_and(|h| h.running());
+        said.count(&id, !still || answer.is_ok());
+        if answer.is_ok() && !still {
+            // it had read all there is while the question was up
+            view.verdicts.lock().remove(&id);
+        } else if answer.is_ok() {
             view.verdicts.lock().remove(&id);
             view.toolbox.taken(&id);
             let _ = server.scans.resume(&server, &id);
             api::ask(&server, &view, PluginAskWhat::Tab, |e| {
                 e.scan_id = id;
+                e.name = view.manifest.name.shown();
                 e.front = true;
             });
         } else {
