@@ -16,6 +16,15 @@ export const findBrowser = () =>
   [process.env.SK_TEST_BROWSER, "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Google/Chrome/Application/chrome.exe", "/usr/bin/chromium", "/usr/bin/google-chrome"].find((p) => p && existsSync(p));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** 和程序一样把用户文件夹换成 `~` 再给插件（crates/sk-server/src/plugins/api.rs 的 Home；默认就是开的）：
+ *  答复里的 `home` 都换掉，参数里的换回来。 */
+export const asHome = (home) => {
+  const hide = (v) => (typeof v === "string" ? v.replaceAll(home, (m, at) => (/^[\\/]?$/.test(v[at + m.length] ?? "") ? "~" : m))
+    : Array.isArray(v) ? v.map(hide) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === "name" && v.path === home ? "~" : hide(x)])) : v);
+  const show = (v) => (typeof v === "string" ? v.replace(/^~(?=$|[\\/])/, () => home) : Array.isArray(v) ? v.map(show) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, show(x)])) : v);
+  return { hide, show };
+};
+
 /** @param o `tools`：startTools()；`scan`：现在打开的扫描；`change(name, args, answer)`：改动某次答复；
  *  `look`：用户正在看哪里，`{ folder, selected }`，null 是没有在看扫描；`command`：打开它的命令；
  *  `size`：窗口多大

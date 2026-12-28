@@ -7,14 +7,14 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 
-import { findBrowser, openPage } from "./review-page.mjs";
+import { asHome, findBrowser, openPage } from "./review-page.mjs";
 import { startTools } from "./tools.mjs";
 import { workFolder, writer } from "./tree.mjs";
 
 const BIG = 1_200_000;
 const skip = !findBrowser() && "没有浏览器";
 const ODD = ["a & !b; (c) #1", "x'y%20[z]", "App", "App2", "多字节 é \u202egnp", `long${"x".repeat(150)}`];
-let work, disk, tools, few, many, odd;
+let work, disk, tools, few, many, odd, all;
 const pages = [];
 let opened = 0;
 const start = async (o) => {
@@ -60,7 +60,12 @@ before(async () => {
     const { scan_id } = await tools.call("scan", { paths: [join(disk, folder)] });
     return (await tools.call("list_scans")).scans.find((s) => s.scan_id === scan_id);
   };
-  [few, many, odd] = [await scan("few"), await scan("many"), await scan("odd")];
+  for (const name of ["one", "two"]) {
+    f(`home/lenny/code/${name}/Cargo.toml`, 10, 201);
+    f(`home/lenny/code/${name}/target/CACHEDIR.TAG`, 10, 201);
+    f(`home/lenny/code/${name}/target/debug/a.rlib`, BIG, 201);
+  }
+  [few, many, odd, all] = [await scan("few"), await scan("many"), await scan("odd"), await scan("home")];
   // 一秒最多约 30 次调用，这一页要十几秒：先在后面载入，别的测试接着跑，最后才用它
   slow = open({ scan: many });
   slow.catch(() => {});
@@ -200,6 +205,30 @@ test("DC-33 详情栏没有选中东西时显示的是当前文件夹：「在�
   // apps/desktop/app/components/shell/Inspector.vue：the selection, or the zoom root when nothing is selected
   const page = await open({ look: { folder: join(disk, "few", "data"), selected: "" }, command: "selected" });
   assert.deepEqual(await names(page), ["data"], "找了整个扫描");
+});
+
+test("DC-37 用户文件夹换成 ~ 时（默认就是），只看一个文件夹还是只看它", { skip }, async () => {
+  // 扫描的是整个 home（好比 C:\\），用户文件夹是里面的 lenny：根照原样写，文件夹写成 ~\\code\\one
+  const { hide, show } = asHome(join(disk, "home", "lenny"));
+  const change = async (name, args, go) => hide(name === "deletion_basket" ? await go() : await tools.call(name, show(args)));
+  for (const [command, look] of [["selected", { selected: join(disk, "home", "lenny", "code", "one") }], ["selected", { folder: join(disk, "home", "lenny", "code", "one") }], ["folder", { folder: join(disk, "home", "lenny", "code", "one") }]]) {
+    const page = await open({ scan: all, change, command, look: hide(look) });
+    assert.deepEqual(await names(page), ["one"], `${command} ${JSON.stringify(look)}：找了整个扫描`);
+  }
+});
+
+test("DC-38 换到别的扫描以后，「整个扫描：甲」看的还是甲", { skip }, async () => {
+  const page = await open({ scan: few });
+  // 用户去看另一个扫描的标签，再回来：列表还是之前那个，下拉框里也写着它的名字
+  page.context = { ...page.context, scan: { scan_id: all.scan_id, folder: all.roots[0], selected: "" } };
+  await page.tell("context", page.context);
+  await page.until(`document.querySelector(".news").innerText.includes("现在打开的是另一个扫描")`);
+  const label = await page.eval(`document.querySelector(".top select").options[0].innerText`);
+  assert.ok(label.includes("few"), label);
+  await page.eval(`(() => { const s = document.querySelector(".top select"); s.selectedIndex = 0; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+  await later(300);
+  await page.ready();
+  assert.deepEqual(await names(page), ["data", "tool"], `选的是「${label}」`);
 });
 
 test("DC-34 在开始页点它的卡片，别的标签里有扫描时，不能说还没有打开的扫描", { skip }, async () => {
