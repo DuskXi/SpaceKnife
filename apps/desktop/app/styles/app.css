@@ -159,7 +159,10 @@ button:disabled { cursor: default; }
 /* what does not fit has gone already (KnownPath): only the last one may still be cut off */
 .kp-crumbs { position: relative; }
 .kp-crumbs > *, .kp-crumbs .crumb, .kp-crumbs .crumb-cur { flex: none; }
-.kp-crumbs.tight > :last-child { flex: 0 1 auto; min-width: 0; }
+/* the places would lose their drive: the filter box gives way first */
+.kp-crumbs.squeezed ~ .filter { min-width: 132px; }
+.kp-crumbs.tight > :last-child, .kp-crumbs.tight > .kp:last-child .crumb-cur { flex: 0 1 auto; min-width: 0; }
+.kp-crumbs .kp-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .kp-crumbs .kp-dots { padding: 0 5px; color: var(--sk-color-text-tertiary); }
 .crumb-edit { position: relative; flex: 1 1 320px; max-width: 520px; }
 .crumb-edit input {
@@ -526,6 +529,7 @@ button.pane-crumb:hover { background: var(--sk-color-bg-hover); color: var(--sk-
 .class-cells > span { position: relative; display: grid; place-items: center; width: 21px; height: 20px; }
 .class-cells > span::before { content: ""; position: absolute; inset: 0; border-radius: 4px; background: var(--sk-color-bg-hover); box-shadow: inset 0 0 0 1px var(--sk-color-line-strong); opacity: 0; transition: opacity var(--sk-motion-duration-fast); }
 .class-cells > span.on::before { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion="full"]) .class-cells > span::before { transition: none; } }
 .class-cells svg { position: relative; fill: var(--sk-color-text-tertiary); }
 .class-cells > span:hover svg { fill: var(--sk-color-text-secondary); }
 .class-cells > span.on svg { fill: var(--sk-color-accent-default); }
@@ -600,7 +604,8 @@ button.lt-row:hover, .lt-top:hover { background: var(--sk-color-bg-hover); }
 }
 /* only named like one: no light */
 .kp.like { border: 1px dashed var(--sk-color-text-disabled); background: none; box-shadow: none; }
-.kp-path { font-size: 11px; line-height: 21px; color: var(--sk-color-text-tertiary); overflow-wrap: anywhere; }
+.kp-path { font-size: 11px; line-height: 15px; color: var(--sk-color-text-tertiary); overflow-wrap: anywhere; }
+.kp-path.marked { line-height: 21px; }
 .kp-path .kp-part { white-space: nowrap; }
 .kp-path .kp-part.long { white-space: normal; }
 .kp-path .kp-part.here { color: var(--sk-color-text-primary); }

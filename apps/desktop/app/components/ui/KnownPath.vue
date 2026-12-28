@@ -11,7 +11,7 @@ import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, typ
 import Icon from "@/components/ui/Icon.vue";
 import { t } from "@/lib/i18n";
 import type { IconName } from "@/lib/icons";
-import { CUTS, joint, type KnownSpan, type Piece, piecesOf } from "@/lib/knownPath";
+import { CUTS, joint, type KnownSpan, type Piece, piecesOf, SHORT_ROOT } from "@/lib/knownPath";
 
 /** Parts longer than this may break inside. */
 const LONG = 28;
@@ -32,24 +32,30 @@ export default defineComponent({
     /** `crumbs`: in front of the first part */
     icon: { type: String as PropType<IconName>, default: undefined },
     iconClass: { type: null as unknown as PropType<string | (string | undefined)[] | undefined>, default: undefined },
+    /** the first part in short, for when there is no room for all of it */
+    rootShort: { type: String, default: "" },
     lastLabel: { type: String, default: undefined },
   },
   emits: { pick: (_at: number) => true },
   setup(props, { emit, slots }) {
     const box = ref<HTMLElement | null>(null);
     const level = ref(props.cut);
+    /** the filter box gives way too (styles/app.css): before a place loses its parts it doesn't */
+    const squeezed = ref(false);
     let busy = false;
     /** Step by step until it fits; what it takes is what is measured, so from the whole every time. */
     async function measure(): Promise<void> {
       if (!props.fit || busy) return;
       busy = true;
-      for (let n = props.cut; n <= CUTS; n++) {
+      const steps = [0, 1, 2, 3].map((n) => ({ n, all: false })).concat([3, 4, 5, 6].map((n) => ({ n, all: true })));
+      for (const { n, all } of steps.filter((s) => s.n >= props.cut)) {
         level.value = n;
+        squeezed.value = all;
         await nextTick();
         const el = box.value;
         if (!el) break;
         if (n === props.cut) el.dataset.fitWidth = String(el.scrollWidth); // all of it, for the toolbar (lib/toolbarFit.ts)
-        if (el.scrollWidth <= el.clientWidth + 1) break;
+        if (el.scrollWidth <= el.clientWidth) break;
       }
       busy = false;
     }
@@ -69,7 +75,7 @@ export default defineComponent({
     const last = computed(() => props.parts.length - 1);
     const slash = computed(() => (props.parts[0] === "/" ? "/" : "\\"));
     // 「C:」 in front of a separator, 「C:\\」 alone
-    const text = (at: number) => (props.parts.length === 1 && !crumbs ? "" : props.parts[at]!.replace(/[\\/]+$/, "")) || props.parts[at]!;
+    const text = (at: number) => (at === 0 && level.value >= SHORT_ROOT && props.rootShort) || (props.parts.length === 1 && !crumbs ? "" : props.parts[at]!.replace(/[\\/]+$/, "")) || props.parts[at]!;
 
     const sep = (before: Piece): VNode[] => {
       if (crumbs) return [h("span", { class: "crumb-arrow" }, h(Icon, { name: "chevronRight", size: 12 }))];
@@ -99,7 +105,7 @@ export default defineComponent({
           ]),
         ];
       });
-    return () => h(crumbs ? "nav" : "span", { ref: box, class: crumbs ? ["crumbs", "kp-crumbs", { tight: level.value >= CUTS }] : ["kp-path", "mono", { one: props.fit }] }, [...draw(piecesOf(props.parts.length, props.spans, level.value)), slots.default?.()]);
+    return () => h(crumbs ? "nav" : "span", { ref: box, class: crumbs ? ["crumbs", "kp-crumbs", { tight: level.value >= CUTS, squeezed: squeezed.value }] : ["kp-path", "mono", { one: props.fit, marked: props.spans.length > 0 }] }, [...draw(piecesOf(props.parts.length, props.spans, level.value)), slots.default?.()]);
   },
 });
 </script>

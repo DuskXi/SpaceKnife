@@ -29,14 +29,20 @@ export function placeAtEnd(m: PathMarks | null | undefined): KnownPlace | null {
 
 // ------------------------------------------------------------------ what is shown
 
+const startOf = (p: Piece): number => (p.kind === "part" ? p.at : p.kind === "dots" ? p.from : p.span.from);
+const endOf = (p: Piece): number => (p.kind === "part" ? p.at : p.kind === "dots" ? p.to : p.span.to);
+
 export type Piece = { kind: "part"; at: number } | { kind: "dots"; from: number; to: number } | { kind: "span"; span: KnownSpan; kids: Piece[]; plate: boolean };
 
-/** How many steps `piecesOf` has: at the last one only the place's name and where one is are left. */
-export const CUTS = 4;
+/** How many steps `piecesOf` has: at the last one only where one is is left. */
+export const CUTS = 6;
+/** From this step on the drive is said in short (「C:」). */
+export const SHORT_ROOT = 4;
 
 /** The parts of a path, those of a place together. `cut` gives up more and more of it: 1 the parts
  * between the drive, the places and the end; 2 the ones inside a place; 3 a place is only its name;
- * 4 the drive. The last part always stays. */
+ * 4 the drive's own name (whoever draws it: SHORT_ROOT); 5 all between the drive and the last piece; 6 all but that. The
+ * last part always stays. */
 export function piecesOf(count: number, spans: readonly KnownSpan[], cut: number): Piece[] {
   const last = count - 1;
   const build = (from: number, to: number, inside: readonly KnownSpan[]): Piece[] => {
@@ -72,7 +78,8 @@ export function piecesOf(count: number, spans: readonly KnownSpan[], cut: number
     list = inSpans(list, (p) => ({ ...p, plate: true, kids: p.span.to === last ? p.kids.slice(-1) : [] }));
     list = list.filter((p, i, all) => p.kind !== "dots" || (all[i + 1]?.kind !== "span" && all[i - 1]?.kind !== "span"));
   }
-  if (cut >= 4 && list.length > 1) list = list.slice(1);
+  if (cut >= 5 && list.length > 2) list = [list[0]!, { kind: "dots", from: endOf(list[0]!) + 1, to: startOf(list[list.length - 1]!) - 1 }, list[list.length - 1]!];
+  if (cut >= 6) list = list.slice(-1);
   return list;
 }
 

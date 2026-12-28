@@ -13,18 +13,25 @@ const read = (list: Piece[], of: readonly string[] = parts): string =>
   list.map((p) => (p.kind === "part" ? of[p.at] : p.kind === "dots" ? "…" : `[${p.plate ? "" : read(p.kids, of)}${p.plate ? p.span.place.name : ""}${p.plate && p.kids.length ? ` › ${read(p.kids, of)}` : ""}]`)).join(" › ");
 
 describe("piecesOf", () => {
-  it("gives up the outside first, then the inside, then all but the name, then the drive", () => {
-    expect([0, 1, 2, 3, 4].map((cut) => read(piecesOf(6, steam, cut)))).toEqual([
+  it("gives up the outside first, then the inside, then all but the name; the drive stays longest", () => {
+    expect([0, 1, 2, 3, 5, 6].map((cut) => read(piecesOf(6, steam, cut)))).toEqual([
       "C: › Program Files (x86) › [Steam › steamapps › common] › Ember Harbor",
       "C: › … › [Steam › steamapps › common] › Ember Harbor",
       "C: › … › [Steam › … › common] › Ember Harbor",
       "C: › [Steam 游戏库] › Ember Harbor",
-      "[Steam 游戏库] › Ember Harbor",
+      "C: › … › Ember Harbor",
+      "Ember Harbor",
     ]);
   });
 
   it("keeps where one is, inside a place too", () => {
     expect(read(piecesOf(5, steam, 3))).toBe("C: › [Steam 游戏库 › common]");
+  });
+
+  it("keeps the drive before an outer place", () => {
+    const of = ["C:", "Dev", "shop", "node_modules"];
+    const two = [span(2, 2, "a"), span(3, 3, "npm")];
+    expect([3, 5, 6].map((cut) => read(piecesOf(4, two, cut), of))).toEqual(["C: › [a] › [npm › node_modules]", "C: › … › [npm › node_modules]", "[npm › node_modules]"]);
   });
 
   it("does two in a path, one in the other, and none", () => {

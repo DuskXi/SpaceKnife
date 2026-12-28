@@ -333,7 +333,7 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
         alpha,
         row: i,
       };
-      const at = known?.get(i);
+      const at = dim ? undefined : known?.get(i);
       if (at) {
         const ground = rgba(lit ? T.halo.bg : lvl.headerBg);
         if (at.part === "whole") title.also = alsoText(at.name, `500 ${10.5 * fsc * dpr}px ${FONT_UI}`, ground, title.color);
@@ -421,7 +421,7 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
     const cw = w / dpr;
     const ch = h / dpr;
     // a folded known place: the light falls into it from its upper edge
-    const at = kind === Kind.COLLAPSED ? known?.get(i) : undefined;
+    const at = kind === Kind.COLLAPSED && !dim ? known?.get(i) : undefined;
     const also = at?.part === "whole" ? alsoText(at.name, `500 ${10.5 * fsc * dpr}px ${FONT_UI}`, fill, text) : undefined;
     if (at?.part === "whole") {
       const s = strength(at);

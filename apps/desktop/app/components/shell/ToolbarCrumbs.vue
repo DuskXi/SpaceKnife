@@ -93,6 +93,7 @@ function onCrumb(i: number): void {
     :parts="names"
     :spans="spans"
     fit
+    :root-short="/^[A-Za-z]:/.exec(names[0]!)?.[0]"
     :icon="place?.icon ?? 'drive'"
     :icon-class="place ? ['tab-place', place.tone] : undefined"
     :last-label="t('{name}，编辑路径（Ctrl+L）', { name: names[names.length - 1]! })"
