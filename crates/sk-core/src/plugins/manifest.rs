@@ -146,6 +146,10 @@ pub struct Endpoint {
     /// fixed by the author; "": the user types it
     pub url: String,
     pub placeholder: String,
+    /// one of the author's that is only used when the user ticks it: not ticked beforehand
+    pub optional: bool,
+    /// for one the user types: what most of them will want, on this computer; a button puts it in
+    pub suggest: String,
     /// the request headers the plugin sets itself there, besides [`PLAIN_HEADERS`]; lower case
     pub headers: Vec<String>,
 }
@@ -380,6 +384,10 @@ struct RawEndpoint {
     url: String,
     #[serde(default)]
     placeholder: String,
+    #[serde(default)]
+    optional: bool,
+    #[serde(default)]
+    suggest: String,
     #[serde(default)]
     headers: Vec<String>,
     #[serde(default)]
@@ -1103,6 +1111,28 @@ fn build(raw: RawManifest, files: &Files, c: &mut Checker) -> Manifest {
                 id = e.id.as_str()
             ));
         }
+        if e.optional && e.url.trim().is_empty() {
+            c.add(tr!(
+                "endpoints 的 {id}：optional 只能和 url 一起写，让用户填的地址本来就是不填不用",
+                id = e.id.as_str()
+            ));
+        }
+        let suggest = match e.suggest.trim() {
+            "" => String::new(),
+            // elsewhere it would be the author choosing where the user's data goes
+            s => match super::address::Address::parse(s) {
+                Ok(a) if e.url.trim().is_empty() && a.ip().is_some_and(|ip| ip.is_loopback()) => {
+                    a.url()
+                }
+                _ => {
+                    c.add(tr!(
+                        "endpoints 的 {id}：suggest 只能给让用户填的地址写，而且只能是这台电脑上的（http://127.0.0.1:端口）",
+                        id = e.id.as_str()
+                    ));
+                    String::new()
+                }
+            },
+        };
         for h in &e.headers {
             // a key's goes through [[secrets]], where the plugin doesn't see it
             if !header_ok(h) || h.eq_ignore_ascii_case("authorization") {
@@ -1125,6 +1155,8 @@ fn build(raw: RawManifest, files: &Files, c: &mut Checker) -> Manifest {
             title,
             url,
             placeholder,
+            optional: e.optional,
+            suggest,
             headers: e.headers.iter().map(|h| h.to_ascii_lowercase()).collect(),
         });
     }

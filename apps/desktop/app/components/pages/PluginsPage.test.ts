@@ -108,6 +108,7 @@ describe("PluginsPage", () => {
     expect(sent.calls.find(([m]) => m === "plugin.install")![1]).toEqual({
       preview_id: "1-1",
       permissions: { "scan.read": true, net: false },
+      addresses: {},
       hide_home: true,
       keep_data: false,
       seen: [],
@@ -162,7 +163,7 @@ describe("PluginsPage", () => {
       plugin({
         id,
         name,
-        endpoints: [{ id: "e", title: "模型服务", url: `https://${id}/v1`, placeholder: "", fixed: true, reach: "public" }],
+        endpoints: [{ id: "e", title: "模型服务", url: `https://${id}/v1`, placeholder: "", fixed: true, reach: "public", allowed: true, new: false, suggest: "" }],
         secrets: [{ id: "key", title: "API 密钥", endpoint: "e", set: false, other_address: false, kept: "", gone: false }],
       });
     sent.answers["plugin.list"] = list([chat("good.chat", "甲"), chat("evil.chat", "乙")]);
@@ -390,5 +391,21 @@ describe("PluginsPage", () => {
       expect(button(w, "安装并启用").attributes("disabled")).toBeUndefined();
       await dialog.findAll("button").find((b) => b.text() === "取消")!.trigger("click");
     }
+  });
+
+  it("asks for each of the author's addresses by itself", async () => {
+    const at = (id: string, allowed: boolean) => ({ id, title: id, url: `https://${id}.example`, placeholder: "", fixed: true, reach: "public", allowed, new: false, suggest: "" });
+    const w = await page(list([]));
+    sent.answers["plugin.inspect"] = preview({ plugin: plugin({ endpoints: [at("one", true), at("two", false)] }) });
+    await button(w, "选文件").trigger("click");
+    await flushPromises();
+    const boxes = w.findAll(".plugin-addresses input");
+    expect(boxes.map((b) => (b.element as HTMLInputElement).checked)).toEqual([true, false]);
+    await boxes[0]!.setValue(false);
+    await boxes[1]!.setValue(true);
+    sent.answers["plugin.install"] = list([plugin()]);
+    await button(w, "安装并启用").trigger("click");
+    await flushPromises();
+    expect(last()[1]).toMatchObject({ addresses: { one: false, two: true } });
   });
 });

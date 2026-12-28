@@ -59,6 +59,9 @@ fn again(was: Record, m: &Manifest, now: &Record, newer: Option<&Manifest>) -> R
     for (name, allowed) in &mut r.permissions {
         *allowed &= now.permissions.get(name) != Some(&false);
     }
+    for (endpoint, ticked) in &mut r.addresses {
+        *ticked &= now.addresses.get(endpoint) != Some(&false);
+    }
     r.hide_home |= now.hide_home;
     // nothing goes to an address the user has replaced or taken out since: theirs are those of now,
     // but for one the newer version did not ask them for

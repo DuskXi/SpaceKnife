@@ -138,6 +138,15 @@ pub struct PluginEndpoint {
     pub fixed: bool,
     /// `public`, `loopback` (this computer), `lan`; "" without an address
     pub reach: String,
+    /// One the author fixed: the user ticked it, requests may go there
+    #[serde(default)]
+    pub allowed: bool,
+    /// Not in the installed version
+    #[serde(default)]
+    pub new: bool,
+    /// For one the user types, while it is empty: an address on this computer to offer
+    #[serde(default)]
+    pub suggest: String,
 }
 
 /// A key a plugin's requests need; its value is never here.
@@ -448,6 +457,9 @@ pub struct PluginInstallParams {
     /// Permission name → allowed; one that isn't named is not allowed
     #[serde(default)]
     pub permissions: BTreeMap<String, bool>,
+    /// Endpoint id → ticked, of those the author fixed; one that isn't named is not used
+    #[serde(default)]
+    pub addresses: BTreeMap<String, bool>,
     #[serde(default = "crate::base::yes")]
     pub hide_home: bool,
     /// Where `ask_data`: go on with the data and keys of the one it replaces
@@ -463,6 +475,9 @@ impl Validate for PluginInstallParams {
         v::str_len("preview_id", &self.preview_id, 1, 64)?;
         for name in self.permissions.keys() {
             v::str_len("permissions", name, 1, 40)?;
+        }
+        for id in self.addresses.keys() {
+            v::str_len("addresses", id, 1, 40)?;
         }
         for mark in &self.seen {
             v::str_len("seen", mark, 1, 60)?;
@@ -678,7 +693,11 @@ pub struct PluginEndpointParams {
     pub id: String,
     pub endpoint: String,
     /// "": takes it away
+    #[serde(default)]
     pub url: String,
+    /// For one the author fixed, instead of `url`: whether requests may go there
+    #[serde(default)]
+    pub allowed: Option<bool>,
     /// The user was told that it is in the local network, and wants it
     #[serde(default)]
     pub lan: bool,

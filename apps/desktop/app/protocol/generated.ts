@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "9b831b9a06715c09";
+export const SCHEMA_HASH = "7011def525dd8e16";
 
 export interface AgeCond {
   end: number;
@@ -1359,12 +1359,18 @@ export interface PluginEnableParams {
 
 /** An address a plugin sends requests to. */
 export interface PluginEndpoint {
+  /** One the author fixed: the user ticked it, requests may go there */
+  allowed: boolean;
   /** The author fixed it */
   fixed: boolean;
   id: string;
+  /** Not in the installed version */
+  new: boolean;
   placeholder: string;
   /** `public`, `loopback` (this computer), `lan`; "" without an address */
   reach: string;
+  /** For one the user types, while it is empty: an address on this computer to offer */
+  suggest: string;
   title: string;
   /** "" while the user has not typed it */
   url: string;
@@ -1372,12 +1378,14 @@ export interface PluginEndpoint {
 
 /** An address the user types for a plugin. */
 export interface PluginEndpointParams {
+  /** For one the author fixed, instead of `url`: whether requests may go there */
+  allowed?: boolean | null;
   endpoint: string;
   id: string;
   /** The user was told that it is in the local network, and wants it */
   lan?: boolean;
   /** "": takes it away */
-  url: string;
+  url?: string;
 }
 
 export interface PluginEndpointResult {
@@ -1468,6 +1476,8 @@ export interface PluginInspectParams {
 }
 
 export interface PluginInstallParams {
+  /** Endpoint id → ticked, of those the author fixed; one that isn't named is not used */
+  addresses?: Record<string, boolean>;
   hide_home?: boolean;
   /** Where `ask_data`: go on with the data and keys of the one it replaces */
   keep_data?: boolean;
