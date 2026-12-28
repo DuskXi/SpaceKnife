@@ -21,6 +21,18 @@ describe("nodeOfLook", () => {
     // a game's films, a program's pictures
     expect(at("video", 100, { "game/video": 100, "video/mp4": 5 })).toBe("game/video");
     expect(at("pictures", 100, { "exec/in-image": 100 })).toBe("exec/in-image");
+    // build output and installed packages: all of it, code too
+    expect(at("programs", 100, { "code/build-folder": 700, "code/rust": 50 })).toBe("code/build-folder");
+    expect(at("source_code", 300, { "code/installed": 330, "code/typescript": 70 })).toBe("code/installed");
+  });
+
+  it("is where about as much is, when several could be it", () => {
+    // a web project: its packages, its bundles and what is in its repository
+    const web = { "code/installed": 330, "code/build-folder": 62, "code/data": 90, "code/typescript": 70 };
+    expect(at("version_history", 90, web)).toBe("code/data");
+    expect(at("source_code", 420, web)).toBe("code/installed");
+    // named for these files goes first
+    expect(at("pictures", 50, { "code/media": 200, "code/build-folder": 50 })).toBe("code/media");
   });
 
   it("isn't taken for something else that only is larger", () => {
