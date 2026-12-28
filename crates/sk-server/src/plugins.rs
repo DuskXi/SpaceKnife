@@ -9,12 +9,14 @@
 //! the backend's token over HTTP and gets a token of its own for each view ([`http`]).
 
 pub mod api;
+pub mod asking;
 pub mod http;
 pub mod net;
 pub mod outside;
 pub mod repo;
 pub mod scans;
 pub mod shelf;
+pub mod stage;
 pub mod updates;
 
 use std::collections::{HashMap, VecDeque};
@@ -136,10 +138,8 @@ pub struct View {
 pub enum Answer {
     /// where a file goes; None: nowhere
     Path(Option<String>),
-    Scan {
-        allow: bool,
-        remember: bool,
-    },
+    /// whether the plugin may do what it asked for
+    May { allow: bool, remember: bool },
 }
 
 /// A call under way.
@@ -338,6 +338,9 @@ pub struct PluginHost {
     pub passphrase: tokio::sync::Notify,
     /// what the user said about the plugins' scans
     pub said: scans::Said,
+    /// how their questions went, and what was not wanted in the basket
+    pub lately: asking::Lately,
+    pub unwanted: stage::Refused,
     /// the language the pages were told
     said_in: Mutex<Option<sk_core::i18n::Language>>,
 }

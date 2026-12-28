@@ -121,7 +121,8 @@ impl BasketItem {
             tag: None,
             rev: self.rev as i64,
             plugin: self.plugin.clone(),
-            plugin_name: String::new(), // the server knows it
+            plugin_name: String::new(), // the server knows it, and the facts
+            facts: None,
         }
     }
 }
@@ -741,6 +742,38 @@ impl Basket {
         members: Option<&[i64]>,
     ) -> Result<AddResult, BasketError> {
         self.add_for(nodes, scan_id, ids, members, "")
+    }
+
+    /// How many items a plugin has here, and how much space they take.
+    pub fn of_plugin(&self, plugin: &str) -> (i64, i64) {
+        let g = self.inner.lock();
+        let own = g.entries.iter().filter(|e| e.item.plugin == plugin);
+        own.fold((0, 0), |a, e| (a.0 + 1, a.1 + e.item.alloc))
+    }
+
+    /// What would come of [`Basket::add_for`], one item after the other: why it is refused; None:
+    /// it would be in the basket (or is).
+    pub fn refuses(&self, nodes: &Nodes, ids: &[i64], plugin: &str) -> Vec<Option<String>> {
+        let mut g = self.inner.lock();
+        g.plugin = plugin.to_owned();
+        let one = |g: &mut Inner, node: i64| {
+            if let Some(bad) = g.check_node(nodes, node) {
+                return Some(bad.to_string());
+            }
+            if let Some(reason) = protected_reason(&Inner::node_path(nodes, node).0) {
+                return Some(reason);
+            }
+            let key = g.node_key(nodes, node as NodeId);
+            match g.covering(&key) {
+                Some(_) => None,
+                None => g.not_for_a_plugin(&key),
+            }
+        };
+        let out = ids.iter().map(|&n| one(&mut g, n)).collect();
+        g.plugin.clear();
+        g.shared.clear();
+        g.twins.clear();
+        out
     }
 
     /// As [`Basket::add`], for a plugin (its id): what is new is marked as its. What the user had

@@ -92,6 +92,10 @@
     {
       "path": "**/items/*/plugin_name",
       "why": "0.3.8 by design (plugins, docs/plugins.md): that plugin's name. A new field of BasketItem."
+    },
+    {
+      "path": "**/items/*/facts",
+      "why": "0.3.8 by design (docs/plugins.md, section 5.4): what SpaceKnife itself found out about an item that a plugin put there, or that its rules say to keep. A new field of BasketItem."
     }
   ]
 }

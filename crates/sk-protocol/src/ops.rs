@@ -124,6 +124,42 @@ pub struct BasketItem {
     /// Its name, in the interface language
     #[serde(default)]
     pub plugin_name: String,
+    /// What SpaceKnife itself found out about it: of what a plugin put there, and of what its rules
+    /// say to keep
+    #[serde(default)]
+    pub facts: Option<ItemFacts>,
+}
+
+/// What SpaceKnife itself knows of a file or folder, for the user who decides about it. Nothing in
+/// it is a plugin's word (docs/plugins.md, section 5.4).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ItemFacts {
+    pub files: i64,
+    /// Newest modification in it, Unix seconds (0: unknown)
+    pub latest_mtime: i64,
+    /// Allocated bytes by file class, the largest first
+    pub classes: Vec<ItemClass>,
+    /// Much of it is documents, photos or videos
+    pub personal: bool,
+    /// What the rules know it as; None: SpaceKnife doesn't know what it is
+    pub known: Option<ItemKnown>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ItemClass {
+    pub class_id: String,
+    pub bytes: i64,
+    pub files: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ItemKnown {
+    pub title: String,
+    pub reason: String,
+    /// The rule says not to delete it
+    pub keep: bool,
+    /// The folder the rule is about, when the item is inside it
+    pub inside: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

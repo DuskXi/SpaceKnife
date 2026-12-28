@@ -54,6 +54,7 @@ const plugin = (p: Partial<PluginInfo> = {}): PluginInfo => ({
   settings: [],
   commands: [],
   hide_home: true,
+  ask_basket: true,
   files: 2,
   bytes: 100,
   enabled: true,

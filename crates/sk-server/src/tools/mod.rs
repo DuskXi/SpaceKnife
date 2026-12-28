@@ -929,6 +929,16 @@ fn local_paths(paths: &[String]) -> RpcResult<Vec<String>> {
     paths.iter().map(|p| local_path(p)).collect()
 }
 
+/// What `stage_for_deletion` is asked to put into the basket: the scan, and the paths in it.
+pub fn stage_places(args: &Value) -> RpcResult<(String, Vec<String>)> {
+    let a: StageArgs = parse(args.clone())?;
+    if a.paths.is_empty() {
+        return Err(RpcError::invalid_params("give the paths to stage"));
+    }
+    let paths = a.paths.iter().map(|p| plain_path(p)).collect();
+    Ok((a.scan_id, paths))
+}
+
 /// What the tool `scan` is asked to read, and how long its caller waits.
 pub fn scan_places(args: &Value) -> RpcResult<(Vec<String>, Duration)> {
     let a: ScanArgs = parse(args.clone())?;
@@ -1720,7 +1730,7 @@ impl Tools {
 }
 
 /// The basket as the tools answer it; for a plugin with which items are its own.
-fn basket_json(state: &Value, plugin: Option<&str>) -> Value {
+pub fn basket_json(state: &Value, plugin: Option<&str>) -> Value {
     let items: Vec<Value> = state["items"]
         .as_array()
         .map(|i| {

@@ -25,8 +25,9 @@ use sk_core::tr;
 use sk_protocol::ErrorCode;
 use sk_protocol::methods::{BasketChanged, OpsProgress};
 use sk_protocol::ops::{
-    BasketAddParams, BasketAddResult, BasketEvent, BasketExecuteParams, BasketState, BasketVolume,
-    OpCode, OpMode, OpPhase, OpProgressEvent, OpTask, PathForms, Refusal,
+    BasketAddParams, BasketAddResult, BasketEvent, BasketExecuteParams, BasketItemKind,
+    BasketState, BasketVolume, ItemFacts, OpCode, OpMode, OpPhase, OpProgressEvent, OpTask,
+    PathForms, Refusal,
 };
 use sk_store::{NodeId, Store};
 
@@ -198,11 +199,16 @@ struct Live {
 }
 
 /// The basket and the operations of this backend.
+/// An item's facts: of which state of it (`rev`), in which language.
+type Known = (i64, sk_core::i18n::Language, Option<ItemFacts>);
+
 pub struct OpsService {
     pub basket: Arc<Basket>,
     runs: Mutex<Vec<Arc<OpRun>>>,
     ids: AtomicU64,
     trash_info: Mutex<HashMap<String, (Instant, TrashStatus)>>,
+    /// [`OpsService::with_facts`], by the item's id
+    facts: Mutex<HashMap<String, Known>>,
     dirty_at: Mutex<Option<Instant>>,
     refreshing: AtomicBool,
     locking: AtomicBool,
@@ -223,6 +229,7 @@ impl OpsService {
             runs: Mutex::new(Vec::new()),
             ids: AtomicU64::new(1),
             trash_info: Mutex::new(HashMap::new()),
+            facts: Mutex::default(),
             dirty_at: Mutex::new(None),
             refreshing: AtomicBool::new(false),
             locking: AtomicBool::new(false),
@@ -321,6 +328,7 @@ impl OpsService {
         let srv = server.clone();
         crate::compute::blocking(move || {
             let mut state = srv.ops.state_sync();
+            srv.ops.with_facts(&srv, &mut state);
             for i in state.items.iter_mut().filter(|i| !i.plugin.is_empty()) {
                 let name = srv.plugins.get(&i.plugin).and_then(|p| p.manifest);
                 i.plugin_name = name.map_or_else(|| i.plugin.clone(), |m| m.name.shown());
@@ -328,6 +336,44 @@ impl OpsService {
             state
         })
         .await
+    }
+
+    /// Beside each item what SpaceKnife knows of it: all of it for what a plugin put there, for the
+    /// user's own what its rules say to keep. Kept until the item changes.
+    fn with_facts(&self, server: &Server, state: &mut BasketState) {
+        use crate::plugins::stage;
+        let lang = sk_core::i18n::language();
+        let mut kept = self.facts.lock();
+        kept.retain(|id, _| state.items.iter().any(|i| i.id == *id));
+        for i in &mut state.items {
+            if let Some((rev, l, f)) = kept.get(&i.id)
+                && (*rev, *l) == (i.rev, lang)
+            {
+                i.facts = f.clone();
+                continue;
+            }
+            let dir = i.kind == BasketItemKind::Dir;
+            let scan = server.scans.lookup(&i.scan_id);
+            let own = !i.plugin.is_empty();
+            let whole = scan.filter(|_| own).and_then(|h| {
+                let node = h.store.read().find_shown(Path::new(&i.path))?;
+                Some(stage::facts(&h, node))
+            });
+            let facts = whole.or_else(|| {
+                let known = match i.kind {
+                    BasketItemKind::Group => None,
+                    _ => stage::known_at(&i.path, dir, i.alloc),
+                };
+                let some = own || known.as_ref().is_some_and(|k| k.keep);
+                some.then(|| ItemFacts {
+                    files: i.files,
+                    known,
+                    ..ItemFacts::default()
+                })
+            });
+            kept.insert(i.id.clone(), (i.rev, lang, facts.clone()));
+            i.facts = facts;
+        }
     }
 
     /// The basket to every session.

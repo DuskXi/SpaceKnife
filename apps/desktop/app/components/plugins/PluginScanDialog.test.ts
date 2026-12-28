@@ -3,7 +3,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { answers } = vi.hoisted(() => ({ answers: [] as boolean[][] }));
-vi.mock("@/state/plugins", () => ({ answerScan: (...a: boolean[]) => void answers.push(a) }));
+vi.mock("@/state/plugins", () => ({ answerPlugin: (...a: boolean[]) => void answers.push(a) }));
 
 import type { PluginScanPlace } from "@/protocol/generated";
 import { set } from "@/state/store";
@@ -13,7 +13,7 @@ import PluginScanDialog from "./PluginScanDialog.vue";
 const place = (p: Partial<PluginScanPlace> = {}): PluginScanPlace => ({ path: "G:\\", kind: "volume", label: "数据", total: 4e12, used: 1e12, last: null, ...p });
 const ask = (places: PluginScanPlace[], more: object = {}) =>
   set({
-    plugin: { id: "a", name: "AI 助手", icon: "", source: "official", view: "v", phase: "ready", message: "", hidden: false, advisories: [], scan: { request: 1, dialog: true, ask: { places, items: null, together: 0, quiet: false, ...more } } },
+    plugin: { id: "a", name: "AI 助手", icon: "", source: "official", view: "v", phase: "ready", message: "", hidden: false, advisories: [], question: { request: 1, dialog: true, scan: { places, items: null, together: 0, quiet: false, ...more } } },
   });
 
 beforeEach(() => {
