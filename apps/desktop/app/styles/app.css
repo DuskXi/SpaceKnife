@@ -825,6 +825,18 @@ body.row-resizing .col-resizer::after { background: var(--sk-color-accent-defaul
 .settings-banner { margin-bottom: 16px; padding: 8px 12px; border-radius: var(--sk-radius-md); background: color-mix(in srgb, var(--sk-color-status-warning-fill) 14%, var(--sk-color-status-warning-base)); font-size: 13px; }
 .settings-columns { columns: 2 480px; column-gap: 24px; max-width: 1140px; }
 .settings-columns.single { columns: 1; max-width: 760px; }
+/* 「插件」: the official ones over the whole width, below them what is installed beside the rest */
+.settings-columns.plugins { columns: auto; max-width: 1720px; container-type: inline-size; }
+.plugins-offers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 12px; }
+.plugin-offered { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; }
+.plugin-offered p, .plugins-state { margin: 0; }
+.plugin-offered-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.plugin-asks { margin-top: auto !important; }
+.plugins-official .set-group-head { justify-content: flex-start; }
+.plugins-official .set-group-head button { margin-left: auto; }
+@container (min-width: 980px) {
+  .plugins-body { display: grid; grid-template-columns: minmax(0, 11fr) minmax(0, 9fr); gap: 0 24px; align-items: start; }
+}
 .set-group { break-inside: avoid; display: flex; flex-direction: column; gap: 8px; margin-bottom: 24px; }
 .set-group-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .set-group-head h2 { margin: 0; font-size: 12px; font-weight: 600; color: var(--sk-color-text-secondary); }

@@ -19,6 +19,7 @@ pub mod scans;
 pub mod shelf;
 pub mod show;
 pub mod stage;
+pub mod tryout;
 pub mod updates;
 
 use std::collections::{HashMap, VecDeque};

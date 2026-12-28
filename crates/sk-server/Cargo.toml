@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# official plugins from a folder, signed with a key everybody has (plugins/tryout.rs; never in a release)
+test-catalog = []
+
 [dependencies]
 sk-core = { workspace = true }
 sk-store = { workspace = true }

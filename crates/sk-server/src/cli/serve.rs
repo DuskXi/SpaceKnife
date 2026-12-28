@@ -246,7 +246,7 @@ pub fn serve(args: ServeArgs) -> i32 {
         no_plugins: args.no_plugins,
         local_repositories: false,
         local_proxy: None,
-        local_catalog: None,
+        local_catalog: crate::plugins::tryout::from_env(),
     };
     let tuning = Tuning {
         hello_timeout: Duration::from_secs_f64(args.hello_timeout.max(0.1)),

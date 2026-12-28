@@ -170,6 +170,50 @@ fn listing(l: RawListing, official: bool) -> Option<Listing> {
     })
 }
 
+/// The permissions a manifest asks for, and the hosts of the addresses the author fixed.
+fn asked(m: &Manifest) -> (BTreeSet<String>, BTreeSet<String>) {
+    let asks = m.permissions.iter();
+    let fixed = m.endpoints.iter().filter(|e| !e.url.is_empty());
+    (
+        asks.map(|a| a.permission.as_str().to_owned()).collect(),
+        fixed
+            .filter_map(|e| Some(Address::parse(&e.url).ok()?.authority()))
+            .collect(),
+    )
+}
+
+/// What a catalog says of a plugin (`listing`) and of this version of it (`release`): all but where
+/// its package is and which commit it is from. [`Release::open`] compares a package with it.
+pub fn facts(m: &Manifest, files: &Files, package: &[u8]) -> serde_json::Value {
+    let mut i18n: BTreeMap<&str, serde_json::Map<String, serde_json::Value>> = BTreeMap::new();
+    for (field, text) in [("name", &m.name), ("description", &m.description)] {
+        for (lang, words) in &text.i18n {
+            let of = i18n.entry(lang).or_default();
+            of.insert(field.to_owned(), words.as_str().into());
+        }
+    }
+    let (permissions, hosts) = asked(m);
+    serde_json::json!({
+        "listing": {
+            "id": m.id, "name": m.name.own, "description": m.description.own, "i18n": i18n,
+            "repository": m.homepage,
+        },
+        "release": {
+            "version": m.version.to_string(), "api": m.api, "host": m.host_text,
+            "platforms": m.platforms, "size": package.len(), "sha256": sha256(package),
+            "fingerprint": files.fingerprint(), "permissions": permissions, "hosts": hosts,
+        },
+    })
+}
+
+impl Release {
+    /// What it asks for, those this program knows.
+    pub fn permissions(&self) -> impl Iterator<Item = manifest::Permission> + '_ {
+        let all = self.permissions.iter();
+        all.filter_map(|p| manifest::Permission::parse(p))
+    }
+}
+
 impl Catalog {
     /// The text of a signed catalog. The error is for the user.
     pub fn read(paper: Paper, text: &str) -> Result<Catalog, String> {
@@ -230,17 +274,7 @@ impl Release {
             return Err(other(crate::i18n::t("指纹")));
         }
         let m = Manifest::read_for(&files, host).map_err(|r| r.problems.join("\n"))?;
-        let asks: BTreeSet<String> = m
-            .permissions
-            .iter()
-            .map(|a| a.permission.as_str().to_owned())
-            .collect();
-        let hosts: BTreeSet<String> = m
-            .endpoints
-            .iter()
-            .filter(|e| !e.url.is_empty())
-            .filter_map(|e| Some(Address::parse(&e.url).ok()?.authority()))
-            .collect();
+        let (asks, hosts) = asked(&m);
         let (mine, theirs): (BTreeSet<&String>, BTreeSet<&String>) = (
             self.platforms.iter().collect(),
             m.platforms.iter().collect(),

@@ -8,7 +8,9 @@
 //       JSON / JS escaped, ASCII letters in any case, not followed by another name character
 //       (/home/lenny does not match /home/lennyx). Zip, tar, gzip, zstd and ar (deb) files are
 //       looked into, members of members too; a tar member owned by NAME (by default this user) is
-//       a finding as well.
+//       a finding as well. And no file has the mark of a build for trying out plugins, which takes
+//       its official plugins from a folder and trusts a key that everybody has (sk-server's feature
+//       `test-catalog`).
 //   node tools/package_checks.mjs glibc [--max 2.34] TARGET …
 //       No ELF file in TARGET (the same members) may need a newer glibc than --max (the RHEL 9
 //       floor, docs/PLAN.md). Conservative, as tools/build_package.py was: any GLIBC_x.y string in
@@ -387,6 +389,9 @@ function* matches(data, re, overlap) {
   }
 }
 
+/** crates/sk-server/src/plugins/tryout.rs, MARK. */
+const TRYOUT = Buffer.from("SPACEKNIFE-TRYOUT-CATALOG");
+
 /** The findings of the `paths` check: [{label, hits}] and the counts searched. */
 export function findBuildPaths(targets, { homes = [homedir()], user = userInfo().username } = {}) {
   const { re, overlap } = homeMatcher(homes);
@@ -396,6 +401,7 @@ export function findBuildPaths(targets, { homes = [homedir()], user = userInfo()
     let hits = 0;
     for (const _ of matches(c.data, re, overlap)) hits++;
     if (hits) problems.push(`${c.label}: ${hits}`);
+    if (c.data.includes(TRYOUT)) problems.push(`${c.label}: a build for trying out plugins (test-catalog)`);
     if (user && c.owner?.some((o) => o && o.toLowerCase() === user.toLowerCase())) problems.push(`${c.label}: owned by ${user}`);
   }
   return { problems, ...count };
