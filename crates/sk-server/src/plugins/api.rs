@@ -947,6 +947,14 @@ mod tests {
             paths,
             ["~", &format!("~{sep}a"), "lenny2", &format!("x{sep}lenny")]
         );
+        // what moved has a path at both ends
+        let mut v = json!({
+            "left": up, "right": up,
+            "moved": {"items": [{"from": {"path": format!("lenny{sep}a")}, "to": {"path": format!("lenny{sep}b")}}]},
+            "only_left": {"items": [{"path": format!("lenny{sep}a"), "moved_to": {"path": format!("lenny{sep}b")}}]},
+        });
+        h.hide_below(&mut v);
+        assert!(!v.to_string().contains("lenny"), "{v}");
         // from the top
         let mut v = json!({"left": home.split(sep).next().unwrap().to_owned() + sep, "items": [{"path": home[up.rfind(sep).unwrap() + 1..].to_owned() + sep + "b"}]});
         h.hide_below(&mut v);

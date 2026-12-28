@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "f561fface2eb8093";
+export const SCHEMA_HASH = "b81d417732381786";
 
 export interface AgeCond {
   end: number;
@@ -197,6 +197,11 @@ export interface ChangeItem {
   label: string;
   /** Kind 'group': changed small items in it */
   members: number;
+  /** It moved here ('new') or away from here ('deleted') */
+  moved: ItemMove | null;
+  /** Allocated bytes in it that moved here from elsewhere, and away from here */
+  moved_in: number;
+  moved_out: number;
   /** Files below it that are new */
   new_files: number;
   /** Node of the change tree (kind 'group': the folder holding them) */
@@ -321,16 +326,18 @@ export interface CompareInfo {
   /** Items that changed (files and folders) */
   changed: number;
   compare_id: string;
-  /** Allocated bytes added, every file */
+  /** Allocated bytes added, every file, without what moved */
   grow: number;
   /** The target is 'now' and follows file changes */
   live: boolean;
+  /** Allocated bytes that only changed their place */
+  moved: number;
   /** Rows of the change tree */
   nodes: number;
   /** Bumped each time live changes recompute it */
   revision: number;
   scan_id: string;
-  /** Allocated bytes gone, every file (≥ 0) */
+  /** Allocated bytes gone, every file (≥ 0), without what moved */
   shrink: number;
   target: CompareSide;
 }
@@ -352,6 +359,8 @@ export interface CompareNodeResult {
 export interface CompareOpenParams {
   /** A snapshot file, or 'now' */
   base: string;
+  /** Where moved and renamed items are looked for; 'off': they are deleted and new */
+  moves?: "off" | "same_volume";
   /** The tab's scan (its roots, its live tree) */
   scan_id: string;
   /** Same as base */
@@ -401,10 +410,23 @@ export interface CompareSummary {
   days_to_full: number | null;
   /** Free bytes of the volume now (live target) */
   free: number | null;
+  /** Without what moved */
   grow: number;
   /** Change units that grew (the list shows the first ones) */
   grow_count: number;
   grow_items: ChangeItem[];
+  /** How many moves there are (the list shows the first ones), and files in all of them */
+  move_count: number;
+  moved_files: number;
+  /**
+   * Allocated bytes that changed their place: into the scope and away from it. What moved
+   * inside it is in both, so for the whole comparison the two are the same.
+   */
+  moved_in: number;
+  moved_out: number;
+  /** What moved into, out of and inside the scope, the largest first */
+  moves: MoveItem[];
+  /** grow − shrink + moved_in − moved_out */
   net: number;
   /** Path of the zoom root the numbers cover */
   scope: string;
@@ -908,6 +930,15 @@ export interface ItemKnown {
   title: string;
 }
 
+/** Where an item that moved is, or was. */
+export interface ItemMove {
+  /** The same item at the other end */
+  other: MoveEnd;
+  /** The move it is part of */
+  part_of: MoveItem;
+  way: "out" | "in";
+}
+
 export interface Limits {
   hello_timeout_s: number;
   max_inbound_message_bytes: number;
@@ -1017,6 +1048,41 @@ export interface MonitorStatus {
   watched_dirs: number;
   /** rdcw | inotify | fsevents | poll (one per kind in use) */
   watcher: string;
+}
+
+/** One end of a move. */
+export interface MoveEnd {
+  /** Like [`ChangeItem::label`] */
+  label: string;
+  /** Node of the change tree (kind 'files': the folder) */
+  node: number;
+  path: string;
+}
+
+/** Something that moved or was renamed: a file, a folder as a whole, or some files of a folder. */
+export interface MoveItem {
+  /** Allocated bytes before it moved */
+  base: number;
+  /** Files written to since */
+  changed: number;
+  evidence: "file_id" | "name_size_time";
+  /** Files that moved */
+  files: number;
+  from: MoveEnd;
+  /** Logical bytes they grew by since (negative: shrank) */
+  grown: number;
+  kind: "file" | "folder" | "files";
+  /** Files recognised one by one (≤ `files`; the others have the same name in the same place) */
+  known: number;
+  /** Files the folder had before (else: `files`) */
+  of: number;
+  /** Still on disk where it is (file operations allowed) */
+  on_disk: boolean;
+  /** In the same folder under another name */
+  renamed: boolean;
+  /** Allocated bytes where it is now */
+  target: number;
+  to: MoveEnd;
 }
 
 export interface NodeInfo {
@@ -2688,7 +2754,7 @@ export interface ViewSettingsParams {
   colors?: Record<string, "class" | "flat" | "time" | "branch"> | null;
   detail?: number | null;
   /** Compare views: changes shown */
-  direction?: "all" | "grow" | "shrink" | null;
+  direction?: "all" | "grow" | "shrink" | "moved" | null;
   filter_mode?: "dim" | "hide" | null;
   /** The folders of the setting treemap.hidden_folders: taken out of the picture, or drawn */
   hide_folders?: boolean | null;
@@ -2715,7 +2781,7 @@ export interface ViewState {
   /** A compare view: areas are changes (W6) */
   compare: boolean;
   detail: number;
-  direction: "all" | "grow" | "shrink";
+  direction: "all" | "grow" | "shrink" | "moved";
   filter_mode: "dim" | "hide";
   /** The scan holds a recycle bin / trash folder (the toggle is offered) */
   has_trash: boolean;
