@@ -200,6 +200,11 @@ pub(crate) fn registry() -> Vec<Spec> {
             .opts(COLOR_MODES)
             .applies(NewViews)
             .syn(&["color", "flat", "classes", "branch"]),
+        Spec::new("appearance.class_level", C::Appearance, "配色样式", "类别粗细", "按「类别」配色时分到多细：粗是大类，中把每一类分成几组（源代码、编译产物、依赖包……），细到语言和格式。工具栏的滑块和 Shift+C 改的是同一项", Segmented, s("medium"))
+            .opts(&[("coarse", "粗"), ("medium", "中"), ("fine", "细")])
+            .syn(&["class", "level", "detail", "language", "format", "slider", "颜色", "滑块"]),
+        Spec::new("appearance.known_places", C::Appearance, "树图视觉", "标出认得的地方", "Steam 游戏库、Docker 数据、Git 仓库这类认得的文件夹边上有一道光，写明它是什么；路径里也括出来。只说明是什么，不表示可以删", Switch, b(true))
+            .syn(&["known", "places", "glow", "light", "steam", "docker", "git", "发光"]),
         Spec::new("appearance.default_visual", C::Appearance, "可视化", "新视图默认可视化", "与工具栏的「树图｜火焰图｜火焰-极坐标图」对应", Segmented, s("treemap"))
             .opts(&[("treemap", "树图"), ("flame", "火焰图"), ("flame_polar", "火焰-极坐标图")])
             .applies(NewViews)

@@ -4,6 +4,7 @@ import { themes } from "@design/tokens";
 
 import { badgeText } from "@/lib/diff";
 import { accentHex, onAccentHex, palette } from "@/lib/theme";
+import type { AlsoText } from "@/visual/known";
 import { drawLabelIcon } from "@/visual/places";
 import { HIT_ROOT, type Shade } from "@/visual/types";
 
@@ -13,6 +14,8 @@ export interface PreparedText extends TextItem {
   shown: string;
   subShown: string;
   subX: number;
+  /** where `also` starts; null: there is no room for it */
+  alsoX: number | null;
 }
 
 /** Truncate once per frame (UI-TM-17); animation frames reuse the result. */
@@ -32,12 +35,23 @@ export function prepareTexts(ctx: CanvasRenderingContext2D, items: TextItem[]): 
       if (nameW + gap + subW > it.maxWidth) name = fit(ctx, it.text, Math.max(0, it.maxWidth - gap - subW));
       const nw = ctx.measureText(name).width;
       const showSub = name.length > 0 ? nw + gap + subW <= it.maxWidth : subW <= it.maxWidth;
-      out.push({ ...it, shown: name, subShown: showSub ? it.sub.text : "", subX: it.x + (name ? nw + gap : 0) });
+      const subX = it.x + (name ? nw + gap : 0);
+      out.push({ ...it, shown: name, subShown: showSub ? it.sub.text : "", subX, alsoX: showSub && name === it.text ? roomAfter(ctx, it, subX + subW) : null });
     } else {
-      out.push({ ...it, shown: fit(ctx, it.text, it.maxWidth), subShown: "", subX: 0 });
+      const shown = fit(ctx, it.text, it.maxWidth);
+      out.push({ ...it, shown, subShown: "", subX: 0, alsoX: shown === it.text ? roomAfter(ctx, it, it.x + (shown ? ctx.measureText(shown).width : 0)) : null });
     }
   }
   return out;
+}
+
+/** Where `also` goes after a text that ends at `end`: all of it, or not at all. */
+function roomAfter(ctx: CanvasRenderingContext2D, it: TextItem, end: number): number | null {
+  if (!it.also) return null;
+  ctx.font = it.also.font;
+  const px = parseFloat(it.also.font.split(" ")[1] ?? "10");
+  const x = end > it.x ? end + 0.75 * px : it.x;
+  return x + ctx.measureText(it.also.text).width <= it.x + it.maxWidth ? x : null;
 }
 
 export function fit(ctx: CanvasRenderingContext2D, text: string, max: number): string {
@@ -58,7 +72,7 @@ const TAG_NAMES = [null, "red", "yellow", "green", "blue"] as const;
 export function drawTexts(ctx: CanvasRenderingContext2D, items: PreparedText[], alpha = 1, shade?: Shade): void {
   ctx.textBaseline = "alphabetic";
   for (const it of items) {
-    if (!it.shown && !it.subShown) continue;
+    if (!it.shown && !it.subShown && it.alsoX === null) continue;
     ctx.globalAlpha = it.alpha * alpha * (shade?.(it.row ?? HIT_ROOT) ?? 1);
     if (it.icon) drawLabelIcon(ctx, it.icon.icon, it.x + it.icon.dx, it.y + it.icon.dy, it.icon.size, it.icon.color);
     if (it.shown) {
@@ -71,8 +85,20 @@ export function drawTexts(ctx: CanvasRenderingContext2D, items: PreparedText[], 
       ctx.fillStyle = it.sub.color;
       ctx.fillText(it.subShown, it.subX, it.y);
     }
+    if (it.also && it.alsoX !== null) drawAlso(ctx, it.also, it.alsoX, it.y);
   }
   ctx.globalAlpha = 1;
+}
+
+/** What a known place is, in the colours of its light. */
+function drawAlso(ctx: CanvasRenderingContext2D, a: AlsoText, x: number, y: number): void {
+  ctx.font = a.font;
+  if (a.inks) {
+    const g = ctx.createLinearGradient(x, 0, x + Math.max(ctx.measureText(a.text).width, 5.5 * parseFloat(a.font.split(" ")[1] ?? "10")), 0);
+    a.inks.forEach((c, i) => g.addColorStop(i / 2, c));
+    ctx.fillStyle = g;
+  } else ctx.fillStyle = a.color;
+  ctx.fillText(a.text, x, y);
 }
 
 /** Tag markers (UI-TM-49): a 14 px dark base with a red ▲, yellow ■, green ● or blue ◆. The base is

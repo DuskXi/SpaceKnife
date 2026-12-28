@@ -1,8 +1,10 @@
 <!-- Legend of a colour mode (UI-MAIN-20): under the toolbar's 「类别｜扁平｜时间｜分支」 while one of
-     them is hovered or has the focus, for the mode hovered (lib/colorLegend.ts). -->
+     them is hovered or has the focus, for the mode hovered (lib/colorLegend.ts). The one of 「类别」 can
+     be used (classes/ClassLegend.vue): it is no tooltip. -->
 <script setup lang="ts">
 import { computed } from "vue";
 
+import ClassLegend from "@/components/classes/ClassLegend.vue";
 import Kbd from "@/components/ui/Kbd.vue";
 import { colorLegend } from "@/lib/colorLegend";
 import { t } from "@/lib/i18n";
@@ -20,7 +22,10 @@ const legend = computed(() => (void theme.value, colorLegend(props.mode, vocab.v
 </script>
 
 <template>
-  <div class="legend-tip" role="tooltip">
+  <div v-if="mode === 'class'" class="legend-tip usable" role="dialog" :aria-label="legend.title">
+    <ClassLegend :view-id="viewId" />
+  </div>
+  <div v-else class="legend-tip" role="tooltip">
     <div class="lt-title">{{ legend.title }}</div>
     <div class="lt-lead muted">{{ legend.lead }}</div>
     <div v-if="legend.rows.length" :class="['lt-rows', { two: legend.rows.length > 7 }]">

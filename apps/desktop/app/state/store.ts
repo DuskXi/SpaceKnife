@@ -37,6 +37,7 @@ import type {
   VolumeInfo,
 } from "@/protocol/generated";
 import type { VisualFrame } from "@/visual/types";
+import type { ClassTree } from "@/lib/classTree";
 import type { FilterSyntax } from "@/lib/filterSyntax";
 import { getLang, type Lang, t } from "@/lib/i18n";
 import type { OpenPlugin, PluginOffer, PluginSwitch } from "@/state/plugins";
@@ -93,6 +94,8 @@ export interface ViewData {
   otherFilterText?: string;
   /** block highlighted from outside the treemap (W3 result list hover, UI-W3-33) */
   hoverKey: number | null;
+  /** 「只看这一类」: the class (its id) told apart in eight hues, the others grey (UI-VZ-34) */
+  onlyClass?: string | null;
   /** class lit in the picture from 「类别统计」 (UI-MAIN-65), within the node whose make-up the
    * panel shows; the filter stays as it is */
   hoverClass?: { id: string; node: number } | null;
@@ -186,6 +189,8 @@ export interface AppState {
   connMessage: string;
   serverVersion: string;
   vocab: FilterVocab | null;
+  /** the classes with the groups and kinds in them; null until known (or from a backend without) */
+  classTree: ClassTree | null;
   volumes: VolumeInfo[];
   /** an MFT scan needs no administrator prompt now (rights already, or the helper is running) */
   volumesElevated: boolean;
@@ -310,6 +315,7 @@ function initialState(): AppState {
     connMessage: "",
     serverVersion: "",
     vocab: null,
+    classTree: null,
     volumes: [],
     volumesElevated: false,
     snapshots: [],

@@ -3,6 +3,7 @@
 import type { BackendInfo, BackendState } from "@/shared/api";
 import type { BasketConfirm, FrameInfo, MethodName, Methods, OpProgressEvent, ScanStartParams, ScanStatus, SettingsState, UpdateStatus, ViewSettingsParams, ViewState, ViewUpdate } from "@/protocol/generated";
 import { changedBasket } from "@/lib/basketDrawer";
+import { ClassTree } from "@/lib/classTree";
 import { classCondition, type FilterSyntax, isSyntax, SYNTAX_SETTING } from "@/lib/filterSyntax";
 import { fmtInt, setUnitBase } from "@/lib/format";
 import { Rpc, RpcError } from "@/protocol/rpc";
@@ -128,7 +129,10 @@ async function connect(): Promise<void> {
   r.on("compare.progress", (ev) => onCompareProgress(ev));
   r.on("update.changed", (ev) => applyUpdateStatus(ev.status));
   // the file class table changed (W7): the parser vocabulary and the colours follow
-  r.on("classes.changed", () => void r.call("filter.vocab", {}).then((vocab) => set({ vocab })).catch(() => undefined));
+  r.on("classes.changed", () => {
+    void r.call("filter.vocab", {}).then((vocab) => set({ vocab })).catch(() => undefined);
+    void loadClassTree();
+  });
   r.on("plugins.changed", () => {
     void loadPluginCommands();
     pluginListeners.forEach((f) => f());
@@ -157,6 +161,7 @@ async function connect(): Promise<void> {
   ]);
   applySettings(settings);
   void loadPluginCommands();
+  void loadClassTree();
   set({
     basket,
     vocab,
@@ -215,7 +220,21 @@ async function applyFrame(info: FrameInfo): Promise<void> {
   if (!bin || !now || (now.info && info.seq <= now.info.seq)) return;
   const frame = decodeVisualFrame(bin, info);
   if (!frame) return fallBack(info);
+  if (frame.kinds && !frame.delta && info.class_tree !== get().classTree?.version) void loadClassTree();
   patchView(info.view_id, { info, frame, filter: info.filter ?? now.filter, state: stateOfFrame(now.state, info) });
+}
+
+let treeAsked: Promise<void> | null = null;
+/** The classes with the groups and kinds in them (classes.tree): what a frame's and a summary's
+ * numbers stand for. Asked for once more when one comes that belongs to another version. */
+export function loadClassTree(): Promise<void> {
+  treeAsked ??= call("classes.tree", {})
+    .then((w) => {
+      if (w.version !== get().classTree?.version) set({ classTree: new ClassTree(w) });
+    })
+    .catch(() => undefined) // a backend without it: the ten classes
+    .finally(() => (treeAsked = null));
+  return treeAsked;
 }
 
 function fallBack(info: FrameInfo): void {

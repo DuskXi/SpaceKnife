@@ -21,6 +21,8 @@ import { t } from "@/lib/i18n";
 import { FONT_UI } from "@/lib/fonts";
 import { accentHex, onAccentHex, palette } from "@/lib/theme";
 import { setViewSettings, viewCall } from "@/state/actions";
+import { shadesFor } from "@/state/classLevel";
+import { knownFor } from "@/state/known";
 import { type Hint, patchView, setting, useApp } from "@/state/store";
 import { type ColorMode, rgba } from "@/treemap/paint";
 import { acquireGl, type GlContext } from "@/visual/glContext";
@@ -55,9 +57,11 @@ import {
   type TrashMode,
   trashMoves,
 } from "@/visual/overlays";
+import { ENTER_MS, entering } from "@/visual/known";
+import { RECOLOR_MS } from "@/visual/recolor";
 import { componentFor } from "@/visual/registry";
 import { breathGap, FPS_GAP, FrameLoop, frameGap, type Pace, type TransitionKind, transitionFor } from "@/visual/scheduler";
-import { HIT_NONE, HIT_ROOT, type Hit, type HoverInfo, type PaintSettings, type VisualComponent, type VisualContext, type VisualFrame, type VisualGeometry, type VisualInstance } from "@/visual/types";
+import { type DrawPass, HIT_NONE, HIT_ROOT, type Hit, type HoverInfo, type PaintSettings, type VisualComponent, type VisualContext, type VisualFrame, type VisualGeometry, type VisualInstance } from "@/visual/types";
 
 const props = defineProps<{ viewId: string }>();
 const emit = defineEmits<{
@@ -110,6 +114,10 @@ interface HostState {
   focusColor: string;
   focusLevel: number;
   focusAt: number;
+  /** when the picture took other colours of the class level, which it fades to; null: it is there */
+  recolor: number | null;
+  /** when the known places that are new in the picture lit up; null: they have settled */
+  lightUp: number | null;
 }
 
 /** The badge on a recycle bin: what emptying it frees (macOS calls it the Trash). */
@@ -168,6 +176,8 @@ const st: HostState = {
   focusColor: "",
   focusLevel: 0,
   focusAt: 0,
+  recolor: null,
+  lightUp: null,
 };
 
 const view = useApp((s) => s.views[props.viewId]);
@@ -352,8 +362,17 @@ function drawMain(now: number): boolean {
     queueMicrotask(() => (syncHover("picture"), remark())); // the block under the pointer, in the new picture
     return drawMain(now);
   }
-  const more = cur.instance.draw({ now, alpha: 1, zoom: null, shade: st.marking?.shade });
-  return overLabels(tc, now) || more;
+  const more = cur.instance.draw({ ...steady(now), shade: st.marking?.shade });
+  return overLabels(tc, now) || more || st.recolor !== null || st.lightUp !== null;
+}
+/** The picture where nothing moves: the colours of another class level coming in, new known places
+ * lighting up. Under 「减少动画」 both are there at once. */
+function steady(now: number): DrawPass {
+  const share = (since: number | null, ms: number) => (since === null || reduced.value ? 1 : Math.min(1, Math.max(0, (now - since) / ms)));
+  const [mix, light] = [share(st.recolor, RECOLOR_MS), share(st.lightUp, ENTER_MS)];
+  if (mix === 1) st.recolor = null;
+  if (light === 1) st.lightUp = null;
+  return { now, alpha: 1, zoom: null, mix: easeOut(mix), glow: entering(light) };
 }
 function clearLabels(tc: HTMLCanvasElement): void {
   const ctx = tc.getContext("2d")!;
@@ -382,7 +401,7 @@ function drawLabels(): void {
   if (!cur || !tc || st.anim || tc.width !== cur.frame.info.width) return;
   const now = performance.now();
   clearLabels(tc);
-  cur.instance.drawLabels({ now, alpha: 1, zoom: null, shade: st.marking?.shade });
+  cur.instance.drawLabels({ ...steady(now), shade: st.marking?.shade });
   overLabels(tc, now);
 }
 // the veil of the class lit from 「类别统计」 coming in or going
@@ -424,7 +443,7 @@ function ambientGap(): number {
   return trashMoves(st.trash, mode, still) ? Math.max(pace.fpsGap, FPS_GAP["30"]!) : 0;
 }
 const loops = {
-  main: new FrameLoop(drawMain, () => frameGap(live().pace, { user: st.anim !== null || st.trail.length > 0, ambient: st.flash !== null })),
+  main: new FrameLoop(drawMain, () => frameGap(live().pace, { user: st.anim !== null || st.trail.length > 0 || st.recolor !== null || st.lightUp !== null, ambient: st.flash !== null })),
   breath: new FrameLoop(drawBreathing, ambientGap),
   // what is lit: its layer once per change, then only how much of it is seen
   marks: new FrameLoop((now) => st.marking?.step(now, reduced.value) ?? false, () => 0),
@@ -536,6 +555,10 @@ function onVisibility(): void {
 
 const frame = computed(() => view.value?.frame ?? null);
 const colorMode = computed(() => (view.value?.state.color_mode ?? "class") as ColorMode);
+// the colours of 「类别粗细」 and the folders the program knows: they go with the frame, so that all
+// that asks for a row's fill has them
+const shades = useApp((s) => (void s.theme, frame.value ? shadesFor(props.viewId, frame.value, s) : null));
+const knownRows = useApp((s) => (frame.value ? knownFor(props.viewId, frame.value, s) : null));
 
 /** A new frame, or a colour-mode / paint-setting change: hand it to the component. */
 function applyFrame(): void {
@@ -544,6 +567,9 @@ function applyFrame(): void {
   const component = componentFor(f.layout);
   if (!component) return;
   const g = component.geometry;
+  const other = f === st.cur?.frame && (f.shades ?? null) !== shades.value;
+  f.shades = shades.value;
+  f.known = knownRows.value;
   const mode = trashMode.value;
   const still = reduced.value;
   const settings: PaintSettings = {
@@ -568,8 +594,10 @@ function applyFrame(): void {
     // same frame, new colour mode or paint setting: repaint in place; not while the frame of
     // another visualization is on its way (the colour mode already is that one's)
     if (view.value?.state.visual === f.info.visual) {
+      const fade = other && !still && !st.anim && st.settings?.colorMode === "class" && settings.colorMode === "class" && st.settings.classColors === settings.classColors; // not with another theme
       st.settings = settings;
-      st.cur.instance.setFrame(st.cur.frame, settings);
+      st.cur.instance.setFrame(st.cur.frame, settings, fade);
+      st.recolor = fade ? performance.now() : null;
     }
     st.marking?.colors();
     if (!st.anim) loops.main.run();
@@ -602,6 +630,9 @@ function applyFrame(): void {
     st.cur = { component, instance, frame: f };
   }
   st.anim = anim;
+  st.recolor = null;
+  // after a transition they light up in the picture that is there then
+  st.lightUp = !still && [...(f.known?.values() ?? [])].some((k) => k.fresh) ? performance.now() + (anim?.duration ?? 0) : null;
   st.settings = settings;
   st.flash = flashOf(g, f, f.info.flash ?? [], performance.now());
   st.marking?.cut(); // where things are now; after a transition at its end
@@ -615,7 +646,7 @@ function applyFrame(): void {
   warm?.();
 }
 watch(
-  [frame, colorMode, unitEpoch, theme, haloLevels, hoverHighlight, selectionShadow, fontScale, levelContrast, borderContrast, colors, scanning, reduced, trashMode],
+  [frame, colorMode, unitEpoch, theme, haloLevels, hoverHighlight, selectionShadow, fontScale, levelContrast, borderContrast, colors, scanning, reduced, trashMode, shades, knownRows],
   applyFrame,
 );
 

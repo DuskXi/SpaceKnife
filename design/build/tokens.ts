@@ -188,6 +188,68 @@ export const tokens = {
       "outline": "#FFFFFF8C",
       "veil": "#060709D9"
     },
+    "classShade": {
+      "archive": {
+        "1": "#AB8341",
+        "2": "#63682D",
+        "3": "#EAEDB1",
+        "4": "#C2B58E"
+      },
+      "audio": {
+        "1": "#CF8AC1",
+        "2": "#CD61A0",
+        "3": "#5F3565",
+        "4": "#FEC4E3"
+      },
+      "code": {
+        "1": "#BE9FDA",
+        "2": "#7788A7",
+        "3": "#47637F",
+        "4": "#95B6BE"
+      },
+      "data": {
+        "1": "#BAE58B",
+        "2": "#00B2CA",
+        "3": "#009591",
+        "4": "#9AB1A1"
+      },
+      "doc": {
+        "1": "#A497EB",
+        "2": "#927BBD",
+        "3": "#3E29A9",
+        "4": "#C3B8DA"
+      },
+      "exec": {
+        "1": "#006B4C",
+        "2": "#93D3C6",
+        "3": "#668F86",
+        "4": "#234A45"
+      },
+      "game": {
+        "1": "#EB5967",
+        "2": "#DDB3B9",
+        "3": "#761D27",
+        "4": "#D08D8A"
+      },
+      "image": {
+        "1": "#004C93",
+        "2": "#5BC3F6",
+        "3": "#789CB0",
+        "4": "#166F97"
+      },
+      "other": {
+        "1": "#A19A8F",
+        "2": "#675C4D",
+        "3": "#CCC2B7",
+        "4": "#453D34"
+      },
+      "video": {
+        "1": "#EEB46C",
+        "2": "#864300",
+        "3": "#E69073",
+        "4": "#9E8169"
+      }
+    },
     "collapsed": "#232731",
     "diff": {
       "grow": {
@@ -401,6 +463,18 @@ export const tokens = {
       "segments": 32
     },
     "haloOverlay": "#FFFFFF1A",
+    "known": {
+      "ink": {
+        "1": "#A9ECF7",
+        "2": "#D9C8FF",
+        "3": "#FFD0E3"
+      },
+      "light": {
+        "1": "#6FE0F2",
+        "2": "#C3A6FF",
+        "3": "#FFAFD0"
+      }
+    },
     "ring": {
       "1": "#5B6375",
       "2": "#4D5566",
@@ -615,6 +689,68 @@ export const themes: Readonly<Record<ThemeName, Theme>> = {
         "outline": "#0A0B0D8C",
         "veil": "#FFFFFFD9"
       },
+      "classShade": {
+        "archive": {
+          "1": "#B38A47",
+          "2": "#646930",
+          "3": "#D8DE98",
+          "4": "#C0B18D"
+        },
+        "audio": {
+          "1": "#E683C9",
+          "2": "#D358A2",
+          "3": "#6A2374",
+          "4": "#E0BBCF"
+        },
+        "code": {
+          "1": "#977CAB",
+          "2": "#5D6693",
+          "3": "#373A57",
+          "4": "#B2DEFD"
+        },
+        "data": {
+          "1": "#9EB550",
+          "2": "#00B0C4",
+          "3": "#009592",
+          "4": "#90AB9F"
+        },
+        "doc": {
+          "1": "#C198F5",
+          "2": "#867EC1",
+          "3": "#4222AE",
+          "4": "#C8C1FF"
+        },
+        "exec": {
+          "1": "#007652",
+          "2": "#8BC2B7",
+          "3": "#589283",
+          "4": "#2B4B44"
+        },
+        "game": {
+          "1": "#E75065",
+          "2": "#FCBAB2",
+          "3": "#76292D",
+          "4": "#CD8C91"
+        },
+        "image": {
+          "1": "#004B94",
+          "2": "#7FC8E2",
+          "3": "#7B99B1",
+          "4": "#2D677A"
+        },
+        "other": {
+          "1": "#BAA49A",
+          "2": "#624D41",
+          "3": "#E5CEC1",
+          "4": "#8F8777"
+        },
+        "video": {
+          "1": "#FAB074",
+          "2": "#864200",
+          "3": "#E38D73",
+          "4": "#A0806B"
+        }
+      },
       "collapsed": "#D8DBE0",
       "diff": {
         "grow": {
@@ -828,6 +964,18 @@ export const themes: Readonly<Record<ThemeName, Theme>> = {
         "segments": 32
       },
       "haloOverlay": "#0A0B0D1A",
+      "known": {
+        "ink": {
+          "1": "#054E63",
+          "2": "#53279A",
+          "3": "#861A4E"
+        },
+        "light": {
+          "1": "#0AA6CF",
+          "2": "#9258E8",
+          "3": "#E2508F"
+        }
+      },
       "ring": {
         "1": "#939AA8",
         "2": "#A0A7B5",
@@ -946,6 +1094,46 @@ export const cssVar = {
   "treemap.class.video": "var(--sk-treemap-class-video)",
   "treemap.classFocus.outline": "var(--sk-treemap-class-focus-outline)",
   "treemap.classFocus.veil": "var(--sk-treemap-class-focus-veil)",
+  "treemap.classShade.archive.1": "var(--sk-treemap-class-shade-archive-1)",
+  "treemap.classShade.archive.2": "var(--sk-treemap-class-shade-archive-2)",
+  "treemap.classShade.archive.3": "var(--sk-treemap-class-shade-archive-3)",
+  "treemap.classShade.archive.4": "var(--sk-treemap-class-shade-archive-4)",
+  "treemap.classShade.audio.1": "var(--sk-treemap-class-shade-audio-1)",
+  "treemap.classShade.audio.2": "var(--sk-treemap-class-shade-audio-2)",
+  "treemap.classShade.audio.3": "var(--sk-treemap-class-shade-audio-3)",
+  "treemap.classShade.audio.4": "var(--sk-treemap-class-shade-audio-4)",
+  "treemap.classShade.code.1": "var(--sk-treemap-class-shade-code-1)",
+  "treemap.classShade.code.2": "var(--sk-treemap-class-shade-code-2)",
+  "treemap.classShade.code.3": "var(--sk-treemap-class-shade-code-3)",
+  "treemap.classShade.code.4": "var(--sk-treemap-class-shade-code-4)",
+  "treemap.classShade.data.1": "var(--sk-treemap-class-shade-data-1)",
+  "treemap.classShade.data.2": "var(--sk-treemap-class-shade-data-2)",
+  "treemap.classShade.data.3": "var(--sk-treemap-class-shade-data-3)",
+  "treemap.classShade.data.4": "var(--sk-treemap-class-shade-data-4)",
+  "treemap.classShade.doc.1": "var(--sk-treemap-class-shade-doc-1)",
+  "treemap.classShade.doc.2": "var(--sk-treemap-class-shade-doc-2)",
+  "treemap.classShade.doc.3": "var(--sk-treemap-class-shade-doc-3)",
+  "treemap.classShade.doc.4": "var(--sk-treemap-class-shade-doc-4)",
+  "treemap.classShade.exec.1": "var(--sk-treemap-class-shade-exec-1)",
+  "treemap.classShade.exec.2": "var(--sk-treemap-class-shade-exec-2)",
+  "treemap.classShade.exec.3": "var(--sk-treemap-class-shade-exec-3)",
+  "treemap.classShade.exec.4": "var(--sk-treemap-class-shade-exec-4)",
+  "treemap.classShade.game.1": "var(--sk-treemap-class-shade-game-1)",
+  "treemap.classShade.game.2": "var(--sk-treemap-class-shade-game-2)",
+  "treemap.classShade.game.3": "var(--sk-treemap-class-shade-game-3)",
+  "treemap.classShade.game.4": "var(--sk-treemap-class-shade-game-4)",
+  "treemap.classShade.image.1": "var(--sk-treemap-class-shade-image-1)",
+  "treemap.classShade.image.2": "var(--sk-treemap-class-shade-image-2)",
+  "treemap.classShade.image.3": "var(--sk-treemap-class-shade-image-3)",
+  "treemap.classShade.image.4": "var(--sk-treemap-class-shade-image-4)",
+  "treemap.classShade.other.1": "var(--sk-treemap-class-shade-other-1)",
+  "treemap.classShade.other.2": "var(--sk-treemap-class-shade-other-2)",
+  "treemap.classShade.other.3": "var(--sk-treemap-class-shade-other-3)",
+  "treemap.classShade.other.4": "var(--sk-treemap-class-shade-other-4)",
+  "treemap.classShade.video.1": "var(--sk-treemap-class-shade-video-1)",
+  "treemap.classShade.video.2": "var(--sk-treemap-class-shade-video-2)",
+  "treemap.classShade.video.3": "var(--sk-treemap-class-shade-video-3)",
+  "treemap.classShade.video.4": "var(--sk-treemap-class-shade-video-4)",
   "treemap.collapsed": "var(--sk-treemap-collapsed)",
   "treemap.diff.grow.0": "var(--sk-treemap-diff-grow-0)",
   "treemap.diff.grow.1": "var(--sk-treemap-diff-grow-1)",
@@ -1089,6 +1277,12 @@ export const cssVar = {
   "visual.flamePolar.ringMin": "var(--sk-visual-flame-polar-ring-min)",
   "visual.flamePolar.segments": "var(--sk-visual-flame-polar-segments)",
   "visual.haloOverlay": "var(--sk-visual-halo-overlay)",
+  "visual.known.ink.1": "var(--sk-visual-known-ink-1)",
+  "visual.known.ink.2": "var(--sk-visual-known-ink-2)",
+  "visual.known.ink.3": "var(--sk-visual-known-ink-3)",
+  "visual.known.light.1": "var(--sk-visual-known-light-1)",
+  "visual.known.light.2": "var(--sk-visual-known-light-2)",
+  "visual.known.light.3": "var(--sk-visual-known-light-3)",
   "visual.ring.1": "var(--sk-visual-ring-1)",
   "visual.ring.2": "var(--sk-visual-ring-2)",
   "visual.ring.3": "var(--sk-visual-ring-3)",

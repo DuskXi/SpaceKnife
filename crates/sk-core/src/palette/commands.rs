@@ -594,6 +594,15 @@ const DEFS: &[Def] = &[
         ..D
     },
     Def {
+        id: "view.cycle_class_level",
+        name: "切换类别粗细",
+        icon: "palette",
+        keys: &["Shift+C"],
+        aliases: &["class level", "class detail", "language", "format"],
+        needs: VIEW,
+        ..D
+    },
+    Def {
         id: "view.toggle_free",
         name: "显示/隐藏可用空间",
         icon: "eye",

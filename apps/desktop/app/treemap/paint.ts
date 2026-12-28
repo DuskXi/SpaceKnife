@@ -10,6 +10,7 @@ import { t } from "@/lib/i18n";
 import type { PlaceTone } from "@/lib/places";
 import { palette } from "@/lib/theme";
 import { branchFill } from "@/visual/colors";
+import { type AlsoText, alsoText, DEPTH, type GlowBox, glowOf, type KnownRow, LINE, LINE_ALPHA, REACH, SHED, shedRoom, strength } from "@/visual/known";
 import { ICON_ROOM, ICON_SIZE, type LabelIcon, placeColor, rowPlace } from "@/visual/places";
 
 import { Flag, Kind, Label, type DrawFrame } from "./frame";
@@ -18,7 +19,8 @@ export type ColorMode = "class" | "flat" | "time" | "branch";
 
 /** Floats per instance; see the vertex shader in gl.ts for the meaning of each slot. */
 export const STRIDE = 24;
-export const Pattern = { NONE: 0, STRIPES_135: 1, STRIPES_45: 2, DOTS: 3, SHADOW: 4 } as const;
+/** GLOW: the light on a known place (visual/known.ts). */
+export const Pattern = { NONE: 0, STRIPES_135: 1, STRIPES_45: 2, DOTS: 3, SHADOW: 4, GLOW: 5 } as const;
 
 
 export type RGBA = [number, number, number, number];
@@ -71,6 +73,8 @@ export interface TextItem {
   icon?: { icon: LabelIcon; size: number; color: string; dx: number; dy: number };
   /** a header: the size goes right after the name */
   sub?: { text: string; font: string; color: string };
+  /** after these, where there is room for all of it: what a known place is */
+  also?: AlsoText;
   alpha: number;
   /** the row it is on (HIT_ROOT: the zoom root's) */
   row?: number;
@@ -161,6 +165,9 @@ class Builder {
       topOnly?: boolean;
       dashed?: boolean;
       alpha?: number;
+      /** Pattern.GLOW: where its line is, px from the top, and whether the place is new here */
+      line?: number;
+      fresh?: boolean;
     } = {},
   ): void {
     if (this.n * STRIDE >= this.data.length) {
@@ -182,9 +189,9 @@ class Builder {
     d[o + 18] = opts.borderWidth ?? 0;
     d[o + 19] = opts.pattern ?? Pattern.NONE;
     d[o + 20] = opts.patternSize ?? 0;
-    d[o + 21] = opts.dashed ? 1 : 0;
+    d[o + 21] = opts.line ?? (opts.dashed ? 1 : 0);
     d[o + 22] = opts.alpha ?? 1;
-    d[o + 23] = 0;
+    d[o + 23] = opts.fresh ? 1 : 0;
   }
 }
 
@@ -199,7 +206,7 @@ export function blockRadius(kind: number, g: { fileRadius: number; folderRadius:
 /** Fill of a block that is not an open folder. 「顶层分支」 needs the frame's branch and depth columns
  * (a frame without them is neutral). */
 export function fillOf(
-  f: Pick<DrawFrame, "kind" | "cls" | "tone" | "delta"> & Partial<Pick<DrawFrame, "branch" | "depth" | "dstat" | "size">>,
+  f: Pick<DrawFrame, "kind" | "cls" | "tone" | "delta"> & Partial<Pick<DrawFrame, "branch" | "depth" | "dstat" | "size" | "shades">>,
   i: number,
   mode: ColorMode,
   classIds: string[],
@@ -215,6 +222,8 @@ export function fillOf(
   }
   // files, collapsed folders and aggregates take their branch's hue at their depth's tier
   if (mode === "branch") return branchFill(f.branch?.[i] ?? 0, f.depth?.[i] ?? 1);
+  const shaded = mode === "class" ? f.shades?.fill(i, rgba(T.collapsed)) : null;
+  if (shaded) return shaded;
   if (kind === Kind.COLLAPSED || kind === Kind.MORE) return rgba(T.collapsed);
   if (mode === "flat") return rgba(T.flat.file);
   if (mode === "time" && (kind === Kind.FILE || kind === Kind.SMALL)) {
@@ -242,7 +251,8 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
   const P = palette();
   const T = P.treemap;
   const dpr = o.dpr;
-  const b = new Builder(f.count * 2 + 8, reuse);
+  const b = new Builder(f.count * 2 + 8 + (f.known?.size ?? 0), reuse);
+  const known = o.diff ? null : f.known;
   const texts: TextItem[] = [];
   const tags: TagItem[] = [];
   const bw = Math.max(1, Math.round(dpr));
@@ -270,6 +280,7 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
     if (sel >= 0) light(sel);
   }
   let selected = -1;
+  const lights: [GlowBox, KnownRow][] = [];
 
   for (let i = 0; i < f.count; i++) {
     const kind = f.kind[i]!;
@@ -322,6 +333,15 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
         alpha,
         row: i,
       };
+      const at = known?.get(i);
+      if (at) {
+        const ground = rgba(lit ? T.halo.bg : lvl.headerBg);
+        if (at.part === "whole") title.also = alsoText(at.name, `500 ${10.5 * fsc * dpr}px ${FONT_UI}`, ground, title.color);
+        const mid = (headerH - LINE * dpr) / dpr - 9 * fsc; // the letters' middle to the line
+        const texts = [{ ink: title.color, x: 6, away: mid }, { ink: title.sub!.color, x: 40, away: mid }];
+        const s = strength(at);
+        lights.push([{ x: x + bw, y: y + bw, w: w - 2 * bw, h: h - 2 * bw, line: headerH - (LINE / 2) * dpr, lit: LINE_ALPHA * s, up: shedRoom(ground, texts, REACH[at.part], headerH / dpr, SHED.header * s), down: SHED.below * s, deep: DEPTH.below * dpr, radius: (T.geometry.folderRadius - 1) * dpr }, at]);
+      }
       texts.push(place ? withIcon(title, place.icon, placeColor(place.tone), fsc * dpr) : title);
       if (f.tag[i] && w >= 22 * dpr) tags.push({ x: x + w - 18 * dpr, y: y + 2 * dpr, tag: f.tag[i]!, alpha, row: i });
       continue;
@@ -400,6 +420,14 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
     // the same thresholds with their own text
     const cw = w / dpr;
     const ch = h / dpr;
+    // a folded known place: the light falls into it from its upper edge
+    const at = kind === Kind.COLLAPSED ? known?.get(i) : undefined;
+    const also = at?.part === "whole" ? alsoText(at.name, `500 ${10.5 * fsc * dpr}px ${FONT_UI}`, fill, text) : undefined;
+    if (at?.part === "whole") {
+      const s = strength(at);
+      const down = shedRoom(fill, [{ ink: text, x: 6, away: 10 }, { ink: sub, x: 6, away: 24 }], REACH.whole, DEPTH.folded, SHED.folded * s);
+      lights.push([{ x, y, w, h, line: (LINE / 2) * dpr, lit: LINE_ALPHA * s, up: 0, down, deep: DEPTH.folded * dpr, radius: T.geometry.folderRadius * dpr }, at]);
+    }
     const show = lbl & Label.NAME || (kind >= Kind.SMALL && cw >= 30 && ch >= 15);
     if (show) {
       const big = (lbl & Label.BIG) !== 0;
@@ -420,6 +448,10 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
       };
       texts.push(place ? withIcon(title, place.icon, place.hollow ? placeColor(place.tone) : text, fsc * dpr) : title);
       const sizeLine = lbl & Label.SIZE || (kind >= Kind.SMALL && cw >= 42 && ch >= 31);
+      // what it is: a line of its own where there is room, else after the size or the name
+      const own = !!also && !short && !!sizeLine && ch >= 54;
+      if (also && (short || !sizeLine)) texts[texts.length - 1]!.also = also;
+      if (own) texts.push({ x: x + 6 * dpr, y: y1 + (big ? 31 : 28) * dpr, text: "", font: also.font, color: text, maxWidth: w - 11 * dpr, also, alpha, row: i });
       if (!short && sizeLine) {
         texts.push({
           x: x + 6 * dpr,
@@ -428,6 +460,7 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
           font: `400 ${(big ? 11.5 : 10.5) * fsc * dpr}px ${FONT_MONO}`,
           color: sub,
           maxWidth: w - 11 * dpr,
+          also: own ? undefined : also,
           alpha,
           row: i,
         });
@@ -437,6 +470,13 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
     // 「新增」 / 「已删除」 / 「搬走」 / 「搬来」 on blocks of at least 70 × 40 (UI-W6-16, W6 待定 7)
     const badge = rowBadge(f.dstat, i, f.parent[i]!);
     if (badge && cw >= 70 && ch >= 40) tags.push({ x: x + 6 * dpr, y: y + h - 21 * dpr, tag: 0, alpha, badge, row: i });
+  }
+
+  // the light on the known places, over what is in them
+  for (const [box, at] of lights) {
+    if (box.w < 14 * dpr || box.h < 10 * dpr) continue;
+    const g = glowOf(box, at, dpr);
+    b.push(box.x, box.y, box.w, g.h, g.fill, g.shape);
   }
 
   // state layers: hover inset, then the selection on top (UI-TM-28, UI-TM-30)

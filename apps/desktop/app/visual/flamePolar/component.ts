@@ -8,7 +8,8 @@ import type { TagItem } from "@/treemap/paint";
 import { HIT_NONE, VISUAL_API, type DrawPass, type Hit, type PaintSettings, type PolarFrame, type VisualComponent, type VisualContext, type VisualInstance } from "../types";
 import { IDENTITY, polarGeometry, polarOf, zoomTransform } from "./geometry";
 import { centreLabel, drawLabels, type PreparedLabel, prepareLabels } from "./labels";
-import { paintFrame, paintOverlay } from "./paint";
+import { Fade } from "../recolor";
+import { paintFrame, paintOverlay, STRIDE } from "./paint";
 import { SectorRenderer, type SectorPicture } from "./sectors";
 
 /** Share of a zoom over which the labels fade out; they do not follow the transform. */
@@ -26,6 +27,7 @@ class FlamePolarInstance implements VisualInstance<PolarFrame> {
   private pictureData: Float32Array | null = null;
   private overlayData: Float32Array | null = null;
   private labels: PreparedLabel[] = [];
+  private readonly fade = new Fade<PreparedLabel>(STRIDE);
   private centre: PreparedLabel[] = [];
   /** the rows the overlay lights: their labels' size lines take the name's colour */
   private lit: ReadonlySet<number> = new Set();
@@ -40,15 +42,18 @@ class FlamePolarInstance implements VisualInstance<PolarFrame> {
     return this.ctx.shared("sector", () => new SectorRenderer(gl));
   }
 
-  setFrame(f: PolarFrame, s: PaintSettings): void {
+  setFrame(f: PolarFrame, s: PaintSettings, recolor = false): void {
     // rows of another frame are other rows: the host hovers again after a new frame
     if (f !== this.frame) this.hovered = HIT_NONE;
+    this.fade.start(recolor && f === this.frame ? (this.pictureData ?? undefined) : undefined, this.picture?.count ?? 0, this.labels);
     this.frame = f;
     this.settings = s;
     const painted = paintFrame(f, s, this.pictureData);
     this.pictureData = painted.instances;
     this.selected = painted.selected;
     this.picture = this.renderer.upload(painted.instances, painted.count, this.picture);
+    const from = this.fade.fills(painted.instances, painted.count);
+    if (from || this.picture.from) this.renderer.recolor(this.picture, from);
     this.labels = prepareLabels(this.ctx.text, painted.labels);
     this.tags = painted.tags;
     this.paintOverlay();
@@ -80,7 +85,8 @@ class FlamePolarInstance implements VisualInstance<PolarFrame> {
     // zoom: the row opens to the whole turn and moves into the centre disc's place
     const xf = p.zoom ? zoomTransform(f, p.zoom.row, p.zoom.t) : IDENTITY;
     this.renderer.use(f.info.width, f.info.height, g.cx, g.cy);
-    this.renderer.draw(this.picture, xf, p.alpha);
+    if (this.fade.over(p.mix)) this.renderer.recolor(this.picture, null);
+    this.renderer.draw(this.picture, xf, p.alpha, p.mix, p.glow);
     if (this.overlay) this.renderer.draw(this.overlay, xf, p.alpha);
     this.drawLabels(p);
     return false;
@@ -90,7 +96,7 @@ class FlamePolarInstance implements VisualInstance<PolarFrame> {
     const f = this.frame;
     const text = p.alpha * (p.zoom ? Math.max(0, 1 - p.zoom.t / LABEL_FADE) : 1);
     if (!f || text <= 0) return;
-    drawLabels(this.ctx.text, this.labels, text, this.lit, p.shade);
+    drawLabels(this.ctx.text, this.fade.texts(p.mix) ?? this.labels, text, this.lit, p.shade);
     drawTags(this.ctx.text, this.tags, f.info.dpr, text, p.shade);
     drawLabels(this.ctx.text, this.centre, text, undefined, p.shade);
   }

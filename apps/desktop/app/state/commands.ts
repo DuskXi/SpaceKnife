@@ -29,6 +29,7 @@ import {
   toggleSplit,
   viewCall,
 } from "./actions";
+import { stepClassLevel } from "./classLevel";
 import { cycleDirection, enterCompare, refreshCompareSources } from "./compare";
 import { openHelp } from "./help";
 import { runPluginCommand } from "./plugins";
@@ -139,6 +140,11 @@ export async function runCommand(id: string): Promise<void> {
     case "view.cycle_color":
       if (st?.compare && viewId) return cycleDirection(viewId);
       if (st) await setViewSettings(viewId, { color_mode: nextColor(st.color_mode) });
+      return;
+    case "view.cycle_class_level":
+      // it is about the colours by class: with others on, these come first
+      if (st && st.color_mode !== "class" && !st.compare) await setViewSettings(viewId, { color_mode: "class" });
+      else stepClassLevel(1, true);
       return;
     case "view.color.class":
     case "view.color.flat":

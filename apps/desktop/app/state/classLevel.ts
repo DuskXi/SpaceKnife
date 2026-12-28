@@ -1,0 +1,95 @@
+// 「类别粗细」 (UI-VZ-34): how finely the classes are told apart, one setting for every view (the
+// toolbar's slider, the legend's and the class totals' move the same one), the class a view looks at
+// alone, and the colours of a view's picture.
+
+import { colorOf, userColor } from "@/lib/classes";
+import { familyOf, ShadeBook } from "@/lib/classShades";
+import { CLASS_LEVELS, type ClassLevel, type ClassTree, levelNo, NONE } from "@/lib/classTree";
+import { themeName } from "@/lib/theme";
+import { updateSettings } from "@/state/actions";
+import { type AppState, get, patchView, set, setting } from "@/state/store";
+import { type RowShades, shadeRows } from "@/visual/kinds";
+import type { VisualFrame } from "@/visual/types";
+
+export const LEVEL_KEY = "appearance.class_level";
+
+export function classLevel(s: AppState = get()): ClassLevel {
+  const v = setting<string>(s, LEVEL_KEY, "medium") as ClassLevel;
+  return CLASS_LEVELS.includes(v) ? v : "medium";
+}
+
+/** Set at once and saved; the settings that come back say the same. */
+export function setClassLevel(level: ClassLevel): void {
+  const s = get().settings;
+  if (!s || classLevel() === level) return;
+  set({ settings: { ...s, values: { ...s.values, [LEVEL_KEY]: level } } });
+  void updateSettings({ [LEVEL_KEY]: level });
+}
+
+/** One finer or coarser; `round`: from the finest back to the coarsest (Shift+C). */
+export function stepClassLevel(by: 1 | -1, round = false): void {
+  const n = CLASS_LEVELS.length;
+  const to = CLASS_LEVELS.indexOf(classLevel()) + by;
+  setClassLevel(CLASS_LEVELS[round ? (to + n) % n : Math.max(0, Math.min(n - 1, to))]!);
+}
+
+/** 「只看这一类」 on, or off when it is that class already. */
+export function lookOnlyAt(viewId: string, classId: string | null): void {
+  const now = get().views[viewId]?.onlyClass ?? null;
+  patchView(viewId, { onlyClass: classId === now ? null : classId });
+}
+
+// ------------------------------------------------------------------ colours
+
+// what was given a colour in each scan, the scans last looked at first
+const books = new Map<string, ShadeBook>();
+const KEPT = 8;
+function bookOf(scanId: string, tree: ClassTree): ShadeBook {
+  let b = books.get(scanId);
+  if (!b || b.tree !== tree) b = new ShadeBook(tree);
+  books.delete(scanId);
+  books.set(scanId, b);
+  while (books.size > KEPT) books.delete(books.keys().next().value!);
+  return b;
+}
+
+/** A class's five hues in the theme on screen, by its id. */
+export function huesOf(id: string, s: AppState = get()): readonly string[] {
+  const c = s.vocab?.classes.find((x) => x.id === id) ?? { id, color: "", color_light: "" };
+  return familyOf(id, colorOf(c), !!userColor(c));
+}
+
+const made = new WeakMap<VisualFrame, Map<string, RowShades>>();
+
+/** The colours of a view's picture at the class level on the screen; null where the classes' own
+ * ten apply: at 「粗」, in another colour mode, in a comparison, before the tree is known. */
+export function shadesFor(viewId: string, f: VisualFrame, s: AppState = get()): RowShades | null {
+  const view = s.views[viewId];
+  const tree = s.classTree;
+  if (!view || !tree || !f.kinds || f.delta || view.state.color_mode !== "class") return null;
+  // the frame was numbered by another tree: the new one is on its way (state/actions.ts)
+  if (f.info.class_tree !== tree.version) return null;
+  const only = view.onlyClass ? tree.index(view.onlyClass, 1) : NONE;
+  const no = levelNo(classLevel(s));
+  if (no === 1 && only === NONE) return null;
+  const level = no === 3 ? 3 : 2;
+  const classes = s.vocab?.classes ?? [];
+  const theme = themeName();
+  const key = [theme, level, only, tree.version, ...classes.map((c) => userColor(c, theme))].join(" ");
+  let all = made.get(f);
+  if (!all) made.set(f, (all = new Map()));
+  let out = all.get(key);
+  if (!out) {
+    const families = new Map<number, readonly string[]>();
+    const family = (top: number): readonly string[] => {
+      let v = families.get(top);
+      if (!v) families.set(top, (v = huesOf(tree.at(top)?.id ?? "other", s)));
+      return v;
+    };
+    all.set(key, (out = shadeRows(f, f.kinds, { tree, book: bookOf(view.state.scan_id, tree), level, only, family })));
+  }
+  return out;
+}
+
+/** For tests: nothing was given a colour yet. */
+export const forgetColors = (): void => books.clear();

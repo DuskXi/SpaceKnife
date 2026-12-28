@@ -1,27 +1,36 @@
 <!-- The toolbar's colour modes 「类别｜扁平｜时间｜分支」 (UI-MAIN-20). Hovering or focusing one shows its
      legend (ColorLegendTip): after a short pause the first time, at once while moving between them.
-     A right-click opens the settings where that mode's colours are set (lib/colorLegend.ts). -->
-<script setup lang="ts">
-import { onBeforeUnmount, ref } from "vue";
+     A right-click opens the settings where that mode's colours are set (lib/colorLegend.ts). Beside
+     「类别」, while it is on, 「类别粗细」 (UI-MAIN-73).
 
+     The legend of 「类别」 can be used: it stays while the pointer is on it. From the keyboard ↓ on
+     「类别」 goes into it, Esc and leaving it with Tab close it. -->
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, ref } from "vue";
+
+import ClassCells from "@/components/classes/ClassCells.vue";
 import Icon from "@/components/ui/Icon.vue";
 import { legendSettings } from "@/lib/colorLegend";
 import { t } from "@/lib/i18n";
 import { colorLabel } from "@/lib/toolbar";
 import type { ViewState } from "@/protocol/generated";
 import { openSettingsTab, setViewSettings } from "@/state/actions";
+import { useApp } from "@/state/store";
 import { COLOR_MODES, type ColorModeName } from "@/state/visuals";
 
 import ColorLegendTip from "./ColorLegendTip.vue";
 
-defineProps<{ viewId: string; st: ViewState }>();
+const props = defineProps<{ viewId: string; st: ViewState }>();
 
 /** before the first legend shows; and how long one stays after the pointer left, so that moving on
  * to the next mode changes it instead of closing and opening it again */
 const SHOW_DELAY = 350;
 const HIDE_DELAY = 120;
 const legendMode = ref<ColorModeName | null>(null);
+const anchor = ref<HTMLElement | null>(null);
 let timer: ReturnType<typeof setTimeout> | undefined;
+const leveled = useApp((s) => s.classTree !== null);
+const cells = computed(() => leveled.value && props.st.color_mode === "class" && !props.st.compare);
 
 function show(m: ColorModeName, now = false): void {
   clearTimeout(timer);
@@ -29,10 +38,11 @@ function show(m: ColorModeName, now = false): void {
   else timer = setTimeout(() => (legendMode.value = m), SHOW_DELAY);
 }
 
+const focusIn = () => !!document.activeElement?.closest(".legend-tip") && !!anchor.value?.contains(document.activeElement);
 function hide(now = false): void {
   clearTimeout(timer);
   if (now || !legendMode.value) legendMode.value = null;
-  else timer = setTimeout(() => (legendMode.value = null), HIDE_DELAY);
+  else if (!focusIn()) timer = setTimeout(() => (legendMode.value = null), HIDE_DELAY);
 }
 
 function colorSettings(m: ColorModeName): void {
@@ -40,31 +50,47 @@ function colorSettings(m: ColorModeName): void {
   openSettingsTab(legendSettings(m));
 }
 
+/** ↓ on 「类别」: into its legend, at the slider. */
+async function enter(): Promise<void> {
+  show("class", true);
+  await nextTick();
+  anchor.value?.querySelector<HTMLElement>(".legend-tip input, .legend-tip button")?.focus();
+}
+function leave(): void {
+  hide(true);
+  anchor.value?.querySelector<HTMLElement>('[data-mode="class"]')?.focus();
+  hide(true); // the button's own focus shows it again
+}
+
 onBeforeUnmount(() => clearTimeout(timer));
 </script>
 
 <template>
-  <div class="legend-anchor" data-point="colors">
+  <div ref="anchor" class="legend-anchor" data-point="colors">
     <div class="segmented" role="radiogroup" :aria-label="t('配色')">
       <span class="seg-icon"><Icon name="palette" :size="14" /></span>
-      <button
-        v-for="m in COLOR_MODES"
-        :key="m"
-        role="radio"
-        :aria-checked="st.color_mode === m"
-        :aria-describedby="legendMode === m ? 'sk-color-legend' : undefined"
-        :class="{ on: st.color_mode === m }"
-        @click="setViewSettings(viewId, { color_mode: m })"
-        @contextmenu.prevent="colorSettings(m)"
-        @mouseenter="show(m)"
-        @mouseleave="hide()"
-        @focus="show(m, true)"
-        @blur="hide()"
-        @keydown.esc="hide(true)"
-      >
-        {{ colorLabel(m) }}
-      </button>
+      <template v-for="m in COLOR_MODES" :key="m">
+        <button
+          role="radio"
+          :data-mode="m"
+          :aria-checked="st.color_mode === m"
+          :aria-describedby="legendMode === m && m !== 'class' ? 'sk-color-legend' : undefined"
+          :aria-expanded="m === 'class' ? legendMode === m : undefined"
+          :class="{ on: st.color_mode === m, joined: cells && m === 'class' }"
+          @click="setViewSettings(viewId, { color_mode: m })"
+          @contextmenu.prevent="colorSettings(m)"
+          @mouseenter="show(m)"
+          @mouseleave="hide()"
+          @focus="show(m, true)"
+          @blur="hide()"
+          @keydown.esc="hide(true)"
+          @keydown.down.prevent="m === 'class' && enter()"
+        >
+          {{ colorLabel(m) }}
+        </button>
+        <ClassCells v-if="cells && m === 'class'" @mouseenter="show('class')" @mouseleave="hide()" />
+      </template>
     </div>
-    <ColorLegendTip v-if="legendMode" id="sk-color-legend" :mode="legendMode" :view-id="viewId" />
+    <ColorLegendTip v-if="legendMode" id="sk-color-legend" :mode="legendMode" :view-id="viewId" @mouseenter="legendMode === 'class' && show('class')" @mouseleave="hide()" @focusin="show(legendMode, true)" @focusout="hide()" @keydown.esc.stop="leave" />
   </div>
 </template>
