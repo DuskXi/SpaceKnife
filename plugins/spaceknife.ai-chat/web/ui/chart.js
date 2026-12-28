@@ -25,11 +25,11 @@ export function rowsOf(lines, { title, change, share, colours, reveal }) {
     const go = l.path && (() => reveal(l.path, l.scan));
     return h(
       "div",
-      { role: "row", "data-i": i, class: `${go ? "go" : ""} ${l.row ? "" : "rest"} ${l.on ? "strong" : ""}`, onclick: go && ((e) => !e.target.closest(".path") && !String(getSelection()) && go()) },
+      { role: "row", "data-i": i, class: `${go ? "go" : ""} ${l.row ? "" : "rest"} ${l.on ? "strong" : ""}`, onclick: go && ((e) => !e.target.closest(".path, summary, .members") && !String(getSelection()) && go()) },
       h("span", { role: "rowheader", class: "of" }, colours && h("span", { class: "swatch", "aria-hidden": "true", style: `background:${colours[i]}` }), go ? pathLink(l.name, `${t("在视图里定位")}\n${visible(l.path)}`, go, { tabindex: "-1" }, false) : h("bdi", { class: "word" }, visible(l.name)), l.after),
       h("span", { role: "cell", class: "value" }, l.value),
       share && h("span", { role: "cell", class: "part" }, l.share),
-      l.note && h("span", { role: "cell", class: "about" }, visible(l.note)),
+      l.note && h("span", { role: "cell", class: "about" }, typeof l.note === "string" ? visible(l.note) : l.note),
       l.bar,
     );
   });

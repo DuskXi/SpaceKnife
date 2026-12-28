@@ -22,12 +22,13 @@ const D = disk.HOME;
 const DESIGNS = {
   分组: [
     await made({ title: "训练用的盘都放了什么", panels: [{ mark: "strip", data: [{ from: "matches", query: "*" }], groups: [{ name: "训练检查点", match: ["*.ckpt"] }, { name: "下载的模型", match: [`${D}\\models`] }, { name: "旧版的环境", match: ["old-py38", "torch21"] }, { name: "数据集", match: ["datasets"] }], highlight: ["训练检查点"] }] }),
-    await made({ title: "清理以后剩多少", panels: [{ mark: "waterfall", data: [{ from: "total", name: "现在" }, { from: "total", path: `${D}\\envs\\old-py38`, name: "旧的环境", minus: true }, { from: "total", query: "*.ckpt;m>200d", name: "半年前的检查点", minus: true }, { from: "estimate", name: "重复的模型", bytes: 40 * 2 ** 30, minus: true }] }] }),
+    await made({ title: "清理以后剩多少", panels: [{ mark: "waterfall", data: [{ from: "total", name: "现在" }, { from: "total", path: `${D}\\envs\\old-py38`, name: "旧的环境", minus: true }, { from: "total", query: "*.ckpt;m>200d", name: "半年前的检查点", minus: true }] }] }),
+    await made({ title: "还能再省的", panels: [{ mark: "bars", data: [{ from: "total", path: `${D}\\envs`, name: "旧环境" }, { from: "estimate", name: "重复的模型", bytes: 40 * 2 ** 30 }] }] }),
   ],
   时间: [
     await made({ title: "检查点是什么时候留下的", panels: [{ mark: "area", data: [{ from: "months", query: "*.ckpt", step: "month" }], notes: [{ at: "2026-05", text: "加了数据" }, { at: "2026-07", text: "换了新模型" }] }] }),
     await made({ title: "越攒越多", panels: [{ mark: "line", data: [{ from: "months", step: "quarter" }], running: true }] }),
-    await made({ title: "又大又旧的文件", panels: [{ mark: "scatter", data: [{ from: "matches", query: "*" }], highlight: ["images.tar"], notes: [{ at: "images.tar", text: "三百天没动过" }] }] }),
+    await made({ title: "又大又旧的文件", panels: [{ mark: "scatter", data: [{ from: "matches", query: "*" }], highlight: ["images.tar"], notes: [{ at: "images.tar", text: "很久没动过" }] }] }),
   ],
   组成: [
     await made({ title: "最大的一批文件", panels: [{ mark: "tree", data: [{ from: "files" }], top: 14 }] }),

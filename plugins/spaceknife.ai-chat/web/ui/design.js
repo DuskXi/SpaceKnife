@@ -2,11 +2,12 @@
 // asked for: one hue from strong to pale, the program's colours for kinds of files, stripes for what
 // the model only estimates. Every number also stands in rows of text, which are the chart's table.
 
-import { amount, linesOfPanel, madeBy, membersOf } from "../core/design.js";
+import { amount, cutOf, fromOf, linesOfPanel, madeBy, sound, trueOf } from "../core/design.js";
+import { partly } from "../core/doubt.js";
 import { CLASS_NAMES } from "../core/charts.js";
-import { size, t } from "../core/i18n.js";
+import { count, size, t } from "../core/i18n.js";
 import { linkUp, tint, rowsOf } from "./chart.js";
-import { h, icon, visible } from "./dom.js";
+import { h, icon, pathLink, visible } from "./dom.js";
 import { opinion, sign } from "./markdown.js";
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -188,8 +189,9 @@ function barOf(p, r) {
 function panelView(c, p, reveal, marks) {
   const lines = linesOfPanel(p);
   const n = p.rows.length;
-  const worst = (r) => (r?.members ?? [r?.path]).map((x) => marks.get(x)).filter(Boolean).sort((a, b) => (b.cleanup === "keep") - (a.cleanup === "keep") || !!b.what - !!a.what)[0];
-  const marked = (r) => worst(r) && sign(worst(r), true);
+  const placesOf = (r) => r?.members?.map((m) => m.path) ?? [r?.path];
+  const worst = (r) => placesOf(r).map((x) => marks.get(x)).filter(Boolean).sort((a, b) => (b.cleanup === "keep") - (a.cleanup === "keep") || !!b.what - !!a.what)[0];
+  const marked = (r) => (r?.stand ? null : worst(r) ? sign(worst(r), true) : c.unsure && r?.members && r.count > r.members.length && sign({ cleanup: "unchecked" }, true));
   const some = p.rows.some((r) => r.on);
   // (one that stands out has the full colour, the others together the pale end)
   const colours = lines.map((l, i) => (!l.row ? "var(--rest)" : some ? (l.row.on ? "var(--accent)" : tint(0.25 * (1 - i / Math.max(1, n - 1)))) : l.row.id && p.axis !== "span" && Number.isNaN(Number(l.row.id)) ? `var(--class-${l.row.id}, var(--class-other))` : tint(p.axis === "span" ? i / Math.max(1, n - 1) : 1 - i / Math.max(1, n - 1))));
@@ -197,7 +199,7 @@ function panelView(c, p, reveal, marks) {
   const swatches = p.mark === "strip" ? colours : p.kinds ? lines.map((l) => (l.row ? ofKind(l.row.kind) : "var(--rest)")) : null;
   const shown = p.mark === "scatter" ? lines.slice(0, 12) : lines;
   const table = () =>
-    rowsOf(shown.map((l) => ({ ...l, path: l.row?.path, scan: l.row?.scan ?? c.scan, note: l.row?.note ?? membersOf(l.row), on: l.row?.on, after: [marked(l.row), say(l.row)], bar: ["bars", "waterfall"].includes(p.mark) && barOf(p, l.row) })), { title, change: p.measure === "change", share: lines.some((l) => l.share), colours: swatches, reveal });
+    rowsOf(shown.map((l) => ({ ...l, path: l.row?.path, scan: l.row?.scan ?? c.scan, note: l.row?.note ?? (l.row && whatIs(l.row, marks, c, reveal)), on: l.row?.on, after: [marked(l.row), say(l.row)], bar: ["bars", "waterfall"].includes(p.mark) && barOf(p, l.row) })), { title, change: p.measure === "change", share: lines.some((l) => l.share), colours: swatches, reveal });
   const numbers = () => h("details", { class: "numbers" }, h("summary", null, icon("right", 12), t("看数字")), table(), lines.length > shown.length && h("p", { class: "muted small" }, t("只列出最大的 {n} 个，图上有 {m} 个点。", { n: shown.length, m: lines.length })));
   const graphic = {
     strip: () => [h("div", { class: "strip", "aria-hidden": "true" }, lines.map((l, i) => h("span", { "data-i": i, class: l.row?.est ? "est" : null, "data-tip": tip(l.name, l.value, l.share), style: `flex:${l.row ? l.row.value : p.rest.value} 1 0;--ink:${colours[i]}` }))), table()],
@@ -210,17 +212,33 @@ function panelView(c, p, reveal, marks) {
     heat: () => heat(p, lines, reveal, marked, title),
   }[p.mark];
   // (one panel alone: that stands in the caption)
-  return h("section", { class: "panel" }, c.panels.length > 1 && h("div", { class: "head" }, h("span", { class: "strong" }, p.title ? title : ""), h("span", { class: "muted" }, wholeOf(p))), graphic());
+  return h("section", { class: "panel" }, c.panels.length > 1 && h("div", { class: "head" }, h("span", { class: "strong" }, p.title ? title : ""), h("span", { class: "muted" }, wholeOf(p))), fromOf(p) && h("p", { class: "muted source" }, visible(fromOf(p))), graphic(), cutOf(p) && h("p", { class: "muted small" }, cutOf(p)));
+}
+
+/** What a row really is, beside the name the model gave it: of a group all that is in it, those with a
+ *  mark first, then the largest. */
+function whatIs(r, marks, c, reveal) {
+  const words = trueOf(r);
+  if (!words || !r.members || r.members.length < 2) return words;
+  const first = (m) => (marks.has(m.path) ? 0 : 1);
+  const all = [...r.members].sort((a, b) => first(a) - first(b) || b.value - a.value);
+  return h(
+    "details",
+    { class: "members" },
+    h("summary", { title: t("看里面有什么") }, h("span", null, visible(words)), icon("right", 12)),
+    h("ul", null, all.map((m) => h("li", null, pathLink(m.path, t("在视图里定位"), () => reveal(m.path, r.scan ?? c.scan)), marks.has(m.path) && sign(marks.get(m.path), true), h("span", { class: "muted" }, ` ${size(m.value)}`))), r.count > all.length && h("li", { class: "muted" }, t("还有 {n} 项太多，没有列出来", { n: count(r.count - all.length) }))),
+  );
 }
 
 /** The whole of a panel, in words; "" where a sum says nothing. */
 function wholeOf(p) {
-  if (["scatter", "heat", "waterfall"].includes(p.mark) || (p.rows.length < 2 && !p.rest)) return "";
+  if (p.total == null || ["scatter", "heat", "waterfall"].includes(p.mark) || (p.rows.length < 2 && !p.rest)) return "";
   return p.measure === "change" ? amount(p, p.total) : t("合计 {size}", { size: amount(p, p.total) });
 }
 
 /** @param reveal `(path, scan)`: shows an item in the view */
 export function designView(c, reveal) {
+  if (!sound(c)) return h("p", { class: "muted small" }, t("这张图存下来的内容不完整，画不出来。"));
   const marks = new Map((c.unsure ?? []).map((u) => [u.path, u]));
   const said = new Map((c.unsure ?? []).map((u) => [opinion(u), u]));
   const figure = h(
@@ -230,6 +248,7 @@ export function designView(c, reveal) {
     h("div", { class: `panels ${c.panels.length > 1 ? "several" : ""}` }, c.panels.map((p) => panelView(c, p, reveal, marks))),
     h("p", { class: "muted made" }, madeBy(c)),
     [...said].map(([words, u]) => h("p", { class: "muted small unsure-note" }, sign(u), " ", words, t("。删之前自己看一眼。"))),
+    c.unsure && partly(c) && h("p", { class: "muted small unsure-note" }, sign({ cleanup: "unchecked" }), " ", t("有的组里项太多，只核对了最大的一些。")),
   );
   for (const p of figure.querySelectorAll(".panel")) linkUp(p);
   // what one points at, in words

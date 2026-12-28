@@ -186,13 +186,13 @@ const CASES = {
   },
   async "模型设计的图：每种图形都画得出来，数字都在表里，名字只是文字，点了能定位"() {
     const p = await open("claude", { tools: { ...tools(), ...disk.tools } });
-    const evil = "<img src=x onerror=alert(1)>";
+    const evil = "<img src=x onerror=alert()>";
     const from = (from, more) => ({ data: [{ from, ...more }] });
     const panels = [
       [{ mark: "strip", ...from("matches", { query: "*" }), groups: [{ name: evil, match: ["*.ckpt"] }, { name: "模型", match: ["models"] }] }, { mark: "bars", ...from("changes", { older_scan_id: "old" }) }],
       [{ mark: "line", ...from("months", { step: "quarter" }) }, { mark: "area", ...from("months"), notes: [{ at: "", text: "" }] }],
       [{ mark: "scatter", ...from("files") }, { mark: "tree", ...from("files"), top: 6 }],
-      [{ mark: "heat", ...from("children"), columns: "kinds" }, { mark: "waterfall", data: [{ from: "total", name: "现在" }, { from: "estimate", name: "估的", bytes: 1e9, minus: true }] }],
+      [{ mark: "heat", ...from("children"), columns: "kinds" }, { mark: "waterfall", data: [{ from: "total", name: "现在" }, { from: "total", path: `${disk.HOME}\\datasets`, name: "旧东西", minus: true }] }],
     ];
     panels[1][1].notes = [];
     fake.answer = ({ turn }) => (turn < panels.length ? { calls: [{ name: "design_chart", args: { scan_id: "s1", title: `图 ${"甲乙丙丁"[turn]} ${evil}`, panels: panels[turn] } }] } : { text: "看图。" });
@@ -204,7 +204,11 @@ const CASES = {
     assert.ok(charts[0].textContent.includes(evil) && charts[0].textContent.includes("分组是模型分的。"));
     assert.deepEqual(charts.map((c) => [...c.querySelectorAll(".strip, .bar-of, .plot-over, .plot-dots, .plot-tree, .heat")].length > 0), [true, true, true, true]);
     assert.equal(p.all(".plot-dots .spot").length, 35);
-    assert.match(charts[3].textContent, /约 −954 MB（模型估的）[^]*斜纹的是模型估的/);
+    assert.match(charts[3].textContent, /旧东西[^]*−129 GBdatasets/);
+    // 减掉的程序不认得：有记号；起点和剩下的没有
+    await until(() => p.all(".chart.design")[3].querySelectorAll(".rows .unsure").length === 1, "记号");
+    // 每组里有什么，点得开
+    assert.equal(p.all(".chart.design")[0].querySelectorAll(".members li").length > 20, true);
     // 每张都有等价的表
     for (const c of charts) assert.ok(c.querySelectorAll('[role="table"] [role="row"], .heat tbody tr').length >= 2);
     p.click(p.all(".plot-tree .box-of.go")[0]);
@@ -214,6 +218,24 @@ const CASES = {
     const spot = p.all(".plot-dots .spot")[0];
     spot.dispatchEvent(new p.window.MouseEvent("pointermove", { bubbles: true }));
     assert.match(p.all(".chart .tip").map((e) => e.textContent).join(), /model\.safetensors {2}131 GB/);
+  },
+  async "放得比引用的多：卡片上写明；连着说不以后没有问的，不写成「你没让」"() {
+    let code = null;
+    const p = await open("claude", { tools: { ...tools(), stage_for_deletion: { run: (a) => (code ? Object.assign(new Error("The user was NOT asked about this"), { code }) : { added: a.paths.length, merged: 0, refused: [] }) } } });
+    p.emit("quote", { scan_id: "s1", items: [{ path: "C:\\data\\a", kind: "dir", size_on_disk: 5 }], total: 1 });
+    fake.answer = ({ turn }) => (turn ? { text: "好" } : { calls: [{ name: "stage_for_deletion", args: { scan_id: "s1", paths: ["C:\\data\\a\\x", "C:\\data\\Documents"] } }] });
+    p.ask("把这个放进删除篮");
+    await p.idle();
+    assert.match(p.text(".card"), /其中 1 项不在你引用的里面。/);
+    p.ask("再放一次"); // 没有引用的问题，不说这个
+    await p.idle();
+    assert.equal(p.text(".card").match(/不在你引用的里面/g).length, 1);
+    code = "NOT_ASKED_NOW";
+    p.ask("还是放吧");
+    await p.idle();
+    assert.match(p.all(".call .state").at(-1).textContent, /^这会儿没有问你$/);
+    assert.match(p.all(".card").at(-1).textContent, /这会儿没有问你，也没有放。想放的话，自己在图上放进删除篮/);
+    assert.match(JSON.stringify(fake.chats().at(-1).body), /NOT asked about this Say so, and don't say that they declined/);
   },
   async "引用很多项：收成一枚，点开看，能一起去掉"() {
     const p = await open("openai");

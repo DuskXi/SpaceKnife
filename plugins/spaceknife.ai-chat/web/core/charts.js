@@ -10,7 +10,7 @@
 //       rows: { name, path?, bytes, was?, id?, note? }; id: a class or a span of time
 //       rest: { count, bytes }: what the rows leave out
 
-import { designText, designToModel } from "./design.js";
+import { designText, designToModel, sound } from "./design.js";
 import { size, t } from "./i18n.js";
 import { flat, nameOf as lastOf, onWindows, within } from "./paths.js";
 
@@ -200,12 +200,17 @@ export function toModel(c) {
   });
 }
 
-/** Every row of a chart that stands for something on the disk: `{ path, scan }`; of a group, what it is made of. */
-export const placesOf = (c) =>
-  c?.kind === "design" ? c.panels.flatMap((p) => p.rows.flatMap((x) => (x.members ?? [x.path]).filter(Boolean).map((path) => ({ path, scan: x.scan ?? c.scan })))) : (c?.rows ?? []).filter((x) => x.path).map((x) => ({ path: x.path, scan: c.scan }));
+/** Every place a chart shows: `{ path, scan, value }`; of a group, what it is made of. `claimed`: only what
+ *  it may be saying something about, not the whole it starts from. */
+export const placesOf = (c, claimed = false) =>
+  c?.kind === "design"
+    ? sound(c)
+      ? c.panels.flatMap((p) => p.rows.filter((x) => !claimed || !x.stand).flatMap((x) => (x.members ?? (x.path ? [{ path: x.path, value: x.value }] : [])).map((m) => ({ path: m.path, scan: x.scan ?? c.scan, value: Math.abs(m.value ?? 0) }))))
+      : []
+    : (c?.rows ?? []).filter((x) => x.path).map((x) => ({ path: x.path, scan: c.scan, value: x.bytes ?? 0 }));
 
 /** For a conversation that is saved as text. */
-export const chartText = (c) => (c.kind === "design" ? designText(c) : plainText(c));
+export const chartText = (c) => (c.kind === "design" ? (sound(c) ? designText(c) : `[${t("画图")}]`) : plainText(c));
 const plainText = (c) => [`[${titleOf(c)}] ${totalOf(c)}`, ...linesOf(c).map((l) => `  ${l.value.padStart(9)}  ${l.share.padStart(4)}  ${l.row?.path ?? l.name}`)].join("\n");
 
 /** Whether an answer already has a table of its own: then no chart is drawn beside it unasked. */

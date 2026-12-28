@@ -6,7 +6,8 @@ import { DESIGN } from "../core/design.js";
 import { count, size, t } from "../core/i18n.js";
 import { callsOf, SHOW, STAGE } from "../core/messages.js";
 import { costReason, costWords, sumOf } from "../core/money.js";
-import { Paths } from "../core/paths.js";
+import { Paths, samePath, within } from "../core/paths.js";
+import { NONE, without } from "../core/quotes.js";
 import { SERVICES } from "../core/services.js";
 import { chartView } from "./chart.js";
 import { fill, h, icon, iconButton, pathLink, straight, visible } from "./dom.js";
@@ -197,6 +198,12 @@ class Question {
     if (this.log.busy()) return;
     this.editing = true;
     const box = h("textarea", { class: "field", rows: "3", "aria-label": t("改了再问"), value: this.m.text });
+    // what goes along again, to be seen and taken out
+    let quotes = this.m.quotes ?? NONE;
+    let open = false;
+    const tags = h("div", { class: "quoted" });
+    const show = () => fill(tags, quoteTags(quotes, { ...this.log.on, remove: (q) => ((quotes = q ? without(quotes, q) : NONE), show(), box.focus()) }, { open, toggle: () => ((open = !open), show()) }));
+    show();
     const close = () => {
       this.editing = false;
       this.key = null;
@@ -206,14 +213,14 @@ class Question {
       const text = box.value.trim();
       if (!text) return;
       this.editing = false;
-      this.log.on.edit(this.m, text);
+      this.log.on.edit(this.m, text, quotes);
     };
     box.addEventListener("keydown", (e) => {
       if (e.isComposing) return;
       if (e.key === "Escape") (e.preventDefault(), close());
       if (e.key === "Enter" && !e.shiftKey) (e.preventDefault(), send());
     });
-    fill(this.element, h("div", { class: "editing" }, box, h("p", { class: "muted small" }, t("这个问题后面的内容会换成新的回答。")), h("div", { class: "row" }, h("button", { type: "button", class: "primary", onclick: send }, t("发送")), h("button", { type: "button", class: "ghost", onclick: close }, t("取消")))));
+    fill(this.element, h("div", { class: "editing" }, tags, box, h("p", { class: "muted small" }, t("这个问题后面的内容会换成新的回答。")), h("div", { class: "row" }, h("button", { type: "button", class: "primary", onclick: send }, t("发送")), h("button", { type: "button", class: "ghost", onclick: close }, t("取消")))));
     box.focus();
   }
 }
@@ -426,8 +433,8 @@ class Call {
     const state = result?.state ?? (result ? (result.ok ? "ok" : "failed") : writing ? "running" : "none");
     this.box.dataset.state = state;
     fill(this.icon, icon({ [STAGE]: "basket", [CHART]: "chart", [DESIGN]: "chart", [SHOW]: "target" }[c.name] ?? "search", 14));
-    this.state.textContent = { running: c.name === "scan" ? t("在扫描，或者在等你答应") : c.name === STAGE ? t("在等你决定") : "…", failed: result?.declined ? t("你没让") : t("没成"), none: t("没有做") }[state] ?? (result?.cut ? t("只取了一部分") : result?.later === false ? t("没有切") : "");
-    fill(this.card, result?.chart ? this.log.chart(result.chart) : result?.later ? this.later() : c.name === STAGE && result && !result.state ? this.staged() : null);
+    this.state.textContent = { running: c.name === "scan" ? t("在扫描，或者在等你答应") : c.name === STAGE ? t("在等你决定") : "…", failed: result?.declined ? t("你没让") : result?.unasked ? t("这会儿没有问你") : t("没成"), none: t("没有做") }[state] ?? (result?.cut ? t("只取了一部分") : result?.later === false ? t("没有切") : "");
+    fill(this.card, result?.chart ? this.log.chart(result.chart) : result?.later ? this.later() : result?.unasked ? this.unasked() : c.name === STAGE && result && !result.state ? this.staged() : null);
     this.shown = false;
     this.open();
   }
@@ -460,6 +467,19 @@ class Call {
   get paths() {
     const p = this.call.args?.paths;
     return (Array.isArray(p) ? p : [p]).filter((x) => typeof x === "string");
+  }
+
+  /** The program did not ask, since they said no several times just before. */
+  unasked() {
+    return h("div", { class: "card" }, h("p", null, this.call.name === "scan" ? t("你刚才连着几次说不，所以 SpaceKnife 这会儿没有问你，也没有扫。想扫的话，自己在开始页点。") : t("你刚才连着几次说不，所以 SpaceKnife 这会儿没有问你，也没有放。想放的话，自己在图上放进删除篮。")));
+  }
+
+  /** What went into the basket and is in none of the items the user attached to their question. */
+  beside(paths) {
+    const { messages } = this.log.chat;
+    const asked = messages.slice(0, messages.indexOf(this.result)).findLast((m) => m.role === "user");
+    if (!asked?.quotes || !paths) return 0;
+    return paths.filter((p) => !asked.quotes.items.some((q) => samePath(p, q.path) || within(p, q.path))).length;
   }
 
   /** A change of the view that was not made, since the user was busy there. */
@@ -499,6 +519,7 @@ class Call {
       );
     }
     const some = s.added + s.before > 0;
+    const beside = this.beside(s.inside);
     return h(
       "div",
       { class: "card" },
@@ -506,6 +527,7 @@ class Call {
       s.before > 0 && h("p", null, t("{n} 项本来就在里面", { n: count(s.before) })),
       !some && h("p", { class: "strong" }, t("没有放进删除篮")),
       some && (s.inside ? this.list(s.inside) : h("p", { class: "muted small" }, t("具体是哪些，看删除篮。"))),
+      beside > 0 && h("p", { class: "doubtful" }, t("其中 {n} 项不在你引用的里面。", { n: count(beside) })),
       some && h("p", { class: "muted small" }, t("删不删由你在删除篮里决定。")),
       s.added > 0 && this.takeOut(s.inside ?? this.paths),
       s.refusedCount > 0 && [h("p", { class: "strong" }, t("{n} 项没有放", { n: count(s.refusedCount) })), h("ul", { class: "paths" }, s.refused.map((x) => h("li", null, h("bdi", { class: "mono" }, visible(x.path)), h("span", { class: "muted" }, ` ${x.reason}`))))],

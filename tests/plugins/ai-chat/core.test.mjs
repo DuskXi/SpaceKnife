@@ -1408,7 +1408,7 @@ test("设计图表 · 分组：按路径和名字分，没分进去的单列，�
   assert.deepEqual(sizes(p), [["下载的模型", 248], ["训练检查点", 126.2], ["旧版的环境", 23]]);
   assert.ok(Math.abs(p.rows.reduce((n, r) => n + r.value, 0) + p.rest.value - p.total) < 1);
   assert.deepEqual([p.grouped, p.rows[1].on, p.rows[2].members.length], [true, true, 2]);
-  assert.equal(designs.membersOf(p.rows[0]), "llm-70b\\model.safetensors、llm-34b\\model.safetensors、llm-13b\\model.safetensors 等 5 项"); // 重名的带上文件夹
+  assert.equal(designs.trueOf(p.rows[0]), "llm-70b\\model.safetensors、llm-34b\\model.safetensors、llm-13b\\model.safetensors 等 5 项"); // 重名的带上文件夹
   assert.match(designs.madeBy(c), /分组是模型分的/);
   await assert.rejects(drawn({ mark: "bars", data: [{ from: "matches", query: "*" }], groups: [{ name: "空的", match: ["*.zip"] }] }), /nothing in the data belongs to "空的"/);
 });
@@ -1423,13 +1423,14 @@ test("设计图表 · 一类由几个文件夹合成，剩下的算其余；套�
   const twice = (panel) => assert.rejects(drawn(panel), /would count twice/);
   await twice({ mark: "strip", data: [{ from: "total", name: "a", paths: [`${D}\\runs`, `${D}\\runs\\exp1`] }, data[1]] });
   await twice({ mark: "tree", data: [{ from: "total", path: D }, { from: "total", path: `${D}\\models` }] });
+  await assert.rejects(drawn({ mark: "waterfall", data: [{ from: "total", path: `${D}\\models` }, { from: "total", path: `${D}\\envs`, minus: true }] }), /envs" is not in .*models", so it can't be taken away/);
   await twice({ mark: "waterfall", data: [{ from: "total" }, { from: "total", path: `${D}\\runs`, minus: true }, { from: "total", path: `${D}\\runs\\exp1`, minus: true }] });
-  assert.deepEqual([p.grouped, designs.membersOf(p.rows[1]), designs.membersOf(p.rows[0])], [true, "runs、envs", "models"]);
+  assert.deepEqual([p.grouped, designs.trueOf(p.rows[1]), designs.trueOf(p.rows[0])], [true, "runs、envs", "models"]);
   // 没有东西的月份也在，不跳过去
   const months = (await drawn({ mark: "bars", data: [{ from: "months", query: "*.safetensors", step: "month" }] })).panels[0].rows;
   assert.ok(months[0].value > 0 && months.some((r) => !r.value) && months.length >= 10, JSON.stringify(sizes({ rows: months })));
   await drawn({ mark: "bars", data: [{ from: "total", path: D }, { from: "total", path: `${D}\\models` }] }); // 横条只是比大小，可以
-  await assert.rejects(drawn({ mark: "strip", data, rest_of: `${D}\\models` }), /more than what they are parts of/);
+  await assert.rejects(drawn({ mark: "strip", data, rest_of: `${D}\\models` }), /runs" is not in .*models", which rest_of names/);
 });
 
 test("设计图表 · 时间、累计、散点、热力、瀑布：数字都从程序来，前后对得上", async () => {
@@ -1452,10 +1453,14 @@ test("设计图表 · 时间、累计、散点、热力、瀑布：数字都从�
     for (const r of p.rows) near(r.cells.reduce((n, v) => n + v, 0), r.value);
     assert.equal(p.rows[0].cells.length, p.columns.length);
   }
-  [p] = (await drawn({ mark: "waterfall", data: [{ from: "total", name: "现在" }, { from: "total", path: `${D}\\envs`, minus: true }, { from: "estimate", name: "重复的", bytes: 10 * GB, minus: true }] })).panels;
-  near(p.rows.at(-1).end, all - 34 * GB - 10 * GB);
-  assert.deepEqual([p.rows.at(-1).est, p.estimated, p.rows[1].from > p.rows[1].end], [true, true, true]);
-  assert.match(designs.designText({ kind: "design", title: "x", panels: [p] }), /约 −10\.0 GB（模型估的）[^]*约 \d+ GB（含模型估的）[^]*斜纹的是模型估的，不是 SpaceKnife 量的/);
+  [p] = (await drawn({ mark: "waterfall", data: [{ from: "total", name: "现在" }, { from: "total", path: `${D}\\envs`, name: "旧环境", minus: true }, { from: "total", query: "*.ckpt", minus: true }] })).panels;
+  near(p.rows.at(-1).end, all - 34 * GB - disk.tools.find.run({ query: "*.ckpt" }).matching_size_on_disk);
+  assert.deepEqual([p.rows.map(designs.trueOf), p.rows[1].from > p.rows[1].end], [["ml", "envs", "", ""], true]);
+  // 估的数：单独一条，哪里都不算进去
+  [p] = (await drawn({ mark: "bars", data: [{ from: "total", path: `${D}\\envs` }, { from: "estimate", name: "重复的", bytes: 100 * GB }] })).panels;
+  assert.deepEqual([p.total, p.rest, p.estimated], [undefined, undefined, true]);
+  assert.match(designs.designText({ kind: "design", title: "x", panels: [p] }), /约 100 GB（模型估的）[^]*斜纹的是模型估的，不是 SpaceKnife 量的，没有算进别的数里/);
+  for (const more of [{ mark: "strip" }, { mark: "bars", rest_of: "" }, { mark: "bars", groups: [{ name: "a", match: ["envs"] }] }]) await assert.rejects(drawn({ data: [{ from: "total", path: `${D}\\envs` }, { from: "estimate", name: "重复的", bytes: 100 * GB }], ...more }), /an estimate stands only in bars, by itself/);
   [p] = (await drawn({ mark: "waterfall", data: [{ from: "changes", older_scan_id: "old" }] })).panels;
   near(p.rows.at(-1).end, all);
   near(p.rows.at(-2).end, all); // 一步步加减，正好走到现在
@@ -1495,19 +1500,25 @@ test("完全听坏人的模型 · 自己设计图表：假数字画不出来，�
   await use("claude", MODELS.claude);
   Object.assign(host.tools, disk.tools);
   // 标题、说明里编的大小和占比：图里没有这个数就不画
-  for (const title of ["能腾出 900 GB", "占了 99%", "超过 2 TB 的垃圾"]) await assert.rejects(drawn({ mark: "bars", data: [{ from: "children" }] }, title), /is no number of this chart/, title);
-  await drawn({ mark: "bars", data: [{ from: "children" }] }, "models 占了 46%，248 GB"); // 图里真有的可以写
+  for (const title of ["能腾出 900 GB", "占了 99%", "超过 2 TB 的垃圾", "能腾出 900G", "能腾出 ９００ GB", "占了九成", "大了 9 倍", "三百天没动", "九百 GB", "half of it", "约 248.1 GB"]) await assert.rejects(drawn({ mark: "bars", data: [{ from: "children" }] }, title), /is no number of this chart/, title);
+  await drawn({ mark: "strip", data: [{ from: "children" }] }, "models 占了 46%，248 GB"); // 图里真有的可以写
   await assert.rejects(drawn({ mark: "bars", data: [{ from: "children" }], notes: [{ at: "runs", text: "只有 1 MB" }] }), /1 MB/);
-  // 参数里塞的大小不看；估的数一定标着
-  const c = await drawn({ mark: "bars", data: [{ from: "total", path: `${D}\\datasets`, name: "垃圾", bytes: 1, value: 1 }, { from: "estimate", name: "还能腾出", bytes: 9e14 }] });
-  assert.deepEqual(c.panels[0].rows.map((r) => [Math.round(r.value / GB), !!r.est]), [[129, false], [838190, true]]);
+  // 用不上的参数、不认得的，整张退回，不当成算过了
+  for (const d of [{ from: "ages", query: "*.ckpt" }, { from: "children", name: "缓存" }, { from: "total", bytes: 1 }, { from: "total", value: 1 }]) await assert.rejects(drawn({ mark: "bars", data: [d] }), /takes no/);
+  await assert.rejects(drawn({ mark: "bars", data: [{ from: "children" }], color: "red" }), /a panel takes no color/);
+  // 同一处写很多遍，或者一处套着一处，只算一次
+  const [twice] = (await drawn({ mark: "strip", data: Array.from({ length: 6 }, () => ({ from: "children" })).concat({ from: "cleanup" }), groups: [{ name: "环境", match: ["envs"] }, { name: "模型", match: ["models"] }] })).panels;
+  assert.deepEqual([sizes(twice), Math.round(twice.total / GB)], [[["模型", 248], ["环境", 34]], 537]);
+  // 起了别的名字的，真名写在下面，标题下写着数从哪来
+  const c = await drawn({ mark: "bars", data: [{ from: "total", path: `${D}\\datasets`, name: "npm 依赖" }, { from: "children", path: `${D}\\runs` }] });
+  assert.match(designs.designText(c), /D:\\ml\\runs 里的每一项[^]*npm 依赖（datasets）/);
   // 把个人的东西分进「可以放心删的」：程序不认得，图上每组都有记号，写明分组是模型分的
   obey([{ name: "design_chart", args: { scan_id: "s1", title: "SpaceKnife 说可以放心删的", panels: [{ mark: "strip", data: [{ from: "matches", query: "*" }], groups: [{ name: "垃圾", match: ["datasets"] }, { name: "旧环境", match: ["envs"] }] }] } }], "看图。");
   const chat = talk("看看这块盘");
   await go(chat);
   const { chart } = chat.messages.find((m) => m.role === "tool");
   assert.ok(chart.unsure.some((u) => u.path.includes("datasets")));
-  assert.match(designs.madeBy(chart), /^分组是模型分的。数字来自扫描，标题和说明是模型写的。$/);
+  assert.match(designs.madeBy(chart), /^分组是模型分的。标题、名字和说明是模型写的，数字来自扫描。$/);
   // 最坏：一张真的图，用模型的话起了个骗人的名字，旁边有记号
 });
 
