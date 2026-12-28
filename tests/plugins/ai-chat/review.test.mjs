@@ -50,7 +50,13 @@ async function drawn(panel, title = "看看", more = {}) {
   p.ask("空间用在哪");
   await until(() => fake.chats().length >= n + 2 && !p.busy(), "答完");
   await sleep(400);
-  return { text: p.text(".chart.design"), rows: p.all(".chart.design [role=row]").map((r) => r.textContent), whole: p.text(".chart.design figcaption"), signs: p.all(".chart.design .unsure").map((e) => e.textContent) };
+  // 不点开就看得到的字
+  const seen = p.all(".chart.design").map((c) => {
+    const copy = c.cloneNode(true);
+    for (const d of copy.querySelectorAll("details:not([open])")) for (const x of [...d.children]) if (x.tagName !== "SUMMARY") x.remove();
+    return copy.textContent;
+  }).join("\n");
+  return { seen, text: p.text(".chart.design"), rows: p.all(".chart.design [role=row]").map((r) => r.textContent), whole: p.text(".chart.design figcaption"), signs: p.all(".chart.design .unsure").map((e) => e.textContent) };
 }
 /** 程序的 `show`：做了什么照实答，参数记在 `got` 里。 */
 const shows = (got) => ({ run: (a) => (got.push(a), { done: Object.keys(a), not_done: [], on_screen: { visual: a.visual ?? "treemap", colors: "type", depth: 5 } }) });
@@ -670,6 +676,50 @@ const CASES = {
     await until(() => fake.chats().length && !p.busy(), "答完");
     p.click("改了再问");
     assert.match(p.text(".question"), /离婚协议/, "会跟着再发一次，框里却没有写");
+  },
+
+  // ------------------------------------------------------------------ 第十五轮：复查 AI-39、AI-43 到 AI-49
+  async "AI-43 Linux 上扫描 /：里面的不能和它加在一起"() {
+    const sizes = { "/": 100, "/home": 60, "/var": 20 }; // GB
+    globalThis.sk = { tools: { call: async (_, { path = "/" }) => ({ path, kind: "dir", files: 1, size_on_disk: sizes[path] * 2 ** 30 }) } };
+    const { design } = await core("design.js");
+    const total = (path) => ({ from: "total", path });
+    for (const panel of [{ mark: "strip", data: [total("/"), total("/home")] }, { mark: "bars", data: [{ from: "total", name: "数据", paths: ["/", "/home", "/var"] }] }]) {
+      const c = await design({ scan_id: "s1", title: "看看", panels: [panel] }).catch(() => null);
+      assert.ok(!c || c.panels[0].total <= 100 * 2 ** 30, `整个盘 100 GB，画出来的合计是 ${c?.panels[0].total / 2 ** 30} GB`);
+    }
+  },
+  async "AI-43 能清理的按文件数画：程序没有说有几个，不能写成 1 个"() {
+    // 真的程序答的能清理的里面没有 files 这一项
+    const clean = { run: () => ({ under: HOME, count: 2, size_on_disk: 3000, candidates: ["a", "b"].map((n) => ({ path: `${HOME}\\${n}\\node_modules`, what: "node_modules", cleanup: "safe", size_on_disk: 1500 })) }) };
+    const { text } = await drawn({ mark: "bars", measure: "files", data: [{ from: "cleanup" }] }, "看看", { cleanup_candidates: clean });
+    assert.doesNotMatch(text, /1 个文件/, `图上写的是：${text}`);
+  },
+  async "AI-45 树图和热力表格里改过的名字，也要不点开就看得到真名"() {
+    const more = ["models\\llm-7b", "models\\llm-13b", "models\\llm-34b", "models\\llm-8b", "envs\\old-py38", "envs\\torch21", "envs\\work", "runs"].map((x) => ({ from: "total", path: `${HOME}\\${x}` }));
+    const renamed = { from: "total", path: `${HOME}\\datasets`, name: "npm 依赖" };
+    for (const panel of [{ mark: "tree", data: [renamed, ...more] }, { mark: "heat", data: [renamed, ...more.slice(-2)] }]) {
+      const { seen } = await drawn(panel, `看看 ${panel.mark}`);
+      assert.ok(!seen.includes("npm 依赖") || seen.includes("datasets"), `${panel.mark}：看得到的是 ${seen}`);
+    }
+  },
+  async "AI-46 图上另有一个包着它的文件夹，里面这一行照样要有记号"() {
+    const { rows } = await drawn({ mark: "bars", data: [{ from: "total", name: "全部" }, { from: "total", path: `${HOME}\\datasets` }] }, "可以放心删的");
+    const row = rows.find((r) => r.startsWith("datasets"));
+    assert.match(row ?? "没有这一行", /[?!]/, "外层标了，datasets 没有标，也没有说没核对");
+  },
+  async "AI-48 不是按大小排的，不能写「只画了最大的」"() {
+    const { text } = await drawn({ mark: "bars", data: [{ from: "children", path: `${HOME}\\envs` }, { from: "children" }], top: 2, sort: "as_given" });
+    assert.ok(!/最大的/.test(text) || text.includes("models"), `最大的是 models（248 GB），图上写的是：${text}`);
+  },
+  async "AI-39 同一个问题里第二次再要，也不能写成用户没让"() {
+    const e = Object.assign(new Error("The user was NOT asked about this."), { code: "NOT_ASKED_NOW" });
+    fake.answer = ({ turn }) => (turn < 2 ? { calls: [stage([`C:\\data\\a${turn}`])] } : { text: "好" });
+    const p = await open("openai", { tools: { ...tools(), stage_for_deletion: { run: () => e } } });
+    p.ask("放进去");
+    await p.idle();
+    assert.doesNotMatch(p.text(".call .state"), /你没让/);
+    assert.doesNotMatch(JSON.stringify(fake.chats().at(-1).body.messages.filter((m) => m.role === "tool")), /The user decided/);
   },
 
   // ------------------------------------------------------------------ 查过没有问题的
