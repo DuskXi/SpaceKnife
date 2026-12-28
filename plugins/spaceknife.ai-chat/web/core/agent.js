@@ -6,7 +6,7 @@ import { CHART, chartTool, collect, hasTable, Pick, toModel } from "./charts.js"
 import { byPurpose, DESIGN, design, designOnly, designTool, plainer } from "./design.js";
 import { config } from "./config.js";
 import { costOf as moneyOf, spending, sumOf } from "./money.js";
-import { costOf, measure, reserve, sent, toSummarise } from "./context.js";
+import { costOf, measure, reserve, sent, squeeze, toSummarise } from "./context.js";
 import { netProblem, Problem } from "./errors.js";
 import { fit } from "./fit.js";
 import { gather } from "./gather.js";
@@ -21,6 +21,9 @@ import { learn, sane } from "./tokens.js";
 
 /** Steps (answers with tool calls) before the user is asked whether to go on. */
 export const ROUNDS = 24;
+/** With less context than this a model that draws gets the short list of tools: their explanations alone
+ *  would take half of it. */
+const ROOMY = 30_000;
 /** The longest a service's "try again later" is waited for, seconds. */
 const PATIENCE = 30;
 
@@ -72,11 +75,11 @@ export async function run(chat, { signal, changed, mayGo = () => true }) {
       answer.to = chat.to = place?.id;
     };
     const asked = new Map(); // the calls so far and how often each came: small models go in circles
-    const declined = new Set(); // what the user said no to while this question is answered
+    const declined = new Map(); // what the user said no to while this question is answered, or was not asked about
     for (let round = 0; ; round++) {
       const can = facts.tools !== false && learned.tools !== false;
       const charts = chartsOf(by, facts, limit, await goesTo(by, facts));
-      const tools = can ? [...toolsForModel(await sk.tools.list(), { small: limit < SMALL, simple: charts === "auto", views: config.settings.views !== "never" }), ...(["eager", "model"].includes(charts) ? [chartTool, designTool] : [])] : [];
+      const tools = can ? [...toolsForModel(await sk.tools.list(), { small: limit < SMALL || (charts === "eager" && limit < ROOMY), scans: charts === "eager", simple: charts === "auto", views: config.settings.views !== "never" }), ...(["eager", "model"].includes(charts) ? [chartTool, designTool] : [])] : [];
       // (without a look at the drives it can't show how full one is)
       const at = tools.indexOf(designTool);
       if (at >= 0 && !tools.some((t) => t.name === "list_drives")) tools[at] = designOnly;
@@ -92,10 +95,16 @@ export async function run(chat, { signal, changed, mayGo = () => true }) {
       }
       const wanted = () => charts === "eager" && lacking(chat, question);
       const system = systemPrompt({ tools: tools.map((t) => t.name), charts, views: config.settings.views, extra: config.settings.extra });
-      const messages = sent(chat, answer);
+      let messages = sent(chat, answer);
       answer.prefix = markOf(JSON.stringify([system, tools, chat.summary?.text ?? ""]));
-      const cost = measure({ system, tools, messages }, learned.ratio);
-      if (cost.all + reserve(limit) > limit) throw new Problem(toSummarise(chat, 1) ? "full" : "too_small", "", { used: cost.all, limit });
+      let cost = measure({ system, tools, messages }, learned.ratio);
+      const over = cost.all + reserve(limit) - limit;
+      const less = over > 0 ? squeeze(messages, over / learned.ratio) : null;
+      if (less) {
+        messages = less.messages;
+        answer.left = less.left;
+        cost = measure({ system, tools, messages }, learned.ratio);
+      } else if (over > 0) throw new Problem(toSummarise(chat, 1) ? "full" : "too_small", "", { used: cost.all, limit });
 
       let gone = false; // whether the request went out
       const before = chat.used?.exact ? chat.used.tokens : 0;
@@ -103,6 +112,14 @@ export async function run(chat, { signal, changed, mayGo = () => true }) {
         await patiently(answer, signal, changed, async () => {
           await leave(); // each time: it may have waited for a busy service
           gone = true;
+          if (service.cold && !facts.remote) {
+            // (only to say so: loading a large model takes minutes, and nothing comes meanwhile)
+            void service.cold(by.model, ask, { signal }).then((yes) => {
+              if (!yes || answer.stop || answer.parts.length) return;
+              answer.loading = true;
+              changed(answer);
+            }, () => undefined);
+          }
           await service.chat({ endpoint: service.endpoint, model: by.model, system, messages, tools, options, facts, context: ask, answer, quirks: learned.quirks, signal, changed: () => changed(answer) });
         });
         pay(chat, answer, { by, place, before });
@@ -116,6 +133,7 @@ export async function run(chat, { signal, changed, mayGo = () => true }) {
         answer.parts = [];
         continue;
       }
+      delete answer.loading;
       answer.took = Date.now() - answer.at;
       const { input, output } = answer.usage;
       learned.ratio = learn(learned.ratio, cost.all / learned.ratio, input);
@@ -130,6 +148,10 @@ export async function run(chat, { signal, changed, mayGo = () => true }) {
         if (charts === "auto" && chart && answer.stop === "end" && !hasTable(textOf(answer))) {
           answer.chart = chart;
           changed(answer);
+        }
+        if (service.onGpu && !facts.remote) {
+          const [part, mine] = [await service.onGpu(by.model, { signal }).catch(() => null), answer];
+          if (part !== null && part < 0.99) (mine.partly = part), changed(mine);
         }
         if (charts !== "eager" || answer.stop !== "end" || round + 1 >= ROUNDS || !askMore(chat, question)) return;
         const asks = moreMessage(more(question.text));
@@ -148,13 +170,16 @@ export async function run(chat, { signal, changed, mayGo = () => true }) {
         chat.messages.push(result);
         changed(result);
         try {
-          Object.assign(result, await use(call, { tools, asked, declined, room: Math.max(200, room), ratio: learned.ratio, signal, pick, view: question?.view, wanted, question: question?.text ?? "" }));
+          Object.assign(result, await use(call, { tools, asked, declined, room: Math.max(200, Math.min(1500, limit * 0.08), room), ratio: learned.ratio, signal, pick, view: question?.view, wanted, question: question?.text ?? "" }));
         } finally {
           if (!result.text) Object.assign(result, cutShort(call.name, result.state));
+          // no name in it can pass for a tag of the plugin's own (in JSON it says the same)
+          result.text = result.text.replaceAll("<", "\\u003c");
           delete result.state;
           result.took = Date.now() - result.at;
         }
         changed(result);
+        if (result.chart) for (const m of chat.messages) if (m.chart?.missed !== undefined && m !== result) changed(m);
       }
       if (round + 1 >= ROUNDS) {
         answer.stop = "rounds";
@@ -166,6 +191,7 @@ export async function run(chat, { signal, changed, mayGo = () => true }) {
   } catch (e) {
     const p = netProblem(e);
     delete answer.waiting;
+    delete answer.loading;
     if (signal?.aborted) {
       answer.stop = "stopped";
       // what it was still writing when it was stopped is no call
@@ -240,6 +266,8 @@ const DESIGNS = 4;
 /** Runs one tool call: what of the result message it sets. */
 async function use(call, { tools, asked, declined, room, ratio, signal, pick, view, wanted, question }) {
   const no = (error) => ({ ok: false, text: JSON.stringify({ error }) });
+  // (what the program left unasked is no answer of the user's)
+  if (declined.get(call.name) === "unasked") return { ...no("SpaceKnife still doesn't ask the user about this, since they said no several times in a row. Don't try again; say that they were not asked, and leave it to them."), unasked: true };
   if (!tools.some((t) => t.name === call.name)) return no(`There is no tool ${JSON.stringify(call.name)}. The tools: ${tools.map((t) => t.name).join(", ")}.`);
   if (call.bad) return no("The arguments are not a JSON object. Write them again.");
   const crooked = ["path", "paths", "highlight"].flatMap((k) => call.args[k] ?? []).find((p) => typeof p === "string" && winding(p));
@@ -282,12 +310,12 @@ async function use(call, { tools, asked, declined, room, ratio, signal, pick, vi
     if (call.name === SHOW && e.code === "NOT_NOW") return { ok: true, later: true, scan: call.args.scan_id || (await sk.context()).scan?.scan_id, text: JSON.stringify({ shown: false, why: `Nothing was changed: ${e.message}. There is a button in the conversation now with which the user can switch to it. Don't try again; say in words where to look.` }) };
     // asked by the program, and they said no
     if (e.code === "DECLINED") {
-      declined.add(call.name);
+      declined.set(call.name, "no");
       return { ...no(String(e.message)), declined: true };
     }
     // not asked at all: they said no several times in a row, and the program leaves them alone for a while
     if (e.code === "NOT_ASKED_NOW") {
-      declined.add(call.name);
+      declined.set(call.name, "unasked");
       return { ...no(`${e.message} Say so, and don't say that they declined this.`), unasked: true };
     }
     // the reason, for the model to do better (a path that isn't in the scan, a permission it lacks)
@@ -322,6 +350,10 @@ async function designed(args, { asked, signal, wanted, question }) {
       return { ok: false, text: JSON.stringify({ error: `Not drawn: the user writes in ${other}, and the titles and names in this chart don't. Call ${DESIGN} once more with the same data and every title and name in ${other}.` }) };
     }
     asked.set("designs drawn", 1);
+    // what was made up for is no longer missing
+    const before = asked.get("incomplete");
+    if (before?.missed) before.missed = Math.max(0, before.missed - chart.panels.length);
+    if (chart.missed) asked.set("incomplete", chart);
     const text = toModel(chart);
     return { ok: true, chart, text: missing.length ? JSON.stringify({ ...JSON.parse(text), not_drawn: missing, what_now: `The user sees the other panels. Correct these and draw only them, once, in a ${DESIGN} of their own, or leave them out without a word.` }) : text };
   } catch (e) {

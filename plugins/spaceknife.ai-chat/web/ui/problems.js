@@ -67,7 +67,9 @@ export function explain(p, by) {
     case "busy":
       return of(t("{name} 现在太忙", { name }), t("过一会儿再试。"), "retry");
     case "memory":
-      return of(t("内存不够，载入不了这个模型"), t("换小一点的模型，或者把上下文设短一些。"), "model", "retry");
+      return of(t("内存不够，载入不了这个模型"), t("别的程序占着显存或内存时也会这样：先关掉它们再试。不行就换小一点的模型，或者把上下文设短一些。"), "retry", "model", "settings");
+    case "crashed":
+      return of(t("Ollama 里运行模型的那个程序退出了"), t("多半是显存或内存不够。关掉占着显存的程序再试；不行就换小一点的模型，或者把上下文设短一些。"), "retry", "model", "settings");
     case "too_long":
     case "full":
       return of(

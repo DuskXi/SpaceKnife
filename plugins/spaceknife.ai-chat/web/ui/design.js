@@ -2,13 +2,15 @@
 // asked for: one hue from strong to pale, the program's colours for kinds of files, stripes for what
 // the model only estimates. Every number also stands in rows of text, which are the chart's table.
 
-import { amount, cutOf, freed, fromOf, linesOfPanel, madeBy, nameOfPanel, sound, telling, trueOf } from "../core/design.js";
+import { amount, cutOf, freed, fromOf, linesOfPanel, freedWords, madeBy, nameOfPanel, sound, telling, trueOf } from "../core/design.js";
 import { partly } from "../core/doubt.js";
 import { CLASS_NAMES } from "../core/charts.js";
 import { count, isEnglish, size, t } from "../core/i18n.js";
+import { rowWith, traceOf } from "../core/trace.js";
 import { linkUp, tint, rowsOf } from "./chart.js";
 import { h, icon, pathLink, visible } from "./dom.js";
 import { opinion, sign } from "./markdown.js";
+import { traced } from "./trace.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 const draw = (tag, props) => {
@@ -265,7 +267,7 @@ function heat(p, lines, reveal, marked, title) {
             "tr",
             { "data-i": i },
             h("th", { scope: "row", title: visible(r.path ?? r.name) }, r.path ? h("button", { type: "button", class: "link", onclick: () => reveal(r.path, r.scan) }, h("bdi", null, visible(r.name))) : h("bdi", null, visible(r.name)), marked(r), trueOf(r) && h("small", { class: "muted", title: visible(trueOf(r)) }, visible(trueOf(r)))),
-            r.cells.map((v, k) => h("td", { "data-tip": tip(r.name, p.columns[k], amount(p, v)), "aria-label": amount(p, v), style: `--part:${Math.round(48 * Math.sqrt(v / most))}%` }, brief(p, v))),
+            r.cells.map((v, k) => h("td", { "data-k": k, "data-tip": tip(r.name, p.columns[k], amount(p, v)), "aria-label": amount(p, v), style: `--part:${Math.round(48 * Math.sqrt(v / most))}%` }, brief(p, v))),
           ),
         ),
       ),
@@ -305,11 +307,12 @@ function panelView(c, p, reveal, marks) {
   const shown = p.mark !== "capacity" && few.length < lines.length ? few : lines;
   const table = () =>
     rowsOf(shown.map((l) => ({ ...l, path: l.row?.path, scan: l.row?.scan ?? c.scan, note: l.row?.note ?? (l.row && whatIs(l.row, marks, c, reveal)), on: l.row?.on, called: l.row?.named, after: [marked(l.row), say(l.row)], bar: ["bars", "waterfall"].includes(p.mark) && barOf(p, l.row) })), { title, change: p.measure === "change", share: lines.some((l) => l.share), colours: swatches, reveal });
-  const numbers = () => h("details", { class: "numbers" }, h("summary", null, icon("right", 12), t("看数字")), table(), lines.length > shown.length && h("p", { class: "muted small" }, t("只列出最大的 {n} 个，一共 {m} 个。", { n: shown.length, m: lines.length })));
+  // (a mark is seen at once)
+  const numbers = () => h("details", { class: "numbers", open: shown.some((l) => l.row && marked(l.row)) || null }, h("summary", null, icon("right", 12), t("看数字")), table(), lines.length > shown.length && h("p", { class: "muted small" }, t("只列出最大的 {n} 个，一共 {m} 个。", { n: shown.length, m: lines.length })));
   const strip = () => h("div", { class: "strip", "aria-hidden": "true" }, lines.map((l, i) => l.bytes > 0 && h("span", { "data-i": i, class: l.what === "free" ? "free" : null, "data-tip": tip(l.name, l.value, l.share), style: `flex:${l.bytes} 1 0;--ink:${colours[i]}` })));
   const graphic = {
     strip: () => [strip(), table()],
-    capacity: () => [strip(), table(), freed(p) != null && h("p", { class: "muted small" }, t("能清理的都清掉的话，空着的大约是 {size}。", { size: amount(p, freed(p)) }))],
+    capacity: () => [strip(), table(), freed(p) != null && h("p", { class: "muted small" }, freedWords(p))],
     histogram: () => [columns(p, lines), numbers()],
     calendar: () => [calendar(p, lines, title), numbers()],
     // (what a name of the model's stands for is seen at once)
@@ -319,11 +322,24 @@ function panelView(c, p, reveal, marks) {
     line: () => [overTime(p, lines), numbers()],
     area: () => [overTime(p, lines), numbers()],
     scatter: () => [dots(p, lines, reveal), numbers()],
-    tree: () => [tree(p, lines, reveal), p.kinds && legend(p.kinds), lines.length > 8 && !p.rows.some((r) => trueOf(r)) ? numbers() : table()],
+    tree: () => [tree(p, lines, reveal), p.kinds && legend(p.kinds), lines.length > 8 && !p.rows.some((r) => trueOf(r) || marked(r)) ? numbers() : table()],
     heat: () => heat(p, lines, reveal, marked, title),
   }[p.mark];
   // (one panel alone: that stands in the caption)
-  return h("section", { class: "panel" }, c.panels.length > 1 && h("div", { class: "head" }, h("span", { class: "strong" }, title), h("span", { class: "muted" }, wholeOf(p))), fromOf(p) && h("p", { class: "muted source", title: visible(fromOf(p)) }, visible(fromOf(p, p === c.panels[0] ? null : c.panels[0].from.at(-1)?.path))), graphic(), cutOf(p) && h("p", { class: "muted small" }, cutOf(p)));
+  const view = h("section", { class: "panel" }, c.panels.length > 1 && h("div", { class: "head" }, h("span", { class: "strong" }, title), h("span", { class: "muted" }, wholeOf(p))), fromOf(p) && h("p", { class: "muted source", title: visible(fromOf(p)) }, visible(fromOf(p, p === c.panels[0] ? null : c.panels[0].from.at(-1)?.path))), graphic(), cutOf(p) && h("p", { class: "muted small" }, cutOf(p)));
+  // every mark says what it stands for: a row, a column, or where the two meet
+  for (const e of view.querySelectorAll("[data-i], [data-k]")) {
+    const i = e.closest("[data-i]")?.dataset.i;
+    const row = i === undefined ? null : lines[i]?.row;
+    if (i === undefined || row) traced(e, () => traceOf(c, p, row, e.dataset.k === undefined ? null : Number(e.dataset.k)));
+    else traced(e, () => null); // (what is left over is nowhere in particular)
+  }
+  // the row of what is selected on the map
+  view.pick = (path) => {
+    const at = path ? rowWith(lines.map((l) => l.row), path) : -1;
+    for (const e of view.querySelectorAll("[data-i]")) e.classList.toggle("mine", e.dataset.i === String(at));
+  };
+  return view;
 }
 
 /** What a row really is, beside the name the model gave it: of a group all that is in it, those with a
@@ -337,7 +353,7 @@ function whatIs(r, marks, c, reveal) {
     "details",
     { class: "members" },
     h("summary", { title: t("看里面有什么") }, h("span", null, visible(words)), icon("right", 12)),
-    h("ul", null, all.map((m) => h("li", null, pathLink(m.path, t("在视图里定位"), () => reveal(m.path, r.scan ?? c.scan)), marks.has(m.path) && sign(marks.get(m.path), true), h("span", { class: "muted" }, ` ${size(m.value)}`))), r.count > all.length && h("li", { class: "muted" }, t("还有 {n} 项太多，没有列出来", { n: count(r.count - all.length) }))),
+    h("ul", null, all.map((m) => h("li", null, traced(pathLink(m.path, t("在视图里定位"), () => reveal(m.path, r.scan ?? c.scan)), () => ({ scan_id: r.scan ?? c.scan, paths: [m.path] })), marks.has(m.path) && sign(marks.get(m.path), true), h("span", { class: "muted" }, ` ${size(m.value)}`))), r.count > all.length && h("li", { class: "muted" }, t("还有 {n} 项太多，没有列出来", { n: count(r.count - all.length) }))),
   );
 }
 
@@ -346,6 +362,35 @@ function wholeOf(p) {
   if (p.total == null || ["scatter", "heat", "waterfall"].includes(p.mark) || (p.rows.length < 2 && !p.rest && !p.free)) return "";
   if (p.mark === "capacity") return t("共 {size}", { size: amount(p, p.total) });
   return p.measure === "change" ? amount(p, p.total) : t("合计 {size}", { size: amount(p, p.total) });
+}
+
+/** One below the other in their order; where there is room, in two columns. */
+function panelsOf(c, reveal, marks) {
+  const all = c.panels.map((p) => panelView(c, p, reveal, marks));
+  if (all.length < 2) return h("div", { class: "panels" }, all);
+  const side = sides(c.panels.map(heightOf));
+  all.forEach((e, i) => (e.style.order = String(i)));
+  return h("div", { class: "panels several" }, h("div", { class: "both" }, [0, 1].map((x) => h("div", { class: "lane" }, all.filter((_, i) => side[i] === x)))));
+}
+
+/** About how high a panel comes out, in pixels: only to put them side by side. */
+function heightOf(p) {
+  const n = p.rows.length + (p.rest ? 1 : 0) + (p.free ? 1 : 0);
+  const told = p.rows.filter((r) => trueOf(r) || r.note).length;
+  const rows = 26 * n + 19 * told;
+  return 50 + ({ bars: rows + 10 * n, waterfall: rows + 10 * n, strip: rows + 24, capacity: rows + 50, tree: 184 + (n > 8 && !told ? 20 : rows), heat: 30 + 28 * n, flow: 60 + 33 * n + (told ? rows : 0), calendar: 70 + (p.unit === "day" ? 36 * 5 : 24 * Math.ceil(n / 12)) }[p.mark] ?? 190);
+}
+
+/** Which of two columns each panel goes into, so that they come out as alike in height as they can; the
+ *  first panel into the first. */
+export function sides(heights) {
+  let best = [Infinity, []];
+  for (let k = 0; k < 2 ** (heights.length - 1); k++) {
+    const side = heights.map((_, i) => (i ? (k >> (i - 1)) & 1 : 0));
+    const high = Math.max(...[0, 1].map((x) => heights.reduce((n, h, i) => n + (side[i] === x ? h : 0), 0)));
+    if (high < best[0]) best = [high, side];
+  }
+  return best[1];
 }
 
 /** @param reveal `(path, scan)`: shows an item in the view */
@@ -357,12 +402,13 @@ export function designView(c, reveal) {
     "figure",
     { class: "chart design" },
     h("figcaption", null, h("span", { class: "strong" }, visible(c.title)), c.panels.length === 1 && h("span", { class: "muted" }, wholeOf(c.panels[0]))),
-    h("div", { class: `panels ${c.panels.length > 1 ? "several" : ""}` }, c.panels.map((p) => panelView(c, p, reveal, marks))),
+    panelsOf(c, reveal, marks),
     h("p", { class: "muted made" }, madeBy(c)),
     [...said].map(([words, u]) => h("p", { class: "muted small unsure-note" }, sign(u), " ", words, t("。删之前自己看一眼。"))),
     c.unsure && partly(c) && h("p", { class: "muted small unsure-note" }, sign({ cleanup: "unchecked" }), " ", t("有的组里项太多，只核对了最大的一些。")),
   );
   for (const p of figure.querySelectorAll(".panel")) linkUp(p);
+  figure.pick = (path, scan) => figure.querySelectorAll(".panel").forEach((p) => p.pick(scan === c.scan ? path : ""));
   // what one points at, in words
   const bubble = h("span", { class: "tip", role: "presentation", hidden: true });
   figure.append(bubble);

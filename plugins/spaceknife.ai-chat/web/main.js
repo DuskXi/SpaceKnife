@@ -23,6 +23,7 @@ import { History } from "./ui/history.js";
 import { Log } from "./ui/log.js";
 import { explain, placeName } from "./ui/problems.js";
 import { Settings } from "./ui/settings.js";
+import { follow } from "./ui/trace.js";
 
 // how the user got where the keyboard is (style.css)
 for (const [type, by] of [["pointerdown", "pointer"], ["keydown", "keys"]]) document.addEventListener(type, () => (document.documentElement.dataset.by = by), true);
@@ -50,7 +51,7 @@ const said = h("div", { class: "sr-only", role: "status" });
 
 // ------------------------------------------------------------------ the pages
 
-const log = new Log({ reveal, again, edit, act, suggest, unstage, hint, switch: switchView });
+const log = new Log({ reveal, again, edit, act, suggest, unstage, switch: switchView });
 config.failed = (e) => {
   const words = t("设置没能存下来，关掉面板再打开又是原来的：{why}", { why: e.message });
   tell(words);
@@ -62,7 +63,7 @@ const placed = (off) => {
   void config.set({ without: off }, (e) => tell(off ? t("「不带位置」没能存下来，关掉面板再打开又会带上：{why}", { why: e.message }) : t("没能存下来：{why}", { why: e.message })));
   if (!chat.messages.length) log.order();
 };
-const composer = new Composer({ send: (text, view, quotes) => send(text, view, "", quotes), reveal, hint, stop: () => going.get(chat.id)?.stop.abort(), models, summarise: () => void shorten(), placed }, config.settings.without);
+const composer = new Composer({ send: (text, view, quotes) => send(text, view, "", quotes), reveal, stop: () => going.get(chat.id)?.stop.abort(), models, summarise: () => void shorten(), placed }, config.settings.without);
 const history = new History({
   current: () => chat.id,
   going: (id) => going.has(id),
@@ -104,6 +105,9 @@ const settings = new Settings({
 const header = h("header", { class: "bar-top" });
 const main = h("main", null, log.element);
 document.body.append(header, main, composer.element, said);
+// what is pointed at lights up on the map, and what is selected there stands out in the charts
+follow(document.body);
+log.pick(context.scan?.selected ?? "", context.scan?.scan_id);
 
 function head() {
   const back = iconButton("back", t("回到对话"), () => open("chat"));
@@ -473,12 +477,6 @@ async function unstage(result, paths) {
   }
 }
 
-/** Outlines items on the map while the user points at their tags; null: no more. Only a help: where the
- *  program can't, nothing happens. */
-function hint(items) {
-  void sk.view.hint?.(items)?.catch?.(() => undefined);
-}
-
 async function reveal(path, scan) {
   const scan_id = scan ?? context.scan?.scan_id;
   if (!scan_id) return tell(t("没有打开的扫描，没法定位"));
@@ -591,6 +589,7 @@ sk.on("context", (c) => {
   const other = c.language !== context.language;
   context = c;
   composer.where(c.scan);
+  log.pick(c.scan?.selected ?? "", c.scan?.scan_id);
   if (other) speak();
   if (log.chat && !chat.messages.length) log.order();
 });

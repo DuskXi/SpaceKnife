@@ -246,7 +246,7 @@ async function start(work) {
   const tauri = o.shell === "tauri";
   const ports = tauri ? [await freePort(), await freePort()] : [];
   if (GTK) env.WEBKIT_INSPECTOR_HTTP_SERVER = `127.0.0.1:${(ports[1] = ports[0])}`;
-  else if (tauri) Object.assign(env, { SK_TEST_IN_FRONT: "1", SK_TEST_WEBVIEW_ARGS: `--remote-debugging-port=${ports[0]}`, SK_TEST_PLUGIN_ARGS: `--remote-debugging-port=${ports[1]}` });
+  else if (tauri) Object.assign(env, { SK_TEST_IN_FRONT: "1", SK_TEST_WEBVIEW_ARGS: [`--remote-debugging-port=${ports[0]}`, ...extra].join(" "), SK_TEST_PLUGIN_ARGS: [`--remote-debugging-port=${ports[1]}`, ...extra].join(" ") });
   const file = tauri ? resolve(o.app) : (process.env.SKP_ELECTRON ?? createRequire(join(SHELL_DIR, "package.json"))("electron"));
   const child = spawn(file, tauri ? [] : [SHELL_DIR, "--remote-debugging-port=0", ...extra], { env, stdio: ["ignore", "pipe", "pipe"] });
   const lines = [];
@@ -949,8 +949,8 @@ async 不带位置() {
     const panels = [
       [{ mark: "strip", data: [{ from: "matches", query: "*" }], groups: [{ name: "照片", match: ["*.jpg"] }, { name: "依赖", match: [under("web-app", "node_modules")] }], highlight: ["照片"] }, { mark: "bars", data: [{ from: "cleanup" }] }],
       [{ mark: "area", data: [{ from: "months", step: "month" }] }, { mark: "tree", data: [{ from: "files" }] }],
-      [{ mark: "heat", data: [{ from: "children" }], columns: "kinds" }, { mark: "waterfall", data: [total, { from: "total", path: under("photos"), minus: true }, { from: "total", query: "*.js", name: "脚本", minus: true }] }],
-      [{ mark: "scatter", data: [{ from: "matches", query: ">1kb" }] }, { mark: "bars", data: [{ from: "ages" }], measure: "files" }],
+      [{ mark: "heat", data: [{ from: "children" }], columns: "kinds" }, { mark: "waterfall", data: [total, { from: "total", path: under("photos"), minus: true }, { from: "total", query: "*.js", name: "脚本", minus: true }] }, { mark: "flow", data: [{ from: "total", name: "写代码", paths: [under("web-app"), under("tool")] }, { from: "total", path: under("photos") }] }, { mark: "histogram", data: [{ from: "sizes" }] }],
+      [{ mark: "scatter", data: [{ from: "matches", query: ">1kb" }] }, { mark: "bars", data: [{ from: "ages" }], measure: "files" }, { mark: "capacity", data: [{ from: "total", path: under("photos") }, { from: "cleanup" }] }, { mark: "calendar", data: [{ from: "days" }] }],
     ];
     const said = [];
     fake.answer = ({ turn, last }) => {
@@ -965,12 +965,21 @@ async 不带位置() {
     await ui.click("新对话");
     await ask("画给我看", 40);
     check(said.length === 4 && said.every((x) => JSON.parse(x).shown), `四张设计的图都画出来了${said.filter((x) => !JSON.parse(x).shown).join("；")}`);
-    const marks = await ui.eval(`[".strip", ".bar-of", ".plot-over .line", ".plot-tree", ".heat td", ".bar-of.float", ".plot-dots .spot"].map((x) => document.querySelectorAll(".chart.design " + x).length)`);
-    check(marks.every((n) => n > 0), `每种图形都在（${marks.join("、")}）`);
+    const marks = await ui.eval(`[".strip", ".bar-of", ".plot-over .line", ".plot-tree", ".heat td", ".bar-of.float", ".plot-dots .spot", ".plot-flow .band", ".plot-columns .column", ".strip > .free", ".calendar td[data-i]"].map((x) => document.querySelectorAll(".chart.design " + x).length)`);
+    // （容器里最外层不是一个盘，列不出来：容量条照实说画不了，别的照画）
+    const known = await ui.eval(`(async () => { const [d, { drives }] = [await sk.tools.call("describe", { scan_id: ${JSON.stringify(scan_id)}, top: 1 }), await sk.tools.call("list_drives", {})]; return d.path.startsWith("~") ? drives.some((x) => x.path === "/" || x.path === "/home") : drives.some((x) => d.path.startsWith(x.path)); })()`);
+    check(marks.every((n, i) => n > 0 || (i === 9 && !known)), `每种图形都在（${marks.join("、")}）${known ? "" : "；不知道在哪个盘上，没有画容量条"}`);
     const [first, , third] = said.map((x) => JSON.parse(x).panels);
     const photos = first[0].rows.find(([name]) => name === "照片");
     check(photos?.[1] === (await ui.eval(`(async () => (await sk.tools.call("describe", { scan_id: ${JSON.stringify(scan_id)}, path: ${JSON.stringify(under("photos"))} })).size_on_disk_text)()`)), `分组的数字和程序自己说的一样（${photos}）`);
     check(third[1].rows.at(-1)[0] === "剩下", `瀑布图算到剩下多少（${third[1].rows.map((r) => r.join(" ")).join("；")}）`);
+    // 用户在主图上点一下：图表里装着它的那一行亮，别的不亮
+    const spot = await app.main.eval(`(() => { const r = document.querySelector(".app-main canvas").getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+    if (process.platform === "linux") mouse(...spot);
+    else for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await app.main.call("Input.dispatchMouseEvent", { type, x: spot[0], y: spot[1], button: type === "mouseMoved" ? "none" : "left", clickCount: 1 });
+    const chosen = await until(async () => (await context()).scan?.selected, "在主图上选中一项");
+    const mine = await until(() => ui.eval(`(() => { const x = [...document.querySelectorAll(".chart.design .heat tr.mine th")].map((e) => e.title); return x.length && x; })()`), "图表里它那一行亮");
+    check(new Set(mine).size === 1 && chosen.startsWith(mine[0]), `主图上选中 ${chosen.slice(data.length + 1)}，每张表格里只有 ${mine[0].slice(data.length + 1)} 那一行亮`);
     for (let i = 0; i < 4; i++) {
       await ui.eval(`document.querySelectorAll(".chart.design")[${i}].scrollIntoView({ block: "center" })`);
       await sleep(150);
@@ -1179,6 +1188,10 @@ async 不带位置() {
     check((await ui.has("再补几张图")) && (await ui.eval(`document.querySelectorAll(".chart.design").length`)) === 1 && answered.includes("多半是开发用的"), "开放式的问题没有按用途分的图：自动补一次");
     check((await ui.text(".chart.design")).includes("web-app、tool"), "起了名字的一类，写着真的是哪几个文件夹");
     await ui.shot("23-自动补图");
+    // 指着一行：程序有这个接口就亮，没有也不出错
+    await ui.eval(`document.querySelector(".chart.design .rows .go").dispatchEvent(new PointerEvent("pointerover", { bubbles: true }))`);
+    await sleep(200);
+    check(await ui.eval(`document.querySelector(".chart.design .rows .go").isConnected`), `指着图表的一行（程序${(await ui.eval("typeof sk.view.hover")) === "function" ? "有" : "没有"}临时亮一下的接口）`);
     const no = (await requests()).some((r) => r.status >= 400);
     check(!no, "关掉再打开，签名还对得上");
     if (no) {

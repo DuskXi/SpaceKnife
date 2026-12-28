@@ -46,7 +46,7 @@ function claudeRefuses(body, headers) {
 const claudeSignature = (body) => hash([body.system.map(({ cache_control, ...x }) => x), body.tools ?? null, body.messages.map((m) => ({ ...m, content: m.content.filter((c) => !c.type.includes("thinking")).map(({ cache_control, ...c }) => c) }))]);
 
 export async function startFake(answer, { models = [{ name: "fake:tools", size: 5e9, capabilities: ["completion", "tools", "thinking"] }, { name: "fake:plain", size: 2e9, capabilities: ["completion"] }], context = 32768, claudes = null } = {}) {
-  const fake = { refused: [], requests: [], dropped: 0, loaded: [], port: 0, answer, pulls: 0 };
+  const fake = { models, refused: [], requests: [], dropped: 0, loaded: [], port: 0, answer, pulls: 0 };
   const server = http.createServer(async (q, r) => {
     // （攒齐了再解码：一个汉字会切在两段之间）
     const bytes = [];
@@ -94,7 +94,7 @@ export async function startFake(answer, { models = [{ name: "fake:tools", size: 
     if (path === "/api/show") {
       const m = models.find((x) => x.name === body.model);
       if (!m) return json(404, { error: `model '${body.model}' not found` });
-      return json(200, { capabilities: m.capabilities, details: {}, thinking: m.capabilities.includes("thinking") ? { values: [false, true], default: true } : undefined, model_info: { "general.architecture": "fake", "fake.context_length": context, "fake.block_count": 32, "fake.embedding_length": 4096, "fake.attention.head_count": 32, "fake.attention.head_count_kv": 8 } });
+      return json(200, { capabilities: m.capabilities, details: m.params ? { parameter_size: m.params } : {}, thinking: m.capabilities.includes("thinking") ? { values: [false, true], default: true } : undefined, model_info: { "general.architecture": "fake", "fake.context_length": context, "fake.block_count": 32, "fake.embedding_length": 4096, "fake.attention.head_count": 32, "fake.attention.head_count_kv": 8 } });
     }
     if (path === "/api/ps") return json(200, { models: fake.loaded });
     if (path === "/api/pull") {
@@ -121,7 +121,7 @@ export async function startFake(answer, { models = [{ name: "fake:tools", size: 
       const m = models.find((x) => x.name === body.model);
       if (!m) return json(404, { error: `model "${body.model}" not found, try pulling it first` });
       if (body.tools?.length && !m.capabilities.includes("tools")) return json(400, { error: `registry.ollama.ai/library/${body.model} does not support tools` });
-      fake.loaded = [{ name: body.model, model: body.model, size: 6e9, size_vram: 6e9, context_length: body.options?.num_ctx ?? 4096, expires_at: new Date(Date.now() + 3e5).toISOString() }];
+      fake.loaded = [{ name: body.model, model: body.model, size: m.memory ?? 6e9, size_vram: (m.memory ?? 6e9) * (fake.gpu ?? 1), context_length: body.options?.num_ctx ?? 4096, expires_at: new Date(Date.now() + 3e5).toISOString() }];
     }
     if (service === "claude") {
       if (headersOf("x-api-key") === "sk-ant-not-a-key") return json(401, { type: "error", error: { type: "authentication_error", message: "invalid x-api-key" }, request_id: "r" });

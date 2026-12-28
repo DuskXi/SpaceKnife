@@ -3,8 +3,10 @@
 
 import { linesOf, titleOf, totalOf } from "../core/charts.js";
 import { t } from "../core/i18n.js";
+import { rowWith, traceOfChart } from "../core/trace.js";
 import { designView } from "./design.js";
 import { h, pathLink, visible } from "./dom.js";
+import { traced } from "./trace.js";
 
 const KNOWN = ["video", "image", "audio", "archive", "exec", "doc", "game", "code", "data", "other"];
 /** One hue from strong (1) to pale (0): the largest first; ages the other way round, the older the
@@ -85,5 +87,11 @@ export function chartView(c, reveal) {
   const table = rowsOf(lines.map((l) => ({ ...l, path: l.row?.path, scan: c.scan, note: l.row?.note, bar: bar(l) })), { title, change: c.kind === "changes", share: c.kind !== "changes", colours: strip && colours, reveal });
   const figure = h("figure", { class: `chart ${c.kind}` }, h("figcaption", null, h("span", { class: "strong", title }, title), h("span", { class: "muted" }, totalOf(c))), parts && h("div", { class: "strip", "aria-hidden": "true" }, parts), table);
   linkUp(figure);
+  const marks = [...figure.querySelectorAll("[data-i]")];
+  for (const e of marks) traced(e, () => traceOfChart(c, lines[e.dataset.i]?.row));
+  figure.pick = (path, scan) => {
+    const at = path && scan === c.scan ? rowWith(lines.map((l) => l.row), path) : -1;
+    for (const e of marks) e.classList.toggle("mine", e.dataset.i === String(at));
+  };
   return figure;
 }

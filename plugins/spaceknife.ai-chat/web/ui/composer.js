@@ -9,7 +9,7 @@ import { fill, h, icon, ring, visible } from "./dom.js";
 import { quoteTags } from "./quotes.js";
 
 export class Composer {
-  /** @param on `send(text, view, quotes)`, `stop()`, `reveal(path, scan)`, `hint(items)`, `models()`: what the model button offers (menu.js),
+  /** @param on `send(text, view, quotes)`, `stop()`, `reveal(path, scan)`, `models()`: what the model button offers (menu.js),
    *  `summarise()`, `placed(off)`: whether the place is sent along changed
    *  @param without whether it is off from the start */
   constructor(on, without) {
@@ -86,7 +86,7 @@ export class Composer {
       this.tags();
       this.quoted.querySelector("[aria-expanded]")?.focus();
     };
-    fill(this.quoted, quoteTags(this.quotes, { reveal: this.on.reveal, hint: this.on.hint, remove }, { open: this.listed, toggle }));
+    fill(this.quoted, quoteTags(this.quotes, { reveal: this.on.reveal, remove }, { open: this.listed, toggle }));
     this.box.placeholder = this.quotes.items.length ? t("问问引用的这些…") : t("问问这些空间…");
   }
 

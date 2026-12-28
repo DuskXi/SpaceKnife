@@ -2,7 +2,8 @@
 // asks it itself (`collect`), or takes what was just looked up (`chartOf`, for models that had better
 // not decide). ui/chart.js draws them.
 //
-//   { kind, of, path, query?, scan, total, was?, count?, rows, rest? }
+//   { kind, of, path, whole?, query?, scan, total, was?, count?, rows, rest? }
+//       whole: `path` is the top of the scan
 //       kind: "share" (how a folder's space divides), "ranking" (the largest), "types" (by class of
 //             file), "changes" (between two scans), "age" (since the files were last changed)
 //       of: for a ranking: "items", "files", "cleanup" or "query"
@@ -66,7 +67,9 @@ export function chartOf(name, args, said) {
     const rows = largest((said.results ?? []).map(row(said.under))).slice(0, ROWS);
     c = { kind: "ranking", of: "query", query: said.query, path: said.under, scan, total: said.matching_size_on_disk, count: said.matching_files, rows };
   }
-  return finish(c);
+  const done = finish(c);
+  if (done && !args.path) done.whole = true;
+  return done;
 }
 
 function share(folder, items, count, scan) {
@@ -119,6 +122,8 @@ export async function collect(args, { signal } = {}) {
     if (!c) throw new Error("nothing in this folder changed its size between the two scans");
   } else throw new Error(`kind ${JSON.stringify(kind)}: use share, ranking, types, age or changes`);
   if (!c) throw new Error("There is not enough in it to draw: say it in words.");
+  if (path) delete c.whole;
+  else c.whole = true;
   return c;
 }
 
