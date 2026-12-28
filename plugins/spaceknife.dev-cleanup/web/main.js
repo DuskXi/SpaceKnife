@@ -11,6 +11,9 @@ import { cacheRow, projectRow, shortName, unsureRow, whenCell } from "./ui/rows.
 
 /** The program lets a plugin have this many items in the basket. */
 const MOST_IN_BASKET = 200;
+/** Why the program refuses, unasked, what the user said no to a few minutes ago (crates/sk-server/src/
+ *  plugins/stage.rs). TODO: a code instead of these words, once it gives one. */
+const DECLINED_LATELY = "the user was asked a moment ago and does not want it there";
 const HALF_A_YEAR = 180;
 const ROWS = 100;
 
@@ -284,12 +287,20 @@ async function stage(items) {
   try {
     const r = await sk.tools.call("stage_for_deletion", { scan_id: scan.scan_id, paths: items.map((i) => i.path) });
     if (r.basket) basket = r.basket.items;
-    for (const i of items) selected.delete(i.path);
+    const refused = r.refused ?? [];
+    // what was not put in stays ticked, for another try
+    const kept = new Set(refused.map((x) => x.path));
+    for (const i of items) if (!kept.has(i.path)) selected.delete(i.path);
     drawList();
     const covered = (r.merged ?? 0) + (r.already_covered ?? 0);
-    const why = [...(r.refused ?? []).map((x) => [x.path, x.reason]), ...(r.not_in_scan ?? []).map((p) => [p, t("已经不在扫描里了")])];
+    const lately = refused.some((x) => x.reason === DECLINED_LATELY);
+    const why = [...refused.map((x) => [x.path, x.reason === DECLINED_LATELY ? t("你刚才选过「不放」") : x.reason]), ...(r.not_in_scan ?? []).map((p) => [p, t("已经不在扫描里了")])];
     say(
-      [t("放进删除篮 {n} 项。去那里看一遍，再决定删不删。", { n: r.added ?? 0 }), covered > 0 && t("另有 {n} 项已经在删除篮里了。", { n: covered })].filter(Boolean).join(" "),
+      [
+        r.added > 0 ? t("放进删除篮 {n} 项。去那里看一遍，再决定删不删。", { n: r.added }) : t("没有新放进去的。"),
+        covered > 0 && t("另有 {n} 项已经在删除篮里了。", { n: covered }),
+        lately && t("刚选过「不放」的，程序几分钟内不再问，直接当作不放。过几分钟再按，或者在视图里自己把它放进删除篮。勾都还在。"),
+      ].filter(Boolean).join(" "),
       why.length > 0 && h("details", { open: true }, h("summary", null, t("{n} 项没有放进去", { n: why.length })), h("ul", null, why.map(([path, reason]) => h("li", null, h("code", null, visible(path)), ` ${reason}`)))),
     );
   } catch (e) {
