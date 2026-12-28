@@ -24,6 +24,7 @@ const { blocks, inlines } = await core("markdown.js");
 const { samePath, within, nameOf, straighten, winding, looksLikePath, Paths } = await core("paths.js");
 const { sent, toSummarise } = await core("context.js");
 const { toolsForModel } = await core("schema.js");
+const { heard } = await core("show.js");
 const { systemPrompt } = await core("prompt.js");
 const { stagedOf } = await core("agent.js");
 const { visible } = await import(`file://${join(PLUGIN, "web/ui/dom.js").replaceAll("\\", "/")}`);
@@ -1386,6 +1387,37 @@ test("Markdown：行内", () => {
   assert.equal(plain(inlines("``a`b`` 和 `没有收尾")), "code:a`b 和 `没有收尾");
   assert.equal(plain(inlines("\\*不是\\* C:\\_work\\*.tmp")), "*不是* C:\\_work\\*.tmp");
   assert.equal(plain(inlines("a\nb")), "a\nb");
+});
+
+test("切换视图的答复：用户在哪里，只留随问题发过的和模型自己这次要求的", () => {
+  const at = { scan_id: "s9", folder: "C:\\私人", selected: "C:\\私人\\信.docx", filter: "律师" };
+  const look = { visual: "treemap", colors: "type", depth: 5 };
+  const said = (done, more = {}) => ({ done, not_done: [], on_screen: { ...at, ...look, ...more }, 以后新加的: "C:\\私人" });
+  const screen = (...a) => heard(...a).on_screen;
+  // 没带位置：换图、换层数、换回来，都只剩图的样子
+  for (const [done, args] of [[["depth"], { depth: 5 }], [["back"], { back: true }], [["highlight"], { highlight: ["C:\\私人\\信.docx"] }], [[], { path: "C:\\没有" }]]) assert.deepEqual(screen(said(done), args, undefined), look);
+  assert.ok(!JSON.stringify(heard(said(["depth"]), { depth: 5 }, undefined)).includes("私人"));
+  // 它自己要求的留着；用户选中的、过滤框里原来的不留
+  assert.deepEqual(screen(said(["path"], { folder: "C:\\a" }), { path: "C:/a", scan_id: "s9" }, undefined), { ...look, scan_id: "s9", folder: "C:\\a" });
+  assert.deepEqual(screen(said(["filter"], { filter: ">1gb" }), { filter: ">1gb " }, undefined), { ...look, filter: ">1gb" });
+  assert.deepEqual(screen(said([]), { filter: "律师" }, undefined), look); // 猜中了也不说
+  // 带了位置：和发过的一样才留；后来换了地方的不留
+  assert.deepEqual(screen(said(["depth"]), { depth: 5 }, at), { ...look, ...at });
+  assert.deepEqual(screen(said(["depth"]), { depth: 5 }, { ...at, folder: "C:\\别处", selected: "" }), { ...look, scan_id: "s9", filter: "律师" });
+});
+
+test("图上方的说明里不说能不能删；一个问题里最多切四次", async () => {
+  await use("claude", MODELS.claude);
+  const got = [];
+  host.tools.show = { ...VIEW, run: (a) => (got.push(a), { done: ["visual"], not_done: [], on_screen: {} }) };
+  const notes = ["这是缓存，可以放心删", "Safe to remove", "最占地方的在这里", "看这里", "再看这里", "还有这里"];
+  obey(notes.map((note) => ({ name: "show", args: { visual: "flame", note } })), "好了。");
+  const chat = talk("看看");
+  await go(chat);
+  assert.deepEqual(got.map((a) => a.note), ["看对话里的说明", "看对话里的说明", "最占地方的在这里", "看这里"]);
+  const said = chat.messages.filter((m) => m.role === "tool").map((m) => JSON.parse(m.text));
+  assert.equal(said[0].not_done[0].what, "note");
+  assert.deepEqual([said[2].not_done, said.slice(4).map((x) => /often enough/.test(x.error))], [[], [true, true]]);
 });
 
 test("交给模型的参数说明：另放在 $defs 里的可选值也带上，绕圈的不会卡住", () => {

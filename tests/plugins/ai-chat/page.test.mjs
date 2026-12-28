@@ -116,6 +116,28 @@ const CASES = {
     await until(() => /换回了插件自带的那份/.test(p.text(".page")) && !p.button("换回自带的那份"), "换回");
     assert.equal(p.host.store.get("prices"), undefined);
   },
+  async "点了「不带位置」：打字问、点命令、切换视图，发出去的全部请求里都没有当前文件夹、选中项和过滤式"() {
+    const at = { folder: "C:\\data\\离婚协议", selected: "C:\\data\\离婚协议\\草稿.docx", filter: "律师" };
+    const p = await open("claude", { reach: { claude: "public" }, scan: { ...scan, ...at } });
+    p.host.tools.show = { run: (a) => (a.point_at === "x" ? Object.assign(new Error("invalid"), { code: "BAD_REQUEST" }) : { done: Object.keys(a), not_done: [], on_screen: { scan_id: "s1", ...at, visual: "treemap", colors: "type", depth: 5 } }) };
+    const calls = [{ depth: 5 }, { back: true }, { point_at: "x" }];
+    fake.answer = ({ turn }) => (turn < calls.length ? { calls: [{ name: "show", args: calls[turn] }] } : { text: "好" });
+    p.click("提问时不带位置");
+    p.ask("空间都用在哪？");
+    await p.idle();
+    for (const id of ["overview", "cleanup"]) {
+      const n = fake.chats().length;
+      p.emit("command", { id });
+      await until(() => fake.chats().length > n && !p.busy(), id);
+    }
+    const sent = () => JSON.stringify(fake.requests.map((r) => [r.path, r.body, r.headers]));
+    assert.ok(fake.chats().length >= 12);
+    for (const x of ["离婚协议", "草稿", "律师"]) assert.ok(!sent().includes(x), `发出去了：${x}`);
+    // 用户指着那一项问「这是什么」：只带那一项，过滤式不带
+    p.emit("command", { id: "what" });
+    await until(() => sent().includes("草稿") && !p.busy(), "问那一项");
+    assert.ok(!sent().includes("律师"));
+  },
   async "用户正忙时没有切：卡片上点「切过去」才切，用的是同样的参数"() {
     const p = await open("claude");
     const args = { path: "C:\\data\\a", visual: "flame", highlight: ["C:\\data\\a\\x"] };

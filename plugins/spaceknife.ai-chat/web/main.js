@@ -13,6 +13,7 @@ import { setLanguage, short, size, t } from "./core/i18n.js";
 import { doubt } from "./core/doubt.js";
 import { callsOf, SHOW, userMessage } from "./core/messages.js";
 import { nameOf, samePath, within } from "./core/paths.js";
+import { spoken } from "./core/show.js";
 import { costWords, spending } from "./core/money.js";
 import { prices } from "./core/prices.js";
 import { factsOf, forget, goesTo, limitOf, list, listed, newTo, SERVICES } from "./core/services.js";
@@ -244,6 +245,8 @@ const mayGo = (c, alone = false) => (to, first = true) => (alone && first) || !n
 function send(text, view, title = "") {
   if (going.has(chat.id)) return;
   const alone = !chat.messages.length;
+  // a change of the view that was not made belonged to the question before
+  for (const m of chat.messages) if (m.later) (m.later = false), log.changed(m);
   chat.messages.push(userMessage(text, view));
   if (!chat.named) chat.title ||= visible(titleOf(title || text));
   composer.clear();
@@ -391,8 +394,14 @@ function act(name, by, error) {
 /** The user wants the change of the view after all. */
 async function switchView(result, args) {
   const c = chat;
+  // (it was meant for the picture that was there then)
+  if (!args.scan_id && context.scan?.scan_id !== result.scan) {
+    result.later = false;
+    log.changed(result);
+    return tell(t("眼前已经是另一次扫描了，所以没有切"));
+  }
   try {
-    await sk.tools.call(SHOW, args);
+    await sk.tools.call(SHOW, spoken(args));
     delete result.later;
     if (chat === c) log.changed(result);
     void store(c);
@@ -547,8 +556,9 @@ async function command({ id }) {
   open("chat");
   // nothing to ask yet: the question stays in the box
   if (!config.by.model) return void (composer.box.value = text), composer.grow();
-  // (the user chose the command on that item, so it goes along)
-  send(text, context.scan, titleFor(id, context.scan));
+  // where the user is goes along only when they let it; the one item they chose the command on does
+  const { scan_id, selected } = context.scan ?? {};
+  send(text, composer.place ?? (id === "what" ? { scan_id, selected } : null), titleFor(id, context.scan));
 }
 
 /** Another language: every text is made anew, once nothing is being answered. */
