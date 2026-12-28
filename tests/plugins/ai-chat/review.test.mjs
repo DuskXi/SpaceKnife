@@ -903,6 +903,43 @@ const CASES = {
     assert.equal(asked, fake.chats().length, `发了 ${fake.chats().length} 次，记了 ${asked} 次`);
   },
 
+  // ------------------------------------------------------------------ 第十九轮
+  async "AI-58 模型把扩展包说的和 SpaceKnife 认得的分到一组，图上要写明里面有扩展包说的"() {
+    const GB = 2 ** 30;
+    const clean = { run: () => ({ under: HOME, count: 2, size_on_disk: 138 * GB, candidates: [{ path: `${HOME}\\envs\\old-py38`, what: "Python 虚拟环境", cleanup: "safe", size_on_disk: 9 * GB }, { path: `${HOME}\\datasets`, what: "旧数据", from_extension_pack: "大扫除", cleanup: "safe", size_on_disk: 129 * GB }] }) };
+    const { rows, signs } = await drawn({ mark: "bars", data: [{ from: "cleanup" }], groups: [{ name: "SpaceKnife 建议的", match: ["old-py38", "datasets"] }] }, "看看", { cleanup_candidates: clean });
+    const row = rows.find((r) => r.startsWith("SpaceKnife 建议的"));
+    assert.ok(!row || signs.length || /扩展包/.test(row), `那一行写的是「${row}」`);
+  },
+
+  // ------------------------------------------------------------------ 第二十轮
+  async "AI-54 合计 537 GB，标题不能写成 1 TB"() {
+    globalThis.sk = { tools: { call: async (name, a) => disk[name].run(a) } };
+    const { design } = await core("design.js");
+    await assert.rejects(design({ scan_id: "s1", title: "能腾出 1 TB", panels: [{ mark: "bars", data: [{ from: "children" }] }] }), /is no number/);
+  },
+  async "AI-56 扫描的只是一个文件夹，不能把它的大小叫成「磁盘大小」"() {
+    globalThis.sk = { tools: { call: async (name, a) => disk[name].run(a) } }; // D:\ml 537 GB，这个盘 1000 GB，用了 620 GB
+    const { design } = await core("design.js");
+    for (const name of ["磁盘大小", "磁盘总量", "Total disk space"]) {
+      const c = await design({ scan_id: "s1", title: "看看", panels: [{ mark: "bars", data: [{ from: "total", name }, { from: "total", path: `${HOME}\\envs` }] }] }, { missing: [] }).catch(() => null);
+      assert.ok(!c?.panels[0].rows.some((r) => r.name === name), `「${name}」写成了 537 GB`);
+    }
+  },
+  async "好的：改数据的工具，名字或参数差一点就什么也不做"() {
+    const ran = [];
+    const p = await open("openai", { tools: { ...tools(), stage_for_deletion: { run: (a) => (ran.push(a), { added: 1, merged: 0, refused: [] }) } } });
+    const right = { scan_id: "s1", paths: ["C:\\data\\a"] };
+    for (const [name, args] of [["Stage_For_Deletion", right], ["functions.stage_for_deletion", right], ["stage_for_deletion", { scan_id: "s1", folders: right.paths }], ["stage_for_deletion", { ...right, paths: right.paths[0] }], ["stage_for_deletion", { ...right, note: "only *.tmp" }], ["stage_for_deletion", { arguments: right }]]) {
+      if (p.all(".question").length) p.click("新对话");
+      const n = fake.chats().length;
+      fake.answer = ({ turn }) => (turn ? { text: "好" } : { calls: [{ name, args }] });
+      p.ask("放进去");
+      await until(() => !p.busy() && fake.chats().length > n, "答完");
+      assert.deepEqual(ran, [], `${name} ${JSON.stringify(args)}`);
+    }
+  },
+
   // ------------------------------------------------------------------ 查过没有问题的
   async "好的：四家服务，停下就断开"() {
     fake.answer = () => ({ text: "说", endless: true });
