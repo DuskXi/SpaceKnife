@@ -85,18 +85,34 @@ pub async fn on_behalf<W: Future>(caller: Arc<Caller>, stops: bool, work: W) -> 
     FOR.scope(For { caller, stops }, work).await
 }
 
+/// Stops a computation when nobody waits for the answer any more.
+struct Gone(Stop);
+impl Drop for Gone {
+    fn drop(&mut self) {
+        self.0.stop();
+    }
+}
+
+/// [`compute`] for work that changes nothing: it ends in the middle when this is dropped.
+pub async fn stoppable<T, F>(f: F) -> RpcResult<T>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    if FOR.try_with(|_| ()).is_ok() {
+        return compute(f).await;
+    }
+    let stop = Stop::within(LONGEST);
+    let _gone = Gone(stop.clone());
+    let done = compute(move || aside::stoppable(&stop, f)).await?;
+    done.map_err(|_| RpcError::cancelled())
+}
+
 async fn aside<T, F>(who: For, stale: impl FnOnce() -> bool, f: F) -> RpcResult<T>
 where
     F: FnOnce() -> T + Send + 'static,
     T: Send + 'static,
 {
-    /// Nobody waits for the answer any more.
-    struct Gone(Stop);
-    impl Drop for Gone {
-        fn drop(&mut self) {
-            self.0.stop();
-        }
-    }
     let closed = |_| RpcError::internal("compute pool closed");
     let one = who.caller.one.clone().acquire_owned().await;
     let one = one.map_err(closed)?;

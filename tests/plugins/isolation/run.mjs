@@ -17,7 +17,8 @@
 //   reopen   A6：页面用 document.open() 清掉监听器以后，再拖文件进来，用各种办法取
 //   focus    A7：主界面正在输入时，插件抢不走焦点
 //   floats   主界面的浮层盖到插件上面时，视图藏起来，浮层关掉后回来
-//   hover    插件里指着一条，主界面的图上对应的块亮起来；鼠标在主界面里时不亮。只在 Electron 上
+//   hover    插件里指着一条，主界面的图上对应的块亮起来；鼠标在主界面里时不亮。
+//            两边的页面都要有调试口（Tauri 只有本机测试用的那份有：--debug-port、--plugin-debug-port）
 //   typed    用鼠标、用 Tab 进过插件以后，在主界面打的字还是主界面的，按 F6 出得来。真的鼠标和键盘：
 //            只在 Linux 的容器里（xdotool），只有 Electron 有调试口
 //   cover    视图藏起来的时候，原处垫着它的静止画面；左右栏、底部、整页来回挪，页面还是那一个。要有主界面的调试口
@@ -48,6 +49,7 @@ const { values: o } = parseArgs({
     out: { type: "string" },
     /** Tauri 的主界面的调试口：只有本机改过的测试程序才有 */
     "debug-port": { type: "string" },
+    "plugin-debug-port": { type: "string" },
     "no-control": { type: "boolean", default: false },
     /** 主界面最慢的应答，毫秒 */
     slowest: { type: "string", default: "1000" },
@@ -191,9 +193,9 @@ async function panelText(app) {
 }
 
 /** Electron 的远程调试口：主界面（app://）或插件的页面（skplugin://）。 */
-async function target(app, want) {
+async function target(app, want, port = app.debug) {
   for (const end = Date.now() + 10_000; ; await sleep(200)) {
-    const all = await (await fetch(`http://127.0.0.1:${app.debug}/json`)).json();
+    const all = await (await fetch(`http://127.0.0.1:${port}/json`).catch(() => ({ json: () => [] }))).json();
     const t = all.find((t) => t.url.startsWith(want));
     if (!t && Date.now() < end) continue;
     if (!t) throw new Error(`调试口上没有 ${want}`);
@@ -210,6 +212,10 @@ async function target(app, want) {
     return { call, close: () => ws.close(), evaluate: async (expression) => (await call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })).result.value };
   }
 }
+
+/** 主界面，和插件的页面：Tauri（Windows）上是两个浏览器，各有各的调试口。 */
+const mainPage = (app) => target(app, o.shell === "electron" ? "app://" : "http://tauri.localhost");
+const pluginPage = (app) => (o.shell === "electron" ? target(app, "skplugin://") : target(app, "http://skplugin.", o["plugin-debug-port"]));
 
 /** 点一下插件页面的左上角，像用户那样；这里没有办法的返回 null。Tauri 在 Windows 上由程序的 `probe` 特性每 1.7 秒点一下。 */
 async function clicker(app) {
@@ -744,14 +750,14 @@ async function typed(app, work) {
 
 /** 插件里指着一条，左边的图上就亮。 */
 async function hover(app, work) {
-  if (o.shell !== "electron") return console.log("· hover：Tauri 的插件页面没有调试口，没做");
+  if (o.shell !== "electron" && !o["plugin-debug-port"]) return console.log("· hover：插件的页面没有调试口，没做");
   const b = app.backend;
   const tree = join(work, "tree");
   for (const [name, size] of [["视频/一.mp4", 9e6], ["视频/二.mp4", 6e6], ["照片/a.jpg", 5e6], ["照片/b.jpg", 4e6], ["缓存/旧/1.tmp", 2e4], ["缓存/2.tmp", 3e6], ["文档/合同.docx", 2e6]]) {
     mkdirSync(join(tree, name, ".."), { recursive: true });
     writeFileSync(join(tree, name), Buffer.alloc(size));
   }
-  const main = await target(app, "app://");
+  const main = await mainPage(app);
   await main.evaluate(`(async () => { const i = document.querySelector(".path-input"); i.value = ${JSON.stringify(tree)}; i.dispatchEvent(new Event("input", { bubbles: true })); await new Promise((r) => setTimeout(r, 600)); document.querySelector(".primary.big").click(); })()`);
   await sleep(2500);
   const dir = join(work, "sdk");
@@ -762,7 +768,7 @@ async function hover(app, work) {
   await b.call("plugin.show", { id: "lenny.probes" });
   await b.news(["ready"], 30);
   await sleep(1500);
-  const page = await target(app, "skplugin://");
+  const page = await pluginPage(app);
   const at = (p) => join(tree, p);
   const ask = async (what) => page.evaluate(`sk.view.hover(${JSON.stringify(what)}).catch((e) => String(e))`);
   const move = (x, y) => main.call("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
@@ -773,7 +779,9 @@ async function hover(app, work) {
   for (const [name, what, want] of [
     ["路径", { paths: [at("视频"), at("照片/a.jpg")], color: "#e07a1f" }, (r) => r.shown === 2 && r.nearest === 0],
     ["没画出来的", { paths: [at("缓存/旧/1.tmp")] }, (r) => r.nearest === 1],
-    ["类别", { class_id: "image" }, (r) => r.shown === 2],
+    ["类别", { class_id: "image" }, (r) => r.shown === 1 && r.in_view === r.size_on_disk],
+    ["一部分", { paths: [tree], filter: "一*" }, (r) => r.shown >= 1],
+    ["不在这里", { paths: [join(work, "没有")] }, (r) => r.shown === 0 && r.missing === 1],
     ["过滤式", { filter: "*.mp4" }, (r) => r.shown >= 1],
   ]) {
     const r = (out[name] = await ask(what));
