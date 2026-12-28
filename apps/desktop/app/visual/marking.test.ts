@@ -144,6 +144,35 @@ describe("marks coming and going", () => {
     expect([seen(), layer.draw.mock.calls.length, hooks.labels.mock.calls.length]).toEqual([1, 2, labels + 1]);
   });
 
+  it("of a plugin stay as well, and so do both at once", () => {
+    const { m, layer, want, canvas, veil, hooks } = setup();
+    const seen = (i = 0) => Number([canvas, veil.full, veil.light][i]!.style.opacity ?? 0);
+    want.full = (s) => setOf(false, [1, 1, 0, 0], s);
+    m.ask();
+    for (let now = 0; m.step(now, false); ) now += 10;
+    for (const both of [false, true]) {
+      if (both) {
+        want.light = (s) => setOf(true, [0, 0, 1, 0], s, {}, 70);
+        m.ask();
+        for (let now = 5000; m.step(now, false); ) now += 10;
+      }
+      const [drawn, labels] = [layer.draw.mock.calls.length, hooks.labels.mock.calls.length];
+      const veils = [seen(1), seen(2)];
+      for (let now = 10_000; now < 14_000; now += 100) {
+        m.ask();
+        expect(m.step(now, false)).toBe(false);
+        expect([seen(), seen(1), seen(2)]).toEqual([1, ...veils]);
+      }
+      expect([layer.draw.mock.calls.length, hooks.labels.mock.calls.length]).toEqual([drawn, labels]);
+    }
+    // one of the two has moved: drawn once, neither goes out or comes in again
+    const drawn = layer.draw.mock.calls.length;
+    want.full = (s) => setOf(false, [1, 1, 0, 0], s, {}, 14);
+    m.ask();
+    expect(m.step(20_000, false)).toBe(false);
+    expect([seen(), seen(1), layer.draw.mock.calls.length]).toEqual([1, 1, drawn + 1]);
+  });
+
   it("stay for a second when it isn't known what they are now, and go only then", () => {
     const { m, want, seen, hooks } = setup();
     const lit = (s: Shapes) => setOf(true, [1, 0], s);

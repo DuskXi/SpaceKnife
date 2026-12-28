@@ -354,8 +354,9 @@ export interface NoteRoom {
   panel: "left" | "right" | "bottom" | null;
   /** whether something is drawn at a point: rather where nothing is (none given: everywhere) */
   drawn?: (p: Pt) => boolean;
-  /** where it is now: it stays there while that will do */
+  /** where it is now: rather there again; `stay`: nowhere else while that will do */
   last?: Pt | null;
+  stay?: boolean;
 }
 
 export interface NotePlace extends Pt {
@@ -429,10 +430,15 @@ export function placeNote(room: NoteRoom): NotePlace | null {
     if (room.drawn) for (let i = 0; i <= 4; i++) for (let j = 0; j <= 2; j++) if (room.drawn({ x: b.x + (w * i) / 4, y: b.y + (h * j) / 2 })) sum += 5;
     return { b, p: near[0]!.p, d: Math.min(...near.map((n) => n.d)), cost: sum };
   };
-  const best = spots
-    .map(cost)
-    .sort((a, b) => a.cost - b.cost)
-    .find((c) => c.d <= FAR && !covers(c.b));
+  const will = (c: ReturnType<typeof cost>) => c.d <= FAR && !covers(c.b);
+  const last = room.stay && room.last ? cost({ ...room.last, cost: 0 }) : null;
+  const best =
+    last && will(last)
+      ? last
+      : spots
+          .map(cost)
+          .sort((a, b) => a.cost - b.cost)
+          .find(will);
   if (!best) return null;
   const { b, p } = best;
   if (!only) return { x: b.x, y: b.y, line: null };
