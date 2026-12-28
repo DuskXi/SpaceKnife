@@ -106,9 +106,11 @@ describe("a row that is pointed at", () => {
     await flushPromises();
     expect(hint()).toMatchObject({ nodes: [2] });
     await move("r2", null);
+    expect(hint()).toBeUndefined();
     await wait(30);
     await move(null, "r3");
     expect(lit).toHaveBeenCalledTimes(3); // (asked at once)
+    expect(hint()).toMatchObject({ nodes: [2] }); // in a large scan that takes a moment: no dark one meanwhile
     release();
     await flushPromises();
     expect(hint()).toMatchObject({ nodes: [3] });

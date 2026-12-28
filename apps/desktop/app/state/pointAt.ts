@@ -74,8 +74,15 @@ export interface Row {
 }
 
 let on: Row | null = null;
+interface Lit {
+  row: Row;
+  view: string;
+  hint: Hint;
+}
 /** the row that is lit, and the view it is lit in: the last one, till the next is known */
-let lit: { row: Row; view: string } | null = null;
+let lit: Lit | null = null;
+/** what was, when the pointer left the rows, and when that was */
+let was: Lit | null = null;
 let left = -GAP_MS;
 /** the last thing asked; the answer to anything before it is of no use */
 let asked = 0;
@@ -105,7 +112,13 @@ export function pointAt(row: Row, ms = PASS_MS): void {
   failed = 0;
   stop();
   if (!enabled()) return;
-  if (lit || performance.now() - left < GAP_MS) void ask();
+  if (!lit && was?.view === row.view && performance.now() - left < GAP_MS) {
+    // only over a gap: it hasn't gone out yet, and in a large scan the next one takes a moment
+    lit = was;
+    lightUp(lit.view, lit.hint);
+  }
+  was = null;
+  if (lit) void ask();
   else later(ms);
 }
 
@@ -115,7 +128,7 @@ export function pointAway(row?: Row): void {
   on = null;
   asked++;
   stop();
-  if (lit) left = performance.now();
+  if (lit) [was, left] = [lit, performance.now()];
   out();
 }
 function out(): void {
@@ -158,8 +171,8 @@ async function ask(): Promise<void> {
   if (me !== asked) return;
   failed = r || !s ? 0 : failed + 1;
   if (r && s) {
-    lit = { row, view: row.view };
-    lightUp(row.view, hintOf(row.view, r, s));
+    lit = { row, view: row.view, hint: hintOf(row.view, r, s) };
+    lightUp(row.view, lit.hint);
   } else if (!s || lit?.row !== row) out(); // (its own light stays a moment: the picture sees to that)
   // another picture came meanwhile; or no answer, and the pointer is still there
   if (seqOf(row.view) !== seq || (failed && failed < TRIES)) later(AGAIN_MS);
