@@ -20,15 +20,16 @@
 | node_modules | `node_modules` | 旁边有 `package.json`；或里面有 `.package-lock.json`、`.modules.yaml`、`.yarn-integrity`、`.yarn-state.yml` | 名字没有别人用 |
 | Rust | `target`，或**任何名字** | 里面有 `.rustc_info.json`（任何名字都行），或叫 `target`、里面有 `CACHEDIR.TAG`；里面**没有别的东西** | 真的产物十几份 |
 | Maven、sbt | `target` | 旁边有 `pom.xml`，里面有 `classes`、`test-classes`、`maven-status`、`maven-archiver` 之一；旁边有 `build.sbt`，里面有 `scala-*` 或 `streams` | 凭经验，官方文档没有列 |
-| Gradle | `build` | 旁边有 `build.gradle(.kts)`，里面有 `classes`、`test-results`（文档）、`intermediates`、`kotlin`（凭经验）之一。`tmp`、`libs`、`reports` 太常见，不作数 | 一半有文档 |
+| Gradle | `build` | 旁边有 `build.gradle(.kts)`，里面有 `classes`、`test-results`（文档）、`intermediates`（凭经验）之一。`tmp`、`libs`、`reports`、`kotlin` 太常见，不作数 | 一半有文档 |
 | Gradle 的缓存 | `.gradle` | 旁边有 `build.gradle(.kts)`、`settings.gradle(.kts)` | 文档 |
 | CMake | **任何名字** | 里面有 `CMakeCache.txt` 和 `CMakeFiles` | 真的产物 |
 | Python 虚拟环境 | **任何名字** | 里面有 `pyvenv.cfg`，**没有别的东西**；旁边有依赖清单 | 真的（venv、uv） |
 | tox、nox | `.tox`、`.nox` | 旁边有 `tox.ini`、`noxfile.py`、`pyproject.toml`、`setup.cfg` | |
 | Python 字节码 | `__pycache__` | 按名字认，但要在项目里 | |
 | 检查和测试工具 | `.mypy_cache`、`.pytest_cache`、`.ruff_cache`、`.parcel-cache`、`.turbo` | 按名字认，但要在项目里 | |
-| 前端框架 | `.next`、`.nuxt`、`.output`、`.svelte-kit`、`.vite`、`.angular`、`.docusaurus` | 旁边有 `package.json` | |
-| .NET | `bin`、`obj` | 旁边有 `*.csproj`、`*.fsproj`、`*.vbproj`，里面有 `Debug*`、`Release*`、平台名或 `project.assets.json`，**没有别的东西** | 真的产物（SDK 9） |
+| 前端框架 | `.next`、`.nuxt`、`.svelte-kit`、`.vite`、`.angular`、`.docusaurus` | 旁边有 `package.json` | |
+| Nuxt、Nitro | `.output` | 旁边有 `package.json`，里面有 `nitro.json`、`server`、`public` 之一 | 真的产物 |
+| .NET | `bin`、`obj` | 旁边有 `*.csproj`、`*.fsproj`、`*.vbproj`，里面有文件夹 `Debug`、`Release`（或者在 `x64` 这种平台名下面），或 `project.assets.json`，**没有别的东西**。自己起名的配置进「拿不准」 | 真的产物（SDK 9） |
 | Visual Studio | `.vs` | 旁边有 `*.sln`、`*.slnx`、`*.csproj`、`*.vcxproj`、`CMakeLists.txt`；里面没有手写的 `launch.vs.json`、`tasks.vs.json` | 文档 |
 | Unity | `Library` | 旁边同时有 `Assets` 和 `ProjectSettings`，里面有 `ArtifactDB` 或 `ScriptAssemblies` | 凭经验 |
 | Unreal | `Intermediate` | 旁边有 `*.uproject`，里面有 `Build`、`ProjectFiles`、`CachedAssetRegistry*`、`ShaderAutogen` 之一 | 凭经验 |
@@ -40,12 +41,12 @@
 | Dart 的缓存 | `.dart_tool` | 旁边有 `pubspec.yaml` | 源码 |
 | Zig | `.zig-cache`、`zig-cache` | 旁边有 `build.zig` | |
 
-「凭经验」的写错了，结果是真的产物也进「拿不准」，不会反过来。
+「凭经验」的写漏了，真的产物会进「拿不准」；写得太宽，别人的东西就会被认成产物（第二轮审查的 DC-24 就是）。所以只收不容易和别人重名的，凡是工具建的是文件夹，就要求它是文件夹。
 
 有了证据还要过这几关：
 
 1. **它自己不是一个项目。** 名字普通的（`target`、`build`、`vendor`、任何名字的那几类……），里面直接有 `.git`、`package.json`、`Cargo.toml`、`CMakeLists.txt`、`requirements.txt` 这些标志，就不列。直接在源码文件夹里跑 `cmake .` 时，证据和源码在同一个文件夹里，靠的就是这一条。
-2. **里面没有别的东西。** Rust、虚拟环境、.NET 的第一层该有什么是固定的，多出来的（`main.py`、`照片`）写出名字，放到「拿不准」。`target` 里不认识的文件夹再往里看一层：里面是 cargo 的东西（自定义的 profile、给别的系统编的）就算 cargo 的。别的几类第一层什么都可能有，管不了这么严，只查第 3 条。
+2. **里面没有别的东西。** Rust、虚拟环境、.NET 的第一层该有什么是固定的，多出来的（`main.py`、`照片`）写出名字，放到「拿不准」。`target` 里不认识的文件夹再往里看一层：里面有 cargo 自己的标记（`.cargo-lock`、`.fingerprint`、`CACHEDIR.TAG`、`.rustc_info.json`）就算 cargo 的，自定义的 profile、给别的系统编的都有。别的几类第一层什么都可能有，管不了这么严，只查第 3 条。
 3. **里面没有别人的项目。** 有 `.git`、`.hg`、`.svn`、`.jj`，或者下一层的文件夹自己有项目标志，放到「拿不准」，写明是哪一个。CMake 的 `_deps`、Swift 的 `checkouts`、`repositories`、Kotlin/JS 的 `build/js` 是工具自己放的，不算；所以 CMake 和 Swift 的「会丢什么」写着直接改过的依赖。
 4. **不在装好的程序里。** `Program Files`、`ProgramData`、`Windows`、`/usr`、`/opt`、`/Applications`，和每个用户的 `AppData`、`Library/Application Support`、`~/.local/share`、`~/.config`、`~/.<程序>`、`.<程序>/extensions`，都不看。
 5. **内置规则说不是的就不是。** 先取 `cleanup_candidates`：落在某个程序、游戏、缓存的整个文件夹里的不列（Steam、Unreal 引擎、临时文件夹、`.cargo/registry`……）；名字是规则认得的、规则却没有给出来的也不列（npm 全局、Electron 应用解包的 `node_modules`，或者用户自己写了规则要留着的）。
@@ -80,7 +81,7 @@
 4. 名字普通的再搜一次它的下一层有没有项目标志。
 5. 先列出来，再逐个项目查日期，每个一到两次。随时可以停；停在查日期时，列表留着。
 
-单个文件夹取不到（刚被删掉）的跳过，下面写明有几处没有看成；整个查不下去时，其余还在问的一起停。
+单个文件夹取不到（刚被删掉）的跳过，下面写明有几处没有看成；**没有看成的不当成没有**：里面有什么没看成、有没有别的项目没查成的，放到「拿不准」；整个查不下去时，其余还在问的一起停。
 
 每种搜索最多看最大的 4000 个，一个文件夹最多看 4000 项，没看全会写明，没看全的文件夹不算认出来。实测数字见第 7 节。
 
@@ -147,7 +148,13 @@
 - `node tests/plugins/dev-cleanup/run.mjs`：在真的 Electron 和 Tauri 外壳里走一遍，最后核对硬盘上一个文件没少、没有联网请求。
 - `node tests/plugins/dev-cleanup/many.mjs`：大扫描的速度；`run.mjs --many <文件夹>`：同一棵树在真的面板里。
 
-实测（2026-12-28，优化版后端，300 个项目，产物都比源码新，是日期问得最多的情形）：查找约 1 秒、315 次调用，日期 5 秒、599 次调用，单次最慢 0.6 秒。面板里因为每秒 30 次调用的限速，约 11 秒列出来，再 20 秒日期查齐，期间主界面照常有应答，随时能停。独立审查量过 2500 个项目：约 84 秒列出来，日期还要更久，「选中半年没动的」要等日期查齐才能按。
+实测（2026-12-28，优化版后端）：
+
+- 300 个项目，三分之一是 CMake 的，产物都比源码新（日期问得最多的情形）：查找约 1 秒、515 次调用，日期 1.5 秒、599 次调用。面板里因为每秒 30 次调用的限速，约 17 秒列出来，再 20 秒日期查齐，期间主界面照常有应答，随时能停。
+- 一块真的盘，136 万项、13 万个文件夹：查找约 5 秒、289 次调用，日期 1 秒，单次最慢 3 秒（找共用缓存的那一次）。
+- 独立审查量过 2500 个项目：约 84 秒列出来，日期还要更久，「选中半年没动的」要等日期查齐才能按。
+
+查询里不要用带通配符的路径（`build/*/package.json`）：在这么大的盘上一次要 5 秒。按文件名查，层数自己数。
 
 假项目不能建在系统的临时文件夹里：规则把那里整个当成临时文件，什么都不会列。
 

@@ -9,7 +9,7 @@
 
 import { cacheAt, cacheQuery } from "./caches.js";
 import { ALONE, DOUBTS, KINDS, LOCKS, PROJECT, PYTHON_LISTS, REPOSITORY, SOURCE, UNSURE } from "./kinds.js";
-import { insideOf, isInside, isInstalled, isSame, isTooHigh, literal, nameOf, parentOf, separator, way } from "./paths.js";
+import { insideOf, isInside, isInstalled, isSame, isTooHigh, nameOf, parentOf, separator, way } from "./paths.js";
 import { holds, recognise } from "./recognise.js";
 
 /** Smaller folders are left out, and the page says so: thousands of them would hide the large ones. */
@@ -101,7 +101,7 @@ export async function look({ tools, scan, under = null, signal, step = () => {} 
   /** What is directly in a folder, by name. Each folder is asked for once. */
   const lists = new Map();
   const list = (path) => {
-    if (!lists.has(path)) lists.set(path, tried(() => read(path), new Map()));
+    if (!lists.has(path)) lists.set(path, tried(() => read(path), Object.assign(new Map(), { failed: true })));
     return lists.get(path);
   };
   /** The folders above a path that are in the scan, nearest first. */
@@ -206,24 +206,29 @@ export async function look({ tools, scan, under = null, signal, step = () => {} 
     const own = repositories.find((r) => (r === path || isInside(r, path)) && !fetched(r));
     if (own) return [DOUBTS.repository, { name: way(own, path) }];
     if (!kind.common || kind.only || kind.deps) return null;
-    const files = SOURCE.filter((n) => !REPOSITORY.includes(n)).map((n) => `${literal(nameOf(path))}/*/${n}`);
-    const right = (await tried(() => find(`<file:<${files.join("|")}>>`, path), [])).map((r) => parentOf(r.path)).filter((r) => parentOf(r) === path && !fetched(r));
+    // by their names only, how deep they lie is looked at here: a search for paths with a `*` in them takes
+    // seconds in a large scan
+    const elsewhere = [...SPECIAL, ...(kind.fetched ?? [])];
+    const found = await tried(() => find(`<file:<${anyOf(SOURCE.filter((n) => !REPOSITORY.includes(n)))}>> !<${anyOf(elsewhere)}>`, path), null);
+    if (!found || found.length >= MOST) return [DOUBTS.unseen];
+    const right = found.map((r) => parentOf(r.path)).filter((r) => parentOf(r) === path && !fetched(r));
     return right.length ? [DOUBTS.project, { name: nameOf(right[0]) }] : null;
   };
 
   /** Everything that speaks against a folder that was recognised. */
   const doubtsOf = async (item, project, repositories) => {
-    const { kind, path, proof, lacks, extra, yours, partial } = item;
+    const { kind, path, proof, lacks, extra, yours, partial, unseen } = item;
     const doubts = [];
     if (extra?.length) doubts.push([DOUBTS.extra, { names: extra }]);
     if (lacks) doubts.push([DOUBTS.lacks, { names: proof.beside }]);
     if (yours?.length) doubts.push([DOUBTS.yours, { names: yours }]);
     if (partial) doubts.push([DOUBTS.partial]);
     const guest = await guestIn(item, repositories);
+    if (unseen || [...unread].some((u) => u === path || isInside(u, path))) doubts.push([DOUBTS.unseen]);
     if (guest) doubts.push(guest);
     if (kind.id === "venv" && !(await findsUpTo(parentOf(path), null, PYTHON_LISTS))) doubts.push([DOUBTS.list]);
     if (!project && kind.alone === "unsure") doubts.push([ALONE[kind.id]]);
-    return doubts;
+    return doubts.filter((d, i) => doubts.findIndex((x) => x[0] === d[0]) === i); // each reason once
   };
 
   const sort = async () => {

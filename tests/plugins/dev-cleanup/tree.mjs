@@ -57,6 +57,7 @@ export function makeTree(root) {
   f("code/rust-tool/libs/sub/.git", 10, 40);
   f("code/rust-tool/libs/sub/Cargo.toml", 10, 40);
   f("code/rust-tool/libs/sub/target/CACHEDIR.TAG");
+  f("code/rust-tool/libs/sub/target/x86_64-pc-windows-msvc/CACHEDIR.TAG");
   big("code/rust-tool/libs/sub/target/x86_64-pc-windows-msvc/debug/c.rlib"); // 给别的系统编的，多一层
   // 不叫 target 的 cargo 产物，不在任何项目里
   f("builds/cargo-out/.rustc_info.json", 10, 100);
@@ -182,15 +183,19 @@ export function makeTree(root) {
   big("Users/lenny/.cargo/registry-old/x");
 }
 
-/** 很多项目，每个里面很多文件夹：看大扫描里快不快。依赖里的文件夹是空的，只有一个文件占地方。 */
+/** 很多项目，每个里面很多文件夹：看大扫描里快不快。文件夹是空的，只有一个文件占地方。三个里有一个是
+ *  CMake 的：名字普通的产物要多查几样，慢也慢在这里。 */
 export function makeMany(root, projects, folders) {
   const f = writer(root);
   for (let i = 0; i < projects; i++) {
     const at = `group${i % 12}/app${i}`;
-    f(`${at}/package.json`, 10, i);
-    f(`${at}/src/a.js`, 10, i);
+    const cmake = i % 3 === 1;
+    const made = cmake ? "build" : "node_modules";
+    f(`${at}/${cmake ? "CMakeLists.txt" : "package.json"}`, 10, i);
+    f(`${at}/src/a.c`, 10, i);
     if (i % 3 === 0) f(`${at}/.git/HEAD`);
-    f(`${at}/node_modules/big/index.js`, BIG);
-    for (let k = 0; k < folders; k++) mkdirSync(join(root, at, "node_modules", `lib${k % 50}`, `part${k}`), { recursive: true });
+    if (cmake) f(`${at}/build/CMakeCache.txt`), f(`${at}/build/CMakeFiles/x`);
+    f(`${at}/${made}/big/a.bin`, BIG);
+    for (let k = 0; k < folders; k++) mkdirSync(join(root, at, made, `lib${k % 50}`, `part${k}`), { recursive: true });
   }
 }
