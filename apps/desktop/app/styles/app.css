@@ -855,6 +855,23 @@ body.row-resizing .col-resizer::after { background: var(--sk-color-accent-defaul
 .plugin-unlock .set-text-input { flex: 1; min-width: 0; }
 .plugin-moved { display: flex; align-items: center; gap: 8px; flex: none; min-height: 32px; padding: 4px 12px; border-bottom: 1px solid var(--sk-color-border-subtle); background: var(--sk-color-bg-subtle, var(--sk-color-bg-overlay)); font-size: 12px; overflow-wrap: anywhere; }
 .plugin-moved > .icon { flex: none; }
+/* what a plugin says of the blocks it marked, in the picture beside them (visual/MarkNote.vue) */
+.mark-layer { position: absolute; inset: 0; overflow: hidden; opacity: 0; pointer-events: none; }
+.mark-layer.off { visibility: hidden; }
+.mark-layer svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.mark-layer line { stroke: var(--sk-color-accent-default); stroke-width: 1.5; stroke-linecap: round; }
+.mark-layer circle { fill: var(--sk-color-accent-default); }
+.mark-layer line.under { stroke: var(--sk-color-text-on-accent); stroke-width: 3.5; }
+.mark-layer circle.under { fill: var(--sk-color-text-on-accent); }
+.mark-note { position: absolute; width: max-content; max-width: min(272px, calc(100% - 20px)); padding: 10px 12px; border-radius: var(--sk-radius-lg); background: var(--sk-color-bg-raised); box-shadow: var(--sk-shadow-popover); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.mark-by { display: flex; align-items: center; gap: 6px; font-size: 11px; line-height: 16px; color: var(--sk-color-text-secondary); }
+.mark-by img, .mark-by .icon, .mark-by svg { flex: none; position: static; width: 14px; height: 14px; object-fit: contain; }
+.mark-note p { margin: 4px 0 0; color: var(--sk-color-text-primary); }
+.mark-note ul { display: flex; flex-direction: column; gap: 3px; margin: 8px 0 0; padding: 8px 0 0; border-top: 1px solid var(--sk-color-line-subtle); list-style: none; }
+.mark-note li { display: flex; align-items: center; gap: 7px; min-width: 0; line-height: 16px; }
+.mark-note li b { flex: none; min-width: 15px; padding: 0 3px; border-radius: 8px; background: var(--sk-color-accent-default); color: var(--sk-color-text-on-accent); font-size: 10px; font-weight: 600; line-height: 15px; text-align: center; }
+.mark-note li bdi { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mark-note li .mono { flex: none; font-size: 11px; color: var(--sk-color-text-secondary); }
 .plugin-ring { position: fixed; z-index: 60; border: 2px dashed var(--sk-color-text-primary); border-radius: var(--sk-radius-md); pointer-events: none; }
 .plugin-bubble { position: fixed; z-index: 60; padding: 8px 12px; border: 1px solid var(--sk-color-border-subtle); border-radius: var(--sk-radius-md); background: var(--sk-color-bg-overlay); box-shadow: var(--sk-shadow-popover); font-size: 12px; overflow-wrap: anywhere; pointer-events: none; }
 .filter-by { position: absolute; right: 28px; top: 50%; z-index: 2; display: flex; align-items: center; gap: 4px; max-width: 55%; padding: 2px 6px; overflow: hidden; border-radius: var(--sk-radius-sm); transform: translateY(-50%); background: var(--sk-color-bg-field); color: var(--sk-color-status-warning); font-size: 11px; white-space: nowrap; }
