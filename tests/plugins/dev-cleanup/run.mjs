@@ -39,14 +39,18 @@ let app, ui;
 const shot = async (name, page = ui) => o.out && page.shot(join(o.out, `${name}.png`)).catch(() => {});
 const basket = async () => (await app.backend.call("basket.list")).items;
 const done = (seconds = 30) => until(() => ui.has("没有读文件内容"), "查完", seconds);
-/** 像用户那样打开一次扫描：命令面板里写路径。 */
-async function scanDisk(seconds = 30) {
+/** 在命令面板里写几个字，按回车。 */
+async function palette(text) {
   await app.main.eval(`window.focus()`);
   await app.main.key("k", { code: "KeyK", vk: 75, modifiers: 2 });
   await until(() => app.main.eval(`!!document.activeElement?.matches("input")`), "命令面板");
-  await app.main.call("Input.insertText", { text: disk });
+  await app.main.call("Input.insertText", { text });
   await sleep(700);
   await app.main.key("Enter", { vk: 13, text: "\r" });
+}
+/** 像用户那样打开一次扫描：命令面板里写路径。 */
+async function scanDisk(seconds = 30) {
+  await palette(disk);
   await until(async () => (await app.backend.call("scan.list")).scans.some((s) => s.state === "done"), "扫描完", seconds);
 }
 /** 展开一个项目。 */
@@ -233,6 +237,14 @@ const STEPS = {
     await app.backend.call("plugin.command", { view, command: "whole" });
     await until(async () => (await names()).length === 20, "看整个扫描");
     check(true, "命令「找能重新生成的开发文件」：看整个扫描");
+    // 面板关着时，从命令面板选：打开面板的那个命令不能丢
+    ui.close();
+    await app.main.eval(`document.querySelector(".plugin-panel .icon-btn:last-child").click()`);
+    await sleep(600);
+    await palette("看当前文件夹");
+    ui = await app.panel(ID);
+    await until(async () => (await ui.eval(`document.querySelector(".top select").value`)) === at.folder && (await names()).length === 20, "打开就只看当前文件夹");
+    check(true, "从命令面板打开：命令没有丢");
   },
 };
 

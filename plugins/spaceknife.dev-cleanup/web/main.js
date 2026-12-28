@@ -292,8 +292,10 @@ async function save() {
 
 // ------------------------------------------------------------------ from the program
 
+let commanded = false;
 /** The commands of plugin.toml: they differ in where to look. */
 async function command({ id }) {
+  commanded = true;
   context = await sk.context();
   const { scan_id, folder, selected: chosen } = context.scan ?? {};
   let where = { whole: null, folder, selected: chosen }[id] ?? null;
@@ -313,8 +315,6 @@ addEventListener("focus", async () => {
 
 context = await sk.context();
 setLanguage(context.language);
-const waiting = window.early.splice(0);
-window.early.stop();
 sk.on("command", command);
 sk.on("context", (c) => {
   const [language, open] = [context?.language, context?.scan?.scan_id];
@@ -329,5 +329,5 @@ sk.on("context", (c) => {
   if (!result) start(null);
   else if (c.scan && c.scan.scan_id !== scan.scan_id) say(t("现在打开的是另一个扫描，这里列的还是之前那个。"), h("button", { type: "button", class: "ghost", onclick: () => start(null) }, t("查现在这个")));
 });
-if (waiting.length) command(waiting.at(-1));
-else start(null);
+await null; // (the command that opened the page, if one did, is heard by now)
+if (!commanded) start(null);

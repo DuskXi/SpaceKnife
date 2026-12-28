@@ -156,7 +156,7 @@
 | 文件 | 看什么 |
 |---|---|
 | `plugin.toml` | 只要三样权限，每样写明为什么；一个命令；中英文 |
-| `web/index.html`、`early.js` | 页面怎么引入 `/_sk/v1.js`；命令可能比页面先到 |
+| `web/index.html` | 页面怎么引入 `/_sk/v1.js` |
 | `web/core/look.js` | 怎么用 `find` 和 `list_children` 查一个很大的扫描：少搜几次，记住取过的列表，同时最多几个，能停 |
 | `web/core/paths.js` | 路径里的 `~`；把名字原样写进查询 |
 | `web/main.js` | 权限被用户关掉、扫描换了、用户从删除篮回来，各怎么办 |
