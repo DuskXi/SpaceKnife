@@ -5,6 +5,10 @@
 #     sk-plugin-iso bash /src/tests/plugins/isolation/docker/linux.sh build
 #   docker run --rm --network none --cap-add NET_ADMIN -v "$PWD":/src:ro -v sk-iso-target:/target -v "$PWD/out":/out \
 #     sk-plugin-iso bash /src/tests/plugins/isolation/docker/linux.sh run --shell tauri
+# 系统的沙箱（run 的 sandbox 那一项）要看几种环境：
+#   -e SKP_USER=1        用普通用户跑，像真的桌面；Electron 这时不带 --no-sandbox。root 跑时另要 --cap-add SYS_ADMIN，bwrap 才起得来
+#   -e SKP_NO_BWRAP=1    当作没有 bubblewrap：WebKit 的沙箱开不了
+#   -e SKP_SANDBOX=1|0   这里应该有 / 没有
 # 界面先在外面生成好（apps/desktop 里 pnpm generate；Electron 外壳里 pnpm build）。
 set -e
 mkdir -p /work && tar -C /src --exclude=node_modules --exclude=./target --exclude=./.git --exclude=./.claude --exclude=./site -cf - . | tar -C /work -xf -
@@ -22,14 +26,26 @@ ip link add sk0 type dummy && ip addr add 10.99.0.2/24 dev sk0 && ip link set sk
 ip neigh add 10.99.0.1 lladdr 02:00:00:00:00:01 dev sk0 && ip route add default via 10.99.0.1
 tcpdump -i sk0 -n -l > /out/outside.txt 2>/dev/null &
 echo "nameserver 127.0.0.1" > /etc/resolv.conf
-export SKP_DNS_PORT=53 SKP_LAN=1 SKP_ELECTRON=/opt/electron/node_modules/electron/dist/electron SKP_ELECTRON_ARGS="--no-sandbox"
-Xvfb :99 -screen 0 1500x950x24 >/dev/null 2>&1 &
+export SKP_DNS_PORT=53 SKP_LAN=1 SKP_ELECTRON=/opt/electron/node_modules/electron/dist/electron
+[ -n "$SKP_USER" ] || export SKP_ELECTRON_ARGS="--no-sandbox"
+[ -z "$SKP_NO_BWRAP" ] || mv /usr/bin/bwrap /usr/bin/bwrap.away
+Xvfb :99 -ac -screen 0 1500x950x24 >/dev/null 2>&1 &
 export DISPLAY=:99 GDK_BACKEND=x11 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1 NO_AT_BRIDGE=1
 sleep 1
 openbox >/dev/null 2>&1 &
 code=0
-dbus-run-session -- node tests/plugins/isolation/run.mjs --app /target/debug/spaceknife --cli /target/debug/spaceknife-cli --out /out "$@" || code=$?
+mkdir -p /tmp/out && chmod 777 /tmp/out
+all=(dbus-run-session -- node tests/plugins/isolation/run.mjs --app /target/debug/spaceknife --cli /target/debug/spaceknife-cli --out /tmp/out "$@")
+if [ -n "$SKP_USER" ]; then
+  # 53 端口也要给普通用户用
+  sysctl -qw net.ipv4.ip_unprivileged_port_start=0 2>/dev/null || true
+  useradd -m lenny && chown -R lenny /work/tests /work/apps/electron-shell && xhost +local: >/dev/null 2>&1 || true
+  setpriv --reuid=lenny --regid=lenny --init-groups env HOME=/home/lenny "${all[@]}" || code=$?
+else
+  "${all[@]}" || code=$?
+fi
 sleep 1
+cp /tmp/out/* /out/ 2>/dev/null || true
 if grep -q '> 1\.1\.1\.1\.' /out/outside.txt; then
   echo "✗ 插件视图有包发往外网（/out/outside.txt）"; code=1
 else

@@ -149,6 +149,7 @@ export function electronApi(bridge: ElectronBridge, target: Pick<Window, "addEve
       saveFile: (options: FileDialogOptions & { defaultName: string }) => invoke<string | null>("sk:saveFile", options),
     },
     plugins: {
+      prepare: () => bridge.send("sk:pluginPrepare"),
       open: async (id, place, background) => {
         // the main process answers with the view or with why not (an error thrown there would come
         // with Electron's own words around it)

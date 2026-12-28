@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
-use sk_core::plugins::page::{Addresses, BRIDGE, CHECK, CHECK_HOST, CHECK_ID, SCHEME};
+use sk_core::plugins::page::{Addresses, BRIDGE, CHECK, CHECK_HOST, CHECK_ID};
 use sk_server::app::Server;
 use sk_server::plugins::{End, View as Plugin};
 use tauri::{AppHandle, Manager, WebviewWindow};
@@ -49,6 +49,9 @@ impl Place {
         }
     }
 }
+
+/// What a request of a view gets.
+type Answer = http::Response<std::borrow::Cow<'static, [u8]>>;
 
 struct Shown {
     id: String,
@@ -119,6 +122,30 @@ pub fn unsupported() -> Option<sk_core::plugins::NoCode> {
     (!platform::can_isolate()).then_some(sk_core::plugins::NoCode::NotHere)
 }
 
+#[cfg(target_os = "linux")]
+pub use platform::{SANDBOX_CHECK, sandbox_check};
+
+/// Whether the system keeps a plugin's page in as well, below the web view's own walls: looked at
+/// once in a run, and told to the backend, which tells the user where it doesn't.
+async fn system_sandbox(server: &Arc<Server>) -> bool {
+    static THERE: tokio::sync::OnceCell<bool> = tokio::sync::OnceCell::const_new();
+    let look = || async {
+        let looked = tauri::async_runtime::spawn_blocking(platform::has_sandbox);
+        looked.await.unwrap_or(false)
+    };
+    let there = *THERE.get_or_init(look).await;
+    server.plugin_host.set_sandbox(server, there);
+    there
+}
+
+/// The plugins page is open: what it says of this computer has to be known.
+#[tauri::command]
+pub async fn plugin_prepare(app: AppHandle) {
+    if let Some(server) = app.state::<crate::backend::Backend>().server() {
+        system_sandbox(&server).await;
+    }
+}
+
 /// Runs `f` on the main thread and waits for what it returns.
 async fn on_main<T: Send + 'static>(
     app: &AppHandle,
@@ -153,11 +180,12 @@ pub async fn plugin_open(
     .map_err(|e| e.to_string())?
     .map_err(|e| e.message)?;
     let (plugin, mut inbox) = (opened.view, opened.inbox);
+    let sandbox = system_sandbox(&server).await;
     let view = plugin.id.clone();
     let (s, p) = (server.clone(), plugin.clone());
     let made = on_main(&app, move || {
         SHOWN.with(|v| close(v.borrow_mut().take()));
-        make(&window, &s, &p, place, &background).map_err(|e| e.to_string())
+        make(&window, &s, &p, place, &background, sandbox).map_err(|e| e.to_string())
     })
     .await
     .and_then(|r| r);
@@ -259,6 +287,9 @@ fn with(id: &str, f: impl FnOnce(&Shown)) {
 fn close(shown: Option<Shown>) {
     if let Some(v) = shown {
         platform::end_process(&v);
+        #[cfg(target_os = "linux")]
+        platform::let_go(v);
+        #[cfg(not(target_os = "linux"))]
         drop(v);
     }
 }
@@ -279,6 +310,7 @@ fn make(
     plugin: &Arc<Plugin>,
     place: Place,
     background: &str,
+    sandbox: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut context = wry::WebContext::new(Some(
         crate::window::ui_dir(window.app_handle()).join("plugins"),
@@ -336,23 +368,24 @@ fn make(
     let check = Addresses::tauri().base(CHECK_ID);
     let check_own = Addresses::Scheme.base(CHECK_ID);
     let (in1, in2) = (loaded.clone(), loaded.clone());
+    // the program's own page and the plugin's files
+    let serve = move |method: &str, uri: &http::Uri| -> Answer {
+        if uri.host() == Some(CHECK_HOST) {
+            let there = !in1.load(Ordering::Relaxed);
+            return http::Response::builder()
+                .status(if there { 200 } else { 404 })
+                .header("content-type", "text/html; charset=utf-8")
+                .body(if there { CHECK } else { "" }.as_bytes().into())
+                .unwrap_or_default();
+        }
+        let a = page.answer(method, uri.path());
+        let mut r = http::Response::builder().status(a.status);
+        for (k, v) in a.headers {
+            r = r.header(k, v);
+        }
+        r.body(a.body.to_vec().into()).unwrap_or_default()
+    };
     let builder = wry::WebViewBuilder::new_with_web_context(&mut context)
-        .with_custom_protocol(SCHEME.into(), move |_, request| {
-            if request.uri().host() == Some(CHECK_HOST) {
-                let there = !in1.load(Ordering::Relaxed);
-                return http::Response::builder()
-                    .status(if there { 200 } else { 404 })
-                    .header("content-type", "text/html; charset=utf-8")
-                    .body(if there { CHECK } else { "" }.as_bytes().into())
-                    .unwrap_or_default();
-            }
-            let a = page.answer(request.method().as_str(), request.uri().path());
-            let mut r = http::Response::builder().status(a.status);
-            for (k, v) in a.headers {
-                r = r.header(k, v);
-            }
-            r.body(a.body.to_vec().into()).unwrap_or_default()
-        })
         .with_ipc_handler(ipc)
         .with_navigation_handler(move |url| {
             let checks = !in2.load(Ordering::Relaxed)
@@ -388,7 +421,18 @@ fn make(
         Some(c) => builder.with_background_color((c.0, c.1, c.2, 255)),
         None => builder,
     };
-    let view = platform::build(window, builder, server, &plugin.id)?;
+    // (on Linux the view's session is made there, with this in it)
+    #[cfg(target_os = "linux")]
+    let view = platform::build(window, builder, server, &plugin.id, serve, sandbox)?;
+    #[cfg(not(target_os = "linux"))]
+    let view = {
+        let _ = sandbox; // always there
+        let builder = builder
+            .with_custom_protocol(sk_core::plugins::page::SCHEME.into(), move |_, r| {
+                serve(r.method().as_str(), r.uri())
+            });
+        platform::build(window, builder, server, &plugin.id)?
+    };
     let url = plugin.page.url();
     SHOWN.with(|v| {
         *v.borrow_mut() = Some(Shown {
@@ -426,11 +470,17 @@ fn watch_memory(app: AppHandle, server: Arc<Server>, view: String) {
             let id = view.clone();
             let taken = on_main(&app, move || {
                 let mut found = None;
-                with(&id, |v| found = Some(platform::memory(v)));
+                with(&id, |v| {
+                    found = Some((platform::memory(v), platform::kept_in(v)))
+                });
                 found
             });
             match taken.await {
-                Ok(Some(bytes)) if bytes > MEMORY => {
+                // the page's own process, not what was asked for
+                Ok(Some((bytes, Some(false)))) if bytes <= MEMORY => {
+                    server.plugin_host.set_sandbox(&server, false);
+                }
+                Ok(Some((bytes, _))) if bytes > MEMORY => {
                     tracing::warn!("a plugin's processes take {} MB", bytes >> 20);
                     let id = view.clone();
                     let _ = on_main(&app, move || with(&id, platform::end_process)).await;

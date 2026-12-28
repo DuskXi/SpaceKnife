@@ -4313,6 +4313,7 @@ dependencies = [
  "serde_json",
  "sk-core",
  "sk-server",
+ "soup3",
  "sys-locale",
  "tauri",
  "tauri-build",

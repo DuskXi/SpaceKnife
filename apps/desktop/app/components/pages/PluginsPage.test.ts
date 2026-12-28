@@ -67,7 +67,7 @@ const plugin = (p: Partial<PluginInfo> = {}): PluginInfo => ({
   previous_advisories: [],
   ...p,
 });
-const list = (plugins: PluginInfo[], enabled = true): PluginList => ({ enabled, no_code: "", plugins, left: [], checked_at: 0, catalog: null, problem: "" });
+const list = (plugins: PluginInfo[], enabled = true): PluginList => ({ enabled, no_code: "", no_sandbox: false, plugins, left: [], checked_at: 0, catalog: null, problem: "" });
 const preview = (p: Partial<PluginPreview> = {}): PluginPreview => ({ preview_id: "1-1", plugin: plugin(), replaces: null, problems: [], versions: [], skipped: [], ...p });
 
 async function page(l: PluginList) {
@@ -376,5 +376,19 @@ describe("PluginsPage", () => {
     sent.answers["plugin.rollback"] = list([plugin()]);
     await button(w, "仍然退回").trigger("click");
     expect(sent.calls.at(-1)).toEqual(["plugin.rollback", { id: "lenny.page" }]);
+  });
+
+  it("says when the system keeps plugins in with one layer less, and leaves it to the user", async () => {
+    const w = await page({ ...list([]), no_sandbox: true });
+    expect(w.text()).toContain("这台电脑上少一层系统隔离");
+    for (const code of [true, false]) {
+      sent.answers["plugin.inspect"] = preview({ preview_id: String(code), plugin: plugin({ code }) });
+      await button(w, "选文件").trigger("click");
+      await flushPromises();
+      const dialog = w.find('[role="dialog"]');
+      expect(dialog.text().includes("少一层系统隔离")).toBe(code);
+      expect(button(w, "安装并启用").attributes("disabled")).toBeUndefined();
+      await dialog.findAll("button").find((b) => b.text() === "取消")!.trigger("click");
+    }
   });
 });

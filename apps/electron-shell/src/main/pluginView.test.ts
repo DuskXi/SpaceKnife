@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({ app: {}, session: {}, WebContentsView: class {} }));
 
-import { httpOf, mayRequest, placeOf, resolverRules } from "./pluginView";
+import { httpOf, keptIn, mayRequest, placeOf, resolverRules } from "./pluginView";
 import { Rate } from "../shared/rate";
 
 describe("a plugin's view", () => {
@@ -26,6 +26,14 @@ describe("a plugin's view", () => {
     for (let i = 0; i < 500; i++) expect(b.over(0, 1000)).toBe(false);
     expect(b.over(0, 1999)).toBe(true);
     expect(b.over(0, 2000)).toBe(false);
+  });
+
+  it("knows from the process whether Linux keeps it in", () => {
+    const status = (ids: string, filter: string) => `Name:\telectron\nNSpid:\t${ids}\nSeccomp:\t${filter}\nSeccomp_filters:\t2\n`;
+    expect(keptIn(status("4711\t12", "2"))).toBe(true);
+    expect(keptIn(status("4711", "2"))).toBe(false);
+    expect(keptIn(status("4711\t12", "0"))).toBe(false);
+    expect([keptIn(null), keptIn("Name:\tx\n")]).toEqual([null, null]);
   });
 
   it("resolves no names", () => {

@@ -314,6 +314,9 @@ pub struct PluginList {
     pub enabled: bool,
     /// Why plugins with code can't run here; "" when they can
     pub no_code: String,
+    /// The system has no sandbox here for the pages of plugins with code: one layer less
+    #[serde(default)]
+    pub no_sandbox: bool,
     pub plugins: Vec<PluginInfo>,
     /// Uninstalled ones whose data the user kept; `plugin.uninstall` deletes it
     #[serde(default)]

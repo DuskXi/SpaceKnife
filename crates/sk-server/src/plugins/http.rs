@@ -8,6 +8,7 @@
 //! | `GET /sk/plugins/<view>/files/<path>` | the answer to a request of the page: status, headers and body to hand on; with the view's token, as the next |
 //! | `GET /sk/plugins/<view>/channel` | a WebSocket: texts for the page and from it. The view ends with it |
 //! | `DELETE /sk/plugins/<view>/end?how=crashed` | the view ended by itself, and how ([`End`]) |
+//! | `PUT /sk/plugin-sandbox?there=true` | whether the system keeps the pages in as well, with the backend's token |
 
 use std::sync::Arc;
 
@@ -18,7 +19,7 @@ use axum::extract::ws::{Message, WebSocket};
 use axum::extract::{Path, Query, State, WebSocketUpgrade};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse as _, Response};
-use axum::routing::{any, delete, get, post};
+use axum::routing::{any, delete, get, post, put};
 use serde::Deserialize;
 use serde_json::json;
 use sk_core::plugins::page::{Addresses, MAX_MESSAGE};
@@ -38,6 +39,7 @@ pub fn routes() -> HttpRouter<Arc<Server>> {
         .route("/sk/plugins/{id}/end", delete(end))
         .route("/sk/plugins/{id}/channel", get(channel))
         .route("/sk/plugins/{id}/files/{*path}", any(file))
+        .route("/sk/plugin-sandbox", put(sandbox))
 }
 
 fn refused() -> Response {
@@ -120,6 +122,23 @@ async fn end(
     }
     server.plugin_waiting.0.lock().remove(&view);
     server.plugin_host.end(&server, &view, q.how);
+    StatusCode::NO_CONTENT.into_response()
+}
+
+#[derive(Deserialize)]
+struct There {
+    there: bool,
+}
+
+async fn sandbox(
+    State(server): State<Arc<Server>>,
+    Query(q): Query<There>,
+    headers: HeaderMap,
+) -> Response {
+    if !carries(&headers, &server.config.token) {
+        return refused();
+    }
+    server.plugin_host.set_sandbox(&server, q.there);
     StatusCode::NO_CONTENT.into_response()
 }
 

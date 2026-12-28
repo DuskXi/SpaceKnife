@@ -1,21 +1,33 @@
 //! A plugin's view on Linux: a WebKitGTK view with a session of its own, in a layer over the
 //! window's own view.
+//!
+//! WebKitGTK can keep its web processes in a sandbox of the system's (bubblewrap): no sight of the
+//! user's files, processes of their own. It is off by default, has to be switched on before
+//! anything is made with the session (later it ends the program), and where bubblewrap or what it
+//! needs isn't there, WebKit ends the program too. So the session is made here and not by wry, and
+//! whether it works is tried first in a process of its own ([`sandbox_check`]).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 use sk_server::app::Server;
 use sk_server::plugins::End;
 use tauri::WebviewWindow;
 use webkit2gtk::{
-    FileChooserRequestExt as _, PermissionRequestExt as _, SettingsExt as _,
-    WebProcessTerminationReason, WebViewExt,
+    DownloadExt as _, FileChooserRequestExt as _, NetworkProxyMode, NetworkProxySettings,
+    PermissionRequestExt as _, SecurityManagerExt as _, SettingsExt as _, URISchemeRequest,
+    URISchemeRequestExt as _, URISchemeResponse, URISchemeResponseExt as _, WebContext,
+    WebContextExt as _, WebProcessTerminationReason, WebView, WebViewExt,
+    WebsiteDataManagerExt as _,
 };
 use wry::{WebViewBuilderExtUnix as _, WebViewExtUnix as _};
 
-use super::{Place, Shown};
+use sk_core::plugins::page::SCHEME;
+
+use super::{Answer, Place, Shown};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -54,11 +66,160 @@ fn layer(window: &WebviewWindow) -> Result<gtk::Fixed> {
     Ok(fixed)
 }
 
+/// `<this program> --plugin-sandbox-check`.
+pub const SANDBOX_CHECK: &str = "--plugin-sandbox-check";
+/// For that to answer.
+const CHECK_WITHIN: Duration = Duration::from_secs(12);
+
+/// Whether WebKit's sandbox works on this computer: a process of its own makes a page in one, and
+/// says whether it really is in there.
+pub fn has_sandbox() -> bool {
+    let run = || -> std::io::Result<bool> {
+        use std::process::{Command, Stdio};
+        let mut child = Command::new(std::env::current_exe()?)
+            .arg(SANDBOX_CHECK)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let begun = Instant::now();
+        loop {
+            if let Some(status) = child.try_wait()? {
+                return Ok(status.success());
+            }
+            if begun.elapsed() > CHECK_WITHIN {
+                child.kill()?;
+                child.wait()?;
+                return Ok(false);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let there = run().unwrap_or_else(|e| {
+        tracing::warn!("plugin view: the sandbox can't be tried: {e}");
+        false
+    });
+    tracing::info!("plugin view: the system's sandbox can be used: {there}");
+    there
+}
+
+/// The other side of [`has_sandbox`]: the exit code. No window comes up.
+pub fn sandbox_check() -> i32 {
+    extern "C" fn out(_: libc::c_int) {
+        // SAFETY: all a signal handler may do here
+        unsafe { libc::_exit(1) }
+    }
+    // WebKit ends the program where it can't: an answer, not a crash to be reported
+    for signal in [libc::SIGTRAP, libc::SIGABRT] {
+        // SAFETY: a handler that only ends the process
+        unsafe {
+            libc::signal(
+                signal,
+                out as extern "C" fn(libc::c_int) as libc::sighandler_t,
+            )
+        };
+    }
+    if gtk::init().is_err() {
+        return 1;
+    }
+    let context = WebContext::new_ephemeral();
+    context.set_sandbox_enabled(true);
+    let view = WebView::with_context(&context);
+    view.load_html("<p>", None);
+    let begun = Instant::now();
+    while begun.elapsed() < CHECK_WITHIN - Duration::from_secs(2) {
+        while gtk::events_pending() {
+            gtk::main_iteration_do(false);
+        }
+        let page = processes().into_iter().find(|p| p.1);
+        if !view.is_loading()
+            && let Some(kept_in) = page.and_then(|(pid, _)| apart(pid))
+        {
+            return i32::from(!kept_in);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    1
+}
+
+/// Whether a process has files and processes of its own to see, not those of this program; None
+/// when that can't be read.
+fn apart(pid: i32) -> Option<bool> {
+    let other = |what: &str| {
+        let theirs = std::fs::read_link(format!("/proc/{pid}/ns/{what}")).ok()?;
+        let ours = std::fs::read_link(format!("/proc/self/ns/{what}")).ok()?;
+        Some(theirs != ours)
+    };
+    Some(other("mnt")? && other("pid")?)
+}
+
+/// The same of the open view's page.
+pub fn kept_in(_shown: &Shown) -> Option<bool> {
+    let before = BEFORE.with(|b| b.borrow().clone());
+    let mut new = processes()
+        .into_iter()
+        .filter(|p| !before.contains_key(&p.0));
+    apart(new.find(|p| p.1)?.0)
+}
+
+/// Answers a request for one of the plugin's files.
+fn answer(request: &URISchemeRequest, serve: &impl Fn(&str, &http::Uri) -> Answer) {
+    let uri = request.uri().and_then(|u| u.parse::<http::Uri>().ok());
+    let method = request.http_method();
+    let r = match uri {
+        Some(uri) => serve(method.as_deref().unwrap_or("GET"), &uri),
+        None => http::Response::builder()
+            .status(400)
+            .body(Vec::new().into())
+            .unwrap_or_default(),
+    };
+    let (head, body) = r.into_parts();
+    let bytes = gtk::glib::Bytes::from_owned(body.into_owned());
+    let stream = gtk::gio::MemoryInputStream::from_bytes(&bytes);
+    let response = URISchemeResponse::new(&stream, bytes.len() as i64);
+    response.set_status(u32::from(head.status.as_u16()), None);
+    let headers = soup::MessageHeaders::new(soup::MessageHeadersType::Response);
+    for (name, value) in &head.headers {
+        let Ok(value) = value.to_str() else { continue };
+        headers.append(name.as_str(), value);
+        if name == http::header::CONTENT_TYPE {
+            response.set_content_type(value);
+        }
+    }
+    response.set_http_headers(headers);
+    request.finish_with_response(&response);
+}
+
+/// A session for one view, that keeps nothing: the plugin's files, no way out, no downloads.
+fn session(
+    serve: impl Fn(&str, &http::Uri) -> Answer + 'static,
+    sandbox: bool,
+) -> Result<WebContext> {
+    let own = WebContext::new_ephemeral();
+    own.set_sandbox_enabled(sandbox);
+    own.set_automation_allowed(false);
+    if !super::leaky() {
+        // what slips past the policy goes to a proxy where nobody listens
+        let mut nowhere = NetworkProxySettings::new(Some("http://127.0.0.1:1"), &[]);
+        own.website_data_manager()
+            .ok_or("the session has no data manager")?
+            .set_network_proxy_settings(NetworkProxyMode::Custom, Some(&mut nowhere));
+    }
+    own.security_manager()
+        .ok_or("the session has no security manager")?
+        .register_uri_scheme_as_secure(SCHEME);
+    own.register_uri_scheme(SCHEME, move |request| answer(request, &serve));
+    own.connect_download_started(|_, download| download.cancel());
+    Ok(own)
+}
+
 pub fn build(
     window: &WebviewWindow,
     builder: wry::WebViewBuilder<'_>,
     server: &Arc<Server>,
     id: &str,
+    serve: impl Fn(&str, &http::Uri) -> Answer + 'static,
+    sandbox: bool,
 ) -> Result<wry::WebView> {
     let layer = layer(window)?;
     BEFORE.with(|b| {
@@ -67,17 +228,9 @@ pub fn build(
             .map(|p| (p.0, private(p.0)))
             .collect()
     });
-    // what slips past the policy goes to a proxy where nobody listens
-    let nowhere = wry::ProxyConfig::Http(wry::ProxyEndpoint {
-        host: "127.0.0.1".into(),
-        port: "1".into(),
-    });
-    let builder = if super::leaky() {
-        builder
-    } else {
-        builder.with_proxy_config(nowhere)
-    };
-    let view = builder.build_gtk(&layer)?;
+    // wry takes no session, but a view whose session the new one shares: an empty one
+    let first = WebView::with_context(&session(serve, sandbox)?);
+    let view = builder.with_related_view(first).build_gtk(&layer)?;
     let web = view.webview();
     if let Some(s) = WebViewExt::settings(&web) {
         // some distributions build it in
@@ -133,22 +286,65 @@ pub fn end_process(shown: &Shown) {
     shown.view.webview().terminate_web_process();
 }
 
+/// Drops a view so that all of it goes. What hears the page's messages in wry holds the view and
+/// hangs on something the view holds: neither would ever be freed, nor the session with the
+/// sandbox's three processes, one more set with every view.
+pub fn let_go(shown: Shown) {
+    let hears = shown.view.webview().user_content_manager();
+    drop(shown);
+    if let Some(m) = hears {
+        use gtk::glib::gobject_ffi as g;
+        use gtk::glib::{object::ObjectType as _, translate::IntoGlib as _};
+        let m: &gtk::glib::Object = m.upcast_ref();
+        // SAFETY: plain queries and calls with an object that is alive; every handler of that one
+        // signal goes, and nothing is left to send it
+        unsafe {
+            let name = c"script-message-received".as_ptr();
+            let signal = g::g_signal_lookup(name, m.type_().into_glib());
+            g::g_signal_handlers_disconnect_matched(
+                m.as_ptr(),
+                g::G_SIGNAL_MATCH_ID,
+                signal,
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            );
+        }
+    }
+}
+
 /// The processes WebKit runs for this one: their ids, and whether one shows pages (else it is the
-/// one for the network, which keeps the pages' blobs too).
+/// one for the network, which keeps the pages' blobs too). In the sandbox a page's process is a
+/// grandchild, with two of bubblewrap's between.
 fn processes() -> Vec<(i32, bool)> {
-    let me = std::process::id().to_string();
+    let me = std::process::id().cast_signed();
     let Ok(all) = std::fs::read_dir("/proc") else {
         return Vec::new();
     };
-    all.flatten()
+    // id → its parent, its name
+    let all: HashMap<i32, (i32, String)> = all
+        .flatten()
         .filter_map(|e| {
             let pid = e.file_name().to_str()?.parse::<i32>().ok()?;
             // "pid (name) state ppid …": the name may hold spaces and brackets
             let s = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
             let (head, tail) = s.rsplit_once(") ")?;
-            let web = head.contains("WebKitWebPro");
-            let ours = tail.split(' ').nth(1) == Some(me.as_str());
-            (ours && (web || head.contains("WebKitNetwork"))).then_some((pid, web))
+            let parent = tail.split(' ').nth(1)?.parse().ok()?;
+            Some((pid, (parent, head.to_owned())))
+        })
+        .collect();
+    let ours = |pid: i32| {
+        let parent = |p: &i32| all.get(p).map(|p| p.0);
+        std::iter::successors(Some(pid), parent)
+            .skip(1)
+            .take(5)
+            .any(|p| p == me)
+    };
+    all.iter()
+        .filter_map(|(pid, (_, name))| {
+            let web = name.contains("WebKitWebPro");
+            ((web || name.contains("WebKitNetwork")) && ours(*pid)).then_some((*pid, web))
         })
         .collect()
 }

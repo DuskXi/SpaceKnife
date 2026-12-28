@@ -19,7 +19,7 @@ import { t } from "@/lib/i18n";
 import { authorText, marksOf, sourceBadge } from "@/lib/plugins";
 import type { PluginPreview } from "@/protocol/generated";
 
-const props = defineProps<{ preview: PluginPreview; allOff: boolean; busy?: boolean }>();
+const props = defineProps<{ preview: PluginPreview; allOff: boolean; /** what this computer lacks to keep a plugin in */ less?: string; busy?: boolean }>();
 const emit = defineEmits<{ install: [PluginConsent]; version: [string]; close: [] }>();
 
 const p = computed(() => props.preview.plugin);
@@ -83,6 +83,7 @@ const install = () => emit("install", { permissions: { ...allowed }, hide_home: 
           <p v-for="(n, i) in p.notices" :key="i" :class="['plugin-notice', n.kind]">
             {{ n.text }}<strong v-if="n.strong">{{ n.strong }}</strong>
           </p>
+          <p v-if="less && p.code" class="plugin-notice"><strong>{{ t("这台电脑上少一层系统隔离") }}</strong> {{ less }}</p>
           <template v-if="p.permissions.length">
             <h4>{{ t("它要的权限，不想给的去掉") }}</h4>
             <label v-for="x in p.permissions" :key="x.name" class="plugin-permission">

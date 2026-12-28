@@ -76,7 +76,7 @@ Python 后端时期做过一套（分支 `plugin-integrate`、`dev-plugin`，没
 
 - **对照组也没打响的探针不算证据**：`rel=dns-prefetch`（WebKitGTK）、WebTransport、`<link rel=prerender>`、XSLT、`<a>` 的自动 DNS 预取、录屏和摄像头（测试机上没有设备或被默认拒绝）等。完整名单在结果文件里。
 - **每一层拆开看过**：只断网、不设 CSP 时，WebView2 和 WebKitGTK 一样挡得住全部联网探针，两层各自独立；macOS 的代理漏掉本机和局域网，加上内容规则以后也单独够用。
-- 没测：别的发行版的 WebKitGTK（可能编进了 WebRTC，所以要明确关掉）；Windows on ARM；WebGL 拖垮显卡进程；浮层避让和焦点切换；本机 Windows 上的剪贴板（会动用户的剪贴板）；Linux 上的 Electron 是在容器里用 `--no-sandbox` 跑的，系统级沙箱没有验证。
+- 没测：别的发行版的 WebKitGTK（可能编进了 WebRTC，所以要明确关掉）；Windows on ARM；WebGL 拖垮显卡进程；浮层避让和焦点切换；本机 Windows 上的剪贴板（会动用户的剪贴板）。（那时 Linux 上的 Electron 是在容器里用 `--no-sandbox` 跑的；系统级沙箱后来单独验证过，见第 2.1 节第 14 条。）
 - 跑的时候机器上还有别的重活，延迟的数字只看量级。
 
 ### 1.4 为什么不选 iframe
@@ -128,6 +128,12 @@ Python 后端时期做过一套（分支 `plugin-integrate`、`dev-plugin`，没
 11. **盯着它**：外壳每 2 秒看一次它占的内存，超过 1 GB 结束它（Windows 看私有字节，Linux 看不共享的常驻内存，macOS 看物理占用）。不能只看网页进程：Blob 的内容在别的进程里。WebView2 上把插件自己那个浏览器的全部进程加起来；Electron 加上主进程在插件打开以后涨的部分；WebKitGTK 加上网络进程涨的部分；macOS 上 Blob 还没有算进来。后端每 5 秒问一声，10 秒没答就在面板上写「它没有响应」，由用户停。自己出错停下（崩溃、超内存、刷消息、被用户停掉）5 分钟内满 3 次，后端把它的开关关掉。
 12. **不许它读文件**。文件对话框在外壳里拦下，**拦好了才载入页面，10 秒拦不好就不开**：WebView2 和 Electron 用调试协议的 `Page.setInterceptFileChooserDialog`，要先发 `Page.enable` 它才起作用（少了这一句，对话框照弹，也不报错）；WebKitGTK 取消请求；macOS 换成自己的 `WKUIDelegate`，在 `runOpenPanel` 里直接答「没选」。拖到它上面的文件：Tauri 在原生一层拦下，Electron 由预加载脚本吃掉。这段脚本**每个子框架里都要跑**（`nodeIntegrationInSubFrames`），不然插件把 `srcdoc` 子框架铺满就能收到；子框架里只拿走东西，不给通道。监听器不能是唯一的一层：`document.open()` 会把窗口上的监听器全部清掉（安全审查 5-01），所以注入的脚本拿走 `document.open`、`write`、`writeln`，同时把取得文件的入口都换成空的（`DataTransfer` 和文件框的 `files`、`getAsFile`、`webkitGetAsEntry`、`getAsFileSystemHandle`、`FormData`），粘贴文件也走这些入口。
 13. **Electron 的主进程只听主窗口的**：原有的那些通道（打开文件、装更新等）都核对消息是主窗口发来的，插件的渲染进程就算被攻破，也不能借它们做事。
+14. **Linux 上打开 WebKit 自带的沙箱**（`webkit_web_context_set_sandbox_enabled`，经 bubblewrap）：网页进程有自己的文件和进程空间，看不到用户的家目录。它是额外的一层，断网的几道防线一样都不少（`WebKitNetworkProcess` 不在沙箱里）。2026-12-28 实测（WebKitGTK 2.52.6）：
+    - 只能在会话里还没有任何网页进程时打开，**视图建好以后再开，程序会直接中止**。wry 不交出它的会话，所以会话由我们自己建：先打开沙箱，接上协议、代理和下载，再建一个空视图，让 wry 的视图和它「相关」，用同一个会话。
+    - **bubblewrap 起不来时 WebKit 让整个程序中止**。所以第一次用到之前，由另一个进程（`<程序> --plugin-sandbox-check`）真的建一个沙箱里的页面，看它的进程是不是真有自己的空间；崩也只崩那个进程。答「不行」就不开，插件照样能用。结果只在这次运行里记着。
+    - 网页进程和程序之间隔着两个 `bwrap`，按父进程找会找不到它，内存上限就悄悄失效：按祖先找。
+    - 有没有沙箱看**真的网页进程**，不看设置：打开以后再比一次命名空间。Electron 看 `/proc/<pid>/status`（进程空间和 seccomp），带着 `--no-sandbox` 启动时就是没有。没有的，两个外壳用同一句话说明。
+    - 不用给包加依赖：Ubuntu、Debian 的 `libwebkit2gtk-4.1-0` 本来就依赖 `bubblewrap` 和 `xdg-dbus-proxy`；rpm 是 Electron 外壳。
 
 外壳到后端的路：Tauri 在同一个进程里直接调；Electron 的主进程先用后端的令牌开一个视图，换到只对这个视图有效的令牌，文件经 HTTP、消息经一条 WebSocket。带 `Origin` 的请求（网页发的）一律拒绝，后端没有用 `--plugin-views` 启动时这条路根本不存在。
 
@@ -615,7 +621,7 @@ class-colors = "colors.toml"
 | 作者的仓库被别人接管、作者变坏 | 锁定到提交，不自动更新；多要权限要重新确认；知道了就写风险提示，由用户决定 | 用户自己点了更新，又没有多要权限：能做的坏事限于已经给过的权限 |
 | 用同样的 id 接手别人的密钥和数据 | id 归来源所有（第 8.1 节） | — |
 | 起个像官方的名字 | 标记由程序按来源给，`spaceknife.` 只归官方 | 名字和图标仍可以像 |
-| 网页引擎的漏洞 | Windows、macOS、Electron 的网页进程有系统级沙箱 | **WebKitGTK 4.1 默认不开进程沙箱**（按它的文档，没有另测）；能开的发行版上打开（`set_sandbox_enabled`，要 bubblewrap），开不了时在插件页说明 |
+| 网页引擎的漏洞 | 各平台的网页进程都在系统级沙箱里；WebKitGTK 默认不开，能用时由程序打开（第 2.1 节第 14 条） | 有些 Linux 上开不了（没有 bubblewrap、系统限制用户命名空间、用 root 或 `--no-sandbox` 跑 Electron）：插件照样能用，插件页和安装的对话框写明少了这一层，由用户决定 |
 
 ## 12. 验收测试
 
@@ -630,6 +636,7 @@ class-colors = "colors.toml"
 6. 页面用 `document.open()` 清掉监听器以后再拖文件进来，主框架和子框架各一次，读不到内容；两层防护分别拆掉一层时也读不到。点文件框（六种要法，加上子框架里的）不弹系统对话框；把文件拖到页面、文件框、`srcdoc` 子框架、`shadow root` 里的子框架上，都读不到内容（拖放只在 Electron 上测，经调试口）。
 7. 主界面的输入框有焦点时，插件用 `focus()`、把自己反复重新载入，都抢不走。
 8. 故意拆掉断网的防线（只有测试用的程序认这个开关），自检要拦下来，插件一句话都说不出来。
+9. Linux 的系统沙箱：普通用户、root、没有 `bwrap`、`bwrap` 起不来、Electron 带不带 `--no-sandbox`，逐种跑：该有的看真的网页进程（自己的进程空间、看不看得到家目录里的文件），没有的主窗口照常、插件打得开，程序说的都和真的一样。
 
 **B. 权限**：每个接口在没有权限、运行中关掉权限、插件停用、总开关关掉时都答 `PERMISSION_DENIED`；清单里没写的要不到；用户放进删除篮的不会被插件的大文件夹吞掉；没有任何接口能删除、清空或执行删除篮（对照协议的全部方法逐个试）；存储写满 16 MB 时报错，不是悄悄丢掉。
 

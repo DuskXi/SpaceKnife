@@ -302,6 +302,8 @@ pub struct PluginHost {
     crashes: Mutex<HashMap<String, Vec<Instant>>>,
     pub updates: updates::Updates,
     pub fetching: shelf::Fetching,
+    /// the shell says whether the system keeps the plugins' pages in as well; None: not yet
+    sandbox: Mutex<Option<bool>>,
 }
 
 /// What a page may post (bridge.js, v1.js).
@@ -405,6 +407,22 @@ impl PluginHost {
 
     pub fn get(&self, view: &str) -> Option<Arc<View>> {
         self.views.lock().get(view).cloned()
+    }
+
+    /// What the shell found out about the system's sandbox for the pages (docs/plugins.md, section
+    /// 11). Once it wasn't there for one, it isn't there.
+    pub fn set_sandbox(&self, server: &Arc<Server>, there: bool) {
+        let mut known = self.sandbox.lock();
+        let now = there && *known != Some(false);
+        if known.replace(now) != Some(now) {
+            drop(known);
+            crate::handlers::plugins::changed(server);
+        }
+    }
+
+    /// The system doesn't keep the pages in: the web view's own walls are all there is.
+    pub fn no_sandbox(&self) -> bool {
+        *self.sandbox.lock() == Some(false)
     }
 
     pub fn all(&self) -> Vec<Arc<View>> {

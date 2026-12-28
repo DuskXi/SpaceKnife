@@ -8,6 +8,7 @@
 // at a time.
 
 import { createSocket } from "node:dgram";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
@@ -43,6 +44,24 @@ export const mayRequest = (url: string, base: string): boolean => url.startsWith
 export const httpOf = (ws: string): string => ws.replace(/^ws/, "http").replace(/\/v1$/, "");
 
 export const placeOf = (p: ViewPlace) => ({ x: Math.round(p.x), y: Math.round(p.y), width: Math.max(1, Math.round(p.width)), height: Math.max(1, Math.round(p.height)) });
+
+/** Whether Chromium's sandbox is around a process, by what Linux says of it (`/proc/<pid>/status`):
+ *  processes of its own to see, and a filter on its system calls. Without `--no-sandbox` it is
+ *  there or the program doesn't start; null: can't be read. */
+export function keptIn(status: string | null): boolean | null {
+  const field = (name: string) => status?.match(new RegExp(`^${name}:\\s*(.*)$`, "m"))?.[1]?.trim();
+  const [ids, filter] = [field("NSpid"), field("Seccomp")];
+  if (ids === undefined || filter === undefined) return null;
+  return ids.split(/\s+/).length > 1 && filter === "2";
+}
+
+const statusOf = (pid: number): string | null => {
+  try {
+    return readFileSync(`/proc/${pid}/status`, "utf8");
+  } catch {
+    return null;
+  }
+};
 
 /** What the backend says about a view it opened. */
 interface Opened {
@@ -80,6 +99,13 @@ export class PluginViews {
     private readonly backend: () => BackendInfo | null,
     private readonly preload: string,
   ) {}
+
+  /** Tells the backend whether the system keeps the pages in as well, for the plugins page to say
+   *  where it doesn't: as this program was started, until there is a page to look at. */
+  async prepare(there = !app.commandLine.hasSwitch("no-sandbox")): Promise<void> {
+    const info = this.backend();
+    if (info) await fetch(`${httpOf(info.url)}/sk/plugin-sandbox?there=${there}`, { method: "PUT", headers: { authorization: `Bearer ${info.token}` } }).catch(() => undefined);
+  }
 
   /** Makes a plugin's view; its id, or why not (a text for the user). */
   async open(id: string, place: ViewPlace, background: string): Promise<{ view: string } | { error: string }> {
@@ -154,6 +180,8 @@ export class PluginViews {
       await wc.debugger.sendCommand("Page.setInterceptFileChooserDialog", { enabled: true });
       if (!this.held) await this.tryWalls(shown);
     });
+    // the page's own process, not what was asked for
+    if (process.platform === "linux") void this.prepare(keptIn(statusOf(wc.getOSProcessId())) ?? undefined);
     void wc.loadURL(o.url).catch((err: unknown) => console.warn(`[plugin] ${o.url}: ${String(err)}`));
   }
 

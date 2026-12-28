@@ -538,6 +538,7 @@ fn list(server: &Arc<Server>) -> PluginList {
             .code
             .err()
             .map_or_else(String::new, |no| no.reason().to_owned()),
+        no_sandbox: server.plugin_host.no_sandbox(),
         plugins: plugins
             .iter()
             .map(|p| {

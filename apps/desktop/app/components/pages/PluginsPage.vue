@@ -30,7 +30,10 @@ const load = (): void => {
     .then((r) => (list.value = r))
     .catch(() => undefined);
 };
-onMounted(load);
+onMounted(() => {
+  load();
+  window.sk.plugins?.prepare();
+});
 // a plugin asked for an address or a key: the settings are at its fields, with the one it needs
 // marked. The cursor stays where it is: the user may be about to paste another plugin's key
 const wanted = ref<{ plugin: string; field: string } | null>(null);
@@ -247,6 +250,8 @@ function toggle(id: string): void {
   open.value = s;
 }
 
+/** What this computer lacks to keep a plugin's page in; "" for nothing. */
+const less = computed(() => (list.value?.no_sandbox ? t("系统的沙箱在这里用不了。插件的页面仍然碰不到网络和你的文件，少的是网页组件自己有漏洞时的最后一层。用不用带代码的插件由你决定") : ""));
 const seesPaths = (p: PluginInfo) => p.permissions.some((x) => x.shows);
 const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), changed: t("改了") }) as Record<string, string>)[c] ?? c;
 </script>
@@ -416,8 +421,9 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
         </template>
       </SetRow>
       <div v-if="nothing" class="set-row"><span class="set-error plugin-nothing" role="alert">{{ nothing }}</span></div>
+      <SetRow v-if="less" :name="t('这台电脑上少一层系统隔离')" :desc="less" />
       <SetRow v-if="list?.no_code" :name="t('现在只能装扩展包')" :desc="list.no_code" />
     </div>
   </section>
-  <PluginDialog v-if="preview" :key="preview.preview_id" :preview="preview" :all-off="!list?.enabled" :busy="busy || !!fetching" @install="install" @version="lookAt" @close="(fetching?.cancel(), (preview = null))" />
+  <PluginDialog v-if="preview" :key="preview.preview_id" :preview="preview" :all-off="!list?.enabled" :less="less" :busy="busy || !!fetching" @install="install" @version="lookAt" @close="(fetching?.cancel(), (preview = null))" />
 </template>
