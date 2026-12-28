@@ -930,6 +930,14 @@ body.row-resizing .col-resizer::after { background: var(--sk-color-accent-defaul
 .mark-no { position: absolute; height: 18px; border-radius: 9px; background: var(--sk-color-accent-default); box-shadow: 0 0 0 1.5px var(--sk-color-text-on-accent); color: var(--sk-color-text-on-accent); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; }
 .mark-chip { position: absolute; box-sizing: border-box; height: 20px; padding: 0 6px; overflow: hidden; border: 1px solid var(--sk-color-accent-default); border-radius: 5px; background: var(--sk-color-bg-raised); color: var(--sk-color-text-primary); font-size: 11px; font-weight: 500; line-height: 18px; white-space: nowrap; }
 .mark-what { display: block; margin-top: 2px; color: var(--sk-color-text-primary); }
+/* where a plugin is looking (components/visual/LookMarks.vue) */
+.look-mark { position: absolute; z-index: 4; box-sizing: border-box; border: 2px solid var(--sk-color-accent-default); border-radius: 4px; box-shadow: 0 0 10px 1px color-mix(in srgb, var(--sk-color-accent-default) 65%, transparent); pointer-events: none; animation: look-glow 2.4s ease-in-out infinite; }
+.look-mark.round { border: 0; box-shadow: none; }
+.look-tag { position: absolute; z-index: 4; padding: 1px 8px; border-radius: 9px; background: var(--sk-color-accent-default); color: var(--sk-color-text-on-accent); font-size: 11px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+@keyframes look-glow { 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion="full"]) .look-mark { animation: none; } }
+[data-motion="reduce"] .look-mark { animation: none; }
+.status-look { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sk-color-text-secondary); }
 .mark-from { position: absolute; left: 8px; bottom: 8px; z-index: 5; max-width: min(420px, calc(100% - 16px)); padding: 3px 9px; border-radius: var(--sk-radius-md); background: var(--sk-color-bg-overlay); border: 1px solid var(--sk-color-line-strong); color: var(--sk-color-text-secondary); font-size: 12px; overflow-wrap: anywhere; pointer-events: none; }
 .plugin-ring { position: fixed; z-index: 60; border: 2px dashed var(--sk-color-text-primary); border-radius: var(--sk-radius-md); pointer-events: none; }
 .plugin-bubble { position: fixed; z-index: 60; padding: 8px 12px; border: 1px solid var(--sk-color-border-subtle); border-radius: var(--sk-radius-md); background: var(--sk-color-bg-overlay); box-shadow: var(--sk-shadow-popover); font-size: 12px; overflow-wrap: anywhere; pointer-events: none; }

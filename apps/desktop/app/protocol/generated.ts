@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "d18dcea28baeec26";
+export const SCHEMA_HASH = "63ae46f5d9a0fe9e";
 
 export interface AgeCond {
   end: number;
@@ -1813,6 +1813,13 @@ export interface PluginLogLine {
   text: string;
 }
 
+/** A folder or file that a plugin's tools are looking at (docs/plugins.md, section 5.8). */
+export interface PluginLook {
+  /** "": all of the scan */
+  path: string;
+  scan_id: string;
+}
+
 export interface PluginMark {
   node: number;
   path: string;
@@ -2159,7 +2166,8 @@ export interface PluginViewEvent {
   busy: PluginBusy | null;
   /** Which key, or how it ended */
   detail: string;
-  news: "show" | "ready" | "silent" | "answers" | "drawn" | "up" | "busy" | "key" | "ended";
+  looks: PluginLook[];
+  news: "show" | "ready" | "silent" | "answers" | "drawn" | "up" | "busy" | "looks" | "key" | "ended";
   /** The plugin's id */
   plugin: string;
   view: string;

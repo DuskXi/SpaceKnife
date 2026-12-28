@@ -11,6 +11,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vu
 
 import { tokens } from "@design/tokens";
 
+import LookMarks, { type LookBox } from "@/components/visual/LookMarks.vue";
 import MarkNote, { type NoteAbout } from "@/components/visual/MarkNote.vue";
 import MarkTags from "@/components/visual/MarkTags.vue";
 import { useDevicePixelRatio, useReducedMotion } from "@/composables/useMedia";
@@ -246,8 +247,37 @@ function unnoted(): void {
   if (view.value?.marks && view.value.noted !== false && !st.anim && !tagged.value.full) patchView(props.viewId, { noted: false });
 }
 
+/** Where a plugin is looking, in this picture. */
+const looks = shallowRef<LookBox[]>([]);
+const LOOKS = 8;
+function relook(): void {
+  const [cur, l] = [st.cur, view.value?.looked];
+  // the user's own pointing comes first, and what they point at in a list
+  if (!cur || !l || st.anim || view.value?.hint || l.generation !== cur.frame.info.generation) {
+    if (looks.value.length) looks.value = [];
+    return;
+  }
+  const { frame: f, component } = cur;
+  const g = component.geometry;
+  const px = f.info.dpr;
+  const out: LookBox[] = [];
+  for (const { key, inside } of l.blocks) {
+    const hit = hitOfKey(f, key);
+    const b = hit === HIT_NONE || hit === HIT_ROOT ? null : g.bounds(f, hit);
+    if (!b || out.length >= LOOKS) continue;
+    let path: Path2D | null = null;
+    if (f.layout === "polar.v1") g.path(f, hit, px, (path = new Path2D()));
+    const room = b.w >= 150 * px && b.h >= 56 * px;
+    const text = !room ? "" : inside ? t("{name} 正在看里面的 {what}", { name: l.by, what: inside }) : t("{name} 正在看", { name: l.by });
+    out.push({ key, x: b.x / px, y: b.y / px, w: b.w / px, h: b.h / px, dpr: px, path, text });
+  }
+  looks.value = out;
+}
+watch([() => view.value?.looked, () => view.value?.hint], relook);
+
 /** Asks for the marks again. */
 function remark(): void {
+  relook();
   st.marking?.ask();
   loops.marks.run();
   unnoted();
@@ -840,6 +870,7 @@ const empty = computed(() => {
     <canvas ref="markCanvas" class="mark-canvas" width="1" height="1" />
     <canvas ref="textCanvas" class="treemap-layer" />
     <canvas ref="breathCanvas" class="treemap-layer" />
+    <LookMarks v-if="looks.length" :boxes="looks" />
     <MarkTags v-if="tagged.full?.marks.some((m) => m.badge || m.ring)" ref="fullTags" :set="tagged.full" />
     <MarkTags v-if="tagged.light?.chips.length" ref="lightTags" :set="tagged.light" />
     <div v-if="pointing || unsaid.length" ref="corner" class="mark-from" role="status">

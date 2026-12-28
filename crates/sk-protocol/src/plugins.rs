@@ -728,6 +728,8 @@ str_enum! {
         Up = "up",
         /// what it is at: `busy`, nothing for nothing
         Busy = "busy",
+        /// which folders it is looking at: `looks`, empty for none any more
+        Looks = "looks",
         /// a key of the window's pressed in it: `palette` (Ctrl+K), `leave` (F6, Escape), and for
         /// its own tab `close` (Ctrl+W), `next` and `previous` (Ctrl+Tab)
         Key = "key",
@@ -1212,6 +1214,16 @@ pub struct PluginViewEvent {
     pub detail: String,
     #[serde(default)]
     pub busy: Option<PluginBusy>,
+    #[serde(default)]
+    pub looks: Vec<PluginLook>,
+}
+
+/// A folder or file that a plugin's tools are looking at (docs/plugins.md, section 5.8).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginLook {
+    pub scan_id: String,
+    /// "": all of the scan
+    pub path: String,
 }
 
 /// What a plugin's page says it is at (docs/plugins.md, section 5.7), in its own words.

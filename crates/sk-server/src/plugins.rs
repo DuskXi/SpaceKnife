@@ -12,6 +12,7 @@ pub mod api;
 pub mod asking;
 pub mod hover;
 pub mod http;
+mod looking;
 pub mod net;
 pub mod outside;
 pub mod repo;
@@ -126,6 +127,8 @@ pub struct View {
     budget: Mutex<(f64, Instant)>,
     /// what it says it is at, and when the interface last heard of that
     work: Mutex<Work>,
+    /// and which folders it looks at
+    looks: Mutex<looking::Looks>,
     /// the last question not answered yet, since when
     asked: Mutex<Option<Instant>>,
     hung: AtomicBool,
@@ -209,6 +212,15 @@ struct Under {
 }
 
 impl View {
+    /// It says that it is at something.
+    fn at_work(&self) -> bool {
+        self.work.lock().now.is_some()
+    }
+
+    fn has_ended(&self) -> bool {
+        self.ended.load(Ordering::Acquire)
+    }
+
     /// Sends the page a message; false when the view is gone or doesn't take any more.
     pub fn send(&self, message: &Value) -> bool {
         let out = self.out.lock();
@@ -670,6 +682,7 @@ impl PluginHost {
             budget: Mutex::new((BURST, Instant::now())),
             asked: Mutex::new(None),
             work: Mutex::default(),
+            looks: Mutex::default(),
             hung: AtomicBool::new(false),
             toolbox: Toolbox::for_plugin(server.clone(), plugin),
             calls: Mutex::default(),
@@ -802,6 +815,7 @@ impl PluginHost {
             news: PluginViewNews::Show,
             detail: String::new(),
             busy: None,
+            looks: Vec::new(),
         };
         server.broadcast::<PluginView>(&event, None);
     }
@@ -923,6 +937,7 @@ impl PluginHost {
                 news: what,
                 detail: detail.to_owned(),
                 busy: None,
+                looks: Vec::new(),
             },
             None,
         );
@@ -957,8 +972,12 @@ impl PluginHost {
                 news: PluginViewNews::Busy,
                 detail: String::new(),
                 busy: w.now.clone(),
+                looks: Vec::new(),
             };
             server.broadcast::<PluginView>(&event, None);
+            drop(w);
+            // (it is over with what it was at: with what it looked at as well)
+            looking::tell(&server, &v, Duration::ZERO);
         };
         rt.spawn(tell);
     }

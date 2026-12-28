@@ -187,8 +187,9 @@ mod tests {
         });
         assert_eq!(n, Ok(7));
         assert!(took > Duration::ZERO);
-        // the next one pays for itself only
-        let (_, idle) = run(&stop, || std::thread::sleep(Duration::from_millis(50)));
+        // the next one pays for itself only (counted in ticks, by the system: some of them for a little)
+        let idle = (0..3).map(|_| run(&stop, || std::thread::sleep(Duration::from_millis(50))).1);
+        let idle = idle.min().unwrap();
         assert!(idle < took, "{idle:?} {took:?}");
     }
 
