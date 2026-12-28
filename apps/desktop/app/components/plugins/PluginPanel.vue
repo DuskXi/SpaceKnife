@@ -107,11 +107,11 @@ async function takePicture(view: string): Promise<void> {
   if (taking === view) return;
   taking = view;
   const late = new Promise<string>((ok) => setTimeout(() => ok(""), PICTURE_WITHIN_MS));
-  const url = await Promise.race([window.sk.plugins?.picture().catch(() => "") ?? "", late]);
+  let url = await Promise.race([window.sk.plugins?.picture().catch(() => "") ?? "", late]);
   if (url) {
     const img = new Image();
     img.src = url;
-    await img.decode().catch(() => undefined); // else a frame without anything
+    await img.decode().catch(() => (url = "")); // else a frame without anything; one that is no picture is not shown
   }
   if (taking !== view) return; // nothing lies over it any more, or it is gone
   taking = null;

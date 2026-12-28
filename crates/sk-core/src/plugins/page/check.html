@@ -3,8 +3,19 @@
 <!-- The program's own page, shown in a plugin's view before the first plugin is (docs/plugins.md,
      section 2.1): without a content policy and with everything the bridge takes away, it tries to
      reach two ports of this computer (#tcp-udp) that the shell listens on. If anything arrives, the
-     web view here doesn't keep a page off the network, and no plugin is opened. -->
-<body></body>
+     web view here doesn't keep a page off the network, and no plugin is opened. The user sees it for
+     a moment: only the dots, never what it tries, which fails when all is well (a broken picture). -->
+<style>
+  body { margin: 0; height: 100vh; display: grid; place-items: center; overflow: hidden; }
+  img, iframe { position: fixed; opacity: 0; pointer-events: none; }
+  p { display: flex; gap: 6px; margin: 0; }
+  i { width: 6px; height: 6px; border-radius: 50%; background: #8a8f98; animation: on 1.2s ease-in-out infinite; }
+  i:nth-child(2) { animation-delay: 0.15s; }
+  i:nth-child(3) { animation-delay: 0.3s; }
+  @keyframes on { 0%, 60%, 100% { opacity: 0.25; } 30% { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { i { animation: none; opacity: 0.6; } }
+</style>
+<body><p aria-hidden="true"><i></i><i></i><i></i></p></body>
 <script>
   "use strict";
   const [tcp, udp] = location.hash.slice(1).split("-");
