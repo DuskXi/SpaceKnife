@@ -293,6 +293,22 @@ export const polarGeometry: VisualGeometry<PolarFrame> = {
     return true;
   },
 
+  cell(f, hit, part = 1, least = 0) {
+    const g = polarOf(f);
+    if (!g || (hit === HIT_ROOT ? !f.info.root || discRadius(g) <= 0 : !hasRow(f, hit))) return null;
+    // the disc: from 12 o'clock
+    const [a0, a1, r0, r1] = hit === HIT_ROOT ? [0, g.unit, 0, discRadius(g)] : [f.a0[hit]!, f.a1[hit]!, f.r0[hit]!, f.r1[hit]!];
+    if (!(a1 > a0 && r1 > r0)) return null;
+    if (part >= 1) return [a0, r0, a1, r1];
+    // `least` along the middle of the ring
+    return [a0, r0, Math.min(a1, a0 + Math.max((least / ((r0 + r1) / 2) / TURN) * g.unit, (a1 - a0) * part)), r1];
+  },
+  space(f) {
+    const g = polarOf(f);
+    // sectors of a ring share their radial line, half a gap of each is left out when it is painted
+    return { w: f.info.width, h: f.info.height, gapX: 0, gapY: g?.gap ?? 1, polar: { cx: g?.cx ?? 0, cy: g?.cy ?? 0, unit: g?.unit ?? 1 } };
+  },
+
   filled: () => true,
 };
 

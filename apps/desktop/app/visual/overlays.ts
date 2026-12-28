@@ -511,28 +511,3 @@ export function classFade(level: number, on: boolean, dt: number, reduced: boole
   const step = Math.max(0, dt) / CLASS_FADE_MS;
   return on ? Math.min(1, level + step) : Math.max(0, level - step);
 }
-
-// ------------------------------------------------------------------ somewhere in there
-
-/** The outlines of folders in which something is that has no block of its own. */
-export function insideRows<F extends VisualFrame>(g: VisualGeometry<F>, f: F, keys: readonly (number | { node: number })[], dpr: number, newPath: NewPath = path2d): Path2D[] {
-  const out: Path2D[] = [];
-  for (const k of keys) {
-    const row = f.rowOf(typeof k === "number" ? k : k.node);
-    const path = newPath();
-    if (row >= 0 && g.path(f, row, 1.5 * dpr, path)) out.push(path);
-  }
-  return out;
-}
-
-/** Dashes on a light line: seen on every colour, and not the outline of what is lit itself. */
-export function drawInside(ctx: CanvasRenderingContext2D, paths: readonly Path2D[], dpr: number): void {
-  ctx.save();
-  for (const [color, width, dash] of [["rgb(255 255 255 / 0.9)", 2, []], ["rgb(20 22 30 / 0.95)", 2, [5, 5]]] as const) {
-    ctx.strokeStyle = color;
-    ctx.lineWidth = width * dpr;
-    ctx.setLineDash(dash.map((d) => d * dpr));
-    for (const p of paths) ctx.stroke(p);
-  }
-  ctx.restore();
-}

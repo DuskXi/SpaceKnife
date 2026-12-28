@@ -14,7 +14,7 @@ import { center } from "../colors";
 import { Flag, Kind, Label } from "../frame";
 import { drawLabelIcon, ICON_ROOM, ICON_SIZE, type LabelIcon, placeColor, rowPlace } from "../places";
 import { rowTitle } from "../rowTitle";
-import { HIT_ROOT, type Hit, type PaintSettings, type PolarFrame } from "../types";
+import { HIT_ROOT, type Hit, type PaintSettings, type PolarFrame, type Shade } from "../types";
 import { discRadius, pointAt, polarOf, sweepOf, tangentWidth, TURN } from "./geometry";
 
 // the same stacks as treemap/paint.ts
@@ -40,7 +40,7 @@ export interface LabelSpec {
   alpha: number;
   /** in front of the first line */
   icon?: { icon: LabelIcon; color: string; size: number; room: number };
-  /** the row it names (the centre disc's text has none) */
+  /** the row it names (none: the centre disc's text) */
   row?: number;
 }
 
@@ -104,7 +104,7 @@ export function rowLabel(f: PolarFrame, row: number, s: PaintSettings, color: st
     const { rot, align } = radialRotation(theta);
     const p = pointAt(g, r0 + 4 * dpr, mid);
     const fs = 10.5 * fsc * dpr;
-    return { x: p.x, y: p.y, rot, align, maxWidth: radialMaxWidth(r0, r1, dpr), lines: [{ text: title.line1, font: `${weight} ${fs}px ${FONT_UI}`, color, dy: fs * 0.36 }], alpha, icon };
+    return { x: p.x, y: p.y, rot, align, maxWidth: radialMaxWidth(r0, r1, dpr), lines: [{ text: title.line1, font: `${weight} ${fs}px ${FONT_UI}`, color, dy: fs * 0.36 }], alpha, row, icon };
   }
   const p = pointAt(g, (r0 + r1) / 2, mid);
   const short = (lbl & Label.SHORT) !== 0;
@@ -177,11 +177,11 @@ export function prepareLabels(ctx: CanvasRenderingContext2D, specs: LabelSpec[])
 }
 
 /** Draw fitted labels; the rows in `lit` (the halo's) take their lines' lit colours. */
-export function drawLabels(ctx: CanvasRenderingContext2D, items: PreparedLabel[], alpha = 1, lit?: ReadonlySet<number>): void {
+export function drawLabels(ctx: CanvasRenderingContext2D, items: PreparedLabel[], alpha = 1, lit?: ReadonlySet<number>, shade?: Shade): void {
   ctx.save();
   ctx.textBaseline = "alphabetic";
   for (const it of items) {
-    const a = it.alpha * alpha;
+    const a = it.alpha * alpha * (shade?.(it.row ?? HIT_ROOT) ?? 1);
     if (a <= 0) continue;
     ctx.save();
     ctx.globalAlpha = a;

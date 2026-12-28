@@ -72,6 +72,8 @@ export interface TextItem {
   /** a header: the size goes right after the name */
   sub?: { text: string; font: string; color: string };
   alpha: number;
+  /** the row it is on (HIT_ROOT: the zoom root's) */
+  row?: number;
 }
 
 export interface TagItem {
@@ -84,6 +86,7 @@ export interface TagItem {
   badge?: ChangeBadge;
   /** `x` is the badge's right edge */
   right?: boolean;
+  row?: number;
 }
 
 export interface PaintOptions {
@@ -303,7 +306,7 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
       const badge = mark && w >= (badgeRoom(mark) + 70) * dpr ? mark : null;
       const tagRoom = f.tag[i] ? 22 * dpr : 5 * dpr;
       const right = tagRoom + (badge ? badgeRoom(badge) * dpr : 0);
-      if (badge) tags.push({ x: x + w - tagRoom, y: y + bw + (headerH - 15 * dpr) / 2, tag: 0, alpha, badge, right: true });
+      if (badge) tags.push({ x: x + w - tagRoom, y: y + bw + (headerH - 15 * dpr) / 2, tag: 0, alpha, badge, right: true, row: i });
       const title: TextItem = {
         x: x + 6 * dpr,
         y: y + bw + 13 * dpr,
@@ -317,9 +320,10 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
           color: lit ? T.halo.sub : lvl.headerSub,
         },
         alpha,
+        row: i,
       };
       texts.push(place ? withIcon(title, place.icon, placeColor(place.tone), fsc * dpr) : title);
-      if (f.tag[i] && w >= 22 * dpr) tags.push({ x: x + w - 18 * dpr, y: y + 2 * dpr, tag: f.tag[i]!, alpha });
+      if (f.tag[i] && w >= 22 * dpr) tags.push({ x: x + w - 18 * dpr, y: y + 2 * dpr, tag: f.tag[i]!, alpha, row: i });
       continue;
     }
 
@@ -412,6 +416,7 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
         color: text,
         maxWidth: w - 6 * dpr - right,
         alpha,
+        row: i,
       };
       texts.push(place ? withIcon(title, place.icon, place.hollow ? placeColor(place.tone) : text, fsc * dpr) : title);
       const sizeLine = lbl & Label.SIZE || (kind >= Kind.SMALL && cw >= 42 && ch >= 31);
@@ -424,13 +429,14 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
           color: sub,
           maxWidth: w - 11 * dpr,
           alpha,
+          row: i,
         });
       }
     }
-    if (f.tag[i] && w >= 22 * dpr && h >= 18 * dpr) tags.push({ x: x + w - 18 * dpr, y: y + 4 * dpr, tag: f.tag[i]!, alpha });
+    if (f.tag[i] && w >= 22 * dpr && h >= 18 * dpr) tags.push({ x: x + w - 18 * dpr, y: y + 4 * dpr, tag: f.tag[i]!, alpha, row: i });
     // 「新增」 / 「已删除」 / 「搬走」 / 「搬来」 on blocks of at least 70 × 40 (UI-W6-16, W6 待定 7)
     const badge = rowBadge(f.dstat, i, f.parent[i]!);
-    if (badge && cw >= 70 && ch >= 40) tags.push({ x: x + 6 * dpr, y: y + h - 21 * dpr, tag: 0, alpha, badge });
+    if (badge && cw >= 70 && ch >= 40) tags.push({ x: x + 6 * dpr, y: y + h - 21 * dpr, tag: 0, alpha, badge, row: i });
   }
 
   // state layers: hover inset, then the selection on top (UI-TM-28, UI-TM-30)

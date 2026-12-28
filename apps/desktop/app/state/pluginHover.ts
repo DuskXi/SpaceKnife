@@ -109,7 +109,7 @@ function words(h: PluginHover, name: string): string {
 /** Which one it is, in a block that isn't it: with how deep, when that is why it has none itself. */
 function label(i: PluginHover["inside"][number], levels: number): string | undefined {
   if (!i.name) return undefined;
-  const it = `${i.name} ${fmtSize(i.size)}`;
+  const it = `${i.name} · ${fmtSize(i.size)}`; // (the name gives way where there is little room)
   return i.level > levels ? t("{it}（在第 {level} 层，现在显示 {levels} 层）", { it, level: i.level, levels }) : it;
 }
 
