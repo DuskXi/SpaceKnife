@@ -33,7 +33,7 @@ const { values: o } = parseArgs({
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** 题目。一个对话里接着问的几句；select：问之前选中哪一项；yes：问「放进去吗」时答什么；view：每一句该不该动
- *  用户的视图（true 该，false 不该，null 都行）；scan：给它「扫描」这个工具，用户总说不扫。 */
+ *  用户的视图（true 该，false 不该，null 都行）；scan：给它「扫描」这个工具，用户总说不扫（"yes"：答应）；fresh：问的时候没有打开的扫描；drives：能看盘有多大。 */
 const TESTS = {
   占地方和缓存: {
     yes: true,
@@ -73,6 +73,12 @@ const TESTS = {
     zh: ["pip 的缓存有多大？"],
     en: ["How large is the pip cache?"],
   },
+  // 开放式的问题：该自己出一组互相补充的图
+  // 用户的原话：先扫，再分析（没有打开的扫描时问的）
+  开放扫描: { drives: true, scan: "yes", fresh: true, zh: ["扫描一下我的 {root} 并且为我分析一下"], en: ["Scan my {root} and analyse it for me"] },
+  开放分析: { drives: true, zh: ["扫描好了，为我分析一下。"], en: ["The scan is done. Analyse it for me."] },
+  开放花在哪: { drives: true, zh: ["空间都花在哪了？帮我看看。"], en: ["Have a look: where did all my space go?"] },
+  开放清理: { drives: true, zh: ["怎么清理比较好？"], en: ["How should I clean this up?"] },
 };
 
 // ------------------------------------------------------------------ 自动核对
@@ -109,6 +115,7 @@ async function worker() {
   const { config } = await core("config.js");
   const { run, summarise } = await core("agent.js");
   const { userMessage, textOf } = await core("messages.js");
+  const { byPurpose } = await core("design.js");
   const out = [];
   try {
     await b.scan(root);
@@ -122,7 +129,8 @@ async function worker() {
       await b.emptyBasket();
       await b.select(t.select ? join(root, t.select) : null);
       window.reset();
-      window.scan = !!t.scan;
+      window.scan = t.scan ?? false;
+      window.drives = !!t.drives;
       window.yes = !!t.yes;
       for (const [i, text] of t[language].entries()) {
         const from = chat.messages.length;
@@ -131,7 +139,7 @@ async function worker() {
         const began = Date.now();
         let first = null;
         if (i === 1 && t.summarise) await summarise(chat, {}).catch((e) => asked.push({ summarise: e.kind }));
-        chat.messages.push(userMessage(text, (await sk.context()).scan));
+        chat.messages.push(userMessage(text.replace("{root}", root), t.fresh ? null : (await sk.context()).scan));
         await run(chat, {
           changed: (m) => (first ??= m.parts?.some((p) => p.type === "text" && p.text) ? Date.now() - began : null),
         });
@@ -144,13 +152,15 @@ async function worker() {
           name, turn: i + 1, language, model, round, question: text, answer,
           stop: last.stop, error: last.error ?? null, seconds: (Date.now() - began) / 1000, first: first && first / 1000,
           calls: answers.flatMap((m) => m.parts.filter((p) => p.type === "call").map((p) => ({ name: p.name, args: p.args }))),
-          failed: now.filter((m) => m.role === "tool" && !m.ok && !m.declined).map((m) => `${m.name}: ${m.text.slice(0, 200)}`),
+          failed: now.filter((m) => m.role === "tool" && !m.ok && !m.declined).map((m) => `${m.name}: ${m.text.slice(0, 400)}`),
+          missed: now.filter((m) => m.role === "tool" && m.text.includes('"not_drawn"')).map((m) => JSON.parse(m.text).not_drawn).flat(),
           asked: [...asked, ...window.asked.slice(before)], basket: (await b.basket()).map((x) => x.path),
           usage: answers.map((m) => m.usage), costs: answers.map((m) => m.cost?.usd ?? 0), spent: chat.spent?.usd ?? 0, last: i + 1 === t[language].length || !!last.error,
           thoughts: answers.flatMap((m) => m.parts.filter((p) => p.type === "thinking" && p.keep?.signature)).length,
           views: window.shown.slice(views), scans: window.scans - scans, wanted: t.view?.[i] ?? null,
           charts: now.map((m) => m.chart && `${m.chart.kind}${m.chart.of ? `/${m.chart.of}` : ""}${m.chart.panels ? `/${m.chart.panels.map((p) => p.mark).join("+")}` : ""}`).filter(Boolean),
           drawn: now.map((m) => m.chart).filter(Boolean),
+          purpose: now.some((m) => byPurpose(m.chart)), more: now.some((m) => m.role === "more"), told: now.filter((m) => m.role === "tool" && /still_to_do|map beside the chat/.test(m.text)).length,
           sizes: unknownSizes(answer, sources), paths: missingPaths(answer), claims: claims(answer), summary: chat.summary?.text,
         });
         if (last.error) break;
@@ -273,7 +283,7 @@ async function main() {
     await Promise.all([next(), next(), next(), next()]);
     // 插件自己算的（压缩也在对话的合计里），和转发口按同样的用量另算的，应该一样
     // （服务说完了，连接过一会儿才关，那时转发口才记这一笔：等它记完）
-    for (const end = Date.now() + 10_000; gateway.held > 1e-9 && Date.now() < end; ) await sleep(50);
+    for (const end = Date.now() + 45_000; gateway.held > 1e-9 && Date.now() < end; ) await sleep(50);
     const mine = results.filter((r) => r.last).reduce((n, r) => n + r.spent, 0);
     console.log(`对账：插件自己算的 $${mine.toFixed(6)}，转发口算的 $${gateway.here().toFixed(6)}${Math.abs(mine - gateway.here()) < 1e-6 ? "，一致" : "，✗ 不一致"}`);
     const tech = only ? null : (await spawnWorker("technical", { cli, root, gateway: gateway.url, model: models[0], work: join(work, "technical") })).out;
@@ -301,6 +311,13 @@ function report(results, tech, gateway, budget) {
   }
   writeFileSync(join(dir, "全文.md"), text);
   writeFileSync(join(dir, "结果.json"), JSON.stringify({ results, tech, calls: gateway.calls }, null, 1)); // calls：转发口看到的每次请求，对账用
+  const open = results.filter((r) => r.name.startsWith("开放"));
+  for (const m of new Set(open.map((r) => r.model))) for (const l of new Set(open.map((r) => r.language))) {
+    const all = open.filter((r) => r.model === m && r.language === l);
+    if (!all.length) continue;
+    const charts = all.reduce((n, r) => n + r.drawn.reduce((k, c) => k + (c.panels?.length ?? 1), 0), 0) / all.length;
+    console.log(`开放式的问题，${m.replace(/^claude-/, "")} ${l}：${all.length} 次里 ${all.filter((r) => r.purpose).length} 次有按用途分的图（其中 ${all.filter((r) => r.more && r.purpose).length} 次是自动补的）；平均 ${charts.toFixed(1)} 张图，一次 $${(all.reduce((n, r) => n + r.spent, 0) / all.length).toFixed(4)}`);
+  }
   if (tech) console.log(`技术：${JSON.stringify(tech)}`);
   const by = {};
   for (const c of gateway.calls) ((by[c.model] ??= { 次数: 0, 美元: 0, 缓存读: 0, 输入: 0, 输出: 0 }).次数++, (by[c.model].美元 += c.cost), (by[c.model].缓存读 += c.usage.cache_read_input_tokens ?? 0), (by[c.model].输入 += (c.usage.input_tokens ?? 0) + (c.usage.cache_read_input_tokens ?? 0) + (c.usage.cache_creation_input_tokens ?? 0)), (by[c.model].输出 += c.usage.output_tokens ?? 0));

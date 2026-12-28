@@ -2,10 +2,10 @@
 // asked for: one hue from strong to pale, the program's colours for kinds of files, stripes for what
 // the model only estimates. Every number also stands in rows of text, which are the chart's table.
 
-import { amount, cutOf, fromOf, linesOfPanel, madeBy, sound, trueOf } from "../core/design.js";
+import { amount, cutOf, freed, fromOf, linesOfPanel, madeBy, nameOfPanel, sound, telling, trueOf } from "../core/design.js";
 import { partly } from "../core/doubt.js";
 import { CLASS_NAMES } from "../core/charts.js";
-import { count, size, t } from "../core/i18n.js";
+import { count, isEnglish, size, t } from "../core/i18n.js";
 import { linkUp, tint, rowsOf } from "./chart.js";
 import { h, icon, pathLink, visible } from "./dom.js";
 import { opinion, sign } from "./markdown.js";
@@ -73,9 +73,29 @@ function overTime(p, lines) {
   const svg = draw("svg", { viewBox: "0 0 100 100", preserveAspectRatio: "none", "aria-hidden": "true" });
   if (p.mark === "area") svg.append(draw("polygon", { class: "fill", points: `${points.join(" ")} ${100 * at(n - 1)},100 ${100 * at(0)},100` }));
   svg.append(draw("polyline", { class: "line", points: points.join(" "), "vector-effect": "non-scaling-stroke" }));
-  const label = (v) => (p.measure === "files" ? String(v) : size(v));
-  // what is said at a point stands above the plot, clear of the line, with a thin one down to it; two
-  // that are close stand one above the other
+  const said = above(p, at, (r) => pct(1 - up(r.value)));
+  return h(
+    "div",
+    { class: "plot plot-over", "aria-hidden": "true", style: said.style },
+    grid(p, marks, up),
+    svg,
+    p.rows.map((r, i) =>
+      h("span", { class: `slot ${r.on || r.say ? "strong" : ""}`, "data-i": i, "data-tip": tip(r.name, lines[i].value, r.say), style: `left:${pct(i / n)};width:${pct(1 / n)}` }, h("span", { class: "dot", style: `top:${pct(up(r.value))}` }))),
+    said.view,
+    ends(p, at),
+  );
+}
+
+const grid = (p, marks, up) => marks.map((v) => h("span", { class: "grid", style: `top:${pct(up(v))}` }, h("span", null, p.measure === "files" ? count(v) : size(v))));
+/** The names of the first, the middle and the last. */
+const ends = (p, at) => {
+  const n = p.rows.length;
+  return h("span", { class: "ends" }, [0, Math.floor((n - 1) / 2), n - 1].filter((x, i, a) => a.indexOf(x) === i).map((i) => h("span", { style: `left:${pct(at(i))}`, class: i === 0 ? "first" : i === n - 1 ? "last" : "" }, p.rows[i].name)));
+};
+
+/** What is said at a point stands above the plot, clear of the marks, with a thin line down to it; two
+ *  that are close stand one above the other. `foot`: how far above the bottom that line ends. */
+function above(p, at, foot) {
   const said = p.rows.map((r, i) => ({ r, i })).filter((x) => x.r.say);
   let [before, floor] = [-Infinity, 0];
   for (const x of said) {
@@ -83,15 +103,99 @@ function overTime(p, lines) {
     [x.floor, before] = [floor, at(x.i)];
   }
   const floors = said.length ? 1 + Math.max(...said.map((x) => x.floor)) : 0;
+  return {
+    style: floors ? `margin-top:${14 + 18 * floors}px` : null,
+    view: said.map(({ r, i, floor: k }) => [h("span", { class: "lead", style: `left:${pct(at(i))};top:${-14 - 18 * k}px;bottom:${foot(r)}` }), h("span", { class: `label above ${at(i) > 0.5 ? "left" : ""}`, style: `${at(i) > 0.5 ? "right" : "left"}:${pct(at(i) > 0.5 ? 1 - at(i) : at(i))};top:${-20 - 18 * k}px` }, visible(r.say))]),
+  };
+}
+
+/** Columns side by side: sizes, ages, or time. A few have their number on them, many a scale. */
+const LEAST = ["<1M", "<10M", "<100M", "<1G", "<10G", "<100G", "100G+"];
+function columns(p, lines) {
+  const n = p.rows.length;
+  const few = n <= 8;
+  const most = Math.max(1, ...p.rows.map((r) => r.value));
+  const marks = few ? [] : ticks(most, p.measure === "files");
+  const top = Math.max(most, marks.at(-1) ?? most);
+  const at = (i) => (i + 0.5) / n;
+  const said = above(p, at, (r) => `calc(${pct(r.value / top)} + ${few ? 15 : 2}px)`);
+  const below = (r) => (p.axis === "bins" ? LEAST[r.id] : p.axis === "span" ? SPANS[r.id]() : r.name);
   return h(
     "div",
-    { class: "plot plot-over", "aria-hidden": "true", style: floors ? `margin-top:${14 + 18 * floors}px` : null },
-    marks.map((v) => h("span", { class: "grid", style: `top:${pct(up(v))}` }, h("span", null, label(v)))),
-    svg,
-    p.rows.map((r, i) =>
-      h("span", { class: `slot ${r.on || r.say ? "strong" : ""}`, "data-i": i, "data-tip": tip(r.name, lines[i].value, r.say), style: `left:${pct(i / n)};width:${pct(1 / n)}` }, h("span", { class: "dot", style: `top:${pct(up(r.value))}` }))),
-    said.map(({ r, i, floor: k }) => [h("span", { class: "lead", style: `left:${pct(at(i))};top:${-14 - 18 * k}px;bottom:${pct(1 - up(r.value))}` }), h("span", { class: `label above ${at(i) > 0.5 ? "left" : ""}`, style: `${at(i) > 0.5 ? "right" : "left"}:${pct(at(i) > 0.5 ? 1 - at(i) : at(i))};top:${-20 - 18 * k}px` }, visible(r.say))]),
-    h("span", { class: "ends" }, [0, Math.floor((n - 1) / 2), n - 1].filter((x, i, a) => a.indexOf(x) === i).map((i) => h("span", { style: `left:${pct(at(i))}`, class: i === 0 ? "first" : i === n - 1 ? "last" : "" }, p.rows[i].name))),
+    { class: `plot plot-columns ${few ? "few" : ""}`, "aria-hidden": "true", style: said.style },
+    grid(p, marks, (v) => 1 - v / top),
+    p.rows.map((r, i) => h("span", { class: `slot ${dim(p, r) ? "dim" : ""}`, "data-i": i, "data-tip": tip(r.name, lines[i].value, lines[i].share, r.say), style: `left:${pct(i / n)};width:${pct(1 / n)}` }, h("span", { class: "column", style: `height:${r.value ? `max(2px, ${pct(r.value / top)})` : 0}` }, few && h("span", { class: "worth" }, brief(p, r.value))), few && h("span", { class: "under" }, below(r)))),
+    said.view,
+    !few && ends(p, at),
+  );
+}
+
+/** How strong a part of the most is, in percent: the words on it stay readable. */
+const shade = (x) => Math.round(12 + 40 * Math.sqrt(x));
+
+/** Months in a table of years, or days in one of weeks: the more was last changed then, the stronger. */
+function calendar(p, lines, title) {
+  const days = p.unit === "day";
+  const most = Math.max(1, ...p.rows.map((r) => r.value));
+  const table = new Map(); // what a line of it is called → its cells
+  for (const [i, r] of p.rows.entries()) {
+    const [y, m, d] = r.name.split("-").map(Number);
+    const k = days ? (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7 : m - 1;
+    const key = days ? new Date(Date.UTC(y, m - 1, d - k)).toISOString().slice(5, 10) : String(y);
+    if (!table.has(key)) table.set(key, new Array(days ? 7 : 12).fill(null));
+    table.get(key)[k] = i;
+  }
+  // (the first of January 2024 was a Monday)
+  const heads = days ? Array.from({ length: 7 }, (_, k) => new Intl.DateTimeFormat(isEnglish() ? "en" : "zh-CN", { weekday: "narrow", timeZone: "UTC" }).format(Date.UTC(2024, 0, 1 + k))) : Array.from({ length: 12 }, (_, k) => String(k + 1));
+  const cell = (i) => {
+    if (i === null) return h("td", { class: "none" });
+    const r = p.rows[i];
+    return h("td", { "data-i": i, class: `${r.value ? "" : "zero"} ${r.on || r.say ? "strong" : ""}`, "data-tip": tip(r.name, lines[i].value, lines[i].share, r.say), "aria-label": `${r.name} ${lines[i].value}`, style: `--part:${shade(r.value / most)}%` }, days && h("span", { class: "day" }, String(Number(r.name.slice(8)))), h("span", { class: "much" }, r.value ? brief(p, r.value) : ""));
+  };
+  return [
+    h("div", { class: `table heat calendar ${days ? "days" : "months"}`, tabindex: "0", role: "region", "aria-label": title }, h("table", null, h("thead", null, h("tr", null, h("td", null), heads.map((x) => h("th", { scope: "col" }, x)))), h("tbody", null, [...table].map(([name, cells]) => h("tr", null, h("th", { scope: "row" }, name), cells.map(cell)))))),
+    h("p", { class: "scale muted", "aria-hidden": "true" }, t("少"), [0, 0.1, 0.35, 0.65, 1].map((x) => h("span", { class: x ? "" : "zero", style: `--part:${shade(x)}%` })), t("多")),
+  ];
+}
+
+/** From each row to the kinds of files in it: as thick as there is of it. */
+function flow(p, lines, reveal, marked) {
+  const [HIGH, ROOM, GAP] = [150, 28, 5];
+  const all = p.rows.reduce((n, r) => n + r.cells.reduce((m, v) => m + v, 0), 0) || 1;
+  // (a small one still has room for its name, and stays as thin as it is)
+  const stack = (values) => {
+    let y = 0;
+    return values.map((v) => {
+      const at = { y, h: (v / all) * HIGH };
+      y += Math.max(at.h, ROOM) + GAP;
+      return at;
+    });
+  };
+  const arrive = p.columns.map((_, k) => p.rows.reduce((n, r) => n + r.cells[k], 0));
+  const [left, right] = [stack(p.rows.map((r) => r.cells.reduce((n, v) => n + v, 0))), stack(arrive)];
+  const height = Math.max(...[left.at(-1), right.at(-1)].map((x) => x.y + Math.max(x.h, ROOM)));
+  const ink = (k) => (p.cols[k].class ? ofKind(p.cols[k].class) : "var(--rest)");
+  const svg = draw("svg", { viewBox: `0 0 100 ${height}`, preserveAspectRatio: "none", "aria-hidden": "true" });
+  const landed = right.map((x) => x.y);
+  for (const [i, r] of p.rows.entries()) {
+    let from = left[i].y;
+    for (const [k, v] of r.cells.entries()) {
+      if (!v) continue;
+      const [thick, to] = [(v / all) * HIGH, landed[k]];
+      const band = draw("path", { class: `band ${dim(p, r) ? "dim" : ""}`, d: `M0,${from} C50,${from} 50,${to} 100,${to} L100,${to + thick} C50,${to + thick} 50,${from + thick} 0,${from + thick} Z`, "data-i": i, "data-k": k, "data-tip": tip(`${r.name} → ${p.columns[k]}`, amount(p, v)) });
+      band.style.fill = ink(k);
+      svg.append(band);
+      from += thick;
+      landed[k] += thick;
+    }
+  }
+  const node = (x, colour) => h("span", { class: "node", style: `top:${x.y}px;height:${Math.max(1, x.h)}px;background:${colour}` });
+  return h(
+    "div",
+    { class: "plot plot-flow", style: `height:${height}px` },
+    h("div", { class: "side" }, p.rows.map((r, i) => h("div", { class: `stop ${dim(p, r) ? "dim" : ""}`, "data-i": i, style: `top:${left[i].y}px` }, h("span", { class: "called" }, r.path ? pathLink(r.name, `${t("在视图里定位")}\n${visible(r.path)}`, () => reveal(r.path, r.scan), {}, false) : h("bdi", null, visible(r.name)), marked(r)), h("span", { class: "muted" }, lines[i].value)))),
+    h("div", null, svg, h("div", { class: "nodes" }, left.map((x) => node(x, "var(--muted)"))), h("div", { class: "nodes right" }, right.map((x, k) => node(x, ink(k))))),
+    h("div", { class: "side" }, p.columns.map((name, k) => h("div", { class: "stop", "data-k": k, style: `top:${right[k].y}px` }, h("span", { class: "called" }, name), h("span", { class: "muted" }, amount(p, arrive[k]))))),
   );
 }
 
@@ -111,7 +215,7 @@ function dots(p, lines, reveal) {
   return h(
     "div",
     { class: "plot plot-dots", "aria-hidden": "true" },
-    marks.slice(-4).map((v) => h("span", { class: "grid", style: `top:${pct(up(v))}` }, h("span", null, size(v)))),
+    grid({ measure: "size" }, marks.slice(-4), up),
     // the small ones on top, or a large one hides them
     p.rows.map((r, i) => h("span", { class: `spot ${dim(p, r) ? "dim" : ""}`, "data-i": i, "data-tip": tip(r.name, lines[i].value, new Date(r.at * 1000).toISOString().slice(0, 10)), style: `left:${pct(across(r.at))};top:${pct(up(r.value))}`, onclick: () => r.path && reveal(r.path, r.scan) }, r.say && h("span", { class: `label ${across(r.at) > 0.5 ? "left" : ""}` }, visible(r.say)))),
     h("span", { class: "ends" }, h("span", { class: "first", style: "left:0" }, day(from)), h("span", { class: "last", style: "left:100%" }, day(to))),
@@ -122,8 +226,7 @@ const ofKind = (id) => `var(--class-${id}, var(--class-other))`;
 const legend = (kinds) => h("p", { class: "kinds muted" }, kinds.map((id) => h("span", null, h("span", { class: "swatch", "aria-hidden": "true", style: `background:${ofKind(id)}` }), CLASS_NAMES[id]?.() ?? id)));
 
 function tree(p, lines, reveal) {
-  const all = lines.map((l) => (l.row ? l.row.value : p.rest.value));
-  const boxes = squares(all, 320, 170);
+  const boxes = squares(lines.map((l) => l.bytes), 320, 170);
   return h(
     "div",
     { class: "plot plot-tree", "aria-hidden": "true" },
@@ -140,9 +243,9 @@ function tree(p, lines, reveal) {
   );
 }
 
-/** `12.3G`: a size for a small cell. */
 /** The spans of time in the head of a narrow column. */
 const SPANS = [() => t("<30 天"), () => t("<半年"), () => t("<1 年"), () => t("<2 年"), () => t("<5 年"), () => t("5 年+")];
+/** `12.3G`: a size for a small cell. */
 const brief = (p, v) => (p.measure === "files" ? (v >= 1000 ? `${(v / 1000).toFixed(v < 1e4 ? 1 : 0)}k` : String(v)) : v < 1024 ? (v ? "<1K" : "") : size(v).replace(/^(\d\d+)\.\d/, "$1").replace(/ (.)B$/, "$1"));
 
 function heat(p, lines, reveal, marked, title) {
@@ -161,7 +264,7 @@ function heat(p, lines, reveal, marked, title) {
           h(
             "tr",
             { "data-i": i },
-            h("th", { scope: "row", title: visible(r.path) }, h("button", { type: "button", class: "link", onclick: () => reveal(r.path, r.scan) }, h("bdi", null, visible(r.name))), marked(r)),
+            h("th", { scope: "row", title: visible(r.path ?? r.name) }, r.path ? h("button", { type: "button", class: "link", onclick: () => reveal(r.path, r.scan) }, h("bdi", null, visible(r.name))) : h("bdi", null, visible(r.name)), marked(r), trueOf(r) && h("small", { class: "muted", title: visible(trueOf(r)) }, visible(trueOf(r)))),
             r.cells.map((v, k) => h("td", { "data-tip": tip(r.name, p.columns[k], amount(p, v)), "aria-label": amount(p, v), style: `--part:${Math.round(48 * Math.sqrt(v / most))}%` }, brief(p, v))),
           ),
         ),
@@ -194,25 +297,33 @@ function panelView(c, p, reveal, marks) {
   const marked = (r) => (r?.stand ? null : worst(r) ? sign(worst(r), true) : c.unsure && r?.members && r.count > r.members.length && sign({ cleanup: "unchecked" }, true));
   const some = p.rows.some((r) => r.on);
   // (one that stands out has the full colour, the others together the pale end)
-  const colours = lines.map((l, i) => (!l.row ? "var(--rest)" : some ? (l.row.on ? "var(--accent)" : tint(0.25 * (1 - i / Math.max(1, n - 1)))) : l.row.id && p.axis !== "span" && Number.isNaN(Number(l.row.id)) ? `var(--class-${l.row.id}, var(--class-other))` : tint(p.axis === "span" ? i / Math.max(1, n - 1) : 1 - i / Math.max(1, n - 1))));
-  const title = visible(p.title || c.title);
-  const swatches = p.mark === "strip" ? colours : p.kinds ? lines.map((l) => (l.row ? ofKind(l.row.kind) : "var(--rest)")) : null;
-  const shown = p.mark === "scatter" ? lines.slice(0, 12) : lines;
+  const own = p.rows.filter((r) => !r.away).length;
+  const colours = lines.map((l, i) => (l.what === "free" ? "var(--free)" : !l.row ? "var(--rest)" : l.row.away ? "var(--class-image)" : p.mark === "capacity" && !some ? tint(1 - i / Math.max(1, own - 1)) : some ? (l.row.on ? "var(--accent)" : tint(0.25 * (1 - i / Math.max(1, n - 1)))) : l.row.id && !p.axis ? `var(--class-${l.row.id}, var(--class-other))` : tint(p.axis ? i / Math.max(1, n - 1) : 1 - i / Math.max(1, n - 1))));
+  const title = visible(c.panels.length > 1 ? nameOfPanel(p) : c.title);
+  const swatches = ["strip", "capacity"].includes(p.mark) ? colours : p.kinds ? lines.map((l) => (l.row ? ofKind(l.row.kind) : "var(--rest)")) : null;
+  const few = telling(p, 12).map((l) => ({ ...l, i: p.rows.indexOf(l.row) }));
+  const shown = p.mark !== "capacity" && few.length < lines.length ? few : lines;
   const table = () =>
-    rowsOf(shown.map((l) => ({ ...l, path: l.row?.path, scan: l.row?.scan ?? c.scan, note: l.row?.note ?? (l.row && whatIs(l.row, marks, c, reveal)), on: l.row?.on, after: [marked(l.row), say(l.row)], bar: ["bars", "waterfall"].includes(p.mark) && barOf(p, l.row) })), { title, change: p.measure === "change", share: lines.some((l) => l.share), colours: swatches, reveal });
-  const numbers = () => h("details", { class: "numbers" }, h("summary", null, icon("right", 12), t("看数字")), table(), lines.length > shown.length && h("p", { class: "muted small" }, t("只列出最大的 {n} 个，图上有 {m} 个点。", { n: shown.length, m: lines.length })));
+    rowsOf(shown.map((l) => ({ ...l, path: l.row?.path, scan: l.row?.scan ?? c.scan, note: l.row?.note ?? (l.row && whatIs(l.row, marks, c, reveal)), on: l.row?.on, called: l.row?.named, after: [marked(l.row), say(l.row)], bar: ["bars", "waterfall"].includes(p.mark) && barOf(p, l.row) })), { title, change: p.measure === "change", share: lines.some((l) => l.share), colours: swatches, reveal });
+  const numbers = () => h("details", { class: "numbers" }, h("summary", null, icon("right", 12), t("看数字")), table(), lines.length > shown.length && h("p", { class: "muted small" }, t("只列出最大的 {n} 个，一共 {m} 个。", { n: shown.length, m: lines.length })));
+  const strip = () => h("div", { class: "strip", "aria-hidden": "true" }, lines.map((l, i) => l.bytes > 0 && h("span", { "data-i": i, class: l.what === "free" ? "free" : null, "data-tip": tip(l.name, l.value, l.share), style: `flex:${l.bytes} 1 0;--ink:${colours[i]}` })));
   const graphic = {
-    strip: () => [h("div", { class: "strip", "aria-hidden": "true" }, lines.map((l, i) => h("span", { "data-i": i, class: l.row?.est ? "est" : null, "data-tip": tip(l.name, l.value, l.share), style: `flex:${l.row ? l.row.value : p.rest.value} 1 0;--ink:${colours[i]}` }))), table()],
+    strip: () => [strip(), table()],
+    capacity: () => [strip(), table(), freed(p) != null && h("p", { class: "muted small" }, t("能清理的都清掉的话，空着的大约是 {size}。", { size: amount(p, freed(p)) }))],
+    histogram: () => [columns(p, lines), numbers()],
+    calendar: () => [calendar(p, lines, title), numbers()],
+    // (what a name of the model's stands for is seen at once)
+    flow: () => [flow(p, lines, reveal, marked), p.rows.some((r) => trueOf(r)) && table(), h("details", { class: "numbers" }, h("summary", null, icon("right", 12), t("看数字")), heat(p, lines, reveal, () => null, title))],
     bars: () => table(),
     waterfall: () => table(),
     line: () => [overTime(p, lines), numbers()],
     area: () => [overTime(p, lines), numbers()],
     scatter: () => [dots(p, lines, reveal), numbers()],
-    tree: () => [tree(p, lines, reveal), p.kinds && legend(p.kinds), lines.length > 8 ? numbers() : table()],
+    tree: () => [tree(p, lines, reveal), p.kinds && legend(p.kinds), lines.length > 8 && !p.rows.some((r) => trueOf(r)) ? numbers() : table()],
     heat: () => heat(p, lines, reveal, marked, title),
   }[p.mark];
   // (one panel alone: that stands in the caption)
-  return h("section", { class: "panel" }, c.panels.length > 1 && h("div", { class: "head" }, h("span", { class: "strong" }, p.title ? title : ""), h("span", { class: "muted" }, wholeOf(p))), fromOf(p) && h("p", { class: "muted source" }, visible(fromOf(p))), graphic(), cutOf(p) && h("p", { class: "muted small" }, cutOf(p)));
+  return h("section", { class: "panel" }, c.panels.length > 1 && h("div", { class: "head" }, h("span", { class: "strong" }, title), h("span", { class: "muted" }, wholeOf(p))), fromOf(p) && h("p", { class: "muted source", title: visible(fromOf(p)) }, visible(fromOf(p, p === c.panels[0] ? null : c.panels[0].from.at(-1)?.path))), graphic(), cutOf(p) && h("p", { class: "muted small" }, cutOf(p)));
 }
 
 /** What a row really is, beside the name the model gave it: of a group all that is in it, those with a
@@ -232,7 +343,8 @@ function whatIs(r, marks, c, reveal) {
 
 /** The whole of a panel, in words; "" where a sum says nothing. */
 function wholeOf(p) {
-  if (p.total == null || ["scatter", "heat", "waterfall"].includes(p.mark) || (p.rows.length < 2 && !p.rest)) return "";
+  if (p.total == null || ["scatter", "heat", "waterfall"].includes(p.mark) || (p.rows.length < 2 && !p.rest && !p.free)) return "";
+  if (p.mark === "capacity") return t("共 {size}", { size: amount(p, p.total) });
   return p.measure === "change" ? amount(p, p.total) : t("合计 {size}", { size: amount(p, p.total) });
 }
 

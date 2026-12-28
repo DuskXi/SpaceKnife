@@ -2,6 +2,7 @@
 // 工具时用它的说明。「扫描」只在要的时候给，用户总说不扫，不会真的去扫。放进删除篮之前程序的询问也由它答（yes）。
 
 import { existsSync } from "node:fs";
+import { parse } from "node:path";
 
 const SHOW = {
   name: "show",
@@ -26,11 +27,13 @@ const SHOW = {
 const SCAN = { name: "scan", title: "Scan", description: "Scan folders or drives. Large ones are first shown to the user, who may decline.", input_schema: { type: "object", required: ["paths"], properties: { paths: { type: "array", items: { type: "string" }, description: "Absolute paths" } } } };
 const DRIVES = { name: "list_drives", title: "List drives", description: "The drives of this computer: size, used and free space.", input_schema: { type: "object", properties: {} } };
 
+const GB = 2 ** 30;
+
 /** 包住全局的 `sk`；返回的对象记着现在屏幕上是什么（now）、要求切换的参数（shown）、要扫几次（scans）；`scan` 设成
- *  true 时模型有「扫描」。 */
+ *  true 时模型有「扫描」，用户总说不扫；设成 "yes" 时答应，`drives` 设成 true 时能看盘有多大（造的：假文件夹所在的那个盘 60 GB，还空 9 GB）。 */
 export function standIn(root) {
   const real = globalThis.sk;
-  const w = { scan: false, yes: false };
+  const w = { scan: false, drives: false, yes: false };
   w.reset = () => Object.assign(w, { shown: [], scans: 0, asked: [], now: { folder: root, visual: "treemap", depth: 4, colors: "type", filter: "" } });
   w.reset();
   const mine = {
@@ -51,8 +54,13 @@ export function standIn(root) {
       for (const [k, to] of [["visual", "visual"], ["depth", "depth"], ["colors", "colors"], ["filter", "filter"], ["point_at", "pointing_at"]]) if (a[k] !== undefined) (done.push(k), (w.now[to] = a[k]));
       return { done, not_done, on_screen: w.now };
     },
-    scan() {
+    async scan() {
       w.scans++;
+      // 「答应」的时候：给的就是已经扫好的那个假文件夹，不会真的去扫
+      if (w.scan === "yes") {
+        const { scans } = await real.tools.call("list_scans", {});
+        return real.tools.call("scan_status", { scan_id: scans[0].scan_id });
+      }
       throw Object.assign(new Error("The user was asked and said no to this scan. Don't ask for it again; the scans that are open can still be used (list_scans)."), { code: "DECLINED" });
     },
     stage_for_deletion(a, o) {
@@ -60,7 +68,7 @@ export function standIn(root) {
       if (!w.yes) throw Object.assign(new Error("The user was asked and said no: nothing was put into the Delete basket. Don't ask for it again."), { code: "DECLINED" });
       return real.tools.call("stage_for_deletion", a, o);
     },
-    list_drives: () => ({ drives: [{ path: "D:\\", label: "Data", total: 4e12, total_text: "3.6 TB", free: 1e12, free_text: "931 GB", used: 3e12, used_text: "2.7 TB", used_percent: 75 }] }),
+    list_drives: () => ({ drives: [{ path: parse(root).root, label: "Lenny", total: 60 * GB, total_text: "60.0 GB", free: 9 * GB, free_text: "9.0 GB", used: 51 * GB, used_text: "51.0 GB", used_percent: 85 }, { path: "D:\\", label: "Data", total: 4e12, total_text: "3.6 TB", free: 1e12, free_text: "931 GB", used: 3e12, used_text: "2.7 TB", used_percent: 75 }] }),
   };
   globalThis.sk = {
     ...real,
@@ -69,7 +77,7 @@ export function standIn(root) {
     tools: {
       async list() {
         const all = await real.tools.list();
-        return [...all.filter((t) => t.name === "stage_for_deletion" || !(t.name in mine)), all.find((t) => t.name === "show") ?? SHOW, ...(w.scan ? [SCAN, DRIVES] : [])];
+        return [...all.filter((t) => t.name === "stage_for_deletion" || !(t.name in mine)), all.find((t) => t.name === "show") ?? SHOW, ...(w.scan ? [SCAN] : []), ...(w.scan || w.drives ? [DRIVES] : [])];
       },
       call: async (name, args, o) => (name in mine ? mine[name](args, o) : real.tools.call(name, args, o)),
     },

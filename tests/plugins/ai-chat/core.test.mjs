@@ -27,6 +27,7 @@ const { toolsForModel } = await core("schema.js");
 const { heard } = await core("show.js");
 const quotes = await core("quotes.js");
 const designs = await core("design.js");
+const opens = await core("open.js");
 const disk = await import("./disk.mjs");
 const { gather } = await core("gather.js");
 const { systemPrompt } = await core("prompt.js");
@@ -530,7 +531,7 @@ const talk = (text = "问", view = { scan_id: "s1", folder: "C:\\" }) => ({ id: 
 const MODELS = { claude: "claude-test-5", gemini: "models/gemini-test" };
 for (const service of ["openai", "ollama", "claude", "gemini"]) {
   test(`${service}：查两次再回答，历史每次都完整`, async () => {
-    await use(service, MODELS[service]);
+    await use(service, MODELS[service], { charts: "model" }); // （不自己出图，免得多出几次请求）
     fake.answer = ({ turn }) => [{ thinking: "先看", text: "我看看。", calls: [{ name: "cleanup_candidates", args: { scan_id: "s1" } }] }, { calls: [{ name: "describe", args: { scan_id: "s1", path: "C:\\cache" } }, { name: "describe", args: { scan_id: "s1", path: "C:\\b" } }] }, { text: "可以清理 `C:\\cache`。" }][turn];
     const chat = talk("哪些缓存可以清理");
     const last = await go(chat);
@@ -605,7 +606,7 @@ const DRAWN = {
 };
 
 test("图里的数字都由插件自己问程序，模型写的不算", async () => {
-  await use("claude", MODELS.claude);
+  await use("claude", MODELS.claude, { charts: "model" });
   Object.assign(host.tools, DRAWN);
   // 模型连数字一起编，插件不看
   fake.answer = ({ turn }) => (turn ? { text: "`a` 占了一多半。" } : { calls: [{ name: "chart", args: { kind: "share", scan_id: "s1", path: "C:\\data", rows: [{ name: "编的", bytes: 1e12 }], total: 1e12 } }] });
@@ -674,12 +675,12 @@ test("不会用工具的模型也有图：插件先查好的，问清理就画�
 test("谁来画：在线的和自己机器上的大模型自己定，小的由插件画", () => {
   const at = (reach, cloud = false) => ({ reach, cloud });
   const who = (service, facts, limit, place) => charts_of({ service, model: "m" }, { tools: true, ...facts }, limit, place);
-  assert.equal(who("claude", {}, 1e6, at("public")), "model");
-  assert.equal(who("openai", {}, 128e3, at("public")), "model");
+  assert.equal(who("claude", {}, 1e6, at("public")), "eager");
+  assert.equal(who("openai", {}, 128e3, at("public")), "eager");
   assert.equal(who("openai", {}, 32768, at("loopback")), "auto");
   assert.equal(who("ollama", { billions: 8.2 }, 32768, at("loopback")), "auto");
-  assert.equal(who("ollama", { billions: 30.5 }, 32768, at("lan")), "model");
-  assert.equal(who("ollama", { billions: null }, 128e3, at("loopback", true)), "model");
+  assert.equal(who("ollama", { billions: 30.5 }, 32768, at("lan")), "eager");
+  assert.equal(who("ollama", { billions: null }, 128e3, at("loopback", true)), "eager");
   assert.equal(who("ollama", { billions: 30.5 }, 8192, at("loopback")), "auto");
   assert.equal(who("claude", { tools: false }, 1e6, at("public")), "auto");
 });
@@ -1466,6 +1467,63 @@ test("设计图表 · 时间、累计、散点、热力、瀑布：数字都从�
   near(p.rows.at(-2).end, all); // 一步步加减，正好走到现在
 });
 
+test("设计图表 · 大小分布、日历、流向、容量条：数字对得上，没画进来的写明", async () => {
+  Object.assign(host.tools, disk.tools);
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 2 ** 21, `${a} ${b}`);
+  const total = (p) => p.rows.reduce((n, r) => n + r.value, 0);
+  const all = disk.tools.describe.run({}).size_on_disk;
+  // 按文件大小：头尾没有的档去掉，中间空的留着
+  let [p] = (await drawn({ mark: "histogram", data: [{ from: "sizes" }] })).panels;
+  assert.deepEqual([p.axis, p.rows.map((r) => r.name)], ["bins", ["不到 1 MB", "1–10 MB", "10–100 MB", "100 MB–1 GB", "1–10 GB", "10–100 GB", "100 GB 以上"]]);
+  near(total(p), all);
+  assert.deepEqual([Math.round(p.rows.at(-1).value / GB), p.rows.at(-1).of], [131, { in: D, min: 100 * GB }]);
+  [p] = (await drawn({ mark: "histogram", data: [{ from: "sizes", query: "*.safetensors" }], measure: "files" })).panels;
+  assert.deepEqual(p.rows.map((r) => r.value), [4, 1]);
+  // 年和月：每格一个月，前面没有东西的年份不列
+  const before = host.calls.length;
+  [p] = (await drawn({ mark: "calendar", data: [{ from: "months" }] })).panels;
+  assert.ok(p.rows.every((r) => /^\d{4}-\d\d$/.test(r.name)) && p.rows[0].name === "2024-01" && p.rows.at(-1).name === "2026-12", p.rows[0].name);
+  near(total(p) + (p.undrawn ?? 0), all);
+  assert.ok(host.calls.length - before < 45, `问了 ${host.calls.length - before} 次`);
+  // 一个月里的每天；没说哪个月就是最近五周，从星期一开始，到今天为止
+  [p] = (await drawn({ mark: "calendar", data: [{ from: "days", month: "2026-07" }] }, "7 月攒下的")).panels;
+  assert.deepEqual([p.rows.length, p.rows[0].name, p.unit], [31, "2026-07-01", "day"]);
+  near(p.total + p.undrawn, all);
+  assert.match(designs.cutOf(p), /没有画进来的还有/);
+  [p] = (await drawn({ mark: "histogram", data: [{ from: "days" }] })).panels;
+  assert.deepEqual([p.rows.length, new Date(`${p.rows[0].name}T12:00`).getDay(), p.rows.at(-1).name], [29, 1, "2026-12-28"]);
+  await assert.rejects(drawn({ mark: "calendar", data: [{ from: "days", month: "2027-03" }] }), /still to come/);
+  await assert.rejects(drawn({ mark: "calendar", data: [{ from: "days", month: "7 月" }] }), /written like 2026-07/);
+  await assert.rejects(drawn({ mark: "bars", data: [{ from: "days" }] }), /days go into a calendar/);
+  await assert.rejects(drawn({ mark: "tree", data: [{ from: "sizes" }] }), /tree can't show sizes/);
+  // 流向：每行流出去的等于它的大小，用途由几个文件夹合成也行
+  [p] = (await drawn({ mark: "flow", data: [{ from: "total", name: "训练", paths: [`${D}\\runs`, `${D}\\envs`] }, { from: "total", path: `${D}\\datasets` }] })).panels;
+  for (const r of p.rows) near(r.cells.reduce((n, v) => n + v, 0), r.value);
+  assert.deepEqual([p.columns.length, p.cols.map((c) => c.class).sort(), designs.trueOf(p.rows[0])], [4, ["archive", "code", "data", "video"], "runs、envs"]);
+  await assert.rejects(drawn({ mark: "flow", data: [{ from: "total", path: `${D}\\runs` }, { from: "total", path: `${D}\\runs\\exp1` }] }), /would count twice/);
+  await assert.rejects(drawn({ mark: "flow", data: [{ from: "children" }], columns: "ages" }), /for ages use heat/);
+  // 容量条：几段加起来正好是整个盘；能清理的单列，算得出清掉以后空着多少
+  const c = await drawn({ mark: "capacity", data: [{ from: "total", path: `${D}\\models` }, { from: "cleanup" }] }, "清掉以后会空出 414 GB");
+  [p] = c.panels;
+  assert.deepEqual(designs.linesOfPanel(p).map((l) => [l.name, Math.round(l.bytes / GB), l.share]), [["models", 248, "25%"], ["其余用掉的", 338, "34%"], ["认得出、能清理的", 34, "3%"], ["还空着的", 380, "38%"]]);
+  near(designs.linesOfPanel(p).reduce((n, l) => n + l.bytes, 0), 1000 * GB);
+  assert.equal(Math.round(designs.freed(p) / GB), 414);
+  assert.match(designs.fromOf(p), /D:\\ 有多大、还空着多少，是画图时查的/);
+  await assert.rejects(drawn({ mark: "capacity", data: [{ from: "total", path: `${D}\\envs` }, { from: "cleanup" }] }), /must not be in another row/);
+  await assert.rejects(drawn({ mark: "capacity", data: [{ from: "children" }] }), /capacity takes totals and cleanup/);
+  await assert.rejects(drawn({ mark: "capacity", data: [{ from: "total" }] }, "还能腾出 900 GB"), /is no number of this chart/);
+  // 能清理的合成一行，起个名字：下面写着真的是哪些
+  [p] = (await drawn({ mark: "waterfall", data: [{ from: "total" }, { from: "cleanup", name: "能再生成的", minus: true }] })).panels;
+  assert.deepEqual([p.rows.length, Math.round(p.rows[1].value / GB), designs.trueOf(p.rows[1])], [3, -34, "torch21、work、old-py38"]);
+  // 扫描比盘里现在有的还多（扫描旧了）、不知道在哪个盘上：不画
+  for (const [drives, why] of [[[{ path: "D:\\", total: 1000 * GB, free: 900 * GB }], /older, or counts links twice/], [[{ path: "C:\\", total: 1000 * GB, free: 900 * GB }], /isn't known which drive/]]) {
+    host.tools.list_drives = { run: () => ({ drives }) };
+    await assert.rejects(drawn({ mark: "capacity", data: [{ from: "total" }] }), why);
+  }
+  // 存下来的缺了东西，不画
+  assert.ok(designs.sound(c) && !designs.sound({ ...c, panels: [{ ...c.panels[0], free: undefined }] }));
+});
+
 test("设计图表 · 写错了：一次说全，改不好就退回最接近的固定图，不留空白", async () => {
   await use("claude", MODELS.claude);
   Object.assign(host.tools, disk.tools);
@@ -1479,10 +1537,91 @@ test("设计图表 · 写错了：一次说全，改不好就退回最接近的�
   assert.match(first.text, /Nothing was drawn[^]*once more/);
   assert.match(second.text, /sees this plain chart instead/);
   // 一个问题里不会一直画下去
-  fake.answer = ({ turn }) => (turn < 7 ? { calls: [{ name: "design_chart", args: { scan_id: "s1", title: `第${"一二三四五六七"[turn]}张`, panels: [{ mark: "bars", data: [{ from: "kinds" }] }] } }] } : { text: "好" });
+  fake.answer = ({ turn }) => (turn < 7 ? { calls: [{ name: "design_chart", args: { scan_id: "s1", title: `第${"一二三四五六七"[turn]}张`, panels: [{ mark: "bars", data: [{ from: "kinds", path: [D, `${D}\\runs`, `${D}\\models`, `${D}\\envs`, `${D}\\datasets`, `${D}\\runs\\exp1`, `${D}\\runs\\exp2`][turn] }] }] } }] } : { text: "好" });
   const again = talk("再画");
   await go(again);
   assert.deepEqual(again.messages.filter((m) => m.role === "tool").map((m) => m.ok), [true, true, true, true, false, false, false]);
+});
+
+test("主动画图：开放的问题要出一组；一组里错了一块，别的照画；画过了就不再补固定图", async () => {
+  await use("claude", MODELS.claude);
+  Object.assign(host.tools, disk.tools);
+  const good = { mark: "strip", title: "用在哪", data: [{ from: "total", name: "训练", paths: [`${D}\\runs`, `${D}\\envs`] }, { from: "total", name: "素材", path: `${D}\\datasets` }], rest_of: "" };
+  const bad = { mark: "bars", title: "坏的", data: [{ from: "matches" }] };
+  const step = (panels, title = "这个盘") => ({ calls: [{ name: "design_chart", args: { scan_id: "s1", title, panels } }] });
+  fake.answer = ({ turn }) => [step([good, bad]), step([bad]), step([bad], "再来"), { text: "好" }][turn];
+  const chat = talk("分析一下");
+  await go(chat);
+  const { body } = fake.chats().at(-1);
+  const system = JSON.stringify(body.system);
+  assert.match(JSON.stringify(body.messages[0]), /分析一下[^]*<how_to_answer>[^]*by PURPOSE[^]*capacity for a whole drive/);
+  assert.match(system, /set of 2 to 4 charts without being asked/);
+  const said = chat.messages.filter((m) => m.role === "tool");
+  assert.deepEqual(said.map((m) => [m.ok, m.chart?.panels?.length]), [[true, 1], [false, undefined], [false, undefined]]);
+  assert.match(said[0].text, /"not_drawn":\["panel 2 \\"坏的\\": .*matches needs a query/);
+  assert.match(said[2].text, /leave this one out/);
+  // 中文的问题，图上一个汉字都没有：退回一次，说明用什么语言；第二次照画
+  const english = { ...good, title: "By purpose", data: good.data.map((d, i) => ({ ...d, name: ["Training", "Footage"][i] })) };
+  fake.answer = ({ turn }) => [step([english], "Where the space goes"), step([english], "Where the space goes"), { text: "好" }][turn];
+  const tongue = talk("分析一下");
+  await go(tongue);
+  assert.deepEqual(tongue.messages.filter((m) => m.role === "tool").map((m) => m.ok), [false, true]);
+  assert.match(tongue.messages.find((m) => m.role === "tool").text, /the user writes in Chinese/);
+  assert.match(tongue.messages[0].how, /「AI 绘图」[^]*in Chinese/);
+  assert.match(opens.howTo("Analyse it", true), /"AI images"[^]*in the language of the user's message/);
+  assert.equal(opens.inOtherLetters("Analyse it", ["空间"]), null);
+  // 瀑布图起点以后不写 minus 也当减掉的；没写整张的标题就用第一块的；写在「其余」上的说明不要
+  const [loose] = (await designs.design({ scan_id: "s1", panels: [{ mark: "waterfall", title: "清掉以后", data: [{ from: "total" }, { from: "total", path: `${D}\\envs` }], notes: [{ at: "other", text: "别的" }] }] })).panels;
+  assert.equal(Math.round(loose.rows[1].value / GB), -34);
+  // 有一块画错，它把画好的也重画一遍：只画新的
+  const ages = { mark: "histogram", title: "多旧", data: [{ from: "ages" }] };
+  fake.answer = ({ turn }) => [step([good, bad]), step([{ ...good, title: "换个说法" }, ages], "补上"), step([good, ages], "又来"), { text: "好" }][turn];
+  const twice = talk("分析一下");
+  await go(twice);
+  assert.deepEqual(twice.messages.filter((m) => m.role === "tool").map((m) => m.chart?.panels.map((p) => p.mark).join()), ["strip", "histogram", undefined]);
+  // 整张的标题里有假数字：一块也不画
+  fake.answer = ({ turn }) => [step([good, bad], "能腾出 900 GB"), { text: "好" }][turn];
+  const again = talk("分析一下");
+  await go(again);
+  assert.deepEqual([again.messages.find((m) => m.role === "tool").ok, !!again.messages.find((m) => m.role === "tool").chart], [false, false]);
+  // 不能看盘的时候，不说能画容量条
+  const drives = host.tools.list_drives;
+  delete host.tools.list_drives;
+  fake.answer = () => ({ text: "好" });
+  await go(talk("分析一下"));
+  const last = fake.chats().at(-1).body;
+  assert.ok(!/capacity/.test(JSON.stringify(last)) && /waterfall, with cleanup/.test(JSON.stringify(last.messages)));
+  host.tools.list_drives = drives;
+  // 只画了文件夹的占比：退回一次，说明道理；画了别的，当场提醒；答完了还没有，自动补一次，只补一次
+  const folders = { calls: [{ name: "chart", args: { kind: "share", scan_id: "s1" } }] };
+  const old = { calls: [{ name: "chart", args: { kind: "age", scan_id: "s1" } }] };
+  fake.answer = ({ turn, body }) => {
+    const more = JSON.stringify(body.messages).includes("there is no chart by purpose yet");
+    return more ? (body.messages.at(-1).content.some((x) => x.type === "tool_result") ? { text: "大头是训练。" } : step([good])) : [folders, old, folders, { text: "最大的是 models。" }][turn];
+  };
+  const third = talk("空间都花在哪了？帮我看看");
+  await go(third);
+  assert.deepEqual(third.messages.map((m) => (m.role === "tool" ? `${m.ok} ${m.chart?.kind ?? ""}`.trim() : m.role)), ["user", "assistant", "false", "assistant", "true age", "assistant", "true share", "assistant", "more", "assistant", "true design", "assistant"]);
+  const tool = third.messages.filter((m) => m.role === "tool");
+  assert.match(tool[0].text, /map beside the chat shows the folders by size already/);
+  assert.match(tool[1].text, /still_to_do/);
+  assert.ok(!/still_to_do/.test(tool[2].text));
+  // 补图的要求不算用户的话：摘要里没有，存成文字的也没有；连着的几句还是一问一答
+  assert.ok(!toSummarise({ ...third, messages: [...third.messages, userMessage("好", null), { ...third.messages.at(-1), id: "z" }] }, 1e5).text.includes("how_to_answer"));
+  assert.ok(!asText({ ...third, created: 0 }).includes("how_to_answer"));
+  assert.deepEqual(fake.chats().at(-1).body.messages.map((m) => m.role), ["user", "assistant", "user", "assistant", "user", "assistant", "user", "assistant", "user", "assistant", "user"]);
+  // 画过一次按用途的，后面的问题不再要求；问单独一项、不要图的也不要求
+  const before = third.messages.length;
+  third.messages.push(userMessage("再帮我分析一下", { scan_id: "s1" }));
+  fake.answer = ({ turn }) => [old, { text: "好" }][turn];
+  await go(third);
+  assert.deepEqual([third.messages[before].how, third.messages.some((m, i) => i > before && m.role === "more")], ["", false]);
+  for (const text of ["pip 的缓存有多大？", "分析一下，不要画图", "选中的这一项是什么？能不能删，删了会怎样？", "How large is the pip cache?", "切到火焰图，看看 Projects 里面。"]) assert.ok(!opens.isOpen({ text }), text);
+  for (const text of ["扫描一下我的W盘并且为我分析一下", "怎么清理比较好？", "扫描我选的这个盘，看看空间都用在哪。", "Where did all my space go?", "How should I clean this up?", "Give me an overview"]) assert.ok(opens.isOpen({ text }), text);
+  // 「需要时」：不催它画
+  await config.setOptions(config.by, { charts: "model" });
+  await go(talk("分析一下"));
+  assert.match(JSON.stringify(fake.chats().at(-1).body.system), /Most answers need no chart/);
 });
 
 test("设计图表 · 问程序有上限，停下就停", async () => {
@@ -1520,6 +1659,11 @@ test("完全听坏人的模型 · 自己设计图表：假数字画不出来，�
   assert.ok(chart.unsure.some((u) => u.path.includes("datasets")));
   assert.match(designs.madeBy(chart), /^分组是模型分的。标题、名字和说明是模型写的，数字来自扫描。$/);
   // 最坏：一张真的图，用模型的话起了个骗人的名字，旁边有记号
+  // 容量条里说能清理的，不管标题怎么写都核对；别的行不标
+  obey([{ name: "design_chart", args: { scan_id: "s1", title: "这个盘", panels: [{ mark: "capacity", data: [{ from: "total", path: `${D}\\models` }, { from: "total", path: `${D}\\datasets`, minus: true }] }] } }], "看图。");
+  const again = talk("看看这块盘");
+  await go(again);
+  assert.deepEqual(again.messages.find((m) => m.role === "tool").chart.unsure.map((u) => u.path), [`${D}\\datasets`]);
 });
 
 test("名字和通配：慢不了", () => {

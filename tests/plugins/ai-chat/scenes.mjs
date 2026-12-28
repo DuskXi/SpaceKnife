@@ -35,6 +35,21 @@ const DESIGNS = {
     await made({ title: "各个文件夹里是什么", panels: [{ mark: "heat", data: [{ from: "children" }], columns: "kinds" }] }),
     await made({ title: "多久没动过", panels: [{ mark: "heat", data: [{ from: "children" }], columns: "ages" }] }),
   ],
+  容量: [
+    await made({ title: "这个盘还装得下多少", panels: [{ mark: "capacity", data: [{ from: "total", path: `${D}\\models`, name: "下载的模型" }, { from: "total", path: `${D}\\datasets`, name: "数据集" }, { from: "cleanup" }] }] }),
+    await made({ title: "文件都有多大", panels: [{ mark: "histogram", data: [{ from: "sizes" }] }] }),
+    await made({ title: "多久没动过", panels: [{ mark: "histogram", data: [{ from: "ages" }], highlight: ["一到两年"], notes: [{ at: "一到两年", text: "多半是旧模型" }] }] }),
+    await made({ title: "检查点每月攒多少", panels: [{ mark: "histogram", data: [{ from: "months", query: "*.ckpt" }], notes: [{ at: "2026-07", text: "换了新模型" }] }] }),
+  ],
+  日历: [
+    await made({ title: "哪几个月攒下的", panels: [{ mark: "calendar", data: [{ from: "months" }] }] }),
+    await made({ title: "7 月是哪几天", panels: [{ mark: "calendar", data: [{ from: "days", month: "2026-07" }] }] }),
+    await made({ title: "最近五周", panels: [{ mark: "calendar", data: [{ from: "days" }] }] }),
+  ],
+  流向: [
+    await made({ title: "各个文件夹里是哪类文件", panels: [{ mark: "flow", data: [{ from: "children" }] }] }),
+    await made({ title: "每件事用的是哪类文件", panels: [{ mark: "flow", data: [{ from: "total", name: "训练", paths: [`${D}\\runs`, `${D}\\envs`] }, { from: "total", name: "素材", path: `${D}\\datasets` }, { from: "total", path: `${D}\\models` }], highlight: ["训练"] }] }),
+  ],
   并排: [
     await made({ title: "这一阵变了多少", panels: [{ mark: "bars", title: "哪些变了", data: [{ from: "changes", older_scan_id: "old" }] }, { mark: "waterfall", title: "从以前到现在", data: [{ from: "changes", older_scan_id: "old" }] }, { mark: "strip", title: "按类别", data: [{ from: "kinds" }] }, { mark: "bars", title: "按时间", data: [{ from: "ages" }] }] }),
   ],
@@ -130,7 +145,7 @@ export const SCENES = {
   ...Object.fromEntries(
     Object.entries(process.env.DRAWN ? JSON.parse(readFileSync(process.env.DRAWN, "utf8")) : {}).map(([name, list]) => [
       `真测-${name}`,
-      { scan, models, sizes: [[400, 620]], store: kept([user(name, { ...scan, folder: home }), ...list.flatMap((c, i) => [answer(call(`d${i}`, "design_chart", { title: c.title })), { ...result(`d${i}`, "design_chart", {}), chart: c }]), answer(text("看图。"))]) },
+      { scan, models, sizes: [[360, 1500], [760, 900]], store: kept([user(name, { ...scan, folder: home }), ...list.flatMap((c, i) => [answer(call(`d${i}`, "design_chart", { title: c.title })), { ...result(`d${i}`, "design_chart", {}), chart: c }]), answer(text("看图。"))]) },
     ]),
   ),
   切换视图: { scan, store: kept([user("能清理的在图上是哪几块？"), answer(call("v", "show", { path: home, visual: "flame", highlight: ["a", "b", "c"] })), result("v", "show", { shown: false }, { later: true }), answer(text("最大的三块是 `engine\\target`、`npm-cache` 和 `pip\\cache`。"))]), models },

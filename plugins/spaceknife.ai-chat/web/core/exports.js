@@ -12,6 +12,7 @@ export function asText(chat, { results = false } = {}) {
   const calls = new Map();
   for (const m of chat.messages) {
     if (m.role === "user") out.push(`## ${t("你")}  ${when(m.at)}`, "", m.text, ...(m.quotes?.items ?? []).map((q) => `- ${q.path}${q.bytes != null ? `  ${size(q.bytes)}` : ""}`), "");
+    else if (m.role === "more") continue;
     else if (m.role === "assistant") {
       const text = textOf(m);
       for (const c of callsOf(m)) calls.set(c.id, c);

@@ -41,12 +41,15 @@ export const tools = {
   find: { run: ({ path = H, query, limit = 50 }) => {
     const masks = [];
     let older = 0;
+    let least = 0;
     for (const q of query.split(";").map((x) => x.trim()).filter(Boolean)) {
       const m = /^m>(\d+)(min|d)$/.exec(q);
-      if (m) older = Math.max(older, m[2] === "d" ? m[1] * DAY : m[1] * 60);
+      const large = /^>=(\d+)mb$/.exec(q);
+      if (large) least = Math.max(least, large[1] * 2 ** 20);
+      else if (m) older = Math.max(older, m[2] === "d" ? m[1] * DAY : m[1] * 60);
       else masks.push(mask(q));
     }
-    const l = under(path).filter(([p, , days]) => days * DAY > older && (!masks.length || masks.some((x) => x.test(p.split("\\").at(-1))))).sort((a, b) => b[1] - a[1]);
+    const l = under(path).filter(([p, bytes, days]) => bytes >= least && days * DAY > older && (!masks.length || masks.some((x) => x.test(p.split("\\").at(-1))))).sort((a, b) => b[1] - a[1]);
     return { under: path, query, matching_files: add(l, 4), matching_size_on_disk: add(l, 1), results: l.slice(0, limit).map(([p]) => item(p)) };
   } },
   cleanup_candidates: { run: ({ path = H, limit = 100 }) => {
@@ -54,4 +57,6 @@ export const tools = {
     return { under: path, count: c.length, size_on_disk: c.reduce((n, i) => n + i.size_on_disk, 0), more: false, candidates: c.slice(0, limit) };
   } },
 };
+/** 装着它的盘：1000 GB，还空 380 GB。 */
+tools.list_drives = { run: () => ({ drives: [{ path: "C:\\", label: "系统", total: 500 * GB, free: 100 * GB, used: 400 * GB }, { path: "D:\\", label: "资料", total: 1000 * GB, free: 380 * GB, used: 620 * GB }] }) };
 export const HOME = H;

@@ -18,15 +18,16 @@ function colour(c, line, i, n) {
 }
 
 /** The rows as a table: one stop of the Tab key, the arrows go through them.
- *  @param lines `{ name, value, share, path?, scan?, note?, after?, bar?, on?, row? }`
+ *  @param lines `{ name, value, share, path?, scan?, note?, after?, bar?, on?, called?, row?, i? }`; `i`:
+ *    which mark is its, when not the one of the same place; `called`: the name is no path
  *  @param o `title`; `change`, `share`: which columns there are; `colours`: a swatch for each row */
 export function rowsOf(lines, { title, change, share, colours, reveal }) {
   const rows = lines.map((l, i) => {
     const go = l.path && (() => reveal(l.path, l.scan));
     return h(
       "div",
-      { role: "row", "data-i": i, class: `${go ? "go" : ""} ${l.row ? "" : "rest"} ${l.on ? "strong" : ""}`, onclick: go && ((e) => !e.target.closest(".path, summary, .members") && !String(getSelection()) && go()) },
-      h("span", { role: "rowheader", class: "of" }, colours && h("span", { class: "swatch", "aria-hidden": "true", style: `background:${colours[i]}` }), go ? pathLink(l.name, `${t("在视图里定位")}\n${visible(l.path)}`, go, { tabindex: "-1" }, false) : h("bdi", { class: "word" }, visible(l.name)), l.after),
+      { role: "row", "data-i": l.i ?? i, class: `${go ? "go" : ""} ${l.row ? "" : "rest"} ${l.on ? "strong" : ""}`, onclick: go && ((e) => !e.target.closest(".path, summary, .members") && !String(getSelection()) && go()) },
+      h("span", { role: "rowheader", class: "of" }, colours && h("span", { class: "swatch", "aria-hidden": "true", style: `background:${colours[i]}` }), go ? pathLink(l.name, `${t("在视图里定位")}\n${visible(l.path)}`, go, { tabindex: "-1", ...(l.called && { class: "path called" }) }, false) : h("bdi", { class: "word" }, visible(l.name)), l.after),
       h("span", { role: "cell", class: "value" }, l.value),
       share && h("span", { role: "cell", class: "part" }, l.share),
       l.note && h("span", { role: "cell", class: "about" }, typeof l.note === "string" ? visible(l.note) : l.note),
