@@ -37,7 +37,7 @@ import type {
   VolumeInfo,
 } from "@/protocol/generated";
 import type { VisualFrame } from "@/visual/types";
-import type { ClassTree } from "@/lib/classTree";
+import type { ClassLevel, ClassTree } from "@/lib/classTree";
 import type { FilterSyntax } from "@/lib/filterSyntax";
 import { getLang, type Lang, t } from "@/lib/i18n";
 import type { OpenPlugin, PluginOffer, PluginSwitch } from "@/state/plugins";
@@ -191,6 +191,8 @@ export interface AppState {
   vocab: FilterVocab | null;
   /** the classes with the groups and kinds in them; null until known (or from a backend without) */
   classTree: ClassTree | null;
+  /** 「类别粗细」 as just chosen, until the settings have it (state/classLevel.ts) */
+  levelAsked: ClassLevel | null;
   volumes: VolumeInfo[];
   /** an MFT scan needs no administrator prompt now (rights already, or the helper is running) */
   volumesElevated: boolean;
@@ -316,6 +318,7 @@ function initialState(): AppState {
     serverVersion: "",
     vocab: null,
     classTree: null,
+    levelAsked: null,
     volumes: [],
     volumesElevated: false,
     snapshots: [],

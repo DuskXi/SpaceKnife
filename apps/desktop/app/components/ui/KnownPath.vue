@@ -55,9 +55,18 @@ export default defineComponent({
         const el = box.value;
         if (!el) break;
         if (n === props.cut) el.dataset.fitWidth = String(el.scrollWidth); // all of it, for the toolbar (lib/toolbarFit.ts)
-        if (el.scrollWidth <= el.clientWidth) break;
+        if (fits(el)) break;
       }
       busy = false;
+    }
+    /** To the fraction of a pixel: a path that is half a pixel too long loses its last letters to
+     * the 「…」, and scrollWidth doesn't tell. */
+    function fits(el: HTMLElement): boolean {
+      if (el.scrollWidth > el.clientWidth) return false;
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const room = el.getBoundingClientRect().right - parseFloat(getComputedStyle(el).paddingRight || "0");
+      return range.getBoundingClientRect().right <= room + 0.05;
     }
     let ro: ResizeObserver | null = null;
     const crumbs = props.look === "crumbs";
