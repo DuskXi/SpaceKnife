@@ -49,7 +49,7 @@ const PER_SECOND: f64 = 50.0;
 const WAITING: usize = 1024;
 /// What may be on its way to a page that has not said that it took it.
 const MAX_ON_THE_WAY: usize = 32 << 20;
-/// How long a page may take nothing when that much waits for it.
+/// How long the oldest of these may wait when it is as good as that much.
 const DEAF: Duration = Duration::from_secs(10);
 /// What a page may write into its store in a minute, all writes together.
 const WRITES_A_MINUTE: usize = 64 << 20;
@@ -131,6 +131,12 @@ pub struct View {
     store: Mutex<Option<Storage>>,
     /// what was written since when
     written: Mutex<(Instant, usize)>,
+    /// the mark of its data folder when it was opened (`Storage`)
+    data: String,
+    /// scans whose opening was answered last, by the number of the call
+    handed: Mutex<VecDeque<(u64, String)>>,
+    /// a scan that the window is asked to give a tab, by the number of the question
+    tabs: Mutex<HashMap<u64, String>>,
     /// the text of a file it is about to save
     draft: Mutex<String>,
     /// bodies of requests that come in pieces, by the page's number, the oldest first
@@ -163,10 +169,16 @@ pub enum Answer {
 /// See [`View::numbered`].
 #[derive(Default)]
 struct OnTheWay {
-    sent: HashMap<String, usize>,
+    sent: HashMap<String, (usize, Instant)>,
     bytes: usize,
-    /// since when nothing more fits
-    full: Option<Instant>,
+}
+
+impl OnTheWay {
+    /// Too much waits, and some of it for too long. (Whatever else the page took meanwhile: one that
+    /// takes a little now and then would never be done.)
+    fn stuck(&self) -> bool {
+        self.bytes * 2 > MAX_ON_THE_WAY && self.sent.values().any(|s| s.1.elapsed() > DEAF)
+    }
 }
 
 /// A call under way.
@@ -181,59 +193,78 @@ struct Under {
 impl View {
     /// Sends the page a message; false when the view is gone or doesn't take any more.
     pub fn send(&self, message: &Value) -> bool {
-        let Some(text) = self.numbered(message) else {
+        let out = self.out.lock();
+        let Some(place) = out.as_ref().and_then(|o| o.try_reserve().ok()) else {
             return false;
         };
-        let out = self.out.lock();
-        out.as_ref().is_some_and(|o| o.try_send(text).is_ok())
+        let text = self.numbered(message, || true);
+        text.flatten().map(|t| place.send(t)).is_some()
     }
 
     /// As [`View::send`], waiting while the page has not taken what came before.
     pub async fn send_wait(&self, message: &Value) -> bool {
-        let text = loop {
+        self.send_if(message, || true).await
+    }
+
+    /// The same; `still`, asked at the last moment, whether anybody wants it any more.
+    async fn send_if(&self, message: &Value, still: impl Fn() -> bool) -> bool {
+        loop {
             let taken = self.taken.notified();
             let mut taken = std::pin::pin!(taken);
             taken.as_mut().enable();
             if self.ended.load(Ordering::Acquire) {
                 return false;
             }
-            if let Some(text) = self.numbered(message) {
-                break text;
+            let Some(out) = self.out.lock().clone() else {
+                return false;
+            };
+            {
+                let Ok(place) = out.reserve().await else {
+                    return false;
+                };
+                // counted and sent, or neither: nothing waits from here on
+                match self.numbered(message, &still) {
+                    Some(Some(text)) => {
+                        place.send(text);
+                        return true;
+                    }
+                    Some(None) => return false,
+                    None => {}
+                }
             }
+            drop(out);
             taken.await;
-        };
-        let out = self.out.lock().clone();
-        match out {
-            Some(o) => o.send(text).await.is_ok(),
-            None => false,
         }
     }
 
     /// The message's text, with a number that the page says when it has taken it (bridge.js); None
     /// while it has not taken too much of what came before. The shells hand on what they get: only
     /// this keeps a page that never listens from filling the memory between here and there.
-    fn numbered(&self, message: &Value) -> Option<String> {
+    /// Some(None): `still` says that it isn't wanted.
+    #[allow(clippy::option_option)]
+    fn numbered(&self, message: &Value, still: impl Fn() -> bool) -> Option<Option<String>> {
         let mut message = message.clone();
         let n = crate::util::random_hex(8); // not to be guessed: a page can't say it for others
         message["n"] = json!(n);
         let text = message.to_string();
         let mut on = self.on_the_way.lock();
         if on.bytes > 0 && on.bytes + text.len() > MAX_ON_THE_WAY {
-            on.full.get_or_insert_with(Instant::now);
             return None;
         }
+        if !still() {
+            return Some(None);
+        }
         on.bytes += text.len();
-        on.sent.insert(n, text.len());
-        Some(text)
+        on.sent.insert(n, (text.len(), Instant::now()));
+        Some(Some(text))
     }
 
     /// The page has taken these.
     fn took(&self, numbers: &[String]) {
         let mut on = self.on_the_way.lock();
         for n in numbers {
-            if let Some(bytes) = on.sent.remove(n) {
+            if let Some((bytes, _)) = on.sent.remove(n) {
                 on.bytes -= bytes;
-                on.full = None;
             }
         }
         drop(on);
@@ -253,7 +284,7 @@ impl View {
         }
         Ok(parking_lot::MutexGuard::map(store, |s| {
             s.get_or_insert_with(|| {
-                Storage::open(server.plugins.dirs.storage(&self.plugin).join("store"))
+                Storage::open(server.plugins.dirs.storage(&self.plugin), self.data.clone())
             })
         }))
     }
@@ -545,6 +576,15 @@ impl PluginHost {
         for old in self.all() {
             self.end(server, &old.id, End::Closed);
         }
+        let data = match sk_core::plugins::storage::mark(&plugins.dirs.storage(plugin)) {
+            Ok(mark) => mark,
+            Err(e) => {
+                return refuse(tr!(
+                    "它的数据文件夹建不了：{reason}",
+                    reason = e.to_string()
+                ));
+            }
+        };
         let (out, inbox) = mpsc::channel(WAITING);
         let view = Arc::new(View {
             id: crate::util::random_hex(16),
@@ -563,6 +603,9 @@ impl PluginHost {
             requests: Arc::new(Semaphore::new(api::REQUESTS)),
             store: Mutex::default(),
             written: Mutex::new((Instant::now(), 0)),
+            data,
+            handed: Mutex::default(),
+            tabs: Mutex::default(),
             on_the_way: Mutex::default(),
             taken: tokio::sync::Notify::new(),
             draft: Mutex::default(),
@@ -591,6 +634,12 @@ impl PluginHost {
             self.end(server, &v.id, End::Closed);
         }
         Held(server.clone(), plugin.to_owned())
+    }
+
+    /// Whether a plugin's page has something under way.
+    pub fn busy(&self, plugin: &str) -> bool {
+        let of = |v: &Arc<View>| v.plugin == plugin && !v.calls.lock().is_empty();
+        self.all().iter().any(of)
     }
 
     pub fn get(&self, view: &str) -> Option<Arc<View>> {
@@ -834,8 +883,12 @@ impl PluginHost {
             return;
         }
         if let Some(id) = m.cancel {
-            if let Some(c) = v.calls.lock().remove(&id) {
-                c.stop.abort();
+            let known = v.calls.lock().remove(&id).map(|c| c.stop.abort()).is_some();
+            // given up while the answer was on its way: the page doesn't know the scan it opened
+            let mut handed = v.handed.lock();
+            let scan = handed.iter().position(|h| h.0 == id && !known);
+            if let Some((_, scan)) = scan.and_then(|i| handed.remove(i)) {
+                v.toolbox.close_scan(scan);
             }
             return;
         }
@@ -848,8 +901,9 @@ impl PluginHost {
                 self.tell(server, &v, PluginViewNews::Answers, "");
             }
         }
-        // two keys, and what they do is the interface's: nothing a plugin gains by making them up
-        if let Some(key @ ("palette" | "leave")) = m.key.as_deref() {
+        // a few keys, and what they do is the interface's: nothing a plugin gains by making them up
+        let ours = ["palette", "leave", "close", "next", "previous"];
+        if let Some(key) = m.key.as_deref().filter(|k| ours.contains(k)) {
             self.tell(server, &v, PluginViewNews::Key, key);
         }
         if let Some(l) = m.log {
@@ -896,11 +950,25 @@ impl PluginHost {
         });
         let (s, view) = (server.clone(), v.clone());
         let task = server.rt.spawn(async move {
+            let opens = call == "tools.call"
+                && matches!(args["name"].as_str(), Some("scan" | "open_snapshot"));
             let done = api::call(&s, &view, id, &call, args).await;
-            // no answer to a call that was stopped: that one has been answered
-            if view.calls.lock().remove(&id).is_some() {
-                view.send_wait(&answer(id, done)).await;
-            }
+            let scan = done.as_ref().ok().filter(|_| opens);
+            let scan = scan.and_then(|v| Some((id, v["scan_id"].as_str()?.to_owned())));
+            // It stays in the list till its answer is on the way: what waits for the page to take it
+            // is no more than it may have under way. No answer to a call that was stopped.
+            let mine = || {
+                let there = view.calls.lock().remove(&id).is_some();
+                if let Some(scan) = scan.clone().filter(|_| there) {
+                    let mut handed = view.handed.lock();
+                    if handed.len() >= api::AT_ONCE {
+                        handed.pop_front();
+                    }
+                    handed.push_back(scan);
+                }
+                there
+            };
+            view.send_if(&answer(id, done), mine).await;
         });
         // under the lock the task takes at its end: it can't be over before it is in the list
         let under = Under {
@@ -924,8 +992,7 @@ impl PluginHost {
                 if v.ended.load(Ordering::Acquire) {
                     return;
                 }
-                let full = v.on_the_way.lock().full;
-                if full.is_some_and(|t| t.elapsed() > DEAF) {
+                if v.on_the_way.lock().stuck() {
                     // it asks and asks, and takes nothing
                     server.plugin_host.end(&server, &v.id, End::Flood);
                     return;

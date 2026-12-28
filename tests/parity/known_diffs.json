@@ -94,6 +94,38 @@
       "why": "0.3.8 by design (plugins, docs/plugins.md): that plugin's name. A new field of BasketItem."
     },
     {
+      "path": "**/place",
+      "why": "0.3.8 by design (docs/places.md): where a drive, an item or a snapshot is when it is not (only) on this computer: \"local\" or null here. A new field of VolumeInfo, SnapshotInfo, BasketVolume, BasketItem, TreeNodeResult and TreeSummaryResult."
+    },
+    {
+      "path": "**/service",
+      "why": "0.3.8 by design (docs/places.md): the service or protocol behind a drive, \"\" for this computer's. A new field beside `place`."
+    },
+    {
+      "path": "**/server",
+      "why": "0.3.8 by design (docs/places.md): the server path of a drive, \"\" for this computer's. A new field of SnapshotInfo and BasketVolume."
+    },
+    {
+      "path": "**/synced_by",
+      "why": "0.3.8 by design (docs/places.md): the cloud service that keeps a scanned folder in sync, \"\" for none. A new field of ScanRootInfo."
+    },
+    {
+      "path": "**/away_classes",
+      "why": "0.3.8 by design (docs/places.md): the file classes of the volumes that are not this computer's, null for none. A new field of MachineDisks."
+    },
+    {
+      "path": "**/unsupported_attrs/#len",
+      "why": "0.3.8 by design (docs/places.md): Linux lists the new attribute `cloud` among those its file systems don't record, after the ten 0.3.4 had."
+    },
+    {
+      "path": "**/diagnostics/*/expected/#len",
+      "why": "0.3.8 by design (docs/places.md): one file attribute more, `cloud` (:attr:cl), named after the others when an attribute isn't known."
+    },
+    {
+      "path": "**/skipped",
+      "why": "0.3.8 by design (docs/places.md): the folders below a node that the scan did not go into, none here. A new field of TreeSummaryResult."
+    },
+    {
       "path": "**/items/*/facts",
       "why": "0.3.8 by design (docs/plugins.md, section 5.4): what SpaceKnife itself found out about an item that a plugin put there, or that its rules say to keep. A new field of BasketItem."
     },

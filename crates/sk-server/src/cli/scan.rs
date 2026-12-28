@@ -649,7 +649,18 @@ pub fn summary(
             ));
         }
         lines.push(line);
+        if let Some(away) = away_line(vol) {
+            lines.push(away);
+        }
+        let service = sk_core::cloud::sync_folders().service_of(&root.path.to_string_lossy());
+        if !service.is_empty() {
+            lines.push(Text::plain(&tr!(
+                "由 {service} 同步：在这里删掉，云端和其他设备上也会删掉",
+                service = service
+            )));
+        }
     }
+    lines.extend(online_line(scanner));
     if result.errors > 0 {
         let denied = tr!("{count} 个文件夹无法访问", count = result.errors);
         let example = result.denied.first().cloned().unwrap_or_default();
@@ -678,6 +689,43 @@ pub fn summary(
         ));
     }
     join_lines(lines)
+}
+
+/// Where a drive that is not this computer's has its data; None for this computer's own.
+fn away_line(vol: &sk_core::volume::VolumeInfo) -> Option<Text> {
+    use sk_protocol::place::PlaceKind;
+    let kind = match vol.place {
+        PlaceKind::Local => return None,
+        PlaceKind::Lan => t("局域网"),
+        PlaceKind::Network => t("网络盘"),
+        PlaceKind::Cloud => t("云盘"),
+        PlaceKind::Host => t("宿主机共享"),
+        PlaceKind::Other => t("程序提供的盘"),
+    };
+    let more = [vol.service.as_str(), vol.remote_path.as_str()];
+    let more: Vec<&str> = more.into_iter().filter(|s| !s.is_empty()).collect();
+    let mut what = kind.to_owned();
+    if !more.is_empty() {
+        what = format!("{what} · {}", more.join(" · "));
+    }
+    Some(fill(
+        t("不在这台电脑上：{what}"),
+        Style::NONE,
+        &[("what", Text::styled(&what, WARN))],
+    ))
+}
+
+/// Files whose contents are only online: they take no space here.
+fn online_line(scanner: &Scanner) -> Option<Text> {
+    let r = scanner.store().read();
+    let sum = sk_store::subtree::summarize(&r, 0, |_| 0, 1, 0, None, 1 << 16).ok()?;
+    (sum.online_files > 0).then(|| {
+        Text::plain(&tr!(
+            "{n} 个文件在云端，{size} 不占本机空间",
+            n = sum.online_files,
+            size = fmt::size(sum.online_bytes as f64)
+        ))
+    })
 }
 
 fn join_lines(lines: Vec<Text>) -> Text {

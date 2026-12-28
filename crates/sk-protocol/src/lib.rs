@@ -7,7 +7,7 @@
 //! * [`binary`] — the binary frame codec ([`binary::FrameBuilder`], [`binary::decode_frame`]).
 //! * [`methods`] — method / notification / event names, marker types and the registry.
 //! * per-area message types: [`session`], [`system`], [`streams`], [`scan`], [`io`], [`machine`],
-//!   [`filter`], [`view`], [`palette`], [`settings`], [`ops`], [`compare`], [`classes`], [`export`],
+//!   [`filter`], [`view`], [`palette`], [`place`], [`settings`], [`ops`], [`compare`], [`classes`], [`export`],
 //!   [`update`].
 //! * [`filter_syntax`], [`everything_syntax`] — the two filter languages; both compile to a
 //!   condition tree ([`filter_expr`]).
@@ -36,6 +36,7 @@ pub mod machine;
 pub mod methods;
 pub mod ops;
 pub mod palette;
+pub mod place;
 pub mod plugins;
 pub mod scan;
 pub mod schema;

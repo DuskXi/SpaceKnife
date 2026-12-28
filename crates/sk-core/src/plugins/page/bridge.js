@@ -124,7 +124,16 @@
   // keys that belong to the window, while the focus is in here: the page may use Escape itself
   addEventListener("keydown", (e) => {
     const ctrl = e.ctrlKey || e.metaKey;
-    const key = ctrl && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k" ? "palette" : e.key === "F6" ? "leave" : null;
+    const k = e.key.toLowerCase();
+    const key =
+      e.altKey ? null
+      : k === "f6" ? "leave"
+      : !ctrl ? null
+      : k === "tab" ? (e.shiftKey ? "previous" : "next")
+      : e.shiftKey ? null
+      : k === "k" ? "palette"
+      : k === "w" ? "close"
+      : null;
     if (!key) return;
     e.preventDefault();
     post({ key });

@@ -4,7 +4,9 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
 
+import PlaceNotes from "@/components/shell/PlaceNotes.vue";
 import Icon from "@/components/ui/Icon.vue";
+import PlaceMark from "@/components/ui/PlaceMark.vue";
 import {
   BASKET_SORTS,
   type BasketSort,
@@ -25,6 +27,7 @@ import ItemList from "@/components/plugins/ItemList.vue";
 import { fmtInt, fmtSize, sizeParts } from "@/lib/format";
 import { inBrowser, serverName } from "@/lib/host";
 import { byLang, t } from "@/lib/i18n";
+import { itemMarks } from "@/lib/placeNotes";
 import { basketClear, basketExecute, basketRemove } from "@/state/actions";
 import { set, toast, useApp } from "@/state/store";
 
@@ -169,6 +172,7 @@ async function trashNow(): Promise<void> {
               >{{ it.kind === "group" ? t("{n} 个小项", { n: fmtInt(it.members) }) : it.name }}<span v-if="it.tag" :class="['tag-mini', it.tag]"
             /></span>
             <span class="bk-path mono">{{ parentOf(it.path, it.kind === "group" ? undefined : it.name) }}</span>
+            <PlaceMark v-for="m in itemMarks(it)" :key="m.text" class="bk-place" :mark="m" :size="12" />
             <span v-if="it.plugin" class="bk-from">{{ t("插件「{name}」放的", { name: it.plugin_name }) }}</span>
             <span v-else-if="it.during_name" class="bk-from">{{ t("插件「{name}」切换画面时放的", { name: it.during_name }) }}</span>
           </span>
@@ -201,6 +205,7 @@ async function trashNow(): Promise<void> {
         <div class="muted small">{{ trashNote }}</div>
       </div>
     </div>
+    <PlaceNotes class="bk-places" short :items="items" />
     <span class="flex" />
     <div v-if="remote && items.length > 0" class="bk-remote" role="note">
       <Icon name="globe" :size="14" />
@@ -222,6 +227,7 @@ async function trashNow(): Promise<void> {
           {{ t("永久删除 {n} 项（{size}）？", { n: fmtInt(asked.length), size: fmtSize(askedSize) }) }}
         </h3>
         <p class="muted">{{ t("不进回收站，无法从回收站还原。执行前有 5 秒可以撤销。") }}</p>
+        <PlaceNotes :items="asked" />
         <template v-if="askedFromPlugins.length">
           <p class="bk-warn"><Icon name="plugin" :size="13" /> {{ t("其中 {n} 项是插件放的，不是你选的。先看清楚再删。", { n: askedFromPlugins.length }) }}</p>
           <div class="bk-asked">

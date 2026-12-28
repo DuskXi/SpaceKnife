@@ -70,7 +70,7 @@ function onKey(e: KeyboardEvent): void {
         <!-- the folder's name, then where it is (cut from its start: the part next to the name stays) -->
         <span class="fl-name" :title="f">{{ splitPath(f).name }}</span>
         <span class="fl-path mono" :title="f"
-          ><bdi>{{ splitPath(f).dir }}</bdi></span
+          ><bdi dir="ltr">{{ splitPath(f).dir }}</bdi></span
         >
         <button class="icon-btn small" :aria-label="t('移出列表：{path}', { path: f })" :title="t('移出列表')" :disabled="disabled" @click="remove(f)">
           <Icon name="close" :size="12" />

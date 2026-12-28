@@ -18,10 +18,10 @@ use sk_server::plugins::End;
 use tauri::WebviewWindow;
 use webkit2gtk::{
     DownloadExt as _, FileChooserRequestExt as _, NetworkProxyMode, NetworkProxySettings,
-    PermissionRequestExt as _, SecurityManagerExt as _, SettingsExt as _, URISchemeRequest,
-    URISchemeRequestExt as _, URISchemeResponse, URISchemeResponseExt as _, WebContext,
-    WebContextExt as _, WebProcessTerminationReason, WebView, WebViewExt,
-    WebsiteDataManagerExt as _,
+    PermissionRequestExt as _, SecurityManagerExt as _, SettingsExt as _, SnapshotOptions,
+    SnapshotRegion, URISchemeRequest, URISchemeRequestExt as _, URISchemeResponse,
+    URISchemeResponseExt as _, WebContext, WebContextExt as _, WebProcessTerminationReason,
+    WebView, WebViewExt, WebsiteDataManagerExt as _,
 };
 use wry::{WebViewBuilderExtUnix as _, WebViewExtUnix as _};
 
@@ -280,6 +280,20 @@ pub fn place(view: &wry::WebView, place: Place) {
 
 pub fn focus_main(main: tauri::webview::PlatformWebview) {
     main.inner().grab_focus();
+}
+
+/// The page as it is drawn, as a JPEG in base 64; "" for none.
+pub fn picture(view: &wry::WebView, then: impl FnOnce(String) + 'static) {
+    let (region, options) = (SnapshotRegion::Visible, SnapshotOptions::NONE);
+    let stop = None::<&gtk::gio::Cancellable>;
+    view.webview().snapshot(region, options, stop, move |r| {
+        let jpeg = r.ok().and_then(|s| {
+            let s = gtk::cairo::ImageSurface::try_from(s).ok()?;
+            let p = gtk::gdk::pixbuf_get_from_surface(&s, 0, 0, s.width(), s.height())?;
+            p.save_to_bufferv("jpeg", &[("quality", "85")]).ok()
+        });
+        then(jpeg.map_or_else(String::new, |j| gtk::glib::base64_encode(&j).into()));
+    });
 }
 
 pub fn end_process(shown: &Shown) {

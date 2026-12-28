@@ -5,10 +5,11 @@
 
 import type { PolarGeometry } from "@/protocol/generated";
 import { palette } from "@/lib/theme";
-import { fillOf, labelColors, Pattern, rgba, type RGBA, type TagItem } from "@/treemap/paint";
+import { fillOf, labelColors, Pattern, placeEdge, rgba, type RGBA, type TagItem } from "@/treemap/paint";
 
 import { branchFill, center, haloOverlay, ringFill } from "../colors";
 import { DStat, Flag, Kind } from "../frame";
+import { placeColor, rowPlace } from "../places";
 import { HIT_ROOT, type Hit, type PaintSettings, type PolarFrame } from "../types";
 import { discRadius, polarGeometry, polarOf } from "./geometry";
 import { rowLabel, type LabelSpec } from "./labels";
@@ -140,9 +141,26 @@ function pushRow(b: SectorBuilder, f: PolarFrame, g: PolarGeometry, i: number, s
     });
     return { alpha, text: S.text, sub: S.sub };
   }
+  const place = rowPlace(kind, f.flags[i]!);
+  if (place?.hollow && !(s.diffTiers && f.delta)) {
+    // not entered, or only online: nothing solid is here
+    b.push(t0, t1, r0, r1, rgba(T.pending.stripeA), {
+      border: rgba(placeColor(place.tone)),
+      borderWidth: Math.max(1, Math.round(dpr)),
+      pattern: Pattern.STRIPES_135,
+      patternColor: rgba(T.pending.stripeB),
+      patternSize: 5 * dpr,
+      dashed: true,
+      alpha,
+      gap: g.gap,
+    });
+    return { alpha, text: T.pending.text, sub: T.pending.sub };
+  }
   const fill = sectorFill(f, i, s);
   const aggregate = kind === Kind.SMALL || kind === Kind.MORE;
   b.push(t0, t1, r0, r1, fill, {
+    border: place ? placeEdge(place.tone, fill) : undefined,
+    borderWidth: place ? Math.max(1, Math.round(1.5 * dpr)) : 0,
     pattern: aggregate ? Pattern.DOTS : Pattern.NONE,
     patternColor: aggregate ? rgba(luminance(fill) > 0.18 ? T.dot.onLight : T.dot.onDark) : NONE,
     patternSize: 6 * dpr,

@@ -51,6 +51,8 @@ The program is next to the app: see [Where the program is](../command-line/#wher
 
 Every size is the space taken on disk; logical sizes come along.
 
+The assistant is also told when something is not only on this computer: a drive on a server or in the cloud, a folder a cloud service keeps in sync, files that are only online, and what deleting them would mean. No account names are passed on.
+
 ## Security
 
 - The server in the app is off until you turn it on, listens on this computer only, and every request needs the token. **Settings › Advanced › AI assistant connections › New token…** makes a new one; assistants with the old token can no longer connect until they get it.

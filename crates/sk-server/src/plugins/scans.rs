@@ -228,7 +228,7 @@ impl Place {
         let vol = volume::volume_for(&real).ok();
         let home = sk_core::paths::home_dir();
         let kind = match &vol {
-            Some(v) if v.is_remote => Kind::Network,
+            Some(v) if v.is_remote || v.place.away() => Kind::Network,
             Some(v) if volume::is_volume_root(&real, v) && v.is_removable => Kind::Removable,
             Some(v) if volume::is_volume_root(&real, v) => Kind::Volume,
             _ if within(&home, &real) => Kind::Home,
@@ -282,6 +282,12 @@ impl Place {
             label: vol.map_or_else(String::new, |v| visible(&v.label)),
             total: vol.map(|v| v.total),
             used: vol.map(volume::VolumeInfo::used),
+            place: self
+                .volume
+                .as_ref()
+                .map_or_else(Default::default, |v| v.place),
+            service: visible(self.volume.as_ref().map_or("", |v| &v.service)),
+            server: visible(self.volume.as_ref().map_or("", |v| &v.remote_path)),
             last: self.last.clone(),
         }
     }

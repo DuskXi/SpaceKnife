@@ -1,7 +1,8 @@
 // Plugins in the interface (docs/plugins.md).
 
 import { t } from "@/lib/i18n";
-import type { PluginAdvisory, PluginInfo, PluginSource } from "@/protocol/generated";
+import type { PluginAdvisory, PluginInfo, PluginPlace, PluginSource } from "@/protocol/generated";
+import type { PluginOffer } from "@/state/plugins";
 
 /** Whether it does anything while plugins are on: switched on, and its files as agreed. */
 export const works = (p: Pick<PluginInfo, "enabled" | "state">): boolean => p.enabled && p.state === "good";
@@ -25,3 +26,16 @@ export function authorText(p: Pick<PluginInfo, "author" | "source">): string {
   if (!p.author) return "";
   return p.source.kind === "official" ? t("作者 {author}", { author: p.author }) : t("自称作者 {author}", { author: p.author });
 }
+
+/** The plugins that a place of the window shows, in the user's order. */
+export const offeredIn = (offers: PluginOffer[], where: PluginPlace["place"]): { plugin: PluginOffer; place: PluginPlace }[] =>
+  offers.flatMap((plugin) => plugin.places.filter((x) => x.place === where).map((place) => ({ plugin, place })));
+
+/** Where that is, for the plugin's switches and the dialog before it is installed. */
+export function placeText(p: PluginPlace): string {
+  const where = { title: t("标题栏"), start: t("开始页"), "scan-done": t("扫描完成时"), details: t("详情栏") }[p.place];
+  return p.title ? t("{where}：「{title}」", { where, title: p.title }) : where;
+}
+
+/** Where a plugin's page is. */
+export const whereText = (at: PluginInfo["opens"][number]): string => ({ left: t("左栏"), right: t("右栏"), bottom: t("底部"), tab: t("整页") })[at];

@@ -143,7 +143,10 @@ pub async fn show(server: &Arc<Server>, view: &Arc<View>, a: Value) -> CallResul
         if !answers.is_empty() {
             return error(BUSY_NOW, "the user is being asked something");
         }
+        let mut tabs = view.tabs.lock();
+        tabs.clear(); // (one question at a time: an older one was never answered)
         let request = api::ask(server, view, PluginAskWhat::Show, |ev| ev.show = Some(e));
+        tabs.extend(new.map(|id| (request, id)));
         answers.insert(request, tx);
         request
     };
@@ -154,11 +157,6 @@ pub async fn show(server: &Arc<Server>, view: &Arc<View>, a: Value) -> CallResul
     };
     if !done.not_now.is_empty() {
         return error(BUSY_NOW, why_not(&done.not_now));
-    }
-    // only now: one the window didn't open would stay in memory with nothing to close it by
-    if let Some(id) = new.filter(|id| server.views.has_views(id)) {
-        said.tab(&view.plugin, &id);
-        view.toolbox.show(&id, true);
     }
     not_done.extend(
         done.not_done
@@ -176,6 +174,17 @@ pub async fn show(server: &Arc<Server>, view: &Arc<View>, a: Value) -> CallResul
             "depth": done.depth,
         },
     }))
+}
+
+/// The window has answered: if it opened a tab, that is one of the plugin's, whether or not the
+/// plugin still waits. (Only now: one that wasn't opened would stay in memory with nothing to close
+/// it by.)
+pub fn answered(server: &Server, view: &View, request: u64) {
+    let tab = view.tabs.lock().remove(&request);
+    if let Some(id) = tab.filter(|id| server.views.has_views(id)) {
+        server.plugin_host.said.tab(&view.plugin, &id);
+        view.toolbox.show(&id, true);
+    }
 }
 
 /// What the tool calls a picture or its colours, and what the program does.
