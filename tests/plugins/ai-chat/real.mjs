@@ -87,6 +87,7 @@ async function worker() {
     await b.scan(root);
     await config.load();
     await config.set({ service: "claude", models: { claude: model } });
+    await config.setOptions({ service: "claude", model }, { most: 16_000 }); // 转发口按写满来预占额度，默认的 6.4 万占得太多
     for (const [name, t] of Object.entries(TESTS)) {
       if (only && !only.includes(name)) continue;
       const chat = { id: name, title: "", summary: null, messages: [] };
@@ -150,6 +151,7 @@ async function technical() {
     await b.scan(root);
     await config.load();
     await config.set({ service: "claude", models: { claude: model } });
+    await config.setOptions({ service: "claude", model }, { most: 16_000 }); // 转发口按写满来预占额度，默认的 6.4 万占得太多
     const lengths = new Set();
     const stop = new AbortController();
     const chat = await ask("写一篇两千字的文章，讲磁盘空间是怎么被占满的。不用查。", {
@@ -165,7 +167,7 @@ async function technical() {
     await control("bad-key");
     out.密钥不对 = (await ask("在吗")).messages.at(-1).error;
     await control("good-key");
-    await config.setOptions(by, { context: 6144 });
+    await config.setOptions(by, { context: 6144, most: 16_000 });
     const short = await ask("什么最占地方？把每个文件夹都看一遍，列出全部大文件。");
     const last = short.messages.findLast((m) => m.role === "assistant");
     out.上下文短 = { stop: last.stop, error: last.error, 查了几次: short.messages.filter((m) => m.role === "tool").length };
