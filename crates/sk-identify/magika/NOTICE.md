@@ -1,12 +1,17 @@
 # Magika
 
-`standard_v3_3.f16le` is the model `standard_v3_3` of Google Magika
-(<https://github.com/google/magika>), Copyright Google LLC, under the Apache License 2.0
-(`LICENSE` in this folder).
+SpaceKnife contains parts of Google Magika (<https://github.com/google/magika>), Copyright Google
+LLC, under the Apache License 2.0 (the file `LICENSE` in this folder, `crates/sk-identify/magika`).
 
-Changed from the original: the weights of the crate `magika-tract-runtime` 0.0.2 were rounded from
-32-bit to 16-bit numbers (`convert.py`). The labels, their thresholds and the way the input is cut
-from the file (`src/kinds.rs`, `src/lib.rs`) follow the crate `magika` 2.0.0-rc.1. The code that
-runs the model (`src/model.rs`) is SpaceKnife's own.
+- `standard_v3_3.f16le`: the model `standard_v3_3`, from the crate `magika-tract-runtime` 0.0.2.
+  **Changed by SpaceKnife**: its weights were rounded from 32-bit to 16-bit numbers (`convert.py`).
+- `src/kinds.rs`: the names of the model's 214 types and their order, from the crate `magika`
+  2.0.0-rc.1. **Changed by SpaceKnife**: each has a file class, a Chinese and an English name and a
+  list of extensions of our own; about 200 further types were added.
+- `src/lib.rs`: which bytes of a file make the model's input, as in the crate `magika`
+  2.0.0-rc.1, written anew. How sure the model has to be follows rules of our own, stricter than
+  Magika's.
+- `tests/data/labels.txt` and `tests/data/official.bin`: what that crate says of our test files.
 
-SpaceKnife is not affiliated with Google, and Google does not endorse it.
+The code that runs the model (`src/model.rs`) and the signatures (`src/signatures.rs`) are
+SpaceKnife's own. SpaceKnife is not affiliated with Google, and Google does not endorse it.

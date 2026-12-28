@@ -43,6 +43,7 @@ const AT_HEAD: &[(usize, &[u8], &str)] = &[
     (0, b"\xfd7zXZ\0", "xz"),
     (0, &[0x28, 0xb5, 0x2f, 0xfd], "zstd"),
     (0, &[0x04, 0x22, 0x4d, 0x18], "lz4"),
+    (0, &[0x02, 0x21, 0x4c, 0x18], "lz4"),
     (0, b"mozLz40\0", "lz4"),
     (0, b"LZIP\x01", "lzip"),
     (0, b"\x89LZO\0\r\n\x1a\n", "lzop"),
@@ -57,7 +58,6 @@ const AT_HEAD: &[(usize, &[u8], &str)] = &[
     (0, b"070707", "cpio"),
     (7, b"**ACE**", "ace"),
     (0, b"StuffIt (c)1997", "stuffit"),
-    (0, b"SIT!", "stuffit"),
     (0, b"\xfftOc\0\0\0\x02", "gitindex"),
     (0, b"RIDX\0\0\0\x01", "gitindex"),
     (0, b"MIDX\x01", "gitindex"),
@@ -84,6 +84,7 @@ const AT_HEAD: &[(usize, &[u8], &str)] = &[
     (0, b"CDF\x02", "netcdf"),
     (0, b"CDF\x05", "netcdf"),
     (0, b"MATLAB 5.0 MAT-file", "mat"),
+    (0, b"MATLAB 7.3 MAT-file", "mat"),
     (0, b"SIMPLE  =", "fits"),
     (0, b"SQLite format 3\0", "sqlite"),
     (
@@ -151,9 +152,6 @@ const AT_HEAD: &[(usize, &[u8], &str)] = &[
     (0, &[0x4c, 0, 0, 0, 0x01, 0x14, 0x02, 0], "lnk"),
     (0, b"\0\0\0\x01Bud1", "dsstore"),
     (0, b"bplist0", "applebplist"),
-    (0, b"FWS", "swf"),
-    (0, b"CWS", "swf"),
-    (0, b"ZWS", "swf"),
     // documents
     (0, b"{\\rtf", "rtf"),
     (0, b"ITSF\x03\0\0\0", "chm"),
@@ -205,7 +203,6 @@ const AT_HEAD: &[(usize, &[u8], &str)] = &[
     (0, b"icns", "icns"),
     (0, &[0xd7, 0xcd, 0xc6, 0x9a], "wmf"),
     (128, b"DICM", "dicom"),
-    (0, b"AC10", "dwg"),
     // sound and video
     (0, b"fLaC", "flac"),
     (0, b"MThd\0\0\0\x06", "midi"),
@@ -247,6 +244,68 @@ const AT_HEAD: &[(usize, &[u8], &str)] = &[
     (0, b"BTDX", "bethesda"),
     (0, b"MPQ\x1a", "mpq"),
     (0, b"MPQ\x1b", "mpq"),
+    // science, maps, more databases
+    (344, b"n+1\0", "nifti"),
+    (344, b"ni1\0", "nifti"),
+    (4, b"n+2\0\r\n\x1a\n", "nifti"),
+    (0, b"NRRD000", "nrrd"),
+    (0, b"XISF0100", "xisf"),
+    (0, b"LUCAM-RECORDER", "ser"),
+    (0, &[0x0e, 0x03, 0x13, 0x01], "hdf4"),
+    (0, &[0xc3, 0x40, 0xf1, 0x40], "segy"),
+    (0, b"LASF\0\0", "las"),
+    (0, &[0, 0, 0x27, 0x0a, 0, 0, 0, 0, 0, 0], "shapefile"),
+    (4, b"\x0a\x09OSMHeader", "osm"),
+    (0, b"PMTiles\x03", "pmtiles"),
+    (0, b"fgb\x03fgb", "flatgeobuf"),
+    (0, b"EHFA_HEADER_TAG\0", "erdas"),
+    (0, b"BAM\x01", "bam"),
+    (0, b"CRAM\x02", "cram"),
+    (0, b"CRAM\x03", "cram"),
+    (0, b"@HD\tVN:", "sam"),
+    (0, b"##fileformat=VCF", "vcf_genomics"),
+    (0, b"RDX2\n", "rdata"),
+    (0, b"RDX3\n", "rdata"),
+    (0, b"$FL2@(#)", "spss"),
+    (0, b"$FL3@(#)", "spss"),
+    (12, &[0xc2, 0xea, 0x81, 0x60, 0xb3, 0x14, 0x11, 0xcf], "sas"),
+    (0, b"<stata_dta><header>", "stata"),
+    (0, &[0x41, 0xd8, 1, 0, 1, 0, 0, 0], "wiredtiger"),
+    (0, b"PGDMP\x01", "postgres_dump"),
+    (0, b"H:2,block:", "h2"),
+    (0, b"CBM1", "catboost"),
+    (0, &[0xd9, 0xd9, 0xf7], "cbor"),
+    (0, b"Ogawa\xff", "alembic"),
+    (0, b"3D Geometry File Format ", "rhinoceros"),
+    (0, b"\xff\xfe\xff\x0eS\0k\0e\0t\0c\0h\0U\0p\0", "sketchup"),
+    (0, b"QC4DC4D6", "cinema4d"),
+    (0, b"ZBrush File.", "zbrush"),
+    (0, b"ISO-10303-21;", "step"),
+    (0, b"ANDROID!", "androidboot"),
+    (0, b"ANDROID BACKUP\n", "androidbackup"),
+    (0, b"BZ3v1", "bzip3"),
+    (0, b"LRZI\0\x06", "lrz"),
+    (0, &[0, 5, 0x16, 7, 0, 2, 0, 0], "appledouble"),
+    (36, b"acsp", "icc"),
+    (0, b"BPG\xfb", "bpg"),
+    (0, b"\x1bLJ", "luac"),
+    (0, b"#usda 1.", "usd"),
+    // text that says what it is in its first line
+    (0, b"#EXTM3U", "m3u"),
+    (0, b"WEBVTT", "vtt"),
+    (0, b"REGEDIT4\r\n", "winregistry"),
+    (0, b"Windows Registry Editor Version 5.00", "winregistry"),
+    (
+        0,
+        b"\xff\xfeW\0i\0n\0d\0o\0w\0s\0 \0R\0e\0g\0i\0s\0t\0r\0y\0",
+        "winregistry",
+    ),
+    (0, b"BEGIN:VCALENDAR", "ics"),
+    (0, b"BEGIN:VCARD", "vcard"),
+    (0, b"-----BEGIN ", "pem"),
+    (0, b"<?php", "php"),
+    (0, b"@echo off", "batch"),
+    (0, b"@ECHO OFF", "batch"),
     // other
     (0, b"wOFF", "woff"),
     (0, b"wOF2", "woff2"),
@@ -261,9 +320,13 @@ pub(crate) enum Found {
     /// A container whose contents the sample does not show: the first is its own name, the others
     /// are what the file may be, for the extension (or the model) to choose from.
     OneOf(&'static str, &'static [&'static str]),
+    /// As `OneOf`, but all there is to see has been seen: only the extension may choose.
+    Named(&'static str, &'static [&'static str]),
+    /// Too short a mark to go by alone: it counts only when the extension says the same.
+    Weak(&'static str),
 }
 
-use Found::{Kind, OneOf};
+use Found::{Kind, Named, OneOf, Weak};
 
 fn le16(b: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_le_bytes(
@@ -305,19 +368,29 @@ fn contains_wide(b: &[u8], what: &str) -> bool {
     contains(b, &wide)
 }
 
+/// Binary formats of which some files are text from one end to the other.
+const PLAIN_TEXT: &str = "pdf postscript vmdk fits ply usd staticlib";
+
 /// What the signatures say; none when they say nothing.
 pub(crate) fn find(s: &Sample) -> Option<Found> {
-    let h = s.head;
     // the few whose first bytes several formats share come before the plain table
-    special(s)
+    let found = special(s)
         .or_else(|| {
             AT_HEAD
                 .iter()
-                .find(|(at, magic, _)| has(h, *at, magic))
+                .find(|(at, magic, _)| has(s.head, *at, magic))
                 .map(|(_, _, kind)| Kind(kind))
         })
         .or_else(|| structural(s))
-        .or_else(|| at_tail(s))
+        .or_else(|| at_tail(s))?;
+    let (Kind(id) | OneOf(id, _) | Named(id, _) | Weak(id)) = &found;
+    // A few letters at the start of a note are not a mark: what is text throughout is no binary
+    // format.
+    let chance = crate::kinds::by_id(id).is_some_and(|k| !k.text)
+        && !crate::listed(PLAIN_TEXT, id)
+        && text_like(s.head)
+        && text_like(s.tail);
+    (!chance).then_some(found)
 }
 
 /// Formats that need a look beyond a few fixed bytes, by their first bytes.
@@ -328,9 +401,29 @@ fn special(s: &Sample) -> Option<Found> {
         b"RIFF" | b"RIFX" | b"RF64" | b"BW64" => riff(h),
         b"FORM" => match h.get(8..12)? {
             b"AIFF" | b"AIFC" => Some(Kind("aiff")),
-            _ => None,
+            b"LWOB" | b"LWO2" | b"LWO3" => Some(Kind("lightwave")),
+            _ => has(h, 8, b"C4D").then_some(Kind("cinema4d")),
         },
-        b"OggS" => Some(Kind(
+        b"FOR1" => has(h, 8, b"BEAM").then_some(Kind("beam")),
+        b"FOR4" | b"FOR8" => (has(h, 8, b"Maya") || has(h, 16, b"Maya")).then_some(Kind("maya")),
+        [b'F' | b'C' | b'Z', b'W', b'S', version @ 1..=60] => {
+            // the length of the movie when it is not compressed
+            let length = u64::from(le32(h, 4)?);
+            let _ = version;
+            (if h[0] == b'F' {
+                length == s.size
+            } else {
+                (9..1 << 28).contains(&length)
+            })
+            .then_some(Kind("swf"))
+        }
+        // the release in digits, then binary data
+        b"AC10" => (h.get(4..6)?.iter().all(u8::is_ascii_digit) && h.get(6) == Some(&0))
+            .then_some(Kind("dwg")),
+        b"SIT!" => {
+            (u64::from(be32(h, 6)?) <= s.size && has(h, 10, b"rLau")).then_some(Kind("stuffit"))
+        }
+        b"OggS" if h.get(4) == Some(&0) && matches!(h.get(5), Some(0..=7)) => Some(Kind(
             if contains(h, b"\x80theora") || contains(h, b"OVP80") {
                 "ogv"
             } else {
@@ -357,11 +450,17 @@ fn special(s: &Sample) -> Option<Found> {
         b"IWAD" | b"PWAD" => {
             (u64::from(le32(h, 8)?) <= s.size && le32(h, 4)? < 1 << 20).then_some(Kind("wad"))
         }
+        // a gzip block with BGZF's own field in its header: BAM, or a compressed table of genomics
+        [0x1f, 0x8b, 8, 4] if has(h, 12, b"BC\x02\0") => Some(OneOf("gzip", &["bam"])),
         [0x1f, 0x8b, 8, flags] => (flags & 0xe0 == 0).then_some(Kind("gzip")),
+        // GRIB: its edition stands behind the length
+        b"GRIB" => matches!(h.get(7), Some(1 | 2)).then_some(Kind("grib")),
+        // Firebird: a header page of a sane size, "9" "0" for its release
+        [1, 0, b'9', b'0'] => Some(Kind("firebird")),
         [b'B', b'Z', b'h', b'1'..=b'9'] => (has(h, 4, b"1AY&SY")
             || has(h, 4, &[0x17, 0x72, 0x45, 0x38, 0x50, 0x90]))
         .then_some(Kind("bzip")),
-        [0x1f, 0x9d, 0x80..=0x90, _] => Some(Kind("compress")),
+        [0x1f, 0x9d, 0x89..=0x90, _] => Some(Kind("compress")),
         [b'I', b'I', 0x2a | 0x2b, 0] | [b'M', b'M', 0, 0x2a | 0x2b] => {
             Some(if has(h, 8, b"CR\x02") {
                 Kind("raw")
@@ -461,8 +560,31 @@ fn structural(s: &Sample) -> Option<Found> {
     {
         return Some(Kind("pcapng"));
     }
-    if has(h, 0, &[0xff, 0x0a]) && s.size > 16 && !text_like(h) {
-        return Some(OneOf("jxl", &[]));
+    // ORC says so at both ends
+    if has(h, 0, b"ORC") && s.tail.len() > 4 && has(s.tail, s.tail.len() - 4, b"ORC") {
+        return Some(Kind("orc"));
+    }
+    // Electron's archive: two lengths, then the list of its files
+    if has(h, 0, &[4, 0, 0, 0]) && has(h, 16, b"{\"files\":") {
+        return Some(Kind("asar"));
+    }
+    if innodb(h) {
+        return Some(Kind("innodb"));
+    }
+    if dbase(s) {
+        return Some(Kind("dbase"));
+    }
+    if has(h, 0, &[0x60, 0xea]) && matches!(le16(h, 2), Some(30..=2600)) && h.get(10) == Some(&2) {
+        return Some(Kind("arj"));
+    }
+    if torrent(h) {
+        return Some(Kind("torrent"));
+    }
+    if let Some(k) = sequences(h).or_else(|| json(h)) {
+        return Some(k);
+    }
+    if has(h, 0, &[0xff, 0x0a]) {
+        return Some(Weak("jxl"));
     }
     disk(s)
 }
@@ -567,6 +689,7 @@ fn zip(s: &Sample) -> Found {
     }
     // the last entries of the directory at the end
     let t = s.tail;
+    let mut listed = 0usize;
     let mut at = 0usize;
     while names.len() < 256 && at + 46 <= t.len() {
         if !has(t, at, b"PK\x01\x02") {
@@ -576,9 +699,13 @@ fn zip(s: &Sample) -> Found {
         let len = le16(t, at + 28).unwrap_or(0) as usize;
         if let Some(n) = t.get(at + 46..at + 46 + len) {
             names.push(n);
+            listed += 1;
         }
         at += 46 + len;
     }
+    // the directory's own count tells whether these are all
+    let end = t.windows(4).rposition(|w| w == b"PK\x05\x06");
+    let all = end.and_then(|e| le16(t, e + 10)) == u16::try_from(listed).ok();
     let any = |f: &dyn Fn(&[u8]) -> bool| names.iter().any(|n| f(n));
     let is = |what: &str| any(&|n| n == what.as_bytes());
     let under = |what: &str| any(&|n| n.starts_with(what.as_bytes()));
@@ -587,7 +714,9 @@ fn zip(s: &Sample) -> Found {
     if is("BundleConfig.pb") || under("base/manifest/") {
         return Kind("apk");
     }
-    if is("AndroidManifest.xml") || is("resources.arsc") || is("classes.dex") {
+    // a library for Android apps (AAR) has a manifest too, and a JAR in place of the app's code
+    let library = is("classes.jar") || is("R.txt");
+    if !library && (is("AndroidManifest.xml") || is("resources.arsc") || is("classes.dex")) {
         return Kind("apk");
     }
     if is("[Content_Types].xml") || under("_rels/") || under("docProps/") {
@@ -638,7 +767,7 @@ fn zip(s: &Sample) -> Found {
     if is("OFD.xml") {
         return Kind("ofd");
     }
-    if is("META-INF/MANIFEST.MF") || ends(".class") {
+    if is("META-INF/MANIFEST.MF") && ends(".class") {
         return Kind("jar");
     }
     if is("META-INF/container.xml") {
@@ -659,14 +788,16 @@ fn zip(s: &Sample) -> Found {
     {
         return Kind("usd");
     }
-    OneOf(
-        "zip",
-        &[
-            "apk", "jar", "pytorch", "npz", "epub", "odt", "ods", "odp", "krita", "sketch",
-            "keras", "wheel", "nupkg", "vsix", "xpi", "ipa", "appx", "3mf", "xps", "ofd", "visio",
-            "docx", "xlsx", "pptx", "usd",
-        ],
-    )
+    const INSIDE: &[&str] = &[
+        "apk", "jar", "pytorch", "npz", "epub", "odt", "ods", "odp", "krita", "sketch", "keras",
+        "wheel", "nupkg", "vsix", "xpi", "ipa", "appx", "3mf", "xps", "ofd", "visio", "docx",
+        "xlsx", "pptx", "usd",
+    ];
+    if all {
+        Named("zip", INSIDE)
+    } else {
+        OneOf("zip", INSIDE)
+    }
 }
 
 fn by_mimetype(text: &[u8]) -> Option<&'static str> {
@@ -711,7 +842,7 @@ fn riff(h: &[u8]) -> Option<Found> {
         b"WEBP" => "webp",
         b"RMID" => "midi",
         b"sfbk" | b"DLS " => "soundfont",
-        b"ACON" => "ico",
+        b"ACON" => "ani",
         b"CDXA" => "mpegps",
         _ => return None,
     }))
@@ -822,7 +953,11 @@ fn mz(s: &Sample) -> Option<Found> {
             return Some(OneOf("pebin", &["dll", "driver", "efi", "dos"]));
         }
     }
-    // DOS: pages of 512 bytes that fit in the file, a header inside it
+    // DOS: pages of 512 bytes that fit in the file, a header inside it. A table of relocations
+    // from 0x40 on belongs to a Windows program, one whose second header is not where it says.
+    if le16(h, 0x18)? >= 0x40 {
+        return None;
+    }
     let (last, pages, header) = (le16(h, 2)?, le16(h, 4)?, le16(h, 8)?);
     (last < 512
         && pages > 0
@@ -1021,7 +1156,7 @@ fn pyc(h: &[u8]) -> bool {
         && match le16(h, 0) {
             Some(3390..=3999) => matches!(le32(h, 4), Some(0..=3)),
             Some(3000..=3389 | 62_000..=62_300) => h
-                .get(12..)
+                .get(8..) // the code object follows 8 or 12 bytes
                 .is_some_and(|b| b.iter().take(8).any(|c| matches!(c, b'c' | 0xe3))),
             _ => false,
         }
@@ -1038,6 +1173,107 @@ fn coff(h: &[u8]) -> bool {
     }
     // "big" objects and import entries start with an impossible machine and count
     has(h, 0, &[0, 0, 0xff, 0xff]) && matches!(le16(h, 4), Some(0..=2)) && machine(6)
+}
+
+/// The first page of an InnoDB table: page 0, of the kind that describes the file, with the number
+/// of its space twice.
+fn innodb(h: &[u8]) -> bool {
+    be32(h, 4) == Some(0)
+        && be16(h, 24) == Some(8)
+        && be32(h, 34).is_some()
+        && be32(h, 34) == be32(h, 38)
+        && be32(h, 8).is_some_and(|v| v == 0 || v == u32::MAX || v < 1 << 24)
+        && h.get(16..24).is_some_and(|b| b.iter().any(|c| *c != 0))
+}
+
+/// dBASE: a version, a date, and a header and records that make up the file.
+fn dbase(s: &Sample) -> bool {
+    let h = s.head;
+    let (Some(3 | 0x30 | 0x31 | 0x83 | 0x8b | 0xf5), Some(month), Some(day)) =
+        (h.first(), h.get(2), h.get(3))
+    else {
+        return false;
+    };
+    let (Some(records), Some(header), Some(record)) = (le32(h, 4), le16(h, 8), le16(h, 10)) else {
+        return false;
+    };
+    let data = u64::from(header) + u64::from(records) * u64::from(record);
+    matches!(month, 1..=12)
+        && matches!(day, 1..=31)
+        && header >= 65
+        && record >= 2
+        && s.size.abs_diff(data) <= 1
+}
+
+/// A dictionary (`d`) whose first key is one a torrent has.
+fn torrent(h: &[u8]) -> bool {
+    const KEYS: [&[u8]; 6] = [
+        b"d8:announce",
+        b"d13:announce-list",
+        b"d7:comment",
+        b"d10:created by",
+        b"d13:creation date",
+        b"d4:infod",
+    ];
+    KEYS.iter().any(|k| has(h, 0, k)) && (contains(h, b"4:info") || contains(h, b"8:announce"))
+}
+
+/// Sequences of genomics: FASTQ (four lines a read, the quality as long as the bases) and FASTA
+/// (a title, then only letters).
+fn sequences(h: &[u8]) -> Option<Found> {
+    let mut lines = h
+        .split(|c| *c == b'\n')
+        .map(|l| l.strip_suffix(b"\r").unwrap_or(l));
+    let first = lines.next()?;
+    let letters = |l: &[u8]| {
+        l.len() >= 10
+            && l.iter()
+                .all(|c| c.is_ascii_alphabetic() || matches!(c, b'*' | b'-' | b'.'))
+    };
+    match first.first()? {
+        b'@' => {
+            let (bases, plus, quality) = (lines.next()?, lines.next()?, lines.next()?);
+            // the last line may be cut by the end of the sample
+            let long = quality.len() == bases.len() || lines.next().is_none();
+            (letters(bases) && plus.first() == Some(&b'+') && long).then_some(Kind("fastq"))
+        }
+        b'>' => {
+            let bases = lines.next()?;
+            let upper = bases.iter().filter(|c| c.is_ascii_uppercase()).count();
+            let next = lines
+                .next()
+                .is_none_or(|l| l.is_empty() || l[0] == b'>' || letters(l) || l.len() < 10);
+            (letters(bases) && next && (upper == bases.len() || upper == 0))
+                .then_some(Kind("fasta"))
+        }
+        _ => None,
+    }
+}
+
+/// JSON told by its first member: `{"name":`. A second object on the next line makes it JSON Lines.
+fn json(h: &[u8]) -> Option<Found> {
+    let h = h
+        .strip_prefix(b"\xef\xbb\xbf")
+        .unwrap_or(h)
+        .trim_ascii_start();
+    let member = h
+        .strip_prefix(b"{")?
+        .trim_ascii_start()
+        .strip_prefix(b"\"")?;
+    let end = member.iter().take(200).position(|c| *c == b'"')?;
+    member[end + 1..].trim_ascii_start().strip_prefix(b":")?;
+    if !text_like(h) {
+        return None;
+    }
+    let mut lines = h.split(|c| *c == b'\n').map(<[u8]>::trim_ascii);
+    let (first, second) = (lines.next()?, lines.next());
+    if first.ends_with(b"}") && second.is_some_and(|l| l.starts_with(b"{\"")) {
+        return Some(Kind("jsonl"));
+    }
+    if contains(h, b"\"cells\"") && contains(h, b"\"cell_type\"") {
+        return Some(Kind("ipynb"));
+    }
+    Some(OneOf("json", &["ipynb", "jsonl"]))
 }
 
 fn pnm(h: &[u8]) -> bool {

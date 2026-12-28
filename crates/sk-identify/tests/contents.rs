@@ -339,6 +339,79 @@ fn text() {
     assert_eq!((g.kind.unwrap().id, g.extension), ("julia", Match::Agrees));
 }
 
+/// Words that begin like a mark, and marks without what belongs to them.
+#[test]
+fn nearly_a_mark() {
+    let words = |start: &str| format!("{start} and then some more words of a note\n").repeat(40);
+    for start in [
+        "AC1015 is a release",
+        "CWS stands for",
+        "FWS",
+        "SIT! said",
+        "OggS",
+        "MP+",
+        "BMW",
+        "PACK the",
+        "ORC",
+        "GRIB",
+    ] {
+        let g = look(words(start).as_bytes(), "");
+        assert!(g.kind.is_none_or(|k| k.text), "{start}: {g:?}");
+    }
+    for bytes in [
+        &b"\xff\x0a"[..],
+        b"\x1f\x9d",
+        b"BM",
+        b"MZ",
+        b"\0\0\x01\0",
+        b"PK\x03\x04",
+    ] {
+        let g = look(&with(bytes), "");
+        let odd = g.kind.is_some_and(|k| k.id != "zip");
+        assert!(!odd, "{bytes:?}: {g:?}");
+    }
+    // a library for Android is no app, a manifest alone makes no Java program
+    let aar = zip(&[
+        ("AndroidManifest.xml", b"x"),
+        ("classes.jar", b"x"),
+        ("R.txt", b"x"),
+    ]);
+    assert_eq!(look(&aar, "").kind.unwrap().id, "zip");
+    let plain = zip(&[("META-INF/MANIFEST.MF", b"x"), ("notes.txt", b"x")]);
+    assert_eq!(look(&plain, "").kind.unwrap().id, "zip");
+    assert_eq!(look(&plain, "xpi").kind.unwrap().id, "xpi");
+    assert_eq!(look(&zip(&[]), "").kind.unwrap().id, "zip", "an empty one");
+    // the short mark of a JPEG XL picture counts with its extension
+    let g = look(&with(b"\xff\x0a"), "jxl");
+    assert_eq!(
+        (g.kind.unwrap().id, g.basis),
+        ("jxl", Some(Basis::Signature))
+    );
+}
+
+/// Any program may write XML or JSON under an extension of its own, or one others use.
+#[test]
+fn xml_and_json_contradict_little() {
+    let xml = "<?xml version=\"1.0\"?>\n<project><item a=\"1\"/></project>\n".repeat(5);
+    let json = "{\n  \"a\": [1, 2, 3],\n  \"b\": {\"c\": null}\n}\n";
+    for (bytes, id) in [(xml.as_bytes(), "xml"), (json.as_bytes(), "json")] {
+        let g = look(bytes, "");
+        assert_eq!((g.kind.unwrap().id, g.basis), (id, Some(Basis::Signature)));
+        for ext in ["blend1", "ics", "tcl", "cmake"] {
+            assert_eq!(
+                look(bytes, ext).extension,
+                Match::Unchecked,
+                "{id} as .{ext}"
+            );
+        }
+        assert_eq!(look(bytes, "zip").extension, Match::Differs);
+    }
+    let lines = "{\"a\": 1, \"b\": \"x\"}\n".repeat(20);
+    assert_eq!(look(lines.as_bytes(), "").kind.unwrap().id, "jsonl");
+    let reads = "@read1 lane 3\nACGTACGTACGTNNAC\n+\nIIIIIIIIIIIIIIII\n".repeat(20);
+    assert_eq!(look(reads.as_bytes(), "").kind.unwrap().id, "fastq");
+}
+
 #[test]
 fn the_labels_are_the_models() {
     let labels = include_str!("data/labels.txt");

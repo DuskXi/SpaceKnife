@@ -145,7 +145,7 @@ fn types_and_classes_go_together() {
             apart.push(k.id);
         }
     }
-    assert_eq!(apart, ["proteindb", "thumbsdb", "vhdl"]);
+    assert_eq!(apart, ["proteindb", "thumbsdb", "vhdl", "erdas"]);
 }
 
 #[test]

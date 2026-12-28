@@ -148,10 +148,15 @@ function rustPackages() {
     .map((p) => ({ name: p.name, version: p.version, license: p.license ?? "", texts: licenceTexts(dirname(p.manifest_path)) }));
 }
 
-/** Third-party data inside our own crates: the model that tells what a file is (crates/sk-identify). */
+/** Third-party data inside our own crates: Magika's model (crates/sk-identify), its licence and what
+ * was changed. Every package takes its licences from here, so a build without them stops. */
 function modelPackages() {
   const dir = join(root, "crates", "sk-identify", "magika");
-  return [{ name: "Magika model standard_v3_3", version: "(magika 2.0.0-rc.1)", license: "Apache-2.0", texts: licenceTexts(dir) }];
+  const texts = licenceTexts(dir);
+  for (const need of ["Apache License", "Changed by SpaceKnife"]) {
+    if (!texts.some((t) => t.includes(need))) throw new Error(`${dir}: no licence text or notice with "${need}"`);
+  }
+  return [{ name: "Google Magika, model standard_v3_3", version: "(magika 2.0.0-rc.1)", license: "Apache-2.0", texts }];
 }
 
 function npmPackages() {

@@ -92,7 +92,7 @@ const MARKED: &str = "png jpg jpeg gif webp bmp tif tiff heic heif avif psd ico 
 /// The model's labels that count only with their mark, which [`signatures`] would have found.
 /// `iso` is here because its mark lies beyond the sample, and the model says it of any file that
 /// starts empty.
-const MARKED_LABELS: &str = "ace apk applebplist bmp bzip cab chm crx deb dex dicom doc docx dsstore dwg elf emf epub flac flv \
+const MARKED_LABELS: &str = "ace apk applebplist bmp bzip cab chm coff crx deb dex dicom doc docx dsstore dwg elf emf epub flac flv \
     gif gzip h5 hlp icns ico iso jar javabytecode jp2 jpeg lha lnk macho midi mkv mscompress msi npy npz nupkg odp ods odt \
     ogg one otf outlook parquet pcap pdb pdf pebin pickle png postscript ppt pptx psd pythonbytecode pytorch rar rpm \
     rtf sevenzip snap sqlite squashfs stlbinary swf tar thumbsdb tiff ttf wasm wav webm webp woff woff2 xar xls xlsb \
@@ -102,8 +102,11 @@ fn listed(list: &str, word: &str) -> bool {
     list.split_ascii_whitespace().any(|w| w == word)
 }
 
-/// The model must be this sure of a binary format, where nothing else speaks for it.
+/// The model must be this sure where nothing but its answer speaks for a type. Magika's own
+/// thresholds are 0.5 for most labels.
 const SURE: f32 = 0.9;
+/// The labels Magika itself accepts only from 0.95 on: they are its usual mistakes.
+const STRICT_LABELS: &str = "ignorefile latex pascal";
 /// And this sure of a kind of text the extension does not go with.
 const VERY_SURE: f32 = 0.98;
 
@@ -162,9 +165,17 @@ fn by_contents(
     match signatures::find(sample) {
         Some(signatures::Found::Kind(id)) => return answer(id, Basis::Signature, 1.0),
         Some(signatures::Found::OneOf(base, options)) => {
-            return one_of(sample, ext, base, options, model);
+            return one_of(sample, ext, base, options, Some(model));
         }
-        None => {}
+        Some(signatures::Found::Named(base, options)) => {
+            return one_of(sample, ext, base, options, None::<fn(&_) -> _>);
+        }
+        Some(signatures::Found::Weak(id))
+            if kinds::by_id(id).is_some_and(|k| k.has_extension(ext)) =>
+        {
+            return answer(id, Basis::Signature, 0.9);
+        }
+        _ => {}
     }
 
     let text = signatures::text_like(sample.head) && signatures::text_like(sample.tail);
@@ -181,7 +192,7 @@ fn by_contents(
     });
     if !text {
         return match best {
-            Some((k, score)) if score >= if k.has_extension(ext) { 0.5 } else { SURE } => {
+            Some((k, score)) if score >= if k.has_extension(ext) { 0.5 } else { needed(k) } => {
                 answer(k.id, Basis::Model, score)
             }
             _ => NOTHING,
@@ -206,9 +217,18 @@ fn by_contents(
         // Languages resemble each other more than an extension errs.
         best => match (said, best) {
             (Some(k), _) if k.id != "txt" => answer(k.id, Basis::Extension, 0.8),
-            (_, Some((k, score))) if score >= SURE => answer(k.id, Basis::Model, score),
+            (_, Some((k, score))) if score >= needed(k) => answer(k.id, Basis::Model, score),
             _ => answer("txt", Basis::Text, 0.9),
         },
+    }
+}
+
+/// How sure the model has to be of a type the extension does not speak for.
+fn needed(k: &Kind) -> f32 {
+    if listed(STRICT_LABELS, k.id) {
+        0.95
+    } else {
+        SURE
     }
 }
 
@@ -229,7 +249,7 @@ fn one_of(
     ext: &str,
     base: &'static str,
     options: &[&'static str],
-    model: impl FnOnce(&[u16; INPUT]) -> [f32; LABELS],
+    model: Option<impl FnOnce(&[u16; INPUT]) -> [f32; LABELS]>,
 ) -> Guess {
     let container = answer(base, Basis::Signature, 1.0);
     let kind = |id: &&&'static str| kinds::by_id(id);
@@ -249,7 +269,7 @@ fn one_of(
             return answer(id, Basis::Signature, 0.95);
         }
     }
-    if let Some(x) = features(sample) {
+    if let (Some(model), Some(x)) = (model, features(sample)) {
         let (label, score) = top(&model(&x), |i| options.contains(&kinds::KINDS[i].id));
         if score >= SURE {
             return answer(kinds::KINDS[label].id, Basis::Model, score);
@@ -272,7 +292,11 @@ fn compare(guess: &Guess, sample: &Sample, ext: &str, known: &[&'static Kind]) -
         return Match::Unchecked;
     }
     let sure = match guess.basis {
-        Some(Basis::Signature) => guess.kind.is_none_or(|k| k.id != "blank") || listed(MARKED, ext),
+        Some(Basis::Signature) => match guess.kind {
+            // any program may keep its files as XML or JSON, or leave them empty
+            Some(k) if matches!(k.id, "blank" | "xml" | "json" | "jsonl") => listed(MARKED, ext),
+            _ => true,
+        },
         // text where a binary format should be
         Some(Basis::Text) => known.iter().all(|k| !k.text) && listed(MARKED, ext),
         Some(Basis::Model) => match guess.kind {
