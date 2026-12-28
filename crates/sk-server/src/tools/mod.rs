@@ -885,7 +885,7 @@ fn tools(mode: Mode) -> Vec<ToolSpec> {
             "sort_by_purpose",
             "Sort by purpose",
             "The space of a folder (or a whole scan) sorted by what it is for: models and \
-             training, photos, code, games, caches … A large folder is taken apart, and folders in \
+             training, pictures, code, games, caches … A large folder is taken apart, and folders in \
              different places that serve the same purpose come together, largest first. Every \
              byte is in exactly one group. `by` says what put a folder there: `rule` \
              (SpaceKnife knows it), `place` (it lies where \
