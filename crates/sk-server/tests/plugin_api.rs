@@ -102,6 +102,15 @@ async fn install(c: &Client, manifest: &str, allowed: &[&str]) {
 
 impl Page {
     async fn open(asks: &[&str], allowed: &[&str]) -> Page {
+        Page::start(Some((asks, allowed))).await
+    }
+
+    /// With what the one before left installed.
+    async fn again() -> Page {
+        Page::start(None).await
+    }
+
+    async fn start(new: Option<(&[&str], &[&str])>) -> Page {
         let srv = server_with(
             ServeOptions {
                 token: TOKEN.to_owned(),
@@ -112,7 +121,9 @@ impl Page {
         )
         .await;
         let c = Client::open(&srv.url).await;
-        install(&c, &manifest(asks), allowed).await;
+        if let Some((asks, allowed)) = new {
+            install(&c, &manifest(asks), allowed).await;
+        }
         let o = srv
             .server
             .plugin_host
@@ -927,6 +938,94 @@ async fn endpoint(c: &Client, id: &str, url: &str) -> Value {
 
 fn text_of(parts: &[Value]) -> String {
     parts.iter().filter_map(|p| p["text"].as_str()).collect()
+}
+
+/// The keys are encrypted with a passphrase: asked for with the first request after a start, once,
+/// by the program and not the page; one that isn't typed is as good as no key.
+#[tokio::test]
+async fn a_key_behind_a_passphrase() {
+    let _g = LOCK.lock().await;
+    let p = Page::open(&["net"], &["net"]).await;
+    let w = web().await;
+    endpoint(&p.c, "model", &format!("http://127.0.0.1:{}/v1", w.port)).await;
+    let key = json!({"id": "lenny.page", "secret": "key", "value": "sk-secret-123"});
+    p.c.ok("plugin.secret", key).await;
+    let sealed = json!({"place": "sealed", "passphrase": "offen sesam"});
+    p.c.ok("plugin.keys", sealed).await;
+    p.srv.shutdown();
+
+    // the next start
+    let mut p = Page::again().await;
+    let l = p.c.ok("plugin.list", json!({})).await;
+    assert_eq!(
+        (&l["keys"]["locked"], &l["plugins"][0]["secrets"][0]["set"]),
+        (&json!(true), &json!(true))
+    );
+    let has = json!({"id": "key"});
+    assert_eq!(p.call("secrets.has", has.clone()).await, Ok(json!(true)));
+    let get = json!({"endpoint": "model", "path": "a"});
+    let (one, two) = (
+        p.begin("net.fetch", get.clone()),
+        p.begin("net.fetch", get.clone()),
+    );
+    let e =
+        p.c.event_where("plugin.ask", 5.0, |e| e["what"] == "unlock")
+            .await;
+    assert_eq!(e["plugin"], "lenny.page");
+    let e =
+        p.c.call("plugin.unlock", json!({"passphrase": "sesam"}))
+            .await
+            .unwrap_err();
+    assert!(!e.message.contains("sesam"));
+    assert!(
+        w.asked.lock().is_empty(),
+        "nothing goes out without the key"
+    );
+    p.c.ok("plugin.unlock", json!({"passphrase": "offen sesam"}))
+        .await;
+    for id in [one, two] {
+        p.over(id).await.1.unwrap();
+    }
+    assert!(w.asked.lock().iter().all(|a| a.contains("sk-secret-123")));
+    let id = p.begin("net.fetch", get.clone());
+    p.over(id).await.1.unwrap(); // not asked again
+    p.srv.shutdown();
+
+    // and one where the user doesn't want to
+    let mut p = Page::again().await;
+    let id = p.begin("net.fetch", get.clone());
+    p.c.event_where("plugin.ask", 5.0, |e| e["what"] == "unlock")
+        .await;
+    p.c.ok("plugin.unlock", json!({})).await;
+    assert_eq!(p.over(id).await.1, Err("NOT_CONFIGURED".into()));
+    assert_eq!(p.call("secrets.has", has.clone()).await, Ok(json!(false)));
+    assert_eq!(
+        p.call("net.fetch", get.clone()).await,
+        Err("NOT_CONFIGURED".into()),
+        "at once"
+    );
+    assert_eq!(w.asked.lock().len(), 3);
+    // on the plugins page they can still
+    p.c.ok("plugin.unlock", json!({"passphrase": "offen sesam"}))
+        .await;
+    assert_eq!(p.call("secrets.has", has).await, Ok(json!(true)));
+    let id = p.begin("net.fetch", get.clone());
+    p.over(id).await.1.unwrap();
+    // the key was deleted behind the program's back: not sent without it
+    p.c.ok("plugin.keys", json!({"place": "file"})).await;
+    std::fs::remove_file(sk_core::paths::config_dir().join("plugin-secrets.json")).unwrap();
+    let l = p.c.ok("plugin.list", json!({})).await;
+    let s = &l["plugins"][0]["secrets"][0];
+    assert_eq!((&s["set"], &s["gone"]), (&json!(false), &json!(true)));
+    assert_eq!(p.call("net.fetch", get).await, Err("NOT_CONFIGURED".into()));
+    assert_eq!(w.asked.lock().len(), 4);
+
+    let log = sk_core::log::LogBus::global();
+    let log = log.recent(usize::MAX, sk_protocol::streams::LogLevel::Trace);
+    let log = format!("{log:?}");
+    assert!(!log.contains("sesam") && !log.contains("sk-secret"));
+    let _ = std::fs::remove_file(sk_core::paths::config_dir().join("plugin-keys.json"));
+    p.end().await;
 }
 
 #[tokio::test]

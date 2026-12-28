@@ -342,6 +342,12 @@ methods! {
         "Type the address a plugin sends requests to, or take it away.";
     PLUGIN_SECRET / PluginSecretMethod = "plugin.secret"(PluginSecretParams) -> PluginList;
         "Type a key for a plugin, forget it, or let it go to a changed address.";
+    PLUGIN_KEYS / PluginKeysMethod = "plugin.keys"(PluginKeysParams) -> PluginList;
+        "Keep the keys of all plugins there from now on: those there are, are moved, and nothing stays behind.";
+    PLUGIN_UNLOCK / PluginUnlock = "plugin.unlock"(PluginUnlockParams) -> PluginList;
+        "The passphrase the keys are encrypted with, once in a run.";
+    PLUGIN_FORGET_KEYS / PluginForgetKeys = "plugin.forget_keys"(PluginForgetKeysParams) -> PluginList;
+        "Delete the keys of all plugins on this computer, or only the file with a passphrase.";
     PLUGIN_SETTING / PluginSettingMethod = "plugin.setting"(PluginSettingParams) -> PluginList;
         "Change one of a plugin's own settings.";
     PLUGIN_CONTEXT / PluginContextMethod = "plugin.context"(PluginContextParams) -> EmptyResult;
@@ -447,7 +453,7 @@ mod tests {
     fn names_are_unique() {
         let names: HashSet<_> = METHODS.iter().map(|m| m.name).collect();
         assert_eq!(names.len(), METHODS.len());
-        assert_eq!(METHODS.len(), 113);
+        assert_eq!(METHODS.len(), 116);
         let events: HashSet<_> = EVENTS.iter().map(|e| e.name).collect();
         assert_eq!(events.len(), EVENTS.len());
         assert_eq!(EVENTS.len(), 14);

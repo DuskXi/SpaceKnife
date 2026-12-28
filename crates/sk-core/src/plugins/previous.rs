@@ -177,7 +177,7 @@ impl Plugins {
             moved.set((true, false));
             rename_if_there(&from.join("data"), &data)?;
             moved.set((true, true));
-            crate::update::write_atomic(
+            registry::write(
                 &self.dirs.digests(id),
                 &serde_json::to_string(&files.digests())?,
             )?;

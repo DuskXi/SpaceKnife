@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "e6eac3eacc10a085";
+export const SCHEMA_HASH = "9b831b9a06715c09";
 
 export interface AgeCond {
   end: number;
@@ -1296,7 +1296,7 @@ export interface PluginAskEvent {
   request: number;
   scan_id: string;
   view: string;
-  what: "reveal" | "save" | "toast" | "fill";
+  what: "reveal" | "save" | "toast" | "fill" | "unlock";
 }
 
 /** What comes from SpaceKnife itself, signed. */
@@ -1390,6 +1390,14 @@ export interface PluginEndpointResult {
   problem: string;
 }
 
+export interface PluginForgetKeysParams {
+  /**
+   * Only the file with a passphrase, for one that was forgotten; else every key of every copy of
+   * the program this user ever had on this computer
+   */
+  sealed_only?: boolean;
+}
+
 export interface PluginHideHomeParams {
   hide_home: boolean;
   id: string;
@@ -1470,6 +1478,32 @@ export interface PluginInstallParams {
   seen?: string[];
 }
 
+/** Where the keys of all plugins are kept, said before one is typed. */
+export interface PluginKeys {
+  /** and it has not been typed since the program started */
+  locked: boolean;
+  /** Why the system's credential store can't be used; "" when it can, or isn't meant here */
+  no_system: string;
+  /** Where they can be here; with one there is nothing to choose */
+  offers: ("system" | "sealed" | "file" | "memory")[];
+  /** Where the next one goes */
+  place: "system" | "sealed" | "file" | "memory";
+  /** A portable copy: a folder that can be carried away */
+  portable: boolean;
+  /** There is a file with a passphrase */
+  sealed: boolean;
+}
+
+/**
+ * A key the user types for a plugin. It is kept apart, never sent back, and the plugin never
+ * sees it.
+ */
+export interface PluginKeysParams {
+  /** For `sealed`: a new one, or that of the file there is */
+  passphrase?: string;
+  place: "system" | "sealed" | "file" | "memory";
+}
+
 /** The data of a plugin that isn't installed any more. */
 export interface PluginLeft {
   id: string;
@@ -1484,6 +1518,7 @@ export interface PluginList {
   checked_at: number;
   /** The switch over all plugins (`plugins.enabled`) */
   enabled: boolean;
+  keys: PluginKeys | null;
   /** Uninstalled ones whose data the user kept; `plugin.uninstall` deletes it */
   left: PluginLeft[];
   /** Why plugins with code can't run here; "" when they can */
@@ -1606,8 +1641,13 @@ export interface PluginRequests {
 export interface PluginSecret {
   /** The address it goes to, and no other */
   endpoint: string;
+  /**
+   * It was typed, and isn't there any more (`set` is false): kept only until the program ended,
+   * or on another computer, or deleted in the system's own window
+   */
+  gone: boolean;
   id: string;
-  /** `system` (the system's credential store), `file`, `memory` (until the app ends); "" without */
+  /** Where it is ([`PluginKeyPlace`]); "" without */
   kept: string;
   /** It was typed for another address than there is now: not sent until the user says so */
   other_address: boolean;
@@ -1615,10 +1655,6 @@ export interface PluginSecret {
   title: string;
 }
 
-/**
- * A key the user types for a plugin. It is kept apart, never sent back, and the plugin never
- * sees it.
- */
 export interface PluginSecretParams {
   id: string;
   secret: string;
@@ -1671,6 +1707,11 @@ export interface PluginUninstallParams {
   id: string;
   /** Leave what it stored */
   keep_data?: boolean;
+}
+
+export interface PluginUnlockParams {
+  /** None: the user doesn't want to type it now; an open plugin goes on as if there were no key */
+  passphrase?: string | null;
 }
 
 /** What the last look at an installed plugin's repository found. */
@@ -2616,12 +2657,16 @@ export interface Methods {
   "plugin.enable": { params: PluginEnableParams; result: PluginList };
   /** Type the address a plugin sends requests to, or take it away. */
   "plugin.endpoint": { params: PluginEndpointParams; result: PluginEndpointResult };
+  /** Delete the keys of all plugins on this computer, or only the file with a passphrase. */
+  "plugin.forget_keys": { params: PluginForgetKeysParams; result: PluginList };
   /** Give a plugin paths with the user's folder as ~, or as they are. */
   "plugin.hide_home": { params: PluginHideHomeParams; result: PluginList };
   /** Look at a plugin (a folder or .skplugin file) without installing it: what it is, asks for and brings. */
   "plugin.inspect": { params: PluginInspectParams; result: PluginPreview };
   /** Install a plugin that was looked at, exactly those files, with what the user agreed to; it is switched on. */
   "plugin.install": { params: PluginInstallParams; result: PluginList };
+  /** Keep the keys of all plugins there from now on: those there are, are moved, and nothing stays behind. */
+  "plugin.keys": { params: PluginKeysParams; result: PluginList };
   /** The installed plugins and how they are (docs/plugins.md). */
   "plugin.list": { params: Empty; result: PluginList };
   /** What a plugin's page printed, the last lines. */
@@ -2642,6 +2687,8 @@ export interface Methods {
   "plugin.show": { params: PluginIdParams; result: EmptyResult };
   /** Remove a plugin, and what it stored unless asked to keep it. */
   "plugin.uninstall": { params: PluginUninstallParams; result: PluginList };
+  /** The passphrase the keys are encrypted with, once in a run. */
+  "plugin.unlock": { params: PluginUnlockParams; result: PluginList };
   /** Look for newer versions of the plugins that came from a repository; nothing is fetched or installed. */
   "plugin.updates": { params: Empty; result: PluginList };
   /** Stop a running scan (partial tree stays). */

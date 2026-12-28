@@ -338,7 +338,7 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
             <input type="checkbox" :checked="p.hide_home" :disabled="busy" @change="hideHome(p, !p.hide_home)" />
             <span>{{ t("把路径里的用户文件夹换成 ~ 再给它") }}</span>
           </label>
-          <PluginFields v-if="p.code && p.state === 'good'" :key="p.version" :plugin="p" :busy="busy" :wanted="wanted?.plugin === p.id ? wanted.field : ''" @list="list = $event" />
+          <PluginFields v-if="p.code && p.state === 'good'" :key="p.version" :plugin="p" :busy="busy" :wanted="wanted?.plugin === p.id ? wanted.field : ''" :keys="list?.keys" @list="list = $event" />
           <p class="muted small plugin-facts">
             {{ [authorText(p), p.license, t("{n} 个文件", { n: p.files }), fmtSize(p.bytes), p.id].filter(Boolean).join(" · ") }}
           </p>
@@ -421,6 +421,9 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
         </template>
       </SetRow>
       <div v-if="nothing" class="set-row"><span class="set-error plugin-nothing" role="alert">{{ nothing }}</span></div>
+      <SetRow v-if="list?.keys" :name="t('插件的密钥')" :desc="t('把这台电脑上的全部删掉：包括别的 SpaceKnife 副本填的，和已经删掉的便携版在系统凭据库里留下的')">
+        <ConfirmButton :label="t('全部清掉…')" :ask="t('删掉这台电脑上所有插件的密钥？')" :disabled="busy" @yes="change(() => call('plugin.forget_keys', { sealed_only: false }))" />
+      </SetRow>
       <SetRow v-if="less" :name="t('这台电脑上少一层系统隔离')" :desc="less" />
       <SetRow v-if="list?.no_code" :name="t('现在只能装扩展包')" :desc="list.no_code" />
     </div>

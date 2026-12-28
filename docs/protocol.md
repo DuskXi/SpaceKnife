@@ -142,6 +142,7 @@ token 是这次启动生成的，放在打印出的链接的片段里（`#token=
 | `plugin.seen` | 用户看过一个插件的这几条提示（`marks`），以后不再醒目标出，内容变了才再提。提示在每一项的 `advisories` 里，只是给用户看的，插件照常能用 |
 | `plugin.updates` / `plugin.rollback` | 问一遍从仓库装的插件有没有新版本（只列标签，不下载；结果在 `plugin.list` 每一项的 `update` 和 `checked_at` 里；要联网，可能很久）；退回留着的上一版（`previous`），连同它当时的数据，不联网。都返回新的 `plugin.list` |
 | `plugin.endpoint` / `plugin.secret` / `plugin.setting` | 用户给插件填的：地址（内网的先答 `ask_lan`，带 `lan` 再来一次才算数；不能用时答 `problem`）、密钥（只进不出，`value` 空是忘掉、`null` 是「也发给新地址」）、它自己的设置 |
+| `plugin.keys` / `plugin.unlock` / `plugin.forget_keys` | 所有插件的密钥存在哪（`place`：`system`、`sealed`、`file`、`memory`；换了就搬过去，旧的删掉）；输入口令（`null` 是这次不用）；删掉这台电脑上的全部，或者只删用口令加密的那个文件（`sealed_only`）。现在在哪、能选哪些在 `plugin.list` 的 `keys` 里 |
 | `plugin.context` / `plugin.command` / `plugin.answer` | 主窗口告诉打开着的插件：主题和正在看的视图（扫描、文件夹、选中项、过滤式由后端从视图里取，按权限给）；用户触发了它的一条命令；用户对 `plugin.ask` 的回答（存到哪） |
 | `plugin.requests` | 这次启动以来插件的联网记录：时间、去哪、发了收了多少、结果，不含内容 |
 | `plugin.show` / `plugin.log` | 请主窗口打开一个插件的面板；它的页面最近打印的话（200 行） |
@@ -170,7 +171,7 @@ token 是这次启动生成的，放在打印出的链接的片段里（`#token=
 | `settings.changed` | 任何一端修改设置、或设置文件被外部编辑后，推送给所有会话的完整设置文档 |
 | `plugins.changed` | `{enabled}`：装着的插件、它们的开关或总开关变了（也包括别的进程改的），推送给所有会话；内容用 `plugin.list` 取 |
 | `plugin.view` | `{view, plugin, news, detail}`：打开着的插件视图起来了（`ready`）、不答应了又答应了（`silent` / `answers`）、在里面按了窗口的键（`key`：`palette` / `leave`）、结束了（`ended`：`closed` / `crashed` / `memory` / `flood` / `hung` / `failed` / `exposed`：自检没过，没有打开）；`show` 是请窗口打开它的面板 |
-| `plugin.ask` | `{view, plugin, request, what, name, scan_id, path}`：插件的页面要主窗口做一件事：`reveal` 在视图里定位、`save` 问用户存到哪（用 `plugin.answer` 回）、`toast` 一句提示、`fill` 打开设置让用户填地址或密钥 |
+| `plugin.ask` | `{view, plugin, request, what, name, scan_id, path}`：插件的页面要主窗口做一件事：`reveal` 在视图里定位、`save` 问用户存到哪（用 `plugin.answer` 回）、`toast` 一句提示、`unlock` 请用户输入密钥的口令（用 `plugin.unlock` 回）、`fill` 打开设置让用户填地址或密钥 |
 | `update.changed` | `{status}`：检查开始与结束、下载进度（最多每秒 4 次）、卡片关闭、跳过或恢复一个系列、相关设置或界面语言改变时，推送给所有声明了 `updates.v1` 的会话 |
 
 ### 更新检查（`updates.v1`）

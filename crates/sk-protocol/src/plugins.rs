@@ -150,8 +150,43 @@ pub struct PluginSecret {
     pub set: bool,
     /// It was typed for another address than there is now: not sent until the user says so
     pub other_address: bool,
-    /// `system` (the system's credential store), `file`, `memory` (until the app ends); "" without
+    /// Where it is ([`PluginKeyPlace`]); "" without
     pub kept: String,
+    /// It was typed, and isn't there any more (`set` is false): kept only until the program ended,
+    /// or on another computer, or deleted in the system's own window
+    #[serde(default)]
+    pub gone: bool,
+}
+
+str_enum! {
+    /// Where the keys of plugins can be kept.
+    pub enum PluginKeyPlace {
+        /// the system's credential store, on this computer
+        System = "system",
+        /// a file in the copy's folder, encrypted with a passphrase
+        Sealed = "sealed",
+        /// a file in the copy's folder that whoever has the folder can read
+        File = "file",
+        /// nowhere: until the program ends
+        Memory = "memory",
+    }
+}
+
+/// Where the keys of all plugins are kept, said before one is typed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginKeys {
+    /// Where they can be here; with one there is nothing to choose
+    pub offers: Vec<PluginKeyPlace>,
+    /// Where the next one goes
+    pub place: PluginKeyPlace,
+    /// Why the system's credential store can't be used; "" when it can, or isn't meant here
+    pub no_system: String,
+    /// There is a file with a passphrase
+    pub sealed: bool,
+    /// and it has not been typed since the program started
+    pub locked: bool,
+    /// A portable copy: a folder that can be carried away
+    pub portable: bool,
 }
 
 str_enum! {
@@ -324,6 +359,8 @@ pub struct PluginList {
     /// When newer versions were last looked for, Unix seconds; 0: not since the start
     #[serde(default)]
     pub checked_at: i64,
+    #[serde(default)]
+    pub keys: Option<PluginKeys>,
     /// None: this build has no keys to check the catalogs with
     #[serde(default)]
     pub catalog: Option<PluginCatalog>,
@@ -562,6 +599,8 @@ str_enum! {
         Toast = "toast",
         /// let the user fill in the address or key called `name`
         Fill = "fill",
+        /// let the user type the passphrase their keys are encrypted with (`plugin.unlock`)
+        Unlock = "unlock",
     }
 }
 
@@ -666,6 +705,46 @@ pub struct PluginEndpointResult {
 
 /// A key the user types for a plugin. It is kept apart, never sent back, and the plugin never
 /// sees it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginKeysParams {
+    pub place: PluginKeyPlace,
+    /// For `sealed`: a new one, or that of the file there is
+    #[serde(default)]
+    pub passphrase: String,
+}
+
+impl Validate for PluginKeysParams {
+    fn validate(&self) -> ValidationResult {
+        v::str_len("passphrase", &self.passphrase, 0, 1000)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginUnlockParams {
+    /// None: the user doesn't want to type it now; an open plugin goes on as if there were no key
+    #[serde(default)]
+    pub passphrase: Option<String>,
+}
+
+impl Validate for PluginUnlockParams {
+    fn validate(&self) -> ValidationResult {
+        v::opt_str_len("passphrase", &self.passphrase, 0, 1000)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginForgetKeysParams {
+    /// Only the file with a passphrase, for one that was forgotten; else every key of every copy of
+    /// the program this user ever had on this computer
+    #[serde(default)]
+    pub sealed_only: bool,
+}
+
+impl Validate for PluginForgetKeysParams {}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PluginSecretParams {

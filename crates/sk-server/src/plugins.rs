@@ -122,6 +122,8 @@ pub struct View {
     fill: Mutex<Option<Instant>>,
     /// numbers for what the interface is asked, and who waits for an answer
     questions: AtomicU64,
+    /// the user didn't want to type the passphrase for it: not asked again while it is open
+    pub no_passphrase: AtomicBool,
     answers: Mutex<HashMap<u64, oneshot::Sender<Option<String>>>>,
 }
 
@@ -304,6 +306,8 @@ pub struct PluginHost {
     pub fetching: shelf::Fetching,
     /// the shell says whether the system keeps the plugins' pages in as well; None: not yet
     sandbox: Mutex<Option<bool>>,
+    /// the user typed the passphrase for the keys, or said that they won't
+    pub passphrase: tokio::sync::Notify,
 }
 
 /// What a page may post (bridge.js, v1.js).
@@ -398,6 +402,7 @@ impl PluginHost {
             reveal: Mutex::default(),
             fill: Mutex::default(),
             questions: AtomicU64::new(1),
+            no_passphrase: AtomicBool::new(false),
             answers: Mutex::default(),
         });
         self.views.lock().insert(view.id.clone(), view.clone());

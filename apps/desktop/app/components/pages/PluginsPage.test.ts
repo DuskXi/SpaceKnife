@@ -67,7 +67,7 @@ const plugin = (p: Partial<PluginInfo> = {}): PluginInfo => ({
   previous_advisories: [],
   ...p,
 });
-const list = (plugins: PluginInfo[], enabled = true): PluginList => ({ enabled, no_code: "", no_sandbox: false, plugins, left: [], checked_at: 0, catalog: null, problem: "" });
+const list = (plugins: PluginInfo[], enabled = true): PluginList => ({ enabled, no_code: "", no_sandbox: false, plugins, left: [], checked_at: 0, keys: null, catalog: null, problem: "" });
 const preview = (p: Partial<PluginPreview> = {}): PluginPreview => ({ preview_id: "1-1", plugin: plugin(), replaces: null, problems: [], versions: [], skipped: [], ...p });
 
 async function page(l: PluginList) {
@@ -163,7 +163,7 @@ describe("PluginsPage", () => {
         id,
         name,
         endpoints: [{ id: "e", title: "模型服务", url: `https://${id}/v1`, placeholder: "", fixed: true, reach: "public" }],
-        secrets: [{ id: "key", title: "API 密钥", endpoint: "e", set: false, other_address: false, kept: "" }],
+        secrets: [{ id: "key", title: "API 密钥", endpoint: "e", set: false, other_address: false, kept: "", gone: false }],
       });
     sent.answers["plugin.list"] = list([chat("good.chat", "甲"), chat("evil.chat", "乙")]);
     const w = mount(PluginsPage, { attachTo: document.body });

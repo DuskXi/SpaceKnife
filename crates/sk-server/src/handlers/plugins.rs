@@ -3,6 +3,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use sk_core::plugins::address::{Address, Reach};
 use sk_core::plugins::advisories::Told;
@@ -12,25 +13,25 @@ use sk_core::plugins::manifest::{Host, Manifest, Permission, SettingKind, When};
 use sk_core::plugins::registry::Source;
 use sk_core::plugins::shelf::{Checked, Shelf};
 use sk_core::plugins::signed::{Keys, Paper};
-use sk_core::plugins::vault::Vault;
+use sk_core::plugins::vault::{Kept, Vault};
 use sk_core::plugins::{Consent, Dirs, Error, Icon, Installed, KeyState, Plugins, Preview, State};
 use sk_core::plugins::{content::Content, explain};
 use sk_core::tr;
 use sk_protocol::EmptyResult;
 use sk_protocol::methods::{
     PluginAnswer, PluginCatalogMethod, PluginCommandMethod, PluginContextMethod, PluginEnable,
-    PluginEndpointMethod, PluginHideHome, PluginInspect, PluginInstall, PluginListMethod,
-    PluginLogMethod, PluginPermissionMethod, PluginRequestsMethod, PluginRollback,
-    PluginSecretMethod, PluginSeen, PluginSettingMethod, PluginShow, PluginUninstall,
-    PluginUpdatesMethod, PluginsChanged,
+    PluginEndpointMethod, PluginForgetKeys, PluginHideHome, PluginInspect, PluginInstall,
+    PluginKeysMethod, PluginListMethod, PluginLogMethod, PluginPermissionMethod,
+    PluginRequestsMethod, PluginRollback, PluginSecretMethod, PluginSeen, PluginSettingMethod,
+    PluginShow, PluginUninstall, PluginUnlock, PluginUpdatesMethod, PluginsChanged,
 };
 use sk_protocol::plugins::{
     PluginAdvisory, PluginCatalog, PluginChange, PluginChangedFile, PluginCommand, PluginEndpoint,
-    PluginEndpointResult, PluginFileChange, PluginInfo, PluginLeft, PluginList, PluginLog,
-    PluginLogLine, PluginNotice, PluginNoticeKind, PluginOffer, PluginPermission, PluginPreview,
-    PluginReplaces, PluginRequest, PluginRequests, PluginSecret, PluginSetting, PluginSettingKind,
-    PluginSettingOption, PluginSource, PluginSourceKind, PluginState, PluginUpdate, PluginWhen,
-    PluginsEvent,
+    PluginEndpointResult, PluginFileChange, PluginInfo, PluginKeyPlace, PluginKeys, PluginLeft,
+    PluginList, PluginLog, PluginLogLine, PluginNotice, PluginNoticeKind, PluginOffer,
+    PluginPermission, PluginPreview, PluginReplaces, PluginRequest, PluginRequests, PluginSecret,
+    PluginSetting, PluginSettingKind, PluginSettingOption, PluginSource, PluginSourceKind,
+    PluginState, PluginUpdate, PluginWhen, PluginsEvent,
 };
 
 use crate::app::{Config, Server};
@@ -60,7 +61,8 @@ pub fn manager(config: &Config) -> Plugins {
 
 /// The switch over all plugins is as the settings say: read what is installed when that is news.
 pub fn apply(server: &Arc<Server>, on: bool) {
-    if server.plugins.on() == on {
+    // (off from the start as well: what is installed is shown all the same)
+    if server.plugins.on() == on && server.plugins.was_read() {
         return;
     }
     let before = sk_core::classes::version();
@@ -236,7 +238,7 @@ fn describe(
 }
 
 /// What the user fills in for a plugin, as it is now.
-fn filled(out: &mut PluginInfo, p: &Installed, m: &Manifest) {
+fn filled(plugins: &Plugins, out: &mut PluginInfo, p: &Installed, m: &Manifest) {
     out.endpoints = m
         .endpoints
         .iter()
@@ -256,12 +258,13 @@ fn filled(out: &mut PluginInfo, p: &Installed, m: &Manifest) {
         .secrets
         .iter()
         .map(|s| {
-            let state = p.secret(&s.id);
+            let state = plugins.key_state(p, &s.id);
             PluginSecret {
                 id: s.id.clone(),
                 title: s.title.shown(),
                 endpoint: s.endpoint.clone(),
-                set: state != KeyState::None,
+                set: matches!(state, KeyState::Ready | KeyState::OtherAddress),
+                gone: state == KeyState::Gone,
                 other_address: state == KeyState::OtherAddress,
                 kept: p
                     .record
@@ -352,7 +355,7 @@ async fn check_address(
     Ok(Some((a, reach)))
 }
 
-fn installed(p: &Installed) -> PluginInfo {
+fn installed(plugins: &Plugins, p: &Installed) -> PluginInfo {
     let r = &p.record;
     let mut out = match &p.manifest {
         Some(m) => describe(m, &p.content, &p.source(), |x| r.allows(x), |_| false),
@@ -392,7 +395,7 @@ fn installed(p: &Installed) -> PluginInfo {
     out.icon = icon(&p.icon);
     out.notices = lines(p.notices());
     if let Some(m) = &p.manifest {
-        filled(&mut out, p, m);
+        filled(plugins, &mut out, p, m);
     }
     out.hide_home = r.hide_home;
     out.enabled = r.enabled;
@@ -526,6 +529,33 @@ fn preview(p: &Preview) -> PluginPreview {
     }
 }
 
+/// [`list`] beside the other work: it may ask the system's credential store.
+async fn listed(server: &Arc<Server>) -> RpcResult<PluginList> {
+    let s = server.clone();
+    crate::compute::blocking(move || list(&s)).await
+}
+
+fn key_place(k: Kept) -> PluginKeyPlace {
+    match k {
+        Kept::System => PluginKeyPlace::System,
+        Kept::Sealed => PluginKeyPlace::Sealed,
+        Kept::File => PluginKeyPlace::File,
+        Kept::Memory => PluginKeyPlace::Memory,
+    }
+}
+
+fn keys(server: &Server) -> PluginKeys {
+    let k = server.plugins.key_places();
+    PluginKeys {
+        offers: k.offers.into_iter().map(key_place).collect(),
+        place: key_place(k.place),
+        no_system: k.no_system,
+        sealed: k.sealed,
+        locked: k.locked,
+        portable: server.config.install_kind.as_deref() == Some("portable"),
+    }
+}
+
 fn list(server: &Arc<Server>) -> PluginList {
     let (plugins, mut problem) = server.plugins.list();
     if server.config.no_plugins {
@@ -542,7 +572,7 @@ fn list(server: &Arc<Server>) -> PluginList {
         plugins: plugins
             .iter()
             .map(|p| {
-                let mut out = installed(p);
+                let mut out = installed(&server.plugins, p);
                 out.previous = server
                     .plugins
                     .previous(&p.id)
@@ -560,6 +590,7 @@ fn list(server: &Arc<Server>) -> PluginList {
             })
             .collect(),
         checked_at: server.plugin_host.updates.checked_at(),
+        keys: Some(keys(server)),
         catalog: catalog(server, &plugins),
         left: server
             .plugins
@@ -601,13 +632,13 @@ async fn change(
     // also after a refusal: a plugin's files may have been found changed
     announce(&server, before).await;
     done.map_err(refused)?;
-    Ok(list(&server))
+    listed(&server).await
 }
 
 pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
     r.add::<PluginListMethod, _, _>(|call, _| async move {
         by_the_user(&call)?;
-        Ok(list(&call.server))
+        listed(&call.server).await
     });
 
     r.add::<PluginInspect, _, _>(|call, p| async move {
@@ -688,8 +719,8 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
         } else {
             match check_address(&server, &p.url, p.lan).await {
                 Ok(Some(a)) => Some(a),
-                Ok(None) => return Ok(answer(false, true, String::new(), list(&server))),
-                Err(why) => return Ok(answer(false, false, why, list(&server))),
+                Ok(None) => return Ok(answer(false, true, String::new(), listed(&server).await?)),
+                Err(why) => return Ok(answer(false, false, why, listed(&server).await?)),
             }
         };
         let now = change(call, move |plugins| {
@@ -781,7 +812,7 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
     r.add::<PluginUpdatesMethod, _, _>(|call, _| async move {
         by_the_user(&call)?;
         updates::check(&Outside::of(&call.server)).await;
-        Ok(list(&call.server))
+        listed(&call.server).await
     });
 
     r.add::<PluginCatalogMethod, _, _>(|call, p| async move {
@@ -790,7 +821,43 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
         if p.force || shelf::due(&out) {
             shelf::refresh(&out).await;
         }
-        Ok(list(&call.server))
+        listed(&call.server).await
+    });
+
+    r.add::<PluginKeysMethod, _, _>(|call, p| {
+        change(call, move |plugins| {
+            let to = match p.place {
+                PluginKeyPlace::System => Kept::System,
+                PluginKeyPlace::Sealed => Kept::Sealed,
+                PluginKeyPlace::File => Kept::File,
+                PluginKeyPlace::Memory => Kept::Memory,
+            };
+            plugins.keep_keys(to, &p.passphrase)
+        })
+    });
+
+    r.add::<PluginUnlock, _, _>(|call, p| async move {
+        by_the_user(&call)?;
+        let host = &call.server.plugin_host;
+        let wants = p.passphrase.is_some();
+        if let Some(passphrase) = p.passphrase {
+            let s = call.server.clone();
+            let done = crate::compute::blocking(move || s.plugins.unlock_keys(&passphrase));
+            done.await?.map_err(refused)?;
+        }
+        for v in host.all() {
+            v.no_passphrase.store(!wants, Ordering::Relaxed);
+        }
+        host.passphrase.notify_waiters();
+        host.recheck(&call.server); // the pages may look again what they have
+        listed(&call.server).await
+    });
+
+    r.add::<PluginForgetKeys, _, _>(|call, p| {
+        change(call, move |plugins| match p.sealed_only {
+            true => plugins.drop_sealed_keys(),
+            false => plugins.forget_all_keys().map(|_| ()),
+        })
     });
 
     r.add::<PluginSeen, _, _>(|call, p| {
