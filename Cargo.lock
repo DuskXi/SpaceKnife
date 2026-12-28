@@ -4107,6 +4107,7 @@ name = "sk-core"
 version = "0.3.7"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "chrono",
  "flate2",
  "libc",
@@ -4116,6 +4117,7 @@ dependencies = [
  "plist",
  "rayon",
  "regex",
+ "ring",
  "roxmltree",
  "security-framework",
  "semver",
@@ -4181,6 +4183,7 @@ dependencies = [
  "parking_lot",
  "percent-encoding",
  "regex",
+ "ring",
  "rmcp",
  "rustls-pki-types",
  "rustls-platform-verifier",

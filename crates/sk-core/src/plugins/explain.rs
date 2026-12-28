@@ -248,12 +248,33 @@ pub struct Change {
     pub more: bool,
 }
 
-/// What `new` has otherwise than the installed `old` (docs/plugins.md, section 8.5): what it may do
-/// and where it connects to first, then what it brings.
+/// What `new` has otherwise than the installed `old` (docs/plugins.md, section 8.5): who it says it
+/// is, what it may do and where it connects to, then what it brings.
 pub fn changes(old: (&Manifest, &Content), new: (&Manifest, &Content)) -> Vec<Change> {
     let mut out = Vec::new();
     let mut add = |more: bool, text: String| out.push(Change { text, more });
     let ((m0, c0), (m1, c1)) = (old, new);
+    let (n0, n1) = (visible(&m0.name.shown()), visible(&m1.name.shown()));
+    if n0 != n1 {
+        add(false, tr!("名字改了：{old} → {new}", old = n0, new = n1));
+    }
+    if m0.author != m1.author {
+        let named = |a: &str| match a {
+            "" => t("没有写").to_owned(),
+            a => visible(a),
+        };
+        add(
+            false,
+            tr!(
+                "作者改了：{old} → {new}",
+                old = named(&m0.author),
+                new = named(&m1.author)
+            ),
+        );
+    }
+    if m1.has_code() && !m0.has_code() {
+        add(true, tr!("这一版带代码，原来那一版没有"));
+    }
     for a in &m1.permissions {
         if !m0.asks(a.permission) {
             add(true, tr!("多要了权限：{name}", name = a.permission.title()));
@@ -283,6 +304,17 @@ pub fn changes(old: (&Manifest, &Content), new: (&Manifest, &Content)) -> Vec<Ch
                 ),
             ),
             Some(b) => {
+                let was = b.title.shown();
+                if was != title {
+                    add(
+                        false,
+                        tr!(
+                            "联网地址「{old}」改名叫「{new}」",
+                            old = was,
+                            new = title.as_str()
+                        ),
+                    );
+                }
                 if b.url != e.url {
                     add(
                         true,
@@ -317,10 +349,22 @@ pub fn changes(old: (&Manifest, &Content), new: (&Manifest, &Content)) -> Vec<Ch
         let title = visible(&s.title.shown());
         match m0.secret(&s.id) {
             None => add(true, tr!("多要了密钥：{title}", title = title)),
-            Some(b) if b.endpoint != s.endpoint || b.how() != s.how() => {
-                add(true, tr!("密钥的用法改了：{title}", title = title));
+            Some(b) => {
+                let was = visible(&b.title.shown());
+                if was != title {
+                    add(
+                        false,
+                        tr!(
+                            "密钥「{old}」改名叫「{new}」",
+                            old = was,
+                            new = title.as_str()
+                        ),
+                    );
+                }
+                if b.endpoint != s.endpoint || b.how() != s.how() {
+                    add(true, tr!("密钥的用法改了：{title}", title = title));
+                }
             }
-            Some(_) => {}
         }
     }
     let rules = |c: &Content| {

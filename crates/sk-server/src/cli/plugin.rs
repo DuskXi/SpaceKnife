@@ -102,6 +102,8 @@ pub fn use_packs() {
     if on {
         let host = Host::new(env!("CARGO_PKG_VERSION"));
         let vault = plugins::vault::Vault::of_this_copy(false);
-        Plugins::new(plugins::Dirs::user(), host, Err(NoCode::NoWindow), vault).load(true);
+        let shelf = plugins::shelf::Shelf::of_user(plugins::signed::Keys::OURS, false);
+        let none = Err(NoCode::NoWindow);
+        Plugins::new(plugins::Dirs::user(), host, none, vault, shelf).load(true);
     }
 }

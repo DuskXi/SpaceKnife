@@ -780,6 +780,10 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .plugin-facts { overflow-wrap: anywhere; }
 .plugin-check { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .plugin-news { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; font-size: 12px; color: var(--sk-color-text-primary); }
+.plugin-advisories { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 4px; padding: 10px 12px; border-radius: var(--sk-radius-md); background: color-mix(in srgb, var(--sk-color-status-warning-fill) 14%, transparent); font-size: 12px; line-height: 1.6; color: var(--sk-color-text-primary); overflow-wrap: anywhere; }
+.plugin-advisories p { margin: 0; }
+.plugin-advisory-head strong { color: var(--sk-color-status-warning); font-weight: 600; }
+.plugin-advisories .plugin-buttons:empty { display: none; }
 .plugin-changes ul { margin: 4px 0 0; padding-left: 18px; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .plugin-changes .more { color: var(--sk-color-status-warning); font-weight: 600; }
 .plugin-files { margin: 0; padding: 0; list-style: none; font-size: 11px; color: var(--sk-color-text-secondary); overflow-wrap: anywhere; }

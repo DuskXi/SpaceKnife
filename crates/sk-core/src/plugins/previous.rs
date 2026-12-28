@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use super::manifest::Manifest;
 use super::package::Files;
-use super::registry::{self, Doubt, Record, Registry};
+use super::registry::{self, Record, Registry};
 use super::{
     Aside, Dirs, Error, Plugins, error, io_error, not_installed, remove, rename, rename_if_there,
 };
@@ -72,7 +72,8 @@ fn again(was: Record, m: &Manifest, now: &Record, newer: Option<&Manifest>) -> R
     // one of then, the user is asked before one goes there (section 7.3)
     r.secrets = now.secrets.clone();
     r.secrets.retain(|k, _| m.secret(k).is_some());
-    r.enabled = now.enabled && r.doubt != Doubt::Other;
+    r.seen.extend(&now.seen);
+    r.enabled = now.enabled;
     r.enabled_at = chrono::Utc::now().timestamp();
     r
 }

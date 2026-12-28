@@ -243,7 +243,66 @@ pub struct PluginInfo {
     /// The version `plugin.rollback` goes back to; "" for none
     #[serde(default)]
     pub previous: String,
+    /// What the user is told of it: information and advice. It works all the same
+    #[serde(default)]
+    pub advisories: Vec<PluginAdvisory>,
+    /// The same of the version `plugin.rollback` goes back to
+    #[serde(default)]
+    pub previous_advisories: Vec<PluginAdvisory>,
 }
+
+/// Something the user is told of a plugin, for them to decide what to do.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginAdvisory {
+    /// Its number in SpaceKnife's advisories; 0: the program found it out on this computer
+    pub entry: i64,
+    /// The day it was written; "" when that isn't said
+    pub date: String,
+    pub reason: String,
+    pub advice: String,
+    /// The user has read it and put it away (`plugin.seen`)
+    pub seen: bool,
+}
+
+/// A plugin that can be had from one of the catalogs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginOffer {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    /// A third party's that was looked at; else an official one
+    pub listed: bool,
+    /// The newest version that runs here; "" for none
+    pub version: String,
+    /// Why there is none; "" else
+    pub problem: String,
+}
+
+/// What comes from SpaceKnife itself, signed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginCatalog {
+    /// Those that aren't installed
+    pub offers: Vec<PluginOffer>,
+    /// When SpaceKnife's advisories were last fetched, Unix seconds; 0: never
+    pub advisories_at: i64,
+    /// The day they were made, as they say themselves
+    pub advisories_made: String,
+    /// They are so old that something may be missing
+    pub old: bool,
+    /// It is time to look again: the plugins page does with `plugin.catalog`
+    pub due: bool,
+    /// Why the last try to fetch them came to nothing; "" else
+    pub problem: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct PluginCatalogParams {
+    /// Also when it isn't due
+    pub force: bool,
+}
+
+impl Validate for PluginCatalogParams {}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PluginList {
@@ -258,6 +317,9 @@ pub struct PluginList {
     /// When newer versions were last looked for, Unix seconds; 0: not since the start
     #[serde(default)]
     pub checked_at: i64,
+    /// None: this build has no keys to check the catalogs with
+    #[serde(default)]
+    pub catalog: Option<PluginCatalog>,
     /// Why the list can't be read; "" when it can
     pub problem: String,
 }
@@ -275,7 +337,10 @@ pub struct PluginInspectParams {
     /// Takes as long as the download does; `$/cancel` stops it
     #[serde(default)]
     pub repository: String,
-    /// The version to take from the repository; "": the newest that runs here
+    /// Or the id of one in the catalogs; downloaded as well
+    #[serde(default)]
+    pub catalog: String,
+    /// The version to take from the repository or catalog; "": the newest that runs here
     #[serde(default)]
     pub version: String,
 }
@@ -285,6 +350,7 @@ impl Validate for PluginInspectParams {
         v::str_len("path", &self.path, 0, 4096)?;
         v::str_len("id", &self.id, 0, 60)?;
         v::str_len("repository", &self.repository, 0, 500)?;
+        v::str_len("catalog", &self.catalog, 0, 60)?;
         v::str_len("version", &self.version, 0, 60)
     }
 }
@@ -343,6 +409,9 @@ pub struct PluginInstallParams {
     /// Where `ask_data`: go on with the data and keys of the one it replaces
     #[serde(default)]
     pub keep_data: bool,
+    /// The advisories the dialog showed: they are not said once more
+    #[serde(default)]
+    pub seen: Vec<i64>,
 }
 
 impl Validate for PluginInstallParams {
@@ -363,6 +432,20 @@ pub struct PluginEnableParams {
 }
 
 impl Validate for PluginEnableParams {
+    fn validate(&self) -> ValidationResult {
+        v::str_len("id", &self.id, 1, 60)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginSeenParams {
+    pub id: String,
+    /// `PluginAdvisory::entry` of those the user has read
+    pub entries: Vec<i64>,
+}
+
+impl Validate for PluginSeenParams {
     fn validate(&self) -> ValidationResult {
         v::str_len("id", &self.id, 1, 60)
     }

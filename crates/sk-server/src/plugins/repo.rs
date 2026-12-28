@@ -435,6 +435,7 @@ impl<'a> Host<'a> {
             "git/2.0 (SpaceKnife)",
             &own,
             most,
+            net::SILENT,
         );
         let got = got.await.map_err(|e| told(&e, to))?;
         match got.status {
@@ -452,7 +453,7 @@ impl<'a> Host<'a> {
 }
 
 /// Why a request failed, for the user.
-fn told(e: &NetError, at: &Address) -> Error {
+pub(super) fn told(e: &NetError, at: &Address) -> Error {
     let host = at.authority();
     let (code, message) = match e.code {
         "NET_TOO_LARGE" => (

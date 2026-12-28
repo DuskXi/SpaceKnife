@@ -8,7 +8,7 @@
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use bytes::Bytes;
@@ -483,11 +483,12 @@ impl Whole {
 }
 
 /// Between two pieces of an answer that is taken whole: nobody thinks there.
-const SILENT: Duration = Duration::from_secs(60);
+pub const SILENT: Duration = Duration::from_secs(60);
 
 /// Sends one request of the program's own to such an address (`path`: all of it, from the first
-/// slash) and takes the answer, `most` bytes of it at the longest. As [`send`]: no redirect is
+/// slash) and takes the answer, `most` bytes of it at the longest; `start` is for it to begin. As [`send`]: no redirect is
 /// followed, dropping the future closes everything.
+#[allow(clippy::too_many_arguments)]
 pub async fn whole(
     target: &Target,
     path: String,
@@ -496,10 +497,12 @@ pub async fn whole(
     agent: &str,
     own: &OwnPorts,
     most: usize,
+    start: Duration,
 ) -> Result<Whole, NetError> {
-    let stream = match tokio::time::timeout(CONNECT, connect(target, own)).await {
+    let begun = Instant::now();
+    let stream = match tokio::time::timeout(CONNECT.min(start), connect(target, own)).await {
         Ok(s) => s?,
-        Err(_) => return fail("NET_TIMEOUT", "no connection within 15 seconds"),
+        Err(_) => return fail("NET_TIMEOUT", "no connection in time"),
     };
     let gone = |e: hyper::Error| NetError {
         code: "NET_FAILED",
@@ -525,9 +528,13 @@ pub async fn whole(
     let take = async {
         let silent = || NetError {
             code: "NET_TIMEOUT",
-            message: "nothing came for 60 seconds".into(),
+            message: "nothing came for too long".into(),
         };
-        let answer = tokio::time::timeout(SILENT, sender.send_request(request)).await;
+        let answer = tokio::time::timeout(
+            start.saturating_sub(begun.elapsed()),
+            sender.send_request(request),
+        )
+        .await;
         let answer = answer.map_err(|_| silent())?.map_err(gone)?;
         let (head, body) = answer.into_parts();
         let mut body = std::pin::pin!(body);
