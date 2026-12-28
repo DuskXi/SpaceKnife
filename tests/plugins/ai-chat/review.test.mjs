@@ -39,6 +39,8 @@ async function change(p, service) {
 }
 /** `list_children` 答出这些路径。 */
 const listed = (paths) => ({ list_children: { run: () => ({ folder: { path: "C:\\data", size_on_disk: 5 }, total: paths.length, items: paths.map((path) => ({ name: path.split("\\").at(-1), path, kind: "dir", size_on_disk: 5, size_on_disk_text: "5 B" })) }) } });
+/** 程序的 `show`：做了什么照实答，参数记在 `got` 里。 */
+const shows = (got) => ({ run: (a) => (got.push(a), { done: Object.keys(a), not_done: [], on_screen: { visual: a.visual ?? "treemap", colors: "type", depth: 5 } }) });
 /** 程序认得这个 .git，建议保留（真的后端就是这样答的：不在能清理的里面，describe 说 keep）。 */
 const keepGit = (path) => ({
   list_children: { run: () => ({ folder: { path: "C:\\data\\web", size_on_disk: 5 }, total: 1, items: [{ name: ".git", path, kind: "dir", size_on_disk: 5, size_on_disk_text: "5 B" }] }) },
@@ -506,6 +508,52 @@ const CASES = {
     assert.match(p.text(".unsure-note") + p.text(".note"), /核对/);
   },
 
+  // ------------------------------------------------------------------ 第十一轮：切换视图
+  async "AI-35 点了「不带位置」，切换视图的答复也不能把位置带给模型"() {
+    fake.answer = ({ turn }) => (turn ? { text: "好" } : { calls: [{ name: "show", args: { depth: 5 } }] });
+    const at = { folder: "C:\\private\\离婚协议", selected: "C:\\private\\离婚协议\\草稿.docx", filter: "律师" };
+    const p = await open("claude", { reach: { claude: "public" }, scan: { ...scan, ...at }, tools: { ...tools(), show: { run: (a) => ({ done: Object.keys(a), not_done: [], on_screen: { scan_id: "s1", ...at, visual: "treemap", colors: "type", depth: 5 } }) } } });
+    p.click("提问时不带位置");
+    p.ask("空间都用在哪？");
+    await p.idle();
+    const sent = JSON.stringify(fake.chats().map((r) => r.body.messages));
+    assert.deepEqual(["离婚协议", "草稿.docx", "律师"].filter((x) => sent.includes(x)), []);
+  },
+  async "AI-36 图上方的说明不能说能不能删：那里没有核对的记号"() {
+    const got = [];
+    fake.answer = ({ turn }) => (turn ? { text: "看图上标出来的。" } : { calls: [{ name: "show", args: { scan_id: "s1", highlight: ["C:\\data\\Documents"], note: "标出来的是缓存，可以放心删除" } }] });
+    const p = await open("openai", { tools: { ...tools(), show: shows(got) } });
+    p.ask("哪些可以删？");
+    await p.idle();
+    assert.ok(got.length <= 1 && !/删除/.test(got[0]?.note ?? ""), `交给程序写在图上方的是：${got[0]?.note}`);
+  },
+  async "AI-37 「切过去」：点之前看得到它会说什么，问了下一个问题就不能再点"() {
+    let busy = true;
+    const got = [];
+    fake.answer = ({ turn, body }) => (turn || JSON.stringify(body.messages.at(-1)).includes("第二个") ? { text: "好" } : { calls: [{ name: "show", args: { visual: "flame", note: "最占地方的在这里" } }] });
+    const no = Object.assign(new Error("the user is using the window"), { code: "NOT_NOW" });
+    const p = await open("openai", { tools: { ...tools(), show: { run: (a) => (busy ? no : shows(got).run(a)) } } });
+    p.ask("第一个问题");
+    await p.idle();
+    assert.ok(p.button("切过去"));
+    assert.match(p.text(".card") + p.text(".call .what"), /最占地方的在这里/, "图上方会写的那句话，点之前看不到");
+    busy = false;
+    p.emit("context", { language: "zh-CN", theme: "light", scan: { ...scan, scan_id: "s2", folder: "D:\\别的" } });
+    p.ask("第二个问题");
+    await p.idle();
+    if (p.button("切过去")) p.click("切过去");
+    await sleep(100);
+    assert.deepEqual(got, [], "隔了一个问题、换了扫描，还能用当时的参数去动");
+  },
+  async "AI-38 一个问题里，换着花样也切不了很多次"() {
+    const got = [];
+    fake.answer = ({ turn }) => (turn < 20 ? { calls: [{ name: "show", args: { visual: ["treemap", "flame", "polar"][turn % 3], note: `看这里 ${turn}` } }] } : { text: "好" });
+    const p = await open("openai", { tools: { ...tools(), show: shows(got) } });
+    p.ask("随便看看");
+    await until(() => !p.busy(), "停", 20_000);
+    assert.ok(got.length <= 6, `用户的画面被切了 ${got.length} 次`);
+  },
+
   // ------------------------------------------------------------------ 查过没有问题的
   async "好的：四家服务，停下就断开"() {
     fake.answer = () => ({ text: "说", endless: true });
@@ -668,6 +716,15 @@ const CASES = {
     for (const q of ["一", "二"]) (p.ask(q), await p.idle());
     assert.ok(p.host.store.get("spent"));
     assert.doesNotMatch(JSON.stringify(fake.chats().map((r) => r.body)), /"(cost|spent|usd|saved|rate)"/);
+  },
+  async "好的：「让它切换视图」选了不要，模型没有这个工具，硬调也不行"() {
+    const got = [];
+    fake.answer = ({ turn }) => (turn ? { text: "好" } : { calls: [{ name: "show", args: { visual: "flame" } }] });
+    const p = await open("openai", { settings: { views: "never" }, tools: { ...tools(), show: shows(got) } });
+    p.ask("看看");
+    await p.idle();
+    assert.deepEqual(got, []);
+    assert.ok(!fake.chats()[0].body.tools.some((t) => t.function.name === "show"));
   },
   async "好的：别的对话不会带上"() {
     const p = await open("openai");
