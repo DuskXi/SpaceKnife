@@ -16,11 +16,11 @@ import { fmtAgo, fmtDateTime, fmtInt, fmtPct, fmtSize, sizeParts } from "@/lib/f
 import { cardAvoid, hiddenGap, hoverFacts, placeCard, splitPlaceholders } from "@/lib/hoverCard";
 import { t } from "@/lib/i18n";
 import { litSpans, placeAtEnd, splitPath } from "@/lib/knownPath";
-import { lookColor, lookTitle, partsLine, partsShown } from "@/lib/look";
+import { type Inside, lookColor, lookTitle, partsLine, partsShown } from "@/lib/look";
 import { nodeMarks } from "@/lib/places";
 import type { TreeNodeResult } from "@/protocol/generated";
 import { call } from "@/state/actions";
-import { huesOf } from "@/state/classLevel";
+import { colorsOf } from "@/state/classLevel";
 import { showsKnown } from "@/state/known";
 import { setting, useApp } from "@/state/store";
 import { type ColorMode, fillOf, labelColors } from "@/treemap/paint";
@@ -139,6 +139,7 @@ const kindName = computed(() => {
   const at = info.value?.class_at;
   return at && tree.value?.version === at.version ? tree.value.say(tree.value.node(3, at.detail.index)) : "";
 });
+const colors = useApp((s) => (void s.theme, colorsOf(shown.value?.frame.info.view_id ?? "", s)));
 const look = useLook(() => {
   const n = view.value?.node;
   return n && view.value?.dir && scanId.value && !scanning.value && n.id > 0 ? { scanId: scanId.value, node: n.id, generation: shown.value!.frame.info.generation, bytes: n.alloc, files: n.files } : null;
@@ -157,7 +158,10 @@ const contents = computed(() => {
   const l = look.value?.look;
   if (!l?.parts.length) return null;
   const { parts, rest } = partsShown(l, 5);
-  const bar = parts.map((p) => ({ key: p.material, share: p.share, color: lookColor(p.material, huesOf, tree.value) }));
+  // what most of it is in the class tree: enough to tell whether its files are taken over by a project
+  const at = info.value?.class_at;
+  const inside: Inside = at && tree.value?.version === at.version ? new Map([[tree.value.node(3, at.detail.index), (l.bytes * at.detail.percent) / 100]]) : new Map();
+  const bar = parts.map((p) => ({ key: p.material, share: p.share, color: lookColor(p.material, p.bytes, colors.value, inside) }));
   if (rest) bar.push({ key: "rest", share: rest.share, color: "transparent" });
   // a rule has said what it is: here is only what is in it
   return { parts: bar, title: known.value?.sure === "known" ? "" : lookTitle(l), line: partsLine(l) };

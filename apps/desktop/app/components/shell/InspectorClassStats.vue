@@ -9,14 +9,13 @@ import { computed, reactive, ref, watch } from "vue";
 import ClassSlider from "@/components/classes/ClassSlider.vue";
 import Icon from "@/components/ui/Icon.vue";
 import PlaceMark from "@/components/ui/PlaceMark.vue";
-import { classHex } from "@/lib/classes";
 import { amountsOf, type AmountNode, levelNo } from "@/lib/classTree";
 import { fmtCount, fmtInt, fmtShare, fmtSize } from "@/lib/format";
 import { byLang, t } from "@/lib/i18n";
 import { nodeMarks } from "@/lib/places";
 import type { ClassStat, TreeSummaryResult } from "@/protocol/generated";
 import { filterByClass } from "@/state/actions";
-import { classLevel, shadesFor } from "@/state/classLevel";
+import { classLevel, colorsOf, shadesFor } from "@/state/classLevel";
 import { patchView, readFlag, useApp, writeFlag } from "@/state/store";
 
 const NICHE = new Set(["code", "data"]);
@@ -56,8 +55,7 @@ const shades = useApp((st) => {
   const f = st.views[props.viewId]?.frame;
   return void st.theme, f ? shadesFor(props.viewId, f, st) : null;
 });
-const theme = useApp((st) => st.theme);
-const hexOf = (id: string) => (void theme.value, classHex(vocab.value, id));
+const colors = useApp((st) => (void st.theme, colorsOf(props.viewId, st)));
 const all = ref(readFlag(ALL_KEY, false));
 const hot = ref<string | null>(null);
 // the class under the pointer lights up in the picture (UI-MAIN-65), only within this folder
@@ -91,19 +89,22 @@ const flip = (r: Row) => opened.set(r.key, !r.open);
 const rows = computed<Row[]>(() => {
   const deep = levelNo(level.value);
   const tr = tree.value;
-  const color = (n: AmountNode, id: string) => shades.value?.hex(n.node) ?? hexOf(id);
+  // one that holds a single thing stands for that, and has its colour (「压缩包」 with nothing but disks)
+  const only = (n: AmountNode): AmountNode => (n.kids.length === 1 && tr!.at(n.kids[0]!.node)!.level <= deep ? only(n.kids[0]!) : n);
+  const color = (n: AmountNode) => colors.value.hex(only(n).node);
   const own = (n: AmountNode) => !shades.value || shades.value.own.has(n.node) || n.kids.some((k) => shades.value!.own.has(k.node));
   const out: Row[] = [];
   props.s.classes
     .filter((c) => all.value || !minor(c))
     .forEach((c, i) => {
       const id = c.class_id;
-      const groups = inside.value.get(id)?.kids ?? [];
+      const whole = inside.value.get(id);
+      const groups = whole?.kids ?? [];
       // a class of one group (at 「细」: of one kind) has nothing to open
       const more = groups.length > 1 || (deep === 3 && (groups[0]?.kids.length ?? 0) > 1);
       const open = more ? isOpen(id, i < OPEN_CLASSES) : null;
-      const parts = groups.length ? groups.map((g) => ({ key: String(g.node), bytes: g.bytes, color: color(g, id) })) : [{ key: id, bytes: c.bytes, color: hexOf(id) }];
-      out.push({ key: id, id, name: props.className(id), depth: 0, files: c.files, bytes: c.bytes, color: hexOf(id), own: true, minor: minor(c), open, parts, about: describe(c) });
+      const parts = groups.length ? groups.map((g) => ({ key: String(g.node), bytes: g.bytes, color: color(g) })) : [{ key: id, bytes: c.bytes, color: colors.value.top(id) }];
+      out.push({ key: id, id, name: props.className(id), depth: 0, files: c.files, bytes: c.bytes, color: whole ? color(whole) : colors.value.top(id), own: true, minor: minor(c), open, parts, about: describe(c) });
       if (!open || !tr) return;
       groups.forEach((g, j) => {
         const n = tr.at(g.node)!;
@@ -111,7 +112,7 @@ const rows = computed<Row[]>(() => {
         const at = kinds ? isOpen(`2 ${n.id}`, j === 0) : null;
         const row = (x: AmountNode, depth: 1 | 2, o: boolean | null): Row => {
           const d = tr.at(x.node)!;
-          return { key: `${d.level} ${d.id}`, id: d.id, name: d.name, depth, files: x.files, bytes: x.bytes, color: color(x, id), own: own(x), minor: false, open: o, parts: [], about: tell(d.name, x) };
+          return { key: `${d.level} ${d.id}`, id: d.id, name: d.name, depth, files: x.files, bytes: x.bytes, color: color(x), own: own(x), minor: false, open: o, parts: [], about: tell(d.name, x) };
         };
         out.push(row(g, 1, at));
         if (at) for (const k of g.kids) out.push(row(k, 2, null));

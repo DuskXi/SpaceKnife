@@ -13,6 +13,7 @@ import Kbd from "@/components/ui/Kbd.vue";
 import KnownPath from "@/components/ui/KnownPath.vue";
 import KnownPlace from "@/components/ui/KnownPlace.vue";
 import PlaceMark from "@/components/ui/PlaceMark.vue";
+import { useFileKinds } from "@/composables/useFileKinds";
 import { useLook } from "@/composables/useLook";
 import { useThrottled } from "@/composables/useThrottled";
 import { classHex, inkOn } from "@/lib/classes";
@@ -21,6 +22,7 @@ import { inBrowser } from "@/lib/host";
 import { t } from "@/lib/i18n";
 import type { IconName } from "@/lib/icons";
 import { offeredIn } from "@/lib/plugins";
+import { NONE } from "@/lib/classTree";
 import { litSpans, placeAtEnd, splitPath } from "@/lib/knownPath";
 import { nodeMarks, skippedMark } from "@/lib/places";
 import { handOff, handable, notOnDisk, notOpenable, revealLabel } from "@/lib/reveal";
@@ -29,6 +31,7 @@ import { tagLabel } from "@/lib/tags";
 import { summaryInterval } from "@/lib/throttle";
 import type { SummaryGap, TreeSummaryResult } from "@/protocol/generated";
 import { basketAdd, call, cancellable, newStartTab, viewCall } from "@/state/actions";
+import { colorsOf } from "@/state/classLevel";
 import { showsKnown } from "@/state/known";
 import { chooseCommand } from "@/state/plugins";
 import { get, patchStartForm, readText, set, toast, useApp, writeText } from "@/state/store";
@@ -155,6 +158,22 @@ const actions = computed(() => {
 
 // ------------------------------------------------------------------ details
 
+/** Files in the colours they have in the picture (state/classLevel.ts colorsOf): the selected one, the
+ * largest ones of the page on the screen. */
+const colors = useApp((s) => (void s.theme, colorsOf(props.viewId, s)));
+const fileKind = useFileKinds(
+  () => props.viewId,
+  () => ({ scanId: scanId.value, generation: summary.value?.generation ?? 0, nodes: summary.value && summary.value.node.kind !== "dir" ? [summary.value.node.id] : [] }),
+);
+const topKinds = useFileKinds(
+  () => props.viewId,
+  () => ({ scanId: scanId.value, generation: summary.value?.generation ?? 0, nodes: page.value === "classes" ? [] : (summary.value?.top_files ?? []).slice(0, page.value === "details" ? 5 : undefined).map((f) => f.node.id) }),
+);
+const iconOf = (cls: string, kind: number) => {
+  const hex = kind === NONE ? colors.value.top(cls) : colors.value.hex(kind);
+  return { background: hex, color: inkOn(hex) };
+};
+
 const details = computed(() => {
   const s = summary.value;
   if (!s) return null;
@@ -185,7 +204,7 @@ const details = computed(() => {
     dir,
     num,
     unit,
-    icon: cls ? { background: hexOf(cls), color: inkOn(hexOf(cls)) } : undefined,
+    icon: cls ? iconOf(cls, fileKind.value[0] ?? NONE) : undefined,
     stats,
     shares,
     folderClass,
@@ -326,7 +345,7 @@ const syntheticView = computed(() => {
         </section>
         <!-- apart from the program's own actions at the foot of the column: a plugin may call its
              button what it likes -->
-        <InspectorContents v-if="look && look.look.parts.length" :look="look.look" :known="isKnown" />
+        <InspectorContents v-if="look && look.look.parts.length" :look="look.look" :known="isKnown" :view-id="viewId" :levels="summary.levels" />
         <section v-if="offers.length" class="ins-section">
           <h3>{{ t("插件") }}</h3>
           <button v-for="{ plugin: p, place } in offers" :key="p.id" class="ghost small plugin-offer" @click="chooseCommand(p.id, place.command)">
@@ -341,12 +360,13 @@ const syntheticView = computed(() => {
           <h3>{{ t("最大的子项") }}</h3>
           <div class="top-list">
             <InspectorTopRow
-              v-for="f in summary.top_files.slice(0, 5)"
+              v-for="(f, i) in summary.top_files.slice(0, 5)"
               :key="f.node.id"
               :node="f.node"
               :rel="f.rel_parent"
               :tag="f.tag ?? null"
               :cls="f.class_id"
+              :kind="topKinds[i] ?? NONE"
               :whole="details.n.alloc"
               :view-id="viewId"
             />
@@ -397,12 +417,13 @@ const syntheticView = computed(() => {
         <h3>{{ t("最大的 {n} 个文件", { n: summary.top_files.length }) }}</h3>
         <div class="top-list">
           <InspectorTopRow
-            v-for="f in summary.top_files"
+            v-for="(f, i) in summary.top_files"
             :key="f.node.id"
             :node="f.node"
             :rel="f.rel_parent"
             :tag="f.tag ?? null"
             :cls="f.class_id"
+            :kind="topKinds[i] ?? NONE"
             :whole="summary.node.alloc"
             :view-id="viewId"
           />

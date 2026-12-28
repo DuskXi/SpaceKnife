@@ -102,11 +102,20 @@ export function familyOf(id: string, base: string, own: boolean): readonly strin
   return [0, 1, 2, 3, 4].map((i) => (i === 0 ? base : !own && shades ? shades[String(i)]! : shadeOf(base, i)));
 }
 
+/** How far apart two colours look (OKLab). */
+export function apart(a: string, b: string): number {
+  const [[l, c, h], [m, d, k]] = [toLch(rgba(a)), toLch(rgba(b))];
+  return Math.hypot(l - m, c * Math.cos(h) - d * Math.cos(k), c * Math.sin(h) - d * Math.sin(k));
+}
+/** The least a tint has to differ from the grey it is on: a pale colour takes more of itself. */
+const SEEN = 0.045;
+
 /** A folded folder nearly all of one kind: the grey it is drawn in, with as much of the kind's
- * colour as its label can be read on. */
+ * colour that it is told by it, and as its label can be read on. */
 export function tintOf(ground: string, color: string): string {
   return once(`${ground}+${color}`, () => {
     let t = themeName() === "dark" ? 0.36 : 0.5;
+    while (t < 0.8 && apart(mixHex(ground, color, t), ground) < SEEN) t += 0.04;
     let out = mixHex(ground, color, t);
     while (t > 0.1 && labelContrast(out) < READABLE) out = mixHex(ground, color, (t -= 0.02));
     return out;
@@ -160,6 +169,20 @@ export interface Shades {
   readonly own: ReadonlySet<number>;
   /** colours that take a real part of the picture */
   readonly used: number;
+}
+
+/** The colours of a picture for whatever stands beside it (state/classLevel.ts colorsOf). */
+export interface PictureColors {
+  /** the class tree the nodes are of; null: the backend has none */
+  readonly tree: ClassTree | null;
+  /** 「粗」, or another colour mode: the ten classes' own colours */
+  readonly plain: boolean;
+  /** of a class, a group or a kind */
+  hex(node: number): string;
+  /** of a class, by its id */
+  top(id: string): string;
+  /** a class's five hues, for what is in no class */
+  hues(id: string): readonly string[];
 }
 
 export interface ShadeInput {
@@ -245,6 +268,9 @@ function shadeKinds(o: ShadeInput): Shades {
     if (n < 0 || tree.nodes[n]!.level === 1) return fam[0]!;
     const own = mine.get(n);
     if (own !== undefined) return fam[own]!;
+    // not in this picture, but in one before: it has the same colour beside this one too
+    const was = weights.has(n) ? undefined : book.kinds.get(n);
+    if (was !== undefined && free(n, was)) return fam[was]!;
     // of its group: the colour the group has at 「中」, unless that is another group's here
     const g = tree.up(n, 2);
     const slot = Math.max(0, home[g]!);

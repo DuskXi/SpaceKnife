@@ -131,6 +131,9 @@ export function colorMeaning(mode: ColorModeName, f: VisualFrame, row: number, v
     return null;
   }
   if (mode === "class" && kind === Kind.SMALL && vocab) {
+    // down to the group or kind its colour stands for (「类别粗细」)
+    const at = f.shades?.tree.at(f.shades.node(row));
+    if (at) return t("大部分是「{cls}」", { cls: at.name });
     const cls = vocab.classes[f.cls[row]!];
     return cls ? t("大部分是「{cls}」", { cls: cls.name }) : t("多种类别混合，没有一类达到一半");
   }

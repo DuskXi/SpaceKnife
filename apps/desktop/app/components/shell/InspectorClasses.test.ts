@@ -120,7 +120,7 @@ const look: FolderLook = {
 
 describe("what is in a folder", () => {
   it("says what it looks like, how sure that is, and why only when asked", async () => {
-    const w = mount(Contents, { props: { look, known: false } });
+    const w = mount(Contents, { props: { look, known: false, viewId: "v1", levels: null } });
     expect(w.find(".contents-head").text()).toBe("看起来是模型训练，有 4 个把握高");
     expect(w.findAll(".contents-parts li").map((x) => x.text().replace(/\s+/g, " "))).toEqual(["训练检查点820 B82%", "数据文件110 B11%", "其余的70 B7%"]);
     expect(w.text()).not.toContain("按步数编号");
@@ -130,9 +130,9 @@ describe("what is in a folder", () => {
   });
 
   it("doesn't guess where it can't tell, nor where a rule has said it", () => {
-    const mix = mount(Contents, { props: { look: { ...look, sure: null, name: "几类混在一起", why: [] }, known: false } });
+    const mix = mount(Contents, { props: { look: { ...look, sure: null, name: "几类混在一起", why: [] }, known: false, viewId: "v1", levels: null } });
     expect(mix.find(".contents-head").text()).toBe("几类混在一起");
-    const known = mount(Contents, { props: { look, known: true } });
+    const known = mount(Contents, { props: { look, known: true, viewId: "v1", levels: null } });
     expect(known.find(".contents-head").exists()).toBe(false);
     expect(known.findAll(".contents-parts li")).toHaveLength(3);
   });

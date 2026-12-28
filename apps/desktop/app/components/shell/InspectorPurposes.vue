@@ -10,11 +10,10 @@ import { usePathMarks } from "@/composables/usePathMarks";
 import { fmtInt, fmtShare, fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { placeAtEnd, splitPath } from "@/lib/knownPath";
-import { lookColor } from "@/lib/look";
-import { palette } from "@/lib/theme";
+import { insideOf, lookColor } from "@/lib/look";
 import type { PurposePlace, TreePurposesResult, TreeSummaryResult } from "@/protocol/generated";
 import { cancellable } from "@/state/actions";
-import { huesOf } from "@/state/classLevel";
+import { colorsOf } from "@/state/classLevel";
 import { reveal } from "@/state/reveal";
 import { useApp } from "@/state/store";
 
@@ -28,8 +27,7 @@ const MOST = 8;
 const result = shallowRef<TreePurposesResult | null>(null);
 const failed = ref("");
 const all = ref(false);
-const theme = useApp((s) => s.theme);
-const vocab = useApp((s) => s.vocab);
+const colors = useApp((s) => (void s.theme, colorsOf(props.viewId, s)));
 let job: { cancel(): void } | null = null;
 watch(
   () => [props.scanId, props.s.node.id, props.s.generation, props.s.node.alloc] as const,
@@ -47,8 +45,8 @@ onScopeDispose(() => job?.cancel());
 
 const opened = reactive(new Map<string, boolean>());
 const groups = computed(() => {
-  void theme.value, void vocab.value;
-  return (result.value?.groups ?? []).map((g, i) => ({ ...g, color: lookColor(g.purpose, huesOf), open: g.places.length ? (opened.get(g.purpose) ?? i < OPEN) : null }));
+  const inside = insideOf(colors.value.tree, props.s.levels);
+  return (result.value?.groups ?? []).map((g, i) => ({ ...g, color: lookColor(g.purpose, g.bytes, colors.value, inside), open: g.places.length ? (opened.get(g.purpose) ?? i < OPEN) : null }));
 });
 const listed = computed(() => (all.value || groups.value.length <= MOST + 1 ? groups.value : groups.value.slice(0, MOST)));
 const rest = computed(() => groups.value.slice(listed.value.length));
@@ -105,7 +103,7 @@ function because(p: PurposePlace): string {
         <li v-if="rest.length">
           <button class="purpose-row rest" aria-expanded="false" @click="all = true">
             <Icon name="chevronRight" :size="12" />
-            <span class="swatch" :style="{ background: palette().treemap.class.other }" />
+            <span class="swatch" :style="{ background: colors.top('other') }" />
             <span class="cstat-name">{{ t("其余 {n} 种用途", { n: rest.length }) }}</span>
             <span class="mono">{{ fmtSize(sum(rest)) }}</span>
             <span class="cstat-pct mono">{{ fmtShare(sum(rest), result.bytes) }}</span>

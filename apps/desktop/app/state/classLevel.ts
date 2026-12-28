@@ -3,7 +3,7 @@
 // alone, and the colours of a view's picture.
 
 import { colorOf, userColor } from "@/lib/classes";
-import { familyOf, ShadeBook } from "@/lib/classShades";
+import { familyOf, type PictureColors, ShadeBook } from "@/lib/classShades";
 import { CLASS_LEVELS, type ClassLevel, type ClassTree, levelNo, NONE } from "@/lib/classTree";
 import { themeName } from "@/lib/theme";
 import { setViewSettings, updateSettings } from "@/state/actions";
@@ -104,6 +104,31 @@ export function shadesFor(viewId: string, f: VisualFrame, s: AppState = get()): 
     all.set(key, (out = shadeRows(f, f.kinds, { tree, book: bookOf(view.state.scan_id, tree), level, only, family })));
   }
   return out;
+}
+
+const besides = new Map<string, { of: readonly unknown[]; colors: PictureColors }>();
+/** The colours of a view's picture for whatever stands beside it: the legend, the class totals, what
+ * is in a folder, the largest files. The same thing has one colour everywhere, so nothing beside the
+ * picture works out one of its own. The same object as long as the colours are the same. */
+export function colorsOf(viewId: string, s: AppState = get()): PictureColors {
+  const f = s.views[viewId]?.frame;
+  const shades = f ? shadesFor(viewId, f, s) : null;
+  const tree = s.classTree;
+  const of = [shades, tree, s.vocab, themeName()];
+  const had = besides.get(viewId);
+  if (had?.of.every((x, i) => x === of[i])) return had.colors;
+  const hues = (id: string) => huesOf(id, s);
+  const colors: PictureColors = {
+    tree,
+    plain: !shades,
+    hues,
+    hex: (n) => shades?.hex(n) ?? hues(tree?.at(tree.up(n, 1))?.id ?? "other")[0]!,
+    top: (id) => (shades && shades.tree.index(id, 1) !== NONE ? shades.hex(shades.tree.index(id, 1)) : hues(id)[0]!),
+  };
+  besides.delete(viewId);
+  besides.set(viewId, { of, colors });
+  if (besides.size > KEPT) besides.delete(besides.keys().next().value!);
+  return colors;
 }
 
 /** For tests: nothing was given a colour yet. */

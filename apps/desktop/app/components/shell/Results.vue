@@ -7,9 +7,11 @@ import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch }
 import Icon from "@/components/ui/Icon.vue";
 import Kbd from "@/components/ui/Kbd.vue";
 import KnownPath from "@/components/ui/KnownPath.vue";
+import { useFileKinds } from "@/composables/useFileKinds";
 import { usePathMarks } from "@/composables/usePathMarks";
 import { useThrottled } from "@/composables/useThrottled";
-import { classHex, inkOn } from "@/lib/classes";
+import { inkOn } from "@/lib/classes";
+import { NONE } from "@/lib/classTree";
 import { fmtInt, fmtShare, fmtSize, sizeParts } from "@/lib/format";
 import { splitPlaceholders } from "@/lib/hoverCard";
 import { t } from "@/lib/i18n";
@@ -37,6 +39,7 @@ import {
 } from "@/lib/results";
 import { isRunning } from "@/lib/scanProgress";
 import type { ResultRow, ViewResults } from "@/protocol/generated";
+import { colorsOf } from "@/state/classLevel";
 import { basketAdd, cancellable, clearFilter, viewCall } from "@/state/actions";
 import { get, patchView, set, useApp } from "@/state/store";
 
@@ -214,9 +217,18 @@ const marksOf = computed(() => {
 });
 const spansOf = (r: ResultRow) => marksOf.value.get(r.key)?.spans ?? [];
 
-const iconStyle = (cls: string | null) => {
+// a file's icon in the colour it has in the picture (its class's until that is known)
+const colors = useApp((s) => (void s.theme, colorsOf(props.viewId, s)));
+const drawnFiles = computed(() => paths.value.filter((r) => r.kind === "file"));
+const kinds = useFileKinds(
+  () => props.viewId,
+  () => ({ scanId: running.value ? undefined : scanId.value, generation: generation.value, nodes: drawnFiles.value.map((r) => r.node) }),
+);
+const kindOf = computed(() => new Map(drawnFiles.value.map((r, i) => [r.key, kinds.value[i]!])));
+const iconStyle = (cls: string | null, key: number) => {
   if (!cls) return undefined;
-  const hex = classHex(vocab.value, cls);
+  const kind = kindOf.value.get(key) ?? NONE;
+  const hex = kind === NONE ? colors.value.top(cls) : colors.value.hex(kind);
   return { background: hex, color: inkOn(hex) };
 };
 
@@ -364,7 +376,7 @@ const conditions = computed(() => {
             @dblclick="zoom(r)"
             @contextmenu.prevent="onRowMenu(i, r, $event)"
           >
-            <span :class="['res-icon', r.kind]" :style="iconStyle(d.cls)">
+            <span :class="['res-icon', r.kind]" :style="iconStyle(d.cls, r.key)">
               <Icon :name="r.kind === 'file' ? 'file' : r.kind === 'folder' ? 'folder' : 'layers'" :size="15" />
             </span>
             <span class="res-text">

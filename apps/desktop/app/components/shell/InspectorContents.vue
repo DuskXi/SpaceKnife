@@ -7,22 +7,20 @@ import { computed, ref } from "vue";
 import Icon from "@/components/ui/Icon.vue";
 import { fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
-import { lookColor, lookTitle, partsShown } from "@/lib/look";
+import { insideOf, lookColor, lookTitle, partsShown } from "@/lib/look";
 import { palette } from "@/lib/theme";
-import type { FolderLook } from "@/protocol/generated";
-import { huesOf } from "@/state/classLevel";
+import type { ClassLevels, FolderLook } from "@/protocol/generated";
+import { colorsOf } from "@/state/classLevel";
 import { useApp } from "@/state/store";
 
-const props = defineProps<{ look: FolderLook; known: boolean }>();
-const theme = useApp((s) => s.theme);
-const vocab = useApp((s) => s.vocab);
-const tree = useApp((s) => s.classTree);
+const props = defineProps<{ look: FolderLook; known: boolean; viewId: string; levels: ClassLevels | null }>();
+const colors = useApp((s) => (void s.theme, colorsOf(props.viewId, s)));
 const why = ref(false);
 
 const shown = computed(() => {
-  void theme.value, void vocab.value;
+  const inside = insideOf(colors.value.tree, props.levels);
   const { parts, rest } = partsShown(props.look, 5);
-  const list = parts.map((p) => ({ key: p.material, name: p.name, bytes: p.bytes, share: p.share, color: lookColor(p.material, huesOf, tree.value) }));
+  const list = parts.map((p) => ({ key: p.material, name: p.name, bytes: p.bytes, share: p.share, color: lookColor(p.material, p.bytes, colors.value, inside) }));
   if (rest) list.push({ key: "rest", name: t("其余的"), bytes: rest.bytes, share: rest.share, color: palette().treemap.class.other });
   return list;
 });
