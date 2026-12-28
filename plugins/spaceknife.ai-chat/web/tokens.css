@@ -25,7 +25,9 @@
   --success: var(--sk-success, #006D3D);
   --radius: var(--sk-radius, 6px);
   --font: var(--sk-font, system-ui, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", sans-serif);
-  --mono: var(--sk-font-mono, ui-monospace, "Cascadia Mono", Consolas, Menlo, "Microsoft YaHei UI", "PingFang SC", monospace);
+  /* (names before the generic ones: where WebKitGTK takes a variable font for those, lines have no height
+     and what stands in them can't be clicked) */
+  --mono: var(--sk-font-mono, ui-monospace, "Cascadia Mono", Consolas, Menlo, "DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", monospace);
 }
 [data-theme="dark"] {
   color-scheme: dark;

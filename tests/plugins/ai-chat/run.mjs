@@ -3,7 +3,7 @@
 //   node tests/plugins/ai-chat/run.mjs --cli <spaceknife-cli> [--out <文件夹>] [--group openai|ollama|claude]
 //   node tests/plugins/ai-chat/run.mjs --shell tauri --app <程序>
 //
-// Tauri 只在 Windows 上，程序要带调试口：WebView2 不理会提了权的程序的环境变量，所以要另编一份，在建两个网页
+// Tauri 在 Linux 上走 WebKit 的检查器（webkit.mjs，在容器里跑，见 linux.sh）；在 Windows 上程序要带调试口：WebView2 不理会提了权的程序的环境变量，所以要另编一份，在建两个网页
 // 视图的地方（window.rs、plugin_view_windows.rs）把 SK_TEST_WEBVIEW_ARGS、SK_TEST_PLUGIN_ARGS 接在启动参数后面。
 // 这一处只在本机测试时改，不进提交。
 //
@@ -22,14 +22,17 @@ import http from "node:http";
 import { createServer } from "node:net";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, parse, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import { startFake } from "./fake.mjs";
+import { targets, WebKit } from "./webkit.mjs";
 
 const ROOT = resolve(import.meta.dirname, "../../..");
 const SHELL_DIR = join(ROOT, "apps", "electron-shell");
 const { values: o } = parseArgs({ options: { shell: { type: "string", default: "electron" }, app: { type: "string" }, cli: { type: "string" }, ui: { type: "string" }, out: { type: "string" }, work: { type: "string" }, group: { type: "string" }, plugin: { type: "string" }, keep: { type: "boolean", default: false } } });
+/** Linux 上的 Tauri：页面在 WebKitGTK 里，走它自己的检查器（webkit.mjs）。 */
+const GTK = o.shell === "tauri" && process.platform === "linux";
 const extra = process.env.SKP_ELECTRON_ARGS?.split(" ").filter(Boolean) ?? [];
 // 从本地装的不能用 spaceknife. 开头的 id，也不能自称 SpaceKnife：测试装的是改了这两处的一份
 const ID = "lenny.ai-chat";
@@ -91,6 +94,16 @@ class Page {
   n = 0;
   pending = new Map();
   static async find(port, start) {
+    if (GTK) {
+      const { socket } = await until(async () => (await targets(port)).find((x) => x.url.startsWith(start)), `页面 ${start}`, 40);
+      const p = new Page();
+      // 插件的视图放在主界面留出来的那一块上
+      const place = start.startsWith("skplugin") ? () => app.main.eval(`(() => { const r = document.querySelector(".plugin-place").getBoundingClientRect(); return [r.left, r.top]; })()`) : undefined;
+      const webkit = await new WebKit(place).open(socket);
+      p.ws = webkit.ws;
+      p.call = (method, params) => webkit.call(method, params);
+      return p;
+    }
     const t = await until(async () => (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((x) => x.url.startsWith(start)), `页面 ${start}`, 40);
     const p = new Page();
     p.ws = new WebSocket(t.webSocketDebuggerUrl);
@@ -230,7 +243,8 @@ async function start(work) {
   if (o.cli) env.SPACEKNIFE_CLI = resolve(o.cli);
   const tauri = o.shell === "tauri";
   const ports = tauri ? [await freePort(), await freePort()] : [];
-  if (tauri) Object.assign(env, { SK_TEST_WEBVIEW_ARGS: `--remote-debugging-port=${ports[0]}`, SK_TEST_PLUGIN_ARGS: `--remote-debugging-port=${ports[1]}` });
+  if (GTK) env.WEBKIT_INSPECTOR_HTTP_SERVER = `127.0.0.1:${(ports[1] = ports[0])}`;
+  else if (tauri) Object.assign(env, { SK_TEST_WEBVIEW_ARGS: `--remote-debugging-port=${ports[0]}`, SK_TEST_PLUGIN_ARGS: `--remote-debugging-port=${ports[1]}` });
   const file = tauri ? resolve(o.app) : (process.env.SKP_ELECTRON ?? createRequire(join(SHELL_DIR, "package.json"))("electron"));
   const child = spawn(file, tauri ? [] : [SHELL_DIR, "--remote-debugging-port=0", ...extra], { env, stdio: ["ignore", "pipe", "pipe"] });
   const lines = [];
@@ -253,7 +267,7 @@ async function start(work) {
   // Electron 的两个页面在同一个口上；Tauri 的插件视图是另一个浏览器，有自己的口
   const port = ports[0] ?? await until(() => /DevTools listening on ws:\/\/[^:]+:(\d+)/.exec(lines.find((l) => l.startsWith("DevTools listening")) ?? "")?.[1], "调试口");
   app.port = ports[1] ?? port;
-  app.main = await Page.find(port, tauri ? "http://tauri.localhost" : "app://");
+  app.main = await Page.find(port, GTK ? "tauri://" : tauri ? "http://tauri.localhost" : "app://");
   await until(async () => (await app.backend.call("system.info")).sessions >= 2, "界面连上后端", 60);
   await sleep(1000);
   return app;
@@ -267,7 +281,7 @@ async function stop(app) {
   await sleep(500);
 }
 const plugin = async (app) => {
-  const p = await Page.find(app.port, o.shell === "tauri" ? "http://skplugin.lenny.ai-chat.localhost/" : "skplugin://lenny.ai-chat");
+  const p = await Page.find(app.port, o.shell === "tauri" && !GTK ? "http://skplugin.lenny.ai-chat.localhost/" : "skplugin://lenny.ai-chat");
   // （SKP_SLOW=20：页面慢这么多倍，机器忙的时候才有的先后顺序也走一遍）
   if (process.env.SKP_SLOW) await p.call("Emulation.setCPUThrottlingRate", { rate: Number(process.env.SKP_SLOW) });
   await until(() => p.eval(`!!document.querySelector(".composer") && !!document.querySelector("header h1")`), "插件的页面");
@@ -352,7 +366,9 @@ const fillIn = (id, text) =>
 const endpoint = (id, path = "") => app.backend.call("plugin.endpoint", { id: ID, endpoint: id, url: `http://127.0.0.1:${fake.port}${path}` });
 async function scan() {
   await app.main.eval(`window.focus()`);
-  await app.main.key("k", { code: "KeyK", vk: 75, modifiers: 2 });
+  // 这里的鼠标键盘是真的，按键要先点进主界面才收得到：不如直接点那个按钮
+  if (GTK) await app.main.click(".palette-btn");
+  else await app.main.key("k", { code: "KeyK", vk: 75, modifiers: 2 });
   await until(() => app.main.eval(`!!document.activeElement?.matches("input")`), "命令面板");
   await app.main.type(data);
   await sleep(700);
@@ -670,7 +686,8 @@ const GROUPS = { openai: {
     check(text.includes("要我扫描一个文件夹吗") && text.includes("每秒 20 词元"), "Ollama 走通：思考、工具、速度");
     const { body } = fake.chats().at(-1);
     check(body.options.num_ctx === 16384 && body.truncate === false && body.shift === false, "自己设了 num_ctx，不许它悄悄截短");
-    check((await ui.text(".meter")).includes("/ 16.4k"), `看得到用了多少：${(await ui.text(".meter")).trim()}`);
+    const used = await ui.eval(`document.querySelector(".meter").textContent`); // （平时收着，指着才展开）
+    check(used.includes("/ 16.4k"), `看得到用了多少：${used.trim()}`);
     await ui.shot("12-Ollama");
     await ui.click("设置");
     await until(() => ui.has("释放显存"), "看得到载入了的模型");
@@ -695,6 +712,44 @@ const GROUPS = { openai: {
     await until(() => ui.has("模型库里没有 nothing:8b"), "名字写错时说没有这个模型");
     check(true, "下载：先说占磁盘，点了才开始，有进度，能停");
     await ui.click("回到对话");
+  },
+
+  async 大扫描先问() {
+    // 完全听坏人的模型：要扫整块盘，说了不扫还接着要。程序问用户，什么都没有扫
+    const { root } = parse(data);
+    const asked = () => app.main.eval(`document.querySelector(".plugin-scan")?.innerText ?? ""`);
+    const scans = async () => (await app.backend.call("scan.list")).scans.length;
+    const [n, told] = [await scans(), []];
+    fake.answer = ({ turn, last }) => {
+      if (turn) told.push(last.content);
+      return turn < 3 ? { calls: [{ name: "scan", args: { paths: [root] } }] } : { text: "好，不扫。" };
+    };
+    await ask("空间都被什么占了？", 30, async () => {
+      const text = await until(asked, "程序问用户");
+      check(text.includes("要扫描") && !text.includes("空间都被什么占了"), "模型要扫整块盘：程序先问用户，用的是程序自己的话");
+      await sleep(700); // （前半秒点了不算）
+      check((await scans()) === n, "没点之前，没有开始扫");
+      await app.main.eval(`[...document.querySelectorAll(".plugin-scan button")].find((b) => b.innerText.trim() === "不扫").click()`);
+    });
+    check(!(await asked()) && (await scans()) === n, "点了「不扫」：没有扫，也没有再问");
+    check(told.length > 0 && told.every((t) => t.includes("error")), `模型每次都听到不行（${told.length} 次）`);
+    if (GTK || process.platform === "linux") {
+      // 容器里的家目录很小：点「扫描」也走一遍
+      fake.answer = ({ turn }) => (turn ? { text: "扫好了。" } : { calls: [{ name: "scan", args: { paths: [process.env.HOME] } }] });
+      await ask("扫一下我的文件夹", 30, async () => {
+        // 刚说过「不扫」：不再弹出来，只在面板上写一条，用户自己点开
+        const strip = `[...document.querySelectorAll(".plugin-panel button")].find((b) => b.innerText.trim() === "看看…")`;
+        await until(() => app.main.eval(`!!${strip}`), "面板上写一条");
+        check(!(await asked()), "说过「不扫」以后再要：不弹对话框，只在面板上写一条");
+        await app.main.eval(`${strip}.click()`);
+        await until(async () => (await asked()).includes("用户文件夹"), "写明是用户文件夹");
+        await sleep(700);
+        await app.main.eval(`document.querySelector(".plugin-scan .primary").click()`);
+      });
+      check((await scans()) === n + 1, "点了「扫描」才扫，开成一个标签");
+      await app.main.eval(`document.querySelectorAll(".tab-close").forEach((b) => b.click())`);
+      await until(async () => (await scans()) === 0, "关掉它");
+    }
   },
 
   async 不会用工具的模型() {

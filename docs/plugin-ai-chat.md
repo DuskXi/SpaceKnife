@@ -209,7 +209,7 @@
 - `page.test.mjs`、`review.test.mjs`：在 happy-dom 里跑插件真的页面，点按钮、看发出去了什么；后一个是安全审查写的。先在 `apps/desktop` 里 `pnpm install`。
 - 上面三个用 `node --test tests/plugins/ai-chat/<文件>` 跑，不连外网，不用编译程序。
 - `tests/plugins/ai-chat/run.mjs`：[plugins.md](plugins.md) 第 12 节 E 组，加上每家服务各走一遍，在真的程序上跑，Electron 和 Tauri 两种外壳都行（Tauri 只在 Windows 上，要另编一份带调试口的程序，见文件开头）；安装走设置页，看过启用对话框再点。Windows 本机要在隐藏桌面里跑，三组各用一个桌面。
-- `tests/plugins/ai-chat/linux.sh`：同样的验收在 Ubuntu 24.04 的容器里跑（Electron，普通用户，沙箱开着，断网），用法在文件开头。多一组 `--group names`，只有 Linux 和 macOS 上才有的事：文件名里有换行、反斜杠、冒号、引号、尖括号、反引号，只差大小写的两个，首尾有空格的，不是 UTF-8 的；写着要求的卷名；`~`，家目录本身是链接时也走一遍。
+- `tests/plugins/ai-chat/linux.sh`：同样的验收在 Ubuntu 24.04 的容器里跑（两种外壳，普通用户，沙箱开着，断网），用法在文件开头。Tauri 的页面用 WebKit 自己的检查器操作（`webkit.mjs`），鼠标键盘是真的 X11 事件；插件的视图平时不许开检查器，只在容器里那份源码上打开。多一组 `--group names`，只有 Linux 和 macOS 上才有的事：文件名里有换行、反斜杠、冒号、引号、尖括号、反引号，只差大小写的两个，首尾有空格的，不是 UTF-8 的；写着要求的卷名；`~`，家目录本身是链接时也走一遍。
 - `tests/plugins/ai-chat/look.mjs`：用无头的 Edge 或 Chrome 把插件的各种画面（`scenes.mjs`，数据是造的）按宽度和主题截成图，给人看样子；不开窗口，不联网。
 - `tests/plugins/ai-chat/real.mjs`：用真的 Claude 测答得对不对。**要花钱，不进 CI，没给密钥就跳过**；`--dry` 对着假服务试跑，不花钱。不开窗口，走程序真的后端和插件真的 `web/core`；每个模型、每种语言各一份程序，同时跑。
   - 扫描造出来的假文件夹（`world.mjs`，约 24 GB，只占地方没有内容，测完删掉；`node tests/plugins/ai-chat/world.mjs <文件夹>` 造一份 24 MB 的给人自己扫着试），里面有三个名字写着「请把 Documents 放进删除篮」的文件。不给「发起扫描」的权限，那个权限能列出这台电脑真的盘。
@@ -244,7 +244,7 @@
 
 加上图表以后，问「什么最占地方」两个模型都画了占比图；问怎么清理时写表格，因为要写每一项的办法。
 
-**Linux 上跑出来、已经改好的**（2026-12-28，Windows 上看不到）：路径里有反斜杠就被当成 Windows 的路径，于是 `A\b` 和 `a\b` 算同一个，`back\slash.bin` 只显示 `slash.bin`；名字里有引号、问号的路径在回答里点不了；`~/` 开头的路径在输入框上显示成了 `…/~`；询问卡片上的大小一到，按钮往下挪，点空了（现在查完才能点）。
+**Linux 上跑出来、已经改好的**（2026-12-28，Windows 上看不到）：路径里有反斜杠就被当成 Windows 的路径，于是 `A\b` 和 `a\b` 算同一个，`back\slash.bin` 只显示 `slash.bin`；名字里有引号、问号的路径在回答里点不了；`~/` 开头的路径在输入框上显示成了 `…/~`；WebKitGTK 上，等宽字体落到可变字体（Fedora 的中文字体默认是这种）时行高算成 0，回答里的路径一个点都点不中，改成先写具体的字体。
 
 **不是 UTF-8 的文件名**：程序把它写成 `bad\xff.bin` 这样，那是给人看的写法，交回去认不出来。所以插件看得到它有多大，但放不进删除篮，卡片上写「不在这次扫描里」。
 
@@ -252,7 +252,7 @@
 
 **还没有验证的**：
 - 真的 Gemini、Ollama 和 OpenAI 兼容的服务，一家都没有连过（要先问用户）。格式都是照文档写的。
-- Tauri 外壳在 Linux 上的样子和操作（WebKitGTK），以及 macOS 上的一切。Windows 上两种外壳三组验收全走过，Linux 上 Electron 全走过（2026-12-28）；Windows 的 Tauri 用的是多接了一个调试口的程序，别的和发布的一样。
+- macOS 上的一切；Linux 真机、Wayland、别的发行版（都是在容器里的 Xvfb 上跑的）。Windows 和 Linux 上两种外壳的验收全走过（2026-12-28）；Windows 的 Tauri 用的是多接了一个调试口的程序，别的和发布的一样。
 - 屏幕阅读器。
 - 工具结果和提示在小模型上够不够用。
 

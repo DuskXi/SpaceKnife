@@ -7,18 +7,27 @@
 #   docker run --rm --network none --shm-size 4g --memory 7g --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
 #     --security-opt systempaths=unconfined -v "$PWD":/src:ro -v sk-ai-target:/target:ro -v "$PWD/out":/out \
 #     -v <中文字体.ttf>:/usr/share/fonts/cjk.ttf:ro sk-plugin-iso bash /src/tests/plugins/ai-chat/linux.sh run [--group openai]
+# Tauri：build tauri；run --shell tauri --app /target/debug/spaceknife …
 # 界面先在外面生成好（apps/desktop 里 pnpm generate；Electron 外壳里 pnpm build）。镜像里没有中文字体，不挂
 # 的话截图里都是方块。/dev/shm 默认只有 64 MB，不加大 Electron 会整个退出。
 set -e
 mkdir -p /work && tar -C /src --exclude=node_modules --exclude=./target --exclude=./.git --exclude=./.claude --exclude=./site -cf - . | tar -C /work -xf -
 cd /work
 if [ "$1" = build ]; then
-  CARGO_TARGET_DIR=/target CARGO_BUILD_JOBS=${JOBS:-8} cargo build --locked ${CARGO_ARGS} -p sk-server --bin spaceknife-cli
+  export CARGO_TARGET_DIR=/target CARGO_BUILD_JOBS=${JOBS:-8}
+  if [ "$2" = tauri ]; then
+    # 插件的视图平时不许开检查器：只在这份复制出来的源码上打开，验收才操作得了页面
+    grep -q "with_devtools(false)" apps/desktop/src-tauri/src/plugin_view.rs
+    sed -i "s/with_devtools(false)/with_devtools(true)/" apps/desktop/src-tauri/src/plugin_view.rs
+    cargo build --locked ${CARGO_ARGS} -p spaceknife-desktop --features probe,tauri/custom-protocol
+  else
+    cargo build --locked ${CARGO_ARGS} -p sk-server --bin spaceknife-cli
+  fi
   exit
 fi
 shift
 export SKP_ELECTRON=/opt/electron/node_modules/electron/dist/electron
-export LANG=zh_CN.UTF-8 LANGUAGE=zh_CN DISPLAY=:99 GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 NO_AT_BRIDGE=1
+export LANG=zh_CN.UTF-8 LANGUAGE=zh_CN DISPLAY=:99 GDK_BACKEND=x11 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1 NO_AT_BRIDGE=1
 Xvfb :99 -ac -screen 0 1500x950x24 >/dev/null 2>&1 &
 sleep 1
 openbox >/dev/null 2>&1 &
