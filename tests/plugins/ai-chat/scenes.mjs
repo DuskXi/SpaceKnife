@@ -6,7 +6,7 @@ import { chartOf, collect, toModel } from "../../../plugins/spaceknife.ai-chat/w
 const by = { service: "claude", model: "claude-sonnet-5-6" };
 const at = Date.UTC(2026, 11, 28, 9);
 export const scan = { scan_id: "s1", folder: "C:\\Users\\lenny\\Projects", selected: "", filter: "", filter_syntax: "skf" };
-const settings = { service: "claude", models: { claude: by.model }, options: {}, extra: "", askFirst: true };
+const settings = { service: "claude", models: { claude: by.model }, options: {}, extra: "" };
 const models = { data: [["claude-opus-5-6", "Claude Opus 5.6"], ["claude-sonnet-5-6", "Claude Sonnet 5.6"], ["claude-haiku-5-5", "Claude Haiku 5.5"], ["claude-sonnet-5-5", "Claude Sonnet 5.5"]].map(([id, display_name]) => ({ type: "model", id, display_name, max_input_tokens: 1e6, max_tokens: 64000, capabilities: { effort: { supported: true, low: { supported: true }, medium: { supported: true }, high: { supported: true } }, thinking: { supported: true, types: { adaptive: { supported: true }, disabled: { supported: false } } } } })) };
 
 let n = 0;
@@ -69,11 +69,6 @@ export const SCENES = {
     scan, models, sizes: [[320, 1000], [400, 1000]],
     store: { ...kept(talk()), spent: { "2026-12": { "api.anthropic.com claude-sonnet-5-6": { usd: 1.0841, asked: 132, input: 962_000, output: 54_000 }, "api.anthropic.com claude-haiku-5-5": { usd: 0.0834, asked: 187, input: 1_370_000, output: 76_000, least: true }, "127.0.0.1:11434 qwen3:8b": { saved: 0.0712, asked: 41, input: 512_000, output: 21_000 }, "api.example.com some-model": { asked: 3, input: 21_000, output: 900 } }, "2026-11": { "127.0.0.1:11434 qwen3:8b": { saved: 0.02, asked: 9, input: 100_000, output: 5000 } } } },
     act: `document.querySelector("[aria-label='设置']").click(); await sleep(400); const e = [...document.querySelectorAll("h3")].find((x) => x.textContent === "花费"); e.scrollIntoView();`,
-  },
-  "删除篮-先问": {
-    scan, models, sizes: [[320, 700], [400, 700]],
-    store: { settings }, results: { describe: { path: home, kind: "dir", files: 23_481, size_on_disk: 1.7 * GB, size_on_disk_text: "1.7 GB", modified: "2026-09-29T00:00:00+00:00", about: { what: "Python 虚拟环境" } } },
-    act: `const { Log } = await import("/ui/log.js"); const say = (path) => Promise.resolve(path.includes("论文") ? { bytes: 5e7, size: "48.0 MB", modified: "2026-10-29", files: 0, what: "" } : { bytes: 1.8e9, size: "1.7 GB", modified: "2026-09-29", files: 23481, what: "Python 虚拟环境" }); const log = new Log({ look: say, reveal() {}, suggest: () => null }); const m = [{ id: "u", role: "user", at: 1, text: "把没用的放进删除篮" }, { id: "a", role: "assistant", at: 1, by: { service: "claude", model: "claude-sonnet-5-6" }, stop: "tools", parts: [{ type: "call", id: "c", name: "stage_for_deletion", args: { scan_id: "s1", paths: ["C:\\\\Users\\\\lenny\\\\Projects\\\\ml-notes\\\\.venv", "C:\\\\Users\\\\lenny\\\\Documents\\\\论文\\\\论文-定稿.docx"] } }] }, { id: "t", role: "tool", at: 1, call: "c", name: "stage_for_deletion", ok: false, text: "", state: "asking" }]; document.querySelector("main").replaceChildren(log.element); log.show({ id: "x", messages: m }, () => true);`,
   },
   "记号-不认得": {
     scan, models,

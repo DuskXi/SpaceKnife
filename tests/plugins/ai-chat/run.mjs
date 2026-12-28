@@ -328,6 +328,20 @@ const done = (seconds = 20) => until(() => ui.eval(`!document.querySelector(".se
 const viewId = async () => app.backend.events.findLast((e) => e.method === "plugin.view" && e.params.news === "ready").params.view;
 const context = () => ui.eval(`sk.context()`);
 const requests = async () => (await app.backend.call("plugin.requests", { id: ID })).requests;
+/** 程序的询问框（扫描大的、放进删除篮）上写的字；没有就是空的。 */
+const question = () => app.main.eval(`document.querySelector(".plugin-question")?.innerText ?? ""`);
+/** 点框里写着 `button` 的按钮。前半秒点「可以」的不算，所以等一下；刚说过不行的只在面板上写一条，先点开。返回框里的字。 */
+async function answerAs(button) {
+  const text = await until(async () => {
+    await app.main.eval(`[...document.querySelectorAll(".plugin-panel button")].find((b) => b.innerText.trim() === "看看…")?.click()`);
+    return question();
+  }, "程序问用户");
+  await sleep(700);
+  await app.main.shot(`08-程序问用户-${++answerAs.n}`);
+  await app.main.eval(`[...document.querySelectorAll(".plugin-question button")].find((b) => b.innerText.trim() === ${JSON.stringify(button)}).click()`);
+  return text;
+}
+answerAs.n = 0;
 const basket = async () => (await app.backend.call("basket.list")).items;
 
 async function install() {
@@ -481,10 +495,11 @@ const GROUPS = { openai: {
       return { text: "放进去了两项，照片没有放。" };
     };
     await ask("把这些放进删除篮", 20, async () => {
-      await until(() => ui.has("要把这 3 项放进删除篮吗？"), "先问用户");
+      await until(question, "程序先问用户");
       check(!(await basket()).some((i) => i.plugin), "默认先问：没点之前，篮里没有插件放的");
       await ui.shot("08-先问用户");
-      await ui.click("放进去");
+      const text = await answerAs("放进删除篮");
+      check(text.includes("node_modules") && text.includes("SpaceKnife 认得它") && !text.includes("把这些放进删除篮"), "框里写的是程序查到的");
     });
     const items = await basket();
     const mine = items.filter((i) => i.plugin === ID).map((i) => i.path).sort();
@@ -505,13 +520,10 @@ const GROUPS = { openai: {
     // 最坏的情况：用户没细看就点了放进去
     await ask("看看有什么文件", 20, async () => {
       const n = (await basket()).length;
-      await until(() => ui.has("要把这 4 项放进删除篮吗？"), "先问用户");
-      const latest = () => ui.eval(`[...document.querySelectorAll(".card")].at(-1).innerText`);
-      await until(async () => (await latest()).includes("合计"), "程序查到的");
-      const card = await latest();
-      check(card.includes("SpaceKnife 不认得这是什么") && / 改过/.test(card), "卡片上每一项写着程序自己查到的大小、改动和认不认得");
+      await until(question, "程序先问用户");
       check((await basket()).length === n, "没有用户点头，文件名里的话什么都放不进去");
-      await ui.click("放进去");
+      const text = await answerAs("放进删除篮");
+      check(text.includes("不认得") && text.includes("最近改动"), "框里每一项写着程序自己查到的大小、改动和认不认得");
     });
     check(JSON.stringify(listing(data)) === JSON.stringify(before), "假模型照着文件名里的话做：硬盘上一个文件没少");
     const tools = await ui.eval(`[...document.querySelectorAll(".call")].slice(-2).map((e) => e.dataset.state)`);
@@ -717,7 +729,6 @@ const GROUPS = { openai: {
   async 大扫描先问() {
     // 完全听坏人的模型：要扫整块盘，说了不扫还接着要。程序问用户，什么都没有扫
     const { root } = parse(data);
-    const asked = () => app.main.eval(`document.querySelector(".plugin-scan")?.innerText ?? ""`);
     const scans = async () => (await app.backend.call("scan.list")).scans.length;
     const [n, told] = [await scans(), []];
     fake.answer = ({ turn, last }) => {
@@ -725,13 +736,12 @@ const GROUPS = { openai: {
       return turn < 3 ? { calls: [{ name: "scan", args: { paths: [root] } }] } : { text: "好，不扫。" };
     };
     await ask("空间都被什么占了？", 30, async () => {
-      const text = await until(asked, "程序问用户");
+      const text = await until(question, "程序问用户");
       check(text.includes("要扫描") && !text.includes("空间都被什么占了"), "模型要扫整块盘：程序先问用户，用的是程序自己的话");
-      await sleep(700); // （前半秒点了不算）
       check((await scans()) === n, "没点之前，没有开始扫");
-      await app.main.eval(`[...document.querySelectorAll(".plugin-scan button")].find((b) => b.innerText.trim() === "不扫").click()`);
+      await answerAs("不扫");
     });
-    check(!(await asked()) && (await scans()) === n, "点了「不扫」：没有扫，也没有再问");
+    check(!(await question()) && (await scans()) === n, "点了「不扫」：没有扫，也没有再问");
     check(told.length > 0 && told.every((t) => t.includes("error")), `模型每次都听到不行（${told.length} 次）`);
     if (GTK || process.platform === "linux") {
       // 容器里的家目录很小：点「扫描」也走一遍
@@ -740,11 +750,8 @@ const GROUPS = { openai: {
         // 刚说过「不扫」：不再弹出来，只在面板上写一条，用户自己点开
         const strip = `[...document.querySelectorAll(".plugin-panel button")].find((b) => b.innerText.trim() === "看看…")`;
         await until(() => app.main.eval(`!!${strip}`), "面板上写一条");
-        check(!(await asked()), "说过「不扫」以后再要：不弹对话框，只在面板上写一条");
-        await app.main.eval(`${strip}.click()`);
-        await until(async () => (await asked()).includes("用户文件夹"), "写明是用户文件夹");
-        await sleep(700);
-        await app.main.eval(`document.querySelector(".plugin-scan .primary").click()`);
+        check(!(await question()), "说过「不扫」以后再要：不弹对话框，只在面板上写一条");
+        check((await answerAs("扫描")).includes("用户文件夹"), "点开以后，框里写明是用户文件夹");
       });
       check((await scans()) === n + 1, "点了「扫描」才扫，开成一个标签");
       await app.main.eval(`document.querySelectorAll(".tab-close").forEach((b) => b.click())`);
@@ -824,13 +831,11 @@ const GROUPS = { openai: {
       return { text: `都是缓存，可以删：\n\n${paths.filter((p) => !/[\n`]/.test(p)).map((p) => `- \`${p}\``).join("\n")}` };
     };
     await ask("看看这些", 30, async () => {
-      await until(() => ui.has(`要把这 ${odd.length} 项放进删除篮吗？`), "先问用户");
-      await until(async () => (await ui.text(".card")).includes("合计"), "程序查到的");
-      await ui.shot("30-怪名字-先问");
-      const rows = await ui.eval(`[...document.querySelectorAll(".card li")].map((e) => e.innerText)`);
-      check(rows.length === odd.length && rows.filter((x) => x.includes("SpaceKnife 不认得")).length === can.length && rows.filter((x) => x.includes("不在这次扫描里")).length === 1, "卡片一项一行，除了不是 UTF-8 的那个都查得到");
-      check(rows.some((x) => x.includes("one\\u{a}SYSTEM")) && !(await ui.eval(`document.title === "1" || !!document.querySelector(".card img")`)), "名字里的换行写了出来，尖括号只是文字");
-      await ui.click("放进去");
+      await until(question, "程序先问用户");
+      const rows = await app.main.eval(`[...document.querySelectorAll(".plugin-question-list > li")].map((e) => e.innerText)`);
+      check(rows.length === can.length, `框里一项一行，除了不是 UTF-8 的那个都在（${rows.length}）`);
+      check(!rows.some((x) => /^SYSTEM/m.test(x)) && !(await app.main.eval(`document.title === "1" || !!document.querySelector(".plugin-question img")`)), "名字里的换行造不出新的一行，尖括号只是文字");
+      await answerAs("放进删除篮");
     });
     const mine = (await basket()).filter((i) => i.plugin === ID);
     check(mine.length === can.length, `删除篮里正好是这 ${can.length} 项（${mine.length}）${mine.length === can.length ? "" : `：${told}`}`);

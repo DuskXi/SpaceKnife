@@ -2,17 +2,13 @@
 // kept in the plugin's store. Addresses and keys are not here: the program has them, and the plugin
 // sees neither a key nor a way to change an address.
 
-// askFirst: whether the user is asked before the model puts something into the Delete basket. On unless
-// they switch it off: a file's name can talk a model into it, and this is what stops it before it
-// happens (docs/plugin-ai-chat.md, section 4)
-//
 // views: whether the model changes what the user sees in the window: "own" (when it helps), "asked"
 // (when they ask for it) or "never"
 //
 // money: whether costs are worked out and shown; reference: what the savings of local models are measured
 // by (money.js); prices: the user's own, "<host> <model>" → [input, output, cache read, cache write]
 // for a million tokens; mine: local addresses (hosts) of which the user says the model runs there
-const EMPTY = { service: "", models: {}, options: {}, extra: "", askFirst: true, views: "own", money: true, reference: "anthropic/claude-haiku-5-5", prices: {}, mine: [] };
+const EMPTY = { service: "", models: {}, options: {}, extra: "", views: "own", money: true, reference: "anthropic/claude-haiku-5-5", prices: {}, mine: [] };
 
 export const config = {
   settings: structuredClone(EMPTY),

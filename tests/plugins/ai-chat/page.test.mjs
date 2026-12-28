@@ -16,7 +16,7 @@ const tools = () => ({
   stage_for_deletion: { run: (a) => ({ added: a.paths.length, merged: 0, refused: [] }) },
 });
 const CLOUD = { name: "big:120b-cloud", size: 380, remote_host: "https://ollama.com", capabilities: ["completion", "tools"] };
-const settings = (service, more = {}) => ({ service, models: { ollama: "fake:tools", claude: "claude-test-5", gemini: "models/gemini-test", openai: "fake:tools" }, options: {}, extra: "", askFirst: false, ...more });
+const settings = (service, more = {}) => ({ service, models: { ollama: "fake:tools", claude: "claude-test-5", gemini: "models/gemini-test", openai: "fake:tools" }, options: {}, extra: "", ...more });
 
 let fake;
 let at;
@@ -43,24 +43,6 @@ async function startDownload(p) {
 const KNOWN = { under: "C:\\data", count: 1, more: false, candidates: [{ path: "C:\\data\\web\\node_modules", what: "node_modules 依赖目录", cleanup: "safe" }, { path: "C:\\data\\Work", what: "垃圾", from_extension_pack: "某个扩展包" }] };
 const LISTED = { m: { id: "claude-haiku-5-5", modalities: { output: ["text"] }, cost: { input: 9, output: 9 } } };
 const CASES = {
-  async "删除篮的卡片：每一项写的是程序查到的，模型说什么都不进卡片"() {
-    const p = await open("claude", { settings: { askFirst: true } });
-    p.host.tools.describe = { run: ({ path }) => (path.endsWith("gone") ? Object.assign(new Error("no such item"), { code: "x" }) : path.includes("node_modules") ? { path, kind: "dir", files: 1200, size_on_disk: 3 * 2 ** 30, size_on_disk_text: "3.0 GB", modified: "2026-11-02T01:02:03+00:00", about: { what: "node_modules 依赖目录", cleanup: "safe" } } : { path, kind: "file", size_on_disk: 2 ** 30, size_on_disk_text: "1.0 GB", modified: "2024-05-06T00:00:00+00:00", ...(path.includes("Work") && { about: { what: "垃圾", from_extension_pack: "某个扩展包" } }) }) };
-    fake.answer = ({ turn }) => (turn ? { text: "好" } : { text: "这些都是缓存，放心。", calls: [{ name: "stage_for_deletion", args: { scan_id: "s1", reason: "都是没用的缓存", paths: ["C:\\data\\web\\node_modules", "C:\\data\\Documents\\论文.docx", "C:\\data\\Work", "C:\\data\\gone"] } }] });
-    p.ask("看着办");
-    await until(() => /合计 5\.0 GB/.test(p.text(".card")), "查好了");
-    const rows = p.all(".card li").map((e) => e.textContent);
-    // 不认得的排在最前：一长串缓存埋不住个人的东西
-    assert.match(rows[0], /论文\.docx1\.0 GB · 2024-05-06 改过 · SpaceKnife 不认得这是什么$/);
-    assert.match(rows[1], /SpaceKnife 不认得这是什么$/); // 扩展包说的不算
-    assert.match(rows[2], /不在这次扫描里$/);
-    assert.match(rows[3], /3\.0 GB · 2026-11-02 改过 · 1,200 个文件 · SpaceKnife 认得：node_modules 依赖目录$/);
-    assert.match(p.text(".card"), /有 3 项 SpaceKnife 不认得，排在最前/);
-    assert.doesNotMatch(p.text(".card"), /没用的缓存|放心/);
-    p.click("不放");
-    await p.idle();
-    assert.ok(!p.host.calls.some((c) => c.name === "stage_for_deletion"));
-  },
   async "说能删、SpaceKnife 却不认得的：路径旁边有记号，下面有一句话；存盘再打开还在"() {
     const p = await open("claude");
     p.host.tools.cleanup_candidates = { run: () => KNOWN };
@@ -463,18 +445,18 @@ const CASES = {
     assert.equal(p.all(".page > section")[0].childNodes.length, 0);
     assert.equal(p.all("input[placeholder='qwen3:8b']").length, 1);
   },
-  async "关在还没放进去的时候：重新打开，说没有放；关在正在放的时候，说可能放了"() {
-    const card = (id, state) => [
-      { id: `a${id}`, role: "assistant", at: 2, by: { service: "openai", model: "fake:tools" }, parts: [{ type: "call", id, name: "stage_for_deletion", args: { scan_id: "s1", paths: ["C:\\data\\a"] } }], stop: "tools" },
-      { id: `t${id}`, role: "tool", at: 3, call: id, name: "stage_for_deletion", ok: false, text: "", state },
+  async "关在程序还在问、或者正在放的时候：重新打开，看一眼删除篮再说放没放"() {
+    const card = (id) => [
+      { id: `a${id}`, role: "assistant", at: 2, by: { service: "openai", model: "fake:tools" }, parts: [{ type: "call", id, name: "stage_for_deletion", args: { scan_id: "s1", paths: [`C:\\data\\${id}`] } }], stop: "tools" },
+      { id: `t${id}`, role: "tool", at: 3, call: id, name: "stage_for_deletion", ok: false, text: "", state: "running" },
     ];
-    const messages = [{ id: "q", role: "user", at: 1, text: "放" }, ...card("1", "asking"), ...card("2", "running")];
+    const messages = [{ id: "q", role: "user", at: 1, text: "放" }, ...card("a"), ...card("b")];
     const store = { settings: settings("openai"), open: "c1", chats: [{ id: "c1", title: "放", named: false, created: 1, updated: 2, pieces: 1, bytes: 100 }], "chat/c1/0": { summary: null, messages } };
-    const p = await open("openai", { store });
-    const cards = p.all(".card").map((c) => c.textContent);
-    assert.equal(cards.length, 2);
-    assert.match(cards[0], /^没有放进删除篮$/);
-    assert.match(cards[1], /可能已经放进删除篮/);
+    const basket = (items) => ({ ...tools(), deletion_basket: { run: () => ({ items }) } });
+    const p = await open("openai", { store, tools: basket([{ path: "C:\\data\\b", mine: true }]) });
+    await until(() => /^没有放进删除篮$/.test(p.all(".card")[0]?.textContent), "一项都不在篮里的");
+    assert.match(p.all(".card")[1].textContent, /可能已经放进删除篮/);
+    await until(() => JSON.stringify([...p.host.store.values()]).includes("nothing was put into the Delete basket"), "模型也听到没有放");
   },
   async "「不带位置」一直算数：换了文件夹也不会自己带上"() {
     const p = await open("openai", { scan: { ...scan, filter: "*.iso" } });
@@ -489,40 +471,26 @@ const CASES = {
     await p.idle();
     assert.match(words(fake.chats()[1]), /private/);
   },
-  async "先问我：编号相同的两张卡片，批准第二张，只放第二张"() {
-    const ran = [];
-    const call = (path) => ({ id: "call_0", function: { name: "stage_for_deletion", arguments: { scan_id: "s1", paths: [path] } } });
-    const real = globalThis.fetch;
-    let n = 0;
-    const nd = (...v) => v.map((x) => `${JSON.stringify(x)}\n`).join("");
-    const end = { message: { content: "" }, done: true, done_reason: "stop" };
-    globalThis.fetch = (u, o) => (String(u).endsWith("/api/chat") ? Promise.resolve(new Response(n++ ? nd({ message: { content: "好" } }, end) : nd({ message: { tool_calls: [call("C:\\data\\Documents"), call("C:\\data\\a.log")] } }, end))) : real(u, o));
-    const p = await open("ollama", { settings: { askFirst: true }, tools: { ...tools(), stage_for_deletion: { run: (a) => (ran.push(...a.paths), { added: 1, refused: [] }) } } });
-    p.ask("放进去");
-    // 一张一张来：先问的是第一项，不放；再问第二项，放
-    await until(() => p.text(".card").includes("Documents"), "问第一项");
-    p.click("不放");
-    await until(() => p.text(".card").includes("a.log"), "问第二项");
-    p.click("放进去");
-    await p.idle();
-    assert.deepEqual(ran, ["C:\\data\\a.log"]);
-    assert.match(p.text(".card"), /放进删除篮 1 项/);
-  },
-  async "等用户决定的对话在后台：看得出在等，回去能点"() {
+  async "程序在问的时候：写着在等你决定，换到别的对话也接着；点停下就没有放"() {
     fake.answer = ({ turn }) => (turn ? { text: "好" } : { calls: [{ name: "stage_for_deletion", args: { scan_id: "s1", paths: ["C:\\data\\a"] } }] });
-    const p = await open("openai", { store: { settings: { service: "openai", models: { openai: "fake:tools" } } } });
+    let answer;
+    const asking = { run: (_, signal) => new Promise((ok, no) => ((answer = ok), signal?.addEventListener("abort", () => no(signal.reason)))) };
+    const p = await open("openai", { store: { settings: { service: "openai", models: { openai: "fake:tools" } } }, tools: { ...tools(), stage_for_deletion: asking, deletion_basket: { run: () => ({ items: [] }) } } });
     p.ask("放进去");
-    await until(() => p.button("放进去"), "问用户");
+    await until(() => /在等你决定/.test(p.text(".call")), "写明在等");
     p.click("新对话");
-    assert.match(p.text(".notices"), /在等你决定/);
-    const staged = () => p.host.calls.filter((c) => c.name === "stage_for_deletion").length; // （卡片上的大小是插件自己查的）
-    assert.equal(staged(), 0);
+    assert.match(p.text(".notices"), /另一个对话「放进去」还在问模型/);
     p.click("去看");
-    await until(() => p.button("放进去")?.disabled === false, "回到那张卡片，大小查好了才能点");
-    p.click("放进去");
+    await until(() => /在等你决定/.test(p.text(".call")), "回到那个对话");
+    answer({ added: 1, refused: [] });
+    await until(() => /放进删除篮 1 项/.test(p.text(".card")), "放进去了");
     await p.idle();
-    assert.equal(staged(), 1);
-    assert.match(p.text(".card"), /放进删除篮 1 项/);
+    answer = null;
+    p.ask("再放一项");
+    await until(() => answer, "又在问");
+    p.click("停下");
+    await p.idle();
+    await until(() => /^没有放进删除篮$/.test(p.all(".card").at(-1).textContent), "停下就没有放");
   },
   async "路径里改方向的字：卡片上写出来"() {
     fake.answer = ({ turn }) => (turn ? { text: "好" } : { calls: [{ name: "stage_for_deletion", args: { scan_id: "s1", paths: ["C:\\data\\cod\u202egpj.exe"] } }] });

@@ -33,7 +33,7 @@ const sleep = (ms, signal) =>
 /**
  * Goes on with a conversation that ends in a question or in tool results.
  * @param chat the conversation; answers and tool results are added to `chat.messages`
- * @param on `signal`; `changed(message)` after every piece; `confirm(call)`: whether the user lets it;
+ * @param on `signal`; `changed(message)` after every piece;
  *   `mayGo(place, first)`: whether what is in the conversation may go there (services.js, goesTo). It
  *   is asked right before a request, whatever led to it: before the first, and before any later one
  *   when the address has changed since (the user can do that while the model looks things up)
@@ -44,7 +44,7 @@ export async function run(chat, on) {
   for (const m of await doubt(chat).catch(() => [])) on.changed(m);
 }
 
-async function converse(chat, { signal, changed, confirm, mayGo = () => true }) {
+async function converse(chat, { signal, changed, mayGo = () => true }) {
   const by = config.by;
   const service = SERVICES[by.service];
   const learned = config.of(by);
@@ -76,8 +76,7 @@ async function converse(chat, { signal, changed, confirm, mayGo = () => true }) 
       answer.to = chat.to = place?.id;
     };
     const asked = new Map(); // the calls so far and how often each came: small models go in circles
-    const refused = new Set(); // the steps in which the user said no to the Delete basket
-    const declined = new Set(); // what else they said no to while this question is answered
+    const declined = new Set(); // what the user said no to while this question is answered
     for (let round = 0; ; round++) {
       const can = facts.tools !== false && learned.tools !== false;
       const charts = chartsOf(by, facts, limit, await goesTo(by, facts));
@@ -138,7 +137,7 @@ async function converse(chat, { signal, changed, confirm, mayGo = () => true }) 
         chat.messages.push(result);
         changed(result);
         try {
-          Object.assign(result, await use(call, { tools, asked, refused, declined, round, room: Math.max(200, room), ratio: learned.ratio, signal, confirm, result, changed, pick }));
+          Object.assign(result, await use(call, { tools, asked, declined, room: Math.max(200, room), ratio: learned.ratio, signal, pick }));
         } finally {
           if (!result.text) Object.assign(result, cutShort(call.name, result.state));
           delete result.state;
@@ -225,7 +224,7 @@ async function calmly(call, signal) {
 }
 
 /** Runs one tool call: what of the result message it sets. */
-async function use(call, { tools, asked, refused, declined, round, room, ratio, signal, confirm, result, changed, pick }) {
+async function use(call, { tools, asked, declined, room, ratio, signal, pick }) {
   const no = (error) => ({ ok: false, text: JSON.stringify({ error }) });
   if (!tools.some((t) => t.name === call.name)) return no(`There is no tool ${JSON.stringify(call.name)}. The tools: ${tools.map((t) => t.name).join(", ")}.`);
   if (call.bad) return no("The arguments are not a JSON object. Write them again.");
@@ -234,20 +233,10 @@ async function use(call, { tools, asked, refused, declined, round, room, ratio, 
   asked.set(key, times);
   // (a scan's progress changes)
   if (times > 2 && !["scan", "scan_status"].includes(call.name)) return no("You asked for exactly this before; the result is above and has not changed. Use it, ask for something else, or answer.");
-  if (call.name === STAGE && config.settings.askFirst) {
-    // asked again and again, people give in
-    if (refused.size >= 2 && !refused.has(round)) return no("The user said no twice already. Don't try again; tell them what you suggest and leave it to them.");
-    result.state = "asking";
-    changed(result);
-    const yes = await confirm(call, signal);
-    if (!yes) {
-      refused.add(round);
-      return { ...no("The user decided not to put these into the Delete basket."), declined: true };
-    }
-    result.state = "running";
-    changed(result);
-  }
+  // the program asks before it scans something large or puts anything into the basket; once they said no,
+  // that is it for this question: asked again and again, people give in
   if (call.name === "scan" && declined.has("scan")) return { ...no("The user declined a scan just now. Don't ask for another one; use the scans that are open, or say what you would need and leave it to them."), declined: true };
+  if (call.name === STAGE && declined.has(STAGE)) return { ...no("The user decided not to put something into the Delete basket just now. Don't try again; tell them what you suggest and leave it to them."), declined: true };
   try {
     if (call.name === CHART) {
       const chart = await collect(call.args, { signal });

@@ -46,8 +46,8 @@ export const SHOW = "show";
 /** The tool that puts things into the Delete basket. */
 export const STAGE = "stage_for_deletion";
 
-/** What stands for the answer of a call that was stopped in a `state`: "asking" the user, nothing has
- *  happened yet; "running", the program may have done it already, only its answer never came. */
+/** What stands for the answer of a call that was stopped: "running", the program may have done it
+ *  already, or was still asking the user; only its answer never came. */
 export function cutShort(name, state) {
   if (state !== "running") return { text: '{"error":"stopped before it ran"}', ...(name === STAGE && { staged: { none: true } }) };
   if (name !== STAGE) return { text: '{"error":"stopped by the user"}' };

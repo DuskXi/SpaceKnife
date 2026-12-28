@@ -10,7 +10,7 @@ const day = (ms) => {
 };
 
 export class History {
-  /** @param on `going(id)`: whether it is being answered, `asking(id)`: and waits for the user, `stop(id)`, `open(id)`, `remove(id)`, `rename(id, title)`, `save(id, kind)`, `current()` */
+  /** @param on `going(id)`: whether it is being answered, `stop(id)`, `open(id)`, `remove(id)`, `rename(id, title)`, `save(id, kind)`, `current()` */
   constructor(on) {
     this.on = on;
     this.element = h("div", { class: "page" });
@@ -26,7 +26,7 @@ export class History {
     const plain = () =>
       fill(
         li,
-        h("button", { type: "button", class: "open", onclick: () => this.on.open(e.id) }, h("span", { class: "name" }, e.title || t("对话")), h("span", { class: "muted small" }, this.on.asking(e.id) ? t("在等你决定") : this.on.going(e.id) ? t("还在问模型…") : day(e.updated))),
+        h("button", { type: "button", class: "open", onclick: () => this.on.open(e.id) }, h("span", { class: "name" }, e.title || t("对话")), h("span", { class: "muted small" }, this.on.going(e.id) ? t("还在问模型…") : day(e.updated))),
         this.on.going(e.id) && iconButton("stop", t("停下"), () => this.on.stop(e.id)),
         iconButton("edit", t("改名"), rename),
         iconButton("save", t("存成文件"), save),

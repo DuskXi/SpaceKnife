@@ -10,7 +10,7 @@ import { config } from "./core/config.js";
 import { netProblem } from "./core/errors.js";
 import { asJson, asText } from "./core/exports.js";
 import { setLanguage, short, size, t } from "./core/i18n.js";
-import { userMessage } from "./core/messages.js";
+import { callsOf, userMessage } from "./core/messages.js";
 import { nameOf, samePath, within } from "./core/paths.js";
 import { costWords, spending } from "./core/money.js";
 import { prices } from "./core/prices.js";
@@ -45,12 +45,11 @@ const said = h("div", { class: "sr-only", role: "status" });
 
 // ------------------------------------------------------------------ the pages
 
-const log = new Log({ reveal, again, edit, act, suggest, unstage, look, switch: switchView });
+const log = new Log({ reveal, again, edit, act, suggest, unstage, switch: switchView });
 const composer = new Composer({ send, stop: () => going.get(chat.id)?.stop.abort(), models, summarise: () => void shorten(), placed: () => !chat.messages.length && log.order() });
 const history = new History({
   current: () => chat.id,
   going: (id) => going.has(id),
-  asking: (id) => !!going.get(id)?.asking,
   stop: (id) => going.get(id)?.stop.abort(),
   open: async (id) => (await show(id), open("chat")),
   rename: async (id, title) => {
@@ -147,7 +146,7 @@ function state() {
   // one that goes on behind this costs money, and asks on
   for (const [id, g] of going) {
     if (id === chat.id) continue;
-    notices.push({ key: id, text: (g.asking ? t("另一个对话「{title}」在等你决定", { title: g.chat.title || t("对话") }) : t("另一个对话「{title}」还在问模型", { title: g.chat.title || t("对话") })), actions: [[t("去看"), () => void show(id).then(() => open("chat"))], [t("停下"), () => going.get(id)?.stop.abort()]] });
+    notices.push({ key: id, text: t("另一个对话「{title}」还在问模型", { title: g.chat.title || t("对话") }), actions: [[t("去看"), () => void show(id).then(() => open("chat"))], [t("停下"), () => going.get(id)?.stop.abort()]] });
   }
   if (!busy && model && newTo(chat, place)) {
     const key = `${chat.id} ${place.id}`;
@@ -190,6 +189,7 @@ async function show(id) {
   chat = c;
   log.show(chat, () => going.has(chat.id));
   void sk.store.set("open", id).catch(() => undefined);
+  if (!going.has(id)) void settle(c);
 }
 
 function fresh() {
@@ -303,17 +303,6 @@ async function answer(alone = false) {
   await run(c, {
     signal: stop.signal,
     mayGo: mayGo(c, alone),
-    confirm: async (call, signal) => {
-      const g = going.get(c.id);
-      g.asking = true;
-      state();
-      try {
-        return await log.confirm(call, signal);
-      } finally {
-        g.asking = false;
-        state();
-      }
-    },
     changed: (m) => {
       if (c === chat) log.changed(m);
       // so that closing the panel loses little
@@ -326,6 +315,7 @@ async function answer(alone = false) {
   going.delete(c.id);
   void store(c);
   state();
+  void settle(c);
   // (not under the user's hands, while they write a name)
   if (page === "history" && !history.element.querySelector("input")) history.show();
   if (c === chat) {
@@ -392,16 +382,6 @@ function act(name, by, error) {
   else if (s[name]) sk[name === "key" ? "secrets" : "endpoints"].ask(s[name]).catch(() => tell(t("在「设置 › 插件」里填")));
 }
 
-/** What the program knows of an item: `{ bytes, size, modified, files, what }`; null: it isn't there. */
-async function look(path, scan_id) {
-  try {
-    const i = await sk.tools.call("describe", { scan_id, path, top: 1 });
-    return { bytes: i.size_on_disk ?? 0, size: i.size_on_disk_text, modified: i.modified?.slice(0, 10), files: i.kind === "dir" ? i.files : 0, what: i.about && !i.about.from_extension_pack ? i.about.what : "" };
-  } catch {
-    return null;
-  }
-}
-
 /** The user wants the change of the view after all. */
 async function switchView(result, args) {
   const c = chat;
@@ -412,6 +392,26 @@ async function switchView(result, args) {
     void store(c);
   } catch (e) {
     tell(t("没能切过去：{why}", { why: e.message }));
+  }
+}
+
+/** A call that was stopped while the program put things into the Delete basket, or still asked about it:
+ *  looks whether anything went in. A click that comes later no longer counts (plugins.md, section 5.4). */
+async function settle(c) {
+  for (const m of c.messages) {
+    if (!m.staged?.unknown || m.staged.looked) continue;
+    const call = c.messages.flatMap((x) => (x.role === "assistant" ? callsOf(x) : [])).find((x) => x.id === m.call);
+    const paths = [call?.args?.paths].flat().filter((p) => typeof p === "string");
+    try {
+      const { items = [] } = await sk.tools.call("deletion_basket", {});
+      m.staged.looked = true;
+      if (items.some((i) => paths.some((p) => samePath(p, i.path) || within(p, i.path)))) continue;
+      Object.assign(m, { staged: { none: true }, text: JSON.stringify({ error: "stopped by the user; nothing was put into the Delete basket" }) });
+    } catch {
+      continue; // (it stays "maybe", with the button to take them out)
+    }
+    if (chat === c) log.changed(m);
+    void store(c);
   }
 }
 

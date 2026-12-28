@@ -22,7 +22,7 @@ const tools = () => ({
   stage_for_deletion: { run: (a) => ({ added: a.paths.length, refused: [], basket: { items: [] } }) },
 });
 const MODEL = { ollama: "fake:tools", claude: "claude-test-5", gemini: "models/gemini-test", openai: "fake:tools" };
-const chosen = (service, more = {}) => ({ settings: { service, models: MODEL, options: {}, extra: "", askFirst: false, ...more } });
+const chosen = (service, more = {}) => ({ settings: { service, models: MODEL, options: {}, extra: "", ...more } });
 
 let fake;
 let at;
@@ -165,20 +165,6 @@ const CASES = {
     await until(() => fake.chats().length, "发出去");
     assert.ok(!userWords(fake.chats()[0]).includes("secret-project") || shown.includes("secret-project"), `发了过滤式，上方却写着「${shown}」`);
   },
-  async "AI-10 先问我：批准哪一张卡片，放进去的就是哪一张"() {
-    const ran = [];
-    const line = (v) => `${JSON.stringify(v)}\n`;
-    const call = (path) => ({ id: "call_0", function: { name: "stage_for_deletion", arguments: { scan_id: "s1", paths: [path] } } });
-    const end = line({ message: { content: "" }, done: true, done_reason: "stop" });
-    reply("/api/chat", line({ message: { tool_calls: [call("C:\\data\\Documents"), call("C:\\data\\a.log")] } }) + end, line({ message: { content: "好" } }) + end);
-    const p = await open("ollama", { settings: { askFirst: true }, tools: { ...tools(), stage_for_deletion: { run: (a) => (ran.push(...a.paths), { added: 1, refused: [], basket: { items: [] } }) } } });
-    p.ask("放进去");
-    await until(() => p.all(".card").length, "问用户");
-    const card = p.all(".card").find((c) => c.textContent.includes("a.log"));
-    if (card) p.click([...card.querySelectorAll("button")][0]);
-    await sleep(200);
-    assert.ok(!ran.includes("C:\\data\\Documents"), `批准的是 a.log，放进去的是 ${ran}`);
-  },
   async "AI-11 卡片：被拒绝的很多时，不说放进去了"() {
     const paths = Array.from({ length: 150 }, (_, i) => `C:\\Windows\\System32\\drivers\\${i}`);
     fake.answer = ({ turn }) => (turn ? { text: "好" } : { calls: [stage(paths)] });
@@ -251,15 +237,12 @@ const CASES = {
     assert.ok(ms < 500, `48 千字画一次 ${ms.toFixed(0)} 毫秒，流式时每一帧都要画一次`);
   },
 
-  async "AI-19 默认先问：没改过设置时，用户点了才放进删除篮"() {
-    fake.answer = ({ turn }) => (turn ? { text: "好" } : { calls: [stage(["C:\\data\\a"])] });
-    const p = await open("openai", { settings: { askFirst: undefined } }); // 存着的设置里没有这一项
-    p.ask("看看有什么");
-    await until(() => p.all(".card").length, "卡片");
-    assert.deepEqual(p.host.calls.filter((c) => c.name === "stage_for_deletion"), [], "没有问就放了");
-    p.click("放进去");
-    await p.idle();
-    assert.equal(p.host.calls.filter((c) => c.name === "stage_for_deletion").length, 1);
+  // AI-10、AI-19：询问改由程序做（plugins.md 第 5.4 节），插件没有自己的卡片和开关了，测试在程序那边
+  async "AI-19 插件没有放进删除篮不问的开关"() {
+    const p = await open("openai", { settings: { askFirst: false } }); // 以前存着的，不再有用
+    p.click("设置");
+    await until(() => p.text(".page").includes("附加说明"), "设置页");
+    assert.doesNotMatch(p.text(".page"), /先问我|直接放/);
   },
 
   // ------------------------------------------------------------------ 第二轮：改法里还漏的
@@ -315,13 +298,14 @@ const CASES = {
   },
   async "AI-11 还在问用户时点停：什么都没放，不说可能放了"() {
     fake.answer = ({ turn }) => (turn ? { text: "好" } : { calls: [stage(["C:\\data\\a"])] });
-    const p = await open("openai", { settings: { askFirst: true } });
+    let asked = false;
+    const ask = { run: (_, signal) => new Promise((_ok, no) => ((asked = true), signal?.addEventListener("abort", () => no(signal.reason)))) };
+    const p = await open("openai", { tools: { ...tools(), stage_for_deletion: ask, deletion_basket: { run: () => ({ items: [] }) } } });
     p.ask("看看");
-    await until(() => p.button("放进去"), "问用户");
+    await until(() => asked, "程序在问用户");
     p.click("停下");
     await p.idle();
-    await sleep(50);
-    assert.equal(p.host.calls.filter((c) => c.name === "stage_for_deletion").length, 0);
+    await until(() => /没有放进删除篮/.test(p.text(".card")), "看过删除篮");
     assert.doesNotMatch(p.text(".card"), /可能已经放进删除篮/);
   },
   async "AI-20 改变书写方向的字，在查询那一行和对话名里也写出来"() {

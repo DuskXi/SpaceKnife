@@ -31,6 +31,8 @@ export async function openBackend({ cli, work, claude, permissions }) {
   ws.onmessage = (e) => {
     if (typeof e.data !== "string") return;
     const m = JSON.parse(e.data);
+    // 放进删除篮之前程序会问：让不让放，窗口的替身（window.mjs）已经答过了
+    if (m.method === "plugin.ask" && m.params.what === "stage") return void call("plugin.answer", { view: m.params.view, request: m.params.request, path: null, may: { allow: true, remember: false } });
     const p = waiting.get(m.id);
     waiting.delete(m.id);
     if (m.error) p?.no(new Error(m.error.message));

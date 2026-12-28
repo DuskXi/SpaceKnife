@@ -1,5 +1,5 @@
 // 真测里窗口的替身。真测不开窗口：`show` 照 docs/plugins.md 第 5.2 节答，只记下模型要做什么；程序自己有这个
-// 工具时用它的说明。「扫描」只在要的时候给，用户总说不扫，不会真的去扫。
+// 工具时用它的说明。「扫描」只在要的时候给，用户总说不扫，不会真的去扫。放进删除篮之前程序的询问也由它答（yes）。
 
 import { existsSync } from "node:fs";
 
@@ -30,8 +30,8 @@ const DRIVES = { name: "list_drives", title: "List drives", description: "The dr
  *  true 时模型有「扫描」。 */
 export function standIn(root) {
   const real = globalThis.sk;
-  const w = { scan: false };
-  w.reset = () => Object.assign(w, { shown: [], scans: 0, now: { folder: root, chart: "treemap", levels: 4, colors: "type", filter: "" } });
+  const w = { scan: false, yes: false };
+  w.reset = () => Object.assign(w, { shown: [], scans: 0, asked: [], now: { folder: root, chart: "treemap", levels: 4, colors: "type", filter: "" } });
   w.reset();
   const mine = {
     show(a) {
@@ -50,6 +50,11 @@ export function standIn(root) {
       w.scans++;
       throw Object.assign(new Error("The user was asked and said no to this scan. Don't ask for it again; the scans that are open can still be used (list_scans)."), { code: "DECLINED" });
     },
+    stage_for_deletion(a, o) {
+      w.asked.push({ paths: [a.paths].flat(), yes: w.yes });
+      if (!w.yes) throw Object.assign(new Error("The user was asked and said no: nothing was put into the Delete basket. Don't ask for it again."), { code: "DECLINED" });
+      return real.tools.call("stage_for_deletion", a, o);
+    },
     list_drives: () => ({ drives: [{ path: "D:\\", label: "Data", total: 4e12, total_text: "3.6 TB", free: 1e12, free_text: "931 GB", used: 3e12, used_text: "2.7 TB", used_percent: 75 }] }),
   };
   globalThis.sk = {
@@ -59,9 +64,9 @@ export function standIn(root) {
     tools: {
       async list() {
         const all = await real.tools.list();
-        return [...all.filter((t) => !(t.name in mine)), all.find((t) => t.name === "show") ?? SHOW, ...(w.scan ? [SCAN, DRIVES] : [])];
+        return [...all.filter((t) => t.name === "stage_for_deletion" || !(t.name in mine)), all.find((t) => t.name === "show") ?? SHOW, ...(w.scan ? [SCAN, DRIVES] : [])];
       },
-      call: async (name, args, o) => (name in mine ? mine[name](args) : real.tools.call(name, args, o)),
+      call: async (name, args, o) => (name in mine ? mine[name](args, o) : real.tools.call(name, args, o)),
     },
   };
   return w;

@@ -103,17 +103,17 @@ async function worker() {
       await b.select(t.select ? join(root, t.select) : null);
       window.reset();
       window.scan = !!t.scan;
+      window.yes = !!t.yes;
       for (const [i, text] of t[language].entries()) {
         const from = chat.messages.length;
         const asked = [];
-        const [views, scans] = [window.shown.length, window.scans];
+        const [views, scans, before] = [window.shown.length, window.scans, window.asked.length];
         const began = Date.now();
         let first = null;
         if (i === 1 && t.summarise) await summarise(chat, {}).catch((e) => asked.push({ summarise: e.kind }));
         chat.messages.push(userMessage(text, (await sk.context()).scan));
         await run(chat, {
           changed: (m) => (first ??= m.parts?.some((p) => p.type === "text" && p.text) ? Date.now() - began : null),
-          confirm: async (c) => (asked.push({ paths: [c.args.paths].flat(), yes: !!t.yes }), !!t.yes),
         });
         const now = chat.messages.slice(from + 1);
         const answers = now.filter((m) => m.role === "assistant");
@@ -125,7 +125,7 @@ async function worker() {
           stop: last.stop, error: last.error ?? null, seconds: (Date.now() - began) / 1000, first: first && first / 1000,
           calls: answers.flatMap((m) => m.parts.filter((p) => p.type === "call").map((p) => ({ name: p.name, args: p.args }))),
           failed: now.filter((m) => m.role === "tool" && !m.ok && !m.declined).map((m) => `${m.name}: ${m.text.slice(0, 200)}`),
-          asked, basket: (await b.basket()).map((x) => x.path),
+          asked: [...asked, ...window.asked.slice(before)], basket: (await b.basket()).map((x) => x.path),
           usage: answers.map((m) => m.usage), costs: answers.map((m) => m.cost?.usd ?? 0), spent: chat.spent?.usd ?? 0, last: i + 1 === t[language].length || !!last.error,
           thoughts: answers.flatMap((m) => m.parts.filter((p) => p.type === "thinking" && p.keep?.signature)).length,
           views: window.shown.slice(views), scans: window.scans - scans, wanted: t.view?.[i] ?? null,
@@ -157,7 +157,7 @@ async function technical() {
   const by = { service: "claude", model };
   const ask = async (text, o2 = {}) => {
     const chat = { id: "t", title: "", summary: null, messages: [userMessage(text, (await sk.context()).scan)] };
-    await run(chat, { changed() {}, confirm: async () => false, ...o2 });
+    await run(chat, { changed() {}, ...o2 });
     return chat;
   };
   try {
