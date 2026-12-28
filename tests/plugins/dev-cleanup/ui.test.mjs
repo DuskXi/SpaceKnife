@@ -13,9 +13,13 @@ import { cloudIn, workFolder, writer } from "./tree.mjs";
 const skip = !findBrowser() && "没有浏览器";
 let work, disk, tools, scan;
 const pages = [];
-const open = async (change) => {
-  const page = await openPage({ tools, scan, home: join(work.dir, `b${pages.length}`), change });
+const start = async (o) => {
+  const page = await openPage({ tools, scan, home: join(work.dir, `b${pages.length}`), ...o });
   pages.push(page);
+  return page;
+};
+const open = async (change) => {
+  const page = await start({ change });
   await page.ready();
   return page;
 };
@@ -62,6 +66,43 @@ test("连着几次说「不放」，程序不再问：说清楚，勾还在", { 
   await page.until(`document.querySelector(".news").innerText.includes("程序暂时不再问")`);
   assert.doesNotMatch(await text(page, ".news"), /user/);
   assert.match(await text(page, ".foot"), /选了 2 项/);
+});
+
+test("眼前没有扫描：只有一个开着就直接看它，有几个就让用户点", { skip }, async () => {
+  const one = await start({ look: null, command: "whole" });
+  await one.ready();
+  assert.equal(await one.eval(`document.querySelectorAll(".project").length`), 2);
+  assert.match(await one.eval(`document.querySelector(".top option").innerText`), /整个扫描：.*disk/, "写明看的是哪个扫描");
+  const other = await tools.call("scan", { paths: [join(disk, "cloud")] });
+  const page = await start({ look: null, command: "whole" });
+  await page.until(`document.body.innerText.includes("看哪一个扫描")`);
+  assert.equal(await page.eval(`document.querySelectorAll(".scans button").length`), 2);
+  await page.press(join(disk, "cloud"));
+  await page.ready();
+  assert.deepEqual(await page.eval(`[...document.querySelectorAll(".project .name")].map((e) => e.innerText)`), ["notes"]);
+  await page.press("重新查");
+  await page.ready();
+  assert.equal(await page.eval(`document.querySelectorAll(".project").length`), 1, "重新查的还是刚才那个扫描");
+  await tools.call("close_scan", { scan_id: other.scan_id });
+});
+
+test("看的那个扫描关掉了，只剩另一个：重新查时看整个新的，不拿旧的文件夹去找", { skip }, async () => {
+  const other = await tools.call("scan", { paths: [join(disk, "cloud")] });
+  const page = await start({ look: { scan_id: other.scan_id, folder: join(disk, "cloud", "notes") }, command: "folder" });
+  await page.ready();
+  assert.equal(await page.eval(`document.querySelector(".top select").value`), join(disk, "cloud", "notes"));
+  await tools.call("close_scan", { scan_id: other.scan_id });
+  page.context.scan = { scan_id: scan.scan_id, folder: join(disk, "here"), selected: "" };
+  // （现在这个扫描的文件夹 here 不含刚才的 cloud\notes，但扫描含：照样看它）
+  await page.press("重新查");
+  await page.ready();
+  assert.deepEqual(await page.eval(`[...document.querySelectorAll(".project .name")].map((e) => e.innerText)`), ["notes"]);
+  const here = await tools.call("scan", { paths: [join(disk, "here")] });
+  page.context.scan = { scan_id: here.scan_id, folder: join(disk, "here"), selected: "" };
+  await page.press("重新查");
+  await page.ready();
+  assert.deepEqual(await page.eval(`[...document.querySelectorAll(".project .name")].map((e) => e.innerText)`), ["app"]);
+  await tools.call("close_scan", { scan_id: here.scan_id });
 });
 
 test("由云盘同步的：行上有标记，下面写明几项别处也会删", { skip: skip || (process.platform === "darwin" && "macOS 上造不出来") }, async () => {

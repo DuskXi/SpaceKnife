@@ -109,7 +109,7 @@ const STEPS = {
     // 装好以后开始页就有一张卡；没有扫描时点它，开成整页的标签
     await switchTo("新扫描");
     const card = await until(() => app.main.eval(`document.querySelector(".plugin-card")?.innerText`), "开始页的卡片");
-    check(card.includes("开发者清理") && card.includes("找能重新生成的开发文件"), "开始页有它的卡片");
+    check(card.includes("开发者清理") && card.includes("找能重新生成的开发文件") && card.includes("一般能重新生成"), "开始页有它的卡片");
     await shot("01a-开始页", app.main);
     await app.main.eval(`document.querySelector(".plugin-card button").click()`);
     ui = await app.panel(ID);
@@ -271,6 +271,33 @@ const STEPS = {
     check(true, "从详情栏打开：只看选中的文件夹");
     await until(() => app.main.eval(`document.querySelector(".plugin-column")?.offsetWidth > 0`), "面板又出来了");
     await set("看哪里", "");
+    await done();
+
+    // 放大到 web-app、没有选中里面的东西：详情栏说的是 web-app，找的也要是它（DC-33）
+    const where = () => ui.eval(`sk.context().then((c) => JSON.stringify(c.scan))`).then(JSON.parse);
+    await openProject("web-app");
+    await ui.eval(`[...${row("web-app")}.querySelectorAll(".path.narrow")][0].setAttribute("data-w", "")`);
+    await ui.click("[data-w]");
+    await until(async () => (await where()).selected === under("code", "web-app"), "选中 web-app");
+    await app.main.eval(`document.querySelector(".plugin-panel [aria-label='显示详情栏，插件继续运行']").click()`);
+    await app.main.eval(`(document.querySelector("canvas")?.closest("[tabindex]") ?? document.querySelector("canvas")).focus()`);
+    await app.main.key("Enter", { vk: 13, text: "\r" });
+    await until(async () => (await where()).folder === under("code", "web-app"), "放大到 web-app");
+    for (let i = 0; i < 3 && (await where()).selected; i++) await app.main.key("Escape", { vk: 27 }).then(() => sleep(300));
+    const now = await where();
+    check(now.folder === under("code", "web-app") && !now.selected, `放大了，没有选中东西：${JSON.stringify(now)}`);
+    await app.main.eval(`[...document.querySelectorAll(".inspector:not(.plugin-panel) button")].find((b) => b.innerText.includes("在这里找能重新生成的")).click()`);
+    await until(async () => (await ui.eval(`document.querySelector(".top select").value`)) === under("code", "web-app") && (await names()).join() === "web-app", "只看 web-app");
+    check(true, "没有选中时从详情栏打开：只看当前文件夹");
+
+    // 扫描开着，从新的开始页打开：直接看那个扫描（DC-34）
+    await app.main.eval(`document.querySelector(".tab-new").click()`);
+    await until(() => app.main.eval(`!!document.querySelector(".plugin-card button")`), "新的开始页");
+    await app.main.eval(`document.querySelector(".plugin-card button").click()`);
+    await until(async () => (await names()).length === 22, "看开着的那个扫描");
+    check((await ui.eval(`document.querySelector(".top option").textContent`)).includes("disk"), "从新的开始页打开：直接看开着的扫描，写明是哪个");
+    await switchTo("disk");
+    await sleep(500);
     await done();
   },
 

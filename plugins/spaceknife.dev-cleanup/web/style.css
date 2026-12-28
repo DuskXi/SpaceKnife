@@ -91,6 +91,9 @@ main { flex: 1 1 0; min-height: 0; overflow: auto; }
 .foot { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px 12px; background: var(--surface); box-shadow: inset 0 1px 0 var(--line); }
 .chosen p { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
 .empty { display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: 340px; margin: 0 auto; padding: 18vh 12px 0; color: var(--muted); text-align: center; }
+.scans { display: flex; flex-direction: column; gap: 6px; width: 100%; color: var(--text); }
+.scans button { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; width: 100%; }
+.scans .text { min-width: 0; overflow-wrap: anywhere; }
 .empty h2 { color: var(--text); font-size: 15px; font-weight: 600; }
 
 /* ------------------------------------------------------------ narrow: a few lines each */

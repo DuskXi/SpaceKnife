@@ -2,14 +2,15 @@
 # goes online. It uses only the interface every plugin has (docs/plugins.md, section 5).
 manifest = 1
 id = "spaceknife.dev-cleanup"
-version = "0.2.0"
+version = "0.2.1"
 name = "开发者清理"
-description = "按项目列出能重新生成的文件夹（target、node_modules、虚拟环境等）：占多少、源码多久没动、凭什么认出来、重新生成要付出什么。删不删由你决定。"
+# (a card shows two lines of it: what matters most comes first)
+description = "按项目列出由工具生成、一般能重新生成的文件夹（target、node_modules 等），删不删由你决定。写明占多少、源码多久没动、凭什么认出来、重新生成要付出什么。"
 author = "SpaceKnife"
 license = "MIT"
 homepage = "https://github.com/DuskXi/SpaceKnife"
 i18n.en.name = "Developer cleanup"
-i18n.en.description = "Lists, project by project, the folders that can be made again (target, node_modules, virtual environments …): how large they are, when the sources last changed, how each was recognised and what making it again costs. What is deleted is up to you."
+i18n.en.description = "Folders that tools made and can usually make again, by project (target, node_modules …). What is deleted is up to you. It shows how large they are, when the sources last changed, how each was recognised and what making it again costs."
 
 [requires]
 api = 1

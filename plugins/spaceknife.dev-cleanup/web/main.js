@@ -63,14 +63,15 @@ const say = (text, ...more) => fill(ui.news, text && h("div", { class: "note", r
 
 function drawTop() {
   const here = context?.scan?.folder;
-  const options = [[null, t("整个扫描")]];
+  // (which one: where the page has a tab of its own the picture of it isn't in sight)
+  const options = [[null, scan ? t("整个扫描：{name}", { name: scanName(scan) }) : t("整个扫描")]];
   if (here) options.push([here, t("当前文件夹：{name}", { name: visible(nameOf(here)) })]);
   if (under && under !== here) options.push([under, visible(nameOf(under))]);
   ui.progress.hidden = !working;
-  ui.top.hidden = !context?.scan && !result;
+  ui.top.hidden = !context?.scan && !scan;
   fill(ui.top,
     pick(t("看哪里"), options, under, start, "always-list"),
-    working ? iconButton("stop", t("停止"), () => working.abort(), null, t("停止")) : iconButton("refresh", t("重新查"), () => start(under), { disabled: !context?.scan }, t("重新查")),
+    working ? iconButton("stop", t("停止"), () => working.abort(), null, t("停止")) : iconButton("refresh", t("重新查"), () => start(under), null, t("重新查")),
     iconButton("save", t("把现在的列表存成 CSV"), save, { disabled: !result }, t("存成 CSV")));
 }
 
@@ -181,7 +182,9 @@ function drawSelection() {
 
 // ------------------------------------------------------------------ what it does
 
-async function start(where) {
+/** Looks through a scan, or a folder of it (`where`). `which`: the scan's id; without one the scan the user
+ *  is looking at, or else the one that was looked through before. */
+async function start(where, which = null) {
   working?.abort();
   const mine = (working = new AbortController());
   const { signal } = mine;
@@ -194,8 +197,11 @@ async function start(where) {
   for (const draw of [drawTop, drawTabs, drawSide, drawList]) draw();
   try {
     context = await sk.context();
-    scan = await finishedScan(signal);
+    scan = await finishedScan(signal, which ?? context.scan?.scan_id ?? scan?.scan_id);
     if (!scan) return;
+    // (a folder of the scan before this one)
+    if (!scan.roots.some((r) => under === r || (under && isInside(under, r)))) under = null;
+    drawTop();
     if (page.snapshot()) filter.idle = 0;
     const step = ({ what, done, total }) => {
       if (signal.aborted) return;
@@ -249,22 +255,32 @@ async function readDates() {
   return null;
 }
 
-/** The scan the window shows, once it is finished; null: none is open. */
-async function finishedScan(signal) {
+const isGoing = (s) => ["queued", "scanning"].includes(s.state);
+const scanName = (s) => s.roots.map(visible).join(t("、"));
+
+/** The scan with an id, once it is finished. When there is none (the user is on a page without a scan): the
+ *  only one that is open; of several the user chooses. null: none to look through now. */
+async function finishedScan(signal, id) {
   for (;;) {
-    const { scans } = await sk.tools.call("list_scans", {}, { signal });
-    const s = scans.find((x) => x.scan_id === context.scan?.scan_id);
+    const scans = (await sk.tools.call("list_scans", {}, { signal })).scans.filter((x) => x.state !== "failed");
+    const s = scans.find((x) => x.scan_id === id) ?? (scans.length === 1 ? scans[0] : null);
     if (!s) {
       ui.status.textContent = "";
-      fill(ui.list, h("div", { class: "empty" }, icon("code", 28), h("h2", null, t("还没有打开的扫描")), h("p", null, t("先在 SpaceKnife 里扫描你放代码的盘或文件夹，扫完这里会自己开始找。"))));
+      fill(ui.list, h("div", { class: "empty" }, icon("code", 28), ...(scans.length ? whichScan(scans) : [h("h2", null, t("还没有打开的扫描")), h("p", null, t("先在 SpaceKnife 里扫描你放代码的盘或文件夹，扫完这里会自己开始找。"))])));
       return null;
     }
-    if (!["queued", "scanning"].includes(s.state)) return s;
+    if (!isGoing(s)) return s;
+    id = s.scan_id;
     ui.status.textContent = t("扫描还没有完，完了就开始找。");
     await new Promise((done) => setTimeout(done, 1000));
     signal.throwIfAborted();
   }
 }
+
+const whichScan = (scans) => [
+  h("h2", null, t("看哪一个扫描？")),
+  h("ul", { class: "scans" }, scans.map((s) => h("li", null, h("button", { type: "button", class: "ghost", onclick: () => start(null, s.scan_id) }, h("span", { class: "text" }, scanName(s)), h("span", { class: "quiet" }, isGoing(s) ? t("正在扫描") : s.source === "snapshot" ? t("快照") : size(s.size_on_disk)))))),
+];
 
 async function readBasket() {
   basket = await sk.tools.call("deletion_basket").then((b) => b.items, () => []);
@@ -338,9 +354,14 @@ async function command({ id }) {
   commanded = true;
   context = await sk.context();
   const { scan_id, folder, selected: chosen } = context.scan ?? {};
-  let where = { whole: null, folder, selected: chosen }[id] ?? null;
-  // (a file was selected: the folder it is in)
-  if (id === "selected" && where && (await sk.tools.call("describe", { scan_id, path: where, top: 0 })).kind !== "dir") where = parentOf(where);
+  // with nothing selected, the details the command stands in are those of the folder itself
+  let where = { whole: null, folder, selected: chosen || folder }[id] || null;
+  try {
+    // (a file was selected: the folder it is in)
+    if (id === "selected" && where && (await sk.tools.call("describe", { scan_id, path: where, top: 0 })).kind !== "dir") where = parentOf(where);
+  } catch {
+    return say(t("选中的已经不在扫描里了，可能刚被删掉。"), h("button", { type: "button", class: "ghost", onclick: () => start(null) }, t("看整个扫描")));
+  }
   await start(where);
 }
 
