@@ -229,7 +229,9 @@ export function userActs(e: Event): void {
 
 export async function onPluginAsk(ev: PluginAskEvent): Promise<void> {
   const p = get().plugin;
-  if (ev.what === "untab") return dropPluginScan(ev.scan_id); // also after its panel was closed
+  // both also after its panel was closed: a scan that runs has a tab
+  if (ev.what === "untab") return dropPluginScan(ev.scan_id);
+  if (ev.what === "tab") return openPluginScan(ev.scan_id, ev.name || ev.plugin, ev.front);
   if (!p || p.id !== ev.plugin) return;
   // what takes the user somewhere waits for them to be there: not over a question, not while typing
   // (the keyboard is with the plugin, or they just chose a command of its)
@@ -258,8 +260,6 @@ export async function onPluginAsk(ev: PluginAskEvent): Promise<void> {
       return;
     case "show":
       return showForPlugin(ev, p);
-    case "tab":
-      return openPluginScan(ev.scan_id, p.name, ev.front);
     case "save":
       // the first time at once: they asked the plugin for it. Once one was turned down the next is
       // asked about in the panel: behind a file dialog nothing of the window can be used, not even

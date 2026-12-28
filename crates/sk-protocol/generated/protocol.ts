@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "3670b875b4dec27a";
+export const SCHEMA_HASH = "7e14f52c36e57011";
 
 export interface AgeCond {
   end: number;
@@ -864,6 +864,11 @@ export interface ItemClass {
  * it is a plugin's word (docs/plugins.md, section 5.4).
  */
 export interface ItemFacts {
+  /**
+   * When this was seen on the disk, Unix seconds: the scan's time, or later when it was looked
+   * at again (0: unknown)
+   */
+  as_of: number;
   /** Allocated bytes by file class, the largest first */
   classes: ItemClass[];
   files: number;
@@ -876,6 +881,8 @@ export interface ItemFacts {
 }
 
 export interface ItemKnown {
+  /** It goes by the name alone, and what is in it is not what such a folder has */
+  doubtful: boolean;
   /** The folder the rule is about, when the item is inside it */
   inside: string;
   /** The rule says not to delete it */
@@ -1745,12 +1752,14 @@ export interface PluginScanLast {
 }
 
 export interface PluginScanPlace {
+  /** How the plugin wrote it, when that is something else; "" when not */
+  given: string;
   kind: "volume" | "removable" | "network" | "home" | "folder";
   /** Of a whole drive: its name and sizes */
   label: string;
   /** The newest complete scan of it that was kept */
   last: PluginScanLast | null;
-  /** What nobody sees in it is written out */
+  /** Where it really is, links followed; what nobody sees in it is written out */
   path: string;
   total: number | null;
   used: number | null;

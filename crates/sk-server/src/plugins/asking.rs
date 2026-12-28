@@ -22,12 +22,37 @@ pub const NO_FOR: Duration = Duration::from_secs(300);
 /// would answer without reading.
 const DIALOGS: usize = 3;
 const LOOK_EVERY: Duration = Duration::from_millis(200);
+/// So many times "no" in a row, and for a while nothing is asked at all: something in the files
+/// keeps telling a model to try.
+const SHUT_AFTER: u32 = 3;
+const SHUT_FOR: Duration = Duration::from_secs(600);
+
+/// What came of a question.
+pub enum Said {
+    Yes {
+        remember: bool,
+    },
+    /// also when nobody answered for long
+    No,
+    /// there is nobody to answer any more: the page is gone, or may not do it at all now
+    Nobody,
+    /// it is not a question any more
+    Moot,
+}
+
+/// Decided another way than in the dialog.
+pub enum Meanwhile {
+    Yes,
+    No,
+    Moot,
+}
 
 /// How the plugins' questions went lately.
 #[derive(Default)]
 pub struct Lately {
     asked: Mutex<HashMap<String, Vec<Instant>>>,
-    no: Mutex<HashMap<String, Instant>>,
+    /// the last "no", and how many there were in a row
+    no: Mutex<HashMap<String, (Instant, u32)>>,
 }
 
 impl Lately {
@@ -37,19 +62,29 @@ impl Lately {
             .no
             .lock()
             .get(plugin)
-            .is_some_and(|t| t.elapsed() < NO_FOR);
+            .is_some_and(|t| t.0.elapsed() < NO_FOR);
         let mut asked = self.asked.lock();
         let times = asked.entry(plugin.to_owned()).or_default();
         times.retain(|t| t.elapsed() < Duration::from_secs(60));
         said_no || times.len() >= DIALOGS
     }
 
+    /// The user said no to one thing after the other: they aren't asked now.
+    pub fn shut(&self, plugin: &str) -> bool {
+        let no = self.no.lock();
+        no.get(plugin)
+            .is_some_and(|(at, n)| *n >= SHUT_AFTER && at.elapsed() < SHUT_FOR)
+    }
+
     fn answered(&self, plugin: &str, yes: bool) {
         let mut no = self.no.lock();
-        match yes {
-            true => no.remove(plugin),
-            false => no.insert(plugin.to_owned(), Instant::now()),
-        };
+        if yes {
+            no.remove(plugin);
+            return;
+        }
+        let before = no.get(plugin).filter(|n| n.0.elapsed() < SHUT_FOR);
+        let n = before.map_or(0, |n| n.1) + 1;
+        no.insert(plugin.to_owned(), (Instant::now(), n));
     }
 }
 
@@ -71,17 +106,16 @@ impl Drop for Question<'_> {
     }
 }
 
-/// Asks, and waits: whether the plugin may, and whether for good. None: there is nobody to answer
-/// any more (the page is gone, or may not do it at all now). Not answered for long: no.
-/// `meanwhile` looks every moment whether it has been decided another way.
+/// Asks, and waits for what the user says. `meanwhile` looks every moment whether it has been
+/// decided another way.
 pub async fn may(
     server: &Arc<Server>,
     view: &View,
     need: Permission,
     what: PluginAskWhat,
     fill: impl FnOnce(&mut PluginAskEvent),
-    mut meanwhile: impl FnMut() -> Option<bool>,
-) -> Result<Option<(bool, bool)>, CallError> {
+    mut meanwhile: impl FnMut() -> Option<Meanwhile>,
+) -> Result<Said, CallError> {
     let lately = &server.plugin_host.lately;
     let (tx, mut rx) = oneshot::channel();
     let request = {
@@ -107,22 +141,26 @@ pub async fn may(
     let said = loop {
         tokio::select! {
             a = &mut rx => match a {
-                Ok(Answer::May { allow, remember }) => break (allow, remember),
-                _ => return Ok(None),
+                Ok(Answer::May { allow: true, remember }) => break Said::Yes { remember },
+                Ok(Answer::May { .. }) => break Said::No,
+                _ => return Ok(Said::Nobody),
             },
-            () = tokio::time::sleep_until(until) => break (false, false),
+            () = tokio::time::sleep_until(until) => break Said::No,
             () = tokio::time::sleep(LOOK_EVERY) => {
                 if !still(server, view, need) {
-                    return Ok(None);
+                    return Ok(Said::Nobody);
                 }
-                if let Some(allow) = meanwhile() {
-                    break (allow, false);
+                match meanwhile() {
+                    Some(Meanwhile::Moot) => return Ok(Said::Moot),
+                    Some(Meanwhile::Yes) => break Said::Yes { remember: false },
+                    Some(Meanwhile::No) => break Said::No,
+                    None => {}
                 }
             }
         }
     };
-    lately.answered(&view.plugin, said.0);
-    Ok(Some(said))
+    lately.answered(&view.plugin, matches!(said, Said::Yes { .. }));
+    Ok(said)
 }
 
 /// The page is there, and the plugin still has the permission.

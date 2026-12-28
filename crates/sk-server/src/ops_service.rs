@@ -209,6 +209,8 @@ pub struct OpsService {
     trash_info: Mutex<HashMap<String, (Instant, TrashStatus)>>,
     /// [`OpsService::with_facts`], by the item's id
     facts: Mutex<HashMap<String, Known>>,
+    /// [`OpsService::seen`], by path
+    fresh: Mutex<HashMap<String, ItemFacts>>,
     dirty_at: Mutex<Option<Instant>>,
     refreshing: AtomicBool,
     locking: AtomicBool,
@@ -230,6 +232,7 @@ impl OpsService {
             ids: AtomicU64::new(1),
             trash_info: Mutex::new(HashMap::new()),
             facts: Mutex::default(),
+            fresh: Mutex::default(),
             dirty_at: Mutex::new(None),
             refreshing: AtomicBool::new(false),
             locking: AtomicBool::new(false),
@@ -346,6 +349,17 @@ impl OpsService {
         .await
     }
 
+    /// What was just seen of an item on the disk, for the question about it: the basket says the
+    /// same, not what an older scan has.
+    pub fn seen(&self, path: &Path, facts: &ItemFacts) {
+        let mut all = self.fresh.lock();
+        if all.len() > 1000 {
+            all.clear();
+        }
+        let path = sk_store::names::printable(path.as_os_str().as_encoded_bytes());
+        all.insert(path.into_owned(), facts.clone());
+    }
+
     /// Beside each item what SpaceKnife knows of it: all of it for what a plugin put there, for the
     /// user's own what its rules say to keep. Kept until the item changes.
     fn with_facts(&self, server: &Server, state: &mut BasketState) {
@@ -363,7 +377,9 @@ impl OpsService {
             let dir = i.kind == BasketItemKind::Dir;
             let scan = server.scans.lookup(&i.scan_id);
             let own = !i.plugin.is_empty();
-            let whole = scan.filter(|_| own).and_then(|h| {
+            let fresh = self.fresh.lock().get(&i.path).filter(|_| own).cloned();
+            let whole = fresh.or_else(|| {
+                let h = scan.filter(|_| own)?;
                 let node = h.store.read().find_shown(Path::new(&i.path))?;
                 Some(stage::facts(&h, node))
             });

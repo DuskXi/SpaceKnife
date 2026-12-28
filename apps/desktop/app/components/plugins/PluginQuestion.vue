@@ -34,7 +34,7 @@ onScopeDispose(() => clearTimeout(timer));
   <div class="modal-back" role="presentation">
     <div ref="box" class="modal plugin-question" role="dialog" aria-modal="true" aria-labelledby="plugin-question" :data-plugin="name" tabindex="-1" @keydown.esc.stop="emit('answer', false)">
       <h3 id="plugin-question"><Icon name="plugin" :size="16" /> {{ title }}</h3>
-      <slot />
+      <div class="plugin-question-body"><slot /></div>
       <div class="modal-buttons">
         <button class="ghost" @click="emit('answer', false)">{{ no }}</button>
         <button class="primary" :disabled="!ready" @click="emit('answer', true)">{{ yes }}</button>

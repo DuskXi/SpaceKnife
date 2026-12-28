@@ -770,6 +770,17 @@ async fn fetch(
             keys.push((n, v, value));
         }
     }
+    // asking for a passphrase may have taken minutes: what the user changed meanwhile counts, and
+    // the key was read for the address of before
+    let now = plugin_of(server, view)?;
+    let same = now.address(&a.endpoint) == Some((address.clone(), reach))
+        && now.record.secrets == p.record.secrets;
+    if !same || !allows(&now, Permission::Net) {
+        return error(
+            "NOT_CONFIGURED",
+            "the user changed this address or its key in the meantime: nothing was sent",
+        );
+    }
     let headers = net::headers_of(
         a.headers.iter().map(|(k, v)| (k.as_str(), v.as_str())),
         p.manifest

@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sk_core::plugins::address::Address;
 use sk_core::plugins::manifest::Manifest;
 use sk_core::plugins::page::{Addresses, MAX_MESSAGE, Page};
 use sk_core::plugins::storage::Storage;
@@ -153,8 +154,8 @@ struct Under {
     stop: AbortHandle,
     /// what it needs
     need: Option<crate::tools::Need>,
-    /// where its request goes: an endpoint's id
-    to: Option<String>,
+    /// where its request goes: an endpoint's id, and the address that had when it was asked for
+    to: Option<(String, Option<Address>)>,
 }
 
 impl View {
@@ -574,7 +575,7 @@ impl PluginHost {
                     (Some(n), _) if let Some(no) = n.missing(|x| api::allows(&p, x)) => {
                         api::denied(no)
                     }
-                    (_, Some(to)) if p.address(to).is_none() => api::no_address(),
+                    (_, Some((to, at))) if p.address(to).map(|a| a.0) != *at => api::no_address(),
                     _ => return true,
                 };
                 c.stop.abort();
@@ -750,7 +751,11 @@ impl PluginHost {
             return;
         }
         let need = api::needs(&call, &args);
-        let to = (call == "net.fetch").then(|| args["endpoint"].as_str().map(str::to_owned));
+        let to = args["endpoint"].as_str().filter(|_| call == "net.fetch");
+        let to = to.map(|to| {
+            let p = server.plugins.get(&v.plugin);
+            (to.to_owned(), p.and_then(|p| Some(p.address(to)?.0)))
+        });
         let (s, view) = (server.clone(), v.clone());
         let task = server.rt.spawn(async move {
             let done = api::call(&s, &view, id, &call, args).await;
@@ -763,7 +768,7 @@ impl PluginHost {
         let under = Under {
             stop: task.abort_handle(),
             need,
-            to: to.flatten(),
+            to,
         };
         calls.insert(id, under);
     }

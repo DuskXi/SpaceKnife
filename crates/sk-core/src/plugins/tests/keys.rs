@@ -36,6 +36,12 @@ fn key(p: &Plugins, secret: &str) -> Option<String> {
     p.key(&p.get(ID).unwrap(), secret).unwrap()
 }
 
+/// What a key is kept as now.
+fn name(p: &Plugins, secret: &str) -> String {
+    let p = p.get(ID).unwrap();
+    vault::name_of(ID, secret, &p.record.secrets[secret])
+}
+
 fn install(b: &Bench, p: &Plugins) {
     let look = p.inspect_path(&b.folder(&page_files(&manifest()))).unwrap();
     p.install(&look.id, &yes(&["net"])).unwrap();
@@ -81,7 +87,7 @@ fn moving_leaves_nothing_behind() {
             assert_eq!(state(&p, "a"), KeyState::Ready);
             let there: Vec<Kept> = Kept::ALL
                 .into_iter()
-                .filter(|k| p.vault.has(*k, "lenny.page/a"))
+                .filter(|k| p.vault.has(*k, &name(&p, "a")))
                 .collect();
             assert_eq!(there, [to]);
             assert_eq!(p.key_places().place, to);
@@ -152,7 +158,8 @@ fn gone_is_not_there() {
     let back = copy(&away, Copy::Portable, &store);
     assert_eq!(state(&back, "a"), KeyState::Ready);
     // deleted in the system's own window
-    let name = store.all().unwrap().into_iter().find(|n| n.ends_with("/a"));
+    let name = store.all().unwrap().into_iter();
+    let name = { name }.find(|n| n.contains("/a#"));
     store.delete(&name.unwrap()).unwrap();
     assert_eq!(
         (state(&back, "a"), state(&back, "b")),
@@ -223,7 +230,7 @@ fn nothing_is_left() {
     install(&b, &p);
     for place in Kept::ALL {
         p.vault.seal("passphrase").ok();
-        p.vault.set(place, "lenny.page/a", "sk-a").unwrap();
+        p.vault.set(place, &name(&p, "a"), "sk-a").unwrap();
     }
     p.uninstall(ID, false).unwrap();
     assert!(store.keys.lock().is_empty() && holds(&one, "sk-").is_empty());
@@ -237,4 +244,65 @@ fn nothing_is_left() {
     assert_eq!(q.forget_all_keys().unwrap(), 4);
     assert!(store.keys.lock().is_empty());
     assert_eq!(state(&q, "a"), KeyState::None);
+}
+
+/// The whole folder copied: both copies have the same names in the user's credential store. What is
+/// typed in one for another address is not found by the other, and can't go to its address.
+#[test]
+fn a_copy_of_the_folder() {
+    let b = bench();
+    let store = Pretend::default();
+    let (one, two) = (b.tmp.path().join("one"), b.tmp.path().join("two"));
+    let text = PAGE.to_owned()
+        + "[[endpoints]]\nid = \"own\"\ntitle = \"自己的\"\n\
+           [[secrets]]\nid = \"a\"\ntitle = \"a\"\nendpoint = \"own\"\nheader = \"X-A\"\n";
+    let p = copy(&one, Copy::Portable, &store);
+    let look = p.inspect_path(&b.folder(&page_files(&text))).unwrap();
+    p.install(&look.id, &yes(&["net"])).unwrap();
+    let to = |p: &Plugins, url: &str| {
+        let at = Address::parse(url).unwrap();
+        p.set_endpoint(ID, "own", Some((&at, Reach::Public)))
+            .unwrap();
+    };
+    to(&p, "https://one.test/v1");
+    p.set_secret(ID, "a", Some("sk-one")).unwrap();
+    // copied, notes and all
+    for part in ["config", "data"] {
+        copy_folder(&one.join(part), &two.join(part));
+    }
+    let q = copy(&two, Copy::Portable, &store);
+    assert_eq!(key(&q, "a").as_deref(), Some("sk-one")); // the same key for the same address
+    to(&q, "https://two.test/v1");
+    assert_eq!(state(&q, "a"), KeyState::OtherAddress);
+    q.set_secret(ID, "a", Some("sk-two")).unwrap();
+    assert_eq!(key(&q, "a").as_deref(), Some("sk-two"));
+    // the first copy has its own, or none: never the other's
+    p.load(true);
+    assert!([None, Some("sk-one")].contains(&key(&p, "a").as_deref()));
+    p.set_secret(ID, "a", Some("sk-one")).unwrap();
+    q.uninstall(ID, false).unwrap();
+    assert_eq!(key(&p, "a").as_deref(), Some("sk-one"));
+
+    // the user says that a key may go to the new address: it is kept for that one from then on
+    let old = name(&p, "a");
+    to(&p, "https://three.test/v1");
+    assert_eq!(state(&p, "a"), KeyState::OtherAddress);
+    p.confirm_secret(ID, "a").unwrap();
+    assert_eq!(
+        (state(&p, "a"), key(&p, "a").as_deref()),
+        (KeyState::Ready, Some("sk-one"))
+    );
+    assert!(!p.vault.has(Kept::System, &old));
+    assert_eq!(store.keys.lock().len(), 1);
+}
+
+fn copy_folder(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).into_iter().flatten().flatten() {
+        let at = to.join(e.file_name());
+        match e.path().is_dir() {
+            true => copy_folder(&e.path(), &at),
+            false => drop(std::fs::copy(e.path(), at).unwrap()),
+        }
+    }
 }

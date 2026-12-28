@@ -163,6 +163,7 @@
  "密钥「{old}」改名叫「{new}」": "The key “{old}” is now called “{new}”",
  "密钥太长，或者有不能放进请求头的字符": "The key is too long, or has characters a request header can't hold",
  "密钥存不进去：{reason}": "The key can't be saved: {reason}",
+ "密钥已经不在了，要重新填": "The key is not there any more; type it again",
  "密钥已经搬过去了，但原来那里（{from}）还有一份没删掉：{reason}": "The keys were moved, but one is still where it was ({from}): {reason}",
  "密钥的用法改了：{title}": "A key is used in another way: {title}",
  "导出模板改了": "The export templates changed",

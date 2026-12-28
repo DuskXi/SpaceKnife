@@ -21,6 +21,7 @@ import {
   stillConfirmed,
 } from "@/lib/basketDrawer";
 import ItemFacts from "@/components/plugins/ItemFacts.vue";
+import ItemList from "@/components/plugins/ItemList.vue";
 import { fmtInt, fmtSize, sizeParts } from "@/lib/format";
 import { inBrowser, serverName } from "@/lib/host";
 import { byLang, t } from "@/lib/i18n";
@@ -214,16 +215,13 @@ async function trashNow(): Promise<void> {
         <p class="muted">{{ t("不进回收站，无法从回收站还原。执行前有 5 秒可以撤销。") }}</p>
         <template v-if="askedFromPlugins.length">
           <p class="bk-warn"><Icon name="plugin" :size="13" /> {{ t("其中 {n} 项是插件放的，不是你选的。先看清楚再删。", { n: askedFromPlugins.length }) }}</p>
-          <ul class="plugin-question-list bk-asked">
-            <li v-for="it in askedFromPlugins" :key="it.id">
-              <span class="plugin-question-item">
-                <span class="mono">{{ it.path }}</span>
-                <span class="mono">{{ fmtSize(it.alloc) }}</span>
-              </span>
-              <span class="bk-from">{{ t("插件「{name}」放的", { name: it.plugin_name }) }}</span>
-              <ItemFacts v-if="it.facts" :facts="it.facts" of-plugin />
-            </li>
-          </ul>
+          <div class="bk-asked">
+            <ItemList :items="askedFromPlugins">
+              <template #default="{ item }"
+                ><span class="bk-from">{{ t("插件「{name}」放的", { name: askedFromPlugins.find((x) => x.path === item.path)?.plugin_name ?? "" }) }}</span></template
+              >
+            </ItemList>
+          </div>
         </template>
         <p v-if="remote" class="remote-line">
           <Icon name="globe" :size="13" />

@@ -19,7 +19,9 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use sha2::{Digest as _, Sha256};
 
+use super::registry::Bound;
 pub use sealed::Cost;
 use sealed::{Key, Sealed};
 use system::Store;
@@ -106,9 +108,14 @@ pub struct Vault {
     there: Mutex<Option<(Instant, Result<(), String>)>>,
 }
 
-/// A plugin's id has no `/`.
-pub fn name_of(plugin: &str, secret: &str) -> String {
-    format!("{plugin}/{secret}")
+/// What a key is kept as (a plugin's id has no `/`). What it is for is in the name: a copy of the
+/// program's folder has the same names in the user's credential store, and a key typed there for
+/// another address must not be found here (nor one of here there).
+pub fn name_of(plugin: &str, secret: &str, of: &Bound) -> String {
+    let what = format!("{}\n{}", of.to, of.how);
+    let digest = Sha256::digest(what.as_bytes());
+    let short: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
+    format!("{plugin}/{secret}#{short}")
 }
 
 impl Vault {
@@ -376,11 +383,19 @@ impl Vault {
         }
     }
 
+    /// The one key in the plain file whose name begins so.
+    #[cfg(test)]
+    pub fn in_the_file(&self, start: &str) -> Option<String> {
+        let mut all = read(&self.plain_file()).into_iter();
+        all.find(|(name, _)| name.starts_with(start))
+            .map(|(_, v)| v)
+    }
+
     /// Forgets it wherever it is.
-    pub fn forget(&self, plugin: &str, secret: &str) {
+    pub fn forget(&self, name: &str) {
         for place in Kept::ALL {
-            if let Err(e) = self.forget_in(place, &name_of(plugin, secret)) {
-                tracing::warn!("a key of {plugin} is still in {}: {e}", place.as_str());
+            if let Err(e) = self.forget_in(place, name) {
+                tracing::warn!("the key {name} is still in {}: {e}", place.as_str());
             }
         }
     }
