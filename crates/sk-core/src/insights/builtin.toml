@@ -206,7 +206,7 @@ title = "node_modules 依赖目录"
 app = "Node.js"
 note = "依赖安装"
 cleanup = "safe"
-reason = "项目通过 npm / pnpm / yarn 安装的依赖包。删除是安全的，在项目里重新运行 npm install（或 pnpm / yarn install）即可恢复；不再开发的项目可以直接删掉。"
+reason = "项目通过 npm / pnpm / yarn 安装的依赖包。删掉以后，在项目里重新运行 npm install（或 pnpm / yarn install）一般能装回来，要重新下载；自己改过里面文件的，改动会丢。"
 node = "dir"
 names = ["node_modules"]
 exclude = [
@@ -221,7 +221,7 @@ exclude = [
 priority = 1
 i18n.en.title = "node_modules dependencies"
 i18n.en.note = "Dependency install"
-i18n.en.reason = "Packages a project installed with npm / pnpm / yarn. Deleting is safe: run npm install (or pnpm / yarn install) in the project to restore them; for projects you no longer work on, simply delete it."
+i18n.en.reason = "Packages a project installed with npm / pnpm / yarn. Once deleted, running npm install (or pnpm / yarn install) in the project usually brings them back, by downloading them again; files you changed in there are lost."
 
 [[rule]]
 id = "python-venv"
@@ -279,13 +279,13 @@ kind = "build"
 title = "Python 字节码缓存"
 note = "字节码缓存"
 cleanup = "safe"
-reason = "Python 自动生成的 .pyc 字节码缓存。删除是安全的，下次运行时会重新生成。"
+reason = "Python 自动生成的 .pyc 字节码缓存。删掉以后，下次运行时一般会重新生成。"
 node = "dir"
 names = ["__pycache__"]
 priority = -5
 i18n.en.title = "Python bytecode cache"
 i18n.en.note = "Bytecode cache"
-i18n.en.reason = "Compiled .pyc files Python writes automatically. Deleting is safe; they are regenerated on the next run."
+i18n.en.reason = "Compiled .pyc files Python writes automatically. Once deleted, they are usually regenerated on the next run."
 
 [[rule]]
 id = "dev-tool-caches"
@@ -293,11 +293,11 @@ kind = "build"
 title = "开发工具缓存"
 note = "工具缓存"
 cleanup = "safe"
-reason = "代码检查、测试或打包工具（mypy、pytest、ruff、Hypothesis、Parcel、Turborepo、ESLint）的本地缓存。删除是安全的，工具下次运行时会重建，只是第一次会慢一些。"
+reason = "代码检查、测试或打包工具（mypy、pytest、ruff、Hypothesis、Parcel、Turborepo、ESLint）的本地缓存。删掉以后，工具下次运行时一般会重建，第一次会慢一些。"
 names = [".mypy_cache", ".pytest_cache", ".ruff_cache", ".hypothesis", ".parcel-cache", ".turbo", ".eslintcache"]
 i18n.en.title = "Developer tool cache"
 i18n.en.note = "Tool cache"
-i18n.en.reason = "Local caches of linters, test runners and bundlers (mypy, pytest, ruff, Hypothesis, Parcel, Turborepo, ESLint). Deleting is safe; the tool rebuilds it on its next run, which is slower once."
+i18n.en.reason = "Local caches of linters, test runners and bundlers (mypy, pytest, ruff, Hypothesis, Parcel, Turborepo, ESLint). Once deleted, the tool usually rebuilds it on its next run, which is slower once."
 
 [[rule]]
 id = "js-framework-build"
@@ -305,12 +305,12 @@ kind = "build"
 title = "前端框架构建输出"
 note = "构建输出"
 cleanup = "safe"
-reason = "Next.js、Nuxt、SvelteKit、Vite、Docusaurus、Angular 等前端框架生成的构建产物与缓存。删除是安全的，下次 dev / build 时会重新生成。"
+reason = "Next.js、Nuxt、SvelteKit、Vite、Docusaurus、Angular 等前端框架生成的构建产物与缓存。删掉以后，下次 dev / build 时一般会重新生成。"
 node = "dir"
 names = [".next", ".nuxt", ".svelte-kit", ".vite", ".docusaurus", ".angular"]
 i18n.en.title = "Front-end framework build output"
 i18n.en.note = "Build output"
-i18n.en.reason = "Build output and caches of front-end frameworks (Next.js, Nuxt, SvelteKit, Vite, Docusaurus, Angular). Deleting is safe; the next dev or build run regenerates it."
+i18n.en.reason = "Build output and caches of front-end frameworks (Next.js, Nuxt, SvelteKit, Vite, Docusaurus, Angular). Once deleted, the next dev or build run usually regenerates it."
 
 [[rule]]
 id = "visual-studio-cache"
@@ -319,12 +319,12 @@ title = "Visual Studio 解决方案缓存"
 app = "Visual Studio"
 note = "IDE 缓存"
 cleanup = "safe"
-reason = "Visual Studio 为解决方案保存的 IntelliSense 数据库、预编译头（ipch）和浏览信息，可能有几 GB。关闭 Visual Studio 后删除是安全的，下次打开时会重建（窗口布局和断点等会丢失）。"
+reason = "Visual Studio 为解决方案保存的 IntelliSense 数据库、预编译头（ipch）和浏览信息，可能有几 GB。先关闭 Visual Studio 再删；下次打开时一般会重建，窗口布局和断点等会丢失。"
 node = "dir"
 names = [".vs", "ipch"]
 i18n.en.title = "Visual Studio solution cache"
 i18n.en.note = "IDE cache"
-i18n.en.reason = "IntelliSense databases, precompiled headers (ipch) and browse data Visual Studio keeps per solution, sometimes several GB. Deleting it with Visual Studio closed is safe; it is rebuilt on the next open (window layout and breakpoints are lost)."
+i18n.en.reason = "IntelliSense databases, precompiled headers (ipch) and browse data Visual Studio keeps per solution, sometimes several GB. Close Visual Studio before deleting it; it is usually rebuilt on the next open, and window layout and breakpoints are lost."
 
 [[rule]]
 id = "cargo-target"
@@ -395,12 +395,12 @@ title = "Xcode DerivedData"
 app = "Xcode"
 note = "构建缓存"
 cleanup = "safe"
-reason = "Xcode 的构建产物与索引。退出 Xcode 后删除是安全的，下次构建时会重新生成。"
+reason = "Xcode 的构建产物与索引。先退出 Xcode 再删；下次构建时一般会重新生成。"
 platforms = "macos"
 paths = ["Library/Developer/Xcode/DerivedData"]
 i18n.en.title = "Xcode DerivedData"
 i18n.en.note = "Build cache"
-i18n.en.reason = "Xcode's build products and indexes. Deleting it with Xcode closed is safe; the next build regenerates it."
+i18n.en.reason = "Xcode's build products and indexes. Close Xcode before deleting it; the next build usually regenerates it."
 
 [[rule]]
 id = "xcode-archives"
@@ -437,12 +437,12 @@ title = "Unity 项目缓存"
 app = "Unity"
 note = "导入缓存"
 cleanup = "safe"
-reason = "Unity 项目 Library 目录里的导入缓存、着色器缓存和编译产物。关闭 Unity 后删除是安全的，再次打开项目时会重新导入（大项目可能要很久）。"
+reason = "Unity 项目 Library 目录里的导入缓存、着色器缓存和编译产物。先关闭 Unity 再删；再次打开项目时一般会重新导入，大项目可能要很久。"
 node = "dir"
 paths = ["Library/{PackageCache,ShaderCache,Bee,ScriptAssemblies,Artifacts,il2cpp_cache}"]
 i18n.en.title = "Unity project cache"
 i18n.en.note = "Import cache"
-i18n.en.reason = "Import cache, shader cache and compiled assemblies in a Unity project's Library folder. Deleting them with Unity closed is safe; the project is re-imported on the next open, which can take long for big projects."
+i18n.en.reason = "Import cache, shader cache and compiled assemblies in a Unity project's Library folder. Close Unity before deleting them; the project is usually re-imported on the next open, which can take long for big projects."
 
 [[rule]]
 id = "unreal-ddc"
@@ -451,12 +451,12 @@ title = "Unreal 派生数据缓存"
 app = "Unreal Engine"
 note = "派生数据缓存"
 cleanup = "safe"
-reason = "Unreal Engine 的派生数据缓存（DDC）：着色器与资源的编译结果。关闭编辑器后删除是安全的，再次打开项目时会重新编译，可能要很久。"
+reason = "Unreal Engine 的派生数据缓存（DDC）：着色器与资源的编译结果。先关闭编辑器再删；再次打开项目时一般会重新编译，可能要很久。"
 node = "dir"
 names = ["DerivedDataCache"]
 i18n.en.title = "Unreal derived data cache"
 i18n.en.note = "Derived data cache"
-i18n.en.reason = "Unreal Engine's derived data cache (DDC): compiled shaders and assets. Deleting it with the editor closed is safe; it is rebuilt when the project is opened again, which can take long."
+i18n.en.reason = "Unreal Engine's derived data cache (DDC): compiled shaders and assets. Close the editor before deleting it; it is usually rebuilt when the project is opened again, which can take long."
 
 # ============================================================================================
 # 包管理器与工具链缓存（cache / app）
@@ -470,11 +470,11 @@ app = "pip"
 note = "包缓存"
 cleanup = "safe"
 command = "pip cache purge"
-reason = "pip 下载过的安装包和构建好的 wheel。删除是安全的，以后安装时会重新下载。"
+reason = "pip 下载过的安装包和构建好的 wheel。删掉以后，再安装时要重新下载或重新构建。"
 paths = ["AppData/Local/pip/cache", ".cache/pip", "Library/Caches/pip"]
 i18n.en.title = "pip cache"
 i18n.en.note = "Package cache"
-i18n.en.reason = "Packages pip downloaded and wheels it built. Deleting is safe; they are downloaded again when needed."
+i18n.en.reason = "Packages pip downloaded and wheels it built. Once deleted, they have to be downloaded or built again when needed."
 
 [[rule]]
 id = "uv-cache"
@@ -513,11 +513,11 @@ app = "npm"
 note = "包缓存"
 cleanup = "safe"
 command = "npm cache clean --force"
-reason = "npm 下载过的包缓存与日志。删除是安全的，以后安装时会重新下载。"
+reason = "npm 下载过的包缓存与日志。删掉以后，再安装时要重新下载。"
 paths = ["AppData/Local/npm-cache", ".npm"]
 i18n.en.title = "npm cache"
 i18n.en.note = "Package cache"
-i18n.en.reason = "Packages npm downloaded, plus its logs. Deleting is safe; they are downloaded again when needed."
+i18n.en.reason = "Packages npm downloaded, plus its logs. Once deleted, they have to be downloaded again when needed."
 
 [[rule]]
 id = "pnpm-store"
@@ -541,11 +541,11 @@ app = "Yarn"
 note = "包缓存"
 cleanup = "safe"
 command = "yarn cache clean"
-reason = "Yarn 下载过的包缓存。删除是安全的，以后安装时会重新下载。"
+reason = "Yarn 下载过的包缓存。删掉以后，再安装时要重新下载。"
 paths = ["AppData/Local/Yarn/Cache", ".cache/yarn", "Library/Caches/Yarn", ".yarn/berry/cache"]
 i18n.en.title = "Yarn cache"
 i18n.en.note = "Package cache"
-i18n.en.reason = "Packages Yarn downloaded. Deleting is safe; they are downloaded again when needed."
+i18n.en.reason = "Packages Yarn downloaded. Once deleted, they have to be downloaded again when needed."
 
 [[rule]]
 id = "bun-deno-cache"
@@ -553,11 +553,11 @@ kind = "cache"
 title = "Bun / Deno 缓存"
 note = "包缓存"
 cleanup = "safe"
-reason = "Bun 或 Deno 下载的依赖和编译缓存。删除是安全的，以后运行时会重新下载。"
+reason = "Bun 或 Deno 下载的依赖和编译缓存。删掉以后，再运行时要重新下载。"
 paths = [".bun/install/cache", "AppData/Local/deno", ".cache/deno", "Library/Caches/deno"]
 i18n.en.title = "Bun / Deno cache"
 i18n.en.note = "Package cache"
-i18n.en.reason = "Dependencies and compile caches downloaded by Bun or Deno. Deleting is safe; they are downloaded again when needed."
+i18n.en.reason = "Dependencies and compile caches downloaded by Bun or Deno. Once deleted, they have to be downloaded again when needed."
 
 [[rule]]
 id = "cargo-registry"
@@ -566,11 +566,11 @@ title = "Cargo 依赖缓存"
 app = "Rust"
 note = "包缓存"
 cleanup = "safe"
-reason = "Cargo 下载的 crate 源码与 git 依赖。删除是安全的，下次构建时会重新下载。"
+reason = "Cargo 下载的 crate 源码与 git 依赖。删掉以后，下次构建时要重新下载。"
 paths = [".cargo/registry", ".cargo/git"]
 i18n.en.title = "Cargo dependency cache"
 i18n.en.note = "Package cache"
-i18n.en.reason = "Crate sources and git dependencies downloaded by Cargo. Deleting is safe; the next build downloads them again."
+i18n.en.reason = "Crate sources and git dependencies downloaded by Cargo. Once deleted, the next build has to download them again."
 
 [[rule]]
 id = "rustup-toolchains"
@@ -608,11 +608,11 @@ title = "Maven 本地仓库"
 app = "Maven"
 note = "包缓存"
 cleanup = "safe"
-reason = "Maven 下载的依赖（jar 与 pom）。删除是安全的，下次构建时会重新下载。"
+reason = "Maven 下载的依赖（jar 与 pom）。删掉以后，下次构建时要重新下载；自己用 mvn install 装进去的包要重新构建。"
 paths = [".m2/repository"]
 i18n.en.title = "Maven local repository"
 i18n.en.note = "Package cache"
-i18n.en.reason = "Dependencies (jars and poms) Maven downloaded. Deleting is safe; the next build downloads them again."
+i18n.en.reason = "Dependencies (jars and poms) Maven downloaded. Once deleted, the next build has to download them again; what you put there with mvn install has to be built again."
 
 [[rule]]
 id = "gradle-cache"
@@ -622,11 +622,11 @@ app = "Gradle"
 note = "构建缓存"
 cleanup = "safe"
 command = "gradle --stop"
-reason = "Gradle 的依赖与构建缓存、下载的 Gradle 发行版和守护进程日志。先停止 Gradle 守护进程（gradle --stop）再删除是安全的，下次构建时会重新下载。"
+reason = "Gradle 的依赖与构建缓存、下载的 Gradle 发行版和守护进程日志。先停止 Gradle 守护进程（gradle --stop）再删；下次构建时要重新下载。"
 paths = [".gradle/caches", ".gradle/wrapper/dists", ".gradle/daemon"]
 i18n.en.title = "Gradle cache"
 i18n.en.note = "Build cache"
-i18n.en.reason = "Gradle's dependency and build caches, downloaded Gradle distributions and daemon logs. Stop the daemons first (gradle --stop); then deleting is safe and the next build downloads what it needs."
+i18n.en.reason = "Gradle's dependency and build caches, downloaded Gradle distributions and daemon logs. Stop the daemons (gradle --stop) before deleting them; the next build has to download what it needs again."
 
 [[rule]]
 id = "nuget-cache"
@@ -636,11 +636,11 @@ app = "NuGet"
 note = "包缓存"
 cleanup = "safe"
 command = "dotnet nuget locals all --clear"
-reason = "NuGet 下载的 .NET 包。删除是安全的，下次还原时会重新下载。"
+reason = "NuGet 下载的 .NET 包。删掉以后，下次还原时要重新下载。"
 paths = [".nuget/packages", "AppData/Local/NuGet/{v3-cache,Cache}", ".local/share/NuGet"]
 i18n.en.title = "NuGet package cache"
 i18n.en.note = "Package cache"
-i18n.en.reason = ".NET packages NuGet downloaded. Deleting is safe; the next restore downloads them again."
+i18n.en.reason = ".NET packages NuGet downloaded. Once deleted, the next restore has to download them again."
 
 [[rule]]
 id = "homebrew-cache"
@@ -665,12 +665,12 @@ app = "CocoaPods"
 note = "包缓存"
 cleanup = "safe"
 command = "pod cache clean --all"
-reason = "CocoaPods 下载的 Pod 缓存。删除是安全的，下次 pod install 时会重新下载。"
+reason = "CocoaPods 下载的 Pod 缓存。删掉以后，下次 pod install 时要重新下载。"
 platforms = "macos"
 paths = ["Library/Caches/CocoaPods"]
 i18n.en.title = "CocoaPods cache"
 i18n.en.note = "Package cache"
-i18n.en.reason = "Pods CocoaPods downloaded. Deleting is safe; the next pod install downloads them again."
+i18n.en.reason = "Pods CocoaPods downloaded. Once deleted, the next pod install has to download them again."
 
 [[rule]]
 id = "compiler-cache"
@@ -678,11 +678,11 @@ kind = "cache"
 title = "编译器缓存"
 note = "编译缓存"
 cleanup = "safe"
-reason = "ccache / sccache 保存的编译结果。删除是安全的，只是之后的第一次编译会变慢。"
+reason = "ccache / sccache 保存的编译结果。删掉以后，第一次编译会变慢。"
 paths = [".ccache", ".cache/{ccache,sccache}", "AppData/Local/{ccache,Mozilla/sccache}", "Library/Caches/Mozilla.sccache"]
 i18n.en.title = "Compiler cache"
 i18n.en.note = "Compile cache"
-i18n.en.reason = "Compilation results saved by ccache / sccache. Deleting is safe; only the next build is slower."
+i18n.en.reason = "Compilation results saved by ccache / sccache. Once deleted, the next build is slower."
 
 # ============================================================================================
 # IDE 与编辑器（cache / app）
@@ -708,11 +708,11 @@ title = "VS Code 缓存"
 app = "Visual Studio Code"
 note = "编辑器缓存"
 cleanup = "safe"
-reason = "Visual Studio Code 的缓存：编译缓存、扩展安装包、GPU 缓存和日志。退出 VS Code 后删除是安全的，会自动重建。"
+reason = "Visual Studio Code 的缓存：编译缓存、扩展安装包、GPU 缓存和日志。先退出 VS Code 再删；一般会自动重建。"
 paths = ["{AppData/Roaming,.config,Library/Application Support}/{Code,Code - Insiders,Cursor}/{Cache,CachedData,CachedExtensionVSIXs,Code Cache,GPUCache,logs}"]
 i18n.en.title = "VS Code cache"
 i18n.en.note = "Editor cache"
-i18n.en.reason = "Visual Studio Code's caches: compiled code, extension packages, GPU cache and logs. Deleting them with VS Code closed is safe; they are rebuilt automatically."
+i18n.en.reason = "Visual Studio Code's caches: compiled code, extension packages, GPU cache and logs. Close VS Code before deleting them; they are usually rebuilt automatically."
 
 [[rule]]
 id = "vscode-extensions"
@@ -740,14 +740,14 @@ title = "Chrome 缓存"
 app = "Google Chrome"
 note = "浏览器缓存"
 cleanup = "safe"
-reason = "Chrome 的网页与代码缓存。删除是安全的（最好先关闭浏览器），用到时会重新下载；在 Chrome 的「删除浏览数据 › 缓存的图片和文件」中清理更稳妥。"
+reason = "Chrome 的网页与代码缓存。先关闭浏览器再删，用到时要重新下载；在 Chrome 的「删除浏览数据 › 缓存的图片和文件」中清理更稳妥。"
 paths = [
   "Google/Chrome/User Data/*/{Cache,Code Cache,GPUCache,Service Worker/CacheStorage}",
   ".cache/{google-chrome,chromium}", "Library/Caches/Google/Chrome", "Library/Caches/Chromium",
 ]
 i18n.en.title = "Chrome cache"
 i18n.en.note = "Browser cache"
-i18n.en.reason = "Chrome's web and code caches. Deleting is safe (preferably with the browser closed); content is downloaded again when needed. Chrome's Delete browsing data › Cached images and files is the gentler way."
+i18n.en.reason = "Chrome's web and code caches. Close the browser before deleting them; content has to be downloaded again when needed. Chrome's Delete browsing data › Cached images and files is the gentler way."
 
 [[rule]]
 id = "edge-cache"
@@ -756,14 +756,14 @@ title = "Edge 缓存"
 app = "Microsoft Edge"
 note = "浏览器缓存"
 cleanup = "safe"
-reason = "Edge 的网页与代码缓存。删除是安全的（最好先关闭浏览器），用到时会重新下载；在 Edge 的「清除浏览数据 › 缓存的图像和文件」中清理更稳妥。"
+reason = "Edge 的网页与代码缓存。先关闭浏览器再删，用到时要重新下载；在 Edge 的「清除浏览数据 › 缓存的图像和文件」中清理更稳妥。"
 paths = [
   "Microsoft/Edge/User Data/*/{Cache,Code Cache,GPUCache,Service Worker/CacheStorage}",
   ".cache/microsoft-edge", "Library/Caches/Microsoft Edge",
 ]
 i18n.en.title = "Edge cache"
 i18n.en.note = "Browser cache"
-i18n.en.reason = "Edge's web and code caches. Deleting is safe (preferably with the browser closed); content is downloaded again when needed. Edge's Clear browsing data › Cached images and files is the gentler way."
+i18n.en.reason = "Edge's web and code caches. Close the browser before deleting them; content has to be downloaded again when needed. Edge's Clear browsing data › Cached images and files is the gentler way."
 
 [[rule]]
 id = "firefox-cache"
@@ -772,11 +772,11 @@ title = "Firefox 缓存"
 app = "Firefox"
 note = "浏览器缓存"
 cleanup = "safe"
-reason = "Firefox 的网页缓存。删除是安全的（最好先关闭浏览器）；在「设置 › 隐私与安全 › Cookie 和网站数据 › 清除数据」中清理更稳妥。"
+reason = "Firefox 的网页缓存。先关闭浏览器再删，用到时要重新下载；在「设置 › 隐私与安全 › Cookie 和网站数据 › 清除数据」中清理更稳妥。"
 paths = ["Mozilla/Firefox/Profiles/*/cache2", ".cache/mozilla/firefox", "Library/Caches/Firefox"]
 i18n.en.title = "Firefox cache"
 i18n.en.note = "Browser cache"
-i18n.en.reason = "Firefox's web cache. Deleting is safe (preferably with the browser closed); Settings › Privacy & Security › Cookies and Site Data › Clear Data is the gentler way."
+i18n.en.reason = "Firefox's web cache. Close the browser before deleting it; content has to be downloaded again when needed; Settings › Privacy & Security › Cookies and Site Data › Clear Data is the gentler way."
 
 [[rule]]
 id = "safari-cache"
@@ -785,12 +785,12 @@ title = "Safari 缓存"
 app = "Safari"
 note = "浏览器缓存"
 cleanup = "safe"
-reason = "Safari 的网页缓存。退出 Safari 后删除是安全的，用到时会重新下载。"
+reason = "Safari 的网页缓存。先退出 Safari 再删，用到时要重新下载。"
 platforms = "macos"
 paths = ["Library/Caches/com.apple.Safari"]
 i18n.en.title = "Safari cache"
 i18n.en.note = "Browser cache"
-i18n.en.reason = "Safari's web cache. Deleting it with Safari closed is safe; content is downloaded again when needed."
+i18n.en.reason = "Safari's web cache. Close Safari before deleting it; content has to be downloaded again when needed."
 
 [[rule]]
 id = "browser-profile"
@@ -820,7 +820,7 @@ title = "微信聊天数据"
 app = "微信"
 note = "微信数据"
 cleanup = "tool"
-reason = "微信的聊天记录，以及收发的图片、视频和文件。直接删除会丢失聊天记录；在微信「设置 › 存储空间」（或「文件管理」）中按聊天清理更安全。"
+reason = "微信的聊天记录，以及收发的图片、视频和文件。直接删除会丢失聊天记录；在微信「设置 › 存储空间」（或「文件管理」）中按聊天清理，能看到要删的是什么。"
 node = "dir"
 paths = ["WeChat Files", "xwechat_files", "Library/Containers/com.tencent.xinWeChat"]
 priority = 5
@@ -836,14 +836,14 @@ title = "微信缓存"
 app = "微信"
 note = "微信缓存"
 cleanup = "safe"
-reason = "微信的图片缩略图等缓存。可以在微信「设置 › 存储空间」中清理；退出微信后直接删除通常也是安全的。"
+reason = "微信的图片缩略图等缓存。可以在微信「设置 › 存储空间」中清理；直接删的话先退出微信，以后看到这些图片时一般会重新生成。"
 node = "dir"
 paths = ["WeChat Files/*/FileStorage/Cache"]
 priority = 5
 i18n.en.title = "WeChat cache"
 i18n.en.app = "WeChat"
 i18n.en.note = "WeChat cache"
-i18n.en.reason = "WeChat's thumbnail and similar caches. Clean it in WeChat's Settings › Storage; deleting it with WeChat closed is usually safe too."
+i18n.en.reason = "WeChat's thumbnail and similar caches. Clean it in WeChat's Settings › Storage; to delete it directly, close WeChat first; it is usually made again when you see the pictures."
 
 [[rule]]
 id = "qq-files"
@@ -896,11 +896,11 @@ title = "Discord 缓存"
 app = "Discord"
 note = "应用缓存"
 cleanup = "safe"
-reason = "Discord 的图片与网页缓存。退出 Discord 后删除是安全的。"
+reason = "Discord 的图片与网页缓存。先退出 Discord 再删，用到时要重新下载。"
 paths = ["{AppData/Roaming,.config,Library/Application Support}/discord/{Cache,Code Cache,GPUCache}"]
 i18n.en.title = "Discord cache"
 i18n.en.note = "App cache"
-i18n.en.reason = "Discord's image and web caches. Deleting them with Discord closed is safe."
+i18n.en.reason = "Discord's image and web caches. Close Discord before deleting them; content has to be downloaded again when needed."
 
 # ============================================================================================
 # 游戏（game）
@@ -943,12 +943,12 @@ title = "Steam 着色器缓存"
 app = "Steam"
 note = "着色器缓存"
 cleanup = "safe"
-reason = "Steam 为各个游戏预编译的着色器。删除是安全的，游戏下次运行时会重新生成（刚开始可能卡顿）。"
+reason = "Steam 为各个游戏预编译的着色器。删掉以后，游戏下次运行时一般会重新生成，刚开始可能卡顿。"
 node = "dir"
 paths = ["steamapps/shadercache"]
 i18n.en.title = "Steam shader cache"
 i18n.en.note = "Shader cache"
-i18n.en.reason = "Shaders Steam precompiled for each game. Deleting is safe; they are rebuilt the next time the game runs (it may stutter at first)."
+i18n.en.reason = "Shaders Steam precompiled for each game. Once deleted, they are usually rebuilt the next time the game runs, which may stutter at first."
 
 [[rule]]
 id = "steam-downloading"
@@ -1037,14 +1037,14 @@ title = "Epic 资源下载缓存"
 app = "Epic Games 启动器"
 note = "下载缓存"
 cleanup = "safe"
-reason = "Epic Games 启动器为虚幻商城资源保留的下载缓存。删除是安全的，再次添加资源到项目时会重新下载。"
+reason = "Epic Games 启动器为虚幻商城资源保留的下载缓存。删掉以后，再次添加资源到项目时要重新下载。"
 platforms = "windows"
 node = "dir"
 paths = ["?:/ProgramData/Epic/EpicGamesLauncher/VaultCache"]
 i18n.en.title = "Epic asset download cache"
 i18n.en.app = "Epic Games Launcher"
 i18n.en.note = "Download cache"
-i18n.en.reason = "The download cache the Epic Games Launcher keeps for Unreal marketplace assets. Deleting is safe; assets are downloaded again when you add them to a project."
+i18n.en.reason = "The download cache the Epic Games Launcher keeps for Unreal marketplace assets. Once deleted, assets have to be downloaded again when you add them to a project."
 
 [[rule]]
 id = "xbox-game"
@@ -1153,12 +1153,12 @@ title = "PyTorch 模型缓存"
 app = "PyTorch"
 note = "模型缓存"
 cleanup = "safe"
-reason = "PyTorch Hub 与 torchvision 等下载的预训练权重。删除是安全的，用到时会重新下载。"
+reason = "PyTorch Hub 与 torchvision 等下载的预训练权重。删掉以后，用到时要重新下载；自己放进去的权重找不回来。"
 node = "dir"
 paths = [".cache/torch"]
 i18n.en.title = "PyTorch model cache"
 i18n.en.note = "Model cache"
-i18n.en.reason = "Pretrained weights downloaded by PyTorch Hub, torchvision and similar. Deleting is safe; they are downloaded again when needed."
+i18n.en.reason = "Pretrained weights downloaded by PyTorch Hub, torchvision and similar. Once deleted, they have to be downloaded again when needed; weights you put there yourself don't come back."
 
 # ============================================================================================
 # 其他应用（app / cache）
@@ -1200,12 +1200,12 @@ title = "Unity 全局缓存"
 app = "Unity"
 note = "下载缓存"
 cleanup = "safe"
-reason = "Unity 的全局包缓存和从资源商店下载的资源包。删除是安全的，需要时会重新下载。"
+reason = "Unity 的全局包缓存和从资源商店下载的资源包。删掉以后，需要时要重新下载。"
 node = "dir"
 paths = ["AppData/Local/Unity/cache", "Library/Unity/cache", "{Unity,unity3d}/Asset Store-5.x"]
 i18n.en.title = "Unity global cache"
 i18n.en.note = "Download cache"
-i18n.en.reason = "Unity's global package cache and asset packages downloaded from the Asset Store. Deleting is safe; they are downloaded again when needed."
+i18n.en.reason = "Unity's global package cache and asset packages downloaded from the Asset Store. Once deleted, they have to be downloaded again when needed."
 
 [[rule]]
 id = "adobe-media-cache"
@@ -1214,12 +1214,12 @@ title = "Adobe 媒体缓存"
 app = "Adobe"
 note = "媒体缓存"
 cleanup = "safe"
-reason = "Premiere Pro、After Effects 等为导入的素材生成的音频预览和索引。关闭 Adobe 应用后删除是安全的，也可以在首选项「媒体缓存」中清理。"
+reason = "Premiere Pro、After Effects 等为导入的素材生成的音频预览和索引。先关闭 Adobe 应用再删，再打开项目时一般会重新生成；也可以在首选项「媒体缓存」中清理。"
 node = "dir"
 paths = ["Adobe/Common/{Media Cache Files,Media Cache}"]
 i18n.en.title = "Adobe media cache"
 i18n.en.note = "Media cache"
-i18n.en.reason = "Audio previews and indexes Premiere Pro, After Effects and other Adobe apps create for imported media. Deleting it with the apps closed is safe; it can also be cleaned under Preferences › Media Cache."
+i18n.en.reason = "Audio previews and indexes Premiere Pro, After Effects and other Adobe apps create for imported media. Close the apps before deleting it; it is usually made again when a project is opened. It can also be cleaned under Preferences › Media Cache."
 
 [[rule]]
 id = "ios-backups"
@@ -1361,7 +1361,7 @@ title = "传递优化缓存"
 app = "Windows 更新"
 note = "更新分享缓存"
 cleanup = "tool"
-reason = "Windows 传递优化缓存：用来与局域网或互联网上的其他电脑分享更新。用「磁盘清理 › 传递优化文件」清理是安全的。"
+reason = "Windows 传递优化缓存：用来与局域网或互联网上的其他电脑分享更新。用「磁盘清理 › 传递优化文件」清理；清掉以后，别的电脑要更新时不能再从这台取。"
 platforms = "windows"
 node = "dir"
 paths = ["?:/Windows/ServiceProfiles/NetworkService/AppData/Local/Microsoft/Windows/DeliveryOptimization"]
@@ -1369,7 +1369,7 @@ priority = 10
 i18n.en.title = "Delivery Optimization cache"
 i18n.en.app = "Windows Update"
 i18n.en.note = "Update sharing cache"
-i18n.en.reason = "The Windows Delivery Optimization cache, used to share updates with other PCs on the network or the internet. Cleaning it with Disk Cleanup › Delivery Optimization Files is safe."
+i18n.en.reason = "The Windows Delivery Optimization cache, used to share updates with other PCs on the network or the internet. Clean it with Disk Cleanup › Delivery Optimization Files; other PCs can't get updates from this one after that."
 
 [[rule]]
 id = "windows-old"
@@ -1527,13 +1527,13 @@ kind = "cache"
 title = "缩略图缓存"
 note = "缩略图缓存"
 cleanup = "safe"
-reason = "资源管理器的缩略图和图标缓存（thumbcache_*.db）。可以用「磁盘清理 › 缩略图」安全清理，之后浏览文件夹时会重新生成。"
+reason = "资源管理器的缩略图和图标缓存（thumbcache_*.db）。可以用「磁盘清理 › 缩略图」清理，之后浏览文件夹时一般会重新生成。"
 platforms = "windows"
 node = "dir"
 paths = ["AppData/Local/Microsoft/Windows/Explorer"]
 i18n.en.title = "Thumbnail cache"
 i18n.en.note = "Thumbnail cache"
-i18n.en.reason = "File Explorer's thumbnail and icon caches (thumbcache_*.db). Disk Cleanup › Thumbnails removes them safely; they are rebuilt as you browse folders."
+i18n.en.reason = "File Explorer's thumbnail and icon caches (thumbcache_*.db). Disk Cleanup › Thumbnails removes them; they are usually rebuilt as you browse folders."
 
 [[rule]]
 id = "driver-installers"
@@ -1555,7 +1555,7 @@ kind = "cache"
 title = "显卡着色器缓存"
 note = "着色器缓存"
 cleanup = "safe"
-reason = "显卡驱动为游戏和程序编译好的着色器。删除是安全的，用到时会重新编译，删除后头几次打开游戏可能稍卡；正在使用的文件删不掉，跳过即可。系统「磁盘清理」里的「DirectX 着色器缓存」清理的是其中的 D3DSCache，NVIDIA 控制面板的「着色器缓存大小」可以限制它的上限。"
+reason = "显卡驱动为游戏和程序编译好的着色器。删掉以后，用到时一般会重新编译，头几次打开游戏可能稍卡；正在使用的文件删不掉，跳过即可。系统「磁盘清理」里的「DirectX 着色器缓存」清理的是其中的 D3DSCache，NVIDIA 控制面板的「着色器缓存大小」可以限制它的上限。"
 platforms = "windows"
 node = "dir"
 paths = [
@@ -1568,7 +1568,7 @@ paths = [
 ]
 i18n.en.title = "Graphics shader cache"
 i18n.en.note = "Shader cache"
-i18n.en.reason = "Shaders the graphics driver compiled for games and programs. Deleting them is safe: they are compiled again when needed, so the first runs of a game afterwards may stutter a little; files in use fail to delete, skip them. Disk Cleanup's DirectX Shader Cache covers the D3DSCache part, and the NVIDIA Control Panel's Shader Cache Size setting caps it."
+i18n.en.reason = "Shaders the graphics driver compiled for games and programs. Once deleted, they are usually compiled again when needed, so the first runs of a game afterwards may stutter a little; files in use fail to delete, skip them. Disk Cleanup's DirectX Shader Cache covers the D3DSCache part, and the NVIDIA Control Panel's Shader Cache Size setting caps it."
 
 [[rule]]
 id = "crash-dumps"
