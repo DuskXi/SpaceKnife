@@ -3,6 +3,7 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, watch } from "vue";
 
+import { roomRight } from "@/lib/floats";
 import { t } from "@/lib/i18n";
 import { set, useApp } from "@/state/store";
 
@@ -37,10 +38,8 @@ const bubble = computed(() => {
   const b = box.value;
   if (!b) return {};
   // not over the plugin's page (which would be hidden meanwhile) nor over the way back
-  const page = document.querySelector(".plugin-column")?.getBoundingClientRect();
   const line = document.querySelector(".plugin-moved")?.getBoundingClientRect();
-  const right = page && page.width > 0 ? page.left : window.innerWidth;
-  const left = Math.max(8, Math.min(b.x + b.w / 2 - WIDTH / 2, right - WIDTH - 8));
+  const left = Math.max(8, Math.min(b.x + b.w / 2 - WIDTH / 2, roomRight() - WIDTH - 8));
   const below = b.y + b.h < window.innerHeight / 2;
   const top = Math.max(b.y + b.h + 12, line && line.height > 0 ? line.bottom + 8 : 0);
   return { left: `${left}px`, width: `${WIDTH}px`, ...(below ? { top: `${top}px` } : { bottom: `${window.innerHeight - b.y + 12}px` }) };

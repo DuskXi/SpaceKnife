@@ -6,6 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::macros::str_enum;
+use crate::place::PlaceKind;
 use crate::validate::{self as v, Validate, ValidationResult};
 
 str_enum! {
@@ -790,6 +791,13 @@ pub struct PluginScanPlace {
     pub label: String,
     pub total: Option<i64>,
     pub used: Option<i64>,
+    /// Where the drive's data is, when it isn't on this computer (as VolumeInfo has it)
+    #[serde(default)]
+    pub place: PlaceKind,
+    #[serde(default)]
+    pub service: String,
+    #[serde(default)]
+    pub server: String,
     /// The newest complete scan of it that was kept
     pub last: Option<PluginScanLast>,
 }

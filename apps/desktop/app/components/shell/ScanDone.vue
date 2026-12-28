@@ -24,7 +24,8 @@ const go = (id: string, command: string) => (close(), chooseCommand(id, command)
     <span>{{ t("{title} 扫完了", { title: tab.title }) }}</span>
     <button v-for="{ plugin: p, place } in buttons" :key="p.id" class="ghost small plugin-offer" @click="go(p.id, place.command)">
       <PluginIcon :icon="p.icon" :size="14" mark />
-      <span class="plugin-name">{{ t("{command}（插件「{name}」）", { command: place.title, name: p.name }) }}</span>
+      <span class="plugin-name">{{ place.title }}</span>
+      <span class="plugin-whose">{{ t("（插件「{name}」）", { name: p.name }) }}</span>
     </button>
     <span class="flex" />
     <button class="icon-btn small" :aria-label="t('知道了')" :title="t('知道了')" @click="close"><Icon name="close" :size="12" /></button>

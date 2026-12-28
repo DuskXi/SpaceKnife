@@ -863,6 +863,9 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
                 let at = Whereabouts::of(&server, &call.session, view, &theme);
                 server.plugin_host.set_context(&server, at);
                 let host = &server.plugin_host;
+                if let Some(v) = host.get(&p.view) {
+                    crate::plugins::show::answered(&server, &v, p.request);
+                }
                 host.answer(&p.view, p.request, Answer::Shown(shown));
             })
             .await?;

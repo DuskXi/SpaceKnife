@@ -105,6 +105,17 @@ fn builtin_rules_are_translated_and_explained() {
             r.id
         );
         assert!(r.text.reason.chars().count() >= 20, "{}", r.id);
+        // a rule goes by name and place: it says what is lost and how it comes back, and vouches for
+        // nothing (「隐私与安全」 is a page of a browser's settings)
+        let zh = r.text.reason.replace("隐私与安全", "");
+        assert!(!["安全", "放心"].iter().any(|w| zh.contains(w)), "{}", r.id);
+        let words = en["reason"].to_lowercase();
+        let words = words.split(|c: char| !c.is_alphabetic());
+        assert!(
+            !words.clone().any(|w| w == "safe" || w == "safely"),
+            "{}",
+            r.id
+        );
         assert!(!r.text.note.is_empty(), "{}", r.id);
         if r.text
             .app

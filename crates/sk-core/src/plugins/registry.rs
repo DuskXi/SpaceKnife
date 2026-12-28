@@ -299,10 +299,15 @@ fn unsupported(e: &io::Error) -> bool {
 /// Writes a small file in one go: whole and on the drive before it takes the old one's place, for
 /// a USB drive that is pulled out right after.
 pub(super) fn write(file: &Path, text: &str) -> io::Result<()> {
-    use std::io::Write as _;
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
     }
+    write_into(file, text)
+}
+
+/// The same where the folder has to be there.
+pub(super) fn write_into(file: &Path, text: &str) -> io::Result<()> {
+    use std::io::Write as _;
     let mut name = file.file_name().unwrap_or_default().to_os_string();
     name.push(".tmp");
     let tmp = file.with_file_name(name);

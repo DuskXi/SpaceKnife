@@ -7,7 +7,7 @@ import { onThemeChange, themeName } from "@/lib/theme";
 import { marksOf, unread, works } from "@/lib/plugins";
 import type { PluginAdvisory, PluginAskEvent, PluginInfo, PluginScanAsk, PluginStageAsk, PluginViewEvent } from "@/protocol/generated";
 import { activate, call, dropPluginScan, dropTab, openPluginScan, openSettingsTab, viewCall } from "@/state/actions";
-import { noteUser, showForPlugin, turnToPlugin } from "@/state/pluginShow";
+import { holdOff, noteUser, showForPlugin, turnToPlugin } from "@/state/pluginShow";
 import { activeTab, type AppState, focusedViewId, get, newTabId, set, subscribe, type Tab, toast } from "@/state/store";
 
 type Where = PluginInfo["opens"][number];
@@ -100,6 +100,7 @@ function showInTab(name: string): void {
   set((s) => ({ tabs: [...s.tabs, tab], active: tab.id }));
 }
 function dropPluginTab(): void {
+  holdOff();
   const tab = pluginTab();
   if (tab) dropTab(tab.id, beside);
 }
@@ -116,6 +117,7 @@ export function movePlugin(at: Where, keep = true): void {
   const p = get().plugin;
   if (!p || p.at === at || !p.opens.includes(at)) return;
   if (keep) keepWhere(p.id, at);
+  holdOff();
   patch({ at, hidden: false });
   if (at === "tab") showInTab(p.name);
   else dropPluginTab();
@@ -194,7 +196,10 @@ export function closePlugin(hung = false): void {
 }
 
 export const reopenPlugin = (): void => patch({ view: "", phase: "opening", message: "", save: null, question: null, declined: false });
-export const hidePlugin = (hidden: boolean): void => patch({ hidden });
+export function hidePlugin(hidden: boolean): void {
+  if (hidden) holdOff();
+  patch({ hidden });
+}
 
 /** How a view ended, for the panel; "" when it was closed. */
 const ending = (how: string): string =>
@@ -208,6 +213,7 @@ const ending = (how: string): string =>
   })[how] ?? "";
 
 function stepTab(step: 1 | -1): void {
+  holdOff();
   const s = get();
   const at = s.tabs.findIndex((x) => x.id === s.active);
   activate(s.tabs[(at + step + s.tabs.length) % s.tabs.length]!.id);
@@ -395,7 +401,10 @@ export async function onPluginAsk(ev: PluginAskEvent): Promise<void> {
       if (p.question?.request === ev.request) patch({ question: null });
       return;
     case "show":
-      return showForPlugin(ev, { name: p.name, view: p.view, hidden: !pluginInSight() });
+      await showForPlugin(ev, { name: p.name, view: p.view, hidden: !pluginInSight() });
+      // the answer said where the user is, past what is remembered here
+      told = "";
+      return tellWhere();
     case "save":
       // the first time at once: they asked the plugin for it. Once one was turned down the next is
       // asked about in the panel: behind a file dialog nothing of the window can be used, not even

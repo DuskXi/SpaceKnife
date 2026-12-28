@@ -130,7 +130,7 @@ fn what_the_sealed_file_gives_away() {
     write(&other);
     assert_eq!(v.get(Kept::Sealed, "a.b/k").unwrap(), None);
     let text = before["keys"]["a.b/k"].as_str().unwrap();
-    let turned = if text.ends_with('A') { "B" } else { "A" };
+    let turned = if text.starts_with('A') { "B" } else { "A" };
     other["keys"]["a.b/k"] = format!("{turned}{}", &text[1..]).into();
     write(&other);
     assert_eq!(v.get(Kept::Sealed, "a.b/k").unwrap(), None);

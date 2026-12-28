@@ -17,6 +17,7 @@
 //   reopen   A6：页面用 document.open() 清掉监听器以后，再拖文件进来，用各种办法取
 //   focus    A7：主界面正在输入时，插件抢不走焦点
 //   floats   主界面的浮层盖到插件上面时，视图藏起来，浮层关掉后回来
+//   cover    视图藏起来的时候，原处垫着它的静止画面；面板和标签页之间来回挪，页面还是那一个。要有主界面的调试口
 // 主界面的应答时间：Tauri 的程序要带 `probe` 特性编译（src/probe.rs，只在测试里用），Electron 经它的
 // 远程调试口。Windows 本机要在隐藏桌面里跑（packaging/hidden-desktop.ps1），不弹到别人眼前。
 
@@ -40,8 +41,10 @@ const { values: o } = parseArgs({
     app: { type: "string" },
     cli: { type: "string" },
     ui: { type: "string" },
-    only: { type: "string", default: "sdk,walls,sandbox,probes,gesture,files,reopen,focus,floats,hang,mem,blob,flood,small,empty,layout" },
+    only: { type: "string", default: "sdk,walls,sandbox,probes,gesture,files,reopen,focus,floats,cover,hang,mem,blob,flood,small,empty,layout" },
     out: { type: "string" },
+    /** Tauri 的主界面的调试口：只有本机改过的测试程序才有 */
+    "debug-port": { type: "string" },
     "no-control": { type: "boolean", default: false },
     /** 主界面最慢的应答，毫秒 */
     slowest: { type: "string", default: "1000" },
@@ -131,7 +134,7 @@ async function start(work, { clicks, leak } = {}) {
   const lines = [];
   for (const s of [child.stdout, child.stderr]) s.on("data", (d) => lines.push(...String(d).split(/\r?\n/).filter(Boolean)));
   // 调试口由系统挑，程序自己说是哪个（自己随机挑的会撞上占着的）
-  const app = { child, lines, work, exit: null, get debug() { return /DevTools listening on ws:\/\/[^:]+:(\d+)/.exec(lines.find((l) => l.startsWith("DevTools listening")) ?? "")?.[1]; } };
+  const app = { child, lines, work, exit: null, get debug() { return o["debug-port"] ?? /DevTools listening on ws:\/\/[^:]+:(\d+)/.exec(lines.find((l) => l.startsWith("DevTools listening")) ?? "")?.[1]; } };
   child.once("exit", (c, s) => (app.exit = c ?? s ?? "?"));
   for (const end = Date.now() + 60_000; !existsSync(ready); await sleep(100)) {
     if (app.exit !== null || Date.now() > end) throw new Error(`程序没起来（退出 ${app.exit}）：\n${lines.slice(-15).join("\n")}`);
@@ -417,6 +420,44 @@ const tests = {
     if (seen === "visible → hidden → visible") fine("floats：命令面板打开时视图藏起来，关掉后回来");
     else wrong(`floats：视图没有跟着命令面板藏起和回来（${seen}）`);
     return seen;
+  },
+
+  async cover(app) {
+    if (!app.debug) return console.log("· cover：这个程序没有调试口，没做");
+    const main = await target(app, o.shell === "electron" ? "app://" : "http://tauri.localhost");
+    await until(app, new Map(), "up", 20);
+    await sleep(1500); // 画出来
+    const seen = await main.evaluate(`(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const still = () => document.querySelector(".plugin-still");
+      const from = performance.now();
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }));
+      while (!still() && performance.now() - from < 3000) await wait(5);
+      const img = still();
+      return { ms: Math.round(performance.now() - from), bytes: img?.src.length ?? 0, picture: [img?.naturalWidth, img?.naturalHeight], place: [img?.clientWidth, img?.clientHeight], dpr: devicePixelRatio };
+    })()`);
+    await sleep(500);
+    if (o.out) writeFileSync(join(o.out, `${o.shell}-cover.png`), Buffer.from((await main.call("Page.captureScreenshot")).data, "base64"));
+    if (seen.bytes > 2000) fine(`cover：视图藏起来以前，画面已经垫上（${JSON.stringify(seen)}）`);
+    else wrong(`cover：没有垫上画面（${JSON.stringify(seen)}）`);
+    const press = (label) => main.evaluate(`(() => { const b = document.querySelector('[aria-label="${label}"]'); b?.click(); return !!b; })()`);
+    await main.evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))`);
+    await sleep(1200);
+    if (await main.evaluate(`!!document.querySelector(".plugin-still, .pal-layer")`)) wrong("cover：浮层关掉以后画面没有收走");
+    const before = app.backend.events.length;
+    const wide = async () => (o.shell === "electron" ? (await target(app, "skplugin://")).evaluate("innerWidth") : null);
+    const widths = [await wide()];
+    for (const label of ["在标签页里打开", "放到右侧的面板里", "在标签页里打开"]) {
+      if (!(await press(label))) wrong(`cover：没有「${label}」这个按钮`);
+      await sleep(700);
+      widths.push(await wide());
+    }
+    if (o.out) writeFileSync(join(o.out, `${o.shell}-tab.png`), Buffer.from((await main.call("Page.captureScreenshot")).data, "base64"));
+    const news = app.backend.events.slice(before).filter((m) => m.method === "plugin.view" && ["ready", "ended"].includes(m.params.news));
+    if (news.length) wrong(`cover：挪来挪去，页面重新开了（${JSON.stringify(news.map((m) => m.params.news))}）`);
+    else if (o.shell === "electron" && !(widths[1] > widths[0] && widths[2] === widths[0] && widths[3] === widths[1])) wrong(`cover：插件页面的宽度没有跟着变（${widths}）`);
+    else fine(`cover：面板和标签页之间来回挪，页面没有重新开${widths[0] ? `，宽度 ${widths.join(" → ")}` : ""}`);
+    return { seen, widths };
   },
 
   async layout(app) {

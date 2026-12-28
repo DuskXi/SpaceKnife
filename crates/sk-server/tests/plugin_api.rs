@@ -5,7 +5,7 @@
 
 mod common;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -656,8 +656,9 @@ async fn large_scans_are_asked_about() {
 
     // after a "no" there is nothing more for free; in pieces it comes to the same; and four tabs,
     // seen or not, are all there can be
-    limit(5);
     for i in 0..=4 {
+        // (in between there is enough for one, or a slow computer asks about it halfway)
+        limit(if i % 2 == 0 { 5 } else { 100 });
         let small = tmp.path().join(format!("piece{i}"));
         std::fs::create_dir_all(small.join("a/b/c/d/e/f")).unwrap();
         let id = p.begin("tools.call", scan(&small));
@@ -758,15 +759,18 @@ async fn whose_a_scan_is() {
     }
     let host = &p.server().plugin_host;
     host.end(p.server(), &p.view, sk_server::plugins::End::Closed);
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    let l = p.c.ok("scan.list", json!({})).await;
-    let left: Vec<_> = l["scans"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|s| &s["scan_id"])
-        .collect();
-    assert_eq!(left, [&ids[0], &ids[2]]);
+    // (closing one waits for what it is just reading, which is slow here)
+    let mut left = Vec::new();
+    for _ in 0..100 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let l = p.c.ok("scan.list", json!({})).await;
+        let all = l["scans"].as_array().unwrap().iter();
+        left = all.map(|s| s["scan_id"].clone()).collect();
+        if left.len() <= 2 {
+            break;
+        }
+    }
+    assert_eq!(left, [ids[0].clone(), ids[2].clone()]);
     p.end().await;
 }
 
@@ -778,7 +782,8 @@ async fn scans_that_are_closed_at_once() {
     let all: &[&str] = &["scan.read", "scan.start"];
     let mut p = Page::open(all, all).await;
     let tmp = tempfile::tempdir().unwrap();
-    let free = &p.server().plugin_host.said.free_items;
+    let server = p.server().clone();
+    let free = &server.plugin_host.said.free_items;
     free.store(600, std::sync::atomic::Ordering::Relaxed);
     let tool = |name: &str, args: Value| json!({"name": name, "args": args});
     let mut taken = 0;
@@ -822,6 +827,29 @@ async fn scans_that_are_closed_at_once() {
 
     // written the long way round: the question says where that is
     asked(&p.c, "gone").await;
+    // given up while the answer was on its way: the page doesn't know the scan, so it is closed
+    free.store(1_000_000, std::sync::atomic::Ordering::Relaxed);
+    let at = tmp.path().join("crossed");
+    std::fs::create_dir(&at).unwrap();
+    for _ in 0..3 {
+        let args = json!({"paths": at, "wait_seconds": 5});
+        let id = p.begin("tools.call", tool("scan", args));
+        let r = p.over(id).await.1.expect("a place is free again");
+        p.post(json!({"cancel": id}));
+        let closed = async || {
+            let l = p.c.ok("scan.list", json!({})).await;
+            let all = l["scans"].as_array().unwrap().clone();
+            !all.iter().any(|s| s["scan_id"] == r["scan_id"])
+        };
+        for _ in 0..100 {
+            if closed().await {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(closed().await);
+    }
+    free.store(600, std::sync::atomic::Ordering::Relaxed);
     let round = tmp.path().join("part0").join("..").join("part1");
     let id = p.begin("tools.call", tool("scan", json!({"paths": round})));
     let q = asked(&p.c, "scan").await;
@@ -932,6 +960,23 @@ async fn showing_things() {
         (&json!(""), &json!("页面"))
     );
     p.c.ok("basket.clear", json!({})).await;
+    // a tab the window opened counts, also when the plugin gave up meanwhile: four at most
+    for n in 0..5 {
+        let dir = tmp.path().join(format!("more{n}"));
+        std::fs::create_dir(&dir).unwrap();
+        let new = scan(&p.c, &dir).await["scan_id"].clone();
+        wait().await;
+        let call = p.begin("tools.call", show(json!({"scan_id": new})));
+        if n == 4 {
+            assert_eq!(p.over(call).await.1, Err("BUSY".into()));
+            break;
+        }
+        let q = asked(&p.c, "show").await;
+        p.post(json!({"cancel": call}));
+        p.c.ok("view.open", json!({"scan_id": new, "viewport": port}))
+            .await;
+        p.c.ok("plugin.answer", answer(&p, &q, "")).await;
+    }
     // what is not of the list, a scan that isn't there, more than it takes
     for (args, code) in [
         (json!({"point_at": "delete"}), "FAILED"),
@@ -989,10 +1034,10 @@ async fn a_model_that_was_fooled() {
         (&one["dir"], &one["facts"]["files"]),
         (&json!(true), &json!(60))
     );
-    assert_eq!(
-        (&one["facts"]["personal"], &one["facts"]["known"]),
-        (&json!(true), &Value::Null)
-    );
+    assert_eq!(one["facts"]["personal"], true);
+    // (nothing is known of it, or only of where the tests run: a folder called `target`)
+    let known = &one["facts"]["known"];
+    assert!(known.is_null() || known["inside"] != "", "{known}");
     assert_eq!(one["facts"]["classes"][0]["class_id"], "image");
     assert!(one["facts"]["latest_mtime"].as_i64().unwrap() > 1_600_000_000);
     // once more it is asked, but quietly (the user may have taken another thing out of the list);
@@ -1177,10 +1222,18 @@ async fn writing_while_it_goes() {
     }
 }
 
-/// A page that asks and asks, and takes nothing: what is on its way to it has an end, and so has it.
+/// A page that asks and asks, and takes nothing, or a little now and then: what is on its way to it
+/// has an end, what waits in the program for it is no more than it may have under way, and it is
+/// ended.
 #[tokio::test]
 async fn a_page_that_never_listens() {
     let _g = LOCK.lock().await;
+    for takes in [false, true] {
+        never_listens(takes).await;
+    }
+}
+
+async fn never_listens(takes: bool) {
     let mut p = Page::open(&[], &[]).await;
     let big = "x".repeat(900_000);
     p.call("store.set", json!({"key": "a", "value": big}))
@@ -1188,7 +1241,7 @@ async fn a_page_that_never_listens() {
         .unwrap();
     let mut bytes = 0;
     let since = std::time::Instant::now();
-    let mut id = 1000;
+    let (mut id, mut sent, mut took) = (1000, VecDeque::new(), 1);
     // (as a shell does: handed on at once, whether or not the page looks at it)
     while since.elapsed() < Duration::from_secs(40) {
         id += 1;
@@ -1196,7 +1249,11 @@ async fn a_page_that_never_listens() {
         tokio::time::sleep(Duration::from_millis(4)).await;
         loop {
             match p.inbox.try_recv() {
-                Ok(m) => bytes += m.len(),
+                Ok(m) => {
+                    bytes += m.len();
+                    let m: Value = serde_json::from_str(&m).unwrap();
+                    sent.push_back(m["n"].clone());
+                }
                 Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
                 Err(_) => {
                     assert!((20 << 20..40 << 20).contains(&bytes), "{bytes}");
@@ -1208,6 +1265,10 @@ async fn a_page_that_never_listens() {
                     return p.end().await;
                 }
             }
+        }
+        if takes && since.elapsed().as_secs() / 3 >= took {
+            took += 1;
+            p.post(json!({"got": [sent.pop_front()]}));
         }
     }
     panic!("it is still there; {bytes} bytes");
@@ -1248,7 +1309,9 @@ async fn a_plugin_takes_only_its_share() {
     p.asked(stage("b/c/three.mp4"), true).await.1.unwrap();
     let (q, r) = p.asked(stage("b"), true).await;
     r.unwrap();
-    assert_eq!((&q["there"], &q["there_alloc"]), (&json!(1), &q["alloc"]));
+    // (on Linux a folder takes something as well)
+    let (there, all) = (q["there_alloc"].as_i64(), q["alloc"].as_i64());
+    assert!(q["there"] == 1 && there > Some(0) && there <= all, "{q}");
     let b = p.c.ok("basket.list", json!({})).await;
     let marks: Vec<&str> = b["items"]
         .as_array()

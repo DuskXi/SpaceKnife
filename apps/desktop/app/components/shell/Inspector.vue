@@ -300,7 +300,8 @@ const syntheticView = computed(() => {
           <h3>{{ t("插件") }}</h3>
           <button v-for="{ plugin: p, place } in offers" :key="p.id" class="ghost small plugin-offer" @click="chooseCommand(p.id, place.command)">
             <PluginIcon :icon="p.icon" :size="14" mark />
-            <span class="plugin-name">{{ t("{command}（插件「{name}」）", { command: place.title, name: p.name }) }}</span>
+            <span class="plugin-name">{{ place.title }}</span>
+            <span class="plugin-whose">{{ t("（插件「{name}」）", { name: p.name }) }}</span>
           </button>
         </section>
         <section v-if="details.dir && summary.top_files.length > 0" class="ins-section">
