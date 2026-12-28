@@ -213,6 +213,7 @@ async function start(where) {
     notes = () =>
       [
         found.missed > 0 && t("有 {n} 处没有看成（可能刚被删掉）：和它们有关的不一定全。", { n: found.missed }),
+        found.unplaced && t("没有查成这些项目是不是由云盘同步、在不在网络盘上：没有标记的也可能是。"),
         scan.unreadable_folders > 0 && t("扫描时有 {n} 个文件夹读不到，里面有什么、什么时候改的都不知道。", { n: scan.unreadable_folders }),
         failed && t("有的日期没有看成：{why}", { why: signal.aborted ? t("停下来了。") : failed.message }),
         found.cut && t("符合的太多，只看了最大的一部分。选一个小一点的文件夹再查，会更全。"),

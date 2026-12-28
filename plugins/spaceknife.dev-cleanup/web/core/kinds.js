@@ -218,6 +218,7 @@ export const DOUBTS = {
   unseen: "没有看成里面都有什么（读不到，或者刚被改动），不知道有没有别的东西。",
   repository: "里面还有版本库（{name}）：没有提交、没有推送的改动会跟着没有。",
   project: "里面还有一个项目（{name}），看不出是不是工具放的。",
+  synced: "里面有 {names} 的整个同步文件夹：删了它，云端和你的其他设备上的也可能会删。",
   list: "旁边没有依赖清单（requirements.txt、pyproject.toml 等）：删了就查不到装过什么。",
 };
 export const ALONE = {

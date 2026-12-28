@@ -9,7 +9,9 @@ export const visible = (name) =>
   name.replace(/[\p{Cc}\u{ad}\u{34f}\u{61c}\u{115f}\u{1160}\u{17b4}\u{17b5}\u{180b}-\u{180f}\u{200b}-\u{200f}\u{2028}-\u{202e}\u{2060}-\u{206f}\u{3164}\u{fe00}-\u{fe0f}\u{feff}\u{ffa0}\u{fff0}-\u{fffb}\u{e0000}-\u{e0fff}]/gu, (c) => `\\u{${c.codePointAt(0).toString(16)}}`);
 
 const MOST = 5;
-const list = (names) => names.slice(0, MOST).map(visible).join(t("、")) + (names.length > MOST ? "…" : "");
+/** What the tools call a cloud service whose name they don't know. */
+const NAMELESS = "a cloud service";
+const list = (names) => names.slice(0, MOST).map((n) => (n === NAMELESS ? t("云盘程序") : visible(n))).join(t("、")) + (names.length > MOST ? "…" : "");
 
 /** A reason or a note, as look.js gives it: a text, and names of files to put into it. */
 export const reasonText = ([text, values = {}]) => t(text, Object.fromEntries(Object.entries(values).map(([k, v]) => [k, Array.isArray(v) ? list(v) : visible(v)])));
@@ -25,7 +27,7 @@ export function proofText(proof) {
 /** Where something is that isn't only on this computer (look.js, `placeOf`), in a word and in a sentence
  *  that says what deleting it does; null: only here, or nothing is known. */
 export function placeText(place) {
-  const known = place?.sync.filter((s) => s !== "a cloud service") ?? []; // (one whose name the tools don't know)
+  const known = place?.sync.filter((s) => s !== NAMELESS) ?? [];
   const service = known.map(visible).join(t("、"));
   if (place?.sync.length && !service) return [t("由云盘程序同步"), t("由云盘程序同步：在这里删掉，云端和你的其他设备上也会删。")];
   if (service) return [t("由 {service} 同步", { service }), t("由 {service} 同步：在这里删掉，云端和你的其他设备上也会删。", { service })];

@@ -56,9 +56,10 @@ async function each(items, f) {
 /** @param o `tools`: sk.tools; `scan`: one of list_scans; `under`: a folder of it, null: all of it;
  *  `signal` stops it; `step({ what, done, total })` hears how far it is
  *  → `projects`, `unsure`, `caches`; `cut`: there was too much to look at all of it; `missed`: how often
- *    something could not be looked at (deleted meanwhile, say); `dates(f)`, see below */
+ *    something could not be looked at (deleted meanwhile, say); `unplaced`: whether where they are is among
+ *    that; `dates(f)`, see below */
 export async function look({ tools, scan, under = null, signal, step = () => {} }) {
-  const out = { projects: [], unsure: [], caches: [], cut: false, missed: 0 };
+  const out = { projects: [], unsure: [], caches: [], cut: false, missed: 0, unplaced: false };
   // stops everything under way, too, when one part of it fails for good
   const stop = new AbortController();
   if (signal?.aborted) throw signal.reason;
@@ -241,8 +242,8 @@ export async function look({ tools, scan, under = null, signal, step = () => {} 
 
   /** Where a folder is, when that isn't only this computer (docs/places.md): `sync`: who keeps it in sync,
    *  `drive`: what kind of drive it is on; null: an ordinary one. The top of the search says it for all
-   *  that is in it, but for one with a synced folder somewhere in it (`holds`): there it is asked further
-   *  down. */
+   *  that is in it, but for one with a synced folder somewhere in it (`holds`: whose): there it is asked
+   *  further down. */
   const places = new Map();
   const placeOf = (path) => {
     if (!places.has(path)) places.set(path, findPlace(path));
@@ -252,8 +253,10 @@ export async function look({ tools, scan, under = null, signal, step = () => {} 
     const top = path === under || scan.roots.includes(path);
     const above = top ? { holds: true } : await placeOf(parentOf(path));
     if (!above?.holds) return above;
-    const at = (await tried(() => call("describe", { path, top: 0 }), {})).location;
-    return at ? { sync: at.synced_by ?? [], drive: at.drive ?? null, holds: !!at.holds_synced_folder_of } : null;
+    const r = await tried(() => call("describe", { path, top: 0 }), null);
+    if (!r) out.unplaced = true;
+    const at = r?.location;
+    return at ? { sync: at.synced_by ?? [], drive: at.drive ?? null, holds: at.holds_synced_folder_of ?? null } : null;
   };
 
   const sort = async () => {
@@ -281,6 +284,11 @@ export async function look({ tools, scan, under = null, signal, step = () => {} 
         if (kind.id === "node" && !(await findsUpTo(project ?? parentOf(path), repository, LOCKS))) item.notes.push(["没有找到锁文件（package-lock.json、pnpm-lock.yaml 等）：重新装到的版本可能和现在不一样。"]);
       }
       item.place = await placeOf(path);
+      if (item.place?.holds) {
+        const synced = [DOUBTS.synced, { names: item.place.holds }];
+        if (item.doubt) item.notes.push(synced);
+        else item.doubt = synced;
+      }
       if (item.doubt) return void out.unsure.push({ ...item, project });
       // what is in no project stands for itself
       const key = project ?? path;
