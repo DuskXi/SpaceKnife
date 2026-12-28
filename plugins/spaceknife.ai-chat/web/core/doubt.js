@@ -9,7 +9,7 @@ import { callsOf, textOf } from "./messages.js";
 import { Paths, samePath, within } from "./paths.js";
 
 /** Talk of cleaning up. Rather a word too many: a mark that wasn't needed does no harm. */
-export const CLEANING = /删|清理|清掉|清除|清空|腾|不需要|没用|没有用|不要了|可以不要|扔|移除|卸载|回收|处理掉|垃圾|缓存|delet|remov|clean|clear|free up|get rid|safe|junk|trash|useless|unneeded|not need|don't need|no longer need|uninstall|purge|recycl|discard|\bgo\b|cache/i;
+export const CLEANING = /删|清理|清掉|清除|清空|腾|不需要|没用|没有用|不要了|可以不要|扔|移除|卸载|回收|处理掉|放心|丢[掉了弃]|不影响|用不[着上]|没必要留|不必留|垃圾|缓存|delet|remov|clean|clear|free up|get rid|safe|junk|trash|useless|unneeded|not need|don't need|no longer need|uninstall|purge|recycl|discard|erase|wipe|throw|won't miss|\bgo\b|cache/i;
 
 /** The most candidates that are asked for at once, and the most paths looked at one by one. */
 const MANY = 200;
