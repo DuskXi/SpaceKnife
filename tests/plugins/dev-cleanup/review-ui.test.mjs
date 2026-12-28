@@ -254,6 +254,45 @@ test("DC-46 窄的页面：展开得快，后来问到的源码日期也要写�
   assert.match(await page.eval(`document.querySelector(".project dl.about").innerText`), /源码上次改动/, "行上有了日期，展开的详情里没有");
 });
 
+test("DC-47 程序自己画进度：告诉它做到哪里，不能把查找的名额占掉一大半", { skip }, async () => {
+  const calls = [];
+  await open({ scan: busy, busy: true, heard: (m) => m.call && calls.push(m.call) });
+  const [told, asked] = ["busy.set", "tools.call"].map((n) => calls.filter((c) => c === n).length);
+  // （每秒约 30 条是一起算的；画面一秒最多换 10 次，多的都白发）
+  assert.ok(told <= asked / 2, `查了 ${asked} 次，进度发了 ${told} 次`);
+});
+
+test("DC-48 宽的页面：删除篮里拿出一项、又放进一项，回来时详情也要跟着变", { skip }, async () => {
+  const page = await open({ scan: few, size: "1500,1000" });
+  const target = (name) => ({ path: join(disk, "few", name, "target"), kind: "dir", mine: false });
+  const inDetail = `document.querySelector(".detail").innerText.includes("已经在删除篮里")`;
+  const shown = await page.eval(`document.querySelector(".detail h2").innerText`);
+  const other = shown === "data" ? "tool" : "data";
+  const back = async (name) => {
+    page.basket = [target(name)];
+    await page.eval(`void dispatchEvent(new Event("focus"))`);
+    await later(500);
+  };
+  await back(other);
+  assert.equal(await page.eval(inDetail), false, "对照：放进去的是另一个项目");
+  await back(shown);
+  assert.equal(await page.eval(inDetail), true, "个数没变，详情里写的还是原来的");
+});
+
+test("DC-49 补查源码日期时又按了一次「存成 CSV」：只存一份，内容不重复", { skip }, async () => {
+  let slow = false; // 项目多的时候要补查很久
+  const page = await open({ scan: busy, size: "500,420", change: async (name, _args, go) => (slow && name === "find" && (await later(400)), go()) });
+  slow = true;
+  const save = `document.querySelector('[title="把现在的列表存成 CSV"]').click()`;
+  await page.eval(save);
+  await later(200);
+  assert.match(await page.eval(`document.querySelector(".news").innerText`), /正在补查/, "对照：还在补查");
+  await page.eval(save);
+  for (let i = 0; i < 100 && !page.saved.length; i++) await later(100);
+  await later(1000);
+  assert.deepEqual(page.saved.map((s) => s.text.trim().split("\r\n").length), [15], "每一份有几行（1 行表头、14 个项目）");
+});
+
 test("DC-38 换到别的扫描以后，「整个扫描：甲」看的还是甲", { skip }, async () => {
   const page = await open({ scan: few });
   // 用户去看另一个扫描的标签，再回来：列表还是之前那个，下拉框里也写着它的名字
