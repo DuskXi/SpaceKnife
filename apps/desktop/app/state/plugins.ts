@@ -101,7 +101,7 @@ const ending = (how: string): string =>
   ({
     crashed: t("它出错停下了"),
     memory: t("它占用的内存超过 1 GB，已经停掉"),
-    flood: t("它一下子发来太多数据，已经停掉"),
+    flood: t("它收发的数据太多，已经停掉"),
     hung: t("已经停掉"),
     failed: t("它的界面打不开"),
     exposed: t("这台电脑上的网页组件没能挡住插件自己联网，所以没有打开它。更新系统或 SpaceKnife 以后再试"),

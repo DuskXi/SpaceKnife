@@ -292,7 +292,7 @@ pub async fn stage(server: &Arc<Server>, view: &Arc<View>, p: &Installed, a: Val
     if l.fresh.is_empty() {
         let state = server.ops.state(server).await?;
         let state = serde_json::to_value(&state).unwrap_or_default();
-        let mut out = json!({"added": 0, "merged": 0, "already_covered": 0, "refused": [], "basket": crate::tools::basket_json(&state, Some(&view.plugin))});
+        let mut out = json!({"added": 0, "merged": 0, "already_covered": 0, "replaced": 0, "refused": [], "basket": crate::tools::basket_json(&state, Some(&view.plugin))});
         finish(&mut out, l.refused, l.missing);
         return Ok(out);
     }

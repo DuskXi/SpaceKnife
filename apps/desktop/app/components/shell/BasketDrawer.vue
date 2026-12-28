@@ -101,8 +101,17 @@ async function deleteNow(): Promise<void> {
   if ((await basketExecute("delete", sent)) === "changed") askAgain();
 }
 
+// what a plugin changed a moment ago the user has not read: a click meant for what was there
+const PLUGIN_MS = 1000;
+let pluginAt = 0;
+watch(
+  () => (basket.value?.items ?? []).filter((it) => it.plugin).map((it) => `${it.id} ${it.rev}`).join(","),
+  () => (pluginAt = Date.now()),
+);
+
 // what the drawer shows when the button is clicked
 async function trashNow(): Promise<void> {
+  if (Date.now() - pluginAt < PLUGIN_MS) return toast(t("删除篮刚刚有了变化，请看一眼再执行"));
   if ((await basketExecute("trash", confirmedOf(items.value).slice())) === "changed") toast(t("删除篮刚刚有了变化，请看一眼再执行"));
 }
 </script>

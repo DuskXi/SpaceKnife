@@ -312,6 +312,12 @@ fn same_place(given: &str, real: &Path) -> bool {
     bare(given) == bare(&real.to_string_lossy())
 }
 
+/// Two ways to write one path.
+pub fn same_name(a: &str, b: &str) -> bool {
+    let (a, b) = (Path::new(a), Path::new(b));
+    within(a, b) && within(b, a)
+}
+
 /// `a` is `b`, or somewhere in it, as the system compares names.
 pub fn within(a: &Path, b: &Path) -> bool {
     let key = |p: &Path| {

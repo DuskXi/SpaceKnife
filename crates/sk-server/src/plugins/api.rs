@@ -179,17 +179,18 @@ pub async fn call(
         "settings.get" => Ok(Value::Object(p.settings())),
         "store.get" => {
             let a: Key = args(a)?;
-            Ok(json!({ "value": view.store(server).get(&a.key) }))
+            Ok(json!({ "value": view.store(server)?.get(&a.key) }))
         }
         "store.set" => {
             let a: KeyValue = args(a)?;
-            stored(view.store(server).set(&a.key, &a.value))
+            view.may_write(a.value.to_string().len())?;
+            stored(view.store(server)?.set(&a.key, &a.value))
         }
         "store.delete" => {
             let a: Key = args(a)?;
-            stored(view.store(server).delete(&a.key))
+            stored(view.store(server)?.delete(&a.key))
         }
-        "store.keys" => Ok(json!(view.store(server).keys().collect::<Vec<_>>())),
+        "store.keys" => Ok(json!(view.store(server)?.keys().collect::<Vec<_>>())),
         "files.part" => {
             let a: TextArg = args(a)?;
             let mut draft = view.draft.lock();

@@ -167,8 +167,11 @@ impl Page {
     async fn next(&mut self, id: u64) -> Value {
         loop {
             let text = tokio::time::timeout(Duration::from_secs(20), self.inbox.recv()).await;
-            let m: Value =
+            let mut m: Value =
                 serde_json::from_str(&text.expect("an answer").expect("the view is open")).unwrap();
+            // taken, as bridge.js says it
+            let n = m.as_object_mut().unwrap().remove("n").unwrap();
+            self.post(json!({ "got": [n] }));
             if m["id"] == id {
                 return m;
             }
@@ -468,7 +471,10 @@ async fn staging_is_marked_and_deletes_nothing() {
         .await
         .unwrap();
     assert_eq!((&r["taken_out"], mine(&r["basket"]).len()), (&json!([]), 2));
-    assert_eq!(r["not_yours_or_not_there"], json!([all[1]]));
+    assert_eq!(
+        (&r["not_yours"], &r["not_there"]),
+        (&json!([all[1]]), &json!([]))
+    );
     let r = p
         .call("tools.call", tool("unstage_own", json!({})))
         .await
@@ -485,6 +491,16 @@ async fn staging_is_marked_and_deletes_nothing() {
         ),
         (1, &json!(""))
     );
+
+    // written another way it is still the same thing
+    if cfg!(windows) {
+        let put = json!({"name": "stage_for_deletion", "args": {"scan_id": id, "paths": [all[0]]}});
+        p.asked(put, true).await.1.unwrap();
+        let other = all[0].to_string_lossy().replace('\\', "/").to_lowercase() + "/";
+        let again = json!({"name": "unstage_own", "args": {"paths": other}});
+        let r = p.call("tools.call", again).await.unwrap();
+        assert_eq!(r["taken_out"].as_array().unwrap().len(), 1, "{r}");
+    }
 
     // a scan the user opened is not the plugin's to close
     p.c.ok(
@@ -1118,6 +1134,71 @@ async fn a_model_that_was_fooled() {
     assert!(files.iter().all(|f| at(&f.0).exists()));
     p.c.ok("basket.clear", json!({})).await;
     p.end().await;
+}
+
+/// What is uninstalled, or replaced by somebody else's with the same id, has no page that goes on
+/// writing: nothing of it comes back, and the next one finds nothing of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn writing_while_it_goes() {
+    let _g = LOCK.lock().await;
+    for round in 0..12 {
+        let p = Page::open(&["net"], &["net"]).await;
+        let (srv, view) = (p.server().clone(), p.view.clone());
+        let writer = tokio::task::spawn_blocking(move || {
+            for i in 0..4000 {
+                let m = json!({"id": i, "call": "store.set", "args": {"key": format!("{}", i % 7), "value": "x".repeat(20_000)}});
+                srv.plugin_host.receive(&srv, &view, &m.to_string());
+                if srv.plugin_host.get(&view).is_none() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_micros(500));
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(20 + 7 * round)).await;
+        let data = p.server().plugins.dirs.storage("lenny.page");
+        p.c.ok("plugin.uninstall", json!({"id": "lenny.page"}))
+            .await;
+        writer.await.unwrap();
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert!(!data.exists(), "round {round}: it is there again");
+        p.srv.shutdown();
+    }
+}
+
+/// A page that asks and asks, and takes nothing: what is on its way to it has an end, and so has it.
+#[tokio::test]
+async fn a_page_that_never_listens() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&[], &[]).await;
+    let big = "x".repeat(900_000);
+    p.call("store.set", json!({"key": "a", "value": big}))
+        .await
+        .unwrap();
+    let mut bytes = 0;
+    let since = std::time::Instant::now();
+    let mut id = 1000;
+    // (as a shell does: handed on at once, whether or not the page looks at it)
+    while since.elapsed() < Duration::from_secs(40) {
+        id += 1;
+        p.post(json!({"id": id, "call": "store.get", "args": {"key": "a"}}));
+        tokio::time::sleep(Duration::from_millis(4)).await;
+        loop {
+            match p.inbox.try_recv() {
+                Ok(m) => bytes += m.len(),
+                Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
+                Err(_) => {
+                    assert!((20 << 20..40 << 20).contains(&bytes), "{bytes}");
+                    assert!(since.elapsed() > Duration::from_secs(9));
+                    let e =
+                        p.c.event_where("plugin.view", 5.0, |e| e["news"] == "ended")
+                            .await;
+                    assert_eq!(e["detail"], "flood");
+                    return p.end().await;
+                }
+            }
+        }
+    }
+    panic!("it is still there; {bytes} bytes");
 }
 
 /// B: what the user put into the basket doesn't vanish into a plugin's larger item, a call that is
