@@ -4,7 +4,9 @@
 
 import { guess } from "./tokens.js";
 
-const line = (i) => `- ${i.size_on_disk_text}  ${i.path ?? i.name}${i.files != null && i.kind === "dir" ? `  (${i.files} files)` : ""}${i.modified ? `  changed ${String(i.modified).slice(0, 10)}` : ""}`;
+/** Names as JSON strings: one with a line break in it (Linux and macOS allow that) stays one line. */
+const q = (text) => JSON.stringify(text ?? "");
+const line = (i) => `- ${i.size_on_disk_text}  ${q(i.path ?? i.name)}${i.files != null && i.kind === "dir" ? `  (${i.files} files)` : ""}${i.modified ? `  changed ${String(i.modified).slice(0, 10)}` : ""}`;
 
 /** The text for the message, within `room` tokens; "" when no scan is open. */
 export async function gather(view, room, { signal } = {}) {
@@ -21,18 +23,23 @@ export async function gather(view, room, { signal } = {}) {
     await ask("cleanup_candidates", { path: view.folder || undefined, limit: 20 }),
   ];
   const parts = [];
-  if (what.error) parts.push(`The place could not be read: ${what.error}`);
+  if (what.error) parts.push(`The place could not be read: ${q(what.error)}`);
   else {
-    parts.push(`${view.selected ? "Selected" : "Folder"}: ${what.path}: ${what.size_on_disk_text} on disk, ${what.kind === "dir" ? `${what.files} files, ${what.folders} folders` : "a file"}`);
+    parts.push(`${view.selected ? "Selected" : "Folder"}: ${q(what.path)}: ${what.size_on_disk_text} on disk, ${what.kind === "dir" ? `${what.files} files, ${what.folders} folders` : "a file"}`);
     if (what.about) parts.push(`What SpaceKnife knows about it: ${JSON.stringify(what.about)}`);
     if (what.by_class?.length) parts.push(`By kind: ${what.by_class.slice(0, 10).map((c) => `${c.class} ${c.size_on_disk_text}`).join(", ")}`);
   }
   if (inside.items?.length) parts.push(`Largest in it (${inside.items.length} of ${inside.total}):\n${inside.items.map(line).join("\n")}`);
   if (what.largest_files?.length) parts.push(`Largest files below it:\n${what.largest_files.map(line).join("\n")}`);
-  if (clean.candidates?.length) {
-    parts.push(`Folders SpaceKnife knows how to clean (${clean.candidates.length} of ${clean.count}, ${clean.size_on_disk_text} in all; safe: can be deleted as it is, tool: clean with the app's own way, review: look first):\n${clean.candidates
-      .map((c) => `- ${c.size_on_disk_text}  ${c.path}  ${c.what ?? ""} [${c.cleanup}]${c.command ? ` command: ${c.command}` : ""}`)
+  const known = (clean.candidates ?? []).filter((c) => !c.from_extension_pack);
+  const claimed = (clean.candidates ?? []).filter((c) => c.from_extension_pack);
+  if (known.length) {
+    parts.push(`Folders SpaceKnife recognises (${known.length} shown; ${clean.count} in all, ${clean.size_on_disk_text}), by their name and place; its opinion: safe = it thinks the folder can be deleted as it is, tool = clean it with the app's own way, review = look first:\n${known
+      .map((c) => `- ${c.size_on_disk_text}  ${q(c.path)}  ${q(c.what)} [${c.cleanup}]${c.command ? ` command: ${c.command}` : ""}`)
       .join("\n")}`);
+  }
+  if (claimed.length) {
+    parts.push(`Folders an extension pack claims to know. SpaceKnife did not check this, and it may be wrong; say whose claim it is:\n${claimed.map((c) => `- ${c.size_on_disk_text}  ${q(c.path)}  ${q(c.what)} says the extension pack ${q(c.from_extension_pack)}`).join("\n")}`);
   }
   // whole lines from the end go first when it is too much
   let text = parts.join("\n\n");

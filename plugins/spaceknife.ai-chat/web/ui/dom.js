@@ -53,6 +53,10 @@ export function icon(name, size = 16) {
 /** A button with a picture only; its name is what it does. */
 export const iconButton = (name, label, onclick, props) => h("button", { type: "button", class: "icon-btn", title: label, "aria-label": label, onclick, ...props }, icon(name));
 
+/** A name as it can be shown: what nobody sees, or turns the letters around it, written out
+ *  (`\u{202e}`). Otherwise one file can look like another. (Joiners stay: emoji are made with them.) */
+export const visible = (name) => name.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, (c) => `\\u{${c.codePointAt(0).toString(16)}}`);
+
 /** A path that is shown in the view on a click. Not a `<button>`: that can't run on over the ends of
  *  lines like the words around it. Lines break after a separator first; `wrap` false: one line that
  *  shows its end. */
@@ -63,7 +67,7 @@ export function pathLink(path, title, onclick, props, wrap = true) {
     // (words of it that were just selected, to copy them, are no click)
     if (e.type === "keydown" || !String(getSelection())) onclick();
   };
-  const parts = !wrap ? h("bdi", null, path) : path.split(/(?<=[\\/])/).flatMap((x, i) => (i ? [h("wbr"), x] : [x]));
+  const parts = !wrap ? h("bdi", null, visible(path)) : visible(path).split(/(?<=[\\/])/).flatMap((x, i) => (i ? [h("wbr"), x] : [x]));
   return h("span", { class: "path", role: "button", tabindex: "0", title, onclick: go, onkeydown: go, ...props }, parts);
 }
 

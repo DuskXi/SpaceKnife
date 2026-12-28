@@ -84,6 +84,27 @@ export const SERVICES = {
   },
 };
 
+/** Whether a model of Ollama is one of its cloud's: the Ollama on this computer lists it, and hands
+ *  what it is asked on to ollama.com. */
+export const isCloud = (model, facts = null) => !!facts?.remote || !!listed.ollama?.find((m) => m.id === model || m.name === model)?.remote || /[:-]cloud$/i.test(model);
+
+/** Where what is asked of a model goes: `{ id, host, reach, cloud }`; two with the same `id` go to the
+ *  same place. `host` is null while the address is missing. */
+export async function goesTo(by, facts = null) {
+  const service = SERVICES[by.service];
+  if (!service) return null;
+  const at = await sk.endpoints.get(service.endpoint).catch(() => null);
+  const cloud = by.service === "ollama" && isCloud(by.model, facts);
+  return { id: `${by.service} ${at?.host ?? ""}${cloud ? " cloud" : ""}`, host: at?.host ?? null, reach: at?.reach ?? null, cloud };
+}
+
+/** Whether the conversation has something in it that a place (`goesTo`) has not been sent yet: what
+ *  was answered last came from somewhere else. */
+export function newTo(chat, place) {
+  const last = chat.messages.findLast((m) => m.role === "assistant" && m.parts.length);
+  return !!last && !!place && (last.to ?? `${last.by.service} ${place.host ?? ""}`) !== place.id;
+}
+
 /** The lists as last read, by service. */
 export const listed = {};
 

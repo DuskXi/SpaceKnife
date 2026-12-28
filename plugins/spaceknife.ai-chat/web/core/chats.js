@@ -2,7 +2,7 @@
 // whole messages (`chat/<id>/<n>`), since the program takes at most 1 MB at once. Only pieces that
 // changed are written.
 
-import { newId } from "./messages.js";
+import { cutShort, newId } from "./messages.js";
 import { bytesOf } from "./request.js";
 
 const LIST = "chats";
@@ -39,8 +39,8 @@ export const chats = {
       if (m.role === "assistant" && m.stop === "") m.stop = "cut";
       delete m.waiting;
       if (m.state) {
+        if (!m.text) Object.assign(m, m.state === "running" ? cutShort(m.name) : { text: '{"error":"stopped before it ran"}' });
         delete m.state;
-        m.text ||= '{"error":"stopped before it ran"}';
       }
     }
     return chat;
@@ -86,18 +86,18 @@ export const chats = {
   async remove(id) {
     const e = this.list.find((x) => x.id === id);
     if (!e) return;
-    // the list first: what is left of one that isn't in it is swept up by `sweep`
     this.list = this.list.filter((x) => x.id !== id);
-    await sk.store.set(LIST, this.list);
     this.written.delete(id);
+    // what was said first, should the panel be closed in the middle of this
     for (let n = 0; n < e.pieces; n++) await sk.store.delete(key(id, n));
+    await sk.store.set(LIST, this.list);
   },
 
   async clear() {
     this.list = [];
     this.written.clear();
-    await sk.store.set(LIST, []);
     await this.sweep();
+    await sk.store.set(LIST, []);
   },
 
   /** Deletes pieces that belong to no conversation (the program was closed while deleting). */

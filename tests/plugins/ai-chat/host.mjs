@@ -46,6 +46,7 @@ export function makeHost({ at = {}, tools = {}, quota = Infinity } = {}) {
         return { status: r.status, ok: r.ok, headers: r.headers, body: { [Symbol.asyncIterator]: read }, text, json: async () => JSON.parse(await text()) };
       },
     },
+    endpoints: { get: async (id) => (host.at[id] ? { host: new URL(host.at[id]).host, reach: "loopback" } : null) },
     tools: {
       list: async () => Object.entries(host.tools).map(([name, t]) => ({ name, title: name, description: t.description ?? name, input_schema: t.input_schema ?? { type: "object", properties: {} }, read_only: true })),
       async call(name, args, { signal } = {}) {

@@ -3,7 +3,7 @@
 // models on disk, what they can do, what is loaded where, and downloads.
 
 import { netProblem, problemOf, Problem } from "./errors.js";
-import { append, callsOf, ordered, parseArgs, sameModel, textOf, thinkSplitter, wordsOfUser } from "./messages.js";
+import { append, callPart, callsOf, ordered, parseArgs, sameModel, textOf, thinkSplitter, wireIds, wordsOfUser } from "./messages.js";
 import { json, request } from "./request.js";
 import { jsonLines } from "./stream.js";
 
@@ -18,6 +18,7 @@ export async function models(endpoint, { signal } = {}) {
       id: m.model ?? m.name,
       name: m.name ?? m.model,
       size: m.size ?? 0,
+      // (one of the cloud's: this Ollama hands the questions on)
       remote: !!m.remote_host || !!m.remote_model,
       params: [m.details?.parameter_size, m.details?.quantization_level].filter((x) => x && x !== "unknown").join(" "),
       tools: Array.isArray(m.capabilities) ? m.capabilities.includes("tools") : null,
@@ -106,9 +107,11 @@ export function toWire(system, messages, by) {
   // thinking goes back while the model is still at the same question, as in Ollama's examples; that
   // of earlier questions only takes up room
   const now = messages.findLastIndex((m) => m.role === "user");
+  const ids = wireIds(messages);
+  const theirs = new Set(messages.filter((m) => m.role === "assistant").flatMap((m) => callsOf(m).filter((c) => c.wire).map((c) => c.id)));
   messages.forEach((m, i) => {
     if (m.role === "user") out.push({ role: "user", content: wordsOfUser(m) });
-    else if (m.role === "tool") out.push({ role: "tool", tool_name: m.name, ...(m.own && { tool_call_id: m.call }), content: m.text });
+    else if (m.role === "tool") out.push({ role: "tool", tool_name: m.name, ...(theirs.has(m.call) && { tool_call_id: ids.get(m.call) }), content: m.text });
     else {
       const calls = callsOf(m);
       const thinking = i > now && sameModel(m.by, by) ? m.parts.filter((p) => p.type === "thinking").map((p) => p.text).join("") : "";
@@ -116,7 +119,7 @@ export function toWire(system, messages, by) {
         role: "assistant",
         content: textOf(m) || (calls.length ? "" : "(no answer)"),
         ...(thinking && { thinking }),
-        ...(calls.length && { tool_calls: calls.map((c, index) => ({ ...(c.keep?.id && { id: c.keep.id }), type: "function", function: { index, name: c.name, arguments: ordered(c.args) } })) }),
+        ...(calls.length && { tool_calls: calls.map((c, index) => ({ ...(c.wire && { id: ids.get(c.id) }), type: "function", function: { index, name: c.name, arguments: ordered(c.args) } })) }),
       });
     }
   });
@@ -140,6 +143,7 @@ export async function chat({ endpoint, model, system, messages, tools, options, 
     if (options.temperature != null) body.options.temperature = options.temperature;
     if (options.think !== "" && options.think != null && !quirks.no_think) body.think = options.think;
     if (options.keep) body.keep_alive = options.keep;
+    if (options.most) body.options.num_predict = options.most;
     if (tools.length) body.tools = tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.input_schema } }));
     try {
       r = await request(endpoint, "api/chat", { body, signal });
@@ -160,8 +164,7 @@ export async function chat({ endpoint, model, system, messages, tools, options, 
       if (m.content) split.text(m.content);
       for (const c of m.tool_calls ?? []) {
         split.end();
-        const own = c.id ?? c.function?.id;
-        answer.parts.push({ type: "call", id: own || `call_${answer.id}_${calls}`, name: c.function?.name ?? "", ...parseArgs(c.function?.arguments), ...(own && { keep: { id: own } }) });
+        answer.parts.push({ ...callPart(c.id ?? c.function?.id, c.function?.name), ...parseArgs(c.function?.arguments) });
         calls++;
       }
       changed();

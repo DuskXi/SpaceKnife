@@ -3,7 +3,7 @@
 // refuses is left out from then on (`quirks`, remembered per model).
 
 import { netProblem, problemOf, Problem } from "./errors.js";
-import { append, callsOf, ordered, parseArgs, sameModel, textOf, thinkSplitter, wordsOfUser } from "./messages.js";
+import { append, callPart, callsOf, ordered, parseArgs, sameModel, textOf, thinkSplitter, wireIds, wordsOfUser } from "./messages.js";
 import { json, request } from "./request.js";
 import { events } from "./stream.js";
 
@@ -30,10 +30,11 @@ export async function models(endpoint, { signal } = {}) {
 /** A conversation as the service takes it. */
 export function toWire(system, messages, by, quirks = {}, gemini = false) {
   const now = messages.findLastIndex((m) => m.role === "user");
+  const ids = wireIds(messages);
   const out = [{ role: "system", content: system }];
   for (const [i, m] of messages.entries()) {
     if (m.role === "user") out.push({ role: "user", content: wordsOfUser(m) });
-    else if (m.role === "tool") out.push({ role: "tool", tool_call_id: m.call, content: m.text });
+    else if (m.role === "tool") out.push({ role: "tool", tool_call_id: ids.get(m.call) ?? m.call, content: m.text });
     else {
       const calls = callsOf(m);
       const text = textOf(m);
@@ -48,7 +49,7 @@ export function toWire(system, messages, by, quirks = {}, gemini = false) {
       }
       if (calls.length) {
         w.tool_calls = calls.map((c) => ({
-          id: c.id,
+          id: ids.get(c.id),
           type: "function",
           function: { name: c.name, arguments: JSON.stringify(ordered(c.args)) },
           ...(mine && c.keep),
@@ -74,6 +75,7 @@ function quirkOf(p, body, quirks, gemini) {
   if (about(/reasoning_content.*(must|passed back)/i) && !quirks.wants_thinking) return "wants_thinking";
   if (body.stream_options && about(/stream_options|include_usage/i)) return "no_usage";
   if (body.temperature !== undefined && about(/temperature/i)) return "no_temperature";
+  if (body.max_completion_tokens && about(/max_completion_tokens|max_tokens/i)) return "no_most";
   // (Gemini says only that an argument is invalid)
   if (body.reasoning_effort && (gemini || about(/reasoning_effort|reasoning effort|effort|thinking/i))) return "no_effort";
   if (!quirks.no_thinking_back && about(/reasoning(_content|_details)?\b/i)) return "no_thinking_back";
@@ -90,6 +92,7 @@ export async function chat({ endpoint, model, system, messages, tools, options, 
     if (tools.length) body.tools = toolsToWire(tools);
     if (options.temperature != null && !quirks.no_temperature) body.temperature = options.temperature;
     if (options.think && !quirks.no_effort) body.reasoning_effort = options.think;
+    if (options.most && !quirks.no_most) body.max_completion_tokens = options.most;
     try {
       r = await request(endpoint, "chat/completions", { body, signal });
       break;
@@ -134,9 +137,7 @@ export async function chat({ endpoint, model, system, messages, tools, options, 
       let x = c.index == null ? calls.at(-1) : numbered.get(c.index);
       const name = c.function?.name;
       if (!x || (c.id && x.id && c.id !== x.id && name) || (c.index == null && !c.id && name)) {
-        const at = calls.length;
-        const taken = !c.id || calls.some((k) => k.id === c.id);
-        x = { id: c.id, part: { type: "call", id: taken ? `call_${answer.id}_${at}` : c.id, name: "", args: {} }, raw: "" };
+        x = { id: c.id, part: callPart(c.id), raw: "" };
         calls.push(x);
         if (c.index != null) numbered.set(c.index, x);
         split.end();

@@ -3,10 +3,10 @@
 
 import { short, t } from "../core/i18n.js";
 import { NEARLY } from "../core/context.js";
-import { fill, h, icon, iconButton } from "./dom.js";
+import { fill, h, icon, iconButton, visible } from "./dom.js";
 
 export class Composer {
-  /** @param on `send(text, view)`, `stop()`, `model()`, `summarise()`, `reveal(path, scan)` */
+  /** @param on `send(text, view)`, `stop()`, `model()`, `summarise()`, `placed()`: what is sent along changed */
   constructor(on) {
     this.on = on;
     this.box = h("textarea", { class: "field", rows: "1", placeholder: t("问问这些空间…"), "aria-label": t("问题") });
@@ -19,12 +19,12 @@ export class Composer {
         this.send();
       }
     });
-    this.place = h("div", { class: "place-row" });
+    this.spot = h("div", { class: "place-row" });
     this.model = h("button", { type: "button", class: "model", title: t("选模型"), onclick: () => on.model() });
     this.meter = h("div", { class: "meter" });
     this.go = h("span");
-    this.notice = h("div", { class: "notice", role: "status", hidden: true });
-    this.element = h("form", { class: "composer", onsubmit: (e) => e.preventDefault() }, this.notice, this.place, this.box, h("div", { class: "row" }, this.model, this.meter, this.go));
+    this.notices = h("div", { class: "notices", role: "status" });
+    this.element = h("form", { class: "composer", onsubmit: (e) => e.preventDefault() }, this.notices, this.spot, this.box, h("div", { class: "row" }, this.model, this.meter, this.go));
     this.view = null;
     this.without = false;
   }
@@ -37,7 +37,7 @@ export class Composer {
   send() {
     const text = this.box.value.trim();
     if (!text || this.busy) return;
-    this.on.send(text, this.without ? null : this.view);
+    this.on.send(text, this.place);
   }
 
   clear() {
@@ -49,22 +49,31 @@ export class Composer {
     this.box.focus();
   }
 
-  /** `view`: where the user is (sk.context().scan). */
-  where(view) {
-    const place = view?.selected || view?.folder || "";
-    if (place !== (this.view?.selected || this.view?.folder || "")) this.without = false;
+  /** What goes with a question now: where the user is, unless they said not to send it. */
+  get place() {
+    return this.without ? null : this.view;
+  }
+
+  /** `view`: where the user is (sk.context().scan). Whether it is sent stays as the user set it. */
+  where(view = this.view) {
     this.view = view;
-    if (!place) return fill(this.place, h("span", { class: "muted small" }, t("没有打开的扫描")));
+    if (!view?.scan_id) return fill(this.spot, h("span", { class: "muted small" }, t("没有打开的扫描")));
+    const place = view.selected || view.folder || t("整个扫描");
+    const all = [place, view.filter && t("过滤：{filter}", { filter: view.filter })].filter(Boolean).map(visible);
+    const turn = (off) => () => {
+      this.without = off;
+      this.where();
+      this.on.placed();
+      this.spot.querySelector("button").focus();
+    };
     fill(
-      this.place,
-      h("span", { class: `chip ${this.without ? "off" : ""}`, title: place }, h("span", { class: "muted" }, view.selected ? t("选中") : t("在看")), h("bdi", { class: "end-of" }, place)),
-      this.without
-        ? iconButton("plus", t("问题里带上这个位置"), () => ((this.without = false), this.where(view)))
-        : iconButton("close", t("这个问题不带位置"), () => ((this.without = true), this.where(view))),
+      this.spot,
+      h("span", { class: `chip ${this.without ? "off" : ""}`, title: all.join("\n") }, h("span", { class: "muted" }, view.selected ? t("选中") : t("在看")), h("bdi", { class: "end-of" }, all[0]), all[1] && h("bdi", { class: "filter" }, all[1])),
+      this.without ? iconButton("plus", t("提问时带上位置"), turn(false)) : iconButton("close", t("提问时不带位置"), turn(true)),
     );
   }
 
-  /** `s`: `{ busy, model, used: { tokens, limit, exact }, ready }` */
+  /** `s`: `{ busy, model, used: { tokens, limit, exact }, notices: [{ text, actions: [[label, run]] }] }` */
   state(s) {
     this.busy = s.busy;
     fill(this.model, h("span", { class: "name" }, s.model || t("选模型")));
@@ -78,12 +87,12 @@ export class Composer {
         h("span", { class: "muted small", title: used.exact ? t("模型这次看了和写了多少，一共能装多少（词元）") : t("估计的用量，一共能装多少（词元）") }, `${used.exact ? "" : "≈"}${short(used.tokens)} / ${short(used.limit)}`),
       ],
     );
-    const nearly = !s.busy && part >= NEARLY;
-    this.notice.hidden = !nearly && !s.note;
-    fill(
-      this.notice,
-      s.note ? h("span", null, s.note) : null,
-      nearly && !s.note ? [h("span", null, t("这个对话快装满了（{n}%）。压缩后，发给模型的是一份摘要，原来的内容你还看得到。", { n: Math.round(part * 100) })), h("button", { type: "button", class: "ghost", onclick: () => this.on.summarise() }, t("压缩"))] : null,
-    );
+    const all = [...s.notices];
+    if (!s.busy && part >= NEARLY) all.push({ text: t("这个对话快装满了（{n}%）。压缩后，发给模型的是一份摘要，原来的内容你还看得到。", { n: Math.round(part * 100) }), actions: [[t("压缩"), () => this.on.summarise()]] });
+    // (only when it changes: it is read out)
+    const key = JSON.stringify(all);
+    if (key === this.told) return;
+    this.told = key;
+    fill(this.notices, all.map((n) => h("div", { class: "notice" }, h("span", null, n.text), (n.actions ?? []).map(([label, run]) => h("button", { type: "button", class: "ghost", onclick: run }, label)))));
   }
 }

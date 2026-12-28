@@ -11,12 +11,12 @@ import { netProblem } from "./core/errors.js";
 import { asJson, asText } from "./core/exports.js";
 import { setLanguage, t } from "./core/i18n.js";
 import { userMessage } from "./core/messages.js";
-import { limitOf, factsOf, forget, SERVICES } from "./core/services.js";
+import { factsOf, forget, goesTo, limitOf, newTo, SERVICES } from "./core/services.js";
 import { Composer } from "./ui/composer.js";
-import { fill, h, iconButton } from "./ui/dom.js";
+import { fill, h, iconButton, visible } from "./ui/dom.js";
 import { History } from "./ui/history.js";
 import { Log } from "./ui/log.js";
-import { explain } from "./ui/problems.js";
+import { explain, placeName } from "./ui/problems.js";
 import { Settings } from "./ui/settings.js";
 
 /** Conversations being answered: id → `{ chat, stop }`. */
@@ -30,14 +30,20 @@ let chat = chats.make();
 let page = "chat";
 let note = "";
 let noteTimer = 0;
+/** Where a question would go now (services.js, goesTo). */
+let place = null;
+/** Conversations the user deleted: whatever is still under way with one, it is not stored again. */
+const deleted = new Set();
 const said = h("div", { class: "sr-only", role: "status" });
 
 // ------------------------------------------------------------------ the pages
 
 const log = new Log({ reveal, again, edit, act, suggest });
-const composer = new Composer({ send, stop: () => going.get(chat.id)?.stop.abort(), model: () => open("settings"), summarise: () => void shorten() });
+const composer = new Composer({ send, stop: () => going.get(chat.id)?.stop.abort(), model: () => open("settings"), summarise: () => void shorten(), placed: () => !chat.messages.length && log.order() });
 const history = new History({
   current: () => chat.id,
+  going: (id) => going.has(id),
+  stop: (id) => going.get(id)?.stop.abort(),
   open: async (id) => (await show(id), open("chat")),
   rename: async (id, title) => {
     if (chat.id === id) Object.assign(chat, { title, named: true });
@@ -45,7 +51,7 @@ const history = new History({
     head();
   },
   remove: async (id) => {
-    going.get(id)?.stop.abort();
+    await finish([id]);
     await kept(chats.remove(id));
     if (chat.id === id) fresh();
     history.show();
@@ -55,13 +61,16 @@ const history = new History({
 const settings = new Settings({
   changed: () => {
     forget();
+    void whither();
     state();
     // what an empty conversation offers depends on whether there is a model
     if (!chat.messages.length) log.order();
   },
+  pulling: () => state(),
   cleared: async () => {
-    for (const g of going.values()) g.stop.abort();
+    await finish([...going.keys(), ...saving.keys(), ...chats.list.map((e) => e.id), chat.id]);
     await kept(chats.clear());
+    await sk.store.delete("open").catch(() => undefined);
     fresh();
     void settings.show();
   },
@@ -97,10 +106,30 @@ function open(what) {
   } else main.scrollTop = 0;
 }
 
-/** What the lower part says: the model, how full it is, whether an answer is coming. */
+/** What the lower part says: the model, how full it is, whether an answer is coming, and what the
+ *  user should know before they ask. */
 function state() {
   const { service, model } = config.by;
-  composer.state({ busy: going.has(chat.id), model: service ? model : "", used: chat.used, note });
+  const busy = going.has(chat.id);
+  const notices = note ? [{ text: note }] : [];
+  // one that goes on behind this costs money, and asks on
+  for (const [id, g] of going) {
+    if (id === chat.id) continue;
+    notices.push({ key: id, text: t("另一个对话「{title}」还在问模型", { title: g.chat.title || t("对话") }), actions: [[t("去看"), () => void show(id).then(() => open("chat"))], [t("停下"), () => going.get(id)?.stop.abort()]] });
+  }
+  if (!busy && model && newTo(chat, place)) notices.push({ text: t("这个对话前面的内容，连同查到的文件名和路径，也会发给 {name}。", { name: placeName(config.by, place) }), actions: [[t("开新对话"), () => (fresh(), composer.focus())]] });
+  if (settings.pulling) notices.push({ text: t("在下载 {name}", { name: settings.pulling }), actions: [[t("去看"), () => open("settings")]] });
+  composer.state({ busy, model: service ? model : "", used: chat.used, notices });
+}
+
+/** Finds out where questions go now, for `state`. */
+async function whither() {
+  const by = config.by;
+  const facts = by.model ? await factsOf(by).catch(() => null) : null;
+  const now = await goesTo(by, facts);
+  if (config.key(by) !== config.key(config.by)) return;
+  place = now;
+  state();
 }
 
 /** A line above the input for a few seconds. */
@@ -140,8 +169,9 @@ async function kept(work) {
 }
 
 const saving = new Map(); // id → the save under way, and whether another is wanted
-/** Stores a conversation, one save at a time. */
+/** Stores a conversation, one save at a time; one that was deleted not again. */
 function store(c) {
+  if (deleted.has(c.id)) return Promise.resolve();
   const s = saving.get(c.id);
   if (s) return (s.more = true), s.done;
   const now = { more: false };
@@ -149,17 +179,28 @@ function store(c) {
     do {
       now.more = false;
       await kept(chats.save(c));
-    } while (now.more);
+    } while (now.more && !deleted.has(c.id));
     saving.delete(c.id);
   })();
   saving.set(c.id, now);
   return now.done;
 }
 
-function send(text, view) {
+/** Stops what is under way with conversations that are about to be deleted, and waits for a save that
+ *  has begun: it would write them back. */
+async function finish(ids) {
+  for (const id of ids) {
+    deleted.add(id);
+    going.get(id)?.stop.abort();
+  }
+  await Promise.all(ids.map((id) => saving.get(id)?.done));
+}
+
+/** `title`: what the list calls the conversation, where the question itself says little. */
+function send(text, view, title = "") {
   if (going.has(chat.id)) return;
   chat.messages.push(userMessage(text, view));
-  if (!chat.named) chat.title ||= titleOf(text);
+  if (!chat.named) chat.title ||= titleOf(title || text);
   composer.clear();
   void sk.store.set("open", chat.id).catch(() => undefined);
   void answer();
@@ -226,11 +267,13 @@ async function answer() {
   });
   going.delete(c.id);
   void store(c);
+  state();
+  // (not under the user's hands, while they write a name)
+  if (page === "history" && !history.element.querySelector("input")) history.show();
   if (c === chat) {
     log.dirty.add(c.messages.at(-1)?.id);
     log.order();
     head();
-    state();
     said.textContent = c.messages.at(-1)?.stop === "end" ? t("回答完了") : "";
   }
 }
@@ -266,8 +309,9 @@ async function shorten() {
   else tell(t("压缩好了，可以接着问"));
 }
 
-function act(name) {
-  const service = SERVICES[config.by.service];
+/** `by`: the service and model the button is about, not the one that is chosen now. */
+function act(name, by) {
+  const service = SERVICES[by.service];
   const s = { address: service?.endpoint, key: service?.secret };
   if (name === "retry") retry();
   else if (name === "go_on") void answer();
@@ -303,12 +347,17 @@ async function save(id, kind) {
 /** The last part of a path. */
 const nameOf = (p) => p.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) || p;
 
+/** What is asked. No names in these: a file's name in them would be the user's own words to the model,
+ *  whatever it says. The path goes along marked as data (messages.js, `view`). */
 const QUESTIONS = {
-  what: (v) => (v?.selected ? t("「{name}」是什么？能不能删，删了会怎样？", { name: nameOf(v.selected) }) : null),
+  what: (v) => (v?.selected ? t("选中的这一项是什么？能不能删，删了会怎样？") : null),
   overview: () => t("空间都被什么占了？"),
   cleanup: () => t("有哪些可以清理的？按能腾出多少空间排一下，说明各是什么、怎么清理。"),
   old: () => t("找出一年多没有改过的大文件。"),
 };
+
+/** What the list calls a conversation that began with one of them. */
+const titleFor = (id, v) => (id === "what" ? t("「{name}」是什么", { name: nameOf(v.selected) }) : "");
 
 function suggest() {
   const { service, model } = config.by;
@@ -318,17 +367,17 @@ function suggest() {
       { class: "empty" },
       h("h2", null, t("问问你的磁盘")),
       h("p", null, t("AI 助手看你打开的扫描，回答空间用在哪、那是什么、怎么清理。它用你自己的模型：自己电脑上的 Ollama，或者 Claude、Gemini 这样的在线服务。")),
-      h("p", { class: "muted" }, t("问题和查到的文件名、路径、大小会发给你选的服务；用自己电脑上的模型，就什么都不发出去。文件的内容从不发送。")),
+      h("p", { class: "muted" }, t("问题和查到的文件名、路径、大小会发给你选的服务。不想让它们出这台电脑，就用 Ollama 里在本机跑的模型。文件的内容从不发送。")),
       h("p", { class: "muted" }, t("它给信息和建议，删不删由你决定；它自己删不了任何东西。")),
       h("button", { type: "button", class: "primary", onclick: () => open("settings") }, t("选模型服务")),
     );
   }
-  const view = context.scan;
+  const view = composer.place;
   const ask = (id) => {
     const text = QUESTIONS[id](view);
-    return text && h("button", { type: "button", class: "suggestion", onclick: () => send(text, view) }, text);
+    return text && h("button", { type: "button", class: "suggestion", onclick: () => send(text, view, titleFor(id, view)) }, text, id === "what" && h("bdi", { class: "muted small mono" }, visible(nameOf(view.selected))));
   };
-  return h("div", { class: "empty" }, h("h2", null, t("问问你的磁盘")), view ? h("div", { class: "suggestions" }, ["what", "overview", "cleanup", "old"].map(ask)) : h("p", { class: "muted" }, t("先在 SpaceKnife 里打开一次扫描，或者让它扫描一个文件夹。")));
+  return h("div", { class: "empty" }, h("h2", null, t("问问你的磁盘")), context.scan ? h("div", { class: "suggestions" }, ["what", "overview", "cleanup", "old"].map(ask)) : h("p", { class: "muted" }, t("先在 SpaceKnife 里打开一次扫描，或者让它扫描一个文件夹。")));
 }
 
 // ------------------------------------------------------------------ what the program says
@@ -342,11 +391,12 @@ async function command({ id }) {
   open("chat");
   // nothing to ask yet: the question stays in the box
   if (!config.by.model) return void (composer.box.value = text), composer.grow();
-  send(text, context.scan);
+  // (the user chose the command on that item, so it goes along)
+  send(text, context.scan, titleFor(id, context.scan));
 }
 
 /** Another language: every text is made anew, once nothing is being answered. */
-const speak = () => (going.size ? setTimeout(speak, 1000) : location.reload());
+const speak = () => (going.size || settings.pulling ? setTimeout(speak, 1000) : location.reload());
 
 sk.on("context", (c) => {
   const other = c.language !== context.language;
@@ -358,6 +408,7 @@ sk.on("context", (c) => {
 sk.on("settings", () => {
   // the address, a key or a permission may have changed
   forget();
+  void whither();
   if (page === "settings") void settings.show();
 });
 document.addEventListener("keydown", (e) => {
@@ -382,4 +433,5 @@ for (const c of window.early.splice(0)) await command(c);
 // what a program closed in the middle of deleting left behind
 void chats.sweep().catch(() => undefined);
 // the numbers under the input, for a conversation that has none yet
+await whither();
 if (config.by.model && !chat.used) void factsOf(config.by).then((f) => (chat.used ??= { tokens: 0, limit: limitOf(config.by, f).limit, exact: true }, state()), () => undefined);

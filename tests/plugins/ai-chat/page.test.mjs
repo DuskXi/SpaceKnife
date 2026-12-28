@@ -1,0 +1,200 @@
+// 整个页面上的行为（page.mjs：happy-dom 里跑插件真的页面，要先在 apps/desktop 里 pnpm install）：
+//   node --test tests/plugins/ai-chat/page.test.mjs
+// 审查提的那些在 review.test.mjs；这里是改的时候想到的边角。页面在一个进程里只能开一次，所以每条各起一个
+// 子进程，同时跑。
+
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { describe, test } from "node:test";
+
+import { startFake } from "./fake.mjs";
+import { openPage, sleep, until } from "./page.mjs";
+
+const scan = { scan_id: "s1", folder: "C:\\data", selected: "", filter: "", filter_syntax: "skf" };
+const tools = () => ({
+  describe: { run: (a) => ({ path: a.path ?? "C:\\data", kind: "dir", size_on_disk_text: "5 B" }) },
+  stage_for_deletion: { run: (a) => ({ added: a.paths.length, merged: 0, refused: [] }) },
+});
+const CLOUD = { name: "big:120b-cloud", size: 380, remote_host: "https://ollama.com", capabilities: ["completion", "tools"] };
+const settings = (service, more = {}) => ({ service, models: { ollama: "fake:tools", claude: "claude-test-5", gemini: "models/gemini-test", openai: "fake:tools" }, options: {}, extra: "", askFirst: false, ...more });
+
+let fake;
+let at;
+const open = (service, o = {}) => openPage({ at, tools: tools(), scan, store: { settings: settings(service, o.settings) }, ...o });
+const kept = (p) => [p.host.store.get("chats")?.length ?? 0, [...p.host.store.keys()].filter((k) => k.startsWith("chat/")).length];
+const words = (r) => r.body.messages.findLast((m) => m.role === "user").content;
+async function change(p, service) {
+  if (!p.all("input[name=service]").length) p.click("设置");
+  await until(() => p.all("input[name=service]").length === 4, "设置页");
+  p.all("input[name=service]")[["ollama", "claude", "gemini", "openai"].indexOf(service)].dispatchEvent(new p.window.Event("change", { bubbles: true }));
+  await until(() => p.host.store.get("settings").service === service, "换了服务");
+  await until(() => p.all(".models button").length, "模型");
+}
+async function startDownload(p) {
+  p.click("设置");
+  await until(() => p.all("input[placeholder='qwen3:8b']").length, "下载框");
+  p.all("input[placeholder='qwen3:8b']")[0].value = "some:8b";
+  p.click("下载…");
+  await until(() => p.button("开始下载"), "确认");
+  p.click("开始下载");
+  await until(() => p.button("停下") && fake.pulls === 1, "在下载");
+}
+
+const CASES = {
+  async "存盘存到一半的时候删，也不会回来"() {
+    fake.answer = () => ({ text: "说", endless: true });
+    const p = await open("openai");
+    const set = p.host.sk.store.set;
+    let writing = 0;
+    p.host.sk.store.set = async (k, v) => {
+      if (k.startsWith("chat")) writing++;
+      await sleep(150); // 慢的磁盘
+      return set(k, v);
+    };
+    p.ask("机密");
+    await until(() => writing, "在存");
+    p.click("全部对话");
+    // 列表里还没有它（第一次存还没写完）：等它出现就删，这时回答停下又要再存一次
+    await until(() => (p.click("回到对话"), p.click("全部对话"), p.button("删除")), "列表里有了");
+    p.click("删除");
+    p.click(p.all(".danger")[0]);
+    await sleep(1200);
+    assert.deepEqual(kept(p), [0, 0]);
+    assert.equal(fake.dropped, 1);
+  },
+  async "在后台问着的：提示里停得掉，列表里也看得见、停得掉"() {
+    fake.answer = () => ({ text: "说", endless: true });
+    const p = await open("openai");
+    p.ask("第一个问题");
+    await until(() => p.text(".log").includes("再说一句"), "开始答");
+    p.click("新对话");
+    assert.match(p.text(".notices"), /另一个对话「第一个问题」还在问模型/);
+    p.click("去看");
+    await until(() => p.text(".question").includes("第一个问题"), "回到它");
+    assert.ok(p.busy());
+    p.click("新对话");
+    p.click([...p.all(".notice button")].find((b) => b.textContent === "停下"));
+    await until(() => fake.dropped === 1, "断开");
+    await until(() => !p.text(".notices").includes("还在问"), "提示没有了");
+    p.ask("第二个问题");
+    await until(() => p.text(".log").includes("再说一句"), "开始答");
+    p.click("全部对话");
+    assert.match(p.text(".chats"), /还在问模型/);
+    p.click(p.all(".chats [aria-label='停下']")[0]);
+    await until(() => fake.dropped === 2, "断开");
+    await until(() => !p.text(".chats").includes("还在问模型"), "列表跟着变");
+  },
+  async "下载的时候换了服务：还看得见、停得掉"() {
+    const p = await open("ollama");
+    await startDownload(p);
+    await change(p, "claude");
+    assert.ok(p.button("停下"), "设置页");
+    p.click("回到对话");
+    assert.match(p.text(".notices"), /在下载 some:8b/);
+    p.click("去看");
+    await until(() => p.button("停下"), "回到设置页");
+    p.click("停下");
+    await until(() => fake.dropped === 1, "断开");
+    await until(() => p.text(".page").includes("停下了。下载了一部分的"), "说停下了");
+    p.click("回到对话");
+    assert.doesNotMatch(p.text(".notices"), /在下载/);
+  },
+  async "下载完：说好了，框还能再用"() {
+    const p = await open("ollama");
+    await startDownload(p);
+    await until(() => p.toasts.length, "下载好了", 8000);
+    await until(() => p.button("下载…"), "框");
+    assert.match(p.text(".page"), /some:8b 下载好了/);
+  },
+  async "同一个 Ollama 里从本机的模型换到云端的：也提醒；问过以后不再提"() {
+    await fake.close();
+    fake = await startFake(() => ({ text: "好" }), { models: [{ name: "fake:tools", size: 5e9, capabilities: ["completion", "tools"] }, CLOUD] });
+    const p = await open("ollama", { at: { ollama: `http://127.0.0.1:${fake.port}/` } });
+    p.ask("本机的问题");
+    await p.idle();
+    assert.equal(p.text(".notices"), "");
+    p.click("设置");
+    await until(() => p.text(".models").includes(CLOUD.name), "模型");
+    p.click([...p.all(".models button")].find((b) => b.textContent.includes(CLOUD.name)));
+    await until(() => /转给 ollama\.com/.test(p.text(".access")), "地址下面的说明");
+    p.click("回到对话");
+    await until(() => /前面的内容.*Ollama 的云端（ollama\.com）/.test(p.text(".notices")), "提醒");
+    p.ask("接着问");
+    await p.idle();
+    await until(() => !/前面的内容/.test(p.text(".notices")), "问过了，不再提");
+  },
+  async "「不带位置」一直算数：换了文件夹也不会自己带上"() {
+    const p = await open("openai", { scan: { ...scan, filter: "*.iso" } });
+    assert.match(p.text(".place-row"), /C:\\data.*过滤：\*\.iso/);
+    p.click("提问时不带位置");
+    p.emit("context", { language: "zh-CN", theme: "light", scan: { ...scan, folder: "D:\\private" } });
+    p.ask("在吗");
+    await p.idle();
+    assert.doesNotMatch(words(fake.chats()[0]), /private|<view/);
+    p.click("提问时带上位置");
+    p.ask("再问");
+    await p.idle();
+    assert.match(words(fake.chats()[1]), /private/);
+  },
+  async "先问我：编号相同的两张卡片，批准第二张，只放第二张"() {
+    const ran = [];
+    const call = (path) => ({ id: "call_0", function: { name: "stage_for_deletion", arguments: { scan_id: "s1", paths: [path] } } });
+    const real = globalThis.fetch;
+    let n = 0;
+    const nd = (...v) => v.map((x) => `${JSON.stringify(x)}\n`).join("");
+    const end = { message: { content: "" }, done: true, done_reason: "stop" };
+    globalThis.fetch = (u, o) => (String(u).endsWith("/api/chat") ? Promise.resolve(new Response(n++ ? nd({ message: { content: "好" } }, end) : nd({ message: { tool_calls: [call("C:\\data\\Documents"), call("C:\\data\\a.log")] } }, end))) : real(u, o));
+    const p = await open("ollama", { settings: { askFirst: true }, tools: { ...tools(), stage_for_deletion: { run: (a) => (ran.push(...a.paths), { added: 1, refused: [] }) } } });
+    p.ask("放进去");
+    // 一张一张来：先问的是第一项，不放；再问第二项，放
+    await until(() => p.text(".card").includes("Documents"), "问第一项");
+    p.click("不放");
+    await until(() => p.text(".card").includes("a.log"), "问第二项");
+    p.click("放进去");
+    await p.idle();
+    assert.deepEqual(ran, ["C:\\data\\a.log"]);
+    assert.match(p.text(".card"), /放进删除篮 1 项/);
+  },
+  async "路径里改方向的字：卡片上写出来"() {
+    fake.answer = ({ turn }) => (turn ? { text: "好" } : { calls: [{ name: "stage_for_deletion", args: { scan_id: "s1", paths: ["C:\\data\\cod\u202egpj.exe"] } }] });
+    const p = await open("openai");
+    p.ask("放进去");
+    await p.idle();
+    assert.match(p.text(".card"), /cod\\u\{202e\}gpj\.exe/);
+  },
+  async "测试连接停得下"() {
+    fake.answer = () => ({ text: "O", endless: true });
+    const p = await open("openai");
+    p.click("设置");
+    await until(() => p.button("测试连接"), "按钮");
+    p.click("测试连接");
+    await until(() => fake.chats().length, "在试");
+    p.click("停下");
+    await until(() => fake.dropped === 1, "断开");
+    await until(() => p.button("测试连接"), "按钮变回来");
+    assert.match(p.text(".checks"), /停下了/);
+  },
+};
+
+const only = process.env.SK_PAGE_CASE;
+if (only) {
+  fake = await startFake(() => ({ text: "好" }));
+  const here = `http://127.0.0.1:${fake.port}`;
+  at = { ollama: `${here}/`, claude: `${here}/`, gemini: `${here}/v1beta/openai/`, openai: `${here}/v1/`, "ollama-library": `${here}/` };
+  try {
+    await CASES[only]();
+    process.exit(0);
+  } catch (e) {
+    console.error(e instanceof assert.AssertionError ? e.message : e.stack);
+    process.exit(1);
+  }
+}
+describe("页面", { concurrency: 8 }, () => {
+  for (const name of Object.keys(CASES)) {
+    test(name, async () => {
+      const { NODE_TEST_CONTEXT, ...env } = process.env;
+      const said = await new Promise((done) => execFile(process.execPath, [import.meta.filename], { env: { ...env, SK_PAGE_CASE: name }, timeout: 30_000 }, (e, _out, err) => done(e ? err.trim() || String(e) : null)));
+      assert.equal(said, null, said ?? "");
+    });
+  }
+});

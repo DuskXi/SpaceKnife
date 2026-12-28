@@ -8,22 +8,42 @@ import { netProblem, Problem } from "../core/errors.js";
 import { count, short, size, t } from "../core/i18n.js";
 import { answerMessage, newId, textOf } from "../core/messages.js";
 import * as ollama from "../core/ollama.js";
-import { factsOf, forget, limitOf, list, listed, SERVICES } from "../core/services.js";
-import { fill, h, icon, iconButton, sureButton } from "./dom.js";
+import { factsOf, forget, goesTo, limitOf, list, listed, SERVICES } from "../core/services.js";
+import { fill, h, icon, iconButton, sureButton, visible } from "./dom.js";
 import { howMany } from "./history.js";
 import { explain, serviceName, whoSaid } from "./problems.js";
 
 const ABOUT = {
-  ollama: () => t("模型在你自己的电脑（或局域网里的一台）上跑。用自己电脑上的，什么都不会发出去。"),
+  ollama: () => t("模型在你自己的电脑（或局域网里的一台）上跑。标着「云端」的除外：那些由 Ollama 转给 ollama.com。"),
   claude: () => t("Anthropic 的模型，直接用它自己的接口。前面发过的内容有缓存，再发便宜很多。"),
   gemini: () => t("Google 的模型，用它兼容 OpenAI 的接口（Google 标着测试版）。"),
   openai: () => t("OpenAI，和用同一种接口的服务：DeepSeek、OpenRouter、LM Studio、vLLM、llama.cpp 等。"),
 };
 
+/** What the model may write when the connection is tested: it is paid for. */
+const ONE_WORD = 500;
+
+/** The least thinking a model can be asked for, for the test; "" where only the service knows. */
+function least(by, facts) {
+  const values = facts.think ?? [];
+  if (!["claude", "ollama"].includes(by.service) || !values.length) return "";
+  return values.find((v) => v === "off" || v === false) ?? values[0];
+}
+
+/** A model's name that can stand in a command as it is: nothing in it means something to a shell. */
+const PLAIN = /^[\w][\w.\-/:]*$/;
+
 export class Settings {
-  /** @param on `changed()`: something was chosen; `cleared()`: all conversations are gone */
+  /** @param on `changed()`: something was chosen; `pulling()`: a download began or ended;
+   *  `cleared()`: the user wants all conversations gone */
   constructor(on) {
     this.on = on;
+    /** the model that is being downloaded; "" for none */
+    this.pulling = "";
+    // one element for as long as the page is there: a download goes on while the rest is drawn anew,
+    // and its "stop" stays
+    this.getting = h("div");
+    this.startDownload();
     this.element = h("div", { class: "page" });
     this.search = "";
   }
@@ -31,11 +51,15 @@ export class Settings {
   /** Draws it all; what has to be asked first comes in when it is there. */
   async show() {
     const { service } = config.settings;
+    this.testing?.abort();
     this.model = h("section");
     this.options = h("section");
     this.local = h("section");
     this.service = h("section");
-    fill(this.element, h("h2", null, t("设置")), this.service, this.model, this.options, this.local, this.other(), this.data());
+    // while another service is chosen, a download that goes on is still here to be stopped
+    this.elsewhere = h("section");
+    if (this.pulling && service !== "ollama") this.elsewhere.append(this.getting);
+    fill(this.element, h("h2", null, t("设置")), this.elsewhere, this.service, this.model, this.options, this.local, this.other(), this.data());
     await this.services();
     if (service) await this.refresh();
   }
@@ -63,23 +87,34 @@ export class Settings {
       if (on) kids.push(await this.access(s));
     }
     fill(this.service, h("h3", null, t("模型服务")), h("div", { role: "radiogroup", "aria-label": t("模型服务") }, kids));
+    await this.says();
   }
 
   /** The address and the key of a service: whether they are there. */
   async access(s) {
     const [at, key] = await Promise.all([sk.endpoints.get(s.endpoint), sk.secrets.has(s.secret)]);
-    const where = at && { loopback: t("在这台电脑上，问题和文件名都不会离开它"), lan: t("在你的局域网里，问题和文件名会发到那台设备"), public: t("问题、工具查到的文件名、路径、大小和时间会发到这里") }[at.reach];
+    this.where = h("p", { class: "muted small" });
     return h(
       "div",
       { class: "access" },
       h("div", { class: "line" }, h("span", null, t("地址")), h("span", { class: "mono" }, at ? at.host : s.fixed ? t("没有同意发过去") : t("没有填")), s.fixed && at ? null : h("button", { type: "button", class: "ghost", onclick: () => this.fill(s.endpoint) }, at ? t("改…") : s.fixed ? t("去勾上…") : t("去填…"))),
-      where && h("p", { class: "muted small" }, where),
+      this.where,
       !at && s.id === "ollama" && h("p", { class: "muted small" }, t("Ollama 在自己电脑上时，地址一般是"), " ", h("span", { class: "mono" }, "http://127.0.0.1:11434"), t("。用 ollama.com 上的模型，填 https://ollama.com 和它的密钥。")),
       !at && s.id === "openai" && h("p", { class: "muted small" }, t("地址一般以 /v1 结尾，例如"), " ", h("span", { class: "mono" }, "https://api.openai.com/v1")),
       h("div", { class: "line" }, h("span", null, t("密钥")), h("span", null, key ? t("填好了，插件看不到它") : s.keyless ? t("没有填，自己电脑上的不用") : t("没有填")), h("button", { type: "button", class: "ghost", onclick: () => this.fill(s.secret) }, key ? t("改…") : t("去填…"))),
       !key && s.id === "claude" && h("p", { class: "muted small" }, t("在 platform.claude.com 创建 API 密钥，按用量计费。")),
       !key && s.id === "gemini" && h("p", { class: "muted small" }, t("在 aistudio.google.com 创建 API 密钥。")),
     );
+  }
+
+  /** Says where questions go, as far as it is known here: the program at the address may hand them on,
+   *  and with Ollama's cloud models it does. */
+  async says() {
+    const at = await goesTo(this.by, this.facts);
+    if (!at?.host || !this.where) return void this.where?.replaceChildren();
+    this.where.textContent = at.cloud
+      ? t("选的是云端的模型：问题和文件名由 Ollama 转给 ollama.com。")
+      : { loopback: t("SpaceKnife 只把问题和文件名发给这台电脑上的这个程序；它自己会不会再发出去，看它的设置。"), lan: t("在你的局域网里，问题和文件名会发到那台设备。"), public: t("问题、工具查到的文件名、路径、大小和时间会发到这里。") }[at.reach];
   }
 
   async fill(id) {
@@ -159,7 +194,7 @@ export class Settings {
       !problem && !all.length && h("p", { class: "muted" }, by.service === "ollama" ? t("Ollama 里还没有模型。在下面下载一个。") : t("它没有列出模型，直接写名字。")),
       (all.length > 6 || problem || by.service !== "ollama") && box,
       rows,
-      h("div", { class: "row" }, h("button", { type: "button", class: "ghost", onclick: () => this.test() }, t("测试连接")), h("span", { class: "muted small" }, t("会让模型答一个字"))),
+      h("div", { class: "row" }, this.tester(), h("span", { class: "muted small" }, t("会让模型答一个字，最多写 {n} 词元", { n: count(ONE_WORD) }))),
       this.result,
     );
   }
@@ -169,13 +204,29 @@ export class Settings {
     return h("div", { class: "problem" }, h("p", { class: "strong" }, icon("warning", 14), e.title), e.help && h("p", null, e.help), whoSaid(p) && h("p", { class: "said" }, whoSaid(p)));
   }
 
+  /** The button of the test: stops it while it runs. */
+  tester() {
+    const b = h("button", { type: "button", class: "ghost", onclick: () => (this.testing ? this.testing.abort() : void this.test(b)) }, t("测试连接"));
+    return b;
+  }
+
   /** Tries what an answer needs, step by step, and says how each went. */
-  async test() {
+  async test(button) {
     const { by } = this;
+    const stop = (this.testing = new AbortController());
+    button.textContent = t("停下");
+    try {
+      await this.tried(by, AbortSignal.any([stop.signal, AbortSignal.timeout(10 * 60_000)]), stop.signal);
+    } finally {
+      if (this.testing === stop) this.testing = null;
+      button.textContent = t("测试连接");
+    }
+  }
+
+  async tried(by, signal, stopped) {
     const s = SERVICES[by.service];
     const say = (ok, text) => this.result.append(h("p", { class: ok ? "ok" : "bad" }, icon(ok ? "check" : "warning", 14), text));
     fill(this.result, h("p", { class: "muted" }, t("在试…")));
-    const signal = AbortSignal.timeout(10 * 60_000);
     try {
       const found = await list(by.service, { signal }).catch((e) => {
         // no list is no reason not to answer
@@ -191,11 +242,13 @@ export class Settings {
       const answer = answerMessage(by);
       const began = performance.now();
       const { ask } = limitOf(by, facts);
-      await s.chat({ endpoint: s.endpoint, model: by.model, system: "Answer with the single word OK.", messages: [{ id: newId(), role: "user", at: Date.now(), text: "OK?" }], tools: [], options: { ...config.options(by), temperature: null }, facts, context: ask, answer, quirks: config.of(by).quirks, signal, changed: () => undefined });
-      if (!textOf(answer).trim() && !answer.parts.length) throw new Problem("bad_answer");
+      await s.chat({ endpoint: s.endpoint, model: by.model, system: "Answer with the single word OK.", messages: [{ id: newId(), role: "user", at: Date.now(), text: "OK?" }], tools: [], options: { ...config.options(by), temperature: null, think: least(by, facts), most: ONE_WORD }, facts, context: ask, answer, quirks: config.of(by).quirks, signal, changed: () => undefined });
+      // (one that thinks may have used up its few tokens before it came to a word)
+      if (!textOf(answer).trim() && !answer.parts.length && answer.stop !== "length") throw new Problem("bad_answer");
       say(true, t("模型回答了，用了 {n} 秒", { n: ((performance.now() - began) / 1000).toFixed(1) }));
       if (by.service === "ollama") await this.ollama();
     } catch (e) {
+      if (stopped.aborted) return void this.result.append(h("p", { class: "muted" }, t("停下了")));
       const p = netProblem(e);
       if (this.result.querySelector(".muted")) fill(this.result);
       this.result.append(this.problem(p instanceof Problem ? p : new Problem(e.name === "TimeoutError" ? "timeout" : "bug", String(e.message ?? e))));
@@ -206,8 +259,12 @@ export class Settings {
 
   async optionsOf() {
     const { by } = this;
+    this.facts = null;
+    void this.says();
     if (!by.model) return void fill(this.options);
     const facts = await factsOf(by).catch(() => null);
+    this.facts = facts;
+    void this.says();
     if (!facts || config.key(by) !== config.key(this.by)) return void fill(this.options);
     const o = config.options(by);
     const set = async (patch) => {
@@ -262,7 +319,7 @@ export class Settings {
   async ollama() {
     const at = "ollama";
     if (this.failed) return void fill(this.local);
-    const [version, loaded] = await Promise.all([ollama.version(at).catch(() => ""), ollama.loaded(at).catch(() => [])]);
+    const [version, loaded, place] = await Promise.all([ollama.version(at).catch(() => ""), ollama.loaded(at).catch(() => []), sk.endpoints.get(at)]);
     if (config.settings.service !== "ollama") return void fill(this.local);
     const all = listed.ollama ?? [];
     const here = all.filter((m) => !m.remote);
@@ -287,7 +344,7 @@ export class Settings {
               return h(
                 "li",
                 null,
-                h("div", { class: "line" }, h("span", { class: "strong" }, m.id), h("button", { type: "button", class: "ghost", onclick: () => free(m.id) }, m.vram ? t("释放显存") : t("释放内存"))),
+                h("div", { class: "line" }, h("span", { class: "strong" }, m.id), h("button", { type: "button", class: "ghost", title: t("别的程序也在用它的话，下次要重新载入"), onclick: () => free(m.id) }, m.vram ? t("释放显存") : t("释放内存"))),
                 h("p", { class: "muted small" }, [t("占 {n}", { n: size(m.size) }), part >= 0.99 ? t("全在显存里") : part > 0 ? t("{n}% 在显存里", { n: Math.round(part * 100) }) : t("全在内存里"), m.context && t("上下文 {n}", { n: short(m.context) }), m.until && (m.until - Date.now() > 365 * 864e5 ? t("一直留着") : t("{time} 释放", { time: new Date(m.until).toLocaleTimeString(undefined, { timeStyle: "short" }) }))].filter(Boolean).join(" · ")),
                 part < 0.99 && h("p", { class: "note" }, t("有一部分在内存里，由处理器算，会慢很多。换小一点的模型，或者把上下文设短一些，能全放进显存就快了。")),
               );
@@ -295,30 +352,26 @@ export class Settings {
           )
         : h("p", { class: "muted" }, t("现在没有。提问时 Ollama 自己载入。")),
       h("h4", null, t("磁盘上的")),
-      h("p", { class: "muted small" }, t("{n} 个模型，共 {size}。", { n: here.length, size: size(here.reduce((n, m) => n + m.size, 0)) }), here.length ? ` ${t("要删掉哪个，在终端里运行：")}` : ""),
-      here.length > 0 && h("details", null, h("summary", null, t("各占多少，怎么删")), h("ul", { class: "disk" }, [...here].sort((a, b) => b.size - a.size).map((m) => h("li", null, h("span", { class: "mono" }, size(m.size)), h("code", null, `ollama rm ${m.id}`))))),
-      this.download(),
+      h("p", { class: "muted small" }, t("{n} 个模型，共 {size}。", { n: here.length, size: size(here.reduce((n, m) => n + m.size, 0)) }), here.length ? ` ${place?.reach === "loopback" ? t("要删掉哪个，在终端里运行下面的命令。") : t("要删掉哪个，到运行 Ollama 的那台电脑上，在终端里运行下面的命令。")}` : ""),
+      here.length > 0 && h("details", null, h("summary", null, t("各占多少，怎么删")), h("ul", { class: "disk" }, [...here].sort((a, b) => b.size - a.size).map((m) => h("li", null, h("span", { class: "mono" }, size(m.size)), PLAIN.test(m.id) ? h("code", null, `ollama rm ${m.id}`) : h("span", { class: "muted" }, t("{name}：名字里有特别的字符，不写命令", { name: visible(m.id) })))))),
+      h("div", null, h("h4", null, t("下载模型")), this.getting),
     );
   }
 
   /** Downloading a model: the user writes its name, sees how large it is, and says yes. */
-  download() {
-    const box = h("div");
-    const start = (name = "") => {
-      const input = h("input", { class: "field", type: "text", value: name, spellcheck: "false", placeholder: "qwen3:8b", "aria-label": t("模型的名字") });
-      const go = () => {
-        const n = input.value.trim();
-        if (/^[\w.\-/:]{1,200}$/.test(n)) this.ask(box, n, start);
-        else input.focus();
-      };
-      input.addEventListener("keydown", (e) => e.key === "Enter" && !e.isComposing && (e.preventDefault(), go()));
-      fill(box, h("div", { class: "row" }, input, h("button", { type: "button", class: "ghost", onclick: go }, t("下载…"))), h("p", { class: "muted small" }, t("名字和大小在 ollama.com/library 上查。选标着 tools 的，才会自己查扫描。")));
+  startDownload(name = "", said = null) {
+    const input = h("input", { class: "field", type: "text", value: name, spellcheck: "false", placeholder: "qwen3:8b", "aria-label": t("模型的名字") });
+    const go = () => {
+      const n = input.value.trim();
+      if (/^[\w.\-/:]{1,200}$/.test(n)) void this.ask(n);
+      else input.focus();
     };
-    start();
-    return h("div", null, h("h4", null, t("下载模型")), box);
+    input.addEventListener("keydown", (e) => e.key === "Enter" && !e.isComposing && (e.preventDefault(), go()));
+    fill(this.getting, said, h("div", { class: "row" }, input, h("button", { type: "button", class: "ghost", onclick: go }, t("下载…"))), h("p", { class: "muted small" }, t("名字和大小在 ollama.com/library 上查。选标着 tools 的，才会自己查扫描。")));
   }
 
-  async ask(box, name, start) {
+  async ask(name) {
+    const box = this.getting;
     fill(box, h("p", { class: "muted", role: "status" }, t("在看它有多大…")));
     let size_ = null;
     try {
@@ -326,8 +379,7 @@ export class Settings {
     } catch (e) {
       const p = netProblem(e);
       if (p.kind === "model" || p.status === 404) {
-        start(name);
-        return void box.prepend(h("p", { class: "note", role: "alert" }, t("Ollama 的模型库里没有 {name}。看一下名字和冒号后面的部分。", { name })));
+        return this.startDownload(name, h("p", { class: "note", role: "alert" }, t("Ollama 的模型库里没有 {name}。看一下名字和冒号后面的部分。", { name })));
       }
       // it can't be asked: said below, and the user goes and looks
     }
@@ -340,17 +392,19 @@ export class Settings {
         size_
           ? h("p", null, t("要下载 {size}，之后一直占着这么多磁盘，直到你删掉它。随时可以停。", { size: size(size_) }))
           : h("p", null, t("查不到它有多大。模型常有几 GB 到几十 GB，下载后一直占着磁盘，直到你删掉它。先在 ollama.com/library 上看清大小；开始以后这里会写出总大小，随时可以停。")),
-        h("div", { class: "row" }, h("button", { type: "button", class: "primary", onclick: () => this.pull(box, name, start) }, t("开始下载")), h("button", { type: "button", class: "ghost", onclick: () => start(name) }, t("取消"))),
+        h("div", { class: "row" }, h("button", { type: "button", class: "primary", onclick: () => this.pull(name) }, t("开始下载")), h("button", { type: "button", class: "ghost", onclick: () => this.startDownload(name) }, t("取消"))),
       ),
     );
     box.querySelector(".ghost").focus();
   }
 
-  async pull(box, name, start) {
+  async pull(name) {
     const stop = new AbortController();
+    this.pulling = name;
+    this.on.pulling();
     const bar = h("span", { style: "width:0" });
     const words = h("p", { class: "muted small", role: "status" }, t("在准备…"));
-    fill(box, h("div", { class: "card" }, h("p", { class: "strong" }, t("在下载 {name}", { name })), h("span", { class: "bar wide" }, bar), words, h("div", { class: "row" }, h("button", { type: "button", class: "ghost", onclick: () => stop.abort() }, t("停下")))));
+    fill(this.getting, h("div", { class: "card" }, h("p", { class: "strong" }, t("在下载 {name}", { name })), h("span", { class: "bar wide" }, bar), words, h("div", { class: "row" }, h("button", { type: "button", class: "ghost", onclick: () => stop.abort() }, t("停下")))));
     let drawn = 0;
     try {
       await ollama.pull("ollama", name, {
@@ -363,20 +417,24 @@ export class Settings {
         },
       });
       sk.toast(t("{name} 下载好了", { name })).catch(() => undefined);
-      await this.refresh();
+      this.startDownload("", h("p", { class: "note" }, t("{name} 下载好了", { name })));
+      this.pulling = "";
+      if (config.settings.service === "ollama" && this.model) await this.refresh();
     } catch (e) {
-      start(name);
       const p = netProblem(e);
-      box.prepend(stop.signal.aborted ? h("p", { class: "note" }, t("停下了。下载了一部分的留在 Ollama 里，再下载同一个会接着下。")) : this.problem(p instanceof Problem ? p : new Problem("bug", String(e.message ?? e))));
+      this.startDownload(name, stop.signal.aborted ? h("p", { class: "note" }, t("停下了。下载了一部分的留在 Ollama 里，再下载同一个会接着下。")) : this.problem(p instanceof Problem ? p : new Problem("bug", String(e.message ?? e))));
+    } finally {
+      this.pulling = "";
+      this.on.pulling();
     }
   }
 
   // ------------------------------------------------------------------ the rest
 
   other() {
-    const extra = h("textarea", { class: "field", rows: "3", maxlength: "4000", "aria-label": t("附加说明"), placeholder: t("例如：我是摄影师，D:\\照片 里的原片不能动。"), value: config.settings.extra, onchange: () => config.set({ extra: extra.value }) });
+    const extra = h("textarea", { class: "field", rows: "3", maxlength: "4000", "aria-label": t("附加说明"), placeholder: t("例如：我是摄影师，照片大多是原片。比较几项的时候用表格。"), value: config.settings.extra, onchange: () => config.set({ extra: extra.value }) });
     const first = h("input", { type: "checkbox", checked: config.settings.askFirst, onchange: () => config.set({ askFirst: first.checked }) });
-    return h("section", null, h("h3", null, t("附加说明")), h("p", { class: "muted small" }, t("每次提问都带上，告诉模型你的情况和习惯。")), extra, h("label", { class: "check" }, first, h("span", null, t("模型要往删除篮里放东西时，先问我"))));
+    return h("section", null, h("h3", null, t("附加说明")), h("p", { class: "muted small" }, t("每次提问都带上，告诉模型你的情况和习惯。它只是一句话，不能保护文件：模型可能不照做。")), extra, h("label", { class: "check" }, first, h("span", null, t("模型要往删除篮里放东西时，先问我"))));
   }
 
   data() {
@@ -384,7 +442,7 @@ export class Settings {
       "section",
       null,
       h("h3", null, t("数据")),
-      h("p", null, t("发给模型的：你的问题、提问时在看的文件夹和选中的项、工具查到的文件名、路径、大小和时间，还有这个对话前面的内容。不发文件的内容。")),
+      h("p", null, t("发给模型的：你的问题；提问时在看的文件夹、选中的项和过滤式；工具查到的文件名、路径、大小和时间，可能还有这台电脑有哪些盘、以前的扫描、删除篮里有什么（包括你自己放的）；这个对话前面的内容；你写的附加说明。不发文件的内容。")),
       h("p", null, t("存在这台电脑上的：{chats}，占 {size}。密钥由 SpaceKnife 保管，插件看不到；它在程序的设置页写明存在哪。", { chats: howMany(), size: size(chats.bytes()) })),
       h("p", { class: "muted small" }, t("AI 会出错，文件名里也可能有人写了骗它的话。它给的是建议，删不删由你决定，删之前自己看一眼。")),
       chats.list.length > 0 && sureButton(t("清空全部对话…"), { text: t("全部删掉？找不回来。"), yes: t("清空"), no: t("取消") }, () => this.on.cleared()),
