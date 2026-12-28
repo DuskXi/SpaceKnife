@@ -98,6 +98,9 @@ pub struct Record {
     /// paths are given to it with the user's folder as `~`
     #[serde(default = "yes")]
     pub hide_home: bool,
+    /// the author's addresses the user ticked, by the endpoint's id; one that isn't here is not used
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub addresses: BTreeMap<String, bool>,
     /// Unix seconds
     #[serde(default)]
     pub installed_at: i64,
@@ -318,6 +321,7 @@ mod tests {
             secrets: BTreeMap::new(),
             settings: BTreeMap::new(),
             seen: BTreeSet::new(),
+            addresses: BTreeMap::new(),
             extra: Map::new(),
         }
     }

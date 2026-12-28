@@ -620,6 +620,14 @@ struct Fetch {
     body: String,
 }
 
+/// The user has not typed this address, or not ticked it, or not any more.
+pub fn no_address<T>() -> Result<T, CallError> {
+    error(
+        "NOT_CONFIGURED",
+        "the user has not entered or ticked this address",
+    )
+}
+
 /// A key of the plugin's that the user typed; None: it isn't there any more, or they don't want to
 /// type the passphrase it is encrypted with. That is asked for once.
 async fn key(
@@ -680,10 +688,7 @@ async fn fetch(
         );
     }
     let Some((address, reach)) = p.address(&a.endpoint) else {
-        return error(
-            "NOT_CONFIGURED",
-            "the user has not entered this address yet",
-        );
+        return no_address();
     };
     let Ok(_slot) = view.requests.clone().try_acquire_owned() else {
         return error("BUSY", format!("at most {REQUESTS} requests at once"));

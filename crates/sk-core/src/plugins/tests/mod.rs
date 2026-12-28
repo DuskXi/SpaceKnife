@@ -115,6 +115,8 @@ impl Bench {
 fn yes(names: &[&str]) -> Consent {
     Consent {
         permissions: names.iter().map(|n| ((*n).to_owned(), true)).collect(),
+        // the author's address in PAGE and HELPER
+        addresses: BTreeMap::from([("m".to_owned(), true)]),
         hide_home: true,
         keep_data: false,
         seen: BTreeSet::new(),
@@ -601,6 +603,87 @@ fn going_back_gives_nothing_back() {
     b.p.rollback(id).unwrap();
     let p = b.p.get(id).unwrap();
     assert!(p.works() && p.record.version == "1.1.0");
+}
+
+/// Each of the author's addresses has a tick of its own: without it nothing goes there.
+#[test]
+fn addresses_one_by_one() {
+    let b = bench();
+    let text = PAGE.to_owned()
+        + "[[endpoints]]\nid = \"o\"\ntitle = \"另一家\"\nurl = \"https://other.example.com\"\noptional = true\n\
+           [[endpoints]]\nid = \"t\"\ntitle = \"自己的\"\nsuggest = \"http://127.0.0.1:11434\"\n\
+           [[secrets]]\nid = \"k\"\ntitle = \"密钥\"\nendpoint = \"o\"\nheader = \"X-Key\"\n";
+    let look = b.look(&page_files(&text)).unwrap();
+    assert_eq!(look.problems, Vec::<String>::new());
+    // in the dialog: what is ticked beforehand, and what has to be ticked
+    let said = |m: &Manifest, p: Option<&Installed>| {
+        let c = Content::default();
+        let lines = match p {
+            Some(p) => p.notices(),
+            None => explain::notices(m, &c, &Source::File, |_| true, explain::fixed_addresses(m)),
+        };
+        lines
+            .into_iter()
+            .map(|l| l.text)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let all = said(&look.manifest, None);
+    assert!(
+        all.contains("只到：api.example.com、你填的地址「自己的」。")
+            && all.contains("没有勾上就到不了的：other.example.com。"),
+        "{all}"
+    );
+    // one that isn't named is not agreed to
+    b.p.install(
+        &look.id,
+        &Consent {
+            addresses: BTreeMap::new(),
+            ..yes(&["net"])
+        },
+    )
+    .unwrap();
+    let id = "lenny.page";
+    let now = || b.p.get(id).unwrap();
+    let to = |e: &str| now().address(e).map(|a| a.0.host);
+    assert_eq!((to("m"), to("o"), to("t")), (None, None, None));
+    assert!(
+        said(&look.manifest, Some(&now())).contains("到不了的：api.example.com、other.example.com")
+    );
+    b.p.allow_address(id, "o", true).unwrap();
+    assert_eq!(
+        (to("m"), to("o").as_deref()),
+        (None, Some("other.example.com"))
+    );
+    // (the user's own is not one to tick, and one that isn't there neither)
+    for no in ["t", "x"] {
+        b.p.allow_address(id, no, true).unwrap_err();
+    }
+    // a key is for the address, ticked or not
+    b.p.set_secret(id, "k", Some("sk-1")).unwrap();
+    b.p.allow_address(id, "o", false).unwrap();
+    assert_eq!((to("o"), now().secret("k")), (None, KeyState::Ready));
+    let all = said(&look.manifest, Some(&now()));
+    assert!(!all.contains("只到：api"), "{all}");
+
+    // an update knows what was ticked; going back gives nothing back
+    b.p.allow_address(id, "m", true).unwrap();
+    let keep = Consent {
+        keep_data: true,
+        ..yes(&["net"])
+    };
+    let next = b
+        .look(&page_files(&text.replace("1.0.0", "1.1.0")))
+        .unwrap();
+    assert_eq!(
+        next.replaces.as_ref().unwrap().addresses,
+        BTreeMap::from([("m".into(), true), ("o".into(), false)])
+    );
+    b.p.install(&next.id, &keep).unwrap();
+    assert!(to("m").is_some() && to("o").is_none());
+    b.p.allow_address(id, "m", false).unwrap();
+    b.p.rollback(id).unwrap();
+    assert_eq!((now().record.version.as_str(), to("m")), ("1.0.0", None));
 }
 
 #[test]

@@ -940,6 +940,60 @@ fn text_of(parts: &[Value]) -> String {
     parts.iter().filter_map(|p| p["text"].as_str()).collect()
 }
 
+/// One of the author's addresses that isn't ticked is one the plugin has not: nothing is looked up or
+/// connected to; unticked meanwhile, the request that is under way ends.
+#[tokio::test]
+async fn an_address_that_is_not_ticked() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&["net"], &["net"]).await;
+    // (an address no name server has: getting as far as asking for it is another error)
+    let fixed = "[[endpoints]]\nid = \"far\"\ntitle = \"远处\"\nurl = \"https://far.invalid/v1\"\n";
+    let text = manifest(&["net"]).replacen("[[endpoints]]", &format!("{fixed}[[endpoints]]"), 1);
+    install(&p.c, &text, &["net"]).await;
+    let get = |to: &str, path: &str| json!({"endpoint": to, "path": path});
+    p.srv.shutdown();
+    p = Page::again().await;
+    let ticked = |l: &Value| {
+        l["plugins"][0]["endpoints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["id"] == "far")
+            .unwrap()["allowed"]
+            .clone()
+    };
+    let l = p.c.ok("plugin.list", json!({})).await;
+    assert_eq!(ticked(&l), false);
+    assert_eq!(
+        p.call("net.fetch", get("far", "a")).await,
+        Err("NOT_CONFIGURED".into())
+    );
+    assert_eq!(
+        p.call("endpoints.get", json!({"id": "far"})).await,
+        Ok(Value::Null)
+    );
+    let tick = |on: bool| json!({"id": "lenny.page", "endpoint": "far", "allowed": on});
+    let l = p.c.ok("plugin.endpoint", tick(true)).await;
+    assert_eq!(ticked(&l["list"]), true);
+    let id = p.begin("net.fetch", get("far", "a"));
+    let e = p.over(id).await.1.unwrap_err();
+    assert!(e.starts_with("NET_"), "{e}");
+    assert_eq!(
+        p.call("endpoints.get", json!({"id": "far"})).await,
+        Ok(json!({"host": "far.invalid", "reach": "public"}))
+    );
+
+    // the user takes theirs away while an answer is still coming
+    let w = web().await;
+    endpoint(&p.c, "model", &format!("http://127.0.0.1:{}/v1", w.port)).await;
+    let id = p.begin("net.fetch", get("model", "endless"));
+    let first = p.next(id).await;
+    assert!(first.get("part").is_some(), "{first}");
+    endpoint(&p.c, "model", "").await;
+    assert_eq!(p.over(id).await.1, Err("NOT_CONFIGURED".into()));
+    p.end().await;
+}
+
 /// The keys are encrypted with a passphrase: asked for with the first request after a start, once,
 /// by the program and not the page; one that isn't typed is as good as no key.
 #[tokio::test]

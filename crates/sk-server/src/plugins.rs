@@ -111,8 +111,8 @@ pub struct View {
     hung: AtomicBool,
     /// the tools, for this view: the scans it opens are its own to close
     toolbox: Toolbox,
-    /// calls under way, by the page's number: what stops them, and the permission they need
-    calls: Mutex<HashMap<u64, (AbortHandle, Option<Permission>)>>,
+    /// calls under way, by the page's number
+    calls: Mutex<HashMap<u64, Under>>,
     requests: Arc<Semaphore>,
     store: Mutex<Option<Storage>>,
     /// the text of a file it is about to save
@@ -125,6 +125,15 @@ pub struct View {
     /// the user didn't want to type the passphrase for it: not asked again while it is open
     pub no_passphrase: AtomicBool,
     answers: Mutex<HashMap<u64, oneshot::Sender<Option<String>>>>,
+}
+
+/// A call under way.
+struct Under {
+    stop: AbortHandle,
+    /// what it needs
+    need: Option<Permission>,
+    /// where its request goes: an endpoint's id
+    to: Option<String>,
 }
 
 impl View {
@@ -450,8 +459,8 @@ impl PluginHost {
         };
         v.ended.store(true, Ordering::Release);
         *v.out.lock() = None;
-        for (_, (stop, _)) in v.calls.lock().drain() {
-            stop.abort();
+        for (_, c) in v.calls.lock().drain() {
+            c.stop.abort();
         }
         v.answers.lock().clear();
         v.toolbox.close();
@@ -512,16 +521,18 @@ impl PluginHost {
                 continue;
             };
             let mut stopped = Vec::new();
-            v.calls.lock().retain(|id, (stop, need)| {
-                let keep = need.is_none_or(|n| api::allows(&p, n));
-                if !keep {
-                    stop.abort();
-                    stopped.extend(need.map(|n| (*id, n)));
-                }
-                keep
+            v.calls.lock().retain(|id, c| {
+                let why = match (c.need, &c.to) {
+                    (Some(n), _) if !api::allows(&p, n) => api::denied(n),
+                    (_, Some(to)) if p.address(to).is_none() => api::no_address(),
+                    _ => return true,
+                };
+                c.stop.abort();
+                stopped.push((*id, why));
+                false
             });
-            for (id, need) in stopped {
-                v.send(&answer(id, api::denied(need)));
+            for (id, why) in stopped {
+                v.send(&answer(id, why));
             }
             v.send(&json!({ "event": "settings", "data": p.settings() }));
             v.send(&json!({ "event": "context", "data": api::context(server, &v, &p) }));
@@ -609,8 +620,8 @@ impl PluginHost {
             return;
         }
         if let Some(id) = m.cancel {
-            if let Some((stop, _)) = v.calls.lock().remove(&id) {
-                stop.abort();
+            if let Some(c) = v.calls.lock().remove(&id) {
+                c.stop.abort();
             }
             return;
         }
@@ -661,6 +672,7 @@ impl PluginHost {
             return;
         }
         let need = api::needs(&call, &args);
+        let to = (call == "net.fetch").then(|| args["endpoint"].as_str().map(str::to_owned));
         let (s, view) = (server.clone(), v.clone());
         let task = server.rt.spawn(async move {
             let done = api::call(&s, &view, id, &call, args).await;
@@ -670,7 +682,12 @@ impl PluginHost {
             }
         });
         // under the lock the task takes at its end: it can't be over before it is in the list
-        calls.insert(id, (task.abort_handle(), need));
+        let under = Under {
+            stop: task.abort_handle(),
+            need,
+            to: to.flatten(),
+        };
+        calls.insert(id, under);
     }
 
     /// Asks the page every few seconds whether it still answers; the interface says when it

@@ -99,27 +99,46 @@ pub fn notices(
         );
         let net = may(Permission::Net);
         if net {
-            let to: Vec<String> = m
-                .endpoints
-                .iter()
-                .map(|e| match address(&e.id) {
+            let (mut to, mut off) = (Vec::new(), Vec::new());
+            for e in &m.endpoints {
+                match address(&e.id) {
                     Some((a, Reach::Loopback)) => {
-                        tr!("{host}（在这台电脑上）", host = a.authority())
+                        to.push(tr!("{host}（在这台电脑上）", host = a.authority()));
                     }
-                    Some((a, Reach::Lan)) => tr!("{host}（在局域网里）", host = a.authority()),
-                    Some((a, Reach::Public)) => a.authority(),
-                    None => tr!("你填的地址「{title}」", title = e.title.shown()),
-                })
-                .collect();
-            add(
-                NoticeKind::Send,
-                tr!("它会联网，只到：{hosts}。", hosts = to.join(t("、"))),
-                if sees {
-                    t("上面这些都可能被发过去。").to_owned()
-                } else {
-                    none()
-                },
-            );
+                    Some((a, Reach::Lan)) => {
+                        to.push(tr!("{host}（在局域网里）", host = a.authority()));
+                    }
+                    Some((a, Reach::Public)) => to.push(a.authority()),
+                    None if e.url.is_empty() => {
+                        to.push(tr!("你填的地址「{title}」", title = e.title.shown()));
+                    }
+                    None => off.extend(Address::parse(&e.url).map(|a| a.authority())),
+                }
+            }
+            if to.is_empty() {
+                add(
+                    NoticeKind::Send,
+                    t("它要联网，现在一个地址都没有勾上，哪里都到不了。").to_owned(),
+                    none(),
+                );
+            } else {
+                add(
+                    NoticeKind::Send,
+                    tr!("它会联网，只到：{hosts}。", hosts = to.join(t("、"))),
+                    if sees {
+                        t("上面这些都可能被发过去。").to_owned()
+                    } else {
+                        none()
+                    },
+                );
+            }
+            if !off.is_empty() {
+                add(
+                    NoticeKind::Send,
+                    tr!("没有勾上就到不了的：{hosts}。", hosts = off.join(t("、"))),
+                    none(),
+                );
+            }
             let own: Vec<&str> = m
                 .endpoints
                 .iter()
@@ -423,7 +442,10 @@ pub fn content_line(c: &Content) -> String {
 /// The addresses of a plugin that isn't installed yet: those the author fixed.
 pub fn fixed_addresses(m: &Manifest) -> impl Fn(&str) -> Option<(Address, Reach)> + '_ {
     |id| {
-        let e = m.endpoint(id).filter(|e| !e.url.is_empty())?;
+        // (one that isn't ticked beforehand is among those that take a tick)
+        let e = m
+            .endpoint(id)
+            .filter(|e| !e.url.is_empty() && !e.optional)?;
         Some((Address::parse(&e.url).ok()?, Reach::Public))
     }
 }

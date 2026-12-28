@@ -4,6 +4,8 @@
 <script lang="ts">
 export interface PluginConsent {
   permissions: Record<string, boolean>;
+  /** the author's addresses, by the endpoint's id */
+  addresses: Record<string, boolean>;
   hide_home: boolean;
   keep_data: boolean;
   /** the marks of the advisories shown here */
@@ -24,6 +26,7 @@ const emit = defineEmits<{ install: [PluginConsent]; version: [string]; close: [
 
 const p = computed(() => props.preview.plugin);
 const allowed = reactive<Record<string, boolean>>(Object.fromEntries(props.preview.plugin.permissions.map((x) => [x.name, x.allowed])));
+const ticked = reactive<Record<string, boolean>>(Object.fromEntries(props.preview.plugin.endpoints.map((e) => [e.id, e.allowed])));
 const hideHome = ref(props.preview.plugin.hide_home);
 const keepData = ref(false);
 const seesPaths = computed(() => p.value.permissions.some((x) => x.shows));
@@ -45,7 +48,7 @@ const title = computed(() => {
 const cancel = ref<HTMLButtonElement | null>(null);
 onMounted(() => cancel.value?.focus());
 
-const install = () => emit("install", { permissions: { ...allowed }, hide_home: hideHome.value, keep_data: keepData.value, seen: marksOf(p.value.advisories) });
+const install = () => emit("install", { permissions: { ...allowed }, addresses: { ...ticked }, hide_home: hideHome.value, keep_data: keepData.value, seen: marksOf(p.value.advisories) });
 </script>
 
 <template>
@@ -94,6 +97,16 @@ const install = () => emit("install", { permissions: { ...allowed }, hide_home: 
                 <span class="muted small">{{ t("插件作者的说法：{why}", { why: x.why }) }}</span>
               </span>
             </label>
+            <fieldset v-if="p.endpoints.length" class="plugin-addresses" :disabled="!allowed.net">
+              <legend class="small">{{ t("联网只到勾上的地址，以后在插件页也能改") }}</legend>
+              <label v-for="e in p.endpoints" :key="e.id" class="plugin-permission">
+                <input v-model="ticked[e.id]" type="checkbox" />
+                <span>
+                  {{ e.title }}<span v-if="e.new" class="set-badge warn">{{ t("新增") }}</span>
+                  <span class="muted small mono">{{ e.url }}</span>
+                </span>
+              </label>
+            </fieldset>
           </template>
           <label v-if="seesPaths" class="plugin-permission">
             <input v-model="hideHome" type="checkbox" />

@@ -20,7 +20,7 @@ const plugin = (p: Partial<PluginInfo> = {}) =>
   ({
     id: "lenny.page",
     code: true,
-    endpoints: [{ id: "model", title: "模型", url: "", placeholder: "", fixed: false, reach: "" }],
+    endpoints: [{ id: "model", title: "模型", url: "", placeholder: "", fixed: false, reach: "", allowed: true, new: false, suggest: "" }],
     secrets: [{ id: "key", title: "密钥", endpoint: "model", set: false, other_address: false, kept: "", gone: false }],
     settings: [{ key: "n", title: "个数", description: "", kind: "number", value: 3, min: 1, max: 9, options: [] }],
     ...p,
@@ -40,9 +40,9 @@ describe("PluginFields", () => {
     sent.answers["plugin.endpoint"] = { accepted: false, ask_lan: true, problem: "", list: { plugins: [] } };
     await button(w, "使用这个地址").trigger("click");
     await flushPromises();
-    expect(sent.calls).toEqual([["plugin.endpoint", { id: "lenny.page", endpoint: "model", url: "http://192.168.1.2:11434", lan: false }]]);
+    expect(sent.calls).toEqual([["plugin.endpoint", { id: "lenny.page", endpoint: "model", url: "http://192.168.1.2:11434", allowed: null, lan: false }]]);
     expect(w.text()).toContain("明文");
-    const list = { plugins: [plugin({ endpoints: [{ id: "model", title: "模型", url: "http://192.168.1.2:11434", placeholder: "", fixed: false, reach: "lan" }] })] };
+    const list = { plugins: [plugin({ endpoints: [{ id: "model", title: "模型", url: "http://192.168.1.2:11434", placeholder: "", fixed: false, reach: "lan", allowed: true, new: false, suggest: "" }] })] };
     sent.answers["plugin.endpoint"] = { accepted: true, ask_lan: false, problem: "", list };
     await button(w, "就用它").trigger("click");
     await flushPromises();
@@ -76,5 +76,20 @@ describe("PluginFields", () => {
     await w.find("input[type=number]").setValue("50");
     await flushPromises();
     expect(sent.calls).toEqual([["plugin.setting", { id: "lenny.page", key: "n", value: 9 }]]);
+  });
+
+  it("switches one of the author's addresses, and offers one on this computer", async () => {
+    const base = { title: "x", placeholder: "", reach: "", new: false };
+    const w = page({ endpoints: [{ ...base, id: "far", url: "https://far.example", fixed: true, allowed: false, suggest: "" }, { ...base, id: "near", url: "", fixed: false, allowed: false, suggest: "http://127.0.0.1:11434" }] });
+    expect(w.text()).toContain("没有勾上，插件到不了这里");
+    sent.answers["plugin.endpoint"] = { accepted: true, ask_lan: false, problem: "", list: { plugins: [] } };
+    await w.find('[role="switch"]').trigger("click");
+    await flushPromises();
+    expect(sent.calls.at(-1)).toEqual(["plugin.endpoint", { id: "lenny.page", endpoint: "far", url: "", allowed: true, lan: false }]);
+    // nothing is filled in by itself
+    expect(w.find<HTMLInputElement>("input[type=url]").element.value).toBe("");
+    await button(w, "用 http://127.0.0.1:11434").trigger("click");
+    await flushPromises();
+    expect(sent.calls.at(-1)).toEqual(["plugin.endpoint", { id: "lenny.page", endpoint: "near", url: "http://127.0.0.1:11434", allowed: null, lan: false }]);
   });
 });

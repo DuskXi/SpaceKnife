@@ -27,7 +27,7 @@ async function endpoint(e: PluginEndpoint, lan = false): Promise<void> {
   problem[e.id] = "";
   askLan.value = "";
   try {
-    const r = await call("plugin.endpoint", { id: props.plugin.id, endpoint: e.id, url: url[e.id] ?? "", lan });
+    const r = await call("plugin.endpoint", { id: props.plugin.id, endpoint: e.id, url: url[e.id] ?? "", allowed: null, lan });
     problem[e.id] = r.problem;
     if (r.ask_lan) askLan.value = e.id;
     if (r.accepted) {
@@ -38,6 +38,8 @@ async function endpoint(e: PluginEndpoint, lan = false): Promise<void> {
     fail(err);
   }
 }
+
+const tick = (e: PluginEndpoint) => change(async () => (await call("plugin.endpoint", { id: props.plugin.id, endpoint: e.id, url: "", allowed: !e.allowed, lan: false })).list);
 
 async function change(run: () => Promise<PluginList>): Promise<void> {
   try {
@@ -90,11 +92,16 @@ const clock = (ms: number) => new Date(ms).toLocaleTimeString();
   <div class="plugin-fields">
     <div v-for="e in plugin.endpoints" :key="e.id" :class="['plugin-field', { wanted: wanted === e.id }]">
       <label :for="`pe-${plugin.id}-${e.id}`">{{ e.title }}<span v-if="wanted === e.id" class="set-badge warn">{{ t("插件「{name}」等你填", { name: plugin.name }) }}</span></label>
-      <span v-if="e.fixed" class="mono small">{{ e.url }}</span>
+      <span v-if="e.fixed" class="plugin-input">
+        <button :id="`pe-${plugin.id}-${e.id}`" :class="['switch', { on: e.allowed }]" role="switch" :aria-checked="e.allowed" :disabled="busy" :data-fill="e.id" @click="tick(e)"><span /></button>
+        <span :class="['mono', 'small', { muted: !e.allowed }]">{{ e.url }}</span>
+        <span v-if="!e.allowed" class="muted small">{{ t("没有勾上，插件到不了这里") }}</span>
+      </span>
       <template v-else>
         <span class="plugin-input">
           <input :id="`pe-${plugin.id}-${e.id}`" v-model="url[e.id]" class="set-text-input" type="url" spellcheck="false" :placeholder="e.placeholder || 'https://'" :data-fill="e.id" @keydown.enter="endpoint(e)" />
           <button class="ghost small" :disabled="busy || url[e.id] === e.url" @click="endpoint(e)">{{ t("使用这个地址") }}</button>
+          <button v-if="e.suggest && !e.url && !url[e.id]" class="ghost small" :disabled="busy" @click="((url[e.id] = e.suggest), endpoint(e))">{{ t("用 {url}", { url: e.suggest }) }}</button>
         </span>
         <span v-if="problem[e.id]" class="set-error">{{ problem[e.id] }}</span>
         <span v-else-if="askLan === e.id" class="plugin-ask" role="alert">
