@@ -236,6 +236,17 @@ const CASES = {
     assert.ok(ms < 500, `48 千字画一次 ${ms.toFixed(0)} 毫秒，流式时每一帧都要画一次`);
   },
 
+  async "AI-19 默认先问：没改过设置时，用户点了才放进删除篮"() {
+    fake.answer = ({ turn }) => (turn ? { text: "好" } : { calls: [stage(["C:\\data\\a"])] });
+    const p = await open("openai", { settings: { askFirst: undefined } }); // 存着的设置里没有这一项
+    p.ask("看看有什么");
+    await until(() => p.all(".card").length, "卡片");
+    assert.deepEqual(p.host.calls.filter((c) => c.name === "stage_for_deletion"), [], "没有问就放了");
+    p.click("放进去");
+    await p.idle();
+    assert.equal(p.host.calls.filter((c) => c.name === "stage_for_deletion").length, 1);
+  },
+
   // ------------------------------------------------------------------ 查过没有问题的
   async "好的：四家服务，停下就断开"() {
     fake.answer = () => ({ text: "说", endless: true });
