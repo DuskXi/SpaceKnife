@@ -6,7 +6,17 @@
     {"path": "**/snapshots/*/file_bytes", "why": "snapshot format 3 (Rust) compresses differently from format 2 (0.3.4)"},
     {"path": "steps/1/wait_scan/snapshot", "why": "the auto-snapshot folder is named by 0.3.4's root key (SHA-1 of the root's absolute path, restored in Rust: review #4), and the replayer's temporary root is not the one the golden was recorded on. The keys themselves are checked by sk-store's 0.3.4 fixture keys (tests/v034.rs) and the upgrade scenario"},
     {"path": "**/snapshots/*/path", "why": "the same folder name"},
-    {"path": "**/base/path", "why": "the same folder name, as the comparison's base"}
+    {"path": "**/base/path", "why": "the same folder name, as the comparison's base"},
+    {"path": "**/info/moved", "why": "0.3.8 by design: a comparison recognises what moved or was renamed (docs/manage.md section 3). New fields only; nothing moves in this scenario, so every number 0.3.4 gave is still compared and is the same"},
+    {"path": "steps/14/result/moved", "why": "0.3.8 by design: a comparison recognises what moved or was renamed (docs/manage.md section 3). New fields only; nothing moves in this scenario, so every number 0.3.4 gave is still compared and is the same"},
+    {"path": "**/grow_items/*/moved", "why": "the same: a new field"},
+    {"path": "**/grow_items/*/moved_in", "why": "the same: a new field"},
+    {"path": "**/grow_items/*/moved_out", "why": "the same: a new field"},
+    {"path": "**/result/move_count", "why": "the same: a new field"},
+    {"path": "**/result/moved_files", "why": "the same: a new field"},
+    {"path": "**/result/moved_in", "why": "the same: a new field"},
+    {"path": "**/result/moved_out", "why": "the same: a new field"},
+    {"path": "**/result/moves", "why": "the same: a new field"}
   ],
   "normalize": {"drop_keys": ["span_s", "daily", "days_to_full"]},
   "steps": [

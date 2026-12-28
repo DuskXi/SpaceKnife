@@ -4,6 +4,7 @@
 // along the bisector from the inner edge. The centre disc names the zoom root, or the hovered row.
 // Text is fitted once per frame or hover, then drawn every display frame.
 
+import { changeText } from "@/lib/diff";
 import { FONT_MONO, FONT_UI } from "@/lib/fonts";
 import { fmtShare } from "@/lib/format";
 import { t } from "@/lib/i18n";
@@ -80,8 +81,8 @@ function weightOf(kind: number, flags: number): number {
 }
 
 /** The size line of a row or the root: its size, or its signed change in compare views. */
-function sizeText(s: PaintSettings, size: number, delta: number | null): string {
-  return s.diffTiers && delta !== null ? s.formatDelta(delta) : s.formatSize(size);
+function sizeText(s: PaintSettings, size: number, delta: number | null, dstat: number | null | undefined): string {
+  return s.diffTiers && delta !== null ? changeText(delta, size, dstat, s.formatDelta, s.formatSize) : s.formatSize(size);
 }
 
 /** The label of a row, placed by its label bits; null when the backend gave it none. */
@@ -117,7 +118,7 @@ export function rowLabel(f: PolarFrame, row: number, s: PaintSettings, color: st
     name.dy -= half;
     const delta = f.delta ? Number(f.delta[row]) : null;
     // lit, the halo takes the contrast the size line's lighter ink has to spare: the name's colour then
-    lines.push({ text: title.line2 ?? sizeText(s, Number(f.size[row]), delta), font: `400 ${fs2}px ${FONT_MONO}`, color: sub, lit: color, dy: half + fs2 * 0.36 });
+    lines.push({ text: title.line2 ?? sizeText(s, Number(f.size[row]), delta, f.dstat?.[row]), font: `400 ${fs2}px ${FONT_MONO}`, color: sub, lit: color, dy: half + fs2 * 0.36 });
   }
   return { x: p.x, y: p.y, rot: tangentRotation(theta), align: "center", maxWidth: tangentMaxWidth(sweepOf(f, g, row), r0, r1, g.gap, dpr), lines, alpha, row, icon };
 }
@@ -141,12 +142,12 @@ export function centreLabel(f: PolarFrame, s: PaintSettings, hovered: Hit): Labe
     const title = rowTitle(f, hovered, s);
     const size = Number(f.size[hovered]);
     if (title.line1) rows.push({ text: title.line1, font: nameFont, color: CENTER.text, px: 13 });
-    rows.push({ text: title.line2 ?? sizeText(s, size, f.delta ? Number(f.delta[hovered]) : null), font: sizeFont, color: CENTER.sub, px: 11.5 });
+    rows.push({ text: title.line2 ?? sizeText(s, size, f.delta ? Number(f.delta[hovered]) : null, f.dstat?.[hovered]), font: sizeFont, color: CENTER.sub, px: 11.5 });
     rows.push({ text: t("占 {pct}", { pct: fmtShare(size, root.size) }), font: shareFont, color: CENTER.sub, px: 10.5 });
   } else {
     const title = rowTitle(f, HIT_ROOT, s);
     if (title.line1) rows.push({ text: title.line1, font: nameFont, color: CENTER.text, px: 13 });
-    rows.push({ text: title.line2 ?? sizeText(s, root.size, root.delta), font: sizeFont, color: CENTER.sub, px: 11.5 });
+    rows.push({ text: title.line2 ?? sizeText(s, root.size, root.delta, root.dstat), font: sizeFont, color: CENTER.sub, px: 11.5 });
   }
   const lead = (r: { px: number }) => 1.35 * r.px * fsc * dpr;
   while (rows.length > 1 && rows.reduce((h, r) => h + lead(r), 0) > 1.5 * rd) rows.pop();
