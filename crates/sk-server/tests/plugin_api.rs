@@ -842,12 +842,13 @@ async fn scans_that_are_closed_at_once() {
         p.c.ok("plugin.answer", no(&p, &q)).await;
         assert_eq!(p.over(id).await.1, Err("DECLINED".into()));
     }
+    // for a while nobody is asked, and it is said so: the user did not decline this one
     let another = tmp.path().join("another");
     std::fs::create_dir(&another).unwrap();
     let r = p
         .call("tools.call", tool("scan", json!({"paths": another})))
         .await;
-    assert_eq!(r, Err("DECLINED".into()), "nobody is asked any more");
+    assert_eq!(r, Err("NOT_ASKED_NOW".into()));
     p.end().await;
 }
 
@@ -994,7 +995,10 @@ async fn a_model_that_was_fooled() {
     );
     assert_eq!(one["facts"]["classes"][0]["class_id"], "image");
     assert!(one["facts"]["latest_mtime"].as_i64().unwrap() > 1_600_000_000);
-    // again and again, also in something larger: no more questions, and nothing there
+    // once more it is asked, but quietly (the user may have taken another thing out of the list);
+    // then again and again, also in something larger: no more questions, and nothing there
+    let (q, r) = p.asked(docs.clone(), false).await;
+    assert_eq!((&q["quiet"], r), (&json!(true), Err("DECLINED".into())));
     let all = put(vec![tmp.path().to_path_buf()]);
     for call in [&docs, &docs, &all] {
         let r = p.call("tools.call", call.clone()).await;
@@ -1005,22 +1009,11 @@ async fn a_model_that_was_fooled() {
     }
     assert_eq!(basket(p.c.ok("basket.list", json!({})).await), 0);
 
-    // taken apart: one question for one call, and it says of which folder that is all
-    let pieces = (0..30).map(|i| at(&format!("Documents/{i}"))).collect();
-    let (q, r) = p.asked(put(pieces), false).await;
-    assert_eq!(r, Err("DECLINED".into()));
-    assert_eq!(
-        (q["items"].as_array().unwrap().len(), &q["quiet"]),
-        (30, &json!(true))
-    );
-    assert!(q["folder"].as_str().unwrap().ends_with("Documents"), "{q}");
-    assert_eq!(q["folder_alloc"], q["alloc"]);
-
     // what the rules know is said in their words; one the user says yes to goes in, marked
     let known = put(vec![
         at("node_modules"),
         at("nothing here"),
-        at("Documents/3"),
+        at("Documents"),
     ]);
     let (q, r) = p.asked(known, true).await;
     assert_eq!(q["items"].as_array().unwrap().len(), 1, "{q}");
@@ -1040,6 +1033,17 @@ async fn a_model_that_was_fooled() {
         b["items"][0]["facts"]["known"]["title"],
         q["items"][0]["facts"]["known"]["title"]
     );
+
+    // taken apart: one question for one call, and it says of which folder that is all
+    let pieces = (0..30).map(|i| at(&format!("Documents/{i}"))).collect();
+    let (q, r) = p.asked(put(pieces), false).await;
+    assert_eq!(r, Err("DECLINED".into()));
+    assert_eq!(
+        (q["items"].as_array().unwrap().len(), &q["quiet"]),
+        (30, &json!(true))
+    );
+    assert!(q["folder"].as_str().unwrap().ends_with("Documents"), "{q}");
+    assert_eq!(q["folder_alloc"], q["alloc"]);
 
     // the program looks at the disk again: what an older scan has is not what the user reads; and
     // the doubtful come first, however the model ordered them. A snapshot doesn't do at all

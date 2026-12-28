@@ -51,9 +51,9 @@ describe("what a plugin wants to put into the basket", () => {
       item("C:\\Users\\lenny\\Documents", { personal: true, classes: [{ class_id: "doc", bytes: 3e9, files: 9 }, { class_id: "image", bytes: 2e9, files: 3 }] }),
       item("C:\\old", {}),
       item("C:\\new", { latest_mtime: now - 86400 }),
-      item("C:\\npm-cache", { latest_mtime: now, known: { title: "npm 缓存", reason: "下次会重新下载。", keep: false, doubtful: false, inside: "" } }),
-      item("C:\\Windows\\Installer", { known: { title: "安装程序缓存", reason: "删掉以后不能卸载。", keep: true, doubtful: false, inside: "" } }),
-      item("C:\\work\\build", { personal: true, classes: [{ class_id: "doc", bytes: 3e9, files: 9 }], known: { title: "构建输出", reason: "", keep: false, doubtful: true, inside: "" } }),
+      item("C:\\npm-cache", { latest_mtime: now, known: { title: "npm 缓存", reason: "下次会重新下载。", keep: false, care: false, doubtful: false, inside: "" } }),
+      item("C:\\Windows\\Installer", { known: { title: "安装程序缓存", reason: "删掉以后不能卸载。", keep: true, care: false, doubtful: false, inside: "" } }),
+      item("C:\\work\\build", { personal: true, classes: [{ class_id: "doc", bytes: 3e9, files: 9 }], known: { title: "构建输出", reason: "", keep: false, care: false, doubtful: true, inside: "" } }),
     ];
     const ask = { items, alloc: 25e9, folder: "C:\\Users", folder_alloc: 50e9, there: 3, there_alloc: 1e9, quiet: false };
     set({ plugin: { id: "a", name: "AI 助手", icon: "", source: "official", view: "v", phase: "ready", message: "", hidden: false, advisories: [], question: { request: 1, dialog: true, stage: ask } } });
@@ -67,7 +67,7 @@ describe("what a plugin wants to put into the basket", () => {
     expect(rows[1]!.text).toMatch(/Documents.*12 个文件\s*· 最近改动 .*· 主要是.* 60%、.* 40%/);
     expect(rows[1]!.text).toContain("SpaceKnife 不认得这是什么，说它能删的是插件。");
     expect(rows[2]!.text).toContain("名字像「构建输出」，但里面主要是");
-    expect(rows[5]!.text).toContain("SpaceKnife 认得它，是「npm 缓存」");
+    expect(rows[5]!.text).toContain("按名字和位置看，像是「npm 缓存」");
     expect(w.find("details").attributes("open")).toBeUndefined();
     expect(w.find("details summary").text()).toMatch(/^1 项是「npm 缓存」（/);
     // up front, whatever the order

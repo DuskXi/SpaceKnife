@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "dcca9899b4ffae39";
+export const SCHEMA_HASH = "1b61de602a4dd9c9";
 
 export interface AgeCond {
   end: number;
@@ -893,6 +893,11 @@ export interface ItemFacts {
 }
 
 export interface ItemKnown {
+  /**
+   * The rule says to clean it another way, or to look first: deleted as it is, something is lost
+   * or a program breaks
+   */
+  care: boolean;
   /** It goes by the name alone, and what is in it is not what such a folder has */
   doubtful: boolean;
   /** The folder the rule is about, when the item is inside it */

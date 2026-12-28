@@ -35,20 +35,41 @@ const LOOK_AGAIN: Duration = Duration::from_secs(6);
 
 /// What the user didn't want in the basket a moment ago, by plugin.
 #[derive(Default)]
-pub struct Refused(Mutex<Vec<(String, PathBuf, Instant)>>);
+pub struct Refused(Mutex<Vec<Unwanted>>);
+
+struct Unwanted {
+    plugin: String,
+    path: PathBuf,
+    at: Instant,
+    times: u32,
+}
 
 impl Refused {
-    /// The same again, or something that has it inside.
+    /// The same again, or something that has it inside, that the user said no to twice. (Once may
+    /// have been about another thing in the list: they take that out and try again.)
     fn has(&self, plugin: &str, path: &Path) -> bool {
         let mut no = self.0.lock();
-        no.retain(|n| n.2.elapsed() < NO_FOR);
-        no.iter().any(|n| n.0 == plugin && within(&n.1, path))
+        no.retain(|n| n.at.elapsed() < NO_FOR);
+        no.iter()
+            .any(|n| n.plugin == plugin && n.times > 1 && within(&n.path, path))
     }
 
     fn add(&self, plugin: &str, paths: impl Iterator<Item = PathBuf>) {
-        let now = Instant::now();
-        let all = paths.map(|p| (plugin.to_owned(), p, now));
-        self.0.lock().extend(all);
+        let mut no = self.0.lock();
+        for path in paths {
+            let same = |n: &&mut Unwanted| {
+                n.plugin == plugin && within(&n.path, &path) && within(&path, &n.path)
+            };
+            match no.iter_mut().find(same) {
+                Some(n) => (n.at, n.times) = (Instant::now(), n.times + 1),
+                None => no.push(Unwanted {
+                    plugin: plugin.to_owned(),
+                    path,
+                    at: Instant::now(),
+                    times: 1,
+                }),
+            }
+        }
     }
 }
 
@@ -58,6 +79,7 @@ fn known(i: Insight) -> Option<ItemKnown> {
         title: i.title,
         reason: i.reason,
         keep: i.cleanup == Cleanup::Keep,
+        care: matches!(i.cleanup, Cleanup::Tool | Cleanup::Review),
         // (a rule for build output knows the folder's name; caches are full of pictures anyway)
         doubtful: i.kind == InsightKind::Build,
         inside: if i.inside {
@@ -138,10 +160,12 @@ fn facts_now(server: &Server, mut dirs: Vec<(String, i64)>) -> HashMap<String, (
     let all: Vec<String> = dirs.into_iter().map(|d| d.0).collect();
     if !all.is_empty() && !read(&all, LOOK_AGAIN / 2) {
         for one in &all {
+            // (one that can't be read at all is no reason not to look at the others)
             let left = until.saturating_duration_since(Instant::now());
-            if left.is_zero() || !read(std::slice::from_ref(one), left) {
+            if left.is_zero() {
                 break;
             }
+            read(std::slice::from_ref(one), left);
         }
     }
     out
@@ -150,7 +174,9 @@ fn facts_now(server: &Server, mut dirs: Vec<(String, i64)>) -> HashMap<String, (
 /// Of an item whose scan is not open any more, or that the user put there: only what the rules say.
 pub fn known_at(path: &str, dir: bool, alloc: i64) -> Option<ItemKnown> {
     let kind = if dir { Kind::Dir } else { Kind::File };
-    sk_core::insights::match_path(path, kind, Some(alloc), None).and_then(known)
+    let mut known = sk_core::insights::match_path(path, kind, Some(alloc), None).and_then(known)?;
+    known.doubtful = false; // nobody looked into it
+    Some(known)
 }
 
 /// The first is what the user should see first.
@@ -158,9 +184,10 @@ fn worth_a_look(f: &ItemFacts) -> u8 {
     match &f.known {
         Some(k) if k.keep => 0,
         None if f.personal => 1,
-        Some(k) if k.doubtful => 2,
-        None => 3,
-        Some(_) => 4,
+        Some(k) if k.care => 2,
+        Some(k) if k.doubtful => 3,
+        None => 4,
+        Some(_) => 5,
     }
 }
 
@@ -192,7 +219,7 @@ fn look(server: &Server, h: &ScanHandle, plugin: &str, paths: Vec<String>) -> Lo
         let at = nodes.path(n);
         let no = no.or_else(|| {
             let lately = server.plugin_host.unwanted.has(plugin, &at);
-            lately.then(|| "the user was asked a moment ago and does not want it there".to_owned())
+            lately.then(|| "the user was asked twice and does not want it there".to_owned())
         });
         match no {
             Some(reason) => refused.push(json!({"path": path, "reason": reason})),
@@ -215,7 +242,9 @@ fn look(server: &Server, h: &ScanHandle, plugin: &str, paths: Vec<String>) -> Lo
     let places: Vec<_> = top.iter().map(|&n| h.place_of(&nodes, n, None)).collect();
     drop(nodes); // the summaries read it themselves
     let text = |p: &Path| p.to_string_lossy().into_owned();
-    let dirs = path_of.iter().zip(&sizes).filter(|(_, s)| s.0);
+    // (a name that is no text can't be asked for by it)
+    let named = |(p, s): &(&PathBuf, &(bool, i64))| s.0 && p.to_str().is_some();
+    let dirs = path_of.iter().zip(&sizes).filter(named);
     let mut now = facts_now(server, dirs.map(|(p, s)| (text(p), s.1)).collect());
     let mut items: Vec<PluginStageItem> = top
         .iter()
@@ -287,9 +316,6 @@ pub async fn stage(server: &Arc<Server>, view: &Arc<View>, p: &Installed, a: Val
         return Ok(run(a).await?);
     }
     let h = server.scans.get(&scan_id)?;
-    if server.plugin_host.lately.shut(&view.plugin) {
-        return declined();
-    }
     let (s, id) = (server.clone(), view.plugin.clone());
     let l = crate::compute::compute(move || look(&s, &h, &id, paths)).await?;
     if l.fresh.is_empty() {
@@ -300,6 +326,9 @@ pub async fn stage(server: &Arc<Server>, view: &Arc<View>, p: &Installed, a: Val
         return Ok(out);
     }
     let (ask, need) = (l.ask, Permission::BasketStage);
+    if server.plugin_host.lately.shut(&view.plugin, need) {
+        return asking::not_now("They can put these there themselves in the picture.");
+    }
     let fill = |e: &mut sk_protocol::plugins::PluginAskEvent| e.stage = Some(ask);
     let said = asking::may(server, view, need, PluginAskWhat::Stage, fill, || None).await?;
     if matches!(said, Said::Yes { .. }) {
@@ -343,4 +372,37 @@ fn finish(out: &mut Value, refused: Vec<Value>, missing: Vec<String>) {
     out["note"] = json!(
         "Nothing was deleted. The user reviews the basket in SpaceKnife and deletes from there."
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a rule says to clean another way, or to look at first, is not among what can simply go.
+    #[test]
+    fn what_is_lost_when_it_is_deleted() {
+        let at = |path: &str, dir| known_at(path, dir, 1 << 30);
+        let safe = at("/home/lenny/work/node_modules", true).unwrap();
+        assert!(!safe.care && !safe.keep);
+        let git = at("/home/lenny/work/.git", true).unwrap();
+        assert!(git.keep);
+        let disk = at("/data/machines/one.vmdk", false).unwrap();
+        assert!(disk.care && !disk.keep, "{disk:?}");
+        let fact = |known| ItemFacts {
+            known,
+            ..ItemFacts::default()
+        };
+        let personal = ItemFacts {
+            personal: true,
+            ..ItemFacts::default()
+        };
+        let order = [
+            fact(Some(git)),
+            personal,
+            fact(Some(disk)),
+            fact(None),
+            fact(Some(safe)),
+        ];
+        assert!(order.is_sorted_by_key(worth_a_look), "{order:?}");
+    }
 }

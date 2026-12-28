@@ -471,7 +471,7 @@ pub async fn scan(server: &Arc<Server>, view: &Arc<View>, p: &Installed, a: Valu
         );
         return Ok(out);
     }
-    if said.refused(&view.plugin, &places) || server.plugin_host.lately.shut(&view.plugin) {
+    if said.refused(&view.plugin, &places) {
         return declined(p, &names(&places));
     }
     if !said.room(server, &view.plugin) {
@@ -489,6 +489,10 @@ pub async fn scan(server: &Arc<Server>, view: &Arc<View>, p: &Installed, a: Valu
     let asked = large && !free;
     let mut places = places;
     if asked {
+        let lately = &server.plugin_host.lately;
+        if lately.shut(&view.plugin, Permission::ScanStart) {
+            return asking::not_now("They can start this scan themselves in the app.");
+        }
         allow(server, view, p, &places, None).await?;
         // still where it was when the user read it?
         let again = move || {
