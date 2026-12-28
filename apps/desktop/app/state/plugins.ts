@@ -6,14 +6,14 @@ import { t } from "@/lib/i18n";
 import { onThemeChange, themeName } from "@/lib/theme";
 import { INSPECTOR_DEFAULT } from "@/lib/inspectorWidth";
 import { marksOf, unread, works } from "@/lib/plugins";
-import type { PluginAdvisory, PluginAskEvent, PluginInfo, PluginScanAsk, PluginStageAsk, PluginViewEvent } from "@/protocol/generated";
+import type { PluginAdvisory, PluginAskEvent, PluginBusy, PluginInfo, PluginScanAsk, PluginStageAsk, PluginViewEvent } from "@/protocol/generated";
 import { activate, call, dropPluginScan, dropTab, openPluginScan, openSettingsTab, viewCall } from "@/state/actions";
 import { hoverForPlugin, noteForHover } from "@/state/pluginHover";
 import { holdOff, noteUser, showForPlugin, turnToPlugin } from "@/state/pluginShow";
 import { activeTab, type AppState, focusedViewId, get, newTabId, set, subscribe, type Tab, toast } from "@/state/store";
 
 export type Where = PluginInfo["opens"][number];
-type Known = Pick<PluginInfo, "id" | "name" | "icon" | "source" | "advisories" | "opens" | "width" | "height">;
+type Known = Pick<PluginInfo, "id" | "name" | "icon" | "source" | "advisories" | "opens" | "width" | "height"> & { waits?: boolean };
 
 export interface OpenPlugin {
   id: string;
@@ -25,6 +25,12 @@ export interface OpenPlugin {
   /** opening: no page yet; silent: it doesn't answer; ended: `message` says how */
   phase: "opening" | "ready" | "silent" | "ended";
   message: string;
+  /** its page isn't to be seen yet: the program shows in its place what goes on (section 5.7) */
+  loading?: boolean;
+  /** the page itself says when there is something to see */
+  waits?: boolean;
+  /** what the page says it is at */
+  busy?: PluginBusy | null;
   /** where its page can be, and is */
   opens: Where[];
   at: Where;
@@ -180,7 +186,7 @@ export function openPlugin(p: Known): void {
   besideAt = null;
   if (now?.at === "tab" && (at !== "tab" || now.id !== p.id)) dropPluginTab();
   // the shell closes the one that is open when it makes the next
-  set({ plugin: { id: p.id, name: p.name, icon: p.icon, source: p.source.kind, opens: p.opens, at, width, height, view: "", phase: "opening", message: "", hidden: false, advisories: p.advisories } });
+  set({ plugin: { id: p.id, name: p.name, icon: p.icon, source: p.source.kind, opens: p.opens, at, width, height, view: "", phase: "opening", message: "", hidden: false, advisories: p.advisories, loading: true, waits: !!p.waits, busy: null } });
   if (at === "tab") showInTab(p.name);
 }
 
@@ -210,6 +216,9 @@ export async function openPluginById(id: string, command: string | null = null):
   if (p?.code) await choosePlugin(p, command, plugins);
 }
 
+/** A page is drawn by then, or shown all the same. */
+const DRAWN_WITHIN_MS = 2000;
+
 /** The panel has a place for the view: make it. */
 let making: OpenPlugin["id"] | null = null;
 export async function makeView(place: { x: number; y: number; width: number; height: number }, background: string): Promise<void> {
@@ -226,7 +235,7 @@ export async function makeView(place: { x: number; y: number; width: number; hei
   } catch (err) {
     if (get().plugin?.id === p.id) {
       const why = String(err instanceof Error ? err.message : err);
-      patch({ view: "", phase: "ended", message: ending(why) || why });
+      patch({ view: "", phase: "ended", message: ending(why) || why, loading: false, busy: null });
     }
   } finally {
     if (making === p.id) making = null;
@@ -241,7 +250,15 @@ export function closePlugin(hung = false): void {
   dropPluginTab();
 }
 
-export const reopenPlugin = (): void => patch({ view: "", phase: "opening", message: "", save: null, question: null, declined: false });
+export const reopenPlugin = (): void => patch({ view: "", phase: "opening", message: "", save: null, question: null, declined: false, loading: true, busy: null });
+
+/** The page as it is, though it hasn't said that it is ready. */
+export const showAnyway = (): void => patch({ loading: false });
+/** The user wants it to stop what it says it is at. */
+export function stopWork(): void {
+  const view = get().plugin?.view;
+  if (view) void call("plugin.command", { view, command: "", stop: true }).catch(() => undefined);
+}
 export function hidePlugin(hidden: boolean): void {
   if (hidden) holdOff();
   patch({ hidden });
@@ -270,8 +287,15 @@ export function onPluginView(ev: PluginViewEvent): void {
   if (ev.news === "show") return void openPluginById(ev.plugin).catch(() => undefined);
   const p = get().plugin;
   if (!p || p.id !== ev.plugin || (p.view && p.view !== ev.view)) return;
+  if (ev.news === "busy") return patch({ busy: ev.busy ?? null });
+  if (ev.news === "drawn" || ev.news === "up") {
+    if (ev.news === "up" || !p.waits) patch({ loading: false });
+    return;
+  }
   if (ev.news === "ready" || ev.news === "answers") {
     patch({ phase: "ready", view: ev.view });
+    // (a page that never gets to draw is shown as it is)
+    if (ev.news === "ready" && p.loading && !p.waits) setTimeout(() => get().plugin?.view === ev.view && patch({ loading: false }), DRAWN_WITHIN_MS);
     const said = tellWhere(true);
     if (ev.news === "ready" && waiting?.plugin === p.id) {
       const { command } = waiting;
@@ -298,7 +322,7 @@ export function onPluginView(ev: PluginViewEvent): void {
       set({ plugin: null });
       return dropPluginTab();
     }
-    patch({ view: "", phase: "ended", message, question: null, save: null });
+    patch({ view: "", phase: "ended", message, question: null, save: null, loading: false, busy: null });
     if (!pluginInSight()) toast(t("插件「{name}」：{message}", { name: p.name, message }));
   }
 }

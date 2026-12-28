@@ -320,6 +320,9 @@ pub struct PluginInfo {
     pub width: i64,
     #[serde(default)]
     pub height: i64,
+    /// Its page says itself when there is something to see in it
+    #[serde(default)]
+    pub waits: bool,
     /// Its page is doing something now: to open another plugin ends that
     #[serde(default)]
     pub busy: bool,
@@ -703,6 +706,11 @@ str_enum! {
         /// it has not answered for a while / it answers again
         Silent = "silent",
         Answers = "answers",
+        /// its page has been drawn; it says itself that there is something to see
+        Drawn = "drawn",
+        Up = "up",
+        /// what it is at: `busy`, nothing for nothing
+        Busy = "busy",
         /// a key of the window's pressed in it: `palette` (Ctrl+K), `leave` (F6, Escape), and for
         /// its own tab `close` (Ctrl+W), `next` and `previous` (Ctrl+Tab)
         Key = "key",
@@ -1013,14 +1021,17 @@ impl Validate for PluginContextParams {
 #[serde(deny_unknown_fields)]
 pub struct PluginCommandParams {
     pub view: String,
-    /// The command's id in the manifest
+    /// The command's id in the manifest; "" with `stop`
     pub command: String,
+    /// Not a command: it should stop what it said it is busy with
+    #[serde(default)]
+    pub stop: bool,
 }
 
 impl Validate for PluginCommandParams {
     fn validate(&self) -> ValidationResult {
         v::str_len("view", &self.view, 1, 64)?;
-        v::str_len("command", &self.command, 1, 40)
+        v::str_len("command", &self.command, usize::from(!self.stop), 40)
     }
 }
 
@@ -1182,6 +1193,23 @@ pub struct PluginViewEvent {
     /// Which key, or how it ended
     #[serde(default)]
     pub detail: String,
+    #[serde(default)]
+    pub busy: Option<PluginBusy>,
+}
+
+/// What a plugin's page says it is at (docs/plugins.md, section 5.7), in its own words.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginBusy {
+    pub text: String,
+    /// Where it is just now; "" for nothing
+    pub detail: String,
+    /// So much is done, of so much; without `total` nobody knows how much there is
+    pub done: Option<i64>,
+    pub total: Option<i64>,
+    /// The user may stop it (`plugin.command` with `stop`)
+    pub stop: bool,
+    /// With a bar over its page; else only its icon shows it
+    pub bar: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

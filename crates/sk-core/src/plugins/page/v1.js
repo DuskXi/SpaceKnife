@@ -207,13 +207,44 @@
     return r;
   };
 
+  // ---------------------------------------------------------------- at work
+
+  let news; // what the program doesn't know yet
+  let pause = 0;
+  /** Ten times a second at most, the last of it. */
+  const tell = () => {
+    pause = 0;
+    if (news === undefined) return;
+    soon.push(news ? { busy: news } : { idle: 1 });
+    news = undefined;
+    flush();
+    pause = setTimeout(tell, 100);
+  };
+  const report = (b) => {
+    news = b;
+    if (!pause) tell();
+  };
+  const count = (n) => (Number.isFinite(n) && n >= 0 ? Math.round(n) : null);
+  const busy = {
+    /** Says what the page is at: `{ text, detail, done, total, stop, show }`. The program shows it,
+     *  over the page's place while that has nothing to show yet, else in a bar; with `show: "icon"`
+     *  only at the plugin's icon. No `total` while that isn't known. With `stop` the user can stop
+     *  it: that comes as the event `stop`. */
+    set({ text, detail = "", done, total, stop = false, show = "bar" } = {}) {
+      if (typeof text !== "string" || !text.trim()) throw new TypeError("sk.busy.set needs a text: what the page is at");
+      report({ text: text.slice(0, 400), detail: String(detail ?? "").slice(0, 1200), done: count(done), total: count(total), stop: !!stop, bar: show !== "icon" });
+    },
+    /** It is over, however it ended. */
+    done: () => report(null),
+  };
+
   const sk = {
     /** The version of this interface. */
     api: 1,
     SkError,
     /** Whether this program has something: `sk.has("net.fetch")`. */
     has: (name) => name.split(".").reduce((o, k) => o?.[k], sk) !== undefined,
-    /** Calls `f` with the data of every `event` (context, settings, command); returns what stops
+    /** Calls `f` with the data of every `event` (context, settings, command, stop); returns what stops
      *  it. `context` and `settings` that are known already come at once. */
     on(event, f) {
       if (!listeners.has(event)) listeners.set(event, new Set());
@@ -252,6 +283,12 @@
     settings: { get: () => call("settings.get") },
     files: { save },
     toast: (text) => call("toast", { text: String(text) }),
+    busy,
+    /** There is something to see: for a page whose manifest says `waits = true`. */
+    ready: () => {
+      soon.push({ up: 1 });
+      flush();
+    },
   };
   for (const v of Object.values(sk)) if (typeof v === "object") Object.freeze(v);
   Object.defineProperty(window, "sk", { value: Object.freeze(sk), writable: false, configurable: false });
@@ -265,4 +302,8 @@
   sk.context().then((c) => "context" in last || emit("context", c), () => {});
   sk.settings.get().then((s) => "settings" in last || emit("settings", s), () => {});
   channel.post({ ready: 1 });
+  // drawn once: until then the program shows that it is loading
+  const drawn = () => requestAnimationFrame(() => requestAnimationFrame(() => channel.post({ drawn: 1 })));
+  if (document.readyState === "complete") drawn();
+  else addEventListener("load", drawn, { once: true });
 })();
