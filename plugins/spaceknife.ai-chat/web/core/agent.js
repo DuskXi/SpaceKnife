@@ -6,12 +6,11 @@ import { CHART, chartTool, collect, hasTable, Pick, toModel } from "./charts.js"
 import { config } from "./config.js";
 import { costOf as moneyOf, spending, sumOf } from "./money.js";
 import { costOf, measure, reserve, sent, toSummarise } from "./context.js";
-import { doubt } from "./doubt.js";
 import { netProblem, Problem } from "./errors.js";
 import { fit } from "./fit.js";
 import { gather } from "./gather.js";
 import { answerMessage, callsOf, cutShort, markOf, newId, SHOW, STAGE, textOf } from "./messages.js";
-import { flat } from "./paths.js";
+import { flat, winding } from "./paths.js";
 import { SUMMARY, systemPrompt } from "./prompt.js";
 import { toolsForModel } from "./schema.js";
 import { chartsOf, factsOf, goesTo, limitOf, meantFor, ready, SERVICES, SMALL } from "./services.js";
@@ -38,13 +37,7 @@ const sleep = (ms, signal) =>
  *   is asked right before a request, whatever led to it: before the first, and before any later one
  *   when the address has changed since (the user can do that while the model looks things up)
  */
-export async function run(chat, on) {
-  await converse(chat, on);
-  // however it ended: what stands there is read
-  for (const m of await doubt(chat).catch(() => [])) on.changed(m);
-}
-
-async function converse(chat, { signal, changed, mayGo = () => true }) {
+export async function run(chat, { signal, changed, mayGo = () => true }) {
   const by = config.by;
   const service = SERVICES[by.service];
   const learned = config.of(by);
@@ -228,6 +221,8 @@ async function use(call, { tools, asked, declined, room, ratio, signal, pick }) 
   const no = (error) => ({ ok: false, text: JSON.stringify({ error }) });
   if (!tools.some((t) => t.name === call.name)) return no(`There is no tool ${JSON.stringify(call.name)}. The tools: ${tools.map((t) => t.name).join(", ")}.`);
   if (call.bad) return no("The arguments are not a JSON object. Write them again.");
+  const crooked = ["path", "paths", "highlight"].flatMap((k) => call.args[k] ?? []).find((p) => typeof p === "string" && winding(p));
+  if (crooked !== undefined) return no(`Write paths exactly as the tools gave them, without "." or ".." on the way: ${JSON.stringify(crooked)}`);
   const key = call.name + JSON.stringify(call.args);
   const times = (asked.get(key) ?? 0) + 1;
   asked.set(key, times);

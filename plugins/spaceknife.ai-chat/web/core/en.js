@@ -452,4 +452,6 @@ export const en = {
   "SpaceKnife 不认得这是什么，能不能删只是模型的看法": "SpaceKnife doesn't know what this is; that it can go is only the model's opinion",
   "。删之前自己看一眼。": ". Look for yourself before you delete it.",
   "另外还存着每个月花费的合计：用过哪些地址和型号、各请求几次。清空对话不会清掉它，在上面「花费」里点「清零…」。": "The totals of what each month cost are kept as well: which addresses and models were used, and how often. Clearing the conversations leaves them; press “Reset…” under “Costs” above.",
+  "SpaceKnife 认得这是「{what}」，建议保留": "SpaceKnife knows this as “{what}” and suggests keeping it",
+  "SpaceKnife 认得这是「{what}」，建议先看过里面再决定": "SpaceKnife knows this as “{what}” and suggests looking inside before you decide",
 };

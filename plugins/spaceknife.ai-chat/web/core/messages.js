@@ -17,7 +17,7 @@
 //       stop: "" while it comes; "end", "tools", "length", "refused", "stopped" (by the user),
 //             "cut" (the stream broke off), "error" (then `error`: { kind, detail … })
 //       cost: what it cost, as it was reckoned then (money.js); never sent anywhere
-//       unsure: paths in it that are said to be ready to go, and SpaceKnife doesn't know (doubt.js)
+//       unsure: [{ path, what?, cleanup? }], said to be ready to go, and SpaceKnife doesn't know them or says otherwise (doubt.js)
 //       chart: one the plugin drew from what was looked up (charts.js)
 //   { id, role: "tool", at, call, name, ok, text, cut?, staged?, chart?, later? }
 //       text: exactly what the model gets; cut: entries left out of it (fit.js)

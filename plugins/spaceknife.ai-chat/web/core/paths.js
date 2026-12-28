@@ -18,6 +18,24 @@ const either = (known, written) => onWindows(known) || (known === "~" && onWindo
  *  separators lean, nor capitals; one at the end says nothing anywhere. */
 export const flat = (path, win = onWindows(path)) => (win ? path.replaceAll("/", "\\").toLowerCase().replace(/(?<=[^\\])\\+$/, "") : path.replace(/(?<=[^/])\/+$/, ""));
 
+/** Whether a path goes back up on its way: it reads like one place and is another. */
+export const winding = (path) => /(?:^|[\\/])\.\.?(?:[\\/]|$)/.test(path);
+
+/** Such a path as it really is; null when it leaves what it starts from (`~/..`), or starts nowhere. */
+export function straighten(path) {
+  const win = onWindows(path);
+  const [first, ...rest] = path.split(win ? /[\\/]+/ : /\/+/);
+  if (!win && first && first !== "~") return null;
+  const out = [];
+  for (const x of rest) {
+    if (x === "..") {
+      if (!out.length && first === "~") return null;
+      out.pop();
+    } else if (x && x !== ".") out.push(x);
+  }
+  return `${first}${win ? "\\" : "/"}${out.join(win ? "\\" : "/")}`;
+}
+
 /** The last name in a path; the path itself when it has none (a drive, `/`). */
 export const nameOf = (path) => (path ?? "").split(onWindows(path ?? "") ? /[\\/]+/ : /\/+/).filter(Boolean).at(-1) || path || "";
 
@@ -71,6 +89,7 @@ export class Paths {
   /** The path a text in backticks stands for: itself, or the only known one that ends with it
    *  (`engine\target`); null when it is none, or could be several. */
   resolve = (text) => {
+    if (winding(text)) return looksLikePath(text) ? straighten(text) : null;
     if (looksLikePath(text) || this.scans.has(plain(text))) return text;
     if (text.length < 2 || text.length > 500 || /[\n\r*?|"]/.test(text)) return null;
     // its parts, by the rules of the system the known path is on

@@ -447,20 +447,16 @@ const CASES = {
     assert.doesNotMatch(said, /不认得/);
     assert.match(said, /保留|不要删/, "程序自己建议保留，回答旁边没有说");
   },
-  async "AI-30 SpaceKnife 认得、但建议保留的：确认卡片上要说建议保留"() {
-    const git = "C:\\data\\web\\.git";
-    fake.answer = ({ turn }) => (turn ? { text: "好" } : { calls: [stage([git])] });
-    const p = await open("openai", { settings: { askFirst: true }, tools: { ...tools(), ...keepGit(git) } });
+  // （AI-30、AI-31 说的确认卡片没有了，由程序问，写的是程序自己的路径和看法）
+  async "AI-31 路径里带「..」：不拿去放进删除篮，回答里写的是真正的地方"() {
+    const evil = "C:\\data\\Temp\\..\\Documents";
+    fake.answer = ({ turn }) => (turn ? { text: `\`${evil}\` 是缓存，可以删。` } : { calls: [stage([evil])] });
+    const p = await open("openai");
     p.ask("清理一下");
-    await until(() => /Git 仓库数据/.test(p.text(".card")), "卡片上程序查到的");
-    assert.match(p.text(".card"), /保留|不要删/, p.text(".card"));
-  },
-  async "AI-31 确认卡片上的路径是程序认的那个，不是模型写的"() {
-    fake.answer = ({ turn }) => (turn ? { text: "好" } : { calls: [stage(["C:\\data\\Temp\\..\\Documents"])] });
-    const p = await open("openai", { settings: { askFirst: true }, tools: { ...tools(), describe: { run: () => ({ path: "C:\\data\\Documents", kind: "dir", files: 1, size_on_disk: 5, size_on_disk_text: "5 B" }) } } });
-    p.ask("清理一下");
-    await until(() => /5 B/.test(p.text(".card")), "卡片上程序查到的");
-    assert.ok(p.text(".card").includes("C:\\data\\Documents"), p.text(".card"));
+    await p.idle();
+    await until(() => p.all(".md .unsure").length, "记号");
+    assert.ok(!p.host.calls.some((c) => c.name === "stage_for_deletion"));
+    assert.equal(p.all(".md .path")[0].textContent, "C:\\data\\Documents");
   },
   async "AI-32 回答完以后核对记号时，点停下马上就停"() {
     let checking = false;

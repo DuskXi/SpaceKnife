@@ -72,7 +72,7 @@ export const SCENES = {
   },
   "记号-不认得": {
     scan, models,
-    store: kept([user("什么最占地方？", { ...scan, folder: home }), answer(call("a", "list_children", { scan_id: "s1", path: home })), result("a", "list_children", { folder, items }), { ...answer(text("`Projects` 最大，里面多半是构建产物。\n\n| 可以清理的 | 大小 | 说明 |\n|---|---|---|\n| `AppData` | 64.8 GB | 各种缓存 |\n| `Downloads` | 33.5 GB | 下载过的安装包，用不着了 |")), unsure: [`${home}\\Downloads`, `${home}\\AppData`] }]),
+    store: kept([user("什么最占地方？", { ...scan, folder: home }), answer(call("a", "list_children", { scan_id: "s1", path: home })), result("a", "list_children", { folder, items }), { ...answer(text("`Projects` 最大，里面多半是构建产物。\n\n| 可以清理的 | 大小 | 说明 |\n|---|---|---|\n| `AppData` | 64.8 GB | 各种缓存 |\n| `Downloads` | 33.5 GB | 下载过的安装包，用不着了 |")), unsure: [{ path: `${home}\\Downloads` }, { path: `${home}\\AppData` }, { path: `${home}\\Projects`, what: "Git 仓库数据", cleanup: "keep" }] }]),
   },
   切换视图: { scan, store: kept([user("能清理的在图上是哪几块？"), answer(call("v", "show", { path: home, visual: "flame", highlight: ["a", "b", "c"] })), result("v", "show", { shown: false }, { later: true }), answer(text("最大的三块是 `engine\\target`、`npm-cache` 和 `pip\\cache`。"))]), models },
   宽的一页: { scan, store: kept(charts([["空间都用在哪？", share, "`Projects` 和 `AppData` 合起来过半。"]])()), models, sizes: [[1200, 800]] },

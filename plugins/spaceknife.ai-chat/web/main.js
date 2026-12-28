@@ -10,6 +10,7 @@ import { config } from "./core/config.js";
 import { netProblem } from "./core/errors.js";
 import { asJson, asText } from "./core/exports.js";
 import { setLanguage, short, size, t } from "./core/i18n.js";
+import { doubt } from "./core/doubt.js";
 import { callsOf, userMessage } from "./core/messages.js";
 import { nameOf, samePath, within } from "./core/paths.js";
 import { costWords, spending } from "./core/money.js";
@@ -316,6 +317,11 @@ async function answer(alone = false) {
   void store(c);
   state();
   void settle(c);
+  void doubt(c).then((marked) => {
+    if (!marked.length) return;
+    if (c === chat) marked.forEach((m) => log.changed(m));
+    void store(c);
+  });
   // (not under the user's hands, while they write a name)
   if (page === "history" && !history.element.querySelector("input")) history.show();
   if (c === chat) {

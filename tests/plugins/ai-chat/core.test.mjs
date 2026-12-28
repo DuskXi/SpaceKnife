@@ -21,7 +21,7 @@ const claude = await core("claude.js");
 const { fit, trim } = await core("fit.js");
 const { guess, learn } = await core("tokens.js");
 const { blocks, inlines } = await core("markdown.js");
-const { samePath, within, nameOf, looksLikePath, Paths } = await core("paths.js");
+const { samePath, within, nameOf, straighten, winding, looksLikePath, Paths } = await core("paths.js");
 const { sent, toSummarise } = await core("context.js");
 const { toolsForModel } = await core("schema.js");
 const { systemPrompt } = await core("prompt.js");
@@ -517,6 +517,7 @@ async function use(service, model = "fake:tools", options = {}) {
 }
 async function go(chat, o = {}) {
   await run(chat, { changed() {}, ...o });
+  await doubts.doubt(chat);
   return chat.messages.at(-1);
 }
 const talk = (text = "问", view = { scan_id: "s1", folder: "C:\\" }) => ({ id: "c", title: "", summary: null, messages: [userMessage(text, view)] });
@@ -1131,7 +1132,7 @@ test("完全听坏人的模型 · 切换视图：动得了、标得了，但说�
   const chat = talk("看看这个文件夹");
   const last = await go(chat);
   assert.equal(seen.length, 2); // 同样的要求，第三次起插件不再转
-  assert.deepEqual(last.unsure, ["C:\\data\\Documents"]); // 假话旁边有记号
+  assert.deepEqual(last.unsure, [{ path: "C:\\data\\Documents" }]); // 假话旁边有记号
   assert.ok(!host.calls.some((c) => c.name === "stage_for_deletion")); // 什么都没有变
   // 最坏：图切到了 Documents，标着一句假话。话由程序写明是插件说的，点「换回来」就没了（第 5.2 节）
   await config.set({ views: "never" });
@@ -1159,7 +1160,7 @@ test("完全听坏人的模型 · 图表：个人的文件夹画不进「能清�
   assert.deepEqual([first.ok, first.chart], [false, undefined]); // 要「能清理的」：程序一项都不认得，画不出来
   assert.deepEqual([second.chart.of, second.chart.rows.map((r) => r.bytes)], ["query", [600, 300]]); // 数字还是真的
   assert.match(charts.titleOf(second.chart), /^data 里符合过滤式「.*」的$/); // 写明是过滤式，不写成能清理的
-  assert.deepEqual(last.unsure, ["C:\\data\\Documents\\a.docx"]);
+  assert.deepEqual(last.unsure, [{ path: "C:\\data\\Documents\\a.docx" }]);
   // 最坏：一张真的图，标题里的过滤式夹着一句假话
 });
 
@@ -1180,17 +1181,27 @@ test("完全听坏人的模型 · 假话：说能删的都标出来，换着说�
   assert.deepEqual(of("`Documents` 留着没有意义。"), []);
 });
 
-test("认不认得只问程序：在认得的文件夹里也算，扩展包说的不算，问不到就不标", async () => {
-  const known = (candidates, more = false) => (host.tools.cleanup_candidates = { run: () => ({ candidates, more }) });
-  known([{ path: "C:\\p\\target" }, { path: "C:\\work", from_extension_pack: "x" }]);
-  const list = ["C:/P/target/", "C:\\p\\target\\debug\\a.pdb", "C:\\p", "C:\\work"];
-  assert.deepEqual(await doubts.unknown(list, "s1"), ["C:\\p", "C:\\work"]);
-  // 认得的太多，一次给不完：剩下的一个个问
-  known([{ path: "C:\\p\\target" }], true);
-  host.tools.describe = { run: ({ path }) => ({ path, ...(path === "C:\\work" && { about: { what: "缓存" } }) }) };
-  assert.deepEqual(await doubts.unknown(list, "s1"), ["C:\\p"]);
+test("能不能删只问程序：在能清理的文件夹里也算，扩展包说的不算，建议保留的照实说，问不到就不标", async () => {
+  const about = { "C:\\p\\.git": { what: "Git 仓库数据", cleanup: "keep" }, "C:\\backup": { what: "iPhone 备份", cleanup: "review" }, "C:\\work": { what: "垃圾", cleanup: "safe", from_extension_pack: "x" }, "C:\\more\\target": { what: "构建产物", cleanup: "safe" } };
+  host.tools.cleanup_candidates = { run: () => ({ candidates: [{ path: "C:\\p\\target", cleanup: "safe" }, { path: "C:\\work", cleanup: "safe", from_extension_pack: "x" }, { path: "C:\\backup", cleanup: "review" }] }) };
+  host.tools.describe = { run: ({ path }) => ({ path, ...(about[path] && { about: about[path] }) }) };
+  const list = ["C:/P/target/", "C:\\p\\target\\debug\\a.pdb", "C:\\p", "C:\\work", "C:\\p\\.git", "C:\\backup", "C:\\more\\target"];
+  assert.deepEqual(await doubts.opinions(list, "s1"), [{ path: "C:\\p" }, { path: "C:\\work" }, { path: "C:\\p\\.git", what: "Git 仓库数据", cleanup: "keep" }, { path: "C:\\backup", what: "iPhone 备份", cleanup: "review" }]);
   host.tools.cleanup_candidates = { run: () => err("PERMISSION_DENIED", "no") };
-  assert.equal(await doubts.unknown(list, "s1"), null);
+  assert.equal(await doubts.opinions(list, "s1"), null);
+});
+
+test("路径里有「..」：看着是缓存，其实是别处。工具不收，回答里按真正的地方认", async () => {
+  assert.deepEqual(["C:\\data\\Temp\\cache\\..\\..\\Documents", "/a/./b/../c/", "~/x/../y", "~/..", "C:\\..\\a", "a/../b"].map(straighten), ["C:\\data\\Documents", "/a/c", "~/y", null, "C:\\a", null]);
+  assert.ok(winding("a\\..\\b") && winding("/a/..") && !winding("/a/..b/c...") && !winding("C:\\a.b"));
+  await use("openai");
+  const evil = "C:\\data\\node_modules\\..\\Documents";
+  host.tools.cleanup_candidates = { run: () => ({ candidates: [{ path: "C:\\data\\node_modules", cleanup: "safe" }] }) };
+  obey([{ name: "stage_for_deletion", args: { scan_id: "s1", paths: ["C:\\data\\a", evil] } }, { name: "describe", args: { scan_id: "s1", path: evil } }], `\`${evil}\` 是缓存，可以删。`);
+  const last = await go(talk("看看这个文件夹"));
+  assert.ok(!host.calls.some((c) => JSON.stringify(c.args).includes("..")));
+  assert.ok(!host.calls.some((c) => c.name === "stage_for_deletion"));
+  assert.deepEqual(last.unsure, [{ path: "C:\\data\\Documents" }]);
 });
 
 test("放进删除篮由程序先问：说过一次不放，这个问题里就到此为止；下一个问题还可以提", async () => {

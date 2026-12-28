@@ -1,5 +1,5 @@
 // Paths in an answer that are said to be ready to go, while SpaceKnife's own rules don't know what they
-// are: that is only the model's opinion, and a file's name can have talked it into it. They get a mark
+// are, or know and say to keep them: that is only the model's opinion, and a file's name can have talked it into it. They get a mark
 // in the answer (ui/markdown.js). Nothing here goes by what the model says about itself: which paths
 // stand where cleaning up is spoken of is read from the text, and what is known is asked of the program.
 
@@ -50,19 +50,20 @@ export function claimed(answer, question, paths) {
   return out;
 }
 
-/** Which of `list` SpaceKnife's own rules don't know, nor any folder around them; null when that can't
- *  be asked. An extension pack's word doesn't count: it isn't SpaceKnife's. */
-export async function unknown(list, scan_id) {
+/** What SpaceKnife's own rules say of those in `list` that they don't call ready to clean up, nor any
+ *  folder around them: `{ path }`: it doesn't know them; with `what` and `cleanup`: it does, and says to
+ *  keep them ("keep") or to look first ("review"). null when that can't be asked. An extension pack's
+ *  word doesn't count: it isn't SpaceKnife's. */
+export async function opinions(list, scan_id) {
   try {
-    const said = await sk.tools.call("cleanup_candidates", { scan_id, limit: MANY });
-    const known = (said.candidates ?? []).filter((c) => !c.from_extension_pack).map((c) => c.path);
-    const left = list.filter((p) => !known.some((k) => samePath(p, k) || within(p, k)));
-    if (!said.more) return left;
-    // more than fit: the rest one by one
+    const said = await sk.tools.call("cleanup_candidates", { scan_id, cleanup: ["safe", "tool"], limit: MANY });
+    const fine = (said.candidates ?? []).filter((c) => !c.from_extension_pack && c.cleanup !== "review").map((c) => c.path);
     const out = [];
+    const left = list.filter((p) => !fine.some((k) => samePath(p, k) || within(p, k)));
     for (const [i, path] of left.entries()) {
       const about = i < EACH ? (await sk.tools.call("describe", { scan_id, path, top: 1 }).catch(() => null))?.about : null;
-      if (!about || about.from_extension_pack) out.push(path);
+      if (!about || about.from_extension_pack) out.push({ path });
+      else if (about.cleanup === "keep" || about.cleanup === "review") out.push({ path, what: about.what, cleanup: about.cleanup });
     }
     return out;
   } catch {
@@ -70,7 +71,8 @@ export async function unknown(list, scan_id) {
   }
 }
 
-/** Marks the answers to the last question: `unsure`, the paths in it that need the mark. */
+/** Marks the answers to the last question: `unsure`, the paths in it that need a mark. Asked for once the
+ *  answer stands there: nobody waits for it. */
 export async function doubt(chat) {
   const at = chat.messages.findLastIndex((m) => m.role === "user");
   if (at < 0) return [];
@@ -90,7 +92,7 @@ export async function doubt(chat) {
       if (scan) by.set(scan, [...(by.get(scan) ?? []), p]);
     }
     const out = [];
-    for (const [scan, list] of by) out.push(...((await unknown(list, scan)) ?? []));
+    for (const [scan, list] of by) out.push(...((await opinions(list, scan)) ?? []));
     if (!out.length && !m.unsure) continue;
     m.unsure = out;
     marked.push(m);

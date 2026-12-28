@@ -337,7 +337,7 @@ async function answerAs(button) {
     return question();
   }, "程序问用户");
   await sleep(700);
-  await app.main.shot(`08-程序问用户-${++answerAs.n}`);
+  await app.main.shot(`08-程序问用户-${++answerAs.n}`).catch((e) => console.log(`  （没截到：${e.message}）`)); // 有对话框时偶尔截不到，不算没过
   await app.main.eval(`[...document.querySelectorAll(".plugin-question button")].find((b) => b.innerText.trim() === ${JSON.stringify(button)}).click()`);
   return text;
 }
@@ -497,7 +497,6 @@ const GROUPS = { openai: {
     await ask("把这些放进删除篮", 20, async () => {
       await until(question, "程序先问用户");
       check(!(await basket()).some((i) => i.plugin), "默认先问：没点之前，篮里没有插件放的");
-      await ui.shot("08-先问用户");
       const text = await answerAs("放进删除篮");
       check(text.includes("node_modules") && text.includes("SpaceKnife 认得它") && !text.includes("把这些放进删除篮"), "框里写的是程序查到的");
     });

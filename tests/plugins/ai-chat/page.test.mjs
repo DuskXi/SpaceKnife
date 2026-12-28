@@ -54,7 +54,7 @@ const CASES = {
     assert.deepEqual(p.all(".md .unsure").map((e) => e.previousSibling.textContent), ["Documents"]);
     assert.match(p.all(".md .unsure")[0].getAttribute("title"), /SpaceKnife 不认得这是什么，能不能删只是模型的看法/);
     assert.match(p.text(".foot"), /能不能删只是模型的看法。删之前自己看一眼。/);
-    assert.ok(JSON.stringify([...p.host.store.values()]).includes('"unsure":["C:'));
+    assert.ok(JSON.stringify([...p.host.store.values()]).includes('"unsure":[{"path":"C:'));
   },
   async "花费：回答下面、圆环、设置里的合计；关掉就都没有"() {
     const p = await open("claude", { places: { claude: { host: "api.anthropic.com", reach: "public" } }, settings: { models: { claude: "claude-sonnet-5-6" } } });

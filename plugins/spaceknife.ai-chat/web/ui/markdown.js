@@ -1,19 +1,21 @@
 // The elements of an answer's Markdown (core/markdown.js). While it streams only the blocks that
 // changed are made anew, so a selection further up stays.
 
+import { winding } from "../core/paths.js";
 import { blocks, inlines } from "../core/markdown.js";
 import { t } from "../core/i18n.js";
 import { h, pathLink, straight, visible } from "./dom.js";
 
-/** What the mark beside a path says. */
-export const UNSURE = () => t("SpaceKnife 不认得这是什么，能不能删只是模型的看法");
+/** What SpaceKnife itself says of a path that the answer calls ready to go. */
+export const opinion = ({ what, cleanup }) =>
+  !what ? t("SpaceKnife 不认得这是什么，能不能删只是模型的看法") : cleanup === "keep" ? t("SpaceKnife 认得这是「{what}」，建议保留", { what: visible(what) }) : t("SpaceKnife 认得这是「{what}」，建议先看过里面再决定", { what: visible(what) });
 
 /** @param links `{ at(text, i), resolve(text), open(path) }`: known paths, and what a click on one does */
 export class Markdown {
   constructor(links) {
     this.links = links;
-    /** paths that get the mark "SpaceKnife doesn't know this" */
-    this.unsure = new Set();
+    /** path → why it gets a mark (doubt.js) */
+    this.unsure = new Map();
     this.element = h("div", { class: "md" });
     this.shown = [];
   }
@@ -94,7 +96,9 @@ export class Markdown {
 
   path(text) {
     const full = this.links.resolve(text) ?? text;
+    if (winding(text)) text = full; // (`cache\\..\\..\\Documents`: what it is, not what it looks like)
     const link = pathLink(text, full === text ? t("在视图里定位") : `${t("在视图里定位")}\n${visible(full)}`, () => this.links.open(full));
-    return this.unsure.has(full) ? [link, h("span", { class: "unsure", role: "img", title: UNSURE(), "aria-label": UNSURE() }, "?")] : link;
+    const mark = this.unsure.get(full);
+    return mark ? [link, h("span", { class: "unsure", role: "img", title: opinion(mark), "aria-label": opinion(mark) }, mark.what ? "!" : "?")] : link;
   }
 }
