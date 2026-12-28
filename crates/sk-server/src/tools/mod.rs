@@ -99,6 +99,10 @@ struct Inner {
     mode: Mode,
     /// scans this caller opened (in the app, the only ones it may close)
     opened: Mutex<HashSet<String>>,
+    /// places for the scans a plugin has open or is opening
+    places: Arc<tokio::sync::Semaphore>,
+    /// its page is gone: what still opens is closed at once
+    gone: std::sync::atomic::AtomicBool,
     /// the sessions of the tool calls under way (each call has its own)
     calls: Mutex<HashSet<String>>,
     ids: AtomicU64,
@@ -118,6 +122,8 @@ impl Toolbox {
                 client,
                 mode,
                 opened: Mutex::new(HashSet::new()),
+                places: Arc::new(tokio::sync::Semaphore::new(PLUGIN_SCANS)),
+                gone: false.into(),
                 calls: Mutex::new(HashSet::new()),
                 ids: AtomicU64::new(1),
             }),
@@ -227,24 +233,29 @@ impl Toolbox {
         self.inner.client.name.starts_with(PLUGIN_CLIENT)
     }
 
-    /// Closes the scans its calls opened (a plugin's, when its page goes: nobody else shows them).
-    pub fn close_scans(&self) {
-        let scans: Vec<String> = self.inner.opened.lock().drain().collect();
-        if scans.is_empty() {
-            return;
+    /// A scan of this caller's is closed.
+    fn closed(&self, id: &str) {
+        if self.inner.opened.lock().remove(id) && self.is_plugin() {
+            self.inner.places.add_permits(1);
         }
-        let me = self.clone();
-        self.inner.server.rt.clone().spawn(async move {
-            let session = Arc::new(Session::internal(me.inner.client.clone()));
-            for id in scans {
-                let gone = me
-                    .call(&session, "scan.close", json!({ "scan_id": id }))
-                    .await;
-                if let Err(e) = gone {
+    }
+
+    /// Closes the scans its calls opened, and those that are still opening (a plugin's, when its
+    /// page goes: nobody else shows them).
+    pub fn close_scans(&self) {
+        self.inner.gone.store(true, Ordering::SeqCst);
+        let scans: Vec<String> = self.inner.opened.lock().iter().cloned().collect();
+        for id in scans {
+            let me = self.clone();
+            self.inner.server.rt.clone().spawn(async move {
+                let session = Arc::new(Session::internal(me.inner.client.clone()));
+                let p = json!({ "scan_id": id });
+                if let Err(e) = me.call(&session, "scan.close", p).await {
                     tracing::debug!("{}: scan {id}: {}", me.inner.client.name, e.message);
                 }
-            }
-        });
+                me.closed(&id);
+            });
+        }
     }
 }
 
@@ -880,6 +891,39 @@ impl Tools {
         Ok(json!({"drives": drives}))
     }
 
+    /// Opens a scan or a snapshot for this caller. A plugin takes a place first (the program has a few
+    /// for everyone), and gives it back when it closes the scan. From taking the place to knowing
+    /// the scan nothing is given up halfway, whoever stops waiting: a scan nobody knows would keep
+    /// its place for good.
+    async fn open(&self, method: &'static str, params: Value) -> RpcResult<Value> {
+        let place = if self.toolbox.is_plugin() {
+            let Ok(p) = self.toolbox.inner.places.clone().try_acquire_owned() else {
+                return Err(RpcError::invalid_params(format!(
+                    "at most {PLUGIN_SCANS} scans and snapshots at once: close one with \
+                     `close_scan` first"
+                )));
+            };
+            Some(p)
+        } else {
+            None
+        };
+        let (me, session) = (self.toolbox.clone(), self.session.clone());
+        let task = tokio::spawn(async move {
+            let st = me.call(&session, method, params).await?;
+            let id = st["scan_id"].as_str().unwrap_or_default().to_owned();
+            me.inner.opened.lock().insert(id);
+            if let Some(p) = place {
+                p.forget(); // until `closed`
+            }
+            if me.inner.gone.load(Ordering::SeqCst) {
+                me.close_scans();
+            }
+            Ok(st)
+        });
+        task.await
+            .unwrap_or_else(|e| Err(RpcError::internal(e.to_string())))
+    }
+
     async fn scan(&self, a: ScanArgs) -> RpcResult<Value> {
         if a.paths.is_empty() {
             return Err(RpcError::invalid_params("give at least one path to scan"));
@@ -889,12 +933,6 @@ impl Tools {
             .iter()
             .map(|p| local_path(p))
             .collect::<RpcResult<Vec<String>>>()?;
-        // the program scans a few places at once: a plugin does not take them all
-        if self.toolbox.is_plugin() && self.toolbox.inner.opened.lock().len() >= PLUGIN_SCANS {
-            return Err(RpcError::invalid_params(format!(
-                "at most {PLUGIN_SCANS} scans at once: close one with `close_scan` first"
-            )));
-        }
         let mut notes: Vec<&str> = Vec::new();
         // the quick scan only where it asks nothing: an assistant never brings up the
         // administrator prompt (again and again, until the user gives in)
@@ -938,15 +976,8 @@ impl Tools {
             None => {
                 // not saved as a snapshot: an assistant's scans would push the user's own
                 // snapshots of the same folders out (only so many are kept per folder)
-                let st = self
-                    .call(
-                        "scan.start",
-                        json!({"roots": paths, "method": method, "auto_snapshot": false}),
-                    )
-                    .await?;
-                let id = st["scan_id"].as_str().unwrap_or_default().to_owned();
-                self.toolbox.inner.opened.lock().insert(id);
-                st
+                let p = json!({"roots": paths, "method": method, "auto_snapshot": false});
+                self.open("scan.start", p).await?
             }
         };
         let id = st["scan_id"].as_str().unwrap_or_default().to_owned();
@@ -1312,9 +1343,7 @@ impl Tools {
                 "{path} is not one of SpaceKnife's snapshots: open one `list_snapshots` lists"
             )));
         }
-        let st = self.call("snapshot.load", json!({"path": path})).await?;
-        let id = st["scan_id"].as_str().unwrap_or_default().to_owned();
-        self.toolbox.inner.opened.lock().insert(id);
+        let st = self.open("snapshot.load", json!({"path": path})).await?;
         Ok(scan_json(&st))
     }
 
@@ -1327,7 +1356,7 @@ impl Tools {
         }
         self.call("scan.close", json!({"scan_id": a.scan_id}))
             .await?;
-        self.toolbox.inner.opened.lock().remove(&a.scan_id);
+        self.toolbox.closed(&a.scan_id);
         Ok(json!({"closed": a.scan_id}))
     }
 

@@ -10,7 +10,7 @@ import { covered } from "@/lib/floats";
 import { t } from "@/lib/i18n";
 import { sourceBadge } from "@/lib/plugins";
 import { columnWidth } from "@/lib/scanPage";
-import { closePlugin, hidePlugin, makeView, reopenPlugin } from "@/state/plugins";
+import { closePlugin, hidePlugin, makeView, reopenPlugin, savePluginFile } from "@/state/plugins";
 import { useApp } from "@/state/store";
 
 const plugin = useApp((s) => s.plugin);
@@ -101,6 +101,11 @@ const focusView = () => window.sk.plugins?.focus(true);
       <div v-if="plugin.phase === 'silent'" class="plugin-notice-bar" role="alert">
         <span>{{ t("它没有响应") }}</span>
         <button class="ghost small" @click="closePlugin(true)">{{ t("停掉") }}</button>
+      </div>
+      <div v-if="plugin.save && plugin.phase !== 'ended'" class="plugin-notice-bar" role="alert">
+        <span>{{ t("它要把结果存成「{name}」", { name: plugin.save.name }) }}</span>
+        <button class="ghost small" @click="savePluginFile(plugin.save.request, plugin.save.name)">{{ t("选位置…") }}</button>
+        <button class="ghost small" @click="savePluginFile(plugin.save.request, null)">{{ t("不存") }}</button>
       </div>
       <div v-if="plugin.phase === 'ended'" class="plugin-ended" role="alert">
         <p>{{ plugin.message }}</p>

@@ -335,6 +335,69 @@ fn data_goes_last_and_only_when_asked() {
     assert_eq!(b.p.get(&id).unwrap().record.version, "1.1.0");
 }
 
+/// A power cut in the middle: whichever half was written, the next start has one whole plugin, and
+/// data goes only to the one it was (4-05).
+#[test]
+fn a_power_cut_in_the_middle_of_an_install() {
+    let b = bench();
+    let id = b.add(&page_files(PAGE), &yes(&["net"]));
+    let (files, data) = (b.p.dirs.files(&id), b.p.dirs.storage(&id));
+    let note = data.join("chat.json");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(&note, "对话").unwrap();
+    let r = || registry::read(&b.p.dirs.registry).unwrap();
+    let cut = |r: &Registry| {
+        let a = Aside::new(&b.p.dirs, &id);
+        a.begin(r);
+        a.move_data().unwrap();
+        a.move_files().unwrap();
+        assert!(!note.exists() && !files.exists());
+    };
+    let left = || {
+        let dirs = [b.p.dirs.plugins(), b.p.dirs.stored()];
+        let all = dirs
+            .iter()
+            .flat_map(|d| std::fs::read_dir(d).unwrap().flatten());
+        all.filter(|e| e.file_name().to_string_lossy().starts_with('.'))
+            .count()
+    };
+    // before the new files, and with them there: the record is still the old one's
+    for new in [false, true] {
+        cut(&r());
+        if new {
+            std::fs::create_dir_all(&files).unwrap();
+            std::fs::write(files.join("plugin.toml"), "new").unwrap();
+        }
+        let again = plugins(b.tmp.path(), "0.3.8");
+        assert_eq!(again.get(&id).unwrap().state, State::Good);
+        assert!(note.exists());
+        assert_eq!(left(), 0);
+    }
+    // the record was written: what is aside is another's
+    let mut old = r();
+    old.plugins.get_mut(&id).unwrap().fingerprint = "sha256:0123".into();
+    let whole = Files::read_folder(&files).unwrap();
+    cut(&old);
+    whole.write(&files).unwrap();
+    assert_eq!(
+        plugins(b.tmp.path(), "0.3.8").get(&id).unwrap().state,
+        State::Good
+    );
+    assert!(!note.exists());
+    assert_eq!(left(), 0);
+    // what the plugin stored since stays
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(&note, "旧").unwrap();
+    let a = Aside::new(&b.p.dirs, &id);
+    a.begin(&r());
+    a.move_data().unwrap();
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(&note, "新").unwrap();
+    plugins(b.tmp.path(), "0.3.8");
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), "新");
+    assert_eq!(left(), 0);
+}
+
 /// Words that pass for the program's (2-07), and what the dialog says is so (2-04).
 #[test]
 fn the_dialog_speaks_for_itself() {

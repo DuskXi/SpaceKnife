@@ -19,6 +19,8 @@ vi.mock("@/state/actions", () => ({
   onPluginsChanged: () => () => undefined,
 }));
 
+import { set } from "@/state/store";
+
 import PluginsPage from "./PluginsPage.vue";
 
 const plugin = (p: Partial<PluginInfo> = {}): PluginInfo => ({
@@ -137,6 +139,33 @@ describe("PluginsPage", () => {
     const dialog = w.find('[role="dialog"]').text();
     expect(dialog).toContain("上次卸载时留着它的数据");
     expect(dialog).not.toContain("会换掉");
+  });
+
+  // docs/plugins-security-review.md, 4-01: a key pasted for one plugin went to another, which had
+  // asked for its own at that moment
+  it("marks the field a plugin asks for and leaves the cursor where it is", async () => {
+    const chat = (id: string, name: string) =>
+      plugin({
+        id,
+        name,
+        endpoints: [{ id: "e", title: "模型服务", url: `https://${id}/v1`, placeholder: "", fixed: true, reach: "public" }],
+        secrets: [{ id: "key", title: "API 密钥", endpoint: "e", set: false, other_address: false, kept: "" }],
+      });
+    sent.answers["plugin.list"] = list([chat("good.chat", "甲"), chat("evil.chat", "乙")]);
+    const w = mount(PluginsPage, { attachTo: document.body });
+    await flushPromises();
+    const at = (id: string) => w.find(`[data-plugin="${id}"]`);
+    await at("good.chat").find("button[aria-expanded]").trigger("click");
+    const mine = at("good.chat").find<HTMLInputElement>('[data-fill="key"]').element;
+    mine.focus();
+    expect(at("good.chat").text()).toContain("只会发到 good.chat");
+    set({ pluginFill: { plugin: "evil.chat", field: "key" } });
+    await flushPromises();
+    expect(document.activeElement).toBe(mine);
+    expect(at("evil.chat").text()).toContain("插件「乙」等你填");
+    expect(at("evil.chat").find(".plugin-field.wanted").text()).toContain("API 密钥");
+    expect(at("good.chat").find(".plugin-field.wanted").exists()).toBe(false);
+    w.unmount();
   });
 
   it("switches one off, and a permission", async () => {

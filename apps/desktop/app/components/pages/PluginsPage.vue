@@ -29,7 +29,9 @@ const load = (): void => {
     .catch(() => undefined);
 };
 onMounted(load);
-// a plugin asked for an address or a key: its fields, with the cursor in the one it needs
+// a plugin asked for an address or a key: the settings are at its fields, with the one it needs
+// marked. The cursor stays where it is: the user may be about to paste another plugin's key
+const wanted = ref<{ plugin: string; field: string } | null>(null);
 const fill = useApp((s) => s.pluginFill);
 watch(
   [fill, list],
@@ -38,8 +40,9 @@ watch(
     if (!f || !list.value?.plugins.some((p) => p.id === f.plugin)) return;
     set({ pluginFill: null });
     open.value = new Set([...open.value, f.plugin]);
+    wanted.value = f;
     await nextTick();
-    document.querySelector<HTMLElement>(`[data-plugin="${CSS.escape(f.plugin)}"] [data-fill="${CSS.escape(f.field)}"]`)?.focus();
+    document.querySelector<HTMLElement>(`[data-plugin="${CSS.escape(f.plugin)}"] [data-fill="${CSS.escape(f.field)}"]`)?.scrollIntoView?.({ block: "center" });
   },
   { immediate: true },
 );
@@ -166,7 +169,7 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
             <input type="checkbox" :checked="p.hide_home" :disabled="busy" @change="hideHome(p, !p.hide_home)" />
             <span>{{ t("把路径里的用户文件夹换成 ~ 再给它") }}</span>
           </label>
-          <PluginFields v-if="p.code && p.state === 'good'" :key="p.version" :plugin="p" :busy="busy" @list="list = $event" />
+          <PluginFields v-if="p.code && p.state === 'good'" :key="p.version" :plugin="p" :busy="busy" :wanted="wanted?.plugin === p.id ? wanted.field : ''" @list="list = $event" />
           <p class="muted small plugin-facts">
             {{ [authorText(p), p.license, t("{n} 个文件", { n: p.files }), fmtSize(p.bytes), p.id].filter(Boolean).join(" · ") }}
           </p>

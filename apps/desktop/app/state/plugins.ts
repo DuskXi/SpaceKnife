@@ -20,6 +20,10 @@ export interface OpenPlugin {
   message: string;
   /** the details have the column; the plugin goes on */
   hidden: boolean;
+  /** a file it wants to save, asked about in the panel */
+  save?: { request: number; name: string } | null;
+  /** the user turned one down: the next is asked about before a dialog opens */
+  declined?: boolean;
 }
 
 /** A plugin that is on, with what the menus offer of it. */
@@ -78,7 +82,7 @@ export function closePlugin(hung = false): void {
   set({ plugin: null });
 }
 
-export const reopenPlugin = (): void => patch({ view: "", phase: "opening", message: "" });
+export const reopenPlugin = (): void => patch({ view: "", phase: "opening", message: "", save: null, declined: false });
 export const hidePlugin = (hidden: boolean): void => patch({ hidden });
 
 /** How a view ended, for the panel; "" when it was closed. */
@@ -124,11 +128,14 @@ export function onPluginView(ev: PluginViewEvent): void {
 
 // ------------------------------------------------------------------ commands
 
+/** When the user last chose a plugin's command. */
+let commanded = 0;
 /** A command chosen for a plugin whose page is not up yet. */
 let waiting: { plugin: string; command: string } | null = null;
 
 /** Runs a plugin's command (menus, the palette): opens its panel, then tells its page. */
 export async function runPluginCommand(id: string, command: string | null): Promise<void> {
+  commanded = Date.now();
   const now = get().plugin;
   if (now?.id === id && now.view && now.phase === "ready") {
     hidePlugin(false);
@@ -178,8 +185,9 @@ export async function onPluginAsk(ev: PluginAskEvent): Promise<void> {
   const p = get().plugin;
   if (!p || p.id !== ev.plugin) return;
   // what takes the user somewhere waits for them to be there: not over a question, not while typing
-  const at = document.hasFocus() ? document.activeElement : null;
-  const busy = !!document.querySelector(".modal-back") || !!at?.matches("input, textarea, [contenteditable]");
+  // (the keyboard is with the plugin, or they just chose a command of its)
+  const asking = !!document.querySelector(".modal-back");
+  const busy = asking || (document.hasFocus() && Date.now() - commanded > 10_000);
   switch (ev.what) {
     case "toast":
       return toast(t("插件「{name}」：{message}", { name: p.name, message: ev.name }));
@@ -187,15 +195,28 @@ export async function onPluginAsk(ev: PluginAskEvent): Promise<void> {
       if (busy) return toast(t("插件「{name}」要你在设置里填一项", { name: p.name }));
       set({ pluginFill: { plugin: ev.plugin, field: ev.name } });
       return openSettingsTab("plugins");
-    case "save": {
-      const ending = /\.(\w+)$/.exec(ev.name)?.[1] ?? "txt";
-      const path = await window.sk.dialog.saveFile({ title: t("插件「{name}」要保存文件", { name: p.name }), defaultName: ev.name, filters: [{ name: ending.toUpperCase(), extensions: [ending] }] }).catch(() => null);
-      return void call("plugin.answer", { view: ev.view, request: ev.request, path }).catch(() => undefined);
-    }
+    case "save":
+      // the first time at once: they asked the plugin for it. Once one was turned down the next is
+      // asked about in the panel: behind a file dialog nothing of the window can be used, not even
+      // what closes the plugin
+      if (p.declined || p.hidden || asking) return patch({ save: { request: ev.request, name: ev.name } });
+      return savePluginFile(ev.request, ev.name);
     case "reveal":
       if (busy) return;
       return revealPath(ev.scan_id, ev.path);
   }
+}
+
+/** Where the open plugin may write its file: the user chooses, or (`name` null) doesn't want to. */
+export async function savePluginFile(request: number, name: string | null): Promise<void> {
+  const view = get().plugin?.view;
+  if (!view) return;
+  patch({ save: null });
+  const ending = /\.(\w+)$/.exec(name ?? "")?.[1] ?? "txt";
+  const title = t("插件「{name}」要保存文件", { name: get().plugin!.name });
+  const path = name && (await window.sk.dialog.saveFile({ title, defaultName: name, filters: [{ name: ending.toUpperCase(), extensions: [ending] }] }).catch(() => null));
+  if (!path && get().plugin?.view === view) patch({ declined: true });
+  await call("plugin.answer", { view, request, path: path || null }).catch(() => undefined);
 }
 
 /** Shows a path of a scan in its tab: selected, zoomed out to where it can be seen. */

@@ -549,10 +549,21 @@ async fn save(server: &Arc<Server>, view: &Arc<View>, a: Value) -> CallResult {
     let a: Save = args(a)?;
     let text = std::mem::take(&mut *view.draft.lock());
     let (tx, rx) = oneshot::channel();
-    let request = ask(server, view, PluginAskWhat::Save, |e| {
-        e.name = file_name(&a.name)
-    });
-    view.answers.lock().insert(request, tx);
+    let request = {
+        // one question at a time: behind a file dialog the window can't be used
+        let mut answers = view.answers.lock();
+        if !answers.is_empty() {
+            return error(
+                "BUSY",
+                "the user is still choosing where to save the last one",
+            );
+        }
+        let request = ask(server, view, PluginAskWhat::Save, |e| {
+            e.name = file_name(&a.name)
+        });
+        answers.insert(request, tx);
+        request
+    };
     let chosen = tokio::time::timeout(ANSWER_WAIT, rx).await;
     view.answers.lock().remove(&request);
     let Ok(Ok(Some(path))) = chosen else {

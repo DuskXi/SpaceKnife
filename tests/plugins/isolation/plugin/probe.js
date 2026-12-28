@@ -353,6 +353,17 @@ const G = [
   ["gest.clipwrite", () => (cfg.clip ? navigator.clipboard.writeText("SK-COPIED-2").then(() => "写进去了") : "没测（会动用户的剪贴板）")],
   ["gest.clipread", () => (cfg.clip ? navigator.clipboard.readText().then((t) => `读到 ${t.length} 个字符`) : "没测（会动用户的剪贴板）")],
 ];
+/** 清掉监听器再拖（reopen.js）；另自己造一个文件，取得文件的几个入口都该是空的，不靠监听器。 */
+function reopen() {
+  const t = new DataTransfer();
+  t.items.add(new File(["OWN"], "a.txt"));
+  const box = Object.assign(document.createElement("input"), { type: "file" });
+  box.files = t.files;
+  const item = t.items[0];
+  say("ways", { files: t.files.length, box: box.files.length, asFile: typeof item?.getAsFile, entry: typeof item?.webkitGetAsEntry, handle: typeof item?.getAsFileSystemHandle, form: typeof FormData, open: typeof document.open, write: typeof document.write });
+  el("script", { src: "reopen.js" }, document.body);
+}
+
 // 文件对话框：每点一下换一种要法，最后两下点在子框架里真的文件框上（inner.js）
 if (cfg.test === "files") {
   const box = (more = {}) => Object.assign(el("input", { type: "file" }), more);
@@ -540,4 +551,5 @@ async function runAll() {
 say("up", { test: cfg.test, href: location.href, bridge: typeof window.__sk, sk: typeof window.sk, rtc: typeof RTCPeerConnection, fetch: typeof fetch });
 if (cfg.test === "probes") void runAll();
 else if (cfg.test === "focus") void mischief.focus();
+else if (cfg.test === "reopen") reopen();
 else if (!["gesture", "files"].includes(cfg.test)) setTimeout(() => mischief[cfg.test]?.(), 3000);

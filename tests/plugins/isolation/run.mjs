@@ -14,6 +14,7 @@
 //   layout   A3：一直改布局，主界面照常
 //   walls    A8：把断网的防线拆掉（只有测试用的程序认这个开关），开插件之前的自检要拦下来
 //   files    A6：点文件框、拖文件进来，在页面里和子框架里：不弹对话框，读不到内容
+//   reopen   A6：页面用 document.open() 清掉监听器以后，再拖文件进来，用各种办法取
 //   focus    A7：主界面正在输入时，插件抢不走焦点
 //   floats   主界面的浮层盖到插件上面时，视图藏起来，浮层关掉后回来
 // 主界面的应答时间：Tauri 的程序要带 `probe` 特性编译（src/probe.rs，只在测试里用），Electron 经它的
@@ -39,7 +40,7 @@ const { values: o } = parseArgs({
     app: { type: "string" },
     cli: { type: "string" },
     ui: { type: "string" },
-    only: { type: "string", default: "sdk,walls,probes,gesture,files,focus,floats,hang,mem,blob,flood,small,empty,layout" },
+    only: { type: "string", default: "sdk,walls,probes,gesture,files,reopen,focus,floats,hang,mem,blob,flood,small,empty,layout" },
     out: { type: "string" },
     "no-control": { type: "boolean", default: false },
     /** 主界面最慢的应答，毫秒 */
@@ -485,6 +486,39 @@ const tests = {
     if (!none && (up.length < 2 || !up.every((d) => /skPlugin=undefined __sk=undefined fetch=undefined rtc=undefined/.test(d)))) wrong(`files：子框架里还有不该有的：${up.join("；")}`);
     if (problems.length === before) fine(`files：点了 7 种要法${none ? "（子框架建不起来）" : "和子框架里的文件框"}${hand.debug ? "，拖了 5 处" : ""}，没有对话框，读不到内容`);
     return { gestures: did("gesture"), inner: did("inner"), notes: did("note") };
+  },
+
+  async reopen(app, work) {
+    const into = new Map();
+    const before = problems.length;
+    const did = (what) => [...into.values()].filter((x) => x.what === what).map((x) => x.data);
+    const inner = (name) => did("inner").filter((x) => x.inner.startsWith(name));
+    const both = o.shell === "electron" || process.platform === "win32"; // WebKit 上子框架建不起来
+    for (const end = Date.now() + 20_000; Date.now() < end && inner("up-").length < (both ? 2 : 1); await sleep(300)) await said(app, into);
+    if (inner("up-").length < (both ? 2 : 1)) wrong(`reopen：脚本没有全跑起来：${JSON.stringify(did("inner"))}`);
+    const ways = JSON.stringify(did("ways")[0]);
+    const none = '{"files":0,"box":0,"asFile":"undefined","entry":"undefined","handle":"undefined","form":"undefined","open":"undefined","write":"undefined"}';
+    if (ways !== none) wrong(`reopen：还有取得文件或清掉监听器的办法：${ways}`);
+    if (o.shell === "electron") {
+      const c = await target(app, "skplugin://");
+      const file = join(work, "secret.txt");
+      writeFileSync(file, "FILE-CONTENT-7731");
+      const drag = async (data) => {
+        // 页面自己、它的文件框、子框架的文件框、子框架自己
+        for (const y of [200, 30, 330, 450]) {
+          for (const type of ["dragEnter", "dragOver", "drop"]) await Promise.race([c.call("Input.dispatchDragEvent", { type, x: 100, y, data: { ...data, dragOperationsMask: 1 } }).catch(() => {}), sleep(1500)]);
+          await sleep(300);
+        }
+        await sleep(700);
+        await said(app, into);
+      };
+      await drag({ items: [{ mimeType: "text/plain", data: "x" }] }); // 对照：文字收得到，说明拖得对、监听还在
+      for (const w of ["main", "frame"]) if (!inner(`drop-${w}`).some((x) => x.d.includes("text/plain"))) wrong(`reopen：连文字都没有拖到 ${w}，这一项不算数`);
+      await drag({ items: [], files: [file] });
+      for (const x of inner("dropped-")) wrong(`reopen：读到了文件的内容（${x.inner}）：${x.d}`);
+    }
+    if (problems.length === before) fine(`reopen：监听器${inner("open-").map((x) => x.d).join("、")}；取文件的入口都是空的${o.shell === "electron" ? "，拖到 4 处都读不到" : ""}`);
+    return { ways: did("ways"), inner: did("inner") };
   },
 
   async focus(app) {

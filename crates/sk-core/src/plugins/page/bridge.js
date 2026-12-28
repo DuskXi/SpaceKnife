@@ -18,7 +18,32 @@
     }, true);
   }
 
-  for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCRtpSender", "RTCRtpReceiver", "RTCIceTransport", "WebTransport", "fetch", "XMLHttpRequest", "WebSocket", "EventSource"]) {
+  // `document.open()` takes every listener off the window, those above and the shell's too
+  for (const of of [window.Document, window.HTMLDocument]) {
+    for (const name of ["open", "write", "writeln"]) {
+      try {
+        lock(of.prototype, name, undefined);
+      } catch {}
+    }
+  }
+  // and should a file get here all the same (dropped, pasted, into a file box), no way leads to it
+  const nothing = Object.assign(document.createElement("input"), { type: "file" }).files; // an empty list
+  const give = (of, name, value) => {
+    try {
+      Object.defineProperty(of.prototype, name, { get: () => value, set: () => undefined, configurable: false, enumerable: true });
+    } catch {}
+  };
+  give(window.DataTransfer, "files", nothing);
+  give(window.HTMLInputElement, "files", nothing);
+  give(window.HTMLInputElement, "webkitEntries", Object.freeze([]));
+  give(window.FormDataEvent, "formData", undefined);
+  for (const name of ["getAsFile", "webkitGetAsEntry", "getAsEntry", "getAsFileSystemHandle"]) {
+    try {
+      lock(window.DataTransferItem.prototype, name, undefined);
+    } catch {}
+  }
+
+  for (const name of ["FormData", "RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCRtpSender", "RTCRtpReceiver", "RTCIceTransport", "WebTransport", "fetch", "XMLHttpRequest", "WebSocket", "EventSource"]) {
     try {
       lock(window, name, undefined);
     } catch {}

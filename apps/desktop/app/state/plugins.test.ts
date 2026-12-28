@@ -17,7 +17,7 @@ vi.mock("@/state/actions", () => ({
   openSettingsTab: vi.fn((page: string) => void asked.went.push(["settings", page])),
 }));
 
-import { closePlugin, makeView, onPluginAsk, onPluginView, openPlugin, reopenPlugin, runPluginCommand } from "./plugins";
+import { closePlugin, makeView, onPluginAsk, onPluginView, openPlugin, reopenPlugin, runPluginCommand, savePluginFile } from "./plugins";
 import { get, set } from "./store";
 
 const source = { kind: "file" as const, url: "", path: "", tag: "", commit: "", verified: false };
@@ -141,6 +141,26 @@ describe("what the open plugin asks of the window", () => {
     expect(asked.calls).toEqual([["plugin.answer", { view: "v1", request: 7, path: "/tmp/list.csv" }]]);
   });
 
+  it("asks in the panel first once a file was turned down", async () => {
+    await up();
+    const saveFile = vi.fn(async (): Promise<string | null> => null);
+    Object.assign(window.sk, { dialog: { saveFile } });
+    await ask({ what: "save", name: "a.txt" });
+    expect(asked.calls).toEqual([["plugin.answer", { view: "v1", request: 7, path: null }]]);
+    // no dialog of its own accord any more
+    await ask({ what: "save", request: 8, name: "b.txt" });
+    expect(saveFile).toHaveBeenCalledTimes(1);
+    expect(get().plugin!.save).toEqual({ request: 8, name: "b.txt" });
+    await savePluginFile(8, null);
+    expect(asked.calls.at(-1)).toEqual(["plugin.answer", { view: "v1", request: 8, path: null }]);
+    expect(saveFile).toHaveBeenCalledTimes(1);
+    await ask({ what: "save", request: 9, name: "c.txt" });
+    saveFile.mockResolvedValueOnce("/tmp/c.txt");
+    await savePluginFile(9, "c.txt");
+    expect(asked.calls.at(-1)).toEqual(["plugin.answer", { view: "v1", request: 9, path: "/tmp/c.txt" }]);
+    expect(get().plugin!.save).toBeNull();
+  });
+
   it("opens the settings at the field it needs", async () => {
     await up();
     await ask({ what: "fill", name: "key" });
@@ -158,17 +178,18 @@ describe("what the open plugin asks of the window", () => {
     expect(get().paletteOpen).toBe(true);
   });
 
-  it("does not take the user away while they type in the window", async () => {
+  it("does not take the user away while they are in the window", async () => {
     await up();
-    const box = document.body.appendChild(document.createElement("input"));
-    box.focus();
     vi.mocked(document.hasFocus).mockReturnValue(true);
     tell({ news: "key", detail: "palette" });
     await ask({ what: "fill", name: "key" });
     await ask({ what: "reveal", scan_id: "s1", path: "/a" });
     expect([get().paletteOpen, get().pluginFill, asked.went]).toEqual([false, null, []]);
     expect(get().toast).toContain("要你在设置里填一项");
-    box.remove();
+    // unless they just chose one of its commands
+    await runPluginCommand("lenny.a", null);
+    await ask({ what: "fill", name: "key" });
+    expect(get().pluginFill).toEqual({ plugin: "lenny.a", field: "key" });
   });
 
   it("runs a command after the page is up, when it wasn't", async () => {

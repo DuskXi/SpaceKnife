@@ -525,6 +525,41 @@ async fn a_plugin_takes_only_its_share() {
     assert_eq!(count(&p.c).await, 1);
     p.c.ok("basket.clear", json!({})).await;
 
+    // all at once, and given up right after they began: never more than two, none forgotten (4-03)
+    let scans = async |c: &Client| {
+        let l = c.ok("scan.list", json!({})).await;
+        l["scans"].as_array().unwrap().len()
+    };
+    let scan_of = |t: &Toolbox, rel: &str| {
+        let (t, args) = (t.clone(), json!({"paths": [at(rel)], "wait_seconds": 0}));
+        async move { t.run("scan".into(), args).await }
+    };
+    let eight = ["a", "b", "b/c", ".", "a", "b", "b/c", "."].map(|rel| scan_of(&plugins, rel));
+    let opened = futures_util::future::join_all(eight).await;
+    let ids: std::collections::BTreeSet<String> = opened
+        .iter()
+        .filter_map(|r| Some(r.as_ref().ok()?["scan_id"].as_str()?.to_owned()))
+        .collect();
+    assert!((1..=2).contains(&ids.len()), "{ids:?}");
+    assert_eq!(scans(&p.c).await, 1 + ids.len());
+    for id in &ids {
+        let args = json!({"scan_id": id});
+        plugins.run("close_scan".into(), args).await.unwrap();
+    }
+    assert_eq!(scans(&p.c).await, 1);
+    for n in 0..12 {
+        let call = scan_of(&plugins, ["a", "b"][n % 2]);
+        let _ = tokio::time::timeout(Duration::from_micros(300 * n as u64), call).await;
+    }
+    plugins.close_scans();
+    for _ in 0..100 {
+        if scans(&p.c).await == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(scans(&p.c).await, 1, "one that was given up is still open");
+
     let start = json!({"name": "scan", "args": {"paths": [tmp.path()]}});
     let other = json!({"name": "scan", "args": {"paths": [at("a")]}});
     let mine: Vec<Value> = [
@@ -735,6 +770,11 @@ async fn saving_a_file() {
         assert_eq!(
             (&e["what"], &e["name"]),
             (&json!("save"), &json!("_list.bat.txt"))
+        );
+        // one question at a time (4-02)
+        assert_eq!(
+            p.call("files.save", json!({"name": "b.txt"})).await,
+            Err("BUSY".into())
         );
         p.c.ok(
             "plugin.answer",

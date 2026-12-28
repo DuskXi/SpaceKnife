@@ -277,6 +277,8 @@ pub struct Plugins {
     pub host: Host,
     pub code: Result<(), NoCode>,
     pub vault: Vault,
+    /// [`Plugins::recover`] was done
+    recovered: std::sync::atomic::AtomicBool,
     inner: Mutex<Inner>,
 }
 
@@ -298,6 +300,7 @@ impl Plugins {
             host,
             code,
             vault,
+            recovered: false.into(),
             inner: Mutex::default(),
         }
     }
@@ -331,6 +334,9 @@ impl Plugins {
     /// takes it out of use). What was read before and agreed to since is not read again; true
     /// when anything about the plugins changed.
     pub fn load(&self, on: bool) -> bool {
+        if !self.recovered.swap(true, Ordering::Relaxed) {
+            self.recover();
+        }
         let mut g = self.inner.lock();
         // before the file: a change after this is another stamp
         let stamp = registry::stamp(&self.dirs.registry);
@@ -596,7 +602,8 @@ impl Plugins {
             registry::change_or(
                 &self.dirs.registry,
                 |r| {
-                    self.sweep();
+                    self.sweep(r);
+                    aside.begin(r);
                     self.put(r, &p, consent, &new, &aside)
                 },
                 || aside.put_back(),
@@ -698,20 +705,62 @@ impl Plugins {
         Ok(gone)
     }
 
-    /// What interrupted installs left. Under the lock: nobody else has anything aside now, but may
-    /// be writing new files (those only when they are a day old).
-    fn sweep(&self) {
+    /// What an interrupted install or uninstall left. Under the lock: nobody else has anything aside
+    /// now, but may be writing new files (those go only when they are a day old). What was moved
+    /// aside goes back where it was, unless the record was written: then it is not wanted.
+    fn sweep(&self, r: &Registry) {
         for dir in [self.dirs.plugins(), self.dirs.stored()] {
-            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
                 let old = || {
                     e.metadata()
                         .and_then(|m| m.modified())
                         .is_ok_and(|t| t.elapsed().is_ok_and(|d| d.as_secs() > 86_400))
                 };
-                if name.starts_with(".old-") || (name.starts_with('.') && old()) {
+                if let Some(rest) = name.strip_prefix(".old-") {
+                    let mut parts = rest.split('~');
+                    let (id, of) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+                    if manifest::id_ok(id) && of != "none" && standing(r, id) == of {
+                        let place = dir.join(id);
+                        let agreed = r.plugins.get(id).map(|p| p.fingerprint.as_str());
+                        // new files without their record stand there, or nothing does; what the
+                        // plugin stored since is never replaced
+                        let missing = if dir == self.dirs.plugins() {
+                            let there = Files::read_folder(&place).map(|f| f.fingerprint());
+                            there.ok().as_deref() != agreed && remove(&place).is_ok()
+                        } else {
+                            std::fs::symlink_metadata(&place).is_err()
+                        };
+                        if missing {
+                            tracing::info!("plugin {id}: put back after an interrupted install");
+                            rename(&e.path(), &place).ok();
+                            continue;
+                        }
+                    }
+                    remove(&e.path()).ok();
+                } else if name.starts_with('.') && old() {
                     remove(&e.path()).ok();
                 }
+            }
+        }
+    }
+
+    /// At the start: puts back what a power cut left aside in the middle of an install.
+    fn recover(&self) {
+        let aside = |dir: PathBuf| {
+            std::fs::read_dir(dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|e| e.file_name().to_string_lossy().starts_with(".old-"))
+        };
+        if aside(self.dirs.plugins()) || aside(self.dirs.stored()) {
+            let done = registry::change(&self.dirs.registry, |r| {
+                self.sweep(r);
+                Ok(())
+            });
+            if let Err(e) = done {
+                tracing::warn!("plugins: {e}");
             }
         }
     }
@@ -908,6 +957,7 @@ impl Plugins {
         let done = registry::change_or(
             &self.dirs.registry,
             |r| {
+                aside.begin(r);
                 let gone = r.plugins.remove(id);
                 let left = r.left.remove(id);
                 aside.move_files()?;
@@ -948,10 +998,13 @@ impl Plugins {
 /// A plugin's files and data moved out of the way while an install or uninstall is under way: gone
 /// for good only when everything is written, back in place when anything failed.
 struct Aside {
-    /// where each belongs, and where it is meanwhile
-    files: (PathBuf, PathBuf),
-    data: (PathBuf, PathBuf),
+    id: String,
+    /// where they belong
+    files: PathBuf,
+    data: PathBuf,
     digests: PathBuf,
+    /// what they are called meanwhile, next to there ([`Aside::begin`])
+    name: std::cell::OnceCell<String>,
     /// the digests as they were
     before: std::cell::RefCell<Option<String>>,
     /// the files were moved, or there were none: what is in their place now is new
@@ -960,42 +1013,57 @@ struct Aside {
 
 impl Aside {
     fn new(dirs: &Dirs, id: &str) -> Aside {
-        let old = format!(".old-{}", unique());
         Aside {
-            files: (dirs.files(id), dirs.plugins().join(&old)),
-            data: (dirs.storage(id), dirs.stored().join(&old)),
+            id: id.to_owned(),
+            files: dirs.files(id),
+            data: dirs.storage(id),
             digests: dirs.digests(id),
+            name: Default::default(),
             before: Default::default(),
             moved: false.into(),
         }
     }
 
+    /// Under the lock, before anything is moved. What the record says now is in the name: after a
+    /// power cut the next start knows from it whether the new record was written.
+    fn begin(&self, r: &Registry) {
+        let of = standing(r, &self.id);
+        let _ = self.name.set(format!(".old-{}~{of}~{}", self.id, unique()));
+    }
+
+    fn aside(&self, place: &Path) -> PathBuf {
+        place.with_file_name(self.name.get().map_or(".old-", String::as_str))
+    }
+
     fn move_files(&self) -> io::Result<()> {
         *self.before.borrow_mut() = std::fs::read_to_string(&self.digests).ok();
-        rename_if_there(&self.files.0, &self.files.1)?;
+        rename_if_there(&self.files, &self.aside(&self.files))?;
         self.moved.set(true);
         Ok(())
     }
 
     fn move_data(&self) -> io::Result<()> {
-        rename_if_there(&self.data.0, &self.data.1)
+        rename_if_there(&self.data, &self.aside(&self.data))
     }
 
     fn put_back(&self) {
+        if self.name.get().is_none() {
+            return;
+        }
         if self.moved.get() {
-            remove(&self.files.0).ok();
-            rename_if_there(&self.files.1, &self.files.0).ok();
+            remove(&self.files).ok();
+            rename_if_there(&self.aside(&self.files), &self.files).ok();
             if let Some(text) = &*self.before.borrow() {
                 crate::update::write_atomic(&self.digests, text).ok();
             }
         }
         // (nothing makes new data before the plugin runs)
-        rename_if_there(&self.data.1, &self.data.0).ok();
+        rename_if_there(&self.aside(&self.data), &self.data).ok();
     }
 
     fn drop_all(&self) {
-        for left in [&self.files.1, &self.data.1] {
-            remove(left).ok();
+        for place in [&self.files, &self.data] {
+            remove(&self.aside(place)).ok();
         }
     }
 }
@@ -1005,6 +1073,21 @@ fn rename_if_there(from: &Path, to: &Path) -> io::Result<()> {
         Ok(_) => rename(from, to),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e),
+    }
+}
+
+/// What the registry says of `id`, in a few letters a file name can have: the files agreed to, or
+/// only data that was left, or nothing.
+fn standing(r: &Registry, id: &str) -> String {
+    match (r.plugins.get(id), r.left.contains_key(id)) {
+        (Some(p), _) => p
+            .fingerprint
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .take(16)
+            .collect(),
+        (None, true) => "left".to_owned(),
+        (None, false) => "none".to_owned(),
     }
 }
 
