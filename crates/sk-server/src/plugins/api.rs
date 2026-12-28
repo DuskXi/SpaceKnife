@@ -320,6 +320,8 @@ async fn tool(
     let of = a.args["scan_id"].as_str().unwrap_or("");
     let out = if a.name == "scan" {
         super::scans::scan(server, view, p, a.args).await
+    } else if a.name == "stage_for_deletion" {
+        super::stage::stage(server, view, p, a.args).await
     } else if view.verdict(of) == Some(super::scans::Verdict::No) {
         super::scans::declined(p, "this")
     } else {
@@ -510,6 +512,7 @@ pub fn ask(
         scan_id: String::new(),
         path: String::new(),
         scan: None,
+        stage: None,
         front: false,
     };
     fill(&mut e);

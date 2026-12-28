@@ -792,13 +792,19 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .plugin-panel-told .plugin-advisory-texts { max-height: 140px; }
 .plugin-unlock { flex-direction: column; align-items: stretch; }
 .plugin-unlock .set-text-input { flex: 1; min-width: 0; }
-.modal.plugin-scan { width: 480px; max-width: calc(100vw - 40px); outline: none; }
-.plugin-scan h3 { display: flex; align-items: flex-start; gap: 6px; overflow-wrap: anywhere; }
-.plugin-scan h3 .icon { flex: none; margin-top: 2px; }
-.plugin-scan p { margin: 8px 0 0; }
-.plugin-scan .export-check { margin-top: 12px; }
-.plugin-scan-places { display: flex; flex-direction: column; gap: 8px; max-height: 40vh; margin: 0; padding: 0; overflow: auto; list-style: none; }
-.plugin-scan-places li { display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.modal.plugin-question { width: 520px; max-width: calc(100vw - 40px); outline: none; }
+.plugin-question h3 { display: flex; align-items: flex-start; gap: 6px; overflow-wrap: anywhere; }
+.plugin-question h3 .icon { flex: none; margin-top: 2px; }
+.plugin-question p { margin: 8px 0 0; }
+.plugin-question .export-check { margin-top: 12px; }
+.plugin-question-list { display: flex; flex-direction: column; gap: 10px; max-height: 45vh; margin: 0; padding: 0; overflow: auto; list-style: none; }
+.plugin-question-list li { display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.plugin-question-item { display: flex; justify-content: space-between; gap: 12px; }
+.plugin-question-item > :last-child { flex: none; }
+.modal .bk-warn { justify-content: flex-start; }
+.bk-asked { max-height: 30vh; margin-top: 8px; }
+.item-facts { display: flex; flex-direction: column; gap: 2px; font-size: 12px; overflow-wrap: anywhere; }
+.bk-facts { margin: 4px 0 0 28px; }
 .tab-plugin { flex: none; opacity: 0.7; }
 .plugin-addresses { display: flex; flex-direction: column; gap: 6px; margin: 0 0 0 22px; padding: 0; border: 0; min-width: 0; }
 .plugin-addresses:disabled { opacity: 0.5; }

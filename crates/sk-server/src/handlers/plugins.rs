@@ -19,9 +19,9 @@ use sk_core::plugins::{content::Content, explain};
 use sk_core::tr;
 use sk_protocol::EmptyResult;
 use sk_protocol::methods::{
-    PluginAnswer, PluginCatalogMethod, PluginCommandMethod, PluginContextMethod, PluginEnable,
-    PluginEndpointMethod, PluginForgetKeys, PluginHideHome, PluginInspect, PluginInstall,
-    PluginKeysMethod, PluginListMethod, PluginLogMethod, PluginPermissionMethod,
+    PluginAnswer, PluginAskBasket, PluginCatalogMethod, PluginCommandMethod, PluginContextMethod,
+    PluginEnable, PluginEndpointMethod, PluginForgetKeys, PluginHideHome, PluginInspect,
+    PluginInstall, PluginKeysMethod, PluginListMethod, PluginLogMethod, PluginPermissionMethod,
     PluginRequestsMethod, PluginRollback, PluginSecretMethod, PluginSeen, PluginSettingMethod,
     PluginShow, PluginUninstall, PluginUnlock, PluginUpdatesMethod, PluginsChanged,
 };
@@ -223,6 +223,7 @@ fn describe(
             })
             .collect(),
         hide_home: true,
+        ask_basket: true,
         files: 0,
         bytes: 0,
         enabled: false,
@@ -382,6 +383,7 @@ fn installed(plugins: &Plugins, p: &Installed) -> PluginInfo {
             settings: Vec::new(),
             commands: Vec::new(),
             hide_home: true,
+            ask_basket: true,
             files: 0,
             bytes: 0,
             enabled: false,
@@ -401,6 +403,7 @@ fn installed(plugins: &Plugins, p: &Installed) -> PluginInfo {
         filled(plugins, &mut out, p, m);
     }
     out.hide_home = r.hide_home;
+    out.ask_basket = r.ask_basket;
     out.enabled = r.enabled;
     out.installed_at = r.installed_at;
     out.advisories = told(&p.told);
@@ -730,6 +733,10 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
         change(call, move |plugins| plugins.hide_home(&p.id, p.hide_home))
     });
 
+    r.add::<PluginAskBasket, _, _>(|call, p| {
+        change(call, move |plugins| plugins.ask_basket(&p.id, p.ask))
+    });
+
     r.add::<PluginEndpointMethod, _, _>(|call, p| async move {
         by_the_user(&call)?;
         let server = call.server.clone();
@@ -799,8 +806,8 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
 
     r.add::<PluginAnswer, _, _>(|call, p| async move {
         by_the_user(&call)?;
-        let answer = match p.scan {
-            Some(s) => Answer::Scan {
+        let answer = match p.may {
+            Some(s) => Answer::May {
                 allow: s.allow,
                 remember: s.remember,
             },

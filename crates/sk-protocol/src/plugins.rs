@@ -270,6 +270,8 @@ pub struct PluginInfo {
     pub commands: Vec<PluginCommand>,
     /// Paths are given to it with the user's folder as `~`
     pub hide_home: bool,
+    /// The user is asked before it puts something into the Delete basket
+    pub ask_basket: bool,
     pub files: i64,
     pub bytes: i64,
     // of an installed one
@@ -534,6 +536,19 @@ impl Validate for PluginPermissionParams {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct PluginAskBasketParams {
+    pub id: String,
+    pub ask: bool,
+}
+
+impl Validate for PluginAskBasketParams {
+    fn validate(&self) -> ValidationResult {
+        v::str_len("id", &self.id, 1, 60)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct PluginHideHomeParams {
     pub id: String,
     pub hide_home: bool,
@@ -618,6 +633,9 @@ str_enum! {
         Unlock = "unlock",
         /// it wants to scan something large: `scan` says what, plugin.answer whether it may
         Scan = "scan",
+        /// it wants to put things into the Delete basket: `stage` says what, plugin.answer
+        /// whether it may
+        Stage = "stage",
         /// question number `request` is not to be answered any more
         Gone = "gone",
         /// it scans `scan_id`: that gets a tab, and with `front` the user goes there
@@ -643,6 +661,8 @@ pub struct PluginAskEvent {
     pub path: String,
     #[serde(default)]
     pub scan: Option<PluginScanAsk>,
+    #[serde(default)]
+    pub stage: Option<PluginStageAsk>,
     #[serde(default)]
     pub front: bool,
 }
@@ -697,12 +717,37 @@ pub struct PluginScanLast {
     pub seconds: f64,
 }
 
-/// What the user said to a scan.
+/// What a plugin wants to put into the Delete basket, for the question to the user
+/// (docs/plugins.md, section 5.4): what the program found out, not what the plugin says of it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginStageAsk {
+    pub items: Vec<PluginStageItem>,
+    pub alloc: i64,
+    /// The folder they are all in, when it is one of its own (no drive), and how large that is
+    pub folder: String,
+    pub folder_alloc: i64,
+    /// What it has in the basket already
+    pub there: i64,
+    pub there_alloc: i64,
+    /// As [`PluginScanAsk::quiet`]
+    pub quiet: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginStageItem {
+    /// What nobody sees in it is written out
+    pub path: String,
+    pub dir: bool,
+    pub alloc: i64,
+    pub facts: crate::ops::ItemFacts,
+}
+
+/// Whether the plugin may do what it asked for.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct PluginScanAnswer {
+pub struct PluginMay {
     pub allow: bool,
-    /// This plugin needn't ask about these places again while the program runs
+    /// Of a scan: this plugin needn't ask about these places again while the program runs
     #[serde(default)]
     pub remember: bool,
 }
@@ -715,9 +760,9 @@ pub struct PluginAnswerParams {
     /// Where the user wants the file; None: nowhere
     #[serde(default)]
     pub path: Option<String>,
-    /// To a question about a scan
+    /// To a question about a scan or the Delete basket
     #[serde(default)]
-    pub scan: Option<PluginScanAnswer>,
+    pub may: Option<PluginMay>,
 }
 
 impl Validate for PluginAnswerParams {

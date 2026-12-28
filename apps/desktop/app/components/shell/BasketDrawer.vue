@@ -20,6 +20,7 @@ import {
   statusText,
   stillConfirmed,
 } from "@/lib/basketDrawer";
+import ItemFacts from "@/components/plugins/ItemFacts.vue";
 import { fmtInt, fmtSize, sizeParts } from "@/lib/format";
 import { inBrowser, serverName } from "@/lib/host";
 import { byLang, t } from "@/lib/i18n";
@@ -35,7 +36,7 @@ const confirm = ref(false);
 const confirmed = ref<Confirmed>([]);
 const asked = computed(() => stillConfirmed(confirmed.value, basket.value?.items ?? []));
 const askedSize = computed(() => asked.value.reduce((n, it) => n + it.alloc, 0));
-const askedFromPlugins = computed(() => asked.value.filter((it) => it.plugin).length);
+const askedFromPlugins = computed(() => asked.value.filter((it) => it.plugin));
 const cancelBtn = ref<HTMLButtonElement | null>(null);
 const items = computed(() => sortedItems(basket.value?.items ?? [], sort.value));
 const fromPlugins = computed(() => {
@@ -168,6 +169,7 @@ async function trashNow(): Promise<void> {
             <Icon name="close" :size="14" />
           </button>
         </div>
+        <ItemFacts v-if="it.facts" class="bk-facts" :facts="it.facts" :of-plugin="!!it.plugin" />
         <div v-if="it.status !== 'ready'" class="bk-warn"><Icon name="warning" :size="13" /> {{ it.note || statusText(it.status) }}</div>
       </div>
     </div>
@@ -209,7 +211,19 @@ async function trashNow(): Promise<void> {
           {{ t("永久删除 {n} 项（{size}）？", { n: fmtInt(asked.length), size: fmtSize(askedSize) }) }}
         </h3>
         <p class="muted">{{ t("不进回收站，无法从回收站还原。执行前有 5 秒可以撤销。") }}</p>
-        <p v-if="askedFromPlugins" class="bk-warn"><Icon name="plugin" :size="13" /> {{ t("其中 {n} 项是插件放的，不是你选的。先看清楚再删。", { n: askedFromPlugins }) }}</p>
+        <template v-if="askedFromPlugins.length">
+          <p class="bk-warn"><Icon name="plugin" :size="13" /> {{ t("其中 {n} 项是插件放的，不是你选的。先看清楚再删。", { n: askedFromPlugins.length }) }}</p>
+          <ul class="plugin-question-list bk-asked">
+            <li v-for="it in askedFromPlugins" :key="it.id">
+              <span class="plugin-question-item">
+                <span class="mono">{{ it.path }}</span>
+                <span class="mono">{{ fmtSize(it.alloc) }}</span>
+              </span>
+              <span class="bk-from">{{ t("插件「{name}」放的", { name: it.plugin_name }) }}</span>
+              <ItemFacts v-if="it.facts" :facts="it.facts" of-plugin />
+            </li>
+          </ul>
+        </template>
         <p v-if="remote" class="remote-line">
           <Icon name="globe" :size="13" />
           {{ t("删除的是 {host} 上的文件", { host: serverName() }) }}

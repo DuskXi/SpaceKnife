@@ -19,7 +19,7 @@ vi.mock("@/state/actions", () => ({
   openSettingsTab: vi.fn((page: string) => void asked.went.push(["settings", page])),
 }));
 
-import { answerScan, closePlugin, lookAtScan, makeView, onPluginAsk, onPluginView, openPlugin, reopenPlugin, runPluginCommand, savePluginFile, userActs } from "./plugins";
+import { answerPlugin, closePlugin, lookAtQuestion, makeView, onPluginAsk, onPluginView, openPlugin, reopenPlugin, runPluginCommand, savePluginFile, userActs } from "./plugins";
 import { get, set } from "./store";
 
 const source = { kind: "file" as const, url: "", path: "", tag: "", commit: "", verified: false, via: "" };
@@ -117,7 +117,7 @@ describe("the open plugin", () => {
 });
 
 describe("what the open plugin asks of the window", () => {
-  const ask = (e: Partial<PluginAskEvent>) => onPluginAsk({ view: "v1", plugin: "lenny.a", request: 7, what: "toast", name: "", scan_id: "", path: "", front: false, scan: null, ...e });
+  const ask = (e: Partial<PluginAskEvent>) => onPluginAsk({ view: "v1", plugin: "lenny.a", request: 7, what: "toast", name: "", scan_id: "", path: "", front: false, scan: null, stage: null, ...e });
   const up = async () => {
     open();
     void make();
@@ -167,21 +167,21 @@ describe("what the open plugin asks of the window", () => {
     await up();
     const scan = (quiet: boolean) => ({ places: [], items: null, together: 0, quiet });
     await ask({ what: "scan", scan: scan(false) });
-    expect(get().plugin!.scan).toMatchObject({ request: 7, dialog: true });
-    await answerScan(true, true);
-    expect(asked.calls.at(-1)).toEqual(["plugin.answer", { view: "v1", request: 7, path: null, scan: { allow: true, remember: true } }]);
-    expect(get().plugin!.scan).toBeNull();
+    expect(get().plugin!.question).toMatchObject({ request: 7, dialog: true });
+    await answerPlugin(true, true);
+    expect(asked.calls.at(-1)).toEqual(["plugin.answer", { view: "v1", request: 7, path: null, may: { allow: true, remember: true } }]);
+    expect(get().plugin!.question).toBeNull();
     await ask({ what: "scan", request: 8, scan: scan(true) });
-    expect(get().plugin!.scan!.dialog).toBe(false);
-    lookAtScan();
-    expect(get().plugin!.scan!.dialog).toBe(true);
+    expect(get().plugin!.question!.dialog).toBe(false);
+    lookAtQuestion();
+    expect(get().plugin!.question!.dialog).toBe(true);
     // nobody waits for the answer any more: an answer now would be to nothing
     await ask({ what: "gone", request: 7 });
-    expect(get().plugin!.scan).not.toBeNull();
+    expect(get().plugin!.question).not.toBeNull();
     await ask({ what: "gone", request: 8 });
-    expect(get().plugin!.scan).toBeNull();
+    expect(get().plugin!.question).toBeNull();
     const before = asked.calls.length;
-    await answerScan(true, false);
+    await answerPlugin(true, false);
     expect(asked.calls).toHaveLength(before);
   });
 

@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "5f4ebb171ec7f099";
+export const SCHEMA_HASH = "f00849cf4fefecc5";
 
 export interface AgeCond {
   end: number;
@@ -88,6 +88,11 @@ export interface BasketItem {
   /** Bytes freed by deleting it (cloud placeholders, partial hard links: 0) */
   alloc: number;
   dirs: number;
+  /**
+   * What SpaceKnife itself found out about it: of what a plugin put there, and of what its rules
+   * say to keep
+   */
+  facts: ItemFacts | null;
   files: number;
   id: string;
   kind: "file" | "dir" | "link" | "other" | "group";
@@ -844,6 +849,37 @@ export interface IoStatusList {
   disks: IoStatus[];
 }
 
+export interface ItemClass {
+  bytes: number;
+  class_id: string;
+  files: number;
+}
+
+/**
+ * What SpaceKnife itself knows of a file or folder, for the user who decides about it. Nothing in
+ * it is a plugin's word (docs/plugins.md, section 5.4).
+ */
+export interface ItemFacts {
+  /** Allocated bytes by file class, the largest first */
+  classes: ItemClass[];
+  files: number;
+  /** What the rules know it as; None: SpaceKnife doesn't know what it is */
+  known: ItemKnown | null;
+  /** Newest modification in it, Unix seconds (0: unknown) */
+  latest_mtime: number;
+  /** Much of it is documents, photos or videos */
+  personal: boolean;
+}
+
+export interface ItemKnown {
+  /** The folder the rule is about, when the item is inside it */
+  inside: string;
+  /** The rule says not to delete it */
+  keep: boolean;
+  reason: string;
+  title: string;
+}
+
 export interface Limits {
   hello_timeout_s: number;
   max_inbound_message_bytes: number;
@@ -1279,12 +1315,17 @@ export interface PluginAdvisory {
 }
 
 export interface PluginAnswerParams {
+  /** To a question about a scan or the Delete basket */
+  may?: PluginMay | null;
   /** Where the user wants the file; None: nowhere */
   path?: string | null;
   request: number;
-  /** To a question about a scan */
-  scan?: PluginScanAnswer | null;
   view: string;
+}
+
+export interface PluginAskBasketParams {
+  ask: boolean;
+  id: string;
 }
 
 /**
@@ -1299,8 +1340,9 @@ export interface PluginAskEvent {
   request: number;
   scan: PluginScanAsk | null;
   scan_id: string;
+  stage: PluginStageAsk | null;
   view: string;
-  what: "reveal" | "save" | "toast" | "fill" | "unlock" | "scan" | "gone" | "tab" | "untab";
+  what: "reveal" | "save" | "toast" | "fill" | "unlock" | "scan" | "stage" | "gone" | "tab" | "untab";
 }
 
 /** What comes from SpaceKnife itself, signed. */
@@ -1424,6 +1466,8 @@ export interface PluginIdParams {
 export interface PluginInfo {
   /** What the user is told of it: information and advice. It works all the same */
   advisories: PluginAdvisory[];
+  /** The user is asked before it puts something into the Delete basket */
+  ask_basket: boolean;
   author: string;
   bytes: number;
   /** `state` changed: which files, as far as that is known */
@@ -1560,6 +1604,13 @@ export interface PluginLogLine {
   text: string;
 }
 
+/** Whether the plugin may do what it asked for. */
+export interface PluginMay {
+  allow: boolean;
+  /** Of a scan: this plugin needn't ask about these places again while the program runs */
+  remember?: boolean;
+}
+
 /** A line of what the program says about a plugin (docs/plugins.md, section 9). */
 export interface PluginNotice {
   kind: "see" | "send" | "do" | "content" | "risk" | "source";
@@ -1651,13 +1702,6 @@ export interface PluginRequest {
 export interface PluginRequests {
   /** The last 200, oldest first */
   requests: PluginRequest[];
-}
-
-/** What the user said to a scan. */
-export interface PluginScanAnswer {
-  allow: boolean;
-  /** This plugin needn't ask about these places again while the program runs */
-  remember?: boolean;
 }
 
 /**
@@ -1758,6 +1802,31 @@ export interface PluginSource {
   verified: boolean;
   /** The host of the user's proxy, when only that could be asked; "" else */
   via: string;
+}
+
+/**
+ * What a plugin wants to put into the Delete basket, for the question to the user
+ * (docs/plugins.md, section 5.4): what the program found out, not what the plugin says of it.
+ */
+export interface PluginStageAsk {
+  alloc: number;
+  /** The folder they are all in, when it is one of its own (no drive), and how large that is */
+  folder: string;
+  folder_alloc: number;
+  items: PluginStageItem[];
+  /** As [`PluginScanAsk::quiet`] */
+  quiet: boolean;
+  /** What it has in the basket already */
+  there: number;
+  there_alloc: number;
+}
+
+export interface PluginStageItem {
+  alloc: number;
+  dir: boolean;
+  facts: ItemFacts;
+  /** What nobody sees in it is written out */
+  path: string;
 }
 
 export interface PluginUninstallParams {
@@ -2704,6 +2773,8 @@ export interface Methods {
   "path.forms": { params: PathFormsParams; result: PathForms };
   /** The user's answer to a plugin.ask. */
   "plugin.answer": { params: PluginAnswerParams; result: EmptyResult };
+  /** Ask the user before a plugin puts something into the Delete basket, or don't. */
+  "plugin.ask_basket": { params: PluginAskBasketParams; result: PluginList };
   /** Fetch the catalogs and advisories, when that is due (or `force`): the plugins page asks for it, nothing else does. */
   "plugin.catalog": { params: PluginCatalogParams; result: PluginList };
   /** Run one of the open plugin's commands. */

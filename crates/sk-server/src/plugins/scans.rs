@@ -21,10 +21,10 @@ use sk_protocol::plugins::{
     PluginScanPlaceKind as Kind,
 };
 use sk_protocol::scan::ScanSource;
-use tokio::sync::oneshot;
 
+use super::View;
 use super::api::{self, CallError, CallResult, error};
-use super::{Answer, View};
+use super::asking::{self, NO_FOR};
 use crate::app::Server;
 use crate::tools::STILL_SCANNING;
 
@@ -40,8 +40,6 @@ const PLACES: usize = 8;
 /// Scans of one plugin that have a tab, whether or not the user has looked at them: each stays in
 /// memory until its tab is closed.
 const TABS: usize = 4;
-/// After a "no" the same place isn't asked about again for a while.
-const NO_FOR: Duration = Duration::from_secs(300);
 const LOOK_EVERY: Duration = Duration::from_millis(200);
 
 /// What the user said about the plugins' scans, for as long as the program runs.
@@ -90,11 +88,6 @@ impl Said {
         let no = self.no.lock();
         let said = |p: &Place| no.iter().any(|n| n.0 == plugin && within(&p.real, &n.1));
         places.iter().any(said)
-    }
-
-    fn lately_no(&self, plugin: &str) -> bool {
-        let no = self.no.lock();
-        no.iter().any(|n| n.0 == plugin && n.2.elapsed() < NO_FOR)
     }
 
     /// More was read without asking; whether that is too much now, and how many items it is.
@@ -227,7 +220,7 @@ impl Place {
 }
 
 /// `a` is `b`, or somewhere in it, as the system compares names.
-fn within(a: &Path, b: &Path) -> bool {
+pub fn within(a: &Path, b: &Path) -> bool {
     let key = |p: &Path| {
         let norm = sk_store::names::normpath(p.to_string_lossy().as_bytes());
         let mut k = String::from_utf8_lossy(&sk_store::names::normcase(&norm)).into_owned();
@@ -292,27 +285,10 @@ pub fn untab(server: &Server, plugin: &str, scan: &str) {
         scan_id: scan.to_owned(),
         path: String::new(),
         scan: None,
+        stage: None,
         front: false,
     };
     server.broadcast::<sk_protocol::methods::PluginAsk>(&e, None);
-}
-
-/// The question goes when nobody waits for its answer any more.
-struct Question<'a> {
-    server: &'a Server,
-    view: &'a View,
-    request: u64,
-}
-
-impl Drop for Question<'_> {
-    fn drop(&mut self) {
-        if self.view.answers.lock().remove(&self.request).is_some() {
-            let id = self.request;
-            api::ask(self.server, self.view, PluginAskWhat::Gone, |e| {
-                e.request = id
-            });
-        }
-    }
 }
 
 /// Asks the user; `Err` with `DECLINED` when they don't want it, or nobody answers. `begun`: the
@@ -325,61 +301,31 @@ async fn allow(
     begun: Option<(&str, i64)>,
 ) -> Result<(), CallError> {
     let said = &server.plugin_host.said;
-    let (tx, mut rx) = oneshot::channel();
-    let request = {
-        let mut answers = view.answers.lock();
-        if !answers.is_empty() {
-            return error("BUSY", "the user is still being asked something else");
-        }
-        let request = api::ask(server, view, PluginAskWhat::Scan, |e| {
-            e.scan = Some(PluginScanAsk {
-                places: places.iter().map(Place::shown).collect(),
-                items: begun.map(|b| b.1),
-                together: said.spend(&view.plugin, 0, 0.0).1,
-                quiet: said.lately_no(&view.plugin),
-            });
-        });
-        answers.insert(request, tx);
-        request
+    let ask = PluginScanAsk {
+        places: places.iter().map(Place::shown).collect(),
+        items: begun.map(|b| b.1),
+        together: said.spend(&view.plugin, 0, 0.0).1,
+        quiet: server.plugin_host.lately.quiet(&view.plugin),
     };
-    let _question = Question {
-        server,
-        view,
-        request,
-    };
-    let until = tokio::time::Instant::now() + api::ANSWER_WAIT;
-    let (allow, remember) = loop {
-        tokio::select! {
-            a = &mut rx => match a {
-                Ok(Answer::Scan { allow, remember }) => break (allow, remember),
-                // the page is gone: nobody said anything
-                _ => return declined(p, &names(places)),
-            },
-            () = tokio::time::sleep_until(until) => break (false, false),
-            () = tokio::time::sleep(LOOK_EVERY) => {
-                if !may_scan(server, view) {
-                    return declined(p, &names(places));
-                }
-                // the user may also have gone on with it, or stopped it, in its tab
-                let Some((id, _)) = begun else { continue };
-                match server.scans.lookup(id).filter(|h| h.running()) {
-                    None => break (false, false),
-                    Some(h) if !h.progress().paused => break (true, false),
-                    Some(_) => {}
-                }
-            }
+    // the user may also go on with it, or stop it, in its tab
+    let meanwhile = || {
+        let h = server.scans.lookup(begun?.0).filter(|h| h.running());
+        match h {
+            None => Some(false),
+            Some(h) => (!h.progress().paused).then_some(true),
         }
+    };
+    let need = Permission::ScanStart;
+    let fill = |e: &mut PluginAskEvent| e.scan = Some(ask);
+    let answer = asking::may(server, view, need, PluginAskWhat::Scan, fill, meanwhile).await?;
+    let Some((allow, remember)) = answer else {
+        return declined(p, &names(places));
     };
     said.answered(p, places, allow, remember);
     if !allow {
         return declined(p, &names(places));
     }
     Ok(())
-}
-
-fn may_scan(server: &Server, view: &View) -> bool {
-    !view.ended.load(Ordering::Acquire)
-        && api::plugin_of(server, view).is_ok_and(|p| api::allows(&p, Permission::ScanStart))
 }
 
 /// The tool `scan`, for a plugin.
@@ -520,7 +466,7 @@ async fn guard(server: Arc<Server>, view: Arc<View>, p: Installed, id: String, p
         if !running {
             return;
         }
-        if !may_scan(&server, &view) {
+        if !asking::still(&server, &view, Permission::ScanStart) {
             return view.toolbox.drop_scan(&id).await;
         }
         if !over {

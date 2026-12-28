@@ -11,6 +11,7 @@ import SettingsPage from "@/components/pages/SettingsPage.vue";
 import StartPage from "@/components/pages/StartPage.vue";
 import PluginPanel from "@/components/plugins/PluginPanel.vue";
 import PluginScanDialog from "@/components/plugins/PluginScanDialog.vue";
+import PluginStageDialog from "@/components/plugins/PluginStageDialog.vue";
 import BrowserLayer from "@/components/shell/BrowserLayer.vue";
 import ContextMenu from "@/components/shell/ContextMenu.vue";
 import ExportDialog from "@/components/shell/ExportDialog.vue";
@@ -78,6 +79,7 @@ onScopeDispose(() => {
   <ExportDialog />
   <FullDiskAccessDialog />
   <PluginScanDialog />
+  <PluginStageDialog />
   <UpdatePrompt />
   <BrowserLayer />
 </template>

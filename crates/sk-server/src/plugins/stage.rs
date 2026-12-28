@@ -1,0 +1,255 @@
+//! What a plugin puts into the Delete basket (docs/plugins.md, section 5.4). The user is asked
+//! first, by the program, with what the program itself finds out about every item: a model may say
+//! that `Documents` is a cache. Nothing the plugin says is in the question.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Instant;
+
+use parking_lot::Mutex;
+use serde_json::{Value, json};
+use sk_core::insights::{Cleanup, Insight};
+use sk_core::plugins::Installed;
+use sk_core::plugins::manifest::{Permission, visible};
+use sk_protocol::ops::{ItemClass, ItemFacts, ItemKnown};
+use sk_protocol::plugins::{PluginAskWhat, PluginStageAsk, PluginStageItem};
+use sk_store::{Kind, NodeId, Nodes};
+
+use super::View;
+use super::api::{CallResult, error};
+use super::asking::{self, NO_FOR};
+use super::scans::within;
+use crate::app::Server;
+use crate::scans::ScanHandle;
+
+/// Items in one question.
+const MOST: usize = sk_core::ops::basket::PLUGIN_ITEMS;
+/// The file classes with what people made themselves, and from what share of an item on it counts
+/// as theirs.
+const PERSONAL: [&str; 3] = ["doc", "image", "video"];
+const PERSONAL_SHARE: f64 = 0.2;
+
+/// What the user didn't want in the basket a moment ago, by plugin.
+#[derive(Default)]
+pub struct Refused(Mutex<Vec<(String, PathBuf, Instant)>>);
+
+impl Refused {
+    /// The same again, or something that has it inside.
+    fn has(&self, plugin: &str, path: &Path) -> bool {
+        let mut no = self.0.lock();
+        no.retain(|n| n.2.elapsed() < NO_FOR);
+        no.iter().any(|n| n.0 == plugin && within(&n.1, path))
+    }
+
+    fn add(&self, plugin: &str, paths: impl Iterator<Item = PathBuf>) {
+        let now = Instant::now();
+        let all = paths.map(|p| (plugin.to_owned(), p, now));
+        self.0.lock().extend(all);
+    }
+}
+
+fn known(i: Insight) -> Option<ItemKnown> {
+    // an extension pack's words are somebody else's
+    i.pack.is_empty().then(|| ItemKnown {
+        title: i.title,
+        reason: i.reason,
+        keep: i.cleanup == Cleanup::Keep,
+        inside: if i.inside {
+            visible(&i.path)
+        } else {
+            String::new()
+        },
+    })
+}
+
+/// What SpaceKnife knows of an item of a scan.
+pub fn facts(h: &ScanHandle, node: NodeId) -> ItemFacts {
+    let known = sk_core::insights::match_node(&h.store.read(), node, None).and_then(known);
+    let Ok(s) = crate::handlers::scan::summary_of(h, node, 1) else {
+        return ItemFacts {
+            known,
+            ..ItemFacts::default()
+        };
+    };
+    let all: i64 = s.classes.iter().map(|c| c.bytes).sum();
+    let files: i64 = s.classes.iter().map(|c| c.files).sum();
+    let theirs = s
+        .classes
+        .iter()
+        .filter(|c| PERSONAL.contains(&c.class_id.as_str()));
+    let (bytes, count) = theirs.fold((0, 0), |a, c| (a.0 + c.bytes, a.1 + c.files));
+    let share = |part: i64, of: i64| of > 0 && part as f64 >= PERSONAL_SHARE * of as f64;
+    ItemFacts {
+        files,
+        latest_mtime: s.latest_mtime,
+        personal: share(bytes, all) || share(count, files),
+        classes: s
+            .classes
+            .into_iter()
+            .take(4)
+            .map(|c| ItemClass {
+                class_id: c.class_id,
+                bytes: c.bytes,
+                files: c.files,
+            })
+            .collect(),
+        known,
+    }
+}
+
+/// Of an item whose scan is not open any more, or that the user put there: only what the rules say.
+pub fn known_at(path: &str, dir: bool, alloc: i64) -> Option<ItemKnown> {
+    let kind = if dir { Kind::Dir } else { Kind::File };
+    sk_core::insights::match_path(path, kind, Some(alloc), None).and_then(known)
+}
+
+/// What a call would put into the basket.
+struct Look {
+    ask: PluginStageAsk,
+    /// as the plugin named them, and where they are
+    fresh: Vec<(String, PathBuf)>,
+    refused: Vec<Value>,
+    missing: Vec<String>,
+}
+
+fn look(server: &Server, h: &ScanHandle, plugin: &str, paths: Vec<String>) -> Look {
+    let nodes = h.store.read();
+    let mut found: Vec<(String, NodeId)> = Vec::new();
+    let mut missing = Vec::new();
+    for p in paths {
+        match nodes.find_shown(Path::new(&p)) {
+            Some(n) if found.iter().any(|f| f.1 == n) => {}
+            Some(n) => found.push((p, n)),
+            None => missing.push(p),
+        }
+    }
+    let ids: Vec<i64> = found.iter().map(|f| i64::from(f.1)).collect();
+    let no = server.ops.basket.refuses(&nodes, &ids, plugin);
+    let mut refused = Vec::new();
+    let mut fresh = Vec::new();
+    for ((path, n), no) in found.into_iter().zip(no) {
+        let at = nodes.path(n);
+        let no = no.or_else(|| {
+            let lately = server.plugin_host.unwanted.has(plugin, &at);
+            lately.then(|| "the user was asked a moment ago and does not want it there".to_owned())
+        });
+        match no {
+            Some(reason) => refused.push(json!({"path": path, "reason": reason})),
+            None => fresh.push((path, n, at)),
+        }
+    }
+    // what is inside another of them goes with that one
+    let inside = |n: NodeId| nodes.ancestors(n).any(|a| fresh.iter().any(|f| f.1 == a));
+    let top: Vec<NodeId> = fresh.iter().map(|f| f.1).filter(|n| !inside(*n)).collect();
+    let folder = common(&nodes, &top);
+    let alloc_of = |n: NodeId| match nodes.is_dir(n) {
+        true => nodes.tot_alloc(n),
+        false => nodes.alloc(n),
+    };
+    let (path_of, sizes): (Vec<PathBuf>, Vec<(bool, i64)>) = top
+        .iter()
+        .map(|&n| (nodes.path(n), (nodes.is_dir(n), alloc_of(n))))
+        .unzip();
+    let around = folder.map(|f| (nodes.path(f), nodes.tot_alloc(f)));
+    drop(nodes); // the summaries read it themselves
+    let items: Vec<PluginStageItem> = top
+        .iter()
+        .zip(path_of)
+        .zip(sizes)
+        .map(|((&n, path), (dir, alloc))| PluginStageItem {
+            path: visible(&path.to_string_lossy()),
+            dir,
+            alloc,
+            facts: facts(h, n),
+        })
+        .collect();
+    let there = server.ops.basket.of_plugin(plugin);
+    Look {
+        ask: PluginStageAsk {
+            alloc: items.iter().map(|i| i.alloc).sum(),
+            items,
+            folder: around
+                .as_ref()
+                .map_or_else(String::new, |f| visible(&f.0.to_string_lossy())),
+            folder_alloc: around.map_or(0, |f| f.1),
+            there: there.0,
+            there_alloc: there.1,
+            quiet: server.plugin_host.lately.quiet(plugin),
+        },
+        fresh: fresh.into_iter().map(|(p, _, at)| (p, at)).collect(),
+        refused,
+        missing,
+    }
+}
+
+/// The deepest folder with all of them inside, when they are several and it is not a whole scan or
+/// drive: a folder taken apart is still that folder.
+fn common(nodes: &Nodes, of: &[NodeId]) -> Option<NodeId> {
+    let (first, rest) = of.split_first().filter(|(_, rest)| !rest.is_empty())?;
+    nodes
+        .ancestors(*first)
+        .find(|a| rest.iter().all(|n| nodes.ancestors(*n).any(|x| x == *a)))
+        .filter(|a| nodes.depth(*a) > 1)
+}
+
+/// The tool `stage_for_deletion`, for a plugin.
+pub async fn stage(server: &Arc<Server>, view: &Arc<View>, p: &Installed, a: Value) -> CallResult {
+    let (scan_id, paths) = crate::tools::stage_places(&a)?;
+    if paths.len() > MOST {
+        return error("BAD_REQUEST", format!("at most {MOST} items at once"));
+    }
+    let run = |a: Value| view.toolbox.run("stage_for_deletion".into(), a);
+    if !p.record.ask_basket {
+        return Ok(run(a).await?);
+    }
+    let h = server.scans.get(&scan_id)?;
+    let (s, id) = (server.clone(), view.plugin.clone());
+    let l = crate::compute::compute(move || look(&s, &h, &id, paths)).await?;
+    if l.fresh.is_empty() {
+        let state = server.ops.state(server).await?;
+        let state = serde_json::to_value(&state).unwrap_or_default();
+        let mut out = json!({"added": 0, "merged": 0, "already_covered": 0, "refused": [], "basket": crate::tools::basket_json(&state, Some(&view.plugin))});
+        finish(&mut out, l.refused, l.missing);
+        return Ok(out);
+    }
+    let (ask, need) = (l.ask, Permission::BasketStage);
+    let fill = |e: &mut sk_protocol::plugins::PluginAskEvent| e.stage = Some(ask);
+    let said = asking::may(server, view, need, PluginAskWhat::Stage, fill, || None).await?;
+    if said.is_some_and(|s| s.0) {
+        let paths: Vec<&String> = l.fresh.iter().map(|f| &f.0).collect();
+        let mut out = run(json!({"scan_id": scan_id, "paths": paths})).await?;
+        finish(&mut out, l.refused, l.missing);
+        return Ok(out);
+    }
+    if said.is_some() {
+        let all = l.fresh.into_iter().map(|f| f.1);
+        server.plugin_host.unwanted.add(&view.plugin, all);
+    }
+    error(
+        "DECLINED",
+        "The user was asked and does not want these in the Delete basket. Nothing was put there. \
+         Don't ask for it again unless they bring it up.",
+    )
+}
+
+/// What wasn't even asked about, with why.
+fn finish(out: &mut Value, refused: Vec<Value>, missing: Vec<String>) {
+    let add = |out: &mut Value, key: &str, more: Vec<Value>| {
+        if more.is_empty() {
+            return;
+        }
+        match out[key].as_array_mut() {
+            Some(all) => all.extend(more),
+            None => out[key] = Value::Array(more),
+        }
+    };
+    add(out, "refused", refused);
+    add(
+        out,
+        "not_in_scan",
+        missing.into_iter().map(Value::String).collect(),
+    );
+    out["note"] = json!(
+        "Nothing was deleted. The user reviews the basket in SpaceKnife and deletes from there."
+    );
+}
