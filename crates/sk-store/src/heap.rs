@@ -109,6 +109,23 @@ impl HeapWriter {
         true
     }
 
+    /// Takes over the chunks of another heap as they are, not copied: they never move, and nobody
+    /// writes past what they hold once they are here (later names go to new chunks). Returns what
+    /// their offsets grow by. (The other heap may go on filling the rest of its last chunk; what
+    /// this one refers to is written already.)
+    pub(crate) fn attach(&mut self, chunks: &[Chunk]) -> u64 {
+        let Some(first) = chunks.first() else {
+            return 0;
+        };
+        let shift = self.chunks.last().map_or(0, |c| c.end()) - first.base;
+        self.chunks.extend(chunks.iter().map(|c| Chunk {
+            buf: c.buf.clone(),
+            base: c.base + shift,
+        }));
+        self.used = self.chunks.last().map_or(0, |c| c.cap());
+        shift
+    }
+
     /// Writes `\0name` for every name of `blob` (lengths `lens`) into the last chunk, which
     /// [`HeapWriter::room`] made large enough; returns the global offset of the first name.
     ///
