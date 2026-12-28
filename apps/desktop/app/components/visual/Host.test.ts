@@ -14,7 +14,7 @@ import { encodeFrame } from "@/visual/testing/fixtures";
 import { treemapGeometry } from "@/visual/treemap/geometry";
 import { HIT_NONE, HIT_ROOT, type HoverInfo, type RectFrame, type VisualFrame } from "@/visual/types";
 
-const calls = vi.hoisted(() => ({ viewCall: vi.fn(async () => undefined), setViewSettings: vi.fn(async () => undefined) }));
+const calls = vi.hoisted(() => ({ viewCall: vi.fn(async () => undefined), setViewSettings: vi.fn(async () => undefined), call: vi.fn(async (_m: string, _p: { path: string }): Promise<unknown> => ({ node: null })) }));
 vi.mock("@/state/actions", () => calls);
 
 const gl = vi.hoisted(() => ({
@@ -218,7 +218,7 @@ describe("Host", () => {
     component.geometry = treemapGeometry as never;
     try {
       const f = encodeFrame<RectFrame>("drawlist.v1", [{ key: 7, node: 7, parent: -1, kind: 0, depth: 1, geo: [400, 200, 200, 100], size: 1n }], { width: 1000, height: 600, generation: 1 }).frame;
-      const marks = { generation: 1, nodes: [7], by: { id: "a", name: "A" }, note: "看这里" };
+      const marks = { places: ["C:\\a"], generation: 1, nodes: [7], by: { id: "a", name: "A" }, note: "看这里" };
       set({ settings: { values: { "appearance.reduce_motion": "on" } } as never });
       putView(f, { marks });
       const host = mount(Host, { props: { viewId: VIEW } });
@@ -230,8 +230,12 @@ describe("Host", () => {
       expect(layer().element.style.opacity).toBe("1"); // there at once under 「减少动画」, with the marks
       expect([seen(), lit.draw.mock.calls.length]).toEqual(["1", 1]);
       expect(get().views[VIEW]!.noted).toBe(true);
-      // another numbering of the tree: these numbers mean other folders now
+      // another numbering of the tree: it stays where it was till it is known what it is now
       putView({ ...f, info: { ...f.info, generation: 2, seq: 2 } } as VisualFrame, { marks });
+      await nextTick();
+      expect([seen(), layer().text().includes("看这里")]).toEqual(["1", true]);
+      // others, which this picture doesn't have: these don't stay for them
+      putView({ ...f, info: { ...f.info, generation: 2, seq: 3 } } as VisualFrame, { marks: { ...marks, places: ["C:\\b"], generation: 3 } });
       await nextTick();
       expect([seen(), get().views[VIEW]!.noted]).toEqual(["0", false]);
       putView(f, { marks });
@@ -305,6 +309,115 @@ describe("Host", () => {
       host.unmount();
     } finally {
       component.geometry = was;
+    }
+  });
+
+  it("keeps what a plugin marked, its numbers and its note while the disk is written to, for as long as it takes", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1000);
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(200);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(90);
+    const was = component.geometry;
+    component.geometry = treemapGeometry as never;
+    try {
+      const names = ["Temp", "DXCache", "cache", "other"];
+      const places = ["C:\\Temp", "C:\\DXCache", "C:\\cache"];
+      let grown = 0;
+      /** odd ones: the tree numbered anew; even ones: only what is in the folder */
+      const picture = (n: number, there = [0, 1, 2, 3]) => {
+        const geo: [number, number, number, number][] = [[0, 0, 200, 300], [202, 0, 200 + grown, 300], [0, 302, 200, 290], [604, 302, 390, 290]];
+        return encodeFrame<RectFrame>("drawlist.v1", there.map((i) => ({ key: 100 * n + i, node: 100 * n + i, parent: -1, kind: 1, depth: 1, geo: geo[i]!, size: 1n, name: names[i]! })), { width: 1000, height: 600, generation: Math.ceil(n / 2), seq: n }).frame;
+      };
+      // the scan answers with the numbers of now; the answer takes a while
+      let n = 1;
+      let late = 0;
+      let gone = "";
+      const answers: (() => void)[] = [];
+      calls.call.mockImplementation((_m, { path }) => {
+        const i = places.indexOf(path);
+        const node = path === gone ? null : { id: 100 * n + i, name: names[i], alloc: (1 + grown) * 1024, kind: "dir" };
+        return new Promise((ok) => (late ? answers.push(() => ok({ node })) : ok({ node })));
+      });
+      const settle = async () => {
+        for (let i = 0; i < 12; i++) (await Promise.resolve(), await nextTick());
+      };
+      const next = async (there?: number[]) => {
+        const { marks, hint, noted } = get().views[VIEW]!;
+        n++;
+        putView(picture(n, there), { marks, hint, noted });
+        await nextTick();
+      };
+      set({ settings: { values: { "appearance.reduce_motion": "on" } } as never });
+      lit.draw.mockClear();
+      putView(picture(1), { marks: { places, generation: 1, nodes: [100, 101, 102], by: { id: "a", name: "A" }, note: "看这里" } });
+      const host = mount(Host, { props: { viewId: VIEW } });
+      await settle();
+      const canvas = host.find<HTMLElement>(".mark-canvas").element;
+      const seen: string[] = [];
+      let shade = canvas.style.opacity;
+      Object.defineProperty(canvas, "style", { value: new Proxy({} as Record<string, string>, { set: (_t, k, v: string) => (k === "opacity" && seen.push((shade = v)), true) }) });
+      const numbers = () => host.findAll<HTMLElement>(".mark-no").map((x) => `${x.text()} ${x.element.style.left} ${x.element.style.top}`);
+      const note = () => host.find<HTMLElement>(".mark-note");
+      const place = () => [note().element.style.left, note().element.style.top];
+      const [numbered, placed, said] = [numbers(), place(), note().text()];
+      expect([shade, numbered.length, lit.draw.mock.calls.length, said.includes("Temp1.0 KB")]).toEqual(["1", 3, 1, true]);
+      // 38 pictures with other numbers; every answer is one picture late, so none is of any use
+      late = 1;
+      while (n < 39) {
+        await next();
+        answers.splice(0, answers.length - 3).forEach((a) => a());
+        await settle();
+        await vi.advanceTimersByTimeAsync(90);
+        expect([shade, numbers(), place()]).toEqual(["1", numbered, placed]);
+        const of = instance.draw.mock.calls.at(-1) as unknown as [{ shade: (row: number) => number }];
+        expect([0, 1, 2, 3].map((r) => of[0].shade(r) === 1)).toEqual([true, true, true, false]);
+      }
+      expect([seen, lit.draw.mock.calls.length]).toEqual([[], 1]);
+      // on time: found again, where they were
+      late = 0;
+      answers.splice(0).forEach((a) => a());
+      await settle();
+      await next();
+      await settle();
+      expect(get().views[VIEW]!.marks!.nodes).toEqual([4000, 4001, 4002]);
+      expect([seen, lit.draw.mock.calls.length, numbers(), place(), note().text()]).toEqual([[], 1, numbered, placed, said]);
+      // one grows: drawn there once, its size said anew, nothing goes out
+      grown = 20;
+      await next();
+      await vi.advanceTimersByTimeAsync(600);
+      await settle();
+      expect([seen, lit.draw.mock.calls.length, place()]).toEqual([[], 2, placed]);
+      expect(note().text()).toContain("21.0 KB");
+      // a row of a chart is pointed at as well: neither goes out with the next pictures
+      putView(get().views[VIEW]!.frame!, { ...get().views[VIEW]!, hint: { generation: Math.ceil(n / 2), nodes: [100 * n + 3], color: "#E07A1F" } });
+      await nextTick();
+      expect(lit.draw.mock.calls.length).toBe(3);
+      for (let i = 0; i < 10; i++) {
+        await next();
+        await settle();
+        putView(get().views[VIEW]!.frame!, { ...get().views[VIEW]!, hint: { generation: Math.ceil(n / 2), nodes: [100 * n + 3], color: "#E07A1F" } });
+        await nextTick();
+        const of = instance.draw.mock.calls.at(-1) as unknown as [{ shade: (row: number) => number }];
+        expect([shade, [0, 1, 2, 3].every((r) => of[0].shade(r) === 1)]).toEqual(["1", true]);
+      }
+      expect([seen.every((x) => x === "1"), lit.draw.mock.calls.length, place()]).toEqual([true, 3, placed]);
+      putView(get().views[VIEW]!.frame!, { ...get().views[VIEW]!, hint: undefined });
+      await vi.advanceTimersByTimeAsync(200);
+      // one of the places is gone: only its mark goes, the others keep their numbers
+      gone = "C:\\DXCache";
+      await next([0, 2, 3]);
+      await settle();
+      expect(numbers()).toHaveLength(3);
+      await vi.advanceTimersByTimeAsync(400);
+      await settle();
+      expect([shade, numbers().map((x) => x[0])]).toEqual(["1", ["1", "3"]]);
+      expect(note().findAll("li").map((x) => x.text().slice(0, 5))).toEqual(["1Temp", "3cach"]);
+      expect(seen.every((x) => x === "1")).toBe(true);
+      host.unmount();
+    } finally {
+      component.geometry = was;
+      calls.call.mockImplementation(async () => ({ node: null }));
+      vi.useRealTimers();
     }
   });
 

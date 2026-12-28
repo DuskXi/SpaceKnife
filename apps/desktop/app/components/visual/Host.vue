@@ -22,6 +22,7 @@ import { FONT_UI } from "@/lib/fonts";
 import { accentHex, onAccentHex, palette } from "@/lib/theme";
 import { setViewSettings, viewCall } from "@/state/actions";
 import { type Hint, patchView, setting, useApp } from "@/state/store";
+import { lost } from "@/state/pointed";
 import { type ColorMode, rgba } from "@/treemap/paint";
 import { acquireGl, type GlContext } from "@/visual/glContext";
 import { pointerBox, scaled } from "@/visual/hit";
@@ -227,45 +228,62 @@ function relight<F extends VisualFrame>(g: VisualGeometry<F>, frame: F, fading =
  * under a class the user looks at: nothing. What isn't drawn here (zoomed past, too small) is left
  * out, the others keep their numbers.
  *
- * The light ones are of a numbering of the tree. A file change may number it anew, and a folder that
- * is read again has new numbers in it without that: then what is on the screen stays (`held`) till it
- * is known what it is now. An answer that comes late, for the numbering before, is still worth it: it
- * is drawn where that picture had it. */
+ * Both are of a numbering of the tree. A file change may number it anew, and a folder that is read
+ * again has new numbers in it without that: then what is on the screen stays till it is known what it
+ * is now. An answer that comes late, for the numbering before, is still worth it: it is drawn where
+ * that picture had it. What is pointed at stays so for a second (`held`), what a plugin marked for as
+ * long as it takes: it is places, and state/pointed.ts finds them again. */
 function marksOf(light: boolean, now: MarkSet | null, out: Shapes): Made {
   const cur = st.cur;
   if (!cur || !st.settings || st.anim || st.focusCls >= 0) return { set: null };
-  const { frame: f, component } = cur;
+  const f = cur.frame;
+  const shown = now && alike(frameOf.get(now)!, f) ? now : null;
+  const pictureOf = (generation: number) => (generation === f.info.generation ? f : st.before.find((x) => x.info.generation === generation && alike(x, f)));
+  const make = (of: VisualFrame, pick: MarkPick, who: object) => {
+    const set = made(of, pick, now, out);
+    if (set) madeFor.set(set, who);
+    return set;
+  };
   if (!light) {
     const m = view.value?.marks;
-    return { set: m && m.generation === f.info.generation ? made(f, { rows: m.nodes.map((k) => hitOfKey(f, k)), light }, now, out) : null };
+    if (!m) return { set: null };
+    const mine = shown && madeFor.get(shown) === m.places ? shown : null;
+    const of = pictureOf(m.generation);
+    if (!of || (mine && lost(of, m))) return { set: carried(mine, f) };
+    const set = make(of, { rows: m.nodes.map((k) => (k < 0 ? HIT_NONE : hitOfKey(of, k))), light }, m.places);
+    return { set: carried(set ?? (of === f ? null : mine), f) };
   }
   const h = view.value?.hint;
   if (!h) return { set: null };
-  const of = "nodes" in h ? (h.generation === f.info.generation ? f : st.before.find((x) => x.info.generation === h.generation && alike(x, f))) : f;
+  const of = "nodes" in h ? pictureOf(h.generation) : f;
   let set: MarkSet | null = null;
   let after: MarkSet | null = null;
-  const shown = now && alike(frameOf.get(now)!, f) ? now : null;
   if (of) {
     const pick = hinted(of, h);
-    set = pick && made(of, pick, now, out);
-    if (set) hintOf.set(set, h);
+    set = pick && make(of, pick, h);
     const found = "nodes" in h ? [...h.nodes, ...(h.inside ?? []).map((x) => (typeof x === "number" ? x : x.node))].filter((k) => hitOfKey(of, k) !== HIT_NONE).length : 0;
     if (set) foundOf.set(set, found);
     // less of it than when it was drawn
-    const less = of === f && shown && hintOf.get(shown) === h && found < (foundOf.get(shown) ?? 0);
+    const less = of === f && shown && madeFor.get(shown) === h && found < (foundOf.get(shown) ?? 0);
     if (less) [set, after] = [shown, set];
     else if (of === f || !set) return { set };
   } else set = shown;
-  if (!set) return { set };
-  const was = frameOf.get(set)!;
-  if (was === f) return { set, held: h, after };
-  const here: MarkSet = { ...set, how: carryRows(component.geometry, was, set.how, f) };
-  frameOf.set(here, f);
-  const hint = hintOf.get(set);
-  if (hint) hintOf.set(here, hint);
-  foundOf.set(here, foundOf.get(set) ?? 0);
-  return { set: here, held: h, after };
+  return set ? { set: carried(set, f), held: h, after } : { set };
 }
+/** Marks of another picture, where that had them; the labels go by the rows of this one. */
+function carried(set: MarkSet | null, f: VisualFrame): MarkSet | null {
+  const was = set && frameOf.get(set)!;
+  if (!set || !was || was === f) return set;
+  const here: MarkSet = { ...set, how: carryRows(st.cur!.component.geometry, was, set.how, f) };
+  frameOf.set(here, f);
+  const who = madeFor.get(set);
+  if (who) madeFor.set(here, who);
+  foundOf.set(here, foundOf.get(set) ?? 0);
+  return here;
+}
+/** What each was made for, a hint or the places of a plugin's marks: they are still there for a moment
+ * when it is over. */
+const madeFor = new WeakMap<MarkSet, object>();
 /** How many of the nodes it is for were there. */
 const foundOf = new WeakMap<MarkSet, number>();
 function made(f: VisualFrame, pick: MarkPick, now: MarkSet | null, out: Shapes): MarkSet | null {
@@ -281,9 +299,6 @@ const frameOf = new WeakMap<MarkSet, VisualFrame>();
 /** One picture in place of the other: the same view of the same size, only things in it changed. */
 const alike = (a: VisualFrame, b: VisualFrame): boolean => a.layout === b.layout && a.info.width === b.info.width && a.info.height === b.info.height && a.info.dpr === b.info.dpr && rootOf(a) === rootOf(b);
 const rootOf = (f: VisualFrame): string => f.info.breadcrumb.map((c) => c.label).join("/");
-/** What each of the light ones was made for: they are still there for a moment when it is over. */
-const hintOf = new WeakMap<MarkSet, Hint>();
-
 /** Other marks are on the screen: what is said of them goes with them. */
 function marksShown(full: MarkSet | null, light: MarkSet | null): void {
   const cur = st.cur;
@@ -330,7 +345,7 @@ const measure = (dpr: number) => (text: string) => {
   return ctx.measureText(text).width;
 };
 /** Of what is in blocks: what had no room there. */
-const words = computed(() => (tagged.value.light && hintOf.get(tagged.value.light) === view.value?.hint ? tagged.value.light : null));
+const words = computed(() => (tagged.value.light && madeFor.get(tagged.value.light) === view.value?.hint ? tagged.value.light : null));
 const unsaid = computed(() => words.value?.left ?? []);
 const UNSAID = 3;
 /** 「ml-lab 里面：events.jsonl · 9.7 GB」, in the width of the corner. */

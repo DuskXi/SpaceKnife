@@ -6,8 +6,7 @@ import { mount } from "@vue/test-utils";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { markRaw, nextTick } from "vue";
 
-const calls = vi.hoisted(() => ({ call: vi.fn(async (_m: string, p: { node: number }) => ({ path: `C:\\Users\\lenny\\${p.node}`, node: { id: p.node, name: `folder ${p.node}`, alloc: 1024 ** 3 } })), putBack: vi.fn(), dismissMoved: vi.fn() }));
-vi.mock("@/state/actions", () => ({ call: calls.call }));
+const calls = vi.hoisted(() => ({ putBack: vi.fn(), dismissMoved: vi.fn() }));
 vi.mock("@/state/pluginShow", () => ({ putBack: calls.putBack, dismissMoved: calls.dismissMoved }));
 
 import PluginMoved from "@/components/plugins/PluginMoved.vue";
@@ -30,7 +29,7 @@ const NONE: [number, number, number, number] = [0, 0, 0, 0];
 function about(...geo: [number, number, number, number][]): NoteAbout {
   const f = encodeFrame<RectFrame>("drawlist.v1", geo.map((g, i) => ({ key: i + 1, node: i + 1, parent: -1, kind: Kind.FILE, depth: 1, geo: g, size: 1n })), { width: 1000, height: 600 }).frame;
   const set_ = markSet(treemapGeometry, f, { rows: geo.map((_, i) => i), light: false } satisfies MarkPick, 1, { accent: NONE, ink: NONE, tintOf: () => ({ both: NONE, rest: NONE, band: null }), measure: () => 0 });
-  const said = { generation: 1, nodes: geo.map((_, i) => i + 1), by, note: NOTE };
+  const said = { places: geo.map((_, i) => `C:\\Users\\lenny\\${i + 1}`), generation: 1, nodes: geo.map((_, i) => i + 1), about: geo.map((_, i) => ({ name: `folder ${i + 1}`, size: 1024 ** 3 })), by, note: NOTE };
   patchView("v1", { marks: said, noted: undefined });
   return markRaw({ said: markRaw(said), set: set_, w: 1000, h: 600 }); // (as the host hands it over; mount() would wrap it)
 }
@@ -84,7 +83,6 @@ it("names what the numbers stand for as the scan has it, and counts what doesn't
   expect(items[0]).toBe("1folder 11.0 GB");
   expect(items[6]).toBe("还有 3 处");
   expect(w.findAll("line")).toHaveLength(0);
-  expect(calls.call).toHaveBeenCalledWith("tree.node", { scan_id: "s1", node: 9 });
 });
 
 it("names a block that is too small for its name", async () => {
