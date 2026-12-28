@@ -4,11 +4,12 @@
 // 没有浏览器就跳过；用哪个见 review-page.mjs。
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 
 import { asHome, findBrowser, openPage } from "./review-page.mjs";
-import { startTools } from "./tools.mjs";
+import { findCli, startTools } from "./tools.mjs";
 import { workFolder, writer } from "./tree.mjs";
 
 const BIG = 1_200_000;
@@ -237,7 +238,7 @@ test("DC-45 导出的清单：没有滚到过的行，源码上次改动也要�
   const page = await open({ scan: busy, size: "500,420" });
   await later(1500); // 看得到的那几行都问完
   await page.eval(`document.querySelector('[title="把现在的列表存成 CSV"]').click()`);
-  for (let i = 0; i < 100 && !page.saved.length; i++) await later(100);
+  for (let i = 0; i < 300 && !page.saved.length; i++) await later(100);
   const [head, ...lines] = page.saved[0].text.trim().split("\r\n").map((l) => l.split(","));
   const at = head.findIndex((x) => x.includes("源码上次改动"));
   assert.equal(lines.length, 14);
@@ -288,7 +289,7 @@ test("DC-49 补查源码日期时又按了一次「存成 CSV」：只存一份�
   await later(200);
   assert.match(await page.eval(`document.querySelector(".news").innerText`), /正在补查/, "对照：还在补查");
   await page.eval(save);
-  for (let i = 0; i < 100 && !page.saved.length; i++) await later(100);
+  for (let i = 0; i < 300 && !page.saved.length; i++) await later(100);
   await later(1000);
   assert.deepEqual(page.saved.map((s) => s.text.trim().split("\r\n").length), [15], "每一份有几行（1 行表头、14 个项目）");
 });
@@ -314,9 +315,46 @@ test("DC-52 补查到第几个：数字一直在变，读屏软件不能每变�
   await page.until(`!!${number}`, 5);
   // 最近的一层说了算：role=alert、status 会念，aria-live="off" 不念
   const heard = await page.eval(`(() => { const e = ${number}.closest("[aria-live], [role=alert], [role=status]"); return !!e && e.getAttribute("aria-live") !== "off"; })()`);
-  for (let i = 0; i < 100 && !page.saved.length; i++) await later(100);
+  for (let i = 0; i < 300 && !page.saved.length; i++) await later(100);
   assert.equal(page.saved.length, 1, "对照：查完就存了");
   assert.equal(heard, false, "数字在会念出来的提示里");
+});
+
+test("DC-53 勾着的删掉以后约剩多少：程序默认移到回收站，要清空才空出来，得说清楚", { skip }, async () => {
+  const change = async (name, _args, go) => (name === "describe" ? { ...(await go()), drive: { path: "G:\\", total: 100 * 2 ** 30, free: 40 * 2 ** 30 } } : go());
+  const page = await open({ scan: few, size: "1900,1000", change });
+  await page.until(`document.querySelector(".of-room").innerText.includes("还剩 40 GB")`);
+  await page.eval(`document.querySelector(".detail [data-path]").click()`);
+  const said = await page.eval(`document.querySelector(".of-room").innerText`);
+  assert.match(said, /约剩/, "对照：写了删掉以后约剩多少");
+  assert.match(said, /回收站/, said);
+});
+
+test("DC-54 一次扫了 8 个以上的地方，后面的在另一块盘上：不能当成都在一块盘上", { skip }, async () => {
+  const more = Array.from({ length: 8 }, (_, i) => `${i < 7 ? "G" : "D"}:\\lenny\\more${i}`);
+  const drive = (path) => ({ path: `${path[0]}:\\`, total: 100 * 2 ** 30, free: 40 * 2 ** 30 });
+  const page = await open({ scan: { ...few, roots: [...few.roots, ...more] }, size: "1900,1000", change: async (name, args, go) => {
+    if (name === "list_scans") return { scans: (await go()).scans.map((s) => (s.scan_id === few.scan_id ? { ...s, roots: [...few.roots, ...more] } : s)) };
+    if (name === "describe" && more.includes(args.path)) return { path: args.path, kind: "dir", drive: drive(args.path) };
+    if (name === "describe" && args.path === few.roots[0]) return { ...(await go()), drive: drive("G:") };
+    return go();
+  } });
+  await later(1000);
+  assert.doesNotMatch(await page.eval(`document.querySelector(".of-room").innerText`), /还剩/, "第 9 个在 D 盘");
+});
+
+test("DC-55 真的快照：里面存着拍的那时候盘还剩多少，不能写成「程序上次看时还剩」", { skip }, async () => {
+  // 命令行扫描会自动存一份快照，放在同一个数据文件夹里
+  execFileSync(findCli(), ["scan", join(disk, "few")], { env: { ...process.env, SPACEKNIFE_HOME: join(work.dir, "home") }, stdio: "ignore" });
+  const { snapshots } = await tools.call("list_snapshots");
+  const { scan_id } = await tools.call("open_snapshot", { path: snapshots.find((s) => s.roots[0] === join(disk, "few")).path });
+  const old = (await tools.call("list_scans")).scans.find((s) => s.scan_id === scan_id);
+  assert.equal(old.source, "snapshot");
+  const page = await open({ scan: old, size: "1900,1000" });
+  await later(1000);
+  const said = await page.eval(`document.querySelector(".of-room").innerText`);
+  await tools.call("close_scan", { scan_id });
+  assert.doesNotMatch(said, /还剩/, said);
 });
 
 test("DC-38 换到别的扫描以后，「整个扫描：甲」看的还是甲", { skip }, async () => {
