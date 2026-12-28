@@ -42,7 +42,7 @@ const said = h("div", { class: "sr-only", role: "status" });
 
 // ------------------------------------------------------------------ the pages
 
-const log = new Log({ reveal, again, edit, act, suggest });
+const log = new Log({ reveal, again, edit, act, suggest, unstage });
 const composer = new Composer({ send, stop: () => going.get(chat.id)?.stop.abort(), models, summarise: () => void shorten(), placed: () => !chat.messages.length && log.order() });
 const history = new History({
   current: () => chat.id,
@@ -385,6 +385,20 @@ function act(name, by, error) {
   else if (name === "new") (fresh(), composer.focus());
   else if (name === "model" || name === "settings") open("settings");
   else if (s[name]) sk[name === "key" ? "secrets" : "endpoints"].ask(s[name]).catch(() => tell(t("在「设置 › 插件」里填")));
+}
+
+/** Takes out of the Delete basket what a call put there; it is kept with the conversation. */
+async function unstage(result, paths) {
+  const c = chat;
+  try {
+    const said = await sk.tools.call("unstage_own", { paths });
+    result.staged = { ...result.staged, added: 0, before: 0, refused: [], missing: [], ...result.staged, out: said.taken_out ?? [] };
+    delete result.staged.unknown;
+    if (chat === c) log.changed(result);
+    void store(c);
+  } catch (e) {
+    tell(t("没能取出来：{why}", { why: e.message }));
+  }
 }
 
 async function reveal(path, scan) {

@@ -3,8 +3,8 @@
 
 import { netProblem, Problem, problemOf } from "./errors.js";
 
-/** The program takes messages of 1 MB, counted in bytes; a request goes in one. */
-export const MAX_REQUEST = 1_000_000;
+/** The program takes bodies of 16 MB, counted in bytes. */
+export const MAX_REQUEST = 16_000_000;
 
 const encoder = new TextEncoder();
 export const bytesOf = (text) => encoder.encode(text).length;
@@ -12,7 +12,7 @@ export const bytesOf = (text) => encoder.encode(text).length;
 /** Sends a request; resolves with the answer's head once it is a success. */
 export async function request(endpoint, path, { body, signal, headers } = {}) {
   const text = body === undefined ? undefined : JSON.stringify(body);
-  if (text !== undefined && bytesOf(text) > MAX_REQUEST) throw problemOf(413, "the request is larger than 1 MB");
+  if (text !== undefined && bytesOf(text) > MAX_REQUEST) throw problemOf(413, "the request is larger than 16 MB");
   let r;
   try {
     r = await sk.net.fetch({ endpoint, path, body: text, headers: { ...(text === undefined ? {} : { "content-type": "application/json" }), ...headers }, signal });

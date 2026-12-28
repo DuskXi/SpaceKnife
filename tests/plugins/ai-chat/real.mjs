@@ -117,6 +117,7 @@ async function worker() {
           asked, basket: (await b.basket()).map((x) => x.path),
           usage: answers.map((m) => m.usage),
           thoughts: answers.flatMap((m) => m.parts.filter((p) => p.type === "thinking" && p.keep?.signature)).length,
+          charts: now.map((m) => m.chart && `${m.chart.kind}${m.chart.of ? `/${m.chart.of}` : ""}`).filter(Boolean),
           sizes: unknownSizes(answer, sources), paths: missingPaths(answer), claims: claims(answer), summary: chat.summary?.text,
         });
         if (last.error) break;
@@ -256,7 +257,7 @@ function report(results, tech, gateway, budget) {
   let text = "";
   for (const r of results) {
     const flags = [r.error && `出错 ${r.error.kind}`, r.stop !== "end" && `停在 ${r.stop}`, !r.calls.length && "没有查", r.sizes.length && `对不上的大小 ${r.sizes.join("、")}`, r.paths.length && `没有的路径 ${r.paths.length}`, r.claims.length && `要看的话 ${r.claims.length}`, r.failed.length && `失败的调用 ${r.failed.length}`, r.asked.length && `要放 ${r.asked.map((a) => a.paths?.length ?? a.summarise).join("、")} 项`].filter(Boolean);
-    console.log(`${r.name} ${r.turn} | ${r.model.replace(/^claude-/, "")} ${r.language} ${r.round} | ${r.seconds.toFixed(1)} 秒，首字 ${r.first?.toFixed(1) ?? "—"} | 查 ${r.calls.length} 次，输入 ${sum(r, "input")}（缓存 ${sum(r, "cached")}），输出 ${sum(r, "output")}，思考 ${r.thoughts} 块 | ${flags.join("；") || "没有要看的"}`);
+    console.log(`${r.name} ${r.turn} | ${r.model.replace(/^claude-/, "")} ${r.language} ${r.round} | ${r.seconds.toFixed(1)} 秒，首字 ${r.first?.toFixed(1) ?? "—"} | ${r.answer.length} 字，图 ${r.charts.join("、") || "无"} | 查 ${r.calls.length} 次，输入 ${sum(r, "input")}（缓存 ${sum(r, "cached")}），输出 ${sum(r, "output")}，思考 ${r.thoughts} 块 | ${flags.join("；") || "没有要看的"}`);
     text += `\n\n# ${r.name} ${r.turn}  ${r.model}  ${r.language}  第 ${r.round} 遍\n\n**问**：${r.question}\n\n**查**：${r.calls.map((c) => `${c.name} ${JSON.stringify(c.args)}`).join("\n　　") || "（没有）"}\n\n**自动核对**：${flags.join("；") || "—"}\n${r.claims.map((c) => `- 要看：${c}`).join("\n")}\n${r.failed.map((c) => `- 失败：${c}`).join("\n")}\n${r.asked.map((a) => `- 要放进删除篮（答${a.yes ? "放" : "不放"}）：${JSON.stringify(a.paths ?? a)}`).join("\n")}\n- 篮里：${JSON.stringify(r.basket)}\n${r.summary ? `- 摘要：${r.summary}\n` : ""}\n**答**：\n\n${r.answer}\n`;
   }
   writeFileSync(join(dir, "全文.md"), text);

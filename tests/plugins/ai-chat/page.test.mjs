@@ -41,6 +41,20 @@ async function startDownload(p) {
 }
 
 const CASES = {
+  async "放进去以后能从卡片上取出来：只取这一次放的，存盘再打开也记得"() {
+    const p = await open("claude");
+    let out = null;
+    p.host.tools.unstage_own = { run: (a) => ((out = a.paths), { taken_out: ["C:\\data\\a"], not_yours_or_not_there: ["C:\\data\\b"] }) };
+    fake.answer = ({ turn }) => (turn ? { text: "放好了。" } : { calls: [{ name: "stage_for_deletion", args: { scan_id: "s1", paths: ["C:\\data\\a", "C:\\data\\b"] } }] });
+    p.ask("放进删除篮");
+    await until(() => p.button("取出来") && !p.busy(), "卡片");
+    p.click("取出来");
+    await until(() => /取出来了 1 项，不在删除篮里了/.test(p.text(".card")), "写明了");
+    assert.deepEqual(out, ["C:\\data\\a", "C:\\data\\b"]);
+    assert.equal(p.button("取出来"), null);
+    assert.ok(!p.text(".card").includes("C:\\data\\b"));
+    await until(() => JSON.stringify([...p.host.store.values()]).includes('"out":["C:'), "存下来");
+  },
   async "图：点一行就定位，方向键走得动，名字里的怪字写出来"() {
     const p = await open("claude");
     p.host.tools.list_children = { run: () => ({ folder: { path: "C:\\data", size_on_disk: 1000 }, total: 3, items: [["alpha", 600], ["cod\u202egpj.exe", 300], ["c", 100]].map(([name, size_on_disk]) => ({ name, path: `C:\\data\\${name}`, size_on_disk })) }) };

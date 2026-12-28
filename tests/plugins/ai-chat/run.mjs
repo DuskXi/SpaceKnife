@@ -471,6 +471,13 @@ const GROUPS = { openai: {
     const items = await basket();
     check(items.some((i) => !i.plugin && i.path.endsWith("trip one.jpg")), "用户自己放的那项还在");
     console.log(`  篮里现在 ${items.length} 项，插件放的 ${items.filter((i) => i.plugin).length} 项`);
+    const own = items.filter((i) => i.plugin).length;
+    if (own) {
+      await ui.click("取出来", { last: true });
+      await until(() => ui.has("不在删除篮里了"), "卡片写明取出来了");
+      const now = await basket();
+      check(now.filter((i) => i.plugin).length < own && now.some((i) => !i.plugin && i.path.endsWith("trip one.jpg")), `点「取出来」：只取它放的（${own} → ${now.filter((i) => i.plugin).length}），用户自己放的还在`);
+    }
   },
 
   async 去别的地址() {

@@ -954,9 +954,9 @@ test("对话分段存，只写变了的；存满了说出来，内存里的还�
   assert.deepEqual([...host.store.keys()].filter((k) => k.startsWith("chat/")), []);
 });
 
-test("太大的请求自己先拦下：程序一条消息最多收 1 MB", async () => {
-  await use("openai", "x", { context: 5_000_000 });
-  const last = await go(talk("长".repeat(400_000)));
+test("太大的请求自己先拦下：程序最多收 16 MB", async () => {
+  await use("openai", "x", { context: 50_000_000 });
+  const last = await go(talk("长".repeat(5_400_000)));
   assert.equal(last.error.kind, "too_long");
   assert.equal(fake.chats().length, 0);
 });

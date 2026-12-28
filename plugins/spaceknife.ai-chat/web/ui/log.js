@@ -16,7 +16,7 @@ const SHOWN = 20_000;
 
 export class Log {
   /** @param on what the user can do here: `reveal(path, scan)`, `again()`, `edit(message, text)`,
-   *  `act(name, by, error)` (problems.js; `by`: the service and model it went wrong with), `suggest()` (elements for an empty conversation) */
+   *  `unstage(result, paths)`: takes out of the Delete basket what a call put there; `act(name, by, error)` (problems.js; `by`: the service and model it went wrong with), `suggest()` (elements for an empty conversation) */
   constructor(on) {
     this.on = on;
     this.element = h("div", { class: "log", role: "log", "aria-live": "off", "aria-label": t("对话"), tabindex: "0" });
@@ -361,6 +361,8 @@ function describeCall(c) {
       return t("放进删除篮");
     case CHART:
       return t("画图");
+    case "unstage_own":
+      return t("从删除篮里取出它放的");
     case "deletion_basket":
       return t("看删除篮里有什么");
     default:
@@ -438,12 +440,18 @@ class Call {
     return h("div", { class: "card", role: "alert" }, h("p", { class: "strong" }, t("要把这 {n} 项放进删除篮吗？", { n: count(this.paths.length) })), this.paths.length > 5 && h("p", { class: "muted small" }, t("往下翻，看完再决定：里面可能有你没想到的。")), this.list(this.paths), h("div", { class: "row" }, h("button", { type: "button", class: "primary", onclick: say(true) }, t("放进去")), h("button", { type: "button", class: "ghost", onclick: say(false) }, t("不放"))));
   }
 
+  /** Out of the basket again: only what this plugin put there, the program sees to that. */
+  takeOut(paths) {
+    const b = h("button", { type: "button", class: "ghost", onclick: () => ((b.disabled = true), void this.log.on.unstage(this.result, paths).finally(() => (b.disabled = false))) }, t("取出来"));
+    return h("div", { class: "row" }, b);
+  }
+
   /** What became of it, as the program said (agent.js, stagedOf). */
   staged() {
     const { result } = this;
     const s = result.staged;
     if (s?.none) return h("div", { class: "card" }, h("p", { class: "strong" }, t("没有放进删除篮")));
-    if (s?.unknown) return h("div", { class: "card" }, h("p", { class: "strong" }, t("停下的时候，这几项可能已经放进删除篮了")), h("p", null, t("看一眼删除篮。不要的话，点它下面「插件…放了 n 项」旁边的「全部取出」。还没有删除任何东西。")), this.list(this.paths));
+    if (s?.unknown) return h("div", { class: "card" }, h("p", { class: "strong" }, t("停下的时候，这几项可能已经放进删除篮了")), h("p", null, t("看一眼删除篮。还没有删除任何东西。")), this.list(this.paths), this.takeOut(this.paths));
     if (!s) {
       let error = "";
       try {
@@ -451,6 +459,7 @@ class Call {
       } catch {}
       return result.declined ? null : h("div", { class: "card" }, h("p", { class: "strong" }, t("没有放进删除篮")), error && h("p", { class: "muted" }, error));
     }
+    if (s.out) return h("div", { class: "card" }, h("p", { class: "strong" }, s.out.length ? t("取出来了 {n} 项，不在删除篮里了", { n: count(s.out.length) }) : t("这几项已经不在删除篮里，或者不是它放的")), this.list(s.out.length ? s.out : (s.inside ?? this.paths)));
     const some = s.added + s.before > 0;
     return h(
       "div",
@@ -459,7 +468,8 @@ class Call {
       s.before > 0 && h("p", null, t("{n} 项本来就在里面", { n: count(s.before) })),
       !some && h("p", { class: "strong" }, t("没有放进删除篮")),
       some && (s.inside ? this.list(s.inside) : h("p", { class: "muted small" }, t("具体是哪些，看删除篮。"))),
-      some && h("p", { class: "muted small" }, t("删不删由你在删除篮里决定。不要的话，点删除篮下面「插件…放了 n 项」旁边的「全部取出」。")),
+      some && h("p", { class: "muted small" }, t("删不删由你在删除篮里决定。")),
+      s.added > 0 && this.takeOut(s.inside ?? this.paths),
       s.refusedCount > 0 && [h("p", { class: "strong" }, t("{n} 项没有放", { n: count(s.refusedCount) })), h("ul", { class: "paths" }, s.refused.map((x) => h("li", null, h("bdi", { class: "mono" }, visible(x.path)), h("span", { class: "muted" }, ` ${x.reason}`))))],
       s.missing.length > 0 && h("p", { class: "muted small" }, t("{n} 项不在这次扫描里", { n: count(s.missing.length) })),
     );
