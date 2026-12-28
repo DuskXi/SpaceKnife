@@ -13,13 +13,13 @@ export function nowOf(live) {
   if (!live) return null;
   const secs = Math.floor(live.seconds);
   const waited = secs >= 3 ? t("，已经 {n} 秒", { n: secs }) : "";
-  const pace = [live.speed != null && t("每秒约 {n} 词元", { n: speed(live.speed) }), live.wrote >= 1 && t("写了约 {n}", { n: count(Math.round(live.wrote)) })].filter(Boolean).join(" · ");
+  const pace = [live.speed != null && t("每秒约 {n} token", { n: speed(live.speed) }), live.wrote >= 1 && t("写了约 {n}", { n: count(Math.round(live.wrote)) })].filter(Boolean).join(" · ");
   // (a call often comes all at once: till then nothing is seen of it)
   const silent = live.silent >= 2 ? t("{n} 秒没有新的字，可能在写要查什么", { n: Math.floor(live.silent) }) : "";
   const line = [pace, silent].filter(Boolean).join(" · ");
   switch (live.phase) {
     case "reading":
-      return { words: `${t("在读 {n} 词元", { n: about(live.reads, live.exact) })}${waited}` };
+      return { words: `${t("在读 {n} token", { n: about(live.reads, live.exact) })}${waited}` };
     case "thinking":
       return { words: "", speed: line };
     case "writing":
@@ -33,7 +33,7 @@ export function nowOf(live) {
   }
 }
 
-const average = (several, n) => (several ? t("平均每秒 {n} 词元", { n }) : t("每秒 {n} 词元", { n }));
+const average = (several, n) => (several ? t("平均每秒 {n} token", { n }) : t("每秒 {n} token", { n }));
 
 /** What the steps of one answer read and wrote: `{ words, rows }`. */
 export function stepsOf(answers) {
@@ -45,8 +45,8 @@ export function stepsOf(answers) {
   const ms = timed.reduce((n, u) => n + (u.writeMs > 0 ? u.writeMs : (u.output * 1000) / u.speed), 0);
   const words = [
     steps.length > 1 && t("{n} 步", { n: steps.length }),
-    read > 0 && t("读了 {n} 词元", { n: count(read) }),
-    wrote > 0 && t("写了 {n} 词元", { n: count(wrote) }),
+    read > 0 && t("读了 {n} token", { n: count(read) }),
+    wrote > 0 && t("写了 {n} token", { n: count(wrote) }),
     ms > 0 && average(steps.length > 1, speed((timed.reduce((n, u) => n + u.output, 0) * 1000) / ms)),
   ].filter(Boolean);
   const pace = (n, time) => (n > 0 && time > 0 ? t("（{s} 秒，每秒 {n}）", { s: (time / 1000).toFixed(time < 10_000 ? 1 : 0), n: speed((n * 1000) / time) }) : "");
@@ -82,7 +82,7 @@ export function partsView(used, nameOf) {
   const line = (key, name, n, kids) =>
     h("li", { class: `of-${key}` }, h("span", { class: "swatch", "aria-hidden": "true" }), h("span", { class: "of" }, name), h("span", { class: "value" }, about(n, ["reserve"].includes(key))), h("span", { class: "part" }, `${n / used.limit < 0.01 ? "<1" : Math.round((100 * n) / used.limit)}%`), kids?.length > 0 && h("ul", null, kids.map(([tool, x]) => h("li", null, h("span", { class: "of muted" }, nameOf(tool)), h("span", { class: "value muted" }, about(x, false))))));
   return [
-    h("p", { class: "strong" }, t("上下文：用了 {a}，一共 {b} 词元", { a: about(used.tokens, used.exact), b: count(used.limit) })),
+    h("p", { class: "strong" }, t("上下文：用了 {a}，一共 {b} token", { a: about(used.tokens, used.exact), b: count(used.limit) })),
     h("div", { class: "fills", "aria-hidden": "true" }, rows.map(([key, , n]) => h("span", { class: `of-${key}`, style: `flex:${n} 1 0` }))),
     h("ul", { class: "made-of" }, rows.map(([key, name, n, kids]) => line(key, name, n, kids))),
     h("p", { class: "muted small" }, t("带「≈」的是估的：服务只说总数，各样是按字数分的。")),

@@ -77,17 +77,46 @@ impl Plugins {
         }
     }
 
-    /// Saves a key where the user wants the keys, under what it is `of`; where that was in the
-    /// answer.
-    pub(super) fn save_key(&self, name: &str, value: &str) -> Result<Kept, Error> {
+    /// Saves a key where the user wants the keys. The record comes first: a key without one is what a
+    /// power cut left, and swept at the next start ([`super::vault::Vault::clean`]).
+    pub(super) fn put_key(
+        &self,
+        id: &str,
+        secret: &str,
+        value: &str,
+        mut of: registry::Bound,
+    ) -> Result<(), Error> {
+        let before = self.get(id);
+        let before = before.and_then(|p| p.record.secrets.get(secret).cloned());
         let place = self.key_places().place;
-        self.vault.set(place, name, value).map_err(fail)?;
+        place.as_str().clone_into(&mut of.kept);
+        let name = name_of(id, secret, &of);
+        self.fill(id, |_, r| {
+            r.secrets.insert(secret.to_owned(), of.clone());
+            true
+        })?;
+        if let Err(e) = self.vault.set(place, &name, value) {
+            self.fill(id, |_, r| {
+                match &before {
+                    Some(b) => r.secrets.insert(secret.to_owned(), b.clone()),
+                    None => r.secrets.remove(secret),
+                };
+                true
+            })?;
+            return Err(fail(e));
+        }
         for other in Kept::ALL.into_iter().filter(|k| *k != place) {
-            if let Err(e) = self.vault.forget_in(other, name) {
+            if let Err(e) = self.vault.forget_in(other, &name) {
                 tracing::warn!("the key {name} is still in {}: {e}", other.as_str());
             }
         }
-        Ok(place)
+        // the one before, when it was for something else
+        let old = before.map(|b| name_of(id, secret, &b));
+        if let Some(old) = old.filter(|old| *old != name) {
+            self.vault.forget(&old).ok();
+        }
+        self.load(self.on());
+        Ok(())
     }
 
     /// The user says that a key may go to the address its endpoint has now: from then on it is kept
@@ -101,28 +130,14 @@ impl Plugins {
             Some((p.address_there(&s.endpoint)?.0.url(), s.how()))
         });
         let was = p.record.secrets.get(secret);
-        let (Some(was), Some((to, how))) = (was, now) else {
+        let (Some(_), Some((to, how))) = (was, now) else {
             return error("refused", tr!("清单里没有这一项"));
         };
         let Some(value) = self.key(&p, secret).map_err(fail)? else {
             return error("refused", tr!("密钥已经不在了，要重新填"));
         };
-        let of = |kept: String| super::registry::Bound {
-            to: to.clone(),
-            how: how.clone(),
-            kept,
-        };
-        let name = name_of(id, secret, &of(String::new()));
-        let kept = self.save_key(&name, &value)?;
-        let of = of(kept.as_str().to_owned());
-        self.fill(id, |_, r| {
-            r.secrets.insert(secret.to_owned(), of.clone()).is_some()
-        })?;
-        let old = name_of(id, secret, was);
-        if old != name {
-            self.vault.forget(&old);
-        }
-        Ok(())
+        let kept = String::new();
+        self.put_key(id, secret, &value, registry::Bound { to, how, kept })
     }
 
     /// The passphrase, typed by the user: right, and the keys can be had until the program ends.
@@ -268,4 +283,18 @@ pub fn place_name(kept: &str) -> &'static str {
         Some(Kept::File) => t("没有加密的文件"),
         Some(Kept::Memory) | None => t("这次运行"),
     }
+}
+
+/// What could not be deleted is said, or the user takes it for gone.
+pub(super) fn still_there(left: Result<(), (Kept, io::Error)>) -> Result<(), Error> {
+    left.or_else(|(place, e)| {
+        error(
+            "left",
+            tr!(
+                "密钥没有删掉，还在{place}里：{reason}",
+                place = place_name(place.as_str()),
+                reason = e.to_string()
+            ),
+        )
+    })
 }

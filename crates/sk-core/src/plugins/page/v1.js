@@ -235,6 +235,10 @@
       reveal: ({ scan_id, path }) => call("view.reveal", { scan_id, path }),
       /** Changes what the user sees, as the tool `show` does; what was done, and what not. */
       show: (what = {}) => call("tools.call", { name: "show", args: what }),
+      /** What the pointer is on here lights up there, for as long as it is; null when it leaves.
+          One of `{ paths }`, `{ class_id }`, `{ filter }`; with `color` (`#rrggbb`) the bands have
+          the colour it has here. Answers `{ shown, nearest, outside }`, or `{ shown: 0, why }`. */
+      hover: (what = null) => call("view.hover", what),
     },
     net: { fetch },
     endpoints: { get: (id) => call("endpoints.get", { id }), ask: (id) => call("secrets.ask", { id }) },

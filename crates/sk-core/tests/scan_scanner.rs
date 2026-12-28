@@ -750,7 +750,7 @@ fn a_scan_stopped_while_paused_lets_the_disk_go() {
     s.uncancel();
     let s2 = s.clone();
     let (done, end) = std::sync::mpsc::channel();
-    std::thread::spawn(move || done.send(run(&s2)));
+    std::thread::spawn(move || drop(done.send(run(&s2))));
     let p = end
         .recv_timeout(Duration::from_secs(20))
         .expect("the scan goes on");

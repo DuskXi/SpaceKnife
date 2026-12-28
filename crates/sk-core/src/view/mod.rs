@@ -12,6 +12,7 @@
 pub mod branch;
 pub mod compare;
 pub mod frame;
+pub mod lit;
 pub mod places;
 pub mod results;
 pub mod state;

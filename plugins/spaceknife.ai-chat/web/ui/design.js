@@ -300,7 +300,7 @@ function panelView(c, p, reveal, marks) {
   const some = p.rows.some((r) => r.on);
   // (one that stands out has the full colour, the others together the pale end)
   const own = p.rows.filter((r) => !r.away).length;
-  const colours = lines.map((l, i) => (l.what === "free" ? "var(--free)" : !l.row ? "var(--rest)" : l.row.away ? "var(--class-image)" : p.mark === "capacity" && !some ? tint(1 - i / Math.max(1, own - 1)) : some ? (l.row.on ? "var(--accent)" : tint(0.25 * (1 - i / Math.max(1, n - 1)))) : l.row.id && !p.axis ? `var(--class-${l.row.id}, var(--class-other))` : tint(p.axis ? i / Math.max(1, n - 1) : 1 - i / Math.max(1, n - 1))));
+  const colours = lines.map((l, i) => (l.what === "free" ? "var(--free)" : !l.row ? "var(--rest)" : l.row.pack ? "color-mix(in oklab, var(--class-image) 50%, var(--surface))" : l.row.away ? "var(--class-image)" : p.mark === "capacity" && !some ? tint(1 - i / Math.max(1, own - 1)) : some ? (l.row.on ? "var(--accent)" : tint(0.25 * (1 - i / Math.max(1, n - 1)))) : l.row.id && !p.axis ? `var(--class-${l.row.id}, var(--class-other))` : tint(p.axis ? i / Math.max(1, n - 1) : 1 - i / Math.max(1, n - 1))));
   const title = visible(c.panels.length > 1 ? nameOfPanel(p) : c.title);
   const swatches = ["strip", "capacity"].includes(p.mark) ? colours : p.kinds ? lines.map((l) => (l.row ? ofKind(l.row.kind) : "var(--rest)")) : null;
   const few = telling(p, 12).map((l) => ({ ...l, i: p.rows.indexOf(l.row) }));

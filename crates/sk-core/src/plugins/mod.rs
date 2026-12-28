@@ -822,7 +822,7 @@ impl Plugins {
         }
         aside.drop_all();
         for secret in put.gone {
-            self.vault.forget(&secret);
+            self.vault.forget(&secret).ok();
         }
         self.inner.lock().previews.retain(|q| q.id != preview);
         self.load(self.on());
@@ -1010,6 +1010,22 @@ impl Plugins {
                 tracing::warn!("plugins: {e}");
             }
         }
+        if self.vault.has_files() {
+            let clean = || -> io::Result<()> {
+                let _lock = registry::lock(&self.dirs.registry)?;
+                let r = registry::read(&self.dirs.registry)?;
+                self.vault.clean(|kept, name| {
+                    let all = r.plugins.iter().chain(&r.previous);
+                    let mut all = all.flat_map(|(id, p)| p.secrets.iter().map(move |s| (id, s)));
+                    all.any(|(id, (secret, b))| {
+                        b.kept == kept.as_str() && vault::name_of(id, secret, b) == name
+                    })
+                })
+            };
+            if let Err(e) = clean() {
+                tracing::warn!("plugins' keys: {e}");
+            }
+        }
     }
 
     // ------------------------------------------------------------------ switches
@@ -1193,13 +1209,13 @@ impl Plugins {
             return error("refused", tr!("清单里没有这一项"));
         };
         let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) else {
-            if let Some(b) = p.record.secrets.get(secret) {
-                self.vault.forget(&vault::name_of(id, secret, b));
-            }
-            return self.fill(id, |_, r| {
+            let name = p.record.secrets.get(secret);
+            let name = name.map(|b| vault::name_of(id, secret, b));
+            self.fill(id, |_, r| {
                 r.secrets.remove(secret);
                 true
-            });
+            })?;
+            return keys::still_there(name.map_or(Ok(()), |n| self.vault.forget(&n)));
         };
         if value.len() > vault::MAX_BYTES
             || !value.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
@@ -1209,29 +1225,12 @@ impl Plugins {
         let Some((to, _)) = p.address_there(&s.endpoint) else {
             return error("refused", tr!("先填地址，再填密钥"));
         };
-        let mut of = Bound {
+        let of = Bound {
             to: to.url(),
             how: s.how(),
             kept: String::new(),
         };
-        let name = vault::name_of(id, secret, &of);
-        self.save_key(&name, value)?
-            .as_str()
-            .clone_into(&mut of.kept);
-        self.fill(id, |_, r| {
-            r.secrets.insert(secret.to_owned(), of.clone());
-            true
-        })?;
-        // the one before, when it was for something else
-        let old = p
-            .record
-            .secrets
-            .get(secret)
-            .map(|b| vault::name_of(id, secret, b));
-        if let Some(old) = old.filter(|old| *old != name) {
-            self.vault.forget(&old);
-        }
-        Ok(())
+        self.put_key(id, secret, value, of)
     }
 
     pub fn set_setting(&self, id: &str, key: &str, value: &serde_json::Value) -> Result<(), Error> {
@@ -1290,12 +1289,13 @@ impl Plugins {
         remove(&self.dirs.digests(id)).ok();
         self.shelf.forget(id);
         // keys go in any case: nothing is left to say what they are for
+        let mut left = Ok(());
         for (secret, b) in gone.iter().flat_map(|g| &g.secrets) {
-            self.vault.forget(&vault::name_of(id, secret, b));
+            left = left.and(self.vault.forget(&vault::name_of(id, secret, b)));
         }
         self.load(self.on());
         if gone.is_some() || forgot {
-            Ok(())
+            keys::still_there(left)
         } else {
             not_installed(id)
         }

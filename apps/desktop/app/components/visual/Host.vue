@@ -7,10 +7,11 @@
      marks live in one plain object (`st`); the store's reads only trigger the watchers that hand them
      over. -->
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 
 import { tokens } from "@design/tokens";
 
+import MarkNote, { type NoteAbout } from "@/components/visual/MarkNote.vue";
 import { useDevicePixelRatio, useReducedMotion } from "@/composables/useMedia";
 import { classColors } from "@/lib/classes";
 import { diffTiers, maxChange } from "@/lib/diff";
@@ -18,12 +19,14 @@ import { fmtDelta, fmtInt, fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { palette } from "@/lib/theme";
 import { setViewSettings, viewCall } from "@/state/actions";
-import { setting, useApp } from "@/state/store";
+import { type Hint, patchView, setting, useApp } from "@/state/store";
 import { type ColorMode, rgba } from "@/treemap/paint";
 import { acquireGl, type GlContext } from "@/visual/glContext";
 import { pointerBox, scaled } from "@/visual/hit";
 import { type HostHandle, hosts } from "@/visual/hosts";
-import { HoverLight, hoverTarget } from "@/visual/hover";
+import { hitOfKey, HoverLight, hoverTarget } from "@/visual/hover";
+import { bandColor, MarkLayers, tintsOf } from "@/visual/markPaint";
+import { type MarkPick, type MarkSet, markSet } from "@/visual/marks";
 import {
   type Breath,
   breathingRows,
@@ -32,11 +35,14 @@ import {
   classMarks,
   drawBreath,
   drawClassMark,
-  drawFlash, drawMarks,
+  drawFlash,
+  drawInside,
   drawTrail,
   drawTrash,
   type Flash,
-  flashOf, markedRows,
+  flashOf,
+  insideRows,
+  rowsOfClass,
   type TrailMark,
   trailMark,
   type TrashMark,
@@ -87,8 +93,13 @@ interface HostState {
   flash: Flash | null;
   trail: TrailMark[];
   breath: Breath[];
-  /** the outlines of what a plugin marked */
-  marks: Path2D[];
+  /** what a plugin marked, and what is lit lightly over it */
+  marks: MarkLayers;
+  marked: boolean;
+  hinted: boolean;
+  /** folders in which something is that is pointed at elsewhere and has no block */
+  inside: Path2D[];
+  dashed: boolean;
   /** what lies in a recycle bin (「回收站特效」) */
   trash: TrashMark[];
   /** the class lit from 「类别统计」 (UI-MAIN-65): its index (-1: none) and the node whose make-up
@@ -123,6 +134,9 @@ function fit(canvas: HTMLCanvasElement, w: number, h: number): void {
 
 const host = ref<HTMLDivElement | null>(null);
 const glCanvas = ref<HTMLCanvasElement | null>(null);
+/** the marks that are on the screen and what is said of them (MarkNote.vue) */
+const noted = shallowRef<NoteAbout | null>(null);
+const note = ref<InstanceType<typeof MarkNote> | null>(null);
 const textCanvas = ref<HTMLCanvasElement | null>(null);
 const breathCanvas = ref<HTMLCanvasElement | null>(null);
 // plain, never reactive: read and written every display frame
@@ -139,7 +153,11 @@ const st: HostState = {
   flash: null,
   trail: [],
   breath: [],
-  marks: [],
+  marks: new MarkLayers(),
+  marked: false,
+  hinted: false,
+  inside: [],
+  dashed: false,
   trash: [],
   focusCls: -1,
   focusNode: -1,
@@ -189,10 +207,61 @@ function relight<F extends VisualFrame>(g: VisualGeometry<F>, frame: F, fading =
   else if (!fading) st.focus = null;
 }
 
-/** What a plugin marked, in this frame; of another numbering of the tree: nothing. */
-function remark<F extends VisualFrame>(g: VisualGeometry<F>, frame: F): void {
+/** What a plugin marked and what is lit lightly, in this frame; of another numbering of the tree:
+ * nothing. What isn't drawn here (zoomed past, too small) is left out, the others keep their numbers. */
+function remark<F extends VisualFrame>(g: VisualGeometry<F>, f: F): void {
+  const { width: w, height: h, dpr: px } = f.info;
+  const make = (pick: MarkPick | null): MarkSet | null => {
+    const set = pick && st.settings ? markSet(g, f, pick, px, tintsOf(f, st.settings, pick.light ? bandColor(view.value?.hint?.color) : undefined)) : null;
+    return set?.rows.length ? set : null;
+  };
   const m = view.value?.marks;
-  st.marks = m && m.generation === frame.info.generation ? markedRows(g, frame, m.nodes, frame.info.dpr) : [];
+  const full = make(m && m.generation === f.info.generation ? { rows: m.nodes.map((k) => hitOfKey(f, k)), light: false } : null);
+  st.marks.put("full", full, w, h);
+  const hint = view.value?.hint;
+  const light = make(hinted(f, hint));
+  st.marks.put("light", light, w, h);
+  st.hinted = !!light;
+  st.inside = hint && "nodes" in hint && hint.generation === f.info.generation ? insideRows(g, f, hint.inside ?? [], px) : [];
+  if (full && m) noted.value = { said: m, set: full, w, h, drawn: f.layout === "drawlist.v1" ? undefined : (p) => g.hitTest(f, p.x, p.y) !== HIT_NONE };
+  else if (m && view.value?.noted !== false) patchView(props.viewId, { noted: false }); // the line above the picture says it
+  st.marked = !!full;
+}
+
+function hinted(f: VisualFrame, h: Hint | undefined): MarkPick | null {
+  if (!h) return null;
+  if ("nodes" in h) return h.generation === f.info.generation ? { rows: h.nodes.map((k) => hitOfKey(f, k)), light: true } : null;
+  const at = f.rowOf(h.node);
+  const cls = classIds.value.indexOf(h.cls);
+  // within a folder that isn't drawn here, unless the picture lies in it: nothing
+  if (cls < 0 || (at < 0 && h.node !== 0 && !f.info.breadcrumb.some((c) => c.key === h.node))) return null;
+  return { rows: rowsOfClass(f, cls, at), light: true };
+}
+
+/** Who points at what is lit: said by the program, in a corner. */
+const pointing = computed(() => {
+  const h = view.value?.hint;
+  if (!h?.by) return "";
+  const name = h.by;
+  const inside = "nodes" in h && !!h.inside?.length;
+  if (inside && "nodes" in h && !h.nodes.length) return t("插件「{name}」指着的在虚线框里面，没有单独画出来", { name });
+  return inside ? t("插件「{name}」指着亮着的这些；虚线框里面还有，没有单独画出来", { name }) : t("插件「{name}」指着亮着的这些", { name });
+});
+
+// a note that is only now there: as visible as its marks are
+watch(note, (n) => n?.fade(st.anim ? 0 : st.marks.level("full", performance.now())), { flush: "post" });
+
+/** The marks come or go: not in a picture that is on its way, and not over a class the user looks at. */
+function showMarks(): void {
+  const now = performance.now();
+  const free = !st.anim && st.focusCls < 0;
+  st.marks.show("full", free && st.marked, now, reduced.value);
+  st.marks.show("light", free && st.hinted, now, reduced.value);
+  const dashes = st.dashed || st.inside.length > 0;
+  st.dashed = st.inside.length > 0;
+  if (!st.marks.live(now) && !noted.value && !dashes) return;
+  loops.main.run();
+  loops.breath.run();
 }
 
 // ---------------------------------------------------------------- draw loops
@@ -233,7 +302,7 @@ function drawMain(now: number): boolean {
     st.anim = null;
     st.old.instance.dispose();
     st.old = null;
-    queueMicrotask(() => syncHover("picture")); // the block under the pointer, in the new picture
+    queueMicrotask(() => (syncHover("picture"), showMarks())); // the block under the pointer, in the new picture
     return drawMain(now);
   }
   const dprNow = cur.frame.info.dpr;
@@ -246,7 +315,9 @@ function drawMain(now: number): boolean {
     if (drawFlash(ctx, st.flash, now, reduced.value, dprNow)) more = true;
     else st.flash = null;
   }
-  return more;
+  // under the labels: the colour over what is marked
+  st.marks.under(ctx, now);
+  return more || st.marks.moving(now);
 }
 // the veil of the class lit from 「类别统计」 coming in or going
 const focusFading = () => st.focus !== null && st.focusLevel !== (st.focusCls >= 0 ? 1 : 0);
@@ -262,7 +333,11 @@ function drawBreathing(now: number): boolean {
     st.focusAt = now;
     if (st.focusLevel === 0 && st.focusCls < 0) st.focus = null;
   }
-  if (!st.breath.length && !st.trash.length && !st.focus && !st.marks.length) {
+  const marks = !st.anim && st.marks.live(now);
+  if (!marks) st.marks.rest();
+  if (!marks && !st.marked) noted.value = null;
+  if (note.value) note.value.fade(st.anim ? 0 : st.marks.level("full", now));
+  if (!st.breath.length && !st.trash.length && !st.focus && !marks && !st.inside.length) {
     fit(bc, 0, 0); // nothing over the view: no full-size layer kept (8–12 B a pixel)
     return false;
   }
@@ -276,19 +351,20 @@ function drawBreathing(now: number): boolean {
     if (st.focus) drawClassMark(ctx, st.focus, st.focusColor, st.focusLevel, W, H, cur.frame.info.dpr);
     drawTrash(ctx, st.trash, now, moving, cur.frame.info.dpr, binLabel);
     drawBreath(ctx, st.breath, now, still, cur.frame.info.dpr);
-    drawMarks(ctx, st.marks, cur.frame.info.dpr);
+    st.marks.over(ctx, now);
+    if (!st.anim && st.inside.length) drawInside(ctx, st.inside, cur.frame.info.dpr);
   }
-  return (st.breath.length > 0 && !still) || moving || focusFading() || st.anim !== null; // after a transition: draw again
+  return (st.breath.length > 0 && !still) || moving || focusFading() || st.marks.moving(now) || st.anim !== null; // after a transition: draw again
 }
 // the bin's light and dashes move at 30 frames a second at most
 function ambientGap(): number {
   const { pace, reduced: still, trashMode: mode } = live();
-  if (st.breath.length) return breathGap(pace, true, still);
-  if (focusFading()) return pace.fpsGap;
+  if (st.breath.length && !st.marks.moving(performance.now())) return breathGap(pace, true, still);
+  if (focusFading() || st.marks.moving(performance.now())) return pace.fpsGap;
   return trashMoves(st.trash, mode, still) ? Math.max(pace.fpsGap, FPS_GAP["30"]!) : 0;
 }
 const loops = {
-  main: new FrameLoop(drawMain, () => frameGap(live().pace, { user: st.anim !== null || st.trail.length > 0, ambient: st.flash !== null })),
+  main: new FrameLoop(drawMain, () => frameGap(live().pace, { user: st.anim !== null || st.trail.length > 0 || st.marks.moving(performance.now()), ambient: st.flash !== null })),
   breath: new FrameLoop(drawBreathing, ambientGap),
 };
 
@@ -326,6 +402,7 @@ function acquire(): boolean {
     }
     loops.main.run();
     syncHover("picture"); // a transition cut short never reaches its end
+    showMarks();
   };
   canvas.addEventListener("webglcontextlost", lost);
   canvas.addEventListener("webglcontextrestored", restored);
@@ -334,6 +411,7 @@ function acquire(): boolean {
     canvas.removeEventListener("webglcontextrestored", restored);
     loops.main.stop();
     loops.breath.stop();
+    st.marks.drop();
     st.old?.instance.dispose();
     st.cur?.instance.dispose();
     st.old = null;
@@ -361,6 +439,7 @@ function onVisibility(): void {
     loops.main.stop();
     loops.breath.stop();
     lose.loseContext(); // the host's lost handler keeps it restorable (preventDefault)
+    st.marks.rest();
     for (const c of [textCanvas.value, breathCanvas.value]) if (c) fit(c, 0, 0);
   } else if (lose) {
     const back = lose;
@@ -409,6 +488,7 @@ function applyFrame(): void {
       st.settings = settings;
       st.cur.instance.setFrame(st.cur.frame, settings);
     }
+    remark(g, f); // in the new colours
     if (!st.anim) loops.main.run();
     st.trash = mode === "off" ? [] : trashMarks(g, f, f.info.dpr);
     relight(g, f);
@@ -440,13 +520,15 @@ function applyFrame(): void {
   st.anim = anim;
   st.settings = settings;
   st.flash = flashOf(g, f, f.info.flash ?? [], performance.now());
+  remark(g, f);
+  if (anim) st.marks.cut(); // they come back at its end, where things are then
   loops.main.run();
   st.breath = breathingRows(g, f, f.info.dpr);
-  remark(g, f);
   st.trash = mode === "off" ? [] : trashMarks(g, f, f.info.dpr);
   relight(g, f);
   loops.breath.run();
   syncHover("picture");
+  showMarks();
 }
 watch(
   [frame, colorMode, unitEpoch, theme, haloLevels, hoverHighlight, selectionShadow, fontScale, levelContrast, borderContrast, colors, scanning, reduced, trashMode],
@@ -469,18 +551,16 @@ function applyFocus(): void {
   if (cur && component) relight(component.geometry, cur.frame, true);
   st.focusAt = performance.now();
   loops.breath.run();
+  showMarks();
 }
 watch([focusCls, focusNode, colors], applyFocus);
 
-watch(
-  () => view.value?.marks,
-  () => {
-    const cur = st.cur;
-    const component = cur ? componentFor(cur.frame.layout) : null;
-    if (cur && component) remark(component.geometry, cur.frame);
-    loops.breath.run();
-  },
-);
+watch([() => view.value?.marks, () => view.value?.hint], () => {
+  const cur = st.cur;
+  const component = cur ? componentFor(cur.frame.layout) : null;
+  if (cur && component) remark(component.geometry, cur.frame);
+  showMarks();
+});
 
 // hover driven from outside (W3 result list): that row lit like a pointer hover (new pictures
 // light it again where the frame is taken in)
@@ -678,6 +758,8 @@ const empty = computed(() => {
     <canvas ref="glCanvas" class="treemap-layer" />
     <canvas ref="textCanvas" class="treemap-layer" />
     <canvas ref="breathCanvas" class="treemap-layer" />
+    <div v-if="pointing" class="mark-from" role="status">{{ pointing }}</div>
+    <MarkNote v-if="noted?.said.note" ref="note" :about="noted" :view-id="viewId" />
     <div v-if="empty" class="treemap-empty">{{ view?.state.compare ? t("两次之间没有变化") : t("这里没有任何占用空间的内容") }}</div>
   </div>
 </template>

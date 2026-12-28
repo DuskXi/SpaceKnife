@@ -59,6 +59,8 @@ impl Store for TheSystems {
 pub struct Pretend {
     pub keys: Arc<Mutex<BTreeMap<String, String>>>,
     pub refuses: Arc<Mutex<Option<String>>>,
+    /// gives nothing up (it is locked)
+    pub keeps: Arc<Mutex<bool>>,
     pub missing: bool,
 }
 
@@ -80,6 +82,9 @@ impl Store for Pretend {
     }
 
     fn delete(&self, name: &str) -> io::Result<()> {
+        if *self.keeps.lock() {
+            return Err(io::Error::other("it is locked"));
+        }
         self.keys.lock().remove(name);
         Ok(())
     }
@@ -223,8 +228,17 @@ mod here {
         String::from_utf8(get_generic_password(super::PREFIX, name).ok()?).ok()
     }
 
+    /// Its attributes, not what is in it: reading that can bring up a question of the system's.
     pub fn has(name: &str) -> bool {
-        get(name).is_some()
+        use security_framework::item::{ItemClass, ItemSearchOptions, Limit};
+        let mut search = ItemSearchOptions::new();
+        search
+            .class(ItemClass::generic_password())
+            .service(super::PREFIX)
+            .account(name)
+            .load_attributes(true)
+            .limit(Limit::Max(1));
+        search.search().is_ok_and(|found| !found.is_empty())
     }
 
     /// errSecItemNotFound

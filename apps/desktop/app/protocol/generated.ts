@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "2afa152295d374e4";
+export const SCHEMA_HASH = "c17616e3b26ead13";
 
 export interface AgeCond {
   end: number;
@@ -1362,6 +1362,8 @@ export interface PluginAdvisory {
 }
 
 export interface PluginAnswerParams {
+  /** Whether what the pointer is on was lit up */
+  hovered?: PluginHovered | null;
   /** To a question about a scan or the Delete basket */
   may?: PluginMay | null;
   /** Where the user wants the file; None: nowhere */
@@ -1384,6 +1386,7 @@ export interface PluginAskBasketParams {
  */
 export interface PluginAskEvent {
   front: boolean;
+  hover: PluginHover | null;
   name: string;
   path: string;
   plugin: string;
@@ -1393,7 +1396,7 @@ export interface PluginAskEvent {
   show: PluginShow | null;
   stage: PluginStageAsk | null;
   view: string;
-  what: "reveal" | "save" | "toast" | "fill" | "unlock" | "scan" | "stage" | "show" | "gone" | "tab" | "untab";
+  what: "reveal" | "save" | "toast" | "fill" | "unlock" | "scan" | "stage" | "show" | "hover" | "gone" | "tab" | "untab";
 }
 
 /** What comes from SpaceKnife itself, signed. */
@@ -1508,6 +1511,34 @@ export interface PluginForgetKeysParams {
 export interface PluginHideHomeParams {
   hide_home: boolean;
   id: string;
+}
+
+/**
+ * What lights up in a picture while the pointer is on something in the plugin's page
+ * (docs/plugins.md, section 5.6). All empty: nothing any more.
+ */
+export interface PluginHover {
+  /** All blocks of this class */
+  class_id: string;
+  /** `#rrggbb` of what the pointer is on; "" for the program's own */
+  color: string;
+  generation: number;
+  /** It is somewhere in these: marked another way */
+  inside: number[];
+  /** These blocks are it */
+  nodes: number[];
+  /** The window's view, and the numbering of the nodes */
+  view_id: string;
+}
+
+/**
+ * What became of it. (Whether the user is just doing something is not told apart from anything else:
+ * a page could ask fifteen times a second.)
+ */
+export interface PluginHovered {
+  /** With `class_id`: this many blocks */
+  blocks?: number;
+  lit: boolean;
 }
 
 export interface PluginIdParams {

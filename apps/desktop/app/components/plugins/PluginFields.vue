@@ -10,6 +10,7 @@ import PluginKeys from "@/components/plugins/PluginKeys.vue";
 import { fail } from "@/composables/useMaintenance";
 import { fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
+import { keptText } from "@/lib/plugins";
 import type { PluginEndpoint, PluginInfo, PluginKeys as Keys, PluginList, PluginLogLine, PluginRequest, PluginSecret, PluginSetting } from "@/protocol/generated";
 import { call } from "@/state/actions";
 
@@ -75,6 +76,15 @@ function hostOf(id: string): string {
   }
 }
 
+/** All keys to where the next one goes; what is there already stays. */
+async function gather(): Promise<void> {
+  try {
+    emit("list", await call("plugin.keys", { place: props.keys!.place, passphrase: "" }));
+  } catch (err) {
+    fail(err);
+  }
+}
+
 const requests = shallowRef<PluginRequest[] | null>(null);
 const lines = shallowRef<PluginLogLine[] | null>(null);
 async function show(what: "requests" | "lines"): Promise<void> {
@@ -134,6 +144,10 @@ const clock = (ms: number) => new Date(ms).toLocaleTimeString();
       </span>
       <span v-else class="muted small">{{ t("插件「{name}」的密钥，只会发到 {host}，插件看不到它。", { name: plugin.name, host: hostOf(s.endpoint) }) }}</span>
       <span v-if="s.gone" class="set-note">{{ goneText(s) }}</span>
+      <span v-else-if="s.set && keys && s.kept !== keys.place" class="set-note">
+        {{ t("这个密钥现在存在{where}，和下面选的不一样。", { where: keptText(s.kept) }) }}
+        <button class="ghost small" :disabled="busy || shut" @click="gather">{{ t("搬到{where}", { where: keptText(keys.place) }) }}</button>
+      </span>
     </div>
     <PluginKeys v-if="keys && plugin.secrets.length" :keys="keys" :busy="busy" @list="emit('list', $event)" />
     <div v-for="s in plugin.settings" :key="s.key" class="plugin-field">

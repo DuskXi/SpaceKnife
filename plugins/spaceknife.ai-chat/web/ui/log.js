@@ -328,7 +328,7 @@ class Answer {
     const sum = (k) => usage.reduce((n, m) => n + (m.usage?.[k] ?? 0), 0);
     const [input, cached, written, output] = ["input", "cached", "written", "output"].map(sum);
     const how = new Set(usage.filter((m) => m.cost).map((m) => costReason(m.cost)));
-    return [t("没缓存的输入 {a}，从缓存读 {b}，写进缓存 {c}，输出 {d} 词元（想的过程也算输出）。", { a: count(input - cached - written), b: count(cached), c: count(written), d: count(output) }), usage.some((m) => m.cost?.least) && t("有的请求停在半路，或者服务没有报用量，实际会更多。"), ...how].filter(Boolean).join("\n");
+    return [t("没缓存的输入 {a}，从缓存读 {b}，写进缓存 {c}，输出 {d} token（想的过程也算输出）。", { a: count(input - cached - written), b: count(cached), c: count(written), d: count(output) }), usage.some((m) => m.cost?.least) && t("有的请求停在半路，或者服务没有报用量，实际会更多。"), ...how].filter(Boolean).join("\n");
   }
 
   problem(p, can) {

@@ -14,7 +14,8 @@ const props = defineProps<{ /** the window */ room: { w: number; h: number }; /*
 const STEP = 16;
 
 const plugin = useApp((s) => s.plugin);
-const drag = ref<{ x: number; y: number; at: Where; size: number } | null>(null);
+/** `to`: where the user has dragged it (the plugin may move meanwhile) */
+const drag = ref<{ x: number; y: number; at: Where; size: number; to: Where } | null>(null);
 /** where the edge is: of the place it is dragged from, also while it is the whole page */
 const at = computed(() => drag.value?.at ?? plugin.value?.at ?? "right");
 const below = computed(() => at.value === "bottom");
@@ -37,7 +38,7 @@ function onPointerDown(e: PointerEvent): void {
   if (e.button !== 0 || !plugin.value) return;
   e.preventDefault();
   (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-  drag.value = { x: e.clientX, y: e.clientY, at: plugin.value.at, size: now.value };
+  drag.value = { x: e.clientX, y: e.clientY, at: plugin.value.at, size: now.value, to: plugin.value.at };
   document.body.classList.add(below.value ? "row-resizing" : "col-resizing");
 }
 function onPointerMove(e: PointerEvent): void {
@@ -45,11 +46,13 @@ function onPointerMove(e: PointerEvent): void {
   if (!d) return;
   const size = d.size + (d.at === "left" ? e.clientX - d.x : d.at === "bottom" ? d.y - e.clientY : d.x - e.clientX);
   const whole = size > WHOLE * (below.value ? props.room.h : props.room.w) && get().plugin!.opens.includes("tab");
-  movePlugin(whole ? "tab" : d.at, false);
+  d.to = whole ? "tab" : d.at;
+  movePlugin(d.to, false);
   if (!whole) apply(size, false);
 }
 function end(): void {
   if (!drag.value) return;
+  movePlugin(drag.value.to, false);
   drag.value = null;
   document.body.classList.remove("col-resizing", "row-resizing");
   rememberPlugin();

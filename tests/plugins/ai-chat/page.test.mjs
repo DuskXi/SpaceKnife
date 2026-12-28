@@ -64,12 +64,12 @@ const CASES = {
     const p = await open("claude", { places: { claude: { host: "api.anthropic.com", reach: "public" } }, settings: { models: { claude: "claude-sonnet-5-6" } } });
     fake.answer = () => ({ text: "好", usage: { input: 10_000, output: 1000 } });
     p.ask("在吗");
-    await until(() => /claude-sonnet-5-6 · 读了 10,000 词元 · 写了 1,000 词元.*约 \$0\.011/.test(p.text(".answer .end")), "回答下面");
-    assert.match(p.all(".cost")[0].getAttribute("title"), /没缓存的输入 40，从缓存读 9,900，写进缓存 60，输出 1,000 词元.*\n按 \d{4}-\d\d-\d\d 的价目表算，以服务商的账单为准/);
+    await until(() => /claude-sonnet-5-6 · 读了 10,000 token · 写了 1,000 token.*约 \$0\.011/.test(p.text(".answer .end")), "回答下面");
+    assert.match(p.all(".cost")[0].getAttribute("title"), /没缓存的输入 40，从缓存读 9,900，写进缓存 60，输出 1,000 token.*\n按 \d{4}-\d\d-\d\d 的价目表算，以服务商的账单为准/);
     assert.match(p.text(".num"), /11k \/ .* · 约 \$0\.011/);
     p.click("设置");
     await until(() => /合计约 \$0\.011/.test(p.text(".spent")), "这个月");
-    assert.match(p.text(".spent"), /claude-sonnet-5-6api\.anthropic\.com约 \$0\.0111 次请求，11k 词元/);
+    assert.match(p.text(".spent"), /claude-sonnet-5-6api\.anthropic\.com约 \$0\.0111 次请求，11k token/);
     // 自己填价
     await until(() => p.all("input[aria-label='输入']").length, "价格");
     assert.deepEqual(["输入", "输出", "从缓存读", "写进缓存"].map((n) => p.all(`input[aria-label='${n}']`)[0].getAttribute("placeholder")), ["2", "10", "0.1", "2.5"]);
@@ -245,7 +245,16 @@ const CASES = {
     const row = (panel, words) => [...panel.querySelectorAll('[role="row"]')].find((r) => r.textContent.includes(words));
     assert.deepEqual(await lit(row(strip, "训练"), "一类"), { scan_id: "s1", paths: [`${D}\\runs`, `${D}\\envs`] });
     assert.deepEqual(await lit(strip.querySelectorAll(".strip > span")[1], "一段"), { scan_id: "s1", paths: [`${D}\\datasets`] });
-    assert.deepEqual(await lit(heat.querySelector("tbody td"), "一格"), { scan_id: "s1", paths: [`${D}\\models`], class_id: "data" });
+    // 某个文件夹里的某一类：程序一次只收一样。图正好放大在那个文件夹里，说「这一类」就够了；不然不亮（亮整个文件夹就多了）
+    const look = (folder) => p.emit("context", { ...p.context, scan: { scan_id: "s1", folder, selected: "", filter: "" } });
+    p.hinted.length = 0;
+    point(p, heat.querySelector("tbody td"));
+    await sleep(120);
+    assert.deepEqual(p.hinted.filter(Boolean), []);
+    look(`${D}\\models`);
+    point(p, p.all(".composer textarea")[0]);
+    assert.deepEqual(await lit(heat.querySelector("tbody td"), "一格"), { scan_id: "s1", class_id: "data" });
+    look(D);
     assert.deepEqual(await lit(sizes.querySelectorAll(".slot")[4], "一柱"), { scan_id: "s1", filter: ">=1073741824b;<10737418240b" });
     assert.deepEqual(await lit(row(left, "torch21"), "减掉的一步"), { scan_id: "s1", paths: [`${D}\\envs\\torch21`] });
     assert.match((await lit(p.all(".chart.age .rows .on, .chart.age [data-i='1']")[0], "多久没改")).filter, /^m<=259\d{3}min;m>43\d{3}min$/);
@@ -260,25 +269,29 @@ const CASES = {
     assert.deepEqual(p.hinted, [null]);
     // 当前画面里看不到：写「点一下过去」；柱子点不了，不这样写
     p.hint = (x) => ({ shown: 0, nearest: 0, outside: x?.paths?.length ?? 0 });
+    // 就在旁边画着的文件夹里，还是一块都没亮：是太小了；不在里面的，才是「现在的画面里没有」
+    const tip = () => p.text(".tip.away:not([hidden])");
+    await lit(row(strip, "datasets"), "一个文件夹");
+    await until(() => tip() === "太小，图上没有单独画出来，点一下过去", "太小");
+    await lit(sizes.querySelectorAll(".slot")[4], "一柱");
+    await until(() => tip() === "太小，图上没有单独画出来", "过滤式");
+    look(`${D}\\envs\\torch21`);
     await lit(row(strip, "训练"), "一类");
     await until(() => p.text(".tip.away:not([hidden])"), "提示");
     assert.equal(p.text(".tip.away"), "现在的画面里没有它");
     await lit(row(strip, "datasets"), "一个文件夹");
     await until(() => /点一下过去/.test(p.text(".tip.away")), "能点的");
     // 扫描已经关了：什么也不说
-    p.hint = () => ({ shown: 0, why: "another_scan" });
+    p.hint = () => ({ shown: 0, why: "not_now" });
     await lit(row(strip, "训练"), "一类");
     await sleep(20);
     assert.ok(p.all(".tip.away")[0].hidden);
-    // 程序不认「这几个文件夹里的这一类」：只说一半会亮多了，就不亮；别的照旧
-    p.hint = (x) => { if (x?.paths && x.class_id) throw Object.assign(new Error("one of paths, class_id, filter"), { code: "BAD_REQUEST" }); };
-    await lit(heat.querySelector("tbody td"), "一格");
-    p.hinted.length = 0;
-    point(p, heat.querySelectorAll("tbody tr")[1].querySelector("td"));
-    await sleep(120);
-    assert.deepEqual(p.hinted, [null]);
-    assert.ok((await lit(sizes.querySelectorAll(".slot")[4], "一柱")).filter);
-    assert.ok(await lit(row(strip, "训练"), "一类"));
+    // 旁边显示的是别的扫描：说一声
+    p.hint = () => ({ shown: 0, why: "not_here" });
+    await lit(row(strip, "datasets"), "一个文件夹");
+    await until(() => /没有显示这次扫描，点一下过去/.test(p.text(".tip.away:not([hidden])")), "别的扫描");
+    p.hint = null;
+    look(D);
     // 反过来：主图上选中的，图表里它那一行亮；别的扫描里的不算
     const mine = () => p.all(".chart .mine[role=row]").map((e) => e.querySelector(".word, .path").textContent);
     const at = (selected, scan_id = "s1") => p.emit("context", { ...p.context, scan: { scan_id, folder: D, selected, filter: "" } });
@@ -354,7 +367,7 @@ const CASES = {
     assert.match(text(), /一次最多看 32\.8k[^]*模型最多 1M。[^]*Ollama 现在按 32\.8k 载入；这里可以设得更长/);
     assert.match(text(), /加上模型本身的 34\.4 GB，一共大约 37\.0 GB。你的显卡上次大约放下了 22\.0 GB，光是模型就放不下/);
     assert.match(text(), /上下文各要多少：32k 约 2\.6 GB、128k 约 10\.4 GB、256k 约 20\.8 GB/);
-    const box = p.all('input[aria-label="上下文长度（词元）"]')[0];
+    const box = p.all('input[aria-label="上下文长度（token）"]')[0];
     assert.equal(box.getAttribute("max"), "1048576");
     box.value = "262144";
     box.dispatchEvent(new p.window.Event("change", { bubbles: true }));
@@ -385,14 +398,14 @@ const CASES = {
     await p.idle();
     clearInterval(watch);
     const all = [...seen.now].join("\n");
-    assert.match(all, /在读 ≈[\d,]+ 词元/);
+    assert.match(all, /在读 ≈[\d,]+ token/);
     assert.match(all, /在查/);
-    assert.match(all, /在写 · 每秒约 [\d,]+ 词元 · 写了约 \d+/);
-    assert.ok(seen.think.size >= 3 && [...seen.think].some((x) => /每秒约 [\d,]+ 词元/.test(x)), [...seen.think].slice(0, 5).join(" | "));
+    assert.match(all, /在写 · 每秒约 [\d,]+ token · 写了约 \d+/);
+    assert.ok(seen.think.size >= 3 && [...seen.think].some((x) => /每秒约 [\d,]+ token/.test(x)), [...seen.think].slice(0, 5).join(" | "));
     assert.ok(seen.ring.size >= 6, [...seen.ring].slice(0, 9).join(" | "));
     // 答完：不再动，写明读和写，点开看每一步
     assert.equal(p.all(".live:not([hidden])").length, 0);
-    assert.match(p.text(".answer .end"), /2 步 · 读了 [\d,]+ 词元 · 写了 [\d,]+ 词元 · 平均每秒 [\d,.]+ 词元/);
+    assert.match(p.text(".answer .end"), /2 步 · 读了 [\d,]+ token · 写了 [\d,]+ token · 平均每秒 [\d,.]+ token/);
     assert.equal(p.all(".steps").length, 0);
     p.click(p.all(".took").at(-1));
     assert.match(p.text(".steps"), /第 1 步读 [\d,]+[^]*写 [\d,]+[^]*第 2 步/);

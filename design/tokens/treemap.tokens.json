@@ -234,6 +234,17 @@
         "$value": "#FFFFFF8C"
       }
     },
+    "pointed": {
+      "$description": "插件在图上指出的几块（UI-VZ-33）：其余部分压暗的蒙层，正式的和轻的",
+      "veil": {
+        "$type": "color",
+        "$value": "#0607098C"
+      },
+      "veilLight": {
+        "$type": "color",
+        "$value": "#06070966"
+      }
+    },
     "pending": {
       "$type": "color",
       "stripeA": {

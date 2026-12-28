@@ -308,7 +308,7 @@ test("Claude：停下的原因、流里的错、对不上的思考去掉再问",
 });
 
 test("Ollama：上下文的默认值按模型和显存定", () => {
-  const kv = 2 * 2 * 32 * 8 * 128; // 每个词元 131072 字节，1.6 万词元约 2 GB
+  const kv = 2 * 2 * 32 * 8 * 128; // 每个 token 131072 字节，1.6 万 token 约 2 GB
   const of = (context, more, o) => ollama.autoContext({ context, kvPerToken: kv, remote: false, ...more }, o);
   assert.equal(of(131072), 16384);
   assert.equal(of(8192), 8192);
@@ -465,7 +465,7 @@ test("工具结果：整项省去并写明，不切在名字中间", () => {
   assert.deepEqual(trim({ items: [], count: 0, x: null }), { items: [], count: 0 });
 });
 
-test("词元的估算会跟着服务报的数修正", () => {
+test("token 的估算会跟着服务报的数修正", () => {
   assert.ok(guess("空间都被什么占了") >= 6 && guess("空间都被什么占了") <= 10);
   assert.ok(guess("The quick brown fox jumps over the lazy dog") < 16);
   assert.equal(learn(1, 1000, 1300), 1.3);
@@ -1539,6 +1539,42 @@ const GB = 2 ** 30;
 const drawn = (panel, title = "看看") => designs.design({ scan_id: "s1", title, panels: [panel].flat() }, { now: disk.NOW });
 const sizes = (p) => p.rows.map((r) => [r.name, Math.round((r.value / GB) * 10) / 10]);
 
+test("能清理的：扩展包说的从不算成 SpaceKnife 认得的，容量条、瀑布图、起了名字的、固定的图都分开写", async () => {
+  const { design, freedWords, fromOf, linesOfPanel } = await core("design.js");
+  const { chartOf, titleOf } = await core("charts.js");
+  const GB = 2 ** 30;
+  const own = ["a", "b", "c", "d", "e", "f"].map((x, i) => ({ path: `D:\\${x}`, what: "缓存", cleanup: "safe", size_on_disk: (9 - i) * GB }));
+  const theirs = [{ path: "D:\\old", what: "旧数据", from_extension_pack: "某包", cleanup: "safe", size_on_disk: 2 * GB }, { path: "D:\\tmp", what: "临时", from_extension_pack: "另一包", cleanup: "safe", size_on_disk: GB }];
+  const draw = async (candidates, panel) => {
+    const said = { under: "D:\\", count: candidates.length, size_on_disk: candidates.reduce((n, c) => n + c.size_on_disk, 0), candidates };
+    const whole = { path: "D:\\", kind: "dir", files: 9, size_on_disk: 500 * GB };
+    globalThis.sk = { tools: { call: async (name) => (name === "cleanup_candidates" ? said : name === "list_drives" ? { drives: [{ path: "D:\\", total: 1000 * GB, free: 300 * GB }] } : whole) } };
+    const [p] = (await design({ scan_id: "s1", title: "看看", panels: [panel] }, { now: 1.8e9 })).panels;
+    return { p, names: linesOfPanel(p).map((l) => l.name), fixed: titleOf(chartOf("cleanup_candidates", { scan_id: "s1" }, said)) };
+  };
+  const all = [...own, ...theirs];
+  // 容量条：一行是 SpaceKnife 认得的，每个扩展包各一行；模型起的名字只给 SpaceKnife 认得的那一行
+  for (const name of [undefined, "可以清的"]) {
+    const { p, names } = await draw(all, { mark: "drive", data: [{ from: "cleanup", name }] });
+    assert.deepEqual(names, ["其余用掉的", name ?? "认得出、能清理的", "扩展包「某包」说能清理的", "扩展包「另一包」说能清理的", "还空着的"]);
+    assert.deepEqual(p.rows.map((r) => [!!r.known, r.value / GB]), [[true, 39], [false, 2], [false, 1]]);
+    assert.match(freedWords(p), /只是扩展包说能清，SpaceKnife 不认得/);
+    assert.match(fromOf(p), /和扩展包说能清理的/);
+  }
+  const { p: plain, fixed } = await draw(own, { mark: "drive", data: [{ from: "cleanup" }] });
+  assert.match(freedWords(plain), /^能清理的都清掉的话/);
+  assert.match(fromOf(plain) + fixed, /认得出、能清理的.*认得出、能清理的/);
+  // 瀑布图：小的合成「其余」，里面有扩展包说的要写出来；起了名字的也不混
+  const { p: fall, fixed: mixed } = await draw(all, { mark: "waterfall", data: [{ from: "total", name: "现在" }, { from: "cleanup" }] });
+  assert.match(fall.rows.find((r) => r.name === "其余").note, /扩展包「某包、另一包」/);
+  assert.match(mixed, /和扩展包说能清理的/);
+  const { p: named } = await draw(all, { mark: "waterfall", data: [{ from: "total", name: "现在" }, { from: "cleanup", name: "可以清的" }] });
+  assert.deepEqual(named.rows.map((r) => r.name), ["现在", "可以清的", "扩展包「某包」说能清理的", "扩展包「另一包」说能清理的", "剩下"]);
+  // 只有扩展包说的：没有「认得出」这一行
+  const { names: only } = await draw(theirs, { mark: "drive", data: [{ from: "cleanup", name: "可以清的" }] });
+  assert.ok(!only.includes("可以清的") && !only.includes("认得出、能清理的"), only.join());
+});
+
 test("设计图表 · 分组：按路径和名字分，没分进去的单列，加起来等于全部", async () => {
   Object.assign(host.tools, disk.tools);
   const c = await drawn({ mark: "strip", data: [{ from: "matches", query: "*" }], groups: [{ name: "训练检查点", match: ["*.CKPT"] }, { name: "下载的模型", match: [`${D}\\models`] }, { name: "旧版的环境", match: ["old-py38", "torch21"] }], highlight: ["训练检查点"] });
@@ -2002,6 +2038,20 @@ test("路径：认得出工具给过的，长的优先，边界要对", () => {
 });
 
 // ------------------------------------------------------------------ 文字和清单
+
+test("用词：中文里也写 token，不译；和前后的字空一格", () => {
+  const [bad, tight] = [[], []];
+  const word = ["词", "元"].join(""); // （拆开写：这个文件自己也要查）
+  for (const root of ["../../../plugins/spaceknife.ai-chat", "."]) {
+    const dir = new URL(`${root}/`, import.meta.url);
+    for (const f of readdirSync(dir, { recursive: true }).filter((x) => /\.(js|mjs|toml|html|css|md|json)$/.test(x))) {
+      const text = readFileSync(new URL(f.replaceAll("\\", "/"), dir), "utf8");
+      if (text.includes(word)) bad.push(f);
+      if (f.endsWith("en.js")) tight.push(...(text.match(/^ {2}".*(?:[\u4e00-\u9fff}\d]token|token[\u4e00-\u9fff\d]).*":/gm) ?? []));
+    }
+  }
+  assert.deepEqual([bad, tight], [[], []]);
+});
 
 test("界面的每句话都有英文，占位符对得上，没有多余的", () => {
   const texts = new Set();

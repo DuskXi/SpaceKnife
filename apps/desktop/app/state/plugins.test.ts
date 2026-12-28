@@ -118,7 +118,7 @@ describe("the open plugin", () => {
 });
 
 describe("what the open plugin asks of the window", () => {
-  const ask = (e: Partial<PluginAskEvent>) => onPluginAsk({ view: "v1", plugin: "lenny.a", request: 7, what: "toast", name: "", scan_id: "", path: "", front: false, scan: null, stage: null, show: null, ...e });
+  const ask = (e: Partial<PluginAskEvent>) => onPluginAsk({ view: "v1", plugin: "lenny.a", request: 7, what: "toast", name: "", scan_id: "", path: "", front: false, scan: null, stage: null, hover: null, show: null, ...e });
   const up = async () => {
     open();
     void make();

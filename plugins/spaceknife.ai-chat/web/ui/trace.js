@@ -3,6 +3,8 @@
 // it, nothing happens.
 
 import { t } from "../core/i18n.js";
+import { samePath, within } from "../core/paths.js";
+import { toHover } from "../core/trace.js";
 import { h } from "./dom.js";
 
 /** Pointing for less than this many milliseconds is passing by. */
@@ -15,22 +17,34 @@ const known = new WeakMap();
 /** Says what an element stands for: `what()` gives `{ scan_id, paths?, class_id?, filter? }`, or null. */
 export const traced = (element, what) => (known.set(element, what), element);
 
-const mixed = (x) => !!x?.paths && !!(x.class_id || x.filter);
+let canvas = null;
+/** What colour the chart has for it, `#rrggbb`, for the map to use the same; undefined when none of its own. */
+function colourOf(x) {
+  const e = x.querySelector(".swatch") ?? (x.parentElement?.matches(".strip") || x.namespaceURI?.endsWith("svg") ? x : null);
+  if (!e) return undefined;
+  const own = window.getComputedStyle(e);
+  canvas ??= document.createElement("canvas").getContext?.("2d", { willReadFrequently: true });
+  if (!canvas) return undefined;
+  canvas.clearRect(0, 0, 1, 1);
+  canvas.fillStyle = "#0000";
+  canvas.fillStyle = e.namespaceURI?.endsWith("svg") ? own.fill : own.backgroundColor;
+  canvas.fillRect(0, 0, 1, 1);
+  const [red, green, blue, seen] = canvas.getImageData(0, 0, 1, 1).data;
+  return seen === 255 ? `#${[red, green, blue].map((n) => n.toString(16).padStart(2, "0")).join("")}` : undefined;
+}
 
-/** Watches all of `root`. */
-export function follow(root) {
+/** Watches all of `root`. `shown()`: what the map shows now, `{ scan_id, folder }`. */
+export function follow(root, shown = () => null) {
   const words = h("span", { class: "tip away", role: "presentation", hidden: true });
   let at = null; // the element that is pointed at
   let timer = null;
   let lit = false;
   let turn = 0;
-  let both = true; // whether the program takes places together with a class or a filter
   let watch = null; // while something is lit: looks whether what stands for it is still there
   const send = async (x) => {
     try {
       return await sk.view.hover(x);
-    } catch (e) {
-      if (mixed(x) && e?.code === "BAD_REQUEST") both = false;
+    } catch {
       return null;
     }
   };
@@ -40,9 +54,8 @@ export function follow(root) {
     turn++;
     clearTimeout(timer);
     words.hidden = true;
-    const what = x && typeof sk.view?.hover === "function" ? known.get(x)() : null;
-    // (only one of the two would be more than was meant: then rather nothing)
-    if (!what || (mixed(what) && !both)) {
+    const what = x && typeof sk.view?.hover === "function" ? toHover(known.get(x)(), shown()) : null;
+    if (!what) {
       if (lit) void send(null);
       lit = false;
       clearInterval(watch);
@@ -50,6 +63,8 @@ export function follow(root) {
     }
     const mine = turn;
     timer = setTimeout(async () => {
+      const color = colourOf(x);
+      if (color) what.color = color;
       lit = true;
       clearInterval(watch);
       let told = Date.now();
@@ -60,9 +75,15 @@ export function follow(root) {
         void send(what);
       }, 400);
       const said = await send(what);
-      if (mine !== turn || said?.shown !== 0 || !(said.outside > 0) || !x.isConnected) return;
-      // it is there, but not where the map is now
-      words.textContent = x.closest(".go, .path, .box-of, .spot") ? t("现在的画面里没有它，点一下过去") : t("现在的画面里没有它");
+      // (`not_now`: the user is doing something there; then nothing is said either)
+      if (mine !== turn || said?.shown !== 0 || !(said.outside !== undefined || said.why === "not_here") || !x.isConnected) return;
+      const goes = x.closest(".go, .path, .box-of, .spot");
+      const folder = shown()?.folder;
+      // in the folder the map shows, and yet not on it: no block of its own
+      const tiny = !said.why && (!what.paths || (!!folder && what.paths.some((p) => samePath(p, folder) || within(p, folder))));
+      if (said.why) words.textContent = goes ? t("旁边现在没有显示这次扫描，点一下过去") : t("旁边现在没有显示这次扫描");
+      else if (tiny) words.textContent = goes ? t("太小，图上没有单独画出来，点一下过去") : t("太小，图上没有单独画出来");
+      else words.textContent = goes ? t("现在的画面里没有它，点一下过去") : t("现在的画面里没有它");
       if (words.parentNode !== root) root.append(words);
       words.hidden = false;
       const box = x.getBoundingClientRect();

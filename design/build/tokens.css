@@ -172,6 +172,8 @@
   --sk-treemap-pending-stripe-b: #E9ECF2;
   --sk-treemap-pending-sub: #616671;
   --sk-treemap-pending-text: #4A4E59;
+  --sk-treemap-pointed-veil: #FFFFFF99;
+  --sk-treemap-pointed-veil-light: #FFFFFF85;
   --sk-treemap-state-deleted-badge-bg: #FFFFFFE0;
   --sk-treemap-state-flash: #AB6C00;
   --sk-treemap-state-hover-inset: #0A0B0DE6;
@@ -344,6 +346,8 @@
     --sk-treemap-pending-stripe-b: #12151B;
     --sk-treemap-pending-sub: #808695;
     --sk-treemap-pending-text: #9EA4B2;
+    --sk-treemap-pointed-veil: #0607098C;
+    --sk-treemap-pointed-veil-light: #06070966;
     --sk-treemap-state-deleted-badge-bg: #0B0C10B8;
     --sk-treemap-state-flash: #F5C542;
     --sk-treemap-state-hover-inset: #FFFFFFE6;
@@ -486,6 +490,8 @@
   --sk-treemap-pending-stripe-b: #12151B;
   --sk-treemap-pending-sub: #808695;
   --sk-treemap-pending-text: #9EA4B2;
+  --sk-treemap-pointed-veil: #0607098C;
+  --sk-treemap-pointed-veil-light: #06070966;
   --sk-treemap-state-deleted-badge-bg: #0B0C10B8;
   --sk-treemap-state-flash: #F5C542;
   --sk-treemap-state-hover-inset: #FFFFFFE6;
@@ -627,6 +633,8 @@
   --sk-treemap-pending-stripe-b: #E9ECF2;
   --sk-treemap-pending-sub: #616671;
   --sk-treemap-pending-text: #4A4E59;
+  --sk-treemap-pointed-veil: #FFFFFF99;
+  --sk-treemap-pointed-veil-light: #FFFFFF85;
   --sk-treemap-state-deleted-badge-bg: #FFFFFFE0;
   --sk-treemap-state-flash: #AB6C00;
   --sk-treemap-state-hover-inset: #0A0B0DE6;

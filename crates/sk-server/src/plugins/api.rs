@@ -81,7 +81,7 @@ impl From<RpcError> for CallError {
 pub fn needs(call: &str, args: &Value) -> Option<Need> {
     Some(match call {
         "tools.call" => return need_of(args["name"].as_str().unwrap_or("")),
-        "view.reveal" => Need::All(&[Permission::ScanRead]),
+        "view.reveal" | "view.hover" => Need::All(&[Permission::ScanRead]),
         "net.fetch" | "net.part" => Need::All(&[Permission::Net]),
         "files.part" | "files.save" => Need::All(&[Permission::FilesSave]),
         _ => return None,
@@ -202,6 +202,7 @@ pub async fn call(
             Ok(Value::Null)
         }
         "files.save" => save(server, view, a).await,
+        "view.hover" => super::hover::hover(server, view, a, &hide).await,
         "toast" => {
             let a: TextArg = args(a)?;
             view.not_again(&view.toast, TOAST_EVERY)?;
@@ -517,6 +518,7 @@ pub fn ask(
         scan: None,
         stage: None,
         show: None,
+        hover: None,
         front: false,
     };
     fill(&mut e);

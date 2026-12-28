@@ -2,7 +2,8 @@
 // their static badges (UI-TM-43/44); the pointer trail (「鼠标拖尾」); and, on a canvas of its own so
 // their motion never repaints the shapes or their labels, the breathing outline of folders still
 // being scanned (UI-TM-42 / UI-W2-04), what lies in a recycle bin (「回收站特效」) and the class the
-// pointer is on in 「类别统计」 (UI-MAIN-65). The rhythm is the host's; the outline of a row comes from
+// pointer is on in 「类别统计」 (UI-MAIN-65). What a plugin points out lies over all of these (marks.ts,
+// markPaint.ts). The rhythm is the host's; the outline of a row comes from
 // the component's geometry, so a block, a bar and a sector flash, breathe and light up alike. The
 // colours are the theme on screen's (lib/theme.ts), read as they are drawn.
 
@@ -75,32 +76,6 @@ export function drawBreath(ctx: CanvasRenderingContext2D, rows: Breath[], now: n
     ctx.lineWidth = b.lineWidth;
     ctx.shadowBlur = (reduced ? 6 : 4 + 10 * a) * dpr;
     ctx.stroke(b.path);
-  }
-  ctx.restore();
-}
-
-// ------------------------------------------------------------------ what a plugin points out
-
-/** The outlines of the rows a plugin marked (docs/plugins.md, section 5.2). */
-export function markedRows<F extends VisualFrame>(g: VisualGeometry<F>, f: F, keys: readonly number[], dpr: number, newPath: NewPath = path2d): Path2D[] {
-  const out: Path2D[] = [];
-  for (const key of keys) {
-    const path = newPath();
-    const row = f.rowOf(key);
-    if (row >= 0 && g.path(f, row, 1.5 * dpr, path)) out.push(path);
-  }
-  return out;
-}
-
-/** Dashes in black on white: seen on every colour, and like nothing the program itself says with an
- * outline (selected, still being scanned, in the recycle bin, may be cleaned). */
-export function drawMarks(ctx: CanvasRenderingContext2D, paths: readonly Path2D[], dpr: number): void {
-  ctx.save();
-  ctx.lineWidth = 3 * dpr;
-  for (const [color, dash] of [["#ffffff", []], ["#111111", [6 * dpr, 6 * dpr]]] as const) {
-    ctx.strokeStyle = color;
-    ctx.setLineDash([...dash]);
-    for (const p of paths) ctx.stroke(p);
   }
   ctx.restore();
 }
@@ -450,24 +425,14 @@ export const CLASS_FADE_MS = 120;
 const GLOW_MAX = 2000; // past this many outlines the glow is left out
 
 /** The rows of class `cls` in `scope` (a row and what lies in it; -1: the whole picture). In the
- * treemap a lit folder holds its blocks, so they are not drawn again. A scope drawn without its
- * contents (a collapsed folder) lights itself when nothing in it can. */
-export function classMarks<F extends VisualFrame>(g: VisualGeometry<F>, f: F, cls: number, scope: number, dpr: number, newPath: NewPath = path2d): ClassMark {
+ * treemap a lit folder holds its blocks, so they are not named again. A scope drawn without its
+ * contents (a collapsed folder) is lit itself when nothing in it can be. */
+export function rowsOfClass(f: VisualFrame, cls: number, scope: number): number[] {
   const nested = f.layout === "drawlist.v1";
   // rows come before their children, so one pass carries both down the tree
   const inside = scope >= 0 && scope < f.count ? new Uint8Array(f.count) : null;
   const lit = nested ? new Uint8Array(f.count) : null;
-  const cut = newPath();
-  const outline = newPath();
-  const min = 4 * dpr;
-  let rows = 0;
-  let outlined = 0;
-  const light = (i: number) => {
-    if (!g.path(f, i, 0, cut)) return false;
-    rows++;
-    if (g.box(f, i).minor >= min && g.path(f, i, 0.75 * dpr, outline)) outlined++;
-    return true;
-  };
+  const rows: number[] = [];
   if (inside) inside[scope] = 1;
   for (let i = 0; i < f.count; i++) {
     const p = f.parent[i]!;
@@ -480,9 +445,25 @@ export function classMarks<F extends VisualFrame>(g: VisualGeometry<F>, f: F, cl
       continue;
     }
     if (f.cls[i] !== cls || !CLASS_KINDS.has(f.kind[i]!)) continue;
-    if (light(i) && lit) lit[i] = 1;
+    rows.push(i);
+    if (lit) lit[i] = 1;
   }
-  if (!rows && inside && (f.kind[scope] === Kind.COLLAPSED || f.kind[scope] === Kind.PENDING)) light(scope);
+  if (!rows.length && inside && (f.kind[scope] === Kind.COLLAPSED || f.kind[scope] === Kind.PENDING)) rows.push(scope);
+  return rows;
+}
+
+/** The outlines of `rowsOfClass`. */
+export function classMarks<F extends VisualFrame>(g: VisualGeometry<F>, f: F, cls: number, scope: number, dpr: number, newPath: NewPath = path2d): ClassMark {
+  const cut = newPath();
+  const outline = newPath();
+  const min = 4 * dpr;
+  let rows = 0;
+  let outlined = 0;
+  for (const i of rowsOfClass(f, cls, scope)) {
+    if (!g.path(f, i, 0, cut)) continue;
+    rows++;
+    if (g.box(f, i).minor >= min && g.path(f, i, 0.75 * dpr, outline)) outlined++;
+  }
   return { cls, cut, outline, rows, outlined };
 }
 
@@ -529,4 +510,29 @@ export function classFade(level: number, on: boolean, dt: number, reduced: boole
   if (reduced) return on ? 1 : 0;
   const step = Math.max(0, dt) / CLASS_FADE_MS;
   return on ? Math.min(1, level + step) : Math.max(0, level - step);
+}
+
+// ------------------------------------------------------------------ somewhere in there
+
+/** The outlines of folders in which something is that has no block of its own. */
+export function insideRows<F extends VisualFrame>(g: VisualGeometry<F>, f: F, keys: readonly number[], dpr: number, newPath: NewPath = path2d): Path2D[] {
+  const out: Path2D[] = [];
+  for (const k of keys) {
+    const row = f.rowOf(k);
+    const path = newPath();
+    if (row >= 0 && g.path(f, row, 1.5 * dpr, path)) out.push(path);
+  }
+  return out;
+}
+
+/** Dashes on a light line: seen on every colour, and not the outline of what is lit itself. */
+export function drawInside(ctx: CanvasRenderingContext2D, paths: readonly Path2D[], dpr: number): void {
+  ctx.save();
+  for (const [color, width, dash] of [["rgb(255 255 255 / 0.9)", 2, []], ["rgb(20 22 30 / 0.95)", 2, [5, 5]]] as const) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width * dpr;
+    ctx.setLineDash(dash.map((d) => d * dpr));
+    for (const p of paths) ctx.stroke(p);
+  }
+  ctx.restore();
 }

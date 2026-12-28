@@ -98,7 +98,7 @@ export const referenceName = (id) => REFERENCES.find(([x]) => x === id)?.[1] ?? 
 
 /** Where a cost comes from, for who points at it. */
 export function costReason(c) {
-  if (c.saved !== undefined) return t("同样的词元数，用 {model} 问大约要这么多；问过的部分按缓存价算。模型能力不一样，也没有算电费。", { model: referenceName(c.from) });
+  if (c.saved !== undefined) return t("同样的 token 数，用 {model} 问大约要这么多；问过的部分按缓存价算。模型能力不一样，也没有算电费。", { model: referenceName(c.from) });
   if (c.from === "service") return t("服务自己报的。");
   if (c.from === "own") return t("按你填的价格算。");
   return t("按 {date} 的价目表算，以服务商的账单为准；有免费额度或套餐时实际会更少。", { date: c.date });

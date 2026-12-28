@@ -224,7 +224,7 @@ export class Settings {
       !problem && !all.length && h("p", { class: "muted" }, by.service === "ollama" ? t("Ollama 里还没有模型。在下面下载一个。") : t("它没有列出模型，直接写名字。")),
       (all.length > 6 || problem || by.service !== "ollama") && box,
       rows,
-      h("div", { class: "row" }, this.tester(), h("span", { class: "muted small" }, t("会让模型答一个字，最多写 {n} 词元", { n: count(ONE_WORD) }))),
+      h("div", { class: "row" }, this.tester(), h("span", { class: "muted small" }, t("会让模型答一个字，最多写 {n} token", { n: count(ONE_WORD) }))),
       this.result,
     );
   }
@@ -351,7 +351,7 @@ export class Settings {
     fill(
       this.options,
       h("h3", null, t("「{model}」怎么问", { model: by.model })),
-      h("label", { class: "line" }, h("span", null, t("上下文长度（词元）")), number(o.context || null, String(limit), t("上下文长度（词元）"), 2048, most, 1024, (n) => set({ context: n ?? 0 }))),
+      h("label", { class: "line" }, h("span", null, t("上下文长度（token）")), number(o.context || null, String(limit), t("上下文长度（token）"), 2048, most, 1024, (n) => set({ context: n ?? 0 }))),
       h("p", { class: "muted small" }, t("一次最多看 {n}，其中留 {m} 写回答。", { n: short(limit), m: short(reserve(limit)) }), " ", why, " ", longest, " ", serving),
       memory && h("p", { class: memory.over ? "note" : "muted small" }, memory.words),
       memory?.also && h("p", { class: "muted small" }, memory.also),
@@ -526,7 +526,7 @@ export class Settings {
       const month = spending.of(spending.months[spending.now()]);
       const earlier = Object.keys(spending.months).filter((m) => m !== spending.now()).sort().reverse();
       const line = (cls, of, value) => h("li", { class: cls }, h("span", { class: "of" }, of), h("span", { class: "value" }, value));
-      const each = (e) => line(null, [h("bdi", null, visible(e.model)), h("bdi", { class: "muted small" }, visible(e.host))], [costWords(e) || t("不知道价格"), h("span", { class: "muted small" }, t("{n} 次请求，{m} 词元", { n: count(e.asked), m: short(e.input + e.output) }))]);
+      const each = (e) => line(null, [h("bdi", null, visible(e.model)), h("bdi", { class: "muted small" }, visible(e.host))], [costWords(e) || t("不知道价格"), h("span", { class: "muted small" }, t("{n} 次请求，{m} token", { n: count(e.asked), m: short(e.input + e.output) }))]);
       const table = (rows) => h("ul", { class: "disk spent" }, rows.map(each), line("strong", t("合计"), costWords(sumOf(rows)) || "—"));
       fill(
         box,
@@ -601,7 +601,7 @@ export class Settings {
       await again();
     };
     for (const b of boxes) b.querySelector("input").addEventListener("change", save);
-    return [asks, h("details", { open: !known }, h("summary", null, t("价格（每百万词元，美元）")), h("p", { class: "muted small" }, own ? t("按你填的算。都清空就用价目表的。") : known ? t("按 {date} 的价目表。填了就用你的。", { date: known.date }) : t("价目表里没有这个地址上的这个型号，不猜。知道的话可以自己填。")), boxes)];
+    return [asks, h("details", { open: !known }, h("summary", null, t("价格（每百万 token，美元）")), h("p", { class: "muted small" }, own ? t("按你填的算。都清空就用价目表的。") : known ? t("按 {date} 的价目表。填了就用你的。", { date: known.date }) : t("价目表里没有这个地址上的这个型号，不猜。知道的话可以自己填。")), boxes)];
   }
 
   data() {
