@@ -29,7 +29,7 @@ describe("what a plugin wants to put into the basket", () => {
   it("says of what day it is, when that isn't today", async () => {
     const w = mount(PluginStageDialog);
     const items = [item("/old", { as_of: now - 20 * 86400 })];
-    set({ plugin: { id: "a", name: "A", icon: "", source: "file", view: "v", phase: "ready", message: "", hidden: false, opens: ["panel"], at: "panel", advisories: [], question: { request: 1, dialog: true, stage: { items, alloc: 1, folder: "", folder_alloc: 0, there: 0, there_alloc: 0, quiet: false } } } });
+    set({ plugin: { id: "a", name: "A", icon: "", source: "file", view: "v", phase: "ready", message: "", hidden: false, opens: ["right"], at: "right", width: 320, height: 280, advisories: [], question: { request: 1, dialog: true, stage: { items, alloc: 1, folder: "", folder_alloc: 0, there: 0, there_alloc: 0, quiet: false } } } });
     await flushPromises();
     expect(w.findAll("li .warn-text").at(-1)!.text()).toContain("扫描时看到的，现在可能不一样");
     w.unmount();
@@ -39,7 +39,7 @@ describe("what a plugin wants to put into the basket", () => {
     const w = mount(PluginStageDialog);
     const synced = { service: "OneDrive", relation: "inside" as const, free_up: true };
     const items = [{ ...item("C:\\Users\\lenny\\OneDrive\\old", {}), place: { drive: "local" as const, service: "", server: "", synced: [synced], online_files: null } }, item("C:\\old", {})];
-    set({ plugin: { id: "a", name: "A", icon: "", source: "file", view: "v", phase: "ready", message: "", hidden: false, opens: ["panel"], at: "panel", advisories: [], question: { request: 1, dialog: true, stage: { items: items as PluginStageItem[], alloc: 1, folder: "", folder_alloc: 0, there: 0, there_alloc: 0, quiet: false } } } });
+    set({ plugin: { id: "a", name: "A", icon: "", source: "file", view: "v", phase: "ready", message: "", hidden: false, opens: ["right"], at: "right", width: 320, height: 280, advisories: [], question: { request: 1, dialog: true, stage: { items: items as PluginStageItem[], alloc: 1, folder: "", folder_alloc: 0, there: 0, there_alloc: 0, quiet: false } } } });
     await flushPromises();
     expect(w.findAll(".place-notes li").map((x) => x.text())).toEqual([expect.stringContaining("1 项由 OneDrive 同步")]);
     w.unmount();
@@ -56,7 +56,7 @@ describe("what a plugin wants to put into the basket", () => {
       item("C:\\work\\build", { personal: true, classes: [{ class_id: "doc", bytes: 3e9, files: 9 }], known: { title: "构建输出", reason: "", keep: false, care: false, doubtful: true, inside: "" } }),
     ];
     const ask = { items, alloc: 25e9, folder: "C:\\Users", folder_alloc: 50e9, there: 3, there_alloc: 1e9, quiet: false };
-    set({ plugin: { id: "a", name: "AI 助手", icon: "", source: "official", view: "v", phase: "ready", message: "", hidden: false, opens: ["panel"], at: "panel", advisories: [], question: { request: 1, dialog: true, stage: ask } } });
+    set({ plugin: { id: "a", name: "AI 助手", icon: "", source: "official", view: "v", phase: "ready", message: "", hidden: false, opens: ["right"], at: "right", width: 320, height: 280, advisories: [], question: { request: 1, dialog: true, stage: ask } } });
     await flushPromises();
     expect(w.find("h3").text()).toMatch(/^插件「AI 助手」要把 6 项放进删除篮（/);
     const rows = w.findAll("li").map((r) => ({ text: r.text(), marked: r.find(".warn-text").exists() }));

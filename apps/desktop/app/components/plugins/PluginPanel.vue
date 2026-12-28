@@ -1,22 +1,24 @@
-<!-- The page of the open plugin, at the right of the window or in a tab of its own: the title bar is the program's (which
+<!-- The page of the open plugin, in a column beside the picture, a strip
+     below it or a tab of its own: the title bar is the program's (which
      plugin it is, where it comes from, stop and close), the rest is the place of the plugin's own
      web view, which the shell lays over it (docs/plugins.md, section 2.1). -->
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from "vue";
 
 import PluginAdvisories from "@/components/plugins/PluginAdvisories.vue";
-import ColumnResizer from "@/components/shell/ColumnResizer.vue";
+import PluginPlacer from "@/components/plugins/PluginPlacer.vue";
+import PluginResizer from "@/components/plugins/PluginResizer.vue";
 import PluginIcon from "@/components/plugins/PluginIcon.vue";
+import PluginWhere from "@/components/plugins/PluginWhere.vue";
 import Icon from "@/components/ui/Icon.vue";
-import { covered, roomRight } from "@/lib/floats";
+import { covered, room } from "@/lib/floats";
 import { t } from "@/lib/i18n";
 import { sourceBadge, unread } from "@/lib/plugins";
-import { columnWidth } from "@/lib/scanPage";
-import { closePlugin, hidePlugin, lookAtQuestion, makeView, movePlugin, pluginInSight, pluginSeen, reopenPlugin, savePluginFile, switchOffPlugin, unlockKeys } from "@/state/plugins";
-import { useApp } from "@/state/store";
+import { clampPlugin } from "@/lib/pluginSize";
+import { closePlugin, hidePlugin, lookAtQuestion, makeView, pluginInSight, pluginSeen, reopenPlugin, savePluginFile, switchOffPlugin, unlockKeys } from "@/state/plugins";
+import { activeTab, useApp } from "@/state/store";
 
 const plugin = useApp((s) => s.plugin);
-const width = useApp((s) => s.inspectorWidth);
 const passphrase = ref("");
 watch(
   () => plugin.value?.unlock,
@@ -24,6 +26,18 @@ watch(
 );
 const shown = useApp((s) => pluginInSight(s));
 const inTab = computed(() => plugin.value?.at === "tab");
+// as the user has it, as far as there is room: what is beside the picture leaves it some
+const windowSize = ref({ w: window.innerWidth, h: window.innerHeight });
+const measure = () => (windowSize.value = { w: window.innerWidth, h: window.innerHeight });
+window.addEventListener("resize", measure);
+onScopeDispose(() => window.removeEventListener("resize", measure));
+const details = useApp((s) => (s.plugin?.at === "left" && activeTab(s).kind === "scan" && !s.inspectorHidden ? s.inspectorWidth : 0));
+const size = computed(() => {
+  const p = plugin.value;
+  if (!p || p.at === "tab") return undefined;
+  const { width, height } = clampPlugin(p, windowSize.value, details.value);
+  return p.at === "bottom" ? { "--plugin-h": `${height}px` } : { "--inspector-w": `${width}px` };
+});
 const place = ref<HTMLElement | null>(null);
 
 const hex = (rgb: string): string => {
@@ -40,8 +54,12 @@ let queued = false;
 // what floats at the foot of the window is in the middle of what is left, or up in a tab's toolbar
 const root = document.documentElement;
 function makeRoom(): void {
-  const room = shown.value && !inTab.value ? `${Math.round(window.innerWidth - roomRight())}px` : "0px";
-  if (root.style.getPropertyValue("--sk-plugin-room") !== room) root.style.setProperty("--sk-plugin-room", room);
+  const ours = room();
+  const off = { left: ours.left, right: window.innerWidth - ours.right, bottom: window.innerHeight - ours.bottom };
+  for (const [side, px] of Object.entries(off)) {
+    const to = `${shown.value ? Math.round(px) : 0}px`;
+    if (root.style.getPropertyValue(`--sk-off-${side}`) !== to) root.style.setProperty(`--sk-off-${side}`, to);
+  }
   root.classList.toggle("sk-plugin-tab", shown.value && inTab.value);
 }
 function follow(): void {
@@ -106,11 +124,11 @@ function later(): void {
   requestAnimationFrame(follow);
 }
 
-const size = new ResizeObserver(later);
+const resized = new ResizeObserver(later);
 const changes = new MutationObserver(later);
 onMounted(() => {
-  size.observe(document.body);
-  if (place.value) size.observe(place.value);
+  resized.observe(document.body);
+  if (place.value) resized.observe(place.value);
   // menus, dialogs and notices come and go, and move, as elements of the page
   changes.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden"] });
   window.addEventListener("resize", later);
@@ -120,44 +138,45 @@ onMounted(() => {
   later();
 });
 onScopeDispose(() => {
-  size.disconnect();
+  resized.disconnect();
   changes.disconnect();
   window.removeEventListener("resize", later);
   window.removeEventListener("focusin", follow);
   window.removeEventListener("focusout", later);
 });
-watch([plugin, shown, width, inTab], later, { flush: "post" });
+watch([plugin, shown, size, inTab], later, { flush: "post" });
 watch(
   () => plugin.value?.view,
   () => ((still.value = ""), (taking = null)),
 );
-onScopeDispose(() => (root.style.removeProperty("--sk-plugin-room"), root.classList.remove("sk-plugin-tab")));
+onScopeDispose(() => {
+  for (const side of ["left", "right", "bottom"]) root.style.removeProperty(`--sk-off-${side}`);
+  root.classList.remove("sk-plugin-tab");
+});
 
 const focusView = () => window.sk.plugins?.focus(true);
 </script>
 
 <template>
-  <div v-if="plugin" v-show="shown" :class="['plugin-column', { 'in-tab': inTab }]" :style="inTab ? undefined : columnWidth(width)">
-    <ColumnResizer v-if="!inTab" />
+  <div v-if="plugin" v-show="shown" :class="['plugin-column', inTab ? 'in-tab' : `at-${plugin.at}`]" :style="size">
+    <PluginResizer :room="windowSize" :details="details" />
     <aside class="inspector plugin-panel" :aria-label="t('插件「{name}」', { name: plugin.name })">
-      <div class="inspector-head">
+      <PluginPlacer class="inspector-head">
         <div class="plugin-title">
           <PluginIcon :icon="plugin.icon" />
           <span class="plugin-name">{{ plugin.name }}</span>
           <span :class="['set-badge', { warn: plugin.source !== 'official' }]">{{ t("插件 · {source}", { source: sourceBadge(plugin.source) }) }}</span>
         </div>
         <div class="inspector-tools">
-          <button v-if="plugin.opens.length > 1" class="icon-btn small" :aria-label="inTab ? t('放到右侧的面板里') : t('在标签页里打开')" :title="inTab ? t('放到右侧的面板里') : t('在标签页里打开')" @click="movePlugin(inTab ? 'panel' : 'tab')">
-            <Icon :name="inTab ? 'sidebar' : 'windowMaximize'" />
-          </button>
-          <button v-if="!inTab" class="icon-btn small" :aria-label="t('显示详情栏，插件继续运行')" :title="t('显示详情栏，插件继续运行')" @click="hidePlugin(true)">
-            <Icon name="sidebar" />
+          <PluginWhere />
+          <button v-if="!inTab" class="icon-btn small" :aria-label="plugin.at === 'right' ? t('显示详情栏，插件继续运行') : t('收起，插件继续运行')" :title="plugin.at === 'right' ? t('显示详情栏，插件继续运行') : t('收起，插件继续运行')" @click="hidePlugin(true)">
+            <Icon :name="plugin.at === 'right' ? 'sidebar' : 'minus'" />
           </button>
           <button class="icon-btn small" :aria-label="t('关闭插件')" :title="t('关闭插件')" @click="closePlugin()">
             <Icon name="close" />
           </button>
         </div>
-      </div>
+      </PluginPlacer>
       <PluginAdvisories v-if="unread(plugin.advisories).length" brief class="plugin-panel-told" :advisories="unread(plugin.advisories)">
         <button class="ghost small" @click="switchOffPlugin()">{{ t("停用") }}</button>
         <button class="ghost small" @click="pluginSeen()">{{ t("知道了") }}</button>

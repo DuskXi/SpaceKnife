@@ -1,17 +1,18 @@
-// The open plugin (docs/plugins.md, sections 2 and 5.3): one at a time, in the panel at the right of
-// the window or in a tab (components/plugins/PluginPanel.vue). The shell makes its view
+// The open plugin (docs/plugins.md, sections 2 and 5.3): one at a time, in a column beside the
+// picture, a strip below it or a tab (components/plugins/PluginPanel.vue). The shell makes its view
 // (window.sk.plugins), the backend tells what becomes of it (plugin.view).
 
 import { t } from "@/lib/i18n";
 import { onThemeChange, themeName } from "@/lib/theme";
+import { INSPECTOR_DEFAULT } from "@/lib/inspectorWidth";
 import { marksOf, unread, works } from "@/lib/plugins";
 import type { PluginAdvisory, PluginAskEvent, PluginInfo, PluginScanAsk, PluginStageAsk, PluginViewEvent } from "@/protocol/generated";
 import { activate, call, dropPluginScan, dropTab, openPluginScan, openSettingsTab, viewCall } from "@/state/actions";
 import { holdOff, noteUser, showForPlugin, turnToPlugin } from "@/state/pluginShow";
 import { activeTab, type AppState, focusedViewId, get, newTabId, set, subscribe, type Tab, toast } from "@/state/store";
 
-type Where = PluginInfo["opens"][number];
-type Known = Pick<PluginInfo, "id" | "name" | "icon" | "source" | "advisories" | "opens">;
+export type Where = PluginInfo["opens"][number];
+type Known = Pick<PluginInfo, "id" | "name" | "icon" | "source" | "advisories" | "opens" | "width" | "height">;
 
 export interface OpenPlugin {
   id: string;
@@ -26,7 +27,10 @@ export interface OpenPlugin {
   /** where its page can be, and is */
   opens: Where[];
   at: Where;
-  /** in the panel: the details have the column; the plugin goes on */
+  /** of its column, and of its strip at the bottom; as the user has them */
+  width: number;
+  height: number;
+  /** beside the picture: put away; the plugin goes on */
   hidden: boolean;
   /** what the user is told of it (section 8.6) */
   advisories: PluginAdvisory[];
@@ -64,23 +68,44 @@ const patch = (p: Partial<OpenPlugin>): void => set((s) => (s.plugin ? { plugin:
 /** Whether this window can show plugins with code. */
 export const canShowPlugins = (): boolean => !!window.sk.plugins;
 
-// ------------------------------------------------------------------ in the panel, or in a tab
+// ------------------------------------------------------------------ beside the picture, or in a tab
 
-/** Where the user had each plugin's page last, where it can be in both. */
+/** Where the user had each plugin's page last, and how large. */
+interface Kept {
+  at?: Where;
+  width?: number;
+  height?: number;
+}
 const WHERE_KEY = "sk.pluginAt";
-function kept(): Record<string, Where> {
+function allKept(): Record<string, Kept> {
   try {
-    return (JSON.parse(localStorage.getItem(WHERE_KEY) ?? "{}") ?? {}) as Record<string, Where>;
+    return (JSON.parse(localStorage.getItem(WHERE_KEY) ?? "{}") ?? {}) as Record<string, Kept>;
   } catch {
     return {};
   }
 }
-function keepWhere(id: string, at: Where): void {
+function kept(id: string): Kept {
+  const k = allKept()[id];
+  return k && typeof k === "object" ? k : {};
+}
+function keep(id: string, what: Kept): void {
   try {
-    localStorage.setItem(WHERE_KEY, JSON.stringify({ ...kept(), [id]: at }));
+    localStorage.setItem(WHERE_KEY, JSON.stringify({ ...allKept(), [id]: { ...kept(id), ...what } }));
   } catch {
     /* storage unavailable: until the window closes */
   }
+}
+
+export const PLUGIN_WIDTH = INSPECTOR_DEFAULT;
+export const PLUGIN_HEIGHT = 280;
+/** What the plugin would like, or the usual. */
+const sizes = new Map<string, { width: number; height: number }>();
+export const usualSize = (id: string): { width: number; height: number } => sizes.get(id) ?? { width: PLUGIN_WIDTH, height: PLUGIN_HEIGHT };
+export function resizePlugin(size: { width?: number; height?: number }, remember: boolean): void {
+  const p = get().plugin;
+  if (!p) return;
+  patch(size);
+  if (remember) keep(p.id, size);
 }
 
 /** The tab the user was in last that isn't the plugin's own: what they look at while they are in that. */
@@ -112,15 +137,32 @@ function bringBack(): void {
   else patch({ hidden: false });
 }
 
-/** From the panel into a tab, or back; the page goes on as it is. `keep`: the user wants it there. */
-export function movePlugin(at: Where, keep = true): void {
+/** Where and how large it is now is what the user wants. */
+export function rememberPlugin(): void {
+  const p = get().plugin;
+  if (p) keep(p.id, { at: p.at, width: p.width, height: p.height });
+}
+
+/** The place beside the picture it had last, for when it comes out of its tab. */
+let besideAt: Where | null = null;
+/** To another place; the page goes on as it is. `remember`: the user wants it there. */
+export function movePlugin(at: Where, remember = true): void {
   const p = get().plugin;
   if (!p || p.at === at || !p.opens.includes(at)) return;
-  if (keep) keepWhere(p.id, at);
+  if (remember) keep(p.id, { at });
+  if (p.at !== "tab") besideAt = p.at;
   holdOff();
   patch({ at, hidden: false });
   if (at === "tab") showInTab(p.name);
   else dropPluginTab();
+}
+
+/** Out of its tab to beside the picture, where it can be there. */
+export function putBeside(): boolean {
+  const { opens } = get().plugin!;
+  const at = besideAt && opens.includes(besideAt) ? besideAt : opens.find((o) => o !== "tab");
+  if (at) movePlugin(at, false);
+  return !!at;
 }
 
 /** Opens a plugin's page (or brings it back); the panel makes the view once it has a place. */
@@ -130,11 +172,14 @@ export function openPlugin(p: Known): void {
   if (now?.id === p.id && now.phase !== "ended") return bringBack();
   turnToPlugin();
   if (get().pluginNew === p.id) set({ pluginNew: "" });
-  const last = kept()[p.id];
-  const at = last && p.opens.includes(last) ? last : (p.opens[0] ?? "panel");
+  const last = kept(p.id);
+  const at = last.at && p.opens.includes(last.at) ? last.at : (p.opens[0] ?? "right");
+  sizes.set(p.id, { width: p.width || PLUGIN_WIDTH, height: p.height || PLUGIN_HEIGHT });
+  const { width, height } = { ...usualSize(p.id), ...last };
+  besideAt = null;
   if (now?.at === "tab" && (at !== "tab" || now.id !== p.id)) dropPluginTab();
   // the shell closes the one that is open when it makes the next
-  set({ plugin: { id: p.id, name: p.name, icon: p.icon, source: p.source.kind, opens: p.opens, at, view: "", phase: "opening", message: "", hidden: false, advisories: p.advisories } });
+  set({ plugin: { id: p.id, name: p.name, icon: p.icon, source: p.source.kind, opens: p.opens, at, width, height, view: "", phase: "opening", message: "", hidden: false, advisories: p.advisories } });
   if (at === "tab") showInTab(p.name);
 }
 
@@ -284,7 +329,7 @@ export const chooseCommand = (id: string, command: string): void => void runPlug
 /** Its icon in the title bar: opens it, and puts the panel away when it is there already. */
 export async function launchPlugin(id: string): Promise<void> {
   const p = get().plugin;
-  if (p?.id === id && p.phase !== "ended" && pluginInSight()) return p.at === "panel" ? hidePlugin(true) : undefined;
+  if (p?.id === id && p.phase !== "ended" && pluginInSight()) return p.at === "tab" ? undefined : hidePlugin(true);
   await runPluginCommand(id, null);
 }
 

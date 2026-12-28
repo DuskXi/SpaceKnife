@@ -236,10 +236,13 @@ async function applyUpdate(viewId: string, upd: ViewUpdate): Promise<void> {
 
 export function defaultViewport(): { width: number; height: number; dpr: number } {
   const { plugin } = get();
-  const inspector = get().inspectorHidden && !(plugin?.at === "panel" && !plugin.hidden) ? 0 : get().inspectorWidth;
+  const beside = plugin && !plugin.hidden ? plugin : null;
+  const inspector = beside?.at === "right" ? beside.width : get().inspectorHidden ? 0 : get().inspectorWidth;
+  const left = beside?.at === "left" ? beside.width : 0;
+  const below = beside?.at === "bottom" ? beside.height : 0;
   return {
-    width: Math.max(200, window.innerWidth - inspector),
-    height: Math.max(200, window.innerHeight - 40 - 48 - 28),
+    width: Math.max(200, window.innerWidth - inspector - left),
+    height: Math.max(200, window.innerHeight - 40 - 48 - 28 - below),
     dpr: window.devicePixelRatio || 1,
   };
 }

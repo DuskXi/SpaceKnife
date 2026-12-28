@@ -25,7 +25,7 @@ const props = defineProps<{ tab: Tab }>();
 
 const basketOpen = useApp((s) => s.basketOpen);
 // an open plugin's panel has the column's place (AppShell.vue)
-const plugin = useApp((s) => s.plugin?.at === "panel" && !s.plugin.hidden);
+const plugin = useApp((s) => s.plugin?.at === "right" && !s.plugin.hidden);
 const hidden = useApp((s) => s.inspectorHidden);
 const width = useApp((s) => s.inspectorWidth);
 

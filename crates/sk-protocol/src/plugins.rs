@@ -263,8 +263,11 @@ str_enum! {
 str_enum! {
     /// Where its page is shown.
     pub enum PluginOpens {
-        /// the column at the right
-        Panel = "panel",
+        /// a column beside the picture
+        Left = "left",
+        Right = "right",
+        /// a strip below it
+        Bottom = "bottom",
         /// a tab of the window's main part
         Tab = "tab",
     }
@@ -311,6 +314,11 @@ pub struct PluginInfo {
     pub places: Vec<PluginPlace>,
     /// Where its page can be, the first unless the user chose another
     pub opens: Vec<PluginOpens>,
+    /// How wide it would like its column to be, and how high its strip; 0: it doesn't say
+    #[serde(default)]
+    pub width: i64,
+    #[serde(default)]
+    pub height: i64,
     /// Its page is doing something now: to open another plugin ends that
     #[serde(default)]
     pub busy: bool,

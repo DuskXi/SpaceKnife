@@ -1,10 +1,11 @@
 <!-- The open plugins' icons in the title bar (docs/plugins.md, section 5.3), apart from the program's
      own buttons; more than four are in one menu. -->
 <script setup lang="ts">
-import { computed, onScopeDispose, ref, watch } from "vue";
+import { computed, ref } from "vue";
 
 import PluginIcon from "@/components/plugins/PluginIcon.vue";
 import Icon from "@/components/ui/Icon.vue";
+import { useAway } from "@/composables/useAway";
 import { t } from "@/lib/i18n";
 import { launchPlugin, pluginInSight } from "@/state/plugins";
 import { toast, useApp } from "@/state/store";
@@ -19,16 +20,7 @@ const go = (id: string): void => {
   menu.value = false;
   void launchPlugin(id).catch((err: unknown) => toast(err instanceof Error ? err.message : String(err)));
 };
-const away = (e: Event): void => {
-  if (e instanceof KeyboardEvent ? e.key === "Escape" : !(e.target instanceof Element && e.target.closest(".plugin-launch"))) menu.value = false;
-};
-watch(menu, (open) => {
-  for (const e of ["pointerdown", "keydown"]) {
-    if (open) window.addEventListener(e, away, true);
-    else window.removeEventListener(e, away, true);
-  }
-});
-onScopeDispose(() => ["pointerdown", "keydown"].forEach((e) => window.removeEventListener(e, away, true)));
+useAway(menu, ".plugin-launch");
 </script>
 
 <template>

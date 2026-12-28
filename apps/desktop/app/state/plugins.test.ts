@@ -24,7 +24,7 @@ import { answerPlugin, closePlugin, lookAtQuestion, makeView, onPluginAsk, onPlu
 import { get, set } from "./store";
 
 const source = { kind: "file" as const, url: "", path: "", tag: "", commit: "", verified: false, via: "" };
-const open = (id = "lenny.a") => openPlugin({ id, name: id, icon: "", source, advisories: [], opens: ["panel"] });
+const open = (id = "lenny.a") => openPlugin({ id, name: id, icon: "", source, advisories: [], opens: ["right"], width: 0, height: 0 });
 const place = { x: 1, y: 2, width: 300, height: 400 };
 const make = () => makeView(place, "#ffffff");
 const tell = (e: Partial<PluginViewEvent>) => onPluginView({ view: "v1", plugin: "lenny.a", news: "ready", detail: "", ...e });
@@ -239,7 +239,7 @@ describe("what the open plugin asks of the window", () => {
   });
 
   it("runs a command after the page is up, when it wasn't", async () => {
-    asked.answers["plugin.list"] = { plugins: [{ id: "lenny.a", name: "A", icon: "", source, code: true, opens: ["panel"] }] };
+    asked.answers["plugin.list"] = { plugins: [{ id: "lenny.a", name: "A", icon: "", source, code: true, opens: ["right"] }] };
     void runPluginCommand("lenny.a", "go");
     await settle();
     void make();

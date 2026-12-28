@@ -20,7 +20,7 @@ import { noteUser } from "./pluginShow";
 import { activeTab, get, resetState, set } from "./store";
 
 const plugin = (id: string, p: Partial<PluginInfo> = {}) =>
-  ({ id, name: id, icon: "", source: { kind: "file" }, advisories: [], opens: ["panel", "tab"], code: true, enabled: true, state: "good", busy: false, commands: [], places: [], ...p }) as unknown as PluginInfo;
+  ({ id, name: id, icon: "", source: { kind: "file" }, advisories: [], opens: ["right", "tab"], code: true, enabled: true, state: "good", busy: false, commands: [], places: [], ...p }) as unknown as PluginInfo;
 const settle = () => new Promise((r) => setTimeout(r));
 const shell = { opened: [] as string[], closed: [] as string[] };
 
@@ -89,7 +89,7 @@ describe("review: a page that leaves its own tab under the user's clicks", () =>
     key("next");
     key("close");
     expect([activeTab().id, !!get().plugin]).toEqual(["scan", true]);
-    movePlugin("panel");
+    movePlugin("right");
     key("next");
     key("close");
     expect([activeTab().id, !!get().plugin]).toEqual(["scan", true]);

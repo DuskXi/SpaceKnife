@@ -342,6 +342,16 @@ button.pane-crumb:hover { background: var(--sk-color-bg-hover); color: var(--sk-
 .app-main { display: flex; min-width: 0; min-height: 0; }
 .app-main > :first-child { flex: 1 1 auto; min-width: 0; }
 .plugin-column { flex: none; display: flex; min-height: 0; }
+.plugin-column.at-left { order: -1; flex-direction: row-reverse; }
+.plugin-column.at-left .inspector { border-left: 0; border-right: 1px solid var(--sk-color-line-subtle); }
+.app-main.plugin-below { flex-direction: column; }
+.plugin-column.at-bottom { flex-direction: column; height: var(--plugin-h); }
+.plugin-column.at-bottom .inspector { flex: 1 1 auto; width: auto; max-width: none; border-left: 0; border-top: 1px solid var(--sk-color-line-subtle); }
+.plugin-column:not(.in-tab) .plugin-placer { cursor: grab; }
+/* where a plugin's page would go, while its title is dragged */
+.plugin-zones { position: fixed; z-index: 65; background: color-mix(in srgb, var(--sk-color-bg-app, var(--sk-color-bg-window)) 40%, transparent); pointer-events: none; }
+.plugin-zone { position: absolute; display: grid; place-items: center; margin: 4px; border: 2px dashed var(--sk-color-line-strong, var(--sk-color-text-tertiary)); border-radius: var(--sk-radius-lg); color: var(--sk-color-text-secondary); font-size: 13px; font-weight: 600; }
+.plugin-zone.on { border-style: solid; border-color: var(--sk-color-accent-default); background: color-mix(in srgb, var(--sk-color-accent-default) 18%, var(--sk-color-bg-panel)); color: var(--sk-color-text-primary); }
 .plugin-column.in-tab { flex: 1 1 auto; min-width: 0; }
 .plugin-column.in-tab .inspector { flex: 1 1 auto; width: auto; max-width: none; border-left: 0; }
 .plugin-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -470,6 +480,11 @@ button.pane-crumb:hover { background: var(--sk-color-bg-hover); color: var(--sk-
 .col-resizer::after { content: ""; position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: transparent; transition: background var(--sk-motion-duration-fast); pointer-events: none; }
 .col-resizer:hover::after, .col-resizer:focus-visible::after, body.col-resizing .col-resizer::after { background: var(--sk-color-accent-default); }
 body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-select: none; }
+.col-resizer.row { width: auto; height: 0; }
+.col-resizer.row::before { inset: -3px 0 auto; width: auto; height: 6px; cursor: row-resize; }
+.col-resizer.row::after { inset: -1px 0 auto; width: auto; height: 2px; }
+body.row-resizing, body.row-resizing * { cursor: row-resize !important; user-select: none; }
+body.row-resizing .col-resizer::after { background: var(--sk-color-accent-default); }
 
 /* ---------------------------------------------------------------- match results (W3) */
 .results { overflow: hidden; }
@@ -973,7 +988,7 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .pal-hints span { display: inline-flex; align-items: center; gap: 4px; }
 
 /* ---------------------------------------------------------------- overlays */
-.toast { position: fixed; left: calc((100% - var(--sk-plugin-room, 0px)) / 2); bottom: 44px; transform: translateX(-50%); z-index: 100; padding: 8px 14px; border-radius: var(--sk-radius-lg); background: var(--sk-color-bg-overlay); box-shadow: var(--sk-shadow-popover); }
+.toast { position: fixed; left: calc((100% + var(--sk-off-left, 0px) - var(--sk-off-right, 0px)) / 2); bottom: calc(44px + var(--sk-off-bottom, 0px)); transform: translateX(-50%); z-index: 100; padding: 8px 14px; border-radius: var(--sk-radius-lg); background: var(--sk-color-bg-overlay); box-shadow: var(--sk-shadow-popover); }
 .fatal { position: fixed; inset: 88px 0 28px; z-index: 90; display: grid; place-content: center; gap: 8px; text-align: center; background: var(--sk-color-bg-window); }
 .fatal h2 { margin: 0; color: var(--sk-color-status-danger); }
 .fatal-actions { display: flex; gap: 8px; justify-content: center; margin-top: 8px; }
@@ -1040,7 +1055,7 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .modal-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .modal-buttons button { height: 32px; }
 /* W5 undo toast */
-.op-toast { position: fixed; left: calc((100% - var(--sk-plugin-room, 0px)) / 2); bottom: 44px; transform: translateX(-50%); z-index: 70; display: flex; align-items: center; gap: 10px; width: 380px; min-height: 44px; padding: 0 6px 0 14px; border-radius: var(--sk-radius-lg); background: var(--sk-color-bg-overlay); box-shadow: var(--sk-shadow-popover); overflow: hidden; }
+.op-toast { position: fixed; left: calc((100% + var(--sk-off-left, 0px) - var(--sk-off-right, 0px)) / 2); bottom: calc(44px + var(--sk-off-bottom, 0px)); transform: translateX(-50%); z-index: 70; display: flex; align-items: center; gap: 10px; width: 380px; min-height: 44px; padding: 0 6px 0 14px; border-radius: var(--sk-radius-lg); background: var(--sk-color-bg-overlay); box-shadow: var(--sk-shadow-popover); overflow: hidden; }
 .sk-plugin-tab :is(.toast, .op-toast) { top: 42px; bottom: auto; }
 .op-toast button.ghost { height: 30px; }
 .op-countdown { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--sk-color-accent); transition: width 100ms linear; }

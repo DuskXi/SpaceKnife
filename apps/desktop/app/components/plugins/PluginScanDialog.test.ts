@@ -13,7 +13,7 @@ import PluginScanDialog from "./PluginScanDialog.vue";
 const place = (p: Partial<PluginScanPlace> = {}): PluginScanPlace => ({ path: "G:\\", given: "", kind: "volume", label: "数据", total: 4e12, used: 1e12, place: "local", service: "", server: "", last: null, ...p });
 const ask = (places: PluginScanPlace[], more: object = {}) =>
   set({
-    plugin: { id: "a", name: "AI 助手", icon: "", source: "official", view: "v", phase: "ready", message: "", hidden: false, opens: ["panel"], at: "panel", advisories: [], question: { request: 1, dialog: true, scan: { places, items: null, together: 0, quiet: false, ...more } } },
+    plugin: { id: "a", name: "AI 助手", icon: "", source: "official", view: "v", phase: "ready", message: "", hidden: false, opens: ["right"], at: "right", width: 320, height: 280, advisories: [], question: { request: 1, dialog: true, scan: { places, items: null, together: 0, quiet: false, ...more } } },
   });
 
 beforeEach(() => {

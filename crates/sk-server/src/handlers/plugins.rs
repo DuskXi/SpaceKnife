@@ -240,6 +240,8 @@ fn describe(
             .flat_map(|p| &p.opens)
             .filter_map(|o| PluginOpens::from_str(o.as_str()))
             .collect(),
+        width: m.page.as_ref().map_or(0, |p| i64::from(p.width)),
+        height: m.page.as_ref().map_or(0, |p| i64::from(p.height)),
         busy: false,
         hide_home: true,
         ask_basket: true,
@@ -403,6 +405,8 @@ fn installed(plugins: &Plugins, p: &Installed) -> PluginInfo {
             commands: Vec::new(),
             places: Vec::new(),
             opens: Vec::new(),
+            width: 0,
+            height: 0,
             busy: false,
             hide_home: true,
             ask_basket: true,

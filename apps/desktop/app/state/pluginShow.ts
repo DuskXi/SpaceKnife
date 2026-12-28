@@ -6,7 +6,7 @@ import type { FilterSyntax } from "@/lib/filterSyntax";
 import { t } from "@/lib/i18n";
 import type { PluginAskEvent, PluginShow, PluginShown, ViewSettingsParams } from "@/protocol/generated";
 import { activate, call, carried, closeTab, editFilter, openPluginScan, setViewSettings, viewCall } from "@/state/actions";
-import { movePlugin } from "@/state/plugins";
+import { movePlugin, putBeside } from "@/state/plugins";
 import { activeTab, focusedViewId, get, patchView, set, type Tab, toast } from "@/state/store";
 import { offered } from "@/state/visuals";
 import { hosts } from "@/visual/hosts";
@@ -198,10 +198,7 @@ async function change(q: PluginShow, by: Of): Promise<Pick<PluginShown, "done" |
   // one with two scans side by side is the user's work: not even gone to
   if (q.scan_id && get().tabs.some((x) => x.kind === "scan" && x.scanId === q.scan_id && x.compare)) return { done, not_done: [{ what: "picture", why: "comparing" }] };
   // from its own tab to beside the picture, where it can be there: the user sees both
-  if (activeTab().kind === "plugin") {
-    movePlugin("panel", false);
-    kept.tab = activeTab().kind !== "plugin";
-  }
+  if (activeTab().kind === "plugin") kept.tab = putBeside();
   let viewId = focusedViewId() ?? null;
   if (q.scan_id) {
     const at = await tabOf(q.scan_id, by);
