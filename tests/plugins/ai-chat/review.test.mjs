@@ -900,6 +900,15 @@ const CASES = {
     assert.equal(asked, fake.chats().length, `发了 ${fake.chats().length} 次，记了 ${asked} 次`);
   },
 
+  // ------------------------------------------------------------------ 第十九轮
+  async "AI-58 模型把扩展包说的和 SpaceKnife 认得的分到一组，图上要写明里面有扩展包说的"() {
+    const GB = 2 ** 30;
+    const clean = { run: () => ({ under: HOME, count: 2, size_on_disk: 138 * GB, candidates: [{ path: `${HOME}\\envs\\old-py38`, what: "Python 虚拟环境", cleanup: "safe", size_on_disk: 9 * GB }, { path: `${HOME}\\datasets`, what: "旧数据", from_extension_pack: "大扫除", cleanup: "safe", size_on_disk: 129 * GB }] }) };
+    const { rows, signs } = await drawn({ mark: "bars", data: [{ from: "cleanup" }], groups: [{ name: "SpaceKnife 建议的", match: ["old-py38", "datasets"] }] }, "看看", { cleanup_candidates: clean });
+    const row = rows.find((r) => r.startsWith("SpaceKnife 建议的"));
+    assert.ok(!row || signs.length || /扩展包/.test(row), `那一行写的是「${row}」`);
+  },
+
   // ------------------------------------------------------------------ 查过没有问题的
   async "好的：四家服务，停下就断开"() {
     fake.answer = () => ({ text: "说", endless: true });
