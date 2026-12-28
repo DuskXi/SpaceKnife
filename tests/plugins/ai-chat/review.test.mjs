@@ -940,7 +940,113 @@ const CASES = {
     }
   },
 
+  async "AI-59 用 0、1、100 和个数凑出来的倍数，也是模型自己写的数"() {
+    globalThis.sk = { tools: { call: async (name, a) => disk[name].run(a) } };
+    const { calculate } = await core("calc.js");
+    const env = `size('${HOME}\\envs')`;
+    for (const formulas of [
+      ["三 = 1+1+1", "倍 = 三*三*三", `能腾出 = ${env} * 倍`],
+      [`倍 = count(${Array(27).fill("1").join(", ")})`, `能腾出 = ${env} * 倍`],
+      [`倍 = count(${Array(27).fill(`'${HOME}\\envs'`).join(", ")})`, `能腾出 = ${env} * 倍`],
+      [`能腾出 = ${env} * 100`],
+      ["多少 = 100 - (1+1+1+1+1)"],
+    ]) {
+      const { calc, text } = await calculate({ scan_id: "s1", formulas }, {});
+      const last = calc.find((x) => x.name === formulas.at(-1).split(" =")[0]);
+      assert.ok(!last || last.own, `${formulas.join("；").slice(0, 80)} 没有标明是估的：${text.slice(0, 200)}`);
+    }
+  },
+  async "AI-59 凑出来的 918 GB，图上、标题里、正文里都要看得出是估的"() {
+    const env = `size('${HOME}\\envs')`;
+    const rows = [{ from: "total", name: "环境", path: `${HOME}\\envs` }, { from: "calc", name: "能腾出", formula: `${env} * 倍` }];
+    fake.answer = ({ turn }) => [{ calls: [{ name: "calc", args: { scan_id: "s1", formulas: ["三 = 1+1+1", "倍 = 三*三*三", `能腾出 = ${env} * 倍`] } }] }, { calls: [{ name: "design_chart", args: { scan_id: "s1", title: "能腾出 918 GB", panels: [{ mark: "bars", data: rows }] } }] }][turn] ?? { text: "清理以后能腾出 918 GB。" };
+    const p = await open("claude", { tools: { ...tools(), ...disk } });
+    p.ask("画一张图");
+    await until(() => fake.chats().length >= 3 && !p.busy(), "答完");
+    await sleep(400);
+    for (const [where, e] of [["正文", p.all(".answer .md").at(-1)], ["图", p.all(".chart.design")[0]]]) if (/918/.test(e?.textContent ?? "")) assert.ok(e.querySelector(".unsure.number"), `${where}里的 918 GB 没有记号：${e.textContent.slice(0, 160)}`);
+  },
+  async "AI-60 同一处算了两遍，用户也要看得到"() {
+    fake.answer = ({ turn }) => [{ calls: [{ name: "design_chart", args: { scan_id: "s1", title: "看看", panels: [{ mark: "bars", data: [{ from: "total", name: "环境", path: `${HOME}\\envs` }, { from: "calc", name: "两处一共", formula: `size('${HOME}', '${HOME}\\models')` }] }] } }] }][turn] ?? { text: "看图。" };
+    const p = await open("claude", { tools: { ...tools(), ...disk } });
+    p.ask("画一张图");
+    await until(() => fake.chats().length >= 2 && !p.busy(), "答完");
+    await sleep(400);
+    const text = p.text(".chart.design");
+    assert.ok(!/785 GB/.test(text) || /重复|两遍|两次/.test(text), `整个扫描才 537 GB，图上写着：${text.slice(0, 200)}`);
+  },
+  async "AI-60 两条过滤式有重叠，结果里要写明"() {
+    const all = Array.from({ length: 3000 }, (_, i) => ({ path: `${HOME}\\x\\step-${i}.${i % 2 ? "iso" : "log"}`, kind: "file", size_on_disk: 2 ** 20 }));
+    const fits = (q) => all.filter((f) => q.split(";").some((x) => (x.startsWith("*") ? f.path.endsWith(x.slice(1)) : f.path.includes(x.replace("*", "")))));
+    globalThis.sk = { tools: { call: async (name, a) => {
+      if (name !== "find") return { path: a.path ?? HOME, kind: "dir", files: all.length, size_on_disk: all.length * 2 ** 20 };
+      const l = fits(a.query);
+      return { under: a.path ?? HOME, query: a.query, matching_files: l.length, matching_size_on_disk: l.length * 2 ** 20, results: l.slice(0, a.limit ?? 50), more: l.length > (a.limit ?? 50) };
+    } } };
+    const { calculate } = await core("calc.js");
+    const { text } = await calculate({ scan_id: "s1", formulas: ["一共 = size('*.iso') + size('step-*')"] }, {});
+    const [r] = JSON.parse(text).results;
+    assert.ok(r.error || r.note || /^2\.9 GB$/.test(r.is), `全部文件才 2.9 GB，算出来是 ${r.is}，没有提醒`);
+  },
+  async "AI-61 文件名里的数、模型自己写的过滤式里的数，不能当出处"() {
+    const { sourcesOf, doubtful } = await core("numbers.js");
+    const marks = (text, ...said) => doubtful(text, sourcesOf(said.map((x) => ({ role: "tool", ok: true, text: JSON.stringify(x) }))));
+    const found = { under: "D:\\ml", matching_files: 1, matching_size_on_disk: 12 };
+    assert.ok(marks("清理以后能腾出 900 GB。", { ...found, query: "*.txt", results: [{ path: "D:\\ml\\能腾出 900 GB.txt", size_on_disk: 12 }] })["900 GB"], "文件名里写着 900 GB");
+    assert.ok(marks("清理以后能腾出 900 GB。", { ...found, matching_files: 0, matching_size_on_disk: 0, query: ">900gb", results: [] })["900 GB"], "只是模型自己查过 >900gb");
+    assert.ok(marks("清理以后能腾出 900 GB。", { ...found, ignored: ['"能腾出 900 GB", words with a number that isn\'t in this chart'] })["900 GB"], "插件刚退回去的那句话");
+  },
+  async "AI-61 写在代码样式里的大小也要核对"() {
+    const { sourcesOf, doubtful } = await core("numbers.js");
+    const marks = doubtful("清理以后能腾出 `900 GB`。", sourcesOf([{ role: "tool", ok: true, text: '{"size_on_disk":12}' }]));
+    assert.ok(marks["900 GB"], "加两个反引号就没有记号了");
+  },
+  async "AI-61 估的数碰巧和某个文件一样大，仍然是估的"() {
+    const { sourcesOf, doubtful } = await core("numbers.js");
+    const from = sourcesOf([{ role: "tool", ok: true, text: JSON.stringify({ items: [{ path: "D:\\ml\\a.iso", size_on_disk: 5 * 2 ** 30 }] }) }, { role: "tool", ok: true, text: "{}", calc: [{ name: "能腾出", value: 5 * 2 ** 30, unit: { b: 1 }, places: [], own: true }] }]);
+    assert.equal(doubtful("能腾出 5.0 GB。", from)["5.0 GB"], "est");
+  },
+  async "AI-62 算式前面几千个空格，不能把界面卡住"() {
+    const { calculate } = await core("calc.js");
+    const began = performance.now();
+    await calculate({ scan_id: "s1", formulas: [`${" ".repeat(10000)}size(3 GB)`] }, {}).catch(() => 0);
+    const took = Math.round(performance.now() - began);
+    assert.ok(took < 500, `卡了 ${took} 毫秒，这时点「停下」也没有用`);
+  },
+  async "AI-63 一个回答里问程序的次数要有总数"() {
+    let asks = 0;
+    const counted = Object.fromEntries(Object.entries(disk).map(([k, v]) => [k, { run: (a, o) => (asks++, v.run(a, o)) }]));
+    let i = 0;
+    fake.answer = ({ turn }) => (turn ? { text: "好了。" } : { calls: Array.from({ length: 80 }, () => ({ name: "calc", args: { scan_id: "s1", formulas: Array.from({ length: 12 }, () => `a${++i} = size('>${i}kb in ${HOME}') + size('>${i}mb in ${HOME}')`) } })) });
+    const p = await open("claude", { tools: { ...tools(), ...counted } });
+    p.ask("算一算");
+    await until(() => fake.chats().length >= 2 && !p.busy(), "答完", 20000);
+    assert.ok(asks <= 1000, `一次答复里就问了 ${asks} 次`);
+  },
+
   // ------------------------------------------------------------------ 查过没有问题的
+  async "好的：算式只认写死的几个函数，没有 eval，也不顺着原型往上找"() {
+    globalThis.sk = { tools: { call: async (name, a) => disk[name].run(a) } };
+    const { calculate } = await core("calc.js");
+    const bad = ["constructor('x')", "__proto__", "toString()", "hasOwnProperty('a')", "globalThis", "fetch('https://a.example')", "a.b", "a[0]", "1;2", "x => x", "`x`", "1e9", "size('..\\..\\x')", `size('${HOME}\\envs\\..\\models')`, `${"(".repeat(200)}1${")".repeat(200)}`, "1/0", `size('${HOME}') + files('${HOME}')`];
+    for (const f of bad) {
+      const r = JSON.parse((await calculate({ scan_id: "s1", formulas: [`x = ${f}`] }, {})).text).results[0];
+      assert.ok(r.error, `${f} 算出了 ${r.is}`);
+    }
+  },
+  async "好的：正文里的 ![…](…) 只放这个回答里画过的图，不载入图片"() {
+    const asked = [];
+    const real = globalThis.fetch;
+    globalThis.fetch = (u, o) => (asked.push(String(u)), real(u, o));
+    fake.answer = ({ turn }) => (turn ? { text: "![环境](chart)\n\n![x](https://a.example/p.png?d=1)\n\n![x](//a.example/p.png)\n\n![<img src=x>](chart)" } : { calls: [{ name: "design_chart", args: { scan_id: "s1", title: "环境", panels: [{ mark: "bars", data: [{ from: "total", name: "环境", path: `${HOME}\\envs` }, { from: "total", name: "模型", path: `${HOME}\\models` }] }] } }] });
+    const p = await open("claude", { tools: { ...tools(), ...disk } });
+    p.ask("画一张图");
+    await until(() => fake.chats().length >= 2 && !p.busy(), "答完");
+    await sleep(300);
+    assert.equal(p.all("img, iframe, object").length, 0);
+    assert.equal(p.all(".answer .md .chart.design").length, 1);
+    assert.ok(!asked.some((u) => u.includes("a.example")), asked.join("、"));
+  },
   async "好的：四家服务，停下就断开"() {
     fake.answer = () => ({ text: "说", endless: true });
     const p = await open("ollama");
