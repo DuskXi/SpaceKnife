@@ -13,7 +13,7 @@ import PluginFields from "@/components/plugins/PluginFields.vue";
 import PluginIcon from "@/components/plugins/PluginIcon.vue";
 import Icon from "@/components/ui/Icon.vue";
 import { fail } from "@/composables/useMaintenance";
-import { fmtAgo, fmtSize } from "@/lib/format";
+import { fmtAgo, fmtDuration, fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { authorText, marksOf, placeText, repositoryOf, sourceBadge, unread, works } from "@/lib/plugins";
 import { fmtWhen } from "@/lib/volumes";
@@ -261,7 +261,10 @@ const uninstall = (p: { id: string }, keep_data: boolean) => void change(() => c
 
 function toggle(id: string): void {
   const s = new Set(open.value);
-  if (!s.delete(id)) s.add(id);
+  if (!s.delete(id)) {
+    s.add(id);
+    load(); // what it has cost by now
+  }
   open.value = s;
 }
 
@@ -368,6 +371,9 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
             </span>
           </fieldset>
           <PluginFields v-if="p.code && p.state === 'good'" :key="p.version" :plugin="p" :busy="busy" :wanted="wanted?.plugin === p.id ? wanted.field : ''" :keys="list?.keys" @list="list = $event" />
+          <p v-if="p.code && works(p)" class="muted small plugin-cost">
+            {{ p.cpu_ms ? t("这次启动以来，SpaceKnife 替它查询用了 {time} 处理器时间。", { time: fmtDuration(p.cpu_ms / 1000) }) : t("这次启动以来，SpaceKnife 还没有替它算过什么。") }}{{ t("这些查询最多占大约四分之一的核，让着你自己的操作") }}
+          </p>
           <p class="muted small plugin-facts">
             {{ [authorText(p), p.license, t("{n} 个文件", { n: p.files }), fmtSize(p.bytes), p.installed_at ? t("{when} 装的", { when: fmtWhen(new Date(p.installed_at * 1000).toISOString()) }) : "", p.id].filter(Boolean).join(" · ") }}
           </p>

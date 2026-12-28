@@ -652,10 +652,12 @@ impl NameIndex {
         done: usize,
         pred: &(dyn Fn(&[u8]) -> bool + Sync),
     ) -> Vec<NodeId> {
+        let stop = crate::aside::here();
         let parts: Vec<Vec<NodeId>> = segments
             .par_iter()
             .filter(|s| s.stop as usize > done)
             .map(|s| {
+                stop.check();
                 let mut out = Vec::new();
                 let Some(run) = s.names(nodes) else {
                     return out;

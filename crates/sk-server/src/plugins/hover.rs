@@ -6,7 +6,6 @@
 use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
@@ -21,21 +20,24 @@ use tokio::sync::oneshot;
 use super::View;
 use super::api::{self, CallResult, Home, error};
 use crate::app::Server;
-use crate::compute::Latest;
+use crate::compute::{self, Latest};
 use crate::tools::plain_path;
 
 const PATHS: usize = 200;
 /// Ten times a second; of what comes faster only the last is looked at.
 const EVERY: Duration = Duration::from_millis(100);
-/// For all of it: it has to keep up with a hand.
+/// For the blocks, and for the window's answer: it has to keep up with a hand.
 const WITHIN: Duration = Duration::from_millis(400);
+/// For a filter over the whole scan, while the pointer stays where it is.
+const FILTER_WITHIN: Duration = Duration::from_secs(3);
 /// Filters looked up lately, for a picture as it is.
 const KEPT: usize = 16;
 
 /// What a page asked to light up.
 #[derive(Default)]
 pub struct Hovers {
-    newest: AtomicU64,
+    /// the number of the last one
+    newest: tokio::sync::watch::Sender<u64>,
     last: Mutex<Option<Instant>>,
     waits: Mutex<Option<(u64, oneshot::Sender<PluginHovered>)>>,
     finding: Latest<()>,
@@ -89,8 +91,12 @@ pub async fn hover(
     mut a: Value,
     home: &Home,
 ) -> CallResult {
-    let mine = view.hovers.newest.fetch_add(1, Ordering::SeqCst) + 1;
-    let newest = || view.hovers.newest.load(Ordering::SeqCst) == mine;
+    let mut mine = 0;
+    view.hovers.newest.send_modify(|n| {
+        *n += 1;
+        mine = *n;
+    });
+    let newest = || *view.hovers.newest.borrow() == mine;
     if a.is_null() {
         api::ask(server, view, PluginAskWhat::Hover, |e| {
             e.hover = Some(PluginHover::default());
@@ -143,22 +149,38 @@ pub async fn hover(
     let class_id = a.class_id.unwrap_or_default();
     let (paths, text) = (a.paths, a.filter.unwrap_or_default());
     let (view_id, known) = (host.id.clone(), view.hovers.known.clone());
+    let (h, k) = (host.clone(), known.clone());
+    let look = move || {
+        let v = h.view.lock();
+        let key: Known = (h.id.clone(), v.last.as_ref()?.serial, text);
+        let found = k.lock().iter().find(|k| k.0 == key).map(|k| k.1.clone());
+        Some((v.ctx.clone(), key, found))
+    };
+    let looked = view.hovers.finding.run((), look);
+    let Ok(Ok(Some((ctx, key, found)))) = tokio::time::timeout(WITHIN, looked).await else {
+        return not_lit("not_now");
+    };
+    // the filter over the whole scan, as the filter box does it, and not while the view is held;
+    // it ends as soon as the pointer is on something else
+    let r = match query.filter(|_| found.is_none()) {
+        Some(q) => {
+            let (caller, of) = (view.toolbox.caller(), ctx.clone());
+            let all = compute::on_behalf(caller, true, async move {
+                compute::compute(move || of.evaluate(&q, None)).await
+            });
+            let mut newest = view.hovers.newest.subscribe();
+            let r = tokio::select! {
+                r = tokio::time::timeout(FILTER_WITHIN, all) => r,
+                _ = newest.wait_for(|n| *n != mine) => return not_lit("not_now"),
+            };
+            let Ok(Ok(r)) = r else {
+                return not_lit("not_now");
+            };
+            Some(r)
+        }
+        None => None,
+    };
     let find = move || {
-        let (ctx, key, found) = {
-            let v = host.view.lock();
-            let frame = v.last.as_ref()?;
-            let key: Known = (host.id.clone(), frame.serial, text);
-            let found = known
-                .lock()
-                .iter()
-                .find(|k| k.0 == key)
-                .map(|k| k.1.clone());
-            (v.ctx.clone(), key, found)
-        };
-        // (the filter over the whole scan, as the filter box does it, and not while the view is held)
-        let r = query
-            .filter(|_| found.is_none())
-            .map(|q| ctx.evaluate(&q, None));
         let v = host.view.lock();
         let frame = v.last.as_ref().filter(|f| f.serial == key.1)?;
         let nodes = ctx.store.read();

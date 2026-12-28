@@ -27,6 +27,7 @@ use sk_protocol::filter::FilterSyntax;
 use sk_protocol::session::{ClientInfo, ClientKind};
 
 use crate::app::Server;
+use crate::compute::Caller;
 use crate::rpc::{Call, RpcError, RpcResult};
 use crate::session::Session;
 
@@ -77,6 +78,11 @@ const PLUGIN_CLIENT: &str = "plugin:";
 pub fn plugin_of(session: &Session) -> Option<&str> {
     let client = session.client().filter(|_| session.is_internal())?;
     client.name.strip_prefix(PLUGIN_CLIENT)
+}
+
+/// Whom the computations for a plugin are charged to.
+pub fn caller_of(server: &Server, plugin: &str) -> Arc<Caller> {
+    server.callers.get(&format!("{PLUGIN_CLIENT}{plugin}"))
 }
 
 /// The permissions a call of a plugin needs.
@@ -156,6 +162,8 @@ pub struct Toolbox {
 struct Inner {
     server: Arc<Server>,
     client: ClientInfo,
+    /// whom its computations are charged to
+    caller: Arc<Caller>,
     mode: Mode,
     /// scans this caller opened (in the app, the only ones it may close)
     opened: Mutex<HashMap<String, Opened>>,
@@ -171,6 +179,7 @@ struct Inner {
 impl Toolbox {
     /// `client`: the caller's name, as the backend's sessions carry it (`mcp`).
     pub fn new(server: Arc<Server>, mode: Mode, client: &str) -> Toolbox {
+        let caller = server.callers.get(client);
         let client = ClientInfo {
             name: client.to_owned(),
             version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -180,6 +189,7 @@ impl Toolbox {
             inner: Arc::new(Inner {
                 server,
                 client,
+                caller,
                 mode,
                 opened: Mutex::default(),
                 places: Arc::new(tokio::sync::Semaphore::new(PLUGIN_SCANS)),
@@ -197,6 +207,11 @@ impl Toolbox {
 
     pub fn mode(&self) -> Mode {
         self.inner.mode
+    }
+
+    /// Whom its computations are charged to.
+    pub fn caller(&self) -> Arc<Caller> {
+        self.inner.caller.clone()
     }
 
     /// The tools of this mode, in a fixed order.
@@ -269,8 +284,9 @@ impl Toolbox {
     /// supersede each other's requests (the backend's "latest wins" is per session), and what a
     /// call opens is closed when it ends, also when it fails or panics (or the client gave up).
     ///
-    /// An assistant that no longer waits leaves its call to finish. A plugin's stops where it is
-    /// when this future is dropped: the user closed the plugin or took the permission away.
+    /// A plugin's call stops where it is when this future is dropped: the user closed the plugin or
+    /// took the permission away. An assistant's too when it only reads; what else an assistant no
+    /// longer waits for (a scan) finishes.
     pub async fn run(&self, name: String, args: Value) -> RpcResult<Value> {
         /// Ends with the call, however that ends.
         struct Open(Toolbox, String);
@@ -295,7 +311,9 @@ impl Toolbox {
         let me = self.clone();
         let fresh = Arc::<Mutex<Vec<Fresh>>>::default();
         let all = fresh.clone();
-        let task = tokio::spawn(async move {
+        let reads = self.list().iter().any(|t| t.name == name && t.read_only);
+        let caller = self.inner.caller.clone();
+        let work = async move {
             let _open = open;
             let tools = Tools {
                 toolbox: me,
@@ -311,8 +329,9 @@ impl Toolbox {
                     "the tool failed with an internal error (SpaceKnife's log has the details)",
                 ))
             })
-        });
-        let _stop = Stop(self.is_plugin().then(|| task.abort_handle()));
+        };
+        let task = tokio::spawn(crate::compute::on_behalf(caller, reads, work));
+        let _stop = Stop((reads || self.is_plugin()).then(|| task.abort_handle()));
         let out = task.await;
         // here it is, with whoever called: what was opened is theirs now
         fresh.lock().drain(..).for_each(|mut f| drop(f.take()));
@@ -1986,7 +2005,10 @@ fn matches(
     let mut largest: BinaryHeap<Reverse<(i64, Reverse<u32>)>> = BinaryHeap::new();
     let mut first: BinaryHeap<(String, u32)> = BinaryHeap::new();
     let mut stack = vec![top];
+    let (stop, mut round) = (sk_core::aside::here(), 0usize);
     while let Some(n) = stack.pop() {
+        stop.check_at(round);
+        round += 1;
         let i = n as usize;
         if i >= result.n
             || i >= nodes.len()
@@ -2214,7 +2236,9 @@ fn diff_folders(
                "files": it.files, "size": it.size, "size_text": size_text(it.size)})
     };
     let mut stack: Vec<(u32, u32, String)> = vec![(l, r, String::new())];
+    let stop = sk_core::aside::here();
     while let Some((a, b, prefix)) = stack.pop() {
+        stop.check();
         for (side, n, id) in [("left", ln, a), ("right", rn, b)] {
             let f = n.flags(id);
             let denied = f.intersects(Flags::ACCESS_DENIED);
@@ -2344,7 +2368,9 @@ fn cleanup_walk(h: &crate::scans::ScanHandle, top: u32) -> Vec<Value> {
         VecDeque::from([(top, None)])
     };
     let mut seen = 0usize;
+    let stop = sk_core::aside::here();
     while let Some((n, within)) = queue.pop_front() {
+        stop.check_at(seen);
         seen += 1;
         if seen > CLEANUP_VISIT_MAX {
             // what is in the rest is not known

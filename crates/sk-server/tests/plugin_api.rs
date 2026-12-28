@@ -1762,6 +1762,36 @@ async fn at_most_eight_at_once() {
     p.end().await;
 }
 
+/// What a plugin asks is worked out aside and charged to it; the user's own is not.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_it_costs() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&["scan.read"], &["scan.read"]).await;
+    let tmp = sample_tree();
+    let id = scan(&p.c, tmp.path()).await["scan_id"].clone();
+    let port = json!({"width": 64, "height": 64, "dpr": 1});
+    let view = json!({"scan_id": id, "viewport": port});
+    let v = p.c.ok("view.open", view).await["state"]["view_id"].clone();
+    for text in ["*.txt", "*.mp4"] {
+        p.c.ok("view.filter", json!({"view_id": v, "text": text}))
+            .await;
+    }
+    let spent = |p: &Page| sk_server::tools::caller_of(p.server(), "lenny.page").spent();
+    assert_eq!(spent(&p), Duration::ZERO);
+    // (Windows counts in ticks: some of so small ones cost nothing)
+    let find = json!({"name": "find", "args": {"scan_id": id, "query": "*.txt"}});
+    let till = std::time::Instant::now() + Duration::from_secs(20);
+    while spent(&p) < Duration::from_millis(40) {
+        assert!(std::time::Instant::now() < till, "{:?}", spent(&p));
+        p.call("tools.call", find.clone()).await.unwrap();
+        // (no more messages in a second than a page may send)
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let l = p.c.ok("plugin.list", json!({})).await;
+    assert!(l["plugins"][0]["cpu_ms"].as_i64().unwrap() >= 40, "{l}");
+    p.end().await;
+}
+
 // ------------------------------------------------------------------------------------ requests
 
 /// A web server that answers as it is told and keeps what it was asked.

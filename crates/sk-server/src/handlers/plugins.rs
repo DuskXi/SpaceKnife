@@ -243,6 +243,7 @@ fn describe(
         width: m.page.as_ref().map_or(0, |p| i64::from(p.width)),
         height: m.page.as_ref().map_or(0, |p| i64::from(p.height)),
         busy: false,
+        cpu_ms: 0,
         hide_home: true,
         ask_basket: true,
         files: 0,
@@ -408,6 +409,7 @@ fn installed(plugins: &Plugins, p: &Installed) -> PluginInfo {
             width: 0,
             height: 0,
             busy: false,
+            cpu_ms: 0,
             hide_home: true,
             ask_basket: true,
             files: 0,
@@ -638,6 +640,8 @@ fn list(server: &Arc<Server>) -> PluginList {
             .map(|p| {
                 let mut out = installed(&server.plugins, p);
                 out.busy = server.plugin_host.busy(&p.id);
+                let spent = crate::tools::caller_of(server, &p.id).spent();
+                out.cpu_ms = i64::try_from(spent.as_millis()).unwrap_or(i64::MAX);
                 out.previous = server
                     .plugins
                     .previous(&p.id)

@@ -322,6 +322,10 @@ pub struct PluginInfo {
     /// Its page is doing something now: to open another plugin ends that
     #[serde(default)]
     pub busy: bool,
+    /// The processor time of what was worked out for it since the program started (its own page
+    /// not counted), ms
+    #[serde(default)]
+    pub cpu_ms: i64,
     /// Paths are given to it with the user's folder as `~`
     pub hide_home: bool,
     /// The user is asked before it puts something into the Delete basket

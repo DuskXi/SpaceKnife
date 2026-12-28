@@ -969,7 +969,10 @@ impl PluginHost {
         let task = server.rt.spawn(async move {
             let opens = call == "tools.call"
                 && matches!(args["name"].as_str(), Some("scan" | "open_snapshot"));
-            let done = api::call(&s, &view, id, &call, args).await;
+            // (a tool's own work says for itself whether it stops half way: `Toolbox::run`)
+            let caller = view.toolbox.caller();
+            let work = api::call(&s, &view, id, &call, args);
+            let done = crate::compute::on_behalf(caller, true, work).await;
             let scan = done.as_ref().ok().filter(|_| opens);
             let scan = scan.and_then(|v| Some(v["scan_id"].as_str()?.to_owned()));
             // (closed when nobody takes the answer: the call can still be given up while it waits)

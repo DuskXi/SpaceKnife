@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "c17616e3b26ead13";
+export const SCHEMA_HASH = "53581691cb4a3cfe";
 
 export interface AgeCond {
   end: number;
@@ -1561,6 +1561,11 @@ export interface PluginInfo {
   commands: PluginCommand[];
   /** What it brings («12 条清理规则、类别配色»); "" for nothing */
   contents: string;
+  /**
+   * The processor time of what was worked out for it since the program started (its own page
+   * not counted), ms
+   */
+  cpu_ms: number;
   description: string;
   enabled: boolean;
   endpoints: PluginEndpoint[];

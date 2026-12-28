@@ -71,6 +71,8 @@ pub struct ViewHost {
     pub scan_id: String,
     pub session_id: String,
     session: Weak<Session>,
+    /// nobody looks at it (a tool opened it for its answer): it isn't drawn again by itself
+    unseen: bool,
     /// the view itself; locked on blocking threads only
     pub view: Arc<Mutex<View>>,
     /// serialises requests and pushes on this view
@@ -322,6 +324,7 @@ impl ViewManager {
             scan_id: t.id.clone(),
             session_id: session.id.clone(),
             session: Arc::downgrade(session),
+            unseen: session.is_internal(),
             view: Arc::new(Mutex::new(view)),
             lock: tokio::sync::Mutex::new(()),
             seq: AtomicU64::new(0),
@@ -440,6 +443,9 @@ impl ViewManager {
 
     /// Render and push a frame without a request (settings, tags, classes, changes).
     pub async fn repaint(&self, host: &Arc<ViewHost>, reason: &'static str, refilter: bool) {
+        if host.unseen {
+            return;
+        }
         let _guard = host.lock.lock().await;
         match self.render_push(host, reason, refilter).await {
             Ok(Some(info)) => {
@@ -573,6 +579,9 @@ impl ViewManager {
     }
 
     fn push_change(&self, server: &Arc<Server>, host: &Arc<ViewHost>) {
+        if host.unseen {
+            return;
+        }
         {
             let mut p = host.push.lock();
             if p.running {
@@ -623,6 +632,9 @@ impl ViewManager {
         let is_final = matches!(state, S::Done | S::Cancelled | S::Failed);
         let marks = state == S::Scanning && marks_scanning(&server.settings);
         for host in self.hosts(scan_id) {
+            if host.unseen {
+                continue;
+            }
             if let Some(mut v) = host.view.try_lock() {
                 v.scanning = marks;
             }

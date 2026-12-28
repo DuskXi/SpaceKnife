@@ -122,7 +122,7 @@ impl ServerHandler for SpaceKnifeMcp {
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
         let name = request.name.to_string();
         if !self.tools.has(&name) {
@@ -132,7 +132,12 @@ impl ServerHandler for SpaceKnifeMcp {
             ));
         }
         let args = Value::Object(request.arguments.unwrap_or_default());
-        Ok(match self.tools.run(name, args).await {
+        let done = tokio::select! {
+            done = self.tools.run(name, args) => done,
+            // the assistant doesn't wait for it any more: nobody reads this
+            () = context.ct.cancelled() => Err(crate::rpc::RpcError::cancelled()),
+        };
+        Ok(match done {
             Ok(v) => {
                 let text = serde_json::to_string(&v).unwrap_or_default();
                 let mut r = CallToolResult::success(vec![ContentBlock::text(text)]);
