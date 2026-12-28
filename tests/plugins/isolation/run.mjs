@@ -24,7 +24,7 @@ import { spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
-import { networkInterfaces, tmpdir } from "node:os";
+import { homedir, networkInterfaces, tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
@@ -40,7 +40,7 @@ const { values: o } = parseArgs({
     app: { type: "string" },
     cli: { type: "string" },
     ui: { type: "string" },
-    only: { type: "string", default: "sdk,walls,probes,gesture,files,reopen,focus,floats,hang,mem,blob,flood,small,empty,layout" },
+    only: { type: "string", default: "sdk,walls,sandbox,probes,gesture,files,reopen,focus,floats,hang,mem,blob,flood,small,empty,layout" },
     out: { type: "string" },
     "no-control": { type: "boolean", default: false },
     /** 主界面最慢的应答，毫秒 */
@@ -653,6 +653,47 @@ async function renderers(app) {
   return tree(await processes(), app.child.pid).filter((p) => /renderer/.test(p.type) || /WebKitWebPro|WebKit\.WebContent/.test(p.name));
 }
 
+/** Linux：系统的沙箱在不在，看真的网页进程（自己的进程空间、看不看得到家目录），程序说的要和它一样。
+ *  SKP_SANDBOX=1：这里应该有；0：这里没有，插件照样打得开，主窗口不受影响。 */
+async function sandbox(app, dir) {
+  const had = new Set((await renderers(app)).map((p) => p.pid));
+  await openPlugin(app, dir);
+  const page = (await renderers(app)).filter((p) => !had.has(p.pid));
+  const field = (pid, name) => new RegExp(`^${name}:\\s*(.*)$`, "m").exec(readFileSync(`/proc/${pid}/status`, "utf8"))?.[1].trim();
+  // 家目录里放一个文件：沙箱里可能有同名的空文件夹
+  const mark = join(homedir(), `sk-iso-${process.pid}`);
+  writeFileSync(mark, "x");
+  const seen = page.map((p) => {
+    const home = existsSync(`/proc/${p.pid}/root/`) ? existsSync(`/proc/${p.pid}/root${mark}`) : null; // null：看不了
+    return { name: p.name, own: field(p.pid, "NSpid").split(/\s+/).length > 1, filter: field(p.pid, "Seccomp"), home };
+  });
+  rmSync(mark);
+  await sleep(6000); // 程序过一会儿也看一眼真的进程
+  const { no_sandbox } = await app.backend.call("plugin.list");
+  const kept = seen.length > 0 && seen.every((p) => p.own && p.filter === "2" && p.home !== true);
+  const said = `网页进程 ${JSON.stringify(seen)}，程序说${no_sandbox ? "没有" : "有"}`;
+  if (kept === !no_sandbox) fine(`sandbox：${said}`);
+  else wrong(`sandbox：和真的不一样：${said}`);
+  const want = process.env.SKP_SANDBOX;
+  if (want && kept !== (want === "1")) wrong(`sandbox：这里应该${want === "1" ? "有" : "没有"}`);
+  // 关掉再开几次：沙箱带来的进程（bwrap、xdg-dbus-proxy）不能越积越多
+  const helpers = async () => tree(await processes(), app.child.pid).filter((p) => /bwrap|xdg-dbus/.test(p.name)).length;
+  const once = await helpers();
+  for (let i = 0; i < 4; i++) {
+    app.backend.events.length = 0;
+    await app.backend.call("plugin.enable", { id: "lenny.probes", enabled: false });
+    await app.backend.news(["ended"], 10);
+    await app.backend.call("plugin.enable", { id: "lenny.probes", enabled: true });
+    await app.backend.call("plugin.show", { id: "lenny.probes" });
+    await app.backend.news(["ready"], 20);
+  }
+  await sleep(1500);
+  const more = await helpers();
+  if (more <= once) fine(`sandbox：关掉再开四次，沙箱的进程还是 ${more} 个`);
+  else wrong(`sandbox：关掉再开四次，沙箱的进程从 ${once} 个变成 ${more} 个`);
+  return { seen, no_sandbox, once, more };
+}
+
 /** 停掉以后 5 秒内，多出来的网页进程要消失，没有一个还在占着处理器。 */
 async function gone(app, test, before) {
   let left = [];
@@ -685,6 +726,10 @@ for (const test of o.only.split(",")) {
     }
     if (test === "walls") {
       results.walls = await walls(app, plugin(work, config(canary, "hang", run)));
+      continue;
+    }
+    if (test === "sandbox") {
+      if (process.platform === "linux") results.sandbox = await sandbox(app, plugin(work, config(canary, "hang", run)));
       continue;
     }
     await openPlugin(app, plugin(work, config(canary, test, run)));

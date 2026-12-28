@@ -82,6 +82,7 @@ export async function tauriApi(): Promise<SkApi> {
       saveFile: (options: FileDialogOptions & { defaultName: string }) => invoke<string | null>("dialog_save_file", { options }),
     },
     plugins: {
+      prepare: () => send("plugin_prepare"),
       open: (id, place, background) => invoke<string>("plugin_open", { id, place, background }),
       close: (view, hung) => send("plugin_close", { view, hung }),
       place: (place, visible) => send("plugin_place", { place, visible }),

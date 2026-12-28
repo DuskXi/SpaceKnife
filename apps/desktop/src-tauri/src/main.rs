@@ -21,6 +21,12 @@ fn main() {
         Some(spaceknife_desktop::startup_check::STARTUP_PROBLEM) => {
             std::process::exit(spaceknife_desktop::startup_check::explain())
         }
+        // whether the system's sandbox can be used for plugins' pages: tried in a process of its
+        // own, because WebKit ends the program where it can't (plugin_view_linux.rs)
+        #[cfg(target_os = "linux")]
+        Some(spaceknife_desktop::plugin_view::SANDBOX_CHECK) => {
+            std::process::exit(spaceknife_desktop::plugin_view::sandbox_check())
+        }
         Some(sk_core::helper::HELPER_SUBCOMMAND) => {
             std::process::exit(sk_core::helper::run_main(&args[2..]))
         }

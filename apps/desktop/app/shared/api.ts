@@ -101,6 +101,9 @@ export interface SkApi {
   /** Plugins' own web views (docs/plugins.md, section 2.1): one at a time, laid over the page. null
    *  where there is no shell to make them (a browser tab). */
   plugins: {
+    /** The plugins page is open: the shell tells the backend whether the system has a sandbox for the
+     *  pages (PluginList.no_sandbox). */
+    prepare(): void;
     /** Makes the view of an installed plugin and loads its page; its id. Rejects with why not. */
     open(id: string, place: ViewPlace, background: string): Promise<string>;
     /** Closes a view; `hung`: the user stopped it because it did not answer. */

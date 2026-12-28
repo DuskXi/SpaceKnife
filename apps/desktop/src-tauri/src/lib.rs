@@ -96,6 +96,7 @@ pub fn run() {
             commands::dialog_open_file,
             commands::dialog_save_file,
             plugin_view::plugin_open,
+            plugin_view::plugin_prepare,
             plugin_view::plugin_close,
             plugin_view::plugin_place,
             plugin_view::plugin_focus,

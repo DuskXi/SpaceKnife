@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "0ebe3f6280090511";
+export const SCHEMA_HASH = "e6eac3eacc10a085";
 
 export interface AgeCond {
   end: number;
@@ -1488,6 +1488,8 @@ export interface PluginList {
   left: PluginLeft[];
   /** Why plugins with code can't run here; "" when they can */
   no_code: string;
+  /** The system has no sandbox here for the pages of plugins with code: one layer less */
+  no_sandbox: boolean;
   plugins: PluginInfo[];
   /** Why the list can't be read; "" when it can */
   problem: string;

@@ -84,6 +84,16 @@ thread_local! {
     static DENY: std::cell::OnceCell<Retained<Deny>> = const { std::cell::OnceCell::new() };
 }
 
+/// The system's web view runs its pages in a sandbox, whatever this program does.
+pub fn has_sandbox() -> bool {
+    true
+}
+
+/// Whether the open view's process is in one; None: not looked at here.
+pub fn kept_in(_shown: &Shown) -> Option<bool> {
+    None
+}
+
 /// WebRTC can be switched off, and the web process ended: both by private methods (as wry sets
 /// other switches), so asked for first. A plugin is not run with one of them missing.
 pub fn can_isolate() -> bool {

@@ -36,6 +36,16 @@ const ARGUMENTS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenPro
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+/// The system's web view runs its pages in a sandbox, whatever this program does.
+pub fn has_sandbox() -> bool {
+    true
+}
+
+/// Whether the open view's process is in one; None: not looked at here.
+pub fn kept_in(_shown: &Shown) -> Option<bool> {
+    None
+}
+
 pub fn can_isolate() -> bool {
     true
 }
