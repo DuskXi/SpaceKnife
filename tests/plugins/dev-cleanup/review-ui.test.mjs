@@ -217,6 +217,15 @@ test("DC-37 用户文件夹换成 ~ 时（默认就是），只看一个文件�
   }
 });
 
+test("DC-44 范围是用户文件夹外面的一层（在盘的最上层按「看当前文件夹」），照样查得完", { skip }, async () => {
+  const { hide, show } = asHome(join(disk, "home", "lenny"));
+  const change = async (name, args, go) => hide(name === "deletion_basket" ? await go() : await tools.call(name, show(args)));
+  for (const folder of [all.roots[0], join(disk, "home")]) {
+    const page = await open({ scan: all, change, command: "folder", look: hide({ folder }) });
+    assert.deepEqual(await names(page), ["one", "two"], await page.eval(`document.querySelector(".news").innerText`));
+  }
+});
+
 test("DC-38 换到别的扫描以后，「整个扫描：甲」看的还是甲", { skip }, async () => {
   const page = await open({ scan: few });
   // 用户去看另一个扫描的标签，再回来：列表还是之前那个，下拉框里也写着它的名字

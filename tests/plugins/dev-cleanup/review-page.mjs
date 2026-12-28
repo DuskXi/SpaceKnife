@@ -119,10 +119,16 @@ export async function openPage({ tools, scan, home, language = "zh-CN", look = {
   page.press = (words) => page.eval(`(() => { const b = [...document.querySelectorAll("button")].find((e) => e.getClientRects().length && e.innerText.trim().startsWith(${JSON.stringify(words)})); if (!b || b.disabled) return false; b.click(); return true; })()`);
   page.tell = (event, data) => tell({ event, data });
   page.shot = async () => Buffer.from((await cdp("Page.captureScreenshot", { format: "png" })).data, "base64");
+  /** 等一件事，最多几毫秒；不留下计时器拖住进程。 */
+  const within = (ms, what) => {
+    let clock;
+    return Promise.race([what, new Promise((r) => (clock = setTimeout(r, ms)))]).finally(() => clearTimeout(clock));
+  };
   page.close = async () => {
-    await cdp("Browser.close").catch(() => {});
+    // （浏览器可能还没答复就断开了：只等答复会一直等下去）
+    await within(3000, Promise.race([cdp("Browser.close").catch(() => {}), gone]));
     ws.close();
-    await Promise.race([gone, sleep(5000)]);
+    await within(5000, gone);
     if (browser.exitCode === null) browser.kill();
     site.close();
   };
