@@ -5,6 +5,7 @@
 
 import type { PolarGeometry } from "@/protocol/generated";
 
+import { TOUCH } from "../picking";
 import { HIT_NONE, HIT_ROOT, type AnchorSlot, type Box, type Hit, type PathSink, type PolarFrame, type Pt, type VisualGeometry } from "../types";
 
 export const TURN = 2 * Math.PI;
@@ -310,7 +311,62 @@ export const polarGeometry: VisualGeometry<PolarFrame> = {
   },
 
   filled: () => true,
+
+  touches(f, b) {
+    const out = new Uint8Array(f.count);
+    const g = polarOf(f);
+    if (!g || !(b.w > 0 && b.h > 0)) return out;
+    for (let i = 0; i < f.count; i++) {
+      if (!(f.a1[i]! > f.a0[i]! && f.r1[i]! > f.r0[i]!)) continue;
+      const r = rowBounds(f, g, i);
+      if (r.x >= b.x + b.w || r.y >= b.y + b.h || r.x + r.w <= b.x || r.y + r.h <= b.y) continue;
+      if (r.x >= b.x && r.y >= b.y && r.x + r.w <= b.x + b.w && r.y + r.h <= b.y + b.h) out[i] = TOUCH.WHOLE;
+      else if (meets(f, g, i, b)) out[i] = TOUCH.PART;
+    }
+    return out;
+  },
 };
+
+/** Whether a sector and a rectangle have a point in common. When they do, one has a corner in the
+ *  other, or an edge of the one crosses one of the other. */
+function meets(f: PolarFrame, g: PolarGeometry, row: number, b: Box): boolean {
+  const [a0, a1, r0, r1] = [f.a0[row]!, f.a1[row]!, f.r0[row]!, f.r1[row]!];
+  const [x0, y0, x1, y1] = [b.x, b.y, b.x + b.w, b.y + b.h];
+  const turned = (x: number, y: number) => {
+    const u = angleAt(g, x, y);
+    return u >= a0 && u <= a1;
+  };
+  for (const [x, y] of [[x0, y0], [x1, y0], [x0, y1], [x1, y1]] as const) {
+    const r = Math.hypot(x - g.cx, y - g.cy);
+    if (r >= r0 && r <= r1 && turned(x, y)) return true;
+  }
+  const holds = (x: number, y: number) => x >= x0 && x <= x1 && y >= y0 && y <= y1;
+  for (const a of [a0, a1]) {
+    const [p, q] = [pointAt(g, r0, a), pointAt(g, r1, a)];
+    if (holds(p.x, p.y) || holds(q.x, q.y)) return true;
+    // the straight edge against each side of the rectangle
+    const [dx, dy] = [q.x - p.x, q.y - p.y];
+    for (const x of [x0, x1]) {
+      const t = (x - p.x) / dx;
+      if (t >= 0 && t <= 1 && p.y + t * dy >= y0 && p.y + t * dy <= y1) return true;
+    }
+    for (const y of [y0, y1]) {
+      const t = (y - p.y) / dy;
+      if (t >= 0 && t <= 1 && p.x + t * dx >= x0 && p.x + t * dx <= x1) return true;
+    }
+  }
+  for (const r of [r0, r1]) {
+    for (const x of [x0, x1]) {
+      const h = Math.sqrt(r * r - (x - g.cx) ** 2); // (NaN: they don't meet)
+      for (const y of [g.cy - h, g.cy + h]) if (y >= y0 && y <= y1 && turned(x, y)) return true;
+    }
+    for (const y of [y0, y1]) {
+      const w = Math.sqrt(r * r - (y - g.cy) ** 2);
+      for (const x of [g.cx - w, g.cx + w]) if (x >= x0 && x <= x1 && turned(x, y)) return true;
+    }
+  }
+  return false;
+}
 
 /** Polar zoom transform of the sector shader, [sθ, tθ, sr, tr]: angles t' = t·sθ + tθ (turns),
  * radii r' = r·sr + tr (px). */

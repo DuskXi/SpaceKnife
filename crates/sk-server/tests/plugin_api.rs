@@ -29,6 +29,7 @@ name = "页面"
 api = 1
 [page]
 entry = "index.html"
+takes = ["quote"]
 "#;
 const REST: &str = r#"
 [[endpoints]]
@@ -2119,6 +2120,143 @@ async fn many_questions_at_once() {
             .to_owned();
         assert!(why.contains(says), "{sets}: {m}");
     }
+    p.end().await;
+}
+
+/// What the user points the plugin to in the window (docs/plugins.md, section 5.5): the program says
+/// what it is, the plugin can't ask for it.
+#[tokio::test]
+async fn pointed_to_by_the_user() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&["scan.read"], &["scan.read"]).await;
+    let tmp = sample_tree();
+    for i in 0..60 {
+        std::fs::write(tmp.path().join(format!("a/tiny{i:02}")), [1; 5000]).unwrap();
+    }
+    std::fs::write(tmp.path().join("a/big"), vec![1; 60 << 20]).unwrap();
+    let id = scan(&p.c, tmp.path()).await["scan_id"].clone();
+    let port = json!({"width": 800, "height": 600, "dpr": 1});
+    let v =
+        p.c.ok("view.open", json!({"scan_id": id, "viewport": port}))
+            .await;
+    let view = v["state"]["view_id"].as_str().unwrap().to_owned();
+    let (generation, rest) = {
+        let host = p.server().views.lookup(&view).unwrap();
+        let v = host.view.lock();
+        let f = v.last.as_ref().unwrap();
+        let small = f.draw.kind.iter().position(|k| *k == 4).unwrap();
+        (f.generation, f.draw.key[small])
+    };
+    let at = |rel: &str| {
+        tmp.path()
+            .join(rel.replace('/', std::path::MAIN_SEPARATOR_STR))
+    };
+    let mut node = BTreeMap::new();
+    for rel in ["b", "a/one.txt"] {
+        let r = p.c.ok("tree.find", json!({"scan_id": id, "path": at(rel)}));
+        node.insert(rel, r.await["node"]["id"].clone());
+    }
+    let ask = |from: &str, keys: Value, which: &str| json!({"view": p.view, "view_id": view, "generation": generation, "from": from, "keys": keys, "which": which});
+    async fn heard(p: &mut Page) -> Value {
+        let i = p.events.iter().position(|e| e["event"] == "quote");
+        if let Some(i) = i {
+            return p.events.remove(i)["data"].take();
+        }
+        p.call("context", json!({})).await.unwrap();
+        let i = p.events.iter().position(|e| e["event"] == "quote");
+        p.events.remove(i.expect("told"))["data"].take()
+    }
+
+    let mine = ask("items", json!([node["a/one.txt"], node["b"], rest]), "");
+    let of_class = ask("class", json!([]), "video");
+    let whole = ask("view", json!([]), "");
+    let old = json!({"view": p.view, "view_id": view, "generation": generation + 1, "from": "items", "keys": [node["b"]]});
+    let r = p.c.ok("plugin.quote", mine.clone()).await;
+    assert_eq!(r, json!({"given": 3, "total": 3}));
+    let q = heard(&mut p).await;
+    assert_eq!(
+        (&q["scan_id"], &q["from"], &q["total"]),
+        (&id, &json!("items"), &json!(3))
+    );
+    let [small, b, one] = &q["items"].as_array().unwrap()[..] else {
+        panic!("{q}")
+    };
+    assert_eq!(
+        (&b["path"], &b["kind"], &b["files"]),
+        (&json!(at("b")), &json!("dir"), &json!(1))
+    );
+    assert_eq!(
+        (&one["path"], &one["class"]),
+        (&json!(at("a/one.txt")), &json!("doc"))
+    );
+    assert!(one["modified"].is_string() && one["size_on_disk"].as_i64() >= Some(10_000));
+    assert_eq!(
+        (&small["kind"], &small["in"]),
+        (&json!("rest"), &json!(at("a")))
+    );
+    assert!(
+        small["path"].is_null() && small["count"].as_i64() > Some(1),
+        "{small}"
+    );
+
+    assert_eq!(p.c.ok("plugin.quote", of_class).await["given"], 1);
+    let q = heard(&mut p).await;
+    let c = &q["items"][0];
+    assert_eq!(
+        (&q["class"], &c["kind"], &c["files"]),
+        (&json!("video"), &json!("class"), &json!(1))
+    );
+    assert_eq!(c["in"], json!(tmp.path()));
+    p.c.ok("plugin.quote", whole).await;
+    let q = heard(&mut p).await;
+    assert_eq!(
+        (&q["view"]["visual"], &q["items"][0]["path"]),
+        (&json!("treemap"), &json!(tmp.path()))
+    );
+
+    // of many the largest, and how many there were
+    let kids = json!({"scan_id": id, "path": at("a"), "limit": 100});
+    let kids = p.call("tools.call", json!({"name": "list_children", "args": kids}));
+    assert!(kids.await.is_ok());
+    let a =
+        p.c.ok("tree.find", json!({"scan_id": id, "path": at("a")}))
+            .await["node"]["id"]
+            .clone();
+    let all =
+        p.c.ok(
+            "tree.children",
+            json!({"scan_id": id, "node": a, "limit": 100}),
+        )
+        .await;
+    let keys: Vec<Value> = all["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["id"].clone())
+        .collect();
+    let many = json!({"view": p.view, "view_id": view, "generation": generation, "from": "items", "keys": keys});
+    assert_eq!(
+        p.c.ok("plugin.quote", many).await,
+        json!({"given": 50, "total": 63})
+    );
+    let q = heard(&mut p).await;
+    assert_eq!(
+        (q["items"].as_array().unwrap().len(), &q["items"][0]["path"]),
+        (50, &json!(at("a/big")))
+    );
+
+    // another numbering; the plugin can't do it itself; without the permission not at all
+    assert!(p.c.call("plugin.quote", old).await.is_err());
+    assert_eq!(
+        p.call("plugin.quote", mine.clone()).await,
+        Err("UNKNOWN".into())
+    );
+    p.c.ok(
+        "plugin.permission",
+        json!({"id": "lenny.page", "permission": "scan.read", "allowed": false}),
+    )
+    .await;
+    assert!(p.c.call("plugin.quote", mine).await.is_err());
     p.end().await;
 }
 

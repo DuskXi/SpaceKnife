@@ -11,6 +11,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vu
 
 import { tokens } from "@design/tokens";
 
+import { useQuoting } from "@/components/visual/quoting";
 import LookMarks, { type LookBox } from "@/components/visual/LookMarks.vue";
 import MarkNote, { type NoteAbout } from "@/components/visual/MarkNote.vue";
 import MarkTags from "@/components/visual/MarkTags.vue";
@@ -27,6 +28,7 @@ import { lost } from "@/state/pointed";
 import { type ColorMode, rgba } from "@/treemap/paint";
 import { acquireGl, type GlContext } from "@/visual/glContext";
 import { pointerBox, scaled } from "@/visual/hit";
+import { rowTitle } from "@/visual/rowTitle";
 import { type HostHandle, hosts } from "@/visual/hosts";
 import { Kind } from "@/visual/frame";
 import { hitOfKey, HoverLight, hoverTarget } from "@/visual/hover";
@@ -728,6 +730,7 @@ function applyFrame(): void {
   relight(g, f);
   loops.breath.run();
   syncHover("picture");
+  quoting.drawn();
   if (!anim) remark(); // (as it was: nothing to do)
   warm?.();
 }
@@ -932,17 +935,29 @@ function onLeave(): void {
 // the zoom root's bar or disc: a click shows it in the details panel (no selection), a double
 // click goes up a level, a right click opens its menu
 function onClick(ev: MouseEvent): void {
+  if (quoting.took()) return;
   const p = toCanvas(ev);
   if (!p) return;
   void viewCall(props.viewId, "view.select", { key: p.hit >= 0 ? p.f.key[p.hit]! : null });
 }
 
 function onDouble(ev: MouseEvent): void {
+  if (ev.ctrlKey || ev.metaKey) return;
   const p = toCanvas(ev);
   if (!p) return;
   if (p.hit >= 0) void viewCall(props.viewId, "view.zoom", { key: p.f.key[p.hit]! });
   else if (p.hit === HIT_ROOT) void viewCall(props.viewId, "view.up");
 }
+
+// what the user points a plugin to (docs/plugins.md, section 5.5)
+const quoting = useQuoting({
+  viewId: () => props.viewId,
+  host,
+  picture: () => (st.cur && !st.anim && glCanvas.value ? { f: st.cur.frame, g: st.cur.component.geometry, rect: glCanvas.value.getBoundingClientRect() } : null),
+  name: (f, hit) => rowTitle(f, hit, { scanning: scanning.value, formatInt: (n) => fmtInt(n) }).line1 ?? "",
+});
+const picked = quoting.picked;
+onBeforeUnmount(quoting.clear);
 
 function onMenu(ev: MouseEvent): void {
   ev.preventDefault();
@@ -952,6 +967,8 @@ function onMenu(ev: MouseEvent): void {
   emit("menu", p.hit, p.f, ev);
 }
 
+const quoteSays = (n: number): string => (window.sk?.platform === "darwin" ? t("选了 {n} 项，松开 ⌘ 就引用给插件，Esc 不引用", { n: fmtInt(n) }) : t("选了 {n} 项，松开 Ctrl 就引用给插件，Esc 不引用", { n: fmtInt(n) }));
+
 const empty = computed(() => {
   const f = frame.value;
   return !!f && f.count === 0 && !(f.info.root && f.info.root.size > 0);
@@ -959,7 +976,7 @@ const empty = computed(() => {
 </script>
 
 <template>
-  <div ref="host" class="treemap" :data-view-id="viewId" @mousemove="onMove" @mouseleave="onLeave" @click="onClick" @dblclick="onDouble" @contextmenu="onMenu">
+  <div ref="host" class="treemap" :data-view-id="viewId" @mousemove="onMove" @mouseleave="onLeave" @click="onClick" @dblclick="onDouble" @contextmenu="onMenu" @pointerdown="quoting.onDown" @pointermove="quoting.onMove" @pointerup="quoting.onUp" @pointercancel="quoting.clear">
     <canvas ref="glCanvas" class="treemap-layer" />
     <div ref="veilFull" class="mark-veil" />
     <div ref="veilLight" class="mark-veil" />
@@ -977,6 +994,11 @@ const empty = computed(() => {
       <span v-for="(what, i) in unsaid.slice(0, UNSAID)" :key="i" class="mark-what">{{ unsaidLine(what) }}</span>
       <span v-if="unsaid.length > UNSAID" class="mark-what">{{ t("还有 {n} 处", { n: unsaid.length - UNSAID }) }}</span>
     </div>
+    <svg v-if="picked" class="quote-picked" :viewBox="`0 0 ${picked.w} ${picked.h}`" preserveAspectRatio="none" aria-hidden="true">
+      <path :d="picked.path" />
+      <rect v-if="picked.frame" v-bind="{ x: picked.frame.x, y: picked.frame.y, width: picked.frame.w, height: picked.frame.h }" />
+    </svg>
+    <div v-if="picked" class="quote-count" role="status">{{ quoteSays(picked.n) }}</div>
     <MarkNote v-if="noted?.said.note" ref="note" :about="noted" :view-id="viewId" />
     <div v-if="empty" class="treemap-empty">{{ view?.state.compare ? t("两次之间没有变化") : t("这里没有任何占用空间的内容") }}</div>
   </div>

@@ -363,7 +363,7 @@ async fn tool(
 pub struct Home(Option<String>);
 
 impl Home {
-    fn of(p: &Installed) -> Home {
+    pub fn of(p: &Installed) -> Home {
         let home = sk_core::paths::home_dir().to_string_lossy().into_owned();
         let whole = home.trim_end_matches(['/', '\\']).to_owned();
         Home((p.record.hide_home && whole.len() > 3).then_some(whole))

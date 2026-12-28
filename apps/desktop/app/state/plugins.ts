@@ -63,11 +63,15 @@ export interface PluginOffer {
   commands: PluginInfo["commands"];
   /** where the user wants to see it */
   places: PluginInfo["places"];
+  /** the user can point it to things (state/quote.ts) */
+  quotes: boolean;
 }
+/** What goes on with a plugin's view once its page is up. */
+export type Then = (view: string) => Promise<unknown>;
 export interface PluginSwitch {
   from: string;
   to: Known;
-  command: string | null;
+  then: Then | null;
 }
 
 const patch = (p: Partial<OpenPlugin>): void => set((s) => (s.plugin ? { plugin: { ...s.plugin, ...p } } : {}));
@@ -191,14 +195,14 @@ export function openPlugin(p: Known): void {
 }
 
 /** Opens one that the user chose. Only one runs at a time: is the open one at work, they are asked. */
-export async function choosePlugin(p: Known, command: string | null = null, all?: PluginInfo[]): Promise<void> {
+export async function choosePlugin(p: Known, then: Then | null = null, all?: PluginInfo[]): Promise<void> {
   const now = get().plugin;
   if (now && now.id !== p.id && now.view && now.phase !== "ended") {
     const list = all ?? (await call("plugin.list", {})).plugins;
     const atWork = !!now.question || !!list.find((x) => x.id === now.id)?.busy;
-    if (atWork && get().plugin?.id === now.id) return set({ pluginSwitch: { from: now.name, to: p, command } });
+    if (atWork && get().plugin?.id === now.id) return set({ pluginSwitch: { from: now.name, to: p, then } });
   }
-  waiting = command ? { plugin: p.id, command } : null;
+  waiting = then && { plugin: p.id, then };
   openPlugin(p);
 }
 /** The user's answer to that. */
@@ -206,14 +210,14 @@ export function switchPlugin(yes: boolean): void {
   const w = get().pluginSwitch;
   set({ pluginSwitch: null });
   if (!w || !yes) return;
-  waiting = w.command ? { plugin: w.to.id, command: w.command } : null;
+  waiting = w.then && { plugin: w.to.id, then: w.then };
   openPlugin(w.to);
 }
 
-export async function openPluginById(id: string, command: string | null = null): Promise<void> {
+export async function openPluginById(id: string, then: Then | null = null): Promise<void> {
   const { plugins } = await call("plugin.list", {});
   const p = plugins.find((x) => x.id === id);
-  if (p?.code) await choosePlugin(p, command, plugins);
+  if (p?.code) await choosePlugin(p, then, plugins);
 }
 
 /** A page is drawn by then, or shown all the same. */
@@ -299,9 +303,9 @@ export function onPluginView(ev: PluginViewEvent): void {
     if (ev.news === "ready" && p.loading && !p.waits) setTimeout(() => get().plugin?.view === ev.view && patch({ loading: false }), DRAWN_WITHIN_MS);
     const said = tellWhere(true);
     if (ev.news === "ready" && waiting?.plugin === p.id) {
-      const { command } = waiting;
+      const { then } = waiting;
       waiting = null;
-      void said.then(() => call("plugin.command", { view: ev.view, command })).catch(() => undefined);
+      void said.then(() => then(ev.view)).catch(() => undefined);
     }
   }
   else if (ev.news === "silent") patch({ phase: "silent" });
@@ -334,21 +338,23 @@ const failed = (err: unknown) => toast(err instanceof Error ? err.message : Stri
 
 /** When the user last chose a plugin's command. */
 let commanded = 0;
-/** A command chosen for a plugin whose page is not up yet. */
-let waiting: { plugin: string; command: string } | null = null;
+/** What was chosen for a plugin whose page is not up yet. */
+let waiting: { plugin: string; then: Then } | null = null;
 
 /** Runs a plugin's command (menus, the palette, its buttons): opens its page, then tells it. */
 export async function runPluginCommand(id: string, command: string | null): Promise<void> {
   commanded = Date.now();
   turnToPlugin();
+  await whenOpen(id, command ? (view) => call("plugin.command", { view, command }) : null);
+}
+
+/** Opens a plugin's page, when it isn't open, and goes on with it then. */
+export async function whenOpen(id: string, then: Then | null): Promise<void> {
   const now = get().plugin;
-  if (now?.id === id && now.view && now.phase === "ready") {
-    bringBack();
-    await tellWhere(true); // before the command: it is about what is selected now
-    if (command) await call("plugin.command", { view: now.view, command });
-    return;
-  }
-  await openPluginById(id, command);
+  if (now?.id !== id || !now.view || now.phase !== "ready") return openPluginById(id, then);
+  bringBack();
+  await tellWhere(true); // before a command: it is about what is selected now
+  await then?.(now.view);
 }
 
 /** The same from a button: what went wrong is said. */
@@ -382,6 +388,7 @@ export async function loadPluginCommands(): Promise<void> {
       source: p.source.kind,
       commands: p.commands,
       places: p.places.filter((x) => x.shown),
+      quotes: p.quotes && p.permissions.some((x) => x.name === "scan.read" && x.allowed),
     })),
   });
 }

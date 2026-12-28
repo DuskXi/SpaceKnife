@@ -1033,6 +1033,48 @@ fn node_json(n: &Value, path: Option<String>) -> Value {
     out
 }
 
+/// A file or folder in few words, with the names of `describe`'s fields.
+pub(crate) fn item_json(
+    scan: &crate::scans::ScanHandle,
+    nodes: &sk_store::Nodes,
+    n: sk_store::NodeId,
+    classes: &sk_core::layout::basis::Classes,
+    class_ids: &[String],
+) -> Value {
+    let (size, alloc) = nodes.effective_size(n);
+    let dir = nodes.is_dir(n);
+    let mut v = json!({
+        "path": nodes.path_printable(n),
+        "kind": match nodes.kind(n) {
+            sk_store::Kind::File => "file",
+            sk_store::Kind::Dir => "dir",
+            sk_store::Kind::Link => "link",
+            sk_store::Kind::Other => "other",
+        },
+        "size_on_disk": alloc,
+        "logical_size": size,
+        "modified": unix_time(nodes.mtime(n).into()),
+    });
+    if dir {
+        v["files"] = json!(nodes.tot_files(n));
+        v["folders"] = json!(nodes.tot_dirs(n));
+    } else {
+        v["class"] = json!(class_ids.get(classes.cls_of(nodes, n) as usize));
+    }
+    let flags = crate::scans::flag_names(nodes.flags(n));
+    if !flags.is_empty() {
+        v["flags"] = json!(flags);
+    }
+    let place = scan.place_of(nodes, n, None);
+    if let Some(p) = place.as_ref().and_then(place::place_json) {
+        v["location"] = p;
+    }
+    if let Some(i) = sk_core::insights::match_node(nodes, n, None) {
+        v["about"] = insight_json(&i);
+    }
+    v
+}
+
 fn unix_time(secs: i64) -> Value {
     chrono::DateTime::from_timestamp(secs, 0)
         .map(|t| json!(t.to_rfc3339()))

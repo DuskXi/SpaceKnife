@@ -142,6 +142,8 @@ pub struct Page {
     pub height: u32,
     /// it says itself when there is something to see (`sk.ready()`)
     pub waits: bool,
+    /// it takes what the user points it to in the window (event `quote`)
+    pub quotes: bool,
 }
 
 /// Where a plugin's page is shown.
@@ -479,6 +481,8 @@ struct RawPage {
     /// SpaceKnife shows its loading screen until the page calls `sk.ready()`.
     #[serde(default)]
     waits: bool,
+    #[serde(default)]
+    takes: Vec<String>,
 }
 
 type RawI18n = BTreeMap<String, BTreeMap<String, String>>;
@@ -1293,6 +1297,15 @@ fn build(raw: RawManifest, files: &Files, c: &mut Checker) -> Manifest {
         width: c.side("page.width", p.width, 280..=1200),
         height: c.side("page.height", p.height, 120..=800),
         waits: p.waits,
+        quotes: {
+            for x in p.takes.iter().filter(|x| *x != "quote") {
+                c.add(tr!(
+                    "page.takes 里的 {name} 不认识（有：quote）",
+                    name = x.as_str()
+                ));
+            }
+            p.takes.iter().any(|x| x == "quote")
+        },
     });
     if let Some(p) = &page
         && files.get(&p.icon).is_some_and(|b| b.len() > 64 << 10)
