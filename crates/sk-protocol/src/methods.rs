@@ -20,6 +20,7 @@ use serde::de::DeserializeOwned;
 use crate::base::{Empty, EmptyResult};
 use crate::classes::*;
 use crate::compare::*;
+use crate::composition::*;
 use crate::export::*;
 use crate::filter::*;
 use crate::io::*;
@@ -212,6 +213,10 @@ methods! {
         "Look up a node by absolute path.";
     TREE_SUMMARY / TreeSummary = "tree.summary"(TreeSummaryParams) -> TreeSummaryResult;
         "Details-panel data of a node: parent, largest files, per-class totals, newest change, tag, volume.";
+    TREE_LOOK / TreeLook = "tree.look"(TreeLookParams) -> TreeLookResult;
+        "What a folder looks like by the names, extensions and sizes of what is in it (never whether it may be deleted).";
+    TREE_PURPOSES / TreePurposes = "tree.purposes"(TreePurposesParams) -> TreePurposesResult;
+        "A folder's space sorted by what it is for, with the folders in each group.";
     SNAPSHOT_LIST / SnapshotList = "snapshot.list"(Empty) -> SnapshotListResult;
         "Auto-saved snapshots, newest first (W1).";
     SNAPSHOT_SAVE / SnapshotSave = "snapshot.save"(SnapshotSaveParams) -> SnapshotInfo;
@@ -461,7 +466,7 @@ mod tests {
     fn names_are_unique() {
         let names: HashSet<_> = METHODS.iter().map(|m| m.name).collect();
         assert_eq!(names.len(), METHODS.len());
-        assert_eq!(METHODS.len(), 120);
+        assert_eq!(METHODS.len(), 122);
         let events: HashSet<_> = EVENTS.iter().map(|e| e.name).collect();
         assert_eq!(events.len(), EVENTS.len());
         assert_eq!(EVENTS.len(), 14);

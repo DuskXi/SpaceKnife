@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use parking_lot::{Mutex, RwLock};
+use sk_core::composition::Look;
 use sk_core::events::{self, EventLevel, Source};
 use sk_core::helper::{HelperClient, HelperError, LaunchOptions, MftOptions, Phase, SharedHelper};
 use sk_core::io::{IoGovernor, IoRegistry, Level, RegistryOptions};
@@ -99,7 +100,18 @@ pub struct ScanHandle {
     listeners: Mutex<Vec<(String, StatusListener)>>,
     done: tokio::sync::watch::Sender<bool>,
     summaries: Mutex<Vec<(SummaryKey, usize, Arc<Summary>)>>,
+    looks: Mutex<Looks>,
 }
+
+/// What folders of one version of a store look like.
+#[derive(Default)]
+struct Looks {
+    of: (u64, usize),
+    known: HashMap<NodeId, Arc<Look>>,
+}
+
+/// Looks kept per scan (some 500 B each).
+const LOOKS_KEEP: usize = 2048;
 
 type SummaryKey = (NodeId, u64, usize, usize, u64);
 
@@ -185,6 +197,7 @@ impl ScanHandle {
             listeners: Mutex::new(Vec::new()),
             done,
             summaries: Mutex::new(Vec::new()),
+            looks: Mutex::default(),
         }
     }
 
@@ -423,6 +436,61 @@ impl ScanHandle {
             }
         }
         walk
+    }
+
+    /// What a folder looks like by what is in it, worked out once per store version: when it is
+    /// asked for, never while scanning.
+    pub fn look(&self, node: NodeId) -> Result<Arc<Look>, sk_store::StoreError> {
+        let nodes = self.store.read();
+        if let Some(l) = self.known_look(&nodes, node) {
+            return Ok(l);
+        }
+        let look = Arc::new(sk_core::composition::look(&nodes, node)?);
+        self.keep_looks(&nodes, [(node, look.clone())]);
+        Ok(look)
+    }
+
+    /// The same for several folders below `top`, from one walk; None for what is no folder there.
+    pub fn looks_below(
+        &self,
+        top: NodeId,
+        of: &[NodeId],
+    ) -> Result<Vec<Option<Arc<Look>>>, sk_store::StoreError> {
+        let nodes = self.store.read();
+        let mut out: Vec<Option<Arc<Look>>> =
+            of.iter().map(|&n| self.known_look(&nodes, n)).collect();
+        let missing: Vec<usize> = (0..of.len()).filter(|&i| out[i].is_none()).collect();
+        if missing.is_empty() {
+            return Ok(out);
+        }
+        let ids: Vec<NodeId> = missing.iter().map(|&i| of[i]).collect();
+        let looks = sk_core::composition::look_below(&nodes, top, &ids)?;
+        for (&i, l) in missing.iter().zip(looks) {
+            out[i] = l.map(Arc::new);
+        }
+        self.keep_looks(
+            &nodes,
+            missing
+                .iter()
+                .filter_map(|&i| Some((of[i], out[i].clone()?))),
+        );
+        Ok(out)
+    }
+
+    fn known_look(&self, nodes: &Nodes, node: NodeId) -> Option<Arc<Look>> {
+        let g = self.looks.lock();
+        let same = g.of == (nodes.version(), nodes.len());
+        g.known.get(&node).filter(|_| same).cloned()
+    }
+
+    fn keep_looks(&self, nodes: &Nodes, new: impl IntoIterator<Item = (NodeId, Arc<Look>)>) {
+        let of = (nodes.version(), nodes.len());
+        let mut g = self.looks.lock();
+        if g.of != of || g.known.len() >= LOOKS_KEEP {
+            g.of = of;
+            g.known.clear();
+        }
+        g.known.extend(new);
     }
 }
 

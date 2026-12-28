@@ -30,6 +30,10 @@ pub const LANGUAGES: [Language; 2] = [Language::ZhCn, Language::En];
 /// The English catalog files, embedded (merged in this order: later files win).
 const EN_FILES: &[(&str, &str)] = &[
     ("cli.json", include_str!("../locales/en/cli.json")),
+    (
+        "composition.json",
+        include_str!("../locales/en/composition.json"),
+    ),
     ("core.json", include_str!("../locales/en/core.json")),
     ("plugins.json", include_str!("../locales/en/plugins.json")),
     ("settings.json", include_str!("../locales/en/settings.json")),
