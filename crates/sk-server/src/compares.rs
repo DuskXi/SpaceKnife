@@ -18,8 +18,8 @@ use std::time::{Duration, Instant};
 
 use parking_lot::{Mutex, RwLock};
 use sk_core::diff::{
-    Change, ChangeTree, CompareOptions, DOMINANT, DiffError, Direction, MINOR, Status, change_item,
-    compare_with, rest_item,
+    Change, ChangeTree, CompareOptions, DOMINANT, DiffError, Direction, MINOR, Move, MoveScope,
+    Status, change_item, compare_with, move_item, rest_item,
 };
 use sk_core::filter::NameIndex;
 use sk_core::layout::Basis;
@@ -31,7 +31,7 @@ use sk_protocol::ErrorCode;
 use sk_protocol::compare::{
     ChangeItem, ChangeKind, ChangeStatus, CompareDirection, CompareInfo, CompareNodeResult,
     CompareOpenParams, ComparePhase, CompareProgressEvent, CompareSide, CompareSideKind,
-    CompareSourcesResult, CompareSummary, CompareTask, NOW,
+    CompareSourcesResult, CompareSummary, CompareTask, MoveItem, MoveSearch, NOW,
 };
 use sk_protocol::methods::CompareProgress;
 use sk_protocol::scan::{ScanSource, TreeNodeResult};
@@ -71,6 +71,10 @@ pub struct LiveNodes {
 /// A computed comparison: the change tree, the views' context over it, the change source.
 pub struct Ready {
     pub tree: Arc<ChangeTree>,
+    /// bytes that only changed their place
+    moved: i64,
+    /// items that changed
+    changed: i64,
     pub ctx: Arc<ViewContext>,
     pub source: Arc<dyn CompareSource>,
 }
@@ -99,6 +103,7 @@ pub struct CompareHandle {
     scan: Weak<ScanHandle>,
     pub base_spec: String,
     pub target_spec: String,
+    moves: MoveSearch,
     st: Mutex<CmpState>,
     cancel: Arc<AtomicBool>,
     /// the tab's scan went away: no more live recomputes
@@ -139,9 +144,8 @@ impl CompareHandle {
             target: st.target.clone()?,
             grow: roots.iter().map(|&r| d.grow[r as usize]).sum(),
             shrink: roots.iter().map(|&r| d.shrink[r as usize]).sum(),
-            changed: (1..d.len())
-                .filter(|&i| d.grow[i] + d.shrink[i] > 0)
-                .count() as i64,
+            moved: r.moved,
+            changed: r.changed,
             nodes: d.len() as i64,
             live: self.live(),
             revision: st.revision,
@@ -257,6 +261,30 @@ fn side(scan: &ScanHandle, spec: &str) -> RpcResult<(Store, CompareSide)> {
     Ok((store, side))
 }
 
+/// The volume each root of a tree is on, as the tab's scan knows it: what moved between two
+/// scanned folders of one drive moved, too. None: one root, or not known of every root.
+fn volumes(scan: &ScanHandle, store: &Store) -> Option<Vec<u32>> {
+    let roots = scan.roots.read();
+    if roots.len() < 2 {
+        return None;
+    }
+    let nodes = store.read();
+    let key = |p: &str| snapshot::root_key(&[p]);
+    let known: Vec<(String, &str)> = roots
+        .iter()
+        .filter_map(|r| Some((r, r.volume.as_ref()?)))
+        .map(|(r, v)| (key(&r.path.to_string_lossy()), v.mount_point.as_str()))
+        .collect();
+    nodes
+        .roots()
+        .map(|r| {
+            let path = key(&nodes.path_lossy(r));
+            let mount = known.iter().find(|k| k.0 == path)?.1;
+            known.iter().position(|k| k.1 == mount).map(|i| i as u32)
+        })
+        .collect()
+}
+
 /// Why a computation ended without a tree.
 enum Failure {
     Cancelled,
@@ -284,6 +312,10 @@ fn compute(h: &Arc<CompareHandle>, scan: &ScanHandle) -> Result<ChangeTree, Fail
     let cancel = h.cancel.clone();
     let cancelled = move || cancel.load(Ordering::SeqCst);
     let diff = {
+        let volumes = match (volumes(scan, &base), volumes(scan, &target)) {
+            (Some(b), Some(t)) => Some([b, t]),
+            _ => None,
+        };
         let (b, t) = (base.read(), target.read());
         compare_with(
             &b,
@@ -291,6 +323,11 @@ fn compute(h: &Arc<CompareHandle>, scan: &ScanHandle) -> Result<ChangeTree, Fail
             CompareOptions {
                 progress: Some(&mut progress),
                 cancel: Some(&cancelled),
+                moves: match h.moves {
+                    MoveSearch::Off => MoveScope::Off,
+                    MoveSearch::SameVolume => MoveScope::SameVolume,
+                },
+                volumes,
                 ..CompareOptions::default()
             },
         )
@@ -329,18 +366,29 @@ fn ready_of(tree: ChangeTree, scan: &ScanHandle) -> Ready {
         vocab: RwLock::new(crate::views::current_vocab()),
     });
     let t = tree.clone();
+    let marks = tree.marks();
     let source: Arc<dyn CompareSource> = Arc::new(ArrayChanges::new(
         tree.diff.delta.clone(),
-        tree.diff.status.iter().map(|s| *s as u8).collect(),
-        move |d, m| {
-            t.amounts(
-                d != CompareDirection::Shrink,
-                d != CompareDirection::Grow,
-                m,
-            )
-        },
+        marks,
+        move |d, m| t.amounts(d, m),
     ));
-    Ready { tree, ctx, source }
+    let (moved, changed) = {
+        let d = &tree.diff;
+        let nodes = d.store.read();
+        let changed =
+            |i: &usize| d.grow[*i] + d.shrink[*i] > 0 || nodes.effective_size(*i as NodeId).1 > 0;
+        let changed = (1..d.len()).filter(changed).count() as i64;
+        let moved = d.pairs.iter();
+        let moved = moved.map(|p| nodes.alloc(p.from).min(nodes.alloc(p.to)));
+        (moved.sum(), changed)
+    };
+    Ready {
+        tree,
+        moved,
+        changed,
+        ctx,
+        source,
+    }
 }
 
 impl CompareManager {
@@ -445,6 +493,7 @@ impl CompareManager {
             scan: Arc::downgrade(&scan),
             base_spec: params.base.clone(),
             target_spec: params.target.clone(),
+            moves: params.moves,
             st: Mutex::new(CmpState {
                 base: None,
                 target: None,
@@ -741,6 +790,8 @@ impl CompareManager {
                 )
                 .into_owned();
                 let d = &tree.diff;
+                let below: Vec<(i64, i64)> =
+                    ids.iter().map(|&i| tree.moved_below(&nodes, i)).collect();
                 let item = ChangeItem {
                     node: folder,
                     path: nodes.path_printable(folder),
@@ -757,6 +808,9 @@ impl CompareManager {
                     members: ids.len() as i64,
                     reason: String::new(),
                     on_disk: false,
+                    moved: None,
+                    moved_in: below.iter().map(|b| b.1).sum(),
+                    moved_out: below.iter().map(|b| b.0).sum(),
                 };
                 (item, ids.clone())
             }
@@ -813,7 +867,68 @@ fn item(h: &CompareHandle, tree: &ChangeTree, node: NodeId, scope: NodeId) -> Ch
 }
 
 fn unit_item(h: &CompareHandle, tree: &ChangeTree, unit: &Change, scope: NodeId) -> ChangeItem {
-    rest_item(item(h, tree, unit.node, scope), unit)
+    let mut it = rest_item(item(h, tree, unit.node, scope), unit);
+    it.delta = unit.delta; // growth or shrinkage: what moved is in the list of moves
+    it
+}
+
+/// What moved into, out of or inside the scope, the largest first; how many moves those are, and
+/// how many files.
+/// With a filter (`matched`) only its files count, and only the moves that have some.
+fn moves(
+    h: &CompareHandle,
+    tree: &ChangeTree,
+    members: Option<&[NodeId]>,
+    scope: NodeId,
+    matched: Option<&[bool]>,
+    limit: usize,
+) -> (Vec<MoveItem>, i64, i64) {
+    let d = &tree.diff;
+    let nodes = d.store.read();
+    let inside = |row: NodeId| match members {
+        Some(m) => m.contains(&row) || nodes.ancestors(row).any(|a| m.contains(&a)),
+        None => scope == 0 || row == scope || nodes.ancestors(row).any(|a| a == scope),
+    };
+    let mut list: Vec<Move> = Vec::new();
+    for (m, pairs) in d.each_move() {
+        let Some(on) = matched else {
+            if inside(m.from) || inside(m.to) {
+                list.push(m.clone());
+            }
+            continue;
+        };
+        let is = |n: NodeId| on.get(n as usize).copied().unwrap_or(false);
+        let mut part = Move {
+            files: 0,
+            base_alloc: 0,
+            target_alloc: 0,
+            ..m.clone()
+        };
+        for p in pairs {
+            if !nodes.is_dir(p.to) && (is(p.from) || is(p.to)) {
+                part.files += 1;
+                part.base_alloc += nodes.alloc(p.from);
+                part.target_alloc += nodes.alloc(p.to);
+            }
+        }
+        if part.files > 0 && (inside(m.from) || inside(m.to)) {
+            // of the files the filter shows, all moved
+            (part.of, part.known) = (part.files, part.files);
+            (part.changed, part.grown) = (0, 0);
+            list.push(part);
+        }
+    }
+    let count = list.len() as i64;
+    let files = list.iter().map(|m| m.files as i64).sum();
+    let size = |m: &Move| std::cmp::Reverse(m.base_alloc.max(m.target_alloc));
+    list.sort_by_key(|m| (size(m), m.from));
+    let on_disk = |m: &Move| h.on_disk(tree, m.to);
+    let items = list
+        .iter()
+        .take(limit)
+        .map(|m| move_item(&nodes, m, scope, on_disk(m)))
+        .collect();
+    (items, count, files)
 }
 
 /// Change units inside the scope, largest first (they partition the change); an aggregate zoom
@@ -871,22 +986,24 @@ fn summary(
         .as_ref()
         .filter(|_| view.filter.active())
         .map(|r| r.matched.clone());
-    let (grow, shrink) = match &matched {
-        Some(m) => (
-            tree.amounts(true, false, Some(m)),
-            tree.amounts(false, true, Some(m)),
-        ),
-        None => (tree.diff.grow.clone(), tree.diff.shrink.clone()),
+    let on = matched.as_deref();
+    let grow = tree.amounts(CompareDirection::Grow, on);
+    let shrink = tree.amounts(CompareDirection::Shrink, on);
+    let (moved_out, moved_in) = if tree.diff.pairs.is_empty() {
+        (Vec::new(), Vec::new())
+    } else {
+        tree.moved_amounts(on)
     };
     let members: Option<Vec<NodeId>> = z.members.as_ref().map(|m| m.as_ref().clone());
     let at = |v: &[i64], n: NodeId| v.get(n as usize).copied().unwrap_or(0);
-    let (g, s) = match &members {
-        Some(m) => (
-            m.iter().map(|&n| at(&grow, n)).sum(),
-            m.iter().map(|&n| at(&shrink, n)).sum(),
-        ),
-        None => (at(&grow, z.node), at(&shrink, z.node)),
+    let of = |v: &[i64]| -> i64 {
+        match &members {
+            Some(m) => m.iter().map(|&n| at(v, n)).sum(),
+            None => at(v, z.node),
+        }
     };
+    let (g, s) = (of(&grow), of(&shrink));
+    let (moved_in, moved_out) = (of(&moved_in), of(&moved_out));
     let whole = members.is_none() && z.node == view.home;
     let (grow_items, grow_count) = units(
         h,
@@ -906,6 +1023,7 @@ fn summary(
         z.node,
         limit,
     );
+    let (moves, move_count, moved_files) = moves(h, tree, members.as_deref(), z.node, on, limit);
     let (base, target) = {
         let st = h.st.lock();
         (
@@ -914,7 +1032,7 @@ fn summary(
         )
     };
     let span = (target.created_at - base.created_at).num_milliseconds() as f64 / 1000.0;
-    let net = g - s;
+    let net = g - s + moved_in - moved_out;
     let mut free = None;
     if h.target_spec == NOW
         && let Some(scan) = server.scans.lookup(&h.scan_id)
@@ -955,6 +1073,8 @@ fn summary(
         grow: g,
         shrink: s,
         net,
+        moved_in,
+        moved_out,
         free,
         daily,
         days_to_full: days,
@@ -962,5 +1082,8 @@ fn summary(
         shrink_items,
         grow_count,
         shrink_count,
+        moves,
+        move_count,
+        moved_files,
     }
 }

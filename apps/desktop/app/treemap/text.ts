@@ -2,7 +2,7 @@
 
 import { themes } from "@design/tokens";
 
-import { t } from "@/lib/i18n";
+import { badgeText } from "@/lib/diff";
 import { accentHex, onAccentHex, palette } from "@/lib/theme";
 import { drawLabelIcon } from "@/visual/places";
 import { HIT_ROOT, type Shade } from "@/visual/types";
@@ -115,19 +115,25 @@ export function drawTags(ctx: CanvasRenderingContext2D, tags: TagItem[], dpr: nu
   ctx.globalAlpha = 1;
 }
 
-/** 「新增」: a solid accent pill; 「已删除」: an outlined neutral one (UI-W6-16, W6 待定 7). */
+/** 「新增」: a solid accent pill; 「已删除」 and 「搬走」, no longer there: an outlined neutral one;
+ * 「搬来」: solid in the ink the other two are written in (UI-W6-16, UI-W6-44, W6 待定 7). */
 function drawBadge(ctx: CanvasRenderingContext2D, tag: TagItem, s: number): void {
   const C = palette().color;
-  const text = tag.badge === "new" ? t("新增") : t("已删除");
+  const text = badgeText(tag.badge!);
   ctx.font = `600 ${10 * s}px "Geist", "Noto Sans SC", system-ui, sans-serif`;
   const w = ctx.measureText(text).width + 10 * s;
   const h = 15 * s;
+  const x = tag.right ? tag.x - w : tag.x;
   ctx.beginPath();
-  ctx.roundRect(tag.x, tag.y, w, h, 4 * s);
+  ctx.roundRect(x, tag.y, w, h, 4 * s);
   if (tag.badge === "new") {
     ctx.fillStyle = accentHex();
     ctx.fill();
     ctx.fillStyle = onAccentHex();
+  } else if (tag.badge === "here") {
+    ctx.fillStyle = C.text.primary;
+    ctx.fill();
+    ctx.fillStyle = C.bg.panel;
   } else {
     ctx.fillStyle = palette().treemap.state.deletedBadgeBg;
     ctx.fill();
@@ -137,6 +143,6 @@ function drawBadge(ctx: CanvasRenderingContext2D, tag: TagItem, s: number): void
     ctx.fillStyle = C.text.primary;
   }
   ctx.textBaseline = "middle";
-  ctx.fillText(text, tag.x + 5 * s, tag.y + h / 2 + 0.5 * s);
+  ctx.fillText(text, x + 5 * s, tag.y + h / 2 + 0.5 * s);
   ctx.textBaseline = "alphabetic";
 }

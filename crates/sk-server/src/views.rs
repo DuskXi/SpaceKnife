@@ -71,6 +71,8 @@ pub struct ViewHost {
     pub scan_id: String,
     pub session_id: String,
     session: Weak<Session>,
+    /// what was looked up in its picture
+    pub lights: crate::lit::Lights,
     /// nobody looks at it (a tool opened it for its answer): it isn't drawn again by itself
     unseen: bool,
     /// the view itself; locked on blocking threads only
@@ -324,6 +326,7 @@ impl ViewManager {
             scan_id: t.id.clone(),
             session_id: session.id.clone(),
             session: Arc::downgrade(session),
+            lights: Default::default(),
             unseen: session.is_internal(),
             view: Arc::new(Mutex::new(view)),
             lock: tokio::sync::Mutex::new(()),

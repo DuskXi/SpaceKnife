@@ -2,13 +2,14 @@
 // treemap/gl.ts's rounded-rectangle program, with their labels and markers; and the overlay the
 // pointer changes (halo, hover inset), the selection on top. Pure: no GL, no DOM.
 
+import { badgeOf, type ChangeBadge, changeText, isMoved, rowBadge } from "@/lib/diff";
 import { FONT_MONO, FONT_UI } from "@/lib/fonts";
 import { palette } from "@/lib/theme";
-import { fillOf, labelColors, type Painted, Pattern, placeEdge, type RGBA, rgba, STRIDE, type TagItem, type TextItem, withIcon } from "@/treemap/paint";
+import { fillOf, fillStripes, labelColors, type Painted, Pattern, placeEdge, type RGBA, rgba, STRIDE, type TagItem, type TextItem, withIcon } from "@/treemap/paint";
 import type { PreparedText } from "@/treemap/text";
 
 import { branchFill, center, haloOverlay, ringFill } from "../colors";
-import { DStat, Flag, Kind, Label } from "../frame";
+import { Flag, Kind, Label } from "../frame";
 import { placeColor, rowPlace } from "../places";
 import { rowTitle } from "../rowTitle";
 import { type DrawPass, HIT_ROOT, type Hit, type PaintSettings, type RectFrame, type VisualFrame } from "../types";
@@ -162,6 +163,7 @@ function barOf(f: RectFrame, i: number, s: PaintSettings): Bar {
       pattern: aggregate ? Pattern.DOTS : Pattern.NONE,
       patternColor: aggregate ? rgba(luminance(fill) > 0.18 ? T.dot.onLight : T.dot.onDark) : NONE,
       patternSize: 6 * dpr,
+      ...(s.diffTiers && !aggregate && isMoved(f.dstat?.[i]) ? fillStripes(fill, dpr) : null),
       alpha: dim ? T.dimOpacity : 1,
     },
     text,
@@ -188,8 +190,8 @@ export function haloOf(f: Pick<VisualFrame, "parent" | "count">, row: number, le
   return { rows, root: p < 0 && rows.length < levels };
 }
 
-const sizeText = (s: PaintSettings, size: number, delta: number | null): string =>
-  s.diffTiers && delta !== null ? s.formatDelta(delta) : s.formatSize(size);
+const sizeText = (s: PaintSettings, size: number, delta: number | null, dstat: number | null | undefined): string =>
+  s.diffTiers && delta !== null ? changeText(delta, size, dstat, s.formatDelta, s.formatSize) : s.formatSize(size);
 
 /** The frame's picture: the root bar, then one bar per row (instance 1 + i), with the selection's halo
  * in the fills; labels only where the backend set label bits. `out` is reused: the result's
@@ -208,14 +210,14 @@ export function paintFlame(f: RectFrame, s: PaintSettings, out: Instances = new 
   const litRows = new Set(lit.rows);
   const radius = T.geometry.fileRadius * dpr;
 
-  const marks = (hit: Hit, tag: number, dstat: number | null, alpha: number) => {
+  const marks = (hit: Hit, tag: number, badge: ChangeBadge | null, alpha: number) => {
     const p = tag ? flameGeometry.anchor(f, hit, "tag") : null;
     if (p) tags.push({ x: p.x, y: p.y, tag, alpha, row: hit });
-    // 「新增」 / 「已删除」 on bars of at least 70 × 40 (UI-W6-16)
-    if (dstat === DStat.NEW || dstat === DStat.DELETED) {
+    // 「新增」 / 「已删除」 / 「搬走」 / 「搬来」 on bars of at least 70 × 40 (UI-W6-16)
+    if (badge) {
       // the anchor is the badge's centre; the treemap's spot: 6 px in from the left, 21 px up
       const q = flameGeometry.anchor(f, hit, "badge");
-      if (q) tags.push({ x: q.x - 15 * dpr, y: q.y - 7.5 * dpr, tag: 0, alpha, badge: dstat === DStat.NEW ? "new" : "deleted", row: hit });
+      if (q) tags.push({ x: q.x - 15 * dpr, y: q.y - 7.5 * dpr, tag: 0, alpha, badge, row: hit });
     }
   };
 
@@ -235,12 +237,12 @@ export function paintFlame(f: RectFrame, s: PaintSettings, out: Instances = new 
       font: `700 ${px}px ${FONT_UI}`,
       color: CENTER.text,
       maxWidth: bar.w - 6 * dpr - (root.tag ? 22 : 5) * dpr,
-      sub: { text: title.line2 ?? sizeText(s, root.size, root.delta), font: `400 ${10.5 * fsc * dpr}px ${FONT_MONO}`, color: CENTER.sub },
+      sub: { text: title.line2 ?? sizeText(s, root.size, root.delta, root.dstat), font: `400 ${10.5 * fsc * dpr}px ${FONT_MONO}`, color: CENTER.sub },
       alpha,
       row: HIT_ROOT,
     };
     texts.push(place ? withIcon(name, place.icon, placeColor(place.tone), fsc * dpr) : name);
-    marks(HIT_ROOT, root.tag, root.dstat, alpha);
+    marks(HIT_ROOT, root.tag, badgeOf(root.dstat), alpha);
   }
 
   for (let i = 0; i < f.count; i++) {
@@ -279,7 +281,7 @@ export function paintFlame(f: RectFrame, s: PaintSettings, out: Instances = new 
         texts.push({
           x: x + 6 * dpr,
           y: y1 + (big ? 16 : 14) * fsc * dpr,
-          text: title.line2 ?? sizeText(s, Number(f.size[i]), f.delta ? Number(f.delta[i]) : null),
+          text: title.line2 ?? sizeText(s, Number(f.size[i]), f.delta ? Number(f.delta[i]) : null, f.dstat?.[i]),
           font: `400 ${(big ? 11.5 : 10.5) * fsc * dpr}px ${FONT_MONO}`,
           color: litRows.has(i) ? r.text : r.sub,
           maxWidth: w - 11 * dpr,
@@ -287,7 +289,7 @@ export function paintFlame(f: RectFrame, s: PaintSettings, out: Instances = new 
           row: i,
         });
     }
-    marks(i, f.tag[i]!, f.dstat ? f.dstat[i]! : null, alpha);
+    marks(i, f.tag[i]!, rowBadge(f.dstat, i, f.parent[i]!), alpha);
   }
   return { instances: b.data, count: b.count, texts, tags };
 }

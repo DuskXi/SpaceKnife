@@ -146,6 +146,8 @@ test("the light theme sets every colour itself", () => {
 const range = (a, b) => Array.from({ length: b - a }, (_, i) => a + i);
 const SAME_AS_DARK = new Set([
   ...["audio", "doc", "exec", "game", "image", "video"].map((c) => `treemap.class.${c}`),
+  "treemap.diff.stripe.onDark",
+  "treemap.diff.stripe.onLight",
   "treemap.dot.onDark",
   "treemap.dot.onLight",
   ...["dark", "darkSub", "light", "lightSub"].map((k) => `treemap.label.${k}`),
@@ -361,6 +363,7 @@ const LABELLED = [
   "treemap.collapsed",
   ...range(0, 4).map((i) => `treemap.diff.grow.${i}`),
   ...range(0, 3).map((i) => `treemap.diff.shrink.${i}`),
+  ...range(0, 3).map((i) => `treemap.diff.move.${i}`),
   ...range(0, 5).map((i) => `treemap.time.${i}`),
   ...range(1, 9).flatMap((slot) => range(1, 5).map((tier) => `visual.branch.${slot}.${tier}`)),
   "visual.branch.neutral",
@@ -414,11 +417,24 @@ for (const theme of g.THEMES) {
         "visual.branch.neutral",
         ...range(0, 4).map((i) => `treemap.diff.grow.${i}`),
         ...range(0, 3).map((i) => `treemap.diff.shrink.${i}`),
+        ...range(0, 3).map((i) => `treemap.diff.move.${i}`),
         "treemap.collapsed",
       ];
       for (const key of litKeys) checks.push([`${key} lit`, ink(T[key])[0], over(T["visual.haloOverlay"], T[key])]);
       const low = checks.filter(([, fg, bg]) => contrast(fg, bg) < 4.5).map(([what]) => what).sort();
       assert.deepEqual(low, theme === "dark" ? [...DARK_SHORT].sort() : []);
+    });
+
+    test("stripes on moved blocks leave their labels readable", () => {
+      // dark stripes under light ink, light ones under dark ink (treemap/paint.ts fillStripes)
+      for (const i of range(0, 3)) {
+        const fill = T[`treemap.diff.move.${i}`];
+        const light = contrast(fill, T["treemap.label.light"]) >= contrast(fill, T["treemap.label.dark"]);
+        const ink = T[light ? "treemap.label.light" : "treemap.label.dark"];
+        const striped = over(T[light ? "treemap.diff.stripe.onDark" : "treemap.diff.stripe.onLight"], fill);
+        assert.ok(contrast(ink, striped) >= contrast(ink, fill), `${theme} ${i}`);
+        assert.ok(contrast(striped, fill) > 1.1, `${theme} ${i}: the stripes are seen`);
+      }
     });
 
     test("fills are distinct", () => {

@@ -4,7 +4,13 @@
 //! background; `compare.progress` events follow and the last one carries [`CompareInfo`]. The
 //! result behaves like a scan: `view.open {scan_id: compare_id}` gives a treemap whose areas are
 //! the changes (|target − base|), with two extra frame columns, `delta` (signed net change, i8) and
-//! `dstat` (u1: 0 unchanged, 1 new, 2 deleted, 3 changed).
+//! `dstat` (u1: 0 unchanged, 1 new, 2 deleted, 3 changed, 4 moved away from here, 5 moved here,
+//! 6 a block in which most of what changed only moved).
+//!
+//! What is gone at one path and new at another one may be the same item, moved or renamed on its
+//! volume ([`MoveItem`]). It is in the change tree twice, where it was and where it is; its path
+//! status stays `deleted` / `new` with [`ChangeItem::moved`] on top. It counts as neither growth
+//! nor shrinkage, only what it grew or shrank by does.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -19,12 +25,20 @@ pub const DSTAT_SAME: u8 = 0;
 pub const DSTAT_NEW: u8 = 1;
 pub const DSTAT_DELETED: u8 = 2;
 pub const DSTAT_CHANGED: u8 = 3;
+/// It moved: this is where it was
+pub const DSTAT_MOVED_OUT: u8 = 4;
+/// It moved: this is where it is
+pub const DSTAT_MOVED_IN: u8 = 5;
+/// A folder or an aggregate: more than half of what changed in it only moved
+pub const DSTAT_MOSTLY_MOVED: u8 = 6;
 
 str_enum! {
     pub enum CompareDirection {
         All = "all",
         Grow = "grow",
         Shrink = "shrink",
+        /// what moved, where it was and where it is
+        Moved = "moved",
     }
 }
 
@@ -50,6 +64,50 @@ str_enum! {
         Link = "link",
         Other = "other",
         Group = "group",
+    }
+}
+
+str_enum! {
+    /// Where moved items are looked for. (Across volumes is not there yet: docs/manage.md §3.)
+    pub enum MoveSearch {
+        Off = "off",
+        /// on the same volume
+        SameVolume = "same_volume",
+    }
+}
+
+impl Default for MoveSearch {
+    fn default() -> Self {
+        MoveSearch::SameVolume
+    }
+}
+
+str_enum! {
+    pub enum MoveKind {
+        File = "file",
+        /// a folder with what is in it
+        Folder = "folder",
+        /// some files of one folder that are in another one now
+        Files = "files",
+    }
+}
+
+str_enum! {
+    /// What says that it is the same item
+    pub enum MoveEvidence {
+        /// the file system's number of the file or the folder
+        FileId = "file_id",
+        /// name, size and modified time (of a folder: of most files in it)
+        NameSizeTime = "name_size_time",
+    }
+}
+
+str_enum! {
+    pub enum MoveWay {
+        /// away from here
+        Out = "out",
+        /// to here
+        In = "in",
     }
 }
 
@@ -123,6 +181,9 @@ pub struct CompareOpenParams {
     /// Same as base
     #[serde(default = "default_now")]
     pub target: String,
+    /// Where moved and renamed items are looked for; 'off': they are deleted and new
+    #[serde(default)]
+    pub moves: MoveSearch,
 }
 
 impl Validate for CompareOpenParams {
@@ -156,10 +217,13 @@ pub struct CompareInfo {
     pub scan_id: String,
     pub base: CompareSide,
     pub target: CompareSide,
-    /// Allocated bytes added, every file
+    /// Allocated bytes added, every file, without what moved
     pub grow: i64,
-    /// Allocated bytes gone, every file (≥ 0)
+    /// Allocated bytes gone, every file (≥ 0), without what moved
     pub shrink: i64,
+    /// Allocated bytes that only changed their place
+    #[serde(default)]
+    pub moved: i64,
     /// Items that changed (files and folders)
     pub changed: i64,
     /// Rows of the change tree
@@ -183,6 +247,57 @@ pub struct CompareProgressEvent {
     /// Present once ready
     #[serde(default)]
     pub info: Option<CompareInfo>,
+}
+
+/// One end of a move.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct MoveEnd {
+    /// Node of the change tree (kind 'files': the folder)
+    pub node: u32,
+    pub path: String,
+    /// Like [`ChangeItem::label`]
+    pub label: String,
+}
+
+/// Something that moved or was renamed: a file, a folder as a whole, or some files of a folder.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct MoveItem {
+    pub from: MoveEnd,
+    pub to: MoveEnd,
+    pub kind: MoveKind,
+    /// In the same folder under another name
+    #[serde(default)]
+    pub renamed: bool,
+    /// Allocated bytes before it moved
+    pub base: i64,
+    /// Allocated bytes where it is now
+    pub target: i64,
+    /// Files that moved
+    pub files: i64,
+    /// Files the folder had before (else: `files`)
+    pub of: i64,
+    /// Files recognised one by one (≤ `files`; the others have the same name in the same place)
+    pub known: i64,
+    /// Files written to since
+    #[serde(default)]
+    pub changed: i64,
+    /// Logical bytes they grew by since (negative: shrank)
+    #[serde(default)]
+    pub grown: i64,
+    pub evidence: MoveEvidence,
+    /// Still on disk where it is (file operations allowed)
+    #[serde(default = "yes")]
+    pub on_disk: bool,
+}
+
+/// Where an item that moved is, or was.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ItemMove {
+    pub way: MoveWay,
+    /// The same item at the other end
+    pub other: MoveEnd,
+    /// The move it is part of
+    pub part_of: MoveItem,
 }
 
 /// A changed item: a file, a folder, or an aggregate of small items ('group').
@@ -213,6 +328,14 @@ pub struct ChangeItem {
     /// Still on disk (file operations allowed)
     #[serde(default = "yes")]
     pub on_disk: bool,
+    /// It moved here ('new') or away from here ('deleted')
+    #[serde(default)]
+    pub moved: Option<ItemMove>,
+    /// Allocated bytes in it that moved here from elsewhere, and away from here
+    #[serde(default)]
+    pub moved_in: i64,
+    #[serde(default)]
+    pub moved_out: i64,
 }
 
 fn default_summary_limit() -> u32 {
@@ -247,9 +370,17 @@ pub struct CompareSummary {
     pub target: CompareSide,
     /// target time − base time (negative after a swap)
     pub span_s: f64,
+    /// Without what moved
     pub grow: i64,
     pub shrink: i64,
+    /// grow − shrink + moved_in − moved_out
     pub net: i64,
+    /// Allocated bytes that changed their place: into the scope and away from it. What moved
+    /// inside it is in both, so for the whole comparison the two are the same.
+    #[serde(default)]
+    pub moved_in: i64,
+    #[serde(default)]
+    pub moved_out: i64,
     /// Free bytes of the volume now (live target)
     #[serde(default)]
     pub free: Option<i64>,
@@ -264,6 +395,14 @@ pub struct CompareSummary {
     /// Change units that grew (the list shows the first ones)
     pub grow_count: i64,
     pub shrink_count: i64,
+    /// What moved into, out of and inside the scope, the largest first
+    #[serde(default)]
+    pub moves: Vec<MoveItem>,
+    /// How many moves there are (the list shows the first ones), and files in all of them
+    #[serde(default)]
+    pub move_count: i64,
+    #[serde(default)]
+    pub moved_files: i64,
 }
 
 fn default_node_children() -> u32 {

@@ -16,9 +16,10 @@ pub trait CompareSource: Send + Sync {
     }
     /// Signed net change of allocated bytes of a row.
     fn delta(&self, id: NodeId) -> i64;
-    /// 0 unchanged, 1 new, 2 deleted, 3 changed.
+    /// The `dstat` value: 0 unchanged, 1 new, 2 deleted, 3 changed, 4 moved away, 5 moved here,
+    /// 6 mostly moved (`sk_protocol::compare`).
     fn status(&self, id: NodeId) -> u8;
-    /// Area basis per row of `direction` (grow / shrink); with `matched` (a filter's matches per
+    /// Area basis per row of `direction` (grow / shrink / moved); with `matched` (a filter's matches per
     /// row), only the matching files, summed up.
     fn amounts(&self, direction: CompareDirection, matched: Option<&[bool]>) -> Vec<i64>;
 }
@@ -26,8 +27,7 @@ pub trait CompareSource: Send + Sync {
 type Amounts = dyn Fn(CompareDirection, Option<&[bool]>) -> Vec<i64> + Send + Sync;
 
 /// A [`CompareSource`] from plain arrays and an amounts function, e.g. for a `ChangeTree` `t`:
-/// `ArrayChanges::new(t.diff.delta.clone(), t.diff.status.iter().map(|s| *s as u8).collect(),
-/// move |d, m| t.amounts(d == Grow, d == Shrink, m))`.
+/// `ArrayChanges::new(t.diff.delta.clone(), t.marks(), move |d, m| t.amounts(d, m))`.
 pub struct ArrayChanges {
     pub delta: Arc<Vec<i64>>,
     pub status: Arc<Vec<u8>>,

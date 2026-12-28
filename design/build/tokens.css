@@ -112,9 +112,14 @@
   --sk-treemap-diff-grow-1: #F6A97A;
   --sk-treemap-diff-grow-2: #ED8032;
   --sk-treemap-diff-grow-3: #D76900;
+  --sk-treemap-diff-move-0: #F3C6F5;
+  --sk-treemap-diff-move-1: #D29BD4;
+  --sk-treemap-diff-move-2: #854888;
   --sk-treemap-diff-shrink-0: #C6DCF3;
   --sk-treemap-diff-shrink-1: #85B6E9;
   --sk-treemap-diff-shrink-2: #2569A8;
+  --sk-treemap-diff-stripe-on-dark: #00000029;
+  --sk-treemap-diff-stripe-on-light: #FFFFFF4D;
   --sk-treemap-dim-opacity: 0.12;
   --sk-treemap-dot-on-dark: #FFFFFF33;
   --sk-treemap-dot-on-light: #00000033;
@@ -304,6 +309,9 @@
     --sk-treemap-diff-grow-1: #7A4312;
     --sk-treemap-diff-grow-2: #9A5313;
     --sk-treemap-diff-grow-3: #F08A2A;
+    --sk-treemap-diff-move-0: #551652;
+    --sk-treemap-diff-move-1: #70306C;
+    --sk-treemap-diff-move-2: #92508C;
     --sk-treemap-diff-shrink-0: #0F3050;
     --sk-treemap-diff-shrink-1: #18497A;
     --sk-treemap-diff-shrink-2: #236AA5;
@@ -448,6 +456,9 @@
   --sk-treemap-diff-grow-1: #7A4312;
   --sk-treemap-diff-grow-2: #9A5313;
   --sk-treemap-diff-grow-3: #F08A2A;
+  --sk-treemap-diff-move-0: #551652;
+  --sk-treemap-diff-move-1: #70306C;
+  --sk-treemap-diff-move-2: #92508C;
   --sk-treemap-diff-shrink-0: #0F3050;
   --sk-treemap-diff-shrink-1: #18497A;
   --sk-treemap-diff-shrink-2: #236AA5;
@@ -591,6 +602,9 @@
   --sk-treemap-diff-grow-1: #F6A97A;
   --sk-treemap-diff-grow-2: #ED8032;
   --sk-treemap-diff-grow-3: #D76900;
+  --sk-treemap-diff-move-0: #F3C6F5;
+  --sk-treemap-diff-move-1: #D29BD4;
+  --sk-treemap-diff-move-2: #854888;
   --sk-treemap-diff-shrink-0: #C6DCF3;
   --sk-treemap-diff-shrink-1: #85B6E9;
   --sk-treemap-diff-shrink-2: #2569A8;

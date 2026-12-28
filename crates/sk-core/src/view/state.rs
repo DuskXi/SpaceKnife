@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use parking_lot::{Mutex, RwLock};
 use sk_protocol::CAP_VISUALS;
-use sk_protocol::compare::CompareDirection;
+use sk_protocol::compare::{CompareDirection, DSTAT_CHANGED, DSTAT_MOSTLY_MOVED, DSTAT_MOVED_OUT};
 use sk_protocol::filter::{FilterDiagnostic, FilterSyntax, TagColor};
 use sk_protocol::filter_expr::Query;
 use sk_protocol::filter_syntax::CompiledVocab;
@@ -1671,6 +1671,7 @@ fn aggregate_change(
     let mut d = 0i64;
     let mut first: Option<u8> = None;
     let mut same = true;
+    let mut moved = true;
     for &m in members {
         if m as usize >= t.len() {
             continue;
@@ -1682,6 +1683,7 @@ fn aggregate_change(
             _ => v,
         };
         let s = t.status(m);
+        moved &= s >= DSTAT_MOVED_OUT;
         match first {
             None => first = Some(s),
             Some(f) if f != s => same = false,
@@ -1689,8 +1691,9 @@ fn aggregate_change(
         }
     }
     let st = match first {
-        Some(f) if same && (f == 1 || f == 2) => f,
-        _ => 3,
+        Some(f) if same && f != 0 => f,
+        Some(_) if moved => DSTAT_MOSTLY_MOVED,
+        _ => DSTAT_CHANGED,
     };
     (d, st)
 }

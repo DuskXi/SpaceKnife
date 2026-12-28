@@ -5,7 +5,7 @@
 // in there; of many (a filter over the whole picture) the shares alone tell. Pure; lit.ts makes shapes of it.
 
 import { t } from "@/lib/i18n";
-import type { Inside } from "@/state/store";
+import type { HintPart } from "@/state/store";
 
 import type { Cell } from "./cells";
 import { Kind, Label } from "./frame";
@@ -64,7 +64,7 @@ const plain = (text: string): string => {
 };
 
 /** The blocks of a hint, one entry each; of many the smallest shares are left out. */
-export function withinOf(list: readonly Inside[] | undefined): Within[] {
+export function withinOf(list: readonly (number | HintPart)[] | undefined): Within[] {
   const by = new Map<number, Within>();
   for (const x of list ?? []) {
     const one = typeof x === "number" ? { node: x, part: null, label: "" } : { node: x.node, part: Number.isFinite(x.part) ? Math.max(0, Math.min(1, x.part)) : null, label: plain(x.label ?? "") };

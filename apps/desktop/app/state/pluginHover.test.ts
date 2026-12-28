@@ -6,9 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { PluginAskEvent, PluginHover } from "@/protocol/generated";
 
-const { said } = vi.hoisted(() => ({ said: [] as { lit: boolean; blocks: number }[] }));
+const { said } = vi.hoisted(() => ({ said: [] as { lit: boolean }[] }));
 vi.mock("@/state/actions", () => ({
-  call: vi.fn(async (_: string, p: { hovered: { lit: boolean; blocks: number } }) => void said.push(p.hovered)),
+  call: vi.fn(async (_: string, p: { hovered: { lit: boolean } }) => void said.push(p.hovered)),
 }));
 vi.mock("@/state/plugins", () => ({ pluginInSight: (s: { plugin: { hidden: boolean } | null }) => !!s.plugin && !s.plugin.hidden }));
 
@@ -18,7 +18,8 @@ import { get, resetState, set, type ViewData } from "./store";
 const view = { info: { generation: 3 }, frame: { count: 3, cls: [1, 1, 0], kind: [0, 1, 0] } } as unknown as ViewData;
 const hint = () => get().views.v1!.hint;
 async function hover(h: Partial<PluginHover>) {
-  await hoverForPlugin({ view: "p", request: 1, hover: { view_id: "v1", generation: 3, nodes: [], inside: [], class_id: "", color: "", ...h } } as PluginAskEvent, "A");
+  await hoverForPlugin({ view: "p", request: 1, hover: { view_id: "v1", generation: 3, nodes: [], inside: [], special: "", finding: false, levels: 5, total: 100, seen: 100, outside: 0, missing: 0, color: "", ...h } } as PluginAskEvent, "A");
+  vi.advanceTimersByTime(20); // a frame
   return said.at(-1);
 }
 const user = (type: string) => noteForHover({ type, isTrusted: true } as Event);
@@ -38,10 +39,21 @@ afterEach(() => {
 
 describe("what the pointer is on in a plugin", () => {
   it("is lit, and goes out when it leaves", async () => {
-    expect(await hover({ nodes: [5], inside: [7], color: "#112233" })).toEqual({ lit: true, blocks: 0 });
-    expect(hint()).toEqual({ generation: 3, nodes: [5], inside: [7], color: "#112233", by: "A" });
-    expect(await hover({ class_id: "video" })).toEqual({ lit: true, blocks: 1 });
-    expect(hint()).toEqual({ cls: "video", node: 0, color: undefined, by: "A" });
+    const part = { key: 7, part: 0.3, name: "b.txt", size: 2048, level: 8 };
+    expect(await hover({ nodes: [5], inside: [part], color: "#112233", total: 4096, seen: 2048 })).toEqual({ lit: true });
+    expect(hint()).toMatchObject({ generation: 3, nodes: [5], color: "#112233", by: "A" });
+    expect(hint()).toMatchObject({ inside: [{ node: 7, part: 0.3, label: "b.txt · 2.0 KB（在第 8 层，现在显示 5 层）" }] });
+    expect(hint()!.says).toBe("插件「A」指着的一共 4.0 KB，图上亮着其中 50%。条纹铺多少，就占那一块多少");
+    expect(await hover({ special: "free" })).toEqual({ lit: true });
+    expect(hint()).toMatchObject({ nodes: [], special: "free" });
+    // looked for, nowhere, too little: said, nothing lit
+    said.length = 0;
+    expect(await hover({ finding: true })).toBeUndefined();
+    expect(hint()!.says).toContain("正在找");
+    for (const [h, says] of [[{ outside: 1 }, "放大的这个文件夹"], [{ missing: 1, total: 0 }, "这次扫描里"], [{}, "太少"]] as const) {
+      await hover(h);
+      expect(hint()!.says).toContain(says);
+    }
     await hover({ view_id: "" });
     expect(hint()).toBeUndefined();
     await hover({ nodes: [5] });
@@ -53,7 +65,7 @@ describe("what the pointer is on in a plugin", () => {
     await hover({ nodes: [5] });
     user("pointermove");
     expect(hint()).toBeUndefined();
-    expect(await hover({ nodes: [5] })).toEqual({ lit: false, blocks: 0 });
+    expect(await hover({ nodes: [5] })).toEqual({ lit: false });
     pointerAway();
     expect((await hover({ nodes: [5] }))!.lit).toBe(true);
     // a key: the pointer still rests on the plugin, and it must not come back at once
@@ -73,6 +85,18 @@ describe("what the pointer is on in a plugin", () => {
     await hover({ nodes: [5] });
     set({ plugin: null });
     expect(hint()).toBeUndefined();
+  });
+
+  it("is drawn once for the same, and only the last of what comes within a frame", async () => {
+    await hover({ nodes: [5] });
+    const was = hint();
+    await hover({ nodes: [5] });
+    expect(hint()).toBe(was);
+    const send = (n: number) => hoverForPlugin({ view: "p", request: 1, hover: { view_id: "v1", generation: 3, nodes: [n], inside: [], special: "", finding: false, levels: 5, total: 1, seen: 1, outside: 0, missing: 0, color: "" } } as unknown as PluginAskEvent, "A");
+    await Promise.all([send(1), send(2), send(3)]);
+    expect(hint()).toBe(was);
+    vi.advanceTimersByTime(20);
+    expect(hint()).toMatchObject({ nodes: [3] });
   });
 
   it("goes down a list, and does not flicker", async () => {

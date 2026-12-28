@@ -106,6 +106,18 @@ describe("light marks", () => {
   });
 });
 
+describe("somewhere in the folder that fills the treemap", () => {
+  it("is dashes around the picture, without a veil, and its words", () => {
+    const f = blocks([0, 0, 500, 600], [502, 0, 498, 600]);
+    const withRoot = { ...f, info: { ...f.info, root: { key: 99 }, breadcrumb: [{ key: 99, label: "Downloads" }] } } as RectFrame;
+    const pick = { rows: [], light: true, inside: [{ node: 99, part: 0.1, label: "a.txt · 3 MB" }] };
+    const s = markSet(treemapGeometry, withRoot, pick, 1, { accent: [ACCENT, ACCENT, ACCENT, 1], ink: [INK, INK, INK, 1], tintOf: tint, measure: () => 6 });
+    expect([s.veiled, s.box, s.left]).toEqual([false, { x: 0, y: 0, w: 1000, h: 600 }, [{ at: "Downloads", what: "a.txt · 3 MB" }]]);
+    expect(decoded(s).every((d) => d.color === "accent" || d.color === "ink")).toBe(true); // nothing is covered
+    expect(decoded(s).some((d) => d.color === "accent")).toBe(true);
+  });
+});
+
 describe("full marks", () => {
   it("light a folder with all that is in it, in every picture", () => {
     for (const [g, f] of [[flameGeometry, rectScene({ layout: "flame.v1" }).frame], [polarGeometry, polarScene().frame]] as [VisualGeometry, VisualFrame][]) {

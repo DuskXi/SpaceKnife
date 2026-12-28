@@ -891,7 +891,7 @@ body.row-resizing .col-resizer::after { background: var(--sk-color-accent-defaul
 .mark-ring { position: absolute; border: 2px solid var(--sk-color-accent-default); border-radius: 50%; box-shadow: 0 0 0 1px var(--sk-color-text-on-accent), inset 0 0 0 1px var(--sk-color-text-on-accent), 0 0 10px 2px var(--sk-color-accent-default); }
 .mark-no { position: absolute; height: 18px; border-radius: 9px; background: var(--sk-color-accent-default); box-shadow: 0 0 0 1.5px var(--sk-color-text-on-accent); color: var(--sk-color-text-on-accent); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; }
 .mark-chip { position: absolute; box-sizing: border-box; height: 20px; padding: 0 6px; overflow: hidden; border: 1px solid var(--sk-color-accent-default); border-radius: 5px; background: var(--sk-color-bg-raised); color: var(--sk-color-text-primary); font-size: 11px; font-weight: 500; line-height: 18px; white-space: nowrap; }
-.mark-what { display: block; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sk-color-text-primary); }
+.mark-what { display: block; margin-top: 2px; color: var(--sk-color-text-primary); }
 .mark-from { position: absolute; left: 8px; bottom: 8px; z-index: 5; max-width: min(420px, calc(100% - 16px)); padding: 3px 9px; border-radius: var(--sk-radius-md); background: var(--sk-color-bg-overlay); border: 1px solid var(--sk-color-line-strong); color: var(--sk-color-text-secondary); font-size: 12px; overflow-wrap: anywhere; pointer-events: none; }
 .plugin-ring { position: fixed; z-index: 60; border: 2px dashed var(--sk-color-text-primary); border-radius: var(--sk-radius-md); pointer-events: none; }
 .plugin-bubble { position: fixed; z-index: 60; padding: 8px 12px; border: 1px solid var(--sk-color-border-subtle); border-radius: var(--sk-radius-md); background: var(--sk-color-bg-overlay); box-shadow: var(--sk-shadow-popover); font-size: 12px; overflow-wrap: anywhere; pointer-events: none; }
@@ -1158,6 +1158,13 @@ body.row-resizing .col-resizer::after { background: var(--sk-color-accent-defaul
 .cmp-badge { display: inline-flex; align-items: center; height: 15px; padding: 0 5px; border-radius: 4px; font-size: 10px; font-weight: 600; flex: none; }
 .cmp-badge.new { background: var(--sk-color-accent-default); color: var(--sk-color-text-on-accent); }
 .cmp-badge.deleted { box-shadow: inset 0 0 0 1px var(--sk-color-line-strong); color: var(--sk-color-text-secondary); }
+.cmp-badge.here { background: var(--sk-color-text-secondary); color: var(--sk-color-bg-panel); }
+/* what moved: its colour with stripes, as on the map (UI-W6-44) */
+.cmp-striped { background: repeating-linear-gradient(135deg, var(--cmp-fill) 0 3px, color-mix(in srgb, var(--cmp-fill) 78%, #000) 3px 6px); }
+.cmp-moved-sum { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: -2px -6px; padding: 2px 6px; border: 0; border-radius: var(--sk-radius-sm); background: transparent; color: inherit; text-align: left; }
+.cmp-moved-sum:hover { background: var(--sk-color-bg-hover); }
+.cmp-moved-sum > :first-child { flex: none; }
+.cmp-moved-sum > .muted { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cmp-list { padding: 8px 0 4px; border-bottom: 1px solid var(--sk-color-line-subtle); }
 .cmp-list-head { padding: 4px 16px 6px; }
 .cmp-empty { padding: 4px 16px 8px; }
@@ -1167,6 +1174,13 @@ body.row-resizing .col-resizer::after { background: var(--sk-color-accent-defaul
 .cmp-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .cmp-row-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .cmp-row-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sk-color-text-primary); }
+.cmp-move { position: relative; display: flex; align-items: stretch; }
+.cmp-move .cmp-row { padding-top: 5px; padding-bottom: 5px; }
+.cmp-move.on .cmp-row { background: color-mix(in srgb, var(--sk-color-accent-default) 14%, transparent); font-weight: 600; }
+.cmp-move-from { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 400; color: var(--sk-color-text-tertiary); }
+/* over the size, on hover or focus: the way back to where it was */
+.cmp-move-back { position: absolute; right: 12px; bottom: 3px; width: 22px; height: 20px; opacity: 0; background: var(--sk-color-bg-raised); }
+.cmp-move:hover .cmp-move-back, .cmp-move-back:focus-visible { opacity: 1; }
 .cmp-reason { color: var(--sk-color-text-tertiary); white-space: nowrap; flex: none; }
 .cmp-bar { height: 3px; border-radius: 2px; min-width: 2px; }
 .cmp-row-delta { flex: none; width: 70px; text-align: right; color: var(--sk-color-text-primary); }
@@ -1184,6 +1198,9 @@ body.row-resizing .col-resizer::after { background: var(--sk-color-accent-defaul
 .cmp-card-title { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .cmp-card-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cmp-card-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmp-card-move { display: flex; flex-direction: column; gap: 3px; padding-top: 6px; border-top: 1px solid var(--sk-color-line-subtle); }
+.cmp-card-end { display: flex; gap: 6px; color: var(--sk-color-text-primary); overflow-wrap: anywhere; }
+.cmp-card-end svg { flex: none; margin-top: 2px; }
 .cmp-card-kids { display: flex; flex-direction: column; gap: 4px; padding-top: 6px; border-top: 1px solid var(--sk-color-line-subtle); }
 .cmp-card-kid { display: flex; align-items: center; gap: 6px; }
 .cmp-card-hint { padding-top: 2px; color: var(--sk-color-text-tertiary); }

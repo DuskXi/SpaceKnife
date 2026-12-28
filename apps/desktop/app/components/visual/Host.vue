@@ -21,12 +21,12 @@ import { t } from "@/lib/i18n";
 import { FONT_UI } from "@/lib/fonts";
 import { accentHex, onAccentHex, palette } from "@/lib/theme";
 import { setViewSettings, viewCall } from "@/state/actions";
-import { countOf } from "@/state/pluginHover";
 import { type Hint, patchView, setting, useApp } from "@/state/store";
 import { type ColorMode, rgba } from "@/treemap/paint";
 import { acquireGl, type GlContext } from "@/visual/glContext";
 import { pointerBox, scaled } from "@/visual/hit";
 import { type HostHandle, hosts } from "@/visual/hosts";
+import { Kind } from "@/visual/frame";
 import { hitOfKey, HoverLight, hoverTarget } from "@/visual/hover";
 import { cornerOf, said, shorten, type Unsaid, withinOf } from "@/visual/inside";
 import type { Shapes, Tier } from "@/visual/lit";
@@ -223,8 +223,12 @@ function marksOf(light: boolean, was: Tier | null, out: Shapes): MarkSet | null 
   const px = f.info.dpr;
   const ink = { accent: rgba(accentHex()), ink: rgba(onAccentHex()), tintOf: tintsOf(f, st.settings, light ? bandColor(view.value?.hint?.color) : undefined), measure: measure(px) };
   const set = markSet(cur.component.geometry, f, pick, px, ink, was, out);
-  return set.shapes.count ? set : null;
+  if (!set.shapes.count) return null;
+  if (light) hintOf.set(set, view.value!.hint!);
+  return set;
 }
+/** What each of the light ones was made for: they are still there for a moment when it is over. */
+const hintOf = new WeakMap<MarkSet, Hint>();
 
 /** Other marks are on the screen: what is said of them goes with them. */
 function marksShown(full: MarkSet | null, light: MarkSet | null): void {
@@ -251,7 +255,13 @@ function remark(): void {
 
 function hinted(f: VisualFrame, h: Hint | undefined): MarkPick | null {
   if (!h) return null;
-  if ("nodes" in h) return h.generation === f.info.generation ? { rows: h.nodes.map((k) => hitOfKey(f, k)), light: true, inside: withinOf(h.inside) } : null;
+  if ("nodes" in h) {
+    if (h.generation !== f.info.generation) return null;
+    const special = h.special === "free" ? Kind.FREE : h.special === "unknown" ? Kind.UNKNOWN : -1;
+    const rows = h.nodes.map((k) => hitOfKey(f, k));
+    for (let i = 0; special >= 0 && i < f.count; i++) if (f.kind[i] === special) rows.push(i);
+    return { rows, light: true, inside: withinOf(h.inside) };
+  }
   const at = f.rowOf(h.node);
   const cls = classIds.value.indexOf(h.cls);
   // within a folder that isn't drawn here, unless the picture lies in it: nothing
@@ -267,29 +277,19 @@ const measure = (dpr: number) => (text: string) => {
   return ctx.measureText(text).width;
 };
 /** Of what is in blocks: what had no room there. */
-const unsaid = computed(() => (view.value?.hint ? (tagged.value.light?.left ?? []) : []));
+const words = computed(() => (tagged.value.light && hintOf.get(tagged.value.light) === view.value?.hint ? tagged.value.light : null));
+const unsaid = computed(() => words.value?.left ?? []);
 const UNSAID = 3;
 /** 「ml-lab 里面：events.jsonl · 9.7 GB」, in the width of the corner. */
 const unsaidLine = ({ at, what }: Unsaid): string => {
   const wide = measure(1);
   const name = shorten(at, 120, wide) ?? at.slice(0, 12);
-  return said(shorten(what, 210, wide) ?? what, name);
+  return said(shorten(what, 280, wide) ?? what, name);
 };
 const corner = ref<HTMLDivElement | null>(null);
 
 /** Who points at what is lit: said by the program, in a corner. */
-const pointing = computed(() => {
-  const h = view.value?.hint;
-  if (!h?.by) return "";
-  const name = h.by;
-  if ("cls" in h && !countOf(props.viewId, h.cls)) return t("插件「{name}」指着的都太小，这里没有画出来", { name });
-  const inside = "nodes" in h && !!h.inside?.length;
-  const shares = "nodes" in h && !!h.inside?.some((x) => typeof x !== "number");
-  if (shares && "nodes" in h && !h.nodes.length) return t("插件「{name}」指着的在虚线框里面，条纹铺了多少就占多少", { name });
-  if (shares) return t("插件「{name}」指着亮着的这些；虚线框里，条纹铺了多少就占多少", { name });
-  if (inside && "nodes" in h && !h.nodes.length) return t("插件「{name}」指着的在虚线框里面，没有单独画出来", { name });
-  return inside ? t("插件「{name}」指着亮着的这些；虚线框里面还有，没有单独画出来", { name }) : t("插件「{name}」指着亮着的这些", { name });
-});
+const pointing = computed(() => view.value?.hint?.says ?? "");
 
 // not over what it is about
 watch(
@@ -298,7 +298,7 @@ watch(
     const [el, f] = [corner.value, st.cur?.frame];
     if (!el || !f) return;
     const px = f.info.dpr;
-    const { right, up } = cornerOf(tagged.value.light?.boxes ?? [], f.info.width, f.info.height, (el.offsetWidth + 16) * px, (el.offsetHeight + 16) * px);
+    const { right, up } = cornerOf(words.value?.boxes ?? [], f.info.width, f.info.height, (el.offsetWidth + 16) * px, (el.offsetHeight + 16) * px);
     Object.assign(el.style, { left: right ? "auto" : "8px", right: right ? "8px" : "auto", bottom: `${8 + up / px}px` });
   },
   { flush: "post" },
@@ -844,7 +844,7 @@ const empty = computed(() => {
     <MarkTags v-if="tagged.light?.chips.length" ref="lightTags" :set="tagged.light" />
     <div v-if="pointing || unsaid.length" ref="corner" class="mark-from" role="status">
       <template v-if="pointing">{{ pointing }}</template>
-      <span v-for="c in tagged.light?.chips" :key="c.text" class="sr-only">{{ said(c.text) }}</span>
+      <span v-for="c in words?.chips" :key="c.text" class="sr-only">{{ said(c.text) }}</span>
       <span v-for="(what, i) in unsaid.slice(0, UNSAID)" :key="i" class="mark-what">{{ unsaidLine(what) }}</span>
       <span v-if="unsaid.length > UNSAID" class="mark-what">{{ t("还有 {n} 处", { n: unsaid.length - UNSAID }) }}</span>
     </div>

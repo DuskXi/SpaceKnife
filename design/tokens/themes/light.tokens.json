@@ -177,6 +177,15 @@
         "0": { "$value": "#C6DCF3", "$description": "减少 < 1 GB：最浅" },
         "1": { "$value": "#85B6E9" },
         "2": { "$value": "#2569A8", "$description": "减少 ≥ 3 GB：最深，白字" }
+      },
+      "move": {
+        "0": { "$value": "#F3C6F5", "$description": "移动 < 1 GB：最浅" },
+        "1": { "$value": "#D29BD4" },
+        "2": { "$value": "#854888", "$description": "移动 ≥ 3 GB：最深，白字" }
+      },
+      "stripe": {
+        "onDark": { "$value": "#00000029", "$description": "同 carbon（按块亮度 0.18 选纹色，规则不变）" },
+        "onLight": { "$value": "#FFFFFF4D", "$description": "同 carbon" }
       }
     },
     "time": {

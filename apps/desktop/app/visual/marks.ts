@@ -256,12 +256,13 @@ export function markSet<F extends VisualFrame>(g: VisualGeometry<F>, f: F, pick:
     putOutline(shapes, space, piecesOf(space, own), pen);
   }
   // somewhere in the folder that fills the treemap, which has no block there
-  const all = nested && !units.length && !parts && !!pick.inside?.some((x) => hitOfKey(f, x.node) === HIT_ROOT);
+  const all = nested && !units.length && !parts && pick.inside?.find((x) => hitOfKey(f, x.node) === HIT_ROOT);
   if (all) putDashes(shapes, space, piecesOf(space, [[0, 0, space.w, space.h]]), pen, dpr);
   const box = all ? { x: 0, y: 0, w: space.w, h: space.h } : reachOf(space, [...pieces.wide, ...(parts?.cells ?? [])], weight.glow + space.gapY + 1);
   if (parts) for (const r of [...parts.rows, ...parts.nested]) how[r] = 2;
   const set: MarkSet = { light: pick.light, dpr, space, rows, how, shapes, box, pieces: pieces.count, tier, marks: [], chips: [], left: [], boxes: [], veiled: rows.length > 0 || !!parts };
   if (parts) Object.assign(set, wordsOf(g, f, parts, dpr, ink.measure));
+  if (all && all.label) set.left = [{ at: f.info.breadcrumb.at(-1)?.label ?? "", what: all.label }];
   if (!pick.light) numbers(g, f, pick, set, nested);
   return set;
 }

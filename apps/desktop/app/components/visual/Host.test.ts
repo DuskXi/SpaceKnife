@@ -261,20 +261,20 @@ describe("Host", () => {
       const block = (key: number, geo: [number, number, number, number]) => ({ key, node: key, parent: -1, kind: 2, depth: 1, geo, size: 1n, name: `d${key}` });
       const f = encodeFrame<RectFrame>("drawlist.v1", [block(7, [0, 560, 60, 40]), block(8, [200, 0, 400, 300])], { width: 1000, height: 600, generation: 1 }).frame;
       const inside = [{ node: 7, part: 0.3, label: "<b>a</b>.bin · 1 GB" }, { node: 8, part: 0.2, label: "b.bin · 2 GB" }];
-      putView(f, { hint: { generation: 1, nodes: [], inside, by: "AI" } });
+      putView(f, { hint: { generation: 1, nodes: [], inside, by: "AI", says: "插件「AI」指着的一共 3 GB" } });
       const host = mount(Host, { props: { viewId: VIEW } });
       await nextTick();
       await nextTick();
       const corner = () => host.find<HTMLElement>(".mark-from");
       const plain = () => corner().findAll("span").map((x) => [x.classes()[0], x.text().replace(/[\u2068\u2069]/g, "")]);
       expect(plain()).toEqual([["sr-only", "里面：b.bin · 2 GB"], ["mark-what", "d7 里面：<b>a</b>.bin · 1 GB"]]); // the other one stands in its block
-      expect(corner().text()).toContain("条纹铺了多少就占多少");
+      expect(corner().text()).toContain("插件「AI」指着的一共 3 GB");
       expect([corner().element.style.left, corner().element.style.right]).toEqual(["auto", "8px"]);
-      // as it was told before: only where
-      putView(f, { hint: { generation: 1, nodes: [], inside: [8], by: "AI" } });
+      // nothing to find in this picture: said as well
+      putView(f, { hint: { generation: 1, nodes: [], by: "AI", says: "插件「AI」指着的不在这次扫描里" } });
       await nextTick();
       await nextTick();
-      expect(corner().text()).toBe("插件「AI」指着的在虚线框里面，没有单独画出来");
+      expect(corner().text()).toBe("插件「AI」指着的不在这次扫描里");
       expect(corner().element.style.left).toBe("8px");
       putView(f, {});
       await nextTick();

@@ -116,15 +116,24 @@ export interface Pointed {
   note: string;
 }
 
-/** A block that something is in, by its key: how much of it that is (0–1), and what, as the program
- * has it (「events.jsonl · 9.7 GB」); a number alone is only the block. */
-export type Inside = number | { node: number; part: number; label?: string | null };
+/** A block that something is in: how much of it that is (0–1), and what, as the program has it
+ * (「events.jsonl · 9.7 GB」). */
+export interface HintPart {
+  /** the block's key */
+  node: number;
+  part: number;
+  label?: string | null;
+}
 
 /** What is lit lightly: nodes of this numbering, or a class within a node (0: everything); `color`:
  * of its bands, `#rrggbb` (the accent without one). `inside`: blocks that what is meant is somewhere
- * in, without a block of its own (visual/inside.ts). `by`: the plugin that points, said in a corner
- * of the picture. */
-export type Hint = ({ generation: number; nodes: readonly number[]; inside?: readonly Inside[] } | { cls: string; node: number }) & { color?: string; by?: string };
+ * in, without a block of its own (visual/inside.ts); a number alone is only the block. */
+export type Hint = ({ generation: number; nodes: readonly number[]; inside?: readonly (number | HintPart)[]; special?: "free" | "unknown" } | { cls: string; node: number }) & {
+  color?: string;
+  /** whose pointer it is, and what is said of it in a corner */
+  by?: string;
+  says?: string;
+};
 
 export type ConnState = "starting" | "ready" | "lost" | "failed";
 
