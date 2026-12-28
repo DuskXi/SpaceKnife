@@ -8,7 +8,7 @@ import { byLang, t } from "@/lib/i18n";
 import { activeTip, levelName, levelText, scanPercent } from "@/lib/scanProgress";
 import { LEVEL_CAP, monitorText } from "@/lib/statusBar";
 import { continueScan, updateSettings } from "@/state/actions";
-import { hidePlugin } from "@/state/plugins";
+import { launchPlugin, pluginInSight } from "@/state/plugins";
 import { activeTab, type LoadLevel, set, setting, startFormOf, toast, toggleLog, useApp } from "@/state/store";
 
 const tab = useApp((s) => activeTab(s));
@@ -33,6 +33,7 @@ const load = computed<LoadLevel>(() => (form.value ? form.value.load : "balanced
 // 「均衡 ≤70%」, 「安静 ≤35%」; 极速, 空闲 and 自定义 without a percentage
 const levelLabel = computed(() => (load.value === "balanced" || load.value === "quiet" ? `${levelName(load.value)} ≤${LEVEL_CAP[load.value]}%` : levelName(load.value)));
 const plugin = useApp((s) => s.plugin);
+const pluginSeen = useApp((s) => pluginInSight(s));
 const cap = computed(() => {
   const x = io.value;
   return x ? (x.level === "max" || x.level === "idle" ? 0 : x.limit) : LEVEL_CAP[load.value];
@@ -118,9 +119,9 @@ function toggleMonitor(): void {
     </button>
     <template v-if="plugin">
       <span class="status-sep" />
-      <button class="status-item" :title="plugin.hidden ? t('显示插件') : t('显示详情栏，插件继续运行')" @click="hidePlugin(!plugin.hidden)">
+      <button class="status-item" :title="!pluginSeen ? t('显示插件') : plugin.at === 'tab' ? plugin.name : t('显示详情栏，插件继续运行')" @click="launchPlugin(plugin.id)">
         <Icon name="plugin" :size="14" />
-        <span :class="{ strong: !plugin.hidden }">{{ plugin.name }}</span>
+        <span :class="{ strong: pluginSeen }">{{ plugin.name }}</span>
         <span v-if="plugin.phase === 'silent'" class="warn-text">{{ t("没有响应") }}</span>
       </button>
     </template>

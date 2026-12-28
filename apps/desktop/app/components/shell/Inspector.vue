@@ -3,6 +3,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from "vue";
 
+import PluginIcon from "@/components/plugins/PluginIcon.vue";
 import InspectorClassStats from "@/components/shell/InspectorClassStats.vue";
 import InspectorTopRow from "@/components/shell/InspectorTopRow.vue";
 import Icon from "@/components/ui/Icon.vue";
@@ -13,12 +14,14 @@ import { fmtAgo, fmtInt, fmtShare, fmtSize, sizeParts } from "@/lib/format";
 import { inBrowser } from "@/lib/host";
 import { t } from "@/lib/i18n";
 import type { IconName } from "@/lib/icons";
+import { offeredIn } from "@/lib/plugins";
 import { handOff, handable, notOnDisk, notOpenable, revealLabel } from "@/lib/reveal";
 import { isRunning } from "@/lib/scanProgress";
 import { tagLabel } from "@/lib/tags";
 import { summaryInterval } from "@/lib/throttle";
 import type { SummaryGap, TreeSummaryResult } from "@/protocol/generated";
 import { basketAdd, call, cancellable, viewCall } from "@/state/actions";
+import { chooseCommand } from "@/state/plugins";
 import { set, toast, useApp } from "@/state/store";
 import { Kind } from "@/visual/frame";
 
@@ -38,6 +41,8 @@ const props = defineProps<{ viewId: string }>();
 const view = useApp((s) => s.views[props.viewId]);
 const vocab = useApp((s) => s.vocab);
 const settings = useApp((s) => s.settings); // tag display names (W7 标签)
+const pluginOffers = useApp((s) => s.pluginOffers);
+const offers = computed(() => offeredIn(pluginOffers.value, "details"));
 const page = ref<Page>("details");
 const summary = shallowRef<TreeSummaryResult | null>(null);
 // why the summary of a node could not be read: shown instead of 「正在读取…」 forever
@@ -278,6 +283,15 @@ const syntheticView = computed(() => {
               <div :style="{ width: `${Math.min(100, sh.whole ? (sh.part / sh.whole) * 100 : 0)}%` }" />
             </div>
           </div>
+        </section>
+        <!-- apart from the program's own actions at the foot of the column: a plugin may call its
+             button what it likes -->
+        <section v-if="offers.length" class="ins-section">
+          <h3>{{ t("插件") }}</h3>
+          <button v-for="{ plugin: p, place } in offers" :key="p.id" class="ghost small plugin-offer" @click="chooseCommand(p.id, place.command)">
+            <PluginIcon :icon="p.icon" :size="14" mark />
+            <span class="plugin-name">{{ t("{command}（插件「{name}」）", { command: place.title, name: p.name }) }}</span>
+          </button>
         </section>
         <section v-if="details.dir && summary.top_files.length > 0" class="ins-section">
           <h3>{{ t("最大的子项") }}</h3>

@@ -48,7 +48,7 @@ use address::{Address, Reach};
 use advisories::{Told, What};
 use content::Content;
 use explain::{Change, Notice};
-use manifest::{Host, Manifest, OFFICIAL_PREFIX, Permission};
+use manifest::{Host, Manifest, OFFICIAL_PREFIX, Permission, Place};
 pub use package::PackageError as Error;
 use package::{Digests, Files};
 use registry::{Bound, Filled, Left, Record, Registry, Source, Stamp};
@@ -281,6 +281,13 @@ pub struct Replaces {
     pub hide_home: bool,
     /// the user is asked before it puts something into the Delete basket
     pub ask_basket: bool,
+    /// the same version, and the same files: when only the first, somebody forgot to count up
+    pub same_version: bool,
+    pub same_files: bool,
+    /// where the user doesn't want to see it
+    pub hidden: BTreeSet<String>,
+    /// places the installed one is not offered in
+    pub new_places: Vec<Place>,
     /// what is otherwise than in the installed one
     pub changes: Vec<Change>,
 }
@@ -439,6 +446,10 @@ impl Plugins {
                 }
             })
             .collect();
+        // as the user put them, the others after that
+        let mut installed = installed;
+        let at = |id: &str| registry.order.iter().position(|o| o == id);
+        installed.sort_by_key(|p| at(&p.id).unwrap_or(usize::MAX));
         let mut left = registry.left;
         left.retain(|id, _| manifest::id_ok(id) && !registry.plugins.contains_key(id));
         let same = g.on == on
@@ -662,6 +673,10 @@ impl Plugins {
                 addresses: BTreeMap::new(),
                 hide_home: true,
                 ask_basket: true,
+                same_version: false,
+                same_files: false,
+                hidden: BTreeSet::new(),
+                new_places: Vec::new(),
                 changes: Vec::new(),
             }
         };
@@ -677,6 +692,12 @@ impl Plugins {
                 let mut out = replaces(r.version, r.source, false, new);
                 (out.allowed, out.hide_home) = (r.permissions, r.hide_home);
                 out.ask_basket = r.ask_basket;
+                out.same_version = out.version == manifest.version.to_string();
+                out.same_files = r.fingerprint == files.fingerprint();
+                out.hidden = r.hidden;
+                let was = was.map(|m| m.places()).unwrap_or_default();
+                let now = manifest.places().into_iter().map(|p| p.0);
+                out.new_places = now.filter(|p| !was.iter().any(|w| w.0 == *p)).collect();
                 out.addresses = r.addresses;
                 out.changes = changes.unwrap_or_default();
                 Some(out)
@@ -895,6 +916,8 @@ impl Plugins {
                     .collect(),
                 hide_home: consent.hide_home,
                 ask_basket: kept.is_none_or(|b| b.ask_basket),
+                // (whoever made it: nothing but what the user likes to see)
+                hidden: before.map_or_else(Default::default, |b| b.hidden.clone()),
                 installed_at: now,
                 enabled_at: now,
                 endpoints,
@@ -1068,6 +1091,30 @@ impl Plugins {
             }
             fixed
         })
+    }
+
+    /// Whether the user sees it in a place.
+    pub fn show_in(&self, id: &str, place: Place, shown: bool) -> Result<(), Error> {
+        self.edit(id, |r| {
+            let name = place.as_str().to_owned();
+            match shown {
+                true => r.hidden.remove(&name),
+                false => r.hidden.insert(name),
+            };
+            true
+        })
+    }
+
+    /// The order of the plugins everywhere they are listed.
+    pub fn order(&self, ids: Vec<String>) -> Result<(), Error> {
+        let done = registry::change(&self.dirs.registry, |r| {
+            r.order = ids;
+            r.order.retain(|id| r.plugins.contains_key(id));
+            Ok(())
+        });
+        done.map_err(|e| io_error(&e))?;
+        self.load(self.on());
+        Ok(())
     }
 
     /// Whether the user is asked before it puts something into the Delete basket.

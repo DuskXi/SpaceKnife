@@ -9,7 +9,7 @@ use sk_core::plugins::address::{Address, Reach};
 use sk_core::plugins::advisories::Told;
 use sk_core::plugins::explain::{NoticeKind, notices};
 use sk_core::plugins::git::repository::Repository;
-use sk_core::plugins::manifest::{Host, Manifest, Permission, SettingKind, When};
+use sk_core::plugins::manifest::{Host, Manifest, Permission, Place, SettingKind, When};
 use sk_core::plugins::registry::Source;
 use sk_core::plugins::shelf::{Checked, Shelf};
 use sk_core::plugins::signed::{Keys, Paper};
@@ -21,17 +21,18 @@ use sk_protocol::EmptyResult;
 use sk_protocol::methods::{
     PluginAnswer, PluginAskBasket, PluginCatalogMethod, PluginCommandMethod, PluginContextMethod,
     PluginEnable, PluginEndpointMethod, PluginForgetKeys, PluginHideHome, PluginInspect,
-    PluginInstall, PluginKeysMethod, PluginListMethod, PluginLogMethod, PluginPermissionMethod,
-    PluginRequestsMethod, PluginRollback, PluginSecretMethod, PluginSeen, PluginSettingMethod,
-    PluginShow, PluginUninstall, PluginUnlock, PluginUpdatesMethod, PluginsChanged,
+    PluginInstall, PluginKeysMethod, PluginListMethod, PluginLogMethod, PluginOrderMethod,
+    PluginPermissionMethod, PluginPlaceMethod, PluginRequestsMethod, PluginRollback,
+    PluginSecretMethod, PluginSeen, PluginSettingMethod, PluginShow, PluginUninstall, PluginUnlock,
+    PluginUpdatesMethod, PluginsChanged,
 };
 use sk_protocol::plugins::{
     PluginAdvisory, PluginCatalog, PluginChange, PluginChangedFile, PluginCommand, PluginEndpoint,
     PluginEndpointResult, PluginFileChange, PluginInfo, PluginKeyPlace, PluginKeys, PluginLeft,
-    PluginList, PluginLog, PluginLogLine, PluginNotice, PluginNoticeKind, PluginOffer,
-    PluginPermission, PluginPreview, PluginReplaces, PluginRequest, PluginRequests, PluginSecret,
-    PluginSetting, PluginSettingKind, PluginSettingOption, PluginSource, PluginSourceKind,
-    PluginState, PluginUpdate, PluginWhen, PluginsEvent,
+    PluginList, PluginLog, PluginLogLine, PluginNotice, PluginNoticeKind, PluginOffer, PluginOpens,
+    PluginPermission, PluginPlace, PluginPlaceName, PluginPreview, PluginReplaces, PluginRequest,
+    PluginRequests, PluginSecret, PluginSetting, PluginSettingKind, PluginSettingOption,
+    PluginSource, PluginSourceKind, PluginState, PluginUpdate, PluginWhen, PluginsEvent,
 };
 
 use crate::app::{Config, Server};
@@ -222,6 +223,24 @@ fn describe(
                 },
             })
             .collect(),
+        places: m
+            .places()
+            .into_iter()
+            .map(|(place, c)| PluginPlace {
+                place: PluginPlaceName::from_str(place.as_str()).unwrap_or(PluginPlaceName::Title),
+                command: c.map_or_else(String::new, |c| c.id.clone()),
+                title: c.map_or_else(String::new, |c| c.title.shown()),
+                shown: true,
+                new: false,
+            })
+            .collect(),
+        opens: m
+            .page
+            .iter()
+            .flat_map(|p| &p.opens)
+            .filter_map(|o| PluginOpens::from_str(o.as_str()))
+            .collect(),
+        busy: false,
         hide_home: true,
         ask_basket: true,
         files: 0,
@@ -382,6 +401,9 @@ fn installed(plugins: &Plugins, p: &Installed) -> PluginInfo {
             secrets: Vec::new(),
             settings: Vec::new(),
             commands: Vec::new(),
+            places: Vec::new(),
+            opens: Vec::new(),
+            busy: false,
             hide_home: true,
             ask_basket: true,
             files: 0,
@@ -404,6 +426,9 @@ fn installed(plugins: &Plugins, p: &Installed) -> PluginInfo {
     }
     out.hide_home = r.hide_home;
     out.ask_basket = r.ask_basket;
+    for x in &mut out.places {
+        x.shown = !r.hidden.contains(x.place.as_str());
+    }
     out.enabled = r.enabled;
     out.installed_at = r.installed_at;
     out.advisories = told(&p.told);
@@ -510,6 +535,11 @@ fn preview(p: &Preview) -> PluginPreview {
         }
         plugin.hide_home = r.hide_home;
         plugin.ask_basket = r.ask_basket;
+        let new = &p.replaces.as_ref().unwrap().new_places;
+        for x in &mut plugin.places {
+            x.shown = !r.hidden.contains(x.place.as_str());
+            x.new = new.iter().any(|n| n.as_str() == x.place.as_str());
+        }
     }
     // the author's addresses, each with a tick of its own
     let before = goes_on.map(|r| &r.addresses);
@@ -550,6 +580,8 @@ fn preview(p: &Preview) -> PluginPreview {
                     more: c.more,
                 })
                 .collect(),
+            same_version: r.same_version,
+            same_files: r.same_files,
         }),
         problems: p.problems.clone(),
         versions: Vec::new(),
@@ -601,6 +633,7 @@ fn list(server: &Arc<Server>) -> PluginList {
             .iter()
             .map(|p| {
                 let mut out = installed(&server.plugins, p);
+                out.busy = server.plugin_host.busy(&p.id);
                 out.previous = server
                     .plugins
                     .previous(&p.id)
@@ -738,6 +771,15 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
     r.add::<PluginHideHome, _, _>(|call, p| {
         change(call, move |plugins| plugins.hide_home(&p.id, p.hide_home))
     });
+
+    r.add::<PluginPlaceMethod, _, _>(|call, p| {
+        change(call, move |plugins| {
+            let place = Place::parse(p.place.as_str()).unwrap_or(Place::Title);
+            plugins.show_in(&p.id, place, p.shown)
+        })
+    });
+
+    r.add::<PluginOrderMethod, _, _>(|call, p| change(call, move |plugins| plugins.order(p.ids)));
 
     r.add::<PluginAskBasket, _, _>(|call, p| {
         change(call, move |plugins| plugins.ask_basket(&p.id, p.ask))

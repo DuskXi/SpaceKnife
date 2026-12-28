@@ -134,6 +134,57 @@ pub struct Page {
     pub entry: String,
     /// an SVG or PNG file; "" for none
     pub icon: String,
+    /// where its page can be, the first unless the user chose another
+    pub opens: Vec<Opens>,
+}
+
+/// Where a plugin's page is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Opens {
+    /// the column at the right
+    Panel,
+    /// a tab of the window's main part
+    Tab,
+}
+
+impl Opens {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Opens::Panel => "panel",
+            Opens::Tab => "tab",
+        }
+    }
+}
+
+/// Where the program offers a plugin, besides the menus (docs/plugins.md, section 5.3). It draws
+/// all of them itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Place {
+    /// an icon in the title bar: every plugin with a page
+    Title,
+    /// a card on the start page
+    Start,
+    /// a button when a scan is done
+    ScanDone,
+    /// a button in the details of what is selected
+    Details,
+}
+
+impl Place {
+    pub const ALL: [Place; 4] = [Place::Title, Place::Start, Place::ScanDone, Place::Details];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Place::Title => "title",
+            Place::Start => "start",
+            Place::ScanDone => "scan-done",
+            Place::Details => "details",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Place> {
+        Place::ALL.into_iter().find(|p| p.as_str() == s)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -245,6 +296,8 @@ pub struct Command {
     pub id: String,
     pub title: Text,
     pub when: When,
+    /// where else it is offered; each place has one command of a plugin at most
+    pub places: Vec<Place>,
 }
 
 /// What an extension pack brings, as the files it names (the patterns are expanded).
@@ -366,6 +419,8 @@ struct RawPage {
     entry: String,
     #[serde(default)]
     icon: String,
+    #[serde(default)]
+    opens: Vec<String>,
 }
 
 type RawI18n = BTreeMap<String, BTreeMap<String, String>>;
@@ -450,6 +505,8 @@ struct RawCommand {
     title: String,
     #[serde(default)]
     when: String,
+    #[serde(default)]
+    places: Vec<String>,
     #[serde(default)]
     i18n: RawI18n,
 }
@@ -564,6 +621,25 @@ pub fn names_us(text: &str) -> bool {
         .flat_map(char::to_lowercase)
         .collect();
     plain.contains("spaceknife")
+}
+
+/// Where the page can be: named once each, the column when nothing is said.
+fn opens(c: &mut Checker, said: &[String]) -> Vec<Opens> {
+    let mut out = Vec::new();
+    for x in said {
+        let what = [Opens::Panel, Opens::Tab].into_iter();
+        match { what }.find(|o| o.as_str() == x) {
+            Some(o) if !out.contains(&o) => out.push(o),
+            _ => c.add(tr!(
+                "page.opens 的 {what} 不认识，或者写了两次（panel、tab）",
+                what = x.as_str()
+            )),
+        }
+    }
+    if out.is_empty() {
+        out.push(Opens::Panel);
+    }
+    out
 }
 
 struct Checker {
@@ -776,6 +852,16 @@ pub fn parse_version(text: &str) -> Option<Version> {
 }
 
 impl Manifest {
+    /// Where the program offers it, and with which command (None: it is just opened).
+    pub fn places(&self) -> Vec<(Place, Option<&Command>)> {
+        let title = self.page.as_ref().map(|_| (Place::Title, None));
+        let of = |p: Place| self.commands.iter().find(move |c| c.places.contains(&p));
+        let named = Place::ALL
+            .into_iter()
+            .filter_map(|p| Some((p, Some(of(p)?))));
+        title.into_iter().chain(named).collect()
+    }
+
     /// The manifest of a plugin's files.
     pub fn read(files: &Files) -> Result<Manifest, Refused> {
         let refuse = |p: String| Refused {
@@ -1054,6 +1140,7 @@ fn build(raw: RawManifest, files: &Files, c: &mut Checker) -> Manifest {
         } else {
             c.file(files, "page.icon", &p.icon, &[".svg", ".png"])
         },
+        opens: opens(c, &p.opens),
     });
     if let Some(p) = &page
         && files.get(&p.icon).is_some_and(|b| b.len() > 64 << 10)
@@ -1254,10 +1341,41 @@ fn build(raw: RawManifest, files: &Files, c: &mut Checker) -> Manifest {
                 When::Always
             }
         };
+        let mut places = Vec::new();
+        for p in &x.places {
+            // (the title bar has every plugin with a page, without being asked)
+            let Some(place) = Place::parse(p).filter(|p| *p != Place::Title) else {
+                c.add(tr!(
+                    "commands 的 {id}：places 的 {place} 不认识（start、scan-done、details）",
+                    id = x.id.as_str(),
+                    place = p.as_str()
+                ));
+                continue;
+            };
+            let fits = match place {
+                Place::Start => when == When::Always,
+                Place::ScanDone => when != When::Selection,
+                Place::Details => when == When::Selection,
+                Place::Title => false,
+            };
+            if !fits {
+                c.add(tr!(
+                    "commands 的 {id}：{place} 和 when 对不上（start 要 always，details 要 selection，scan-done 不能是 selection）",
+                    id = x.id.as_str(),
+                    place = p.as_str()
+                ));
+            }
+            let taken = |k: &Command| k.places.contains(&place);
+            if places.contains(&place) || commands.iter().any(taken) {
+                c.add(tr!("{place} 这个位置只能有一个命令", place = p.as_str()));
+            }
+            places.push(place);
+        }
         commands.push(Command {
             id: x.id.clone(),
             title,
             when,
+            places,
         });
     }
     for (what, n, max) in [

@@ -100,8 +100,9 @@ async function selectionHandOff(): Promise<{ path: string | null; folder: () => 
 /** Where the user is, as the backend's commands see it (palette.query, palette.check). */
 export function paletteContext(s: AppState = get()): PaletteContext {
   const tab = activeTab(s);
-  // the help and disk tabs are, to the backend's commands, tabs without a scan like the settings tab
-  return { tab: tab.kind === "help" || tab.kind === "machine" ? "settings" : tab.kind, scan_id: tab.scanId ?? null, view_id: focusedViewId(s), basket: basketCount(s) };
+  // the help, disk and plugin tabs are, to the backend's commands, tabs without a scan like the settings tab
+  const other = tab.kind === "help" || tab.kind === "machine" || tab.kind === "plugin";
+  return { tab: other ? "settings" : (tab.kind as PaletteContext["tab"]), scan_id: tab.scanId ?? null, view_id: focusedViewId(s), basket: basketCount(s) };
 }
 
 /** The command a key runs through the palette's rules (runShortcut), or null: F5 / Shift+F5 / Ctrl+S,

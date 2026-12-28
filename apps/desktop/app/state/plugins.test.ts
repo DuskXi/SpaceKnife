@@ -13,6 +13,7 @@ vi.mock("@/state/actions", () => ({
     return asked.answers[method] ?? { plugins: [] };
   }),
   viewCall: vi.fn(async (...a: unknown[]) => void asked.went.push(a)),
+  dropTab: vi.fn(),
   activate: vi.fn((id: string) => void asked.went.push(["activate", id])),
   openPluginScan: vi.fn(async (...a: unknown[]) => void asked.went.push(["tab", ...a])),
   dropPluginScan: vi.fn((id: string) => void asked.went.push(["untab", id])),
@@ -23,7 +24,7 @@ import { answerPlugin, closePlugin, lookAtQuestion, makeView, onPluginAsk, onPlu
 import { get, set } from "./store";
 
 const source = { kind: "file" as const, url: "", path: "", tag: "", commit: "", verified: false, via: "" };
-const open = (id = "lenny.a") => openPlugin({ id, name: id, icon: "", source, advisories: [] });
+const open = (id = "lenny.a") => openPlugin({ id, name: id, icon: "", source, advisories: [], opens: ["panel"] });
 const place = { x: 1, y: 2, width: 300, height: 400 };
 const make = () => makeView(place, "#ffffff");
 const tell = (e: Partial<PluginViewEvent>) => onPluginView({ view: "v1", plugin: "lenny.a", news: "ready", detail: "", ...e });
@@ -237,7 +238,7 @@ describe("what the open plugin asks of the window", () => {
   });
 
   it("runs a command after the page is up, when it wasn't", async () => {
-    asked.answers["plugin.list"] = { plugins: [{ id: "lenny.a", name: "A", icon: "", source, code: true }] };
+    asked.answers["plugin.list"] = { plugins: [{ id: "lenny.a", name: "A", icon: "", source, code: true, opens: ["panel"] }] };
     void runPluginCommand("lenny.a", "go");
     await settle();
     void make();

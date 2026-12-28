@@ -56,6 +56,57 @@ fn the_example_in_the_design_reads() {
     assert_eq!(m.contents.insights, ["rules/a.toml"]);
     assert!(m.has_code());
     assert_eq!(m.secrets[0].endpoint, "model");
+    assert_eq!(m.page.as_ref().unwrap().opens, [Opens::Panel, Opens::Tab]);
+    assert_eq!(m.places()[1].0, Place::ScanDone);
+}
+
+#[test]
+fn where_it_is_offered() {
+    let command = |id: &str, when: &str, places: &str| {
+        format!(
+            "[[commands]]\nid = \"{id}\"\ntitle = \"看看\"\nwhen = \"{when}\"\nplaces = [{places}]\n"
+        )
+    };
+    let m = with(PAGE).unwrap();
+    assert_eq!(m.page.as_ref().unwrap().opens, [Opens::Panel]);
+    assert_eq!(m.places().len(), 1); // the title bar, without asking
+
+    let all = PAGE.to_owned()
+        + "opens = [\"tab\"]\n"
+        + &command("a", "always", "\"start\", \"scan-done\"")
+        + &command("b", "selection", "\"details\"");
+    let m = with(&all).unwrap();
+    assert_eq!(m.page.as_ref().unwrap().opens, [Opens::Tab]);
+    let places = m.places();
+    let said: Vec<_> = places
+        .iter()
+        .map(|(p, c)| (p.as_str(), c.map_or("", |c| c.id.as_str())))
+        .collect();
+    let want = [
+        ("title", ""),
+        ("start", "a"),
+        ("scan-done", "a"),
+        ("details", "b"),
+    ];
+    assert_eq!(said, want);
+
+    for (bad, why) in [
+        (command("a", "always", "\"title\""), "title"),
+        (command("a", "always", "\"toolbar\""), "toolbar"),
+        (command("a", "scan", "\"start\""), "对不上"),
+        (command("a", "scan", "\"details\""), "对不上"),
+        (command("a", "selection", "\"scan-done\""), "对不上"),
+        (command("a", "always", "\"start\", \"start\""), "只能有一个"),
+        (
+            command("a", "always", "\"start\"") + &command("b", "always", "\"start\""),
+            "只能有一个",
+        ),
+        ("opens = [\"window\"]\n".to_owned(), "window"),
+        ("opens = [\"tab\", \"tab\"]\n".to_owned(), "两次"),
+    ] {
+        let said = with(&(PAGE.to_owned() + &bad)).unwrap_err().problems;
+        assert!(said.len() == 1 && said[0].contains(why), "{bad}: {said:?}");
+    }
 }
 
 #[test]

@@ -101,6 +101,9 @@ pub struct Record {
     /// the program asks the user before it puts something into the Delete basket
     #[serde(default = "yes")]
     pub ask_basket: bool,
+    /// places where the user doesn't want to see it ([`super::manifest::Place`])
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub hidden: BTreeSet<String>,
     /// the author's addresses the user ticked, by the endpoint's id; one that isn't here is not used
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub addresses: BTreeMap<String, bool>,
@@ -168,6 +171,9 @@ pub struct Registry {
     /// uninstalled ones whose data the user kept, by id
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub left: BTreeMap<String, Left>,
+    /// the order the user put the plugins in, by id; those that aren't here come after, by id
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub order: Vec<String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -179,6 +185,7 @@ impl Default for Registry {
             plugins: BTreeMap::new(),
             previous: BTreeMap::new(),
             left: BTreeMap::new(),
+            order: Vec::new(),
             extra: Map::new(),
         }
     }
@@ -319,6 +326,7 @@ mod tests {
             permissions: BTreeMap::from([("net".into(), false)]),
             hide_home: true,
             ask_basket: true,
+            hidden: BTreeSet::new(),
             installed_at: 1,
             enabled_at: 2,
             endpoints: BTreeMap::new(),

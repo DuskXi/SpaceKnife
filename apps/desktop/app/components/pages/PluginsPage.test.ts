@@ -53,6 +53,9 @@ const plugin = (p: Partial<PluginInfo> = {}): PluginInfo => ({
   secrets: [],
   settings: [],
   commands: [],
+  places: [],
+  opens: ["panel"],
+  busy: false,
   hide_home: true,
   ask_basket: true,
   files: 2,
@@ -131,7 +134,7 @@ describe("PluginsPage", () => {
   it("asks about the data of one that may be another author's, and not to hand it over by default", async () => {
     const w = await page(list([plugin()]));
     const source = plugin().source;
-    sent.answers["plugin.inspect"] = preview({ replaces: { version: "0.9.0", source, left: false, same_source: false, ask_data: true, changes: [] } });
+    sent.answers["plugin.inspect"] = preview({ replaces: { version: "0.9.0", source, left: false, same_source: false, ask_data: true, changes: [], same_version: false, same_files: false } });
     await button(w, "选文件").trigger("click");
     await flushPromises();
     const boxes = w.find('[role="dialog"]').findAll('input[type="checkbox"]');
@@ -149,7 +152,7 @@ describe("PluginsPage", () => {
     expect(last()).toEqual(["plugin.uninstall", { id: "lenny.page", keep_data: false }]);
 
     const source = plugin().source;
-    sent.answers["plugin.inspect"] = preview({ replaces: { version: "0.9.0", source, left: true, same_source: false, ask_data: true, changes: [] } });
+    sent.answers["plugin.inspect"] = preview({ replaces: { version: "0.9.0", source, left: true, same_source: false, ask_data: true, changes: [], same_version: false, same_files: false } });
     await button(w, "选文件").trigger("click");
     await flushPromises();
     const dialog = w.find('[role="dialog"]').text();
@@ -257,7 +260,7 @@ describe("PluginsPage", () => {
     expect(sent.calls.some(([m]) => m === "plugin.inspect")).toBe(false);
 
     const asks = plugin().permissions.map((x) => ({ ...x, allowed: x.name === "net" }));
-    const replaces = { version: "1.0.0", source: old.source, left: false, same_source: true, ask_data: false, changes: [{ text: "多要了权限：联网", more: true }, { text: "导出模板改了", more: false }] };
+    const replaces = { version: "1.0.0", source: old.source, left: false, same_source: true, ask_data: false, changes: [{ text: "多要了权限：联网", more: true }, { text: "导出模板改了", more: false }], same_version: false, same_files: false };
     sent.answers["plugin.inspect"] = preview({ plugin: plugin({ version: "1.1.0", source: repo("v1.1.0", "bb"), permissions: asks, hide_home: false }), replaces });
     await button(w, "看看有什么不同").trigger("click");
     await flushPromises();

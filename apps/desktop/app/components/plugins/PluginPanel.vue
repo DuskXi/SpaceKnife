@@ -1,4 +1,4 @@
-<!-- The panel of the open plugin, at the right of the window: the title bar is the program's (which
+<!-- The page of the open plugin, at the right of the window or in a tab of its own: the title bar is the program's (which
      plugin it is, where it comes from, stop and close), the rest is the place of the plugin's own
      web view, which the shell lays over it (docs/plugins.md, section 2.1). -->
 <script setup lang="ts">
@@ -6,12 +6,13 @@ import { computed, onMounted, onScopeDispose, ref, watch } from "vue";
 
 import PluginAdvisories from "@/components/plugins/PluginAdvisories.vue";
 import ColumnResizer from "@/components/shell/ColumnResizer.vue";
+import PluginIcon from "@/components/plugins/PluginIcon.vue";
 import Icon from "@/components/ui/Icon.vue";
 import { covered } from "@/lib/floats";
 import { t } from "@/lib/i18n";
 import { sourceBadge, unread } from "@/lib/plugins";
 import { columnWidth } from "@/lib/scanPage";
-import { closePlugin, hidePlugin, lookAtQuestion, makeView, pluginSeen, reopenPlugin, savePluginFile, switchOffPlugin, unlockKeys } from "@/state/plugins";
+import { closePlugin, hidePlugin, lookAtQuestion, makeView, movePlugin, pluginInSight, pluginSeen, reopenPlugin, savePluginFile, switchOffPlugin, unlockKeys } from "@/state/plugins";
 import { useApp } from "@/state/store";
 
 const plugin = useApp((s) => s.plugin);
@@ -21,7 +22,8 @@ watch(
   () => plugin.value?.unlock,
   (u) => u || (passphrase.value = ""),
 );
-const shown = computed(() => !!plugin.value && !plugin.value.hidden);
+const shown = useApp((s) => pluginInSight(s));
+const inTab = computed(() => plugin.value?.at === "tab");
 const place = ref<HTMLElement | null>(null);
 
 const hex = (rgb: string): string => {
@@ -79,24 +81,26 @@ onScopeDispose(() => {
   window.removeEventListener("focusin", follow);
   window.removeEventListener("focusout", later);
 });
-watch([plugin, shown, width], later, { flush: "post" });
+watch([plugin, shown, width, inTab], later, { flush: "post" });
 
 const focusView = () => window.sk.plugins?.focus(true);
 </script>
 
 <template>
-  <div v-if="plugin" v-show="shown" class="plugin-column" :style="columnWidth(width)">
-    <ColumnResizer />
+  <div v-if="plugin" v-show="shown" :class="['plugin-column', { 'in-tab': inTab }]" :style="inTab ? undefined : columnWidth(width)">
+    <ColumnResizer v-if="!inTab" />
     <aside class="inspector plugin-panel" :aria-label="t('插件「{name}」', { name: plugin.name })">
       <div class="inspector-head">
         <div class="plugin-title">
-          <img v-if="plugin.icon" class="plugin-icon" :src="plugin.icon" alt="" />
-          <Icon v-else class="plugin-icon" name="plugin" :size="16" />
+          <PluginIcon :icon="plugin.icon" />
           <span class="plugin-name">{{ plugin.name }}</span>
           <span :class="['set-badge', { warn: plugin.source !== 'official' }]">{{ t("插件 · {source}", { source: sourceBadge(plugin.source) }) }}</span>
         </div>
         <div class="inspector-tools">
-          <button class="icon-btn small" :aria-label="t('显示详情栏，插件继续运行')" :title="t('显示详情栏，插件继续运行')" @click="hidePlugin(true)">
+          <button v-if="plugin.opens.length > 1" class="icon-btn small" :aria-label="inTab ? t('放到右侧的面板里') : t('在标签页里打开')" :title="inTab ? t('放到右侧的面板里') : t('在标签页里打开')" @click="movePlugin(inTab ? 'panel' : 'tab')">
+            <Icon :name="inTab ? 'sidebar' : 'windowMaximize'" />
+          </button>
+          <button v-if="!inTab" class="icon-btn small" :aria-label="t('显示详情栏，插件继续运行')" :title="t('显示详情栏，插件继续运行')" @click="hidePlugin(true)">
             <Icon name="sidebar" />
           </button>
           <button class="icon-btn small" :aria-label="t('关闭插件')" :title="t('关闭插件')" @click="closePlugin()">

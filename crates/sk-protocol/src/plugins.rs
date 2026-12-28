@@ -245,6 +245,44 @@ pub struct PluginCommand {
     pub when: PluginWhen,
 }
 
+str_enum! {
+    /// Where the program offers a plugin besides the menus (docs/plugins.md, section 5.3).
+    pub enum PluginPlaceName {
+        /// an icon in the title bar
+        Title = "title",
+        /// a card on the start page
+        Start = "start",
+        /// a button when a scan is done
+        ScanDone = "scan-done",
+        /// a button in the details of what is selected
+        Details = "details",
+    }
+}
+
+str_enum! {
+    /// Where its page is shown.
+    pub enum PluginOpens {
+        /// the column at the right
+        Panel = "panel",
+        /// a tab of the window's main part
+        Tab = "tab",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginPlace {
+    pub place: PluginPlaceName,
+    /// The command that is run there; "": it is just opened
+    pub command: String,
+    /// Its title
+    pub title: String,
+    /// The user wants to see it there
+    pub shown: bool,
+    /// The installed one is not offered there
+    #[serde(default)]
+    pub new: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PluginInfo {
     pub id: String,
@@ -268,6 +306,13 @@ pub struct PluginInfo {
     pub secrets: Vec<PluginSecret>,
     pub settings: Vec<PluginSetting>,
     pub commands: Vec<PluginCommand>,
+    /// Where else it is offered
+    pub places: Vec<PluginPlace>,
+    /// Where its page can be, the first unless the user chose another
+    pub opens: Vec<PluginOpens>,
+    /// Its page is doing something now: to open another plugin ends that
+    #[serde(default)]
+    pub busy: bool,
     /// Paths are given to it with the user's folder as `~`
     pub hide_home: bool,
     /// The user is asked before it puts something into the Delete basket
@@ -433,6 +478,11 @@ pub struct PluginReplaces {
     /// What is otherwise than in the installed one
     #[serde(default)]
     pub changes: Vec<PluginChange>,
+    /// The same version as the installed one; and the same files
+    #[serde(default)]
+    pub same_version: bool,
+    #[serde(default)]
+    pub same_files: bool,
 }
 
 /// A plugin that was looked at; `plugin.install` installs exactly this.
@@ -536,6 +586,33 @@ impl Validate for PluginPermissionParams {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct PluginPlaceParams {
+    pub id: String,
+    pub place: PluginPlaceName,
+    pub shown: bool,
+}
+
+impl Validate for PluginPlaceParams {
+    fn validate(&self) -> ValidationResult {
+        v::str_len("id", &self.id, 1, 60)
+    }
+}
+
+/// The plugins' ids in the order the user wants them, everywhere they are listed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginOrderParams {
+    pub ids: Vec<String>,
+}
+
+impl Validate for PluginOrderParams {
+    fn validate(&self) -> ValidationResult {
+        v::list_len("ids", &self.ids, 0, 1000)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct PluginAskBasketParams {
     pub id: String,
     pub ask: bool,
@@ -612,7 +689,8 @@ str_enum! {
         /// it has not answered for a while / it answers again
         Silent = "silent",
         Answers = "answers",
-        /// a key of the window's pressed in it: `palette` (Ctrl+K), `leave` (F6, Escape)
+        /// a key of the window's pressed in it: `palette` (Ctrl+K), `leave` (F6, Escape), and for
+        /// its own tab `close` (Ctrl+W), `next` and `previous` (Ctrl+Tab)
         Key = "key",
         /// it is gone: `closed`, `crashed`, `memory`, `flood`, `hung`, `failed`
         Ended = "ended",

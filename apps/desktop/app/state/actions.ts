@@ -38,7 +38,7 @@ import type { InstallHow } from "@/shared/install";
 import { isThemeSetting, type ThemeSetting } from "@/shared/theme";
 import { getLang, setLang, t } from "@/lib/i18n";
 import { applyAccent, applyTheme } from "@/lib/theme";
-import { loadPluginCommands, onPluginAsk, onPluginView } from "@/state/plugins";
+import { closePlugin, loadPluginCommands, onPluginAsk, onPluginView } from "@/state/plugins";
 
 let rpc: Rpc | null = null;
 let backendInfo: BackendInfo | null = null;
@@ -236,7 +236,7 @@ async function applyUpdate(viewId: string, upd: ViewUpdate): Promise<void> {
 
 export function defaultViewport(): { width: number; height: number; dpr: number } {
   const { plugin } = get();
-  const inspector = get().inspectorHidden && !(plugin && !plugin.hidden) ? 0 : get().inspectorWidth;
+  const inspector = get().inspectorHidden && !(plugin?.at === "panel" && !plugin.hidden) ? 0 : get().inspectorWidth;
   return {
     width: Math.max(200, window.innerWidth - inspector),
     height: Math.max(200, window.innerHeight - 40 - 48 - 28),
@@ -735,6 +735,7 @@ function fixedTitle(tab: Tab): string | null {
   if (tab.kind === "settings") return t("设置");
   if (tab.kind === "help") return t("帮助");
   if (tab.kind === "machine") return t("本机磁盘");
+  if (tab.kind === "plugin") return get().plugin?.name ?? null;
   return null;
 }
 
@@ -820,6 +821,8 @@ function onScanStatus(status: ScanStatus): void {
   const before = get().scans[status.scan_id]?.state;
   set((s) => ({ scans: { ...s.scans, [status.scan_id]: status } }));
   const finished = status.state === "done" && (before === "scanning" || before === "queued");
+  // what the plugins offer to do with it now; one that a plugin started has an owner already
+  if (finished && get().tabs.some((x) => x.scanId === status.scan_id && (!x.plugin || x.mine))) set({ scanDone: status.scan_id });
   const tab = finished ? get().tabs.find((x) => x.plugin && x.scanId === status.scan_id && x.id !== get().active) : undefined;
   if (tab) toast(t("插件「{name}」扫完了「{title}」，在后面的标签里", { name: tab.plugin!, title: tab.title }), 4000);
   if (finished) compareWhenDone(status.scan_id); // 「与现在对比」 from the start page (UI-W6-01)
@@ -831,13 +834,23 @@ export async function closeTab(id: string): Promise<void> {
   const idx = s.tabs.findIndex((t) => t.id === id);
   const tab = s.tabs[idx];
   if (!tab) return;
+  if (tab.kind === "plugin") return closePlugin();
+  dropTab(id);
+  releaseTab(tab); // closing a scanning tab stops that scan (UI-W2-51)
+}
+
+/** A tab goes; if it was on the screen, `then` comes up, or the next one. */
+export function dropTab(id: string, then = ""): void {
+  const s = get();
+  const idx = s.tabs.findIndex((t) => t.id === id);
+  if (idx < 0) return;
   let tabs = s.tabs.filter((t) => t.id !== id);
   if (!tabs.length) tabs = [{ id: newTabId(), kind: "start", viewIds: [], focusedPane: 0, title: t("新扫描") }];
-  const active = s.active === id ? tabs[Math.min(idx, tabs.length - 1)]!.id : s.active;
+  const next = tabs.find((t) => t.id === then) ?? tabs[Math.min(idx, tabs.length - 1)]!;
+  const active = s.active === id ? next.id : s.active;
   const startForms = { ...s.startForms };
   delete startForms[id];
   set({ tabs, active, startForms });
-  releaseTab(tab); // closing a scanning tab stops that scan (UI-W2-51)
 }
 
 export function activate(id: string): void {
