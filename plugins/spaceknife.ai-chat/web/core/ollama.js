@@ -95,7 +95,7 @@ export async function cold(endpoint, model, context, { signal } = {}) {
   const m = here(await loaded(endpoint, { signal }), model);
   return !m || (!!context && !!m.context && m.context !== context);
 }
-const here = (list, model) => list.find((x) => x.id === model || x.id === `${model}:latest`);
+export const here = (list, model) => list.find((x) => x.id === model || x.id === `${model}:latest`);
 
 /** How much of a loaded model is on the GPU, 0 to 1; null when it isn't loaded. */
 export async function onGpu(endpoint, model, { signal } = {}) {
@@ -160,7 +160,7 @@ export function toWire(system, messages, by) {
   return out;
 }
 
-export async function chat({ endpoint, model, system, messages, tools, options, context, answer, quirks, signal, changed }) {
+export async function chat({ endpoint, model, system, messages, tools, options, context, answer, quirks, signal, changed, format }) {
   let r;
   for (;;) {
     const body = {
@@ -177,6 +177,7 @@ export async function chat({ endpoint, model, system, messages, tools, options, 
     if (options.temperature != null) body.options.temperature = options.temperature;
     if (options.think !== "" && options.think != null && !quirks.no_think) body.think = options.think;
     if (options.keep) body.keep_alive = options.keep;
+    if (format) body.format = format.schema;
     if (options.most) body.options.num_predict = options.most;
     if (tools.length) body.tools = tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.input_schema } }));
     try {
@@ -221,6 +222,9 @@ export async function chat({ endpoint, model, system, messages, tools, options, 
     cached: last?.prompt_eval_cached_count ?? null,
     speed: last?.eval_count && last?.eval_duration ? (last.eval_count * 1e9) / last.eval_duration : null,
     load: last?.load_duration ? last.load_duration / 1e6 : null,
+    // how long it read and wrote, in milliseconds
+    readMs: last?.prompt_eval_duration ? last.prompt_eval_duration / 1e6 : null,
+    writeMs: last?.eval_duration ? last.eval_duration / 1e6 : null,
   };
   answer.stop = calls ? "tools" : !last ? "cut" : last.done_reason === "length" ? "length" : "end";
 }

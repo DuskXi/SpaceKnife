@@ -107,7 +107,16 @@ export function parseArgs(raw) {
   try {
     const v = JSON.parse(text);
     if (v && typeof v === "object" && !Array.isArray(v)) return { args: v };
+    if (typeof v === "string" && v !== raw) return parseArgs(v); // (packed once more)
   } catch {}
+  // words or a fence around it, a comma too many
+  const [from, to] = [text.indexOf("{"), text.lastIndexOf("}")];
+  if (from >= 0 && to > from) {
+    try {
+      const v = JSON.parse(text.slice(from, to + 1).replace(/,(\s*[}\]])/g, "$1"));
+      if (v && typeof v === "object") return { args: v };
+    } catch {}
+  }
   return { args: {}, bad: text.slice(0, 2000) };
 }
 

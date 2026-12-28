@@ -16,6 +16,7 @@ import { Markdown, opinion, sign } from "./markdown.js";
 import { explain, whoSaid } from "./problems.js";
 import { quoteTags } from "./quotes.js";
 import { traced } from "./trace.js";
+import { nowOf, stepsOf, stepsView } from "./usage.js";
 
 /** Longest tool result shown at once. */
 const SHOWN = 20_000;
@@ -114,6 +115,16 @@ export class Log {
     this.follow();
   }
 
+  /** Something moved, though no message changed. */
+  tick() {
+    const last = this.chat?.messages.findLast((m) => m.role === "assistant");
+    // (only at the step that goes on)
+    if (this.ticked && this.ticked !== last?.id) this.views?.get(this.ticked)?.tick?.(null);
+    this.ticked = last?.id;
+    this.views?.get(last?.id)?.tick?.(nowOf(this.chat.live));
+    this.follow();
+  }
+
   follow() {
     if (this.stuck) this.element.scrollTop = this.element.scrollHeight;
   }
@@ -172,7 +183,7 @@ export class Log {
     const from = messages.slice(0, messages.indexOf(last)).findLastIndex((m) => m.role === "user");
     const all = messages.slice(from + 1, messages.indexOf(last) + 1).filter((m) => m.role === "assistant");
     const sum = (k) => all.reduce((n, m) => n + (m.usage?.[k] ?? 0), 0);
-    return { last, output: sum("output"), input: sum("input"), speed: last.usage?.speed ?? null, cost: sumOf(all.map((m) => m.cost)), usage: all, unsure: all.flatMap((m) => m.unsure ?? []) };
+    return { last, output: sum("output"), input: sum("input"), cost: sumOf(all.map((m) => m.cost)), usage: all, unsure: all.flatMap((m) => m.unsure ?? []) };
   }
 }
 
@@ -245,7 +256,9 @@ class Answer {
     this.body = h("div", { class: "parts" });
     this.under = h("div");
     this.foot = h("div", { class: "foot" });
-    this.element = h("article", { class: "answer", "aria-label": m.by.model || t("回答") }, this.body, this.under, this.foot);
+    // what goes on right now: it changes all the time, so it is not read out
+    this.now = h("p", { class: "live muted small", hidden: true, "aria-live": "off" });
+    this.element = h("article", { class: "answer", "aria-label": m.by.model || t("回答") }, this.body, this.under, this.now, this.foot);
     /** what stands for each part */
     this.parts = [];
   }
@@ -268,16 +281,25 @@ class Answer {
     this.element.classList.toggle("going", going);
   }
 
+  /** The numbers that move while it comes; null: nothing does any more. */
+  tick(now) {
+    const words = this.m.loading || this.m.waiting ? "" : (now?.words ?? "");
+    if (this.now.textContent !== words) this.now.textContent = words;
+    this.now.hidden = !words;
+    const last = this.parts.at(-1);
+    if (last?.type === "thinking") last.pace(now?.speed ?? "");
+  }
+
   /** `turn`: this is the last answer to its question; `latest`: the last in the conversation. */
   end(turn, latest) {
     const { m, log } = this;
     const busy = latest && log.busy();
-    const key = JSON.stringify([!!turn, latest, busy, m.stop, m.error, m.waiting, m.loading, m.left, m.partly, m.parts.length > 0, turn?.output, turn?.cost, turn?.unsure]);
+    const key = JSON.stringify([!!turn, latest, busy, m.stop, m.error, m.waiting, m.loading, m.left, m.partly, m.parts.length > 0, turn?.output, turn?.cost, turn?.unsure, this.told]);
     if (key === this.key) return;
     this.key = key;
     const kids = [];
     if (m.waiting) kids.push(h("p", { class: "muted small", role: "status" }, t("对方太忙，{n} 秒后再试…", { n: Math.max(1, Math.round((m.waiting.until - Date.now()) / 1000)) })));
-    else if (busy && m.stop === "" && !m.parts.length) kids.push(h("p", { class: "wait", role: "status" }, h("span", { class: "dots", "aria-hidden": "true" }), m.loading ? t("Ollama 在载入模型。大的模型第一次要一两分钟，载入以后就快了…") : t("等模型回答…")));
+    else if (busy && m.stop === "" && !m.parts.length) kids.push(h("p", { class: "wait", role: "status" }, h("span", { class: "dots", "aria-hidden": "true" }), m.loading ? t("Ollama 在载入模型。大的模型第一次要一两分钟，载入以后就快了…") : ""));
     if (m.error) kids.push(this.problem(m.error, latest && !busy));
     else if (m.stop === "cut" && !busy) kids.push(this.problem({ kind: m.parts.length ? "cut" : "unanswered" }, latest));
     else if (m.stop === "stopped") kids.push(h("p", { class: "muted small" }, t("你停下了它")));
@@ -292,8 +314,11 @@ class Answer {
     const said = new Map((turn?.unsure ?? []).toSorted((a, b) => rank(a) - rank(b)).map((u) => [opinion(u), u]));
     for (const [words, u] of said) kids.push(h("p", { class: "muted small unsure-note" }, sign(u), " ", words, t("。删之前自己看一眼。")));
     if (turn && !busy && m.stop && (turn.output || m.parts.length)) {
-      const words = [m.by.model, turn.output ? t("{n} 词元", { n: count(turn.output) }) : null, turn.speed ? t("每秒 {n} 词元", { n: turn.speed < 10 ? turn.speed.toFixed(1) : Math.round(turn.speed) }) : null].filter(Boolean);
-      kids.push(h("div", { class: "end" }, h("span", { class: "muted small" }, words.join(" · "), turn.cost && [words.length > 0 && " · ", h("span", { class: "cost", tabindex: "0", title: this.why(turn) }, costWords(turn.cost))]), latest && !m.error && iconButton("refresh", t("重新回答"), () => log.on.again())));
+      const steps = stepsOf(turn.usage);
+      const { words, rows } = steps;
+      const text = [m.by.model, ...words].join(" · ");
+      kids.push(h("div", { class: "end" }, h("span", { class: "muted small" }, rows.length ? h("button", { type: "button", class: "took", title: t("看每一步"), "aria-expanded": String(!!this.told), onclick: () => ((this.told = !this.told), this.end(turn, latest), this.foot.querySelector(".took")?.focus()) }, text) : text, turn.cost && [text && " · ", h("span", { class: "cost", tabindex: "0", title: this.why(turn) }, costWords(turn.cost))]), latest && !m.error && iconButton("refresh", t("重新回答"), () => log.on.again())));
+      if (this.told && rows.length) kids.push(stepsView(steps));
     }
     fill(this.foot, kids);
   }
@@ -354,10 +379,15 @@ class Thinking {
   constructor() {
     this.text = h("div", { class: "plain" });
     this.head = h("span", { class: "what" });
-    this.element = h("details", { class: "thinking" }, h("summary", null, icon("thought", 14), this.head), this.text);
+    this.speed = h("span", { class: "speed", "aria-live": "off" });
+    this.element = h("details", { class: "thinking" }, h("summary", null, icon("thought", 14), this.head, this.speed), this.text);
+  }
+  pace(words) {
+    if (this.speed.textContent !== words) this.speed.textContent = words;
   }
   update(p, going) {
     this.head.textContent = going ? t("正在想…") : t("想的过程");
+    if (!going) this.pace("");
     const text = straight(p.text);
     if (text !== this.text.textContent) this.text.textContent = text;
     this.element.hidden = !p.text && !going;

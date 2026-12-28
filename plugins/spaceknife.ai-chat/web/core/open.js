@@ -20,12 +20,11 @@ const CLOSED = /选中|这一?[项件]|这个(?!盘|磁盘|硬盘|电脑|文件�
 /** Whether a question is an open one, by its words. */
 export const isOpen = (m) => !m.quotes?.items.length && m.text.length < 600 && OPEN.some((x) => x.test(m.text)) && !CLOSED.test(m.text);
 
-/** The language a text is in, as far as its letters tell, with names of groups for an example; null: as
- *  the user writes. */
+/** The language a text is in, as far as its letters tell; null: as the user writes. */
 const LANGUAGES = [
-  [/[\u3040-\u30ff]/, "Japanese", `「AI画像」「仮想マシン」「動画」「開発」`],
-  [/[\uac00-\ud7af]/, "Korean", `「AI 이미지」「가상 머신」「동영상」「개발」`],
-  [/[\u3400-\u9fff]/, "Chinese", `「AI 绘图」「WSL 和 Docker」「天文摄影」「视频」「开发项目」`],
+  [/[\u3040-\u30ff]/, "Japanese"],
+  [/[\uac00-\ud7af]/, "Korean"],
+  [/[\u3400-\u9fff]/, "Chinese"],
 ];
 const tongue = (text) => LANGUAGES.find(([letters]) => letters.test(text)) ?? null;
 
@@ -35,15 +34,14 @@ export const inOtherLetters = (question, words) => {
   return of && words.length > 0 && !words.some((w) => of[0].test(w)) ? of[1] : null;
 };
 
-const purpose = (question) => `groups the space by PURPOSE: what things are for, not where they lie. Name the groups after what you found, for example ${tongue(question)?.[2] ?? '"AI images", "WSL and Docker", "Astrophotography", "Videos", "Development"'}. Write every title and name in a chart in ${tongue(question)?.[1] ?? "the language of the user's message"}. Take large mixed folders apart, and put together what belongs together from different places. Each group is one \`total\` with a \`name\` and all its \`paths\`; \`rest_of\` shows what is left; mark strip, tree or flow. Never the folders as they are: the map beside the chat already shows those by size, so that tells the user nothing new`;
-
+const purpose = (question) => `groups the space by PURPOSE: what things are for, not where they lie. Take large mixed folders apart, and put together what belongs together from different places: one \`total\` for each group, with a \`name\` and all its \`paths\`, and \`rest_of\` for what is left, as strip, tree or flow. The map beside the chat shows the folders by size already. Write every title and name in ${tongue(question)?.[1] ?? "the language of the user's message"}`;
 const tagged = (text) => `<how_to_answer>\n${text}\n</how_to_answer>`;
 
 /** What goes along with an open question. `drives`: whether the model can see how full a drive is. */
 export const howTo = (question, drives) =>
   tagged(`SpaceKnife adds this: the question is an open one, so answer it with a set of charts, and draw them before you write.
 1. Look around first (several lookups at once): go into the largest folders until you know what the big things in them are for.
-2. Call \`${DESIGN}\` once, with 2 to 4 panels, each with a short title. The first ${purpose(question)}. The others each answer another question: how old it is or when it piled up (histogram of ages, calendar), what could be cleaned up and what would be left (${drives ? "capacity for a whole drive, waterfall for a folder" : "waterfall"}, with cleanup), the largest single files (bars).
+2. Call \`${DESIGN}\` once, with 2 to 4 panels, each with a short title. The first ${purpose(question)}. The others each answer another question: how old it is or when it piled up (histogram of ages, calendar), what could be cleaned up and what would be left (${drives ? "drive for a whole drive, waterfall for a folder" : "waterfall"}, with cleanup), the largest single files (bars).
 3. Then write. No table or list of what the charts show: say what it means and what stands out. A table only for advice: what to do, and what it costs the user.
 If nothing has been scanned yet, scan first or say so.`);
 

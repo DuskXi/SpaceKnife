@@ -7,6 +7,8 @@ import { Menu } from "./menu.js";
 import { added, NONE, without } from "../core/quotes.js";
 import { fill, h, icon, ring, visible } from "./dom.js";
 import { quoteTags } from "./quotes.js";
+import { toolName } from "./tools.js";
+import { partsView } from "./usage.js";
 
 export class Composer {
   /** @param on `send(text, view, quotes)`, `stop()`, `reveal(path, scan)`, `models()`: what the model button offers (menu.js),
@@ -27,7 +29,11 @@ export class Composer {
     this.quoted = h("div", { class: "quoted" });
     this.spot = h("div", { class: "place-row" });
     this.model = h("button", { type: "button", class: "model", title: t("换模型") });
-    this.meter = h("span", { class: "meter" });
+    this.number = h("span", { class: "num" });
+    this.circle = h("span", { class: "circle", "aria-hidden": "true" });
+    this.made = h("div", { class: "made", hidden: true, role: "region", "aria-label": t("上下文里都是什么") });
+    this.gauge = h("button", { type: "button", class: "gauge", hidden: true, "aria-expanded": "false", onclick: () => ((this.made.hidden = !this.made.hidden), this.usage(this.used, this.cost, this.busy)) }, this.number, this.circle);
+    this.meter = h("span", { class: "meter" }, this.gauge);
     this.go = h("span");
     this.notices = h("div", { class: "notices", role: "status" });
     const row = h("div", { class: "row" }, this.model, this.meter, this.go);
@@ -39,7 +45,7 @@ export class Composer {
       this.box.focus();
     });
     this.menu = new Menu(this.model, () => on.models());
-    this.element = h("form", { class: "composer", onsubmit: (e) => e.preventDefault() }, this.notices, this.card, this.menu.element);
+    this.element = h("form", { class: "composer", onsubmit: (e) => e.preventDefault() }, this.notices, this.made, this.card, this.menu.element);
     this.view = null;
     this.quotes = NONE;
     this.listed = false;
@@ -124,16 +130,34 @@ export class Composer {
     );
   }
 
+  /** How full the context is: the ring, and what fills it, while it is open. Changed in place, several
+   *  times a second while an answer comes. Returns the part that is full, 0 to 1. */
+  usage(used, cost, busy) {
+    const part = used?.limit ? Math.min(1, used.tokens / used.limit) : 0;
+    const words = used ? [`${used.exact ? "" : "≈"}${short(used.tokens)} / ${short(used.limit)}`, cost].filter(Boolean).join(" · ") : "";
+    const meaning = used ? (used.exact ? t("模型这次看了和写了多少，一共能装多少（词元）") : t("估计的用量，一共能装多少（词元）")) + (cost ? `\n${t("后面是这个对话到现在的花费，连同重新回答过的和压缩。")}` : "") : "";
+    const there = used?.tokens > 0;
+    this.gauge.hidden = !there;
+    if (!there) return (this.made.hidden = true), part;
+    this.gauge.className = `gauge ${part >= NEARLY ? "full" : ""} ${busy ? "busy" : ""}`;
+    if (this.number.textContent !== words) this.number.textContent = words;
+    this.gauge.title = used.parts ? `${meaning}\n${t("点开看都是些什么")}` : meaning;
+    this.gauge.setAttribute("aria-label", `${meaning}${t("：")}${words}`);
+    this.gauge.disabled = !used.parts;
+    fill(this.circle, ring(part));
+    this.used = used;
+    if (!this.made.hidden) used.parts ? fill(this.made, partsView(used, toolName)) : (this.made.hidden = true);
+    this.gauge.setAttribute("aria-expanded", String(!this.made.hidden));
+    return part;
+  }
+
   /** `s`: `{ busy, model, used: { tokens, limit, exact }, cost, notices: [{ text, actions: [[label, run]] }] }` */
   state(s) {
     this.busy = s.busy;
+    this.cost = s.cost;
     fill(this.model, h("span", { class: "name" }, s.model || t("选模型")), icon("down", 12));
     fill(this.go, s.busy ? h("button", { type: "button", class: "send stop", title: t("停下（Esc）"), "aria-label": t("停下"), onclick: () => this.on.stop() }, icon("stop")) : h("button", { type: "button", class: "send", title: t("发送（Enter）"), "aria-label": t("发送"), onclick: () => this.send() }, icon("send")));
-    const { used } = s;
-    const part = used ? Math.min(1, used.tokens / used.limit) : 0;
-    const words = used && [`${used.exact ? "" : "≈"}${short(used.tokens)} / ${short(used.limit)}`, s.cost].filter(Boolean).join(" · ");
-    const meaning = used && (used.exact ? t("模型这次看了和写了多少，一共能装多少（词元）") : t("估计的用量，一共能装多少（词元）")) + (s.cost ? `\n${t("后面是这个对话到现在的花费，连同重新回答过的和压缩。")}` : "");
-    fill(this.meter, used?.tokens > 0 && h("span", { class: `gauge ${part >= NEARLY ? "full" : ""}`, tabindex: "0", role: "img", title: meaning, "aria-label": `${meaning}${t("：")}${words}` }, h("span", { class: "num" }, words), ring(part)));
+    const part = this.usage(s.used, s.cost, s.busy);
     const all = [...s.notices];
     if (!s.busy && part >= NEARLY) all.push({ text: t("这个对话快装满了（{n}%）。压缩后，发给模型的是一份摘要，原来的内容你还看得到。", { n: Math.round(part * 100) }), actions: [[t("压缩"), () => this.on.summarise()]] });
     // (only when it changes: it is read out)

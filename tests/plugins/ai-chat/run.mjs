@@ -327,6 +327,24 @@ async function ask(text, seconds = 20, meanwhile = null) {
   return ui.eval(`[...document.querySelectorAll(".answer")].at(-1)?.innerText ?? ""`);
 }
 const done = (seconds = 20) => until(() => ui.eval(`!document.querySelector(".send.stop") && document.querySelectorAll(".answer").length > 0`), "回答完", seconds);
+/** 答的过程里一直看着：读、想、写要查什么、写字，每一段的数都要在变，圆环也是。 */
+async function moving() {
+  await ui.eval(`(() => { const s = (window.seen = { now: [], think: [], ring: [] }); const add = (l, x) => x && l.at(-1) !== x && l.push(x); window.watching = setInterval(() => { add(s.now, document.querySelector(".live:not([hidden])")?.textContent); add(s.think, [...document.querySelectorAll(".thinking .speed")].at(-1)?.textContent); add(s.ring, document.querySelector(".gauge .num")?.textContent); }, 100); })()`);
+  fake.answer = async ({ turn }) => (await sleep(1500), turn ? { pause: 60, text: "这里面主要是模型和数据。".repeat(40) } : { pause: 60, thinking: "先看看有哪些扫描，再说。".repeat(40), calls: [{ name: "list_scans", args: {} }] });
+  await ask("再看一遍，说说看到了什么", 60);
+  const seen = JSON.parse(await ui.eval(`(clearInterval(window.watching), JSON.stringify(window.seen))`));
+  const many = (list, how) => new Set(list.filter((x) => how.test(x))).size;
+  check(seen.now.some((x) => /在读 ≈?[\d,]+ 词元/.test(x)), `等第一个词时写明在读多少：${seen.now.find((x) => x.includes("在读"))}`);
+  check(many(seen.think, /每秒约 [\d,.]+ 词元 · 写了约 \d+/) >= 5, `想的时候每秒多少一直在变（${seen.think.length} 次）：${seen.think.at(-1)}`);
+  check(many(seen.now, /在写 · 每秒约 [\d,.]+ 词元 · 写了约 \d+/) >= 5, `写的时候每秒多少一直在变：${seen.now.at(-1)}`);
+  check(seen.ring.length >= 4, `占了多少上下文也在变：${seen.ring.slice(0, 3).join("，")} … ${seen.ring.at(-1)}`);
+  await ui.eval(`document.querySelector(".gauge").click()`);
+  const made = await ui.text(".made");
+  check(["系统说明", "工具的说明", "你的问题", "查到的结果", "打开的扫描", "模型想的和写的", "给回答留的", "还剩"].every((x) => made.includes(x)), "点开圆环看得到都是些什么");
+  await ui.shot("12-上下文里都是什么");
+  await ui.eval(`(document.querySelector(".gauge").click(), [...document.querySelectorAll(".took")].at(-1).click())`);
+  check(/第 1 步[^]*读 [\d,]+[^]*写 [\d,]+[^]*第 2 步/.test(await ui.text(".steps")), "点开看得到每一步读和写各多少、多快");
+}
 const viewId = async () => app.backend.events.findLast((e) => e.method === "plugin.view" && e.params.news === "ready").params.view;
 const context = () => ui.eval(`sk.context()`);
 const requests = async () => (await app.backend.call("plugin.requests", { id: ID })).requests;
@@ -366,7 +384,7 @@ async function install() {
 }
 async function closePanel() {
   ui.close();
-  await app.main.eval(`document.querySelector(".plugin-panel .inspector-tools > .icon-btn:last-child").click()`);
+  await app.main.eval(`document.querySelector('.plugin-panel [aria-label="关闭插件"], .plugin-panel [aria-label="Close the plugin"], .plugin-panel [aria-label="Close plugin"]').click()`);
   await sleep(600);
 }
 /** 在插件的设置页里选一家服务、选一个模型。 */
@@ -712,6 +730,7 @@ const GROUPS = { openai: {
     check(text.includes("要我扫描一个文件夹吗") && text.includes("每秒 20 词元"), "Ollama 走通：思考、工具、速度");
     const { body } = fake.chats().at(-1);
     check(body.options.num_ctx === 16384 && body.truncate === false && body.shift === false, "自己设了 num_ctx，不许它悄悄截短");
+    await moving();
     const used = await ui.eval(`document.querySelector(".meter").textContent`); // （平时收着，指着才展开）
     check(used.includes("/ 16.4k"), `看得到用了多少：${used.trim()}`);
     await ui.shot("12-Ollama");

@@ -44,7 +44,9 @@ function memoryOf(facts, limit) {
   const all = facts.size + kv(limit);
   const over = about ? all > about : false;
   const words = [
-    t("这么长的上下文大约要 {n}，加上模型本身的 {m}，一共大约 {k}。", { n: size(kv(limit)), m: size(facts.size), k: size(all) }),
+    facts.measured
+      ? t("这么长的上下文大约要 {n}，加上模型本身的 {m}，一共大约 {k}。", { n: size(kv(limit)), m: size(facts.size), k: size(all) })
+      : t("这么长的上下文最多约要 {n}，加上模型本身的 {m}，一共最多约 {k}；载入过一次以后就按实际的算。", { n: size(kv(limit)), m: size(facts.size), k: size(all) }),
     over
       ? facts.size > about
         ? t("你的显卡上次大约放下了 {v}，光是模型就放不下：放不下的部分会放进内存，由处理器算，会慢很多。上下文越长，放进内存的越多。", { v: size(about) })

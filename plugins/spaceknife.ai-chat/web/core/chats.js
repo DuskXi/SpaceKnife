@@ -39,6 +39,7 @@ export const chats = {
       if (m.role === "assistant" && m.stop === "") m.stop = "cut";
       delete m.waiting;
       delete m.loading;
+      delete m.typed;
       if (m.state) {
         if (!m.text) Object.assign(m, cutShort(m.name, m.state));
         delete m.state;

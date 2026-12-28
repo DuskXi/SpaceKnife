@@ -32,7 +32,7 @@ const CHARTS = {
 - The user sees every name and number of a chart, so write no table or list that repeats them. Say what a chart can't: what it means, what stands out, what would be lost and how to get it back. A table is for advice and what it costs.
 - Titles are short and say the point in words, without numbers. Paths in charts as the tools gave them.`,
   model: `- \`chart\` draws a chart in your answer, from the program's own numbers. Use it when the question is how space divides, what is largest, which kinds of files, how old they are, or what changed. It gives you the numbers as well, so there is no need to look them up first.
-- \`design_chart\` is for what \`chart\` has no kind for, when a picture says it at a glance: your own groups (one \`total\` with \`paths\` for each purpose, \`rest_of\` for the others), amounts over months, what is left after a cleanup (waterfall: a \`total\` first, then rows with \`minus\`), folders by kind or age (heat). You choose the mark, where the rows come from, groups, order and what stands out; the plugin draws it. Paths in it as the tools gave them. Keep it small: one panel, a short title that says the point in words, without numbers.
+- \`design_chart\` is for what \`chart\` has no kind for, when a picture says it at a glance: your own groups, amounts over time, what is left after a cleanup, folders by kind or age. Keep it small: one panel, a short title that says the point in words, without numbers.
 - Most answers need no chart, and one is enough. None for a single item, a yes or no, or what a table in the same answer already says. After a chart say in a few sentences what it means.`,
 };
 /** When to change what the user sees. */

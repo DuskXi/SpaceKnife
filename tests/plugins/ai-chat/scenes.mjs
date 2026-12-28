@@ -98,7 +98,31 @@ const charts = (list) => () => list.flatMap(([ask, c, words], i) => [user(ask, {
 const WIDTHS = [[320, 620], [400, 700], [600, 620]];
 const type = (t) => `const b = document.querySelector(".composer textarea"); b.value = ${JSON.stringify(t)}; b.dispatchEvent(new Event("input")); b.focus();`;
 
+/** Claude 的一次回复，一段一段地来：`parts` 是 ["thinking" | "text", 文字] 或 ["call", 名字, 参数]。 */
+const flows = (parts, { wait = 300, pause = 40, input = 6200 } = {}) => {
+  const say = (v) => `event: ${v.type}\ndata: ${JSON.stringify(v)}\n\n`;
+  const out = [[wait, say({ type: "message_start", message: { usage: { input_tokens: input, output_tokens: 1 } } })]];
+  parts.forEach(([kind, x, args], index) => {
+    out.push([0, say({ type: "content_block_start", index, content_block: kind === "call" ? { type: "tool_use", id: `t${index}`, name: x, input: {} } : { type: kind, [kind]: "" } })]);
+    const all = kind === "call" ? JSON.stringify(args) : x;
+    for (let i = 0; i < all.length; i += 4) out.push([pause, say({ type: "content_block_delta", index, delta: kind === "call" ? { type: "input_json_delta", partial_json: all.slice(i, i + 4) } : { type: `${kind}_delta`, [kind]: all.slice(i, i + 4) } })]);
+    out.push([0, say({ type: "content_block_stop", index })]);
+  });
+  out.push([0, say({ type: "message_delta", delta: { stop_reason: parts.at(-1)[0] === "call" ? "tool_use" : "end_turn" }, usage: { output_tokens: 180 } }) + say({ type: "message_stop" })]);
+  return out;
+};
+const asks = (ms, more = "") => `${type("这里面都是些什么？")} document.querySelector(".composer textarea").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); await sleep(${ms}); ${more}`;
+const thinks = "先看看这个文件夹里最大的几样是什么，再决定要不要往下走。".repeat(6);
+const lately = { scan, models, sizes: [[320, 620], [460, 700]], tools: [{ name: "describe", description: "", input_schema: { type: "object", required: ["scan_id", "path"], properties: { scan_id: { type: "string" }, path: { type: "string" } } } }], results: { describe: { path: "C:\\Users\\lenny\\Projects", size: 92_556_000_000, files: 412_000 } } };
+const looksUp = ["call", "describe", { scan_id: "s1", path: "C:\\Users\\lenny\\Projects" }];
+
 export const SCENES = {
+  "实时-在读": { ...lately, store: kept(talk()), stream: [flows([["text", "好。"]], { wait: 9000 })], act: asks(3600) },
+  "实时-在想": { ...lately, store: kept(talk()), stream: [flows([["thinking", thinks]])], act: asks(1700) },
+  "实时-在写要查什么": { ...lately, store: kept(talk()), stream: [flows([["call", looksUp[1], looksUp[2]]], { pause: 260 })], act: asks(2600) },
+  "实时-在写": { ...lately, store: kept(talk()), stream: [flows([["text", "这里面主要是编译的产物和依赖。".repeat(20)]])], act: asks(2300, `document.querySelector(".gauge").click(); await sleep(300);`) },
+  "实时-答完": { ...lately, store: kept([]), sizes: [[320, 900], [460, 900]], stream: [flows([["thinking", thinks.slice(0, 60)], looksUp], { pause: 5 }), flows([["text", "主要是编译的产物，一共 86.2 GB。"]], { pause: 20, input: 6900 })], act: asks(3200, `document.querySelector(".took").click(); document.querySelector(".gauge").click(); await sleep(300);`) },
+  "没成-长的一行": { scan, models, sizes: [[320, 700], [460, 700]], store: kept([user("画一张", { ...scan, folder: home }), answer(call("x", "design_chart", { title: "t", panels: [{ mark: "bars", data: "a".repeat(600) }] })), { role: "tool", id: "tx", call: "x", name: "design_chart", ok: false, text: JSON.stringify({ error: "x".repeat(900), call: { panels: ["C:\\Users\\lenny\\".repeat(40)] } }) }, answer(text("没画成。"))]), act: `document.querySelectorAll("details").forEach((d) => (d.open = true)); await sleep(100); const w = document.documentElement.clientWidth; const wide = [...document.querySelectorAll(".log *")].filter((e) => e.getBoundingClientRect().right > w + 1 || (e.tagName === "PRE" && e.scrollWidth > e.clientWidth + 1)); return wide.length ? "撑宽了：" + wide[0].className + wide[0].tagName : "";` },
   输入区: { scan, store: kept(talk()), models, sizes: WIDTHS },
   "输入区-写着字": { scan: { ...scan, selected: "C:\\Users\\lenny\\Projects\\engine\\target\\debug\\deps\\engine.pdb", filter: "*.pdb;>100mb" }, store: kept(talk()), models, sizes: WIDTHS, act: type("这个文件是什么？\n如果删掉的话，下一次编译要多久，会不会丢东西？\n还有没有别的像这样的文件？") },
   "输入区-用量": { scan, store: kept(talk()), models, sizes: [[320, 620], [400, 700]], hover: ".gauge" },
