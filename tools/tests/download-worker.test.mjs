@@ -1,8 +1,11 @@
-// The Worker behind the download links (workers/download): what it fetches, and what it never does.
+// The Worker behind the download links (workers/download): what it fetches, what it never does, and
+// what it counts.
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, test } from "node:test";
 
-import worker, { target } from "../../workers/download/worker.js";
+import { Counts, source, started } from "../../workers/download/counts.js";
+import { serve, target } from "../../workers/download/files.js";
 
 const realFetch = globalThis.fetch;
 afterEach(() => (globalThis.fetch = realFetch));
@@ -23,7 +26,8 @@ function github(answers) {
   return asked;
 }
 const moved = (to) => () => new Response(null, { status: 302, headers: { Location: to } });
-const ask = (path, init) => worker.fetch(new Request(`https://dl.example.test${path}`, init));
+const request = (path, init) => new Request(`https://dl.example.test${path}`, init);
+const ask = (path, init, fetched) => serve(request(path, init), fetched);
 
 test("a release's file comes from GitHub and may be kept for good", async () => {
   const asked = github({
@@ -106,4 +110,88 @@ test("a file that isn't there yet is asked for again next time; any other troubl
     assert.equal(res.headers.get("Location"), FILE);
     assert.equal(res.headers.get("Cache-Control"), "no-store");
   }
+});
+
+test("GitHub's part of the count: a whole file it handed out, nothing else", async () => {
+  const seen = [];
+  const note = (tag, file) => seen.push(`${tag} ${file}`);
+  const good = { [FILE]: moved(STORED), [STORED]: () => new Response("setup") };
+  github(good);
+  await ask("/v0.3.8/SpaceKnife-0.3.8-Setup-x64.exe", {}, note);
+  assert.deepEqual(seen, ["v0.3.8 SpaceKnife-0.3.8-Setup-x64.exe"]);
+  github(good);
+  await ask("/v0.3.8/SpaceKnife-0.3.8-Setup-x64.exe", { method: "HEAD" }, note);
+  github({ [FILE]: () => new Response("", { status: 404 }) });
+  await ask("/v0.3.8/SpaceKnife-0.3.8-Setup-x64.exe", {}, note);
+  assert.equal(seen.length, 1);
+});
+
+test("what counts as a download", () => {
+  const file = { tag: "v0.3.8", file: "a.exe" };
+  const is = (path, headers = {}, method = "GET") => started(request(path, { method, headers }));
+  assert.deepEqual(is("/v0.3.8/a.exe?v=1&from=github.com"), file);
+  assert.deepEqual(is("/v0.3.8/a.exe", { Range: "bytes=0-" }), file);
+  assert.deepEqual(is("/v0.3.8/a.exe", { Range: "bytes=0-1048575" }), file);
+  assert.equal(is("/v0.3.8/a.exe", { Range: "bytes=1048576-2097151" }), null); // its other pieces
+  assert.equal(is("/v0.3.8/a.exe", {}, "HEAD"), null);
+  assert.equal(is("/v0.3.8/a.exe", { "User-Agent": "SpaceKnife-check" }), null);
+  assert.equal(is("/plugins/index.json"), null);
+  assert.equal(is("/"), null);
+});
+
+test("a source is a host name or a word, and nothing else", () => {
+  for (const [given, kept] of [
+    ["github.com", "github.com"], ["www.Reddit.com", "reddit.com"], ["xhs", "xhs"], ["a", "a"], ["xn--fiqs8s.example", "xn--fiqs8s.example"],
+    [null, ""], ["", ""], ["小红书", ""], ["a b", ""], ["<script>", ""], ["https://x.example/a?b=c", ""], ["me@example.com", ""], [".a", ""], ["a".repeat(61), ""],
+  ])
+    assert.equal(source(given), kept, given);
+});
+
+/** `ctx.storage.sql` of a Durable Object, over Node's SQLite. */
+function database() {
+  const db = new DatabaseSync(":memory:");
+  return {
+    exec(query, ...args) {
+      const rows = db.prepare(query).all(...args);
+      return { toArray: () => rows.map((r) => ({ ...r })) };
+    },
+  };
+}
+
+test("downloads are counted by day, file and source, and GitHub's part apart", () => {
+  let day = "2026-12-28";
+  const c = new Counts(database(), () => day);
+  c.serve("v0.3.8", "a.exe", "github.com");
+  c.serve("v0.3.8", "a.exe", "github.com");
+  c.serve("v0.3.8", "a.exe", "");
+  c.fetch("v0.3.8", "a.exe");
+  day = "2026-12-29";
+  c.serve("v0.3.8", "a.exe", "xhs");
+  c.fetch("v0.3.8", "b.dmg");
+  assert.deepEqual(c.report(), {
+    files: [
+      { tag: "v0.3.8", file: "a.exe", served: 4, fetched: 1 },
+      { tag: "v0.3.8", file: "b.dmg", served: 0, fetched: 1 },
+    ],
+    days: [
+      { day: "2026-12-28", source: "", served: 1 },
+      { day: "2026-12-28", source: "github.com", served: 2 },
+      { day: "2026-12-29", source: "xhs", served: 1 },
+    ],
+  });
+  // the files' counts are for good, the days for a while
+  day = "2027-06-01";
+  assert.equal(c.report().days.length, 0);
+  assert.equal(c.report().files[0].served, 4);
+});
+
+test("made-up sources don't fill the table", () => {
+  const c = new Counts(database(), () => "2026-12-28");
+  c.serve("v0.3.8", "a.exe", "github.com");
+  for (let i = 0; i < 1000; i++) c.serve("v0.3.8", "a.exe", `made-up-${i}.example`);
+  c.serve("v0.3.8", "a.exe", "github.com");
+  const { days, files } = c.report();
+  assert.ok(days.length <= 202, `${days.length}`);
+  assert.equal(days.find((d) => d.source === "github.com").served, 2);
+  assert.equal(files[0].served, 1002);
 });

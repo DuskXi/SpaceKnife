@@ -45,9 +45,9 @@ jobs:
             sha="${digest#sha256:}"
             # the website's link, so that it is this copy that stays in the cache
             url="${BASE%/}/$tag/$name?v=${sha:0:16}"
-            got="$(curl -fsS --retry 3 --retry-delay 5 "$url" | sha256sum | cut -d' ' -f1)" || got=failed
+            got="$(curl -A SpaceKnife-check -fsS --retry 3 --retry-delay 5 "$url" | sha256sum | cut -d' ' -f1)" || got=failed
             if [ "$got" = "$sha" ]; then
-              echo "$name: right, now $(curl -fsSI "$url" | tr -d '\r' | awk 'tolower($1) == "cf-cache-status:" {print $2}')"
+              echo "$name: right, now $(curl -A SpaceKnife-check -fsSI "$url" | tr -d '\r' | awk 'tolower($1) == "cf-cache-status:" {print $2}')"
             else
               echo "::error::$url: $got, not $sha"
               bad=1

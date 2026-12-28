@@ -14,7 +14,7 @@
 
 <p align="center">
   <a href="https://github.com/DuskXi/SpaceKnife/releases"><img alt="最新版本" src="https://img.shields.io/github/v/release/DuskXi/SpaceKnife?include_prereleases&label=%E7%89%88%E6%9C%AC"></a>
-  <a href="https://duskxi.github.io/spaceknife-stats/"><img alt="下载次数" src="https://img.shields.io/github/downloads/DuskXi/SpaceKnife/total?label=%E4%B8%8B%E8%BD%BD"></a>
+  <a href="https://duskxi.github.io/spaceknife-stats/"><img alt="下载次数" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fduskxi.github.io%2Fspaceknife-stats%2Fdownloads.json&amp;label=%E4%B8%8B%E8%BD%BD"></a>
   <a href="https://github.com/DuskXi/SpaceKnife/stargazers"><img alt="GitHub Star" src="https://img.shields.io/github/stars/DuskXi/SpaceKnife?style=flat&label=Star"></a>
   <a href="https://github.com/DuskXi/SpaceKnife/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/DuskXi/SpaceKnife/ci.yml?branch=main&label=CI"></a>
   <a href="https://github.com/DuskXi/SpaceKnife/commits/dev"><img alt="最近提交" src="https://img.shields.io/github/last-commit/DuskXi/SpaceKnife/dev?label=%E6%9C%80%E8%BF%91%E6%8F%90%E4%BA%A4"></a>

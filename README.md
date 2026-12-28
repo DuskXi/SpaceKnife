@@ -14,7 +14,7 @@
 
 <p align="center">
   <a href="https://github.com/DuskXi/SpaceKnife/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/DuskXi/SpaceKnife?include_prereleases"></a>
-  <a href="https://duskxi.github.io/spaceknife-stats/"><img alt="Downloads" src="https://img.shields.io/github/downloads/DuskXi/SpaceKnife/total"></a>
+  <a href="https://duskxi.github.io/spaceknife-stats/"><img alt="Downloads" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fduskxi.github.io%2Fspaceknife-stats%2Fdownloads.json"></a>
   <a href="https://github.com/DuskXi/SpaceKnife/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/DuskXi/SpaceKnife?style=flat"></a>
   <a href="https://github.com/DuskXi/SpaceKnife/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/DuskXi/SpaceKnife/ci.yml?branch=main&label=CI"></a>
   <a href="https://github.com/DuskXi/SpaceKnife/commits/dev"><img alt="Last commit" src="https://img.shields.io/github/last-commit/DuskXi/SpaceKnife/dev?label=last%20commit"></a>

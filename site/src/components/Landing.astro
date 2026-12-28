@@ -353,13 +353,17 @@ squarify([34, 21, 18, 13, 11, 9, 8, 7, 6, 5, 5, 4, 4, 3, 3, 2, 2, 2, 1, 1, 1], 0
       a.addEventListener("click", async (e) => {
         if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return; // a new tab, "save as"
         e.preventDefault();
+        const to = new URL(a.href);
+        // the site the visitor came from, for the download counts (public/from.js)
+        const { from } = document.documentElement.dataset;
+        if (from) to.searchParams.set("from", from);
         let there = false;
         try {
-          there = (await fetch(a.href, { method: "HEAD", signal: AbortSignal.timeout(5000) })).ok;
+          there = (await fetch(to, { method: "HEAD", signal: AbortSignal.timeout(5000) })).ok;
         } catch {
           /* no answer, or none in time */
         }
-        location.href = there ? a.href : (a.dataset.github ?? a.href);
+        location.href = there ? to.href : (a.dataset.github ?? a.href);
       });
     }
     for (const b of document.querySelectorAll<HTMLButtonElement>("button.copy")) {

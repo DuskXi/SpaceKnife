@@ -164,6 +164,10 @@ All of them go to GitHub, and only for updates:
 - The command line (`spaceknife-cli scan`, `run`, `snapshot`, `mcp`) makes no network requests.
 - An [AI assistant](../ai-assistants/) you connect gets what it reads from SpaceKnife (paths, names, sizes and dates of your files) and may send it on, for example to an online model. SpaceKnife sends it nowhere itself; the MCP server in the app is off until you turn it on and listens on this computer only.
 
+### This website
+
+The website sets no cookies and loads no analytics scripts. When you download a file through it, the download server counts it: the day, the file, and the name of the site you came from (such as `github.com`), if your browser tells. Your address and your browser are not recorded with it. The counts are [public](https://duskxi.github.io/spaceknife-stats/).
+
 ### On your computer
 
 - The window talks to its scanning backend over a local connection on this computer only (the loopback address, with a new random token each start), so other computers can't reach it. The backend runs inside the app, or, in the Electron builds, as the program `spaceknife-cli serve` that the app starts next to itself and that ends with it. Only [headless mode](../headless/) can listen on the network, and only when you tell it to.
