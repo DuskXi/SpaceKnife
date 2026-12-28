@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "d18dcea28baeec26";
+export const SCHEMA_HASH = "b81038ae6b187846";
 
 export interface AgeCond {
   end: number;
@@ -2271,8 +2271,26 @@ export interface ScanRescanParams {
 }
 
 export interface ScanRootInfo {
+  bytes_alloc: number;
+  /** The physical disk it is on, as in the scan's `disks`; '' when not known */
+  disk: string;
+  /** Everything of it was read */
+  done: boolean;
+  /** Seconds reading it took (so far) */
+  elapsed_s: number;
+  /** Why this root fell back to a hard scan */
+  fallback: string;
+  /** Files and folders in it so far */
+  items: number;
+  /**
+   * How this root was (or is being) read. A scan of several drives reads each one the fastest
+   * way it can
+   */
+  method: "hard" | "mft" | "snapshot";
   node: number;
   path: string;
+  /** Like the scan's `phase`, for this root; 'waiting': its $MFT is read after another drive's */
+  phase: string;
   /** The cloud service that keeps the folder in sync ("OneDrive"); '' for none known */
   synced_by: string;
   volume: VolumeInfo | null;
@@ -2318,6 +2336,8 @@ export interface ScanStatus {
   /** Directories that could not be listed (capped) */
   denied: string[];
   dirs: number;
+  /** Of every physical disk being scanned: each keeps to the limit on its own */
+  disks: IoStatus[];
   elapsed_s: number;
   errors: number;
   /** Items of the last scan of the same roots */
@@ -2328,11 +2348,14 @@ export interface ScanStatus {
   finished_at: string | null;
   /** Free bytes (whole-volume scans only) */
   free: number | null;
-  /** Load state of the disk being scanned (W2) */
+  /** Load state of the disk being scanned (W2); of several, the busiest one */
   io: IoStatus | null;
   items: number;
   message: string;
-  /** How the tree was (or is being) read */
+  /**
+   * How the tree was (or is being) read; 'mft' only when every root is (each one's own way is
+   * in `roots`)
+   */
   method: "hard" | "mft" | "snapshot";
   /** The target is a whole local NTFS volume: scan.use_mft can switch to MFT */
   mft_available: boolean;

@@ -24,6 +24,9 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
   - Drives and online-only folders a scan doesn't go into are listed in the details panel; click one to scan it.
   - The Delete basket says when deleting an item also deletes it online and on your other devices, or on a server, and mentions OneDrive's **Free up space** for when you only want the space here. It doesn't stop you or ask twice.
   - AI assistants and the JSON export get the same facts.
+- **Scanning several drives at once is much faster on Windows.** As soon as you picked more than one place, SpaceKnife listed every folder of all of them, even of drives it could have read in seconds. Now each one is read the fastest way there is for it, all at the same time: whole NTFS drives with the MFT quick scan, the rest folder by folder. Two drives with 14 million items together took 13 seconds instead of 27 on the test computer.
+  - **Scan details**, the status bar and the log say how each place was read and how long it took. If the quick scan doesn't work for one drive, only that one is listed instead, and you see why.
+  - The disk load limit now applies to each physical disk on its own. It used to follow the first one only.
 
 ### Fixes
 
@@ -69,6 +72,9 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
   - 扫描没有进去的盘和只在云端的文件夹，列在详情面板里，点一处就能单独扫描。
   - 删除篮会说明哪些项删了以后云端和其他设备上也会删掉、哪些删的是服务器上的文件；只想腾出本机空间时，提示可以用 OneDrive 的「释放空间」。不拦，也不多问一次。
   - AI 助手和 JSON 导出也带上这些信息。
+- **Windows 上一次扫几个盘快多了。** 以前只要选了不止一个位置，就全部逐个文件夹地列，连几秒就能读完的盘也一样。现在每个位置各用最快的办法，同时进行：整个 NTFS 盘用 MFT 快速扫描，其余的逐个文件夹列出。在测试用的电脑上，两个盘共 1400 万项从 27 秒降到 13 秒。
+  - 「扫描详情」、状态栏和日志写明每个位置用的是哪种、花了多久。某个盘用不了快速扫描时，只有它改用硬扫描，并写明原因。
+  - 磁盘负载上限现在对每块物理磁盘分别起作用，以前只看第一块。
 
 ### 修复
 

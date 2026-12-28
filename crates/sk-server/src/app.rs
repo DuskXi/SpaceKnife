@@ -122,6 +122,10 @@ pub struct Tuning {
     /// scan, to see the server go on).
     #[doc(hidden)]
     pub scan_fault: Option<sk_core::scan::ScanFault>,
+    /// Test seam: gives the tree of a root instead of the helper reading its $MFT, and every root
+    /// of a scan of several counts as a drive that has one.
+    #[doc(hidden)]
+    pub fast_read: Option<crate::scans::FastRead>,
     /// Test seam: the disk-load sampler (None: the platform's,
     /// [`sk_core::io::default_sampler`]); a slow one shows what waits for its start.
     #[doc(hidden)]
@@ -150,6 +154,7 @@ impl Default for Tuning {
             settings_file: None,
             log_bus: None,
             scan_fault: None,
+            fast_read: None,
             io_sampler: None,
             limits: crate::http::Limits::default(),
             on_socket: None,
@@ -193,6 +198,8 @@ pub struct Config {
     pub secure: bool,
     /// [`Tuning::scan_fault`]
     pub scan_fault: Option<sk_core::scan::ScanFault>,
+    /// [`Tuning::fast_read`]
+    pub fast_read: Option<crate::scans::FastRead>,
     /// [`Tuning::io_sampler`]
     pub io_sampler: Option<IoSamplerFactory>,
     pub on_socket: Option<crate::http::SocketHook>,
@@ -425,6 +432,7 @@ pub async fn start_with(opts: ServeOptions, tuning: Tuning) -> anyhow::Result<Se
         static_dir: opts.static_dir.clone(),
         secure: tls.is_some(),
         scan_fault: tuning.scan_fault,
+        fast_read: tuning.fast_read,
         io_sampler: tuning.io_sampler,
         on_socket: tuning.on_socket,
         no_plugin_code: opts.no_plugin_code,

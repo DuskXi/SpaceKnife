@@ -78,7 +78,8 @@
               "temporary",
               "notindexed",
               "sparse",
-              "ads"
+              "ads",
+              "cloud"
             ],
             "type": "string"
           },
@@ -105,7 +106,8 @@
               "temporary",
               "notindexed",
               "sparse",
-              "ads"
+              "ads",
+              "cloud"
             ],
             "type": "string"
           },
@@ -146,7 +148,8 @@
               "temporary",
               "notindexed",
               "sparse",
-              "ads"
+              "ads",
+              "cloud"
             ],
             "type": "string"
           },
@@ -165,7 +168,8 @@
               "temporary",
               "notindexed",
               "sparse",
-              "ads"
+              "ads",
+              "cloud"
             ],
             "type": "string"
           },
@@ -181,6 +185,11 @@
     "BasketAddParams": {
       "additionalProperties": false,
       "properties": {
+        "during": {
+          "default": "",
+          "description": "The plugin (its id) that had changed the picture the user chose them in; \"\" for none",
+          "type": "string"
+        },
         "generation": {
           "default": null,
           "description": "The numbering `nodes` (or `key`) were read in: the `generation` of the FrameInfo,\nViewResults or TreeSummaryResult they came from. Ids of another numbering are refused\n(UNKNOWN_NODE: the tree was renumbered since); None: not checked (node-generation.v1)",
@@ -341,6 +350,23 @@
           "format": "int64",
           "type": "integer"
         },
+        "during_name": {
+          "default": "",
+          "description": "The user chose it in a picture that this plugin had changed: its name; \"\" for none",
+          "type": "string"
+        },
+        "facts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemFacts"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What SpaceKnife itself found out about it: of what a plugin put there, and of what its rules\nsay to keep"
+        },
         "files": {
           "default": 0,
           "format": "int64",
@@ -374,6 +400,28 @@
           "type": "string"
         },
         "path": {
+          "type": "string"
+        },
+        "place": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NodePlace"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What is known of it when it is not only on this computer; None: nothing to tell"
+        },
+        "plugin": {
+          "default": "",
+          "description": "The plugin that put it there, by its id; \"\" for the user (or an assistant)",
+          "type": "string"
+        },
+        "plugin_name": {
+          "default": "",
+          "description": "Its name, in the interface language",
           "type": "string"
         },
         "rev": {
@@ -477,6 +525,29 @@
           "type": "integer"
         },
         "mount_point": {
+          "type": "string"
+        },
+        "place": {
+          "default": "local",
+          "description": "Where its data is: this computer, a server, a cloud service",
+          "enum": [
+            "local",
+            "lan",
+            "network",
+            "cloud",
+            "host",
+            "other"
+          ],
+          "type": "string"
+        },
+        "server": {
+          "default": "",
+          "description": "Its server path",
+          "type": "string"
+        },
+        "service": {
+          "default": "",
+          "description": "The service or protocol behind it",
           "type": "string"
         },
         "total": {
@@ -670,6 +741,29 @@
         "members": {
           "default": 0,
           "description": "Kind 'group': changed small items in it",
+          "format": "int64",
+          "type": "integer"
+        },
+        "moved": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemMove"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "It moved here ('new') or away from here ('deleted')"
+        },
+        "moved_in": {
+          "default": 0,
+          "description": "Allocated bytes in it that moved here from elsewhere, and away from here",
+          "format": "int64",
+          "type": "integer"
+        },
+        "moved_out": {
+          "default": 0,
           "format": "int64",
           "type": "integer"
         },
@@ -904,6 +998,18 @@
           },
           "type": "array"
         },
+        "online_bytes": {
+          "default": 0,
+          "description": "Their bytes that are not on this computer",
+          "format": "int64",
+          "type": "integer"
+        },
+        "online_files": {
+          "default": 0,
+          "description": "Files in them whose contents are only online",
+          "format": "int64",
+          "type": "integer"
+        },
         "volumes": {
           "description": "Their mount points",
           "items": {
@@ -1070,7 +1176,7 @@
           "type": "string"
         },
         "grow": {
-          "description": "Allocated bytes added, every file",
+          "description": "Allocated bytes added, every file, without what moved",
           "format": "int64",
           "type": "integer"
         },
@@ -1078,6 +1184,12 @@
           "default": false,
           "description": "The target is 'now' and follows file changes",
           "type": "boolean"
+        },
+        "moved": {
+          "default": 0,
+          "description": "Allocated bytes that only changed their place",
+          "format": "int64",
+          "type": "integer"
         },
         "nodes": {
           "description": "Rows of the change tree",
@@ -1094,7 +1206,7 @@
           "type": "string"
         },
         "shrink": {
-          "description": "Allocated bytes gone, every file (≥ 0)",
+          "description": "Allocated bytes gone, every file (≥ 0), without what moved",
           "format": "int64",
           "type": "integer"
         },
@@ -1163,6 +1275,15 @@
       "properties": {
         "base": {
           "description": "A snapshot file, or 'now'",
+          "type": "string"
+        },
+        "moves": {
+          "default": "same_volume",
+          "description": "Where moved and renamed items are looked for; 'off': they are deleted and new",
+          "enum": [
+            "off",
+            "same_volume"
+          ],
           "type": "string"
         },
         "scan_id": {
@@ -1348,6 +1469,7 @@
           ]
         },
         "grow": {
+          "description": "Without what moved",
           "format": "int64",
           "type": "integer"
         },
@@ -1362,7 +1484,38 @@
           },
           "type": "array"
         },
+        "move_count": {
+          "default": 0,
+          "description": "How many moves there are (the list shows the first ones), and files in all of them",
+          "format": "int64",
+          "type": "integer"
+        },
+        "moved_files": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        },
+        "moved_in": {
+          "default": 0,
+          "description": "Allocated bytes that changed their place: into the scope and away from it. What moved\ninside it is in both, so for the whole comparison the two are the same.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "moved_out": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        },
+        "moves": {
+          "default": [],
+          "description": "What moved into, out of and inside the scope, the largest first",
+          "items": {
+            "$ref": "#/$defs/MoveItem"
+          },
+          "type": "array"
+        },
         "net": {
+          "description": "grow − shrink + moved_in − moved_out",
           "format": "int64",
           "type": "integer"
         },
@@ -1945,6 +2098,11 @@
         },
         "name": {
           "description": "What export.run takes: the template's SpaceSniffer name, or csv / json / html",
+          "type": "string"
+        },
+        "pack": {
+          "default": "",
+          "description": "The extension pack it comes from, by its name; \"\" for the program's own",
           "type": "string"
         },
         "spacesniffer": {
@@ -2541,7 +2699,8 @@
               "temporary",
               "notindexed",
               "sparse",
-              "ads"
+              "ads",
+              "cloud"
             ],
             "type": "string"
           },
@@ -3152,6 +3311,137 @@
       ],
       "type": "object"
     },
+    "ItemClass": {
+      "properties": {
+        "bytes": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "class_id": {
+          "type": "string"
+        },
+        "files": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "class_id",
+        "bytes",
+        "files"
+      ],
+      "type": "object"
+    },
+    "ItemFacts": {
+      "description": "What SpaceKnife itself knows of a file or folder, for the user who decides about it. Nothing in\nit is a plugin's word (docs/plugins.md, section 5.4).",
+      "properties": {
+        "as_of": {
+          "default": 0,
+          "description": "When this was seen on the disk, Unix seconds: the scan's time, or later when it was looked\nat again (0: unknown)",
+          "format": "int64",
+          "type": "integer"
+        },
+        "classes": {
+          "description": "Allocated bytes by file class, the largest first",
+          "items": {
+            "$ref": "#/$defs/ItemClass"
+          },
+          "type": "array"
+        },
+        "files": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "known": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemKnown"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the rules know it as; None: SpaceKnife doesn't know what it is"
+        },
+        "latest_mtime": {
+          "description": "Newest modification in it, Unix seconds (0: unknown)",
+          "format": "int64",
+          "type": "integer"
+        },
+        "personal": {
+          "description": "Much of it is documents, photos or videos",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "files",
+        "latest_mtime",
+        "classes",
+        "personal"
+      ],
+      "type": "object"
+    },
+    "ItemKnown": {
+      "properties": {
+        "care": {
+          "default": false,
+          "description": "The rule says to clean it another way, or to look first: deleted as it is, something is lost\nor a program breaks",
+          "type": "boolean"
+        },
+        "doubtful": {
+          "default": false,
+          "description": "It goes by the name alone, and what is in it is not what such a folder has",
+          "type": "boolean"
+        },
+        "inside": {
+          "description": "The folder the rule is about, when the item is inside it",
+          "type": "string"
+        },
+        "keep": {
+          "description": "The rule says not to delete it",
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "reason",
+        "keep",
+        "inside"
+      ],
+      "type": "object"
+    },
+    "ItemMove": {
+      "description": "Where an item that moved is, or was.",
+      "properties": {
+        "other": {
+          "$ref": "#/$defs/MoveEnd",
+          "description": "The same item at the other end"
+        },
+        "part_of": {
+          "$ref": "#/$defs/MoveItem",
+          "description": "The move it is part of"
+        },
+        "way": {
+          "enum": [
+            "out",
+            "in"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "way",
+        "other",
+        "part_of"
+      ],
+      "type": "object"
+    },
     "Limits": {
       "properties": {
         "hello_timeout_s": {
@@ -3171,6 +3461,44 @@
         "max_inbound_message_bytes",
         "max_outbound_chunk_bytes",
         "hello_timeout_s"
+      ],
+      "type": "object"
+    },
+    "LitPart": {
+      "description": "A block that something is a part of.",
+      "properties": {
+        "key": {
+          "description": "The block's key: a file or folder, some that share a block («+152 items»), or the folder\nthat the picture shows",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "level": {
+          "default": 0,
+          "description": "So many levels below the picture's folder it is (the deepest of several); 0: not said",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "default": "",
+          "description": "The one file or folder that it is, with its allocated bytes; \"\" for more than one",
+          "type": "string"
+        },
+        "part": {
+          "description": "Of the block's size, 0 to 1",
+          "format": "double",
+          "type": "number"
+        },
+        "size": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "key",
+        "part"
       ],
       "type": "object"
     },
@@ -3266,6 +3594,18 @@
     },
     "MachineDisks": {
       "properties": {
+        "away_classes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClassTotal"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The same of the volumes that are not this computer's (servers, cloud drives)"
+        },
         "classes": {
           "anyOf": [
             {
@@ -3276,7 +3616,7 @@
             }
           ],
           "default": null,
-          "description": "None until a volume's mix is known"
+          "description": "This computer's own volumes; None until one's mix is known"
         },
         "collected_at": {
           "format": "date-time",
@@ -3513,6 +3853,115 @@
       ],
       "type": "object"
     },
+    "MoveEnd": {
+      "description": "One end of a move.",
+      "properties": {
+        "label": {
+          "description": "Like [`ChangeItem::label`]",
+          "type": "string"
+        },
+        "node": {
+          "description": "Node of the change tree (kind 'files': the folder)",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "node",
+        "path",
+        "label"
+      ],
+      "type": "object"
+    },
+    "MoveItem": {
+      "description": "Something that moved or was renamed: a file, a folder as a whole, or some files of a folder.",
+      "properties": {
+        "base": {
+          "description": "Allocated bytes before it moved",
+          "format": "int64",
+          "type": "integer"
+        },
+        "changed": {
+          "default": 0,
+          "description": "Files written to since",
+          "format": "int64",
+          "type": "integer"
+        },
+        "evidence": {
+          "enum": [
+            "file_id",
+            "name_size_time"
+          ],
+          "type": "string"
+        },
+        "files": {
+          "description": "Files that moved",
+          "format": "int64",
+          "type": "integer"
+        },
+        "from": {
+          "$ref": "#/$defs/MoveEnd"
+        },
+        "grown": {
+          "default": 0,
+          "description": "Logical bytes they grew by since (negative: shrank)",
+          "format": "int64",
+          "type": "integer"
+        },
+        "kind": {
+          "enum": [
+            "file",
+            "folder",
+            "files"
+          ],
+          "type": "string"
+        },
+        "known": {
+          "description": "Files recognised one by one (≤ `files`; the others have the same name in the same place)",
+          "format": "int64",
+          "type": "integer"
+        },
+        "of": {
+          "description": "Files the folder had before (else: `files`)",
+          "format": "int64",
+          "type": "integer"
+        },
+        "on_disk": {
+          "default": true,
+          "description": "Still on disk where it is (file operations allowed)",
+          "type": "boolean"
+        },
+        "renamed": {
+          "default": false,
+          "description": "In the same folder under another name",
+          "type": "boolean"
+        },
+        "target": {
+          "description": "Allocated bytes where it is now",
+          "format": "int64",
+          "type": "integer"
+        },
+        "to": {
+          "$ref": "#/$defs/MoveEnd"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "kind",
+        "base",
+        "target",
+        "files",
+        "of",
+        "known",
+        "evidence"
+      ],
+      "type": "object"
+    },
     "NodeInfo": {
       "properties": {
         "alloc": {
@@ -3601,6 +4050,73 @@
         "size",
         "alloc"
       ],
+      "type": "object"
+    },
+    "NodePlace": {
+      "description": "What is known of an item that is not only on this computer.",
+      "properties": {
+        "drive": {
+          "default": "local",
+          "description": "The drive it is on; for a folder another drive is mounted on, that drive",
+          "enum": [
+            "local",
+            "lan",
+            "network",
+            "cloud",
+            "host",
+            "other"
+          ],
+          "type": "string"
+        },
+        "not_entered": {
+          "default": null,
+          "description": "The scan did not go into this folder, and why",
+          "enum": [
+            "mount",
+            "online",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "online_bytes": {
+          "default": null,
+          "description": "Their bytes that are not on this computer",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "online_files": {
+          "default": null,
+          "description": "Files in it (or itself) whose contents are only online; None: not counted",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "server": {
+          "default": "",
+          "description": "The server path of that drive (\\\\server\\share, host:/export)",
+          "type": "string"
+        },
+        "service": {
+          "default": "",
+          "description": "The service or protocol behind that drive (\"Google Drive\", \"SMB\"); '' when not known",
+          "type": "string"
+        },
+        "synced": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/SyncedBy"
+          },
+          "type": "array"
+        }
+      },
       "type": "object"
     },
     "OpItemResult": {
@@ -4742,6 +5258,2367 @@
       ],
       "type": "object"
     },
+    "PluginAdvisory": {
+      "description": "Something the user is told of a plugin, for them to decide what to do.",
+      "properties": {
+        "advice": {
+          "type": "string"
+        },
+        "date": {
+          "description": "The day it was written; \"\" when that isn't said",
+          "type": "string"
+        },
+        "entry": {
+          "description": "Its number in SpaceKnife's advisories; 0: the program found it out on this computer",
+          "format": "int64",
+          "type": "integer"
+        },
+        "mark": {
+          "description": "What `plugin.seen` takes for it: another one when it says something else later",
+          "type": "string"
+        },
+        "more": {
+          "description": "With the last one: how many more there are that aren't listed",
+          "format": "int64",
+          "type": "integer"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "seen": {
+          "description": "The user has read it and put it away",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "entry",
+        "date",
+        "reason",
+        "advice",
+        "mark",
+        "seen",
+        "more"
+      ],
+      "type": "object"
+    },
+    "PluginAnswerParams": {
+      "additionalProperties": false,
+      "properties": {
+        "hovered": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginHovered"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Whether what the pointer is on was lit up"
+        },
+        "may": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginMay"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "To a question about a scan or the Delete basket"
+        },
+        "path": {
+          "default": null,
+          "description": "Where the user wants the file; None: nowhere",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "request": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "shown": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginShown"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "To a change of the picture; with the view that is on the screen after it"
+        },
+        "view": {
+          "type": "string"
+        },
+        "view_id": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "view",
+        "request"
+      ],
+      "type": "object"
+    },
+    "PluginAskBasketParams": {
+      "additionalProperties": false,
+      "properties": {
+        "ask": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "ask"
+      ],
+      "type": "object"
+    },
+    "PluginAskEvent": {
+      "description": "Something a plugin's page asks of the window (docs/plugins.md, section 5). The words in it are\nthe plugin's: shown as text, with its name.",
+      "properties": {
+        "front": {
+          "default": false,
+          "type": "boolean"
+        },
+        "hover": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginHover"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        },
+        "path": {
+          "default": "",
+          "type": "string"
+        },
+        "plugin": {
+          "type": "string"
+        },
+        "request": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "scan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginScanAsk"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "scan_id": {
+          "default": "",
+          "type": "string"
+        },
+        "show": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginShow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "stage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginStageAsk"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "view": {
+          "type": "string"
+        },
+        "what": {
+          "enum": [
+            "reveal",
+            "save",
+            "toast",
+            "fill",
+            "unlock",
+            "scan",
+            "stage",
+            "show",
+            "hover",
+            "gone",
+            "tab",
+            "untab"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "view",
+        "plugin",
+        "request",
+        "what"
+      ],
+      "type": "object"
+    },
+    "PluginBusy": {
+      "description": "What a plugin's page says it is at (docs/plugins.md, section 5.7), in its own words.",
+      "properties": {
+        "bar": {
+          "description": "With a bar over its page; else only its icon shows it",
+          "type": "boolean"
+        },
+        "detail": {
+          "description": "Where it is just now; \"\" for nothing",
+          "type": "string"
+        },
+        "done": {
+          "description": "So much is done, of so much; without `total` nobody knows how much there is",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "stop": {
+          "description": "The user may stop it (`plugin.command` with `stop`)",
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string"
+        },
+        "total": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "text",
+        "detail",
+        "stop",
+        "bar"
+      ],
+      "type": "object"
+    },
+    "PluginCatalog": {
+      "description": "What comes from SpaceKnife itself, signed.",
+      "properties": {
+        "advisories_at": {
+          "description": "When SpaceKnife's advisories were last fetched, Unix seconds; 0: never",
+          "format": "int64",
+          "type": "integer"
+        },
+        "advisories_made": {
+          "description": "The day they were made, as they say themselves",
+          "type": "string"
+        },
+        "catalog_at": {
+          "description": "When the official plugins' catalog was last fetched, Unix seconds; 0: never",
+          "format": "int64",
+          "type": "integer"
+        },
+        "due": {
+          "description": "It is time to look again: the plugins page does with `plugin.catalog`",
+          "type": "boolean"
+        },
+        "no_keys": {
+          "description": "This program can't check what is signed: nothing is fetched, and nothing installed from here",
+          "type": "boolean"
+        },
+        "offers": {
+          "items": {
+            "$ref": "#/$defs/PluginOffer"
+          },
+          "type": "array"
+        },
+        "old": {
+          "description": "They are so old that something may be missing",
+          "type": "boolean"
+        },
+        "problem": {
+          "description": "Why the last try to fetch them came to nothing; \"\" else",
+          "type": "string"
+        },
+        "tryout": {
+          "description": "For trying out only: the folder the catalog comes from, which anybody could have signed",
+          "type": "string"
+        }
+      },
+      "required": [
+        "offers",
+        "no_keys",
+        "tryout",
+        "catalog_at",
+        "advisories_at",
+        "advisories_made",
+        "old",
+        "due",
+        "problem"
+      ],
+      "type": "object"
+    },
+    "PluginCatalogParams": {
+      "additionalProperties": false,
+      "properties": {
+        "force": {
+          "default": false,
+          "description": "Also when it isn't due",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "PluginChange": {
+      "description": "Something another version has otherwise than the installed one.",
+      "properties": {
+        "more": {
+          "description": "It asks for more, or sends something elsewhere or in another way",
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "more"
+      ],
+      "type": "object"
+    },
+    "PluginChangedFile": {
+      "properties": {
+        "change": {
+          "enum": [
+            "added",
+            "removed",
+            "changed"
+          ],
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "change",
+        "path"
+      ],
+      "type": "object"
+    },
+    "PluginCommand": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "when": {
+          "enum": [
+            "always",
+            "scan",
+            "selection"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "when"
+      ],
+      "type": "object"
+    },
+    "PluginCommandParams": {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "description": "The command's id in the manifest; \"\" with `stop`",
+          "type": "string"
+        },
+        "stop": {
+          "default": false,
+          "description": "Not a command: it should stop what it said it is busy with",
+          "type": "boolean"
+        },
+        "view": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "view",
+        "command"
+      ],
+      "type": "object"
+    },
+    "PluginContextParams": {
+      "additionalProperties": false,
+      "description": "Where the user is, for the open plugin (which hears of it what it may).",
+      "properties": {
+        "theme": {
+          "default": "",
+          "description": "`light` or `dark`",
+          "type": "string"
+        },
+        "touched": {
+          "default": false,
+          "description": "They did something in it themselves: a scan that a plugin opened is theirs from then on",
+          "type": "boolean"
+        },
+        "view_id": {
+          "default": null,
+          "description": "The view the user looks at; None: none (settings, the start page)",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PluginEnableParams": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "enabled"
+      ],
+      "type": "object"
+    },
+    "PluginEndpoint": {
+      "description": "An address a plugin sends requests to.",
+      "properties": {
+        "allowed": {
+          "default": false,
+          "description": "One the author fixed: the user ticked it, requests may go there",
+          "type": "boolean"
+        },
+        "fixed": {
+          "description": "The author fixed it",
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "new": {
+          "default": false,
+          "description": "Not in the installed version",
+          "type": "boolean"
+        },
+        "placeholder": {
+          "type": "string"
+        },
+        "reach": {
+          "description": "`public`, `loopback` (this computer), `lan`; \"\" without an address",
+          "type": "string"
+        },
+        "suggest": {
+          "default": "",
+          "description": "For one the user types, while it is empty: an address on this computer to offer",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "description": "\"\" while the user has not typed it",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "url",
+        "placeholder",
+        "fixed",
+        "reach"
+      ],
+      "type": "object"
+    },
+    "PluginEndpointParams": {
+      "additionalProperties": false,
+      "description": "An address the user types for a plugin.",
+      "properties": {
+        "allowed": {
+          "default": null,
+          "description": "For one the author fixed, instead of `url`: whether requests may go there",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "endpoint": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lan": {
+          "default": false,
+          "description": "The user was told that it is in the local network, and wants it",
+          "type": "boolean"
+        },
+        "url": {
+          "default": "",
+          "description": "\"\": takes it away",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "endpoint"
+      ],
+      "type": "object"
+    },
+    "PluginEndpointResult": {
+      "properties": {
+        "accepted": {
+          "description": "It is in use now",
+          "type": "boolean"
+        },
+        "ask_lan": {
+          "description": "It is in the local network: ask, then send it again with `lan`",
+          "type": "boolean"
+        },
+        "list": {
+          "$ref": "#/$defs/PluginList"
+        },
+        "problem": {
+          "description": "Why it can't be used; \"\" otherwise",
+          "type": "string"
+        }
+      },
+      "required": [
+        "accepted",
+        "ask_lan",
+        "problem",
+        "list"
+      ],
+      "type": "object"
+    },
+    "PluginForgetKeysParams": {
+      "additionalProperties": false,
+      "properties": {
+        "sealed_only": {
+          "default": false,
+          "description": "Only the file with a passphrase, for one that was forgotten; else every key of every copy of\nthe program this user ever had on this computer",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "PluginHideHomeParams": {
+      "additionalProperties": false,
+      "properties": {
+        "hide_home": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "hide_home"
+      ],
+      "type": "object"
+    },
+    "PluginHover": {
+      "description": "What lights up in a picture while the pointer is on something in the plugin's page\n(docs/plugins.md, section 5.6). Without a view: nothing any more.",
+      "properties": {
+        "color": {
+          "description": "`#rrggbb` of what the pointer is on; \"\" for the program's own",
+          "type": "string"
+        },
+        "finding": {
+          "default": false,
+          "description": "It isn't known yet: a filter over a large scan takes a moment",
+          "type": "boolean"
+        },
+        "generation": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "inside": {
+          "description": "It is a part of these",
+          "items": {
+            "$ref": "#/$defs/LitPart"
+          },
+          "type": "array"
+        },
+        "levels": {
+          "default": 0,
+          "description": "The picture shows so many levels",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "missing": {
+          "default": 0,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "nodes": {
+          "description": "The keys of the blocks that are it",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "outside": {
+          "default": 0,
+          "description": "So many of the places are not in the folder that the picture shows, or not in the scan",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seen": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        },
+        "special": {
+          "default": "",
+          "description": "The block of the free space (`free`) or of the unknown (`unknown`); \"\" for neither",
+          "type": "string"
+        },
+        "total": {
+          "default": 0,
+          "description": "Allocated bytes of all of it, and of what is in those blocks",
+          "format": "int64",
+          "type": "integer"
+        },
+        "view_id": {
+          "description": "The window's view, and the numbering of the nodes",
+          "type": "string"
+        }
+      },
+      "required": [
+        "view_id",
+        "generation",
+        "nodes",
+        "inside",
+        "color"
+      ],
+      "type": "object"
+    },
+    "PluginHovered": {
+      "additionalProperties": false,
+      "description": "What became of it. (Whether the user is just doing something is not told apart from anything else:\na page could ask fifteen times a second.)",
+      "properties": {
+        "lit": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "lit"
+      ],
+      "type": "object"
+    },
+    "PluginIdParams": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "PluginInfo": {
+      "properties": {
+        "advisories": {
+          "default": [],
+          "description": "What the user is told of it: information and advice. It works all the same",
+          "items": {
+            "$ref": "#/$defs/PluginAdvisory"
+          },
+          "type": "array"
+        },
+        "ask_basket": {
+          "description": "The user is asked before it puts something into the Delete basket",
+          "type": "boolean"
+        },
+        "author": {
+          "type": "string"
+        },
+        "busy": {
+          "default": false,
+          "description": "Its page is doing something now: to open another plugin ends that",
+          "type": "boolean"
+        },
+        "bytes": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "changed_files": {
+          "description": "`state` changed: which files, as far as that is known",
+          "items": {
+            "$ref": "#/$defs/PluginChangedFile"
+          },
+          "type": "array"
+        },
+        "code": {
+          "description": "It has a page of its own; else it is an extension pack",
+          "type": "boolean"
+        },
+        "commands": {
+          "items": {
+            "$ref": "#/$defs/PluginCommand"
+          },
+          "type": "array"
+        },
+        "contents": {
+          "description": "What it brings («12 条清理规则、类别配色»); \"\" for nothing",
+          "type": "string"
+        },
+        "cpu_ms": {
+          "default": 0,
+          "description": "The processor time of what was worked out for it since the program started (its own page\nnot counted), ms",
+          "format": "int64",
+          "type": "integer"
+        },
+        "description": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "endpoints": {
+          "items": {
+            "$ref": "#/$defs/PluginEndpoint"
+          },
+          "type": "array"
+        },
+        "files": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "height": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        },
+        "hide_home": {
+          "description": "Paths are given to it with the user's folder as `~`",
+          "type": "boolean"
+        },
+        "homepage": {
+          "type": "string"
+        },
+        "icon": {
+          "description": "A `data:` address of its icon; \"\" for none",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "installed_at": {
+          "description": "Unix seconds",
+          "format": "int64",
+          "type": "integer"
+        },
+        "license": {
+          "type": "string"
+        },
+        "name": {
+          "description": "The plugin's own words, in the interface language where it has them",
+          "type": "string"
+        },
+        "notices": {
+          "items": {
+            "$ref": "#/$defs/PluginNotice"
+          },
+          "type": "array"
+        },
+        "opens": {
+          "description": "Where its page can be, the first unless the user chose another",
+          "items": {
+            "enum": [
+              "left",
+              "right",
+              "bottom",
+              "tab"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "permissions": {
+          "items": {
+            "$ref": "#/$defs/PluginPermission"
+          },
+          "type": "array"
+        },
+        "places": {
+          "description": "Where else it is offered",
+          "items": {
+            "$ref": "#/$defs/PluginPlace"
+          },
+          "type": "array"
+        },
+        "previous": {
+          "default": "",
+          "description": "The version `plugin.rollback` goes back to; \"\" for none",
+          "type": "string"
+        },
+        "previous_advisories": {
+          "default": [],
+          "description": "The same of the version `plugin.rollback` goes back to",
+          "items": {
+            "$ref": "#/$defs/PluginAdvisory"
+          },
+          "type": "array"
+        },
+        "problem": {
+          "description": "Why it can't be used; \"\" when it can",
+          "type": "string"
+        },
+        "secrets": {
+          "items": {
+            "$ref": "#/$defs/PluginSecret"
+          },
+          "type": "array"
+        },
+        "settings": {
+          "items": {
+            "$ref": "#/$defs/PluginSetting"
+          },
+          "type": "array"
+        },
+        "source": {
+          "$ref": "#/$defs/PluginSource"
+        },
+        "state": {
+          "enum": [
+            "good",
+            "unfit",
+            "changed",
+            "broken"
+          ],
+          "type": "string"
+        },
+        "update": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginUpdate"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "None: not looked for since the start"
+        },
+        "version": {
+          "type": "string"
+        },
+        "waits": {
+          "default": false,
+          "description": "Its page says itself when there is something to see in it",
+          "type": "boolean"
+        },
+        "width": {
+          "default": 0,
+          "description": "How wide it would like its column to be, and how high its strip; 0: it doesn't say",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "description",
+        "version",
+        "author",
+        "license",
+        "homepage",
+        "icon",
+        "source",
+        "code",
+        "contents",
+        "permissions",
+        "notices",
+        "endpoints",
+        "secrets",
+        "settings",
+        "commands",
+        "places",
+        "opens",
+        "hide_home",
+        "ask_basket",
+        "files",
+        "bytes",
+        "enabled",
+        "state",
+        "problem",
+        "changed_files",
+        "installed_at"
+      ],
+      "type": "object"
+    },
+    "PluginInspectParams": {
+      "additionalProperties": false,
+      "properties": {
+        "catalog": {
+          "default": "",
+          "description": "Or the id of one in the catalogs; downloaded as well",
+          "type": "string"
+        },
+        "id": {
+          "default": "",
+          "description": "Or an installed plugin whose files were changed, to agree to them as they are",
+          "type": "string"
+        },
+        "path": {
+          "default": "",
+          "description": "A folder or `.skplugin` file",
+          "type": "string"
+        },
+        "repository": {
+          "default": "",
+          "description": "Or a git repository's `https://` address, with `#folder` where the plugin isn't at its top.\nTakes as long as the download does; `$/cancel` stops it",
+          "type": "string"
+        },
+        "version": {
+          "default": "",
+          "description": "The version to take from the repository or catalog; \"\": the newest that runs here",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "PluginInstallParams": {
+      "additionalProperties": false,
+      "properties": {
+        "addresses": {
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "default": {},
+          "description": "Endpoint id → ticked, of those the author fixed; one that isn't named is not used",
+          "type": "object"
+        },
+        "hide_home": {
+          "default": true,
+          "type": "boolean"
+        },
+        "keep_data": {
+          "default": false,
+          "description": "Where `ask_data`: go on with the data and keys of the one it replaces",
+          "type": "boolean"
+        },
+        "permissions": {
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "default": {},
+          "description": "Permission name → allowed; one that isn't named is not allowed",
+          "type": "object"
+        },
+        "preview_id": {
+          "type": "string"
+        },
+        "seen": {
+          "default": [],
+          "description": "The marks of the advisories the dialog showed: they are not said once more",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "preview_id"
+      ],
+      "type": "object"
+    },
+    "PluginKeys": {
+      "description": "Where the keys of all plugins are kept, said before one is typed.",
+      "properties": {
+        "locked": {
+          "description": "and it has not been typed since the program started",
+          "type": "boolean"
+        },
+        "no_system": {
+          "description": "Why the system's credential store can't be used; \"\" when it can, or isn't meant here",
+          "type": "string"
+        },
+        "offers": {
+          "description": "Where they can be here; with one there is nothing to choose",
+          "items": {
+            "enum": [
+              "system",
+              "sealed",
+              "file",
+              "memory"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "place": {
+          "description": "Where the next one goes",
+          "enum": [
+            "system",
+            "sealed",
+            "file",
+            "memory"
+          ],
+          "type": "string"
+        },
+        "portable": {
+          "description": "A portable copy: a folder that can be carried away",
+          "type": "boolean"
+        },
+        "sealed": {
+          "description": "There is a file with a passphrase",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "offers",
+        "place",
+        "no_system",
+        "sealed",
+        "locked",
+        "portable"
+      ],
+      "type": "object"
+    },
+    "PluginKeysParams": {
+      "additionalProperties": false,
+      "description": "A key the user types for a plugin. It is kept apart, never sent back, and the plugin never\nsees it.",
+      "properties": {
+        "passphrase": {
+          "default": "",
+          "description": "For `sealed`: a new one, or that of the file there is",
+          "type": "string"
+        },
+        "place": {
+          "enum": [
+            "system",
+            "sealed",
+            "file",
+            "memory"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "place"
+      ],
+      "type": "object"
+    },
+    "PluginLeft": {
+      "description": "The data of a plugin that isn't installed any more.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "version"
+      ],
+      "type": "object"
+    },
+    "PluginList": {
+      "properties": {
+        "catalog": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginCatalog"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "None: this build has no keys to check the catalogs with"
+        },
+        "checked_at": {
+          "default": 0,
+          "description": "When newer versions were last looked for, Unix seconds; 0: not since the start",
+          "format": "int64",
+          "type": "integer"
+        },
+        "enabled": {
+          "description": "The switch over all plugins (`plugins.enabled`)",
+          "type": "boolean"
+        },
+        "keys": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginKeys"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "left": {
+          "default": [],
+          "description": "Uninstalled ones whose data the user kept; `plugin.uninstall` deletes it",
+          "items": {
+            "$ref": "#/$defs/PluginLeft"
+          },
+          "type": "array"
+        },
+        "no_code": {
+          "description": "Why plugins with code can't run here; \"\" when they can",
+          "type": "string"
+        },
+        "no_sandbox": {
+          "default": false,
+          "description": "The system has no sandbox here for the pages of plugins with code: one layer less",
+          "type": "boolean"
+        },
+        "plugins": {
+          "items": {
+            "$ref": "#/$defs/PluginInfo"
+          },
+          "type": "array"
+        },
+        "problem": {
+          "description": "Why the list can't be read; \"\" when it can",
+          "type": "string"
+        }
+      },
+      "required": [
+        "enabled",
+        "no_code",
+        "plugins",
+        "problem"
+      ],
+      "type": "object"
+    },
+    "PluginLog": {
+      "properties": {
+        "lines": {
+          "description": "The last 200, oldest first",
+          "items": {
+            "$ref": "#/$defs/PluginLogLine"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "lines"
+      ],
+      "type": "object"
+    },
+    "PluginLogLine": {
+      "description": "A line a plugin's page printed.",
+      "properties": {
+        "at": {
+          "description": "Unix milliseconds",
+          "format": "int64",
+          "type": "integer"
+        },
+        "level": {
+          "description": "debug, info, warn, error",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "level",
+        "text"
+      ],
+      "type": "object"
+    },
+    "PluginMark": {
+      "properties": {
+        "node": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "node"
+      ],
+      "type": "object"
+    },
+    "PluginMay": {
+      "additionalProperties": false,
+      "description": "Whether the plugin may do what it asked for.",
+      "properties": {
+        "allow": {
+          "type": "boolean"
+        },
+        "remember": {
+          "default": false,
+          "description": "Of a scan: this plugin needn't ask about these places again while the program runs",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "allow"
+      ],
+      "type": "object"
+    },
+    "PluginNotShown": {
+      "additionalProperties": false,
+      "properties": {
+        "what": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "what",
+        "why"
+      ],
+      "type": "object"
+    },
+    "PluginNotice": {
+      "description": "A line of what the program says about a plugin (docs/plugins.md, section 9).",
+      "properties": {
+        "kind": {
+          "enum": [
+            "see",
+            "send",
+            "do",
+            "content",
+            "risk",
+            "source"
+          ],
+          "type": "string"
+        },
+        "strong": {
+          "default": "",
+          "description": "Said after `text`, stressed; \"\" for nothing",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "text"
+      ],
+      "type": "object"
+    },
+    "PluginOffer": {
+      "description": "A plugin of one of the catalogs, or an official one that this program knows of by itself.",
+      "properties": {
+        "by_name": {
+          "description": "Not in a catalog that was fetched: known by its name only",
+          "type": "boolean"
+        },
+        "code": {
+          "description": "It has a page of its own; else it is an extension pack",
+          "type": "boolean"
+        },
+        "description": {
+          "type": "string"
+        },
+        "icon": {
+          "description": "A `data:` address of its icon; \"\" when it isn't known",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "installed": {
+          "description": "The version that is installed; \"\" for none",
+          "type": "string"
+        },
+        "listed": {
+          "description": "A third party's that was looked at; else an official one",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "permissions": {
+          "description": "What it asks for, in the program's words",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "problem": {
+          "description": "Why there is no version; \"\" else",
+          "type": "string"
+        },
+        "size": {
+          "description": "Bytes to download",
+          "format": "int64",
+          "type": "integer"
+        },
+        "version": {
+          "description": "The newest version that runs here; \"\" for none",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "description",
+        "icon",
+        "listed",
+        "code",
+        "version",
+        "size",
+        "permissions",
+        "problem",
+        "installed",
+        "by_name"
+      ],
+      "type": "object"
+    },
+    "PluginOrderParams": {
+      "additionalProperties": false,
+      "description": "The plugins' ids in the order the user wants them, everywhere they are listed.",
+      "properties": {
+        "ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "ids"
+      ],
+      "type": "object"
+    },
+    "PluginPermission": {
+      "properties": {
+        "allowed": {
+          "type": "boolean"
+        },
+        "name": {
+          "description": "`scan.read`, `net` …",
+          "type": "string"
+        },
+        "new": {
+          "default": false,
+          "description": "The version it replaces did not ask for it",
+          "type": "boolean"
+        },
+        "shows": {
+          "default": false,
+          "description": "Its answers have names and paths of the user's files in them",
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string"
+        },
+        "what": {
+          "description": "What it lets a plugin do, in the program's words",
+          "type": "string"
+        },
+        "why": {
+          "description": "Why, in the author's words",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "title",
+        "what",
+        "why",
+        "allowed"
+      ],
+      "type": "object"
+    },
+    "PluginPermissionParams": {
+      "additionalProperties": false,
+      "properties": {
+        "allowed": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "permission": {
+          "description": "`scan.read`, `net` …",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "permission",
+        "allowed"
+      ],
+      "type": "object"
+    },
+    "PluginPlace": {
+      "properties": {
+        "command": {
+          "description": "The command that is run there; \"\": it is just opened",
+          "type": "string"
+        },
+        "new": {
+          "default": false,
+          "description": "The installed one is not offered there",
+          "type": "boolean"
+        },
+        "place": {
+          "enum": [
+            "title",
+            "start",
+            "scan-done",
+            "details"
+          ],
+          "type": "string"
+        },
+        "shown": {
+          "description": "The user wants to see it there",
+          "type": "boolean"
+        },
+        "title": {
+          "description": "Its title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "place",
+        "command",
+        "title",
+        "shown"
+      ],
+      "type": "object"
+    },
+    "PluginPlaceParams": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "place": {
+          "enum": [
+            "title",
+            "start",
+            "scan-done",
+            "details"
+          ],
+          "type": "string"
+        },
+        "shown": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "place",
+        "shown"
+      ],
+      "type": "object"
+    },
+    "PluginPreview": {
+      "description": "A plugin that was looked at; `plugin.install` installs exactly this.",
+      "properties": {
+        "plugin": {
+          "$ref": "#/$defs/PluginInfo"
+        },
+        "preview_id": {
+          "type": "string"
+        },
+        "problems": {
+          "description": "Why it can't be installed; empty: it can",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "replaces": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginReplaces"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "skipped": {
+          "default": [],
+          "description": "From a repository: why newer versions were passed over",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "versions": {
+          "default": [],
+          "description": "From a repository: the versions there are, newest first",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "preview_id",
+        "plugin",
+        "problems"
+      ],
+      "type": "object"
+    },
+    "PluginReplaces": {
+      "description": "What installing would replace.",
+      "properties": {
+        "ask_data": {
+          "description": "Whether it is the same author's isn't known: ask whether to go on with the data and keys",
+          "type": "boolean"
+        },
+        "changes": {
+          "default": [],
+          "description": "What is otherwise than in the installed one",
+          "items": {
+            "$ref": "#/$defs/PluginChange"
+          },
+          "type": "array"
+        },
+        "left": {
+          "default": false,
+          "description": "It was uninstalled before; only its data is still there",
+          "type": "boolean"
+        },
+        "same_files": {
+          "default": false,
+          "type": "boolean"
+        },
+        "same_source": {
+          "description": "The same source: its data and keys go on",
+          "type": "boolean"
+        },
+        "same_version": {
+          "default": false,
+          "description": "The same version as the installed one; and the same files",
+          "type": "boolean"
+        },
+        "source": {
+          "$ref": "#/$defs/PluginSource"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "source",
+        "same_source",
+        "ask_data"
+      ],
+      "type": "object"
+    },
+    "PluginRequest": {
+      "description": "A request that was sent for a plugin: where and how much, nothing of what was in it.",
+      "properties": {
+        "at": {
+          "description": "Unix milliseconds",
+          "format": "int64",
+          "type": "integer"
+        },
+        "error": {
+          "description": "\"\" when it went well",
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "method": {
+          "description": "GET, POST",
+          "type": "string"
+        },
+        "ms": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "path": {
+          "description": "Without the query",
+          "type": "string"
+        },
+        "received": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "sent": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "status": {
+          "description": "0: none came",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "at",
+        "host",
+        "path",
+        "method",
+        "status",
+        "sent",
+        "received",
+        "ms",
+        "error"
+      ],
+      "type": "object"
+    },
+    "PluginRequests": {
+      "properties": {
+        "requests": {
+          "description": "The last 200, oldest first",
+          "items": {
+            "$ref": "#/$defs/PluginRequest"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "requests"
+      ],
+      "type": "object"
+    },
+    "PluginScanAsk": {
+      "description": "A scan that a plugin wants, for the question to the user (docs/plugins.md, section 5.1): all of\nit is found out by the program, none said by the plugin.",
+      "properties": {
+        "items": {
+          "description": "It was begun, as nothing was known of its size, and stands still now: the items so far",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "places": {
+          "items": {
+            "$ref": "#/$defs/PluginScanPlace"
+          },
+          "type": "array"
+        },
+        "quiet": {
+          "description": "The user said no to one a moment ago: no dialog, a line in the plugin's panel",
+          "type": "boolean"
+        },
+        "together": {
+          "description": "Those of all the plugin's scans that the user wasn't asked about",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "places",
+        "together",
+        "quiet"
+      ],
+      "type": "object"
+    },
+    "PluginScanLast": {
+      "properties": {
+        "at": {
+          "description": "Unix seconds",
+          "format": "int64",
+          "type": "integer"
+        },
+        "bytes": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "items": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "seconds": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "at",
+        "items",
+        "bytes",
+        "seconds"
+      ],
+      "type": "object"
+    },
+    "PluginScanPlace": {
+      "properties": {
+        "given": {
+          "default": "",
+          "description": "How the plugin wrote it, when that is something else; \"\" when not",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "volume",
+            "removable",
+            "network",
+            "home",
+            "folder"
+          ],
+          "type": "string"
+        },
+        "label": {
+          "description": "Of a whole drive: its name and sizes",
+          "type": "string"
+        },
+        "last": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginScanLast"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The newest complete scan of it that was kept"
+        },
+        "path": {
+          "description": "Where it really is, links followed; what nobody sees in it is written out",
+          "type": "string"
+        },
+        "place": {
+          "default": "local",
+          "description": "Where the drive's data is, when it isn't on this computer (as VolumeInfo has it)",
+          "enum": [
+            "local",
+            "lan",
+            "network",
+            "cloud",
+            "host",
+            "other"
+          ],
+          "type": "string"
+        },
+        "server": {
+          "default": "",
+          "type": "string"
+        },
+        "service": {
+          "default": "",
+          "type": "string"
+        },
+        "total": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "used": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "kind",
+        "label"
+      ],
+      "type": "object"
+    },
+    "PluginSecret": {
+      "description": "A key a plugin's requests need; its value is never here.",
+      "properties": {
+        "endpoint": {
+          "description": "The address it goes to, and no other",
+          "type": "string"
+        },
+        "gone": {
+          "default": false,
+          "description": "It was typed, and isn't there any more (`set` is false): kept only until the program ended,\nor on another computer, or deleted in the system's own window",
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kept": {
+          "description": "Where it is ([`PluginKeyPlace`]); \"\" without",
+          "type": "string"
+        },
+        "other_address": {
+          "description": "It was typed for another address than there is now: not sent until the user says so",
+          "type": "boolean"
+        },
+        "set": {
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "endpoint",
+        "set",
+        "other_address",
+        "kept"
+      ],
+      "type": "object"
+    },
+    "PluginSecretParams": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "secret": {
+          "type": "string"
+        },
+        "value": {
+          "default": null,
+          "description": "The key; \"\": forgets it; None: the one that is there may go to the address there is now",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "secret"
+      ],
+      "type": "object"
+    },
+    "PluginSeenParams": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "marks": {
+          "description": "`PluginAdvisory::mark` of those the user has read",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "marks"
+      ],
+      "type": "object"
+    },
+    "PluginSetting": {
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "text",
+            "number",
+            "switch",
+            "choice"
+          ],
+          "type": "string"
+        },
+        "max": {
+          "default": null,
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "min": {
+          "default": null,
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "options": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/PluginSettingOption"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        },
+        "value": true
+      },
+      "required": [
+        "key",
+        "title",
+        "description",
+        "kind",
+        "value"
+      ],
+      "type": "object"
+    },
+    "PluginSettingOption": {
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "title"
+      ],
+      "type": "object"
+    },
+    "PluginSettingParams": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "value": true
+      },
+      "required": [
+        "id",
+        "key",
+        "value"
+      ],
+      "type": "object"
+    },
+    "PluginShow": {
+      "description": "What a plugin wants to change of the picture (docs/plugins.md, section 5.2). The user comes\nfirst: the window does it, or says why not.",
+      "properties": {
+        "back": {
+          "description": "Put back what the plugin changed; nothing else of this counts then",
+          "type": "boolean"
+        },
+        "colors": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "depth": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "filter": {
+          "description": "In SpaceKnife's syntax; \"\" takes the filter away",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "generation": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "marks": {
+          "items": {
+            "$ref": "#/$defs/PluginMark"
+          },
+          "type": "array"
+        },
+        "node": {
+          "description": "Where to go: zoom into it, or select it in its folder. Ids of `generation`",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "note": {
+          "description": "The plugin's words: a line of plain text, shown as such with its name",
+          "type": "string"
+        },
+        "point_at": {
+          "description": "A part of the window, of a fixed list; \"\" for none",
+          "type": "string"
+        },
+        "scan_id": {
+          "description": "\"\" for what is on the screen; one without a tab gets one",
+          "type": "string"
+        },
+        "visual": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "zoom": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "back",
+        "scan_id",
+        "zoom",
+        "generation",
+        "marks",
+        "point_at",
+        "note"
+      ],
+      "type": "object"
+    },
+    "PluginShown": {
+      "additionalProperties": false,
+      "description": "What the window did of a [`PluginShow`].",
+      "properties": {
+        "colors": {
+          "type": "string"
+        },
+        "depth": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "done": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "not_done": {
+          "items": {
+            "$ref": "#/$defs/PluginNotShown"
+          },
+          "type": "array"
+        },
+        "not_now": {
+          "description": "Why nothing was done now; \"\" when something was",
+          "type": "string"
+        },
+        "visual": {
+          "description": "What is on the screen now",
+          "type": "string"
+        }
+      },
+      "required": [
+        "not_now",
+        "done",
+        "not_done",
+        "visual",
+        "colors",
+        "depth"
+      ],
+      "type": "object"
+    },
+    "PluginSource": {
+      "properties": {
+        "commit": {
+          "default": "",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "file",
+            "official",
+            "listed",
+            "repository"
+          ],
+          "type": "string"
+        },
+        "path": {
+          "default": "",
+          "type": "string"
+        },
+        "tag": {
+          "default": "",
+          "type": "string"
+        },
+        "url": {
+          "default": "",
+          "description": "A repository's address, the plugin's folder in it, the release's tag and the commit",
+          "type": "string"
+        },
+        "verified": {
+          "default": false,
+          "description": "The commit was confirmed with the repository's own host",
+          "type": "boolean"
+        },
+        "via": {
+          "default": "",
+          "description": "The host of the user's proxy, when only that could be asked; \"\" else",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "PluginStageAsk": {
+      "description": "What a plugin wants to put into the Delete basket, for the question to the user\n(docs/plugins.md, section 5.4): what the program found out, not what the plugin says of it.",
+      "properties": {
+        "alloc": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "folder": {
+          "description": "The folder they are all in, when it is one of its own (no drive), and how large that is",
+          "type": "string"
+        },
+        "folder_alloc": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/PluginStageItem"
+          },
+          "type": "array"
+        },
+        "quiet": {
+          "description": "As [`PluginScanAsk::quiet`]",
+          "type": "boolean"
+        },
+        "there": {
+          "description": "What it has in the basket already",
+          "format": "int64",
+          "type": "integer"
+        },
+        "there_alloc": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "alloc",
+        "folder",
+        "folder_alloc",
+        "there",
+        "there_alloc",
+        "quiet"
+      ],
+      "type": "object"
+    },
+    "PluginStageItem": {
+      "properties": {
+        "alloc": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "dir": {
+          "type": "boolean"
+        },
+        "facts": {
+          "$ref": "#/$defs/ItemFacts"
+        },
+        "path": {
+          "description": "What nobody sees in it is written out",
+          "type": "string"
+        },
+        "place": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NodePlace"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What is known of it when it is not only on this computer; None: nothing to tell"
+        }
+      },
+      "required": [
+        "path",
+        "dir",
+        "alloc",
+        "facts"
+      ],
+      "type": "object"
+    },
+    "PluginUninstallParams": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "keep_data": {
+          "default": false,
+          "description": "Leave what it stored",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "PluginUnlockParams": {
+      "additionalProperties": false,
+      "properties": {
+        "passphrase": {
+          "default": null,
+          "description": "None: the user doesn't want to type it now; an open plugin goes on as if there were no key",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PluginUpdate": {
+      "description": "What the last look at an installed plugin's repository found.",
+      "properties": {
+        "commits": {
+          "description": "It was installed without a release, and there is another commit by now",
+          "type": "boolean"
+        },
+        "problem": {
+          "description": "Why nothing is known; \"\" else",
+          "type": "string"
+        },
+        "retagged": {
+          "description": "The author put the tag of the installed version on another commit",
+          "type": "boolean"
+        },
+        "version": {
+          "description": "A newer version there is; \"\" for none",
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "commits",
+        "retagged",
+        "problem"
+      ],
+      "type": "object"
+    },
+    "PluginViewEvent": {
+      "description": "Something about an open plugin view (docs/plugins.md, section 2).",
+      "properties": {
+        "busy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginBusy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "detail": {
+          "default": "",
+          "description": "Which key, or how it ended",
+          "type": "string"
+        },
+        "news": {
+          "enum": [
+            "show",
+            "ready",
+            "silent",
+            "answers",
+            "drawn",
+            "up",
+            "busy",
+            "key",
+            "ended"
+          ],
+          "type": "string"
+        },
+        "plugin": {
+          "description": "The plugin's id",
+          "type": "string"
+        },
+        "view": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "view",
+        "plugin",
+        "news"
+      ],
+      "type": "object"
+    },
+    "PluginsEvent": {
+      "properties": {
+        "enabled": {
+          "description": "The switch over all plugins",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "type": "object"
+    },
     "PolarGeometry": {
       "description": "``polar.v1``: the zoom root is the centre disc, level k the k-th ring around it.",
       "properties": {
@@ -5060,12 +7937,64 @@
     },
     "ScanRootInfo": {
       "properties": {
+        "bytes_alloc": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        },
+        "disk": {
+          "default": "",
+          "description": "The physical disk it is on, as in the scan's `disks`; '' when not known",
+          "type": "string"
+        },
+        "done": {
+          "default": false,
+          "description": "Everything of it was read",
+          "type": "boolean"
+        },
+        "elapsed_s": {
+          "default": 0.0,
+          "description": "Seconds reading it took (so far)",
+          "format": "double",
+          "type": "number"
+        },
+        "fallback": {
+          "default": "",
+          "description": "Why this root fell back to a hard scan",
+          "type": "string"
+        },
+        "items": {
+          "default": 0,
+          "description": "Files and folders in it so far",
+          "format": "int64",
+          "type": "integer"
+        },
+        "method": {
+          "default": "hard",
+          "description": "How this root was (or is being) read. A scan of several drives reads each one the fastest\nway it can",
+          "enum": [
+            "hard",
+            "mft",
+            "snapshot"
+          ],
+          "type": "string"
+        },
         "node": {
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "path": {
+          "type": "string"
+        },
+        "phase": {
+          "default": "",
+          "description": "Like the scan's `phase`, for this root; 'waiting': its $MFT is read after another drive's",
+          "type": "string"
+        },
+        "synced_by": {
+          "default": "",
+          "description": "The cloud service that keeps the folder in sync (\"OneDrive\"); '' for none known",
           "type": "string"
         },
         "volume": {
@@ -5262,6 +8191,14 @@
           "format": "int64",
           "type": "integer"
         },
+        "disks": {
+          "default": [],
+          "description": "Of every physical disk being scanned: each keeps to the limit on its own",
+          "items": {
+            "$ref": "#/$defs/IoStatus"
+          },
+          "type": "array"
+        },
         "elapsed_s": {
           "format": "double",
           "type": "number"
@@ -5315,7 +8252,7 @@
             }
           ],
           "default": null,
-          "description": "Load state of the disk being scanned (W2)"
+          "description": "Load state of the disk being scanned (W2); of several, the busiest one"
         },
         "items": {
           "format": "int64",
@@ -5327,7 +8264,7 @@
         },
         "method": {
           "default": "hard",
-          "description": "How the tree was (or is being) read",
+          "description": "How the tree was (or is being) read; 'mft' only when every root is (each one's own way is\nin `roots`)",
           "enum": [
             "hard",
             "mft",
@@ -5550,6 +8487,7 @@
             "classes",
             "tags",
             "keys",
+            "plugins",
             "advanced",
             "about"
           ],
@@ -5787,6 +8725,7 @@
             "classes",
             "tags",
             "keys",
+            "plugins",
             "advanced",
             "about",
             null
@@ -6002,6 +8941,29 @@
       ],
       "type": "object"
     },
+    "SkippedFolder": {
+      "description": "A folder the scan met and did not go into.",
+      "properties": {
+        "node": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        },
+        "place": {
+          "$ref": "#/$defs/NodePlace",
+          "description": "Why, and what drive is mounted there"
+        }
+      },
+      "required": [
+        "node",
+        "path",
+        "place"
+      ],
+      "type": "object"
+    },
     "SnapshotInfo": {
       "properties": {
         "bytes_alloc": {
@@ -6044,11 +9006,34 @@
         "path": {
           "type": "string"
         },
+        "place": {
+          "default": "local",
+          "description": "Where the drive of its first root was then",
+          "enum": [
+            "local",
+            "lan",
+            "network",
+            "cloud",
+            "host",
+            "other"
+          ],
+          "type": "string"
+        },
         "roots": {
           "items": {
             "type": "string"
           },
           "type": "array"
+        },
+        "server": {
+          "default": "",
+          "description": "Its server path",
+          "type": "string"
+        },
+        "service": {
+          "default": "",
+          "description": "The service or protocol behind that drive",
+          "type": "string"
         }
       },
       "required": [
@@ -6211,6 +9196,33 @@
       "required": [
         "part",
         "reason"
+      ],
+      "type": "object"
+    },
+    "SyncedBy": {
+      "description": "A cloud service that keeps an item (or something in it) in sync.",
+      "properties": {
+        "free_up": {
+          "default": false,
+          "description": "The service is known to have a command that frees the space here and keeps the files online (OneDrive's \"Free up space\")",
+          "type": "boolean"
+        },
+        "relation": {
+          "enum": [
+            "inside",
+            "root",
+            "contains"
+          ],
+          "type": "string"
+        },
+        "service": {
+          "description": "Its name (\"OneDrive\"); never an account",
+          "type": "string"
+        }
+      },
+      "required": [
+        "service",
+        "relation"
       ],
       "type": "object"
     },
@@ -6456,6 +9468,18 @@
         },
         "path": {
           "type": "string"
+        },
+        "place": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NodePlace"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What is known of it when it is not only on this computer; None: nothing to tell"
         }
       },
       "required": [
@@ -6552,6 +9576,26 @@
         },
         "path": {
           "type": "string"
+        },
+        "place": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NodePlace"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What is known of the node when it is not only on this computer (with the files in it that are only online); None: nothing to tell"
+        },
+        "skipped": {
+          "default": [],
+          "description": "Folders below it that the scan did not go into: network and cloud drives, other disks, folders only online (not the system's own, such as /proc); at most 50",
+          "items": {
+            "$ref": "#/$defs/SkippedFolder"
+          },
+          "type": "array"
         },
         "tag": {
           "default": null,
@@ -7069,6 +10113,156 @@
       ],
       "type": "object"
     },
+    "ViewLit": {
+      "description": "Which blocks of the picture that is. Nothing in the view has changed.",
+      "properties": {
+        "generation": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "inside": {
+          "description": "It is a part of these",
+          "items": {
+            "$ref": "#/$defs/LitPart"
+          },
+          "type": "array"
+        },
+        "levels": {
+          "description": "The picture shows so many levels",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "missing": {
+          "description": "And so many are not in the scan",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "nodes": {
+          "description": "The keys of the blocks that are it",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "outside": {
+          "description": "So many of the places are in the scan, but not in the folder that the picture shows",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seen": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "total": {
+          "description": "Allocated bytes of all of it, and of what is in those blocks",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "generation",
+        "nodes",
+        "inside",
+        "levels",
+        "outside",
+        "missing",
+        "total",
+        "seen"
+      ],
+      "type": "object"
+    },
+    "ViewLitParams": {
+      "additionalProperties": false,
+      "description": "What to find in a view's picture: files and folders (`nodes` or `paths`); with a condition\n(`class_id`, `filter`, `tag`: all that are given), what holds for it, in those or anywhere; or\nthe block of the `free` or `unknown` space.",
+      "properties": {
+        "class_id": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "filter": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "generation": {
+          "default": null,
+          "description": "The numbering `nodes` were read in; needed with them",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "nodes": {
+          "default": null,
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "paths": {
+          "default": null,
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "special": {
+          "default": "",
+          "description": "`free` or `unknown`; alone",
+          "type": "string"
+        },
+        "syntax": {
+          "default": "skf",
+          "enum": [
+            "skf",
+            "everything"
+          ],
+          "type": "string"
+        },
+        "tag": {
+          "default": null,
+          "enum": [
+            "red",
+            "yellow",
+            "green",
+            "blue",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "view_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "view_id"
+      ],
+      "type": "object"
+    },
     "ViewOpenParams": {
       "additionalProperties": false,
       "properties": {
@@ -7321,6 +10515,7 @@
             "all",
             "grow",
             "shrink",
+            "moved",
             null
           ],
           "type": [
@@ -7458,7 +10653,8 @@
           "enum": [
             "all",
             "grow",
-            "shrink"
+            "shrink",
+            "moved"
           ],
           "type": "string"
         },
@@ -7811,6 +11007,19 @@
           "description": "Scannable but not recommended, and why (e.g. a Windows drive seen from WSL over 9P)",
           "type": "string"
         },
+        "place": {
+          "default": "local",
+          "description": "Where its data is: this computer, a server, a cloud service",
+          "enum": [
+            "local",
+            "lan",
+            "network",
+            "cloud",
+            "host",
+            "other"
+          ],
+          "type": "string"
+        },
         "reason": {
           "default": "",
           "description": "Why the volume cannot be scanned now ('' = available)",
@@ -7829,6 +11038,11 @@
         },
         "serial": {
           "default": "",
+          "type": "string"
+        },
+        "service": {
+          "default": "",
+          "description": "The service or protocol behind it (\"Google Drive\", \"SMB\"); '' for this computer's drives, or when not known",
           "type": "string"
         },
         "total": {
@@ -7969,6 +11183,18 @@
             "null"
           ]
         },
+        "online_bytes": {
+          "default": 0,
+          "description": "Their bytes that are not on this computer",
+          "format": "int64",
+          "type": "integer"
+        },
+        "online_files": {
+          "default": 0,
+          "description": "Open and kept scans: files whose contents are only online (they take no space here)",
+          "format": "int64",
+          "type": "integer"
+        },
         "running": {
           "default": false,
           "type": "boolean"
@@ -8036,6 +11262,18 @@
     "ops.progress": {
       "doc": "Progress and results of a file operation.",
       "payload": "#/$defs/OpProgressEvent"
+    },
+    "plugin.ask": {
+      "doc": "A plugin's page asks something of the window: show a path, save a file, a notice, a key.",
+      "payload": "#/$defs/PluginAskEvent"
+    },
+    "plugin.view": {
+      "doc": "An open plugin view: it is ready, silent, answers again, ended, or a key of the window's was pressed in it.",
+      "payload": "#/$defs/PluginViewEvent"
+    },
+    "plugins.changed": {
+      "doc": "The installed plugins or their switches changed (every session); plugin.list has them.",
+      "payload": "#/$defs/PluginsEvent"
     },
     "scan.progress": {
       "doc": "Status of a scan for a 'scan' subscription.",
@@ -8282,6 +11520,162 @@
       "params": "#/$defs/PathFormsParams",
       "requiresSession": true,
       "result": "#/$defs/PathForms"
+    },
+    "plugin.answer": {
+      "doc": "The user's answer to a plugin.ask.",
+      "params": "#/$defs/PluginAnswerParams",
+      "requiresSession": true,
+      "result": "#/$defs/EmptyResult"
+    },
+    "plugin.ask_basket": {
+      "doc": "Ask the user before a plugin puts something into the Delete basket, or don't.",
+      "params": "#/$defs/PluginAskBasketParams",
+      "requiresSession": true,
+      "result": "#/$defs/PluginList"
+    },
+    "plugin.catalog": {
+      "doc": "Fetch the catalogs and advisories, when that is due (or `force`): the plugins page asks for it, nothing else does.",
+      "params": "#/$defs/PluginCatalogParams",
+      "requiresSession": true,
+      "result": "#/$defs/PluginList"
+    },
+    "plugin.command": {
+      "doc": "Run one of the open plugin's commands.",
+      "params": "#/$defs/PluginCommandParams",
+      "requiresSession": true,
+      "result": "#/$defs/EmptyResult"
+    },
+    "plugin.context": {
+      "doc": "Where the user is, for the open plugin (which hears of it what it may).",
+      "params": "#/$defs/PluginContextParams",
+      "requiresSession": true,
+      "result": "#/$defs/EmptyResult"
+    },
+    "plugin.enable": {
+      "doc": "Switch a plugin on or off; on only while its files are the ones the user agreed to.",
+      "params": "#/$defs/PluginEnableParams",
+      "requiresSession": true,
+      "result": "#/$defs/PluginList"
+    },
+    "plugin.endpoint": {
+      "doc": "Type the address a plugin sends requests to, or take it away.",
+      "params": "#/$defs/PluginEndpointParams",
+      "requiresSession": true,
+      "result": "#/$defs/PluginEndpointResult"
+    },
+    "plugin.forget_keys": {
+      "doc": "Delete the keys of all plugins on this computer, or only the file with a passphrase.",
+      "params": "#/$defs/PluginForgetKeysParams",
+      "requiresSession": true,
+      "result": "#/$defs/PluginList"
+    },
+    "plugin.hide_home": {
+      "doc": "Give a plugin paths with the user's folder as ~, or as they are.",
+      "params": "#/$defs/PluginHideHomeParams",
+      "requiresSession": true,
+      "result": "#/$defs/PluginList"
+    },
+    "plugin.inspect": {
+      "doc": "Look at a plugin (a folder or .skplugin file) without installing it: what it is, asks for and brings.",
+      "params": "#/$defs/PluginInspectParams",
+      "requiresSession": true,
+      "result": "#/$defs/PluginPreview"
+    },
+    "plugin.install": {
+      "doc": "Install a plugin that was looked at, exactly those files, with what the user agreed to; it is switched on.",
+      "params": "#/$defs/PluginInstallParams",
+      "requiresSession": true,
+      "result": "#/$defs/PluginList"
+    },
+    "plugin.keys": {
+      "doc": "Keep the keys of all plugins there from now on: those there are, are moved, and nothing stays behind.",
+      "params": "#/$defs/PluginKeysParams",
+      "requiresSession": true,
+      "result": "#/$defs/PluginList"
+    },
+    "plugin.list": {
+      "doc": "The installed plugins and how they are (docs/plugins.md).",
+      "params": "#/$defs/Empty",
+      "requiresSession": true,
+      "result": "#/$defs/PluginList"
+    },
+    "plugin.log": {
+      "doc": "What a plugin's page printed, the last lines.",
+      "params": "#/$defs/PluginIdParams",
+      "requiresSession": true,
+      "result": "#/$defs/PluginLog"
+    },
+    "plugin.order": {
+      "doc": "Put the plugins in another order.",
+      "params": "#/$defs/PluginOrderParams",
+      "requiresSession": true,
+      "result": "#/$defs/PluginList"
+    },
+    "plugin.permission": {
+      "doc": "Allow or refuse a permission the plugin asks for.",
+      "params": "#/$defs/PluginPermissionParams",
+      "requiresSession": true,
+      "result": "#/$defs/PluginList"
+    },
+    "plugin.place": {
+      "doc": "Show a plugin in one of the places it is offered in, or don't.",
+      "params": "#/$defs/PluginPlaceParams",
+      "requiresSession": true,
+      "result": "#/$defs/PluginList"
+    },
+    "plugin.requests": {
+      "doc": "The last requests sent for a plugin.",
+      "params": "#/$defs/PluginIdParams",
+      "requiresSession": true,
+      "result": "#/$defs/PluginRequests"
+    },
+    "plugin.rollback": {
+      "doc": "Go back to the version before the installed one, with its settings and data of then.",
+      "params": "#/$defs/PluginIdParams",
+      "requiresSession": true,
+      "result": "#/$defs/PluginList"
+    },
+    "plugin.secret": {
+      "doc": "Type a key for a plugin, forget it, or let it go to a changed address.",
+      "params": "#/$defs/PluginSecretParams",
+      "requiresSession": true,
+      "result": "#/$defs/PluginList"
+    },
+    "plugin.seen": {
+      "doc": "The user has read these advisories about a plugin: they are not stressed any more.",
+      "params": "#/$defs/PluginSeenParams",
+      "requiresSession": true,
+      "result": "#/$defs/PluginList"
+    },
+    "plugin.setting": {
+      "doc": "Change one of a plugin's own settings.",
+      "params": "#/$defs/PluginSettingParams",
+      "requiresSession": true,
+      "result": "#/$defs/PluginList"
+    },
+    "plugin.show": {
+      "doc": "Ask the app's window to open a plugin's panel.",
+      "params": "#/$defs/PluginIdParams",
+      "requiresSession": true,
+      "result": "#/$defs/EmptyResult"
+    },
+    "plugin.uninstall": {
+      "doc": "Remove a plugin, and what it stored unless asked to keep it.",
+      "params": "#/$defs/PluginUninstallParams",
+      "requiresSession": true,
+      "result": "#/$defs/PluginList"
+    },
+    "plugin.unlock": {
+      "doc": "The passphrase the keys are encrypted with, once in a run.",
+      "params": "#/$defs/PluginUnlockParams",
+      "requiresSession": true,
+      "result": "#/$defs/PluginList"
+    },
+    "plugin.updates": {
+      "doc": "Look for newer versions of the plugins that came from a repository; nothing is fetched or installed.",
+      "params": "#/$defs/Empty",
+      "requiresSession": true,
+      "result": "#/$defs/PluginList"
     },
     "scan.cancel": {
       "doc": "Stop a running scan (partial tree stays).",
@@ -8546,6 +11940,12 @@
       "params": "#/$defs/ViewListParams",
       "requiresSession": true,
       "result": "#/$defs/ViewListResult"
+    },
+    "view.lit": {
+      "doc": "Which blocks of a view's picture are something named elsewhere, whole or in part. Nothing changes; a newer one for the same view ends it.",
+      "params": "#/$defs/ViewLitParams",
+      "requiresSession": true,
+      "result": "#/$defs/ViewLit"
     },
     "view.open": {
       "doc": "Open a view (tab / pane) on a scan; sends its first frame.",
