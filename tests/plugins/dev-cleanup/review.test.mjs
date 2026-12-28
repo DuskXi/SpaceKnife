@@ -142,6 +142,26 @@ function makeTree(disk) {
   f("nuxt/.output/nitro.json", 10, 300);
   big("nuxt/.output/server/index.mjs", 300);
 
+  // DC-30　项目放在名叫 js、server、wasm 的文件夹里：很常见
+  f("js/mobile/build.gradle", 10, 300);
+  big("js/mobile/build/classes/a.class", 300);
+  f("js/mobile/build/notes-app/package.json", 10, 300);
+  big("js/mobile/build/notes-app/src/a.js", 300);
+  f("server/site/package.json", 10, 300);
+  f("server/site/.output/nitro.json", 10, 300);
+  big("server/site/.output/public/index.html", 300);
+  f("server/site/.output/notes-app/package.json", 10, 300);
+  // 对照：同样的东西放在别的名字下面，和 Kotlin/JS 自己的 build/js
+  f("mobile/build.gradle", 10, 300);
+  big("mobile/build/classes/a.class", 300);
+  f("mobile/build/notes-app/package.json", 10, 300);
+  f("old/build.gradle", 10, 300);
+  big("old/build/classes/a.class", 300);
+  f("old/build/old-site/js/.git/HEAD", 10, 300); // 自己的仓库，不是 Kotlin/JS 的 build/js
+  f("kjs/build.gradle", 10, 300);
+  big("kjs/build/classes/a.class", 300);
+  f("kjs/build/js/package.json", 10, 300);
+
   // DC-25　查不成的
   f("sln/App.sln", 10, 300);
   big("sln/.vs/App/v17/Browse.VC.db", 300);
@@ -251,6 +271,14 @@ test("DC-26 target 里不认识的文件夹，要有 cargo 自己的标记才算
 test("DC-27 .output 里要有 Nuxt（Nitro）的东西才算", () => {
   assert.ok(sure("nuxt/.output"));
   assert.equal(sure("study/.output"), undefined, "里面是实验结果");
+});
+
+test("DC-30 找里面有没有别的项目，不受项目放在哪个文件夹里影响", () => {
+  assert.equal(sure("mobile/build"), undefined, "对照：notes-app 要提醒");
+  assert.ok(sure("kjs/build"), "对照：build/js 是 Kotlin/JS 自己放的");
+  assert.equal(sure("old/build"), undefined, "工具自己的 js 只在最上层，old-site/js 是别人的仓库");
+  assert.equal(sure("js/mobile/build"), undefined, "上级叫 js，notes-app 就看不到了");
+  assert.equal(sure("server/site/.output"), undefined, "上级叫 server，notes-app 就看不到了");
 });
 
 // -------------------------------------------------------------------- 多久没动
