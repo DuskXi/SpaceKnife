@@ -279,6 +279,8 @@ pub struct Replaces {
     /// and of the author's addresses, by the endpoint's id
     pub addresses: BTreeMap<String, bool>,
     pub hide_home: bool,
+    /// the user is asked before it puts something into the Delete basket
+    pub ask_basket: bool,
     /// what is otherwise than in the installed one
     pub changes: Vec<Change>,
 }
@@ -659,6 +661,7 @@ impl Plugins {
                 allowed: BTreeMap::new(),
                 addresses: BTreeMap::new(),
                 hide_home: true,
+                ask_basket: true,
                 changes: Vec::new(),
             }
         };
@@ -673,6 +676,7 @@ impl Plugins {
                 let r = old.record;
                 let mut out = replaces(r.version, r.source, false, new);
                 (out.allowed, out.hide_home) = (r.permissions, r.hide_home);
+                out.ask_basket = r.ask_basket;
                 out.addresses = r.addresses;
                 out.changes = changes.unwrap_or_default();
                 Some(out)

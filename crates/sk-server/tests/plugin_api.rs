@@ -754,6 +754,87 @@ async fn whose_a_scan_is() {
     p.end().await;
 }
 
+/// B2: closed as soon as it was read is read all the same; what the user sees is where a place really
+/// is; three times no in a row, and for a while nobody asks.
+#[tokio::test]
+async fn scans_that_are_closed_at_once() {
+    let _g = LOCK.lock().await;
+    let all: &[&str] = &["scan.read", "scan.start"];
+    let mut p = Page::open(all, all).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let free = &p.server().plugin_host.said.free_items;
+    free.store(600, std::sync::atomic::Ordering::Relaxed);
+    let tool = |name: &str, args: Value| json!({"name": name, "args": args});
+    let mut taken = 0;
+    for i in 0..12 {
+        let at = tmp.path().join(format!("part{i}"));
+        std::fs::create_dir(&at).unwrap();
+        for f in 0..200 {
+            std::fs::write(at.join(format!("{f}.txt")), "").unwrap();
+        }
+        let id = p.begin(
+            "tools.call",
+            tool("scan", json!({"paths": at, "wait_seconds": 0})),
+        );
+        // (no answer: the user is asked)
+        let wait = Duration::from_millis(1500);
+        let Ok(r) = tokio::time::timeout(wait, p.over(id)).await else {
+            let q = asked(&p.c, "scan").await;
+            assert!(q["scan"]["together"].as_i64().unwrap() >= 600, "{q}");
+            p.post(json!({"cancel": id}));
+            break;
+        };
+        let r = r.1.unwrap();
+        // read, and closed at once: before anybody looked how much it was
+        for _ in 0..40 {
+            let st =
+                p.c.ok("scan.status", json!({"scan_id": r["scan_id"]}))
+                    .await;
+            if st["state"] == "done" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let close = tool("close_scan", json!({"scan_id": r["scan_id"]}));
+        p.call("tools.call", close).await.unwrap();
+        taken += 1;
+    }
+    assert!(
+        (2..=4).contains(&taken),
+        "{taken} folders of 200 with 600 free"
+    );
+
+    // written the long way round: the question says where that is
+    asked(&p.c, "gone").await;
+    let round = tmp.path().join("part0").join("..").join("part1");
+    let id = p.begin("tools.call", tool("scan", json!({"paths": round})));
+    let q = asked(&p.c, "scan").await;
+    let place = &q["scan"]["places"][0];
+    assert!(
+        place["path"].as_str().unwrap().ends_with("part1")
+            && !place["path"].as_str().unwrap().contains(".."),
+        "{q}"
+    );
+    assert!(place["given"].as_str().unwrap().contains(".."), "{q}");
+    let no = |p: &Page, q: &Value| json!({"view": p.view, "request": q["request"], "may": {"allow": false}});
+    p.c.ok("plugin.answer", no(&p, &q)).await;
+    assert_eq!(p.over(id).await.1, Err("DECLINED".into()));
+    for i in 2..=3 {
+        let at = tmp.path().join(format!("part{i}"));
+        let id = p.begin("tools.call", tool("scan", json!({"paths": at})));
+        let q = asked(&p.c, "scan").await;
+        p.c.ok("plugin.answer", no(&p, &q)).await;
+        assert_eq!(p.over(id).await.1, Err("DECLINED".into()));
+    }
+    let another = tmp.path().join("another");
+    std::fs::create_dir(&another).unwrap();
+    let r = p
+        .call("tools.call", tool("scan", json!({"paths": another})))
+        .await;
+    assert_eq!(r, Err("DECLINED".into()), "nobody is asked any more");
+    p.end().await;
+}
+
 /// B3: what a plugin shows the user: what it named is found, where it points is of a fixed list, its
 /// words are text; the window says what became of it, and when it isn't the moment.
 #[tokio::test]
@@ -943,6 +1024,50 @@ async fn a_model_that_was_fooled() {
         b["items"][0]["facts"]["known"]["title"],
         q["items"][0]["facts"]["known"]["title"]
     );
+
+    // the program looks at the disk again: what an older scan has is not what the user reads; and
+    // the doubtful come first, however the model ordered them. A snapshot doesn't do at all
+    for i in 0..9 {
+        std::fs::create_dir_all(at(&format!("work/{i}/node_modules"))).unwrap();
+        std::fs::write(at(&format!("work/{i}/node_modules/x.js")), vec![1; 9000]).unwrap();
+    }
+    std::fs::create_dir_all(at("work/old")).unwrap();
+    std::fs::write(at("work/old/a.tmp"), "x").unwrap();
+    let work = scan(&p.c, &at("work")).await["scan_id"].clone();
+    for i in 0..30 {
+        std::fs::write(at(&format!("work/old/{i}.docx")), vec![1; 9000]).unwrap();
+    }
+    let mut paths: Vec<_> = (0..9)
+        .map(|i| at(&format!("work/{i}/node_modules")))
+        .collect();
+    paths.insert(5, at("work/old"));
+    let call = json!({"name": "stage_for_deletion", "args": {"scan_id": work, "paths": paths}});
+    let (q, r) = p.asked(call, true).await;
+    r.unwrap();
+    let first = &q["items"][0];
+    assert!(first["path"].as_str().unwrap().ends_with("old"), "{q}");
+    assert_eq!(
+        (&first["facts"]["files"], &first["facts"]["personal"]),
+        (&json!(31), &json!(true))
+    );
+    let b = p.c.ok("basket.list", json!({})).await;
+    let old = b["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["path"].as_str().unwrap().ends_with("old"))
+        .unwrap();
+    assert_eq!(old["facts"]["files"], 31, "the basket says the same");
+    let snap = p.c.ok("snapshot.save", json!({"scan_id": work})).await["path"].clone();
+    let snap = p.c.ok("snapshot.load", json!({"path": snap})).await["scan_id"].clone();
+    let call =
+        json!({"name": "stage_for_deletion", "args": {"scan_id": snap, "paths": at("work/1")}});
+    assert_eq!(p.call("tools.call", call).await, Err("BAD_REQUEST".into()));
+    p.c.ok("basket.clear", json!({})).await;
+    p.asked(put(vec![at("node_modules")]), true)
+        .await
+        .1
+        .unwrap();
 
     // many small calls: after three dialogs in a minute, a line in the panel
     let mut quiet = Vec::new();

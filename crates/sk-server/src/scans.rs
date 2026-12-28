@@ -584,6 +584,36 @@ impl ScanManager {
         self.scans.lock().remove(id)
     }
 
+    /// Folders as they are on the disk now, read beside the scans and shown to nobody; None when that
+    /// takes longer than `most`, or can't be done.
+    pub fn peek(&self, paths: &[String], most: Duration) -> Option<ScanHandle> {
+        let opts = ScanOptions {
+            count_links_each: self.settings.get_str("scan.hardlinks") == "each",
+            ..ScanOptions::default()
+        };
+        let scanner = Arc::new(Scanner::new(paths, opts).ok()?);
+        let since = Instant::now();
+        let watch = scanner.clone();
+        let mut look = move |_: &ScanProgress| {
+            if since.elapsed() > most {
+                watch.cancel();
+            }
+        };
+        let end = scanner.run(Some(&mut look), Duration::from_millis(20));
+        (end.state == ScanState::Done).then(|| {
+            ScanHandle::new(
+                &self.settings,
+                scanner.store().clone(),
+                scanner.roots(),
+                ScanSource::Scan,
+                Some(scanner),
+                None,
+                None,
+                ScanMethodUsed::Hard,
+            )
+        })
+    }
+
     /// Evict idle scans (finished longest ago first) until there is room for one more.
     fn make_room(&self, server: &Arc<Server>) -> RpcResult<()> {
         loop {

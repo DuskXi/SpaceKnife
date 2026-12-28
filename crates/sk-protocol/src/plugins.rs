@@ -702,8 +702,11 @@ pub struct PluginScanAsk {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PluginScanPlace {
-    /// What nobody sees in it is written out
+    /// Where it really is, links followed; what nobody sees in it is written out
     pub path: String,
+    /// How the plugin wrote it, when that is something else; "" when not
+    #[serde(default)]
+    pub given: String,
     pub kind: PluginScanPlaceKind,
     /// Of a whole drive: its name and sizes
     pub label: String,

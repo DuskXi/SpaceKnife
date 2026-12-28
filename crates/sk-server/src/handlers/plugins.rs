@@ -509,6 +509,7 @@ fn preview(p: &Preview) -> PluginPreview {
             x.allowed = r.allowed.get(&x.name).copied().unwrap_or(true);
         }
         plugin.hide_home = r.hide_home;
+        plugin.ask_basket = r.ask_basket;
     }
     // the author's addresses, each with a tick of its own
     let before = goes_on.map(|r| &r.addresses);
