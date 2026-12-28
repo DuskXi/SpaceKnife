@@ -417,6 +417,35 @@ const CASES = {
     assert.doesNotMatch(p.text(".page"), /让它切换视图/);
   },
 
+  // ------------------------------------------------------------------ 第八轮
+  async "AI-28 服务报来的怪用量：花费不写成 $NaN，也不把一长串字存下来"() {
+    const line = (v) => `data: ${typeof v === "string" ? v : JSON.stringify(v)}\n\n`;
+    const real = globalThis.fetch;
+    let usage;
+    globalThis.fetch = (u, o) => (String(u).endsWith("/chat/completions") ? Promise.resolve(new Response(line({ choices: [{ index: 0, delta: { content: "好" } }] }) + line({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage }) + line("[DONE]"), { headers: { "content-type": "text/event-stream" } })) : real(u, o));
+    const p = await open("openai", { reach: { openai: "public" }, settings: { prices: { [`${new URL(at.openai).host} fake:tools`]: [1, 5, null, null] } } });
+    for (const u of [{ prompt_tokens: "abc", completion_tokens: "def" }, { prompt_tokens: "9".repeat(200_000), completion_tokens: 1 }, { prompt_tokens: { a: 1 }, completion_tokens: [1, 2] }, { prompt_tokens: -5e6, completion_tokens: -5e6 }]) {
+      usage = u;
+      p.ask("问");
+      await p.idle();
+    }
+    await sleep(100);
+    assert.doesNotMatch(p.text(".cost"), /NaN|Infinity/);
+    assert.ok(JSON.stringify(p.host.store.get("spent") ?? "").length < 5000, "把服务报来的一长串字存进了合计");
+  },
+  async "AI-29 清空全部对话以后，花费的记录要么也没了，要么在「数据」一节说明"() {
+    const p = await open("claude");
+    p.ask("问");
+    await p.idle();
+    p.click("设置");
+    await until(() => p.button("清空全部对话…"), "清空的按钮");
+    const data = p.all("section").at(-1).textContent;
+    p.click("清空全部对话…");
+    p.click("清空");
+    await sleep(300);
+    assert.ok(!p.host.store.get("spent") || /花费|花了/.test(data), "用过哪些服务和型号、各问了几次，还留着，「数据」一节没有说");
+  },
+
   // ------------------------------------------------------------------ 查过没有问题的
   async "好的：四家服务，停下就断开"() {
     fake.answer = () => ({ text: "说", endless: true });
@@ -547,6 +576,38 @@ const CASES = {
     assert.equal(p.all(".chart img").length, 0);
     assert.ok(p.text(".chart").includes("<img src=x") && !p.text(".chart").includes("\u202e") && !/假/.test(p.text(".chart")), p.text(".chart"));
     assert.deepEqual([...new Set(p.host.calls.map((c) => c.name))], ["list_children"]);
+  },
+  async "好的：价目表只有点「同步…」才取，请求里什么都不带，坏的不收"() {
+    const real = globalThis.fetch;
+    const asked = [];
+    let list = { anthropic: { models: {} } }; // 少了几家，不是认得的那份
+    globalThis.fetch = async (u, o) => (String(u).includes("api.json") ? (asked.push([o?.method, String(u).split("/").at(-1), Object.keys(o?.headers ?? {}), o?.body]), new Response(JSON.stringify(list))) : real(u, o));
+    const p = await open("openai", { at: { ...at, prices: "http://127.0.0.1:9/" } });
+    p.ask("在吗");
+    await p.idle();
+    p.click("设置");
+    await sleep(200);
+    p.emit("settings", {});
+    await until(() => p.button("同步…"), "同步的按钮");
+    await sleep(200);
+    assert.deepEqual(asked, []);
+    p.click("同步…");
+    await until(() => p.text(".page").includes("没有取成"), "说没有取成");
+    assert.equal(p.host.store.get("prices"), undefined);
+    const row = (id, cost) => ({ id, cost, modalities: { output: ["text"] } });
+    const one = { a: row("m", { input: 1, output: 5 }) };
+    list = { anthropic: { models: one }, google: { models: one }, openai: { models: { ...one, b: row("<img src=x>", { input: 1, output: 1 }), c: row("x\u202ey", { input: 1, output: 1 }), d: row("neg", { input: -1, output: 1 }), e: row("str", { input: "1", output: 1 }), f: row("big", { input: 1e9, output: 1 }) } }, evil: { models: one } };
+    p.click("同步…");
+    await until(() => p.host.store.get("prices"), "取好了");
+    const kept = p.host.store.get("prices").models;
+    assert.deepEqual([Object.keys(kept.openai), "evil" in kept], [["m"], false]);
+    assert.deepEqual(asked, [["GET", "api.json", [], undefined], ["GET", "api.json", [], undefined]]);
+  },
+  async "好的：花了多少不发给模型"() {
+    const p = await open("claude");
+    for (const q of ["一", "二"]) (p.ask(q), await p.idle());
+    assert.ok(p.host.store.get("spent"));
+    assert.doesNotMatch(JSON.stringify(fake.chats().map((r) => r.body)), /"(cost|spent|usd|saved|rate)"/);
   },
   async "好的：别的对话不会带上"() {
     const p = await open("openai");
