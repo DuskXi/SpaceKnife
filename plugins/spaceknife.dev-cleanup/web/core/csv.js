@@ -1,12 +1,13 @@
 // The list as a CSV file. Names of files come from anywhere: a cell that a spreadsheet would take for a
-// formula gets a `'` in front of it.
+// formula gets a `'` in front of it. So does what would be a cell of its own where a `;` or a tab separates
+// them (Excel goes by the country): quotes don't keep it together there.
 
 import { ago, size, t } from "./i18n.js";
 import { NEEDS } from "./kinds.js";
 import { placeText, proofText, reasonText } from "./words.js";
 
 const cell = (v) => {
-  let s = String(v ?? "");
+  let s = String(v ?? "").replace(/([;\t\r\n])(?=\s*[=+\-@＝＋－＠])/g, "$1'");
   if (/^(\s*[=+\-@＝＋－＠]|[\t\r\n])/.test(s) && typeof v !== "number") s = `'${s}`;
   return /[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
 };

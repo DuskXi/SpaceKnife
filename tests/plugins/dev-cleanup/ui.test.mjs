@@ -215,6 +215,64 @@ test("边找边看：先有骨架和进度，找到的能勾，停下以后都�
   assert.deepEqual(page.errors, []);
 });
 
+test("查完时：鼠标在面板上，进度那一块留着原来的高，写着查完了；离开面板、按「收起」才收；鼠标不在就马上收", { skip }, async () => {
+  const kept = `(() => { const e = document.querySelector(".steps"); return e.hidden ? "" : e.innerText; })()`;
+  const top = `document.querySelector(".list").getBoundingClientRect().top`;
+  for (const busy of [false, true]) {
+    let hold = null;
+    const page = await start({ busy, change: async (_name, args, go) => (args.sort === "modified" && (await hold), go()) });
+    await page.ready();
+    assert.equal(await page.eval(kept), "", "鼠标没有来过");
+    const folded = await page.eval(top);
+    for (const away of [`document.documentElement.dispatchEvent(new PointerEvent("pointerleave"))`, `document.querySelector(".steps [aria-label='收起']").click()`]) {
+      let answer;
+      hold = new Promise((r) => (answer = r));
+      await page.press("重新查");
+      await page.until(`/查日期\\s*0 \\/ 2/.test(document.querySelector(".steps").innerText) && document.querySelectorAll(".project").length === 2`);
+      await page.eval(`void document.querySelector(".list").dispatchEvent(new PointerEvent("pointermove", { bubbles: true }))`);
+      const before = await page.eval(top);
+      answer();
+      await page.ready();
+      assert.match(await page.eval(kept), /查日期\s*2 \/ 2[^]*2 个项目[^]*查完了，用了 \d+ 秒/);
+      assert.ok(Math.abs((await page.eval(top)) - before) < 1, `列表没有动：${before} → ${await page.eval(top)}`);
+      assert.ok(await page.eval(`(() => { const e = document.querySelector(".steps"); return e.scrollHeight <= e.clientHeight + 1; })()`), "写得下");
+      if (away.includes("pointerleave")) {
+        await page.eval(`(${away}, void document.body.dispatchEvent(new PointerEvent("pointerover", { bubbles: true })))`);
+        await new Promise((r) => setTimeout(r, 600));
+        assert.notEqual(await page.eval(kept), "", "程序挪动页面时，像是离开了一下又回来，不算");
+      }
+      await page.eval(`void ${away}`);
+      await page.until(`document.querySelector(".steps").hidden`);
+      assert.ok(Math.abs((await page.eval(top)) - folded) < 1, "收回去了");
+      await page.eval(`void document.documentElement.dispatchEvent(new PointerEvent("pointerleave"))`);
+    }
+    assert.deepEqual(page.errors, []);
+  }
+});
+
+test("查得久时多出一行为什么慢：鼠标指着的那一行不动", { skip }, async () => {
+  const hold = new Promise(() => {});
+  const page = await start({ size: "420,460", change: async (_name, args, go) => (args.sort === "modified" && (await hold), go()) });
+  // 从打开页面起，每一行的位置就占好了，不会等到写上字才长高（重新查时那几行还留着上一次的字，量不出来）
+  const heights = await page.eval(`(async () => {
+    const out = [];
+    for (const end = performance.now() + 2000; performance.now() < end; await new Promise((r) => setTimeout(r, 10))) {
+      const e = document.querySelector(".steps");
+      if (e && !e.hidden && e.querySelector("ol li")) out.push(Math.round(e.getBoundingClientRect().height));
+    }
+    return [...new Set(out)].join();
+  })()`);
+  assert.match(heights, /^\d+$/, `从头到尾一样高：${heights}`);
+  await page.until(`document.querySelectorAll(".project").length === 2`);
+  const at = `document.querySelector(".project .head").getBoundingClientRect().top`;
+  await page.eval(`void document.querySelector(".project").dispatchEvent(new PointerEvent("pointermove", { bubbles: true }))`);
+  const [before, high] = [await page.eval(at), await page.eval(`document.querySelector(".steps").offsetHeight`)];
+  await page.until(`document.querySelector(".steps").innerText.includes("每秒大约问 30 次")`);
+  assert.ok((await page.eval(`document.querySelector(".steps").offsetHeight`)) > high + 10, "对照：进度那一块长高了");
+  assert.ok(Math.abs((await page.eval(at)) - before) < 1.5, `${before} → ${await page.eval(at)}`);
+  assert.deepEqual(page.errors, []);
+});
+
 test("程序自己画进度时：告诉它在做什么、看到哪里、做了多少；按了它的「停下」就停；完了、停了都说", { skip }, async () => {
   const told = [];
   let hold = null;

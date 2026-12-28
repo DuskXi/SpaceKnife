@@ -208,9 +208,16 @@ const STEPS = {
     await app.main.eval(`[...document.querySelectorAll(".plugin-busy button")].find((b) => b.innerText.trim() === "停下").click()`);
     await until(async () => !(await bar()), "进度条收起来");
     check((await ui.text()).includes("停下来了"), `按程序的「停下」就停：${Date.now() - from} 毫秒以后进度条收起来了`);
+    // 查完时鼠标正在列表上：插件里的那一块先不收，指着的那一行不动（审查 DC-59；程序那一条收起来是整个插件一起动）
     await again();
-    await until(() => ui.eval(`document.querySelector(".top [aria-label='重新查']").disabled`), "又在查");
+    await until(() => ui.eval(`document.querySelector(".top [aria-label='重新查']").disabled && document.querySelectorAll(".project").length > 3 && /查日期\\s*\\d+ \\/ /.test(document.querySelector(".steps").innerText)`), "又在查，已经列出几个");
+    const [x, y] = JSON.parse(await ui.eval(`(() => { const e = document.querySelector(".project .head"); e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect(); return JSON.stringify([Math.round(r.left + 20), Math.round(r.top + r.height / 2)]); })()`));
+    await ui.call("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
     await until(() => ui.eval(`!document.querySelector(".top [aria-label='重新查']").disabled`), "查完", 30);
+    check((await ui.text(".steps")).includes("查完了"), `查完时鼠标在列表上，进度那一块不收：${(await ui.text(".steps")).split("\n").at(-1)}`);
+    await shot("02c-查完了");
+    await ui.click(".steps [aria-label='收起']");
+    check(await ui.eval(`document.querySelector(".steps").hidden`), "按「收起」就收");
     check((await names()).includes("web-app") && !(await ui.text()).includes("停下来了"), "再查一遍，照样查得完");
   },
 

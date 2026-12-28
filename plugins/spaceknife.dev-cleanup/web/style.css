@@ -98,7 +98,9 @@ select { width: 100%; height: 28px; padding: 0 4px; border: 0; border-radius: va
 .track { grid-column: 1 / -1; display: block; width: 100%; height: 4px; border-radius: 2px; background: var(--active); overflow: hidden; }
 .track > span { display: block; height: 100%; border-radius: 2px; background: var(--accent); transition: width 0.2s; }
 .at { overflow: hidden; font-family: var(--mono); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-.told .line, .told .track, .told .at { display: none; }
+.told .line, .told .track, .told .at, .steps.kept > :not(ol, .found) { display: none; }
+.steps.kept { justify-content: center; }
+.kept .icon-btn { align-self: center; margin-left: auto; }
 .found { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 16px; }
 .found strong { font-size: 15px; }
 .found:empty, .steps ol:empty, .steps .quiet:empty, .told:not(:has(ol *)) { display: none; }

@@ -98,6 +98,8 @@ export const en = {
   "个项目": ["project", "projects"],
   "个文件夹": ["folder", "folders"],
   "已经找了 {n} 秒": ["{n} second so far", "{n} seconds so far"],
+  "查完了，用了 {n} 秒": ["Done, in {n} second", "Done, in {n} seconds"],
+  "收起": "Put this away",
   "这次扫描有 {n} 项，搜一遍要几秒。": "This scan has {n} items: one search of it takes some seconds.",
   "程序限制插件每秒大约问 30 次，已经问了 {n} 次。找到的现在就能看、能勾。": "The program lets a plugin ask about 30 times a second; this has asked {n} times. What was found can be looked at and ticked now.",
   "大约还要 {n} 秒。": ["About {n} more second.", "About {n} more seconds."],

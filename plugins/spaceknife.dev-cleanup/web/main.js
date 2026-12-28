@@ -326,7 +326,20 @@ function drawSelection() {
 // What comes in is drawn a few times a second, and not under a pointer that is on its way to something.
 let soon = null;
 let pointed = 0;
+let here = false; // whether the pointer is on the page
 ui.main.addEventListener("pointermove", () => (pointed = performance.now()));
+for (const type of ["pointermove", "pointerover"]) addEventListener(type, () => (here = true));
+document.documentElement.addEventListener("pointerleave", () => {
+  here = false;
+  // nothing can jump away from under it now; but when the program moves the page, it may only seem to leave
+  setTimeout(() => here || steps.fold(), 300);
+});
+let high = 0; // the steps above the list; what they grow by, it is scrolled, so that it stays under the pointer
+new ResizeObserver(() => {
+  const now = steps.box.getBoundingClientRect().height;
+  if (here && rows.length && high && now > high) ui.main.scrollTop += now - high;
+  high = now;
+}).observe(steps.box);
 function drawSoon() {
   soon ??= setTimeout(function draw() {
     if (performance.now() - pointed < 500) return void (soon = setTimeout(draw, 200));
@@ -360,7 +373,12 @@ async function start(where = null, which = null) {
   for (const tell of [say, sayOfSaving]) tell(null);
   let asked = 0;
   const tools = { call: (...a) => (asked++, sk.tools.call(...a)) };
+  const numbers = () => {
+    const all = page.projects();
+    return { projects: all.length, folders: all.reduce((n, p) => n + p.items.length, 0), bytes: all.reduce((n, p) => n + p.size, 0), items: scan.items, asked };
+  };
   let clock;
+  let all = false; // whether it got to the end
   try {
     context = await sk.context();
     for (const draw of [drawTop, drawTabs, drawSide, drawList, charts.draw, drawDetail]) draw();
@@ -375,11 +393,8 @@ async function start(where = null, which = null) {
     await basket.read();
     signal.throwIfAborted();
     steps.begin();
-    const tick = () => {
-      const all = page.projects();
-      steps.tick({ projects: all.length, folders: all.reduce((n, p) => n + p.items.length, 0), bytes: all.reduce((n, p) => n + p.size, 0), items: scan.items, asked });
-    };
-    clock = setInterval(tick, 300);
+    steps.tick(numbers());
+    clock = setInterval(() => steps.tick(numbers()), 300);
     const found = (out, p) => {
       if (signal.aborted) return;
       if (!result) {
@@ -404,6 +419,7 @@ async function start(where = null, which = null) {
     }
     if (working !== mine) return;
     finish(failed, signal.aborted);
+    all = !failed && !signal.aborted;
   } catch (e) {
     if (working !== mine) return;
     if (signal.aborted) say(t("停下来了。"));
@@ -412,7 +428,7 @@ async function start(where = null, which = null) {
     clearInterval(clock);
     if (working === mine) {
       working = null;
-      steps.end();
+      steps.end(all && here && numbers());
       drawTop();
       if (result) drawSoon();
       else if (scan) drawList();
@@ -554,6 +570,7 @@ async function command({ id }) {
 
 /** All of the page anew: the language changed, or the room it has. */
 function drawAll() {
+  steps.fold();
   keepFocus(document.body, () => {
     placeCharts();
     for (const draw of [drawTop, drawTabs, drawSide, drawList, charts.draw, drawDetail]) draw();

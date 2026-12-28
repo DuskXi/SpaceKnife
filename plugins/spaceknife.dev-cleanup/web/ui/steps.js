@@ -5,7 +5,7 @@
 // on, and what it shows (the line, the bar, the button to stop) is left out here.
 
 import { count, size, t } from "../core/i18n.js";
-import { fill, h, icon, visible } from "./dom.js";
+import { fill, h, icon, iconButton, visible } from "./dom.js";
 
 const STEPS = [
   ["find", "找文件夹", "正在扫描结果里找…"],
@@ -64,12 +64,24 @@ export function stepsView(stop) {
         h("span", { class: "track", "aria-hidden": "true" }, h("span", { style: `width:${total ? (100 * done) / total : 0}%` })));
     }));
   };
+  /** What was found, and `more`. */
+  const showFound = ({ projects, folders, bytes }, ...more) =>
+    fill(found, h("span", null, h("strong", null, count(projects)), ` ${t("个项目", { n: projects })}`), h("span", null, h("strong", null, count(folders)), ` ${t("个文件夹", { n: folders })}`), h("strong", null, size(bytes)), more);
+  const secondsSince = () => Math.round((performance.now() - from) / 1000);
+  const fold = () => {
+    box.hidden = true;
+    box.style.height = "";
+    box.classList.remove("kept");
+  };
+
   return {
     line,
     box,
     told: theirs,
+    fold: () => box.classList.contains("kept") && fold(),
     /** Before it can begin; `share`: how much of what it waits for is done, when that is known. */
     wait(text, share) {
+      fold();
       box.hidden = false;
       line.textContent = text;
       fill(found, share != null && h("span", { class: "track" }, h("span", { style: `width:${100 * share}%` })));
@@ -79,9 +91,10 @@ export function stepsView(stop) {
     begin() {
       far = Object.fromEntries(STEPS.map(([id]) => [id, [0, 0]]));
       [from, inDates, now] = [performance.now(), 0, 0];
+      fold();
       box.hidden = false;
-      fill(found, " ");
-      for (const e of [where, why]) fill(e);
+      fill(why);
+      where.textContent = "\u00a0"; // (its line, as that of tick(), is there from the start: what is below doesn't move)
       line.textContent = t(STEPS[0][2]);
       draw();
       tell();
@@ -97,22 +110,31 @@ export function stepsView(stop) {
       if (folder) where.textContent = visible(folder);
       draw();
       const [d, n] = far[STEPS[at][0]];
-      tell({ done: d, total: n, detail: where.textContent || undefined });
+      tell({ done: d, total: n, detail: where.textContent.trim() || undefined });
     },
     /** What was found, and how long it has taken; `items`: of the scan, `asked`: calls. */
-    tick({ projects, folders, bytes, items, asked }) {
-      const seconds = Math.round((performance.now() - from) / 1000);
-      fill(found, h("span", null, h("strong", null, count(projects)), ` ${t("个项目", { n: projects })}`), h("span", null, h("strong", null, count(folders)), ` ${t("个文件夹", { n: folders })}`), h("strong", null, size(bytes)), h("span", { class: "quiet" }, t("已经找了 {n} 秒", { n: seconds })));
+    tick(numbers) {
+      const { items, asked } = numbers;
+      const seconds = secondsSince();
+      showFound(numbers, h("span", { class: "quiet" }, t("已经找了 {n} 秒", { n: seconds })));
       if (seconds < SLOW) return;
       const [done, total] = far.dates;
       const left = done >= 5 ? Math.ceil(((performance.now() - inDates) / 1000 / done) * (total - done)) : 0;
       why.textContent = now === 0 ? t("这次扫描有 {n} 项，搜一遍要几秒。", { n: items })
         : [t("程序限制插件每秒大约问 30 次，已经问了 {n} 次。找到的现在就能看、能勾。", { n: asked }), left > 1 && t("大约还要 {n} 秒。", { n: left })].filter(Boolean).join(" ");
     },
-    end() {
-      box.hidden = true;
-      line.textContent = "";
+    /** It is over. With `numbers`, for tick(), the box stays, as high as it is, until fold(): the list below would
+     *  jump up under a pointer that is about to tick something. */
+    end(numbers) {
       theirs?.done();
+      if (numbers) {
+        box.style.height = `${box.getBoundingClientRect().height}px`;
+        box.classList.add("kept");
+        now = STEPS.length;
+        draw();
+        showFound(numbers, h("span", { class: "quiet" }, t("查完了，用了 {n} 秒", { n: secondsSince() })), iconButton("close", t("收起"), fold, { class: "icon-btn small" }));
+      } else fold();
+      line.textContent = "";
     },
   };
 }
