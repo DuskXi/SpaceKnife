@@ -24,7 +24,7 @@ use super::net::{self, Counts, Part, Target};
 use super::{Answer, NetLine, View};
 use crate::app::Server;
 use crate::rpc::RpcError;
-use crate::tools::{Need, need_of};
+use crate::tools::{Need, answers, need_of};
 
 /// Calls of one page under way at once.
 pub const AT_ONCE: usize = 8;
@@ -122,6 +122,7 @@ pub async fn call(
         return denied(no);
     }
     let hide = Home::of(&p);
+    let tool_name = (name == "tools.call").then(|| a["name"].as_str().unwrap_or("").to_owned());
     let answer = match name {
         "context" => Ok(context(server, view, &p)),
         "tools.list" => Ok(tools(view, &p)),
@@ -213,6 +214,12 @@ pub async fn call(
         }
         _ => error("UNKNOWN", format!("there is no {name:?}")),
     }?;
+    // what plugins are written against is made from these types: in every test they are held together
+    if cfg!(debug_assertions)
+        && let Err(e) = answers::check_call(name, tool_name.as_deref(), &answer)
+    {
+        panic!("the answer is not what its type says (tools/answers.rs): {e}");
+    }
     if answer.to_string().len() > MAX_ANSWER {
         return error("TOO_LARGE", "the answer is larger than 1 MB: ask for less");
     }
@@ -264,7 +271,8 @@ pub fn context(server: &Server, view: &View, p: &Installed) -> Value {
     let c = server.plugin_host.context.lock().clone();
     let mut out = json!({
         "language": sk_core::i18n::language().as_str(),
-        "theme": c.theme,
+        // ("" until the window has said what it shows)
+        "theme": if c.theme == "dark" { "dark" } else { "light" },
         "plugin": { "id": view.plugin, "version": view.manifest.version.to_string() },
         "app": { "version": server.plugins.host.version.to_string() },
         "scan": null,

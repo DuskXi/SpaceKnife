@@ -3,10 +3,10 @@
 //   /// <reference types="@spaceknife/plugin" />     (or "types" in tsconfig.json)
 //   const { items } = await sk.tools.call("list_children", { scan_id });
 //
-// The tools come from the program's own types (generated/tools.d.ts). This file is held against the
+// What is answered comes from the program's own types (generated/tools.d.ts). This file is held against the
 // program's v1.js by tests/tsconfig.json, so neither can have something the other hasn't.
 
-import type { Permission, ShowArgs, Shown, Tools } from "./generated/tools.js";
+import type { Context, Endpoint, Hovered, Permission, ShowArgs, Shown, ToolSpec, Tools } from "./generated/tools.js";
 
 export type * from "./generated/tools.js";
 
@@ -47,23 +47,6 @@ export interface SkError extends Error {
 /** For everything that can be given up: the call ends, here and in the program. */
 export interface Stoppable {
   signal?: AbortSignal;
-}
-
-export interface Context {
-  /** `en`, `zh-CN` … */
-  language: string;
-  theme: "light" | "dark";
-  plugin: { id: string; version: string };
-  app: { version: string };
-  /** What the user looks at. Null when no scan is open, or without `scan.read` */
-  scan: {
-    scan_id: string;
-    /** The folder that fills the picture */
-    folder: string;
-    selected: string[];
-    filter: string;
-    filter_syntax: string;
-  } | null;
 }
 
 export type SettingValue = string | number | boolean;
@@ -117,16 +100,6 @@ export interface NetAnswer {
 
 /** Things to light up in the picture, while the pointer is on them here. One of the three. */
 export type Hover = { scan_id?: string; color?: string } & ({ paths: string[]; filter?: string } | { class_id: string } | { filter: string } | { special: string });
-export interface Hovered {
-  shown: number;
-  why?: string;
-  nearest?: number;
-  outside?: number;
-  missing?: number;
-  size_on_disk?: number;
-  in_view?: number;
-}
-
 export interface Sk {
   readonly api: 1;
   readonly SkError: new (code: ErrorCode, message: string) => SkError;
@@ -137,34 +110,34 @@ export interface Sk {
   context(): Promise<Context>;
   readonly tools: {
     /** Those your permissions allow now, as a model's function calls describe them. */
-    list(): Promise<{ name: ToolName; title: string; description: string; input_schema: Record<string, unknown>; read_only: boolean }[]>;
+    list(): Promise<ToolSpec[]>;
     /** Don't call one for every folder in a loop: `survey` answers for all of them at once. */
     call<N extends ToolName>(name: N, args?: ArgsOf<N>, how?: Stoppable): Promise<AnswerOf<N>>;
   };
   readonly view: {
     /** Goes to a file or folder in the picture. */
-    reveal(what: { scan_id: string; path: string }): Promise<unknown>;
+    reveal(what: { scan_id: string; path: string }): Promise<null>;
     /** Changes what the user sees (needs `view.control`). */
     show(what?: ShowArgs): Promise<Shown>;
     /** Lights things up in the picture; null when the pointer leaves. */
-    hover(what?: Hover | null): Promise<Hovered>;
+    hover(what?: Hover | null): Promise<Hovered | null>;
   };
   readonly net: { fetch(request: NetRequest): Promise<NetAnswer> };
   readonly endpoints: {
-    get(id: string): Promise<{ host: string; reach: string } | null>;
+    get(id: string): Promise<Endpoint | null>;
     /** Opens the settings where the user enters it. */
-    ask(id: string): Promise<unknown>;
+    ask(id: string): Promise<null>;
   };
   readonly secrets: {
     /** Whether there is one. Nothing gives you the key itself. */
     has(id: string): Promise<boolean>;
-    ask(id: string): Promise<unknown>;
+    ask(id: string): Promise<null>;
   };
   /** What the plugin keeps from one time to the next: 16 MB of JSON. */
   readonly store: {
     get<T = any>(key: string): Promise<T | undefined>;
-    set(key: string, value: unknown): Promise<unknown>;
-    delete(key: string): Promise<unknown>;
+    set(key: string, value: unknown): Promise<null>;
+    delete(key: string): Promise<null>;
     keys(): Promise<string[]>;
   };
   readonly settings: { get(): Promise<Settings> };
@@ -172,7 +145,7 @@ export interface Sk {
     /** The user chooses where. False: they didn't. */
     save(file: { name: string; text: string }): Promise<boolean>;
   };
-  toast(text: string): Promise<unknown>;
+  toast(text: string): Promise<null>;
   readonly busy: { set(what: Busy): void; done(): void };
   /** There is something to see: for a page with `waits = true` in plugin.toml. */
   ready(): void;

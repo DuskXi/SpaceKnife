@@ -165,6 +165,17 @@ export interface Comparison {
   note?: string;
 }
 
+/** What the user has before them. */
+export interface Context {
+  app: ThisApp;
+  /** `en`, `zh-CN` … */
+  language: string;
+  plugin: ThisPlugin;
+  /** Null when no scan is open, or without `scan.read` */
+  scan: InView | null;
+  theme: "light" | "dark";
+}
+
 export interface DescribeArgs {
   /** A scan's id. */
   scan_id: string;
@@ -256,6 +267,11 @@ export interface Drives {
   drives: Drive[];
 }
 
+export interface Endpoint {
+  host: string;
+  reach: Reach;
+}
+
 export interface FindArgs {
   /**
    * SpaceKnife's filter syntax, conditions separated by `;`. Conditions of one kind match any
@@ -314,12 +330,42 @@ export interface Found {
   matching_folders?: number;
 }
 
+export interface Holding {
+  count: number;
+  first: string | null;
+}
+
+/** What lights up in the picture. */
+export interface Hovered {
+  shown: number;
+  in_view?: number;
+  missing?: number;
+  /** Of `shown`: those that are only in a block that is drawn */
+  nearest?: number;
+  outside?: number;
+  size_on_disk?: number;
+  /** Nothing does: the picture is of something else, or the user is busy there */
+  why?: "not_here" | "not_now";
+}
+
+export interface InView {
+  filter: string;
+  filter_syntax: string;
+  /** The folder that fills the picture */
+  folder: string;
+  scan_id: string;
+  /** A path; empty when nothing is selected */
+  selected: string;
+}
+
 /** What SpaceKnife's rules know about a folder or file. */
 export interface Insight {
   /** How something can be cleaned up */
   cleanup: "safe" | "tool" | "review" | "keep";
   what: string;
   app?: string;
+  /** Of `survey`: what is said is of this folder, which the item is in */
+  at?: string;
   command?: string;
   extension_pack_id?: string;
   from_extension_pack?: string;
@@ -329,22 +375,35 @@ export interface Insight {
 }
 
 /**
- * Conditions on a file or folder; all that are given have to hold. Names are compared without
- * regard to the case of ASCII letters, with `*` and `?`.
+ * Conditions on a file or folder; all that are given have to hold. In names, `*` is any text and
+ * `?` a character, and `build/` is a folder's only. Case matters where paths start with `/`.
  */
 export interface IsArgs {
+  /** In `any` only: a name for this way to be one, given with each row as `as`. */
+  as?: string | null;
   /** One of these lies next to it, directly in the same folder. */
   beside?: string[];
+  /** Each of these lies next to it. */
+  beside_all?: string[];
   /** None of these lies next to it. */
   beside_none?: string[];
+  /** A member of one of these sets lies next to it, as for `has_set`. */
+  beside_set?: string[];
   /** A file class: `video`, `image`, `code` … */
   class?: string | null;
   /** Files only: a filter as `find` takes it. */
   filter?: string | null;
   /** One of these lies directly in it: `["Cargo.toml"]` makes a set of Rust projects. */
   has?: string[];
+  /** Each of these lies directly in it. */
+  has_all?: string[];
   /** None of these lies directly in it. */
   has_none?: string[];
+  /**
+   * A member of one of these sets lies directly in it. Of those sets only the conditions on the
+   * item itself count, not `in`, `not_in`, `directly_in` and `outermost`.
+   */
+  has_set?: string[];
   /** So many levels below the place that is looked at: 1 for what lies directly in it. */
   level?: number | null;
   max_size?: number | null;
@@ -352,11 +411,26 @@ export interface IsArgs {
   min_size?: number | null;
   /** It is called one of these: `["node_modules"]`, `["*.sln", "*.csproj"]`. */
   name?: string[];
+  /** It is called none of these. */
+  name_none?: string[];
   newer_than_days?: number | null;
   /** Modified longer ago than so many days (a folder: when itself was, not what is in it). */
   older_than_days?: number | null;
-  /** Its path ends with one of these: `["AppData/Local/npm-cache", ".cargo/registry"]`. */
-  path_end?: string[];
+  /**
+   * Its path ends with one of these: `["AppData/Local/npm-cache"]`. With `/` in front: all of
+   * the path below the drive is so: `["/Users/*"]`.
+   */
+  path?: string[];
+  /** Its path ends with none of these. */
+  path_none?: string[];
+  /**
+   * What SpaceKnife's own rules say of the item itself, one of: `clean` (it can be cleaned up),
+   * `clean_by_name` (so, but judged by the name alone, as `build`), `keep`, `left_out` (a rule
+   * knows its name but leaves out this place, such as a part of an installed program).
+   */
+  rule?: string[];
+  /** They say none of these. */
+  rule_none?: string[];
   /** The language of `filter`: `skf` (default) or `everything`. */
   syntax?: string | null;
 }
@@ -397,6 +471,8 @@ export interface MeasureArgs {
   by_class?: boolean;
   /** Only files that this filter matches, as `find` takes it. */
   filter?: string | null;
+  /** Only files that lie in members of one of these sets. */
+  in?: string[];
   largest?: number;
   /** List so many of the files modified last, and of the largest (at most 20). */
   newest?: number;
@@ -510,7 +586,8 @@ export interface OnScreen {
   filter: string;
   folder: string;
   scan_id: string;
-  selected: string[];
+  /** A path; empty when nothing is selected */
+  selected: string;
   visual: ShowVisual | null;
 }
 
@@ -537,6 +614,9 @@ export interface OtherEnd {
   path: string;
 }
 
+/** What kind of machine an address is. */
+export type Reach = "public" | "loopback" | "lan";
+
 export interface Refusal {
   path: string;
   reason: string;
@@ -546,6 +626,10 @@ export interface Same {
   files: number;
   size: number;
   size_text: string;
+}
+
+export interface Saved {
+  saved: boolean;
 }
 
 /** A scan, or a snapshot that is open. */
@@ -613,24 +697,42 @@ export interface Scans {
 }
 
 /**
- * Conditions on a file or folder; all that are given have to hold. Names are compared without
- * regard to the case of ASCII letters, with `*` and `?`.
+ * Conditions on a file or folder; all that are given have to hold. In names, `*` is any text and
+ * `?` a character, and `build/` is a folder's only. Case matters where paths start with `/`.
  */
 export interface SetArgs {
-  /** It is one of these as well: alternatives, each with conditions of its own. */
+  /**
+   * It is one of these as well: alternatives, each with conditions of its own. The first that
+   * holds counts, with its `as`.
+   */
   any?: IsArgs[];
+  /** In `any` only: a name for this way to be one, given with each row as `as`. */
+  as?: string | null;
   /** One of these lies next to it, directly in the same folder. */
   beside?: string[];
+  /** Each of these lies next to it. */
+  beside_all?: string[];
   /** None of these lies next to it. */
   beside_none?: string[];
+  /** A member of one of these sets lies next to it, as for `has_set`. */
+  beside_set?: string[];
   /** A file class: `video`, `image`, `code` … */
   class?: string | null;
+  /** The folder it lies in is a member of one of these sets. */
+  directly_in?: string[];
   /** Files only: a filter as `find` takes it. */
   filter?: string | null;
   /** One of these lies directly in it: `["Cargo.toml"]` makes a set of Rust projects. */
   has?: string[];
+  /** Each of these lies directly in it. */
+  has_all?: string[];
   /** None of these lies directly in it. */
   has_none?: string[];
+  /**
+   * A member of one of these sets lies directly in it. Of those sets only the conditions on the
+   * item itself count, not `in`, `not_in`, `directly_in` and `outermost`.
+   */
+  has_set?: string[];
   /** It lies in a member of one of these sets, at any depth. */
   in?: string[];
   /** What can be in it: `folder` (default), `file` or `any`. */
@@ -642,6 +744,8 @@ export interface SetArgs {
   min_size?: number | null;
   /** It is called one of these: `["node_modules"]`, `["*.sln", "*.csproj"]`. */
   name?: string[];
+  /** It is called none of these. */
+  name_none?: string[];
   newer_than_days?: number | null;
   /** It lies in no member of any of these sets. */
   not_in?: string[];
@@ -649,8 +753,21 @@ export interface SetArgs {
   older_than_days?: number | null;
   /** Only the outermost: one in another one of them is none. */
   outermost?: boolean;
-  /** Its path ends with one of these: `["AppData/Local/npm-cache", ".cargo/registry"]`. */
-  path_end?: string[];
+  /**
+   * Its path ends with one of these: `["AppData/Local/npm-cache"]`. With `/` in front: all of
+   * the path below the drive is so: `["/Users/*"]`.
+   */
+  path?: string[];
+  /** Its path ends with none of these. */
+  path_none?: string[];
+  /**
+   * What SpaceKnife's own rules say of the item itself, one of: `clean` (it can be cleaned up),
+   * `clean_by_name` (so, but judged by the name alone, as `build`), `keep`, `left_out` (a rule
+   * knows its name but leaves out this place, such as a part of an installed program).
+   */
+  rule?: string[];
+  /** They say none of these. */
+  rule_none?: string[];
   /** The language of `filter`: `skf` (default) or `everything`. */
   syntax?: string | null;
 }
@@ -740,6 +857,10 @@ export interface Staged {
   replaced?: number;
 }
 
+export interface Stored {
+  value: unknown;
+}
+
 export interface SurveyArgs {
   /** A scan's id. */
   scan_id: string;
@@ -749,13 +870,16 @@ export interface SurveyArgs {
   path?: string | null;
   /** Kinds of folders or files, by names of your choice (at most 32). */
   sets?: Record<string, SetArgs>;
-  /** The tables to make, by names of your choice (at most 12). */
+  /** The tables to make, by names of your choice (at most 16). */
   tables?: Record<string, TableArgs>;
 }
 
 /** A row of a table: of an item (`of`), or of a group (`group_by`: then it has `by`). */
 export interface SurveyRow {
+  /** Which of the set's alternatives it is, by the name that one has (`as`) */
+  as?: string;
   beside?: string[];
+  beside_more?: number;
   /** Of a group: its value of each thing that is grouped by */
   by?: Record<string, string | null> | null;
   by_class?: ClassSum[];
@@ -763,7 +887,13 @@ export interface SurveyRow {
   files?: number;
   first_change?: At | null;
   flags?: string[];
+  /** By the name of the set: how many members are in it, and one of them */
+  holding?: Record<string, Holding>;
   inside?: string[];
+  inside_except?: string[];
+  inside_except_more?: number;
+  /** How many more there are than `inside` has */
+  inside_more?: number;
   items_in_it?: number;
   kind?: "file" | "folder";
   largest?: BigFile[];
@@ -782,6 +912,8 @@ export interface SurveyRow {
 }
 
 export interface SurveyTable {
+  /** There are more than can be had, even with `next` */
+  cut: boolean;
   /** The rest comes with `next` */
   more: boolean;
   rows: SurveyRow[];
@@ -810,10 +942,14 @@ export interface TableArgs {
    * every file counts once.
    */
   group_by?: string[];
+  /** With `of`: how many members of each of these sets lie in each, at any depth, and one of them. */
+  holding?: string[];
   /** With `group_by`: only files in members of these sets. */
   in?: string[];
   /** With `of`: which of these names lie directly in each (`["*"]`: any, 40 at most). */
   inside?: string[];
+  /** With `of`: the names directly in each that are none of these. */
+  inside_except?: string[];
   /** Rows in a page (default 200, at most 5000). */
   limit?: number | null;
   /** With `group_by`: what is counted. */
@@ -824,8 +960,10 @@ export interface TableArgs {
   of?: string | null;
   /** With `of`: the nearest member of each of these sets that a row's item is, or lies in. */
   owner?: string[];
-  /** With `of`: only members that a member of this set belongs to. */
+  /** With `of`: only members in which a member of this set lies, at any depth. */
   owning?: string | null;
+  /** With `of`: only members in which none of this set lies. */
+  owning_none?: string | null;
   /** With `of`: `size` (largest first; default), `name` or `modified`. */
   sort?: string | null;
 }
@@ -835,6 +973,24 @@ export interface TakenOut {
   not_there: string[];
   not_yours: string[];
   taken_out: string[];
+}
+
+export interface ThisApp {
+  version: string;
+}
+
+export interface ThisPlugin {
+  id: string;
+  version: string;
+}
+
+/** A tool, as a model's function calls describe it. */
+export interface ToolSpec {
+  description: string;
+  input_schema: Record<string, unknown>;
+  name: string;
+  read_only: boolean;
+  title: string;
 }
 
 export interface UnstageArgs {

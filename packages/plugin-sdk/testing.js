@@ -33,7 +33,7 @@ export function standIn({ answers = {}, scan = {}, language = "en", theme = "lig
     secrets,
     endpoints,
     store: new Map(Object.entries(store)),
-    context: { language, theme, scan: scan && { scan_id: "scan-1", folder: "S:\\", selected: [], filter: "", filter_syntax: "skf", ...scan } },
+    context: { language, theme, scan: scan && { scan_id: "scan-1", folder: "S:\\", selected: "", filter: "", filter_syntax: "skf", ...scan } },
   });
 
   // v1.js puts `sk` where it can't be replaced; here that is a window of its own, and the next test has another

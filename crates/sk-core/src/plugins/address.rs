@@ -12,7 +12,7 @@ use crate::i18n::t;
 use crate::tr;
 
 /// What kind of machine an address is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Reach {
     Public,

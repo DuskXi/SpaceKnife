@@ -105,6 +105,8 @@ words! {
     /// very likely
     MovedBy { FileId NameSizeTime }
     Check { Size SizeAndTime }
+    Theme { Light Dark }
+    WhyDark { NotHere NotNow }
 }
 
 answer! {
@@ -237,6 +239,8 @@ answer! {
         command: String,
         from_extension_pack: String,
         extension_pack_id: String,
+        /// Of `survey`: what is said is of this folder, which the item is in
+        at: String,
     }
     Described {
         name: String,
@@ -432,11 +436,20 @@ answer! {
         items_in_it: i64,
         flags: Vec<String>,
         location: Whereabouts,
+        /// Which of the set's alternatives it is, by the name that one has (`as`)
+        r#as: String,
         /// By the name of the set: the member it belongs to
         owner: BTreeMap<String, Nullable<String>>,
+        /// By the name of the set: how many members are in it, and one of them
+        holding: BTreeMap<String, Holding>,
         measures: BTreeMap<String, Measured>,
         inside: Vec<String>,
+        /// How many more there are than `inside` has
+        inside_more: i64,
+        inside_except: Vec<String>,
+        inside_except_more: i64,
         beside: Vec<String>,
+        beside_more: i64,
         cleanup: Nullable<Insight>,
         /// Of a group: its value of each thing that is grouped by
         by: Nullable<BTreeMap<String, Nullable<String>>>,
@@ -454,7 +467,10 @@ answer! {
         rows: Vec<SurveyRow>,
         /// The rest comes with `next`
         more: bool,
+        /// There are more than can be had, even with `next`
+        cut: bool,
     }
+    Holding { count: i64, first: Nullable<String>, }
     Surveyed {
         tables: BTreeMap<String, SurveyTable>,
         /// Items that were looked at
@@ -504,13 +520,62 @@ answer! {
     OnScreen {
         scan_id: String,
         folder: String,
-        selected: Vec<String>,
+        /// A path; empty when nothing is selected
+        selected: String,
         filter: String,
         visual: Nullable<super::ShowVisual>,
         colors: Nullable<super::ShowColors>,
         depth: i64,
     }
     Shown { done: Vec<String>, not_done: Vec<NotDone>, on_screen: OnScreen, }
+
+    // ---- what `sk` itself answers
+
+    /// What the user has before them.
+    Context {
+        /// `en`, `zh-CN` …
+        language: String,
+        theme: Theme,
+        plugin: ThisPlugin,
+        app: ThisApp,
+        /// Null when no scan is open, or without `scan.read`
+        scan: Nullable<InView>,
+    }
+    ThisPlugin { id: String, version: String, }
+    ThisApp { version: String, }
+    InView {
+        scan_id: String,
+        /// The folder that fills the picture
+        folder: String,
+        /// A path; empty when nothing is selected
+        selected: String,
+        filter: String,
+        filter_syntax: String,
+    }
+    /// A tool, as a model's function calls describe it.
+    ToolSpec {
+        name: String,
+        title: String,
+        description: String,
+        input_schema: Map<String, Value>,
+        read_only: bool,
+    }
+    /// What lights up in the picture.
+    Hovered {
+        shown: i64,
+    } + {
+        /// Nothing does: the picture is of something else, or the user is busy there
+        why: WhyDark,
+        /// Of `shown`: those that are only in a block that is drawn
+        nearest: i64,
+        outside: i64,
+        missing: i64,
+        size_on_disk: i64,
+        in_view: i64,
+    }
+    Endpoint { host: String, reach: sk_core::plugins::address::Reach, }
+    Saved { saved: bool, }
+    Stored { value: Value, }
 }
 
 /// A tool with the types of what it takes and answers.
@@ -551,6 +616,37 @@ const TYPED: &[Typed] = &[
     typed::<super::ShowArgs, Shown>("show"),
 ];
 
+/// What the calls of `sk` answer that are no tools (`plugins/api.rs`, `call`). Those with null say only
+/// that it is done.
+const CALLS: &[Typed] = &[
+    typed::<(), Context>("context"),
+    typed::<(), Vec<ToolSpec>>("tools.list"),
+    typed::<(), ()>("view.reveal"),
+    typed::<(), Nullable<Hovered>>("view.hover"),
+    typed::<(), ()>("net.fetch"),
+    typed::<(), ()>("net.part"),
+    typed::<(), bool>("secrets.has"),
+    typed::<(), ()>("secrets.ask"),
+    typed::<(), Nullable<Endpoint>>("endpoints.get"),
+    typed::<(), Map<String, Value>>("settings.get"),
+    typed::<(), Stored>("store.get"),
+    typed::<(), ()>("store.set"),
+    typed::<(), ()>("store.delete"),
+    typed::<(), Vec<String>>("store.keys"),
+    typed::<(), ()>("files.part"),
+    typed::<(), Saved>("files.save"),
+    typed::<(), ()>("toast"),
+];
+
+/// [`check`] for what a page gets: a call of `sk`, with the tool when it is `tools.call`.
+pub fn check_call(name: &str, tool: Option<&str>, answer: &Value) -> Result<(), String> {
+    match (tool, CALLS.iter().find(|c| c.tool == name)) {
+        (Some(tool), _) => check(tool, answer),
+        (None, Some(c)) => (c.check)(answer).map_err(|e| format!("{name}: {e}")),
+        (None, None) => Err(format!("{name} has no type in tools/answers.rs")),
+    }
+}
+
 /// What is wrong with an answer, if it isn't what its type says.
 pub fn check(tool: &str, answer: &Value) -> Result<(), String> {
     match TYPED.iter().find(|t| t.tool == tool) {
@@ -569,6 +665,9 @@ pub fn schema() -> Value {
             (t.tool.to_owned(), json!({"args": args, "answer": answer}))
         })
         .collect();
+    for c in CALLS {
+        (c.answer)(&mut g); // (for its definitions: the calls themselves are in index.d.ts)
+    }
     json!({"$defs": g.definitions(), "tools": tools})
 }
 

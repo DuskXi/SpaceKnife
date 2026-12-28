@@ -148,7 +148,7 @@ pick.append(none);
 async function look(path) {
   if (!path) return change({ scan: null });
   const scan = await tool("open_snapshot", { path });
-  change({ scan: { scan_id: scan.scan_id, folder: scan.roots[0], selected: [], filter: "", filter_syntax: "skf" } });
+  change({ scan: { scan_id: scan.scan_id, folder: scan.roots[0], selected: "", filter: "", filter_syntax: "skf" } });
 }
 pick.onchange = () => look(pick.value).catch(() => {});
 try {

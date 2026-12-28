@@ -25,7 +25,7 @@ export function createProgram({ tool, send, needs: NEEDS, plugin = { id: "lenny.
   const list = () => ({ items: [...basket].map((path) => ({ path, note: "", kind: "other", files: 1, size_on_disk: 0, size_on_disk_text: "0 B", status: "ready", mine: true })) });
   const own = {
     show: (what) => {
-      const { scan_id = "", folder = "", selected = [], filter = "" } = now.scan ?? {};
+      const { scan_id = "", folder = "", selected = "", filter = "" } = now.scan ?? {};
       const at = { scan_id, folder, selected, filter: what.filter ?? filter, depth: what.depth ?? 5, colors: what.colors ?? null, visual: what.visual ?? null };
       return { done: Object.keys(what), not_done: [], on_screen: at };
     },

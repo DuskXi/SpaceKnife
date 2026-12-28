@@ -104,7 +104,7 @@ Python 后端时期做过一套（分支 `plugin-integrate`、`dev-plugin`，没
 | 打开着的视图、消息、配额；给 Electron 的 HTTP 通道；协议方法 `plugin.*`（只给主界面） | `crates/sk-server/src/plugins.rs`、`plugins/http.rs`、`handlers/plugins.rs` |
 | 建视图、供文件、杀进程 | `apps/desktop/src-tauri/src/plugin_view.rs`（各系统的部分在 `plugin_view_*.rs`）、`apps/electron-shell/src/main/pluginView.ts` |
 | 插件页和确认对话框；面板外框；状态 | `apps/desktop/app/components/pages/Plugins*.vue`、`components/plugins/PluginPanel.vue`、`state/plugins.ts` |
-| 给插件用的脚本、样式（程序在插件自己的地址下以 `/_sk/` 提供）；类型和示例 | `crates/sk-core/src/plugins/page/`；`plugin-sdk/` |
+| 给插件用的脚本、样式（程序在插件自己的地址下以 `/_sk/` 提供）；类型、模板和教程见第 5.10 节 | `crates/sk-core/src/plugins/page/`；`packages/` |
 
 **判断只在后端做一遍。** 外壳有两个，界面也可能被攻破；放在后端，两个外壳和以后的前端都不会各漏各的。
 
@@ -634,6 +634,31 @@ for (let page = r; ; ) { …; if (!page.next) break; page = await sk.tools.call(
 **权限**还是 `scan.read`：里面没有代码，问得到的东西 `describe` 和 `find` 本来就给；把用户文件夹换成 `~` 照旧，`inside`、`beside` 这些只有名字的地方也换。MCP 和 AI 助手也能用。
 
 **`survey` 说不清的算法**（按相似程度分组、自己的预测、自己的布局）：0.3.8 没有专门的办法，建议以后这样做，等用户定。程序把插件要的几列数据分块交给它的网页，它在那里用 JS 算；**不在后端里跑插件的 WASM**：引擎一有漏洞，插件就进了令牌、密钥和全部文件都在的那个进程，今年 wasmtime 就出过（CVE-2026-115889）。JS 不是瓶颈：整块的列到手以后，1300 万项归到最近的项目再汇总约 0.2 秒（node，单线程，编的数据，不含送数据）。不开 Worker：守卫脚本管不到它里面。
+
+### 5.10 写插件用的东西：类型、样式、模板
+
+用户 2026-12-28 指出，插件系统要给人写的，人现在都写 TypeScript 加 Vue 或 React。给作者看的教程是网站的 `write-a-plugin` 页，这里只记怎么做的、为什么。
+
+| 东西 | 在哪里 |
+|---|---|
+| 类型、预览、测试替身、打包命令（包 `@spaceknife/plugin`） | `packages/plugin-sdk/` |
+| 三个模板：`vue`、`react`、`vanilla-ts`，共用的在 `shared` | `packages/plugin-templates/` |
+| `spaceknife-cli plugin new` | `crates/sk-server/src/cli/new_plugin.rs`；上面两个文件夹编进程序里（`build.rs`） |
+| 预览用的编出来的盘（`plugin sample`） | `crates/sk-server/src/cli/sample.rs` |
+| 每个接口答什么 | `crates/sk-server/src/tools/answers.rs` |
+| 样式 `v1.css` 的源文件 | `design/plugin.css` |
+
+**类型从 Rust 来，不手写。** 工具的参数本来就有 Rust 类型；答复是各处拼的 JSON，所以在 `answers.rs` 里另写一份结构，由它生成 `generated/tools.d.ts`。两者怎么保证一样：调试版里，页面收到的每个答复（工具和 `sk` 自己的接口）、每个 MCP 工具的答复，都照结构读一遍，多一个字段、少一个、类型不对就当场崩掉，所以所有测试都在核对。`sk` 有哪些函数是手写的（`index.d.ts`），由编译器和真的 `v1.js` 对查，多一个少一个都失败。改了接口要跑 `cargo run -p sk-server --example gen_plugin_sdk`，CI 查有没有忘。
+
+**预览用真的东西。** 浏览器里的页面装的是程序自己的 `v1.js` 和 `v1.css`，只换掉它下面的通道；工具由 `spaceknife-cli mcp` 答，逻辑和程序是同一份。真程序里没有的（`localStorage`、`alert`、外面的图片和脚本）预览里也没有。默认是编出来的盘：不用先扫描，截图里也不会有自己的文件。预览只在开发者自己的电脑上，Vite 只听本机，问工具的地址要带每次随机的钥匙。没有给插件放行任何本机地址。
+
+**SDK 跟着项目走**，放在 `sdk/`，不从 npm 取：版本一定和作者的 SpaceKnife 一致，我们也不用先注册组织名。以后要发布，把 `file:./sdk` 换成版本号就行，包的结构不用改。
+
+**样式的名字是接口**：只能加，不能改名、不能去掉（`tools/tests/gen_design.test.mjs` 里有清单）。颜色和尺寸取自设计令牌，深浅自动跟着变。所有选择器都在 `:where()` 里，插件自己写什么都盖得过它；没有类的元素一律不碰，老插件不会变样。界面用的 Geist 字体不在里面，页面用系统字体。
+
+**成品不压缩**：装插件的人想看它做什么，看得懂。
+
+**从仓库安装时成品怎么放（待定，用户还没有点头）。** 现在的推荐：成品是源码那个提交的子提交，版本标签打在成品上，分支里只有源码。第 8.4 节的安装办法不用改，从标签能一步走回源码。`npm run release` 就是这么做的；要换成别的（例如取 Release 里的附件），只动 `packages/plugin-sdk/bin.js`。
 
 ## 6. 权限
 
