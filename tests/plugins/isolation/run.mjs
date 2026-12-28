@@ -440,10 +440,20 @@ const tests = {
     if (o.out) writeFileSync(join(o.out, `${o.shell}-cover.png`), Buffer.from((await main.call("Page.captureScreenshot")).data, "base64"));
     if (seen.bytes > 2000) fine(`cover：视图藏起来以前，画面已经垫上（${JSON.stringify(seen)}）`);
     else wrong(`cover：没有垫上画面（${JSON.stringify(seen)}）`);
+    /** 插件的页面是不是真的在画：看不见的页面没有帧，回答和点击都会慢十几倍 */
+    const drawn = async (when) => {
+      if (o.shell !== "electron") return;
+      const page = await target(app, "skplugin://");
+      const r = await page.evaluate(`new Promise((ok) => { let n = 0; const t = performance.now(); const f = () => { n++; requestAnimationFrame(f); }; requestAnimationFrame(f); setTimeout(() => ok([document.visibilityState, n, Math.round(performance.now() - t)]), 700); })`);
+      page.close();
+      if (r[0] === "visible" && r[1] > 5) fine(`cover：${when}，页面在画（${r[1]} 帧）`);
+      else wrong(`cover：${when}，页面没有在画（${JSON.stringify(r)}）`);
+    };
     const press = (label) => main.evaluate(`(() => { const b = document.querySelector('[aria-label="${label}"]'); b?.click(); return !!b; })()`);
     await main.evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))`);
     await sleep(1200);
     if (await main.evaluate(`!!document.querySelector(".plugin-still, .pal-layer")`)) wrong("cover：浮层关掉以后画面没有收走");
+    await drawn("命令面板盖过以后");
     const before = app.backend.events.length;
     const wide = async () => (o.shell === "electron" ? (await target(app, "skplugin://")).evaluate("innerWidth") : null);
     const widths = [await wide()];
@@ -453,12 +463,27 @@ const tests = {
       if (!(await main.evaluate(`(() => { const b = [...document.querySelectorAll(".plugin-where [role=menuitemradio]")].find((x) => x.textContent.trim() === "${label}"); b?.click(); return !!b; })()`))) wrong(`cover：没有「${label}」这一项`);
       await sleep(900);
       widths.push(await wide());
+      await drawn(`挪到${label}`);
       if (o.out) writeFileSync(join(o.out, `${o.shell}-${widths.length - 1}.png`), Buffer.from((await main.call("Page.captureScreenshot")).data, "base64"));
     }
     const news = app.backend.events.slice(before).filter((m) => m.method === "plugin.view" && ["ready", "ended"].includes(m.params.news));
     if (news.length) wrong(`cover：挪来挪去，页面重新开了（${JSON.stringify(news.map((m) => m.params.news))}）`);
     else if (o.shell === "electron" && !(widths[1] > widths[0] && widths[2] === widths[0] && widths[3] === widths[1])) wrong(`cover：插件页面的宽度没有跟着变（${widths}）`);
     else fine(`cover：左栏、右栏、底部、整页来回挪，页面没有重新开${widths[0] ? `，宽度 ${widths.join(" → ")}` : ""}`);
+    await press("收起，插件继续运行");
+    await sleep(500);
+    await main.evaluate(`document.querySelector(".titlebar [aria-label^='插件「']").click()`);
+    await sleep(900);
+    await drawn("收起再展开");
+    for (const again of ["关掉再打开", "再关掉再打开"]) {
+      await press("关闭插件");
+      await sleep(800);
+      app.backend.events.length = 0;
+      await app.backend.call("plugin.show", { id: "lenny.probes" });
+      await app.backend.news(["ready"], 20);
+      await sleep(1200);
+      await drawn(again);
+    }
     return { seen, widths };
   },
 

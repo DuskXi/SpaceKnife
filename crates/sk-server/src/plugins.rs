@@ -10,6 +10,7 @@
 
 pub mod api;
 pub mod asking;
+pub mod hover;
 pub mod http;
 pub mod net;
 pub mod outside;
@@ -144,6 +145,7 @@ pub struct View {
     toast: Mutex<Option<Instant>>,
     reveal: Mutex<Option<Instant>>,
     show: Mutex<Option<Instant>>,
+    hovers: hover::Hovers,
     /// when it changed the picture, in the last minute
     shows: Mutex<Vec<Instant>>,
     fill: Mutex<Option<Instant>>,
@@ -178,6 +180,17 @@ impl OnTheWay {
     /// takes a little now and then would never be done.)
     fn stuck(&self) -> bool {
         self.bytes * 2 > MAX_ON_THE_WAY && self.sent.values().any(|s| s.1.elapsed() > DEAF)
+    }
+}
+
+/// A scan that was opened for a page, until its answer is on the way there.
+struct Unhanded(Arc<View>, Mutex<Option<String>>);
+
+impl Drop for Unhanded {
+    fn drop(&mut self) {
+        if let Some(scan) = self.1.lock().take() {
+            self.0.toolbox.close_own(scan);
+        }
     }
 }
 
@@ -394,6 +407,8 @@ impl NetLine {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Whereabouts {
     pub theme: String,
+    /// the window's name for the view; not told to plugins
+    pub view_id: String,
     pub scan_id: String,
     /// the folder the view is zoomed into, and the selected item: paths
     pub folder: String,
@@ -436,6 +451,7 @@ impl Whereabouts {
         out.folder = path(zoom).unwrap_or_default();
         out.selected = selected.and_then(path).unwrap_or_default();
         out.scan_id = scan.id.clone();
+        out.view_id = host.id.clone();
         out
     }
 }
@@ -614,6 +630,7 @@ impl PluginHost {
             reveal: Mutex::default(),
             show: Mutex::default(),
             shows: Mutex::default(),
+            hovers: hover::Hovers::default(),
             fill: Mutex::default(),
             questions: AtomicU64::new(1),
             no_passphrase: AtomicBool::new(false),
@@ -888,7 +905,7 @@ impl PluginHost {
             let mut handed = v.handed.lock();
             let scan = handed.iter().position(|h| h.0 == id && !known);
             if let Some((_, scan)) = scan.and_then(|i| handed.remove(i)) {
-                v.toolbox.close_scan(scan);
+                v.toolbox.close_own(scan);
             }
             return;
         }
@@ -954,17 +971,19 @@ impl PluginHost {
                 && matches!(args["name"].as_str(), Some("scan" | "open_snapshot"));
             let done = api::call(&s, &view, id, &call, args).await;
             let scan = done.as_ref().ok().filter(|_| opens);
-            let scan = scan.and_then(|v| Some((id, v["scan_id"].as_str()?.to_owned())));
+            let scan = scan.and_then(|v| Some(v["scan_id"].as_str()?.to_owned()));
+            // (closed when nobody takes the answer: the call can still be given up while it waits)
+            let scan = Unhanded(view.clone(), Mutex::new(scan));
             // It stays in the list till its answer is on the way: what waits for the page to take it
             // is no more than it may have under way. No answer to a call that was stopped.
             let mine = || {
                 let there = view.calls.lock().remove(&id).is_some();
-                if let Some(scan) = scan.clone().filter(|_| there) {
+                if there && let Some(scan) = scan.1.lock().take() {
                     let mut handed = view.handed.lock();
                     if handed.len() >= api::AT_ONCE {
                         handed.pop_front();
                     }
-                    handed.push_back(scan);
+                    handed.push_back((id, scan));
                 }
                 there
             };

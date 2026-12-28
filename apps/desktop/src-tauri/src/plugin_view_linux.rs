@@ -74,6 +74,12 @@ const CHECK_WITHIN: Duration = Duration::from_secs(12);
 /// Whether WebKit's sandbox works on this computer: a process of its own makes a page in one, and
 /// says whether it really is in there.
 pub fn has_sandbox() -> bool {
+    if std::fs::read_to_string(trying()).is_ok_and(|v| v == VERSION) {
+        // the last time it was switched on the program was gone before the page was up: WebKit ends
+        // it where the sandbox can't be had after all, however well it went when it was tried
+        tracing::warn!("plugin view: the sandbox ended the program the last time; left out");
+        return false;
+    }
     let run = || -> std::io::Result<bool> {
         use std::process::{Command, Stdio};
         let mut child = Command::new(std::env::current_exe()?)
@@ -101,6 +107,15 @@ pub fn has_sandbox() -> bool {
     });
     tracing::info!("plugin view: the system's sandbox can be used: {there}");
     there
+}
+
+/// In the mark below: another version of the program tries again.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// There from when a view is made with the sandbox until its page is seen to be in it, or the view
+/// is closed: the program is still there then.
+fn trying() -> std::path::PathBuf {
+    sk_core::paths::config_dir().join("plugin-sandbox-trying")
 }
 
 /// The other side of [`has_sandbox`]: the exit code. No window comes up.
@@ -159,7 +174,11 @@ pub fn kept_in(_shown: &Shown) -> Option<bool> {
     let mut new = processes()
         .into_iter()
         .filter(|p| !before.contains_key(&p.0));
-    apart(new.find(|p| p.1)?.0)
+    let kept_in = apart(new.find(|p| p.1)?.0);
+    if kept_in.is_some() {
+        let _ = std::fs::remove_file(trying());
+    }
+    kept_in
 }
 
 /// Answers a request for one of the plugin's files.
@@ -209,7 +228,10 @@ fn session(
         .ok_or("the session has no security manager")?
         .register_uri_scheme_as_secure(SCHEME);
     own.register_uri_scheme(SCHEME, move |request| answer(request, &serve));
-    own.connect_download_started(|_, download| download.cancel());
+    own.connect_download_started(|_, download| {
+        tracing::warn!("plugin view: a download refused");
+        download.cancel();
+    });
     Ok(own)
 }
 
@@ -228,6 +250,9 @@ pub fn build(
             .map(|p| (p.0, private(p.0)))
             .collect()
     });
+    if sandbox && let Err(e) = std::fs::write(trying(), VERSION) {
+        tracing::warn!("plugin view: {}: {e}", trying().display());
+    }
     // wry takes no session, but a view whose session the new one shares: an empty one
     let first = WebView::with_context(&session(serve, sandbox)?);
     let view = builder.with_related_view(first).build_gtk(&layer)?;
@@ -304,6 +329,7 @@ pub fn end_process(shown: &Shown) {
 /// hangs on something the view holds: neither would ever be freed, nor the session with the
 /// sandbox's three processes, one more set with every view.
 pub fn let_go(shown: Shown) {
+    let _ = std::fs::remove_file(trying());
     let hears = shown.view.webview().user_content_manager();
     drop(shown);
     if let Some(m) = hears {

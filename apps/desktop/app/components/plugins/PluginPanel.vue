@@ -16,7 +16,7 @@ import { t } from "@/lib/i18n";
 import { sourceBadge, unread } from "@/lib/plugins";
 import { clampPlugin } from "@/lib/pluginSize";
 import { closePlugin, hidePlugin, lookAtQuestion, makeView, pluginInSight, pluginSeen, reopenPlugin, savePluginFile, switchOffPlugin, unlockKeys } from "@/state/plugins";
-import { activeTab, useApp } from "@/state/store";
+import { activeTab, set, useApp } from "@/state/store";
 
 const plugin = useApp((s) => s.plugin);
 const passphrase = ref("");
@@ -78,14 +78,16 @@ function follow(): void {
   const under = there && covered(r);
   const typing = typingKey();
   // what lies over it is seen at once where it is, and over a picture of the page as soon as there
-  // is one; the page itself is taken away with that
-  if (under && !typing && seen === plugin.value.view && !still.value) return void takePicture(plugin.value.view);
+  // is one; the page itself is taken away with that. Not beside a question of the program's: the
+  // page knows when that comes, and could have a word on it ready there
+  if (under && !typing && !plugin.value.question?.dialog && seen === plugin.value.view && !still.value) return void takePicture(plugin.value.view);
   if (!under) taking = null;
   const visible = there && !under && !typing;
   const now = JSON.stringify([plugin.value.view, at, visible]);
   if (now !== told) {
     told = now;
     seen = visible ? plugin.value.view : "";
+    set({ pluginOnTop: visible });
     // hidden: it stays where it was, a view without a size may stop drawing for good
     window.sk.plugins?.place(at.width > 0 ? at : { x: 0, y: 0, width: 1, height: 1 }, visible);
   }
@@ -152,6 +154,7 @@ watch(
 onScopeDispose(() => {
   for (const side of ["left", "right", "bottom"]) root.style.removeProperty(`--sk-off-${side}`);
   root.classList.remove("sk-plugin-tab");
+  set({ pluginOnTop: false });
 });
 
 const focusView = () => window.sk.plugins?.focus(true);
@@ -186,7 +189,7 @@ const focusView = () => window.sk.plugins?.focus(true);
         <button class="ghost small" @click="closePlugin(true)">{{ t("停掉") }}</button>
       </div>
       <form v-if="plugin.unlock && plugin.phase !== 'ended'" class="plugin-notice-bar plugin-unlock" role="alert" @submit.prevent="unlockKeys(passphrase)">
-        <span>{{ t("它要用你的密钥，密钥用口令加密着。这次启动只问一次") }}</span>
+        <span>{{ t("它要用你的密钥，密钥用口令加密着。这次启动只问一次；插件自己的页面不会问你口令") }}</span>
         <span class="plugin-input">
           <input v-model="passphrase" class="set-text-input" type="password" autocomplete="off" :aria-label="t('口令')" :placeholder="t('口令')" />
           <button class="ghost small" type="submit" :disabled="!passphrase">{{ t("解锁") }}</button>
@@ -211,7 +214,7 @@ const focusView = () => window.sk.plugins?.focus(true);
       <!-- the shell's view lies exactly over this; Tab into it hands the keyboard over -->
       <div v-else ref="place" class="plugin-place" tabindex="0" :aria-label="t('插件的界面')" @focus="focusView">
         <span v-if="plugin.phase === 'opening'" class="muted small">{{ t("正在打开…") }}</span>
-        <img v-if="still" class="plugin-still" :src="still" alt="" />
+        <img v-if="still && !plugin.question?.dialog" class="plugin-still" :src="still" alt="" />
       </div>
     </aside>
   </div>

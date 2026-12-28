@@ -70,7 +70,7 @@ function onPointerUp(): void {
 </script>
 
 <template>
-  <div class="plugin-placer" @pointerdown="onPointerDown" @pointermove="onPointerMove" @pointerup="onPointerUp" @pointercancel="end">
+  <div class="plugin-placer" @pointerdown="onPointerDown" @pointermove="onPointerMove" @pointerup="onPointerUp" @pointercancel="end" @lostpointercapture="end">
     <slot />
     <Teleport to="body">
       <div v-if="area" class="plugin-zones" aria-hidden="true" :style="{ left: `${area.left}px`, top: `${area.top}px`, width: `${area.width}px`, height: `${area.height}px` }">

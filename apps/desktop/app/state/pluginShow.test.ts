@@ -52,7 +52,7 @@ const view = (scan: string): ViewData =>
   }) as never;
 const show = async (q: Partial<PluginShow>, p: { hidden?: boolean } = {}): Promise<PluginShown> => {
   const all: PluginShow = { back: false, scan_id: "s1", node: null, zoom: false, generation: 3, marks: [], visual: null, depth: null, colors: null, filter: null, point_at: "", note: "", ...q };
-  const ev = { view: "p", plugin: "a", request: 1, what: "show" as const, name: "", path: "", scan_id: "", scan: null, stage: null, front: false, show: all };
+  const ev = { view: "p", plugin: "a", request: 1, what: "show" as const, name: "", path: "", scan_id: "", scan: null, stage: null, hover: null, front: false, show: all };
   await showForPlugin(ev, { name: "A", view: "p", hidden: p.hidden ?? false });
   return did.answers.at(-1)!;
 };

@@ -111,8 +111,12 @@ impl Sealed {
     pub fn open(&self, passphrase: &str) -> io::Result<Option<Key>> {
         let salt = BASE64.decode(&self.salt).map_err(|_| broken())?;
         let key = derive(passphrase, &salt, self.cost)?;
-        let right = self.take(&key, CHECK).is_some();
-        Ok(right.then_some(key))
+        Ok(self.opens(&key).then_some(key))
+    }
+
+    /// Whether this key is of the passphrase the file has now.
+    pub fn opens(&self, key: &Key) -> bool {
+        self.take(key, CHECK).is_some()
     }
 
     pub fn put(&mut self, key: &Key, name: &str, value: &str) -> io::Result<()> {

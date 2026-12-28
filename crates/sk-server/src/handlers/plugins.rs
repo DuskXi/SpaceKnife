@@ -858,6 +858,12 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
 
     r.add::<PluginAnswer, _, _>(|call, p| async move {
         by_the_user(&call)?;
+        if let Some(h) = p.hovered {
+            if let Some(v) = call.server.plugin_host.get(&p.view) {
+                crate::plugins::hover::answered(&v, p.request, h);
+            }
+            return Ok(EmptyResult {});
+        }
         if let Some(shown) = p.shown {
             // the page hears of the picture as it is now before it hears what was done
             let server = call.server.clone();

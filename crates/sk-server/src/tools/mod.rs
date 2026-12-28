@@ -125,7 +125,7 @@ struct Fresh {
 }
 
 impl Fresh {
-    fn take(mut self) -> Value {
+    fn take(&mut self) -> Value {
         self.status.take().unwrap_or_default()
     }
 }
@@ -293,11 +293,14 @@ impl Toolbox {
         self.inner.calls.lock().insert(sid.clone());
         let open = Open(self.clone(), sid);
         let me = self.clone();
+        let fresh = Arc::<Mutex<Vec<Fresh>>>::default();
+        let all = fresh.clone();
         let task = tokio::spawn(async move {
             let _open = open;
             let tools = Tools {
                 toolbox: me,
                 session,
+                fresh: all,
             };
             let out = std::panic::AssertUnwindSafe(tools.dispatch(&name, args))
                 .catch_unwind()
@@ -310,8 +313,10 @@ impl Toolbox {
             })
         });
         let _stop = Stop(self.is_plugin().then(|| task.abort_handle()));
-        task.await
-            .unwrap_or_else(|e| Err(RpcError::internal(format!("the tool was stopped: {e}"))))
+        let out = task.await;
+        // here it is, with whoever called: what was opened is theirs now
+        fresh.lock().drain(..).for_each(|mut f| drop(f.take()));
+        out.unwrap_or_else(|e| Err(RpcError::internal(format!("the tool was stopped: {e}"))))
     }
 
     fn is_plugin(&self) -> bool {
@@ -394,7 +399,15 @@ impl Toolbox {
         }
     }
 
-    pub fn close_scan(&self, id: String) {
+    /// Closes a scan that nobody was told of. Only one of its own: a call can also answer with one
+    /// the user has open.
+    pub fn close_own(&self, id: String) {
+        if self.inner.opened.lock().contains_key(&id) {
+            self.close_scan(id);
+        }
+    }
+
+    fn close_scan(&self, id: String) {
         let me = self.clone();
         self.inner
             .server
@@ -1104,6 +1117,8 @@ fn same_path(a: &str, b: &str) -> bool {
 struct Tools {
     toolbox: Toolbox,
     session: Arc<Session>,
+    /// what a plugin's call opened, until [`Toolbox::run`] gives its answer to somebody
+    fresh: Arc<Mutex<Vec<Fresh>>>,
 }
 
 impl Tools {
@@ -1278,9 +1293,15 @@ impl Tools {
                 status: Some(st),
             })
         });
-        task.await
-            .unwrap_or_else(|e| Err(RpcError::internal(e.to_string())))
-            .map(Fresh::take)
+        let opened = task.await;
+        let mut fresh = opened.unwrap_or_else(|e| Err(RpcError::internal(e.to_string())))?;
+        if !self.toolbox.is_plugin() {
+            // an assistant that gave up waiting finds it again
+            return Ok(fresh.take());
+        }
+        let status = fresh.status.clone().unwrap_or_default();
+        self.fresh.lock().push(fresh);
+        Ok(status)
     }
 
     async fn scan(&self, a: ScanArgs) -> RpcResult<Value> {

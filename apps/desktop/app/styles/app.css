@@ -824,7 +824,9 @@ body.row-resizing .col-resizer::after { background: var(--sk-color-accent-defaul
 /* whose it is stays, however long the title is */
 .plugin-whose { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plugin-offer .plugin-icon { margin-inline-end: 4px; }
-.ins-section .plugin-offer { align-self: stretch; }
+.ins-section .plugin-offer { align-self: stretch; height: auto; padding-block: 5px; text-align: left; white-space: normal; }
+.plugin-says { flex: 1 1 auto; min-width: 0; line-height: 1.35; }
+.plugin-says .cm-line { overflow-wrap: anywhere; }
 .plugin-places { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; border: 0; min-width: 0; }
 .plugin-places legend { margin-bottom: 6px; padding: 0; color: var(--sk-color-text-secondary); }
 .plugin-more { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 0 16px 14px 52px; }
@@ -1001,6 +1003,12 @@ body.row-resizing .col-resizer::after { background: var(--sk-color-accent-defaul
 .cm-sub { color: var(--sk-color-text-secondary); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cm-item { display: flex; align-items: center; gap: 10px; width: 100%; height: 28px; padding: 0 8px; border: 0; border-radius: var(--sk-radius-sm); background: transparent; color: var(--sk-color-text-primary); text-align: left; position: relative; }
 .cm-item.two { height: 44px; }
+/* a plugin's: as high as its words, whose they are always below them */
+.cm-item.by { height: auto; min-height: 44px; padding-block: 5px; align-items: flex-start; }
+.cm-item.by .cm-icon { margin-top: 2px; }
+.cm-item.by .flex { min-width: 0; }
+.cm-item.by .cm-line { overflow-wrap: anywhere; line-height: 1.35; }
+.cm-by { display: block; margin-top: 1px; font-size: 11px; line-height: 1.35; color: var(--sk-color-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cm-item.active:not([aria-disabled="true"]) { background: var(--sk-color-bg-hover); }
 .cm-item[aria-disabled="true"] { color: var(--sk-color-text-tertiary); cursor: default; }
 .cm-item.danger:not([aria-disabled="true"]) .cm-icon { color: var(--sk-color-status-danger); }

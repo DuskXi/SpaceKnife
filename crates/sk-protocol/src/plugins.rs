@@ -726,6 +726,8 @@ str_enum! {
         /// change the picture as `show` says, when it is the moment for it; plugin.answer has
         /// what was done
         Show = "show",
+        /// light up what the pointer is on in its page, as `hover` says; plugin.answer has whether
+        Hover = "hover",
         /// question number `request` is not to be answered any more
         Gone = "gone",
         /// it scans `scan_id`: that gets a tab, and with `front` the user goes there
@@ -756,7 +758,37 @@ pub struct PluginAskEvent {
     #[serde(default)]
     pub show: Option<PluginShow>,
     #[serde(default)]
+    pub hover: Option<PluginHover>,
+    #[serde(default)]
     pub front: bool,
+}
+
+/// What lights up in a picture while the pointer is on something in the plugin's page
+/// (docs/plugins.md, section 5.6). All empty: nothing any more.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginHover {
+    /// The window's view, and the numbering of the nodes
+    pub view_id: String,
+    pub generation: u64,
+    /// These blocks are it
+    pub nodes: Vec<u32>,
+    /// It is somewhere in these: marked another way
+    pub inside: Vec<u32>,
+    /// All blocks of this class
+    pub class_id: String,
+    /// `#rrggbb` of what the pointer is on; "" for the program's own
+    pub color: String,
+}
+
+/// What became of it. (Whether the user is just doing something is not told apart from anything else:
+/// a page could ask fifteen times a second.)
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginHovered {
+    pub lit: bool,
+    /// With `class_id`: this many blocks
+    #[serde(default)]
+    pub blocks: i64,
 }
 
 str_enum! {
@@ -919,6 +951,9 @@ pub struct PluginAnswerParams {
     /// To a change of the picture; with the view that is on the screen after it
     #[serde(default)]
     pub shown: Option<PluginShown>,
+    /// Whether what the pointer is on was lit up
+    #[serde(default)]
+    pub hovered: Option<PluginHovered>,
     #[serde(default)]
     pub view_id: Option<String>,
     /// To a question about a scan or the Delete basket
@@ -1008,7 +1043,7 @@ pub struct PluginEndpointResult {
 
 /// A key the user types for a plugin. It is kept apart, never sent back, and the plugin never
 /// sees it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PluginKeysParams {
     pub place: PluginKeyPlace,
@@ -1017,13 +1052,25 @@ pub struct PluginKeysParams {
     pub passphrase: String,
 }
 
+/// What the user typed is not printed, whoever prints the rest.
+macro_rules! says_nothing {
+    ($($name:ident),*) => {$(
+        impl std::fmt::Debug for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.debug_struct(stringify!($name)).finish_non_exhaustive()
+            }
+        }
+    )*};
+}
+says_nothing!(PluginKeysParams, PluginUnlockParams, PluginSecretParams);
+
 impl Validate for PluginKeysParams {
     fn validate(&self) -> ValidationResult {
         v::str_len("passphrase", &self.passphrase, 0, 1000)
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PluginUnlockParams {
     /// None: the user doesn't want to type it now; an open plugin goes on as if there were no key
@@ -1048,7 +1095,7 @@ pub struct PluginForgetKeysParams {
 
 impl Validate for PluginForgetKeysParams {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PluginSecretParams {
     pub id: String,

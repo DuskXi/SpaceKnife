@@ -58,6 +58,8 @@ export function noteUser(e: Event): boolean {
   const at = e.target instanceof Element ? e.target : null;
   if (!at) return false;
   const press = e.type === "pointerdown" || e.type === "wheel" || e.type === "keydown";
+  // the plugin's title or edge held: they are just putting it somewhere
+  if (e.type === "pointerdown" && at.closest(".plugin-placer, .col-resizer")) pressed = true;
   // the way back, another tab: theirs as well, but nothing of the picture
   if (press && at.closest(".plugin-moved, .titlebar")) theirs = { at: Date.now(), keyboard: document.hasFocus() };
   if (!inPicture(at, e.type)) return false;

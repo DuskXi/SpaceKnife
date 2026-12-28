@@ -173,6 +173,8 @@ export interface AppState {
   pointing: { at: string; by: { id: string; name: string }; note: string } | null;
   /** the installed plugins that are on, and where the window offers them (state/plugins.ts) */
   pluginOffers: PluginOffer[];
+  /** the plugin's own page is on the screen, over whatever the window draws there */
+  pluginOnTop: boolean;
   /** the user wants another plugin while the open one is at work: they are asked first */
   pluginSwitch: PluginSwitch | null;
   /** the plugin that was just installed: its icon is pointed out until it is opened */
@@ -290,6 +292,7 @@ function initialState(): AppState {
     pointing: null,
     pluginOffers: [],
     pluginSwitch: null,
+    pluginOnTop: false,
     pluginNew: "",
     scanDone: null,
     pluginsToRead: false,

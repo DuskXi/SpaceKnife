@@ -392,6 +392,7 @@ pub fn untab(server: &Server, plugin: &str, scan: &str) {
         scan: None,
         stage: None,
         show: None,
+        hover: None,
         front: false,
     };
     server.broadcast::<sk_protocol::methods::PluginAsk>(&e, None);
