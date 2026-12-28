@@ -37,6 +37,8 @@ async function change(p, service) {
   await until(() => p.host.store.get("settings").service === service, "换了服务");
   await sleep(200);
 }
+/** `list_children` 答出这些路径。 */
+const listed = (paths) => ({ list_children: { run: () => ({ folder: { path: "C:\\data", size_on_disk: 5 }, total: paths.length, items: paths.map((path) => ({ name: path.split("\\").at(-1), path, kind: "dir", size_on_disk: 5, size_on_disk_text: "5 B" })) }) } });
 /** 程序认得这个 .git，建议保留（真的后端就是这样答的：不在能清理的里面，describe 说 keep）。 */
 const keepGit = (path) => ({
   list_children: { run: () => ({ folder: { path: "C:\\data\\web", size_on_disk: 5 }, total: 1, items: [{ name: ".git", path, kind: "dir", size_on_disk: 5, size_on_disk_text: "5 B" }] }) },
@@ -467,6 +469,41 @@ const CASES = {
     if (p.busy()) p.click("停下");
     await sleep(500);
     assert.ok(!p.busy(), "回答早就完了，还停不下来，也问不了下一句");
+  },
+
+  // ------------------------------------------------------------------ 第十轮
+  async "AI-33 点了放、马上又点停：东西晚一步才进篮，卡片不能说没有放"() {
+    let basket = [];
+    let asked = false;
+    fake.answer = ({ turn }) => (turn ? { text: "好" } : { calls: [stage(["C:\\data\\a"])] });
+    const late = (_, signal) => new Promise((_ok, no) => ((asked = true), signal.addEventListener("abort", () => (setTimeout(() => (basket = [{ path: "C:\\data\\a", mine: true }]), 300), no(signal.reason)))));
+    const p = await open("openai", { tools: { ...tools(), stage_for_deletion: { run: late }, deletion_basket: { run: () => ({ items: basket }) } } });
+    p.ask("放进去");
+    await until(() => asked, "程序在放");
+    p.click("停下");
+    await p.idle();
+    await sleep(3000);
+    assert.doesNotMatch(p.text(".card"), /没有放进删除篮/, `篮里有 ${basket.map((x) => x.path)}`);
+  },
+  async "AI-34 没有问过程序的路径，不说 SpaceKnife 不认得"() {
+    const paths = Array.from({ length: 60 }, (_, i) => `C:\\data\\p${i}`);
+    fake.answer = ({ turn }) => (turn ? { text: `这些可以删：\n${paths.map((x) => `- \`${x}\``).join("\n")}` } : { calls: [{ name: "list_children", args: { scan_id: "s1" } }] });
+    const asked = new Set();
+    // 能清理的太多，一次列不完：剩下的一条条问
+    const p = await open("openai", { tools: { ...tools(), ...listed(paths), cleanup_candidates: { run: () => ({ count: 900, more: true, candidates: [] }) }, describe: { run: (a) => (asked.add(a.path), { path: a.path, kind: "dir", about: { what: "npm 缓存", cleanup: "safe" } }) } } });
+    p.ask("哪些可以删？");
+    await p.idle();
+    await sleep(500);
+    const wrong = p.all(".md .unsure").length;
+    assert.ok(!wrong || !/不认得/.test(p.text(".unsure-note")), `问了 ${asked.size} 条，都认得；没有问的 ${wrong} 条写成了不认得`);
+  },
+  async "AI-34 核对不了的时候要说一声，不能和没有问题看起来一样"() {
+    fake.answer = ({ turn }) => (turn ? { text: "`C:\\data\\p1` 可以删" } : { calls: [{ name: "list_children", args: { scan_id: "s1" } }] });
+    const p = await open("openai", { tools: { ...tools(), ...listed(["C:\\data\\p1"]), cleanup_candidates: { run: () => new Error("no scan s1") } } });
+    p.ask("哪些可以删？");
+    await p.idle();
+    await sleep(500);
+    assert.match(p.text(".unsure-note") + p.text(".note"), /核对/);
   },
 
   // ------------------------------------------------------------------ 查过没有问题的
