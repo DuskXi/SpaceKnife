@@ -433,6 +433,41 @@ async fn staging_is_marked_and_deletes_nothing() {
         "{marks:?}"
     );
     assert!(all.iter().all(|f| f.exists()));
+
+    // it sees which are its own, and takes only those out again
+    let tool = |name: &str, args: Value| json!({"name": name, "args": args});
+    let b = p
+        .call("tools.call", tool("deletion_basket", json!({})))
+        .await
+        .unwrap();
+    let mine = |b: &Value| -> Vec<bool> {
+        let items = b["items"].as_array().unwrap();
+        items.iter().map(|i| i["mine"].as_bool().unwrap()).collect()
+    };
+    assert_eq!(mine(&b), [true, false]);
+    let r = p
+        .call("tools.call", tool("unstage_own", json!({"paths": all[1]})))
+        .await
+        .unwrap();
+    assert_eq!((&r["taken_out"], mine(&r["basket"]).len()), (&json!([]), 2));
+    assert_eq!(r["not_yours_or_not_there"], json!([all[1]]));
+    let r = p
+        .call("tools.call", tool("unstage_own", json!({})))
+        .await
+        .unwrap();
+    assert_eq!(
+        (&r["taken_out"], mine(&r["basket"])),
+        (&json!([all[0]]), vec![false])
+    );
+    let b = p.c.ok("basket.list", json!({})).await;
+    assert_eq!(
+        (
+            b["items"].as_array().unwrap().len(),
+            &b["items"][0]["plugin"]
+        ),
+        (1, &json!(""))
+    );
+
     // a scan the user opened is not the plugin's to close
     p.c.ok(
         "plugin.permission",
@@ -770,6 +805,17 @@ async fn context_settings_and_commands() {
             .iter()
             .any(|e| e["event"] == "command" && e["data"]["id"] == "ask")
     );
+
+    // another language is told, once (the tests hold the setting itself still)
+    p.events.clear();
+    for l in ["en", "en", "zh-CN"] {
+        sk_core::i18n::set_language(sk_core::i18n::normalize(Some(l)).unwrap());
+        p.server().plugin_host.language(p.server());
+    }
+    p.call("settings.get", json!({})).await.unwrap();
+    let told = p.events.iter().filter(|e| e["event"] == "context");
+    let told: Vec<_> = told.map(|e| &e["data"]["language"]).collect();
+    assert_eq!(told, ["en", "zh-CN"]);
     p.end().await;
 }
 
@@ -938,6 +984,58 @@ async fn endpoint(c: &Client, id: &str, url: &str) -> Value {
 
 fn text_of(parts: &[Value]) -> String {
     parts.iter().filter_map(|p| p["text"].as_str()).collect()
+}
+
+/// A long body comes in pieces, before its request; a message that can't be taken gets an answer.
+#[tokio::test]
+async fn a_long_body_and_messages_too_long() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&["net"], &["net"]).await;
+    let w = web().await;
+    endpoint(&p.c, "model", &format!("http://127.0.0.1:{}/v1", w.port)).await;
+    let part = |n: u64, text: &str| json!({"body": n, "text": text});
+    let send = |n: u64| json!({"endpoint": "model", "path": "a", "method": "POST", "parts": n});
+    let half = "好".repeat(100_000);
+    p.call("net.part", part(1, "one")).await.unwrap();
+    p.call("net.part", part(2, &half)).await.unwrap();
+    p.call("net.part", part(2, &half)).await.unwrap();
+    let id = p.begin("net.fetch", send(2));
+    p.over(id).await.1.unwrap();
+    let asked = w.asked.lock().pop().unwrap();
+    assert!(asked.contains("content-length: 600000\r\n") && asked.ends_with("好"));
+    // once; two at a time, the oldest goes first
+    let id = p.begin("net.fetch", send(2));
+    assert_eq!(p.over(id).await.1, Err("BAD_REQUEST".into()));
+    p.call("net.part", part(3, "three")).await.unwrap();
+    p.call("net.part", part(4, "four")).await.unwrap();
+    let id = p.begin("net.fetch", send(1));
+    assert_eq!(p.over(id).await.1, Err("BAD_REQUEST".into()));
+    // 16 MB, and then it is gone
+    let piece = "x".repeat(1_000_000);
+    for _ in 0..16 {
+        p.call("net.part", part(5, &piece)).await.unwrap();
+    }
+    assert_eq!(
+        p.call("net.part", part(5, &piece)).await,
+        Err("TOO_LARGE".into())
+    );
+    let id = p.begin("net.fetch", send(5));
+    assert_eq!(p.over(id).await.1, Err("BAD_REQUEST".into()));
+
+    // longer than a message may be, and one with half a character
+    let long = "x".repeat((1 << 20) + 1);
+    assert_eq!(
+        p.call("store.get", json!({"key": long})).await,
+        Err("TOO_LARGE".into())
+    );
+    p.id += 1;
+    let half = format!(
+        r#"{{"id": {}, "call": "store.get", "args": {{"key": "\ud83d"}}}}"#,
+        p.id
+    );
+    p.server().plugin_host.receive(p.server(), &p.view, &half);
+    assert_eq!(p.over(p.id).await.1, Err("BAD_REQUEST".into()));
+    p.end().await;
 }
 
 /// One of the author's addresses that isn't ticked is one the plugin has not: nothing is looked up or

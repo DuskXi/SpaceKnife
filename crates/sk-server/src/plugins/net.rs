@@ -27,6 +27,9 @@ use tokio_rustls::TlsConnector;
 const CONNECT: Duration = Duration::from_secs(15);
 /// Between two pieces of the answer (a model may think for a while).
 const IDLE: Duration = Duration::from_secs(120);
+/// For the answer to begin: a model on this computer may have to be loaded first, and says nothing
+/// until its first word. The user, or the page, can stop it at any time.
+const BEGIN: Duration = Duration::from_secs(600);
 /// The whole answer.
 pub const MAX_ANSWER: u64 = 32 << 20;
 /// Largest piece handed on at once.
@@ -385,7 +388,7 @@ pub async fn send(
             message: e.to_string(),
         })?;
     let mut answer = std::pin::pin!(sender.send_request(request));
-    let answer = tokio::time::timeout(IDLE, async {
+    let answer = tokio::time::timeout(BEGIN, async {
         loop {
             tokio::select! {
                 r = &mut answer => return r.map_err(gone),
@@ -395,7 +398,7 @@ pub async fn send(
     });
     let answer = match answer.await {
         Ok(a) => a?,
-        Err(_) => return fail("NET_TIMEOUT", "no answer within 120 seconds"),
+        Err(_) => return fail("NET_TIMEOUT", "no answer within 10 minutes"),
     };
     let secrets: Vec<Vec<u8>> = r
         .keys

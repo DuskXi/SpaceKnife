@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const source = readFileSync(fileURLToPath(new URL("../../../../crates/sk-core/src/plugins/page/v1.js", import.meta.url)), "utf8");
+const read = (name: string) => readFileSync(fileURLToPath(new URL(`../../../../crates/sk-core/src/plugins/page/${name}`, import.meta.url)), "utf8");
+const source = read("v1.js");
 
 interface Message {
   id?: number;
@@ -27,7 +28,7 @@ function page() {
   const window = { __sk: { post, listen: (f: typeof receive) => (receive = f) } } as Record<string, unknown>;
   const document = { documentElement: { dataset: {} as Record<string, string>, lang: "" } };
   new Function("window", "document", source)(window, document);
-  const sk = window.sk as { tools: { call: Call }; context: () => Promise<unknown> };
+  const sk = window.sk as { tools: { call: Call }; context: () => Promise<unknown>; net: { fetch: (o: object) => Promise<{ text: () => Promise<string> }> } };
   const calls = () => sent.filter((m) => m.call === "tools.call");
   // its own first calls (context, settings)
   for (const m of sent.filter((x) => x.id)) receive({ id: m.id, ok: { theme: "dark", language: "en" } });
@@ -118,5 +119,62 @@ describe("a plugin's calls", () => {
     p.answer(p.sent.at(-1)!.id!);
     await c;
     expect(p.document.documentElement.dataset.theme).toBe("light");
+  });
+});
+
+describe("a request with a long body", () => {
+  it("sends it ahead in pieces, one body after the other, no character cut", async () => {
+    const p = page();
+    await settle();
+    const from = p.sent.length;
+    const body = "x" + "\u{1f600}".repeat(120_000); // a cut after 170 000 would fall into one
+    const stop = new AbortController();
+    void p.sk.net.fetch({ endpoint: "m", body });
+    const gone = p.sk.net.fetch({ endpoint: "m", body: "b".repeat(200_000), signal: stop.signal }).catch((e: Error) => e.message);
+    void p.sk.net.fetch({ endpoint: "m", body: "c".repeat(200_000) });
+    void p.sk.net.fetch({ endpoint: "m", body: "short" });
+    stop.abort(new Error("no"));
+    for (let i = from; i < p.sent.length; i++) {
+      const m = p.sent[i]!;
+      if (m.call === "net.part") p.answer(m.id!);
+      for (let j = 0; j < 4; j++) await settle();
+      vi.advanceTimersByTime(100);
+      for (let j = 0; j < 4; j++) await settle();
+    }
+    expect(await gone).toBe("no");
+    const said = p.sent.slice(from).map((m) => ({ call: m.call, ...(m.args as { body?: string | number; text?: string; parts?: number }) }));
+    expect(said.map((m) => [m.call, m.parts ?? m.body])).toEqual([
+      ["net.fetch", "short"],
+      ["net.part", 1],
+      ["net.part", 1],
+      ["net.fetch", 1],
+      ["net.part", 3],
+      ["net.part", 3],
+      ["net.fetch", 3],
+    ]);
+    const parts = said.filter((m) => m.body === 1).map((m) => m.text!);
+    expect(parts.join("")).toBe(body);
+    expect(parts.every((t) => t.isWellFormed())).toBe(true);
+  });
+});
+
+describe("the page's channel", () => {
+  it("counts in bytes and never sends half a character", () => {
+    const sent: string[] = [];
+    const window: Record<string, unknown> = { ipc: { postMessage: (t: string) => sent.push(t) } };
+    window.top = window;
+    const quiet = { debug: () => 0, info: () => 0, log: () => 0, warn: () => 0, error: () => 0 };
+    const document = { createElement: () => ({ files: [] }) };
+    new Function("window", "document", "location", "addEventListener", "setInterval", "console", read("bridge.js"))(window, document, { href: "http://skplugin.x.localhost/" }, () => 0, () => 0, quiet);
+    const { post } = window.__sk as { post: (m: unknown) => void };
+    const said = (m: unknown) => (post(m), JSON.parse(sent.at(-1)!) as unknown);
+    expect(said({ a: "x\ud83dy\udc00" })).toEqual({ a: "x\ufffdy\ufffd" });
+    // a text about one is just a text
+    const about = { a: "\\ud83d \\\\ud83d \u{1f600}" };
+    expect(said(about)).toEqual(about);
+    post({ a: "x".repeat(1_000_000) });
+    const before = sent.length;
+    expect(() => post({ a: "好".repeat(400_000) })).toThrow(RangeError);
+    expect(sent).toHaveLength(before);
   });
 });
