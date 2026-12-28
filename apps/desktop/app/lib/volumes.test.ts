@@ -31,7 +31,7 @@ function vol(p: Partial<VolumeInfo>): VolumeInfo {
     ...p,
   } as VolumeInfo;
 }
-const snap = (path: string, roots: string[]): SnapshotInfo => ({ path, roots, bytes_alloc: 1, created_at: "2026-01-01T00:00:00Z", file_bytes: 1, files: 1, method: "hard", node_count: 1 });
+const snap = (path: string, roots: string[]): SnapshotInfo => ({ path, roots, bytes_alloc: 1, created_at: "2026-01-01T00:00:00Z", file_bytes: 1, files: 1, method: "hard", node_count: 1, place: "local", service: "", server: "" });
 
 describe("volumes", () => {
   it("names a volume by its mount point and label", () => {
@@ -45,6 +45,10 @@ describe("volumes", () => {
     expect(mftCapable(vol({}))).toBe(true);
     expect(mftCapable(vol({ fs_type: "ReFS" }))).toBe(false);
     expect(mftCapable(vol({ is_remote: true }))).toBe(false);
+    expect(mftCapable(vol({ place: "other" }))).toBe(false); // a program's drive that calls itself NTFS
+    expect(methodBadge(vol({ place: "cloud", fs_type: "FAT32" }), "auto", true).text).toBe("云盘扫描 · 较慢");
+    expect(methodBadge(vol({ place: "lan", is_remote: true }), "auto", true).text).toBe("网络扫描 · 较慢");
+    expect(methodBadge(vol({ place: "other" }), "auto", true).text).toBe("并行硬扫描");
     expect(mftCapable(vol({ reason: "locked" }))).toBe(false);
     expect(mftCapable(null)).toBe(false);
     platform("linux");

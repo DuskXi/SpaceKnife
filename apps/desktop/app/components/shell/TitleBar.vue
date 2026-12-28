@@ -8,6 +8,7 @@ import Icon from "@/components/ui/Icon.vue";
 import { fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import type { IconName } from "@/lib/icons";
+import { rootMark } from "@/lib/places";
 import { activate, closeTab, moveTab, newStartTab, openMachineTab, openSettingsTab, restoreTabOrder } from "@/state/actions";
 import { openHelp } from "@/state/help";
 import { type Tab, useApp } from "@/state/store";
@@ -37,11 +38,15 @@ function tabState(tab: Tab): { suffix: string; title: string } {
   const suffix = state ? ` · ${state}` : "";
   const by = tab.plugin ? `\n${t("插件「{name}」开的", { name: tab.plugin })}` : "";
   const vol = status?.roots[0]?.volume;
+  const mark = tabPlace(tab);
+  const place = mark ? `\n${mark.text}` : "";
   const hint = vol ? `${vol.fs_type} · ${fmtSize(vol.total, true)}` : tab.title;
-  return { suffix, title: `${tab.title}${suffix}\n${hint}${by}\n${t("拖动可调整顺序")}` };
+  return { suffix, title: `${tab.title}${suffix}\n${hint}${place}${by}\n${t("拖动可调整顺序")}` };
 }
 
-const tabIcon = (tab: Tab): IconName => (tab.kind === "settings" ? "settings" : tab.kind === "help" ? "info" : tab.kind === "machine" ? "diskGauge" : "drive");
+const tabPlace = (tab: Tab) => rootMark(tab.scanId ? scans.value[tab.scanId]?.roots[0] : null);
+
+const tabIcon = (tab: Tab): IconName => tabPlace(tab)?.icon ?? (tab.kind === "settings" ? "settings" : tab.kind === "help" ? "info" : tab.kind === "machine" ? "diskGauge" : "drive");
 
 // UI-MAIN-04: drag a tab sideways to move it; it takes its neighbour's slot once the pointer crosses
 // that tab's middle. Esc puts every tab back where the drag started.
@@ -118,7 +123,7 @@ function endDrag(): void {
         @pointercancel="endDrag"
         @lostpointercapture="endDrag"
       >
-        <Icon :name="tabIcon(tab)" :size="14" />
+        <Icon :class="tabPlace(tab) && ['tab-place', tabPlace(tab)!.tone]" :name="tabIcon(tab)" :size="14" />
         <Icon v-if="tab.plugin" class="tab-plugin" name="plugin" :size="11" :title="t('插件「{name}」开的', { name: tab.plugin })" />
         <span class="tab-title">
           {{ tab.title }}

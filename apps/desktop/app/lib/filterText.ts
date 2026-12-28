@@ -33,6 +33,7 @@ export const attrLabel = (a: string): string =>
     notindexed: t("不索引"),
     sparse: t("稀疏"),
     ads: t("备用数据流"),
+    cloud: t("只在云端"),
     // the Everything syntax only
     reparse: t("重解析点"),
     folder: t("文件夹"),
@@ -51,6 +52,7 @@ export const ATTR_LETTER: Record<string, string> = {
   notindexed: "ni",
   sparse: "sp",
   ads: "ads",
+  cloud: "cl",
 };
 
 /** A size or time unit's name; "" for one not known. */

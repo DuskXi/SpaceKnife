@@ -4,11 +4,12 @@
 
 import { FONT_MONO, FONT_UI } from "@/lib/fonts";
 import { palette } from "@/lib/theme";
-import { fillOf, labelColors, type Painted, Pattern, type RGBA, rgba, STRIDE, type TagItem, type TextItem } from "@/treemap/paint";
+import { fillOf, labelColors, type Painted, Pattern, type RGBA, rgba, STRIDE, type TagItem, type TextItem, withIcon } from "@/treemap/paint";
 import type { PreparedText } from "@/treemap/text";
 
 import { branchFill, center, haloOverlay, ringFill } from "../colors";
 import { DStat, Flag, Kind, Label } from "../frame";
+import { placeColor, rowPlace } from "../places";
 import { rowTitle } from "../rowTitle";
 import { type DrawPass, HIT_ROOT, type Hit, type PaintSettings, type RectFrame, type VisualFrame } from "../types";
 import { flameGeometry, flameOf, rootBar } from "./geometry";
@@ -130,12 +131,33 @@ function barOf(f: RectFrame, i: number, s: PaintSettings): Bar {
       sub: S.sub,
     };
   }
+  const place = rowPlace(kind, f.flags[i]!);
+  if (place?.hollow && !(s.diffTiers && f.delta)) {
+    // not entered, or only online: nothing solid is here
+    return {
+      fill: rgba(T.pending.stripeA),
+      shape: {
+        border: rgba(placeColor(place.tone)),
+        borderWidth: Math.max(1, Math.round(dpr)),
+        pattern: Pattern.STRIPES_135,
+        patternColor: rgba(T.pending.stripeB),
+        patternSize: 5 * dpr,
+        radius,
+        dashed: true,
+        alpha: dim ? T.dimOpacity : 1,
+      },
+      text: T.pending.text,
+      sub: T.pending.sub,
+    };
+  }
   const fill = fillFor(f, i, s);
   const aggregate = kind === Kind.SMALL || kind === Kind.MORE;
   const [text, sub] = labelColors(fill);
   return {
     fill,
     shape: {
+      border: place ? rgba(placeColor(place.tone)) : undefined,
+      borderWidth: place ? Math.max(1, Math.round(1.5 * dpr)) : 0,
       radius,
       pattern: aggregate ? Pattern.DOTS : Pattern.NONE,
       patternColor: aggregate ? rgba(luminance(fill) > 0.18 ? T.dot.onLight : T.dot.onDark) : NONE,
@@ -205,7 +227,8 @@ export function paintFlame(f: RectFrame, s: PaintSettings, out: Instances = new 
     b.push(bar.x, bar.y, bar.w, bar.h, lit.root ? over(HALO, CENTER.bg) : CENTER.bg, { radius, alpha });
     const title = rowTitle(f, HIT_ROOT, s);
     const px = 11 * fsc * dpr;
-    texts.push({
+    const place = rowPlace(root.kind, root.flags);
+    const name: TextItem = {
       x: bar.x + 6 * dpr,
       y: bar.y + bar.h / 2 + px * 0.36,
       text: title.line1 ?? "",
@@ -214,7 +237,8 @@ export function paintFlame(f: RectFrame, s: PaintSettings, out: Instances = new 
       maxWidth: bar.w - 6 * dpr - (root.tag ? 22 : 5) * dpr,
       sub: { text: title.line2 ?? sizeText(s, root.size, root.delta), font: `400 ${10.5 * fsc * dpr}px ${FONT_MONO}`, color: CENTER.sub },
       alpha,
-    });
+    };
+    texts.push(place ? withIcon(name, place.icon, placeColor(place.tone), fsc * dpr) : name);
     marks(HIT_ROOT, root.tag, root.dstat, alpha);
   }
 
@@ -236,7 +260,8 @@ export function paintFlame(f: RectFrame, s: PaintSettings, out: Instances = new 
       const weight =
         kind === Kind.FOLDER || kind === Kind.COLLAPSED ? (flags & Flag.FOLDER_HIT ? 700 : 600) : kind === Kind.PENDING ? 600 : kind === Kind.SMALL || kind === Kind.MORE ? 400 : 500;
       const y1 = short ? y + h / 2 + fs * 0.36 : y + (big ? 6 : 4) * fsc * dpr + fs * 0.92;
-      texts.push({
+      const place = rowPlace(kind, flags);
+      const name: TextItem = {
         x: x + 6 * dpr,
         y: y1,
         text: title.line1,
@@ -244,7 +269,8 @@ export function paintFlame(f: RectFrame, s: PaintSettings, out: Instances = new 
         color: r.text,
         maxWidth: w - 6 * dpr - (f.tag[i] ? 22 : 5) * dpr,
         alpha,
-      });
+      };
+      texts.push(place ? withIcon(name, place.icon, place.hollow ? placeColor(place.tone) : r.text, fsc * dpr) : name);
       // a lit row's size line takes the name's colour: the halo takes the contrast the size line's
       // lighter ink has to spare (UI-TM-29)
       if (!short && lbl & Label.SIZE)

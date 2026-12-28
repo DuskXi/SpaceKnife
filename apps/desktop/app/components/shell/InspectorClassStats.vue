@@ -4,9 +4,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 
+import PlaceMark from "@/components/ui/PlaceMark.vue";
 import { classHex } from "@/lib/classes";
 import { fmtCount, fmtInt, fmtShare, fmtSize } from "@/lib/format";
 import { byLang, t } from "@/lib/i18n";
+import { nodeMarks } from "@/lib/places";
 import type { ClassStat, TreeSummaryResult } from "@/protocol/generated";
 import { filterByClass } from "@/state/actions";
 import { patchView, readFlag, useApp, writeFlag } from "@/state/store";
@@ -49,6 +51,9 @@ const cols = computed(() => {
 });
 const name = computed(() => props.s.node.name.split(/[\\/]/).filter(Boolean).pop() ?? props.s.node.name);
 
+// the drive it is on when that isn't this computer's, and what is only online (it counts 0 here)
+const places = computed(() => nodeMarks(props.s.place, { dir: props.s.node.kind === "dir", alloc: props.s.node.alloc }));
+
 function describe(c: ClassStat): string {
   const about = t("{name}：{files} 个文件，{size}，占 {share}", { name: props.className(c.class_id), files: fmtInt(c.files), size: fmtSize(c.bytes), share: fmtShare(c.bytes, total.value) });
   if (!c.parts.length) return about;
@@ -70,6 +75,7 @@ function toggle(): void {
       <span class="cstat-total mono">{{ fmtSize(total) }}</span>
     </header>
     <div class="cstat-sub">{{ t("按文件类别 · {n} 个文件", { n: fmtInt(files) }) }}</div>
+    <PlaceMark v-for="m in places" :key="m.text" class="ins-place" :mark="m" />
     <div class="cstat-stack" role="img" :aria-label="s.classes.map(describe).join(' · ')">
       <span
         v-for="c in s.classes.filter((x) => x.bytes > 0)"

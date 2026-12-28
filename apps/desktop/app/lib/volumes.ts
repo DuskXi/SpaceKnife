@@ -6,6 +6,7 @@ import type { SnapshotInfo, VolumeInfo } from "@/protocol/generated";
 import { fmtKeys, fmtShare } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import type { IconName } from "@/lib/icons";
+import { driveMark, isAway, type PlaceMark, placeTone } from "@/lib/places";
 import type { LoadLevel, ScanMethod } from "@/state/store";
 
 // the labels translate each time they are read (getters), so a language switch applies (M7.5)
@@ -72,7 +73,7 @@ export function volumeName(v: VolumeInfo): string {
 
 /** A whole local NTFS volume on Windows: the MFT fast scan can read it (UI-W1-18). */
 export function mftCapable(v: VolumeInfo | null | undefined): boolean {
-  return !!v && IS_WIN() && !v.reason && !v.is_remote && v.fs_type.toUpperCase() === "NTFS";
+  return !!v && IS_WIN() && !v.reason && !v.is_remote && !isAway(v) && v.fs_type.toUpperCase() === "NTFS";
 }
 
 /** What this volume will actually be scanned with (UI-W1-18). */
@@ -80,7 +81,8 @@ export function methodBadge(v: VolumeInfo, method: ScanMethod, elevated: boolean
   if (v.reason) return { icon: "warning", text: v.reason };
   if (v.note) return { icon: "warning", text: t("不推荐 · 很慢") };
   if (method !== "hard" && mftCapable(v)) return { icon: "shield", text: elevated ? t("MFT 快速扫描") : t("MFT 快速扫描 · 需要管理员") };
-  if (v.is_remote) return { icon: "clock", text: t("网络扫描 · 较慢") };
+  if (v.place === "cloud") return { icon: "clock", text: t("云盘扫描 · 较慢") };
+  if (v.is_remote || placeTone(v.place) === "net") return { icon: "clock", text: t("网络扫描 · 较慢") };
   if (v.media === "usb_hdd") return { icon: "gauge", text: t("并行硬扫描 · USB HDD 自动降速") };
   return { icon: "gauge", text: t("并行硬扫描") };
 }
@@ -122,6 +124,8 @@ export interface RecentRecord {
   snap: SnapshotInfo;
   name: string;
   volume: boolean;
+  /** where it was when it is not (only) this computer's */
+  mark: PlaceMark | null;
 }
 
 /** The recent scans (UI-W1-38): the newest per target unless `all`, named after the volume. */
@@ -134,7 +138,8 @@ export function recentRecords(snapshots: SnapshotInfo[], volumes: VolumeInfo[], 
     seen.add(key);
     const vol = s.roots.length === 1 ? volumes.find((v) => sameRoot(v.mount_point, s.roots[0]!)) : undefined;
     const name = vol ? volumeName(vol) : s.roots.length > 1 ? t("{n} 个位置", { n: s.roots.length }) : (baseName(s.roots[0] ?? "") ?? s.roots[0] ?? "");
-    out.push({ key: s.path, snap: s, name, volume: !!vol });
+    const holder = vol ?? s; // the volume as it is now, else as the snapshot says
+    out.push({ key: s.path, snap: s, name, volume: !!vol, mark: driveMark(holder) });
   }
   return out;
 }

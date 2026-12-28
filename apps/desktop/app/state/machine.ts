@@ -5,6 +5,7 @@
 import type { ClassTotal, DiskLink, MachineDisks, PhysicalDisk, SnapshotPoint, VolumeOverview } from "@/protocol/generated";
 import { fmtAgo, fmtSize } from "@/lib/format";
 import { byLang, t } from "@/lib/i18n";
+import { byPlace, isAway } from "@/lib/places";
 
 /** MB/s one lane carries after encoding, per PCIe generation (1-6). */
 const PCIE_LANE_MBPS = [0, 250, 500, 985, 1969, 3938, 7563];
@@ -204,7 +205,23 @@ export function volumesOf(data: MachineDisks, disk: PhysicalDisk): VolumeOvervie
 
 export function elsewhere(data: MachineDisks): VolumeOverview[] {
   const placed = new Set(data.disks.flatMap((d) => d.parts.map((p) => p.mount_point)));
-  return data.volumes.filter((v) => !placed.has(v.volume.mount_point));
+  return data.volumes.filter((v) => !placed.has(v.volume.mount_point) && !isAway(v.volume));
+}
+
+export interface Away {
+  volumes: VolumeOverview[];
+  used: number;
+  free: number;
+}
+
+/** The volumes that are not this computer's (servers, cloud drives), summed on their own; null when
+ * there are none. Two shares of one server can report the same room twice: the sums say what the
+ * volumes report, not what the server has. */
+export function awayOf(data: MachineDisks): Away | null {
+  const volumes = byPlace(data.volumes.map((v) => ({ v, place: v.volume.place }))).map((x) => x.v).filter((v) => isAway(v.volume));
+  if (!volumes.length) return null;
+  const known = volumes.filter((v) => !v.volume.reason);
+  return { volumes, used: known.reduce((n, v) => n + v.volume.used, 0), free: known.reduce((n, v) => n + v.volume.free, 0) };
 }
 
 // ------------------------------------------------------------------ the dashboard's analysis
@@ -212,7 +229,7 @@ export function elsewhere(data: MachineDisks): VolumeOverview[] {
 const seconds = (iso: string): number => Math.floor(new Date(iso).getTime() / 1000) || 0;
 
 /** A volume that takes part in the totals: local, with a size, readable now. */
-const local = (v: VolumeOverview): boolean => !v.volume.is_remote && v.volume.total > 0 && !v.volume.reason;
+const local = (v: VolumeOverview): boolean => !v.volume.is_remote && !isAway(v.volume) && v.volume.total > 0 && !v.volume.reason;
 
 export interface Totals {
   /** disks with a medium */

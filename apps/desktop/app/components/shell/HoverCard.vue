@@ -5,12 +5,14 @@ import { computed, ref, shallowRef, watch } from "vue";
 
 import Icon from "@/components/ui/Icon.vue";
 import Kbd from "@/components/ui/Kbd.vue";
+import PlaceMark from "@/components/ui/PlaceMark.vue";
 import { useHoverCard } from "@/composables/useHoverCard";
 import { classColors } from "@/lib/classes";
 import { colorMeaning } from "@/lib/colorLegend";
 import { fmtAgo, fmtDateTime, fmtInt, fmtPct, fmtSize, sizeParts } from "@/lib/format";
 import { cardAvoid, hiddenGap, hoverFacts, placeCard, splitPlaceholders } from "@/lib/hoverCard";
 import { t } from "@/lib/i18n";
+import { nodeMarks } from "@/lib/places";
 import type { TreeNodeResult } from "@/protocol/generated";
 import { call } from "@/state/actions";
 import { setting, useApp } from "@/state/store";
@@ -120,6 +122,10 @@ const view = computed(() => {
   return { node, size: facts.size, fg, bg, num, unit, cls, dir, title, folder, parentName, flags, meaning, classSwatch, notDrawn };
 });
 
+// a cloud service, another drive: the scan's own drive is on the tab and in the status bar already
+const scanDrive = useApp((s) => (scanId.value ? s.scans[scanId.value]?.roots[0]?.volume : null));
+const places = computed(() => nodeMarks(info.value?.place, { dir: !!view.value?.dir, alloc: info.value?.node.alloc, known: scanDrive.value }));
+
 const share = computed(() => splitPlaceholders(t("占 {name} {share}")));
 const times = computed(() => {
   const n = view.value?.node;
@@ -182,6 +188,7 @@ function trashText(bin: boolean, size: number): string {
         <Icon name="basket" :size="12" />
         <span>{{ trashText((view.flags & Flag.TRASH_BIN) !== 0, view.size) }}</span>
       </div>
+      <PlaceMark v-for="m in places" :key="m.text" class="hc-place" :mark="m" />
       <div v-if="view.node" class="hc-class muted">
         <span v-if="view.dir">{{ t("{files} 个文件 · {dirs} 个文件夹", { files: fmtInt(view.node.files), dirs: fmtInt(view.node.dirs) }) }}</span>
         <template v-else>

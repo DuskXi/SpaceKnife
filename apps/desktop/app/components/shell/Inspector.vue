@@ -7,19 +7,21 @@ import InspectorClassStats from "@/components/shell/InspectorClassStats.vue";
 import InspectorTopRow from "@/components/shell/InspectorTopRow.vue";
 import Icon from "@/components/ui/Icon.vue";
 import Kbd from "@/components/ui/Kbd.vue";
+import PlaceMark from "@/components/ui/PlaceMark.vue";
 import { useThrottled } from "@/composables/useThrottled";
 import { classHex, inkOn } from "@/lib/classes";
 import { fmtAgo, fmtInt, fmtShare, fmtSize, sizeParts } from "@/lib/format";
 import { inBrowser } from "@/lib/host";
 import { t } from "@/lib/i18n";
 import type { IconName } from "@/lib/icons";
+import { nodeMarks, skippedMark } from "@/lib/places";
 import { handOff, handable, notOnDisk, notOpenable, revealLabel } from "@/lib/reveal";
 import { isRunning } from "@/lib/scanProgress";
 import { tagLabel } from "@/lib/tags";
 import { summaryInterval } from "@/lib/throttle";
 import type { SummaryGap, TreeSummaryResult } from "@/protocol/generated";
-import { basketAdd, call, cancellable, viewCall } from "@/state/actions";
-import { set, toast, useApp } from "@/state/store";
+import { basketAdd, call, cancellable, newStartTab, viewCall } from "@/state/actions";
+import { get, patchStartForm, set, toast, useApp } from "@/state/store";
 import { Kind } from "@/visual/frame";
 
 type Page = "details" | "classes" | "largest";
@@ -108,6 +110,12 @@ async function revealSummary(s: TreeSummaryResult): Promise<void> {
   }
 }
 
+/** A start tab with this place typed in: the scan options stay the user's to check. */
+function scanOther(path: string): void {
+  newStartTab();
+  patchStartForm(get().active, { path, picked: null, check: null });
+}
+
 const moreActions = () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true }));
 
 const actions = computed(() => {
@@ -173,6 +181,7 @@ const details = computed(() => {
     stats,
     shares,
     folderClass,
+    places: nodeMarks(s.place, { dir, alloc: n.alloc }),
   };
 });
 
@@ -264,6 +273,7 @@ const syntheticView = computed(() => {
             <span class="swatch" :style="{ background: details.folderClass.hex }" />
             <span class="ins-fclass-text">{{ details.folderClass.text }}</span>
           </div>
+          <PlaceMark v-for="m in details.places" :key="m.text" class="ins-place" :mark="m" />
         </div>
         <section class="ins-section">
           <h3>{{ t("占比") }}</h3>
@@ -292,6 +302,19 @@ const syntheticView = computed(() => {
               :whole="details.n.alloc"
               :view-id="viewId"
             />
+          </div>
+        </section>
+        <!-- other drives and folders only online below it: seen, not scanned, not in its size -->
+        <section v-if="summary.skipped.length > 0" class="ins-section">
+          <div class="row-between">
+            <h3>{{ t("没有进去扫描的地方") }}</h3>
+            <span class="muted small mono">{{ summary.skipped.length }}</span>
+          </div>
+          <div class="top-list">
+            <button v-for="k in summary.skipped" :key="k.node" class="ins-skipped" :title="t('大小不算在上面。点一处，单独扫描它')" @click="scanOther(k.path)">
+              <span class="mono">{{ k.path }}</span>
+              <PlaceMark :mark="skippedMark(k.place)" />
+            </button>
           </div>
         </section>
         <section class="ins-section">
