@@ -12,6 +12,7 @@ import { t } from "@/lib/i18n";
 import { placeAtEnd, splitPath } from "@/lib/knownPath";
 import { lookColor } from "@/lib/look";
 import { palette } from "@/lib/theme";
+import { vPoint } from "@/lib/vPoint";
 import type { PurposePlace, TreePurposesResult, TreeSummaryResult } from "@/protocol/generated";
 import { cancellable } from "@/state/actions";
 import { huesOf } from "@/state/classLevel";
@@ -93,7 +94,7 @@ function because(p: PurposePlace): string {
           </button>
           <ul v-if="g.open" class="purpose-places">
             <li v-for="p in g.places" :key="p.node" :data-node="p.node">
-              <button :title="t('在图上定位')" @click="reveal(viewId, p.node)">
+              <button v-point="{ view: viewId, nodes: [p.node], generation: result.generation, color: g.color }" :title="t('在图上定位')" @click="reveal(viewId, p.node)">
                 <KnownPath class="purpose-path" :parts="splitPath(p.path)" fit tail :title="p.path" />
                 <span class="mono">{{ fmtSize(p.bytes) }}</span>
                 <span class="purpose-why">{{ p.partly ? t("{what} · 只是里面的一部分", { what: because(p) }) : because(p) }}</span>

@@ -173,6 +173,7 @@ SpaceKnife 的设置都在一个「设置」标签页里。改动立即保存，
 | 边框对比 | 10 | 0 至 50 | 块边框的强弱（柔和 ↔ 锐利）。 | `appearance.border_contrast` |
 | 高亮光晕层数 | 3 | 0 至 10 | 悬停或选中时点亮几层祖先标题栏（克制 ↔ 绚烂）。 | `appearance.halo_levels` |
 | 悬停高亮 | 开 | 开 `true` · 关 `false` | 鼠标下的元素加一圈内描边（深色主题白色，浅色主题近黑色）。 | `appearance.hover_highlight` |
+| 在图上亮出指着的那一行 | 开 | 开 `true` · 关 `false` | 鼠标或键盘停在类别、图例、最大文件、标签这样的一行上时，图上对应的块盖上条纹，其余变暗；移开就恢复。不改过滤和选中。见[指着一行，图上就亮](../navigation/#指着一行图上就亮)。 | `appearance.point_lights` |
 | 鼠标拖尾 | 关 | 开 `true` · 关 `false` | 鼠标划过的元素渐隐。 | `appearance.mouse_trail` |
 | 回收站特效 | 动态 | 动态 `"animated"` · 静态 `"static"` · 关 `"off"` | 回收站 / 废纸篓里的东西蒙上一层暗纹、围上虚线，回收站本身标出清空后能释放多少；「动态」时虚线流动、偶尔扫过一道光（「减少动画」时不动）。 | `appearance.trash_effect` |
 | 标出认得的地方 | 开 | 开 `true` · 关 `false` | Steam 游戏库、Docker 数据、Git 仓库这类认得的文件夹边上有一道光，写明它是什么；路径里也括出来。只说明是什么，不表示可以删。见[认得的地方](../visualizations/#认得的地方)。 | `appearance.known_places` |

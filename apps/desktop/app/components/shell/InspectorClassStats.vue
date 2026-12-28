@@ -4,7 +4,7 @@
      its own. SpaceKnife's own classes are niche: listed only when they hold a real share of the
      scope, the rest behind 「显示全部类别」. -->
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from "vue";
+import { computed, reactive, ref } from "vue";
 
 import ClassSlider from "@/components/classes/ClassSlider.vue";
 import Icon from "@/components/ui/Icon.vue";
@@ -14,10 +14,11 @@ import { amountsOf, type AmountNode, levelNo } from "@/lib/classTree";
 import { fmtCount, fmtInt, fmtShare, fmtSize } from "@/lib/format";
 import { byLang, t } from "@/lib/i18n";
 import { nodeMarks } from "@/lib/places";
+import { type Point, vPoint } from "@/lib/vPoint";
 import type { ClassStat, TreeSummaryResult } from "@/protocol/generated";
 import { filterByClass } from "@/state/actions";
 import { classLevel, shadesFor } from "@/state/classLevel";
-import { patchView, readFlag, useApp, writeFlag } from "@/state/store";
+import { readFlag, useApp, writeFlag } from "@/state/store";
 
 const NICHE = new Set(["code", "data"]);
 const NICHE_SHARE = 0.02;
@@ -59,17 +60,10 @@ const shades = useApp((st) => {
 const theme = useApp((st) => st.theme);
 const hexOf = (id: string) => (void theme.value, classHex(vocab.value, id));
 const all = ref(readFlag(ALL_KEY, false));
+/** the class, group or kind the pointer or the keyboard is on */
 const hot = ref<string | null>(null);
-// the class under the pointer lights up in the picture (UI-MAIN-65), only within this folder
-function setHot(r: Pick<Row, "key" | "id" | "depth"> | null): void {
-  hot.value = r?.key ?? null;
-  patchView(props.viewId, { hoverClass: r?.depth === 0 ? { id: r.id, node: props.s.node.id } : null });
-}
-watch(
-  [() => props.viewId, () => props.s.node.id] as const,
-  ([viewId], _old, onCleanup) => onCleanup(() => patchView(viewId, { hoverClass: null })),
-  { immediate: true },
-);
+/** What a row stands for in the picture (UI-VZ-38): only within this folder. */
+const inPicture = (id: string, color: string): Point => ({ view: props.viewId, cls: id, nodes: [props.s.node.id], generation: props.s.generation, color });
 
 const total = computed(() => props.s.classes.reduce((a, c) => a + c.bytes, 0));
 const files = computed(() => props.s.classes.reduce((a, c) => a + c.files, 0));
@@ -165,11 +159,12 @@ function toggle(): void {
       <span
         v-for="p in stack"
         :key="p.key"
+        v-point="inPicture(p.row.id, p.row.color)"
         :class="hot && hot !== p.row.key ? 'dim' : undefined"
         :title="p.row.about"
         :style="{ flexGrow: p.bytes, background: p.color }"
-        @mouseenter="setHot(p.row)"
-        @mouseleave="setHot(null)"
+        @mouseenter="hot = p.row.key"
+        @mouseleave="hot = null"
       />
     </div>
     <div class="cstat-cols" aria-hidden="true">
@@ -185,13 +180,14 @@ function toggle(): void {
           <Icon :name="r.open ? 'chevronDown' : 'chevronRight'" :size="12" />
         </button>
         <button
+          v-point="inPicture(r.id, r.color)"
           :class="['cstat-row', { hot: hot === r.key, minor: r.minor }]"
           :title="t('{about}。点击按这一类过滤', { about: r.about })"
           @click="filterByClass(viewId, r.depth === 0 ? r.name : r.id)"
-          @mouseenter="setHot(r)"
-          @mouseleave="setHot(null)"
-          @focus="setHot(r)"
-          @blur="setHot(null)"
+          @mouseenter="hot = r.key"
+          @mouseleave="hot = null"
+          @focus="hot = r.key"
+          @blur="hot = null"
         >
           <span :class="['swatch', { hollow: !r.own }]" :style="r.own ? { background: r.color } : { color: r.color }" />
           <span class="cstat-name">{{ r.name }}</span>

@@ -1,0 +1,59 @@
+// `v-point`: the row lights the blocks of the picture it stands for while the pointer or the keyboard
+// is on it (state/pointAt.ts). In a row there may be others: the innermost counts, and out of it the
+// one around it again.
+
+import type { Directive } from "vue";
+
+import { pointAt, pointAway, pointChanged, type Row, type Stands } from "@/state/pointAt";
+
+/** null: this row stands for nothing in the picture. */
+export type Point = ({ view: string | null | undefined } & Stands) | null;
+
+const rows = new WeakMap<Element, Row>();
+
+function read(row: Row, p: Point): void {
+  const { view, ...stands } = p ?? { view: "" };
+  row.view = view ?? "";
+  row.stands = p && view ? stands : null;
+}
+/** The row an element is in. */
+function rowAt(at: EventTarget | null): Row | null {
+  for (let e = at instanceof Element ? at : null; e; e = e.parentElement) {
+    const row = rows.get(e);
+    if (row?.stands) return row;
+  }
+  return null;
+}
+function go(to: EventTarget | null): void {
+  const row = rowAt(to);
+  if (row) pointAt(row);
+  else pointAway();
+}
+const enter = (e: Event) => go(e.currentTarget);
+const leave = (e: Event) => go((e as MouseEvent).relatedTarget);
+// a click leaves the focus behind, and coming back to the window brings it back: not the keyboard
+const focus = (e: Event) => e.target instanceof Element && e.target.matches(":focus-visible") && go(e.target);
+const blur = (e: Event) => go((e as FocusEvent).relatedTarget);
+
+export const vPoint: Directive<HTMLElement, Point> = {
+  mounted(el, { value }) {
+    const row: Row = { view: "", stands: null };
+    read(row, value);
+    rows.set(el, row);
+    el.addEventListener("mouseenter", enter);
+    el.addEventListener("mouseleave", leave);
+    el.addEventListener("focusin", focus);
+    el.addEventListener("focusout", blur);
+  },
+  updated(el, { value }) {
+    const row = rows.get(el);
+    if (!row) return;
+    read(row, value);
+    pointChanged(row);
+  },
+  beforeUnmount(el) {
+    const row = rows.get(el);
+    rows.delete(el);
+    if (row) pointAway(row);
+  },
+};

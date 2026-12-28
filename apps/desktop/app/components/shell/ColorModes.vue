@@ -3,8 +3,8 @@
      A right-click opens the settings where that mode's colours are set (lib/colorLegend.ts). Beside
      「类别」, while it is on, 「类别粗细」 (UI-MAIN-70).
 
-     The legend of 「类别」 can be used: it stays while the pointer is on it. From the keyboard ↓ on
-     「类别」 goes into it, Esc and leaving it with Tab close it. -->
+     A legend with rows that light their blocks (all but 「扁平」) stays while the pointer is on it. From
+     the keyboard ↓ on the mode goes into it, Esc and leaving it with Tab close it. -->
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref } from "vue";
 
@@ -52,16 +52,17 @@ function colorSettings(m: ColorModeName): void {
   openSettingsTab(legendSettings(m));
 }
 
-/** ↓ on 「类别」: into its legend, at the slider. */
-async function enter(): Promise<void> {
+/** ↓ on a mode: into its legend; 「类别」: at the slider. */
+async function enter(m: ColorModeName): Promise<void> {
   keys.value = true;
-  show("class", true);
+  show(m, true);
   await nextTick();
-  anchor.value?.querySelector<HTMLElement>(".legend-tip input, .legend-tip button")?.focus();
+  anchor.value?.querySelector<HTMLElement>(".legend-tip input, .legend-tip button, .legend-tip [tabindex]")?.focus();
 }
 function leave(): void {
+  const m = legendMode.value ?? "class";
   hide(true);
-  anchor.value?.querySelector<HTMLElement>('[data-mode="class"]')?.focus();
+  anchor.value?.querySelector<HTMLElement>(`[data-mode="${m}"]`)?.focus();
   hide(true); // the button's own focus shows it again
 }
 
@@ -87,13 +88,13 @@ onBeforeUnmount(() => clearTimeout(timer));
           @focus="show(m, true)"
           @blur="hide()"
           @keydown.esc="hide(true)"
-          @keydown.down.prevent="m === 'class' && enter()"
+          @keydown.down.prevent="m !== 'flat' && enter(m)"
         >
           {{ colorLabel(m) }}
         </button>
         <ClassCells v-if="cells && m === 'class'" @mouseenter="show('class')" @mouseleave="hide()" />
       </template>
     </div>
-    <ColorLegendTip v-if="legendMode" id="sk-color-legend" :mode="legendMode" :view-id="viewId" @mouseenter="legendMode === 'class' && show('class')" @mouseleave="hide()" @focusin="show(legendMode, true)" @focusout="hide()" @keydown="keys = true" @pointerdown="keys = false" @keydown.esc.stop="leave" />
+    <ColorLegendTip v-if="legendMode" id="sk-color-legend" :mode="legendMode" :view-id="viewId" @mouseenter="legendMode !== 'flat' && show(legendMode)" @mouseleave="hide()" @focusin="show(legendMode, true)" @focusout="hide()" @keydown="keys = true" @pointerdown="keys = false" @keydown.esc.stop="leave" />
   </div>
 </template>

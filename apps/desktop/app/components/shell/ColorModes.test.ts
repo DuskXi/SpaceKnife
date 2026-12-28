@@ -66,6 +66,32 @@ describe("ColorModes", () => {
     expect(tip().exists()).toBe(false);
   });
 
+  it("keeps a legend with rows to point at while the pointer is in it, and goes into it with ↓", async () => {
+    await mode(2).trigger("mouseenter");
+    vi.advanceTimersByTime(400);
+    await nextTick();
+    await mode(2).trigger("mouseleave");
+    await tip().trigger("mouseenter");
+    vi.advanceTimersByTime(1000);
+    await nextTick();
+    expect([tip().find(".lt-title").text(), tip().attributes("role")]).toEqual(["时间配色", "dialog"]);
+    await tip().trigger("mouseleave");
+    vi.advanceTimersByTime(200);
+    await nextTick();
+    expect(tip().exists()).toBe(false);
+    // 「扁平」 has nothing to point at
+    await mode(1).trigger("focus");
+    expect(tip().attributes("role")).toBe("tooltip");
+    await mode(1).trigger("keydown", { key: "ArrowDown" });
+    expect(tip().element.contains(document.activeElement)).toBe(false);
+    await mode(2).trigger("focus");
+    await mode(2).trigger("keydown", { key: "ArrowDown" });
+    await nextTick();
+    expect(document.activeElement!.textContent).toBe("1 天内");
+    await tip().trigger("keydown", { key: "Escape" });
+    expect([tip().exists(), document.activeElement === mode(2).element]).toEqual([false, true]);
+  });
+
   it("shows the legend at once for the keyboard, and Esc closes it", async () => {
     await mode(3).trigger("focus");
     expect(tip().find(".lt-title").text()).toBe("分支配色");

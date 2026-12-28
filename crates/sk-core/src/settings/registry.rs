@@ -189,6 +189,8 @@ pub(crate) fn registry() -> Vec<Spec> {
             .syn(&["halo", "glow", "highlight"]),
         Spec::new("appearance.hover_highlight", C::Appearance, "树图视觉", "悬停高亮", "鼠标下的元素加一圈内描边（深色主题白色，浅色主题近黑色）", Switch, b(true))
             .syn(&["hover", "highlight"]),
+        Spec::new("appearance.point_lights", C::Appearance, "树图视觉", "在图上亮出指着的那一行", "鼠标或键盘停在类别、图例、最大文件、标签这样的一行上时，图上对应的块盖上条纹，其余变暗；移开就恢复。不改过滤和选中", Switch, b(true))
+            .syn(&["point", "highlight", "legend", "list", "图例", "高亮", "条纹"]),
         Spec::new("appearance.mouse_trail", C::Appearance, "树图视觉", "鼠标拖尾", "鼠标划过的元素渐隐", Switch, b(false))
             .syn(&["trail"]),
         Spec::new("appearance.trash_effect", C::Appearance, "树图视觉", "回收站特效", "回收站 / 废纸篓里的东西蒙上一层暗纹、围上虚线，回收站本身标出清空后能释放多少；「动态」时虚线流动、偶尔扫过一道光（「减少动画」时不动）", Segmented, s("animated"))

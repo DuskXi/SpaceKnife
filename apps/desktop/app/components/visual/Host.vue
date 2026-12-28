@@ -40,17 +40,12 @@ import { carryRows, type MarkPick, type MarkSet, markSet } from "@/visual/marks"
 import {
   type Breath,
   breathingRows,
-  classFade,
-  type ClassMark,
-  classMarks,
   drawBreath,
-  drawClassMark,
   drawFlash,
   drawTrail,
   drawTrash,
   type Flash,
   flashOf,
-  rowsOfClass,
   type TrailMark,
   trailMark,
   type TrashMark,
@@ -62,7 +57,7 @@ import { ENTER_MS, entering } from "@/visual/known";
 import { RECOLOR_MS } from "@/visual/recolor";
 import { componentFor } from "@/visual/registry";
 import { breathGap, FPS_GAP, FrameLoop, frameGap, type Pace, type TransitionKind, transitionFor } from "@/visual/scheduler";
-import { type DrawPass, HIT_NONE, HIT_ROOT, type Hit, type HoverInfo, type PaintSettings, type VisualComponent, type VisualContext, type VisualFrame, type VisualGeometry, type VisualInstance } from "@/visual/types";
+import { type DrawPass, HIT_NONE, HIT_ROOT, type Hit, type HoverInfo, type PaintSettings, type VisualComponent, type VisualContext, type VisualFrame, type VisualInstance } from "@/visual/types";
 
 const props = defineProps<{ viewId: string }>();
 const emit = defineEmits<{
@@ -114,14 +109,6 @@ interface HostState {
   quiet: boolean;
   /** what lies in a recycle bin (「回收站特效」) */
   trash: TrashMark[];
-  /** the class lit from 「类别统计」 (UI-MAIN-65): its index (-1: none) and the node whose make-up
-   * the panel shows, its rows, how far the veil has come in (0–1, kept while it fades out) and when */
-  focusCls: number;
-  focusNode: number;
-  focus: ClassMark | null;
-  focusColor: string;
-  focusLevel: number;
-  focusAt: number;
   /** when the picture took other colours of the class level, which it fades to; null: it is there */
   recolor: number | null;
   /** when the known places that are new in the picture lit up; null: they have settled */
@@ -183,12 +170,6 @@ const st: HostState = {
   before: [],
   quiet: false,
   trash: [],
-  focusCls: -1,
-  focusNode: -1,
-  focus: null,
-  focusColor: "",
-  focusLevel: 0,
-  focusAt: 0,
   recolor: null,
   lightUp: null,
 };
@@ -226,15 +207,8 @@ const dpr = useDevicePixelRatio();
 /** What the draw loops read from the latest settings (computed reads: cached, cheap per frame). */
 const live = () => ({ pace: { fpsGap: fpsGap.value, dynaSmooth: dynaSmooth.value } as Pace, reduced: reduced.value, trashMode: trashMode.value });
 
-/** The lit class's rows in `frame` (UI-MAIN-65). Without a class the last rows stay while the
- * veil fades out (`fading`), and go with a new frame. */
-function relight<F extends VisualFrame>(g: VisualGeometry<F>, frame: F, fading = false): void {
-  if (st.focusCls >= 0) st.focus = classMarks(g, frame, st.focusCls, frame.rowOf(st.focusNode), frame.info.dpr);
-  else if (!fading) st.focus = null;
-}
-
-/** What a plugin marked, or what is lit lightly, in this picture; in a picture that is on its way,
- * under a class the user looks at: nothing. What isn't drawn here (zoomed past, too small) is left
+/** What a plugin marked, or what is lit lightly, in this picture; in one that is on its way:
+ * nothing. What isn't drawn here (zoomed past, too small) is left
  * out, the others keep their numbers.
  *
  * The light ones are of a numbering of the tree. A file change may number it anew, and a folder that
@@ -243,7 +217,7 @@ function relight<F extends VisualFrame>(g: VisualGeometry<F>, frame: F, fading =
  * is drawn where that picture had it. */
 function marksOf(light: boolean, now: MarkSet | null, out: Shapes): Made {
   const cur = st.cur;
-  if (!cur || !st.settings || st.anim || st.focusCls >= 0) return { set: null };
+  if (!cur || !st.settings || st.anim) return { set: null };
   const { frame: f, component } = cur;
   if (!light) {
     const m = view.value?.marks;
@@ -251,15 +225,14 @@ function marksOf(light: boolean, now: MarkSet | null, out: Shapes): Made {
   }
   const h = view.value?.hint;
   if (!h) return { set: null };
-  const of = "nodes" in h ? (h.generation === f.info.generation ? f : st.before.find((x) => x.info.generation === h.generation && alike(x, f))) : f;
+  const of = h.generation === f.info.generation ? f : st.before.find((x) => x.info.generation === h.generation && alike(x, f));
   let set: MarkSet | null = null;
   let after: MarkSet | null = null;
   const shown = now && alike(frameOf.get(now)!, f) ? now : null;
   if (of) {
-    const pick = hinted(of, h);
-    set = pick && made(of, pick, now, out);
+    set = made(of, hinted(of, h), now, out);
     if (set) hintOf.set(set, h);
-    const found = "nodes" in h ? [...h.nodes, ...(h.inside ?? []).map((x) => (typeof x === "number" ? x : x.node))].filter((k) => hitOfKey(of, k) !== HIT_NONE).length : 0;
+    const found = [...h.nodes, ...(h.inside ?? []).map((x) => (typeof x === "number" ? x : x.node))].filter((k) => hitOfKey(of, k) !== HIT_NONE).length;
     if (set) foundOf.set(set, found);
     // less of it than when it was drawn
     const less = of === f && shown && hintOf.get(shown) === h && found < (foundOf.get(shown) ?? 0);
@@ -317,19 +290,11 @@ function remark(): void {
   unnoted();
 }
 
-function hinted(f: VisualFrame, h: Hint | undefined): MarkPick | null {
-  if (!h) return null;
-  if ("nodes" in h) {
-    const special = h.special === "free" ? Kind.FREE : h.special === "unknown" ? Kind.UNKNOWN : -1;
-    const rows = h.nodes.map((k) => hitOfKey(f, k));
-    for (let i = 0; special >= 0 && i < f.count; i++) if (f.kind[i] === special) rows.push(i);
-    return { rows, light: true, inside: withinOf(h.inside) };
-  }
-  const at = f.rowOf(h.node);
-  const cls = classIds.value.indexOf(h.cls);
-  // within a folder that isn't drawn here, unless the picture lies in it: nothing
-  if (cls < 0 || (at < 0 && h.node !== 0 && !f.info.breadcrumb.some((c) => c.key === h.node))) return null;
-  return { rows: rowsOfClass(f, cls, at), light: true };
+function hinted(f: VisualFrame, h: Hint): MarkPick {
+  const special = h.special === "free" ? Kind.FREE : h.special === "unknown" ? Kind.UNKNOWN : -1;
+  const rows = h.nodes.map((k) => hitOfKey(f, k));
+  for (let i = 0; special >= 0 && i < f.count; i++) if (f.kind[i] === special) rows.push(i);
+  return { rows, light: true, inside: withinOf(h.inside) };
 }
 
 /** The width of the words in a block. */
@@ -457,21 +422,14 @@ function drawLabels(): void {
   cur.instance.drawLabels({ ...steady(now), shade: st.marking?.shade });
   overLabels(tc, now);
 }
-// the veil of the class lit from 「类别统计」 coming in or going
-const focusFading = () => st.focus !== null && st.focusLevel !== (st.focusCls >= 0 ? 1 : 0);
-// on a canvas of their own: the class lit from 「类别统计」, what lies in a recycle bin, and the
-// folders still being scanned breathing over it (UI-TM-42)
+// on a canvas of their own: what lies in a recycle bin, and the folders still being scanned
+// breathing over it (UI-TM-42)
 function drawBreathing(now: number): boolean {
   const bc = breathCanvas.value;
   const cur = st.cur;
   if (!bc || !cur) return false;
   const { reduced: still, trashMode: mode } = live();
-  if (st.focus) {
-    st.focusLevel = classFade(st.focusLevel, st.focusCls >= 0, now - st.focusAt, still);
-    st.focusAt = now;
-    if (st.focusLevel === 0 && st.focusCls < 0) st.focus = null;
-  }
-  if (!st.breath.length && !st.trash.length && !st.focus) {
+  if (!st.breath.length && !st.trash.length) {
     fit(bc, 0, 0); // nothing over the view: no full-size layer kept (8–12 B a pixel)
     return false;
   }
@@ -482,17 +440,15 @@ function drawBreathing(now: number): boolean {
   ctx.clearRect(0, 0, W, H);
   const moving = trashMoves(st.trash, mode, still);
   if (!st.anim) {
-    if (st.focus) drawClassMark(ctx, st.focus, st.focusColor, st.focusLevel, W, H, cur.frame.info.dpr);
     drawTrash(ctx, st.trash, now, moving, cur.frame.info.dpr, binLabel);
     drawBreath(ctx, st.breath, now, still, cur.frame.info.dpr);
   }
-  return (st.breath.length > 0 && !still) || moving || focusFading() || st.anim !== null; // after a transition: draw again
+  return (st.breath.length > 0 && !still) || moving || st.anim !== null; // after a transition: draw again
 }
 // the bin's light and dashes move at 30 frames a second at most
 function ambientGap(): number {
   const { pace, reduced: still, trashMode: mode } = live();
   if (st.breath.length) return breathGap(pace, true, still);
-  if (focusFading()) return pace.fpsGap;
   return trashMoves(st.trash, mode, still) ? Math.max(pace.fpsGap, FPS_GAP["30"]!) : 0;
 }
 const loops = {
@@ -667,8 +623,7 @@ function applyFrame(): void {
     if (!st.anim) loops.main.run();
     remark(); // in the new colours
     st.trash = mode === "off" ? [] : trashMarks(g, f, f.info.dpr);
-    relight(g, f);
-    loops.breath.run(); // 「减少动画」 or 「回收站特效」 may have changed: move again or hold still
+      loops.breath.run(); // 「减少动画」 or 「回收站特效」 may have changed: move again or hold still
     return;
   }
   st.light.dropped(); // another frame, its own rows: none lit
@@ -711,7 +666,6 @@ function applyFrame(): void {
   loops.main.run();
   st.breath = breathingRows(g, f, f.info.dpr);
   st.trash = mode === "off" ? [] : trashMarks(g, f, f.info.dpr);
-  relight(g, f);
   loops.breath.run();
   syncHover("picture");
   if (!anim) remark(); // (as it was: nothing to do)
@@ -721,26 +675,6 @@ watch(
   [frame, colorMode, unitEpoch, theme, haloLevels, hoverHighlight, selectionShadow, fontScale, levelContrast, borderContrast, colors, scanning, reduced, trashMode, shades, knownRows],
   applyFrame,
 );
-
-// the class the pointer is on in 「类别统计」 (UI-MAIN-65): its rows lit in the picture, everything
-// else under a veil; the filter stays as it is
-const focusCls = computed(() => {
-  const hc = view.value?.hoverClass ?? null;
-  return hc == null ? -1 : classIds.value.indexOf(hc.id);
-});
-const focusNode = computed(() => view.value?.hoverClass?.node ?? -1);
-function applyFocus(): void {
-  st.focusCls = focusCls.value;
-  st.focusNode = focusNode.value;
-  st.focusColor = focusCls.value >= 0 ? (colors.value[focusCls.value] ?? "") : st.focusColor;
-  const cur = st.cur;
-  const component = cur ? componentFor(cur.frame.layout) : null;
-  if (cur && component) relight(component.geometry, cur.frame, true);
-  st.focusAt = performance.now();
-  loops.breath.run();
-  remark();
-}
-watch([focusCls, focusNode, colors], applyFocus);
 
 watch([() => view.value?.marks, () => view.value?.hint], remark);
 
@@ -824,7 +758,6 @@ watch(
 onMounted(() => {
   if (acquire()) {
     // what the watchers above did not hand over while there was no context yet
-    applyFocus();
     applyFrame(); // lights the hovered row too (syncHover), the one lit from outside included
   }
   document.addEventListener("visibilitychange", onVisibility);

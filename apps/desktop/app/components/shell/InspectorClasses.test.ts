@@ -89,12 +89,24 @@ describe("the class totals", () => {
     expect(w.find(".class-slider").exists()).toBe(false);
   });
 
-  it("light their class in the picture", async () => {
+  it("light their class, group or kind in the picture, only in this folder", async () => {
+    vi.useFakeTimers();
+    call.mockClear();
+    call.mockImplementation(async () => ({ generation: 1, nodes: [3], inside: [], levels: 4, outside: 0, missing: 0, total: 1, seen: 1 }));
     const w = stats();
-    await w.findAll(".cstat-row")[0]!.trigger("mouseenter");
-    expect(get().views.v1!.hoverClass).toEqual({ id: "code", node: 7 });
-    await w.findAll(".cstat-row")[0]!.trigger("mouseleave");
-    expect(get().views.v1!.hoverClass).toBe(null);
+    const rows = w.findAll(".cstat-row");
+    await rows[0]!.trigger("mouseenter");
+    await vi.advanceTimersByTimeAsync(100);
+    expect(call).toHaveBeenLastCalledWith("view.lit", expect.objectContaining({ class_id: "code", nodes: [7], generation: 1, filter: null }));
+    expect(get().views.v1!.hint).toMatchObject({ nodes: [3], color: expect.stringMatching(/^#[0-9a-f]{6}$/i) });
+    await rows[0]!.trigger("mouseleave", { relatedTarget: rows[1]!.element });
+    await rows[1]!.trigger("mouseenter");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(call).toHaveBeenLastCalledWith("view.lit", expect.objectContaining({ class_id: null, nodes: [7], filter: ":class:code/source" }));
+    await rows[1]!.trigger("mouseleave");
+    expect(get().views.v1!.hint).toBeUndefined();
+    w.unmount();
+    vi.useRealTimers();
   });
 });
 

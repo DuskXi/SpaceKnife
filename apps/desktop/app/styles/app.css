@@ -545,6 +545,9 @@ button.pane-crumb:hover { background: var(--sk-color-bg-hover); color: var(--sk-
 .class-slider-names .on, .class-slider-names .on b { color: var(--sk-color-text-primary); }
 .class-slider-names .on b { font-weight: 600; }
 /* the legend of 「类别」: it can be used */
+.legend-tip.points { pointer-events: auto; }
+.lt-row.points { margin: -3px -6px; padding: 3px 6px; border-radius: var(--sk-radius-sm); }
+.lt-row.points:hover { background: var(--sk-color-bg-hover); }
 .legend-tip.usable { width: 424px; max-height: calc(100vh - 120px); overflow-y: auto; pointer-events: auto; }
 .lt-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .lt-count { font-size: 11px; color: var(--sk-color-text-tertiary); }
