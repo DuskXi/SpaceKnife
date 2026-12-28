@@ -333,7 +333,7 @@ button.pane-crumb:hover { background: var(--sk-color-bg-hover); color: var(--sk-
 .plugin-notice-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 12px; background: color-mix(in srgb, var(--sk-color-status-warning-fill) 14%, var(--sk-color-status-warning-base)); font-size: 12px; }
 .plugin-ended { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 48px 24px; text-align: center; font-size: 13px; }
 .plugin-ended p { margin: 0; }
-.plugin-place { flex: 1 1 auto; min-height: 0; display: grid; place-items: center; background: var(--sk-color-bg-panel); outline: none; }
+.plugin-place { flex: 1 1 auto; min-height: 160px; display: grid; place-items: center; background: var(--sk-color-bg-panel); outline: none; }
 
 /* ---------------------------------------------------------------- inspector */
 .inspector {
@@ -784,6 +784,16 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .plugin-advisories p { margin: 0; }
 .plugin-advisory-head strong { color: var(--sk-color-status-warning); font-weight: 600; }
 .plugin-advisories .plugin-buttons:empty { display: none; }
+/* the texts come from outside: whatever their length, what is around them keeps its place */
+.plugin-advisory-texts { display: flex; flex-direction: column; gap: 8px; max-height: 200px; overflow-y: auto; }
+.plugin-advisory-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plugin-advisory-line strong { color: var(--sk-color-status-warning); font-weight: 600; }
+.plugin-panel-told { flex: none; margin: 0; border-radius: 0; }
+.plugin-panel-told .plugin-advisory-texts { max-height: 140px; }
+.plugin-back { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.title-btn.marked { position: relative; }
+.title-btn.marked::after { content: ""; position: absolute; top: 7px; right: 9px; width: 7px; height: 7px; border-radius: 50%; background: var(--sk-color-status-warning); }
+.settings-nav-mark { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--sk-color-status-warning); }
 .plugin-changes ul { margin: 4px 0 0; padding-left: 18px; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .plugin-changes .more { color: var(--sk-color-status-warning); font-weight: 600; }
 .plugin-files { margin: 0; padding: 0; list-style: none; font-size: 11px; color: var(--sk-color-text-secondary); overflow-wrap: anywhere; }

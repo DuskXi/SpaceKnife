@@ -99,7 +99,7 @@ const focusView = () => window.sk.plugins?.focus(true);
           </button>
         </div>
       </div>
-      <PluginAdvisories v-if="unread(plugin.advisories).length" class="plugin-panel-told" :advisories="unread(plugin.advisories)">
+      <PluginAdvisories v-if="unread(plugin.advisories).length" brief class="plugin-panel-told" :advisories="unread(plugin.advisories)">
         <button class="ghost small" @click="switchOffPlugin()">{{ t("停用") }}</button>
         <button class="ghost small" @click="pluginSeen()">{{ t("知道了") }}</button>
       </PluginAdvisories>

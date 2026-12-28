@@ -1,7 +1,6 @@
 //! plugin.*: the installed plugins and the user's switches over them (docs/plugins.md). The work is
 //! in [`sk_core::plugins`]; nothing here runs a plugin.
 
-use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -36,6 +35,7 @@ use sk_protocol::plugins::{
 
 use crate::app::{Config, Server};
 use crate::plugins::api::own_ports;
+use crate::plugins::outside::Outside;
 use crate::plugins::{End, Whereabouts, net, repo, shelf, updates};
 use crate::rpc::{Call, Router, RpcError, RpcResult};
 use crate::topics::TopicRegistry;
@@ -435,13 +435,16 @@ fn told(all: &[Told]) -> Vec<PluginAdvisory> {
         date: t.date.clone(),
         reason: t.reason.clone(),
         advice: t.advice.clone(),
+        mark: t.mark.clone(),
         seen: t.seen,
+        more: t.more as i64,
     };
     all.iter().map(one).collect()
 }
 
 /// What the plugins page shows of the catalogs.
-fn catalog(server: &Server, installed: &[Installed]) -> Option<PluginCatalog> {
+fn catalog(server: &Arc<Server>, installed: &[Installed]) -> Option<PluginCatalog> {
+    let out = Outside::of(server);
     let s = &server.plugins.shelf;
     if !s.on() {
         return None;
@@ -457,7 +460,7 @@ fn catalog(server: &Server, installed: &[Installed]) -> Option<PluginCatalog> {
             if installed.iter().any(there) {
                 continue;
             }
-            let (newest, skipped) = shelf::newest(server, l);
+            let (newest, skipped) = shelf::newest(&out, l);
             offers.push(PluginOffer {
                 id: l.id.clone(),
                 name: l.name.shown(),
@@ -475,14 +478,10 @@ fn catalog(server: &Server, installed: &[Installed]) -> Option<PluginCatalog> {
         offers,
         advisories_at: s.fetched_at().0,
         advisories_made: s.advisories().generated.clone(),
-        old: shelf::old(server),
-        due: shelf::due(server),
+        old: shelf::old(&out),
+        due: shelf::due(&out),
         problem: server.plugin_host.fetching.problem(),
     })
-}
-
-fn entries(said: &[i64]) -> BTreeSet<u64> {
-    said.iter().filter_map(|e| u64::try_from(*e).ok()).collect()
 }
 
 fn preview(p: &Preview) -> PluginPreview {
@@ -527,7 +526,7 @@ fn preview(p: &Preview) -> PluginPreview {
     }
 }
 
-fn list(server: &Server) -> PluginList {
+fn list(server: &Arc<Server>) -> PluginList {
     let (plugins, mut problem) = server.plugins.list();
     if server.config.no_plugins {
         problem = tr!("这次启动用了 --no-plugins，插件都不起作用；下次照常");
@@ -549,7 +548,7 @@ fn list(server: &Server) -> PluginList {
                     .map_or_else(String::new, |r| r.version);
                 out.previous_advisories = told(&server.plugins.told_of_previous(&p.id));
                 let news = server.plugin_host.updates.of(&p.id, &p.record);
-                let news = news.or_else(|| shelf::news(server, p));
+                let news = news.or_else(|| shelf::news(&Outside::of(server), p));
                 out.update = news.map(|n| PluginUpdate {
                     version: n.version,
                     commits: n.commits,
@@ -616,7 +615,9 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
         if !p.repository.is_empty() {
             let local = server.config.local_repositories;
             let r = Repository::parse(&p.repository, local).map_err(RpcError::invalid_request)?;
-            let found = repo::find(&server, &r, &p.version).await.map_err(refused)?;
+            let found = repo::find(&Outside::of(&server), &r, &p.version)
+                .await
+                .map_err(refused)?;
             let looked =
                 crate::compute::blocking(move || server.plugins.inspect(found.files, found.source));
             let mut out = preview(&*looked.await?.map_err(refused)?);
@@ -624,7 +625,8 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
             return Ok(out);
         }
         if !p.catalog.is_empty() {
-            let found = shelf::find(&server, &p.catalog, &p.version);
+            let out = Outside::of(&server);
+            let found = shelf::find(&out, &p.catalog, &p.version);
             let found = found.await.map_err(refused)?;
             let looked =
                 crate::compute::blocking(move || server.plugins.inspect(found.files, found.source));
@@ -645,7 +647,7 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
                 permissions: p.permissions,
                 hide_home: p.hide_home,
                 keep_data: p.keep_data,
-                seen: entries(&p.seen),
+                seen: p.seen.into_iter().collect(),
             };
             plugins.install(&p.preview_id, &consent).map(|_| ())
         })
@@ -777,21 +779,22 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
 
     r.add::<PluginUpdatesMethod, _, _>(|call, _| async move {
         by_the_user(&call)?;
-        updates::check(&call.server).await;
+        updates::check(&Outside::of(&call.server)).await;
         Ok(list(&call.server))
     });
 
     r.add::<PluginCatalogMethod, _, _>(|call, p| async move {
         by_the_user(&call)?;
-        if p.force || shelf::due(&call.server) {
-            shelf::refresh(&call.server).await;
+        let out = Outside::of(&call.server);
+        if p.force || shelf::due(&out) {
+            shelf::refresh(&out).await;
         }
         Ok(list(&call.server))
     });
 
     r.add::<PluginSeen, _, _>(|call, p| {
         change(call, move |plugins| {
-            plugins.seen(&p.id, &entries(&p.entries))
+            plugins.seen(&p.id, &p.marks.iter().cloned().collect())
         })
     });
 

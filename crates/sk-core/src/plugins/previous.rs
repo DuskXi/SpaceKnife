@@ -72,7 +72,7 @@ fn again(was: Record, m: &Manifest, now: &Record, newer: Option<&Manifest>) -> R
     // one of then, the user is asked before one goes there (section 7.3)
     r.secrets = now.secrets.clone();
     r.secrets.retain(|k, _| m.secret(k).is_some());
-    r.seen.extend(&now.seen);
+    r.seen.extend(now.seen.iter().cloned());
     r.enabled = now.enabled;
     r.enabled_at = chrono::Utc::now().timestamp();
     r

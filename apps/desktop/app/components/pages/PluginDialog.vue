@@ -6,8 +6,8 @@ export interface PluginConsent {
   permissions: Record<string, boolean>;
   hide_home: boolean;
   keep_data: boolean;
-  /** the advisories shown here */
-  seen: number[];
+  /** the marks of the advisories shown here */
+  seen: string[];
 }
 </script>
 
@@ -16,7 +16,7 @@ import { computed, onMounted, reactive, ref } from "vue";
 
 import PluginAdvisories from "@/components/plugins/PluginAdvisories.vue";
 import { t } from "@/lib/i18n";
-import { authorText, entriesOf, sourceBadge } from "@/lib/plugins";
+import { authorText, marksOf, sourceBadge } from "@/lib/plugins";
 import type { PluginPreview } from "@/protocol/generated";
 
 const props = defineProps<{ preview: PluginPreview; allOff: boolean; busy?: boolean }>();
@@ -45,7 +45,7 @@ const title = computed(() => {
 const cancel = ref<HTMLButtonElement | null>(null);
 onMounted(() => cancel.value?.focus());
 
-const install = () => emit("install", { permissions: { ...allowed }, hide_home: hideHome.value, keep_data: keepData.value, seen: entriesOf(p.value.advisories) });
+const install = () => emit("install", { permissions: { ...allowed }, hide_home: hideHome.value, keep_data: keepData.value, seen: marksOf(p.value.advisories) });
 </script>
 
 <template>

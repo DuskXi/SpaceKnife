@@ -14,7 +14,7 @@ import Icon from "@/components/ui/Icon.vue";
 import { fail } from "@/composables/useMaintenance";
 import { fmtAgo, fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
-import { authorText, entriesOf, repositoryOf, sourceBadge, unread, works } from "@/lib/plugins";
+import { authorText, marksOf, repositoryOf, sourceBadge, unread, works } from "@/lib/plugins";
 import type { PluginInfo, PluginList, PluginPreview } from "@/protocol/generated";
 import { call, cancellable, onPluginsChanged, updateSettings } from "@/state/actions";
 import { canShowPlugins, openPlugin } from "@/state/plugins";
@@ -152,7 +152,7 @@ const advisoriesText = computed(() => {
   return out.join("");
 });
 
-const seen = (p: PluginInfo) => change(() => call("plugin.seen", { id: p.id, entries: entriesOf(p.advisories) }));
+const seen = (p: PluginInfo) => change(() => call("plugin.seen", { id: p.id, marks: marksOf(p.advisories) }));
 /** the one the user is switching on while there is something they have not read yet */
 const switching = ref("");
 async function enableAnyway(p: PluginInfo): Promise<void> {
@@ -192,12 +192,12 @@ function lookAtNews(p: PluginInfo): void {
   void look({ ...from(p), version }, p);
 }
 
-function rollbackAsk(p: PluginInfo): string {
-  const [first] = p.previous_advisories;
-  const known = first ? t("风险提示：{reason}（{advice}）。", { reason: first.reason, advice: first.advice }) : "";
-  return known + (p.code ? t("退回 {version}？它的设置和存的数据也回到更新之前", { version: p.previous }) : t("退回 {version}？", { version: p.previous }));
+/** the one the user is about to go back with: what is known of that version is said first */
+const goingBack = ref("");
+function rollback(p: PluginInfo): void {
+  goingBack.value = "";
+  void change(() => call("plugin.rollback", { id: p.id }));
 }
-const rollback = (p: PluginInfo) => void change(() => call("plugin.rollback", { id: p.id }));
 
 async function pickFile(): Promise<void> {
   const path = await window.sk.dialog.openFile({ title: t("选择插件"), filters: [{ name: t("SpaceKnife 插件"), extensions: ["skplugin", "zip"] }] });
@@ -337,8 +337,16 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
           <p class="muted small plugin-facts">
             {{ [authorText(p), p.license, t("{n} 个文件", { n: p.files }), fmtSize(p.bytes), p.id].filter(Boolean).join(" · ") }}
           </p>
+          <div v-if="goingBack === p.id" class="plugin-back">
+            <PluginAdvisories v-if="p.previous_advisories.length" :advisories="p.previous_advisories" />
+            <span class="class-confirm">
+              <span class="small">{{ p.code ? t("退回 {version}？它的设置和存的数据也回到更新之前", { version: p.previous }) : t("退回 {version}？", { version: p.previous }) }}</span>
+              <button class="danger-btn small" :disabled="busy" @click="rollback(p)">{{ p.previous_advisories.length ? t("仍然退回") : t("确定") }}</button>
+              <button class="ghost small" @click="goingBack = ''">{{ t("取消") }}</button>
+            </span>
+          </div>
           <div class="plugin-buttons">
-            <ConfirmButton v-if="p.previous" :label="t('退回 {version}…', { version: p.previous })" :ask="rollbackAsk(p)" :disabled="busy" @yes="rollback(p)" />
+            <button v-if="p.previous && goingBack !== p.id" class="ghost small" :disabled="busy" @click="goingBack = p.id">{{ t("退回 {version}…", { version: p.previous }) }}</button>
             <ConfirmButton v-if="p.code" :label="t('卸载，留着数据…')" :ask="t('删掉插件，留着它存的数据？')" :disabled="busy" @yes="uninstall(p, true)" />
             <ConfirmButton :label="t('卸载…')" :ask="p.code ? t('删掉插件和它存的数据、密钥？') : t('删掉这个扩展包？')" :disabled="busy" @yes="uninstall(p, false)" />
           </div>

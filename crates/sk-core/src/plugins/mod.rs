@@ -295,8 +295,8 @@ pub struct Consent {
     pub hide_home: bool,
     /// hand it the data and keys of the one it replaces, where [`Replaces::ask_data`]
     pub keep_data: bool,
-    /// the advisories that were shown to them
-    pub seen: BTreeSet<u64>,
+    /// the marks of what they were told in the dialog
+    pub seen: BTreeSet<String>,
 }
 
 #[derive(Default)]
@@ -462,14 +462,18 @@ impl Plugins {
         };
         let mut out = Vec::new();
         if self.checked(id, r) == Checked::Other {
+            // (about this release, not another of the plugin)
+            let mark = advisories::mark(0, &r.source.release().unwrap_or_default());
             out.push(Told {
+                seen: r.seen.contains(&mark),
+                mark,
+                more: 0,
                 entry: 0,
                 date: String::new(),
                 reason: tr!(
                     "它的标签现在指向另一份内容，和装着的不一样：可能是反代换了内容，也可能是作者改了标签"
                 ),
                 advice: tr!("先停用，看看现在的内容有什么不同"),
-                seen: r.seen.contains(&0),
             });
         }
         out.extend(self.told_of(&what, &r.seen));
@@ -478,24 +482,34 @@ impl Plugins {
 
     fn checked(&self, id: &str, r: &Record) -> Checked {
         match &r.source {
-            Source::Repository { commit, via, .. } if !via.is_empty() => {
-                self.shelf.checked(id, commit)
+            Source::Repository { via, .. } if !via.is_empty() => {
+                let of = r.source.release();
+                of.map_or(Checked::No, |of| self.shelf.checked(id, &of))
             }
             _ => Checked::No,
         }
     }
 
     /// What SpaceKnife's advisories say of a plugin, to a user who has read `seen`.
-    fn told_of(&self, what: &What<'_>, seen: &BTreeSet<u64>) -> Vec<Told> {
+    fn told_of(&self, what: &What<'_>, seen: &BTreeSet<String>) -> Vec<Told> {
         let all = self.shelf.advisories();
         let told = all.about(what).into_iter().map(|a| Told {
             entry: a.entry,
             date: a.date.clone(),
             reason: a.reason(),
             advice: a.advice(),
-            seen: seen.contains(&a.entry),
+            seen: seen.contains(&a.mark),
+            mark: a.mark.clone(),
+            more: 0,
         });
-        told.collect()
+        let mut told: Vec<Told> = told.collect();
+        told.sort_by_key(|t| t.seen);
+        let more = told.len().saturating_sub(advisories::MOST);
+        told.truncate(advisories::MOST);
+        if let Some(last) = told.last_mut() {
+            last.more = more;
+        }
+        told
     }
 
     /// The same of the version that is kept to go back to.
@@ -848,7 +862,7 @@ impl Plugins {
                 endpoints,
                 secrets,
                 settings,
-                seen: consent.seen.clone(),
+                seen: known(&p.told, &consent.seen),
                 extra: Default::default(),
             },
         );
@@ -978,10 +992,14 @@ impl Plugins {
         })
     }
 
-    /// The user has read what they were told, and put it away: these entries.
-    pub fn seen(&self, id: &str, entries: &BTreeSet<u64>) -> Result<(), Error> {
+    /// The user has read what they were told, and put it away: that with these marks.
+    pub fn seen(&self, id: &str, marks: &BTreeSet<String>) -> Result<(), Error> {
+        let Some(p) = self.get(id) else {
+            return not_installed(id);
+        };
+        let marks = known(&p.told, marks);
         self.edit(id, |r| {
-            r.seen.extend(entries);
+            r.seen.extend(marks);
             true
         })
     }
@@ -1301,6 +1319,12 @@ fn standing(r: &Registry, id: &str) -> String {
 /// Problems with an author's words in them, as they can be shown anywhere.
 fn shown(problems: Vec<String>) -> Vec<String> {
     problems.iter().map(|p| manifest::visible(p)).collect()
+}
+
+/// Those of `marks` that something told has.
+fn known(told: &[Told], marks: &BTreeSet<String>) -> BTreeSet<String> {
+    let there = told.iter().map(|t| &t.mark);
+    there.filter(|m| marks.contains(*m)).cloned().collect()
 }
 
 fn not_installed<T>(id: &str) -> Result<T, Error> {

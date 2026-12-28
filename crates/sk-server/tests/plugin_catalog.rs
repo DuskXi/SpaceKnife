@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use sk_core::plugins::package::{Files, sha256};
 use sk_core::plugins::page::Addresses;
 use sk_core::plugins::signed::{Key, Keys, Pair, Paper, message};
+use sk_server::plugins::outside::Outside;
 use sk_server::plugins::shelf::LocalCatalog;
 use sk_server::plugins::updates::check_by_itself;
 use sk_server::{ServeOptions, ServerHandle};
@@ -231,7 +232,7 @@ async fn when_it_is_asked_for() {
     shop.say(1, json!([]));
     shop.catalog(Paper::Official, 1, ID, &["1.0.0"]);
     let (srv, c) = start(&shop).await;
-    check_by_itself(&srv.server).await;
+    check_by_itself(&Outside::of(&srv.server)).await;
     let l = c.ok("plugin.list", json!({})).await;
     let k = &l["catalog"];
     assert_eq!(
@@ -260,7 +261,7 @@ async fn when_it_is_asked_for() {
     // with a plugin: along with the program's own check for updates
     install(&c, ID, "").await;
     shop.log();
-    check_by_itself(&srv.server).await;
+    check_by_itself(&Outside::of(&srv.server)).await;
     assert_eq!(shop.log(), [all, all]);
 
     // no good advisories: the catalogs, which may be signed with a lost key, are not
@@ -419,7 +420,9 @@ async fn told_from_afar() {
     assert!(srv.server.plugins.get(ID).unwrap().works());
     assert_eq!(srv.server.plugin_host.all().len(), 1, "the open view stays");
     // read and put away
-    let l = c.ok("plugin.seen", json!({"id": ID, "entries": [2]})).await;
+    let l = c
+        .ok("plugin.seen", json!({"id": ID, "marks": [a["mark"]]}))
+        .await;
     assert_eq!(entries(&find(&l)["advisories"]), [(2, true)]);
 
     // the version there is to update to: told first, and it can be had
@@ -431,7 +434,7 @@ async fn told_from_afar() {
     let l = c
         .ok(
             "plugin.install",
-            json!({"preview_id": p["preview_id"], "seen": [1]}),
+            json!({"preview_id": p["preview_id"], "seen": [p["plugin"]["advisories"][0]["mark"]]}),
         )
         .await;
     let p = find(&l);

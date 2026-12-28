@@ -99,15 +99,17 @@ fn is_hex(text: &str, len: usize) -> bool {
     text.len() == len && text.bytes().all(digit)
 }
 
-/// `packages/spaceknife.ai-chat/1.0.0-3f9a….skplugin`: plain names, going nowhere else.
+/// `packages/spaceknife.ai-chat/1.0.0-3f9a….skplugin`: plain names, four at the most, as the
+/// download host takes them.
 fn file_ok(path: &str) -> bool {
     let plain = |s: &str| {
         !s.starts_with('.')
             && !s.is_empty()
+            && !s.starts_with('-')
             && s.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"._-+".contains(&b))
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
     };
-    path.len() <= 200 && path.split('/').all(plain)
+    path.len() <= 200 && path.split('/').count() <= 4 && path.split('/').all(plain)
 }
 
 fn release(r: RawRelease) -> Option<Release> {
@@ -137,16 +139,21 @@ fn release(r: RawRelease) -> Option<Release> {
     })
 }
 
+/// So much of a text at the longest.
+fn some(text: &str, most: usize) -> String {
+    manifest::visible(text).chars().take(most).collect()
+}
+
 fn listing(l: RawListing, official: bool) -> Option<Listing> {
     if !id_ok(&l.id) || l.id.starts_with(OFFICIAL_PREFIX) != official {
         return None;
     }
-    let words = |own: String, of: fn(&RawWords) -> &Option<String>| Text {
-        own: manifest::visible(&own),
+    let words = |own: String, most: usize, of: fn(&RawWords) -> &Option<String>| Text {
+        own: some(&own, most),
         i18n: l
             .i18n
             .iter()
-            .filter_map(|(lang, w)| Some((lang.to_lowercase(), manifest::visible(of(w).as_ref()?))))
+            .filter_map(|(lang, w)| Some((lang.to_lowercase(), some(of(w).as_ref()?, most))))
             .collect(),
     };
     let mut releases: Vec<Release> = l.versions.into_iter().map(release).collect::<Option<_>>()?;
@@ -155,8 +162,8 @@ fn listing(l: RawListing, official: bool) -> Option<Listing> {
         return None;
     }
     Some(Listing {
-        name: words(l.name, |w| &w.name),
-        description: words(l.description, |w| &w.description),
+        name: words(l.name, 60, |w| &w.name),
+        description: words(l.description, 300, |w| &w.description),
         id: l.id,
         repository: l.repository,
         releases,

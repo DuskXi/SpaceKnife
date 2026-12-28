@@ -20,6 +20,10 @@ use crate::i18n::t;
 
 /// Longest text shown of an entry.
 const TEXT: usize = 400;
+/// Entries told of one plugin.
+pub const MOST: usize = 20;
+/// Numbers above this are others once a page has read them (JavaScript's).
+const LAST: u64 = (1 << 53) - 1;
 
 /// One entry that wasn't withdrawn.
 #[derive(Clone, Debug, PartialEq)]
@@ -33,6 +37,8 @@ pub struct Advisory {
     harmful: bool,
     reason: Text,
     advice: Text,
+    /// what is remembered when the user puts it away ([`Told::mark`])
+    pub mark: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -127,6 +133,13 @@ pub struct What<'a> {
     pub fingerprint: &'a str,
 }
 
+/// The mark of an entry that says `said`: when it says something else, or that it is about harm now,
+/// it is another one, and shown to those who had put the first away.
+pub fn mark(entry: u64, said: &str) -> String {
+    let sum = super::package::sha256(said.as_bytes());
+    format!("{entry}-{}", &sum[..16])
+}
+
 /// Something the user is told of a plugin; what to do about it is theirs to decide.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Told {
@@ -136,8 +149,11 @@ pub struct Told {
     pub date: String,
     pub reason: String,
     pub advice: String,
-    /// the user has read it and put it away
+    /// what is kept of it when the user has read it and puts it away: the number, and what it said
+    pub mark: String,
     pub seen: bool,
+    /// others there are after this one that aren't listed ([`MOST`]): only with the last
+    pub more: usize,
 }
 
 /// The entries, and the day the file was made.
@@ -266,7 +282,7 @@ fn entry(v: &Value, local: bool) -> Option<Advisory> {
     };
     let c = Common::deserialize(v).ok()?;
     // (0 is what the program found out itself: [`Told::entry`])
-    if c.withdrawn || c.entry == 0 {
+    if c.withdrawn || !(1..=LAST).contains(&c.entry) {
         return None;
     }
     let text = |all: BTreeMap<String, String>| {
@@ -276,7 +292,9 @@ fn entry(v: &Value, local: bool) -> Option<Advisory> {
             i18n: all,
         }
     };
+    let said = serde_json::json!([c.why, c.reason]).to_string();
     Some(Advisory {
+        mark: mark(c.entry, &said),
         entry: c.entry,
         date: visible(&c.date).chars().take(10).collect(),
         of,
@@ -290,13 +308,12 @@ impl Advisories {
     /// The text of a signed `advisories.json`. `local`: with repositories on this computer (tests).
     pub fn read(text: &str, local: bool) -> Result<Advisories, String> {
         let f: File = serde_json::from_str(text).map_err(|_| crate::tr!("文件读不懂"))?;
+        let mut numbers = BTreeSet::new();
+        let all = f.advisories.iter().filter_map(|v| entry(v, local));
         Ok(Advisories {
             generated: f.generated.chars().take(40).collect(),
-            all: f
-                .advisories
-                .iter()
-                .filter_map(|v| entry(v, local))
-                .collect(),
+            // of two with one number the first
+            all: all.filter(|a| numbers.insert(a.entry)).collect(),
         })
     }
 

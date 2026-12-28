@@ -717,7 +717,7 @@ async fn through_a_proxy() {
         a["reason"].as_str().unwrap().contains("和装着的不一样"),
         "{p}"
     );
-    let read = json!({"id": "lenny.page", "entries": [0]});
+    let read = json!({"id": "lenny.page", "marks": [a["mark"]]});
     c.ok("plugin.seen", read).await;
     let l = c.ok("plugin.updates", json!({})).await;
     assert_eq!(l["plugins"][0]["advisories"][0]["seen"], true);
@@ -840,7 +840,8 @@ async fn updates() {
     assert!(git.log().is_empty());
 
     // by itself not while all plugins are off
-    let by_itself = || sk_server::plugins::updates::check_by_itself(&srv.server);
+    let out = sk_server::plugins::outside::Outside::of(&srv.server);
+    let by_itself = || sk_server::plugins::updates::check_by_itself(&out);
     let set = |on: bool| {
         c.ok(
             "settings.update",

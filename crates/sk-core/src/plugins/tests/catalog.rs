@@ -329,6 +329,8 @@ fn a_package_is_compared_with_its_listing() {
         ("file", json!("../x.skplugin")),
         ("file", json!("/x")),
         ("file", json!("https://evil.example/x")),
+        ("file", json!("a/b/c/d/e.skplugin")),
+        ("file", json!("a/1.0.0+x.skplugin")),
         ("size", json!(0)),
         ("size", json!(1u64 << 40)),
         ("sha256", json!("x")),
@@ -495,20 +497,39 @@ fn told_and_nothing_else() {
     p.enable(id, true).unwrap();
     assert!(now().works());
     // read and put away: not said again, but a new one is
-    p.seen(id, &BTreeSet::from([1])).unwrap();
+    let marks = |told: &[Told]| told.iter().map(|t| t.mark.clone()).collect::<BTreeSet<_>>();
+    p.seen(id, &BTreeSet::from(["1".into(), "9-0".into()]))
+        .unwrap();
+    assert_eq!(
+        now().record.seen,
+        BTreeSet::new(),
+        "nothing that was not told"
+    );
+    p.seen(id, &marks(&now().told)).unwrap();
     say(json!([entry(1, "a"), entry(5, "b"), entry(6, "a")]));
-    assert_eq!(entries(&now().told), [(1, true), (6, false)]);
+    assert_eq!(entries(&now().told), [(6, false), (1, true)]);
     // withdrawn: as if it had never been there
     let mut gone = entry(6, "a");
     gone["withdrawn"] = json!(true);
     say(json!([entry(1, "a"), entry(5, "b"), gone]));
+    assert_eq!(entries(&now().told), [(1, true)]);
+    // the same number, but worse, or saying something else: told again (11-02)
+    let mut milder = entry(1, "a");
+    milder["why"] = json!("broken");
+    say(json!([milder]));
+    assert_eq!(entries(&now().told), [(1, false)]);
+    let mut other = entry(1, "a");
+    other["reason"]["en"] = json!("sends file names away");
+    say(json!([other]));
+    assert_eq!(entries(&now().told), [(1, false)]);
+    say(json!([entry(1, "a"), entry(5, "b")]));
     assert_eq!(entries(&now().told), [(1, true)]);
 
     // an update that something is known against: said first, and installed when they want it
     let new = look("1.1.0", "b");
     assert!(entries(&new.told) == [(5, false)] && new.problems.is_empty());
     let consent = Consent {
-        seen: BTreeSet::from([5]),
+        seen: marks(&new.told),
         ..yes(&["net"])
     };
     p.install(&new.id, &consent).unwrap();
@@ -517,6 +538,38 @@ fn told_and_nothing_else() {
     assert_eq!(entries(&p.told_of_previous(id)), [(1, true)]);
     p.rollback(id).unwrap();
     assert!(now().works() && now().record.version == "1.0.0");
+
+    // a list without an end: so many at once, those not read yet first, each text only so long
+    let long = |n: u64| {
+        let mut e = entry(n, "a");
+        e["reason"] = json!({"zh": "长".repeat(600)});
+        e
+    };
+    say(json!(
+        [entry(1, "a")]
+            .into_iter()
+            .chain((100..1500).map(long))
+            .collect::<Vec<_>>()
+    ));
+    let told = now().told;
+    assert_eq!((told.len(), told[19].more), (20, 1381));
+    assert!(
+        told.iter()
+            .all(|t| !t.seen && t.reason.chars().count() <= 400)
+    );
+    // numbers a page can't tell apart, and the second of two with one number
+    let mut second = entry(1, "a");
+    second["reason"] = json!({"zh": "第二份"});
+    say(json!([
+        entry(1, "a"),
+        second,
+        entry((1 << 53) - 1, "a"),
+        entry(1 << 53, "a"),
+        entry(u64::MAX, "a")
+    ]));
+    let now_told = now().told;
+    assert_eq!(entries(&now_told), [((1 << 53) - 1, false), (1, true)]);
+    assert_eq!(now_told[1].reason, "第 1 条");
 
     // by what the files are, wherever they came from
     let f = now().record.fingerprint;
@@ -624,7 +677,7 @@ fn what_comes_from_afar_changes_nothing_here() {
         p.shelf
             .take(Paper::Official, &[sign(Paper::Official, &official, &[O1])])
             .unwrap();
-        p.shelf.tag_is_on(id, "", Some("x")).unwrap();
+        p.shelf.tag_is_on(id, "", "", Some("x")).unwrap();
         p.load(true);
         let now = p.get(id).unwrap();
         assert_eq!(now.told.len(), 1, "it is shown");
