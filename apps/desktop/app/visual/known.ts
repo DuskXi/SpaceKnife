@@ -10,8 +10,8 @@
 import { palette, themeName } from "@/lib/theme";
 import { type RGBA, rgba } from "@/treemap/paint";
 
-import { Kind } from "./frame";
-import type { VisualFrame } from "./types";
+import { isPolarFrame, Kind } from "./frame";
+import type { PolarFrame, VisualFrame } from "./types";
 
 export interface KnownRow {
   /** what it is, in the interface language */
@@ -26,24 +26,119 @@ export interface KnownRow {
 /** The known folders of a frame, by row. */
 export type KnownRows = ReadonlyMap<number, KnownRow>;
 
-/** The largest ones are always at full light; with more of them than MANY the others get fainter,
- * so that a picture full of known places is no brighter than one with a few. */
-const FULL = 4;
-const MANY = 5;
+// ------------------------------------------------------------------ which of them are lit
+//
+// A drive has more than a hundred of them: a developer's folder dozens of projects, a user's a cache
+// next to the other. Light on all of them says nothing. So: only where its name can be written, or on
+// so large a part of the picture that one asks what it is; several of a kind side by side as one on
+// the folder they are in; what is in a lit one of its own kind not at all; and no more than MOST. The
+// others are named where one looks at them (the hover card, the details).
 
-/** `names`: the known folders among the rows, and whether they are the first or a further one. */
-export function knownRows(f: VisualFrame, names: ReadonlyMap<number, Pick<KnownRow, "name" | "part" | "fresh">>): KnownRows {
-  const whole = [...names].filter(([, k]) => k.part === "whole").map(([i]) => i);
-  const largest = new Set([...whole].sort((a, b) => Number(f.size[b]! - f.size[a]!)).slice(0, FULL));
-  const others = whole.length <= MANY ? 1 : Math.max(0.55, (MANY / whole.length) ** 0.55);
-  const out = new Map<number, KnownRow>();
-  for (const [i, k] of names) {
-    if (f.kind[i] !== Kind.FOLDER && f.kind[i] !== Kind.COLLAPSED) continue;
-    let inside = false; // in another known place (node_modules in a repository): fainter
-    for (let p = f.parent[i]!; p >= 0 && !inside; p = f.parent[p]!) inside = names.get(p)?.part === "whole";
-    out.set(i, { ...k, power: k.part === "link" ? 0.45 : (largest.has(i) ? 1 : others) * (inside ? 0.7 : 1) });
+/** A known folder of the picture, before it is decided whether it is lit. */
+export interface KnownSpot {
+  /** which place: the further folders of it (`link`) have the same */
+  place: string;
+  /** its rule, and what kind of thing that is (KnownPlace.id, .kind) */
+  id: string;
+  kind: string;
+  name: string;
+  part: KnownRow["part"];
+  /** one of the user's own projects: he knows; only a folder full of them is worth a word */
+  project: boolean;
+}
+export interface PickOptions {
+  fontScale: number;
+  /** what was lit in the picture before this one (as `lit`), to stay while it is nearly as large */
+  was: ReadonlySet<string>;
+  /** several of a kind in one folder: what is written on that */
+  several(name: string, projects: boolean): string;
+  /** the size as it is written, and how wide a text is, in its font size (state/known.ts measures) */
+  size?(bytes: number): string;
+  ems?(text: string, mono: boolean): number;
+}
+
+/** So many at once, the largest; the first FULL of them at full light. */
+export const MOST = 8;
+const FULL = 4;
+/** From so many side by side they are one. */
+const SEVERAL = 3;
+/** So much of what is drawn is lit without its name too, where it is wide enough to be seen (CSS px;
+ * a sector: along its outer arc): pointing at it tells. */
+const LARGE = { share: 0.025, block: [110, 60], bar: [60, 0], sector: 45 } as const;
+
+/** About how wide a text is, where nothing can measure it. */
+const about = (s: string): number => [...s].reduce((a, c) => a + (c > "\u2e7f" ? 1 : 0.58), 0);
+
+/** How long a sector's outer arc is, px. */
+const arcOf = (f: PolarFrame, row: number): number => (((f.a1[row]! - f.a0[row]!) * 2 * Math.PI) / ((f.info.geometry as { unit?: number } | null)?.unit ?? 1)) * f.r1[row]!;
+
+/** Whether what a folder is can be written on it: the places treemap/paint.ts and flame/paint.ts have
+ * for it. A sector never has any (hovering it writes it in the middle): it has to be a wide one. */
+export function hasRoom(f: VisualFrame, row: number, name: string, o: Pick<PickOptions, "fontScale" | "size" | "ems">): boolean {
+  const px = f.info.dpr * o.fontScale;
+  const ems = o.ems ?? about;
+  if (isPolarFrame(f)) return arcOf(f, row) >= 90 * px;
+  const { w, h } = f as unknown as { w: Int32Array; h: Int32Array };
+  const [own, title, size] = [10.5 * ems(name, false), 11 * ems(f.names[row] ?? "", false), 10.5 * ems(o.size?.(Number(f.size[row])) ?? "100.0 GB", true)];
+  if (f.kind[row] === Kind.FOLDER && f.layout === "drawlist.v1") return w[row]! >= (6 + title + 6 + size + 8 + own + (f.tag[row] ? 22 : 5)) * px;
+  return w[row]! >= (11 + own + (h[row]! >= 54 * px ? 0 : size + 8)) * px && h[row]! >= 31 * px;
+}
+
+/** The known folders of a frame that are lit, by row; `lit`: which places these are. */
+export function pickKnown(f: VisualFrame, spots: ReadonlyMap<number, KnownSpot>, o: PickOptions): { rows: KnownRows; lit: Set<string> } {
+  interface Light {
+    row: number;
+    key: string;
+    kind: string;
+    name: string;
+    /** what decides who is first: its size; less for a folder of projects, more for one that was lit */
+    weight: number;
+    several: boolean;
   }
-  return out;
+  const lights: Light[] = [];
+  const add = (row: number, key: string, kind: string, name: string, share: number, several: boolean) => {
+    if (f.kind[row] === Kind.FOLDER || f.kind[row] === Kind.COLLAPSED) lights.push({ row, key, kind, name, several, weight: Number(f.size[row]) * share * (o.was.has(key) ? 1.25 : 1) });
+  };
+  const together = new Map<string, [number, KnownSpot][]>();
+  for (const [i, k] of spots) {
+    if (k.part !== "whole") continue;
+    const key = `${f.parent[i]} ${k.project ? "project" : k.id}`;
+    together.set(key, [...(together.get(key) ?? []), [i, k]]);
+  }
+  for (const list of together.values()) {
+    const [i, k] = list[0]!;
+    const up = f.parent[i]!;
+    if (list.length >= SEVERAL) {
+      if (up >= 0 && !spots.has(up)) add(up, `in ${f.key[up]} ${k.project ? "project" : k.id}`, k.kind, o.several(k.name, k.project), k.project ? 0.3 : 1, true);
+    } else if (!k.project) for (const [row, one] of list) add(row, one.place, one.kind, one.name, 1, false);
+  }
+  let all = 0;
+  for (let i = 0; i < f.count; i++) if (f.parent[i]! < 0) all += Number(f.size[i]);
+  const seen = (row: number): boolean => {
+    if (isPolarFrame(f)) return arcOf(f, row) >= LARGE.sector * f.info.dpr;
+    const { w, h } = f as unknown as { w: Int32Array; h: Int32Array };
+    const [minW, minH] = f.layout === "flame.v1" ? LARGE.bar : LARGE.block;
+    return w[row]! >= minW * f.info.dpr && h[row]! >= minH * f.info.dpr;
+  };
+  const large = (l: Light) => !l.several && Number(f.size[l.row]) >= LARGE.share * all && seen(l.row);
+  const rows = new Map<number, KnownRow>();
+  const kinds = new Map<number, Light>();
+  const lit = new Set<string>();
+  for (const l of lights.sort((a, b) => b.weight - a.weight || a.row - b.row)) {
+    if (lit.size >= MOST) break;
+    if (rows.has(l.row) || !(hasRoom(f, l.row, l.name, o) || large(l))) continue;
+    // inside: of a lit one of its kind it is a part (a launcher's games), in another it is fainter
+    let around: Light | undefined;
+    for (let p = f.parent[l.row]!; p >= 0 && !around; p = f.parent[p]!) around = kinds.get(p);
+    if (around && !around.several && around.kind === l.kind) continue;
+    const power = (lit.size < FULL && !l.several ? 1 : 0.75) * (around ? 0.8 : 1);
+    lit.add(l.key);
+    kinds.set(l.row, l);
+    rows.set(l.row, { name: l.name, part: "whole", power, fresh: !o.was.has(l.key) });
+  }
+  // the line goes on through the further folders of a lit place
+  for (const [i, k] of spots) if (k.part === "link" && lit.has(k.place) && !rows.has(i)) rows.set(i, { name: k.name, part: "link", power: 0.45, fresh: !o.was.has(k.place) });
+  return { rows, lit };
 }
 
 // ------------------------------------------------------------------ its colours and shape

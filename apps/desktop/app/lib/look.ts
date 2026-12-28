@@ -87,7 +87,7 @@ export function insideOf(tree: ClassTree | null, levels: { version: number; deta
 function takenOver(tree: ClassTree, node: number, from: string): 0 | 1 | 2 {
   const [top, own] = tree.at(node)!.id.split("/") as [string, string];
   const media = { video: "video", image: "picture", audio: "sound" }[from];
-  if (top === "game") return own === (media ?? (from === "exec" || from === "code" ? "program" : "packs")) ? 2 : 1;
+  if (top === "game") return own === (media ?? (from === "exec" || from === "code" ? "program" : "")) ? 2 : 1;
   if (own === `in-${from}` || (top === "code" && top !== from && own === (media ? "media" : from === "data" ? "data" : "rest"))) return 2;
   return own.startsWith("in-") || ["rest", "media", "build-folder", "dev-cache", "installed", "vcs"].includes(own) || `${top}/${own}` === "code/data" ? 1 : 0;
 }
@@ -101,7 +101,9 @@ export function nodeOfLook(word: string, bytes: number, tree: ClassTree, inside:
   const own = (word.includes("/") ? [word] : (NODES[word] ?? [])).map(find).filter((n) => n !== NONE);
   if (!own.length) return NONE;
   const mine = [...inside].filter(([n, b]) => b > 0 && own.some((o) => n === o || tree.at(n)!.parent === o)).sort((a, b) => b[1] - a[1] || a[0] - b[0]);
-  if (mine.reduce((a, [, b]) => a + b, 0) >= bytes / 2) return mine[0]![0];
+  // (a good part of it is enough: in a whole drive the rest is in many of the others, and the largest
+  // of those, a game's, says nothing about it)
+  if (mine.reduce((a, [, b]) => a + b, 0) >= bytes / 5) return mine[0]![0];
   const from = tree.at(tree.up(own[0]!, 1))!.id;
   const there = [...inside]
     .map(([node, b]) => ({ node, fits: takenOver(tree, node, from), off: Math.abs(b - bytes), enough: b >= bytes / 2 }))

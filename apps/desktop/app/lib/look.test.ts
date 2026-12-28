@@ -23,7 +23,7 @@ describe("nodeOfLook", () => {
     expect(at("pictures", 100, { "exec/in-image": 100 })).toBe("exec/in-image");
     // build output and installed packages: all of it, code too
     expect(at("programs", 100, { "code/build-folder": 700, "code/rust": 50 })).toBe("code/build-folder");
-    expect(at("source_code", 300, { "code/installed": 330, "code/typescript": 70 })).toBe("code/installed");
+    expect(at("source_code", 300, { "code/installed": 330, "code/typescript": 40 })).toBe("code/installed");
   });
 
   it("is where about as much is, when several could be it", () => {
@@ -36,6 +36,10 @@ describe("nodeOfLook", () => {
   });
 
   it("isn't taken for something else that only is larger", () => {
+    // a whole drive: files of unknown kinds are in games as well
+    expect(at("unknown_extension", 500, { "other/unknown": 160, "game/packs": 900, "exec/in-image": 120 })).toBe("other/unknown");
+    expect(at("unknown_extension", 500, { "other/unknown": 60, "game/packs": 520, "exec/in-image": 390 })).toBe("game/packs");
+    expect(at("pictures", 500, { "game/packs": 520, "exec/in-image": 390 })).toBe("exec/in-image");
     expect(at("pictures", 100, { "image/jpeg": 95, "code/media": 900 })).toBe("image/jpeg");
   });
 
