@@ -49,6 +49,8 @@ const OLD: i64 = 14 * 86_400;
 pub struct LocalCatalog {
     pub keys: Keys,
     pub places: Vec<String>,
+    /// a folder of this computer in the place of all of them ([`super::tryout`])
+    pub folder: Option<std::path::PathBuf>,
     /// in the place of [`START`]
     pub start: Duration,
 }
@@ -70,6 +72,7 @@ impl Fetching {
 
 fn places(out: &Outside) -> Vec<String> {
     match out.local_catalog() {
+        Some(l) if l.folder.is_some() => vec![String::new()],
         Some(l) => l.places.clone(),
         None => PLACES.iter().map(|p| (*p).to_owned()).collect(),
     }
@@ -89,6 +92,19 @@ async fn get(
     path: &str,
     most: usize,
 ) -> Result<Option<Vec<u8>>, Error> {
+    if let Some(folder) = out.local_catalog().and_then(|l| l.folder.clone()) {
+        let file = folder.join(path);
+        let read = tokio::fs::read(&file).await;
+        return match read {
+            Ok(b) if b.len() <= most => Ok(Some(b)),
+            Ok(_) => Err(bad_place()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(Error {
+                code: "net",
+                message: e.to_string(),
+            }),
+        };
+    }
     let address = Address::parse(place).map_err(|_| bad_place())?;
     let reach = match address.ip() {
         Some(ip) if out.local_catalog().is_some() && ip.is_loopback() => Reach::Loopback,

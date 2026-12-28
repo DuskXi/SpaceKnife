@@ -11,6 +11,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vu
 
 import { tokens } from "@design/tokens";
 
+import LookMarks, { type LookBox } from "@/components/visual/LookMarks.vue";
 import MarkNote, { type NoteAbout } from "@/components/visual/MarkNote.vue";
 import MarkTags from "@/components/visual/MarkTags.vue";
 import { useDevicePixelRatio, useReducedMotion } from "@/composables/useMedia";
@@ -28,6 +29,7 @@ import { pointerBox, scaled } from "@/visual/hit";
 import { type HostHandle, hosts } from "@/visual/hosts";
 import { Kind } from "@/visual/frame";
 import { hitOfKey, HoverLight, hoverTarget } from "@/visual/hover";
+import { HoverView, NO_HOVER } from "@/visual/hoverLook";
 import { cornerOf, said, shorten, type Unsaid, withinOf } from "@/visual/inside";
 import type { Shapes, Tier } from "@/visual/lit";
 import { Marking } from "@/visual/marking";
@@ -92,6 +94,8 @@ interface HostState {
   settings: PaintSettings | null;
   /** the row lit as hovered: worked out again for every picture by syncHover (visual/hover.ts) */
   light: HoverLight;
+  /** what shows that row: small elements over the picture */
+  hoverView: HoverView | null;
   /** where the pointer is over the picture (client px), null once it left */
   pointer: { x: number; y: number } | null;
   lastZoomKey: number | null;
@@ -139,6 +143,8 @@ const noted = shallowRef<NoteAbout | null>(null);
 const note = ref<InstanceType<typeof MarkNote> | null>(null);
 const textCanvas = ref<HTMLCanvasElement | null>(null);
 const markCanvas = ref<HTMLCanvasElement | null>(null);
+const hoverUnder = ref<HTMLDivElement | null>(null);
+const hoverOver = ref<HTMLDivElement | null>(null);
 const veilFull = ref<HTMLDivElement | null>(null);
 const veilLight = ref<HTMLDivElement | null>(null);
 /** what is written on the marks that are on the screen */
@@ -155,6 +161,7 @@ const st: HostState = {
   anim: null,
   settings: null,
   light: new HoverLight(),
+  hoverView: null,
   pointer: null,
   lastZoomKey: null,
   flash: null,
@@ -246,8 +253,37 @@ function unnoted(): void {
   if (view.value?.marks && view.value.noted !== false && !st.anim && !tagged.value.full) patchView(props.viewId, { noted: false });
 }
 
+/** Where a plugin is looking, in this picture. */
+const looks = shallowRef<LookBox[]>([]);
+const LOOKS = 8;
+function relook(): void {
+  const [cur, l] = [st.cur, view.value?.looked];
+  // the user's own pointing comes first, and what they point at in a list
+  if (!cur || !l || st.anim || view.value?.hint || l.generation !== cur.frame.info.generation) {
+    if (looks.value.length) looks.value = [];
+    return;
+  }
+  const { frame: f, component } = cur;
+  const g = component.geometry;
+  const px = f.info.dpr;
+  const out: LookBox[] = [];
+  for (const { key, inside } of l.blocks) {
+    const hit = hitOfKey(f, key);
+    const b = hit === HIT_NONE || hit === HIT_ROOT ? null : g.bounds(f, hit);
+    if (!b || out.length >= LOOKS) continue;
+    let path: Path2D | null = null;
+    if (f.layout === "polar.v1") g.path(f, hit, px, (path = new Path2D()));
+    const room = b.w >= 150 * px && b.h >= 56 * px;
+    const text = !room ? "" : inside ? t("{name} 正在看里面的 {what}", { name: l.by, what: inside }) : t("{name} 正在看", { name: l.by });
+    out.push({ key, x: b.x / px, y: b.y / px, w: b.w / px, h: b.h / px, dpr: px, path, text });
+  }
+  looks.value = out;
+}
+watch([() => view.value?.looked, () => view.value?.hint], relook);
+
 /** Asks for the marks again. */
 function remark(): void {
+  relook();
   st.marking?.ask();
   loops.marks.run();
   unnoted();
@@ -449,10 +485,14 @@ function acquire(): boolean {
   }
   st.glc = glc;
   st.ctx = { canvas, gl: glc.gl, text, shared: (key, make) => glc.shared(key, make) };
+  st.hoverView = new HoverView(hoverUnder.value!, hoverOver.value!);
   const lit = new MarkLayer(markCanvas.value!);
   st.marking = new Marking(lit, markCanvas.value!, { full: veilFull.value!, light: veilLight.value! }, {
     make: marksOf,
-    shown: marksShown,
+    shown: (full, light) => {
+      marksShown(full, light);
+      showHover();
+    },
     labels: drawLabels,
     level: (full, light) => {
       levels = [full, light];
@@ -492,6 +532,8 @@ function acquire(): boolean {
     loops.marks.stop();
     st.marking?.drop();
     st.marking = null;
+    st.hoverView?.clear();
+    st.hoverView = null;
     st.old?.instance.dispose();
     st.cur?.instance.dispose();
     st.old = null;
@@ -522,12 +564,14 @@ function onVisibility(): void {
     loops.marks.stop();
     st.marking?.cut();
     st.marking?.rest();
+    st.hoverView?.clear();
     for (const c of [textCanvas.value, breathCanvas.value]) if (c) fit(c, 0, 0);
   } else if (lose) {
     const back = lose;
     lose = null;
     back.restoreContext(); // webglcontextrestored: the instances make their objects, the frame is painted
     loops.breath.run();
+    showHover();
     remark();
   }
 }
@@ -570,6 +614,8 @@ function applyFrame(): void {
     if (view.value?.state.visual === f.info.visual) {
       st.settings = settings;
       st.cur.instance.setFrame(st.cur.frame, settings);
+      st.hoverView?.clear(); // in the new colours
+      showHover();
     }
     st.marking?.colors();
     if (!st.anim) loops.main.run();
@@ -579,7 +625,8 @@ function applyFrame(): void {
     loops.breath.run(); // 「减少动画」 or 「回收站特效」 may have changed: move again or hold still
     return;
   }
-  st.light.dropped(); // the instance gets another frame, or a new instance starts: no row lit
+  st.light.dropped(); // another frame, its own rows: none lit
+  st.hoverView?.clear();
   const zoomKey = view.value?.state.zoom_key ?? null;
   const prevZoom = st.lastZoomKey;
   st.lastZoomKey = zoomKey;
@@ -769,6 +816,14 @@ type HoverWhy = "picture" | "move" | "leave" | "key";
 // under a still pointer (a file change, a scan's progress) lights the block under it again and
 // keeps its card up with this frame's numbers; nothing is lit while a transition runs (its end
 // calls this again).
+/** What shows the row that is lit. The picture stays as it is: only this changes. */
+function showHover(): void {
+  const { cur, hoverView } = st;
+  if (!cur || !hoverView) return;
+  const look = st.anim ? NO_HOVER : cur.instance.hover(st.light.row);
+  // under a veil the folders' headers and labels stay faint: only the line, and the disc's words
+  hoverView.show(st.marking?.shade ? { under: look.under, over: look.over.filter((p) => p.key.startsWith("centre")) } : look, cur.frame.info.dpr);
+}
 function syncHover(why: HoverWhy): void {
   const cur = st.cur;
   const at = st.pointer;
@@ -781,8 +836,9 @@ function syncHover(why: HoverWhy): void {
       const mark = trailMark(cur.component.geometry, cur.frame, before, performance.now());
       if (mark) st.trail.push(mark);
     }
-    st.light.set(cur.instance, hit);
-    loops.main.run();
+    st.light.set(hit);
+    showHover();
+    if (st.trail.length) loops.main.run();
   }
   // the card is the pointer's: up for its row, with a new picture's numbers, and moving along
   // with a pointer it follows
@@ -838,8 +894,11 @@ const empty = computed(() => {
     <div ref="veilFull" class="mark-veil" />
     <div ref="veilLight" class="mark-veil" />
     <canvas ref="markCanvas" class="mark-canvas" width="1" height="1" />
+    <div ref="hoverUnder" class="hover-look" />
     <canvas ref="textCanvas" class="treemap-layer" />
+    <div ref="hoverOver" class="hover-look" />
     <canvas ref="breathCanvas" class="treemap-layer" />
+    <LookMarks v-if="looks.length" :boxes="looks" />
     <MarkTags v-if="tagged.full?.marks.some((m) => m.badge || m.ring)" ref="fullTags" :set="tagged.full" />
     <MarkTags v-if="tagged.light?.chips.length" ref="lightTags" :set="tagged.light" />
     <div v-if="pointing || unsaid.length" ref="corner" class="mark-from" role="status">

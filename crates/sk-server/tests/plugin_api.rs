@@ -1842,6 +1842,35 @@ async fn at_work() {
     p.end().await;
 }
 
+/// Which folder it looks at is what it asks the tools for: until the next one, or until it is done.
+#[tokio::test(flavor = "multi_thread")]
+async fn where_it_looks() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&["scan.read"], &["scan.read"]).await;
+    let tmp = sample_tree();
+    let id = scan(&p.c, tmp.path()).await["scan_id"].clone();
+    let looks = async |c: &Client| {
+        let news = |e: &Value| e["news"] == "looks";
+        c.event_where("plugin.view", 20.0, news).await["looks"].clone()
+    };
+    let at = |rel: &str| json!([{"scan_id": id, "path": tmp.path().join(rel)}]);
+    let list = |rel: &str| json!({"name": "list_children", "args": {"scan_id": id, "path": tmp.path().join(rel)}});
+    // not at work: only for as long as that takes, and a moment
+    p.call("tools.call", list("a")).await.unwrap();
+    assert_eq!(looks(&p.c).await, at("a"));
+    assert_eq!(looks(&p.c).await, json!([]));
+    p.post(json!({"busy": {"text": "想"}}));
+    p.call("tools.call", list("a")).await.unwrap();
+    assert_eq!(looks(&p.c).await, at("a"));
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    // (one that isn't there is looked for as well)
+    let _ = p.call("tools.call", list("b")).await;
+    assert_eq!(looks(&p.c).await, at("b"));
+    p.post(json!({"idle": 1}));
+    assert_eq!(looks(&p.c).await, json!([]));
+    p.end().await;
+}
+
 /// What a plugin asks is worked out aside and charged to it; the user's own is not.
 #[tokio::test(flavor = "multi_thread")]
 async fn what_it_costs() {

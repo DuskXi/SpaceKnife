@@ -376,25 +376,42 @@ pub struct PluginAdvisory {
     pub more: i64,
 }
 
-/// A plugin that can be had from one of the catalogs.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+/// A plugin of one of the catalogs, or an official one that this program knows of by itself.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PluginOffer {
     pub id: String,
     pub name: String,
     pub description: String,
+    /// A `data:` address of its icon; "" when it isn't known
+    pub icon: String,
     /// A third party's that was looked at; else an official one
     pub listed: bool,
+    /// It has a page of its own; else it is an extension pack
+    pub code: bool,
     /// The newest version that runs here; "" for none
     pub version: String,
-    /// Why there is none; "" else
+    /// Bytes to download
+    pub size: i64,
+    /// What it asks for, in the program's words
+    pub permissions: Vec<String>,
+    /// Why there is no version; "" else
     pub problem: String,
+    /// The version that is installed; "" for none
+    pub installed: String,
+    /// Not in a catalog that was fetched: known by its name only
+    pub by_name: bool,
 }
 
 /// What comes from SpaceKnife itself, signed.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PluginCatalog {
-    /// Those that aren't installed
     pub offers: Vec<PluginOffer>,
+    /// This program can't check what is signed: nothing is fetched, and nothing installed from here
+    pub no_keys: bool,
+    /// For trying out only: the folder the catalog comes from, which anybody could have signed
+    pub tryout: String,
+    /// When the official plugins' catalog was last fetched, Unix seconds; 0: never
+    pub catalog_at: i64,
     /// When SpaceKnife's advisories were last fetched, Unix seconds; 0: never
     pub advisories_at: i64,
     /// The day they were made, as they say themselves
@@ -711,6 +728,8 @@ str_enum! {
         Up = "up",
         /// what it is at: `busy`, nothing for nothing
         Busy = "busy",
+        /// which folders it is looking at: `looks`, empty for none any more
+        Looks = "looks",
         /// a key of the window's pressed in it: `palette` (Ctrl+K), `leave` (F6, Escape), and for
         /// its own tab `close` (Ctrl+W), `next` and `previous` (Ctrl+Tab)
         Key = "key",
@@ -1195,6 +1214,16 @@ pub struct PluginViewEvent {
     pub detail: String,
     #[serde(default)]
     pub busy: Option<PluginBusy>,
+    #[serde(default)]
+    pub looks: Vec<PluginLook>,
+}
+
+/// A folder or file that a plugin's tools are looking at (docs/plugins.md, section 5.8).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginLook {
+    pub scan_id: String,
+    /// "": all of the scan
+    pub path: String,
 }
 
 /// What a plugin's page says it is at (docs/plugins.md, section 5.7), in its own words.

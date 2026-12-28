@@ -51,7 +51,7 @@ vi.mock("@/visual/markLayer", async (original) => ({
 }));
 
 // one block at the left half (rows 0), the zoom root's bar along the top, nothing elsewhere
-const instance = vi.hoisted(() => ({ setFrame: vi.fn(), setHover: vi.fn(), draw: vi.fn(() => false), drawLabels: vi.fn(), dispose: vi.fn(), contextRestored: vi.fn() }));
+const instance = vi.hoisted(() => ({ setFrame: vi.fn(), hover: vi.fn(() => ({ under: [], over: [] })), draw: vi.fn(() => false), drawLabels: vi.fn(), dispose: vi.fn(), contextRestored: vi.fn() }));
 const component = vi.hoisted(() => ({
   layout: "fake.v1",
   hoverPlacement: "beside" as "beside" | "pointer",
@@ -122,7 +122,7 @@ describe("Host", () => {
     // a new frame under no pointer: no hover
     expect(host.emitted("hover")).toEqual([[null]]);
     await el.trigger("mousemove", at(20, 50));
-    expect(instance.setHover).toHaveBeenLastCalledWith(0);
+    expect(instance.hover).toHaveBeenLastCalledWith(0);
     const hovers = host.emitted("hover") as [HoverInfo | null][];
     expect(hovers).toHaveLength(2);
     expect(hovers[1]![0]).toMatchObject({ viewId: VIEW, target: 0, avoid: { x: 0, y: 10, w: 50, h: 90 }, pointer: { x: 20, y: 50 }, placement: "beside" });
@@ -134,7 +134,7 @@ describe("Host", () => {
     expect((host.emitted("hover")!.at(-1) as [HoverInfo])[0].target).toBe(HIT_ROOT);
     await el.trigger("mousemove", at(80, 50));
     expect(host.emitted("hover")!.at(-1)).toEqual([null]);
-    expect(instance.setHover).toHaveBeenLastCalledWith(HIT_NONE);
+    expect(instance.hover).toHaveBeenLastCalledWith(HIT_NONE);
     await el.trigger("mousemove", at(20, 50));
     await el.trigger("mouseleave");
     expect(host.emitted("hover")!.at(-1)).toEqual([null]);
@@ -187,13 +187,13 @@ describe("Host", () => {
     const frame = fakeFrame();
     putView(frame);
     const host = mount(Host, { props: { viewId: VIEW } });
-    instance.setHover.mockClear();
+    instance.hover.mockClear();
     putView(frame, { hoverKey: 7 });
     await nextTick();
-    expect(instance.setHover).toHaveBeenLastCalledWith(0);
+    expect(instance.hover).toHaveBeenLastCalledWith(0);
     putView(frame, { hoverKey: 99 });
     await nextTick();
-    expect(instance.setHover).toHaveBeenLastCalledWith(HIT_ROOT);
+    expect(instance.hover).toHaveBeenLastCalledWith(HIT_ROOT);
     host.unmount();
   });
 
@@ -201,12 +201,12 @@ describe("Host", () => {
     putView(fakeFrame());
     const host = mount(Host, { props: { viewId: VIEW } });
     await host.find(".treemap").trigger("mousemove", at(20, 50));
-    expect(instance.setHover).toHaveBeenLastCalledWith(0);
+    expect(instance.hover).toHaveBeenLastCalledWith(0);
     for (let i = 0; i < 3; i++) {
-      instance.setHover.mockClear();
+      instance.hover.mockClear();
       putView(fakeFrame()); // a file change redraws the view: the hover key stays null
       await nextTick();
-      expect(instance.setHover).toHaveBeenLastCalledWith(0);
+      expect(instance.hover).toHaveBeenLastCalledWith(0);
       expect((host.emitted("hover")!.at(-1) as [HoverInfo])[0]).toMatchObject({ target: 0, pointer: { x: 20, y: 50 } });
     }
     host.unmount();

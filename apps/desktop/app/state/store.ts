@@ -40,6 +40,7 @@ import type { VisualFrame } from "@/visual/types";
 import type { FilterSyntax } from "@/lib/filterSyntax";
 import { getLang, type Lang, t } from "@/lib/i18n";
 import type { OpenPlugin, PluginOffer, PluginSwitch } from "@/state/plugins";
+import type { Looked, Looking } from "@/state/pluginLook";
 import { storedInspectorWidth } from "@/lib/inspectorWidth";
 import { onThemeChange, themeName } from "@/lib/theme";
 
@@ -106,6 +107,8 @@ export interface ViewData {
   /** lit for as long as the pointer is on something elsewhere (a row of a plugin's chart):
    * `lightUp` of state/marks.ts */
   hint?: Hint;
+  /** where a plugin is looking, as far as it is in this picture (state/pluginLook.ts) */
+  looked?: Looked;
 }
 
 /** What a plugin points out in a picture: nodes of this numbering, in its order, and its words. */
@@ -198,6 +201,8 @@ export interface AppState {
   inspectorHidden: boolean;
   /** the open plugin (state/plugins.ts); its panel takes the details column's place */
   plugin: OpenPlugin | null;
+  /** which folders it is looking at now */
+  looking: Looking | null;
   /** what a plugin changed of the picture, and the way back (state/pluginShow.ts): the tabs it
    * changed, those it opened */
   moved: { by: { id: string; name: string }; shown: boolean; note: string; tabs: string[]; opened: string[] } | null;
@@ -320,6 +325,7 @@ function initialState(): AppState {
     paletteOpen: false,
     inspectorHidden: false,
     plugin: null,
+    looking: null,
     moved: null,
     pointing: null,
     pluginOffers: [],

@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use clap::Subcommand;
-use sk_core::plugins::manifest::Host;
+use sk_core::plugins::manifest::{Host, Manifest};
 use sk_core::plugins::{self, NoCode, Plugins, explain};
 use sk_core::tr;
 
@@ -20,21 +20,24 @@ pub enum PluginCommand {
         /// The file or folder to write to; the current folder when left out.
         #[arg(long, short)]
         out: Option<PathBuf>,
+        /// Print what a catalog says of it, as JSON, instead of words.
+        #[arg(long)]
+        json: bool,
     },
 }
 
 pub fn plugin(cmd: PluginCommand) -> i32 {
     super::apply_language();
     match cmd {
-        PluginCommand::Check { path } => check(&path).map_or(1, |_| 0),
-        PluginCommand::Pack { path, out } => pack(&path, out),
+        PluginCommand::Check { path } => check(&path, false).map_or(1, |_| 0),
+        PluginCommand::Pack { path, out, json } => pack(&path, out, json),
     }
 }
 
 /// What [`sk_core::plugins::check`] found, printed; None when something is wrong.
-fn check(path: &Path) -> Option<(String, plugins::package::Files)> {
+fn check(path: &Path, quiet: bool) -> Option<(Manifest, plugins::package::Files)> {
     let (found, problems) = plugins::check(path, &Host::new(env!("CARGO_PKG_VERSION")));
-    if let Some((m, content, files)) = &found {
+    if let Some((m, content, files)) = found.as_ref().filter(|_| !quiet) {
         let kind = match m.has_code() {
             true => tr!("带代码的插件"),
             false => tr!("扩展包"),
@@ -60,8 +63,10 @@ fn check(path: &Path) -> Option<(String, plugins::package::Files)> {
         ));
     }
     if problems.is_empty() {
-        print_line(&tr!("没有发现问题"));
-        return found.map(|(m, _, files)| (format!("{}-{}", m.id, m.version), files));
+        if !quiet {
+            print_line(&tr!("没有发现问题"));
+        }
+        return found.map(|(m, _, files)| (m, files));
     }
     for p in &problems {
         eprint_line(&format!("✗ {p}"));
@@ -69,17 +74,24 @@ fn check(path: &Path) -> Option<(String, plugins::package::Files)> {
     None
 }
 
-fn pack(path: &Path, out: Option<PathBuf>) -> i32 {
-    let Some((name, files)) = check(path) else {
+fn pack(path: &Path, out: Option<PathBuf>, json: bool) -> i32 {
+    let Some((m, files)) = check(path, json) else {
         return 1;
     };
-    let name = format!("{name}.skplugin");
+    let name = format!("{}-{}.skplugin", m.id, m.version);
     let to = match out {
         Some(o) if o.is_dir() => o.join(name),
         Some(o) => o,
         None => PathBuf::from(name),
     };
-    match std::fs::write(&to, plugins::pack(&files)) {
+    let bytes = plugins::pack(&files);
+    match std::fs::write(&to, &bytes) {
+        Ok(()) if json => {
+            let mut facts = plugins::catalog::facts(&m, &files, &bytes);
+            facts["release"]["path"] = to.display().to_string().into();
+            print_line(&facts.to_string());
+            0
+        }
         Ok(()) => {
             print_line(&tr!("写好了 {path}", path = to.display().to_string()));
             0

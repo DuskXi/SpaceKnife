@@ -160,8 +160,12 @@ async function start(work, { clicks, leak } = {}) {
 
 async function stop(app) {
   const mine = tree(await processes(), app.child.pid);
+  const before = app.exit;
   await app.backend?.call("app.shutdown").catch(() => {});
   app.backend?.ws.close();
+  for (const end = Date.now() + 4000; app.exit === null && Date.now() < end; ) await sleep(100);
+  // 自己崩了，不管是跑着的时候还是退出的时候
+  if (["SIGTRAP", "SIGSEGV", "SIGABRT", "SIGBUS", "SIGILL"].includes(app.exit)) wrong(`程序${before === null ? "退出的时候" : ""}崩了（${app.exit}）：${app.lines.slice(-6).join(" / ")}`);
   app.child.kill();
   for (const end = Date.now() + 5000; app.exit === null && Date.now() < end; ) await sleep(100);
   for (const p of mine) try { process.kill(p.pid, "SIGKILL"); } catch {}
@@ -863,6 +867,32 @@ async function hover(app, work) {
     if (want(r) && (await says()).includes("接口测试")) fine(`hover：${name}亮了（${JSON.stringify(r)}，${await says()}）`);
     else wrong(`hover：${name}没有亮对（${JSON.stringify(r)}，${await says()}）`);
   }
+  // 正在看哪里：由插件调的工具得出，忙着的时候一直描着，忙完就灭；指着图表时让开
+  const marks = () => main.evaluate(`JSON.stringify([[...document.querySelectorAll(".look-mark")].map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round); }), document.querySelector(".look-tag")?.textContent ?? "", document.querySelector(".status-look")?.textContent ?? "", getComputedStyle(document.querySelectorAll(".mark-veil")[1]).opacity])`).then(JSON.parse);
+  const look = (path) => page.evaluate(`sk.tools.list && sk.tools.call("list_scans").then((r) => sk.tools.call("list_children", { scan_id: r.scans[0].scan_id, path: ${JSON.stringify(path)} })).then(() => 1, String)`);
+  await ask(null);
+  await page.evaluate(`(sk.busy.set({ text: "想", show: "icon" }), 1)`);
+  await look(at("视频"));
+  await sleep(1500);
+  out.look = await marks();
+  await shot("正在看");
+  if (out.look[0].length === 1 && out.look[0][0][2] > 200 && out.look[1].includes("接口测试") && out.look[2].includes("视频") && out.look[3] === "0") fine(`hover：正在看的文件夹描了出来，别处没有压暗（${out.look[1]}；${out.look[2]}）`);
+  else wrong(`hover：正在看的没有描对（${JSON.stringify(out.look)}）`);
+  await look(join(tree, "缓存", "旧"));
+  await sleep(1500);
+  const deeper = await marks();
+  if (deeper[0].length === 1 && deeper[1].includes("里面") && deeper[2].includes("旧")) fine(`hover：换到下一处，上一处就灭了（${deeper[1]}）`);
+  else wrong(`hover：换一处以后不对（${JSON.stringify(deeper)}）`);
+  await ask({ class_id: "image" });
+  await sleep(500);
+  if (!(await marks())[0].length) fine("hover：指着图表时，正在看的让开");
+  else wrong("hover：指着图表时，正在看的还描着");
+  await ask(null);
+  await page.evaluate(`(sk.busy.done(), 1)`);
+  await sleep(2000);
+  const over = await marks();
+  if (!over[0].length && !over[2]) fine("hover：忙完了，描的和状态栏都没了");
+  else wrong(`hover：忙完了还在（${JSON.stringify(over)}）`);
   await move(400, 400);
   await sleep(200);
   const inside = await ask({ paths: [at("视频")] });

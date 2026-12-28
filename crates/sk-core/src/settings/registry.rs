@@ -399,6 +399,10 @@ pub(crate) fn registry() -> Vec<Spec> {
         Spec::new("general.filter_syntax", C::General, "过滤", "过滤框的语法", "新视图和命令面板里的过滤按哪种语法写。点过滤框左边的图标可以随时换，这里跟着改；已经写好的过滤不受影响", Segmented, s("skf"))
             .opts(&[("skf", "SpaceSniffer 式"), ("everything", "Everything 式")])
             .syn(&["filter", "search", "syntax", "everything", "spacesniffer", "query"]),
+        // ------------------------------------------------------------ 插件 · 正在看哪里
+        Spec::new("plugins.show_looking", C::Plugins, "插件", "标出插件正在看的文件夹", "AI 助手这类插件查一个文件夹时，在图上描出那一块，查完就灭；状态栏也写着在看哪里", Switch, b(true))
+            .depends("plugins.enabled")
+            .syn(&["plugin", "ai", "focus", "looking", "highlight", "高亮", "焦点", "助手"]),
         // ------------------------------------------------------------ 文件类别 · 项目
         Spec::new("classes.projects", C::Classes, "项目文件夹", "项目文件夹里的文件算什么", "项目是带着 .git、Cargo.toml、package.json 这类标志的文件夹。影响颜色、类别统计和 :class: 过滤", Segmented, s("files_and_output"))
             .opts(&[
