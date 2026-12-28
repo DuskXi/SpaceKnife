@@ -1,0 +1,116 @@
+// 审查用的架子：插件真的页面（web/）和真的接口脚本（v1.js）放进没有窗口的浏览器，查询走真的
+// spaceknife-cli。只有外壳的那一半是这里替的：删除篮照 crates/sk-core/src/ops/basket.rs 的规则
+// 记在内存里，什么都删不了；存文件只记下内容。
+// 用哪个浏览器：环境变量 SK_TEST_BROWSER，没有就找本机的 Edge、Chrome。
+
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import http from "node:http";
+import { extname, join, resolve } from "node:path";
+
+const ROOT = resolve(import.meta.dirname, "../../..");
+const WEB = join(ROOT, "plugins/spaceknife.dev-cleanup/web");
+const SDK = join(ROOT, "crates/sk-core/src/plugins/page");
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
+export const findBrowser = () =>
+  [process.env.SK_TEST_BROWSER, "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Google/Chrome/Application/chrome.exe", "/usr/bin/chromium", "/usr/bin/google-chrome"].find((p) => p && existsSync(p));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** @param o `tools`：startTools()；`scan`：现在打开的扫描；`change(name, args, answer)`：改动某次答复
+ *  @returns 页面：`eval`、`until`、`basket`、`saved`、`context` */
+export async function openPage({ tools, scan, home, language = "zh-CN", change = async (_n, _a, answer) => answer() }) {
+  const site = http.createServer((q, a) => {
+    const path = new URL(q.url, "http://x").pathname;
+    const file = path.startsWith("/_sk/") ? join(SDK, path.slice(5)) : join(WEB, path === "/" ? "index.html" : path);
+    if (!existsSync(file)) return void a.writeHead(404).end();
+    a.writeHead(200, { "content-type": `${TYPES[extname(file)] ?? "text/plain"}; charset=utf-8` }).end(readFileSync(file));
+  });
+  await new Promise((r) => site.listen(0, "127.0.0.1", r));
+  const profile = join(home, "browser");
+  rmSync(profile, { recursive: true, force: true });
+  mkdirSync(profile, { recursive: true });
+  const browser = spawn(findBrowser(), ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--window-size=1000,900", "about:blank"], { stdio: "ignore" });
+  const gone = new Promise((r) => browser.once("exit", r));
+  const portFile = join(profile, "DevToolsActivePort");
+  for (let i = 0; !existsSync(portFile) && i < 200; i++) await sleep(50);
+  await sleep(100);
+  const port = readFileSync(portFile, "utf8").split("\n")[0];
+  const target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === "page");
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((ok, no) => ((ws.onopen = ok), (ws.onerror = no)));
+  let n = 0;
+  const pending = new Map();
+  const cdp = (method, params = {}) => new Promise((ok, no) => (pending.set(++n, (m) => (m.error ? no(new Error(m.error.message)) : ok(m.result))), ws.send(JSON.stringify({ id: n, method, params }))));
+
+  const page = { basket: [], saved: [], errors: [], context: { language, theme: "light", scan: { scan_id: scan.scan_id, folder: null, selected: null } } };
+  const covers = (above, path) => path === above || path.startsWith(`${above}\\`) || path.startsWith(`${above}/`);
+  /** 和 Basket::add_for 一样：上级已经在里面的并进去（merged）；下面有用户放的就拒绝。前三样是个数。 */
+  const stage = ({ paths }) => {
+    const out = { added: 0, merged: 0, already_covered: 0, refused: [] };
+    for (const path of paths) {
+      const into = page.basket.find((b) => b.kind !== "group" && covers(b.path, path));
+      if (into) out.merged++;
+      else if (page.basket.some((b) => !b.mine && covers(path, b.path))) out.refused.push({ path, reason: "里面有用户放的" });
+      else page.basket.push({ path, kind: "dir", mine: true }), out.added++;
+    }
+    return { ...out, basket: { items: page.basket } };
+  };
+  const own = {
+    deletion_basket: () => ({ items: page.basket }),
+    stage_for_deletion: stage,
+    unstage_own: () => {
+      const taken_out = page.basket.filter((b) => b.mine).map((b) => b.path);
+      page.basket = page.basket.filter((b) => !b.mine);
+      return { taken_out, basket: { items: page.basket } };
+    },
+  };
+  let text = "";
+  const answer = async ({ call, args }) => {
+    if (call === "context") return page.context;
+    if (call === "settings.get") return {};
+    if (call === "tools.call") return change(args.name, args.args, async () => (own[args.name] ? own[args.name](args.args) : tools.call(args.name, args.args)));
+    if (call === "files.part") return void (text += args.text) ?? {};
+    if (call === "files.save") return page.saved.push({ name: args.name, text }), (text = ""), { saved: true };
+    return {};
+  };
+  const tell = (m) => cdp("Runtime.evaluate", { expression: `window.__tell(${JSON.stringify(m)})` }).catch(() => {});
+  ws.onmessage = async (e) => {
+    const m = JSON.parse(e.data);
+    if (m.id) return pending.get(m.id)?.(m), void pending.delete(m.id);
+    if (m.method === "Runtime.exceptionThrown") page.errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
+    if (m.method !== "Runtime.bindingCalled") return;
+    const c = JSON.parse(m.params.payload);
+    if (!c.call) return;
+    try {
+      await tell({ id: c.id, ok: (await answer(c)) ?? {} });
+    } catch (x) {
+      await tell({ id: c.id, error: { code: x.code ?? "FAILED", message: x.message } });
+    }
+  };
+  await cdp("Runtime.enable");
+  await cdp("Page.enable");
+  await cdp("Runtime.addBinding", { name: "__post" });
+  await cdp("Page.addScriptToEvaluateOnNewDocument", { source: `{ let f = () => {}; window.__tell = (m) => f(m); window.__sk = { post: (m) => window.__post(JSON.stringify(m)), listen: (g) => { f = g; } }; }` });
+  await cdp("Page.navigate", { url: `http://127.0.0.1:${site.address().port}/` });
+  page.eval = async (expression) => {
+    const r = await cdp("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+    return r.result.value;
+  };
+  page.until = async (expression, seconds = 20) => {
+    for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(50)) if (await page.eval(expression).catch(() => false)) return;
+    throw new Error(`等不到：${expression}\n${await page.eval("document.body?.innerText").catch(() => "")}`);
+  };
+  page.ready = () => page.until(`document.body.innerText.includes("没有读文件内容") && !document.querySelector(".status").textContent`, 45);
+  page.press = (words) => page.eval(`(() => { const b = [...document.querySelectorAll("button")].find((e) => e.getClientRects().length && e.innerText.trim().startsWith(${JSON.stringify(words)})); if (!b || b.disabled) return false; b.click(); return true; })()`);
+  page.tell = (event, data) => tell({ event, data });
+  page.shot = async () => Buffer.from((await cdp("Page.captureScreenshot", { format: "png" })).data, "base64");
+  page.close = async () => {
+    await cdp("Browser.close").catch(() => {});
+    ws.close();
+    await Promise.race([gone, sleep(5000)]);
+    if (browser.exitCode === null) browser.kill();
+    site.close();
+  };
+  return page;
+}

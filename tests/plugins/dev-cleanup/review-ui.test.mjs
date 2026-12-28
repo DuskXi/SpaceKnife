@@ -1,0 +1,139 @@
+// 「开发者清理」插件的独立审查，界面上的（review.test.mjs 的另一半）：真的页面在没有窗口的浏览器里，
+// 查询走真的扫描引擎，删除篮是模拟的（review-page.mjs），什么都不会真的删。
+//   node --test tests/plugins/dev-cleanup/review-ui.test.mjs
+// 没有浏览器就跳过；用哪个见 review-page.mjs。
+
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+
+import { findBrowser, openPage } from "./review-page.mjs";
+import { startTools } from "./tools.mjs";
+import { workFolder, writer } from "./tree.mjs";
+
+const BIG = 1_200_000;
+const skip = !findBrowser() && "没有浏览器";
+const ODD = ["a & !b; (c) #1", "x'y%20[z]", "App", "App2", "多字节 é \u202egnp", `long${"x".repeat(150)}`];
+let work, disk, tools, few, many, odd;
+const pages = [];
+let opened = 0;
+const open = async (o) => {
+  const page = await openPage({ tools, scan: few, home: join(work.dir, `b${++opened}`), ...o });
+  pages.push(page);
+  await page.ready();
+  return page;
+};
+let slow; // 205 个项目的那一页
+const foot = (page) => page.eval(`document.querySelector(".foot").innerText`);
+/** 一个项目的那一行，展开。 */
+const row = (name) => `(() => { const r = [...document.querySelectorAll(".project")].find((e) => e.querySelector(".name").innerText === ${JSON.stringify(name)}); const h = r.querySelector(".head"); if (h.getAttribute("aria-expanded") !== "true") h.click(); return r; })()`;
+const later = (ms) => new Promise((r) => setTimeout(r, ms));
+
+before(async () => {
+  if (skip) return;
+  work = workFolder();
+  disk = join(work.dir, "disk");
+  const f = writer(disk);
+  for (let i = 0; i < 205; i++) {
+    f(`many/app${i}/Cargo.toml`, 10, 201);
+    f(`many/app${i}/target/CACHEDIR.TAG`, 10, 201);
+    f(`many/app${i}/target/debug/a.rlib`, BIG, 201);
+  }
+  for (const name of ["data", "tool"]) {
+    f(`few/${name}/Cargo.toml`, 10, 201);
+    f(`few/${name}/笔记.txt`, 10, 201);
+    f(`few/${name}/target/CACHEDIR.TAG`, 10, 201);
+    f(`few/${name}/target/debug/a.rlib`, BIG, 201);
+  }
+  // 名字里有查询和选择器用的字符、大小写只差一点、很长
+  for (const name of ODD) {
+    f(`odd/${name}/Cargo.toml`, 10, 201);
+    f(`odd/${name}/target/CACHEDIR.TAG`, 10, 201);
+    f(`odd/${name}/target/debug/a.rlib`, BIG + name.length * 5000, 201);
+  }
+  tools = await startTools(join(work.dir, "home"));
+  const scan = async (folder) => {
+    const { scan_id } = await tools.call("scan", { paths: [join(disk, folder)] });
+    return (await tools.call("list_scans")).scans.find((s) => s.scan_id === scan_id);
+  };
+  [few, many, odd] = [await scan("few"), await scan("many"), await scan("odd")];
+  // 一秒最多约 30 次调用，这一页要十几秒：先在后面载入，别的测试接着跑，最后才用它
+  slow = open({ scan: many });
+  slow.catch(() => {});
+});
+after(async () => {
+  for (const p of pages) await p.close();
+  await tools?.stop();
+  work?.remove();
+});
+
+test("DC-12 快照里的「多久没动」，不能把拍快照以后的时间也算进去", { skip }, async () => {
+  // 200 天前拍的快照，那时候每个项目都是前一天刚改过。答复里没有拍的时间，只有文件在哪
+  const page = await open({ change: async (name, _args, answer) => {
+    const r = await answer();
+    return name === "list_scans" ? { scans: r.scans.map((s) => ({ ...s, source: "snapshot", method: "snapshot", snapshot: join(work.dir, "x.sks") })) } : r;
+  } });
+  const button = await page.eval(`[...document.querySelectorAll(".intro button")].map((b) => b.innerText + (b.disabled ? "（不能按）" : "")).join()`);
+  assert.ok(/（0 项）|不能按/.test(button) || button === "", button);
+});
+
+test("DC-13 用户放的是一组小文件，不能说整个文件夹都在删除篮里", { skip }, async () => {
+  const page = await open();
+  page.basket = [{ path: join(disk, "few", "data"), kind: "group", files: 1, mine: false }];
+  await page.eval(`dispatchEvent(new Event("focus"))`);
+  await later(400);
+  assert.equal(await page.eval(`${row("data")}.querySelector("[data-path]").disabled`), false, "target 不在那一组里，却锁着、写着已经在删除篮里");
+});
+
+test("DC-14 放进去几项，说的是实话", { skip }, async () => {
+  const page = await open();
+  await page.eval(`${row("tool")}.querySelector("[data-path]").click()`);
+  // 勾上以后，用户在主窗口把它的上级放进了删除篮，焦点还没有回来
+  page.basket = [{ path: join(disk, "few", "tool"), kind: "dir", mine: false }];
+  await page.press("放进删除篮");
+  await page.until(`document.querySelector(".news").innerText.trim() !== ""`);
+  assert.doesNotMatch(await page.eval(`document.querySelector(".news").innerText`), /放进删除篮 1 项/, "它已经在用户放的里面，这次一项也没有放");
+});
+
+test("DC-17 不担保：合计那一行不说得比知道的更满", { skip }, async () => {
+  const page = await open();
+  assert.match(await page.eval(`document.querySelector(".sum").innerText`), /一般|多半|通常|可能|应该/, "插件读不到文件内容，只凭名字和位置认");
+});
+
+test("换排序、换筛选、重画以后，放进去的就是勾着的那几项；取出的也是", { skip }, async () => {
+  const page = await open({ scan: odd });
+  const pickUp = (label, value) => page.eval(`(() => { const s = [...document.querySelectorAll(".pick")].find((e) => e.firstChild.textContent === ${JSON.stringify(label)}).querySelector("select"); s.value = ${JSON.stringify(value)}; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+  assert.equal(await page.eval(`document.querySelectorAll(".project").length`), ODD.length);
+  const wanted = ODD.filter((_, i) => i !== 3).map((n) => join(disk, "odd", n, "target")).sort();
+  // 前一半先勾，换了排序和筛选再勾后一半
+  const tick = (path) => page.eval(`(() => { document.querySelectorAll('.head[aria-expanded="false"]').forEach((h) => h.click()); const b = [...document.querySelectorAll("[data-path]")].find((e) => e.dataset.path === ${JSON.stringify(path)}); b.click(); return b.checked; })()`);
+  for (const path of wanted.slice(0, 3)) assert.equal(await tick(path), true, path);
+  await pickUp("排序", "name");
+  await pickUp("没动多久", "180");
+  for (const path of wanted.slice(3)) assert.equal(await tick(path), true, path);
+  await pickUp("排序", "idle");
+  await pickUp("没动多久", "0");
+  const ticked = await page.eval(`[...document.querySelectorAll("[data-path]")].filter((e) => e.checked).map((e) => e.dataset.path).sort()`);
+  assert.deepEqual(ticked, wanted);
+  await page.press("放进删除篮");
+  await page.until(`document.querySelector(".news").innerText.includes("放进删除篮 5 项")`);
+  assert.deepEqual(page.basket.map((b) => b.path).sort(), wanted);
+  page.basket.push({ path: join(disk, "odd", "App2", "target"), kind: "dir", mine: false });
+  await page.press("全部取出");
+  await page.until(`document.querySelector(".news").innerText.includes("取出了 5 项")`);
+  assert.deepEqual(page.basket.map((b) => b.path), [join(disk, "odd", "App2", "target")], "用户自己放的还在");
+});
+
+test("DC-11 快捷按钮勾上了列表里还没画出来的，要写明有多少看不见；DC-20 超过 200 项时有办法先放一部分", { skip }, async (t) => {
+  const page = await slow;
+  const drawn = await page.eval(`document.querySelectorAll(".project").length`);
+  assert.equal(await page.press("选中半年没动的"), true);
+  const said = await foot(page);
+  const n = Number(/选了 (\d+) 项/.exec(said)[1]);
+  await t.test("DC-11", () => assert.ok(n <= drawn || /看不见|没有显示|还没显示/.test(said), `勾了 ${n} 项，画出来 ${drawn} 个，下面没有说：${said}`));
+  await t.test("DC-20", async () => assert.ok(await page.eval(`[...document.querySelectorAll(".foot button.primary")].some((b) => !b.disabled)`), said));
+});
+
+test("页面自己没有出过错", { skip }, () => {
+  assert.deepEqual(pages.flatMap((p) => p.errors), []);
+});

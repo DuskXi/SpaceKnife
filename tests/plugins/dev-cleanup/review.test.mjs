@@ -1,0 +1,282 @@
+// 「开发者清理」插件的独立审查：每一条发现一个测试，名字以编号开头（docs/plugin-dev-cleanup-review.md）。
+//   node --test tests/plugins/dev-cleanup/review.test.mjs
+// 没改好的现在会失败。写的是该有的结果，不管用什么办法做到。要先编出 spaceknife-cli（见 tools.mjs）。
+// 和 core.test.mjs 一样不能把 SK_TEST_WORK 放在系统的临时文件夹里。界面上的在 review-ui.test.mjs。
+
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+
+import { startTools } from "./tools.mjs";
+import { workFolder, writer } from "./tree.mjs";
+
+const WEB = "../../../plugins/spaceknife.dev-cleanup/web";
+const { look } = await import(`${WEB}/core/look.js`);
+const { holds, recognise } = await import(`${WEB}/core/recognise.js`);
+const { KINDS } = await import(`${WEB}/core/kinds.js`);
+const { choose, isIdle, NO_FILTER, DAY } = await import(`${WEB}/core/choose.js`);
+const { listAsCsv } = await import(`${WEB}/core/csv.js`);
+const { visible } = await import(`${WEB}/ui/dom.js`);
+const { nameOf, parentOf } = await import(`${WEB}/core/paths.js`);
+
+const BIG = 1_200_000;
+const HALF_A_YEAR = 180;
+
+function makeTree(disk) {
+  const f = writer(disk);
+  const big = (path, days = 0) => f(path, BIG, days);
+  const git = (at, days = 300) => f(`${at}/.git/HEAD`, 10, days);
+
+  // DC-01　python -m venv . 建在自己的文件夹里：代码和数据就在旁边，没有 requirements.txt 这类标志
+  git("lab");
+  f("lab/analysis/pyvenv.cfg", 10, 300);
+  f("lab/analysis/Scripts/python.exe", 10, 300);
+  big("lab/analysis/Lib/site-packages/numpy/x.pyd", 300);
+  f("lab/analysis/main.py", 5000, 300);
+  big("lab/analysis/measurements/2025.csv", 300);
+
+  // DC-02　旁边有工程文件，里面却没有一样是工具生成的
+  f("web/Site.csproj", 10, 300);
+  big("web/bin/VendorSdk.dll", 300); // 手放进去引用的，没有 Debug、Release
+  f("game/build.gradle", 10, 300); // 输出改到了别处，build 是手写的
+  f("game/build/README.md", 10, 300);
+  big("game/build/art/logo.psd", 300);
+  f("tool/Cargo.toml", 10, 300); // CARGO_TARGET_DIR 指到别处，target 是自己的
+  big("tool/target/photos/1.jpg", 300);
+  // 对照：真的产物照样要认出来
+  f("real/Cargo.toml", 10, 300);
+  f("real/target/CACHEDIR.TAG", 10, 300);
+  big("real/target/debug/a.rlib", 300);
+  f("realnet/App.csproj", 10, 300);
+  big("realnet/bin/Debug/net9.0/App.dll", 300);
+
+  // DC-03　没有依赖清单：删了就不知道装过什么。pyenv 的环境就是这样
+  f("home/.pyenv/README.md", 10, 300);
+  git("home/.pyenv");
+  f("home/.pyenv/versions/myenv/pyvenv.cfg", 10, 300);
+  big("home/.pyenv/versions/myenv/lib/python3.12/site-packages/x.py", 300);
+
+  // DC-04　旁边就有 requirements.txt
+  f("listed/requirements.txt", 10, 300);
+  f("listed/main.py", 10, 300);
+  f("listed/.venv/pyvenv.cfg", 10, 300);
+  big("listed/.venv/Lib/x.py", 300);
+
+  // DC-05　源码 300 天没改，产物今天刚生成：刚解压、刚装好、天天在运行，都是这样
+  f("fresh/package.json", 10, 300);
+  f("fresh/package-lock.json", 10, 300);
+  f("fresh/index.js", 10, 300);
+  big("fresh/node_modules/x/x.js", 0);
+  big("fresh/.next/server.js", 0);
+
+  // DC-08　别的版本管理的工作副本放在产物里
+  f("sim/CMakeLists.txt", 10, 300);
+  f("sim/build/CMakeCache.txt", 10, 300);
+  big("sim/build/a.obj", 300);
+  f("sim/build/cases/.hg/hgrc", 10, 300);
+  big("sim/build/cases/run1.dat", 300);
+  f("sim2/CMakeLists.txt", 10, 300);
+  f("sim2/build/CMakeCache.txt", 10, 300);
+  big("sim2/build/a.obj", 300);
+  f("sim2/build/cases/.svn/wc.db", 10, 300);
+
+  // ……或者一个还没有用 git 的项目
+  f("svc/Cargo.toml", 10, 300);
+  f("svc/target/CACHEDIR.TAG", 10, 300);
+  big("svc/target/debug/a.rlib", 300);
+  f("svc/target/notes-app/package.json", 10, 300);
+  big("svc/target/notes-app/src/a.js", 300);
+
+  // DC-22　装好的编辑器扩展、程序插件自带的依赖（内置规则只写了 VS Code 和 Cursor）
+  for (const at of [".vscode-oss/extensions/ext", ".windsurf/extensions/ext", "AppData/Roaming/Elgato/StreamDeck/Plugins/a.sdPlugin", ".local/share/nvim/lazy/preview/app"]) {
+    f(`Users/lenny/${at}/package.json`, 10, 300);
+    big(`Users/lenny/${at}/node_modules/x/x.js`, 300);
+  }
+
+  // DC-23　一个文件夹里直接有 4000 个以上的项，项目标志排在后面
+  f("huge/build.gradle", 10, 300);
+  for (let i = 0; i < 4100; i++) f(`huge/build/a${i}.txt`, 1, 300);
+  f("huge/build/package.json", 10, 300);
+  big("huge/build/z.bin", 300);
+
+  // DC-09　名字重复的路径：项目叫 app，src/app/target 是今天写的源码
+  f("app/Cargo.toml", 10, 300);
+  f("app/target/CACHEDIR.TAG", 10, 300);
+  big("app/target/a.rlib", 300);
+  f("app/src/app/target/new.rs", 10, 0);
+
+  // DC-06　一个仓库里 300 天没动的包，仓库今天还在改
+  git("mono", 0);
+  f("mono/package.json", 10, 0);
+  f("mono/packages/a/package.json", 10, 300);
+  big("mono/packages/a/node_modules/x/x.js", 300);
+
+  // DC-07　读不到的文件夹
+  f("closed/Cargo.toml", 10, 300);
+  f("closed/target/CACHEDIR.TAG", 10, 300);
+  big("closed/target/a.rlib", 300);
+  f("closed/src/.keep", 10, 300);
+}
+
+let work, disk, tools, scan, result;
+const rel = (path) => path.slice(disk.length + 1).replaceAll("\\", "/");
+const sure = (path, r = result) => r.projects.flatMap((p) => p.items).find((i) => rel(i.path) === path);
+const unsure = (path, r = result) => r.unsure.find((i) => rel(i.path) === path);
+const project = (name, r = result) => r.projects.find((p) => rel(p.path) === name);
+
+before(async () => {
+  work = workFolder();
+  disk = join(work.dir, "disk");
+  makeTree(disk);
+  tools = await startTools(join(work.dir, "home"));
+  const { scan_id } = await tools.call("scan", { paths: [disk] });
+  scan = (await tools.call("list_scans")).scans.find((s) => s.scan_id === scan_id);
+  result = await look({ tools, scan });
+  await result.dates(() => {});
+});
+after(async () => {
+  await tools?.stop();
+  work?.remove();
+});
+
+// -------------------------------------------------------------------- 认错
+
+test("DC-01 虚拟环境里混着自己的代码和数据，不能算能重新生成的", () => {
+  assert.equal(sure("lab/analysis"), undefined, "main.py 和 measurements 在里面，却列成了能重新生成的");
+});
+
+test("DC-02 只有旁边的工程文件作证、里面看不出是产物的，不能算认出来了", () => {
+  assert.ok(sure("real/target"), "对照：真的 target 要认出来");
+  assert.ok(sure("realnet/bin"), "对照：真的 bin 要认出来");
+  for (const path of ["web/bin", "game/build", "tool/target"]) assert.equal(sure(path), undefined, `${path} 里没有一样是工具生成的`);
+});
+
+test("DC-03 没有依赖清单的虚拟环境，不能一边说能重新生成一边说查不到装过什么", () => {
+  assert.equal(sure("home/.pyenv/versions/myenv"), undefined);
+});
+
+test("DC-04 旁边有 requirements.txt，就不能说没有依赖清单", () => {
+  assert.ok(holds(new Map([["requirements.txt", {}]]), "requirements*.txt"), "* 也要能是空的");
+  assert.ok(!holds(new Map([[".sln", {}]]), "*.sln"), "*.sln 仍然要有名字");
+  assert.deepEqual((sure("listed/.venv") ?? unsure("listed/.venv")).notes, []);
+});
+
+test("DC-08 里面有 Mercurial、Subversion 的工作副本，和 git 仓库一样提醒", () => {
+  assert.equal(sure("sim/build"), undefined, "里面有 .hg");
+  assert.equal(sure("sim2/build"), undefined, "里面有 .svn");
+});
+
+test("DC-08 里面直接放着一个没有用 git 的项目，也要提醒", () => {
+  assert.equal(sure("svc/target"), undefined, "notes-app 有自己的 package.json 和 src");
+});
+
+test("DC-22 装好的扩展、插件自带的依赖，不是用户在开发的项目", () => {
+  const all = result.projects.flatMap((p) => p.items.map((i) => rel(i.path))).filter((p) => p.startsWith("Users/"));
+  assert.deepEqual(all, []);
+});
+
+test("DC-23 只看了前 4000 项的文件夹，不能当成看全了", () => {
+  assert.ok(!sure("huge/build") || result.cut, "build 里的 package.json 没有看到，页面也不会说没看全");
+});
+
+test("DC-10 区分大小写的系统上，Bin 不是 bin，Obj 不是 obj", async () => {
+  const m = (...names) => new Map(names.map((n) => [n.toLowerCase(), { name: n }]));
+  const list = async (path) => (path === "/home/lenny/net" ? m("App.csproj", "Bin", "Obj") : m("车.obj"));
+  for (const path of ["/home/lenny/net/Bin", "/home/lenny/net/Obj"]) assert.ok(!(await recognise(path, list))?.kind, path);
+});
+
+// -------------------------------------------------------------------- 多久没动
+
+test("DC-05 产物今天刚写过的项目，不能算半年没动", () => {
+  assert.equal(isIdle(project("fresh"), HALF_A_YEAR), false);
+});
+
+test("DC-06 停在查日期的中间：所在仓库还没查到的，不能先算很久没动", async () => {
+  // 项目自己的日期答了以后，用户按了停止；main.js 的 readDates 接着把没有的补成 null
+  const stop = new AbortController();
+  let armed = false;
+  let asked = 0;
+  const halted = { call: async (name, args, o) => {
+    if (armed && args.sort === "modified" && ++asked === 2) stop.abort(new Error("停"));
+    o?.signal?.throwIfAborted();
+    return tools.call(name, args, o);
+  } };
+  const r = await look({ tools: halted, scan, under: join(disk, "mono"), signal: stop.signal });
+  armed = true;
+  await assert.rejects(r.dates(() => {}), /停/);
+  for (const p of r.projects) p.changed ??= null;
+  assert.equal(isIdle(project("mono/packages/a", r), HALF_A_YEAR), false, "仓库今天还在改，只是没有查到");
+});
+
+test("DC-07 项目里有读不到的文件夹：日期不能当真", async () => {
+  // Linux 上真的读不到时，列表里就带着这个标记（见报告）；Windows 上用管理员身份跑测试时造不出来
+  const flagged = { call: async (name, args, o) => {
+    const r = await tools.call(name, args, o);
+    if (name !== "list_children" || args.path !== join(disk, "closed")) return r;
+    return { ...r, items: r.items.map((i) => (i.name === "src" ? { ...i, flags: ["access_denied"] } : i)) };
+  } };
+  const r = await look({ tools: flagged, scan: { ...scan, unreadable_folders: 1 }, under: join(disk, "closed") });
+  await r.dates(() => {});
+  assert.equal(isIdle(project("closed", r), HALF_A_YEAR), false);
+});
+
+test("DC-09 路径里名字重复时，不能把源码也排除掉", () => {
+  assert.equal(Math.round((Date.now() - project("app").changed) / DAY), 0, "src/app/target/new.rs 是今天写的");
+});
+
+// -------------------------------------------------------------------- 出错、显示、导出、文字
+
+/** 有一个文件夹取不到的后端：监控时刚被删掉的，或者 Linux 上名字里有反斜杠的。 */
+const broken = (path, count = () => {}) => ({ call: async (name, args, o) => {
+  count();
+  if (name === "list_children" && args.path === path) throw new Error("not in the scan");
+  return tools.call(name, args, o);
+} });
+
+test("DC-15 一个文件夹取不到，不连累别的项目", async () => {
+  const r = await look({ tools: broken(join(disk, "web")), scan }).catch((e) => assert.fail(`整个查找失败：${e.message}`));
+  assert.ok(sure("real/target", r));
+});
+
+test("DC-15 查找失败以后，不再在后台接着问", async () => {
+  let calls = 0;
+  const always = { call: async (name, args, o) => {
+    calls++;
+    if (name === "list_children" && calls > 6) throw new Error("not in the scan");
+    return tools.call(name, args, o);
+  } };
+  await look({ tools: always, scan }).catch(() => {});
+  const then = calls;
+  await new Promise((done) => setTimeout(done, 500));
+  assert.equal(calls, then, `又问了 ${calls - then} 次`);
+});
+
+test("DC-21 Linux、macOS 的名字里可以有换行和反斜杠，上级和名字不能算错", () => {
+  assert.equal(parentOf("/home/lenny/第一行\n第二行/target"), "/home/lenny/第一行\n第二行");
+  assert.equal(nameOf("/home/lenny/we\\ird"), "we\\ird");
+  assert.equal(parentOf("/home/lenny/we\\ird"), "/home/lenny");
+  assert.equal(parentOf("C:\\a\\b"), "C:\\a", "Windows 的照旧");
+});
+
+test("DC-16 会丢什么：各工具文档写明要留的、只有这里有的，都要说到", () => {
+  const lost = Object.fromEntries(KINDS.map((k) => [k.id, k.lost]));
+  assert.match(lost.gradle, /mapping|混淆|符号/, "R8 的 mapping.txt：每次构建都覆盖，已发布的版本要靠它看崩溃");
+  assert.match(lost.dart, /symbols|混淆|符号/, "--split-debug-info 的符号文件");
+  assert.match(lost.vs, /launch\.vs\.json|调试配置/, ".vs 里手写的 launch.vs.json、tasks.vs.json");
+  assert.match(lost.cmake, /数据|结果|日志/, "程序在 build 里运行时写的结果");
+  assert.match(lost.dotnet, /dll|库/i, "手工放进 bin 引用的 DLL");
+  for (const id of ["node", "venv", "vendor", "dotnet"]) assert.match(`${lost[id]}`, /正在|服务|网站/, `${id}：正在用它跑的程序、网站会停（Linux、macOS 上占用着也删得掉）`);
+  assert.doesNotMatch(lost.unreal, /^没有已知的/, "Intermediate/ProjectFiles 里有 .vcxproj.user 的调试设置");
+});
+
+test("DC-18 看不见的字都写出来，和程序自己的名单一致", () => {
+  // crates/sk-core/src/plugins/manifest.rs 的 invisible()
+  const hidden = [0x34f, 0x115f, 0x1160, 0x17b4, 0x180e, 0x200c, 0x200d, 0x3164, 0xfe0f, 0xffa0, 0xfff9, 0xe0041];
+  assert.deepEqual(hidden.filter((c) => visible(`a${String.fromCodePoint(c)}b`) === `a${String.fromCodePoint(c)}b`).map((c) => c.toString(16)), []);
+});
+
+test("DC-19 CSV：全角的符号、换行开头的也会被当成公式", () => {
+  const kind = KINDS[0];
+  const row = (name) => listAsCsv(choose([{ name, path: "C:\\x", changed: null, around: null, items: [{ path: "C:\\x\\node_modules", kind, size: 1, proof: {}, notes: [] }] }], NO_FILTER), []).split("\r\n")[1];
+  for (const name of ["＝1+2", "＋1", "－1", "＠SUM(1)", "\n=1+2"]) assert.match(row(name), /^"?'/, JSON.stringify(name));
+});
