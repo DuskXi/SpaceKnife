@@ -119,9 +119,9 @@ export const tokens = {
   "layout": {
     "filterMaxWidth": 420,
     "inspector": 320,
-    "inspectorMax": 640,
+    "inspectorMax": 1200,
     "inspectorMin": 280,
-    "mapMin": 360,
+    "mapMin": 320,
     "statusbar": 28,
     "tabHeight": 34,
     "titlebar": 40,
@@ -538,9 +538,9 @@ export const themes: Readonly<Record<ThemeName, Theme>> = {
     "layout": {
       "filterMaxWidth": 420,
       "inspector": 320,
-      "inspectorMax": 640,
+      "inspectorMax": 1200,
       "inspectorMin": 280,
-      "mapMin": 360,
+      "mapMin": 320,
       "statusbar": 28,
       "tabHeight": 34,
       "titlebar": 40,

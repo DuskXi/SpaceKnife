@@ -17,7 +17,7 @@
 //   reopen   A6：页面用 document.open() 清掉监听器以后，再拖文件进来，用各种办法取
 //   focus    A7：主界面正在输入时，插件抢不走焦点
 //   floats   主界面的浮层盖到插件上面时，视图藏起来，浮层关掉后回来
-//   cover    视图藏起来的时候，原处垫着它的静止画面；面板和标签页之间来回挪，页面还是那一个。要有主界面的调试口
+//   cover    视图藏起来的时候，原处垫着它的静止画面；左右栏、底部、整页来回挪，页面还是那一个。要有主界面的调试口
 // 主界面的应答时间：Tauri 的程序要带 `probe` 特性编译（src/probe.rs，只在测试里用），Electron 经它的
 // 远程调试口。Windows 本机要在隐藏桌面里跑（packaging/hidden-desktop.ps1），不弹到别人眼前。
 
@@ -447,16 +447,18 @@ const tests = {
     const before = app.backend.events.length;
     const wide = async () => (o.shell === "electron" ? (await target(app, "skplugin://")).evaluate("innerWidth") : null);
     const widths = [await wide()];
-    for (const label of ["在标签页里打开", "放到右侧的面板里", "在标签页里打开"]) {
-      if (!(await press(label))) wrong(`cover：没有「${label}」这个按钮`);
-      await sleep(700);
+    for (const label of ["整页", "右栏", "整页", "左栏", "底部"]) {
+      await press("放在哪");
+      await sleep(400);
+      if (!(await main.evaluate(`(() => { const b = [...document.querySelectorAll(".plugin-where [role=menuitemradio]")].find((x) => x.textContent.trim() === "${label}"); b?.click(); return !!b; })()`))) wrong(`cover：没有「${label}」这一项`);
+      await sleep(900);
       widths.push(await wide());
+      if (o.out) writeFileSync(join(o.out, `${o.shell}-${widths.length - 1}.png`), Buffer.from((await main.call("Page.captureScreenshot")).data, "base64"));
     }
-    if (o.out) writeFileSync(join(o.out, `${o.shell}-tab.png`), Buffer.from((await main.call("Page.captureScreenshot")).data, "base64"));
     const news = app.backend.events.slice(before).filter((m) => m.method === "plugin.view" && ["ready", "ended"].includes(m.params.news));
     if (news.length) wrong(`cover：挪来挪去，页面重新开了（${JSON.stringify(news.map((m) => m.params.news))}）`);
     else if (o.shell === "electron" && !(widths[1] > widths[0] && widths[2] === widths[0] && widths[3] === widths[1])) wrong(`cover：插件页面的宽度没有跟着变（${widths}）`);
-    else fine(`cover：面板和标签页之间来回挪，页面没有重新开${widths[0] ? `，宽度 ${widths.join(" → ")}` : ""}`);
+    else fine(`cover：左栏、右栏、底部、整页来回挪，页面没有重新开${widths[0] ? `，宽度 ${widths.join(" → ")}` : ""}`);
     return { seen, widths };
   },
 

@@ -27,7 +27,7 @@ beforeEach(async () => {
   });
   vi.spyOn(Image.prototype, "decode").mockResolvedValue(undefined);
   window.sk = { plugins: { picture: () => (shell.pictures++, new Promise((ok) => (shell.answer = ok))), place: (_: object, visible: boolean) => shell.placed.push(visible), focus: () => undefined } } as never;
-  set({ plugin: { id: "lenny.a", name: "A", icon: "", source: "file", opens: ["panel", "tab"], at: "panel", view: "v1", phase: "ready", message: "", hidden: false, advisories: [] } });
+  set({ plugin: { id: "lenny.a", name: "A", icon: "", source: "file", opens: ["right", "tab"], at: "right", width: 320, height: 280, view: "v1", phase: "ready", message: "", hidden: false, advisories: [] } });
   panel = mount(PluginPanel, { attachTo: document.body });
   await wait(50);
 });
@@ -78,7 +78,7 @@ describe("the place of a plugin's view", () => {
   });
 
   it("tells the rest of the window how much room is left", async () => {
-    const room = () => document.documentElement.style.getPropertyValue("--sk-plugin-room");
+    const room = () => document.documentElement.style.getPropertyValue("--sk-off-right");
     expect(room()).toBe(`${window.innerWidth - 890}px`);
     set({ plugin: { ...get().plugin!, hidden: true } });
     await nextTick();

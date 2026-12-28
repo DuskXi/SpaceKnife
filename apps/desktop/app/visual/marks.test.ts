@@ -214,7 +214,7 @@ describe("the note", () => {
     rim.rect(x, y, w, h);
     return { box: { x, y, w, h }, rim: rim.lines, ring: null };
   };
-  const room = (marks: NoteRoom["marks"], more: Partial<NoteRoom> = {}): NoteRoom => ({ w: 1000, h: 600, note: { w: 240, h: 90 }, marks, keep: [], panel: false, ...more });
+  const room = (marks: NoteRoom["marks"], more: Partial<NoteRoom> = {}): NoteRoom => ({ w: 1000, h: 600, note: { w: 240, h: 90 }, marks, keep: [], panel: null, ...more });
   const hits = (p: { x: number; y: number }, b: Box) => p.x < b.x + b.w && b.x < p.x + 240 && p.y < b.y + b.h && b.y < p.y + 90;
 
   it("stands beside the block with a short line, on none of the marks, inside the picture", () => {
@@ -258,7 +258,10 @@ describe("the note", () => {
   it("rather stands away from the plugin's panel, and where nothing is drawn", () => {
     const m = mark(520, 250, 200, 100);
     expect(placeNote(room([m]))!.x).toBeGreaterThan(720);
-    expect(placeNote(room([m], { panel: true }))!.x + 240).toBeLessThan(520);
+    expect(placeNote(room([m], { panel: "right" }))!.x + 240).toBeLessThan(520);
+    expect(placeNote(room([mark(300, 250, 200, 100)], { panel: "left" }))!.x).toBeGreaterThan(500);
+    const low = mark(400, 330, 560, 120);
+    expect(placeNote(room([low], { panel: "bottom" }))!.y).toBeLessThan(600 - 90 - 40);
     const free = placeNote(room([m], { drawn: (p) => p.y > 240 }))!;
     expect(free.y + 90).toBeLessThanOrEqual(250);
   });

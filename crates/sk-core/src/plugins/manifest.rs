@@ -136,21 +136,31 @@ pub struct Page {
     pub icon: String,
     /// where its page can be, the first unless the user chose another
     pub opens: Vec<Opens>,
+    /// how wide it would like its column (how high: its strip), pixels; 0 when it doesn't say
+    pub width: u32,
+    pub height: u32,
 }
 
 /// Where a plugin's page is shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Opens {
-    /// the column at the right
-    Panel,
+    /// a column beside the picture
+    Left,
+    Right,
+    /// a strip below it
+    Bottom,
     /// a tab of the window's main part
     Tab,
 }
 
 impl Opens {
+    pub const ALL: [Opens; 4] = [Opens::Right, Opens::Left, Opens::Bottom, Opens::Tab];
+
     pub const fn as_str(self) -> &'static str {
         match self {
-            Opens::Panel => "panel",
+            Opens::Left => "left",
+            Opens::Right => "right",
+            Opens::Bottom => "bottom",
             Opens::Tab => "tab",
         }
     }
@@ -421,6 +431,10 @@ struct RawPage {
     icon: String,
     #[serde(default)]
     opens: Vec<String>,
+    #[serde(default)]
+    width: i64,
+    #[serde(default)]
+    height: i64,
 }
 
 type RawI18n = BTreeMap<String, BTreeMap<String, String>>;
@@ -623,21 +637,28 @@ pub fn names_us(text: &str) -> bool {
     plain.contains("spaceknife")
 }
 
-/// Where the page can be: named once each, the column when nothing is said.
+/// Where the page can be: named once each, the right column when nothing is said. Either side does
+/// where one does: which is the user's choice.
 fn opens(c: &mut Checker, said: &[String]) -> Vec<Opens> {
     let mut out = Vec::new();
     for x in said {
-        let what = [Opens::Panel, Opens::Tab].into_iter();
-        match { what }.find(|o| o.as_str() == x) {
+        // (`panel`: what the right column was called before there was a left one)
+        let name = if x == "panel" { "right" } else { x };
+        match Opens::ALL.into_iter().find(|o| o.as_str() == name) {
             Some(o) if !out.contains(&o) => out.push(o),
             _ => c.add(tr!(
-                "page.opens 的 {what} 不认识，或者写了两次（panel、tab）",
+                "page.opens 的 {what} 不认识，或者写了两次（left、right、bottom、tab）",
                 what = x.as_str()
             )),
         }
     }
     if out.is_empty() {
-        out.push(Opens::Panel);
+        out.push(Opens::Right);
+    }
+    for (one, other) in [(Opens::Left, Opens::Right), (Opens::Right, Opens::Left)] {
+        if out.contains(&one) && !out.contains(&other) {
+            out.push(other);
+        }
     }
     out
 }
@@ -647,6 +668,20 @@ struct Checker {
 }
 
 impl Checker {
+    /// A length in pixels that may be left out.
+    fn side(&mut self, what: &str, n: i64, fits: std::ops::RangeInclusive<i64>) -> u32 {
+        if n != 0 && !fits.contains(&n) {
+            self.add(tr!(
+                "{what} 要在 {least} 到 {most} 之间",
+                what = what,
+                least = *fits.start(),
+                most = *fits.end()
+            ));
+            return 0;
+        }
+        n as u32
+    }
+
     fn add(&mut self, problem: String) {
         self.problems.push(problem);
     }
@@ -1141,6 +1176,8 @@ fn build(raw: RawManifest, files: &Files, c: &mut Checker) -> Manifest {
             c.file(files, "page.icon", &p.icon, &[".svg", ".png"])
         },
         opens: opens(c, &p.opens),
+        width: c.side("page.width", p.width, 280..=1200),
+        height: c.side("page.height", p.height, 120..=800),
     });
     if let Some(p) = &page
         && files.get(&p.icon).is_some_and(|b| b.len() > 64 << 10)

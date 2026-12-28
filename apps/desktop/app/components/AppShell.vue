@@ -35,6 +35,7 @@ import { visibleSurface } from "@/state/updates";
 
 const tab = useApp((s) => activeTab(s));
 const plugin = useApp((s) => s.plugin !== null);
+const below = useApp((s) => s.plugin?.at === "bottom");
 const conn = useApp((s) => s.conn);
 const message = useApp((s) => s.connMessage);
 const toastText = useApp((s) => s.toast);
@@ -59,7 +60,7 @@ onScopeDispose(() => {
   <div class="app" :inert="inert || undefined">
     <TitleBar />
     <Toolbar />
-    <div class="app-main">
+    <div :class="['app-main', { 'plugin-below': below }]">
       <ScanPage v-if="tab.kind === 'scan'" :tab="tab" />
       <SettingsPage v-else-if="tab.kind === 'settings'" />
       <HelpPage v-else-if="tab.kind === 'help'" />

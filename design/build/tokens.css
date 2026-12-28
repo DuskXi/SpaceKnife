@@ -66,9 +66,9 @@
   --sk-font-weight-semibold: 600;
   --sk-layout-filter-max-width: 420px;
   --sk-layout-inspector: 320px;
-  --sk-layout-inspector-max: 640px;
+  --sk-layout-inspector-max: 1200px;
   --sk-layout-inspector-min: 280px;
-  --sk-layout-map-min: 360px;
+  --sk-layout-map-min: 320px;
   --sk-layout-statusbar: 28px;
   --sk-layout-tab-height: 34px;
   --sk-layout-titlebar: 40px;

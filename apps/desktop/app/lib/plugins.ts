@@ -36,3 +36,6 @@ export function placeText(p: PluginPlace): string {
   const where = { title: t("标题栏"), start: t("开始页"), "scan-done": t("扫描完成时"), details: t("详情栏") }[p.place];
   return p.title ? t("{where}：「{title}」", { where, title: p.title }) : where;
 }
+
+/** Where a plugin's page is. */
+export const whereText = (at: PluginInfo["opens"][number]): string => ({ left: t("左栏"), right: t("右栏"), bottom: t("底部"), tab: t("整页") })[at];

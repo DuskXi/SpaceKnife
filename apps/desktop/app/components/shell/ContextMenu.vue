@@ -9,7 +9,7 @@ import Kbd from "@/components/ui/Kbd.vue";
 import { classHexNow } from "@/lib/classes";
 import { fmtInt, fmtSize } from "@/lib/format";
 import { inBrowser } from "@/lib/host";
-import { roomRight } from "@/lib/floats";
+import { room } from "@/lib/floats";
 import { t } from "@/lib/i18n";
 import type { IconName } from "@/lib/icons";
 import { folderOf, handOff, handable, notOpenable, revealLabel, textNamesIt } from "@/lib/reveal";
@@ -141,10 +141,11 @@ watch(
     let left = a ? a.x + a.w + 8 : m.x;
     let top = m.y;
     // (not over a plugin's page beside the picture: that would be hidden meanwhile)
-    const right = roomRight();
-    if (left + w > right - 4) left = a && a.x - w - 8 >= 4 ? a.x - w - 8 : a ? Math.max(4, right - w - 4) : Math.max(4, m.x - w);
-    flip.value = left + w + SUB_WIDE > right;
-    if (top + h > window.innerHeight - 4) top = Math.max(4, window.innerHeight - h - 4);
+    const ours = room();
+    const least = ours.left + 4;
+    if (left + w > ours.right - 4) left = a && a.x - w - 8 >= least ? a.x - w - 8 : a ? Math.max(least, ours.right - w - 4) : Math.max(least, m.x - w);
+    flip.value = left + w + SUB_WIDE > ours.right && left - SUB_WIDE > ours.left;
+    if (top + h > ours.bottom - 4) top = Math.max(4, ours.bottom - h - 4);
     pos.value = { left, top };
     el.focus({ preventScroll: true }); // arrows and Enter work at once (UI-W5-02/22)
   },

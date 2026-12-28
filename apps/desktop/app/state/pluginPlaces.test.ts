@@ -16,12 +16,12 @@ vi.mock("@/state/actions", async (actual) => ({
 }));
 
 // (before the actions: those import it too, and it is to have the ones above)
-import { choosePlugin, launchPlugin, makeView, movePlugin, onPluginView, openPlugin, pluginInSight, runPluginCommand, switchPlugin } from "./plugins";
+import { choosePlugin, closePlugin, launchPlugin, makeView, movePlugin, onPluginView, openPlugin, pluginInSight, putBeside, resizePlugin, runPluginCommand, switchPlugin } from "./plugins";
 import { closeTab, newStartTab } from "@/state/actions";
 import { activeTab, get, resetState, set } from "./store";
 
 const plugin = (id: string, p: Partial<PluginInfo> = {}) =>
-  ({ id, name: id, icon: "", source: { kind: "file" }, advisories: [], opens: ["panel", "tab"], code: true, enabled: true, state: "good", busy: false, commands: [], places: [], ...p }) as unknown as PluginInfo;
+  ({ id, name: id, icon: "", source: { kind: "file" }, advisories: [], opens: ["right", "tab"], width: 0, height: 0, code: true, enabled: true, state: "good", busy: false, commands: [], places: [], ...p }) as unknown as PluginInfo;
 const settle = () => new Promise((r) => setTimeout(r));
 const shell = { opened: [] as string[], closed: [] as string[] };
 const kinds = () => get().tabs.map((x) => x.kind);
@@ -52,7 +52,7 @@ describe("a plugin in a tab", () => {
     expect(kinds()).toEqual(["start"]);
     movePlugin("tab");
     expect([kinds(), activeTab().title, pluginInSight()]).toEqual([["start", "plugin"], "lenny.a", true]);
-    movePlugin("panel");
+    movePlugin("right");
     expect([kinds(), pluginInSight()]).toEqual([["start"], true]);
     movePlugin("tab");
     expect([shell.opened, shell.closed, get().plugin!.view]).toEqual([["lenny.a"], [], "v-lenny.a"]);
@@ -70,7 +70,7 @@ describe("a plugin in a tab", () => {
     expect([pluginInSight(), get().plugin!.phase]).toEqual([false, "ready"]);
     await launchPlugin("lenny.a");
     expect(get().active).toBe(own!.id);
-    movePlugin("panel"); // it doesn't do that
+    movePlugin("right"); // it doesn't do that
     expect(get().plugin!.at).toBe("tab");
   });
 
@@ -111,6 +111,39 @@ describe("a plugin in a tab", () => {
     await up(plugin("lenny.a", { opens: ["tab"] }));
     onPluginView({ view: "v-lenny.a", plugin: "lenny.a", news: "ended", detail: "closed" });
     expect([get().plugin, kinds()]).toEqual([null, ["start"]]);
+  });
+});
+
+describe("where the user has it", () => {
+  it("is of each plugin, with its size, and only where the plugin can be", async () => {
+    await up(plugin("lenny.a", { opens: ["left", "right", "tab"], width: 420 }));
+    expect([get().plugin!.at, get().plugin!.width, get().plugin!.height]).toEqual(["left", 420, 280]);
+    resizePlugin({ width: 700 }, true);
+    movePlugin("right");
+    movePlugin("bottom"); // it isn't made for that
+    expect(get().plugin!.at).toBe("right");
+    closePlugin();
+    openPlugin(plugin("lenny.b", { opens: ["left", "right", "tab"] }));
+    expect([get().plugin!.at, get().plugin!.width]).toEqual(["left", 320]);
+    openPlugin(plugin("lenny.a", { opens: ["left", "right", "tab"], width: 420 }));
+    expect([get().plugin!.at, get().plugin!.width]).toEqual(["right", 700]);
+    // a newer version that can't be there any more
+    closePlugin();
+    openPlugin(plugin("lenny.a", { opens: ["tab"] }));
+    expect(get().plugin!.at).toBe("tab");
+  });
+
+  it("comes out of its tab to where it was beside the picture", async () => {
+    await up(plugin("lenny.a", { opens: ["tab", "left", "right", "bottom"] }));
+    expect(putBeside()).toBe(true);
+    expect(get().plugin!.at).toBe("left");
+    movePlugin("bottom");
+    movePlugin("tab");
+    putBeside();
+    expect(get().plugin!.at).toBe("bottom");
+    closePlugin();
+    openPlugin(plugin("lenny.a", { opens: ["tab", "left", "right", "bottom"] })); // what was moved for a moment isn't what the user chose
+    expect(get().plugin!.at).toBe("tab");
   });
 });
 

@@ -165,6 +165,10 @@ impl Page {
 
     /// The next message about call `id`.
     async fn next(&mut self, id: u64) -> Value {
+        // (it may have come while another call was waited for)
+        if let Some(i) = self.events.iter().position(|m| m["id"] == id) {
+            return self.events.remove(i);
+        }
         loop {
             let text = tokio::time::timeout(Duration::from_secs(20), self.inbox.recv()).await;
             let mut m: Value =
@@ -1088,7 +1092,12 @@ async fn a_model_that_was_fooled() {
         (30, &json!(true))
     );
     assert!(q["folder"].as_str().unwrap().ends_with("Documents"), "{q}");
-    assert_eq!(q["folder_alloc"], q["alloc"]);
+    // (on Linux the folders themselves take something as well: they are in the one, not the other)
+    let (all, these) = (q["folder_alloc"].as_i64(), q["alloc"].as_i64());
+    assert!(
+        all >= these && all.unwrap() < these.unwrap() * 11 / 10,
+        "{q}"
+    );
 
     // the program looks at the disk again: what an older scan has is not what the user reads; and
     // the doubtful come first, however the model ordered them. A snapshot doesn't do at all

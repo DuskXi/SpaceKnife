@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "183383867f6a8a9d";
+export const SCHEMA_HASH = "2afa152295d374e4";
 
 export interface AgeCond {
   end: number;
@@ -1534,6 +1534,7 @@ export interface PluginInfo {
   enabled: boolean;
   endpoints: PluginEndpoint[];
   files: number;
+  height: number;
   /** Paths are given to it with the user's folder as `~` */
   hide_home: boolean;
   homepage: string;
@@ -1547,7 +1548,7 @@ export interface PluginInfo {
   name: string;
   notices: PluginNotice[];
   /** Where its page can be, the first unless the user chose another */
-  opens: ("panel" | "tab")[];
+  opens: ("left" | "right" | "bottom" | "tab")[];
   permissions: PluginPermission[];
   /** Where else it is offered */
   places: PluginPlace[];
@@ -1564,6 +1565,8 @@ export interface PluginInfo {
   /** None: not looked for since the start */
   update: PluginUpdate | null;
   version: string;
+  /** How wide it would like its column to be, and how high its strip; 0: it doesn't say */
+  width: number;
 }
 
 export interface PluginInspectParams {

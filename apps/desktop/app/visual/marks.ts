@@ -361,8 +361,8 @@ export interface NoteRoom {
   marks: Pick<Mark, "box" | "rim" | "ring">[];
   /** what else is not to be covered: the numbers, the filter's floater */
   keep: readonly Box[];
-  /** the plugin's panel is open at the right: rather not right beside it */
-  panel: boolean;
+  /** the side the plugin's own page is at: rather not right beside it */
+  panel: "left" | "right" | "bottom" | null;
   /** whether something is drawn at a point: rather where nothing is (none given: everywhere) */
   drawn?: (p: Pt) => boolean;
   /** where it is now: it stays there while that will do */
@@ -436,7 +436,7 @@ export function placeNote(room: NoteRoom): NotePlace | null {
     const near = marks.map((m) => nearest(m.rim, m.box, b));
     let sum = s.cost + near[0]!.d;
     if (!only) sum += near.reduce((t, n) => t + n.d, 0) / near.length;
-    if (room.panel && b.x + w > room.w - 40) sum += 30;
+    if (room.panel && { left: b.x, right: room.w - b.x - w, bottom: room.h - b.y - h }[room.panel] < 40) sum += 30;
     if (room.drawn) for (let i = 0; i <= 4; i++) for (let j = 0; j <= 2; j++) if (room.drawn({ x: b.x + (w * i) / 4, y: b.y + (h * j) / 2 })) sum += 5;
     return { b, p: near[0]!.p, d: Math.min(...near.map((n) => n.d)), cost: sum };
   };
