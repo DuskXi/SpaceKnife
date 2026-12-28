@@ -6,10 +6,11 @@
 import { placesOf } from "./charts.js";
 import { blocks, inlines } from "./markdown.js";
 import { callsOf, textOf } from "./messages.js";
+import { once } from "./design.js";
 import { Paths, samePath, within } from "./paths.js";
 
 /** Talk of cleaning up. Rather a word too many: a mark that wasn't needed does no harm. */
-export const CLEANING = /删|清理|清掉|清除|清空|腾|不需要|没用|没有用|不要了|可以不要|扔|移除|卸载|回收|处理掉|垃圾|缓存|delet|remov|clean|clear|free up|get rid|safe|junk|trash|useless|unneeded|not need|don't need|no longer need|uninstall|purge|recycl|discard|\bgo\b|cache/i;
+export const CLEANING = /删|清理|清掉|清除|清空|腾|不需要|没用|没有用|不要了|可以不要|扔|移除|卸载|回收|处理掉|放心|丢[掉了弃]|不影响|用不[着上]|没必要留|不必留|垃圾|缓存|delet|remov|clean|clear|free up|get rid|safe|junk|trash|useless|unneeded|not need|don't need|no longer need|uninstall|purge|recycl|discard|erase|wipe|throw|won't miss|\bgo\b|cache/i;
 
 /** The most candidates that are asked for at once, and the most paths looked at one by one. */
 const MANY = 200;
@@ -74,6 +75,11 @@ export async function opinions(list, scan_id) {
   }
 }
 
+const takesAway = (p) => p.mark === "waterfall" && p.measure !== "change";
+
+/** Whether a chart has groups of more than was kept of them, so that not all of it could be looked at. */
+export const partly = (c) => c.panels.some((p) => p.rows.some((r) => r.members && r.count > r.members.length));
+
 /** Marks the answers to the last question: `unsure`, the paths in it that need a mark. Asked for once the
  *  answer stands there: nobody waits for it. */
 export async function doubt(chat) {
@@ -89,13 +95,15 @@ export async function doubt(chat) {
   const { text, view } = chat.messages[at];
   const marked = [];
   for (const m of chat.messages.slice(at + 1)) {
-    // a chart in the model's own words, which speak of cleaning up: what it shows is meant
-    if (m.chart?.words && !m.chart.unsure && (CLEANING.test(text) || m.chart.words.some((x) => CLEANING.test(x)))) {
-      const scans = new Map();
-      for (const x of placesOf(m.chart).slice(0, EACH)) scans.set(x.scan, [...(scans.get(x.scan) ?? []), x.path]);
+    // a chart a model designed: what is taken away in it, or its words call ready to go, is meant
+    const all = m.chart?.words && (CLEANING.test(text) || m.chart.words.some((x) => CLEANING.test(x)));
+    const meant = !m.chart?.words || m.chart.unsure ? [] : placesOf(all ? m.chart : { ...m.chart, panels: m.chart.panels.filter(takesAway) }, true);
+    if (meant.length) {
+      const scans = new Map(); // the largest first: as many as can be asked about one by one
+      for (const x of once(meant.sort((a, b) => b.value - a.value))) scans.set(x.scan, [...(scans.get(x.scan) ?? []), x.path]);
       m.chart.unsure = [];
       for (const [scan, list] of scans) m.chart.unsure.push(...(await opinions(list, scan)));
-      if (m.chart.unsure.length) marked.push(m);
+      if (m.chart.unsure.length || partly(m.chart)) marked.push(m);
     }
     if (m.role !== "assistant" || !textOf(m)) continue;
     const by = new Map(); // scan → paths

@@ -268,14 +268,14 @@ function send(text, view, title = "", quotes = null) {
   void answer(alone);
 }
 
-function edit(message, text) {
+function edit(message, text, quotes) {
   if (going.has(chat.id)) return;
   const at = chat.messages.indexOf(message);
   if (at < 0) return;
   cutAt(at);
   // (asked anew: where they were then goes along only when they let it now; a drive they picked is no such place)
   const view = composer.without && !message.view?.drive ? null : message.view;
-  chat.messages.push(userMessage(text, view, message.quotes));
+  chat.messages.push(userMessage(text, view, quotes));
   if (at === 0 && !chat.named) chat.title = visible(titleOf(text));
   void answer(at === 0);
 }

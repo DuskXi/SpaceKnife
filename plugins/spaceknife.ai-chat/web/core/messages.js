@@ -24,6 +24,7 @@
 //       text: exactly what the model gets; cut: entries left out of it (fit.js)
 //       staged: what the program said about the Delete basket, whole (agent.js, stagedOf)
 //       chart: what the model had drawn (charts.js)
+//       declined: the user said no to it; unasked: the program did not ask them this time
 //       later: true while the user can still have a change of the view that was not made (`show`)
 
 import { said as saidOf } from "./quotes.js";

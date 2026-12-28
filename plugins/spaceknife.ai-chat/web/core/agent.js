@@ -263,6 +263,11 @@ async function use(call, { tools, asked, declined, room, ratio, signal, pick, vi
       declined.add(call.name);
       return { ...no(String(e.message)), declined: true };
     }
+    // not asked at all: they said no several times in a row, and the program leaves them alone for a while
+    if (e.code === "NOT_ASKED_NOW") {
+      declined.add(call.name);
+      return { ...no(`${e.message} Say so, and don't say that they declined this.`), unasked: true };
+    }
     // the reason, for the model to do better (a path that isn't in the scan, a permission it lacks)
     return no(String(e.message ?? e).slice(0, 2000));
   }
