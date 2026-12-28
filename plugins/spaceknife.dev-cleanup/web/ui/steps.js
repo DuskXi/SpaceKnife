@@ -14,7 +14,30 @@ const STEPS = [
   ["dates", "查日期", "正在看源码多久没动…"],
 ];
 const SLOW = 4; // seconds, after which it says why
-const quietly = (told) => void Promise.resolve(told).catch(() => {});
+const EVERY = 250; // milliseconds between two reports to the program: they wait in the same queue as the questions
+
+/** Tells the program what goes on: the last of what it is told, now and then. */
+function reporter() {
+  const quietly = (told) => void Promise.resolve(told).catch(() => {});
+  let next = null; // what is still to be told
+  let clock = null;
+  const send = () => {
+    clock = next && setTimeout(send, EVERY);
+    if (next) quietly(sk.busy.set(next));
+    next = null;
+  };
+  return {
+    set(what) {
+      next = what;
+      if (!clock) send();
+    },
+    done() {
+      clearTimeout(clock);
+      next = clock = null;
+      quietly(sk.busy.done());
+    },
+  };
+}
 
 /** @param stop what the button in it does */
 export function stepsView(stop) {
@@ -23,11 +46,10 @@ export function stepsView(stop) {
   const where = h("p", { class: "quiet at" });
   const why = h("p", { class: "quiet" });
   const list = h("ol");
-  const theirs = sk.has("busy.set");
+  const theirs = sk.has("busy.set") ? reporter() : null;
   const box = h("section", { class: `steps ${theirs ? "told" : ""}`, hidden: true }, h("div", { class: "line" }, line, h("button", { type: "button", class: "ghost", onclick: stop }, t("停止"))), list, where, found, why);
   if (theirs) sk.on("stop", stop);
-  /** (More often than it can show is fine: it takes the last.) */
-  const tell = (more) => theirs && quietly(sk.busy.set({ text: line.textContent, stop: true, ...more }));
+  const tell = (more) => theirs?.set({ text: line.textContent, stop: true, ...more });
   let far, from, inDates, now;
 
   const draw = () => {
@@ -51,7 +73,7 @@ export function stepsView(stop) {
       line.textContent = text;
       fill(found, share != null && h("span", { class: "track" }, h("span", { style: `width:${100 * share}%` })));
       for (const e of [list, where, why]) fill(e);
-      tell();
+      tell(share != null && { done: Math.round(100 * share), total: 100 });
     },
     begin() {
       far = Object.fromEntries(STEPS.map(([id]) => [id, [0, 0]]));
@@ -89,7 +111,7 @@ export function stepsView(stop) {
     end() {
       box.hidden = true;
       line.textContent = "";
-      if (theirs) quietly(sk.busy.done());
+      theirs?.done();
     },
   };
 }
