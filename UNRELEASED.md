@@ -13,6 +13,11 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
   - Also in the command palette, on the command line (`run … search "…"`), and for AI assistants (`find` with `syntax`).
 - **AI assistants can compare two folders.** The new MCP tool `compare_folders` matches two folders item by item, by their path inside each, for example a copy and its original or a backup: what is only on one side (a whole folder counts once, with its files), the files whose size differs (or also their modified time), and how many are the same. It looks at names, sizes and times only, never at the files' contents.
 
+- **A comparison recognizes what only moved.** A folder you moved or a file you renamed used to be a decrease in one place and growth in another. It is now a **Moved** entry of its own, with where it was and where it is, and no longer part of the growth and decrease totals. The net change stays the same.
+  - A folder that moved as a whole is one entry, however many files are in it. What was changed in it after the move still counts as growth or decrease.
+  - On the map both ends are purple with fine stripes. The hover card says where to or where from, and right-clicking a block leads to its other end. **Changes shown** has a new option, **Moved**, and the side panel a list of the moves.
+  - SpaceKnife goes by the file system's own file numbers, and by name, size and modified time where there are none. When it isn't sure, the item stays deleted and new. Moves to another drive are not recognized yet.
+  - `compare_folders`, for AI assistants and plugins, lists the moves as well.
 - **What isn't on this computer is marked, everywhere.** Network drives, cloud drives such as Google Drive or rclone, and folders that OneDrive, iCloud, Dropbox or another service keeps in sync now have an icon, a text and a color of their own.
   - On the start page they come after your own drives, under **Not on this computer**. Tabs, the status bar, the picture, the hover card and the details panel say what you are looking at, and **Disks** adds them up separately.
   - Files that are only online are counted on their own ("5 files are online, 134 GB takes no space here"), and the filter `:attr:cloud` finds them. Scans still never make a cloud service download anything.
@@ -51,6 +56,11 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
   - 命令面板、命令行（`run … search "…"`）和 AI 助手（`find` 的 `syntax`）也能用。
 - **AI 助手可以比较两个文件夹。** 新的 MCP 工具 `compare_folders` 把两个文件夹按各自下面的相对路径逐项比，比如一份拷贝和它的原件、一个备份：只在一边的项（整个文件夹只在一边时算一项，带上它的文件数）、大小不同（也可以比修改时间）的文件、相同的有多少。只看名称、大小和时间，不读文件内容。
 
+- **对比认得出只是搬了地方的东西。** 搬走一个文件夹、给文件改个名，以前在对比里是一处减少、另一处增长。现在单独算作「移动」，写明原来在哪、现在在哪，不再算进增长和减少的合计；净变化不变。
+  - 整个文件夹搬走只算一处，不管里面有多少文件。搬走以后又改过的部分，照样算增长或减少。
+  - 图上两头都是带细斜纹的紫红色。悬停卡写明搬到了哪里、从哪里搬来，右键能跳到另一头。「显示的变化」多了一项「移动」，侧栏多了移动的列表。
+  - 靠文件系统自己的文件编号来认，没有编号时看名称、大小和修改时间。拿不准的仍算删除和新增。搬到另一块盘上的还认不出来。
+  - AI 助手和插件用的 `compare_folders` 也会列出移动的项。
 - **不在这台电脑上的东西，处处都标出来。** 网络盘、云盘（Google Drive、rclone 等），以及由 OneDrive、iCloud、Dropbox 等服务同步的文件夹，现在各有图标、文字和颜色。
   - 启动页上它们排在本机的盘后面，自成一组「不在这台电脑上」。标签、状态栏、画面、悬停卡和详情面板都写明你看的是什么，「本机磁盘」里单独合计。
   - 只在云端的文件单独数出来（「5 个文件在云端，134 GB 不占本机空间」），过滤 `:attr:cloud` 能找到它们。扫描照旧不会让云盘程序下载任何东西。
