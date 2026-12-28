@@ -604,8 +604,16 @@ impl Tally {
         .flatten()
         .collect();
         let small = pictures >= 1000 && named < 0.2 && size < 512 << 10;
-        if self.share(DATA) >= 0.3 && !info.is_empty() {
-            found(Kind::Dataset, Sure::High, DATA, info);
+        // `train` beside `val` some folders down, in a folder of many things, is only one of them
+        let close = self.has(Mark::Splits, 1) || self.has(Mark::DatasetInfo, 1);
+        let data = self.share(DATA);
+        if !info.is_empty() && (data >= NEARLY_ALL || close && data >= 0.3) {
+            let sure = if data >= MOST {
+                Sure::High
+            } else {
+                Sure::Medium
+            };
+            found(Kind::Dataset, sure, DATA, info);
         } else if small && !info.is_empty() && self.share(PHOTO) >= MOST {
             let mut why = vec![Reason::of(Why::ManySmallPictures, pictures)];
             why.extend(info);

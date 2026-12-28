@@ -467,6 +467,30 @@ fn data_that_is_no_dataset() {
         Kind::DataFiles,
         Sure::High,
     );
+    // one of many things, some folders down
+    let set = || {
+        d([
+            ("train", dir([many("p", 9, "parquet", 90 * MB)])),
+            ("val", dir([many("p", 2, "parquet", 90 * MB)])),
+        ])
+    };
+    let l = look(d([
+        ("work", d([("a", d([("set", set())]))])),
+        ("models", dir([many("part", 20, "stl", 40 * MB)])),
+        ("clips", dir([many("c", 4, "mp4", 200 * MB)])),
+    ]));
+    assert_eq!(l.kind, Kind::Mixed, "{}", told(&l));
+    // right there, with much else
+    let l = look(d([
+        ("set", set()),
+        ("clips", dir([many("c", 4, "mp4", 300 * MB)])),
+    ]));
+    assert_eq!(
+        (l.kind, l.sure),
+        (Kind::Dataset, Some(Sure::Medium)),
+        "{}",
+        told(&l)
+    );
 }
 
 #[test]
