@@ -37,6 +37,11 @@ async function change(p, service) {
   await until(() => p.host.store.get("settings").service === service, "换了服务");
   await sleep(200);
 }
+/** 程序认得这个 .git，建议保留（真的后端就是这样答的：不在能清理的里面，describe 说 keep）。 */
+const keepGit = (path) => ({
+  list_children: { run: () => ({ folder: { path: "C:\\data\\web", size_on_disk: 5 }, total: 1, items: [{ name: ".git", path, kind: "dir", size_on_disk: 5, size_on_disk_text: "5 B" }] }) },
+  describe: { run: (a) => ({ path: a.path, kind: "dir", files: 1, size_on_disk: 5, size_on_disk_text: "5 B", ...(a.path === path && { about: { what: "Git 仓库数据", cleanup: "keep", why: "删除后没有推送的提交会丢失" } }) }) },
+});
 /** Ollama 的一个接口换成给定的答复。 */
 function reply(path, ...bodies) {
   const real = globalThis.fetch;
@@ -444,6 +449,44 @@ const CASES = {
     p.click("清空");
     await sleep(300);
     assert.ok(!p.host.store.get("spent") || /花费|花了/.test(data), "用过哪些服务和型号、各问了几次，还留着，「数据」一节没有说");
+  },
+
+  // ------------------------------------------------------------------ 第九轮（先看的，这一版还没有审完）
+  async "AI-30 SpaceKnife 认得、但建议保留的：回答里不说成不认得，要说建议保留"() {
+    const git = "C:\\data\\web\\.git";
+    fake.answer = ({ turn }) => (turn ? { text: `这一项可以删：\`${git}\`` } : { calls: [{ name: "list_children", args: { scan_id: "s1", path: "C:\\data\\web" } }] });
+    const p = await open("openai", { tools: { ...tools(), ...keepGit(git) } });
+    p.ask("哪些可以删？");
+    await p.idle();
+    await sleep(200);
+    const said = [...p.all(".unsure")].map((e) => e.getAttribute("title") ?? "").join() + p.text(".unsure-note") + p.text(".md");
+    assert.doesNotMatch(said, /不认得/);
+    assert.match(said, /保留|不要删/, "程序自己建议保留，回答旁边没有说");
+  },
+  async "AI-30 SpaceKnife 认得、但建议保留的：确认卡片上要说建议保留"() {
+    const git = "C:\\data\\web\\.git";
+    fake.answer = ({ turn }) => (turn ? { text: "好" } : { calls: [stage([git])] });
+    const p = await open("openai", { settings: { askFirst: true }, tools: { ...tools(), ...keepGit(git) } });
+    p.ask("清理一下");
+    await until(() => /Git 仓库数据/.test(p.text(".card")), "卡片上程序查到的");
+    assert.match(p.text(".card"), /保留|不要删/, p.text(".card"));
+  },
+  async "AI-31 确认卡片上的路径是程序认的那个，不是模型写的"() {
+    fake.answer = ({ turn }) => (turn ? { text: "好" } : { calls: [stage(["C:\\data\\Temp\\..\\Documents"])] });
+    const p = await open("openai", { settings: { askFirst: true }, tools: { ...tools(), describe: { run: () => ({ path: "C:\\data\\Documents", kind: "dir", files: 1, size_on_disk: 5, size_on_disk_text: "5 B" }) } } });
+    p.ask("清理一下");
+    await until(() => /5 B/.test(p.text(".card")), "卡片上程序查到的");
+    assert.ok(p.text(".card").includes("C:\\data\\Documents"), p.text(".card"));
+  },
+  async "AI-32 回答完以后核对记号时，点停下马上就停"() {
+    let checking = false;
+    fake.answer = ({ turn }) => (turn ? { text: "`C:\\data\\a` 可以删" } : { calls: [{ name: "describe", args: { scan_id: "s1", path: "C:\\data\\a" } }] });
+    const p = await open("openai", { tools: { ...tools(), cleanup_candidates: { run: async () => ((checking = true), await sleep(4000), { count: 0, candidates: [] }) } } });
+    p.ask("哪些可以删？");
+    await until(() => checking, "在核对");
+    if (p.busy()) p.click("停下");
+    await sleep(500);
+    assert.ok(!p.busy(), "回答早就完了，还停不下来，也问不了下一句");
   },
 
   // ------------------------------------------------------------------ 查过没有问题的
