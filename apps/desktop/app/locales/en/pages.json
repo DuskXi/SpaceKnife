@@ -297,6 +297,8 @@
  "插件「{name}」指着的一共 {size}，在每一块里都太少，没有标出来": "What the plugin “{name}” points at is {size} in all, too little of any one block to be marked",
  "插件「{name}」指着的不在现在放大的这个文件夹里": "What the plugin “{name}” points at is not in the folder shown here",
  "插件「{name}」指着的不在这次扫描里": "What the plugin “{name}” points at is not in this scan",
+ "里面：{what}": "Inside: {what}",
+ "{name} 里面：{what}": "In {name}: {what}",
  "插件「{name}」说": "The plugin “{name}” says",
  "插件「{name}」指的是这里": "The plugin “{name}” means this",
  "插件「{name}」放了 {n} 项": "Plugin “{name}” put {n|# item|# items} here",

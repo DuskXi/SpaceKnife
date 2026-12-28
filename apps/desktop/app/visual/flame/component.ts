@@ -66,9 +66,16 @@ class FlameInstance implements VisualInstance<RectFrame> {
     const [sx, sy, tx, ty] = m ? [m.sx, m.sy, m.tx, m.ty] : [1, 1, 0, 0];
     this.gl.draw(this.main, sx, sy, tx, ty, p.alpha);
     if (this.over) this.gl.draw(this.over, sx, sy, tx, ty, p.alpha);
-    drawTexts(this.ctx.text, m ? moveTexts(this.texts, m) : this.texts, p.alpha);
-    drawTags(this.ctx.text, m ? moveTags(this.tags, m) : this.tags, f.info.dpr, p.alpha);
+    this.drawLabels(p);
     return false;
+  }
+
+  drawLabels(p: DrawPass): void {
+    const f = this.frame;
+    if (!f || !this.settings) return;
+    const m = zoomXform(f, p.zoom, this.settings.reduced);
+    drawTexts(this.ctx.text, m ? moveTexts(this.texts, m) : this.texts, p.alpha, p.shade);
+    drawTags(this.ctx.text, m ? moveTags(this.tags, m) : this.tags, f.info.dpr, p.alpha, p.shade);
   }
 
   dispose(): void {

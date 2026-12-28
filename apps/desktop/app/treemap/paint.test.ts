@@ -433,7 +433,7 @@ describe("paint", () => {
 
   it("places tag dots on tagged blocks big enough to carry them", () => {
     const p = paint(frameOf(rows), opts);
-    expect(p.tags).toEqual([{ x: 2 + 150 - 18, y: 24, tag: 1, alpha: 1 }]);
+    expect(p.tags).toEqual([{ x: 2 + 150 - 18, y: 24, tag: 1, alpha: 1, row: 1 }]);
     const tiny = frameOf([{ kind: Kind.FILE, rect: [0, 0, 20, 20], tag: 3 }]);
     expect(paint(tiny, opts).tags).toEqual([]);
   });

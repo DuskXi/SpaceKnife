@@ -10,6 +10,8 @@ import type { FrameInfo } from "@/protocol/generated";
 import type { Tiers } from "@/lib/diff";
 import type { ColorMode } from "@/treemap/paint";
 
+import type { Cell, Space } from "./cells";
+
 /** Version of this interface; a component built for another one is refused (visual/registry.ts). */
 export const VISUAL_API = 1;
 
@@ -104,6 +106,13 @@ export interface VisualGeometry<F extends VisualFrame = VisualFrame> {
   box(f: F, hit: Hit): { major: number; minor: number };
   /** the row's outline moved `inset` px inward; false when there is nothing to outline */
   path(f: F, hit: Hit, inset: number, out: PathSink): boolean;
+  /** the row as a cell (cells.ts): a rectangle, or a stretch of the turn and of the radius; null for
+   * what isn't drawn. `part` (0–1) of its area, from one end of it along its own direction: a block
+   * up from its bottom (a flat one from the left), a bar from the left, a sector clockwise; at least
+   * `least` px long, as long as the row is */
+  cell(f: F, hit: Hit, part?: number, least?: number): Cell | null;
+  /** what its cells are in, and how far apart neighbours are */
+  space(f: F): Space;
   /** whether a row is painted with a fill of its own (the compare colour scale counts only those) */
   filled(f: F, row: number): boolean;
 }
@@ -145,7 +154,11 @@ export interface DrawPass {
   alpha: number;
   /** zoom animation: `row` of this frame grows to fill the canvas, t from 0 (as laid out) to 1 */
   zoom: { row: number; t: number } | null;
+  /** how strong the labels are (1 without it), while something else is lit */
+  shade?: Shade;
 }
+/** Of what is on a row, or on the zoom root (HIT_ROOT). */
+export type Shade = (row: Hit) => number;
 
 /** What the host lends a component instance: one WebGL2 context per host, shared by its instances. */
 export interface VisualContext {
@@ -165,6 +178,8 @@ export interface VisualInstance<F extends VisualFrame = VisualFrame> {
   setHover(hit: Hit): void;
   /** draw into the GL canvas and the label layer; true while it needs another display frame */
   draw(p: DrawPass): boolean;
+  /** only the label layer: the picture itself is as it was */
+  drawLabels(p: DrawPass): void;
   /** free GL objects; the instance is not used again */
   dispose(): void;
   /** the context came back: make GL objects again (the host then calls setFrame with the last frame) */

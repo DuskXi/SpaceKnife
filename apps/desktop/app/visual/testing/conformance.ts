@@ -3,6 +3,7 @@
 // frames or HIT_NONE never throw. Run per registered component on its fixture scenes; [] = conforms.
 
 import { GEOMETRY_COLUMNS, isWithin } from "../frame";
+import type { Cell } from "../cells";
 import { HIT_NONE, HIT_ROOT, type Box, type Hit, type Pt, type VisualComponent, type VisualFrame, type VisualGeometry } from "../types";
 import { PathRecorder } from "./fixtures";
 
@@ -50,6 +51,7 @@ export function checkGeometry<F extends VisualFrame>(component: Pick<VisualCompo
     if (g.bounds(f, HIT_NONE) !== null) errors.push("HIT_NONE has bounds");
     for (const slot of ["label", "tag", "badge"] as const) if (g.anchor(f, HIT_NONE, slot) !== null) errors.push(`HIT_NONE has a ${slot} anchor`);
     if (g.path(f, HIT_NONE, 0, new PathRecorder())) errors.push("HIT_NONE has an outline");
+    if (g.cell(f, HIT_NONE)) errors.push("HIT_NONE has a cell");
   });
 
   const empty = emptied(f);
@@ -61,6 +63,7 @@ export function checkGeometry<F extends VisualFrame>(component: Pick<VisualCompo
       g.anchor(empty, hit, "label");
       g.box(empty, hit);
       g.path(empty, hit, 0, new PathRecorder());
+      g.cell(empty, hit, 0.5, 4);
     }
   });
   return errors;
@@ -96,6 +99,22 @@ function checkTarget<F extends VisualFrame>(g: VisualGeometry<F>, f: F, hit: Hit
     const off = rec.points().find((p) => !inside(bounds, p, 1));
     if (off) errors.push(`${who}: outline point ${fmt(off)} outside its bounds`);
   }
+  // as a cell: a part of it is that much of its area, in it, and all of it at the end
+  const space = g.space(f);
+  const whole = g.cell(f, hit);
+  if (!whole) return void errors.push(`${who}: no cell`);
+  const area = (c: Cell) => (c[2] - c[0]) * (space.polar ? c[3] ** 2 - c[1] ** 2 : c[3] - c[1]);
+  for (const part of [0, 0.25, 0.6, 1]) {
+    const c = g.cell(f, hit, part, part ? 0 : 6);
+    if (!c || c[0] < whole[0] || c[1] < whole[1] || c[2] > whole[2] || c[3] > whole[3]) errors.push(`${who}: a part of ${part} isn't in it`);
+    else if (area(c) <= 0) errors.push(`${who}: nothing of a part of ${part}`);
+    else if (part && b.minor >= 20 && Math.abs(area(c) / area(whole) - part) > 0.06) errors.push(`${who}: a part of ${part} is ${(area(c) / area(whole)).toFixed(2)} of it`);
+  }
+  // the label's anchor is in its cell too
+  if (!a) return;
+  const { polar } = space;
+  const at = polar ? { x: (((Math.atan2(a.x - polar.cx, polar.cy - a.y) / (2 * Math.PI) + 1) % 1) * polar.unit), y: Math.hypot(a.x - polar.cx, a.y - polar.cy) } : a;
+  if (!inside({ x: whole[0], y: whole[1], w: whole[2] - whole[0], h: whole[3] - whole[1] }, at, 1)) errors.push(`${who}: its cell doesn't hold its label anchor`);
 }
 
 /** The same frame with no rows (columns of length 0), info and root kept. */
