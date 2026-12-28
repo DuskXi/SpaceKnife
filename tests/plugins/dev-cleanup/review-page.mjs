@@ -122,6 +122,8 @@ export async function openPage({ tools, scan, home, language = "zh-CN", look = {
   page.ready = () => page.until(`document.body.innerText.includes("没有读文件内容") && !document.querySelector(".status").textContent`, 45);
   page.press = (words) => page.eval(`(() => { const b = [...document.querySelectorAll("button")].find((e) => e.getClientRects().length && e.innerText.trim().startsWith(${JSON.stringify(words)})); if (!b || b.disabled) return false; b.click(); return true; })()`);
   page.tell = (event, data) => tell({ event, data });
+  /** 面板变成多大。 */
+  page.resize = (width, height) => cdp("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
   page.shot = async () => Buffer.from((await cdp("Page.captureScreenshot", { format: "png" })).data, "base64");
   /** 等一件事，最多几毫秒；不留下计时器拖住进程。 */
   const within = (ms, what) => {
