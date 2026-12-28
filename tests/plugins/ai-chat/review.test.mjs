@@ -396,6 +396,27 @@ const CASES = {
     assert.ok(ms < 300, `4.8 万个换行用了 ${ms.toFixed(0)} 毫秒`);
   },
 
+  // ------------------------------------------------------------------ 第七轮
+  async "AI-26 「取出来」时它已经并进了大文件夹：要说大的还在篮里"() {
+    fake.answer = ({ turn }) => (turn ? { text: "好" } : { calls: [stage(["C:\\data\\big\\sub"])] });
+    // 之后又放了 C:\data\big：程序把小的并进大的，篮里只剩大的
+    const basket = { items: [{ path: "C:\\data\\big", kind: "dir", mine: true }] };
+    const p = await open("openai", { tools: { ...tools(), stage_for_deletion: { run: () => ({ added: 1, merged: 0, refused: [], basket }) }, deletion_basket: { run: () => basket }, unstage_own: { run: () => ({ taken_out: [], basket }) } } });
+    p.ask("放进去");
+    await until(() => p.button("取出来"), "卡片");
+    p.click("取出来");
+    await sleep(200);
+    assert.match(p.text(".card").replaceAll("C:\\data\\big\\sub", ""), /C:\\data\\big/, `大文件夹还在篮里，会连它一起删，卡片只写：${p.text(".card")}`);
+  },
+  async "AI-27 程序还没有切换视图的工具时，设置里不摆这个选项"() {
+    const p = await open("openai");
+    p.click("设置");
+    await until(() => p.text(".page").includes("附加说明"), "设置页");
+    await sleep(200);
+    assert.ok(!(await p.host.sk.tools.list()).some((t) => t.name === "show"));
+    assert.doesNotMatch(p.text(".page"), /让它切换视图/);
+  },
+
   // ------------------------------------------------------------------ 查过没有问题的
   async "好的：四家服务，停下就断开"() {
     fake.answer = () => ({ text: "说", endless: true });
