@@ -536,6 +536,8 @@ test("给模型的说明只许变短：不超过现在的长度，里面没有�
   const said = (v) => (typeof v === "string" ? [v] : v && typeof v === "object" ? Object.entries(v).flatMap(([k, x]) => (k === "description" || k === "content" || typeof x === "object" ? said(x) : [])) : []);
   for (const text of [texts.eager, texts.model, texts.howTo, ...said(chartTool), ...said(designTool), ...said(calcTool)]) {
     assert.doesNotMatch(text, /[{,]\s*"?\w+"?\s*:\s*["[{]/, text.slice(0, 80));
+    // （用户说过：一次对话里画多少张不用限制。说明里不许有「少画」的意思）
+    assert.doesNotMatch(text, /one is enough|one chart or none|at most \w+ (?:charts?|panels?)|only one chart|few charts/i, text.slice(0, 80));
     assert.doesNotMatch(text, /for example|e\.g\.|such as this|do not write|don't write/i, text.slice(0, 80));
   }
 });
@@ -1907,7 +1909,7 @@ test("主动画图：开放的问题要出一组；一组里错了一块，别�
   // 「需要时」：不催它画
   await config.setOptions(config.by, { charts: "model" });
   await go(talk("分析一下"));
-  assert.match(JSON.stringify(fake.chats().at(-1).body.system), /Most answers need no chart/);
+  assert.match(JSON.stringify(fake.chats().at(-1).body.system), /Draw as many as say something new/);
 });
 
 test("看相接在工具的结果里：开放的问题才有，一个文件夹说一次；追问别的文件夹，重新看", async () => {

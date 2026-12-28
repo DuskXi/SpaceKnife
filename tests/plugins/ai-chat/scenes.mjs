@@ -171,7 +171,7 @@ export const SCENES = {
   ...Object.fromEntries(
     Object.entries(DESIGNS).map(([name, list]) => [
       `设计-${name}`,
-      { scan, models, sizes: [[320, 1500], [460, 1500], [760, 900]], store: kept([user("看看训练用的盘", { ...scan, folder: home }), ...list.flatMap((c, i) => [answer(call(`d${i}`, "design_chart", { title: c.title })), { ...result(`d${i}`, "design_chart", {}), chart: c }]), answer(text("检查点占得最多。"))]) },
+      { scan, models, sizes: name === "并排" ? [[280, 1500], [420, 1100], [760, 900], [1400, 900]] : [[320, 1500], [460, 1500], [760, 900]], store: kept([user("看看训练用的盘", { ...scan, folder: home }), ...list.flatMap((c, i) => [answer(call(`d${i}`, "design_chart", { title: c.title })), { ...result(`d${i}`, "design_chart", {}), chart: c }]), answer(text("检查点占得最多。"))]) },
     ]),
   ),
   // DRAWN=<文件>：真测里模型自己设计的图（results/…/结果.json 里的 drawn），{ 名字: [图, …] }

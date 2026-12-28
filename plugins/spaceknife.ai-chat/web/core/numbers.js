@@ -29,6 +29,19 @@ export const near = (list, n) => list.some((x) => Math.abs((x.value ?? x) - n.va
 
 const none = () => ({ size: [], share: [], plain: [] });
 
+/** Fields whose text is a number of the program's. A name or a path is somebody's words: a file called
+ *  `99 GB.txt` makes nothing 99 GB large. */
+const MEASURED = /(?:_text|size|size_on_disk|alloc|free|freeable|total|used|part|part_of_scan|average_file|listed|what)$/;
+function measured(v, key, take, given) {
+  if (typeof v === "number") {
+    if (Number.isFinite(v)) given.plain.push(v), Number.isInteger(v) && v >= 2 ** 20 && given.size.push(v);
+  } else if (typeof v === "string") {
+    // (in what stands out, names are in quotes: traits.js)
+    if (key === "what" ? /\d/.test(v) : MEASURED.test(key)) take(v.replace(/'[^']*'/g, ""));
+  } else if (Array.isArray(v)) for (const x of v) measured(x, key, take, given);
+  else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) measured(x, k === "what" && !("panel" in v || "panels" in v) ? "name" : k, take, given);
+}
+
 /** Everything a conversation has for a number to come from: `{ given, guessed }`, each `{ size, share, plain }`. */
 export function sourcesOf(messages) {
   const [given, guessed] = [none(), none()];
@@ -58,9 +71,9 @@ export function sourcesOf(messages) {
     }
     // (what a chart or a formula gave stands above, estimates by themselves)
     if (m.ok && !m.calc && !m.chart) {
-      take(m.text);
-      // (bytes that came without a text)
-      given.size.push(...given.plain.splice(0).filter((x) => (given.plain.push(x), Number.isInteger(x.value) && x.value >= 2 ** 20)));
+      try {
+        measured(JSON.parse(m.text), "", take, given);
+      } catch {} // (cut short in the middle: then nothing of it counts)
     }
   }
   return { given, guessed };
