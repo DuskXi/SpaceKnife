@@ -402,16 +402,20 @@ async function switchView(result, args) {
 }
 
 /** A call that was stopped while the program put things into the Delete basket, or still asked about it:
- *  looks whether anything went in. A click that comes later no longer counts (plugins.md, section 5.4). */
+ *  looks whether anything went in. A click that comes later no longer counts (plugins.md, section 5.4),
+ *  but one that came just before may still be at work: only when a second look finds nothing either is
+ *  it said that nothing went in. Until then it says "maybe". */
 async function settle(c) {
   for (const m of c.messages) {
     if (!m.staged?.unknown || m.staged.looked) continue;
     const call = c.messages.flatMap((x) => (x.role === "assistant" ? callsOf(x) : [])).find((x) => x.id === m.call);
     const paths = [call?.args?.paths].flat().filter((p) => typeof p === "string");
+    const there = async () => ((await sk.tools.call("deletion_basket", {})).items ?? []).some((i) => paths.some((p) => samePath(p, i.path) || within(p, i.path)));
     try {
-      const { items = [] } = await sk.tools.call("deletion_basket", {});
+      const inside = (await there()) || (await new Promise((r) => setTimeout(r, 2000)), await there());
+      if (!m.staged?.unknown) continue; // (taken out meanwhile)
       m.staged.looked = true;
-      if (items.some((i) => paths.some((p) => samePath(p, i.path) || within(p, i.path)))) continue;
+      if (inside) continue;
       Object.assign(m, { staged: { none: true }, text: JSON.stringify({ error: "stopped by the user; nothing was put into the Delete basket" }) });
     } catch {
       continue; // (it stays "maybe", with the button to take them out)
