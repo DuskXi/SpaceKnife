@@ -20,6 +20,12 @@ function origin() {
   return [Number(at.X), Number(at.Y)];
 }
 
+/** 真的鼠标，点在窗口里的这一处（只在 Linux 上，Electron 也行）。 */
+export function mouse(px, py) {
+  const [left, top] = origin();
+  x("mousemove", Math.round(left + px), Math.round(top + py), "click", 1);
+}
+
 export class WebKit {
   n = 0;
   pending = new Map();

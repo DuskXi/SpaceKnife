@@ -17,7 +17,7 @@ const SHOW = {
       depth: { type: "integer", description: "How many levels are drawn, 1 to 15" },
       colors: { type: "string", enum: ["type", "age", "branch", "flat"], description: "type: by class of file; age: by when it was changed; branch: one colour for each top folder; flat: folders and files only" },
       filter: { type: "string", description: "A filter in SpaceKnife's syntax; empty clears it" },
-      point_at: { type: "string", enum: ["breadcrumbs", "filter", "visual", "depth", "legend", "basket", "details", "scan_progress", "free_space"], description: "A part of the window to point at" },
+      point_at: { type: "string", enum: ["breadcrumbs", "filter", "visuals", "depth", "colors", "basket", "details", "progress", "free_space"], description: "A part of the window to point at" },
       note: { type: "string", description: "One sentence shown beside what is outlined or pointed at" },
       back: { type: "boolean", description: "true: back to how it was before you changed it" },
     },
@@ -31,7 +31,7 @@ const DRIVES = { name: "list_drives", title: "List drives", description: "The dr
 export function standIn(root) {
   const real = globalThis.sk;
   const w = { scan: false, yes: false };
-  w.reset = () => Object.assign(w, { shown: [], scans: 0, asked: [], now: { folder: root, chart: "treemap", levels: 4, colors: "type", filter: "" } });
+  w.reset = () => Object.assign(w, { shown: [], scans: 0, asked: [], now: { folder: root, visual: "treemap", depth: 4, colors: "type", filter: "" } });
   w.reset();
   const mine = {
     show(a) {
@@ -43,8 +43,8 @@ export function standIn(root) {
       const [yes, no] = [all.filter((p) => existsSync(p)), all.filter((p) => !existsSync(p))];
       if (yes.length) (done.push("highlight"), (w.now.outlined = yes));
       if (no.length) missing("highlight", no);
-      for (const [k, to] of [["visual", "chart"], ["depth", "levels"], ["colors", "colors"], ["filter", "filter"], ["point_at", "pointing_at"]]) if (a[k] !== undefined) (done.push(k), (w.now[to] = a[k]));
-      return { done, not_done, now: w.now };
+      for (const [k, to] of [["visual", "visual"], ["depth", "depth"], ["colors", "colors"], ["filter", "filter"], ["point_at", "pointing_at"]]) if (a[k] !== undefined) (done.push(k), (w.now[to] = a[k]));
+      return { done, not_done, on_screen: w.now };
     },
     scan() {
       w.scans++;

@@ -84,7 +84,7 @@ async function worker() {
   const { cli, work, root, gateway, model, language, only, run: round } = JSON.parse(o.worker);
   const { openBackend } = await import("./backend.mjs");
   const { standIn } = await import("./window.mjs");
-  const b = await openBackend({ cli, work, claude: `${gateway}/`, permissions: ["scan.read", "snapshots.read", "basket.stage", "net"] });
+  const b = await openBackend({ cli, work, claude: `${gateway}/`, permissions: ["scan.read", "view.control", "snapshots.read", "basket.stage", "net"] });
   const core = (f) => import(new URL(`../../../plugins/spaceknife.ai-chat/web/core/${f}`, import.meta.url));
   const { config } = await core("config.js");
   const { run, summarise } = await core("agent.js");

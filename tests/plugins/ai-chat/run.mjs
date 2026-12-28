@@ -5,10 +5,12 @@
 //
 // Tauri 在 Linux 上走 WebKit 的检查器（webkit.mjs，在容器里跑，见 linux.sh）；在 Windows 上程序要带调试口：WebView2 不理会提了权的程序的环境变量，所以要另编一份，在建两个网页
 // 视图的地方（window.rs、plugin_view_windows.rs）把 SK_TEST_WEBVIEW_ARGS、SK_TEST_PLUGIN_ARGS 接在启动参数后面。
-// 这一处只在本机测试时改，不进提交。
+// 隐藏桌面上系统答不出哪个窗口在最前面，所以 plugin_in_front 也改成有 SK_TEST_IN_FRONT 就算在。
+// 这几处只在本机测试时改，不进提交。
 //
 // 还有一组只在 Linux、macOS 上跑、要写明才跑的 --group names：名字里有换行、反斜杠、引号，或者不是 UTF-8。
-// 三组互不依赖，各起一份程序、一份数据、一个假服务；不写 --group 时一组接一组。要同时跑就各用一个桌面：
+// --group view：切换用户正在看的视图。
+// 几组互不依赖，各起一份程序、一份数据、一个假服务；不写 --group 时一组接一组。要同时跑就各用一个桌面：
 // 同一个桌面上的两个窗口会抢焦点、互相遮住（被遮住的不出帧）。
 //
 // 像用户那样：装上插件、在设置页填地址和密钥、在面板里打字提问、点答案里的路径。界面经 Electron 的
@@ -26,7 +28,7 @@ import { join, parse, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import { startFake } from "./fake.mjs";
-import { targets, WebKit } from "./webkit.mjs";
+import { mouse, targets, WebKit } from "./webkit.mjs";
 
 const ROOT = resolve(import.meta.dirname, "../../..");
 const SHELL_DIR = join(ROOT, "apps", "electron-shell");
@@ -40,7 +42,7 @@ const KEY = "sk-test-0123456789abcdef";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 if (!o.group) {
   let bad = false;
-  for (const group of ["openai", "ollama", "claude"]) {
+  for (const group of ["openai", "ollama", "claude", "view"]) {
     const c = spawn(process.execPath, [import.meta.filename, ...process.argv.slice(2), "--group", group], { stdio: "inherit" });
     bad = (await new Promise((done) => c.once("exit", done))) !== 0 || bad;
   }
@@ -244,7 +246,7 @@ async function start(work) {
   const tauri = o.shell === "tauri";
   const ports = tauri ? [await freePort(), await freePort()] : [];
   if (GTK) env.WEBKIT_INSPECTOR_HTTP_SERVER = `127.0.0.1:${(ports[1] = ports[0])}`;
-  else if (tauri) Object.assign(env, { SK_TEST_WEBVIEW_ARGS: `--remote-debugging-port=${ports[0]}`, SK_TEST_PLUGIN_ARGS: `--remote-debugging-port=${ports[1]}` });
+  else if (tauri) Object.assign(env, { SK_TEST_IN_FRONT: "1", SK_TEST_WEBVIEW_ARGS: `--remote-debugging-port=${ports[0]}`, SK_TEST_PLUGIN_ARGS: `--remote-debugging-port=${ports[1]}` });
   const file = tauri ? resolve(o.app) : (process.env.SKP_ELECTRON ?? createRequire(join(SHELL_DIR, "package.json"))("electron"));
   const child = spawn(file, tauri ? [] : [SHELL_DIR, "--remote-debugging-port=0", ...extra], { env, stdio: ["ignore", "pipe", "pipe"] });
   const lines = [];
@@ -328,6 +330,16 @@ const done = (seconds = 20) => until(() => ui.eval(`!document.querySelector(".se
 const viewId = async () => app.backend.events.findLast((e) => e.method === "plugin.view" && e.params.news === "ready").params.view;
 const context = () => ui.eval(`sk.context()`);
 const requests = async () => (await app.backend.call("plugin.requests", { id: ID })).requests;
+/** 假模型切换一次视图，返回程序的答复。一秒只许一次。 */
+async function shows(args) {
+  let said;
+  await sleep(1100);
+  fake.answer = ({ turn, last }) => (turn ? ((said = last.content), { text: "好了。" }) : { calls: [{ name: "show", args }] });
+  await ask("给我看看");
+  return JSON.parse(said);
+}
+/** 图上方写着插件动过的那一条。 */
+const moved = () => app.main.eval(`document.querySelector(".plugin-moved")?.innerText ?? ""`);
 /** 程序的询问框（扫描大的、放进删除篮）上写的字；没有就是空的。 */
 const question = () => app.main.eval(`document.querySelector(".plugin-question")?.innerText ?? ""`);
 /** 点框里写着 `button` 的按钮。前半秒点「可以」的不算，所以等一下；刚说过不行的只在面板上写一条，先点开。返回框里的字。 */
@@ -349,7 +361,7 @@ async function install() {
   const seen = await b.call("plugin.inspect", { path: dir });
   check(!seen.problems.length, `清单没有问题${seen.problems.length ? `：${seen.problems.join("；")}` : ""}`);
   await b.call("settings.update", { values: { "plugins.enabled": true } });
-  const permissions = Object.fromEntries(["scan.read", "scan.start", "snapshots.read", "basket.stage", "net", "files.save"].map((p) => [p, true]));
+  const permissions = Object.fromEntries(["scan.read", "scan.start", "view.control", "snapshots.read", "basket.stage", "net", "files.save"].map((p) => [p, true]));
   await b.call("plugin.install", { preview_id: seen.preview_id, permissions, hide_home: true });
 }
 async function closePanel() {
@@ -800,6 +812,113 @@ const GROUPS = { openai: {
     await ui.click("Back to the conversation");
     await ui.shot("20-深色对话");
     check(true, "深色主题跟着换");
+  },
+}, view: {
+  /** 切换用户正在看的视图（plugins.md 第 5.2 节），在真的窗口里：切过去、标出来、指着说、换回来，用户自己动了就停。 */
+  async 切过去() {
+    await install();
+    await endpoint("ollama");
+    await scan();
+    await app.backend.call("plugin.show", { id: ID });
+    ui = await plugin(app);
+    await ui.click("设置");
+    await until(() => ui.has("Ollama"), "设置页");
+    await pickService("Ollama");
+    await pickModel("fake:tools");
+    check(await ui.has("让它切换视图"), "设置里有「让它切换视图」");
+    await ui.click("回到对话");
+    await until(async () => (await context()).scan?.scan_id, "知道当前的扫描");
+    const r = await shows({ path: under("web-app", "node_modules"), visual: "flame", note: "最占地方的在这里\n<b>" });
+    check(r.done?.includes("path") && r.done.includes("visual") && r.on_screen.visual === "flame", `放大到文件夹，换成火焰图（${JSON.stringify(r)}）`);
+    check((await context()).scan.folder === under("web-app", "node_modules"), "主界面真的到了那里");
+    const line = await moved();
+    check(line.includes("插件「AI 助手」切换了视图") && line.includes("最占地方的在这里") && line.includes("换回来") && line.includes("<b>"), `图上方写着是谁动的、说了什么（${line.replace(/\s+/g, " ")}）`);
+    await app.main.shot("40-切到火焰图");
+  },
+
+  async 标出来和指着说() {
+    const r = await shows({ highlight: [under("photos"), under("tool"), under("没有这个")], depth: 7 });
+    check(r.done?.includes("highlight") && r.done.includes("depth") && r.on_screen.depth === 7 && r.not_done.length === 1, `标出两项，多画几层，不存在的照实说（${JSON.stringify(r)}）`);
+    check((await context()).scan.folder === data, "先回到两项都看得见的文件夹");
+    await app.main.shot("41-标出来");
+    const p = await shows({ point_at: "colors", note: "颜色表示文件的类别" });
+    const bubble = await app.main.text(".plugin-bubble");
+    check(p.done?.includes("point_at") && bubble.includes("插件「AI 助手」说：") && bubble.includes("颜色表示文件的类别"), `指着配色说明（${bubble}）`);
+    await app.main.shot("42-指着说");
+    const f = await shows({ filter: "*.jpg" });
+    check(f.done?.includes("filter") && (await app.main.text(".filter-by")).includes("插件「AI 助手」填的"), "填的过滤式标着是插件填的");
+    await app.main.shot("43-过滤");
+    const no = await shows({ point_at: "delete" });
+    check(!!no.error, `名单以外的地方指不了（${no.error}）`);
+  },
+
+  async 换回来() {
+    await app.main.eval(`[...document.querySelectorAll(".plugin-moved button")].find((b) => b.innerText.trim() === "换回来").click()`);
+    await until(async () => !(await moved()), "那一条收起来");
+    await until(async () => (await context()).scan.folder === data && !(await context()).scan.filter, "文件夹和过滤回到原样");
+    check(!(await app.main.text(".filter-by")), "点「换回来」：文件夹和过滤回到原样");
+    const r = await shows({ visual: "polar", path: under("photos") });
+    check(r.on_screen?.visual === "polar", "又切了一次");
+    const b = await shows({ back: true });
+    check(b.done?.includes("back") && b.on_screen.visual === "treemap" && b.on_screen.folder === data, `模型自己换回来：图也回到原来那种（${JSON.stringify(b.on_screen)}）`);
+  },
+
+  async 扫完跳过去() {
+    const other = join(work, "other");
+    mkdirSync(other);
+    writeFileSync(join(other, "one.bin"), Buffer.alloc(1_000_000, 7));
+    let id;
+    fake.answer = ({ turn, last }) => {
+      if (turn === 0) return { calls: [{ name: "scan", args: { paths: [other] } }] };
+      if (turn === 1) return { calls: [{ name: "show", args: { scan_id: (id = JSON.parse(last.content).scan_id) } }] };
+      return { text: "扫好了，给你打开了。" };
+    };
+    await ask("扫一下 other");
+    const now = await until(async () => (await context()).scan?.scan_id === id && (await context()).scan, "跳到新的标签");
+    check(now.folder === other, "扫完跳到新扫描的标签");
+    // 马上点的话，插件会一直以为还在新的标签（d0d6e65b 里程序的错，已经报了），像人那样过一下再点
+    await sleep(1000);
+    await app.main.eval(`[...document.querySelectorAll(".plugin-moved button")].find((b) => b.innerText.trim() === "换回来").click()`);
+    await until(async () => (await context()).scan?.folder === data, "回到原来的标签");
+    check(true, "点「换回来」：回到原来的标签");
+  },
+
+  async 不要它动() {
+    await ui.click("设置");
+    await until(() => ui.has("让它切换视图"), "设置页");
+    await ui.eval(`(() => { const s = [...document.querySelectorAll("select")].find((x) => [...x.options].some((o) => o.value === "never")); s.value = "never"; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+    await ui.click("回到对话");
+    const r = await shows({ path: under("tool") });
+    const { tools } = fake.chats().at(-1).body;
+    check(!tools.some((t) => t.function.name === "show") && /There is no tool/.test(r.error), "选了「不要」：模型没有这个工具，硬要也不行");
+    check(!(await moved()), "视图没有动");
+    await ui.click("设置");
+    await until(() => ui.has("让它切换视图"), "设置页");
+    await ui.eval(`(() => { const s = [...document.querySelectorAll("select")].find((x) => [...x.options].some((o) => o.value === "never")); s.value = "own"; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+    await ui.click("回到对话");
+  },
+
+  async 用户自己动了就停() {
+    const before = (await context()).scan.folder;
+    fake.answer = async ({ turn, last }) => {
+      if (turn) return { text: `没有动：${JSON.parse(last.content).shown}` };
+      // 模型还在想的时候，用户在图上点了一下
+      const at = await app.main.eval(`(() => { const r = document.querySelector(".app-main canvas").getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+      if (process.platform === "linux") mouse(...at);
+      else for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await app.main.call("Input.dispatchMouseEvent", { type, x: at[0], y: at[1], button: type === "mouseMoved" ? "none" : "left", clickCount: 1 });
+      await sleep(200);
+      return { calls: [{ name: "show", args: { path: under("photos"), visual: "flame" } }] };
+    };
+    const text = await ask("看看照片");
+    check(text.includes("没有动：false") && (await ui.has("切过去")), "用户正在图上点：没有动它，对话里留了「切过去」");
+    check(!(await moved()) && (await context()).scan.folder === before, "图还在用户手里");
+    await ui.shot("44-切过去");
+    if (process.platform !== "linux") return console.log("  （调试口点过主界面以后，它一直自称有焦点：「切过去」点了会怎样，只在 Linux 上用真鼠标验）");
+    await sleep(1800); // （鼠标刚在图上动过）
+    await ui.click("切过去");
+    await until(async () => (await context()).scan.folder === under("photos"), "点了才切");
+    check((await moved()).includes("换回来"), "用户点了「切过去」才切");
+    await app.main.eval(`[...document.querySelectorAll(".plugin-moved button")].find((b) => b.innerText.trim() === "换回来").click()`);
   },
 }, names: {
   /** 只在 Linux、macOS 上跑：名字里能有换行、反斜杠、冒号、引号，还可以不是 UTF-8。 */
