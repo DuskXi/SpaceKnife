@@ -156,6 +156,7 @@
 - `node --test tests/plugins/dev-cleanup/core.test.mjs`：真的扫描引擎扫一棵假项目树（`tree.mjs`），每一类的正例，和这些反例：没有旁证的 `target`、用户自己起名叫 `build` 的资料夹、资料夹里又套着项目、直接在源码里编译的、把虚拟环境建在项目文件夹里的、`build` 里是另一个项目的、没有旁证的 `bin`、`vendor`、`Library`，装好的程序和编辑器扩展里的。先编出 `spaceknife-cli`。
 - `node --test tests/plugins/dev-cleanup/ui.test.mjs`：真程序里不容易造出来的几种界面情形。
 - `node --test` 跑 `review.test.mjs`、`review-ui.test.mjs`：独立审查的每一条发现一个测试（[plugin-dev-cleanup-review.md](plugin-dev-cleanup-review.md)）。
+- 用户文件夹默认写成 `~`：`core.test.mjs` 有一条把它放在五种范围里比，`run.mjs --in-home` 在真程序里走一遍。
 - `node tests/plugins/dev-cleanup/run.mjs`：在真的 Electron 和 Tauri 外壳里走一遍，最后核对硬盘上一个文件没少、没有联网请求。
 - `ui.test.mjs` 里也有：图表点了只筛不勾，边找边勾，停下以后都还在，后到的内容不把勾选框顶开。
 - `node tests/plugins/dev-cleanup/many.mjs`：大扫描的速度；`run.mjs --many <文件夹>`：同一棵树在真的面板里。

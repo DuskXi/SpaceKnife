@@ -7,6 +7,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 
+import { asHome } from "./review-page.mjs";
 import { startTools } from "./tools.mjs";
 import { cloudIn, makeTree, workFolder } from "./tree.mjs";
 
@@ -172,6 +173,27 @@ test("由云盘同步的标出来；没有同步文件夹时只多问一次", { 
   assert.match(placeText({ sync: [], drive: "lan" })[1], /那台服务器/);
   assert.equal(placeText({ sync: [], drive: "other" }), null, "不知道在哪的不说");
   assert.equal(placeText(null), null);
+});
+
+test("用户文件夹写成 ~（默认就是）：范围在它外面、就是它、在它里面，找到的都一样", async () => {
+  const home = join(disk, "code");
+  const { hide, show } = asHome(home);
+  const hidden = { call: async (name, args, o) => hide(await tools.call(name, show(args), o)) };
+  const all = (r) => [...r.projects.flatMap((p) => p.items.map((i) => [i.path, p.path, p.link, placeText(i.place)?.[0] ?? ""])), ...r.unsure.map((i) => [i.path, "拿不准", i.doubt[0]])].map((x) => x.join(" | ")).sort();
+  for (const under of [null, disk, home, join(home, "web-app"), join(home, "rust-tool", ".trees")]) {
+    const plain = await look({ tools, scan, under });
+    const r = await look({ tools: hidden, scan: hide(scan), under: under && hide(under) });
+    assert.ok(all(plain).length > 0);
+    assert.deepEqual(all(r), hide(all(plain).map((line) => line.split(" | "))).map((x) => x.join(" | ")).sort(), `范围：${under ?? "整个扫描"}`);
+  }
+  // 详情也一样
+  const [plain, r] = [await look({ tools, scan }), await look({ tools: hidden, scan: hide(scan) })];
+  const [aboutPlain, about] = [aboutProjects({ tools, scan, out: plain }), aboutProjects({ tools: hidden, scan: hide(scan), out: r })];
+  for (const p of plain.projects) {
+    const [a, b] = [await aboutPlain(p), await about(r.projects.find((x) => x.path === hide(p.path)))];
+    const of = (x, from) => ({ ...x, folders: Object.fromEntries([...x.folders].map(([path, f]) => [path.slice(from.length), f])) });
+    assert.deepEqual(of(b, hide(p.path)), hide(of(a, p.path)), p.path);
+  }
 });
 
 test("边找边出：大的在前，出来的不再撤回，也不会先认里面的再认外面的", async () => {
