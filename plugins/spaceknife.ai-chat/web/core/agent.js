@@ -7,7 +7,7 @@ import { costOf, measure, reserve, sent, toSummarise } from "./context.js";
 import { netProblem, Problem } from "./errors.js";
 import { fit } from "./fit.js";
 import { gather } from "./gather.js";
-import { answerMessage, callsOf, newId, textOf } from "./messages.js";
+import { answerMessage, callsOf, markOf, newId, textOf } from "./messages.js";
 import { SUMMARY, systemPrompt } from "./prompt.js";
 import { toolsForModel } from "./schema.js";
 import { factsOf, limitOf, SERVICES } from "./services.js";
@@ -61,12 +61,13 @@ export async function run(chat, { signal, changed, confirm }) {
       }
       const system = systemPrompt({ tools: tools.map((t) => t.name), extra: config.settings.extra });
       const messages = sent(chat, answer);
+      answer.prefix = markOf(JSON.stringify([system, tools, chat.summary?.text ?? ""]));
       const cost = measure({ system, tools, messages }, learned.ratio);
       if (cost.all + reserve(limit) > limit) throw new Problem(toSummarise(chat, 1) ? "full" : "too_small", "", { used: cost.all, limit });
 
       try {
         await patiently(answer, signal, changed, () =>
-          service.chat({ endpoint: service.endpoint, model: by.model, system, messages, tools, options, context: ask, answer, quirks: learned.quirks, signal, changed: () => changed(answer) }),
+          service.chat({ endpoint: service.endpoint, model: by.model, system, messages, tools, options, facts, context: ask, answer, quirks: learned.quirks, signal, changed: () => changed(answer) }),
         );
       } catch (e) {
         if (e.kind !== "no_tools" || !tools.length) throw e;
@@ -189,7 +190,7 @@ export async function summarise(chat, { signal, changed }) {
   if (!part) throw new Problem("nothing");
   const answer = answerMessage(by);
   const messages = [{ id: newId(), role: "user", at: Date.now(), text: part.text }];
-  await service.chat({ endpoint: service.endpoint, model: by.model, system: SUMMARY, messages, tools: [], options: config.options(by), context: ask, answer, quirks: learned.quirks, signal, changed: () => changed?.(answer) });
+  await service.chat({ endpoint: service.endpoint, model: by.model, system: SUMMARY, messages, tools: [], options: config.options(by), facts, context: ask, answer, quirks: learned.quirks, signal, changed: () => changed?.(answer) });
   const text = textOf(answer).trim();
   if (!text || answer.stop !== "end") throw new Problem("bad_answer", "");
   chat.summary = { text, upTo: part.upTo, at: Date.now(), skipped: part.skipped };

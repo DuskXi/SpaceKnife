@@ -11,7 +11,7 @@ import { netProblem } from "./core/errors.js";
 import { asJson, asText } from "./core/exports.js";
 import { setLanguage, t } from "./core/i18n.js";
 import { userMessage } from "./core/messages.js";
-import { limitOf, factsOf, forget } from "./core/services.js";
+import { limitOf, factsOf, forget, SERVICES } from "./core/services.js";
 import { Composer } from "./ui/composer.js";
 import { fill, h, iconButton } from "./ui/dom.js";
 import { History } from "./ui/history.js";
@@ -267,7 +267,8 @@ async function shorten() {
 }
 
 function act(name) {
-  const s = { address: config.by.service, key: `${config.by.service}-key` };
+  const service = SERVICES[config.by.service];
+  const s = { address: service?.endpoint, key: service?.secret };
   if (name === "retry") retry();
   else if (name === "go_on") void answer();
   else if (name === "summarise") void shorten();
@@ -316,7 +317,7 @@ function suggest() {
       "div",
       { class: "empty" },
       h("h2", null, t("问问你的磁盘")),
-      h("p", null, t("AI 助手看你打开的扫描，回答空间用在哪、那是什么、怎么清理。它用你自己的模型：自己电脑上的 Ollama，或者一个在线服务。")),
+      h("p", null, t("AI 助手看你打开的扫描，回答空间用在哪、那是什么、怎么清理。它用你自己的模型：自己电脑上的 Ollama，或者 Claude、Gemini 这样的在线服务。")),
       h("p", { class: "muted" }, t("问题和查到的文件名、路径、大小会发给你选的服务；用自己电脑上的模型，就什么都不发出去。文件的内容从不发送。")),
       h("p", { class: "muted" }, t("它给信息和建议，删不删由你决定；它自己删不了任何东西。")),
       h("button", { type: "button", class: "primary", onclick: () => open("settings") }, t("选模型服务")),

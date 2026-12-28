@@ -1,6 +1,7 @@
 // The model services: what each is called with the program (plugin.toml: endpoint, secret), and what
 // the rest of the plugin asks of it, whichever it is.
 
+import * as claude from "./claude.js";
 import { config } from "./config.js";
 import * as ollama from "./ollama.js";
 import * as openai from "./openai.js";
@@ -11,6 +12,13 @@ export const ASSUMED = 32_768;
 
 /** Values of `reasoning_effort`; which of them a model takes, only the service knows. */
 const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh"];
+
+/** The longest input: the user's word, else the service's, else `assumed`. */
+function said(facts, chosen, learned, assumed) {
+  if (chosen) return { limit: chosen, ask: null, from: "user" };
+  const most = learned.limit ?? facts.most;
+  return most ? { limit: most, ask: null, from: "service" } : { limit: assumed, ask: null, from: "assumed" };
+}
 
 export const SERVICES = {
   ollama: {
@@ -31,6 +39,35 @@ export const SERVICES = {
     limit: (facts, chosen) => ({ limit: chosen || facts.auto || facts.most || ASSUMED, ask: chosen || facts.auto, from: chosen ? "user" : facts.auto ? "auto" : "service" }),
     chat: ollama.chat,
   },
+  claude: {
+    id: "claude",
+    endpoint: "claude",
+    secret: "claude-key",
+    keyless: false,
+    /** the address is the plugin's, not the user's to enter */
+    fixed: true,
+    models: (o) => claude.models("claude", o),
+    async facts(model, o) {
+      const m = (listed.claude ?? (await list("claude", o))).find((x) => x.id === model);
+      // (since version 2026-10-21 of its interface it takes no temperature)
+      return { most: m?.context ?? null, auto: null, tools: true, think: m?.think ?? [], thinkDefault: null, remote: true, longest: m?.longest ?? null, adaptive: m?.adaptive ?? false, temperature: false };
+    },
+    limit: (facts, chosen, learned) => said(facts, chosen, learned, 200_000),
+    chat: claude.chat,
+  },
+  gemini: {
+    id: "gemini",
+    endpoint: "gemini",
+    secret: "gemini-key",
+    keyless: false,
+    fixed: true,
+    /** its OpenAI-compatible interface: it lists everything, also what makes pictures and sounds */
+    models: async (o) => (await openai.models("gemini", o)).filter((m) => !/embedding|imagen|veo|lyria|tts|image|audio|live|aqa|robotics/i.test(m.id)).map((m) => ({ ...m, name: m.id.replace(/^models\//, "") })),
+    facts: async () => ({ most: null, auto: null, tools: null, think: EFFORTS, thinkDefault: null, remote: true }),
+    // it doesn't say there how much its models read; the Gemini ones a million, others may read less
+    limit: (facts, chosen, learned) => said(facts, chosen, learned, /gemini/i.test(config.by.model) ? 1_000_000 : ASSUMED),
+    chat: openai.chat,
+  },
   openai: {
     id: "openai",
     endpoint: "openai",
@@ -42,11 +79,7 @@ export const SERVICES = {
       const m = (listed.openai ?? (await list("openai", o).catch(() => []))).find((x) => x.id === model);
       return { most: m?.context ?? null, auto: null, tools: m?.tools ?? null, think: EFFORTS, thinkDefault: null, remote: true };
     },
-    limit(facts, chosen, learned) {
-      if (chosen) return { limit: chosen, ask: null, from: "user" };
-      if (learned.limit) return { limit: learned.limit, ask: null, from: "service" };
-      return facts.most ? { limit: facts.most, ask: null, from: "service" } : { limit: ASSUMED, ask: null, from: "assumed" };
-    },
+    limit: (facts, chosen, learned) => said(facts, chosen, learned, ASSUMED),
     chat: openai.chat,
   },
 };

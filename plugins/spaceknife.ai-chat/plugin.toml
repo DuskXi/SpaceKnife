@@ -4,12 +4,12 @@ manifest = 1
 id = "spaceknife.ai-chat"
 version = "0.1.0"
 name = "AI 助手"
-description = "用你自己的模型（自己电脑上的 Ollama，或 OpenAI 兼容的服务）问扫描结果：空间用在哪、那是什么、怎么清理。它给建议，删不删由你决定。"
+description = "用你自己的模型（自己电脑上的 Ollama，或 Claude、Gemini、OpenAI 兼容的服务）问扫描结果：空间用在哪、那是什么、怎么清理。它给建议，删不删由你决定。"
 author = "SpaceKnife"
 license = "MIT"
 homepage = "https://github.com/DuskXi/SpaceKnife"
 i18n.en.name = "AI assistant"
-i18n.en.description = "Ask your own model (Ollama on your computer, or any OpenAI-compatible service) about your scans: where the space went, what it is, how to clean it up. It gives advice; what is deleted is up to you."
+i18n.en.description = "Ask your own model (Ollama on your computer, Claude, Gemini or any OpenAI-compatible service) about your scans: where the space went, what it is, how to clean it up. It gives advice; what is deleted is up to you."
 
 [requires]
 api = 1
@@ -41,8 +41,8 @@ i18n.en.why = "To put what you want to clean up into the Delete basket when you 
 
 [[permissions]]
 use = "net"
-why = "把问题和查到的结果发给你填的模型服务。"
-i18n.en.why = "To send your questions and what was looked up to the model service you entered."
+why = "把问题和查到的结果发给你选的那一家模型服务。"
+i18n.en.why = "To send your questions and what was looked up to the one model service you choose."
 
 [[permissions]]
 use = "files.save"
@@ -61,6 +61,26 @@ title = "OpenAI 兼容服务的地址"
 placeholder = "https://api.openai.com/v1"
 i18n.en.title = "OpenAI-compatible service"
 
+# These three are fixed. TODO: `optional = true` once the plugin system has it, so that each is agreed
+# to on its own, when it is used (docs/plugin-ai-chat.md, section 8).
+[[endpoints]]
+id = "claude"
+title = "Claude"
+url = "https://api.anthropic.com/"
+headers = ["anthropic-version"]
+
+[[endpoints]]
+id = "gemini"
+title = "Gemini"
+url = "https://generativelanguage.googleapis.com/v1beta/openai/"
+
+# only the name of a model the user wants to download, to say how large it is
+[[endpoints]]
+id = "ollama-library"
+title = "Ollama 的模型库"
+url = "https://registry.ollama.ai/"
+i18n.en.title = "Ollama library"
+
 [[secrets]]
 id = "ollama-key"
 title = "Ollama 的密钥（自己电脑上的不用填）"
@@ -76,6 +96,22 @@ endpoint = "openai"
 header = "Authorization"
 format = "Bearer {}"
 i18n.en.title = "Key of the OpenAI-compatible service"
+
+[[secrets]]
+id = "claude-key"
+title = "Claude 的 API 密钥"
+endpoint = "claude"
+header = "x-api-key"
+format = "{}"
+i18n.en.title = "Claude API key"
+
+[[secrets]]
+id = "gemini-key"
+title = "Gemini 的 API 密钥"
+endpoint = "gemini"
+header = "Authorization"
+format = "Bearer {}"
+i18n.en.title = "Gemini API key"
 
 [[commands]]
 id = "ask"

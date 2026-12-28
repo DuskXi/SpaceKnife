@@ -1,51 +1,39 @@
-/* The program's colours and sizes under the names it gives them itself (design/tokens). Loaded before
-   /_sk/v1.css: what the program sets there takes the place of these. */
+/* The colours, sizes and fonts of the program (its /_sk/v1.css), and what stands in for one it doesn't
+   give. The rest is mixed from these, so it follows them. */
 :root {
   color-scheme: light;
-  --sk-color-accent-default: #424AC6;
-  --sk-color-bg-active: #D8DBE2;
-  --sk-color-bg-field: #FFFFFF;
-  --sk-color-bg-hover: #DFE1E5;
-  --sk-color-bg-panel: #F4F6FA;
-  --sk-color-bg-raised: #FFFFFF;
-  --sk-color-bg-sunken: #E5E7EB;
-  --sk-color-line-strong: #CDD0D7;
-  --sk-color-line-subtle: #DEE0E4;
-  --sk-color-scroll-thumb: #A0A5AF;
-  --sk-color-scroll-thumb-hover: #7E838E;
-  --sk-color-status-danger: #A9212C;
-  --sk-color-status-success: #006D3D;
-  --sk-color-status-warning: #845D00;
-  --sk-color-text-disabled: #9B9EA6;
-  --sk-color-text-on-accent: #FFFFFF;
-  --sk-color-text-primary: #161920;
-  --sk-color-text-secondary: #444954;
-  --sk-color-text-tertiary: #575C68;
-  --sk-font-family-mono: ui-monospace, "Cascadia Mono", Consolas, Menlo, "Microsoft YaHei UI", "PingFang SC", monospace;
-  --sk-font-family-ui: system-ui, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", sans-serif;
-  --sk-radius-lg: 8px;
-  --sk-radius-md: 6px;
-  --sk-radius-sm: 4px;
+  --bg: var(--sk-bg, #F4F6FA);
+  --surface: var(--sk-surface, #FFFFFF);
+  --text: var(--sk-text, #161920);
+  --muted: var(--sk-text-muted, #575C68);
+  --border: var(--sk-border, #CDD0D7);
+  --accent: var(--sk-accent, #424AC6);
+  --on-accent: var(--sk-on-accent, #FFFFFF);
+  --danger: var(--sk-danger, #A9212C);
+  --warning: var(--sk-warning, #845D00);
+  --success: var(--sk-success, #006D3D);
+  --radius: var(--sk-radius, 6px);
+  --font: var(--sk-font, system-ui, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", sans-serif);
+  --mono: var(--sk-font-mono, ui-monospace, "Cascadia Mono", Consolas, Menlo, "Microsoft YaHei UI", "PingFang SC", monospace);
 }
 [data-theme="dark"] {
   color-scheme: dark;
-  --sk-color-accent-default: #8B9CFF;
-  --sk-color-bg-active: #1E2128;
-  --sk-color-bg-field: #08090B;
-  --sk-color-bg-hover: #1A1D23;
-  --sk-color-bg-panel: #0E1013;
-  --sk-color-bg-raised: #14161B;
-  --sk-color-bg-sunken: #060709;
-  --sk-color-line-strong: #2A2E37;
-  --sk-color-line-subtle: #1D2027;
-  --sk-color-scroll-thumb: #454A55;
-  --sk-color-scroll-thumb-hover: #6B707C;
-  --sk-color-status-danger: #FF6B6B;
-  --sk-color-status-success: #3FCB80;
-  --sk-color-status-warning: #F5C542;
-  --sk-color-text-disabled: #4A4E58;
-  --sk-color-text-on-accent: #0B0C10;
-  --sk-color-text-primary: #F1F2F5;
-  --sk-color-text-secondary: #AEB3BE;
-  --sk-color-text-tertiary: #8F95A2;
+  --bg: var(--sk-bg, #0E1013);
+  --surface: var(--sk-surface, #14161B);
+  --text: var(--sk-text, #F1F2F5);
+  --muted: var(--sk-text-muted, #8F95A2);
+  --border: var(--sk-border, #2A2E37);
+  --accent: var(--sk-accent, #8B9CFF);
+  --on-accent: var(--sk-on-accent, #0B0C10);
+  --danger: var(--sk-danger, #FF6B6B);
+  --warning: var(--sk-warning, #F5C542);
+  --success: var(--sk-success, #3FCB80);
+}
+:root, [data-theme="dark"] {
+  --soft: color-mix(in srgb, var(--text) 82%, var(--bg));
+  --off: color-mix(in srgb, var(--text) 40%, var(--bg));
+  --line: color-mix(in srgb, var(--border) 65%, var(--bg));
+  --sunken: color-mix(in srgb, var(--text) 6%, var(--bg));
+  --hover: color-mix(in srgb, var(--text) 8%, var(--bg));
+  --active: color-mix(in srgb, var(--text) 13%, var(--bg));
 }

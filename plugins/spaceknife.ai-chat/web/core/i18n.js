@@ -13,8 +13,8 @@ export function t(text, values) {
 }
 
 export const count = (n) => Number(n).toLocaleString(english ? "en" : "zh-CN");
-/** 12.3k: tokens. */
-export const short = (n) => (n < 1000 ? String(Math.round(n)) : n < 100_000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k` : `${Math.round(n / 1000)}k`);
+/** 12.3k, 1M: tokens. */
+export const short = (n) => (n >= 999_500 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, "")}M` : n < 1000 ? String(Math.round(n)) : n < 100_000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k` : `${Math.round(n / 1000)}k`);
 export const size = (bytes) => {
   let n = bytes;
   for (const u of ["B", "KB", "MB", "GB"]) {

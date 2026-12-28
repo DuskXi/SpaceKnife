@@ -12,6 +12,8 @@ export function makeHost({ at = {}, tools = {}, quota = Infinity } = {}) {
   const store = new Map();
   const host = { at, tools, store, denied: new Set(), calls: [], quota, sets: [] };
   const copy = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+  // 程序的存储读回来时键按字母排（serde_json），不是存进去的顺序
+  const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
   const may = (p) => {
     if (host.denied.has(p)) throw new SkError("PERMISSION_DENIED", `the user has not allowed ${p}`);
   };
@@ -55,7 +57,7 @@ export function makeHost({ at = {}, tools = {}, quota = Infinity } = {}) {
       },
     },
     store: {
-      get: async (k) => copy(store.get(k)),
+      get: async (k) => sorted(copy(store.get(k))),
       async set(k, v) {
         if (JSON.stringify([...store.entries()].filter(([x]) => x !== k)).length + JSON.stringify(v).length > host.quota) throw new SkError("QUOTA", "the store is full");
         host.sets.push(k);

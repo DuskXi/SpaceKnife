@@ -16,6 +16,7 @@ const { problemOf, wordsOf } = await core("errors.js");
 const { answerMessage, callsOf, textOf, userMessage, whole, wordsOfUser } = await core("messages.js");
 const openai = await core("openai.js");
 const ollama = await core("ollama.js");
+const claude = await core("claude.js");
 const { fit, trim } = await core("fit.js");
 const { guess, learn } = await core("tokens.js");
 const { blocks, inlines } = await core("markdown.js");
@@ -52,7 +53,7 @@ test("行和事件：切在哪里都一样", async () => {
 // ------------------------------------------------------------------ 适配器：写死的流
 
 /** 用写死的答复跑一次适配器；返回答案和发出去的请求。 */
-async function ask(adapter, replies, { messages = [userMessage("问")], tools = [], options = {}, context = null, quirks = {}, service = adapter === openai ? "openai" : "ollama", size = 11 } = {}) {
+async function ask(adapter, replies, { messages = [userMessage("问")], tools = [], options = {}, context = null, quirks = {}, facts = {}, service = { [true]: "ollama", [adapter === openai]: "openai", [adapter === claude]: "claude" }[true], size = 11 } = {}) {
   const requests = [];
   const list = [replies].flat();
   globalThis.sk = {
@@ -60,7 +61,7 @@ async function ask(adapter, replies, { messages = [userMessage("问")], tools = 
       fetch: async (r) => {
         requests.push({ ...r, body: JSON.parse(r.body) });
         const x = list.length > 1 ? list.shift() : list[0];
-        const { status = 200, type = adapter === openai ? "text/event-stream" : "application/x-ndjson", body, headers = {} } = typeof x === "string" ? { body: x } : x;
+        const { status = 200, type = adapter === ollama ? "application/x-ndjson" : "text/event-stream", body, headers = {} } = typeof x === "string" ? { body: x } : x;
         const h = new Headers({ "content-type": type, ...headers });
         return { status, ok: status < 300, headers: h, body: cut(body, size), text: async () => body };
       },
@@ -69,7 +70,7 @@ async function ask(adapter, replies, { messages = [userMessage("问")], tools = 
   const answer = answerMessage({ service, model: "m" });
   let error = null;
   try {
-    await adapter.chat({ endpoint: service, model: "m", system: "S", messages, tools, options, context, answer, quirks, changed() {} });
+    await adapter.chat({ endpoint: service, model: "m", system: "S", messages, tools, options, facts, context, answer, quirks, changed() {} });
   } catch (e) {
     error = e;
   }
@@ -214,6 +215,80 @@ test("Ollama：长度到头、中途出错、断开、不认思考", async () =>
   assert.deepEqual([r.error, r.requests.length, r.requests[1].body.think, r.quirks], [null, 2, undefined, { no_think: true }]);
 });
 
+const ev = (...v) => v.map((x) => `event: ${x.type}\ndata: ${JSON.stringify(x)}\n\n`).join("");
+const start = (index, content_block) => ({ type: "content_block_start", index, content_block });
+const piece = (index, d) => ({ type: "content_block_delta", index, delta: d });
+const stopped = (index) => ({ type: "content_block_stop", index });
+const opened = { type: "message_start", message: { id: "m", role: "assistant", content: [], usage: { input_tokens: 40, cache_creation_input_tokens: 60, cache_read_input_tokens: 900, output_tokens: 1 } } };
+const closing = (stop_reason, output_tokens = 20) => [{ type: "message_delta", delta: { stop_reason, stop_sequence: null }, usage: { output_tokens } }, { type: "message_stop" }];
+
+test("Claude：思考和签名、文字、分段的参数、缓存算进用量", async () => {
+  const stream = ev(
+    opened,
+    start(0, { type: "thinking", thinking: "", signature: "" }),
+    { type: "ping" },
+    piece(0, { type: "thinking_delta", thinking: "想" }),
+    piece(0, { type: "thinking_delta", thinking: "想" }),
+    piece(0, { type: "signature_delta", signature: "SI" }),
+    piece(0, { type: "signature_delta", signature: "G" }),
+    stopped(0),
+    start(1, { type: "redacted_thinking", data: "XYZ" }),
+    stopped(1),
+    start(2, { type: "text", text: "" }),
+    piece(2, { type: "text_delta", text: "看一" }),
+    { type: "something_new" },
+    piece(2, { type: "text_delta", text: "下。" }),
+    stopped(2),
+    start(3, { type: "tool_use", id: "toolu_1", name: "find", input: {} }),
+    piece(3, { type: "input_json_delta", partial_json: "" }),
+    piece(3, { type: "input_json_delta", partial_json: '{"query":' }),
+    piece(3, { type: "input_json_delta", partial_json: '"*.iso"}' }),
+    stopped(3),
+    ...closing("tool_use"),
+  );
+  for (const size of [1, 9, 500]) {
+    const { answer, requests } = await ask(claude, stream, { size, options: { think: "high", temperature: 0.5 }, facts: { longest: 128_000, adaptive: true }, tools: [{ name: "find", description: "f", input_schema: { type: "object", properties: {} } }] });
+    assert.deepEqual(parts(answer), [["thinking", "想想"], ["thinking", ""], ["text", "看一下。"], ["find", { query: "*.iso" }]]);
+    assert.deepEqual([answer.stop, answer.usage.input, answer.usage.output, answer.usage.cached], ["tools", 1000, 20, 900]);
+    const { body, path, headers } = requests[0];
+    assert.deepEqual([path, headers["anthropic-version"], body.max_tokens, body.thinking, body.output_config], ["v1/messages", "2026-10-21", 64_000, { type: "adaptive", display: "summarized" }, { effort: "high" }]);
+    // 固定的部分和整个对话各有一个缓存点；新版接口不收温度
+    assert.deepEqual([body.system[0].cache_control, body.cache_control, "temperature" in body], [{ type: "ephemeral" }, { type: "ephemeral" }, false]);
+
+    // 带回去：思考原样，两个工具的结果在同一条消息里
+    answer.prefix = "p";
+    const c2 = { type: "call", id: "functions.x:0", name: "x", args: {} };
+    answer.parts.push(c2);
+    const results = [{ role: "tool", call: "toolu_1", name: "find", ok: true, text: "1" }, { role: "tool", call: "functions.x:0", name: "x", ok: false, text: "2" }];
+    const wire = claude.toWire([userMessage("问"), answer, ...results, userMessage("再问")], answer.by, "p");
+    assert.deepEqual(wire.map((m) => m.role), ["user", "assistant", "user"]);
+    assert.deepEqual(wire[1].content, [{ type: "thinking", thinking: "想想", signature: "SIG" }, { type: "redacted_thinking", data: "XYZ" }, { type: "text", text: "看一下。" }, { type: "tool_use", id: "toolu_1", name: "find", input: { query: "*.iso" } }, { type: "tool_use", id: "functions_x_0", name: "x", input: {} }]);
+    assert.deepEqual(wire[2].content, [{ type: "tool_result", tool_use_id: "toolu_1", content: "1" }, { type: "tool_result", tool_use_id: "functions_x_0", content: "2", is_error: true }, { type: "text", text: "再问" }]);
+    // 前面的内容变了、换了模型：思考不带
+    for (const [by, prefix] of [[answer.by, "q"], [{ service: "claude", model: "x" }, "p"]]) assert.ok(!JSON.stringify(claude.toWire([answer], by, prefix)).includes("thinking"));
+  }
+});
+
+test("Claude：停下的原因、流里的错、对不上的思考去掉再问", async () => {
+  const text = (stop) => ev(opened, start(0, { type: "text", text: "" }), piece(0, { type: "text_delta", text: "好" }), stopped(0), ...closing(stop));
+  for (const [stop, want] of [["end_turn", "end"], ["max_tokens", "length"], ["model_context_window_exceeded", "length"], ["refusal", "refused"]]) assert.equal((await ask(claude, text(stop))).answer.stop, want);
+  assert.equal((await ask(claude, ev(opened, start(0, { type: "text", text: "一" })))).answer.stop, "cut");
+  let r = await ask(claude, ev(opened, { type: "error", error: { type: "overloaded_error", message: "Overloaded" } }));
+  assert.deepEqual([r.error.kind, r.error.detail], ["busy", "Overloaded"]);
+  r = await ask(claude, text("end_turn"), { options: { think: "off" }, facts: { adaptive: true } });
+  assert.deepEqual([r.requests[0].body.thinking, r.requests[0].body.output_config], [{ type: "disabled" }, undefined]);
+  r = await ask(claude, text("end_turn"), { options: { think: "" }, facts: { adaptive: false } });
+  assert.equal(r.requests[0].body.thinking, undefined);
+
+  const old = Object.assign(answerMessage({ service: "claude", model: "m" }), { parts: [{ type: "thinking", text: "旧", keep: { signature: "SIGN" } }, { type: "text", text: "答" }], stop: "end" });
+  const no = { status: 400, type: "application/json", body: JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "messages.1.content.0: this block is bound to a different conversation." } }) };
+  r = await ask(claude, [no, text("end_turn")], { messages: [userMessage("a"), old, userMessage("b")] });
+  assert.deepEqual([r.error, r.requests.length], [null, 2]);
+  assert.ok(JSON.stringify(r.requests[0].body).includes("SIGN") && !JSON.stringify(r.requests[1].body).includes("SIGN"));
+  r = await ask(claude, no);
+  assert.deepEqual([r.error.kind, r.requests.length], ["refused", 2]);
+});
+
 test("Ollama：上下文的默认值按模型和显存定", () => {
   const kv = 2 * 2 * 32 * 8 * 128; // 每个词元 131072 字节，1.6 万词元约 2 GB
   const of = (context, more, o) => ollama.autoContext({ context, kvPerToken: kv, remote: false, ...more }, o);
@@ -275,6 +350,12 @@ test("错误的种类", () => {
   assert.equal(kind(500, "oops"), "server");
   assert.equal(kind(400, e("tools[0].function.parameters is invalid")), "refused");
   assert.equal(problemOf(429, "{}", "7").wait, 7);
+  const quota = problemOf(429, JSON.stringify([e("You exceeded your current quota, please check your plan and billing details. Please retry in 23.4s.", { status: "RESOURCE_EXHAUSTED" })]));
+  assert.deepEqual([quota.kind, quota.wait], ["rate", 24]);
+  assert.equal(kind(429, { type: "error", error: { type: "rate_limit_error", message: "x", details: { error_code: "enforced_spend_limit_reached" } } }), "money");
+  assert.equal(kind(400, { type: "error", error: { type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API." } }), "money");
+  assert.equal(kind(400, { type: "error", error: { type: "invalid_request_error", message: "prompt is too long: 210000 tokens > 200000 maximum" } }), "too_long");
+  assert.equal(kind(404, { type: "error", error: { type: "not_found_error", message: "model: claude-x" } }), "model");
   assert.equal(wordsOf("<html>x</html>"), "");
 });
 
@@ -376,7 +457,8 @@ let host;
 beforeEach(async () => {
   await fake?.close();
   fake = await startFake(() => ({ text: "好" }));
-  host = makeHost({ at: { ollama: `http://127.0.0.1:${fake.port}/`, openai: `http://127.0.0.1:${fake.port}/v1/` }, tools: { ...TOOLS } });
+  const at = `http://127.0.0.1:${fake.port}/`;
+  host = makeHost({ at: { ollama: at, openai: `${at}v1/`, claude: at, gemini: `${at}v1beta/openai/`, "ollama-library": at }, tools: { ...TOOLS } });
   forget();
   for (const k of Object.keys(listed)) delete listed[k];
   await config.load();
@@ -393,9 +475,10 @@ async function go(chat, o = {}) {
 }
 const talk = (text = "问", view = { scan_id: "s1", folder: "C:\\" }) => ({ id: "c", title: "", summary: null, messages: [userMessage(text, view)] });
 
-for (const service of ["openai", "ollama"]) {
+const MODELS = { claude: "claude-test-5", gemini: "models/gemini-test" };
+for (const service of ["openai", "ollama", "claude", "gemini"]) {
   test(`${service}：查两次再回答，历史每次都完整`, async () => {
-    await use(service);
+    await use(service, MODELS[service]);
     fake.answer = ({ turn }) => [{ thinking: "先看", text: "我看看。", calls: [{ name: "cleanup_candidates", args: { scan_id: "s1" } }] }, { calls: [{ name: "describe", args: { scan_id: "s1", path: "C:\\cache" } }, { name: "describe", args: { scan_id: "s1", path: "C:\\b" } }] }, { text: "可以清理 `C:\\cache`。" }][turn];
     const chat = talk("哪些缓存可以清理");
     const last = await go(chat);
@@ -403,16 +486,25 @@ for (const service of ["openai", "ollama"]) {
     assert.deepEqual(chat.messages.map((m) => m.role), ["user", "assistant", "tool", "assistant", "tool", "tool", "assistant"]);
     assert.deepEqual(host.calls.map((c) => c.name), ["cleanup_candidates", "describe", "describe"]);
     const { body } = fake.chats().at(-1);
+    assert.deepEqual([chat.used.tokens, chat.used.exact], [last.usage.input + last.usage.output, true]);
+    assert.equal(chat.used.limit, { ollama: 16384, openai: 32768, claude: 1_000_000, gemini: 1_000_000 }[service]);
+    if (service === "claude") {
+      assert.deepEqual(body.messages.map((m) => m.role), ["user", "assistant", "user", "assistant", "user"]);
+      assert.equal(body.messages[4].content.length, 2);
+      assert.ok(body.messages[2].content[0].type === "tool_result" && !body.system[0].text.includes("cache\\"));
+      // （假服务真的核对签名：带错了前面就答 400 了）
+      assert.equal(body.messages[1].content[0].type, "thinking");
+      return;
+    }
     assert.deepEqual(body.messages.map((m) => m.role), ["system", "user", "assistant", "tool", "assistant", "tool", "tool"]);
     // 工具结果只在工具角色里，系统提示里没有
     assert.ok(!body.messages[0].content.includes("cache\\") && body.messages[3].content.includes("C:\\\\cache"));
-    assert.deepEqual([chat.used.tokens, chat.used.exact], [last.usage.input + last.usage.output, true]);
-    assert.equal(chat.used.limit, service === "ollama" ? 16384 : 32768);
+    if (service === "gemini") assert.match(body.messages[2].tool_calls[0].extra_content.google.thought_signature, /^SIG/);
     if (service === "ollama") assert.equal(body.options.num_ctx, 16384);
   });
 
   test(`${service}：停在中途，连接真的断开，再问还能接上`, async () => {
-    await use(service);
+    await use(service, MODELS[service]);
     fake.answer = () => ({ text: "开头", endless: true });
     const chat = talk();
     const stop = new AbortController();
@@ -425,9 +517,85 @@ for (const service of ["openai", "ollama"]) {
     fake.answer = () => ({ text: "好" });
     chat.messages.push(userMessage("再问"));
     assert.equal((await go(chat)).stop, "end");
-    assert.deepEqual(fake.chats().at(-1).body.messages.map((m) => m.role), ["system", "user", "assistant", "user"]);
+    assert.deepEqual(fake.chats().at(-1).body.messages.map((m) => m.role).filter((x) => x !== "system"), ["user", "assistant", "user"]);
   });
 }
+
+test("Claude：说明、工具、摘要变了，或者中途换了服务，都接得上", async () => {
+  const by = { service: "claude", model: "claude-test-5" };
+  await use("claude", by.model);
+  const thoughts = () => fake.chats().at(-1).body.messages.flatMap((m) => m.content).filter((c) => c.type === "thinking").length;
+  const step = ({ turn }) => (turn ? { thinking: "想", text: "好" } : { thinking: "想", calls: [{ name: "find", args: { scan_id: "s1", query: "a" } }] });
+  fake.answer = step;
+  const chat = talk("一");
+  const next = async (text) => {
+    if (text) chat.messages.push(userMessage(text));
+    const last = await go(chat);
+    assert.deepEqual([last.error, last.stop], [undefined, "end"], text);
+    // 一次都没有被拒绝过：不是靠答 400 以后再去掉
+    assert.ok(!chat.messages.some((m) => m.unbound), text);
+    return thoughts();
+  };
+  assert.equal(await next(), 1);
+  assert.equal(await next("二"), 3);
+  // 存下来再读回来，一个字都不能变
+  await chats.save(chat);
+  chat.messages = (await chats.open(chat.id)).messages;
+  assert.equal(await next("二又二分之一"), 5);
+  await config.set({ extra: "用中文" });
+  assert.equal(await next("三"), 1); // 旧的不带了，这一轮新想的带着
+  delete host.tools.stage_for_deletion;
+  assert.equal(await next("四"), 1);
+  // 换成 Ollama 答一轮，再换回来：编号不合规矩的调用也过得去
+  await use("ollama");
+  await next("五");
+  chat.messages.findLast((m) => m.role === "tool").call = callsOf(chat.messages.at(-3))[0].id = "functions.find:0";
+  await use("claude", by.model);
+  assert.equal(await next("六"), 3);
+  fake.answer = ({ body }) => (body.system[0].text.startsWith("You sum up") ? { text: "摘要" } : step({ turn: 1 }));
+  await summarise(chat, {});
+  assert.equal(await next("七"), 0);
+  // 拒绝过的回答不再带上
+  fake.answer = () => ({ text: "不行", refused: true });
+  chat.messages.push(userMessage("八"));
+  assert.equal((await go(chat)).stop, "refused");
+  fake.answer = () => ({ text: "好" });
+  await next("九");
+  assert.ok(!JSON.stringify(fake.chats().at(-1).body.messages).includes("不行"));
+});
+
+test("Gemini：别的模型起的头、中途换过来，用文档给的占位签名", async () => {
+  await use("openai");
+  let n = 0;
+  fake.answer = ({ service }) => (service === "openai" ? (n++ ? { error: { status: 500, body: { error: { message: "坏了" } } } } : { calls: [{ name: "find", args: { query: "a" } }] }) : { text: "好" });
+  const chat = talk();
+  assert.equal((await go(chat)).stop, "error");
+  chat.messages.pop();
+  await use("gemini", "models/gemini-test");
+  assert.equal((await go(chat)).stop, "end");
+  assert.equal(fake.chats().at(-1).body.messages[2].tool_calls[0].extra_content.google.thought_signature, "skip_thought_signature_validator");
+  assert.deepEqual((await SERVICES.gemini.models({})).map((m) => [m.id, m.name]), [["models/gemini-test", "gemini-test"]]);
+});
+
+test("Claude：模型的能力决定给什么选项", async () => {
+  const all = await SERVICES.claude.models({});
+  assert.deepEqual(all.map((m) => [m.id, m.name, m.context, m.think, m.adaptive]), [["claude-test-5", "Claude Test 5", 1_000_000, ["low", "medium", "high", "max"], true], ["claude-old-4", "Claude Old 4", 200_000, [], false]]);
+  await use("claude", "claude-old-4");
+  assert.equal((await go(talk())).stop, "end");
+  const { body } = fake.chats().at(-1);
+  assert.deepEqual([body.max_tokens, body.thinking], [8192, undefined]);
+});
+
+test("下载之前就知道模型有多大", async () => {
+  const paths = () => fake.requests.filter((r) => r.path.startsWith("/v2/")).map((r) => r.path);
+  assert.equal(await ollama.sizeOf("qwen3:8b"), 5e9 + 1723 + 487);
+  await ollama.sizeOf("lenny/thing");
+  await ollama.sizeOf("ollama.com/library/qwen3");
+  assert.deepEqual(paths(), ["/v2/library/qwen3/manifests/8b", "/v2/lenny/thing/manifests/latest", "/v2/library/qwen3/manifests/latest"]);
+  assert.equal(await ollama.sizeOf("hf.co/lenny/thing:Q4"), null);
+  assert.equal(paths().length, 3);
+  await assert.rejects(ollama.sizeOf("nothing"), { status: 404 });
+});
 
 test("不会用工具的模型：先查好再问；服务自己说不行的也一样", async () => {
   await use("ollama", "fake:plain");
@@ -647,8 +815,8 @@ test("界面的每句话都有英文，占位符对得上，没有多余的", ()
 test("清单里的地址和密钥就是代码用的那些", () => {
   const toml = readFileSync(join(PLUGIN, "plugin.toml"), "utf8");
   const ids = (table) => [...toml.matchAll(new RegExp(`\\[\\[${table}\\]\\]\\s+id = "([^"]+)"`, "g"))].map((m) => m[1]);
-  assert.deepEqual(ids("endpoints"), Object.values(SERVICES).map((s) => s.endpoint));
-  assert.deepEqual(ids("secrets"), Object.values(SERVICES).map((s) => s.secret));
+  assert.deepEqual(ids("endpoints").sort(), [...Object.values(SERVICES).map((s) => s.endpoint), "ollama-library"].sort());
+  assert.deepEqual(ids("secrets").sort(), Object.values(SERVICES).map((s) => s.secret).sort());
   // 插件自己不联网、不执行文字
   for (const f of readdirSync(join(PLUGIN, "web"), { recursive: true }).filter((x) => x.endsWith(".js"))) {
     const src = readFileSync(join(PLUGIN, "web", f), "utf8");

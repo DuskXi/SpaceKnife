@@ -15,6 +15,8 @@ import { explain, serviceName, whoSaid } from "./problems.js";
 
 const ABOUT = {
   ollama: () => t("模型在你自己的电脑（或局域网里的一台）上跑。用自己电脑上的，什么都不会发出去。"),
+  claude: () => t("Anthropic 的模型，直接用它自己的接口。前面发过的内容有缓存，再发便宜很多。"),
+  gemini: () => t("Google 的模型，用它兼容 OpenAI 的接口（Google 标着测试版）。"),
   openai: () => t("OpenAI，和用同一种接口的服务：DeepSeek、OpenRouter、LM Studio、vLLM、llama.cpp 等。"),
 };
 
@@ -70,11 +72,13 @@ export class Settings {
     return h(
       "div",
       { class: "access" },
-      h("div", { class: "line" }, h("span", null, t("地址")), h("span", { class: "mono" }, at ? at.host : t("没有填")), h("button", { type: "button", class: "ghost", onclick: () => this.fill(s.endpoint) }, at ? t("改…") : t("去填…"))),
+      h("div", { class: "line" }, h("span", null, t("地址")), h("span", { class: "mono" }, at ? at.host : s.fixed ? t("没有同意发过去") : t("没有填")), s.fixed && at ? null : h("button", { type: "button", class: "ghost", onclick: () => this.fill(s.endpoint) }, at ? t("改…") : s.fixed ? t("去勾上…") : t("去填…"))),
       where && h("p", { class: "muted small" }, where),
       !at && s.id === "ollama" && h("p", { class: "muted small" }, t("Ollama 在自己电脑上时，地址一般是"), " ", h("span", { class: "mono" }, "http://127.0.0.1:11434"), t("。用 ollama.com 上的模型，填 https://ollama.com 和它的密钥。")),
       !at && s.id === "openai" && h("p", { class: "muted small" }, t("地址一般以 /v1 结尾，例如"), " ", h("span", { class: "mono" }, "https://api.openai.com/v1")),
       h("div", { class: "line" }, h("span", null, t("密钥")), h("span", null, key ? t("填好了，插件看不到它") : s.keyless ? t("没有填，自己电脑上的不用") : t("没有填")), h("button", { type: "button", class: "ghost", onclick: () => this.fill(s.secret) }, key ? t("改…") : t("去填…"))),
+      !key && s.id === "claude" && h("p", { class: "muted small" }, t("在 platform.claude.com 创建 API 密钥，按用量计费。")),
+      !key && s.id === "gemini" && h("p", { class: "muted small" }, t("在 aistudio.google.com 创建 API 密钥。")),
     );
   }
 
@@ -121,7 +125,7 @@ export class Settings {
     };
     const draw = () => {
       const words = this.search.toLowerCase().split(/\s+/).filter(Boolean);
-      const fits = all.filter((m) => m.chat !== false && words.every((w) => m.name.toLowerCase().includes(w)));
+      const fits = all.filter((m) => m.chat !== false && words.every((w) => `${m.name} ${m.id}`.toLowerCase().includes(w)));
       const chosen = fits.find((m) => m.id === by.model);
       const shown = [...new Set([chosen, ...fits].filter(Boolean))].slice(0, 60);
       fill(
@@ -134,7 +138,7 @@ export class Settings {
               "button",
               { type: "button", "aria-pressed": String(m.id === by.model), onclick: () => pick(m.id) },
               h("span", { class: "name" }, m.name),
-              h("span", { class: "muted small" }, [m.remote ? t("云端") : m.size ? size(m.size) : null, m.params, m.context ? short(m.context) : null, m.tools === false ? t("不会用工具") : null].filter(Boolean).join(" · ")),
+              h("span", { class: "muted small" }, [m.name !== m.id && !m.id.endsWith(m.name) ? m.id : null, m.remote ? t("云端") : m.size ? size(m.size) : null, m.params, m.context ? short(m.context) : null, m.tools === false ? t("不会用工具") : null].filter(Boolean).join(" · ")),
             ),
           ),
         ),
@@ -175,7 +179,7 @@ export class Settings {
     try {
       const found = await list(by.service, { signal }).catch((e) => {
         // no list is no reason not to answer
-        if (by.service === "openai" && by.model && ["address", "model", "refused"].includes(e.kind)) return null;
+        if (by.service !== "ollama" && by.model && ["address", "model", "refused"].includes(e.kind)) return null;
         throw e;
       });
       fill(this.result);
@@ -187,7 +191,7 @@ export class Settings {
       const answer = answerMessage(by);
       const began = performance.now();
       const { ask } = limitOf(by, facts);
-      await s.chat({ endpoint: s.endpoint, model: by.model, system: "Answer with the single word OK.", messages: [{ id: newId(), role: "user", at: Date.now(), text: "OK?" }], tools: [], options: { ...config.options(by), temperature: null }, context: ask, answer, quirks: config.of(by).quirks, signal, changed: () => undefined });
+      await s.chat({ endpoint: s.endpoint, model: by.model, system: "Answer with the single word OK.", messages: [{ id: newId(), role: "user", at: Date.now(), text: "OK?" }], tools: [], options: { ...config.options(by), temperature: null }, facts, context: ask, answer, quirks: config.of(by).quirks, signal, changed: () => undefined });
       if (!textOf(answer).trim() && !answer.parts.length) throw new Problem("bad_answer");
       say(true, t("模型回答了，用了 {n} 秒", { n: ((performance.now() - began) / 1000).toFixed(1) }));
       if (by.service === "ollama") await this.ollama();
@@ -238,7 +242,7 @@ export class Settings {
     const values = facts.think ?? [];
     // a value goes back as what it was: true and "true" are not the same to Ollama
     const pack = JSON.stringify;
-    const names = { true: t("开"), false: t("关"), none: t("不想"), minimal: t("最少"), low: t("少"), medium: t("中"), high: t("多"), xhigh: t("很多"), max: t("最多") };
+    const names = { true: t("开"), false: t("关"), off: t("关"), none: t("不想"), minimal: t("最少"), low: t("少"), medium: t("中"), high: t("多"), xhigh: t("很多"), max: t("最多") };
     fill(
       this.options,
       h("h3", null, t("「{model}」怎么问", { model: by.model })),
@@ -246,9 +250,9 @@ export class Settings {
       h("p", { class: "muted small" }, t("一次最多看 {n}，其中留 {m} 写回答。", { n: short(limit), m: short(reserve(limit)) }), " ", why, " ", facts.most ? t("模型最多 {n}。", { n: short(facts.most) }) : "", " ", memory),
       values.length > 0 && [
         h("label", { class: "line" }, h("span", null, t("思考")), h("select", { class: "field short", onchange: (e) => set({ think: e.target.value === "" ? "" : JSON.parse(e.target.value) }) }, h("option", { value: "", selected: o.think === "" }, facts.thinkDefault != null ? t("默认（{v}）", { v: names[facts.thinkDefault] ?? facts.thinkDefault }) : t("默认")), values.map((v) => h("option", { value: pack(v), selected: pack(o.think) === pack(v) }, names[v] ?? String(v))))),
-        by.service === "openai" && h("p", { class: "muted small" }, t("不是每个模型都认；不认的会自动不带。")),
+        ["openai", "gemini"].includes(by.service) && h("p", { class: "muted small" }, t("不是每个模型都认；不认的会自动不带。")),
       ],
-      h("label", { class: "line" }, h("span", null, t("温度")), number(o.temperature, t("默认"), t("温度"), 0, 2, 0.1, (n) => set({ temperature: n }))),
+      facts.temperature !== false && h("label", { class: "line" }, h("span", null, t("温度")), number(o.temperature, t("默认"), t("温度"), 0, 2, 0.1, (n) => set({ temperature: n }))),
       by.service === "ollama" && !facts.remote && h("label", { class: "line" }, h("span", null, t("答完后留在内存里")), h("select", { class: "field short", onchange: (e) => set({ keep: e.target.value }) }, [["", t("默认（5 分钟）")], ["1m", t("1 分钟")], ["30m", t("30 分钟")], ["2h", t("2 小时")], ["-1m", t("一直")]].map(([v, name]) => h("option", { value: v, selected: o.keep === v }, name)))),
     );
   }
@@ -314,14 +318,28 @@ export class Settings {
     return h("div", null, h("h4", null, t("下载模型")), box);
   }
 
-  ask(box, name, start) {
+  async ask(box, name, start) {
+    fill(box, h("p", { class: "muted", role: "status" }, t("在看它有多大…")));
+    let size_ = null;
+    try {
+      size_ = await ollama.sizeOf(name, { signal: AbortSignal.timeout(15_000) });
+    } catch (e) {
+      const p = netProblem(e);
+      if (p.kind === "model" || p.status === 404) {
+        start(name);
+        return void box.prepend(h("p", { class: "note", role: "alert" }, t("Ollama 的模型库里没有 {name}。看一下名字和冒号后面的部分。", { name })));
+      }
+      // it can't be asked: said below, and the user goes and looks
+    }
     fill(
       box,
       h(
         "div",
         { class: "card" },
         h("p", { class: "strong" }, t("下载 {name}？", { name })),
-        h("p", null, t("模型常有几 GB 到几十 GB，下载后一直占着磁盘，直到你删掉它。先在 ollama.com/library 上看清它有多大；开始以后这里会写出总大小，随时可以停。")),
+        size_
+          ? h("p", null, t("要下载 {size}，之后一直占着这么多磁盘，直到你删掉它。随时可以停。", { size: size(size_) }))
+          : h("p", null, t("查不到它有多大。模型常有几 GB 到几十 GB，下载后一直占着磁盘，直到你删掉它。先在 ollama.com/library 上看清大小；开始以后这里会写出总大小，随时可以停。")),
         h("div", { class: "row" }, h("button", { type: "button", class: "primary", onclick: () => this.pull(box, name, start) }, t("开始下载")), h("button", { type: "button", class: "ghost", onclick: () => start(name) }, t("取消"))),
       ),
     );

@@ -33,7 +33,7 @@ function codeOf(text) {
     let v = JSON.parse(text);
     if (Array.isArray(v)) v = v[0];
     const e = v?.error ?? v;
-    return [e?.code, e?.type, e?.status, e?.metadata?.error_type].filter((x) => typeof x === "string").join(" ").toLowerCase();
+    return [e?.code, e?.type, e?.status, e?.metadata?.error_type, e?.details?.error_code].filter((x) => typeof x === "string").join(" ").toLowerCase();
   } catch {
     return "";
   }
@@ -41,7 +41,7 @@ function codeOf(text) {
 
 const TOO_LONG = /context[_ ](length|window|size)|maximum context|too many tokens|prompt (is )?too long|input (length|is too long)|exceeds? the (available )?context|longer than the context|reduce the length/i;
 const NO_TOOLS = /(does not|doesn't|not|no endpoints found that) support(ed)?( for)? (the )?(tools?|tool use|tool calling|function call(ing|s)?)\b|tools? (is|are|use is|calling is) not (supported|enabled)|--enable-auto-tool-choice|--jinja/i;
-const NO_MONEY = /insufficient[_ ](quota|balance|credits?)|credit balance|exceeded your current quota|billing|payment|spend[_ ]limit|credit_balance_exhausted|upgrade (your|to)|subscription/i;
+const NO_MONEY = /enforced_spend_limit|insufficient[_ ](quota|balance|credits?)|credit balance|exceeded your current quota|billing|payment|spend[_ ]limit|credit_balance_exhausted|upgrade (your|to)|subscription/i;
 const NO_MEMORY = /requires more (system )?memory|out of memory|not enough (gpu |system )?memory|cuda out|failed to allocate|unable to allocate/i;
 
 /** The problem behind an answer that isn't a success. `retryAfter`: that header. */
@@ -58,6 +58,9 @@ export function problemOf(status, text, retryAfter = null) {
     return is("too_long", { limit: n ? Number(n[1]) : null });
   }
   if (NO_MEMORY.test(all)) return is("memory");
+  // Gemini calls its limits per minute a quota too, and says when to come back
+  const soon = /retry in ([\d.]+) ?s/i.exec(said);
+  if (status === 429 && soon) return is("rate", { wait: more.wait ?? Math.ceil(Number(soon[1])) });
   if (status === 401 || /api[_ ]key[_ ](invalid|not valid)|invalid[_ ]api[_ ]key|incorrect api key/i.test(all)) return is("key");
   if (status === 402 || (NO_MONEY.test(all) && [400, 403, 429].includes(status))) return is("money");
   if (status === 403) return is("forbidden");

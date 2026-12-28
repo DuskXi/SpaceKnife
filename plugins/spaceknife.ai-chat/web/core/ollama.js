@@ -3,7 +3,7 @@
 // models on disk, what they can do, what is loaded where, and downloads.
 
 import { netProblem, problemOf, Problem } from "./errors.js";
-import { append, callsOf, parseArgs, sameModel, textOf, thinkSplitter, wordsOfUser } from "./messages.js";
+import { append, callsOf, ordered, parseArgs, sameModel, textOf, thinkSplitter, wordsOfUser } from "./messages.js";
 import { json, request } from "./request.js";
 import { jsonLines } from "./stream.js";
 
@@ -116,7 +116,7 @@ export function toWire(system, messages, by) {
         role: "assistant",
         content: textOf(m) || (calls.length ? "" : "(no answer)"),
         ...(thinking && { thinking }),
-        ...(calls.length && { tool_calls: calls.map((c, index) => ({ ...(c.keep?.id && { id: c.keep.id }), type: "function", function: { index, name: c.name, arguments: c.args } })) }),
+        ...(calls.length && { tool_calls: calls.map((c, index) => ({ ...(c.keep?.id && { id: c.keep.id }), type: "function", function: { index, name: c.name, arguments: ordered(c.args) } })) }),
       });
     }
   });
@@ -186,6 +186,17 @@ export async function chat({ endpoint, model, system, messages, tools, options, 
     load: last?.load_duration ? last.load_duration / 1e6 : null,
   };
   answer.stop = calls ? "tools" : !last ? "cut" : last.done_reason === "length" ? "length" : "end";
+}
+
+/** How large a model of Ollama's library is, before it is downloaded: the sizes in its manifest.
+ *  Null for one from elsewhere (`hf.co/…`). */
+export async function sizeOf(model, { signal } = {}) {
+  const m = /^(?:(?:registry\.)?ollama\.(?:ai|com)\/)?(?:([\w-][\w.-]*)\/)?([\w-][\w.-]*)(?::([\w.-]+))?$/.exec(model);
+  if (!m || (m[1]?.includes(".") ?? false)) return null;
+  const [, owner = "library", name, tag = "latest"] = m;
+  const v = await json("ollama-library", `v2/${owner}/${name}/manifests/${tag}`, { signal, headers: { accept: "application/vnd.docker.distribution.manifest.v2+json" } });
+  const size = [v?.config, ...(v?.layers ?? [])].reduce((n, l) => n + (l?.size ?? 0), 0);
+  return size || null;
 }
 
 /** Downloads a model; `progress({ status, total, done })` in bytes over all its parts. Stopped and

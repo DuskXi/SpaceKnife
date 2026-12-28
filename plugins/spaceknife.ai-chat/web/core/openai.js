@@ -3,7 +3,7 @@
 // refuses is left out from then on (`quirks`, remembered per model).
 
 import { netProblem, problemOf, Problem } from "./errors.js";
-import { append, callsOf, parseArgs, sameModel, textOf, thinkSplitter, wordsOfUser } from "./messages.js";
+import { append, callsOf, ordered, parseArgs, sameModel, textOf, thinkSplitter, wordsOfUser } from "./messages.js";
 import { json, request } from "./request.js";
 import { events } from "./stream.js";
 
@@ -28,9 +28,10 @@ export async function models(endpoint, { signal } = {}) {
 }
 
 /** A conversation as the service takes it. */
-export function toWire(system, messages, by, quirks = {}) {
+export function toWire(system, messages, by, quirks = {}, gemini = false) {
+  const now = messages.findLastIndex((m) => m.role === "user");
   const out = [{ role: "system", content: system }];
-  for (const m of messages) {
+  for (const [i, m] of messages.entries()) {
     if (m.role === "user") out.push({ role: "user", content: wordsOfUser(m) });
     else if (m.role === "tool") out.push({ role: "tool", tool_call_id: m.call, content: m.text });
     else {
@@ -49,9 +50,12 @@ export function toWire(system, messages, by, quirks = {}) {
         w.tool_calls = calls.map((c) => ({
           id: c.id,
           type: "function",
-          function: { name: c.name, arguments: JSON.stringify(c.args) },
+          function: { name: c.name, arguments: JSON.stringify(ordered(c.args)) },
           ...(mine && c.keep),
         }));
+        // Gemini wants its signature on the first call of every step since the question. A step that
+        // another model made has none; this is what its documentation says to send then
+        if (gemini && i > now) w.tool_calls[0].extra_content ??= { google: { thought_signature: "skip_thought_signature_validator" } };
       }
       out.push(w);
     }
@@ -64,22 +68,24 @@ const thinkingOf = (m) => m.parts.filter((p) => p.type === "thinking").map((p) =
 const toolsToWire = (tools) => tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.input_schema } }));
 
 /** What to leave out after a refusal, by the words of it; null: nothing to try. */
-function quirkOf(p, body, quirks) {
+function quirkOf(p, body, quirks, gemini) {
   if (![400, 404, 422].includes(p.status)) return null;
   const about = (re) => re.test(p.detail);
   if (about(/reasoning_content.*(must|passed back)/i) && !quirks.wants_thinking) return "wants_thinking";
   if (body.stream_options && about(/stream_options|include_usage/i)) return "no_usage";
   if (body.temperature !== undefined && about(/temperature/i)) return "no_temperature";
-  if (body.reasoning_effort && about(/reasoning_effort|reasoning effort|effort|thinking/i)) return "no_effort";
+  // (Gemini says only that an argument is invalid)
+  if (body.reasoning_effort && (gemini || about(/reasoning_effort|reasoning effort|effort|thinking/i))) return "no_effort";
   if (!quirks.no_thinking_back && about(/reasoning(_content|_details)?\b/i)) return "no_thinking_back";
   return null;
 }
 
 /** Asks the service and fills `answer` (messages.js) as it streams; `changed` after every piece. */
 export async function chat({ endpoint, model, system, messages, tools, options, answer, quirks, signal, changed }) {
+  const gemini = endpoint === "gemini";
   let r;
   for (;;) {
-    const body = { model, messages: toWire(system, messages, answer.by, quirks), stream: true };
+    const body = { model, messages: toWire(system, messages, answer.by, quirks, gemini), stream: true };
     if (!quirks.no_usage) body.stream_options = { include_usage: true };
     if (tools.length) body.tools = toolsToWire(tools);
     if (options.temperature != null && !quirks.no_temperature) body.temperature = options.temperature;
@@ -88,7 +94,7 @@ export async function chat({ endpoint, model, system, messages, tools, options, 
       r = await request(endpoint, "chat/completions", { body, signal });
       break;
     } catch (e) {
-      const quirk = e instanceof Problem && quirkOf(e, body, quirks);
+      const quirk = e instanceof Problem && quirkOf(e, body, quirks, gemini);
       if (!quirk || quirks[quirk]) throw e;
       quirks[quirk] = true;
     }

@@ -1,7 +1,7 @@
 // AI 助手插件的验收（docs/plugins.md 第 12 节 E 组），在真的程序上走：Electron 外壳、本机的假模型服务。
-//   node tests/plugins/ai-chat/run.mjs --cli <spaceknife-cli> [--out <文件夹>] [--group openai|ollama]
+//   node tests/plugins/ai-chat/run.mjs --cli <spaceknife-cli> [--out <文件夹>] [--group openai|ollama|claude]
 //
-// 两组互不依赖，各起一份程序、一份数据、一个假服务；不写 --group 时一组接一组。要同时跑就各用一个桌面：
+// 三组互不依赖，各起一份程序、一份数据、一个假服务；不写 --group 时一组接一组。要同时跑就各用一个桌面：
 // 同一个桌面上的两个窗口会抢焦点、互相遮住（被遮住的不出帧）。
 //
 // 像用户那样：装上插件、在设置页填地址和密钥、在面板里打字提问、点答案里的路径。界面经 Electron 的
@@ -29,7 +29,7 @@ const KEY = "sk-test-0123456789abcdef";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 if (!o.group) {
   let bad = false;
-  for (const group of ["openai", "ollama"]) {
+  for (const group of ["openai", "ollama", "claude"]) {
     const c = spawn(process.execPath, [import.meta.filename, ...process.argv.slice(2), "--group", group], { stdio: "inherit" });
     bad = (await new Promise((done) => c.once("exit", done))) !== 0 || bad;
   }
@@ -203,6 +203,8 @@ async function stop(app) {
 }
 const plugin = async (app) => {
   const p = await Page.find(app.port, "skplugin://lenny.ai-chat");
+  // （SKP_SLOW=20：页面慢这么多倍，机器忙的时候才有的先后顺序也走一遍）
+  if (process.env.SKP_SLOW) await p.call("Emulation.setCPUThrottlingRate", { rate: Number(process.env.SKP_SLOW) });
   await until(() => p.eval(`!!document.querySelector(".composer") && !!document.querySelector("header h1")`), "插件的页面");
   return p;
 };
@@ -227,7 +229,8 @@ let ui;
 const dir = join(work, "plugin");
 cpSync(join(ROOT, "plugins", "spaceknife.ai-chat"), dir, { recursive: true });
 const toml = join(dir, "plugin.toml");
-writeFileSync(toml, readFileSync(toml, "utf8").replace('id = "spaceknife.ai-chat"', `id = "${ID}"`).replace('author = "SpaceKnife"', 'author = "Lenny"').replace('host = ">=0.3.8"', 'host = ">=0.3.7"')); // 开发中的程序版本号还没改
+writeFileSync(toml, readFileSync(toml, "utf8").replace('id = "spaceknife.ai-chat"', `id = "${ID}"`).replace('author = "SpaceKnife"', 'author = "Lenny"').replace('host = ">=0.3.8"', 'host = ">=0.3.7"') // 开发中的程序版本号还没改
+  .replace(/^url = .*\n/gm, "")); // 写死的地址不许是本机：测试里改成由用户填
 
 /** 在面板里打字提问，等它答完；返回最后一个回答的文字。 */
 async function ask(text, seconds = 20) {
@@ -255,6 +258,16 @@ async function closePanel() {
   await app.main.eval(`document.querySelector(".plugin-panel .icon-btn:last-child").click()`);
   await sleep(600);
 }
+/** 在插件的设置页里选一家服务、选一个模型。 */
+async function pickService(name) {
+  await ui.eval(`[...document.querySelectorAll(".choice")].find((e) => e.querySelector(".strong").innerText === ${JSON.stringify(name)}).setAttribute("data-c", "1")`);
+  await ui.click("[data-c] input");
+}
+async function pickModel(name) {
+  await until(() => ui.has(name), `列出 ${name}`);
+  await ui.eval(`[...document.querySelectorAll(".models button")].find((e) => e.innerText.includes(${JSON.stringify(name)})).click()`);
+  await until(() => ui.has("怎么问"), "模型的选项");
+}
 /** 在程序的设置页里填一栏。主界面里不用调试口的鼠标和键盘：用过以后它一直自称有焦点，插件就不许把人带走了。 */
 const fillIn = (id, text) =>
   app.main.eval(`(async () => {
@@ -265,6 +278,7 @@ const fillIn = (id, text) =>
     i.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   })()`);
 /** 像用户那样打开一次扫描：命令面板里写路径。 */
+const endpoint = (id, path = "") => app.backend.call("plugin.endpoint", { id: ID, endpoint: id, url: `http://127.0.0.1:${fake.port}${path}` });
 async function scan() {
   await app.main.eval(`window.focus()`);
   await app.main.key("k", { code: "KeyK", vk: 75, modifiers: 2 });
@@ -285,7 +299,7 @@ const GROUPS = { openai: {
     await ui.shot("01-第一次打开");
     await ui.click("选模型服务");
     await until(() => ui.has("OpenAI 兼容服务"), "设置页");
-    await ui.click(".choice:nth-of-type(2) input");
+    await pickService("OpenAI 兼容服务");
     await until(() => ui.has("还没有填 OpenAI 兼容服务 的地址"), "没填地址时说清楚");
     await ui.shot("02-没有地址");
     // 去程序的设置页填地址和密钥
@@ -459,12 +473,13 @@ const GROUPS = { openai: {
   async 用Ollama() {
     // 这时还没有打开扫描：也要能用
     await install();
-    await app.backend.call("plugin.endpoint", { id: ID, endpoint: "ollama", url: `http://127.0.0.1:${fake.port}` });
+    await endpoint("ollama");
+    await endpoint("ollama-library");
     await app.backend.call("plugin.show", { id: ID });
     ui = await plugin(app);
     await ui.click("设置");
     await until(() => ui.has("Ollama"), "设置页");
-    await ui.eval(`document.querySelector(".choice input").click()`);
+    await pickService("Ollama");
     await until(() => ui.has("fake:tools"), "列出模型");
     await ui.eval(`[...document.querySelectorAll(".models button")].find((e) => e.innerText.includes("fake:tools")).click()`);
     await until(() => ui.has("「fake:tools」怎么问"), "模型的选项");
@@ -490,13 +505,16 @@ const GROUPS = { openai: {
     await ui.eval(`document.querySelector('input[placeholder="qwen3:8b"]').focus()`);
     await ui.type("some:8b");
     await ui.click("下载…");
-    await until(() => ui.has("一直占着磁盘"), "下载前先说占磁盘");
-    check(fake.pulls === 0, "没点「开始下载」就不下载");
+    await until(() => ui.has("要下载 4.7 GB"), "下载前先写明多大");
+    check(fake.pulls === 0, "下载前写明要占 4.7 GB，没点「开始下载」就不下载");
     await ui.shot("15-下载前");
     await ui.click("开始下载");
     await until(() => ui.has("/ 4.7 GB"), "下载的进度");
     await ui.click("停下");
     await until(() => ui.has("停下了。下载了一部分的"), "能停下");
+    await ui.eval(`document.querySelector('input[placeholder="qwen3:8b"]').value = "nothing:8b"`);
+    await ui.click("下载…");
+    await until(() => ui.has("模型库里没有 nothing:8b"), "名字写错时说没有这个模型");
     check(true, "下载：先说占磁盘，点了才开始，有进度，能停");
     await ui.click("回到对话");
   },
@@ -541,6 +559,66 @@ const GROUPS = { openai: {
     await ui.click("Back to the conversation");
     await ui.shot("20-深色对话");
     check(true, "深色主题跟着换");
+  },
+}, claude: {
+  async 用Claude() {
+    await install();
+    await scan();
+    await endpoint("claude");
+    await endpoint("gemini", "/v1beta/openai");
+    await app.backend.call("plugin.secret", { id: ID, secret: "claude-key", value: KEY });
+    await app.backend.call("plugin.show", { id: ID });
+    ui = await plugin(app);
+    await ui.click("设置");
+    await until(() => ui.has("Claude"), "设置页");
+    await pickService("Claude");
+    await pickModel("Claude Test 5");
+    const page = await ui.text(".page");
+    check(page.includes("claude-test-5") && page.includes("思考") && !page.includes("温度"), "列出模型；有思考的档位，没有它不收的温度");
+    await ui.shot("21-Claude-设置");
+    await ui.click("回到对话");
+    const { scan_id } = (await context()).scan;
+    const cache = under("web-app", "node_modules");
+    fake.answer = ({ turn }) => [{ thinking: "先看缓存。", text: "我找一下。", calls: [{ name: "cleanup_candidates", args: { scan_id } }] }, { thinking: "再看两处。", calls: [{ name: "describe", args: { scan_id, path: cache } }, { name: "describe", args: { scan_id, path: under("photos") } }] }, { text: `最大的缓存是 \`${cache}\`。` }][turn];
+    const text = await ask("哪些缓存可以清理");
+    check(text.includes("最大的缓存是") && (await ui.eval(`document.querySelectorAll(".call").length`)) === 3, "Claude 走通：思考带着签名来回，并行的两个工具");
+    const sent = fake.chats().at(-1);
+    check(sent.headers["x-api-key"] === KEY && !sent.headers.authorization, "密钥放在 x-api-key 里，由程序带上");
+    check(sent.body.cache_control?.type === "ephemeral" && sent.body.messages.at(-1).content.length === 2, "带着缓存点，两个结果在同一条消息里");
+    await ask("还有别的吗");
+    const refused = (await requests()).filter((r) => r.status >= 400);
+    check(!refused.length, "对话接着走，一次都没有被拒绝");
+    await ui.shot("22-Claude");
+    // 关掉再打开，存下来的思考和签名还对得上
+    await closePanel();
+    await app.backend.call("plugin.show", { id: ID });
+    ui = await plugin(app);
+    await until(async () => (await ui.text(".log")).includes("最大的缓存是"), "对话还在");
+    await ask("第三个问题");
+    const no = (await requests()).some((r) => r.status >= 400);
+    check(!no, "关掉再打开，签名还对得上");
+    if (no) {
+      console.log(`  被拒绝：${JSON.stringify(fake.refused)}；${JSON.stringify((await requests()).filter((r) => r.status >= 400))}`);
+      if (o.out) fake.requests.filter((r) => r.path === "/v1/messages").forEach((r, i) => writeFileSync(join(o.out, `req-${i}.json`), JSON.stringify(r.body, null, 1)));
+    }
+    const kinds = fake.chats().at(-1).body.messages.flatMap((m) => m.content.map((c) => c.type)).filter((t) => t === "thinking").length;
+    check(kinds >= 4, `思考都带回去了（${kinds} 块）`);
+  },
+
+  async 用Gemini() {
+    await ui.click("设置");
+    await until(() => ui.has("Gemini"), "设置页");
+    await pickService("Gemini");
+    await until(() => ui.has("aistudio.google.com"), "没填密钥时说去哪拿");
+    await pickModel("gemini-test");
+    check(!(await ui.has("imagen")), "不列画图、向量的模型");
+    await ui.click("回到对话");
+    const { scan_id } = (await context()).scan;
+    fake.answer = ({ turn }) => (turn < 2 ? { calls: [{ name: "find", args: { scan_id, query: turn ? "*.jpg" : "*.js" } }] } : { text: "找到了。" });
+    const text = await ask("有哪些 js 文件");
+    check(text.includes("找到了") && !(await requests()).some((r) => r.status >= 400), "Gemini 走通：接着 Claude 的对话，每一步的签名都带回去了");
+    check(/^SIG/.test(fake.chats().at(-1).body.messages.findLast((m) => m.tool_calls).tool_calls[0].extra_content.google.thought_signature), "签名是原样的");
+    await ui.shot("23-Gemini");
   },
 } };
 

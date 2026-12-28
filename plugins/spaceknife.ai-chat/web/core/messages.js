@@ -4,7 +4,8 @@
 //   { id, role: "user", at, text, view?, data? }
 //       view: where the user was in SpaceKnife when they asked (scan_id, folder, selected, filter)
 //       data: what the program collected first, for a model without tools (gather.js)
-//   { id, role: "assistant", at, by: { service, model }, parts, stop, usage?, error? }
+//   { id, role: "assistant", at, by: { service, model }, prefix, parts, stop, usage?, error? }
+//       prefix: a mark of what stood before the messages then: system prompt, tools, summary
 //       parts: { type: "thinking", text, keep? } | { type: "text", text, keep? }
 //            | { type: "call", id, name, args, bad?, keep? }
 //       keep: what the service wants back exactly as it was (signatures and the like); it goes back
@@ -25,11 +26,22 @@ export const callsOf = (m) => m.parts.filter((p) => p.type === "call");
 
 export const sameModel = (a, b) => a?.service === b?.service && a?.model === b?.model;
 
+/** A short mark of a text: the same text, the same mark. Not a secret's hash. */
+export function markOf(text) {
+  let a = 0x811c9dc5;
+  let b = 0x1234567;
+  for (let i = 0; i < text.length; i++) {
+    a = Math.imul(a ^ text.charCodeAt(i), 0x01000193);
+    b = Math.imul(b ^ text.charCodeAt(i), 0x85ebca6b) ^ (b >>> 13);
+  }
+  return (a >>> 0).toString(36) + (b >>> 0).toString(36);
+}
+
 /** Adds streamed text to an answer: to its last part if that is of the same type. */
 export function append(answer, type, text) {
   if (!text) return;
   const last = answer.parts.at(-1);
-  if (last?.type === type && !last.closed) last.text += text;
+  if (last?.type === type) last.text += text;
   else answer.parts.push({ type, text });
 }
 
@@ -103,7 +115,8 @@ export function whole(messages) {
       else out.push(m);
       continue;
     }
-    if (!m.parts.some((p) => p.type !== "thinking" || p.text)) continue;
+    // (and one the model declined to give: it would only decline again)
+    if (m.stop === "refused" || !m.parts.some((p) => p.type !== "thinking" || p.text)) continue;
     out.push(m);
     const answers = new Map();
     for (let k = i + 1; messages[k]?.role === "tool"; k++) answers.set(messages[k].call, messages[k]);
@@ -122,5 +135,14 @@ export function wordsOfUser(m) {
   return out;
 }
 
+/** A value with its keys in one order. The program's store gives them back in another than they went
+ *  in, and what is sent again has to be the same to the letter: caches and Claude's signatures
+ *  depend on it. */
+export function ordered(v) {
+  if (Array.isArray(v)) return v.map(ordered);
+  if (!v || typeof v !== "object") return v;
+  return Object.fromEntries(Object.keys(v).sort().map((k) => [k, ordered(v[k])]));
+}
+
 /** JSON in which no file name can end the block it stands in. */
-export const asData = (v) => JSON.stringify(v).replaceAll("<", "\\u003c");
+export const asData = (v) => JSON.stringify(ordered(v)).replaceAll("<", "\\u003c");

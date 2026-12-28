@@ -3,7 +3,7 @@
 import { t, short } from "../core/i18n.js";
 
 
-export const serviceName = (id) => (id === "openai" ? t("OpenAI 兼容服务") : id === "ollama" ? "Ollama" : id);
+export const serviceName = (id) => (id === "openai" ? t("OpenAI 兼容服务") : ({ ollama: "Ollama", claude: "Claude", gemini: "Gemini" }[id] ?? id));
 
 /** The words that came with a problem, and whose they are; "" for none worth showing. */
 export function whoSaid(p) {
@@ -17,6 +17,7 @@ export function whoSaid(p) {
  *  "new". `p`: `{ kind, detail, status, wait, used, limit }`; `by`: `{ service, model }`. */
 export function explain(p, by) {
   const local = by.service === "ollama";
+  const fixed = by.service === "claude" || by.service === "gemini"; // the address is not the user's
   const name = serviceName(by.service);
   const model = by.model;
   const of = (title, help, ...actions) => ({ title, help, actions });
@@ -24,7 +25,9 @@ export function explain(p, by) {
     case "permission":
       return of(t("插件现在不能联网"), t("「联网」这项权限关着。要用的话，在 SpaceKnife 的「设置 › 插件」里打开；对话都还在。"), "retry");
     case "address_missing":
-      return of(t("还没有填 {name} 的地址", { name }), t("地址在 SpaceKnife 的设置里填，插件改不了它。"), "address");
+      return fixed
+        ? of(t("还没有同意发到 {name}", { name }), t("在 SpaceKnife 的「设置 › 插件」里勾上它的地址，再试一次。"), "address", "retry")
+        : of(t("还没有填 {name} 的地址", { name }), t("地址在 SpaceKnife 的设置里填，插件改不了它。"), "address");
     case "no_model":
       return of(t("还没有选模型"), t("先选一个服务和一个模型。"), "settings");
     case "key":
@@ -36,15 +39,18 @@ export function explain(p, by) {
     case "model":
       return of(t("没有「{model}」这个模型", { model }), local ? t("这台电脑上的 Ollama 里没有它：换一个，或者先下载。") : t("名字写错了，或者这个账户用不了它。"), "model");
     case "address":
+      if (fixed) return of(t("{name} 的接口和插件认识的不一样了", { name }), t("插件可能要更新。"), "retry");
       return of(t("这个地址上没有找到 {name} 的接口", { name }), local ? t("地址要填到端口为止，例如 http://127.0.0.1:11434，后面不带 /v1 或 /api。") : t("多数服务的地址以 /v1 结尾，例如 https://api.openai.com/v1；后面不要带 /chat/completions。"), "address", "retry");
     case "redirect":
-      return of(t("对方要转到别的地址，没有跟过去"), t("插件只去你填的那个地址。要是服务搬了家，把新地址填进设置。"), "address");
+      return fixed ? of(t("对方要转到别的地址，没有跟过去"), t("插件可能要更新。"), "retry") : of(t("对方要转到别的地址，没有跟过去"), t("插件只去你填的那个地址。要是服务搬了家，把新地址填进设置。"), "address");
     case "net_refused":
       return of(t("SpaceKnife 没有放行这个请求"), t("地址现在指向的地方和你同意时的不一样，或者不能这样访问。看一下填的地址。"), "address", "retry");
     case "unreachable":
       return local
         ? of(t("连不上 Ollama"), t("它没有在运行，或者地址不对。启动 Ollama 再试；没有装的话，从 ollama.com 下载。"), "retry", "address")
-        : of(t("连不上 {name}", { name }), t("网络断了、地址不对，或者对方出了故障。"), "retry", "address");
+        : fixed
+          ? of(t("连不上 {name}", { name }), t("网络断了、这里访问不了它，或者对方出了故障。"), "retry")
+          : of(t("连不上 {name}", { name }), t("网络断了、地址不对，或者对方出了故障。"), "retry", "address");
     case "timeout":
       return local
         ? of(t("等了很久，Ollama 没有回应"), t("多半是模型还在载入：它可能已经载入好了，再试一次。大模型第一次载入要几分钟；换小一点的模型，或者把上下文设短一些会快。"), "retry", "settings")
