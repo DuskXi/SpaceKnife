@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use parking_lot::Mutex;
 use rayon::prelude::*;
@@ -37,6 +38,8 @@ pub struct Hit {
 #[derive(Clone)]
 pub struct Found {
     pub lib: Arc<Library>,
+    /// another one each time something in here changes
+    pub serial: u64,
     hits: HashMap<NodeId, Vec<Hit>>,
     /// looked for inside others: made anew each time
     inside: HashMap<NodeId, Vec<Hit>>,
@@ -269,10 +272,16 @@ struct Answer {
     clues: u16,
 }
 
+fn next_serial() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed)
+}
+
 impl Found {
     fn new(lib: Arc<Library>) -> Found {
         Found {
             lib,
+            serial: next_serial(),
             hits: HashMap::new(),
             inside: HashMap::new(),
             rooms: HashMap::new(),
@@ -713,7 +722,9 @@ impl State {
         if again.is_empty() && lost.is_empty() {
             return;
         }
+        // (in place, unless somebody draws by it just now)
         let found = Arc::make_mut(&mut self.found);
+        found.serial = next_serial();
         let mut moved: Vec<NodeId> = Vec::new();
         for f in lost {
             found.hits.remove(&f);

@@ -37,7 +37,7 @@ use sk_store::{Flags, Kind, NodeId, Nodes};
 use crate::classes::ClassTable;
 use crate::known::Places;
 use crate::known::find::Found;
-use crate::known::rules::Rule;
+use crate::known::rules::{Library, Rule};
 
 /// Column values 1..=127 take every file, 128..=255 the rest.
 pub const SWALLOW_MAX: usize = 127;
@@ -357,7 +357,9 @@ struct Entry {
     area: Arc<Vec<u8>>,
     own: HashMap<NodeId, Own>,
     user: HashMap<NodeId, String>,
-    found: Option<Arc<Found>>,
+    /// the known places it was made by ([`Found::serial`]), and their rules. Not the places: who
+    /// keeps them makes each change of them a copy.
+    by: Option<(Arc<Library>, u64)>,
 }
 
 impl Entry {
@@ -412,11 +414,11 @@ impl Entry {
         }
     }
 
-    fn build(&mut self, nodes: &Nodes, table: &ClassTable, found: Arc<Found>, n: usize) {
+    fn build(&mut self, nodes: &Nodes, table: &ClassTable, found: &Found, n: usize) {
         self.col = Arc::new(vec![0; n]);
         self.area = Arc::new(vec![0; n]);
-        self.own = all_say(&found, table, projects());
-        self.found = Some(found);
+        self.own = all_say(found, table, projects());
+        self.by = Some((found.lib.clone(), found.serial));
         let dirs: Vec<NodeId> = (1..n as NodeId)
             .into_par_iter()
             .with_min_len(1 << 14)
@@ -428,12 +430,12 @@ impl Entry {
         self.n = n;
     }
 
-    fn update(&mut self, nodes: &Nodes, table: &ClassTable, found: Arc<Found>, n: usize) {
+    fn update(&mut self, nodes: &Nodes, table: &ClassTable, found: &Found, n: usize) {
         self.grow(n);
         let old_n = self.n;
         let mut dirty: HashSet<NodeId> = HashSet::new();
-        if !self.found.as_ref().is_some_and(|f| Arc::ptr_eq(f, &found)) {
-            let own = all_say(&found, table, projects());
+        if self.by.as_ref().is_none_or(|b| b.1 != found.serial) {
+            let own = all_say(found, table, projects());
             // (folders that are gone need nothing)
             let changed = |a: &HashMap<NodeId, Own>, b: &HashMap<NodeId, Own>| {
                 let differ = a.iter().filter(|(k, v)| b.get(*k) != Some(v));
@@ -443,7 +445,7 @@ impl Entry {
             dirty.extend(changed(&self.own, &own));
             dirty.retain(|&f| (f as usize) < old_n && !is_gone(nodes, f));
             self.own = own;
-            self.found = Some(found);
+            self.by = Some((found.lib.clone(), found.serial));
         }
         if n > old_n {
             let new: Vec<NodeId> = (old_n as NodeId..n as NodeId)
@@ -582,34 +584,32 @@ impl FolderClasses {
         &'a self,
         nodes: &Nodes,
         table: &Arc<ClassTable>,
-    ) -> std::sync::MutexGuard<'a, Entry> {
+    ) -> (std::sync::MutexGuard<'a, Entry>, Arc<Found>) {
         let mut e = self.entry.lock().unwrap_or_else(|p| p.into_inner());
         let key = (Arc::as_ptr(table) as usize, folders_version());
         let version = nodes.version();
         let n = nodes.len();
         let found = self.places.now(nodes);
-        let same_rules = |e: &Entry| {
-            let old = e.found.as_ref();
-            old.is_some_and(|f| Arc::ptr_eq(&f.lib, &found.lib))
-        };
-        if e.key != Some(key) || n < e.n || !same_rules(&e) {
-            e.build(nodes, table, found, n);
+        let by = e.by.as_ref();
+        let same_rules = by.is_some_and(|b| Arc::ptr_eq(&b.0, &found.lib));
+        if e.key != Some(key) || n < e.n || !same_rules {
+            e.build(nodes, table, &found, n);
             e.key = Some(key);
         } else if e.version != version || n > e.n {
-            e.update(nodes, table, found, n);
+            e.update(nodes, table, &found, n);
         }
         e.version = version;
-        e
+        (e, found)
     }
 
     /// What the folders say (see the module's text): the first `nodes.len()` values. The columns
     /// are shared (copy-on-write): holding them never blocks the next update.
     pub fn folders(&self, nodes: &Nodes, table: &Arc<ClassTable>) -> Folders {
-        let e = self.entry(nodes, table);
+        let (e, found) = self.entry(nodes, table);
         Folders {
             col: e.col.clone(),
             area: e.area.clone(),
-            found: e.found.clone().expect("made with the entry"),
+            found,
         }
     }
 
@@ -619,7 +619,7 @@ impl FolderClasses {
 
     /// Why `node` (a folder, or a file's folder) takes a folder class, if it does.
     pub fn explain(&self, nodes: &Nodes, node: NodeId, table: &Arc<ClassTable>) -> Option<Reason> {
-        let e = self.entry(nodes, table);
+        let (e, found) = self.entry(nodes, table);
         let node = if nodes.kind(node) != Kind::Dir {
             nodes.parent(node).max(0) as NodeId
         } else {
@@ -660,7 +660,6 @@ impl FolderClasses {
         } else {
             col - 1
         };
-        let found = e.found.as_ref()?;
         let mode = projects();
         let mut rules: Vec<u16> = found
             .ending(folder)
