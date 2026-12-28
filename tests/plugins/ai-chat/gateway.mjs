@@ -77,6 +77,7 @@ export async function startGateway({ key, budget, ledger, upstream = UPSTREAM })
     });
     const usage = {};
     let written = 0;
+    let whole = false;
     const began = Date.now();
     let first = null;
     let status = 0;
@@ -99,6 +100,7 @@ export async function startGateway({ key, budget, ledger, upstream = UPSTREAM })
           if (!l.startsWith("data:")) continue;
           const v = JSON.parse(l.slice(5));
           Object.assign(usage, v.message?.usage, v.usage);
+          if (v.delta?.stop_reason) whole = true; // 最后的用量到了：这以后断开，不用估
           written += (v.delta?.text ?? v.delta?.thinking ?? v.delta?.partial_json ?? "").length;
         }
       }
@@ -111,7 +113,7 @@ export async function startGateway({ key, budget, ledger, upstream = UPSTREAM })
     } finally {
       g.held -= hold;
       // 中途断开的没有最后的用量：输出按写了多少字往多里估
-      if (stop.signal.aborted) {
+      if (stop.signal.aborted && !whole) {
         usage.output_tokens = Math.max(usage.output_tokens ?? 0, written);
         usage.input_tokens ??= Math.ceil(body.length / 2);
       }

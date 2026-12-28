@@ -3,6 +3,7 @@
 // 审查提的那些在 review.test.mjs；这里是改的时候想到的边角。页面在一个进程里只能开一次，所以每条各起一个
 // 子进程，同时跑。
 
+import * as disk from "./disk.mjs";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -182,6 +183,37 @@ const CASES = {
     p.click(p.all(".editing .primary")[0]);
     await until(() => fake.chats().length === 2 && !p.busy(), "改了再问");
     assert.ok(JSON.stringify(fake.chats()[1].body).includes("b.iso"));
+  },
+  async "模型设计的图：每种图形都画得出来，数字都在表里，名字只是文字，点了能定位"() {
+    const p = await open("claude", { tools: { ...tools(), ...disk.tools } });
+    const evil = "<img src=x onerror=alert(1)>";
+    const from = (from, more) => ({ data: [{ from, ...more }] });
+    const panels = [
+      [{ mark: "strip", ...from("matches", { query: "*" }), groups: [{ name: evil, match: ["*.ckpt"] }, { name: "模型", match: ["models"] }] }, { mark: "bars", ...from("changes", { older_scan_id: "old" }) }],
+      [{ mark: "line", ...from("months", { step: "quarter" }) }, { mark: "area", ...from("months"), notes: [{ at: "", text: "" }] }],
+      [{ mark: "scatter", ...from("files") }, { mark: "tree", ...from("files"), top: 6 }],
+      [{ mark: "heat", ...from("children"), columns: "kinds" }, { mark: "waterfall", data: [{ from: "total", name: "现在" }, { from: "estimate", name: "估的", bytes: 1e9, minus: true }] }],
+    ];
+    panels[1][1].notes = [];
+    fake.answer = ({ turn }) => (turn < panels.length ? { calls: [{ name: "design_chart", args: { scan_id: "s1", title: `图 ${"甲乙丙丁"[turn]} ${evil}`, panels: panels[turn] } }] } : { text: "看图。" });
+    p.ask("画给我看");
+    await p.idle();
+    const charts = p.all(".chart.design");
+    assert.equal(charts.length, 4, p.all(".call .state").map((e) => e.textContent).join("；"));
+    assert.equal(p.all(".chart img, .chart script").length, 0);
+    assert.ok(charts[0].textContent.includes(evil) && charts[0].textContent.includes("分组是模型分的。"));
+    assert.deepEqual(charts.map((c) => [...c.querySelectorAll(".strip, .bar-of, .plot-over, .plot-dots, .plot-tree, .heat")].length > 0), [true, true, true, true]);
+    assert.equal(p.all(".plot-dots .spot").length, 35);
+    assert.match(charts[3].textContent, /约 −954 MB（模型估的）[^]*斜纹的是模型估的/);
+    // 每张都有等价的表
+    for (const c of charts) assert.ok(c.querySelectorAll('[role="table"] [role="row"], .heat tbody tr').length >= 2);
+    p.click(p.all(".plot-tree .box-of.go")[0]);
+    await until(() => p.revealed.length, "定位");
+    assert.equal(p.revealed[0].path, `${disk.HOME}\\models\\llm-70b\\model.safetensors`);
+    // 指着看：说出名字和数
+    const spot = p.all(".plot-dots .spot")[0];
+    spot.dispatchEvent(new p.window.MouseEvent("pointermove", { bubbles: true }));
+    assert.match(p.all(".chart .tip").map((e) => e.textContent).join(), /model\.safetensors {2}131 GB/);
   },
   async "引用很多项：收成一枚，点开看，能一起去掉"() {
     const p = await open("openai");

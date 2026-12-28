@@ -941,6 +941,42 @@ async 不带位置() {
     await ui.click("回到对话");
   },
 
+  async 自己设计图表() {
+    // 模型只写从哪取数、怎么画；数字由插件问真的程序。每种来源、每种图形都走一遍
+    const { scan_id } = (await context()).scan;
+    const total = { from: "total", name: "现在" };
+    const panels = [
+      [{ mark: "strip", data: [{ from: "matches", query: "*" }], groups: [{ name: "照片", match: ["*.jpg"] }, { name: "依赖", match: [under("web-app", "node_modules")] }], highlight: ["照片"] }, { mark: "bars", data: [{ from: "cleanup" }] }],
+      [{ mark: "area", data: [{ from: "months", step: "month" }] }, { mark: "tree", data: [{ from: "files" }] }],
+      [{ mark: "heat", data: [{ from: "children" }], columns: "kinds" }, { mark: "waterfall", data: [total, { from: "total", path: under("photos"), minus: true }, { from: "total", query: "*.js", name: "脚本", minus: true }] }],
+      [{ mark: "scatter", data: [{ from: "matches", query: ">1kb" }] }, { mark: "bars", data: [{ from: "ages" }], measure: "files" }],
+    ];
+    const said = [];
+    fake.answer = ({ turn, last }) => {
+      if (turn) said.push(last.content);
+      return turn < panels.length ? { calls: [{ name: "design_chart", args: { scan_id, title: `图${"甲乙丙丁"[turn]}`, panels: panels[turn] } }] } : { text: "看图。" };
+    };
+    // 本机的小模型默认由插件自动画，这里改成由模型决定
+    await ui.click("设置");
+    await until(() => ui.has("画图"), "设置页");
+    await ui.eval(`(() => { const s = [...document.querySelectorAll("select")].find((x) => ["model", "off"].every((v) => [...x.options].some((o) => o.value === v))); s.value = "model"; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+    await ui.click("回到对话");
+    await ui.click("新对话");
+    await ask("画给我看", 40);
+    check(said.length === 4 && said.every((x) => JSON.parse(x).shown), `四张设计的图都画出来了${said.filter((x) => !JSON.parse(x).shown).join("；")}`);
+    const marks = await ui.eval(`[".strip", ".bar-of", ".plot-over .line", ".plot-tree", ".heat td", ".bar-of.float", ".plot-dots .spot"].map((x) => document.querySelectorAll(".chart.design " + x).length)`);
+    check(marks.every((n) => n > 0), `每种图形都在（${marks.join("、")}）`);
+    const [first, , third] = said.map((x) => JSON.parse(x).panels);
+    const photos = first[0].rows.find(([name]) => name === "照片");
+    check(photos?.[1] === (await ui.eval(`(async () => (await sk.tools.call("describe", { scan_id: ${JSON.stringify(scan_id)}, path: ${JSON.stringify(under("photos"))} })).size_on_disk_text)()`)), `分组的数字和程序自己说的一样（${photos}）`);
+    check(third[1].rows.at(-1)[0] === "剩下", `瀑布图算到剩下多少（${third[1].rows.map((r) => r.join(" ")).join("；")}）`);
+    for (let i = 0; i < 4; i++) {
+      await ui.eval(`document.querySelectorAll(".chart.design")[${i}].scrollIntoView({ block: "center" })`);
+      await sleep(150);
+      await ui.shot(`45-设计图表-${i + 1}`);
+    }
+  },
+
   async 用户自己动了就停() {
     const before = (await context()).scan.folder;
     fake.answer = async ({ turn, last }) => {

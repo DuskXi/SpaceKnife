@@ -1,7 +1,8 @@
 // The conversation as it is shown: questions, answers with what was looked up in between, what went
 // wrong. Only what changed is drawn, once a frame.
 
-import { CHART } from "../core/charts.js";
+import { CHART, placesOf } from "../core/charts.js";
+import { DESIGN } from "../core/design.js";
 import { count, size, t } from "../core/i18n.js";
 import { callsOf, SHOW, STAGE } from "../core/messages.js";
 import { costReason, costWords, sumOf } from "../core/money.js";
@@ -48,7 +49,7 @@ export class Log {
 
   /** The paths in what a message brought. */
   learn(m) {
-    for (const r of m.chart?.rows ?? []) this.paths.add(r.path, m.chart.scan);
+    for (const r of placesOf(m.chart)) this.paths.add(r.path, r.scan);
     for (const q of m.quotes?.items ?? []) this.paths.add(q.path, q.scan_id);
     const call = m.role === "tool" && m.ok && this.callOf(m);
     if (call) this.paths.take(call, m.text);
@@ -383,6 +384,8 @@ function describeCall(c) {
       return t("放进删除篮");
     case CHART:
       return t("画图");
+    case DESIGN:
+      return [t("画图"), typeof a.title === "string" && a.title].filter(Boolean).join(" · ");
     case SHOW:
       return [t("切换视图"), ...viewWords(a)].join(" · ");
     case "unstage_own":
@@ -413,7 +416,7 @@ class Call {
     const { messages } = this.log.chat;
     const result = messages.slice(messages.indexOf(m) + 1).find((x) => x.role === "tool" && x.call === c.id) ?? null;
     const writing = m.stop === "" && !result;
-    const key = JSON.stringify([c.name, writing ? 0 : c.args, writing, result?.state, result?.text.length, result?.staged, !!result?.chart, result?.later, m.stop]);
+    const key = JSON.stringify([c.name, writing ? 0 : c.args, writing, result?.state, result?.text.length, result?.staged, !!result?.chart, result?.chart?.unsure?.length, result?.later, m.stop]);
     if (key === this.key) return;
     this.key = key;
     this.call = c;
@@ -422,7 +425,7 @@ class Call {
     this.head.title = this.head.textContent;
     const state = result?.state ?? (result ? (result.ok ? "ok" : "failed") : writing ? "running" : "none");
     this.box.dataset.state = state;
-    fill(this.icon, icon({ [STAGE]: "basket", [CHART]: "chart", [SHOW]: "target" }[c.name] ?? "search", 14));
+    fill(this.icon, icon({ [STAGE]: "basket", [CHART]: "chart", [DESIGN]: "chart", [SHOW]: "target" }[c.name] ?? "search", 14));
     this.state.textContent = { running: c.name === "scan" ? t("在扫描，或者在等你答应") : c.name === STAGE ? t("在等你决定") : "…", failed: result?.declined ? t("你没让") : t("没成"), none: t("没有做") }[state] ?? (result?.cut ? t("只取了一部分") : result?.later === false ? t("没有切") : "");
     fill(this.card, result?.chart ? this.log.chart(result.chart) : result?.later ? this.later() : c.name === STAGE && result && !result.state ? this.staged() : null);
     this.shown = false;

@@ -10,6 +10,7 @@
 //       rows: { name, path?, bytes, was?, id?, note? }; id: a class or a span of time
 //       rest: { count, bytes }: what the rows leave out
 
+import { designText, designToModel } from "./design.js";
 import { size, t } from "./i18n.js";
 import { flat, nameOf as lastOf, onWindows, within } from "./paths.js";
 
@@ -48,7 +49,7 @@ const sum = (rows) => rows.reduce((n, r) => n + r.bytes, 0);
 const row = (folder) => (i) => ({ name: inside(i.path ?? i.name, folder), path: i.path, bytes: i.size_on_disk ?? 0 });
 
 /** Ages in days; `find` counts what is older. */
-const AGES = [30, 180, 365, 730, 1825];
+export const AGES = [30, 180, 365, 730, 1825];
 
 /** The chart of what a tool answered (the program's own answer, before anything was left out of it),
  *  or null when it holds nothing to draw. */
@@ -139,7 +140,7 @@ function changes(now, before, scan) {
 
 // ------------------------------------------------------------------ in words
 
-const CLASSES = {
+export const CLASS_NAMES = {
   video: () => t("视频"),
   image: () => t("图片"),
   audio: () => t("音频"),
@@ -151,11 +152,12 @@ const CLASSES = {
   data: () => t("数据"),
   other: () => t("其他"),
 };
-const SPANS = [() => t("30 天以内"), () => t("30 天到半年"), () => t("半年到一年"), () => t("一到两年"), () => t("两到五年"), () => t("五年以上")];
+export const SPAN_NAMES = [() => t("30 天以内"), () => t("30 天到半年"), () => t("半年到一年"), () => t("一到两年"), () => t("两到五年"), () => t("五年以上")];
 
-export const nameOf = (chart, r) => (chart.kind === "types" ? (CLASSES[r.id]?.() ?? r.id) : chart.kind === "age" ? SPANS[r.id]() : r.name);
+export const nameOf = (chart, r) => (chart.kind === "types" ? (CLASS_NAMES[r.id]?.() ?? r.id) : chart.kind === "age" ? SPAN_NAMES[r.id]() : r.name);
 
 export function titleOf(c) {
+  if (c.kind === "design") return c.title;
   const name = lastOf(c.path);
   if (c.kind === "share") return t("{name} 里各占多少", { name });
   if (c.kind === "types") return t("{name} 里是哪些文件", { name });
@@ -186,6 +188,7 @@ export function linesOf(c) {
 
 /** What the model is told about a chart that is shown. */
 export function toModel(c) {
+  if (c.kind === "design") return designToModel(c);
   return JSON.stringify({
     shown: true,
     note: "The user sees this chart here, with all of these numbers. Say what it means; don't list them again.",
@@ -197,8 +200,13 @@ export function toModel(c) {
   });
 }
 
+/** Every row of a chart that stands for something on the disk: `{ path, scan }`; of a group, what it is made of. */
+export const placesOf = (c) =>
+  c?.kind === "design" ? c.panels.flatMap((p) => p.rows.flatMap((x) => (x.members ?? [x.path]).filter(Boolean).map((path) => ({ path, scan: x.scan ?? c.scan })))) : (c?.rows ?? []).filter((x) => x.path).map((x) => ({ path: x.path, scan: c.scan }));
+
 /** For a conversation that is saved as text. */
-export const chartText = (c) => [`[${titleOf(c)}] ${totalOf(c)}`, ...linesOf(c).map((l) => `  ${l.value.padStart(9)}  ${l.share.padStart(4)}  ${l.row?.path ?? l.name}`)].join("\n");
+export const chartText = (c) => (c.kind === "design" ? designText(c) : plainText(c));
+const plainText = (c) => [`[${titleOf(c)}] ${totalOf(c)}`, ...linesOf(c).map((l) => `  ${l.value.padStart(9)}  ${l.share.padStart(4)}  ${l.row?.path ?? l.name}`)].join("\n");
 
 /** Whether an answer already has a table of its own: then no chart is drawn beside it unasked. */
 export const hasTable = (text) => text.split("\n").filter((l) => l.length > 2 && /^\s{0,8}\|/.test(l) && l.trimEnd().endsWith("|")).length >= 4;

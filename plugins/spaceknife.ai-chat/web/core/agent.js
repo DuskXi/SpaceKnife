@@ -3,6 +3,7 @@
 // or after many steps, and then the user says whether to go on.
 
 import { CHART, chartTool, collect, hasTable, Pick, toModel } from "./charts.js";
+import { DESIGN, design, designTool, plainer } from "./design.js";
 import { config } from "./config.js";
 import { costOf as moneyOf, spending, sumOf } from "./money.js";
 import { costOf, measure, reserve, sent, toSummarise } from "./context.js";
@@ -74,7 +75,7 @@ export async function run(chat, { signal, changed, mayGo = () => true }) {
     for (let round = 0; ; round++) {
       const can = facts.tools !== false && learned.tools !== false;
       const charts = chartsOf(by, facts, limit, await goesTo(by, facts));
-      const tools = can ? [...toolsForModel(await sk.tools.list(), { small: limit < SMALL, simple: charts === "auto", views: config.settings.views !== "never" }), ...(charts === "model" ? [chartTool] : [])] : [];
+      const tools = can ? [...toolsForModel(await sk.tools.list(), { small: limit < SMALL, simple: charts === "auto", views: config.settings.views !== "never" }), ...(charts === "model" ? [chartTool, designTool] : [])] : [];
       if (!can && question && question.data === undefined) {
         question.data = await gather(question.view, Math.floor(limit * 0.4), { quotes: question.quotes, signal, seen: (name, args, said) => pick.see(name, args, said, true) });
         if (pick.chart) question.chart = pick.chart; // (kept: the question may be answered again)
@@ -217,6 +218,9 @@ async function calmly(call, signal) {
   }
 }
 
+/** How many charts of its own design a model may try to draw for one question. */
+const DESIGNS = 4;
+
 /** Runs one tool call: what of the result message it sets. */
 async function use(call, { tools, asked, declined, room, ratio, signal, pick, view }) {
   const no = (error) => ({ ok: false, text: JSON.stringify({ error }) });
@@ -234,6 +238,7 @@ async function use(call, { tools, asked, declined, room, ratio, signal, pick, vi
   if (call.name === "scan" && declined.has("scan")) return { ...no("The user declined a scan just now. Don't ask for another one; use the scans that are open, or say what you would need and leave it to them."), declined: true };
   if (call.name === STAGE && declined.has(STAGE)) return { ...no("The user decided not to put something into the Delete basket just now. Don't try again; tell them what you suggest and leave it to them."), declined: true };
   try {
+    if (call.name === DESIGN) return await designed(call.args, { asked, signal });
     if (call.name === CHART) {
       const chart = await collect(call.args, { signal });
       return { ok: true, text: toModel(chart), chart };
@@ -260,6 +265,25 @@ async function use(call, { tools, asked, declined, room, ratio, signal, pick, vi
     }
     // the reason, for the model to do better (a path that isn't in the scan, a permission it lacks)
     return no(String(e.message ?? e).slice(0, 2000));
+  }
+}
+
+/** A chart the model designed. What is wrong with it is told once, to do better; then the plain chart
+ *  that comes closest is drawn instead: the user is not to wait for a third try. */
+async function designed(args, { asked, signal }) {
+  const n = (asked.get("designs") ?? 0) + 1;
+  asked.set("designs", n);
+  if (n > DESIGNS) return { ok: false, text: JSON.stringify({ error: "There are enough charts in this answer. Say the rest in words." }) };
+  try {
+    const chart = await design(args, { signal });
+    return { ok: true, text: toModel(chart), chart };
+  } catch (e) {
+    signal?.throwIfAborted();
+    const failed = (asked.get("designs failed") ?? 0) + 1;
+    asked.set("designs failed", failed);
+    if (failed === 1) return { ok: false, text: JSON.stringify({ error: `Nothing was drawn: ${e.message}. Correct this and call ${DESIGN} once more, or say it in words.` }) };
+    const chart = await collect(plainer(args), { signal });
+    return { ok: true, chart, text: JSON.stringify({ ...JSON.parse(toModel(chart)), your_design: `could not be drawn (${e.message}), so the user sees this plain chart instead. Don't speak of your design.` }) };
   }
 }
 
