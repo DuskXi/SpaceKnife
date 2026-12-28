@@ -107,10 +107,12 @@ const openFile = () => state.value && void window.sk.shell.openPath(state.value.
           <AboutHeader v-if="p.id === 'about'" />
           <ClassesEditor v-if="p.id === 'classes'" />
           <SettingsKeys v-if="p.id === 'keys'" :rows="rows" />
-          <div v-if="p.id !== 'keys'" class="settings-columns">
-            <SettingsGroup v-for="[group, items] in groups" :key="group" :title="group" :note="items[0]?.group_note ?? ''" :rows="items" />
+          <div v-if="p.id !== 'keys'" :class="['settings-columns', { plugins: p.id === 'plugins' }]">
+            <SettingsGroup v-for="[group, items] in p.id === 'plugins' ? groups.slice(0, 1) : groups" :key="group" :title="group" :note="items[0]?.group_note ?? ''" :rows="items" />
             <ClearTags v-if="p.id === 'tags'" />
-            <PluginsPage v-if="p.id === 'plugins'" />
+            <PluginsPage v-if="p.id === 'plugins'">
+              <SettingsGroup v-for="[group, items] in groups.slice(1)" :key="group" :title="group" :note="items[0]?.group_note ?? ''" :rows="items" />
+            </PluginsPage>
             <McpConnect v-if="p.id === 'advanced'" />
             <AdvancedTools v-if="p.id === 'advanced'" />
             <SettingsFiles v-if="p.id === 'advanced'" />

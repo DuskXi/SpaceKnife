@@ -428,7 +428,7 @@ impl ScanHandle {
 
 // ------------------------------------------------------------------------------- node info
 
-fn flag_names(flags: Flags) -> Vec<String> {
+pub(crate) fn flag_names(flags: Flags) -> Vec<String> {
     const NAMES: [(Flags, &str); 20] = [
         (Flags::ACCESS_DENIED, "access_denied"),
         (Flags::MOUNT, "mount"),

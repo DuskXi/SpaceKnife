@@ -19,7 +19,7 @@ type Placed = [{ x: number; width: number }, boolean];
 const shell = { placed: [] as Placed[], focus: [] as boolean[], front: true };
 let panel: VueWrapper;
 const news = (n: PluginViewEvent["news"], busy: Partial<PluginBusy> | null = n === "busy" ? {} : null) =>
-  onPluginView({ view: "v1", plugin: "lenny.a", news: n, detail: "", busy: busy && { text: "看项目", detail: "", done: null, total: null, stop: false, bar: true, ...busy } });
+  onPluginView({ view: "v1", plugin: "lenny.a", news: n, detail: "", busy: busy && { text: "看项目", detail: "", done: null, total: null, stop: false, bar: true, ...busy }, looks: [] });
 const pass = async (ms: number) => {
   await vi.advanceTimersByTimeAsync(ms);
   await nextTick();
@@ -100,7 +100,7 @@ describe("a plugin that loads", () => {
 
   it("says why it ended instead", async () => {
     await pass(100);
-    onPluginView({ view: "v1", plugin: "lenny.a", news: "ended", detail: "crashed", busy: null });
+    onPluginView({ view: "v1", plugin: "lenny.a", news: "ended", detail: "crashed", busy: null, looks: [] });
     await nextTick();
     expect(panel.find(".plugin-loading").exists()).toBe(false);
     expect(panel.find(".plugin-ended").text()).toContain("它出错停下了");
@@ -121,7 +121,7 @@ describe("a plugin at work", () => {
     news("busy", { done: 1, total: 4, detail: "D:/code" });
     await pass(300);
     news("busy");
-    onPluginView({ view: "v1", plugin: "lenny.a", news: "busy", detail: "", busy: null });
+    onPluginView({ view: "v1", plugin: "lenny.a", news: "busy", detail: "", busy: null, looks: [] });
     await pass(1000);
     expect(panel.find(".plugin-busy").exists()).toBe(false);
     news("busy", { done: 1, total: 4, detail: "D:/code" });
@@ -129,7 +129,7 @@ describe("a plugin at work", () => {
     expect(panel.find(".plugin-busy").text()).toContain("1 / 4");
     expect(panel.find('[role="progressbar"]').attributes("aria-valuenow")).toBe("25");
     expect(panel.find(".plugin-loading").exists()).toBe(false);
-    onPluginView({ view: "v1", plugin: "lenny.a", news: "busy", detail: "", busy: null });
+    onPluginView({ view: "v1", plugin: "lenny.a", news: "busy", detail: "", busy: null, looks: [] });
     await pass(100);
     expect(panel.find(".plugin-busy").exists()).toBe(true); // for a moment more
     await pass(600);
@@ -158,7 +158,7 @@ describe("a plugin at work", () => {
     await pass(50);
     expect(aside()).toBe(true);
     expect(shell.focus).toEqual([false]);
-    onPluginView({ view: "v1", plugin: "lenny.a", news: "busy", detail: "", busy: null });
+    onPluginView({ view: "v1", plugin: "lenny.a", news: "busy", detail: "", busy: null, looks: [] });
     await pass(50);
     expect(shell.placed.at(-1)![1]).toBe(false);
   });

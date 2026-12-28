@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "62b2e40db4d1566d";
+export const SCHEMA_HASH = "63ae46f5d9a0fe9e";
 
 export interface AgeCond {
   end: number;
@@ -1501,14 +1501,19 @@ export interface PluginCatalog {
   advisories_at: number;
   /** The day they were made, as they say themselves */
   advisories_made: string;
+  /** When the official plugins' catalog was last fetched, Unix seconds; 0: never */
+  catalog_at: number;
   /** It is time to look again: the plugins page does with `plugin.catalog` */
   due: boolean;
-  /** Those that aren't installed */
+  /** This program can't check what is signed: nothing is fetched, and nothing installed from here */
+  no_keys: boolean;
   offers: PluginOffer[];
   /** They are so old that something may be missing */
   old: boolean;
   /** Why the last try to fetch them came to nothing; "" else */
   problem: string;
+  /** For trying out only: the folder the catalog comes from, which anybody could have signed */
+  tryout: string;
 }
 
 export interface PluginCatalogParams {
@@ -1808,6 +1813,13 @@ export interface PluginLogLine {
   text: string;
 }
 
+/** A folder or file that a plugin's tools are looking at (docs/plugins.md, section 5.8). */
+export interface PluginLook {
+  /** "": all of the scan */
+  path: string;
+  scan_id: string;
+}
+
 export interface PluginMark {
   node: number;
   path: string;
@@ -1833,15 +1845,27 @@ export interface PluginNotice {
   text: string;
 }
 
-/** A plugin that can be had from one of the catalogs. */
+/** A plugin of one of the catalogs, or an official one that this program knows of by itself. */
 export interface PluginOffer {
+  /** Not in a catalog that was fetched: known by its name only */
+  by_name: boolean;
+  /** It has a page of its own; else it is an extension pack */
+  code: boolean;
   description: string;
+  /** A `data:` address of its icon; "" when it isn't known */
+  icon: string;
   id: string;
+  /** The version that is installed; "" for none */
+  installed: string;
   /** A third party's that was looked at; else an official one */
   listed: boolean;
   name: string;
-  /** Why there is none; "" else */
+  /** What it asks for, in the program's words */
+  permissions: string[];
+  /** Why there is no version; "" else */
   problem: string;
+  /** Bytes to download */
+  size: number;
   /** The newest version that runs here; "" for none */
   version: string;
 }
@@ -2142,7 +2166,8 @@ export interface PluginViewEvent {
   busy: PluginBusy | null;
   /** Which key, or how it ended */
   detail: string;
-  news: "show" | "ready" | "silent" | "answers" | "drawn" | "up" | "busy" | "key" | "ended";
+  looks: PluginLook[];
+  news: "show" | "ready" | "silent" | "answers" | "drawn" | "up" | "busy" | "looks" | "key" | "ended";
   /** The plugin's id */
   plugin: string;
   view: string;

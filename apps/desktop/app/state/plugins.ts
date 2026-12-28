@@ -288,6 +288,7 @@ export function onPluginView(ev: PluginViewEvent): void {
   const p = get().plugin;
   if (!p || p.id !== ev.plugin || (p.view && p.view !== ev.view)) return;
   if (ev.news === "busy") return patch({ busy: ev.busy ?? null });
+  if (ev.news === "looks") return set({ looking: ev.looks.length ? { view: ev.view, name: p.name, places: ev.looks } : null });
   if (ev.news === "drawn" || ev.news === "up") {
     if (ev.news === "up" || !p.waits) patch({ loading: false });
     return;
@@ -535,3 +536,8 @@ async function revealPath(scanId: string, path: string): Promise<void> {
   activate(tab.id);
   await viewCall(view, "view.reveal", { key: node });
 }
+
+// gone, or another one: it looks at nothing any more
+subscribe((s) => {
+  if (s.looking && s.plugin?.view !== s.looking.view) set({ looking: null });
+});

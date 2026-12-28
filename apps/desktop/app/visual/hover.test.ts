@@ -13,8 +13,10 @@ class FakeInstance {
     if (f !== this.frame) this.lit = HIT_NONE;
     this.frame = f;
   }
-  setHover(hit: Hit): void {
+  take(light: HoverLight, hit: Hit): boolean {
+    if (!light.set(hit)) return false;
     this.lit = hit;
+    return true;
   }
 }
 
@@ -24,7 +26,7 @@ type Pointer = { x: number; y: number } | null;
 function show(inst: FakeInstance, light: HoverLight, f: RectFrame, pointer: Pointer, key: number | null, moving = false): void {
   inst.setFrame(f);
   light.dropped();
-  light.set(inst, hoverTarget({ frame: f, moving, pointer: pointer ? g.hitTest(f, pointer.x, pointer.y) : null, key }));
+  inst.take(light, hoverTarget({ frame: f, moving, pointer: pointer ? g.hitTest(f, pointer.x, pointer.y) : null, key }));
 }
 
 const picture = (seq: number) => rectScene({ info: { seq } }).frame;
@@ -66,7 +68,7 @@ describe("hovered row", () => {
     const f = picture(1);
     show(inst, light, f, AT_ROW_3, null, true);
     expect(inst.lit).toBe(HIT_NONE);
-    light.set(inst, hoverTarget({ frame: f, moving: false, pointer: g.hitTest(f, AT_ROW_3.x, AT_ROW_3.y), key: null }));
+    inst.take(light, hoverTarget({ frame: f, moving: false, pointer: g.hitTest(f, AT_ROW_3.x, AT_ROW_3.y), key: null }));
     expect(inst.lit).toBe(3);
   });
 
@@ -80,11 +82,11 @@ describe("hovered row", () => {
   it("reaches the instance once per change, and again after the instance dropped its row", () => {
     const inst = new FakeInstance();
     const light = new HoverLight();
-    expect(light.set(inst, 2)).toBe(true);
-    expect(light.set(inst, 2)).toBe(false);
+    expect(inst.take(light, 2)).toBe(true);
+    expect(inst.take(light, 2)).toBe(false);
     inst.lit = HIT_NONE; // a new frame
     light.dropped();
-    expect(light.set(inst, 2)).toBe(true);
+    expect(inst.take(light, 2)).toBe(true);
     expect(inst.lit).toBe(2);
     expect(light.row).toBe(2);
   });

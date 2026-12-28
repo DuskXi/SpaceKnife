@@ -10,7 +10,11 @@
 #   -e SKP_NO_BWRAP=1    当作没有 bubblewrap：WebKit 的沙箱开不了
 #   -e SKP_SANDBOX=1|0   这里应该有 / 没有
 # 界面先在外面生成好（apps/desktop 里 pnpm generate；Electron 外壳里 pnpm build）。
+# 崩溃时不写转储：Docker Desktop 的 Linux 在 WSL 里，内核把转储交给 WSL，写进 Windows 用户的 C 盘
+# （%LOCALAPPDATA%\Temp\wsl-crashes），一个几 GB。`ulimit -c 0` 对这种交出去的不管用，要限成 1 个字节
+# （2026-12-28 试过）。自己另起容器的，用 docker run --ulimit core=1:1。
 set -e
+prlimit --pid $$ --core=1:1 2>/dev/null || true
 mkdir -p /work && tar -C /src --exclude=node_modules --exclude=./target --exclude=./.git --exclude=./.claude --exclude=./site -cf - . | tar -C /work -xf -
 cd /work
 export CARGO_TARGET_DIR=/target CARGO_BUILD_JOBS=${JOBS:-8}

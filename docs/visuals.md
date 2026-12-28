@@ -181,6 +181,7 @@ function sectorDistance(px, py, s /* cx cy t0 t1 r0 r1 */, gap) {
 - **往下传**：`branch[i] = branch[parent[i]]`，深浅档取 min(depth, 4)：第 1 档淡色，第 2 档最饱和，第 3–4 档逐级变暗。`branch` 列总是发送。
 - 分支色板 8 色 × 4 档，每档配白字或深字对比度都 ≥ 4.5:1，避开闪烁黄和强调色；**待设计评审与色盲检查**。
 - **每种可视化各自记住配色**：火焰图和火焰-极坐标图默认「分支」（设置 `appearance.partition_color_mode`），树图默认「类别」（`appearance.default_color_mode`）；切回某种可视化时恢复它上次的配色。
+- 选中项的光晕、环和投影画在图里；悬停的不画在图里，由实例的 `hover(hit)` 给出要摆的几样小东西，宿主放在图和文字之间（描边、光晕）或文字上面（亮起来的标题栏、圆心的名字）。
 - 分区布局的祖先光晕是在祖先段上叠一层 `visual.haloOverlay`；悬停描边、选中环、选中投影、暗化（`dimOpacity` / 0.45 / 0.55）、文件夹掩码命中加粗、条纹（等待扫描 / 可用 / 未知空间）与树图相同。选中项在自己的投影之上再画一遍，层叠最高。
 
 ## 10. 能力与版本
@@ -217,7 +218,7 @@ interface VisualGeometry<F> {                 // 纯函数，物理像素
 }
 interface VisualInstance<F> {
   setFrame(f, s: PaintSettings): void;        // 新帧对象 = 新帧；同一帧对象 = 只改了绘制设置
-  setHover(hit): void;
+  hover(hit): HoverLook;                      // 指着这一行时，图上面要摆的几样小东西（visual/hoverLook.ts）；图本身不重画
   draw(p: { now, alpha, zoom: { row, t } | null, shade? }): boolean;  // 不清屏；shade(行)：别的亮着时这一行的文字还剩几成
   drawLabels(p): void;                        // 只画文字层，图本身没变
   dispose(): void;
