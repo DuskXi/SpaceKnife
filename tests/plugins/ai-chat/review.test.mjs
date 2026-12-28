@@ -349,6 +349,18 @@ const CASES = {
     assert.ok(!JSON.stringify(other.chats().map((r) => r.body)).includes("只给第一家看的"), "没有说，就把第一家对话里查到的发到了新地址");
   },
 
+  // ------------------------------------------------------------------ 第五轮
+  async "AI-22 没有密钥时，打开面板和设置页也不去找那家服务"() {
+    const opening = open("claude");
+    await until(() => globalThis.sk?.secrets, "页面的接口");
+    globalThis.sk.secrets.has = async () => false; // 在页面的代码载入以前就没有
+    const p = await opening;
+    p.click("设置");
+    await until(() => p.all("input[name=service]").length === 4, "设置页");
+    await sleep(300);
+    assert.deepEqual(fake.requests.map((r) => `${r.method} ${r.path}`), []);
+  },
+
   // ------------------------------------------------------------------ 查过没有问题的
   async "好的：四家服务，停下就断开"() {
     fake.answer = () => ({ text: "说", endless: true });
@@ -426,6 +438,27 @@ const CASES = {
     await p.idle();
     assert.equal(p.all(".md a, .md img, .md iframe, .md button").length, 0);
     assert.ok(p.text(".md").includes("(http://evil.test/x)") && p.text(".md").includes("<img src=x"));
+  },
+  async "好的：没有密钥时，提问、再试、查到一半忘掉密钥，问题都不发出去"() {
+    const asked = () => fake.chats().length;
+    fake.answer = async () => (await sleep(100), { calls: [{ name: "describe", args: { scan_id: "s1", path: `C:\\data\\${asked()}` } }] });
+    const p = await open("claude");
+    p.ask("查");
+    await until(() => asked() >= 2, "在查");
+    const has = p.host.sk.secrets.has;
+    p.host.sk.secrets.has = async () => false;
+    await p.idle();
+    assert.match(p.text(".problem"), /没有 Claude 的密钥/);
+    const n = asked();
+    p.click("再试一次");
+    await p.idle();
+    p.ask("再问");
+    await p.idle();
+    assert.equal(asked(), n);
+    fake.answer = () => ({ text: "好" });
+    p.host.sk.secrets.has = has;
+    p.click("再试一次");
+    await until(() => asked() === n + 1, "填上以后能接着问");
   },
   async "好的：别的对话不会带上"() {
     const p = await open("openai");
