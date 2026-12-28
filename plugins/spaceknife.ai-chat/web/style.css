@@ -171,6 +171,17 @@ pre { margin: 0; padding: 8px; overflow: auto; border-radius: var(--radius); bac
 .box textarea { display: block; width: 100%; min-height: 28px; max-height: 200px; padding: 4px; border: 0; outline: none; resize: none; background: transparent; line-height: 20px; }
 .box textarea::placeholder { color: var(--muted); }
 .box .row { flex-wrap: nowrap; gap: 4px; }
+/* what the user put into the question from the map */
+.quoted { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.quoted:empty { display: none; }
+.quotes { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.quotes.all { max-height: 132px; overflow: auto; }
+.tag.quote { padding: 0 2px; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--text); }
+.tag.quote > .go { flex: 0 1 auto; justify-content: flex-start; gap: 5px; width: auto; min-width: 0; padding: 0 5px; color: inherit; font-size: 11px; cursor: pointer; }
+.tag.quote .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tag.quote .muted { flex: none; }
+.bubble .quotes { margin-top: 6px; }
+.bubble .quotes.all { max-height: 180px; }
 .place-row { display: flex; min-width: 0; }
 .place-row:empty { display: none; }
 .tag { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; height: 22px; padding: 0 2px 0 7px; border: 0; border-radius: 6px; background: var(--sunken); color: var(--soft); font-size: 11px; cursor: default; }

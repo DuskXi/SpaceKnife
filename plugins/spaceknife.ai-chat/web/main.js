@@ -50,13 +50,13 @@ const said = h("div", { class: "sr-only", role: "status" });
 
 // ------------------------------------------------------------------ the pages
 
-const log = new Log({ reveal, again, edit, act, suggest, unstage, switch: switchView });
+const log = new Log({ reveal, again, edit, act, suggest, unstage, hint, switch: switchView });
 const placed = (off) => {
   // (kept at once: closing the panel must not turn it on again)
   config.set({ without: off }).catch((e) => tell(off ? t("「不带位置」没能存下来，关掉面板再打开又会带上：{why}", { why: e.message }) : t("没能存下来：{why}", { why: e.message })));
   if (!chat.messages.length) log.order();
 };
-const composer = new Composer({ send, stop: () => going.get(chat.id)?.stop.abort(), models, summarise: () => void shorten(), placed }, config.settings.without);
+const composer = new Composer({ send: (text, view, quotes) => send(text, view, "", quotes), reveal, hint, stop: () => going.get(chat.id)?.stop.abort(), models, summarise: () => void shorten(), placed }, config.settings.without);
 const history = new History({
   current: () => chat.id,
   going: (id) => going.has(id),
@@ -250,12 +250,12 @@ async function finish(ids) {
 const mayGo = (c, alone = false) => (to, first = true) => (alone && first) || !newTo(c, to) || Date.now() - (shown.get(`${c.id} ${to.id}`) ?? Infinity) > READ;
 
 /** `title`: what the list calls the conversation, where the question itself says little. */
-function send(text, view, title = "") {
+function send(text, view, title = "", quotes = null) {
   if (going.has(chat.id)) return;
   const alone = !chat.messages.length;
   // a change of the view that was not made belonged to the question before
   for (const m of chat.messages) if (m.later) (m.later = false), log.changed(m);
-  chat.messages.push(userMessage(text, view));
+  chat.messages.push(userMessage(text, view, quotes));
   if (!chat.named) chat.title ||= visible(titleOf(title || text));
   composer.clear();
   void sk.store.set("open", chat.id).catch(() => undefined);
@@ -269,7 +269,7 @@ function edit(message, text) {
   cutAt(at);
   // (asked anew: where they were then goes along only when they let it now; a drive they picked is no such place)
   const view = composer.without && !message.view?.drive ? null : message.view;
-  chat.messages.push(userMessage(text, view));
+  chat.messages.push(userMessage(text, view, message.quotes));
   if (at === 0 && !chat.named) chat.title = visible(titleOf(text));
   void answer(at === 0);
 }
@@ -466,6 +466,12 @@ async function unstage(result, paths) {
   }
 }
 
+/** Outlines items on the map while the user points at their tags; null: no more. Only a help: where the
+ *  program can't, nothing happens. */
+function hint(items) {
+  void sk.view.hint?.(items)?.catch?.(() => undefined);
+}
+
 async function reveal(path, scan) {
   const scan_id = scan ?? context.scan?.scan_id;
   if (!scan_id) return tell(t("没有打开的扫描，没法定位"));
@@ -607,6 +613,12 @@ composer.where(context.scan);
 open("chat");
 window.early.stop();
 sk.on("command", (c) => void command(c));
+/** The user sent items of the map over here, to ask about them. */
+sk.on("quote", (q) => {
+  open("chat");
+  composer.quote(q);
+  composer.focus();
+});
 for (const c of window.early.splice(0)) await command(c);
 // what a program closed in the middle of deleting left behind
 void chats.sweep().catch(() => undefined);

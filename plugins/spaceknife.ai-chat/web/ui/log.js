@@ -12,6 +12,7 @@ import { fill, h, icon, iconButton, pathLink, straight, visible } from "./dom.js
 import { spoken } from "../core/show.js";
 import { Markdown, opinion, sign } from "./markdown.js";
 import { explain, whoSaid } from "./problems.js";
+import { quoteTags } from "./quotes.js";
 
 /** Longest tool result shown at once. */
 const SHOWN = 20_000;
@@ -48,6 +49,7 @@ export class Log {
   /** The paths in what a message brought. */
   learn(m) {
     for (const r of m.chart?.rows ?? []) this.paths.add(r.path, m.chart.scan);
+    for (const q of m.quotes?.items ?? []) this.paths.add(q.path, q.scan_id);
     const call = m.role === "tool" && m.ok && this.callOf(m);
     if (call) this.paths.take(call, m.text);
   }
@@ -168,6 +170,7 @@ class Question {
   constructor(m, log) {
     this.m = m;
     this.log = log;
+    this.listed = false;
     this.element = h("article", { class: "question", "aria-label": t("你") });
   }
 
@@ -177,12 +180,12 @@ class Question {
     const place = m.view && (m.view.selected || m.view.folder);
     const drive = m.view?.drive && h("div", { class: "place", title: visible(m.view.drive) }, h("bdi", { dir: "ltr" }, visible(m.view.drive)));
     const filter = m.view?.filter && t("过滤：{filter}", { filter: visible(m.view.filter) });
-    const key = JSON.stringify([m.text, !!m.data]);
+    const key = JSON.stringify([m.text, !!m.data, this.listed]);
     if (key === this.key) return;
     this.key = key;
     fill(
       this.element,
-      h("div", { class: "bubble" }, h("div", { class: "plain" }, m.text), drive, place && pathLink(place, `${t("提问时在看这里")}${t("：")}${place}`, () => this.log.on.reveal(place, m.view.scan_id), { class: "place path" }, false), filter && h("div", { class: "place", title: filter }, h("bdi", null, filter))),
+      h("div", { class: "bubble" }, h("div", { class: "plain" }, m.text), m.quotes && quoteTags(m.quotes, this.log.on, { open: this.listed, toggle: () => ((this.listed = !this.listed), this.update(), this.element.querySelector(".quotes [aria-expanded]")?.focus()) }), drive, place && pathLink(place, `${t("提问时在看这里")}${t("：")}${place}`, () => this.log.on.reveal(place, m.view.scan_id), { class: "place path" }, false), filter && h("div", { class: "place", title: filter }, h("bdi", null, filter))),
       h("div", { class: "tools" }, iconButton("edit", t("改了再问"), () => this.edit())),
       m.data !== undefined &&
         h("details", { class: "call" }, h("summary", null, icon("search", 14), h("span", { class: "what" }, m.data ? t("这个模型不会用工具：SpaceKnife 先查好了再问") : t("这个模型不会用工具，现在也没有打开的扫描"))), m.data && h("pre", { tabindex: "0" }, m.data)),

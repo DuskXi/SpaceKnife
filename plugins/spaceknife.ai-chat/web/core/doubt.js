@@ -83,6 +83,7 @@ export async function doubt(chat) {
   for (const m of chat.messages) {
     if (m.role === "tool" && m.ok && calls.has(m.call)) paths.take(calls.get(m.call), m.text);
     for (const r of m.chart?.rows ?? []) paths.add(r.path, m.chart.scan);
+    for (const q of m.quotes?.items ?? []) paths.add(q.path, q.scan_id);
   }
   const { text, view } = chat.messages[at];
   const marked = [];

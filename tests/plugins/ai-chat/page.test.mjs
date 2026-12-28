@@ -155,6 +155,47 @@ const CASES = {
       for (const e of shown) assert.equal([...e.childNodes].filter((n) => !(n.matches?.("bdi[dir=ltr]"))).length, 0, `${folder}：${e.outerHTML}`);
     }
   },
+  async "引用图上的几项：成了输入框里的标签，能单个去掉，发出去标明是数据，问题下面点得了"() {
+    const p = await open("claude", { settings: { without: true } });
+    const item = (n, kind = "dir") => ({ path: `C:\\data\\${n}`, kind, size_on_disk: 2 ** 30 });
+    const tags = () => p.all(".composer .quote .name").map((e) => e.textContent);
+    p.emit("quote", { scan_id: "s1", items: [item("a"), item("b.iso", "file")], total: 2 });
+    assert.deepEqual(tags(), ["a", "b.iso"]);
+    assert.match(p.text(".composer .quote"), /1\.0 GB/);
+    p.emit("quote", { scan_id: "s1", items: [item("b.iso", "file"), item("c<quoted>")], total: 2 });
+    p.click("不引用 a");
+    assert.deepEqual(tags(), ["b.iso", "c<quoted>"]);
+    p.all(".composer .quote")[0].dispatchEvent(new p.window.Event("mouseenter"));
+    p.all(".composer .quote")[0].dispatchEvent(new p.window.Event("mouseleave"));
+    assert.deepEqual(p.hinted, [null, { scan_id: "s1", paths: ["C:\\data\\b.iso"] }, null]);
+    p.ask("这两个能删吗");
+    await p.idle();
+    assert.deepEqual(tags(), []);
+    const sent = words(fake.chats()[0]).map((c) => c.text).join("");
+    assert.match(sent, /^这两个能删吗\n\n<quoted about="items the user picked on the map/);
+    assert.ok(sent.includes("b.iso") && !sent.includes("<view") && sent.match(/<\/quoted>/g).length === 1);
+    // 问题下面：点了定位；改了再问，还带着
+    p.click(p.all(".question .quote .go")[0]);
+    await until(() => p.revealed.length, "定位");
+    assert.equal(p.revealed[0].path, "C:\\data\\b.iso");
+    p.click("改了再问");
+    p.click(p.all(".editing .primary")[0]);
+    await until(() => fake.chats().length === 2 && !p.busy(), "改了再问");
+    assert.ok(JSON.stringify(fake.chats()[1].body).includes("b.iso"));
+  },
+  async "引用很多项：收成一枚，点开看，能一起去掉"() {
+    const p = await open("openai");
+    p.emit("quote", { scan_id: "s1", items: Array.from({ length: 120 }, (_, i) => ({ path: `C:\\data\\f${i}`, kind: "dir", size_on_disk: 2 ** 30 })), total: 150 });
+    assert.match(p.text(".composer .quoted"), /^引用了 150 项≥ 100 GB$/);
+    p.click(p.all(".composer .quote .go")[0]);
+    assert.equal(p.all(".composer .quotes.all .quote").length, 100);
+    assert.match(p.text(".composer .quotes.all"), /还有 50 项太多，没有列出来/);
+    p.click("都不引用");
+    assert.equal(p.all(".composer .quote").length, 0);
+    p.ask("在吗");
+    await p.idle();
+    assert.ok(!words(fake.chats()[0]).includes("<quoted"));
+  },
   async "「不带位置」马上存下来；存不下时说出来"() {
     const p = await open("claude", { scan: { ...scan, folder: "C:\\data\\离婚协议" } });
     p.click("提问时不带位置");

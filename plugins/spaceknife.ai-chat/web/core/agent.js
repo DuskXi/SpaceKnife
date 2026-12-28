@@ -76,7 +76,7 @@ export async function run(chat, { signal, changed, mayGo = () => true }) {
       const charts = chartsOf(by, facts, limit, await goesTo(by, facts));
       const tools = can ? [...toolsForModel(await sk.tools.list(), { small: limit < SMALL, simple: charts === "auto", views: config.settings.views !== "never" }), ...(charts === "model" ? [chartTool] : [])] : [];
       if (!can && question && question.data === undefined) {
-        question.data = await gather(question.view, Math.floor(limit * 0.4), { signal, seen: (name, args, said) => pick.see(name, args, said, true) });
+        question.data = await gather(question.view, Math.floor(limit * 0.4), { quotes: question.quotes, signal, seen: (name, args, said) => pick.see(name, args, said, true) });
         if (pick.chart) question.chart = pick.chart; // (kept: the question may be answered again)
         changed(question);
       }

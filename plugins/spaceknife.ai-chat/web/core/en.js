@@ -460,4 +460,12 @@ export const en = {
   "眼前已经是另一次扫描了，所以没有切": "Another scan is in front now, so nothing was changed",
   "没有切": "not shown",
   "「不带位置」没能存下来，关掉面板再打开又会带上：{why}": "“Without where you are” could not be kept: it goes along again once the panel is closed and opened: {why}",
+  "问问引用的这些…": "Ask about what you attached…",
+  "引用的项": "Attached items",
+  "不引用 {name}": "Take out {name}",
+  "都不引用": "Take them all out",
+  "收起来": "Fold up",
+  "看看是哪几项": "See which ones",
+  "引用了 {n} 项": "{n} items attached",
+  "还有 {n} 项太多，没有列出来": "{n} more, too many to list",
 };

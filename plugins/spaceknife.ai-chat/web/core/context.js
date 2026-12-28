@@ -2,6 +2,7 @@
 // the place of the earlier messages. Nothing is left out without the user knowing: when it gets
 // full, the conversation waits until they choose (agent.js, ui/chat.js).
 
+import { said as saidOf } from "./quotes.js";
 import { asData, callsOf, ordered, textOf, whole, wordsOfUser } from "./messages.js";
 import { guess } from "./tokens.js";
 
@@ -63,7 +64,7 @@ export function toSummarise(chat, room) {
   // a line each, the text as a JSON string: nothing quoted in an answer can pass for a line of its own
   const line = (who, text) => `${who}: ${JSON.stringify(text)}`;
   const lines = part.flatMap((m) => {
-    if (m.role === "user") return [line("User", m.text), m.view && line("User was looking at", asData(m.view))];
+    if (m.role === "user") return [line("User", m.text), m.quotes && line("User attached", asData(saidOf(m.quotes))), m.view && line("User was looking at", asData(m.view))];
     if (m.role === "tool") return [line(`Result of ${JSON.stringify(m.name)}`, m.text.length > 1200 ? `${m.text.slice(0, 1200)} …` : m.text)];
     const calls = callsOf(m).map((c) => `${c.name} ${JSON.stringify(ordered(c.args))}`);
     return [textOf(m) && line("Assistant", textOf(m)), calls.length && line("Assistant looked up", calls.join("; "))];
