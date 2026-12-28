@@ -558,6 +558,33 @@ for (const service of ["openai", "ollama", "claude", "gemini"]) {
   });
 }
 
+for (const service of ["claude", "gemini"]) {
+  test(`${service}：没有密钥时什么都不发；查到一半忘掉了，查到的也不发`, async () => {
+    await use(service, MODELS[service]);
+    host.keys.clear();
+    const chat = talk("机密");
+    assert.equal((await go(chat)).error.kind, "no_key");
+    chat.messages.push(Object.assign(answerMessage(config.by), { parts: [{ type: "text", text: "答" }], stop: "end" }));
+    await assert.rejects(summarise(chat, {}), { kind: "no_key" });
+    assert.equal(fake.requests.length, 0);
+
+    host.keys.add(`${service}-key`);
+    fake.answer = () => ({ calls: [{ name: "describe", args: { scan_id: "s1" } }] });
+    host.tools.describe = { run: () => (host.keys.clear(), { path: "C:\\机密", kind: "dir" }) };
+    const last = await go(talk());
+    assert.equal(last.error.kind, "no_key");
+    assert.equal(fake.chats().length, 1);
+  });
+}
+
+test("可以不要密钥的服务：没填也照问", async () => {
+  host.keys.clear();
+  for (const service of ["openai", "ollama"]) {
+    await use(service);
+    assert.equal((await go(talk())).stop, "end");
+  }
+});
+
 test("Claude：说明、工具、摘要变了，或者中途换了服务，都接得上", async () => {
   const by = { service: "claude", model: "claude-test-5" };
   await use("claude", by.model);

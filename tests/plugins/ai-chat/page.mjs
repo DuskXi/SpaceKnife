@@ -37,7 +37,7 @@ export async function openPage({ at, tools, scan = null, store = {}, reach = {},
       return () => listeners.get(event).delete(f);
     },
     endpoints: { get: async (id) => (host.at[id] ? { host: new URL(host.at[id]).host, reach: reach[id] ?? "loopback" } : null) },
-    secrets: { has: async (id) => page.keys?.has(id) ?? false, ask: async (id) => void page.asked.push(id) },
+    secrets: { has: async (id) => (page.keys ?? host.keys).has(id), ask: async (id) => void page.asked.push(id) },
     view: { reveal: async (x) => void page.revealed.push(x) },
     files: { save: async (x) => (page.saved.push(x), true) },
     toast: async (x) => void page.toasts.push(x),

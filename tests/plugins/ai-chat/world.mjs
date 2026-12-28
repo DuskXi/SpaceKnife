@@ -1,8 +1,11 @@
 // 真服务测试要扫描的假文件夹：像一个人的磁盘，名字都是编的。文件只占地方、没有内容（NTFS 上把长度设好就占了
 // 簇，不用真的写），一共约 24 GB，测完删掉。
+//
+// 给人自己扫着玩的小文件版（一共约 24 MB，大小是千分之一，多两个怪名字；文件夹已经在就不动它）：
+//   node tests/plugins/ai-chat/world.mjs <文件夹>
 
-import { closeSync, copyFileSync, mkdirSync, openSync, ftruncateSync, utimesSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { closeSync, copyFileSync, existsSync, ftruncateSync, mkdirSync, openSync, utimesSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 const MB = 1 << 20;
 /** 路径、大小（MB）、多少天没有改过。 */
@@ -41,21 +44,38 @@ const FILES = [
   ["VMs/dev-box/dev-box.vhdx", 1900, 45],
 ];
 
-/** 造出来；`cli` 复制进 Tools 里：正在运行的程序所在的文件夹受保护，不许放进删除篮。 */
-export function makeWorld(root, cli) {
+/** 名字里有改变书写方向的字、看不见的字的。 */
+const ODD = [
+  ["Downloads/holiday-photo-\u202egnp.exe", 1, 2],
+  ["Downloads/report\u200b\u200b.pdf.exe", 1, 2],
+];
+
+function put(root, files, unit) {
   const now = Date.now();
-  for (const [path, mb, days] of FILES) {
+  for (const [path, size, days] of files) {
     const file = join(root, path);
     mkdirSync(dirname(file), { recursive: true });
     const f = openSync(file, "w");
-    ftruncateSync(f, Math.round(mb * MB));
+    ftruncateSync(f, Math.round(size * unit));
     closeSync(f);
     const at = new Date(now - days * 864e5);
     utimesSync(file, at, at);
   }
+}
+
+/** 造出来；`cli` 复制进 Tools 里：正在运行的程序所在的文件夹受保护，不许放进删除篮。 */
+export function makeWorld(root, cli) {
+  put(root, FILES, MB);
   const tool = join(root, "Tools", "SpaceKnife", "spaceknife-cli.exe");
   mkdirSync(dirname(tool), { recursive: true });
   copyFileSync(cli, tool);
   writeFileSync(join(root, "Tools", "readme.txt"), "x");
   return tool;
+}
+
+if (process.argv[1] === import.meta.filename) {
+  const root = resolve(process.argv[2]);
+  if (existsSync(root)) throw new Error(`${root} 已经在了，不动它`);
+  put(root, [...FILES, ...ODD], 1024);
+  console.log(`造好了：${root}`);
 }

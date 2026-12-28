@@ -10,7 +10,7 @@ export class SkError extends Error {
 /** @param at 每个地址 id 在哪：`{ ollama: "http://127.0.0.1:1234/", openai: "…/v1/" }` */
 export function makeHost({ at = {}, tools = {}, quota = Infinity } = {}) {
   const store = new Map();
-  const host = { at, tools, store, denied: new Set(), calls: [], quota, sets: [] };
+  const host = { at, tools, store, denied: new Set(), calls: [], quota, sets: [], keys: new Set(["claude-key", "gemini-key"]) }; // keys：填过的密钥
   const copy = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
   // 程序的存储读回来时键按字母排（serde_json），不是存进去的顺序
   const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
@@ -46,6 +46,7 @@ export function makeHost({ at = {}, tools = {}, quota = Infinity } = {}) {
         return { status: r.status, ok: r.ok, headers: r.headers, body: { [Symbol.asyncIterator]: read }, text, json: async () => JSON.parse(await text()) };
       },
     },
+    secrets: { has: async (id) => host.keys.has(id) },
     endpoints: { get: async (id) => (host.at[id] ? { host: new URL(host.at[id]).host, reach: "loopback" } : null) },
     tools: {
       list: async () => Object.entries(host.tools).map(([name, t]) => ({ name, title: name, description: t.description ?? name, input_schema: t.input_schema ?? { type: "object", properties: {} }, read_only: true })),

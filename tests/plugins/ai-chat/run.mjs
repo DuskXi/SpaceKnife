@@ -187,6 +187,8 @@ function onDisk(dir, ...texts) {
   });
 }
 const locked = new Set();
+/** 删掉了的，程序退出以后再查一遍：那时没有文件被占着。 */
+const erased = [];
 const listing = (dir) => readdirSync(dir, { recursive: true }).map((f) => `${f} ${statSync(join(dir, f)).isFile() ? statSync(join(dir, f)).size : ""}`).sort();
 
 // ------------------------------------------------------------------ 程序
@@ -512,6 +514,7 @@ const GROUPS = { openai: {
     await sleep(800);
     const left = onDisk(join(work, "home"), "机密七七三一", "机密问题八八四二");
     check(!left.length, `答到一半删掉的对话，磁盘上找不到一个字（${left.join("、")}）`);
+    erased.push("机密七七三一", "机密问题八八四二");
     await ui.click("回到对话");
   },
 
@@ -737,7 +740,16 @@ const GROUPS = { openai: {
     await sleep(800);
     const { scan_id } = (await context()).scan;
     fake.answer = ({ turn }) => (turn < 2 ? { calls: [{ name: "find", args: { scan_id, query: turn ? "*.jpg" : "*.js" } }] } : { text: "找到了。" });
-    const text = await ask("有哪些 js 文件");
+    const before = fake.requests.length;
+    await ui.click(".composer textarea");
+    await ui.type("有哪些 js 文件");
+    await ui.enter();
+    await until(() => ui.has("还没有填 Gemini 的密钥"), "没填密钥时的说明");
+    check(fake.requests.length === before, "没填密钥：说清楚，一个请求都没有发");
+    await app.backend.call("plugin.secret", { id: ID, secret: "gemini-key", value: KEY });
+    await ui.click("再试一次");
+    await until(async () => (await ui.text(".log")).includes("找到了"), "回答");
+    const text = await ui.text(".log");
     check(text.includes("找到了") && !(await requests()).some((r) => r.status >= 400), "Gemini 走通：接着 Claude 的对话，每一步的签名都带回去了");
     check(/^SIG/.test(fake.chats().at(-1).body.messages.findLast((m) => m.tool_calls).tool_calls[0].extra_content.google.thought_signature), "签名是原样的");
     await ui.shot("23-Gemini");
@@ -771,10 +783,12 @@ try {
       problems.push(`插件报了 ${errors.length} 个错`);
       console.log(`✗ 插件的输出里有错：\n${errors.map((l) => `  ${l.text}`).join("\n")}`);
     }
-    if (locked.size) console.log(`  没能读的文件（正被占着）：${[...locked].slice(0, 8).join("、")}${locked.size > 8 ? ` 等 ${locked.size} 个` : ""}`);
     check(JSON.stringify(listing(data)) === JSON.stringify(before), "从头到尾，硬盘上一个文件没少");
     check(!said.length, "从头到尾，没有碰过别的地址");
     await stop(app);
+    locked.clear();
+    const left = onDisk(join(work, "home"), KEY, ...erased);
+    check(!left.length && !locked.size, `程序退出以后，全部文件里找不到密钥${erased.length ? "和删掉的对话" : ""}（${[...left, ...[...locked].map((f) => `${f} 读不到`)].slice(0, 8).join("、") || `查了 ${listing(join(work, "home")).length} 项`}）`);
   }
   canary.close();
   await fake.close();

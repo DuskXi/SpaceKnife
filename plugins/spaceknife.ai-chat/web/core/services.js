@@ -3,6 +3,7 @@
 
 import * as claude from "./claude.js";
 import { config } from "./config.js";
+import { Problem } from "./errors.js";
 import * as ollama from "./ollama.js";
 import * as openai from "./openai.js";
 
@@ -87,6 +88,14 @@ export const SERVICES = {
 /** Whether a model of Ollama is one of its cloud's: the Ollama on this computer lists it, and hands
  *  what it is asked on to ollama.com. */
 export const isCloud = (model, facts = null) => !!facts?.remote || !!listed.ollama?.find((m) => m.id === model || m.name === model)?.remote || /[:-]cloud$/i.test(model);
+
+/** Nothing goes to a service that never answers without a key while it has none: neither the question
+ *  nor the file names, which it would only refuse. Asked right before a request too: the user can
+ *  have the key forgotten at any time. */
+export async function keyed(by) {
+  const service = SERVICES[by.service];
+  if (service?.fixed && !(await sk.secrets.has(service.secret))) throw new Problem("no_key");
+}
 
 /** Where what is asked of a model goes: `{ id, host, reach, cloud }`; two with the same `id` go to the
  *  same place. `host` is null while the address is missing. */

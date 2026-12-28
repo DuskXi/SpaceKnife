@@ -50,6 +50,8 @@ export async function openBackend({ cli, work, claude, permissions }) {
   await call("settings.update", { values: { "plugins.enabled": true } });
   await call("plugin.install", { preview_id: seen.preview_id, permissions: Object.fromEntries(permissions.map((p) => [p, true])), hide_home: true });
   await call("plugin.endpoint", { id: ID, endpoint: "claude", url: claude });
+  // 没填密钥插件就不发；真的密钥由转发口换上
+  await call("plugin.secret", { id: ID, secret: "claude-key", value: "not-the-real-key" });
 
   const http = ready.url.replace(/^ws/, "http").replace(/\/v1$/, "");
   const opened = await fetch(`${http}/sk/plugins/${ID}`, { method: "POST", headers: { authorization: `Bearer ${token}` } });

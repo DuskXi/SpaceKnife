@@ -41,6 +41,23 @@ async function startDownload(p) {
 }
 
 const CASES = {
+  async "忘掉密钥以后再问：说还没有填，什么都不发；填好了再试就行"() {
+    const p = await open("claude");
+    p.ask("第一个问题");
+    await until(() => !p.busy() && p.text(".log").includes("好"), "答完");
+    p.host.keys.clear();
+    const before = fake.requests.length;
+    p.ask("第二个问题");
+    await until(() => /还没有填 Claude 的密钥/.test(p.text(".problem")), "说了");
+    assert.match(p.text(".problem"), /什么都没有发过去/);
+    assert.equal(fake.requests.length, before);
+    p.click("去填密钥");
+    assert.deepEqual(p.asked, ["claude-key"]);
+    p.host.keys.add("claude-key");
+    p.click("再试一次");
+    await until(() => !p.busy() && fake.chats().length === 2, "再试");
+    assert.ok(JSON.stringify(fake.chats()[1].body).includes("第二个问题"));
+  },
   async "存盘存到一半的时候删，也不会回来"() {
     fake.answer = () => ({ text: "说", endless: true });
     const p = await open("openai");
