@@ -590,6 +590,20 @@ const CASES = {
     assert.ok(told || !["离婚协议", "草稿.docx", "律师"].some((x) => sent.includes(x)), "旧的位置跟着发了，改的框里没有写");
   },
 
+  // ------------------------------------------------------------------ 第十三轮
+  async "AI-42 「让它切换视图」选了不要，存不下时要说"() {
+    process.on("unhandledRejection", () => undefined); // （没有人接的错误，这里不算）
+    const p = await open("claude", { tools: { ...tools(), show: shows([]) } });
+    p.click("设置");
+    const views = await until(() => p.all("select").find((x) => [...x.options].some((o) => o.value === "never")), "让它切换视图");
+    const put = p.host.sk.store.set;
+    p.host.sk.store.set = async (k, v) => (k === "settings" ? Promise.reject(new Error("disk full")) : put(k, v));
+    views.value = "never";
+    views.dispatchEvent(new p.window.Event("change", { bubbles: true }));
+    await sleep(500);
+    assert.match(p.text(), /disk full|没能存/, "看着是改好了，重新打开又变回「自己来」");
+  },
+
   // ------------------------------------------------------------------ 查过没有问题的
   async "好的：四家服务，停下就断开"() {
     fake.answer = () => ({ text: "说", endless: true });
