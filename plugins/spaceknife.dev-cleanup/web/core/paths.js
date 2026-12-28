@@ -53,16 +53,30 @@ const INSTALLED = new RegExp(
  *  user is developing. */
 export const isInstalled = (path) => INSTALLED.test(path);
 
-/** Text for a query, taken letter by letter: no name can mean something else there
- *  (docs/filter-syntax-everything.md, section 3.3). */
-export const literal = (text, sep) => text.replace(/[^\p{L}\p{N}._-]/gu, (c) => (c === sep ? c : `&#${c.codePointAt(0)}:`));
+/** Text for a regular expression in a query, taken letter by letter: no name can mean something else there. */
+export const pattern = (text) => text.replace(/[^\p{L}\p{N}_-]/gu, (c) => (c < "\x80" ? `\\x${c.charCodeAt(0).toString(16).padStart(2, "0")}` : `\\x{${c.codePointAt(0).toString(16)}}`));
 
-/** The same for a regular expression in a query. */
-export const pattern = (text) => text.replace(/[^\p{L}\p{N}_-]/gu, (c) => `\\x{${c.codePointAt(0).toString(16)}}`);
+/** One condition for all of some names; `*` in one is any text. The program reads the names of a scan once
+ *  for each such condition and remembers the last few: every name on its own would be read each time. */
+export const named = (names) => `regex:"^(?:${[...new Set(names)].map((n) => n.split("*").map(pattern).join(".*")).join("|")})$"`;
 
-/** What the paths of everything in one of some folders match, in one condition. */
-export const insideAny = (folders) => `regex:path:"(?:${folders.map((f) => pattern(under(f.replace(/^~/, ""), f))).join("|")})"`;
+/** (The search doesn't know a `~`: what follows it has to do.) */
+const folderPattern = (f) => pattern(under(f.replace(/^~/, ""), f));
+/** What the paths of everything in one of some folders match, in one condition; `more`: what follows in
+ *  them. The program reads every path of the scan for it, each time. */
+export const insideAny = (folders, more = "") => `regex:path:"(?:${folders.map(folderPattern).join("|")})${more}"`;
 
-/** What the paths of everything in a folder have in them, for a query: all of the folder's own path, but
- *  for a `~`, which the search doesn't know. */
-export const insideOf = (folder) => literal(under(folder.replace(/^~/, ""), folder), separator(folder));
+/** A query may have 8192 characters: this leaves room for the rest of the longest. */
+const ROOM = 6000;
+/** Folders in groups, each of which fits into one insideAny(). */
+export function inGroups(folders) {
+  const groups = [];
+  let left = 0;
+  for (const f of folders) {
+    const n = folderPattern(f).length + 1;
+    if (n > left) groups.push([]), (left = ROOM);
+    groups.at(-1).push(f);
+    left -= n;
+  }
+  return groups;
+}

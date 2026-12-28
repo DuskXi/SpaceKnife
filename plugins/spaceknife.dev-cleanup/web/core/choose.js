@@ -1,6 +1,6 @@
 // What of the result is listed, in which order, and what a quick selection takes.
 
-import { lastWork } from "./look.js";
+import { lastWork } from "./dates.js";
 
 export const DAY = 86_400_000;
 /** Not worked on for `idle` to `until` days, `size` to `most` bytes, and one kind only. */

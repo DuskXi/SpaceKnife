@@ -2,7 +2,7 @@
 // say it. What they don't say is left out. A name of the user's own stands in a command only when it is
 // plain: whoever copies it pastes it into a terminal.
 
-import { isSame, separator, way } from "./paths.js";
+import { isSame, nameOf, separator, way } from "./paths.js";
 
 /** What a dependency list is called, for all kinds; and what keeps the exact versions. */
 export const LISTS = ["package.json", "Cargo.toml", "pyproject.toml", "setup.py", "requirements*.txt", "Pipfile", "environment.yml", "go.mod", "pom.xml", "build.sbt", "build.gradle", "build.gradle.kts", "CMakeLists.txt", "conanfile.txt", "conanfile.py", "vcpkg.json", "composer.json", "Podfile", "Package.swift", "pubspec.yaml", "build.zig", "*.csproj", "*.fsproj", "*.vbproj", "*.uproject"];
@@ -78,7 +78,8 @@ export async function redoOf(item, project, { has, up, first }) {
     case "vendor":
       return (await has(path, "modules.txt")) ? here("Go", "go.mod", "go mod vendor") : here("Composer", "composer.json", "composer install");
     case "tox":
-      return isSame(inside.split("/").at(-1), ".nox", path) ? here("nox", "noxfile.py", "nox") : here("tox", "tox.ini", "tox");
+      // (what says so may be another file: then its folder's name does)
+      return isSame(nameOf(path), ".nox", path) ? here("nox", await first(project, "noxfile.py"), "nox") : here("tox", await first(project, "tox.ini"), "tox");
     case "pods":
       return here("CocoaPods", "Podfile", "pod install");
     case "swift":

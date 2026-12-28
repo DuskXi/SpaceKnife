@@ -241,8 +241,8 @@ test("DC-41 快照：图表也不能按多久没动来挑（DC-12）", { skip },
 });
 
 test("边找边勾：后来又找到的不会跟着勾上，放进去的就是勾着的", { skip }, async () => {
-  // 每次列文件夹都慢一点，先出来一部分
-  const page = await start({ scan: odd, change: async (name, _args, go) => (name === "list_children" && (await later(150)), go()) });
+  // 有一个项目列得慢，别的先出来
+  const page = await start({ scan: odd, change: async (name, args, go) => (name === "list_children" && (await later(args.path.includes("longx") ? 1500 : 50)), go()) });
   await page.until(`document.querySelectorAll(".project").length >= 1`);
   const before = await page.eval(`document.querySelectorAll(".project").length`);
   await page.eval(`document.querySelectorAll("[data-all]:not(:disabled)").forEach((b) => b.checked || b.click())`);

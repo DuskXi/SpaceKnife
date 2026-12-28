@@ -115,6 +115,7 @@ test("宽的时候：图表和详情在右边，点了只是看和筛，不替�
   const page = await start({ size: "1900,1000" });
   await page.ready();
   assert.equal(await text(page, ".detail h2"), (await listed(page))[0], "没有点过：写第一个的详情");
+  assert.equal(await page.eval(`document.querySelector(".project .head").getAttribute("aria-current")`), "true");
   assert.equal(await page.eval(`document.querySelectorAll(".charts .card").length`), 5);
   assert.match(await text(page, ".of-kinds .legend"), /node_modules\s+2\.3 MB\s+100%/);
   await page.until(`document.querySelector(".detail").innerText.includes("用的是 Yarn")`);
@@ -176,6 +177,53 @@ test("边找边看：先有骨架和进度，找到的能勾，停下以后都�
   assert.match(await text(page, ".list"), /没有查完：可能还有别的没有列出来/);
   assert.equal(await page.eval(`document.querySelectorAll(".skeleton").length + !document.querySelector(".steps").hidden`), 0);
   assert.deepEqual(page.errors, []);
+});
+
+test("页面收起来时：不再问新的，正在跑的取消；回来接着查完", { skip }, async () => {
+  const asked = [];
+  let cancelled = 0;
+  let slow = true;
+  const page = await start({ change: async (name, args, go) => {
+    asked.push(name);
+    // 收起来以前，第一次按日期查一直没有答复
+    if (slow && args.sort === "modified") await new Promise(() => {});
+    return go();
+  }, heard: (m) => m.cancel && cancelled++ });
+  const hide = (on) => page.eval(`(Object.defineProperty(document, "hidden", { configurable: true, get: () => ${on} }), document.dispatchEvent(new Event("visibilitychange")))`);
+  await page.until(`/查日期\\s*0 \\/ 2/.test(document.querySelector(".steps").innerText)`);
+  await hide(true);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(cancelled > 0, "正在跑的取消了");
+  const n = asked.length;
+  await new Promise((r) => setTimeout(r, 800));
+  assert.equal(asked.length, n, "收起来以后没有再问");
+  slow = false;
+  await hide(false);
+  await page.ready();
+  assert.match(await page.eval(`document.querySelector(".project .when").innerText`), /今天/, "回来以后查完了");
+  const after = asked.length;
+  await new Promise((r) => setTimeout(r, 1000));
+  assert.equal(asked.length, after, "查完就停下来，不再问");
+  assert.deepEqual(page.errors, []);
+});
+
+test("没放进去的：理由照程序的写；只有刚说过「不放」的才说过一会儿再按", { skip }, async () => {
+  let no = false;
+  const page = await open(async (name, args, go) => {
+    if (name !== "stage_for_deletion") return go();
+    if (no) throw Object.assign(new Error("declined"), { code: "DECLINED" });
+    return { added: 0, merged: 0, refused: args.paths.map((path) => ({ path, reason: "受保护的位置" })), basket: { items: [] } };
+  });
+  await tickAll(page);
+  await page.press("放进删除篮");
+  await page.until(`document.querySelector(".news").innerText.includes("受保护的位置")`);
+  assert.doesNotMatch(await text(page, ".news"), /过几分钟/);
+  no = true;
+  await page.press("放进删除篮");
+  await page.until(`document.querySelector(".news").innerText.includes("一项也没有放")`);
+  no = false;
+  await page.press("放进删除篮");
+  await page.until(`document.querySelector(".news").innerText.includes("过几分钟可以再按")`);
 });
 
 test("由云盘同步的：行上有标记，下面写明几项别处也会删", { skip: skip || (process.platform === "darwin" && "macOS 上造不出来") }, async () => {

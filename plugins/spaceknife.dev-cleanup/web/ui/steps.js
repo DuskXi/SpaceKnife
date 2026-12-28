@@ -12,12 +12,13 @@ const STEPS = [
 ];
 const SLOW = 4; // seconds, after which it says why
 
-export function stepsView() {
+/** @param stop what the button in it does */
+export function stepsView(stop) {
   const line = h("p", { class: "status", role: "status" });
   const found = h("p", { class: "found" });
   const why = h("p", { class: "quiet" });
   const list = h("ol");
-  const box = h("section", { class: "steps", hidden: true }, line, list, found, why);
+  const box = h("section", { class: "steps", hidden: true }, h("div", { class: "line" }, line, h("button", { type: "button", class: "ghost", onclick: stop }, t("停止"))), list, found, why);
   let far, from, inDates, now;
 
   const draw = () => {
