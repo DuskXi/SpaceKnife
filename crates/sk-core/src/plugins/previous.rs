@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use super::manifest::Manifest;
 use super::package::Files;
 use super::registry::{self, Record, Registry};
+use super::vault::name_of;
 use super::{
     Aside, Dirs, Error, Plugins, error, io_error, not_installed, remove, rename, rename_if_there,
 };
@@ -186,8 +187,9 @@ impl Plugins {
                 &serde_json::to_string(&files.digests())?,
             )?;
             let back = again(was, &m, &is, now.manifest.as_deref());
-            let gone = is.secrets.keys().filter(|k| !back.secrets.contains_key(*k));
-            let gone = gone.cloned().collect();
+            let gone = is.secrets.iter();
+            let gone = gone.filter(|(k, _)| !back.secrets.contains_key(*k));
+            let gone = gone.map(|(k, b)| name_of(id, k, b)).collect();
             r.plugins.insert(id.to_owned(), back);
             r.previous.insert(id.to_owned(), is);
             Ok(gone)
@@ -222,7 +224,7 @@ impl Plugins {
         aside.drop_all();
         self.forget_previous(id, Some(&there));
         for secret in gone {
-            self.vault.forget(id, &secret);
+            self.vault.forget(&secret);
         }
         self.load(self.on());
         Ok(())

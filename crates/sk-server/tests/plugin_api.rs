@@ -1641,6 +1641,30 @@ async fn a_key_behind_a_passphrase() {
     p.over(id).await.1.unwrap(); // not asked again
     p.srv.shutdown();
 
+    // while it is asked for, the user changes the address: the key was for the old one, and the old
+    // one hears nothing any more
+    let (mut p, other) = (Page::again().await, web().await);
+    let id = p.begin("net.fetch", get.clone());
+    p.c.event_where("plugin.ask", 5.0, |e| e["what"] == "unlock")
+        .await;
+    endpoint(
+        &p.c,
+        "model",
+        &format!("http://127.0.0.1:{}/v1", other.port),
+    )
+    .await;
+    p.c.ok("plugin.unlock", json!({"passphrase": "offen sesam"}))
+        .await;
+    assert_eq!(p.over(id).await.1, Err("NOT_CONFIGURED".into()));
+    // the same for one that is under way
+    let id = p.begin("net.fetch", json!({"endpoint": "model", "path": "endless"}));
+    assert!(p.next(id).await.get("part").is_some());
+    endpoint(&p.c, "model", &format!("http://127.0.0.1:{}/v1", w.port)).await;
+    assert_eq!(p.over(id).await.1, Err("NOT_CONFIGURED".into()));
+    assert_eq!((w.asked.lock().len(), other.asked.lock().len()), (3, 1));
+    assert!(!other.asked.lock()[0].contains("sk-secret"));
+    p.srv.shutdown();
+
     // and one where the user doesn't want to
     let mut p = Page::again().await;
     let id = p.begin("net.fetch", get.clone());
