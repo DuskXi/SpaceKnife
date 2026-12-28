@@ -231,7 +231,11 @@
       list: () => call("tools.list"),
       call: (name, args = {}, { signal } = {}) => call("tools.call", { name, args }, { signal }),
     },
-    view: { reveal: ({ scan_id, path }) => call("view.reveal", { scan_id, path }) },
+    view: {
+      reveal: ({ scan_id, path }) => call("view.reveal", { scan_id, path }),
+      /** Changes what the user sees, as the tool `show` does; what was done, and what not. */
+      show: (what = {}) => call("tools.call", { name: "show", args: what }),
+    },
     net: { fetch },
     endpoints: { get: (id) => call("endpoints.get", { id }), ask: (id) => call("secrets.ask", { id }) },
     secrets: { has: (id) => call("secrets.has", { id }), ask: (id) => call("secrets.ask", { id }) },

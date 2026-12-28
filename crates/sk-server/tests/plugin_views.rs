@@ -127,7 +127,8 @@ async fn a_view_and_what_its_page_says() {
 
     // what the program sends it, and the end of it
     assert!(o.view.send(&json!({"event": "x"})));
-    assert_eq!(o.inbox.recv().await.as_deref(), Some(r#"{"event":"x"}"#));
+    let got: Value = serde_json::from_str(&o.inbox.recv().await.unwrap()).unwrap();
+    assert_eq!((&got["event"], got["n"].is_string()), (&json!("x"), true));
     s.plugin_host.end(s, &id, End::Closed);
     assert_eq!(news(&c, "ended").await["detail"], "closed");
     assert_eq!(o.inbox.recv().await, None);
@@ -360,10 +361,8 @@ async fn the_electron_shells_way() {
         .get(view)
         .unwrap()
         .send(&json!({"event": "x"}));
-    assert_eq!(
-        ws.next().await.unwrap().unwrap(),
-        Message::text(r#"{"event":"x"}"#)
-    );
+    let got = ws.next().await.unwrap().unwrap();
+    assert!(got.to_text().unwrap().starts_with(r#"{"event":"x","n":""#));
     assert_eq!(
         ask(
             port,

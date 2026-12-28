@@ -312,6 +312,12 @@ fn same_place(given: &str, real: &Path) -> bool {
     bare(given) == bare(&real.to_string_lossy())
 }
 
+/// Two ways to write one path.
+pub fn same_name(a: &str, b: &str) -> bool {
+    let (a, b) = (Path::new(a), Path::new(b));
+    within(a, b) && within(b, a)
+}
+
 /// `a` is `b`, or somewhere in it, as the system compares names.
 pub fn within(a: &Path, b: &Path) -> bool {
     let key = |p: &Path| {
@@ -465,7 +471,7 @@ pub async fn scan(server: &Arc<Server>, view: &Arc<View>, p: &Installed, a: Valu
         );
         return Ok(out);
     }
-    if said.refused(&view.plugin, &places) || server.plugin_host.lately.shut(&view.plugin) {
+    if said.refused(&view.plugin, &places) {
         return declined(p, &names(&places));
     }
     if !said.room(server, &view.plugin) {
@@ -483,6 +489,10 @@ pub async fn scan(server: &Arc<Server>, view: &Arc<View>, p: &Installed, a: Valu
     let asked = large && !free;
     let mut places = places;
     if asked {
+        let lately = &server.plugin_host.lately;
+        if lately.shut(&view.plugin, Permission::ScanStart) {
+            return asking::not_now("They can start this scan themselves in the app.");
+        }
         allow(server, view, p, &places, None).await?;
         // still where it was when the user read it?
         let again = move || {

@@ -213,6 +213,7 @@
  "来自 {repository}，标签 {tag}，提交 {commit}。": "From {repository}, tag {tag}, commit {commit}.",
  "标签 {tag} 和清单里的版本 {version} 对不上": "The tag {tag} doesn't match the version {version} in the manifest",
  "标签太多，最多 {n} 个": "too many tags, at most {n}",
+ "正在换它的文件，过一会儿再打开": "Its files are being changed; open it again in a moment",
  "没有 [page] 的是扩展包，不运行代码：权限、地址、密钥、设置和命令都用不上，去掉它们": "Without [page] it is an extension pack and runs no code: take out the permissions, endpoints, secrets, settings and commands, they have no use",
  "没有 {id} 这个类别，或者它的颜色不能改": "There is no class {id}, or its colour can't be changed",
  "没有 {name} 这个权限": "There is no permission {name}",

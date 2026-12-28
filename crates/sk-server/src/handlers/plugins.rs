@@ -37,7 +37,7 @@ use sk_protocol::plugins::{
 use crate::app::{Config, Server};
 use crate::plugins::api::own_ports;
 use crate::plugins::outside::Outside;
-use crate::plugins::{Answer, End, Whereabouts, net, repo, shelf, updates};
+use crate::plugins::{Answer, Whereabouts, net, repo, shelf, updates};
 use crate::rpc::{Call, Router, RpcError, RpcResult};
 use crate::topics::TopicRegistry;
 
@@ -701,8 +701,12 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
         found.await?.map(|p| preview(&p)).map_err(refused)
     });
 
-    r.add::<PluginInstall, _, _>(|call, p| {
-        change(call, move |plugins| {
+    r.add::<PluginInstall, _, _>(|call, p| async move {
+        by_the_user(&call)?;
+        let id = call.server.plugins.previewed(&p.preview_id);
+        let id = id.unwrap_or_default();
+        let _held = call.server.plugin_host.hold(&call.server, &id);
+        let done = change(call, move |plugins| {
             let consent = Consent {
                 permissions: p.permissions,
                 addresses: p.addresses,
@@ -711,7 +715,8 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
                 seen: p.seen.into_iter().collect(),
             };
             plugins.install(&p.preview_id, &consent).map(|_| ())
-        })
+        });
+        done.await
     });
 
     r.add::<PluginEnable, _, _>(|call, p| {
@@ -932,14 +937,14 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
     r.add::<PluginRollback, _, _>(|call, p| async move {
         by_the_user(&call)?;
         // what the newer version still writes would go to the older one's data
-        let host = &call.server.plugin_host;
-        for v in host.all().iter().filter(|v| v.plugin == p.id) {
-            host.end(&call.server, &v.id, End::Closed);
-        }
+        let _held = call.server.plugin_host.hold(&call.server, &p.id);
         change(call, move |plugins| plugins.rollback(&p.id)).await
     });
 
-    r.add::<PluginUninstall, _, _>(|call, p| {
-        change(call, move |plugins| plugins.uninstall(&p.id, p.keep_data))
+    r.add::<PluginUninstall, _, _>(|call, p| async move {
+        by_the_user(&call)?;
+        // (what it wrote after that would be there for good, or for the next one with its id)
+        let _held = call.server.plugin_host.hold(&call.server, &p.id);
+        change(call, move |plugins| plugins.uninstall(&p.id, p.keep_data)).await
     });
 }

@@ -61,6 +61,15 @@ await step("many", async () => {
   const all = await Promise.all(Array.from({ length: 90 }, (_, i) => wait(i * 5).then(() => sk.store.set(`k${i % 7}`, i)).then(() => 1, (e) => e.code)));
   return [all.filter((x) => x === 1).length, all.filter((x) => x === "BUSY").length, performance.now() - t < 8000];
 });
+await step("much", async () => {
+  // 取回的总共超过 32 MB：页面收一条回一声，程序才会接着送
+  const value = "x".repeat(900_000);
+  await sk.store.set("big", value);
+  let all = 0;
+  for (let i = 0; i < 45; i++) all += (await sk.store.get("big")).length;
+  await sk.store.delete("big");
+  return all;
+});
 await step("toast", () => sk.toast("好了"));
 for (let i = 0; i < 40 && !heard.length; i++) await wait(100);
 say("command", heard);

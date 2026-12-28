@@ -1809,7 +1809,7 @@ impl Tools {
         if let Some(r) = r {
             let state = &r["state"];
             out = json!({"added": r["added"], "merged": r["merged"],
-                         "already_covered": r["absorbed"],
+                         "already_covered": r["merged"], "replaced": r["absorbed"],
                          "refused": r["refused"],
                          "basket": basket_json(state, self.toolbox.plugin())});
         }
@@ -1833,23 +1833,32 @@ impl Tools {
         let own = self.toolbox.plugin().unwrap_or_default().to_owned();
         let state = self.call("basket.list", json!({})).await?;
         let wanted: Vec<String> = a.paths.iter().map(|p| plain_path(p)).collect();
-        let (mut ids, mut taken) = (Vec::new(), Vec::new());
+        // (written as it may be written to put it there)
+        let is = |w: &String, path: &str| crate::plugins::scans::same_name(w, path);
+        let (mut ids, mut taken, mut others) = (Vec::new(), Vec::new(), Vec::new());
         for x in state["items"].as_array().into_iter().flatten() {
             let path = x["path"].as_str().unwrap_or_default();
-            let named = wanted.is_empty() || wanted.iter().any(|w| w == path);
-            if x["plugin"] == own.as_str() && named {
+            if !wanted.is_empty() && !wanted.iter().any(|w| is(w, path)) {
+                continue;
+            }
+            if x["plugin"] == own.as_str() {
                 ids.push(x["id"].clone());
                 taken.push(path.to_owned());
+            } else if !wanted.is_empty() {
+                others.push(path.to_owned());
             }
         }
-        let not: Vec<&String> = wanted.iter().filter(|w| !taken.contains(w)).collect();
-        let not = json!(not);
+        let found = |w: &String| taken.iter().chain(&others).any(|p| is(w, p));
+        let none: Vec<&String> = wanted.iter().filter(|w| !found(w)).collect();
+        let none = json!(none);
         let state = match ids.is_empty() {
             true => state,
             false => self.call("basket.remove", json!({"ids": ids})).await?,
         };
-        Ok(json!({"taken_out": taken, "not_yours_or_not_there": not,
-                  "basket": basket_json(&state, Some(&own))}))
+        Ok(
+            json!({"taken_out": taken, "not_yours": others, "not_there": none,
+                  "basket": basket_json(&state, Some(&own))}),
+        )
     }
 }
 

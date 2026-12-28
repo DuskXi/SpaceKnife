@@ -36,12 +36,13 @@ const age = computed(() => (props.facts.as_of > 0 ? Date.now() / 1000 - props.fa
     </span>
     <span v-if="ofPlugin && age > 600" :class="age > 86400 ? 'warn-text' : 'muted'">{{ t("这是 {ago}扫描时看到的，现在可能不一样", { ago: fmtAgo(facts.as_of) }) }}</span>
     <span v-if="facts.known?.keep" class="warn-text"><Icon name="warning" :size="12" /> {{ t("SpaceKnife 的规则说不要删。{title}：{reason}", { title: facts.known.title, reason: facts.known.reason }) }}</span>
+    <span v-else-if="facts.known?.care" class="warn-text"><Icon name="warning" :size="12" /> {{ t("按名字和位置看，像是「{title}」：{reason}", { title: facts.known.title, reason: facts.known.reason }) }}</span>
     <span v-else-if="facts.known?.doubtful" class="warn-text">{{ t("名字像「{title}」，但里面主要是{what}。", { title: facts.known.title, what: mostly }) }}</span>
     <span v-else-if="facts.known" class="muted">
       {{
         facts.known.inside
           ? t("它在「{title}」（{folder}）里面：{reason}", { title: facts.known.title, folder: facts.known.inside, reason: facts.known.reason })
-          : t("SpaceKnife 认得它，是「{title}」：{reason}", { title: facts.known.title, reason: facts.known.reason })
+          : t("按名字和位置看，像是「{title}」：{reason}", { title: facts.known.title, reason: facts.known.reason })
       }}
     </span>
     <span v-else-if="ofPlugin" :class="look ? 'warn-text' : 'muted'">{{ t("SpaceKnife 不认得这是什么，说它能删的是插件。") }}</span>

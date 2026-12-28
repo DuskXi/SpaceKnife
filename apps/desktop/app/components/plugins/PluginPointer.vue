@@ -50,6 +50,7 @@ const words = computed(() => {
   const p = pointing.value;
   if (!p) return "";
   if (p.at === "basket") return t("放进删除篮的东西在这里");
+  if (p.at === "details") return t("选中的东西，详情在这里");
   return p.note ? t("插件「{name}」说：{note}", { name: p.by.name, note: p.note }) : t("插件「{name}」指的是这里", { name: p.by.name });
 });
 </script>
