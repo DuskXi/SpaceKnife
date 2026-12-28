@@ -183,7 +183,7 @@ class Question {
     if (this.editing) return;
     const { m } = this;
     const place = m.view && (m.view.selected || m.view.folder);
-    const drive = m.view?.drive && h("div", { class: "place", title: visible(m.view.drive) }, h("bdi", null, visible(m.view.drive)));
+    const drive = m.view?.drive && h("div", { class: "place", title: visible(m.view.drive) }, h("bdi", { dir: "ltr" }, visible(m.view.drive)));
     const filter = m.view?.filter && t("过滤：{filter}", { filter: visible(m.view.filter) });
     const key = JSON.stringify([m.text, !!m.data]);
     if (key === this.key) return;
@@ -456,11 +456,14 @@ class Call {
     return h("ul", { class: "paths" }, paths.map((p) => h("li", null, pathLink(p, t("在视图里定位"), () => this.log.on.reveal(p, this.call.args.scan_id)))));
   }
 
-  /** The items with what the program knows of them, asked for here: not a word of the model's. */
-  facts() {
+  /** The items with what the program knows of them, asked for here: not a word of the model's.
+   *  `done`: once all of it stands there. */
+  facts(done) {
     const scan = this.call.args.scan_id;
     const rows = this.paths.map((p) => ({ p, about: h("span", { class: "muted small", role: "status" }, "…") }));
-    const all = h("p", { class: "small" });
+    for (const r of rows) r.row = h("li", null, pathLink(r.p, t("在视图里定位"), () => this.log.on.reveal(r.p, scan)), h("br"), r.about);
+    const list = h("ul", { class: "paths" }, rows.map((r) => r.row));
+    const all = h("p", { class: "small", role: "status" });
     let sum = 0;
     let next = 0;
     const work = async () => {
@@ -469,12 +472,20 @@ class Call {
         sum += i?.bytes ?? 0;
         r.about.textContent = i ? [i.size, i.modified && t("{date} 改过", { date: i.modified }), i.files && t("{n} 个文件", { n: count(i.files) }), i.what ? t("SpaceKnife 认得：{what}", { what: i.what }) : t("SpaceKnife 不认得这是什么")].filter(Boolean).join(" · ") : t("不在这次扫描里");
         if (i && !i.what) r.about.classList.add("doubtful");
+        r.known = !!i?.what;
       }
-      if (next >= rows.length + 4) all.textContent = t("合计 {size}", { size: size(sum) });
+      if (next < rows.length + 4) return;
+      // what the program does not know goes first: a long list of caches must not bury someone's own folder
+      const odd = rows.filter((r) => !r.known);
+      if (odd.length < rows.length) list.prepend(...odd.map((r) => r.row));
+      list.scrollTop = 0;
+      const them = odd.length < rows.length ? t("有 {n} 项 SpaceKnife 不认得，排在最前", { n: count(odd.length) }) : t("SpaceKnife 一项都不认得");
+      fill(all, rows.length > 1 && t("合计 {size}", { size: size(sum) }), odd.length > 0 && rows.length > 1 && h("span", { class: "doubtful" }, " · ", them));
+      done();
     };
     // (the program answers eight calls at a time, for the whole page)
     void Promise.all([work(), work(), work(), work()]);
-    return [h("ul", { class: "paths" }, rows.map((r) => h("li", null, pathLink(r.p, t("在视图里定位"), () => this.log.on.reveal(r.p, scan)), h("br"), r.about))), rows.length > 1 && all];
+    return [list, all];
   }
 
   get paths() {
@@ -484,7 +495,10 @@ class Call {
 
   ask() {
     const say = (yes) => () => this.log.confirms.get(this.id)?.(yes);
-    return h("div", { class: "card", role: "alert" }, h("p", { class: "strong" }, t("要把这 {n} 项放进删除篮吗？", { n: count(this.paths.length) })), h("p", { class: "muted small" }, t("每一项下面是 SpaceKnife 自己查到的，不是模型说的。"), this.paths.length > 5 && ` ${t("往下翻，看完再决定：里面可能有你没想到的。")}`), this.facts(), h("div", { class: "row" }, h("button", { type: "button", class: "primary", onclick: say(true) }, t("放进去")), h("button", { type: "button", class: "ghost", onclick: say(false) }, t("不放"))));
+    // not before the sizes are there: they are what to decide by, and they move the buttons when they come
+    const yes = h("button", { type: "button", class: "primary", disabled: true, title: t("先等 SpaceKnife 查完这几项"), onclick: say(true) }, t("放进去"));
+    const looked = () => ((yes.disabled = false), yes.removeAttribute("title"));
+    return h("div", { class: "card", role: "alert" }, h("p", { class: "strong" }, t("要把这 {n} 项放进删除篮吗？", { n: count(this.paths.length) })), h("p", { class: "muted small" }, t("每一项下面是 SpaceKnife 自己查到的，不是模型说的。"), this.paths.length > 5 && ` ${t("往下翻，看完再决定：里面可能有你没想到的。")}`), this.facts(looked), h("div", { class: "row" }, yes, h("button", { type: "button", class: "ghost", onclick: say(false) }, t("不放"))));
   }
 
   /** A change of the view that was not made, since the user was busy there. */

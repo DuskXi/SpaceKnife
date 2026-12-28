@@ -11,6 +11,7 @@ import { netProblem, Problem } from "./errors.js";
 import { fit } from "./fit.js";
 import { gather } from "./gather.js";
 import { answerMessage, callsOf, cutShort, markOf, newId, SHOW, STAGE, textOf } from "./messages.js";
+import { flat } from "./paths.js";
 import { SUMMARY, systemPrompt } from "./prompt.js";
 import { toolsForModel } from "./schema.js";
 import { chartsOf, factsOf, goesTo, limitOf, meantFor, ready, SERVICES, SMALL } from "./services.js";
@@ -200,17 +201,14 @@ async function patiently(answer, signal, changed, ask) {
   }
 }
 
-/** A path as it is compared: however its separators and, on Windows, its letters are written. */
-const same = (p) => (/^([A-Za-z]:|~\\)/.test(p) || p.includes("\\") ? p.replaceAll("/", "\\").toLowerCase() : p).replace(/(?<=.)[\\/]+$/, "");
-
 /** What the program said about putting `asked` into the Delete basket, for the user: from its whole
  *  answer, not from what was shortened for the model. `inside`: which went in; null when that can't
  *  be told from its answer. */
 export function stagedOf(asked, r) {
   const refused = (r.refused ?? []).map(({ path, reason }) => ({ path, reason }));
   const missing = r.not_in_scan ?? [];
-  const out = new Set([...refused.map((x) => x.path), ...missing].map(same));
-  const inside = asked.filter((p) => !out.has(same(p)));
+  const out = new Set([...refused.map((x) => x.path), ...missing].map((p) => flat(p)));
+  const inside = asked.filter((p) => !out.has(flat(p)));
   const [added, before] = [r.added ?? 0, r.merged ?? 0];
   return { added, before, inside: inside.length === added + before ? inside : null, refused: refused.slice(0, 200), refusedCount: refused.length, missing: missing.slice(0, 200) };
 }

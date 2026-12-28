@@ -82,7 +82,7 @@ export function pathLink(path, title, onclick, props, wrap = true) {
     // (words of it that were just selected, to copy them, are no click)
     if (e.type === "keydown" || !String(getSelection())) onclick();
   };
-  const parts = !wrap ? h("bdi", null, visible(path)) : visible(path).split(/(?<=[\\/])/).flatMap((x, i) => (i ? [h("wbr"), x] : [x]));
+  const parts = !wrap ? h("bdi", { dir: "ltr" }, visible(path)) : visible(path).split(/(?<=[\\/])/).flatMap((x, i) => (i ? [h("wbr"), x] : [x]));
   return h("span", { class: "path", role: "button", tabindex: "0", title, onclick: go, onkeydown: go, ...props }, parts);
 }
 

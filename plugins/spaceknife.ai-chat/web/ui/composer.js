@@ -87,7 +87,7 @@ export class Composer {
             "span",
             { class: "tag", title: `${view.selected ? t("提问时带上选中的这一项") : t("提问时带上正在看的位置")}\n${all.join("\n")}` },
             icon(view.selected ? "target" : "folder", 12),
-            h("bdi", { class: "end-of" }, all[0]),
+            h("span", { class: "end-of" }, h("bdi", { dir: "ltr" }, all[0])),
             all[1] && h("bdi", { class: "filter" }, all[1]),
             h("button", { type: "button", title: label, "aria-label": label, onclick: turn(true) }, icon("close", 12)),
           ),

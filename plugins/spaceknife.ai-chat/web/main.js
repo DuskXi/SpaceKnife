@@ -11,7 +11,7 @@ import { netProblem } from "./core/errors.js";
 import { asJson, asText } from "./core/exports.js";
 import { setLanguage, short, size, t } from "./core/i18n.js";
 import { userMessage } from "./core/messages.js";
-import { samePath, within } from "./core/paths.js";
+import { nameOf, samePath, within } from "./core/paths.js";
 import { costWords, spending } from "./core/money.js";
 import { prices } from "./core/prices.js";
 import { factsOf, forget, goesTo, limitOf, list, listed, newTo, SERVICES } from "./core/services.js";
@@ -462,7 +462,6 @@ async function save(id, kind) {
 // ------------------------------------------------------------------ an empty conversation
 
 /** The last part of a path. */
-const nameOf = (p) => p.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) || p;
 
 /** What is asked. No names in these: a file's name in them would be the user's own words to the model,
  *  whatever it says. The path goes along marked as data (messages.js, `view`). */
@@ -515,7 +514,7 @@ function drives() {
             "button",
             { type: "button", class: "suggestion drive", onclick: () => send(t("扫描我选的这个盘，看看空间都用在哪。"), { drive: d.path }, t("扫描 {path}", { path: d.path })) },
             icon("drive"),
-            h("span", null, `${t("扫描 {path}", { path: d.path })}${d.label ? `  ${visible(d.label)}` : ""}`),
+            h("span", null, `${t("扫描 {path}", { path: visible(d.path) })}${d.label ? `  ${visible(d.label)}` : ""}`),
             h("span", { class: "muted small" }, `${size(d.used)} / ${size(d.total)}`),
             h("span", { class: "bar" }, h("span", { style: `width:${Math.round((100 * d.used) / d.total)}%` })),
           ),

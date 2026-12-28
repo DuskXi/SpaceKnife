@@ -21,7 +21,7 @@ const claude = await core("claude.js");
 const { fit, trim } = await core("fit.js");
 const { guess, learn } = await core("tokens.js");
 const { blocks, inlines } = await core("markdown.js");
-const { samePath, looksLikePath, Paths } = await core("paths.js");
+const { samePath, within, nameOf, looksLikePath, Paths } = await core("paths.js");
 const { sent, toSummarise } = await core("context.js");
 const { toolsForModel } = await core("schema.js");
 const { systemPrompt } = await core("prompt.js");
@@ -1381,6 +1381,22 @@ test("Markdown：行内", () => {
   assert.equal(plain(inlines("``a`b`` 和 `没有收尾")), "code:a`b 和 `没有收尾");
   assert.equal(plain(inlines("\\*不是\\* C:\\_work\\*.tmp")), "*不是* C:\\_work\\*.tmp");
   assert.equal(plain(inlines("a\nb")), "a\nb");
+});
+
+test("Linux 和 macOS 上的名字：反斜杠、冒号、引号、大小写都是名字里的字", () => {
+  const p = new Paths();
+  const odd = ["/home/lenny/a\\b", "/home/lenny/Cache", "/home/lenny/cache", "/home/lenny/C:\\Windows", "/home/lenny/what?", '/home/lenny/"x"|y', "/home/lenny/x\\"];
+  odd.forEach((x) => p.add(x, "s1"));
+  assert.ok(!samePath("/home/lenny/A\\b", odd[0]) && !samePath("/home/lenny/a/b", odd[0]) && !samePath("/home/lenny/x", odd[6]));
+  assert.ok(!within("/home/lenny/a/b", "/home/lenny/a\\") && within("/home/lenny/a\\/b", "/home/lenny/a\\"));
+  assert.ok(within("/a", "/") && within("~/a", "~") && within("~\\a", "~") && within("C:/a", "c:\\") && !within("/ab", "/a") && !within("~x", "~"));
+  // 反引号里写全了的都认得；只写名字的，大小写要对，也不会认成名字里反斜杠后面的那一截
+  for (const x of odd) assert.equal(p.resolve(x), x);
+  assert.deepEqual(["cache", "Cache", "CACHE", "b", "a\\b", "Windows", "x"].map(p.resolve), [odd[2], odd[1], null, null, odd[0], null, null]);
+  assert.equal(p.scanOf(odd[6]), "s1");
+  assert.deepEqual([odd[0], "/home/lenny/", "/", "C:\\", "C:\\a\\b/", "~\\c", undefined].map(nameOf), ["a\\b", "lenny", "/", "C:", "b", "c", ""]);
+  assert.equal(p.at(`看 ${odd[0]}。`, 2), odd[0].length);
+  assert.deepEqual([charts.inside("/home/lenny/a\\b", "/home/lenny"), charts.inside("/home/Lenny/a", "/home/lenny"), charts.inside("/etc", "/"), charts.inside("~\\a\\b", "~"), charts.inside("C:\\a", "c:\\")], ["a\\b", "/home/Lenny/a", "etc", "a\\b", "a"]);
 });
 
 test("路径：认得出工具给过的，长的优先，边界要对", () => {

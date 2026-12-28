@@ -466,4 +466,7 @@ export const en = {
   "SpaceKnife 不认得这是什么": "SpaceKnife doesn't know what it is",
   "不在这次扫描里": "not in this scan",
   "另外还存着每个月花费的合计：用过哪些地址和型号、各请求几次。清空对话不会清掉它，在上面「花费」里点「清零…」。": "The totals of what each month cost are kept as well: which addresses and models were used, and how often. Clearing the conversations leaves them; press “Reset…” under “Costs” above.",
+  "有 {n} 项 SpaceKnife 不认得，排在最前": "SpaceKnife does not know {n} of them, listed first",
+  "SpaceKnife 一项都不认得": "SpaceKnife knows none of them",
+  "先等 SpaceKnife 查完这几项": "Wait until SpaceKnife has looked these up",
 };

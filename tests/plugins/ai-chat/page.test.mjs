@@ -50,10 +50,12 @@ const CASES = {
     p.ask("看着办");
     await until(() => /合计 5\.0 GB/.test(p.text(".card")), "查好了");
     const rows = p.all(".card li").map((e) => e.textContent);
-    assert.match(rows[0], /3\.0 GB · 2026-11-02 改过 · 1,200 个文件 · SpaceKnife 认得：node_modules 依赖目录$/);
-    assert.match(rows[1], /1\.0 GB · 2024-05-06 改过 · SpaceKnife 不认得这是什么$/);
-    assert.match(rows[2], /SpaceKnife 不认得这是什么$/); // 扩展包说的不算
-    assert.match(rows[3], /不在这次扫描里$/);
+    // 不认得的排在最前：一长串缓存埋不住个人的东西
+    assert.match(rows[0], /论文\.docx1\.0 GB · 2024-05-06 改过 · SpaceKnife 不认得这是什么$/);
+    assert.match(rows[1], /SpaceKnife 不认得这是什么$/); // 扩展包说的不算
+    assert.match(rows[2], /不在这次扫描里$/);
+    assert.match(rows[3], /3\.0 GB · 2026-11-02 改过 · 1,200 个文件 · SpaceKnife 认得：node_modules 依赖目录$/);
+    assert.match(p.text(".card"), /有 3 项 SpaceKnife 不认得，排在最前/);
     assert.doesNotMatch(p.text(".card"), /没用的缓存|放心/);
     p.click("不放");
     await p.idle();
@@ -516,7 +518,7 @@ const CASES = {
     const staged = () => p.host.calls.filter((c) => c.name === "stage_for_deletion").length; // （卡片上的大小是插件自己查的）
     assert.equal(staged(), 0);
     p.click("去看");
-    await until(() => p.button("放进去"), "回到那张卡片");
+    await until(() => p.button("放进去")?.disabled === false, "回到那张卡片，大小查好了才能点");
     p.click("放进去");
     await p.idle();
     assert.equal(staged(), 1);

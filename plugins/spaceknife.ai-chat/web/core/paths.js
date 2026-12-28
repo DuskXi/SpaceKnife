@@ -7,22 +7,32 @@ const BOUNDARY = /[\s，。、；：！？）】」』》)\],;!?"'|*<>]/;
 /** Whether a text in backticks is a path as SpaceKnife writes them. */
 export const looksLikePath = (t) => t.length < 2000 && !/[\n\r]/.test(t) && (/^[A-Za-z]:[\\/]/.test(t) || /^~(?:[\\/]|$)/.test(t) || /^\/[^/\s*][^*]*$/.test(t)) && !/[*?|"]/.test(t);
 
-/** Whether a path as someone wrote it is the program's `known`: Windows doesn't mind which way the
- *  separators lean, nor capitals, nor one at the end. */
-export function samePath(written, known) {
-  const win = /^[A-Za-z]:|\\/.test(known);
-  const f = (p) => (win ? p.replaceAll("/", "\\").toLowerCase() : p).replace(/(?<=[^\\/])[\\/]+$/, "");
-  return f(written) === f(known);
-}
+/** Whether a path of the program's is one of Windows. Elsewhere a `\` is a letter like any other in a
+ *  name, and capitals tell two names apart. */
+export const onWindows = (path) => /^(?:[A-Za-z]:|\\\\|~\\)/.test(path);
+
+/** The same for `known`, when it can be just `~`: then the other one tells. */
+const either = (known, written) => onWindows(known) || (known === "~" && onWindows(written));
+
+/** A path as it is compared, by the rules of the system it is on: Windows doesn't mind which way the
+ *  separators lean, nor capitals; one at the end says nothing anywhere. */
+export const flat = (path, win = onWindows(path)) => (win ? path.replaceAll("/", "\\").toLowerCase().replace(/(?<=[^\\])\\+$/, "") : path.replace(/(?<=[^/])\/+$/, ""));
+
+/** The last name in a path; the path itself when it has none (a drive, `/`). */
+export const nameOf = (path) => (path ?? "").split(onWindows(path ?? "") ? /[\\/]+/ : /\/+/).filter(Boolean).at(-1) || path || "";
+
+/** Whether a path as someone wrote it is the program's `known`. */
+export const samePath = (written, known) => flat(written, either(known, written)) === flat(known);
 
 /** Whether a path as someone wrote it lies in the program's folder `known`. */
 export function within(written, known) {
-  const win = /^[A-Za-z]:|\\/.test(known);
-  const f = (p) => `${(win ? p.replaceAll("/", "\\").toLowerCase() : p).replace(/[\\/]+$/, "")}${win ? "\\" : "/"}`;
-  return f(written) !== f(known) && f(written).startsWith(f(known));
+  const win = either(known, written);
+  const end = win ? "\\" : "/";
+  const [inner, outer] = [flat(written, win), flat(known, win)];
+  return inner !== outer && inner.startsWith(outer.endsWith(end) ? outer : outer + end);
 }
 
-const plain = (p) => (p.length > 3 ? p.replace(/[\\/]+$/, "") : p);
+const plain = (p) => (p.length > 3 ? p.replace(onWindows(p) ? /[\\/]+$/ : /\/+$/, "") : p);
 
 export class Paths {
   constructor() {
@@ -61,20 +71,24 @@ export class Paths {
   /** The path a text in backticks stands for: itself, or the only known one that ends with it
    *  (`engine\target`); null when it is none, or could be several. */
   resolve = (text) => {
-    if (looksLikePath(text)) return text;
+    if (looksLikePath(text) || this.scans.has(plain(text))) return text;
     if (text.length < 2 || text.length > 500 || /[\n\r*?|"]/.test(text)) return null;
-    const flat = (p) => p.replaceAll("/", "\\").replace(/^(…|\.\.\.|\.)?\\+|\\+$/g, "").toLowerCase();
-    const last = (p) => p.slice(p.lastIndexOf("\\") + 1);
+    // its parts, by the rules of the system the known path is on
+    const parts = (p, win) => (win ? p.toLowerCase().split(/[\\/]+/) : p.split(/\/+/)).filter((x, i) => x && !(i === 0 && /^(…|\.\.\.|\.)$/.test(x)));
     if (!this.ends) {
       this.ends = new Map();
       for (const p of this.scans.keys()) {
-        const k = last(flat(p));
+        const win = onWindows(p);
+        const all = parts(p, win);
+        const k = `${win} ${all.at(-1)}`;
         if (!this.ends.has(k)) this.ends.set(k, []);
-        this.ends.get(k).push(p);
+        this.ends.get(k).push([p, all]);
       }
     }
-    const end = flat(text);
-    const fit = (this.ends.get(last(end)) ?? []).filter((p) => `\\${flat(p)}`.endsWith(`\\${end}`));
+    const fit = [true, false].flatMap((win) => {
+      const end = parts(text, win);
+      return end.length ? (this.ends.get(`${win} ${end.at(-1)}`) ?? []).filter(([, all]) => end.every((x, i) => x === all[all.length - end.length + i])).map(([p]) => p) : [];
+    });
     return fit.length === 1 ? fit[0] : null;
   };
 
@@ -99,7 +113,7 @@ export class Paths {
       if (!text.startsWith(p, i)) continue;
       const after = text[i + p.length];
       if (after === undefined || BOUNDARY.test(after) || (after === "." && !/[\w]/.test(text[i + p.length + 1] ?? ""))) return p.length;
-      if (/[\\/]/.test(after) && !/[\p{L}\p{N}._~$-]/u.test(text[i + p.length + 1] ?? "")) return p.length + 1;
+      if ((after === "/" || (after === "\\" && onWindows(p))) && !/[\p{L}\p{N}._~$-]/u.test(text[i + p.length + 1] ?? "")) return p.length + 1;
     }
     return 0;
   };

@@ -11,6 +11,7 @@
 //       rest: { count, bytes }: what the rows leave out
 
 import { size, t } from "./i18n.js";
+import { flat, nameOf as lastOf, onWindows, within } from "./paths.js";
 
 export const CHART = "chart";
 /** The most rows a chart has. */
@@ -37,13 +38,10 @@ export const chartTool = {
   },
 };
 
-const plain = (p) => p.replace(/(?<=.)[\\/]+$/, "");
 /** A path as it is read inside a folder: without the folder in front. */
 export function inside(path, folder) {
-  const f = plain(folder ?? "");
-  if (!f || !path.toLowerCase().startsWith(f.toLowerCase())) return path;
-  const rest = path.slice(f.length);
-  return /^[\\/]./.test(rest) ? rest.slice(1) : /[\\/]$/.test(f) && rest ? rest : path;
+  if (!folder || !within(path, folder)) return path;
+  return path.slice(flat(folder).length).replace(onWindows(path) ? /^[\\/]+/ : /^\/+/, "");
 }
 const largest = (rows) => rows.filter((r) => r.bytes > 0).sort((a, b) => b.bytes - a.bytes);
 const sum = (rows) => rows.reduce((n, r) => n + r.bytes, 0);
@@ -125,11 +123,12 @@ export async function collect(args, { signal } = {}) {
 
 function changes(now, before, scan) {
   const folder = now.folder?.path ?? "";
-  const was = new Map((before.items ?? []).map((i) => [i.name.toLowerCase(), i]));
+  const named = (i) => (onWindows(folder) ? i.name.toLowerCase() : i.name);
+  const was = new Map((before.items ?? []).map((i) => [named(i), i]));
   const rows = [];
   for (const i of now.items ?? []) {
-    const old = was.get(i.name.toLowerCase());
-    was.delete(i.name.toLowerCase());
+    const old = was.get(named(i));
+    was.delete(named(i));
     rows.push({ name: i.name, path: i.path, bytes: i.size_on_disk, was: old?.size_on_disk ?? 0 });
   }
   for (const i of was.values()) rows.push({ name: i.name, bytes: 0, was: i.size_on_disk });
@@ -156,9 +155,8 @@ const SPANS = [() => t("30 天以内"), () => t("30 天到半年"), () => t("半
 
 export const nameOf = (chart, r) => (chart.kind === "types" ? (CLASSES[r.id]?.() ?? r.id) : chart.kind === "age" ? SPANS[r.id]() : r.name);
 
-const last = (p) => plain(p ?? "").split(/[\\/]/).at(-1) || p || "";
 export function titleOf(c) {
-  const name = last(c.path);
+  const name = lastOf(c.path);
   if (c.kind === "share") return t("{name} 里各占多少", { name });
   if (c.kind === "types") return t("{name} 里是哪些文件", { name });
   if (c.kind === "age") return t("{name} 里的文件多久没改过", { name });
