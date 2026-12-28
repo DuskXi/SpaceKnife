@@ -34,6 +34,8 @@ export interface Stands {
   syntax?: ViewLitParams["syntax"];
   tag?: ViewLitParams["tag"];
   special?: "free" | "unknown";
+  /** what files are for, one of `tree.purposes`' groups in that folder (with `nodes`) */
+  purpose?: string;
   /** files and folders, or where to look; `generation` they were read in (none: the picture's) */
   nodes?: readonly number[];
   generation?: number | null;
@@ -139,6 +141,8 @@ function paramsOf(viewId: string, s: Stands): ViewLitParams {
     syntax: s.syntax ?? "skf",
     tag: s.tag ?? null,
     special: s.special ?? "",
+    // (a backend that doesn't know it refuses: nothing is lit then, rather than the whole folder)
+    ...(s.purpose ? { purpose: s.purpose } : {}),
   };
 }
 

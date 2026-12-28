@@ -46,7 +46,7 @@ const classOf = (f: VisualFrame, row: number): string | undefined => get().vocab
 /** How well what a row stands for fits what the pointer is on: 0 not at all, more is more exactly. */
 export function fits(s: Stands, u: Under): number {
   const { frame: f, row } = u;
-  if (s.change || s.special || s.filter) return 0; // (half of the picture, or not known here)
+  if (s.change || s.special || s.filter || s.purpose) return 0; // (half of the picture, or not known here)
   if (s.tag) return TAG_COLORS[f.tag[row]!] === s.tag ? 1 : 0;
   if (s.cls) {
     const scope = s.nodes?.[0];

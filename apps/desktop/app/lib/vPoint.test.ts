@@ -250,6 +250,7 @@ describe("a row that is pointed at", () => {
     };
     expect(await asks({ cls: "code", nodes: [7], generation: 3 })).toEqual({ class_id: "code", nodes: [7], generation: 3 });
     expect(await asks({ cls: "code/rust" })).toEqual({ filter: ":class:code/rust" });
+    expect(await asks({ purpose: "training", nodes: [7], generation: 3 })).toEqual({ purpose: "training", nodes: [7], generation: 3 });
     expect(await asks({ tag: "red" })).toEqual({ tag: "red" });
     expect(await asks({ special: "free" })).toEqual({ special: "free" });
   });

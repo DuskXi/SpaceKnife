@@ -98,9 +98,15 @@ Rest the pointer on a row and the blocks it stands for are striped while everyth
 - the legends of the toolbar's [colors](../visualizations/#coloring): everything under **Classes**, the five bands of **Time**, and the branches;
 - **Largest items** and **Largest files**;
 - the four tag colors;
-- the places listed under **By purpose**.
+- the places listed under **By purpose**;
+- the rows of the [results list](#the-results-list), also the one you reach with <kbd>↑</kbd> and <kbd>↓</kbd>;
+- the rows beside a [comparison](../snapshots-compare/), and its sums **Growth**, **Decrease** and **Moved**. What moved shows both ends: striped where it is now, a dashed outline where it was;
+- the items in the [delete basket](../cleanup/), and its total;
+- the path or filter you select in the [command palette](../command-palette/). A filter needs no <kbd>Enter</kbd>: pause, and the picture shows what it would leave.
 
 When only part of a block is it, the stripes cover that share of the block: a third striped is a third of it. What is too deep or too small to be drawn is marked in the block it lies in.
+
+It works the other way round as well: rest the pointer on a block, and the row that stands for it is marked in the list on the right. When that row is out of sight, the list doesn't scroll; its edge says whether it is above or below, and what it is called.
 
 The filter, the selection and the zoom stay as they are. To switch it off, turn off **Light up what you point at in a list** in Settings › Appearance.
 
@@ -138,7 +144,7 @@ Once a card is open, moving to another block switches the card's content at once
 - In the polar flame graph the card follows the pointer.
 - No card is shown while a zoom animation runs.
 - **Hover highlight** (**Settings › Appearance**) draws a thin outline around the block under the pointer (white in the dark theme, near-black in the light one); **Mouse trail** leaves fading outlines on the blocks the pointer passes.
-- Hovering a row in the results list highlights its block in the picture the same way.
+- Pointing at a row in the results list lights up its block as well, see [Point at a row, see it in the picture](#point-at-a-row-see-it-in-the-picture).
 
 ## Context menu
 
