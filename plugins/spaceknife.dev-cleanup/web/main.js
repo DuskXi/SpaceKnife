@@ -335,22 +335,6 @@ function drawSoon() {
 
 // ------------------------------------------------------------------ what it does
 
-let unseen = new AbortController();
-document.addEventListener("visibilitychange", () => (document.hidden ? unseen.abort() : (unseen = new AbortController())));
-/** Calls a tool while the page can be seen. When it is folded away, what is under way is given up and asked
- *  again once it is back: nobody waits for it, and a search takes all of the processor. */
-async function whileSeen(name, args, { signal } = {}) {
-  for (;;) {
-    while (document.hidden) await new Promise((r) => document.addEventListener("visibilitychange", r, { once: true }));
-    const hidden = unseen.signal;
-    try {
-      return await sk.tools.call(name, args, { signal: signal ? AbortSignal.any([signal, hidden]) : hidden });
-    } catch (e) {
-      if (signal?.aborted || !hidden.aborted) throw e;
-    }
-  }
-}
-
 /** Looks through a scan, or a folder of it (`where`). `which`: the scan's id; without one (and then without a
  *  folder) the scan the user is looking at, or else the one that was looked through before. */
 async function start(where = null, which = null) {
@@ -368,7 +352,7 @@ async function start(where = null, which = null) {
   selected.clear();
   say(null);
   let asked = 0;
-  const tools = { call: (...a) => (asked++, whileSeen(...a)) };
+  const tools = { call: (...a) => (asked++, sk.tools.call(...a)) };
   let clock;
   try {
     context = await sk.context();
@@ -391,7 +375,7 @@ async function start(where = null, which = null) {
     const found = (out, p) => {
       if (signal.aborted) return;
       if (!result) {
-        [result, about] = [out, aboutProjects({ tools: { call: whileSeen }, scan, out, ended })];
+        [result, about] = [out, aboutProjects({ tools: sk.tools, scan, out, ended })];
         drawTop();
       }
       made.delete(p);

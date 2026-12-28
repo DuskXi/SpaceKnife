@@ -207,28 +207,24 @@ test("程序自己画进度时：告诉它在做什么、看到哪里、做了�
   assert.deepEqual(page.errors, []);
 });
 
-test("页面收起来时：不再问新的，正在跑的取消；回来接着查完", { skip }, async () => {
+test("面板收起来时接着查，查完就停；重新查时，上一次还没有答复的取消", { skip }, async () => {
   const asked = [];
   let cancelled = 0;
-  let slow = true;
+  let hold = new Promise(() => {}); // 第一次按日期查一直没有答复
   const page = await start({ change: async (name, args, go) => {
     asked.push(name);
-    // 收起来以前，第一次按日期查一直没有答复
-    if (slow && args.sort === "modified") await new Promise(() => {});
+    if (args.sort === "modified") await hold;
     return go();
   }, heard: (m) => m.cancel && cancelled++ });
-  const hide = (on) => page.eval(`(Object.defineProperty(document, "hidden", { configurable: true, get: () => ${on} }), document.dispatchEvent(new Event("visibilitychange")))`);
   await page.until(`/查日期\\s*0 \\/ 2/.test(document.querySelector(".steps").innerText)`);
-  await hide(true);
+  await page.eval(`(Object.defineProperty(document, "hidden", { configurable: true, get: () => true }), document.dispatchEvent(new Event("visibilitychange")))`);
   await new Promise((r) => setTimeout(r, 300));
-  assert.ok(cancelled > 0, "正在跑的取消了");
-  const n = asked.length;
-  await new Promise((r) => setTimeout(r, 800));
-  assert.equal(asked.length, n, "收起来以后没有再问");
-  slow = false;
-  await hide(false);
+  assert.equal(cancelled, 0, "收起来：正在跑的不取消");
+  hold = null;
+  await page.tell("command", { id: "whole" });
   await page.ready();
-  assert.match(await page.eval(`document.querySelector(".project .when").innerText`), /今天/, "回来以后查完了");
+  assert.ok(cancelled > 0, "重新查：上一次的取消了");
+  assert.match(await page.eval(`document.querySelector(".project .when").innerText`), /今天/, "收着也查完了");
   const after = asked.length;
   await new Promise((r) => setTimeout(r, 1000));
   assert.equal(asked.length, after, "查完就停下来，不再问");
