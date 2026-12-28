@@ -335,6 +335,20 @@ const CASES = {
     assert.ok(!p.text("header h1").includes("\u202e"), "对话名");
   },
 
+  // ------------------------------------------------------------------ 第三轮
+  async "AI-21 答到一半改了地址：后面几步发到新地址之前也要先说"() {
+    const other = await startFake(() => ({ text: "好" }));
+    let n = 0;
+    fake.answer = async () => (await sleep(100), { calls: [{ name: "describe", args: { scan_id: "s1", path: `C:\\data\\只给第一家看的${n++}` } }] });
+    const p = await open("openai");
+    p.ask("第一家的问题");
+    await until(() => fake.chats().length >= 2, "在查");
+    p.host.at.openai = `http://127.0.0.1:${other.port}/v1/`;
+    p.emit("settings", {});
+    await p.idle();
+    assert.ok(!JSON.stringify(other.chats().map((r) => r.body)).includes("只给第一家看的"), "没有说，就把第一家对话里查到的发到了新地址");
+  },
+
   // ------------------------------------------------------------------ 查过没有问题的
   async "好的：四家服务，停下就断开"() {
     fake.answer = () => ({ text: "说", endless: true });
