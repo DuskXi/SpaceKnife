@@ -25,6 +25,8 @@ let at;
 const open = (service, o = {}) => openPage({ at, tools: tools(), scan, store: { settings: settings(service, o.settings) }, ...o });
 const kept = (p) => [p.host.store.get("chats")?.length ?? 0, [...p.host.store.keys()].filter((k) => k.startsWith("chat/")).length];
 const words = (r) => r.body.messages.findLast((m) => m.role === "user").content;
+/** 鼠标移到一处。 */
+const point = (p, e) => e.dispatchEvent(new p.window.Event("pointerover", { bubbles: true }));
 async function change(p, service) {
   if (!p.all("input[name=service]").length) p.click("设置");
   await until(() => p.all("input[name=service]").length === 4, "设置页");
@@ -166,9 +168,10 @@ const CASES = {
     p.emit("quote", { scan_id: "s1", items: [item("b.iso", "file"), item("c<quoted>")], total: 2 });
     p.click("不引用 a");
     assert.deepEqual(tags(), ["b.iso", "c<quoted>"]);
-    p.all(".composer .quote")[0].dispatchEvent(new p.window.Event("mouseenter"));
-    p.all(".composer .quote")[0].dispatchEvent(new p.window.Event("mouseleave"));
-    assert.deepEqual(p.hinted, [null, { scan_id: "s1", paths: ["C:\\data\\b.iso"] }, null]);
+    point(p, p.all(".composer .quote")[0]);
+    await until(() => p.hinted.length === 1, "亮");
+    point(p, p.all(".composer textarea")[0]);
+    assert.deepEqual(p.hinted, [{ scan_id: "s1", paths: ["C:\\data\\b.iso"] }, null]);
     p.ask("这两个能删吗");
     await p.idle();
     assert.deepEqual(tags(), []);
@@ -218,6 +221,78 @@ const CASES = {
     const spot = p.all(".plot-dots .spot")[0];
     spot.dispatchEvent(new p.window.MouseEvent("pointermove", { bubbles: true }));
     assert.match(p.all(".chart .tip").map((e) => e.textContent).join(), /model\.safetensors {2}131 GB/);
+  },
+  async "指着图表里的一项，主图上跟着亮：停一下才亮，移开就灭；行、格子、柱子、合成的一类都带着来历"() {
+    const p = await open("claude", { tools: { ...tools(), ...disk.tools } });
+    const D = disk.HOME;
+    const panels = [
+      { mark: "strip", title: "用途", data: [{ from: "total", name: "训练", paths: [`${D}\\runs`, `${D}\\envs`] }, { from: "total", path: `${D}\\datasets` }], rest_of: "" },
+      { mark: "heat", title: "哪类", data: [{ from: "children" }], columns: "kinds" },
+      { mark: "histogram", title: "多大", data: [{ from: "sizes" }] },
+      { mark: "waterfall", title: "剩多少", data: [{ from: "total", name: "现在" }, { from: "cleanup", minus: true }] },
+    ];
+    fake.answer = ({ turn }) => (turn < 2 ? { calls: [turn ? { name: "chart", args: { kind: "age", scan_id: "s1" } } : { name: "design_chart", args: { scan_id: "s1", title: "这个盘", panels } }] } : { text: `看 \`${D}\\models\`。` });
+    p.ask("画给我看");
+    await p.idle();
+    await until(() => p.all(".chart.design .unsure").length, "核对完，卡片重画过了");
+    const [strip, heat, sizes, left] = p.all(".chart.design .panel");
+    const lit = async (e, what) => {
+      p.hinted.length = 0;
+      point(p, e);
+      await until(() => p.hinted.length, what);
+      return p.hinted.at(-1);
+    };
+    const row = (panel, words) => [...panel.querySelectorAll('[role="row"]')].find((r) => r.textContent.includes(words));
+    assert.deepEqual(await lit(row(strip, "训练"), "一类"), { scan_id: "s1", paths: [`${D}\\runs`, `${D}\\envs`] });
+    assert.deepEqual(await lit(strip.querySelectorAll(".strip > span")[1], "一段"), { scan_id: "s1", paths: [`${D}\\datasets`] });
+    assert.deepEqual(await lit(heat.querySelector("tbody td"), "一格"), { scan_id: "s1", paths: [`${D}\\models`], filter: ":class:data" });
+    assert.deepEqual(await lit(sizes.querySelectorAll(".slot")[4], "一柱"), { scan_id: "s1", paths: [D], filter: ">=1073741824b;<10737418240b" });
+    assert.deepEqual(await lit(row(left, "torch21"), "减掉的一步"), { scan_id: "s1", paths: [`${D}\\envs\\torch21`] });
+    assert.match((await lit(p.all(".chart.age .rows .on, .chart.age [data-i='1']")[0], "多久没改")).filter, /^m<=259\d{3}min;m>43\d{3}min$/);
+    assert.deepEqual(await lit(p.all(".md .path")[0], "正文里的路径"), { scan_id: "s1", paths: [`${D}\\models`] });
+    // 其余、起点不在哪一处：灭；快速划过的不亮；移开就灭，只说一次
+    p.hinted.length = 0;
+    point(p, row(strip, "其余"));
+    assert.deepEqual(p.hinted, [null]);
+    for (const r of strip.querySelectorAll('[role="row"].go')) point(p, r);
+    point(p, row(left, "现在"));
+    await sleep(120);
+    assert.deepEqual(p.hinted, [null]);
+    // 当前画面里看不到：写「点一下过去」；柱子点不了，不这样写
+    p.hint = () => ({ shown: false, why: "not_in_view" });
+    await lit(row(strip, "训练"), "一类");
+    await until(() => p.text(".tip.away:not([hidden])"), "提示");
+    assert.equal(p.text(".tip.away"), "现在的画面里没有它");
+    await lit(row(strip, "datasets"), "一个文件夹");
+    await until(() => /点一下过去/.test(p.text(".tip.away")), "能点的");
+    // 扫描已经关了：什么也不说
+    p.hint = () => ({ shown: false, why: "not_open" });
+    await lit(row(strip, "训练"), "一类");
+    await sleep(20);
+    assert.ok(p.all(".tip.away")[0].hidden);
+    // 程序不认过滤式：要靠它才说得清的就不亮，别的照旧
+    p.hint = (x) => { if (x?.filter) throw Object.assign(new Error("unknown field `filter`"), { code: "BAD_REQUEST" }); };
+    await lit(heat.querySelector("tbody td"), "一格");
+    p.hinted.length = 0;
+    point(p, sizes.querySelectorAll(".slot")[4]);
+    await sleep(120);
+    assert.deepEqual(p.hinted, [null]);
+    assert.ok(await lit(row(strip, "训练"), "一类"));
+    // 反过来：主图上选中的，图表里它那一行亮；别的扫描里的不算
+    const mine = () => p.all(".chart .mine[role=row]").map((e) => e.querySelector(".word, .path").textContent);
+    const at = (selected, scan_id = "s1") => p.emit("context", { ...p.context, scan: { scan_id, folder: D, selected, filter: "" } });
+    at(`${D}\\envs\\torch21\\site-packages.bin`);
+    assert.deepEqual(mine(), ["训练", "envs\\torch21"]);
+    at(`${D}\\runs`, "s9");
+    assert.deepEqual(mine(), []);
+    at("");
+    assert.deepEqual(mine(), []);
+    // 老版本的程序没有这个接口：照旧能用
+    delete p.window.sk.view.hint;
+    p.hinted.length = 0;
+    point(p, row(strip, "训练"));
+    await sleep(120);
+    assert.deepEqual(p.hinted, []);
   },
   async "容量条、大小分布、日历、流向：都有等价的表，点名字能定位，能清理的有记号"() {
     const p = await open("claude", { tools: { ...tools(), ...disk.tools } });

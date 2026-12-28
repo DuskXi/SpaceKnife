@@ -264,6 +264,12 @@ pre { margin: 0; padding: 8px; overflow: auto; border-radius: var(--radius); bac
 .link { max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; overflow: hidden; text-overflow: ellipsis; cursor: pointer; vertical-align: bottom; }
 .link:hover { text-decoration: underline; }
 .tip { position: absolute; z-index: 2; max-width: calc(100% - 8px); padding: 3px 8px; border-radius: 6px; background: var(--text); color: var(--surface); font-size: 11px; line-height: 16px; pointer-events: none; overflow-wrap: anywhere; }
+.tip.away { position: fixed; z-index: 5; }
+/* what is selected on the map */
+.rows > .mine { background: color-mix(in srgb, var(--accent) 12%, transparent); box-shadow: inset 2px 0 0 var(--accent); }
+.strip > .mine, .box-of.mine, .calendar tbody td.mine { box-shadow: inset 0 0 0 2px var(--text); }
+.heat tr.mine th, .plot-flow .stop.mine .called { font-weight: 600; }
+.spot.mine { z-index: 1; opacity: 1; box-shadow: 0 0 0 2px var(--text); }
 
 .empty { margin: auto 0; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 .empty h2 { font-size: 15px; }

@@ -540,4 +540,6 @@ export const en = {
   "能清理的": "Could be cleaned up",
   "用在哪些事情上": "What it is used for",
   "各占多少": "How it divides",
+  "现在的画面里没有它，点一下过去": "It is not in the current view: click to go there",
+  "现在的画面里没有它": "It is not in the current view",
 };

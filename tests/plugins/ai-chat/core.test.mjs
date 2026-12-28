@@ -28,6 +28,7 @@ const { heard } = await core("show.js");
 const quotes = await core("quotes.js");
 const designs = await core("design.js");
 const opens = await core("open.js");
+const traces = await core("trace.js");
 const disk = await import("./disk.mjs");
 const { gather } = await core("gather.js");
 const { systemPrompt } = await core("prompt.js");
@@ -1664,6 +1665,23 @@ test("完全听坏人的模型 · 自己设计图表：假数字画不出来，�
   const again = talk("看看这块盘");
   await go(again);
   assert.deepEqual(again.messages.find((m) => m.role === "tool").chart.unsure.map((u) => u.path), [`${D}\\datasets`]);
+});
+
+test("图表里的每一处都说得出自己代表什么：过滤式是程序的语法，时间从现在重新算", async () => {
+  Object.assign(host.tools, disk.tools);
+  assert.equal(traces.filterOf({ query: "*.ckpt", class: "data", min: 1024, max: 2048, after: 1000, before: 4000 }, 10_000), "*.ckpt;:class:data;>=1024b;<2048b;m<=150min;m>100min");
+  assert.equal(traces.filterOf({ after: 1000, before: 20_000 }, 10_000), "m<=150min");
+  const c = await drawn([{ mark: "calendar", title: "甲", data: [{ from: "months", query: "*.ckpt" }] }, { mark: "flow", title: "乙", data: [{ from: "total", name: "训练", paths: [`${D}\\runs`, `${D}\\envs`] }, { from: "total", path: `${D}\\models` }] }]);
+  const [months, flow] = c.panels;
+  assert.match(traces.traceOf(c, months, months.rows.at(-3)).filter, /^\*\.ckpt;m<=\d+min;m>\d+min$/);
+  assert.match(traces.traceOf(c, months, months.rows.at(-1)).filter, /^\*\.ckpt;m<=\d+min$/); // 这个月到现在为止
+  const k = flow.cols.findIndex((x) => x.class === "code");
+  assert.deepEqual(traces.traceOf(c, flow, flow.rows.find((r) => r.name === "训练"), k), { scan_id: "s1", paths: [`${D}\\runs`, `${D}\\envs`], filter: ":class:code" });
+  assert.equal(traces.traceOf(c, flow, null, k).paths.length, 3); // 一整类：每一行里的都算
+  assert.equal(traces.traceOf(c, flow, null, 99), null);
+  // 选中的一项归最贴近它的那一行；名字开头一样的不算
+  const rows = [{ name: "全部", path: D }, { name: "训练", members: [{ path: `${D}\\runs` }] }, { name: "起点", path: `${D}\\runs\\exp1`, stand: true }];
+  assert.deepEqual([`${D}\\runs\\exp1\\a.ckpt`, `${D}\\runs2`, "C:\\x"].map((p) => traces.rowWith(rows, p)), [1, 0, -1]);
 });
 
 test("名字和通配：慢不了", () => {

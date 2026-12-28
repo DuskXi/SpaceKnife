@@ -15,6 +15,7 @@ import { spoken } from "../core/show.js";
 import { Markdown, opinion, sign } from "./markdown.js";
 import { explain, whoSaid } from "./problems.js";
 import { quoteTags } from "./quotes.js";
+import { traced } from "./trace.js";
 
 /** Longest tool result shown at once. */
 const SHOWN = 20_000;
@@ -43,7 +44,7 @@ export class Log {
     this.views = new Map();
     this.paths = new Paths();
     for (const m of chat.messages) this.learn(m);
-    this.links = { at: this.paths.at, resolve: this.paths.resolve, open: (p) => this.on.reveal(p, this.paths.scanOf(p)) };
+    this.links = { at: this.paths.at, resolve: this.paths.resolve, scan: (p) => this.paths.scanOf(p), open: (p) => this.on.reveal(p, this.paths.scanOf(p)) };
     this.stuck = true;
     this.order();
   }
@@ -57,7 +58,16 @@ export class Log {
   }
 
   chart(c) {
-    return chartView(c, (path, scan) => this.on.reveal(path, scan));
+    const view = chartView(c, (path, scan) => this.on.reveal(path, scan));
+    view.pick?.(this.selected?.path, this.selected?.scan);
+    return view;
+  }
+
+  /** What is selected on the map: its row in every chart stands out. */
+  pick(path, scan) {
+    if (path === this.selected?.path && scan === this.selected?.scan) return;
+    this.selected = { path, scan };
+    for (const f of this.element.querySelectorAll(".chart")) f.pick?.(path, scan);
   }
 
   callOf(tool) {
@@ -464,7 +474,7 @@ class Call {
   }
 
   list(paths) {
-    return h("ul", { class: "paths" }, paths.map((p) => h("li", null, pathLink(p, t("在视图里定位"), () => this.log.on.reveal(p, this.call.args.scan_id)))));
+    return h("ul", { class: "paths" }, paths.map((p) => h("li", null, traced(pathLink(p, t("在视图里定位"), () => this.log.on.reveal(p, this.call.args.scan_id)), () => ({ scan_id: this.call.args.scan_id, paths: [p] })))));
   }
 
   get paths() {

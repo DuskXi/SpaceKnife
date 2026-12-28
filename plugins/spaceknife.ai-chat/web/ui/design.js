@@ -6,9 +6,11 @@ import { amount, cutOf, freed, fromOf, linesOfPanel, madeBy, nameOfPanel, sound,
 import { partly } from "../core/doubt.js";
 import { CLASS_NAMES } from "../core/charts.js";
 import { count, isEnglish, size, t } from "../core/i18n.js";
+import { rowWith, traceOf } from "../core/trace.js";
 import { linkUp, tint, rowsOf } from "./chart.js";
 import { h, icon, pathLink, visible } from "./dom.js";
 import { opinion, sign } from "./markdown.js";
+import { traced } from "./trace.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 const draw = (tag, props) => {
@@ -265,7 +267,7 @@ function heat(p, lines, reveal, marked, title) {
             "tr",
             { "data-i": i },
             h("th", { scope: "row", title: visible(r.path ?? r.name) }, r.path ? h("button", { type: "button", class: "link", onclick: () => reveal(r.path, r.scan) }, h("bdi", null, visible(r.name))) : h("bdi", null, visible(r.name)), marked(r), trueOf(r) && h("small", { class: "muted", title: visible(trueOf(r)) }, visible(trueOf(r)))),
-            r.cells.map((v, k) => h("td", { "data-tip": tip(r.name, p.columns[k], amount(p, v)), "aria-label": amount(p, v), style: `--part:${Math.round(48 * Math.sqrt(v / most))}%` }, brief(p, v))),
+            r.cells.map((v, k) => h("td", { "data-k": k, "data-tip": tip(r.name, p.columns[k], amount(p, v)), "aria-label": amount(p, v), style: `--part:${Math.round(48 * Math.sqrt(v / most))}%` }, brief(p, v))),
           ),
         ),
       ),
@@ -323,7 +325,20 @@ function panelView(c, p, reveal, marks) {
     heat: () => heat(p, lines, reveal, marked, title),
   }[p.mark];
   // (one panel alone: that stands in the caption)
-  return h("section", { class: "panel" }, c.panels.length > 1 && h("div", { class: "head" }, h("span", { class: "strong" }, title), h("span", { class: "muted" }, wholeOf(p))), fromOf(p) && h("p", { class: "muted source", title: visible(fromOf(p)) }, visible(fromOf(p, p === c.panels[0] ? null : c.panels[0].from.at(-1)?.path))), graphic(), cutOf(p) && h("p", { class: "muted small" }, cutOf(p)));
+  const view = h("section", { class: "panel" }, c.panels.length > 1 && h("div", { class: "head" }, h("span", { class: "strong" }, title), h("span", { class: "muted" }, wholeOf(p))), fromOf(p) && h("p", { class: "muted source", title: visible(fromOf(p)) }, visible(fromOf(p, p === c.panels[0] ? null : c.panels[0].from.at(-1)?.path))), graphic(), cutOf(p) && h("p", { class: "muted small" }, cutOf(p)));
+  // every mark says what it stands for: a row, a column, or where the two meet
+  for (const e of view.querySelectorAll("[data-i], [data-k]")) {
+    const i = e.closest("[data-i]")?.dataset.i;
+    const row = i === undefined ? null : lines[i]?.row;
+    if (i === undefined || row) traced(e, () => traceOf(c, p, row, e.dataset.k === undefined ? null : Number(e.dataset.k)));
+    else traced(e, () => null); // (what is left over is nowhere in particular)
+  }
+  // the row of what is selected on the map
+  view.pick = (path) => {
+    const at = path ? rowWith(lines.map((l) => l.row), path) : -1;
+    for (const e of view.querySelectorAll("[data-i]")) e.classList.toggle("mine", e.dataset.i === String(at));
+  };
+  return view;
 }
 
 /** What a row really is, beside the name the model gave it: of a group all that is in it, those with a
@@ -337,7 +352,7 @@ function whatIs(r, marks, c, reveal) {
     "details",
     { class: "members" },
     h("summary", { title: t("看里面有什么") }, h("span", null, visible(words)), icon("right", 12)),
-    h("ul", null, all.map((m) => h("li", null, pathLink(m.path, t("在视图里定位"), () => reveal(m.path, r.scan ?? c.scan)), marks.has(m.path) && sign(marks.get(m.path), true), h("span", { class: "muted" }, ` ${size(m.value)}`))), r.count > all.length && h("li", { class: "muted" }, t("还有 {n} 项太多，没有列出来", { n: count(r.count - all.length) }))),
+    h("ul", null, all.map((m) => h("li", null, traced(pathLink(m.path, t("在视图里定位"), () => reveal(m.path, r.scan ?? c.scan)), () => ({ scan_id: r.scan ?? c.scan, paths: [m.path] })), marks.has(m.path) && sign(marks.get(m.path), true), h("span", { class: "muted" }, ` ${size(m.value)}`))), r.count > all.length && h("li", { class: "muted" }, t("还有 {n} 项太多，没有列出来", { n: count(r.count - all.length) }))),
   );
 }
 
@@ -363,6 +378,7 @@ export function designView(c, reveal) {
     c.unsure && partly(c) && h("p", { class: "muted small unsure-note" }, sign({ cleanup: "unchecked" }), " ", t("有的组里项太多，只核对了最大的一些。")),
   );
   for (const p of figure.querySelectorAll(".panel")) linkUp(p);
+  figure.pick = (path, scan) => figure.querySelectorAll(".panel").forEach((p) => p.pick(scan === c.scan ? path : ""));
   // what one points at, in words
   const bubble = h("span", { class: "tip", role: "presentation", hidden: true });
   figure.append(bubble);

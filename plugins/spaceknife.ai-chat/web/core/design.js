@@ -343,7 +343,7 @@ async function source(d, ask, { mark, measure, scan_id, now }) {
     const said = await ask("find", { path, query, limit: 500 });
     const parts = (said.results ?? []).map((x) => ({ path: x.path, value: worth(x) }));
     // (more files than are listed: then nobody can tell whether one of them is in another row too)
-    return { rows: [{ name: name || query, named: !!name, query, value: (files ? said.matching_files : said.matching_size_on_disk) ?? 0, scan: scan_id, count: said.matching_files, places: parts, ...(said.matching_files <= parts.length && { parts }) }], under: said.under };
+    return { rows: [{ name: name || query, named: !!name, query, of: { in: said.under, query }, value: (files ? said.matching_files : said.matching_size_on_disk) ?? 0, scan: scan_id, count: said.matching_files, places: parts, ...(said.matching_files <= parts.length && { parts }) }], under: said.under };
   }
   if (d.from === "total") {
     const said = await ask("describe", { path, top: 1 });

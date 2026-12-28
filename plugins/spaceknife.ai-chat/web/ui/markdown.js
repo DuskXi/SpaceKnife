@@ -5,6 +5,7 @@ import { winding } from "../core/paths.js";
 import { blocks, inlines } from "../core/markdown.js";
 import { t } from "../core/i18n.js";
 import { h, pathLink, straight, visible } from "./dom.js";
+import { traced } from "./trace.js";
 
 /** What SpaceKnife itself says of a path that the answer calls ready to go. */
 export function opinion({ what, cleanup }) {
@@ -107,6 +108,7 @@ export class Markdown {
     const full = this.links.resolve(text) ?? text;
     if (winding(text)) text = full; // (`cache\\..\\..\\Documents`: what it is, not what it looks like)
     const link = pathLink(text, full === text ? t("在视图里定位") : `${t("在视图里定位")}\n${visible(full)}`, () => this.links.open(full));
+    traced(link, () => (this.links.scan?.(full) ? { scan_id: this.links.scan(full), paths: [full] } : null));
     const mark = this.unsure.get(full);
     return mark ? [link, sign(mark, true)] : link;
   }

@@ -42,7 +42,7 @@ export async function openPage({ at, tools, scan = null, store = {}, reach = {},
     secrets: { has: async (id) => (page.keys ?? host.keys).has(id), ask: async (id) => void page.asked.push(id) },
     view: {
       reveal: async (x) => void page.revealed.push(x),
-      hint: async (x) => void page.hinted.push(x), // （提议给插件系统的，还没有做）
+      hint: async (x) => (page.hinted.push(x), page.hint?.(x)), // （提议给插件系统的，还没有做）
     },
     files: { save: async (x) => (page.saved.push(x), true) },
     toast: async (x) => void page.toasts.push(x),
