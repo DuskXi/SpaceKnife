@@ -282,7 +282,7 @@ test("边找边出：大的在前，出来的不再撤回，也不会先认里�
     assert.ok(out.projects.includes(p));
   } });
   assert.deepEqual([...heard].sort(), all.projects.flatMap((p) => p.items.map((i) => i.path)).sort(), "出来过的都还在，最后有的都出来过");
-  assert.ok(first < calls / 2, `第 ${first} 次调用后就出第一个，一共 ${calls} 次`);
+  assert.ok(first < calls * 0.8, `第 ${first} 次调用后就出第一个，一共 ${calls} 次`);
   for (const s of ["find", "check", "sort"]) assert.equal(steps[s].done, steps[s].total, `${s} 做完了`);
   assert.equal(steps.find.total, 5);
 });

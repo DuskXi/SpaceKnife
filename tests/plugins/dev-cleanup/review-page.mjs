@@ -35,8 +35,8 @@ export async function openPage({ tools, scan, home, language = "zh-CN", look = {
     const path = new URL(q.url, "http://x").pathname;
     const file = path.startsWith("/_sk/") ? join(SDK, path.slice(5)) : join(WEB, path === "/" ? "index.html" : path);
     if (!existsSync(file)) return void a.writeHead(404).end();
-    // 程序自己画进度的接口（docs/plugins.md 第 5.7 节）：v1.js 里还没有时照说明补上，好先测页面这一半
-    const text = (s) => (busy && path === "/_sk/v1.js" && !s.includes("busy:") ? s.replace("    files: { save },", '    files: { save },\n    busy: { set: (what) => call("busy.set", what), done: () => call("busy.done") },') : s);
+    // 旧程序不画进度（docs/plugins.md 第 5.7 节）：没有这个接口
+    const text = (s) => (busy || path !== "/_sk/v1.js" ? s : s.replace("\n    busy,", ""));
     a.writeHead(200, { "content-type": `${TYPES[extname(file)] ?? "text/plain"}; charset=utf-8` }).end(text(readFileSync(file, "utf8")));
   });
   await new Promise((r) => site.listen(0, "127.0.0.1", r));
@@ -97,7 +97,7 @@ export async function openPage({ tools, scan, home, language = "zh-CN", look = {
     if (m.method === "Runtime.exceptionThrown") page.errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
     if (m.method !== "Runtime.bindingCalled") return;
     const c = JSON.parse(m.params.payload);
-    heard(c);
+    heard(c.busy ? { call: "busy.set", args: c.busy } : c.idle ? { call: "busy.done" } : c); // （这两样不是调用，写成一样的好数）
     if (!c.call) return;
     try {
       await tell({ id: c.id, ok: (await answer(c)) ?? {} });

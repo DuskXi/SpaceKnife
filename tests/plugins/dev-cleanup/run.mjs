@@ -176,6 +176,26 @@ const STEPS = {
     await shot("03-展开");
   },
 
+  async 程序画的进度() {
+    // 在忙的时候，程序在标题栏下面画一条（docs/plugins.md 第 5.7 节）；插件自己只留四步的数和找到了多少
+    const again = () => ui.eval(`document.querySelector(".top [aria-label='重新查']").click()`);
+    const bar = () => app.main.eval(`document.querySelector(".plugin-busy")?.innerText ?? ""`);
+    await again();
+    const said = await until(async () => { const x = await bar(); return x.includes("停下") ? x : null; }, "程序画的进度条");
+    check(/^插件说：正在/.test(said), `程序画着进度：${said.replace(/\s+/g, " ")}`);
+    check(await ui.eval(`(() => { const e = document.querySelector(".steps"); return e.innerText.includes("找文件夹") && !e.querySelector(".line").getClientRects().length && ![...e.querySelectorAll("button")].some((b) => b.getClientRects().length); })()`), "插件里不再重复那行字和「停止」");
+    await shot("02a-正在查", app.main);
+    await shot("02b-正在查-插件里");
+    const from = Date.now();
+    await app.main.eval(`[...document.querySelectorAll(".plugin-busy button")].find((b) => b.innerText.trim() === "停下").click()`);
+    await until(async () => !(await bar()), "进度条收起来");
+    check((await ui.text()).includes("停下来了"), `按程序的「停下」就停：${Date.now() - from} 毫秒以后进度条收起来了`);
+    await again();
+    await until(() => ui.eval(`document.querySelector(".top [aria-label='重新查']").disabled`), "又在查");
+    await until(() => ui.eval(`!document.querySelector(".top [aria-label='重新查']").disabled`), "查完", 30);
+    check((await names()).includes("web-app") && !(await ui.text()).includes("停下来了"), "再查一遍，照样查得完");
+  },
+
   async 筛选和半年没动的() {
     await set("没动多久", "180");
     check((await names()).join() === "old-app", `180 天以上：${(await names()).join("、")}（web-app 的产物是刚写的，mono/packages/a 的仓库昨天还在改，都不算）`);

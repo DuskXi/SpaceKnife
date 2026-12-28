@@ -422,9 +422,11 @@ async function start(where = null, which = null) {
 }
 
 /** How much room there is on the drive of a scan. The number is of when it was scanned; that of a whole drive
- *  goes on with it while the program watches it. Of a snapshot it isn't said, nor always how much is free. */
+ *  goes on with it while the program watches it. That of a snapshot is of nobody knows when, and how much is
+ *  free isn't always said: then nothing is. */
 async function readDrive(of, signal) {
-  const all = await Promise.all(of.roots.slice(0, 8).map((path) => sk.tools.call("describe", { scan_id: of.scan_id, path, top: 0 }, { signal }).then((r) => r.drive, () => null)));
+  if (of.source === "snapshot" || of.roots.length > 8) return; // (not a question for each of very many)
+  const all = await Promise.all(of.roots.map((path) => sk.tools.call("describe", { scan_id: of.scan_id, path, top: 0 }, { signal }).then((r) => r.drive, () => null)));
   if (scan !== of || signal.aborted || !all[0]?.total || all[0].free == null || all.some((d) => d?.path !== all[0].path)) return;
   drive = all[0];
   charts.selection();
@@ -495,10 +497,15 @@ async function findSources(missing) {
   const { signal } = (saving = new AbortController());
   drawTop(); // (the button to save rests meanwhile)
   const far = h("p", { class: "quiet", "aria-live": "off" }); // (a screen reader reads the rest once, not each number)
-  const draw = (n) => (far.textContent = `${n} / ${missing.length}`);
+  const text = t("正在补查没有看过的项目的源码日期，查完就存。");
+  const draw = (n) => {
+    far.textContent = `${n} / ${missing.length}`;
+    // (so that it goes on when it is put away; some still come after the end)
+    if (!signal.aborted && result === of) steps.told?.set({ text, done: n, total: missing.length, show: "icon" });
+  };
   let n = 0;
   draw(n);
-  sayOfSaving(t("正在补查没有看过的项目的源码日期，查完就存。"), far, h("button", { type: "button", class: "ghost", onclick: () => saving?.abort() }, t("不等了，现在就存")));
+  sayOfSaving(text, far, h("button", { type: "button", class: "ghost", onclick: () => saving?.abort() }, t("不等了，现在就存")));
   const enough = new Promise((r) => [signal, life.signal].forEach((s) => s.addEventListener("abort", r, { once: true })));
   await Promise.race([enough, each(missing, async (p) => {
     if (signal.aborted || result !== of) return;
@@ -506,6 +513,7 @@ async function findSources(missing) {
     redate(p);
     draw(++n);
   })]);
+  if (result === of) steps.told?.done(); // (else another search is at it)
   saving = null;
   drawTop();
   sayOfSaving(null);

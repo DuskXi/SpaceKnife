@@ -142,7 +142,7 @@ test("宽的时候：图表和详情在右边，点了只是看和筛，不替�
   assert.deepEqual(page.errors, []);
 });
 
-test("写着盘还剩多少：勾着的删掉以后约剩多少；回到窗口时再问一次；快照没有、问不到就不写", { skip }, async () => {
+test("写着盘还剩多少：勾着的删掉以后约剩多少；回到窗口时再问一次；快照、问不到、根太多的不写", { skip }, async () => {
   let drive = { path: "G:\\", total: 100 * 2 ** 30, free: 40 * 2 ** 30 };
   const change = async (name, _args, go) => {
     const { drive: _, ...r } = await go();
@@ -153,7 +153,7 @@ test("写着盘还剩多少：勾着的删掉以后约剩多少；回到窗口�
   await page.until(`/G:\\\\ 在程序上次看时还剩 40 GB，共 100 GB/.test(document.querySelector(".of-room").innerText)`);
   assert.match(await text(page, ".of-room .legend"), /盘上别的\s+60 GB\s+60%\s+空着的\s+40 GB\s+40%/);
   await page.eval(`document.querySelector(".detail [data-path]").click()`);
-  assert.match(await text(page, ".of-room"), /删掉以后 G:\\ 约剩 40 GB：程序上次看时还剩 40 GB/);
+  assert.match(await text(page, ".of-room"), /删掉并清空回收站以后 G:\\ 约剩 40 GB：程序上次看时还剩 40 GB[^]*移到回收站还不会空出来/);
   drive = { ...drive, free: 55 * 2 ** 30 }; // 用户去删了别的，再回来
   await page.eval(`void dispatchEvent(new Event("focus"))`);
   await page.until(`document.querySelector(".of-room").innerText.includes("上次看时还剩 55 GB")`);
@@ -161,11 +161,21 @@ test("写着盘还剩多少：勾着的删掉以后约剩多少；回到窗口�
   const unknown = await start({ size: "1900,1000", change });
   await unknown.ready();
   assert.match(await text(unknown, ".of-room"), /占这次扫描的 [^]*这次扫描里别的/, "不知道剩多少，不写成 0");
-  drive = null;
-  const snapshot = await start({ size: "1900,1000", change });
-  await snapshot.ready();
-  assert.match(await text(snapshot, ".of-room"), /占这次扫描的 [^]*这次扫描里别的/);
-  assert.deepEqual([...page.errors, ...unknown.errors, ...snapshot.errors], []);
+  // 快照也带着这个数，是拍的那时候的；根很多时，后面的可能在别的盘上
+  drive = { ...drive, free: 40 * 2 ** 30 };
+  const others = [];
+  for (const more of [{ source: "snapshot" }, { roots: [...Array(8).fill(disk), "D:\\code"] }]) {
+    const other = await start({ size: "1900,1000", change: async (name, args, go) => {
+      if (args.path === "D:\\code") return { drive: { ...drive, path: "D:\\" } };
+      const r = await change(name, args, go);
+      return name === "list_scans" ? { scans: r.scans.map((s) => ({ ...s, ...more })) } : r;
+    } });
+    await other.ready();
+    await new Promise((r) => setTimeout(r, 300));
+    assert.match(await text(other, ".of-room"), /占这次扫描的 [^]*这次扫描里别的/);
+    others.push(...other.errors);
+  }
+  assert.deepEqual([...page.errors, ...unknown.errors, ...others], []);
 });
 
 test("窄的时候：图表收在列表上面，详情在行里展开", { skip }, async () => {
@@ -216,7 +226,7 @@ test("程序自己画进度时：告诉它在做什么、看到哪里、做了�
   await page.ready();
   assert.equal(told.at(-1)[0], "busy.done", "查完说一声");
   const sets = told.filter(([call]) => call === "busy.set").map(([, a]) => a);
-  assert.ok(sets.every((a) => a.text && a.text.length <= 80 && a.stop === true && (a.total === undefined || a.done <= a.total)), JSON.stringify(sets));
+  assert.ok(sets.every((a) => a.text && a.text.length <= 80 && a.stop === true && (a.total === null || a.done <= a.total)), JSON.stringify(sets));
   const dates = sets.filter((a) => /源码多久没动/.test(a.text));
   assert.ok(dates.some((a) => a.total === 2 && a.detail.startsWith(disk)), JSON.stringify(sets));
   // 自己的条子和按钮不再画
@@ -244,18 +254,22 @@ test("存 CSV 时补查日期：写着补到第几个，按钮不能再按；可
   }
   const { scan_id } = await tools.call("scan", { paths: [lots] });
   let hold = null;
-  const page = await start({ scan: (await tools.call("list_scans")).scans.find((s) => s.scan_id === scan_id), size: "500,420", change: async (name, args, go) => {
+  let answer;
+  const told = []; // 补查时报着「在忙」，收起来才不会慢
+  const page = await start({ busy: true, heard: (m) => m.call?.startsWith("busy.") && told.push([m.call, m.args]), scan: (await tools.call("list_scans")).scans.find((s) => s.scan_id === scan_id), size: "500,420", change: async (name, args, go) => {
     if (name === "find") await hold;
     if (name === "stage_for_deletion") return { added: 0, merged: 0, refused: args.paths.map((path) => ({ path, reason: "受保护的位置" })), basket: { items: [] } };
     return go();
   } });
   await page.ready();
   await new Promise((r) => setTimeout(r, 1000)); // 看得见的那几行问完
-  hold = new Promise(() => {}); // 以后问的一直没有答复
+  assert.equal(told.at(-1)[0], "busy.done");
+  hold = new Promise((r) => (answer = r)); // 以后问的一直没有答复
   const button = `document.querySelector('[title="把现在的列表存成 CSV"]')`;
   await page.eval(`${button}.click()`);
   await page.until(`/正在补查[^]*0 \\/ \\d+/.test(document.querySelector(".news").innerText)`);
   assert.equal(await page.eval(`${button}.disabled`), true);
+  assert.deepEqual([told.at(-1)[0], told.at(-1)[1].bar, told.at(-1)[1].done], ["busy.set", false, 0]);
   // 补查时又去放进删除篮：说为什么没有放的那几句，不能被存文件的提示盖掉
   await page.eval(`document.querySelector("[data-all]:not(:disabled)").click()`);
   await page.press("放进删除篮");
@@ -270,6 +284,9 @@ test("存 CSV 时补查日期：写着补到第几个，按钮不能再按；可
   assert.equal(lines.length, 13, "换到了别的栏，存的还是项目");
   assert.ok(lines.filter((l) => l.includes("没有查")).length > 0, "没有等到的写「没有查」");
   assert.equal(await page.eval(`${button}.disabled`), false);
+  answer(); // 不等了以后才来的答复，不能又报在忙
+  await new Promise((r) => setTimeout(r, 800));
+  assert.equal(told.at(-1)[0], "busy.done");
   await tools.call("close_scan", { scan_id });
   assert.deepEqual(page.errors, []);
 });
