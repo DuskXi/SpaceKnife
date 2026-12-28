@@ -117,6 +117,18 @@ describe("ColorModes", () => {
       expect(tip().find(".lt-only").text()).toContain("只看「图片」");
       await image.trigger("click");
       expect(get().views.v1!.onlyClass).toBe(null);
+      // used from the keyboard it stays without the pointer, with the mouse it goes with it
+      await tip().trigger("mouseleave");
+      vi.advanceTimersByTime(200);
+      await nextTick();
+      expect(tip().exists()).toBe(true);
+      await tip().trigger("pointerdown");
+      await tip().trigger("mouseleave");
+      vi.advanceTimersByTime(200);
+      await nextTick();
+      expect(tip().exists()).toBe(false);
+      await mode(0).trigger("keydown", { key: "ArrowDown" });
+      await nextTick();
       await tip().trigger("keydown", { key: "Escape" });
       expect(tip().exists()).toBe(false);
       expect(document.activeElement).toBe(mode(0).element);

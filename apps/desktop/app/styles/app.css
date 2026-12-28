@@ -530,6 +530,7 @@ button.pane-crumb:hover { background: var(--sk-color-bg-hover); color: var(--sk-
 .class-cells > span::before { content: ""; position: absolute; inset: 0; border-radius: 4px; background: var(--sk-color-bg-hover); box-shadow: inset 0 0 0 1px var(--sk-color-line-strong); opacity: 0; transition: opacity var(--sk-motion-duration-fast); }
 .class-cells > span.on::before { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { :root:not([data-motion="full"]) .class-cells > span::before { transition: none; } }
+[data-motion="reduce"] .class-cells > span::before { transition: none; }
 .class-cells svg { position: relative; fill: var(--sk-color-text-tertiary); }
 .class-cells > span:hover svg { fill: var(--sk-color-text-secondary); }
 .class-cells > span.on svg { fill: var(--sk-color-accent-default); }

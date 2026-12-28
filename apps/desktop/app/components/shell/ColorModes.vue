@@ -38,7 +38,9 @@ function show(m: ColorModeName, now = false): void {
   else timer = setTimeout(() => (legendMode.value = m), SHOW_DELAY);
 }
 
-const focusIn = () => !!document.activeElement?.closest(".legend-tip") && !!anchor.value?.contains(document.activeElement);
+/** the legend is used from the keyboard: it stays though the pointer is elsewhere */
+const keys = ref(false);
+const focusIn = () => keys.value && !!document.activeElement?.closest(".legend-tip") && !!anchor.value?.contains(document.activeElement);
 function hide(now = false): void {
   clearTimeout(timer);
   if (now || !legendMode.value) legendMode.value = null;
@@ -52,6 +54,7 @@ function colorSettings(m: ColorModeName): void {
 
 /** ↓ on 「类别」: into its legend, at the slider. */
 async function enter(): Promise<void> {
+  keys.value = true;
   show("class", true);
   await nextTick();
   anchor.value?.querySelector<HTMLElement>(".legend-tip input, .legend-tip button")?.focus();
@@ -91,6 +94,6 @@ onBeforeUnmount(() => clearTimeout(timer));
         <ClassCells v-if="cells && m === 'class'" @mouseenter="show('class')" @mouseleave="hide()" />
       </template>
     </div>
-    <ColorLegendTip v-if="legendMode" id="sk-color-legend" :mode="legendMode" :view-id="viewId" @mouseenter="legendMode === 'class' && show('class')" @mouseleave="hide()" @focusin="show(legendMode, true)" @focusout="hide()" @keydown.esc.stop="leave" />
+    <ColorLegendTip v-if="legendMode" id="sk-color-legend" :mode="legendMode" :view-id="viewId" @mouseenter="legendMode === 'class' && show('class')" @mouseleave="hide()" @focusin="show(legendMode, true)" @focusout="hide()" @keydown="keys = true" @pointerdown="keys = false" @keydown.esc.stop="leave" />
   </div>
 </template>
