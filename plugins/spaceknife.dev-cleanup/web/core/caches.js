@@ -5,6 +5,8 @@
 //   at        how the folder's path ends; `file`: how the file is called
 //   commands  the tool's own, to be copied; none: the tool has none
 
+import { pattern } from "./paths.js";
+
 export const CACHES = [
   { id: "cargo", title: "Cargo 的下载缓存", at: [".cargo/registry", ".cargo/git"], commands: [], text: "下载过的 crate 和 git 依赖。稳定版的 cargo 没有清理它的命令；1.88 起它自己会删掉久没用到的：要重新下载的 3 个月，能在本机重新生成的 1 个月。" },
   { id: "npm", title: "npm 的缓存", at: ["AppData/Local/npm-cache", ".npm"], commands: ["npm cache clean --force"], text: "下载过的包。npm 的文档说平时不用清，只有要腾空间时才有必要；清了以后再装要重新下载。" },
@@ -30,11 +32,12 @@ export const CACHES = [
   { id: "wsl", title: "WSL 里的 Linux", file: "ext4.vhdx", commands: ["wsl --list --verbose"], text: "这不是缓存，是一整个 Linux 的虚拟盘，你在里面的文件都在这。要腾空间，先在那个 Linux 里清理；清理以后这个文件不会自己变小。微软的文档建议不要用 Windows 的工具改动它。" },
 ];
 
-/** The query that finds them all; a folder in another one of them is not listed again. */
+/** The query that finds them all; a folder in another one of them is not listed again. One expression for
+ *  all the ends: a condition for each would make the search read every path of the scan as many times. */
 export const cacheQuery = () => {
-  const ends = CACHES.flatMap((c) => c.at ?? []).map((at) => `endwith:"${at.startsWith("/") ? "" : "/"}${at}"`);
+  const ends = CACHES.flatMap((c) => c.at ?? []).map((at) => at.replace(/^\//, "").split("/").map(pattern).join("[\\\\/]"));
   const files = CACHES.flatMap((c) => c.file ?? []).map((name) => `<file:wfn:${name}>`);
-  return `folder:<${ends.join("|")}>|${files.join("|")}`;
+  return `folder:<regex:path:"[\\\\/](?:${ends.join("|")})$">|${files.join("|")}`;
 };
 
 /** Which of them a path is; null: none. */

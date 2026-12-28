@@ -57,6 +57,12 @@ export const isInstalled = (path) => INSTALLED.test(path);
  *  (docs/filter-syntax-everything.md, section 3.3). */
 export const literal = (text, sep) => text.replace(/[^\p{L}\p{N}._-]/gu, (c) => (c === sep ? c : `&#${c.codePointAt(0)}:`));
 
+/** The same for a regular expression in a query. */
+export const pattern = (text) => text.replace(/[^\p{L}\p{N}_-]/gu, (c) => `\\x{${c.codePointAt(0).toString(16)}}`);
+
+/** What the paths of everything in one of some folders match, in one condition. */
+export const insideAny = (folders) => `regex:path:"(?:${folders.map((f) => pattern(under(f.replace(/^~/, ""), f))).join("|")})"`;
+
 /** What the paths of everything in a folder have in them, for a query: all of the folder's own path, but
  *  for a `~`, which the search doesn't know. */
 export const insideOf = (folder) => literal(under(folder.replace(/^~/, ""), folder), separator(folder));

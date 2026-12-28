@@ -1,25 +1,24 @@
 // Looks through a scan. All it knows comes from the tools every plugin has: names, places, sizes and
 // times. It can't read a file, and the page says so.
 //
-//   1. searches of the whole scan for folders whose name, or what lies in them, suggests that a tool
-//      made them (a few searches, not a walk: a scan can have hundreds of thousands of folders);
-//   2. what lies next to each and in it: the proof (recognise.js);
-//   3. the project each belongs to: the nearest folder above it with the mark of one;
-//   4. whether it is only on this computer: what a cloud program keeps in sync is deleted elsewhere too;
-//   5. when a file of the project was last written.
+//   find   a few searches of the whole scan for folders whose name, or what lies in them, suggests that a
+//          tool made them (not a walk: a scan can have hundreds of thousands of folders);
+//   check  what lies next to each and in it: the proof (recognise.js);
+//   sort   the project each belongs to: the nearest folder above it with the mark of one; and whether it is
+//          only on this computer: what a cloud program keeps in sync is deleted elsewhere too;
+//   dates  when a file of each project was last written.
+//
+// The largest are looked at first, and each is told of as soon as it is known for good: what a folder
+// lies in is always looked at before it.
 
 import { cacheAt, cacheQuery } from "./caches.js";
 import { ALONE, DOUBTS, KINDS, LOCKS, PROJECT, PYTHON_LISTS, REPOSITORY, SOURCE, UNSURE } from "./kinds.js";
-import { insideOf, isInside, isInstalled, isSame, isTooHigh, nameOf, parentOf, separator, way } from "./paths.js";
+import { insideAny, insideOf, isInside, isInstalled, isSame, isTooHigh, nameOf, parentOf, separator, way } from "./paths.js";
+import { each, MOST, reader } from "./reader.js";
 import { holds, recognise } from "./recognise.js";
 
 /** Smaller folders are left out, and the page says so: thousands of them would hide the large ones. */
 export const SMALLEST = 1 << 20;
-/** Results of one search, or items of one folder, that are looked at; the page says when there were more. */
-const MOST = 4000;
-const PAGE = 500;
-const AT_ONCE = 4;
-
 /** The names SpaceKnife's own rules know (crates/sk-core/src/insights/builtin.toml). A folder with one
  *  of them that `cleanup_candidates` does not give is part of an installed program, or a rule of the
  *  user's keeps it. */
@@ -29,6 +28,7 @@ const MADE = [...new Set([...KINDS.flatMap((k) => k.names), ...Object.keys(UNSUR
 /** Names nothing but a tool's folder has. */
 const SPECIAL = KINDS.filter((k) => !k.common).flatMap((k) => k.names);
 const FROM = [...new Set(KINDS.flatMap((k) => k.from ?? []))];
+const COMMON = KINDS.filter((k) => k.from).flatMap((k) => k.names);
 const isOne = (list, path) => list.some((n) => isSame(n, nameOf(path), path));
 
 const wholeNames = (list) => [...new Set(list)].map((n) => (n.includes("*") ? n : `wfn:${n}`));
@@ -45,94 +45,85 @@ const FOLDERS = [
  *  leave out everything. */
 const namesFor = (path) => wholeNames(SPECIAL.filter((n) => !path.split(separator(path)).some((part) => isSame(part, n, path))));
 
-async function each(items, f) {
-  const queue = [...items];
-  const work = async () => {
-    while (queue.length) await f(queue.shift());
-  };
-  await Promise.all(Array.from({ length: AT_ONCE }, work));
-}
+/** So many folders are searched at once: the length of a query is limited. */
+const TOGETHER = 100;
 
 /** @param o `tools`: sk.tools; `scan`: one of list_scans; `under`: a folder of it, null: all of it;
- *  `signal` stops it; `step({ what, done, total })` hears how far it is
- *  → `projects`, `unsure`, `caches`; `cut`: there was too much to look at all of it; `missed`: how often
- *    something could not be looked at (deleted meanwhile, say); `unplaced`: whether where they are is among
- *    that; `dates(f)`, see below */
-export async function look({ tools, scan, under = null, signal, step = () => {} }) {
-  const out = { projects: [], unsure: [], caches: [], cut: false, missed: 0, unplaced: false };
+ *  `signal` stops it; `step({ what, done, total })` hears how far each of the four steps is; `found(out, p)`
+ *  hears of a project as soon as it is known, and again when there is more of it (without `p`: of anything
+ *  else that is new)
+ *  → `out`: `projects`, `unsure`, `caches`; `cut`: there was too much to look at all of it; `missed`: how
+ *    often something could not be looked at (deleted meanwhile, say); `unplaced`: whether where they are is
+ *    among that; `dates(f)`, see below */
+export async function look({ tools, scan, under = null, signal, step = () => {}, found = () => {} }) {
   // stops everything under way, too, when one part of it fails for good
   const stop = new AbortController();
   if (signal?.aborted) throw signal.reason;
   signal?.addEventListener("abort", () => stop.abort(signal.reason), { once: true });
-  const call = async (name, args) => {
-    stop.signal.throwIfAborted();
-    return tools.call(name, { scan_id: scan.scan_id, ...args }, { signal: stop.signal });
+  const ask = reader({ tools, scan, signal: stop.signal });
+  const { call, tried, list, unread } = ask;
+  const find = (query, path = under) => ask.find(query, path);
+  const out = {
+    projects: [], unsure: [], caches: [], unplaced: false,
+    get cut() { return ask.cut; },
+    get missed() { return ask.missed; },
   };
-  const say = (what, done, total) => stop.signal.aborted || step({ what, done, total });
-  /** What can fail without the rest: then it is counted, and `instead` stands for it. */
-  const tried = async (work, instead) => {
-    try {
-      return await work();
-    } catch (e) {
-      if (stop.signal.aborted) throw e;
-      out.missed++;
-      return instead;
-    }
-  };
-
-  const find = async (query, path = under) => {
-    const all = [];
-    for (let more = true; more; ) {
-      const r = await call("find", { syntax: "everything", query, limit: PAGE, offset: all.length, ...(path && { path }) });
-      all.push(...r.results);
-      more = r.more && r.results.length > 0;
-      if (more && all.length >= MOST) return (out.cut = true), all;
-    }
-    return all;
-  };
-  /** Folders that could not be read when the scan was made. */
-  const unread = new Set();
-  const read = async (path) => {
-    const items = new Map();
-    for (let offset = 0, more = true; more; offset += PAGE) {
-      if (offset >= MOST) return (out.cut = items.partial = true), items;
-      const r = await call("list_children", { path, sort: "name", limit: PAGE, offset });
-      for (const i of r.items) {
-        items.set(separator(i.path) === "/" ? i.name : i.name.toLowerCase(), i);
-        if (i.flags?.some((f) => f === "access_denied" || f === "error")) unread.add(i.path);
-      }
-      more = offset + PAGE < r.total;
-    }
-    return items;
-  };
-  /** What is directly in a folder, by name. Each folder is asked for once. */
-  const lists = new Map();
-  const list = (path) => {
-    if (!lists.has(path)) lists.set(path, tried(() => read(path), Object.assign(new Map(), { failed: true })));
-    return lists.get(path);
+  const steps = { find: [0, 0], check: [0, 0], sort: [0, 0], dates: [0, 0] };
+  const say = (what, done, total = 0) => {
+    const now = steps[what];
+    now[0] += done;
+    now[1] += total;
+    if (!stop.signal.aborted) step({ what, done: now[0], total: now[1] });
   };
   /** The folders above a path that are in the scan, nearest first. */
   const above = function* (path) {
     while (path && !scan.roots.includes(path) && (path = parentOf(path))) yield path;
   };
+  const lowerThan = (path, set) => [...above(path)].some((p) => set.has(p));
   /** The same for recognise.js: nothing is known of what lies next to a root of the scan. */
   const listFor = (hit) => (path) => (path === parentOf(hit) && scan.roots.includes(hit) ? new Map() : list(path));
 
-  // -------------------------------------------------- 1, 2: what could be one, and is it
+  // -------------------------------------------------- find, check: what could be one, and is it
 
   const items = new Map(); // by path: { path, size, files, notes, kind, proof, … } or { …, doubt }
-  let done = 0;
-  let total = 0;
+  const recognised = new Set(); // their paths
+  let repositories = [];
+  const links = new Map(); // folders with a file `.git` → linkOf()
 
   const seek = async () => {
-    say("find", done, total);
+    /** One of the searches the first step is made of. */
+    const search = async (work) => {
+      say("find", 0, 1);
+      const r = await work;
+      say("find", 1);
+      return r;
+    };
     // what SpaceKnife's rules say belongs, as a whole, to a program, a game, a cache
     const rules = new Set();
-    for (let offset = 0, more = true; more; offset += 200) {
-      const r = await call("cleanup_candidates", { limit: 200, offset, ...(under && { path: under }) });
-      for (const c of r.candidates) if (!c.from_extension_pack) rules.add(c.path);
-      more = r.more && r.candidates.at(-1).size_on_disk >= SMALLEST;
-    }
+    const readRules = async () => {
+      for (let offset = 0, more = true; more; offset += 200) {
+        const r = await call("cleanup_candidates", { limit: 200, offset, ...(under && { path: under }) });
+        for (const c of r.candidates) if (!c.from_extension_pack) rules.add(c.path);
+        more = r.more && r.candidates.at(-1).size_on_disk >= SMALLEST;
+      }
+    };
+    const large = `size-on-disk:>=${SMALLEST}`;
+    const readCaches = async () => {
+      const all = await find(cacheQuery());
+      out.caches = all.filter((r) => r.size_on_disk >= SMALLEST).map((r) => ({ path: r.path, size: r.size_on_disk, cache: cacheAt(r.path) })).filter((r) => r.cache);
+      found(out);
+    };
+    const [outermost, marks, places] = await Promise.all([
+      search(find(`folder: <${FOLDERS}> ${large}`)),
+      // names too common to search for (`bin`): next to the files that say what they are
+      search(find(`<file:<${anyOf(FROM)}>>`)),
+      search(find(`folder:<${anyOf(REPOSITORY)}>|<file:wfn:.git>`)),
+      search(readRules()),
+      search(readCaches()),
+    ]);
+    repositories = places.map((g) => parentOf(g.path));
+    for (const g of places) if (g.kind !== "folder") links.set(parentOf(g.path), null);
+
     /** Whether a rule took a folder for its name alone: that it is called `build` says nothing about
      *  what lies in it. The top of the search may lie in such a folder itself. */
     const byName = (path) => {
@@ -147,36 +138,58 @@ export async function look({ tools, scan, under = null, signal, step = () => {} 
       return rule ? !byName(rule) : isOne(RULED, path);
     };
 
-    const search = async (inside) => {
-      const where = inside ? ` ${insideOf(inside)}` : "";
-      const all = await find(`folder: <${FOLDERS}>${where} size-on-disk:>=${SMALLEST}`, inside ?? under);
-      return all.filter((r) => r.kind === "folder");
-    };
     const seen = new Set();
+    let open = []; // what is none, or doubtful: projects may lie in it, a search gives the outermost only
     const consider = async (hit) => {
-      if (seen.has(hit.path)) return;
-      seen.add(hit.path);
-      if (isTaken(hit.path)) return;
-      say("check", done, ++total);
+      if (isTaken(hit.path)) return say("check", 1);
       const is = await recognise(hit.path, listFor(hit.path));
       const why = !is && Object.keys(UNSURE).find((n) => isSame(n, nameOf(hit.path), hit.path));
       if (is?.kind || why) items.set(hit.path, { path: hit.path, size: hit.size_on_disk, files: hit.files, notes: [], ...is, ...(why && { doubt: [UNSURE[why]] }) });
-      // projects may lie in what is none: a search gives the outermost folder only
-      if (!is?.kind || is.lacks) await each(await tried(() => search(hit.path), []), consider);
-      say("check", ++done, total);
+      if (is?.kind && !is.lacks) {
+        recognised.add(hit.path);
+        await place(items.get(hit.path));
+      } else open.push(hit.path);
+      say("check", 1);
     };
-    await each(await search(null), consider);
-    // names too common to search for (`bin`): next to the files that say what they are
-    const marks = await find(`<file:<${anyOf(FROM)}>>`);
-    await each(new Set(marks.map((m) => parentOf(m.path))), async (folder) => {
+    /** Looks at folders, those that others lie in first: what lies in a recognised one is part of it. */
+    const considerAll = async (hits) => {
+      let rest = hits.filter((h) => !lowerThan(h.path, recognised) && !seen.has(h.path) && seen.add(h.path));
+      say("check", 0, rest.length);
+      while (rest.length) {
+        const waiting = new Set(rest.map((h) => h.path));
+        const inner = rest.filter((h) => lowerThan(h.path, waiting));
+        await each(rest.filter((h) => !inner.includes(h)).sort((a, b) => b.size_on_disk - a.size_on_disk), consider);
+        rest = inner.filter((h) => !lowerThan(h.path, recognised));
+        say("check", inner.length - rest.length);
+      }
+    };
+
+    const beside = [];
+    const readMarks = () => each(new Set(marks.map((m) => parentOf(m.path))), async (folder) => {
       const next = await list(folder);
       const kinds = KINDS.filter((k) => k.from?.some((f) => holds(next, f, folder)));
-      const hits = [...next.values()].filter((i) => i.kind === "dir" && i.size_on_disk >= SMALLEST && kinds.some((k) => isOne(k.names, i.path)));
-      for (const h of hits) await consider(h);
+      beside.push(...[...next.values()].filter((i) => i.kind === "dir" && i.size_on_disk >= SMALLEST && kinds.some((k) => isOne(k.names, i.path))));
     });
+    // what may lie in one of those waits for them, the rest doesn't
+    const [soon, later] = [[], []];
+    for (const r of outermost) if (r.kind === "folder") ([...above(r.path)].some((p) => isOne(COMMON, p)) ? later : soon).push(r);
+    await Promise.all([considerAll(soon), readMarks()]);
+    await considerAll([...later, ...beside]);
+    while (open.length) {
+      const now = new Set(open.splice(0));
+      const inside = [];
+      for (const all = [...now]; all.length; ) {
+        const some = all.splice(0, TOGETHER);
+        inside.push(...(await tried(() => find(`folder: <${FOLDERS}> ${insideAny(some)} ${large}`), [])));
+      }
+      await considerAll(inside.filter((r) => r.kind === "folder" && lowerThan(r.path, now)));
+    }
+    // a doubtful folder with recognised ones in it only stands in their way
+    const holding = new Set([...recognised].flatMap((p) => [...above(p)]));
+    await each([...items.values()].filter((i) => !recognised.has(i.path) && !holding.has(i.path)), place);
   };
 
-  // -------------------------------------------------- 3, 4: whose they are, and where
+  // -------------------------------------------------- sort: whose they are, and where
 
   /** The nearest folder, from one on upwards, whose items pass a test. */
   const nearest = async (folder, test) => {
@@ -194,10 +207,13 @@ export async function look({ tools, scan, under = null, signal, step = () => {} 
     const at = await nearest(folder, (next, p) => holdsOne(files)(next, p) || p === top || !top);
     return !!at && holdsOne(files)(await list(at), at);
   };
-  const worktrees = new Set();
   /** "worktree", or "linked" when it may as well be a submodule: both have a file for `.git`, and only
    *  the main repository's list of worktrees tells them apart. */
-  const linkOf = async (folder) => {
+  const linkOf = (folder) => {
+    if (!links.get(folder)) links.set(folder, findLink(folder));
+    return links.get(folder);
+  };
+  const findLink = async (folder) => {
     const main = await nearest(folder, (at) => at.get(".git")?.kind === "dir");
     if (!main) return "worktree";
     const trees = (await list((await list(main)).get(".git").path)).get("worktrees");
@@ -208,7 +224,7 @@ export async function look({ tools, scan, under = null, signal, step = () => {} 
   };
 
   /** What else somebody has in a folder a tool made: a repository, or a project right below it. */
-  const guestIn = async ({ kind, path }, repositories) => {
+  const guestIn = async ({ kind, path }) => {
     // where the tool puts such things itself: only right below the folder, `js` further down is anybody's
     const own = (kind.fetched ?? []).map((n) => path + separator(path) + n);
     const isOwn = (at) => own.some((o) => at === o || isInside(at, o));
@@ -225,14 +241,14 @@ export async function look({ tools, scan, under = null, signal, step = () => {} 
   };
 
   /** Everything that speaks against a folder that was recognised. */
-  const doubtsOf = async (item, project, repositories) => {
+  const doubtsOf = async (item, project) => {
     const { kind, path, proof, lacks, extra, yours, partial, unseen } = item;
     const doubts = [];
     if (extra?.length) doubts.push([DOUBTS.extra, { names: extra }]);
     if (lacks) doubts.push([DOUBTS.lacks, { names: proof.beside }]);
     if (yours?.length) doubts.push([DOUBTS.yours, { names: yours }]);
     if (partial) doubts.push([DOUBTS.partial]);
-    const guest = await guestIn(item, repositories);
+    const guest = await guestIn(item);
     if (unseen || [...unread].some((u) => u === path || isInside(u, path))) doubts.push([DOUBTS.unseen]);
     if (guest) doubts.push(guest);
     if (kind.id === "venv" && !(await findsUpTo(parentOf(path), null, PYTHON_LISTS))) doubts.push([DOUBTS.list]);
@@ -259,54 +275,50 @@ export async function look({ tools, scan, under = null, signal, step = () => {} 
     return at ? { sync: at.synced_by ?? [], drive: at.drive ?? null, holds: at.holds_synced_folder_of ?? null } : null;
   };
 
-  const sort = async () => {
-    const places = await find(`folder:<${anyOf(REPOSITORY)}>|<file:wfn:.git>`);
-    const repositories = places.map((g) => parentOf(g.path));
-    await each(places.filter((g) => g.kind !== "folder").map((g) => parentOf(g.path)), async (p) => {
-      if ((await linkOf(p)) === "worktree") worktrees.add(p);
-    });
-    // the outermost of what was recognised; a doubtful folder with recognised ones in it only stands in
-    // their way
-    const all = [...items.values()];
-    const recognised = all.filter((i) => i.kind && !i.lacks);
-    const kept = all.filter((i) => !recognised.some((o) => isInside(i.path, o.path) || (!recognised.includes(i) && isInside(o.path, i.path))));
-
-    const projects = new Map();
-    await each(kept, async (item) => {
-      const { kind, path } = item;
-      const project = await projectOf(path);
-      if (!project && !kind?.alone) return; // somebody's folder that happens to be called `build`, say
-      const repository = project && (await repositoryOf(project));
-      if (kind) {
-        const [first, ...rest] = await doubtsOf(item, project, repositories);
-        if (first) item.doubt = first;
-        item.notes.push(...rest);
-        if (kind.id === "node" && !(await findsUpTo(project ?? parentOf(path), repository, LOCKS))) item.notes.push(["没有找到锁文件（package-lock.json、pnpm-lock.yaml 等）：重新装到的版本可能和现在不一样。"]);
-      }
-      item.place = await placeOf(path);
-      if (item.place?.holds) {
-        const synced = [DOUBTS.synced, { names: item.place.holds }];
-        if (item.doubt) item.notes.push(synced);
-        else item.doubt = synced;
-      }
-      if (item.doubt) return void out.unsure.push({ ...item, project });
-      // what is in no project stands for itself
-      const key = project ?? path;
-      if (!projects.has(key)) projects.set(key, { path: key, repository, alone: !project, name: nameIn(key, repository), items: [], size: 0, link: null });
-      const p = projects.get(key);
-      p.items.push(item);
-      p.size += item.size;
-    });
-    for (const p of projects.values()) {
-      p.items.sort((a, b) => b.size - a.size);
-      if (!p.alone && (await list(p.path)).get(".git")?.kind === "file") p.link = worktrees.has(p.path) ? "worktree" : "linked";
+  const projects = new Map();
+  /** Puts what was recognised, or is doubtful, where it belongs. */
+  const place = async (item) => {
+    say("sort", 0, 1);
+    const { kind, path } = item;
+    const project = await projectOf(path);
+    // (without a project: somebody's folder that happens to be called `build`, say)
+    if (project || kind?.alone) await placeIn(project, item);
+    say("sort", 1);
+  };
+  const placeIn = async (project, item) => {
+    const { kind, path } = item;
+    const repository = project && (await repositoryOf(project));
+    if (kind) {
+      const [first, ...rest] = await doubtsOf(item, project);
+      if (first) item.doubt = first;
+      item.notes.push(...rest);
+      if (kind.id === "node" && !(await findsUpTo(project ?? parentOf(path), repository, LOCKS))) item.notes.push(["没有找到锁文件（package-lock.json、pnpm-lock.yaml 等）：重新装到的版本可能和现在不一样。"]);
     }
-    out.projects = [...projects.values()];
-    const caches = (await find(cacheQuery())).filter((r) => r.size_on_disk >= SMALLEST);
-    out.caches = caches.map((r) => ({ path: r.path, size: r.size_on_disk, cache: cacheAt(r.path) })).filter((r) => r.cache);
+    item.place = await placeOf(path);
+    if (item.place?.holds) {
+      const synced = [DOUBTS.synced, { names: item.place.holds }];
+      if (item.doubt) item.notes.push(synced);
+      else item.doubt = synced;
+    }
+    if (item.doubt) {
+      out.unsure.push({ ...item, project });
+      return found(out);
+    }
+    // what is in no project stands for itself
+    const key = project ?? path;
+    const link = links.has(key) ? await linkOf(key) : null;
+    if (!projects.has(key)) {
+      projects.set(key, { path: key, repository, alone: !project, name: nameIn(key, repository), items: [], size: 0, link });
+      out.projects.push(projects.get(key));
+    }
+    const p = projects.get(key);
+    p.items.push(item);
+    p.items.sort((a, b) => b.size - a.size);
+    p.size += item.size;
+    found(out, p);
   };
 
-  // -------------------------------------------------- 5: when somebody last worked on it
+  // -------------------------------------------------- dates: when somebody last worked on it
 
   /** The file in a folder that was written last, leaving out what `without` finds: { at (ms), path }, or
    *  null when there is none. */
@@ -316,7 +328,8 @@ export async function look({ tools, scan, under = null, signal, step = () => {} 
     return Number.isNaN(at) ? null : { at, path: r.results[0].path };
   };
   /** Never a sign of work on a folder: what version control keeps, and other worktrees that lie in it. */
-  const apart = (folder) => [...wholeNames(REPOSITORY), ...[...worktrees].filter((w) => isInside(w, folder)).slice(0, 40).map(insideOf)];
+  const worktrees = [];
+  const apart = (folder) => [...wholeNames(REPOSITORY), ...worktrees.filter((w) => isInside(w, folder)).slice(0, 40).map(insideOf)];
   const lasts = new Map();
   /** What was written last anywhere in a folder, by whomever. */
   const last = (folder) => {
@@ -324,34 +337,37 @@ export async function look({ tools, scan, under = null, signal, step = () => {} 
     return lasts.get(folder);
   };
 
-  /** When a project's sources last changed (`changed`), when a tool last wrote what it made (`made`: only
-   *  when that was later), and when anything else in the repository around it was written, if that was later still (`around`). */
+  /** When a project's sources last changed (`changed`) and which file that was (`file`), when a tool last
+   *  wrote what it made (`made`: only when that was later), and when anything else in the repository around it
+   *  was written, if that was later still (`around`). */
   const datesOf = async (p) => {
-    const none = { changed: null, made: null, around: null, blind: false };
     const now = await last(p.path);
-    if (!now) return none;
+    if (!now) return NO_DATES;
     const there = p.repository && p.repository !== p.path ? await last(p.repository) : null;
     const around = there && !isInside(there.path, p.path) ? there.at : null; // (else it is one of the others)
     // something in it could not be read: what changed there is not known
     const blind = [...unread].some((u) => isInside(u, p.path) || (p.repository && isInside(u, p.repository)));
-    if (p.alone) return { ...none, changed: now.at, blind };
+    if (p.alone) return { ...NO_DATES, changed: now.at, file: now.path, blind };
     const made = [...items.values()].filter((i) => i.kind && isInside(i.path, p.path)).sort((a, b) => b.size - a.size).map((i) => i.path);
     const isMade = made.some((m) => isInside(now.path, m)) || way(now.path, p.path).split("/").some((n) => SPECIAL.includes(n));
-    if (!isMade) return { ...none, changed: now.at, around, blind };
+    if (!isMade) return { ...NO_DATES, changed: now.at, file: now.path, around, blind };
     // the newest of all is known: this one is only to say when the sources themselves changed
     const source = await newest(p.path, [...apart(p.path), ...namesFor(p.path), ...made.slice(0, 60).map(insideOf)]);
-    return { changed: source?.at ?? null, made: now.at, around, blind };
+    return { changed: source?.at ?? null, file: source?.path ?? null, made: now.at, around, blind };
   };
   /** Finds out the dates of every project, the largest first; `f` hears of each. Only dates change: call
    *  it once the list is shown. A project gets all of its dates or none. */
   out.dates = async (f) => {
-    let n = 0;
     const all = [...out.projects].sort((a, b) => b.size - a.size);
-    await whole(() => each(all, async (p) => {
-      Object.assign(p, await tried(() => datesOf(p), { changed: null, made: null, around: null, blind: false }));
-      say("dates", ++n, all.length);
-      f(p);
-    }));
+    say("dates", 0, all.length);
+    await whole(async () => {
+      await each(links.keys(), async (folder) => (await linkOf(folder)) === "worktree" && worktrees.push(folder));
+      await each(all, async (p) => {
+        Object.assign(p, await tried(() => datesOf(p), NO_DATES));
+        say("dates", 1);
+        f(p);
+      });
+    });
   };
 
   /** Runs a part; when it fails, the rest of what is under way stops with it. */
@@ -364,9 +380,11 @@ export async function look({ tools, scan, under = null, signal, step = () => {} 
     }
   };
   await whole(seek);
-  await whole(sort);
   return out;
 }
+
+/** Dates that aren't known. (Before anybody looked, a project has none of these.) */
+export const NO_DATES = { changed: null, file: null, made: null, around: null, blind: false };
 
 /** `app`, or `mono/apps/web` for a part of a repository. */
 const nameIn = (path, repository) => (repository && repository !== path ? `${nameOf(repository)}/${way(path, repository)}` : nameOf(path));

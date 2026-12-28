@@ -14,7 +14,10 @@ const WEB = "../../../plugins/spaceknife.dev-cleanup/web/core";
 const { look, lastWork, RULED, SMALLEST } = await import(`${WEB}/look.js`);
 const { DOUBTS, KINDS } = await import(`${WEB}/kinds.js`);
 const paths = await import(`${WEB}/paths.js`);
-const { choose, isIdle, byKind, NO_FILTER, DAY } = await import(`${WEB}/choose.js`);
+const { choose, isIdle, byKind, steady, NO_FILTER, DAY } = await import(`${WEB}/choose.js`);
+const { AGES, boxOf, byAge, dots } = await import(`${WEB}/figures.js`);
+const { aboutProjects } = await import(`${WEB}/about.js`);
+const { pythonIn, redoOf } = await import(`${WEB}/redo.js`);
 const { placeText } = await import(`${WEB}/words.js`);
 const { listAsCsv, cachesAsCsv } = await import(`${WEB}/csv.js`);
 const { setLanguage, t, ago, size } = await import(`${WEB}/i18n.js`);
@@ -171,6 +174,47 @@ test("由云盘同步的标出来；没有同步文件夹时只多问一次", { 
   assert.equal(placeText(null), null);
 });
 
+test("边找边出：大的在前，出来的不再撤回，也不会先认里面的再认外面的", async () => {
+  const heard = [];
+  let calls = 0;
+  let first = 0;
+  const counted = { call: (...a) => (calls++, tools.call(...a)) };
+  const steps = {};
+  const all = await look({ tools: counted, scan, step: (s) => (steps[s.what] = s), found: (out, p) => {
+    if (!p) return;
+    first ||= calls;
+    for (const i of p.items) if (!heard.includes(i.path)) heard.push(i.path);
+    assert.ok(out.projects.includes(p));
+  } });
+  assert.deepEqual([...heard].sort(), all.projects.flatMap((p) => p.items.map((i) => i.path)).sort(), "出来过的都还在，最后有的都出来过");
+  assert.ok(first < calls / 2, `第 ${first} 次调用后就出第一个，一共 ${calls} 次`);
+  for (const s of ["find", "check", "sort"]) assert.equal(steps[s].done, steps[s].total, `${s} 做完了`);
+  assert.equal(steps.find.total, 5);
+});
+
+test("详情：占多少、清单、锁文件、最大的几样；问得不多", async () => {
+  const about = aboutProjects({ tools, scan, out: result });
+  const of = (name) => about(project(name));
+  tools.calls.length = 0;
+  const web = await of("code/web-app");
+  assert.ok(tools.calls.length <= 8, `${tools.calls.length} 次`);
+  assert.equal(await of("code/web-app"), web, "问过的记住");
+  assert.deepEqual([web.control, web.lists, web.exact.map((x) => x.name)], [null, ["package.json"], ["package-lock.json"]]);
+  assert.equal(web.parts.made, project("code/web-app").size);
+  assert.equal(web.parts.doubtful, unsure("code/web-app/dist").size);
+  const modules = web.folders.get(join(disk, "code", "web-app", "node_modules"));
+  assert.deepEqual([modules.redo.tool, modules.redo.commands, modules.largest[0].name], ["npm", ["npm install"], "lib"]);
+  const a = await of("mono/packages/a");
+  assert.equal(a.control, "git");
+  const redo = [...a.folders.values()][0].redo;
+  assert.deepEqual([redo.commands, rel(redo.where)], [["pnpm install"], "mono"], "锁文件在仓库的根上：在那里运行");
+  assert.deepEqual((await of("code/net")).folders.get(join(disk, "code", "net", "bin")).targets, ["net9.0"]);
+  assert.equal((await of("code/rust-tool")).control, "git");
+  const bare = (await of("code/nolock")).folders.values().next().value;
+  assert.equal(bare.redo, null, "看不出用的是哪个包管理器：不猜");
+  assert.deepEqual([(await of("builds/cargo-out")).lists, (await of("builds/cargo-out")).control], [[], null]);
+});
+
 test("能停：停了以后不再发请求", async () => {
   const stop = new AbortController();
   let n = 0;
@@ -182,6 +226,29 @@ test("能停：停了以后不再发请求", async () => {
 });
 
 // -------------------------------------------------------------------- 不用扫描的
+
+test("命令：只写看得出来的；别人起的名字不平常就不写进命令", async () => {
+  const kind = (id) => KINDS.find((k) => k.id === id);
+  const redo = (id, path, project, files) => redoOf({ kind: kind(id), path }, project, {
+    up: [project],
+    has: async (at, name) => (files[at] ?? []).includes(name),
+    first: async (at, name) => (files[at] ?? []).find((f) => f === name || (name.includes("*") && f.startsWith(name.split("*")[0]))) ?? null,
+  });
+  const P = "C:\\src\\app";
+  assert.deepEqual((await redo("cmake", `${P}\\out\\x64`, P, { [P]: ["CMakeLists.txt"] })).commands, ["cmake -S . -B out/x64", "cmake --build out/x64"]);
+  for (const odd of ["a & calc", "$(calc)", "a;b", "-x", "é", "a\u202eb", "`x`", "a'b"]) {
+    assert.equal(await redo("cmake", `${P}\\${odd}`, P, { [P]: ["CMakeLists.txt"] }), null, odd);
+    assert.equal(await redo("venv", `${P}\\${odd}`, P, { [P]: ["requirements.txt"] }), null, odd);
+  }
+  assert.equal(await redo("venv", `${P}\\.venv`, P, { [P]: ["requirements & calc.txt"] }), null);
+  assert.deepEqual((await redo("venv", `${P}\\.venv`, P, { [P]: ["requirements-dev.txt", "requirements.txt"] })).commands, ["python -m venv .venv", ".venv\\Scripts\\python -m pip install -r requirements.txt"]);
+  assert.deepEqual((await redo("venv", "/home/lenny/app/.venv", "/home/lenny/app", { "/home/lenny/app": ["requirements.txt"] })).commands, ["python3 -m venv .venv", ".venv/bin/python -m pip install -r requirements.txt"]);
+  assert.equal((await redo("node", `${P}\\node_modules`, P, { [P]: ["package-lock.json"], [`${P}\\node_modules`]: [".modules.yaml"] })).tool, "pnpm", "里面的记录比锁文件准");
+  assert.deepEqual((await redo("rust", `${P}\\target`, P, { [P]: ["Cargo.toml"], [`${P}\\target`]: ["release/"] })).commands, ["cargo build --release"]);
+  assert.deepEqual((await redo("gradle", `${P}\\build`, P, { [P]: ["build.gradle", "gradlew.bat"] })).commands, [".\\gradlew build"]);
+  for (const id of ["web", "pycache", "tools", "unity", "vs"]) assert.equal(await redo(id, `${P}\\x`, P, {}), null, id);
+  assert.deepEqual(["a.cpython-312.pyc", "a.cpython-39.opt-1.pyc", "python3.11", "a.pyc", "python3"].map(pythonIn), ["3.12", "3.9", "3.11", null, null]);
+});
 
 test("规则认得的名字和内置规则一致", () => {
   const toml = readFileSync(join(import.meta.dirname, "../../../crates/sk-core/src/insights/builtin.toml"), "utf8");
@@ -206,6 +273,7 @@ test("路径：上级、相对、写进查询", () => {
   assert.equal(paths.parentOf("~\\a"), "~");
   assert.equal(paths.parentOf("~"), null);
   assert.equal(paths.insideOf("~\\app\\target"), "\\app\\target\\");
+  assert.equal(paths.insideAny(["C:\\a b", "~/c\"(x)"]), "regex:path:\"(?:C\\x{3a}\\x{5c}a\\x{20}b\\x{5c}|\\x{2f}c\\x{22}\\x{28}x\\x{29}\\x{2f})\"");
   assert.equal(paths.insideOf("G:\\app"), "G&#58:\\app\\");
   assert.equal(paths.insideOf("/a/b c"), "/a/b&#32:c/");
   assert.equal(paths.insideOf("~/we\\ird\n"), "/we&#92:ird&#10:/", "反斜杠在这里是名字的一部分");
@@ -238,6 +306,32 @@ test("筛选和排序；日期不知道的不算很久没动", () => {
   assert.deepEqual(list({ sort: "name" }), ["new", "old", "part", "soon", "what"]);
   assert.equal(isIdle(some()[3], 0), false);
   assert.deepEqual(byKind(some()[0].items).map(([k, n]) => [k.id, n]), [["node", 500], ["web", 50]]);
+});
+
+test("图上的一段、一个框就是一个筛选", () => {
+  const now = Date.now();
+  const all = choose(some(), NO_FILTER, now);
+  const names = (f) => choose(some(), { ...NO_FILTER, ...f }, now).map((c) => c.project.name);
+  const { columns, unknown } = byAge(all, now);
+  assert.deepEqual(columns.map((c) => c.n), [1, 0, 1, 0, 1, 0, 0]);
+  assert.equal(unknown, 2, "日期不知道的不在图上，数出来");
+  assert.deepEqual([columns[0].from, columns.at(-1).to, AGES.length], [0, Infinity, 8]);
+  for (const c of columns) assert.equal(names({ idle: c.from, until: c.to }).filter((n) => c.from || !["what", "soon"].includes(n)).length, c.n, `${c.from}`);
+  assert.deepEqual(names({ idle: 0, until: 7 }), ["new"], "只看最近的：日期不知道的不算");
+  assert.deepEqual(names({ size: 100, most: 300 }), ["old", "what", "part"]);
+  const figure = dots(all, now);
+  assert.equal(figure.dots.length, 3);
+  assert.deepEqual(boxOf(figure, [0, 1], [0, 1]), { idle: 0, until: Infinity, size: 0, most: Infinity }, "整张图：什么都不筛");
+  const old = figure.dots.find((d) => d.c.project.name === "old");
+  const box = boxOf(figure, [old.x - 0.02, old.x + 0.02], [0, 1]);
+  assert.deepEqual(names(box), ["old"], "框住哪个就是哪个");
+});
+
+test("还在找的时候，已经列出来的不动，新的按大小插进去", () => {
+  const [a, b, c, d] = ["a", "b", "c", "d"].map((name) => ({ name }));
+  const at = (project, size) => ({ project, size });
+  assert.deepEqual(steady([at(a, 9), at(c, 6), at(b, 5), at(d, 1)], [a, b]).map((x) => x.project.name), ["a", "c", "b", "d"]);
+  assert.deepEqual(steady([at(b, 9), at(a, 8)], [a, b]).map((x) => x.project.name), ["a", "b"], "后来变大的也不跳上去");
 });
 
 test("清单存成 CSV：引号、换行、会被当成公式的名字", () => {

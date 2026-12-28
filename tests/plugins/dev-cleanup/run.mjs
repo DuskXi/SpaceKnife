@@ -62,7 +62,7 @@ async function scanDisk(seconds = 30) {
 }
 /** 展开一个项目。 */
 const row = (name) => `[...document.querySelectorAll(".project")].find((e) => e.querySelector(".name").innerText === ${JSON.stringify(name)})`;
-const openProject = (name) => ui.eval(`(() => { const h = ${row(name)}.querySelector(".head"); if (h.getAttribute("aria-expanded") !== "true") h.click(); })()`);
+const openProject = (name) => ui.eval(`(() => { const h = ${row(name)}.querySelector(".head"); if (![h.getAttribute("aria-expanded"), h.getAttribute("aria-current")].includes("true")) h.click(); })()`);
 const rowText = (name) => ui.eval(`${row(name)}?.innerText ?? ""`);
 const foot = () => ui.text(".foot");
 /** 按「放进删除篮」，再在程序自己的框里答（docs/plugins.md 第 5.4 节）；返回框里写的。说过一次「不放」
@@ -253,7 +253,7 @@ const STEPS = {
     const csv = await until(() => existsSync(file) && readFileSync(file, "utf8"), "CSV 存下来了");
     check(csv.startsWith("\ufeff项目,") && csv.includes(under("code", "web-app", "node_modules")) && csv.split("\r\n").length > 15, `导出：${csv.split("\r\n").length - 2} 行`);
     await openProject("java");
-    await ui.eval(`[...${row("java")}.querySelectorAll(".path")].at(-1).setAttribute("data-c", "")`);
+    await ui.eval(`${row("java")}.querySelector(".folder .path").setAttribute("data-c", "")`);
     await ui.click("[data-c]");
     const at = await until(async () => (await ui.eval(`sk.context()`)).scan.selected?.length && ui.eval(`sk.context().then((c) => JSON.stringify(c.scan))`), "在视图里定位");
     check(at.includes("java"), `点路径在视图里定位：${at.slice(0, 200)}`);
@@ -312,6 +312,24 @@ const STEPS = {
     check((await names()).every((n) => ["cargo-out", "rust-tool", "feature", "sub"].includes(n)), "点左边的类别就筛选");
     await ui.eval(`document.querySelector(".side .options button[aria-pressed]").closest(".side").querySelector(".pick:last-child .options button").click()`);
     await shot("07c-整页");
+    // 图表：在图上拖一个框，只看框住的；再点一下空的地方，全部回来。都不会替人勾
+    check((await ui.eval(`document.querySelector(".detail h2")?.innerText`))?.length > 0 && (await ui.eval(`document.querySelectorAll(".charts .card").length`)) === 5, "右边是图表和一个项目的详情");
+    const before = (await names()).length;
+    await ui.eval(`document.querySelector(".plot").scrollIntoView({ block: "center" })`);
+    const area = JSON.parse(await ui.eval(`(() => { const r = document.querySelector(".plot .area").getBoundingClientRect(); return JSON.stringify([r.left, r.top, r.right, r.bottom]); })()`));
+    const mouse = (type, x, y) => ui.call("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+    const across = (part) => area[0] + (area[2] - area[0]) * part;
+    await mouse("mousePressed", across(0.5), area[1] + 4);
+    for (const x of [0.6, 0.8, 0.99]) await mouse("mouseMoved", across(x), area[3] - 4);
+    await mouse("mouseReleased", across(0.99), area[3] - 4);
+    const boxed = await until(async () => ((await names()).length < before ? names() : null), "只看框住的");
+    check(boxed.includes("old-app") && !boxed.includes("web-app") && (await foot()).includes("选了 1 项"), `在图上框住久没动的：${boxed.join("、")}；原来勾着的不变`);
+    await shot("07e-整页-框住");
+    await ui.eval(`document.querySelector(".off button").click()`);
+    await until(async () => (await names()).length === before, "去掉筛选");
+    await openProject("web-app");
+    await until(() => ui.eval(`document.querySelector(".detail").innerText.includes("npm install")`), "详情里有命令");
+    check((await ui.text(".detail")).includes("package-lock.json"), "详情：写着锁文件和重新生成的命令");
     await shot("07d-整页-窗口", app.main);
     // 点路径：切到扫描的标签，插件还在
     await openProject("net");
@@ -362,9 +380,9 @@ const STEPS = {
     await app.backend.call("plugin.command", { view, command: "folder" });
     await until(async () => (await ui.eval(`document.querySelector(".top select").value`)) === (at.folder ?? ""), "看当前文件夹");
     check(true, `命令「看当前文件夹」：${at.folder}`);
-    // 选中的是 java/target（在「导出和定位」里点过它的路径）
+    // 选中的是 net（在整页里点过它的路径）
     await app.backend.call("plugin.command", { view, command: "selected" });
-    await until(async () => (await ui.eval(`document.querySelector(".top select").value`)) === at.selected && ui.has("没有找到，或者都被筛掉了"), "只看选中的");
+    await until(async () => (await ui.eval(`document.querySelector(".top select").value`)) === at.selected && (await names()).join() === "net", "只看选中的");
     check(true, `命令「在这里找」：只看 ${at.selected}`);
     await app.backend.call("plugin.command", { view, command: "whole" });
     await until(async () => (await names()).length === 22, "看整个扫描");
@@ -407,10 +425,10 @@ const MANY = {
     await ui.click("再显示一些");
     check((await names()).length === 200, "再显示一些");
     await ui.click("重新查");
-    await until(() => ui.has("正在看旁边和里面有什么"), "又在查");
+    await until(async () => (await names()).length > 3, "又在查，先出来几个");
     await ui.click("停止");
     await until(() => ui.has("停下来了"), "停了", 2);
-    check(true, "查到一半能停");
+    check((await names()).length > 3, "查到一半能停，已经找到的还在");
   },
 };
 
@@ -425,6 +443,8 @@ try {
   problems.push(String(e.message));
   console.log(`✗ ${e.stack}`);
   if (ui) console.log(`  面板上写着：${(await ui.text().catch(() => "（看不到）")).slice(0, 1500)}`);
+  // 视图是不是被关掉了、为什么
+  if (app) console.log(`  插件视图的事件：${app.backend.events.filter((e) => e.method.startsWith("plugin.")).slice(-8).map((e) => `${e.method} ${JSON.stringify(e.params)}`.slice(0, 300)).join("\n    ")}`);
   if (ui) await shot("出错时");
   if (app?.main) await shot("出错时-主界面", app.main);
 } finally {

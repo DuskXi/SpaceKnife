@@ -226,6 +226,13 @@ export const ALONE = {
   venv: "它不在任何项目里：可能是某个装好的工具的环境，pipx、uv tool 就是这样装的。",
 };
 
+/** Kinds of the same tools, in the order the charts have them; each has a colour (style.css, `--of-…`). */
+export const FAMILIES = {
+  js: ["node", "web", "nitro"], rust: ["rust"], python: ["venv", "tox", "pycache"], native: ["cmake", "zig"],
+  jvm: ["jvm", "gradle", "gradle-cache"], dotnet: ["dotnet", "vs"], game: ["unity", "unreal", "unreal-ddc"],
+  other: ["vendor", "pods", "swift", "dart", "dart-tool", "tools"],
+};
+
 export const NEEDS = { download: "要重新下载", compile: "要重新编译", import: "要重新导入", nothing: "工具会自己重建", settings: "里面有个人设置" };
 
 /** What version control keeps in a folder. `.git` is a file in a worktree or a submodule. */

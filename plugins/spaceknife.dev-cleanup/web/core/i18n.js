@@ -7,10 +7,11 @@ let english = false;
 export const setLanguage = (tag) => (english = !/^zh\b/i.test(tag ?? ""));
 const locale = () => (english ? "en" : "zh-CN");
 
+export const count = (n) => n.toLocaleString(locale());
 export function t(text, values = {}) {
   let out = english ? (en[text] ?? text) : text;
   if (Array.isArray(out)) out = out[values.n === 1 ? 0 : 1];
-  return out.replace(/\{(\w+)\}/g, (all, k) => (k in values ? String(typeof values[k] === "number" ? values[k].toLocaleString(locale()) : values[k]) : all));
+  return out.replace(/\{(\w+)\}/g, (all, k) => (k in values ? String(typeof values[k] === "number" ? count(values[k]) : values[k]) : all));
 }
 
 /** "1.5 GB", "48 GB", "1 GB" */

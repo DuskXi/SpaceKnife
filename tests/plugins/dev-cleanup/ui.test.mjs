@@ -105,6 +105,76 @@ test("看的那个扫描关掉了，只剩另一个：重新查时看整个新�
   await tools.call("close_scan", { scan_id: here.scan_id });
 });
 
+const listed = (page) => page.eval(`[...document.querySelectorAll(".project .name")].map((e) => e.innerText)`);
+const ticked = (page) => page.eval(`document.querySelectorAll("input:checked").length`);
+
+test("宽的时候：图表和详情在右边，点了只是看和筛，不替人勾", { skip }, async () => {
+  const page = await start({ size: "1900,1000" });
+  await page.ready();
+  assert.equal(await text(page, ".detail h2"), (await listed(page))[0], "没有点过：写第一个的详情");
+  assert.equal(await page.eval(`document.querySelectorAll(".charts .card").length`), 5);
+  assert.match(await text(page, ".of-kinds .legend"), /node_modules\s+2\.3 MB\s+100%/);
+  await page.until(`document.querySelector(".detail").innerText.includes("用的是 Yarn")`);
+  assert.match(await text(page, ".detail"), /源码上次改动[^]*版本库[^]*没有看到[^]*package\.json[^]*yarn\.lock[^]*看到 yarn\.lock，用的是 Yarn/);
+  // 点最大的几个里的一条、点列表里的一行：换详情
+  const [first, second] = await listed(page);
+  await page.eval(`[...document.querySelectorAll(".bars button")].find((b) => b.innerText.startsWith(${JSON.stringify(second)})).click()`);
+  assert.equal(await text(page, ".detail h2"), second);
+  await page.eval(`document.querySelector(".project .head").click()`);
+  assert.equal(await text(page, ".detail h2"), first);
+  assert.equal(await page.eval(`document.querySelector(".project .inside").hidden`), true, "旁边有了，行里不再展开");
+  // 点「1 周内」那一柱，再点一次取消；上面写着筛了什么
+  await page.eval(`document.querySelector(".columns button:not(:disabled)").click()`);
+  assert.match(await text(page, ".off"), /不到 1 周没动/);
+  assert.equal((await listed(page)).length, 2);
+  await page.eval(`document.querySelector('.columns button[aria-pressed="true"]').click()`);
+  assert.equal(await page.eval(`!!document.querySelector(".off")?.innerText`), false);
+  assert.equal(await ticked(page), 0, "看了半天，什么都没有勾");
+  assert.match(await text(page, ".of-room"), /^列出来的占多少/);
+  await page.eval(`document.querySelector(".detail [data-path]").click()`);
+  assert.match(await text(page, ".of-room"), /^勾着的占多少\s+1\.1 MB/, "勾选时跟着变");
+  assert.equal(await page.eval(`document.querySelectorAll(".dot.ticked").length`), 1);
+  assert.match(await text(page, ".foot"), /选了 1 项/);
+  assert.deepEqual(page.errors, []);
+});
+
+test("窄的时候：图表收在列表上面，详情在行里展开", { skip }, async () => {
+  const page = await open();
+  assert.equal(await page.eval(`getComputedStyle(document.querySelector(".beside")).display`), "none");
+  assert.equal(await page.eval(`document.querySelector(".fold").open`), false);
+  await page.eval(`document.querySelector(".fold > summary").click()`);
+  await page.eval(`document.querySelector(".fold .bars button").click()`);
+  assert.equal(await page.eval(`document.querySelector(".project .head").getAttribute("aria-expanded")`), "true");
+  const box = () => page.eval(`document.querySelector(".project .inside [data-path]").getBoundingClientRect().top - document.querySelector(".project .inside").getBoundingClientRect().top`);
+  const before = await box();
+  await page.until(`document.querySelector(".project .inside").innerText.includes("用的是 Yarn")`);
+  assert.equal(await box(), before, "后到的内容不能把勾选框顶开");
+  assert.deepEqual(page.errors, []);
+});
+
+test("边找边看：先有骨架和进度，找到的能勾，停下以后都还在", { skip }, async () => {
+  let halt = null; // 第二个项目的那次查询，等着
+  const page = await start({ change: async (name, args, go) => {
+    if (name === "list_children" && args.path.endsWith("cloud\\notes".replaceAll("\\", join("a", "b")[1]))) await new Promise((r) => (halt = r));
+    return go();
+  } });
+  await page.until(`document.querySelectorAll(".project").length === 1`);
+  assert.equal(await page.eval(`document.querySelectorAll(".rows .skeleton").length`), 2, "后面还有，用骨架说明");
+  assert.match(await text(page, ".steps"), /找文件夹\s*5 \/ 5[^]*核对旁证\s*1 \/ 2/);
+  await page.until(`/1 个项目\\s+1 个文件夹\\s+1\\.1 MB/.test(document.querySelector(".found").innerText)`);
+  await tickAll(page);
+  assert.match(await text(page, ".foot"), /选了 1 项/);
+  assert.equal(await page.press("停止"), true);
+  await page.until(`document.body.innerText.includes("停下来了")`);
+  halt();
+  await page.ready();
+  assert.deepEqual(await listed(page), ["app"]);
+  assert.match(await text(page, ".foot"), /选了 1 项/, "停下以后勾还在");
+  assert.match(await text(page, ".list"), /没有查完：可能还有别的没有列出来/);
+  assert.equal(await page.eval(`document.querySelectorAll(".skeleton").length + !document.querySelector(".steps").hidden`), 0);
+  assert.deepEqual(page.errors, []);
+});
+
 test("由云盘同步的：行上有标记，下面写明几项别处也会删", { skip: skip || (process.platform === "darwin" && "macOS 上造不出来") }, async () => {
   const page = await open();
   assert.deepEqual(await page.eval(`[...document.querySelectorAll(".project")].map((r) => r.querySelector(".name").innerText + (r.innerText.includes("由 Nextcloud 同步") ? "：同步" : "")).sort()`), ["app", "notes：同步"]);

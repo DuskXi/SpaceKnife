@@ -17,9 +17,10 @@ export const findBrowser = () =>
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** @param o `tools`：startTools()；`scan`：现在打开的扫描；`change(name, args, answer)`：改动某次答复；
- *  `look`：用户正在看哪里，`{ folder, selected }`，null 是没有在看扫描；`command`：打开它的命令
+ *  `look`：用户正在看哪里，`{ folder, selected }`，null 是没有在看扫描；`command`：打开它的命令；
+ *  `size`：窗口多大
  *  @returns 页面：`eval`、`until`、`basket`、`saved`、`context` */
-export async function openPage({ tools, scan, home, language = "zh-CN", look = {}, command = null, change = async (_n, _a, answer) => answer() }) {
+export async function openPage({ tools, scan, home, language = "zh-CN", look = {}, command = null, size = "1000,900", change = async (_n, _a, answer) => answer() }) {
   const site = http.createServer((q, a) => {
     const path = new URL(q.url, "http://x").pathname;
     const file = path.startsWith("/_sk/") ? join(SDK, path.slice(5)) : join(WEB, path === "/" ? "index.html" : path);
@@ -30,7 +31,7 @@ export async function openPage({ tools, scan, home, language = "zh-CN", look = {
   const profile = join(home, "browser");
   rmSync(profile, { recursive: true, force: true });
   mkdirSync(profile, { recursive: true });
-  const browser = spawn(findBrowser(), ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--window-size=1000,900", "about:blank"], { stdio: "ignore" });
+  const browser = spawn(findBrowser(), ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "--disable-background-networking", "--disable-component-update", "--disable-sync", `--window-size=${size}`, "about:blank"], { stdio: "ignore" });
   const gone = new Promise((r) => browser.once("exit", r));
   const portFile = join(profile, "DevToolsActivePort");
   for (let i = 0; !existsSync(portFile) && i < 200; i++) await sleep(50);
