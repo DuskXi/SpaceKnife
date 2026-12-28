@@ -42,22 +42,38 @@ export default defineComponent({
     const level = ref(props.cut);
     /** the filter box gives way too (styles/app.css): before a place loses its parts it doesn't */
     const squeezed = ref(false);
+    /** at step 1: the parts before the last one that are still there */
+    const keep = ref(0);
     let busy = false;
     /** Step by step until it fits; what it takes is what is measured, so from the whole every time. */
     async function measure(): Promise<void> {
       if (!props.fit || busy) return;
       busy = true;
-      const steps = [0, 1, 2, 3].map((n) => ({ n, all: false })).concat([3, 4, 5, 6].map((n) => ({ n, all: true })));
-      for (const { n, all } of steps.filter((s) => s.n >= props.cut)) {
+      const step = (n: number, all = false, kept = 0) => ({ n, all, kept });
+      // the parts in between go one by one from the front (not in a list of paths with places in them,
+      // which are measured by the dozen)
+      const one = crumbs || !props.spans.length ? Array.from({ length: Math.max(0, props.parts.length - 3) }, (_, i) => step(1, false, props.parts.length - 3 - i)) : [];
+      const steps = [step(0), ...one, step(1), step(2), step(3), ...[3, 4, 5, 6].map((n) => step(n, true))];
+      for (const { n, all, kept } of steps.filter((s) => s.n >= props.cut)) {
         level.value = n;
+        keep.value = kept;
         squeezed.value = all;
         await nextTick();
         const el = box.value;
         if (!el) break;
-        if (n === props.cut) el.dataset.fitWidth = String(el.scrollWidth); // all of it, for the toolbar (lib/toolbarFit.ts)
-        if (el.scrollWidth <= el.clientWidth) break;
+        if (n === props.cut && n === 0) el.dataset.fitWidth = String(el.scrollWidth); // all of it, for the toolbar (lib/toolbarFit.ts)
+        if (fits(el)) break;
       }
       busy = false;
+    }
+    /** To the fraction of a pixel: a path that is half a pixel too long loses its last letters to
+     * the 「…」, and scrollWidth doesn't tell. */
+    function fits(el: HTMLElement): boolean {
+      if (el.scrollWidth > el.clientWidth) return false;
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const room = el.getBoundingClientRect().right - parseFloat(getComputedStyle(el).paddingRight || "0");
+      return range.getBoundingClientRect().right <= room + 0.05;
     }
     let ro: ResizeObserver | null = null;
     const crumbs = props.look === "crumbs";
@@ -105,7 +121,7 @@ export default defineComponent({
           ]),
         ];
       });
-    return () => h(crumbs ? "nav" : "span", { ref: box, class: crumbs ? ["crumbs", "kp-crumbs", { tight: level.value >= CUTS, squeezed: squeezed.value }] : ["kp-path", "mono", { one: props.fit, marked: props.spans.length > 0 }] }, [...draw(piecesOf(props.parts.length, props.spans, level.value)), slots.default?.()]);
+    return () => h(crumbs ? "nav" : "span", { ref: box, class: crumbs ? ["crumbs", "kp-crumbs", { tight: level.value >= CUTS, squeezed: squeezed.value }] : ["kp-path", "mono", { one: props.fit, marked: props.spans.length > 0 }] }, [...draw(piecesOf(props.parts.length, props.spans, level.value, keep.value)), slots.default?.()]);
   },
 });
 </script>

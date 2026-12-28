@@ -5,9 +5,17 @@ import type { FilterVocab, SettingsState } from "@/protocol/generated";
 import { type AppState, get, resetState, set } from "@/state/store";
 import { encodeFrame, TREEMAP_ROWS } from "@/visual/testing/fixtures";
 
-const updateSettings = vi.fn((_p: object) => Promise.resolve());
+/** Saves arrive after a while: every one brings the settings as they were then. */
+const saves: (() => void)[] = [];
+const updateSettings = vi.fn((p: Record<string, string>) => new Promise<void>((done) => saves.push(() => (set({ settings: { values: { ...get().settings!.values, ...p } } as unknown as SettingsState }), done()))));
+const saveAll = async () => {
+  while (saves.length) {
+    saves.shift()!();
+    await new Promise((r) => setTimeout(r, 0));
+  }
+};
 const setViewSettings = vi.fn((_v: string, _p: object) => Promise.resolve());
-vi.mock("@/state/actions", async (orig) => ({ ...(await orig<typeof import("@/state/actions")>()), updateSettings: (p: object) => updateSettings(p), setViewSettings: (v: string, p: object) => setViewSettings(v, p) }));
+vi.mock("@/state/actions", async (orig) => ({ ...(await orig<typeof import("@/state/actions")>()), updateSettings: (p: Record<string, string>) => updateSettings(p), setViewSettings: (v: string, p: object) => setViewSettings(v, p) }));
 const { classLevel, cycleClassLevel, forgetColors, lookOnlyAt, shadesFor, stepClassLevel } = await import("./classLevel");
 
 const tree = testTree(7);
@@ -17,7 +25,8 @@ const frame = () => {
   return { ...f, kinds: { top: of(0), mid: of(0), detail: of(0), midShare: of(100), detailShare: of(100) } } as typeof f;
 };
 
-beforeEach(() => {
+beforeEach(async () => {
+  await saveAll();
   resetState();
   forgetColors();
   updateSettings.mockClear();
@@ -36,6 +45,22 @@ describe("the class level", () => {
     cycleClassLevel("v1", { color_mode: "class" });
     expect(classLevel()).toBe("coarse");
     expect(setViewSettings).not.toHaveBeenCalled();
+  });
+
+  it("doesn't go back to a step on the way when the settings come back late", async () => {
+    stepClassLevel(1);
+    stepClassLevel(1, true);
+    stepClassLevel(1, true); // medium → fine → coarse → medium
+    stepClassLevel(1);
+    expect(classLevel()).toBe("fine");
+    saves.shift()!(); // the first save arrives
+    await new Promise((r) => setTimeout(r, 0));
+    expect(classLevel()).toBe("fine");
+    stepClassLevel(1, true);
+    await saveAll();
+    expect(classLevel()).toBe("coarse");
+    expect(get().settings!.values["appearance.class_level"]).toBe("coarse");
+    expect(get().levelAsked).toBe(null);
   });
 
   it("puts the colours by class on first", () => {

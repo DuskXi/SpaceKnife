@@ -77,6 +77,10 @@ describe("the class totals", () => {
 
   it("filter by the class, the group or the kind that is clicked", async () => {
     const w = stats();
+    await w.findAll(".cstat-row")[1]!.trigger("click"); // a backend whose filters don't know it
+    expect(filterByClass).not.toHaveBeenCalled();
+    set({ vocab: { classes: [], kinds: [{ id: "code/source" }] } as unknown as FilterVocab });
+    await nextTick();
     await w.findAll(".cstat-row")[1]!.trigger("click");
     expect(filterByClass).toHaveBeenLastCalledWith("v1", "code/source");
     await w.findAll(".cstat-row")[0]!.trigger("click");
@@ -91,6 +95,7 @@ describe("the class totals", () => {
 
   it("light their class, group or kind in the picture, only in this folder", async () => {
     vi.useFakeTimers();
+    set({ vocab: { classes: [], kinds: [{ id: "code/source" }] } as unknown as FilterVocab });
     call.mockClear();
     call.mockImplementation(async () => ({ generation: 1, nodes: [3], inside: [], levels: 4, outside: 0, missing: 0, total: 1, seen: 1 }));
     const w = stats();

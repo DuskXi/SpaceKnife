@@ -538,7 +538,7 @@ button.pane-crumb:hover { background: var(--sk-color-bg-hover); color: var(--sk-
 .class-slider { display: flex; flex-direction: column; gap: 4px; }
 .class-slider input { width: 100%; height: 18px; margin: 0; accent-color: var(--sk-color-accent-default); cursor: pointer; }
 .class-slider-names { display: flex; justify-content: space-between; font-size: 11px; line-height: 15px; color: var(--sk-color-text-tertiary); }
-.class-slider-names > span { flex: 1 1 0; cursor: pointer; white-space: nowrap; }
+.class-slider-names > span { flex: 1 1 0; min-width: 0; cursor: pointer; text-wrap: balance; }
 .class-slider-names > :nth-child(2) { text-align: center; }
 .class-slider-names > :nth-child(3) { text-align: right; }
 .class-slider-names b { margin-right: 3px; font-size: 12px; font-weight: 500; color: var(--sk-color-text-secondary); }

@@ -17,6 +17,7 @@ vi.mock("@/state/actions", async (orig) => ({
   ...(await orig<typeof import("@/state/actions")>()),
   openSettingsTab: (page?: string) => openSettingsTab(page),
   setViewSettings: (view: string, patch: object) => setViewSettings(view, patch),
+  updateSettings: async (values: object) => set((s) => ({ settings: { ...s.settings!, values: { ...s.settings!.values, ...values } } })),
 }));
 
 const { default: ColorModes } = await import("./ColorModes.vue");

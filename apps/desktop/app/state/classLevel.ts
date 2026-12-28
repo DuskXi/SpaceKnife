@@ -14,16 +14,25 @@ import type { VisualFrame } from "@/visual/types";
 export const LEVEL_KEY = "appearance.class_level";
 
 export function classLevel(s: AppState = get()): ClassLevel {
-  const v = setting<string>(s, LEVEL_KEY, "medium") as ClassLevel;
+  const v = (s.levelAsked ?? setting<string>(s, LEVEL_KEY, "medium")) as ClassLevel;
   return CLASS_LEVELS.includes(v) ? v : "medium";
 }
 
-/** Set at once and saved; the settings that come back say the same. */
+let saving = false;
+/** Set at once and saved one after the other, the last one only: what the settings say of an earlier
+ * step on the way (they come back after each save) doesn't set the slider back. */
 export function setClassLevel(level: ClassLevel): void {
-  const s = get().settings;
-  if (!s || classLevel() === level) return;
-  set({ settings: { ...s, values: { ...s.values, [LEVEL_KEY]: level } } });
-  void updateSettings({ [LEVEL_KEY]: level });
+  if (!get().settings || classLevel() === level) return;
+  set({ levelAsked: level });
+  if (!saving) void save();
+}
+async function save(): Promise<void> {
+  saving = true;
+  for (let to = get().levelAsked; to; to = get().levelAsked) {
+    await updateSettings({ [LEVEL_KEY]: to });
+    if (get().levelAsked === to) set({ levelAsked: null });
+  }
+  saving = false;
 }
 
 /** One finer or coarser; `round`: from the finest back to the coarsest (Shift+C). */
