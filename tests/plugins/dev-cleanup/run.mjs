@@ -58,6 +58,19 @@ const row = (name) => `[...document.querySelectorAll(".project")].find((e) => e.
 const openProject = (name) => ui.eval(`(() => { const h = ${row(name)}.querySelector(".head"); if (h.getAttribute("aria-expanded") !== "true") h.click(); })()`);
 const rowText = (name) => ui.eval(`${row(name)}?.innerText ?? ""`);
 const foot = () => ui.text(".foot");
+/** 按「放进删除篮」，再在程序自己的框里答（docs/plugins.md 第 5.4 节）；返回框里写的。说过一次「不放」
+ *  以后，或者一分钟里问得多了，不弹对话框，先是面板上面的一条，点开才是。 */
+async function put(yes = true) {
+  await ui.click("放进删除篮");
+  const text = await until(() => app.main.eval(`(() => {
+    const box = document.querySelector(".plugin-question");
+    if (!box) document.querySelector(".plugin-notice-bar .ghost")?.click();
+    return box?.querySelector(".primary:not(:disabled)") && box.innerText;
+  })()`), "程序的询问");
+  await shot(yes ? "05b-程序的询问" : "05a-程序的询问", app.main);
+  await app.main.eval(`document.querySelector(".plugin-question ${yes ? ".primary" : ".ghost"}").click()`);
+  return text;
+}
 const set = (label, value) => ui.eval(`(() => { const s = [...document.querySelectorAll(".pick")].find((e) => e.firstChild.textContent === ${JSON.stringify(label)}).querySelector("select"); s.value = ${JSON.stringify(value)}; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
 /** 一项的勾选框锁着，并写着已经在删除篮里。 */
 const locked = async (name, ...path) => {
@@ -133,13 +146,21 @@ const STEPS = {
 
   async 放进删除篮() {
     check((await basket()).length === 0, "之前删除篮是空的");
+    // 先答一次「不放」，用另外一项：说过不放的，5 分钟内再要，程序不问就拒绝
+    await openProject("java");
+    await ui.click(`[data-path=${JSON.stringify(under("code", "java", "target"))}]`);
+    await put(false);
+    await until(() => ui.has("一项也没有放"), "说没有放");
+    check((await basket()).length === 0 && (await foot()).includes("选了 1 项") && !(await foot()).includes("等你回答"), "答「不放」：一项没进去，勾着的还在，按钮又能按了");
+    await ui.click("全部不选");
     await openProject("rust-tool");
     await ui.click(`[data-path=${JSON.stringify(under("code", "rust-tool", "target"))}]`);
     await openProject("web-app");
     await ui.click(`[data-path=${JSON.stringify(under("code", "web-app", "node_modules"))}]`);
     check(/选了 2 项/.test(await foot()), `合计跟着勾选变：${(await foot()).split("\n")[0]}`);
     check(await ui.eval(`${row("web-app")}.querySelector("[data-all]").indeterminate`), "项目的框：选了一部分");
-    await ui.click("放进删除篮");
+    const asked = await put();
+    check(["rust-tool\\target", "web-app\\node_modules", "放进去还不会删除"].every((x) => asked.includes(x)), "程序只问一次，两项都写着");
     const items = await until(async () => ((await basket()).length === 2 ? basket() : null), "删除篮里有 2 项");
     check(items.every((i) => i.plugin === ID), "标着是这个插件放的");
     await until(() => ui.has("放进删除篮 2 项"), "面板上说放进了几项");
@@ -160,7 +181,7 @@ const STEPS = {
     check(left.length === 1 && left[0].path.endsWith("target") && left[0].path.includes("java"), "取出的是这里放的全部，用户自己放的还在");
     check(!(await foot()).includes("从这里放进去的"), "取出以后不再写");
     await ui.click(`[data-path=${JSON.stringify(under("code", "rust-tool", "target"))}]`);
-    await ui.click("放进删除篮");
+    await put();
     await until(async () => (await basket()).length === 2, "取出来的可以再放");
     check(true, "取出来的可以再勾、再放");
   },
@@ -173,6 +194,8 @@ const STEPS = {
     await openProject("old-app");
     await ui.click(`[data-path=${JSON.stringify(under("code", "old-app", "node_modules"))}]`);
     await app.backend.call("basket.add", { scan_id, nodes: [await node("code", "old-app")] });
+    // 用户在插件页关掉了询问：直接放，不弹框
+    await app.backend.call("plugin.ask_basket", { id: ID, ask: false });
     await ui.click("放进删除篮");
     await until(() => ui.has("放进删除篮 0 项"), "说放进了几项");
     check(await ui.has("另有 1 项已经在删除篮里了"), "上级已经由用户放进去：说清楚这次没有新放的");

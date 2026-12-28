@@ -24,6 +24,7 @@ let tab = "projects";
 let filter = { ...NO_FILTER };
 let shown = ROWS;
 let basket = []; // { path, mine } of what is in it
+let asking = false; // whether the program is asking the user before it puts something there
 let notes = () => []; // what to know about the result, below it
 const selected = new Set();
 
@@ -169,7 +170,7 @@ function drawSelection() {
       hidden > 0 && h("p", { class: "quiet" }, t("其中 {n} 项现在看不见：在另一栏、被筛掉了，或者还没有显示出来", { n: hidden })),
       many ? h("p", { class: "warn" }, t("一个插件最多往删除篮里放 {n} 项，已经放了 {mine} 项。", { n: MOST_IN_BASKET, mine })) : h("p", { class: "quiet" }, t("放进去还不会删。去删除篮里看一遍，由你决定删不删。")),
       mine > 0 && h("p", { class: "quiet" }, t("删除篮里有 {n} 项是从这里放进去的", { n: mine }), h("button", { type: "button", class: "link", onclick: takeOut }, t("全部取出")))),
-    h("button", { type: "button", class: "primary", disabled: !now.length, onclick: () => stage(now) }, icon("basket"), many && room ? t("先放最大的 {n} 项", { n: room }) : t("放进删除篮")));
+    h("button", { type: "button", class: "primary", disabled: !now.length || asking, onclick: () => stage(now) }, icon("basket"), asking ? t("等你回答…") : many && room ? t("先放最大的 {n} 项", { n: room }) : t("放进删除篮")));
 }
 
 // ------------------------------------------------------------------ what it does
@@ -274,7 +275,12 @@ async function takeOut() {
   }
 }
 
+/** The program asks the user first, all of it at once (docs/plugins.md, section 5.4): the page only says
+ *  where to look, and waits as long as they take. */
 async function stage(items) {
+  asking = true;
+  drawSelection();
+  say(t("程序在问你要不要放：看它的对话框，或者面板最上面的那一条。"));
   try {
     const r = await sk.tools.call("stage_for_deletion", { scan_id: scan.scan_id, paths: items.map((i) => i.path) });
     if (r.basket) basket = r.basket.items;
@@ -287,7 +293,15 @@ async function stage(items) {
       why.length > 0 && h("details", { open: true }, h("summary", null, t("{n} 项没有放进去", { n: why.length })), h("ul", null, why.map(([path, reason]) => h("li", null, h("code", null, visible(path)), ` ${reason}`)))),
     );
   } catch (e) {
-    say(e.code === "PERMISSION_DENIED" ? t("没有往删除篮里放东西的权限：在设置的「插件」页里打开它。") : t("没有放进去：{why}", { why: e.message }));
+    const texts = {
+      PERMISSION_DENIED: "没有往删除篮里放东西的权限：在设置的「插件」页里打开它。",
+      DECLINED: "一项也没有放：你选了「不放」，或者没有回答。勾着的都还在。",
+      BUSY: "程序正在问你别的，答完再放。",
+    };
+    say(texts[e.code] ? t(texts[e.code]) : t("没有放进去：{why}", { why: e.message }));
+  } finally {
+    asking = false;
+    drawSelection();
   }
 }
 
