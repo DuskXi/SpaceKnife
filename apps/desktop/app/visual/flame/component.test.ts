@@ -8,7 +8,7 @@ import type { GlRenderer, Picture } from "@/treemap/gl";
 
 import { componentFor, registerVisual, visualCapabilities } from "../registry";
 import { rectScene } from "../testing/fixtures";
-import { HIT_NONE, HIT_ROOT, type PaintSettings, type VisualContext, VISUAL_API } from "../types";
+import { type PaintSettings, type VisualContext, VISUAL_API } from "../types";
 import { flameComponent } from "./component";
 import { flameGeometry } from "./geometry";
 import { zoomXform } from "./paint";
@@ -115,7 +115,7 @@ describe("flameComponent", () => {
     expect(keys).toEqual(["rect"]);
   });
 
-  it("uploads the picture and the overlay for a frame, then only the overlay for a hover", () => {
+  it("uploads the picture and the selection for a frame, and nothing for a hover", () => {
     const { instance, uploads } = setup();
     const { frame: f } = rectScene({ layout: "flame.v1" });
     instance.setFrame(f, settings());
@@ -125,29 +125,16 @@ describe("flameComponent", () => {
     ]);
     const main = uploads[0]!.picture;
     const over = uploads[1]!.picture;
-    instance.setHover(f.rowOf(6));
-    expect(uploads).toHaveLength(3);
-    expect(uploads[2]!.picture).toBe(over);
-    expect(uploads[2]!.reused).toBe(true);
-    instance.setHover(f.rowOf(6)); // the same row: nothing to do
-    expect(uploads).toHaveLength(3);
+    // what shows a hovered row lies over the picture: nothing is uploaded or drawn for it
+    expect(instance.hover(f.rowOf(6)).under.map((x) => x.key)).toContain("line");
+    expect(uploads).toHaveLength(2);
     // a new frame reuses both pictures
     instance.setFrame(rectScene({ layout: "flame.v1", info: { seq: 2 } }).frame, settings({ selectionShadow: false }));
-    expect(uploads.slice(3).map((u) => [u.picture, u.reused])).toEqual([
+    expect(uploads.slice(2).map((u) => [u.picture, u.reused])).toEqual([
       [main, true],
       [over, true],
     ]);
-    expect(uploads[4]!.count).toBe(2); // hover dropped with the old frame's rows; the rings stay
-  });
-
-  it("keeps the hover across a repaint of the same frame", () => {
-    const { instance, uploads } = setup();
-    const { frame: f } = rectScene({ layout: "flame.v1", info: { selected_row: null } });
-    instance.setFrame(f, settings());
-    instance.setHover(HIT_ROOT);
-    expect(uploads.at(-1)!.count).toBe(1);
-    instance.setFrame(f, settings({ colorMode: "class" }));
-    expect(uploads.at(-1)!.count).toBe(1);
+    expect(uploads[3]!.count).toBe(2); // the rings
   });
 
   it("draws both pictures and the labels, under the zoom transform while zooming", () => {
@@ -211,6 +198,6 @@ describe("flameComponent", () => {
     expect(disposed).not.toContain(over);
     expect(instance.draw({ now: 0, alpha: 1, zoom: null })).toBe(false);
     expect(draws).toHaveLength(2);
-    instance.setHover(HIT_NONE); // harmless after dispose
+    expect(instance.hover(0)).toEqual({ under: [], over: [] }); // harmless after dispose
   });
 });

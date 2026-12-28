@@ -179,3 +179,29 @@ export function glowOf(b: GlowBox, k: KnownRow, dpr: number): { h: number; fill:
     shape: { border: on(c, link ? 0 : b.down), patternColor: on(d, link ? 0 : b.up), borderWidth: (link ? 1 : LINE) * dpr, radius: b.radius, topOnly: true, pattern: 5, patternSize: REACH[k.part] * dpr, line: b.line, fresh: k.fresh },
   };
 }
+
+/** The same light on a canvas, for a header that is drawn again over the picture: row by row what
+ * the shader works out (GLOW_GLSL). */
+export function paintGlow(ctx: CanvasRenderingContext2D, b: GlowBox, k: KnownRow, dpr: number): void {
+  const link = k.part === "link";
+  const line = (link ? 1 : LINE) * dpr;
+  const reach = REACH[k.part] * dpr;
+  const colors = lightColors();
+  const along = ctx.createLinearGradient(b.x, 0, b.x + reach, 0);
+  for (let i = 0; i <= 16; i++) {
+    const [r, g, bl] = lightAt(colors, i, 16);
+    along.addColorStop(i / 16, `rgb(${Math.round(r * 255)} ${Math.round(g * 255)} ${Math.round(bl * 255)} / ${smooth(1 - i / 16).toFixed(4)})`);
+  }
+  ctx.save();
+  ctx.fillStyle = along;
+  const bottom = Math.min(b.h, b.line + (link ? line : b.deep));
+  for (let y = 0; y < bottom; y++) {
+    const away = y + 0.5 - b.line;
+    const shed = link ? 0 : away > 0 ? b.down : b.up;
+    const a = Math.max(b.lit * clamp(0.5 + line / 2 - Math.abs(away)), shed * smooth(clamp(1 - Math.abs(away) / Math.max(1, away > 0 ? b.deep : b.line))) ** 2);
+    if (a <= 0.002) continue;
+    ctx.globalAlpha = Math.min(1, a);
+    ctx.fillRect(b.x, b.y + y, Math.min(b.w, reach), 1);
+  }
+  ctx.restore();
+}

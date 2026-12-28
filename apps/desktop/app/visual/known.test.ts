@@ -6,6 +6,7 @@ import { applyTheme, palette } from "@/lib/theme";
 import { paint, Pattern, rgba, STRIDE } from "@/treemap/paint";
 
 import { paintFlame } from "./flame/paint";
+import { centreLabel } from "./flamePolar/labels";
 import { paintFrame, SLOT, STRIDE as SECTOR_STRIDE } from "./flamePolar/paint";
 import { alsoText, entering, inkColors, type KnownRow, knownRows, layOver, lightAt, lightColors, onGround, shedAt, shedRoom } from "./known";
 import { polarScene, rectScene } from "./testing/fixtures";
@@ -125,6 +126,15 @@ describe("the pictures", () => {
     const [g] = glows({ instances: p.instances, count: p.count }, SECTOR_STRIDE, SLOT.shape + 1);
     expect(g).toBeDefined();
     expect(g![SLOT.border + 3]).toBe(0); // a further folder of the place: the line alone
+  });
+
+  it("say in the middle of the polar flame graph what the hovered sector is", () => {
+    const f = polarScene().frame;
+    const i = [...f.names].indexOf("sub");
+    const lines = (known: typeof f.known) => centreLabel({ ...f, known }, settings, i)!.lines.map((l) => l.text);
+    expect(lines(null)).not.toContain("Git repository");
+    expect(lines(new Map([[i, row()]]))).toContain("Git repository");
+    expect(lines(new Map([[i, row({ part: "link" })]]))).not.toContain("Git repository");
   });
 
   it("say what a treemap folder is after its size", () => {

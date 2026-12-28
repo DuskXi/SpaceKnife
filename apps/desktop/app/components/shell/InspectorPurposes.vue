@@ -92,7 +92,7 @@ function because(p: PurposePlace): string {
             <span class="cstat-pct mono">{{ fmtShare(g.bytes, result.bytes) }}</span>
           </button>
           <ul v-if="g.open" class="purpose-places">
-            <li v-for="p in g.places" :key="p.node">
+            <li v-for="p in g.places" :key="p.node" :data-node="p.node">
               <button :title="t('在图上定位')" @click="reveal(viewId, p.node)">
                 <KnownPath class="purpose-path" :parts="splitPath(p.path)" fit tail :title="p.path" />
                 <span class="mono">{{ fmtSize(p.bytes) }}</span>

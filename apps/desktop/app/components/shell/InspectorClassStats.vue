@@ -180,7 +180,7 @@ function toggle(): void {
       <span class="cstat-pct">{{ t("占比") }}</span>
     </div>
     <ul class="cstat-list">
-      <li v-for="r in rows" :key="r.key" :class="['cstat-item', `d${r.depth}`]" :data-class="r.id">
+      <li v-for="r in rows" :key="r.key" :class="['cstat-item', `d${r.depth}`]" :data-class="r.id" :data-level="r.depth + 1">
         <button v-if="r.open !== null" class="cstat-turn" :aria-expanded="r.open" :aria-label="r.open ? t('收起「{name}」', { name: r.name }) : t('展开「{name}」', { name: r.name })" @click="flip(r)">
           <Icon :name="r.open ? 'chevronDown' : 'chevronRight'" :size="12" />
         </button>

@@ -245,6 +245,83 @@ export function fillStripes(fill: RGBA, dpr: number): { pattern: number; pattern
   return { pattern: Pattern.STRIPES_45, patternColor: [on(r, fill[0]), on(g, fill[1]), on(b, fill[2]), fill[3]], patternSize: 7 * dpr };
 }
 
+/** The height of an open folder's header, px. */
+const headerHeight = (o: PaintOptions): number => Math.round(palette().treemap.geometry.headerHeight * (o.fontScale ?? 1) * o.dpr);
+
+/** An open folder's own ground. */
+export function levelGround(f: DrawFrame, i: number, o: PaintOptions): RGBA {
+  const level = (k: number) => rgba((palette().treemap.level as unknown as Record<string, Level>)[String(k)]!.bg);
+  return mix(level(0), level(Math.min(f.depth[i]!, 4) - 1), o.levelContrast ?? 1);
+}
+
+/** An open folder's header: the band, inside the folder's border. */
+export function headerBand(f: DrawFrame, i: number, o: PaintOptions): { x: number; y: number; w: number; h: number; radius: number } {
+  const bw = Math.max(1, Math.round(o.dpr));
+  return { x: f.x[i]! + bw, y: f.y[i]! + bw, w: f.w[i]! - 2 * bw, h: headerHeight(o), radius: (palette().treemap.geometry.folderRadius - 1) * o.dpr };
+}
+
+/** The name, the size and the marks in an open folder's header; `lit`: a block in it is hovered or
+ *  selected. */
+export function headerLabel(f: DrawFrame, i: number, o: PaintOptions, lit: boolean): { text: TextItem; tags: TagItem[] } {
+  const T = palette().treemap;
+  const dpr = o.dpr;
+  const bw = Math.max(1, Math.round(dpr));
+  const fsc = o.fontScale ?? 1;
+  const headerH = headerHeight(o);
+  const [x, y, w] = [f.x[i]!, f.y[i]!, f.w[i]!];
+  const flags = f.flags[i]!;
+  const place = rowPlace(f.kind[i]!, flags);
+  const lvl = (T.level as unknown as Record<string, Level>)[String(Math.min(f.depth[i]!, 4) - 1)]!;
+  const size = Number(f.size[i]);
+  const alpha = flags & Flag.DIM ? 0.45 : 1;
+  const tags: TagItem[] = [];
+  // a folder that moved as a whole says so in its header (UI-W6-44)
+  const mark = o.diff && isMoved(f.dstat?.[i]) ? rowBadge(f.dstat, i, f.parent[i]!) : null;
+  const badge = mark && w >= (badgeRoom(mark) + 70) * dpr ? mark : null;
+  const tagRoom = f.tag[i] ? 22 * dpr : 5 * dpr;
+  const right = tagRoom + (badge ? badgeRoom(badge) * dpr : 0);
+  if (badge) tags.push({ x: x + w - tagRoom, y: y + bw + (headerH - 15 * dpr) / 2, tag: 0, alpha, badge, right: true, row: i });
+  const title: TextItem = {
+    x: x + 6 * dpr,
+    y: y + bw + 13 * dpr,
+    text: f.names[i]!,
+    font: `${flags & Flag.FOLDER_HIT ? 700 : 600} ${11 * fsc * dpr}px ${FONT_UI}`,
+    color: lit ? T.halo.text : lvl.headerText,
+    maxWidth: w - 6 * dpr - right,
+    sub: {
+      text: o.diff && f.delta ? changeText(Number(f.delta[i]), size, f.dstat?.[i], o.diff.formatDelta, o.formatSize) : o.formatSize(size),
+      font: `400 ${10.5 * fsc * dpr}px ${FONT_MONO}`,
+      color: lit ? T.halo.sub : lvl.headerSub,
+    },
+    alpha,
+    row: i,
+  };
+  const at = knownAt(f, i, o);
+  if (at?.part === "whole") title.also = alsoText(at.name, `500 ${10.5 * fsc * dpr}px ${FONT_UI}`, rgba(lit ? T.halo.bg : lvl.headerBg), title.color);
+  if (f.tag[i] && w >= 22 * dpr) tags.push({ x: x + w - 18 * dpr, y: y + 2 * dpr, tag: f.tag[i]!, alpha, row: i });
+  return { text: place ? withIcon(title, place.icon, placeColor(place.tone), fsc * dpr) : title, tags };
+}
+
+/** What a folder is, when it is one the program knows and is pointed out here (UI-VZ-36). */
+const knownAt = (f: DrawFrame, i: number, o: PaintOptions): KnownRow | undefined => (o.diff || f.flags[i]! & Flag.DIM ? undefined : f.known?.get(i));
+
+/** The light on a known open folder: along its header's lower edge. As headerLabel, for the picture
+ *  and for the header that is lit while something in the folder is hovered (visual/treemap/hover.ts). */
+export function headerLight(f: DrawFrame, i: number, o: PaintOptions, lit: boolean): GlowBox | null {
+  const at = knownAt(f, i, o);
+  if (!at) return null;
+  const T = palette().treemap;
+  const { dpr } = o;
+  const band = headerBand(f, i, o);
+  const lvl = (T.level as unknown as Record<string, Level>)[String(Math.min(f.depth[i]!, 4) - 1)]!;
+  const away = (band.h - LINE * dpr) / dpr - 9 * (o.fontScale ?? 1); // the letters' middle to the line
+  const inks = lit ? [T.halo.text, T.halo.sub] : [lvl.headerText, lvl.headerSub];
+  const texts = inks.map((ink, k) => ({ ink, x: k ? 40 : 6, away }));
+  const s = strength(at);
+  const up = shedRoom(rgba(lit ? T.halo.bg : lvl.headerBg), texts, REACH[at.part], band.h / dpr, SHED.header * s);
+  return { ...band, h: f.h[i]! - 2 * (band.y - f.y[i]!), line: band.h - (LINE / 2) * dpr, lit: LINE_ALPHA * s, up, down: SHED.below * s, deep: DEPTH.below * dpr };
+}
+
 /** The instances and labels of a frame. `reuse`: the `instances` of the previous paint, filled again
  * when it is large enough (its contents are uploaded at once, so nothing else holds on to them). */
 export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Painted {
@@ -252,7 +329,6 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
   const T = P.treemap;
   const dpr = o.dpr;
   const b = new Builder(f.count * 2 + 8 + (f.known?.size ?? 0), reuse);
-  const known = o.diff ? null : f.known;
   const texts: TextItem[] = [];
   const tags: TagItem[] = [];
   const bw = Math.max(1, Math.round(dpr));
@@ -312,38 +388,11 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
         topOnly: true,
         alpha,
       });
-      // a folder that moved as a whole says so in its header (UI-W6-44)
-      const mark = o.diff && isMoved(f.dstat?.[i]) ? rowBadge(f.dstat, i, f.parent[i]!) : null;
-      const badge = mark && w >= (badgeRoom(mark) + 70) * dpr ? mark : null;
-      const tagRoom = f.tag[i] ? 22 * dpr : 5 * dpr;
-      const right = tagRoom + (badge ? badgeRoom(badge) * dpr : 0);
-      if (badge) tags.push({ x: x + w - tagRoom, y: y + bw + (headerH - 15 * dpr) / 2, tag: 0, alpha, badge, right: true, row: i });
-      const title: TextItem = {
-        x: x + 6 * dpr,
-        y: y + bw + 13 * dpr,
-        text: name,
-        font: `${flags & Flag.FOLDER_HIT ? 700 : 600} ${11 * fsc * dpr}px ${FONT_UI}`,
-        color: lit ? T.halo.text : lvl.headerText,
-        maxWidth: w - 6 * dpr - right,
-        sub: {
-          text: o.diff && f.delta ? changeText(Number(f.delta[i]), size, f.dstat?.[i], o.diff.formatDelta, o.formatSize) : o.formatSize(size),
-          font: `400 ${10.5 * fsc * dpr}px ${FONT_MONO}`,
-          color: lit ? T.halo.sub : lvl.headerSub,
-        },
-        alpha,
-        row: i,
-      };
-      const at = dim ? undefined : known?.get(i);
-      if (at) {
-        const ground = rgba(lit ? T.halo.bg : lvl.headerBg);
-        if (at.part === "whole") title.also = alsoText(at.name, `500 ${10.5 * fsc * dpr}px ${FONT_UI}`, ground, title.color);
-        const mid = (headerH - LINE * dpr) / dpr - 9 * fsc; // the letters' middle to the line
-        const texts = [{ ink: title.color, x: 6, away: mid }, { ink: title.sub!.color, x: 40, away: mid }];
-        const s = strength(at);
-        lights.push([{ x: x + bw, y: y + bw, w: w - 2 * bw, h: h - 2 * bw, line: headerH - (LINE / 2) * dpr, lit: LINE_ALPHA * s, up: shedRoom(ground, texts, REACH[at.part], headerH / dpr, SHED.header * s), down: SHED.below * s, deep: DEPTH.below * dpr, radius: (T.geometry.folderRadius - 1) * dpr }, at]);
-      }
-      texts.push(place ? withIcon(title, place.icon, placeColor(place.tone), fsc * dpr) : title);
-      if (f.tag[i] && w >= 22 * dpr) tags.push({ x: x + w - 18 * dpr, y: y + 2 * dpr, tag: f.tag[i]!, alpha, row: i });
+      const head = headerLabel(f, i, o, lit);
+      texts.push(head.text);
+      tags.push(...head.tags);
+      const glow = headerLight(f, i, o, lit);
+      if (glow) lights.push([glow, f.known!.get(i)!]);
       continue;
     }
 
@@ -421,7 +470,7 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
     const cw = w / dpr;
     const ch = h / dpr;
     // a folded known place: the light falls into it from its upper edge
-    const at = kind === Kind.COLLAPSED && !dim ? known?.get(i) : undefined;
+    const at = kind === Kind.COLLAPSED ? knownAt(f, i, o) : undefined;
     const also = at?.part === "whole" ? alsoText(at.name, `500 ${10.5 * fsc * dpr}px ${FONT_UI}`, fill, text) : undefined;
     if (at?.part === "whole") {
       const s = strength(at);

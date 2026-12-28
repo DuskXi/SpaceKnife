@@ -11,6 +11,7 @@ import type { Tiers } from "@/lib/diff";
 import type { ColorMode } from "@/treemap/paint";
 
 import type { Cell, Space } from "./cells";
+import type { HoverLook } from "./hoverLook";
 import type { RowShades } from "./kinds";
 import type { KnownRows } from "./known";
 
@@ -202,8 +203,8 @@ export interface VisualInstance<F extends VisualFrame = VisualFrame> {
   /** paint a new frame (pure paint, then upload); buffers are reused. `recolor`: the same frame in
    * other colours, which it comes to with DrawPass.mix */
   setFrame(f: F, s: PaintSettings, recolor?: boolean): void;
-  /** the hovered row changed */
-  setHover(hit: Hit): void;
+  /** what shows a row that the pointer is on, over the picture as it is (HIT_NONE: nothing) */
+  hover(hit: Hit): HoverLook;
   /** draw into the GL canvas and the label layer; true while it needs another display frame */
   draw(p: DrawPass): boolean;
   /** only the label layer: the picture itself is as it was */

@@ -1,4 +1,4 @@
-// The flame graph's renderer side (flame.v1): the frame's picture and the pointer's overlay as two
+// The flame graph's renderer side (flame.v1): the frame's picture and the selection over it as two
 // instance buffers of treemap/gl.ts's rounded-rectangle program, plus the label layer. The host
 // lends the GL context and drives zoom and cross-fade timing through draw().
 
@@ -6,9 +6,11 @@ import { GlRenderer, type Picture } from "@/treemap/gl";
 import { STRIDE, type TagItem } from "@/treemap/paint";
 import { drawTags, drawTexts, type PreparedText, prepareTexts } from "@/treemap/text";
 
+import { type HoverLook, NO_HOVER } from "../hoverLook";
 import { type DrawPass, HIT_NONE, type Hit, type PaintSettings, type RectFrame, VISUAL_API, type VisualComponent, type VisualContext, type VisualInstance } from "../types";
 import { Fade } from "../recolor";
 import { flameGeometry } from "./geometry";
+import { flameHover } from "./hover";
 import { Instances, moveTags, moveTexts, paintFlame, paintFlameOverlay, zoomXform } from "./paint";
 
 /** The context's rectangle renderer, shared with the treemap's instances. */
@@ -24,7 +26,6 @@ class FlameInstance implements VisualInstance<RectFrame> {
   private overBuf = new Instances(16);
   private frame: RectFrame | null = null;
   private settings: PaintSettings | null = null;
-  private hover: Hit = HIT_NONE;
   private texts: PreparedText[] = [];
   private readonly fade = new Fade<PreparedText>(STRIDE);
   private tags: TagItem[] = [];
@@ -35,8 +36,6 @@ class FlameInstance implements VisualInstance<RectFrame> {
   }
 
   setFrame(f: RectFrame, s: PaintSettings, recolor = false): void {
-    // a new frame numbers its rows anew: the host hovers again; the same frame (new settings) keeps it
-    if (this.frame?.info.seq !== f.info.seq) this.hover = HIT_NONE;
     this.fade.start(recolor && f === this.frame ? this.mainBuf.data : undefined, this.main?.count ?? 0, this.texts);
     this.frame = f;
     this.settings = s;
@@ -47,19 +46,13 @@ class FlameInstance implements VisualInstance<RectFrame> {
     // truncated once per frame (UI-TM-17); draws and animation frames reuse it
     this.texts = prepareTexts(this.ctx.text, p.texts);
     this.tags = p.tags;
-    this.paintOverlay();
+    // the selection, over everything else (what shows the hovered row isn't part of the picture)
+    const o = paintFlameOverlay(f, s, HIT_NONE, this.overBuf);
+    this.over = this.gl.upload(o.instances, o.count, this.over);
   }
 
-  setHover(hit: Hit): void {
-    if (hit === this.hover) return;
-    this.hover = hit;
-    this.paintOverlay();
-  }
-
-  private paintOverlay(): void {
-    if (!this.frame || !this.settings) return;
-    const p = paintFlameOverlay(this.frame, this.settings, this.hover, this.overBuf);
-    this.over = this.gl.upload(p.instances, p.count, this.over);
+  hover(hit: Hit): HoverLook {
+    return this.frame && this.settings ? flameHover(this.frame, this.settings, hit) : NO_HOVER;
   }
 
   draw(p: DrawPass): boolean {
