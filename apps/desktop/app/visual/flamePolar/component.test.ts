@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import type { PolarGeometry } from "@/protocol/generated";
 
 import { polarScene } from "../testing/fixtures";
-import { HIT_NONE, HIT_ROOT, type PaintSettings, type VisualContext } from "../types";
+import { type PaintSettings, type VisualContext } from "../types";
 import { flamePolarComponent } from "./component";
 import { IDENTITY, zoomTransform } from "./geometry";
 import type { SectorPicture, SectorRenderer } from "./sectors";
@@ -82,7 +82,7 @@ describe("flamePolarComponent instances", () => {
   const { frame: f } = polarScene();
   const g = f.info.geometry as PolarGeometry;
 
-  it("uploads the picture and the overlay for a frame, only the overlay for a hover", () => {
+  it("uploads the picture and the selection for a frame, nothing for a hover", () => {
     const h = harness();
     const inst = flamePolarComponent.create(h.ctx);
     expect(h.log).toEqual(["shared sector"]);
@@ -90,29 +90,20 @@ describe("flamePolarComponent instances", () => {
     inst.setFrame(f, S);
     expect(h.log).toEqual([`upload 0 ${f.count + 1}`, expect.stringMatching(/^upload 1 \d+$/)]);
     h.log.length = 0;
-    inst.setHover(f.rowOf(6));
-    expect(h.log).toEqual([expect.stringMatching(/^upload 1 \d+ reuse$/)]);
-    h.log.length = 0;
-    inst.setHover(f.rowOf(6));
-    inst.setHover(f.rowOf(6));
-    expect(h.log).toEqual([]);
+    expect(inst.hover(f.rowOf(6)).under.length).toBeGreaterThan(0);
+    expect(h.log).toEqual([]); // it lies over the picture
   });
 
-  it("draws the picture, the overlay and the labels, the hovered row named in the centre", () => {
+  it("draws the picture, the selection and the labels, the zoom root named in the centre", () => {
     const h = harness();
     const inst = flamePolarComponent.create(h.ctx);
     inst.setFrame(f, S);
-    inst.setHover(f.rowOf(2));
     h.log.length = 0;
     expect(inst.draw({ now: 0, alpha: 1, zoom: null })).toBe(false);
     expect(h.log.slice(0, 3)).toEqual([`use ${f.info.width} ${f.info.height} ${g.cx} ${g.cy}`, `draw 0 ${IDENTITY.join(",")} 1`, `draw 1 ${IDENTITY.join(",")} 1`]);
     const texts = h.log.filter((l) => l.startsWith("text "));
     expect(texts).toContain("text a.mp4");
-    expect(texts.slice(-3)).toEqual(["text a.mp4", "text 400 B", "text 占 40%"]);
-    h.log.length = 0;
-    inst.setHover(HIT_ROOT);
-    inst.draw({ now: 0, alpha: 1, zoom: null });
-    expect(h.log.filter((l) => l.startsWith("text ")).slice(-2)).toEqual(["text root", "text 1000 B"]);
+    expect(texts.slice(-2)).toEqual(["text root", "text 1000 B"]);
   });
 
   it("zooms by the polar transform and lets the labels go in the first 30 %", () => {
@@ -127,25 +118,6 @@ describe("flamePolarComponent instances", () => {
     h.log.length = 0;
     inst.draw({ now: 0, alpha: 1, zoom: { row: sub, t: 0.1 } });
     expect(h.log.some((l) => l.startsWith("text "))).toBe(true);
-  });
-
-  it("forgets the hover with a new frame, keeps it with new settings", () => {
-    const h = harness();
-    const inst = flamePolarComponent.create(h.ctx);
-    inst.setFrame(f, S);
-    inst.setHover(f.rowOf(2));
-    inst.setFrame(f, { ...S, colorMode: "class" });
-    h.log.length = 0;
-    inst.draw({ now: 0, alpha: 1, zoom: null });
-    expect(h.log.filter((l) => l.startsWith("text ")).slice(-1)).toEqual(["text 占 40%"]);
-    const again = polarScene().frame;
-    inst.setFrame(again, S);
-    h.log.length = 0;
-    inst.draw({ now: 0, alpha: 1, zoom: null });
-    expect(h.log.filter((l) => l.startsWith("text ")).slice(-2)).toEqual(["text root", "text 1000 B"]);
-    h.log.length = 0;
-    inst.setHover(HIT_NONE);
-    expect(h.log).toEqual([]);
   });
 
   it("makes its buffers again after a lost context and frees them on dispose", () => {

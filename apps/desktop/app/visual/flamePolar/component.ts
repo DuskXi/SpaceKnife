@@ -5,8 +5,10 @@
 import { drawTags } from "@/treemap/text";
 import type { TagItem } from "@/treemap/paint";
 
+import { type HoverLook, NO_HOVER } from "../hoverLook";
 import { HIT_NONE, VISUAL_API, type DrawPass, type Hit, type PaintSettings, type PolarFrame, type VisualComponent, type VisualContext, type VisualInstance } from "../types";
 import { IDENTITY, polarGeometry, polarOf, zoomTransform } from "./geometry";
+import { polarHover } from "./hover";
 import { centreLabel, drawLabels, type PreparedLabel, prepareLabels } from "./labels";
 import { paintFrame, paintOverlay } from "./paint";
 import { SectorRenderer, type SectorPicture } from "./sectors";
@@ -18,7 +20,6 @@ class FlamePolarInstance implements VisualInstance<PolarFrame> {
   private renderer: SectorRenderer;
   private frame: PolarFrame | null = null;
   private settings: PaintSettings | null = null;
-  private hovered: Hit = HIT_NONE;
   private selected = -1;
   /** the disc and the rows; the halo, hover outline and selection over them */
   private picture: SectorPicture | null = null;
@@ -29,6 +30,7 @@ class FlamePolarInstance implements VisualInstance<PolarFrame> {
   private centre: PreparedLabel[] = [];
   /** the rows the overlay lights: their labels' size lines take the name's colour */
   private lit: ReadonlySet<number> = new Set();
+  private litDisc = false;
   private tags: TagItem[] = [];
 
   constructor(private ctx: VisualContext) {
@@ -41,8 +43,6 @@ class FlamePolarInstance implements VisualInstance<PolarFrame> {
   }
 
   setFrame(f: PolarFrame, s: PaintSettings): void {
-    // rows of another frame are other rows: the host hovers again after a new frame
-    if (f !== this.frame) this.hovered = HIT_NONE;
     this.frame = f;
     this.settings = s;
     const painted = paintFrame(f, s, this.pictureData);
@@ -51,26 +51,18 @@ class FlamePolarInstance implements VisualInstance<PolarFrame> {
     this.picture = this.renderer.upload(painted.instances, painted.count, this.picture);
     this.labels = prepareLabels(this.ctx.text, painted.labels);
     this.tags = painted.tags;
-    this.paintOverlay();
-  }
-
-  setHover(hit: Hit): void {
-    if (hit === this.hovered) return;
-    this.hovered = hit;
-    this.paintOverlay();
-  }
-
-  /** Only the overlay and the centre disc's text change with the hover. */
-  private paintOverlay(): void {
-    const f = this.frame;
-    const s = this.settings;
-    if (!f || !s) return;
-    const o = paintOverlay(f, s, this.hovered, this.selected, this.overlayData);
+    // the selection, over everything else (what shows the hovered row isn't part of the picture)
+    const o = paintOverlay(f, s, HIT_NONE, this.selected, this.overlayData);
     this.overlayData = o.instances;
     this.lit = o.lit;
+    this.litDisc = o.disc;
     this.overlay = this.renderer.upload(o.instances, o.count, this.overlay);
-    const c = centreLabel(f, s, this.hovered);
+    const c = centreLabel(f, s, HIT_NONE);
     this.centre = c ? prepareLabels(this.ctx.text, [c]) : [];
+  }
+
+  hover(hit: Hit): HoverLook {
+    return this.frame && this.settings ? polarHover(this.frame, this.settings, hit, { rows: this.lit, disc: this.litDisc }, this.labels) : NO_HOVER;
   }
 
   draw(p: DrawPass): boolean {

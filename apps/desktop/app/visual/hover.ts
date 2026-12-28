@@ -34,8 +34,8 @@ export function hoverTarget(i: HoverInputs): Hit {
   return i.key === null ? HIT_NONE : hitOfKey(i.frame, i.key);
 }
 
-/** What the instance on screen shows lit, so that a change reaches it once. An instance drops its
- * row with every new frame and starts with none: call `dropped()` then. */
+/** The row that is shown lit, so that a change is taken once. Every new frame has rows of its own:
+ * call `dropped()` then. */
 export class HoverLight {
   private shown: Hit = HIT_NONE;
 
@@ -47,11 +47,10 @@ export class HoverLight {
     this.shown = HIT_NONE;
   }
 
-  /** Light `hit` on `instance`; true when that changed what it shows (it needs drawing). */
-  set(instance: { setHover(hit: Hit): void } | null | undefined, hit: Hit): boolean {
+  /** True when that is another one. */
+  set(hit: Hit): boolean {
     if (hit === this.shown) return false;
     this.shown = hit;
-    instance?.setHover(hit);
     return true;
   }
 }

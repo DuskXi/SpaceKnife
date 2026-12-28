@@ -687,6 +687,8 @@ body.row-resizing .col-resizer::after { background: var(--sk-color-accent-defaul
 
 /* ---------------------------------------------------------------- hover card */
 .hovercard {
+  /* a layer of its own: following the pointer it is moved, not drawn again */
+  will-change: transform;
   position: absolute; z-index: 20; width: 264px; overflow: hidden; pointer-events: none;
   border-radius: var(--sk-radius-lg); background: var(--sk-color-bg-raised); box-shadow: var(--sk-shadow-popover); font-size: 12px;
 }
@@ -907,6 +909,11 @@ body.row-resizing .col-resizer::after { background: var(--sk-color-accent-defaul
 .mark-note li b { flex: none; min-width: 15px; padding: 0 3px; border-radius: 8px; background: var(--sk-color-accent-default); color: var(--sk-color-text-on-accent); font-size: 10px; font-weight: 600; line-height: 15px; text-align: center; }
 .mark-note li bdi { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mark-note li .mono { flex: none; font-size: 11px; color: var(--sk-color-text-secondary); }
+.hover-look { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+/* each a layer of its own: moved to the next block it isn't drawn again, nor is what lies beside it */
+.hover-look > * { position: absolute; box-sizing: border-box; will-change: transform; }
+.hover-look > .hover-frame { inset: 0; will-change: auto; }
+.hover-frame > i { position: absolute; left: 0; top: 0; box-sizing: border-box; will-change: transform; }
 .mark-veil, .mark-canvas { position: absolute; opacity: 0; visibility: hidden; pointer-events: none; }
 .mark-veil { inset: 0; }
 .mark-canvas { left: 0; top: 0; }
