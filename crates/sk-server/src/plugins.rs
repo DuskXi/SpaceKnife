@@ -16,6 +16,7 @@ pub mod outside;
 pub mod repo;
 pub mod scans;
 pub mod shelf;
+pub mod show;
 pub mod stage;
 pub mod updates;
 
@@ -124,6 +125,9 @@ pub struct View {
     bodies: Mutex<Vec<(u64, String)>>,
     toast: Mutex<Option<Instant>>,
     reveal: Mutex<Option<Instant>>,
+    show: Mutex<Option<Instant>>,
+    /// when it changed the picture, in the last minute
+    shows: Mutex<Vec<Instant>>,
     fill: Mutex<Option<Instant>>,
     /// numbers for what the interface is asked, and who waits for an answer
     questions: AtomicU64,
@@ -138,6 +142,8 @@ pub struct View {
 pub enum Answer {
     /// where a file goes; None: nowhere
     Path(Option<String>),
+    /// what was changed of the picture
+    Shown(sk_protocol::plugins::PluginShown),
     /// whether the plugin may do what it asked for
     May { allow: bool, remember: bool },
 }
@@ -447,6 +453,8 @@ impl PluginHost {
             bodies: Mutex::default(),
             toast: Mutex::default(),
             reveal: Mutex::default(),
+            show: Mutex::default(),
+            shows: Mutex::default(),
             fill: Mutex::default(),
             questions: AtomicU64::new(1),
             no_passphrase: AtomicBool::new(false),
@@ -587,6 +595,10 @@ impl PluginHost {
             return;
         }
         self.tell_context(server);
+    }
+
+    pub fn theme(&self) -> String {
+        self.context.lock().theme.clone()
     }
 
     /// The user did something themselves in the view of a scan: it is theirs, whoever started it.

@@ -32,11 +32,11 @@ import {
   classMarks,
   drawBreath,
   drawClassMark,
-  drawFlash,
+  drawFlash, drawMarks,
   drawTrail,
   drawTrash,
   type Flash,
-  flashOf,
+  flashOf, markedRows,
   type TrailMark,
   trailMark,
   type TrashMark,
@@ -87,6 +87,8 @@ interface HostState {
   flash: Flash | null;
   trail: TrailMark[];
   breath: Breath[];
+  /** the outlines of what a plugin marked */
+  marks: Path2D[];
   /** what lies in a recycle bin (「回收站特效」) */
   trash: TrashMark[];
   /** the class lit from 「类别统计」 (UI-MAIN-65): its index (-1: none) and the node whose make-up
@@ -137,6 +139,7 @@ const st: HostState = {
   flash: null,
   trail: [],
   breath: [],
+  marks: [],
   trash: [],
   focusCls: -1,
   focusNode: -1,
@@ -184,6 +187,12 @@ const live = () => ({ pace: { fpsGap: fpsGap.value, dynaSmooth: dynaSmooth.value
 function relight<F extends VisualFrame>(g: VisualGeometry<F>, frame: F, fading = false): void {
   if (st.focusCls >= 0) st.focus = classMarks(g, frame, st.focusCls, frame.rowOf(st.focusNode), frame.info.dpr);
   else if (!fading) st.focus = null;
+}
+
+/** What a plugin marked, in this frame; of another numbering of the tree: nothing. */
+function remark<F extends VisualFrame>(g: VisualGeometry<F>, frame: F): void {
+  const m = view.value?.marks;
+  st.marks = m && m.generation === frame.info.generation ? markedRows(g, frame, m.nodes, frame.info.dpr) : [];
 }
 
 // ---------------------------------------------------------------- draw loops
@@ -253,7 +262,7 @@ function drawBreathing(now: number): boolean {
     st.focusAt = now;
     if (st.focusLevel === 0 && st.focusCls < 0) st.focus = null;
   }
-  if (!st.breath.length && !st.trash.length && !st.focus) {
+  if (!st.breath.length && !st.trash.length && !st.focus && !st.marks.length) {
     fit(bc, 0, 0); // nothing over the view: no full-size layer kept (8–12 B a pixel)
     return false;
   }
@@ -267,6 +276,7 @@ function drawBreathing(now: number): boolean {
     if (st.focus) drawClassMark(ctx, st.focus, st.focusColor, st.focusLevel, W, H, cur.frame.info.dpr);
     drawTrash(ctx, st.trash, now, moving, cur.frame.info.dpr, binLabel);
     drawBreath(ctx, st.breath, now, still, cur.frame.info.dpr);
+    drawMarks(ctx, st.marks, cur.frame.info.dpr);
   }
   return (st.breath.length > 0 && !still) || moving || focusFading() || st.anim !== null; // after a transition: draw again
 }
@@ -432,6 +442,7 @@ function applyFrame(): void {
   st.flash = flashOf(g, f, f.info.flash ?? [], performance.now());
   loops.main.run();
   st.breath = breathingRows(g, f, f.info.dpr);
+  remark(g, f);
   st.trash = mode === "off" ? [] : trashMarks(g, f, f.info.dpr);
   relight(g, f);
   loops.breath.run();
@@ -460,6 +471,16 @@ function applyFocus(): void {
   loops.breath.run();
 }
 watch([focusCls, focusNode, colors], applyFocus);
+
+watch(
+  () => view.value?.marks,
+  () => {
+    const cur = st.cur;
+    const component = cur ? componentFor(cur.frame.layout) : null;
+    if (cur && component) remark(component.geometry, cur.frame);
+    loops.breath.run();
+  },
+);
 
 // hover driven from outside (W3 result list): that row lit like a pointer hover (new pictures
 // light it again where the frame is taken in)

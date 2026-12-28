@@ -124,6 +124,9 @@ pub struct BasketItem {
     /// Its name, in the interface language
     #[serde(default)]
     pub plugin_name: String,
+    /// The user chose it in a picture that this plugin had changed: its name; "" for none
+    #[serde(default)]
+    pub during_name: String,
     /// What SpaceKnife itself found out about it: of what a plugin put there, and of what its rules
     /// say to keep
     #[serde(default)]
@@ -201,6 +204,9 @@ pub struct BasketAddParams {
     /// (UNKNOWN_NODE: the tree was renumbered since); None: not checked (node-generation.v1)
     #[serde(default)]
     pub generation: Option<u64>,
+    /// The plugin (its id) that had changed the picture the user chose them in; "" for none
+    #[serde(default)]
+    pub during: String,
 }
 
 impl Validate for BasketAddParams {

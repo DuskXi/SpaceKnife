@@ -806,6 +806,20 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
 
     r.add::<PluginAnswer, _, _>(|call, p| async move {
         by_the_user(&call)?;
+        if let Some(shown) = p.shown {
+            // the page hears of the picture as it is now before it hears what was done
+            let server = call.server.clone();
+            crate::compute::blocking(move || {
+                let theme = server.plugin_host.theme();
+                let view = p.view_id.as_deref();
+                let at = Whereabouts::of(&server, &call.session, view, &theme);
+                server.plugin_host.set_context(&server, at);
+                let host = &server.plugin_host;
+                host.answer(&p.view, p.request, Answer::Shown(shown));
+            })
+            .await?;
+            return Ok(EmptyResult {});
+        }
         let answer = match p.may {
             Some(s) => Answer::May {
                 allow: s.allow,

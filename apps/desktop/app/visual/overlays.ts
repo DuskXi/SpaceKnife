@@ -79,6 +79,32 @@ export function drawBreath(ctx: CanvasRenderingContext2D, rows: Breath[], now: n
   ctx.restore();
 }
 
+// ------------------------------------------------------------------ what a plugin points out
+
+/** The outlines of the rows a plugin marked (docs/plugins.md, section 5.2). */
+export function markedRows<F extends VisualFrame>(g: VisualGeometry<F>, f: F, keys: readonly number[], dpr: number, newPath: NewPath = path2d): Path2D[] {
+  const out: Path2D[] = [];
+  for (const key of keys) {
+    const path = newPath();
+    const row = f.rowOf(key);
+    if (row >= 0 && g.path(f, row, 1.5 * dpr, path)) out.push(path);
+  }
+  return out;
+}
+
+/** Dashes in black on white: seen on every colour, and like nothing the program itself says with an
+ * outline (selected, still being scanned, in the recycle bin, may be cleaned). */
+export function drawMarks(ctx: CanvasRenderingContext2D, paths: readonly Path2D[], dpr: number): void {
+  ctx.save();
+  ctx.lineWidth = 3 * dpr;
+  for (const [color, dash] of [["#ffffff", []], ["#111111", [6 * dpr, 6 * dpr]]] as const) {
+    ctx.strokeStyle = color;
+    ctx.setLineDash([...dash]);
+    for (const p of paths) ctx.stroke(p);
+  }
+  ctx.restore();
+}
+
 // ------------------------------------------------------------------ file changes (UI-TM-43/44)
 
 export interface FlashMark {

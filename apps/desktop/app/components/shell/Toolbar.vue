@@ -163,6 +163,7 @@ const fold = computed(() => collapse(level.value));
       <button
         v-if="!settingsTab && !helpTab"
         :class="['icon-btn basket', { on: basketOpen }]"
+        data-point="basket"
         :aria-label="t('删除篮，{n} 项', { n: basket })"
         :aria-pressed="basketOpen"
         :title="t('删除篮')"

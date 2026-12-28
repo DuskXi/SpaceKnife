@@ -12,6 +12,7 @@ import { decodeVisualFrame, isKnownLayout } from "@/visual/frame";
 import { componentFor } from "@/visual/registry";
 
 import {
+  focusedViewId,
   activeTab,
   type AppState,
   addLocalLog,
@@ -275,6 +276,10 @@ export async function viewCall<M extends ViewMethod>(
   params: Omit<Methods[M]["params"], "view_id"> = {} as Omit<Methods[M]["params"], "view_id">,
 ): Promise<ViewUpdate | null> {
   if (!viewId || !get().views[viewId]) return null;
+  // whoever goes on in it: it is not the picture a plugin showed any more (its own calls say so after)
+  // (a window of another size is still the same picture)
+  const sized = method === "view.set" && Object.keys((params as { settings?: object }).settings ?? {}).every((k) => k === "viewport");
+  if (!sized && method !== "view.select" && method !== "view.render" && get().views[viewId]!.by) patchView(viewId, { by: undefined });
   try {
     const upd = (await call(method, { view_id: viewId, ...params } as Methods[M]["params"])) as ViewUpdate;
     await applyUpdate(viewId, upd);
@@ -339,6 +344,11 @@ export function basketAddBlock(scanId: string, viewId: string, key: number, gene
 
 async function basketPut(params: Methods["basket.add"]["params"], generation: number | null | undefined): Promise<void> {
   if (generation != null && negotiated(NODE_GENERATION)) params = { ...params, generation };
+  // chosen in a picture that a plugin changed: the basket says so
+  const s = get();
+  const v = s.views[focusedViewId(s) ?? ""];
+  const during = v?.by?.id ?? v?.filterBy?.id;
+  if (during) params = { ...params, during };
   try {
     const r = await call("basket.add", params);
     set({ basket: r.state });
@@ -439,7 +449,7 @@ export async function editFilter(viewId: string, text: string, cursor: number | 
   const lang = syntax ?? before?.filterSyntax ?? "skf";
   // an empty box is no filter in either language: nothing to come back to
   const other = !text ? undefined : before && before.filterSyntax !== lang ? before.filterText : before?.otherFilterText;
-  patchView(viewId, { filterText: text, filterSyntax: lang, otherFilterText: other || undefined });
+  patchView(viewId, { filterText: text, filterSyntax: lang, otherFilterText: other || undefined, filterBy: before?.filterText === text ? before.filterBy : undefined });
   try {
     const parse = await call("filter.parse", { text, syntax: lang, cursor });
     const now = get().views[viewId];

@@ -636,6 +636,9 @@ str_enum! {
         /// it wants to put things into the Delete basket: `stage` says what, plugin.answer
         /// whether it may
         Stage = "stage",
+        /// change the picture as `show` says, when it is the moment for it; plugin.answer has
+        /// what was done
+        Show = "show",
         /// question number `request` is not to be answered any more
         Gone = "gone",
         /// it scans `scan_id`: that gets a tab, and with `front` the user goes there
@@ -663,6 +666,8 @@ pub struct PluginAskEvent {
     pub scan: Option<PluginScanAsk>,
     #[serde(default)]
     pub stage: Option<PluginStageAsk>,
+    #[serde(default)]
+    pub show: Option<PluginShow>,
     #[serde(default)]
     pub front: bool,
 }
@@ -742,6 +747,57 @@ pub struct PluginStageItem {
     pub facts: crate::ops::ItemFacts,
 }
 
+/// What a plugin wants to change of the picture (docs/plugins.md, section 5.2). The user comes
+/// first: the window does it, or says why not.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginShow {
+    /// Put back what the plugin changed; nothing else of this counts then
+    pub back: bool,
+    /// "" for what is on the screen; one without a tab gets one
+    pub scan_id: String,
+    /// Where to go: zoom into it, or select it in its folder. Ids of `generation`
+    pub node: Option<u32>,
+    pub zoom: bool,
+    pub generation: u64,
+    pub marks: Vec<PluginMark>,
+    pub visual: Option<String>,
+    pub depth: Option<u32>,
+    pub colors: Option<String>,
+    /// In SpaceKnife's syntax; "" takes the filter away
+    pub filter: Option<String>,
+    /// A part of the window, of a fixed list; "" for none
+    pub point_at: String,
+    /// The plugin's words: a line of plain text, shown as such with its name
+    pub note: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginMark {
+    pub path: String,
+    pub node: u32,
+}
+
+/// What the window did of a [`PluginShow`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginShown {
+    /// Why nothing was done now; "" when something was
+    pub not_now: String,
+    pub done: Vec<String>,
+    pub not_done: Vec<PluginNotShown>,
+    /// What is on the screen now
+    pub visual: String,
+    pub colors: String,
+    pub depth: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginNotShown {
+    pub what: String,
+    pub why: String,
+}
+
 /// Whether the plugin may do what it asked for.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -760,6 +816,11 @@ pub struct PluginAnswerParams {
     /// Where the user wants the file; None: nowhere
     #[serde(default)]
     pub path: Option<String>,
+    /// To a change of the picture; with the view that is on the screen after it
+    #[serde(default)]
+    pub shown: Option<PluginShown>,
+    #[serde(default)]
+    pub view_id: Option<String>,
     /// To a question about a scan or the Delete basket
     #[serde(default)]
     pub may: Option<PluginMay>,

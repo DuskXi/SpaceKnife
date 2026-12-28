@@ -76,7 +76,7 @@ function onCrumb(i: number): void {
     <input ref="input" spellcheck="false" :aria-label="t('路径')" :aria-invalid="!!error" @keydown="onKey" @blur="onBlur" />
     <span v-if="error" class="crumb-error">{{ error }}</span>
   </div>
-  <nav v-else class="crumbs" :aria-label="t('当前位置')" :data-fit-min="CRUMBS_MIN">
+  <nav v-else class="crumbs" data-point="breadcrumbs" :aria-label="t('当前位置')" :data-fit-min="CRUMBS_MIN">
     <span v-for="(c, i) in crumbs" :key="`${c.key}-${i}`" class="crumb-seg">
       <span v-if="i > 0" class="crumb-arrow"><Icon name="chevronRight" :size="12" /></span>
       <button

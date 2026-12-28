@@ -262,6 +262,7 @@ function registerIpc(): void {
       if (own(e.sender)) f(e, ...args);
     });
   handle("sk:pluginOpen", (_e, id: unknown, place: ViewPlace, background: unknown) => plugins.open(String(id), place, String(background)));
+  handle("sk:pluginInFront", () => win?.isFocused() ?? false);
   on("sk:pluginPrepare", () => void plugins.prepare());
   on("sk:pluginClose", (_e, view: unknown, hung: unknown) => plugins.close(view, hung));
   on("sk:pluginPlace", (_e, place: ViewPlace, visible: unknown) => plugins.place(place, visible));

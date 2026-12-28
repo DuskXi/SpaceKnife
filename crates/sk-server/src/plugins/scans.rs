@@ -286,6 +286,7 @@ pub fn untab(server: &Server, plugin: &str, scan: &str) {
         path: String::new(),
         scan: None,
         stage: None,
+        show: None,
         front: false,
     };
     server.broadcast::<sk_protocol::methods::PluginAsk>(&e, None);

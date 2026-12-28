@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "f00849cf4fefecc5";
+export const SCHEMA_HASH = "3670b875b4dec27a";
 
 export interface AgeCond {
   end: number;
@@ -37,6 +37,8 @@ export interface AttrSet {
 }
 
 export interface BasketAddParams {
+  /** The plugin (its id) that had changed the picture the user chose them in; "" for none */
+  during?: string;
   /**
    * The numbering `nodes` (or `key`) were read in: the `generation` of the FrameInfo,
    * ViewResults or TreeSummaryResult they came from. Ids of another numbering are refused
@@ -88,6 +90,8 @@ export interface BasketItem {
   /** Bytes freed by deleting it (cloud placeholders, partial hard links: 0) */
   alloc: number;
   dirs: number;
+  /** The user chose it in a picture that this plugin had changed: its name; "" for none */
+  during_name: string;
   /**
    * What SpaceKnife itself found out about it: of what a plugin put there, and of what its rules
    * say to keep
@@ -1320,7 +1324,10 @@ export interface PluginAnswerParams {
   /** Where the user wants the file; None: nowhere */
   path?: string | null;
   request: number;
+  /** To a change of the picture; with the view that is on the screen after it */
+  shown?: PluginShown | null;
   view: string;
+  view_id?: string | null;
 }
 
 export interface PluginAskBasketParams {
@@ -1340,9 +1347,10 @@ export interface PluginAskEvent {
   request: number;
   scan: PluginScanAsk | null;
   scan_id: string;
+  show: PluginShow | null;
   stage: PluginStageAsk | null;
   view: string;
-  what: "reveal" | "save" | "toast" | "fill" | "unlock" | "scan" | "stage" | "gone" | "tab" | "untab";
+  what: "reveal" | "save" | "toast" | "fill" | "unlock" | "scan" | "stage" | "show" | "gone" | "tab" | "untab";
 }
 
 /** What comes from SpaceKnife itself, signed. */
@@ -1604,11 +1612,21 @@ export interface PluginLogLine {
   text: string;
 }
 
+export interface PluginMark {
+  node: number;
+  path: string;
+}
+
 /** Whether the plugin may do what it asked for. */
 export interface PluginMay {
   allow: boolean;
   /** Of a scan: this plugin needn't ask about these places again while the program runs */
   remember?: boolean;
+}
+
+export interface PluginNotShown {
+  what: string;
+  why: string;
 }
 
 /** A line of what the program says about a plugin (docs/plugins.md, section 9). */
@@ -1789,6 +1807,43 @@ export interface PluginSettingParams {
   id: string;
   key: string;
   value: unknown;
+}
+
+/**
+ * What a plugin wants to change of the picture (docs/plugins.md, section 5.2). The user comes
+ * first: the window does it, or says why not.
+ */
+export interface PluginShow {
+  /** Put back what the plugin changed; nothing else of this counts then */
+  back: boolean;
+  colors: string | null;
+  depth: number | null;
+  /** In SpaceKnife's syntax; "" takes the filter away */
+  filter: string | null;
+  generation: number;
+  marks: PluginMark[];
+  /** Where to go: zoom into it, or select it in its folder. Ids of `generation` */
+  node: number | null;
+  /** The plugin's words: a line of plain text, shown as such with its name */
+  note: string;
+  /** A part of the window, of a fixed list; "" for none */
+  point_at: string;
+  /** "" for what is on the screen; one without a tab gets one */
+  scan_id: string;
+  visual: string | null;
+  zoom: boolean;
+}
+
+/** What the window did of a [`PluginShow`]. */
+export interface PluginShown {
+  colors: string;
+  depth: number;
+  done: string[];
+  not_done: PluginNotShown[];
+  /** Why nothing was done now; "" when something was */
+  not_now: string;
+  /** What is on the screen now */
+  visual: string;
 }
 
 export interface PluginSource {

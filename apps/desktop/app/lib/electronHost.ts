@@ -160,6 +160,7 @@ export function electronApi(bridge: ElectronBridge, target: Pick<Window, "addEve
       close: (view, hung) => bridge.send("sk:pluginClose", view, hung),
       place: (place, visible) => bridge.send("sk:pluginPlace", place, visible),
       focus: (plugin) => bridge.send("sk:pluginFocus", plugin),
+      inFront: () => invoke<boolean>("sk:pluginInFront"),
     },
     files: {
       pathOf: (file) => bridge.pathOf(file),
