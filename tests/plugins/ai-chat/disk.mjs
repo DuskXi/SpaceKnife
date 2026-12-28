@@ -18,6 +18,7 @@ const under = (path) => FILES.filter(([p]) => p === path || p.startsWith(`${path
 const add = (l, k) => l.reduce((n, f) => n + f[k], 0);
 const item = (path) => {
   const l = under(path);
+  if (!l.length) throw Object.assign(new Error(`${path} is not in scan s1 (paths are absolute, as the system writes them)`), { code: "INVALID_PARAMS" });
   const file = l.length === 1 && l[0][0] === path;
   return { path, name: path.split("\\").at(-1), kind: file ? "file" : "dir", size_on_disk: add(l, 1), size_on_disk_text: text(add(l, 1)), files: add(l, 4), modified: new Date((NOW - Math.min(...l.map((f) => f[2])) * DAY) * 1000).toISOString() };
 };
@@ -27,6 +28,7 @@ const mask = (m) => new RegExp(`^${m.replace(/[.+^${}()|[\]\\]/g, "\\$&").replac
 /** 程序的几个工具，照样子答。 */
 export const tools = {
   list_children: { run: ({ scan_id, path = H, limit = 100 }) => {
+    if (item(path).kind === "file") throw Object.assign(new Error(`${path} is not a folder`), { code: "INVALID_PARAMS" });
     // 以前的那次扫描：少几个检查点，多一个后来删掉的
     const all = children(path).map((i) => (scan_id === "old" ? { ...i, size_on_disk: i.size_on_disk * (i.name === "runs" ? 0.4 : i.name === "envs" ? 1.5 : 1) } : i));
     if (scan_id === "old" && path === H) all.push({ path: `${H}\\trash`, name: "trash", kind: "dir", size_on_disk: 30 * GB, size_on_disk_text: "30.0 GB" });
@@ -59,4 +61,5 @@ export const tools = {
 };
 /** 装着它的盘：1000 GB，还空 380 GB。 */
 tools.list_drives = { run: () => ({ drives: [{ path: "C:\\", label: "系统", total: 500 * GB, free: 100 * GB, used: 400 * GB }, { path: "D:\\", label: "资料", total: 1000 * GB, free: 380 * GB, used: 620 * GB }] }) };
+tools.list_scans = { run: () => ({ scans: [{ scan_id: "s1", state: "done", roots: [H] }] }) };
 export const HOME = H;

@@ -5,6 +5,8 @@ import { computed, ref } from "vue";
 
 import Icon from "@/components/ui/Icon.vue";
 import MachineCard from "@/components/pages/MachineCard.vue";
+import PluginCards from "@/components/plugins/PluginCards.vue";
+import PlaceMark from "@/components/ui/PlaceMark.vue";
 import { fmtInt, fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { fmtWhen, recentRecords, type RecentRecord } from "@/lib/volumes";
@@ -45,6 +47,7 @@ async function openFile(): Promise<void> {
 <template>
   <aside class="start-side" :aria-label="t('最近')">
     <MachineCard />
+    <PluginCards />
     <div class="start-title">
       <h2>
         {{ t("最近") }} <span class="mono muted">{{ records.length }}</span>
@@ -69,12 +72,13 @@ async function openFile(): Promise<void> {
       <p v-if="records.length === 0" class="muted recent-empty">{{ t("还没有扫描记录。每次扫描完成后会自动保存快照，之后可以秒开。") }}</p>
       <div :class="all ? 'recent-list all' : 'recent-list'">
         <div v-for="r in shown" :key="r.key" class="recent">
-          <span class="recent-icon"><Icon :name="r.volume ? 'drive' : 'folder'" :size="16" /></span>
+          <span :class="['recent-icon', r.mark?.tone]"><Icon :name="r.mark?.icon ?? (r.volume ? 'drive' : 'folder')" :size="16" /></span>
           <div class="recent-body">
             <div class="recent-line">
               <span class="recent-name">{{ r.name }}</span>
               <span class="muted small mono">{{ fmtWhen(r.snap.created_at) }}</span>
             </div>
+            <PlaceMark v-if="r.mark" bare :mark="r.mark" />
             <div class="recent-line muted small">
               <span class="recent-sub">{{ sub(r) }}</span>
               <span class="recent-badge">

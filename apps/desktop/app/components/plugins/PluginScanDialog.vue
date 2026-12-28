@@ -6,6 +6,7 @@ import { computed, ref, watch } from "vue";
 import PluginQuestion from "@/components/plugins/PluginQuestion.vue";
 import { fmtAgo, fmtDuration, fmtInt, fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
+import { driveMark } from "@/lib/places";
 import type { PluginScanPlace } from "@/protocol/generated";
 import { answerPlugin } from "@/state/plugins";
 import { useApp } from "@/state/store";
@@ -22,9 +23,14 @@ watch(
   () => (remember.value = false),
 );
 
+/** A drive that isn't this computer's: which kind, and what that means. */
+function away(p: PluginScanPlace): string {
+  const mark = driveMark(p);
+  return mark ? [mark.text, mark.title?.split("\n")[0]].filter(Boolean).join(t("，")) : t("在网络上的另一台电脑里");
+}
 function about(p: PluginScanPlace): string {
   const size = p.total ? t("已用 {used}，共 {total}", { used: fmtSize(p.used ?? 0), total: fmtSize(p.total, true) }) : "";
-  const what = { volume: t("整块盘"), removable: t("可移动的盘"), network: t("在网络上的另一台电脑里"), home: t("你的用户文件夹，或者包着它的文件夹"), folder: "" }[p.kind];
+  const what = { volume: t("整块盘"), removable: t("可移动的盘"), network: away(p), home: t("你的用户文件夹，或者包着它的文件夹"), folder: "" }[p.kind];
   return [what && p.label ? t("{what}「{label}」", { what, label: p.label }) : what, size].filter(Boolean).join(t("，"));
 }
 const last = (p: PluginScanPlace) =>

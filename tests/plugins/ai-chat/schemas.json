@@ -1,0 +1,284 @@
+{
+ "list_drives": {
+  "type": "object",
+  "properties": {}
+ },
+ "scan": {
+  "type": "object",
+  "properties": {
+   "method": {
+    "type": "string"
+   },
+   "paths": {
+    "type": "array",
+    "items": {
+     "type": "string"
+    }
+   },
+   "wait_seconds": {
+    "type": "integer"
+   }
+  },
+  "required": [
+   "paths"
+  ]
+ },
+ "scan_status": {
+  "type": "object",
+  "properties": {
+   "scan_id": {
+    "type": "string"
+   }
+  },
+  "required": [
+   "scan_id"
+  ]
+ },
+ "list_scans": {
+  "type": "object",
+  "properties": {}
+ },
+ "describe": {
+  "type": "object",
+  "properties": {
+   "path": {
+    "type": "string"
+   },
+   "scan_id": {
+    "type": "string"
+   },
+   "top": {
+    "type": "integer"
+   }
+  },
+  "required": [
+   "scan_id"
+  ]
+ },
+ "list_children": {
+  "type": "object",
+  "properties": {
+   "limit": {
+    "type": "integer"
+   },
+   "offset": {
+    "type": "integer"
+   },
+   "path": {
+    "type": "string"
+   },
+   "scan_id": {
+    "type": "string"
+   },
+   "sort": {
+    "type": "string"
+   }
+  },
+  "required": [
+   "scan_id"
+  ]
+ },
+ "find": {
+  "type": "object",
+  "properties": {
+   "limit": {
+    "type": "integer"
+   },
+   "offset": {
+    "type": "integer"
+   },
+   "path": {
+    "type": "string"
+   },
+   "query": {
+    "type": "string"
+   },
+   "scan_id": {
+    "type": "string"
+   },
+   "sort": {
+    "type": "string"
+   },
+   "syntax": {
+    "type": "string"
+   }
+  },
+  "required": [
+   "scan_id",
+   "query"
+  ]
+ },
+ "cleanup_candidates": {
+  "type": "object",
+  "properties": {
+   "cleanup": {
+    "type": "array",
+    "items": {
+     "type": "string"
+    }
+   },
+   "limit": {
+    "type": "integer"
+   },
+   "offset": {
+    "type": "integer"
+   },
+   "path": {
+    "type": "string"
+   },
+   "scan_id": {
+    "type": "string"
+   }
+  },
+  "required": [
+   "scan_id"
+  ]
+ },
+ "list_snapshots": {
+  "type": "object",
+  "properties": {}
+ },
+ "open_snapshot": {
+  "type": "object",
+  "properties": {
+   "path": {
+    "type": "string"
+   }
+  },
+  "required": [
+   "path"
+  ]
+ },
+ "compare_folders": {
+  "type": "object",
+  "properties": {
+   "check": {
+    "type": "string"
+   },
+   "left_path": {
+    "type": "string"
+   },
+   "left_scan_id": {
+    "type": "string"
+   },
+   "limit": {
+    "type": "integer"
+   },
+   "right_path": {
+    "type": "string"
+   },
+   "right_scan_id": {
+    "type": "string"
+   }
+  },
+  "required": [
+   "left_scan_id",
+   "left_path",
+   "right_path"
+  ]
+ },
+ "close_scan": {
+  "type": "object",
+  "properties": {
+   "scan_id": {
+    "type": "string"
+   }
+  },
+  "required": [
+   "scan_id"
+  ]
+ },
+ "stage_for_deletion": {
+  "type": "object",
+  "properties": {
+   "paths": {
+    "type": "array",
+    "items": {
+     "type": "string"
+    }
+   },
+   "scan_id": {
+    "type": "string"
+   }
+  },
+  "required": [
+   "scan_id",
+   "paths"
+  ]
+ },
+ "deletion_basket": {
+  "type": "object",
+  "properties": {}
+ },
+ "unstage_own": {
+  "type": "object",
+  "properties": {
+   "paths": {
+    "type": "array",
+    "items": {
+     "type": "string"
+    }
+   }
+  }
+ },
+ "show": {
+  "type": "object",
+  "properties": {
+   "back": {
+    "type": "boolean"
+   },
+   "colors": {
+    "type": "string",
+    "enum": [
+     "type",
+     "age",
+     "branch",
+     "flat"
+    ]
+   },
+   "depth": {
+    "type": "integer"
+   },
+   "filter": {
+    "type": "string"
+   },
+   "highlight": {
+    "type": "array",
+    "items": {
+     "type": "string"
+    }
+   },
+   "note": {
+    "type": "string"
+   },
+   "path": {
+    "type": "string"
+   },
+   "point_at": {
+    "type": "string",
+    "enum": [
+     "breadcrumbs",
+     "filter",
+     "visuals",
+     "depth",
+     "colors",
+     "basket",
+     "details",
+     "progress",
+     "free_space"
+    ]
+   },
+   "scan_id": {
+    "type": "string"
+   },
+   "visual": {
+    "type": "string",
+    "enum": [
+     "treemap",
+     "flame",
+     "polar"
+    ]
+   }
+  }
+ }
+}

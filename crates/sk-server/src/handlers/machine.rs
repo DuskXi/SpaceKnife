@@ -82,6 +82,7 @@ pub fn live_full(server: &Server, h: &ScanHandle) -> Result<(VolumeScan, Vec<Cla
     let running = still_running(h);
     let mut every = Vec::new();
     let mut folders = Vec::new();
+    let (mut online_files, mut online_bytes) = (0, 0);
     // the root read on its own: a guard in the `if let` would live through the whole walk below,
     // and the monitor's write of the roots (free space, once a second) queued behind it held back
     // summary_of's own read of them: both waited for ever
@@ -95,6 +96,10 @@ pub fn live_full(server: &Server, h: &ScanHandle) -> Result<(VolumeScan, Vec<Cla
             )
         }) {
             return Err(gap.reason.clone());
+        }
+        if let Some(p) = &summary.place {
+            online_files = p.online_files.unwrap_or(0);
+            online_bytes = p.online_bytes.unwrap_or(0);
         }
         every = summary
             .classes
@@ -134,6 +139,8 @@ pub fn live_full(server: &Server, h: &ScanHandle) -> Result<(VolumeScan, Vec<Cla
         method,
         classes: every.iter().take(TOP_CLASSES).cloned().collect(),
         folders,
+        online_files,
+        online_bytes,
     };
     Ok((scan, every))
 }
@@ -168,6 +175,8 @@ fn keep_entry(
             })
             .collect(),
         folders: scan.folders.clone(),
+        online_files: scan.online_files,
+        online_bytes: scan.online_bytes,
     })
 }
 
@@ -232,6 +241,8 @@ pub fn saved_scans(mount_point: &str, base: Option<&Path>) -> Saved {
                 method: saved_method(stats),
                 classes: Vec::new(),
                 folders: Vec::new(),
+                online_files: 0,
+                online_bytes: 0,
             });
         }
         history.push(SnapshotPoint {
@@ -241,6 +252,57 @@ pub fn saved_scans(mount_point: &str, base: Option<&Path>) -> Saved {
         });
     }
     (newest, history)
+}
+
+/// The file classes of several volumes, added up.
+#[derive(Default)]
+struct Mix {
+    totals: BTreeMap<String, (i64, i64)>,
+    volumes: Vec<String>,
+    bytes: i64,
+    online: (i64, i64),
+}
+
+impl Mix {
+    fn add(&mut self, mount: &str, classes: &[ClassStat], bytes: i64, online: (i64, i64)) {
+        for c in classes {
+            let t = self.totals.entry(c.class_id.clone()).or_default();
+            t.0 += c.bytes;
+            t.1 += c.files;
+        }
+        self.volumes.push(mount.to_owned());
+        self.bytes += bytes;
+        self.online.0 += online.0;
+        self.online.1 += online.1;
+    }
+
+    /// None when no volume's mix is known.
+    fn total(self) -> Option<ClassTotal> {
+        if self.volumes.is_empty() {
+            return None;
+        }
+        let mut list: Vec<(String, (i64, i64))> = self
+            .totals
+            .into_iter()
+            .filter(|(_, (b, _))| *b > 0)
+            .collect();
+        list.sort_by(|a, b| b.1.0.cmp(&a.1.0).then_with(|| a.0.cmp(&b.0)));
+        Some(ClassTotal {
+            classes: list
+                .into_iter()
+                .map(|(class_id, (bytes, files))| ClassStat {
+                    class_id,
+                    bytes,
+                    files,
+                    parts: Vec::new(),
+                })
+                .collect(),
+            bytes: self.bytes,
+            volumes: self.volumes,
+            online_files: self.online.0,
+            online_bytes: self.online.1,
+        })
+    }
 }
 
 /// What was kept of a volume's last complete scan.
@@ -269,9 +331,8 @@ pub fn overview(
         }
     }
     let mut out_volumes = Vec::new();
-    let mut totals: BTreeMap<String, (i64, i64)> = BTreeMap::new();
-    let mut covered = Vec::new();
-    let mut covered_bytes = 0i64;
+    // this computer's volumes, and those on servers and in the cloud
+    let mut mixes = [Mix::default(), Mix::default()];
     for v in volumes {
         let model = v.to_protocol();
         let (newest, history) = saved
@@ -281,6 +342,7 @@ pub fn overview(
         let k = kept.and_then(|f| f(v));
         let mut every: Vec<ClassStat> = Vec::new();
         let mut mix_bytes = 0;
+        let mut online = (0, 0);
         let live = open
             .get(&norm(&v.mount_point))
             .and_then(|h| match live_full(server, h) {
@@ -293,6 +355,7 @@ pub fn overview(
         let scan = if let Some((h, (scan, all))) = live {
             every = all;
             mix_bytes = scan.bytes_alloc;
+            online = (scan.online_files, scan.online_bytes);
             if let Some(fresh) = fresh.as_deref_mut()
                 && let Some(entry) = keep_entry(server, h, &scan, &every)
             {
@@ -304,6 +367,7 @@ pub fn overview(
                 // scanned again: its last mix counts meanwhile
                 every = k.classes.clone();
                 mix_bytes = k.bytes_alloc;
+                online = (k.online_files, k.online_bytes);
             }
             Some(scan)
         } else if let Some(k) = k.as_ref().filter(|k| match &newest {
@@ -316,18 +380,13 @@ pub fn overview(
         }) {
             every = k.classes.clone();
             mix_bytes = k.bytes_alloc;
+            online = (k.online_files, k.online_bytes);
             Some(k.volume_scan(TOP_CLASSES))
         } else {
             newest
         };
         if !every.is_empty() {
-            for c in &every {
-                let t = totals.entry(c.class_id.clone()).or_default();
-                t.0 += c.bytes;
-                t.1 += c.files;
-            }
-            covered.push(v.mount_point.clone());
-            covered_bytes += mix_bytes;
+            mixes[v.place.away() as usize].add(&v.mount_point, &every, mix_bytes, online);
         }
         let mut ids: Vec<String> = Vec::new();
         for (disk, _) in found
@@ -377,29 +436,13 @@ pub fn overview(
             }
         })
         .collect();
-    let classes = (!covered.is_empty()).then(|| {
-        let mut list: Vec<(String, (i64, i64))> =
-            totals.into_iter().filter(|(_, (b, _))| *b > 0).collect();
-        list.sort_by(|a, b| b.1.0.cmp(&a.1.0).then_with(|| a.0.cmp(&b.0)));
-        ClassTotal {
-            classes: list
-                .into_iter()
-                .map(|(class_id, (bytes, files))| ClassStat {
-                    class_id,
-                    bytes,
-                    files,
-                    parts: Vec::new(),
-                })
-                .collect(),
-            bytes: covered_bytes,
-            volumes: covered,
-        }
-    });
+    let [classes, away_classes] = mixes.map(Mix::total);
     MachineDisks {
         disks,
         volumes: out_volumes,
         collected_at: Utc::now(),
         classes,
+        away_classes,
     }
 }
 

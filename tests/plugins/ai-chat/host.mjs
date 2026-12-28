@@ -1,11 +1,15 @@
 // 单元测试用的 `sk`：接口和错误码照 docs/plugins.md 第 5 节，联网真的发到本机的假服务。
 
+import { readFileSync } from "node:fs";
 export class SkError extends Error {
   constructor(code, message) {
     super(message);
     this.code = code;
   }
 }
+
+// 真的程序的工具各有哪些参数（从 sk.tools.list() 导出的，没有说明文字）
+const SCHEMAS = JSON.parse(readFileSync(new URL("schemas.json", import.meta.url), "utf8"));
 
 /** @param at 每个地址 id 在哪：`{ ollama: "http://127.0.0.1:1234/", openai: "…/v1/" }` */
 export function makeHost({ at = {}, tools = {}, quota = Infinity } = {}) {
@@ -50,7 +54,7 @@ export function makeHost({ at = {}, tools = {}, quota = Infinity } = {}) {
     endpoints: { get: async (id) => (host.at[id] && host.places[id]) || (host.at[id] ? { host: new URL(host.at[id]).host, reach: "loopback" } : null) },
     context: async () => ({ language: "zh-CN", theme: "light", scan: { scan_id: "s1" } }),
     tools: {
-      list: async () => Object.entries(host.tools).map(([name, t]) => ({ name, title: name, description: t.description ?? name, input_schema: t.input_schema ?? { type: "object", properties: {} }, read_only: true })),
+      list: async () => Object.entries(host.tools).map(([name, t]) => ({ name, title: name, description: t.description ?? name, input_schema: t.input_schema ?? SCHEMAS[name] ?? { type: "object", properties: {} }, read_only: true })),
       async call(name, args, { signal } = {}) {
         signal?.throwIfAborted();
         host.calls.push({ name, args: copy(args) });

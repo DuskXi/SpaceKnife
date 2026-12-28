@@ -3,23 +3,28 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from "vue";
 
+import PluginIcon from "@/components/plugins/PluginIcon.vue";
 import InspectorClassStats from "@/components/shell/InspectorClassStats.vue";
 import InspectorTopRow from "@/components/shell/InspectorTopRow.vue";
 import Icon from "@/components/ui/Icon.vue";
 import Kbd from "@/components/ui/Kbd.vue";
+import PlaceMark from "@/components/ui/PlaceMark.vue";
 import { useThrottled } from "@/composables/useThrottled";
 import { classHex, inkOn } from "@/lib/classes";
 import { fmtAgo, fmtInt, fmtShare, fmtSize, sizeParts } from "@/lib/format";
 import { inBrowser } from "@/lib/host";
 import { t } from "@/lib/i18n";
 import type { IconName } from "@/lib/icons";
+import { offeredIn } from "@/lib/plugins";
+import { nodeMarks, skippedMark } from "@/lib/places";
 import { handOff, handable, notOnDisk, notOpenable, revealLabel } from "@/lib/reveal";
 import { isRunning } from "@/lib/scanProgress";
 import { tagLabel } from "@/lib/tags";
 import { summaryInterval } from "@/lib/throttle";
 import type { SummaryGap, TreeSummaryResult } from "@/protocol/generated";
-import { basketAdd, call, cancellable, viewCall } from "@/state/actions";
-import { set, toast, useApp } from "@/state/store";
+import { basketAdd, call, cancellable, newStartTab, viewCall } from "@/state/actions";
+import { chooseCommand } from "@/state/plugins";
+import { get, patchStartForm, set, toast, useApp } from "@/state/store";
 import { Kind } from "@/visual/frame";
 
 type Page = "details" | "classes" | "largest";
@@ -38,6 +43,8 @@ const props = defineProps<{ viewId: string }>();
 const view = useApp((s) => s.views[props.viewId]);
 const vocab = useApp((s) => s.vocab);
 const settings = useApp((s) => s.settings); // tag display names (W7 标签)
+const pluginOffers = useApp((s) => s.pluginOffers);
+const offers = computed(() => offeredIn(pluginOffers.value, "details"));
 const page = ref<Page>("details");
 const summary = shallowRef<TreeSummaryResult | null>(null);
 // why the summary of a node could not be read: shown instead of 「正在读取…」 forever
@@ -108,6 +115,12 @@ async function revealSummary(s: TreeSummaryResult): Promise<void> {
   }
 }
 
+/** A start tab with this place typed in: the scan options stay the user's to check. */
+function scanOther(path: string): void {
+  newStartTab();
+  patchStartForm(get().active, { path, picked: null, check: null });
+}
+
 const moreActions = () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true }));
 
 const actions = computed(() => {
@@ -173,6 +186,7 @@ const details = computed(() => {
     stats,
     shares,
     folderClass,
+    places: nodeMarks(s.place, { dir, alloc: n.alloc }),
   };
 });
 
@@ -264,6 +278,7 @@ const syntheticView = computed(() => {
             <span class="swatch" :style="{ background: details.folderClass.hex }" />
             <span class="ins-fclass-text">{{ details.folderClass.text }}</span>
           </div>
+          <PlaceMark v-for="m in details.places" :key="m.text" class="ins-place" :mark="m" />
         </div>
         <section class="ins-section">
           <h3>{{ t("占比") }}</h3>
@@ -279,6 +294,16 @@ const syntheticView = computed(() => {
             </div>
           </div>
         </section>
+        <!-- apart from the program's own actions at the foot of the column: a plugin may call its
+             button what it likes -->
+        <section v-if="offers.length" class="ins-section">
+          <h3>{{ t("插件") }}</h3>
+          <button v-for="{ plugin: p, place } in offers" :key="p.id" class="ghost small plugin-offer" @click="chooseCommand(p.id, place.command)">
+            <PluginIcon :icon="p.icon" :size="14" mark />
+            <span class="plugin-name">{{ place.title }}</span>
+            <span class="plugin-whose">{{ t("（插件「{name}」）", { name: p.name }) }}</span>
+          </button>
+        </section>
         <section v-if="details.dir && summary.top_files.length > 0" class="ins-section">
           <h3>{{ t("最大的子项") }}</h3>
           <div class="top-list">
@@ -292,6 +317,19 @@ const syntheticView = computed(() => {
               :whole="details.n.alloc"
               :view-id="viewId"
             />
+          </div>
+        </section>
+        <!-- other drives and folders only online below it: seen, not scanned, not in its size -->
+        <section v-if="summary.skipped.length > 0" class="ins-section">
+          <div class="row-between">
+            <h3>{{ t("没有进去扫描的地方") }}</h3>
+            <span class="muted small mono">{{ summary.skipped.length }}</span>
+          </div>
+          <div class="top-list">
+            <button v-for="k in summary.skipped" :key="k.node" class="ins-skipped" :title="t('大小不算在上面。点一处，单独扫描它')" @click="scanOther(k.path)">
+              <span class="mono">{{ k.path }}</span>
+              <PlaceMark :mark="skippedMark(k.place)" />
+            </button>
           </div>
         </section>
         <section class="ins-section">

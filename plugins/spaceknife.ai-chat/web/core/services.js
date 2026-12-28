@@ -36,8 +36,14 @@ export const SERVICES = {
       const [d, loaded] = await Promise.all([ollama.details("ollama", model, o), ollama.loaded("ollama", o).catch(() => [])]);
       config.learned.gpu = ollama.learnMemory(config.learned.gpu ?? {}, loaded);
       const size = listed.ollama?.find((m) => m.id === model || m.name === model)?.size ?? 0;
+      // what a context takes, as it was seen once the model was loaded: many keep it only for some layers
+      const now = ollama.here(loaded, model);
+      const seen = now?.context >= 4096 && size ? Math.max(0, now.size - size) / now.context : null;
+      if (seen !== null) (config.learned.kv ??= {})[model] = seen;
+      const kv = config.learned.kv?.[model];
+      if (kv != null && (!d.kvPerToken || kv < d.kvPerToken)) d.kvPerToken = kv;
       const auto = ollama.autoContext(d, { fileSize: size, seen: config.learned.gpu });
-      return { most: d.context, auto, tools: d.tools, think: d.think, thinkDefault: d.thinkDefault, remote: d.remote, billions: d.billions, kvPerToken: d.kvPerToken, size };
+      return { most: d.context, serving: d.serving, auto, tools: d.tools, think: d.think, thinkDefault: d.thinkDefault, remote: d.remote, billions: d.billions, kvPerToken: d.kvPerToken, measured: kv != null, size };
     },
     /** What is asked for with `num_ctx`; null: nothing (the cloud's own). */
     limit: (facts, chosen) => ({ limit: chosen || facts.auto || facts.most || ASSUMED, ask: chosen || facts.auto, from: chosen ? "user" : facts.auto ? "auto" : "service" }),
@@ -84,7 +90,7 @@ export const SERVICES = {
     async facts(model, o) {
       // (a service without a list still answers questions)
       const m = (listed.openai ?? (await list("openai", o).catch(() => []))).find((x) => x.id === model);
-      return { most: m?.context ?? null, auto: null, tools: m?.tools ?? null, think: EFFORTS, thinkDefault: null, remote: true };
+      return { most: m?.context ?? null, longest: m?.longest ?? null, auto: null, tools: m?.tools ?? null, think: EFFORTS, thinkDefault: null, remote: true };
     },
     limit: (facts, chosen, learned) => said(facts, chosen, learned, ASSUMED),
     chat: openai.chat,

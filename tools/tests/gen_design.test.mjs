@@ -254,6 +254,13 @@ function chromePairs(T) {
   for (const st of ["success", "warning", "danger", "growth"]) {
     for (const s of SURFACES.slice(0, 6)) rows.push(pair(`status.${st} on bg.${s}`, c[`status.${st}`], c[`bg.${s}`], 4.5));
   }
+  // drives and folders that are not (only) this computer's: as text, and on the 12 % of it a card's
+  // icon and label sit on (app.css .place)
+  for (const p of ["net", "cloud", "other"]) {
+    const color = c[`place.${p}`];
+    for (const s of SURFACES.slice(0, 6)) rows.push(pair(`place.${p} on bg.${s}`, color, c[`bg.${s}`], 4.5));
+    for (const s of ["panel", "overlay", "raised"]) rows.push(pair(`place.${p} on its 12% / bg.${s}`, color, tint(color, 12, c[`bg.${s}`]), 4.5));
+  }
   // the warning's tints are of its fill (bright yellow in both themes) mixed into warningBase (none in
   // the dark theme, an opaque light yellow in the light one), its text is status.warning
   const fill = c["status.warningFill"];
@@ -331,6 +338,8 @@ function treemapPairs(T) {
   for (const f of [...frames, ...range(0, 4).map((k) => `treemap.level.${k}.headerBg`)]) rows.push(pair(`state.flash on ${f}`, T["treemap.state.flash"], T[f], 3.0));
   for (const f of frames) {
     rows.push(pair(`accent.default 90% on ${f}`, over(`${T["color.accent.default"]}E6`, T[f]), T[f], 3.0));
+    // the edge of a synced folder, and of what a scan did not enter
+    for (const p of ["net", "cloud", "other"]) rows.push(pair(`place.${p} on ${f}`, T[`color.place.${p}`], T[f], 3.0));
     rows.push(pair(`trash.outline on trash.veil over ${f}`, T["treemap.trash.outline"], over(T["treemap.trash.veil"], T[f]), 3.0));
   }
   // the selection: the white ring or the dark ring outside it, whichever stands out more; the hover

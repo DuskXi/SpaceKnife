@@ -91,7 +91,7 @@ function asUsage(u) {
   return { input: u.input_tokens != null ? u.input_tokens + read + written : null, output: u.output_tokens ?? null, cached: read, written, hour: u.cache_creation?.ephemeral_1h_input_tokens ?? 0, speed: null };
 }
 
-export async function chat({ endpoint, model, system, messages, tools, options, facts, answer, signal, changed }) {
+export async function chat({ endpoint, model, system, messages, tools, options, facts, answer, signal, changed, format }) {
   const cache = { type: "ephemeral" };
   let r;
   for (let again = false; ; again = true) {
@@ -111,6 +111,7 @@ export async function chat({ endpoint, model, system, messages, tools, options, 
       if (facts?.adaptive) body.thinking = { type: "adaptive", display: "summarized" };
       if (options.think) body.output_config = { effort: options.think };
     }
+    if (format) body.output_config = { ...body.output_config, format: { type: "json_schema", schema: format.schema } };
     try {
       r = await request(endpoint, "v1/messages", { body, signal, headers: VERSION });
       break;
@@ -147,7 +148,7 @@ export async function chat({ endpoint, model, system, messages, tools, options, 
         if (d.type === "text_delta") b.part.text += d.text;
         else if (d.type === "thinking_delta") b.part.text += d.thinking;
         else if (d.type === "signature_delta") b.part.keep.signature += d.signature;
-        else if (d.type === "input_json_delta") b.raw += d.partial_json;
+        else if (d.type === "input_json_delta") (b.raw += d.partial_json), (answer.typed = (answer.typed ?? 0) + d.partial_json.length);
       } else if (v.type === "message_delta") {
         stop = v.delta?.stop_reason ?? stop;
         Object.assign(usage, v.usage); // cumulative

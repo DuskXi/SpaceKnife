@@ -174,7 +174,7 @@ function state() {
     notices.push({ text: t("这个对话前面的内容，连同查到的文件名和路径，也会发给 {name}。", { name: placeName(config.by, place) }), actions: [[t("开新对话"), () => (fresh(), composer.focus())]] });
   }
   if (settings.pulling) notices.push({ text: t("在下载 {name}", { name: settings.pulling }), actions: [[t("去看"), () => open("settings")]] });
-  composer.state({ busy, model: service ? (listed[service]?.find((m) => m.id === model)?.name ?? model) : "", used: chat.used, cost: costWords(chat.spent), notices });
+  composer.state({ busy, model: service ? (listed[service]?.find((m) => m.id === model)?.name ?? model) : "", used: chat.live?.used() ?? chat.used, cost: costWords(chat.spent), notices });
 }
 
 /** Finds out where questions go now, for `state`. */
@@ -324,6 +324,12 @@ async function answer(alone = false) {
   // hangs doesn't hold it up for long)
   await Promise.race([store(c), new Promise((r) => setTimeout(r, 2000))]);
   let last = Date.now();
+  // the numbers move also while nothing comes
+  const moving = setInterval(() => {
+    if (c !== chat || !c.live) return;
+    log.tick();
+    composer.usage(c.live.used() ?? c.used, costWords(c.spent), true);
+  }, 250);
   await run(c, {
     signal: stop.signal,
     mayGo: mayGo(c, alone),
@@ -336,7 +342,9 @@ async function answer(alone = false) {
       }
     },
   });
+  clearInterval(moving);
   going.delete(c.id);
+  if (c === chat) log.tick();
   void store(c);
   state();
   void settle(c);

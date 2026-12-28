@@ -2,7 +2,9 @@
 // numbers a service gives with its answers correct the guess for that model (`learn`).
 
 /** Letters and digits come about 4 to a token, paths and JSON 3, Chinese and the like 1. */
-export function guess(text) {
+export const guess = (text) => Math.ceil(weigh(text));
+/** The same, not rounded: for a text that comes in pieces. */
+export function weigh(text) {
   let wide = 0;
   let plain = 0;
   let marks = 0;
@@ -12,7 +14,7 @@ export function guess(text) {
     else if ((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 32) plain++;
     else marks++;
   }
-  return Math.ceil(wide * 0.9 + plain / 4 + marks / 1.6);
+  return wide * 0.9 + plain / 4 + marks / 1.6;
 }
 
 /** The guess corrected by what was seen (`ratio`: counted by the service / guessed here). */
@@ -37,6 +39,8 @@ export function sane(usage) {
   const n = (v) => (Number.isInteger(v) && v >= 0 && v <= MOST ? v : null);
   const f = (v, most) => (typeof v === "number" && v >= 0 && v <= most ? v : null);
   const out = { input: n(usage.input), output: n(usage.output), cached: n(usage.cached), written: n(usage.written), hour: n(usage.hour), speed: f(usage.speed, 1e6), load: f(usage.load, 1e9) };
+  // (how long it read and wrote, up to a day)
+  for (const k of ["readMs", "writeMs"]) if (f(usage[k], 86_400_000) !== null) out[k] = usage[k];
   const cost = f(usage.cost, 10_000);
   return cost === null ? out : { ...out, cost };
 }

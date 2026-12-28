@@ -10,10 +10,10 @@ import { set } from "@/state/store";
 
 import PluginScanDialog from "./PluginScanDialog.vue";
 
-const place = (p: Partial<PluginScanPlace> = {}): PluginScanPlace => ({ path: "G:\\", given: "", kind: "volume", label: "数据", total: 4e12, used: 1e12, last: null, ...p });
+const place = (p: Partial<PluginScanPlace> = {}): PluginScanPlace => ({ path: "G:\\", given: "", kind: "volume", label: "数据", total: 4e12, used: 1e12, place: "local", service: "", server: "", last: null, ...p });
 const ask = (places: PluginScanPlace[], more: object = {}) =>
   set({
-    plugin: { id: "a", name: "AI 助手", icon: "", source: "official", view: "v", phase: "ready", message: "", hidden: false, advisories: [], question: { request: 1, dialog: true, scan: { places, items: null, together: 0, quiet: false, ...more } } },
+    plugin: { id: "a", name: "AI 助手", icon: "", source: "official", view: "v", phase: "ready", message: "", hidden: false, opens: ["right"], at: "right", width: 320, height: 280, advisories: [], question: { request: 1, dialog: true, scan: { places, items: null, together: 0, quiet: false, ...more } } },
   });
 
 beforeEach(() => {
@@ -36,6 +36,9 @@ describe("a plugin's large scan", () => {
     expect(w.text()).toContain("整块盘「数据」，已用");
     expect(w.text()).toContain("3,200,000 项");
     expect(w.text()).not.toContain("还没有读完");
+    ask([place({ kind: "network", label: "", total: null, used: null, place: "cloud", service: "Google Drive" })]);
+    await flushPromises();
+    expect(w.text()).toContain("云盘 · Google Drive，数据在云端，不在这台电脑里");
     // no button has the keyboard: what was being typed to the plugin answers nothing
     expect(document.activeElement).toBe(w.find("[role=dialog]").element);
     const [no, yes] = w.findAll("button");

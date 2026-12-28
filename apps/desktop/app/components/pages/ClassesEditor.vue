@@ -263,7 +263,7 @@ onScopeDispose(() => window.removeEventListener("keydown", onEscape, true));
     <div class="set-card" role="list">
       <div v-if="state && state.folders.length === 0" class="muted small class-folders-empty">{{ t("还没有。游戏、项目、模型缓存等文件夹会自动识别") }}</div>
       <div v-for="f in state?.folders ?? []" :key="f.path" role="listitem" class="class-folder">
-        <span class="mono class-folder-path" :title="f.path">{{ f.path }}</span>
+        <span class="mono class-folder-path" :title="f.path"><bdi dir="ltr">{{ f.path }}</bdi></span>
         <span class="class-folder-class">
           <span v-if="folderClass(f.class_id)" class="swatch" :style="{ background: colorOf(folderClass(f.class_id)!) }" />
           {{ folderClass(f.class_id)?.name ?? t("只按扩展名") }}

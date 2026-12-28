@@ -83,6 +83,17 @@ The basket button at the right end of the toolbar shows the number of items. Cli
 - Cloud placeholders (files that live only online) count as 0.
 - Items that are in use still count: they free their space once the program lets go of them.
 
+### Synced folders, network drives and cloud drives
+
+Deleting something in a folder that OneDrive, iCloud, Dropbox or another service keeps in sync **also deletes it online and on your other devices**, whether it goes to the trash or is deleted permanently. An item on a network drive is deleted on that server. SpaceKnife says so and leaves the decision to you:
+
+- The item has a line such as **Synced by OneDrive** or **Local network · \\\\nas\media** in the basket.
+- The drawer says once what deleting means, and the confirmation of a permanent deletion lists it service by service and server by server.
+- To free only the space on this computer, use the service's own command, such as **Free up space** in OneDrive's menu in Explorer: the files stay online.
+- Files that are only online free no space here.
+
+How each service reacts to a deletion is up to that service. Many keep deleted files in a recycle bin of their own online for some time.
+
 ### Items that can't be deleted now
 
 Some items stay in the basket with a warning line, and the drawer says "{n} items can't be deleted now and will be skipped."

@@ -509,7 +509,9 @@ fn profile_leaves_out_the_time_paused() {
     s.resume();
     let p = h.join().unwrap();
     assert_eq!(p.state, ScanState::Done);
-    assert!(s.profile().wall_s < 0.25 && 0.25 < s.progress().elapsed_s);
+    // what is left out is the pause itself: however long a busy machine took for the rest
+    let (worked, elapsed) = (s.profile().wall_s, s.progress().elapsed_s);
+    assert!(elapsed - worked > 0.25, "{worked} s of {elapsed} s");
 }
 
 #[test]
@@ -721,6 +723,37 @@ fn hard_scans_run_under_the_io_governor() {
     s.resume();
     assert!(!gov.paused());
     let p = h.join().unwrap();
+    assert_eq!(p.state, ScanState::Done);
+    check_totals(&s, &facts);
+}
+
+#[test]
+fn a_scan_stopped_while_paused_lets_the_disk_go() {
+    // the governor is the disk's: left paused, the scan never moves again when it is continued
+    let (_t, root, facts) = tree();
+    let gov = sk_core::io::IoGovernor::new(sk_core::io::disk_ref_for_path(&root), 4);
+    let gate: Arc<dyn IoGate> = Arc::new(gov.clone());
+    let s = Arc::new(scanner(
+        &root,
+        ScanOptions {
+            gate: Some(gate),
+            ..opts(0)
+        },
+    ));
+    s.pause();
+    assert!(gov.paused());
+    s.cancel();
+    assert!(!s.paused());
+    assert!(!gov.paused(), "the disk is let go");
+    assert_eq!(run(&s).state, ScanState::Cancelled);
+    // 「继续」
+    s.uncancel();
+    let s2 = s.clone();
+    let (done, end) = std::sync::mpsc::channel();
+    std::thread::spawn(move || done.send(run(&s2)));
+    let p = end
+        .recv_timeout(Duration::from_secs(20))
+        .expect("the scan goes on");
     assert_eq!(p.state, ScanState::Done);
     check_totals(&s, &facts);
 }

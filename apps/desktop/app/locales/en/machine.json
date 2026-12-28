@@ -30,7 +30,6 @@
  "系统盘": "System disk",
  "经 {link} 控制器（{bw}）": "Through a {link} controller ({bw})",
  "经 {link} 控制器（{bw}），比这块盘的 SATA 链路慢：连续读写会受限": "Through a {link} controller ({bw}), slower than the disk's SATA link: long reads and writes are held back",
- "网络位置、虚拟卷，以及找不到所在磁盘的卷": "Network places, virtual volumes, and volumes whose disk is not known",
  "设备支持 {max}，现在只以 {now} 连接：可能插在 USB 2 接口、集线器或线材上": "The device supports {max} but is connected at {now}: it may be on a USB 2 port, hub or cable",
  "详细信息": "Details",
  "读取于 {time}": "Read at {time}",
@@ -123,5 +122,11 @@
  "{n} 个卷，共 {size}：{list}": "{n|# volume|# volumes}, {size} in all: {list}",
  "还没有完整扫描过：{list}": "No complete scan yet: {list}",
  "其余 {n} 类": "{n|# more class|# more classes}",
- "扫描一个整卷之后，这里显示所有卷里都是哪些文件；结果会一直保留，直到下一次扫描": "Once a whole volume is scanned, this shows what fills all the volumes; it stays until the next scan"
+ "扫描一个整卷之后，这里显示所有卷里都是哪些文件；结果会一直保留，直到下一次扫描": "Once a whole volume is scanned, this shows what fills all the volumes; it stays until the next scan",
+ "{n} 个卷 · 已用 {used} · 可用 {free}，按各个卷自己报告的合计，不算进上面的数字": "{n|# volume|# volumes} · {used} used · {free} free, as each reports it; not part of the numbers above",
+ "不在这台电脑上的 {n} 个卷，共 {size}：{list}": "{n|# volume|# volumes} not on this computer, {size}: {list}",
+ "不在这台电脑上的文件类别": "File classes not on this computer",
+ "另有 {n} 个不在本机": "{n|# more|# more} elsewhere",
+ "虚拟卷，以及找不到所在磁盘的卷": "Virtual volumes, and those whose disk isn't known",
+ "另有 {n} 个文件在云端，{size} 不占本机空间": "{n|# more file is|# more files are} online, {size} takes no space here"
 }

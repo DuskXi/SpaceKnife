@@ -101,6 +101,7 @@ pub fn run() {
             plugin_view::plugin_place,
             plugin_view::plugin_focus,
             plugin_view::plugin_in_front,
+            plugin_view::plugin_picture,
             #[cfg(feature = "probe")]
             probe::probe_pong,
         ])

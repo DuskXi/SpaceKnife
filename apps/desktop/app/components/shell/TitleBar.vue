@@ -4,10 +4,13 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, watch } from "vue";
 
+import PluginIcon from "@/components/plugins/PluginIcon.vue";
+import PluginLaunchers from "@/components/plugins/PluginLaunchers.vue";
 import Icon from "@/components/ui/Icon.vue";
 import { fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import type { IconName } from "@/lib/icons";
+import { rootMark } from "@/lib/places";
 import { activate, closeTab, moveTab, newStartTab, openMachineTab, openSettingsTab, restoreTabOrder } from "@/state/actions";
 import { openHelp } from "@/state/help";
 import { type Tab, useApp } from "@/state/store";
@@ -22,6 +25,7 @@ const toRead = useApp((s) => s.pluginsToRead);
 const settingsName = computed(() => (toRead.value ? t("设置（Ctrl+,），有插件的风险提示还没看") : t("设置（Ctrl+,）")));
 const active = useApp((s) => s.active);
 const scans = useApp((s) => s.scans);
+const plugin = useApp((s) => s.plugin);
 const native = sk.host === "app";
 const mac = native && sk.platform === "darwin"; // the traffic lights' room
 const maximized = ref(false);
@@ -31,17 +35,22 @@ onScopeDispose(sk.window.onMaximized((m) => (maximized.value = m)));
 /** What the tab says after its title: the scan's state (a stopped or failed scan keeps its partial
  * results, W2 待定 16), and its tooltip. */
 function tabState(tab: Tab): { suffix: string; title: string } {
+  if (tab.kind === "plugin") return { suffix: "", title: `${t("插件「{name}」", { name: tab.title })}\n${t("拖动可调整顺序")}` };
   const status = tab.scanId ? scans.value[tab.scanId] : undefined;
   const scanning = status?.state === "scanning" || status?.state === "queued";
   const state = scanning ? (status?.paused ? t("已暂停") : t("扫描中")) : status?.state === "cancelled" ? t("未完成") : status?.state === "failed" ? t("扫描失败") : "";
   const suffix = state ? ` · ${state}` : "";
   const by = tab.plugin ? `\n${t("插件「{name}」开的", { name: tab.plugin })}` : "";
   const vol = status?.roots[0]?.volume;
+  const mark = tabPlace(tab);
+  const place = mark ? `\n${mark.text}` : "";
   const hint = vol ? `${vol.fs_type} · ${fmtSize(vol.total, true)}` : tab.title;
-  return { suffix, title: `${tab.title}${suffix}\n${hint}${by}\n${t("拖动可调整顺序")}` };
+  return { suffix, title: `${tab.title}${suffix}\n${hint}${place}${by}\n${t("拖动可调整顺序")}` };
 }
 
-const tabIcon = (tab: Tab): IconName => (tab.kind === "settings" ? "settings" : tab.kind === "help" ? "info" : tab.kind === "machine" ? "diskGauge" : "drive");
+const tabPlace = (tab: Tab) => rootMark(tab.scanId ? scans.value[tab.scanId]?.roots[0] : null);
+
+const tabIcon = (tab: Tab): IconName => tabPlace(tab)?.icon ?? (tab.kind === "settings" ? "settings" : tab.kind === "help" ? "info" : tab.kind === "machine" ? "diskGauge" : "drive");
 
 // UI-MAIN-04: drag a tab sideways to move it; it takes its neighbour's slot once the pointer crosses
 // that tab's middle. Esc puts every tab back where the drag started.
@@ -118,7 +127,8 @@ function endDrag(): void {
         @pointercancel="endDrag"
         @lostpointercapture="endDrag"
       >
-        <Icon :name="tabIcon(tab)" :size="14" />
+        <PluginIcon v-if="tab.kind === 'plugin'" :icon="plugin?.icon ?? ''" :size="14" mark />
+        <Icon v-else :class="tabPlace(tab) && ['tab-place', tabPlace(tab)!.tone]" :name="tabIcon(tab)" :size="14" />
         <Icon v-if="tab.plugin" class="tab-plugin" name="plugin" :size="11" :title="t('插件「{name}」开的', { name: tab.plugin })" />
         <span class="tab-title">
           {{ tab.title }}
@@ -142,6 +152,7 @@ function endDrag(): void {
     <div class="drag" data-tauri-drag-region />
     <RemoteChip v-if="!native" />
     <UpdateBadge />
+    <PluginLaunchers />
     <button class="title-btn" :aria-label="t('本机磁盘')" :title="t('本机磁盘：每块盘的容量、链路、读写量与健康')" @click="openMachineTab()">
       <Icon name="diskGauge" />
     </button>

@@ -36,6 +36,29 @@ function least(by, facts) {
 /** A model's name that can stand in a command as it is: nothing in it means something to a shell. */
 const PLAIN = /^[\w][\w.\-/:]*$/;
 
+/** What a model on the user's own machine takes with so much context, set beside what was seen of the
+ *  GPU: `{ words, over, also }`. Nothing is forbidden: what doesn't fit runs slower. */
+function memoryOf(facts, limit) {
+  const { least, about } = config.learned.gpu ?? {};
+  const kv = (n) => facts.kvPerToken * n;
+  const all = facts.size + kv(limit);
+  const over = about ? all > about : false;
+  const words = [
+    facts.measured
+      ? t("这么长的上下文大约要 {n}，加上模型本身的 {m}，一共大约 {k}。", { n: size(kv(limit)), m: size(facts.size), k: size(all) })
+      : t("这么长的上下文最多约要 {n}，加上模型本身的 {m}，一共最多约 {k}；载入过一次以后就按实际的算。", { n: size(kv(limit)), m: size(facts.size), k: size(all) }),
+    over
+      ? facts.size > about
+        ? t("你的显卡上次大约放下了 {v}，光是模型就放不下：放不下的部分会放进内存，由处理器算，会慢很多。上下文越长，放进内存的越多。", { v: size(about) })
+        : t("你的显卡上次大约放下了 {v}：放不下的部分会放进内存，由处理器算，会慢很多。", { v: size(about) })
+      : least >= all
+        ? t("你的显卡放得下。")
+        : t("超过显存的部分会放进内存，由处理器算，会慢很多。"),
+  ].join("");
+  const some = [32_768, 131_072, 262_144].filter((n) => n <= facts.most);
+  return { words, over, also: some.length > 1 ? t("上下文各要多少：{list}。", { list: some.map((n) => t("{n} 约 {size}", { n: `${n / 1024}k`, size: size(kv(n)) })).join(t("、")) }) : null };
+}
+
 export class Settings {
   /** @param on `changed()`: something was chosen; `pulling()`: a download began or ended;
    *  `cleared()`: the user wants all conversations gone */
@@ -313,7 +336,12 @@ export class Settings {
       service: t("按服务说的。"),
       assumed: t("服务没有说能看多长，先按 {n} 算；知道的话在这里填。", { n: short(limit) }),
     }[from];
-    const memory = facts.kvPerToken && !facts.remote ? t("这么长的上下文大约要 {n} 显存，另外还有模型本身的 {m}。", { n: size(facts.kvPerToken * limit), m: size(facts.size) }) : "";
+    const memory = facts.kvPerToken && facts.size && !facts.remote ? memoryOf(facts, limit) : null;
+    // what the service runs the model with now is one thing, what the model could read another
+    const longest = facts.longest && by.service === "openai"
+      ? t("这个服务现在按 {n} 载入这个模型；模型自己最多 {m}，要更长得在那个服务里改。", { n: short(facts.most), m: short(facts.longest) })
+      : facts.most ? t("模型最多 {n}。", { n: short(facts.most) }) : "";
+    const serving = by.service === "ollama" && !facts.remote && facts.serving && facts.serving < facts.most ? t("不另外说的话，Ollama 现在按 {n} 载入；这里可以设得更长。", { n: short(facts.serving) }) : "";
     const values = facts.think ?? [];
     // a value goes back as what it was: true and "true" are not the same to Ollama
     const pack = JSON.stringify;
@@ -324,7 +352,9 @@ export class Settings {
       this.options,
       h("h3", null, t("「{model}」怎么问", { model: by.model })),
       h("label", { class: "line" }, h("span", null, t("上下文长度（词元）")), number(o.context || null, String(limit), t("上下文长度（词元）"), 2048, most, 1024, (n) => set({ context: n ?? 0 }))),
-      h("p", { class: "muted small" }, t("一次最多看 {n}，其中留 {m} 写回答。", { n: short(limit), m: short(reserve(limit)) }), " ", why, " ", facts.most ? t("模型最多 {n}。", { n: short(facts.most) }) : "", " ", memory),
+      h("p", { class: "muted small" }, t("一次最多看 {n}，其中留 {m} 写回答。", { n: short(limit), m: short(reserve(limit)) }), " ", why, " ", longest, " ", serving),
+      memory && h("p", { class: memory.over ? "note" : "muted small" }, memory.words),
+      memory?.also && h("p", { class: "muted small" }, memory.also),
       values.length > 0 && [
         h("label", { class: "line" }, h("span", null, t("思考")), h("select", { class: "field short", onchange: (e) => set({ think: e.target.value === "" ? "" : JSON.parse(e.target.value) }) }, h("option", { value: "", selected: o.think === "" }, facts.thinkDefault != null ? t("默认（{v}）", { v: names[facts.thinkDefault] ?? facts.thinkDefault }) : t("默认")), values.map((v) => h("option", { value: pack(v), selected: pack(o.think) === pack(v) }, names[v] ?? String(v))))),
         ["openai", "gemini"].includes(by.service) && h("p", { class: "muted small" }, t("不是每个模型都认；不认的会自动不带。")),

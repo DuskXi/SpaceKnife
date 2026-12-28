@@ -7,6 +7,8 @@
 //! requests are. **No tool deletes anything**: the most one does is put items into the Delete
 //! basket; executing it stays in the user's hands, in the app.
 
+mod place;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -392,7 +394,7 @@ impl Toolbox {
         }
     }
 
-    fn close_scan(&self, id: String) {
+    pub fn close_scan(&self, id: String) {
         let me = self.clone();
         self.inner
             .server
@@ -749,7 +751,8 @@ fn tools(mode: Mode) -> Vec<ToolSpec> {
             "list_drives",
             "List drives",
             "The drives and mounted volumes of this computer: size, used and free space, file \
-             system, kind (system, removable, network).",
+             system, kind (system, removable, network). `location` says where the data of one is \
+             that is not this computer's own (a server, a cloud service).",
             true,
         ),
         tool::<ScanArgs>(
@@ -780,7 +783,12 @@ fn tools(mode: Mode) -> Vec<ToolSpec> {
              largest files, the space by class (SpaceKnife's file classes: the files of a \
              recognised folder, such as a program, a game or a code repository, take its class \
              whatever their extension), the largest items in it, and what SpaceKnife knows about \
-             the folder (which app it belongs to, whether and how it can be cleaned up).",
+             the folder (which app it belongs to, whether and how it can be cleaned up). \
+             `location` is there when it is not only on this computer: a cloud service keeps it \
+             in sync, some of its files are only online, or it is on another computer's drive; \
+             tell the user before suggesting to delete it. `not_scanned` lists the folders in it \
+             the scan did not go into (other drives, folders only online), whose sizes are not in \
+             the totals.",
             true,
         ),
         tool::<ChildrenArgs>(
@@ -806,7 +814,9 @@ fn tools(mode: Mode) -> Vec<ToolSpec> {
              installers, app data), largest first, with what each is, whether it is safe to \
              clean, and how (some only with the app's own tool or command, which is shown, not \
              run); how many there are and how large in all. Each kind's explanation is given \
-             once, under `about`. One with `from_extension_pack` is the claim of an extension \
+             once, under `about`. `location` is there for one that is not only on this computer \
+             (kept in sync by a cloud service, on a server): deleting it has effects elsewhere. \
+             One with `from_extension_pack` is the claim of an extension \
              pack's author, not SpaceKnife's: it has no explanation, and may be wrong.",
             true,
         ),
@@ -848,7 +858,9 @@ fn tools(mode: Mode) -> Vec<ToolSpec> {
             "Stage for deletion",
             "Put files or folders into SpaceKnife's Delete basket for the user to review in the \
              app. Nothing is deleted: the user decides there and deletes (or takes them out). \
-             Protected items (system folders, programs, drive roots) are refused, with why.",
+             Protected items (system folders, programs, drive roots) are refused, with why. An \
+             item with a `location` is not only on this computer: tell the user what its \
+             `if_deleted` says.",
             false,
         ));
         v.push(tool::<NoArgs>(
@@ -1223,6 +1235,7 @@ impl Tools {
                             "system": d["is_system"],
                             "removable": d["is_removable"],
                             "network": d["is_remote"],
+                            "location": place::volume_json(d),
                         })
                     })
                     .collect()
@@ -1448,6 +1461,20 @@ impl Tools {
             out["folder_type"] = s["folder_class"].clone();
         }
         out["on_disk"] = s["on_disk"].clone();
+        place::add(&mut out, &s["place"]);
+        let skipped: Vec<Value> = s["skipped"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|f| {
+                let mut v = json!({"path": f["path"]});
+                place::add(&mut v, &f["place"]);
+                v
+            })
+            .collect();
+        if !skipped.is_empty() {
+            out["not_scanned"] = json!(skipped);
+        }
         if let Some(insight) = self.insight(&a.scan_id, &node).await {
             out["about"] = insight;
         }
@@ -1876,6 +1903,7 @@ pub fn basket_json(state: &Value, plugin: Option<&str>) -> Value {
                     if let Some(plugin) = plugin {
                         out["mine"] = json!(x["plugin"] == plugin);
                     }
+                    place::add(&mut out, &x["place"]);
                     out
                 })
                 .collect()
@@ -2318,6 +2346,12 @@ fn cleanup_walk(h: &crate::scans::ScanHandle, top: u32) -> Vec<Value> {
                 v["size_on_disk"] = json!(alloc);
                 v["size_on_disk_text"] = json!(size_text(alloc));
                 v["logical_size"] = json!(size);
+                if let Some(at) = h
+                    .place_of(&nodes, n, None)
+                    .and_then(|p| place::place_json(&p))
+                {
+                    v["location"] = at;
+                }
                 if own {
                     found.push((alloc, v));
                     continue;

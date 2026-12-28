@@ -778,6 +778,44 @@ fn what_an_update_changes() {
     b.p.uninstall(&id, false).unwrap();
 }
 
+/// Where the user doesn't want to see one, and the order they put them in: both stay, and what a
+/// newer version adds is said.
+#[test]
+fn where_the_user_wants_it() {
+    let b = bench();
+    let command = |places: &str| {
+        format!("{PAGE}[[commands]]\nid = \"go\"\ntitle = \"看看\"\nplaces = [{places}]\n")
+    };
+    let id = b.add(&page_files(&command("\"start\"")), &yes(&["net"]));
+    b.add(&pack_files("1.0.0", RULES), &Consent::default());
+    let ids = || -> Vec<String> { b.p.list().0.into_iter().map(|p| p.id).collect() };
+    assert_eq!(ids(), ["lenny.pack", "lenny.page"]);
+    let wanted = ["lenny.page", "gone.away", "lenny.pack"].map(str::to_owned);
+    b.p.order(wanted.to_vec()).unwrap();
+    assert_eq!(ids(), ["lenny.page", "lenny.pack"]);
+    b.p.show_in(&id, Place::Start, false).unwrap();
+    b.p.show_in(&id, Place::Title, false).unwrap();
+    b.p.show_in(&id, Place::Title, true).unwrap();
+    let hidden = || b.p.get(&id).unwrap().record.hidden;
+    assert_eq!(hidden().into_iter().collect::<Vec<_>>(), ["start"]);
+
+    let newer = command("\"start\", \"scan-done\"").replace("1.0.0", "1.0.1");
+    let p = b.look(&page_files(&newer)).unwrap();
+    let r = p.replaces.as_ref().unwrap();
+    assert_eq!(r.new_places, [Place::ScanDone]);
+    assert!(!r.same_version && !r.same_files);
+    b.add(&page_files(&newer), &yes(&["net"]));
+    assert_eq!(hidden().into_iter().collect::<Vec<_>>(), ["start"]);
+    assert_eq!(ids(), ["lenny.page", "lenny.pack"]);
+
+    // one that forgot to count up, and the same one again
+    let r = |text: &str| b.look(&page_files(text)).unwrap().replaces.clone().unwrap();
+    let other = r(&newer.replace("看看", "瞧瞧"));
+    assert!(other.same_version && !other.same_files);
+    let same = r(&newer);
+    assert!(same.same_version && same.same_files);
+}
+
 /// What came through a proxy, once the repository's own host says which commit it is.
 #[test]
 fn checked_after_all() {

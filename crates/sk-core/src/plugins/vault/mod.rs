@@ -23,6 +23,7 @@ use sha2::{Digest as _, Sha256};
 
 use super::registry::Bound;
 pub use sealed::Cost;
+pub(super) use sealed::random;
 use sealed::{Key, Sealed};
 use system::Store;
 

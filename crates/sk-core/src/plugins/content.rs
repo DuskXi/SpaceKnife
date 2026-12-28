@@ -48,6 +48,10 @@ impl Content {
             }
             found
         };
+        let icon = m.page.as_ref().map_or("", |p| &p.icon);
+        if let Some(Err(why)) = files.get(icon).map(|b| super::icon::check(icon, b)) {
+            problems.push(why);
+        }
         let mut read = 0;
         for path in &m.contents.insights {
             let len = files.get(path).map_or(0, |b| b.len());

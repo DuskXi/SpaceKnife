@@ -73,6 +73,18 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
                 folder = folder.display().to_string()
             )));
         }
+        let drives: Vec<sk_core::volume::VolumeInfo> = call
+            .server
+            .scans
+            .lookup(&host.scan_id)
+            .map(|h| {
+                h.roots
+                    .read()
+                    .iter()
+                    .filter_map(|r| r.volume.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
         let out = path.clone();
         let written = crate::compute::compute(move || {
             let v = host.view.lock();
@@ -101,6 +113,7 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
             let filter = export::FilterLabel {
                 text: &text,
                 syntax,
+                drives: &drives,
             };
             export::write_export(&out, target.bom(), |sink| {
                 export::export_chunks(&target, &nodes, root, mask.as_deref(), filter, sink)

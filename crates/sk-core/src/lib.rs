@@ -1,6 +1,7 @@
 //! sk-core: the SpaceKnife backend's domain logic (ported from packages/backend/src/spaceknife).
 //! Each module is owned by one porting task; add only your own `pub mod` lines.
 pub mod classes;
+pub mod cloud;
 pub mod diff;
 pub mod disks;
 pub mod events;
@@ -20,6 +21,7 @@ pub mod ops;
 pub mod palette;
 pub mod pathclass;
 pub mod paths;
+pub mod place;
 pub mod plugins;
 pub mod privacy;
 pub mod scan;

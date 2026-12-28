@@ -242,6 +242,29 @@ pub fn plugin_place(place: Place, visible: bool) {
     });
 }
 
+/// What the view shows now, as a JPEG in a `data:` address: the window's page puts it where the view
+/// is while something lies over that. It isn't kept, and nobody else hears of it. "" for none.
+#[tauri::command]
+pub async fn plugin_picture(app: AppHandle) -> String {
+    let (tx, rx) = tokio::sync::oneshot::channel::<String>();
+    let take = move || {
+        SHOWN.with(|v| {
+            if let Some(v) = v.borrow().as_ref() {
+                platform::picture(&v.view, move |base64| drop(tx.send(base64)));
+            }
+        });
+    };
+    if app.run_on_main_thread(take).is_err() {
+        return String::new();
+    }
+    // (a page that hangs draws nothing: the window's page has gone on by then)
+    let done = tokio::time::timeout(std::time::Duration::from_secs(1), rx).await;
+    match done {
+        Ok(Ok(base64)) if !base64.is_empty() => format!("data:image/jpeg;base64,{base64}"),
+        _ => String::new(),
+    }
+}
+
 /// Gives the keyboard to the plugin's view, or back to the window's page.
 #[tauri::command]
 pub fn plugin_focus(window: WebviewWindow, plugin: bool) {

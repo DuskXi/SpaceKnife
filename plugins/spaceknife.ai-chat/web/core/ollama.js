@@ -28,7 +28,10 @@ export async function models(endpoint, { signal } = {}) {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** What a model can do: `{ context, tools, think, kvPerToken, remote }`.
+/** What a model can do: `{ context, serving, tools, think, kvPerToken, remote }`.
+ *  `context`: the most the model itself can read; `serving`: how much Ollama would load it with now if
+ *  nobody asks for a length, from the GPU's memory or its own settings. A question can ask for more than
+ *  that. Only of the cloud's models it is the limit.
  *  `think`: the values it takes (`[false, true]`, `["low", …]`), null when it doesn't think. */
 export async function details(endpoint, model, { signal } = {}) {
   const v = await json(endpoint, "api/show", { body: { model }, signal });
@@ -39,7 +42,8 @@ export async function details(endpoint, model, { signal } = {}) {
   let think = v.thinking?.values ?? (can.includes("thinking") ? (/gpt-?oss/i.test(`${arch} ${model}`) ? ["low", "medium", "high"] : [false, true]) : null);
   if (think && think.every((x) => x === false)) think = null;
   return {
-    context: v.serving_context_length || of("context_length") || null,
+    context: (v.remote_host || v.remote_model ? v.serving_context_length || of("context_length") : of("context_length") || v.serving_context_length) || null,
+    serving: v.serving_context_length || null,
     tools: can.length ? can.includes("tools") : null,
     think,
     thinkDefault: v.thinking?.default ?? null,
@@ -91,7 +95,7 @@ export async function cold(endpoint, model, context, { signal } = {}) {
   const m = here(await loaded(endpoint, { signal }), model);
   return !m || (!!context && !!m.context && m.context !== context);
 }
-const here = (list, model) => list.find((x) => x.id === model || x.id === `${model}:latest`);
+export const here = (list, model) => list.find((x) => x.id === model || x.id === `${model}:latest`);
 
 /** How much of a loaded model is on the GPU, 0 to 1; null when it isn't loaded. */
 export async function onGpu(endpoint, model, { signal } = {}) {
@@ -102,18 +106,23 @@ export async function onGpu(endpoint, model, { signal } = {}) {
 /** The context to ask for when the user hasn't said: enough for tool results (Ollama's own default
  *  is 4k on a GPU of less than 24 GB, and what doesn't fit is dropped without a word), not more than
  *  the model has, and less or more where what was seen of the GPU says so. A large model looks into
- *  more and draws its own charts: twice as much, and never less than the usual.
+ *  more and draws its own charts: twice as much, and never less than the usual. Where even a short one
+ *  doesn't fit beside the model, it isn't made short for nothing. Not less than Ollama would take itself
+ *  (`serving`), so far as that fits: it knows the GPU, and need not load the model anew.
  *  `seen`: the memory on the GPU, as learned from what was loaded: `{ least, about }`, bytes. */
-export function autoContext({ context, kvPerToken: kv, remote, billions: b }, { fileSize = 0, seen = {} } = {}) {
+export function autoContext({ context, serving, kvPerToken: kv, remote, billions: b }, { fileSize = 0, seen = {} } = {}) {
   if (remote) return null; // the cloud gives each model all it has
   const most = context || 131_072;
   // the weights as they are on disk, a tenth more for what computing takes
   const needs = (n) => fileSize * 1.1 + n * kv;
   const able = b >= ABLE;
+  const fits = (n) => !(fileSize && kv && seen.about) || needs(n) <= seen.about;
   let n = able ? 32_768 : 16_384;
-  if (fileSize && kv) {
-    if (seen.about && needs(n) > seen.about) n = !able && needs(8192) <= seen.about ? 8192 : 16_384;
-    else if (seen.least && needs(32_768) <= seen.least) n = 32_768;
+  const less = able ? 16_384 : 8192;
+  if (!fits(n) && fits(less)) n = less;
+  else {
+    if (fileSize && kv && seen.least && !seen.about && needs(32_768) <= seen.least) n = 32_768;
+    if (serving > n && (fits(serving) || !fits(n))) n = serving;
   }
   return Math.min(n, most);
 }
@@ -151,7 +160,7 @@ export function toWire(system, messages, by) {
   return out;
 }
 
-export async function chat({ endpoint, model, system, messages, tools, options, context, answer, quirks, signal, changed }) {
+export async function chat({ endpoint, model, system, messages, tools, options, context, answer, quirks, signal, changed, format }) {
   let r;
   for (;;) {
     const body = {
@@ -168,6 +177,7 @@ export async function chat({ endpoint, model, system, messages, tools, options, 
     if (options.temperature != null) body.options.temperature = options.temperature;
     if (options.think !== "" && options.think != null && !quirks.no_think) body.think = options.think;
     if (options.keep) body.keep_alive = options.keep;
+    if (format) body.format = format.schema;
     if (options.most) body.options.num_predict = options.most;
     if (tools.length) body.tools = tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.input_schema } }));
     try {
@@ -212,6 +222,9 @@ export async function chat({ endpoint, model, system, messages, tools, options, 
     cached: last?.prompt_eval_cached_count ?? null,
     speed: last?.eval_count && last?.eval_duration ? (last.eval_count * 1e9) / last.eval_duration : null,
     load: last?.load_duration ? last.load_duration / 1e6 : null,
+    // how long it read and wrote, in milliseconds
+    readMs: last?.prompt_eval_duration ? last.prompt_eval_duration / 1e6 : null,
+    writeMs: last?.eval_duration ? last.eval_duration / 1e6 : null,
   };
   answer.stop = calls ? "tools" : !last ? "cut" : last.done_reason === "length" ? "length" : "end";
 }

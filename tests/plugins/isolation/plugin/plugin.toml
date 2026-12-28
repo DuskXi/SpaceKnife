@@ -9,4 +9,5 @@ license = "MIT"
 api = 1
 
 [page]
+opens = ["right", "bottom", "tab"]
 entry = "index.html"

@@ -64,7 +64,7 @@ const CASES = {
     const p = await open("claude", { places: { claude: { host: "api.anthropic.com", reach: "public" } }, settings: { models: { claude: "claude-sonnet-5-6" } } });
     fake.answer = () => ({ text: "好", usage: { input: 10_000, output: 1000 } });
     p.ask("在吗");
-    await until(() => /claude-sonnet-5-6 · 1,000 词元.* · 约 \$0\.011/.test(p.text(".answer .end")), "回答下面");
+    await until(() => /claude-sonnet-5-6 · 读了 10,000 词元 · 写了 1,000 词元.*约 \$0\.011/.test(p.text(".answer .end")), "回答下面");
     assert.match(p.all(".cost")[0].getAttribute("title"), /没缓存的输入 40，从缓存读 9,900，写进缓存 60，输出 1,000 词元.*\n按 \d{4}-\d\d-\d\d 的价目表算，以服务商的账单为准/);
     assert.match(p.text(".num"), /11k \/ .* · 约 \$0\.011/);
     p.click("设置");
@@ -342,6 +342,67 @@ const CASES = {
     assert.match(p.all(".call .state").at(-1).textContent, /^这会儿没有问你$/);
     assert.match(p.all(".card").at(-1).textContent, /这会儿没有问你，也没有放。想放的话，自己在图上放进删除篮/);
     assert.match(JSON.stringify(fake.chats().at(-1).body), /NOT asked about this Say so, and don't say that they declined/);
+  },
+  async "上下文长度：填得到模型自己的上限，不被 Ollama 现在载入的长度卡住；写明各要多少，超过显存会怎样，不拦"() {
+    fake.models.push({ name: "fake:long", size: 34.4 * 2 ** 30, params: "35B", serving: 32768, most: 1048576, capabilities: ["completion", "tools", "thinking"] });
+    // 显卡 24 GB：上次载入时只放下了一部分
+    fake.loaded = [{ name: "fake:long", model: "fake:long", size: 37 * 2 ** 30, size_vram: 22 * 2 ** 30, context_length: 32768 }];
+    const p = await open("ollama", { settings: { models: { ollama: "fake:long" } } });
+    p.click("设置");
+    await until(() => p.text(".page").includes("模型最多"), "模型的选项");
+    const text = () => p.text(".page").replace(/\s+/g, " ");
+    assert.match(text(), /一次最多看 32\.8k[^]*模型最多 1M。[^]*Ollama 现在按 32\.8k 载入；这里可以设得更长/);
+    assert.match(text(), /加上模型本身的 34\.4 GB，一共大约 37\.0 GB。你的显卡上次大约放下了 22\.0 GB，光是模型就放不下/);
+    assert.match(text(), /上下文各要多少：32k 约 2\.6 GB、128k 约 10\.4 GB、256k 约 20\.8 GB/);
+    const box = p.all('input[aria-label="上下文长度（词元）"]')[0];
+    assert.equal(box.getAttribute("max"), "1048576");
+    box.value = "262144";
+    box.dispatchEvent(new p.window.Event("change", { bubbles: true }));
+    await until(() => text().includes("一次最多看 262k"), "填了就算");
+    assert.match(text(), /这么长的上下文大约要 20\.8 GB/);
+    fake.answer = () => ({ text: "好" });
+    p.click("回到对话");
+    p.ask("在吗");
+    await p.idle();
+    assert.equal(fake.chats().at(-1).body.options.num_ctx, 262144);
+  },
+  async "边答边变：在读多少、每秒多少、占了多少上下文，三个阶段都在动；点开看成分；答完写明读了写了，每一步都看得到"() {
+    const p = await open("claude", { tools: { ...tools(), ...disk.tools, describe: { run: (a) => sleep(700).then(() => disk.tools.describe.run(a)) } } });
+    const seen = { now: new Set(), think: new Set(), ring: new Set() };
+    const watch = setInterval(() => {
+      const now = p.all(".live:not([hidden])").at(-1)?.textContent;
+      if (now) seen.now.add(now);
+      const think = p.all(".thinking .speed").at(-1)?.textContent;
+      if (think) seen.think.add(think);
+      seen.ring.add(p.text(".gauge .num"));
+    }, 60);
+    const long = "想一想这里面都是些什么。".repeat(12);
+    fake.answer = async ({ turn }) => (await sleep(700), turn ? { pause: 50, text: "看完了，主要是模型。".repeat(12) } : { pause: 50, thinking: long, calls: [{ name: "describe", args: { scan_id: "s1", path: disk.HOME } }] });
+    p.ask("看看里面有什么，不用画图");
+    await until(() => p.text(".gauge .num") && seen.now.size, "开始动");
+    p.click(p.all(".gauge")[0]); // 答到一半点开看成分
+    await until(() => /查到的结果/.test(p.text(".made")), "成分里有查到的结果");
+    await p.idle();
+    clearInterval(watch);
+    const all = [...seen.now].join("\n");
+    assert.match(all, /在读 ≈[\d,]+ 词元/);
+    assert.match(all, /在查/);
+    assert.match(all, /在写 · 每秒约 [\d,]+ 词元 · 写了约 \d+/);
+    assert.ok(seen.think.size >= 3 && [...seen.think].some((x) => /每秒约 [\d,]+ 词元/.test(x)), [...seen.think].slice(0, 5).join(" | "));
+    assert.ok(seen.ring.size >= 6, [...seen.ring].slice(0, 9).join(" | "));
+    // 答完：不再动，写明读和写，点开看每一步
+    assert.equal(p.all(".live:not([hidden])").length, 0);
+    assert.match(p.text(".answer .end"), /2 步 · 读了 [\d,]+ 词元 · 写了 [\d,]+ 词元 · 平均每秒 [\d,.]+ 词元/);
+    assert.equal(p.all(".steps").length, 0);
+    p.click(p.all(".took").at(-1));
+    assert.match(p.text(".steps"), /第 1 步读 [\d,]+[^]*写 [\d,]+[^]*第 2 步/);
+    // 成分：各样加起来就是用掉的；一共是上限
+    const { parts, tokens, limit, reserve } = p.host.store.get(`chat/${p.host.store.get("open")}/0`).used;
+    const sum = ["system", "tools", "question", "model", "summary"].reduce((n, k) => n + parts[k], 0) + Object.values(parts.results).reduce((n, x) => n + x, 0);
+    assert.ok(Math.abs(sum - tokens) <= 1 && tokens < limit && reserve > 0, `${sum} ${tokens}`);
+    for (const x of ["系统说明", "工具的说明", "你的问题", "查到的结果", "看一处", "模型想的和写的", "给回答留的", "还剩"]) assert.ok(p.text(".made").includes(x), x);
+    p.click(p.all(".gauge")[0]);
+    assert.ok(p.all(".made")[0].hidden);
   },
   async "引用很多项：收成一枚，点开看，能一起去掉"() {
     const p = await open("openai");

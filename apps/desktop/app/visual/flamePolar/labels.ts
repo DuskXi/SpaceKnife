@@ -11,6 +11,7 @@ import { fit } from "@/treemap/text";
 
 import { center } from "../colors";
 import { Flag, Kind, Label } from "../frame";
+import { drawLabelIcon, ICON_ROOM, ICON_SIZE, type LabelIcon, placeColor, rowPlace } from "../places";
 import { rowTitle } from "../rowTitle";
 import { HIT_ROOT, type Hit, type PaintSettings, type PolarFrame } from "../types";
 import { discRadius, pointAt, polarOf, sweepOf, tangentWidth, TURN } from "./geometry";
@@ -36,6 +37,8 @@ export interface LabelSpec {
   maxWidth: number;
   lines: LabelLine[];
   alpha: number;
+  /** in front of the first line */
+  icon?: { icon: LabelIcon; color: string; size: number; room: number };
   /** the row it names (the centre disc's text has none) */
   row?: number;
 }
@@ -94,11 +97,13 @@ export function rowLabel(f: PolarFrame, row: number, s: PaintSettings, color: st
   const mid = (f.a0[row]! + f.a1[row]!) / 2;
   const theta = (mid / g.unit) * TURN;
   const weight = weightOf(f.kind[row]!, f.flags[row]!);
+  const place = rowPlace(f.kind[row]!, f.flags[row]!);
+  const icon = place ? { icon: place.icon, color: place.hollow ? placeColor(place.tone) : color, size: ICON_SIZE * fsc * dpr, room: ICON_ROOM * fsc * dpr } : undefined;
   if (lbl & Label.RADIAL) {
     const { rot, align } = radialRotation(theta);
     const p = pointAt(g, r0 + 4 * dpr, mid);
     const fs = 10.5 * fsc * dpr;
-    return { x: p.x, y: p.y, rot, align, maxWidth: radialMaxWidth(r0, r1, dpr), lines: [{ text: title.line1, font: `${weight} ${fs}px ${FONT_UI}`, color, dy: fs * 0.36 }], alpha };
+    return { x: p.x, y: p.y, rot, align, maxWidth: radialMaxWidth(r0, r1, dpr), lines: [{ text: title.line1, font: `${weight} ${fs}px ${FONT_UI}`, color, dy: fs * 0.36 }], alpha, icon };
   }
   const p = pointAt(g, (r0 + r1) / 2, mid);
   const short = (lbl & Label.SHORT) !== 0;
@@ -114,7 +119,7 @@ export function rowLabel(f: PolarFrame, row: number, s: PaintSettings, color: st
     // lit, the halo takes the contrast the size line's lighter ink has to spare: the name's colour then
     lines.push({ text: title.line2 ?? sizeText(s, Number(f.size[row]), delta), font: `400 ${fs2}px ${FONT_MONO}`, color: sub, lit: color, dy: half + fs2 * 0.36 });
   }
-  return { x: p.x, y: p.y, rot: tangentRotation(theta), align: "center", maxWidth: tangentMaxWidth(sweepOf(f, g, row), r0, r1, g.gap, dpr), lines, alpha, row };
+  return { x: p.x, y: p.y, rot: tangentRotation(theta), align: "center", maxWidth: tangentMaxWidth(sweepOf(f, g, row), r0, r1, g.gap, dpr), lines, alpha, row, icon };
 }
 
 /** The centre disc's text: the zoom root's name and size, or while a row is hovered its name,
@@ -160,11 +165,12 @@ export function prepareLabels(ctx: CanvasRenderingContext2D, specs: LabelSpec[])
   const out: PreparedLabel[] = [];
   for (const spec of specs) {
     if (spec.maxWidth <= 4) continue;
-    const shown = spec.lines.map((line) => {
+    const icon = spec.icon && spec.maxWidth > 2 * spec.icon.room ? spec.icon : undefined;
+    const shown = spec.lines.map((line, k) => {
       ctx.font = line.font;
-      return fit(ctx, line.text, spec.maxWidth);
+      return fit(ctx, line.text, spec.maxWidth - (k === 0 && icon ? icon.room : 0));
     });
-    if (shown.some(Boolean)) out.push({ ...spec, shown });
+    if (shown.some(Boolean)) out.push({ ...spec, icon, shown });
   }
   return out;
 }
@@ -187,7 +193,16 @@ export function drawLabels(ctx: CanvasRenderingContext2D, items: PreparedLabel[]
       if (!text) return;
       ctx.font = line.font;
       ctx.fillStyle = on && line.lit ? line.lit : line.color;
-      ctx.fillText(text, 0, line.dy);
+      const icon = k === 0 ? it.icon : undefined;
+      if (!icon) return void ctx.fillText(text, 0, line.dy);
+      // the icon and the name as one: centred, or from the edge the label is aligned to
+      const w = ctx.measureText(text).width;
+      const left = it.align === "center" ? -(w + icon.room) / 2 : it.align === "left" ? 0 : -(w + icon.room);
+      const px = parseFloat(line.font.split(" ")[1] ?? "11");
+      drawLabelIcon(ctx, icon.icon, left, line.dy - 0.36 * px - icon.size / 2, icon.size, icon.color);
+      ctx.textAlign = "left";
+      ctx.fillText(text, left + icon.room, line.dy);
+      ctx.textAlign = it.align;
     });
     ctx.restore();
   }

@@ -17,9 +17,9 @@ export interface PluginConsent {
 import { computed, onMounted, reactive, ref } from "vue";
 
 import PluginAdvisories from "@/components/plugins/PluginAdvisories.vue";
-import { t } from "@/lib/i18n";
-import { authorText, marksOf, sourceBadge } from "@/lib/plugins";
-import type { PluginPreview } from "@/protocol/generated";
+import { byLang, t } from "@/lib/i18n";
+import { authorText, marksOf, placeText, sourceBadge } from "@/lib/plugins";
+import type { PluginPlace, PluginPreview } from "@/protocol/generated";
 
 const props = defineProps<{ preview: PluginPreview; allOff: boolean; /** what this computer lacks to keep a plugin in */ less?: string; busy?: boolean }>();
 const emit = defineEmits<{ install: [PluginConsent]; version: [string]; close: [] }>();
@@ -34,6 +34,14 @@ const refused = computed(() => props.preview.problems.length > 0);
 /** another version of the installed one, by the same author as far as that can be known */
 const update = computed(() => !!props.preview.replaces?.same_source && !props.preview.replaces.left);
 const changes = computed(() => (props.preview.replaces?.same_source || props.preview.replaces?.ask_data ? props.preview.replaces.changes : []));
+/** the version says nothing about whether these are the same files */
+const same = computed(() => {
+  const r = props.preview.replaces;
+  if (!r || r.left || !r.same_version || !(r.same_source || r.ask_data)) return "";
+  return r.same_files ? "files" : "version";
+});
+/** where it will be offered: for another version, only what is new */
+const places = computed(() => p.value.places.filter((x) => (update.value || changes.value.length ? x.new : true)));
 const goText = computed(() => {
   if (p.value.advisories.length) return update.value ? t("仍然更新") : t("仍然安装并启用");
   return update.value ? t("更新") : t("安装并启用");
@@ -48,6 +56,7 @@ const title = computed(() => {
 const cancel = ref<HTMLButtonElement | null>(null);
 onMounted(() => cancel.value?.focus());
 
+const list = (all: PluginPlace[]) => all.map(placeText).join(byLang("、", ", "));
 const install = () => emit("install", { permissions: { ...allowed }, addresses: { ...ticked }, hide_home: hideHome.value, keep_data: keepData.value, seen: marksOf(p.value.advisories) });
 </script>
 
@@ -75,6 +84,7 @@ const install = () => emit("install", { permissions: { ...allowed }, addresses: 
           <li v-for="x in preview.problems" :key="x">{{ x }}</li>
         </ul>
         <template v-else>
+          <p v-if="same === 'version'" class="plugin-notice"><strong>{{ t("版本号一样，内容不同：和装着的都是 {version}，文件却不一样。", { version: p.version }) }}</strong></p>
           <div v-if="update || changes.length" class="plugin-changes">
             <h4>{{ t("和装着的 {version} 有什么不同", { version: preview.replaces!.version }) }}</h4>
             <p v-if="p.permissions.some((x) => x.name === 'basket.stage') && !p.ask_basket" class="warn-text small">{{ t("你关掉了「往删除篮里放东西之前先问我」，更新以后照旧。") }}</p>
@@ -82,6 +92,7 @@ const install = () => emit("install", { permissions: { ...allowed }, addresses: 
             <ul v-if="changes.length">
               <li v-for="(c, i) in changes" :key="i" :class="{ more: c.more }">{{ c.text }}</li>
             </ul>
+            <p v-else-if="same === 'files'" class="plugin-notice">{{ t("和装着的一模一样。") }}</p>
             <p v-else class="plugin-notice">{{ p.code ? t("要的权限、联网地址和密钥都没有变，只是程序不同。") : t("内容没有变，只是版本号不同。") }}</p>
           </div>
           <p v-for="(n, i) in p.notices" :key="i" :class="['plugin-notice', n.kind]">
@@ -113,6 +124,7 @@ const install = () => emit("install", { permissions: { ...allowed }, addresses: 
             <input v-model="hideHome" type="checkbox" />
             <span>{{ t("把路径里的用户文件夹换成 ~ 再给它") }}</span>
           </label>
+          <p v-if="places.length" class="plugin-notice source">{{ update ? t("这一版还会出现在：{places}。不想看见的，装好以后在插件页里去掉。", { places: list(places) }) : t("它会出现在：{places}。不想看见的，装好以后在插件页里去掉。", { places: list(places) }) }}</p>
           <p v-if="update" class="plugin-notice source">{{ t("现在这一版会留着，随时可以连同它的数据退回去。") }}</p>
           <template v-else-if="preview.replaces">
             <p class="plugin-notice source">

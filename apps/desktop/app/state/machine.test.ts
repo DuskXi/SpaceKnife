@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { DiskHealth, DiskLink, MachineDisks, PhysicalDisk, VolumeInfo, VolumeOverview } from "@/protocol/generated";
 
-import { bandwidthText, byMedia, classGaps, classRows, healthFindings, healthNoteText,
+import { awayOf, bandwidthText, byMedia, classGaps, classRows, healthFindings, healthNoteText,
   recordGap, lifeLeft, powerOnText, diskMap, diskName, diskUsed, elsewhere, fastest, findings, fullest, growth, linkBandwidth, linkMBps, linkNotes, linkShare, linkText, orderedDisks, pcieMBps, rateText, showMap, summary, totals, volumesOf } from "./machine";
 
 const link = (patch: Partial<DiskLink>): DiskLink => ({
@@ -120,7 +120,7 @@ describe("disks", () => {
 
   it("puts the system disk first, then by volume, empty slots last", () => {
     const data: MachineDisks = {
-      collected_at: "2026-10-21T00:00:00Z", classes: null,
+      collected_at: "2026-10-21T00:00:00Z", classes: null, away_classes: null,
       volumes: [],
       disks: [
         disk({ id: "PhysicalDrive0", number: 0, parts: [{ mount_point: "D:\\", bytes: 10 }] }),
@@ -157,7 +157,7 @@ describe("disks", () => {
 
   it("splits the volumes into those on each disk and the others", () => {
     const d = disk({ parts: [{ mount_point: "D:\\", bytes: 1 }, { mount_point: "C:\\", bytes: 1 }] });
-    const data: MachineDisks = { collected_at: "2026-10-21T00:00:00Z", classes: null, disks: [d], volumes: [volume("C:\\"), volume("D:\\"), volume("Z:\\")] };
+    const data: MachineDisks = { collected_at: "2026-10-21T00:00:00Z", classes: null, away_classes: null, disks: [d], volumes: [volume("C:\\"), volume("D:\\"), volume("Z:\\")] };
     expect(volumesOf(data, d).map((v) => v.volume.mount_point)).toEqual(["D:\\", "C:\\"]);
     expect(elsewhere(data).map((v) => v.volume.mount_point)).toEqual(["Z:\\"]);
   });
@@ -179,7 +179,7 @@ describe("the dashboard", () => {
   const slot = disk({ id: "d9", number: 9, size: null, media: "usb_flash", interface: "usb", parts: [] });
   const on = (v: VolumeOverview, ids: string[]): VolumeOverview => ({ ...v, disks: ids });
   const data: MachineDisks = {
-    collected_at: "2026-10-21T00:00:00Z", classes: null,
+    collected_at: "2026-10-21T00:00:00Z", classes: null, away_classes: null,
     disks: [nvme, sata, reader, slot],
     volumes: [on(volume("C:\\", 2700, 4000), ["d3"]), on(volume("H:\\", 1900, 2000), ["d2"]), on(volume("E:\\", 400, 500), ["d8"]), volume("Z:\\", 10, 100)],
   };
@@ -285,7 +285,7 @@ describe("what a disk records about itself", () => {
   });
 
   it("goes into the page's findings", () => {
-    const data: MachineDisks = { collected_at: "2026-10-21T00:00:00Z", classes: null, volumes: [], disks: [disk({ health: record({ media_errors: 1 }) })] };
+    const data: MachineDisks = { collected_at: "2026-10-21T00:00:00Z", classes: null, away_classes: null, volumes: [], disks: [disk({ health: record({ media_errors: 1 }) })] };
     expect(findings(data).map((x) => x.level)).toEqual(["warn"]);
   });
 
@@ -303,12 +303,29 @@ describe("what a disk records about itself", () => {
   });
 });
 
+describe("volumes that are not this computer's", () => {
+  const on = (v: VolumeOverview, place: VolumeInfo["place"]): VolumeOverview => ({ ...v, volume: { ...v.volume, place } });
+  const data = (volumes: VolumeOverview[]): MachineDisks => ({ collected_at: "2026-12-28T00:00:00Z", classes: null, away_classes: null, disks: [], volumes });
+
+  it("are summed on their own, servers first, and are in no other number", () => {
+    const d = data([on(volume("G:\\", 30, 100), "cloud"), volume("C:\\", 60, 100), on(volume("Z:\\", 95, 100), "lan")]);
+    const away = awayOf(d)!;
+    expect(away.volumes.map((v) => v.volume.mount_point)).toEqual(["Z:\\", "G:\\"]);
+    expect([away.used, away.free]).toEqual([125, 75]);
+    expect(totals(d).volumes).toBe(1);
+    expect(fullest(d)!.v.volume.mount_point).toBe("C:\\");
+    expect(findings(d)).toEqual([]); // a full server is not this computer's finding
+    expect(elsewhere(d).map((v) => v.volume.mount_point)).toEqual(["C:\\"]);
+    expect(awayOf(data([volume("C:\\")]))).toBeNull();
+  });
+});
+
 describe("the class total", () => {
   const cls = (class_id: string, bytes: number) => ({ class_id, bytes, files: 1, parts: [] });
 
   it("lists the largest classes, then the rest in one row, with shares of the sum", () => {
     expect(classRows(null)).toEqual([]);
-    const total = { classes: [cls("game", 600), cls("code", 300), cls("image", 60), cls("video", 40)], bytes: 1000, volumes: ["C:\\"] };
+    const total = { classes: [cls("game", 600), cls("code", 300), cls("image", 60), cls("video", 40)], bytes: 1000, volumes: ["C:\\"], online_files: 0, online_bytes: 0 };
     const rows = classRows(total, 2);
     expect(rows.map((r) => [r.key, r.bytes, r.count])).toEqual([["game", 600, 1], ["code", 300, 1], ["_rest", 100, 2]]);
     expect(rows.reduce((s, r) => s + r.share, 0)).toBeCloseTo(1);
@@ -321,7 +338,8 @@ describe("the class total", () => {
       collected_at: "2026-10-21T00:00:00Z",
       disks: [],
       volumes: [{ ...volume("C:\\"), disks: ["d0"] }, { ...volume("D:\\"), disks: ["d1"] }, { ...volume("Z:\\"), disks: [] }],
-      classes: { classes: [cls("game", 1)], bytes: 1, volumes: ["C:\\"] },
+      classes: { classes: [cls("game", 1)], bytes: 1, volumes: ["C:\\"], online_files: 0, online_bytes: 0 },
+      away_classes: null,
     };
     expect(classGaps(data)).toEqual(["D:\\"]); // Z: is on no known disk (a network place)
   });

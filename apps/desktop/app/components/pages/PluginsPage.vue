@@ -10,14 +10,16 @@ import PluginDialog, { type PluginConsent } from "@/components/pages/PluginDialo
 import SetRow from "@/components/pages/SetRow.vue";
 import PluginAdvisories from "@/components/plugins/PluginAdvisories.vue";
 import PluginFields from "@/components/plugins/PluginFields.vue";
+import PluginIcon from "@/components/plugins/PluginIcon.vue";
 import Icon from "@/components/ui/Icon.vue";
 import { fail } from "@/composables/useMaintenance";
 import { fmtAgo, fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
-import { authorText, marksOf, repositoryOf, sourceBadge, unread, works } from "@/lib/plugins";
-import type { PluginInfo, PluginList, PluginPreview } from "@/protocol/generated";
+import { authorText, marksOf, placeText, repositoryOf, sourceBadge, unread, works } from "@/lib/plugins";
+import { fmtWhen } from "@/lib/volumes";
+import type { PluginInfo, PluginList, PluginPlace, PluginPreview } from "@/protocol/generated";
 import { call, cancellable, onPluginsChanged, updateSettings } from "@/state/actions";
-import { canShowPlugins, openPlugin } from "@/state/plugins";
+import { canShowPlugins, choosePlugin } from "@/state/plugins";
 import { set, toast, useApp } from "@/state/store";
 
 const list = shallowRef<PluginList | null>(null);
@@ -219,7 +221,11 @@ async function install(consent: PluginConsent): Promise<void> {
   preview.value = null;
   if (!list.value?.enabled) await updateSettings({ "plugins.enabled": true });
   const update = p.replaces?.same_source && !p.replaces.left;
-  toast(update ? t("「{name}」换成了 {version}", { name: p.plugin.name, version: p.plugin.version }) : t("已启用插件「{name}」", { name: p.plugin.name }));
+  const { name, version, id } = p.plugin;
+  // the first time, where to find it from now on
+  const icon = !update && canShowPlugins() && !!list.value?.plugins.find((x) => x.id === id)?.places.some((x) => x.place === "title" && x.shown);
+  if (icon) set({ pluginNew: id });
+  toast(update ? t("「{name}」换成了 {version}", { name, version }) : icon ? t("已启用插件「{name}」，点窗口右上角它的图标打开", { name }) : t("已启用插件「{name}」", { name }), icon ? 10_000 : undefined);
 }
 
 /** One whose files are not the ones agreed to: as they are now, or (from the catalogs) as they were. */
@@ -242,6 +248,14 @@ function enable(p: PluginInfo, enabled: boolean): void {
 
 const allow = (p: PluginInfo, permission: string, allowed: boolean) => void change(() => call("plugin.permission", { id: p.id, permission, allowed }));
 const askBasket = (p: PluginInfo, ask: boolean) => void change(() => call("plugin.ask_basket", { id: p.id, ask }));
+const showIn = (p: PluginInfo, x: PluginPlace) => void change(() => call("plugin.place", { id: p.id, place: x.place, shown: !x.shown }));
+/** Before the one above it, or after the one below, in all places. */
+function move(p: PluginInfo, step: 1 | -1): void {
+  const ids = plugins.value.map((x) => x.id);
+  const at = ids.indexOf(p.id);
+  [ids[at], ids[at + step]] = [ids[at + step]!, ids[at]!];
+  void change(() => call("plugin.order", { ids }));
+}
 const hideHome = (p: PluginInfo, hide_home: boolean) => void change(() => call("plugin.hide_home", { id: p.id, hide_home }));
 const uninstall = (p: { id: string }, keep_data: boolean) => void change(() => call("plugin.uninstall", { id: p.id, keep_data }));
 
@@ -272,8 +286,7 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
       <div v-if="list && !plugins.length" class="set-row"><span class="muted small">{{ t("还没有装插件") }}</span></div>
       <div v-for="p in plugins" :key="p.id" class="plugin-item" :data-plugin="p.id">
         <div class="set-row">
-          <img v-if="p.icon" class="plugin-icon" :src="p.icon" alt="" />
-          <Icon v-else class="plugin-icon" name="plugin" :size="20" />
+          <PluginIcon :icon="p.icon" :size="20" />
           <div class="set-text">
             <div class="set-name">
               {{ p.name }}
@@ -304,7 +317,7 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
             <div v-if="noUpdate?.id === p.id" class="set-note plugin-nothing" role="alert">{{ noUpdate.why }}</div>
           </div>
           <div class="set-control">
-            <button v-if="p.code && canShowPlugins()" class="ghost small" :disabled="!list?.enabled || !works(p)" @click="openPlugin(p)">{{ t("打开") }}</button>
+            <button v-if="p.code && canShowPlugins()" class="ghost small" :disabled="!list?.enabled || !works(p)" @click="choosePlugin(p)">{{ t("打开") }}</button>
             <button class="ghost small" :aria-expanded="open.has(p.id)" @click="toggle(p.id)">{{ open.has(p.id) ? t("收起") : t("详情") }}</button>
             <button
               :class="['switch', { on: works(p) }]"
@@ -343,9 +356,20 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
             <input type="checkbox" :checked="p.ask_basket" :disabled="busy" @change="askBasket(p, !p.ask_basket)" />
             <span>{{ t("往删除篮里放东西之前先问我") }}</span>
           </label>
+          <fieldset v-if="p.places.length && canShowPlugins()" class="plugin-places">
+            <legend class="small">{{ t("出现在哪") }}</legend>
+            <label v-for="x in p.places" :key="x.place" class="plugin-permission">
+              <input type="checkbox" :checked="x.shown" :disabled="busy" @change="showIn(p, x)" />
+              <span>{{ placeText(x) }}</span>
+            </label>
+            <span v-if="plugins.length > 1" class="plugin-buttons">
+              <button class="ghost small" :disabled="busy || p === plugins[0]" @click="move(p, -1)">{{ t("往前排") }}</button>
+              <button class="ghost small" :disabled="busy || p === plugins.at(-1)" @click="move(p, 1)">{{ t("往后排") }}</button>
+            </span>
+          </fieldset>
           <PluginFields v-if="p.code && p.state === 'good'" :key="p.version" :plugin="p" :busy="busy" :wanted="wanted?.plugin === p.id ? wanted.field : ''" :keys="list?.keys" @list="list = $event" />
           <p class="muted small plugin-facts">
-            {{ [authorText(p), p.license, t("{n} 个文件", { n: p.files }), fmtSize(p.bytes), p.id].filter(Boolean).join(" · ") }}
+            {{ [authorText(p), p.license, t("{n} 个文件", { n: p.files }), fmtSize(p.bytes), p.installed_at ? t("{when} 装的", { when: fmtWhen(new Date(p.installed_at * 1000).toISOString()) }) : "", p.id].filter(Boolean).join(" · ") }}
           </p>
           <div v-if="goingBack === p.id" class="plugin-back">
             <PluginAdvisories v-if="p.previous_advisories.length" :advisories="p.previous_advisories" />

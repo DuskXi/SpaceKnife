@@ -1,0 +1,341 @@
+// What a model may say about a chart it designs (`designTool`), and how that is read (`readDesign`).
+// Two calls that mean the same are read the same. What can only mean one thing is taken as that; what
+// only concerns looks gives way; a row whose data isn't clear is not drawn, and never drawn as if
+// nothing were wrong with it (mend.js does the part that holds for every tool).
+
+import { empty, mend, named } from "./mend.js";
+import { samePath, within } from "./paths.js";
+
+export const DESIGN = "design_chart";
+export const MARKS = ["bars", "strip", "tree", "line", "area", "histogram", "calendar", "scatter", "heat", "flow", "waterfall", "drive"];
+
+/** What each source takes: which data is meant, and what it is called. */
+export const TAKES = {
+  children: ["path"],
+  files: ["path"],
+  matches: ["path", "query"],
+  cleanup: ["path", "name"],
+  kinds: ["path"],
+  ages: ["path"],
+  sizes: ["path", "query"],
+  months: ["path", "query", "step"],
+  days: ["path", "query", "month"],
+  changes: ["path", "older_scan_id"],
+  total: ["path", "paths", "query", "name", "could_go"],
+  estimate: ["name", "bytes"],
+};
+export const FROM = Object.keys(TAKES);
+/** These say which data is meant; the others only what it is called or how it counts. */
+const WHICH = ["path", "paths", "query", "month", "step", "older_scan_id"];
+/** Their rows are no places: they can't be put beside other data. */
+export const ALONE = ["kinds", "ages", "sizes", "months", "days", "changes"];
+
+const text = (description) => ({ type: "string", description });
+const texts = (description) => ({ type: "array", items: { type: "string" }, description });
+export const designTool = {
+  name: DESIGN,
+  description: "Draws a chart you design. You say where its numbers come from and how to show them; SpaceKnife fills them in. For what `chart` has no kind for.",
+  input_schema: {
+    type: "object",
+    required: ["scan_id", "title", "panels"],
+    properties: {
+      scan_id: { type: "string" },
+      title: text("The point, in words without numbers; like every name in the user's language"),
+      panels: {
+        type: "array",
+        description: "1 to 4 small charts",
+        items: {
+          type: "object",
+          required: ["mark", "data"],
+          properties: {
+            mark: { type: "string", enum: MARKS, description: "bars: compare. strip, tree: parts of a whole, few or many. line, area: over time. histogram: sizes, ages or time. calendar: months or days. scatter: files by age and size. heat: folders by `columns`. flow: folders or groups to kinds of files. waterfall: a total, what the next ones take away, what is left. drive: how full the drive is" },
+            title: text("What this one shows"),
+            data: {
+              type: "array",
+              items: {
+                type: "object",
+                required: ["from"],
+                properties: {
+                  from: {
+                    type: "string",
+                    enum: FROM,
+                    description:
+                      "children, files (the largest), kinds, ages: of `path`. matches: files that fit `query`. sizes: by size of file. months: changed in each `step`. days: on each day of `month`. changes: since `older_scan_id`. cleanup: what SpaceKnife can clean; with a `name` as one row. total: one row called `name`, of a `path`, of several `paths` or of what fits `query`. estimate: your own guess, `name` and `bytes`",
+                  },
+                  path: text("Default: the whole scan"),
+                  paths: texts("Only total"),
+                  query: text("As for `find`; matches, sizes, months, days, total"),
+                  name: text("Only total, cleanup, estimate"),
+                  step: { type: "string", enum: ["month", "quarter", "year"], description: "Only months" },
+                  month: text("Only days: YYYY-MM"),
+                  older_scan_id: text("Only changes"),
+                  could_go: { type: "boolean", description: "Only total, on a drive: it could be cleaned up" },
+                  bytes: { type: "number", description: "Only estimate" },
+                },
+              },
+            },
+            groups: { type: "array", description: "Puts rows together under your names", items: { type: "object", required: ["name", "match"], properties: { name: { type: "string" }, match: texts("Paths, or masks for names") } } },
+            rest_of: text("Folder, \"\" for the whole scan: also shows what the totals leave of it"),
+            columns: { type: "string", enum: ["kinds", "ages"], description: "Only heat" },
+            measure: { type: "string", enum: ["size", "files"] },
+            sort: { type: "string", enum: ["largest", "name", "oldest", "newest", "as_given"] },
+            top: { type: "integer", description: "Most rows" },
+            running: { type: "boolean", description: "Line, area: each point adds up all before it" },
+            highlight: texts("Names of rows"),
+            notes: { type: "array", items: { type: "object", required: ["at", "text"], properties: { at: text("Name of a row"), text: { type: "string" } } } },
+          },
+        },
+      },
+    },
+  },
+};
+/** The same without the drive, for when the plugin may not ask about drives. */
+export const designOnly = JSON.parse(JSON.stringify(designTool), (k, v) => (k === "enum" && v.includes("drive") ? v.filter((x) => x !== "drive") : k === "could_go" ? undefined : typeof v === "string" ? v.replace(/ drive: how full the drive is$/, "") : v));
+
+/** Other words for the same. */
+const WORDS = {
+  mark: {
+    bar: "bars", bar_chart: "bars", horizontal_bar: "bars", column: "bars", column_chart: "bars", ranking: "bars", list: "bars", table: "bars",
+    pie: "strip", pie_chart: "strip", donut: "strip", doughnut: "strip", stacked_bar: "strip", stacked: "strip", share: "strip", proportion: "strip",
+    treemap: "tree", tree_map: "tree", mosaic: "tree", line_chart: "line", trend: "line", area_chart: "area", distribution: "histogram", hist: "histogram", timeline: "histogram",
+    calendar_heatmap: "calendar", scatter_plot: "scatter", scatterplot: "scatter", points: "scatter", bubble: "scatter", heatmap: "heat", heat_map: "heat", matrix: "heat", sankey: "flow", alluvial: "flow",
+    cascade: "waterfall", bridge: "waterfall", capacity: "drive", disk: "drive", volume: "drive", gauge: "drive", usage: "drive",
+  },
+  from: {
+    folder: "children", folders: "children", subfolders: "children", child: "children", items: "children", directory: "children", directories: "children", list_children: "children",
+    file: "files", largest_files: "files", top_files: "files", find: "matches", search: "matches", match: "matches", query: "matches", filter: "matches",
+    cleanup_candidates: "cleanup", cleanable: "cleanup", clean: "cleanup", clean_up: "cleanup", type: "kinds", types: "kinds", classes: "kinds", class: "kinds", categories: "kinds", kind: "kinds", file_types: "kinds",
+    age: "ages", by_age: "ages", size: "sizes", by_size: "sizes", month: "months", monthly: "months", by_month: "months", day: "days", daily: "days", by_day: "days",
+    change: "changes", diff: "changes", difference: "changes", compare: "changes", sum: "total", totals: "total", path: "total", paths: "total", guess: "estimate", estimated: "estimate",
+  },
+  step: { monthly: "month", months: "month", quarterly: "quarter", quarters: "quarter", yearly: "year", annually: "year", annual: "year", years: "year" },
+  columns: { type: "kinds", types: "kinds", class: "kinds", classes: "kinds", kind: "kinds", age: "ages" },
+  measure: { bytes: "size", size_on_disk: "size", space: "size", gb: "size", count: "files", file_count: "files", number: "files", number_of_files: "files" },
+  sort: { size: "largest", desc: "largest", descending: "largest", largest_first: "largest", biggest: "largest", alphabetical: "name", time: "oldest", none: "as_given" },
+};
+
+const list = (v) => (Array.isArray(v) ? v : empty(v) ? [] : [v]);
+const PANEL = designTool.input_schema.properties.panels.items.properties;
+const ROW = PANEL.data.items.properties;
+/** What is left of a drive or a whole has a name, but is no data: the program works it out. */
+const LEFT_OVER = /其余|其他|剩|空闲|可用|已用|空着|\b(?:free|others?|rest|remain\w*|left|used|available|unused)\b/i;
+
+/** What the whole of a scan is called. */
+const WHOLE = /全部|整个|所有|总|合计|现在|当前|整盘|\b(?:all|everything|total|whole|entire|now|current\w*|today|scan|drive|disk)\b/i;
+
+/** Panels as they were meant when the call has only one, not in a list, or says the source beside the
+ *  mark instead of in `data`. */
+function lifted(args) {
+  const unpack = (v) => {
+    if (typeof v !== "string" || !/^\s*[[{]/.test(v)) return v;
+    try {
+      return JSON.parse(v);
+    } catch {
+      return v;
+    }
+  };
+  const isObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+  let all = unpack(args);
+  for (let i = 0; i < 3 && isObject(all) && Object.keys(all).length === 1 && !("panels" in all) && isObject(unpack(Object.values(all)[0])); i++) all = unpack(Object.values(all)[0]);
+  if (!isObject(all)) return {};
+  all = named(all, designTool.input_schema.properties, WORDS);
+  if (empty(all.panels) && ["mark", "data", "from", "chart_type"].some((k) => k in all)) {
+    const { scan_id, title, panels: _, ...panel } = all;
+    all = { ...(scan_id !== undefined && { scan_id }), ...(title !== undefined && { title }), panels: [panel] };
+  }
+  const panels = unpack(all.panels);
+  const several = Array.isArray(panels) ? panels : isObject(panels) && !["mark", "data", "from"].some((k) => k in panels) ? Object.values(panels) : empty(panels) ? [] : [panels];
+  // a field of a panel, one step too far out: with one panel it is clear whose it is
+  if (several.length === 1 && isObject(unpack(several[0]))) {
+    const { scan_id, title, panels: _, ...stray } = all;
+    const mine = named(stray, { ...PANEL, ...Object.fromEntries(["from", ...WHICH, "bytes"].map((k) => [k, ROW[k]])) }, WORDS);
+    const out = Object.fromEntries(Object.entries(mine).filter(([k]) => PANEL[k] || ROW[k]));
+    if (Object.keys(out).length) {
+      several[0] = { ...out, ...named(unpack(several[0]), PANEL, WORDS) };
+      all = { ...(scan_id !== undefined && { scan_id }), ...(title !== undefined && { title }), ...Object.fromEntries(Object.entries(mine).filter(([k]) => !(k in out))) };
+    }
+  }
+  return {
+    ...all,
+    panels: several.map(unpack).filter(isObject).map((x) => {
+      const p = named(x, { ...PANEL, ...Object.fromEntries(["from", ...WHICH, "bytes"].map((k) => [k, ROW[k]])) }, WORDS);
+      const mine = ["from", ...WHICH, "bytes"].filter((k) => k in p && !empty(p[k]));
+      if (!mine.length) return p;
+      const rest = Object.fromEntries(Object.entries(p).filter(([k]) => !mine.includes(k)));
+      const beside = Object.fromEntries(mine.map((k) => [k, p[k]]));
+      const rows = list(unpack(p.data)).map(unpack);
+      // (a field the rows have themselves says it better; a guess, or a row that doesn't say its source,
+      // is of no folder)
+      const takes = (r) => isObject(r) && ("from" in r || "from" in beside) && !/^estim|^guess/i.test(String(r.from)) && !("paths" in r);
+      return { ...rest, data: rows.length ? rows.map((r) => (takes(r) ? { ...beside, ...r } : r)) : [beside] };
+    }),
+  };
+}
+
+/**
+ * One row of data, as it is meant.
+ * @returns `{ d }`, or `{ rest: true }`: what the program works out itself, or `{ error }`
+ */
+export function meant(row, { mark, many, first }, said) {
+  const d = Object.fromEntries(Object.entries(row).filter(([, v]) => !empty(v)));
+  const has = (k) => d[k] !== undefined;
+  const wholes = ["drive", "waterfall"].includes(mark);
+  const read = (what) => said.read.push(what);
+  const drop = (k) => (delete d[k], said.ignored.push(`${k} of ${d.from}`));
+  if (!FROM.includes(d.from)) {
+    if (has("from")) return { error: `from ${JSON.stringify(d.from)}: use ${FROM.join(", ")}` };
+    const from = has("older_scan_id") ? "changes" : has("month") ? "days" : has("step") ? "months" : has("paths") ? "total"
+      : has("query") ? (has("name") || wholes ? "total" : "matches")
+      : has("path") && (has("name") || wholes) ? "total"
+      : has("bytes") && has("name") ? "estimate" : null;
+    if (!from && !has("path") && !has("bytes") && (LEFT_OVER.test(d.name ?? "") || (wholes && !has("name")))) return { rest: true };
+    if (!from) return { error: `a row${has("name") ? ` called ${JSON.stringify(d.name)}` : ""} doesn't say where it is from` };
+    d.from = from;
+    read(`a row without from as ${from}`);
+  }
+  // one path in the list for several
+  if (has("paths") && d.from !== "total") {
+    if (d.paths.length === 1 && !has("path")) (d.path = d.paths[0]), delete d.paths, read("paths as path");
+    else if (d.from === "children" && has("name")) (d.from = "total"), read("children of several paths as total");
+  }
+  if (["children", "files"].includes(d.from) && has("query")) read(`${d.from} with a query as ${has("name") ? "total" : "matches"}`), (d.from = has("name") ? "total" : "matches");
+  else if (d.from === "children" && has("older_scan_id")) (d.from = "changes"), read("children with older_scan_id as changes");
+  // a name for what would be many rows: one row of that name
+  else if (d.from === "matches" && has("name") && has("query")) read("matches with a name as total"), (d.from = "total");
+  else if (d.from === "children" && has("name") && many && has("path")) read("children with a name as total"), (d.from = "total");
+  // (a guess is what it says it is, wherever it is of)
+  if (d.from === "estimate") for (const k of WHICH) if (has(k)) drop(k);
+  if (d.from === "months" && d.step === "day") (d.from = "days"), delete d.step, read("months by day as days");
+  if (d.from === "days" && d.step === "day") delete d.step;
+  if (d.from === "months" && mark === "calendar" && has("step") && d.step !== "month") drop("step");
+  if (d.from === "total" && has("paths") && has("path")) {
+    // (the folder around them says nothing more; two different things would be a guess)
+    if (d.paths.every((x) => samePath(x, d.path) || within(x, d.path))) drop("path");
+    else return { error: "total takes path or paths, not both" };
+  }
+  for (const k of Object.keys(d)) {
+    if (k === "from" || TAKES[d.from].includes(k)) continue;
+    if (WHICH.includes(k)) return { error: `${d.from} takes no ${k}`, without: Object.fromEntries(Object.entries(d).filter(([x]) => x !== k)) };
+    drop(k);
+  }
+  const missing = { matches: "query", changes: "older_scan_id", estimate: "bytes" }[d.from];
+  if (missing && !has(missing)) return { error: `${d.from} needs ${missing}${d.from === "estimate" ? ", your estimate as a number" : ""}` };
+  if (d.from === "estimate" && !(d.bytes > 0 && d.bytes < 1e18)) return { error: "estimate needs bytes, your estimate as a number" };
+  if (d.from === "estimate" && !has("name")) return { error: "estimate needs a name" };
+  if (d.from === "total" && (d.paths?.length ?? 0) > 1 && !has("name")) return { error: "a total of several paths needs a name" };
+  // (without a place it is the whole scan: not under the name of a part of it)
+  if (d.from === "total" && many && has("name") && !has("path") && !has("paths") && !has("query") && mark !== "drive" && !(mark === "waterfall" && first) && !WHOLE.test(d.name)) return { error: `the total called ${JSON.stringify(d.name)} doesn't say of which path` };
+  if (d.from === "total" && has("query") && has("paths")) return { error: "total takes a query or paths, not both" };
+  return { d };
+}
+
+/** Why a text that looks like JSON isn't any: `null` when it is, or doesn't look like it. */
+function broken(v) {
+  if (typeof v !== "string" || !/^\s*[[{]/.test(v)) return null;
+  try {
+    return JSON.parse(v), null;
+  } catch {
+    // (up to the first bracket that closes nothing, or is left open)
+    const open = [];
+    let quoted = false;
+    for (let i = 0; i < v.length; i++) {
+      if (quoted) v[i] === "\\" ? i++ : v[i] === '"' && (quoted = false);
+      else if (v[i] === '"') quoted = true;
+      else if ("[{".includes(v[i])) open.push(v[i]);
+      else if ("]}".includes(v[i]) && open.pop() !== (v[i] === "]" ? "[" : "{")) return `a ${v[i]} too many after ${JSON.stringify(v.slice(Math.max(0, i - 40), i))}`;
+      else if (v[i] === ":" && open.at(-1) === "[") return `a field in a list, without { } around it, after ${JSON.stringify(v.slice(Math.max(0, i - 40), i))}`;
+    }
+    return open.length ? `${open.length} brackets are not closed` : "it can't be read";
+  }
+}
+
+/**
+ * The whole call: `{ scan_id, title, panels, ignored, read, wrong }`. Each panel: its fields, `data` with
+ * the rows that are clear, `skipped`: `{ name, why }` of those that aren't, `rest`: whether it named what
+ * the program works out, `wrong`: why it can't be drawn at all, `clear`: the panel as it would be written
+ * right.
+ */
+export function readDesign(args) {
+  const m = mend(designTool.input_schema, lifted(args), WORDS);
+  const said = { ignored: m.ignored, read: m.read };
+  const oddAt = (at) => m.odd.filter((x) => x.at === at);
+  // (of which of several panels a field further out is can't be told: they are drawn without it, and that is said)
+  const outside = (x) => named({ [x.key]: x.value }, PANEL, WORDS);
+  const stray = oddAt("").filter((x) => Object.keys(outside(x)).some((k) => PANEL[k]));
+  const wrong = oddAt("").filter((x) => !stray.includes(x)).map((x) => `there is no field ${x.key}`);
+  const bad = broken(args?.panels);
+  if (bad) wrong.push(`panels is a text that is no valid JSON (${bad}); write the list itself`);
+  let panels = list(bad ? [] : m.args.panels).map((p, i) => {
+    let { mark } = p;
+    const out = { ...p, skipped: [], wrong: oddAt(`panels.${i}`).map((x) => `a panel has no field ${x.key}`), rest: false };
+    for (const x of m.odd) if (x.at.startsWith(`panels.${i}.`) && !/\.data\.\d+$/.test(x.at)) out.wrong.push(`${x.at.split(".").slice(2).join(".")} has no field ${x.key}`);
+    // (how it looks changes no number)
+    if (!MARKS.includes(mark)) said.read.push(`mark ${JSON.stringify(mark ?? "")} as bars`), (mark = "bars");
+    for (const [k, all] of [["measure", ["size", "files"]], ["columns", ["kinds", "ages"]]]) if (p[k] !== undefined && !all.includes(p[k])) out.wrong.push(`${k} ${JSON.stringify(p[k])}: use ${all.join(" or ")}`);
+    const rows = list(p.data);
+    const data = [];
+    const clear = [];
+    for (const [j, row] of rows.entries()) {
+      if (!row || typeof row !== "object" || Array.isArray(row)) {
+        out.skipped.push({ name: String(row).slice(0, 60), why: "a row is an object with from" });
+        continue;
+      }
+      const odd = oddAt(`panels.${i}.data.${j}`);
+      const r = odd.length ? { error: `${row.from ?? "a row"} takes no ${odd.map((x) => x.key).join(", ")}` } : meant(row, { mark, many: rows.length > 1, first: j === 0 }, said);
+      if (r.rest) {
+        out.rest = true;
+        said.ignored.push(`${JSON.stringify(row.name ?? "")}: SpaceKnife works that out itself`);
+      } else if (r.error) {
+        out.skipped.push({ name: row.name ?? row.path ?? "", why: r.error });
+        if (r.without) clear.push(r.without);
+      } else data.push(r.d), clear.push(r.d);
+    }
+    if (rows.length > 12) out.wrong.push("at most 12 sources in a panel");
+    // looks give way to what is shown
+    const guess = data.some((d) => d.from === "estimate");
+    if (guess && mark !== "bars" && !list(p.groups).length && p.rest_of === undefined) (mark = "bars"), said.read.push(`${p.mark} with an estimate as bars`);
+    if (mark === "flow" && p.columns === "ages") (mark = "heat"), said.read.push("flow by ages as heat");
+    // (what is taken away needs something to be taken from: the whole)
+    if (mark === "waterfall" && data.length && !["total", "changes"].includes(data[0].from)) data.unshift({ from: "total" }), clear.unshift({ from: "total" }), said.read.push("the waterfall starts with the whole scan");
+    if (p.rest_of !== undefined && data.some((d) => d.from !== "total")) (delete out.rest_of), said.ignored.push("rest_of: only totals leave a rest");
+    return { ...out, mark, data, clear: { ...Object.fromEntries(Object.entries(p).filter(([k]) => k !== "data" && PANEL[k])), mark, data: clear } };
+  });
+  // what can't stand together stands side by side
+  panels = panels.flatMap((p) => {
+    const alone = p.data.filter((d) => ALONE.includes(d.from));
+    if (!alone.length || p.data.length < 2 || p.wrong.length) return [p];
+    const others = p.data.filter((d) => !ALONE.includes(d.from));
+    const parts = [...(others.length ? [others] : []), ...alone.map((d) => [d])];
+    if (panels.length - 1 + parts.length > 4) return [{ ...p, wrong: [`${alone[0].from} can't be put together with other data: use a panel for each`] }];
+    said.read.push(`${parts.length} panels, one for each source`);
+    return parts.map((data, i) => ({ ...p, title: i ? undefined : p.title, data, skipped: i ? [] : p.skipped, clear: { ...p.clear, data, ...(i && { title: undefined }) } }));
+  });
+  return { scan_id: m.args.scan_id, title: m.args.title ?? "", panels, wrong, unused: stray.map((x) => `${x.key} belongs into a panel: with several it isn't clear into which, so it was not used`), ...said };
+}
+
+/** The schema of the same call for services that write by one (`format`, `response_format`): each source
+ *  with its own fields only, and every field there, so that nothing can be written that isn't read. In
+ *  the subset that all of them take: all fields required, null for none, no others. */
+export function strictSchema(scan_id, only = designTool) {
+  const shape = (properties) => ({ type: "object", properties, required: Object.keys(properties), additionalProperties: false });
+  const maybe = (type) => ({ type: [type, "null"] });
+  const choice = (values) => ({ anyOf: [{ type: "string", enum: values }, { type: "null" }] });
+  const field = { path: maybe("string"), query: maybe("string"), name: maybe("string"), step: choice(["month", "quarter", "year"]), month: maybe("string"), older_scan_id: { type: "string" }, could_go: maybe("boolean"), paths: { anyOf: [{ type: "array", items: { type: "string" } }, { type: "null" }] }, bytes: { type: "number" } };
+  const rows = Object.entries(TAKES).map(([from, takes]) => shape({ from: { type: "string", enum: [from] }, ...Object.fromEntries(takes.map((k) => [k, (from === "matches" && k === "query") || (from === "estimate" && k === "name") ? { type: "string" } : field[k]])) }));
+  return shape({
+    scan_id: { type: "string", enum: [scan_id] },
+    title: { type: "string" },
+    panels: {
+      type: "array",
+      items: shape({
+        mark: { type: "string", enum: only.input_schema.properties.panels.items.properties.mark.enum },
+        title: maybe("string"),
+        data: { type: "array", items: { anyOf: rows } },
+        groups: { anyOf: [{ type: "array", items: shape({ name: { type: "string" }, match: { type: "array", items: { type: "string" } } }) }, { type: "null" }] },
+        rest_of: maybe("string"),
+        columns: choice(["kinds", "ages"]),
+        measure: choice(["size", "files"]),
+      }),
+    },
+  });
+}

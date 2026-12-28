@@ -100,6 +100,9 @@ pub fn check_paths(paths: &[String]) -> PathCheckResult {
     PathCheckResult { items, roots: kept }
 }
 
+/// `TreeSummaryResult.skipped` names at most this many.
+const SKIPPED_SHOWN: usize = 50;
+
 /// `tree.summary`: parent, largest files, class totals (with what folder classes took over),
 /// newest change, tag, volume, and why the node takes a folder class.
 ///
@@ -269,6 +272,15 @@ pub fn summary_of(h: &ScanHandle, node: NodeId, top: usize) -> Result<TreeSummar
         None,
     );
     let tag = tag_of(&mut gaps, node);
+    let online = walk.summary().map(|s| (s.online_files, s.online_bytes));
+    let place = h.place_of(&nodes, node, online);
+    let skipped = walk.summary().map_or_else(Vec::new, |s| {
+        sk_core::view::places::skipped(&nodes, &s.skipped)
+            .into_iter()
+            .take(SKIPPED_SHOWN)
+            .map(|(node, path, place)| sk_protocol::scan::SkippedFolder { node, path, place })
+            .collect()
+    });
     Ok(TreeSummaryResult {
         node: info,
         path: shown(&base),
@@ -283,6 +295,8 @@ pub fn summary_of(h: &ScanHandle, node: NodeId, top: usize) -> Result<TreeSummar
         gaps: gaps.into_items(),
         // `nodes` is still held: the numbering its ids were read in
         generation: h.store.generation(),
+        place,
+        skipped,
     })
 }
 
@@ -480,6 +494,7 @@ pub fn install(r: &mut Router, t: &mut TopicRegistry) {
                 node: node_info(&nodes, p.node),
                 path: nodes.path_printable(p.node),
                 on_disk: on_disk(&nodes, p.node),
+                place: h.place_of(&nodes, p.node, None),
             }
         })
         .await

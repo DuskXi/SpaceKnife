@@ -10,7 +10,9 @@ import { events } from "./stream.js";
 /** Fields of an answer that hold the model's thinking, and go back under the same name. */
 const THINKING = ["reasoning_content", "reasoning"];
 
-/** The models of a service: `{ id, name, context? }`; `context`: the longest input, where it says. */
+/** The models of a service: `{ id, name, context?, longest? }`; `context`: the longest input it takes
+ *  now, where it says: a question can't ask for more; `longest`: what the model itself could read, when
+ *  the service runs it with less. */
 export async function models(endpoint, { signal } = {}) {
   const v = await json(endpoint, "models", { signal });
   const list = Array.isArray(v) ? v : (v?.data ?? v?.models);
@@ -18,10 +20,12 @@ export async function models(endpoint, { signal } = {}) {
   const number = (...all) => all.find((n) => Number.isInteger(n) && n > 0) ?? null;
   return list
     .filter((m) => typeof (m?.id ?? m?.name) === "string")
-    .map((m) => ({
+    .map((m) => ({ m, all: [m.loaded_context_length, m.meta?.n_ctx, m.context_length, m.max_model_len, m.context_window, m.max_context_length, m.meta?.n_ctx_train, m.top_provider?.context_length] }))
+    .map(({ m, all }) => ({
       id: m.id ?? m.name,
       name: m.id ?? m.name,
-      context: number(m.loaded_context_length, m.context_length, m.max_model_len, m.context_window, m.max_context_length, m.meta?.n_ctx, m.meta?.n_ctx_train, m.top_provider?.context_length),
+      context: number(...all),
+      ...((number(m.loaded_context_length, m.meta?.n_ctx) ?? Infinity) < (number(m.max_context_length, m.meta?.n_ctx_train) ?? 0) && { longest: number(m.max_context_length, m.meta?.n_ctx_train) }),
       tools: Array.isArray(m.supported_parameters) ? m.supported_parameters.includes("tools") : null,
     }))
     .sort((a, b) => a.id.localeCompare(b.id));
@@ -83,13 +87,14 @@ function quirkOf(p, body, quirks, gemini) {
 }
 
 /** Asks the service and fills `answer` (messages.js) as it streams; `changed` after every piece. */
-export async function chat({ endpoint, model, system, messages, tools, options, answer, quirks, signal, changed }) {
+export async function chat({ endpoint, model, system, messages, tools, options, answer, quirks, signal, changed, format }) {
   const gemini = endpoint === "gemini";
   let r;
   for (;;) {
     const body = { model, messages: toWire(system, messages, answer.by, quirks, gemini), stream: true };
     if (!quirks.no_usage) body.stream_options = { include_usage: true };
     if (tools.length) body.tools = toolsToWire(tools);
+    if (format) body.response_format = { type: "json_schema", json_schema: { name: format.name, strict: true, schema: format.schema } };
     if (options.temperature != null && !quirks.no_temperature) body.temperature = options.temperature;
     if (options.think && !quirks.no_effort) body.reasoning_effort = options.think;
     if (options.most && !quirks.no_most) body.max_completion_tokens = options.most;
@@ -146,7 +151,7 @@ export async function chat({ endpoint, model, system, messages, tools, options, 
       if (name && !x.part.name) x.part.name = name;
       const a = c.function?.arguments;
       if (a && typeof a === "object") x.raw = JSON.stringify(a);
-      else x.raw += a ?? "";
+      else (x.raw += a ?? ""), (answer.typed = (answer.typed ?? 0) + (a?.length ?? 0));
       // Gemini's signatures come here, and have to come back
       if (c.extra_content) x.part.keep = { extra_content: { ...x.part.keep?.extra_content, ...c.extra_content } };
     }

@@ -290,9 +290,9 @@ impl OpsService {
             .map(|i| i.volume.clone())
             .collect();
         let mut volumes = Vec::new();
+        let mut known = HashMap::new();
         for mount in mounts {
-            let (total, free) = sk_core::volume::volume_for(Path::new(&mount))
-                .map_or((0, 0), |v| (v.total, v.free));
+            let on = sk_core::volume::volume_for(Path::new(&mount)).unwrap_or_default();
             let st = self.trash(&mount);
             let note = if st.available {
                 let mut note = if st.same_volume {
@@ -313,15 +313,30 @@ impl OpsService {
             };
             volumes.push(BasketVolume {
                 freeable: freeable.get(&mount).copied().unwrap_or(0),
-                mount_point: mount,
-                total,
-                free,
+                mount_point: mount.clone(),
+                total: on.total,
+                free: on.free,
                 trash: st.available,
                 trash_note: note,
+                place: on.place,
+                service: on.service.clone(),
+                server: on.remote_path.clone(),
             });
+            known.insert(mount, on);
         }
         BasketState {
-            items: items.iter().map(BasketItem::to_protocol).collect(),
+            items: items
+                .iter()
+                .map(|i| {
+                    let online = Some((i.online_files, i.online_bytes));
+                    let volume = known.get(&i.volume);
+                    let place = sk_core::view::places::facts_of_path(&i.path, volume, online);
+                    sk_protocol::ops::BasketItem {
+                        place: (!place.is_plain()).then_some(place),
+                        ..i.to_protocol()
+                    }
+                })
+                .collect(),
             volumes,
             freeable: freeable.values().sum(),
         }

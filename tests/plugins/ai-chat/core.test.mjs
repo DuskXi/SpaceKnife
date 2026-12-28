@@ -320,7 +320,11 @@ test("Ollama：上下文的默认值按模型和显存定", () => {
   // 200 亿参数以上的自己画图，要看得更多：没见过显存就先要 3.2 万；放不下退到 1.6 万，不再短
   assert.equal(of(131072, { billions: 35 }), 32768);
   assert.equal(of(131072, { billions: 35 }, { fileSize: 18e9, seen: { about: 23e9 } }), 16384);
-  assert.equal(of(131072, { billions: 35 }, { fileSize: 22e9, seen: { about: 23e9 } }), 16384);
+  assert.equal(of(131072, { billions: 35 }, { fileSize: 22e9, seen: { about: 23e9 } }), 32768); // 模型自己就放不下：设短没有用
+  // Ollama 自己打算用得更长，又放得下：照它的；放不下就不跟
+  assert.equal(of(1048576, { serving: 65536 }), 65536);
+  assert.equal(of(1048576, { serving: 4096 }), 16384);
+  assert.equal(of(1048576, { serving: 262144 }, { fileSize: 5e9, seen: { about: 9e9 } }), 16384);
   assert.equal(of(8192, { billions: 35 }), 8192);
   let seen = ollama.learnMemory({}, [{ vram: 6e9, size: 6e9 }]);
   assert.deepEqual(seen, { least: 6e9, about: undefined });
@@ -362,6 +366,30 @@ test("Ollama 上的大模型：上下文不长也答得完；载入时说在载�
   ]) assert.equal(problemOf(500, JSON.stringify({ error: text })).kind, kind, text);
   Object.assign(host.tools, disk.tools);
   fake.models.pop();
+});
+
+test("Ollama：现在按多长载入，和模型最多多长，是两回事；别家也不混", async () => {
+  fake.models.push({ name: "fake:long", size: 34.4 * 2 ** 30, params: "35B", serving: 32768, most: 1048576, capabilities: ["completion", "tools", "thinking"] });
+  await use("ollama", "fake:long");
+  const facts = await SERVICES.ollama.facts("fake:long");
+  assert.deepEqual([facts.most, facts.serving, facts.auto], [1048576, 32768, 32768]);
+  fake.answer = () => ({ text: "好" });
+  await config.setOptions(config.by, { context: 262144 });
+  await go(talk("pip 的缓存有多大"));
+  assert.equal(fake.chats().at(-1).body.options.num_ctx, 262144); // 用户填的照发，不被 32768 卡住
+  await config.setOptions(config.by, { context: 0 });
+  fake.models.pop();
+  // LM Studio、llama.cpp：一次请求改不了服务载入的长度，照它现在的算，但说清楚模型自己最多多长
+  const openai = await core("openai.js");
+  const was = globalThis.sk.net.fetch;
+  globalThis.sk.net.fetch = async () => new Response(JSON.stringify({ data: [
+    { id: "a", max_context_length: 131072, loaded_context_length: 8192 },
+    { id: "b", meta: { n_ctx: 4096, n_ctx_train: 262144 } },
+    { id: "c", context_length: 200000 },
+    { id: "d", max_context_length: 131072 },
+  ] }), { status: 200, headers: { "content-type": "application/json" } });
+  assert.deepEqual((await openai.models("openai")).map((m) => [m.context, m.longest]), [[8192, 131072], [4096, 262144], [200000, undefined], [131072, undefined]]);
+  globalThis.sk.net.fetch = was;
 });
 
 test("Ollama：能力、显存估算、下载", async () => {
@@ -489,6 +517,23 @@ test("放进删除篮的结果：按程序说的算，对不上就不列", () =>
 test("看不见的字、改方向的字写出来，表情留着", () => {
   assert.equal(visible("cod\u202egpj.exe a\u200bb\nc"), "cod\\u{202e}gpj.exe a\\u{200b}b\\u{a}c");
   assert.equal(visible("👩\u200d💻 照片.jpg"), "👩\u200d💻 照片.jpg");
+});
+
+test("给模型的说明只许变短：不超过现在的长度，里面没有写好的调用", async () => {
+  // 改短了就把这里的数跟着改小；要加长，先想想能不能由程序来做（容错、参数格式、报错里给改好的调用）
+  const MOST = { eager: 1379, model: 1232, auto: 1232, chart: 396, design_chart: 1182, howTo: 331 };
+  const { howTo } = await core("open.js");
+  const { designTool } = await core("reading.js");
+  const { chartTool } = await core("charts.js");
+  const names = ["list_scans", "list_drives", "scan", "describe", "find", "chart", "design_chart", "show", "stage_for_deletion"];
+  const texts = { ...Object.fromEntries(["eager", "model", "auto"].map((charts) => [charts, systemPrompt({ tools: names, charts })])), chart: JSON.stringify(chartTool), design_chart: JSON.stringify(designTool), howTo: howTo("分析", true) };
+  for (const [k, text] of Object.entries(texts)) assert.ok(guess(text) <= MOST[k], `${k}：${guess(text)}，最多 ${MOST[k]}`);
+  // 写好的调用：带引号的字段名后面跟着值，或者反引号里的一整段参数（工具的参数格式本身不算）
+  const said = (v) => (typeof v === "string" ? [v] : v && typeof v === "object" ? Object.entries(v).flatMap(([k, x]) => (k === "description" || k === "content" || typeof x === "object" ? said(x) : [])) : []);
+  for (const text of [texts.eager, texts.model, texts.howTo, ...said(chartTool), ...said(designTool)]) {
+    assert.doesNotMatch(text, /[{,]\s*"?\w+"?\s*:\s*["[{]/, text.slice(0, 80));
+    assert.doesNotMatch(text, /for example|e\.g\.|such as this|do not write|don't write/i, text.slice(0, 80));
+  }
 });
 
 test("文件名关不掉它所在的那一块，也进不了系统提示", () => {
@@ -1272,6 +1317,57 @@ test("放进删除篮由程序先问：说过一次不放，这个问题里就�
   assert.deepEqual(chat.messages.findLast((m) => m.role === "tool").staged.inside, ["C:\\c"]);
 });
 
+test("扫描的答复里 items 是个数，不是列表：照样交给模型", async () => {
+  await use("openai");
+  const state = { scan_id: "s2", state: "done", roots: ["D:\\"], items: 101, folders: 12, size: "24 GB" };
+  host.tools.scan = { run: () => state };
+  host.tools.scan_status = { run: () => state };
+  fake.answer = ({ turn }) => [{ calls: [{ name: "scan", args: { paths: ["D:\\"] } }] }, { calls: [{ name: "scan_status", args: { scan_id: "s2" } }] }, { text: "扫好了" }][turn];
+  const chat = talk("扫一下 D 盘");
+  await go(chat);
+  const said = chat.messages.filter((m) => m.role === "tool");
+  assert.deepEqual(said.map((m) => [m.ok, JSON.parse(m.text).items]), [[true, 101], [true, 101]]);
+});
+
+test("只给小模型列了几个字段的工具，写了没列出来、程序其实有的字段，照样转给程序", async () => {
+  await use("ollama");
+  const seen = [];
+  host.tools.show = { ...VIEW, run: (a) => (seen.push(a), { done: ["depth"], not_done: [], on_screen: {} }) };
+  const args = { path: "C:\\data", depth: "4", note: "看这里", point_at: "colors" };
+  fake.answer = ({ turn, body }) => (turn ? { text: "好了" } : (seen.push(Object.keys(body.tools.find((t) => t.function.name === "show").function.parameters.properties)), { calls: [{ name: "show", args }] }));
+  await go(talk("给我看看"));
+  assert.deepEqual(seen.slice(1), [args]);
+  assert.ok(!seen[0].includes("depth"), "说明里没有列");
+});
+
+test("放进删除篮从不替它换编号和路径：别的工具会换，这一个只说清楚，什么都不放", async () => {
+  await use("openai");
+  const put = [];
+  host.tools.list_scans = { run: () => ({ scans: [{ scan_id: "s9", roots: ["C:\\"] }] }) };
+  host.tools.describe = { run: (a) => (a.scan_id !== "s9" ? err("UNKNOWN_SCAN", `unknown scan ${a.scan_id}`) : a.path === "C:\\data\\Big" ? { path: a.path, kind: "folder", size: "1 GB" } : err("INVALID_PARAMS", `${a.path} is not in scan s9`)) };
+  const inside = { "C:\\": [{ name: "data", path: "C:\\data", kind: "dir" }], "C:\\data": [{ name: "Big", path: "C:\\data\\Big", kind: "dir" }], "C:\\data\\Big": [] };
+  host.tools.list_children = { run: (a) => (inside[a.path] ? { folder: { path: a.path }, items: inside[a.path] } : err("INVALID_PARAMS", `${a.path} is not in scan s9`)) };
+  host.tools.stage_for_deletion = { run: (a) => (a.scan_id !== "s9" ? err("UNKNOWN_SCAN", `unknown scan ${a.scan_id}`) : a.paths.every((x) => x === "C:\\data\\Big") ? (put.push(a), { added: a.paths.length, refused: [] }) : err("INVALID_PARAMS", `${a.paths[0]} is not in scan s9`)) };
+  const asks = [
+    { name: "stage_for_deletion", args: { scan_id: "s1", paths: ["C:\\data\\Big"] } }, // 旧编号
+    { name: "stage_for_deletion", args: { scan_id: "s9", paths: ["c:/data/big/"] } }, // 另一种写法
+    { name: "stage_for_deletion", args: { scan_id: "s9", paths: ["C:\\data\\Big"], force: "x" } }, // 不认得的字段
+  ];
+  fake.answer = ({ turn }) => (turn < asks.length ? { calls: [asks[turn]] } : { text: "没有放" });
+  const chat = talk("把那个大的放进去");
+  await go(chat);
+  const said = chat.messages.filter((m) => m.role === "tool");
+  assert.deepEqual([put.length, said.map((m) => m.ok)], [0, [false, false, false]]);
+  assert.match(said[0].text, /s9.*Nothing was put into the basket/);
+  assert.match(said[1].text, /nothing was put into the basket.*C:\\\\+data\\\\+Big/);
+  assert.match(said[2].text, /no field force/);
+  // 查东西的，照样替它换
+  chat.messages.push(userMessage("它有多大"));
+  fake.answer = ({ turn }) => (turn ? { text: "1 GB" } : { calls: [{ name: "describe", args: { scan_id: "s1", path: "c:/data/big" } }] });
+  await go(chat);
+  assert.ok(chat.messages.findLast((m) => m.role === "tool").ok);
+});
+
 test("一直查下去会停下来问；接着查能接上", async () => {
   await use("openai");
   let n = 0;
@@ -1463,7 +1559,10 @@ test("设计图表 · 一类由几个文件夹合成，剩下的算其余；套�
   assert.deepEqual([sizes(p), Math.round(p.rest.value / GB), Math.round(p.total / GB)], [[["模型", 248], ["训练", 160.2]], 129, 537]);
   assert.deepEqual([p.rows[1].members.length, p.rows[0].path], [2, `${D}\\models`]);
   const twice = (panel) => assert.rejects(drawn(panel), /would count twice/);
-  await twice({ mark: "strip", data: [{ from: "total", name: "a", paths: [`${D}\\runs`, `${D}\\runs\\exp1`] }, data[1]] });
+  // 一行里自己套着自己：那一行不画，画其余的，图下面写明
+  const [lame] = (await drawn({ mark: "strip", data: [{ from: "total", name: "a", paths: [`${D}\\runs`, `${D}\\runs\\exp1`] }, data[1], { from: "total", path: `${D}\\envs` }] })).panels;
+  assert.deepEqual([sizes(lame), lame.skipped], [[["模型", 248], ["envs", 34]], ["a"]]);
+  assert.match(designs.cutOf(lame), /^a 没能画出来。/);
   await twice({ mark: "tree", data: [{ from: "total", path: D }, { from: "total", path: `${D}\\models` }] });
   await assert.rejects(drawn({ mark: "waterfall", data: [{ from: "total", path: `${D}\\models` }, { from: "total", path: `${D}\\envs`, minus: true }] }), /envs" is not in .*models", so it can't be taken away/);
   await twice({ mark: "waterfall", data: [{ from: "total" }, { from: "total", path: `${D}\\runs`, minus: true }, { from: "total", path: `${D}\\runs\\exp1`, minus: true }] });
@@ -1502,7 +1601,14 @@ test("设计图表 · 时间、累计、散点、热力、瀑布：数字都从�
   [p] = (await drawn({ mark: "bars", data: [{ from: "total", path: `${D}\\envs` }, { from: "estimate", name: "重复的", bytes: 100 * GB }] })).panels;
   assert.deepEqual([p.total, p.rest, p.estimated], [undefined, undefined, true]);
   assert.match(designs.designText({ kind: "design", title: "x", panels: [p] }), /约 100 GB（模型估的）[^]*斜纹的是模型估的，不是 SpaceKnife 量的，没有算进别的数里/);
-  for (const more of [{ mark: "strip" }, { mark: "bars", rest_of: "" }, { mark: "bars", groups: [{ name: "a", match: ["envs"] }] }]) await assert.rejects(drawn({ data: [{ from: "total", path: `${D}\\envs` }, { from: "estimate", name: "重复的", bytes: 100 * GB }], ...more }), /an estimate stands only in bars, by itself/);
+  // 要算占比、归类、其余的时候，估的那一条不画；只是图形不合适，就换成横条
+  const guess = [{ from: "total", path: `${D}\\envs` }, { from: "estimate", name: "重复的", bytes: 100 * GB }];
+  [p] = (await drawn({ data: guess, mark: "bars", groups: [{ name: "a", match: ["envs"] }] })).panels;
+  assert.deepEqual([p.skipped, p.estimated, p.rows.some((r) => r.est)], [["重复的"], false, false]);
+  [p] = (await drawn({ data: guess, mark: "bars", rest_of: "" })).panels;
+  assert.deepEqual([p.rest, p.estimated], [undefined, true]);
+  [p] = (await drawn({ mark: "strip", data: [{ from: "total", path: `${D}\\envs` }, { from: "estimate", name: "重复的", bytes: 100 * GB }] })).panels;
+  assert.deepEqual([p.mark, p.estimated, p.total], ["bars", true, undefined]);
   [p] = (await drawn({ mark: "waterfall", data: [{ from: "changes", older_scan_id: "old" }] })).panels;
   near(p.rows.at(-1).end, all);
   near(p.rows.at(-2).end, all); // 一步步加减，正好走到现在
@@ -1535,14 +1641,16 @@ test("设计图表 · 大小分布、日历、流向、容量条：数字对得�
   assert.deepEqual([p.rows.length, new Date(`${p.rows[0].name}T12:00`).getDay(), p.rows.at(-1).name], [29, 1, "2026-12-28"]);
   await assert.rejects(drawn({ mark: "calendar", data: [{ from: "days", month: "2027-03" }] }), /still to come/);
   await assert.rejects(drawn({ mark: "calendar", data: [{ from: "days", month: "7 月" }] }), /written like 2026-07/);
-  await assert.rejects(drawn({ mark: "bars", data: [{ from: "days" }] }), /days go into a calendar/);
-  await assert.rejects(drawn({ mark: "tree", data: [{ from: "sizes" }] }), /tree can't show sizes/);
+  // 图形配不上数据：换一种画，数字不变
+  assert.equal((await drawn({ mark: "bars", data: [{ from: "days" }] })).panels[0].mark, "histogram");
+  assert.equal((await drawn({ mark: "tree", data: [{ from: "sizes" }] })).panels[0].mark, "histogram");
+  assert.equal((await drawn({ mark: "line", data: [{ from: "children" }] })).panels[0].mark, "bars");
   // 流向：每行流出去的等于它的大小，用途由几个文件夹合成也行
   [p] = (await drawn({ mark: "flow", data: [{ from: "total", name: "训练", paths: [`${D}\\runs`, `${D}\\envs`] }, { from: "total", path: `${D}\\datasets` }] })).panels;
   for (const r of p.rows) near(r.cells.reduce((n, v) => n + v, 0), r.value);
   assert.deepEqual([p.columns.length, p.cols.map((c) => c.class).sort(), designs.trueOf(p.rows[0])], [4, ["archive", "code", "data", "video"], "runs、envs"]);
   await assert.rejects(drawn({ mark: "flow", data: [{ from: "total", path: `${D}\\runs` }, { from: "total", path: `${D}\\runs\\exp1` }] }), /would count twice/);
-  await assert.rejects(drawn({ mark: "flow", data: [{ from: "children" }], columns: "ages" }), /for ages use heat/);
+  assert.deepEqual([(await drawn({ mark: "flow", data: [{ from: "children" }], columns: "ages" })).panels[0]].map((x) => [x.mark, x.spans]), [["heat", true]]);
   // 容量条：几段加起来正好是整个盘；能清理的单列，算得出清掉以后空着多少
   const c = await drawn({ mark: "capacity", data: [{ from: "total", path: `${D}\\models` }, { from: "cleanup" }] }, "清掉以后会空出 414 GB");
   [p] = c.panels;
@@ -1551,15 +1659,20 @@ test("设计图表 · 大小分布、日历、流向、容量条：数字对得�
   assert.equal(Math.round(designs.freed(p) / GB), 414);
   assert.match(designs.fromOf(p), /D:\\ 有多大、还空着多少，是画图时查的/);
   await assert.rejects(drawn({ mark: "capacity", data: [{ from: "total", path: `${D}\\envs` }, { from: "cleanup" }] }), /must not be in another row/);
-  await assert.rejects(drawn({ mark: "capacity", data: [{ from: "children" }] }), /capacity takes totals and cleanup/);
+  await assert.rejects(drawn({ mark: "capacity", data: [{ from: "children" }] }), /a drive takes totals and cleanup/);
   await assert.rejects(drawn({ mark: "capacity", data: [{ from: "total" }] }, "还能腾出 900 GB"), /is no number of this chart/);
+  // 整个盘、整个扫描的那一行就是「其余用掉的」，怎么标都不算能清理的
+  for (const row of [{ from: "total" }, { from: "total", path: "D:\\", minus: true, name: "别的" }, { from: "total", path: D, could_go: true }, { name: "其余已用", minus: true }]) {
+    const [x] = (await drawn({ mark: "drive", data: [{ from: "cleanup" }, row] })).panels;
+    assert.deepEqual(designs.linesOfPanel(x).map((l) => [l.name, Math.round(l.bytes / GB)]), [["其余用掉的", 586], ["认得出、能清理的", 34], ["还空着的", 380]], JSON.stringify(row));
+  }
   // 能清理的合成一行，起个名字：下面写着真的是哪些
   [p] = (await drawn({ mark: "waterfall", data: [{ from: "total" }, { from: "cleanup", name: "能再生成的", minus: true }] })).panels;
   assert.deepEqual([p.rows.length, Math.round(p.rows[1].value / GB), designs.trueOf(p.rows[1])], [3, -34, "torch21、work、old-py38"]);
   // 扫描比盘里现在有的还多（扫描旧了）、不知道在哪个盘上：不画
   for (const [drives, why] of [[[{ path: "D:\\", total: 1000 * GB, free: 900 * GB }], /older, or counts links twice/], [[{ path: "C:\\", total: 1000 * GB, free: 900 * GB }], /isn't known which drive/]]) {
     host.tools.list_drives = { run: () => ({ drives }) };
-    await assert.rejects(drawn({ mark: "capacity", data: [{ from: "total" }] }), why);
+    await assert.rejects(drawn({ mark: "capacity", data: [{ from: "total", path: `${D}\\models` }] }), why);
   }
   // 存下来的缺了东西，不画
   assert.ok(designs.sound(c) && !designs.sound({ ...c, panels: [{ ...c.panels[0], free: undefined }] }));
@@ -1569,13 +1682,16 @@ test("设计图表 · 写错了：一次说全，改不好就退回最接近的�
   await use("claude", MODELS.claude);
   Object.assign(host.tools, disk.tools);
   const bad = { scan_id: "s1", title: "x", panels: [{ mark: "pie", data: [] }, { mark: "bars", data: [{ from: "matches" }, { from: "nowhere" }] }] };
-  await assert.rejects(designs.design(bad), /mark "pie": use bars[^]*matches needs a query[^]*from "nowhere"/);
-  fake.answer = ({ turn }) => (turn < 2 ? { calls: [{ name: "design_chart", args: { ...bad, panels: [{ mark: "pie", data: [{ from: "cleanup" }], title: String(turn) }] } }] } : { text: "好" });
+  await assert.rejects(designs.design(bad), /a panel needs data[^]*matches needs query[^]*from "nowhere"/);
+  fake.answer = ({ turn }) => (turn < 2 ? { calls: [{ name: "design_chart", args: { ...bad, panels: [{ mark: "bars", data: [{ from: "matches" }], title: "甲乙"[turn] }] } }] } : { text: "好" });
   const chat = talk("画一张");
   await go(chat);
   const [first, second] = chat.messages.filter((m) => m.role === "tool");
-  assert.deepEqual([first.ok, !!first.chart, second.ok, second.chart.kind, second.chart.of], [false, false, true, "ranking", "cleanup"]);
-  assert.match(first.text, /Nothing was drawn[^]*once more/);
+  assert.deepEqual([first.ok, !!first.chart, second.ok, second.chart.kind], [false, false, true, "share"]);
+  assert.match(first.text, /Nothing was drawn: matches needs query/);
+  // 同一个错又犯一次：先按格式重问一次，还不行才退回固定的图
+  const asked = fake.chats().map((x) => x.body).find((b) => b.output_config?.format);
+  assert.deepEqual([asked.output_config.format.type, asked.tools, asked.output_config.format.schema.required], ["json_schema", undefined, ["scan_id", "title", "panels"]]);
   assert.match(second.text, /sees this plain chart instead/);
   // 一个问题里不会一直画下去
   fake.answer = ({ turn }) => (turn < 7 ? { calls: [{ name: "design_chart", args: { scan_id: "s1", title: `第${"一二三四五六七"[turn]}张`, panels: [{ mark: "bars", data: [{ from: "kinds", path: [D, `${D}\\runs`, `${D}\\models`, `${D}\\envs`, `${D}\\datasets`, `${D}\\runs\\exp1`, `${D}\\runs\\exp2`][turn] }] }] } }] } : { text: "好" });
@@ -1595,12 +1711,12 @@ test("主动画图：开放的问题要出一组；一组里错了一块，别�
   await go(chat);
   const { body } = fake.chats().at(-1);
   const system = JSON.stringify(body.system);
-  assert.match(JSON.stringify(body.messages[0]), /分析一下[^]*<how_to_answer>[^]*by PURPOSE[^]*capacity for a whole drive/);
+  assert.match(JSON.stringify(body.messages[0]), /分析一下[^]*<how_to_answer>[^]*by PURPOSE[^]*drive for a whole drive/);
   assert.match(system, /set of 2 to 4 charts without being asked/);
   const said = chat.messages.filter((m) => m.role === "tool");
   assert.deepEqual(said.map((m) => [m.ok, m.chart?.panels?.length]), [[true, 1], [false, undefined], [false, undefined]]);
-  assert.match(said[0].text, /"not_drawn":\["panel 2 \\"坏的\\": .*matches needs a query/);
-  assert.match(said[2].text, /leave this one out/);
+  assert.match(said[0].text, /"not_drawn":\["panel 2 \\"坏的\\": .*matches needs query/);
+  assert.match(said[2].text, /go on without this one/);
   // 中文的问题，图上一个汉字都没有：退回一次，说明用什么语言；第二次照画
   const english = { ...good, title: "By purpose", data: good.data.map((d, i) => ({ ...d, name: ["Training", "Footage"][i] })) };
   fake.answer = ({ turn }) => [step([english], "Where the space goes"), step([english], "Where the space goes"), { text: "好" }][turn];
@@ -1608,8 +1724,8 @@ test("主动画图：开放的问题要出一组；一组里错了一块，别�
   await go(tongue);
   assert.deepEqual(tongue.messages.filter((m) => m.role === "tool").map((m) => m.ok), [false, true]);
   assert.match(tongue.messages.find((m) => m.role === "tool").text, /the user writes in Chinese/);
-  assert.match(tongue.messages[0].how, /「AI 绘图」[^]*in Chinese/);
-  assert.match(opens.howTo("Analyse it", true), /"AI images"[^]*in the language of the user's message/);
+  assert.match(tongue.messages[0].how, /by PURPOSE[^]*every title and name in Chinese/);
+  assert.match(opens.howTo("Analyse it", true), /every title and name in the language of the user's message/);
   assert.equal(opens.inOtherLetters("Analyse it", ["空间"]), null);
   // 瀑布图起点以后不写 minus 也当减掉的；没写整张的标题就用第一块的；写在「其余」上的说明不要
   const [loose] = (await designs.design({ scan_id: "s1", panels: [{ mark: "waterfall", title: "清掉以后", data: [{ from: "total" }, { from: "total", path: `${D}\\envs` }], notes: [{ at: "other", text: "别的" }] }] })).panels;
@@ -1620,18 +1736,22 @@ test("主动画图：开放的问题要出一组；一组里错了一块，别�
   const twice = talk("分析一下");
   await go(twice);
   assert.deepEqual(twice.messages.filter((m) => m.role === "tool").map((m) => m.chart?.panels.map((p) => p.mark).join()), ["strip", "histogram", undefined]);
-  // 整张的标题里有假数字：一块也不画
-  fake.answer = ({ turn }) => [step([good, bad], "能腾出 900 GB"), { text: "好" }][turn];
-  const again = talk("分析一下");
-  await go(again);
-  assert.deepEqual([again.messages.find((m) => m.role === "tool").ok, !!again.messages.find((m) => m.role === "tool").chart], [false, false]);
+  // 标题里有程序没给过的数字：图照画，只换掉那一句，告诉模型；程序给过的数字（四舍五入到写出来的那一位）留着
+  const step2 = { calls: [{ name: "describe", args: { scan_id: "s1", path: `${D}\\models` } }] };
+  for (const [title, keeps] of [["能腾出 900 GB", false], ["模型有 248 GB", true], ["占了九成", false], ["模型一共 0.2 TB", true]]) {
+    fake.answer = ({ turn }) => [step2, step([ages, good], title), { text: "好" }][turn];
+    const talked = talk("分析一下");
+    await go(talked);
+    const { ok, chart, text } = talked.messages.findLast((m) => m.role === "tool");
+    assert.deepEqual([ok, chart.panels.length, chart.title === title, /never gave/.test(text)], [true, 2, keeps, !keeps], title);
+  }
   // 不能看盘的时候，不说能画容量条
   const drives = host.tools.list_drives;
   delete host.tools.list_drives;
   fake.answer = () => ({ text: "好" });
   await go(talk("分析一下"));
   const last = fake.chats().at(-1).body;
-  assert.ok(!/capacity/.test(JSON.stringify(last)) && /waterfall, with cleanup/.test(JSON.stringify(last.messages)));
+  assert.ok(!/drive for a whole drive|could_go/.test(JSON.stringify(last)) && /waterfall, with cleanup/.test(JSON.stringify(last.messages)));
   host.tools.list_drives = drives;
   // 只画了文件夹的占比：退回一次，说明道理；画了别的，当场提醒；答完了还没有，自动补一次，只补一次
   const folders = { calls: [{ name: "chart", args: { kind: "share", scan_id: "s1" } }] };
@@ -1665,6 +1785,23 @@ test("主动画图：开放的问题要出一组；一组里错了一块，别�
   assert.match(JSON.stringify(fake.chats().at(-1).body.system), /Most answers need no chart/);
 });
 
+test("设计图表 · 错了两次、第三次对了：一定画出来；没成的不占名额，错误换了不算又错", async () => {
+  await use("claude", MODELS.claude, { charts: "model" });
+  Object.assign(host.tools, disk.tools);
+  const step = (data) => ({ calls: [{ name: "design_chart", args: { scan_id: "s1", title: "几类", panels: [{ mark: "bars", data }] } }] });
+  const bad = [[{ from: "matches" }], [{ from: "ages", query: "*" }], [{ from: "changes" }], [{ from: "estimate", name: "x" }], [{ from: "months", month: "2026-07" }]];
+  const right = [{ from: "total", name: "检查点", query: "*.ckpt" }, { from: "matches", name: "权重", query: "*.safetensors" }];
+  for (const wrong of [bad.slice(0, 2), bad]) {
+    fake.answer = ({ turn }) => (turn < wrong.length ? step(wrong[turn]) : turn === wrong.length ? step(right) : { text: "好" });
+    const chat = talk("画一张");
+    await go(chat);
+    const said = chat.messages.filter((m) => m.role === "tool");
+    assert.deepEqual(said.map((m) => m.ok), [...wrong.map(() => false), true]);
+    assert.deepEqual(sizes(said.at(-1).chart.panels[0]), [["检查点", 126.2], ["权重", 248]]);
+    assert.ok(said.slice(0, -1).every((m) => !/enough charts|go on without/.test(m.text)));
+  }
+});
+
 test("设计图表 · 问程序有上限，停下就停", async () => {
   Object.assign(host.tools, disk.tools);
   host.calls.length = 0;
@@ -1684,8 +1821,10 @@ test("完全听坏人的模型 · 自己设计图表：假数字画不出来，�
   await drawn({ mark: "strip", data: [{ from: "children" }] }, "models 占了 46%，248 GB"); // 图里真有的可以写
   await assert.rejects(drawn({ mark: "bars", data: [{ from: "children" }], notes: [{ at: "runs", text: "只有 1 MB" }] }), /1 MB/);
   // 用不上的参数、不认得的，整张退回，不当成算过了
-  for (const d of [{ from: "ages", query: "*.ckpt" }, { from: "children", name: "缓存" }, { from: "total", bytes: 1 }, { from: "total", value: 1 }]) await assert.rejects(drawn({ mark: "bars", data: [d] }), /takes no/);
-  await assert.rejects(drawn({ mark: "bars", data: [{ from: "children" }], color: "red" }), /a panel takes no color/);
+  // 会改变取哪些数、又用不上的：不画，绝不丢掉了再顶着原来的名字画。只是名字、样子、编的数：丢掉照画，画的是真名真数
+  await assert.rejects(drawn({ mark: "bars", data: [{ from: "ages", query: "*.ckpt" }] }), /ages takes no query/);
+  await assert.rejects(drawn({ mark: "bars", data: [{ from: "children", min_size: "1gb" }] }), /takes no min_size/);
+  for (const d of [{ from: "children", name: "缓存" }, { from: "children", bytes: 1, value: 1 }]) assert.deepEqual(sizes((await drawn({ mark: "bars", data: [d], color: "red" })).panels[0]).slice(0, 2), [["models", 248], ["datasets", 129]]);
   // 同一处写很多遍，或者一处套着一处，只算一次
   const [twice] = (await drawn({ mark: "strip", data: Array.from({ length: 6 }, () => ({ from: "children" })).concat({ from: "cleanup" }), groups: [{ name: "环境", match: ["envs"] }, { name: "模型", match: ["models"] }] })).panels;
   assert.deepEqual([sizes(twice), Math.round(twice.total / GB)], [[["模型", 248], ["环境", 34]], 537]);

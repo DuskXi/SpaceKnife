@@ -21,13 +21,15 @@ function mock(scene) {
   const store = new Map(Object.entries(scene.store ?? {}));
   const copy = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
   document.documentElement.dataset.theme = scene.theme;
+  window.addEventListener("unhandledrejection", (e) => console.error("没接住", e.reason?.stack ?? e.reason));
   window.sk = {
     context: async () => ({ language: scene.language ?? "zh-CN", theme: scene.theme, scan: scene.scan ?? null }),
     on: (e, f) => ((listeners[e] ??= []).push(f), () => {}),
     fire: (e, d) => (listeners[e] ?? []).forEach((f) => f(d)), // 场景里装作程序发来的
     endpoints: { get: async () => ({ host: "api.anthropic.com", reach: "public" }), ask: async () => {} },
     secrets: { has: async () => true, ask: async () => {} },
-    net: { fetch: async () => ({ ok: true, status: 200, headers: new Headers(), body: (async function* () {})(), text: async () => JSON.stringify(scene.models ?? { data: [] }) }) },
+    // （stream：回复一段一段地来，[等多少毫秒, 文字]；一次请求用一组，用完了就没有）
+    net: { fetch: async (r) => ({ ok: true, status: 200, headers: new Headers(), body: (async function* () { for (const [ms, x] of r.body !== undefined ? (scene.stream?.shift() ?? []) : []) { await new Promise((r) => setTimeout(r, ms)); yield x; } })(), text: async () => JSON.stringify(scene.models ?? { data: [] }) }) },
     tools: { list: async () => scene.tools ?? [], call: async (name) => { if (!(name in (scene.results ?? {}))) throw new Error(name); return copy(scene.results[name]); } },
     store: { get: async (k) => copy(store.get(k)), set: async (k, v) => void store.set(k, copy(v)), delete: async (k) => void store.delete(k), keys: async () => [...store.keys()], usage: async () => ({ used: 1000, quota: 16e6 }) },
     view: { reveal: async () => {}, show: async () => ({}) },
@@ -73,6 +75,7 @@ ws.onmessage = (e) => {
     if (!told.has(why)) console.log(`✗ ${why}`);
     told.add(why);
   }
+  if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error") console.log(`✗ ${m.params.args.map((a) => a.value ?? a.description).join(" ")}`);
   waiting.get(m.id)?.(m);
 };
 const send = (method, params = {}, sessionId) => new Promise((ok, no) => (waiting.set(++n, (m) => (m.error ? no(new Error(`${method}: ${m.error.message}`)) : ok(m.result))), ws.send(JSON.stringify({ id: n, method, params, sessionId }))));

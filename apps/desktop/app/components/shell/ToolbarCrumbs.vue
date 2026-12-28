@@ -5,6 +5,7 @@ import { computed, nextTick, onScopeDispose, ref, watch } from "vue";
 
 import Icon from "@/components/ui/Icon.vue";
 import { t } from "@/lib/i18n";
+import { rootMark } from "@/lib/places";
 import { type Crumb, crumbLabel, CRUMBS_MIN, fullPath } from "@/lib/toolbar";
 import { call, viewCall } from "@/state/actions";
 import { activeTab, useApp } from "@/state/store";
@@ -14,6 +15,7 @@ const EMPTY: Crumb[] = [];
 const view = useApp((s) => (props.viewId ? s.views[props.viewId] : undefined));
 const tab = useApp((s) => activeTab(s));
 const scan = useApp((s) => (tab.value.scanId ? s.scans[tab.value.scanId] : undefined));
+const place = computed(() => rootMark(scan.value?.roots[0]));
 const editing = ref(false);
 const error = ref("");
 const input = ref<HTMLInputElement | null>(null);
@@ -84,7 +86,7 @@ function onCrumb(i: number): void {
         :aria-label="i === crumbs.length - 1 ? t('{name}，编辑路径（Ctrl+L）', { name: label(c, i) }) : label(c, i)"
         @click="onCrumb(i)"
       >
-        <Icon v-if="i === 0" name="drive" />
+        <Icon v-if="i === 0" :class="place && ['tab-place', place.tone]" :name="place?.icon ?? 'drive'" />
         {{ label(c, i) }}
       </button>
     </span>
