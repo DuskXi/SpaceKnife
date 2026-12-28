@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "7011def525dd8e16";
+export const SCHEMA_HASH = "5f4ebb171ec7f099";
 
 export interface AgeCond {
   end: number;
@@ -1282,6 +1282,8 @@ export interface PluginAnswerParams {
   /** Where the user wants the file; None: nowhere */
   path?: string | null;
   request: number;
+  /** To a question about a scan */
+  scan?: PluginScanAnswer | null;
   view: string;
 }
 
@@ -1290,13 +1292,15 @@ export interface PluginAnswerParams {
  * the plugin's: shown as text, with its name.
  */
 export interface PluginAskEvent {
+  front: boolean;
   name: string;
   path: string;
   plugin: string;
   request: number;
+  scan: PluginScanAsk | null;
   scan_id: string;
   view: string;
-  what: "reveal" | "save" | "toast" | "fill" | "unlock";
+  what: "reveal" | "save" | "toast" | "fill" | "unlock" | "scan" | "gone" | "tab" | "untab";
 }
 
 /** What comes from SpaceKnife itself, signed. */
@@ -1348,6 +1352,8 @@ export interface PluginCommandParams {
 export interface PluginContextParams {
   /** `light` or `dark` */
   theme?: string;
+  /** They did something in it themselves: a scan that a plugin opened is theirs from then on */
+  touched?: boolean;
   /** The view the user looks at; None: none (settings, the start page) */
   view_id?: string | null;
 }
@@ -1645,6 +1651,47 @@ export interface PluginRequest {
 export interface PluginRequests {
   /** The last 200, oldest first */
   requests: PluginRequest[];
+}
+
+/** What the user said to a scan. */
+export interface PluginScanAnswer {
+  allow: boolean;
+  /** This plugin needn't ask about these places again while the program runs */
+  remember?: boolean;
+}
+
+/**
+ * A scan that a plugin wants, for the question to the user (docs/plugins.md, section 5.1): all of
+ * it is found out by the program, none said by the plugin.
+ */
+export interface PluginScanAsk {
+  /** It was begun, as nothing was known of its size, and stands still now: the items so far */
+  items: number | null;
+  places: PluginScanPlace[];
+  /** The user said no to one a moment ago: no dialog, a line in the plugin's panel */
+  quiet: boolean;
+  /** Those of all the plugin's scans that the user wasn't asked about */
+  together: number;
+}
+
+export interface PluginScanLast {
+  /** Unix seconds */
+  at: number;
+  bytes: number;
+  items: number;
+  seconds: number;
+}
+
+export interface PluginScanPlace {
+  kind: "volume" | "removable" | "network" | "home" | "folder";
+  /** Of a whole drive: its name and sizes */
+  label: string;
+  /** The newest complete scan of it that was kept */
+  last: PluginScanLast | null;
+  /** What nobody sees in it is written out */
+  path: string;
+  total: number | null;
+  used: number | null;
 }
 
 /** A key a plugin's requests need; its value is never here. */

@@ -1273,6 +1273,11 @@ pub fn saved_method(stats: &serde_json::Map<String, serde_json::Value>) -> Optio
 
 /// Items of the newest complete snapshot of these roots: the expected total of a new scan.
 pub fn last_item_count<S: AsRef<std::ffi::OsStr>>(roots: &[S]) -> Option<i64> {
+    last_scan(roots).map(|h| (h.node_count as i64 - 1).max(0))
+}
+
+/// The newest complete snapshot of these roots, as its head says.
+pub fn last_scan<S: AsRef<std::ffi::OsStr>>(roots: &[S]) -> Option<SnapshotHeader> {
     let folder = paths::snapshots_dir().join(snapshot::root_key(roots));
     let mut found: Vec<PathBuf> = std::fs::read_dir(&folder)
         .ok()?
@@ -1286,7 +1291,7 @@ pub fn last_item_count<S: AsRef<std::ffi::OsStr>>(roots: &[S]) -> Option<i64> {
             continue;
         };
         if saved_state(&header.stats) == ScanState::Done {
-            return Some((header.node_count as i64 - 1).max(0));
+            return Some(header);
         }
     }
     None

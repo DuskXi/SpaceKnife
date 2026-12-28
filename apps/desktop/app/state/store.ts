@@ -53,6 +53,10 @@ export interface Tab {
   viewIds: string[];
   focusedPane: number;
   title: string;
+  /** the plugin that opened it, by its name (docs/plugins.md, section 5.1) */
+  plugin?: string;
+  /** the user did something in it: it is theirs, the plugin can't close it any more */
+  mine?: boolean;
   /** compare mode (W6): the tab shows a change tree instead of its scan */
   compare?: TabCompare;
 }

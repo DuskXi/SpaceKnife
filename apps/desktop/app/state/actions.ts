@@ -606,18 +606,40 @@ export async function openSnapshot(path: string, replaceTab?: string): Promise<v
  * that start tab was closed meanwhile (the snapshot was still loading, the scan still starting):
  * then the view and, unless another tab shows it, the scan are freed at once instead of staying in
  * the backend with no tab. */
-async function showScan(scanId: string, title: string, replaceTab?: string): Promise<boolean> {
+async function showScan(scanId: string, title: string, replaceTab?: string, of?: { plugin: string; front: boolean }): Promise<boolean> {
   const viewId = await openView(scanId);
-  const tab: Tab = { id: newTabId(), kind: "scan", scanId, viewIds: [viewId], focusedPane: 0, title };
+  const tab: Tab = { id: newTabId(), kind: "scan", scanId, viewIds: [viewId], focusedPane: 0, title, ...(of && { plugin: of.plugin }) };
   const old = replaceTab ? get().tabs.find((t) => t.id === replaceTab) : undefined;
   const tabs = placeTab(get().tabs, tab, replaceTab);
   if (!tabs) {
     releaseTab(tab);
     return false;
   }
-  set({ tabs, active: tab.id });
+  set({ tabs, ...(of?.front !== false && { active: tab.id }) });
   if (old) releaseTab(old);
   return true;
+}
+
+/** A scan that a plugin started gets its tab: `front` when the user just said yes to it, else
+ * behind what they look at, unless that is an empty start page. */
+export async function openPluginScan(scanId: string, plugin: string, front: boolean): Promise<void> {
+  const there = get().tabs.find((x) => x.scanId === scanId);
+  if (there) return void (front && activate(there.id));
+  try {
+    const status = await call("scan.status", { scan_id: scanId });
+    set((s) => ({ scans: { ...s.scans, [scanId]: status } }));
+    void watchScan(scanId);
+    const typing = document.hasFocus() && !!document.activeElement?.matches("input, textarea, select");
+    const idle = activeTab().kind === "start" && !typing;
+    await showScan(scanId, scanTitle(status.roots.map((r) => r.path)), undefined, { plugin, front: front || idle });
+  } catch {
+    /* it is closed again already */
+  }
+}
+
+/** The plugin closed a scan it had opened: its tab goes, unless the user did something in it. */
+export function dropPluginScan(scanId: string): void {
+  for (const tab of get().tabs) if (tab.scanId === scanId && tab.plugin && !tab.mine) void closeTab(tab.id);
 }
 
 /** Close a tab's views and, when no other tab shows it any more, stop and free its scan (UI-W2-51, W8). */
@@ -788,6 +810,8 @@ function onScanStatus(status: ScanStatus): void {
   const before = get().scans[status.scan_id]?.state;
   set((s) => ({ scans: { ...s.scans, [status.scan_id]: status } }));
   const finished = status.state === "done" && (before === "scanning" || before === "queued");
+  const tab = finished ? get().tabs.find((x) => x.plugin && x.scanId === status.scan_id && x.id !== get().active) : undefined;
+  if (tab) toast(t("插件「{name}」扫完了「{title}」，在后面的标签里", { name: tab.plugin!, title: tab.title }), 4000);
   if (finished) compareWhenDone(status.scan_id); // 「与现在对比」 from the start page (UI-W6-01)
   if (finished && !document.hasFocus() && setting(get(), "general.flash_on_done", true)) window.sk.window.flash();
 }

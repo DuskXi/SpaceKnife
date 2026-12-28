@@ -252,7 +252,7 @@
  "联网地址「{old}」改名叫「{new}」": "The network address “{old}” is now called “{new}”",
  "联网地址「{title}」改了：{old} → {new}": "The network address “{title}” changed: {old} → {new}",
  "能往删除篮里放东西；它不能删除，删不删由你": "Can put items in the Delete basket; it can't delete them, that is up to you",
- "能扫描这台电脑上的文件夹，看到有哪些盘": "Can scan folders on this computer and see which drives there are",
+ "能扫描这台电脑上的文件夹，大的每次先问你；看到有哪些盘": "Can scan folders on this computer, asking you first about large ones; can see which drives there are",
  "能把它看到的东西发到列出的地址": "Can send what it sees to the addresses listed",
  "能看到以前保存的扫描": "Can see scans saved earlier",
  "能看到你扫描过的文件名、路径、大小和时间，正在看哪里、选中了什么；看不到文件内容": "Can see the names, paths, sizes and times of the files you scanned, where you are and what is selected; it can't see what is in the files",

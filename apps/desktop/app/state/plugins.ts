@@ -5,9 +5,9 @@
 import { t } from "@/lib/i18n";
 import { onThemeChange, themeName } from "@/lib/theme";
 import { marksOf, unread, works } from "@/lib/plugins";
-import type { PluginAdvisory, PluginAskEvent, PluginInfo, PluginViewEvent } from "@/protocol/generated";
-import { activate, call, openSettingsTab, viewCall } from "@/state/actions";
-import { focusedViewId, get, set, subscribe, toast } from "@/state/store";
+import type { PluginAdvisory, PluginAskEvent, PluginInfo, PluginScanAsk, PluginViewEvent } from "@/protocol/generated";
+import { activate, call, dropPluginScan, openPluginScan, openSettingsTab, viewCall } from "@/state/actions";
+import { activeTab, focusedViewId, get, set, subscribe, toast } from "@/state/store";
 
 export interface OpenPlugin {
   id: string;
@@ -25,6 +25,8 @@ export interface OpenPlugin {
   advisories: PluginAdvisory[];
   /** a file it wants to save, asked about in the panel */
   save?: { request: number; name: string } | null;
+  /** a large scan it wants: asked about in a dialog, or in the panel until the user opens that */
+  scan?: { request: number; ask: PluginScanAsk; dialog: boolean } | null;
   /** it needs a key that is encrypted: the passphrase is asked for in the panel. A text: why the
    *  one typed didn't do */
   unlock?: boolean | string;
@@ -88,7 +90,7 @@ export function closePlugin(hung = false): void {
   set({ plugin: null });
 }
 
-export const reopenPlugin = (): void => patch({ view: "", phase: "opening", message: "", save: null, declined: false });
+export const reopenPlugin = (): void => patch({ view: "", phase: "opening", message: "", save: null, scan: null, declined: false });
 export const hidePlugin = (hidden: boolean): void => patch({ hidden });
 
 /** How a view ended, for the panel; "" when it was closed. */
@@ -127,7 +129,7 @@ export function onPluginView(ev: PluginViewEvent): void {
     if (!p.view && ev.detail === "closed") return; // an earlier view of it, while the next is made
     const message = ending(ev.detail);
     if (!message) return set({ plugin: null });
-    patch({ view: "", phase: "ended", message });
+    patch({ view: "", phase: "ended", message, scan: null, save: null });
     if (p.hidden) toast(t("插件「{name}」：{message}", { name: p.name, message }));
   }
 }
@@ -183,7 +185,7 @@ export async function switchOffPlugin(): Promise<void> {
 
 let told = "";
 /** Tells the backend which view the user looks at, for the open plugin (it hears what it may). */
-async function tellWhere(always = false): Promise<void> {
+async function tellWhere(always = false, touched = false): Promise<void> {
   const s = get();
   const p = s.plugin;
   if (!p?.view || p.phase === "ended") return void (told = "");
@@ -193,7 +195,7 @@ async function tellWhere(always = false): Promise<void> {
   const now = JSON.stringify([p.view, theme, view, v?.state.zoom_node, v?.state.selected, v?.filter?.text]);
   if (now === told && !always) return;
   told = now;
-  await call("plugin.context", { theme, view_id: view }).catch(() => undefined);
+  await call("plugin.context", { theme, view_id: view, touched }).catch(() => undefined);
 }
 let queued: ReturnType<typeof setTimeout> | null = null;
 subscribe(() => {
@@ -202,10 +204,23 @@ subscribe(() => {
 });
 onThemeChange(() => void tellWhere());
 
+/** What the user does themselves in the window, but for the plugin's column and what asks them
+ *  something. A scan that a plugin opened is theirs from the first thing they do in its tab: that
+ *  it is on the screen is not enough, the plugin may have put it there. */
+export function userActs(e: Event): void {
+  const at = e.target instanceof Element ? e.target : null;
+  if (!e.isTrusted || !at?.closest(".app-main, .toolbar") || at.closest(".plugin-column")) return;
+  const tab = activeTab();
+  if (!tab.plugin || tab.mine) return;
+  set((s) => ({ tabs: s.tabs.map((x) => (x.id === tab.id ? { ...x, mine: true } : x)) }));
+  void tellWhere(true, true);
+}
+
 // ------------------------------------------------------------------ what a page asks of the window
 
 export async function onPluginAsk(ev: PluginAskEvent): Promise<void> {
   const p = get().plugin;
+  if (ev.what === "untab") return dropPluginScan(ev.scan_id); // also after its panel was closed
   if (!p || p.id !== ev.plugin) return;
   // what takes the user somewhere waits for them to be there: not over a question, not while typing
   // (the keyboard is with the plugin, or they just chose a command of its)
@@ -220,6 +235,19 @@ export async function onPluginAsk(ev: PluginAskEvent): Promise<void> {
       return openSettingsTab("plugins");
     case "unlock":
       return patch({ unlock: true });
+    case "scan": {
+      // a dialog, unless the user said no a moment ago, or is typing or being asked something
+      // else: then the panel says it, and they open the dialog
+      const typing = document.hasFocus() && !!document.activeElement?.matches("input, textarea");
+      const dialog = !ev.scan!.quiet && !p.hidden && !asking && !typing;
+      if (p.hidden) toast(t("插件「{name}」想扫描，打开它的面板看看", { name: p.name }));
+      return patch({ scan: { request: ev.request, ask: ev.scan!, dialog } });
+    }
+    case "gone":
+      if (p.scan?.request === ev.request) patch({ scan: null });
+      return;
+    case "tab":
+      return openPluginScan(ev.scan_id, p.name, ev.front);
     case "save":
       // the first time at once: they asked the plugin for it. Once one was turned down the next is
       // asked about in the panel: behind a file dialog nothing of the window can be used, not even
@@ -240,6 +268,16 @@ export async function unlockKeys(passphrase: string | null): Promise<void> {
   } catch (err) {
     patch({ unlock: err instanceof Error ? err.message : String(err) });
   }
+}
+
+export const lookAtScan = (): void => patch({ scan: { ...get().plugin!.scan!, dialog: true } });
+/** The user's answer to a scan that the open plugin wants. */
+export async function answerScan(allow: boolean, remember: boolean): Promise<void> {
+  const p = get().plugin;
+  if (!p?.scan) return;
+  patch({ scan: null });
+  if (!allow && !p.hidden) window.sk.plugins?.focus(true); // back to where they were
+  await call("plugin.answer", { view: p.view, request: p.scan.request, path: null, scan: { allow, remember } }).catch(() => undefined);
 }
 
 /** Where the open plugin may write its file: the user chooses, or (`name` null) doesn't want to. */

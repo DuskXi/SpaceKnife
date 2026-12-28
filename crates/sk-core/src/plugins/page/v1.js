@@ -17,8 +17,10 @@
 
   const listeners = new Map();
   const last = {}; // the last data of `context` and `settings`: one that comes later hears it too
+  const unheard = []; // commands: the one that opened the page may come before its scripts listen
   const emit = (event, data) => {
     if (event === "context" || event === "settings") last[event] = data;
+    if (event === "command" && !listeners.get(event)?.size) return void (unheard.length < 8 && unheard.push(data));
     for (const f of [...(listeners.get(event) ?? [])]) {
       try {
         f(data);
@@ -217,6 +219,7 @@
       if (!listeners.has(event)) listeners.set(event, new Set());
       listeners.get(event).add(f);
       if (event in last) queueMicrotask(() => listeners.get(event).has(f) && f(last[event]));
+      if (event === "command") for (const data of unheard.splice(0)) queueMicrotask(() => f(data));
       return () => void listeners.get(event).delete(f);
     },
     context: () =>

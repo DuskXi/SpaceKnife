@@ -111,13 +111,20 @@ impl Page {
     }
 
     async fn start(new: Option<(&[&str], &[&str])>) -> Page {
-        let srv = server_with(
+        Page::tuned(new, |_| {}).await
+    }
+
+    async fn tuned(
+        new: Option<(&[&str], &[&str])>,
+        tune: impl FnOnce(&mut sk_server::app::Tuning),
+    ) -> Page {
+        let srv = server_tuned(
             ServeOptions {
                 token: TOKEN.to_owned(),
                 no_plugin_code: None,
                 ..ServeOptions::default()
             },
-            |_| {},
+            tune,
         )
         .await;
         let c = Client::open(&srv.url).await;
@@ -286,9 +293,11 @@ async fn nothing_without_its_permission() {
                 continue; // would wait for the user
             }
             let r = p.call(call, args.clone()).await;
+            // (what it opened itself, a plugin closes with either)
+            let either = args["name"] == "close_scan" && one == "snapshots.read";
             assert_eq!(
                 r == Err(DENIED.into()),
-                need != one,
+                need != one && !either,
                 "{one}: {call} {args}: {r:?}"
             );
         }
@@ -485,6 +494,257 @@ async fn staging_is_marked_and_deletes_nothing() {
     p.end().await;
 }
 
+/// What the window is asked, as the interface hears it.
+async fn asked(c: &Client, what: &str) -> Value {
+    let of = |e: &Value| e["what"] == what;
+    c.event_where("plugin.ask", 20.0, of).await
+}
+
+/// B2: a large scan is asked about before anything is read, one of unknown size when it has read
+/// enough; what the user says holds, and every scan has its tab.
+#[tokio::test]
+async fn large_scans_are_asked_about() {
+    let _g = LOCK.lock().await;
+    let slow: sk_core::scan::ScanFault =
+        Arc::new(|_| std::thread::sleep(Duration::from_millis(500)));
+    let all: &[&str] = &["scan.read", "scan.start"];
+    let mut p = Page::tuned(Some((all, all)), |t| t.scan_fault = Some(slow)).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let make = |name: &str| {
+        let at = tmp.path().join(name);
+        std::fs::create_dir_all(
+            at.join("1/2/3/4/5/6/7/8/9/10/11/12/13/14/15/16/17/18/19/20/21/22/23/24"),
+        )
+        .unwrap();
+        std::fs::write(at.join("1/2/f.txt"), "x").unwrap();
+        at
+    };
+    let (big, deep, other) = (make("big"), make("deep"), make("other"));
+    let tool = |name: &str, args: Value| json!({"name": name, "args": args});
+    let scan = |at: &Path| tool("scan", json!({"paths": at, "wait_seconds": 20}));
+    let answer = |p: &Page, q: &Value, allow: bool, remember: bool| json!({"view": p.view, "request": q["request"], "scan": {"allow": allow, "remember": remember}});
+    let open = |r: Value| r["scans"].as_array().unwrap().len();
+
+    // known to be large, from the last scan that was kept
+    let look = sk_server::scans::auto_path(&[&big]);
+    std::fs::create_dir_all(look.parent().unwrap()).unwrap();
+    let empty = sk_store::testing::d([]);
+    let tree = sk_store::testing::build_with(&empty, &big.to_string_lossy(), 4096, &[]);
+    let stats = json!({"state": "done", "bytes_alloc": 200i64 << 30, "elapsed_s": 72.5});
+    let opts = sk_store::snapshot::SaveOptions {
+        roots: vec![big.to_string_lossy().into_owned()],
+        stats: stats.as_object().unwrap().clone(),
+        ..Default::default()
+    };
+    sk_store::snapshot::save(&tree.read(), &look, &opts).unwrap();
+    let id = p.begin("tools.call", scan(&big));
+    let q = asked(&p.c, "scan").await;
+    let place = &q["scan"]["places"][0];
+    assert_eq!(
+        (&place["kind"], &q["scan"]["items"]),
+        (&json!("folder"), &Value::Null)
+    );
+    assert_eq!(place["last"]["bytes"], 200i64 << 30);
+    assert_eq!(open(p.c.ok("scan.list", json!({})).await), 0);
+    // one question at a time
+    let second = p.begin("tools.call", scan(&big));
+    assert_eq!(p.over(second).await.1, Err("BUSY".into()));
+    p.c.ok("plugin.answer", answer(&p, &q, false, false)).await;
+    assert_eq!(p.over(id).await.1, Err("DECLINED".into()));
+    // no means no for a while; what is inside is asked about, and quietly
+    assert_eq!(
+        p.call("tools.call", scan(&big)).await,
+        Err("DECLINED".into())
+    );
+    let id = p.begin("tools.call", scan(&big.join("1")));
+    let q = asked(&p.c, "scan").await;
+    assert_eq!(q["scan"]["quiet"], true);
+    // the page doesn't wait any more: the question goes
+    p.post(json!({"cancel": id}));
+    let gone = asked(&p.c, "gone").await;
+    assert_eq!(gone["request"], q["request"]);
+    assert_eq!(open(p.c.ok("scan.list", json!({})).await), 0);
+
+    // yes, for as long as the program runs
+    let id = p.begin("tools.call", scan(&big.join("1")));
+    let q = asked(&p.c, "scan").await;
+    p.c.ok("plugin.answer", answer(&p, &q, true, true)).await;
+    let tab = asked(&p.c, "tab").await;
+    assert_eq!(tab["front"], true);
+    let r = p.over(id).await.1.unwrap();
+    assert_eq!(
+        (&r["state"], &r["scan_id"]),
+        (&json!("done"), &tab["scan_id"])
+    );
+    assert!(r["note"].is_null(), "{r}");
+    // the user's now: the plugin can't close it, and doesn't scan it again
+    let close = |id: &Value| tool("close_scan", json!({"scan_id": id}));
+    assert_eq!(
+        p.call("tools.call", close(&r["scan_id"])).await,
+        Err("FAILED".into())
+    );
+    let again = p.call("tools.call", scan(&big.join("1/2"))).await.unwrap();
+    assert_eq!(again["scan_id"], r["scan_id"]);
+    assert!(
+        again["note"]
+            .as_str()
+            .unwrap()
+            .contains("nothing was read again"),
+        "{again}"
+    );
+    p.c.ok("scan.close", json!({"scan_id": r["scan_id"]})).await;
+
+    // nobody knows its size: it stands still once enough was read
+    let server = p.server().clone();
+    let limit = |n: i64| {
+        let free = &server.plugin_host.said.free_items;
+        free.store(n, std::sync::atomic::Ordering::Relaxed);
+    };
+    limit(1);
+    for (at, yes) in [(&other, true), (&deep, false)] {
+        let id = p.begin("tools.call", scan(at));
+        let tab = asked(&p.c, "tab").await;
+        assert_eq!(tab["front"], false);
+        let q = asked(&p.c, "scan").await;
+        assert!(q["scan"]["items"].as_i64().unwrap() >= 1, "{q}");
+        let of = json!({"scan_id": tab["scan_id"]});
+        let st = p.c.ok("scan.status", of.clone()).await;
+        assert_eq!(
+            (&st["state"], &st["paused"]),
+            (&json!("scanning"), &json!(true))
+        );
+        p.c.ok("plugin.answer", answer(&p, &q, yes, false)).await;
+        let r = p.over(id).await.1;
+        if yes {
+            // the user is taken there, and it goes on to its end
+            assert_eq!(asked(&p.c, "tab").await["front"], true);
+            let r = r.unwrap();
+            assert_eq!((&r["state"], &r["folders"]), (&json!("done"), &json!(25)));
+            p.c.ok("scan.close", of).await;
+        } else {
+            assert_eq!(r, Err("DECLINED".into()));
+            assert_eq!(asked(&p.c, "untab").await["scan_id"], tab["scan_id"]);
+            let status = p.call("tools.call", tool("scan_status", of)).await;
+            assert_eq!(status, Err("DECLINED".into()));
+        }
+    }
+
+    // after a "no" there is nothing more for free; in pieces it comes to the same; and four tabs,
+    // seen or not, are all there can be
+    limit(5);
+    for i in 0..=4 {
+        let small = tmp.path().join(format!("piece{i}"));
+        std::fs::create_dir_all(small.join("a/b/c/d/e/f")).unwrap();
+        let id = p.begin("tools.call", scan(&small));
+        if i == 0 || i == 2 {
+            let q = asked(&p.c, "scan").await;
+            assert_eq!(q["scan"]["items"], Value::Null, "{q}");
+            assert!(
+                i == 0 || q["scan"]["together"].as_i64().unwrap() >= 5,
+                "{q}"
+            );
+            p.c.ok("plugin.answer", answer(&p, &q, true, false)).await;
+        }
+        let r = p.over(id).await.1;
+        match i {
+            4 => assert_eq!(r, Err("BUSY".into())),
+            _ => assert_eq!(r.unwrap()["state"], "done"),
+        }
+    }
+    // a link to another computer is refused without looking there (this one, and no such share)
+    #[cfg(windows)]
+    {
+        let link = tmp.path().join("away");
+        // (making one takes a right that not every account has)
+        let made = std::os::windows::fs::symlink_dir(r"\\127.0.0.1\no-such-share", &link).is_ok();
+        for at in [link.clone(), link.join("in/it")]
+            .into_iter()
+            .filter(|_| made)
+        {
+            let r = p.call("tools.call", scan(&at)).await;
+            assert_eq!(r, Err("FAILED".into()));
+        }
+        let e = sk_server::tools::real_path(&link.to_string_lossy()).unwrap_err();
+        assert!(
+            e.message.contains("leads to a network path"),
+            "{}",
+            e.message
+        );
+    }
+    p.end().await;
+}
+
+/// A scan nobody was asked about has a tab too: the plugin's until the user looks at it, and it
+/// stays when the plugin goes, unless it is still reading.
+#[tokio::test]
+async fn whose_a_scan_is() {
+    let _g = LOCK.lock().await;
+    let all: &[&str] = &["scan.read", "scan.start"];
+    let slow: sk_core::scan::ScanFault =
+        Arc::new(|_| std::thread::sleep(Duration::from_millis(500)));
+    let mut p = Page::tuned(Some((all, all)), |t| t.scan_fault = Some(slow)).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut ids = Vec::new();
+    let tool = |name: &str, args: Value| json!({"name": name, "args": args});
+    for name in ["one", "two", "three", "four"] {
+        let deep = if name == "four" {
+            "1/2/3/4/5/6/7/8/9/10/11/12/13/14/15/16/17/18/19/20/21/22/23/24"
+        } else {
+            "1"
+        };
+        std::fs::create_dir_all(tmp.path().join(name).join(deep)).unwrap();
+        let wait = if name == "four" { 0 } else { 20 };
+        let args = json!({"paths": tmp.path().join(name), "wait_seconds": wait});
+        let r = p.call("tools.call", tool("scan", args.clone())).await;
+        if name == "three" {
+            assert_eq!(r, Err("FAILED".into())); // two at a time
+            // the user does something in the first: it is theirs, and makes room (that it is on the
+            // screen is not enough: the plugin could have put it there)
+            let port = json!({"width": 800, "height": 600, "dpr": 1});
+            let v =
+                p.c.ok("view.open", json!({"scan_id": ids[0], "viewport": port}))
+                    .await;
+            for touched in [false, true] {
+                let at =
+                    json!({"theme": "dark", "view_id": v["state"]["view_id"], "touched": touched});
+                p.c.ok("plugin.context", at).await;
+                let list = p
+                    .call("tools.call", tool("list_scans", json!({})))
+                    .await
+                    .unwrap();
+                assert_eq!(list["scans"].as_array().unwrap().len(), 2);
+                let r = p.call("tools.call", tool("scan", args.clone())).await;
+                if touched {
+                    ids.push(r.unwrap()["scan_id"].clone());
+                } else {
+                    assert_eq!(r, Err("FAILED".into()));
+                }
+            }
+            let close = tool("close_scan", json!({"scan_id": ids[0]}));
+            assert_eq!(p.call("tools.call", close).await, Err("FAILED".into()));
+            // one that nobody looked at goes with its tab
+            p.call("tools.call", tool("close_scan", json!({"scan_id": ids[1]})))
+                .await
+                .unwrap();
+            assert_eq!(asked(&p.c, "untab").await["scan_id"], ids[1]);
+        } else {
+            ids.push(r.unwrap()["scan_id"].clone());
+        }
+    }
+    let host = &p.server().plugin_host;
+    host.end(p.server(), &p.view, sk_server::plugins::End::Closed);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let l = p.c.ok("scan.list", json!({})).await;
+    let left: Vec<_> = l["scans"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| &s["scan_id"])
+        .collect();
+    assert_eq!(left, [&ids[0], &ids[2]]);
+    p.end().await;
+}
+
 /// B: what the user put into the basket doesn't vanish into a plugin's larger item, a call that is
 /// not wanted any more stops, and a plugin doesn't take all the scans there can be.
 #[tokio::test]
@@ -608,6 +868,15 @@ async fn a_plugin_takes_only_its_share() {
         let call = scan_of(&plugins, ["a", "b"][n % 2]);
         let _ = tokio::time::timeout(Duration::from_micros(300 * n as u64), call).await;
     }
+    // nobody took what those opened: it is closed, and both places are free again
+    for rel in ["a", "b"] {
+        let mut tries = 0;
+        while let Err(e) = scan_of(&plugins, rel).await {
+            tries += 1;
+            assert!(tries < 100, "a place is lost: {}", e.message);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
     plugins.close_scans();
     for _ in 0..100 {
         if scans(&p.c).await == 1 {
@@ -617,36 +886,13 @@ async fn a_plugin_takes_only_its_share() {
     }
     assert_eq!(scans(&p.c).await, 1, "one that was given up is still open");
 
-    let start = json!({"name": "scan", "args": {"paths": [tmp.path()]}});
-    let other = json!({"name": "scan", "args": {"paths": [at("a")]}});
-    let mine: Vec<Value> = [
-        p.call("tools.call", start).await.unwrap()["scan_id"].clone(),
-        p.call("tools.call", other).await.unwrap()["scan_id"].clone(),
-    ]
-    .into();
-    let third = json!({"name": "scan", "args": {"paths": [at("b")]}});
-    assert_eq!(p.call("tools.call", third).await, Err("FAILED".into()));
-    // the page goes, and its scans with it; the user's stays
-    p.c.ok(
-        "plugin.enable",
-        json!({"id": "lenny.page", "enabled": false}),
-    )
-    .await;
-    let mut left = Vec::new();
-    for _ in 0..50 {
-        let l = p.c.ok("scan.list", json!({})).await;
-        left = l["scans"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|s| s["scan_id"].clone())
-            .collect();
-        if left.len() == 1 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+    // what the user has open is not read again, nor is a folder in it
+    for at in [tmp.path().to_path_buf(), at("a")] {
+        let again = json!({"name": "scan", "args": {"paths": at}});
+        let r = p.call("tools.call", again).await.unwrap();
+        assert_eq!(r["scan_id"], json!(id));
     }
-    assert_eq!(left, [json!(id)], "{mine:?}");
+    assert_eq!(scans(&p.c).await, 1);
     p.end().await;
 }
 

@@ -37,7 +37,7 @@ use sk_protocol::plugins::{
 use crate::app::{Config, Server};
 use crate::plugins::api::own_ports;
 use crate::plugins::outside::Outside;
-use crate::plugins::{End, Whereabouts, net, repo, shelf, updates};
+use crate::plugins::{Answer, End, Whereabouts, net, repo, shelf, updates};
 use crate::rpc::{Call, Router, RpcError, RpcResult};
 use crate::topics::TopicRegistry;
 
@@ -778,6 +778,9 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
         crate::compute::blocking(move || {
             let theme = p.theme;
             let at = Whereabouts::of(&call.server, &call.session, p.view_id.as_deref(), &theme);
+            if p.touched {
+                call.server.plugin_host.taken(&at.scan_id);
+            }
             call.server.plugin_host.set_context(&call.server, at);
         })
         .await?;
@@ -796,7 +799,14 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
 
     r.add::<PluginAnswer, _, _>(|call, p| async move {
         by_the_user(&call)?;
-        call.server.plugin_host.answer(&p.view, p.request, p.path);
+        let answer = match p.scan {
+            Some(s) => Answer::Scan {
+                allow: s.allow,
+                remember: s.remember,
+            },
+            None => Answer::Path(p.path),
+        };
+        call.server.plugin_host.answer(&p.view, p.request, answer);
         Ok(EmptyResult {})
     });
 
