@@ -31,6 +31,7 @@
  "{mount} 是 {fs} 卷，只有 NTFS 卷有 $MFT": "{mount} is a {fs} drive; only NTFS drives have an $MFT",
  "{note}，回收站现在有 {size}": "{note}; the trash now holds {size}",
  "{path} 在网络位置上": "{path} is on a network location",
+ "{path} 是别的程序提供的盘，没有 MFT": "{path} is a drive another program provides, without an MFT",
  "{path} 的详情不完整：{reason}": "Details of {path} are incomplete: {reason}",
  "{path}：{note}": "{path}: {note}",
  "{reason}，已改用硬扫描": "{reason}; switched to a full scan",

@@ -58,11 +58,13 @@ str_enum! {
         Notindexed = "notindexed",
         Sparse = "sparse",
         Ads = "ads",
+        /// its contents are only online (a cloud service's placeholder)
+        Cloud = "cloud",
     }
 }
 
 /// Every attribute in its canonical order.
-pub const ATTR_NAMES: [AttrName; 11] = [
+pub const ATTR_NAMES: [AttrName; 12] = [
     AttrName::Archive,
     AttrName::System,
     AttrName::Readonly,
@@ -74,6 +76,7 @@ pub const ATTR_NAMES: [AttrName; 11] = [
     AttrName::Notindexed,
     AttrName::Sparse,
     AttrName::Ads,
+    AttrName::Cloud,
 ];
 
 str_enum! {

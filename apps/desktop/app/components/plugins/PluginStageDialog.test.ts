@@ -12,7 +12,7 @@ import PluginStageDialog from "./PluginStageDialog.vue";
 
 const now = Date.now() / 1000;
 const facts = (f: Partial<ItemFacts>): ItemFacts => ({ files: 12, latest_mtime: now - 400 * 86400, classes: [], personal: false, known: null, as_of: now, ...f });
-const item = (path: string, f: Partial<ItemFacts>): PluginStageItem => ({ path, dir: true, alloc: 5e9, facts: facts(f) });
+const item = (path: string, f: Partial<ItemFacts>): PluginStageItem => ({ path, dir: true, alloc: 5e9, facts: facts(f), place: null });
 
 beforeEach(() => {
   answers.length = 0;
@@ -32,6 +32,16 @@ describe("what a plugin wants to put into the basket", () => {
     set({ plugin: { id: "a", name: "A", icon: "", source: "file", view: "v", phase: "ready", message: "", hidden: false, opens: ["panel"], at: "panel", advisories: [], question: { request: 1, dialog: true, stage: { items, alloc: 1, folder: "", folder_alloc: 0, there: 0, there_alloc: 0, quiet: false } } } });
     await flushPromises();
     expect(w.findAll("li .warn-text").at(-1)!.text()).toContain("扫描时看到的，现在可能不一样");
+    w.unmount();
+  });
+
+  it("says what deleting it would do in the cloud", async () => {
+    const w = mount(PluginStageDialog);
+    const synced = { service: "OneDrive", relation: "inside" as const, free_up: true };
+    const items = [{ ...item("C:\\Users\\lenny\\OneDrive\\old", {}), place: { drive: "local" as const, service: "", server: "", synced: [synced], online_files: null } }, item("C:\\old", {})];
+    set({ plugin: { id: "a", name: "A", icon: "", source: "file", view: "v", phase: "ready", message: "", hidden: false, opens: ["panel"], at: "panel", advisories: [], question: { request: 1, dialog: true, stage: { items: items as PluginStageItem[], alloc: 1, folder: "", folder_alloc: 0, there: 0, there_alloc: 0, quiet: false } } } });
+    await flushPromises();
+    expect(w.findAll(".place-notes li").map((x) => x.text())).toEqual([expect.stringContaining("1 项由 OneDrive 同步")]);
     w.unmount();
   });
 

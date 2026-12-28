@@ -826,6 +826,9 @@ pub struct PluginStageItem {
     pub dir: bool,
     pub alloc: i64,
     pub facts: crate::ops::ItemFacts,
+    /// What is known of it when it is not only on this computer; None: nothing to tell
+    #[serde(default)]
+    pub place: Option<crate::place::NodePlace>,
 }
 
 /// What a plugin wants to change of the picture (docs/plugins.md, section 5.2). The user comes

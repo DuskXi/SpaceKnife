@@ -7,10 +7,12 @@ import Meter from "@/components/ui/charts/Meter.vue";
 import Sparkline from "@/components/ui/charts/Sparkline.vue";
 import StackBar from "@/components/ui/charts/StackBar.vue";
 import Icon from "@/components/ui/Icon.vue";
+import PlaceMark from "@/components/ui/PlaceMark.vue";
 import { classHexNow } from "@/lib/classes";
 import { fmtAgo, fmtDelta, fmtInt, fmtShare, fmtSize, fmtSizeAs } from "@/lib/format";
 import { byLang, t } from "@/lib/i18n";
 import { className, FULL, scanSummary, seconds } from "@/lib/machinePage";
+import { driveMark, type PlaceMark as PlaceMarkOf } from "@/lib/places";
 import type { VolumeOverview } from "@/protocol/generated";
 import { activate, newStartTab, openSnapshot } from "@/state/actions";
 import { growth } from "@/state/machine";
@@ -22,6 +24,11 @@ const tabs = useApp((s) => s.tabs);
 const vocab = useApp((s) => s.vocab); // class names and colours follow the vocabulary
 
 const vol = computed(() => props.v.volume);
+const mark = computed(() => driveMark(vol.value));
+const online = computed<PlaceMarkOf | null>(() => {
+  const s = props.v.scan;
+  return s && s.online_files > 0 ? { tone: "cloud", icon: "cloud", text: t("另有 {n} 个文件在云端，{size} 不占本机空间", { n: fmtInt(s.online_files), size: fmtSize(s.online_bytes, true) }) } : null;
+});
 const share = computed(() => (vol.value.total ? Math.min(1, vol.value.used / vol.value.total) : 0));
 const g = computed(() => growth(props.v.history));
 const classes = computed(() => {
@@ -62,7 +69,8 @@ function scanVolume(mount: string): void {
       <div class="mc-vol-name">
         <span class="mono">{{ vol.mount_point }}</span>
         <span v-if="vol.label" class="mc-vol-label">{{ vol.label }}</span>
-        <span class="muted small">{{ [vol.fs_type, vol.remote_path].filter(Boolean).join(" · ") }}</span>
+        <span class="muted small">{{ vol.fs_type }}</span>
+        <PlaceMark v-if="mark" class="mc-vol-place" :mark="mark" />
       </div>
       <div class="mc-vol-act">
         <button v-if="openTab" class="ghost small" @click="activate(openTab.id)">{{ t("查看") }}</button>
@@ -94,6 +102,7 @@ function scanVolume(mount: string): void {
               </span>
             </span>
           </template>
+          <PlaceMark v-if="online" :mark="online" />
           <span v-if="v.scan.folders.length > 0" class="muted small">
             {{ t("最大的文件夹：{list}", { list: v.scan.folders.map((f) => `${f.name} ${fmtSize(f.bytes, true)}`).join(byLang("、", ", ")) }) }}
           </span>

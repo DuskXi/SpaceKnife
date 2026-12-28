@@ -342,5 +342,13 @@
  "不能和同组的其他条件或修饰放在一起": "Doesn't go together with the other conditions or modifiers in its group",
  "这个范围里不可能有结果": "Nothing can be in this range",
  "括号嵌套太深，或条件太多": "Groups nested too deep, or too many conditions",
- "这里的 ; 是普通字符，「或者」写 |（警告）": "; is an ordinary character here; write | for \"or\" (warning)"
+ "这里的 ; 是普通字符，「或者」写 |（警告）": "; is an ordinary character here; write | for \"or\" (warning)",
+ "局域网": "local network",
+ "网络盘": "network drive",
+ "云盘": "cloud drive",
+ "宿主机共享": "host share",
+ "程序提供的盘": "drive another program provides",
+ "不在这台电脑上：{what}": "Not on this computer: {what}",
+ "由 {service} 同步：在这里删掉，云端和其他设备上也会删掉": "Synced by {service}: what you delete here is deleted online and on your other devices too",
+ "{n} 个文件在云端，{size} 不占本机空间": "{n|# file is|# files are} online, {size} takes no space here"
 }

@@ -7,6 +7,7 @@ use crate::base::{DateTime, yes};
 use crate::filter::TagColor;
 use crate::io::{IoStatus, LoadLevel};
 use crate::macros::str_enum;
+use crate::place::{NodePlace, PlaceKind};
 use crate::validate::{self as v, Validate, ValidationResult};
 
 pub const TOPIC_SCAN: &str = "scan";
@@ -116,6 +117,12 @@ pub struct VolumeInfo {
     /// Free only for the super-user (ext4's 5 %): counted neither as used nor free
     #[serde(default)]
     pub reserved: i64,
+    /// Where its data is: this computer, a server, a cloud service
+    #[serde(default)]
+    pub place: PlaceKind,
+    /// The service or protocol behind it ("Google Drive", "SMB"); '' for this computer's drives, or when not known
+    #[serde(default)]
+    pub service: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -243,6 +250,9 @@ pub struct ScanRootInfo {
     pub whole_volume: bool,
     #[serde(default)]
     pub volume: Option<VolumeInfo>,
+    /// The cloud service that keeps the folder in sync ("OneDrive"); '' for none known
+    #[serde(default)]
+    pub synced_by: String,
 }
 
 str_enum! {
@@ -467,6 +477,9 @@ pub struct TreeNodeResult {
     /// False inside the MFT pseudo folders ($NTFS 元数据, $孤立文件): no such path exists
     #[serde(default = "yes")]
     pub on_disk: bool,
+    /// What is known of it when it is not only on this computer; None: nothing to tell
+    #[serde(default)]
+    pub place: Option<NodePlace>,
 }
 
 str_enum! {
@@ -603,6 +616,15 @@ pub struct SummaryGap {
     pub reason: String,
 }
 
+/// A folder the scan met and did not go into.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SkippedFolder {
+    pub node: u32,
+    pub path: String,
+    /// Why, and what drive is mounted there
+    pub place: NodePlace,
+}
+
 /// Everything the details panel shows for one node (UI-MAIN-35…43, G11).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct TreeSummaryResult {
@@ -632,6 +654,12 @@ pub struct TreeSummaryResult {
     /// The numbering of the node ids in it (FrameInfo.generation)
     #[serde(default)]
     pub generation: u64,
+    /// What is known of the node when it is not only on this computer (with the files in it that are only online); None: nothing to tell
+    #[serde(default)]
+    pub place: Option<NodePlace>,
+    /// Folders below it that the scan did not go into: network and cloud drives, other disks, folders only online (not the system's own, such as /proc); at most 50
+    #[serde(default)]
+    pub skipped: Vec<SkippedFolder>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -672,6 +700,15 @@ pub struct SnapshotInfo {
     /// How the saved tree was read (None: saved before M4, a hard scan)
     #[serde(default)]
     pub method: Option<TreeMethod>,
+    /// Where the drive of its first root was then
+    #[serde(default)]
+    pub place: PlaceKind,
+    /// The service or protocol behind that drive
+    #[serde(default)]
+    pub service: String,
+    /// Its server path
+    #[serde(default)]
+    pub server: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

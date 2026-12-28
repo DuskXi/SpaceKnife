@@ -885,9 +885,15 @@ impl Runner<'_> {
         let shown = py_path(&path);
         let view = self.view();
         let mask = view.matched.as_deref();
+        let drives: Vec<_> = view
+            .volumes
+            .iter()
+            .map(crate::util::volume_from_json)
+            .collect();
         let filter = export::FilterLabel {
             text: &view.filter_text,
             syntax: view.filter_syntax,
+            drives: &drives,
         };
         let written = {
             let r = view.store.read();

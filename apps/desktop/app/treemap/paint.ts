@@ -2,11 +2,15 @@
 // (docs/UI-SPEC.md T section: colours, geometry, label rules, layering) in the colours of the theme
 // on screen (lib/theme.ts palette(), read at each paint).
 
+import { themes } from "@design/tokens";
+
 import { diffColor, type Tiers } from "@/lib/diff";
 import { FONT_MONO, FONT_UI } from "@/lib/fonts";
 import { t } from "@/lib/i18n";
+import type { PlaceTone } from "@/lib/places";
 import { palette } from "@/lib/theme";
 import { branchFill } from "@/visual/colors";
+import { ICON_ROOM, ICON_SIZE, type LabelIcon, placeColor, rowPlace } from "@/visual/places";
 
 import { DStat, Flag, Kind, Label, type DrawFrame } from "./frame";
 
@@ -49,6 +53,13 @@ export function labelColors(fill: RGBA): [string, string] {
     : [T.label.dark, T.label.darkSub];
 }
 
+/** The edge of a solid row that is not (only) on this computer: its tone in whichever theme's shade
+ * stands out more on the fill (a dark blue edge would drown in a dark blue bar). */
+export function placeEdge(tone: PlaceTone, fill: RGBA): RGBA {
+  const [light, dark] = [rgba(themes.dark.color.place[tone]), rgba(themes.light.color.place[tone])];
+  return contrast(fill, light) >= contrast(fill, dark) ? light : dark;
+}
+
 export interface TextItem {
   x: number;
   y: number;
@@ -56,6 +67,8 @@ export interface TextItem {
   font: string;
   color: string;
   maxWidth: number;
+  /** in front of the text (visual/places.ts): `x`, `maxWidth` already leave room for it */
+  icon?: { icon: LabelIcon; size: number; color: string; dx: number; dy: number };
   /** a header: the size goes right after the name */
   sub?: { text: string; font: string; color: string };
   alpha: number;
@@ -100,6 +113,16 @@ export interface PaintOptions {
 function mix(a: RGBA, b: RGBA, t: number): RGBA {
   const c = (i: number) => Math.min(1, Math.max(0, a[i]! + (b[i]! - a[i]!) * t));
   return [c(0), c(1), c(2), c(3)];
+}
+
+/** A label moved right to leave room for an icon in front of it, `scale` px per CSS px of text. */
+export function withIcon(item: TextItem, icon: LabelIcon | null, color: string, scale: number): TextItem {
+  if (!icon || item.maxWidth <= (ICON_ROOM + 6) * scale) return item;
+  const room = ICON_ROOM * scale;
+  const size = ICON_SIZE * scale;
+  // centred on the letters: their middle lies a third of the font size above the baseline
+  const px = parseFloat(item.font.split(" ")[1] ?? "11");
+  return { ...item, x: item.x + room, maxWidth: item.maxWidth - room, icon: { icon, size, color, dx: -room, dy: -0.36 * px - size / 2 } };
 }
 
 export interface Painted {
@@ -243,13 +266,14 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
     const size = Number(f.size[i]);
     const name = f.names[i]!;
     const lbl = f.label[i]!;
+    const place = rowPlace(kind, flags);
 
     if (kind === Kind.FOLDER) {
       const li = Math.min(f.depth[i]!, 4) - 1;
       const lvl = levels4[li]!;
       const alpha = dim ? 0.45 : 1;
       b.push(x, y, w, h, levelBg[li]!, {
-        border: border(lvl.border),
+        border: place ? rgba(placeColor(place.tone), 0.8) : border(lvl.border),
         borderWidth: bw,
         radius: T.geometry.folderRadius * dpr,
         alpha,
@@ -261,7 +285,7 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
         alpha,
       });
       const right = f.tag[i] ? 22 * dpr : 5 * dpr;
-      texts.push({
+      const title: TextItem = {
         x: x + 6 * dpr,
         y: y + bw + 13 * dpr,
         text: name,
@@ -274,7 +298,8 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
           color: lit ? T.halo.sub : lvl.headerSub,
         },
         alpha,
-      });
+      };
+      texts.push(place ? withIcon(title, place.icon, placeColor(place.tone), fsc * dpr) : title);
       if (f.tag[i] && w >= 22 * dpr) tags.push({ x: x + w - 18 * dpr, y: y + 2 * dpr, tag: f.tag[i]!, alpha });
       continue;
     }
@@ -308,11 +333,29 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
         line2 = t("等待扫描…");
         weight = 600;
       }
+    } else if (place?.hollow && !o.diff) {
+      // not entered, or only online: nothing solid is here
+      fill = rgba(T.pending.stripeA);
+      b.push(x, y, w, h, fill, {
+        border: rgba(placeColor(place.tone)),
+        borderWidth: bw,
+        pattern: Pattern.STRIPES_135,
+        patternColor: rgba(T.pending.stripeB),
+        patternSize: 5 * dpr,
+        radius: blockRadius(kind, T.geometry) * dpr,
+        dashed: true,
+        alpha,
+      });
+      text = T.pending.text;
+      sub = T.pending.sub;
+      if (kind === Kind.COLLAPSED) line2 = t("没有进去扫描");
     } else {
       fill = fillOf(f, i, o.colorMode, o.classIds, o.diff?.tiers, o.classColors);
       const aggregate = kind === Kind.SMALL || kind === Kind.MORE;
       const radius = blockRadius(kind, T.geometry) * dpr;
       b.push(x, y, w, h, fill, {
+        border: place ? placeEdge(place.tone, fill) : undefined,
+        borderWidth: place ? Math.max(1, Math.round(1.5 * dpr)) : 0,
         radius,
         pattern: aggregate ? Pattern.DOTS : Pattern.NONE,
         patternColor: aggregate ? rgba(luminance(fill) > 0.18 ? T.dot.onLight : T.dot.onDark) : NONE,
@@ -340,7 +383,7 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
       const right = (f.tag[i] ? 22 : 5) * dpr;
       const top = (big ? 6 : 4) * dpr;
       const y1 = short ? y + h / 2 + fs * dpr * 0.36 : y + top + fs * dpr * 0.92;
-      texts.push({
+      const title: TextItem = {
         x: x + 6 * dpr,
         y: y1,
         text: line1,
@@ -348,7 +391,8 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
         color: text,
         maxWidth: w - 6 * dpr - right,
         alpha,
-      });
+      };
+      texts.push(place ? withIcon(title, place.icon, place.hollow ? placeColor(place.tone) : text, fsc * dpr) : title);
       const sizeLine = lbl & Label.SIZE || (kind >= Kind.SMALL && cw >= 42 && ch >= 31);
       if (!short && sizeLine) {
         texts.push({

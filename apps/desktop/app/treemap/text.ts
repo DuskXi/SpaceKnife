@@ -4,6 +4,7 @@ import { themes } from "@design/tokens";
 
 import { t } from "@/lib/i18n";
 import { accentHex, onAccentHex, palette } from "@/lib/theme";
+import { drawLabelIcon } from "@/visual/places";
 
 import type { TagItem, TextItem } from "./paint";
 
@@ -58,6 +59,7 @@ export function drawTexts(ctx: CanvasRenderingContext2D, items: PreparedText[], 
   for (const it of items) {
     if (!it.shown && !it.subShown) continue;
     ctx.globalAlpha = it.alpha * alpha;
+    if (it.icon) drawLabelIcon(ctx, it.icon.icon, it.x + it.icon.dx, it.y + it.icon.dy, it.icon.size, it.icon.color);
     if (it.shown) {
       ctx.font = it.font;
       ctx.fillStyle = it.color;

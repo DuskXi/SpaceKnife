@@ -12,12 +12,15 @@ import MachineVolume from "@/components/pages/MachineVolume.vue";
 import Ring from "@/components/ui/charts/Ring.vue";
 import StackBar from "@/components/ui/charts/StackBar.vue";
 import Icon from "@/components/ui/Icon.vue";
+import PlaceMark from "@/components/ui/PlaceMark.vue";
 import { classHexNow } from "@/lib/classes";
 import { fmtDateTime, fmtInt, fmtShare, fmtSize } from "@/lib/format";
 import { byLang, t } from "@/lib/i18n";
 import { FULL, rowName, seconds } from "@/lib/machinePage";
+import { placeTone, type PlaceMark as PlaceMarkOf } from "@/lib/places";
+import type { ClassTotal } from "@/protocol/generated";
 import { refreshMachine } from "@/state/actions";
-import { bandwidthText, byMedia, classGaps, classRows, diskName, elsewhere, fastest, findings, linkText, orderedDisks, summary, totals } from "@/state/machine";
+import { awayOf, bandwidthText, byMedia, classGaps, classRows, diskName, elsewhere, fastest, findings, linkText, orderedDisks, summary, totals } from "@/state/machine";
 import { useApp } from "@/state/store";
 
 const conn = useApp((s) => s.conn);
@@ -28,6 +31,7 @@ watch(conn, (c) => c === "ready" && void refreshMachine(), { immediate: true });
 
 const sum = computed(() => (data.value ? summary(data.value) : null));
 const other = computed(() => (data.value ? elsewhere(data.value) : []));
+const away = computed(() => (data.value ? awayOf(data.value) : null));
 const disks = computed(() => (data.value ? orderedDisks(data.value) : []));
 
 // ------------------------------------------------------------------ the summary
@@ -48,23 +52,26 @@ const media = computed(() => {
   return { rows: m, total, segments: m.map((x) => ({ key: x.tier, share: x.bytes / total, color: x.color, title: `${x.label} · ${fmtSize(x.bytes, true)}` })) };
 });
 
-/** What fills the volumes: the file classes of every volume whose complete scan is known (open,
- * or kept from the last one), added up, in the class colors of the per-volume bars. */
-const classes = computed(() => {
+/** Rows, names and colours of a class total (this computer's volumes; those elsewhere). */
+const mixOf = (total: ClassTotal | null | undefined) => {
   void vocab.value;
-  const d = data.value;
-  const total = d?.classes ?? null;
-  const rows = d ? classRows(total) : [];
-  const gaps = d ? classGaps(d) : [];
   const color = (id: string | null) => (id ? classHexNow(id) : "var(--sk-visual-branch-neutral)");
-  const sumBytes = total ? total.classes.reduce((s, c) => s + c.bytes, 0) : 0;
   return {
-    total,
-    rows: rows.map((r) => ({ ...r, name: rowName(r), color: color(r.classId) })),
-    gaps,
-    sumBytes,
+    total: total ?? null,
+    rows: classRows(total).map((r) => ({ ...r, name: rowName(r), color: color(r.classId) })),
+    sumBytes: total ? total.classes.reduce((s, c) => s + c.bytes, 0) : 0,
   };
-});
+};
+const onlineMark = (total: ClassTotal): PlaceMarkOf | null =>
+  total.online_files > 0
+    ? { tone: "cloud", icon: "cloud", text: t("另有 {n} 个文件在云端，{size} 不占本机空间", { n: fmtInt(total.online_files), size: fmtSize(total.online_bytes, true) }) }
+    : null;
+
+/** What fills this computer's volumes: the file classes of every volume whose complete scan is known (open,
+ * or kept from the last one), added up, in the class colors of the per-volume bars. */
+const classes = computed(() => ({ ...mixOf(data.value?.classes), gaps: data.value ? classGaps(data.value) : [] }));
+/** The same of the volumes on servers and in the cloud, on its own: none of it is on this computer. */
+const awayClasses = computed(() => mixOf(data.value?.away_classes));
 const list = (xs: string[]) => xs.join(byLang("、", ", "));
 
 const found = computed(() => (data.value ? findings(data.value) : []));
@@ -119,7 +126,9 @@ const warnCount = computed(() => found.value.filter((f) => f.level === "warn").l
             <span class="mc-kpi-text">
               <span class="mc-kpi-label">{{ t("卷") }}</span>
               <span class="mc-kpi-value">{{ fmtInt(kpis.tt.volumes) }}</span>
-              <span class="mc-kpi-sub" :title="t('{n} 个有扫描或快照', { n: kpis.tt.known })">{{ t("{n} 个有扫描或快照", { n: kpis.tt.known }) }}</span>
+              <span class="mc-kpi-sub" :title="t('{n} 个有扫描或快照', { n: kpis.tt.known })">
+                {{ t("{n} 个有扫描或快照", { n: kpis.tt.known }) }}{{ away ? ` · ${t("另有 {n} 个不在本机", { n: away.volumes.length })}` : "" }}
+              </span>
             </span>
           </div>
           <div class="mc-kpi">
@@ -153,8 +162,20 @@ const warnCount = computed(() => found.value.filter((f) => f.level === "warn").l
                 <span class="mono muted">{{ `${Math.round(r.share * 1000) / 10}%` }}</span>
               </li>
             </ul>
+            <PlaceMark v-if="onlineMark(classes.total)" :mark="onlineMark(classes.total)!" />
           </template>
           <p v-else class="muted small">{{ t("扫描一个整卷之后，这里显示所有卷里都是哪些文件；结果会一直保留，直到下一次扫描") }}</p>
+          <!-- what is on servers and in the cloud, on its own: none of it takes this computer's space -->
+          <div v-if="awayClasses.total && awayClasses.rows.length" class="mc-away-mix">
+            <p class="muted small">
+              {{ t("不在这台电脑上的 {n} 个卷，共 {size}：{list}", { n: awayClasses.total.volumes.length, size: fmtSize(awayClasses.total.bytes, true), list: list(awayClasses.total.volumes) }) }}
+            </p>
+            <StackBar
+              :height="8"
+              :title="t('不在这台电脑上的文件类别')"
+              :segments="awayClasses.rows.map((r) => ({ key: r.key, share: r.share, color: r.color, title: `${r.name} · ${fmtSize(r.bytes, true)}` }))"
+            />
+          </div>
         </section>
         <div class="mc-panels">
           <section class="mc-panel" :aria-label="t('容量构成')">
@@ -200,9 +221,20 @@ const warnCount = computed(() => found.value.filter((f) => f.level === "warn").l
           <MachineDisk v-for="d in disks" :key="d.id" :disk="d" :data="data" />
         </div>
         <div v-if="!data.disks.length" class="mc-empty muted">{{ t("这个系统没有告诉 SpaceKnife 有哪些物理磁盘；下面是它的卷") }}</div>
+        <section v-if="away" class="mc-other mc-away" :aria-label="t('不在这台电脑上')">
+          <h2 class="mc-h2">{{ t("不在这台电脑上") }}</h2>
+          <p class="muted small">
+            {{ t("{n} 个卷 · 已用 {used} · 可用 {free}，按各个卷自己报告的合计，不算进上面的数字", { n: away.volumes.length, used: fmtSize(away.used, true), free: fmtSize(away.free, true) }) }}
+          </p>
+          <div class="mc-grid">
+            <div v-for="v in away.volumes" :key="v.volume.mount_point" :class="['mc-disk', 'mc-place', placeTone(v.volume.place)]">
+              <MachineVolume :v="v" />
+            </div>
+          </div>
+        </section>
         <section v-if="other.length > 0" class="mc-other" :aria-label="t('其他位置')">
           <h2 class="mc-h2">{{ t("其他位置") }}</h2>
-          <p class="muted small">{{ t("网络位置、虚拟卷，以及找不到所在磁盘的卷") }}</p>
+          <p class="muted small">{{ t("虚拟卷，以及找不到所在磁盘的卷") }}</p>
           <div class="mc-grid">
             <div v-for="v in other" :key="v.volume.mount_point" class="mc-disk mc-place">
               <MachineVolume :v="v" />

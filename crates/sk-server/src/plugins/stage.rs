@@ -239,6 +239,7 @@ fn look(server: &Server, h: &ScanHandle, plugin: &str, paths: Vec<String>) -> Lo
         .map(|&n| (nodes.path(n), (nodes.is_dir(n), alloc_of(n))))
         .unzip();
     let around = folder.map(|f| (nodes.path(f), nodes.tot_alloc(f)));
+    let places: Vec<_> = top.iter().map(|&n| h.place_of(&nodes, n, None)).collect();
     drop(nodes); // the summaries read it themselves
     let text = |p: &Path| p.to_string_lossy().into_owned();
     // (a name that is no text can't be asked for by it)
@@ -249,7 +250,8 @@ fn look(server: &Server, h: &ScanHandle, plugin: &str, paths: Vec<String>) -> Lo
         .iter()
         .zip(path_of)
         .zip(sizes)
-        .map(|((&n, path), (dir, alloc))| {
+        .zip(places)
+        .map(|(((&n, path), (dir, alloc)), place)| {
             let now = now.remove(&text(&path));
             let (facts, alloc) = now.unwrap_or_else(|| (facts(h, n), alloc));
             server.ops.seen(&path, &facts);
@@ -258,6 +260,7 @@ fn look(server: &Server, h: &ScanHandle, plugin: &str, paths: Vec<String>) -> Lo
                 dir,
                 alloc,
                 facts,
+                place,
             }
         })
         .collect();

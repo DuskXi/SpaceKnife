@@ -43,6 +43,7 @@ pub fn attr_flag(a: AttrName) -> Flags {
         AttrName::Notindexed => Flags::NOT_INDEXED,
         AttrName::Sparse => Flags::SPARSE,
         AttrName::Ads => Flags::ADS,
+        AttrName::Cloud => Flags::CLOUD,
     }
 }
 

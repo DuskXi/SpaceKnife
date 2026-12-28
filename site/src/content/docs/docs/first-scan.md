@@ -24,9 +24,12 @@ Each volume has a card: its name (the drive letter and label on Windows, the mou
 | **Parallel full scan** | Walks the folders in parallel. |
 | **Parallel full scan · throttled for USB HDD** | A hard drive on USB: the scan reads fewer folders at a time, because seeking slows a hard drive down. |
 | **Network scan · slower** | A network drive. |
+| **Cloud scan · slower** | A cloud drive, such as Google Drive's own drive letter. |
 | **Not recommended · very slow** | A Windows drive seen from WSL over 9P. Hover for the reason. |
 
 A volume that can't be scanned right now (no media, network volume not connected, unreadable) stays in the list, greyed out with the reason. The list updates itself every few seconds as drives come and go; **Refresh** reads it again at once. The system volume is selected when the page opens.
+
+This computer's drives come first. Below them, under **Not on this computer**, are the drives whose data is elsewhere: see [Network drives, cloud drives and synced folders](#network-drives-cloud-drives-and-synced-folders).
 
 With the keyboard: <kbd>Tab</kbd> into the cards, then the arrow keys move the selection (<kbd>←</kbd> <kbd>→</kbd> by one card, <kbd>↑</kbd> <kbd>↓</kbd> by two), and <kbd>Enter</kbd> starts the scan.
 
@@ -113,6 +116,27 @@ While a full scan of a whole NTFS volume runs, **Scan details** offers **Use MFT
 - It doesn't follow symbolic links.
 - A file with several hard links counts once (**Settings › Scan & performance › Hard links**).
 - On macOS, scanning `/` doesn't go into `/System/Volumes/Data`: its files are already in the tree through the system's firmlinks. Files that are only in the cloud count as 0, and the scan never makes them download.
+
+## Network drives, cloud drives and synced folders
+
+SpaceKnife scans them like any other place, by reading names and sizes. It never opens a file to do so, so **a scan doesn't make a cloud service download anything**.
+
+What is not, or not only, on this computer has a mark, always an icon with a text:
+
+| Mark | Meaning |
+|---|---|
+| **Local network · \\\\nas\media** | A drive on a server in your network (SMB, NFS, AFP, WebDAV and others). **Network drive** when the server is elsewhere, or SpaceKnife can't tell. |
+| **Cloud drive · Google Drive** | A drive letter or mount point a cloud service provides: Google Drive's drive, rclone, RaiDrive, S3 mounts and the like. |
+| **App-provided drive** | Another program provides this drive (through WinFsp, Dokan or FUSE), and SpaceKnife doesn't know where its data is. |
+| **Host share** | In a virtual machine: a folder of the computer it runs on. |
+| **Synced by OneDrive** | A folder on your own disk that a cloud service keeps the same online and on your other devices. |
+| **Only online, 1.2 GB takes no space here** | The file is listed on this computer, but its contents are only in the cloud. |
+
+You see them on the start page, on tabs and in the status bar, in the picture (a synced folder has a cloud in front of its name and a blue edge), in the hover card, the details panel and the Delete basket.
+
+- Files that are only online take no space on this computer, so they have no block in the picture. The details panel and the class statistics count them on their own: "5 files are online, 134 GB takes no space here". The filter `:attr:cloud` finds them.
+- A scan of one drive doesn't go into network drives, cloud drives and other disks mounted inside it (Linux, macOS), or into folders that are only online (macOS). The details panel lists them under **Not scanned**; click one to scan it on its own.
+- Synced folders are known for OneDrive, iCloud, Dropbox and other services that register with Windows, for everything in `~/Library/CloudStorage` and iCloud Drive on macOS, and for Dropbox, Nextcloud, ownCloud and the `onedrive` client on Linux. A folder that another program syncs has no mark, but its files that are only online are still counted.
 
 ## Disk load limit
 
