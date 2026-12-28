@@ -31,7 +31,7 @@ export class Composer {
     this.model = h("button", { type: "button", class: "model", title: t("换模型") });
     this.number = h("span", { class: "num" });
     this.circle = h("span", { class: "circle", "aria-hidden": "true" });
-    this.made = h("div", { class: "made", hidden: true, role: "region", "aria-label": t("上下文里都是什么") });
+    this.made = h("div", { class: "fullness", hidden: true, role: "region", "aria-label": t("上下文里都是什么") });
     this.gauge = h("button", { type: "button", class: "gauge", hidden: true, "aria-expanded": "false", onclick: () => ((this.made.hidden = !this.made.hidden), this.usage(this.used, this.cost, this.busy)) }, this.number, this.circle);
     this.meter = h("span", { class: "meter" }, this.gauge);
     this.go = h("span");

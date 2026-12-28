@@ -1,10 +1,11 @@
-// Open questions: "analyse this", "where did the space go". They call for a set of charts, the first of
-// them by what the space is used for; models left to themselves draw the folders once more, which the
-// map beside the chat shows already. So the plugin sees to it, in three steps: it says so with the
-// question (`howTo`), it says so again with the answer of a tool that drew something else (`remind`),
-// and when the answer is there without such a chart, it asks for it once (`more`).
+// Open questions: "analyse this", "where did the space go". They call for charts, of what is special about
+// this data; models left to themselves draw the folders once more, which the map beside the chat shows
+// already. So the plugin sees to it: it looks at the data itself and says what stands out (traits.js), it
+// says with the question how to go about it (`howTo`), it says so again with the answer of a tool that drew
+// nothing new (`remind`), and when the answer is there without any such chart, it asks for one, once
+// (`more`). Which charts, and how many, is up to the model.
 
-import { byPurpose, DESIGN } from "./design.js";
+import { DESIGN, tells } from "./design.js";
 
 const OPEN = [
   /分析|概览|概况|总览|体检|报告|诊断|(?:整体|总体|大致|大概)(?:情况|上|看)?|看看|看一?下|看一看|瞧瞧|梳理|盘点|总结一下/,
@@ -15,7 +16,7 @@ const OPEN = [
   /\b(?:how|what|help|where)\b.{0,24}\b(?:clean(?:ing)?(?: (?:it|this|things))?(?: up)?|free(?: up)?|tidy|declutter)\b|\b(?:some|a few|suitable)\b.{0,12}\bcharts?\b/i,
 ];
 /** About one thing, or a number: that is answered, not looked over. And whoever wants no charts gets none. */
-const CLOSED = /选中|这一?[项件]|这个(?!盘|磁盘|硬盘|电脑|文件夹|目录|扫描)|这几[个项件]|切到|切换到|图上|火焰图|是什么意思|是做什么|能不能删|能删吗|可以删|可不可以|多大|有多少|还剩|在哪个|删除篮|(?:不要|别|不用|无需)[^，。,.!?！？]{0,4}(?:图|画)|\bselected\b|\bon the map\b|\bswitch to\b|\b(?:this|that) (?:file|item|one)\b|\bwhat (?:is|does|are) (?:this|that|these|it)\b|\b(?:how|what) (?:big|large|much|many|size)\b|\bdelete basket\b|\b(?:no|without|don't)\b.{0,12}\b(?:charts?|draw)/i;
+const CLOSED = /选中|这一?[项件]|这个(?!盘|磁盘|硬盘|电脑|文件夹|目录|扫描|项目|工程|仓库|库)|这几[个项件]|切到|切换到|图上|火焰图|是什么意思|是做什么|能不能删|能删吗|可以删|可不可以|多大|有多少|还剩|在哪个|删除篮|(?:不要|别|不用|无需)[^，。,.!?！？]{0,4}(?:图|画)|\bselected\b|\bon the map\b|\bswitch to\b|\b(?:this|that) (?:file|item|one)\b|\bwhat (?:is|does|are) (?:this|that|these|it)\b|\b(?:how|what) (?:big|large|much|many|size)\b|\bdelete basket\b|\b(?:no|without|don't)\b.{0,12}\b(?:charts?|draw)/i;
 
 /** Whether a question is an open one, by its words. */
 export const isOpen = (m) => !m.quotes?.items.length && m.text.length < 600 && OPEN.some((x) => x.test(m.text)) && !CLOSED.test(m.text);
@@ -34,29 +35,30 @@ export const inOtherLetters = (question, words) => {
   return of && words.length > 0 && !words.some((w) => of[0].test(w)) ? of[1] : null;
 };
 
-const purpose = (question) => `groups the space by PURPOSE: what things are for, not where they lie. Take large mixed folders apart, and put together what belongs together from different places: one \`total\` for each group, with a \`name\` and all its \`paths\`, and \`rest_of\` for what is left, as strip, tree or flow. The map beside the chat shows the folders by size already. Write every title and name in ${tongue(question)?.[1] ?? "the language of the user's message"}`;
+const names = (question) => `Write every title and name in ${tongue(question)?.[1] ?? "the language of the user's message"}.`;
+const PURPOSE = "What the space is used for is often worth one: groups you name, one `total` for each with all its `paths`, wherever they lie, and `rest_of` for what is left, as strip, tree or flow.";
 const tagged = (text) => `<how_to_answer>\n${text}\n</how_to_answer>`;
 
-/** What goes along with an open question. `drives`: whether the model can see how full a drive is. */
-export const howTo = (question, drives) =>
-  tagged(`SpaceKnife adds this: the question is an open one, so answer it with a set of charts, and draw them before you write.
-1. Look around first (several lookups at once): go into the largest folders until you know what the big things in them are for.
-2. Call \`${DESIGN}\` once, with 2 to 4 panels, each with a short title. The first ${purpose(question)}. The others each answer another question: how old it is or when it piled up (histogram of ages, calendar), what could be cleaned up and what would be left (${drives ? "drive for a whole drive, waterfall for a folder" : "waterfall"}, with cleanup), the largest single files (bars).
-3. Then write. No table or list of what the charts show: say what it means and what stands out. A table only for advice: what to do, and what it costs the user.
+/** What goes along with an open question. */
+export const howTo = (question) =>
+  tagged(`SpaceKnife adds this: the question is an open one, so answer it with charts, where they say more than words.
+1. Look first (several lookups at once): go into the largest folders until you know what the big things in them are for. Answers of the tools may have \`stands_out\`: what SpaceKnife found special about that folder, and a panel that shows it.
+2. Draw with \`${DESIGN}\` what says most about this data: usually several charts, as many as it takes, the same kind again where it fits, none that would look alike for any folder. ${PURPOSE} The map beside the chat shows the folders by size already.
+3. Write a little, draw, go on: each chart beside the words it belongs to. No table or list of what charts show; a table only for advice and what it costs the user. ${names(question)}
 If nothing has been scanned yet, scan first or say so.`);
 
 /** What the answer of a tool says when there still is no such chart. */
-export const remind = (question) => `There is no chart by purpose yet. Draw it now, before you write, in a ${DESIGN} of its own: it ${purpose(question)}.`;
+export const remind = (question) => `No chart says more than the map does yet. Draw what stands out in this data with ${DESIGN}. ${PURPOSE} ${names(question)}`;
 
-/** What the plugin asks for when an answer came without it. */
-export const more = (question) => tagged(`SpaceKnife adds this: the user asked an open question, and there is no chart by purpose yet. Call \`${DESIGN}\` now with one panel that ${purpose(question)}. Look into large folders first if you don't know what is in them. Then write at most two sentences about what it shows, and nothing you said already. If there is really nothing to group, say so in one short sentence.`);
+/** What the plugin asks for when an answer came without one. */
+export const more = (question) => tagged(`SpaceKnife adds this: the user asked an open question, and there is no chart yet that says more than the map. Draw now, with \`${DESIGN}\`, what stands out in this data. ${PURPOSE} ${names(question)} Look into large folders first if you don't know what is in them. Then write at most two sentences about what it shows, and nothing you said already. If there is really nothing to draw, say so in one short sentence.`);
 
 /** What has to be looked up before anything can be drawn. */
 const LOOKS = ["describe", "list_children", "find", "cleanup_candidates", "compare_folders", "chart", DESIGN];
 
-/** Whether a chart by purpose is still missing for the question: it was an open one, and there is none
- *  anywhere in the conversation. */
-export const lacking = (chat, question) => !!question?.how && !chat.messages.some((m) => byPurpose(m.chart));
+/** Whether a chart that says something is still missing for the question: it was an open one, and there is
+ *  none since. */
+export const lacking = (chat, question) => !!question?.how && !chat.messages.slice(chat.messages.indexOf(question) + 1).some((m) => tells(m.chart));
 
 /** Whether to ask for it once more, now that the answer is there. */
 export function askMore(chat, question) {

@@ -5,21 +5,29 @@ import { readFileSync } from "node:fs";
 
 import { design } from "../../../plugins/spaceknife.ai-chat/web/core/design.js";
 import * as disk from "./disk.mjs";
+import { SHAPES } from "./shapes.mjs";
 import { chartOf, collect, toModel } from "../../../plugins/spaceknife.ai-chat/web/core/charts.js";
 
 
 // 模型自己设计的图：真的走一遍 core/design.js，数字来自造出来的一块盘
-const made = async (args) => {
+const made = async (args, { tools } = disk) => {
   const was = globalThis.sk;
-  globalThis.sk = { tools: { call: async (name, a) => disk.tools[name].run(a) } };
+  globalThis.sk = { tools: { call: async (name, a) => tools[name].run(a) } };
   try {
-    return await design({ scan_id: "s1", ...args }, { now: disk.NOW });
+    return await design({ scan_id: "s1", ...args }, { now: disk.NOW, missing: [] });
   } finally {
     globalThis.sk = was;
   }
 };
 const D = disk.HOME;
 const DESIGNS = {
+  估算: [
+    await made({ title: "重复的模型还占着 40 GB", panels: [{ mark: "bars", data: [{ from: "total", path: `${D}\\envs` }, { from: "total", path: `${D}\\runs`, name: "训练" }, { from: "calc", name: "重复的模型", formula: "40 GB", why: "每个模型常常存两份" }, { from: "calc", name: "旧环境的一半", formula: `size('${D}\\envs') * 0.5` }, { from: "calc", name: "两样一起", formula: `size('${D}\\envs', '${D}\\runs')` }] }] }),
+  ],
+  同名: [
+    await made({ title: "九个项目里装着同样的东西", panels: [{ mark: "heat", data: [{ from: "children" }], columns: "folders" }] }, SHAPES.相近的项目),
+    await made({ title: "日志每个月都在堆", panels: [{ mark: "area", data: [{ from: "months" }], running: true }, { mark: "waterfall", data: [{ from: "total" }, { from: "cleanup" }] }] }, SHAPES.越堆越多的日志),
+  ],
   分组: [
     await made({ title: "训练用的盘都放了什么", panels: [{ mark: "strip", data: [{ from: "matches", query: "*" }], groups: [{ name: "训练检查点", match: ["*.ckpt"] }, { name: "下载的模型", match: [`${D}\\models`] }, { name: "旧版的环境", match: ["old-py38", "torch21"] }, { name: "数据集", match: ["datasets"] }], highlight: ["训练检查点"] }] }),
     await made({ title: "清理以后剩多少", panels: [{ mark: "waterfall", data: [{ from: "total", name: "现在" }, { from: "total", path: `${D}\\envs\\old-py38`, name: "旧的环境", minus: true }, { from: "total", query: "*.ckpt;m>200d", name: "半年前的检查点", minus: true }] }] }),
@@ -117,6 +125,7 @@ const lately = { scan, models, sizes: [[320, 620], [460, 700]], tools: [{ name: 
 const looksUp = ["call", "describe", { scan_id: "s1", path: "C:\\Users\\lenny\\Projects" }];
 
 export const SCENES = {
+  "正文-数字的记号": { scan, models, sizes: [[320, 420], [460, 420]], store: kept([user("清掉以后还剩多少？", { ...scan, folder: home }), answer(call("k", "calc", { scan_id: "s1", formulas: ["剩下 = size('C:\\\\') - cleanup('C:\\\\')"] })), { ...result("k", "calc", { results: [{ name: "剩下", is: "412 GB" }] }) }, { ...answer(text("清掉以后还剩 412 GB。重复的照片大约再省 60 GB，微信的缓存一般有 15 GB 左右。")), numbers: { "60 GB": "est", "15 GB": "unknown" } }]) },
   "实时-在读": { ...lately, store: kept(talk()), stream: [flows([["text", "好。"]], { wait: 9000 })], act: asks(3600) },
   "实时-在想": { ...lately, store: kept(talk()), stream: [flows([["thinking", thinks]])], act: asks(1700) },
   "实时-在写要查什么": { ...lately, store: kept(talk()), stream: [flows([["call", looksUp[1], looksUp[2]]], { pause: 260 })], act: asks(2600) },

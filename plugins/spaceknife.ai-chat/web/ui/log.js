@@ -4,6 +4,7 @@
 import { CHART, placesOf } from "../core/charts.js";
 import { DESIGN } from "../core/design.js";
 import { count, size, t } from "../core/i18n.js";
+import { CALC } from "../core/calc.js";
 import { callsOf, SHOW, STAGE } from "../core/messages.js";
 import { costReason, costWords, sumOf } from "../core/money.js";
 import { Paths, samePath, within } from "../core/paths.js";
@@ -17,6 +18,9 @@ import { explain, whoSaid } from "./problems.js";
 import { quoteTags } from "./quotes.js";
 import { traced } from "./trace.js";
 import { nowOf, stepsOf, stepsView } from "./usage.js";
+
+/** So many small charts are in one card. */
+const CARD = 4;
 
 /** Longest tool result shown at once. */
 const SHOWN = 20_000;
@@ -43,6 +47,10 @@ export class Log {
     this.chat = chat;
     this.busy = busy;
     this.views = new Map();
+    /** chart → where it stands: under its call, or where the answer has a place for it */
+    this.cards = new WeakMap();
+    this.slots = new WeakMap();
+    this.placed = new Map();
     this.paths = new Paths();
     for (const m of chat.messages) this.learn(m);
     this.links = { at: this.paths.at, resolve: this.paths.resolve, scan: (p) => this.paths.scanOf(p), open: (p) => this.on.reveal(p, this.paths.scanOf(p)) };
@@ -59,9 +67,35 @@ export class Log {
   }
 
   chart(c) {
+    // four small ones to a card; more get cards of their own
+    if (c.kind === "design" && Array.isArray(c.panels) && c.panels.length > CARD) {
+      const n = Math.ceil(c.panels.length / CARD);
+      return h("div", { class: "cards" }, Array.from({ length: n }, (_, i) => this.chart({ ...c, title: `${c.title}  ${i + 1}/${n}`, panels: c.panels.slice(i * CARD, (i + 1) * CARD), ...(i < n - 1 && { missed: undefined }) })));
+    }
     const view = chartView(c, (path, scan) => this.on.reveal(path, scan));
     view.pick?.(this.selected?.path, this.selected?.scan);
     return view;
+  }
+
+  /** The chart an answer has a place for, by its title, or the next one that has none; the place under its
+   *  call is empty then. `only`: by its title. Null when there is none. */
+  place(title, m, only = false) {
+    const { messages } = this.chat;
+    const end = messages.indexOf(m);
+    const from = messages.slice(0, end).findLastIndex((x) => x.role === "user" || x.role === "more");
+    const all = messages.slice(from + 1, end).map((x) => x.chart).filter((c) => c?.kind === "design" || c?.rows);
+    // (an estimate in a title says so since)
+    const bare = (x) => String(x ?? "").toLowerCase().replace(/[\s\p{P}\p{S}]|\u7ea6|about/gu, "");
+    const key = `${m.id} ${title}`;
+    const same = (x) => bare(x) !== "" && bare(x) === bare(title);
+    const chart = this.placed.get(key) ?? all.find((c) => same(c.title)) ?? all.find((c) => c.panels?.some((p) => same(p.title))) ?? (only ? null : all.find((c) => !this.slots.has(c)));
+    if (!chart) return null;
+    this.placed.set(key, chart);
+    const slot = h("div", null, this.chart(chart));
+    this.slots.set(chart, slot);
+    const card = this.cards.get(chart);
+    if (card) fill(card, null);
+    return slot;
   }
 
   /** What is selected on the map: its row in every chart stands out. */
@@ -183,7 +217,7 @@ export class Log {
     const from = messages.slice(0, messages.indexOf(last)).findLastIndex((m) => m.role === "user");
     const all = messages.slice(from + 1, messages.indexOf(last) + 1).filter((m) => m.role === "assistant");
     const sum = (k) => all.reduce((n, m) => n + (m.usage?.[k] ?? 0), 0);
-    return { last, output: sum("output"), input: sum("input"), cost: sumOf(all.map((m) => m.cost)), usage: all, unsure: all.flatMap((m) => m.unsure ?? []) };
+    return { last, output: sum("output"), input: sum("input"), cost: sumOf(all.map((m) => m.cost)), usage: all, unsure: all.flatMap((m) => m.unsure ?? []), loose: all.some((m) => Object.values(m.numbers ?? {}).includes("unknown")) };
   }
 }
 
@@ -294,7 +328,7 @@ class Answer {
   end(turn, latest) {
     const { m, log } = this;
     const busy = latest && log.busy();
-    const key = JSON.stringify([!!turn, latest, busy, m.stop, m.error, m.waiting, m.loading, m.left, m.partly, m.parts.length > 0, turn?.output, turn?.cost, turn?.unsure, this.told]);
+    const key = JSON.stringify([!!turn, latest, busy, m.stop, m.error, m.waiting, m.loading, m.left, m.partly, m.parts.length > 0, turn?.output, turn?.cost, turn?.unsure, turn?.loose, this.told]);
     if (key === this.key) return;
     this.key = key;
     const kids = [];
@@ -313,6 +347,7 @@ class Answer {
     const rank = (u) => (u.cleanup === "keep" ? 0 : u.what ? 1 : 2);
     const said = new Map((turn?.unsure ?? []).toSorted((a, b) => rank(a) - rank(b)).map((u) => [opinion(u), u]));
     for (const [words, u] of said) kids.push(h("p", { class: "muted small unsure-note" }, sign(u), " ", words, t("。删之前自己看一眼。")));
+    if (turn?.loose && !busy) kids.push(h("p", { class: "muted small unsure-note" }, t("带「?」的数是模型自己写的，没有和扫描核对上。")));
     if (turn && !busy && m.stop && (turn.output || m.parts.length)) {
       const steps = stepsOf(turn.usage);
       const { words, rows } = steps;
@@ -363,12 +398,14 @@ class Text {
     this.element = this.md.element;
   }
   update(p, _going, m) {
-    const marks = JSON.stringify(m.unsure ?? []);
+    const marks = JSON.stringify([m.unsure ?? [], m.numbers ?? {}]);
     if (p.text === this.text && marks === this.marks) return;
-    const again = marks !== (this.marks ?? "[]");
+    const again = marks !== (this.marks ?? "[[],{}]");
     this.text = p.text;
     this.marks = marks;
     this.md.unsure = new Map((m.unsure ?? []).map((u) => [u.path, u]));
+    this.md.numbers = m.numbers ?? {};
+    this.md.links = { ...this.log.links, chart: (title, only) => this.log.place(title, m, only) };
     if (again) this.md.again(p.text);
     else this.md.update(p.text);
   }
@@ -442,6 +479,8 @@ function describeCall(c) {
       return [t("切换视图"), ...viewWords(a)].join(" · ");
     case "unstage_own":
       return t("从删除篮里取出它放的");
+    case CALC:
+      return [t("算一算"), ...[a.formulas].flat().slice(0, 3).map((x) => String(x?.name ?? x ?? "").split(/[=＝:：]/)[0].trim())].filter(Boolean).join(" · ");
     case "deletion_basket":
       return t("看删除篮里有什么");
     default:
@@ -480,7 +519,11 @@ class Call {
     this.box.dataset.state = state;
     fill(this.icon, icon({ [STAGE]: "basket", [CHART]: "chart", [DESIGN]: "chart", [SHOW]: "target" }[name] ?? "search", 14));
     this.state.textContent = { running: name === "scan" ? t("在扫描，或者在等你答应") : name === STAGE ? t("在等你决定") : "…", failed: result?.declined ? t("你没让") : result?.unasked ? t("这会儿没有问你") : t("没成"), none: t("没有做") }[state] ?? (result?.cut ? t("只取了一部分") : result?.later === false ? t("没有切") : "");
-    fill(this.card, result?.chart ? this.log.chart(result.chart) : result?.later ? this.later() : result?.unasked ? this.unasked() : name === STAGE && result && !result.state ? this.staged() : null);
+    if (result?.chart) this.log.cards.set(result.chart, this.card);
+    // (where the answer has a place for it, it stands there)
+    const slot = result?.chart && this.log.slots.get(result.chart);
+    if (slot) fill(slot, this.log.chart(result.chart));
+    fill(this.card, slot ? null : result?.chart ? this.log.chart(result.chart) : result?.later ? this.later() : result?.unasked ? this.unasked() : name === STAGE && result && !result.state ? this.staged() : null);
     this.shown = false;
     this.open();
   }

@@ -25,17 +25,17 @@ const LEAST = 2;
 export const chartTool = {
   name: CHART,
   description:
-    "Draws a chart in your answer. SpaceKnife fills in the numbers itself; you only say what to show. The user sees every name, size and share in it and can click a row to go there, so never write the same numbers as a list or table as well.",
+    "Draws a chart in your answer, with SpaceKnife's own numbers. The user sees every name, size and share in it: no list or table of the same as well.",
   input_schema: {
     type: "object",
     required: ["kind", "scan_id"],
     properties: {
-      kind: { type: "string", enum: ["share", "ranking", "types", "age", "changes"], description: "share: how a folder's space divides among what is directly in it. ranking: the largest of something, as bars. types: by kind of file. age: by how long ago the files were last changed. changes: what grew and shrank in a folder between two scans." },
-      scan_id: { type: "string", description: "The scan (for changes: the newer one)" },
-      path: { type: "string", description: "The folder; without it, the top of the scan" },
-      of: { type: "string", enum: ["items", "files", "cleanup"], description: "For ranking: what is directly in the folder (default), the largest files anywhere below it, or what can be cleaned up" },
-      query: { type: "string", description: "For ranking: what matches this query, written as for `find`" },
-      older_scan_id: { type: "string", description: "For changes: the earlier scan or opened snapshot of the same folder" },
+      kind: { type: "string", enum: ["share", "ranking", "types", "age", "changes"], description: "share: how a folder's space divides. ranking: the largest, as bars. types: by kind of file. age: by when files were last changed. changes: what grew and shrank between two scans" },
+      scan_id: { type: "string", description: "For changes the newer one" },
+      path: { type: "string", description: "Folder; default: the top" },
+      of: { type: "string", enum: ["items", "files", "cleanup"], description: "For ranking: what is directly in the folder (default), files anywhere below it, or what can be cleaned up" },
+      query: { type: "string", description: "For ranking: what matches, as for `find`" },
+      older_scan_id: { type: "string", description: "For changes: the earlier scan or opened snapshot" },
     },
   },
 };

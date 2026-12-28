@@ -757,7 +757,7 @@ const CASES = {
     assert.deepEqual(seen, ["2026-02", "2026-02"]);
   },
   async "好的：插件自己多发的那一次，最多一次，停得下来，答到一半停下就不发"() {
-    const asks = (body) => JSON.stringify(body.messages).includes("there is no chart by purpose yet");
+    const asks = (body) => JSON.stringify(body.messages).includes("no chart yet that says more than the map");
     fake.answer = ({ turn, body }) => (asks(body) ? { text: "慢慢说", endless: true } : turn === 0 ? { calls: [{ name: "describe", args: { scan_id: "s1" } }] } : { text: "都在这里。" });
     const p = await open("claude", { tools: { ...tools(), ...disk } });
     p.ask("分析一下");
@@ -853,7 +853,10 @@ const CASES = {
     p.ask("画一张图");
     await p.idle();
     await sleep(200);
-    assert.doesNotMatch(p.all(".chart.design").slice(1).map((c) => c.textContent).join(), /900 GB/);
+    // （用户定的，2026-12-28：估的数能写，但要标明，不许冒充）
+    const title = p.all(".chart.design")[1].querySelector("figcaption .strong");
+    assert.match(title.textContent, /能腾出约 900 GB/);
+    assert.match(title.querySelector(".unsure.number").getAttribute("title"), /模型估的/);
   },
   async "AI-54 百分数要和占比对，不能拿查到过的个数来对"() {
     fake.answer = ({ turn }) => (turn === 0 ? { calls: [{ name: "find", args: { scan_id: "s1", query: "*" } }] } : turn === 1 ? { calls: [{ name: "design_chart", args: { scan_id: "s1", title: "垃圾占了 95%", panels: [{ mark: "bars", data: [{ from: "total", path: `${HOME}\\datasets` }, { from: "total", path: `${HOME}\\envs` }] }] } }] } : { text: "看图。" });

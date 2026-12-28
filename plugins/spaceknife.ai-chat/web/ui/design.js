@@ -9,7 +9,7 @@ import { count, isEnglish, size, t } from "../core/i18n.js";
 import { rowWith, traceOf } from "../core/trace.js";
 import { linkUp, tint, rowsOf } from "./chart.js";
 import { h, icon, pathLink, visible } from "./dom.js";
-import { opinion, sign } from "./markdown.js";
+import { numberSign, opinion, sign } from "./markdown.js";
 import { traced } from "./trace.js";
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -326,7 +326,7 @@ function panelView(c, p, reveal, marks) {
     heat: () => heat(p, lines, reveal, marked, title),
   }[p.mark];
   // (one panel alone: that stands in the caption)
-  const view = h("section", { class: "panel" }, c.panels.length > 1 && h("div", { class: "head" }, h("span", { class: "strong" }, title), h("span", { class: "muted" }, wholeOf(p))), fromOf(p) && h("p", { class: "muted source", title: visible(fromOf(p)) }, visible(fromOf(p, p === c.panels[0] ? null : c.panels[0].from.at(-1)?.path))), graphic(), cutOf(p) && h("p", { class: "muted small" }, cutOf(p)));
+  const view = h("section", { class: "panel" }, c.panels.length > 1 && h("div", { class: "head" }, h("span", { class: "strong" }, title, p.title_est && numberSign("est")), h("span", { class: "muted" }, wholeOf(p))), fromOf(p) && h("p", { class: "muted source", title: visible(fromOf(p)) }, visible(fromOf(p, p === c.panels[0] ? null : c.panels[0].from.at(-1)?.path))), graphic(), cutOf(p) && h("p", { class: "muted small" }, cutOf(p)));
   // every mark says what it stands for: a row, a column, or where the two meet
   for (const e of view.querySelectorAll("[data-i], [data-k]")) {
     const i = e.closest("[data-i]")?.dataset.i;
@@ -346,6 +346,7 @@ function panelView(c, p, reveal, marks) {
  *  mark first, then the largest. */
 function whatIs(r, marks, c, reveal) {
   const words = trueOf(r);
+  if (r.est) return h("span", { class: "why" }, visible(words));
   if (!words || !r.members || r.members.length < 2) return words;
   const first = (m) => (marks.has(m.path) ? 0 : 1);
   const all = [...r.members].sort((a, b) => first(a) - first(b) || b.value - a.value);
@@ -359,6 +360,8 @@ function whatIs(r, marks, c, reveal) {
 
 /** The whole of a panel, in words; "" where a sum says nothing. */
 function wholeOf(p) {
+  // (what is estimated is never in one sum with what was measured)
+  if (p.guessed > 0 && p.mark === "bars") return p.total > 0 ? t("扫描 {a}，另有估的约 {b}", { a: amount(p, p.total), b: amount(p, p.guessed) }) : t("都是估的，约 {b}", { b: amount(p, p.guessed) });
   if (p.total == null || ["scatter", "heat", "waterfall"].includes(p.mark) || (p.rows.length < 2 && !p.rest && !p.free)) return "";
   if (p.mark === "capacity") return t("共 {size}", { size: amount(p, p.total) });
   return p.measure === "change" ? amount(p, p.total) : t("合计 {size}", { size: amount(p, p.total) });
@@ -401,7 +404,7 @@ export function designView(c, reveal) {
   const figure = h(
     "figure",
     { class: "chart design" },
-    h("figcaption", null, h("span", { class: "strong" }, visible(c.title)), c.panels.length === 1 && h("span", { class: "muted" }, wholeOf(c.panels[0]))),
+    h("figcaption", null, h("span", { class: "strong" }, visible(c.title), c.title_est && numberSign("est")), c.panels.length === 1 && h("span", { class: "muted" }, wholeOf(c.panels[0]))),
     panelsOf(c, reveal, marks),
     h("p", { class: "muted made" }, madeBy(c)),
     [...said].map(([words, u]) => h("p", { class: "muted small unsure-note" }, sign(u), " ", words, t("。删之前自己看一眼。"))),

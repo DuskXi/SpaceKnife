@@ -25,7 +25,8 @@ const ALSO = {
   limit: ["max", "count", "n", "top", "max_results", "max_items"],
   top: ["limit", "max", "count", "n", "max_rows"],
   columns: ["column", "by"],
-  bytes: ["size", "amount", "size_bytes", "estimated_bytes"],
+  formula: ["bytes", "expression", "calculation", "expr", "value", "amount", "estimate", "size_bytes", "estimated_bytes"],
+  why: ["reason", "because", "basis", "assumption"],
   groups: ["group", "grouping", "categories", "group_by"],
   match: ["matches", "patterns", "pattern", "paths", "path", "items", "members"],
   notes: ["annotations", "annotation"],
@@ -41,7 +42,7 @@ const ALSO = {
 
 /** Only for these: they look something up or draw, and change nothing. A tool that isn't here is called by
  *  its exact name with exact arguments, or not at all. */
-export const READS = new Set("describe list_children find cleanup_candidates list_scans scan_status list_drives list_snapshots deletion_basket compare_folders chart design_chart".split(" "));
+export const READS = new Set("describe list_children find cleanup_candidates list_scans scan_status list_drives list_snapshots deletion_basket compare_folders chart design_chart calc".split(" "));
 
 /** What is not as the schema has it, in words; nothing is read into it. (null is what isn't given.) */
 export function exact(schema, args, at = "") {

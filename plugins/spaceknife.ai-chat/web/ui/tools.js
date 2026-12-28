@@ -8,6 +8,7 @@ const NAMES = {
   find: () => t("查找"),
   cleanup_candidates: () => t("能清理的"),
   chart: () => t("画图"),
+  calc: () => t("算一算"),
   design_chart: () => t("画图"),
   show: () => t("切换视图"),
   scan: () => t("扫描"),

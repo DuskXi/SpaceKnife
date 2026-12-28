@@ -20,12 +20,22 @@ export function sign(u, tip) {
   return h("span", { class: `unsure ${u.cleanup === "keep" ? "keep" : ""}`, ...(tip ? { role: "img", title: words, "aria-label": words } : { "aria-hidden": "true" }) }, u.what ? "!" : "?");
 }
 
-/** @param links `{ at(text, i), resolve(text), open(path) }`: known paths, and what a click on one does */
+/** The sign beside a number that is not the program's: `est`, only estimated; else nobody checked it
+ *  (core/numbers.js). */
+export function numberSign(kind) {
+  const words = kind === "est" ? t("这是模型估的，不是扫描得来的") : t("这个数是模型自己写的，没有和扫描核对上");
+  return h("span", { class: "unsure number", role: "img", title: words, "aria-label": words }, kind === "est" ? "≈" : "?");
+}
+
+/** @param links `{ at(text, i), resolve(text), open(path), chart(title) }`: known paths, and what a click on one
+ *  does; the chart of that title, to stand there */
 export class Markdown {
   constructor(links) {
     this.links = links;
     /** path → why it gets a mark (doubt.js) */
     this.unsure = new Map();
+    /** number as it is written → why it gets one (numbers.js) */
+    this.numbers = {};
     this.element = h("div", { class: "md" });
     this.shown = [];
   }
@@ -65,8 +75,18 @@ export class Markdown {
         );
       case "list":
         return h(b.ordered ? "ol" : "ul", { start: b.ordered && b.start !== 1 ? b.start : null }, b.items.map((it) => this.item(it)));
-      default:
-        return h("p", null, this.line(b.text));
+      default: {
+        // `![its title](chart)`: models put a chart where it belongs that way
+        const [one, ...more] = inlines(b.text, this.links.at);
+        if (one?.image !== undefined && !more.length && !/^[a-z][a-z0-9+.-]+:/i.test(one.url)) {
+          const chart = this.links.chart?.(one.image);
+          if (chart || /chart/i.test(one.url)) return h("div", { class: "slot" }, chart);
+        }
+        // the same in brackets of any kind: `{{chart: its title}}`
+        const [, title] = /^[[{(<【]{1,2}\s*(?:chart|\u56fe\u8868?)\s*[:：]\s*([^\n]{1,200}?)\s*[\]})>】]{1,2}$/i.exec(b.text.trim()) ?? [];
+        const chart = title && this.links.chart?.(title, true);
+        return chart ? h("div", { class: "slot" }, chart) : h("p", null, this.line(b.text));
+      }
     }
   }
 
@@ -86,7 +106,7 @@ export class Markdown {
     return list.map((x) => {
       switch (x.type) {
         case "text":
-          return straight(x.text);
+          return this.counted(x.text);
         case "br":
           return h("br");
         case "path":
@@ -102,6 +122,14 @@ export class Markdown {
           return h({ strong: "strong", em: "em", del: "del" }[x.type], null, this.kids(x.kids));
       }
     });
+  }
+
+  /** A text with a sign beside every number in it that needs one. */
+  counted(text) {
+    const all = Object.keys(this.numbers).filter((n) => text.includes(n));
+    if (!all.length) return straight(text);
+    const any = all.sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+    return text.split(new RegExp(`(?<![\\d.,])(${any})(?!\\d)`)).map((x, i) => (i % 2 ? h("span", { class: "nowrap" }, straight(x), numberSign(this.numbers[x])) : straight(x)));
   }
 
   path(text) {

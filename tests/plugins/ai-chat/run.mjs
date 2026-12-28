@@ -346,7 +346,7 @@ async function moving() {
   check(many(seen.now, /在写 · 每秒约 [\d,.]+ token · 写了约 \d+/) >= 5, `写的时候每秒多少一直在变（${many(seen.now, /在写 · 每秒约/)} 次）：${seen.now.at(-1)}`);
   check(seen.ring.length >= 4, `占了多少上下文也在变：${seen.ring.slice(0, 3).join("，")} … ${seen.ring.at(-1)}`);
   await ui.eval(`document.querySelector(".gauge").click()`);
-  const made = await ui.text(".made");
+  const made = await ui.text(".fullness");
   check(["系统说明", "工具的说明", "你的问题", "查到的结果", "打开的扫描", "模型想的和写的", "给回答留的", "还剩"].every((x) => made.includes(x)), "点开圆环看得到都是些什么");
   await ui.shot("12-上下文里都是什么");
   await ui.eval(`(document.querySelector(".gauge").click(), [...document.querySelectorAll(".took")].at(-1).click())`);
@@ -996,6 +996,37 @@ async 不带位置() {
     await ui.click("回到对话");
   },
 
+  async 算一算() {
+    // 算式指的是数据：在真的程序上算，和它自己说的逐项对
+    const { scan_id } = (await context()).scan;
+    const all = JSON.parse(await ui.eval(`(async () => { const of = async (path) => { const d = await sk.tools.call("describe", { scan_id: ${JSON.stringify(scan_id)}, path, top: 1 }); return [d.size_on_disk, d.files]; }; const jpg = await sk.tools.call("find", { scan_id: ${JSON.stringify(scan_id)}, path: ${JSON.stringify(under("photos"))}, query: "*.jpg", limit: 1 }); return JSON.stringify([await of(${JSON.stringify(under("photos"))}), await of(${JSON.stringify(under("web-app"))}), await of(${JSON.stringify(data)}), [jpg.matching_size_on_disk, jpg.matching_files]]); })()`));
+    const [photos, web, whole, jpg] = all;
+    let said = null;
+    const formulas = [
+      `两个 = size('${under("photos")}', '${under("web-app")}')`,
+      `占 = share(两个, size('${data}'))`,
+      `照片 = size('*.jpg in ${under("photos")}')`,
+      `平均 = 照片 / files('*.jpg in ${under("photos")}')`,
+      `套着 = size('${data}') + size('${under("photos")}')`,
+      `没有 = size('${under("没有这个")}')`,
+      `估 = 3 MB`,
+      `混着 = size('${data}') + files('${data}')`,
+    ];
+    fake.answer = ({ turn, last }) => (turn ? ((said = JSON.parse(last.content)), { text: `合起来占 ${said.results[1].is}，另外 77.7 GB 是我编的。` }) : { calls: [{ name: "calc", args: { scan_id, formulas } }] });
+    await ui.click("新对话");
+    await ask("照片和网页项目合起来多大？");
+    const [two, part, pics, mean, nested, none, guess, mixed] = said.results;
+    const size = (n) => ui.eval(`(async () => (await import("./core/i18n.js")).size(${n}))()`);
+    check(two.is === (await size(photos[0] + web[0])) && part.is === `${Number(((100 * (photos[0] + web[0])) / whole[0]).toFixed(1))}%`, `合计和占比：${two.is}，${part.is}`);
+    check(pics.is === (await size(jpg[0])) && mean.is === `${await size(jpg[0] / jpg[1])} per file`, `过滤式：${pics.is}，${mean.is}`);
+    check(/counted twice: .*photos is inside/.test(nested.note ?? ""), `一个装着另一个，说了：${nested.note}`);
+    check(none.error && mixed.error && guess.estimate, `找不到的、单位混着的说明白，自己写的数标成估的（${mixed.error}）`);
+    await until(() => ui.has("77.7 GB"), "答完");
+    const marks = await until(() => ui.eval(`(() => { const l = [...document.querySelectorAll(".md .unsure.number")].map((e) => e.parentNode.textContent); return l.length && l; })()`), "记号");
+    check(marks.length === 1 && marks[0].startsWith("77.7 GB"), `正文里编的数旁边有记号，算出来的没有（${marks}）`);
+    await ui.shot("44-算一算");
+  },
+
   async 自己设计图表() {
     // 模型只写从哪取数、怎么画；数字由插件问真的程序。每种来源、每种图形都走一遍
     const { scan_id } = (await context()).scan;
@@ -1234,7 +1265,7 @@ async 不带位置() {
     await ask("第三个问题");
     // 开放式的问题，它只写了字：插件替用户再请它补一次按用途分的图，对话里看得到，只补一次
     fake.answer = ({ turn, body }) => {
-      const more = JSON.stringify(body.messages).includes("there is no chart by purpose yet");
+      const more = JSON.stringify(body.messages).includes("no chart yet that says more than the map");
       if (!more) return [{ calls: [{ name: "describe", args: { scan_id, path: under("web-app") } }] }, { text: "网页项目最大。" }][turn] ?? { text: "网页项目最大。" };
       if (body.messages.at(-1).content.some((x) => x.type === "tool_result")) return { text: "多半是开发用的。" };
       return { thinking: "按用途分。", calls: [{ name: "design_chart", args: { scan_id, title: "空间用在哪", panels: [{ mark: "strip", data: [{ from: "total", name: "写代码", paths: [under("web-app"), under("tool")] }, { from: "total", name: "相册", paths: [under("photos")] }], rest_of: "" }] } }] };

@@ -3,7 +3,7 @@
 // or after many steps, and then the user says whether to go on.
 
 import { CHART, chartTool, collect, hasTable, Pick, toModel } from "./charts.js";
-import { byPurpose, DESIGN, design, designOnly, designTool, plainer } from "./design.js";
+import { DESIGN, design, designOnly, designTool, plainer, tells } from "./design.js";
 import { config } from "./config.js";
 import { costOf as moneyOf, spending, sumOf } from "./money.js";
 import { measure, reserve, sent, squeeze, toSummarise } from "./context.js";
@@ -11,11 +11,14 @@ import { netProblem, Problem } from "./errors.js";
 import { fit } from "./fit.js";
 import { gather } from "./gather.js";
 import { answerMessage, callsOf, cutShort, markOf, moreMessage, newId, parseArgs, SHOW, STAGE, textOf } from "./messages.js";
+import { CALC, calcTool, calculate, earlier } from "./calc.js";
+import { derived, summed } from "./derive.js";
 import { instead, isGone } from "./gone.js";
 import { Live, madeOf } from "./live.js";
 import { isLost, lookFor, OWN } from "./lost.js";
 import { exact, mend, notesOf, READS } from "./mend.js";
 import { strictSchema } from "./reading.js";
+import { inWords, lookedAt, placeKey, standsOut } from "./traits.js";
 import { askMore, howTo, inOtherLetters, isOpen, lacking, more, remind } from "./open.js";
 import { flat, winding } from "./paths.js";
 import { SUMMARY, systemPrompt } from "./prompt.js";
@@ -98,7 +101,7 @@ async function answering(chat, { signal, changed, mayGo = () => true }) {
       const all = can ? await sk.tools.list() : [];
       // what each takes, also what this model isn't told of
       const takes = Object.fromEntries(toolsForModel(all).map((t) => [t.name, t.input_schema]));
-      const tools = can ? [...toolsForModel(all, { small: limit < SMALL || (charts === "eager" && limit < ROOMY), scans: charts === "eager", simple: charts === "auto", views: config.settings.views !== "never" }), ...(["eager", "model"].includes(charts) ? [chartTool, designTool] : [])] : [];
+      const tools = can ? [...toolsForModel(all, { small: limit < SMALL || (charts === "eager" && limit < ROOMY), scans: charts === "eager", simple: charts === "auto", views: config.settings.views !== "never" }), calcTool, ...(["eager", "model"].includes(charts) ? [chartTool, designTool] : [])] : [];
       // (without a look at the drives it can't show how full one is)
       const at = tools.indexOf(designTool);
       if (at >= 0 && !tools.some((t) => t.name === "list_drives")) tools[at] = designOnly;
@@ -107,9 +110,9 @@ async function answering(chat, { signal, changed, mayGo = () => true }) {
         if (pick.chart) question.chart = pick.chart; // (kept: the question may be answered again)
         changed(question);
       }
-      // an open question calls for a set of charts: the plugin sees to it (open.js)
+      // an open question calls for charts: the plugin sees to it (open.js)
       if (question && question.how === undefined && charts === "eager") {
-        question.how = isOpen(question) && !chat.messages.some((m) => byPurpose(m.chart)) ? howTo(question.text, tools.some((t) => t.name === "list_drives")) : "";
+        question.how = isOpen(question) ? howTo(question.text) : "";
         changed(question);
       }
       const wanted = () => charts === "eager" && lacking(chat, question);
@@ -216,7 +219,7 @@ async function answering(chat, { signal, changed, mayGo = () => true }) {
         const asks = moreMessage(more(question.text));
         chat.messages.push(asks);
         changed(asks);
-        for (const k of ["designs", "design tries", "design mistakes"]) asked.delete(k);
+        asked.delete("design mistake");
         next();
         continue;
       }
@@ -232,7 +235,7 @@ async function answering(chat, { signal, changed, mayGo = () => true }) {
         live.looks();
         changed(result);
         try {
-          Object.assign(result, await use(call, { tools, takes, asked, declined, room: Math.max(200, Math.min(1500, limit * 0.08), room), ratio: learned.ratio, signal, pick, view: question?.view, wanted, question: question?.text ?? "", rewrite, chat }));
+          Object.assign(result, await use(call, { tools, takes, asked, declined, room: Math.max(200, Math.min(1500, limit * 0.08), room), ratio: learned.ratio, signal, pick, view: question?.view, wanted, question: question?.text ?? "", open: !!question?.how, rewrite, chat }));
         } finally {
           if (!result.text) Object.assign(result, cutShort(call.name, result.state));
           // no name in it can pass for a tag of the plugin's own (in JSON it says the same)
@@ -324,9 +327,10 @@ async function calmly(call, signal) {
   }
 }
 
-/** How many charts of its own design a model may draw for one question, and how often it may try. */
-const DESIGNS = 4;
-const TRIES = 8;
+/** For how many folders in one answer SpaceKnife says what stands out in them, and from what part of the first
+ *  one on. */
+const LOOKED = 6;
+const PART = 0.05;
 const REWRITE = "Write the arguments of one call as JSON that fits the schema. Keep what was meant. Leave out what the schema has no place for.";
 
 /** An answer of a tool with more fields in front. */
@@ -421,7 +425,7 @@ async function use(call, on) {
 }
 
 /** Runs one tool call: what of the result message it sets. */
-async function perform(call, { tools, asked, declined, room, ratio, signal, pick, view, wanted, question, rewrite, chat }) {
+async function perform(call, { tools, asked, declined, room, ratio, signal, pick, view, wanted, question, open, rewrite, chat }) {
   const no = (error) => ({ ok: false, text: JSON.stringify({ error }) });
   // (what the program left unasked is no answer of the user's)
   if (declined.get(call.name) === "unasked") return { ...no("SpaceKnife still doesn't ask the user about this, since they said no several times in a row. Don't try again; say that they were not asked, and leave it to them."), unasked: true };
@@ -438,6 +442,9 @@ async function perform(call, { tools, asked, declined, room, ratio, signal, pick
   if (call.name === STAGE && declined.has(STAGE)) return { ...no("The user decided not to put something into the Delete basket just now. Don't try again; tell them what you suggest and leave it to them."), declined: true };
   try {
     if (call.name === DESIGN) return reminded(await designed(call.args, { asked, signal, wanted, question, rewrite, chat, only: tools.find((t) => t.name === DESIGN) }), { asked, wanted, question });
+    if (call.name === CALC) {
+      return await calculate(call.args, { signal, known: sums(asked, chat) });
+    }
     if (call.name === CHART) {
       // (the folders by size are on the map already: said once, then it is its own affair)
       const { kind, of = "items", query } = call.args;
@@ -458,7 +465,10 @@ async function perform(call, { tools, asked, declined, room, ratio, signal, pick
     // (a scan says with `items` how many there are)
     for (const x of Array.isArray(said?.items) ? said.items : []) if (x?.path === "~") x.is = OWN;
     pick.see(call.name, call.args, said);
-    const { text, cut } = fit(said, room, ratio);
+    const whole = await wholeOf(call.args.scan_id, said, { asked, signal });
+    const { text: short, cut } = fit(derived(said, { whole }), room, ratio);
+    const special = open ? await specials(call, said, { asked, signal }) : [];
+    const text = withMore(short, { ...summed(said, short), ...(special.length && { stands_out: special }) });
     return { ok: true, text, ...(cut && { cut }), ...(call.name === STAGE && { staged: stagedOf([call.args.paths].flat().filter((p) => typeof p === "string"), said) }) };
   } catch (e) {
     signal?.throwIfAborted();
@@ -481,9 +491,36 @@ async function perform(call, { tools, asked, declined, room, ratio, signal, pick
   }
 }
 
-/** What a tool that drew says, once with a reminder that the chart by purpose is still to come. */
+/** What was worked out in the conversation so far, by name. */
+function sums(asked, chat) {
+  if (!asked.has("sums")) asked.set("sums", earlier(chat.messages));
+  return asked.get("sums");
+}
+
+/** How large all of a scan is, asked for once; 0 when the answer has nothing to be a part of it. */
+async function wholeOf(scan_id, said, { asked, signal }) {
+  if (typeof scan_id !== "string" || !(said?.size_on_disk ?? said?.matching_size_on_disk ?? said?.folder?.size_on_disk)) return 0;
+  const key = `whole ${scan_id}`;
+  if (!asked.has(key)) asked.set(key, sk.tools.call("describe", { scan_id, top: 1 }, { signal }).then((x) => x?.size_on_disk ?? 0, () => 0));
+  return asked.get(key);
+}
+
+/** What stands out in the folder a tool just looked at, once for each: in words, for the model. */
+async function specials(call, said, { asked, signal }) {
+  const at = lookedAt(call.name, call.args, said);
+  if (!at) return [];
+  if (!asked.has("looked at")) asked.set("looked at", new Map());
+  const seen = asked.get("looked at");
+  const key = placeKey(at);
+  const bytes = said.size_on_disk ?? said.folder?.size_on_disk ?? 0;
+  if (seen.has(key) || seen.size >= LOOKED || bytes < PART * Math.max(0, ...seen.values())) return [];
+  seen.set(key, bytes);
+  return inWords(await standsOut(at.scan_id, at.path, { signal }).catch((e) => (signal?.throwIfAborted(), [])));
+}
+
+/** What a tool that drew says, once with a reminder that a chart that says something is still to come. */
 function reminded(result, { asked, wanted, question }) {
-  if (!result.chart || byPurpose(result.chart) || !wanted() || asked.has("reminded")) return result;
+  if (!result.chart || tells(result.chart) || !wanted() || asked.has("reminded")) return result;
   asked.set("reminded", 1);
   return { ...result, text: JSON.stringify({ ...JSON.parse(result.text), still_to_do: remind(question) }) };
 }
@@ -494,16 +531,13 @@ function reminded(result, { asked, wanted, question }) {
  *  the plain chart that comes closest is drawn, where there is none yet. */
 async function designed(args, { asked, signal, wanted, question, rewrite, only, chat }) {
   const say = (ok, v) => ({ ok, text: JSON.stringify(v) });
-  if ((asked.get("designs") ?? 0) >= DESIGNS) return say(false, { error: "There are enough charts in this answer. Say the rest in words." });
-  const tries = (asked.get("design tries") ?? 0) + 1;
-  asked.set("design tries", tries);
   if (!asked.has("panels drawn")) asked.set("panels drawn", new Set());
   const draw = async (what) => {
     const missing = [];
     const notes = {};
     const folders = !wanted() || asked.has("told of the map");
     if (!folders) asked.set("told of the map", 1);
-    const chart = await design(what, { signal, missing, folders, notes, there: asked.get("panels drawn") });
+    const chart = await design(what, { signal, missing, folders, notes, there: asked.get("panels drawn"), known: sums(asked, chat) });
     const other = !asked.has("told of the language") && inOtherLetters(question, chart.words);
     if (other) {
       asked.set("told of the language", 1);
@@ -511,7 +545,7 @@ async function designed(args, { asked, signal, wanted, question, rewrite, only, 
       return say(false, { error: `Not drawn: the user writes in ${other}, and the titles and names in this chart don't. Call ${DESIGN} once more with the same data and every title and name in ${other}.` });
     }
     asked.set("designs drawn", 1);
-    asked.set("designs", (asked.get("designs") ?? 0) + 1);
+    asked.delete("design mistake");
     // what was made up for is no longer missing
     const before = asked.get("incomplete");
     if (before?.missed) before.missed = Math.max(0, before.missed - chart.panels.length);
@@ -524,10 +558,8 @@ async function designed(args, { asked, signal, wanted, question, rewrite, only, 
   } catch (e) {
     signal?.throwIfAborted();
     if (isGone(e)) throw e;
-    const mistakes = asked.get("design mistakes") ?? new Set();
-    asked.set("design mistakes", mistakes);
-    const again = mistakes.has(e.message) || tries >= TRIES;
-    mistakes.add(e.message);
+    const again = asked.get("design mistake") === e.message;
+    asked.set("design mistake", e.message);
     if (!again) return say(false, { error: `Nothing was drawn: ${e.message}.`, ...(e.call && { this_would_work: e.call }), what_now: `Correct it and call ${DESIGN} again.` });
     if (!asked.has("design rewritten")) {
       asked.set("design rewritten", 1);
