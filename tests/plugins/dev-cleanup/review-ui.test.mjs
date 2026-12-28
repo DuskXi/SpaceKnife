@@ -357,6 +357,28 @@ test("DC-55 真的快照：里面存着拍的那时候盘还剩多少，不能�
   assert.doesNotMatch(said, /还剩/, said);
 });
 
+test("DC-56 还在查日期就存 CSV：补查先完，程序的进度条和「停下」还要在", { skip }, async () => {
+  const told = [];
+  let answer;
+  const held = new Promise((r) => (answer = r)); // 有一个项目的日期一直没有答复（同时最多问两个，只能压住一个）
+  const isDate = (args) => args.sort === "modified" && !/big|node_modules/.test(args.query);
+  const page = await start({ scan: busy, busy: true, size: "500,420", heard: (m) => m.call?.startsWith("busy.") && told.push([m.call, m.args]), change: async (name, args, go) => {
+    if (name === "find" && isDate(args) && /app7$/.test(args.path ?? "")) await held;
+    return go();
+  } });
+  await page.until(`/查日期\\s*13 \\/ 14/.test(document.querySelector(".steps").innerText)`, 40);
+  await later(1500); // 看得见的那几行问完
+  assert.equal(told.at(-1)[1]?.stop, true, "对照：还在查，程序那边有「停下」");
+  await page.eval(`document.querySelector('[title="把现在的列表存成 CSV"]').click()`);
+  for (let i = 0; i < 200 && !page.saved.length; i++) await later(100);
+  assert.equal(page.saved.length, 1, "对照：存好了");
+  await later(500);
+  const last = told.at(-1);
+  answer();
+  await page.ready();
+  assert.deepEqual([last[0], last[1]?.stop, last[1]?.bar], ["busy.set", true, true], "还在查，却说忙完了");
+});
+
 test("DC-38 换到别的扫描以后，「整个扫描：甲」看的还是甲", { skip }, async () => {
   const page = await open({ scan: few });
   // 用户去看另一个扫描的标签，再回来：列表还是之前那个，下拉框里也写着它的名字
