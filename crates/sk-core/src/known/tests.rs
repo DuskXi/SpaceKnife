@@ -331,11 +331,15 @@ fn projects() {
         "code/app/target/debug/thing",
         &["[2-2] cargo-project", "[3-3] cargo-target"],
     );
-    // a project of the same sort in a project says nothing new
+    // one of the same sort in a project says nothing new, one of another does
     is("code/app/crates/one", &["[2-2] cargo-project"]);
     is(
         "code/app/web/node_modules/lib/dist",
-        &["[2-2] cargo-project", "[4-4] node-modules"],
+        &[
+            "[2-2] cargo-project",
+            "[3-3] node-project",
+            "[4-4] node-modules",
+        ],
     );
     is(
         "Program Files/Editor/resources/app",
@@ -377,6 +381,66 @@ fn a_picture() {
     );
     let ids: Vec<&str> = known.iter().map(|k| &*k.id).collect();
     assert_eq!(ids, ["program-files", "steam-library", "steam-game"]);
+}
+
+/// The picture and the path call a folder the same.
+#[test]
+fn a_picture_says_what_a_path_says() {
+    let mut paths = STEAM.to_vec();
+    paths.extend([
+        "Program Files (x86)/Steam/steamapps/common/Bar/UnityPlayer.dll",
+        "Program Files (x86)/Steam/steamapps/workshop/appworkshop_1.acf",
+        "Games/Baz/UnityPlayer.dll",
+        "code/web/package.json",
+        "code/web/node_modules/.bin/x",
+        "code/web/.git/HEAD",
+        "code/tool/setup.py",
+        "code/tool/Cargo.toml",
+        "code/tool/crates/one/Cargo.toml",
+        "code/tool/site/package.json",
+        "code/tool/part/package.json",
+        "code/tool/site/src/x",
+    ]);
+    let store = scan(C, &paths);
+    let nodes = store.read();
+    let found = places().now(&nodes);
+    let folders: Vec<u32> = (2..nodes.len() as u32)
+        .filter(|&i| nodes.is_dir(i))
+        .collect();
+    let (cells, known) = found.picture(&nodes, folders.iter().map(|&i| Some(i)));
+    for (&i, (at, part)) in folders.iter().zip(cells) {
+        let marks = found.marks(&nodes, i);
+        let end = marks
+            .spans
+            .last()
+            .filter(|s| s.to as usize + 1 == marks.parts.len());
+        let path = nodes.path_lossy(i);
+        // where it is the last folder of a place
+        let shown = (part & LAST != 0).then(|| &*known[at as usize - 1].name);
+        if at == 0 || shown.is_some() {
+            assert_eq!(end.map(|s| &*s.place.name), shown, "{path}");
+        }
+    }
+    let of = |p: &str| {
+        let (c, k) = found.picture(&nodes, [Some(find(&nodes, p))].into_iter());
+        k[c[0].0 as usize - 1].id.clone()
+    };
+    assert_eq!(
+        of("Program Files (x86)/Steam/steamapps/common/Bar"),
+        "steam-game"
+    );
+    assert_eq!(of("Games/Baz"), "unity-game");
+    assert_eq!(of("code/tool"), "cargo-project");
+    // one of its parts is no other project
+    let (c, _) = found.picture(
+        &nodes,
+        [Some(find(&nodes, "code/tool/crates/one"))].into_iter(),
+    );
+    assert_eq!(c, [(0, 0)]);
+    // nor is one that nothing more is known of; one of another sort is
+    let (c, _) = found.picture(&nodes, [Some(find(&nodes, "code/tool/part"))].into_iter());
+    assert_eq!(c, [(0, 0)]);
+    assert_eq!(of("code/tool/site"), "node-project");
 }
 
 #[test]
@@ -474,7 +538,7 @@ fn changes_after_the_scan() {
             "Docker/a",
             "work/target/debug/a.rlib",
             "work/Cargo.toml",
-            "x/node_modules/lib/package.json",
+            "x/target/lib/package.json",
         ],
     );
     let kept = places();
@@ -498,10 +562,10 @@ fn changes_after_the_scan() {
     fresh();
     // a folder that closes others off starts to, and stops
     assert!(has("lib project"));
-    relist("x", &["node_modules/", "package.json"]);
-    assert!(has("node-modules") && !has("lib project"));
+    relist("x", &["target/", "Cargo.toml"]);
+    assert!(!has("lib project"));
     fresh();
-    relist("x", &["node_modules/"]);
+    relist("x", &["target/"]);
     assert!(has("lib project"));
     fresh();
 }

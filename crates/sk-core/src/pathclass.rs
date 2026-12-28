@@ -668,6 +668,8 @@ impl FolderClasses {
             .map(|h| h.rule)
             .collect();
         rules.extend(found.room(folder));
+        // (the rules are in order: 「一个项目」 comes after the ones that know what sort of)
+        rules.sort_unstable();
         let rules = rules.iter().map(|&r| &found.lib.rules[r as usize]);
         let rule = rules
             .filter(|r| says(table, r, mode).col == col)

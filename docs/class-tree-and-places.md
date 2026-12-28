@@ -175,7 +175,7 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 | `signs` | 旁证，一条成立就行；一条里用 `+` 连的都要有。`/` 结尾是文件夹，`../` 往上一级。`place` 表示位置本身就是旁证：只用于系统自己建、普通程序没有权限建的地方 |
 | `within` | 只在另一条认得的里面才算，旁证跟着那一条 |
 | `generic` | 泛泛的说法：同一个文件夹有更具体的，让给具体的 |
-| `quiet` | 名字是普通词（`build`、`dist`、`bin`），旁证不够时连「名字像」也不提 |
+| `quiet` | 对项目来说：在别的项目里面时不提。其余的：名字是普通词（`build`、`dist`、`bin`），旁证不够时连「名字像」也不提 |
 | `closed` | `true`：里面不再认项目、编译产物这些：`node_modules` 里套着几千个「项目」，说出来只是噪音。`"projects"`：只是不认项目（安装软件的地方、应用数据） |
 | `many` | 在外面那个地方里有好几个时怎么数（「{n} 个游戏」） |
 | `takes` | 里面的文件都算这个大类（游戏、模型缓存） |
@@ -208,6 +208,9 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 1. 从同一段开始的，留最长的（路径走到 `common`，就说「Steam 游戏库」，不再另说「Steam」；只走到 `Steam` 时说「Steam」）。
 2. 泛泛的让位给具体的：「一个安装的软件」让给「Steam」。
 3. 一样长、一样具体的，用户的规则在前，然后内置的，最后是扩展包的。
+4. 项目里面同一种的子项目不再说一遍（Rust 工作区里的每个包、CMake 的每个子文件夹）；另一种的说（Rust 项目里的 Node.js 前端）。
+
+图上和路径里用的是同一套取舍，同一个文件夹两边叫法一样（有测试）。
 
 **固定的名字和文件夹自己的名字分开给。** 「一个游戏」是固定的话，这个游戏叫什么是文件夹的名字，界面可以一起显示，给 AI 时按文件名的规矩处理。
 
@@ -524,9 +527,9 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 | `dotnet-project` | .NET 或 Visual Studio 解决方案 | 名字不限 | `*.sln`、`*.slnx`、`*.csproj`、`*.vcxproj` |
 | `java-project` | Java 或 Kotlin 项目 | 名字不限 | `pom.xml`、`settings.gradle`、`settings.gradle.kts`、`build.gradle`、`build.gradle.kts` |
 | `cmake-project` | CMake 项目 | 名字不限 | `CMakeLists.txt` |
-| `xcode-project` | Xcode 工程 | 名字不限 | `*.xcodeproj/`、`*.xcworkspace/` |
+| `xcode-project` | Xcode 工程 | 名字不限 | `*.xcodeproj/`、`*.xcworkspace/ + *.swift`、`*.xcworkspace/ + Podfile` |
 | `project` | 一个项目 | 名字不限 | `.git/`、`.git`、`.hg/`、`.svn/`、`package.json`、`composer.json`、`Gemfile`、`pubspec.yaml`、`Package.swift`、`mix.exs`、`deno.json`、`meson.build`、`*.fsproj`、`*.vbproj` |
-| `node-modules` | Node.js 依赖 | `node_modules` | `.package-lock.json`、`.modules.yaml`、`.yarn-integrity`、`.pnpm/`、`.bin/`、`../package.json` |
+| `node-modules` | Node.js 依赖 | `node_modules` | `.package-lock.json`、`.modules.yaml`、`.yarn-integrity`、`.pnpm/`、`.bin/`、`../package.json`、`*/package.json`、`@*/*/package.json` |
 | `python-venv` | Python 虚拟环境 | 名字不限 | `pyvenv.cfg` |
 | `conda-env` | conda 环境 | 名字不限 | `conda-meta/` |
 | `site-packages` | Python 依赖 | `site-packages`、`dist-packages` | `*.dist-info/`、`*.egg-info/`、`pip/` |
@@ -590,7 +593,7 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 | `docker-engine` | Docker 引擎的数据 | `(/var/lib)/docker` | `overlay2/`、`image/`、`containers/` |
 | `containerd` | containerd 的数据 | `containerd` | `io.containerd.content.v1.content/`、`io.containerd.metadata.v1.bolt/` |
 | `podman` | Podman 容器 | `containers` | `storage/overlay/`、`storage/overlay-layers/`、`storage/libpod/` |
-| `wsl-distro` | WSL 的一个 Linux 系统 | 名字不限 | `ext4.vhdx` |
+| `wsl-distro` | WSL 的磁盘 | 名字不限 | `ext4.vhdx` |
 | `virtualbox` | VirtualBox 虚拟机 | 名字不限 | `*.vbox` |
 | `vmware` | VMware 虚拟机 | 名字不限 | `*.vmx` |
 | `hyper-v` | Hyper-V 虚拟机 | 名字不限 | `Virtual Machines/*.vmcx`、`Virtual Machines/ + Virtual Hard Disks/` |
@@ -605,7 +608,7 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 | `training-run` | 一次模型训练的输出 | 名字不限 | `events.out.tfevents.*`、`trainer_state.json`、`wandb/ + *.py` |
 | `ollama` | Ollama 的模型 | `.ollama` | `models/manifests/`、`models/blobs/` |
 | `lm-studio` | LM Studio 的模型 | `.lmstudio`、`(.cache)/lm-studio` | `models/`、`extensions/` |
-| `huggingface` | Hugging Face 缓存 | `(.cache)/huggingface` | `hub/`、`datasets/`、`modules/` |
+| `huggingface` | Hugging Face 缓存 | `(.cache)/huggingface` | `hub/`、`datasets/`、`modules/`、`download/` |
 | `huggingface-model` | Hugging Face 上的一个模型 | `models--*--*` | `snapshots/`、`refs/ + blobs/` |
 | `huggingface-dataset` | Hugging Face 上的一个数据集 | `datasets--*--*` | `snapshots/`、`refs/ + blobs/` |
 | `torch-cache` | PyTorch 缓存 | `(.cache)/torch` | `hub/`、`kernels/` |

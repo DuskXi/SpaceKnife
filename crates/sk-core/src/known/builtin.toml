@@ -9,6 +9,7 @@
 #          place itself does, where only the system and administrators can make folders.
 # within   only inside another known place, on that one's signs. A "*" at the end: each folder there.
 # quiet    too common a name to say "looks like it" by the name alone.
+#          A project: not said of one inside another project.
 # generic  gives way to a more particular one for the same folder.
 # closed   true: no projects, nor what they build or download, are looked for inside;
 #          "projects": no projects.
@@ -104,6 +105,7 @@ i18n.en.name = "A game from Epic"
 kind = "game"
 paths = ["(Epic Games)/*"]
 signs = [".egstore/"]
+quiet = true
 closed = true
 takes = "game"
 
@@ -139,6 +141,7 @@ i18n.en.name = "A game from the Xbox app"
 kind = "game"
 paths = ["(XboxGames)/*"]
 signs = ["Content/MicrosoftGame.config", "Content/appxmanifest.xml"]
+quiet = true
 closed = true
 takes = "game"
 
@@ -183,6 +186,7 @@ i18n.en.name = "A game from EA"
 kind = "game"
 paths = ["({EA Games,Origin Games})/*"]
 signs = ["__Installer/"]
+quiet = true
 closed = true
 takes = "game"
 
@@ -422,7 +426,7 @@ id = "xcode-project"
 name = "Xcode 工程"
 i18n.en.name = "Xcode project"
 kind = "dev"
-holds = ["*.xcodeproj/", "*.xcworkspace/"]
+holds = ["*.xcodeproj/", "*.xcworkspace/ + *.swift", "*.xcworkspace/ + Podfile"]
 project = true
 
 [[place]]
@@ -431,6 +435,7 @@ name = "一个项目"
 i18n.en.name = "A project"
 kind = "dev"
 holds = [".git/", ".git", ".hg/", ".svn/", "package.json", "composer.json", "Gemfile", "pubspec.yaml", "Package.swift", "mix.exs", "deno.json", "meson.build", "*.fsproj", "*.vbproj"]
+quiet = true
 generic = true
 project = true
 
@@ -449,7 +454,7 @@ name = "Node.js 依赖"
 i18n.en.name = "Node.js dependencies"
 kind = "dev"
 paths = ["node_modules"]
-signs = [".package-lock.json", ".modules.yaml", ".yarn-integrity", ".pnpm/", ".bin/", "../package.json"]
+signs = [".package-lock.json", ".modules.yaml", ".yarn-integrity", ".pnpm/", ".bin/", "../package.json", "*/package.json", "@*/*/package.json"]
 closed = true
 leaf = "installed"
 
@@ -771,6 +776,7 @@ i18n.en.name = "Extensions of VS Code and its kin"
 kind = "dev"
 paths = ["{.vscode,.vscode-insiders,.cursor,.vscode-server}"]
 signs = ["extensions/extensions.json", "extensions/ + argv.json", "cli/"]
+quiet = true
 closed = true
 
 [[place]]
@@ -780,6 +786,7 @@ i18n.en.name = "JetBrains tools data"
 kind = "dev"
 paths = ["JetBrains"]
 signs = ["Toolbox/", "{IntelliJIdea,IdeaIC,PyCharm,CLion,Rider,WebStorm,GoLand,RustRover,DataGrip,PhpStorm}*/", "Shared/"]
+quiet = true
 closed = "projects"
 
 [[place]]
@@ -815,6 +822,7 @@ i18n.en.name = "Unreal Engine"
 kind = "dev"
 paths = ["UE_*"]
 signs = ["Engine/Binaries/"]
+quiet = true
 closed = "projects"
 
 [[place]]
@@ -873,8 +881,8 @@ quiet = true
 
 [[place]]
 id = "wsl-distro"
-name = "WSL 的一个 Linux 系统"
-i18n.en.name = "A Linux system in WSL"
+name = "WSL 的磁盘"
+i18n.en.name = "A disk of WSL"
 kind = "vm"
 holds = ["ext4.vhdx"]
 
@@ -949,7 +957,7 @@ name = "Hugging Face 缓存"
 i18n.en.name = "Hugging Face cache"
 kind = "ai"
 paths = ["(.cache)/huggingface"]
-signs = ["hub/", "datasets/", "modules/"]
+signs = ["hub/", "datasets/", "modules/", "download/"]
 closed = "projects"
 takes = "data"
 
@@ -960,6 +968,7 @@ i18n.en.name = "A model from Hugging Face"
 kind = "ai"
 paths = ["models--*--*"]
 signs = ["snapshots/", "refs/ + blobs/"]
+quiet = true
 
 [[place]]
 id = "huggingface-dataset"
@@ -968,6 +977,7 @@ i18n.en.name = "A dataset from Hugging Face"
 kind = "ai"
 paths = ["datasets--*--*"]
 signs = ["snapshots/", "refs/ + blobs/"]
+quiet = true
 
 [[place]]
 id = "torch-cache"
@@ -1102,6 +1112,7 @@ i18n.en.name = "Dropbox folder"
 kind = "cloud"
 paths = ["Dropbox*"]
 signs = [".dropbox.cache/", ".dropbox"]
+quiet = true
 
 [[place]]
 id = "nextcloud"

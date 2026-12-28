@@ -510,6 +510,10 @@ fn reasons() {
         .unwrap()
         .to_protocol(&r);
     assert_eq!(info.class_id, "game");
+    // the reason is the place's name, the one that says most
+    let app = find(&r, "Users/lenny/code/app/notes.qzx");
+    let why = fc.explain(&r, app, &table()).unwrap();
+    assert_eq!(why.reason, "Node.js 项目");
     assert!(info.folder.replace('\\', "/").ends_with("Games/Baz"));
 }
 

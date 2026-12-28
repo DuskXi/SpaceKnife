@@ -73,20 +73,21 @@ fn choose(rules: &[Rule], mut all: Vec<Stretch>) -> Vec<Stretch> {
     all.sort_by_key(|s| (s.from, telling(rules, s)));
     let mut out: Vec<Stretch> = Vec::new();
     for s in all {
-        let rule = &rules[s.rule as usize];
         // said already by one that starts there or further out
         let covered = |o: &Stretch| o.from <= s.from && s.to <= o.to;
         let hazy = |o: &Stretch| !s.sure && o.sure && o.to >= s.from;
-        // a project in a project of the same kind, or that only is one
-        let again = |o: &Stretch| {
-            let outer = &rules[o.rule as usize];
-            rule.project && outer.project && (rule.generic || o.rule == s.rule)
-        };
+        let again = |o: &Stretch| again(rules, s.rule, o.rule);
         if !out.iter().any(|o| covered(o) || hazy(o) || again(o)) {
             out.push(s);
         }
     }
     out
+}
+
+/// A project in one of the same sort, or that nothing more is known of: it says nothing new.
+fn again(rules: &[Rule], inner: u16, outer: u16) -> bool {
+    let (i, o) = (&rules[inner as usize], &rules[outer as usize]);
+    i.project && o.project && (i.quiet || inner == outer)
 }
 
 /// `steamapps`, `appmanifest_*.acf`: as a person would look for it.
@@ -226,8 +227,12 @@ impl Found {
     /// folder: what speaks for it, and only as it is drawn.
     fn drawn(&self, nodes: &Nodes, id: NodeId) -> Option<(u16, Option<Hit>, NodeId, u8)> {
         let rules = &self.lib.rules;
+        let around = |at: NodeId, h: &Hit| {
+            let mut above = nodes.ancestors(at).flat_map(|a| self.ending(a));
+            rules[h.rule as usize].project && above.any(|o| o.sure && again(rules, h.rule, o.rule))
+        };
         let best = |at: NodeId| {
-            let sure = self.ending(at).filter(|h| h.sure);
+            let sure = self.ending(at).filter(|h| h.sure && !around(at, h));
             sure.min_by_key(|h| {
                 let r = &rules[h.rule as usize];
                 (std::cmp::Reverse(h.len), r.generic, !r.user, h.rule)
@@ -248,13 +253,16 @@ impl Found {
                 return Some((h.rule, Some(h), end, if first { FIRST } else { 0 }));
             }
         }
-        if let Some(h) = best(id) {
+        let up = nodes.parent(id);
+        let room = self.room(up.max(0) as NodeId).filter(|_| up > 0);
+        let room = room.filter(|_| nodes.is_dir(id));
+        // (a game of a library is that, before it is something made with Unity)
+        let own = best(id).filter(|h| room.is_none() || !rules[h.rule as usize].generic);
+        if let Some(h) = own {
             let whole = h.len == 1 || nodes.parent(id) <= 0;
             return Some((h.rule, Some(h), id, if whole { FIRST | LAST } else { LAST }));
         }
-        let up = nodes.parent(id);
-        let r = self.room(up.max(0) as NodeId).filter(|_| up > 0)?;
-        nodes.is_dir(id).then_some((r, None, id, FIRST | LAST))
+        Some((room?, None, id, FIRST | LAST))
     }
 
     /// The place and the part of each folder in a picture (0: none), and the places by those
