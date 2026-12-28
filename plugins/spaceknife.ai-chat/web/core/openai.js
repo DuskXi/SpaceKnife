@@ -183,10 +183,14 @@ export async function chat({ endpoint, model, system, messages, tools, options, 
     for (const x of calls) Object.assign(x.part, parseArgs(x.raw));
   }
   const ms = performance.now() - (first || began);
-  const out = usage?.completion_tokens ?? null;
+  // some leave the thinking out of `completion_tokens` (Gemini, xAI); it is in the total, and paid for
+  const out = usage?.completion_tokens != null ? Math.max(usage.completion_tokens, (usage.total_tokens ?? 0) - (usage.prompt_tokens ?? 0)) : null;
   answer.usage = {
     input: usage?.prompt_tokens ?? null,
     output: out,
+    written: usage?.prompt_tokens_details?.cache_write_tokens ?? 0,
+    // (OpenRouter's: what it took for this)
+    ...(typeof usage?.cost === "number" && { cost: usage.cost }),
     cached: usage?.prompt_tokens_details?.cached_tokens ?? usage?.prompt_cache_hit_tokens ?? null,
     speed: out && ms > 300 ? (out * 1000) / ms : null,
   };

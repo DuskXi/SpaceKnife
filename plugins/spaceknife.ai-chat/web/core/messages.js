@@ -6,7 +6,7 @@
 //             the drive they picked to scan (drive)
 //       data: what the program collected first, for a model without tools (gather.js); chart: drawn
 //             from that, for the answers to it
-//   { id, role: "assistant", at, by: { service, model }, to, prefix, parts, stop, usage?, error?, chart? }
+//   { id, role: "assistant", at, by: { service, model }, to, prefix, parts, stop, usage?, cost?, error?, chart? }
 //       to: where the request went (services.js, goesTo)
 //       prefix: a mark of what stood before the messages then: system prompt, tools, summary
 //       parts: { type: "thinking", text, keep? } | { type: "text", text, keep? }
@@ -16,6 +16,7 @@
 //             to the same service and model only
 //       stop: "" while it comes; "end", "tools", "length", "refused", "stopped" (by the user),
 //             "cut" (the stream broke off), "error" (then `error`: { kind, detail … })
+//       cost: what it cost, as it was reckoned then (money.js); never sent anywhere
 //       chart: one the plugin drew from what was looked up (charts.js)
 //   { id, role: "tool", at, call, name, ok, text, cut?, staged?, chart?, later? }
 //       text: exactly what the model gets; cut: entries left out of it (fit.js)

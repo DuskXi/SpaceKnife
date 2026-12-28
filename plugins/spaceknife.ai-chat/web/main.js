@@ -11,7 +11,9 @@ import { netProblem } from "./core/errors.js";
 import { asJson, asText } from "./core/exports.js";
 import { setLanguage, short, size, t } from "./core/i18n.js";
 import { userMessage } from "./core/messages.js";
-import { samePath } from "./core/paths.js";
+import { samePath, within } from "./core/paths.js";
+import { costWords, spending } from "./core/money.js";
+import { prices } from "./core/prices.js";
 import { factsOf, forget, goesTo, limitOf, list, listed, newTo, SERVICES } from "./core/services.js";
 import { Composer } from "./ui/composer.js";
 import { fill, h, icon, iconButton, visible } from "./ui/dom.js";
@@ -25,7 +27,7 @@ const going = new Map();
 let context = await sk.context();
 setLanguage(context.language);
 document.title = t("AI 助手");
-await Promise.all([config.load(), chats.load()]);
+await Promise.all([config.load(), chats.load(), prices.load(), spending.load()]);
 
 let chat = chats.make();
 let page = "chat";
@@ -153,7 +155,7 @@ function state() {
     notices.push({ text: t("这个对话前面的内容，连同查到的文件名和路径，也会发给 {name}。", { name: placeName(config.by, place) }), actions: [[t("开新对话"), () => (fresh(), composer.focus())]] });
   }
   if (settings.pulling) notices.push({ text: t("在下载 {name}", { name: settings.pulling }), actions: [[t("去看"), () => open("settings")]] });
-  composer.state({ busy, model: service ? (listed[service]?.find((m) => m.id === model)?.name ?? model) : "", used: chat.used, notices });
+  composer.state({ busy, model: service ? (listed[service]?.find((m) => m.id === model)?.name ?? model) : "", used: chat.used, cost: costWords(chat.spent), notices });
 }
 
 /** Finds out where questions go now, for `state`. */
@@ -412,9 +414,12 @@ async function unstage(result, paths) {
     const there = own(await sk.tools.call("deletion_basket", {}));
     const out = there.length ? ((await sk.tools.call("unstage_own", { paths: there })).taken_out ?? []) : [];
     // (looked at again, not taken from the answer: what is still in there may be deleted later)
-    const left = own(await sk.tools.call("deletion_basket", {}));
+    const now = await sk.tools.call("deletion_basket", {});
+    const left = own(now);
+    // put in later with a folder around them: gone from the list, but not from what will be deleted
+    const over = (now.items ?? []).map((i) => i.path).filter((x) => paths.some((p) => within(p, x)));
     const before = result.staged?.out ?? [];
-    result.staged = { added: 0, before: 0, refused: [], refusedCount: 0, missing: [], inside: null, ...result.staged, out: [...before, ...out], left };
+    result.staged = { added: 0, before: 0, refused: [], refusedCount: 0, missing: [], inside: null, ...result.staged, out: [...before, ...out], left, over };
     delete result.staged.unknown;
     if (chat === c) log.changed(result);
     void store(c);

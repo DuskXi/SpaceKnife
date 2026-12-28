@@ -40,7 +40,68 @@ async function startDownload(p) {
   await until(() => p.button("停下") && fake.pulls === 1, "在下载");
 }
 
+const LISTED = { m: { id: "claude-haiku-5-5", modalities: { output: ["text"] }, cost: { input: 9, output: 9 } } };
 const CASES = {
+  async "花费：回答下面、圆环、设置里的合计；关掉就都没有"() {
+    const p = await open("claude", { places: { claude: { host: "api.anthropic.com", reach: "public" } }, settings: { models: { claude: "claude-sonnet-5-6" } } });
+    fake.answer = () => ({ text: "好", usage: { input: 10_000, output: 1000 } });
+    p.ask("在吗");
+    await until(() => /claude-sonnet-5-6 · 1,000 词元.* · 约 \$0\.011/.test(p.text(".answer .end")), "回答下面");
+    assert.match(p.all(".cost")[0].getAttribute("title"), /没缓存的输入 40，从缓存读 9,900，写进缓存 60，输出 1,000 词元.*\n按 \d{4}-\d\d-\d\d 的价目表算，以服务商的账单为准/);
+    assert.match(p.text(".num"), /11k \/ .* · 约 \$0\.011/);
+    p.click("设置");
+    await until(() => /合计约 \$0\.011/.test(p.text(".spent")), "这个月");
+    assert.match(p.text(".spent"), /claude-sonnet-5-6api\.anthropic\.com约 \$0\.0111 次请求，11k 词元/);
+    // 自己填价
+    await until(() => p.all("input[aria-label='输入']").length, "价格");
+    assert.deepEqual(["输入", "输出", "从缓存读", "写进缓存"].map((n) => p.all(`input[aria-label='${n}']`)[0].getAttribute("placeholder")), ["2", "10", "0.1", "2.5"]);
+    for (const [n, v] of [["输入", "0"], ["输出", "1000"]]) p.all(`input[aria-label='${n}']`)[0].value = v;
+    p.all("input[aria-label='输出']")[0].dispatchEvent(new p.window.Event("change", { bubbles: true }));
+    await until(() => p.host.store.get("settings").prices["api.anthropic.com claude-sonnet-5-6"], "存下");
+    p.click("回到对话");
+    p.ask("再问");
+    await until(() => /约 \$1\.00/.test(p.text(".log")), "按自己填的");
+    assert.match(p.text(".log"), /约 \$0\.011/); // 以前的不重算
+    p.click("设置");
+    await until(() => p.button("清零…"), "清零");
+    p.click("清零…");
+    p.click("清掉");
+    await until(() => /这个月还没有问过/.test(p.text(".page")), "清了");
+    const on = p.all(".check input").find((e) => e.parentNode.textContent.includes("算每次回答花了多少"));
+    on.checked = false;
+    on.dispatchEvent(new p.window.Event("change", { bubbles: true }));
+    await until(() => p.host.store.get("settings").money === false && !p.text(".page").includes("来自 models.dev"), "关了");
+    p.click("回到对话");
+    fake.answer = () => ({ text: "第三次" });
+    p.ask("又问");
+    await until(() => p.text(".log").includes("第三次") && !p.busy(), "答完");
+    assert.equal(p.all(".answer .end").at(-1).querySelector(".cost"), null);
+  },
+  async "价目表：不点「同步…」一次都不去；没勾说地址；坏的不收；取好了说变了多少，能换回来"() {
+    const p = await open("claude");
+    const asked = () => fake.requests.filter((r) => r.path === "/api.json").length;
+    p.click("设置");
+    await until(() => p.button("同步…"), "价目表");
+    assert.match(p.text(".page"), /来自 models\.dev，\d{4}-\d\d-\d\d，\d{3} 个型号/);
+    p.click("同步…");
+    await until(() => /models\.dev 的地址还没有勾上/.test(p.text(".page")), "没勾");
+    p.click(p.all("button").filter((b) => b.textContent === "去勾上…").at(-1));
+    assert.deepEqual(p.asked, ["prices"]);
+    assert.equal(asked(), 0);
+    p.host.at.prices = p.host.at.claude;
+    p.emit("settings", {});
+    await sleep(200);
+    assert.equal(asked(), 0); // 勾好了也不自己去取
+    p.click("同步…");
+    await until(() => /没有取成，还用原来那份：取回来的不是认得的价目表/.test(p.text(".page")), "坏的");
+    fake.prices = { anthropic: { models: LISTED }, google: { models: LISTED }, openai: { models: LISTED } };
+    p.click("同步…");
+    await until(() => /取好了：1 个型号的价变了，新增 2 个，少了 \d+ 个/.test(p.text(".page")), "取好了");
+    assert.equal(asked(), 2);
+    p.click("换回自带的那份");
+    await until(() => /换回了插件自带的那份/.test(p.text(".page")) && !p.button("换回自带的那份"), "换回");
+    assert.equal(p.host.store.get("prices"), undefined);
+  },
   async "用户正忙时没有切：卡片上点「切过去」才切，用的是同样的参数"() {
     const p = await open("claude");
     const args = { path: "C:\\data\\a", visual: "flame", highlight: ["C:\\data\\a\\x"] };

@@ -1,13 +1,16 @@
 // The plugin's own settings: which service and model, how it is asked, what is kept. Addresses and
 // keys are the program's to ask for; here is only whether they are there, and the way to them.
 
+import { pay } from "../core/agent.js";
 import { chats } from "../core/chats.js";
 import { config } from "../core/config.js";
 import { reserve } from "../core/context.js";
 import { netProblem, Problem } from "../core/errors.js";
 import { count, short, size, t } from "../core/i18n.js";
-import { answerMessage, newId, textOf } from "../core/messages.js";
+import { answerMessage, newId, SHOW, textOf } from "../core/messages.js";
+import { costWords, REFERENCES, runsOn, spending, sumOf } from "../core/money.js";
 import * as ollama from "../core/ollama.js";
+import { prices } from "../core/prices.js";
 import { factsOf, forget, goesTo, limitOf, list, listed, SERVICES } from "../core/services.js";
 import { fill, h, icon, iconButton, sureButton, visible } from "./dom.js";
 import { howMany } from "./history.js";
@@ -59,7 +62,8 @@ export class Settings {
     this.first = h("section");
     this.slot = null;
     this.settle();
-    fill(this.element, h("h2", null, t("设置")), this.first, this.service, this.model, this.options, this.local, this.other(), this.data());
+    fill(this.element, h("h2", null, t("设置")), this.first, this.service, this.model, this.options, this.local, this.costs(), this.other(), this.data());
+    void this.canShow();
     // the address it needed may have been agreed to
     if (this.unasked) void this.ask(this.unasked, false);
     await this.services();
@@ -248,7 +252,15 @@ export class Settings {
       const answer = answerMessage(by);
       const began = performance.now();
       const { ask } = limitOf(by, facts);
-      await s.chat({ endpoint: s.endpoint, model: by.model, system: "Answer with the single word OK.", messages: [{ id: newId(), role: "user", at: Date.now(), text: "OK?" }], tools: [], options: { ...config.options(by), temperature: null, think: least(by, facts), most: ONE_WORD }, facts, context: ask, answer, quirks: config.of(by).quirks, signal, changed: () => undefined });
+      const place = await goesTo(by, facts);
+      const book = (part) => pay(null, answer, { by, place, before: 0, part });
+      try {
+        await s.chat({ endpoint: s.endpoint, model: by.model, system: "Answer with the single word OK.", messages: [{ id: newId(), role: "user", at: Date.now(), text: "OK?" }], tools: [], options: { ...config.options(by), temperature: null, think: least(by, facts), most: ONE_WORD }, facts, context: ask, answer, quirks: config.of(by).quirks, signal, changed: () => undefined });
+        book(answer.stop === "cut");
+      } catch (e) {
+        if (signal.aborted || answer.parts.length) book(true);
+        throw e;
+      }
       // (one that thinks may have used up its few tokens before it came to a word)
       if (!textOf(answer).trim() && !answer.parts.length && answer.stop !== "length") throw new Problem("bad_answer");
       say(true, t("模型回答了，用了 {n} 秒", { n: ((performance.now() - began) / 1000).toFixed(1) }));
@@ -305,6 +317,8 @@ export class Settings {
     const values = facts.think ?? [];
     // a value goes back as what it was: true and "true" are not the same to Ollama
     const pack = JSON.stringify;
+    const price = await this.priceOf(by);
+    if (config.key(by) !== config.key(this.by)) return;
     const names = { true: t("开"), false: t("关"), off: t("关"), none: t("不想"), minimal: t("最少"), low: t("少"), medium: t("中"), high: t("多"), xhigh: t("很多"), max: t("最多") };
     fill(
       this.options,
@@ -319,6 +333,7 @@ export class Settings {
       h("label", { class: "line" }, h("span", null, t("画图")), h("select", { class: "field short", onchange: (e) => set({ charts: e.target.value }) }, [["", t("自动")], ["model", t("模型决定")], ["auto", t("查完就画")], ["off", t("不画")]].map(([v, name]) => h("option", { value: v, selected: o.charts === v, disabled: v === "model" && facts.tools === false }, name)))),
       h("p", { class: "muted small" }, t("图里的数字都来自扫描，不是模型写的。自动：大模型自己决定画不画、画什么；自己电脑上的小模型和不会用工具的，由插件按查到的结果画。")),
       by.service === "ollama" && !facts.remote && h("label", { class: "line" }, h("span", null, t("答完后留在内存里")), h("select", { class: "field short", onchange: (e) => set({ keep: e.target.value }) }, [["", t("默认（5 分钟）")], ["1m", t("1 分钟")], ["30m", t("30 分钟")], ["2h", t("2 小时")], ["-1m", t("一直")]].map(([v, name]) => h("option", { value: v, selected: o.keep === v }, name)))),
+      price,
     );
   }
 
@@ -461,7 +476,103 @@ export class Settings {
     const extra = h("textarea", { class: "field", rows: "3", maxlength: "4000", "aria-label": t("附加说明"), placeholder: t("例如：我是摄影师，照片大多是原片。比较几项的时候用表格。"), value: config.settings.extra, onchange: () => config.set({ extra: extra.value }) });
     const first = h("input", { type: "checkbox", checked: config.settings.askFirst, onchange: () => config.set({ askFirst: first.checked }) });
     const views = h("select", { class: "field short", onchange: () => config.set({ views: views.value }) }, [["own", t("自己来")], ["asked", t("我让它时")], ["never", t("不要")]].map(([v, name]) => h("option", { value: v, selected: config.settings.views === v }, name)));
-    return h("section", null, h("h3", null, t("附加说明")), h("p", { class: "muted small" }, t("每次提问都带上，告诉模型你的情况和习惯。它只是一句话，不能保护文件：模型可能不照做。")), extra, h("label", { class: "check" }, first, h("span", null, t("模型要往删除篮里放东西时，先问我"), h("span", { class: "muted small" }, t("关掉以后它可以直接放。文件名里可能有人写了骗它的话，建议开着；删不删总是由你在删除篮里决定。")))), h("label", { class: "line" }, h("span", null, t("让它切换视图")), views), h("p", { class: "muted small" }, t("放大到一个文件夹、换成火焰图、标出几项、指出界面上的一处。每次都写明是它动的，点「换回来」就回到原样；你正在用那边时它不动。它按不了任何按钮。")));
+    this.views = h("div", { hidden: true }, h("label", { class: "line" }, h("span", null, t("让它切换视图")), views), h("p", { class: "muted small" }, t("放大到一个文件夹、换成火焰图、标出几项、指出界面上的一处。每次都写明是它动的，点「换回来」就回到原样；你正在用那边时它不动。它按不了任何按钮。")));
+    return h("section", null, h("h3", null, t("附加说明")), h("p", { class: "muted small" }, t("每次提问都带上，告诉模型你的情况和习惯。它只是一句话，不能保护文件：模型可能不照做。")), extra, h("label", { class: "check" }, first, h("span", null, t("模型要往删除篮里放东西时，先问我"), h("span", { class: "muted small" }, t("关掉以后它可以直接放。文件名里可能有人写了骗它的话，建议开着；删不删总是由你在删除篮里决定。")))), this.views);
+  }
+
+  /** Whether the program can change the view at all: only then there is something to choose. */
+  async canShow() {
+    const tools = await sk.tools.list().catch(() => []);
+    this.views.hidden = !tools.some((x) => x.name === SHOW);
+    if (this.views.hidden) fill(this.views);
+  }
+
+  // ------------------------------------------------------------------ costs
+
+  costs() {
+    const box = h("section");
+    const draw = () => {
+      const on = h("input", { type: "checkbox", checked: config.settings.money, onchange: async () => (await config.set({ money: on.checked }), this.on.changed(), await this.show()) });
+      const list = prices.list;
+      const month = spending.of(spending.months[spending.now()]);
+      const earlier = Object.keys(spending.months).filter((m) => m !== spending.now()).sort().reverse();
+      const line = (cls, of, value) => h("li", { class: cls }, h("span", { class: "of" }, of), h("span", { class: "value" }, value));
+      const each = (e) => line(null, [h("bdi", null, visible(e.model)), h("bdi", { class: "muted small" }, visible(e.host))], [costWords(e) || t("不知道价格"), h("span", { class: "muted small" }, t("{n} 次请求，{m} 词元", { n: count(e.asked), m: short(e.input + e.output) }))]);
+      const table = (rows) => h("ul", { class: "disk spent" }, rows.map(each), line("strong", t("合计"), costWords(sumOf(rows)) || "—"));
+      fill(
+        box,
+        h("h3", null, t("花费")),
+        h("label", { class: "check" }, on, h("span", null, t("算每次回答花了多少"), h("span", { class: "muted small" }, t("在线的按价目表算，跑在你自己机器上的算省了多少。只存在这台电脑上，不发给模型，也不发给别人。")))),
+        config.settings.money && [
+          month.length ? [h("h4", null, t("这个月")), table(month)] : h("p", { class: "muted small" }, t("这个月还没有问过。")),
+          earlier.length > 0 && h("details", null, h("summary", null, t("以前的月份")), earlier.map((m) => [h("h4", null, m), table(spending.of(spending.months[m]))])),
+          h("p", { class: "muted small" }, t("以服务商的账单为准；有免费额度或套餐时实际会更少。以前的不重算，按当时的价格留着。")),
+          Object.keys(spending.months).length > 0 && sureButton(t("清零…"), { text: t("把这些合计都清掉？"), yes: t("清掉"), no: t("取消") }, async () => (await spending.clear(), draw())),
+          h("label", { class: "line" }, h("span", null, t("本机的模型，和谁比")), h("select", { class: "field wide", onchange: (e) => config.set({ reference: e.target.value }) }, REFERENCES.filter(([id]) => prices.named(id)).map(([id, name]) => h("option", { value: id, selected: config.settings.reference === id }, name)))),
+          h("h4", null, t("价目表")),
+          h("div", { class: "line" }, h("span", null, t("来自 models.dev，{date}，{n} 个型号", { date: list.date, n: count(prices.count(list)) })), this.syncer(draw)),
+          this.synced && h("p", { class: "note", role: "status" }, this.synced),
+          h("p", { class: "muted small" }, t("点「同步…」才联网，别的时候都不去取。只取一份公开的价目表，不带你的任何内容；对方看得到你的 IP。")),
+          prices.fetched && h("button", { type: "button", class: "ghost", onclick: async () => (await prices.restore(), (this.synced = t("换回了插件自带的那份。")), draw()) }, t("换回自带的那份")),
+        ],
+      );
+    };
+    draw();
+    return box;
+  }
+
+  /** The button that fetches the price list; stops it while it runs. */
+  syncer(draw) {
+    if (this.syncing) return h("button", { type: "button", class: "ghost", onclick: () => this.syncing.abort() }, t("停下"));
+    return h("button", {
+      type: "button",
+      class: "ghost",
+      onclick: async () => {
+        const stop = (this.syncing = new AbortController());
+        this.synced = t("在取…");
+        draw();
+        try {
+          const d = await prices.sync({ signal: stop.signal });
+          this.synced = d.changed || d.added || d.gone ? t("取好了：{a} 个型号的价变了，新增 {b} 个，少了 {c} 个。", { a: count(d.changed), b: count(d.added), c: count(d.gone) }) : t("取好了，和原来的一样。");
+        } catch (e) {
+          const p = netProblem(e);
+          if (stop.signal.aborted) this.synced = t("停下了，还用原来那份。");
+          else if (p.kind === "address_missing") this.synced = [h("p", null, t("models.dev 的地址还没有勾上。勾好回来再点一次。")), h("button", { type: "button", class: "ghost", onclick: () => this.fill("endpoints", "prices") }, t("去勾上…"))];
+          else this.synced = t("没有取成，还用原来那份：{why}", { why: p.kind === "bad_answer" ? t("取回来的不是认得的价目表") : { unreachable: t("连不上 models.dev"), timeout: t("等得太久"), permission: t("插件现在不能联网") }[p.kind] ?? (p.detail || String(e?.message ?? e)) });
+        } finally {
+          this.syncing = null;
+          draw();
+        }
+      },
+    }, t("同步…"));
+  }
+
+  /** The user's own price for the model, and whether a local address really is their machine. */
+  async priceOf(by) {
+    const place = await goesTo(by, this.facts);
+    if (!config.settings.money || !place?.host || place.cloud === undefined) return null;
+    const local = ["loopback", "lan"].includes(place.reach) && !place.cloud;
+    const again = async () => (this.on.changed(), await this.optionsOf());
+    const mine = h("input", { type: "checkbox", checked: config.settings.mine.includes(place.host), onchange: async () => (await config.set({ mine: [...config.settings.mine.filter((x) => x !== place.host), ...(mine.checked ? [place.host] : [])] }), await again()) });
+    const asks = local && by.service === "openai" && h("label", { class: "check" }, mine, h("span", null, t("这个地址上的模型就跑在那台机器上"), h("span", { class: "muted small" }, t("勾上就算省了多少钱。它要是把问题转给在线的服务，就别勾：插件看不出来。"))));
+    if (runsOn(by, place) === "own") return asks || null;
+    const key = `${place.host} ${by.model}`;
+    const own = config.settings.prices[key];
+    const known = prices.of(place.host, by.model);
+    const NAMES = [t("输入"), t("输出"), t("从缓存读"), t("写进缓存")];
+    const listed = !own && known?.row;
+    const boxes = NAMES.map((name, i) => h("label", { class: "line" }, h("span", null, name), h("input", { class: "field short", type: "number", min: 0, max: 10000, step: "any", "aria-label": name, value: own?.[i] ?? "", placeholder: listed?.[i] != null ? String(listed[i]) : i > 1 ? t("和输入一样") : "" })));
+    const save = async () => {
+      const four = boxes.map((b) => b.querySelector("input").value).map((v) => (v === "" || !(Number(v) >= 0) ? null : Math.min(10_000, Number(v))));
+      const { [key]: _, ...rest } = config.settings.prices;
+      // (input and output at least, or it is no price)
+      if (four.every((n) => n === null)) await config.set({ prices: rest });
+      else if (four[0] === null || four[1] === null) return;
+      else await config.set({ prices: { ...rest, [key]: four } });
+      await again();
+    };
+    for (const b of boxes) b.querySelector("input").addEventListener("change", save);
+    return [asks, h("details", { open: !known }, h("summary", null, t("价格（每百万词元，美元）")), h("p", { class: "muted small" }, own ? t("按你填的算。都清空就用价目表的。") : known ? t("按 {date} 的价目表。填了就用你的。", { date: known.date }) : t("价目表里没有这个地址上的这个型号，不猜。知道的话可以自己填。")), boxes)];
   }
 
   data() {

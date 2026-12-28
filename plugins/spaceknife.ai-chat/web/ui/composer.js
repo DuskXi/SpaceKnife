@@ -94,15 +94,15 @@ export class Composer {
     );
   }
 
-  /** `s`: `{ busy, model, used: { tokens, limit, exact }, notices: [{ text, actions: [[label, run]] }] }` */
+  /** `s`: `{ busy, model, used: { tokens, limit, exact }, cost, notices: [{ text, actions: [[label, run]] }] }` */
   state(s) {
     this.busy = s.busy;
     fill(this.model, h("span", { class: "name" }, s.model || t("选模型")), icon("down", 12));
     fill(this.go, s.busy ? h("button", { type: "button", class: "send stop", title: t("停下（Esc）"), "aria-label": t("停下"), onclick: () => this.on.stop() }, icon("stop")) : h("button", { type: "button", class: "send", title: t("发送（Enter）"), "aria-label": t("发送"), onclick: () => this.send() }, icon("send")));
     const { used } = s;
     const part = used ? Math.min(1, used.tokens / used.limit) : 0;
-    const words = used && `${used.exact ? "" : "≈"}${short(used.tokens)} / ${short(used.limit)}`;
-    const meaning = used && (used.exact ? t("模型这次看了和写了多少，一共能装多少（词元）") : t("估计的用量，一共能装多少（词元）"));
+    const words = used && [`${used.exact ? "" : "≈"}${short(used.tokens)} / ${short(used.limit)}`, s.cost].filter(Boolean).join(" · ");
+    const meaning = used && (used.exact ? t("模型这次看了和写了多少，一共能装多少（词元）") : t("估计的用量，一共能装多少（词元）")) + (s.cost ? `\n${t("后面是这个对话到现在的花费，连同重新回答过的和压缩。")}` : "");
     fill(this.meter, used?.tokens > 0 && h("span", { class: `gauge ${part >= NEARLY ? "full" : ""}`, tabindex: "0", role: "img", title: meaning, "aria-label": `${meaning}${t("：")}${words}` }, h("span", { class: "num" }, words), ring(part)));
     const all = [...s.notices];
     if (!s.busy && part >= NEARLY) all.push({ text: t("这个对话快装满了（{n}%）。压缩后，发给模型的是一份摘要，原来的内容你还看得到。", { n: Math.round(part * 100) }), actions: [[t("压缩"), () => this.on.summarise()]] });

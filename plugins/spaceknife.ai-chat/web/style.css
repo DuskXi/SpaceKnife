@@ -185,6 +185,8 @@ pre { margin: 0; padding: 8px; overflow: auto; border-radius: var(--radius); bac
 /* the numbers are read when one points at the ring, or when it is getting full */
 .num { max-width: 0; overflow: hidden; opacity: 0; white-space: nowrap; font-size: 11px; color: var(--muted); transition: max-width 0.16s, opacity 0.16s, margin 0.16s; }
 .gauge:hover .num, .gauge:focus-visible .num, .gauge.full .num { max-width: 120px; margin-right: 6px; opacity: 1; }
+.gauge:hover .num, .gauge:focus-visible .num { max-width: 220px; }
+.cost { cursor: help; }
 .gauge.full .num { color: var(--warning); }
 .ring { flex: none; }
 .ring .track { stroke: var(--active); }
@@ -219,6 +221,8 @@ pre { margin: 0; padding: 8px; overflow: auto; border-radius: var(--radius); bac
 .page h3 { font-size: 13px; overflow-wrap: anywhere; }
 .page h4 { font-size: 12px; color: var(--soft); }
 .head, .line { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.line > button { flex: none; white-space: nowrap; }
+.line > .field.wide { flex: none; width: 176px; }
 .line > :nth-child(2):not(:last-child) { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .choice, .check { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
 .choice { padding: 6px 8px; border-radius: var(--radius); }
@@ -239,6 +243,10 @@ pre { margin: 0; padding: 8px; overflow: auto; border-radius: var(--radius); bac
 .loaded .strong { overflow-wrap: anywhere; }
 .disk li { display: flex; gap: 10px; padding: 2px 0; }
 .disk .mono { flex: none; width: 64px; text-align: end; }
+.spent li { justify-content: space-between; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.spent li:last-child { border-bottom: 0; }
+.spent .of, .spent .value { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.spent .value { flex: none; text-align: end; }
 .disk code { user-select: all; overflow-wrap: anywhere; }
 .page details > summary { color: var(--accent); }
 .checks { display: flex; flex-direction: column; gap: 4px; }

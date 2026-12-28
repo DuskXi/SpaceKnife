@@ -57,6 +57,19 @@ export const SCENES = {
   "图-能清理的": { scan, store: kept(charts([["哪些能清？", ranking, "最大的一块是 `engine\\target`，重新编译就有，用 `cargo clean` 清。"]])()), models, sizes: WIDTHS, act: `document.querySelector(".log").scrollTop = 0;` },
   "图-类别和时间": { scan, store: kept(charts([["都是些什么文件？", types, "视频和代码最多。"], ["有多少很久没动过？", age, "三分之一以上一年多没改过。"]])()), models, sizes: [[320, 1000], [400, 1000]] },
   "图-变化": { scan, store: kept(charts([["和上个月比多了什么？", changes, "`Projects` 长得最多，`Downloads` 清掉了一批。"]])()), models, sizes: WIDTHS },
+  "花费-在线": {
+    scan, models, hover: ".gauge", sizes: [[320, 620], [400, 700]],
+    store: kept([user("什么最占地方？", { ...scan, folder: home }), { ...answer(text("最大的是 `Projects`，86.2 GB，其次是 `AppData`。")), cost: { usd: 0.0123, rate: [2, 10, 0.1, 2.5], from: "list", date: "2026-12-28" } }], { spent: { usd: 0.0341 } }),
+  },
+  "花费-本机": {
+    scan, models,
+    store: kept([user("什么最占地方？", { ...scan, folder: home }), { ...answer(text("最大的是 `Projects`，86.2 GB，其次是 `AppData`。")), by: { service: "ollama", model: "qwen3:8b" }, cost: { saved: 0.0031, rate: [0.1, 0.5, 0.01, 0.125], from: "anthropic/claude-haiku-5-5", date: "2026-12-28" } }], { spent: { saved: 0.0031 } }),
+  },
+  "花费-设置": {
+    scan, models, sizes: [[320, 1000], [400, 1000]],
+    store: { ...kept(talk()), spent: { "2026-12": { "api.anthropic.com claude-sonnet-5-6": { usd: 1.0841, asked: 132, input: 962_000, output: 54_000 }, "api.anthropic.com claude-haiku-5-5": { usd: 0.0834, asked: 187, input: 1_370_000, output: 76_000, least: true }, "127.0.0.1:11434 qwen3:8b": { saved: 0.0712, asked: 41, input: 512_000, output: 21_000 }, "api.example.com some-model": { asked: 3, input: 21_000, output: 900 } }, "2026-11": { "127.0.0.1:11434 qwen3:8b": { saved: 0.02, asked: 9, input: 100_000, output: 5000 } } } },
+    act: `document.querySelector("[aria-label='设置']").click(); await sleep(400); const e = [...document.querySelectorAll("h3")].find((x) => x.textContent === "花费"); e.scrollIntoView();`,
+  },
   切换视图: { scan, store: kept([user("能清理的在图上是哪几块？"), answer(call("v", "show", { path: home, visual: "flame", highlight: ["a", "b", "c"] })), result("v", "show", { shown: false }, { later: true }), answer(text("最大的三块是 `engine\\target`、`npm-cache` 和 `pip\\cache`。"))]), models },
   宽的一页: { scan, store: kept(charts([["空间都用在哪？", share, "`Projects` 和 `AppData` 合起来过半。"]])()), models, sizes: [[1200, 800]] },
   "图-指着一段": { scan, store: kept(charts([["空间都用在哪？", share, "看图。"]])()), models, hover: ".strip > span:nth-child(3)" },

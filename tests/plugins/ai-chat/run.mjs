@@ -697,7 +697,7 @@ const GROUPS = { openai: {
 }, claude: {
   async 逐个同意() {
     const said = (await installByHand(fixed)).replace(/\s+/g, " ");
-    check(["https://api.anthropic.com/", "https://generativelanguage.googleapis.com/", "https://registry.ollama.ai/"].every((x) => said.includes(x)) && JSON.stringify(installByHand.ticks) === "[false,false,false]", `对话框里写死的三个地址各有一个勾，默认都不勾（${JSON.stringify(installByHand.ticks)}）`);
+    check(["https://api.anthropic.com/", "https://generativelanguage.googleapis.com/", "https://registry.ollama.ai/", "https://models.dev/"].every((x) => said.includes(x)) && JSON.stringify(installByHand.ticks) === "[false,false,false,false]", `对话框里写死的四个地址各有一个勾，默认都不勾（${JSON.stringify(installByHand.ticks)}）`);
     await scan();
     await app.backend.call("plugin.show", { id: ID });
     ui = await plugin(app);
@@ -763,6 +763,31 @@ const GROUPS = { openai: {
     }
     const kinds = fake.chats().at(-1).body.messages.flatMap((m) => m.content.map((c) => c.type)).filter((t) => t === "thinking").length;
     check(kinds >= 4, `思考都带回去了（${kinds} 块）`);
+  },
+
+  async 花费和价目表() {
+    // 本机的假服务不在价目表里：不猜，只记词元；用户填了价才算
+    await ui.click("设置");
+    await until(() => ui.has("价目表里没有这个地址上的这个型号，不猜"), "不知道价格");
+    check((await ui.text(".spent")).includes("不知道价格"), "地址不在价目表里：不按型号的名字猜");
+    // 一份和真的差不多大的：真的那几家，加上几百家用不着的
+    const { PRICES } = await import("../../../plugins/spaceknife.ai-chat/web/core/pricelist.js");
+    const listed = (id, [input, output]) => [id, { id, name: id, modalities: { output: ["text"] }, cost: { input: input + 1, output } }];
+    fake.prices = Object.fromEntries(Object.entries(PRICES.models).map(([k, l]) => [k, { models: Object.fromEntries(Object.entries(l).map(([id, r]) => listed(id, r))) }]));
+    for (let i = 0; i < 300; i++) fake.prices[`other-${i}`] = { models: Object.fromEntries(Array.from({ length: 40 }, (_, k) => [`m${k}`, { id: `m${k}`, description: "用不着的一段说明".repeat(24), cost: { input: 1, output: 1 } }])) };
+    const bytes = Buffer.byteLength(JSON.stringify(fake.prices));
+    const asked = () => fake.requests.filter((r) => r.path === "/api.json").length;
+    await endpoint("prices");
+    await sleep(600);
+    check(asked() === 0, "填好地址、开着设置页：都不自己去取价目表");
+    const t = Date.now();
+    await ui.click("同步…");
+    await until(() => ui.has("取好了："), "取价目表", 30);
+    check(asked() === 1 && (await ui.has("890 个型号的价变了")), `点了才取，一次取完（${(bytes / 1e6).toFixed(1)} MB，${Date.now() - t} 毫秒）`);
+    const kept = await ui.eval(`(async () => JSON.stringify(await sk.store.get("prices")).length)()`);
+    check(kept > 10_000 && kept < 100_000, `存下来的只有挑过的（${Math.round(kept / 1024)} KB）`);
+    await ui.shot("22c-花费");
+    await ui.click("回到对话");
   },
 
   async 用Gemini() {

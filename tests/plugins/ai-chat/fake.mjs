@@ -85,6 +85,7 @@ export async function startFake(answer, { models = [{ name: "fake:tools", size: 
       });
     }
     if (path === "/v1beta/openai/models") return json(200, { object: "list", data: ["gemini-test", "gemini-embedding-1", "imagen-9"].map((id) => ({ id: `models/${id}`, object: "model", owned_by: "google" })) });
+    if (path === "/api.json") return fake.prices ? json(200, fake.prices) : json(200, "<html>");
     const library = /^\/v2\/([^/]+)\/([^/]+)\/manifests\/([^/]+)$/.exec(path);
     if (library) return library[2] === "nothing" ? json(404, { errors: [{ code: "MANIFEST_UNKNOWN", message: "manifest unknown" }] }) : json(200, { schemaVersion: 2, config: { size: 487 }, layers: [{ size: 5e9 }, { size: 1723 }] });
     if (path === "/v1/models") return json(200, { object: "list", data: models.map((m) => ({ id: m.name, object: "model", created: 1, owned_by: "fake", context_length: context })) });
@@ -143,7 +144,7 @@ export async function startFake(answer, { models = [{ name: "fake:tools", size: 
       const block = (content_block) => send({ type: "content_block_start", index: ++index, content_block });
       const delta = (d) => send({ type: "content_block_delta", index, delta: d });
       const end = () => send({ type: "content_block_stop", index });
-      send({ type: "message_start", message: { id: "msg_1", type: "message", role: "assistant", model: body.model, content: [], stop_reason: null, usage: { input_tokens: 40, cache_creation_input_tokens: 60, cache_read_input_tokens: usage.input - 100, output_tokens: 1 } } });
+      send({ type: "message_start", message: { id: "msg_1", type: "message", role: "assistant", model: body.model, content: [], stop_reason: null, usage: { input_tokens: 40, cache_creation_input_tokens: 60, cache_read_input_tokens: usage.input - 100, cache_creation: { ephemeral_5m_input_tokens: 60 - (usage.hour ?? 0), ephemeral_1h_input_tokens: usage.hour ?? 0 }, output_tokens: 1 } } });
       send({ type: "ping" });
       if (body.thinking?.type === "adaptive") {
         block({ type: "thinking", thinking: "", signature: "" });
@@ -192,7 +193,7 @@ export async function startFake(answer, { models = [{ name: "fake:tools", size: 
         for (const p of args) send({ tool_calls: [{ index, function: { arguments: p } }] });
       });
       send({}, a.length ? "length" : a.calls?.length ? "tool_calls" : "stop");
-      if (body.stream_options?.include_usage) r.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: usage.input, completion_tokens: usage.output } })}\n\n`);
+      if (body.stream_options?.include_usage) r.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: usage.input, completion_tokens: usage.output, ...usage.more } })}\n\n`);
       finished = true;
       return r.end("data: [DONE]\n\n");
     }

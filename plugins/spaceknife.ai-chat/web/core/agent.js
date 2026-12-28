@@ -4,6 +4,7 @@
 
 import { CHART, chartTool, collect, hasTable, Pick, toModel } from "./charts.js";
 import { config } from "./config.js";
+import { costOf as moneyOf, spending, sumOf } from "./money.js";
 import { costOf, measure, reserve, sent, toSummarise } from "./context.js";
 import { netProblem, Problem } from "./errors.js";
 import { fit } from "./fit.js";
@@ -58,9 +59,10 @@ export async function run(chat, { signal, changed, confirm, mayGo = () => true }
     const question = chat.messages.findLast((m) => m.role === "user");
     const pick = new Pick(question?.text);
     let first = true;
+    let place = null;
     const leave = async () => {
       await ready(by);
-      const place = await goesTo(by, facts);
+      place = await goesTo(by, facts);
       if ((first || place?.id !== chat.to) && !mayGo(place, first)) throw new Problem("moved", "", { place });
       first = false;
       answer.to = chat.to = place?.id;
@@ -83,12 +85,18 @@ export async function run(chat, { signal, changed, confirm, mayGo = () => true }
       const cost = measure({ system, tools, messages }, learned.ratio);
       if (cost.all + reserve(limit) > limit) throw new Problem(toSummarise(chat, 1) ? "full" : "too_small", "", { used: cost.all, limit });
 
+      let gone = false; // whether the request went out
+      const before = chat.used?.exact ? chat.used.tokens : 0;
       try {
         await patiently(answer, signal, changed, async () => {
           await leave(); // each time: it may have waited for a busy service
+          gone = true;
           await service.chat({ endpoint: service.endpoint, model: by.model, system, messages, tools, options, facts, context: ask, answer, quirks: learned.quirks, signal, changed: () => changed(answer) });
         });
+        pay(chat, answer, { by, place, before });
       } catch (e) {
+        // what came until it was stopped, or broke off, is paid for as well; what it refused is not
+        if (gone && (signal?.aborted || answer.parts.length)) pay(chat, answer, { by, place, before, part: true });
         if (e.kind !== "no_tools" || !tools.length) throw e;
         // it said so itself: from now on the program collects first
         learned.tools = false;
@@ -154,6 +162,17 @@ export async function run(chat, { signal, changed, confirm, mayGo = () => true }
     }
     changed(answer);
   }
+}
+
+/** Books what a request cost: with the answer, the conversation (also when the answer is asked for anew
+ *  later) and the month. */
+export function pay(chat, answer, { by, place, before, part = answer.stop === "cut" }) {
+  const cost = moneyOf({ by, place, usage: answer.usage, before, part });
+  if (cost) {
+    answer.cost = cost;
+    if (chat) chat.spent = sumOf([chat.spent, cost]);
+  }
+  spending.add({ by, place, usage: answer.usage, cost });
 }
 
 /** Waits and asks once more when the service is busy, if nothing has come yet. */
@@ -263,7 +282,13 @@ export async function summarise(chat, { signal, changed, mayGo = () => true }) {
   if (!part) throw new Problem("nothing");
   const answer = answerMessage(by);
   const messages = [{ id: newId(), role: "user", at: Date.now(), text: part.text }];
-  await service.chat({ endpoint: service.endpoint, model: by.model, system: SUMMARY, messages, tools: [], options: config.options(by), facts, context: ask, answer, quirks: learned.quirks, signal, changed: () => changed?.(answer) });
+  try {
+    await service.chat({ endpoint: service.endpoint, model: by.model, system: SUMMARY, messages, tools: [], options: config.options(by), facts, context: ask, answer, quirks: learned.quirks, signal, changed: () => changed?.(answer) });
+    pay(chat, answer, { by, place, before: 0 });
+  } catch (e) {
+    if (signal?.aborted || answer.parts.length) pay(chat, answer, { by, place, before: 0, part: true });
+    throw e;
+  }
   const text = textOf(answer).trim();
   if (!text || answer.stop !== "end") throw new Problem("bad_answer", "");
   chat.summary = { text, upTo: part.upTo, at: Date.now(), skipped: part.skipped };

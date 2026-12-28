@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { after, beforeEach, test } from "node:test";
 
 import { startFake } from "./fake.mjs";
+import { costOf as gatewayCost } from "./gateway.mjs";
 import { makeHost, SkError } from "./host.mjs";
 
 const PLUGIN = join(import.meta.dirname, "../../../plugins/spaceknife.ai-chat");
@@ -31,6 +32,11 @@ const { chats } = await core("chats.js");
 const { run, summarise, ROUNDS } = await core("agent.js");
 const { chartsOf: charts_of, forget, list, listed, SERVICES } = await core("services.js");
 const charts = await core("charts.js");
+const money = await core("money.js");
+const { spending } = money;
+const priceTools = await core("prices.js");
+const { prices } = priceTools;
+const { PRICES } = await core("pricelist.js");
 const { asText } = await core("exports.js");
 const { en } = await core("en.js");
 
@@ -671,6 +677,194 @@ test("谁来画：在线的和自己机器上的大模型自己定，小的由�
   assert.equal(who("claude", { tools: false }, 1e6, at("public")), "auto");
 });
 
+// ------------------------------------------------------------------ 花了多少，省了多少
+
+const near = (a, b, what) => assert.ok(Math.abs(a - b) < 1e-9, `${what ?? ""} ${a} ≠ ${b}`);
+const online = (host) => ({ host, reach: "public" });
+
+test("算一次请求的钱：缓存读写分开，超过长度整次按贵的那档，一小时的缓存是两倍", () => {
+  const haiku = prices.named("anthropic/claude-haiku-5-5").row;
+  assert.deepEqual(haiku, [0.1, 0.5, 0.01, 0.125, [100_000, 0.5, 2.5, 0.05, 0.625]]);
+  const of = (usage) => money.dollarsOf(haiku, usage).usd * 1e6;
+  near(of({ input: 1000, output: 100, cached: 700, written: 200 }), 100 * 0.1 + 700 * 0.01 + 200 * 0.125 + 100 * 0.5);
+  near(of({ input: 1000, output: 0, cached: 0, written: 200, hour: 150 }), 800 * 0.1 + 50 * 0.125 + 150 * 0.2);
+  near(of({ input: 100_000, output: 10 }), 100_000 * 0.1 + 5);
+  near(of({ input: 100_001, output: 10, cached: 100_000 }), 1 * 0.5 + 100_000 * 0.05 + 25); // 按这一次请求多长，不看对话
+  // 没有单独的价：按输入算；报的数对不上也不会变成负的
+  near(money.dollarsOf([2, 10, null, null], { input: 100, output: 0, cached: 50, written: 80 }).usd * 1e6, 200);
+  // 和转发口（另写的一份）算的一样
+  for (const u of [{ input_tokens: 40, cache_read_input_tokens: 90_000, cache_creation_input_tokens: 700, output_tokens: 300 }, { input_tokens: 5, cache_read_input_tokens: 120_000, cache_creation_input_tokens: 9, output_tokens: 1 }])
+    for (const m of ["claude-haiku-5-5", "claude-sonnet-5-6"]) near(money.dollarsOf(prices.named(`anthropic/${m}`).row, { input: u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens, cached: u.cache_read_input_tokens, written: u.cache_creation_input_tokens, output: u.output_tokens }).usd, gatewayCost(m, u), m);
+});
+
+test("每一家的用量格式：算出来的钱对", async () => {
+  await config.set({ money: true });
+  const run1 = async (service, model, host1, usage) => {
+    host.places[service] = online(host1);
+    await use(service, model);
+    fake.answer = () => ({ text: "好", usage });
+    return (await go(talk())).cost;
+  };
+  // Claude：input 不含缓存；input 1200、写进 60（其中 10 存一小时）、读 1100
+  let c = await run1("claude", "claude-sonnet-5-6", "api.anthropic.com", { input: 1200, output: 50, hour: 10 });
+  near(c.usd * 1e6, 40 * 2 + 1100 * 0.1 + 50 * 2.5 + 10 * 4 + 50 * 10);
+  assert.deepEqual([c.from, c.date, c.rate], ["list", prices.list.date, [2, 10, 0.1, 2.5]]);
+  // OpenAI：prompt_tokens 含缓存，新型号单独报写进缓存的
+  c = await run1("openai", "gpt-5.6-luna", "api.openai.com", { input: 1000, output: 100, more: { total_tokens: 1100, prompt_tokens_details: { cached_tokens: 600, cache_write_tokens: 300 }, completion_tokens_details: { reasoning_tokens: 80 } } });
+  near(c.usd * 1e6, 100 * 0.2 + 600 * 0.02 + 300 * 0.25 + 100 * 1.2);
+  // DeepSeek：缓存命中是另一个字段
+  const ds = prices.of("api.deepseek.com", Object.keys(prices.list.models.deepseek)[0]).row;
+  c = await run1("openai", Object.keys(prices.list.models.deepseek)[0], "api.deepseek.com", { input: 1000, output: 100, more: { total_tokens: 1100, prompt_cache_hit_tokens: 900 } });
+  near(c.usd * 1e6, 100 * ds[0] + 900 * ds[2] + 100 * ds[1]);
+  // Gemini：输出里不含想的过程，总数里有；型号名前面带 models/
+  c = await run1("gemini", "models/gemini-3.1-flash-lite", "generativelanguage.googleapis.com", { input: 1000, output: 100, more: { total_tokens: 1500 } });
+  near(c.usd * 1e6, 1000 * 0.25 + 500 * 1.5);
+  // OpenRouter 自己报实际花了多少；别家报的不信
+  c = await run1("openai", "anthropic/claude-haiku-5.5", "openrouter.ai", { input: 1000, output: 100, more: { cost: 0.0123 } });
+  assert.deepEqual([c.usd, c.from], [0.0123, "service"]);
+  c = await run1("openai", "gpt-5.6-luna", "api.openai.com", { input: 1000, output: 0, more: { cost: 99 } });
+  near(c.usd * 1e6, 200);
+  // 同名的型号在别的地址上：不猜
+  assert.equal(await run1("openai", "gpt-5.6-luna", "api.example.com", { input: 1000, output: 100 }), undefined);
+  assert.equal(await run1("openai", "gpt-5.6-luna", "api.openai.com:8443", { input: 1000, output: 100 }), undefined);
+  // 自己填了就按自己的，价目表里有也一样
+  await config.set({ prices: { "api.example.com gpt-5.6-luna": [1, 2, null, null], "api.openai.com gpt-5.6-luna": [3, 0, 0, 0] } });
+  c = await run1("openai", "gpt-5.6-luna", "api.example.com", { input: 1000, output: 100 });
+  assert.deepEqual([c.usd * 1e6, c.from, c.date], [1200, "own", undefined]);
+  c = await run1("openai", "gpt-5.6-luna", "api.openai.com", { input: 1000, output: 100 });
+  near(c.usd * 1e6, 3000);
+});
+
+test("跑在自己机器上的算省了多少，往少里算；分不清的不算", async () => {
+  await use("ollama");
+  const chat = talk();
+  fake.answer = ({ turn }) => (turn ? { text: "好", usage: { input: 3000, output: 100 } } : { calls: [{ name: "describe", args: { scan_id: "s1" } }], usage: { input: 2000, output: 50 } });
+  await go(chat);
+  const [a, b] = chat.messages.filter((m) => m.role === "assistant").map((m) => m.cost);
+  assert.deepEqual([a.usd, a.from, a.date], [undefined, "anthropic/claude-haiku-5-5", prices.list.date]);
+  near(a.saved * 1e6, 2000 * 0.1 + 50 * 0.5);
+  near(b.saved * 1e6, 950 * 0.1 + 2050 * 0.01 + 100 * 0.5); // 上一次发过的 2050 按缓存价
+  near(chat.spent.saved, a.saved + b.saved);
+  // 换一个比的
+  await config.set({ reference: "anthropic/claude-sonnet-5-6" });
+  fake.answer = () => ({ text: "好", usage: { input: 1000, output: 0 } });
+  near((await go(talk())).cost.saved * 1e6, 2000);
+  // Ollama 转给云端的型号
+  const place = { host: "127.0.0.1:11434", reach: "loopback" };
+  assert.equal(money.runsOn({ service: "ollama" }, { ...place, cloud: true }), "online");
+  // 本机的 OpenAI 兼容地址可能是反代：用户说了才算
+  assert.equal(money.runsOn({ service: "openai" }, place), "");
+  await use("openai");
+  assert.equal((await go(talk())).cost, undefined);
+  await config.set({ mine: [new URL(host.at.openai).host] });
+  assert.ok((await go(talk())).cost.saved > 0);
+});
+
+test("停在半路、断开、没报用量：写「至少」；被拒绝的不算钱", async () => {
+  host.places.claude = online("api.anthropic.com");
+  await use("claude", "claude-sonnet-5-6");
+  fake.answer = () => ({ text: "说", endless: true, usage: { input: 1200, output: 40 } });
+  const stop = new AbortController();
+  setTimeout(() => stop.abort(), 200);
+  const chat = talk();
+  let last = await go(chat, { signal: stop.signal });
+  assert.equal(last.cost.least, true);
+  near(last.cost.usd * 1e6, 40 * 2 + 1100 * 0.1 + 60 * 2.5 + 1 * 10); // 一开头报的那些
+  assert.match(money.costWords(last.cost), /^至少 \$0\.000|花费没有报全/);
+  assert.equal(chat.spent.least, true);
+  fake.answer = () => ({ error: { status: 401, body: { type: "error", error: { type: "authentication_error", message: "x" } } } });
+  assert.equal((await go(talk())).cost, undefined);
+  host.places.openai = online("api.openai.com");
+  await use("openai", "gpt-5.6-luna");
+  fake.answer = () => ({ text: "说", endless: true });
+  const again = new AbortController();
+  setTimeout(() => again.abort(), 200);
+  last = await go(talk(), { signal: again.signal });
+  assert.equal(money.costWords(last.cost), "花费没有报全");
+});
+
+test("对话的合计连重新回答和压缩；按月合计，能清零；关掉就都不算", async () => {
+  await spending.clear();
+  host.places.claude = online("api.anthropic.com");
+  await use("claude", "claude-sonnet-5-6");
+  fake.answer = () => ({ text: "好", usage: { input: 10_000, output: 1000 } });
+  const each = (40 * 2 + 9900 * 0.1 + 60 * 2.5 + 1000 * 10) / 1e6;
+  const chat = talk();
+  await go(chat);
+  chat.messages.splice(1);
+  await go(chat); // 重新回答：前一次的钱也花了
+  await summarise(chat, {});
+  near(chat.spent.usd, 3 * each);
+  const [row] = spending.of(spending.months[spending.now()]);
+  assert.deepEqual([row.host, row.model, row.asked, row.input, row.output], ["api.anthropic.com", "claude-sonnet-5-6", 3, 30_000, 3000]);
+  near(row.usd, 3 * each);
+  await chats.save(Object.assign(chat, { id: "c9", created: 1 }));
+  near((await chats.open("c9")).spent.usd, 3 * each);
+  await spending.load(); // 存下来了
+  near(spending.of(spending.months[spending.now()])[0].usd, 3 * each);
+  // 不进给模型的内容
+  chat.messages.push(userMessage("再问"));
+  await go(chat);
+  assert.doesNotMatch(JSON.stringify(fake.chats().at(-1).body), /"usd"|"cost"|"rate"|spent/);
+  await config.set({ money: false });
+  const before = JSON.stringify(spending.months);
+  assert.equal((await go(talk())).cost, undefined);
+  assert.equal(JSON.stringify(spending.months), before);
+  await config.set({ money: true });
+  await spending.clear();
+  assert.equal(host.store.get("spent"), undefined);
+});
+
+test("金额怎么写：不写 $0.00", () => {
+  const w = (c) => money.costWords(c);
+  assert.deepEqual([0.0001, 0.0006, 0.0123, 0.9996, 1.5].map((usd) => w({ usd })), ["不到 $0.001", "约 $0.001", "约 $0.012", "约 $1.000", "约 $1.50"]);
+  assert.deepEqual([w({ saved: 0.0001 }), w({ saved: 0.0034 }), w({ usd: 0.02, saved: 0.01, least: true }), w(null), w({ usd: 0, least: true })], ["约省不到 $0.001（估计）", "约省 $0.003（估计）", "至少 $0.020 · 约省 $0.010（估计）", "", "花费没有报全"]);
+});
+
+const LISTED = (cost, more = {}) => ({ id: "m", modalities: { output: ["text"] }, cost, ...more });
+const listAll = (models = {}) => ({ anthropic: { models: { a: LISTED({ input: 1, output: 2 }) } }, google: { models: { a: LISTED({ input: 1, output: 2 }) } }, openai: { models: { a: LISTED({ input: 1, output: 2 }), ...models } }, evil: { models: { a: LISTED({ input: 1, output: 2 }) } } });
+
+test("同步来的价目表：只收认得的，坏的数不收，不对就照用原来的", async () => {
+  await prices.restore();
+  const odd = {
+    b: LISTED({ input: 3, output: 4, cache_read: -1, cache_write: "5", tiers: [{ input: 6, output: 8, tier: { type: "context", size: 1000 } }, { input: 1e9, output: 1, tier: { type: "context", size: 5 } }, { input: 1, output: 1, tier: { type: "other", size: 5 } }] }, { id: "good" }),
+    c: LISTED({ input: 1e6, output: 1 }, { id: "dear" }),
+    d: LISTED({ input: 1 }, { id: "half" }),
+    e: LISTED({ input: 0, output: 0 }, { id: "free" }),
+    f: LISTED({ input: 1, output: 1 }, { id: "<img src=x onerror=alert(1)>" }),
+    g: LISTED({ input: 1, output: 1 }, { id: "x".repeat(300) }),
+    h: LISTED({ input: 1, output: 1 }, { id: "__proto__" }),
+    i: LISTED({ input: 1, output: 1 }, { id: "picture", modalities: { output: ["image"] } }),
+    j: null,
+  };
+  const got = priceTools.chosen(listAll(odd));
+  assert.deepEqual(got.openai.good, [3, 4, null, null, [1000, 6, 8, null, null]]);
+  assert.deepEqual(Object.keys(got.openai).sort(), ["__proto__", "good", "m"]);
+  assert.ok(!Object.hasOwn(got, "evil") && {}.input === undefined);
+  assert.deepEqual(got.deepseek, {}); // 少一家不要紧
+  for (const bad of [null, [], "x", {}, { ...listAll(), openai: { models: {} } }]) assert.throws(() => priceTools.chosen(bad));
+
+  // 没点就不取；点了只有一次 GET；坏的不收
+  assert.equal(fake.requests.length, 0);
+  host.at.prices = `${host.at.claude}`;
+  await assert.rejects(prices.sync(), { kind: "bad_answer" });
+  assert.equal(prices.fetched, null);
+  fake.prices = listAll(odd);
+  const d = await prices.sync();
+  assert.deepEqual(fake.requests.map((r) => [r.method, r.path, r.body]), [["GET", "/api.json", null], ["GET", "/api.json", null]]);
+  assert.ok(d.gone > 800 && d.added > 0);
+  // 用日期新的那份；存下的也只有挑过的
+  assert.equal(prices.list.date, prices.fetched.date === PRICES.date ? PRICES.date : prices.fetched.date);
+  assert.ok(!JSON.stringify(host.store.get("prices")).includes("evil"));
+  prices.fetched.date = "2099-01-01";
+  assert.deepEqual(prices.of("api.openai.com", "good").row[0], 3);
+  assert.equal(prices.of("api.openai.com", "toString"), null);
+  prices.fetched.date = "2020-01-01"; // 插件更新带来更新的一份
+  assert.equal(prices.of("api.openai.com", "good"), null);
+  await prices.restore();
+  assert.equal(host.store.get("prices"), undefined);
+});
+
 // ------------------------------------------------------------------ 切换用户的视图，和程序里的「不扫」
 
 const err = (code, message) => new SkError(code, message);
@@ -1112,11 +1306,11 @@ test("界面的每句话都有英文，占位符对得上，没有多余的", ()
 test("清单里的地址和密钥就是代码用的那些", () => {
   const toml = readFileSync(join(PLUGIN, "plugin.toml"), "utf8");
   const ids = (table) => [...toml.matchAll(new RegExp(`\\[\\[${table}\\]\\]\\s+id = "([^"]+)"`, "g"))].map((m) => m[1]);
-  assert.deepEqual(ids("endpoints").sort(), [...Object.values(SERVICES).map((s) => s.endpoint), "ollama-library"].sort());
+  assert.deepEqual(ids("endpoints").sort(), [...Object.values(SERVICES).map((s) => s.endpoint), "ollama-library", "prices"].sort());
   assert.deepEqual(ids("secrets").sort(), Object.values(SERVICES).map((s) => s.secret).sort());
   // 写死的地址都不默认勾上，由用户自己勾要用的那一家
   const fixed = toml.split("[[").filter((x) => x.startsWith("endpoints]]") && /^url = /m.test(x));
-  assert.equal(fixed.length, 3);
+  assert.equal(fixed.length, 4);
   assert.ok(fixed.every((x) => /^optional = true$/m.test(x)));
   // 最低支持的系统是 macOS 14，它最早的网页组件（Safari 17.0）没有这些；Chromium 里测不出来
   const later = /AbortSignal\.any|Promise\.(withResolvers|try)|(Object|Map)\.groupBy|RegExp\.escape|URL\.parse|Iterator\.from|\.(keys|values|entries)\(\)\.(map|filter|toArray|some|find|every|reduce|take|drop|flatMap)\(/;

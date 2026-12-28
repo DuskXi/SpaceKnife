@@ -54,6 +54,8 @@ export function standIn(root) {
   };
   globalThis.sk = {
     ...real,
+    // 插件连的是本机的转发口；算钱要看主机名，这里说出真正去的地方
+    endpoints: { ...real.endpoints, get: async (id) => (id === "claude" ? { host: "api.anthropic.com", reach: "public" } : real.endpoints.get(id)) },
     tools: {
       async list() {
         const all = await real.tools.list();

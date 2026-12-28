@@ -15,6 +15,13 @@ export function samePath(written, known) {
   return f(written) === f(known);
 }
 
+/** Whether a path as someone wrote it lies in the program's folder `known`. */
+export function within(written, known) {
+  const win = /^[A-Za-z]:|\\/.test(known);
+  const f = (p) => `${(win ? p.replaceAll("/", "\\").toLowerCase() : p).replace(/[\\/]+$/, "")}${win ? "\\" : "/"}`;
+  return f(written) !== f(known) && f(written).startsWith(f(known));
+}
+
 const plain = (p) => (p.length > 3 ? p.replace(/[\\/]+$/, "") : p);
 
 export class Paths {

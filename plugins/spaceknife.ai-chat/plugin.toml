@@ -41,8 +41,8 @@ i18n.en.why = "To put what could be cleaned up into the Delete basket; by defaul
 
 [[permissions]]
 use = "net"
-why = "把问题和查到的结果发给你选的那一家模型服务。"
-i18n.en.why = "To send your questions and what was looked up to the one model service you choose."
+why = "把问题和查到的结果发给你选的那一家模型服务；你点「同步…」时，取一份公开的价目表。"
+i18n.en.why = "To send your questions and what was looked up to the one model service you choose; and to fetch a public price list when you press “Sync…”."
 
 [[permissions]]
 use = "files.save"
@@ -83,6 +83,14 @@ title = "Ollama 的模型库"
 url = "https://registry.ollama.ai/"
 optional = true
 i18n.en.title = "Ollama library"
+
+# only when the user presses "sync" at the price list: one public file, nothing of theirs goes along
+[[endpoints]]
+id = "prices"
+title = "models.dev 的价目表"
+url = "https://models.dev/"
+optional = true
+i18n.en.title = "Price list of models.dev"
 
 [[secrets]]
 id = "ollama-key"

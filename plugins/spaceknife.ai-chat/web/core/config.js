@@ -8,7 +8,11 @@
 //
 // views: whether the model changes what the user sees in the window: "own" (when it helps), "asked"
 // (when they ask for it) or "never"
-const EMPTY = { service: "", models: {}, options: {}, extra: "", askFirst: true, views: "own" };
+//
+// money: whether costs are worked out and shown; reference: what the savings of local models are measured
+// by (money.js); prices: the user's own, "<host> <model>" → [input, output, cache read, cache write]
+// for a million tokens; mine: local addresses (hosts) of which the user says the model runs there
+const EMPTY = { service: "", models: {}, options: {}, extra: "", askFirst: true, views: "own", money: true, reference: "anthropic/claude-haiku-5-5", prices: {}, mine: [] };
 
 export const config = {
   settings: structuredClone(EMPTY),

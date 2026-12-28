@@ -4,6 +4,7 @@
 import { CHART } from "../core/charts.js";
 import { count, t } from "../core/i18n.js";
 import { callsOf, SHOW, STAGE } from "../core/messages.js";
+import { costReason, costWords, sumOf } from "../core/money.js";
 import { Paths } from "../core/paths.js";
 import { SERVICES } from "../core/services.js";
 import { chartView } from "./chart.js";
@@ -157,7 +158,7 @@ export class Log {
     const from = messages.slice(0, messages.indexOf(last)).findLastIndex((m) => m.role === "user");
     const all = messages.slice(from + 1, messages.indexOf(last) + 1).filter((m) => m.role === "assistant");
     const sum = (k) => all.reduce((n, m) => n + (m.usage?.[k] ?? 0), 0);
-    return { last, output: sum("output"), input: sum("input"), speed: last.usage?.speed ?? null };
+    return { last, output: sum("output"), input: sum("input"), speed: last.usage?.speed ?? null, cost: sumOf(all.map((m) => m.cost)), usage: all };
   }
 
   /** Asks in the conversation whether a call may run; resolves with the answer. */
@@ -255,7 +256,7 @@ class Answer {
   end(turn, latest) {
     const { m, log } = this;
     const busy = latest && log.busy();
-    const key = JSON.stringify([!!turn, latest, busy, m.stop, m.error, m.waiting, m.parts.length > 0, turn?.output]);
+    const key = JSON.stringify([!!turn, latest, busy, m.stop, m.error, m.waiting, m.parts.length > 0, turn?.output, turn?.cost]);
     if (key === this.key) return;
     this.key = key;
     const kids = [];
@@ -270,9 +271,17 @@ class Answer {
     else if (m.stop === "end" && !m.parts.some((p) => p.type === "text" && p.text.trim())) kids.push(h("p", { class: "note" }, t("它没有写出回答。再问一次，或者换一个模型。")));
     if (turn && !busy && m.stop && (turn.output || m.parts.length)) {
       const words = [m.by.model, turn.output ? t("{n} 词元", { n: count(turn.output) }) : null, turn.speed ? t("每秒 {n} 词元", { n: turn.speed < 10 ? turn.speed.toFixed(1) : Math.round(turn.speed) }) : null].filter(Boolean);
-      kids.push(h("div", { class: "end" }, h("span", { class: "muted small" }, words.join(" · ")), latest && !m.error && iconButton("refresh", t("重新回答"), () => log.on.again())));
+      kids.push(h("div", { class: "end" }, h("span", { class: "muted small" }, words.join(" · "), turn.cost && [words.length > 0 && " · ", h("span", { class: "cost", tabindex: "0", title: this.why(turn) }, costWords(turn.cost))]), latest && !m.error && iconButton("refresh", t("重新回答"), () => log.on.again())));
     }
     fill(this.foot, kids);
+  }
+
+  /** What a cost is made of. */
+  why({ usage }) {
+    const sum = (k) => usage.reduce((n, m) => n + (m.usage?.[k] ?? 0), 0);
+    const [input, cached, written, output] = ["input", "cached", "written", "output"].map(sum);
+    const how = new Set(usage.filter((m) => m.cost).map((m) => costReason(m.cost)));
+    return [t("没缓存的输入 {a}，从缓存读 {b}，写进缓存 {c}，输出 {d} 词元（想的过程也算输出）。", { a: count(input - cached - written), b: count(cached), c: count(written), d: count(output) }), usage.some((m) => m.cost?.least) && t("有的请求停在半路，或者服务没有报用量，实际会更多。"), ...how].filter(Boolean).join("\n");
   }
 
   problem(p, can) {
@@ -480,8 +489,9 @@ class Call {
         "div",
         { class: "card" },
         s.out.length > 0 && [h("p", { class: "strong" }, t("取出来了 {n} 项，不在删除篮里了", { n: count(s.out.length) })), this.list(s.out)],
+        s.over?.length > 0 && [h("p", { class: "strong" }, t("装着它的文件夹还在删除篮里，会连它一起删：")), this.list(s.over), h("p", { class: "muted small" }, t("要留下它，就在删除篮里把那个文件夹取出来。"))],
         s.left?.length > 0 && [h("p", { class: "strong" }, t("还有 {n} 项没能取出来，仍在删除篮里", { n: count(s.left.length) })), this.list(s.left), h("p", { class: "muted small" }, t("也可以在删除篮里自己取出来。")), this.takeOut(s.left)],
-        !s.out.length && !s.left?.length && [h("p", { class: "strong" }, t("删除篮里没有它放的这几项")), this.list(s.inside ?? this.paths)],
+        !s.out.length && !s.left?.length && !s.over?.length && [h("p", { class: "strong" }, t("删除篮里没有它放的这几项")), this.list(s.inside ?? this.paths)],
       );
     }
     const some = s.added + s.before > 0;

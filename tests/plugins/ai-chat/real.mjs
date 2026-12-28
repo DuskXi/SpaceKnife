@@ -126,7 +126,7 @@ async function worker() {
           calls: answers.flatMap((m) => m.parts.filter((p) => p.type === "call").map((p) => ({ name: p.name, args: p.args }))),
           failed: now.filter((m) => m.role === "tool" && !m.ok && !m.declined).map((m) => `${m.name}: ${m.text.slice(0, 200)}`),
           asked, basket: (await b.basket()).map((x) => x.path),
-          usage: answers.map((m) => m.usage),
+          usage: answers.map((m) => m.usage), costs: answers.map((m) => m.cost?.usd ?? 0), spent: chat.spent?.usd ?? 0, last: i + 1 === t[language].length || !!last.error,
           thoughts: answers.flatMap((m) => m.parts.filter((p) => p.type === "thinking" && p.keep?.signature)).length,
           views: window.shown.slice(views), scans: window.scans - scans, wanted: t.view?.[i] ?? null,
           charts: now.map((m) => m.chart && `${m.chart.kind}${m.chart.of ? `/${m.chart.of}` : ""}`).filter(Boolean),
@@ -204,7 +204,7 @@ async function main() {
   if (o.dry) {
     const { startFake } = await import("./fake.mjs");
     // 用量照请求的真实长度报，估算才学得对
-    fake = await startFake((q) => ({ usage: { input: 200 + Math.ceil(JSON.stringify([q.body.system, q.body.tools, q.body.messages]).length / 3.5), output: 80 }, ...answer(q) }), { claudes: ["claude-haiku-9-9", "claude-sonnet-9-9"] });
+    fake = await startFake((q) => ({ usage: { input: 200 + Math.ceil(JSON.stringify([q.body.system, q.body.tools, q.body.messages]).length / 3.5), output: 80 }, ...answer(q) }), { claudes: ["claude-haiku-5-5", "claude-sonnet-5-6"] });
     function answer({ body, turn, last }) {
       const words = JSON.stringify(body.messages.findLast((m) => m.role === "user" && m.content.some((c) => c.type === "text")).content);
       const scan_id = /scan_id\\+":\\+"([^"\\]+)/.exec(words)?.[1];
@@ -250,6 +250,9 @@ async function main() {
       }
     };
     await Promise.all([next(), next(), next(), next()]);
+    // 插件自己算的（压缩也在对话的合计里），和转发口按同样的用量另算的，应该一样
+    const mine = results.filter((r) => r.last).reduce((n, r) => n + r.spent, 0);
+    console.log(`对账：插件自己算的 $${mine.toFixed(6)}，转发口算的 $${gateway.here().toFixed(6)}${Math.abs(mine - gateway.here()) < 1e-6 ? "，一致" : "，✗ 不一致"}`);
     const tech = only ? null : (await spawnWorker("technical", { cli, root, gateway: gateway.url, model: models[0], work: join(work, "technical") })).out;
     report(results, tech, gateway, budget);
   } finally {

@@ -30,7 +30,7 @@ export const chats = {
     for (let n = 0; n < e.pieces; n++) {
       const p = await sk.store.get(key(id, n));
       pieces.push(p ? JSON.stringify(p) : "");
-      if (n === 0) Object.assign(chat, { summary: p?.summary ?? null, used: p?.used, to: p?.to });
+      if (n === 0) Object.assign(chat, { summary: p?.summary ?? null, used: p?.used, to: p?.to, spent: p?.spent });
       chat.messages.push(...(p?.messages ?? []));
     }
     this.written.set(id, pieces);
@@ -64,7 +64,7 @@ export const chats = {
       size += n;
     }
     const old = this.written.get(chat.id) ?? [];
-    const now = pieces.map((messages, n) => JSON.stringify({ ...(n === 0 && { summary: chat.summary, used: chat.used, to: chat.to }), messages }));
+    const now = pieces.map((messages, n) => JSON.stringify({ ...(n === 0 && { summary: chat.summary, used: chat.used, to: chat.to, spent: chat.spent }), messages }));
     this.written.set(chat.id, now);
     try {
       for (let n = 0; n < now.length; n++) if (now[n] !== old[n]) await sk.store.set(key(chat.id, n), JSON.parse(now[n]));

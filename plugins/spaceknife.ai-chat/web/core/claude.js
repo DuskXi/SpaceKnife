@@ -84,6 +84,13 @@ const STATUS = { invalid_request_error: 400, authentication_error: 401, billing_
 
 const STOPS = { end_turn: "end", stop_sequence: "end", tool_use: "tools", max_tokens: "length", model_context_window_exceeded: "length", refusal: "refused" };
 
+/** The usage as every service's is here: `input` is all of it, with what was `cached` and `written` to
+ *  the cache; `hour`: what of that is kept for an hour, which costs more. */
+function asUsage(u) {
+  const [read, written] = [u.cache_read_input_tokens ?? 0, u.cache_creation_input_tokens ?? 0];
+  return { input: u.input_tokens != null ? u.input_tokens + read + written : null, output: u.output_tokens ?? null, cached: read, written, hour: u.cache_creation?.ephemeral_1h_input_tokens ?? 0, speed: null };
+}
+
 export async function chat({ endpoint, model, system, messages, tools, options, facts, answer, signal, changed }) {
   const cache = { type: "ephemeral" };
   let r;
@@ -122,7 +129,7 @@ export async function chat({ endpoint, model, system, messages, tools, options, 
     for await (const { data } of events(r.body)) {
       const v = JSON.parse(data);
       if (v.type === "error") throw problemOf(STATUS[v.error?.type] ?? 500, data);
-      if (v.type === "message_start") usage = { ...v.message?.usage };
+      if (v.type === "message_start") answer.usage = asUsage((usage = { ...v.message?.usage })); // (all there is, should it be stopped)
       else if (v.type === "content_block_start") {
         const b = v.content_block;
         let part = null;
@@ -157,8 +164,8 @@ export async function chat({ endpoint, model, system, messages, tools, options, 
     // a block that was cut off has no signature, and can't go back
     answer.parts = answer.parts.filter((p) => p.type !== "text" || p.text);
   }
-  const { input_tokens: fresh, cache_read_input_tokens: read = 0, cache_creation_input_tokens: written = 0, output_tokens: output = null } = usage;
   const ms = performance.now() - began;
-  answer.usage = { input: fresh != null ? fresh + read + written : null, output, cached: read, speed: output && ms > 300 ? (output * 1000) / ms : null };
+  answer.usage = asUsage(usage);
+  answer.usage.speed = answer.usage.output && ms > 300 ? (answer.usage.output * 1000) / ms : null;
   answer.stop = stop === null ? "cut" : (STOPS[stop] ?? "end");
 }
