@@ -28,6 +28,12 @@ describe("piecesOf", () => {
     expect(read(piecesOf(5, steam, 3))).toBe("C: › [Steam 游戏库 › common]");
   });
 
+  it("lets the parts in between go one by one, those near the end last", () => {
+    const of = ["C:", "Users", "lenny", ".ollama", "models"];
+    expect([2, 1, 0].map((keep) => read(piecesOf(5, [], 1, keep), of))).toEqual(["C: › … › lenny › .ollama › models", "C: › … › .ollama › models", "C: › … › models"]);
+    expect(read(piecesOf(6, [span(1, 1, "a")], 1, 2), ["C:", "Steam", "b", "c", "d", "e"])).toBe("C: › [Steam] › … › c › d › e");
+  });
+
   it("keeps the drive before an outer place", () => {
     const of = ["C:", "Dev", "shop", "node_modules"];
     const two = [span(2, 2, "a"), span(3, 3, "npm")];

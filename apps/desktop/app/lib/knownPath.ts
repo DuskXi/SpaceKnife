@@ -42,8 +42,8 @@ export const SHORT_ROOT = 4;
 /** The parts of a path, those of a place together. `cut` gives up more and more of it: 1 the parts
  * between the drive, the places and the end; 2 the ones inside a place; 3 a place is only its name;
  * 4 the drive's own name (whoever draws it: SHORT_ROOT); 5 all between the drive and the last piece; 6 all but that. The
- * last part always stays. */
-export function piecesOf(count: number, spans: readonly KnownSpan[], cut: number): Piece[] {
+ * last part always stays, with 1 also the `keep` parts in front of it: they say more than the first. */
+export function piecesOf(count: number, spans: readonly KnownSpan[], cut: number, keep = 0): Piece[] {
   const last = count - 1;
   const build = (from: number, to: number, inside: readonly KnownSpan[]): Piece[] => {
     const out: Piece[] = [];
@@ -59,11 +59,11 @@ export function piecesOf(count: number, spans: readonly KnownSpan[], cut: number
     return out;
   };
   /** the parts in between, together where they are more than one or longer than the dots */
-  const shorten = (list: Piece[]): Piece[] => {
+  const shorten = (list: Piece[], tail = 0): Piece[] => {
     const out: Piece[] = [];
     list.forEach((p, i) => {
       const prev = out[out.length - 1];
-      if (p.kind !== "part" || i === 0 || i === list.length - 1) out.push(p);
+      if (p.kind !== "part" || i === 0 || i >= list.length - 1 - tail) out.push(p);
       else if (prev?.kind === "dots") prev.to = p.at;
       else out.push({ kind: "dots", from: p.at, to: p.at });
     });
@@ -71,7 +71,7 @@ export function piecesOf(count: number, spans: readonly KnownSpan[], cut: number
   };
   const inSpans = (list: Piece[], f: (p: Extract<Piece, { kind: "span" }>) => Piece): Piece[] => list.map((p) => (p.kind === "span" ? f({ ...p, kids: inSpans(p.kids, f) }) : p));
   let list = build(0, last, spans);
-  if (cut >= 1) list = shorten(list);
+  if (cut >= 1) list = shorten(list, cut === 1 ? keep : 0);
   if (cut >= 2) list = inSpans(list, (p) => ({ ...p, kids: shorten(p.kids) }));
   if (cut >= 3) {
     // the name stands for the parts; where one is stays readable
