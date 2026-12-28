@@ -146,6 +146,7 @@ pre { margin: 0; padding: 8px; overflow: auto; border-radius: var(--radius); bac
 .rows .value, .rows .part { text-align: end; white-space: nowrap; }
 .rows .about { grid-column: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
 .swatch { flex: none; width: 10px; height: 10px; border-radius: 3px; }
+.swatch[style*="--free"] { box-shadow: inset 0 0 0 1px var(--border); }
 .bar-of { grid-column: 1 / -1; display: block; height: 6px; margin: 1px 0 3px; }
 .bar-of > span { display: block; height: 100%; border-radius: 0 3px 3px 0; background: var(--ink, var(--accent)); }
 .bar-of.both { position: relative; background: linear-gradient(var(--border), var(--border)) 50% 0 / 1px 100% no-repeat; }
@@ -154,6 +155,7 @@ pre { margin: 0; padding: 8px; overflow: auto; border-radius: var(--radius); bac
 .bar-of.both > span { position: absolute; left: 50%; }
 .bar-of.both.less > span { left: auto; right: 50%; border-radius: 3px 0 0 3px; }
 /* one the model designed */
+.strip > .free { background: none; box-shadow: inset 0 0 0 1px var(--border); }
 .chart.design { position: relative; }
 .panels { display: grid; gap: 14px 18px; }
 .panels.several { grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); }
@@ -201,6 +203,29 @@ pre { margin: 0; padding: 8px; overflow: auto; border-radius: var(--radius); bac
 .plot .spot::before { content: ""; position: absolute; inset: -5px; }
 .plot .spot.on { z-index: 1; width: 10px; height: 10px; margin: -5px; opacity: 1; }
 .plot-tree { height: 170px; margin: 6px 0 8px; }
+.plot-columns .slot { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
+.plot-columns .column { position: relative; width: calc(100% - 2px); max-width: 38px; border-radius: 3px 3px 0 0; background: var(--accent); }
+.plot-columns .dim .column { opacity: 0.4; }
+.plot-columns .slot.on { background: var(--hover); }
+.plot-columns .worth { position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%); color: var(--text); line-height: 14px; white-space: nowrap; }
+.plot-columns .under { position: absolute; top: calc(100% + 4px); white-space: nowrap; }
+.plot-columns { border-bottom: 1px solid var(--border); }
+.plot-flow { display: grid; grid-template-columns: minmax(0, 11fr) minmax(0, 10fr) minmax(0, 8fr); gap: 6px; margin: 8px 0; font-size: 11px; }
+.plot-flow > div { position: relative; min-width: 0; }
+.plot-flow .stop { position: absolute; left: 0; right: 0; display: flex; flex-direction: column; align-items: flex-start; line-height: 14px; text-align: start; }
+.plot-flow .side:first-child .stop { align-items: flex-end; }
+.plot-flow .stop.dim { opacity: 0.6; }
+.plot-flow .stop > span { font-size: 11px; line-height: 14px; }
+.plot-flow .called { display: flex; align-items: center; gap: 3px; max-width: 100%; min-width: 0; color: var(--text); white-space: nowrap; }
+.plot-flow .called > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.plot-flow .path { font: inherit; color: inherit; white-space: nowrap; }
+.plot-flow .stop.on .called { text-decoration: underline; text-underline-offset: 2px; }
+.plot-flow .band { opacity: 0.45; transition: opacity 0.12s; }
+.plot-flow .band.dim, .hot .plot-flow .band:not(.on) { opacity: 0.16; }
+.plot-flow .band.on { opacity: 0.75; }
+.plot-flow .nodes { position: absolute; inset: 0 auto 0 0; width: 3px; }
+.plot-flow .nodes.right { inset: 0 0 0 auto; }
+.plot-flow .node { position: absolute; width: 3px; border-radius: 1px; }
 .kinds { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 0 0 6px; font-size: 11px; }
 .kinds > span { display: inline-flex; align-items: center; gap: 5px; }
 .box-of { position: absolute; display: flex; flex-direction: column; border-radius: 4px; background: color-mix(in oklab, var(--ink, var(--accent)) var(--part), var(--surface)); box-shadow: inset 0 0 0 1px var(--surface); color: var(--text); overflow: hidden; white-space: nowrap; }
@@ -220,6 +245,21 @@ pre { margin: 0; padding: 8px; overflow: auto; border-radius: var(--radius); bac
 .heat th[scope="row"] { text-align: start; font-weight: 400; font-size: 11px; }
 .heat tbody td { border-radius: 3px; background: color-mix(in oklab, var(--accent) var(--part), var(--surface)); font-variant-numeric: tabular-nums; }
 .heat tr.on th { font-weight: 600; }
+.heat th small { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 10px; }
+.calendar thead td { width: 40px; }
+.calendar th[scope="row"] { color: var(--muted); font-size: 10px; }
+.calendar tbody td { height: 20px; padding: 0; background: color-mix(in oklab, var(--accent) var(--part), var(--surface)); color: var(--text); }
+.calendar tbody td.zero, .scale > .zero { background: none; box-shadow: inset 0 0 0 1px var(--line); }
+.calendar tbody td.none { background: none; }
+.calendar tbody td.strong { box-shadow: 0 0 0 1.5px var(--text); }
+.calendar tbody td.on { box-shadow: 0 0 0 1.5px var(--accent); }
+.calendar.days tbody td { height: 32px; vertical-align: top; }
+.calendar .day { display: block; padding: 1px 3px 0; text-align: start; font-size: 9px; line-height: 12px; color: var(--soft); }
+.calendar .much { display: block; line-height: 14px; }
+.calendar.months { container-type: inline-size; }
+@container (max-width: 380px) { .calendar .much { display: none; } }
+.scale { display: flex; align-items: center; justify-content: flex-end; gap: 3px; margin: 2px 0 6px; font-size: 10px; }
+.scale > span { width: 12px; height: 10px; border-radius: 2px; background: color-mix(in oklab, var(--accent) var(--part), var(--surface)); }
 .link { max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; overflow: hidden; text-overflow: ellipsis; cursor: pointer; vertical-align: bottom; }
 .link:hover { text-decoration: underline; }
 .tip { position: absolute; z-index: 2; max-width: calc(100% - 8px); padding: 3px 8px; border-radius: 6px; background: var(--text); color: var(--surface); font-size: 11px; line-height: 16px; pointer-events: none; overflow-wrap: anywhere; }

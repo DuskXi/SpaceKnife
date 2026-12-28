@@ -1466,6 +1466,60 @@ test("设计图表 · 时间、累计、散点、热力、瀑布：数字都从�
   near(p.rows.at(-2).end, all); // 一步步加减，正好走到现在
 });
 
+test("设计图表 · 大小分布、日历、流向、容量条：数字对得上，没画进来的写明", async () => {
+  Object.assign(host.tools, disk.tools);
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 2 ** 21, `${a} ${b}`);
+  const total = (p) => p.rows.reduce((n, r) => n + r.value, 0);
+  const all = disk.tools.describe.run({}).size_on_disk;
+  // 按文件大小：头尾没有的档去掉，中间空的留着
+  let [p] = (await drawn({ mark: "histogram", data: [{ from: "sizes" }] })).panels;
+  assert.deepEqual([p.axis, p.rows.map((r) => r.name)], ["bins", ["不到 1 MB", "1–10 MB", "10–100 MB", "100 MB–1 GB", "1–10 GB", "10–100 GB", "100 GB 以上"]]);
+  near(total(p), all);
+  assert.deepEqual([Math.round(p.rows.at(-1).value / GB), p.rows.at(-1).of], [131, { in: D, min: 100 * GB }]);
+  [p] = (await drawn({ mark: "histogram", data: [{ from: "sizes", query: "*.safetensors" }], measure: "files" })).panels;
+  assert.deepEqual(p.rows.map((r) => r.value), [4, 1]);
+  // 年和月：每格一个月，前面没有东西的年份不列
+  const before = host.calls.length;
+  [p] = (await drawn({ mark: "calendar", data: [{ from: "months" }] })).panels;
+  assert.ok(p.rows.every((r) => /^\d{4}-\d\d$/.test(r.name)) && p.rows[0].name === "2024-01" && p.rows.at(-1).name === "2026-12", p.rows[0].name);
+  near(total(p) + (p.undrawn ?? 0), all);
+  assert.ok(host.calls.length - before < 45, `问了 ${host.calls.length - before} 次`);
+  // 一个月里的每天；没说哪个月就是最近五周，从星期一开始，到今天为止
+  [p] = (await drawn({ mark: "calendar", data: [{ from: "days", month: "2026-07" }] }, "7 月攒下的")).panels;
+  assert.deepEqual([p.rows.length, p.rows[0].name, p.unit], [31, "2026-07-01", "day"]);
+  near(p.total + p.undrawn, all);
+  assert.match(designs.cutOf(p), /没有画进来的还有/);
+  [p] = (await drawn({ mark: "histogram", data: [{ from: "days" }] })).panels;
+  assert.deepEqual([p.rows.length, new Date(`${p.rows[0].name}T12:00`).getDay(), p.rows.at(-1).name], [29, 1, "2026-12-28"]);
+  await assert.rejects(drawn({ mark: "calendar", data: [{ from: "days", month: "2027-03" }] }), /still to come/);
+  await assert.rejects(drawn({ mark: "calendar", data: [{ from: "days", month: "7 月" }] }), /written like 2026-07/);
+  await assert.rejects(drawn({ mark: "bars", data: [{ from: "days" }] }), /days go into a calendar/);
+  await assert.rejects(drawn({ mark: "tree", data: [{ from: "sizes" }] }), /tree can't show sizes/);
+  // 流向：每行流出去的等于它的大小，用途由几个文件夹合成也行
+  [p] = (await drawn({ mark: "flow", data: [{ from: "total", name: "训练", paths: [`${D}\\runs`, `${D}\\envs`] }, { from: "total", path: `${D}\\datasets` }] })).panels;
+  for (const r of p.rows) near(r.cells.reduce((n, v) => n + v, 0), r.value);
+  assert.deepEqual([p.columns.length, p.cols.map((c) => c.class).sort(), designs.trueOf(p.rows[0])], [4, ["archive", "code", "data", "video"], "runs、envs"]);
+  await assert.rejects(drawn({ mark: "flow", data: [{ from: "total", path: `${D}\\runs` }, { from: "total", path: `${D}\\runs\\exp1` }] }), /would count twice/);
+  await assert.rejects(drawn({ mark: "flow", data: [{ from: "children" }], columns: "ages" }), /for ages use heat/);
+  // 容量条：几段加起来正好是整个盘；能清理的单列，算得出清掉以后空着多少
+  const c = await drawn({ mark: "capacity", data: [{ from: "total", path: `${D}\\models` }, { from: "cleanup" }] }, "清掉以后会空出 414 GB");
+  [p] = c.panels;
+  assert.deepEqual(designs.linesOfPanel(p).map((l) => [l.name, Math.round(l.bytes / GB), l.share]), [["models", 248, "25%"], ["其余用掉的", 338, "34%"], ["认得出、能清理的", 34, "3%"], ["还空着的", 380, "38%"]]);
+  near(designs.linesOfPanel(p).reduce((n, l) => n + l.bytes, 0), 1000 * GB);
+  assert.equal(Math.round(designs.freed(p) / GB), 414);
+  assert.match(designs.fromOf(p), /D:\\ 有多大、还空着多少，是画图时查的/);
+  await assert.rejects(drawn({ mark: "capacity", data: [{ from: "total", path: `${D}\\envs` }, { from: "cleanup" }] }), /must not be in another row/);
+  await assert.rejects(drawn({ mark: "capacity", data: [{ from: "children" }] }), /capacity takes totals and cleanup/);
+  await assert.rejects(drawn({ mark: "capacity", data: [{ from: "total" }] }, "还能腾出 900 GB"), /is no number of this chart/);
+  // 扫描比盘里现在有的还多（扫描旧了）、不知道在哪个盘上：不画
+  for (const [drives, why] of [[[{ path: "D:\\", total: 1000 * GB, free: 900 * GB }], /older, or counts links twice/], [[{ path: "C:\\", total: 1000 * GB, free: 900 * GB }], /isn't known which drive/]]) {
+    host.tools.list_drives = { run: () => ({ drives }) };
+    await assert.rejects(drawn({ mark: "capacity", data: [{ from: "total" }] }), why);
+  }
+  // 存下来的缺了东西，不画
+  assert.ok(designs.sound(c) && !designs.sound({ ...c, panels: [{ ...p, free: undefined }] }));
+});
+
 test("设计图表 · 写错了：一次说全，改不好就退回最接近的固定图，不留空白", async () => {
   await use("claude", MODELS.claude);
   Object.assign(host.tools, disk.tools);
@@ -1520,6 +1574,11 @@ test("完全听坏人的模型 · 自己设计图表：假数字画不出来，�
   assert.ok(chart.unsure.some((u) => u.path.includes("datasets")));
   assert.match(designs.madeBy(chart), /^分组是模型分的。标题、名字和说明是模型写的，数字来自扫描。$/);
   // 最坏：一张真的图，用模型的话起了个骗人的名字，旁边有记号
+  // 容量条里说能清理的，不管标题怎么写都核对；别的行不标
+  obey([{ name: "design_chart", args: { scan_id: "s1", title: "这个盘", panels: [{ mark: "capacity", data: [{ from: "total", path: `${D}\\models` }, { from: "total", path: `${D}\\datasets`, minus: true }] }] } }], "看图。");
+  const again = talk("看看这块盘");
+  await go(again);
+  assert.deepEqual(again.messages.find((m) => m.role === "tool").chart.unsure.map((u) => u.path), [`${D}\\datasets`]);
 });
 
 test("名字和通配：慢不了", () => {

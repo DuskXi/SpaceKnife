@@ -51,6 +51,7 @@
   --off: color-mix(in srgb, var(--text) 40%, var(--bg));
   --line: color-mix(in srgb, var(--border) 65%, var(--bg));
   --rest: color-mix(in srgb, var(--text) 32%, var(--surface));
+  --free: var(--surface);
   --sunken: color-mix(in srgb, var(--text) 6%, var(--bg));
   --hover: color-mix(in srgb, var(--text) 8%, var(--bg));
   --active: color-mix(in srgb, var(--text) 13%, var(--bg));

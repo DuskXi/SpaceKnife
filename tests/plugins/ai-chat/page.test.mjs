@@ -219,6 +219,34 @@ const CASES = {
     spot.dispatchEvent(new p.window.MouseEvent("pointermove", { bubbles: true }));
     assert.match(p.all(".chart .tip").map((e) => e.textContent).join(), /model\.safetensors {2}131 GB/);
   },
+  async "容量条、大小分布、日历、流向：都有等价的表，点名字能定位，能清理的有记号"() {
+    const p = await open("claude", { tools: { ...tools(), ...disk.tools } });
+    const evil = "<img src=x onerror=alert()>";
+    const D = disk.HOME;
+    const panels = [
+      { mark: "capacity", data: [{ from: "total", path: `${D}\\models` }, { from: "total", path: `${D}\\datasets`, name: evil, minus: true }] },
+      { mark: "histogram", data: [{ from: "sizes" }], notes: [{ at: "10–100 GB", text: evil }] },
+      { mark: "calendar", data: [{ from: "months" }] },
+      { mark: "flow", data: [{ from: "total", name: evil, paths: [`${D}\\runs`, `${D}\\envs`] }, { from: "total", path: `${D}\\models` }] },
+    ];
+    fake.answer = ({ turn }) => (turn ? { text: "看图。" } : { calls: [{ name: "design_chart", args: { scan_id: "s1", title: "这个盘", panels } }] });
+    p.ask("画给我看");
+    await p.idle();
+    assert.equal(p.all(".chart.design .panel").length, 4, p.all(".call .state").map((e) => e.textContent).join());
+    assert.equal(p.all(".chart img, .chart script").length, 0);
+    const [room, sizes, months, flow] = p.all(".chart.design .panel");
+    assert.match(room.textContent, /共 1000 GB[^]*还空着的380 GB38%[^]*能清理的都清掉的话，空着的大约是 509 GB/);
+    await until(() => p.all(".chart.design .panel")[0].querySelectorAll(".rows .unsure").length === 1, "只有能清理的那一行有记号");
+    assert.match(sizes.textContent, /100 GB 以上[^]*131 GB/);
+    assert.deepEqual([months.querySelectorAll("tbody tr").length, months.querySelectorAll("tbody td[data-i]").length], [3, 36]);
+    assert.match(months.querySelector('[aria-label^="2026-02"]').getAttribute("aria-label"), /140 GB|GB$/);
+    // 流向：左边每一行、右边每一类都写着大小；起了名字的，下面写着真的是哪几个
+    assert.match(flow.textContent, /runs、envs/);
+    assert.ok(flow.querySelectorAll(".band").length >= 3 && flow.querySelectorAll(".heat tbody tr").length === 2);
+    p.click(p.all(".plot-flow .path")[0]);
+    await until(() => p.revealed.length, "定位");
+    assert.equal(p.revealed[0].path, `${D}\\models`);
+  },
   async "放得比引用的多：卡片上写明；连着说不以后没有问的，不写成「你没让」"() {
     let code = null;
     const p = await open("claude", { tools: { ...tools(), stage_for_deletion: { run: (a) => (code ? Object.assign(new Error("The user was NOT asked about this"), { code }) : { added: a.paths.length, merged: 0, refused: [] }) } } });

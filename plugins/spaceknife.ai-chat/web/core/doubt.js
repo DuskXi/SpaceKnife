@@ -75,7 +75,8 @@ export async function opinions(list, scan_id) {
   }
 }
 
-const takesAway = (p) => p.mark === "waterfall" && p.measure !== "change";
+/** The panels that show what is taken away, or could go, with only that of a drive. */
+const taking = (panels) => panels.flatMap((p) => (p.mark === "waterfall" && p.measure !== "change" ? [p] : p.mark === "capacity" && p.rows.some((r) => r.away) ? [{ ...p, rows: p.rows.filter((r) => r.away) }] : []));
 
 /** Whether a chart has groups of more than was kept of them, so that not all of it could be looked at. */
 export const partly = (c) => c.panels.some((p) => p.rows.some((r) => r.members && r.count > r.members.length));
@@ -97,7 +98,7 @@ export async function doubt(chat) {
   for (const m of chat.messages.slice(at + 1)) {
     // a chart a model designed: what is taken away in it, or its words call ready to go, is meant
     const all = m.chart?.words && (CLEANING.test(text) || m.chart.words.some((x) => CLEANING.test(x)));
-    const meant = !m.chart?.words || m.chart.unsure ? [] : placesOf(all ? m.chart : { ...m.chart, panels: m.chart.panels.filter(takesAway) }, true);
+    const meant = !m.chart?.words || m.chart.unsure ? [] : placesOf(all ? m.chart : { ...m.chart, panels: taking(m.chart.panels) }, true);
     if (meant.length) {
       const scans = new Map(); // the largest first: as many as can be asked about one by one
       for (const x of once(meant.sort((a, b) => b.value - a.value))) scans.set(x.scan, [...(scans.get(x.scan) ?? []), x.path]);
