@@ -509,7 +509,9 @@ fn profile_leaves_out_the_time_paused() {
     s.resume();
     let p = h.join().unwrap();
     assert_eq!(p.state, ScanState::Done);
-    assert!(s.profile().wall_s < 0.25 && 0.25 < s.progress().elapsed_s);
+    // what is left out is the pause itself: however long a busy machine took for the rest
+    let (worked, elapsed) = (s.profile().wall_s, s.progress().elapsed_s);
+    assert!(elapsed - worked > 0.25, "{worked} s of {elapsed} s");
 }
 
 #[test]
