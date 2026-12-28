@@ -16,9 +16,10 @@ export const findBrowser = () =>
   [process.env.SK_TEST_BROWSER, "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Google/Chrome/Application/chrome.exe", "/usr/bin/chromium", "/usr/bin/google-chrome"].find((p) => p && existsSync(p));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** @param o `tools`：startTools()；`scan`：现在打开的扫描；`change(name, args, answer)`：改动某次答复
+/** @param o `tools`：startTools()；`scan`：现在打开的扫描；`change(name, args, answer)`：改动某次答复；
+ *  `look`：用户正在看哪里，`{ folder, selected }`，null 是没有在看扫描；`command`：打开它的命令
  *  @returns 页面：`eval`、`until`、`basket`、`saved`、`context` */
-export async function openPage({ tools, scan, home, language = "zh-CN", change = async (_n, _a, answer) => answer() }) {
+export async function openPage({ tools, scan, home, language = "zh-CN", look = {}, command = null, change = async (_n, _a, answer) => answer() }) {
   const site = http.createServer((q, a) => {
     const path = new URL(q.url, "http://x").pathname;
     const file = path.startsWith("/_sk/") ? join(SDK, path.slice(5)) : join(WEB, path === "/" ? "index.html" : path);
@@ -42,7 +43,7 @@ export async function openPage({ tools, scan, home, language = "zh-CN", change =
   const pending = new Map();
   const cdp = (method, params = {}) => new Promise((ok, no) => (pending.set(++n, (m) => (m.error ? no(new Error(m.error.message)) : ok(m.result))), ws.send(JSON.stringify({ id: n, method, params }))));
 
-  const page = { basket: [], saved: [], errors: [], context: { language, theme: "light", scan: { scan_id: scan.scan_id, folder: null, selected: null } } };
+  const page = { basket: [], saved: [], errors: [], context: { language, theme: "light", scan: look && { scan_id: scan.scan_id, folder: scan.roots[0], selected: "", ...look } } };
   const covers = (above, path) => path === above || path.startsWith(`${above}\\`) || path.startsWith(`${above}/`);
   /** 和 Basket::add_for 一样：上级已经在里面的并进去（merged）；下面有用户放的就拒绝。前三样是个数。 */
   const stage = ({ paths }) => {
@@ -66,7 +67,10 @@ export async function openPage({ tools, scan, home, language = "zh-CN", change =
   };
   let text = "";
   const answer = async ({ call, args }) => {
-    if (call === "context") return page.context;
+    if (call === "context") {
+      if (command) void page.tell("command", { id: command }), (command = null); // 程序在页面起来以后发给它
+      return page.context;
+    }
     if (call === "settings.get") return {};
     if (call === "tools.call") return change(args.name, args.args, async () => (own[args.name] ? own[args.name](args.args) : tools.call(args.name, args.args)));
     if (call === "files.part") return void (text += args.text) ?? {};

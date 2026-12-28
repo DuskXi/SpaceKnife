@@ -17,9 +17,13 @@ const ODD = ["a & !b; (c) #1", "x'y%20[z]", "App", "App2", "多字节 é \u202eg
 let work, disk, tools, few, many, odd;
 const pages = [];
 let opened = 0;
-const open = async (o) => {
+const start = async (o) => {
   const page = await openPage({ tools, scan: few, home: join(work.dir, `b${++opened}`), ...o });
   pages.push(page);
+  return page;
+};
+const open = async (o) => {
+  const page = await start(o);
   await page.ready();
   return page;
 };
@@ -179,6 +183,35 @@ test("DC-32 没有查成在不在云盘、网络盘上，要说出来，不能�
     return go();
   } });
   assert.match(await page.eval(`document.body.innerText`), /云盘|网络盘/, "只写着「有 1 处没有看成（可能刚被删掉）」，看不出是哪件事");
+});
+
+const names = (page) => page.eval(`[...document.querySelectorAll(".project .name")].map((e) => e.innerText).sort()`);
+
+test("入口：选中了一个文件夹，只看它；从命令面板看当前文件夹也是", { skip }, async () => {
+  const one = await open({ look: { selected: join(disk, "few", "data") }, command: "selected" });
+  assert.deepEqual(await names(one), ["data"]);
+  const file = await open({ look: { selected: join(disk, "few", "data", "笔记.txt") }, command: "selected" });
+  assert.deepEqual(await names(file), ["data"], "选中的是文件：看它所在的文件夹");
+  const here = await open({ look: { folder: join(disk, "few", "tool") }, command: "folder" });
+  assert.deepEqual(await names(here), ["tool"]);
+});
+
+test("DC-33 详情栏没有选中东西时显示的是当前文件夹：「在这里找」找的也要是它", { skip }, async () => {
+  // apps/desktop/app/components/shell/Inspector.vue：the selection, or the zoom root when nothing is selected
+  const page = await open({ look: { folder: join(disk, "few", "data"), selected: "" }, command: "selected" });
+  assert.deepEqual(await names(page), ["data"], "找了整个扫描");
+});
+
+test("DC-34 在开始页点它的卡片，别的标签里有扫描时，不能说还没有打开的扫描", { skip }, async () => {
+  const page = await start({ look: null, command: "whole" });
+  await page.until(`document.body.innerText.trim() !== "" && !document.querySelector(".status").textContent`);
+  assert.doesNotMatch(await page.eval(`document.body.innerText`), /还没有打开的扫描/, "打开着 3 个，只是眼前不是");
+});
+
+test("DC-35 选中的东西刚刚没了：要说一声，不能一片空白", { skip }, async () => {
+  const page = await start({ look: { selected: join(disk, "few", "没有了") }, command: "selected" });
+  await later(2500);
+  assert.notEqual((await page.eval(`document.querySelector(".news").innerText + document.querySelector(".list").innerText`)).trim(), "");
 });
 
 test("DC-11 快捷按钮勾上了列表里还没画出来的，要写明有多少看不见；DC-20 超过 200 项时有办法先放一部分", { skip }, async (t) => {
