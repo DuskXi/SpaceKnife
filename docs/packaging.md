@@ -246,7 +246,7 @@ CI：「Portable build」（[portable.yml](../.github/workflows/portable.yml)）
 
 设置一次（Cloudflare 和仓库设置，由账号的主人来做或同意）：
 
-1. API 令牌：Account › Workers Scripts：Edit；Zone（只选这个域名）› Workers Routes：Edit、Zone：Read。只在本机部署时用，放在仓库根目录的 `.env`（已忽略），不放进 GitHub。它管得到账号里所有的 Worker，用完就删。
+1. API 令牌：Account › Workers Scripts：Edit；Zone（只选这个域名）› Workers Routes：Edit、DNS：Edit（加下面的 CAA）、Zone：Read。只在本机部署时用，放在仓库根目录的 `.env`（已忽略），不放进 GitHub。它管得到账号里所有的 Worker，用完就删。
 2. 部署：在 `workers/download/` 里 `pnpm dlx wrangler@4 deploy`。域名是 Worker 的自定义域名，DNS 记录和证书由 Cloudflare 一起建好（免费的通用证书只管一级子域名，`dl.spaceknife` 是两级）。**证书签得下来要靠一条 CAA 记录**：上一级 `spaceknife` 是到 github.io 的 CNAME，不给 `dl.spaceknife` 单独设 CAA 时，签发机构会照 github.io 的 CAA 拒签。给它设三条 `issue`：`pki.goog`、`letsencrypt.org`、`ssl.com`（令牌要 DNS：Edit）。代码改了才要再部署，发新版不用。
 3. 仓库 Settings › Secrets and variables › Actions › Variables：`DOWNLOAD_BASE_URL` 设成 `https://dl.spaceknife.kaltsit.dev`，重新构建网站。删掉这个变量再构建，按钮就都回到 GitHub。
 
