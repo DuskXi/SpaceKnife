@@ -210,12 +210,12 @@ export function paintFlame(f: RectFrame, s: PaintSettings, out: Instances = new 
 
   const marks = (hit: Hit, tag: number, dstat: number | null, alpha: number) => {
     const p = tag ? flameGeometry.anchor(f, hit, "tag") : null;
-    if (p) tags.push({ x: p.x, y: p.y, tag, alpha });
+    if (p) tags.push({ x: p.x, y: p.y, tag, alpha, row: hit });
     // 「新增」 / 「已删除」 on bars of at least 70 × 40 (UI-W6-16)
     if (dstat === DStat.NEW || dstat === DStat.DELETED) {
       // the anchor is the badge's centre; the treemap's spot: 6 px in from the left, 21 px up
       const q = flameGeometry.anchor(f, hit, "badge");
-      if (q) tags.push({ x: q.x - 15 * dpr, y: q.y - 7.5 * dpr, tag: 0, alpha, badge: dstat === DStat.NEW ? "new" : "deleted" });
+      if (q) tags.push({ x: q.x - 15 * dpr, y: q.y - 7.5 * dpr, tag: 0, alpha, badge: dstat === DStat.NEW ? "new" : "deleted", row: hit });
     }
   };
 
@@ -237,6 +237,7 @@ export function paintFlame(f: RectFrame, s: PaintSettings, out: Instances = new 
       maxWidth: bar.w - 6 * dpr - (root.tag ? 22 : 5) * dpr,
       sub: { text: title.line2 ?? sizeText(s, root.size, root.delta), font: `400 ${10.5 * fsc * dpr}px ${FONT_MONO}`, color: CENTER.sub },
       alpha,
+      row: HIT_ROOT,
     };
     texts.push(place ? withIcon(name, place.icon, placeColor(place.tone), fsc * dpr) : name);
     marks(HIT_ROOT, root.tag, root.dstat, alpha);
@@ -269,6 +270,7 @@ export function paintFlame(f: RectFrame, s: PaintSettings, out: Instances = new 
         color: r.text,
         maxWidth: w - 6 * dpr - (f.tag[i] ? 22 : 5) * dpr,
         alpha,
+        row: i,
       };
       texts.push(place ? withIcon(name, place.icon, place.hollow ? placeColor(place.tone) : r.text, fsc * dpr) : name);
       // a lit row's size line takes the name's colour: the halo takes the contrast the size line's
@@ -282,6 +284,7 @@ export function paintFlame(f: RectFrame, s: PaintSettings, out: Instances = new 
           color: litRows.has(i) ? r.text : r.sub,
           maxWidth: w - 11 * dpr,
           alpha,
+          row: i,
         });
     }
     marks(i, f.tag[i]!, f.dstat ? f.dstat[i]! : null, alpha);

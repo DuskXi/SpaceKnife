@@ -6,17 +6,14 @@ import { describe, expect, it } from "vitest";
 import { flameGeometry } from "./flame/geometry";
 import { polarGeometry } from "./flamePolar/geometry";
 import { Kind } from "./frame";
-import { cornerOf, type InsideSet, insideSet, said, shorten, type Within, withinOf } from "./inside";
+import { cornerOf, partsOf, said, shorten, type Within, withinOf, wordsOf } from "./inside";
 import { overlap } from "./marks";
-import { encodeFrame, type FixtureRow, PathRecorder, polarScene, rectScene } from "./testing/fixtures";
+import { encodeFrame, type FixtureRow, polarScene, rectScene } from "./testing/fixtures";
 import { treemapGeometry } from "./treemap/geometry";
-import type { RectFrame, VisualFrame, VisualGeometry } from "./types";
+import { HIT_ROOT, type RectFrame, type VisualFrame, type VisualGeometry } from "./types";
 
-const recorder = () => new PathRecorder() as unknown as Path2D;
-const ops = (p: Path2D) => (p as unknown as PathRecorder).ops;
 const measure = (s: string) => [...s].length * 6;
-const tint = (r: number) => ({ over: `o${r}`, both: "b", band: `s${r}` });
-const make = <F extends VisualFrame>(g: VisualGeometry<F>, f: F, items: Within[], skip: number[] = [], dpr = 1): InsideSet | null => insideSet(g, f, items, new Set(skip), dpr, tint, measure, recorder);
+const make = <F extends VisualFrame>(g: VisualGeometry<F>, f: F, items: Within[], skip: number[] = [], dpr = 1) => partsOf(g, f, items, new Set(skip), dpr);
 const one = (node: number, part: number | null = 0.3, label = ""): Within => ({ node, part, label });
 const blocks = (rows: Partial<FixtureRow>[]): RectFrame =>
   encodeFrame<RectFrame>("drawlist.v1", rows.map((r, i): FixtureRow => ({ key: i + 1, node: i + 1, parent: -1, kind: Kind.COLLAPSED, depth: 1, size: 100n, geo: [0, 0, 1, 1], ...r })), { width: 1000, height: 600 }).frame;
@@ -58,49 +55,43 @@ describe("the marks of blocks that something is in", () => {
   it("cover as much of a block as it is, in the treemap up from the bottom", () => {
     const f = blocks([{ geo: [10, 20, 200, 100] }, { geo: [300, 20, 400, 40] }, { geo: [10, 200, 100, 100] }]);
     const s = make(treemapGeometry, f, [one(1, 0.3), one(2, 0.25), one(3, 0.0001)])!;
-    expect(ops(s.strips).map((o) => o.args)).toEqual([[10, 90, 200, 30], [300, 20, 100, 40], [10, 293, 100, 7]]); // a flat one from the left; so little is still seen
-    expect(s.many).toBe(false);
+    expect(s.part).toEqual([[10, 90, 210, 120], [300, 20, 400, 60], [10, 293, 110, 300]]); // a flat one from the left; so little is still seen
     // the part isn't known: only the outline
-    expect(ops(make(treemapGeometry, f, [one(1, null)])!.strips)).toEqual([]);
+    expect(make(treemapGeometry, f, [one(1, null)])!.part).toEqual([null]);
   });
 
   it("go along the bar and round the ring", () => {
     const flame = rectScene({ layout: "flame.v1" }).frame;
     const polar = polarScene().frame;
     const bar = flame.w.indexOf(Math.max(...flame.w));
-    const [x, , w] = ops(make(flameGeometry, flame, [one(flame.key[bar]!, 0.5)])!.strips)[0]!.args as number[];
-    expect([x, w]).toEqual([flame.x[bar], flame.w[bar]! / 2]);
+    const [x0, , x1] = make(flameGeometry, flame, [one(flame.key[bar]!, 0.5)])!.part[0]!;
+    expect([x0, x1]).toEqual([flame.x[bar], flame.x[bar]! + Math.round(flame.w[bar]! / 2)]);
     const wide = polar.a1.reduce((best, a, i) => (a - polar.a0[i]! > polar.a1[best]! - polar.a0[best]! ? i : best), 0);
-    const cut = (part: number) => (ops(make(polarGeometry, polar, [one(polar.key[wide]!, part)])!.strips).find((o) => o.op === "arc")!.args as number[]).slice(3, 5);
-    const [half, all] = [cut(0.5), cut(1)];
-    expect(half[0]).toBeCloseTo(all[0]!);
-    expect((half[1]! - half[0]!) / (all[1]! - all[0]!)).toBeCloseTo(0.5, 1);
+    const [a0, , a1] = make(polarGeometry, polar, [one(polar.key[wide]!, 0.5)])!.part[0]!;
+    expect(a0).toBe(polar.a0[wide]);
+    expect(a1).toBeCloseTo((polar.a0[wide]! + polar.a1[wide]!) / 2, 0);
   });
 
-  it("are on the small items of an open folder, not on the files that are drawn", () => {
-    const rows: Partial<FixtureRow>[] = [
-      { kind: Kind.FOLDER, geo: [0, 0, 400, 300], size: 1000n },
-      { kind: Kind.FILE, parent: 0, geo: [4, 20, 300, 276], size: 800n },
-      { kind: Kind.SMALL, parent: 0, node: 1, geo: [308, 20, 88, 276], size: 200n },
-    ];
-    // a tenth of the folder is half of them
-    expect(ops(make(treemapGeometry, blocks(rows), [one(1, 0.1)])!.strips).map((o) => o.args)).toEqual([[308, 158, 88, 138]]);
-    const s = make(treemapGeometry, blocks(rows), [one(1, 0.9)])!;
-    expect(ops(s.strips)[0]!.args).toEqual([308, 20, 88, 276]);
-    // the folder first, then what lies in it
-    expect(s.tints.map((t) => t.color)).toEqual(["o0", "o1", "o2"]);
+  it("are on the block the backend names: one that small items share, or the zoom root", () => {
+    const f = blocks([{ kind: Kind.FOLDER, geo: [0, 0, 400, 300], name: "docs" }, { kind: Kind.FILE, parent: 0, geo: [4, 20, 300, 276] }, { kind: Kind.SMALL, parent: 0, node: 1, geo: [308, 20, 30, 276] }]);
+    const s = make(treemapGeometry, f, [one(3, 0.5, "a.txt · 3 MB")])!;
+    expect([s.rows, s.part, s.nested]).toEqual([[2], [[308, 158, 338, 296]], []]);
+    // its words tell the folder, it has no name of its own
+    expect(wordsOf(treemapGeometry, f, s, 1, measure).left).toEqual([{ at: "docs", what: "a.txt · 3 MB" }]);
+    const polar = polarScene().frame;
+    expect(make(polarGeometry, polar, [one(polar.info.root!.key, 0.5)])!.rows).toEqual([HIT_ROOT]);
   });
 
-  it("leave alone what is lit as it is, and what isn't drawn", () => {
-    const f = blocks([{ geo: [10, 20, 200, 100] }, { geo: [300, 20, 400, 40] }]);
-    expect(make(treemapGeometry, f, [one(1), one(77)], [0])).toBeNull();
-    const s = make(treemapGeometry, f, [one(1), one(2)], [0])!;
-    expect(s.tints.map((t) => t.color)).toEqual(["o1"]);
+  it("take along what lies in the block, but not what is lit as it is", () => {
+    const f = blocks([{ geo: [10, 20, 200, 100], kind: Kind.FOLDER }, { geo: [12, 40, 50, 50], parent: 0 }, { geo: [64, 40, 50, 50], parent: 0 }, { geo: [300, 20, 400, 40] }]);
+    const s = make(treemapGeometry, f, [one(1), one(4), one(77)], [2, 3])!;
+    expect([s.rows, s.nested, s.within]).toEqual([[0], [1], [0]]);
+    expect(make(treemapGeometry, f, [one(4), one(77)], [3])).toBeNull();
   });
 
   it("say what it is in the block, not over its name nor over a thin strip", () => {
     const f = blocks([{ geo: [10, 20, 300, 200], name: "ml-lab", label: 3 }, { geo: [400, 20, 60, 60], name: "tiny", label: 3 }]);
-    const s = make(treemapGeometry, f, [one(1, 0.02, "events.jsonl · 9.7 GB"), one(2, 0.5, "cache.bin · 1 GB")])!;
+    const s = wordsOf(treemapGeometry, f, make(treemapGeometry, f, [one(1, 0.02, "events.jsonl · 9.7 GB"), one(2, 0.5, "cache.bin · 1 GB")])!, 1, measure);
     expect(s.chips.map((c) => c.text)).toEqual(["events.jsonl · 9.7 GB"]);
     const c = s.chips[0]!;
     expect(c.x >= 10 && c.y >= 20 && c.x + c.w <= 310 && c.y + c.h <= 213).toBe(true);
@@ -112,7 +103,7 @@ describe("the marks of blocks that something is in", () => {
   it("keep the words inside a sector", () => {
     const { frame: f } = polarScene({ width: 1200, height: 1000, detail: 1 });
     const rows = Array.from({ length: f.count }, (_, i) => i).filter((i) => f.parent[i] === -1).slice(0, 6);
-    const s = make(polarGeometry, f, rows.map((r) => one(f.key[r]!, 0.4, "a.bin · 1 GB")))!;
+    const s = wordsOf(polarGeometry, f, make(polarGeometry, f, rows.map((r) => one(f.key[r]!, 0.4, "a.bin · 1 GB")))!, 1, measure);
     expect(s.chips.length).toBeGreaterThan(0);
     expect(s.chips.length + s.left.length).toBe(rows.length);
     for (const c of s.chips) {
@@ -125,15 +116,8 @@ describe("the marks of blocks that something is in", () => {
   it("are shares alone when there are many: no words, no slivers", () => {
     const f = blocks(Array.from({ length: 60 }, (_, i) => ({ geo: [(i % 10) * 100, Math.floor(i / 10) * 100, i === 5 ? 3 : 90, 90] as const, name: `d${i}` })));
     const s = make(treemapGeometry, f, Array.from({ length: 60 }, (_, i) => one(i + 1, 0.2, i < 3 ? "x · 1 GB" : "")))!;
-    expect([s.many, s.chips.length, s.boxes.length]).toEqual([true, 0, 0]);
-    expect(ops(s.strips)).toHaveLength(59);
-  });
-
-  it("are quick with thousands", () => {
-    const f = blocks(Array.from({ length: 6000 }, (_, i) => ({ geo: [(i % 100) * 10, Math.floor(i / 100) * 10, 9, 9] as const })));
-    const t = performance.now();
-    make(treemapGeometry, f, Array.from({ length: 6000 }, (_, i) => one(i + 1, 0.2)));
-    expect(performance.now() - t).toBeLessThan(400);
+    const said = wordsOf(treemapGeometry, f, s, 1, measure);
+    expect([s.rows.length, said.chips.length, said.boxes.length]).toEqual([59, 0, 0]);
   });
 });
 

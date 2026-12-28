@@ -5,6 +5,7 @@ import { themes } from "@design/tokens";
 import { t } from "@/lib/i18n";
 import { accentHex, onAccentHex, palette } from "@/lib/theme";
 import { drawLabelIcon } from "@/visual/places";
+import { HIT_ROOT, type Shade } from "@/visual/types";
 
 import type { TagItem, TextItem } from "./paint";
 
@@ -54,11 +55,11 @@ export function fit(ctx: CanvasRenderingContext2D, text: string, max: number): s
 
 const TAG_NAMES = [null, "red", "yellow", "green", "blue"] as const;
 
-export function drawTexts(ctx: CanvasRenderingContext2D, items: PreparedText[], alpha = 1): void {
+export function drawTexts(ctx: CanvasRenderingContext2D, items: PreparedText[], alpha = 1, shade?: Shade): void {
   ctx.textBaseline = "alphabetic";
   for (const it of items) {
     if (!it.shown && !it.subShown) continue;
-    ctx.globalAlpha = it.alpha * alpha;
+    ctx.globalAlpha = it.alpha * alpha * (shade?.(it.row ?? HIT_ROOT) ?? 1);
     if (it.icon) drawLabelIcon(ctx, it.icon.icon, it.x + it.icon.dx, it.y + it.icon.dy, it.icon.size, it.icon.color);
     if (it.shown) {
       ctx.font = it.font;
@@ -77,12 +78,12 @@ export function drawTexts(ctx: CanvasRenderingContext2D, items: PreparedText[], 
 /** Tag markers (UI-TM-49): a 14 px dark base with a red ▲, yellow ■, green ● or blue ◆. The base is
  * dark in both themes, so the shapes on it keep the dark theme's tag colours (the light theme's are
  * darkened for light surfaces: the details panel, menus). */
-export function drawTags(ctx: CanvasRenderingContext2D, tags: TagItem[], dpr: number, alpha = 1): void {
+export function drawTags(ctx: CanvasRenderingContext2D, tags: TagItem[], dpr: number, alpha = 1, shade?: Shade): void {
   const C = palette().color;
   const shapes = themes.dark.color.tag;
   for (const tag of tags) {
     const s = dpr;
-    ctx.globalAlpha = tag.alpha * alpha;
+    ctx.globalAlpha = tag.alpha * alpha * (shade?.(tag.row ?? HIT_ROOT) ?? 1);
     if (tag.badge) {
       drawBadge(ctx, tag, s);
       continue;

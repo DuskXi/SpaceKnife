@@ -2,17 +2,16 @@
 // (docs/plugins.md, section 5.6; UI-SPEC UI-VZ-34): the block it is in gets the cover and the bands of
 // the light marks as far as its share of the block goes, along the block's own direction, and a
 // dashed line around all of it, for the block itself is not it. One or a few say in the block what is
-// in there; of many (a filter over the whole picture) the shares alone tell. Pure; markPaint.ts draws.
-
-import { tokens } from "@design/tokens";
+// in there; of many (a filter over the whole picture) the shares alone tell. Pure; lit.ts makes shapes of it.
 
 import { t } from "@/lib/i18n";
 import type { Inside } from "@/state/store";
-import { blockRadius } from "@/treemap/paint";
 
+import type { Cell } from "./cells";
 import { Kind, Label } from "./frame";
-import { type NewPath, overlap, Rim, rounded, type Tint, within } from "./marks";
-import type { Box, Hit, PathSink, Pt, VisualFrame, VisualGeometry } from "./types";
+import { hitOfKey } from "./hover";
+import { overlap, Rim, within } from "./marks";
+import { type Box, HIT_NONE, type Hit, type Pt, type VisualFrame, type VisualGeometry } from "./types";
 
 /** One block that something is in. */
 export interface Within {
@@ -27,23 +26,22 @@ export interface Chip extends Box {
   text: string;
 }
 
-export interface InsideSet {
-  /** a whole picture of them: thinner lines, no words */
-  many: boolean;
-  /** the blocks */
-  area: Path2D;
-  /** their outlines, half the dashed line inside */
-  frame: Path2D;
-  /** the part of each that is it */
-  strips: Path2D;
-  /** the colours on the rows, as in `MarkSet`: laid on `strips` only, a little of the first elsewhere */
-  tints: { color: string; path: Path2D }[];
-  bands: { color: string; path: Path2D }[];
-  chips: Chip[];
-  /** the words that had no room, and the block they are about */
-  left: { at: string; what: string }[];
-  /** where the blocks are: nothing is to lie over them (none of many) */
-  boxes: Box[];
+/** What had no room in its block: the block's name, and the words. */
+export interface Unsaid {
+  at: string;
+  what: string;
+}
+
+/** The blocks, as cells. */
+export interface Parts {
+  rows: Hit[];
+  cells: Cell[];
+  /** the part of each that is it; null: not known */
+  part: (Cell | null)[];
+  labels: string[];
+  /** what lies in them (the treemap's nested blocks), and in which */
+  nested: Hit[];
+  within: number[];
 }
 
 /** More than this many are a picture of shares. */
@@ -54,8 +52,6 @@ const LEAST = 0.02;
 const STRIP = 7;
 /** Of many, blocks narrower than this (CSS px) would be nothing but their outlines. */
 const NARROW = 8;
-/** Bands only on blocks of this size (CSS px²), as on the light marks. */
-const BAND_AREA = 1600;
 const CHIPS = 6;
 const CHIP = { h: 20, pad: 7, off: 6 };
 /** A name is not cut shorter than this. */
@@ -99,103 +95,62 @@ export function shorten(label: string, max: number, measure: (text: string) => n
   return lo >= NAME ? cut(lo) : null;
 }
 
-/** Everything there is to draw of blocks that something is in; null when none of them is drawn.
- *  `skip`: rows that are lit as they are. `measure`: the width of a chip's text, device px. */
-export function insideSet<F extends VisualFrame>(
-  g: VisualGeometry<F>,
-  f: F,
-  items: readonly Within[],
-  skip: ReadonlySet<Hit>,
-  dpr: number,
-  tintOf: (hit: Hit) => Tint,
-  measure: (text: string) => number,
-  newPath: NewPath,
-): InsideSet | null {
-  const T = tokens.treemap.geometry;
-  const nested = f.layout === "drawlist.v1";
+/** The blocks of a hint that are drawn and not lit anyway (`skip`); null: none. One may be the zoom
+ *  root, or the block that a folder's small items share. */
+export function partsOf<F extends VisualFrame>(g: VisualGeometry<F>, f: F, items: readonly Within[], skip: ReadonlySet<Hit>, dpr: number): Parts | null {
   const picked = new Map<Hit, Within>();
   for (const x of items) {
-    const row = f.rowOf(x.node);
-    if (row >= 0 && !skip.has(row)) picked.set(row, x);
+    const row = hitOfKey(f, x.node);
+    if (row !== HIT_NONE && !skip.has(row) && g.cell(f, row)) picked.set(row, x);
   }
-  if (!picked.size) return null;
   if (picked.size > FEW) {
     const narrow = [...picked.keys()].filter((r) => g.box(f, r).minor < NARROW * dpr);
     if (narrow.length < picked.size) for (const r of narrow) picked.delete(r);
   }
-  const add = (r: Hit, out: Path2D, inset = 0) => g.path(f, r, inset, rounded(out, (nested ? blockRadius(f.kind[r]!, T) : T.fileRadius) * dpr - inset));
-  const set: InsideSet = { many: picked.size > FEW, area: newPath(), frame: newPath(), strips: newPath(), tints: [], bands: [], chips: [], left: [], boxes: [] };
-
-  for (const r of picked.keys()) {
-    add(r, set.area);
-    add(r, set.frame, dpr);
-    if (!set.many) set.boxes.push(...[g.bounds(f, r)].filter((b) => b !== null));
-  }
-  // An open folder's own blocks are there to be seen: what has none is in the one of its small items
-  const smalls = new Map<Hit, Hit>();
-  if (nested) for (let i = 0; i < f.count; i++) if (f.kind[i] === Kind.SMALL && picked.has(f.parent[i]!)) smalls.set(f.parent[i]!, i);
-  const cut = (r: Hit, out: PathSink) => {
-    const { part } = picked.get(r)!;
-    if (part === null) return; // the dashes alone say it
-    const s = smalls.get(r);
-    if (s === undefined) g.slice(f, r, part, STRIP * dpr, out);
-    else g.slice(f, s, Math.min(1, (part * Number(f.size[r]!)) / Math.max(1, Number(f.size[s]!))), STRIP * dpr, out);
+  if (!picked.size) return null;
+  const rows = [...picked.keys()].sort((a, b) => a - b);
+  const all = rows.map((r) => picked.get(r)!);
+  const out: Parts = {
+    rows,
+    cells: rows.map((r) => g.cell(f, r)!),
+    part: rows.map((r, i) => (all[i]!.part === null ? null : g.cell(f, r, all[i]!.part!, STRIP * dpr))), // (without one the dashes alone say it)
+    labels: all.map((x) => x.label),
+    nested: [],
+    within: [],
   };
-  for (const r of picked.keys()) cut(r, set.strips);
-
-  // the colours of the blocks and, in the treemap, of what lies in them: a folder first
-  const how = new Uint8Array(f.count);
-  const flat = [new Map<string, Path2D>(), new Map<string, Path2D>()] as const;
-  const boxes: InsideSet["tints"] = [];
-  const bandBoxes: InsideSet["bands"] = [];
-  for (let r = 0; r < f.count; r++) {
-    const p = f.parent[r]!;
-    if (skip.has(r)) continue;
-    if (!picked.has(r) && !(nested && p >= 0 && how[p])) continue;
-    how[r] = 1;
-    const { over, band } = tintOf(r);
-    const size = g.box(f, r);
-    const banded = band && (!picked.has(r) || size.major * size.minor >= BAND_AREA * dpr * dpr);
-    if (nested && f.kind[r] === Kind.FOLDER) {
-      const path = newPath();
-      add(r, path);
-      boxes.push({ color: over, path });
-      if (banded) bandBoxes.push({ color: band, path });
-      continue;
-    }
-    for (const [i, color] of [over, banded ? band : ""].entries()) {
-      if (!color) continue;
-      let path = flat[i]!.get(color);
-      if (!path) flat[i]!.set(color, (path = newPath()));
-      add(r, path);
+  if (f.layout === "drawlist.v1") {
+    const of = new Map<Hit, number>(rows.map((r, i) => [r, i]));
+    for (let i = 0; i < f.count; i++) {
+      const at = of.get(f.parent[i]!);
+      if (at === undefined || skip.has(i) || of.has(i) || !g.cell(f, i)) continue;
+      of.set(i, at);
+      out.nested.push(i);
+      out.within.push(at);
     }
   }
-  const rest = (m: Map<string, Path2D>) => [...m].map(([color, path]) => ({ color, path }));
-  set.tints = [...boxes, ...rest(flat[0])];
-  set.bands = [...bandBoxes, ...rest(flat[1])];
+  return out;
+}
 
-  for (const [r, { label }] of picked) {
-    if (!label) continue;
-    const strip = new Rim(8 * dpr);
-    cut(r, strip);
-    const chip = !set.many && set.chips.length < CHIPS ? chipOf(g, f, r, label, dpr, set.chips, strip, measure) : null;
-    if (chip) set.chips.push(chip);
-    else set.left.push({ at: plain(f.names[r] ?? ""), what: label });
-  }
-  return set;
+/** What is written, and where; of many nothing is. */
+export function wordsOf<F extends VisualFrame>(g: VisualGeometry<F>, f: F, p: Parts, dpr: number, measure: (text: string) => number): { chips: Chip[]; left: Unsaid[]; boxes: Box[] } {
+  const many = p.rows.length > FEW;
+  const out = { chips: [] as Chip[], left: [] as Unsaid[], boxes: many ? [] : p.rows.map((r) => g.bounds(f, r)).filter((b) => b !== null) };
+  p.rows.forEach((r, i) => {
+    const label = p.labels[i]!;
+    // (the folder that a merged block belongs to has the name)
+    const of = r >= 0 && f.kind[r]! >= Kind.SMALL ? f.parent[r]! : r;
+    if (!label) return;
+    const chip = !many && out.chips.length < CHIPS ? chipOf(g, f, r, label, dpr, out.chips, p.part[i]!, measure) : null;
+    if (chip) out.chips.push(chip);
+    else out.left.push({ at: plain((of >= 0 ? f.names[of] : f.info.breadcrumb.at(-1)?.label) ?? ""), what: label });
+  });
+  return out;
 }
 
 /** Kept apart from what is around it, whichever way it is written. */
 const apart = (text: string): string => `\u2068${text}\u2069`;
 /** The program's words about what is in a block; `at`: its name, where the block isn't at hand. */
 export const said = (what: string, at = ""): string => (at ? t("{name} 里面：{what}", { name: apart(at), what: apart(what) }) : t("里面：{what}", { what: apart(what) }));
-
-const boxOf = (points: readonly Pt[]): Box | null => {
-  if (!points.length) return null;
-  const [xs, ys] = [points.map((p) => p.x), points.map((p) => p.y)];
-  const [x, y] = [Math.min(...xs), Math.min(...ys)];
-  return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
-};
 
 /** Where a note of `w` × `h` goes in the lower corners of the picture, not over `boxes`: on the left
  *  or the right, and else as little up as it takes. */
@@ -215,7 +170,7 @@ export function cornerOf(boxes: readonly Box[], W: number, H: number, w: number,
 }
 
 /** Where a block has room for the words: not on its own label nor on other words. */
-function chipOf<F extends VisualFrame>(g: VisualGeometry<F>, f: F, r: Hit, label: string, dpr: number, taken: readonly Box[], strip: Rim, measure: (text: string) => number): Chip | null {
+function chipOf<F extends VisualFrame>(g: VisualGeometry<F>, f: F, r: Hit, label: string, dpr: number, taken: readonly Box[], part: Cell | null, measure: (text: string) => number): Chip | null {
   const b = g.bounds(f, r);
   const rim = new Rim(8 * dpr);
   if (!b || !g.path(f, r, 0, rim)) return null;
@@ -234,10 +189,9 @@ function chipOf<F extends VisualFrame>(g: VisualGeometry<F>, f: F, r: Hit, label
     const [w, h] = [own(r, b) * i + 36 * dpr * j, own(r, b) * j + 36 * dpr * i];
     return { x: m.x - w / 2, y: m.y - h / 2, w, h };
   };
-  const busy: Box[] = [mid ? turned(mid, polar) : { x: b.x, y: b.y, w: f.names[r] ? own(r, b) : 0, h: (f.kind[r] === Kind.FOLDER ? 20 : 34) * dpr }];
+  const busy: Box[] = [mid ? turned(mid, polar) : { x: b.x, y: b.y, w: r < 0 || f.names[r] ? own(r, b) : 0, h: (f.kind[r] === Kind.FOLDER ? 20 : 34) * dpr }];
   // a strip that the words would hide
-  const thin = polar ? null : boxOf(strip.lines.flat());
-  if (thin && Math.min(thin.w, thin.h) < h + 2 * off) busy.push(thin);
+  if (part && !polar && Math.min(part[2] - part[0], part[3] - part[1]) < h + 2 * off) busy.push({ x: part[0], y: part[1], w: part[2] - part[0], h: part[3] - part[1] });
   const held = new Set([r]);
   if (f.layout === "drawlist.v1")
     for (let i = r + 1; i < f.count; i++) {

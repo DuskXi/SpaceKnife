@@ -3,7 +3,7 @@
 // frames or HIT_NONE never throw. Run per registered component on its fixture scenes; [] = conforms.
 
 import { GEOMETRY_COLUMNS, isWithin } from "../frame";
-import { Rim } from "../marks";
+import type { Cell } from "../cells";
 import { HIT_NONE, HIT_ROOT, type Box, type Hit, type Pt, type VisualComponent, type VisualFrame, type VisualGeometry } from "../types";
 import { PathRecorder } from "./fixtures";
 
@@ -51,7 +51,7 @@ export function checkGeometry<F extends VisualFrame>(component: Pick<VisualCompo
     if (g.bounds(f, HIT_NONE) !== null) errors.push("HIT_NONE has bounds");
     for (const slot of ["label", "tag", "badge"] as const) if (g.anchor(f, HIT_NONE, slot) !== null) errors.push(`HIT_NONE has a ${slot} anchor`);
     if (g.path(f, HIT_NONE, 0, new PathRecorder())) errors.push("HIT_NONE has an outline");
-    if (g.slice(f, HIT_NONE, 0.5, 4, new PathRecorder())) errors.push("HIT_NONE has a slice");
+    if (g.cell(f, HIT_NONE)) errors.push("HIT_NONE has a cell");
   });
 
   const empty = emptied(f);
@@ -63,7 +63,7 @@ export function checkGeometry<F extends VisualFrame>(component: Pick<VisualCompo
       g.anchor(empty, hit, "label");
       g.box(empty, hit);
       g.path(empty, hit, 0, new PathRecorder());
-      g.slice(empty, hit, 0.5, 4, new PathRecorder());
+      g.cell(empty, hit, 0.5, 4);
     }
   });
   return errors;
@@ -99,28 +99,23 @@ function checkTarget<F extends VisualFrame>(g: VisualGeometry<F>, f: F, hit: Hit
     const off = rec.points().find((p) => !inside(bounds, p, 1));
     if (off) errors.push(`${who}: outline point ${fmt(off)} outside its bounds`);
   }
-  // a part of it: that much of its area, inside it, and all of it at the end
-  const cut = (part: number, least = 0): Pt[][] => {
-    const rim = new Rim(4);
-    if (!g.slice(f, hit, part, least, rim)) errors.push(`${who}: no slice of ${part}`);
-    return rim.lines;
-  };
-  const whole = areaOf(cut(1));
-  for (const part of [0.25, 0.6]) {
-    const lines = cut(part);
-    const share = areaOf(lines) / whole;
-    // (the seams beside a sector are the same however little of it there is)
-    if (Math.abs(share - part) > 0.06 && b.minor >= 20) errors.push(`${who}: a slice of ${part} is ${share.toFixed(2)} of it`);
-    const off = bounds && lines.flat().find((p) => !inside(bounds, p, 1));
-    if (off) errors.push(`${who}: a slice reaches ${fmt(off)}, outside its bounds`);
+  // as a cell: a part of it is that much of its area, in it, and all of it at the end
+  const space = g.space(f);
+  const whole = g.cell(f, hit);
+  if (!whole) return void errors.push(`${who}: no cell`);
+  const area = (c: Cell) => (c[2] - c[0]) * (space.polar ? c[3] ** 2 - c[1] ** 2 : c[3] - c[1]);
+  for (const part of [0, 0.25, 0.6, 1]) {
+    const c = g.cell(f, hit, part, part ? 0 : 6);
+    if (!c || c[0] < whole[0] || c[1] < whole[1] || c[2] > whole[2] || c[3] > whole[3]) errors.push(`${who}: a part of ${part} isn't in it`);
+    else if (area(c) <= 0) errors.push(`${who}: nothing of a part of ${part}`);
+    else if (part && b.minor >= 20 && Math.abs(area(c) / area(whole) - part) > 0.06) errors.push(`${who}: a part of ${part} is ${(area(c) / area(whole)).toFixed(2)} of it`);
   }
-  if (areaOf(cut(0, 6)) <= 0) errors.push(`${who}: nothing of a slice with a least length`);
-  if (areaOf(cut(0, 1e6)) > whole * 1.01) errors.push(`${who}: a slice longer than the row`);
+  // the label's anchor is in its cell too
+  if (!a) return;
+  const { polar } = space;
+  const at = polar ? { x: (((Math.atan2(a.x - polar.cx, polar.cy - a.y) / (2 * Math.PI) + 1) % 1) * polar.unit), y: Math.hypot(a.x - polar.cx, a.y - polar.cy) } : a;
+  if (!inside({ x: whole[0], y: whole[1], w: whole[2] - whole[0], h: whole[3] - whole[1] }, at, 1)) errors.push(`${who}: its cell doesn't hold its label anchor`);
 }
-
-/** The area of an outline: lines the other way round are holes. */
-const areaOf = (lines: readonly (readonly Pt[])[]): number =>
-  Math.abs(lines.reduce((sum, l) => sum + l.reduce((s, p, i) => s + (p.x * l[(i + 1) % l.length]!.y - l[(i + 1) % l.length]!.x * p.y) / 2, 0), 0));
 
 /** The same frame with no rows (columns of length 0), info and root kept. */
 function emptied<F extends VisualFrame>(f: F): F {

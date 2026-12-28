@@ -293,20 +293,20 @@ export const polarGeometry: VisualGeometry<PolarFrame> = {
     return true;
   },
 
-  slice(f, hit, part, least, out) {
+  cell(f, hit, part = 1, least = 0) {
     const g = polarOf(f);
-    if (!g || (hit === HIT_ROOT ? !f.info.root || discRadius(g) <= 0 : !hasRow(f, hit))) return false;
-    const root = hit === HIT_ROOT; // the disc: a slice from 12 o'clock
-    const [ri, ro] = root ? [0, discRadius(g)] : [f.r0[hit]!, f.r1[hit]!];
-    const whole = root ? TURN : sweepOf(f, g, hit);
-    // of what is drawn between the seams, measured along the middle of the ring
-    const mid = (ri + ro) / 2;
-    const seam = seamInset(whole, ri, g.gap) / mid;
-    const all = whole - 2 * seam;
-    const span = Math.min(all, Math.max(least / mid, all * part));
-    if (!(ro > ri && span > 0)) return false;
-    sectorPath(out, g.cx, g.cy, (root ? 0 : (f.a0[hit]! / g.unit) * TURN) + seam, span, ri, ro, 0, span >= TURN);
-    return true;
+    if (!g || (hit === HIT_ROOT ? !f.info.root || discRadius(g) <= 0 : !hasRow(f, hit))) return null;
+    // the disc: from 12 o'clock
+    const [a0, a1, r0, r1] = hit === HIT_ROOT ? [0, g.unit, 0, discRadius(g)] : [f.a0[hit]!, f.a1[hit]!, f.r0[hit]!, f.r1[hit]!];
+    if (!(a1 > a0 && r1 > r0)) return null;
+    if (part >= 1) return [a0, r0, a1, r1];
+    // `least` along the middle of the ring
+    return [a0, r0, Math.min(a1, a0 + Math.max((least / ((r0 + r1) / 2) / TURN) * g.unit, (a1 - a0) * part)), r1];
+  },
+  space(f) {
+    const g = polarOf(f);
+    // sectors of a ring share their radial line, half a gap of each is left out when it is painted
+    return { w: f.info.width, h: f.info.height, gapX: 0, gapY: g?.gap ?? 1, polar: { cx: g?.cx ?? 0, cy: g?.cy ?? 0, unit: g?.unit ?? 1 } };
   },
 
   filled: () => true,

@@ -15,7 +15,7 @@ import { lightUp } from "@/state/marks";
 import { get, patchView, resetState, set, type Tab } from "@/state/store";
 import { Kind } from "@/visual/frame";
 import { type MarkPick, markSet } from "@/visual/marks";
-import { encodeFrame, PathRecorder } from "@/visual/testing/fixtures";
+import { encodeFrame } from "@/visual/testing/fixtures";
 import { treemapGeometry } from "@/visual/treemap/geometry";
 import type { RectFrame } from "@/visual/types";
 
@@ -25,10 +25,11 @@ const by = { id: "a", name: "AI 助手" };
 const NOTE = '最占地方的 <b>在这里</b> <a href="https://example.com">x</a>';
 const tab = { id: "t1", kind: "scan", scanId: "s1", viewIds: ["v1"], focusedPane: 0, title: "" } as unknown as Tab;
 
+const NONE: [number, number, number, number] = [0, 0, 0, 0];
 /** Blocks of a 1000 × 600 picture, all of them marked. */
 function about(...geo: [number, number, number, number][]): NoteAbout {
   const f = encodeFrame<RectFrame>("drawlist.v1", geo.map((g, i) => ({ key: i + 1, node: i + 1, parent: -1, kind: Kind.FILE, depth: 1, geo: g, size: 1n })), { width: 1000, height: 600 }).frame;
-  const set_ = markSet(treemapGeometry, f, { rows: geo.map((_, i) => i), light: false } satisfies MarkPick, 1, () => ({ over: "", both: "" }), () => new PathRecorder() as unknown as Path2D);
+  const set_ = markSet(treemapGeometry, f, { rows: geo.map((_, i) => i), light: false } satisfies MarkPick, 1, { accent: NONE, ink: NONE, tintOf: () => ({ both: NONE, rest: NONE, band: null }), measure: () => 0 });
   const said = { generation: 1, nodes: geo.map((_, i) => i + 1), by, note: NOTE };
   patchView("v1", { marks: said, noted: undefined });
   return markRaw({ said: markRaw(said), set: set_, w: 1000, h: 600 }); // (as the host hands it over; mount() would wrap it)

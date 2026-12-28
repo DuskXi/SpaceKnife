@@ -126,11 +126,13 @@ export const flameGeometry: VisualGeometry<RectFrame> = {
   anchor,
   box,
   path,
-  slice(f, hit, part, least, out) {
+  cell(f, hit, part = 1, least = 0) {
     const b = bounds(f, hit);
-    if (!b || !(b.w > 0 && b.h > 0)) return false;
-    out.rect(b.x, b.y, Math.min(b.w, Math.max(least, b.w * part)), b.h);
-    return true;
+    return b && b.w > 0 && b.h > 0 ? [b.x, b.y, b.x + Math.min(b.w, Math.round(Math.max(least, b.w * part))), b.y + b.h] : null;
+  },
+  space(f) {
+    const gap = f.info.geometry?.kind === "flame" ? f.info.geometry.gap : 1;
+    return { w: f.info.width, h: f.info.height, gapX: gap, gapY: gap, polar: null };
   },
   // every bar has a fill of its own, open folders included (the compare scale counts them all)
   filled: () => true,

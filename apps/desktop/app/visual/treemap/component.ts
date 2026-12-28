@@ -83,13 +83,20 @@ class TreemapInstance implements VisualInstance<RectFrame> {
     const m = p.zoom ? zoomTransform(f, p.zoom.row, p.zoom.t) : { sx: 1, sy: 1, tx: 0, ty: 0 };
     this.renderer.use(f.info.width, f.info.height);
     this.renderer.draw(this.picture, m.sx, m.sy, m.tx, m.ty, p.alpha);
-    // the labels grow with their blocks during a zoom
+    this.drawLabels(p);
+    return false;
+  }
+
+  /** They grow with their blocks during a zoom. */
+  drawLabels(p: DrawPass): void {
+    const f = this.frame;
+    if (!f) return;
+    const m = p.zoom ? zoomTransform(f, p.zoom.row, p.zoom.t) : { sx: 1, sy: 1, tx: 0, ty: 0 };
     const ctx = this.ctx.text;
     ctx.setTransform(m.sx, 0, 0, m.sy, m.tx, m.ty);
-    drawTexts(ctx, this.texts, p.alpha);
-    drawTags(ctx, this.tags, f.info.dpr, p.alpha);
+    drawTexts(ctx, this.texts, p.alpha, p.shade);
+    drawTags(ctx, this.tags, f.info.dpr, p.alpha, p.shade);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    return false;
   }
 
   dispose(): void {

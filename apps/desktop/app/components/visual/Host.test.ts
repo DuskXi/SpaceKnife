@@ -10,7 +10,7 @@ import { nextTick } from "vue";
 import type { SkApi } from "@/shared/api";
 import { get, resetState, set, type ViewData } from "@/state/store";
 import { hosts } from "@/visual/hosts";
-import { encodeFrame, PathRecorder } from "@/visual/testing/fixtures";
+import { encodeFrame } from "@/visual/testing/fixtures";
 import { treemapGeometry } from "@/visual/treemap/geometry";
 import { HIT_NONE, HIT_ROOT, type HoverInfo, type RectFrame, type VisualFrame } from "@/visual/types";
 
@@ -37,8 +37,21 @@ vi.mock("@/visual/overlays", () => ({
   drawTrash: vi.fn(),
 }));
 
+// what is lit is drawn by WebGL: here only that it is asked for
+const lit = vi.hoisted(() => ({ draw: vi.fn() }));
+vi.mock("@/visual/markLayer", async (original) => ({
+  ...(await original<object>()),
+  MarkLayer: class {
+    draw = lit.draw;
+    busy = () => false;
+    warm(): void {}
+    rest(): void {}
+    drop(): void {}
+  },
+}));
+
 // one block at the left half (rows 0), the zoom root's bar along the top, nothing elsewhere
-const instance = vi.hoisted(() => ({ setFrame: vi.fn(), setHover: vi.fn(), draw: vi.fn(() => false), dispose: vi.fn(), contextRestored: vi.fn() }));
+const instance = vi.hoisted(() => ({ setFrame: vi.fn(), setHover: vi.fn(), draw: vi.fn(() => false), drawLabels: vi.fn(), dispose: vi.fn(), contextRestored: vi.fn() }));
 const component = vi.hoisted(() => ({
   layout: "fake.v1",
   hoverPlacement: "beside" as "beside" | "pointer",
@@ -200,7 +213,6 @@ describe("Host", () => {
   });
 
   it("shows what a plugin marked with its words, and lets go of it", async () => {
-    vi.stubGlobal("Path2D", class extends PathRecorder {});
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1000);
     const was = component.geometry;
     component.geometry = treemapGeometry as never;
@@ -213,26 +225,26 @@ describe("Host", () => {
       await nextTick();
       await nextTick();
       const layer = () => host.find<HTMLElement>(".mark-layer");
-      const canvas = host.findAll("canvas")[2]!.element as HTMLCanvasElement;
+      const seen = () => host.find<HTMLElement>(".mark-canvas").element.style.opacity;
       expect(layer().text()).toContain("看这里");
       expect(layer().element.style.opacity).toBe("1"); // there at once under 「减少动画」, with the marks
-      expect(canvas.width).toBe(1000);
+      expect([seen(), lit.draw.mock.calls.length]).toEqual(["1", 1]);
       expect(get().views[VIEW]!.noted).toBe(true);
       // another numbering of the tree: these numbers mean other folders now
       putView({ ...f, info: { ...f.info, generation: 2, seq: 2 } } as VisualFrame, { marks });
       await nextTick();
-      expect([canvas.width, get().views[VIEW]!.noted]).toEqual([0, false]);
+      expect([seen(), get().views[VIEW]!.noted]).toEqual(["0", false]);
       putView(f, { marks });
       await nextTick();
-      expect(canvas.width).toBe(1000);
+      expect(seen()).toBe("1");
       putView(f, {});
       await nextTick();
       await nextTick();
-      expect([canvas.width, layer().exists()]).toEqual([0, false]);
+      expect([seen(), layer().exists()]).toEqual(["0", false]);
       // lit from a chart: no words, no numbers
       putView(f, { hint: { generation: 1, nodes: [7] } });
       await nextTick();
-      expect([canvas.width, layer().exists()]).toEqual([1000, false]);
+      expect([seen(), layer().exists()]).toEqual(["1", false]);
       host.unmount();
     } finally {
       component.geometry = was;
@@ -240,7 +252,6 @@ describe("Host", () => {
   });
 
   it("says in the corner what is in a block without room for it, and not over that block", async () => {
-    vi.stubGlobal("Path2D", class extends PathRecorder {});
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1000);
     const ctx = new Proxy({}, { get: (_t, k) => (k === "measureText" ? (s: string) => ({ width: s.length * 6 }) : () => undefined), set: () => true });
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(ctx as never);

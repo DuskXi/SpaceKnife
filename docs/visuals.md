@@ -211,13 +211,15 @@ interface VisualGeometry<F> {                 // 纯函数，物理像素
   anchor(f, hit, "label" | "tag" | "badge"): Pt | null;
   box(f, hit): { major, minor };              // 长边和短边：呼吸挑选、最小尺寸、排序
   path(f, hit, inset, out: PathSink): boolean;// 轮廓，正 inset 向内收
-  slice(f, hit, part, least, out): boolean;   // 这一行面积的 part（0–1），沿自己的方向从一头切；至少 least 像素长
+  cell(f, hit, part?, least?): Cell | null;   // 这一行是一格（visual/cells.ts）：矩形，或一段角度加一段半径；part（0–1）只要它的一部分，沿自己的方向从一头取，至少 least 像素长
+  space(f): Space;                            // 格子的坐标系，和相邻两格隔多少
   filled(f, row): boolean;                    // 有自己的填充（对比色阶只算这些）
 }
 interface VisualInstance<F> {
   setFrame(f, s: PaintSettings): void;        // 新帧对象 = 新帧；同一帧对象 = 只改了绘制设置
   setHover(hit): void;
-  draw(p: { now, alpha, zoom: { row, t } | null }): boolean;  // 不清屏
+  draw(p: { now, alpha, zoom: { row, t } | null, shade? }): boolean;  // 不清屏；shade(行)：别的亮着时这一行的文字还剩几成
+  drawLabels(p): void;                        // 只画文字层，图本身没变
   dispose(): void;
   contextRestored(): void;
 }
@@ -236,7 +238,7 @@ interface VisualInstance<F> {
 
 **一致性测试**（`visual/testing/conformance.ts` 的 `checkGeometry`，每个组件在它的样例场景上跑）：
 
-- 短边 ≥ 4 px 的每一行（以及有 `info.root` 时的缩放根）：标签锚点不为 null；锚点处的 `hitTest` 是这一行或它的子孙（缩放根为 `HIT_ROOT`）；`bounds` 包含标签、标记和角标锚点；`path` 为真，轮廓上的点在 `bounds` 内（容差 1 px）；`slice` 切出的面积和要的比例相差不到 6%，在 `bounds` 内，切到 1 就是整个。
+- 短边 ≥ 4 px 的每一行（以及有 `info.root` 时的缩放根）：标签锚点不为 null；锚点处的 `hitTest` 是这一行或它的子孙（缩放根为 `HIT_ROOT`）；`bounds` 包含标签、标记和角标锚点；`path` 为真，轮廓上的点在 `bounds` 内（容差 1 px）；`cell` 含标签锚点，取一部分时面积和要的比例相差不到 6%，不超出整格。
 - 画布外的点给 `HIT_NONE`；`HIT_NONE` 没有 bounds、锚点和轮廓；空帧不抛异常。
 - 几何列的长度等于行数，组件的布局与帧相同。
 

@@ -12,12 +12,14 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vu
 import { tokens } from "@design/tokens";
 
 import MarkNote, { type NoteAbout } from "@/components/visual/MarkNote.vue";
+import MarkTags from "@/components/visual/MarkTags.vue";
 import { useDevicePixelRatio, useReducedMotion } from "@/composables/useMedia";
 import { classColors } from "@/lib/classes";
 import { diffTiers, maxChange } from "@/lib/diff";
 import { fmtDelta, fmtInt, fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
-import { palette } from "@/lib/theme";
+import { FONT_UI } from "@/lib/fonts";
+import { accentHex, onAccentHex, palette } from "@/lib/theme";
 import { setViewSettings, viewCall } from "@/state/actions";
 import { countOf } from "@/state/pluginHover";
 import { type Hint, patchView, setting, useApp } from "@/state/store";
@@ -26,8 +28,11 @@ import { acquireGl, type GlContext } from "@/visual/glContext";
 import { pointerBox, scaled } from "@/visual/hit";
 import { type HostHandle, hosts } from "@/visual/hosts";
 import { hitOfKey, HoverLight, hoverTarget } from "@/visual/hover";
-import { cornerOf, type InsideSet, insideSet, said, shorten, withinOf } from "@/visual/inside";
-import { bandColor, CHIP_FONT, MarkLayers, tintsOf } from "@/visual/markPaint";
+import { cornerOf, said, shorten, type Unsaid, withinOf } from "@/visual/inside";
+import type { Shapes, Tier } from "@/visual/lit";
+import { Marking } from "@/visual/marking";
+import { MarkLayer } from "@/visual/markLayer";
+import { bandColor, tintsOf } from "@/visual/markPaint";
 import { type MarkPick, type MarkSet, markSet } from "@/visual/marks";
 import {
   type Breath,
@@ -94,9 +99,7 @@ interface HostState {
   trail: TrailMark[];
   breath: Breath[];
   /** what a plugin marked, and what is lit lightly over it */
-  marks: MarkLayers;
-  marked: boolean;
-  hinted: boolean;
+  marking: Marking | null;
   /** what lies in a recycle bin (「回收站特效」) */
   trash: TrashMark[];
   /** the class lit from 「类别统计」 (UI-MAIN-65): its index (-1: none) and the node whose make-up
@@ -135,6 +138,13 @@ const glCanvas = ref<HTMLCanvasElement | null>(null);
 const noted = shallowRef<NoteAbout | null>(null);
 const note = ref<InstanceType<typeof MarkNote> | null>(null);
 const textCanvas = ref<HTMLCanvasElement | null>(null);
+const markCanvas = ref<HTMLCanvasElement | null>(null);
+const veilFull = ref<HTMLDivElement | null>(null);
+const veilLight = ref<HTMLDivElement | null>(null);
+/** what is written on the marks that are on the screen */
+const tagged = shallowRef<{ full: MarkSet | null; light: MarkSet | null }>({ full: null, light: null });
+const fullTags = ref<InstanceType<typeof MarkTags> | null>(null);
+const lightTags = ref<InstanceType<typeof MarkTags> | null>(null);
 const breathCanvas = ref<HTMLCanvasElement | null>(null);
 // plain, never reactive: read and written every display frame
 const st: HostState = {
@@ -150,9 +160,7 @@ const st: HostState = {
   flash: null,
   trail: [],
   breath: [],
-  marks: new MarkLayers(),
-  marked: false,
-  hinted: false,
+  marking: null,
   trash: [],
   focusCls: -1,
   focusNode: -1,
@@ -202,26 +210,43 @@ function relight<F extends VisualFrame>(g: VisualGeometry<F>, frame: F, fading =
   else if (!fading) st.focus = null;
 }
 
-/** What a plugin marked and what is lit lightly, in this frame; of another numbering of the tree:
- * nothing. What isn't drawn here (zoomed past, too small) is left out, the others keep their numbers. */
-function remark<F extends VisualFrame>(g: VisualGeometry<F>, f: F): void {
-  const { width: w, height: h, dpr: px } = f.info;
-  const make = (pick: MarkPick | null): MarkSet | null => {
-    const set = pick && st.settings ? markSet(g, f, pick, px, tintsOf(f, st.settings, pick.light ? bandColor(view.value?.hint?.color) : undefined)) : null;
-    if (set && pick!.inside && st.settings) set.inside = insideSet(g, f, pick!.inside, new Set(set.rows), px, tintsOf(f, st.settings, bandColor(view.value?.hint?.color)), measure(px), () => new Path2D());
-    return set?.rows.length || set?.inside ? set : null;
-  };
+/** What a plugin marked, or what is lit lightly, in this picture; of another numbering of the tree,
+ * in a picture that is on its way, under a class the user looks at: nothing. What isn't drawn here
+ * (zoomed past, too small) is left out, the others keep their numbers. */
+function marksOf(light: boolean, was: Tier | null, out: Shapes): MarkSet | null {
+  const cur = st.cur;
+  if (!cur || !st.settings || st.anim || st.focusCls >= 0) return null;
+  const { frame: f } = cur;
   const m = view.value?.marks;
-  const full = make(m && m.generation === f.info.generation ? { rows: m.nodes.map((k) => hitOfKey(f, k)), light: false } : null);
-  st.marks.put("full", full, w, h);
-  const hint = view.value?.hint;
-  const light = make(hinted(f, hint));
-  st.marks.put("light", light, w, h);
-  st.hinted = !!light;
-  inner.value = light?.inside ?? null;
-  if (full && m) noted.value = { said: m, set: full, w, h, drawn: f.layout === "drawlist.v1" ? undefined : (p) => g.hitTest(f, p.x, p.y) !== HIT_NONE };
-  else if (m && view.value?.noted !== false) patchView(props.viewId, { noted: false }); // the line above the picture says it
-  st.marked = !!full;
+  const pick = light ? hinted(f, view.value?.hint) : m && m.generation === f.info.generation ? { rows: m.nodes.map((k) => hitOfKey(f, k)), light } : null;
+  if (!pick) return null;
+  const px = f.info.dpr;
+  const ink = { accent: rgba(accentHex()), ink: rgba(onAccentHex()), tintOf: tintsOf(f, st.settings, light ? bandColor(view.value?.hint?.color) : undefined), measure: measure(px) };
+  const set = markSet(cur.component.geometry, f, pick, px, ink, was, out);
+  return set.shapes.count ? set : null;
+}
+
+/** Other marks are on the screen: what is said of them goes with them. */
+function marksShown(full: MarkSet | null, light: MarkSet | null): void {
+  const cur = st.cur;
+  const m = view.value?.marks;
+  tagged.value = { full, light };
+  if (!cur) return;
+  const { frame: f, component } = cur;
+  if (full && m) noted.value = { said: m, set: full, w: f.info.width, h: f.info.height, drawn: f.layout === "drawlist.v1" ? undefined : (p) => component.geometry.hitTest(f, p.x, p.y) !== HIT_NONE };
+  else if (!full) noted.value = null;
+}
+
+/** Marks that were asked for and aren't in this picture: the line above it says it. */
+function unnoted(): void {
+  if (view.value?.marks && view.value.noted !== false && !st.anim && !tagged.value.full) patchView(props.viewId, { noted: false });
+}
+
+/** Asks for the marks again. */
+function remark(): void {
+  st.marking?.ask();
+  loops.marks.run();
+  unnoted();
 }
 
 function hinted(f: VisualFrame, h: Hint | undefined): MarkPick | null {
@@ -238,15 +263,14 @@ function hinted(f: VisualFrame, h: Hint | undefined): MarkPick | null {
 const measure = (dpr: number) => (text: string) => {
   const ctx = textCanvas.value?.getContext("2d");
   if (!ctx) return Infinity;
-  ctx.font = CHIP_FONT(dpr);
+  ctx.font = `500 ${11 * dpr}px ${FONT_UI}`;
   return ctx.measureText(text).width;
 };
-/** Blocks that something is in, and of that what had no room there. */
-const inner = shallowRef<InsideSet | null>(null);
-const unsaid = computed(() => inner.value?.left ?? []);
+/** Of what is in blocks: what had no room there. */
+const unsaid = computed(() => (view.value?.hint ? (tagged.value.light?.left ?? []) : []));
 const UNSAID = 3;
 /** 「ml-lab 里面：events.jsonl · 9.7 GB」, in the width of the corner. */
-const unsaidLine = ({ at, what }: { at: string; what: string }): string => {
+const unsaidLine = ({ at, what }: Unsaid): string => {
   const wide = measure(1);
   const name = shorten(at, 120, wide) ?? at.slice(0, 12);
   return said(shorten(what, 210, wide) ?? what, name);
@@ -269,30 +293,25 @@ const pointing = computed(() => {
 
 // not over what it is about
 watch(
-  [pointing, inner],
+  [pointing, tagged],
   () => {
     const [el, f] = [corner.value, st.cur?.frame];
     if (!el || !f) return;
     const px = f.info.dpr;
-    const { right, up } = cornerOf(inner.value?.boxes ?? [], f.info.width, f.info.height, (el.offsetWidth + 16) * px, (el.offsetHeight + 16) * px);
+    const { right, up } = cornerOf(tagged.value.light?.boxes ?? [], f.info.width, f.info.height, (el.offsetWidth + 16) * px, (el.offsetHeight + 16) * px);
     Object.assign(el.style, { left: right ? "auto" : "8px", right: right ? "8px" : "auto", bottom: `${8 + up / px}px` });
   },
   { flush: "post" },
 );
 
-// a note that is only now there: as visible as its marks are
-watch(note, (n) => n?.fade(st.anim ? 0 : st.marks.level("full", performance.now())), { flush: "post" });
-
-/** The marks come or go: not in a picture that is on its way, and not over a class the user looks at. */
-function showMarks(): void {
-  const now = performance.now();
-  const free = !st.anim && st.focusCls < 0;
-  st.marks.show("full", free && st.marked, now, reduced.value);
-  st.marks.show("light", free && st.hinted, now, reduced.value);
-  if (!st.marks.live(now) && !noted.value) return;
-  loops.main.run();
-  loops.breath.run();
+// what is written on them, and only now there: as visible as the marks are
+let levels: readonly [number, number] = [0, 0];
+function fadeTags(): void {
+  note.value?.fade(levels[0]);
+  fullTags.value?.fade(levels[0]);
+  lightTags.value?.fade(levels[1]);
 }
+watch([note, fullTags, lightTags], fadeTags, { flush: "post" });
 
 // ---------------------------------------------------------------- draw loops
 
@@ -306,9 +325,7 @@ function drawMain(now: number): boolean {
   const H = cur.frame.info.height;
   fit(canvas, W, H);
   fit(tc, W, H);
-  const ctx = tc.getContext("2d")!;
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.clearRect(0, 0, W, H);
+  clearLabels(tc);
   glc.begin(W, H, ground());
   const a = st.anim;
   if (a && st.old) {
@@ -332,22 +349,41 @@ function drawMain(now: number): boolean {
     st.anim = null;
     st.old.instance.dispose();
     st.old = null;
-    queueMicrotask(() => (syncHover("picture"), showMarks())); // the block under the pointer, in the new picture
+    queueMicrotask(() => (syncHover("picture"), remark())); // the block under the pointer, in the new picture
     return drawMain(now);
   }
-  const dprNow = cur.frame.info.dpr;
-  let more = cur.instance.draw({ now, alpha: 1, zoom: null });
+  const more = cur.instance.draw({ now, alpha: 1, zoom: null, shade: st.marking?.shade });
+  return overLabels(tc, now) || more;
+}
+function clearLabels(tc: HTMLCanvasElement): void {
+  const ctx = tc.getContext("2d")!;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, tc.width, tc.height);
+}
+/** The trail and the change flashes; true while they move. */
+function overLabels(tc: HTMLCanvasElement, now: number): boolean {
+  const ctx = tc.getContext("2d")!;
+  const px = st.cur!.frame.info.dpr;
+  let more = false;
   if (st.trail.length) {
-    st.trail = drawTrail(ctx, st.trail, now, dprNow);
-    more ||= st.trail.length > 0;
+    st.trail = drawTrail(ctx, st.trail, now, px);
+    more = st.trail.length > 0;
   }
   if (st.flash) {
-    if (drawFlash(ctx, st.flash, now, reduced.value, dprNow)) more = true;
+    if (drawFlash(ctx, st.flash, now, reduced.value, px)) more = true;
     else st.flash = null;
   }
-  // under the labels: the colour over what is marked
-  st.marks.under(ctx, now);
-  return more || st.marks.moving(now);
+  return more;
+}
+/** The labels again, fainter or as ever: the picture itself is as it was. */
+function drawLabels(): void {
+  const { cur } = st;
+  const tc = textCanvas.value;
+  if (!cur || !tc || st.anim || tc.width !== cur.frame.info.width) return;
+  const now = performance.now();
+  clearLabels(tc);
+  cur.instance.drawLabels({ now, alpha: 1, zoom: null, shade: st.marking?.shade });
+  overLabels(tc, now);
 }
 // the veil of the class lit from 「类别统计」 coming in or going
 const focusFading = () => st.focus !== null && st.focusLevel !== (st.focusCls >= 0 ? 1 : 0);
@@ -363,11 +399,7 @@ function drawBreathing(now: number): boolean {
     st.focusAt = now;
     if (st.focusLevel === 0 && st.focusCls < 0) st.focus = null;
   }
-  const marks = !st.anim && st.marks.live(now);
-  if (!marks) st.marks.rest();
-  if (!marks && !st.marked) noted.value = null;
-  if (note.value) note.value.fade(st.anim ? 0 : st.marks.level("full", now));
-  if (!st.breath.length && !st.trash.length && !st.focus && !marks) {
+  if (!st.breath.length && !st.trash.length && !st.focus) {
     fit(bc, 0, 0); // nothing over the view: no full-size layer kept (8–12 B a pixel)
     return false;
   }
@@ -381,25 +413,28 @@ function drawBreathing(now: number): boolean {
     if (st.focus) drawClassMark(ctx, st.focus, st.focusColor, st.focusLevel, W, H, cur.frame.info.dpr);
     drawTrash(ctx, st.trash, now, moving, cur.frame.info.dpr, binLabel);
     drawBreath(ctx, st.breath, now, still, cur.frame.info.dpr);
-    st.marks.over(ctx, now);
   }
-  return (st.breath.length > 0 && !still) || moving || focusFading() || st.marks.moving(now) || st.anim !== null; // after a transition: draw again
+  return (st.breath.length > 0 && !still) || moving || focusFading() || st.anim !== null; // after a transition: draw again
 }
 // the bin's light and dashes move at 30 frames a second at most
 function ambientGap(): number {
   const { pace, reduced: still, trashMode: mode } = live();
-  if (st.breath.length && !st.marks.moving(performance.now())) return breathGap(pace, true, still);
-  if (focusFading() || st.marks.moving(performance.now())) return pace.fpsGap;
+  if (st.breath.length) return breathGap(pace, true, still);
+  if (focusFading()) return pace.fpsGap;
   return trashMoves(st.trash, mode, still) ? Math.max(pace.fpsGap, FPS_GAP["30"]!) : 0;
 }
 const loops = {
-  main: new FrameLoop(drawMain, () => frameGap(live().pace, { user: st.anim !== null || st.trail.length > 0 || st.marks.moving(performance.now()), ambient: st.flash !== null })),
+  main: new FrameLoop(drawMain, () => frameGap(live().pace, { user: st.anim !== null || st.trail.length > 0, ambient: st.flash !== null })),
   breath: new FrameLoop(drawBreathing, ambientGap),
+  // what is lit: its layer once per change, then only how much of it is seen
+  marks: new FrameLoop((now) => st.marking?.step(now, reduced.value) ?? false, () => 0),
 };
 
 // ---------------------------------------------------------------- the context
 
 let releaseContext: (() => void) | null = null;
+/** Has the marks' layer made ready while nothing else is to be done, before something is pointed at. */
+let warm: (() => void) | null = null;
 
 function acquire(): boolean {
   const canvas = glCanvas.value;
@@ -414,6 +449,20 @@ function acquire(): boolean {
   }
   st.glc = glc;
   st.ctx = { canvas, gl: glc.gl, text, shared: (key, make) => glc.shared(key, make) };
+  const lit = new MarkLayer(markCanvas.value!);
+  st.marking = new Marking(lit, markCanvas.value!, { full: veilFull.value!, light: veilLight.value! }, {
+    make: marksOf,
+    shown: marksShown,
+    labels: drawLabels,
+    level: (full, light) => {
+      levels = [full, light];
+      fadeTags();
+    },
+  });
+  st.marking.colors();
+  warm = () => {
+    if (typeof requestIdleCallback === "function") requestIdleCallback(() => st.marking && st.cur && lit.warm(st.cur.frame.layout === "polar.v1"), { timeout: 3000 });
+  };
   const lost = (ev: Event) => {
     ev.preventDefault(); // ask for it back
     loops.main.stop();
@@ -431,7 +480,7 @@ function acquire(): boolean {
     }
     loops.main.run();
     syncHover("picture"); // a transition cut short never reaches its end
-    showMarks();
+    remark();
   };
   canvas.addEventListener("webglcontextlost", lost);
   canvas.addEventListener("webglcontextrestored", restored);
@@ -440,7 +489,9 @@ function acquire(): boolean {
     canvas.removeEventListener("webglcontextrestored", restored);
     loops.main.stop();
     loops.breath.stop();
-    st.marks.drop();
+    loops.marks.stop();
+    st.marking?.drop();
+    st.marking = null;
     st.old?.instance.dispose();
     st.cur?.instance.dispose();
     st.old = null;
@@ -468,13 +519,16 @@ function onVisibility(): void {
     loops.main.stop();
     loops.breath.stop();
     lose.loseContext(); // the host's lost handler keeps it restorable (preventDefault)
-    st.marks.rest();
+    loops.marks.stop();
+    st.marking?.cut();
+    st.marking?.rest();
     for (const c of [textCanvas.value, breathCanvas.value]) if (c) fit(c, 0, 0);
   } else if (lose) {
     const back = lose;
     lose = null;
     back.restoreContext(); // webglcontextrestored: the instances make their objects, the frame is painted
     loops.breath.run();
+    remark();
   }
 }
 
@@ -517,8 +571,9 @@ function applyFrame(): void {
       st.settings = settings;
       st.cur.instance.setFrame(st.cur.frame, settings);
     }
-    remark(g, f); // in the new colours
+    st.marking?.colors();
     if (!st.anim) loops.main.run();
+    remark(); // in the new colours
     st.trash = mode === "off" ? [] : trashMarks(g, f, f.info.dpr);
     relight(g, f);
     loops.breath.run(); // 「减少动画」 or 「回收站特效」 may have changed: move again or hold still
@@ -549,15 +604,15 @@ function applyFrame(): void {
   st.anim = anim;
   st.settings = settings;
   st.flash = flashOf(g, f, f.info.flash ?? [], performance.now());
-  remark(g, f);
-  if (anim) st.marks.cut(); // they come back at its end, where things are then
+  st.marking?.cut(); // where things are now; after a transition at its end
   loops.main.run();
   st.breath = breathingRows(g, f, f.info.dpr);
   st.trash = mode === "off" ? [] : trashMarks(g, f, f.info.dpr);
   relight(g, f);
   loops.breath.run();
   syncHover("picture");
-  showMarks();
+  if (!anim) remark();
+  warm?.();
 }
 watch(
   [frame, colorMode, unitEpoch, theme, haloLevels, hoverHighlight, selectionShadow, fontScale, levelContrast, borderContrast, colors, scanning, reduced, trashMode],
@@ -580,16 +635,11 @@ function applyFocus(): void {
   if (cur && component) relight(component.geometry, cur.frame, true);
   st.focusAt = performance.now();
   loops.breath.run();
-  showMarks();
+  remark();
 }
 watch([focusCls, focusNode, colors], applyFocus);
 
-watch([() => view.value?.marks, () => view.value?.hint], () => {
-  const cur = st.cur;
-  const component = cur ? componentFor(cur.frame.layout) : null;
-  if (cur && component) remark(component.geometry, cur.frame);
-  showMarks();
-});
+watch([() => view.value?.marks, () => view.value?.hint], remark);
 
 // hover driven from outside (W3 result list): that row lit like a pointer hover (new pictures
 // light it again where the frame is taken in)
@@ -671,8 +721,8 @@ watch(
 onMounted(() => {
   if (acquire()) {
     // what the watchers above did not hand over while there was no context yet
-    applyFrame(); // lights the hovered row too (syncHover), the one lit from outside included
     applyFocus();
+    applyFrame(); // lights the hovered row too (syncHover), the one lit from outside included
   }
   document.addEventListener("visibilitychange", onVisibility);
 });
@@ -785,11 +835,16 @@ const empty = computed(() => {
 <template>
   <div ref="host" class="treemap" :data-view-id="viewId" @mousemove="onMove" @mouseleave="onLeave" @click="onClick" @dblclick="onDouble" @contextmenu="onMenu">
     <canvas ref="glCanvas" class="treemap-layer" />
+    <div ref="veilFull" class="mark-veil" />
+    <div ref="veilLight" class="mark-veil" />
+    <canvas ref="markCanvas" class="mark-canvas" width="1" height="1" />
     <canvas ref="textCanvas" class="treemap-layer" />
     <canvas ref="breathCanvas" class="treemap-layer" />
+    <MarkTags v-if="tagged.full?.marks.some((m) => m.badge || m.ring)" ref="fullTags" :set="tagged.full" />
+    <MarkTags v-if="tagged.light?.chips.length" ref="lightTags" :set="tagged.light" />
     <div v-if="pointing || unsaid.length" ref="corner" class="mark-from" role="status">
       <template v-if="pointing">{{ pointing }}</template>
-      <span v-for="c in inner?.chips" :key="c.text" class="sr-only">{{ said(c.text) }}</span>
+      <span v-for="c in tagged.light?.chips" :key="c.text" class="sr-only">{{ said(c.text) }}</span>
       <span v-for="(what, i) in unsaid.slice(0, UNSAID)" :key="i" class="mark-what">{{ unsaidLine(what) }}</span>
       <span v-if="unsaid.length > UNSAID" class="mark-what">{{ t("还有 {n} 处", { n: unsaid.length - UNSAID }) }}</span>
     </div>

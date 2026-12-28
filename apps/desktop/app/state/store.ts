@@ -116,8 +116,8 @@ export interface Pointed {
   note: string;
 }
 
-/** A block that something is in: how much of it that is (0–1), and what, as the program has it
- * (「events.jsonl · 9.7 GB」); a number alone is only the block. */
+/** A block that something is in, by its key: how much of it that is (0–1), and what, as the program
+ * has it (「events.jsonl · 9.7 GB」); a number alone is only the block. */
 export type Inside = number | { node: number; part: number; label?: string | null };
 
 /** What is lit lightly: nodes of this numbering, or a class within a node (0: everything); `color`:
