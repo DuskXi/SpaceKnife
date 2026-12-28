@@ -86,7 +86,7 @@ button:disabled { cursor: default; }
 /* small colour swatches and the parts of a capacity bar carry line.swatch inside their edge: in the light theme the
    pale ones (archive, data, other, the NVMe blue) would melt into the light surfaces; none in the dark theme */
 .swatch { flex: none; width: 8px; height: 8px; border-radius: 2px; display: inline-block; box-shadow: inset 0 0 0 1px var(--sk-color-line-swatch); }
-/* shares its colour with others: none of its own (UI-VZ-34) */
+/* shares its colour with others: none of its own (UI-VZ-35) */
 .swatch.hollow { background: none; box-shadow: inset 0 0 0 1.5px currentColor; }
 
 /* ---------------------------------------------------------------- title bar */
@@ -518,7 +518,7 @@ button.pane-crumb:hover { background: var(--sk-color-bg-hover); color: var(--sk-
   .cstat.tree :is(.d1, .d2) .cstat-name { grid-column: 2; }
 }
 
-/* ---------------------------------------------------------------- 「类别粗细」 (UI-VZ-34, components/classes) */
+/* ---------------------------------------------------------------- 「类别粗细」 (UI-VZ-35, components/classes) */
 /* beside 「类别」, on one plate with it. Nothing here moves: the plate under a cell fades over */
 .segmented button.on.joined { padding-right: 6px; border-radius: var(--sk-radius-sm) 0 0 var(--sk-radius-sm); box-shadow: inset 1px 0 0 var(--sk-color-line-strong), inset 0 1px 0 var(--sk-color-line-strong), inset 0 -1px 0 var(--sk-color-line-strong); }
 .class-cells {
@@ -584,7 +584,7 @@ button.lt-row:hover, .lt-top:hover { background: var(--sk-color-bg-hover); }
 .ins-by + .cstat-sub { margin-top: 0; }
 .ins-by button { flex: 1 1 0; }
 
-/* ---------------------------------------------------------------- the known places (UI-VZ-35, UI-VZ-36) */
+/* ---------------------------------------------------------------- the known places (UI-VZ-36, UI-VZ-37) */
 /* their names, in the colours of the light in the picture (visual/known.ts); drawn, so that a copied
    path is only the path */
 .known b, .kp-name::after { background: linear-gradient(90deg, var(--sk-visual-known-ink-1), var(--sk-visual-known-ink-2), var(--sk-visual-known-ink-3)); -webkit-background-clip: text; background-clip: text; color: transparent; }
@@ -626,7 +626,7 @@ button.lt-row:hover, .lt-top:hover { background: var(--sk-color-bg-hover); }
 .kp-crumbs .kp.plate > .kp-name { margin-left: 0; }
 .kp-crumbs .kp.plate > .kp-name::after { font-size: 12px; font-weight: 600; }
 
-/* ---------------------------------------------------------------- what is in it, what it is for (UI-MAIN-74, UI-MAIN-75) */
+/* ---------------------------------------------------------------- what is in it, what it is for (UI-MAIN-71, UI-MAIN-72) */
 .contents-head { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 18px; }
 .contents-head b { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
 .contents-sure { flex: none; padding: 1px 7px; border-radius: var(--sk-radius-pill); background: var(--sk-color-bg-raised); box-shadow: inset 0 0 0 1px var(--sk-color-line-strong); font-size: 11px; line-height: 15px; color: var(--sk-color-text-secondary); }

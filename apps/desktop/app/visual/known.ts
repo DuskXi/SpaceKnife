@@ -1,4 +1,4 @@
-// The light on the folders the program knows (UI-VZ-35): a Steam library, a Docker disk, a Git
+// The light on the folders the program knows (UI-VZ-36): a Steam library, a Docker disk, a Git
 // repository. It says what a place is, never whether it may be deleted.
 //
 // It is light and nothing else: the selection is a white frame, a plugin's marks have a solid line, a

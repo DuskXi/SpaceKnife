@@ -1,4 +1,4 @@
-// The colours of the class levels (UI-VZ-34). Every class is a family of five hues: its own colour
+// The colours of the class levels (UI-VZ-35). Every class is a family of five hues: its own colour
 // (slot 0) and four of the same family, told apart by lightness and warmth. A group has a slot of its
 // own for good; which groups and kinds are *given* theirs depends on how much of a picture they take:
 // at most BUDGET colours at once, the larger first, the others stay in the colour of what they are in.

@@ -8,7 +8,7 @@
 | `tokens/treemap.tokens.json` | 树图 `carbon` 主题：层级、类别色、扁平配色的默认色、可用/未知/等待扫描、选中/悬停/闪烁、快照对比色阶、几何常量 |
 | `tokens/type.tokens.json` | 字体（Geist、Geist Mono、Noto Sans SC）、字号、字重、行高 |
 | `tokens/size.tokens.json` | 圆角、间距、控件尺寸、窗口骨架、阴影、动效（含切换可视化的交叉淡入 `motion.duration.swap` 200 ms） |
-| `tokens/visual.tokens.json` | 可视化：分支配色 `visual.branch.{1–8}.{1–4}` 与中性色（待设计评审与色盲检查）、分区布局的文件夹环形色 `visual.ring.1–4`、根条与中心圆 `visual.center.*`（别名到树图第 0 层标题栏）、祖先光晕 `visual.haloOverlay`、几何常量 `visual.flame.*` 与 `visual.flamePolar.*`（后端各有一份，测试核对两边相同）|
+| `tokens/visual.tokens.json` | 可视化：分支配色 `visual.branch.{1–8}.{1–4}` 与中性色（待设计评审与色盲检查）、分区布局的文件夹环形色 `visual.ring.1–4`、根条与中心圆 `visual.center.*`（别名到树图第 0 层标题栏）、祖先光晕 `visual.haloOverlay`、认得的地方的光 `visual.known.light.1–3` 和用它写的字 `visual.known.ink.1–3`、几何常量 `visual.flame.*` 与 `visual.flamePolar.*`（后端各有一份，测试核对两边相同）|
 | `tokens/themes/light.tokens.json` | 浅色主题（暂定稿，待用户评审）：上面各文件里颜色和投影的浅色值。A2 的浅色模式，不是已否决的 B「纸本」：中性色是冷灰石墨，表面保持暗色的次序和步距（最高一层是白色），可视化绕白底镜像，类别色只动亮度和彩度 |
 | `icons/icons.json` | 16×16 描边图标（50 个），含三种可视化的图标 `vizTreemap`、`vizFlame`、`vizFlamePolar`（生成的文件名为 `viz-treemap.svg` 等） |
 

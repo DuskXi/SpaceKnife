@@ -1,4 +1,4 @@
-// The legend of the class levels (UI-VZ-34): which groups or kinds are in the picture, a class to a
+// The legend of the class levels (UI-VZ-35): which groups or kinds are in the picture, a class to a
 // line, and which of them have a colour that stands for them alone.
 
 import type { ClassNode } from "./classTree";

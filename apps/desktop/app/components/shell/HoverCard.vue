@@ -123,7 +123,7 @@ const view = computed(() => {
 const scanDrive = useApp((s) => (scanId.value ? s.scans[scanId.value]?.roots[0]?.volume : null));
 const places = computed(() => nodeMarks(info.value?.place, { dir: !!view.value?.dir, alloc: info.value?.node.alloc, known: scanDrive.value }));
 
-// what is known of the folder and of the ones it is in (UI-VZ-36), what it looks like by what is in
+// what is known of the folder and of the ones it is in (UI-VZ-37), what it looks like by what is in
 // it (docs/composition.md); a file's own kind, down to the language or format
 const knownOn = useApp((s) => showsKnown(s));
 const marks = computed(() => (knownOn.value ? (info.value?.marks ?? null) : null));

@@ -24,6 +24,12 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
   - Drives and online-only folders a scan doesn't go into are listed in the details panel; click one to scan it.
   - The Delete basket says when deleting an item also deletes it online and on your other devices, or on a server, and mentions OneDrive's **Free up space** for when you only want the space here. It doesn't stop you or ask twice.
   - AI assistants and the JSON export get the same facts.
+- **File classes go deeper, and the colors with them.** Three small squares follow **Classes** in the toolbar: coarse is the classes as before, medium their groups (source code, build output, virtual disks…), fine the languages and formats (Rust, Python, MP4…). Click one or press `Shift+C`: no block moves, only the colors change.
+  - The colors in one class are shades of the same family, 12 at most in a picture. A color once given stays for the rest of the scan.
+  - The legend of **Classes** can be clicked: look at one class alone, with clearly different colors in it and everything else gray.
+  - The **Classes** page of the details panel opens to groups and languages.
+- **Known places have a light.** Folders such as a Steam library, Docker's data or a Git repository have a light along their edge and say what they are, and the parts of a path that belong to one are bracketed. One that is only named like that has no light and says "Named like …". It only says what a folder is, not that it can be deleted. Settings › Appearance › Point out known places turns it off.
+- **See what is mostly in a folder.** The hover card and the details panel have a bar and a line such as "Looks like: Model training (4 of them)", and the details say why. The **Classes** page can sort **By purpose** instead: how much goes to models and training, photos, code and projects, and where the largest places are. All of it is worked out from names, extensions and sizes; no file is read.
 
 ### Fixes
 
@@ -69,6 +75,12 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
   - 扫描没有进去的盘和只在云端的文件夹，列在详情面板里，点一处就能单独扫描。
   - 删除篮会说明哪些项删了以后云端和其他设备上也会删掉、哪些删的是服务器上的文件；只想腾出本机空间时，提示可以用 OneDrive 的「释放空间」。不拦，也不多问一次。
   - AI 助手和 JSON 导出也带上这些信息。
+- **类别可以分得更细，颜色跟着分。** 工具栏的「类别」后面多了三个小方块：粗是原来的大类，中分到组（源代码、编译产物、虚拟磁盘……），细到语言和格式（Rust、Python、MP4……）。点一下或按 `Shift+C` 就换，方块不动，只换颜色。
+  - 同一大类的几种颜色是一个色系，一幅图最多 12 种。一次扫描里给过的颜色一直不变。
+  - 「类别」的图例现在能点：点一个大类就只看它，里面的按不同颜色分开，别的变灰。
+  - 详情面板的「类别」页能展开到组和语言。
+- **认得的地方亮一道光。** Steam 游戏库、Docker 的数据、Git 仓库这类文件夹，边上有一道光，写着它是什么；路径里属于它的几段也括起来。只是名字像的不亮，写「像是…」。它只说明这是什么，不表示可以删。设置「外观 › 标出认得的地方」可以关掉。
+- **文件夹里主要是什么，一眼看得到。** 悬停卡和详情面板多了一条占比和一句话，比如「看起来是模型训练，有 4 个」，详情里写着凭什么。「类别」页可以换成「按用途」：模型和训练、照片和图片、代码和项目各占多少，最大的几处在哪。都按名字、扩展名和大小推断，不读文件内容。
 
 ### 修复
 

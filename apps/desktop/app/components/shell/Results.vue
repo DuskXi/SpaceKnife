@@ -196,7 +196,7 @@ const rows = computed(() => {
   }
   return out;
 });
-// the known places in the paths on the screen (UI-VZ-36); a scan that is running renumbers all the time
+// the known places in the paths on the screen (UI-VZ-37); a scan that is running renumbers all the time
 const generation = useApp((s) => s.views[props.viewId]?.info?.generation ?? 0);
 const paths = computed(() => rows.value.flatMap(({ r }) => (r && (r.kind === "file" || r.kind === "folder") && rowGeneration.get(r) === generation.value ? [r] : [])));
 const marks = usePathMarks(() => ({ scanId: running.value ? undefined : scanId.value, generation: generation.value, nodes: paths.value.map((r) => r.node) }));

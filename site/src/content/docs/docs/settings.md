@@ -175,6 +175,7 @@ Theme, accent color, animation and the look of the visualizations. Changes apply
 | Hover highlight | On | On `true` · Off `false` | The block under the mouse gets an inner outline (white in the dark theme, near-black in the light one). | `appearance.hover_highlight` |
 | Mouse trail | Off | On `true` · Off `false` | Blocks the mouse passes over fade out. | `appearance.mouse_trail` |
 | Recycle Bin effect | Moving | Moving `"animated"` · Still `"static"` · Off `"off"` | What lies in the Recycle Bin / Trash is shaded and hatched inside a dashed outline, and the bin itself says how much emptying it frees. "Moving": the dashes march and a band of light sweeps across now and then (still with "Reduce motion"). | `appearance.trash_effect` |
+| Point out known places | On | On `true` · Off `false` | Folders SpaceKnife knows (a Steam library, Docker's data, a Git repository) have a light along their edge and say what they are; in paths they are bracketed. It only says what they are, not that they can be deleted. See [Known places](../visualizations/#known-places). | `appearance.known_places` |
 | Selection shadow | On | On `true` · Off `false` | The selected block casts a shadow, so it is easier to follow. | `appearance.selection_shadow` |
 
 #### Coloring
@@ -182,6 +183,7 @@ Theme, accent color, animation and the look of the visualizations. Changes apply
 | Setting | Default | Values | Description | Key |
 | --- | --- | --- | --- | --- |
 | Default treemap coloring | File classes | File classes `"class"` · Flat `"flat"` · Date modified `"time"` · Top-level branch `"branch"` | The same choice as the coloring buttons on the toolbar. Only affects views opened later. | `appearance.default_color_mode` |
+| Class detail | Medium | Coarse `"coarse"` · Medium `"medium"` · Fine `"fine"` | How finely "Classes" coloring tells files apart. Coarse: the classes. Medium: the groups in each (source code, build output, packages…). Fine: languages and formats. The toolbar's slider and <kbd>Shift</kbd>+<kbd>C</kbd> change the same setting. See [Class detail](../visualizations/#class-detail). | `appearance.class_level` |
 
 #### Visualization
 

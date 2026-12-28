@@ -175,6 +175,7 @@ SpaceKnife 的设置都在一个「设置」标签页里。改动立即保存，
 | 悬停高亮 | 开 | 开 `true` · 关 `false` | 鼠标下的元素加一圈内描边（深色主题白色，浅色主题近黑色）。 | `appearance.hover_highlight` |
 | 鼠标拖尾 | 关 | 开 `true` · 关 `false` | 鼠标划过的元素渐隐。 | `appearance.mouse_trail` |
 | 回收站特效 | 动态 | 动态 `"animated"` · 静态 `"static"` · 关 `"off"` | 回收站 / 废纸篓里的东西蒙上一层暗纹、围上虚线，回收站本身标出清空后能释放多少；「动态」时虚线流动、偶尔扫过一道光（「减少动画」时不动）。 | `appearance.trash_effect` |
+| 标出认得的地方 | 开 | 开 `true` · 关 `false` | Steam 游戏库、Docker 数据、Git 仓库这类认得的文件夹边上有一道光，写明它是什么；路径里也括出来。只说明是什么，不表示可以删。见[认得的地方](../visualizations/#认得的地方)。 | `appearance.known_places` |
 | 选中投影 | 开 | 开 `true` · 关 `false` | 选中元素带投影，更容易追踪。 | `appearance.selection_shadow` |
 
 #### 配色样式
@@ -182,6 +183,7 @@ SpaceKnife 的设置都在一个「设置」标签页里。改动立即保存，
 | 设置 | 默认值 | 可选值 | 说明 | 设置键 |
 | --- | --- | --- | --- | --- |
 | 树图默认配色 | 文件类别 | 文件类别 `"class"` · 扁平 `"flat"` · 修改时间 `"time"` · 顶层分支 `"branch"` | 与工具栏的「类别｜扁平｜时间｜分支」对应。只影响之后新开的视图。 | `appearance.default_color_mode` |
+| 类别粗细 | 中 | 粗 `"coarse"` · 中 `"medium"` · 细 `"fine"` | 按「类别」配色时分到多细：粗是大类，中把每一类分成几组（源代码、编译产物、依赖包……），细到语言和格式。工具栏的滑块和 <kbd>Shift</kbd>+<kbd>C</kbd> 改的是同一项。见[类别粗细](../visualizations/#类别粗细)。 | `appearance.class_level` |
 
 #### 可视化
 

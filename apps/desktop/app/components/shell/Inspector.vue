@@ -196,7 +196,7 @@ const details = computed(() => {
 // ------------------------------------------------------------------ what it is, and what is in it
 
 const knownOn = useApp((s) => showsKnown(s));
-/** The path, and the places in it that are known (UI-VZ-36). */
+/** The path, and the places in it that are known (UI-VZ-37). */
 const path = computed(() => {
   const s = summary.value;
   if (!s) return null;

@@ -1,4 +1,4 @@
-<!-- The legend of 「类别」 (UI-MAIN-20, UI-VZ-34): the slider, then what the colours in the picture
+<!-- The legend of 「类别」 (UI-MAIN-20, UI-VZ-35): the slider, then what the colours in the picture
      stand for. At 「粗」 the ten classes; at 「中」 and 「细」 a class to a line with what is in it. A
      filled swatch: the colour stands for that; an empty one: it has none of its own. A click on a
      class looks at it alone, once more goes back. -->

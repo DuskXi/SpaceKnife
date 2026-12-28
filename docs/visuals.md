@@ -216,9 +216,9 @@ interface VisualGeometry<F> {                 // 纯函数，物理像素
   filled(f, row): boolean;                    // 有自己的填充（对比色阶只算这些）
 }
 interface VisualInstance<F> {
-  setFrame(f, s: PaintSettings): void;        // 新帧对象 = 新帧；同一帧对象 = 只改了绘制设置
+  setFrame(f, s: PaintSettings, recolor?): void; // 新帧对象 = 新帧；同一帧对象 = 只改了绘制设置；recolor：同一帧换了颜色，随 draw 的 mix 过渡（visual/recolor.ts）
   setHover(hit): void;
-  draw(p: { now, alpha, zoom: { row, t } | null, shade? }): boolean;  // 不清屏；shade(行)：别的亮着时这一行的文字还剩几成
+  draw(p: { now, alpha, zoom: { row, t } | null, shade?, mix?, glow? }): boolean;  // 不清屏；shade(行)：别的亮着时这一行的文字还剩几成；mix：换颜色走了多少；glow：新出现的「认得的地方」多亮
   drawLabels(p): void;                        // 只画文字层，图本身没变
   dispose(): void;
   contextRestored(): void;

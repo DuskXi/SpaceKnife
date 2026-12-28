@@ -1,4 +1,4 @@
-<!-- 「里面是什么」 in the details (UI-MAIN-74, docs/composition.md): what the folder looks like by the
+<!-- 「里面是什么」 in the details (UI-MAIN-71, docs/composition.md): what the folder looks like by the
      names, extensions and sizes in it, and its parts. Where a rule knows the folder the rule has said
      what it is (KnownPlace): here are only the parts then. -->
 <script setup lang="ts">

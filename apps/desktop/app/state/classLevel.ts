@@ -1,4 +1,4 @@
-// 「类别粗细」 (UI-VZ-34): how finely the classes are told apart, one setting for every view (the
+// 「类别粗细」 (UI-VZ-35): how finely the classes are told apart, one setting for every view (the
 // toolbar's slider, the legend's and the class totals' move the same one), the class a view looks at
 // alone, and the colours of a view's picture.
 
@@ -6,7 +6,7 @@ import { colorOf, userColor } from "@/lib/classes";
 import { familyOf, ShadeBook } from "@/lib/classShades";
 import { CLASS_LEVELS, type ClassLevel, type ClassTree, levelNo, NONE } from "@/lib/classTree";
 import { themeName } from "@/lib/theme";
-import { updateSettings } from "@/state/actions";
+import { setViewSettings, updateSettings } from "@/state/actions";
 import { type AppState, get, patchView, set, setting } from "@/state/store";
 import { type RowShades, shadeRows } from "@/visual/kinds";
 import type { VisualFrame } from "@/visual/types";
@@ -31,6 +31,12 @@ export function stepClassLevel(by: 1 | -1, round = false): void {
   const n = CLASS_LEVELS.length;
   const to = CLASS_LEVELS.indexOf(classLevel()) + by;
   setClassLevel(CLASS_LEVELS[round ? (to + n) % n : Math.max(0, Math.min(n - 1, to))]!);
+}
+
+/** Shift+C and 「切换类别粗细」: it is about the colours by class, with others on these come first. */
+export function cycleClassLevel(viewId: string, st: { color_mode: string }): void {
+  if (st.color_mode === "class") stepClassLevel(1, true);
+  else void setViewSettings(viewId, { color_mode: "class" });
 }
 
 /** 「只看这一类」 on, or off when it is that class already. */

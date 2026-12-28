@@ -94,7 +94,7 @@ export interface ViewData {
   otherFilterText?: string;
   /** block highlighted from outside the treemap (W3 result list hover, UI-W3-33) */
   hoverKey: number | null;
-  /** 「只看这一类」: the class (its id) told apart in eight hues, the others grey (UI-VZ-34) */
+  /** 「只看这一类」: the class (its id) told apart in eight hues, the others grey (UI-VZ-35) */
   onlyClass?: string | null;
   /** class lit in the picture from 「类别统计」 (UI-MAIN-65), within the node whose make-up the
    * panel shows; the filter stays as it is */

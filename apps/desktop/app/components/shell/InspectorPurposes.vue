@@ -1,4 +1,4 @@
-<!-- 「按用途」 on the 「类别」 page (UI-MAIN-75, docs/composition.md section 4): the folder's space by what
+<!-- 「按用途」 on the 「类别」 page (UI-MAIN-72, docs/composition.md section 4): the folder's space by what
      it is for, every file in one group. A row opens to the largest places in it; a click on one finds
      it in the picture. -->
 <script setup lang="ts">

@@ -1,4 +1,4 @@
-<!-- 「类别粗细」 in the toolbar (UI-MAIN-73): the same square in one, four and nine parts, beside
+<!-- 「类别粗细」 in the toolbar (UI-MAIN-70): the same square in one, four and nine parts, beside
      「类别」 while the picture is coloured by class. One slider for pointer and keyboard: ← → a step,
      Home / End to the ends; Shift+C anywhere in the window. Nothing moves in it, the plate under the
      cell that is on fades over (nothing that moves in WebView2's toolbars, styles/app.css). -->

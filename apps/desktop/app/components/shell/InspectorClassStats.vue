@@ -1,5 +1,5 @@
 <!-- 「类别」 (UI-MAIN-65): the scope's make-up as one stacked bar, then a row per class. With the class
-     tree (UI-VZ-34) 「类别粗细」 decides how far down the rows go: a class opens to its groups, at
+     tree (UI-VZ-35) 「类别粗细」 decides how far down the rows go: a class opens to its groups, at
      「细」 a group to its kinds; the colours are the ones in the picture, an empty swatch has none of
      its own. SpaceKnife's own classes are niche: listed only when they hold a real share of the
      scope, the rest behind 「显示全部类别」. -->

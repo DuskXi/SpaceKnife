@@ -1,4 +1,4 @@
-// A path with the places in it that the program knows (UI-VZ-36): which parts are bracketed, and what
+// A path with the places in it that the program knows (UI-VZ-37): which parts are bracketed, and what
 // gives way first where there is no room. Framework free; ui/KnownPath.vue draws it.
 
 import type { KnownPlace, PathMarks } from "@/protocol/generated";

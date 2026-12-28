@@ -7,7 +7,7 @@
 
 import type { ClassTree as WireTree } from "@/protocol/generated";
 
-/** How finely the picture's colours, the legend and the totals tell files apart (UI-VZ-34). */
+/** How finely the picture's colours, the legend and the totals tell files apart (UI-VZ-35). */
 export type ClassLevel = "coarse" | "medium" | "fine";
 export const CLASS_LEVELS = ["coarse", "medium", "fine"] as const satisfies readonly ClassLevel[];
 export type LevelNo = 1 | 2 | 3;

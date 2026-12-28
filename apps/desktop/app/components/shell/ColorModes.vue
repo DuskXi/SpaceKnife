@@ -1,7 +1,7 @@
 <!-- The toolbar's colour modes 「类别｜扁平｜时间｜分支」 (UI-MAIN-20). Hovering or focusing one shows its
      legend (ColorLegendTip): after a short pause the first time, at once while moving between them.
      A right-click opens the settings where that mode's colours are set (lib/colorLegend.ts). Beside
-     「类别」, while it is on, 「类别粗细」 (UI-MAIN-73).
+     「类别」, while it is on, 「类别粗细」 (UI-MAIN-70).
 
      The legend of 「类别」 can be used: it stays while the pointer is on it. From the keyboard ↓ on
      「类别」 goes into it, Esc and leaving it with Tab close it. -->

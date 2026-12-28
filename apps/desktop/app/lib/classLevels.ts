@@ -1,4 +1,4 @@
-// The words of 「类别粗细」 (UI-VZ-34).
+// The words of 「类别粗细」 (UI-VZ-35).
 
 import type { ClassLevel, ClassTree } from "./classTree";
 import { t } from "./i18n";

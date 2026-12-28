@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // The 「类别」 page of the details and what a folder has in it: the class totals down to languages
-// (UI-MAIN-65), 「按用途」 (UI-MAIN-75), 「里面是什么」 (UI-MAIN-74).
+// (UI-MAIN-65), 「按用途」 (UI-MAIN-72), 「里面是什么」 (UI-MAIN-71).
 
 import { flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";

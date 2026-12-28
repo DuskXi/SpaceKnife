@@ -64,7 +64,7 @@ export function ringFill(depth: number): RGBA {
 }
 
 /** Fill of a folder's bar or sector: its level's grey, a folded one nearly all of one kind with some
- * of that kind's colour in it (UI-VZ-34). */
+ * of that kind's colour in it (UI-VZ-35). */
 export function folderFill(f: VisualFrame, i: number, s: Pick<PaintSettings, "colorMode">): RGBA {
   const ring = ringFill(f.depth[i]!);
   return (s.colorMode === "class" && f.shades?.fill(i, ring)) || ring;

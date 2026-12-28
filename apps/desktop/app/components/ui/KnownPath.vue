@@ -1,4 +1,4 @@
-<!-- A path in which the parts that are one known place are bracketed by a light (UI-VZ-36, lib/knownPath.ts):
+<!-- A path in which the parts that are one known place are bracketed by a light (UI-VZ-37, lib/knownPath.ts):
      in the breadcrumb (`crumbs`: a button per part) and small, in the details, the hover card and the
      results. A place that is only named like one has a grey dashed bracket and no light. The names are
      drawn, not text: a copied path is the path.

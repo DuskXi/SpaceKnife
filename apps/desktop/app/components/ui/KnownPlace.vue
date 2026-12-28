@@ -1,4 +1,4 @@
-<!-- What a folder is, by the rules that know places (UI-VZ-36): its name in the light's colours, what
+<!-- What a folder is, by the rules that know places (UI-VZ-37): its name in the light's colours, what
      it was known by, and that this says nothing about deleting it. One only named like that place has
      no light: 「像是 …」. -->
 <script setup lang="ts">
