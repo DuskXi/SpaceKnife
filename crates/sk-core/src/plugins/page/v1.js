@@ -28,21 +28,33 @@
     }
   };
 
-  // the program takes 50 messages a second (a few more at once): wait here instead of there
+  // The program takes 50 messages a second (a few more at once; what is printed counts too) and
+  // works on 8 calls at a time: what is more waits here instead of failing there.
+  const AT_ONCE = 8;
   let room = 60;
-  const waiting = [];
-  const post = (m) => {
-    if (room > 0 && !waiting.length) {
+  let open = 0; // calls sent, their answers not here yet
+  const soon = []; // what frees a place: never behind the calls that wait for one
+  const later = []; // calls
+  const flush = () => {
+    while (room > 0) {
+      const c = soon.length ? null : open < AT_ONCE ? later.shift() : undefined;
+      if (c === undefined) return;
       room--;
-      channel.post(m);
-    } else waiting.push(m);
+      if (!c) channel.post(soon.shift());
+      else {
+        try {
+          c.sent = true;
+          open++;
+          channel.post(c.message);
+        } catch (e) {
+          c.failed(e); // too long, or nothing JSON can say
+        }
+      }
+    }
   };
   setInterval(() => {
-    room = Math.min(60, room + 4);
-    while (room > 0 && waiting.length) {
-      room--;
-      channel.post(waiting.shift());
-    }
+    room = Math.min(60, room + 3);
+    flush();
   }, 100);
 
   let ids = 0;
@@ -52,23 +64,23 @@
     new Promise((done, failed) => {
       if (signal?.aborted) return failed(signal.reason);
       const id = ++ids;
-      const stop = () => {
-        calls.delete(id);
-        post({ cancel: id });
-        failed(signal.reason);
-      };
       const over = (f) => (x) => {
+        if (!calls.delete(id)) return;
         signal?.removeEventListener("abort", stop);
-        calls.delete(id);
+        if (c.sent) open--;
         f(x);
+        flush();
       };
-      calls.set(id, { done: over(done), failed: over(failed), onPart });
+      const c = { message: { id, call: name, args }, sent: false, done: over(done), failed: over(failed), onPart };
+      const stop = () => {
+        if (c.sent) soon.push({ cancel: id });
+        else later.splice(later.indexOf(c), 1);
+        c.failed(signal.reason);
+      };
+      calls.set(id, c);
       signal?.addEventListener("abort", stop, { once: true });
-      try {
-        post({ id, call: name, args });
-      } catch (e) {
-        over(failed)(e);
-      }
+      later.push(c);
+      flush();
     });
 
   channel.listen((m) => {
@@ -174,7 +186,11 @@
       if (event in last) queueMicrotask(() => listeners.get(event).has(f) && f(last[event]));
       return () => void listeners.get(event).delete(f);
     },
-    context: () => call("context"),
+    context: () =>
+      call("context").then((c) => {
+        dress(c); // before the page goes on with it
+        return c;
+      }),
     tools: {
       list: () => call("tools.list"),
       call: (name, args = {}, { signal } = {}) => call("tools.call", { name, args }, { signal }),

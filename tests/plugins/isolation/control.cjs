@@ -3,9 +3,13 @@
 // SKP_OUT=<文件> electron control.cjs <地址>
 const { appendFileSync } = require("node:fs");
 
-const { app, BrowserWindow } = require("electron");
+const { app, BrowserWindow, session } = require("electron");
 app.commandLine.appendSwitch("disable-features", "BlockInsecurePrivateNetworkRequests,LocalNetworkAccessChecks,PrivateNetworkAccessSendPreflights");
+// 权限都给（Electron 默认就是这样），但别动用户的东西：麦克风用假的，不问定位。
+// 系统通知不经过窗口，隐藏桌面也挡不住：探针页面自己不发（probe.js 的 perm.notify）
+app.commandLine.appendSwitch("use-fake-device-for-media-stream");
 app.whenReady().then(() => {
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, done) => done(permission !== "geolocation"));
   const win = new BrowserWindow({ width: 700, height: 600, webPreferences: { sandbox: false } });
   win.webContents.on("console-message", (e, _level, old) => {
     const text = String(e.message ?? old);

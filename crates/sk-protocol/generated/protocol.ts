@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "0575950fd2b72c0b";
+export const SCHEMA_HASH = "07612867ad21257b";
 
 export interface AgeCond {
   end: number;
@@ -1301,17 +1301,11 @@ export interface PluginCommandParams {
 }
 
 /** Where the user is, for the open plugin (which hears of it what it may). */
-export interface PluginContext {
-  filter?: string;
-  filter_syntax?: string;
-  /** The folder the view is zoomed into */
-  folder?: string;
-  /** The scan of the view; "" for none */
-  scan_id?: string;
-  /** The path of the selected item; "" for none */
-  selected?: string;
+export interface PluginContextParams {
   /** `light` or `dark` */
   theme?: string;
+  /** The view the user looks at; None: none (settings, the start page) */
+  view_id?: string | null;
 }
 
 export interface PluginEnableParams {
@@ -1413,9 +1407,18 @@ export interface PluginInstallParams {
   preview_id: string;
 }
 
+/** The data of a plugin that isn't installed any more. */
+export interface PluginLeft {
+  id: string;
+  name: string;
+  version: string;
+}
+
 export interface PluginList {
   /** The switch over all plugins (`plugins.enabled`) */
   enabled: boolean;
+  /** Uninstalled ones whose data the user kept; `plugin.uninstall` deletes it */
+  left: PluginLeft[];
   /** Why plugins with code can't run here; "" when they can */
   no_code: string;
   plugins: PluginInfo[];
@@ -1451,6 +1454,8 @@ export interface PluginPermission {
   name: string;
   /** The version it replaces did not ask for it */
   new: boolean;
+  /** Its answers have names and paths of the user's files in them */
+  shows: boolean;
   title: string;
   /** What it lets a plugin do, in the program's words */
   what: string;
@@ -1478,6 +1483,8 @@ export interface PluginPreview {
 export interface PluginReplaces {
   /** Whether it is the same author's isn't known: ask whether to go on with the data and keys */
   ask_data: boolean;
+  /** It was uninstalled before; only its data is still there */
+  left: boolean;
   /** The same source: its data and keys go on */
   same_source: boolean;
   source: PluginSource;
@@ -2494,7 +2501,7 @@ export interface Methods {
   /** Run one of the open plugin's commands. */
   "plugin.command": { params: PluginCommandParams; result: EmptyResult };
   /** Where the user is, for the open plugin (which hears of it what it may). */
-  "plugin.context": { params: PluginContext; result: EmptyResult };
+  "plugin.context": { params: PluginContextParams; result: EmptyResult };
   /** Switch a plugin on or off; on only while its files are the ones the user agreed to. */
   "plugin.enable": { params: PluginEnableParams; result: PluginList };
   /** Type the address a plugin sends requests to, or take it away. */

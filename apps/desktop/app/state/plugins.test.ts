@@ -3,12 +3,21 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { PluginViewEvent } from "@/protocol/generated";
+import type { PluginAskEvent, PluginViewEvent } from "@/protocol/generated";
 
 const { shell } = vi.hoisted(() => ({ shell: { opened: [] as string[], closed: [] as [string, boolean][], focus: [] as boolean[], answer: null as null | ((v: string) => void), fail: null as null | ((e: Error) => void) } }));
-vi.mock("@/state/actions", () => ({ call: vi.fn(async () => ({ plugins: [] })) }));
+const { asked } = vi.hoisted(() => ({ asked: { calls: [] as [string, Record<string, unknown>][], answers: {} as Record<string, unknown>, went: [] as unknown[][] } }));
+vi.mock("@/state/actions", () => ({
+  call: vi.fn(async (method: string, params: Record<string, unknown>) => {
+    asked.calls.push([method, params]);
+    return asked.answers[method] ?? { plugins: [] };
+  }),
+  viewCall: vi.fn(async (...a: unknown[]) => void asked.went.push(a)),
+  activate: vi.fn((id: string) => void asked.went.push(["activate", id])),
+  openSettingsTab: vi.fn((page: string) => void asked.went.push(["settings", page])),
+}));
 
-import { closePlugin, makeView, onPluginView, openPlugin, reopenPlugin } from "./plugins";
+import { closePlugin, makeView, onPluginAsk, onPluginView, openPlugin, reopenPlugin, runPluginCommand } from "./plugins";
 import { get, set } from "./store";
 
 const source = { kind: "file" as const, url: "", path: "", tag: "", commit: "", verified: false };
@@ -19,6 +28,7 @@ const tell = (e: Partial<PluginViewEvent>) => onPluginView({ view: "v1", plugin:
 const settle = () => new Promise((r) => setTimeout(r));
 
 beforeEach(() => {
+  Object.assign(asked, { calls: [], answers: {}, went: [] });
   Object.assign(shell, { opened: [], closed: [], focus: [], answer: null, fail: null });
   vi.stubGlobal("window", Object.assign(window, {
     sk: {
@@ -38,19 +48,23 @@ describe("the open plugin", () => {
   it("makes one view, however often the panel moves meanwhile", async () => {
     open();
     void make();
+    await settle();
     void make();
+    await settle();
     expect(shell.opened).toEqual(["lenny.a"]);
     tell({}); // the page may be up before the shell's answer is here
     shell.answer!("v1");
     await settle();
     expect(get().plugin).toMatchObject({ view: "v1", phase: "ready" });
     void make();
+    await settle();
     expect(shell.opened).toHaveLength(1);
   });
 
   it("closes a view that is no longer wanted when it comes", async () => {
     open();
     void make();
+    await settle();
     closePlugin();
     shell.answer!("v1");
     await settle();
@@ -61,6 +75,7 @@ describe("the open plugin", () => {
   it("says why it stopped, and opens again", async () => {
     open();
     void make();
+    await settle();
     shell.answer!("v1");
     await settle();
     tell({ news: "silent" });
@@ -74,6 +89,7 @@ describe("the open plugin", () => {
     expect(get().plugin?.message).toContain("1 GB");
     reopenPlugin();
     void make();
+    await settle();
     expect(shell.opened).toHaveLength(2);
     shell.fail!(new Error("不行"));
     await settle();
@@ -91,5 +107,70 @@ describe("the open plugin", () => {
     window.sk.plugins = null;
     open();
     expect(get().plugin).toBeNull();
+  });
+});
+
+describe("what the open plugin asks of the window", () => {
+  const ask = (e: Partial<PluginAskEvent>) => onPluginAsk({ view: "v1", plugin: "lenny.a", request: 7, what: "toast", name: "", scan_id: "", path: "", ...e });
+  const up = async () => {
+    open();
+    void make();
+    await settle();
+    shell.answer!("v1");
+    await settle();
+    asked.calls.length = 0;
+  };
+
+  it("says a notice with the plugin's name, and only the open one's", async () => {
+    await up();
+    await ask({ name: "好了" });
+    await ask({ plugin: "lenny.b", name: "不是我" });
+    expect(JSON.stringify(get().toast)).toContain("插件「lenny.a」：好了");
+  });
+
+  it("asks where to save, and answers with that", async () => {
+    await up();
+    const saveFile = vi.fn(async () => "/tmp/list.csv");
+    Object.assign(window.sk, { dialog: { saveFile } });
+    await ask({ what: "save", name: "list.csv" });
+    expect(saveFile).toHaveBeenCalledWith(expect.objectContaining({ defaultName: "list.csv", filters: [{ name: "CSV", extensions: ["csv"] }] }));
+    expect(asked.calls).toEqual([["plugin.answer", { view: "v1", request: 7, path: "/tmp/list.csv" }]]);
+  });
+
+  it("opens the settings at the field it needs", async () => {
+    await up();
+    await ask({ what: "fill", name: "key" });
+    expect(get().pluginFill).toEqual({ plugin: "lenny.a", field: "key" });
+    expect(asked.went).toEqual([["settings", "plugins"]]);
+  });
+
+  it("does not open the palette over a question", async () => {
+    await up();
+    const modal = document.body.appendChild(Object.assign(document.createElement("div"), { className: "modal-back" }));
+    tell({ news: "key", detail: "palette" });
+    expect(get().paletteOpen).toBe(false);
+    modal.remove();
+    tell({ news: "key", detail: "palette" });
+    expect(get().paletteOpen).toBe(true);
+  });
+
+  it("runs a command after the page is up, when it wasn't", async () => {
+    asked.answers["plugin.list"] = { plugins: [{ id: "lenny.a", name: "A", icon: "", source, code: true }] };
+    void runPluginCommand("lenny.a", "go");
+    await settle();
+    void make();
+    await settle();
+    shell.answer!("v1");
+    await settle();
+    const commands = () => asked.calls.filter(([m]) => m === "plugin.command").map(([, a]) => a);
+    expect(commands()).toEqual([]);
+    tell({});
+    await settle();
+    expect(commands()).toEqual([{ view: "v1", command: "go" }]);
+    // up already: at once, and the panel comes back
+    get().plugin!.hidden = true;
+    await runPluginCommand("lenny.a", "go");
+    expect(commands()).toHaveLength(2);
+    expect(get().plugin!.hidden).toBe(false);
   });
 });

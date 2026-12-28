@@ -39,7 +39,7 @@ import type {
 import type { VisualFrame } from "@/visual/types";
 import type { FilterSyntax } from "@/lib/filterSyntax";
 import { getLang, type Lang, t } from "@/lib/i18n";
-import type { OpenPlugin } from "@/state/plugins";
+import type { OpenPlugin, PluginCommands } from "@/state/plugins";
 import { storedInspectorWidth } from "@/lib/inspectorWidth";
 import { onThemeChange, themeName } from "@/lib/theme";
 
@@ -156,6 +156,10 @@ export interface AppState {
   inspectorHidden: boolean;
   /** the open plugin (state/plugins.ts); its panel takes the details column's place */
   plugin: OpenPlugin | null;
+  /** the installed plugins that are on and have commands, for the menus (state/plugins.ts) */
+  pluginCommands: PluginCommands[];
+  /** a plugin asked the user to fill in one of its fields (pages/PluginsPage.vue) */
+  pluginFill: { plugin: string; field: string } | null;
   /** preferred width of the details column, px (UI-MAIN-64) */
   inspectorWidth: number;
   logOpen: boolean;
@@ -259,6 +263,8 @@ function initialState(): AppState {
     paletteOpen: false,
     inspectorHidden: false,
     plugin: null,
+    pluginCommands: [],
+    pluginFill: null,
     inspectorWidth: storedInspectorWidth(),
     logOpen: false,
     logTab: "log",

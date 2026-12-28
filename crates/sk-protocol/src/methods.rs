@@ -336,7 +336,7 @@ methods! {
         "Type a key for a plugin, forget it, or let it go to a changed address.";
     PLUGIN_SETTING / PluginSettingMethod = "plugin.setting"(PluginSettingParams) -> PluginList;
         "Change one of a plugin's own settings.";
-    PLUGIN_CONTEXT / PluginContextMethod = "plugin.context"(PluginContext) -> EmptyResult;
+    PLUGIN_CONTEXT / PluginContextMethod = "plugin.context"(PluginContextParams) -> EmptyResult;
         "Where the user is, for the open plugin (which hears of it what it may).";
     PLUGIN_COMMAND / PluginCommandMethod = "plugin.command"(PluginCommandParams) -> EmptyResult;
         "Run one of the open plugin's commands.";

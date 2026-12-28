@@ -16,6 +16,7 @@ import { tagLabel } from "@/lib/tags";
 import type { PathForms } from "@/protocol/generated";
 import { basketAdd, basketAddBlock, call, rescanFolder, viewCall } from "@/state/actions";
 import { closeMenu } from "@/state/menu";
+import { runPluginCommand } from "@/state/plugins";
 import { toast, useApp } from "@/state/store";
 import { Kind } from "@/visual/frame";
 import { hitOfKey } from "@/visual/hover";
@@ -55,7 +56,14 @@ type Sub = "copy" | "tag" | "classify";
 const norm = (p: string) => p.replace(/[\\/]+$/, "").replace(/\\/g, "/").toLowerCase();
 const samePath = (a: string, b: string) => norm(a) === norm(b);
 
+/** A plugin's command for the item of the menu: it hears of the selected one, so that is it now. */
+async function askPlugin(viewId: string, key: number, plugin: string, command: string): Promise<void> {
+  await viewCall(viewId, "view.select", { key });
+  await runPluginCommand(plugin, command);
+}
+
 const menu = useApp((s) => s.menu);
+const pluginCommands = useApp((s) => s.pluginCommands);
 const view = useApp((s) => (s.menu ? s.views[s.menu.viewId] : undefined));
 const vocab = useApp((s) => s.vocab);
 const settings = useApp((s) => s.settings); // tag display names (W7 标签)
@@ -207,6 +215,12 @@ const items = computed<Item[]>(() => {
       disabled: gone,
       run: () => void (group.value ? basketAddBlock(m.scanId, m.viewId, m.key, m.generation) : n != null && basketAdd(m.scanId, n, m.generation)),
     },
+    // the commands of the plugins that are on, for something selected: each says whose it is
+    ...pluginCommands.value.flatMap((p) =>
+      p.commands
+        .filter((c) => c.when === "selection")
+        .map((c): Item => ({ id: `plugin:${p.id}/${c.id}`, icon: "plugin", label: t("{command}（插件「{name}」）", { command: c.title, name: p.name }), run: () => void askPlugin(m.viewId, m.key, p.id, c.id) })),
+    ),
     { id: "system", icon: "more", label: t("系统菜单…"), disabled: t("系统原生右键菜单还没有接入（见 TODO）") },
   ];
   // in a browser tab the files are on the server: nothing to open, show or run on this computer

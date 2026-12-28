@@ -21,7 +21,7 @@ use sk_protocol::methods::{
 };
 use sk_protocol::plugins::{
     PluginChangedFile, PluginCommand, PluginEndpoint, PluginEndpointResult, PluginFileChange,
-    PluginInfo, PluginList, PluginLog, PluginLogLine, PluginNotice, PluginNoticeKind,
+    PluginInfo, PluginLeft, PluginList, PluginLog, PluginLogLine, PluginNotice, PluginNoticeKind,
     PluginPermission, PluginPreview, PluginReplaces, PluginRequest, PluginRequests, PluginSecret,
     PluginSetting, PluginSettingKind, PluginSettingOption, PluginSource, PluginSourceKind,
     PluginState, PluginWhen, PluginsEvent,
@@ -29,7 +29,7 @@ use sk_protocol::plugins::{
 
 use crate::app::{Config, Server};
 use crate::plugins::api::own_ports;
-use crate::plugins::net;
+use crate::plugins::{Whereabouts, net};
 use crate::rpc::{Call, Router, RpcError, RpcResult};
 use crate::topics::TopicRegistry;
 
@@ -182,6 +182,7 @@ fn describe(
                 why: a.why.shown(),
                 allowed: allowed(a.permission),
                 new: new(a.permission),
+                shows: a.permission.shows().is_some(),
             })
             .collect(),
         notices: lines(notices(
@@ -409,6 +410,7 @@ fn preview(p: &Preview) -> PluginPreview {
         replaces: p.replaces.as_ref().map(|r| PluginReplaces {
             version: r.version.clone(),
             source: source(&r.source),
+            left: r.left,
             same_source: r.same_owner,
             ask_data: r.ask_data,
         }),
@@ -429,6 +431,16 @@ fn list(server: &Server) -> PluginList {
             .err()
             .map_or_else(String::new, |no| no.reason().to_owned()),
         plugins: plugins.iter().map(installed).collect(),
+        left: server
+            .plugins
+            .left()
+            .into_iter()
+            .map(|(id, l)| PluginLeft {
+                id,
+                name: l.name,
+                version: l.version,
+            })
+            .collect(),
         problem,
     }
 }
@@ -548,7 +560,12 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
 
     r.add::<PluginContextMethod, _, _>(|call, p| async move {
         by_the_user(&call)?;
-        call.server.plugin_host.set_context(&call.server, p);
+        crate::compute::blocking(move || {
+            let theme = p.theme;
+            let at = Whereabouts::of(&call.server, &call.session, p.view_id.as_deref(), &theme);
+            call.server.plugin_host.set_context(&call.server, at);
+        })
+        .await?;
         Ok(EmptyResult {})
     });
 

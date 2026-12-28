@@ -108,7 +108,7 @@ export class PluginViews {
       return new Response(r.body, { status: r.status, headers: r.headers });
     });
     const web = new WebContentsView({
-      webPreferences: { session: ses, preload: this.preload, sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, devTools: false },
+      webPreferences: { session: ses, preload: this.preload, sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, devTools: false, focusOnNavigation: false },
     });
     const wc = web.webContents;
     wc.setWindowOpenHandler(() => ({ action: "deny" }));

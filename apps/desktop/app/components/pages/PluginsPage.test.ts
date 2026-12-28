@@ -34,8 +34,8 @@ const plugin = (p: Partial<PluginInfo> = {}): PluginInfo => ({
   code: true,
   contents: "",
   permissions: [
-    { name: "scan.read", title: "读扫描结果", what: "能看到文件名", why: "看", allowed: true, new: false },
-    { name: "net", title: "联网", what: "能发到列出的地址", why: "发", allowed: true, new: true },
+    { name: "scan.read", title: "读扫描结果", what: "能看到文件名", why: "看", allowed: true, new: false, shows: true },
+    { name: "net", title: "联网", what: "能发到列出的地址", why: "发", allowed: true, new: true, shows: false },
   ],
   notices: [{ kind: "send", text: "它会联网，只到：api.example.com。", strong: "上面这些都可能被发过去。" }],
   endpoints: [],
@@ -52,7 +52,7 @@ const plugin = (p: Partial<PluginInfo> = {}): PluginInfo => ({
   installed_at: 0,
   ...p,
 });
-const list = (plugins: PluginInfo[], enabled = true): PluginList => ({ enabled, no_code: "", plugins, problem: "" });
+const list = (plugins: PluginInfo[], enabled = true): PluginList => ({ enabled, no_code: "", plugins, left: [], problem: "" });
 const preview = (p: Partial<PluginPreview> = {}): PluginPreview => ({ preview_id: "1-1", plugin: plugin(), replaces: null, problems: [], ...p });
 
 async function page(l: PluginList) {
@@ -113,12 +113,30 @@ describe("PluginsPage", () => {
   it("asks about the data of one that may be another author's, and not to hand it over by default", async () => {
     const w = await page(list([plugin()]));
     const source = plugin().source;
-    sent.answers["plugin.inspect"] = preview({ replaces: { version: "0.9.0", source, same_source: false, ask_data: true } });
+    sent.answers["plugin.inspect"] = preview({ replaces: { version: "0.9.0", source, left: false, same_source: false, ask_data: true } });
     await button(w, "选文件").trigger("click");
     await flushPromises();
     const boxes = w.find('[role="dialog"]').findAll('input[type="checkbox"]');
     expect((boxes.at(-1)!.element as HTMLInputElement).checked).toBe(false);
     expect(w.find('[role="dialog"]').text()).toContain("0.9.0");
+  });
+
+  it("says that data was left by one uninstalled before, and deletes it", async () => {
+    const w = await page({ ...list([]), left: [{ id: "lenny.page", name: "页面", version: "0.9.0" }] });
+    expect(w.text()).toContain("「页面」留下的数据");
+    sent.answers["plugin.uninstall"] = list([]);
+    await button(w, "删掉…").trigger("click");
+    await button(w, "确定").trigger("click");
+    await flushPromises();
+    expect(last()).toEqual(["plugin.uninstall", { id: "lenny.page", keep_data: false }]);
+
+    const source = plugin().source;
+    sent.answers["plugin.inspect"] = preview({ replaces: { version: "0.9.0", source, left: true, same_source: false, ask_data: true } });
+    await button(w, "选文件").trigger("click");
+    await flushPromises();
+    const dialog = w.find('[role="dialog"]').text();
+    expect(dialog).toContain("上次卸载时留着它的数据");
+    expect(dialog).not.toContain("会换掉");
   });
 
   it("switches one off, and a permission", async () => {

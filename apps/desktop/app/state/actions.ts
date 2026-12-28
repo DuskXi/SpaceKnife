@@ -37,7 +37,7 @@ import type { InstallHow } from "@/shared/install";
 import { isThemeSetting, type ThemeSetting } from "@/shared/theme";
 import { getLang, setLang, t } from "@/lib/i18n";
 import { applyAccent, applyTheme } from "@/lib/theme";
-import { onPluginView } from "@/state/plugins";
+import { loadPluginCommands, onPluginAsk, onPluginView } from "@/state/plugins";
 
 let rpc: Rpc | null = null;
 let backendInfo: BackendInfo | null = null;
@@ -128,8 +128,12 @@ async function connect(): Promise<void> {
   r.on("update.changed", (ev) => applyUpdateStatus(ev.status));
   // the file class table changed (W7): the parser vocabulary and the colours follow
   r.on("classes.changed", () => void r.call("filter.vocab", {}).then((vocab) => set({ vocab })).catch(() => undefined));
-  r.on("plugins.changed", () => pluginListeners.forEach((f) => f()));
+  r.on("plugins.changed", () => {
+    void loadPluginCommands();
+    pluginListeners.forEach((f) => f());
+  });
   r.on("plugin.view", (ev) => onPluginView(ev));
+  r.on("plugin.ask", (ev) => void onPluginAsk(ev));
   r.on("log.record", (ev) => addLog(ev));
   r.onClose(() => {
     if (rpc !== r) return;
@@ -151,6 +155,7 @@ async function connect(): Promise<void> {
     r.call("update.status", {}).catch(() => null), // a server before updates.v1 checks for none
   ]);
   applySettings(settings);
+  void loadPluginCommands();
   set({
     basket,
     vocab,

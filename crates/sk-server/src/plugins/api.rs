@@ -8,6 +8,8 @@ use std::sync::Arc;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use sk_core::export::{PACK_ENDINGS, pack_may_write};
+use sk_core::i18n::t;
 use sk_core::plugins::address::reach_of;
 use sk_core::plugins::manifest::Permission;
 use sk_core::plugins::{Installed, KeyState};
@@ -117,7 +119,7 @@ pub async fn call(
     let answer = match name {
         "context" => Ok(context(server, view, &p)),
         "tools.list" => Ok(tools(view, &p)),
-        "tools.call" => tool(view, a, &hide).await,
+        "tools.call" => tool(view, &p, a, &hide).await,
         "view.reveal" => reveal(server, view, a, &hide).await,
         "net.fetch" => fetch(server, view, &p, id, a).await,
         "secrets.has" => {
@@ -275,7 +277,7 @@ struct ToolArgs {
     args: Value,
 }
 
-async fn tool(view: &View, a: Value, home: &Home) -> CallResult {
+async fn tool(view: &View, p: &Installed, a: Value, home: &Home) -> CallResult {
     let mut a: ToolArgs = args(a)?;
     // checked in `call` already when it is one a plugin may use
     if crate::tools::permission_of(&a.name).is_none() || !view.toolbox.has(&a.name) {
@@ -285,7 +287,16 @@ async fn tool(view: &View, a: Value, home: &Home) -> CallResult {
         a.args = json!({});
     }
     home.expand(&mut a.args);
-    let mut out = view.toolbox.run(a.name, a.args).await?;
+    let mut out = view
+        .toolbox
+        .run(a.name, a.args)
+        .await
+        .map_err(|e| home.hide_error(e))?;
+    if !allows(p, Permission::ScanRead)
+        && let Some(o) = out.as_object_mut()
+    {
+        o.remove("current_path"); // the names in a folder being scanned
+    }
     home.hide(&mut out);
     Ok(out)
 }
@@ -329,6 +340,15 @@ impl Home {
             }
             _ => {}
         }
+    }
+
+    /// Why a tool failed often names the path, as it was understood.
+    fn hide_error(&self, e: RpcError) -> CallError {
+        let mut e = CallError::from(e);
+        if let Some(new) = self.0.as_ref().and_then(|home| hide_in(&e.message, home)) {
+            e.message = new;
+        }
+        e
     }
 
     /// `~/x` in an argument is the user's folder.
@@ -427,7 +447,8 @@ async fn reveal(server: &Arc<Server>, view: &View, a: Value, home: &Home) -> Cal
             "describe".into(),
             json!({ "scan_id": a.scan_id, "path": path }),
         )
-        .await?;
+        .await
+        .map_err(|e| home.hide_error(e))?;
     ask(server, view, PluginAskWhat::Reveal, |e| {
         e.scan_id = a.scan_id;
         e.path = found["path"].as_str().unwrap_or(&path).to_owned();
@@ -435,10 +456,8 @@ async fn reveal(server: &Arc<Server>, view: &View, a: Value, home: &Home) -> Cal
     Ok(Value::Null)
 }
 
-/// Endings a plugin may propose for a file: text, and nothing that runs when it is opened. The
-/// user may write any other in the dialog.
-const ENDINGS: [&str; 7] = ["txt", "csv", "tsv", "md", "json", "xml", "log"];
-
+/// The name proposed for a plugin's file: no folder, and an ending of plain text (the same as for
+/// an extension pack's reports, and for the same reasons).
 fn file_name(name: &str) -> String {
     let clean: String = name
         .chars()
@@ -453,7 +472,7 @@ fn file_name(name: &str) -> String {
         .collect();
     let clean = clean.trim_matches([' ', '.']).to_owned();
     let ok = clean.rsplit_once('.').is_some_and(|(stem, e)| {
-        !stem.is_empty() && ENDINGS.contains(&e.to_ascii_lowercase().as_str())
+        !stem.is_empty() && PACK_ENDINGS.contains(&e.to_ascii_lowercase().as_str())
     });
     match (clean.is_empty(), ok) {
         (true, _) => "untitled.txt".into(),
@@ -482,6 +501,14 @@ async fn save(server: &Arc<Server>, view: &Arc<View>, a: Value) -> CallResult {
     let Ok(Ok(Some(path))) = chosen else {
         return Ok(json!({ "saved": false }));
     };
+    if !pack_may_write(&path) {
+        let why = tr!(
+            "没有保存：插件的文件只能存成 {endings}",
+            endings = PACK_ENDINGS.join(t("、"))
+        );
+        ask(server, view, PluginAskWhat::Toast, |e| e.name = why);
+        return Ok(json!({ "saved": false }));
+    }
     let path = std::path::PathBuf::from(path);
     let written = crate::compute::blocking(move || {
         sk_core::update::write_atomic(&path, &text).map_err(|e| {
@@ -710,7 +737,9 @@ mod tests {
         for (name, want) in [
             ("list.csv", "list.csv"),
             ("run.bat", "run.bat.txt"),
-            ("a/../b.md", "a_.._b.md"),
+            ("a/../b.log", "a_.._b.log"),
+            ("notes.md", "notes.md.txt"),
+            ("page.xml", "page.xml.txt"),
             ("", "untitled.txt"),
             (".md", "md.txt"),
             ("x\u{0}y.txt", "x_y.txt"),

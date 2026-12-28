@@ -19,8 +19,10 @@ const MIN_CONTRAST: f64 = 1.5;
 /// (design/tokens/treemap.tokens.json, themes/light.tokens.json).
 const DARK: [&str; 2] = ["#0C0E12", "#171A20"];
 const LIGHT: [&str; 2] = ["#F3F5F9", "#E4E6EA"];
-/// Endings a template may suggest for its file: text, and nothing that runs when it is opened.
-const ENDINGS: [&str; 7] = ["txt", "csv", "tsv", "md", "json", "xml", "log"];
+/// Longest files read: what a small archive unfolds to is many times that once parsed.
+const MAX_RULES_BYTES: usize = 1 << 20;
+const MAX_ALL_RULES_BYTES: usize = 4 << 20;
+const MAX_COLORS_BYTES: usize = 16 << 10;
 
 #[derive(Clone, Debug, Default)]
 pub struct Content {
@@ -46,7 +48,14 @@ impl Content {
             }
             found
         };
+        let mut read = 0;
         for path in &m.contents.insights {
+            let len = files.get(path).map_or(0, |b| b.len());
+            read += len;
+            if len > MAX_RULES_BYTES || read > MAX_ALL_RULES_BYTES {
+                problems.push(tr!("{path} 太大", path = path));
+                break;
+            }
             let Some(text) = text_of(path, &mut problems) else {
                 continue;
             };
@@ -62,6 +71,10 @@ impl Content {
                     out.rules.push(r);
                 }
             }
+        }
+        if let Some(why) = insights::pack_too_many(&out.rules) {
+            problems.push(why);
+            out.rules.clear();
         }
         for path in &m.contents.export_templates {
             let Some(source) = text_of(path, &mut problems) else {
@@ -87,17 +100,13 @@ impl Content {
                 ));
                 continue;
             }
-            let suggested = template.file_name.trim().to_ascii_lowercase();
-            if !suggested.is_empty()
-                && !suggested
-                    .rsplit_once('.')
-                    .is_some_and(|(_, e)| ENDINGS.contains(&e))
-            {
+            let suggested = template.file_name.trim();
+            if !suggested.is_empty() && !export::pack_may_write(suggested) {
                 problems.push(tr!(
                     "{path} 建议的文件名 {name} 不行：只能是 {endings}",
                     path = path,
                     name = template.file_name.as_str(),
-                    endings = ENDINGS.join(t("、"))
+                    endings = export::PACK_ENDINGS.join(t("、"))
                 ));
                 continue;
             }
@@ -113,7 +122,10 @@ impl Content {
         if names.windows(2).any(|w| w[0] == w[1]) {
             problems.push(tr!("两个导出模板同名"));
         }
-        if !m.contents.class_colors.is_empty()
+        let colors_len = files.get(&m.contents.class_colors).map_or(0, |b| b.len());
+        if colors_len > MAX_COLORS_BYTES {
+            problems.push(tr!("{path} 太大", path = m.contents.class_colors.as_str()));
+        } else if !m.contents.class_colors.is_empty()
             && let Some(text) = text_of(&m.contents.class_colors, &mut problems)
         {
             match colors(&text) {

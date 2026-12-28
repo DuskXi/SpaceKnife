@@ -31,6 +31,7 @@ import {
 } from "./actions";
 import { cycleDirection, enterCompare, refreshCompareSources } from "./compare";
 import { openHelp } from "./help";
+import { runPluginCommand } from "./plugins";
 import { type AppState, activeTab, basketCount, focusedViewId, get, set, toast, toggleLog } from "./store";
 import { type ColorModeName, nextColor, nextVisual, offered } from "./visuals";
 
@@ -127,6 +128,9 @@ export async function runCommand(id: string): Promise<void> {
   const viewId = focusedViewId(s);
   const st = viewId ? s.views[viewId]?.state : undefined;
   const scan = tab.scanId ? s.scans[tab.scanId] : undefined;
+  // a plugin's: plugin:<id> opens it, plugin:<id>/<command>
+  const plugin = /^plugin:([^/]+)(?:\/(.+))?$/.exec(id);
+  if (plugin) return runPluginCommand(plugin[1]!, plugin[2] ?? null);
   switch (id) {
     case "scan.rescan_all":
       if (scan) await startScan({ roots: scan.roots.map((r) => r.path) }, tab.id);

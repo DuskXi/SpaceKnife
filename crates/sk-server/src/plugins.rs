@@ -26,7 +26,7 @@ use sk_core::plugins::storage::Storage;
 use sk_core::plugins::{Error, State};
 use sk_core::tr;
 use sk_protocol::methods::PluginView;
-use sk_protocol::plugins::{PluginContext, PluginViewEvent, PluginViewNews};
+use sk_protocol::plugins::{PluginViewEvent, PluginViewNews};
 use tokio::sync::{Semaphore, mpsc, oneshot};
 use tokio::task::AbortHandle;
 
@@ -209,12 +209,72 @@ impl NetLine {
     }
 }
 
+/// Where the user is: the theme, and the scan's view they look at ("" and empty for none).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Whereabouts {
+    pub theme: String,
+    pub scan_id: String,
+    /// the folder the view is zoomed into, and the selected item: paths
+    pub folder: String,
+    pub selected: String,
+    pub filter: String,
+    pub filter_syntax: String,
+}
+
+impl Whereabouts {
+    /// Of a view of a scan (a comparison's are not told: it is of no one scan).
+    pub fn of(
+        server: &Server,
+        session: &crate::session::Session,
+        view: Option<&str>,
+        theme: &str,
+    ) -> Whereabouts {
+        let mut out = Whereabouts {
+            theme: if theme == "dark" { "dark" } else { "light" }.to_owned(),
+            ..Default::default()
+        };
+        let Some(host) = view.and_then(|v| server.views.get(session, v).ok()) else {
+            return out;
+        };
+        let Some(scan) = server.scans.lookup(&host.scan_id) else {
+            return out;
+        };
+        // the view before the store, and let go of it: as the palette's lookup
+        let (zoom, selected) = {
+            let v = host.view.lock();
+            out.filter = v.filter.text.clone();
+            out.filter_syntax = v.filter.syntax.as_str().to_owned();
+            (v.zoom.node, v.selected)
+        };
+        let nodes = scan.store.read();
+        // 0 is above the roots of a scan
+        let path = |n: u32| {
+            let real = n > 0 && (n as usize) < nodes.len();
+            real.then(|| nodes.path_lossy(n).to_string())
+        };
+        out.folder = path(zoom).unwrap_or_default();
+        out.selected = selected.and_then(path).unwrap_or_default();
+        out.scan_id = scan.id.clone();
+        out
+    }
+}
+
+/// Whether a plugin may put things into the Delete basket now.
+pub fn may_stage(server: &Server, plugin: &str) -> bool {
+    use sk_core::plugins::manifest::Permission;
+    server.plugins.on()
+        && server
+            .plugins
+            .get(plugin)
+            .is_some_and(|p| p.works() && api::allows(&p, Permission::BasketStage))
+}
+
 #[derive(Default)]
 pub struct PluginHost {
     views: Mutex<HashMap<String, Arc<View>>>,
     requests: Mutex<HashMap<String, VecDeque<NetLine>>>,
     /// where the user is, as the interface last said
-    context: Mutex<PluginContext>,
+    context: Mutex<Whereabouts>,
     logs: Mutex<HashMap<String, VecDeque<LogLine>>>,
     crashes: Mutex<HashMap<String, Vec<Instant>>>,
 }
@@ -345,6 +405,7 @@ impl PluginHost {
         }
         v.answers.lock().clear();
         v.toolbox.close();
+        v.toolbox.close_scans();
         tracing::info!("plugin {}: view {}", v.plugin, how.as_str());
         let mut off = false;
         if how.counts() {
@@ -418,8 +479,10 @@ impl PluginHost {
     }
 
     /// Where the user is, from the interface; the open page hears what it may.
-    pub fn set_context(&self, server: &Server, c: PluginContext) {
-        *self.context.lock() = c;
+    pub fn set_context(&self, server: &Server, c: Whereabouts) {
+        if std::mem::replace(&mut *self.context.lock(), c.clone()) == c {
+            return;
+        }
         for v in self.all() {
             if let Some(p) = server.plugins.get(&v.plugin) {
                 v.send(&json!({ "event": "context", "data": api::context(server, &v, &p) }));

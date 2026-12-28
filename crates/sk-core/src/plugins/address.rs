@@ -67,6 +67,9 @@ fn reach_of_v6(ip: Ipv6Addr) -> Option<Reach> {
         [0x2002, hi, lo, ..] => inner(hi, lo),            // 6to4
         [0x2001, 0, ..] => None,                          // Teredo
         [0x2001, 0xdb8, ..] => None,                      // documentation
+        // fc00::/18 is not in use (local networks have fd00::/8); proxies stand in for names with
+        // it as with 198.18/15
+        [0xfc00, second, ..] if second & 0xc000 == 0 => Some(Reach::Public),
         [first, ..] if first & 0xfe00 == 0xfc00 => Some(Reach::Lan),
         // 2000::/3 is what is in use as public; the rest is link-local, multicast, not assigned
         [first, ..] if first & 0xe000 == 0x2000 => Some(Reach::Public),
@@ -228,6 +231,7 @@ mod tests {
             "192.168.1.5",
             "100.64.0.1",
             "fd00::5",
+            "fc00:4000::1",
             "::ffff:192.168.1.5",
             "2002:c0a8:101::1",
         ] {
@@ -238,6 +242,7 @@ mod tests {
             "172.32.0.1",
             "100.128.0.1",
             "198.18.0.7",
+            "fc00::7",
             "2606:4700::1111",
             "::ffff:1.1.1.1",
             "64:ff9b::101:101",

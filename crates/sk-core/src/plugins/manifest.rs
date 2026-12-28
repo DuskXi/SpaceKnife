@@ -83,6 +83,19 @@ impl Permission {
             Permission::FilesSave => "保存文件",
         })
     }
+
+    /// What of the user's its answers show, with names and paths in it; None: nothing. The
+    /// dialog says it, and that it may be sent away together with `net`: a permission added here
+    /// has to answer too.
+    pub fn shows(self) -> Option<&'static str> {
+        match self {
+            Permission::ScanRead => Some(t("你扫描过的文件名、路径、大小和时间")),
+            Permission::ScanStart => Some(t("这台电脑有哪些盘、扫描的是哪些文件夹")),
+            Permission::SnapshotsRead => Some(t("以前保存的扫描里的文件名、路径、大小和时间")),
+            Permission::BasketStage => Some(t("删除篮里有哪些文件")),
+            Permission::Net | Permission::FilesSave => None,
+        }
+    }
 }
 
 /// A text with its translations (`i18n.<language>.<field>`).
@@ -145,6 +158,13 @@ pub struct Secret {
     pub header: String,
     /// the header's value, `{}` where the key goes
     pub format: String,
+}
+
+impl Secret {
+    /// The header and what is around the key in it, in one text.
+    pub fn how(&self) -> String {
+        format!("{}: {}", self.header.to_ascii_lowercase(), self.format)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -490,6 +510,30 @@ pub fn invisible(c: char) -> bool {
             | '\u{fff0}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
 }
 
+/// `text` with what nobody sees written out (`\u{202e}`), for messages with an author's words in
+/// them: a terminal does what some of these say, and a line can look like another.
+pub fn visible(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if invisible(c) {
+            out.extend(c.escape_unicode());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Whether a text calls itself SpaceKnife's, however it is spaced and written.
+pub fn names_us(text: &str) -> bool {
+    let plain: String = text
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect();
+    plain.contains("spaceknife")
+}
+
 struct Checker {
     problems: Vec<String>,
 }
@@ -541,6 +585,23 @@ impl Checker {
                     out.i18n.insert(lang.to_lowercase(), v);
                 }
             }
+        }
+        out
+    }
+
+    /// A name the program puts into sentences of its own (「…」): nothing in it that ends the
+    /// quotation or the sentence.
+    fn name(&mut self, field: &str, own: &str, i18n: &RawI18n, key: &str, max: usize) -> Text {
+        let out = self.text(field, own, i18n, key, max, true);
+        const OUT: &str = "「」『』“”\"()（）[]【】《》<>，。；！？,;!?";
+        if std::iter::once(&out.own)
+            .chain(out.i18n.values())
+            .any(|v| v.contains(|c| OUT.contains(c)))
+        {
+            self.add(tr!(
+                "{field} 里不能有引号、括号和逗号、句号这类标点：它会出现在程序自己的句子里",
+                field = field
+            ));
         }
         out
     }
@@ -752,6 +813,28 @@ impl Manifest {
         }
     }
 
+    /// As [`Manifest::read`]; one that can't be read because it was written for a later program
+    /// says that, not what this one doesn't know in it.
+    pub fn read_for(files: &Files, host: &Host) -> Result<Manifest, Refused> {
+        Manifest::read(files).map_err(|r| {
+            let later = files.text(FILE).filter(|t| t.len() <= MAX_BYTES);
+            later.and_then(|t| for_later(t, host)).unwrap_or(r)
+        })
+    }
+
+    /// Whether any of its texts, in any language, calls the plugin SpaceKnife's own.
+    pub fn names_us(&self) -> bool {
+        let texts = [&self.name]
+            .into_iter()
+            .chain(self.endpoints.iter().map(|e| &e.title))
+            .chain(self.secrets.iter().map(|s| &s.title))
+            .chain(self.commands.iter().map(|c| &c.title));
+        names_us(&self.author)
+            || texts
+                .flat_map(|t| std::iter::once(&t.own).chain(t.i18n.values()))
+                .any(|t| names_us(t))
+    }
+
     pub fn asks(&self, p: Permission) -> bool {
         self.permissions.iter().any(|a| a.permission == p)
     }
@@ -772,11 +855,7 @@ impl Manifest {
     /// None when this version runs in `host`; else why not, in the interface language.
     pub fn unfit(&self, host: &Host) -> Option<String> {
         if self.api > API {
-            return Some(tr!(
-                "要更新的 SpaceKnife：它用第 {api} 版插件接口，这个程序只到第 {n} 版",
-                api = self.api,
-                n = API
-            ));
+            return Some(newer_api(self.api));
         }
         if self.api < API_OLDEST {
             return Some(tr!(
@@ -787,11 +866,7 @@ impl Manifest {
         if let Some(req) = &self.host
             && !req.matches(&host.version)
         {
-            return Some(tr!(
-                "要 SpaceKnife {range}，现在是 {version}",
-                range = self.host_text.as_str(),
-                version = host.version.to_string()
-            ));
+            return Some(other_version(&self.host_text, host));
         }
         if !self.platforms.is_empty() && !self.platforms.iter().any(|p| p == host.platform) {
             return Some(tr!(
@@ -806,6 +881,52 @@ impl Manifest {
         }
         None
     }
+}
+
+/// Only `requires` of a manifest, whatever else is in it: whether it asks for a later program.
+fn for_later(text: &str, host: &Host) -> Option<Refused> {
+    let table: toml::Table = text.parse().ok()?;
+    let requires = table.get("requires")?.as_table()?;
+    let why = |problem| {
+        Some(Refused {
+            newer: true,
+            problems: vec![problem],
+        })
+    };
+    if let Some(api) = requires.get("api").and_then(Value::as_integer)
+        && api > i64::from(API)
+    {
+        return why(newer_api(api));
+    }
+    let range = requires.get("host")?.as_str()?.trim();
+    let later = host_range(range).ok()?.comparators.iter().any(|c| {
+        let from = Version::new(c.major, c.minor.unwrap_or(0), c.patch.unwrap_or(0));
+        match c.op {
+            Op::Greater => host.version <= from,
+            Op::GreaterEq | Op::Exact => host.version < from,
+            _ => false,
+        }
+    });
+    if later {
+        return why(other_version(range, host));
+    }
+    None
+}
+
+fn newer_api(api: impl std::fmt::Display) -> String {
+    tr!(
+        "要更新的 SpaceKnife：它用第 {api} 版插件接口，这个程序只到第 {n} 版",
+        api = api.to_string(),
+        n = API
+    )
+}
+
+fn other_version(range: &str, host: &Host) -> String {
+    tr!(
+        "要 SpaceKnife {range}，现在是 {version}",
+        range = range,
+        version = host.version.to_string()
+    )
 }
 
 /// What a folder or archive without a manifest is told.
@@ -836,7 +957,7 @@ fn build(raw: RawManifest, files: &Files, c: &mut Checker) -> Manifest {
         Version::new(0, 0, 0)
     });
     c.i18n(FILE, &raw.i18n, &["name", "description"]);
-    let name = c.text("name", &raw.name, &raw.i18n, "name", 40, true);
+    let name = c.name("name", &raw.name, &raw.i18n, "name", 40);
     let description = c.text(
         "description",
         &raw.description,
@@ -923,13 +1044,12 @@ fn build(raw: RawManifest, files: &Files, c: &mut Checker) -> Manifest {
     for e in &raw.endpoints {
         c.slug("endpoints", &e.id, &mut seen);
         c.i18n(&format!("endpoints {}", e.id), &e.i18n, &["title"]);
-        let title = c.text(
+        let title = c.name(
             &format!("endpoints {} title", e.id),
             &e.title,
             &e.i18n,
             "title",
-            60,
-            true,
+            30,
         );
         let url = c.line(&format!("endpoints {} url", e.id), &e.url, 300, false);
         if !url.is_empty() && !fixed_url_ok(&url) {
@@ -1022,13 +1142,12 @@ fn build(raw: RawManifest, files: &Files, c: &mut Checker) -> Manifest {
     for x in &raw.commands {
         c.slug("commands", &x.id, &mut seen);
         c.i18n(&format!("commands {}", x.id), &x.i18n, &["title"]);
-        let title = c.text(
+        let title = c.name(
             &format!("commands {} title", x.id),
             &x.title,
             &x.i18n,
             "title",
             60,
-            true,
         );
         let when = match x.when.as_str() {
             "" | "always" => When::Always,
@@ -1122,6 +1241,10 @@ fn fixed_url_ok(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("https://") else {
         return false;
     };
+    // as it will be read: `127.0x1` is an IP address
+    if !super::address::Address::parse(url).is_ok_and(|a| a.ip().is_none()) {
+        return false;
+    }
     let host_end = rest.find('/').unwrap_or(rest.len());
     let (authority, path) = rest.split_at(host_end);
     let (host, port) = authority

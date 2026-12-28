@@ -59,6 +59,12 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
                 first = first
             )));
         }
+        if p.source.is_none()
+            && p.target.starts_with(export::PACK_PREFIX)
+            && !export::pack_may_write(&p.path)
+        {
+            return Err(RpcError::invalid_params(pack_endings()));
+        }
         let path = PathBuf::from(&p.path);
         let folder = path.parent().map(PathBuf::from).unwrap_or_default();
         if !folder.is_dir() {
@@ -118,4 +124,12 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
             issues: protocol_issues(&issues),
         })
     });
+}
+
+/// What a template of an extension pack may be saved as (docs/plugins.md, section 3).
+pub fn pack_endings() -> String {
+    tr!(
+        "扩展包的模板只能存成 {endings}：别的格式打开时可能运行代码或者联网",
+        endings = export::PACK_ENDINGS.join(sk_core::i18n::t("、"))
+    )
 }

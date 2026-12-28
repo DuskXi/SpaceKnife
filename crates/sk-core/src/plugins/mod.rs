@@ -39,7 +39,7 @@ use explain::Notice;
 use manifest::{Host, Manifest, OFFICIAL_PREFIX, Permission};
 pub use package::PackageError as Error;
 use package::{Digests, Files};
-use registry::{Bound, Filled, Record, Registry, Source, Stamp};
+use registry::{Bound, Filled, Left, Record, Registry, Source, Stamp};
 use vault::Vault;
 
 /// Looked-at plugins kept in memory for an install to follow.
@@ -107,8 +107,12 @@ impl Dirs {
         self.data.join("plugin-files").join(format!("{id}.json"))
     }
 
+    fn stored(&self) -> PathBuf {
+        self.data.join("plugin-data")
+    }
+
     pub fn storage(&self, id: &str) -> PathBuf {
-        self.data.join("plugin-data").join(id)
+        self.stored().join(id)
     }
 }
 
@@ -173,12 +177,12 @@ impl Installed {
         let Some(b) = self.record.secrets.get(id) else {
             return KeyState::None;
         };
-        let to = self
+        let now = self
             .manifest
             .as_ref()
             .and_then(|m| m.secret(id))
-            .and_then(|s| self.address(&s.endpoint));
-        if to.is_some_and(|(a, _)| a.url() == b.to) {
+            .and_then(|s| Some((self.address(&s.endpoint)?.0.url(), s.how())));
+        if now.is_some_and(|(to, how)| to == b.to && how == b.how) {
             KeyState::Ready
         } else {
             KeyState::OtherAddress
@@ -200,7 +204,8 @@ impl Installed {
 pub enum KeyState {
     None,
     Ready,
-    /// typed for another address than the endpoint has now: not sent until the user says so
+    /// typed for another address than the endpoint has now, or to be sent in another way: not sent
+    /// until the user says so
     OtherAddress,
 }
 
@@ -214,11 +219,13 @@ fn icon_of(m: &Manifest, files: &Files) -> Icon {
     Some((if png { "image/png" } else { "image/svg+xml" }, bytes))
 }
 
-/// What an install over an installed plugin replaces.
+/// What an install replaces: a plugin of the same id, or only the data one left.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Replaces {
     pub version: String,
     pub source: Source,
+    /// it was uninstalled before; its data stayed
+    pub left: bool,
     /// the same source: its data and keys go on
     pub same_owner: bool,
     /// not known to be the same author's (both from files): the user may say so
@@ -261,6 +268,7 @@ struct Inner {
     /// why the registry can't be read; "" when it can
     problem: String,
     installed: Vec<Installed>,
+    left: BTreeMap<String, Left>,
     previews: VecDeque<Arc<Preview>>,
 }
 
@@ -298,6 +306,11 @@ impl Plugins {
     pub fn list(&self) -> (Vec<Installed>, String) {
         let g = self.inner.lock();
         (g.installed.clone(), g.problem.clone())
+    }
+
+    /// Data that uninstalled plugins left, by their ids.
+    pub fn left(&self) -> BTreeMap<String, Left> {
+        self.inner.lock().left.clone()
     }
 
     pub fn get(&self, id: &str) -> Option<Installed> {
@@ -351,8 +364,11 @@ impl Plugins {
                 }
             })
             .collect();
+        let mut left = registry.left;
+        left.retain(|id, _| manifest::id_ok(id) && !registry.plugins.contains_key(id));
         let same = g.on == on
             && g.problem == problem
+            && g.left == left
             && before.len() == installed.len()
             && before
                 .iter()
@@ -362,6 +378,7 @@ impl Plugins {
         g.stamp = stamp;
         g.problem = problem;
         g.installed = installed;
+        g.left = left;
         if !same {
             use_content(on, &g.installed);
         }
@@ -410,7 +427,7 @@ impl Plugins {
             }
         };
         (out.files, out.bytes) = (files.len(), files.bytes());
-        match Manifest::read(&files) {
+        match Manifest::read_for(&files, &self.host) {
             Ok(m) if m.id != id => {
                 out.state = State::Broken(tr!("清单里的 id 是 {id}", id = m.id));
             }
@@ -421,7 +438,7 @@ impl Plugins {
                 } else {
                     let (content, problems) = Content::read(&m, &files);
                     for p in problems {
-                        tracing::warn!("plugin {id}: {p}");
+                        tracing::warn!("plugin {id}: {}", manifest::visible(&p));
                     }
                     out.content = Arc::new(content);
                 }
@@ -429,7 +446,7 @@ impl Plugins {
             }
             // a manifest this version can't read: an older program after a newer one
             Err(r) if r.newer => out.state = State::Unfit(r.problems.join(" ")),
-            Err(r) => out.state = State::Broken(r.problems.join(t("；"))),
+            Err(r) => out.state = State::Broken(manifest::visible(&r.problems.join(t("；")))),
         }
         out
     }
@@ -471,28 +488,37 @@ impl Plugins {
 
     /// Looks at a plugin's files: what it is, and whether it can be installed.
     pub fn inspect(&self, files: Files, source: Source) -> Result<Arc<Preview>, Error> {
-        let manifest = Manifest::read(&files).map_err(|r| Error {
+        let manifest = Manifest::read_for(&files, &self.host).map_err(|r| Error {
             code: if r.newer { "newer" } else { "manifest" },
-            message: r.problems.join("\n"),
+            message: shown(r.problems).join("\n"),
         })?;
         let (content, mut problems) = Content::read(&manifest, &files);
-        problems.extend(self.objections(&manifest, &source));
-        let replaces = self.get(&manifest.id).map(|old| {
-            let owner = old.record.source.owner() == source.owner();
+        problems.extend(self.objections(&manifest, &content, &source));
+        let problems = shown(problems);
+        let replaces = |version: String, old: Source, left: bool, new_permissions| {
+            let owner = old.owner() == source.owner();
             let both_files = owner && source == Source::File;
             Replaces {
-                version: old.record.version.clone(),
+                version,
+                left,
                 same_owner: owner && !both_files,
                 ask_data: both_files,
-                new_permissions: manifest
-                    .permissions
-                    .iter()
-                    .map(|a| a.permission)
-                    .filter(|p| !old.record.permissions.contains_key(p.as_str()))
-                    .collect(),
-                source: old.record.source,
+                new_permissions,
+                source: old,
             }
-        });
+        };
+        let replaces = match self.get(&manifest.id) {
+            Some(old) => {
+                let new = manifest.permissions.iter().map(|a| a.permission);
+                let new = new.filter(|p| !old.record.permissions.contains_key(p.as_str()));
+                let new = new.collect();
+                Some(replaces(old.record.version, old.record.source, false, new))
+            }
+            None => self
+                .left()
+                .remove(&manifest.id)
+                .map(|l| replaces(l.version, l.source, true, Vec::new())),
+        };
         let preview = Arc::new(Preview {
             id: unique(),
             icon: icon_of(&manifest, &files),
@@ -513,8 +539,23 @@ impl Plugins {
     }
 
     /// Why a plugin from `source` can't be installed here.
-    fn objections(&self, m: &Manifest, source: &Source) -> Vec<String> {
+    fn objections(&self, m: &Manifest, content: &Content, source: &Source) -> Vec<String> {
         let mut out = Vec::new();
+        let official = *source == Source::Official;
+        let rules = || {
+            content.rules.iter().any(|r| {
+                let own = [&r.text.title, &r.text.note, &r.text.app];
+                let translated = r.i18n.values().flatten().filter(|(k, _)| *k != "reason");
+                own.into_iter()
+                    .chain(translated.map(|(_, v)| v))
+                    .any(|v| manifest::names_us(v))
+            })
+        };
+        if !official && (m.names_us() || rules()) {
+            out.push(tr!(
+                "插件、作者和各种标题的名字里不能有 SpaceKnife：会让人以为是我们做的"
+            ));
+        }
         if (*source == Source::Official) != m.id.starts_with(OFFICIAL_PREFIX) {
             out.push(tr!(
                 "{prefix} 开头的 id 只给官方插件用",
@@ -546,47 +587,54 @@ impl Plugins {
             return error("refused", first.clone());
         }
         let id = p.manifest.id.clone();
-        let dir = self.dirs.plugins();
-        std::fs::create_dir_all(&dir).map_err(|e| io_error(&e))?;
-        self.sweep();
-        let (new, old) = (
-            dir.join(format!(".new-{}", unique())),
-            dir.join(format!(".old-{}", unique())),
-        );
-        let written = p.files.write(&new).and_then(|()| {
-            registry::change(&self.dirs.registry, |r| {
-                self.put(r, &p, consent, &new, &old)
-            })
-        });
-        for left in [&new, &old] {
-            remove(left).ok();
+        for dir in [self.dirs.plugins(), self.dirs.stored()] {
+            std::fs::create_dir_all(&dir).map_err(|e| io_error(&e))?;
         }
-        written.map_err(|e| io_error(&e))?;
+        let new = self.dirs.plugins().join(format!(".new-{}", unique()));
+        let aside = Aside::new(&self.dirs, &id);
+        let done = p.files.write(&new).and_then(|()| {
+            registry::change_or(
+                &self.dirs.registry,
+                |r| {
+                    self.sweep();
+                    self.put(r, &p, consent, &new, &aside)
+                },
+                || aside.put_back(),
+            )
+        });
+        remove(&new).ok();
+        let (gone, _) = done.map_err(|e| io_error(&e))?;
+        // written: what the new one doesn't get goes now, not before
+        aside.drop_all();
+        for secret in gone {
+            self.vault.forget(&id, &secret);
+        }
         self.inner.lock().previews.retain(|q| q.id != preview);
         self.load(self.on());
         Ok(id)
     }
 
-    /// Under the registry's lock: the new files in place, the old ones moved to `old`, the record.
+    /// Under the registry's lock: the new files in place, what was there moved aside, the record.
+    /// The keys nobody is to have any more.
     fn put(
         &self,
         r: &mut Registry,
         p: &Preview,
         consent: &Consent,
         new: &Path,
-        old: &Path,
-    ) -> io::Result<()> {
+        aside: &Aside,
+    ) -> io::Result<Vec<String>> {
         let id = &p.manifest.id;
         let before = r.plugins.get(id);
         // asked again here: another process may have installed one since the dialog opened
-        let keep = before.is_some_and(|b| {
-            b.source.owner() == p.source.owner() && (p.source != Source::File || consent.keep_data)
+        let owner = before
+            .map(|b| &b.source)
+            .or_else(|| r.left.get(id).map(|l| &l.source));
+        let keep = owner.is_some_and(|o| {
+            o.owner() == p.source.owner() && (p.source != Source::File || consent.keep_data)
         });
         if !keep {
-            remove(&self.dirs.storage(id))?;
-            for secret in before.iter().flat_map(|b| b.secrets.keys()) {
-                self.vault.forget(id, secret);
-            }
+            aside.move_data()?;
         }
         // what the user typed goes on where the new version still asks for it
         let kept = before.filter(|_| keep);
@@ -598,32 +646,25 @@ impl Plugins {
         });
         let secrets = kept.map_or_else(BTreeMap::new, |b| {
             let mut s = b.secrets.clone();
-            s.retain(|k, _| {
-                let asked = m.secret(k).is_some();
-                if !asked {
-                    self.vault.forget(id, k);
-                }
-                asked
-            });
+            s.retain(|k, _| m.secret(k).is_some());
             s
         });
+        let gone = before.iter().flat_map(|b| b.secrets.keys());
+        let gone = gone
+            .filter(|k| !secrets.contains_key(*k))
+            .cloned()
+            .collect();
         let settings = kept.map_or_else(BTreeMap::new, |b| {
             let mut v = b.settings.clone();
             v.retain(|k, v| m.settings.iter().any(|s| s.key == *k && s.takes(v)));
             v
         });
-        let place = self.dirs.files(id);
-        if std::fs::symlink_metadata(&place).is_ok() {
-            rename(&place, old)?;
-        }
+        aside.move_files()?;
         crate::update::write_atomic(
             &self.dirs.digests(id),
             &serde_json::to_string(&p.files.digests())?,
         )?;
-        if let Err(e) = rename(new, &place) {
-            rename(old, &place).ok(); // as it was; its digests no longer match, so: no file list
-            return Err(e);
-        }
+        rename(new, &self.dirs.files(id))?;
         let now = chrono::Utc::now().timestamp();
         r.plugins.insert(
             id.clone(),
@@ -653,22 +694,24 @@ impl Plugins {
                 extra: Default::default(),
             },
         );
-        Ok(())
+        r.left.remove(id);
+        Ok(gone)
     }
 
-    /// Folders an interrupted install left, a day old or more.
+    /// What interrupted installs left. Under the lock: nobody else has anything aside now, but may
+    /// be writing new files (those only when they are a day old).
     fn sweep(&self) {
-        let Ok(entries) = std::fs::read_dir(self.dirs.plugins()) else {
-            return;
-        };
-        for e in entries.flatten() {
-            let left = e.file_name().to_string_lossy().starts_with(['.']);
-            let old = e
-                .metadata()
-                .and_then(|m| m.modified())
-                .is_ok_and(|t| t.elapsed().is_ok_and(|d| d.as_secs() > 86_400));
-            if left && old {
-                remove(&e.path()).ok();
+        for dir in [self.dirs.plugins(), self.dirs.stored()] {
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                let old = || {
+                    e.metadata()
+                        .and_then(|m| m.modified())
+                        .is_ok_and(|t| t.elapsed().is_ok_and(|d| d.as_secs() > 86_400))
+                };
+                if name.starts_with(".old-") || (name.starts_with('.') && old()) {
+                    remove(&e.path()).ok();
+                }
             }
         }
     }
@@ -815,6 +858,7 @@ impl Plugins {
                 secret.to_owned(),
                 Bound {
                     to: to.url(),
+                    how: s.how(),
                     kept: kept.as_str().to_owned(),
                 },
             );
@@ -824,13 +868,13 @@ impl Plugins {
 
     /// The user says that a key may go to the address its endpoint has now.
     pub fn confirm_secret(&self, id: &str, secret: &str) -> Result<(), Error> {
-        let to = self.get(id).and_then(|p| {
-            let endpoint = p.manifest.as_ref()?.secret(secret)?.endpoint.clone();
-            Some(p.address(&endpoint)?.0.url())
+        let now = self.get(id).and_then(|p| {
+            let s = p.manifest.as_ref()?.secret(secret)?.clone();
+            Some((p.address(&s.endpoint)?.0.url(), s.how()))
         });
-        self.fill(id, |_, r| match (r.secrets.get_mut(secret), to) {
-            (Some(b), Some(to)) => {
-                b.to = to;
+        self.fill(id, |_, r| match (r.secrets.get_mut(secret), now) {
+            (Some(b), Some((to, how))) => {
+                (b.to, b.how) = (to, how);
                 true
             }
             _ => false,
@@ -851,34 +895,122 @@ impl Plugins {
         })
     }
 
-    /// Takes a plugin out: its files, its record, and what it stored unless `keep_data`.
+    /// Takes a plugin out: its files, its record, and what it stored unless `keep_data`. Of one
+    /// that is out already, the data it left.
     pub fn uninstall(&self, id: &str, keep_data: bool) -> Result<(), Error> {
         // the id becomes a path
         if !manifest::id_ok(id) {
             return not_installed(id);
         }
-        let old = self.dirs.plugins().join(format!(".old-{}", unique()));
-        let done = registry::change(&self.dirs.registry, |r| {
-            let place = self.dirs.files(id);
-            if std::fs::symlink_metadata(&place).is_ok() {
-                rename(&place, &old)?;
-            }
-            remove(&self.dirs.digests(id))?;
-            if !keep_data {
-                remove(&self.dirs.storage(id))?;
-            }
-            let gone = r.plugins.remove(id);
-            // keys go in any case: nothing is left to say what they are for
-            for secret in gone.iter().flat_map(|g| g.secrets.keys()) {
-                self.vault.forget(id, secret);
-            }
-            Ok(gone.is_some())
-        });
-        remove(&old).ok();
-        let (there, _) = done.map_err(|e| io_error(&e))?;
+        let name = self.get(id).and_then(|p| p.manifest);
+        let name = name.map_or_else(|| id.to_owned(), |m| m.name.shown());
+        let aside = Aside::new(&self.dirs, id);
+        let done = registry::change_or(
+            &self.dirs.registry,
+            |r| {
+                let gone = r.plugins.remove(id);
+                let left = r.left.remove(id);
+                aside.move_files()?;
+                let stored = std::fs::symlink_metadata(self.dirs.storage(id)).is_ok();
+                if !keep_data {
+                    aside.move_data()?;
+                } else if let Some(g) = gone.as_ref().filter(|_| stored) {
+                    let (version, source) = (g.version.clone(), g.source.clone());
+                    r.left.insert(
+                        id.to_owned(),
+                        Left {
+                            version,
+                            source,
+                            name,
+                        },
+                    );
+                }
+                Ok((gone, left.is_some() && !keep_data))
+            },
+            || aside.put_back(),
+        );
+        let ((gone, forgot), _) = done.map_err(|e| io_error(&e))?;
+        aside.drop_all();
+        remove(&self.dirs.digests(id)).ok();
+        // keys go in any case: nothing is left to say what they are for
+        for secret in gone.iter().flat_map(|g| g.secrets.keys()) {
+            self.vault.forget(id, secret);
+        }
         self.load(self.on());
-        if there { Ok(()) } else { not_installed(id) }
+        if gone.is_some() || forgot {
+            Ok(())
+        } else {
+            not_installed(id)
+        }
     }
+}
+
+/// A plugin's files and data moved out of the way while an install or uninstall is under way: gone
+/// for good only when everything is written, back in place when anything failed.
+struct Aside {
+    /// where each belongs, and where it is meanwhile
+    files: (PathBuf, PathBuf),
+    data: (PathBuf, PathBuf),
+    digests: PathBuf,
+    /// the digests as they were
+    before: std::cell::RefCell<Option<String>>,
+    /// the files were moved, or there were none: what is in their place now is new
+    moved: std::cell::Cell<bool>,
+}
+
+impl Aside {
+    fn new(dirs: &Dirs, id: &str) -> Aside {
+        let old = format!(".old-{}", unique());
+        Aside {
+            files: (dirs.files(id), dirs.plugins().join(&old)),
+            data: (dirs.storage(id), dirs.stored().join(&old)),
+            digests: dirs.digests(id),
+            before: Default::default(),
+            moved: false.into(),
+        }
+    }
+
+    fn move_files(&self) -> io::Result<()> {
+        *self.before.borrow_mut() = std::fs::read_to_string(&self.digests).ok();
+        rename_if_there(&self.files.0, &self.files.1)?;
+        self.moved.set(true);
+        Ok(())
+    }
+
+    fn move_data(&self) -> io::Result<()> {
+        rename_if_there(&self.data.0, &self.data.1)
+    }
+
+    fn put_back(&self) {
+        if self.moved.get() {
+            remove(&self.files.0).ok();
+            rename_if_there(&self.files.1, &self.files.0).ok();
+            if let Some(text) = &*self.before.borrow() {
+                crate::update::write_atomic(&self.digests, text).ok();
+            }
+        }
+        // (nothing makes new data before the plugin runs)
+        rename_if_there(&self.data.1, &self.data.0).ok();
+    }
+
+    fn drop_all(&self) {
+        for left in [&self.files.1, &self.data.1] {
+            remove(left).ok();
+        }
+    }
+}
+
+fn rename_if_there(from: &Path, to: &Path) -> io::Result<()> {
+    match std::fs::symlink_metadata(from) {
+        Ok(_) => rename(from, to),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Problems with an author's words in them, as they can be shown anywhere.
+fn shown(problems: Vec<String>) -> Vec<String> {
+    problems.iter().map(|p| manifest::visible(p)).collect()
 }
 
 fn not_installed<T>(id: &str) -> Result<T, Error> {
@@ -957,13 +1089,13 @@ pub fn check(path: &Path, host: &Host) -> (Option<(Manifest, Content, Files)>, V
         Ok(f) => f,
         Err(e) => return (None, vec![e.message]),
     };
-    let m = match Manifest::read(&files) {
+    let m = match Manifest::read_for(&files, host) {
         Ok(m) => m,
-        Err(r) => return (None, r.problems),
+        Err(r) => return (None, shown(r.problems)),
     };
     let (content, mut problems) = Content::read(&m, &files);
     problems.extend(m.unfit(host));
-    (Some((m, content, files)), problems)
+    (Some((m, content, files)), shown(problems))
 }
 
 /// A `.skplugin` of a plugin's files; the same files always give the same bytes.

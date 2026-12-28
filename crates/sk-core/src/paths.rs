@@ -30,6 +30,98 @@ pub fn home_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// The user's folders for their own files, where the system says they are: the desktop, documents,
+/// downloads, pictures, music, videos (each can be moved to another drive; on Linux they are named
+/// in the user's language). Those it doesn't say are left out.
+pub fn user_folders() -> Vec<PathBuf> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStringExt;
+        use windows_sys::Win32::System::Com::CoTaskMemFree;
+        use windows_sys::Win32::UI::Shell::{
+            FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music,
+            FOLDERID_Pictures, FOLDERID_SkyDrive, FOLDERID_Videos, KF_FLAG_DONT_VERIFY,
+            SHGetKnownFolderPath,
+        };
+        [
+            FOLDERID_Desktop,
+            FOLDERID_Documents,
+            FOLDERID_Downloads,
+            FOLDERID_Pictures,
+            FOLDERID_Music,
+            FOLDERID_Videos,
+            FOLDERID_SkyDrive,
+        ]
+        .iter()
+        .filter_map(|id| {
+            let mut text = std::ptr::null_mut::<u16>();
+            // SAFETY: `id` and `text` live through the call; the text it gives is
+            // NUL-terminated and freed once, whether the call succeeded or not
+            unsafe {
+                let ok = SHGetKnownFolderPath(
+                    id,
+                    KF_FLAG_DONT_VERIFY as u32,
+                    std::ptr::null_mut(),
+                    &mut text,
+                ) == 0;
+                let found = (ok && !text.is_null()).then(|| {
+                    let len = (0..).take_while(|&i| *text.add(i) != 0).count();
+                    PathBuf::from(OsString::from_wide(std::slice::from_raw_parts(text, len)))
+                });
+                CoTaskMemFree(text.cast());
+                found
+            }
+        })
+        .collect()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // their names on disk are English whatever Finder shows
+        let home = home_dir();
+        [
+            "Desktop",
+            "Documents",
+            "Downloads",
+            "Pictures",
+            "Music",
+            "Movies",
+        ]
+        .map(|n| home.join(n))
+        .to_vec()
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let home = home_dir();
+        let config = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| home.join(".config"));
+        let text = std::fs::read_to_string(config.join("user-dirs.dirs")).unwrap_or_default();
+        user_dirs(&text, &home)
+    }
+}
+
+/// The folders of a `user-dirs.dirs` (xdg-user-dirs): `XDG_DOCUMENTS_DIR="$HOME/文档"`. One that
+/// is the home folder itself is switched off.
+#[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
+fn user_dirs(text: &str, home: &Path) -> Vec<PathBuf> {
+    text.lines()
+        .filter_map(|line| {
+            let (name, value) = line.trim().split_once('=')?;
+            let value = value.trim().strip_prefix('"')?.strip_suffix('"')?;
+            if !name.starts_with("XDG_") || !name.ends_with("_DIR") {
+                return None;
+            }
+            let path = match value.strip_prefix("$HOME") {
+                Some(rest) => home.join(rest.trim_matches('/')),
+                None => PathBuf::from(value),
+            };
+            // compared by its parts: "$HOME/" is the home folder
+            (value.starts_with(['/', '$']) && path != home).then_some(path)
+        })
+        .collect()
+}
+
 /// `~` / `~/x` expanded to the home folder.
 pub fn expand_user(path: &str) -> PathBuf {
     if path == "~" {
@@ -188,6 +280,17 @@ pub fn log_file() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn user_dirs_as_linux_writes_them() {
+        let text = "# comment\nXDG_DESKTOP_DIR=\"$HOME/\"\nXDG_DOCUMENTS_DIR=\"$HOME/文档\"\n\
+                    XDG_MUSIC_DIR=\"/data/music\"\nXDG_VIDEOS_DIR=relative\nPATH=\"/bin\"\n";
+        let home = Path::new("/home/lenny");
+        assert_eq!(
+            user_dirs(text, home),
+            [home.join("文档"), PathBuf::from("/data/music")]
+        );
+    }
 
     fn dirs(system: System, env: &[(&str, &str)]) -> (PathBuf, PathBuf, PathBuf) {
         let env: Vec<(String, OsString)> = env

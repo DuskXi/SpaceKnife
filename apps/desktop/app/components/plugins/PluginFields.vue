@@ -1,0 +1,151 @@
+<!-- What the user fills in for a plugin, on the plugins page (docs/plugins.md, section 7): the
+     addresses it sends requests to, the keys they need, its own settings; and the requests that
+     were sent. Typed here, in the program's own page: the plugin gets neither the addresses to
+     change nor the keys to see. -->
+<script setup lang="ts">
+import { reactive, ref, shallowRef } from "vue";
+
+import ConfirmButton from "@/components/pages/ConfirmButton.vue";
+import { fail } from "@/composables/useMaintenance";
+import { fmtSize } from "@/lib/format";
+import { t } from "@/lib/i18n";
+import type { PluginEndpoint, PluginInfo, PluginList, PluginLogLine, PluginRequest, PluginSecret, PluginSetting } from "@/protocol/generated";
+import { call } from "@/state/actions";
+
+const props = defineProps<{ plugin: PluginInfo; busy: boolean }>();
+const emit = defineEmits<{ list: [PluginList] }>();
+
+const url = reactive<Record<string, string>>(Object.fromEntries(props.plugin.endpoints.map((e) => [e.id, e.url])));
+const key = reactive<Record<string, string>>({});
+/** what an address needs before it is used: why it can't be, or the word that it is in the LAN */
+const problem = reactive<Record<string, string>>({});
+const askLan = ref("");
+
+async function endpoint(e: PluginEndpoint, lan = false): Promise<void> {
+  problem[e.id] = "";
+  askLan.value = "";
+  try {
+    const r = await call("plugin.endpoint", { id: props.plugin.id, endpoint: e.id, url: url[e.id] ?? "", lan });
+    problem[e.id] = r.problem;
+    if (r.ask_lan) askLan.value = e.id;
+    if (r.accepted) {
+      emit("list", r.list);
+      url[e.id] = r.list.plugins.find((p) => p.id === props.plugin.id)?.endpoints.find((x) => x.id === e.id)?.url ?? "";
+    }
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function change(run: () => Promise<PluginList>): Promise<void> {
+  try {
+    emit("list", await run());
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function secret(s: PluginSecret, value: string | null): Promise<void> {
+  await change(() => call("plugin.secret", { id: props.plugin.id, secret: s.id, value }));
+  key[s.id] = "";
+}
+const setting = (s: PluginSetting, value: unknown) => void change(() => call("plugin.setting", { id: props.plugin.id, key: s.key, value }));
+function number(s: PluginSetting, e: Event): void {
+  const n = Number((e.target as HTMLInputElement).value);
+  if (Number.isFinite(n)) setting(s, Math.min(s.max ?? n, Math.max(s.min ?? n, n)));
+}
+const text = (e: Event) => (e.target as HTMLInputElement).value;
+
+const where = (reach: string) => ({ loopback: t("在这台电脑上"), lan: t("在局域网里") })[reach] ?? "";
+const kept = (k: string) => ({ system: t("存在系统的凭据库里"), file: t("这里没有系统凭据库，存在只有你能读的文件里"), memory: t("便携版不存盘，退出程序就忘") })[k] ?? "";
+const titleOf = (id: string) => props.plugin.endpoints.find((e) => e.id === id)?.title ?? id;
+
+const requests = shallowRef<PluginRequest[] | null>(null);
+const lines = shallowRef<PluginLogLine[] | null>(null);
+async function show(what: "requests" | "lines"): Promise<void> {
+  try {
+    if (what === "requests") requests.value = requests.value ? null : (await call("plugin.requests", { id: props.plugin.id })).requests.slice().reverse();
+    else lines.value = lines.value ? null : (await call("plugin.log", { id: props.plugin.id })).lines;
+  } catch (err) {
+    fail(err);
+  }
+}
+const clock = (ms: number) => new Date(ms).toLocaleTimeString();
+</script>
+
+<template>
+  <div class="plugin-fields">
+    <div v-for="e in plugin.endpoints" :key="e.id" class="plugin-field">
+      <label :for="`pe-${plugin.id}-${e.id}`">{{ e.title }}</label>
+      <span v-if="e.fixed" class="mono small">{{ e.url }}</span>
+      <template v-else>
+        <span class="plugin-input">
+          <input :id="`pe-${plugin.id}-${e.id}`" v-model="url[e.id]" class="set-text-input" type="url" spellcheck="false" :placeholder="e.placeholder || 'https://'" :data-fill="e.id" @keydown.enter="endpoint(e)" />
+          <button class="ghost small" :disabled="busy || url[e.id] === e.url" @click="endpoint(e)">{{ t("使用这个地址") }}</button>
+        </span>
+        <span v-if="problem[e.id]" class="set-error">{{ problem[e.id] }}</span>
+        <span v-else-if="askLan === e.id" class="plugin-ask" role="alert">
+          {{ (url[e.id] ?? "").startsWith("http:") ? t("这个地址在局域网里，又没有加密：密钥和文件名会明文经过你的网络。") : t("这个地址在局域网里：插件能访问那台设备的这个地址。") }}
+          <button class="ghost small" @click="endpoint(e, true)">{{ t("就用它") }}</button>
+          <button class="ghost small" @click="askLan = ''">{{ t("取消") }}</button>
+        </span>
+        <span v-else-if="where(e.reach)" class="muted small">{{ where(e.reach) }}</span>
+      </template>
+    </div>
+    <div v-for="s in plugin.secrets" :key="s.id" class="plugin-field">
+      <label :for="`ps-${plugin.id}-${s.id}`">{{ s.title }}</label>
+      <span class="plugin-input">
+        <input
+          :id="`ps-${plugin.id}-${s.id}`"
+          v-model="key[s.id]"
+          class="set-text-input"
+          type="password"
+          autocomplete="off"
+          :placeholder="s.set ? t('已经填了，要换就输入新的') : ''"
+          :data-fill="s.id"
+          @keydown.enter="key[s.id] && secret(s, key[s.id]!)"
+        />
+        <button class="ghost small" :disabled="busy || !key[s.id]" @click="secret(s, key[s.id]!)">{{ t("保存") }}</button>
+        <ConfirmButton v-if="s.set" :label="t('忘掉…')" :ask="t('忘掉这个密钥？')" :disabled="busy" @yes="secret(s, '')" />
+      </span>
+      <span v-if="s.other_address" class="plugin-ask" role="alert">
+        {{ t("地址换过了，这个密钥是给原来的地址填的，现在不会发出去。") }}
+        <button class="ghost small" @click="secret(s, null)">{{ t("也发给新地址") }}</button>
+      </span>
+      <span v-else class="muted small">{{ t("只会发到「{endpoint}」，插件看不到它。", { endpoint: titleOf(s.endpoint) }) }}{{ s.set ? kept(s.kept) : "" }}</span>
+    </div>
+    <div v-for="s in plugin.settings" :key="s.key" class="plugin-field">
+      <label :for="`pv-${plugin.id}-${s.key}`">{{ s.title }}</label>
+      <button v-if="s.kind === 'switch'" :id="`pv-${plugin.id}-${s.key}`" :class="['switch', { on: s.value === true }]" role="switch" :aria-checked="s.value === true" :disabled="busy" @click="setting(s, s.value !== true)"><span /></button>
+      <select v-else-if="s.kind === 'choice'" :id="`pv-${plugin.id}-${s.key}`" class="set-text-input" :value="String(s.value)" :disabled="busy" @change="setting(s, text($event))">
+        <option v-for="o in s.options" :key="o.value" :value="o.value">{{ o.title }}</option>
+      </select>
+      <input v-else-if="s.kind === 'number'" :id="`pv-${plugin.id}-${s.key}`" class="set-text-input small" type="number" :min="s.min ?? undefined" :max="s.max ?? undefined" :value="Number(s.value)" :disabled="busy" @change="number(s, $event)" />
+      <input v-else :id="`pv-${plugin.id}-${s.key}`" class="set-text-input" type="text" :value="String(s.value ?? '')" :disabled="busy" @change="setting(s, text($event))" />
+      <span v-if="s.description" class="muted small">{{ s.description }}</span>
+    </div>
+    <div v-if="plugin.code" class="plugin-buttons">
+      <button v-if="plugin.endpoints.length" class="ghost small" :aria-expanded="!!requests" @click="show('requests')">{{ t("联网记录") }}</button>
+      <button class="ghost small" :aria-expanded="!!lines" @click="show('lines')">{{ t("插件的输出") }}</button>
+    </div>
+    <div v-if="requests" class="plugin-records">
+      <p v-if="!requests.length" class="muted small">{{ t("这次启动以后还没有联网") }}</p>
+      <table v-else>
+        <thead>
+          <tr><th>{{ t("时间") }}</th><th>{{ t("去哪") }}</th><th>{{ t("结果") }}</th><th>{{ t("发出") }}</th><th>{{ t("收到") }}</th></tr>
+        </thead>
+        <tbody>
+          <tr v-for="(r, i) in requests" :key="i">
+            <td class="mono">{{ clock(r.at) }}</td>
+            <td class="mono">{{ r.method }} {{ r.host }}/{{ r.path.replace(/^\//, "") }}</td>
+            <td :title="r.error">{{ r.error ? (r.error === "cancelled" ? t("停掉了") : t("失败")) : r.status }}</td>
+            <td class="mono">{{ fmtSize(r.sent) }}</td>
+            <td class="mono">{{ fmtSize(r.received) }}</td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="muted small">{{ t("只记去哪、多大、结果，不记内容。退出程序就清掉。") }}</p>
+    </div>
+    <pre v-if="lines" class="plugin-output mono">{{ lines.length ? lines.map((l) => `${clock(l.at)} ${l.level} ${l.text}`).join("\n") : t("还没有输出") }}</pre>
+  </div>
+</template>

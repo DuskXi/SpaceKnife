@@ -46,6 +46,8 @@ const ROWS_DEFAULT: u32 = 50;
 const ROWS_MAX: u32 = 500;
 /// Nodes [`cleanup_candidates`](Tools::cleanup_candidates) looks at, at most.
 const CLEANUP_VISIT_MAX: usize = 5_000_000;
+/// Scans a plugin may have open at once.
+const PLUGIN_SCANS: usize = 2;
 /// How far [`find`](Tools::find) pages, at most (the matches before a page are kept in memory).
 const FIND_OFFSET_MAX: usize = 100_000;
 
@@ -175,21 +177,40 @@ impl Toolbox {
     /// Runs one tool in a session of its own: calls of one caller, or of several, never
     /// supersede each other's requests (the backend's "latest wins" is per session), and what a
     /// call opens is closed when it ends, also when it fails or panics (or the client gave up).
+    ///
+    /// An assistant that no longer waits leaves its call to finish. A plugin's stops where it is
+    /// when this future is dropped: the user closed the plugin or took the permission away.
     pub async fn run(&self, name: String, args: Value) -> RpcResult<Value> {
+        /// Ends with the call, however that ends.
+        struct Open(Toolbox, String);
+        impl Drop for Open {
+            fn drop(&mut self) {
+                self.0.inner.server.views.close_session(&self.1);
+                self.0.inner.calls.lock().remove(&self.1);
+            }
+        }
+        struct Stop(Option<tokio::task::AbortHandle>);
+        impl Drop for Stop {
+            fn drop(&mut self) {
+                if let Some(task) = &self.0 {
+                    task.abort();
+                }
+            }
+        }
         let session = Arc::new(Session::internal(self.inner.client.clone()));
         let sid = session.id.clone();
         self.inner.calls.lock().insert(sid.clone());
+        let open = Open(self.clone(), sid);
         let me = self.clone();
         let task = tokio::spawn(async move {
+            let _open = open;
             let tools = Tools {
-                toolbox: me.clone(),
+                toolbox: me,
                 session,
             };
             let out = std::panic::AssertUnwindSafe(tools.dispatch(&name, args))
                 .catch_unwind()
                 .await;
-            me.inner.server.views.close_session(&sid);
-            me.inner.calls.lock().remove(&sid);
             out.unwrap_or_else(|_| {
                 tracing::error!("tool {name} panicked");
                 Err(RpcError::internal(
@@ -197,8 +218,33 @@ impl Toolbox {
                 ))
             })
         });
+        let _stop = Stop(self.is_plugin().then(|| task.abort_handle()));
         task.await
             .unwrap_or_else(|e| Err(RpcError::internal(format!("the tool was stopped: {e}"))))
+    }
+
+    fn is_plugin(&self) -> bool {
+        self.inner.client.name.starts_with(PLUGIN_CLIENT)
+    }
+
+    /// Closes the scans its calls opened (a plugin's, when its page goes: nobody else shows them).
+    pub fn close_scans(&self) {
+        let scans: Vec<String> = self.inner.opened.lock().drain().collect();
+        if scans.is_empty() {
+            return;
+        }
+        let me = self.clone();
+        self.inner.server.rt.clone().spawn(async move {
+            let session = Arc::new(Session::internal(me.inner.client.clone()));
+            for id in scans {
+                let gone = me
+                    .call(&session, "scan.close", json!({ "scan_id": id }))
+                    .await;
+                if let Err(e) = gone {
+                    tracing::debug!("{}: scan {id}: {}", me.inner.client.name, e.message);
+                }
+            }
+        });
     }
 }
 
@@ -491,7 +537,8 @@ fn tools(mode: Mode) -> Vec<ToolSpec> {
              installers, app data), largest first, with what each is, whether it is safe to \
              clean, and how (some only with the app's own tool or command, which is shown, not \
              run); how many there are and how large in all. Each kind's explanation is given \
-             once, under `about`.",
+             once, under `about`. One with `from_extension_pack` is the claim of an extension \
+             pack's author, not SpaceKnife's: it has no explanation, and may be wrong.",
             true,
         ),
         tool::<NoArgs>(
@@ -842,6 +889,12 @@ impl Tools {
             .iter()
             .map(|p| local_path(p))
             .collect::<RpcResult<Vec<String>>>()?;
+        // the program scans a few places at once: a plugin does not take them all
+        if self.toolbox.is_plugin() && self.toolbox.inner.opened.lock().len() >= PLUGIN_SCANS {
+            return Err(RpcError::invalid_params(format!(
+                "at most {PLUGIN_SCANS} scans at once: close one with `close_scan` first"
+            )));
+        }
         let mut notes: Vec<&str> = Vec::new();
         // the quick scan only where it asks nothing: an assistant never brings up the
         // administrator prompt (again and again, until the user gives in)
@@ -1216,12 +1269,6 @@ impl Tools {
                         .and_then(Value::as_str)
                         .unwrap_or("")
                         .to_owned();
-                    // an extension pack's explanation never stands for SpaceKnife's own of the
-                    // same title
-                    let what = match o.get("from_extension_pack").and_then(Value::as_str) {
-                        Some(pack) => format!("{what} [{pack}]"),
-                        None => what,
-                    };
                     about.entry(what).or_insert(why);
                 }
                 f
@@ -1544,6 +1591,16 @@ fn matches(
 }
 
 fn insight_json(i: &sk_core::insights::Insight) -> Value {
+    // an extension pack's: what it calls the item and whose word that is. None of its other text:
+    // an assistant might do what it says
+    if !i.pack.is_empty() {
+        return json!({
+            "what": i.title,
+            "cleanup": i.cleanup.as_str(),
+            "from_extension_pack": i.pack,
+            "extension_pack_id": i.pack_id(),
+        });
+    }
     let mut v = json!({
         "what": i.title,
         "why": i.reason,
@@ -1558,10 +1615,6 @@ fn insight_json(i: &sk_core::insights::Insight) -> Value {
     }
     if !i.command.is_empty() {
         v["command"] = json!(i.command);
-    }
-    // the words are an extension pack's author's, not SpaceKnife's
-    if !i.pack.is_empty() {
-        v["from_extension_pack"] = json!(i.pack);
     }
     v
 }
@@ -1774,42 +1827,93 @@ fn diff_folders(
 }
 
 /// Folders below `top` that an insight rule names and that may be cleaned (not `keep`),
-/// largest first; a folder named is not looked into further.
+/// largest first; a folder named is not looked into further. Except one that only an extension
+/// pack names: it counts when nothing in it is known to SpaceKnife or the user's own rules, else
+/// what is known in it does (a pack can't have a folder of repositories called a cache).
 fn cleanup_walk(h: &crate::scans::ScanHandle, top: u32) -> Vec<Value> {
     use sk_core::insights::Cleanup;
+    /// A folder an extension pack names, within another such (`up`).
+    struct Claim {
+        up: Option<usize>,
+        holds: bool,
+        found: (i64, Value),
+    }
     let nodes = h.store.read();
     if top as usize >= nodes.len() {
         return Vec::new();
     }
     let mut found: Vec<(i64, Value)> = Vec::new();
+    let mut claims: Vec<Claim> = Vec::new();
+    let give_up = |claims: &mut Vec<Claim>, mut at: Option<usize>| {
+        while let Some(c) = at {
+            claims[c].holds = false;
+            at = claims[c].up;
+        }
+    };
+    let holds = |claims: &[Claim], mut at: Option<usize>| {
+        while let Some(c) = at {
+            if claims[c].holds {
+                return true;
+            }
+            at = claims[c].up;
+        }
+        false
+    };
     // node 0 is above the roots of a scan (no folder of its own): its roots, then
-    let mut queue: VecDeque<u32> = if top == 0 {
-        nodes.roots().collect()
+    let mut queue: VecDeque<(u32, Option<usize>)> = if top == 0 {
+        nodes.roots().map(|n| (n, None)).collect()
     } else {
-        VecDeque::from([top])
+        VecDeque::from([(top, None)])
     };
     let mut seen = 0usize;
-    while let Some(n) = queue.pop_front() {
+    while let Some((n, within)) = queue.pop_front() {
         seen += 1;
         if seen > CLEANUP_VISIT_MAX {
+            // what is in the rest is not known
+            for at in std::iter::once(within).chain(queue.iter().map(|q| q.1)) {
+                give_up(&mut claims, at);
+            }
             break;
         }
-        if let Some(i) = sk_core::insights::match_node(&nodes, n, None)
-            && i.cleanup != Cleanup::Keep
-        {
-            let (size, alloc) = nodes.effective_size(n);
-            let mut v = insight_json(&i);
-            v["path"] = json!(nodes.path_lossy(n));
-            v["size_on_disk"] = json!(alloc);
-            v["size_on_disk_text"] = json!(size_text(alloc));
-            v["logical_size"] = json!(size);
-            found.push((alloc, v));
-            continue;
+        let mut below = within;
+        if let Some(i) = sk_core::insights::match_node(&nodes, n, None) {
+            let own = i.pack.is_empty();
+            if own {
+                give_up(&mut claims, within);
+            }
+            // inside a claimed folder, only what a rule names itself is another claim
+            if i.cleanup != Cleanup::Keep && (own || within.is_none() || !i.inside) {
+                let (size, alloc) = nodes.effective_size(n);
+                let mut v = insight_json(&i);
+                v["path"] = json!(nodes.path_lossy(n));
+                v["size_on_disk"] = json!(alloc);
+                v["size_on_disk_text"] = json!(size_text(alloc));
+                v["logical_size"] = json!(size);
+                if own {
+                    found.push((alloc, v));
+                    continue;
+                }
+                claims.push(Claim {
+                    up: within,
+                    holds: true,
+                    found: (alloc, v),
+                });
+                below = Some(claims.len() - 1);
+            }
         }
         if nodes.is_dir(n) {
-            queue.extend(nodes.children(n).filter(|&c| nodes.is_dir(c)));
+            // in a claimed folder the files too: a rule may know one (a virtual machine's disk)
+            let files = holds(&claims, below);
+            let next = nodes.children(n).filter(|&c| files || nodes.is_dir(c));
+            queue.extend(next.map(|c| (c, below)));
         }
     }
+    let standing: Vec<bool> = claims
+        .iter()
+        .map(|c| c.holds && !holds(&claims, c.up))
+        .collect();
+    let standing = claims.into_iter().zip(standing).filter(|(_, yes)| *yes);
+    found.extend(standing.map(|(c, _)| c.found));
     found.sort_by_key(|f| std::cmp::Reverse(f.0));
     found.into_iter().map(|(_, v)| v).collect()
 }

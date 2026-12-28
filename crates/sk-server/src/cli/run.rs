@@ -878,6 +878,9 @@ impl Runner<'_> {
                 what
             }
         };
+        if name.starts_with(export::PACK_PREFIX) && !export::pack_may_write(arg) {
+            return Err(CommandFailed(crate::handlers::export::pack_endings()));
+        }
         let path = sk_core::paths::expand_user(arg);
         let shown = py_path(&path);
         let view = self.view();

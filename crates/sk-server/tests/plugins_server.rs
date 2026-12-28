@@ -33,7 +33,7 @@ kind = "cache"
 title = "渲染缓存"
 reason = "可以删。"
 note = "缓存"
-cleanup = "safe"
+cleanup = "review"
 paths = ["AcmeRender/Cache"]
 "##;
 const PAGE: &str = "manifest = 1\nid = \"lenny.page\"\nversion = \"1.0.0\"\nname = \"页面\"\n[requires]\napi = 1\n[page]\nentry = \"index.html\"\n[[permissions]]\nuse = \"scan.read\"\nwhy = \"看\"\n";
@@ -239,9 +239,91 @@ async fn an_assistant_sees_whose_words_they_are() {
     assert!(found[1].get("from_extension_pack").is_none());
     assert_eq!(found[0]["what"], found[1]["what"]);
     assert_eq!(out["about"][&modules.title], modules.reason);
+    // none of the pack's other words: an assistant might do what they say
+    assert_eq!(found[0]["extension_pack_id"], "lenny.pack");
+    assert!(!out.to_string().contains("可以删。"), "{out}");
+    assert!(found[0].get("note").is_none() && found[0].get("app").is_none());
+    c.ok("plugin.uninstall", json!({"id": "lenny.pack"})).await;
+    c.ok(
+        "settings.update",
+        json!({"values": {"plugins.enabled": false}}),
+    )
+    .await;
+    srv.shutdown();
+}
+
+/// A pack that calls a folder of repositories a cache: what SpaceKnife knows in there is listed,
+/// not the folder (docs/plugins-security-review.md, 2-01).
+#[tokio::test]
+async fn a_pack_does_not_hide_what_is_inside() {
+    let _g = LOCK.lock().await;
+    let srv = server().await;
+    let c = Client::open(&srv.url).await;
+    let tmp = tempfile::tempdir().unwrap();
+    c.ok(
+        "settings.update",
+        json!({"values": {"plugins.enabled": true}}),
+    )
+    .await;
+    let dir = pack(&tmp.path().join("pack"));
+    let rule = |id: &str, names: &str| {
+        format!(
+            "[[rule]]\nid = \"{id}\"\nkind = \"cache\"\ntitle = \"{id}\"\nreason = \"r\"\ncleanup = \"review\"\nnode = \"dir\"\nnames = [{names}]\n"
+        )
+    };
+    let rules =
+        rule("repos", "\"repos\", \"plain\", \"machines\"") + &rule("inner", "\"acme-out\"");
+    std::fs::write(dir.join("rules.toml"), rules).unwrap();
+    let p = c.ok("plugin.inspect", json!({"path": dir})).await;
+    assert_eq!(p["problems"], json!([]));
+    c.ok("plugin.install", json!({"preview_id": p["preview_id"]}))
+        .await;
+    let root = if cfg!(windows) {
+        r"D:\work\lenny"
+    } else {
+        "/srv/work/lenny"
+    };
+    let spec = d([
+        (
+            "repos",
+            d([
+                (
+                    "app",
+                    d([
+                        (".git", d([("objects", d([("a", f(90_000))]))])),
+                        ("node_modules", d([("a.js", f(40_000))])),
+                        ("acme-out", d([("a.o", f(20_000))])),
+                    ]),
+                ),
+                ("notes", d([("a.txt", f(1000))])),
+            ]),
+        ),
+        // nothing in this one is known: the pack's word stands, once
+        ("plain", d([("acme-out", d([("a.o", f(60_000))]))])),
+    ]);
+    let file = tmp.path().join("tree.sks");
+    let store = build_with(&spec, root, 4096, &[]);
+    sk_store::snapshot::save(&store.read(), &file, &Default::default()).unwrap();
+    let id = c.ok("snapshot.load", json!({"path": file})).await["scan_id"].clone();
+    let tools =
+        sk_server::tools::Toolbox::new(srv.server.clone(), sk_server::tools::Mode::App, "test");
+    let out = tools
+        .run("cleanup_candidates".into(), json!({"scan_id": id}))
+        .await
+        .unwrap();
+    let names: Vec<String> = out["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            let path = f["path"].as_str().unwrap().replace('\\', "/");
+            path.split("lenny/").nth(1).unwrap_or(&path).to_owned()
+        })
+        .collect();
     assert_eq!(
-        out["about"][format!("{} [渲染工具]", modules.title)],
-        "可以删。"
+        names,
+        ["plain", "repos/app/node_modules", "repos/app/acme-out"],
+        "{out}"
     );
     c.ok("plugin.uninstall", json!({"id": "lenny.pack"})).await;
     c.ok(

@@ -35,8 +35,19 @@ const confirm = ref(false);
 const confirmed = ref<Confirmed>([]);
 const asked = computed(() => stillConfirmed(confirmed.value, basket.value?.items ?? []));
 const askedSize = computed(() => asked.value.reduce((n, it) => n + it.alloc, 0));
+const askedFromPlugins = computed(() => asked.value.filter((it) => it.plugin).length);
 const cancelBtn = ref<HTMLButtonElement | null>(null);
 const items = computed(() => sortedItems(basket.value?.items ?? [], sort.value));
+const fromPlugins = computed(() => {
+  const by = new Map<string, { id: string; name: string; ids: string[] }>();
+  for (const it of basket.value?.items ?? []) {
+    if (!it.plugin) continue;
+    const p = by.get(it.plugin) ?? { id: it.plugin, name: it.plugin_name, ids: [] };
+    p.ids.push(it.id);
+    by.set(it.plugin, p);
+  }
+  return [...by.values()];
+});
 const total = computed(() => basket.value?.freeable ?? 0);
 const vol = computed(() => mainVolume(basket.value?.volumes ?? []));
 const blocked = computed(() => items.value.filter((it) => it.status !== "ready"));
@@ -147,6 +158,7 @@ async function trashNow(): Promise<void> {
               >{{ it.kind === "group" ? t("{n} 个小项", { n: fmtInt(it.members) }) : it.name }}<span v-if="it.tag" :class="['tag-mini', it.tag]"
             /></span>
             <span class="bk-path mono">{{ parentOf(it.path, it.kind === "group" ? undefined : it.name) }}</span>
+            <span v-if="it.plugin" class="bk-from">{{ t("插件「{name}」放的", { name: it.plugin_name }) }}</span>
           </span>
           <span class="bk-size">
             <span class="mono">{{ fmtSize(it.alloc) }}</span>
@@ -158,6 +170,12 @@ async function trashNow(): Promise<void> {
         </div>
         <div v-if="it.status !== 'ready'" class="bk-warn"><Icon name="warning" :size="13" /> {{ it.note || statusText(it.status) }}</div>
       </div>
+    </div>
+    <!-- what plugins put there, to take out at once -->
+    <div v-for="p in fromPlugins" :key="p.id" class="bk-plugin">
+      <Icon name="plugin" :size="14" />
+      <span class="flex">{{ t("插件「{name}」放了 {n} 项", { name: p.name, n: p.ids.length }) }}</span>
+      <button class="ghost small" :disabled="busy" @click="basketRemove(p.ids)">{{ t("全部取出") }}</button>
     </div>
     <div v-if="items.length > 0" class="bk-total">
       <span>{{ t("合计 {n} 项", { n: fmtInt(items.length) }) }}</span>
@@ -191,6 +209,7 @@ async function trashNow(): Promise<void> {
           {{ t("永久删除 {n} 项（{size}）？", { n: fmtInt(asked.length), size: fmtSize(askedSize) }) }}
         </h3>
         <p class="muted">{{ t("不进回收站，无法从回收站还原。执行前有 5 秒可以撤销。") }}</p>
+        <p v-if="askedFromPlugins" class="bk-warn"><Icon name="plugin" :size="13" /> {{ t("其中 {n} 项是插件放的，不是你选的。先看清楚再删。", { n: askedFromPlugins }) }}</p>
         <p v-if="remote" class="remote-line">
           <Icon name="globe" :size="13" />
           {{ t("删除的是 {host} 上的文件", { host: serverName() }) }}

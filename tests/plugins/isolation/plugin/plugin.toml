@@ -3,7 +3,6 @@ manifest = 1
 id = "lenny.probes"
 version = "1.0.0"
 name = "隔离探针"
-author = "SpaceKnife"
 license = "MIT"
 
 [requires]

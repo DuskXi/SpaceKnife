@@ -159,6 +159,9 @@ pub struct AddResult {
     pub refused: Vec<Refused>,
 }
 
+/// Items a plugin may have in the basket at once: few enough for the user to look through.
+pub const PLUGIN_ITEMS: usize = 200;
+
 /// One path to execute: an item's path, or one member of a group.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
@@ -751,7 +754,6 @@ impl Basket {
         plugin: &str,
     ) -> Result<AddResult, BasketError> {
         let mut g = self.inner.lock();
-        g.plugin = plugin.to_owned();
         let mut result = AddResult::default();
         match members {
             Some(members) => {
@@ -761,9 +763,11 @@ impl Basket {
                 g.add_group(nodes, scan_id, ids[0], members, &mut result);
             }
             None => {
+                g.plugin = plugin.to_owned();
                 for &node in ids {
                     g.add_node(nodes, scan_id, node, &mut result);
                 }
+                g.plugin.clear();
             }
         }
         // an item added and absorbed within this call is simply merged into its absorber
@@ -1266,6 +1270,13 @@ impl Inner {
             result.merged.push(Merged { path, into });
             return;
         }
+        if let Some(reason) = self.not_for_a_plugin(&key) {
+            result.refused.push(Refused {
+                path: printable_path(&os_path),
+                reason,
+            });
+            return;
+        }
         let item = BasketItem {
             id: item_id(&key, false),
             path: path.clone(),
@@ -1296,6 +1307,30 @@ impl Inner {
         entry.measure = measure(nodes, &[id], false);
         entry.fingerprint = Some(fingerprint(nodes, &[id]));
         self.insert(entry, result, false);
+    }
+
+    /// Why the plugin that adds may not put an item here; None for the user. What the user (or
+    /// another plugin) put there must not vanish into a plugin's larger item: it would be taken out
+    /// with that one, and be counted as the plugin's.
+    fn not_for_a_plugin(&self, key: &str) -> Option<String> {
+        if self.plugin.is_empty() {
+            return None;
+        }
+        let entry = |id: &String| self.pos(id).map(|p| &self.entries[p].item);
+        if let Some(other) = self
+            .below(key)
+            .iter()
+            .filter_map(entry)
+            .find(|i| i.plugin != self.plugin)
+        {
+            return Some(crate::tr!(
+                "里面的 {path} 已经在删除篮里，不是这个插件放的：要放整个文件夹，由你自己来",
+                path = other.path.as_str()
+            ));
+        }
+        let own = self.entries.iter().filter(|e| e.item.plugin == self.plugin);
+        (own.count() >= PLUGIN_ITEMS)
+            .then(|| crate::tr!("一个插件最多往删除篮里放 {n} 项", n = PLUGIN_ITEMS))
     }
 
     fn add_group(

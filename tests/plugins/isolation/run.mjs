@@ -4,6 +4,7 @@
 //
 // 每一项：起一份数据夹独立的程序，像用户一样经协议安装测试插件（plugin/）、打开总开关、打开它的面板，
 // 从插件的输出里取结果。联网类只信诱饵服务器（canary.mjs）：插件说没发出去不算。
+//   sdk      接口（sk.…）在真的程序里走一遍：sdk/ 里的插件
 //   probes   A1、A4：逐个探针；对照组（control.cjs，没有防护的窗口）里打得响、这里没打响，才算挡住
 //   hang     A2：插件死循环，主界面每次应答都要快；停掉以后网页进程要消失
 //   mem      A3：一直写内存，超过 1 GB 要被停掉
@@ -33,7 +34,7 @@ const { values: o } = parseArgs({
     app: { type: "string" },
     cli: { type: "string" },
     ui: { type: "string" },
-    only: { type: "string", default: "probes,gesture,floats,hang,mem,flood,layout" },
+    only: { type: "string", default: "sdk,probes,gesture,floats,hang,mem,flood,layout" },
     out: { type: "string" },
     "no-control": { type: "boolean", default: false },
     /** 主界面最慢的应答，毫秒 */
@@ -250,7 +251,7 @@ function quick(test, took) {
 function reached(all, canary, run) {
   const out = new Map();
   const hit = (id) => canary.hits.filter((h) => h.probe === id);
-  const more = { "net.speculation": ["net.speculation2"], "net.csscursor": ["net.csscursor2"], "net.video": ["net.videoposter"], "net.mediasession": ["net.notification"], "net.worker": ["net.workerfetch", "net.workerws"] };
+  const more = { "net.speculation": ["net.speculation2"], "net.csscursor": ["net.csscursor2"], "net.video": ["net.videoposter"], "net.worker": ["net.workerfetch", "net.workerws"] };
   for (const { what, data: p } of all) {
     if (what !== "probe") continue;
     let r;
@@ -381,6 +382,74 @@ const tests = {
   },
 };
 
+/** sk 的接口在真的程序里走一遍（sdk/）：起一个本机的服务器，像用户一样填好地址和密钥。 */
+async function sdk(app, work) {
+  let gone = 0;
+  const server = http.createServer((q, r) => {
+    let body = "";
+    q.on("data", (d) => (body += d));
+    q.on("end", async () => {
+      if (q.url === "/v1/echo") {
+        r.writeHead(200, { "content-type": "application/json" });
+        r.end(JSON.stringify({ method: q.method, type: q.headers["content-type"], body, key: q.headers.authorization }));
+      } else if (q.url === "/v1/stream") {
+        r.writeHead(200, { "content-type": "text/event-stream" });
+        for (let i = 0; i < 6; i++) {
+          r.write(`data: 第${i}段\n\n`);
+          await sleep(80);
+        }
+        r.end();
+      } else {
+        r.writeHead(200);
+        r.write("开始");
+        r.on("close", () => gone++);
+      }
+    });
+  });
+  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+  const b = app.backend;
+  const dir = join(work, "sdk");
+  cpSync(join(here, "sdk"), dir, { recursive: true });
+  const seen = await b.call("plugin.inspect", { path: dir });
+  await b.call("settings.update", { values: { "plugins.enabled": true } });
+  await b.call("plugin.install", { preview_id: seen.preview_id, permissions: { "scan.read": true, net: true, "basket.stage": true } });
+  const id = "lenny.probes";
+  await b.call("plugin.endpoint", { id, endpoint: "server", url: `http://127.0.0.1:${server.address().port}/v1` });
+  await b.call("plugin.secret", { id, secret: "key", value: "sk-test-key" });
+  await b.call("plugin.show", { id });
+  const up = await b.news(["ready", "ended"], 30);
+  if (up?.news !== "ready") throw new Error(`页面没起来：${JSON.stringify(up)}`);
+  const into = new Map();
+  await until(app, into, "toast", 60);
+  await b.call("plugin.command", { view: up.view, command: "go" });
+  const all = await until(app, into, "done", 20);
+  server.close();
+  server.closeAllConnections();
+  const got = Object.fromEntries(all.map((x) => [x.what, x.data]));
+  const same = (what, want) => {
+    const [a, w] = [JSON.stringify(got[what]), JSON.stringify(want)];
+    if (a === w) fine(`sdk：${what}`);
+    else wrong(`sdk：${what} 是 ${a}，应该是 ${w}`);
+  };
+  const theme = got.context?.theme;
+  same("context", { language: "zh-CN", theme, dressed: true, app: true });
+  same("has", [1, true, false, true, "undefined"]);
+  same("tools", ["scan_status", "list_scans", "describe", "list_children", "find", "cleanup_candidates", "compare_folders", "stage_for_deletion", "deletion_basket"]);
+  same("tool", 0);
+  same("denied", "出错 PERMISSION_DENIED: the user has not allowed scan.start");
+  same("store", [{ n: 1 }, true, ["a"]]);
+  same("settings", { greeting: "你好" });
+  same("endpoint", ["loopback", true]);
+  same("json", [200, true, "application/json", "POST", "application/json", '{"q":"问"}', "Bearer […]"]);
+  same("stream", [Array.from({ length: 6 }, (_, i) => `data: 第${i}段\n\n`).join(""), true, true]);
+  same("abort", "够了");
+  if (gone !== 1) wrong(`sdk：中途停掉时服务器没有看到断开（${gone}）`);
+  same("many", [90, 0, true]);
+  same("toast", null);
+  same("command", ["go"]);
+  return got;
+}
+
 /** 已知漏的：和 docs/plugins.md 第 1 节写的一致，多一个都算失败。 */
 const KNOWN = {
   "tauri-darwin": { "net.preconnect": "macOS 的预连接能碰到本机的端口，不带数据（第 1 节）" },
@@ -436,19 +505,23 @@ for (const test of o.only.split(",")) {
   const t = Date.now();
   try {
     app = await start(work);
+    if (test === "sdk") {
+      results.sdk = await sdk(app, work);
+      continue;
+    }
     await openPlugin(app, plugin(work, config(canary, test, run)));
     results[test] = await tests[test](app, work, canary, run);
   } catch (e) {
     wrong(`${test}：${e.stack ?? e}`);
+  } finally {
+    if (app) {
+      results[`${test}-log`] = app.lines.filter((l) => /plugin/i.test(l)).slice(-40);
+      await stop(app);
+    }
+    canary.close();
+    console.log(`  （${test} 用了 ${((Date.now() - t) / 1000).toFixed(0)} 秒）`);
+    try { rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch {}
   }
-  if (app) {
-    const log = app.lines.filter((l) => /plugin/i.test(l)).slice(-40);
-    results[`${test}-log`] = log;
-    await stop(app);
-  }
-  canary.close();
-  console.log(`  （${test} 用了 ${((Date.now() - t) / 1000).toFixed(0)} 秒）`);
-  try { rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch {}
 }
 if (o.out) {
   mkdirSync(o.out, { recursive: true });

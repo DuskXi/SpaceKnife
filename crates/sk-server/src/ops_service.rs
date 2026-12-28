@@ -447,7 +447,14 @@ impl OpsService {
             let basket = self.basket.clone();
             let id = handle.id.clone();
             let plugin = crate::tools::plugin_of(session).unwrap_or("").to_owned();
+            let plugins = server.clone();
             result = crate::compute::compute(move || {
+                // the user may have taken it away since the call came
+                if !plugin.is_empty() && !crate::plugins::may_stage(&plugins, &plugin) {
+                    return Err(RpcError::invalid_request(
+                        "the user has not allowed basket.stage",
+                    ));
+                }
                 let r = handle.store.read();
                 // renumbered since the ids were read: they name other items now
                 if generation.is_some_and(|g| g != handle.store.generation()) {

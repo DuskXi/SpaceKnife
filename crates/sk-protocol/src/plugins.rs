@@ -91,6 +91,9 @@ pub struct PluginPermission {
     /// The version it replaces did not ask for it
     #[serde(default)]
     pub new: bool,
+    /// Its answers have names and paths of the user's files in them
+    #[serde(default)]
+    pub shows: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -219,6 +222,9 @@ pub struct PluginList {
     /// Why plugins with code can't run here; "" when they can
     pub no_code: String,
     pub plugins: Vec<PluginInfo>,
+    /// Uninstalled ones whose data the user kept; `plugin.uninstall` deletes it
+    #[serde(default)]
+    pub left: Vec<PluginLeft>,
     /// Why the list can't be read; "" when it can
     pub problem: String,
 }
@@ -241,11 +247,22 @@ impl Validate for PluginInspectParams {
     }
 }
 
+/// The data of a plugin that isn't installed any more.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginLeft {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+}
+
 /// What installing would replace.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PluginReplaces {
     pub version: String,
     pub source: PluginSource,
+    /// It was uninstalled before; only its data is still there
+    #[serde(default)]
+    pub left: bool,
     /// The same source: its data and keys go on
     pub same_source: bool,
     /// Whether it is the same author's isn't known: ask whether to go on with the data and keys
@@ -437,33 +454,19 @@ impl Validate for PluginAnswerParams {
 /// Where the user is, for the open plugin (which hears of it what it may).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct PluginContext {
+pub struct PluginContextParams {
     /// `light` or `dark`
     #[serde(default)]
     pub theme: String,
-    /// The scan of the view; "" for none
+    /// The view the user looks at; None: none (settings, the start page)
     #[serde(default)]
-    pub scan_id: String,
-    /// The folder the view is zoomed into
-    #[serde(default)]
-    pub folder: String,
-    /// The path of the selected item; "" for none
-    #[serde(default)]
-    pub selected: String,
-    #[serde(default)]
-    pub filter: String,
-    #[serde(default)]
-    pub filter_syntax: String,
+    pub view_id: Option<String>,
 }
 
-impl Validate for PluginContext {
+impl Validate for PluginContextParams {
     fn validate(&self) -> ValidationResult {
         v::str_len("theme", &self.theme, 0, 16)?;
-        v::str_len("scan_id", &self.scan_id, 0, 64)?;
-        v::str_len("folder", &self.folder, 0, 40_000)?;
-        v::str_len("selected", &self.selected, 0, 40_000)?;
-        v::str_len("filter", &self.filter, 0, 10_000)?;
-        v::str_len("filter_syntax", &self.filter_syntax, 0, 16)
+        v::opt_str_len("view_id", &self.view_id, 1, 64)
     }
 }
 

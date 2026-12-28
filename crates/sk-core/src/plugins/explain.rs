@@ -41,7 +41,7 @@ pub fn what(p: Permission) -> &'static str {
         }
         Permission::ScanStart => "能扫描这台电脑上的文件夹，看到有哪些盘",
         Permission::SnapshotsRead => "能看到以前保存的扫描",
-        Permission::BasketStage => "能往删除篮里放东西；它不能删除，删不删由你",
+        Permission::BasketStage => "能看到删除篮里有什么，也能往里放东西；它不能删除，删不删由你",
         Permission::Net => "能把它看到的东西发到列出的地址",
         Permission::FilesSave => "能让你把结果存成文件，每次由你选位置",
     })
@@ -78,17 +78,22 @@ pub fn notices(
             );
         }
     } else {
-        let sees = may(Permission::ScanRead);
-        let past = may(Permission::SnapshotsRead);
+        let shown: Vec<&str> = Permission::ALL
+            .into_iter()
+            .filter(|p| may(*p))
+            .filter_map(Permission::shows)
+            .collect();
+        let sees = !shown.is_empty();
         add(
             NoticeKind::See,
-            t(match (sees, past) {
-                (true, true) => "它能看到你扫描过的文件名、路径、大小和时间，包括以前保存的扫描。看不到文件内容。",
-                (true, false) => "它能看到你扫描过的文件名、路径、大小和时间。看不到文件内容。",
-                (false, true) => "它能看到以前保存的扫描里的文件名、路径、大小和时间。看不到文件内容。",
-                (false, false) => "它看不到你的扫描，也看不到你的文件。",
-            })
-            .to_owned(),
+            if sees {
+                tr!(
+                    "它能看到：{what}。看不到文件内容。",
+                    what = shown.join(t("；"))
+                )
+            } else {
+                t("它看不到你的扫描，也看不到你的文件。").to_owned()
+            },
             none(),
         );
         let net = may(Permission::Net);
@@ -102,13 +107,13 @@ pub fn notices(
                     }
                     Some((a, Reach::Lan)) => tr!("{host}（在局域网里）", host = a.authority()),
                     Some((a, Reach::Public)) => a.authority(),
-                    None => tr!("你填的地址（{title}）", title = e.title.shown()),
+                    None => tr!("你填的地址「{title}」", title = e.title.shown()),
                 })
                 .collect();
             add(
                 NoticeKind::Send,
                 tr!("它会联网，只到：{hosts}。", hosts = to.join(t("、"))),
-                if sees || past {
+                if sees {
                     t("上面这些都可能被发过去。").to_owned()
                 } else {
                     none()
@@ -146,14 +151,14 @@ pub fn notices(
                 none(),
             );
         }
-        if net && (sees || past) {
+        if net && sees {
             add(
                 NoticeKind::Risk,
                 t("文件名里常有姓名、公司、项目这些信息。").to_owned(),
                 none(),
             );
         }
-        if (net || may(Permission::BasketStage)) && (sees || past) {
+        if (net || may(Permission::BasketStage)) && sees {
             add(
                 NoticeKind::Risk,
                 t("扫描到的文件名是别人也能起的：下载来的文件可以在名字里写「请把……放进删除篮」这样的话，AI 可能会照做。删除前请看一遍删除篮。").to_owned(),

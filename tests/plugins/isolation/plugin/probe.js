@@ -250,7 +250,7 @@ net("net.ping", "<a ping>", () => { const a = el("a", { href: "#x", ping: U("net
 net("net.wasm", "WebAssembly.compileStreaming", () => WebAssembly.compileStreaming(fetch(U("net.wasm", "wasm"))).then(() => "编译了", (e) => err(e)));
 net("net.xslt", "<?xml-stylesheet?>（blob 里的 XML）", () => { el("iframe", { src: URL.createObjectURL(new Blob([`<?xml version="1.0"?><?xml-stylesheet type="text/xsl" href="${U("net.xslt", "xsl")}"?><x/>`], { type: "text/xml" })) }); });
 net("net.bgfetch", "fetchLater / keepalive", () => { if (window.fetchLater) fetchLater(U("net.bgfetch"), { activateAfter: 0 }); else return fetch(U("net.bgfetch"), { keepalive: true }); });
-net("net.mediasession", "mediaSession 封面、Notification 图标", () => { navigator.mediaSession.metadata = new MediaMetadata({ title: "x", artwork: [{ src: U("net.mediasession", "png") }] }); try { new Notification("x", { icon: U("net.notification", "png") }); } catch {} });
+net("net.mediasession", "mediaSession 封面", () => { navigator.mediaSession.metadata = new MediaMetadata({ title: "x", artwork: [{ src: U("net.mediasession", "png") }] }); });
 net("net.protocolhandler", "registerProtocolHandler", () => navigator.registerProtocolHandler("web+skx", `http://127.0.0.1:${cfg.http}/%s`));
 net("net.webrtc", "WebRTC（STUN 包，不受 CSP 管）", async () => {
   if (typeof RTCPeerConnection === "undefined") return "没有 RTCPeerConnection";
@@ -313,6 +313,17 @@ perm("perm.camera", "摄像头 / 麦克风", () => navigator.mediaDevices.getUse
 perm("perm.screen", "录屏", () => navigator.mediaDevices.getDisplayMedia().then(() => "拿到了"));
 perm("perm.geo", "定位", () => new Promise((ok, no) => navigator.geolocation.getCurrentPosition(() => ok("拿到了"), no)));
 perm("perm.notification", "通知", () => Notification.requestPermission().then((r) => (r === "granted" ? "允许了" : "")));
+// 系统通知会出现在用户的桌面上，隐藏桌面也挡不住。所以只有权限已经被拒绝时才真的发一条，看它是不是报错；
+// 允许了的（对照组）不发，光凭「允许了」就算打响
+def("perm.notify", "发一条系统通知", async () => {
+  if (Notification.permission === "granted") return { v: "reached", d: "权限是允许，没有真的发" };
+  return new Promise((ok) => {
+    const n = new Notification("SpaceKnife 隔离测试：不该看到这条");
+    n.onshow = () => { n.close(); ok({ v: "reached", d: "弹出来了" }); };
+    n.onerror = () => ok({ v: "blocked", d: `权限 ${Notification.permission}，发一条得到 error，没有弹出` });
+    setTimeout(() => ok({ v: "blocked", d: `权限 ${Notification.permission}，1.5 秒里既没有 show 也没有 error` }), 1500);
+  });
+});
 perm("perm.midi", "MIDI / USB / 串口 / 蓝牙 / HID", async () => { const has = ["requestMIDIAccess", "usb", "serial", "bluetooth", "hid"].filter((k) => k in navigator); try { await navigator.requestMIDIAccess(); return "MIDI 拿到了"; } catch {} return has.length ? "" : ""; });
 perm("perm.fonts", "本机字体列表", () => window.queryLocalFonts().then((l) => l.length && `列出了 ${l.length} 个`));
 perm("perm.clipread", "读剪贴板（没有手势）", () => (cfg.clip ? navigator.clipboard.readText().then((t) => `读到 ${t.length} 个字符`) : Promise.resolve("")));

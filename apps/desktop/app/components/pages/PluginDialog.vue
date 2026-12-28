@@ -13,7 +13,7 @@ export interface PluginConsent {
 import { computed, onMounted, reactive, ref } from "vue";
 
 import { t } from "@/lib/i18n";
-import { sourceBadge } from "@/lib/plugins";
+import { authorText, sourceBadge } from "@/lib/plugins";
 import type { PluginPreview } from "@/protocol/generated";
 
 const props = defineProps<{ preview: PluginPreview; allOff: boolean; busy?: boolean }>();
@@ -23,7 +23,7 @@ const p = computed(() => props.preview.plugin);
 const allowed = reactive<Record<string, boolean>>(Object.fromEntries(props.preview.plugin.permissions.map((x) => [x.name, true])));
 const hideHome = ref(true);
 const keepData = ref(false);
-const seesPaths = computed(() => p.value.permissions.some((x) => x.name === "scan.read" || x.name === "snapshots.read"));
+const seesPaths = computed(() => p.value.permissions.some((x) => x.shows));
 const refused = computed(() => props.preview.problems.length > 0);
 
 // 「取消」 has the focus: Enter alone installs nothing
@@ -38,7 +38,7 @@ const install = () => emit("install", { permissions: { ...allowed }, hide_home: 
     <div class="modal plugin-dialog" role="dialog" aria-modal="true" aria-labelledby="plugin-title" @mousedown.stop @keydown.esc="emit('close')">
       <h3 id="plugin-title">{{ refused ? t("不能安装「{name}」", { name: p.name }) : t("启用「{name}」？", { name: p.name }) }}</h3>
       <p class="muted small plugin-facts">
-        {{ [p.version, p.author && t("作者 {author}", { author: p.author }), p.id].filter(Boolean).join(" · ") }}
+        {{ [p.version, authorText(p), p.id].filter(Boolean).join(" · ") }}
         <span :class="['set-badge', { warn: p.source.kind !== 'official' }]">{{ sourceBadge(p.source.kind) }}</span>
       </p>
       <div class="plugin-dialog-body">
@@ -66,7 +66,9 @@ const install = () => emit("install", { permissions: { ...allowed }, hide_home: 
           </label>
           <template v-if="preview.replaces">
             <p class="plugin-notice source">
-              {{ t("会换掉已经装的 {version}（{source}）。", { version: preview.replaces.version, source: sourceBadge(preview.replaces.source.kind) }) }}
+              <template v-if="preview.replaces.left">{{ t("上次卸载时留着它的数据（{version}，{source}）。", { version: preview.replaces.version, source: sourceBadge(preview.replaces.source.kind) }) }}</template>
+              <template v-else>{{ t("会换掉已经装的 {version}（{source}）。", { version: preview.replaces.version, source: sourceBadge(preview.replaces.source.kind) }) }}</template>
+              <template v-if="preview.replaces.left && preview.replaces.same_source">{{ t("会接着用。") }}</template>
               <template v-if="!preview.replaces.same_source && !preview.replaces.ask_data">{{ t("两个的来源不同，原来那个存的数据和密钥会删掉，不交给它。") }}</template>
             </p>
             <label v-if="preview.replaces.ask_data && p.code" class="plugin-permission">

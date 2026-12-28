@@ -137,7 +137,10 @@ token 是这次启动生成的，放在打印出的链接的片段里（`#token=
 | `mcp.status` / `mcp.token` | 应用内的 MCP 服务器（[mcp.md](mcp.md)）：开没开、在不在监听、地址、端口被占用等原因、旁边的 `spaceknife-cli`；AI 助手要带的令牌（`regenerate` 换新的）。`mcp.token` 不给 MCP 自己的内部会话 |
 | `plugin.list` | 装着的插件（[plugins.md](plugins.md)）：名字、版本、来源、能不能用和原因、变过的文件、权限、按权限生成的说明；总开关；这里不能运行带代码的插件时的原因 |
 | `plugin.inspect` / `plugin.install` | 查看一个插件（`path`：文件夹或 `.skplugin`；`id`：装着的、文件变过的那个），不安装；安装看过的那一份（`preview_id`），带上用户同意的权限，并启用。能装的就是看过的那些字节 |
-| `plugin.enable` / `plugin.permission` / `plugin.hide_home` / `plugin.uninstall` | 开关一个插件（打开前重新核对文件）、它的一个权限、路径里的用户文件夹换不换成 `~`；卸载（`keep_data` 留着它存的数据）。都返回新的 `plugin.list`。`plugin.*` 一律不给 MCP 自己的内部会话 |
+| `plugin.enable` / `plugin.permission` / `plugin.hide_home` / `plugin.uninstall` | 开关一个插件（打开前重新核对文件）、它的一个权限、路径里的用户文件夹换不换成 `~`；卸载（对已经卸载、只剩数据的也能用：删掉 `plugin.list` 的 `left` 里那一份；`keep_data` 留着它存的数据）。都返回新的 `plugin.list`。`plugin.*` 一律不给 MCP 自己的内部会话 |
+| `plugin.endpoint` / `plugin.secret` / `plugin.setting` | 用户给插件填的：地址（内网的先答 `ask_lan`，带 `lan` 再来一次才算数；不能用时答 `problem`）、密钥（只进不出，`value` 空是忘掉、`null` 是「也发给新地址」）、它自己的设置 |
+| `plugin.context` / `plugin.command` / `plugin.answer` | 主窗口告诉打开着的插件：主题和正在看的视图（扫描、文件夹、选中项、过滤式由后端从视图里取，按权限给）；用户触发了它的一条命令；用户对 `plugin.ask` 的回答（存到哪） |
+| `plugin.requests` | 这次启动以来插件的联网记录：时间、去哪、发了收了多少、结果，不含内容 |
 | `plugin.show` / `plugin.log` | 请主窗口打开一个插件的面板；它的页面最近打印的话（200 行） |
 | `palette.commands` | 全部命令及默认快捷键（设置 › 快捷键页） |
 | `palette.query` | 命令面板（W4）的主列表：直达项（输入是路径 → 是否在扫描内、大小、Tab 补全；输入含过滤语法 → 着色 token 与错误，按设置 `general.filter_syntax` 的语法读）、最近（路径跳转按扫描目标、过滤全局共用，带当前大小）、命令（ID、名称、命中区间、状态或禁用原因、快捷键、图标）。空输入时命令为固定 9 条；输入后对名称、全拼、首字母和英文别名做模糊匹配并排序。`paths` 为真时由前端再请求 `palette.paths` |
@@ -164,6 +167,7 @@ token 是这次启动生成的，放在打印出的链接的片段里（`#token=
 | `settings.changed` | 任何一端修改设置、或设置文件被外部编辑后，推送给所有会话的完整设置文档 |
 | `plugins.changed` | `{enabled}`：装着的插件、它们的开关或总开关变了（也包括别的进程改的），推送给所有会话；内容用 `plugin.list` 取 |
 | `plugin.view` | `{view, plugin, news, detail}`：打开着的插件视图起来了（`ready`）、不答应了又答应了（`silent` / `answers`）、在里面按了窗口的键（`key`：`palette` / `leave`）、结束了（`ended`：`closed` / `crashed` / `memory` / `flood` / `hung` / `failed`）；`show` 是请窗口打开它的面板 |
+| `plugin.ask` | `{view, plugin, request, what, name, scan_id, path}`：插件的页面要主窗口做一件事：`reveal` 在视图里定位、`save` 问用户存到哪（用 `plugin.answer` 回）、`toast` 一句提示、`fill` 打开设置让用户填地址或密钥 |
 | `update.changed` | `{status}`：检查开始与结束、下载进度（最多每秒 4 次）、卡片关闭、跳过或恢复一个系列、相关设置或界面语言改变时，推送给所有声明了 `updates.v1` 的会话 |
 
 ### 更新检查（`updates.v1`）

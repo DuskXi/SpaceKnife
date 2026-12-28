@@ -243,6 +243,17 @@ pub struct PackTemplate {
 /// Names of extension packs' templates start with this.
 pub const PACK_PREFIX: &str = "plugin:";
 
+/// What an extension pack's template may be saved as: plain text to every program that opens it. An
+/// `.xml` with the right namespace is a web page to a browser, and a page (some Markdown readers
+/// too) loads pictures from the net: each file's path could be in their address.
+pub const PACK_ENDINGS: [&str; 5] = ["txt", "csv", "tsv", "json", "log"];
+
+/// Whether an extension pack's template may be saved under this name.
+pub fn pack_may_write(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(_, e)| PACK_ENDINGS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
 static PACKS: parking_lot::RwLock<Vec<PackTemplate>> = parking_lot::RwLock::new(Vec::new());
 
 /// The extension packs' templates in use.

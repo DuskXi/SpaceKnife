@@ -438,6 +438,125 @@ async fn staging_is_marked_and_deletes_nothing() {
     p.end().await;
 }
 
+/// B: what the user put into the basket doesn't vanish into a plugin's larger item, a call that is
+/// not wanted any more stops, and a plugin doesn't take all the scans there can be.
+#[tokio::test]
+async fn a_plugin_takes_only_its_share() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&ALL, &["scan.read", "scan.start", "basket.stage"]).await;
+    let tmp = sample_tree();
+    let id = scan(&p.c, tmp.path()).await["scan_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let at = |rel: &str| {
+        let parts = rel.split('/');
+        parts.fold(tmp.path().to_path_buf(), |p, x| p.join(x))
+    };
+    let stage = |rel: &str| json!({"name": "stage_for_deletion", "args": {"scan_id": id, "paths": [at(rel)]}});
+    let node =
+        p.c.ok("tree.find", json!({"scan_id": id, "path": at("a/one.txt")}))
+            .await["node"]["id"]
+            .clone();
+    p.c.ok("basket.add", json!({"scan_id": id, "nodes": [node]}))
+        .await;
+    let r = p.call("tools.call", stage("a")).await.unwrap();
+    assert_eq!(r["added"], 0, "{r}");
+    assert!(
+        r["refused"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("one.txt"),
+        "{r}"
+    );
+    // its own go into its larger one
+    p.call("tools.call", stage("b/c/three.mp4")).await.unwrap();
+    p.call("tools.call", stage("b")).await.unwrap();
+    let b = p.c.ok("basket.list", json!({})).await;
+    let marks: Vec<&str> = b["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["plugin"].as_str().unwrap())
+        .collect();
+    assert_eq!(marks, ["", "lenny.page"], "{b}");
+    p.c.ok("basket.clear", json!({})).await;
+
+    // dropped as when the permission goes: a plugin's call stops, an assistant's goes on. (Asked
+    // once and dropped: this runtime has one thread, so the call has not run yet.)
+    use futures_util::FutureExt as _;
+    use sk_server::tools::{Mode, Toolbox};
+    let plugins = Toolbox::for_plugin(p.server().clone(), "lenny.page");
+    let assistant = Toolbox::new(p.server().clone(), Mode::App, "test");
+    let run = |t: &Toolbox| {
+        let (t, args) = (t.clone(), stage("a")["args"].clone());
+        async move { t.run("stage_for_deletion".into(), args).await }
+    };
+    let count = async |c: &Client| {
+        let b = c.ok("basket.list", json!({})).await;
+        b["items"].as_array().unwrap().len()
+    };
+    assert!(run(&assistant).now_or_never().is_none());
+    for _ in 0..100 {
+        if count(&p.c).await == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(count(&p.c).await, 1);
+    p.c.ok("basket.clear", json!({})).await;
+    assert!(run(&plugins).now_or_never().is_none());
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(count(&p.c).await, 0);
+    // one that got past the first look: asked again before anything goes in
+    let allow =
+        |yes: bool| json!({"id": "lenny.page", "permission": "basket.stage", "allowed": yes});
+    p.c.ok("plugin.permission", allow(false)).await;
+    let refused = run(&plugins).await.unwrap_err();
+    assert!(
+        refused.message.contains("basket.stage"),
+        "{}",
+        refused.message
+    );
+    assert_eq!(count(&p.c).await, 0);
+    p.c.ok("plugin.permission", allow(true)).await;
+    assert!(run(&plugins).await.is_ok());
+    assert_eq!(count(&p.c).await, 1);
+    p.c.ok("basket.clear", json!({})).await;
+
+    let start = json!({"name": "scan", "args": {"paths": [tmp.path()]}});
+    let other = json!({"name": "scan", "args": {"paths": [at("a")]}});
+    let mine: Vec<Value> = [
+        p.call("tools.call", start).await.unwrap()["scan_id"].clone(),
+        p.call("tools.call", other).await.unwrap()["scan_id"].clone(),
+    ]
+    .into();
+    let third = json!({"name": "scan", "args": {"paths": [at("b")]}});
+    assert_eq!(p.call("tools.call", third).await, Err("FAILED".into()));
+    // the page goes, and its scans with it; the user's stays
+    p.c.ok(
+        "plugin.enable",
+        json!({"id": "lenny.page", "enabled": false}),
+    )
+    .await;
+    let mut left = Vec::new();
+    for _ in 0..50 {
+        let l = p.c.ok("scan.list", json!({})).await;
+        left = l["scans"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["scan_id"].clone())
+            .collect();
+        if left.len() == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(left, [json!(id)], "{mine:?}");
+    p.end().await;
+}
+
 /// B: the store is the plugin's own, and full is an error.
 #[tokio::test]
 async fn the_store() {
@@ -488,18 +607,62 @@ async fn the_store() {
 async fn context_settings_and_commands() {
     let _g = LOCK.lock().await;
     let mut p = Page::open(&["scan.read", "net"], &["scan.read"]).await;
-    let here = json!({"theme": "dark", "scan_id": "s1", "folder": "/a", "selected": "/a/b", "filter": "*.iso", "filter_syntax": "skf"});
-    p.c.ok("plugin.context", here).await;
+    let tmp = sample_tree();
+    let id = scan(&p.c, tmp.path()).await["scan_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_done(&p.c, &id).await;
+    let v =
+        p.c.ok(
+            "view.open",
+            json!({"scan_id": id, "viewport": {"width": 800, "height": 600, "dpr": 1}}),
+        )
+        .await;
+    let view = v["state"]["view_id"].clone();
+    let first = std::fs::read_dir(tmp.path())
+        .unwrap()
+        .flatten()
+        .next()
+        .unwrap()
+        .path();
+    let node =
+        p.c.ok("tree.find", json!({"scan_id": id, "path": first}))
+            .await["node"]["id"]
+            .clone();
+    p.c.ok("view.reveal", json!({"view_id": view, "key": node}))
+        .await;
+    p.c.ok("plugin.context", json!({"theme": "dark", "view_id": view}))
+        .await;
     let c = p.call("context", json!({})).await.unwrap();
     assert_eq!(
-        (&c["theme"], &c["scan"]["selected"], &c["language"]),
-        (&json!("dark"), &json!("/a/b"), &json!("zh-CN"))
+        (&c["theme"], &c["language"], &c["scan"]["scan_id"]),
+        (&json!("dark"), &json!("zh-CN"), &json!(id))
+    );
+    let path = |v: &Value| std::path::PathBuf::from(v.as_str().unwrap());
+    assert_eq!(path(&c["scan"]["selected"]).file_name(), first.file_name());
+    assert_eq!(
+        path(&c["scan"]["folder"]).file_name(),
+        tmp.path().file_name()
     );
     assert!(
         p.events
             .iter()
-            .any(|e| e["event"] == "context" && e["data"]["scan"]["folder"] == "/a")
+            .any(|e| e["event"] == "context" && e["data"]["scan"]["scan_id"] == json!(id))
     );
+    // the settings tab, another client's view: nowhere
+    p.c.ok(
+        "plugin.context",
+        json!({"theme": "dark", "view_id": "other"}),
+    )
+    .await;
+    assert_eq!(
+        p.call("context", json!({})).await.unwrap()["scan"],
+        Value::Null
+    );
+    p.c.ok("plugin.context", json!({"theme": "dark", "view_id": view}))
+        .await;
+    p.events.clear();
     p.c.ok(
         "plugin.permission",
         json!({"id": "lenny.page", "permission": "scan.read", "allowed": false}),

@@ -15,6 +15,7 @@ use sk_core::palette::paths::{self as ppaths, SearchOptions, Sizes};
 use sk_core::palette::{
     Context, Recents, ShownVisual, ViewFacts, label, match_command, registry as commands, score,
 };
+use sk_core::tr;
 use sk_core::view::{View, showable};
 use sk_protocol::EmptyResult;
 use sk_protocol::filter::{FilterSyntax, Severity};
@@ -185,6 +186,53 @@ type Ranked<'a> = (
     Vec<(usize, usize)>,
 );
 
+/// The commands of the plugins that are on, and opening each, where the query matches
+/// (docs/plugins.md, section 4). They come after the program's own and say whose they are.
+fn plugin_rows(server: &Server, q: &str, has_scan: bool) -> Vec<PaletteCommand> {
+    use sk_core::plugins::manifest::When;
+    if !server.plugins.on() || server.plugins.code.is_err() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for p in server.plugins.list().0.iter().filter(|p| p.works()) {
+        let Some(m) = p.manifest.as_ref().filter(|m| m.has_code()) else {
+            continue;
+        };
+        let name = m.name.shown();
+        let open = tr!("打开插件「{name}」", name = name.as_str());
+        let mut row = |id: String, title: String, enabled: bool| {
+            if out.len() >= COMMANDS_SHOWN {
+                return;
+            }
+            let hit = score(q, &title);
+            if hit.is_none() && score(q, &name).is_none() {
+                return;
+            }
+            let hits = hit.map(|(_, h)| h).unwrap_or_default();
+            out.push(PaletteCommand {
+                id,
+                hits: protocol_spans(&title, &hits),
+                name: title,
+                status: if enabled {
+                    tr!("插件「{name}」", name = name.as_str())
+                } else {
+                    tr!("先打开一次扫描")
+                },
+                enabled,
+                keys: Vec::new(),
+                icon: "plugin".into(),
+                more: false,
+            });
+        };
+        row(format!("plugin:{}", p.id), open, true);
+        for c in &m.commands {
+            let id = format!("plugin:{}/{}", p.id, c.id);
+            row(id, c.title.shown(), c.when == When::Always || has_scan);
+        }
+    }
+    out
+}
+
 fn build(
     server: &Server,
     session: &Session,
@@ -304,10 +352,13 @@ fn build(
             .map(|(_, _, c, h)| (c, h))
             .collect()
     };
-    let rows = chosen
+    let mut rows: Vec<PaletteCommand> = chosen
         .iter()
         .map(|(c, h)| command_row(c, &w.ctx, h))
         .collect();
+    if !q.is_empty() {
+        rows.extend(plugin_rows(server, q, w.handle.is_some()));
+    }
 
     let seed = match (selected, nodes) {
         (Some(sel), Some(n)) => Some(sel)

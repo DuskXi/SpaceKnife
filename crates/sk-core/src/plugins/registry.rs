@@ -107,11 +107,15 @@ pub struct Filled {
     pub reach: Reach,
 }
 
-/// A key goes to the address it was typed for; when that changes, only after the user said so.
+/// A key goes to the address it was typed for, in the header it was typed for; when one of them
+/// changes, only after the user said so.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Bound {
     /// the address, as [`super::address::Address::url`] writes it
     pub to: String,
+    /// how it is sent, as the manifest said then ([`super::manifest::Secret::how`])
+    #[serde(default)]
+    pub how: String,
     /// where the key is kept ([`super::vault::Kept`])
     pub kept: String,
 }
@@ -131,6 +135,9 @@ pub struct Registry {
     pub version: u32,
     #[serde(default)]
     pub plugins: BTreeMap<String, Record>,
+    /// uninstalled ones whose data the user kept, by id
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub left: BTreeMap<String, Left>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -140,9 +147,20 @@ impl Default for Registry {
         Registry {
             version: VERSION,
             plugins: BTreeMap::new(),
+            left: BTreeMap::new(),
             extra: Map::new(),
         }
     }
+}
+
+/// Data an uninstalled plugin left, the user asked for that: whose it is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Left {
+    pub version: String,
+    pub source: Source,
+    /// what it was called, in the interface language of then
+    #[serde(default)]
+    pub name: String,
 }
 
 /// The file's modification time and length: changed when another process wrote it.
@@ -179,6 +197,16 @@ pub fn change<T>(
     path: &Path,
     f: impl FnOnce(&mut Registry) -> io::Result<T>,
 ) -> io::Result<(T, Registry)> {
+    change_or(path, f, || {})
+}
+
+/// [`change`] with files that go with it: `undo` puts back what `f` did when it failed halfway or
+/// the registry could not be written, still under the lock.
+pub fn change_or<T>(
+    path: &Path,
+    f: impl FnOnce(&mut Registry) -> io::Result<T>,
+    undo: impl FnOnce(),
+) -> io::Result<(T, Registry)> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -192,11 +220,16 @@ pub fn change<T>(
         }
     };
     let before = registry.clone();
-    let out = f(&mut registry)?;
-    if registry != before {
-        crate::update::write_atomic(path, &serde_json::to_string_pretty(&registry)?)?;
+    let done = f(&mut registry).and_then(|out| {
+        if registry != before {
+            crate::update::write_atomic(path, &serde_json::to_string_pretty(&registry)?)?;
+        }
+        Ok(out)
+    });
+    if done.is_err() {
+        undo();
     }
-    Ok((out, registry))
+    Ok((done?, registry))
 }
 
 /// Held until dropped; the system lets go of it when a process dies.

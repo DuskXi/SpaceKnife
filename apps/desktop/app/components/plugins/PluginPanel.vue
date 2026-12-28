@@ -23,6 +23,9 @@ const hex = (rgb: string): string => {
   return n?.length === 3 ? `#${n.map((x) => x.toString(16).padStart(2, "0")).join("")}` : "#ffffff";
 };
 
+// while a key is typed into the program there is no plugin's page that could draw the keyboard to it
+const typingKey = () => document.activeElement?.matches('input[type="password"]') === true;
+
 // where the view is and whether it is seen, told to the shell when it changes
 let told = "";
 let queued = false;
@@ -37,7 +40,7 @@ function follow(): void {
     return;
   }
   if (!plugin.value.view) return;
-  const visible = shown.value && at.width > 0 && at.height > 0 && !covered(r);
+  const visible = shown.value && at.width > 0 && at.height > 0 && !covered(r) && !typingKey();
   const now = JSON.stringify([plugin.value.view, at, visible]);
   if (now === told) return;
   told = now;
@@ -58,12 +61,17 @@ onMounted(() => {
   // menus, dialogs and notices come and go, and move, as elements of the page
   changes.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden"] });
   window.addEventListener("resize", later);
+  // at once, not with the next frame: the first letters count too
+  window.addEventListener("focusin", follow);
+  window.addEventListener("focusout", later);
   later();
 });
 onScopeDispose(() => {
   size.disconnect();
   changes.disconnect();
   window.removeEventListener("resize", later);
+  window.removeEventListener("focusin", follow);
+  window.removeEventListener("focusout", later);
 });
 watch([plugin, shown, width], later, { flush: "post" });
 

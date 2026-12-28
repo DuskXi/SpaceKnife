@@ -3,9 +3,10 @@
 // backend tells what becomes of it (plugin.view).
 
 import { t } from "@/lib/i18n";
-import type { PluginInfo, PluginViewEvent } from "@/protocol/generated";
-import { call } from "@/state/actions";
-import { get, set, toast } from "@/state/store";
+import { onThemeChange, themeName } from "@/lib/theme";
+import type { PluginAskEvent, PluginInfo, PluginViewEvent } from "@/protocol/generated";
+import { activate, call, openSettingsTab, viewCall } from "@/state/actions";
+import { focusedViewId, get, set, subscribe, toast } from "@/state/store";
 
 export interface OpenPlugin {
   id: string;
@@ -19,6 +20,13 @@ export interface OpenPlugin {
   message: string;
   /** the details have the column; the plugin goes on */
   hidden: boolean;
+}
+
+/** A plugin that is on, with what the menus offer of it. */
+export interface PluginCommands {
+  id: string;
+  name: string;
+  commands: PluginInfo["commands"];
 }
 
 const patch = (p: Partial<OpenPlugin>): void => set((s) => (s.plugin ? { plugin: { ...s.plugin, ...p } } : {}));
@@ -47,6 +55,8 @@ export async function makeView(place: { x: number; y: number; width: number; hei
   if (!p || p.view || p.phase !== "opening" || making === p.id) return;
   making = p.id; // once: the panel asks again whenever something in the window moves
   try {
+    // first of all: the page asks for the theme as soon as it is there
+    await call("plugin.context", { theme: themeName(), view_id: focusedViewId() ?? null }).catch(() => undefined);
     const view = await window.sk.plugins!.open(p.id, place, background);
     // closed, or another one opened, meanwhile
     if (get().plugin?.id !== p.id || get().plugin?.phase === "ended") return window.sk.plugins!.close(view, false);
@@ -83,9 +93,19 @@ export function onPluginView(ev: PluginViewEvent): void {
   if (ev.news === "show") return void openPluginById(ev.plugin).catch(() => undefined);
   const p = get().plugin;
   if (!p || p.id !== ev.plugin || (p.view && p.view !== ev.view)) return;
-  if (ev.news === "ready" || ev.news === "answers") patch({ phase: "ready" });
+  if (ev.news === "ready" || ev.news === "answers") {
+    patch({ phase: "ready", view: ev.view });
+    const said = tellWhere(true);
+    if (ev.news === "ready" && waiting?.plugin === p.id) {
+      const { command } = waiting;
+      waiting = null;
+      void said.then(() => call("plugin.command", { view: ev.view, command })).catch(() => undefined);
+    }
+  }
   else if (ev.news === "silent") patch({ phase: "silent" });
   else if (ev.news === "key") {
+    // the page can say this by itself: nothing is opened over a question to the user
+    if (document.querySelector(".modal-back")) return;
     window.sk.plugins?.focus(false);
     if (ev.detail === "palette") set((s) => ({ paletteOpen: !s.paletteOpen })); // as Ctrl+K in the window
   } else if (ev.news === "ended") {
@@ -95,4 +115,86 @@ export function onPluginView(ev: PluginViewEvent): void {
     patch({ view: "", phase: "ended", message });
     if (p.hidden) toast(t("插件「{name}」：{message}", { name: p.name, message }));
   }
+}
+
+// ------------------------------------------------------------------ commands
+
+/** A command chosen for a plugin whose page is not up yet. */
+let waiting: { plugin: string; command: string } | null = null;
+
+/** Runs a plugin's command (menus, the palette): opens its panel, then tells its page. */
+export async function runPluginCommand(id: string, command: string | null): Promise<void> {
+  const now = get().plugin;
+  if (now?.id === id && now.view && now.phase === "ready") {
+    hidePlugin(false);
+    await tellWhere(true); // before the command: it is about what is selected now
+    if (command) await call("plugin.command", { view: now.view, command });
+    return;
+  }
+  waiting = command ? { plugin: id, command } : null;
+  await openPluginById(id);
+}
+
+/** Which plugins offer something, for the menus: asked again when they change. */
+export async function loadPluginCommands(): Promise<void> {
+  if (!canShowPlugins()) return;
+  const l = await call("plugin.list", {}).catch(() => null);
+  if (!l) return;
+  const on = l.enabled ? l.plugins.filter((p) => p.code && p.enabled && p.state === "good" && p.commands.length) : [];
+  set({ pluginCommands: on.map((p) => ({ id: p.id, name: p.name, commands: p.commands })) });
+}
+
+// ------------------------------------------------------------------ where the user is
+
+let told = "";
+/** Tells the backend which view the user looks at, for the open plugin (it hears what it may). */
+async function tellWhere(always = false): Promise<void> {
+  const s = get();
+  const p = s.plugin;
+  if (!p?.view || p.phase === "ended") return void (told = "");
+  const view = focusedViewId(s) ?? null;
+  const v = view ? s.views[view] : undefined;
+  const theme = themeName();
+  const now = JSON.stringify([p.view, theme, view, v?.state.zoom_node, v?.state.selected, v?.filter?.text]);
+  if (now === told && !always) return;
+  told = now;
+  await call("plugin.context", { theme, view_id: view }).catch(() => undefined);
+}
+let queued: ReturnType<typeof setTimeout> | null = null;
+subscribe(() => {
+  if (queued || !get().plugin?.view) return;
+  queued = setTimeout(() => ((queued = null), void tellWhere()), 150);
+});
+onThemeChange(() => void tellWhere());
+
+// ------------------------------------------------------------------ what a page asks of the window
+
+export async function onPluginAsk(ev: PluginAskEvent): Promise<void> {
+  const p = get().plugin;
+  if (!p || p.id !== ev.plugin) return;
+  switch (ev.what) {
+    case "toast":
+      return toast(t("插件「{name}」：{message}", { name: p.name, message: ev.name }));
+    case "fill":
+      set({ pluginFill: { plugin: ev.plugin, field: ev.name } });
+      return openSettingsTab("plugins");
+    case "save": {
+      const ending = /\.(\w+)$/.exec(ev.name)?.[1] ?? "txt";
+      const path = await window.sk.dialog.saveFile({ title: t("插件「{name}」要保存文件", { name: p.name }), defaultName: ev.name, filters: [{ name: ending.toUpperCase(), extensions: [ending] }] }).catch(() => null);
+      return void call("plugin.answer", { view: ev.view, request: ev.request, path }).catch(() => undefined);
+    }
+    case "reveal":
+      return revealPath(ev.scan_id, ev.path);
+  }
+}
+
+/** Shows a path of a scan in its tab: selected, zoomed out to where it can be seen. */
+async function revealPath(scanId: string, path: string): Promise<void> {
+  const s = get();
+  const tab = s.tabs.find((x) => x.kind === "scan" && x.scanId === scanId);
+  const view = tab?.viewIds[tab.focusedPane] ?? tab?.viewIds[0];
+  const node = (await call("tree.find", { scan_id: scanId, path }).catch(() => null))?.node?.id;
+  if (!tab || !view || node == null) return toast(t("这次扫描没有打开，没法定位"));
+  activate(tab.id);
+  await viewCall(view, "view.reveal", { key: node });
 }

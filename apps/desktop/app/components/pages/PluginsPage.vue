@@ -2,20 +2,21 @@
      its switches, and installing one from a file or folder. What a plugin may do is said by the
      backend in the program's words; the plugin's own words are marked as such. -->
 <script setup lang="ts">
-import { computed, onMounted, onScopeDispose, ref, shallowRef } from "vue";
+import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch } from "vue";
 
 import ConfirmButton from "@/components/pages/ConfirmButton.vue";
 import PluginDialog, { type PluginConsent } from "@/components/pages/PluginDialog.vue";
 import SetRow from "@/components/pages/SetRow.vue";
+import PluginFields from "@/components/plugins/PluginFields.vue";
 import Icon from "@/components/ui/Icon.vue";
 import { fail } from "@/composables/useMaintenance";
 import { fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
-import { sourceBadge } from "@/lib/plugins";
+import { authorText, sourceBadge } from "@/lib/plugins";
 import type { PluginInfo, PluginList, PluginPreview } from "@/protocol/generated";
 import { call, onPluginsChanged, updateSettings } from "@/state/actions";
 import { canShowPlugins, openPlugin } from "@/state/plugins";
-import { toast } from "@/state/store";
+import { set, toast, useApp } from "@/state/store";
 
 const list = shallowRef<PluginList | null>(null);
 const preview = shallowRef<PluginPreview | null>(null);
@@ -28,6 +29,20 @@ const load = (): void => {
     .catch(() => undefined);
 };
 onMounted(load);
+// a plugin asked for an address or a key: its fields, with the cursor in the one it needs
+const fill = useApp((s) => s.pluginFill);
+watch(
+  [fill, list],
+  async () => {
+    const f = fill.value;
+    if (!f || !list.value?.plugins.some((p) => p.id === f.plugin)) return;
+    set({ pluginFill: null });
+    open.value = new Set([...open.value, f.plugin]);
+    await nextTick();
+    document.querySelector<HTMLElement>(`[data-plugin="${CSS.escape(f.plugin)}"] [data-fill="${CSS.escape(f.field)}"]`)?.focus();
+  },
+  { immediate: true },
+);
 onScopeDispose(onPluginsChanged(load));
 
 const plugins = computed(() => list.value?.plugins ?? []);
@@ -82,7 +97,7 @@ function enable(p: PluginInfo, enabled: boolean): void {
 
 const allow = (p: PluginInfo, permission: string, allowed: boolean) => void change(() => call("plugin.permission", { id: p.id, permission, allowed }));
 const hideHome = (p: PluginInfo, hide_home: boolean) => void change(() => call("plugin.hide_home", { id: p.id, hide_home }));
-const uninstall = (p: PluginInfo, keep_data: boolean) => void change(() => call("plugin.uninstall", { id: p.id, keep_data }));
+const uninstall = (p: { id: string }, keep_data: boolean) => void change(() => call("plugin.uninstall", { id: p.id, keep_data }));
 
 function toggle(id: string): void {
   const s = new Set(open.value);
@@ -90,7 +105,7 @@ function toggle(id: string): void {
   open.value = s;
 }
 
-const seesPaths = (p: PluginInfo) => p.permissions.some((x) => x.name === "scan.read" || x.name === "snapshots.read");
+const seesPaths = (p: PluginInfo) => p.permissions.some((x) => x.shows);
 const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), changed: t("改了") }) as Record<string, string>)[c] ?? c;
 </script>
 
@@ -103,7 +118,7 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
     <div v-if="list?.problem" class="settings-banner warn">{{ list.problem }}</div>
     <div class="set-card">
       <div v-if="list && !plugins.length" class="set-row"><span class="muted small">{{ t("还没有装插件") }}</span></div>
-      <div v-for="p in plugins" :key="p.id" class="plugin-item">
+      <div v-for="p in plugins" :key="p.id" class="plugin-item" :data-plugin="p.id">
         <div class="set-row">
           <img v-if="p.icon" class="plugin-icon" :src="p.icon" alt="" />
           <Icon v-else class="plugin-icon" name="plugin" :size="20" />
@@ -151,8 +166,9 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
             <input type="checkbox" :checked="p.hide_home" :disabled="busy" @change="hideHome(p, !p.hide_home)" />
             <span>{{ t("把路径里的用户文件夹换成 ~ 再给它") }}</span>
           </label>
+          <PluginFields v-if="p.code && p.state === 'good'" :key="p.version" :plugin="p" :busy="busy" @list="list = $event" />
           <p class="muted small plugin-facts">
-            {{ [p.author && t("作者 {author}", { author: p.author }), p.license, t("{n} 个文件", { n: p.files }), fmtSize(p.bytes), p.id].filter(Boolean).join(" · ") }}
+            {{ [authorText(p), p.license, t("{n} 个文件", { n: p.files }), fmtSize(p.bytes), p.id].filter(Boolean).join(" · ") }}
           </p>
           <div class="plugin-buttons">
             <ConfirmButton v-if="p.code" :label="t('卸载，留着数据…')" :ask="t('删掉插件，留着它存的数据？')" :disabled="busy" @yes="uninstall(p, true)" />
@@ -160,6 +176,9 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
           </div>
         </div>
       </div>
+      <SetRow v-for="l in list?.left ?? []" :key="l.id" :name="t('「{name}」留下的数据', { name: l.name })" :desc="t('已经卸载（{version}），重新装的时候可以接着用', { version: l.version })">
+        <ConfirmButton :label="t('删掉…')" :ask="t('删掉它存的数据？')" :disabled="busy" @yes="uninstall(l, false)" />
+      </SetRow>
     </div>
   </section>
   <section class="set-group" :aria-label="t('安装插件')">

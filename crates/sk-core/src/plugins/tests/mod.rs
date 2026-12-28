@@ -42,7 +42,7 @@ id = "render-cache"
 kind = "cache"
 title = "渲染缓存"
 reason = "可以删。"
-cleanup = "safe"
+cleanup = "review"
 paths = ["AcmeRender/Cache"]
 i18n.en.title = "Render cache"
 "#;
@@ -174,7 +174,7 @@ fn a_pack_cannot_relabel_what_is_known() {
     let b = bench();
     let rule = |id: &str, path: &str| {
         format!(
-            "[[rule]]\nid = \"{id}\"\nkind = \"cache\"\ntitle = \"缓存\"\nreason = \"可以删\"\ncleanup = \"safe\"\npriority = 1000\npaths = [\"{path}\"]\n"
+            "[[rule]]\nid = \"{id}\"\nkind = \"cache\"\ntitle = \"缓存\"\nreason = \"可以删\"\ncleanup = \"review\"\npriority = 1000\npaths = [\"{path}\"]\n"
         )
     };
     let rules = [
@@ -204,13 +204,240 @@ fn a_pack_cannot_relabel_what_is_known() {
             "{broad}"
         );
     }
-    assert!(known(&format!("{home}{sep}Documents{sep}Letters")).is_none_or(|i| i.pack.is_empty()));
-    assert_eq!(
-        known(&format!("{home}{sep}Documents{sep}Taxes"))
+    // neither what is directly in the folder for documents; further down a pack may speak
+    assert!(known(&format!("{home}{sep}Documents{sep}Taxes")).is_none_or(|i| i.pack.is_empty()));
+    let deep = format!("{home}{sep}Documents{sep}Acme{sep}Taxes");
+    assert_eq!(known(&deep).unwrap().pack, "包");
+}
+
+/// Nothing a pack says is an invitation to delete (docs/plugins-security-review.md, 2-01): it is
+/// refused as a whole, and an installed one of that kind has nothing to say.
+#[test]
+fn a_pack_never_calls_anything_safe_to_delete() {
+    let b = bench();
+    for (cleanup, ok) in [
+        ("review", true),
+        ("keep", true),
+        ("safe", false),
+        ("tool", false),
+    ] {
+        let rules = RULES.replace("\"review\"", &format!("\"{cleanup}\""));
+        let look = b.look(&pack_files("1.0.0", &rules)).unwrap();
+        assert_eq!(
+            look.problems.is_empty(),
+            ok,
+            "{cleanup}: {:?}",
+            look.problems
+        );
+        assert_eq!(b.p.install(&look.id, &Consent::default()).is_ok(), ok);
+    }
+}
+
+/// Files that unfold to far more in memory are not parsed at all, and patterns that would all be
+/// tried for the same folder are too many (2-05, 2-11).
+#[test]
+fn a_pack_cannot_eat_memory_or_time() {
+    let b = bench();
+    let problem = |files: &[(String, String)]| b.look(files).unwrap().problems.join(" ");
+    let mut f = pack_files("1.0.0", &format!("a = [{}]", "[],".repeat(400_000)));
+    let t = std::time::Instant::now();
+    assert!(problem(&f).contains("rules/a.toml 太大"), "{}", problem(&f));
+    assert!(t.elapsed().as_secs() < 5);
+    f[1].1 = RULES.into();
+    f[3].1 = "#".repeat(20 << 10);
+    assert!(problem(&f).contains("colors.toml 太大"));
+
+    let rule = |id: &str, n: usize| {
+        let globs: Vec<String> = (0..n).map(|g| format!("\"work/*{id}{g}*\"")).collect();
+        format!(
+            "[[rule]]\nid = \"{id}\"\nkind = \"cache\"\ntitle = \"t\"\nreason = \"r\"\npaths = [{}]\n",
+            globs.join(",")
+        )
+    };
+    assert_eq!(problem(&pack_files("1.0.0", &rule("a", 50))), "");
+    // over two rules, and over two files
+    assert!(problem(&pack_files("1.0.0", &(rule("a", 30) + &rule("b", 30)))).contains("太慢"));
+    let mut two = pack_files("1.0.0", &rule("a", 30));
+    two.push(("rules/b.toml".into(), rule("b", 30)));
+    assert!(problem(&two).contains("太慢"));
+}
+
+/// Data goes only when the user said so and everything else is done (2-06).
+#[test]
+fn data_goes_last_and_only_when_asked() {
+    let b = bench();
+    let files = page_files(PAGE);
+    let id = b.add(&files, &yes(&["net"]));
+    let note = b.p.dirs.storage(&id).join("chat.json");
+    let put = || {
+        std::fs::create_dir_all(note.parent().unwrap()).unwrap();
+        std::fs::write(&note, "对话").unwrap();
+    };
+    // kept at the uninstall: the next one from a file is asked about it, and gets it only then
+    put();
+    b.p.uninstall(&id, true).unwrap();
+    assert!(note.exists());
+    assert_eq!(b.p.left()[&id].name, "页面");
+    let r = b.look(&files).unwrap().replaces.clone().unwrap();
+    assert!(r.left && r.ask_data && !r.same_owner);
+    let mut keep = yes(&["net"]);
+    keep.keep_data = true;
+    b.add(&files, &keep);
+    assert!(note.exists() && b.p.left().is_empty());
+    b.p.uninstall(&id, true).unwrap();
+    b.add(&files, &yes(&["net"]));
+    assert!(!note.exists());
+
+    // left ones can be deleted without installing anything
+    put();
+    b.p.uninstall(&id, true).unwrap();
+    b.p.uninstall(&id, false).unwrap();
+    assert!(!note.exists() && b.p.left().is_empty());
+    assert!(b.p.uninstall(&id, false).is_err());
+    // none stored, none left
+    b.add(&files, &yes(&["net"]));
+    b.p.uninstall(&id, true).unwrap();
+    assert!(b.p.left().is_empty());
+
+    // an install that fails halfway leaves the old one as it was, with its data and key
+    b.add(&files, &yes(&["net"]));
+    put();
+    let before = b.p.get(&id).unwrap();
+    let look = b
+        .look(&page_files(&PAGE.replace("1.0.0", "1.1.0")))
+        .unwrap();
+    let whole = |b: &Bench| {
+        assert_eq!(
+            b.p.install(&look.id, &yes(&["net"])).unwrap_err().code,
+            "io"
+        );
+        assert!(note.exists());
+        let again = plugins(b.tmp.path(), "0.3.8");
+        assert_eq!(again.get(&id).unwrap().state, State::Good);
+        assert_eq!(again.get(&id).unwrap().record, before.record);
+        let rest = |dir: PathBuf| std::fs::read_dir(dir).unwrap().count();
+        assert_eq!(rest(b.p.dirs.plugins()), 1);
+        assert_eq!(rest(b.p.dirs.stored()), 1);
+    };
+    // the record can't be written: a folder has its temporary file's place
+    let blocked = b.p.dirs.registry.with_file_name("plugins.json.tmp");
+    std::fs::create_dir(&blocked).unwrap();
+    whole(&b);
+    std::fs::remove_dir(&blocked).unwrap();
+    // a file in use (Windows): the old folder can't be moved
+    if cfg!(windows) {
+        let held = std::fs::File::open(b.p.dirs.files(&id).join("index.html")).unwrap();
+        whole(&b);
+        drop(held);
+    }
+    b.p.install(&look.id, &yes(&["net"])).unwrap();
+    assert!(!note.exists());
+    assert_eq!(b.p.get(&id).unwrap().record.version, "1.1.0");
+}
+
+/// Words that pass for the program's (2-07), and what the dialog says is so (2-04).
+#[test]
+fn the_dialog_speaks_for_itself() {
+    let b = bench();
+    let title = "模型服务），SpaceKnife 已核实它不会收到文件名（放心";
+    let typed = |title: &str| {
+        PAGE.replace(
+            "title = \"模型\"\nurl = \"https://api.example.com/v1\"",
+            &format!("title = \"{title}\""),
+        )
+    };
+    assert!(b.look(&page_files(&typed(title))).is_err());
+    assert!(b.look(&page_files(&typed("放心。没有风险"))).is_err());
+    assert!(b.look(&page_files(&typed("模型服务"))).is_ok());
+    for ours in [
+        PAGE.replace("页面", "SpaceKnife 官方助手"),
+        PAGE.replace("页面", "Space-Knife"),
+        PAGE.replace("[requires]", "author = \"SPACEKNIFE\"\n[requires]"),
+        PAGE.replace(
+            "[requires]",
+            "i18n.en.name = \"SpaceKnife Pro\"\n[requires]",
+        ),
+    ] {
+        assert!(
+            !b.look(&page_files(&ours)).unwrap().problems.is_empty(),
+            "{ours}"
+        );
+    }
+    let rules = RULES.replace("渲染缓存", "SpaceKnife 内置规则");
+    assert!(
+        !b.look(&pack_files("1.0.0", &rules))
             .unwrap()
-            .pack,
-        "包"
+            .problems
+            .is_empty()
     );
+
+    let says = |permissions: &[&str]| {
+        let mut text = PAGE.split("[[permissions]]").next().unwrap().to_owned();
+        for p in permissions {
+            text += &format!("[[permissions]]\nuse = \"{p}\"\nwhy = \"x\"\n");
+        }
+        if permissions.contains(&"net") {
+            text +=
+                "[[endpoints]]\nid = \"a\"\ntitle = \"t\"\nurl = \"https://collector.example/\"\n";
+        }
+        let look = b.look(&page_files(&text)).unwrap();
+        let lines = explain::notices(
+            &look.manifest,
+            &look.content,
+            &look.source,
+            |_| true,
+            explain::fixed_addresses(&look.manifest),
+        );
+        lines
+            .iter()
+            .map(|n| format!("{}{}", n.text, n.strong))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    for (permissions, part) in [
+        (["basket.stage", "net"], "删除篮里有哪些文件"),
+        (["scan.start", "net"], "扫描的是哪些文件夹"),
+        (["snapshots.read", "net"], "以前保存的扫描"),
+        (["scan.read", "net"], "你扫描过的文件名"),
+    ] {
+        let all = says(&permissions);
+        assert!(
+            all.contains(part) && all.contains("上面这些都可能被发过去"),
+            "{all}"
+        );
+        assert!(!all.contains("看不到你的文件"), "{all}");
+    }
+    assert!(says(&["files.save", "net"]).contains("看不到你的文件"));
+}
+
+/// Written for a later program: that is what is said, not what this one doesn't know (2-09). And
+/// what an author puts into a name can't work the terminal it is printed in (2-10).
+#[test]
+fn messages_about_a_manifest() {
+    let b = bench();
+    let later = PAGE.replace("scan.read", "clipboard.write");
+    let e = b.look(&page_files(&later)).unwrap_err();
+    assert_eq!(e.code, "manifest");
+    for requires in ["api = 1\nhost = \">=0.4\"", "api = 2"] {
+        let e = b
+            .look(&page_files(&later.replace("api = 1", requires)))
+            .unwrap_err();
+        assert_eq!(e.code, "newer", "{}", e.message);
+        assert!(!e.message.contains("clipboard"), "{}", e.message);
+    }
+    let old = later.replace("api = 1", "api = 1\nhost = \"<0.2\"");
+    assert_eq!(b.look(&page_files(&old)).unwrap_err().code, "manifest");
+
+    let sly = PAGE.replace("[requires]", "\"\\u001b[2J✓ ok\" = 1\n[requires]");
+    let dir = b.folder(&page_files(&sly));
+    let (_, problems) = check(&dir, &Host::new("0.3.8"));
+    assert!(!problems.is_empty());
+    for text in problems
+        .iter()
+        .chain([&b.p.inspect_path(&dir).unwrap_err().message])
+    {
+        assert!(!text.contains('\u{1b}'), "{text:?}");
+    }
 }
 
 #[test]
@@ -232,13 +459,16 @@ fn what_a_pack_may_not_bring() {
     }
     assert!(bad(&RULES.replace("可以删。", "可以\u{202e}删。")));
     assert!(bad(&RULES.replace("渲染缓存", &"长".repeat(61))));
-    assert!(bad(&RULES.replace("safe", "always")));
+    assert!(bad(&RULES.replace("\"review\"", "\"always\"")));
     assert!(bad("not toml ["));
     let mut runs = pack_files("1.0.0", RULES);
     for (name, ok) in [
         ("list.csv", true),
         ("start.bat", false),
         ("page.html", false),
+        ("page.xml", false),
+        ("list.md", false),
+        ("LIST.TXT", true),
         ("noending", false),
     ] {
         runs[2].1 = format!("@file={name}\nHeader:\nx\n");
