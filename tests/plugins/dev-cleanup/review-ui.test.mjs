@@ -391,6 +391,26 @@ test("DC-57 报进度占查询的名额：一秒最多报四五次", { skip }, a
   assert.ok(told <= 30, `5 秒里报了 ${told} 次`);
 });
 
+test("DC-59 查完的那一刻：鼠标正停在一个项目上，底下不能换成别的项目", { skip }, async () => {
+  for (const program of [false, true]) {
+    let answer;
+    const held = new Promise((r) => (answer = r)); // 有一个项目的日期一直没有答复，别的都列出来了
+    const page = await start({ scan: busy, busy: program, size: "500,900", change: async (name, args, go) => {
+      if (name === "find" && args.sort === "modified" && !/big|node_modules/.test(args.query) && /app7$/.test(args.path ?? "")) await held;
+      return go();
+    } });
+    await page.until(`/查日期\\s*13 \\/ 14/.test(document.querySelector(".steps").innerText)`, 40);
+    await later(1000);
+    // 第三个项目的勾选框，鼠标刚移过来
+    const at = JSON.parse(await page.eval(`(() => { const r = document.querySelectorAll(".project [data-all]")[2].getBoundingClientRect(); return JSON.stringify([r.left + r.width / 2, r.top + r.height / 2]); })()`));
+    const under = `document.elementFromPoint(${at.join(",")})?.closest(".project")?.querySelector(".name").innerText ?? "别的东西"`;
+    const before = await page.eval(`(document.elementFromPoint(${at.join(",")}).dispatchEvent(new PointerEvent("pointermove", { bubbles: true })), ${under})`);
+    answer();
+    await page.until(`!document.querySelector(".status").textContent`);
+    assert.equal(await page.eval(under), before, program ? "程序画进度" : "自己画进度");
+  }
+});
+
 test("DC-38 换到别的扫描以后，「整个扫描：甲」看的还是甲", { skip }, async () => {
   const page = await open({ scan: few });
   // 用户去看另一个扫描的标签，再回来：列表还是之前那个，下拉框里也写着它的名字

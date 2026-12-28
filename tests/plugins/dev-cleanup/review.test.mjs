@@ -432,3 +432,14 @@ test("DC-19 CSV：全角的符号、换行开头的也会被当成公式", () =>
   const row = (name) => listAsCsv(choose([{ name, path: "C:\\x", changed: null, around: null, items: [{ path: "C:\\x\\node_modules", kind, size: 1, proof: {}, notes: [] }] }], NO_FILTER), []).split("\r\n")[1];
   for (const name of ["＝1+2", "＋1", "－1", "＠SUM(1)", "\n=1+2"]) assert.match(row(name), /^"?'/, JSON.stringify(name));
 });
+
+test("DC-58 CSV：用分号当分隔符的地区，名字里的分号会把后面拆成单独一格，也不能成公式", () => {
+  // （Excel 双击打开 CSV 时，用系统的列表分隔符，德国、法国等是分号；引号只有在格子开头才算）
+  const kind = KINDS[0];
+  const row = (name) => listAsCsv(choose([{ name, path: `C:\\x\\${name}`, changed: null, around: null, items: [{ path: `C:\\x\\${name}\\node_modules`, kind, size: 1, proof: {}, notes: [] }] }], NO_FILTER), []).split("\r\n")[1];
+  for (const name of ["a;=1+2;b", ";=1+2;", "a; +1;b"]) {
+    const cells = row(name).split(";");
+    assert.ok(cells.length > 1, "对照：分号还在");
+    assert.ok(!cells.some((c) => /^\s*[=+\-@＝＋－＠]/.test(c)), `${name} 拆成了 ${JSON.stringify(cells.slice(0, 3))}`);
+  }
+});
