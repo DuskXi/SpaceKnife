@@ -40,7 +40,7 @@ describe("the edge of a plugin's column", () => {
   };
 
   it("makes it wider from either side, as far as the picture stays to be seen", async () => {
-    expect(await drag("right", [{ x: 400 }, { x: 200 }, { x: 900 }])).toEqual([["right", 500, 300], ["right", 680, 300], ["right", 280, 300]]);
+    expect(await drag("right", [{ x: 400 }, { x: 200 }, { x: 900 }])).toEqual([["right", 500, 300], ["right", 672, 300], ["right", 280, 300]]);
     expect(kept()).toEqual({ at: "right", width: 280, height: 300 });
     expect(await drag("left", [{ x: 600 }])).toEqual([["left", 500, 300]]);
     expect(await drag("bottom", [{ y: 400 }])).toEqual([["bottom", 400, 400]]);
@@ -58,7 +58,7 @@ describe("the edge of a plugin's column", () => {
     await edge.trigger("keydown", { key: "ArrowRight" });
     expect(get().plugin!.width).toBe(416);
     await edge.trigger("keydown", { key: "End" });
-    expect(get().plugin!.width).toBe(680);
+    expect(get().plugin!.width).toBe(672);
     await edge.trigger("dblclick");
     expect([get().plugin!.width, kept().width]).toEqual([320, 320]);
   });
