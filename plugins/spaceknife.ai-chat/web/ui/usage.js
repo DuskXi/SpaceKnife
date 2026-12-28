@@ -43,11 +43,14 @@ export function stepsOf(answers) {
   // (only of steps that say both)
   const timed = steps.filter((u) => u.output && (u.writeMs > 0 || u.speed));
   const ms = timed.reduce((n, u) => n + (u.writeMs > 0 ? u.writeMs : (u.output * 1000) / u.speed), 0);
+  // (a call that was wrong twice, written once more by its form: agent.js, `rewrite`)
+  const again = answers.reduce((n, m) => n + (m.rewrote ?? 0), 0);
   const words = [
     steps.length > 1 && t("{n} 步", { n: steps.length }),
     read > 0 && t("读了 {n} token", { n: count(read) }),
     wrote > 0 && t("写了 {n} token", { n: count(wrote) }),
     ms > 0 && average(steps.length > 1, speed((timed.reduce((n, u) => n + u.output, 0) * 1000) / ms)),
+    again > 0 && t("让它重写了 {n} 次", { n: again }),
   ].filter(Boolean);
   const pace = (n, time) => (n > 0 && time > 0 ? t("（{s} 秒，每秒 {n}）", { s: (time / 1000).toFixed(time < 10_000 ? 1 : 0), n: speed((n * 1000) / time) }) : "");
   const rows = steps.map((u, i) => ({

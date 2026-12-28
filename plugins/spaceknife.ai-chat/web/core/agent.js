@@ -3,7 +3,7 @@
 // or after many steps, and then the user says whether to go on.
 
 import { CHART, chartTool, collect, hasTable, Pick, toModel } from "./charts.js";
-import { byPurpose, DESIGN, design, designOnly, designTool, given, plainer } from "./design.js";
+import { byPurpose, DESIGN, design, designOnly, designTool, plainer } from "./design.js";
 import { config } from "./config.js";
 import { costOf as moneyOf, spending, sumOf } from "./money.js";
 import { measure, reserve, sent, squeeze, toSummarise } from "./context.js";
@@ -14,7 +14,7 @@ import { answerMessage, callsOf, cutShort, markOf, moreMessage, newId, parseArgs
 import { instead, isGone } from "./gone.js";
 import { Live, madeOf } from "./live.js";
 import { isLost, lookFor, OWN } from "./lost.js";
-import { mend, notesOf } from "./mend.js";
+import { exact, mend, notesOf, READS } from "./mend.js";
 import { strictSchema } from "./reading.js";
 import { askMore, howTo, inOtherLetters, isOpen, lacking, more, remind } from "./open.js";
 import { flat, winding } from "./paths.js";
@@ -119,14 +119,24 @@ async function answering(chat, { signal, changed, mayGo = () => true }) {
         const extra = answerMessage(by);
         const own = answer;
         const ask1 = JSON.stringify({ meant, what_was_wrong: error });
+        let gone = false;
+        let paid = false;
+        const settle = (part) => {
+          paid = true;
+          pay(chat, extra, { by, place, before: 0, part });
+          if (extra.cost) own.cost = sumOf([own.cost, extra.cost]);
+          own.rewrote = (own.rewrote ?? 0) + 1;
+          changed(own);
+        };
         try {
           await leave();
+          gone = true;
           await service.chat({ endpoint: service.endpoint, model: by.model, system: REWRITE, messages: [{ id: newId(), role: "user", at: Date.now(), text: ask1 }], tools: [], options, facts, context: ask, answer: extra, quirks: learned.quirks, signal, changed: () => undefined, format: { name, schema } });
-          pay(chat, extra, { by, place, before: 0 });
-          if (extra.cost) own.cost = sumOf([own.cost, extra.cost]);
+          settle();
           const { args, bad } = parseArgs(textOf(extra));
           return bad ? null : args;
         } catch (e) {
+          if (gone && !paid && (signal?.aborted || extra.parts.length)) settle(true);
           signal?.throwIfAborted();
           if ([400, 404, 422, 501].includes(e?.status)) {
             learned.quirks.no_format = true;
@@ -216,6 +226,8 @@ async function answering(chat, { signal, changed, mayGo = () => true }) {
       for (const call of calls) {
         signal?.throwIfAborted();
         const result = { id: newId(), role: "tool", at: Date.now(), call: call.id, name: call.name, ok: false, text: "", state: "running" };
+        const as = toolOf(call.name, tools)?.name;
+        if (as && as !== call.name) result.as = as; // (what it is shown as; the service gets the name it gave)
         chat.messages.push(result);
         live.looks();
         changed(result);
@@ -227,7 +239,7 @@ async function answering(chat, { signal, changed, mayGo = () => true }) {
           result.text = result.text.replaceAll("<", "\\u003c");
           delete result.state;
           result.took = Date.now() - result.at;
-          live.looked(call.name, result.text);
+          live.looked(as ?? call.name, result.text);
         }
         changed(result);
         if (result.chart) for (const m of chat.messages) if (m.chart?.missed !== undefined && m !== result) changed(m);
@@ -320,20 +332,28 @@ const REWRITE = "Write the arguments of one call as JSON that fits the schema. K
 /** An answer of a tool with more fields in front. */
 const withMore = (text, more) => (Object.keys(more).length && text.startsWith("{") ? JSON.stringify({ ...more, ...JSON.parse(text) }) : text);
 
-/** Runs one tool call as it was meant (mend.js), on a scan that is open (gone.js). */
+const plain = (name) => name.toLowerCase().replace(/^functions?[._]/, "").replace(/[\s-]+/g, "_");
+/** The tool that is meant. One that changes something has to be called by its very name. */
+const toolOf = (name, tools) => tools.find((t) => t.name === name) ?? tools.find((t) => READS.has(t.name) && plain(t.name) === plain(name));
+
+/** Runs one tool call as it was meant (mend.js), on a scan that is open (gone.js). What changes something
+ *  runs only as it was written. */
 async function use(call, on) {
   const { tools, takes, asked, signal, chat } = on;
   const no = (error, more) => ({ ok: false, text: JSON.stringify({ error, ...more }) });
-  const plain = (name) => name.toLowerCase().replace(/^functions?[._]/, "").replace(/[\s-]+/g, "_");
-  const tool = tools.find((t) => t.name === call.name) ?? tools.find((t) => plain(t.name) === plain(call.name));
+  const tool = toolOf(call.name, tools);
   if (!tool) return no(`There is no tool ${JSON.stringify(call.name)}. The tools: ${tools.map((t) => t.name).join(", ")}.`);
   if (call.bad) return no("The arguments are not a JSON object. Write them again.");
   let { args } = call;
   let more = {};
-  if (tool.name !== DESIGN) {
+  const strict = !READS.has(tool.name);
+  if (strict) {
+    const wrong = [...(call.loose ? ["the arguments are not a clean JSON object"] : []), ...exact(takes[tool.name] ?? tool.input_schema, args)];
+    if (wrong.length) return no(`Nothing was done: ${wrong.slice(0, 5).join("; ")}. ${tool.name} is only run as it is written: call it again, with exactly the fields it has.`);
+  } else if (tool.name !== DESIGN) {
     const m = mend(takes[tool.name] ?? tool.input_schema, args);
-    // what isn't known could change what is meant: then nothing is done, least of all with the basket
-    if (m.odd.length) return no(`${tool.name} has no field ${m.odd.map((x) => (x.at ? `${x.at}.${x.key}` : x.key)).join(", ")}, so nothing was done.`, tool.name === STAGE ? {} : { this_would_work: m.args });
+    // what isn't known could change what is meant: then nothing is done
+    if (m.odd.length) return no(`${tool.name} has no field ${m.odd.map((x) => (x.at ? `${x.at}.${x.key}` : x.key)).join(", ")}, so nothing was done.`, { this_would_work: m.args });
     ({ args } = m);
     more = notesOf(m);
   }
@@ -341,9 +361,7 @@ async function use(call, on) {
   asked.set("scans moved", moved);
   const told = moved.get(args.scan_id);
   if (told && !told.now) return no(`${told.words} (As said before.)`, { open_scans: told.open });
-  // (what goes into the basket is never read as something else: it is said, and asked for anew)
-  const strict = tool.name === STAGE;
-  if (told && strict) return no(`${told.words}. Nothing was put into the basket: look the items up there first.`);
+  if (told && strict) return no(`${told.words}. Nothing was done: look things up there first, then call this again.`);
   if (told) args = { ...args, scan_id: told.now };
   const run1 = () => perform({ ...call, name: tool.name, args }, on);
   try {
@@ -358,7 +376,7 @@ async function use(call, on) {
       const to = scans.some((x) => x.scan_id === old) ? { now: null, words: String(e.message) } : instead(old, args, chat.messages, scans);
       moved.set(old, to);
       if (!to.now) return no(`${to.words} ${to.open?.length ? "Go on with one of the open scans if it is the right place; otherwise scan once more, or say so." : "No scan is open: scan once more, or say so."}`, { open_scans: to.open });
-      if (strict) return no(`${to.words}. Nothing was put into the basket: look the items up there first.`);
+      if (strict) return no(`${to.words}. Nothing was done: look things up there first, then call this again.`);
       args = { ...args, scan_id: to.now };
       more = { ...more, scan: to.words };
       said = await run1();
@@ -389,7 +407,7 @@ async function use(call, on) {
       const said = await perform({ ...call, name: "describe", args: { scan_id: args.scan_id, path: args.path } }, on);
       return { ...said, text: withMore(said.text, { ...more, note: `This is a ${single.kind}, not a folder: here is what it is.` }) };
     }
-    if (!lost.length && strict) return no(`Not in this scan as written, so nothing was put into the basket. Written this way it is there: ${more.read_as?.join(", ") ?? "-"}. Is it what the user meant? Then ask again.`);
+    if (!lost.length && strict) return no(`Not in this scan as written, so nothing was done. Written this way it is there: ${more.read_as?.join(", ") ?? "-"}. Is it what the user meant? Then ask again.`);
     if (!lost.length && JSON.stringify(was) !== JSON.stringify(args)) {
       const said = await run1();
       return { ...said, text: withMore(said.text, more) };
@@ -485,7 +503,7 @@ async function designed(args, { asked, signal, wanted, question, rewrite, only, 
     const notes = {};
     const folders = !wanted() || asked.has("told of the map");
     if (!folders) asked.set("told of the map", 1);
-    const chart = await design(what, { signal, missing, folders, notes, there: asked.get("panels drawn"), known: given(chat.messages) });
+    const chart = await design(what, { signal, missing, folders, notes, there: asked.get("panels drawn") });
     const other = !asked.has("told of the language") && inOtherLetters(question, chart.words);
     if (other) {
       asked.set("told of the language", 1);

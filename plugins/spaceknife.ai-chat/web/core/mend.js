@@ -39,6 +39,29 @@ const ALSO = {
   data: ["sources", "rows", "series"],
 };
 
+/** Only for these: they look something up or draw, and change nothing. A tool that isn't here is called by
+ *  its exact name with exact arguments, or not at all. */
+export const READS = new Set("describe list_children find cleanup_candidates list_scans scan_status list_drives list_snapshots deletion_basket compare_folders chart design_chart".split(" "));
+
+/** What is not as the schema has it, in words; nothing is read into it. (null is what isn't given.) */
+export function exact(schema, args, at = "") {
+  const out = [];
+  const look = (v, s, here) => {
+    if (s.type === "array") return Array.isArray(v) ? v.forEach((x, i) => look(x, s.items ?? {}, `${here}[${i}]`)) : void out.push(`${here} is a list`);
+    if (s.type === "object") return v && typeof v === "object" && !Array.isArray(v) ? void out.push(...exact(s, v, here)) : void out.push(`${here} is an object`);
+    if (s.enum && !s.enum.includes(v)) return void out.push(`${here} is one of ${s.enum.join(", ")}`);
+    if (s.type === "integer" ? !Number.isInteger(v) : ["string", "number", "boolean"].includes(s.type) && typeof v !== s.type) out.push(`${here} is ${s.type === "integer" ? "a whole number" : `a ${s.type}`}`);
+  };
+  const known = schema.properties ?? {};
+  const name = (k) => (at ? `${at}.${k}` : k);
+  for (const [k, v] of Object.entries(args)) {
+    if (!Object.hasOwn(known, k)) out.push(`there is no field ${name(k)}`);
+    else if (v !== null || schema.required?.includes(k)) look(v, known[k], name(k));
+  }
+  for (const k of schema.required ?? []) if (args[k] === undefined) out.push(`${name(k)} is missing`);
+  return out;
+}
+
 const snake = (key) => key.trim().replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/[\s-]+/g, "_").toLowerCase();
 const object = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 export const empty = (v) => v === undefined || v === null || v === "" || (Array.isArray(v) && !v.length) || (object(v) && !Object.keys(v).length);

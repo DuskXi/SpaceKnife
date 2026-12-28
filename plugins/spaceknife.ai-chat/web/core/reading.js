@@ -120,8 +120,9 @@ const ROW = PANEL.data.items.properties;
 /** What is left of a drive or a whole has a name, but is no data: the program works it out. */
 const LEFT_OVER = /其余|其他|剩|空闲|可用|已用|空着|\b(?:free|others?|rest|remain\w*|left|used|available|unused)\b/i;
 
-/** What the whole of a scan is called. */
-const WHOLE = /全部|整个|所有|总|合计|现在|当前|整盘|\b(?:all|everything|total|whole|entire|now|current\w*|today|scan|drive|disk)\b/i;
+/** On a total with a name and nothing that says of what: it is of the whole scan only if the name means
+ *  that, which takes a look at the scan (design.js, `callsIt`). */
+export const LOOSE = Symbol("loose");
 
 /** Panels as they were meant when the call has only one, not in a list, or says the source beside the
  *  mark instead of in `data`. */
@@ -176,7 +177,7 @@ function lifted(args) {
  * One row of data, as it is meant.
  * @returns `{ d }`, or `{ rest: true }`: what the program works out itself, or `{ error }`
  */
-export function meant(row, { mark, many, first }, said) {
+export function meant(row, { mark, many }, said) {
   const d = Object.fromEntries(Object.entries(row).filter(([, v]) => !empty(v)));
   const has = (k) => d[k] !== undefined;
   const wholes = ["drive", "waterfall"].includes(mark);
@@ -223,8 +224,7 @@ export function meant(row, { mark, many, first }, said) {
   if (d.from === "estimate" && !(d.bytes > 0 && d.bytes < 1e18)) return { error: "estimate needs bytes, your estimate as a number" };
   if (d.from === "estimate" && !has("name")) return { error: "estimate needs a name" };
   if (d.from === "total" && (d.paths?.length ?? 0) > 1 && !has("name")) return { error: "a total of several paths needs a name" };
-  // (without a place it is the whole scan: not under the name of a part of it)
-  if (d.from === "total" && many && has("name") && !has("path") && !has("paths") && !has("query") && mark !== "drive" && !(mark === "waterfall" && first) && !WHOLE.test(d.name)) return { error: `the total called ${JSON.stringify(d.name)} doesn't say of which path` };
+  if (d.from === "total" && has("name") && !has("path") && !has("paths") && !has("query")) d[LOOSE] = true;
   if (d.from === "total" && has("query") && has("paths")) return { error: "total takes a query or paths, not both" };
   return { d };
 }
@@ -281,7 +281,7 @@ export function readDesign(args) {
         continue;
       }
       const odd = oddAt(`panels.${i}.data.${j}`);
-      const r = odd.length ? { error: `${row.from ?? "a row"} takes no ${odd.map((x) => x.key).join(", ")}` } : meant(row, { mark, many: rows.length > 1, first: j === 0 }, said);
+      const r = odd.length ? { error: `${row.from ?? "a row"} takes no ${odd.map((x) => x.key).join(", ")}` } : meant(row, { mark, many: rows.length > 1 }, said);
       if (r.rest) {
         out.rest = true;
         said.ignored.push(`${JSON.stringify(row.name ?? "")}: SpaceKnife works that out itself`);

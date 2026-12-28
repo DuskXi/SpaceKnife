@@ -473,13 +473,14 @@ class Call {
     this.key = key;
     this.call = c;
     this.result = result;
-    this.head.textContent = writing ? t("准备查…") : visible(describeCall(c));
+    const name = result?.as ?? c.name;
+    this.head.textContent = writing ? t("准备查…") : visible(describeCall({ ...c, name }));
     this.head.title = this.head.textContent;
     const state = result?.state ?? (result ? (result.ok ? "ok" : "failed") : writing ? "running" : "none");
     this.box.dataset.state = state;
-    fill(this.icon, icon({ [STAGE]: "basket", [CHART]: "chart", [DESIGN]: "chart", [SHOW]: "target" }[c.name] ?? "search", 14));
-    this.state.textContent = { running: c.name === "scan" ? t("在扫描，或者在等你答应") : c.name === STAGE ? t("在等你决定") : "…", failed: result?.declined ? t("你没让") : result?.unasked ? t("这会儿没有问你") : t("没成"), none: t("没有做") }[state] ?? (result?.cut ? t("只取了一部分") : result?.later === false ? t("没有切") : "");
-    fill(this.card, result?.chart ? this.log.chart(result.chart) : result?.later ? this.later() : result?.unasked ? this.unasked() : c.name === STAGE && result && !result.state ? this.staged() : null);
+    fill(this.icon, icon({ [STAGE]: "basket", [CHART]: "chart", [DESIGN]: "chart", [SHOW]: "target" }[name] ?? "search", 14));
+    this.state.textContent = { running: name === "scan" ? t("在扫描，或者在等你答应") : name === STAGE ? t("在等你决定") : "…", failed: result?.declined ? t("你没让") : result?.unasked ? t("这会儿没有问你") : t("没成"), none: t("没有做") }[state] ?? (result?.cut ? t("只取了一部分") : result?.later === false ? t("没有切") : "");
+    fill(this.card, result?.chart ? this.log.chart(result.chart) : result?.later ? this.later() : result?.unasked ? this.unasked() : name === STAGE && result && !result.state ? this.staged() : null);
     this.shown = false;
     this.open();
   }
