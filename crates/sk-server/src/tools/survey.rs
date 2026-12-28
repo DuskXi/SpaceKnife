@@ -10,9 +10,10 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sk_core::filter::FilterContext;
+use sk_core::insights::Word;
 use sk_core::survey::{
-    Is, Key, MAX_LISTS, MAX_SETS, MAX_VIEWS, Measure, Names, Refused, Rows, Set, Sort, Sum, Survey,
-    Table,
+    Is, Key, MAX_LISTS, MAX_SETS, MAX_VIEWS, Measure, Members, Names, Path, Refused, Rows, Set,
+    Sort, Sum, Survey, Table,
 };
 use sk_protocol::filter::FilterSyntax;
 use sk_protocol::filter_expr::Query;
@@ -24,9 +25,11 @@ use crate::scans::ScanHandle;
 
 /// Names in all lists together; alternatives of a set; filters; tables and measures in one.
 const NAMES: usize = 2000;
-const ALTERNATIVES: usize = 64;
+const ALTERNATIVES: usize = 200;
+/// Patterns for paths, in all conditions together.
+const PATHS: usize = 500;
 const FILTERS: usize = 3;
-const TABLES: usize = 12;
+const TABLES: usize = 16;
 const MEASURES: usize = 6;
 const FEW: u32 = 20;
 /// What `group_by` takes besides the names of sets.
@@ -39,26 +42,45 @@ const MOST_ROWS: u32 = 5000;
 const PAGE: usize = 700_000;
 /// Names shown of what lies in or next to a row's item.
 const NEIGHBOURS: usize = 40;
+/// Names to look for in or next to each row's item.
+const SHOWN: usize = 100;
 
 // ------------------------------------------------------------------ what is asked
 
-/// Conditions on a file or folder; all that are given have to hold. Names are compared without
-/// regard to the case of ASCII letters, with `*` and `?`.
+/// Conditions on a file or folder; all that are given have to hold. In names, `*` is any text and
+/// `?` a character, and `build/` is a folder's only. Case matters where paths start with `/`.
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 struct IsArgs {
+    /// In `any` only: a name for this way to be one, given with each row as `as`.
+    #[serde(rename = "as")]
+    label: Option<String>,
     /// It is called one of these: `["node_modules"]`, `["*.sln", "*.csproj"]`.
     name: Vec<String>,
-    /// Its path ends with one of these: `["AppData/Local/npm-cache", ".cargo/registry"]`.
-    path_end: Vec<String>,
+    /// It is called none of these.
+    name_none: Vec<String>,
+    /// Its path ends with one of these: `["AppData/Local/npm-cache"]`. With `/` in front: all of
+    /// the path below the drive is so: `["/Users/*"]`.
+    path: Vec<String>,
+    /// Its path ends with none of these.
+    path_none: Vec<String>,
     /// One of these lies directly in it: `["Cargo.toml"]` makes a set of Rust projects.
     has: Vec<String>,
+    /// Each of these lies directly in it.
+    has_all: Vec<String>,
     /// None of these lies directly in it.
     has_none: Vec<String>,
+    /// A member of one of these sets lies directly in it. Of those sets only the conditions on the
+    /// item itself count, not `in`, `not_in`, `directly_in` and `outermost`.
+    has_set: Vec<String>,
     /// One of these lies next to it, directly in the same folder.
     beside: Vec<String>,
+    /// Each of these lies next to it.
+    beside_all: Vec<String>,
     /// None of these lies next to it.
     beside_none: Vec<String>,
+    /// A member of one of these sets lies next to it, as for `has_set`.
+    beside_set: Vec<String>,
     /// So many levels below the place that is looked at: 1 for what lies directly in it.
     level: Option<u32>,
     /// Bytes on disk at least, of a folder all that is in it.
@@ -73,6 +95,12 @@ struct IsArgs {
     filter: Option<String>,
     /// The language of `filter`: `skf` (default) or `everything`.
     syntax: Option<String>,
+    /// What SpaceKnife's own rules say of the item itself, one of: `clean` (it can be cleaned up),
+    /// `clean_by_name` (so, but judged by the name alone, as `build`), `keep`, `left_out` (a rule
+    /// knows its name but leaves out this place, such as a part of an installed program).
+    rule: Vec<String>,
+    /// They say none of these.
+    rule_none: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, JsonSchema)]
@@ -83,7 +111,8 @@ struct SetArgs {
     kind: Option<String>,
     #[schemars(flatten)]
     all: IsArgs,
-    /// It is one of these as well: alternatives, each with conditions of its own.
+    /// It is one of these as well: alternatives, each with conditions of its own. The first that
+    /// holds counts, with its `as`.
     #[schemars(default)]
     any: Vec<IsArgs>,
     /// It lies in a member of one of these sets, at any depth.
@@ -92,6 +121,9 @@ struct SetArgs {
     /// It lies in no member of any of these sets.
     #[schemars(default)]
     not_in: Vec<String>,
+    /// The folder it lies in is a member of one of these sets.
+    #[schemars(default)]
+    directly_in: Vec<String>,
     /// Only the outermost: one in another one of them is none.
     #[schemars(default)]
     outermost: bool,
@@ -109,10 +141,11 @@ impl<'de> Deserialize<'de> for SetArgs {
             #[serde(rename = "in")]
             within: Vec<String>,
             not_in: Vec<String>,
+            directly_in: Vec<String>,
             outermost: bool,
         }
         let all = Map::deserialize(d)?;
-        let own = ["kind", "any", "in", "not_in", "outermost"];
+        let own = ["kind", "any", "in", "not_in", "directly_in", "outermost"];
         let (mine, rest): (Map<_, _>, Map<_, _>) = all
             .into_iter()
             .partition(|(k, _)| own.contains(&k.as_str()));
@@ -122,6 +155,7 @@ impl<'de> Deserialize<'de> for SetArgs {
             any: o.any,
             within: o.within,
             not_in: o.not_in,
+            directly_in: o.directly_in,
             outermost: o.outermost,
             all: serde_json::from_value(Value::Object(rest)).map_err(D::Error::custom)?,
         })
@@ -135,6 +169,9 @@ struct MeasureArgs {
     /// Leave out what lies in members of these sets. The table's own set: what lies in another of
     /// its members counts for that one only.
     without: Vec<String>,
+    /// Only files that lie in members of one of these sets.
+    #[serde(rename = "in")]
+    within: Vec<String>,
     /// Only files that this filter matches, as `find` takes it.
     filter: Option<String>,
     syntax: Option<String>,
@@ -153,12 +190,18 @@ struct TableArgs {
     of: Option<String>,
     /// With `of`: the nearest member of each of these sets that a row's item is, or lies in.
     owner: Vec<String>,
-    /// With `of`: only members that a member of this set belongs to.
+    /// With `of`: only members in which a member of this set lies, at any depth.
     owning: Option<String>,
+    /// With `of`: only members in which none of this set lies.
+    owning_none: Option<String>,
+    /// With `of`: how many members of each of these sets lie in each, at any depth, and one of them.
+    holding: Vec<String>,
     /// With `of`: how much is in each, under names of your choice, with different things left out.
     measures: BTreeMap<String, MeasureArgs>,
     /// With `of`: which of these names lie directly in each (`["*"]`: any, 40 at most).
     inside: Vec<String>,
+    /// With `of`: the names directly in each that are none of these.
+    inside_except: Vec<String>,
     /// With `of`: which of these names lie next to each.
     beside: Vec<String>,
     /// With `of`: what SpaceKnife's rules say about each: what it is and how it can be cleaned up.
@@ -188,7 +231,7 @@ pub(super) struct SurveyArgs {
     /// Kinds of folders or files, by names of your choice (at most 32).
     #[serde(default)]
     sets: BTreeMap<String, SetArgs>,
-    /// The tables to make, by names of your choice (at most 12).
+    /// The tables to make, by names of your choice (at most 16).
     #[serde(default)]
     tables: BTreeMap<String, TableArgs>,
     /// Instead of `sets` and `tables`: the `next` of the answer before, for its next rows.
@@ -208,6 +251,9 @@ struct Build<'a> {
     filters: Vec<(String, FilterSyntax)>,
     class_ids: Vec<String>,
     now: i64,
+    /// the case of letters matters
+    exact: bool,
+    paths: usize,
 }
 
 impl<'a> Build<'a> {
@@ -224,12 +270,7 @@ impl<'a> Build<'a> {
         if names.is_empty() {
             return Ok(None);
         }
-        if let Some(bad) = names
-            .iter()
-            .find(|n| n.len() > 200 || n.chars().all(|c| "*?".contains(c)) || n.contains('/'))
-        {
-            return Err(format!("{bad:?} is not a name to look for"));
-        }
+        names.iter().try_for_each(|n| check_name(n))?;
         if let Some(i) = self.lists.iter().position(|l| l == names) {
             return Ok(Some(i));
         }
@@ -264,8 +305,32 @@ impl<'a> Build<'a> {
         Ok(Some(self.filters.len() - 1))
     }
 
-    /// One for each end of a path, or the one that it is.
-    fn is(&mut self, a: &IsArgs) -> Checked<Vec<Is>> {
+    /// Each name in a list of its own.
+    fn each(&mut self, names: &[String]) -> Checked<Vec<usize>> {
+        let one = |n: &String| self.list(std::slice::from_ref(n));
+        let all: Checked<Vec<Option<usize>>> = names.iter().map(one).collect();
+        Ok(all?.into_iter().flatten().collect())
+    }
+
+    fn paths(&mut self, all: &[String]) -> Checked<Vec<Path>> {
+        self.paths += all.len();
+        if self.paths > PATHS {
+            return Err(format!("at most {PATHS} paths"));
+        }
+        let path = |text: &String| {
+            let parts: Vec<&str> = text.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
+            if parts.is_empty() || text.len() > 1000 {
+                return Err(format!("{text:?} is not a path to look for"));
+            }
+            Ok(Path {
+                whole: text.starts_with(['/', '\\']),
+                parts: parts.iter().map(|p| Names::new(&[p], self.exact)).collect(),
+            })
+        };
+        all.iter().map(path).collect()
+    }
+
+    fn is(&mut self, a: &IsArgs) -> Checked<Is> {
         let days = |d: Option<f64>| d.map(|d| self.now - (d * 86_400.0) as i64);
         let class = match &a.class {
             Some(c) => {
@@ -274,13 +339,48 @@ impl<'a> Build<'a> {
             }
             None => None,
         };
+        let words = |all: &[String]| {
+            all.iter().try_fold(0u8, |b, w| {
+                Ok(b | match w.as_str() {
+                    "clean" => Word::Clean,
+                    "clean_by_name" => Word::CleanByName,
+                    "keep" => Word::Keep,
+                    "left_out" => Word::LeftOut,
+                    _ => {
+                        return Err(format!(
+                            "rule {w:?}: use \"clean\", \"clean_by_name\", \"keep\" or \"left_out\""
+                        ));
+                    }
+                } as u8)
+            })
+        };
         let (before, after) = (days(a.older_than_days), days(a.newer_than_days));
-        let one = Is {
-            name: self.list(&a.name)?,
+        let mut name = self.list(&a.name)?;
+        if name.is_none() && !a.path.is_empty() {
+            // (the last names of the paths lead to them, so that not everything is looked at)
+            let last = |p: &String| {
+                p.split(['/', '\\'])
+                    .rfind(|x| !x.is_empty())
+                    .map(str::to_owned)
+            };
+            let last: Vec<String> = a.path.iter().filter_map(last).collect();
+            if last.iter().all(|n| check_name(n).is_ok()) {
+                name = self.list(&last)?;
+            }
+        }
+        Ok(Is {
+            name,
+            name_none: self.list(&a.name_none)?,
+            path: self.paths(&a.path)?,
+            path_none: self.paths(&a.path_none)?,
             has: self.list(&a.has)?,
+            has_all: self.each(&a.has_all)?,
             has_none: self.list(&a.has_none)?,
+            has_set: self.bits(&a.has_set)?,
             beside: self.list(&a.beside)?,
+            beside_all: self.each(&a.beside_all)?,
             beside_none: self.list(&a.beside_none)?,
+            beside_set: self.bits(&a.beside_set)?,
             filter: self.filter(a.filter.as_ref(), a.syntax.as_ref())?,
             level: a.level,
             least: a.min_size,
@@ -288,30 +388,9 @@ impl<'a> Build<'a> {
             before,
             after,
             class,
-            below: Vec::new(),
-        };
-        if a.path_end.is_empty() {
-            return Ok(vec![one]);
-        }
-        if !a.name.is_empty() {
-            return Err("give name or path_end, not both".into());
-        }
-        a.path_end
-            .iter()
-            .map(|end| {
-                let mut parts: Vec<String> = end
-                    .split(['/', '\\'])
-                    .filter(|p| !p.is_empty())
-                    .map(str::to_ascii_lowercase)
-                    .collect();
-                let last = parts.pop().ok_or("an empty path_end")?;
-                Ok(Is {
-                    name: self.list(&[last])?,
-                    below: parts.into_iter().map(String::into_bytes).collect(),
-                    ..one.clone()
-                })
-            })
-            .collect()
+            rule: words(&a.rule)?,
+            rule_none: words(&a.rule_none)?,
+        })
     }
 
     fn put_set(&mut self, at: usize, a: &SetArgs) -> Checked<()> {
@@ -321,20 +400,14 @@ impl<'a> Build<'a> {
             "any" => (true, true),
             k => return Err(format!("kind {k:?}: use \"folder\", \"file\" or \"any\"")),
         };
-        let mut all = self.is(&a.all)?;
-        let mut any = Vec::new();
-        for x in &a.any {
-            any.extend(self.is(x)?);
+        if a.all.label.is_some() {
+            return Err("`as` goes into one of `any`".into());
         }
-        if all.len() > 1 {
-            if !any.is_empty() {
-                return Err("path_end goes into each of `any`".into());
-            }
-            any = std::mem::replace(&mut all, vec![Is::default()]);
-        }
-        if any.len() > ALTERNATIVES {
+        if a.any.len() > ALTERNATIVES {
             return Err(format!("at most {ALTERNATIVES} alternatives"));
         }
+        let all = self.is(&a.all)?;
+        let any: Checked<Vec<Is>> = a.any.iter().map(|x| self.is(x)).collect();
         let mut not_in = self.bits(&a.not_in)?;
         if a.outermost {
             not_in |= 1 << at;
@@ -342,10 +415,11 @@ impl<'a> Build<'a> {
         self.survey.sets.push(Set {
             folders,
             files,
-            all: all.pop().unwrap_or_default(),
-            any,
+            all,
+            any: any?,
             within: self.bits(&a.within)?,
             not_in,
+            directly_in: self.bits(&a.directly_in)?,
         });
         Ok(())
     }
@@ -353,6 +427,7 @@ impl<'a> Build<'a> {
     fn measure(&mut self, a: &MeasureArgs) -> Checked<Measure> {
         Ok(Measure {
             without: self.bits(&a.without)?,
+            within: self.bits(&a.within)?,
             filter: self.filter(a.filter.as_ref(), a.syntax.as_ref())?,
             newest: a.newest.min(FEW) as usize,
             largest: a.largest.min(FEW) as usize,
@@ -361,21 +436,27 @@ impl<'a> Build<'a> {
     }
 
     fn put_table(&mut self, a: &TableArgs) -> Checked<()> {
+        for names in [&a.inside, &a.inside_except, &a.beside] {
+            if names.len() > SHOWN || names.iter().any(|n| n.len() > 200) {
+                return Err(format!("at most {SHOWN} names to show, each of 200 bytes"));
+            }
+        }
         let t = match (&a.of, a.group_by.is_empty()) {
             (Some(of), true) => {
                 if a.measures.len() > MEASURES {
                     return Err(format!("at most {MEASURES} measures"));
                 }
-                let owners: Checked<Vec<usize>> = a.owner.iter().map(|o| self.set(o)).collect();
-                Rows::Members {
+                let sets = |names: &[String]| -> Checked<Vec<usize>> {
+                    names.iter().map(|o| self.set(o)).collect()
+                };
+                let one = |name: &Option<String>| name.as_ref().map(|o| self.set(o)).transpose();
+                let mut t = Members {
                     of: self.set(of)?,
-                    owners: owners?,
-                    measures: a
-                        .measures
-                        .values()
-                        .map(|m| self.measure(m))
-                        .collect::<Checked<_>>()?,
-                    owning: a.owning.as_ref().map(|o| self.set(o)).transpose()?,
+                    owners: sets(&a.owner)?,
+                    holding: sets(&a.holding)?,
+                    owning: one(&a.owning)?,
+                    owning_none: one(&a.owning_none)?,
+                    measures: Vec::new(),
                     sort: match a.sort.as_deref().unwrap_or("size") {
                         "size" => Sort::Alloc,
                         "name" => Sort::Name,
@@ -386,7 +467,10 @@ impl<'a> Build<'a> {
                             ));
                         }
                     },
-                }
+                };
+                let all: Checked<_> = a.measures.values().map(|m| self.measure(m)).collect();
+                t.measures = all?;
+                Rows::Members(t)
             }
             (None, false) if a.group_by.len() <= 2 => Rows::Groups {
                 by: a
@@ -412,7 +496,15 @@ impl<'a> Build<'a> {
     }
 }
 
-fn build(a: &SurveyArgs, class_ids: Vec<String>) -> Checked<Survey> {
+fn check_name(n: &str) -> Checked<()> {
+    let bare = n.strip_suffix('/').unwrap_or(n);
+    if n.len() > 200 || bare.contains('/') || bare.chars().all(|c| "*?".contains(c)) {
+        return Err(format!("{n:?} is not a name to look for"));
+    }
+    Ok(())
+}
+
+fn build(a: &SurveyArgs, class_ids: Vec<String>, exact: bool) -> Checked<Survey> {
     if let Some(k) = KEYS.iter().find(|k| a.sets.contains_key(**k)) {
         return Err(format!(
             "a set can't be called {k:?}: `group_by` means something else by it"
@@ -433,6 +525,8 @@ fn build(a: &SurveyArgs, class_ids: Vec<String>) -> Checked<Survey> {
         filters: Vec::new(),
         class_ids,
         now: chrono::Utc::now().timestamp(),
+        exact,
+        paths: 0,
     };
     for (i, (name, s)) in a.sets.iter().enumerate() {
         b.put_set(i, s).map_err(|e| format!("set {name:?}: {e}"))?;
@@ -445,7 +539,10 @@ fn build(a: &SurveyArgs, class_ids: Vec<String>) -> Checked<Survey> {
             "too many different `owner` and `without` in one question (at most {MAX_VIEWS}): ask in two"
         ));
     }
-    b.survey.lists = b.lists.iter().map(|l| Names::new(l)).collect();
+    if b.survey.rounds().is_none() {
+        return Err("sets need each other in a circle (`has_set`, `beside_set`)".into());
+    }
+    b.survey.lists = b.lists.iter().map(|l| Names::new(l, exact)).collect();
     Ok(b.survey)
 }
 
@@ -458,6 +555,9 @@ pub(super) struct Answer {
     scan: Weak<ScanHandle>,
     generation: u64,
     tables: Vec<(String, TableArgs, Table)>,
+    /// the names of each set's alternatives
+    labels: BTreeMap<String, Vec<Option<String>>>,
+    exact: bool,
     class_ids: Vec<String>,
     /// rows given of each
     given: Vec<usize>,
@@ -477,11 +577,15 @@ impl Answer {
         let stop = sk_core::aside::here();
         let (mut out, mut room, mut more) = (Map::new(), PAGE, false);
         for ((name, args, table), given) in self.tables.iter().zip(&mut self.given) {
+            let names = |n: &[String]| Names::new(n, self.exact);
             let look = Look {
+                scan: &scan,
                 nodes: &nodes,
                 args,
-                inside: Names::new(&args.inside),
-                beside: Names::new(&args.beside),
+                labels: args.of.as_ref().and_then(|of| self.labels.get(of)),
+                inside: names(&args.inside),
+                except: names(&args.inside_except),
+                beside: names(&args.beside),
                 class_ids: &self.class_ids,
             };
             let limit = args.limit.unwrap_or(ROWS).clamp(1, MOST_ROWS) as usize;
@@ -507,7 +611,8 @@ impl Answer {
             more |= left;
             out.insert(
                 name.clone(),
-                json!({"total": table.total, "rows": rows, "more": left}),
+                json!({"total": table.total, "rows": rows, "more": left,
+                       "cut": table.total > table.rows.len()}),
             );
         }
         let next = if more { json!(self.token) } else { Value::Null };
@@ -516,9 +621,12 @@ impl Answer {
 }
 
 struct Look<'a> {
+    scan: &'a ScanHandle,
     nodes: &'a Nodes,
     args: &'a TableArgs,
+    labels: Option<&'a Vec<Option<String>>>,
     inside: Names,
+    except: Names,
     beside: Names,
     class_ids: &'a [String],
 }
@@ -569,13 +677,17 @@ impl Look<'_> {
         v
     }
 
-    fn names_in(&self, folder: NodeId, of: &Names, but: NodeId) -> Vec<String> {
+    /// Under `key`: the names in a folder that `is` holds for, as many as are shown, and how many
+    /// more there are.
+    fn names_in(&self, v: &mut Value, key: &str, folder: NodeId, is: impl Fn(NodeId) -> bool) {
         let n = self.nodes;
-        n.children(folder)
-            .filter(|c| *c != but && of.matches(n.name_bytes(*c)))
-            .take(NEIGHBOURS)
-            .map(|c| n.name(c).into_owned())
-            .collect()
+        let mut all = n.children(folder).filter(|c| is(*c));
+        let first: Vec<_> = all.by_ref().take(NEIGHBOURS).map(|c| n.name(c)).collect();
+        v[key] = json!(first);
+        let more = all.count();
+        if more > 0 {
+            v[format!("{key}_more")] = json!(more);
+        }
     }
 
     fn row(&self, r: &sk_core::survey::Row) -> Value {
@@ -617,9 +729,16 @@ impl Look<'_> {
         if !flags.is_empty() {
             v["flags"] = json!(flags);
         }
-        let where_it_is = sk_core::view::places::facts(n, i, None, None);
+        let where_it_is = self.scan.place_of(n, i, None);
         if let Some(p) = where_it_is.as_ref().and_then(place::place_json) {
             v["location"] = p;
+        }
+        if let Some(label) = r.alternative.and_then(|k| self.labels?.get(k)?.as_ref()) {
+            v["as"] = json!(label);
+        }
+        for (name, (count, first)) in self.args.holding.iter().zip(&r.holding) {
+            let first = first.map_or(Value::Null, |f| self.path(f));
+            v["holding"][name.as_str()] = json!({"count": count, "first": first});
         }
         for (name, o) in self.args.owner.iter().zip(&r.owners) {
             v["owner"][name.as_str()] = o.map_or(Value::Null, |o| self.path(o));
@@ -627,15 +746,26 @@ impl Look<'_> {
         for (name, s) in self.args.measures.keys().zip(&r.sums) {
             v["measures"][name.as_str()] = self.sum(s);
         }
+        let is = |names: &Names, c: NodeId| names.matches(n.name_bytes(c), n.is_dir(c));
         if !self.args.inside.is_empty() && dir {
-            v["inside"] = json!(self.names_in(i, &self.inside, i));
+            self.names_in(&mut v, "inside", i, |c| is(&self.inside, c));
         }
-        if !self.args.beside.is_empty() && n.parent(i) >= 0 {
-            v["beside"] = json!(self.names_in(n.parent(i) as NodeId, &self.beside, i));
+        if !self.args.inside_except.is_empty() && dir {
+            self.names_in(&mut v, "inside_except", i, |c| !is(&self.except, c));
+        }
+        if !self.args.beside.is_empty() && n.parent(i) > 0 {
+            let up = n.parent(i) as NodeId;
+            self.names_in(&mut v, "beside", up, |c| c != i && is(&self.beside, c));
         }
         if self.args.cleanup {
             let what = sk_core::insights::match_node(n, i, None);
-            v["cleanup"] = what.map_or(Value::Null, |w| insight_json(&w));
+            v["cleanup"] = what.map_or(Value::Null, |w| {
+                let mut out = insight_json(&w);
+                if w.inside {
+                    out["at"] = json!(w.path); // it says so of a folder that this is in
+                }
+                out
+            });
         }
         v
     }
@@ -670,7 +800,8 @@ impl Tools {
         let (node, under) = self.resolve(&a.scan_id, a.path.as_deref(), true).await?;
         let scope = node["id"].as_u64().unwrap_or(0) as NodeId;
         let class_ids = h.ctx.basis.class_ids();
-        let mut survey = build(&a, class_ids.clone()).map_err(RpcError::invalid_params)?;
+        let exact = sk_core::survey::is_exact(&h.store.read());
+        let mut survey = build(&a, class_ids.clone(), exact).map_err(RpcError::invalid_params)?;
         survey.scope = scope;
         let token = crate::util::random_hex(8);
         let t = Instant::now();
@@ -690,6 +821,9 @@ impl Tools {
             let items = nodes.len();
             drop(classes);
             drop(nodes);
+            let label = |s: &SetArgs| s.any.iter().map(|x| x.label.clone()).collect();
+            let labels = a.sets.iter().map(|(name, s)| (name.clone(), label(s)));
+            let labels = labels.collect();
             let named = a.tables.into_iter().zip(tables);
             let mut answer = Answer {
                 token,
@@ -697,6 +831,8 @@ impl Tools {
                 generation,
                 given: vec![0; named.len()],
                 tables: named.map(|((name, args), t)| (name, args, t)).collect(),
+                labels,
+                exact,
                 class_ids,
                 scan_id: a.scan_id,
                 items,
