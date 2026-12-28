@@ -44,6 +44,7 @@ textarea.field { display: block; resize: none; line-height: 1.5; }
 .path:hover { text-decoration: underline; }
 .unsure { display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; margin-left: 3px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--warning); color: var(--warning); font: 600 9px/1 var(--font); vertical-align: 1px; cursor: help; user-select: none; }
 .unsure-note .unsure { margin-left: 0; }
+.unsure.keep { background: var(--warning); color: var(--bg); }
 .doubtful { color: var(--warning); }
 
 /* ------------------------------------------------------------ frame */

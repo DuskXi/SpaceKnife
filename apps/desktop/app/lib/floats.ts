@@ -14,6 +14,8 @@ export const FLOATS = [
   ".crumb-error",
   ".toast",
   ".op-toast",
+  ".plugin-bubble",
+  ".plugin-ring",
   ".fatal",
 ] as const;
 

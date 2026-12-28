@@ -651,12 +651,15 @@ const GROUPS = { openai: {
   },
 
   async 对话还在() {
+    await done(); // （字都出来了，不等于收完了、存好了；没收完就关掉的另有一步）
+    await sleep(300);
     const text = await ui.text(".log");
     await closePanel();
     await app.backend.call("plugin.show", { id: ID });
     ui = await plugin(app);
     await until(async () => (await ui.text(".log")).includes("讲个故事"), "关掉面板再打开，对话还在");
-    check((await ui.text(".log")).includes("好的。") && text.includes("好的。"), "关掉面板再打开，对话还在");
+    const again = await ui.text(".log");
+    check(again.includes("好的。") && text.includes("好的。"), `关掉面板再打开，对话还在${again.includes("好的。") ? "" : `；最后写着：${again.slice(-160)}`}`);
     // 整个程序重开
     ui.close();
     await stop(app);

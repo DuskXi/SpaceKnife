@@ -53,8 +53,9 @@ default = 3
 id = "ask"
 title = "问"
 "#;
-const ALL: [&str; 6] = [
+const ALL: [&str; 7] = [
     "scan.read",
+    "view.control",
     "scan.start",
     "snapshots.read",
     "basket.stage",
@@ -251,6 +252,8 @@ fn calls() -> Vec<(&'static str, &'static str, Value)> {
         ("snapshots.read", "open_snapshot"),
         ("basket.stage", "stage_for_deletion"),
         ("basket.stage", "deletion_basket"),
+        // (and scan.read: one alone is not enough)
+        ("view.control and scan.read", "show"),
     ] {
         out.push((p, "tools.call", tool(name, json!({}))));
     }
@@ -748,6 +751,103 @@ async fn whose_a_scan_is() {
         .map(|s| &s["scan_id"])
         .collect();
     assert_eq!(left, [&ids[0], &ids[2]]);
+    p.end().await;
+}
+
+/// B3: what a plugin shows the user: what it named is found, where it points is of a fixed list, its
+/// words are text; the window says what became of it, and when it isn't the moment.
+#[tokio::test]
+async fn showing_things() {
+    let _g = LOCK.lock().await;
+    let all: &[&str] = &["scan.read", "view.control"];
+    let mut p = Page::open(all, all).await;
+    let tmp = sample_tree();
+    let id = scan(&p.c, tmp.path()).await["scan_id"].clone();
+    let port = json!({"width": 800, "height": 600, "dpr": 1});
+    let v =
+        p.c.ok("view.open", json!({"scan_id": id, "viewport": port}))
+            .await;
+    let view = v["state"]["view_id"].clone();
+    let show = |args: Value| json!({"name": "show", "args": args});
+    // nothing on the screen yet, and no scan named
+    let r = p.call("tools.call", show(json!({"depth": 3}))).await;
+    assert_eq!(r, Err("BAD_REQUEST".into()));
+    let at = json!({"theme": "dark", "view_id": view});
+    p.c.ok("plugin.context", at).await;
+
+    let wait = || tokio::time::sleep(Duration::from_millis(1100));
+    let answer = |p: &Page, q: &Value, not_now: &str| {
+        let small = json!({"what": "x", "why": "small"});
+        let shown = json!({"not_now": not_now, "done": ["path"], "not_done": [small],
+            "visual": "flame_polar", "colors": "time", "depth": 4});
+        json!({"view": p.view, "request": q["request"], "shown": shown, "view_id": view})
+    };
+    wait().await;
+    let args = json!({"path": tmp.path().join("b"), "visual": "polar", "colors": "age",
+        "highlight": [tmp.path().join("a/one.txt"), "/nothing/here"], "note": "看\u{202e}这里\nx"});
+    let call = p.begin("tools.call", show(args.clone()));
+    let q = asked(&p.c, "show").await;
+    let s = &q["show"];
+    assert_eq!(
+        (&s["visual"], &s["colors"]),
+        (&json!("flame_polar"), &json!("time"))
+    );
+    assert_eq!(
+        (&s["zoom"], s["marks"].as_array().unwrap().len()),
+        (&json!(true), 1)
+    );
+    assert_eq!(s["note"], "看\\u{202e}这里\\u{a}x");
+    let find = json!({"scan_id": id, "path": tmp.path().join("b")});
+    assert_eq!(s["node"], p.c.ok("tree.find", find).await["node"]["id"]);
+    p.c.ok("plugin.answer", answer(&p, &q, "")).await;
+    let r = p.over(call).await.1.unwrap();
+    assert_eq!(r["done"], json!(["path"]));
+    let not: Vec<&str> = r["not_done"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["why"].as_str().unwrap())
+        .collect();
+    assert!(
+        not[0].contains("no such path") && not[1].contains("too small"),
+        "{not:?}"
+    );
+    assert_eq!(
+        (&r["on_screen"]["visual"], &r["on_screen"]["scan_id"]),
+        (&json!("polar"), &id)
+    );
+    // once a second; and when the user is using the window, not
+    assert_eq!(p.call("tools.call", show(args)).await, Err("BUSY".into()));
+    wait().await;
+    let call = p.begin("tools.call", show(json!({"depth": 99})));
+    let q = asked(&p.c, "show").await;
+    assert_eq!(q["show"]["depth"], 15);
+    p.c.ok("plugin.answer", answer(&p, &q, "theirs")).await;
+    assert_eq!(p.over(call).await.1, Err("NOT_NOW".into()));
+    // what the user puts into the basket meanwhile says in whose picture they chose it
+    let node = json!({"scan_id": id, "path": tmp.path().join("top.bin")});
+    let node = p.c.ok("tree.find", node).await["node"]["id"].clone();
+    let add = json!({"scan_id": id, "nodes": [node], "during": "lenny.page"});
+    let b = p.c.ok("basket.add", add).await["state"]["items"][0].clone();
+    assert_eq!(
+        (&b["plugin"], &b["during_name"]),
+        (&json!(""), &json!("页面"))
+    );
+    p.c.ok("basket.clear", json!({})).await;
+    // what is not of the list, a scan that isn't there, more than it takes
+    for (args, code) in [
+        (json!({"point_at": "delete"}), "FAILED"),
+        (json!({"point_at": "confirm"}), "FAILED"),
+        (json!({"click": "basket"}), "FAILED"),
+        (json!({"scan_id": "scan-0"}), "BAD_REQUEST"),
+    ] {
+        wait().await;
+        assert_eq!(
+            p.call("tools.call", show(args.clone())).await,
+            Err(code.into()),
+            "{args}"
+        );
+    }
     p.end().await;
 }
 

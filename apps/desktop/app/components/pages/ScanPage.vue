@@ -5,6 +5,7 @@
 import { computed } from "vue";
 
 import ScanPane from "@/components/pages/ScanPane.vue";
+import PluginMoved from "@/components/plugins/PluginMoved.vue";
 import BasketDrawer from "@/components/shell/BasketDrawer.vue";
 import ColumnResizer from "@/components/shell/ColumnResizer.vue";
 import CompareSidebar from "@/components/shell/CompareSidebar.vue";
@@ -43,6 +44,7 @@ const running = computed(() => isRunning(scan.value));
 
 <template>
   <div v-if="tab.compare" class="content column">
+    <PluginMoved :tab="tab" />
     <div class="content-row" :style="columnWidth(width)">
       <div :class="['panes', { 'cmp-busy': busy }]">
         <ScanPane v-if="tab.compare.viewId" :key="tab.compare.viewId" :view-id="tab.compare.viewId" compare />
@@ -64,7 +66,8 @@ const running = computed(() => isRunning(scan.value));
     </div>
   </div>
   <div v-else class="content column">
-    <ScanBand v-if="running && scan" :scan="scan" :title="tab.title" />
+    <PluginMoved :tab="tab" />
+    <ScanBand v-if="running && scan" data-point="progress" :scan="scan" :title="tab.title" />
     <div class="content-row" :style="columnWidth(width)">
       <div :class="['panes', { split }]">
         <ScanPane
@@ -87,7 +90,7 @@ const running = computed(() => isRunning(scan.value));
         <ColumnResizer />
         <Results v-if="focused && filtering" :key="focused" :view-id="focused" />
         <ScanDetails v-else-if="running && scan && !selected" :scan="scan" />
-        <Inspector v-else-if="focused" :view-id="focused" />
+        <Inspector v-else-if="focused" data-point="details" :view-id="focused" />
       </template>
     </div>
   </div>

@@ -329,9 +329,17 @@ impl OpsService {
         crate::compute::blocking(move || {
             let mut state = srv.ops.state_sync();
             srv.ops.with_facts(&srv, &mut state);
-            for i in state.items.iter_mut().filter(|i| !i.plugin.is_empty()) {
-                let name = srv.plugins.get(&i.plugin).and_then(|p| p.manifest);
-                i.plugin_name = name.map_or_else(|| i.plugin.clone(), |m| m.name.shown());
+            let name = |id: &str| {
+                let m = srv.plugins.get(id).and_then(|p| p.manifest);
+                m.map_or_else(|| id.to_owned(), |m| m.name.shown())
+            };
+            let during = srv.ops.basket.during();
+            for i in &mut state.items {
+                if !i.plugin.is_empty() {
+                    i.plugin_name = name(&i.plugin);
+                } else if let Some(id) = during.get(&i.id) {
+                    i.during_name = name(id);
+                }
             }
             state
         })
@@ -514,6 +522,9 @@ impl OpsService {
         }
         result.refused.splice(0..0, refused);
         let new_items = result.added.clone();
+        if !p.during.is_empty() && !session.is_internal() {
+            self.basket.chosen_during(&new_items, &p.during);
+        }
         let out = self.added(server, result).await;
         self.check_locks(server, new_items);
         out

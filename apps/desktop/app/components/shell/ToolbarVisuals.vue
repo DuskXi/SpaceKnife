@@ -19,7 +19,7 @@ const items = computed(() => offered(visuals.value, registeredLayouts(), props.s
 </script>
 
 <template>
-  <div v-if="items.length" class="segmented icon-only" role="radiogroup" :aria-label="t('可视化')" :title="t('可视化（V）')">
+  <div v-if="items.length" class="segmented icon-only" data-point="visuals" role="radiogroup" :aria-label="t('可视化')" :title="t('可视化（V）')">
     <button
       v-for="{ info, enabled, reason } in items"
       :key="info.id"

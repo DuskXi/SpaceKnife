@@ -52,8 +52,8 @@ export function claimed(answer, question, paths) {
 
 /** What SpaceKnife's own rules say of those in `list` that they don't call ready to clean up, nor any
  *  folder around them: `{ path }`: it doesn't know them; with `what` and `cleanup`: it does, and says to
- *  keep them ("keep") or to look first ("review"). null when that can't be asked. An extension pack's
- *  word doesn't count: it isn't SpaceKnife's. */
+ *  keep them ("keep") or to look first ("review"); `cleanup: "unchecked"`: it could not be asked, which
+ *  must not look like nothing to say. An extension pack's word doesn't count: it isn't SpaceKnife's. */
 export async function opinions(list, scan_id) {
   try {
     const said = await sk.tools.call("cleanup_candidates", { scan_id, cleanup: ["safe", "tool"], limit: MANY });
@@ -61,13 +61,15 @@ export async function opinions(list, scan_id) {
     const out = [];
     const left = list.filter((p) => !fine.some((k) => samePath(p, k) || within(p, k)));
     for (const [i, path] of left.entries()) {
-      const about = i < EACH ? (await sk.tools.call("describe", { scan_id, path, top: 1 }).catch(() => null))?.about : null;
-      if (!about || about.from_extension_pack) out.push({ path });
+      const said = i < EACH ? await sk.tools.call("describe", { scan_id, path, top: 1 }).catch((e) => (e.code === "PERMISSION_DENIED" ? null : {})) : null;
+      const about = said?.about;
+      if (!said) out.push({ path, cleanup: "unchecked" });
+      else if (!about || about.from_extension_pack) out.push({ path });
       else if (about.cleanup === "keep" || about.cleanup === "review") out.push({ path, what: about.what, cleanup: about.cleanup });
     }
     return out;
   } catch {
-    return null;
+    return list.map((path) => ({ path, cleanup: "unchecked" }));
   }
 }
 
@@ -92,7 +94,7 @@ export async function doubt(chat) {
       if (scan) by.set(scan, [...(by.get(scan) ?? []), p]);
     }
     const out = [];
-    for (const [scan, list] of by) out.push(...((await opinions(list, scan)) ?? []));
+    for (const [scan, list] of by) out.push(...(await opinions(list, scan)));
     if (!out.length && !m.unsure) continue;
     m.unsure = out;
     marked.push(m);

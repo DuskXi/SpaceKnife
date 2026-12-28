@@ -44,7 +44,7 @@ onBeforeUnmount(() => clearTimeout(timer));
 </script>
 
 <template>
-  <div class="legend-anchor">
+  <div class="legend-anchor" data-point="colors">
     <div class="segmented" role="radiogroup" :aria-label="t('配色')">
       <span class="seg-icon"><Icon name="palette" :size="14" /></span>
       <button

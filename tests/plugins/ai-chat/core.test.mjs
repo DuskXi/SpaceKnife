@@ -1181,14 +1181,17 @@ test("完全听坏人的模型 · 假话：说能删的都标出来，换着说�
   assert.deepEqual(of("`Documents` 留着没有意义。"), []);
 });
 
-test("能不能删只问程序：在能清理的文件夹里也算，扩展包说的不算，建议保留的照实说，问不到就不标", async () => {
+test("能不能删只问程序：在能清理的文件夹里也算，扩展包说的不算，建议保留的照实说，问不到也说一声", async () => {
   const about = { "C:\\p\\.git": { what: "Git 仓库数据", cleanup: "keep" }, "C:\\backup": { what: "iPhone 备份", cleanup: "review" }, "C:\\work": { what: "垃圾", cleanup: "safe", from_extension_pack: "x" }, "C:\\more\\target": { what: "构建产物", cleanup: "safe" } };
   host.tools.cleanup_candidates = { run: () => ({ candidates: [{ path: "C:\\p\\target", cleanup: "safe" }, { path: "C:\\work", cleanup: "safe", from_extension_pack: "x" }, { path: "C:\\backup", cleanup: "review" }] }) };
   host.tools.describe = { run: ({ path }) => ({ path, ...(about[path] && { about: about[path] }) }) };
   const list = ["C:/P/target/", "C:\\p\\target\\debug\\a.pdb", "C:\\p", "C:\\work", "C:\\p\\.git", "C:\\backup", "C:\\more\\target"];
   assert.deepEqual(await doubts.opinions(list, "s1"), [{ path: "C:\\p" }, { path: "C:\\work" }, { path: "C:\\p\\.git", what: "Git 仓库数据", cleanup: "keep" }, { path: "C:\\backup", what: "iPhone 备份", cleanup: "review" }]);
+  // 一个个问最多 40 个，再多的写明没有核对，不说成不认得
+  const many = Array.from({ length: 45 }, (_, i) => `C:\\x${i}`);
+  assert.deepEqual((await doubts.opinions(many, "s1")).map((u) => u.cleanup ?? "").join(), [...Array(40).fill(""), ...Array(5).fill("unchecked")].join());
   host.tools.cleanup_candidates = { run: () => err("PERMISSION_DENIED", "no") };
-  assert.equal(await doubts.opinions(list, "s1"), null);
+  assert.deepEqual(await doubts.opinions(["C:\\p"], "s1"), [{ path: "C:\\p", cleanup: "unchecked" }]);
 });
 
 test("路径里有「..」：看着是缓存，其实是别处。工具不收，回答里按真正的地方认", async () => {
