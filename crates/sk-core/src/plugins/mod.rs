@@ -22,6 +22,7 @@ pub mod catalog;
 pub mod content;
 pub mod explain;
 pub mod git;
+pub mod icon;
 pub mod keys;
 pub mod manifest;
 pub mod package;
@@ -256,6 +257,8 @@ pub type Icon = Option<(&'static str, Arc<[u8]>)>;
 fn icon_of(m: &Manifest, files: &Files) -> Icon {
     let path = &m.page.as_ref()?.icon;
     let bytes = files.get(path)?.clone();
+    // (also of one that is installed already: it is drawn in the window's own page)
+    icon::check(path, &bytes).ok()?;
     let png = path.to_ascii_lowercase().ends_with(".png");
     Some((if png { "image/png" } else { "image/svg+xml" }, bytes))
 }
@@ -1263,7 +1266,7 @@ impl Plugins {
                 r.previous.remove(id);
                 let left = r.left.remove(id);
                 aside.move_files()?;
-                let stored = std::fs::symlink_metadata(self.dirs.storage(id)).is_ok();
+                let stored = storage::holds_any(&self.dirs.storage(id));
                 if !keep_data {
                     aside.move_data()?;
                 } else if let Some(g) = gone.as_ref().filter(|_| stored) {

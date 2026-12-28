@@ -295,6 +295,7 @@
  "插件「{name}」要把 {n} 项放进删除篮（{size}）": "The plugin “{name}” wants to put {n|# item|# items} into the Delete basket ({size})",
  "插件「{name}」说：{note}": "The plugin “{name}” says: {note}",
  "插件「{name}」还在忙": "The plugin “{name}” is still busy",
+ "插件「{name}」：{command}": "Plugin “{name}”: {command}",
  "插件「{name}」：{message}": "Plugin “{name}”: {message}",
  "插件作者的说法：{why}": "The author says: {why}",
  "插件的密钥": "Plugins' keys",
@@ -520,5 +521,6 @@
  "用旧令牌的 AI 助手都要换上新的，确定？": "Every assistant with the old token will need the new one. Go ahead?",
  "由 AI 助手自己启动": "Started by the AI assistant",
  "AI 助手运行 {cli} mcp：不用开着 SpaceKnife，也不用打开上面的开关": "The assistant runs {cli} mcp: SpaceKnife needn't be open, and the switch above can stay off",
- "这份 SpaceKnife 旁边没有能一直用的 spaceknife-cli：AppImage 先用 --appimage-extract 解包，再让助手运行解出来的 squashfs-root/spaceknife-cli；macOS 上先把应用移到「应用程序」文件夹再打开": "There is no spaceknife-cli next to this SpaceKnife that stays put: unpack an AppImage with --appimage-extract and have the assistant run squashfs-root/spaceknife-cli; on macOS, move the app to the Applications folder and open it from there"
+ "这份 SpaceKnife 旁边没有能一直用的 spaceknife-cli：AppImage 先用 --appimage-extract 解包，再让助手运行解出来的 squashfs-root/spaceknife-cli；macOS 上先把应用移到「应用程序」文件夹再打开": "There is no spaceknife-cli next to this SpaceKnife that stays put: unpack an AppImage with --appimage-extract and have the assistant run squashfs-root/spaceknife-cli; on macOS, move the app to the Applications folder and open it from there",
+ "（插件「{name}」）": " (plugin “{name}”)"
 }

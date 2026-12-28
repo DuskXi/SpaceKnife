@@ -632,7 +632,8 @@ async function showScan(scanId: string, title: string, replaceTab?: string, of?:
 
 /** A scan that a plugin started gets its tab: `front` when the user just said yes to it, else
  * behind what they look at, unless that is an empty start page. */
-export async function openPluginScan(scanId: string, plugin: string, front: boolean): Promise<void> {
+/** `front`: at once; false: when the user does nothing else; null: not at all, the caller sees to it. */
+export async function openPluginScan(scanId: string, plugin: string, front: boolean | null): Promise<void> {
   const there = get().tabs.find((x) => x.scanId === scanId);
   if (there) return void (front && activate(there.id));
   try {
@@ -641,7 +642,7 @@ export async function openPluginScan(scanId: string, plugin: string, front: bool
     void watchScan(scanId);
     const typing = document.hasFocus() && !!document.activeElement?.matches("input, textarea, select");
     const idle = activeTab().kind === "start" && !typing;
-    await showScan(scanId, scanTitle(status.roots.map((r) => r.path)), undefined, { plugin, front: front || idle });
+    await showScan(scanId, scanTitle(status.roots.map((r) => r.path)), undefined, { plugin, front: front || (front === false && idle) });
   } catch {
     /* it is closed again already */
   }

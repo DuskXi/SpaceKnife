@@ -23,6 +23,11 @@ const SHIELD_MS = 500;
 /** The user went on in the window with the keyboard still in the plugin (the wheel): theirs for a while. */
 const ELSEWHERE_MS = 30_000;
 
+/** What is under the pointer is about to be something else, or just was: no click or key gets to it for
+ *  a moment. Also when a plugin's page goes from there, by itself or not: what was meant for it would
+ *  meet a button of the program's. */
+export const holdOff = (): void => void (shield = Date.now() + SHIELD_MS);
+
 let pointerAt = 0;
 let pressed = false;
 /** The user is using the window: since when, and whether its own page had the keyboard meanwhile.
@@ -57,6 +62,8 @@ export function noteUser(e: Event): boolean {
   if (press && at.closest(".plugin-moved, .titlebar")) theirs = { at: Date.now(), keyboard: document.hasFocus() };
   if (!inPicture(at, e.type)) return false;
   const held = changing || Date.now() < shield;
+  // somebody who clicks on and on hasn't seen yet that it is another picture: till they stop
+  if (held && (e.type === "pointerdown" || e.type === "keydown")) holdOff();
   if (e.type === "pointermove") pointerAt = Date.now();
   if (press) {
     theirs = { at: Date.now(), keyboard: document.hasFocus() };
@@ -166,7 +173,7 @@ async function tabOf(scanId: string, by: Of): Promise<{ tab: Tab; made: boolean 
   const find = () => get().tabs.find((x) => x.kind === "scan" && x.scanId === scanId);
   const there = find();
   if (there) return { tab: there, made: false };
-  await openPluginScan(scanId, by.name, true);
+  await openPluginScan(scanId, by.name, null);
   const tab = find();
   return tab ? { tab, made: true } : null;
 }
@@ -200,6 +207,8 @@ async function change(q: PluginShow, by: Of): Promise<Pick<PluginShown, "done" |
     const at = await tabOf(q.scan_id, by);
     if (!at) return { done, not_done: [{ what: "scan_id", why: "" }] };
     if (at.made) moved.opened.push(at.tab.id);
+    // a large one takes a while: what they did meanwhile was in the picture that is still there
+    if (stopped) return { done, not_done: [{ what: "picture", why: "theirs" }] };
     if (at.made || get().active !== at.tab.id) done.push("tab");
     activate(at.tab.id);
     moved.tabs.push(at.tab.id);
@@ -218,7 +227,9 @@ async function change(q: PluginShow, by: Of): Promise<Pick<PluginShown, "done" |
     }
     if (q.depth) ((settings.detail = q.depth), done.push("depth"));
     if (q.colors) ((settings.color_mode = q.colors as ViewSettingsParams["color_mode"]), done.push("colors"));
-    if (Object.keys(settings).length) await setViewSettings(id, settings);
+    if (stopped) {
+      for (const what of done.splice(done.includes("tab") ? 1 : 0)) no(what, "theirs");
+    } else if (Object.keys(settings).length) await setViewSettings(id, settings);
 
     if (q.filter != null && stopped) no("filter", "theirs");
     else if (q.filter != null) {
@@ -305,14 +316,17 @@ export function showForPlugin(ev: PluginAskEvent, p: { name: string; view: strin
     const why = await notNow(p.hidden);
     if (why) return void (await answer({ not_now: why }));
     if (ev.show!.back) {
-      const was = await putBack();
+      // as any other change: what the user does now was meant for the picture before
+      changing = true;
+      const was = await putBack().finally(() => (changing = false));
+      if (was) holdOff();
       return void (await answer(was ? { done: ["back"] } : { not_done: [{ what: "back", why: "nothing" }] }));
     }
     try {
       changing = true;
       const did = await change(ev.show!, { id: ev.plugin, name: p.name });
       changing = false;
-      if (did.done.length) shield = Date.now() + SHIELD_MS;
+      if (did.done.length) holdOff();
       await answer(did);
     } catch (err) {
       changing = false;

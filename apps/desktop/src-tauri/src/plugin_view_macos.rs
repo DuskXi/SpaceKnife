@@ -9,7 +9,10 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyClass;
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{MainThreadMarker, MainThreadOnly, class, define_class, msg_send, sel};
-use objc2_foundation::{NSArray, NSError, NSString, NSURL};
+use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage};
+use objc2_foundation::{
+    NSArray, NSDataBase64EncodingOptions, NSDictionary, NSError, NSString, NSURL,
+};
 use objc2_web_kit::{
     WKContentRuleList, WKContentRuleListStore, WKFrameInfo, WKMediaCaptureType, WKNavigationAction,
     WKOpenPanelParameters, WKPermissionDecision, WKSecurityOrigin, WKUIDelegate, WKWebView,
@@ -192,6 +195,34 @@ pub fn focus_main(main: tauri::webview::PlatformWebview) {
             let _: bool = msg_send![window, makeFirstResponder: view];
         }
     }
+}
+
+/// The page as it is drawn, as a JPEG in base 64; "" for none.
+pub fn picture(view: &wry::WebView, then: impl FnOnce(String) + 'static) {
+    let then = std::cell::Cell::new(Some(then));
+    let done = block2::RcBlock::new(move |image: *mut NSImage, _: *mut NSError| {
+        // SAFETY: null, or an image that lives through this call
+        let jpeg = unsafe { image.as_ref() }.and_then(|i| {
+            let rep = NSBitmapImageRep::imageRepWithData(&*i.TIFFRepresentation()?)?;
+            // SAFETY: no properties, so none of a wrong type
+            unsafe {
+                rep.representationUsingType_properties(
+                    NSBitmapImageFileType::JPEG,
+                    &NSDictionary::new(),
+                )
+            }
+        });
+        let plain = NSDataBase64EncodingOptions::empty();
+        let text = jpeg.map(|d| d.base64EncodedStringWithOptions(plain).to_string());
+        if let Some(then) = then.take() {
+            then(text.unwrap_or_default());
+        }
+    });
+    // SAFETY: on the main thread; the block is kept by the view until it is called
+    unsafe {
+        view.webview()
+            .takeSnapshotWithConfiguration_completionHandler(None, &done)
+    };
 }
 
 fn process(shown: &Shown) -> i32 {

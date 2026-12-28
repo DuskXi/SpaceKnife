@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use sk_core::insights::{Cleanup, Insight, InsightKind};
 use sk_core::plugins::Installed;
 use sk_core::plugins::manifest::{Permission, visible};
+use sk_core::tr;
 use sk_protocol::ops::{ItemClass, ItemFacts, ItemKnown};
 use sk_protocol::plugins::{PluginAskWhat, PluginStageAsk, PluginStageItem};
 use sk_protocol::scan::ScanSource;
@@ -79,7 +80,8 @@ fn known(i: Insight) -> Option<ItemKnown> {
         title: i.title,
         reason: i.reason,
         keep: i.cleanup == Cleanup::Keep,
-        care: matches!(i.cleanup, Cleanup::Tool | Cleanup::Review),
+        // (what a build makes again has its own words when there is something else in it)
+        care: matches!(i.cleanup, Cleanup::Tool | Cleanup::Review) && i.kind != InsightKind::Build,
         // (a rule for build output knows the folder's name; caches are full of pictures anyway)
         doubtful: i.kind == InsightKind::Build,
         inside: if i.inside {
@@ -97,6 +99,9 @@ pub fn facts(h: &ScanHandle, node: NodeId) -> ItemFacts {
     let as_of = seen.finished_at.or(seen.started_at);
     let as_of = as_of.map_or(0, |t| t.timestamp());
     let Ok(s) = crate::handlers::scan::summary_of(h, node, 1) else {
+        if let Some(k) = &mut known {
+            k.doubtful = false; // nobody looked into it
+        }
         return ItemFacts {
             as_of,
             known,
@@ -219,7 +224,7 @@ fn look(server: &Server, h: &ScanHandle, plugin: &str, paths: Vec<String>) -> Lo
         let at = nodes.path(n);
         let no = no.or_else(|| {
             let lately = server.plugin_host.unwanted.has(plugin, &at);
-            lately.then(|| "the user was asked twice and does not want it there".to_owned())
+            lately.then(|| tr!("用户刚才两次没有同意放它"))
         });
         match no {
             Some(reason) => refused.push(json!({"path": path, "reason": reason})),
@@ -388,6 +393,9 @@ mod tests {
         assert!(git.keep);
         let disk = at("/data/machines/one.vmdk", false).unwrap();
         assert!(disk.care && !disk.keep, "{disk:?}");
+        // to look at first as well, but a build makes it again: forty of them hide no chat history
+        let built = at("/home/lenny/work/game/target", true).unwrap();
+        assert!(!built.care && !built.doubtful, "{built:?}");
         let fact = |known| ItemFacts {
             known,
             ..ItemFacts::default()

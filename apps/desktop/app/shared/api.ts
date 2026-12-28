@@ -111,6 +111,9 @@ export interface SkApi {
     place(place: ViewPlace, visible: boolean): void;
     /** Gives the keyboard to the plugin's view (true) or back to the page. */
     focus(plugin: boolean): void;
+    /** What the view shows now, as a still picture (a data: address): it lies in the view's place
+     *  while something of the window's is over it. "" when there is none in time. */
+    picture(): Promise<string>;
     /** whether the window is the one the user works in now */
     inFront(): Promise<boolean>;
   } | null;

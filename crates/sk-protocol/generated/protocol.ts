@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "f561fface2eb8093";
+export const SCHEMA_HASH = "183383867f6a8a9d";
 
 export interface AgeCond {
   end: number;
@@ -1829,6 +1829,10 @@ export interface PluginScanPlace {
   last: PluginScanLast | null;
   /** Where it really is, links followed; what nobody sees in it is written out */
   path: string;
+  /** Where the drive's data is, when it isn't on this computer (as VolumeInfo has it) */
+  place: "local" | "lan" | "network" | "cloud" | "host" | "other";
+  server: string;
+  service: string;
   total: number | null;
   used: number | null;
 }

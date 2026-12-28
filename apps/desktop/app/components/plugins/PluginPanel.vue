@@ -2,13 +2,13 @@
      plugin it is, where it comes from, stop and close), the rest is the place of the plugin's own
      web view, which the shell lays over it (docs/plugins.md, section 2.1). -->
 <script setup lang="ts">
-import { computed, onMounted, onScopeDispose, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from "vue";
 
 import PluginAdvisories from "@/components/plugins/PluginAdvisories.vue";
 import ColumnResizer from "@/components/shell/ColumnResizer.vue";
 import PluginIcon from "@/components/plugins/PluginIcon.vue";
 import Icon from "@/components/ui/Icon.vue";
-import { covered } from "@/lib/floats";
+import { covered, roomRight } from "@/lib/floats";
 import { t } from "@/lib/i18n";
 import { sourceBadge, unread } from "@/lib/plugins";
 import { columnWidth } from "@/lib/scanPage";
@@ -37,8 +37,16 @@ const typingKey = () => document.activeElement?.matches('input[type="password"]'
 // where the view is and whether it is seen, told to the shell when it changes
 let told = "";
 let queued = false;
+// what floats at the foot of the window is in the middle of what is left, or up in a tab's toolbar
+const root = document.documentElement;
+function makeRoom(): void {
+  const room = shown.value && !inTab.value ? `${Math.round(window.innerWidth - roomRight())}px` : "0px";
+  if (root.style.getPropertyValue("--sk-plugin-room") !== room) root.style.setProperty("--sk-plugin-room", room);
+  root.classList.toggle("sk-plugin-tab", shown.value && inTab.value);
+}
 function follow(): void {
   queued = false;
+  makeRoom();
   const e = place.value;
   if (!e || !plugin.value) return;
   const r = e.getBoundingClientRect();
@@ -48,12 +56,49 @@ function follow(): void {
     return;
   }
   if (!plugin.value.view) return;
-  const visible = shown.value && at.width > 0 && at.height > 0 && !covered(r) && !typingKey();
+  const there = shown.value && at.width > 0 && at.height > 0;
+  const under = there && covered(r);
+  const typing = typingKey();
+  // what lies over it is seen at once where it is, and over a picture of the page as soon as there
+  // is one; the page itself is taken away with that
+  if (under && !typing && seen === plugin.value.view && !still.value) return void takePicture(plugin.value.view);
+  if (!under) taking = null;
+  const visible = there && !under && !typing;
   const now = JSON.stringify([plugin.value.view, at, visible]);
-  if (now === told) return;
-  told = now;
-  // hidden: it stays where it was, a view without a size may stop drawing for good
-  window.sk.plugins?.place(at.width > 0 ? at : { x: 0, y: 0, width: 1, height: 1 }, visible);
+  if (now !== told) {
+    told = now;
+    seen = visible ? plugin.value.view : "";
+    // hidden: it stays where it was, a view without a size may stop drawing for good
+    window.sk.plugins?.place(at.width > 0 ? at : { x: 0, y: 0, width: 1, height: 1 }, visible);
+  }
+  // (the view takes a moment to be drawn again: the picture lies under it till then)
+  if (visible && still.value && !clearing) clearing = window.setTimeout(() => ((clearing = 0), seen && (still.value = "")), 300);
+}
+
+/** The page as it was when something came to lie over it; kept in memory, for as long as that. */
+const still = ref("");
+/** the view that is on the screen now */
+let seen = "";
+let taking: string | null = null;
+let clearing = 0;
+/** No picture within this: the page goes without one. */
+const PICTURE_WITHIN_MS = 200;
+async function takePicture(view: string): Promise<void> {
+  if (taking === view) return;
+  taking = view;
+  const late = new Promise<string>((ok) => setTimeout(() => ok(""), PICTURE_WITHIN_MS));
+  const url = await Promise.race([window.sk.plugins?.picture().catch(() => "") ?? "", late]);
+  if (url) {
+    const img = new Image();
+    img.src = url;
+    await img.decode().catch(() => undefined); // else a frame without anything
+  }
+  if (taking !== view) return; // nothing lies over it any more, or it is gone
+  taking = null;
+  seen = "";
+  still.value = url;
+  await nextTick();
+  requestAnimationFrame(follow);
 }
 function later(): void {
   if (queued) return;
@@ -82,6 +127,11 @@ onScopeDispose(() => {
   window.removeEventListener("focusout", later);
 });
 watch([plugin, shown, width, inTab], later, { flush: "post" });
+watch(
+  () => plugin.value?.view,
+  () => ((still.value = ""), (taking = null)),
+);
+onScopeDispose(() => (root.style.removeProperty("--sk-plugin-room"), root.classList.remove("sk-plugin-tab")));
 
 const focusView = () => window.sk.plugins?.focus(true);
 </script>
@@ -142,6 +192,7 @@ const focusView = () => window.sk.plugins?.focus(true);
       <!-- the shell's view lies exactly over this; Tab into it hands the keyboard over -->
       <div v-else ref="place" class="plugin-place" tabindex="0" :aria-label="t('插件的界面')" @focus="focusView">
         <span v-if="plugin.phase === 'opening'" class="muted small">{{ t("正在打开…") }}</span>
+        <img v-if="still" class="plugin-still" :src="still" alt="" />
       </div>
     </aside>
   </div>

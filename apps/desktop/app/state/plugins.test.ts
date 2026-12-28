@@ -187,6 +187,7 @@ describe("what the open plugin asks of the window", () => {
   });
 
   it("gives a scan its tab, which is the user's once they do something in it", async () => {
+    await new Promise((r) => setTimeout(r, 550)); // a panel went away just before: clicks are held off
     await up();
     await ask({ what: "tab", name: "lenny.a", scan_id: "s1", front: true });
     await ask({ what: "untab", plugin: "closed.meanwhile", scan_id: "s1" });

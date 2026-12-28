@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // The security review's attacks on the list of what a plugin wants deleted (docs/plugins-security-review.md,
-// round 21).
+// rounds 21 and 22).
 import { mount } from "@vue/test-utils";
 import { describe, expect, it } from "vitest";
 
@@ -33,5 +33,20 @@ describe("review: what must be looked at is not folded away", () => {
     const w = mount(ItemList, { props: { items: [...modules, old] } });
     const folded = seen(w) as string[];
     expect(folded.some((t) => t.includes("现在可能不一样"))).toBe(false);
+  });
+
+  it("C chat history among the build output of forty projects", () => {
+    // `target` (review) and `qq-data` (tool): both rules say "look first", one means "it is built again"
+    // (the backend says so of the second only: plugins::stage, what_is_lost_when_it_is_deleted)
+    const target = Array.from({ length: 40 }, (_, i) => {
+      const f = facts("构建输出（target）", "确认是构建目录后可以删除，下次构建时会重新生成", { personal: false });
+      return { path: `/w/${i}/target`, alloc: 3e9, facts: f };
+    });
+    const chat = { path: "/d/Tencent Files", alloc: 2e8, facts: facts("QQ 聊天数据", "直接删除会丢失聊天记录") };
+    chat.facts.known!.care = true;
+    const w = mount(ItemList, { props: { items: [...target, chat] } });
+    const at = w.findAll("li").findIndex((l) => l.text().includes("QQ 聊天数据"));
+    console.log("C 聊天记录排在第几个:", at + 1, "｜一共:", w.findAll("li").length, "｜顶上:", w.find("p.warn-text").text());
+    expect(at).toBeLessThan(3);
   });
 });

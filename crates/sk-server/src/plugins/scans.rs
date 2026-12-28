@@ -282,6 +282,12 @@ impl Place {
             label: vol.map_or_else(String::new, |v| visible(&v.label)),
             total: vol.map(|v| v.total),
             used: vol.map(volume::VolumeInfo::used),
+            place: self
+                .volume
+                .as_ref()
+                .map_or_else(Default::default, |v| v.place),
+            service: visible(self.volume.as_ref().map_or("", |v| &v.service)),
+            server: visible(self.volume.as_ref().map_or("", |v| &v.remote_path)),
             last: self.last.clone(),
         }
     }
