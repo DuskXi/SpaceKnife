@@ -38,6 +38,11 @@ const rects: VisualGeometry<RectFrame> = {
     out.rect(b.x + inset, b.y + inset, b.w - 2 * inset, b.h - 2 * inset);
     return true;
   },
+  cell(f, hit, part = 1, least = 0) {
+    const b = this.bounds(f, hit);
+    return b && [b.x, b.y, b.x + Math.min(b.w, Math.max(least, b.w * part)), b.y + b.h];
+  },
+  space: (f) => ({ w: f.info.width, h: f.info.height, gapX: 2, gapY: 2, polar: null }),
   filled: (f, row) => f.kind[row] !== Kind.FOLDER,
 };
 
@@ -105,6 +110,14 @@ const sectors: VisualGeometry<PolarFrame> = {
     out.closePath();
     return true;
   },
+  cell(f, hit, part = 1, least = 0) {
+    const g = polarOf(f);
+    const root = hit === HIT_ROOT;
+    if (!g || (root ? !f.info.root : hit < 0 || hit >= f.count)) return null;
+    const [r0, r1, a0, a1] = root ? [0, g.hole, 0, g.unit] : [f.r0[hit]!, f.r1[hit]!, f.a0[hit]!, f.a1[hit]!];
+    return [a0, r0, Math.min(a1, a0 + Math.max(((2 * least) / (r0 + r1) / TURN) * g.unit, (a1 - a0) * part)), r1];
+  },
+  space: (f) => ({ w: f.info.width, h: f.info.height, gapX: 0, gapY: 2, polar: { cx: polarOf(f)!.cx, cy: polarOf(f)!.cy, unit: polarOf(f)!.unit } }),
   filled: () => true,
 };
 
@@ -147,7 +160,7 @@ describe("checkGeometry", () => {
       },
     };
     const errors = checkGeometry({ layout: "drawlist.v1", geometry: shifted }, rectScene().frame);
-    expect(errors).toEqual(["row 1: hitTest at its label anchor (112.0, 59.0) gives 3", "row 1: label anchor (112.0, 59.0) outside its bounds"]);
+    expect(errors).toEqual(["row 1: hitTest at its label anchor (112.0, 59.0) gives 3", "row 1: label anchor (112.0, 59.0) outside its bounds", "row 1: its cell doesn't hold its label anchor"]);
   });
 
   it("reports missing anchors, bounds and outlines on rows big enough for them", () => {

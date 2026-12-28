@@ -42,7 +42,7 @@ describe("what the pointer is on in a plugin", () => {
     const part = { key: 7, part: 0.3, name: "b.txt", size: 2048, level: 8 };
     expect(await hover({ nodes: [5], inside: [part], color: "#112233", total: 4096, seen: 2048 })).toEqual({ lit: true });
     expect(hint()).toMatchObject({ generation: 3, nodes: [5], color: "#112233", by: "A" });
-    expect(hint()).toMatchObject({ inside: [{ node: 7, part: 0.3, label: "b.txt 2.0 KB（在第 8 层，现在显示 5 层）" }] });
+    expect(hint()).toMatchObject({ inside: [{ node: 7, part: 0.3, label: "b.txt · 2.0 KB（在第 8 层，现在显示 5 层）" }] });
     expect(hint()!.says).toBe("插件「A」指着的一共 4.0 KB，图上亮着其中 50%。条纹铺多少，就占那一块多少");
     expect(await hover({ special: "free" })).toEqual({ lit: true });
     expect(hint()).toMatchObject({ nodes: [], special: "free" });

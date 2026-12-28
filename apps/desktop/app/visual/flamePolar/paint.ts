@@ -185,7 +185,7 @@ export function paintFrame(f: PolarFrame, s: PaintSettings, reuse?: Float32Array
   const dpr = f.info.dpr;
   const tagAt = (hit: Hit, tag: number, alpha: number) => {
     const p = polarGeometry.anchor(f, hit, "tag");
-    if (p) tags.push({ x: p.x - 7 * dpr, y: p.y - 7 * dpr, tag, alpha });
+    if (p) tags.push({ x: p.x - 7 * dpr, y: p.y - 7 * dpr, tag, alpha, row: hit });
   };
 
   const root = f.info.root;
@@ -206,7 +206,7 @@ export function paintFrame(f: PolarFrame, s: PaintSettings, reuse?: Float32Array
     const badge = rowBadge(f.dstat, i, f.parent[i]!);
     if (badge) {
       const p = polarGeometry.anchor(f, i, "badge");
-      if (p) tags.push({ x: p.x - 15 * dpr, y: p.y - 7.5 * dpr, tag: 0, alpha, badge });
+      if (p) tags.push({ x: p.x - 15 * dpr, y: p.y - 7.5 * dpr, tag: 0, alpha, badge, row: i });
     }
   }
   return { instances: b.data, count: b.n, labels, tags, selected };

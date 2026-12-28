@@ -1,0 +1,24 @@
+# 测试用：自己说什么时候能看的插件。它把页面觉得自己看不看得见、每秒几帧、定时器准不准写在进度里
+# （run.mjs 的 loading 一项）。
+manifest = 1
+id = "lenny.slow"
+version = "1.0.0"
+name = "慢慢来"
+
+[requires]
+api = 1
+
+[page]
+entry = "index.html"
+opens = ["right", "tab"]
+waits = true
+
+[[commands]]
+id = "ready"
+title = "好了"
+[[commands]]
+id = "rest"
+title = "歇着"
+[[commands]]
+id = "work"
+title = "接着忙"
