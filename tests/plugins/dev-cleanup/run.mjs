@@ -24,11 +24,29 @@ const { values: o } = parseArgs({ options: { shell: { type: "string", default: "
 const ID = "lenny.dev-cleanup";
 const problems = [];
 const check = (ok, text) => (ok ? console.log(`✓ ${text}`) : (problems.push(text), console.log(`✗ ${text}`)));
-/** 一个文件夹里的全部文件和大小；列的时候刚好没了的（系统的临时文件）跳过。 */
-const listing = (dir) => readdirSync(dir, { recursive: true }).flatMap((f) => {
-  const s = statSync(join(dir, f), { throwIfNoEntry: false });
-  return s ? [`${f} ${s.isFile() ? s.size : ""}`] : [];
-}).sort().join("\n");
+/** 做得成就用它的结果，做不成是 null。 */
+const quietly = (f) => {
+  try {
+    return f();
+  } catch {
+    return null;
+  }
+};
+/** 一个文件夹里的全部，每样一行，带着大小。列的时候刚好没了的（别的程序的临时文件夹）跳过：要是原来就有的，
+ *  和开始时的一比，照样看得出少了。 */
+const listing = (dir) => {
+  const lines = [];
+  const walk = (at) => {
+    for (const e of quietly(() => readdirSync(join(dir, at), { withFileTypes: true })) ?? []) {
+      const f = join(at, e.name);
+      const s = quietly(() => statSync(join(dir, f)));
+      if (s) lines.push(`${f} ${s.isFile() ? s.size : ""}`);
+      if (e.isDirectory()) walk(f);
+    }
+  };
+  walk("");
+  return lines.sort().join("\n");
+};
 
 const work = workFolder();
 const disk = o.many ? resolve(o.many) : join(work.dir, "disk");
