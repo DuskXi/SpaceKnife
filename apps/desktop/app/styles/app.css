@@ -612,6 +612,7 @@ button.lt-row:hover, .lt-top:hover { background: var(--sk-color-bg-hover); }
 .kp-path.marked { line-height: 21px; }
 .kp-path .kp-part { white-space: nowrap; }
 .kp-path .kp-part.long { white-space: normal; }
+.kp-path.one .kp-part.long { white-space: nowrap; }
 .kp-path .kp-part.here { color: var(--sk-color-text-primary); }
 .kp-path .kp-sep { opacity: 0.65; }
 .kp-path .kp-name { margin-left: 6px; }
