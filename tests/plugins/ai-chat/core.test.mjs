@@ -1388,6 +1388,22 @@ test("Markdown：行内", () => {
   assert.equal(plain(inlines("a\nb")), "a\nb");
 });
 
+test("交给模型的参数说明：另放在 $defs 里的可选值也带上，绕圈的不会卡住", () => {
+  const input_schema = {
+    type: "object",
+    $defs: { Point: { type: "string", enum: ["filter", "colors"], description: "Inside" }, Loop: { $ref: "#/$defs/Loop" }, Way: { oneOf: [{ const: "a", description: "x" }, { const: "b" }] } },
+    properties: { point_at: { anyOf: [{ $ref: "#/$defs/Point" }, { type: "null" }], description: "Point at it" }, many: { type: ["array", "null"], items: { $ref: "#/$defs/Point" } }, way: { $ref: "#/$defs/Way" }, loop: { $ref: "#/$defs/Loop" }, gone: { $ref: "#/$defs/Nothing" } },
+  };
+  const { properties } = toolsForModel([{ name: "show", description: "x", input_schema }])[0].input_schema;
+  assert.deepEqual(properties, {
+    point_at: { type: "string", description: "Point at it", enum: ["filter", "colors"] },
+    many: { type: "array", items: { type: "string", description: "Inside", enum: ["filter", "colors"] } },
+    way: { type: "string", enum: ["a", "b"] },
+    loop: { type: "string" },
+    gone: { type: "string" },
+  });
+});
+
 test("Linux 和 macOS 上的名字：反斜杠、冒号、引号、大小写都是名字里的字", () => {
   const p = new Paths();
   const odd = ["/home/lenny/a\\b", "/home/lenny/Cache", "/home/lenny/cache", "/home/lenny/C:\\Windows", "/home/lenny/what?", '/home/lenny/"x"|y', "/home/lenny/x\\"];

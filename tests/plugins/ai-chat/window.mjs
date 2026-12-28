@@ -36,6 +36,11 @@ export function standIn(root) {
   const mine = {
     show(a) {
       w.shown.push(a);
+      // 像程序那样：不认得的参数和值，整个退回
+      for (const [k, v] of Object.entries(a)) {
+        const p = SHOW.input_schema.properties[k];
+        if (!p || (p.enum && !p.enum.includes(v))) throw Object.assign(new Error(`invalid arguments: unknown ${p ? `variant \`${v}\`, expected one of ${p.enum.map((x) => `\`${x}\``).join(", ")}` : `field \`${k}\``}`), { code: "BAD_REQUEST" });
+      }
       const [done, not_done] = [[], []];
       const missing = (what, paths) => not_done.push({ what, why: "not in this scan", paths });
       if (a.path) existsSync(a.path) ? (done.push("path"), (w.now.folder = a.path)) : missing("path", [a.path]);

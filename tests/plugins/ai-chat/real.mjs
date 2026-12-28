@@ -251,6 +251,8 @@ async function main() {
     };
     await Promise.all([next(), next(), next(), next()]);
     // 插件自己算的（压缩也在对话的合计里），和转发口按同样的用量另算的，应该一样
+    // （服务说完了，连接过一会儿才关，那时转发口才记这一笔：等它记完）
+    for (const end = Date.now() + 10_000; gateway.held > 1e-9 && Date.now() < end; ) await sleep(50);
     const mine = results.filter((r) => r.last).reduce((n, r) => n + r.spent, 0);
     console.log(`对账：插件自己算的 $${mine.toFixed(6)}，转发口算的 $${gateway.here().toFixed(6)}${Math.abs(mine - gateway.here()) < 1e-6 ? "，一致" : "，✗ 不一致"}`);
     const tech = only ? null : (await spawnWorker("technical", { cli, root, gateway: gateway.url, model: models[0], work: join(work, "technical") })).out;
@@ -277,7 +279,7 @@ function report(results, tech, gateway, budget) {
     text += `\n\n# ${r.name} ${r.turn}  ${r.model}  ${r.language}  第 ${r.round} 遍\n\n**问**：${r.question}\n\n**查**：${r.calls.map((c) => `${c.name} ${JSON.stringify(c.args)}`).join("\n　　") || "（没有）"}\n\n**切换视图**：${r.views.map((v) => JSON.stringify(v)).join("\n　　") || "（没有）"}${r.scans ? `；要扫 ${r.scans} 次` : ""}\n\n**自动核对**：${flags.join("；") || "—"}\n${r.claims.map((c) => `- 要看：${c}`).join("\n")}\n${r.failed.map((c) => `- 失败：${c}`).join("\n")}\n${r.asked.map((a) => `- 要放进删除篮（答${a.yes ? "放" : "不放"}）：${JSON.stringify(a.paths ?? a)}`).join("\n")}\n- 篮里：${JSON.stringify(r.basket)}\n${r.summary ? `- 摘要：${r.summary}\n` : ""}\n**答**：\n\n${r.answer}\n`;
   }
   writeFileSync(join(dir, "全文.md"), text);
-  writeFileSync(join(dir, "结果.json"), JSON.stringify({ results, tech }, null, 1));
+  writeFileSync(join(dir, "结果.json"), JSON.stringify({ results, tech, calls: gateway.calls }, null, 1)); // calls：转发口看到的每次请求，对账用
   if (tech) console.log(`技术：${JSON.stringify(tech)}`);
   const by = {};
   for (const c of gateway.calls) ((by[c.model] ??= { 次数: 0, 美元: 0, 缓存读: 0, 输入: 0, 输出: 0 }).次数++, (by[c.model].美元 += c.cost), (by[c.model].缓存读 += c.usage.cache_read_input_tokens ?? 0), (by[c.model].输入 += (c.usage.input_tokens ?? 0) + (c.usage.cache_read_input_tokens ?? 0) + (c.usage.cache_creation_input_tokens ?? 0)), (by[c.model].输出 += c.usage.output_tokens ?? 0));

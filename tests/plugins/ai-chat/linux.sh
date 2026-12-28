@@ -26,6 +26,8 @@ if [ "$1" = build ]; then
   exit
 fi
 shift
+# 容器里没有显卡，Electron 会把 WebGL 禁掉，主界面的图就画不出来：让它用软件画
+export SKP_ELECTRON_ARGS="--ignore-gpu-blocklist --enable-unsafe-swiftshader"
 export SKP_ELECTRON=/opt/electron/node_modules/electron/dist/electron
 export LANG=zh_CN.UTF-8 LANGUAGE=zh_CN DISPLAY=:99 GDK_BACKEND=x11 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1 NO_AT_BRIDGE=1
 Xvfb :99 -ac -screen 0 1500x950x24 >/dev/null 2>&1 &
