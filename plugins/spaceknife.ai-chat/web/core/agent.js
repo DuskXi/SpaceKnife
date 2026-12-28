@@ -52,6 +52,7 @@ export async function run(chat, { signal, changed, confirm }) {
     const options = config.options(by);
     const to = (await goesTo(by, facts))?.id;
     const asked = new Map(); // the calls so far and how often each came: small models go in circles
+    const refused = new Set(); // the steps in which the user said no to the Delete basket
     for (let round = 0; ; round++) {
       const can = facts.tools !== false && learned.tools !== false;
       const tools = can ? toolsForModel(await sk.tools.list(), limit < SMALL) : [];
@@ -100,7 +101,7 @@ export async function run(chat, { signal, changed, confirm }) {
         chat.messages.push(result);
         changed(result);
         try {
-          Object.assign(result, await use(call, { tools, asked, room: Math.max(200, room), ratio: learned.ratio, signal, confirm, result, changed }));
+          Object.assign(result, await use(call, { tools, asked, refused, round, room: Math.max(200, room), ratio: learned.ratio, signal, confirm, result, changed }));
         } finally {
           delete result.state;
           result.took = Date.now() - result.at;
@@ -167,7 +168,7 @@ export function stagedOf(asked, r) {
 }
 
 /** Runs one tool call: what of the result message it sets. */
-async function use(call, { tools, asked, room, ratio, signal, confirm, result, changed }) {
+async function use(call, { tools, asked, refused, round, room, ratio, signal, confirm, result, changed }) {
   const no = (error) => ({ ok: false, text: JSON.stringify({ error }) });
   if (!tools.some((t) => t.name === call.name)) return no(`There is no tool ${JSON.stringify(call.name)}. The tools: ${tools.map((t) => t.name).join(", ")}.`);
   if (call.bad) return no("The arguments are not a JSON object. Write them again.");
@@ -177,10 +178,15 @@ async function use(call, { tools, asked, room, ratio, signal, confirm, result, c
   // (a scan's progress changes)
   if (times > 2 && !["scan", "scan_status"].includes(call.name)) return no("You asked for exactly this before; the result is above and has not changed. Use it, ask for something else, or answer.");
   if (call.name === STAGE && config.settings.askFirst) {
+    // asked again and again, people give in
+    if (refused.size >= 2 && !refused.has(round)) return no("The user said no twice already. Don't try again; tell them what you suggest and leave it to them.");
     result.state = "asking";
     changed(result);
     const yes = await confirm(call, signal);
-    if (!yes) return { ...no("The user decided not to put these into the Delete basket."), declined: true };
+    if (!yes) {
+      refused.add(round);
+      return { ...no("The user decided not to put these into the Delete basket."), declined: true };
+    }
     result.state = "running";
     changed(result);
   }

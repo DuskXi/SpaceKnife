@@ -43,6 +43,7 @@ const composer = new Composer({ send, stop: () => going.get(chat.id)?.stop.abort
 const history = new History({
   current: () => chat.id,
   going: (id) => going.has(id),
+  asking: (id) => !!going.get(id)?.asking,
   stop: (id) => going.get(id)?.stop.abort(),
   open: async (id) => (await show(id), open("chat")),
   rename: async (id, title) => {
@@ -115,7 +116,7 @@ function state() {
   // one that goes on behind this costs money, and asks on
   for (const [id, g] of going) {
     if (id === chat.id) continue;
-    notices.push({ key: id, text: t("另一个对话「{title}」还在问模型", { title: g.chat.title || t("对话") }), actions: [[t("去看"), () => void show(id).then(() => open("chat"))], [t("停下"), () => going.get(id)?.stop.abort()]] });
+    notices.push({ key: id, text: (g.asking ? t("另一个对话「{title}」在等你决定", { title: g.chat.title || t("对话") }) : t("另一个对话「{title}」还在问模型", { title: g.chat.title || t("对话") })), actions: [[t("去看"), () => void show(id).then(() => open("chat"))], [t("停下"), () => going.get(id)?.stop.abort()]] });
   }
   if (!busy && model && newTo(chat, place)) notices.push({ text: t("这个对话前面的内容，连同查到的文件名和路径，也会发给 {name}。", { name: placeName(config.by, place) }), actions: [[t("开新对话"), () => (fresh(), composer.focus())]] });
   if (settings.pulling) notices.push({ text: t("在下载 {name}", { name: settings.pulling }), actions: [[t("去看"), () => open("settings")]] });
@@ -255,7 +256,17 @@ async function answer() {
   let last = Date.now();
   await run(c, {
     signal: stop.signal,
-    confirm: (call, signal) => log.confirm(call, signal),
+    confirm: async (call, signal) => {
+      const g = going.get(c.id);
+      g.asking = true;
+      state();
+      try {
+        return await log.confirm(call, signal);
+      } finally {
+        g.asking = false;
+        state();
+      }
+    },
     changed: (m) => {
       if (c === chat) log.changed(m);
       // so that closing the panel loses little

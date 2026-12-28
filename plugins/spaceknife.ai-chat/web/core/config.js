@@ -2,7 +2,10 @@
 // kept in the plugin's store. Addresses and keys are not here: the program has them, and the plugin
 // sees neither a key nor a way to change an address.
 
-const EMPTY = { service: "", models: {}, options: {}, extra: "", askFirst: false };
+// askFirst: whether the user is asked before the model puts something into the Delete basket. On unless
+// they switch it off: a file's name can talk a model into it, and this is what stops it before it
+// happens (docs/plugin-ai-chat.md, section 4)
+const EMPTY = { service: "", models: {}, options: {}, extra: "", askFirst: true };
 
 export const config = {
   settings: structuredClone(EMPTY),

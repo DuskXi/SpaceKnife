@@ -419,7 +419,7 @@ class Call {
 
   ask() {
     const say = (yes) => () => this.log.confirms.get(this.id)?.(yes);
-    return h("div", { class: "card", role: "alert" }, h("p", { class: "strong" }, t("要把这 {n} 项放进删除篮吗？", { n: this.paths.length })), this.list(this.paths), h("div", { class: "row" }, h("button", { type: "button", class: "primary", onclick: say(true) }, t("放进去")), h("button", { type: "button", class: "ghost", onclick: say(false) }, t("不放"))));
+    return h("div", { class: "card", role: "alert" }, h("p", { class: "strong" }, t("要把这 {n} 项放进删除篮吗？", { n: count(this.paths.length) })), this.paths.length > 5 && h("p", { class: "muted small" }, t("往下翻，看完再决定：里面可能有你没想到的。")), this.list(this.paths), h("div", { class: "row" }, h("button", { type: "button", class: "primary", onclick: say(true) }, t("放进去")), h("button", { type: "button", class: "ghost", onclick: say(false) }, t("不放"))));
   }
 
   /** What became of it, as the program said (agent.js, stagedOf). */

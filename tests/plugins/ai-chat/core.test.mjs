@@ -663,7 +663,7 @@ test("提示注入：最多是多放了东西；没有的工具、反复问同�
   assert.match(results[0].text, /There is no tool/);
   assert.deepEqual(host.calls.map((c) => c.name), ["stage_for_deletion"]);
 
-  await config.set({ askFirst: true });
+  assert.equal(config.settings.askFirst, true); // 没设过就是先问
   host.calls.length = 0;
   chat = talk();
   const states = [];
@@ -676,6 +676,23 @@ test("提示注入：最多是多放了东西；没有的工具、反复问同�
   host.calls.length = 0;
   await go(talk());
   assert.equal(host.calls.length, 2);
+});
+
+test("先问：拒绝过两次就不再问；关掉以后才直接放", async () => {
+  await use("openai");
+  let n = 0;
+  fake.answer = ({ turn }) => (turn < 5 ? { calls: [{ name: "stage_for_deletion", args: { scan_id: "s1", paths: [`C:\\${n++}`] } }] } : { text: "算了" });
+  let asked = 0;
+  await go(talk(), { confirm: async () => (asked++, false) });
+  assert.deepEqual([asked, host.calls.length], [2, 0]);
+  // 同一步里的几项各问各的
+  fake.answer = ({ turn }) => (turn ? { text: "好" } : { calls: ["a", "b", "c", "d"].map((x) => ({ name: "stage_for_deletion", args: { scan_id: "s1", paths: [x] } })) });
+  const yes = [false, false, false, true];
+  await go(talk(), { confirm: async () => yes.shift() });
+  assert.deepEqual(host.calls.map((c) => c.args.paths), [["d"]]);
+  await config.set({ askFirst: false });
+  await go(talk(), { confirm: async () => assert.fail("关掉了还问") });
+  assert.equal(host.calls.length, 5);
 });
 
 test("一直查下去会停下来问；接着查能接上", async () => {

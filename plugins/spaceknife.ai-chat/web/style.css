@@ -164,7 +164,7 @@ pre { margin: 0; padding: 8px; overflow: auto; border-radius: var(--radius); bac
 .choice, .check { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
 .choice { padding: 6px 8px; border-radius: var(--radius); }
 .choice:hover { background: var(--hover); }
-.choice > span > span { display: block; }
+.choice > span > span, .check > span > span { display: block; }
 .choice input, .check input { flex: none; margin: 3px 0 0; accent-color: var(--accent); }
 .access { display: flex; flex-direction: column; gap: 6px; margin: 2px 0 6px 28px; }
 .access .line > :nth-child(2) { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }

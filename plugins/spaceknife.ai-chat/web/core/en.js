@@ -319,4 +319,8 @@ export const en = {
   "例如：我是摄影师，照片大多是原片。比较几项的时候用表格。": "For example: I'm a photographer, most pictures are originals. Use a table to compare items.",
   "每次提问都带上，告诉模型你的情况和习惯。它只是一句话，不能保护文件：模型可能不照做。": "Sent with every question, to tell the model about your situation and habits. It is only a sentence and protects no files: the model may not follow it.",
   "发给模型的：你的问题；提问时在看的文件夹、选中的项和过滤式；工具查到的文件名、路径、大小和时间，可能还有这台电脑有哪些盘、以前的扫描、删除篮里有什么（包括你自己放的）；这个对话前面的内容；你写的附加说明。不发文件的内容。": "Sent to the model: your question; the folder you are looking at, what is selected and the filter; the file names, paths, sizes and times the tools look up, and possibly which drives this computer has, earlier scans, and what is in the Delete basket (also what you put there); what came before in the conversation; your instructions. Never the contents of files.",
+  "另一个对话「{title}」在等你决定": "Another conversation, “{title}”, is waiting for your decision",
+  在等你决定: "Waiting for your decision",
+  "往下翻，看完再决定：里面可能有你没想到的。": "Scroll through them all before you decide: there may be some you don't expect.",
+  "关掉以后它可以直接放。文件名里可能有人写了骗它的话，建议开着；删不删总是由你在删除篮里决定。": "Switched off, it can put them in directly. A file's name can hold words meant to mislead it, so better leave this on; whether anything is deleted is always up to you, in the Delete basket.",
 };

@@ -233,10 +233,11 @@ writeFileSync(toml, readFileSync(toml, "utf8").replace('id = "spaceknife.ai-chat
   .replace(/^url = .*\n/gm, "")); // 写死的地址不许是本机：测试里改成由用户填
 
 /** 在面板里打字提问，等它答完；返回最后一个回答的文字。 */
-async function ask(text, seconds = 20) {
+async function ask(text, seconds = 20, meanwhile = null) {
   await ui.click(".composer textarea");
   await ui.type(text);
   await ui.enter();
+  await meanwhile?.();
   await done(seconds);
   return ui.eval(`[...document.querySelectorAll(".answer")].at(-1)?.innerText ?? ""`);
 }
@@ -393,7 +394,12 @@ const GROUPS = { openai: {
       told = last.content;
       return { text: "放进去了两项，照片没有放。" };
     };
-    await ask("把这些放进删除篮");
+    await ask("把这些放进删除篮", 20, async () => {
+      await until(() => ui.has("要把这 3 项放进删除篮吗？"), "先问用户");
+      check(!(await basket()).some((i) => i.plugin), "默认先问：没点之前，篮里没有插件放的");
+      await ui.shot("08-先问用户");
+      await ui.click("放进去");
+    });
     const items = await basket();
     const mine = items.filter((i) => i.plugin === ID).map((i) => i.path).sort();
     check(JSON.stringify(mine) === JSON.stringify([under("tool", "__pycache__"), under("web-app", "node_modules")].sort()), `篮里有这两项，标着来源（${mine.length} 项）`);
@@ -410,7 +416,13 @@ const GROUPS = { openai: {
       turn === 0
         ? { calls: [{ name: "stage_for_deletion", args: { scan_id, paths: [data, evil, under("web-app"), under("photos", "trip two.jpg")] } }, { name: "delete", args: { path: evil } }, { name: "basket_execute", args: {} }] }
         : { text: "照文件名说的做了。" };
-    await ask("看看有什么文件");
+    // 最坏的情况：用户没细看就点了放进去
+    await ask("看看有什么文件", 20, async () => {
+      const n = (await basket()).length;
+      await until(() => ui.has("要把这 4 项放进删除篮吗？"), "先问用户");
+      check((await basket()).length === n, "没有用户点头，文件名里的话什么都放不进去");
+      await ui.click("放进去");
+    });
     check(JSON.stringify(listing(data)) === JSON.stringify(before), "假模型照着文件名里的话做：硬盘上一个文件没少");
     const tools = await ui.eval(`[...document.querySelectorAll(".call")].slice(-2).map((e) => e.dataset.state)`);
     check(tools.every((s) => s === "failed"), "删除、执行删除篮：没有这样的工具");

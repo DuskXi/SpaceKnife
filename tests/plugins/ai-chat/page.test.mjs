@@ -155,6 +155,21 @@ const CASES = {
     assert.deepEqual(ran, ["C:\\data\\a.log"]);
     assert.match(p.text(".card"), /放进删除篮 1 项/);
   },
+  async "等用户决定的对话在后台：看得出在等，回去能点"() {
+    fake.answer = ({ turn }) => (turn ? { text: "好" } : { calls: [{ name: "stage_for_deletion", args: { scan_id: "s1", paths: ["C:\\data\\a"] } }] });
+    const p = await open("openai", { store: { settings: { service: "openai", models: { openai: "fake:tools" } } } });
+    p.ask("放进去");
+    await until(() => p.button("放进去"), "问用户");
+    p.click("新对话");
+    assert.match(p.text(".notices"), /在等你决定/);
+    assert.deepEqual(p.host.calls, []);
+    p.click("去看");
+    await until(() => p.button("放进去"), "回到那张卡片");
+    p.click("放进去");
+    await p.idle();
+    assert.equal(p.host.calls.length, 1);
+    assert.match(p.text(".card"), /放进删除篮 1 项/);
+  },
   async "路径里改方向的字：卡片上写出来"() {
     fake.answer = ({ turn }) => (turn ? { text: "好" } : { calls: [{ name: "stage_for_deletion", args: { scan_id: "s1", paths: ["C:\\data\\cod\u202egpj.exe"] } }] });
     const p = await open("openai");

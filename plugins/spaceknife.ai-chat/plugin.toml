@@ -36,8 +36,8 @@ i18n.en.why = "To compare with earlier scans and see what has grown."
 
 [[permissions]]
 use = "basket.stage"
-why = "你让它把建议清理的项放进删除篮时用；删不删由你决定。"
-i18n.en.why = "To put what you want to clean up into the Delete basket when you ask for it; whether it is deleted is up to you."
+why = "把建议清理的项放进删除篮，默认每次先问你；删不删由你决定。"
+i18n.en.why = "To put what could be cleaned up into the Delete basket; by default it asks you every time, and whether it is deleted is up to you."
 
 [[permissions]]
 use = "net"
