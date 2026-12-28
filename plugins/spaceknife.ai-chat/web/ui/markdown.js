@@ -7,8 +7,17 @@ import { t } from "../core/i18n.js";
 import { h, pathLink, straight, visible } from "./dom.js";
 
 /** What SpaceKnife itself says of a path that the answer calls ready to go. */
-export const opinion = ({ what, cleanup }) =>
-  !what ? t("SpaceKnife 不认得这是什么，能不能删只是模型的看法") : cleanup === "keep" ? t("SpaceKnife 认得这是「{what}」，建议保留", { what: visible(what) }) : t("SpaceKnife 认得这是「{what}」，建议先看过里面再决定", { what: visible(what) });
+export function opinion({ what, cleanup }) {
+  if (cleanup === "unchecked") return t("没能向 SpaceKnife 核对，能不能删只是模型的看法");
+  if (!what) return t("SpaceKnife 不认得这是什么，能不能删只是模型的看法");
+  return cleanup === "keep" ? t("SpaceKnife 认得这是「{what}」，建议保留", { what: visible(what) }) : t("SpaceKnife 认得这是「{what}」，建议先看过里面再决定", { what: visible(what) });
+}
+
+/** The sign for it; `tip`: with the words, for the one beside a path. */
+export function sign(u, tip) {
+  const words = tip && opinion(u);
+  return h("span", { class: `unsure ${u.cleanup === "keep" ? "keep" : ""}`, ...(tip ? { role: "img", title: words, "aria-label": words } : { "aria-hidden": "true" }) }, u.what ? "!" : "?");
+}
 
 /** @param links `{ at(text, i), resolve(text), open(path) }`: known paths, and what a click on one does */
 export class Markdown {
@@ -99,6 +108,6 @@ export class Markdown {
     if (winding(text)) text = full; // (`cache\\..\\..\\Documents`: what it is, not what it looks like)
     const link = pathLink(text, full === text ? t("在视图里定位") : `${t("在视图里定位")}\n${visible(full)}`, () => this.links.open(full));
     const mark = this.unsure.get(full);
-    return mark ? [link, h("span", { class: "unsure", role: "img", title: opinion(mark), "aria-label": opinion(mark) }, mark.what ? "!" : "?")] : link;
+    return mark ? [link, sign(mark, true)] : link;
   }
 }

@@ -9,7 +9,7 @@ import { Paths } from "../core/paths.js";
 import { SERVICES } from "../core/services.js";
 import { chartView } from "./chart.js";
 import { fill, h, icon, iconButton, pathLink, straight, visible } from "./dom.js";
-import { Markdown, opinion } from "./markdown.js";
+import { Markdown, opinion, sign } from "./markdown.js";
 import { explain, whoSaid } from "./problems.js";
 
 /** Longest tool result shown at once. */
@@ -260,8 +260,10 @@ class Answer {
     else if (m.stop === "refused") kids.push(h("p", { class: "note" }, t("模型拒绝回答这个问题。")));
     else if (m.stop === "rounds" && !busy) kids.push(h("div", { class: "note" }, h("p", null, t("已经查了很多步，先停下来。要接着查吗？")), latest && h("button", { type: "button", class: "ghost", onclick: () => log.on.act("go_on") }, t("接着查"))));
     else if (m.stop === "end" && !m.parts.some((p) => p.type === "text" && p.text.trim())) kids.push(h("p", { class: "note" }, t("它没有写出回答。再问一次，或者换一个模型。")));
-    // each thing it says once, however many paths it is said of
-    for (const [words, sign] of new Map((turn?.unsure ?? []).map((u) => [opinion(u), u.what ? "!" : "?"]))) kids.push(h("p", { class: "muted small unsure-note" }, h("span", { class: "unsure", "aria-hidden": "true" }, sign), " ", words, t("。删之前自己看一眼。")));
+    // each thing it says once, however many paths it is said of; what to keep comes first
+    const rank = (u) => (u.cleanup === "keep" ? 0 : u.what ? 1 : 2);
+    const said = new Map((turn?.unsure ?? []).toSorted((a, b) => rank(a) - rank(b)).map((u) => [opinion(u), u]));
+    for (const [words, u] of said) kids.push(h("p", { class: "muted small unsure-note" }, sign(u), " ", words, t("。删之前自己看一眼。")));
     if (turn && !busy && m.stop && (turn.output || m.parts.length)) {
       const words = [m.by.model, turn.output ? t("{n} 词元", { n: count(turn.output) }) : null, turn.speed ? t("每秒 {n} 词元", { n: turn.speed < 10 ? turn.speed.toFixed(1) : Math.round(turn.speed) }) : null].filter(Boolean);
       kids.push(h("div", { class: "end" }, h("span", { class: "muted small" }, words.join(" · "), turn.cost && [words.length > 0 && " · ", h("span", { class: "cost", tabindex: "0", title: this.why(turn) }, costWords(turn.cost))]), latest && !m.error && iconButton("refresh", t("重新回答"), () => log.on.again())));
