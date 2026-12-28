@@ -132,6 +132,70 @@
     {
       "path": "**/items/*/during_name",
       "why": "0.3.8 by design (docs/plugins.md, section 5.2): the plugin that had changed the picture in which the user chose an item, \"\" for none. A new field of BasketItem."
+    },
+    {
+      "path": "**/columns/top",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md): what takes the most of a row on each level of the class tree, and its percent. A new column."
+    },
+    {
+      "path": "**/columns/top_share",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md): what takes the most of a row on each level of the class tree, and its percent. A new column."
+    },
+    {
+      "path": "**/columns/mid",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md): what takes the most of a row on each level of the class tree, and its percent. A new column."
+    },
+    {
+      "path": "**/columns/mid_share",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md): what takes the most of a row on each level of the class tree, and its percent. A new column."
+    },
+    {
+      "path": "**/columns/detail",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md): what takes the most of a row on each level of the class tree, and its percent. A new column."
+    },
+    {
+      "path": "**/columns/detail_share",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md): what takes the most of a row on each level of the class tree, and its percent. A new column."
+    },
+    {
+      "path": "**/columns/place_part",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md): which folder of a known place a row is. A new column (so is `place`)."
+    },
+    {
+      "path": "**/frame/class_tree",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md): the version of classes.tree the new columns belong to. A new field of FrameInfo."
+    },
+    {
+      "path": "**/frame/known",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md): the known places drawn. A new field of FrameInfo."
+    },
+    {
+      "path": "**/class_at",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md): an item's class on each level. A new field of TreeNodeResult."
+    },
+    {
+      "path": "**/marks",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md): the known places a path leads through. A new field of TreeNodeResult and TreeSummaryResult."
+    },
+    {
+      "path": "**/levels",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md): the files of a folder on every level of the class tree. A new field of TreeSummaryResult."
+    },
+    {
+      "path": "**/kinds",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md): the classes inside the classes. A new field of FilterVocab."
+    },
+    {
+      "path": "**/classes/*/extensions/#len",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md): 121 extensions that were in no class until 0.3.8 are in one now, at the end of its list (section 1.2)."
+    },
+    {
+      "path": "**/defaults/*/extensions/#len",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md): 121 extensions that were in no class until 0.3.8 are in one now, at the end of its list (section 1.2)."
+    },
+    {
+      "path": "**/root/place_part",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md): as the column place_part, for the zoom root. A new field of FrameRoot (so is `place`)."
     }
   ]
 }

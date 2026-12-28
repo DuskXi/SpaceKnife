@@ -52,6 +52,19 @@ pub mod columns {
     pub const TONE: (&str, Dtype) = ("tone", Dtype::U1);
     pub const BRANCH: (&str, Dtype) = ("branch", Dtype::U1);
     pub const NAME_LEN: (&str, Dtype) = ("name_len", Dtype::U4);
+    /// The class that takes the most of the row on each level of `classes.tree`, by its place in
+    /// the list of that level ([`crate::class_tree::NO_KIND`]: none), and its percent of the row's
+    /// bytes. A file is all of one class. Each level is worked out by itself.
+    pub const TOP: (&str, Dtype) = ("top", Dtype::U1);
+    pub const TOP_SHARE: (&str, Dtype) = ("top_share", Dtype::U1);
+    pub const MID: (&str, Dtype) = ("mid", Dtype::U1);
+    pub const MID_SHARE: (&str, Dtype) = ("mid_share", Dtype::U1);
+    pub const DETAIL: (&str, Dtype) = ("detail", Dtype::U1);
+    pub const DETAIL_SHARE: (&str, Dtype) = ("detail_share", Dtype::U1);
+    /// The known place the row is a folder of: 1 + its place in `FrameInfo.known`; 0: none.
+    pub const PLACE: (&str, Dtype) = ("place", Dtype::U2);
+    /// Which folder of the place it is (`PART_*` bits); neither: one in between.
+    pub const PLACE_PART: (&str, Dtype) = ("place_part", Dtype::U1);
     /// Compare views only.
     pub const DELTA: (&str, Dtype) = ("delta", Dtype::I8);
     /// Compare views only.
@@ -78,6 +91,10 @@ pub mod columns {
     pub const KIND_MORE: u8 = 5;
     pub const KIND_FREE: u8 = 6;
     pub const KIND_UNKNOWN: u8 = 7;
+
+    /// `place_part` bits: the outermost folder of the place, and the innermost.
+    pub const PART_FIRST: u8 = 1;
+    pub const PART_LAST: u8 = 2;
 
     /// `label` bits.
     pub const LABEL_NAME: u8 = 1;
@@ -591,6 +608,11 @@ pub struct FrameRoot {
     /// Compare views only
     #[serde(default)]
     pub dstat: Option<u8>,
+    /// As the columns `place` and `place_part`
+    #[serde(default)]
+    pub place: u16,
+    #[serde(default)]
+    pub place_part: u8,
 }
 
 fn treemap() -> String {
@@ -645,6 +667,13 @@ pub struct FrameInfo {
     /// that answer with the view's state
     #[serde(default)]
     pub hidden_folders: u32,
+    /// `ClassTree.version` the columns top, mid and detail belong to: another one than
+    /// `classes.tree` gave, ask for it again
+    #[serde(default)]
+    pub class_tree: u64,
+    /// The known places drawn in this frame (the column `place`)
+    #[serde(default)]
+    pub known: Vec<crate::known::KnownPlace>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

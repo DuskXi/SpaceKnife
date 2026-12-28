@@ -1,0 +1,226 @@
+//! The class tree over the WebSocket (docs/class-tree-and-places.md, section 4): what the numbers
+//! in frames, summaries and nodes stand for, that every level adds up, and paths in parts.
+
+mod common;
+
+use common::*;
+use serde_json::{Value, json};
+use sk_protocol::binary::decode_frame;
+use sk_store::testing::{Spec, build_with, d, f};
+
+/// The class table is process-wide: one test at a time.
+static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+const MB: i64 = 1 << 20;
+
+fn root() -> &'static str {
+    if cfg!(windows) {
+        r"D:\data"
+    } else {
+        "/srv/data"
+    }
+}
+
+fn many(n: usize, ext: &str, size: i64) -> Spec {
+    Spec::Dir((0..n).map(|i| (format!("f{i}.{ext}"), f(size))).collect())
+}
+
+async fn open(c: &Client, spec: &Spec) -> Value {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("tree.sks");
+    let store = build_with(spec, root(), 4096, &[]);
+    sk_store::snapshot::save(&store.read(), &file, &Default::default()).unwrap();
+    c.ok("snapshot.load", json!({"path": file})).await["scan_id"].clone()
+}
+
+fn tree() -> Spec {
+    let deep = |s: Spec| d([("a", d([("b", d([("c", d([("d", d([("e", s)]))]))]))]))]);
+    d([
+        ("photos", many(12, "jpg", 5 * MB)),
+        ("logs", many(3000, "log", 20_000)),
+        (
+            "models",
+            d([("big.safetensors", f(300 * MB)), ("notes.md", f(MB))]),
+        ),
+        // too deep to be drawn open: seven tenths Rust, three tenths Python
+        (
+            "code",
+            deep(d([
+                ("rs", many(7, "rs", 10 * MB)),
+                ("py", many(3, "py", 10 * MB)),
+            ])),
+        ),
+        (
+            "mixed",
+            d([("small", d([("x", many(3, "log", 9000))])), ("none", d([]))]),
+        ),
+    ])
+}
+
+fn index(tree: &Value, level: &str, id: &str) -> u64 {
+    let list = tree[level].as_array().unwrap();
+    let at = list.iter().position(|n| n["id"] == id);
+    at.unwrap_or_else(|| panic!("no {id} in {level}")) as u64
+}
+
+#[tokio::test]
+async fn frames_summaries_and_nodes_agree() {
+    let _g = LOCK.lock().await;
+    let srv = server().await;
+    let c = Client::open(&srv.url).await;
+    let t = c.ok("classes.tree", json!({})).await;
+    let rust = index(&t, "details", "code/rust");
+    let source = index(&t, "mids", "code/source");
+    let code = index(&t, "tops", "code");
+    assert_eq!(t["details"][rust as usize]["up"], source);
+    assert_eq!(t["mids"][source as usize]["up"], code);
+    let classes = c.ok("classes.get", json!({})).await;
+    let ids = |v: &Value| -> Vec<Value> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["id"].clone())
+            .collect()
+    };
+    assert_eq!(ids(&t["tops"]), ids(&classes["classes"]));
+
+    let scan = open(&c, &tree()).await;
+    let update = c
+        .ok(
+            "view.open",
+            json!({"scan_id": scan, "viewport": {"width": 1200, "height": 800}}),
+        )
+        .await;
+    assert_eq!(update["frame"]["class_tree"], t["version"], "{update}");
+    assert_eq!(update["frame"]["known"], json!([]));
+    let buf = c.binary(5.0).await;
+    let frame = decode_frame(&buf).unwrap();
+    let u1 = |n: &str| -> Vec<u8> { frame.column(n).unwrap().to_vec().unwrap() };
+    let (kind, cls) = (u1("kind"), u1("cls"));
+    let (top, top_share) = (u1("top"), u1("top_share"));
+    let (mid, detail, detail_share) = (u1("mid"), u1("detail"), u1("detail_share"));
+    let place: Vec<u16> = frame.column("place").unwrap().to_vec().unwrap();
+    assert!(place.iter().all(|p| *p == 0) && u1("place_part").iter().all(|p| *p == 0));
+    let mut closed = 0;
+    for i in 0..kind.len() {
+        match kind[i] {
+            0 => {
+                // a file is all of its class, and that is the class it always had
+                assert_eq!((top[i], top_share[i], detail_share[i]), (cls[i], 100, 100));
+                assert_eq!(t["details"][detail[i] as usize]["up"], u64::from(mid[i]));
+                assert_eq!(t["mids"][mid[i] as usize]["up"], u64::from(top[i]));
+            }
+            2 if u64::from(top[i]) == code => {
+                closed += 1;
+                assert_eq!(
+                    (u64::from(detail[i]), detail_share[i], top_share[i]),
+                    (rust, 70, 100)
+                );
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(closed, 1, "{kind:?}");
+    // small items have theirs too
+    let small = kind.iter().position(|k| *k == 4).expect("small items");
+    assert_eq!(t["details"][detail[small] as usize]["id"], "exec/log");
+
+    // every level of the summary adds up to the same
+    let s = c
+        .ok("tree.summary", json!({"scan_id": scan, "node": 0}))
+        .await;
+    let levels = &s["levels"];
+    assert_eq!(levels["version"], t["version"]);
+    let sum = |level: &str, what: &str| -> i64 {
+        levels[level]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x[what].as_i64().unwrap())
+            .sum()
+    };
+    for what in ["files", "bytes"] {
+        assert_eq!(sum("tops", what), sum("mids", what));
+        assert_eq!(sum("mids", what), sum("details", what));
+        assert!(sum("tops", what) > 0);
+    }
+    // the classes as before
+    for old in s["classes"].as_array().unwrap() {
+        let i = index(&t, "tops", old["class_id"].as_str().unwrap());
+        let new = levels["tops"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["index"] == i);
+        let new = new.unwrap_or_else(|| panic!("{old}"));
+        assert_eq!(
+            (&new["bytes"], &new["files"]),
+            (&old["bytes"], &old["files"])
+        );
+    }
+
+    let sep = if cfg!(windows) { '\\' } else { '/' };
+    let path = format!("{}{sep}code", root());
+    let node = c
+        .ok("tree.find", json!({"scan_id": scan, "path": path}))
+        .await["node"]["id"]
+        .clone();
+    let n = c
+        .ok("tree.node", json!({"scan_id": scan, "node": node}))
+        .await;
+    assert_eq!(
+        n["class_at"]["detail"],
+        json!({"index": rust, "percent": 70}),
+        "{n}"
+    );
+    assert_eq!(n["class_at"]["top"], json!({"index": code, "percent": 100}));
+    let empty = format!("{}{sep}mixed{sep}none", root());
+    let node = c
+        .ok("tree.find", json!({"scan_id": scan, "path": empty}))
+        .await["node"]["id"]
+        .clone();
+    let n = c
+        .ok("tree.node", json!({"scan_id": scan, "node": node}))
+        .await;
+    assert_eq!(n["class_at"], Value::Null);
+    srv.shutdown();
+}
+
+#[tokio::test]
+async fn paths_in_parts() {
+    let _g = LOCK.lock().await;
+    let srv = server().await;
+    let c = Client::open(&srv.url).await;
+    let scan = open(&c, &tree()).await;
+    let elsewhere = if cfg!(windows) {
+        r"E:\not\here"
+    } else {
+        "/not/here"
+    };
+    let models = if cfg!(windows) {
+        r"D:\data\models"
+    } else {
+        "/srv/data/models"
+    };
+    let r = c
+        .ok(
+            "path.marks",
+            json!({"scan_id": scan, "nodes": [1, 999_999], "paths": [models, elsewhere]}),
+        )
+        .await;
+    let m = r["marks"].as_array().unwrap();
+    assert_eq!(m.len(), 4);
+    let parts = if cfg!(windows) {
+        json!([r"D:\", "data"])
+    } else {
+        json!(["/", "srv", "data"])
+    };
+    assert_eq!((&m[0]["path"], &m[0]["parts"]), (&json!(root()), &parts));
+    assert_eq!(m[1]["parts"], json!([]), "no such node");
+    assert!(
+        m[2]["node"].is_u64() && m[2]["parts"].as_array().unwrap().last() == Some(&json!("models"))
+    );
+    assert_eq!(m[3]["node"], Value::Null);
+    assert_eq!(m[3]["parts"].as_array().unwrap().len(), 3);
+    srv.shutdown();
+}

@@ -82,7 +82,7 @@ pub struct Visualization {
 | `flame.v1` | `x y w h` | `FlameGeometry{kind:"flame", origin, row_h, rows, gap, root}` | 根条 | 已展开的实心条，子条在下一带 |
 | `polar.v1` | `a0 a1 r0 r1` | `PolarGeometry{kind:"polar", cx, cy, radius, hole, ring_w, rings, gap, unit}` | 中心圆 | 已展开的实心扇区，子扇区在下一环 |
 
-通用列（`key node parent kind depth cls label size count flags tag tone branch name_len`，对比视图另有 `delta dstat`）和每个字段的含义见 protocol.md 4.1–4.4。`FrameRoot` 是缩放根本身（它不是一行），字段与同名列相同。`flash[].row = −1` 表示缩放根，只在分区布局里出现。
+通用列（`key node parent kind depth cls label size count flags tag tone branch name_len top top_share mid mid_share detail detail_share place place_part`，对比视图另有 `delta dstat`）和每个字段的含义见 protocol.md 4.1–4.4。`FrameRoot` 是缩放根本身（它不是一行），字段与同名列相同。`flash[].row = −1` 表示缩放根，只在分区布局里出现。
 
 ## 5. 分区引擎（`layout/partition.rs`）
 

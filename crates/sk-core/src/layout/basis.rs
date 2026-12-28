@@ -8,6 +8,7 @@ use parking_lot::{Mutex, RwLock};
 use sk_store::{Kind, NodeId, Nodes};
 
 use super::rows::NO_CLASS;
+use crate::classtree::Kinds;
 use crate::filter::classes::{ClassMap, FALLBACK_BASE, FolderClasses, looks_like_stream, resolve};
 
 /// Per-store inputs of the layout engines; reusable across calls and engines.
@@ -17,6 +18,7 @@ pub struct Basis {
     folder: RwLock<Option<Arc<dyn FolderClasses>>>,
     /// (class map, extension count) -> colour class per extension and the size splits
     ext: Mutex<Option<(usize, usize, Arc<ExtClasses>)>>,
+    kinds: Mutex<Option<(u64, usize, Arc<Kinds>)>>,
 }
 
 /// A basis that follows the active class table, without folder classes.
@@ -26,6 +28,7 @@ impl Default for Basis {
             classes: RwLock::new(None),
             folder: RwLock::new(None),
             ext: Mutex::new(None),
+            kinds: Mutex::new(None),
         }
     }
 }
@@ -46,6 +49,8 @@ struct ExtClasses {
 /// The class lookups of one run (taken from a [`Basis`] for one store view).
 pub struct Classes {
     pub map: Arc<ClassMap>,
+    /// the levels below the classes
+    pub kinds: Arc<Kinds>,
     ext: Arc<ExtClasses>,
     /// folder-class column (None: no folder class anywhere)
     col: Option<Arc<Vec<u8>>>,
@@ -59,6 +64,21 @@ impl Basis {
             classes: RwLock::new(Some(classes)),
             folder: RwLock::new(None),
             ext: Mutex::new(None),
+            kinds: Mutex::new(None),
+        }
+    }
+
+    /// The levels below the classes, for the extensions of one store.
+    fn kinds(&self, map: &ClassMap, exts: &[Arc<str>]) -> Arc<Kinds> {
+        let tree = crate::classtree::of(&map.full_table());
+        let mut cache = self.kinds.lock();
+        match &*cache {
+            Some((v, n, k)) if (*v, *n) == (tree.version, exts.len()) => k.clone(),
+            _ => {
+                let k = Arc::new(Kinds::new(tree, exts));
+                *cache = Some((k.tree.version, exts.len(), k.clone()));
+                k
+            }
         }
     }
 
@@ -128,6 +148,7 @@ impl Basis {
             .filter(|c| c.iter().any(|&v| v != 0));
         Classes {
             other: map.other_index() as u8,
+            kinds: self.kinds(&map, &table),
             map,
             ext,
             col,
@@ -166,6 +187,13 @@ impl Classes {
             .get(e as usize)
             .copied()
             .unwrap_or(self.other)
+    }
+
+    /// The detail of the class tree a file is in: below the class it has here.
+    #[inline]
+    pub fn detail_of(&self, nodes: &Nodes, id: NodeId) -> u8 {
+        let base = self.kinds.base_of(nodes, id);
+        self.kinds.tree.detail_at(self.cls_of(nodes, id), base)
     }
 
     /// Colour class of a node: by extension, under the folder classes. A folder has a class only

@@ -1,6 +1,6 @@
-# 类别分级和路径识别库（设计稿）
+# 类别分级和路径识别库
 
-还没动手写。两份取值表已经拿真实的整盘扫描试过（第 5 节），表本身在文末。
+两份取值表拿真实的整盘扫描试过（第 5 节），表本身在文末。写到哪一步见第 6 节。
 
 它和[看成分](composition.md)是一件事的三层：
 
@@ -10,25 +10,25 @@
 
 三层都只说「是什么」，不说安全，更不说能不能删。
 
-## 1. 要先定的事
+## 1. 定下来的事
 
 ### 1.1 项目文件夹里的权重、数据集算不算代码
 
-上下级要对得上，这一条必须先定。
+用**丙**（用户 2026-12-28 定）。三种都留在设置里。
 
 | | 做法 | 结果 |
 |---|---|---|
 | 甲 | 项目文件夹里的一切都算代码（现在这样） | 「代码」里大半是权重、数据和图片，看不出代码有多少 |
 | 乙 | 按文件本身算，只有没有类别的才跟项目走 | 权重归数据，图片归图片；但 `target` 里的 `.dll` 归了「程序」，`node_modules` 里的 `.json` 归了「数据」 |
-| **丙（建议）** | 同乙，另外**生成的和下载的整个归代码**，单独成组：编译产物、依赖包、版本库、开发缓存 | 「数据」里是真的数据，「程序」里是真的程序，手写的代码和生成的东西分得开 |
+| **丙（默认）** | 同乙，另外**生成的和下载的整个归代码**，单独成组：编译产物、依赖包、版本库、开发缓存 | 「数据」里是真的数据，「程序」里是真的程序，手写的代码和生成的东西分得开 |
 
-三种都做，放在一个设置里（`classes.projects = all / files / files_and_output`），换了马上生效，不用重新扫描。默认用哪个等用户定。
+设置项是 `classes.projects`：`all`（甲）、`files`（乙）、`files_and_output`（丙）。换了马上生效，不用重新扫描。
 
-### 1.2 现在算「其他」、其实认得的，收不收
+### 1.2 以前算「其他」、其实认得的，收进来
 
-有 121 个扩展名现在算「其他」，表里都认得，标着**收进来**，每个只归一处。大头是源代码：着色器（`.glsl`、`.hlsl`、`.shader`）、网页（`.html`）、汇编、Fortran、Zig 等，收进「代码」；还有一些归别的大类，比如 `.xisf` 归「数据」、`.fsb` 归「音频」。
+有 121 个扩展名 0.3.8 以前算「其他」，现在都收进各自的大类，表里标着**收进来**，每个只归一处。大头是源代码：着色器（`.glsl`、`.hlsl`、`.shader`）、网页（`.html`）、汇编、Fortran、Zig 等，收进「代码」；还有一些归别的大类，比如 `.xisf` 归「数据」、`.fsb` 归「音频」。
 
-建议收。大类的编号和意思都不变，但「其他」会变小，别的大类会变大一点。不收的话，它们留在「其他」。用户自己改过的类别表不受影响。
+大类的编号和意思都不变，但「其他」会变小，别的大类会变大一点。用户自己改过的类别表不受影响。
 
 ### 1.3 不挪的
 
@@ -38,7 +38,7 @@
 
 ### 2.1 规矩
 
-- 三级：**粗**（现在的 10 类）、**中**（37 个）、**细**（131 个，到语言和格式）。
+- 三级：**粗**（现在的 10 类）、**中**（36 个，每个大类最多 5 个）、**细**（131 个，到语言和格式）。
 - 每个文件只属于**一个**细级，细级只有一个上级。所以每一级加起来都等于上一级，粗细来回切，总数对得上。
 - 大类的编号、名字、意思不变。
 - 取值只增加，不改名，不改意思。
@@ -75,7 +75,7 @@
 
 - **自己加的类是大类**，和内置的 10 个平级。它下面自动有中级和细级：里面的扩展名在表里原来属于哪个细级，就在这个类下面出现同名的一级。比如把 `.blend` 和 `.psd` 放进自己的「工作文件」类，下面就有「三维模型和图纸」和「Photoshop」。表里没有的扩展名归「其余」。
 - **把一个扩展名从一个大类挪到另一个**：它的细级一起过去。`.log` 挪到「文档」，「文档」下面就多一个「日志」，「程序/系统」下面少一个。
-- **给文件夹指定类别**：里面的文件都归那个大类，下面按各自本来的大类分（图片、视频、数据……），和认得的游戏文件夹一样。
+- **给文件夹指定类别**：里面的文件都归那个大类。本来就是这一类的照常分；别的归到「按文件夹归进来的」，下面按各自本来的大类分（图片、视频、数据……）。
 - 第一版不让用户改中级和细级本身，也不让自己加细级：先看有没有人要。
 
 ### 2.5 编号和存储
@@ -88,9 +88,10 @@
 
 ### 2.6 滑块怎样做到随时切
 
-- 画面数据给每一块多带一个「细级编号」，界面拿着整棵树的小表，自己换算到当前那一级并上色。拖动滑块不用问后端。
-- 合并起来的一块（很多小文件画成一块）里面有好几类。它带三个编号：粗、中、细各一个占得最多的。现在的 `cls` 列不动。
-- 汇总只给最细一级的数，上面几级由界面加起来。
+- 画面数据的每一行带三级各一个编号，和它占这一行的百分之几。文件是 100；折叠的文件夹、「N 个小项」给占得最多的那一类。拖动滑块不用问后端。
+- **三级各算各的**：占得最多的细级不一定在占得最多的中级里。滑块停在哪一级，就看哪一级的那一对。
+- 小到没有名字的块也有。没有东西的（可用空间、空文件夹）是 255。
+- 汇总直接给三级各自的文件数和字节数。
 
 ### 2.7 过滤的写法
 
@@ -217,15 +218,23 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 
 ## 4. 协议（只加不改）
 
-| 加在哪里 | 加什么 |
-|---|---|
-| `classes.tree`（新方法） | 整棵树：每个节点的编号、上级、第几级、名字；内部编号和文字编号的对照；版本号 |
-| 画面数据 | 每块的细级编号；合并块另带粗、中两个；树的版本号 |
-| `tree.summary` | 每个大类下最细一级的大小和个数 |
-| `path.marks`（新方法） | 一批路径或节点，各有哪几段认得 |
-| `tree.node` | 这个节点自己的那几段（悬停卡用） |
-| 工具 `describe` | `by_kind`（细级）、`path_marks`（编号、类、认得还是像） |
-| 过滤的词表 | 各级的编号和名字，给补全用 |
+类型在 `crates/sk-protocol/src/class_tree.rs`、`known.rs`。
+
+**编号和名字**：画面和汇总里都是编号，也就是 `classes.tree` 三个列表里的下标。编号跟着树的 `version` 走，版本不同就重新取一次树（改了类别、文件夹的类别、`classes.projects` 或界面语言时会变）。要长期记住的用文字编号：`code`、`code/source`、`code/rust`。
+
+| 在哪里 | 字段 | 说明 |
+|---|---|---|
+| `classes.tree`（新方法，无参数） | `version`；`tops`、`mids`、`details`，每项有 `id`、`name`、`up` | `up` 是上一级列表里的下标。`tops` 的顺序和 `classes.get` 一样，所以画面里原来的 `cls` 就是 `tops` 的下标。只有一个细级的中级，两个的 `id` 相同 |
+| 画面每一行（新列） | `top` `mid` `detail`（各一个字节，255 是没有），`top_share` `mid_share` `detail_share`（百分之几） | 见第 2.6 节 |
+| | `place`（两个字节）、`place_part`（一个字节） | `place` 是画面头 `known` 里的下标加 1，0 是没有；`place_part`：1 是起头那一层，2 是最里一层，一层的地方是 3，中间的是 0 |
+| 画面头 | `class_tree` | 上面那几个编号是哪一版的 |
+| | `known` | 这幅画面里认得的地方 |
+| 画面头的 `root` | `place`、`place_part` | 同一行的意思 |
+| 认得的地方 `KnownPlace` | `id`、`name`、`kind`、`sure`、`note`、`why`、`first`、`last`、`pack` | `name` 是规则写好的话，不是文件夹自己的名字；`kind` 是 12 种之一；`sure` 是 `known` 或 `name_only`；`note` 是补充的话（「4 个游戏」）；`why` 一行一条；`first`、`last` 是起头和最里一层的节点；`pack` 是扩展包的名字 |
+| `path.marks`（新方法） | 参数 `scan_id`、`nodes`、`paths`；返回 `marks`，先节点后路径 | 每条有 `path`、拆好的 `parts`（盘或 `/` 在最前）、`spans`。一段的 `from`、`to` 是 `parts` 的下标，两头都算；`within` 是外面那一段在 `spans` 里的下标 |
+| `tree.node` | `class_at`、`marks` | 悬停卡用：三级各是什么、占几成；路径里认得的几段。比较视图里 `class_at` 是空的 |
+| `tree.summary` | `levels`、`marks` | `levels` 有 `version` 和三个列表，每项是编号、文件数、字节数，从大到小，没有的不列 |
+| `filter.vocab` | `kinds` | 中级和细级的编号和名字，给补全用 |
 
 老界面和老插件看不到新东西，旧字段一个不变。
 
@@ -244,21 +253,20 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 - 每一级加起来等于上一级，程序里逐项核对过。
 - 原型没有做增量更新，也没有看隔壁文件夹；这两样会再花一点时间，正式写的时候重新量。扫描本身不加任何步骤。
 
-## 6. 动手的顺序
+## 6. 写到哪里了
 
-1. 类别树：数据、每项一个字节、三种项目规则、用户的类别怎么跟；测试「每一级加起来相等」「粗细来回切不变」。
-2. 过滤写法和语法文档，写进去再读回来的测试。
-3. 协议、汇总、`describe`。
-4. 路径识别库：格式、内置清单、旁证、一条路径的几段；`pathclass.rs` 改问它；每条规则至少一个「有旁证」和一个「只有名字」的测试。
-5. 看成分改用这两层的表，删掉自带的两张。
-6. 用户和扩展包的规则。
-7. 界面，等样子稿定了再写。
-
-每一步单独提交，都能单独用。
+| | 做什么 | 状态 |
+|---|---|---|
+| 1 | 协议和类型；类别树的数据、编号、用户的类别怎么跟；画面、汇总、节点上的三级 | 有了。分不清的扩展名还没看旁边的文件，依赖包、编译产物这几组还是空的 |
+| 2 | 三种项目规则；看旁边的文件定语言；每项一个字节 | |
+| 3 | 过滤的写法 | |
+| 4 | 路径识别库：格式、内置清单、旁证、一条路径的几段；`pathclass.rs` 改问它 | `path.marks` 现在只拆路径，`spans` 和 `known` 是空的 |
+| 5 | 看成分改用这两层的表，删掉自带的两张 | |
+| 6 | 用户和扩展包的规则 | |
 
 ## 附一：类别树的全部取值
 
-「收进来」的是现在算「其他」、建议收进这个大类的（第 1.2 节）。
+「收进来」的是 0.3.8 以前算「其他」的（第 1.2 节）。`other` 下面的扩展名大类仍然是「其他」。
 
 ### `video` 视频（3 个中级，9 个细级）
 
@@ -292,7 +300,7 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 | `design` 设计稿和矢量图 | `photoshop` Photoshop | psd psb |  |
 |  | `vector` 矢量图 | svg svgz ai eps emf wmf cdr afdesign |  |
 |  | `other-design` 其他设计稿 | xcf kra clip pdn sai afphoto sketch fig xd；**收进来**：indd idml afpub procreate |  |
-| `texture` 贴图和 HDR | `texture` 贴图 | dds ktx ktx2 tga |  |
+| `textures` 贴图和 HDR | `texture` 贴图 | dds ktx ktx2 tga |  |
 |  | `hdr` HDR | exr hdr |  |
 
 ### `audio` 音频（2 个中级，7 个细级）
@@ -304,7 +312,7 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 |  | `lossless` 无损 | flac ape tta wv alp dsf dff |  |
 |  | `wave` 未压缩（WAV、AIFF） | wav w64 rf64 aif aiff aifc au caf |  |
 |  | `other-sound` 其他声音格式 | wma ac3 amr mp2 voc dts mpc gsm ra mka |  |
-| `score` 乐谱、音色和游戏音频 | `score` MIDI、乐谱和音色 | mid midi xm s3m it sf2；**收进来**：nki nkx ncw sfz |  |
+| `scores` 乐谱、音色和游戏音频 | `score` MIDI、乐谱和音色 | mid midi xm s3m it sf2；**收进来**：nki nkx ncw sfz |  |
 |  | `game-audio` 游戏音频包 | wem bnk；**收进来**：fsb fev xwb bank |  |
 
 ### `archive` 压缩包/镜像（3 个中级，8 个细级）
@@ -334,7 +342,7 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 | `script` 脚本 | `shell` Shell | sh；**收进来**：bash zsh fish |  |
 |  | `powershell` PowerShell | ps1；**收进来**：psm1 psd1 |  |
 |  | `batch` 批处理 | bat cmd |  |
-| `log` 日志、转储和设置 | `log` 日志 | log etl evtx；**收进来**：blf xlog |  |
+| `records` 日志、转储和设置 | `log` 日志 | log etl evtx；**收进来**：blf xlog |  |
 |  | `dump` 崩溃转储 | dmp mdmp；**收进来**：hdmp |  |
 |  | `ini` INI 设置 | ini |  |
 
@@ -364,7 +372,7 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 |  | `picture` 图片 |  | 认得的游戏文件夹里：本来算图片的 |
 |  | `sound` 声音 |  | 认得的游戏文件夹里：本来算音频的 |
 
-### `code` 代码/开发（6 个中级，40 个细级）
+### `code` 代码/开发（5 个中级，40 个细级）
 
 | 中级 | 细级 | 扩展名 | 另外怎么认 |
 |---|---|---|---|
@@ -396,15 +404,15 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 |  | `hardware` 硬件描述 | **收进来**：sv svh vhdl vh | `.v`：旁边有 `.sv`、`.vh` |
 |  | `build-script` 构建脚本和接口定义 | cmake；**收进来**：proto sln vcxproj thrift bazel mk |  |
 |  | `other-code` 其他代码 | vb；**收进来**：asm s f90 f95 nim zig sol tcl v | 旁边定不了的 `.m` `.pl` `.fs` `.v` `.cl` |
-| `build` 编译产物 | `native` 目标文件和库 | o lib a；**收进来**：obj rlib rmeta exp | 旁边有 `.mtl`、`.fbx`、`.stl` 的 `.obj` 不算，那是三维模型 |
+| `build` 编译产物和开发缓存 | `native` 目标文件和库 | o lib a；**收进来**：obj rlib rmeta exp | 旁边有 `.mtl`、`.fbx`、`.stl` 的 `.obj` 不算，那是三维模型 |
 |  | `symbols` 调试符号 | pdb；**收进来**：dwo |  |
 |  | `bytecode` 字节码 | pyc pyo class |  |
 |  | `intermediate` 编译中间文件 | ilk idb pch ipch tlog；**收进来**：iobj ipdb gcda gcno tsbuildinfo |  |
 |  | `build-folder` 生成文件夹里的其他文件 |  | 在认得的生成文件夹里（有 `CACHEDIR.TAG` 的 `target`、有 `CMakeCache.txt` 的 `build` 等） |
+|  | `dev-cache` 开发缓存 |  | 在认得的工具缓存里（`.next`、`.mypy_cache`、Unity 工程的 `Library`、Unreal 的 `DerivedDataCache`） |
 | `packages` 依赖包 | `package-file` 包文件 | whl egg gem nupkg；**收进来**：crate |  |
 |  | `installed` 装好的依赖 |  | 在认得的依赖文件夹里（`node_modules`、虚拟环境、`site-packages`） |
 | `vcs` 版本库 | `vcs` 版本库 |  | 在 `.git`、`.hg`、`.svn` 里 |
-| `dev-cache` 开发缓存 | `dev-cache` 开发缓存 |  | 在认得的工具缓存里（`.next`、`.mypy_cache`、Unity 工程的 `Library`、Unreal 的 `DerivedDataCache`） |
 | `in-project` 项目里的其他文件 | `media` 图片、声音和视频 |  | 只在「全算代码」时有 |
 |  | `data` 数据和模型 |  | 只在「全算代码」时有 |
 |  | `rest` 其余的 |  | 只在「全算代码」时有 |
@@ -423,22 +431,22 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 |  | `server` 服务器数据库 | ibd myd myi mdf ldf ndf dbf；**收进来**：frm |  |
 |  | `app-database` 应用数据库 | mdb accdb ldb vscdb realm kdbx；**收进来**：edb |  |
 |  | `sql` SQL | sql |  |
-| `science` 科学数据 | `astronomy` 天文图像 | fits fts fit；**收进来**：xisf ser |  |
+| `scientific` 科学数据 | `astronomy` 天文图像 | fits fts fit；**收进来**：xisf ser |  |
 |  | `science` 其他科学数据 | nc mat；**收进来**：grib grb dta sav rds rdata dcm nii fastq bam vcf las laz shp gpkg mbtiles |  |
 
 ### `other` 其他（4 个中级，10 个细级）
 
 | 中级 | 细级 | 扩展名 | 另外怎么认 |
 |---|---|---|---|
-| `resources` 字体、资源包和创作工程 | `font` 字体 |  | ttf、otf、woff、woff2、ttc |
-|  | `packed` 打包资源（多见于游戏） |  | pak、pck、ucas、utoc、uasset、umap、assets、bundle、unity3d、vpk、bsa、ba2、rpf 等，不在认得的游戏里的 |
-|  | `model3d` 三维模型和图纸 |  | blend、fbx、stl、3mf、step、glb、dwg、dxf、max、mb 等 |
-|  | `project` 剪辑和音乐工程 |  | prproj、aep、drp、als、flp、cpr、logicx、aup3 等 |
-|  | `rom` 游戏镜像 |  | nes、sfc、gba、nds、3ds、nsp、xci、rvz、chd 等 |
-| `config` 设置和标记文本 | `config` 设置和标记文本 |  | xml、yaml、yml、toml、cfg、conf、plist、properties、lock、srt、ass 等 |
-| `temp` 备份和名字像临时的 | `backup` 备份文件 |  | bak、old、vbk、tib、gho、mrimg 等 |
-|  | `temporary` 名字像临时文件的 |  | tmp、temp、crdownload、part、partial、download 等 |
-| `unknown` 认不出的 | `no-extension` 没有扩展名 |  | 没有扩展名 |
+| `resources` 字体、资源包和创作工程 | `font` 字体 | ttf otf woff woff2 ttc fon eot pfb |  |
+|  | `packed` 打包资源（多见于游戏） | pak pck ucas utoc uasset umap ubulk uexp assets ress ab bundle unity3d vpk bsa ba2 esm esp wad gcf rpf forge cpk psarc xnb mca | 不在认得的游戏里的 |
+|  | `model3d` 三维模型和图纸 | blend blend1 fbx stl 3mf step stp iges igs gltf glb usd usda usdc usdz max ma mb c4d ztl zpr dae ply skp dwg dxf f3d sldprt sldasm slddrw ipt iam catpart catproduct 3dm gcode mtl vrm pmx |  |
+|  | `project` 剪辑和音乐工程 | prproj aep aepx drp dra veg kdenlive fcpxml fcpbundle mlt wlmp camproj tscproj als flp cpr logicx ptx ptf rpp band aup aup3 sesx |  |
+|  | `rom` 游戏镜像 | nes sfc smc gba gbc gb nds 3ds cia nsp nsz xci wbfs rvz z64 n64 v64 chd cso pbp gdi wux wua |  |
+| `config` 设置和标记文本 | `config` 设置和标记文本 | xml yaml yml toml cfg conf plist properties srt ass ssa vtt lrc nfo reg lock editorconfig xmp |  |
+| `temp` 备份和名字像临时的 | `backup` 备份文件 | bak old vbk vib vrb tib tibx gho ghs mrimg mrbak bkf hbk |  |
+|  | `temporary` 名字像临时文件的 | tmp temp crdownload part partial download opdownload aria2 !qb !ut swp incomplete |  |
+| `unrecognised` 认不出的 | `no-extension` 没有扩展名 |  | 没有扩展名 |
 |  | `unknown` 认不出扩展名 |  | 不在表里的扩展名 |
 
 ## 附二：路径识别库的第一批清单

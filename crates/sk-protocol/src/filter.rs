@@ -540,10 +540,28 @@ pub struct FilterClassInfo {
     pub color_light: String,
 }
 
+/// A class inside a class, as a filter names it: `:class:code/rust` (docs/filter-syntax.md, 3.7).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FilterKindInfo {
+    /// `code/rust`: the class's id, a slash, and its own
+    pub id: String,
+    pub name: String,
+    /// The class it is in
+    pub class_id: String,
+    /// 2: a middle class, 3: a language or format
+    pub level: u8,
+    /// Other names that mean the same (its name in another language)
+    #[serde(default)]
+    pub aliases: Vec<String>,
+}
+
 /// Everything the parser needs besides the text; served by ``filter.vocab``.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct FilterVocab {
     pub classes: Vec<FilterClassInfo>,
+    /// The classes inside them, in the order of `classes.tree`: the middle classes, then the details
+    #[serde(default)]
+    pub kinds: Vec<FilterKindInfo>,
     #[serde(default)]
     pub unsupported_attrs: Vec<AttrName>,
     #[serde(default)]

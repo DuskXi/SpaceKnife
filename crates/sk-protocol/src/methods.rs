@@ -18,12 +18,14 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::base::{Empty, EmptyResult};
+use crate::class_tree::*;
 use crate::classes::*;
 use crate::compare::*;
 use crate::composition::*;
 use crate::export::*;
 use crate::filter::*;
 use crate::io::*;
+use crate::known::*;
 use crate::machine::*;
 use crate::ops::*;
 use crate::palette::*;
@@ -217,6 +219,8 @@ methods! {
         "What a folder looks like by the names, extensions and sizes of what is in it (never whether it may be deleted).";
     TREE_PURPOSES / TreePurposes = "tree.purposes"(TreePurposesParams) -> TreePurposesResult;
         "A folder's space sorted by what it is for, with the folders in each group.";
+    PATH_MARKS / PathMarksMethod = "path.marks"(PathMarksParams) -> PathMarksResult;
+        "The known places paths lead through (Steam's library, a Docker store): which parts, what it is, and what it was known by.";
     SNAPSHOT_LIST / SnapshotList = "snapshot.list"(Empty) -> SnapshotListResult;
         "Auto-saved snapshots, newest first (W1).";
     SNAPSHOT_SAVE / SnapshotSave = "snapshot.save"(SnapshotSaveParams) -> SnapshotInfo;
@@ -311,6 +315,8 @@ methods! {
         "One block of a compare view with both sizes and its children that changed most (hover card).";
     CLASSES_GET / ClassesGet = "classes.get"(Empty) -> ClassesState;
         "The file class table (W7 文件类别).";
+    CLASSES_TREE / ClassesTree = "classes.tree"(Empty) -> ClassTree;
+        "The file classes in three levels, and what the numbers in frames and summaries stand for.";
     CLASSES_UPDATE / ClassesUpdate = "classes.update"(ClassesUpdateParams) -> ClassesState;
         "Replace the file class table (order = colour precedence); views recolour and filters re-run.";
     CLASSES_RESET / ClassesReset = "classes.reset"(Empty) -> ClassesState;
@@ -466,7 +472,7 @@ mod tests {
     fn names_are_unique() {
         let names: HashSet<_> = METHODS.iter().map(|m| m.name).collect();
         assert_eq!(names.len(), METHODS.len());
-        assert_eq!(METHODS.len(), 122);
+        assert_eq!(METHODS.len(), 124);
         let events: HashSet<_> = EVENTS.iter().map(|e| e.name).collect();
         assert_eq!(events.len(), EVENTS.len());
         assert_eq!(EVENTS.len(), 14);

@@ -122,6 +122,7 @@ token 是这次启动生成的，放在打印出的链接的片段里（`#token=
 | `scan.cancel`、`scan.close` | 停止扫描（保留已扫部分）；关闭并释放内存 |
 | `tree.node`、`tree.children`、`tree.find` | 节点详情与完整路径；按大小或名称排序、分页的子项；按绝对路径查找 |
 | `tree.look`、`tree.purposes` | 文件夹按里面的文件看起来是什么；它的空间按用途分类（[composition.md](composition.md)）。要看时才算，按扫描的版本记住；取值是固定的词，不说能不能删 |
+| `path.marks`、`classes.tree` | 路径里哪几段是认得的地方；类别的三级（[class-tree-and-places.md](class-tree-and-places.md) 第 4 节） |
 | `snapshot.list`、`snapshot.save`、`snapshot.load` | 自动保存的快照列表；保存；以「已完成的扫描」打开快照 |
 | `filter.parse` | 解析过滤式。`syntax` 说明是哪种语法：`skf`（[filter-syntax.md](filter-syntax.md)，不写时）或 `everything`（[filter-syntax-everything.md](filter-syntax-everything.md)）。返回语法着色 token、诊断（UTF-16 区间 + 错误码 + 可用值）、光标处未完成的条件、补全上下文，以及表达式的含义：`skf` 给规范化条件树与规范形式（`normal`），`everything` 给条件块（`chips`） |
 | `filter.vocab` | 过滤用的文件类别表，以及本平台不记录的属性和时间 |
@@ -229,6 +230,10 @@ token 是这次启动生成的，放在打印出的链接的片段里（`#token=
 | `tone` | `<u1` | 修改时间档位（时间配色）：0 一天内 … 4 一年以上或未知 |
 | `branch` | `<u1` | 顶层分支的色板槽位（分支配色）：0 中性，1–8 为槽位，深浅档取 min(depth, 4)。后端按缩放根下第 1 层的 key 记住槽位，子孙沿用祖先的槽位；第 1 层的聚合块、可用空间、未知空间为 0。这一列总是发送 |
 | `name_len` | `<u4` | 本行名称在 `names` blob 中的字节数（0 表示不画文字） |
+| `top` `mid` `detail` | `<u1` | 占得最多的一类，粗、中、细三级各一个：`classes.tree` 对应列表里的下标，255 是没有。文件就是它自己的类别（[class-tree-and-places.md](class-tree-and-places.md) 第 4 节） |
+| `top_share` `mid_share` `detail_share` | `<u1` | 那一类占本行的百分之几（1–100，0 是没有） |
+| `place` | `<u2` | 本行是哪个认得的地方里的文件夹：`FrameInfo.known` 的下标加 1，0 是没有 |
+| `place_part` | `<u1` | 1 起头那一层，2 最里一层（可以同时是），0 中间的 |
 | `delta` | `<i8` | 只在对比视图里有：占用的净变化 |
 | `dstat` | `<u1` | 只在对比视图里有：0 未变 · 1 新增 · 2 已删除 · 3 有变化 · 4 从这里搬走 · 5 搬到了这里 · 6 文件夹或聚合块，里面一半以上的变化只是移动（4–6 从 0.3.8 起，不认识的当 3 处理即可；`compare.node` 的 `status` 仍是 `deleted` / `new`，另有 `moved`） |
 

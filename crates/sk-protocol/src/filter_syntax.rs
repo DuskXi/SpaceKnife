@@ -227,6 +227,7 @@ fn prefix_spellings() -> Vec<String> {
 /// The vocabulary of the built-in classes, no platform limits.
 pub fn default_vocab() -> FilterVocab {
     FilterVocab {
+        kinds: Vec::new(),
         classes: builtin_classes().to_vec(),
         unsupported_attrs: Vec::new(),
         unsupported_ages: Vec::new(),
