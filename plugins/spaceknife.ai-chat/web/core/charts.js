@@ -14,6 +14,7 @@
 import { MARKS } from "./reading.js";
 import { designText, designToModel, sound } from "./design.js";
 import { size, t } from "./i18n.js";
+import { compared, isUnseen, missingSays, unevenly, unevenSays } from "./seen.js";
 import { flat, nameOf as lastOf, onWindows, within } from "./paths.js";
 
 export const CHART = "chart";
@@ -118,8 +119,13 @@ export async function collect(args, { signal } = {}) {
   } else if (kind === "changes") {
     if (!args.older_scan_id) throw new Error("changes needs older_scan_id: open an earlier snapshot of the same folder first (list_snapshots, open_snapshot)");
     const now = await ask("list_children", { path, limit: 500 });
-    const before = await sk.tools.call("list_children", { scan_id: args.older_scan_id, path: now.folder?.path ?? path, limit: 500 }, { signal });
-    c = changes(now, before, scan_id);
+    const older = String(args.older_scan_id);
+    const sides = [{ ask, scan_id }, { ask: (name, a) => sk.tools.call(name, name === "list_scans" ? {} : { ...a, scan_id: older }, { signal }), scan_id: older }];
+    const x = await compared(now, await sides[1].ask("list_children", { path: now.folder?.path ?? path, limit: 500 }), sides);
+    c = changes(x, now.folder?.path ?? "", scan_id);
+    const uneven = await unevenly(sides);
+    if (c && x.unseen.length) c.unseen = x.unseen;
+    if (c && uneven) c.uneven = uneven;
     if (!c) throw new Error("nothing in this folder changed its size between the two scans");
   } else throw new Error(`kind ${JSON.stringify(kind)}: use share, ranking, types, age or changes${MARKS.includes(kind) ? `; ${kind} is a form of design_chart, call that` : ""}`);
   if (!c) throw new Error("There is not enough in it to draw: say it in words.");
@@ -128,20 +134,10 @@ export async function collect(args, { signal } = {}) {
   return c;
 }
 
-function changes(now, before, scan) {
-  const folder = now.folder?.path ?? "";
-  const named = (i) => (onWindows(folder) ? i.name.toLowerCase() : i.name);
-  const was = new Map((before.items ?? []).map((i) => [named(i), i]));
-  const rows = [];
-  for (const i of now.items ?? []) {
-    const old = was.get(named(i));
-    was.delete(named(i));
-    rows.push({ name: i.name, path: i.path, bytes: i.size_on_disk, was: old?.size_on_disk ?? 0 });
-  }
-  for (const i of was.values()) rows.push({ name: i.name, bytes: 0, was: i.size_on_disk });
-  const moved = rows.filter((r) => r.bytes !== r.was).sort((a, b) => Math.abs(b.bytes - b.was) - Math.abs(a.bytes - a.was));
+function changes(x, folder, scan) {
+  const moved = x.rows.filter((r) => r.value).map((r) => ({ name: r.name, ...(!r.gone && { path: r.path }), bytes: r.now, was: r.was })).sort((a, b) => Math.abs(b.bytes - b.was) - Math.abs(a.bytes - a.was));
   if (!moved.length) return null;
-  return { kind: "changes", path: folder, scan, total: now.folder?.size_on_disk ?? sum(rows), was: before.folder?.size_on_disk ?? rows.reduce((n, r) => n + r.was, 0), rows: moved.slice(0, ROWS), ...(moved.length > ROWS && { rest: { count: moved.length - ROWS, bytes: moved.slice(ROWS).reduce((n, r) => n + r.bytes - r.was, 0) } }) };
+  return { kind: "changes", path: folder, scan, total: x.now, was: x.was, rows: moved.slice(0, ROWS), ...(moved.length > ROWS && { rest: { count: moved.length - ROWS, bytes: moved.slice(ROWS).reduce((n, r) => n + r.bytes - r.was, 0) } }) };
 }
 
 // ------------------------------------------------------------------ in words
@@ -192,6 +188,8 @@ export function linesOf(c) {
   return out;
 }
 
+/** What a chart of changes doesn't show, for the user: what one of the scans didn't see; or "". */
+export const unseenOf = (c) => [Array.isArray(c.unseen) && missingSays(c.unseen.filter(isUnseen)), c.uneven && unevenSays(c.uneven)].filter(Boolean).join("");
 /** What the model is told about a chart that is shown. */
 export function toModel(c) {
   if (c.kind === "design") return designToModel(c);
@@ -201,6 +199,7 @@ export function toModel(c) {
     kind: c.kind,
     folder: c.path,
     total: totalOf(c),
+    ...(unseenOf(c) && { left_out: unseenOf(c) }),
     ...(c.count != null && { count: c.count }),
     rows: linesOf(c).map((l) => [l.row?.path ?? l.name, l.value, ...(l.share ? [l.share] : []), ...(l.row?.note ? [l.row.note] : [])]),
   });
@@ -217,7 +216,7 @@ export const placesOf = (c, claimed = false) =>
 
 /** For a conversation that is saved as text. */
 export const chartText = (c) => (c.kind === "design" ? (sound(c) ? designText(c) : `[${t("画图")}]`) : plainText(c));
-const plainText = (c) => [`[${titleOf(c)}] ${totalOf(c)}`, ...linesOf(c).map((l) => `  ${l.value.padStart(9)}  ${l.share.padStart(4)}  ${l.row?.path ?? l.name}`)].join("\n");
+const plainText = (c) => [`[${titleOf(c)}] ${totalOf(c)}`, ...linesOf(c).map((l) => `  ${l.value.padStart(9)}  ${l.share.padStart(4)}  ${l.row?.path ?? l.name}`), ...(unseenOf(c) ? [unseenOf(c)] : [])].join("\n");
 
 /** Whether an answer already has a table of its own: then no chart is drawn beside it unasked. */
 export const hasTable = (text) => text.split("\n").filter((l) => l.length > 2 && /^\s{0,8}\|/.test(l) && l.trimEnd().endsWith("|")).length >= 4;

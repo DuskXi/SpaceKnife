@@ -111,8 +111,13 @@ function* textsOf(answer, at) {
   for (const b of blocks(answer)) yield* block(b);
 }
 
-/** `larger than 1 GB`: a limit that was asked for. What could be freed is never one. */
+/** `files larger than 1 GB`: a limit that was asked for, when it says which things are meant; "junk is over 900 GB" says
+ *  how much there is. What could be freed is never one. */
 const LIMIT = [/(?:超过|大于|小于|不到|至少|不足|高于|低于|over|under|above|below|than|at least|[<>≥≤])\s*$/i, /^\s*(?:以上|以下|or more|or less|and up)/i];
+const MEANT = /^\s*(?:以上|以下|or more|or less|and up)?\s*(?:的|个?文件|files?\b|items?\b|folders?\b)/i;
+/** `files over 1 GB`: the same with the things first. */
+const FIRST = /\b(?:files?|items?|folders?)\s+(?:over|under|above|below|larger than|smaller than)\s*$/i;
+const bounds = (before, after) => FIRST.test(before) || (MEANT.test(after) && (LIMIT[0].test(before) || LIMIT[1].test(after)));
 const FREES = /腾|省|释放|清[掉理出]|删|\b(?:free|save|reclaim|clean|delete)/i;
 
 /** The numbers in an answer that need a mark: `{ said: "est" | "maybe" | "unknown" }`; counts only where they are
@@ -126,7 +131,7 @@ export function doubtful(answer, { given, guessed, maybe = none(), limits = none
       if (near(guessed[n.kind], n)) out[n.said] = "est";
       else if (near(maybe[n.kind], n)) out[n.said] = "maybe";
       else if (near(given[n.kind], n) || (n.kind === "share" && n.value === 100)) continue;
-      else if (near(limits[n.kind], n) && !FREES.test(text) && (LIMIT[0].test(text.slice(0, n.at)) || LIMIT[1].test(text.slice(n.at + n.said.length)))) continue;
+      else if (near(limits[n.kind], n) && !FREES.test(text) && bounds(text.slice(0, n.at), text.slice(n.at + n.said.length))) continue;
       else out[n.said] = "unknown";
     }
   }

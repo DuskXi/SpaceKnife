@@ -10,7 +10,9 @@ import { asker, listed, once } from "./design.js";
 import { count, isEnglish, size, t } from "./i18n.js";
 import { lookFor, isLost } from "./lost.js";
 import { nameOf, samePath, winding, within } from "./paths.js";
-import { cancel, union } from "./union.js";
+import { amountOf, astray, less as lessOf, nameOf as nameOfArea, negative, outside, same as sameArea, scansIn, together, worthOf } from "./region.js";
+import { closed, stateOf, unevenly, unevenSays, unseenError, whyMissing } from "./seen.js";
+import { cancel, touches, union } from "./union.js";
 
 export const CALC = "calc";
 export const calcTool = {
@@ -43,7 +45,7 @@ const PAGES = 5;
 const HOW = 240;
 /** Places that are kept of a sum with the conversation. */
 const TERMS = 40;
-const UNCLEAR = "it can't be told whether something in it is counted twice: say so, or use folders that don't lie in each other";
+const UNCLEAR = "it can't be told whether everything in it is counted once: it may be too much or too little. Say so, or use folders that don't lie in each other";
 /** The end of a path, for a sentence. */
 const short_ = (x) => (/[\\/]/.test(x) ? nameOf(x) : x);
 
@@ -134,11 +136,13 @@ export function parse(text) {
 
 /** A number: `unit` counts what it is made of (`{ b: 1, n: -1 }`: bytes for each file), `share`: written as a
  *  percentage. `data`: something of the scan is in it; `own`: a number of the model's is, or it was multiplied
- *  into something nobody measured; `maybe`: something may be counted twice, which can't be told. `terms`, `minus`:
- *  what it is the sum of and what was taken off (union.js), null when that isn't known. `places`: what it is
+ *  into something nobody measured; `maybe`: something may be in it twice or missing, which can't be told. `area`:
+ *  the places it is made of (region.js), null when a filter is in it that matches more than is listed; `terms`,
+ *  `minus`: what it is the sum of and what was taken off, as it was written, null when that isn't known.
+ *  Every number has everything in it once as it stands: nothing is left to be done later. `places`: what it is
  *  about; `notes`, `said`: what there is to say about it, for the model and for the user. A share has its `part`
  *  and what it is a part `of`, when these are known, and `pct` when it was multiplied by a hundred. */
-const num = (value, unit = {}, more = {}) => ({ value, unit, terms: null, minus: [], own: false, maybe: false, data: false, places: [], notes: [], said: [], ...more });
+const num = (value, unit = {}, more = {}) => ({ value, unit, area: null, terms: null, minus: [], own: false, maybe: false, data: false, places: [], notes: [], said: [], ...more });
 const KIND = { b: "a size", n: "a number of files", d: "a number of days" };
 const kindOf = (u) => {
   const l = Object.entries(u).filter(([, v]) => v);
@@ -159,36 +163,8 @@ const plain = (x) => !Object.values(x.unit).some(Boolean);
 /** Shares, times a hundred or not. */
 const pct = (x) => (x.pct ? x : { ...x, value: x.value * 100, pct: true });
 const unpct = (x) => (x.pct ? { ...x, value: x.value / 100, pct: false } : x);
-/** What a share gives with a share or a number: parts of the same whole are added like sizes, so nothing is in it
- *  twice; the whole itself is written 1 or 100. Of anything else it can't be told. */
-function addShares(a, b, sign) {
-  const all = (x, y) => (x.one && !y.pct) || x.hundred;
-  if (a.share && b.share && a.pct !== b.pct) [a, b] = [pct(a), pct(b)];
-  const s = a.share ? a : b;
-  if (all(a, s) && a.hundred && !s.pct) return addShares({ ...a, value: 1, one: true, hundred: false }, b, sign);
-  if (all(b, s) && b.hundred && !s.pct) return addShares(a, { ...b, value: 1, one: true, hundred: false }, sign);
-  const value = a.value + sign * b.value;
-  const x = num(value, {}, { ...both(a, b, value), share: true, pct: !!s.pct });
-  const [p, q] = [a, b].map((y) => (y.share ? y.part : all(y, s) ? s.of : null));
-  if (p && q && (!a.share || !b.share || sameThings(a.of, b.of))) return { ...x, part: add(p, q, sign), of: s.of };
-  // (a hundred percent less a share is as good as the share)
-  if (sign < 0 && all(a, s)) return x;
-  return a.share && b.share ? { ...x, maybe: x.maybe || sign > 0 } : { ...x, own: true };
-}
 const sameThings = (a, b) => a === b || (!!keysOf(a) && keysOf(a) === keysOf(b));
 
-function add(a, b, sign = 1) {
-  if (a.none) return { ...b, value: -b.value, terms: b.terms && [...b.minus], minus: b.terms ?? [], ...(b.part && { part: null }) };
-  if ((a.share || b.share) && alike(a.unit, b.unit) && [a, b].every((x) => x.share || !x.data)) return addShares(a, b, sign);
-  if (!alike(a.unit, b.unit)) throw new Error(`${kindOf(a.unit)} and ${kindOf(b.unit)} can't be ${sign > 0 ? "added" : "taken from each other"}`);
-  const value = a.value + sign * b.value;
-  const x = num(value, a.unit, both(a, b, value));
-  if (!countable(x)) return x;
-  // (what one of them is made of isn't known: whether the other is in it can't be told)
-  if (!a.terms || !b.terms) return { ...x, maybe: true };
-  const [plus, minus] = sign > 0 ? [b.terms, b.minus] : [b.minus, b.terms];
-  return { ...x, terms: [...a.terms, ...plus], minus: [...a.minus, ...minus] };
-}
 /** `three times a folder` is no size of anything: what is multiplied is an estimate, unless by one. */
 function times(a, b) {
   const unit = {};
@@ -221,7 +197,7 @@ function over(a, b) {
   return { ...x, own: x.own || (plain(b) && !plain(a) && !mean), share, ...(share && countable(a) && { part: a, of: b }) };
 }
 /** The things a sum is made of, as one text. */
-const keysOf = (x) => (x?.terms && !x.minus.length && !x.terms.some((y) => typeof y.id === "symbol") ? x.terms.map((y) => y.id ?? `${y.scan} ${(y.path ?? `${y.under} ${y.query}`).toLowerCase()}`).sort().join("|") : null);
+const keysOf = (x) => (x?.area ? nameOfArea(x.area) : x?.terms && !x.minus.length && !x.terms.some((y) => typeof y.id === "symbol") ? x.terms.map((y) => y.id ?? `${y.scan} ${(y.path ?? `${y.under} ${y.query}`).toLowerCase()}`).sort().join("|") : null);
 
 const whole = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 const short = (n) => (Math.abs(n) >= 100 || Number.isInteger(n) ? whole(n) : String(Number(n.toFixed(Math.abs(n) < 1 ? 3 : 2))));
@@ -269,7 +245,13 @@ const LISTS = ["sum", "total", "avg", "average", "mean", "min", "max", "count", 
 export async function work(formulas, scan_id, { signal, known = new Map(), now = Date.now() / 1000, total = null } = {}) {
   const ask = asker(scan_id, signal, ASKS, total);
   /** Every scan the formulas name. */
-  const others = new Set([scan_id, ...formulas.flatMap((f) => [...String(f?.formula ?? "").matchAll(/['"]\s*([\w-]+)::/g)].map((m) => m[1]))]);
+  const others = new Set([scan_id, ...formulas.flatMap((f) => [...(f?.tree ? textsIn(f.tree).join("\n") : String(f?.formula ?? "")).matchAll(f?.tree ? /^\s*([\w-]+)::/gm : /['"]\s*([\w-]+)::/g)].map((m) => m[1]))]);
+  /** What a scan didn't see is no 0 (seen.js). */
+  const seen = async (scan, item) => {
+    const why = closed(item) ?? (others.size > 1 && !(await stateOf(ask, scan)).done ? "unfinished" : null);
+    if (why) throw unseenError({ why, path: item.path, older: scan !== scan_id });
+    return item;
+  };
   const askIn = (scan) => (name, a) => ask(name, { ...(scan !== scan_id && { scan_id: scan }), ...a });
   const said = new Map();
   const look = async (place, what) => {
@@ -277,14 +259,19 @@ export async function work(formulas, scan_id, { signal, known = new Map(), now =
     const there = async (p) => {
       const about = (x) => askIn(scan)("describe", { path: x, top: 1 });
       try {
-        return await about(p);
+        return await seen(scan, await about(p));
       } catch (e) {
         if (!isLost(e)) throw e;
         // (what is in only one of two scans that are compared isn't lost: it came, or went)
-        for (const x of others) if (x !== scan && (await askIn(x)("describe", { path: p, top: 1 }).then(() => true, (y) => (y?.name === "AbortError" ? Promise.reject(y) : false)))) return { path: p, absent: true, size_on_disk: 0, files: 0 };
+        for (const x of others) {
+          if (x === scan || !(await askIn(x)("describe", { path: p, top: 1 }).then(() => true, (y) => (y?.name === "AbortError" ? Promise.reject(y) : false)))) continue;
+          const why = await whyMissing(askIn(scan), scan, p);
+          if (why) throw unseenError({ why, path: p, older: scan !== scan_id });
+          return { path: p, absent: true, size_on_disk: 0, files: 0 };
+        }
         const f = await lookFor(p, askIn(scan));
         if (!f.path) throw new Error(f.words);
-        return about(f.path);
+        return seen(scan, await about(f.path));
       }
     };
     const about = path ? await there(path) : null;
@@ -307,7 +294,7 @@ export async function work(formulas, scan_id, { signal, known = new Map(), now =
       }
       const own = once(found.filter((x) => !x.from_extension_pack)).map((x) => ({ path: x.path, value: x.size_on_disk ?? 0, scan }));
       const part = c.count > found.length;
-      return num(own.reduce((n, x) => n + x.value, 0), { b: 1 }, { data: true, terms: own, maybe: part, places: [at ?? c.under].filter(Boolean), notes: part ? [`cleanup: only the ${found.length} largest of ${c.count}, so it is more`] : [], said: part ? [t("只算了最大的 {n} 项，实际更多", { n: count(found.length) })] : [] });
+      return num(own.reduce((n, x) => n + x.value, 0), { b: 1 }, { data: true, terms: own, area: amountOf(own), maybe: part, places: [at ?? c.under].filter(Boolean), notes: part ? [`cleanup: only the ${found.length} largest of ${c.count}, so it is more`] : [], said: part ? [t("只算了最大的 {n} 项，实际更多", { n: count(found.length) })] : [] });
     }
     const files = what === "n";
     const unit = files ? { n: 1 } : { b: 1 };
@@ -316,11 +303,12 @@ export async function work(formulas, scan_id, { signal, known = new Map(), now =
       const value = (files ? f.matching_files : f.matching_size_on_disk) ?? 0;
       const under = f.under ?? at;
       const list = listed(f) ? (f.results ?? []).map((x) => ({ path: x.path, value: files ? (x.files ?? 1) : (x.size_on_disk ?? 0) })) : null;
-      return num(value, unit, { data: true, terms: [{ query, under, value, scan, files: list }], places: [under].filter(Boolean), notes: f.matching_files ? [] : [`nothing fits ${JSON.stringify(query)}: masks are for names of files, a folder of that name is '\\name'`] });
+      return num(value, unit, { data: true, terms: [{ query, under, value, scan, files: list, count: f.matching_files ?? 0 }], area: list && amountOf(list.map((x) => ({ ...x, scan }))), places: [under].filter(Boolean), notes: f.matching_files ? [] : [`nothing fits ${JSON.stringify(query)}: masks are for names of files, a folder of that name is '\\name'`] });
     }
-    if (about.absent) return num(0, unit, { data: true, terms: [], places: [at], notes: [`${at} is only in the other scan: it counts as 0 in ${scan}`] });
+    if (about.absent) return num(0, unit, { data: true, terms: [], area: amountOf([]), places: [at], notes: [`${at} is only in the other scan: it counts as 0 in ${scan}`], said: [scan === scan_id ? t("{name} 在这次扫描里没有，按 0 算", { name: nameOf(at) }) : t("{name} 在那次扫描里没有，按 0 算", { name: nameOf(at) })] });
     const value = files ? (about.files ?? 1) : (about.size_on_disk ?? 0);
-    return num(value, unit, { data: true, terms: [{ path: at, value, scan }], places: [at] });
+    const it = [{ path: at, value, scan }];
+    return num(value, unit, { data: true, terms: it, area: amountOf(it), places: [at] });
   };
   const drive = async (text, what) => {
     const { drives = [] } = await ask("list_drives", {});
@@ -329,8 +317,9 @@ export async function work(formulas, scan_id, { signal, known = new Map(), now =
     if (!d) throw new Error(`there is no drive ${JSON.stringify(text)}`);
     const value = { free: d.free, used: d.total - d.free }[what] ?? d.total;
     // (what is used is there like a folder, what is free is in none; a drive is both of them)
-    const [used, free] = [{ path: d.path, value: d.total - d.free, scan: scan_id }, { id: `free ${d.path}`, value: d.free }];
-    return num(value, { b: 1 }, { data: true, terms: what === "free" ? [free] : what === "used" ? [used] : [used, free], places: [d.path] });
+    const [used, free] = [{ path: d.path, drive: true, value: d.total - d.free, scan: scan_id }, { id: `free ${d.path}`, value: d.free }];
+    const it = what === "free" ? [free] : what === "used" ? [used] : [used, free];
+    return num(value, { b: 1 }, { data: true, terms: it, area: amountOf(it), places: [d.path] });
   };
   const one = (text, what) => {
     const key = JSON.stringify([text, what]);
@@ -338,38 +327,117 @@ export async function work(formulas, scan_id, { signal, known = new Map(), now =
     return said.get(key);
   };
 
-  /** A sum with everything in it counted once. */
-  const settle = async (x) => {
-    if (x.share && x.part?.terms && x.part.terms.length + x.part.minus.length > 1 && !x.part.settled) {
-      const part = { ...(await settle({ ...x.part, notes: [], said: [], ofShare: true })), settled: true };
-      return { ...x, value: (part.value / x.of.value) * (x.pct ? 100 : 1), part, maybe: x.maybe || part.maybe, notes: mix(x.notes, part.notes), said: mix(x.said, part.said) };
+  /** What there is to say about a sum: what was in it twice, and what can't be told. */
+  const told = (x, { again = null, more = false, unclear = false, stray = null }) => ({
+    ...x,
+    maybe: x.maybe || unclear,
+    notes: mix(x.notes, [again && `counted once: ${again.inside ? `${again.inside} is inside ${again.of}` : again.both.length > 1 ? `${again.both.join(" and ")} have the same in them` : `${again.both[0]} is in it more than once`}${more ? ", and more like it" : ""}`, stray && `${stray} is not inside what it is taken from`].filter(Boolean)),
+    said: mix(x.said, [again && (again.inside ? t("{a} 在 {b} 里面，只算了一次", { a: short_(again.inside), b: short_(again.of) }) : t("重复的只算了一次"))].filter(Boolean)),
+  });
+  const files = (x) => x.unit.n === 1;
+  const unitsOf = (a, b, sign) => {
+    if (!alike(a.unit, b.unit)) throw new Error(`${kindOf(a.unit)} and ${kindOf(b.unit)} can't be ${sign > 0 ? "added" : "taken from each other"}`);
+  };
+  const shares = (a, b) => (a.share || b.share) && alike(a.unit, b.unit) && [a, b].every((x) => x.share || !x.data);
+
+  const easy = (x) => !x.none && !x.share && countable(x) && !!x.terms && !x.minus.length;
+  /** Several numbers together, whatever is in more than one of them once. */
+  const all_ = async (list) => {
+    const [first, ...others] = list;
+    if (!others.length) return first;
+    if (!list.every((x) => easy(x) && alike(x.unit, first.unit))) {
+      let x = first;
+      for (const y of others) x = await pair(x, y, 1);
+      return x;
     }
-    if (x.share && x.part?.maybe) return { ...x, maybe: true };
-    if (!countable(x) || !x.terms || x.terms.length + x.minus.length < 2) return x;
-    const [plus, minus] = cancel(x.terms, x.minus);
-    const files = x.unit.n === 1;
-    const [a, b] = [await union(plus, askIn, files), await union(minus, askIn, files)];
-    const again = [...a.again, ...b.again];
-    const inside = again.find((y) => y.inside);
-    // (a filter without a folder looks through the whole scan)
-    const at = (y) => y.path ?? y.under;
-    // (with an earlier scan in it, it is about what grew, and nothing is a part of anything)
-    const single = new Set([...a.terms, ...b.terms].map((y) => y.scan).filter((x) => x !== undefined)).size === 1;
-    const stray = single && b.terms.find((y) => at(y) !== undefined && !a.terms.some((z) => at(z) !== undefined && (y.query !== undefined || z.query === undefined) && z.scan === y.scan && (samePath(at(y), at(z)) || within(at(y), at(z)))));
-    const unclear = a.unclear || b.unclear;
-    return {
-      ...x,
-      value: a.value - b.value,
-      terms: a.terms,
-      minus: b.terms,
-      maybe: x.maybe || unclear,
-      notes: mix(x.notes, [again.length && `counted once: ${inside ? `${inside.inside} is inside ${inside.of}` : again[0].both.length > 1 ? `${again[0].both.join(" and ")} have the same in them` : `${again[0].both[0]} is in it more than once`}${again.length > 1 ? ", and more like it" : ""}`, stray && !x.ofShare && `${stray.path ?? `${JSON.stringify(stray.query)} in ${stray.under}`} is not inside what it is taken from`].filter(Boolean)),
-      said: mix(x.said, [again.length && (inside ? t("{a} 在 {b} 里面，只算了一次", { a: short_(inside.inside), b: short_(inside.of) }) : t("重复的只算了一次"))].filter(Boolean)),
-    };
+    const terms = list.flatMap((x) => x.terms);
+    const sum = (value, more) => num(value, first.unit, { ...list.reduce((x, y) => both(x, y, value), first), terms, ...more, minus: [] });
+    if (list.every((x) => x.area)) {
+      const { amount, again, known: sure } = await together(list.map((x) => x.area), askIn);
+      return told(sum(worthOf(amount), { area: amount }), { again, more: again?.more, unclear: !sure });
+    }
+    const u = await union(terms, askIn, files(first));
+    return told(sum(u.value, { area: null }), { again: u.again.find((y) => y.inside) ?? u.again[0], more: u.again.length > 1, unclear: u.unclear });
   };
 
+  /** A number that is all its `terms` together without all its `minus`; null when it came about another way. */
+  const unordered = (x) => {
+    if (!x.area || !x.minus.length) return x;
+    const nodes = (l) => l.flatMap((y) => (y.files ? y.files.map((f) => ({ ...f, scan: y.scan })) : [y]));
+    const of = [[x.terms, x.minus], cancel(x.terms, x.minus)].find(([terms, minus]) => sameArea(x.area, lessOf(nodes(terms), nodes(minus))));
+    return of ? { ...x, terms: of[0], minus: of[1] } : null;
+  };
+  /** Two numbers, one after the other: `a + b`, or `a - b` with `sign` -1. */
+  const pair = async (a, b, sign, quiet = false) => {
+    if (a.none) return { ...b, value: -b.value, terms: b.terms && b.minus, minus: b.terms ?? [], area: b.area && negative(b.area), ...(b.part && { part: null }) };
+    if (shares(a, b)) return addShares(a, b, sign);
+    unitsOf(a, b, sign);
+    const value = a.value + sign * b.value;
+    const x = num(value, a.unit, both(a, b, value));
+    if (!countable(x)) return x;
+    if (sign > 0 && a.terms && b.terms && !a.minus.length && !b.minus.length) return all_([a, b]);
+    // (what one of them is made of isn't known: whether the other is in it can't be told)
+    if (!a.terms || !b.terms) return { ...x, maybe: true };
+    const parts = () => {
+      const [plus, minus] = sign > 0 ? [b.terms, b.minus] : [b.minus, b.terms];
+      return { plus, minus, made: { terms: [...a.terms, ...plus], minus: [...a.minus, ...minus] } };
+    };
+    if (a.area && b.area) {
+      const { amount, again, known: sure } = await together([a.area, sign > 0 ? b.area : negative(b.area)], askIn);
+      // (with an earlier scan in it, it is about what grew, and nothing is a part of anything)
+      const stray = !quiet && scansIn(amount) < 2 ? astray(amount)?.path : null;
+      return told({ ...x, value: worthOf(amount), area: amount, ...parts().made }, { again, more: again?.more, unclear: !sure, stray });
+    }
+    // (from here on it goes by what was added and what was taken away, whatever came first: with something put back into
+    // a place that was taken away, that isn't the same)
+    if (!(a = unordered(a)) || !(b = unordered(b))) return { ...x, maybe: true, terms: null, minus: [], area: null };
+    const { plus, minus, made } = parts();
+    // Filters that match more than is listed: the program is asked what they come to together.
+    if (sign > 0 && !a.terms.length && !b.minus.length) return pair(b, { ...a, value: -a.value, terms: a.minus, minus: [], area: a.area && negative(a.area) }, -1, quiet);
+    if (sign < 0 && !b.minus.length) {
+      const [p, m] = [await union(a.terms, askIn, files(a)), await union(made.minus, askIn, files(a))];
+      const at = (y) => y.path ?? y.under;
+      const stray = quiet || new Set([...made.terms, ...made.minus].map((y) => y.scan).filter((y) => y !== undefined)).size > 1 ? null : b.terms.find((y) => at(y) !== undefined && !a.terms.some((z) => at(z) !== undefined && (y.query !== undefined || z.query === undefined) && (samePath(at(y), at(z)) || within(at(y), at(z)))));
+      const again = [...p.again, ...m.again];
+      return told({ ...x, value: p.value - m.value, ...made }, { again: again.find((y) => y.inside) ?? again[0], more: again.length > 1, unclear: p.unclear || m.unclear, stray: stray && (stray.path ?? `${JSON.stringify(stray.query)} in ${stray.under}`) });
+    }
+    // (what was taken off and is put back, by the same name)
+    const [back, off, put] = cancel(plus, a.minus);
+    const [kept, taken, lost] = sign > 0 ? cancel(a.terms, minus) : [a.terms, minus, []];
+    // (only what has nothing in common with the rest cancels out)
+    if (touches(put, [...back, ...off, ...taken, ...lost]) || touches(lost, [...kept, ...back, ...off, ...taken])) return { ...x, maybe: true, terms: null, minus: [] };
+    if (!off.length && !taken.length && !lost.length) {
+      const u = await union([...kept, ...back], askIn, files(a));
+      return told({ ...x, value: u.value, terms: [...kept, ...back], minus: [] }, { again: u.again.find((y) => y.inside) ?? u.again[0], more: u.again.length > 1, unclear: u.unclear });
+    }
+    const unclear = touches([...kept, ...off], [...back, ...taken]);
+    return told({ ...x, ...(unclear ? { terms: null, minus: [] } : { terms: [...kept, ...lost, ...back], minus: [...off, ...taken, ...lost] }) }, { unclear });
+  };
+
+  /** What a share gives with a share or a number: parts of the same whole are added like sizes, so nothing is in it
+   *  twice; the whole itself is written 1 or 100. Of anything else it can't be told. */
+  const addShares = async (a, b, sign) => {
+    const whole = (x, y) => (x.one && !y.pct) || x.hundred;
+    if (a.share && b.share && a.pct !== b.pct) [a, b] = [pct(a), pct(b)];
+    const s = a.share ? a : b;
+    if (whole(a, s) && a.hundred && !s.pct) return addShares({ ...a, value: 1, one: true, hundred: false }, b, sign);
+    if (whole(b, s) && b.hundred && !s.pct) return addShares(a, { ...b, value: 1, one: true, hundred: false }, sign);
+    const value = a.value + sign * b.value;
+    const x = num(value, {}, { ...both(a, b, value), share: true, pct: !!s.pct });
+    const [p, q] = [a, b].map((y) => (y.share ? y.part : whole(y, s) ? s.of : null));
+    if (p && q && (!a.share || !b.share || sameThings(a.of, b.of))) {
+      const part = await pair({ ...p, notes: [], said: [] }, { ...q, notes: [], said: [] }, sign, true);
+      return { ...x, value: (part.value / s.of.value) * (s.pct ? 100 : 1), part, of: s.of, maybe: x.maybe || part.maybe, notes: mix(x.notes, part.notes), said: mix(x.said, part.said) };
+    }
+    // (a hundred percent less a share is as good as the share)
+    if (sign < 0 && whole(a, s)) return x;
+    return a.share && b.share ? { ...x, maybe: x.maybe || sign > 0 } : { ...x, own: true };
+  };
+  /** The operands of a row of pluses: they are put together at once. */
+  const plusses = (node) => (node.do === "+" ? [...plusses(node.a), ...plusses(node.b)] : [node]);
+
   const run = async (node, scope) => {
-    if (node.number !== undefined) return num(node.number, node.bytes ? { b: 1 } : {}, { own: !node.none && (!!node.bytes || !NOTHING_SAID.includes(node.number)), none: node.none, one: node.number === 1 && !node.bytes, hundred: node.number === 100 && !node.bytes, ...(node.bytes && { terms: [{ id: Symbol("own"), value: node.number }] }) });
+    if (node.number !== undefined) return num(node.number, node.bytes ? { b: 1 } : {}, { own: !node.none && (!!node.bytes || !NOTHING_SAID.includes(node.number)), none: node.none, one: node.number === 1 && !node.bytes, hundred: node.number === 100 && !node.bytes, ...(node.bytes && ownBytes(node.number)) });
     // (a place by itself in a sum can only mean how large it is)
     if (node.text !== undefined) return one(node.text, "b");
     if (node.word !== undefined) {
@@ -377,11 +445,20 @@ export async function work(formulas, scan_id, { signal, known = new Map(), now =
       if (!x) throw new Error(`there is no earlier result called ${JSON.stringify(node.word)}`);
       return x;
     }
+    // (places that were asked for already: `steps`)
+    if (node.here) return num(node.here.reduce((n, x) => n + x.value, 0), { [node.unit]: 1 }, { data: true, terms: node.here, area: amountOf(node.here), places: node.here.map((x) => x.path) });
     if (node.do) {
+      if (node.do === "+") {
+        const is = new Map();
+        for (const x of plusses(node)) is.set(x, await run(x, scope));
+        const list = [...is.values()];
+        if (list.every(easy)) return all_(list);
+        // (with something taken off in between, the order counts)
+        const fold = async (x) => is.get(x) ?? pair(await fold(x.a), await fold(x.b), 1);
+        return fold(node);
+      }
       const [a, b] = [await run(node.a, scope), await run(node.b, scope)];
-      if (node.do === "+" || node.do === "-") return add(a, b, node.do === "+" ? 1 : -1);
-      const [x, y] = [await settle(a), await settle(b)];
-      return node.do === "*" ? times(x, y) : over(x, y);
+      return node.do === "-" ? pair(a, b, -1) : node.do === "*" ? times(a, b) : over(a, b);
     }
     const unit = Object.hasOwn(BY_PLACE, node.call) ? BY_PLACE[node.call] : null;
     if (unit && !(node.call === "total" && node.args.some((a) => a.text === undefined))) {
@@ -390,25 +467,26 @@ export async function work(formulas, scan_id, { signal, known = new Map(), now =
       const what = { cleanup: "cleanup", days: "days", age: "days", free: "free", capacity: "capacity", used: "used" }[node.call] ?? unit;
       const all = await Promise.all(node.args.map((a) => one(a.text, what)));
       if (["days", "free", "capacity", "used"].includes(what) && all.length > 1) throw new Error(`${node.call} takes one path`);
-      return all.reduce((a, b) => add(a, b));
+      return all_(all);
     }
     if (!LISTS.includes(node.call)) throw new Error(`there is no ${node.call}(…): size, files, cleanup, days, free, capacity, sum, avg, min, max, count, share, growth`);
     // (texts in a list are the sizes of what they point to)
-    const all = await Promise.all(node.args.map(async (a) => (a.text !== undefined ? one(a.text, "b") : settle(await run(a, scope)))));
+    const all = await Promise.all(node.args.map(async (a) => (a.text !== undefined ? one(a.text, "b") : run(a, scope))));
     if (!all.length) throw new Error(`${node.call} needs something to work on`);
     const [a, b] = all;
     if (["share", "percent", "growth", "diff", "difference"].includes(node.call)) {
       if (all.length !== 2) throw new Error(`${node.call} takes two: ${node.call === "growth" ? "new, old" : node.call.startsWith("diff") ? "one, the other" : "part, whole"}`);
       if (!alike(a.unit, b.unit)) throw new Error(`${node.call}: ${kindOf(a.unit)} and ${kindOf(b.unit)} are different things`);
-      if (node.call.startsWith("diff")) return add(a, b, -1);
+      if (node.call.startsWith("diff")) return pair(a, b, -1);
       if (!b.value) throw new Error(`${node.call}: the ${node.call === "growth" ? "old one" : "whole"} is 0`);
       const value = node.call === "growth" ? (a.value - b.value) / b.value : a.value / b.value;
       const sizes = countable(a) && countable(b);
-      const x = num(value, {}, { ...both(a, b, value), share: true, ...(sizes && { part: node.call === "growth" ? add(a, b, -1) : a, of: b }) });
+      const x = num(value, {}, { ...both(a, b, value), share: true, ...(sizes && { part: node.call === "growth" ? await pair({ ...a, notes: [], said: [] }, { ...b, notes: [], said: [] }, -1, true) : a, of: b }) });
       // (a part that isn't in the whole is none)
-      const inB = (y) => b.terms.some((z) => z.scan === y.scan && (samePath(y.path, z.path) || within(y.path, z.path)));
-      const out = node.call !== "growth" && a.terms && b.terms ? a.terms.find((y) => y.path !== undefined && b.terms.every((z) => z.path !== undefined) && !inB(y)) : null;
-      return out ? { ...x, notes: mix(x.notes, [`${out.path} is not inside ${b.terms.map((z) => z.path).slice(0, 2).join(", ")}: this compares two things, it is no part`]) } : x;
+      const [one_, two] = [a, b].map((y) => (y.terms?.length === 1 && !y.minus.length ? y.terms[0].path : null));
+      if (node.call === "growth") return one_ && two && !samePath(one_, two) ? { ...x, notes: mix(x.notes, [`${one_} and ${two} are two different places: this says how much larger one is, not that anything grew`]), said: mix(x.said, [t("比的是两个不同的地方，不是长了多少")]) } : x;
+      const out = a.area && b.area ? outside(a.area, b.area) : null;
+      return out ? { ...x, notes: mix(x.notes, [`${out} is not inside ${b.places.slice(0, 2).join(", ")}: this compares two things, it is no part`]) } : x;
     }
     if (node.call === "count") {
       // (how many different things of the scan; numbers are none)
@@ -418,7 +496,7 @@ export async function work(formulas, scan_id, { signal, known = new Map(), now =
       return num(value, {}, { data: true, places: all.reduce((l, x) => mix(l, x.places, 100), []), counted: [...new Set(all.flatMap((x) => (keysOf(x) ?? "").split("|")))].sort().join("|") });
     }
     if (all.some((x) => !alike(x.unit, a.unit))) throw new Error(`${node.call}: ${kindOf(a.unit)} and ${kindOf(all.find((x) => !alike(x.unit, a.unit)).unit)} can't go together`);
-    if (["sum", "total"].includes(node.call)) return all.reduce((x, y) => add(x, y));
+    if (["sum", "total"].includes(node.call)) return all_(all);
     if (all.every((x) => x.share) && all.some((x) => x.pct)) all.splice(0, all.length, ...all.map(pct));
     const values = all.map((x) => x.value);
     const value = node.call === "min" ? Math.min(...values) : node.call === "max" ? Math.max(...values) : values.reduce((n, v) => n + v, 0) / values.length;
@@ -436,16 +514,23 @@ export async function work(formulas, scan_id, { signal, known = new Map(), now =
     signal?.throwIfAborted();
     const name = String(f?.name ?? "").trim() || `result ${i + 1}`;
     try {
-      const tree = parse(f?.formula);
-      const done = await settle(await run(tree, scope));
+      const tree = f?.tree ?? parse(f?.formula);
+      const done = await run(tree, scope);
       if (!Number.isFinite(done.value)) throw new Error("this has no result");
       const earlier = (word) => scope.get(word) ?? known.get(word);
-      const x = { ...done, how: inWords(tree, true, earlier, when).slice(0, HOW), refs: refsIn(tree, earlier) };
+      const x = { ...done, ...(!f?.tree && { how: inWords(tree, true, earlier, when).slice(0, HOW), refs: refsIn(tree, earlier) }) };
       // (whatever made it unclear: it never goes out as if it were measured)
       if (x.own) x.maybe = false; // (an estimate anyway, and called one)
+      // (what one of two scans couldn't read looks like a change)
+      const two = several && x.terms ? [...new Set([...x.terms, ...x.minus].map((y) => y.scan).filter((y) => y !== undefined && y !== scan_id))] : [];
+      const uneven = two.length === 1 ? await unevenly([{ ask, scan_id }, { ask, scan_id: two[0] }]) : null;
+      if (uneven) {
+        x.notes = mix(x.notes, [`the two scans couldn't read the same folders (${uneven.was} then, ${uneven.now} now): some of the change may be only that`]);
+        x.said = mix(x.said, [unevenSays(uneven)]);
+      }
       if (x.maybe) {
         x.notes = mix([UNCLEAR], x.notes);
-        x.said = mix(x.said, [t("可能有重复算的，说不清")]);
+        x.said = mix(x.said, [t("可能多算或少算，说不清")]);
       }
       scope.set(name, x);
       known.set(name, x);
@@ -453,7 +538,7 @@ export async function work(formulas, scan_id, { signal, known = new Map(), now =
       out.push({ name, formula: f.formula, x: unpct(x), ...(x.pct && { pct: true }), notes: x.notes });
     } catch (e) {
       if (e?.name === "AbortError" || e?.gone) throw e;
-      out.push({ name, formula: f?.formula, error: e.message, notes: [] });
+      out.push({ name, formula: f?.formula, error: e.message, ...(e.unseen && { unseen: e.unseen }), notes: [] });
     }
   }
   return out;
@@ -484,7 +569,7 @@ export async function calculate(args, { signal, known, now, total } = {}) {
   });
   const flags = (x) => ({ ...(x.share && { share: true }), ...(x.data && { data: true }), ...(x.own && { own: true }), ...(x.maybe && { maybe: true }), ...(x.said.length && { said: x.said }) });
   // (a filter's files aren't kept: it can be asked for again)
-  const terms = (l) => l.map(({ path, query, under, id, value, scan }) => (path !== undefined ? { path, value, scan } : query !== undefined ? { query, under, value, scan } : { id: typeof id === "string" ? id : "", value }));
+  const terms = (l) => l.map(({ path, query, under, id, value, scan, drive }) => (path !== undefined ? { path, value, scan, ...(drive && { drive }) } : query !== undefined ? { query, under, value, scan } : { id: typeof id === "string" ? id : "", value }));
   const calc = all.filter((r) => r.x).map(({ name, x, pct }) => ({ name, value: x.value, unit: x.unit, how: x.how, places: x.places.slice(0, 20), ...flags(x), ...(pct && { pct }), ...(x.terms && x.terms.length + x.minus.length <= TERMS && { terms: terms(x.terms), minus: terms(x.minus) }) }));
   return { ok: all.some((r) => r.x), text, calc };
 }
@@ -496,7 +581,12 @@ export function earlier(messages) {
   const terms = (l) => (Array.isArray(l) ? l.map((x) => (x.id === "" ? { ...x, id: Symbol("own") } : x)) : null);
   const take = ({ name, value, unit, ...more }) => {
     if (!Number.isFinite(value) || !unit || typeof unit !== "object") return;
-    out.set(String(name), num(more.pct ? value * 100 : value, unit, { ...more, terms: terms(more.terms), minus: terms(more.minus) ?? [] }));
+    const [plus, minus] = [terms(more.terms), terms(more.minus) ?? []];
+    // (what it was made of, unless that comes to something else: then it isn't known any more)
+    const places = plus && [...plus, ...minus].every((x) => x.query === undefined);
+    const area = places ? lessOf(plus, minus) : null;
+    const same = !area || Math.abs(worthOf(area) - value) < 1;
+    out.set(String(name), num(more.pct ? value * 100 : value, unit, { ...more, area: same ? area : null, terms: same ? plus : null, minus: same ? minus : [] }));
   };
   for (const m of messages) {
     if (Array.isArray(m.calc)) m.calc.forEach(take);
@@ -504,6 +594,31 @@ export function earlier(messages) {
     for (const p of m.chart?.panels ?? []) for (const r of p.rows ?? []) if (r.made !== undefined) take({ name: r.name, value: r.value, unit: p.measure === "files" ? { n: 1 } : { b: 1 }, data: true, own: !!r.est, maybe: !!r.maybe, how: r.made, terms: null });
   }
   return out;
+}
+
+/** All that stands in quotes in a formula. */
+const textsIn = (node) => (node.text !== undefined ? [node.text] : [node.a, node.b, ...(node.args ?? [])].filter(Boolean).flatMap(textsIn));
+
+/**
+ * An amount and what happens to it, one step after the other: each takes or gives only what the steps before it didn't.
+ * @param list `{ tree, less }`, the first where it starts: `tree` as `parse` gives it, or `{ here: [{ path, value, scan }],
+ *   unit }`, places whose size is known; `less`: it is taken away
+ * @returns the amount after each, as `num` gives it. Fails with the reason when one can't be worked out
+ */
+export async function steps(list, scan_id, o = {}) {
+  const at = (i) => `\u0000${i}`;
+  const all = await work(list.map(({ tree, less }, i) => ({ name: at(i), tree: i ? { do: less ? "-" : "+", a: { word: at(i - 1) }, b: tree } : tree })), scan_id, { ...o, known: new Map(o.known) });
+  const bad = all.findIndex((r) => r.error);
+  if (bad >= 0) throw Object.assign(new Error(all[bad].error), { step: bad, unseen: all[bad].unseen });
+  return all.map((r) => r.x);
+}
+/** The places a number was worked out from, the largest first: `[{ path, value }]`, of the scan `scan_id`; null where it
+ *  is only known which, not how large. `more`: how many files aren't listed; `two`: there is another scan in it. */
+export function madeFrom(x, scan_id) {
+  const all = [...(x.terms ?? []), ...x.minus].flatMap((y) => (y.files ? y.files.map((f) => ({ ...f, scan: y.scan })) : y.path !== undefined && !y.drive ? [y] : []));
+  const mine = new Map(all.filter((y) => y.scan === scan_id).map((y) => [y.path, { path: y.path, value: y.value }]));
+  const more = [...(x.terms ?? []), ...x.minus].reduce((n, y) => n + (y.query !== undefined && !y.files && y.scan === scan_id ? (y.count ?? 1) : 0), 0);
+  return { more, places: x.terms ? [...mine.values()].sort((a, b) => b.value - a.value) : null, two: new Set([...(x.terms ?? []), ...x.minus].map((y) => y.scan).filter((y) => y !== undefined)).size > 1 };
 }
 
 /** How many numbers of the scan, or of the model's, a formula is made of. */
@@ -517,6 +632,29 @@ async function daysOf(ask, signal) {
   const say = (d, more) => new Intl.DateTimeFormat(isEnglish() ? "en" : "zh-CN", { month: isEnglish() ? "short" : "long", day: "numeric", ...more }).format(d);
   return new Map(at.map(([id, d]) => [id, at.filter(([, x]) => say(x) === say(d)).length > 1 ? say(d, { hour: "2-digit", minute: "2-digit", hour12: false }) : say(d)]));
 }
+
+/** A size the model wrote itself is a thing of its own, the same as nothing else. */
+const ownBytes = (value) => {
+  const it = [{ id: Symbol("own"), value }];
+  return { terms: it, area: amountOf(it) };
+};
+
+/** What a function gives, as a person would say it. */
+const CALLED = {
+  free: (a) => t("{a} 的剩余空间", { a }),
+  used: (a) => t("{a} 的已用空间", { a }),
+  capacity: (a) => t("{a} 的总容量", { a }),
+  cleanup: (a, _, all) => t("{all} 里能清理的", { all }),
+  files: (a, _, all) => t("{all} 的文件个数", { all }),
+  days: (a) => t("{a} 有几天没改", { a }),
+  share: (a, b) => t("{a} 占 {b} 的比例", { a, b }),
+  growth: (a, b) => t("{a} 比 {b} 多了几成", { a, b }),
+  avg: (a, _, all) => t("{all} 的平均", { all }),
+  min: (a, _, all) => t("{all} 里最小的", { all }),
+  max: (a, _, all) => t("{all} 里最大的", { all }),
+  count: (a, _, all) => t("{all} 一共几项", { all }),
+};
+for (const [other, is] of Object.entries({ age: "days", percent: "share", average: "avg", mean: "avg" })) CALLED[other] = CALLED[is];
 
 /** A formula in words for a chart: names for paths; an earlier result stands there as what it was made of.
  *  `earlier(word)` gives that. */
@@ -544,5 +682,5 @@ export function inWords(tree, top = true, earlier = () => null, when = null) {
     return top ? x : `(${x})`;
   }
   const args = tree.args.map((a) => words(a, true));
-  return ["size", "bytes", "sum", "total"].includes(tree.call) ? (args.length > 1 && !top ? `(${args.join(" + ")})` : args.join(" + ")) : `${tree.call}(${args.join(", ")})`;
+  return ["size", "bytes", "sum", "total"].includes(tree.call) ? (args.length > 1 && !top ? `(${args.join(" + ")})` : args.join(" + ")) : (CALLED[tree.call]?.(args[0] ?? "", args[1] ?? "", args.join(t("、"))) ?? `${tree.call}(${args.join(", ")})`);
 }

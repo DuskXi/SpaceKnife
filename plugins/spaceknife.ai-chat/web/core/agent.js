@@ -479,7 +479,11 @@ async function carryOut(call, { tools, asked, declined, room, ratio, signal, pic
     if (call.name === SHOW) {
       const n = asked.get("times shown") ?? 0;
       if (n >= VIEWS_PER_ANSWER) return no("You changed the view often enough for one answer. Leave it as it is and say the rest in words.");
-      const said = await calmly({ ...call, args: spoken(call.args) }, signal);
+      // (also when the user was busy: each leaves a button. What the program refused for another reason doesn't count)
+      const said = await calmly({ ...call, args: spoken(call.args) }, signal).catch((e) => {
+        if (e?.code === "NOT_NOW") asked.set("times shown", n + 1);
+        throw e;
+      });
       asked.set("times shown", n + 1);
       return { ok: true, text: JSON.stringify(heard(said, call.args, view)) };
     }

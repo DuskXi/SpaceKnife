@@ -43,8 +43,9 @@ export function instead(old, args, messages, open) {
     return inside.every((p) => mine.some((x) => samePath(p, x) || within(p, x)));
   };
   const fit = open.filter(same);
-  const where = (s) => (s.roots ?? []).join(", ");
+  // (names of folders and drives are other people's words)
+  const where = (s) => (s.roots ?? []).map((r) => JSON.stringify(r)).join(", ");
   if (fit.length === 1) return { now: fit[0].scan_id, words: `scan ${old} is closed; this is from ${fit[0].scan_id}, the open scan of ${where(fit[0])}. Use that scan_id from now on` };
   const list = open.slice(0, 8).map((s) => ({ scan_id: s.scan_id, roots: s.roots }));
-  return { now: null, words: `The scan ${old}${roots ? ` of ${roots.join(", ")}` : ""} is closed: SpaceKnife was started again since, or the user closed it. No call with that scan_id will work.`, open: list };
+  return { now: null, words: `The scan ${old}${roots ? ` of ${roots.map((r) => JSON.stringify(r)).join(", ")}` : ""} is closed: SpaceKnife was started again since, or the user closed it. No call with that scan_id will work.`, open: list };
 }

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import * as disk from "./disk.mjs";
+import { D as ROOT, FILTERS, filesDisk, minus, plus, randomly, worth } from "./files.mjs";
 
 const core = (f) => import(new URL(`../../../plugins/spaceknife.ai-chat/web/core/${f}`, import.meta.url));
 const { calculate, inWords, parse, pointsTo, work, written } = await core("calc.js");
@@ -100,7 +101,8 @@ test("一个装着另一个：只算一次，说明白；比的不是一部分�
   for (const f of [`size('${D}\\runs') - size('s0::${D}\\runs')`, `(size('${D}') - size('${D}\\runs')) - (size('s0::${D}') - size('s0::${D}\\runs'))`]) assert.deepEqual((await one(f)).notes, [], f);
   use();
   // 过滤式没写在哪找，找的是整个扫描
-  assert.match((await one(`size('${D}\\runs') - size('*.ckpt')`)).notes[0], /"\*\.ckpt" in .* is not inside what it is taken from/);
+  assert.match((await one(`size('${D}\\runs') - size('*.safetensors')`)).notes[0], /model\.safetensors is not inside what it is taken from/);
+  assert.deepEqual((await one(`size('${D}\\runs') - size('*.ckpt')`)).notes, []); // （检查点真的都在里面）
   for (const f of [`size('${D}\\runs') - size('*.ckpt in ${D}\\runs')`, `size('${D}') - size('*.ckpt')`, "size('*.ckpt') - size('*.ckpt;>1gb')"]) assert.deepEqual((await one(f)).notes, [], f);
   assert.deepEqual((await one(`size('${D}\\envs', '${D}\\runs')`)).notes, []);
   // 前面算过的再加，也认得出
@@ -147,7 +149,7 @@ test("过滤式列不全时：再问一次就算得准的，去掉重复；怎�
   // 三个都有重叠：两两去掉会去多了，不当成准的
   const three = (await one("size('*.iso') + size('>1000mb') + size('step-2*;>500mb')")).x;
   assert.equal(three.maybe, true);
-  assert.deepEqual(three.said, ["重复的只算了一次", "可能有重复算的，说不清"]);
+  assert.deepEqual(three.said, ["重复的只算了一次", "可能多算或少算，说不清"]);
   use();
 });
 
@@ -157,9 +159,7 @@ test("过滤式一个都没对上：说出来，文件夹的名字该怎么写",
 });
 
 test("随机的盘、随机的几处和过滤式加在一起：和一个一个数的一样，不然就说说不清", async () => {
-  let seed = 7;
-  const rand = (n) => ((seed = (seed * 1103515245 + 12345) % 2 ** 31), Math.floor((seed / 2 ** 31) * n));
-  const pick = (l) => l[rand(l.length)];
+  const { rand, pick } = randomly(7);
   const DIRS = ["", "a", "a\\b", "a\\b\\c", "d", "d\\e"];
   let [exact, unclear] = [0, 0];
   for (let round = 0; round < 60; round++) {
@@ -249,8 +249,8 @@ test("占比也一样：同一个整体的几部分去掉重复再加；一减�
   assert.match(await is(`share(${e}, ${w}) + share(${r}, ${e})`, a + b / a, "maybe"), /can't be told whether/);
   // 说不清的，不管怎么来的，模型和用户都看得到一句话
   const mean = await calculate({ scan_id: "s1", formulas: [`x = avg(${e}) + ${e}`] });
-  assert.match(mean.text, /it can't be told whether something in it is counted twice/);
-  assert.deepEqual([mean.calc[0].maybe, mean.calc[0].said], [true, ["可能有重复算的，说不清"]]);
+  assert.match(mean.text, /it can't be told whether everything in it is counted once/);
+  assert.deepEqual([mean.calc[0].maybe, mean.calc[0].said], [true, ["可能多算或少算，说不清"]]);
 });
 
 test("下一轮再用上一轮的结果：手写的两个数不当成同一处，占比还是占比", async () => {
@@ -340,4 +340,48 @@ test("正文里的数：查到过、算过的不动，估的标出来，对不�
   const named = sourcesOf([tool(JSON.stringify({ folder: { path: "D:\\99 GB", size_on_disk_text: "3.0 GB" }, items: [{ name: "88%.txt", path: "D:\\77.7 GB.iso", size_on_disk_text: "1.0 GB", what: "占 66 GB 的缓存" }], stands_out: ["one file, '55 GB.iso', is 91% of it (2.7 GB)"] }))]);
   assert.deepEqual(doubtful("99 GB、88%、77.7 GB、66 GB、55 GB；3 GB、1.0 GB、91%、2.7 GB", named), { "99 GB": "unknown", "88%": "unknown", "77.7 GB": "unknown", "66 GB": "unknown", "55 GB": "unknown" });
   assert.deepEqual(said("2026 年的 9 个项目，`>1gb` 和 `D:\\77 GB\\a`，快了 3 倍，10 到 12 点。\n\n```\n88 GB\n```"), {});
+});
+
+test("界限只在说「哪些东西」时放过；说一共有多少的，照样标出来", async () => {
+  const { doubtful, sourcesOf } = await core("numbers.js");
+  const from = sourcesOf([{ role: "tool", ok: true, text: JSON.stringify({ query: ">900gb", matching_files: 0, results: [] }) }]);
+  for (const fine of ["没有超过 900 GB 的。", "900 GB 以上的文件一个都没有。", "There are no files over 900 GB.", "No items larger than 900 GB."]) assert.deepEqual(doubtful(fine, from), {}, fine);
+  for (const bad of ["垃圾超过 900 GB。", "Junk is over 900 GB.", "能腾出超过 900 GB 的空间。"]) assert.ok(doubtful(bad, from)["900 GB"], bad);
+});
+
+test("随机的加减（AI-71）：和拿一个个文件算的一样；列不全的过滤式算不准时说说不清，绝不悄悄算错", async () => {
+  const by = randomly(23);
+  const tally = { exact: 0, unclear: 0 };
+  for (const many of [false, true]) {
+    for (let round = 0; round < 40; round++) {
+      const files = filesDisk(by, many);
+      use(files.tools);
+      const tree = (depth) => {
+        if (!depth || !by.rand(4)) {
+          const { at, query, is } = files.leaf();
+          return { text: `size('${query ? `${query} in ${at}` : at}')`, is };
+        }
+        const [a, b, less] = [tree(depth - 1), tree(depth - 1), by.rand(2)];
+        return { text: `(${a.text} ${less ? "-" : "+"} ${b.text})`, is: (less ? minus : plus)(a.is, b.is) };
+      };
+      for (let k = 0; k < 10; k++) {
+        // （隔几条就来一条：减掉一处，放回里面的一处，再减一个过滤式）
+        const back = () => {
+          const q = by.pick(FILTERS);
+          const at = (p, query) => new Set(files.under(p).filter((f) => !query || files.fits(f, query)));
+          const steps = [["-", `${ROOT}\\a`], ["+", `${ROOT}\\a\\b`], ["-", ROOT, q]].map(([sign, p, query]) => ({ sign, text: `size('${query ? `${query} in ${p}` : p}')`, is: { R: at(p, query), N: new Set(), O: new Set() } }));
+          return steps.reduce((x, y) => ({ text: `${x.text} ${y.sign} ${y.text}`, is: (y.sign === "-" ? minus : plus)(x.is, y.is) }), { text: `size('${ROOT}')`, is: { R: at(ROOT), N: new Set(), O: new Set() } });
+        };
+        const { text, is } = k % 5 === 4 ? back() : tree(1 + by.rand(3));
+        const { x, error } = await one(text);
+        if (/not in scan|There is no/.test(error ?? "")) continue;
+        assert.equal(error, undefined, text);
+        if (x.maybe) tally.unclear++;
+        else assert.ok(Math.abs(x.value - worth(is)) < 1, `${text.replaceAll(ROOT, "~")}：${x.value / GB}，应该是 ${worth(is) / GB}`), tally.exact++;
+      }
+    }
+  }
+  console.log(`随机加减：算准 ${tally.exact}，说不清 ${tally.unclear}`);
+  assert.ok(tally.exact > 5 * tally.unclear, JSON.stringify(tally));
+  use();
 });

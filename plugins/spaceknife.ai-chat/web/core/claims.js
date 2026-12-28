@@ -29,19 +29,34 @@ function spokenOf(text, r) {
   return -1;
 }
 
-/** Whether a panel has something that makes up more than half: a row, or the few largest together. */
-const hasHalf = (p) => {
-  const all = p.total > 0 ? p.total : 0;
-  if (!all || p.measure === "change") return false;
-  const values = p.rows.filter((r) => !r.stand && !r.level).map((r) => Math.abs(r.value)).sort((a, b) => b - a);
-  const top = p.rows.filter((r) => r.level === 1).map((r) => r.value).sort((a, b) => b - a);
-  return sum((values.length ? values : top).slice(0, 5)) > all / 2;
-};
+/** Of the few largest together, not of one. */
+const FEW = /几(?:个|项|处|类|家|样)|少数|前\s*[\d一二三四五六七八九十]+\s*(?:个|项|名|大)?|这(?:几|两|三|四|五)|\b(?:a few|few|handful|top \w+|these)\b/i;
+/** Whether more than half is right: of the row that is spoken of, of those together when there are several; of the
+ *  largest one when none is named, or of the five largest when it is said of a few. */
+function overHalf(text, p) {
+  if (!(p.total > 0) || p.measure === "change") return false;
+  const rows = p.rows.filter((r) => !r.stand && (r.level === undefined || r.level === 1));
+  const named = rows.filter((r) => spokenOf(text, r) >= 0);
+  const some = named.length ? named : [...rows].sort((a, b) => Math.abs(b.value) - Math.abs(a.value)).slice(0, FEW.test(text) ? 5 : 1);
+  return sum(some.map((r) => Math.abs(r.value))) > p.total / 2;
+}
 
 /** A text without the words for "more than half" that are true of these panels. */
-export const withoutTrueHalves = (text, panels) => (panels.some(hasHalf) ? text.replace(HALF, "") : text);
+export function withoutTrueHalves(text, panels) {
+  // (another chart on the card says nothing for a folder that isn't in it)
+  const about = panels.filter((p) => p.rows.some((r) => !r.stand && spokenOf(text, r) >= 0));
+  return (about.length ? about : panels).some((p) => overHalf(text, p)) ? text.replace(HALF, "") : text;
+}
 
-const ROUGH = [[/(?:好)?几十\s*(?:来)?\s*(?:个(?!月)|项|份|次)?|\bdozens?(?: of)?\b/gi, 20, 100], [/(?:好)?几百\s*(?:个(?!月)|项|份|次)?|\bhundreds(?: of)?\b/gi, 200, 1000], [/(?:好)?几千\s*(?:个(?!月)|项|份|次)?|\bthousands(?: of)?\b/gi, 2000, 10_000], [/(?:好)?几万\s*(?:个(?!月)|项|份|次)?/g, 20_000, 100_000]];
+/** (tens of gigabytes are no number of things) */
+const NO_UNIT = /(?!\s*(?:来|多|个|of\b)?\s*(?:[TGMKP]i?B|[TGMK]\b|字节|%|成|倍|折|天|年|个?月|周|小时|percent|gigabytes?|terabytes?))/.source;
+const rough = (text) => new RegExp(`(?:${text.source})${NO_UNIT}`, "gi");
+const ROUGH = [
+  [rough(/(?:好)?几十(?:\s*来)?(?:\s*(?:个(?!月)|项|份|次))?|\bdozens?(?: of)?\b/), 20, 100],
+  [rough(/(?:好)?几百(?:\s*(?:个(?!月)|项|份|次))?|\bhundreds(?: of)?\b/), 200, 1000],
+  [rough(/(?:好)?几千(?:\s*(?:个(?!月)|项|份|次))?|\bthousands(?: of)?\b/), 2000, 10_000],
+  [rough(/(?:好)?几万(?:\s*(?:个(?!月)|项|份|次))?/), 20_000, 100_000],
+];
 /** A text without its rough counts ("dozens") that one of `counts` bears out. */
 export const withoutTrueCounts = (text, counts) => ROUGH.reduce((x, [re, from, to]) => (counts.some((n) => n >= from && n < to) ? x.replace(re, "") : x), text);
 

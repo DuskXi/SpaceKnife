@@ -76,7 +76,7 @@ export async function opinions(list, scan_id) {
 }
 
 /** The panels that show what is taken away, or could go, with only that of a drive. */
-const taking = (panels) => panels.flatMap((p) => (p.mark === "waterfall" && p.measure !== "change" ? [p] : p.mark === "capacity" && p.rows.some((r) => r.away) ? [{ ...p, rows: p.rows.filter((r) => r.away) }] : []));
+const taking = (panels) => panels.flatMap((p) => (p.mark === "waterfall" && !p.from.some((f) => /change/.test(f.from)) ? [{ ...p, rows: p.rows.filter((r) => !r.stand && r.value < 0 && !r.two) }] : p.mark === "capacity" && p.rows.some((r) => r.away) ? [{ ...p, rows: p.rows.filter((r) => r.away) }] : []));
 
 /** Whether a chart has groups of more than was kept of them, so that not all of it could be looked at. */
 export const partly = (c) => c.panels.some((p) => p.rows.some((r) => r.members && r.count > r.members.length));

@@ -1,7 +1,8 @@
 // Panels of a design that aren't rows of sizes (design.js): all drives side by side, and folders on several
 // levels at once. The program is asked for every number; what can't be told is said and not drawn.
 
-import { nameOf } from "./paths.js";
+import { flat, nameOf } from "./paths.js";
+import { compared, unevenly } from "./seen.js";
 
 /** How many levels there may be, and how much of the whole a folder has to be to get a place of its own, and
  *  one to be looked into. */
@@ -65,4 +66,58 @@ export async function levelsOf(ask, path, levels, worth) {
   };
   walk(root);
   return { rows: rows.map(({ kids: _, ...x }) => x), total, path: top.path, hidden };
+}
+
+/** So many folders are looked into, in both scans, to find where something changed. */
+const FOLLOWED = 26;
+
+/**
+ * Where a folder changed since an earlier scan, followed down to the folders in which it happened: `Users` is no
+ * answer when it was one folder far below it, and what grew and what shrank beside each other must not cancel out.
+ * What came or went as a whole stays one row, and so does a folder in which very many things changed a little.
+ * @param older the earlier scan's number
+ * @returns `{ rows, was, total, path }`, rows `{ name, path, was, now, value }`, the largest change first; `name`:
+ *   its way from `path`; `total`: how much more there is now
+ */
+export async function whereChanged(ask, path, older, scan_id) {
+  const top = await ask("list_children", { path, limit: 500 });
+  const at = top.folder?.path ?? path;
+  const sides = [{ ask, scan_id }, { ask: (name, a) => ask(name, { scan_id: older, ...a }), scan_id: older }];
+  const unseen = [];
+  const both = async (p, now = null) => {
+    const [a, b] = await Promise.all([now ?? ask("list_children", { path: p, limit: 500 }), sides[1].ask("list_children", { path: p, limit: 500 })]);
+    return compared(a, b, sides);
+  };
+  const first = await both(at, top);
+  unseen.push(...first.unseen);
+  let [is, was] = [first.now, first.was];
+  const large = (r) => Math.max(r.was, r.now);
+  const open = (r) => r.dir && r.was > 0 && r.now > 0;
+  const done = first.rows.filter((r) => !open(r));
+  let left = FOLLOWED;
+  // (the first level all of it, by size: a change of nothing may hide two large ones)
+  let now = first.rows.filter(open).sort((a, b) => large(b) - large(a));
+  for (let level = 0; now.length && left > 0; level++) {
+    const into = level ? now.filter((r) => r.value).sort((a, b) => Math.abs(b.value) - Math.abs(a.value)) : now;
+    const some = into.slice(0, left);
+    done.push(...now.filter((r) => !some.includes(r)));
+    left -= some.length;
+    now = [];
+    for (const [i, x] of (await Promise.all(some.map((r) => both(r.path).catch((e) => { if (e?.name === "AbortError" || e?.gone || e?.spent) throw e; return null; })))).entries()) {
+      // (what one of the scans didn't see further down is no change of the folder around it)
+      if (x) {
+        const [now_, was_] = [some[i].now - x.now, some[i].was - x.was];
+        (is -= now_), (was -= was_), unseen.push(...x.unseen);
+        some[i] = { ...some[i], now: x.now, was: x.was, value: x.now - x.was };
+      }
+      const moved = (x?.rows ?? []).filter((r) => r.value).sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
+      const all = moved.reduce((n, r) => n + Math.abs(r.value), 0);
+      // (many small ones are the folder's own doing)
+      if (!moved.length || moved.slice(0, 4).reduce((n, r) => n + Math.abs(r.value), 0) < 0.6 * all) done.push(some[i]);
+      else for (const r of moved) (open(r) ? now : done).push(r);
+    }
+  }
+  const from = at.replace(/[\\/]+$/, "").length + 1;
+  const rows = [...done, ...now].filter((r) => r.value).map(({ path: p, was, now, value, gone }) => ({ name: p.length > from && flat(p).startsWith(flat(at.replace(/[\\/]+$/, ""))) ? p.slice(from) : p, ...(!gone && { path: p }), was, now, value })).sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
+  return { rows, was, total: is - was, path: at, unseen, uneven: await unevenly(sides) };
 }

@@ -1,7 +1,7 @@
 // Draws a chart (core/charts.js). The rows under it are its table: every name, size and share stands
 // there as text, for the eye, the keyboard and a screen reader; the coloured parts only repeat them.
 
-import { linesOf, titleOf, totalOf } from "../core/charts.js";
+import { linesOf, titleOf, totalOf, unseenOf } from "../core/charts.js";
 import { t } from "../core/i18n.js";
 import { rowWith, traceOfChart } from "../core/trace.js";
 import { designView } from "./design.js";
@@ -87,7 +87,7 @@ export function chartView(c, reveal) {
   };
   const title = visible(titleOf(c));
   const table = rowsOf(lines.map((l) => ({ ...l, path: l.row?.path, scan: c.scan, note: l.row?.note, bar: bar(l) })), { title, change: c.kind === "changes", share: c.kind !== "changes", colours: strip && colours, reveal });
-  const figure = h("figure", { class: `chart ${c.kind}` }, h("figcaption", null, h("span", { class: "strong", title }, title), h("span", { class: "muted" }, totalOf(c))), parts && h("div", { class: "strip", "aria-hidden": "true" }, parts), table);
+  const figure = h("figure", { class: `chart ${c.kind}` }, h("figcaption", null, h("span", { class: "strong", title }, title), h("span", { class: "muted" }, totalOf(c))), parts && h("div", { class: "strip", "aria-hidden": "true" }, parts), table, unseenOf(c) && h("p", { class: "muted" }, visible(unseenOf(c))));
   linkUp(figure);
   const marks = [...figure.querySelectorAll("[data-i]")];
   for (const e of marks) traced(e, () => traceOfChart(c, lines[e.dataset.i]?.row));
