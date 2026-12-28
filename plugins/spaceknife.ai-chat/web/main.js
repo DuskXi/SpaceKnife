@@ -360,7 +360,7 @@ function act(name, by, error) {
   else if (name === "summarise") void shorten();
   else if (name === "new") (fresh(), composer.focus());
   else if (name === "model" || name === "settings") open("settings");
-  else if (s[name]) sk.secrets.ask(s[name]).catch(() => tell(t("在「设置 › 插件」里填")));
+  else if (s[name]) sk[name === "key" ? "secrets" : "endpoints"].ask(s[name]).catch(() => tell(t("在「设置 › 插件」里填")));
 }
 
 async function reveal(path, scan) {

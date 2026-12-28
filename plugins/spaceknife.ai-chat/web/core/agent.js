@@ -10,7 +10,7 @@ import { gather } from "./gather.js";
 import { answerMessage, callsOf, cutShort, markOf, newId, STAGE, textOf } from "./messages.js";
 import { SUMMARY, systemPrompt } from "./prompt.js";
 import { toolsForModel } from "./schema.js";
-import { factsOf, goesTo, keyed, limitOf, meantFor, SERVICES } from "./services.js";
+import { factsOf, goesTo, limitOf, meantFor, ready, SERVICES } from "./services.js";
 import { learn } from "./tokens.js";
 
 /** Steps (answers with tool calls) before the user is asked whether to go on. */
@@ -52,13 +52,13 @@ export async function run(chat, { signal, changed, confirm, mayGo = () => true }
     if (!service || !by.model) throw new Problem("no_model");
     // whom it was meant for, should it never get there
     chat.to ??= meantFor(chat, await goesTo(by));
-    await keyed(by);
+    await ready(by);
     const facts = await factsOf(by, { signal });
     const { limit, ask } = limitOf(by, facts);
     const options = config.options(by);
     let first = true;
     const leave = async () => {
-      await keyed(by);
+      await ready(by);
       const place = await goesTo(by, facts);
       if ((first || place?.id !== chat.to) && !mayGo(place, first)) throw new Problem("moved", "", { place });
       first = false;
@@ -220,7 +220,7 @@ export async function summarise(chat, { signal, changed, mayGo = () => true }) {
   const by = config.by;
   const service = SERVICES[by.service];
   if (!service || !by.model) throw new Problem("no_model");
-  await keyed(by);
+  await ready(by);
   const learned = config.of(by);
   const facts = await factsOf(by, { signal });
   const { limit, ask } = limitOf(by, facts);

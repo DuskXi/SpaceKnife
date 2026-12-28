@@ -89,14 +89,15 @@ export const SERVICES = {
  *  what it is asked on to ollama.com. */
 export const isCloud = (model, facts = null) => !!facts?.remote || !!listed.ollama?.find((m) => m.id === model || m.name === model)?.remote || /[:-]cloud$/i.test(model);
 
-/** Nothing goes to a service that never answers without a key while it has none: neither the question
- *  nor the file names, which it would only refuse. Asked right before a request too: the user can
- *  have the key forgotten at any time. */
-export async function keyed(by) {
+/** Throws while something is missing without which a service can't be asked: its address (not entered,
+ *  or not agreed to), or the key of one that never answers without. Nothing goes out then: not the
+ *  question with its file names, and not what it has for models. Asked right before every request
+ *  too: the user can take either away at any time. */
+export async function ready(by) {
   const service = SERVICES[by.service];
-  if (!service?.fixed || (await sk.secrets.has(service.secret))) return;
-  // (without its address nothing goes out either, and that is said first)
-  if (await sk.endpoints.get(service.endpoint)) throw new Problem("no_key");
+  if (!service) return;
+  if (!(await sk.endpoints.get(service.endpoint))) throw new Problem("address_missing");
+  if (service.fixed && !(await sk.secrets.has(service.secret))) throw new Problem("no_key");
 }
 
 /** Where what is asked of a model goes: `{ id, host, reach, cloud }`; two with the same `id` go to the
@@ -123,6 +124,7 @@ export function meantFor(chat, place) {
 export const listed = {};
 
 export async function list(service, o) {
+  await ready({ service });
   listed[service] = await SERVICES[service].models(o);
   return listed[service];
 }

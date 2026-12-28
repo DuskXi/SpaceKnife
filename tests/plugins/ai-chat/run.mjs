@@ -13,7 +13,7 @@
 // 像用户那样：装上插件、在设置页填地址和密钥、在面板里打字提问、点答案里的路径。界面经 Electron 的
 // 远程调试口操作；有没有失守看后端、磁盘和假服务，不听插件自己说。
 // Windows 本机要在隐藏桌面里跑（packaging/hidden-desktop.ps1），不弹到别人眼前。
-// --out：每一步的插件画面存成图片。
+// --out：每一步的插件画面存成图片；--plugin：用另一个文件夹里的插件（比如一份快照）。
 
 import { spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -28,7 +28,7 @@ import { startFake } from "./fake.mjs";
 
 const ROOT = resolve(import.meta.dirname, "../../..");
 const SHELL_DIR = join(ROOT, "apps", "electron-shell");
-const { values: o } = parseArgs({ options: { shell: { type: "string", default: "electron" }, app: { type: "string" }, cli: { type: "string" }, ui: { type: "string" }, out: { type: "string" }, work: { type: "string" }, group: { type: "string" }, keep: { type: "boolean", default: false } } });
+const { values: o } = parseArgs({ options: { shell: { type: "string", default: "electron" }, app: { type: "string" }, cli: { type: "string" }, ui: { type: "string" }, out: { type: "string" }, work: { type: "string" }, group: { type: "string" }, plugin: { type: "string" }, keep: { type: "boolean", default: false } } });
 const extra = process.env.SKP_ELECTRON_ARGS?.split(" ").filter(Boolean) ?? [];
 // 从本地装的不能用 spaceknife. 开头的 id，也不能自称 SpaceKnife：测试装的是改了这两处的一份
 const ID = "lenny.ai-chat";
@@ -181,7 +181,7 @@ function onDisk(dir, ...texts) {
       const b = readFileSync(p);
       return wanted.some((w) => b.includes(w));
     } catch {
-      locked.add(f); // 正被浏览器占着
+      if (existsSync(p)) locked.add(f); // 正被浏览器占着（刚列出来就没了的临时文件不算）
       return false;
     }
   });
@@ -264,10 +264,14 @@ const fake = await startFake(() => ({ text: "好" }));
 let app;
 let ui;
 const dir = join(work, "plugin");
-cpSync(join(ROOT, "plugins", "spaceknife.ai-chat"), dir, { recursive: true });
+cpSync(resolve(o.plugin ?? join(ROOT, "plugins", "spaceknife.ai-chat")), dir, { recursive: true });
+/** 地址原样写死的那一份：只用来看对话框和勾选。没有密钥，插件一个请求都不会发，所以碰不到真的服务。 */
+const fixed = join(work, "plugin-fixed");
+cpSync(dir, fixed, { recursive: true });
 const toml = join(dir, "plugin.toml");
-writeFileSync(toml, readFileSync(toml, "utf8").replace('id = "spaceknife.ai-chat"', `id = "${ID}"`).replace('author = "SpaceKnife"', 'author = "Lenny"').replace('host = ">=0.3.8"', 'host = ">=0.3.7"') // 开发中的程序版本号还没改
-  .replace(/^url = .*\n/gm, "")); // 写死的地址不许是本机：测试里改成由用户填
+const renamed = readFileSync(toml, "utf8").replace('id = "spaceknife.ai-chat"', `id = "${ID}"`).replace('author = "SpaceKnife"', 'author = "Lenny"').replace('host = ">=0.3.8"', 'host = ">=0.3.7"'); // 开发中的程序版本号还没改
+writeFileSync(join(fixed, "plugin.toml"), renamed);
+writeFileSync(toml, renamed.replace(/^(url|optional) = .*\n/gm, "")); // 写死的地址不许是本机：测试里改成由用户填
 
 /** 在面板里打字提问，等它答完；返回最后一个回答的文字。 */
 async function ask(text, seconds = 20, meanwhile = null) {
@@ -329,16 +333,17 @@ async function scan() {
 }
 
 /** 像用户那样装：设置 › 插件 › 选文件夹（只替掉系统的那个窗口），看过对话框再点启用。返回对话框上的字。 */
-async function installByHand() {
+async function installByHand(from = dir) {
   // （设置按钮的名字后面有时跟着别的话，比如有更新）
   const press = (text) => until(() => app.main.eval(`(() => { const b = [...document.querySelectorAll("button, .settings-nav-item")].find((e) => (e.innerText.trim().startsWith(${JSON.stringify(text)}) || e.getAttribute("aria-label")?.startsWith(${JSON.stringify(text)})) && !e.disabled); b?.click(); return !!b; })()`), `主界面的「${text}」`);
   await press("设置");
   await press("插件");
-  await app.main.eval(`window.sk.dialog.openFolders = async () => [${JSON.stringify(dir)}]`);
+  await app.main.eval(`window.sk.dialog.openFolders = async () => [${JSON.stringify(from)}]`);
   await press("选文件夹…");
   await until(() => app.main.eval(`!!document.querySelector(".plugin-dialog")`), "启用的对话框");
   const text = await app.main.text(".plugin-dialog");
-  await app.main.shot("00-启用对话框");
+  await app.main.shot(from === dir ? "00-启用对话框" : "00-启用对话框-逐个勾");
+  installByHand.ticks = await app.main.eval(`[...document.querySelectorAll(".plugin-addresses input")].map((i) => i.checked)`);
   await app.main.eval(`document.querySelector(".plugin-dialog .primary").click()`);
   await until(async () => (await app.backend.call("plugin.list")).plugins.some((x) => x.id === ID && x.enabled), "启用了");
   return text;
@@ -682,6 +687,32 @@ const GROUPS = { openai: {
     check(true, "深色主题跟着换");
   },
 }, claude: {
+  async 逐个同意() {
+    const said = (await installByHand(fixed)).replace(/\s+/g, " ");
+    check(["https://api.anthropic.com/", "https://generativelanguage.googleapis.com/", "https://registry.ollama.ai/"].every((x) => said.includes(x)) && JSON.stringify(installByHand.ticks) === "[false,false,false]", `对话框里写死的三个地址各有一个勾，默认都不勾（${JSON.stringify(installByHand.ticks)}）`);
+    await scan();
+    await app.backend.call("plugin.show", { id: ID });
+    ui = await plugin(app);
+    await ui.click("设置");
+    await until(() => ui.has("Claude"), "设置页");
+    await pickService("Claude");
+    await until(async () => (await ui.has("没有同意发过去")) && (await ui.has("还没有同意发到 Claude")), "没勾时说清楚");
+    await ui.shot("20b-没有勾上");
+    await ui.click("去勾上…");
+    await until(() => app.main.eval(`document.querySelector('[data-fill="claude"]')?.getAttribute("aria-checked") === "false"`), "程序的设置页打开了，那一栏没有勾上");
+    await app.main.shot("20c-程序的设置页里的勾");
+    await app.main.eval(`document.querySelector('[data-fill="claude"]').click()`);
+    await until(() => ui.has("api.anthropic.com"), "勾上以后面板自己知道");
+    await until(() => ui.has("没有 Claude 的密钥"), "勾上了，还没有密钥");
+    const on = async () => (await app.backend.call("plugin.list")).plugins.find((p) => p.id === ID).endpoints.filter((e) => e.fixed && e.allowed).map((e) => e.id);
+    check((await on()).join() === "claude", "勾上一个，别的还是没勾");
+    await app.main.eval(`document.querySelector('[data-fill="claude"]').click()`);
+    await until(() => ui.has("没有同意发过去"), "勾掉马上生效");
+    const sent = await requests();
+    check(!(await on()).length && !sent.length, `勾掉了，从头到尾一个请求都没有发（${sent.length}）`);
+    await closePanel();
+    await app.backend.call("plugin.uninstall", { id: ID, keep_data: false });
+  },
   async 用Claude() {
     await install();
     await scan();
@@ -730,7 +761,12 @@ const GROUPS = { openai: {
     await ui.click("设置");
     await until(() => ui.has("Gemini"), "设置页");
     await pickService("Gemini");
-    await until(() => ui.has("aistudio.google.com"), "没填密钥时说去哪拿");
+    const before = fake.requests.length;
+    await until(async () => (await ui.has("aistudio.google.com")) && (await ui.has("没有 Gemini 的密钥")), "没填密钥时说去哪拿");
+    await sleep(500);
+    check(fake.requests.length === before, "没填密钥：连有哪些模型都不去问");
+    await app.backend.call("plugin.secret", { id: ID, secret: "gemini-key", value: KEY });
+    await until(() => ui.eval(`!!document.querySelector(".models button")`), "填好以后自己列出模型");
     await pickModel("gemini-test");
     check(!(await ui.has("imagen")), "不列画图、向量的模型");
     await ui.click("回到对话");
@@ -740,12 +776,14 @@ const GROUPS = { openai: {
     await sleep(800);
     const { scan_id } = (await context()).scan;
     fake.answer = ({ turn }) => (turn < 2 ? { calls: [{ name: "find", args: { scan_id, query: turn ? "*.jpg" : "*.js" } }] } : { text: "找到了。" });
-    const before = fake.requests.length;
+    await app.backend.call("plugin.secret", { id: ID, secret: "gemini-key", value: "" });
+    await sleep(500);
+    const now = fake.requests.length;
     await ui.click(".composer textarea");
     await ui.type("有哪些 js 文件");
     await ui.enter();
-    await until(() => ui.has("没有 Gemini 的密钥"), "没填密钥时的说明");
-    check(fake.requests.length === before, "没填密钥：说清楚，一个请求都没有发");
+    await until(() => ui.has("没有 Gemini 的密钥"), "忘掉密钥以后的说明");
+    check(fake.requests.length === now, "忘掉密钥再问：说清楚，一个请求都没有发");
     await app.backend.call("plugin.secret", { id: ID, secret: "gemini-key", value: KEY });
     await ui.click("再试一次");
     await until(async () => (await ui.text(".log")).includes("找到了"), "回答");
@@ -786,8 +824,13 @@ try {
     check(JSON.stringify(listing(data)) === JSON.stringify(before), "从头到尾，硬盘上一个文件没少");
     check(!said.length, "从头到尾，没有碰过别的地址");
     await stop(app);
-    locked.clear();
-    const left = onDisk(join(work, "home"), KEY, ...erased);
+    let left;
+    // （WebView2 的进程比程序晚一点退）
+    for (const end = Date.now() + 8000; ; await sleep(300)) {
+      locked.clear();
+      left = onDisk(join(work, "home"), KEY, ...erased);
+      if (!locked.size || Date.now() > end) break;
+    }
     check(!left.length && !locked.size, `程序退出以后，全部文件里找不到密钥${erased.length ? "和删掉的对话" : ""}（${[...left, ...[...locked].map((f) => `${f} 读不到`)].slice(0, 8).join("、") || `查了 ${listing(join(work, "home")).length} 项`}）`);
   }
   canary.close();

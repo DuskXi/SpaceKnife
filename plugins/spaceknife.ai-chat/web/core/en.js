@@ -189,6 +189,7 @@ export const en = {
   "Anthropic 的模型，直接用它自己的接口。前面发过的内容有缓存，再发便宜很多。": "Anthropic's models, through their own interface. What was sent before is cached and costs much less the next time.",
   "Google 的模型，用它兼容 OpenAI 的接口（Google 标着测试版）。": "Google's models, through its OpenAI-compatible interface (which Google calls a beta).",
   没有同意发过去: "Not agreed to",
+  "它有多大要问 Ollama 的模型库，那个地址还没有勾上；勾上以后只把模型的名字发过去。不想勾的话，先在 ollama.com/library 上看清大小：模型常有几 GB 到几十 GB，下载后一直占着磁盘，直到你删掉它。": "How large it is, Ollama's library knows, and its address isn't ticked yet; once it is, only the model's name is sent there. If you'd rather not, look up the size on ollama.com/library first: models often take several GB up to tens of GB, and stay on the disk until you delete them.",
   "去勾上…": "Allow…",
   "在 platform.claude.com 创建 API 密钥，按用量计费。": "Create an API key at platform.claude.com; it is billed by use.",
   "在 aistudio.google.com 创建 API 密钥。": "Create an API key at aistudio.google.com.",

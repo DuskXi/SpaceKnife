@@ -41,6 +41,41 @@ async function startDownload(p) {
 }
 
 const CASES = {
+  async "没勾 Ollama 模型库的地址：说清楚，什么都不发；勾上以后自己去查大小"() {
+    const p = await open("ollama");
+    const library = p.host.at["ollama-library"];
+    delete p.host.at["ollama-library"];
+    p.click("设置");
+    await until(() => p.all("input[placeholder='qwen3:8b']").length, "下载框");
+    p.all("input[placeholder='qwen3:8b']")[0].value = "some:8b";
+    p.click("下载…");
+    await until(() => /那个地址还没有勾上/.test(p.text(".card")), "说了");
+    assert.ok(p.button("开始下载") && !fake.requests.some((r) => r.path.includes("manifests")));
+    p.click("去勾上…");
+    assert.deepEqual(p.asked, ["ollama-library"]);
+    p.host.at["ollama-library"] = library;
+    p.emit("settings", {});
+    await until(() => /要下载 .*GB/.test(p.text(".card")), "自己查到了");
+    // 取消以后，再有设置变化也不去查
+    p.click("取消");
+    const before = fake.requests.filter((r) => r.path.includes("manifests")).length;
+    p.emit("settings", {});
+    await sleep(200);
+    assert.equal(fake.requests.filter((r) => r.path.includes("manifests")).length, before);
+  },
+  async "答到一半勾掉了 Claude 的地址：说的是地址，不再发"() {
+    const p = await open("claude");
+    const { get } = p.host.sk.endpoints;
+    fake.answer = ({ turn }) => (turn ? { text: "答完" } : { calls: [{ name: "describe", args: { scan_id: "s1" } }] });
+    const { run } = p.host.tools.describe;
+    p.host.tools.describe.run = (a) => (delete p.host.at.claude, run(a));
+    p.ask("问");
+    await until(() => /还没有同意发到 Claude/.test(p.text(".problem")), "说了");
+    assert.equal(await get("claude"), null);
+    assert.equal(fake.chats().length, 1);
+    p.click("去勾上…");
+    assert.deepEqual(p.asked, ["claude"]);
+  },
   async "忘掉密钥以后再问：说没有密钥，什么都不发；填好了再试就行"() {
     const p = await open("claude");
     p.ask("第一个问题");

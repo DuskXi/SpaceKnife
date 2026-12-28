@@ -4,6 +4,7 @@
 import { count, t } from "../core/i18n.js";
 import { callsOf, STAGE } from "../core/messages.js";
 import { Paths } from "../core/paths.js";
+import { SERVICES } from "../core/services.js";
 import { fill, h, icon, iconButton, pathLink, straight, visible } from "./dom.js";
 import { Markdown } from "./markdown.js";
 import { explain, whoSaid } from "./problems.js";
@@ -269,7 +270,7 @@ class Answer {
       retry: t("再试一次"),
       send_on: t("发过去"),
       ask_new: t("开新对话问"),
-      address: t("去填地址"),
+      address: SERVICES[this.m.by.service]?.fixed ? t("去勾上…") : t("去填地址"),
       key: t("去填密钥"),
       model: t("选模型"),
       settings: t("打开设置"),

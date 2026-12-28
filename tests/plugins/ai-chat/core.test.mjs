@@ -29,7 +29,7 @@ const { visible } = await import(`file://${join(PLUGIN, "web/ui/dom.js").replace
 const { config } = await core("config.js");
 const { chats } = await core("chats.js");
 const { run, summarise, ROUNDS } = await core("agent.js");
-const { forget, listed, SERVICES } = await core("services.js");
+const { forget, list, listed, SERVICES } = await core("services.js");
 const { en } = await core("en.js");
 
 const all = async (gen) => {
@@ -564,6 +564,7 @@ for (const service of ["claude", "gemini"]) {
     host.keys.clear();
     const chat = talk("机密");
     assert.equal((await go(chat)).error.kind, "no_key");
+    await assert.rejects(list(service), { kind: "no_key" });
     chat.messages.push(Object.assign(answerMessage(config.by), { parts: [{ type: "text", text: "答" }], stop: "end" }));
     await assert.rejects(summarise(chat, {}), { kind: "no_key" });
     assert.equal(fake.requests.length, 0);
@@ -939,6 +940,10 @@ test("清单里的地址和密钥就是代码用的那些", () => {
   const ids = (table) => [...toml.matchAll(new RegExp(`\\[\\[${table}\\]\\]\\s+id = "([^"]+)"`, "g"))].map((m) => m[1]);
   assert.deepEqual(ids("endpoints").sort(), [...Object.values(SERVICES).map((s) => s.endpoint), "ollama-library"].sort());
   assert.deepEqual(ids("secrets").sort(), Object.values(SERVICES).map((s) => s.secret).sort());
+  // 写死的地址都不默认勾上，由用户自己勾要用的那一家
+  const fixed = toml.split("[[").filter((x) => x.startsWith("endpoints]]") && /^url = /m.test(x));
+  assert.equal(fixed.length, 3);
+  assert.ok(fixed.every((x) => /^optional = true$/m.test(x)));
   // 最低支持的系统是 macOS 14，它最早的网页组件（Safari 17.0）没有这些；Chromium 里测不出来
   const later = /AbortSignal\.any|Promise\.(withResolvers|try)|(Object|Map)\.groupBy|RegExp\.escape|URL\.parse|Iterator\.from|\.(keys|values|entries)\(\)\.(map|filter|toArray|some|find|every|reduce|take|drop|flatMap)\(/;
   // 插件自己不联网、不执行文字

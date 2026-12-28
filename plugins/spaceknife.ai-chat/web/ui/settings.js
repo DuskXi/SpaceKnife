@@ -60,6 +60,8 @@ export class Settings {
     this.slot = null;
     this.settle();
     fill(this.element, h("h2", null, t("设置")), this.first, this.service, this.model, this.options, this.local, this.other(), this.data());
+    // the address it needed may have been agreed to
+    if (this.unasked) void this.ask(this.unasked, false);
     await this.services();
     if (service) await this.refresh();
   }
@@ -97,11 +99,11 @@ export class Settings {
     return h(
       "div",
       { class: "access" },
-      h("div", { class: "line" }, h("span", null, t("地址")), h("span", { class: "mono" }, at ? at.host : s.fixed ? t("没有同意发过去") : t("没有填")), s.fixed && at ? null : h("button", { type: "button", class: "ghost", onclick: () => this.fill(s.endpoint) }, at ? t("改…") : s.fixed ? t("去勾上…") : t("去填…"))),
+      h("div", { class: "line" }, h("span", null, t("地址")), h("span", { class: "mono" }, at ? at.host : s.fixed ? t("没有同意发过去") : t("没有填")), s.fixed && at ? null : h("button", { type: "button", class: "ghost", onclick: () => this.fill("endpoints", s.endpoint) }, at ? t("改…") : s.fixed ? t("去勾上…") : t("去填…"))),
       this.where,
       !at && s.id === "ollama" && h("p", { class: "muted small" }, t("Ollama 在自己电脑上时，地址一般是"), " ", h("span", { class: "mono" }, "http://127.0.0.1:11434"), t("。用 ollama.com 上的模型，填 https://ollama.com 和它的密钥。")),
       !at && s.id === "openai" && h("p", { class: "muted small" }, t("地址一般以 /v1 结尾，例如"), " ", h("span", { class: "mono" }, "https://api.openai.com/v1")),
-      h("div", { class: "line" }, h("span", null, t("密钥")), h("span", null, key ? t("填好了，插件看不到它") : s.keyless ? t("没有填，自己电脑上的不用") : t("没有填")), h("button", { type: "button", class: "ghost", onclick: () => this.fill(s.secret) }, key ? t("改…") : t("去填…"))),
+      h("div", { class: "line" }, h("span", null, t("密钥")), h("span", null, key ? t("填好了，插件看不到它") : s.keyless ? t("没有填，自己电脑上的不用") : t("没有填")), h("button", { type: "button", class: "ghost", onclick: () => this.fill("secrets", s.secret) }, key ? t("改…") : t("去填…"))),
       !key && s.id === "claude" && h("p", { class: "muted small" }, t("在 platform.claude.com 创建 API 密钥，按用量计费。")),
       !key && s.id === "gemini" && h("p", { class: "muted small" }, t("在 aistudio.google.com 创建 API 密钥。")),
     );
@@ -117,9 +119,10 @@ export class Settings {
       : { loopback: t("SpaceKnife 只把问题和文件名发给这台电脑上的这个程序；它自己会不会再发出去，看它的设置。"), lan: t("在你的局域网里，问题和文件名会发到那台设备。"), public: t("问题、工具查到的文件名、路径、大小和时间会发到这里。") }[at.reach];
   }
 
-  async fill(id) {
+  /** @param what "endpoints" or "secrets" */
+  async fill(what, id) {
     try {
-      await sk.secrets.ask(id);
+      await sk[what].ask(id);
     } catch {
       sk.toast(t("在「设置 › 插件」里填")).catch(() => undefined);
     }
@@ -370,6 +373,7 @@ export class Settings {
 
   /** Downloading a model: the user writes its name, sees how large it is, and says yes. */
   startDownload(name = "", said = null) {
+    this.unasked = "";
     const input = h("input", { class: "field", type: "text", value: name, spellcheck: "false", placeholder: "qwen3:8b", "aria-label": t("模型的名字") });
     const go = () => {
       const n = input.value.trim();
@@ -380,8 +384,10 @@ export class Settings {
     fill(this.getting, said, h("div", { class: "row" }, input, h("button", { type: "button", class: "ghost", onclick: go }, t("下载…"))), h("p", { class: "muted small" }, t("名字和大小在 ollama.com/library 上查。选标着 tools 的，才会自己查扫描。")));
   }
 
-  async ask(name) {
+  /** @param mine the user asked for this just now: the focus goes along */
+  async ask(name, mine = true) {
     const box = this.getting;
+    this.unasked = "";
     fill(box, h("p", { class: "muted", role: "status" }, t("在看它有多大…")));
     let size_ = null;
     try {
@@ -392,6 +398,7 @@ export class Settings {
         return this.startDownload(name, h("p", { class: "note", role: "alert" }, t("Ollama 的模型库里没有 {name}。看一下名字和冒号后面的部分。", { name })));
       }
       // it can't be asked: said below, and the user goes and looks
+      if (p.kind === "address_missing") this.unasked = name;
     }
     fill(
       box,
@@ -401,14 +408,17 @@ export class Settings {
         h("p", { class: "strong" }, t("下载 {name}？", { name })),
         size_
           ? h("p", null, t("要下载 {size}，之后一直占着这么多磁盘，直到你删掉它。随时可以停。", { size: size(size_) }))
-          : h("p", null, t("查不到它有多大。模型常有几 GB 到几十 GB，下载后一直占着磁盘，直到你删掉它。先在 ollama.com/library 上看清大小；开始以后这里会写出总大小，随时可以停。")),
-        h("div", { class: "row" }, h("button", { type: "button", class: "primary", onclick: () => this.pull(name) }, t("开始下载")), h("button", { type: "button", class: "ghost", onclick: () => this.startDownload(name) }, t("取消"))),
+          : this.unasked
+            ? h("p", null, t("它有多大要问 Ollama 的模型库，那个地址还没有勾上；勾上以后只把模型的名字发过去。不想勾的话，先在 ollama.com/library 上看清大小：模型常有几 GB 到几十 GB，下载后一直占着磁盘，直到你删掉它。"))
+            : h("p", null, t("查不到它有多大。模型常有几 GB 到几十 GB，下载后一直占着磁盘，直到你删掉它。先在 ollama.com/library 上看清大小；开始以后这里会写出总大小，随时可以停。")),
+        h("div", { class: "row" }, h("button", { type: "button", class: "primary", onclick: () => this.pull(name) }, t("开始下载")), this.unasked && h("button", { type: "button", class: "ghost", onclick: () => this.fill("endpoints", "ollama-library") }, t("去勾上…")), h("button", { type: "button", class: "ghost", onclick: () => this.startDownload(name) }, t("取消"))),
       ),
     );
-    box.querySelector(".ghost").focus();
+    if (mine) box.querySelector(".ghost").focus();
   }
 
   async pull(name) {
+    this.unasked = "";
     const stop = new AbortController();
     this.pulling = name;
     this.settle();
