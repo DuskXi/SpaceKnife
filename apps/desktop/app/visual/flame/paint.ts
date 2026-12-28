@@ -8,8 +8,9 @@ import { palette } from "@/lib/theme";
 import { fillOf, fillStripes, labelColors, type Painted, Pattern, placeEdge, type RGBA, rgba, STRIDE, type TagItem, type TextItem, withIcon } from "@/treemap/paint";
 import type { PreparedText } from "@/treemap/text";
 
-import { branchFill, center, haloOverlay, ringFill } from "../colors";
+import { branchFill, center, folderFill, haloOverlay } from "../colors";
 import { Flag, Kind, Label } from "../frame";
+import { alsoText, DEPTH, glowOf, type KnownRow, LINE, LINE_ALPHA, REACH, SHED, shedRoom, strength } from "../known";
 import { placeColor, rowPlace } from "../places";
 import { rowTitle } from "../rowTitle";
 import { type DrawPass, HIT_ROOT, type Hit, type PaintSettings, type RectFrame, type VisualFrame } from "../types";
@@ -34,6 +35,10 @@ interface Shape {
   radius?: number;
   dashed?: boolean;
   alpha?: number;
+  topOnly?: boolean;
+  /** Pattern.GLOW (treemap/paint.ts) */
+  line?: number;
+  fresh?: boolean;
 }
 
 /** An instance buffer a component instance keeps: refilled by every paint, it only ever grows. */
@@ -68,13 +73,13 @@ export class Instances {
     d.set(s.border ?? NONE, o + 8);
     d.set(s.patternColor ?? NONE, o + 12);
     d[o + 16] = s.radius ?? 0;
-    d[o + 17] = 0;
+    d[o + 17] = s.topOnly ? 1 : 0;
     d[o + 18] = s.borderWidth ?? 0;
     d[o + 19] = s.pattern ?? Pattern.NONE;
     d[o + 20] = s.patternSize ?? 0;
-    d[o + 21] = s.dashed ? 1 : 0;
+    d[o + 21] = s.line ?? (s.dashed ? 1 : 0);
     d[o + 22] = s.alpha ?? 1;
-    d[o + 23] = 0;
+    d[o + 23] = s.fresh ? 1 : 0;
   }
 }
 
@@ -95,7 +100,7 @@ export function fillFor(f: RectFrame, i: number, s: PaintSettings): RGBA {
   if (s.diffTiers && f.delta) return fillOf(f, i, s.colorMode, s.classIds, s.diffTiers, s.classColors);
   if (s.colorMode === "branch") return branchFill(f.branch?.[i] ?? 0, f.depth[i]!);
   const kind = f.kind[i]!;
-  if (kind === Kind.FOLDER || kind === Kind.COLLAPSED) return ringFill(f.depth[i]!);
+  if (kind === Kind.FOLDER || kind === Kind.COLLAPSED) return folderFill(f, i, s);
   return fillOf(f, i, s.colorMode, s.classIds, undefined, s.classColors);
 }
 
@@ -202,9 +207,10 @@ export function paintFlame(f: RectFrame, s: PaintSettings, out: Instances = new 
   const HALO = haloOverlay();
   const dpr = f.info.dpr;
   const fsc = s.fontScale;
-  const b = out.reset(f.count + 1);
+  const b = out.reset(f.count + 1 + (f.known?.size ?? 0));
   const texts: TextItem[] = [];
   const tags: TagItem[] = [];
+  const known = s.diffTiers && f.delta ? null : f.known;
   const sel = selectedOf(f);
   const lit = haloOf(f, sel, s.haloLevels);
   const litRows = new Set(lit.rows);
@@ -264,9 +270,13 @@ export function paintFlame(f: RectFrame, s: PaintSettings, out: Instances = new 
         kind === Kind.FOLDER || kind === Kind.COLLAPSED ? (flags & Flag.FOLDER_HIT ? 700 : 600) : kind === Kind.PENDING ? 600 : kind === Kind.SMALL || kind === Kind.MORE ? 400 : 500;
       const y1 = short ? y + h / 2 + fs * 0.36 : y + (big ? 6 : 4) * fsc * dpr + fs * 0.92;
       const place = rowPlace(kind, flags);
+      const at = known?.get(i);
+      const also = at?.part === "whole" ? alsoText(at.name, `500 ${10.5 * fsc * dpr}px ${FONT_UI}`, r.fill, r.text) : undefined;
+      const sizeLine = !short && !!(lbl & Label.SIZE);
       const name: TextItem = {
         x: x + 6 * dpr,
         y: y1,
+        also: sizeLine ? undefined : also,
         text: title.line1,
         font: `${weight} ${fs}px ${FONT_UI}`,
         color: r.text,
@@ -277,8 +287,9 @@ export function paintFlame(f: RectFrame, s: PaintSettings, out: Instances = new 
       texts.push(place ? withIcon(name, place.icon, place.hollow ? placeColor(place.tone) : r.text, fsc * dpr) : name);
       // a lit row's size line takes the name's colour: the halo takes the contrast the size line's
       // lighter ink has to spare (UI-TM-29)
-      if (!short && lbl & Label.SIZE)
+      if (sizeLine)
         texts.push({
+          also,
           x: x + 6 * dpr,
           y: y1 + (big ? 16 : 14) * fsc * dpr,
           text: title.line2 ?? sizeText(s, Number(f.size[i]), f.delta ? Number(f.delta[i]) : null, f.dstat?.[i]),
@@ -291,7 +302,28 @@ export function paintFlame(f: RectFrame, s: PaintSettings, out: Instances = new 
     }
     marks(i, f.tag[i]!, rowBadge(f.dstat, i, f.parent[i]!), alpha);
   }
+  for (const [i, k] of known ?? []) pushLight(b, f, i, k, s);
   return { instances: b.data, count: b.count, texts, tags };
+}
+
+/** The light on a known folder's bar: along the side its children are on. */
+function pushLight(b: Instances, f: RectFrame, i: number, k: KnownRow, s: PaintSettings): void {
+  const dpr = f.info.dpr;
+  const [x, y, w, h] = [f.x[i]!, f.y[i]!, f.w[i]!, f.h[i]!];
+  if (w < 10 * dpr || (f.flags[i]! & Flag.DIM) !== 0) return;
+  const up = flameOf(f)?.origin !== "top"; // the children above it
+  const r = barOf(f, i, s);
+  const p = strength(k);
+  const line = up ? (LINE / 2) * dpr : h - (LINE / 2) * dpr;
+  const deep = DEPTH.bar * h;
+  // the name's and the size's middle, from the bar's top
+  const texts = [
+    { ink: r.text, at: 10 },
+    { ink: r.sub, at: 24 },
+  ].map((t) => ({ ink: t.ink, x: 6, away: Math.abs(line / dpr - Math.min(t.at, h / dpr / 2)) }));
+  const shed = shedRoom(r.fill, texts, REACH[k.part], deep / dpr, SHED.bar * p);
+  const g = glowOf({ x, y, w, h, line, lit: LINE_ALPHA * p, up: up ? 0 : shed, down: up ? shed : 0, deep, radius: palette().treemap.geometry.fileRadius * dpr }, k, dpr);
+  b.push(x, y, w, up ? g.h : h, g.fill, { ...g.shape, topOnly: false });
 }
 
 /** The pointer's layer over the picture: the halo over the hovered row's ancestors (those the
@@ -362,7 +394,7 @@ export function zoomXform(f: RectFrame, zoom: DrawPass["zoom"], reduced: boolean
 export function moveTexts(items: readonly PreparedText[], m: Xform): PreparedText[] {
   return items.map((it) => {
     const x = it.x * m.sx + m.tx;
-    return { ...it, x, y: it.y * m.sy + m.ty, subX: it.sub ? x + (it.subX - it.x) : it.subX };
+    return { ...it, x, y: it.y * m.sy + m.ty, subX: it.sub ? x + (it.subX - it.x) : it.subX, alsoX: it.alsoX === null ? null : x + (it.alsoX - it.x) };
   });
 }
 

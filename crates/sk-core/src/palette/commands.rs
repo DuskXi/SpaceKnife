@@ -1110,6 +1110,15 @@ const DEFS: &[Def] = &[
         status: Some(status_syntax),
         ..D
     },
+    Def {
+        id: "view.cycle_class_level",
+        name: "切换类别粗细",
+        icon: "palette",
+        keys: &["Shift+C"],
+        aliases: &["class level", "class detail", "language", "format"],
+        needs: VIEW,
+        ..D
+    },
 ];
 
 static PINYIN: LazyLock<HashMap<String, Vec<String>>> = LazyLock::new(|| {

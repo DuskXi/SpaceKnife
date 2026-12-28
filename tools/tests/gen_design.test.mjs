@@ -360,6 +360,7 @@ function treemapPairs(T) {
 
 const LABELLED = [
   ...CLASSES.map((c) => `treemap.class.${c}`),
+  ...CLASSES.flatMap((c) => range(1, 5).map((i) => `treemap.classShade.${c}.${i}`)),
   "treemap.collapsed",
   ...range(0, 4).map((i) => `treemap.diff.grow.${i}`),
   ...range(0, 3).map((i) => `treemap.diff.shrink.${i}`),
@@ -447,6 +448,9 @@ for (const theme of g.THEMES) {
       const fills = ids.map((id) => T[`treemap.class.${id}`]);
       assert.ok(fills.every(Boolean));
       assert.equal(new Set(fills).size, fills.length);
+      const shades = ids.flatMap((id) => range(1, 5).map((i) => T[`treemap.classShade.${id}.${i}`]));
+      assert.ok(shades.every(Boolean));
+      assert.equal(new Set([...fills, ...shades]).size, 50);
       const branch = new Set(range(1, 9).flatMap((slot) => range(1, 5).map((tier) => T[`visual.branch.${slot}.${tier}`])));
       assert.equal(branch.size, 32);
       assert.equal(T["visual.center.bg"], T["treemap.level.0.headerBg"]);

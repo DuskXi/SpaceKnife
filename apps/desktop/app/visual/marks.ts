@@ -265,6 +265,20 @@ export function markSet<F extends VisualFrame>(g: VisualGeometry<F>, f: F, pick:
   return set;
 }
 
+/** Marks of one picture in the next one, where it isn't known yet what they are: which rows lie where
+ *  they are. */
+export function carryRows<F extends VisualFrame>(g: VisualGeometry<F>, from: F, how: Uint8Array, to: F): Uint8Array {
+  const at = new Map<string, number>();
+  for (let i = 0; i < from.count; i++) if (how[i]) at.set(String(g.cell(from, i)), how[i]!);
+  return Uint8Array.from({ length: to.count }, (_, i) => {
+    const same = at.get(String(g.cell(to, i)));
+    if (same !== undefined) return same;
+    const p = g.anchor(to, i, "label");
+    const was = p ? g.hitTest(from, p.x, p.y) : HIT_NONE;
+    return was >= 0 ? how[was]! : 0;
+  });
+}
+
 /** The full ones: each its number, the small ones a ring. */
 function numbers<F extends VisualFrame>(g: VisualGeometry<F>, f: F, pick: MarkPick, set: MarkSet, nested: boolean): void {
   const { dpr } = set;

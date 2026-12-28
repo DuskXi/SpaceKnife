@@ -212,6 +212,30 @@
     {
       "path": "**/defaults/classes.projects",
       "why": "0.3.8 by design (docs/class-tree-and-places.md, section 1.1): the new setting classes.projects, what files in project folders count as; by default what they are by themselves, output being code."
+    },
+    {
+      "path": "**/values/appearance.class_level",
+      "why": "0.3.8 by design (docs/visuals.md): the new setting appearance.class_level, how finely the classes are told apart in the picture."
+    },
+    {
+      "path": "**/defaults/appearance.class_level",
+      "why": "0.3.8 by design (docs/visuals.md): the new setting appearance.class_level, how finely the classes are told apart in the picture."
+    },
+    {
+      "path": "**/values/appearance.known_places",
+      "why": "0.3.8 by design (docs/visuals.md): the new setting appearance.known_places, whether the folders the program knows are lit."
+    },
+    {
+      "path": "**/defaults/appearance.known_places",
+      "why": "0.3.8 by design (docs/visuals.md): the new setting appearance.known_places, whether the folders the program knows are lit."
+    },
+    {
+      "path": "**/values/appearance.point_lights",
+      "why": "0.3.8 by design (docs/visuals.md): the new setting appearance.point_lights, whether pointing at a row of a list lights its blocks."
+    },
+    {
+      "path": "**/defaults/appearance.point_lights",
+      "why": "0.3.8 by design (docs/visuals.md): the new setting appearance.point_lights, whether pointing at a row of a list lights its blocks."
     }
   ]
 }

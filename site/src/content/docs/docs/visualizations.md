@@ -126,13 +126,37 @@ The toolbar's **Coloring** group has four modes. <kbd>C</kbd> steps through them
 
 The four **Coloring: …** commands only appear when you type in the palette; **Cycle coloring** (<kbd>C</kbd>) is always there.
 
-Rest the pointer on **Classes**, **Flat**, **Time** or **Branch**, or move the keyboard focus to one, and the legend of that coloring opens below it: **Classes** lists every file class with its color, **Time** the five bands, **Flat** says that every file has one color and only the sizes compare, and **Branch** lists the top-level branches here, largest first (up to 8; the rest are counted). The first legend opens after a short pause (about 350 ms; at once with the keyboard), moving on to another mode switches it at once, and <kbd>Esc</kbd> closes it. Right-click a mode to open the settings where its colors are set: **File classes** for **Classes**, **Appearance** for the others. The hover card also says what the color of the block under the pointer stands for (see [Hover cards](../navigation/#hover-cards)).
+Rest the pointer on **Classes**, **Flat**, **Time** or **Branch**, or move the keyboard focus to one, and the legend of that coloring opens below it: **Classes** lists the colors of what is in the picture and can be clicked (see [Class detail](#class-detail)), **Time** the five bands, **Flat** says that every file has one color and only the sizes compare, and **Branch** lists the top-level branches here, largest first (up to 8; the rest are counted). Move the pointer into the legend: what you point at there lights up in the picture (see [Point at a row, see it in the picture](../navigation/#point-at-a-row-see-it-in-the-picture)). The first legend opens after a short pause (about 350 ms; at once with the keyboard), moving on to another mode switches it at once, and <kbd>Esc</kbd> closes it. Right-click a mode to open the settings where its colors are set: **File classes** for **Classes**, **Appearance** for the others. The hover card also says what the color of the block under the pointer stands for (see [Hover cards](../navigation/#hover-cards)).
 
 More about the modes:
 
 - **Branch**: each item directly under the zoom root gets its own hue (there are eight), and everything below it keeps that hue, shading darker with depth. Merged blocks on the top level and the free and unknown space stay neutral gray. A new branch gets the hue used least on screen that also differs from its neighbors, and a branch keeps its hue while a scan reorders the blocks. The hues are handed out again when the zoom root changes.
-- **Time** and **Classes** on merged blocks: a "small items" block takes the time band that holds most of its bytes, and the file class that holds at least half of its bytes (otherwise **Other**).
+- **Time** and **Classes** on merged blocks: a "small items" block takes the time band that holds most of its bytes, and the file class that holds at least half of its bytes (otherwise **Other**). When [Class detail](#class-detail) is medium or fine, it is the group or kind that holds at least half.
 - **Folders**: in the treemap, open folder frames always use their level colors, and collapsed folders and "+N more" blocks use a neutral collapsed color (in **Branch** they take the branch hue). In the flame graphs, folder bars use four gray tones by depth, again except in **Branch**.
+
+### Class detail
+
+With the **Classes** coloring, three small squares follow the **Classes** button: one, four and nine cells. Click one, or drag, to choose how finely the colors tell files apart. <kbd>Shift</kbd>+<kbd>C</kbd> steps through them.
+
+| Level | One color stands for |
+|---|---|
+| Coarse | A class: Video, Pictures, Code… |
+| Medium (the default) | A group in a class: source code, build output, packages, archives, virtual disks… |
+| Fine | A language or a format: Rust, Python, MP4, ZIP… |
+
+- Changing the level only changes colors; no block moves. All views share it, and it is also in **Settings › Appearance › Class detail**.
+- The colors in one class are shades of the same family. A picture has at most 12: the largest groups get one of their own, the others stay in their class's color. A color once given stays for the rest of the scan, however you zoom.
+- A folded folder that is 80% or more of one kind is tinted in its color.
+
+**The legend**: rest the pointer on **Classes** and the legend lists how much each class in the picture takes and which groups or languages are in it. A filled swatch has a color of its own, an empty one shares it. Move the pointer into the legend and click a class to **look at it alone**: what is in it gets clearly different colors, everything else turns gray. Click it again or press <kbd>Esc</kbd> to see all classes. With the keyboard, press <kbd>↓</kbd> on **Classes** to go into the legend.
+
+### Known places
+
+SpaceKnife knows some folders: a Steam library, Docker's data, a Git repository, a browser's user data and others. They have a light along their edge, from cyan to pink, and say what they are. In the breadcrumb, the details panel, the hover card and the results, the parts of a path that belong to one are bracketed.
+
+- Knowing takes evidence, such as install records in the folder. A folder that is only named like one has no light; in paths it has a gray dashed bracket and says "Named like …". The hover card and the details panel say what it was known by.
+- It only says what the folder is, **not that it can be deleted**. For that see [Free up space](../cleanup/).
+- To do without, turn off **Settings › Appearance › Point out known places**.
 
 Each visualization remembers its own coloring in each view. The treemap starts with **Classes**, the flame graph and the polar flame graph with **Branch**. Switch a treemap to **Time**, move to the flame graph and back, and the treemap is still on **Time**. The defaults for new views are in **Settings › Appearance**: **Default treemap coloring** and **Default coloring for flame graphs and polar flame graphs**.
 
@@ -279,6 +303,7 @@ The defaults, the initial detail level and the "in new views" switches only affe
 |---|---|
 | <kbd>V</kbd> / <kbd>Shift</kbd>+<kbd>V</kbd> | Next / previous visualization |
 | <kbd>C</kbd> | Next coloring (in a comparison: next **Changes shown** option) |
+| <kbd>Shift</kbd>+<kbd>C</kbd> | Class detail: coarse → medium → fine (with another coloring, switches to **Classes** first) |
 | <kbd>Ctrl</kbd>+<kbd>=</kbd> / <kbd>Ctrl</kbd>+<kbd>-</kbd> | Raise / lower the detail level |
 | <kbd>F</kbd> | Show or hide free space |
 | <kbd>U</kbd> | Show or hide unknown space |

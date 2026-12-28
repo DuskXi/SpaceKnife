@@ -54,6 +54,7 @@ Back and forward remember where you zoomed and what was selected, like browser h
 | Keys | Action |
 | --- | --- |
 | <kbd>C</kbd> | Cycle the coloring: File classes → Flat → Date modified → Top-level branch → File classes. In a snapshot comparison, cycle what is shown instead: All → Growth → Decrease |
+| <kbd>Shift</kbd>+<kbd>C</kbd> | Class detail: coarse → medium → fine → coarse. With another coloring it switches to Classes first |
 | <kbd>V</kbd> | Next visualization: treemap, flame graph, polar flame graph. In a snapshot comparison, only the ones that can show a comparison |
 | <kbd>Shift</kbd>+<kbd>V</kbd> | Previous visualization |
 | <kbd>F</kbd> | Show or hide the free space block (no effect in a snapshot comparison) |
@@ -258,6 +259,7 @@ Every other command shows up when you type its name or one of the words below:
 | Root | <kbd>Ctrl</kbd>+<kbd>Home</kbd> | `home` · `root` | — |
 | Raise detail level | <kbd>Ctrl</kbd>+<kbd>=</kbd> | `more detail` · `deeper` | — |
 | Lower detail level | <kbd>Ctrl</kbd>+<kbd>-</kbd> | `less detail` | — |
+| Cycle class detail | <kbd>Shift</kbd>+<kbd>C</kbd> | `class level` · `class detail` · `language` · `format` | — |
 | Cycle visualization | <kbd>V</kbd> | `visualization` · `chart` · `treemap` · `flame` · `icicle` · `flame_polar` · `radial` · `rings` | — |
 | Focus filter | <kbd>/</kbd> · <kbd>Ctrl</kbd>+<kbd>F</kbd> | `filter` · `find` | — |
 | Switch filter syntax | — | `filter syntax` · `search syntax` · `everything` · `spacesniffer` | — |

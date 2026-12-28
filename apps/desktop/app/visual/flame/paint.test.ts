@@ -422,7 +422,7 @@ describe("zoom transform", () => {
 
   it("moves label anchors with the bars but keeps the type's size", () => {
     const m = zoomXform(f, { row, t: 1 }, false)!;
-    const item: PreparedText = { x: 10, y: 20, text: "n", font: "500 11px x", color: "#fff", maxWidth: 50, alpha: 1, shown: "n", subShown: "", subX: 0 };
+    const item: PreparedText = { x: 10, y: 20, text: "n", font: "500 11px x", color: "#fff", maxWidth: 50, alpha: 1, shown: "n", subShown: "", subX: 0, alsoX: null };
     const header: PreparedText = { ...item, sub: { text: "1 B", font: "400 10px y", color: "#ccc" }, subShown: "1 B", subX: 30 };
     const [a, h] = moveTexts([item, header], m);
     expect([a!.x, a!.y]).toEqual(apply(m, 10, 20));

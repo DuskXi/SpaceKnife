@@ -412,5 +412,13 @@ pub(crate) fn registry() -> Vec<Spec> {
             ])
             .note("产物：编译出来的、下载的依赖包、版本库和开发缓存。没有类别的文件总是跟着项目算代码")
             .syn(&["project", "code", "class", "dataset", "weights", "node_modules", "项目", "代码", "数据集", "权重", "类别"]),
+        // ------------------------------------------------------------ 外观 · 类别粗细、认得的地方、指着就亮
+        Spec::new("appearance.point_lights", C::Appearance, "树图视觉", "在图上亮出指着的那一行", "鼠标或键盘停在类别、图例、最大文件、标签这样的一行上时，图上对应的块盖上条纹，其余变暗；移开就恢复。不改过滤和选中", Switch, b(true))
+            .syn(&["point", "highlight", "legend", "list", "图例", "高亮", "条纹"]),
+        Spec::new("appearance.class_level", C::Appearance, "配色样式", "类别粗细", "按「类别」配色时分到多细：粗是大类，中把每一类分成几组（源代码、编译产物、依赖包……），细到语言和格式。工具栏的滑块和 Shift+C 改的是同一项", Segmented, s("medium"))
+            .opts(&[("coarse", "粗"), ("medium", "中"), ("fine", "细")])
+            .syn(&["class", "level", "detail", "language", "format", "slider", "颜色", "滑块"]),
+        Spec::new("appearance.known_places", C::Appearance, "树图视觉", "标出认得的地方", "Steam 游戏库、Docker 数据、Git 仓库这类认得的文件夹边上有一道光，写明它是什么；路径里也括出来。只说明是什么，不表示可以删", Switch, b(true))
+            .syn(&["known", "places", "glow", "light", "steam", "docker", "git", "发光"]),
     ]
 }

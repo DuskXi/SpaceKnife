@@ -6,11 +6,16 @@ import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch }
 
 import Icon from "@/components/ui/Icon.vue";
 import Kbd from "@/components/ui/Kbd.vue";
+import KnownPath from "@/components/ui/KnownPath.vue";
+import { useFileKinds } from "@/composables/useFileKinds";
+import { usePathMarks } from "@/composables/usePathMarks";
 import { useThrottled } from "@/composables/useThrottled";
-import { classHex, inkOn } from "@/lib/classes";
+import { inkOn } from "@/lib/classes";
+import { NONE } from "@/lib/classTree";
 import { fmtInt, fmtShare, fmtSize, sizeParts } from "@/lib/format";
 import { splitPlaceholders } from "@/lib/hoverCard";
 import { t } from "@/lib/i18n";
+import { type KnownSpan, litSpans } from "@/lib/knownPath";
 import {
   type Capsule,
   capsules,
@@ -34,6 +39,7 @@ import {
 } from "@/lib/results";
 import { isRunning } from "@/lib/scanProgress";
 import type { ResultRow, ViewResults } from "@/protocol/generated";
+import { colorsOf } from "@/state/classLevel";
 import { basketAdd, cancellable, clearFilter, viewCall } from "@/state/actions";
 import { get, patchView, set, useApp } from "@/state/store";
 
@@ -193,9 +199,36 @@ const rows = computed(() => {
   }
   return out;
 });
-const iconStyle = (cls: string | null) => {
+// the known places in the paths on the screen (UI-VZ-37); a scan that is running renumbers all the time
+const generation = useApp((s) => s.views[props.viewId]?.info?.generation ?? 0);
+const paths = computed(() => rows.value.flatMap(({ r }) => (r && (r.kind === "file" || r.kind === "folder") && rowGeneration.get(r) === generation.value ? [r] : [])));
+const marks = usePathMarks(() => ({ scanId: running.value ? undefined : scanId.value, generation: generation.value, nodes: paths.value.map((r) => r.node) }));
+/** By row key: the folder the row is in, as parts, and the places in it. */
+const marksOf = computed(() => {
+  const out = new Map<number, { parts: string[]; spans: KnownSpan[] }>();
+  paths.value.forEach((r, i) => {
+    const m = marks.value[i];
+    const last = (m?.parts.length ?? 0) - 2; // the row's own name stands above
+    if (!m || last < 0) return;
+    const spans = litSpans(m).filter((s) => s.from <= last).map((s) => ({ ...s, to: Math.min(s.to, last) }));
+    if (spans.length) out.set(r.key, { parts: m.parts.slice(0, last + 1), spans });
+  });
+  return out;
+});
+const spansOf = (r: ResultRow) => marksOf.value.get(r.key)?.spans ?? [];
+
+// a file's icon in the colour it has in the picture (its class's until that is known)
+const colors = useApp((s) => (void s.theme, colorsOf(props.viewId, s)));
+const drawnFiles = computed(() => paths.value.filter((r) => r.kind === "file"));
+const kinds = useFileKinds(
+  () => props.viewId,
+  () => ({ scanId: running.value ? undefined : scanId.value, generation: generation.value, nodes: drawnFiles.value.map((r) => r.node) }),
+);
+const kindOf = computed(() => new Map(drawnFiles.value.map((r, i) => [r.key, kinds.value[i]!])));
+const iconStyle = (cls: string | null, key: number) => {
   if (!cls) return undefined;
-  const hex = classHex(vocab.value, cls);
+  const kind = kindOf.value.get(key) ?? NONE;
+  const hex = kind === NONE ? colors.value.top(cls) : colors.value.hex(kind);
   return { background: hex, color: inkOn(hex) };
 };
 
@@ -343,7 +376,7 @@ const conditions = computed(() => {
             @dblclick="zoom(r)"
             @contextmenu.prevent="onRowMenu(i, r, $event)"
           >
-            <span :class="['res-icon', r.kind]" :style="iconStyle(d.cls)">
+            <span :class="['res-icon', r.kind]" :style="iconStyle(d.cls, r.key)">
               <Icon :name="r.kind === 'file' ? 'file' : r.kind === 'folder' ? 'folder' : 'layers'" :size="15" />
             </span>
             <span class="res-text">
@@ -354,7 +387,8 @@ const conditions = computed(() => {
                 <span v-if="r.kind === 'group' && r.name && r.count > 1" class="res-n mono">{{ t("{n} 项", { n: fmtInt(r.count) }) }}</span>
               </span>
               <span class="res-path mono" :title="d.path">
-                <span><bdi dir="ltr">{{ d.path }}</bdi></span>
+                <KnownPath v-if="spansOf(r).length" :parts="marksOf.get(r.key)!.parts" :spans="spansOf(r)" fit names="none" />
+                <span v-else><bdi dir="ltr">{{ d.path }}</bdi></span>
               </span>
             </span>
             <span class="res-size">
