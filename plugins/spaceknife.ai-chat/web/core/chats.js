@@ -38,6 +38,7 @@ export const chats = {
       // the program was closed in the middle of it
       if (m.role === "assistant" && m.stop === "") m.stop = "cut";
       delete m.waiting;
+      delete m.loading;
       if (m.state) {
         if (!m.text) Object.assign(m, cutShort(m.name, m.state));
         delete m.state;

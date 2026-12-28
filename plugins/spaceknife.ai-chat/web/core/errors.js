@@ -58,6 +58,9 @@ export function problemOf(status, text, retryAfter = null) {
     return is("too_long", { limit: n ? Number(n[1]) : null });
   }
   if (NO_MEMORY.test(all)) return is("memory");
+  // (Ollama's own words for what runs the model)
+  if (/timed out waiting for .*runner/i.test(all)) return is("timeout");
+  if (/runner process (has terminated|(is )?no longer running)|runner terminated/i.test(all)) return is("crashed");
   // Gemini calls its limits per minute a quota too, and says when to come back
   const soon = /retry in ([\d.]+) ?s/i.exec(said);
   if (status === 429 && soon) return is("rate", { wait: more.wait ?? Math.ceil(Number(soon[1])) });

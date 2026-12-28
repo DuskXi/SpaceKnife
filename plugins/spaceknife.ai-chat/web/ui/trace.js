@@ -7,11 +7,15 @@ import { h } from "./dom.js";
 
 /** Pointing for less than this many milliseconds is passing by. */
 const WAIT = 80;
+/** The program puts the light out by itself when it hears nothing for ten seconds. */
+const AGAIN = 8000;
 
 const known = new WeakMap();
 
-/** Says what an element stands for: `what()` gives `{ scan_id, paths?, filter? }`, or null. */
+/** Says what an element stands for: `what()` gives `{ scan_id, paths?, class_id?, filter? }`, or null. */
 export const traced = (element, what) => (known.set(element, what), element);
+
+const mixed = (x) => !!x?.paths && !!(x.class_id || x.filter);
 
 /** Watches all of `root`. */
 export function follow(root) {
@@ -20,13 +24,13 @@ export function follow(root) {
   let timer = null;
   let lit = false;
   let turn = 0;
-  let filters = true; // whether the program takes a filter
-  let watch = null; // while something is lit: whether what stands for it is still there
+  let both = true; // whether the program takes places together with a class or a filter
+  let watch = null; // while something is lit: looks whether what stands for it is still there
   const send = async (x) => {
     try {
-      return await sk.view.hint(x);
+      return await sk.view.hover(x);
     } catch (e) {
-      if (x?.filter && e?.code === "BAD_REQUEST") filters = false;
+      if (mixed(x) && e?.code === "BAD_REQUEST") both = false;
       return null;
     }
   };
@@ -36,9 +40,9 @@ export function follow(root) {
     turn++;
     clearTimeout(timer);
     words.hidden = true;
-    const what = x && typeof sk.view?.hint === "function" ? known.get(x)() : null;
-    // (without its filter it would be more than was meant: then rather nothing)
-    if (!what || (what.filter && !filters)) {
+    const what = x && typeof sk.view?.hover === "function" ? known.get(x)() : null;
+    // (only one of the two would be more than was meant: then rather nothing)
+    if (!what || (mixed(what) && !both)) {
       if (lit) void send(null);
       lit = false;
       clearInterval(watch);
@@ -48,9 +52,15 @@ export function follow(root) {
     timer = setTimeout(async () => {
       lit = true;
       clearInterval(watch);
-      watch = setInterval(() => at?.isConnected || to(null), 400);
+      let told = Date.now();
+      watch = setInterval(() => {
+        if (!at?.isConnected) return to(null);
+        if (Date.now() - told < AGAIN) return;
+        told = Date.now();
+        void send(what);
+      }, 400);
       const said = await send(what);
-      if (mine !== turn || said?.why !== "not_in_view" || !x.isConnected) return;
+      if (mine !== turn || said?.shown !== 0 || !(said.outside > 0) || !x.isConnected) return;
       // it is there, but not where the map is now
       words.textContent = x.closest(".go, .path, .box-of, .spot") ? t("现在的画面里没有它，点一下过去") : t("现在的画面里没有它");
       if (words.parentNode !== root) root.append(words);

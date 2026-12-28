@@ -1191,7 +1191,7 @@ async 不带位置() {
     // 指着一行：程序有这个接口就亮，没有也不出错
     await ui.eval(`document.querySelector(".chart.design .rows .go").dispatchEvent(new PointerEvent("pointerover", { bubbles: true }))`);
     await sleep(200);
-    check(await ui.eval(`document.querySelector(".chart.design .rows .go").isConnected`), `指着图表的一行（程序${(await ui.eval("typeof sk.view.hint")) === "function" ? "有" : "没有"}临时亮一下的接口）`);
+    check(await ui.eval(`document.querySelector(".chart.design .rows .go").isConnected`), `指着图表的一行（程序${(await ui.eval("typeof sk.view.hover")) === "function" ? "有" : "没有"}临时亮一下的接口）`);
     const no = (await requests()).some((r) => r.status >= 400);
     check(!no, "关掉再打开，签名还对得上");
     if (no) {

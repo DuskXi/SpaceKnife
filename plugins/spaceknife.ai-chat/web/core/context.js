@@ -42,6 +42,24 @@ export function measure({ system, tools, messages }, ratio = 1) {
   return { ...parts, all: Math.ceil(parts.system + parts.tools + parts.messages) };
 }
 
+/** The messages without the oldest results that were looked up, as many as it takes to save `over`
+ *  tokens: `{ messages, left }`; null when that isn't enough. The newest stay: they are what is being
+ *  answered. A question that needs many lookups can so be answered with little context. */
+export function squeeze(messages, over) {
+  const last = messages.findLastIndex((m) => m.role === "assistant");
+  const out = [...messages];
+  let left = 0;
+  for (const [i, m] of messages.entries()) {
+    if (over <= 0) break;
+    if (m.role !== "tool" || i > last || m.text.length <= GONE.length * 2) continue;
+    out[i] = { ...m, text: GONE };
+    over -= guess(m.text) - guess(GONE);
+    left++;
+  }
+  return over <= 0 && left ? { messages: out, left } : null;
+}
+const GONE = '{"left_out":"There is no room for this result any more. Go by what you know of it; look it up again only if you must."}';
+
 /** Kept free for the answer. */
 export const reserve = (limit) => Math.min(4096, Math.floor(limit / 4));
 

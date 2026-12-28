@@ -235,7 +235,7 @@ const CASES = {
     p.ask("画给我看");
     await p.idle();
     await until(() => p.all(".chart.design .unsure").length, "核对完，卡片重画过了");
-    const [strip, heat, sizes, left] = p.all(".chart.design .panel");
+    const [strip, heat, sizes, left] = p.all(".chart.design .panel").sort((a, b) => a.style.order - b.style.order);
     const lit = async (e, what) => {
       p.hinted.length = 0;
       point(p, e);
@@ -245,8 +245,8 @@ const CASES = {
     const row = (panel, words) => [...panel.querySelectorAll('[role="row"]')].find((r) => r.textContent.includes(words));
     assert.deepEqual(await lit(row(strip, "训练"), "一类"), { scan_id: "s1", paths: [`${D}\\runs`, `${D}\\envs`] });
     assert.deepEqual(await lit(strip.querySelectorAll(".strip > span")[1], "一段"), { scan_id: "s1", paths: [`${D}\\datasets`] });
-    assert.deepEqual(await lit(heat.querySelector("tbody td"), "一格"), { scan_id: "s1", paths: [`${D}\\models`], filter: ":class:data" });
-    assert.deepEqual(await lit(sizes.querySelectorAll(".slot")[4], "一柱"), { scan_id: "s1", paths: [D], filter: ">=1073741824b;<10737418240b" });
+    assert.deepEqual(await lit(heat.querySelector("tbody td"), "一格"), { scan_id: "s1", paths: [`${D}\\models`], class_id: "data" });
+    assert.deepEqual(await lit(sizes.querySelectorAll(".slot")[4], "一柱"), { scan_id: "s1", filter: ">=1073741824b;<10737418240b" });
     assert.deepEqual(await lit(row(left, "torch21"), "减掉的一步"), { scan_id: "s1", paths: [`${D}\\envs\\torch21`] });
     assert.match((await lit(p.all(".chart.age .rows .on, .chart.age [data-i='1']")[0], "多久没改")).filter, /^m<=259\d{3}min;m>43\d{3}min$/);
     assert.deepEqual(await lit(p.all(".md .path")[0], "正文里的路径"), { scan_id: "s1", paths: [`${D}\\models`] });
@@ -259,24 +259,25 @@ const CASES = {
     await sleep(120);
     assert.deepEqual(p.hinted, [null]);
     // 当前画面里看不到：写「点一下过去」；柱子点不了，不这样写
-    p.hint = () => ({ shown: false, why: "not_in_view" });
+    p.hint = (x) => ({ shown: 0, nearest: 0, outside: x?.paths?.length ?? 0 });
     await lit(row(strip, "训练"), "一类");
     await until(() => p.text(".tip.away:not([hidden])"), "提示");
     assert.equal(p.text(".tip.away"), "现在的画面里没有它");
     await lit(row(strip, "datasets"), "一个文件夹");
     await until(() => /点一下过去/.test(p.text(".tip.away")), "能点的");
     // 扫描已经关了：什么也不说
-    p.hint = () => ({ shown: false, why: "not_open" });
+    p.hint = () => ({ shown: 0, why: "another_scan" });
     await lit(row(strip, "训练"), "一类");
     await sleep(20);
     assert.ok(p.all(".tip.away")[0].hidden);
-    // 程序不认过滤式：要靠它才说得清的就不亮，别的照旧
-    p.hint = (x) => { if (x?.filter) throw Object.assign(new Error("unknown field `filter`"), { code: "BAD_REQUEST" }); };
+    // 程序不认「这几个文件夹里的这一类」：只说一半会亮多了，就不亮；别的照旧
+    p.hint = (x) => { if (x?.paths && x.class_id) throw Object.assign(new Error("one of paths, class_id, filter"), { code: "BAD_REQUEST" }); };
     await lit(heat.querySelector("tbody td"), "一格");
     p.hinted.length = 0;
-    point(p, sizes.querySelectorAll(".slot")[4]);
+    point(p, heat.querySelectorAll("tbody tr")[1].querySelector("td"));
     await sleep(120);
     assert.deepEqual(p.hinted, [null]);
+    assert.ok((await lit(sizes.querySelectorAll(".slot")[4], "一柱")).filter);
     assert.ok(await lit(row(strip, "训练"), "一类"));
     // 反过来：主图上选中的，图表里它那一行亮；别的扫描里的不算
     const mine = () => p.all(".chart .mine[role=row]").map((e) => e.querySelector(".word, .path").textContent);
@@ -288,7 +289,7 @@ const CASES = {
     at("");
     assert.deepEqual(mine(), []);
     // 老版本的程序没有这个接口：照旧能用
-    delete p.window.sk.view.hint;
+    delete p.window.sk.view.hover;
     p.hinted.length = 0;
     point(p, row(strip, "训练"));
     await sleep(120);
@@ -309,9 +310,11 @@ const CASES = {
     await p.idle();
     assert.equal(p.all(".chart.design .panel").length, 4, p.all(".call .state").map((e) => e.textContent).join());
     assert.equal(p.all(".chart img, .chart script").length, 0);
-    const [room, sizes, months, flow] = p.all(".chart.design .panel");
-    assert.match(room.textContent, /共 1000 GB[^]*还空着的380 GB38%[^]*能清理的都清掉的话，空着的大约是 509 GB/);
-    await until(() => p.all(".chart.design .panel")[0].querySelectorAll(".rows .unsure").length === 1, "只有能清理的那一行有记号");
+    // 两列高矮差不多，窄的时候照原来的次序：页面里的先后可以不同，写着的次序不变
+    const [room, sizes, months, flow] = p.all(".chart.design .panel").sort((a, b) => a.style.order - b.style.order);
+    assert.equal(p.all(".chart.design .lane").length, 2);
+    assert.match(room.textContent, /共 1000 GB[^]*还空着的380 GB38%[^]*模型标出来的这几项都清掉的话，空着的大约是 509 GB。能不能清，要你自己看/);
+    await until(() => p.all(".chart.design .panel").find((e) => e.style.order === "0").querySelectorAll(".rows .unsure").length === 1, "只有能清理的那一行有记号");
     assert.match(sizes.textContent, /100 GB 以上[^]*131 GB/);
     assert.deepEqual([months.querySelectorAll("tbody tr").length, months.querySelectorAll("tbody td[data-i]").length], [3, 36]);
     assert.match(months.querySelector('[aria-label^="2026-02"]').getAttribute("aria-label"), /140 GB|GB$/);

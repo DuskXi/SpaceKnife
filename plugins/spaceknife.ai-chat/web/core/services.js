@@ -42,6 +42,9 @@ export const SERVICES = {
     /** What is asked for with `num_ctx`; null: nothing (the cloud's own). */
     limit: (facts, chosen) => ({ limit: chosen || facts.auto || facts.most || ASSUMED, ask: chosen || facts.auto, from: chosen ? "user" : facts.auto ? "auto" : "service" }),
     chat: ollama.chat,
+    /** On the user's own machine: whether the model must be loaded first, and how much of it is on the GPU. */
+    cold: (model, ask, o) => ollama.cold("ollama", model, ask, o),
+    onGpu: (model, o) => ollama.onGpu("ollama", model, o),
   },
   claude: {
     id: "claude",
@@ -149,7 +152,7 @@ export const forget = () => known.clear();
 
 /** Fewer parameters (in billions) than this, on the user's own machine: it had better not decide too
  *  much at once. */
-const ABLE = 20;
+const { ABLE } = ollama;
 
 /** Who decides about the charts of an answer: "eager" (the model, and an open question gets a set of
  *  them unasked), "model" (the model, where one is needed), "auto" (the plugin

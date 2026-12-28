@@ -34,14 +34,16 @@ function plain(s, defs = s?.$defs ?? {}, depth = 0) {
 /** What a model with little context gets by without: the long explanations of `find`'s second syntax,
  *  and the tools that answer rarer questions. */
 const FEW = ["describe", "list_children", "find", "cleanup_candidates", "stage_for_deletion", "deletion_basket", "list_scans", SHOW];
+/** With these a large model with little context can still scan what it is asked to look at. */
+const SCANS = ["scan", "scan_status"];
 /** What small models use of `show`: with all ten arguments they fill in too much at once. */
 const SEEN = ["path", "visual", "highlight"];
 
-/** The program's tools for the model. `small`: its context is short; `simple`: it had better not have
+/** The program's tools for the model. `small`: its context is short, `scans`: but it may scan; `simple`: it had better not have
  *  too much to decide; `views`: whether it may change what the user sees. */
-export function toolsForModel(tools, { small = false, simple = false, views = true } = {}) {
+export function toolsForModel(tools, { small = false, scans = false, simple = false, views = true } = {}) {
   return tools
-    .filter((t) => (!small || FEW.includes(t.name)) && (views || t.name !== SHOW))
+    .filter((t) => (!small || FEW.includes(t.name) || (scans && SCANS.includes(t.name))) && (views || t.name !== SHOW))
     .map((t) => {
       const input_schema = plain(t.input_schema);
       if (small && t.name === "find" && input_schema.properties.query) {

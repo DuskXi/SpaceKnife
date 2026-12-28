@@ -272,12 +272,12 @@ class Answer {
   end(turn, latest) {
     const { m, log } = this;
     const busy = latest && log.busy();
-    const key = JSON.stringify([!!turn, latest, busy, m.stop, m.error, m.waiting, m.parts.length > 0, turn?.output, turn?.cost, turn?.unsure]);
+    const key = JSON.stringify([!!turn, latest, busy, m.stop, m.error, m.waiting, m.loading, m.left, m.partly, m.parts.length > 0, turn?.output, turn?.cost, turn?.unsure]);
     if (key === this.key) return;
     this.key = key;
     const kids = [];
     if (m.waiting) kids.push(h("p", { class: "muted small", role: "status" }, t("对方太忙，{n} 秒后再试…", { n: Math.max(1, Math.round((m.waiting.until - Date.now()) / 1000)) })));
-    else if (busy && m.stop === "" && !m.parts.length) kids.push(h("p", { class: "wait", role: "status" }, h("span", { class: "dots", "aria-hidden": "true" }), t("等模型回答…")));
+    else if (busy && m.stop === "" && !m.parts.length) kids.push(h("p", { class: "wait", role: "status" }, h("span", { class: "dots", "aria-hidden": "true" }), m.loading ? t("Ollama 在载入模型。大的模型第一次要一两分钟，载入以后就快了…") : t("等模型回答…")));
     if (m.error) kids.push(this.problem(m.error, latest && !busy));
     else if (m.stop === "cut" && !busy) kids.push(this.problem({ kind: m.parts.length ? "cut" : "unanswered" }, latest));
     else if (m.stop === "stopped") kids.push(h("p", { class: "muted small" }, t("你停下了它")));
@@ -285,6 +285,8 @@ class Answer {
     else if (m.stop === "refused") kids.push(h("p", { class: "note" }, t("模型拒绝回答这个问题。")));
     else if (m.stop === "rounds" && !busy) kids.push(h("div", { class: "note" }, h("p", null, t("已经查了很多步，先停下来。要接着查吗？")), latest && h("button", { type: "button", class: "ghost", onclick: () => log.on.act("go_on") }, t("接着查"))));
     else if (m.stop === "end" && !m.parts.some((p) => p.type === "text" && p.text.trim())) kids.push(h("p", { class: "note" }, t("它没有写出回答。再问一次，或者换一个模型。")));
+    if (turn && !busy && m.partly != null) kids.push(h("p", { class: "muted small" }, t("这个模型只有 {n}% 在显存里，其余由处理器算，所以慢。别的程序占着显存的话，先关掉它们；也可以换小一点的模型，或者把上下文设短一些。", { n: Math.round(100 * m.partly) })));
+    if (turn && !busy && m.left) kids.push(h("p", { class: "muted small" }, t("上下文不够长，前面查到的 {n} 份结果后来没有再带上，回答可能漏了东西。在设置里把上下文设长一些会好。", { n: m.left })));
     // each thing it says once, however many paths it is said of; what to keep comes first
     const rank = (u) => (u.cleanup === "keep" ? 0 : u.what ? 1 : 2);
     const said = new Map((turn?.unsure ?? []).toSorted((a, b) => rank(a) - rank(b)).map((u) => [opinion(u), u]));

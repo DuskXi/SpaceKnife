@@ -83,18 +83,36 @@ export async function loaded(endpoint, { signal } = {}) {
 /** Frees the memory a loaded model takes. */
 export const unload = (endpoint, model, { signal } = {}) => json(endpoint, "api/chat", { body: { model, messages: [], keep_alive: 0, stream: false }, signal });
 
+/** From this many parameters (in billions) on a model decides more by itself (services.js, chartsOf). */
+export const ABLE = 20;
+
+/** Whether Ollama has to load a model before it can answer with this context: another one is a new start. */
+export async function cold(endpoint, model, context, { signal } = {}) {
+  const m = here(await loaded(endpoint, { signal }), model);
+  return !m || (!!context && !!m.context && m.context !== context);
+}
+const here = (list, model) => list.find((x) => x.id === model || x.id === `${model}:latest`);
+
+/** How much of a loaded model is on the GPU, 0 to 1; null when it isn't loaded. */
+export async function onGpu(endpoint, model, { signal } = {}) {
+  const m = here(await loaded(endpoint, { signal }), model);
+  return m?.size ? Math.min(1, m.vram / m.size) : null;
+}
+
 /** The context to ask for when the user hasn't said: enough for tool results (Ollama's own default
  *  is 4k on a GPU of less than 24 GB, and what doesn't fit is dropped without a word), not more than
- *  the model has, and less or more where what was seen of the GPU says so.
+ *  the model has, and less or more where what was seen of the GPU says so. A large model looks into
+ *  more and draws its own charts: twice as much, and never less than the usual.
  *  `seen`: the memory on the GPU, as learned from what was loaded: `{ least, about }`, bytes. */
-export function autoContext({ context, kvPerToken: kv, remote }, { fileSize = 0, seen = {} } = {}) {
+export function autoContext({ context, kvPerToken: kv, remote, billions: b }, { fileSize = 0, seen = {} } = {}) {
   if (remote) return null; // the cloud gives each model all it has
   const most = context || 131_072;
   // the weights as they are on disk, a tenth more for what computing takes
   const needs = (n) => fileSize * 1.1 + n * kv;
-  let n = 16_384;
+  const able = b >= ABLE;
+  let n = able ? 32_768 : 16_384;
   if (fileSize && kv) {
-    if (seen.about && needs(n) > seen.about && needs(8192) <= seen.about) n = 8192;
+    if (seen.about && needs(n) > seen.about) n = !able && needs(8192) <= seen.about ? 8192 : 16_384;
     else if (seen.least && needs(32_768) <= seen.least) n = 32_768;
   }
   return Math.min(n, most);

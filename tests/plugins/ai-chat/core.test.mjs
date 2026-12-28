@@ -317,11 +317,51 @@ test("Ollama：上下文的默认值按模型和显存定", () => {
   assert.equal(of(131072, {}, { fileSize: 5e9, seen: { about: 7e9 } }), 8192);
   assert.equal(of(131072, {}, { fileSize: 5e9, seen: { about: 6e9 } }), 16384); // 设短也装不下，就不多此一举
   assert.equal(of(131072, {}, { fileSize: 5e9, seen: { least: 20e9 } }), 32768);
+  // 200 亿参数以上的自己画图，要看得更多：没见过显存就先要 3.2 万；放不下退到 1.6 万，不再短
+  assert.equal(of(131072, { billions: 35 }), 32768);
+  assert.equal(of(131072, { billions: 35 }, { fileSize: 18e9, seen: { about: 23e9 } }), 16384);
+  assert.equal(of(131072, { billions: 35 }, { fileSize: 22e9, seen: { about: 23e9 } }), 16384);
+  assert.equal(of(8192, { billions: 35 }), 8192);
   let seen = ollama.learnMemory({}, [{ vram: 6e9, size: 6e9 }]);
   assert.deepEqual(seen, { least: 6e9, about: undefined });
   seen = ollama.learnMemory(seen, [{ vram: 7e9, size: 12e9 }]);
   assert.equal(seen.about, 7e9);
   assert.deepEqual(ollama.learnMemory(seen, []), seen);
+});
+
+test("Ollama 上的大模型：上下文不长也答得完；载入时说在载入，没全放进显存说为什么慢；出错说人话", async () => {
+  fake.models.push({ name: "fake:35b", size: 20e9, memory: 24e9, params: "35B", capabilities: ["completion", "tools", "thinking"] });
+  await use("ollama", "fake:35b", { context: 16384 });
+  Object.assign(host.tools, disk.tools, { list_children: { run: (a) => ({ ...disk.tools.list_children.run(a), padding: "很长的结果".repeat(1500) }) } });
+  fake.loaded = [];
+  fake.gpu = 0.6;
+  const D = disk.HOME;
+  const looks = [D, `${D}\\runs`, `${D}\\models`, `${D}\\envs`, `${D}\\datasets`];
+  fake.answer = ({ turn }) => (turn < 5 ? { pause: 40, calls: [{ name: "list_children", args: { scan_id: "s1", path: looks[turn] } }] } : turn === 5 ? { calls: [{ name: "design_chart", args: { scan_id: "s1", title: "用在哪", panels: [{ mark: "strip", data: [{ from: "total", name: "训练", paths: [`${D}\\runs`, `${D}\\envs`] }, { from: "total", name: "素材", path: `${D}\\datasets` }], rest_of: "" }] } }] } : { text: "主要是训练。" });
+  const chat = talk("帮我分析一下");
+  let loading = 0;
+  await run(chat, { changed: (m) => (loading += m.loading ? 1 : 0) });
+  const last = chat.messages.at(-1);
+  assert.deepEqual([last.stop, textOf(last), last.error], ["end", "主要是训练。", undefined]);
+  assert.ok(last.left >= 1 && loading >= 1 && chat.messages.every((m) => !m.loading), `${last.left} ${loading}`);
+  assert.equal(last.partly, 0.6);
+  const { body } = fake.chats().at(-1);
+  assert.equal(body.options.num_ctx, 16384);
+  assert.ok(JSON.stringify(body).length < 60_000 && body.tools.length <= 12 && body.tools.some((t) => t.function.name === "design_chart"));
+  const many = [...["scan", "scan_status", "describe", "compare_folders"].map((name) => ({ name, description: "", input_schema: { type: "object" } }))];
+  assert.deepEqual([toolsForModel(many, { small: true, scans: true }), toolsForModel(many, { small: true })].map((l) => l.map((t) => t.name)), [["scan", "scan_status", "describe"], ["describe"]]);
+  // 存着的没有变，只是没有再发
+  assert.ok(chat.messages.filter((m) => m.role === "tool").every((m) => !m.text.includes("no room for this result")));
+  delete fake.gpu;
+  const { problemOf } = await core("errors.js");
+  for (const [text, kind] of [
+    ["model requires more system memory (23.1 GiB) than is available (12.0 GiB)", "memory"],
+    ["llama runner process has terminated: error loading model: unable to allocate CUDA0 buffer", "memory"],
+    ["llama runner process has terminated: exit status 2", "crashed"],
+    ["timed out waiting for llama runner to start - progress 0.93", "timeout"],
+  ]) assert.equal(problemOf(500, JSON.stringify({ error: text })).kind, kind, text);
+  Object.assign(host.tools, disk.tools);
+  fake.models.pop();
 });
 
 test("Ollama：能力、显存估算、下载", async () => {
@@ -1477,7 +1517,7 @@ test("设计图表 · 大小分布、日历、流向、容量条：数字对得�
   let [p] = (await drawn({ mark: "histogram", data: [{ from: "sizes" }] })).panels;
   assert.deepEqual([p.axis, p.rows.map((r) => r.name)], ["bins", ["不到 1 MB", "1–10 MB", "10–100 MB", "100 MB–1 GB", "1–10 GB", "10–100 GB", "100 GB 以上"]]);
   near(total(p), all);
-  assert.deepEqual([Math.round(p.rows.at(-1).value / GB), p.rows.at(-1).of], [131, { in: D, min: 100 * GB }]);
+  assert.deepEqual([Math.round(p.rows.at(-1).value / GB), p.rows.at(-1).of], [131, { min: 100 * GB }]);
   [p] = (await drawn({ mark: "histogram", data: [{ from: "sizes", query: "*.safetensors" }], measure: "files" })).panels;
   assert.deepEqual(p.rows.map((r) => r.value), [4, 1]);
   // 年和月：每格一个月，前面没有东西的年份不列
@@ -1694,14 +1734,14 @@ test("设计图表 · 用户的文件夹写成 ~：和别的混着用也不会�
 
 test("图表里的每一处都说得出自己代表什么：过滤式是程序的语法，时间从现在重新算", async () => {
   Object.assign(host.tools, disk.tools);
-  assert.equal(traces.filterOf({ query: "*.ckpt", class: "data", min: 1024, max: 2048, after: 1000, before: 4000 }, 10_000), "*.ckpt;:class:data;>=1024b;<2048b;m<=150min;m>100min");
+  assert.equal(traces.filterOf({ query: "*.ckpt", class: "data", min: 1024, max: 2048, after: 1000, before: 4000 }, 10_000), "*.ckpt;>=1024b;<2048b;m<=150min;m>100min");
   assert.equal(traces.filterOf({ after: 1000, before: 20_000 }, 10_000), "m<=150min");
   const c = await drawn([{ mark: "calendar", title: "甲", data: [{ from: "months", query: "*.ckpt" }] }, { mark: "flow", title: "乙", data: [{ from: "total", name: "训练", paths: [`${D}\\runs`, `${D}\\envs`] }, { from: "total", path: `${D}\\models` }] }]);
   const [months, flow] = c.panels;
   assert.match(traces.traceOf(c, months, months.rows.at(-3)).filter, /^\*\.ckpt;m<=\d+min;m>\d+min$/);
   assert.match(traces.traceOf(c, months, months.rows.at(-1)).filter, /^\*\.ckpt;m<=\d+min$/); // 这个月到现在为止
   const k = flow.cols.findIndex((x) => x.class === "code");
-  assert.deepEqual(traces.traceOf(c, flow, flow.rows.find((r) => r.name === "训练"), k), { scan_id: "s1", paths: [`${D}\\runs`, `${D}\\envs`], filter: ":class:code" });
+  assert.deepEqual(traces.traceOf(c, flow, flow.rows.find((r) => r.name === "训练"), k), { scan_id: "s1", paths: [`${D}\\runs`, `${D}\\envs`], class_id: "code" });
   assert.equal(traces.traceOf(c, flow, null, k).paths.length, 3); // 一整类：每一行里的都算
   assert.equal(traces.traceOf(c, flow, null, 99), null);
   // 选中的一项归最贴近它的那一行；名字开头一样的不算

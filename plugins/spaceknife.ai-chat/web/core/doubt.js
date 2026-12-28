@@ -6,8 +6,7 @@
 import { placesOf } from "./charts.js";
 import { blocks, inlines } from "./markdown.js";
 import { callsOf, textOf } from "./messages.js";
-import { once } from "./design.js";
-import { Paths, samePath, within } from "./paths.js";
+import { flat, Paths, samePath, within } from "./paths.js";
 
 /** Talk of cleaning up. Rather a word too many: a mark that wasn't needed does no harm. */
 export const CLEANING = /删|清理|清掉|清除|清空|腾|不需要|没用|没有用|不要了|可以不要|扔|移除|卸载|回收|处理掉|放心|丢[掉了弃]|不影响|用不[着上]|没必要留|不必留|垃圾|缓存|delet|remov|clean|clear|free up|get rid|safe|junk|trash|useless|unneeded|not need|don't need|no longer need|uninstall|purge|recycl|discard|erase|wipe|throw|won't miss|\bgo\b|cache/i;
@@ -100,8 +99,8 @@ export async function doubt(chat) {
     const all = m.chart?.words && (CLEANING.test(text) || m.chart.words.some((x) => CLEANING.test(x)));
     const meant = !m.chart?.words || m.chart.unsure ? [] : placesOf(all ? m.chart : { ...m.chart, panels: taking(m.chart.panels) }, true);
     if (meant.length) {
-      const scans = new Map(); // the largest first: as many as can be asked about one by one
-      for (const x of once(meant.sort((a, b) => b.value - a.value))) scans.set(x.scan, [...(scans.get(x.scan) ?? []), x.path]);
+      const scans = new Map(); // the largest first: as many as can be asked about one by one; one inside another has a row of its own
+      for (const x of new Map(meant.sort((a, b) => b.value - a.value).map((x) => [`${x.scan} ${flat(x.path)}`, x])).values()) scans.set(x.scan, [...(scans.get(x.scan) ?? []), x.path]);
       m.chart.unsure = [];
       for (const [scan, list] of scans) m.chart.unsure.push(...(await opinions(list, scan)));
       if (m.chart.unsure.length || partly(m.chart)) marked.push(m);
