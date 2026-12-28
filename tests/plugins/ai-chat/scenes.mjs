@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 
 import { design } from "../../../plugins/spaceknife.ai-chat/web/core/design.js";
 import * as disk from "./disk.mjs";
+import { MIXED } from "./mixed.mjs";
 import { SHAPES } from "./shapes.mjs";
 import { chartOf, collect, toModel } from "../../../plugins/spaceknife.ai-chat/web/core/charts.js";
 
@@ -14,7 +15,7 @@ const made = async (args, { tools } = disk) => {
   const was = globalThis.sk;
   globalThis.sk = { tools: { call: async (name, a) => tools[name].run(a) } };
   try {
-    return await design({ scan_id: "s1", ...args }, { now: disk.NOW, missing: [] });
+    return await design({ scan_id: tools.list_scans.run().scans[0].scan_id, ...args }, { now: disk.NOW, missing: [] });
   } finally {
     globalThis.sk = was;
   }
@@ -57,6 +58,30 @@ const DESIGNS = {
   流向: [
     await made({ title: "各个文件夹里是哪类文件", panels: [{ mark: "flow", data: [{ from: "children" }] }] }),
     await made({ title: "每件事用的是哪类文件", panels: [{ mark: "flow", data: [{ from: "total", name: "训练", paths: [`${D}\\runs`, `${D}\\envs`] }, { from: "total", name: "素材", path: `${D}\\datasets` }, { from: "total", path: `${D}\\models` }], highlight: ["训练"] }] }),
+  ],
+  新画法一: [
+    await made({ title: "这台电脑的盘", panels: [{ mark: "drives" }] }),
+    await made({ title: "从里到外装着什么", panels: [{ mark: "flame", data: [{ from: "children" }], levels: 3 }] }),
+    await made({ title: "哪个项目什么时候动过", panels: [{ mark: "polar", data: [{ from: "children", path: `${D}\\runs` }], levels: 2, color: "ages" }] }),
+  ],
+  新画法二: [
+    await made({ title: "每个文件夹里是什么、放了多久", panels: [{ mark: "stack", title: "各是哪类", data: [{ from: "children" }], columns: "kinds" }, { mark: "stack", title: "放了多久", data: [{ from: "children" }], columns: "ages" }] }),
+    await made({ title: "几个文件就占了大半", panels: [{ mark: "pareto", data: [{ from: "files" }], color: "ages", top: 8 }] }),
+  ],
+  新画法三: [
+    await made({ title: "和上次比，谁动了", panels: [{ mark: "before_after", data: [{ from: "changes", older_scan_id: "old" }] }] }),
+    await made({ title: "又大又久、又小又挤的", panels: [{ mark: "scatter", data: [{ from: "children" }], color: "kinds" }] }, SHAPES.相近的项目),
+    await made({ title: "一个多了，一个少了", panels: [{ mark: "bars", data: [{ from: "calc", name: "runs 比 envs", formula: `size('${D}\\runs') - size('${D}\\envs')` }, { from: "calc", name: "envs 比 datasets", formula: `size('${D}\\envs') - size('${D}\\datasets')` }] }] }),
+    await made({ title: "按放了多久上色", panels: [{ mark: "bars", data: [{ from: "files" }], color: "ages", top: 6 }] }),
+  ],
+  混杂一: [
+    await made({ title: "删掉旧系统腾出来的，一个月又满了", panels: [{ mark: "waterfall", data: [["四周前", "size('scan-then::C:\\')"], ["删了旧系统", "size('C:\\Windows.old') - size('scan-then::C:\\Windows.old')"], ["编译产物", "size('C:\\Users\\lenny\\code') - size('scan-then::C:\\Users\\lenny\\code')"], ["聊天的图片视频", "size('C:\\Users\\lenny\\AppData\\Local\\Chat') - size('scan-then::C:\\Users\\lenny\\AppData\\Local\\Chat')"], ["现在", "size('C:\\')"]].map(([name, formula]) => ({ from: "calc", name, formula })) }] }, MIXED.系统盘),
+    await made({ title: "几个文件就占了大半", panels: [{ mark: "pareto", data: [{ from: "files" }], color: "kinds" }] }, MIXED.工作盘),
+  ],
+  混杂二: [
+    await made({ title: "又大又久没碰的在左上角", panels: [{ mark: "scatter", data: [{ from: "matches", query: ">1gb" }], color: "kinds" }] }, MIXED.系统盘),
+    await made({ title: "C 盘最紧", panels: [{ mark: "drives", highlight: ["C:"] }] }, MIXED.系统盘),
+    await made({ title: "藏在哪几层", panels: [{ mark: "polar", data: [{ from: "children" }], levels: 3 }] }, MIXED.资料盘),
   ],
   并排: [
     await made({ title: "这一阵变了多少", panels: [{ mark: "bars", title: "哪些变了", data: [{ from: "changes", older_scan_id: "old" }] }, { mark: "waterfall", title: "从以前到现在", data: [{ from: "changes", older_scan_id: "old" }] }, { mark: "strip", title: "按类别", data: [{ from: "kinds" }] }, { mark: "bars", title: "按时间", data: [{ from: "ages" }] }] }),
@@ -180,6 +205,13 @@ export const SCENES = {
       `真测-${name}`,
       { scan, models, sizes: [[360, 1500], [760, 900]], store: kept([user(name, { ...scan, folder: home }), ...list.flatMap((c, i) => [answer(call(`d${i}`, "design_chart", { title: c.title })), { ...result(`d${i}`, "design_chart", {}), chart: c }]), answer(text("看图。"))]) },
     ]),
+  ),
+  // TALKS=<文件>：真测里的整段对话（real-mixed.mjs 存下来的），{ 名字: 消息 }；一问一张
+  ...Object.fromEntries(
+    Object.entries(process.env.TALKS ? JSON.parse(readFileSync(process.env.TALKS, "utf8")) : {}).flatMap(([name, all]) => {
+      const starts = all.map((m, i) => (m.role === "user" ? i : -1)).filter((i) => i >= 0);
+      return starts.map((from, k) => [`对话-${name}-${k + 1}`, { scan, models, sizes: [[460, 4200]], themes: ["light"], store: kept(all.slice(from, starts[k + 1])) }]);
+    }),
   ),
   切换视图: { scan, store: kept([user("能清理的在图上是哪几块？"), answer(call("v", "show", { path: home, visual: "flame", highlight: ["a", "b", "c"] })), result("v", "show", { shown: false }, { later: true }), answer(text("最大的三块是 `engine\\target`、`npm-cache` 和 `pip\\cache`。"))]), models },
   宽的一页: { scan, store: kept(charts([["空间都用在哪？", share, "`Projects` 和 `AppData` 合起来过半。"]])()), models, sizes: [[1200, 800]] },

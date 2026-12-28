@@ -7,7 +7,7 @@ import { empty, mend, named } from "./mend.js";
 import { samePath, within } from "./paths.js";
 
 export const DESIGN = "design_chart";
-export const MARKS = ["bars", "strip", "tree", "line", "area", "histogram", "calendar", "scatter", "heat", "flow", "waterfall", "drive"];
+export const MARKS = ["bars", "pareto", "strip", "stack", "tree", "flame", "polar", "heat", "flow", "before_after", "waterfall", "line", "area", "histogram", "calendar", "scatter", "drive", "drives"];
 
 /** What each source takes: which data is meant, and what it is called. */
 export const TAKES = {
@@ -23,18 +23,43 @@ export const TAKES = {
   changes: ["path", "older_scan_id"],
   total: ["path", "paths", "query", "name", "could_go"],
   calc: ["name", "formula", "why"],
+  drives: [],
 };
 export const FROM = Object.keys(TAKES);
 /** These say which data is meant; the others only what it is called or how it counts. */
 const WHICH = ["path", "paths", "query", "month", "step", "older_scan_id"];
 /** Their rows are no places: they can't be put beside other data. */
-export const ALONE = ["kinds", "ages", "sizes", "months", "days", "changes"];
+export const ALONE = ["kinds", "ages", "sizes", "months", "days", "changes", "drives"];
 
 const text = (description) => ({ type: "string", description });
 const texts = (description) => ({ type: "array", items: { type: "string" }, description });
+/** What each form is good for: which question it answers, what one sees at once, when there is something to see
+ *  in it, and when it misleads. Meaning and rules only, never a sample call: those are copied. */
+const FORMS = {
+  bars: "how large a few things are beside each other. Lengths on one line compare most exactly, but all they say is which is larger; time wants a form with an axis instead. Amounts that grew and shrank go both ways from a middle line.",
+  pareto: "the largest first, each beginning where the one before ended. One sees how few of them make up most of the whole. Says nothing when all are about as large.",
+  strip: "one whole cut into parts, for the share at a glance. With more than about six parts they blur.",
+  stack: "several wholes one below the other, each cut by `columns`. One sees which is largest and at the same time what each is made of, so it shows two things where bars show one.",
+  tree: "one whole cut into many areas. It gives the impression of one giant among crumbs; two that are close can't be told apart.",
+  flame: "several levels of folders at once, each above the folder it lies in. One sees whether the space lies at the end of one long branch or is spread, and on which level it splits. The form for how something is built, where the others show one level.",
+  polar: "the same levels in rings around a middle, for the balance of a whole with several branches. Outer rings look larger than they are.",
+  heat: "a table of colour, rows against `columns`. One sees a pattern across many of them, a gap, one cell that is unlike its neighbours. The size of a whole row is hard to see.",
+  flow: "bands from folders or groups to the kinds of files in them. Worth it when several of them lead to the same kind; a tangle when everything leads everywhere.",
+  before_after: "two points for each, how large it was and how large it is, joined by a line. One sees what moved, how far and which way, and what stayed.",
+  waterfall: "from one amount to another in steps, up and down. For how a total came to change, or for what is left when some of it goes. The first row is where it starts, a last one of `calc` may be where it ends; steps of `calc` have their own sign, and what they leave unexplained is added as a step.",
+  line: "how much was changed in each step of time, its ups and downs.",
+  area: "the same as a mass; with `running`, how it piled up until now.",
+  histogram: "how the space spreads over sizes, ages or time. One sees where the mass lies, and whether there are two heaps instead of one.",
+  calendar: "months or days as a grid, a year or a week in each line, the stronger the colour the more was changed. One sees rhythm, pauses and single busy days, which a line smooths over.",
+  scatter: "each file or folder a point: the longer ago it was last changed the further left, the larger the higher up; for folders the area of the point is the number of files. One sees how two things go together and what falls out of line: large and long forgotten (upper left), small and crowded. Needs a dozen points or more.",
+  drive: "one drive as a whole: what fills it, what could go, what stays free.",
+  drives: "every drive of this computer, used and free on one bar, all to one scale. One sees which is tight and where there is room.",
+};
+const formsOf = (marks) => `How the numbers are shown. Each form makes one kind of statement visible. ${marks.map((k) => `${k}: ${FORMS[k]}`).join(" ")}`;
+
 export const designTool = {
   name: DESIGN,
-  description: "Draws charts you design: you say where the numbers come from and how to show them, SpaceKnife fills them in",
+  description: "Draws charts you design: you say where the numbers come from and in which form to show them, SpaceKnife fills them in. Several panels stand together as one chart, and each can have a form of its own",
   input_schema: {
     type: "object",
     required: ["scan_id", "title", "panels"],
@@ -47,7 +72,7 @@ export const designTool = {
           type: "object",
           required: ["mark", "data"],
           properties: {
-            mark: { type: "string", enum: MARKS, description: "bars: compare. strip, tree: parts of a whole, few or many. line, area: over time. histogram: sizes, ages or time. calendar: months or days. scatter: files by age and size. heat: folders by `columns`. flow: folders or groups to kinds of files. waterfall: a total, what the next ones take away, what is left. drive: how full the drive is" },
+            mark: { type: "string", enum: MARKS, description: formsOf(MARKS) },
             title: { type: "string" },
             data: {
               type: "array",
@@ -59,7 +84,7 @@ export const designTool = {
                     type: "string",
                     enum: FROM,
                     description:
-                      "children, files (the largest), kinds, ages: of `path`. matches: files that fit `query`. sizes: by size of file. months: changed in each `step`. days: on each day of `month`. changes: since `older_scan_id`. cleanup: what SpaceKnife can clean; with a `name` as one row. total: one row called `name`, of a `path`, several `paths` or what fits `query`. calc: one row called `name`, by a `formula` as in `calc`; your own number in it makes it an estimate, say `why`",
+                      "children, files (the largest), kinds, ages: of `path`. matches: files that fit `query`. sizes: by size of file. months: changed in each `step`. days: on each day of `month`. changes: since `older_scan_id`. cleanup: what SpaceKnife can clean; with a `name` as one row. total: one row called `name`, of a `path`, several `paths` or what fits `query`. calc: one row called `name`, by a `formula` as in `calc`; your own number in it makes it an estimate, say `why`. drives: the drives of this computer, for the form of that name alone",
                   },
                   path: text("The folder this is about; without it the whole scan"),
                   paths: texts("Only for total: several files or folders in one row, each counted once"),
@@ -75,8 +100,10 @@ export const designTool = {
               },
             },
             groups: { type: "array", description: "Puts rows together under names you choose", items: { type: "object", required: ["name", "match"], properties: { name: { type: "string" }, match: texts("What belongs to it: paths, or masks for names") } } },
+            levels: { type: "integer", description: "Only for flame and polar: how many levels of folders, 2 to 5, below the folder in `data`" },
+            color: { type: "string", enum: ["kinds", "ages"], description: "What the colour says, in the colours of the map beside the chat. kinds: which kind of file most of a row is. ages: how long ago it was last changed. It adds a second statement to bars, pareto, strip, tree, scatter, flame and polar; leave it out when it would say nothing" },
             rest_of: text("A folder, or an empty text for the whole scan: what the rows leave of it is shown as well"),
-            columns: { type: "string", enum: ["kinds", "ages", "folders"], description: "Only for heat: what the columns are. folders: the folders inside each, those of one name in one column" },
+            columns: { type: "string", enum: ["kinds", "ages", "folders"], description: "Only for heat, stack and flow: what each row is cut into. kinds: of file. ages: how long ago changed. folders: the folders inside each, those of one name together" },
             measure: { type: "string", enum: ["size", "files"] },
             sort: { type: "string", enum: ["largest", "name", "oldest", "newest", "as_given"] },
             top: { type: "integer", description: "At most so many rows; the others are put together" },
@@ -90,27 +117,30 @@ export const designTool = {
   },
 };
 /** The same without the drive, for when the plugin may not ask about drives. */
-export const designOnly = JSON.parse(JSON.stringify(designTool), (k, v) => (k === "enum" && v.includes("drive") ? v.filter((x) => x !== "drive") : k === "could_go" ? undefined : typeof v === "string" ? v.replace(/ drive: how full the drive is$/, "") : v));
+const DISKS = ["drive", "drives"];
+export const designOnly = JSON.parse(JSON.stringify(designTool), (k, v) => (k === "enum" ? v.filter((x) => !DISKS.includes(x)) : k === "could_go" ? undefined : v === formsOf(MARKS) ? formsOf(MARKS.filter((x) => !DISKS.includes(x))) : typeof v === "string" ? v.replace(/ drives: the drives of this computer.*$/, "") : v));
 
 /** Other words for the same. */
 const WORDS = {
   mark: {
     bar: "bars", bar_chart: "bars", horizontal_bar: "bars", column: "bars", column_chart: "bars", ranking: "bars", list: "bars", table: "bars",
-    pie: "strip", pie_chart: "strip", donut: "strip", doughnut: "strip", stacked_bar: "strip", stacked: "strip", share: "strip", proportion: "strip",
+    pie: "strip", pie_chart: "strip", donut: "strip", doughnut: "strip", stacked_bar: "strip", stacked_bars: "strip", stacked: "strip", share: "strip", proportion: "strip",
     treemap: "tree", tree_map: "tree", mosaic: "tree", line_chart: "line", trend: "line", area_chart: "area", distribution: "histogram", hist: "histogram", timeline: "histogram",
     calendar_heatmap: "calendar", scatter_plot: "scatter", scatterplot: "scatter", points: "scatter", bubble: "scatter", heatmap: "heat", heat_map: "heat", matrix: "heat", sankey: "flow", alluvial: "flow",
-    cascade: "waterfall", bridge: "waterfall", capacity: "drive", disk: "drive", volume: "drive", gauge: "drive", usage: "drive",
+    cascade: "waterfall", bridge: "waterfall", cumulative: "pareto", flame_graph: "flame", flamegraph: "flame", icicle: "flame", partition: "flame", radial: "polar", polar_flame: "polar",
+    dumbbell: "before_after", slope: "before_after", slope_chart: "before_after", slopegraph: "before_after", arrows: "before_after", diverging: "bars", diverging_bars: "bars", all_drives: "drives", disks: "drives", volumes: "drives", stack_bar: "stack", capacity: "drive", disk: "drive", volume: "drive", gauge: "drive", usage: "drive",
   },
   from: {
     folder: "children", folders: "children", subfolders: "children", child: "children", items: "children", directory: "children", directories: "children", list_children: "children",
     file: "files", largest_files: "files", top_files: "files", find: "matches", search: "matches", match: "matches", query: "matches", filter: "matches",
     cleanup_candidates: "cleanup", cleanable: "cleanup", clean: "cleanup", clean_up: "cleanup", type: "kinds", types: "kinds", classes: "kinds", class: "kinds", categories: "kinds", kind: "kinds", file_types: "kinds",
     age: "ages", by_age: "ages", size: "sizes", by_size: "sizes", month: "months", monthly: "months", by_month: "months", day: "days", daily: "days", by_day: "days",
-    change: "changes", diff: "changes", difference: "changes", compare: "changes", sum: "total", totals: "total", path: "total", paths: "total", guess: "calc", estimate: "calc", estimated: "calc", formula: "calc", computed: "calc", calculation: "calc", calculated: "calc",
+    change: "changes", diff: "changes", difference: "changes", compare: "changes", sum: "total", totals: "total", path: "total", paths: "total", guess: "calc", estimate: "calc", estimated: "calc", formula: "calc", computed: "calc", calculation: "calc", calculated: "calc", list_drives: "drives", disks: "drives", all_drives: "drives",
   },
   step: { monthly: "month", months: "month", quarterly: "quarter", quarters: "quarter", yearly: "year", annually: "year", annual: "year", years: "year" },
   columns: { type: "kinds", types: "kinds", class: "kinds", classes: "kinds", kind: "kinds", age: "ages", folder: "folders", subfolders: "folders", names: "folders" },
   measure: { bytes: "size", size_on_disk: "size", space: "size", gb: "size", count: "files", file_count: "files", number: "files", number_of_files: "files" },
+  color: { kind: "kinds", type: "kinds", types: "kinds", class: "kinds", category: "kinds", age: "ages", time: "ages", date: "ages", modified: "ages" },
   sort: { size: "largest", desc: "largest", descending: "largest", largest_first: "largest", biggest: "largest", alphabetical: "name", time: "oldest", none: "as_given" },
 };
 
@@ -273,7 +303,9 @@ export function readDesign(args) {
     // (how it looks changes no number)
     if (!MARKS.includes(mark)) said.read.push(`mark ${JSON.stringify(mark ?? "")} as bars`), (mark = "bars");
     for (const [k, all] of [["measure", ["size", "files"]], ["columns", ["kinds", "ages", "folders"]]]) if (p[k] !== undefined && !all.includes(p[k])) out.wrong.push(`${k} ${JSON.stringify(p[k])}: use ${all.join(" or ")}`);
-    const rows = list(p.data);
+    // (how it looks changes no number)
+    if (p.color !== undefined && !["kinds", "ages"].includes(p.color)) delete out.color, delete p.color, said.ignored.push(`color ${JSON.stringify(p.color)}: a colour says kinds or ages`);
+    const rows = mark === "drives" ? [{ from: "drives" }] : list(p.data);
     const data = [];
     const clear = [];
     for (const [j, row] of rows.entries()) {
@@ -295,16 +327,22 @@ export function readDesign(args) {
     // looks give way to what is shown
     // (what is worked out is no part of the disk: it stands in bars, with others in a panel of its own)
     const beside = data.filter((d) => d.from === "calc").length;
-    if (beside && mark !== "bars" && (beside === data.length || ["waterfall", "drive"].includes(mark))) (mark = "bars"), said.read.push(`${p.mark} with calc as bars`);
-    if (mark === "flow" && p.columns === "ages") (mark = "heat"), said.read.push("flow by ages as heat");
+    // (one of them among others is compared with them, instead of standing alone)
+    const together = beside === 1 && data.every((d) => ["total", "calc"].includes(d.from)) && !list(p.groups).length && p.rest_of === undefined;
+    if (beside && !["bars", "waterfall"].includes(mark) && (beside === data.length || mark === "drive" || together)) (mark = "bars"), said.read.push(`${p.mark} with calc as bars`);
+    // (one whole, or several each cut into its columns: both are called stacked)
+    if (mark === "strip" && p.columns !== undefined) (mark = "stack"), said.read.push("strip with columns as stack");
+    if (mark === "flow" && p.columns === "ages") (mark = "stack"), said.read.push("flow by ages as stack");
     // (what is taken away needs something to be taken from: the whole)
-    if (mark === "waterfall" && data.length && !["total", "changes"].includes(data[0].from)) data.unshift({ from: "total" }), clear.unshift({ from: "total" }), said.read.push("the waterfall starts with the whole scan");
+    if (mark === "waterfall" && data.length && !["total", "changes", "calc"].includes(data[0].from)) data.unshift({ from: "total" }), clear.unshift({ from: "total" }), said.read.push("the waterfall starts with the whole scan");
+    // (a drive shows what is left anyway)
+    if (mark === "drive" && p.rest_of !== undefined) (delete out.rest_of), (delete p.rest_of), said.ignored.push("rest_of: a drive shows what else is in it by itself");
     if (p.rest_of !== undefined && data.some((d) => !["total", "calc"].includes(d.from))) (delete out.rest_of), said.ignored.push("rest_of: only totals leave a rest");
     return { ...out, mark, data, clear: { ...Object.fromEntries(Object.entries(p).filter(([k]) => k !== "data" && PANEL[k])), mark, data: clear } };
   });
   panels = panels.flatMap((p) => {
     const beside = p.data.filter((d) => d.from === "calc");
-    if (!beside.length || beside.length === p.data.length || (p.mark === "bars" && !list(p.groups).length && p.rest_of === undefined)) return [p];
+    if (!beside.length || beside.length === p.data.length || p.mark === "waterfall" || (p.mark === "bars" && !list(p.groups).length && p.rest_of === undefined)) return [p];
     said.read.push("calc in bars of its own");
     const rest = p.data.filter((d) => d.from !== "calc");
     return [{ ...p, data: rest, clear: { ...p.clear, data: rest } }, { mark: "bars", data: beside, skipped: [], wrong: [], rest: false, clear: { mark: "bars", data: beside } }];
@@ -325,6 +363,8 @@ export function readDesign(args) {
   panels = panels.flatMap((p) => {
     const alone = p.data.filter((d) => ALONE.includes(d.from));
     if (!alone.length || p.data.length < 2 || p.wrong.length) return [p];
+    // (what changed in several folders since the same scan can stand together)
+    if (p.data.every((d) => d.from === "changes" && d.older_scan_id === p.data[0].older_scan_id)) return [p];
     const others = p.data.filter((d) => !ALONE.includes(d.from));
     const parts = [...(others.length ? [others] : []), ...alone.map((d) => [d])];
     if (panels.length - 1 + parts.length > 4) return [{ ...p, wrong: [`${alone[0].from} can't be put together with other data: use a panel for each`] }];
@@ -355,6 +395,8 @@ export function strictSchema(scan_id, only = designTool) {
         groups: { anyOf: [{ type: "array", items: shape({ name: { type: "string" }, match: { type: "array", items: { type: "string" } } }) }, { type: "null" }] },
         rest_of: maybe("string"),
         columns: choice(["kinds", "ages", "folders"]),
+        color: choice(["kinds", "ages"]),
+        levels: maybe("integer"),
         measure: choice(["size", "files"]),
       }),
     },

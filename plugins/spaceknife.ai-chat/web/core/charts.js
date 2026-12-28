@@ -11,6 +11,7 @@
 //       rows: { name, path?, bytes, was?, id?, note? }; id: a class or a span of time
 //       rest: { count, bytes }: what the rows leave out
 
+import { MARKS } from "./reading.js";
 import { designText, designToModel, sound } from "./design.js";
 import { size, t } from "./i18n.js";
 import { flat, nameOf as lastOf, onWindows, within } from "./paths.js";
@@ -120,7 +121,7 @@ export async function collect(args, { signal } = {}) {
     const before = await sk.tools.call("list_children", { scan_id: args.older_scan_id, path: now.folder?.path ?? path, limit: 500 }, { signal });
     c = changes(now, before, scan_id);
     if (!c) throw new Error("nothing in this folder changed its size between the two scans");
-  } else throw new Error(`kind ${JSON.stringify(kind)}: use share, ranking, types, age or changes`);
+  } else throw new Error(`kind ${JSON.stringify(kind)}: use share, ranking, types, age or changes${MARKS.includes(kind) ? `; ${kind} is a form of design_chart, call that` : ""}`);
   if (!c) throw new Error("There is not enough in it to draw: say it in words.");
   if (path) delete c.whole;
   else c.whole = true;

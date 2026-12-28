@@ -7,7 +7,7 @@
 // from that (`own`). It is never mistaken for the program's.
 
 import { asker, listed, once } from "./design.js";
-import { count, size, t } from "./i18n.js";
+import { count, isEnglish, size, t } from "./i18n.js";
 import { lookFor, isLost } from "./lost.js";
 import { nameOf, samePath, winding, within } from "./paths.js";
 import { cancel, union } from "./union.js";
@@ -268,6 +268,8 @@ const LISTS = ["sum", "total", "avg", "average", "mean", "min", "max", "count", 
  */
 export async function work(formulas, scan_id, { signal, known = new Map(), now = Date.now() / 1000, total = null } = {}) {
   const ask = asker(scan_id, signal, ASKS, total);
+  /** Every scan the formulas name. */
+  const others = new Set([scan_id, ...formulas.flatMap((f) => [...String(f?.formula ?? "").matchAll(/['"]\s*([\w-]+)::/g)].map((m) => m[1]))]);
   const askIn = (scan) => (name, a) => ask(name, { ...(scan !== scan_id && { scan_id: scan }), ...a });
   const said = new Map();
   const look = async (place, what) => {
@@ -278,6 +280,8 @@ export async function work(formulas, scan_id, { signal, known = new Map(), now =
         return await about(p);
       } catch (e) {
         if (!isLost(e)) throw e;
+        // (what is in only one of two scans that are compared isn't lost: it came, or went)
+        for (const x of others) if (x !== scan && (await askIn(x)("describe", { path: p, top: 1 }).then(() => true, (y) => (y?.name === "AbortError" ? Promise.reject(y) : false)))) return { path: p, absent: true, size_on_disk: 0, files: 0 };
         const f = await lookFor(p, askIn(scan));
         if (!f.path) throw new Error(f.words);
         return about(f.path);
@@ -314,6 +318,7 @@ export async function work(formulas, scan_id, { signal, known = new Map(), now =
       const list = listed(f) ? (f.results ?? []).map((x) => ({ path: x.path, value: files ? (x.files ?? 1) : (x.size_on_disk ?? 0) })) : null;
       return num(value, unit, { data: true, terms: [{ query, under, value, scan, files: list }], places: [under].filter(Boolean), notes: f.matching_files ? [] : [`nothing fits ${JSON.stringify(query)}: masks are for names of files, a folder of that name is '\\name'`] });
     }
+    if (about.absent) return num(0, unit, { data: true, terms: [], places: [at], notes: [`${at} is only in the other scan: it counts as 0 in ${scan}`] });
     const value = files ? (about.files ?? 1) : (about.size_on_disk ?? 0);
     return num(value, unit, { data: true, terms: [{ path: at, value, scan }], places: [at] });
   };
@@ -365,7 +370,8 @@ export async function work(formulas, scan_id, { signal, known = new Map(), now =
 
   const run = async (node, scope) => {
     if (node.number !== undefined) return num(node.number, node.bytes ? { b: 1 } : {}, { own: !node.none && (!!node.bytes || !NOTHING_SAID.includes(node.number)), none: node.none, one: node.number === 1 && !node.bytes, hundred: node.number === 100 && !node.bytes, ...(node.bytes && { terms: [{ id: Symbol("own"), value: node.number }] }) });
-    if (node.text !== undefined) throw new Error(`${JSON.stringify(node.text)} alone is no number: size('…') or files('…') of it`);
+    // (a place by itself in a sum can only mean how large it is)
+    if (node.text !== undefined) return one(node.text, "b");
     if (node.word !== undefined) {
       const x = scope.get(node.word) ?? known.get(node.word);
       if (!x) throw new Error(`there is no earlier result called ${JSON.stringify(node.word)}`);
@@ -422,6 +428,10 @@ export async function work(formulas, scan_id, { signal, known = new Map(), now =
 
   const out = [];
   const scope = new Map();
+  // (with two scans in it, a formula says of which day each is)
+  const several = others.size > 1;
+  const days = several ? await daysOf(ask, signal) : null;
+  const when = several ? (scan) => (!scan || scan === scan_id ? t("现在") : (days.get(scan) ?? t("以前"))) : null;
   for (const [i, f] of formulas.entries()) {
     signal?.throwIfAborted();
     const name = String(f?.name ?? "").trim() || `result ${i + 1}`;
@@ -430,8 +440,9 @@ export async function work(formulas, scan_id, { signal, known = new Map(), now =
       const done = await settle(await run(tree, scope));
       if (!Number.isFinite(done.value)) throw new Error("this has no result");
       const earlier = (word) => scope.get(word) ?? known.get(word);
-      const x = { ...done, how: inWords(tree, true, earlier).slice(0, HOW) };
+      const x = { ...done, how: inWords(tree, true, earlier, when).slice(0, HOW), refs: refsIn(tree, earlier) };
       // (whatever made it unclear: it never goes out as if it were measured)
+      if (x.own) x.maybe = false; // (an estimate anyway, and called one)
       if (x.maybe) {
         x.notes = mix([UNCLEAR], x.notes);
         x.said = mix(x.said, [t("可能有重复算的，说不清")]);
@@ -495,18 +506,31 @@ export function earlier(messages) {
   return out;
 }
 
+/** How many numbers of the scan, or of the model's, a formula is made of. */
+const refsIn = (node, earlier) =>
+  node.word !== undefined ? (earlier(node.word)?.refs ?? 1) : node.text !== undefined || (node.number !== undefined && !node.none) ? 1 : node.do ? refsIn(node.a, earlier) + refsIn(node.b, earlier) : (node.args ?? []).reduce((n, x) => n + refsIn(x, earlier), 0);
+
+/** When each open scan was made: its number → a day, with the hour where two are of the same. */
+async function daysOf(ask, signal) {
+  const { scans = [] } = await ask("list_scans", {}).catch((e) => (signal?.throwIfAborted(), {}));
+  const at = scans.map((x) => [x.scan_id, new Date(x.finished_at ?? NaN)]).filter(([, d]) => Number.isFinite(d.getTime()));
+  const say = (d, more) => new Intl.DateTimeFormat(isEnglish() ? "en" : "zh-CN", { month: isEnglish() ? "short" : "long", day: "numeric", ...more }).format(d);
+  return new Map(at.map(([id, d]) => [id, at.filter(([, x]) => say(x) === say(d)).length > 1 ? say(d, { hour: "2-digit", minute: "2-digit", hour12: false }) : say(d)]));
+}
+
 /** A formula in words for a chart: names for paths; an earlier result stands there as what it was made of.
  *  `earlier(word)` gives that. */
-export function inWords(tree, top = true, earlier = () => null) {
+export function inWords(tree, top = true, earlier = () => null, when = null) {
   const name = (text) => {
     try {
-      const { path, query } = pointsTo(text, "");
-      return [query, path && nameOf(path)].filter(Boolean).join(" · ");
+      const { path, query, scan_id } = pointsTo(text, "");
+      const what = [query, path && nameOf(path)].filter(Boolean).join(" · ");
+      return when ? t("{when}的 {what}", { when: when(scan_id), what }) : what;
     } catch {
       return text;
     }
   };
-  const words = (node, first) => inWords(node, first, earlier);
+  const words = (node, first) => inWords(node, first, earlier, when);
   if (tree.number !== undefined) return tree.none ? "" : tree.bytes ? size(tree.number) : String(tree.number);
   if (tree.text !== undefined) return name(tree.text);
   if (tree.word !== undefined) {

@@ -36,14 +36,14 @@ export const inOtherLetters = (question, words) => {
 };
 
 const names = (question) => `Write every title and name in ${tongue(question)?.[1] ?? "the language of the user's message"}.`;
-const PURPOSE = "What the space is used for is often worth one: groups you name, one `total` for each with all its `paths`, wherever they lie, and `rest_of` for what is left, as strip, tree or flow.";
+const PURPOSE = "What the space is used for is often worth one: groups you name, one `total` for each with all its `paths`, wherever they lie, and `rest_of` for what is left.";
 const tagged = (text) => `<how_to_answer>\n${text}\n</how_to_answer>`;
 
 /** What goes along with an open question. */
 export const howTo = (question) =>
   tagged(`SpaceKnife adds this: the question is an open one, so answer it with charts, where they say more than words.
-1. Look first (several lookups at once): go into the largest folders until you know what the big things in them are for. Answers of the tools may have \`stands_out\`: what SpaceKnife found special about that folder, and a panel that shows it.
-2. Draw with \`${DESIGN}\` what says most about this data: usually several charts, as many as it takes, the same kind again where it fits, none that would look alike for any folder. ${PURPOSE} The map beside the chat shows the folders by size already.
+1. Look first (several lookups at once): go into the largest folders until you know what the big things in them are for. Answers of the tools may have \`stands_out\`: facts SpaceKnife noticed about that folder. They are material, no order: whether one is worth a chart, and which form shows it, is for you to judge.
+2. Ask what a person who knows this computer well would point out, and in what order they would tell it. Draw with \`${DESIGN}\` what carries that story: usually several charts, as many as it takes, each from its own side and in the form that shows its point best; none that would look alike for any folder. ${PURPOSE} The map beside the chat shows the folders by size already.
 3. Write a little, draw, go on: each chart beside the words it belongs to. No table or list of what charts show; a table only for advice and what it costs the user. ${names(question)}
 If nothing has been scanned yet, scan first or say so.`);
 

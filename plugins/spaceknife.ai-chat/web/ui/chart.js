@@ -12,10 +12,12 @@ const KNOWN = ["video", "image", "audio", "archive", "exec", "doc", "game", "cod
 /** One hue from strong (1) to pale (0): the largest first; ages the other way round, the older the
  *  stronger. The palest still stands out from the card, 2:1 in both themes. */
 export const tint = (part) => `color-mix(in oklab, var(--accent) ${Math.round(46 + 54 * part)}%, var(--surface))`;
+/** How long ago, over years: from the colour the map has for today to the one for more than a year. */
+export const ofSpan = (k) => `color-mix(in oklab, var(--age-0) ${100 - 20 * k}%, var(--age-4))`;
 function colour(c, line, i, n) {
   if (!line.row) return "var(--rest)";
   if (c.kind === "types") return `var(--class-${KNOWN.includes(line.row.id) ? line.row.id : "other"})`;
-  if (c.kind === "age") return tint(i / Math.max(1, n - 1));
+  if (c.kind === "age") return ofSpan(line.row.id);
   return tint(1 - i / Math.max(1, n - 1));
 }
 

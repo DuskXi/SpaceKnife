@@ -10,14 +10,17 @@
 //   { kind: "design", title, scan, panels, words, missed? }
 //     words: every text in it that the model wrote (doubt.js reads them)
 //     missed: how many panels could not be drawn, and were not made up for later
+//     off: what its titles say that isn't so (claims.js), in words for the user
 //   panel: { mark, title, measure, axis?, from, rows, total?, rest?, free?, undrawn?, columns?, kinds?, cut?, grouped, estimated }
 //     measure: "size", "files" or "change"; axis: "time", "span" (ages) or "bins" (sizes); from: where the rows are from
 //     total: of the whole, where there is one; rest: { value }, what the rows leave of it
+//     base: where the bars of a waterfall begin, when that isn't zero
+//     color: "kinds" or "ages", what the rows are coloured by (kind, age); levels: of flame and polar
 //     free: { value }, of a drive; undrawn: how much is in no row and no `rest`
 //     cut: { shown, of }: rows that were left out and are in no `rest`
 //     columns: names; kinds: the class of each column or in use, for its colour; cols: what each column is, as `of`
 //     rows: { name, named?, path?, query?, scan?, value, at?, of?, id?, kind?, note?, est?, on?, say?, group?,
-//             members?, count?, cells?, stand?, away?, known?, from?, end? }
+//             members?, count?, cells?, stand?, away?, known?, from?, end?, was?, now?, free?, total?, level?, branch?, files? }
 //       named: the name is the model's; members: [{ path, value }], what a group is made of, largest
 //       first, of `count`; at: when it was last changed, in seconds; est: the model's estimate, which
 //       is in no sum; on: to stand out; say: a note at it; cells: one number for each column; away: what
@@ -30,6 +33,8 @@ import { work, written as writtenOut } from "./calc.js";
 import { size, t } from "./i18n.js";
 import { near, numbersOf } from "./numbers.js";
 import { flat, nameOf as lastOf, onWindows, samePath, within } from "./paths.js";
+import { drivesOf, LEVELS, levelsOf } from "./forms.js";
+import { untrue, withoutTrueCounts, withoutTrueHalves } from "./claims.js";
 import { inside, percent, signed, CLASS_NAMES, SPAN_NAMES, AGES } from "./charts.js";
 import { isGone } from "./gone.js";
 import { isLost, lookFor } from "./lost.js";
@@ -248,10 +253,20 @@ async function noneTwice(rows, got, ask, measure) {
   return (measure === "files" ? all.matching_files : all.matching_size_on_disk) === sum(rows) && all.matching_files === sum(rows, "count");
 }
 
+/** When the newest of several places was changed, in seconds. */
+const newest = (said) => Math.max(0, ...said.map((x) => seconds(x.modified) ?? 0)) || undefined;
+
 /** Whether the rows can be added up: made of places, none of which is in two of them. */
 function apart(rows) {
   const parts = rows.flatMap((r) => r.parts ?? []);
   return rows.every((r) => r.parts) && once(parts).length === parts.length;
+}
+
+/** Which place of one row lies in one of another, in words; "" when that can't be said. */
+function overlap(rows) {
+  const parts = rows.flatMap((r) => (r.parts ?? []).map((x) => ({ ...x, r })));
+  for (const x of parts) for (const y of parts) if (x !== y && (samePath(real(x), real(y)) ? parts.indexOf(x) > parts.indexOf(y) : within(real(x), real(y)))) return `: ${JSON.stringify(x.path)} in ${JSON.stringify(x.r.name)} is ${samePath(real(x), real(y)) ? "also" : `inside ${JSON.stringify(y.path)}`} in ${JSON.stringify(y.r.name)}`;
+  return "";
 }
 
 /** One source → `{ rows, total, axis?, under, more? }`; `total`: of the whole, also of what is not in
@@ -266,7 +281,7 @@ export async function source(d, ask, { mark, measure, scan_id, now, known, signa
     if (i.files === undefined && i.kind !== "file") throw new Error(`SpaceKnife doesn't say how many files there are in what ${d.from} gives: use size`);
     return i.files ?? 1;
   };
-  const row = (under, value = worth) => (i) => ({ name: inside(i.path ?? i.name, under), path: i.path, scan: scan_id, value: value(i), at: seconds(i.modified), parts: [{ path: i.path, value: value(i) }] });
+  const row = (under, value = worth) => (i) => ({ name: inside(i.path ?? i.name, under), path: i.path, scan: scan_id, value: value(i), at: seconds(i.modified), ...(i.kind === "dir" && { files: i.files ?? 0 }), parts: [{ path: i.path, value: value(i) }] });
   const folder = async () => {
     const said = await ask("describe", { path, top: 100 });
     if (said.kind !== "dir") throw new Error(`${said.path} is not a folder`);
@@ -331,9 +346,9 @@ export async function source(d, ask, { mark, measure, scan_id, now, known, signa
     const rows = (after.items ?? []).map((i) => {
       const old = was.get(key(i));
       was.delete(key(i));
-      return { name: i.name, path: i.path, scan: scan_id, value: (i.size_on_disk ?? 0) - (old?.size_on_disk ?? 0) };
+      return { name: i.name, path: i.path, scan: scan_id, value: (i.size_on_disk ?? 0) - (old?.size_on_disk ?? 0), was: old?.size_on_disk ?? 0, now: i.size_on_disk ?? 0 };
     });
-    for (const i of was.values()) rows.push({ name: i.name, value: -(i.size_on_disk ?? 0) });
+    for (const i of was.values()) rows.push({ name: i.name, value: -(i.size_on_disk ?? 0), was: i.size_on_disk ?? 0, now: 0 });
     return { rows: rows.filter((r) => r.value), total: (after.folder?.size_on_disk ?? 0) - (before.folder?.size_on_disk ?? 0), change: true, was: before.folder?.size_on_disk ?? 0, under: after.folder?.path };
   }
   if (d.from === "total" && query && list(d.paths).length) {
@@ -351,7 +366,7 @@ export async function source(d, ask, { mark, measure, scan_id, now, known, signa
     const parts = once(said).map((x) => ({ path: x.path, value: worth(x) })).sort((a, b) => b.value - a.value);
     if (parts.length < said.length) throw new Error(`in the paths of ${JSON.stringify(name || "a row")} one is inside another: it would count twice`);
     if (parts.length > 1 && !name) throw new Error("a total of several paths needs a name");
-    return { rows: [{ name: name || lastOf(parts[0].path), named: !!name, chosen: true, value: sum(parts), scan: scan_id, parts, ...(parts.length > 1 ? { group: true } : { path: parts[0].path }) }], under: parts[0].path };
+    return { rows: [{ name: name || lastOf(parts[0].path), named: !!name, chosen: true, value: sum(parts), scan: scan_id, at: newest(said), parts, ...(parts.length > 1 ? { group: true } : { path: parts[0].path }) }], under: parts[0].path };
   }
   if (d.from === "total" && query) {
     const said = await ask("find", { path, query, limit: 500 });
@@ -361,17 +376,16 @@ export async function source(d, ask, { mark, measure, scan_id, now, known, signa
   }
   if (d.from === "total") {
     const said = await ask("describe", { path, top: 1 });
-    return { rows: [{ name: name || lastOf(said.path), named: !!name, chosen: true, path: said.path, scan: scan_id, value: worth(said), parts: [{ path: said.path, value: worth(said) }] }], under: said.path };
+    return { rows: [{ name: name || lastOf(said.path), named: !!name, chosen: true, path: said.path, scan: scan_id, at: newest([said]), ...(said.kind === "dir" && { files: said.files ?? 0 }), value: worth(said), parts: [{ path: said.path, value: worth(said) }] }], under: said.path };
   }
   if (d.from === "calc") {
     // (a plain number of bytes is a size)
     const formula = /^\s*\d{5,}(?:\.\d+)?\s*$/.test(String(d.formula)) ? `${d.formula} bytes` : String(d.formula);
     const [r] = await work([{ name, formula }], scan_id, { signal, known: known ?? new Map(), now, total });
     if (r.error) throw new Error(`${r.error}. Correct the formula; where none can say it, give your own number with its unit instead (3 GB), and why`);
-    const { value, unit, own, share, maybe, how, said } = r.x;
+    const { value, unit, own, share, maybe, how, said, refs } = r.x;
     if (share || Object.entries(unit).some(([k, v]) => v !== (k === (files ? "n" : "b") ? 1 : 0)) || !unit[files ? "n" : "b"]) throw new Error(`${JSON.stringify(name)} is ${writtenOut(r.x)}: this chart shows ${files ? "numbers of files" : "sizes"}`);
-    if (!(value > 0)) throw new Error(`${JSON.stringify(name)} is ${writtenOut(r.x)}: nothing to show`);
-    return { rows: [{ name, named: true, value, made: how, ...((own || maybe) && { est: true }), ...(maybe && !own && { maybe: true }), ...(said.length && { said }), ...(words(d.why, 160) && { why: words(d.why, 160) }) }], notes: r.notes };
+    return { rows: [{ name, named: true, value, made: how, ...(refs > 1 && { refs }), ...((own || maybe) && { est: true }), ...(maybe && !own && { maybe: true }), ...(said.length && { said }), ...(words(d.why, 160) && { why: words(d.why, 160) }) }], notes: r.notes };
   }
 }
 
@@ -474,7 +488,7 @@ function check(text, panels, problems, known = null, words = true) {
   }
   // (a row that is worked out may be called half of something: its formula says what it is)
   const counts = new Set(shown.flatMap((s) => s.plain));
-  const word = words && HOW_MUCH.exec(plain.replace(/([二两三四五六七八九十百]+)\s*(?:个(?!月)|项|份)/g, (all, n) => (counts.has(inDigits(n)) ? "" : all)));
+  const word = words && HOW_MUCH.exec(withoutTrueCounts(withoutTrueHalves(plain, panels), [...counts]).replace(/([二两三四五六七八九十百]+)\s*(?:个(?!月)|项|份)/g, (all, n) => (counts.has(inDigits(n)) ? "" : all)));
   if (word) no(word[0].trim());
   let out = guesses.length ? plain : text;
   for (const n of guesses.reverse()) if (!/(?:约|大概|估计|≈|~|about|around|roughly|approx\.?|some)\s*$/i.test(out.slice(0, n.at))) out = /[\u3400-\u9fff]/.test(out) ? `${out.slice(0, n.at).trimEnd()}约 ${out.slice(n.at)}` : `${out.slice(0, n.at)}about ${out.slice(n.at)}`;
@@ -507,6 +521,7 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
     mark = to;
   };
   if (p.wrong.length) return wrong(p.wrong.join("; "), (c) => (c.data.length ? c : null));
+  if (["flame", "polar", "drives"].includes(mark)) return whole_(p, ask, { mark, scan_id }, wrong, said);
   const skipped = [...p.skipped];
   let { data } = p;
   if (mark === "capacity" && data.some((d) => d.from === "total")) {
@@ -544,9 +559,17 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
   // (a waterfall can start with the whole scan, but under its own name)
   const start = mark === "waterfall" && bad[0] === data[0] && data[0]?.[LOOSE] ? (c) => (c.data.length > 1 ? { ...c, data: [{ from: "total" }, ...c.data.slice(1)] } : null) : null;
   if (bad.length && (!got.length || (mark === "waterfall" && bad[0] === data[0]))) return wrong(skipped.map((x) => x.why).join("; "), start ?? less(bad));
+  if (got.length > 1 && got.every((g) => g.change)) {
+    const twice = got.find((g) => got.some((x) => x !== g && (within(g.under, x.under) || (samePath(g.under, x.under) && got.indexOf(x) < got.indexOf(g)))));
+    if (twice) return wrong(`${JSON.stringify(twice.under)} lies inside another of these folders: its changes would count twice`, less([twice.d.was]));
+    // (a name says in which of them it is)
+    const rows = got.flatMap((g) => g.rows.map((r) => ({ ...r, name: `${lastOf(g.under)}${onWindows(g.under) ? "\\" : "/"}${r.name}` })));
+    got.push({ ...got[0], rows, total: sum(got, "total"), was: sum(got, "was"), all: got.splice(0) });
+  }
   const one = got.length === 1 ? got[0] : null;
   const change = !!one?.change;
-  const out = { mark, title: words(p.title), measure: change ? "change" : measure, ...(one?.axis && { axis: one.axis }), from: got.map((g) => ({ from: g.d.from, path: g.under, ...(g.packs && { packs: true }), ...(g.d.query && { query: words(g.d.query, 200) }) })), grouped: false, estimated: false };
+  if (change && !one.rows.length) return wrong("nothing in it changed its size between the two scans");
+  const out = { mark, title: words(p.title), measure: change ? "change" : measure, ...(one?.axis && { axis: one.axis }), from: got.flatMap((g) => g.all ?? [g]).map((g) => ({ from: g.d.from, path: g.under, ...(g.packs && { packs: true }), ...(g.d.query && { query: words(g.d.query, 200) }) })), grouped: false, estimated: false };
   if (top && got.every((g) => !samePath(g.under ?? "", top))) out.deeper = true;
   const groups = list(p.groups).filter((g) => g && words(g.name) && list(g.match).length).slice(0, MOST.groups);
   const restOf = typeof p.rest_of === "string";
@@ -556,16 +579,26 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
     if (one.unit === "day" ? !OVER.includes(mark) : !["bars", "strip", ...OVER].includes(mark)) as("histogram");
     if (["line", "area", "calendar"].includes(mark) && one.axis !== "time") as("histogram");
   } else if (OVER.includes(mark)) as("bars");
-  if (change && !["bars", "waterfall"].includes(mark)) as("bars");
+  if (change && !["bars", "waterfall", "before_after"].includes(mark)) as("bars");
+  if (mark === "before_after" && !change) return wrong("before_after shows two times: its data is `changes`, with the scan_id of the earlier scan", (c) => ({ ...c, mark: "bars" }));
+  // (kinds, ages and sizes are one whole, cut already)
+  if (mark === "stack" && rows.every((r) => !r.path && !r.parts)) as("strip");
   out.mark = mark;
 
   // what is worked out, or only estimated, is no part of the disk: it stands beside what is, in no sum
   if (rows.some(beside)) {
-    if (mark !== "bars" || groups.length || restOf) {
+    if (rows.every((r) => beside(r) && !r.value)) return wrong("all of this is 0: nothing changed, there is nothing to show");
+    if (mark === "waterfall" && !change) {
+      if (rows.length < 2) return wrong("a waterfall needs steps after the amount where it starts");
+      rows = stepsOf(rows);
+      Object.assign(out, { measure: "change", ...(rows.some((r) => r.est) && { estimated: true }) });
+    } else if (mark !== "bars" || groups.length || restOf) {
       for (const r of rows.filter(beside)) skipped.push({ name: r.name, why: "what is worked out stands only in bars, beside what was measured" });
       rows = rows.filter((r) => !beside(r));
       if (!rows.length) return wrong(skipped.at(-1).why);
     } else if (rows.some((r) => r.est)) (out.estimated = true), (out.guessed = sum(rows.filter((r) => r.est)));
+    // (what is less than nothing went away: grown and shrunk, both ways from the middle)
+    if (rows.some((r) => r.value < 0) && measure === "size") (out.measure = "change"), (out.estimated = false), delete out.guessed;
   }
   const found = (l) => l.filter((r) => !beside(r));
 
@@ -579,7 +612,7 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
   const root = told ? null : await ask("describe", { top: 1 });
   // all that is in the scan is in its top folder, wherever `~` is
   const lies = (x, outer) => holds(outer, x) || (!!root && folded(x.path) !== folded(outer.path) && samePath(outer.path, root.path));
-  if (!told && (["strip", "tree", "flow", "waterfall", "capacity"].includes(mark) || groups.length) && !change) {
+  if (!told && (["strip", "tree", "flow", "stack", "pareto", "waterfall", "capacity"].includes(mark) || groups.length) && !change) {
     const loose = rows.filter((r, i) => !(mark === "waterfall" && !i)).flatMap((r) => r.parts ?? []);
     if (loose.some((x) => folded(x.path)) && loose.some((x) => !folded(x.path))) return wrong("it can't be told whether one of these folders holds the user's own (~), so something could count twice: take only folders in ~, or only others");
   }
@@ -592,12 +625,12 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
     ({ rows } = drive);
     Object.assign(out, { total: drive.total, free: { value: drive.free }, ...(worth(drive.other, drive.total) && { rest: { value: drive.other } }), ...(drive.cut && { cut: drive.cut }) });
     out.from.push({ from: "drive", path: drive.path });
-  } else if (mark === "waterfall" && !change) {
+  } else if (mark === "waterfall" && !change && !rows.some(beside)) {
     rows = taken(got, wrong, lies);
     if (!rows) return;
   } else if (rows.every((r) => r.path || r.parts || r.query || beside(r)) && !out.axis) {
     // the same place twice is one row; and where rows are added up, one inside another is no row either
-    const adds = ["strip", "tree", "flow"].includes(mark) || groups.length || restOf;
+    const adds = ["strip", "tree", "flow", "stack", "pareto"].includes(mark) || groups.length || restOf;
     const seen = new Set();
     rows = rows.filter((r) => !r.path || (!seen.has(flat(real(r))) && seen.add(flat(real(r)))));
     if (adds) {
@@ -606,7 +639,7 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
       const loose = totals.find((r) => !r.parts);
       proven = !!loose && totals.length > 1 && (await noneTwice(totals, got, ask, measure));
       if (loose && totals.length > 1 && !proven) return wrong(`${JSON.stringify(loose.query)} matches too many files to tell whether one of them would count twice: use folders (paths), or bars`);
-      if (!loose && !apart(totals)) return wrong("some of these lie inside others and would count twice: choose folders that don't", less(got.filter((g) => g.rows.every((x) => x.parts?.every((y) => totals.some((o) => o !== x && o.parts?.some((z) => holds(z, y))))) ).map((g) => data.find((d) => d.from === g.d.from && d.path === g.d.path && d.name === g.d.name && d.paths === g.d.paths))));
+      if (!loose && !apart(totals)) return wrong(`some of these lie inside others and would count twice${overlap(totals)}. Choose folders that don't`, less(got.filter((g) => g.rows.every((x) => x.parts?.every((y) => totals.some((o) => o !== x && o.parts?.some((z) => holds(z, y))))) ).map((g) => data.find((d) => d.from === g.d.from && d.path === g.d.path && d.name === g.d.name && d.paths === g.d.paths))));
       rows = totals;
     }
   }
@@ -614,10 +647,11 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
   const spots = rows.flatMap((r) => r.parts ?? []);
   const blurred = !told && spots.some((x) => folded(x.path)) && spots.some((x) => !folded(x.path));
   const sure = !blurred && found(rows).length > 0 && (proven || apart(found(rows)));
-  if (mark !== "capacity") out.total = one && one.d.from !== "calc" && !(blurred && one.d.from === "cleanup") ? (one.total ?? rows[0]?.value) : sure ? sum(found(rows)) : undefined;
+  if (rows.some((r) => beside(r) && r.value < 0)) delete out.total;
+  else if (mark !== "capacity") out.total = one && one.d.from !== "calc" && !(blurred && one.d.from === "cleanup") ? (one.total ?? rows[0]?.value) : sure ? sum(found(rows)) : undefined;
 
   if (restOf) {
-    if (!got.every((g) => g.d.from === "total") || !["strip", "bars", "tree"].includes(mark)) return wrong("rest_of goes with totals, in a strip, bars or tree");
+    if (!got.every((g) => g.d.from === "total") || !["strip", "bars", "tree", "pareto"].includes(mark)) return wrong("rest_of goes with totals, in a strip, bars, pareto or tree");
     if (whole.error) return wrong(`rest_of: ${whole.error}`);
     const stray = rows.flatMap((r) => r.parts ?? []).find((x) => !lies(x, whole));
     if (stray) return wrong(`${JSON.stringify(stray.path)} is not in ${JSON.stringify(whole.path)}, which rest_of names`, (c) => ({ ...c, rest_of: "" }));
@@ -649,7 +683,8 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
   if (mark === "scatter") {
     const all = rows.filter((r) => r.at && r.value > 0).sort(SORT.largest);
     rows = all.slice(0, MOST.dots);
-    if (rows.length < 3) return wrong("scatter needs single files with their dates: files or matches", (c) => ({ ...c, mark: "bars" }));
+    if (rows.length < 3) return wrong("scatter needs at least three files or folders with their dates: files, matches or children", (c) => ({ ...c, mark: "bars" }));
+    if (measure === "size" && rows.some((r) => r.files > 0)) out.sized = true; // (the area of a folder's point: how many files)
     const of = one?.count ?? all.length;
     if (of > rows.length) out.cut = { shown: rows.length, of };
   } else if (mark === "capacity") {
@@ -682,14 +717,20 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
       level = r.stand ? r.value : level + r.value;
       return { ...r, from, end: level };
     });
+    // (small changes of a large amount can't be seen from zero: then it begins further up, and says so)
+    const ends = rows.flatMap((r) => (r.stand ? [r.end] : [r.from, r.end]));
+    const [lo, hi] = [Math.min(...ends), Math.max(...ends)];
+    if (out.measure === "change" && hi - lo < 0.3 * hi) out.base = Math.max(0, lo - 0.6 * (hi - lo));
     delete out.total;
   } else {
     // (a month in which nothing happened is part of the time that is shown, but not before the first)
     const first = rows.findIndex((r) => r.value);
-    rows = out.axis === "time" ? rows.slice(Math.max(0, first)) : rows.filter((r) => r.value);
+    rows = out.axis === "time" ? rows.slice(Math.max(0, first)) : rows.filter((r) => r.value || beside(r));
     const chosen = got.every((g) => ["total", "calc"].includes(g.d.from)); // (one by one: none is dropped)
-    const sort = p.sort ?? (out.axis || (chosen && !restOf) ? "as_given" : "largest");
-    const most = Math.min(Number.isInteger(p.top) && p.top > 0 ? p.top : several && mark === "bars" ? 6 : mark === "heat" ? 12 : 10, { strip: 8, heat: 12, flow: 8, tree: 24 }[mark] ?? MOST.rows);
+    // (what has an order of its own keeps it: years, months, numbered steps)
+    const ordered = chosen && rows.length > 1 && rows.every((r) => /^\D{0,4}(?:19|20)\d\d\b/.test(r.name));
+    const sort = mark === "pareto" ? "largest" : (p.sort ?? (out.axis || ordered ? "as_given" : "largest"));
+    const most = Math.min(Number.isInteger(p.top) && p.top > 0 ? p.top : several && mark === "bars" ? 6 : mark === "pareto" ? 8 : ["heat", "stack", "before_after"].includes(mark) ? 12 : 10, { strip: 8, heat: 12, stack: 12, flow: 8, tree: 24, pareto: 12, before_after: 14 }[mark] ?? MOST.rows);
     const of = Math.max(rows.length, (!groups.length && one?.count) || 0);
     const keep = mark === "heat" && p.columns === "ages" ? Math.min(6, most) : most;
     let by = "largest";
@@ -706,36 +747,34 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
     if (SORT[sort]) rows.sort(SORT[sort]);
     if (p.sort === "name") out.sorted = "name";
     const rest = out.total != null ? out.total - sum(found(rows)) : 0;
-    if (["heat", "flow"].includes(mark)) {
+    if (["heat", "flow", "stack"].includes(mark)) {
       if (worth(rest, out.total)) out.undrawn = rest;
       if (of > rows.length && !groups.length) out.cut = { shown: rows.length, of, by };
+    } else if (mark === "before_after") {
+      if (of > rows.length) out.cut = { shown: rows.length, of, by };
+      delete out.total;
     } else if (change ? of > rows.length && rest : worth(rest, out.total)) out.rest = { value: rest };
     else if (of > rows.length && !groups.length) out.cut = { shown: rows.length, of, by };
   }
   // (one part of a whole says nothing: then it is simply an amount)
-  if (rows.length === 1 && !out.rest && ["strip", "tree"].includes(mark)) as("bars"), (out.mark = mark);
+  if (rows.length === 1 && !out.rest && ["strip", "tree", "pareto"].includes(mark)) as("bars"), (out.mark = mark);
   if (rows.length < ({ capacity: 0, waterfall: 2, line: 2, area: 2, histogram: 1, calendar: 1 }[mark] ?? 1)) return wrong("there is not enough in it to draw");
 
-  // in the colours of the map: a file's class, of a folder what most of it is
-  if (mark === "tree" && rows.every((r) => r.path || r.id)) {
-    try {
-      const kinds = await each(rows, async (r) => {
-        if (r.id) return r.id;
-        const said = await ask("describe", { path: r.path, top: 1 });
-        return said.class ?? said.by_class?.[0]?.class;
-      });
-      rows = rows.map((r, i) => ({ ...r, kind: kinds[i] ?? "other" }));
-      out.kinds = [...new Set(rows.map((r) => r.kind))];
-    } catch (e) {
-      if (e?.name === "AbortError") throw e; // (else it stays in one colour)
-    }
+  // in the colours of the map: which kind of file most of it is, or when it was last changed
+  const color = COLOURED.includes(mark) ? (p.color ?? (mark === "tree" ? "kinds" : null)) : null;
+  if (p.color && !color) said.ignored.push(`color: ${mark === "capacity" ? "drive" : mark} has colours of its own`);
+  if (color) {
+    const painted = await paint(rows, color, ask);
+    if (painted) (rows = painted), Object.assign(out, { color, ...(color === "kinds" && { kinds: [...new Set(rows.map((r) => r.kind).filter(Boolean))] }) });
+    else if (p.color) said.ignored.push(`color ${color}: ${color === "ages" ? "it isn't known when these were changed" : "these are of no kind"}`);
   }
 
-  if (mark === "heat" || mark === "flow") {
+  if (["heat", "flow", "stack"].includes(mark)) {
     if (mark === "heat" && rows.some((r) => !r.path)) return wrong("heat needs folders as rows: children, cleanup or total, without groups");
-    if (mark === "flow" && rows.some((r) => !r.parts)) return wrong("flow needs folders as rows: children, cleanup, or total with path or paths");
-    if (rows.flatMap((r) => (r.path ? [r] : r.parts)).length > LOOKED) return wrong(`flow looks into everything that is in a group, at most ${LOOKED} in all: let groups match folders (children), not single files`);
-    const same = mark === "heat" && p.columns === "folders"; // (what is called the same in them)
+    if (mark !== "heat" && rows.some((r) => !r.parts)) return wrong(`${mark} needs folders as rows: children, cleanup, or total with path or paths`);
+    if (mark === "stack" && p.columns === "folders" && rows.some((r) => !r.path)) return wrong("columns folders needs folders as rows, no groups: use columns kinds or ages", (c) => ({ ...c, columns: "kinds" }));
+    if (rows.flatMap((r) => (r.path ? [r] : r.parts)).length > LOOKED) return wrong(`${mark} looks into everything that is in a group, at most ${LOOKED} in all: let groups match folders (children), not single files`);
+    const same = mark !== "flow" && p.columns === "folders"; // (what is called the same in them)
     const kinds = p.columns !== "ages" && !same;
     const called = new Map(); // names as they are first written
     const cells = await each(rows, async (r) => {
@@ -754,8 +793,8 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
         return out;
       }
       const past = await each(AGES, async (days) => {
-        const f = await ask("find", { path: r.path, query: `m>${days}d`, limit: 1 });
-        return (measure === "files" ? f.matching_files : f.matching_size_on_disk) ?? 0;
+        const all = await Promise.all((r.path ? [r] : r.parts).map((x) => ask("find", { path: x.path, query: `m>${days}d`, limit: 1 })));
+        return sum(all, measure === "files" ? "matching_files" : "matching_size_on_disk");
       });
       return new Map([r.value, ...past].map((v, i) => [String(i), Math.max(0, v - (past[i] ?? 0))]));
     });
@@ -768,13 +807,13 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
     } else out.spans = true;
     if (!ids.length) return wrong("there is not enough in it to draw");
     // (what flows somewhere has to arrive there: small kinds go together)
-    const few = mark === "flow" && ids.length > COLUMNS ? ids.splice(COLUMNS - 1) : [];
+    const few = mark !== "heat" && kinds && ids.length > COLUMNS ? ids.splice(COLUMNS - 1) : [];
     if (ids.length > COLUMNS) (out.columns_of = ids.length), (ids.length = COLUMNS);
     out.columns = ids.map((id) => (kinds ? (CLASS_NAMES[id]?.() ?? id) : same ? called.get(id) : SPAN_NAMES[id]()));
     out.cols = ids.map((id) => (kinds ? { class: id } : same ? { below: called.get(id) } : { ...(id < AGES.length && { after: Math.round(now) - AGES[id] * 86400 }), ...(id > 0 && { before: Math.round(now) - AGES[id - 1] * 86400 }) }));
     rows = rows.map((r, i) => ({ ...r, cells: [...ids.map((id) => cells[i].get(id) ?? 0), ...(few.length ? [sum(few.map((id) => ({ value: cells[i].get(id) })))] : [])] }));
     // (what is in none of these columns is part of the row all the same)
-    if (same && rows.some((r) => worth(r.value - r.cells.reduce((n, v) => n + v, 0), r.value))) {
+    if ((same || mark === "stack") && rows.some((r) => worth(r.value - r.cells.reduce((n, v) => n + v, 0), r.value))) {
       rows = rows.map((r) => ({ ...r, cells: [...r.cells, Math.max(0, r.value - r.cells.reduce((n, v) => n + v, 0))] }));
       out.columns.push(t("其余")), out.cols.push({});
     }
@@ -810,6 +849,62 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
   if (strict) for (const [text, words] of [[out.title, true], ...out.rows.flatMap((r) => [[r.say, true], [r.named && !r.query && r.name, !beside(r)]])]) text && check(text, [out], problems, known, words);
   else mute(out, said, known);
   return out;
+}
+
+/** Forms whose rows take a colour. */
+const COLOURED = ["bars", "pareto", "strip", "tree", "scatter", "flame", "polar"];
+/** The rows with `kind`, the class most of each is of, or `age`, how long ago it was changed as the map counts it
+ *  (0: today, to 4: more than a year); null when that can't be told of any. */
+async function paint(rows, color, ask) {
+  if (color === "ages") {
+    const now = Date.now() / 1000;
+    const band = (at) => [1, 7, 30, 365].filter((d) => now - at > d * 86400).length;
+    return rows.some((r) => r.at) ? rows.map((r) => (r.at ? { ...r, age: band(r.at) } : r)) : null;
+  }
+  try {
+    const kinds = await each(rows, async (r) => {
+      if (r.id || r.class) return r.id ?? r.class;
+      const of = r.path ? [r] : (r.parts ?? r.places ?? []).slice(0, 12);
+      const much = new Map();
+      for (const said of await Promise.all(of.map((x) => ask("describe", { path: x.path, top: 1 }))))
+        for (const x of said.by_class ?? (said.class ? [{ class: said.class, size_on_disk: said.size_on_disk ?? 1 }] : [])) much.set(x.class, (much.get(x.class) ?? 0) + (x.size_on_disk ?? 0));
+      return [...much].sort((a, b) => b[1] - a[1])[0]?.[0];
+    });
+    return kinds.some(Boolean) ? rows.map((r, i) => (beside(r) ? r : { ...r, kind: kinds[i] ?? "other" })) : null;
+  } catch (e) {
+    if (e?.name === "AbortError") throw e;
+    return null; // (then it stays in one colour)
+  }
+}
+
+/** Folders on several levels, or all drives: a panel that is made in one piece. */
+async function whole_(p, ask, { mark, scan_id }, wrong, said) {
+  const files = p.measure === "files";
+  const out = { mark, title: words(p.title), measure: files ? "files" : "size", grouped: false, estimated: false };
+  if (mark === "drives") {
+    const rows = await drivesOf(ask);
+    if (!rows.length) return wrong("it isn't known how full the drives are");
+    for (const name of list(p.highlight)) for (const r of rows) if (typeof name === "string" && (r.name === name || flat(r.drive) === flat(name) || flat(r.drive).replace(/[\\/:]+$/, "") === flat(name).replace(/[\\/:]+$/, ""))) r.on = true;
+    return { ...out, measure: "size", from: [{ from: "drives" }], rows, about: [] };
+  }
+  if (list(p.groups).length || p.data.length > 1) said.ignored.push(`${mark} shows one folder with what is in it: groups and more data`);
+  let d = p.data.find((x) => ["children", "total"].includes(x.from) && !x.query && !(x.paths?.length > 1));
+  if (!d && p.data.length) return wrong(`${mark} shows the levels below one folder: its data is one row of children with a path`);
+  d = await present({ ...(d ?? { from: "children" }), ...(d?.paths?.length === 1 && { path: d.paths[0] }) }, ask, said);
+  const levels = Math.min(LEVELS[1], Math.max(LEVELS[0], Number.isInteger(p.levels) ? p.levels : 3));
+  const found = await levelsOf(ask, words(d.path, 4096) || undefined, levels, (i) => (files ? (i.files ?? 1) : (i.size_on_disk ?? 0)));
+  if (found.rows.length < 3) return wrong("nothing in this folder is large enough for a level of its own");
+  let rows = found.rows.map(({ modified, ...r }) => ({ ...r, scan: scan_id, at: seconds(modified) }));
+  const color = p.color ?? "kinds";
+  // (a colour for each takes a look into it: the small ones are of the branch they are in)
+  const large = rows.filter((r) => r.level && (r.class || r.value >= 0.03 * found.total)).slice(0, 30);
+  const painted = await paint(color === "ages" ? rows : large, color, ask);
+  if (painted) {
+    const of = new Map(painted.map((r) => [r.path, r]));
+    rows = rows.map((r) => of.get(r.path) ?? r);
+    Object.assign(out, { color, ...(color === "kinds" && { kinds: [...new Set(rows.map((r) => r.kind).filter(Boolean))] }) });
+  }
+  return { ...out, levels, from: [{ from: "levels", path: found.path }], total: found.total, rows: rows.map(({ class: _, dir: __, ...r }) => r), about: [{ path: found.path, bytes: files ? 0 : found.total, files: files ? found.total : 0 }] };
 }
 
 const unsaid = (d) => `the total called ${JSON.stringify(d.name)} doesn't say which folder it is of: give its path, paths or query`;
@@ -935,6 +1030,20 @@ function taken(got, wrong, lies) {
   return [{ ...start, stand: true }, ...away.map((r) => ({ ...r, value: -r.value })), { name: t("剩下"), value: left, stand: true }];
 }
 
+/** The rows of a waterfall whose steps are worked out: the first is where it starts; the last where it ends, when it
+ *  is as large as that, and what the steps don't explain is one of its own. */
+function stepsOf(all) {
+  const [start, ...others] = all;
+  const steps = others.map((r) => (beside(r) ? r : { ...r, value: -r.value }));
+  const last = steps.at(-1);
+  const moved = Math.max(0, ...steps.slice(0, -1).map((r) => Math.abs(r.value)));
+  const ends = steps.length > 1 && beside(last) && last.value > 0.5 * start.value && last.value > 2 * moved;
+  const between = ends ? steps.slice(0, -1) : steps;
+  const at = start.value + sum(between);
+  const other = ends ? last.value - at : 0;
+  return [{ ...start, stand: true }, ...between, ...(Math.abs(other) > 0.003 * start.value ? [{ name: t("其余的变化"), value: other }] : []), ends ? { ...last, stand: true } : { name: t("最后"), value: at, stand: true }];
+}
+
 /** What a panel shows, whatever it is called. */
 const keyOf = (p) => JSON.stringify([p.mark, p.data, p.groups ?? null, p.columns ?? null, p.measure ?? null]);
 
@@ -993,8 +1102,10 @@ export async function design(args, { signal, now = Date.now() / 1000, missing = 
   title = title ? honest.text : nameOfPanel(out[0]);
   for (const k of keys) there.add(k);
   Object.assign(notes, notesOf(said), said.skipped.length && { rows_left_out: said.skipped.slice(0, 8) });
+  // (what it says is the largest, and isn't: told to the model, marked when it stays: agent.js)
+  const off = [...out.map((p) => untrue(title, p)), ...out.map((p) => untrue(p.title, p))].filter(Boolean).map((x) => ({ ...x, value: size(x.value), other: size(x.other) }));
   const wrote = [title, ...out.flatMap((p) => [p.title, ...p.rows.flatMap((r) => [r.say, r.named && r.name])])].filter(Boolean);
-  return { kind: "design", title, ...(est && { title_est: true }), scan: scan_id, panels: out, words: wrote, ...(missing?.length && { missed: missing.length }) };
+  return { kind: "design", title, ...(est && { title_est: true }), at: Math.round(now), scan: scan_id, panels: out, words: wrote, ...(off.length && { off: off.slice(0, 3) }), ...(missing?.length && { missed: missing.length }) };
 }
 
 /** Whether a chart shows what the space is used for: two groups or more that are not just folders under
@@ -1010,20 +1121,24 @@ export function byPurpose(c) {
 }
 
 /** Whether a chart says more than how large the folders are, which the map beside the chat shows. */
-export const tells = (c) => c?.kind === "design" && (byPurpose(c) || c.panels.some((p) => p.axis || p.spans || p.columns || p.deeper || p.sorted === "name" || ["change", "files"].includes(p.measure) || ["waterfall", "capacity", "scatter"].includes(p.mark) || p.from.some((f) => ["cleanup", "kinds", "ages", "files", "rest"].includes(f.from))));
+export const tells = (c) => c?.kind === "design" && (byPurpose(c) || c.panels.some((p) => p.axis || p.spans || p.columns || p.deeper || p.sorted === "name" || ["change", "files"].includes(p.measure) || ["waterfall", "capacity", "drives", "scatter", "before_after", "pareto", "stack", "flame", "polar"].includes(p.mark) || p.color === "ages" || p.from.some((f) => ["cleanup", "kinds", "ages", "files", "rest"].includes(f.from))));
 
+const GRID = ["heat", "flow", "stack"];
 /** Whether a chart that was kept can be drawn: it comes back from the disk. */
 export const sound = (c) => typeof c?.title === "string" && Array.isArray(c.panels) && c.panels.every(whole);
 const strings = (v) => Array.isArray(v) && v.every((x) => typeof x === "string");
 function whole(p) {
   if (!DRAWN.includes(p?.mark) || !Array.isArray(p.from) || !Array.isArray(p.rows) || (!p.rows.length && p.mark !== "capacity")) return false;
-  if (["heat", "flow"].includes(p.mark) && !(strings(p.columns) && Array.isArray(p.cols) && p.cols.length === p.columns.length)) return false;
+  if (GRID.includes(p.mark) && !(strings(p.columns) && Array.isArray(p.cols) && p.cols.length === p.columns.length)) return false;
   if (p.mark === "capacity" && !(Number.isFinite(p.free?.value) && p.total > 0)) return false;
   return p.rows.every(
     (r) =>
       typeof r?.name === "string" &&
       Number.isFinite(r.value) &&
-      (!["heat", "flow"].includes(p.mark) || (Array.isArray(r.cells) && r.cells.length === p.columns.length && r.cells.every(Number.isFinite))) &&
+      (!GRID.includes(p.mark) || (Array.isArray(r.cells) && r.cells.length === p.columns.length && r.cells.every(Number.isFinite))) &&
+      (p.mark !== "drives" || (Number.isFinite(r.free) && r.total > 0)) &&
+      (p.mark !== "before_after" || (Number.isFinite(r.was) && Number.isFinite(r.now))) &&
+      (!["flame", "polar"].includes(p.mark) || (Number.isInteger(r.level) && Number.isFinite(r.from) && p.total > 0)) &&
       (p.mark !== "calendar" || /^\d{4}-\d\d(?:-\d\d)?$/.test(r.name)) &&
       (r.members === undefined || (Array.isArray(r.members) && r.members.every((m) => typeof m?.path === "string"))),
   );
@@ -1048,17 +1163,20 @@ const count = (n) => Math.round(n).toLocaleString("en-US");
 /** A number of a panel, as it is written. */
 export const amount = (p, value, stand = false) => (stand && p.measure !== "files" ? size(value) : p.measure === "change" ? signed(value) : p.measure === "files" ? t("{n} 个文件", { n: count(value) }) : value < 0 ? signed(value) : size(value));
 
-const written = (p, r) => (r.maybe ? t("约 {size}（可能有重复）", { size: amount(p, r.value) }) : r.est ? t("约 {size}（模型估的）", { size: amount(p, r.value) }) : amount(p, r.value, r.stand));
+const written = (p, r) => (p.mark === "drives" ? t("{a} / {b}", { a: size(r.value), b: size(r.total) }) : r.maybe ? t("约 {size}（可能有重复）", { size: amount(p, r.value) }) : r.est ? t("约 {size}（模型估的）", { size: amount(p, r.value) }) : amount(p, r.value, r.stand));
 
 /** The end of a path; `more`: with the folder it is in, where the names alone are alike. */
-const short = (path, more) => path.split(onWindows(path) ? /[\\/]+/ : /\/+/).filter(Boolean).slice(more ? -2 : -1).join(onWindows(path) ? "\\" : "/") || path;
+export const short = (path, more) => path.split(onWindows(path) ? /[\\/]+/ : /\/+/).filter(Boolean).slice(more ? -2 : -1).join(onWindows(path) ? "\\" : "/") || path;
 
+/** A formula up to so many characters stands there itself; a longer one is opened (ui/design.js). */
+export const SHORT = 44;
 /** What a row really is, where the model gave it a name or put it together: "" when its name says it. */
 export function trueOf(r) {
   if (beside(r)) {
     // (a formula that is just a number says no more than the row does)
     const bare = /^[\d.,]+(?:\s*[A-Z]+)?$/.test(r.made);
-    const how = r.maybe || !r.est ? t("算出来的：{how}", { how: r.made }) : bare ? (r.why ? t("凭什么估：{why}", { why: r.why }) : t("没有说凭什么估")) : r.why ? t("凭 {how}：{why}", { how: r.made, why: r.why }) : t("凭 {how}，没有说为什么", { how: r.made });
+    const long = r.made.length > SHORT;
+    const how = r.maybe || !r.est ? (long ? t("由 {n} 个数算出来的", { n: count(r.refs ?? 2) }) : t("算出来的：{how}", { how: r.made })) : bare ? (r.why ? t("凭什么估：{why}", { why: r.why }) : t("没有说凭什么估")) : r.why ? (long ? t("凭 {n} 个数估的：{why}", { n: count(r.refs ?? 2), why: r.why }) : t("凭 {how}：{why}", { how: r.made, why: r.why })) : t("凭 {how}，没有说为什么", { how: long ? `${r.made.slice(0, SHORT)}…` : r.made });
     return [how, ...(r.said ?? [])].join(t("。"));
   }
   if (r.group && r.members?.length === 1 && lastOf(r.members[0].path).toLowerCase() === r.name.toLowerCase()) return "";
@@ -1079,11 +1197,14 @@ export function nameOfPanel(p) {
   if (p.mark === "capacity") return t("这个盘用了多少");
   if (p.mark === "waterfall") return p.measure === "change" ? t("变了多少") : t("清理以后剩多少");
   if (p.mark === "scatter") return t("文件多大、多久没改");
+  if (p.mark === "drives") return t("每个盘用了多少");
+  if (["flame", "polar"].includes(p.mark)) return t("一层一层装着什么");
+  if (p.mark === "before_after") return p.from[0]?.path ? t("{folder}：以前和现在", { folder: lastOf(p.from[0].path) || p.from[0].path }) : t("以前和现在");
   if (p.axis === "span" || p.spans) return t("多久没改过");
   if (p.axis === "bins") return t("文件有多大");
   if (p.axis === "time") return t("什么时候改的");
   if (p.same) return t("同名的文件夹各有多大");
-  if (["heat", "flow"].includes(p.mark) || from === "kinds") return t("各是哪类文件");
+  if (["heat", "flow", "stack"].includes(p.mark) || from === "kinds") return t("各是哪类文件");
   if (from === "changes") return t("变了多少");
   if (from === "files") return t("最大的文件");
   if (from === "cleanup") return p.from[0].packs ? t("SpaceKnife 或扩展包说能清理的") : t("能清理的");
@@ -1107,6 +1228,8 @@ export function fromOf(p, known = null) {
     changes: (f) => t("{folder}，和以前的一次扫描比", f),
     rest: (f) => t("「其余」是 {folder} 里剩下的", f),
     drive: (f) => t("{folder} 有多大、还空着多少，是画图时查的", f),
+    drives: () => t("这台电脑的每个盘，是画图时查的"),
+    levels: (f) => t("{folder} 和它里面的几层，太小的没有画", f),
   };
   const all = p.from.filter((f) => words[f.from]).map((f) => (f.packs ? words.packs : words[f.from])({ folder: known && f.path && samePath(f.path, known) ? lastOf(f.path) : (f.path ?? ""), query: f.query ?? "" }));
   return [...new Set(all)].slice(0, 6).join(t("；"));
@@ -1115,6 +1238,7 @@ export function fromOf(p, known = null) {
 /** What a panel leaves out, or "". */
 export function cutOf(p) {
   const out = [];
+  if (p.base > 0) out.push(t("横条从 {size} 开始画，不是从零，好看清变化。", { size: size(p.base) }));
   if (p.skipped?.length) out.push(t("{names} 没能画出来。", { names: p.skipped.slice(0, 6).join(t("、")) }));
   const left = p.cut && { n: count(p.cut.shown), m: count(p.cut.of - p.cut.shown) };
   if (p.cut && ["oldest", "newest", "some"].includes(p.cut.by)) out.push(p.cut.by === "oldest" ? t("只画了最旧的 {n} 项，另外 {m} 项没有画。", left) : p.cut.by === "newest" ? t("只画了最新的 {n} 项，另外 {m} 项没有画。", left) : t("只画了 {n} 项，另外 {m} 项没有画。", left));
@@ -1135,9 +1259,9 @@ export const freedWords = (p) => (p.rows.every((r) => !r.away || r.known) ? t("�
 /** The rows of a panel with what stands beside them: `{ name, value, share, bytes, row?, what? }`; `what`:
  *  "rest" or "free", which is no row. */
 export function linesOfPanel(p) {
-  const parts = p.total > 0 && !p.estimated && p.measure !== "change" && (["strip", "tree", "flow", "capacity"].includes(p.mark) || p.rest || p.axis || p.from[0]?.from === "kinds") && !p.running;
+  const parts = p.total > 0 && !p.estimated && p.measure !== "change" && (["strip", "tree", "flow", "stack", "pareto", "flame", "polar", "capacity"].includes(p.mark) || p.rest || p.axis || p.from[0]?.from === "kinds") && !p.running;
   const share = (v) => (parts ? percent(v, p.total) : "");
-  const line = (r) => ({ name: r.name, value: written(p, r), share: share(r.value), bytes: r.value, row: r });
+  const line = (r) => ({ name: r.name, value: written(p, r), share: p.mark === "drives" ? percent(r.value, r.total) : share(r.value), bytes: r.value, row: r });
   const other = (what, name, v) => ({ name, value: amount(p, v.value), share: share(v.value), bytes: v.value, what });
   if (p.mark === "capacity") return [...p.rows.filter((r) => !r.away).map(line), ...(p.rest ? [other("rest", t("其余用掉的"), p.rest)] : []), ...p.rows.filter((r) => r.away).map(line), other("free", t("还空着的"), p.free)];
   return [...p.rows.map(line), ...(p.rest ? [other("rest", p.grouped && p.mark !== "waterfall" && !p.from.some((f) => f.from === "rest") ? t("没有分进去的") : t("其余"), p.rest)] : [])];
@@ -1147,6 +1271,11 @@ export function linesOfPanel(p) {
  *  happened, the largest of them. */
 export function telling(p, most) {
   const lines = linesOfPanel(p);
+  // (of folders in folders the largest, without the whole itself, in their order)
+  if (["flame", "polar"].includes(p.mark)) {
+    const top = new Set(lines.filter((l) => l.row?.level).sort((a, b) => b.bytes - a.bytes).slice(0, most));
+    return lines.filter((l) => top.has(l));
+  }
   if (p.axis !== "time" || lines.length <= most) return lines.slice(0, p.mark === "scatter" ? most : undefined);
   const top = new Set(lines.filter((l) => l.bytes > 0).sort((a, b) => b.bytes - a.bytes).slice(0, most));
   return lines.filter((l) => top.has(l));
@@ -1158,6 +1287,7 @@ export function madeBy(c) {
   if (c.missed > 0) out.push(t("还有 {n} 块没能画出来。", { n: c.missed }));
   if (c.panels.some((p) => p.grouped)) out.push(t("分组是模型分的。"));
   if (c.panels.some((p) => p.estimated)) out.push(t("带斜纹、写着「约」的不是 SpaceKnife 量的，没有算进扫描的合计。"));
+  for (const x of c.off ?? []) out.push(t("标题里说「{name}」{said}，图上不是：它 {value}，「{best}」{other}。", x));
   out.push(t("标题、名字和说明是模型写的，数字来自扫描。"));
   return out.join("");
 }
@@ -1174,7 +1304,7 @@ export function designToModel(c) {
       ...(cutOf(p) && { left_out: cutOf(p) }),
       ...(p.columns && { columns: p.columns }),
       ...(freed(p) != null && { free_without_these: amount(p, freed(p)) }),
-      rows: telling(p, 12).slice(0, 26).map((l) => [(!l.row?.named && l.row?.path) || l.name, l.value, ...(l.share ? [l.share] : []), ...(l.row?.cells ? l.row.cells.map((v) => amount(p, v)) : [])]),
+      rows: telling(p, 12).slice(0, 26).map((l) => [(!l.row?.named && l.row?.path) || l.name, l.value, ...(l.share ? [l.share] : []), ...(l.row?.cells ? l.row.cells.map((v) => amount(p, v)) : []), ...(l.row?.was !== undefined ? [`${size(l.row.was)} → ${size(l.row.now)}`] : []), ...(l.row?.free !== undefined ? [`${size(l.row.free)} free`] : [])]),
       ...(p.rows.length > telling(p, 12).length && { more_rows: p.rows.length - telling(p, 12).length }),
     })),
   });
