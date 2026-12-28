@@ -41,6 +41,16 @@ async function startDownload(p) {
 }
 
 const CASES = {
+  async "问题先存好再去问：刚问完就关掉面板也不丢"() {
+    const p = await open("claude");
+    let kept = null;
+    fake.answer = () => ((kept ??= JSON.stringify([...p.host.store.values()])), { text: "好" });
+    const set = p.host.sk.store.set;
+    p.host.sk.store.set = async (k, v) => (await sleep(80), set(k, v)); // 慢一点的磁盘
+    p.ask("要紧的问题");
+    await until(() => !p.busy() && kept, "答完");
+    assert.ok(kept.includes("要紧的问题"), "发请求的时候，问题已经存下来了");
+  },
   async "放进去以后能从卡片上取出来：只取这一次放的，存盘再打开也记得"() {
     const p = await open("claude");
     let out = null;
@@ -173,7 +183,7 @@ const CASES = {
     p.click(p.all(".danger")[0]);
     await sleep(1200);
     assert.deepEqual(kept(p), [0, 0]);
-    assert.equal(fake.dropped, 1);
+    assert.equal(fake.dropped, fake.chats().length); // 还没发出去就删了的，就不发了
   },
   async "在后台问着的：提示里停得掉，列表里也看得见、停得掉"() {
     fake.answer = () => ({ text: "说", endless: true });

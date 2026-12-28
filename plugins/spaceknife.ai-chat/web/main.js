@@ -293,7 +293,9 @@ async function answer(alone = false) {
   log.order();
   log.stuck = true;
   log.follow();
-  void store(c);
+  // the question is kept before it is asked: closing the panel right after must not lose it (a disk that
+  // hangs doesn't hold it up for long)
+  await Promise.race([store(c), new Promise((r) => setTimeout(r, 2000))]);
   let last = Date.now();
   await run(c, {
     signal: stop.signal,

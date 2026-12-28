@@ -57,6 +57,7 @@ export const SCENES = {
   "图-能清理的": { scan, store: kept(charts([["哪些能清？", ranking, "最大的一块是 `engine\\target`，重新编译就有，用 `cargo clean` 清。"]])()), models, sizes: WIDTHS, act: `document.querySelector(".log").scrollTop = 0;` },
   "图-类别和时间": { scan, store: kept(charts([["都是些什么文件？", types, "视频和代码最多。"], ["有多少很久没动过？", age, "三分之一以上一年多没改过。"]])()), models, sizes: [[320, 1000], [400, 1000]] },
   "图-变化": { scan, store: kept(charts([["和上个月比多了什么？", changes, "`Projects` 长得最多，`Downloads` 清掉了一批。"]])()), models, sizes: WIDTHS },
+  宽的一页: { scan, store: kept(charts([["空间都用在哪？", share, "`Projects` 和 `AppData` 合起来过半。"]])()), models, sizes: [[1200, 800]] },
   "图-指着一段": { scan, store: kept(charts([["空间都用在哪？", share, "看图。"]])()), models, hover: ".strip > span:nth-child(3)" },
   "图-小模型自动画": { scan, store: kept([user("什么最占地方？", { ...scan, folder: home }), answer(call("a", "list_children", { scan_id: "s1", path: home })), result("a", "list_children", { folder }), { ...answer(text("最大的是 `Projects`，86.2 GB，其次是 `AppData`。")), by: { service: "ollama", model: "qwen3:8b" }, chart: chartOf("list_children", { scan_id: "s1" }, said.list_children({})) }]), models },
   "空对话-没有扫描": {
