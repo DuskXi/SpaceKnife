@@ -4,12 +4,13 @@
 //
 //   names    what the folder is called; `any`: or, whatever its name, one of the proofs with this in it
 //   proofs   one of these is enough. `beside`: all of it lies next to the folder; `inside`: all of it
-//            lies directly in it; `some`: at least one of it does. `*` in a name is any text. None at
-//            all: the name is proof enough
+//            lies directly in it; `some`: at least one of it does. `*` in a name is any text, a name with
+//            `/` at its end is a folder's. No proofs at all: the name is enough
 //   common   other things have this name too: a folder that is a project itself is not one, and one with
 //            a project in it is doubtful, but for `deps`: they are other people's projects by nature
-//   only     all that belongs directly in it; anything else makes it doubtful. `alike`: an unknown folder
-//            in it belongs there too when one of these lies in that one
+//   only     all that belongs directly in it; anything else makes it doubtful
+//   nested   a folder in it is the tool's too, and proof as good as `some`, when one of `some` lies in that
+//            one; `in`: only one with one of these names
 //   yours    what somebody writes into it by hand
 //   seek     how the search tells it from the many other folders of its name: what lies in it
 //   from     too common to search for by name: looked for next to these files
@@ -39,22 +40,22 @@ export const KINDS = [
   {
     id: "rust", title: "Rust 编译产物（target）", names: ["target"], any: ".rustc_info.json", common: true, alone: "sure", need: "compile",
     proofs: [{ inside: [".rustc_info.json"] }, { inside: ["CACHEDIR.TAG"] }],
-    only: ["debug", "release", "doc", "package", "tmp", ".rustc_info.json", ".rustdoc_fingerprint.json", ".cargo-lock", "CACHEDIR.TAG", ".gitignore", "cargo-timings", "criterion", "nextest", "miri", "flycheck*", "rust-analyzer", "llvm-cov*"],
-    alike: [".rustc_info.json", ".cargo-lock", ".fingerprint", "incremental", "deps", "debug", "release"], // another profile or system
+    only: ["debug/", "release/", "doc/", "package/", "tmp/", ".rustc_info.json", ".rustdoc_fingerprint.json", ".cargo-lock", "CACHEDIR.TAG", ".gitignore", "cargo-timings/", "criterion/", "nextest/", "miri/", "flycheck*/", "rust-analyzer/", "llvm-cov*/"],
+    nested: { some: [".cargo-lock", ".fingerprint/", "CACHEDIR.TAG", ".rustc_info.json"] }, // another profile, or built for another system
     what: "cargo 编译出来的程序、库，和增量编译的缓存。",
     redo: "下次 cargo build 从头编译。依赖的源码还在 cargo 的缓存里就不用联网。",
     lost: "编译好的程序也在里面：还要用、别处没有的，先拷出来。criterion 的跑分历史也没有了。",
   },
   {
     id: "jvm", title: "Maven、sbt 编译产物（target）", names: ["target"], common: true, need: "compile",
-    proofs: [{ beside: ["pom.xml"], some: ["classes", "test-classes", "maven-status", "maven-archiver"] }, { beside: ["build.sbt"], some: ["scala-*", "streams"] }],
+    proofs: [{ beside: ["pom.xml"], some: ["classes/", "test-classes/", "maven-status/", "maven-archiver/"] }, { beside: ["build.sbt"], some: ["scala-*/", "streams/"] }],
     what: "Maven 或 sbt 编译出来的 class 文件、jar 和测试报告。",
     redo: "运行 mvn package（或 sbt compile）重新编译；本地仓库里没有的依赖要联网下载。",
     lost: "打好的 jar、war 也在里面：要发布或正在用的，先拷出来。",
   },
   {
     id: "gradle", title: "Gradle 编译产物（build）", names: ["build"], common: true, fetched: ["js", "wasm"], need: "compile",
-    proofs: ["build.gradle", "build.gradle.kts"].map((file) => ({ beside: [file], some: ["classes", "intermediates", "test-results", "kotlin"] })),
+    proofs: ["build.gradle", "build.gradle.kts"].map((file) => ({ beside: [file], some: ["classes/", "intermediates/", "test-results/"] })),
     what: "Gradle 编译出来的东西：class 文件、jar、apk、测试报告。",
     redo: "运行 gradlew build 重新编译；Gradle 的缓存里没有的依赖要联网下载。",
     lost: "打好的 jar、apk、aab 也在里面，还有混淆用的 mapping.txt（在 outputs/mapping 里）：已经发布的版本要靠当时的那一份看懂崩溃记录，重新编译得到的不一定一样。要留底的先拷出来。",
@@ -68,7 +69,7 @@ export const KINDS = [
   },
   {
     id: "cmake", title: "CMake 编译文件夹", names: ["build"], any: "CMakeCache.txt", common: true, alone: "sure", fetched: ["_deps"], need: "compile",
-    proofs: [{ inside: ["CMakeCache.txt", "CMakeFiles"] }],
+    proofs: [{ inside: ["CMakeCache.txt", "CMakeFiles/"] }],
     what: "CMake 生成的工程文件，和编译出来的程序、库。",
     redo: "重新运行 cmake 配置，再编译。FetchContent 取的依赖要联网重新下载。",
     lost: "配置时手工给的选项（记在 CMakeCache.txt 里），编译好的程序，_deps 里直接改过的依赖。程序在这里运行过的话，它写下的数据、结果、日志也在里面。",
@@ -76,7 +77,7 @@ export const KINDS = [
   {
     id: "venv", title: "Python 虚拟环境", names: [".venv", "venv"], any: "pyvenv.cfg", common: true, alone: "unsure", need: "download",
     proofs: [{ inside: ["pyvenv.cfg"] }],
-    only: ["pyvenv.cfg", "Lib", "lib", "lib64", "Scripts", "bin", "Include", "include", "share", "etc", "man", ".gitignore", ".lock", "CACHEDIR.TAG", "pip-selfcheck.json"],
+    only: ["pyvenv.cfg", "Lib/", "lib/", "lib64*", "Scripts/", "bin/", "Include/", "include/", "share/", "etc/", "man/", ".gitignore", ".lock", "CACHEDIR.TAG", "pip-selfcheck.json"],
     what: "一份 Python 环境：解释器，和给这个项目装的包。",
     redo: "重新建环境，再按依赖清单安装（uv sync，或 pip install -r requirements.txt）。要联网重新下载，本机缓存里还有的除外。",
     lost: "手工装进去、没有写进依赖清单的包（包括从本地文件夹装的），删了就查不到装过什么。正在用它跑的程序、服务会停。",
@@ -102,16 +103,24 @@ export const KINDS = [
     lost: "pytest 记着的「上次失败的测试」。",
   },
   {
-    id: "web", title: "前端框架的构建产物", names: [".next", ".nuxt", ".output", ".svelte-kit", ".vite", ".angular", ".docusaurus"], need: "compile",
+    id: "web", title: "前端框架的构建产物", names: [".next", ".nuxt", ".svelte-kit", ".vite", ".angular", ".docusaurus"], need: "compile",
     proofs: [{ beside: ["package.json"] }],
     what: "Next.js、Nuxt、SvelteKit、Vite、Angular、Docusaurus 生成的页面和构建缓存。",
     redo: "运行项目的 dev 或 build 命令重新生成，通常不用联网。",
     lost: "如果这台电脑就用它提供网站，删了网站会停，直到重新构建。",
   },
   {
+    id: "nitro", title: "Nuxt、Nitro 打好的网站（.output）", names: [".output"], common: true, fetched: ["server"], need: "compile",
+    proofs: [{ beside: ["package.json"], some: ["nitro.json", "server/", "public/"] }],
+    what: "Nuxt 或 Nitro 构建好、可以直接运行的网站。",
+    redo: "运行 nuxt build（或 nuxt generate）重新生成，通常不用联网。",
+    lost: "如果这台电脑就用它提供网站，删了网站会停，直到重新构建。",
+  },
+  {
     id: "dotnet", title: ".NET 编译产物（bin、obj）", names: ["bin", "obj"], from: ["*.csproj", "*.fsproj", "*.vbproj"], common: true, need: "compile",
-    proofs: ["*.csproj", "*.fsproj", "*.vbproj"].map((file) => ({ beside: [file], some: ["Debug*", "Release*", "x64", "x86", "ARM*", "AnyCPU", "project.assets.json"] })),
-    only: ["Debug*", "Release*", "x64", "x86", "ARM*", "AnyCPU", "Any CPU", "Win32", "publish", "project.assets.json", "project.packagespec.json", "project.nuget.cache", "*.nuget.dgspec.json", "*.nuget.g.props", "*.nuget.g.targets", "*.nuget.cache", "*.cache", "rider.project.*"],
+    proofs: ["*.csproj", "*.fsproj", "*.vbproj"].map((file) => ({ beside: [file], some: ["Debug/", "Release/", "project.assets.json"] })),
+    nested: { in: ["x64", "x86", "ARM", "ARM64", "AnyCPU", "Any CPU", "Win32"], some: ["Debug/", "Release/"] },
+    only: ["Debug/", "Release/", "project.assets.json", "project.packagespec.json", "project.nuget.cache", "*.nuget.dgspec.json", "*.nuget.g.props", "*.nuget.g.targets", "*.nuget.cache", "*.cache", "rider.project.*"],
     what: ".NET 项目编译出来的程序（bin）和中间文件（obj）。",
     redo: "运行 dotnet build 重新编译；NuGet 缓存里没有的包要联网下载。",
     lost: "程序运行时写在 bin 里的数据、日志，手工放进去的配置文件和引用的 DLL。正在从这里运行的程序会停。",
@@ -125,14 +134,14 @@ export const KINDS = [
   },
   {
     id: "unity", title: "Unity 的导入缓存（Library）", names: ["Library"], seek: ["ArtifactDB", "ScriptAssemblies"], common: true, need: "import",
-    proofs: [{ beside: ["Assets", "ProjectSettings"], some: ["ArtifactDB", "ScriptAssemblies"] }],
+    proofs: [{ beside: ["Assets", "ProjectSettings"], some: ["ArtifactDB", "ScriptAssemblies/"] }],
     what: "Unity 把 Assets 里的素材转换以后存的结果，和编译好的脚本。",
     redo: "下次用 Unity 打开项目时重新导入，大项目可能要几小时；注册表里的包要联网下载。",
     lost: "编辑器记着的当前场景和构建目标，和直接改过的 PackageCache 里的包。",
   },
   {
     id: "unreal", title: "Unreal 的中间文件（Intermediate）", names: ["Intermediate"], from: ["*.uproject"], common: true, need: "compile",
-    proofs: [{ beside: ["*.uproject"], some: ["Build", "ProjectFiles", "CachedAssetRegistry*", "ShaderAutogen"] }],
+    proofs: [{ beside: ["*.uproject"], some: ["Build/", "ProjectFiles/", "CachedAssetRegistry*", "ShaderAutogen/"] }],
     what: "Unreal 编译的中间文件，和给 Visual Studio 生成的工程文件。",
     redo: "下次编译、生成工程文件时重建。",
     lost: "ProjectFiles 里 .vcxproj.user 记着的调试设置（命令行参数这些）。编译好的 Binaries 和存着自动保存的 Saved 不在这里列。",
@@ -167,7 +176,7 @@ export const KINDS = [
   },
   {
     id: "dart", title: "Flutter 编译产物（build）", names: ["build"], common: true, need: "compile",
-    proofs: [{ beside: ["pubspec.yaml"], some: ["flutter_assets", ".last_build_id", "*.dill.track.dill"] }],
+    proofs: [{ beside: ["pubspec.yaml"], some: ["flutter_assets/", ".last_build_id", "*.dill.track.dill"] }],
     what: "Flutter 编译出来的程序、安装包和中间文件。",
     redo: "运行 flutter build 重新编译；缓存里没有的包要联网下载。",
     lost: "打好的 apk、ipa、安装包也在里面，还有 --split-debug-info 存的符号文件：已经发布的版本要靠当时的那一份看懂崩溃记录。要留底的先拷出来。",
@@ -206,6 +215,7 @@ export const DOUBTS = {
   lacks: "旁边有 {names}，里面却没有看到这个工具留下的东西：可能是你自己放的。",
   yours: "里面有手写的 {names}，不会重新生成。",
   partial: "里面直接放着的东西太多，没有看全。",
+  unseen: "没有看成里面都有什么（读不到，或者刚被改动），不知道有没有别的东西。",
   repository: "里面还有版本库（{name}）：没有提交、没有推送的改动会跟着没有。",
   project: "里面还有一个项目（{name}），看不出是不是工具放的。",
   list: "旁边没有依赖清单（requirements.txt、pyproject.toml 等）：删了就查不到装过什么。",
