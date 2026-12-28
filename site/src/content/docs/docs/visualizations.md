@@ -152,9 +152,11 @@ With the **Classes** coloring, three small squares follow the **Classes** button
 
 ### Known places
 
-SpaceKnife knows some folders: a Steam library, Docker's data, a Git repository, a browser's user data and others. They have a light along their edge, from cyan to pink, and say what they are. In the breadcrumb, the details panel, the hover card and the results, the parts of a path that belong to one are bracketed.
+SpaceKnife knows some folders: a Steam library, Docker's data, a Git repository, a browser's user data and others. They have a light along their edge, from cyan to pink, and say what they are. In the breadcrumb, the details panel, the hover card and the results, the parts of a path that belong to one are bracketed (not those of your own projects).
 
 - Knowing takes evidence, such as install records in the folder. A folder that is only named like one has no light; in paths it has a gray dashed bracket and says "Named like …". The hover card and the details panel say what it was known by.
+- A picture lights at most eight of them, the largest first. The name is written after the size where it fits; a very large one without the room has only the light: point at it and read the hover card.
+- Several of a kind side by side get one light, on the folder they are in. Your own projects are not lit one by one: a folder with several of them says "Where projects are kept". Places that aren't lit are still named in the hover card and the details panel.
 - It only says what the folder is, **not that it can be deleted**. For that see [Free up space](../cleanup/).
 - To do without, turn off **Settings › Appearance › Point out known places**.
 
