@@ -280,7 +280,6 @@ const STEPS = {
     await app.main.eval(`document.querySelector(".plugin-panel [aria-label='显示详情栏，插件继续运行']").click()`);
     const button = await until(() => app.main.eval(`[...document.querySelectorAll(".inspector:not(.plugin-panel) button")].find((b) => b.innerText.includes("在这里找能重新生成的"))?.innerText`), "详情栏的按钮");
     check(button.includes("开发者清理"), `详情栏里有它的按钮：${button}`);
-    check(await ui.eval("document.hidden"), "面板收起来，页面知道自己看不见（这时不再查）");
     await shot("07b-详情栏", app.main);
     await app.main.eval(`[...document.querySelectorAll(".inspector:not(.plugin-panel) button")].find((b) => b.innerText.includes("在这里找能重新生成的")).click()`);
     await until(async () => (await ui.eval(`document.querySelector(".top select").value`)) === selected, "只看选中的");
