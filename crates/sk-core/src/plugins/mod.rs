@@ -1000,6 +1000,13 @@ impl Plugins {
         }
     }
 
+    /// The id of a plugin that was looked at and may be installed.
+    pub fn previewed(&self, preview: &str) -> Option<String> {
+        let g = self.inner.lock();
+        let p = g.previews.iter().find(|p| p.id == preview)?;
+        Some(p.manifest.id.clone())
+    }
+
     /// Switches a plugin on or off. On: its files are read and compared again first.
     pub fn enable(&self, id: &str, on: bool) -> Result<(), Error> {
         if on {

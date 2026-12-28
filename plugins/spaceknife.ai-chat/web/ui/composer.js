@@ -4,10 +4,12 @@
 import { short, t } from "../core/i18n.js";
 import { NEARLY } from "../core/context.js";
 import { Menu } from "./menu.js";
+import { added, NONE, without } from "../core/quotes.js";
 import { fill, h, icon, ring, visible } from "./dom.js";
+import { quoteTags } from "./quotes.js";
 
 export class Composer {
-  /** @param on `send(text, view)`, `stop()`, `models()`: what the model button offers (menu.js),
+  /** @param on `send(text, view, quotes)`, `stop()`, `reveal(path, scan)`, `hint(items)`, `models()`: what the model button offers (menu.js),
    *  `summarise()`, `placed(off)`: whether the place is sent along changed
    *  @param without whether it is off from the start */
   constructor(on, without) {
@@ -22,13 +24,14 @@ export class Composer {
         this.send();
       }
     });
+    this.quoted = h("div", { class: "quoted" });
     this.spot = h("div", { class: "place-row" });
     this.model = h("button", { type: "button", class: "model", title: t("换模型") });
     this.meter = h("span", { class: "meter" });
     this.go = h("span");
     this.notices = h("div", { class: "notices", role: "status" });
     const row = h("div", { class: "row" }, this.model, this.meter, this.go);
-    this.card = h("div", { class: "box" }, this.spot, this.box, row);
+    this.card = h("div", { class: "box" }, this.quoted, this.spot, this.box, row);
     // the whole card is where one writes
     this.card.addEventListener("mousedown", (e) => {
       if (e.target !== this.card && e.target !== row && e.target !== this.spot) return;
@@ -38,6 +41,8 @@ export class Composer {
     this.menu = new Menu(this.model, () => on.models());
     this.element = h("form", { class: "composer", onsubmit: (e) => e.preventDefault() }, this.notices, this.card, this.menu.element);
     this.view = null;
+    this.quotes = NONE;
+    this.listed = false;
     this.without = !!without;
   }
 
@@ -49,16 +54,40 @@ export class Composer {
   send() {
     const text = this.box.value.trim();
     if (!text || this.busy) return;
-    this.on.send(text, this.place);
+    this.on.send(text, this.place, this.quotes);
   }
 
   clear() {
+    this.quote(null);
     this.box.value = "";
     this.grow();
   }
 
   focus() {
     this.box.focus();
+  }
+
+  /** Items of the map the user wants to ask about: they are added to those there; null: none any more.
+   *  Unlike the place they are at, these go along whenever they stand here: the user put them there. */
+  quote(event) {
+    this.quotes = event ? added(this.quotes, event) : NONE;
+    if (!event) this.listed = false;
+    this.tags();
+  }
+
+  tags() {
+    const remove = (q) => {
+      this.quotes = q ? without(this.quotes, q) : NONE;
+      this.tags();
+      this.box.focus();
+    };
+    const toggle = () => {
+      this.listed = !this.listed;
+      this.tags();
+      this.quoted.querySelector("[aria-expanded]")?.focus();
+    };
+    fill(this.quoted, quoteTags(this.quotes, { reveal: this.on.reveal, hint: this.on.hint, remove }, { open: this.listed, toggle }));
+    this.box.placeholder = this.quotes.items.length ? t("问问引用的这些…") : t("问问这些空间…");
   }
 
   /** What goes with a question now: where the user is, unless they said not to send it. */

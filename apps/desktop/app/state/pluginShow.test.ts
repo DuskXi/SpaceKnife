@@ -147,7 +147,7 @@ describe("a plugin changes the picture", () => {
     vi.advanceTimersByTime(600);
     act("wheel");
     get().views.v1!.state.detail = 9; // theirs
-    vi.advanceTimersByTime(2000);
+    vi.advanceTimersByTime(31_000);
     await show({ depth: 1 });
     await putBack();
     expect(get().views.v1!.state.detail).toBe(9);
@@ -159,7 +159,7 @@ describe("a plugin changes the picture", () => {
     expect(get().moved!.shown).toBe(false); // said once
     act("pointerdown");
     expect(get().pointing).toBeNull();
-    vi.advanceTimersByTime(2000);
+    vi.advanceTimersByTime(31_000);
     act("pointerup");
     expect((await show({ scan_id: "", point_at: "details" })).not_done).toEqual([{ what: "point_at", why: "not_there" }]);
   });

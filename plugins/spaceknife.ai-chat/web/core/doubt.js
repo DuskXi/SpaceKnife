@@ -3,6 +3,7 @@
 // in the answer (ui/markdown.js). Nothing here goes by what the model says about itself: which paths
 // stand where cleaning up is spoken of is read from the text, and what is known is asked of the program.
 
+import { placesOf } from "./charts.js";
 import { blocks, inlines } from "./markdown.js";
 import { callsOf, textOf } from "./messages.js";
 import { Paths, samePath, within } from "./paths.js";
@@ -82,11 +83,20 @@ export async function doubt(chat) {
   const calls = new Map(chat.messages.filter((m) => m.role === "assistant").flatMap((m) => callsOf(m).map((c) => [c.id, c])));
   for (const m of chat.messages) {
     if (m.role === "tool" && m.ok && calls.has(m.call)) paths.take(calls.get(m.call), m.text);
-    for (const r of m.chart?.rows ?? []) paths.add(r.path, m.chart.scan);
+    for (const r of placesOf(m.chart)) paths.add(r.path, r.scan);
+    for (const q of m.quotes?.items ?? []) paths.add(q.path, q.scan_id);
   }
   const { text, view } = chat.messages[at];
   const marked = [];
   for (const m of chat.messages.slice(at + 1)) {
+    // a chart in the model's own words, which speak of cleaning up: what it shows is meant
+    if (m.chart?.words && !m.chart.unsure && (CLEANING.test(text) || m.chart.words.some((x) => CLEANING.test(x)))) {
+      const scans = new Map();
+      for (const x of placesOf(m.chart).slice(0, EACH)) scans.set(x.scan, [...(scans.get(x.scan) ?? []), x.path]);
+      m.chart.unsure = [];
+      for (const [scan, list] of scans) m.chart.unsure.push(...(await opinions(list, scan)));
+      if (m.chart.unsure.length) marked.push(m);
+    }
     if (m.role !== "assistant" || !textOf(m)) continue;
     const by = new Map(); // scan → paths
     for (const p of claimed(textOf(m), text, paths)) {

@@ -3,6 +3,7 @@
 // 审查提的那些在 review.test.mjs；这里是改的时候想到的边角。页面在一个进程里只能开一次，所以每条各起一个
 // 子进程，同时跑。
 
+import * as disk from "./disk.mjs";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -154,6 +155,78 @@ const CASES = {
       assert.ok(shown.length >= 2 && shown.some((e) => e.textContent === folder), folder);
       for (const e of shown) assert.equal([...e.childNodes].filter((n) => !(n.matches?.("bdi[dir=ltr]"))).length, 0, `${folder}：${e.outerHTML}`);
     }
+  },
+  async "引用图上的几项：成了输入框里的标签，能单个去掉，发出去标明是数据，问题下面点得了"() {
+    const p = await open("claude", { settings: { without: true } });
+    const item = (n, kind = "dir") => ({ path: `C:\\data\\${n}`, kind, size_on_disk: 2 ** 30 });
+    const tags = () => p.all(".composer .quote .name").map((e) => e.textContent);
+    p.emit("quote", { scan_id: "s1", items: [item("a"), item("b.iso", "file")], total: 2 });
+    assert.deepEqual(tags(), ["a", "b.iso"]);
+    assert.match(p.text(".composer .quote"), /1\.0 GB/);
+    p.emit("quote", { scan_id: "s1", items: [item("b.iso", "file"), item("c<quoted>")], total: 2 });
+    p.click("不引用 a");
+    assert.deepEqual(tags(), ["b.iso", "c<quoted>"]);
+    p.all(".composer .quote")[0].dispatchEvent(new p.window.Event("mouseenter"));
+    p.all(".composer .quote")[0].dispatchEvent(new p.window.Event("mouseleave"));
+    assert.deepEqual(p.hinted, [null, { scan_id: "s1", paths: ["C:\\data\\b.iso"] }, null]);
+    p.ask("这两个能删吗");
+    await p.idle();
+    assert.deepEqual(tags(), []);
+    const sent = words(fake.chats()[0]).map((c) => c.text).join("");
+    assert.match(sent, /^这两个能删吗\n\n<quoted about="items the user picked on the map/);
+    assert.ok(sent.includes("b.iso") && !sent.includes("<view") && sent.match(/<\/quoted>/g).length === 1);
+    // 问题下面：点了定位；改了再问，还带着
+    p.click(p.all(".question .quote .go")[0]);
+    await until(() => p.revealed.length, "定位");
+    assert.equal(p.revealed[0].path, "C:\\data\\b.iso");
+    p.click("改了再问");
+    p.click(p.all(".editing .primary")[0]);
+    await until(() => fake.chats().length === 2 && !p.busy(), "改了再问");
+    assert.ok(JSON.stringify(fake.chats()[1].body).includes("b.iso"));
+  },
+  async "模型设计的图：每种图形都画得出来，数字都在表里，名字只是文字，点了能定位"() {
+    const p = await open("claude", { tools: { ...tools(), ...disk.tools } });
+    const evil = "<img src=x onerror=alert(1)>";
+    const from = (from, more) => ({ data: [{ from, ...more }] });
+    const panels = [
+      [{ mark: "strip", ...from("matches", { query: "*" }), groups: [{ name: evil, match: ["*.ckpt"] }, { name: "模型", match: ["models"] }] }, { mark: "bars", ...from("changes", { older_scan_id: "old" }) }],
+      [{ mark: "line", ...from("months", { step: "quarter" }) }, { mark: "area", ...from("months"), notes: [{ at: "", text: "" }] }],
+      [{ mark: "scatter", ...from("files") }, { mark: "tree", ...from("files"), top: 6 }],
+      [{ mark: "heat", ...from("children"), columns: "kinds" }, { mark: "waterfall", data: [{ from: "total", name: "现在" }, { from: "estimate", name: "估的", bytes: 1e9, minus: true }] }],
+    ];
+    panels[1][1].notes = [];
+    fake.answer = ({ turn }) => (turn < panels.length ? { calls: [{ name: "design_chart", args: { scan_id: "s1", title: `图 ${"甲乙丙丁"[turn]} ${evil}`, panels: panels[turn] } }] } : { text: "看图。" });
+    p.ask("画给我看");
+    await p.idle();
+    const charts = p.all(".chart.design");
+    assert.equal(charts.length, 4, p.all(".call .state").map((e) => e.textContent).join("；"));
+    assert.equal(p.all(".chart img, .chart script").length, 0);
+    assert.ok(charts[0].textContent.includes(evil) && charts[0].textContent.includes("分组是模型分的。"));
+    assert.deepEqual(charts.map((c) => [...c.querySelectorAll(".strip, .bar-of, .plot-over, .plot-dots, .plot-tree, .heat")].length > 0), [true, true, true, true]);
+    assert.equal(p.all(".plot-dots .spot").length, 35);
+    assert.match(charts[3].textContent, /约 −954 MB（模型估的）[^]*斜纹的是模型估的/);
+    // 每张都有等价的表
+    for (const c of charts) assert.ok(c.querySelectorAll('[role="table"] [role="row"], .heat tbody tr').length >= 2);
+    p.click(p.all(".plot-tree .box-of.go")[0]);
+    await until(() => p.revealed.length, "定位");
+    assert.equal(p.revealed[0].path, `${disk.HOME}\\models\\llm-70b\\model.safetensors`);
+    // 指着看：说出名字和数
+    const spot = p.all(".plot-dots .spot")[0];
+    spot.dispatchEvent(new p.window.MouseEvent("pointermove", { bubbles: true }));
+    assert.match(p.all(".chart .tip").map((e) => e.textContent).join(), /model\.safetensors {2}131 GB/);
+  },
+  async "引用很多项：收成一枚，点开看，能一起去掉"() {
+    const p = await open("openai");
+    p.emit("quote", { scan_id: "s1", items: Array.from({ length: 120 }, (_, i) => ({ path: `C:\\data\\f${i}`, kind: "dir", size_on_disk: 2 ** 30 })), total: 150 });
+    assert.match(p.text(".composer .quoted"), /^引用了 150 项≥ 100 GB$/);
+    p.click(p.all(".composer .quote .go")[0]);
+    assert.equal(p.all(".composer .quotes.all .quote").length, 100);
+    assert.match(p.text(".composer .quotes.all"), /还有 50 项太多，没有列出来/);
+    p.click("都不引用");
+    assert.equal(p.all(".composer .quote").length, 0);
+    p.ask("在吗");
+    await p.idle();
+    assert.ok(!words(fake.chats()[0]).includes("<quoted"));
   },
   async "「不带位置」马上存下来；存不下时说出来"() {
     const p = await open("claude", { scan: { ...scan, folder: "C:\\data\\离婚协议" } });

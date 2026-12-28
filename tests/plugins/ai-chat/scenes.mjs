@@ -1,7 +1,43 @@
 // look.mjs 要截的画面。数据是造的。每个画面：scan（正在看哪里）、store（存着的对话和设置）、sizes、act（截之前
 // 在页面里做的事，可以用 sleep）、hover（把鼠标放到哪）。
 
+import { readFileSync } from "node:fs";
+
+import { design } from "../../../plugins/spaceknife.ai-chat/web/core/design.js";
+import * as disk from "./disk.mjs";
 import { chartOf, collect, toModel } from "../../../plugins/spaceknife.ai-chat/web/core/charts.js";
+
+
+// 模型自己设计的图：真的走一遍 core/design.js，数字来自造出来的一块盘
+const made = async (args) => {
+  const was = globalThis.sk;
+  globalThis.sk = { tools: { call: async (name, a) => disk.tools[name].run(a) } };
+  try {
+    return await design({ scan_id: "s1", ...args }, { now: disk.NOW });
+  } finally {
+    globalThis.sk = was;
+  }
+};
+const D = disk.HOME;
+const DESIGNS = {
+  分组: [
+    await made({ title: "训练用的盘都放了什么", panels: [{ mark: "strip", data: [{ from: "matches", query: "*" }], groups: [{ name: "训练检查点", match: ["*.ckpt"] }, { name: "下载的模型", match: [`${D}\\models`] }, { name: "旧版的环境", match: ["old-py38", "torch21"] }, { name: "数据集", match: ["datasets"] }], highlight: ["训练检查点"] }] }),
+    await made({ title: "清理以后剩多少", panels: [{ mark: "waterfall", data: [{ from: "total", name: "现在" }, { from: "total", path: `${D}\\envs\\old-py38`, name: "旧的环境", minus: true }, { from: "total", query: "*.ckpt;m>200d", name: "半年前的检查点", minus: true }, { from: "estimate", name: "重复的模型", bytes: 40 * 2 ** 30, minus: true }] }] }),
+  ],
+  时间: [
+    await made({ title: "检查点是什么时候留下的", panels: [{ mark: "area", data: [{ from: "months", query: "*.ckpt", step: "month" }], notes: [{ at: "2026-09", text: "换了新模型" }] }] }),
+    await made({ title: "越攒越多", panels: [{ mark: "line", data: [{ from: "months", step: "quarter" }], running: true }] }),
+    await made({ title: "又大又旧的文件", panels: [{ mark: "scatter", data: [{ from: "matches", query: "*" }], highlight: ["images.tar"], notes: [{ at: "images.tar", text: "三百天没动过" }] }] }),
+  ],
+  组成: [
+    await made({ title: "最大的一批文件", panels: [{ mark: "tree", data: [{ from: "files" }], top: 14 }] }),
+    await made({ title: "各个文件夹里是什么", panels: [{ mark: "heat", data: [{ from: "children" }], columns: "kinds" }] }),
+    await made({ title: "多久没动过", panels: [{ mark: "heat", data: [{ from: "children" }], columns: "ages" }] }),
+  ],
+  并排: [
+    await made({ title: "这一阵变了多少", panels: [{ mark: "bars", title: "哪些变了", data: [{ from: "changes", older_scan_id: "old" }] }, { mark: "waterfall", title: "从以前到现在", data: [{ from: "changes", older_scan_id: "old" }] }, { mark: "strip", title: "按类别", data: [{ from: "kinds" }] }, { mark: "bars", title: "按时间", data: [{ from: "ages" }] }] }),
+  ],
+};
 
 const by = { service: "claude", model: "claude-sonnet-5-6" };
 const at = Date.UTC(2026, 11, 28, 9);
@@ -74,6 +110,28 @@ export const SCENES = {
     scan, models,
     store: kept([user("什么最占地方？", { ...scan, folder: home }), answer(call("a", "list_children", { scan_id: "s1", path: home })), result("a", "list_children", { folder, items }), { ...answer(text("`Projects` 最大，里面多半是构建产物。\n\n| 可以清理的 | 大小 | 说明 |\n|---|---|---|\n| `AppData` | 64.8 GB | 各种缓存 |\n| `Downloads` | 33.5 GB | 下载过的安装包，用不着了 |")), unsure: [{ path: `${home}\\Downloads` }, { path: `${home}\\AppData` }, { path: `${home}\\Projects`, what: "Git 仓库数据", cleanup: "keep" }] }]),
   },
+  "引用-输入框": {
+    scan, models, sizes: [[320, 700], [400, 700]], store: { settings },
+    act: `sk.fire("quote", { scan_id: "s1", items: [{ path: "C:\\\\Users\\\\lenny\\\\Projects\\\\ml-notes\\\\data\\\\checkpoints", kind: "dir", size_on_disk: 41e9 }, { path: "C:\\\\Users\\\\lenny\\\\Downloads\\\\ubuntu-24.04-desktop-amd64.iso", kind: "file", size_on_disk: 6.1e9 }, { path: "C:\\\\Users\\\\lenny\\\\Videos", kind: "dir", size_on_disk: 88e9 }], total: 3 });`,
+  },
+  "引用-很多项": {
+    scan, models, sizes: [[320, 700], [400, 700]],
+    store: kept([{ ...user("这几个哪些能删？"), quotes: { items: ["checkpoints", "Downloads", "Videos", "node_modules", "target"].map((n, i) => ({ scan_id: "s1", path: `${home}\\${n}`, kind: "dir", bytes: (9 - i) * 1e10 })), total: 5 } }, answer(text("先看 `checkpoints`。"))]),
+    act: `sk.fire("quote", { scan_id: "s1", items: Array.from({ length: 7 }, (_, i) => ({ path: "C:\\\\Users\\\\lenny\\\\Projects\\\\run-" + i, kind: "dir", size_on_disk: (9 - i) * 4e9 })), total: 7 }); document.querySelector(".composer .quote .go").click(); document.querySelector(".question .quote .go").click();`,
+  },
+  ...Object.fromEntries(
+    Object.entries(DESIGNS).map(([name, list]) => [
+      `设计-${name}`,
+      { scan, models, sizes: [[320, 1500], [460, 1500], [760, 900]], store: kept([user("看看训练用的盘", { ...scan, folder: home }), ...list.flatMap((c, i) => [answer(call(`d${i}`, "design_chart", { title: c.title })), { ...result(`d${i}`, "design_chart", {}), chart: c }]), answer(text("检查点占得最多。"))]) },
+    ]),
+  ),
+  // DRAWN=<文件>：真测里模型自己设计的图（results/…/结果.json 里的 drawn），{ 名字: [图, …] }
+  ...Object.fromEntries(
+    Object.entries(process.env.DRAWN ? JSON.parse(readFileSync(process.env.DRAWN, "utf8")) : {}).map(([name, list]) => [
+      `真测-${name}`,
+      { scan, models, sizes: [[400, 620]], store: kept([user(name, { ...scan, folder: home }), ...list.flatMap((c, i) => [answer(call(`d${i}`, "design_chart", { title: c.title })), { ...result(`d${i}`, "design_chart", {}), chart: c }]), answer(text("看图。"))]) },
+    ]),
+  ),
   切换视图: { scan, store: kept([user("能清理的在图上是哪几块？"), answer(call("v", "show", { path: home, visual: "flame", highlight: ["a", "b", "c"] })), result("v", "show", { shown: false }, { later: true }), answer(text("最大的三块是 `engine\\target`、`npm-cache` 和 `pip\\cache`。"))]), models },
   宽的一页: { scan, store: kept(charts([["空间都用在哪？", share, "`Projects` 和 `AppData` 合起来过半。"]])()), models, sizes: [[1200, 800]] },
   "图-指着一段": { scan, store: kept(charts([["空间都用在哪？", share, "看图。"]])()), models, hover: ".strip > span:nth-child(3)" },

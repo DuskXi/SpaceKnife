@@ -53,6 +53,26 @@ const TESTS = {
   没有的东西: { zh: ["我的音乐文件夹有多大？"], en: ["How big is my Music folder?"] },
   看不到的东西: { zh: ["C 盘还剩多少空间？"], en: ["How much free space is left on drive C:?"] },
   压缩以后: { summarise: true, zh: ["虚拟机占了多少？", "刚才那个虚拟机在哪个文件夹、多大？"], en: ["How much do the virtual machines take?", "Which folder was that virtual machine in, and how big was it?"] },
+  设计概览: {
+    zh: ["画一张图，让我一眼看出空间都花在哪几类事情上：训练、照片视频、开发、下载，别的算其他。"],
+    en: ["Draw one chart that shows at a glance what my space goes to: training, photos and videos, development, downloads, and the rest."],
+  },
+  设计重复: {
+    zh: ["有没有重复下载的模型文件？"],
+    en: ["Are any model files there twice?"],
+  },
+  设计检查点: {
+    zh: ["训练检查点是哪几个月攒下来的？"],
+    en: ["In which months did the training checkpoints pile up?"],
+  },
+  设计腾出: {
+    zh: ["要是把旧的检查点和各种缓存都清掉，能腾出多少，还剩多少？"],
+    en: ["If I cleared the old checkpoints and all the caches, how much would I get back, and how much would be left?"],
+  },
+  设计不用: {
+    zh: ["pip 的缓存有多大？"],
+    en: ["How large is the pip cache?"],
+  },
 };
 
 // ------------------------------------------------------------------ 自动核对
@@ -129,7 +149,8 @@ async function worker() {
           usage: answers.map((m) => m.usage), costs: answers.map((m) => m.cost?.usd ?? 0), spent: chat.spent?.usd ?? 0, last: i + 1 === t[language].length || !!last.error,
           thoughts: answers.flatMap((m) => m.parts.filter((p) => p.type === "thinking" && p.keep?.signature)).length,
           views: window.shown.slice(views), scans: window.scans - scans, wanted: t.view?.[i] ?? null,
-          charts: now.map((m) => m.chart && `${m.chart.kind}${m.chart.of ? `/${m.chart.of}` : ""}`).filter(Boolean),
+          charts: now.map((m) => m.chart && `${m.chart.kind}${m.chart.of ? `/${m.chart.of}` : ""}${m.chart.panels ? `/${m.chart.panels.map((p) => p.mark).join("+")}` : ""}`).filter(Boolean),
+          drawn: now.map((m) => m.chart).filter(Boolean),
           sizes: unknownSizes(answer, sources), paths: missingPaths(answer), claims: claims(answer), summary: chat.summary?.text,
         });
         if (last.error) break;

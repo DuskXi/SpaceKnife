@@ -8,12 +8,13 @@ import { guess } from "./tokens.js";
 const q = (text) => JSON.stringify(text ?? "");
 const line = (i) => `- ${i.size_on_disk_text}  ${q(i.path ?? i.name)}${i.files != null && i.kind === "dir" ? `  (${i.files} files)` : ""}${i.modified ? `  changed ${String(i.modified).slice(0, 10)}` : ""}`;
 
+/** How many of the attached items are looked up one by one. */
+const QUOTED = 8;
+
 /** The text for the message, within `room` tokens; "" when no scan is open. `seen(name, args, said)`:
  *  hears every answer whole. */
-export async function gather(view, room, { signal, seen } = {}) {
-  if (!view?.scan_id) return "";
-  const scan_id = view.scan_id;
-  const ask = async (name, args) => {
+export async function gather(view, room, { quotes, signal, seen } = {}) {
+  const ask = async (name, args, scan_id = view?.scan_id) => {
     try {
       const said = await sk.tools.call(name, { scan_id, ...args }, { signal });
       seen?.(name, { scan_id, ...args }, said);
@@ -23,13 +24,20 @@ export async function gather(view, room, { signal, seen } = {}) {
       return { error: e.message };
     }
   };
+  const parts = [];
+  // what they put into the question comes first, and is all there is when their place doesn't go along
+  for (const x of (quotes?.items ?? []).slice(0, QUOTED)) {
+    const i = await ask("describe", { path: x.path, top: 5 }, x.scan_id);
+    if (i.error) parts.push(`Attached: ${q(x.path)}: could not be read: ${q(i.error)}`);
+    else parts.push(`Attached: ${q(i.path)}: ${i.size_on_disk_text} on disk, ${i.kind === "dir" ? `${i.files} files, ${i.folders} folders` : "a file"}${i.modified ? `, changed ${String(i.modified).slice(0, 10)}` : ""}${i.about && !i.about.from_extension_pack ? `; what SpaceKnife knows about it: ${JSON.stringify(i.about)}` : ""}${i.largest_files?.length && i.kind === "dir" ? `\nLargest files in it:\n${i.largest_files.map(line).join("\n")}` : ""}`);
+  }
+  if (!view?.scan_id) return cut(parts, room);
   const place = view.selected || view.folder || undefined;
   const [what, inside, clean] = [
     await ask("describe", { path: place, top: 15 }),
     await ask("list_children", { path: place, limit: 40 }),
     await ask("cleanup_candidates", { path: view.folder || undefined, limit: 20 }),
   ];
-  const parts = [];
   if (what.error) parts.push(`The place could not be read: ${q(what.error)}`);
   else {
     parts.push(`${view.selected ? "Selected" : "Folder"}: ${q(what.path)}: ${what.size_on_disk_text} on disk, ${what.kind === "dir" ? `${what.files} files, ${what.folders} folders` : "a file"}`);
@@ -48,7 +56,11 @@ export async function gather(view, room, { signal, seen } = {}) {
   if (claimed.length) {
     parts.push(`Folders an extension pack claims to know. SpaceKnife did not check this, and it may be wrong; say whose claim it is:\n${claimed.map((c) => `- ${c.size_on_disk_text}  ${q(c.path)}  ${q(c.what)} says the extension pack ${q(c.from_extension_pack)}`).join("\n")}`);
   }
-  // whole lines from the end go first when it is too much
+  return cut(parts, room);
+}
+
+/** The parts as one text; whole lines from the end go first when it is too much. */
+function cut(parts, room) {
   let text = parts.join("\n\n");
   let left = 0;
   while (guess(text) > room && text.includes("\n")) {

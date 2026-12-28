@@ -199,8 +199,8 @@ struct Live {
 }
 
 /// The basket and the operations of this backend.
-/// An item's facts: of which state of it (`rev`), in which language.
-type Known = (i64, sk_core::i18n::Language, Option<ItemFacts>);
+/// An item's facts: of which state of it (`rev`, its size and files), in which language.
+type Known = ((i64, i64, i64), sk_core::i18n::Language, Option<ItemFacts>);
 
 pub struct OpsService {
     pub basket: Arc<Basket>,
@@ -369,7 +369,7 @@ impl OpsService {
         kept.retain(|id, _| state.items.iter().any(|i| i.id == *id));
         for i in &mut state.items {
             if let Some((rev, l, f)) = kept.get(&i.id)
-                && (*rev, *l) == (i.rev, lang)
+                && (*rev, *l) == ((i.rev, i.alloc, i.files), lang)
             {
                 i.facts = f.clone();
                 continue;
@@ -377,7 +377,8 @@ impl OpsService {
             let dir = i.kind == BasketItemKind::Dir;
             let scan = server.scans.lookup(&i.scan_id);
             let own = !i.plugin.is_empty();
-            let fresh = self.fresh.lock().get(&i.path).filter(|_| own).cloned();
+            // (once: when the item changes after that, what the scan has is the newer)
+            let fresh = own.then(|| self.fresh.lock().remove(&i.path)).flatten();
             let whole = fresh.or_else(|| {
                 let h = scan.filter(|_| own)?;
                 let node = h.store.read().find_shown(Path::new(&i.path))?;
@@ -395,7 +396,10 @@ impl OpsService {
                     ..ItemFacts::default()
                 })
             });
-            kept.insert(i.id.clone(), (i.rev, lang, facts.clone()));
+            kept.insert(
+                i.id.clone(),
+                ((i.rev, i.alloc, i.files), lang, facts.clone()),
+            );
             i.facts = facts;
         }
     }

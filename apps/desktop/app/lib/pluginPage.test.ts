@@ -186,6 +186,17 @@ describe("the page's channel", () => {
     // a text about one is just a text
     const about = { a: "\\ud83d \\\\ud83d \u{1f600}" };
     expect(said(about)).toEqual(about);
+    // what comes is said to have come, some together: the program sends only so much without that
+    vi.useFakeTimers();
+    const heard: unknown[] = [];
+    (window.__sk as { listen: (f: (m: unknown) => void) => void }).listen((m) => heard.push(m));
+    const come = window.__skReceive as (text: string) => void;
+    come('{"event":"a","n":"1f"}');
+    come('{"event":"b","n":"2f"}');
+    expect(heard).toEqual([{ event: "a" }, { event: "b" }]);
+    const count = sent.length;
+    vi.advanceTimersByTime(60);
+    expect(sent.slice(count).map((t) => JSON.parse(t) as unknown)).toEqual([{ got: ["1f", "2f"] }]);
     post({ a: "x".repeat(1_000_000) });
     const before = sent.length;
     expect(() => post({ a: "好".repeat(400_000) })).toThrow(RangeError);

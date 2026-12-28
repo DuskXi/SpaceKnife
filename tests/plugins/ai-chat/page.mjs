@@ -30,7 +30,7 @@ export async function openPage({ at, tools, scan = null, store = {}, reach = {},
   Object.assign(host.places, places);
   if (keys) host.keys = keys; // 填过的密钥；不写就是 Claude、Gemini 都填过
   const listeners = new Map();
-  const page = { host, window, document: window.document, asked: [], revealed: [], saved: [], toasts: [], context: { language, theme: "light", scan } };
+  const page = { host, window, document: window.document, asked: [], revealed: [], hinted: [], saved: [], toasts: [], context: { language, theme: "light", scan } };
   Object.assign(host.sk, {
     context: async () => structuredClone(page.context),
     on(event, f) {
@@ -42,6 +42,7 @@ export async function openPage({ at, tools, scan = null, store = {}, reach = {},
     secrets: { has: async (id) => (page.keys ?? host.keys).has(id), ask: async (id) => void page.asked.push(id) },
     view: {
       reveal: async (x) => void page.revealed.push(x),
+      hint: async (x) => void page.hinted.push(x), // （提议给插件系统的，还没有做）
     },
     files: { save: async (x) => (page.saved.push(x), true) },
     toast: async (x) => void page.toasts.push(x),

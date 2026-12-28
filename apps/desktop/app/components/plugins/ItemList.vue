@@ -16,8 +16,10 @@ interface Item {
 }
 const props = defineProps<{ items: readonly Item[] }>();
 
-const fine = (i: Item) => !!i.facts?.known && !i.facts.known.keep && !i.facts.known.doubtful;
-const rank = ({ facts: f }: Item): number => (f?.known?.keep ? 0 : !f?.known && f?.personal ? 1 : f?.known?.doubtful ? 2 : 3);
+/** Seen just now, and the rule for it says that it can simply go: nothing the user has to read. */
+const now = Date.now() / 1000;
+const fine = ({ facts: f }: Item) => !!f?.known && !f.known.keep && !f.known.care && !f.known.doubtful && now - f.as_of < 600;
+const rank = ({ facts: f }: Item): number => (f?.known?.keep ? 0 : !f?.known && f?.personal ? 1 : f?.known?.care ? 2 : f?.known?.doubtful ? 3 : f?.known ? 5 : 4);
 const doubtful = computed(() => props.items.filter((i) => !fine(i)).sort((a, b) => rank(a) - rank(b) || b.alloc - a.alloc));
 const groups = computed(() => {
   const by = new Map<string, Item[]>();
@@ -30,6 +32,8 @@ const summary = computed(() => {
   const personal = props.items.filter((i) => i.facts?.personal && !fine(i)).length;
   const out: string[] = [];
   if (keep) out.push(t("其中 {n} 项，SpaceKnife 的规则说不要删。", { n: keep }));
+  const care = props.items.filter((i) => i.facts?.known?.care).length;
+  if (care) out.push(t("其中 {n} 项直接删会丢东西，或者弄坏程序。", { n: care }));
   if (unknown) out.push(t("其中 {n} 项 SpaceKnife 不认得。", { n: unknown }));
   if (personal) out.push(t("有 {n} 项里面文档、图片、视频多。", { n: personal }));
   return out.join(" ");

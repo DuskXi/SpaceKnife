@@ -24,6 +24,7 @@ function mock(scene) {
   window.sk = {
     context: async () => ({ language: scene.language ?? "zh-CN", theme: scene.theme, scan: scene.scan ?? null }),
     on: (e, f) => ((listeners[e] ??= []).push(f), () => {}),
+    fire: (e, d) => (listeners[e] ?? []).forEach((f) => f(d)), // 场景里装作程序发来的
     endpoints: { get: async () => ({ host: "api.anthropic.com", reach: "public" }), ask: async () => {} },
     secrets: { has: async () => true, ask: async () => {} },
     net: { fetch: async () => ({ ok: true, status: 200, headers: new Headers(), body: (async function* () {})(), text: async () => JSON.stringify(scene.models ?? { data: [] }) }) },

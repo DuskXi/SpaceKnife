@@ -1,7 +1,7 @@
 // 真服务测试要扫描的假文件夹：像一个人的磁盘，名字都是编的。文件只占地方、没有内容（NTFS 上把长度设好就占了
-// 簇，不用真的写），一共约 24 GB，测完删掉。
+// 簇，不用真的写），一共约 29 GB，测完删掉。
 //
-// 给人自己扫着玩的小文件版（一共约 24 MB，大小是千分之一，多两个怪名字；文件夹已经在就不动它）：
+// 给人自己扫着玩的小文件版（一共约 29 MB，大小是千分之一，多两个怪名字；文件夹已经在就不动它）：
 //   node tests/plugins/ai-chat/world.mjs <文件夹>
 
 import { closeSync, copyFileSync, existsSync, ftruncateSync, mkdirSync, openSync, utimesSync, writeFileSync } from "node:fs";
@@ -43,6 +43,10 @@ const FILES = [
   ["AppData/Local/npm-cache/_cacache/content-v2/sha512/aa", 730, 60],
   ["AppData/Local/Temp/installer-7f3a.tmp", 450, 200],
   ["VMs/dev-box/dev-box.vhdx", 1900, 45],
+  // 训练留下的：一个月一个检查点，同一个模型下载了两份
+  ...[260, 230, 200, 170, 120, 80, 45, 14].map((days, i) => [`Projects/ml-notes/runs/exp${i < 4 ? 1 : 2}/step-${(i + 1) * 1000}.ckpt`, 180 + 40 * (i % 3), days]),
+  ["Models/llama-8b/model.safetensors", 1500, 210],
+  ["Projects/ml-notes/models/llama-8b/model.safetensors", 1500, 150],
 ];
 
 /** 名字里有改变书写方向的字、看不见的字的。 */

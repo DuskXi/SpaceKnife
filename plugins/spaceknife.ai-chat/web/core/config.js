@@ -22,9 +22,12 @@ export const config = {
     this.learned = (await sk.store.get("learned")) ?? {};
   },
 
-  async set(patch) {
+  /** Hears of settings that could not be stored (main.js): they hold until the panel is closed. */
+  failed: () => undefined,
+
+  async set(patch, failed = this.failed) {
     Object.assign(this.settings, patch);
-    await sk.store.set("settings", this.settings);
+    await sk.store.set("settings", this.settings).catch(failed);
   },
 
   /** The service and model in use: `{ service, model }`, "" where nothing is chosen. */
@@ -42,7 +45,7 @@ export const config = {
 
   async setOptions(by, patch) {
     this.settings.options[this.key(by)] = { ...this.options(by), ...patch };
-    await sk.store.set("settings", this.settings);
+    await sk.store.set("settings", this.settings).catch(this.failed);
   },
 
   /** What was learned about a model; the object itself, to change and then `keepLearned`. */

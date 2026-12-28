@@ -3,7 +3,7 @@
 
 import { chartText } from "./charts.js";
 import { callsOf, textOf } from "./messages.js";
-import { t } from "./i18n.js";
+import { t, size } from "./i18n.js";
 
 const when = (ms) => new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
@@ -11,7 +11,7 @@ export function asText(chat, { results = false } = {}) {
   const out = [chat.title || t("对话"), when(chat.created), ""];
   const calls = new Map();
   for (const m of chat.messages) {
-    if (m.role === "user") out.push(`## ${t("你")}  ${when(m.at)}`, "", m.text, "");
+    if (m.role === "user") out.push(`## ${t("你")}  ${when(m.at)}`, "", m.text, ...(m.quotes?.items ?? []).map((q) => `- ${q.path}${q.bytes != null ? `  ${size(q.bytes)}` : ""}`), "");
     else if (m.role === "assistant") {
       const text = textOf(m);
       for (const c of callsOf(m)) calls.set(c.id, c);

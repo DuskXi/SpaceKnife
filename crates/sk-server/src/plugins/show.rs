@@ -64,17 +64,14 @@ pub async fn show(server: &Arc<Server>, view: &Arc<View>, a: Value) -> CallResul
         );
     }
     let said = &server.plugin_host.said;
-    if let Some(h) = scan.as_ref().filter(|_| !back)
-        && !server.views.has_views(&h.id)
-    {
-        if !said.room(server, &view.plugin) {
-            return error(
-                "BUSY",
-                "too many tabs of this plugin are open: the user has to close one first",
-            );
-        }
-        said.tab(&view.plugin, &h.id);
-        view.toolbox.show(&h.id, true);
+    let new = scan.as_ref().filter(|_| !back);
+    let new = new.filter(|h| !server.views.has_views(&h.id));
+    let new = new.map(|h| h.id.clone());
+    if new.is_some() && !said.room(server, &view.plugin) {
+        return error(
+            "BUSY",
+            "too many tabs of this plugin are open: the user has to close one first",
+        );
     }
 
     let mut e = PluginShow {
@@ -158,6 +155,11 @@ pub async fn show(server: &Arc<Server>, view: &Arc<View>, a: Value) -> CallResul
     if !done.not_now.is_empty() {
         return error(BUSY_NOW, why_not(&done.not_now));
     }
+    // only now: one the window didn't open would stay in memory with nothing to close it by
+    if let Some(id) = new.filter(|id| server.views.has_views(id)) {
+        said.tab(&view.plugin, &id);
+        view.toolbox.show(&id, true);
+    }
     not_done.extend(
         done.not_done
             .iter()
@@ -202,6 +204,7 @@ fn why_not(why: &str) -> &'static str {
         "hidden" => "the plugin's page is hidden",
         "small" => "too small to be seen as a block of its own from here: show its folder instead",
         "comparing" => "the user is comparing two scans in that tab",
+        "ours" => "beside that part of the window only SpaceKnife's own words are shown",
         "nothing" => "nothing was changed by the plugin",
         "not_there" => "that part of the window is not on the screen now",
         _ => "it could not be done",

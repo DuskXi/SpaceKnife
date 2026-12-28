@@ -165,6 +165,10 @@ pub struct ItemKnown {
     pub reason: String,
     /// The rule says not to delete it
     pub keep: bool,
+    /// The rule says to clean it another way, or to look first: deleted as it is, something is lost
+    /// or a program breaks
+    #[serde(default)]
+    pub care: bool,
     /// It goes by the name alone, and what is in it is not what such a folder has
     #[serde(default)]
     pub doubtful: bool,
