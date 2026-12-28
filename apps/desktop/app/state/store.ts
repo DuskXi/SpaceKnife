@@ -116,8 +116,9 @@ export interface Pointed {
   note: string;
 }
 
-/** What is lit lightly: nodes of this numbering, or a class within a node (0: everything). */
-export type Hint = { generation: number; nodes: readonly number[] } | { cls: string; node: number };
+/** What is lit lightly: nodes of this numbering, or a class within a node (0: everything); `color`:
+ * of its bands, `#rrggbb` (the accent without one). */
+export type Hint = ({ generation: number; nodes: readonly number[] } | { cls: string; node: number }) & { color?: string };
 
 export type ConnState = "starting" | "ready" | "lost" | "failed";
 

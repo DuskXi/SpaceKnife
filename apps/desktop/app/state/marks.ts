@@ -13,6 +13,7 @@ import { get, type Hint, patchView, set } from "@/state/store";
  *
  *    lightUp(viewId, { generation, nodes: [12, 40] });   // these folders and files
  *    lightUp(viewId, { cls: "video", node: 0 });         // a class, within a node (0: everywhere)
+ *    lightUp(viewId, { cls: "video", node: 0, color: "#E07A1F" });  // the bands in the row's colour
  *    lightUp(viewId, null);
  */
 export function lightUp(viewId: string, what: Hint | null): void {

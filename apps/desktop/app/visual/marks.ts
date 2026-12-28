@@ -18,6 +18,14 @@ import { type Box, HIT_NONE, HIT_ROOT, type Hit, type PathSink, type Pt, type Vi
 export type NewPath = () => Path2D;
 const path2d: NewPath = () => new Path2D();
 
+/** The colours that go on a block: laid on it, what it comes to with that, the bands of the light
+ *  marks (markPaint.ts). */
+export interface Tint {
+  over: string;
+  both: string;
+  band?: string;
+}
+
 /** Rows to light, and how: the full marks in the plugin's order, or the light ones. */
 export interface MarkPick {
   rows: readonly Hit[];
@@ -66,6 +74,9 @@ export interface MarkSet {
   tints: { color: string; path: Path2D }[];
   /** the blocks once more by the colour that they come to with it: for the seams between them */
   seams: { color: string; path: Path2D }[];
+  /** the light marks' bands, by colour, as the tints; `unit`: with the seams around these. None on
+   * crumbs */
+  bands: { color: string; path: Path2D; unit: boolean }[];
   /** the blocks less their very edge: what the seams stay out of */
   core: Path2D;
   /** how many pieces the light marks fall into, and how many are outlined (0: not counted) */
@@ -79,6 +90,8 @@ export interface MarkSet {
 const EDGE_AREA = 900;
 const FEW = 24;
 const EDGE_SHARE = 1 / 40;
+/** Nor bands on one smaller than this, however many there are: they would only be spots. */
+const BAND_AREA = 1600;
 const BADGE = 18;
 const STEM = 9;
 
@@ -204,9 +217,8 @@ export function groups(rims: readonly (readonly Pt[][])[], reach: number): numbe
 
 // ------------------------------------------------------------------ the marks
 
-/** Everything there is to draw of a pick; `tintOf`: the colour laid on a row, and what the row
- *  comes to with it (markPaint.ts). */
-export function markSet<F extends VisualFrame>(g: VisualGeometry<F>, f: F, pick: MarkPick, dpr: number, tintOf: (hit: Hit) => { over: string; both: string }, newPath: NewPath = path2d): MarkSet {
+/** Everything there is to draw of a pick; `tintOf`: the colours on a row. */
+export function markSet<F extends VisualFrame>(g: VisualGeometry<F>, f: F, pick: MarkPick, dpr: number, tintOf: (hit: Hit) => Tint, newPath: NewPath = path2d): MarkSet {
   const nested = f.layout === "drawlist.v1"; // the treemap draws a folder's blocks inside it
   const T = tokens.treemap.geometry;
   const gap = (f.info.geometry as { gap?: number } | null)?.gap ?? T.gap * dpr;
@@ -221,6 +233,7 @@ export function markSet<F extends VisualFrame>(g: VisualGeometry<F>, f: F, pick:
   const rows: Hit[] = [];
   const units: Hit[] = [];
   const inner: Hit[] = [];
+  const unitOf = new Int32Array(f.count); // the unit a lit row belongs to
   if (pick.rows.includes(HIT_ROOT) && g.bounds(f, HIT_ROOT)) (rows.push(HIT_ROOT), units.push(HIT_ROOT));
   for (let i = 0; i < f.count; i++) {
     const p = f.parent[i]!;
@@ -229,7 +242,8 @@ export function markSet<F extends VisualFrame>(g: VisualGeometry<F>, f: F, pick:
     if (!how[i] && held) how[i] = 2;
     if (!how[i]) continue;
     rows.push(i);
-    if (!nested || !held) units.push(i);
+    if (!nested || !held) unitOf[i] = units.push(i) - 1;
+    else unitOf[i] = unitOf[p]!;
   }
 
   const rims = units.map((r) => {
@@ -245,7 +259,7 @@ export function markSet<F extends VisualFrame>(g: VisualGeometry<F>, f: F, pick:
 
   const [area, core] = [newPath(), newPath()];
   for (const r of units) (lay(r, area), add(r, core, 0.75 * dpr));
-  const set: MarkSet = { light: pick.light, dpr, rows, area, core, edge: area, inner: null, pad: gap / 2 + dpr / 4, tints: [], seams: [], pieces: units.length ? inPiece.size : 0, outlined: units.length ? inPiece.size : 0, marks: [] };
+  const set: MarkSet = { light: pick.light, dpr, rows, area, core, edge: area, inner: null, pad: gap / 2 + dpr / 4, tints: [], seams: [], bands: [], pieces: units.length ? inPiece.size : 0, outlined: units.length ? inPiece.size : 0, marks: [] };
 
   // folders in their order (one lies over the other), then the rest, one path per colour
   const byColor = [new Map<string, Path2D>(), new Map<string, Path2D>()] as const;
@@ -278,6 +292,24 @@ export function markSet<F extends VisualFrame>(g: VisualGeometry<F>, f: F, pick:
     });
     const least = Math.max(EDGE_AREA * dpr * dpr, size.size > FEW ? all * EDGE_SHARE : 0);
     const large = new Set([...size].filter(([, s]) => s >= least).map(([k]) => k));
+    const flat = new Map<string, { color: string; path: Path2D; unit: boolean }>();
+    rows.forEach((r, i) => {
+      const color = colors[i]!.band;
+      const u = r < 0 ? 0 : unitOf[r]!;
+      if (!color || size.get(piece[u]!)! < BAND_AREA * dpr * dpr) return;
+      const unit = units[u] === r;
+      const add_ = unit ? lay : add;
+      if (nested && r >= 0 && f.kind[r] === Kind.FOLDER) {
+        const path = newPath();
+        if (add_(r, path)) set.bands.push({ color, path, unit });
+        return;
+      }
+      const key = `${color} ${unit}`;
+      let of = flat.get(key);
+      if (!of) flat.set(key, (of = { color, path: newPath(), unit }));
+      add_(r, of.path);
+    });
+    set.bands.push(...flat.values());
     if (large.size < size.size) {
       const edge = newPath();
       units.forEach((r, i) => large.has(piece[i]!) && lay(r, edge));

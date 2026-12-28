@@ -114,8 +114,28 @@ describe("light marks", () => {
     expect(s.rows).toEqual([0, 1, 2, 3]); // what lies in a folder is lit with it
     expect(s.tints.map((t) => t.color)).toEqual(["folder", "file"]); // the folder first: its files lie over it
     expect(ops(s.tints[1]!.path).filter((o) => o.op === "closePath")).toHaveLength(3);
+    expect(s.bands).toEqual([]); // no colour for them
     // seams only between what was picked, not between a folder's files
     expect(s.seams.map((t) => t.color)).toEqual(["sum 0", "sum 3"]);
+  });
+});
+
+describe("the bands of the light marks", () => {
+  const banded = (r: number) => ({ over: "a", both: "b", band: r === 0 ? "folder" : "file" });
+  it("lie on a folder and on all that is in it, in the pictures' order", () => {
+    const f = blocks({ geo: [0, 0, 300, 300], kind: Kind.FOLDER }, { geo: [2, 20, 100, 100], parent: 0 }, [400, 0, 50, 50]);
+    const s = set(treemapGeometry, f, [0, 2], true, 1, banded);
+    expect(s.bands.map((b) => [b.color, b.unit])).toEqual([["folder", true], ["file", false], ["file", true]]);
+    expect(set(treemapGeometry, f, [0, 2], false, 1, () => ({ over: "a", both: "b" })).bands).toEqual([]);
+  });
+  it("are left out on crumbs, which only get the colour", () => {
+    const crumbs = Array.from({ length: 30 }, (_, i): [number, number, number, number] => [300 + i * 20, 300, 10, 10]);
+    const s = set(treemapGeometry, blocks([0, 0, 200, 200], ...crumbs), Array.from({ length: 31 }, (_, i) => i), true, 1, banded);
+    expect(s.bands.map((b) => b.color)).toEqual(["folder"]); // (the first block's colour: only it)
+    expect(s.tints.length).toBeGreaterThan(0);
+    // many of a fair size have them, though no outline each
+    const even = Array.from({ length: 60 }, (_, i): [number, number, number, number] => [(i % 10) * 90, Math.floor(i / 10) * 90, 60, 60]);
+    expect(set(treemapGeometry, blocks(...even), even.map((_, i) => i), true, 1, banded)).toMatchObject({ edge: null, bands: [{ color: "folder" }, { color: "file" }] });
   });
 });
 

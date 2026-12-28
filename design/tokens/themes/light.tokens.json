@@ -147,7 +147,7 @@
     },
     "pointed": {
       "veil": { "$value": "#FFFFFF99", "$description": "插件指出几块时其余部分的蒙层：白 60%，洗淡（同类别高亮的做法；压灰的话字和底一起变暗，更难读）" },
-      "veilLight": { "$value": "#FFFFFF5C", "$description": "轻版：白 36%，观感上约等于暗色的 28%" }
+      "veilLight": { "$value": "#FFFFFF85", "$description": "轻的：白 52%，观感上约等于暗色的 40%" }
     },
     "pending": {
       "stripeA": { "$value": "#F3F5F9", "$description": "等待扫描：浅灰宽条纹" },

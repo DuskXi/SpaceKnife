@@ -25,7 +25,7 @@ import { acquireGl, type GlContext } from "@/visual/glContext";
 import { pointerBox, scaled } from "@/visual/hit";
 import { type HostHandle, hosts } from "@/visual/hosts";
 import { hitOfKey, HoverLight, hoverTarget } from "@/visual/hover";
-import { MarkLayers, tintsOf } from "@/visual/markPaint";
+import { bandColor, MarkLayers, tintsOf } from "@/visual/markPaint";
 import { type MarkPick, type MarkSet, markSet } from "@/visual/marks";
 import {
   type Breath,
@@ -203,7 +203,7 @@ function relight<F extends VisualFrame>(g: VisualGeometry<F>, frame: F, fading =
 function remark<F extends VisualFrame>(g: VisualGeometry<F>, f: F): void {
   const { width: w, height: h, dpr: px } = f.info;
   const make = (pick: MarkPick | null): MarkSet | null => {
-    const set = pick && st.settings ? markSet(g, f, pick, px, tintsOf(f, st.settings)) : null;
+    const set = pick && st.settings ? markSet(g, f, pick, px, tintsOf(f, st.settings, pick.light ? bandColor(view.value?.hint?.color) : undefined)) : null;
     return set?.rows.length ? set : null;
   };
   const m = view.value?.marks;

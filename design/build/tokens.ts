@@ -284,9 +284,8 @@ export const tokens = {
       "text": "#9EA4B2"
     },
     "pointed": {
-      "tint": 0.42,
       "veil": "#0607098C",
-      "veilLight": "#06070947"
+      "veilLight": "#06070966"
     },
     "state": {
       "deletedBadgeBg": "#0B0C10B8",
@@ -703,9 +702,8 @@ export const themes: Readonly<Record<ThemeName, Theme>> = {
         "text": "#4A4E59"
       },
       "pointed": {
-        "tint": 0.42,
         "veil": "#FFFFFF99",
-        "veilLight": "#FFFFFF5C"
+        "veilLight": "#FFFFFF85"
       },
       "state": {
         "deletedBadgeBg": "#FFFFFFE0",
@@ -995,7 +993,6 @@ export const cssVar = {
   "treemap.pending.stripeB": "var(--sk-treemap-pending-stripe-b)",
   "treemap.pending.sub": "var(--sk-treemap-pending-sub)",
   "treemap.pending.text": "var(--sk-treemap-pending-text)",
-  "treemap.pointed.tint": "var(--sk-treemap-pointed-tint)",
   "treemap.pointed.veil": "var(--sk-treemap-pointed-veil)",
   "treemap.pointed.veilLight": "var(--sk-treemap-pointed-veil-light)",
   "treemap.state.deletedBadgeBg": "var(--sk-treemap-state-deleted-badge-bg)",
