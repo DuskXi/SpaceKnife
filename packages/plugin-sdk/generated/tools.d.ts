@@ -366,6 +366,7 @@ export interface Item {
   kind: "file" | "dir" | "link" | "other";
   logical_size: number;
   name: string;
+  path: string;
   size_on_disk: number;
   size_on_disk_text: string;
   /** Its file class; only in `largest_files` */
@@ -376,7 +377,6 @@ export interface Item {
   flags?: string[];
   folders?: number;
   modified?: string | null;
-  path?: string;
 }
 
 export interface Match {

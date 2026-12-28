@@ -19,9 +19,11 @@
 
 pub mod headless;
 pub mod mcp;
+pub mod new_plugin;
 pub mod plugin;
 pub mod rich;
 pub mod run;
+pub mod sample;
 pub mod scan;
 pub mod serve;
 
@@ -72,7 +74,7 @@ pub enum Command {
     /// Serve SpaceKnife to an AI assistant (MCP, over stdio): scans, snapshots, what is where and
     /// what can be cleaned up. The assistant starts it; see docs/mcp.md.
     Mcp(mcp::McpArgs),
-    /// Check or pack a plugin (docs/plugins.md); nothing is installed or run.
+    /// Begin, check or pack a plugin (docs/plugins.md); nothing is installed or run.
     #[command(subcommand, arg_required_else_help = true)]
     Plugin(plugin::PluginCommand),
     /// Print the backend and protocol versions.

@@ -1,0 +1,22 @@
+/* The window around the page in the preview. The page itself has only v1.css. */
+body { display: grid; grid-template-rows: auto 1fr; height: 100vh; background: var(--sk-canvas); }
+#bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sk-space-8) var(--sk-space-12); padding: var(--sk-space-8) var(--sk-space-12); background: var(--sk-bg); border-bottom: 1px solid var(--sk-line); }
+#bar select { width: auto; max-width: 300px; }
+#bar .sk-tabs { height: 28px; }
+#commands { display: contents; }
+main { display: grid; grid-template-columns: 1fr 300px; min-height: 0; }
+#place { display: grid; grid-template-rows: auto 1fr; justify-self: center; width: 100%; min-height: 0; background: var(--sk-bg); border-inline: 1px solid var(--sk-line); }
+#place.panel { width: 360px; }
+iframe { grid-row: 2; width: 100%; height: 100%; border: 0; }
+#busy { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: var(--sk-space-4) var(--sk-space-8); padding: var(--sk-space-8) var(--sk-space-12); border-bottom: 1px solid var(--sk-line); }
+#busy[hidden] { display: none; }
+#busy .sk-progress { grid-column: 1 / -1; }
+aside { display: flex; flex-direction: column; gap: var(--sk-space-8); min-height: 0; padding: var(--sk-space-12); background: var(--sk-bg); border-left: 1px solid var(--sk-line); }
+#may { display: grid; gap: var(--sk-space-8); }
+#may label { display: flex; align-items: center; justify-content: space-between; gap: var(--sk-space-8); }
+h2 { margin: var(--sk-space-8) 0 0; font-size: var(--sk-size-label); font-weight: 500; color: var(--sk-text-muted); }
+#log { flex: 1; min-height: 0; margin: 0; padding: 0; overflow: auto; list-style: none; font-size: var(--sk-size-small); }
+#log li { padding: var(--sk-space-4) 0; border-bottom: 1px solid var(--sk-line); overflow-wrap: anywhere; }
+#log b { font-weight: 500; }
+#log .wrong { color: var(--sk-danger); }
+@media (max-width: 760px) { main { grid-template-columns: 1fr; } aside { display: none; } }

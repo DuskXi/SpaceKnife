@@ -1,5 +1,5 @@
 //! `plugin`: for those who write plugins (docs/plugins.md): `check` says what is wrong with one,
-//! `pack` makes its `.skplugin`. Neither installs nor runs anything.
+//! `pack` makes its `.skplugin`, `new` writes one to begin with. None installs or runs anything.
 
 use std::path::{Path, PathBuf};
 
@@ -8,10 +8,20 @@ use sk_core::plugins::manifest::{Host, Manifest};
 use sk_core::plugins::{self, NoCode, Plugins, explain};
 use sk_core::tr;
 
+use super::new_plugin::{Template, new_plugin};
 use super::{eprint_line, print_line};
 
 #[derive(Debug, Subcommand)]
 pub enum PluginCommand {
+    /// Write a new plugin into a new folder: TypeScript, with Vue, React or nothing.
+    New {
+        path: PathBuf,
+        #[arg(long, short, value_enum, default_value = "vue")]
+        template: Template,
+        /// `yourname.plugin-name`; made of the folder's name when left out.
+        #[arg(long)]
+        id: Option<String>,
+    },
     /// Check a plugin (a folder or a .skplugin file): its manifest, files and content.
     Check { path: PathBuf },
     /// Check a plugin's folder and pack it as <id>-<version>.skplugin.
@@ -24,11 +34,27 @@ pub enum PluginCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Write two snapshots of a made-up disk, for a plugin's preview, into a data folder of its own.
+    #[command(hide = true)]
+    Sample { home: PathBuf },
 }
 
 pub fn plugin(cmd: PluginCommand) -> i32 {
     super::apply_language();
     match cmd {
+        PluginCommand::New { path, template, id } => new_plugin(&path, id.as_deref(), template),
+        PluginCommand::Sample { home } => match super::sample::write(&home) {
+            Ok(paths) => {
+                for p in paths {
+                    print_line(&p.display().to_string());
+                }
+                0
+            }
+            Err(e) => {
+                eprint_line(&format!("✗ {e}"));
+                1
+            }
+        },
         PluginCommand::Check { path } => check(&path, false).map_or(1, |_| 0),
         PluginCommand::Pack { path, out, json } => pack(&path, out, json),
     }

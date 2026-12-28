@@ -196,12 +196,12 @@ answer! {
     /// A file or folder.
     Item {
         name: String,
+        path: String,
         kind: NodeKindName,
         size_on_disk: i64,
         size_on_disk_text: String,
         logical_size: i64,
     } + {
-        path: String,
         /// Of a folder: everything in it, at any depth
         files: i64,
         folders: i64,

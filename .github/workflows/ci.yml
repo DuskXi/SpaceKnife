@@ -179,6 +179,13 @@ jobs:
           node tools/gen_pinyin.mjs --check
           node tools/i18n_check.mjs --area core
 
+      # what `plugin new` writes: installed, tested, built and packed as its author would
+      - name: The templates for plugins
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --locked -q -p sk-server --bin spaceknife-cli
+          node packages/check.mjs target/debug/spaceknife-cli "$RUNNER_TEMP"
+
   # Moving to the trash and deleting permanently on every file system people keep files on
   # (docs/manage.md §2.3.2 「各文件系统」): sk-core's ops tests (ops_trash, ops_basket, ops_case_twins,
   # ops_paths, ops_locks, ops_fs) and ops_bench (delete, then trash) with the temporary folder on a
