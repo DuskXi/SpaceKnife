@@ -7,7 +7,8 @@
 //! requests are. **No tool deletes anything**: the most one does is put items into the Delete
 //! basket; executing it stays in the user's hands, in the app.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -41,6 +42,9 @@ pub enum Mode {
 const SCAN_WAIT_DEFAULT: u32 = 45;
 /// The longest it waits, seconds: a call through a server needs at least that long.
 pub const SCAN_WAIT_MAX: u32 = 3600;
+/// With the answer of a scan that isn't over.
+pub const STILL_SCANNING: &str = "Still scanning: ask scan_status with this scan_id (scanning the \
+    same paths again waits for this scan too).";
 /// Rows a listing returns by default, and at most.
 const ROWS_DEFAULT: u32 = 50;
 const ROWS_MAX: u32 = 500;
@@ -130,6 +134,15 @@ impl Drop for Fresh {
     }
 }
 
+/// A scan that a caller opened; the rest is about a plugin's (`plugins::scans`).
+#[derive(Clone, Copy, Default)]
+struct Opened {
+    /// it is shown in the window
+    tab: bool,
+    /// the user knows how much is read, or it needn't be asked
+    allowed: bool,
+}
+
 /// The tools, for one caller: what it opened is its own to close.
 #[derive(Clone)]
 pub struct Toolbox {
@@ -141,7 +154,7 @@ struct Inner {
     client: ClientInfo,
     mode: Mode,
     /// scans this caller opened (in the app, the only ones it may close)
-    opened: Mutex<HashSet<String>>,
+    opened: Mutex<HashMap<String, Opened>>,
     /// places for the scans a plugin has open or is opening
     places: Arc<tokio::sync::Semaphore>,
     /// its page is gone: what still opens is closed at once
@@ -164,7 +177,7 @@ impl Toolbox {
                 server,
                 client,
                 mode,
-                opened: Mutex::new(HashSet::new()),
+                opened: Mutex::default(),
                 places: Arc::new(tokio::sync::Semaphore::new(PLUGIN_SCANS)),
                 gone: false.into(),
                 calls: Mutex::new(HashSet::new()),
@@ -293,7 +306,7 @@ impl Toolbox {
 
     /// Gives back the places of scans that the program closed itself, to make room for others.
     fn settle(&self) {
-        let known: Vec<String> = self.inner.opened.lock().iter().cloned().collect();
+        let known: Vec<String> = self.inner.opened.lock().keys().cloned().collect();
         for id in known {
             if self.inner.server.scans.lookup(&id).is_none() {
                 self.closed(&id);
@@ -303,16 +316,61 @@ impl Toolbox {
 
     /// A scan of this caller's is closed.
     fn closed(&self, id: &str) {
-        if self.inner.opened.lock().remove(id) && self.is_plugin() {
+        if self.inner.opened.lock().remove(id).is_some() && self.is_plugin() {
             self.inner.places.add_permits(1);
         }
     }
 
+    /// One of its scans gets a tab in the window; false: it isn't one of its (any more).
+    pub fn show(&self, id: &str, allowed: bool) -> bool {
+        let mut opened = self.inner.opened.lock();
+        let Some(o) = opened.get_mut(id) else {
+            return false;
+        };
+        *o = Opened { tab: true, allowed };
+        true
+    }
+
+    /// The user has seen it: it is theirs, to keep and to close, and takes no place of the caller's.
+    pub fn taken(&self, id: &str) {
+        self.closed(id);
+    }
+
+    /// Closes one of its scans, with the tab that nobody has looked at.
+    pub async fn drop_scan(&self, id: &str) {
+        let tab = self.inner.opened.lock().get(id).is_some_and(|o| o.tab);
+        let session = Arc::new(Session::internal(self.inner.client.clone()));
+        if let Err(e) = self
+            .call(&session, "scan.close", json!({ "scan_id": id }))
+            .await
+        {
+            tracing::debug!("{}: scan {id}: {}", self.inner.client.name, e.message);
+        }
+        self.closed(id);
+        if let Some(plugin) = self.plugin().filter(|_| tab) {
+            crate::plugins::scans::untab(&self.inner.server, plugin, id);
+        }
+    }
+
     /// Closes the scans its calls opened, and those that are still opening (a plugin's, when its
-    /// page goes: nobody else shows them).
+    /// page goes). What the user sees in a tab stays, unless it is still reading and nobody was
+    /// asked how much.
     pub fn close_scans(&self) {
         self.inner.gone.store(true, Ordering::SeqCst);
-        let scans: Vec<String> = self.inner.opened.lock().iter().cloned().collect();
+        let mut scans = Vec::new();
+        self.inner.opened.lock().retain(|id, o| {
+            let running = self
+                .inner
+                .server
+                .scans
+                .lookup(id)
+                .is_some_and(|h| h.running());
+            let stays = o.tab && (o.allowed || !running);
+            if !stays {
+                scans.push(id.clone());
+            }
+            !stays
+        });
         for id in scans {
             self.close_scan(id);
         }
@@ -320,14 +378,11 @@ impl Toolbox {
 
     fn close_scan(&self, id: String) {
         let me = self.clone();
-        self.inner.server.rt.clone().spawn(async move {
-            let session = Arc::new(Session::internal(me.inner.client.clone()));
-            let p = json!({ "scan_id": id });
-            if let Err(e) = me.call(&session, "scan.close", p).await {
-                tracing::debug!("{}: scan {id}: {}", me.inner.client.name, e.message);
-            }
-            me.closed(&id);
-        });
+        self.inner
+            .server
+            .rt
+            .clone()
+            .spawn(async move { me.drop_scan(&id).await });
     }
 }
 
@@ -787,7 +842,7 @@ fn join(parent: &str, name: &str) -> String {
 }
 
 /// A path as given, made plain: Windows' `\\?\C:\…` is `C:\…`.
-fn plain_path(p: &str) -> String {
+pub fn plain_path(p: &str) -> String {
     let p = p.trim();
     if cfg!(windows)
         && let Some(rest) = p.strip_prefix(r"\\?\").or_else(|| p.strip_prefix("//?/"))
@@ -816,6 +871,73 @@ fn local_path(p: &str) -> RpcResult<String> {
         )));
     }
     Ok(p)
+}
+
+/// Where a path leads, its links followed. On Windows one that ends on another computer is refused
+/// without going there: only looking signs in to it with the user's account.
+pub fn real_path(path: &str) -> RpcResult<PathBuf> {
+    let given = Path::new(path);
+    #[cfg(windows)]
+    {
+        let (mut at, mut links) = (given.to_path_buf(), 0);
+        'again: loop {
+            let parts: Vec<PathBuf> = at.ancestors().map(Path::to_path_buf).collect();
+            for part in parts.into_iter().rev() {
+                let link = std::fs::symlink_metadata(&part).is_ok_and(|m| m.is_symlink());
+                let Some(to) = link.then(|| std::fs::read_link(&part).ok()).flatten() else {
+                    continue;
+                };
+                let to = to.to_string_lossy().replace('/', "\\");
+                links += 1;
+                if links > 40 {
+                    return Err(RpcError::invalid_params(format!(
+                        "{path} leads in a circle"
+                    )));
+                }
+                let to = plain_path(&to);
+                if to.starts_with(r"\\?\Volume{") {
+                    continue; // a drive that is mounted in a folder
+                }
+                local_path(&to).map_err(|_| {
+                    RpcError::invalid_params(format!(
+                        "{path} leads to a network path: SpaceKnife does not open those for an \
+                         assistant (Windows would sign in to that computer with the user's account)"
+                    ))
+                })?;
+                let rest = at
+                    .strip_prefix(&part)
+                    .unwrap_or(Path::new(""))
+                    .to_path_buf();
+                at = part.parent().unwrap_or(&part).join(&to).join(rest);
+                continue 'again;
+            }
+            break;
+        }
+    }
+    let Ok(real) = std::fs::canonicalize(given) else {
+        return Ok(given.to_path_buf()); // the scan says what is wrong with it
+    };
+    let text = plain_path(&real.to_string_lossy());
+    // (the drive letter of a network share, and a drive without a letter, are known by that)
+    if cfg!(windows) && text.as_bytes().get(1) != Some(&b':') {
+        return Ok(given.to_path_buf());
+    }
+    Ok(PathBuf::from(text))
+}
+
+fn local_paths(paths: &[String]) -> RpcResult<Vec<String>> {
+    paths.iter().map(|p| local_path(p)).collect()
+}
+
+/// What the tool `scan` is asked to read, and how long its caller waits.
+pub fn scan_places(args: &Value) -> RpcResult<(Vec<String>, Duration)> {
+    let a: ScanArgs = parse(args.clone())?;
+    if a.paths.is_empty() {
+        return Err(RpcError::invalid_params("give at least one path to scan"));
+    }
+    let wait = a.wait_seconds.unwrap_or(SCAN_WAIT_DEFAULT);
+    let wait = Duration::from_secs(wait.min(SCAN_WAIT_MAX).into());
+    Ok((local_paths(&a.paths)?, wait))
 }
 
 /// Two paths of the same folder, as the system compares them (roughly: case on Windows only).
@@ -996,7 +1118,7 @@ impl Tools {
         let task = tokio::spawn(async move {
             let st = me.call(&session, method, params).await?;
             let id = st["scan_id"].as_str().unwrap_or_default().to_owned();
-            me.inner.opened.lock().insert(id.clone());
+            me.inner.opened.lock().insert(id.clone(), Opened::default());
             if let Some(p) = place {
                 p.forget(); // until `closed`
             }
@@ -1018,11 +1140,10 @@ impl Tools {
         if a.paths.is_empty() {
             return Err(RpcError::invalid_params("give at least one path to scan"));
         }
-        let paths = a
-            .paths
-            .iter()
-            .map(|p| local_path(p))
-            .collect::<RpcResult<Vec<String>>>()?;
+        let paths = local_paths(&a.paths)?;
+        let all = paths.clone();
+        let look = move || all.iter().try_for_each(|p| real_path(p).map(|_| ()));
+        crate::compute::blocking(look).await??;
         let mut notes: Vec<&str> = Vec::new();
         // the quick scan only where it asks nothing: an assistant never brings up the
         // administrator prompt (again and again, until the user gives in)
@@ -1083,10 +1204,7 @@ impl Tools {
         }
         let mut out = scan_json(&st);
         if st["state"] == "scanning" || st["state"] == "queued" {
-            notes.push(
-                "Still scanning: ask scan_status with this scan_id (scanning the same paths again \
-                 waits for this scan too).",
-            );
+            notes.push(STILL_SCANNING);
         }
         if !notes.is_empty() {
             out["note"] = json!(notes.join(" "));
@@ -1439,11 +1557,16 @@ impl Tools {
     }
 
     async fn close_scan(&self, a: ScanIdArgs) -> RpcResult<Value> {
-        let mine = self.toolbox.inner.opened.lock().contains(&a.scan_id);
+        let mine = self.toolbox.inner.opened.lock().contains_key(&a.scan_id);
         if self.toolbox.inner.mode == Mode::App && !mine {
             return Err(RpcError::invalid_params(
-                "this scan was opened in the app: only the user closes it",
+                "this scan was opened in the app, or the user has it open there now: only they \
+                 close it",
             ));
+        }
+        if self.toolbox.is_plugin() {
+            self.toolbox.drop_scan(&a.scan_id).await;
+            return Ok(json!({"closed": a.scan_id}));
         }
         if self.server().scans.lookup(&a.scan_id).is_some() {
             self.call("scan.close", json!({"scan_id": a.scan_id}))

@@ -616,6 +616,14 @@ str_enum! {
         Fill = "fill",
         /// let the user type the passphrase their keys are encrypted with (`plugin.unlock`)
         Unlock = "unlock",
+        /// it wants to scan something large: `scan` says what, plugin.answer whether it may
+        Scan = "scan",
+        /// question number `request` is not to be answered any more
+        Gone = "gone",
+        /// it scans `scan_id`: that gets a tab, and with `front` the user goes there
+        Tab = "tab",
+        /// the scan `scan_id`, which nobody looked at, is closed: its tab goes
+        Untab = "untab",
     }
 }
 
@@ -633,6 +641,70 @@ pub struct PluginAskEvent {
     pub scan_id: String,
     #[serde(default)]
     pub path: String,
+    #[serde(default)]
+    pub scan: Option<PluginScanAsk>,
+    #[serde(default)]
+    pub front: bool,
+}
+
+str_enum! {
+    /// What a place to scan is, when that alone makes it a large one.
+    pub enum PluginScanPlaceKind {
+        /// a whole drive
+        Volume = "volume",
+        /// a whole drive that can be taken out
+        Removable = "removable",
+        /// on another computer
+        Network = "network",
+        /// the user's folder, or one around it
+        Home = "home",
+        Folder = "folder",
+    }
+}
+
+/// A scan that a plugin wants, for the question to the user (docs/plugins.md, section 5.1): all of
+/// it is found out by the program, none said by the plugin.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginScanAsk {
+    pub places: Vec<PluginScanPlace>,
+    /// It was begun, as nothing was known of its size, and stands still now: the items so far
+    pub items: Option<i64>,
+    /// Those of all the plugin's scans that the user wasn't asked about
+    pub together: i64,
+    /// The user said no to one a moment ago: no dialog, a line in the plugin's panel
+    pub quiet: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginScanPlace {
+    /// What nobody sees in it is written out
+    pub path: String,
+    pub kind: PluginScanPlaceKind,
+    /// Of a whole drive: its name and sizes
+    pub label: String,
+    pub total: Option<i64>,
+    pub used: Option<i64>,
+    /// The newest complete scan of it that was kept
+    pub last: Option<PluginScanLast>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginScanLast {
+    /// Unix seconds
+    pub at: i64,
+    pub items: i64,
+    pub bytes: i64,
+    pub seconds: f64,
+}
+
+/// What the user said to a scan.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginScanAnswer {
+    pub allow: bool,
+    /// This plugin needn't ask about these places again while the program runs
+    #[serde(default)]
+    pub remember: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -643,6 +715,9 @@ pub struct PluginAnswerParams {
     /// Where the user wants the file; None: nowhere
     #[serde(default)]
     pub path: Option<String>,
+    /// To a question about a scan
+    #[serde(default)]
+    pub scan: Option<PluginScanAnswer>,
 }
 
 impl Validate for PluginAnswerParams {
@@ -662,6 +737,9 @@ pub struct PluginContextParams {
     /// The view the user looks at; None: none (settings, the start page)
     #[serde(default)]
     pub view_id: Option<String>,
+    /// They did something in it themselves: a scan that a plugin opened is theirs from then on
+    #[serde(default)]
+    pub touched: bool,
 }
 
 impl Validate for PluginContextParams {

@@ -21,7 +21,7 @@ use sk_protocol::plugins::{PluginAskEvent, PluginAskWhat};
 use tokio::sync::{mpsc, oneshot};
 
 use super::net::{self, Counts, Part, Target};
-use super::{NetLine, View};
+use super::{Answer, NetLine, View};
 use crate::app::Server;
 use crate::rpc::RpcError;
 use crate::tools::{Need, need_of};
@@ -42,7 +42,7 @@ const FILL_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 /// How long a request waits for the user to type the passphrase.
 const PASSPHRASE: std::time::Duration = std::time::Duration::from_secs(600);
 /// How long the user may take in a file dialog.
-const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(600);
+pub const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// Why a call failed, as the page gets it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,7 +125,7 @@ pub async fn call(
     let answer = match name {
         "context" => Ok(context(server, view, &p)),
         "tools.list" => Ok(tools(view, &p)),
-        "tools.call" => tool(view, &p, a, &hide).await,
+        "tools.call" => tool(server, view, &p, a, &hide).await,
         "view.reveal" => reveal(server, view, a, &hide).await,
         "net.fetch" => fetch(server, view, &p, id, a).await,
         "net.part" => {
@@ -204,12 +204,8 @@ pub async fn call(
         "toast" => {
             let a: TextArg = args(a)?;
             view.not_again(&view.toast, TOAST_EVERY)?;
-            let text: String = a
-                .text
-                .chars()
-                .filter(|c| !c.is_control())
-                .take(200)
-                .collect();
+            let text: String = a.text.chars().take(200).collect();
+            let text = sk_core::plugins::manifest::visible(&text);
             ask(server, view, PluginAskWhat::Toast, |e| e.name = text);
             Ok(Value::Null)
         }
@@ -304,7 +300,13 @@ struct ToolArgs {
     args: Value,
 }
 
-async fn tool(view: &View, p: &Installed, a: Value, home: &Home) -> CallResult {
+async fn tool(
+    server: &Arc<Server>,
+    view: &Arc<View>,
+    p: &Installed,
+    a: Value,
+    home: &Home,
+) -> CallResult {
     let mut a: ToolArgs = args(a)?;
     // checked in `call` already when it is one a plugin may use
     if need_of(&a.name).is_none() || !view.toolbox.has(&a.name) {
@@ -315,11 +317,15 @@ async fn tool(view: &View, p: &Installed, a: Value, home: &Home) -> CallResult {
     }
     home.expand(&mut a.args);
     let compared = a.name == "compare_folders";
-    let mut out = view
-        .toolbox
-        .run(a.name, a.args)
-        .await
-        .map_err(|e| home.hide_error(e))?;
+    let of = a.args["scan_id"].as_str().unwrap_or("");
+    let out = if a.name == "scan" {
+        super::scans::scan(server, view, p, a.args).await
+    } else if view.verdict(of) == Some(super::scans::Verdict::No) {
+        super::scans::declined(p, "this")
+    } else {
+        view.toolbox.run(a.name, a.args).await.map_err(Into::into)
+    };
+    let mut out = out.map_err(|e| home.hide_error(e))?;
     if !allows(p, Permission::ScanRead)
         && let Some(o) = out.as_object_mut()
     {
@@ -419,8 +425,8 @@ impl Home {
     }
 
     /// Why a tool failed often names the path, as it was understood.
-    fn hide_error(&self, e: RpcError) -> CallError {
-        let mut e = CallError::from(e);
+    fn hide_error(&self, e: impl Into<CallError>) -> CallError {
+        let mut e = e.into();
         if let Some(new) = self.0.as_ref().and_then(|home| hide_in(&e.message, home)) {
             e.message = new;
         }
@@ -488,7 +494,7 @@ fn hide_in(text: &str, home: &str) -> Option<String> {
 // ------------------------------------------------------------------ what the window does for it
 
 /// Tells the interface what a plugin asks of it; the number of the question.
-fn ask(
+pub fn ask(
     server: &Server,
     view: &View,
     what: PluginAskWhat,
@@ -503,6 +509,8 @@ fn ask(
         name: String::new(),
         scan_id: String::new(),
         path: String::new(),
+        scan: None,
+        front: false,
     };
     fill(&mut e);
     server.broadcast::<PluginAsk>(&e, None);
@@ -591,7 +599,7 @@ async fn save(server: &Arc<Server>, view: &Arc<View>, a: Value) -> CallResult {
     };
     let chosen = tokio::time::timeout(ANSWER_WAIT, rx).await;
     view.answers.lock().remove(&request);
-    let Ok(Ok(Some(path))) = chosen else {
+    let Ok(Ok(Answer::Path(Some(path)))) = chosen else {
         return Ok(json!({ "saved": false }));
     };
     if !pack_may_write(&path) {
