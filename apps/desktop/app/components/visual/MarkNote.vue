@@ -39,7 +39,7 @@ const card = ref<HTMLElement | null>(null);
 const place = shallowRef<NotePlace | null>(null);
 const plugin = useApp((s) => s.plugin);
 const icon = computed(() => (plugin.value?.id === props.about.said.by.id ? plugin.value.icon : ""));
-const panel = computed(() => !!plugin.value && !plugin.value.hidden);
+const panel = computed(() => plugin.value?.at === "panel" && !plugin.value.hidden);
 
 // ------------------------------------------------------------------ which number is what
 // the program's own names of them, not what the plugin wrote; a single block has its name on it,

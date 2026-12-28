@@ -13,6 +13,7 @@ import PluginPanel from "@/components/plugins/PluginPanel.vue";
 import PluginPointer from "@/components/plugins/PluginPointer.vue";
 import PluginScanDialog from "@/components/plugins/PluginScanDialog.vue";
 import PluginStageDialog from "@/components/plugins/PluginStageDialog.vue";
+import PluginSwitchDialog from "@/components/plugins/PluginSwitchDialog.vue";
 import BrowserLayer from "@/components/shell/BrowserLayer.vue";
 import ContextMenu from "@/components/shell/ContextMenu.vue";
 import ExportDialog from "@/components/shell/ExportDialog.vue";
@@ -63,7 +64,8 @@ onScopeDispose(() => {
       <SettingsPage v-else-if="tab.kind === 'settings'" />
       <HelpPage v-else-if="tab.kind === 'help'" />
       <MachinePage v-else-if="tab.kind === 'machine'" />
-      <StartPage v-else :tab="tab" />
+      <!-- (a plugin's tab: its panel, below, has all of the place) -->
+      <StartPage v-else-if="tab.kind === 'start'" :tab="tab" />
       <PluginPanel v-if="plugin" />
     </div>
     <LogPanel />
@@ -82,6 +84,7 @@ onScopeDispose(() => {
   <PluginPointer />
   <PluginScanDialog />
   <PluginStageDialog />
+  <PluginSwitchDialog />
   <UpdatePrompt />
   <BrowserLayer />
 </template>

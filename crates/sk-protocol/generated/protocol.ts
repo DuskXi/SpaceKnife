@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "1b61de602a4dd9c9";
+export const SCHEMA_HASH = "183383867f6a8a9d";
 
 export interface AgeCond {
   end: number;
@@ -1520,6 +1520,8 @@ export interface PluginInfo {
   /** The user is asked before it puts something into the Delete basket */
   ask_basket: boolean;
   author: string;
+  /** Its page is doing something now: to open another plugin ends that */
+  busy: boolean;
   bytes: number;
   /** `state` changed: which files, as far as that is known */
   changed_files: PluginChangedFile[];
@@ -1544,7 +1546,11 @@ export interface PluginInfo {
   /** The plugin's own words, in the interface language where it has them */
   name: string;
   notices: PluginNotice[];
+  /** Where its page can be, the first unless the user chose another */
+  opens: ("panel" | "tab")[];
   permissions: PluginPermission[];
+  /** Where else it is offered */
+  places: PluginPlace[];
   /** The version `plugin.rollback` goes back to; "" for none */
   previous: string;
   /** The same of the version `plugin.rollback` goes back to */
@@ -1693,6 +1699,11 @@ export interface PluginOffer {
   version: string;
 }
 
+/** The plugins' ids in the order the user wants them, everywhere they are listed. */
+export interface PluginOrderParams {
+  ids: string[];
+}
+
 export interface PluginPermission {
   allowed: boolean;
   /** `scan.read`, `net` … */
@@ -1713,6 +1724,24 @@ export interface PluginPermissionParams {
   id: string;
   /** `scan.read`, `net` … */
   permission: string;
+}
+
+export interface PluginPlace {
+  /** The command that is run there; "": it is just opened */
+  command: string;
+  /** The installed one is not offered there */
+  new: boolean;
+  place: "title" | "start" | "scan-done" | "details";
+  /** The user wants to see it there */
+  shown: boolean;
+  /** Its title */
+  title: string;
+}
+
+export interface PluginPlaceParams {
+  id: string;
+  place: "title" | "start" | "scan-done" | "details";
+  shown: boolean;
 }
 
 /** A plugin that was looked at; `plugin.install` installs exactly this. */
@@ -1736,8 +1765,11 @@ export interface PluginReplaces {
   changes: PluginChange[];
   /** It was uninstalled before; only its data is still there */
   left: boolean;
+  same_files: boolean;
   /** The same source: its data and keys go on */
   same_source: boolean;
+  /** The same version as the installed one; and the same files */
+  same_version: boolean;
   source: PluginSource;
   version: string;
 }
@@ -1797,6 +1829,10 @@ export interface PluginScanPlace {
   last: PluginScanLast | null;
   /** Where it really is, links followed; what nobody sees in it is written out */
   path: string;
+  /** Where the drive's data is, when it isn't on this computer (as VolumeInfo has it) */
+  place: "local" | "lan" | "network" | "cloud" | "host" | "other";
+  server: string;
+  service: string;
   total: number | null;
   used: number | null;
 }
@@ -2940,8 +2976,12 @@ export interface Methods {
   "plugin.list": { params: Empty; result: PluginList };
   /** What a plugin's page printed, the last lines. */
   "plugin.log": { params: PluginIdParams; result: PluginLog };
+  /** Put the plugins in another order. */
+  "plugin.order": { params: PluginOrderParams; result: PluginList };
   /** Allow or refuse a permission the plugin asks for. */
   "plugin.permission": { params: PluginPermissionParams; result: PluginList };
+  /** Show a plugin in one of the places it is offered in, or don't. */
+  "plugin.place": { params: PluginPlaceParams; result: PluginList };
   /** The last requests sent for a plugin. */
   "plugin.requests": { params: PluginIdParams; result: PluginRequests };
   /** Go back to the version before the installed one, with its settings and data of then. */

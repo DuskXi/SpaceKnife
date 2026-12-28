@@ -24,7 +24,7 @@ const hex = (id: string) => classHex(vocab.value, id);
       <span class="mono">{{ fmtSize(node.alloc) }}</span>
     </span>
     <span class="top-sub mono">
-      <span>{{ rel }}</span>
+      <span><bdi dir="ltr">{{ rel }}</bdi></span>
       <span>{{ fmtPct(node.alloc, whole) }}</span>
     </span>
     <span class="top-bar">

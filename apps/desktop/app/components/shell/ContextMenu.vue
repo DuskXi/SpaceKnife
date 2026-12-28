@@ -9,6 +9,7 @@ import Kbd from "@/components/ui/Kbd.vue";
 import { classHexNow } from "@/lib/classes";
 import { fmtInt, fmtSize } from "@/lib/format";
 import { inBrowser } from "@/lib/host";
+import { roomRight } from "@/lib/floats";
 import { t } from "@/lib/i18n";
 import type { IconName } from "@/lib/icons";
 import { folderOf, handOff, handable, notOpenable, revealLabel, textNamesIt } from "@/lib/reveal";
@@ -63,7 +64,7 @@ async function askPlugin(viewId: string, key: number, plugin: string, command: s
 }
 
 const menu = useApp((s) => s.menu);
-const pluginCommands = useApp((s) => s.pluginCommands);
+const pluginOffers = useApp((s) => s.pluginOffers);
 const view = useApp((s) => (s.menu ? s.views[s.menu.viewId] : undefined));
 const vocab = useApp((s) => s.vocab);
 const settings = useApp((s) => s.settings); // tag display names (W7 标签)
@@ -78,6 +79,9 @@ const forms = shallowRef<PathForms | null>(null);
 const folderForms = shallowRef<PathForms | null>(null);
 const active = ref(0);
 const sub = ref<Sub | null>(null);
+/** the submenus open to the left: there is no room at the right */
+const flip = ref(false);
+const SUB_WIDE = 314; // .cm-submenu.wide and its gap
 const choice = ref<string | null | undefined>(undefined); // the folder's class choice, once read
 const subActive = ref(0);
 
@@ -136,7 +140,10 @@ watch(
     const a = m.avoid;
     let left = a ? a.x + a.w + 8 : m.x;
     let top = m.y;
-    if (left + w > window.innerWidth - 4) left = a ? Math.max(4, a.x - w - 8) : Math.max(4, m.x - w);
+    // (not over a plugin's page beside the picture: that would be hidden meanwhile)
+    const right = roomRight();
+    if (left + w > right - 4) left = a && a.x - w - 8 >= 4 ? a.x - w - 8 : a ? Math.max(4, right - w - 4) : Math.max(4, m.x - w);
+    flip.value = left + w + SUB_WIDE > right;
     if (top + h > window.innerHeight - 4) top = Math.max(4, window.innerHeight - h - 4);
     pos.value = { left, top };
     el.focus({ preventScroll: true }); // arrows and Enter work at once (UI-W5-02/22)
@@ -216,10 +223,10 @@ const items = computed<Item[]>(() => {
       run: () => void (group.value ? basketAddBlock(m.scanId, m.viewId, m.key, m.generation) : n != null && basketAdd(m.scanId, n, m.generation)),
     },
     // the commands of the plugins that are on, for something selected: each says whose it is
-    ...pluginCommands.value.flatMap((p) =>
+    ...pluginOffers.value.flatMap((p) =>
       p.commands
         .filter((c) => c.when === "selection")
-        .map((c): Item => ({ id: `plugin:${p.id}/${c.id}`, icon: "plugin", label: t("{command}（插件「{name}」）", { command: c.title, name: p.name }), run: () => void askPlugin(m.viewId, m.key, p.id, c.id) })),
+        .map((c): Item => ({ id: `plugin:${p.id}/${c.id}`, icon: "plugin", label: t("插件「{name}」：{command}", { command: c.title, name: p.name }), run: () => void askPlugin(m.viewId, m.key, p.id, c.id) })),
     ),
     { id: "system", icon: "more", label: t("系统菜单…"), disabled: t("系统原生右键菜单还没有接入（见 TODO）") },
   ];
@@ -364,7 +371,7 @@ function onKey(e: KeyboardEvent): void {
         <Icon v-if="it.sub" name="chevronRight" :size="14" />
         <Kbd v-else-if="it.keys">{{ it.keys }}</Kbd>
       </button>
-      <div v-if="sub && it.sub === sub" :class="['cm-submenu', { wide: sub === 'copy' }]" role="menu" :aria-label="it.label">
+      <div v-if="sub && it.sub === sub" :class="['cm-submenu', { wide: sub === 'copy', flip }]" role="menu" :aria-label="it.label">
         <template v-if="sub === 'classify'">
           <button
             v-for="(c, j) in choices"

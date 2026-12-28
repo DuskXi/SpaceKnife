@@ -7,7 +7,8 @@ import { t } from "@/lib/i18n";
 import type { PluginAskEvent, PluginShow, PluginShown, ViewSettingsParams } from "@/protocol/generated";
 import { activate, call, carried, closeTab, editFilter, openPluginScan, setViewSettings, viewCall } from "@/state/actions";
 import { dismissMarks } from "@/state/marks";
-import { focusedViewId, get, patchView, set, type Tab, toast } from "@/state/store";
+import { movePlugin } from "@/state/plugins";
+import { activeTab, focusedViewId, get, patchView, set, type Tab, toast } from "@/state/store";
 import { offered } from "@/state/visuals";
 import { hosts } from "@/visual/hosts";
 import { registeredLayouts } from "@/visual/registry";
@@ -22,6 +23,11 @@ const SHIELD_MS = 500;
 
 /** The user went on in the window with the keyboard still in the plugin (the wheel): theirs for a while. */
 const ELSEWHERE_MS = 30_000;
+
+/** What is under the pointer is about to be something else, or just was: no click or key gets to it for
+ *  a moment. Also when a plugin's page goes from there, by itself or not: what was meant for it would
+ *  meet a button of the program's. */
+export const holdOff = (): void => void (shield = Date.now() + SHIELD_MS);
 
 let pointerAt = 0;
 let pressed = false;
@@ -57,6 +63,8 @@ export function noteUser(e: Event): boolean {
   if (press && at.closest(".plugin-moved, .titlebar")) theirs = { at: Date.now(), keyboard: document.hasFocus() };
   if (!inPicture(at, e.type)) return false;
   const held = changing || Date.now() < shield;
+  // somebody who clicks on and on hasn't seen yet that it is another picture: till they stop
+  if (held && (e.type === "pointerdown" || e.type === "keydown")) holdOff();
   if (e.type === "pointermove") pointerAt = Date.now();
   if (press) {
     theirs = { at: Date.now(), keyboard: document.hasFocus() };
@@ -108,7 +116,8 @@ interface Kept {
   syntax: FilterSyntax;
   filterBy: Of | undefined;
 }
-let kept: { from: string; views: Map<string, Kept> } | null = null;
+/** `tab`: the plugin was in a tab of its own, and moved beside the picture */
+let kept: { from: string; tab: boolean; views: Map<string, Kept> } | null = null;
 
 function keep(viewId: string): void {
   const v = get().views[viewId];
@@ -145,7 +154,8 @@ export async function putBack(): Promise<boolean> {
     await viewCall(id, "view.select", { key: same ? k.selected : null });
     patchView(id, { by: undefined });
   }
-  if (get().tabs.some((x) => x.id === was.from)) activate(was.from);
+  if (was.tab) movePlugin("tab", false);
+  else if (get().tabs.some((x) => x.id === was.from)) activate(was.from);
   for (const id of moved.opened) if (get().tabs.find((x) => x.id === id && !x.mine)) await closeTab(id);
   return true;
 }
@@ -172,7 +182,7 @@ async function tabOf(scanId: string, by: Of): Promise<{ tab: Tab; made: boolean 
   const find = () => get().tabs.find((x) => x.kind === "scan" && x.scanId === scanId);
   const there = find();
   if (there) return { tab: there, made: false };
-  await openPluginScan(scanId, by.name, true);
+  await openPluginScan(scanId, by.name, null);
   const tab = find();
   return tab ? { tab, made: true } : null;
 }
@@ -187,20 +197,27 @@ async function change(q: PluginShow, by: Of): Promise<Pick<PluginShown, "done" |
   const no = (what: string, why: string) => void not.push({ what, why });
   const moved = { by, shown: true, note: q.note, tabs: [...(get().moved?.tabs ?? [])], opened: [...(get().moved?.opened ?? [])] };
   if (!kept || acted || get().moved?.by.id !== by.id) {
-    kept = { from: get().active, views: new Map() };
+    kept = { from: get().active, tab: false, views: new Map() };
     moved.tabs = [];
     moved.opened = [];
   }
   acted = stopped = false;
   set({ pointing: null }); // what is said now is not about what was pointed at before
 
+  // one with two scans side by side is the user's work: not even gone to
+  if (q.scan_id && get().tabs.some((x) => x.kind === "scan" && x.scanId === q.scan_id && x.compare)) return { done, not_done: [{ what: "picture", why: "comparing" }] };
+  // from its own tab to beside the picture, where it can be there: the user sees both
+  if (activeTab().kind === "plugin") {
+    movePlugin("panel", false);
+    kept.tab = activeTab().kind !== "plugin";
+  }
   let viewId = focusedViewId() ?? null;
   if (q.scan_id) {
-    // one with two scans side by side is the user's work: not even gone to
-    if (get().tabs.some((x) => x.kind === "scan" && x.scanId === q.scan_id && x.compare)) return { done, not_done: [{ what: "picture", why: "comparing" }] };
     const at = await tabOf(q.scan_id, by);
     if (!at) return { done, not_done: [{ what: "scan_id", why: "" }] };
     if (at.made) moved.opened.push(at.tab.id);
+    // a large one takes a while: what they did meanwhile was in the picture that is still there
+    if (stopped) return { done, not_done: [{ what: "picture", why: "theirs" }] };
     if (at.made || get().active !== at.tab.id) done.push("tab");
     activate(at.tab.id);
     moved.tabs.push(at.tab.id);
@@ -219,7 +236,9 @@ async function change(q: PluginShow, by: Of): Promise<Pick<PluginShown, "done" |
     }
     if (q.depth) ((settings.detail = q.depth), done.push("depth"));
     if (q.colors) ((settings.color_mode = q.colors as ViewSettingsParams["color_mode"]), done.push("colors"));
-    if (Object.keys(settings).length) await setViewSettings(id, settings);
+    if (stopped) {
+      for (const what of done.splice(done.includes("tab") ? 1 : 0)) no(what, "theirs");
+    } else if (Object.keys(settings).length) await setViewSettings(id, settings);
 
     if (q.filter != null && stopped) no("filter", "theirs");
     else if (q.filter != null) {
@@ -283,6 +302,7 @@ async function change(q: PluginShow, by: Of): Promise<Pick<PluginShown, "done" |
     }
   }
   if (q.note && pointed && OURS.includes(q.point_at)) no("note", "ours");
+  else if (q.note && !pointed && activeTab().kind !== "scan") no("note", "not_there"); // its line is above a picture
   else if (q.note) done.push("note");
   if (done.length) {
     // what is said beside the place that is pointed at isn't said twice
@@ -305,14 +325,17 @@ export function showForPlugin(ev: PluginAskEvent, p: { name: string; view: strin
     const why = await notNow(p.hidden);
     if (why) return void (await answer({ not_now: why }));
     if (ev.show!.back) {
-      const was = await putBack();
+      // as any other change: what the user does now was meant for the picture before
+      changing = true;
+      const was = await putBack().finally(() => (changing = false));
+      if (was) holdOff();
       return void (await answer(was ? { done: ["back"] } : { not_done: [{ what: "back", why: "nothing" }] }));
     }
     try {
       changing = true;
       const did = await change(ev.show!, { id: ev.plugin, name: p.name });
       changing = false;
-      if (did.done.length) shield = Date.now() + SHIELD_MS;
+      if (did.done.length) holdOff();
       await answer(did);
     } catch (err) {
       changing = false;

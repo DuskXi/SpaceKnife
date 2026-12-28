@@ -39,11 +39,12 @@ import type {
 import type { VisualFrame } from "@/visual/types";
 import type { FilterSyntax } from "@/lib/filterSyntax";
 import { getLang, type Lang, t } from "@/lib/i18n";
-import type { OpenPlugin, PluginCommands } from "@/state/plugins";
+import type { OpenPlugin, PluginOffer, PluginSwitch } from "@/state/plugins";
 import { storedInspectorWidth } from "@/lib/inspectorWidth";
 import { onThemeChange, themeName } from "@/lib/theme";
 
-export type TabKind = "start" | "scan" | "settings" | "help" | "machine";
+/** plugin: the page of the open one (state/plugins.ts), at most one */
+export type TabKind = "start" | "scan" | "settings" | "help" | "machine" | "plugin";
 
 export interface Tab {
   id: string;
@@ -186,8 +187,14 @@ export interface AppState {
   moved: { by: { id: string; name: string }; shown: boolean; note: string; tabs: string[]; opened: string[] } | null;
   /** a part of the window a plugin points at (`data-point`) */
   pointing: { at: string; by: { id: string; name: string }; note: string } | null;
-  /** the installed plugins that are on and have commands, for the menus (state/plugins.ts) */
-  pluginCommands: PluginCommands[];
+  /** the installed plugins that are on, and where the window offers them (state/plugins.ts) */
+  pluginOffers: PluginOffer[];
+  /** the user wants another plugin while the open one is at work: they are asked first */
+  pluginSwitch: PluginSwitch | null;
+  /** the plugin that was just installed: its icon is pointed out until it is opened */
+  pluginNew: string;
+  /** the scan that just finished, until the user goes on (shell/ScanDone.vue) */
+  scanDone: string | null;
   /** something is known of an installed plugin that the user has not read */
   pluginsToRead: boolean;
   /** a plugin asked the user to fill in one of its fields (pages/PluginsPage.vue) */
@@ -297,7 +304,10 @@ function initialState(): AppState {
     plugin: null,
     moved: null,
     pointing: null,
-    pluginCommands: [],
+    pluginOffers: [],
+    pluginSwitch: null,
+    pluginNew: "",
+    scanDone: null,
     pluginsToRead: false,
     pluginFill: null,
     inspectorWidth: storedInspectorWidth(),

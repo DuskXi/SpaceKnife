@@ -253,6 +253,15 @@ export class PluginViews {
     this.shown?.web.setVisible(visible === true);
   }
 
+  /** What the view shows, for the window's own page to put in its place while something lies over
+   *  it. Not kept, not said to anyone else. */
+  async picture(): Promise<string> {
+    const wc = this.shown?.web.webContents;
+    if (!wc || wc.isDestroyed()) return "";
+    const img = await wc.capturePage().catch(() => null);
+    return img && !img.isEmpty() ? `data:image/jpeg;base64,${img.toJPEG(85).toString("base64")}` : "";
+  }
+
   focus(plugin: unknown): void {
     if (plugin === true) this.shown?.web.webContents.focus();
     else this.window()?.webContents.focus();

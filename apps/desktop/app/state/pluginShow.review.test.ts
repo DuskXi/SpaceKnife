@@ -196,4 +196,55 @@ describe("review: it is said, and there is a way back", () => {
     await putBack();
     expect([get().views.v1!.state.detail, get().tabs.map((x) => x.id), get().active]).toEqual([5, ["t0", "t1"], "t0"]);
   });
+
+  // round 22
+  it("M putting it back holds off a click as any other change does", async () => {
+    await show({ node: 4, zoom: true });
+    vi.advanceTimersByTime(3000);
+    const r = await show({ back: true });
+    const held = act("pointerdown");
+    act("pointerup");
+    console.log("M 插件自己换回来:", r.done.join(","), "｜放大在:", get().views.v1!.state.zoom_node, "｜马上点下去被挡住:", held);
+    expect(held).toBe(true);
+  });
+
+  it("N what the user does while a tab is being opened keeps them where they are", async () => {
+    const { openPluginScan } = await import("@/state/actions");
+    vi.mocked(openPluginScan).mockImplementationOnce(async (scan: string) => {
+      await real(100); // a large scan: its view takes a while
+      set((s) => ({ tabs: [...s.tabs, { id: `t-${scan}`, kind: "scan" as const, scanId: scan, viewIds: ["v2"], focusedPane: 0, title: scan, plugin: "A" }] }));
+    });
+    const going = show({ scan_id: "s2", visual: "flame" });
+    await real(30);
+    act("pointerdown");
+    act("pointerup");
+    const r = await going;
+    console.log("N 开标签的时候用户点了一下，之后在:", get().active, "｜图换成:", get().views.v2!.state.visual, "｜做了:", r.done.join(","));
+    expect([get().active, get().views.v2!.state.visual]).toEqual(["t0", "treemap"]);
+  });
+
+  it("O a user who works with the wheel and the mouse, the keyboard in the plugin, is not moved", async () => {
+    // 键盘一直在插件里：每 20 秒滚一下
+    let moved = 0;
+    for (let i = 0; i < 5; i++) {
+      act("wheel");
+      vi.advanceTimersByTime(20_000);
+      if ((await show({ depth: 1 + (i % 2) })).not_now === "") moved++;
+      vi.advanceTimersByTime(600);
+    }
+    console.log("O 每 20 秒滚一下，五次里被换掉:", moved);
+    expect(moved).toBe(0);
+  });
+
+  // round 23: a page in a tab of its own has the pointer over it, and what it shows comes up right there
+  it("P somebody who goes on clicking fast does not get through", async () => {
+    await show({ node: 4, zoom: true });
+    const through: number[] = [];
+    for (let ms = 150; ms <= 1500; ms += 150) {
+      vi.advanceTimersByTime(150);
+      if (!click(".picture")) through.push(ms);
+    }
+    console.log("P 每 150 毫秒点一下，放过去的（毫秒）:", through.join(","));
+    expect(through[0] ?? 9999).toBeGreaterThan(1500);
+  });
 });

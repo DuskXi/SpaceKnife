@@ -354,7 +354,7 @@ const conditions = computed(() => {
                 <span v-if="r.kind === 'group' && r.name && r.count > 1" class="res-n mono">{{ t("{n} 项", { n: fmtInt(r.count) }) }}</span>
               </span>
               <span class="res-path mono" :title="d.path">
-                <span>{{ d.path }}</span>
+                <span><bdi dir="ltr">{{ d.path }}</bdi></span>
               </span>
             </span>
             <span class="res-size">

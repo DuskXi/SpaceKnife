@@ -5,6 +5,7 @@ import { computed, ref } from "vue";
 
 import Icon from "@/components/ui/Icon.vue";
 import MachineCard from "@/components/pages/MachineCard.vue";
+import PluginCards from "@/components/plugins/PluginCards.vue";
 import PlaceMark from "@/components/ui/PlaceMark.vue";
 import { fmtInt, fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
@@ -46,6 +47,7 @@ async function openFile(): Promise<void> {
 <template>
   <aside class="start-side" :aria-label="t('最近')">
     <MachineCard />
+    <PluginCards />
     <div class="start-title">
       <h2>
         {{ t("最近") }} <span class="mono muted">{{ records.length }}</span>

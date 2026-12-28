@@ -1,14 +1,17 @@
-// The open plugin (docs/plugins.md, section 2): one at a time, in the panel at the right of the
-// window (components/plugins/PluginPanel.vue). The shell makes its view (window.sk.plugins), the
-// backend tells what becomes of it (plugin.view).
+// The open plugin (docs/plugins.md, sections 2 and 5.3): one at a time, in the panel at the right of
+// the window or in a tab (components/plugins/PluginPanel.vue). The shell makes its view
+// (window.sk.plugins), the backend tells what becomes of it (plugin.view).
 
 import { t } from "@/lib/i18n";
 import { onThemeChange, themeName } from "@/lib/theme";
 import { marksOf, unread, works } from "@/lib/plugins";
 import type { PluginAdvisory, PluginAskEvent, PluginInfo, PluginScanAsk, PluginStageAsk, PluginViewEvent } from "@/protocol/generated";
-import { activate, call, dropPluginScan, openPluginScan, openSettingsTab, viewCall } from "@/state/actions";
-import { noteUser, showForPlugin, turnToPlugin } from "@/state/pluginShow";
-import { activeTab, focusedViewId, get, set, subscribe, toast } from "@/state/store";
+import { activate, call, dropPluginScan, dropTab, openPluginScan, openSettingsTab, viewCall } from "@/state/actions";
+import { holdOff, noteUser, showForPlugin, turnToPlugin } from "@/state/pluginShow";
+import { activeTab, type AppState, focusedViewId, get, newTabId, set, subscribe, type Tab, toast } from "@/state/store";
+
+type Where = PluginInfo["opens"][number];
+type Known = Pick<PluginInfo, "id" | "name" | "icon" | "source" | "advisories" | "opens">;
 
 export interface OpenPlugin {
   id: string;
@@ -20,7 +23,10 @@ export interface OpenPlugin {
   /** opening: no page yet; silent: it doesn't answer; ended: `message` says how */
   phase: "opening" | "ready" | "silent" | "ended";
   message: string;
-  /** the details have the column; the plugin goes on */
+  /** where its page can be, and is */
+  opens: Where[];
+  at: Where;
+  /** in the panel: the details have the column; the plugin goes on */
   hidden: boolean;
   /** what the user is told of it (section 8.6) */
   advisories: PluginAdvisory[];
@@ -36,11 +42,21 @@ export interface OpenPlugin {
   declined?: boolean;
 }
 
-/** A plugin that is on, with what the menus offer of it. */
-export interface PluginCommands {
+/** A plugin that is on, with what the window offers of it. */
+export interface PluginOffer {
   id: string;
   name: string;
+  description: string;
+  icon: string;
+  source: PluginInfo["source"]["kind"];
   commands: PluginInfo["commands"];
+  /** where the user wants to see it */
+  places: PluginInfo["places"];
+}
+export interface PluginSwitch {
+  from: string;
+  to: Known;
+  command: string | null;
 }
 
 const patch = (p: Partial<OpenPlugin>): void => set((s) => (s.plugin ? { plugin: { ...s.plugin, ...p } } : {}));
@@ -48,19 +64,104 @@ const patch = (p: Partial<OpenPlugin>): void => set((s) => (s.plugin ? { plugin:
 /** Whether this window can show plugins with code. */
 export const canShowPlugins = (): boolean => !!window.sk.plugins;
 
-/** Opens a plugin's panel (or brings it back); the panel makes the view once it has a place. */
-export function openPlugin(p: Pick<PluginInfo, "id" | "name" | "icon" | "source" | "advisories">): void {
-  if (!canShowPlugins()) return;
-  const now = get().plugin;
-  if (now?.id === p.id && now.phase !== "ended") return patch({ hidden: false });
-  turnToPlugin();
-  // the shell closes the one that is open when it makes the next
-  set({ plugin: { id: p.id, name: p.name, icon: p.icon, source: p.source.kind, view: "", phase: "opening", message: "", hidden: false, advisories: p.advisories } });
+// ------------------------------------------------------------------ in the panel, or in a tab
+
+/** Where the user had each plugin's page last, where it can be in both. */
+const WHERE_KEY = "sk.pluginAt";
+function kept(): Record<string, Where> {
+  try {
+    return (JSON.parse(localStorage.getItem(WHERE_KEY) ?? "{}") ?? {}) as Record<string, Where>;
+  } catch {
+    return {};
+  }
+}
+function keepWhere(id: string, at: Where): void {
+  try {
+    localStorage.setItem(WHERE_KEY, JSON.stringify({ ...kept(), [id]: at }));
+  } catch {
+    /* storage unavailable: until the window closes */
+  }
 }
 
-export async function openPluginById(id: string): Promise<void> {
-  const p = (await call("plugin.list", {})).plugins.find((x) => x.id === id);
-  if (p?.code) openPlugin(p);
+/** The tab the user was in last that isn't the plugin's own: what they look at while they are in that. */
+let beside = "";
+const pluginTab = (s: AppState = get()): Tab | undefined => s.tabs.find((x) => x.kind === "plugin");
+/** The view the user works with: in the plugin's tab, that of the tab they came from. */
+const viewBeside = (s: AppState = get()): string | null =>
+  activeTab(s).kind !== "plugin" ? focusedViewId(s) : s.tabs.some((x) => x.id === beside) ? focusedViewId({ ...s, active: beside }) : null;
+
+/** Whether the open plugin's page is on the screen. */
+export const pluginInSight = (s: AppState = get()): boolean => !!s.plugin && (s.plugin.at === "tab" ? activeTab(s).kind === "plugin" : !s.plugin.hidden);
+
+function showInTab(name: string): void {
+  const there = pluginTab();
+  if (there) return activate(there.id);
+  const tab: Tab = { id: newTabId(), kind: "plugin", viewIds: [], focusedPane: 0, title: name };
+  set((s) => ({ tabs: [...s.tabs, tab], active: tab.id }));
+}
+function dropPluginTab(): void {
+  holdOff();
+  const tab = pluginTab();
+  if (tab) dropTab(tab.id, beside);
+}
+
+/** Its page to where the user sees it. */
+function bringBack(): void {
+  const p = get().plugin;
+  if (p?.at === "tab") showInTab(p.name);
+  else patch({ hidden: false });
+}
+
+/** From the panel into a tab, or back; the page goes on as it is. `keep`: the user wants it there. */
+export function movePlugin(at: Where, keep = true): void {
+  const p = get().plugin;
+  if (!p || p.at === at || !p.opens.includes(at)) return;
+  if (keep) keepWhere(p.id, at);
+  holdOff();
+  patch({ at, hidden: false });
+  if (at === "tab") showInTab(p.name);
+  else dropPluginTab();
+}
+
+/** Opens a plugin's page (or brings it back); the panel makes the view once it has a place. */
+export function openPlugin(p: Known): void {
+  if (!canShowPlugins()) return;
+  const now = get().plugin;
+  if (now?.id === p.id && now.phase !== "ended") return bringBack();
+  turnToPlugin();
+  if (get().pluginNew === p.id) set({ pluginNew: "" });
+  const last = kept()[p.id];
+  const at = last && p.opens.includes(last) ? last : (p.opens[0] ?? "panel");
+  if (now?.at === "tab" && (at !== "tab" || now.id !== p.id)) dropPluginTab();
+  // the shell closes the one that is open when it makes the next
+  set({ plugin: { id: p.id, name: p.name, icon: p.icon, source: p.source.kind, opens: p.opens, at, view: "", phase: "opening", message: "", hidden: false, advisories: p.advisories } });
+  if (at === "tab") showInTab(p.name);
+}
+
+/** Opens one that the user chose. Only one runs at a time: is the open one at work, they are asked. */
+export async function choosePlugin(p: Known, command: string | null = null, all?: PluginInfo[]): Promise<void> {
+  const now = get().plugin;
+  if (now && now.id !== p.id && now.view && now.phase !== "ended") {
+    const list = all ?? (await call("plugin.list", {})).plugins;
+    const atWork = !!now.question || !!list.find((x) => x.id === now.id)?.busy;
+    if (atWork && get().plugin?.id === now.id) return set({ pluginSwitch: { from: now.name, to: p, command } });
+  }
+  waiting = command ? { plugin: p.id, command } : null;
+  openPlugin(p);
+}
+/** The user's answer to that. */
+export function switchPlugin(yes: boolean): void {
+  const w = get().pluginSwitch;
+  set({ pluginSwitch: null });
+  if (!w || !yes) return;
+  waiting = w.command ? { plugin: w.to.id, command: w.command } : null;
+  openPlugin(w.to);
+}
+
+export async function openPluginById(id: string, command: string | null = null): Promise<void> {
+  const { plugins } = await call("plugin.list", {});
+  const p = plugins.find((x) => x.id === id);
+  if (p?.code) await choosePlugin(p, command, plugins);
 }
 
 /** The panel has a place for the view: make it. */
@@ -71,7 +172,7 @@ export async function makeView(place: { x: number; y: number; width: number; hei
   making = p.id; // once: the panel asks again whenever something in the window moves
   try {
     // first of all: the page asks for the theme as soon as it is there
-    await call("plugin.context", { theme: themeName(), view_id: focusedViewId() ?? null }).catch(() => undefined);
+    await call("plugin.context", { theme: themeName(), view_id: viewBeside() }).catch(() => undefined);
     const view = await window.sk.plugins!.open(p.id, place, background);
     // closed, or another one opened, meanwhile
     if (get().plugin?.id !== p.id || get().plugin?.phase === "ended") return window.sk.plugins!.close(view, false);
@@ -91,10 +192,14 @@ export function closePlugin(hung = false): void {
   if (!p) return;
   if (p.view) window.sk.plugins?.close(p.view, hung);
   set({ plugin: null });
+  dropPluginTab();
 }
 
 export const reopenPlugin = (): void => patch({ view: "", phase: "opening", message: "", save: null, question: null, declined: false });
-export const hidePlugin = (hidden: boolean): void => patch({ hidden });
+export function hidePlugin(hidden: boolean): void {
+  if (hidden) holdOff();
+  patch({ hidden });
+}
 
 /** How a view ended, for the panel; "" when it was closed. */
 const ending = (how: string): string =>
@@ -106,6 +211,13 @@ const ending = (how: string): string =>
     failed: t("它的界面打不开"),
     exposed: t("这台电脑上的网页组件没能挡住插件自己联网，所以没有打开它。更新系统或 SpaceKnife 以后再试"),
   })[how] ?? "";
+
+function stepTab(step: 1 | -1): void {
+  holdOff();
+  const s = get();
+  const at = s.tabs.findIndex((x) => x.id === s.active);
+  activate(s.tabs[(at + step + s.tabs.length) % s.tabs.length]!.id);
+}
 
 /** plugin.view: what the backend says about the views. */
 export function onPluginView(ev: PluginViewEvent): void {
@@ -128,35 +240,52 @@ export function onPluginView(ev: PluginViewEvent): void {
     if (document.hasFocus() || document.querySelector(".modal-back")) return;
     window.sk.plugins?.focus(false);
     if (ev.detail === "palette") set((s) => ({ paletteOpen: !s.paletteOpen })); // as Ctrl+K in the window
+    // its own tab's keys: made up by the page they do nothing but leave that
+    else if (ev.detail === "close" && p.at === "tab" && pluginInSight()) closePlugin();
+    else if ((ev.detail === "next" || ev.detail === "previous") && p.at === "tab" && pluginInSight()) stepTab(ev.detail === "next" ? 1 : -1);
   } else if (ev.news === "ended") {
     if (!p.view && ev.detail === "closed") return; // an earlier view of it, while the next is made
     const message = ending(ev.detail);
-    if (!message) return set({ plugin: null });
+    if (!message) {
+      set({ plugin: null });
+      return dropPluginTab();
+    }
     patch({ view: "", phase: "ended", message, question: null, save: null });
-    if (p.hidden) toast(t("插件「{name}」：{message}", { name: p.name, message }));
+    if (!pluginInSight()) toast(t("插件「{name}」：{message}", { name: p.name, message }));
   }
 }
 
 // ------------------------------------------------------------------ commands
+
+const failed = (err: unknown) => toast(err instanceof Error ? err.message : String(err));
 
 /** When the user last chose a plugin's command. */
 let commanded = 0;
 /** A command chosen for a plugin whose page is not up yet. */
 let waiting: { plugin: string; command: string } | null = null;
 
-/** Runs a plugin's command (menus, the palette): opens its panel, then tells its page. */
+/** Runs a plugin's command (menus, the palette, its buttons): opens its page, then tells it. */
 export async function runPluginCommand(id: string, command: string | null): Promise<void> {
   commanded = Date.now();
   turnToPlugin();
   const now = get().plugin;
   if (now?.id === id && now.view && now.phase === "ready") {
-    hidePlugin(false);
+    bringBack();
     await tellWhere(true); // before the command: it is about what is selected now
     if (command) await call("plugin.command", { view: now.view, command });
     return;
   }
-  waiting = command ? { plugin: id, command } : null;
-  await openPluginById(id);
+  await openPluginById(id, command);
+}
+
+/** The same from a button: what went wrong is said. */
+export const chooseCommand = (id: string, command: string): void => void runPluginCommand(id, command || null).catch(failed);
+
+/** Its icon in the title bar: opens it, and puts the panel away when it is there already. */
+export async function launchPlugin(id: string): Promise<void> {
+  const p = get().plugin;
+  if (p?.id === id && p.phase !== "ended" && pluginInSight()) return p.at === "panel" ? hidePlugin(true) : undefined;
+  await runPluginCommand(id, null);
 }
 
 /** What the rest of the window says of the plugins, asked again when they change: which offer
@@ -170,11 +299,20 @@ export async function loadPluginCommands(): Promise<void> {
   // what became known of the open one meanwhile
   const open = l.plugins.find((p) => p.id === get().plugin?.id);
   if (open) patch({ advisories: open.advisories });
-  const on = l.enabled ? l.plugins.filter((p) => p.code && works(p) && p.commands.length) : [];
-  set({ pluginCommands: on.map((p) => ({ id: p.id, name: p.name, commands: p.commands })) });
+  const on = l.enabled ? l.plugins.filter((p) => p.code && works(p)) : [];
+  set({
+    pluginOffers: on.map((p) => ({
+      id: p.id,
+      name: p.name,
+      description: p.description,
+      icon: p.icon,
+      source: p.source.kind,
+      commands: p.commands,
+      places: p.places.filter((x) => x.shown),
+    })),
+  });
 }
 
-const failed = (err: unknown) => toast(err instanceof Error ? err.message : String(err));
 /** The user has read what the panel says of its plugin; or they rather switch it off. */
 export async function pluginSeen(): Promise<void> {
   const p = get().plugin;
@@ -193,7 +331,7 @@ async function tellWhere(always = false, touched = false): Promise<void> {
   const s = get();
   const p = s.plugin;
   if (!p?.view || p.phase === "ended") return void (told = "");
-  const view = focusedViewId(s) ?? null;
+  const view = viewBeside(s);
   const v = view ? s.views[view] : undefined;
   const theme = themeName();
   const now = JSON.stringify([p.view, theme, view, v?.state.zoom_node, v?.state.selected, v?.filter?.text]);
@@ -202,7 +340,9 @@ async function tellWhere(always = false, touched = false): Promise<void> {
   await call("plugin.context", { theme, view_id: view, touched }).catch(() => undefined);
 }
 let queued: ReturnType<typeof setTimeout> | null = null;
-subscribe(() => {
+subscribe((s) => {
+  const now = activeTab(s);
+  if (now.kind !== "plugin") beside = now.id;
   if (queued || !get().plugin?.view) return;
   queued = setTimeout(() => ((queued = null), void tellWhere()), 150);
 });
@@ -218,6 +358,7 @@ export function userActs(e: Event): void {
   }
   if (e.type !== "pointerdown" && e.type !== "wheel" && e.type !== "keydown") return;
   const at = e.target instanceof Element ? e.target : null;
+  if (get().scanDone && at?.closest(".panes")) set({ scanDone: null }); // they went on with the picture
   if (!e.isTrusted || !at?.closest(".app-main, .toolbar") || at.closest(".plugin-column")) return;
   const tab = activeTab();
   if (!tab.plugin || tab.mine) return;
@@ -251,20 +392,24 @@ export async function onPluginAsk(ev: PluginAskEvent): Promise<void> {
       // a dialog, unless the user said no a moment ago, or is typing or being asked something
       // else: then the panel says it, and they open the dialog
       const typing = document.hasFocus() && !!document.activeElement?.matches("input, textarea");
-      const dialog = !(ev.scan ?? ev.stage)!.quiet && !p.hidden && !asking && !typing;
-      if (p.hidden) toast(t("插件「{name}」有事要问你，打开它的面板看看", { name: p.name }));
+      const away = !pluginInSight();
+      const dialog = !(ev.scan ?? ev.stage)!.quiet && !away && !asking && !typing;
+      if (away) toast(t("插件「{name}」有事要问你，打开它的面板看看", { name: p.name }));
       return patch({ question: { request: ev.request, dialog, scan: ev.scan, stage: ev.stage } });
     }
     case "gone":
       if (p.question?.request === ev.request) patch({ question: null });
       return;
     case "show":
-      return showForPlugin(ev, p);
+      await showForPlugin(ev, { name: p.name, view: p.view, hidden: !pluginInSight() });
+      // the answer said where the user is, past what is remembered here
+      told = "";
+      return tellWhere();
     case "save":
       // the first time at once: they asked the plugin for it. Once one was turned down the next is
       // asked about in the panel: behind a file dialog nothing of the window can be used, not even
       // what closes the plugin
-      if (p.declined || p.hidden || asking) return patch({ save: { request: ev.request, name: ev.name } });
+      if (p.declined || !pluginInSight() || asking) return patch({ save: { request: ev.request, name: ev.name } });
       return savePluginFile(ev.request, ev.name);
     case "reveal":
       if (busy) return;
@@ -289,7 +434,7 @@ export async function answerPlugin(allow: boolean, remember = false): Promise<vo
   if (!p?.question) return;
   patch({ question: null });
   // back to where they were, unless a scan's tab comes up
-  if (!p.hidden && !(allow && p.question.scan)) window.sk.plugins?.focus(true);
+  if (pluginInSight() && !(allow && p.question.scan)) window.sk.plugins?.focus(true);
   await call("plugin.answer", { view: p.view, request: p.question.request, path: null, may: { allow, remember } }).catch(() => undefined);
 }
 

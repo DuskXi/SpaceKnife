@@ -394,7 +394,7 @@ impl Toolbox {
         }
     }
 
-    fn close_scan(&self, id: String) {
+    pub fn close_scan(&self, id: String) {
         let me = self.clone();
         self.inner
             .server

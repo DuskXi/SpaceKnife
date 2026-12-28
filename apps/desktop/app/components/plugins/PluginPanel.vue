@@ -1,17 +1,18 @@
-<!-- The panel of the open plugin, at the right of the window: the title bar is the program's (which
+<!-- The page of the open plugin, at the right of the window or in a tab of its own: the title bar is the program's (which
      plugin it is, where it comes from, stop and close), the rest is the place of the plugin's own
      web view, which the shell lays over it (docs/plugins.md, section 2.1). -->
 <script setup lang="ts">
-import { computed, onMounted, onScopeDispose, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from "vue";
 
 import PluginAdvisories from "@/components/plugins/PluginAdvisories.vue";
 import ColumnResizer from "@/components/shell/ColumnResizer.vue";
+import PluginIcon from "@/components/plugins/PluginIcon.vue";
 import Icon from "@/components/ui/Icon.vue";
-import { covered } from "@/lib/floats";
+import { covered, roomRight } from "@/lib/floats";
 import { t } from "@/lib/i18n";
 import { sourceBadge, unread } from "@/lib/plugins";
 import { columnWidth } from "@/lib/scanPage";
-import { closePlugin, hidePlugin, lookAtQuestion, makeView, pluginSeen, reopenPlugin, savePluginFile, switchOffPlugin, unlockKeys } from "@/state/plugins";
+import { closePlugin, hidePlugin, lookAtQuestion, makeView, movePlugin, pluginInSight, pluginSeen, reopenPlugin, savePluginFile, switchOffPlugin, unlockKeys } from "@/state/plugins";
 import { useApp } from "@/state/store";
 
 const plugin = useApp((s) => s.plugin);
@@ -21,7 +22,8 @@ watch(
   () => plugin.value?.unlock,
   (u) => u || (passphrase.value = ""),
 );
-const shown = computed(() => !!plugin.value && !plugin.value.hidden);
+const shown = useApp((s) => pluginInSight(s));
+const inTab = computed(() => plugin.value?.at === "tab");
 const place = ref<HTMLElement | null>(null);
 
 const hex = (rgb: string): string => {
@@ -35,8 +37,16 @@ const typingKey = () => document.activeElement?.matches('input[type="password"]'
 // where the view is and whether it is seen, told to the shell when it changes
 let told = "";
 let queued = false;
+// what floats at the foot of the window is in the middle of what is left, or up in a tab's toolbar
+const root = document.documentElement;
+function makeRoom(): void {
+  const room = shown.value && !inTab.value ? `${Math.round(window.innerWidth - roomRight())}px` : "0px";
+  if (root.style.getPropertyValue("--sk-plugin-room") !== room) root.style.setProperty("--sk-plugin-room", room);
+  root.classList.toggle("sk-plugin-tab", shown.value && inTab.value);
+}
 function follow(): void {
   queued = false;
+  makeRoom();
   const e = place.value;
   if (!e || !plugin.value) return;
   const r = e.getBoundingClientRect();
@@ -46,12 +56,49 @@ function follow(): void {
     return;
   }
   if (!plugin.value.view) return;
-  const visible = shown.value && at.width > 0 && at.height > 0 && !covered(r) && !typingKey();
+  const there = shown.value && at.width > 0 && at.height > 0;
+  const under = there && covered(r);
+  const typing = typingKey();
+  // what lies over it is seen at once where it is, and over a picture of the page as soon as there
+  // is one; the page itself is taken away with that
+  if (under && !typing && seen === plugin.value.view && !still.value) return void takePicture(plugin.value.view);
+  if (!under) taking = null;
+  const visible = there && !under && !typing;
   const now = JSON.stringify([plugin.value.view, at, visible]);
-  if (now === told) return;
-  told = now;
-  // hidden: it stays where it was, a view without a size may stop drawing for good
-  window.sk.plugins?.place(at.width > 0 ? at : { x: 0, y: 0, width: 1, height: 1 }, visible);
+  if (now !== told) {
+    told = now;
+    seen = visible ? plugin.value.view : "";
+    // hidden: it stays where it was, a view without a size may stop drawing for good
+    window.sk.plugins?.place(at.width > 0 ? at : { x: 0, y: 0, width: 1, height: 1 }, visible);
+  }
+  // (the view takes a moment to be drawn again: the picture lies under it till then)
+  if (visible && still.value && !clearing) clearing = window.setTimeout(() => ((clearing = 0), seen && (still.value = "")), 300);
+}
+
+/** The page as it was when something came to lie over it; kept in memory, for as long as that. */
+const still = ref("");
+/** the view that is on the screen now */
+let seen = "";
+let taking: string | null = null;
+let clearing = 0;
+/** No picture within this: the page goes without one. */
+const PICTURE_WITHIN_MS = 200;
+async function takePicture(view: string): Promise<void> {
+  if (taking === view) return;
+  taking = view;
+  const late = new Promise<string>((ok) => setTimeout(() => ok(""), PICTURE_WITHIN_MS));
+  const url = await Promise.race([window.sk.plugins?.picture().catch(() => "") ?? "", late]);
+  if (url) {
+    const img = new Image();
+    img.src = url;
+    await img.decode().catch(() => undefined); // else a frame without anything
+  }
+  if (taking !== view) return; // nothing lies over it any more, or it is gone
+  taking = null;
+  seen = "";
+  still.value = url;
+  await nextTick();
+  requestAnimationFrame(follow);
 }
 function later(): void {
   if (queued) return;
@@ -79,24 +126,31 @@ onScopeDispose(() => {
   window.removeEventListener("focusin", follow);
   window.removeEventListener("focusout", later);
 });
-watch([plugin, shown, width], later, { flush: "post" });
+watch([plugin, shown, width, inTab], later, { flush: "post" });
+watch(
+  () => plugin.value?.view,
+  () => ((still.value = ""), (taking = null)),
+);
+onScopeDispose(() => (root.style.removeProperty("--sk-plugin-room"), root.classList.remove("sk-plugin-tab")));
 
 const focusView = () => window.sk.plugins?.focus(true);
 </script>
 
 <template>
-  <div v-if="plugin" v-show="shown" class="plugin-column" :style="columnWidth(width)">
-    <ColumnResizer />
+  <div v-if="plugin" v-show="shown" :class="['plugin-column', { 'in-tab': inTab }]" :style="inTab ? undefined : columnWidth(width)">
+    <ColumnResizer v-if="!inTab" />
     <aside class="inspector plugin-panel" :aria-label="t('插件「{name}」', { name: plugin.name })">
       <div class="inspector-head">
         <div class="plugin-title">
-          <img v-if="plugin.icon" class="plugin-icon" :src="plugin.icon" alt="" />
-          <Icon v-else class="plugin-icon" name="plugin" :size="16" />
+          <PluginIcon :icon="plugin.icon" />
           <span class="plugin-name">{{ plugin.name }}</span>
           <span :class="['set-badge', { warn: plugin.source !== 'official' }]">{{ t("插件 · {source}", { source: sourceBadge(plugin.source) }) }}</span>
         </div>
         <div class="inspector-tools">
-          <button class="icon-btn small" :aria-label="t('显示详情栏，插件继续运行')" :title="t('显示详情栏，插件继续运行')" @click="hidePlugin(true)">
+          <button v-if="plugin.opens.length > 1" class="icon-btn small" :aria-label="inTab ? t('放到右侧的面板里') : t('在标签页里打开')" :title="inTab ? t('放到右侧的面板里') : t('在标签页里打开')" @click="movePlugin(inTab ? 'panel' : 'tab')">
+            <Icon :name="inTab ? 'sidebar' : 'windowMaximize'" />
+          </button>
+          <button v-if="!inTab" class="icon-btn small" :aria-label="t('显示详情栏，插件继续运行')" :title="t('显示详情栏，插件继续运行')" @click="hidePlugin(true)">
             <Icon name="sidebar" />
           </button>
           <button class="icon-btn small" :aria-label="t('关闭插件')" :title="t('关闭插件')" @click="closePlugin()">
@@ -138,6 +192,7 @@ const focusView = () => window.sk.plugins?.focus(true);
       <!-- the shell's view lies exactly over this; Tab into it hands the keyboard over -->
       <div v-else ref="place" class="plugin-place" tabindex="0" :aria-label="t('插件的界面')" @focus="focusView">
         <span v-if="plugin.phase === 'opening'" class="muted small">{{ t("正在打开…") }}</span>
+        <img v-if="still" class="plugin-still" :src="still" alt="" />
       </div>
     </aside>
   </div>

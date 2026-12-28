@@ -78,15 +78,15 @@ pub fn build(
     Ok(view)
 }
 
-/// Runs a command of the devtools protocol; `then` hears whether it worked.
+/// Runs a command of the devtools protocol; `then` hears its answer, or that it didn't work.
 fn devtools(
     core: &ICoreWebView2,
     method: &str,
     params: &str,
-    then: impl FnOnce(windows_core::Result<()>) + 'static,
+    then: impl FnOnce(windows_core::Result<String>) + 'static,
 ) -> windows_core::Result<()> {
-    let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |r, _| {
-        then(r);
+    let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |r, answer| {
+        then(r.map(|()| answer));
         Ok(())
     }));
     // SAFETY: a COM call on a live view, on its thread; the texts live through the call
@@ -109,12 +109,12 @@ pub fn load(server: &Arc<Server>, id: &str, url: String) -> Result<()> {
     let next = core.clone();
     devtools(&core, "Page.enable", "{}", move |r| {
         let (s2, id2) = (s.clone(), id.clone());
-        let r = r.and_then(|()| {
+        let r = r.and_then(|_| {
             let on = r#"{"enabled":true}"#;
             devtools(&next, "Page.setInterceptFileChooserDialog", on, move |r| {
                 let loaded = r
                     .map_err(|e| e.to_string())
-                    .and_then(|()| super::load_now(&id2, &url).map_err(|e| e.to_string()));
+                    .and_then(|_| super::load_now(&id2, &url).map_err(|e| e.to_string()));
                 if let Err(e) = loaded {
                     failed(&s2, &id2, e);
                 }
@@ -215,6 +215,16 @@ pub fn memory(shown: &Shown) -> u64 {
         .into_iter()
         .map(of)
         .sum()
+}
+
+/// The page as it is drawn, as a JPEG in base 64; "" for none.
+pub fn picture(view: &wry::WebView, then: impl FnOnce(String) + 'static) {
+    let how = r#"{"format":"jpeg","quality":85}"#;
+    let _ = devtools(&view.webview(), "Page.captureScreenshot", how, |r| {
+        let answer = r.ok().and_then(|a| serde_json::from_str(&a).ok());
+        let answer: serde_json::Value = answer.unwrap_or_default();
+        then(answer["data"].as_str().unwrap_or_default().to_owned());
+    });
 }
 
 #[cfg(feature = "probe")]
