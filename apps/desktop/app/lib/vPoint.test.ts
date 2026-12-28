@@ -80,6 +80,20 @@ describe("a row that is pointed at", () => {
     expect([lit.mock.calls.length, hint()]).toEqual([0, undefined]);
   });
 
+  it("doesn't take a list drawn again under the pointer for another row", async () => {
+    await move(null, "r1");
+    await wait(PASS_MS);
+    await move("r1", null);
+    await wait(1000);
+    lit.mockClear();
+    await move(null, "r2");
+    await w.setProps({ rows: [row(1), row(2), row(3)] }); // (the row looks different with the pointer on it)
+    await wait(20);
+    await move("r2", null);
+    await wait(1000);
+    expect([lit.mock.calls.length, hint()]).toEqual([0, undefined]);
+  });
+
   it("goes on from row to row at once, without a dark moment, over a gap too", async () => {
     await move(null, "r1");
     await wait(PASS_MS);

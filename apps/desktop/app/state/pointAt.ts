@@ -59,7 +59,7 @@ let left = -GAP_MS;
 /** the last thing asked; the answer to anything before it is of no use */
 let asked = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
-/** the picture that was asked about, and what about it */
+/** the picture that was asked about, and what about the row (nothing yet: "") */
 let seq = -1;
 let what = "";
 
@@ -77,6 +77,7 @@ export function pointAt(row: Row): void {
   if (on === row) return;
   if (lit && lit.view !== row.view) out();
   on = row;
+  what = "";
   stop();
   if (!enabled()) return;
   if (lit || performance.now() - left < GAP_MS) void ask();
