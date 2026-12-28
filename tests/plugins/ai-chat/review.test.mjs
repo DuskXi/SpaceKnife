@@ -780,6 +780,42 @@ const CASES = {
     assert.equal(fake.chats().length, n + 2);
   },
 
+  // ------------------------------------------------------------------ 第十七轮
+  async "AI-43 查不出 ~ 在哪个文件夹里时，横条也不能写加起来的合计"() {
+    // 家目录在 /var/home（Fedora 的不可变版本就是这样），程序把它写成 ~
+    const sizes = { "/": 100, "~": 60 }; // GB
+    const item = (path) => ({ path, kind: "dir", files: 1, size_on_disk: (sizes[path] ?? 60) * 2 ** 30 });
+    globalThis.sk = { tools: { call: async (name, { path = "/" }) => {
+      if (!(path in sizes)) throw new Error("no such path");
+      return name === "list_children" ? { folder: item(path), total: 1, items: [item("/var")] } : item(path);
+    } } };
+    const { design } = await core("design.js");
+    const c = await design({ scan_id: "s1", title: "看看", panels: [{ mark: "bars", data: [{ from: "total", path: "/" }, { from: "total", path: "~" }] }] }).catch(() => null);
+    const total = c?.panels[0].total;
+    assert.ok(total == null || total <= 100 * 2 ** 30, `整个盘 100 GB，写的合计是 ${total / 2 ** 30} GB`);
+  },
+  async "AI-51 容量条：扩展包说能清理的，也不能写成 SpaceKnife 认得的「能清理的」"() {
+    const clean = { run: () => ({ under: HOME, count: 1, size_on_disk: 88 * 2 ** 30, candidates: [{ path: `${HOME}\\datasets`, what: "旧数据", from_extension_pack: "某扩展包", cleanup: "safe", size_on_disk: 88 * 2 ** 30 }] }) };
+    const { text } = await drawn({ mark: "capacity", data: [{ from: "total", path: `${HOME}\\envs` }, { from: "cleanup" }] }, "这个盘", { cleanup_candidates: clean });
+    assert.ok(text, "没有画出来");
+    assert.doesNotMatch(text, /认得出、能清理的\d|能清理的都清掉的话/, `图上写的是：${text}`);
+  },
+  async "好的：主图上选中的只在面板里亮，不发请求，接着问也不带"() {
+    fake.answer = ({ turn }) => (turn ? { text: "看图。" } : { calls: [{ name: "design_chart", args: { scan_id: "s1", title: "看看", panels: [{ mark: "bars", data: [{ from: "total", path: `${HOME}\\envs` }, { from: "total", path: `${HOME}\\datasets` }] }] } }] });
+    const p = await open("claude", { settings: { without: true }, tools: { ...tools(), ...disk } });
+    p.ask("画一张图");
+    await p.idle();
+    await sleep(200);
+    const n = fake.requests.length;
+    p.emit("context", { language: "zh-CN", theme: "light", scan: { ...scan, folder: HOME, selected: `${HOME}\\datasets\\离婚协议.tar` } });
+    await sleep(200);
+    assert.ok(p.all(".chart .mine").length);
+    assert.equal(fake.requests.length, n);
+    p.ask("谢谢");
+    await until(() => fake.requests.length > n && !p.busy(), "再问");
+    assert.doesNotMatch(JSON.stringify(fake.requests.map((r) => r.body)), /离婚协议/);
+  },
+
   // ------------------------------------------------------------------ 查过没有问题的
   async "好的：四家服务，停下就断开"() {
     fake.answer = () => ({ text: "说", endless: true });
