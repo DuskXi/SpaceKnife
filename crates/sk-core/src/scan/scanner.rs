@@ -772,7 +772,13 @@ impl Scanner {
             let mut st = self.st();
             Self::unpaused(&mut st);
         }
-        self.paused.store(false, Ordering::SeqCst);
+        // the gate is the disk's, not the scan's: left paused, a scan that is continued later (or
+        // another one of the same disk) would wait for ever
+        if self.paused.swap(false, Ordering::SeqCst)
+            && let Some(g) = &self.opts.gate
+        {
+            g.resume();
+        }
         self.wake();
     }
 
