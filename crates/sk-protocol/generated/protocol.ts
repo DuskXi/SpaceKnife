@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "72b7b4717eedfca5";
+export const SCHEMA_HASH = "fd2b4347ca28273f";
 
 export interface AgeCond {
   end: number;
@@ -829,6 +829,8 @@ export interface IdentifiedFile {
   class_id: string;
   /** 0 to 1; never a promise */
   confidence: number;
+  /** The most telling facts from its header */
+  details: IdentifyDetail[];
   /** The file's extension, lower case, without the dot */
   extension: string;
   extension_match: "none" | "unknown" | "agrees" | "differs" | "unchecked";
@@ -845,11 +847,29 @@ export interface IdentifiedFile {
   sure: "high" | "medium" | "low" | null;
   /** The conclusion in a sentence, or why there is none; ready to show */
   text: string;
+  /** What is written in it, for the user only */
+  texts: IdentifyText[];
 }
 
 /**
- * The files to look at: nodes of a scan, absolute paths, or both. Each is opened and at most
- * 4 KB read from each end; ask only for what the user asked for.
+ * A fact from the file's header: a number, yes or no, or a word out of a list SpaceKnife has.
+ * Nothing written in the file is ever in here.
+ */
+export interface IdentifyDetail {
+  /** Stable, for rules and programs ("model.quantization"); docs/identify.md lists them */
+  key: string;
+  /** What it is ("量化"), ready to show */
+  label: string;
+  /** The value, ready to show */
+  shown: string;
+  /** Times as seconds since 1970, as the file has them */
+  value: boolean | number | string;
+}
+
+/**
+ * The files to look at: nodes of a scan, absolute paths, or both. Of each at most 4 KB are read
+ * from each end, and up to 64 KB more for the details of a few formats; ask only for what the user
+ * asked for.
  */
 export interface IdentifyParams {
   nodes?: number[];
@@ -861,6 +881,18 @@ export interface IdentifyParams {
 /** In the order asked for: the nodes, then the paths. */
 export interface IdentifyResult {
   files: IdentifiedFile[];
+}
+
+/**
+ * Something written in the file by whoever made it: a title, a camera, a disk's label. Show it as
+ * plain text, as the file's own words. It must not go to a plugin or an AI assistant: a file could
+ * carry instructions to it.
+ */
+export interface IdentifyText {
+  key: string;
+  label: string;
+  /** One line, at most 120 characters, without control characters */
+  text: string;
 }
 
 /** Disk-load state of one physical disk (W2 curve, status bar UI-MAIN-50). */
@@ -2955,7 +2987,7 @@ export interface Methods {
   "filter.parse": { params: FilterParseParams; result: FilterParse };
   /** File classes and platform limits for the filter. */
   "filter.vocab": { params: Empty; result: FilterVocab };
-  /** What files are, from their first and last bytes (docs/identify.md): at most 4 KB are read from each end, only when the user asks. $/cancel stops it. */
+  /** What files are, from their first and last bytes (docs/identify.md): at most 4 KB are read from each end and 64 KB more for the details of some formats, only when the user asks. $/cancel stops it. */
   "identify.files": { params: IdentifyParams; result: IdentifyResult };
   /** Load state of every local disk, with history. */
   "io.status": { params: Empty; result: IoStatusList };

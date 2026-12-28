@@ -14,7 +14,7 @@ fn file(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
 /// Reads as [`one`] does, with nothing remembered.
 fn fresh(path: &Path) -> (Key, Ends) {
     match open::read(path, |_| None) {
-        Ok(open::Read::Fresh(key, ends)) => (key, ends),
+        Ok(open::Read::Fresh(key, ends, _)) => (key, ends),
         Ok(open::Read::Known(_)) => panic!("nothing is known"),
         Err((state, said)) => panic!("{state} {said}"),
     }
@@ -43,7 +43,8 @@ fn a_file_is_remembered_until_it_changes() {
     let guess = sk_identify::identify(&Sample::of(b"first contents"), "bin", |x| {
         MODEL.get().scores(x)
     });
-    let known = |k: &Key| (*k == key).then_some(guess);
+    let found = (guess, Arc::new(Details::default()));
+    let known = |k: &Key| (*k == key).then(|| found.clone());
     assert!(matches!(open::read(&path, known), Ok(open::Read::Known(_))));
     // another name for it is the same file
     let moved = dir.path().join("b.bin");
@@ -65,7 +66,7 @@ fn a_file_is_remembered_until_it_changes() {
 
     let mut memory = Memory::default();
     for n in 0..REMEMBERED as u64 + 10 {
-        memory.put(Key { size: n, ..key }, "", guess);
+        memory.put(Key { size: n, ..key }, "", found.clone());
     }
     assert_eq!(memory.known.len(), REMEMBERED);
     assert!(memory.get(&Key { size: 9, ..key }, "").is_none());

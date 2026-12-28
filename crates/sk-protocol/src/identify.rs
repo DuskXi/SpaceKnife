@@ -5,13 +5,15 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::macros::str_enum;
+use crate::settings::SettingValue;
 use crate::validate::{self as v, ParamsError, Validate, ValidationResult};
 
 /// Most files of one `identify.files` request.
 pub const IDENTIFY_MAX: usize = 500;
 
-/// The files to look at: nodes of a scan, absolute paths, or both. Each is opened and at most
-/// 4 KB read from each end; ask only for what the user asked for.
+/// The files to look at: nodes of a scan, absolute paths, or both. Of each at most 4 KB are read
+/// from each end, and up to 64 KB more for the details of a few formats; ask only for what the user
+/// asked for.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct IdentifyParams {
@@ -97,6 +99,31 @@ str_enum! {
     }
 }
 
+/// A fact from the file's header: a number, yes or no, or a word out of a list SpaceKnife has.
+/// Nothing written in the file is ever in here.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct IdentifyDetail {
+    /// Stable, for rules and programs ("model.quantization"); docs/identify.md lists them
+    pub key: String,
+    /// Times as seconds since 1970, as the file has them
+    pub value: SettingValue,
+    /// What it is ("量化"), ready to show
+    pub label: String,
+    /// The value, ready to show
+    pub shown: String,
+}
+
+/// Something written in the file by whoever made it: a title, a camera, a disk's label. Show it as
+/// plain text, as the file's own words. It must not go to a plugin or an AI assistant: a file could
+/// carry instructions to it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct IdentifyText {
+    pub key: String,
+    pub label: String,
+    /// One line, at most 120 characters, without control characters
+    pub text: String,
+}
+
 /// What one file looks like.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct IdentifiedFile {
@@ -129,6 +156,12 @@ pub struct IdentifiedFile {
     #[serde(default)]
     pub extension_name: String,
     pub extension_match: ExtensionMatch,
+    /// The most telling facts from its header
+    #[serde(default)]
+    pub details: Vec<IdentifyDetail>,
+    /// What is written in it, for the user only
+    #[serde(default)]
+    pub texts: Vec<IdentifyText>,
 }
 
 /// In the order asked for: the nodes, then the paths.

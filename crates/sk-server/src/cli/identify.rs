@@ -37,6 +37,21 @@ pub fn run(args: IdentifyArgs) -> i32 {
             if !args.json {
                 f.path = given.to_string_lossy().into_owned();
                 print_line(&line(f));
+                for d in &f.details {
+                    print_line(&tr!(
+                        "    {label}：{value}",
+                        label = &d.label,
+                        value = &d.shown
+                    ));
+                }
+                // the file's own words: marked as such
+                for t in &f.texts {
+                    print_line(&tr!(
+                        "    {label}：“{text}”",
+                        label = &t.label,
+                        text = &t.text
+                    ));
+                }
             }
         }
         files.append(&mut found);

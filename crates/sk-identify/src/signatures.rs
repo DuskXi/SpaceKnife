@@ -580,6 +580,9 @@ fn structural(s: &Sample) -> Option<Found> {
     if torrent(h) {
         return Some(Kind("torrent"));
     }
+    if onnx(s) {
+        return Some(Kind("onnx"));
+    }
     if let Some(k) = sequences(h).or_else(|| json(h)) {
         return Some(k);
     }
@@ -1090,6 +1093,22 @@ fn mpeg_audio(h: &[u8]) -> bool {
 
 /// Length of the MPEG audio frame at `at` (layers II and III).
 fn frame_length(h: &[u8], at: usize) -> Option<usize> {
+    mpeg_frame(h, at).map(|f| f.length)
+}
+
+/// An MPEG audio frame as its header has it.
+pub(crate) struct MpegFrame {
+    pub length: usize,
+    /// Bits a second
+    pub bits: usize,
+    pub hertz: usize,
+    /// Samples in it
+    pub samples: usize,
+    pub layer3: bool,
+    pub version1: bool,
+}
+
+pub(crate) fn mpeg_frame(h: &[u8], at: usize) -> Option<MpegFrame> {
     let b = h.get(at..at.checked_add(4)?)?;
     if b[0] != 0xff || b[1] & 0xe0 != 0xe0 {
         return None;
@@ -1115,9 +1134,21 @@ fn frame_length(h: &[u8], at: usize) -> Option<usize> {
         (3, _) => 1,
         _ => 2,
     };
-    let samples = if version != 3 && layer == 1 { 72 } else { 144 };
+    let samples = if version != 3 && layer == 1 {
+        576
+    } else {
+        1152
+    };
+    let bits = RATES[table][rate - 1] * 1000;
     let padding = usize::from(b[2] >> 1 & 1);
-    Some(samples * RATES[table][rate - 1] * 1000 / hertz + padding)
+    Some(MpegFrame {
+        length: samples / 8 * bits / hertz + padding,
+        bits,
+        hertz,
+        samples,
+        layer3: layer == 1,
+        version1: version == 3,
+    })
 }
 
 /// Two AAC frames in a row.
@@ -1173,6 +1204,49 @@ fn coff(h: &[u8]) -> bool {
     }
     // "big" objects and import entries start with an impossible machine and count
     has(h, 0, &[0, 0, 0xff, 0xff]) && matches!(le16(h, 4), Some(0..=2)) && machine(6)
+}
+
+/// ONNX, a protocol buffer without a mark: the version of its format first, then the fields it has,
+/// up to the graph, whose length fits the file.
+fn onnx(s: &Sample) -> bool {
+    let h = s.head;
+    if !matches!(h, [8, 1..=30, ..]) {
+        return false;
+    }
+    let varint = |mut at: usize| -> Option<(u64, usize)> {
+        let mut n = 0u64;
+        for shift in (0..63).step_by(7) {
+            let b = *h.get(at)?;
+            at += 1;
+            n |= u64::from(b & 127) << shift;
+            if b < 128 {
+                return Some((n, at));
+            }
+        }
+        None
+    };
+    let mut at = 2;
+    for _ in 0..32 {
+        let Some((tag, next)) = varint(at) else {
+            return false;
+        };
+        let Some((n, from)) = varint(next) else {
+            return false;
+        };
+        match tag {
+            // the graph: a node or its name comes first
+            0x3a => {
+                return n > 2
+                    && from as u64 + n <= s.size
+                    && matches!(h.get(from), Some(0x0a | 0x12));
+            }
+            // texts: the program, its version, a domain, a note; the operators' version; metadata
+            0x12 | 0x1a | 0x22 | 0x32 | 0x42 | 0x72 if n < 4000 => at = from + n as usize,
+            0x28 => at = from, // the model's version
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// The first page of an InnoDB table: page 0, of the kind that describes the file, with the number

@@ -1,6 +1,7 @@
 //! What the crate says of the files in a list, one path per line, as tab-separated text:
 //! `cargo run --release -p sk-identify --example look -- <list> [<scores of the official crate>]`
-//! With `LOOK_BARE` set, as if no file had an extension.
+//! With `LOOK_BARE` set, as if no file had an extension; with `LOOK_DETAILS`, the details too, and
+//! how many pages were read for them.
 //! With the second file (one byte and 214 numbers per path, 0 for none) it compares the scores.
 
 use std::cell::OnceCell;
@@ -8,7 +9,8 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::time::{Duration, Instant};
 
-use sk_identify::{SAMPLE, Sample, features, identify, model::LABELS, model::Model};
+use sk_identify::source::Source;
+use sk_identify::{SAMPLE, Sample, features, identify, look, model::LABELS, model::Model};
 
 fn sample(path: &str) -> std::io::Result<(Vec<u8>, Vec<u8>, u64)> {
     let mut f = File::open(path)?;
@@ -82,6 +84,29 @@ fn main() {
             runs += 1;
             scores
         });
+        if std::env::var_os("LOOK_DETAILS").is_some() {
+            let mut file = File::open(path).expect("just opened");
+            let mut fetch = |at: u64, n: usize| {
+                let mut b = Vec::new();
+                if file.seek(SeekFrom::Start(at)).is_ok() {
+                    let _ = (&mut file).take(n as u64).read_to_end(&mut b);
+                }
+                b
+            };
+            let mut source = Source::new(&s, &mut fetch);
+            let (g, d) = look(&mut source, &ext, |x| {
+                model.get_or_init(Model::load).scores(x)
+            });
+            let pages = source.read_pages();
+            println!("{path}\t{}\t{pages}", g.kind.map_or("?", |k| k.id));
+            for f in &d.facts {
+                println!("\t{}\t{:?}", f.key, f.value);
+            }
+            for t in &d.texts {
+                println!("\t{}\tText({:?})", t.key, t.value);
+            }
+            continue;
+        }
         println!(
             "{path}\t{ext}\t{}\t{}\t{:?}\t{:.3}\t{:?}",
             g.kind.map_or("?", |k| k.id),

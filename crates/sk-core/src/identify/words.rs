@@ -1,14 +1,18 @@
 //! The conclusion in words: what the file looks like, how that goes with its extension, or why it
 //! was not looked at. Facts about the file; no verdict on it, no advice.
 
+use sk_identify::details::words::{self, Unit};
+use sk_identify::details::{Details, Value};
 use sk_identify::kinds::{self, Kind};
-use sk_identify::{Basis, Guess, Match};
+use sk_identify::{Basis, Match};
 use sk_protocol::classes::OTHER;
 use sk_protocol::identify::{
-    ExtensionMatch, IdentifiedFile, IdentifyBasis, IdentifyState, Sureness,
+    ExtensionMatch, IdentifiedFile, IdentifyBasis, IdentifyDetail, IdentifyState, IdentifyText,
+    Sureness,
 };
+use sk_protocol::settings::SettingValue;
 
-use super::Item;
+use super::{Found, Item};
 use crate::classes::ClassTable;
 use crate::i18n::{self, Language};
 use crate::tr;
@@ -49,7 +53,7 @@ pub(super) fn class_of(kind: &Kind, table: &ClassTable) -> String {
 pub(super) fn answer(
     item: &Item,
     ext: &str,
-    looked: Result<Guess, (IdentifyState, String)>,
+    looked: Result<Found, (IdentifyState, String)>,
 ) -> IdentifiedFile {
     let usual = kinds::of_extension(ext).next();
     let mut out = IdentifiedFile {
@@ -70,9 +74,11 @@ pub(super) fn answer(
         } else {
             ExtensionMatch::Unchecked
         },
+        details: Vec::new(),
+        texts: Vec::new(),
     };
-    let guess = match looked {
-        Ok(guess) => guess,
+    let (guess, details) = match looked {
+        Ok(found) => found,
         Err((state, said)) => {
             out.state = state;
             out.text = why_not(state, &said);
@@ -104,7 +110,92 @@ pub(super) fn answer(
         });
     }
     out.text = sentence(&out);
+    describe(&mut out, &details);
     out
+}
+
+/// Chinese or English of a pair.
+fn either(zh: &'static str, en: &'static str) -> &'static str {
+    match i18n::language() {
+        Language::ZhCn => zh,
+        Language::En => en,
+    }
+}
+
+/// The details in the order of [`words::KEYS`], with their names.
+fn describe(out: &mut IdentifiedFile, d: &Details) {
+    for k in words::KEYS {
+        let label = either(k.zh, k.en).to_owned();
+        if let Some(value) = d.get(k.key) {
+            out.details.push(IdentifyDetail {
+                key: k.key.to_owned(),
+                shown: shown(value, k.unit),
+                value: match value {
+                    // beyond 2^63 there is no size of anything
+                    Value::Number(n) => SettingValue::Int(i64::try_from(n).unwrap_or(i64::MAX)),
+                    Value::Real(n) => SettingValue::Float(n),
+                    Value::Flag(b) => SettingValue::Bool(b),
+                    Value::Time(t) => SettingValue::Int(t),
+                    Value::Word(w) => SettingValue::Str(w.to_owned()),
+                },
+                label,
+            });
+        } else if let Some(t) = d.texts.iter().find(|t| t.key == k.key) {
+            out.texts.push(IdentifyText {
+                key: k.key.to_owned(),
+                label,
+                text: t.value.clone(),
+            });
+        }
+    }
+}
+
+fn shown(value: Value, unit: Unit) -> String {
+    let plain = |n: f64| {
+        let s = format!("{n:.3}");
+        s.trim_end_matches('0').trim_end_matches('.').to_owned()
+    };
+    match (value, unit) {
+        (Value::Flag(true), _) => tr!("是"),
+        (Value::Flag(false), _) => tr!("否"),
+        (Value::Word(w), _) => words::WORDS
+            .iter()
+            .find(|(word, _, _)| *word == w)
+            .map_or(w, |(_, zh, en)| either(zh, en))
+            .to_owned(),
+        // the clock of whoever wrote the file: no zone is known, none is added
+        (Value::Time(t), _) => chrono::DateTime::from_timestamp(t, 0)
+            .map(|t| t.format("%Y-%m-%d %H:%M").to_string())
+            .unwrap_or_default(),
+        (Value::Number(n), Unit::Bytes) => crate::fmt::size(n as f64),
+        (Value::Number(n), Unit::Count) => amount(n),
+        (Value::Number(n), Unit::Hex) => format!("0x{n:X}"),
+        (Value::Number(n), Unit::Pixels) => tr!("{n} 像素", n = n),
+        (Value::Number(n), Unit::Hertz) => format!("{} kHz", plain(n as f64 / 1000.0)),
+        (Value::Number(n), _) => n.to_string(),
+        (Value::Real(n), Unit::Duration) => crate::fmt::duration(n),
+        (Value::Real(n), Unit::Seconds) => tr!("{n} 秒", n = plain(n)),
+        (Value::Real(n), Unit::Degrees) => format!("{} °C", plain(n)),
+        (Value::Real(n), _) => plain(n),
+    }
+}
+
+/// `8,192`, and from a million on in the way of the language: `81.9 亿`, `8.19 billion`.
+fn amount(n: u64) -> String {
+    let short = |of: f64| {
+        let v = n as f64 / of;
+        let s = format!("{v:.*}", if v < 10.0 { 2 } else { 1 });
+        s.trim_end_matches('0').trim_end_matches('.').to_owned()
+    };
+    match (n, i18n::language()) {
+        (0..1_000_000, _) => crate::fmt::count(n as i64),
+        (..100_000_000, Language::ZhCn) => format!("{} 万", short(1e4)),
+        (..1_000_000_000_000, Language::ZhCn) => format!("{} 亿", short(1e8)),
+        (_, Language::ZhCn) => format!("{} 万亿", short(1e12)),
+        (..1_000_000_000, Language::En) => format!("{} million", short(1e6)),
+        (..1_000_000_000_000, Language::En) => format!("{} billion", short(1e9)),
+        (_, Language::En) => format!("{} trillion", short(1e12)),
+    }
 }
 
 fn sentence(f: &IdentifiedFile) -> String {

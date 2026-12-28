@@ -237,5 +237,8 @@
  "另一个程序正在独占使用它，读不了": "another program keeps it to itself; it can't be read",
  "内容只在云端，没有读取（读取会触发下载）": "its contents are only online; not read (reading would download them)",
  "不是普通文件，没有读取": "not a plain file; not read",
- "读取失败：{reason}": "reading failed: {reason}"
+ "读取失败：{reason}": "reading failed: {reason}",
+ "是": "yes",
+ "否": "no",
+ "{n} 像素": "{n} pixels"
 }

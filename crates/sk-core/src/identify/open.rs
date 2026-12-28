@@ -4,16 +4,16 @@ use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::{Component, Path};
 
-use sk_identify::{Guess, SAMPLE};
+use sk_identify::SAMPLE;
 use sk_protocol::identify::IdentifyState;
 
-use super::{Ends, Key};
+use super::{Ends, Found, Key};
 use crate::volume::os_message;
 
 pub(super) enum Read {
     /// The conclusion from the last time: nothing was read
-    Known(Guess),
-    Fresh(Key, Ends),
+    Known(Found),
+    Fresh(Key, Ends, File),
 }
 
 /// Why not, and what the system said when that is all there is to say.
@@ -52,7 +52,7 @@ pub(super) fn plain(path: &Path) -> bool {
     }
 }
 
-pub(super) fn read(path: &Path, known: impl FnOnce(&Key) -> Option<Guess>) -> Result<Read, No> {
+pub(super) fn read(path: &Path, known: impl FnOnce(&Key) -> Option<Found>) -> Result<Read, No> {
     if !plain(path) {
         return Err(no(IdentifyState::NotFile));
     }
@@ -74,8 +74,8 @@ pub(super) fn read(path: &Path, known: impl FnOnce(&Key) -> Option<Guess>) -> Re
         return Err(no(IdentifyState::NotFile));
     }
     let key = key(&file, &meta).map_err(failed)?;
-    if let Some(guess) = known(&key) {
-        return Ok(Read::Known(guess));
+    if let Some(found) = known(&key) {
+        return Ok(Read::Known(found));
     }
     let size = meta.len();
     let head = read_at(&file, 0).map_err(failed)?;
@@ -88,7 +88,14 @@ pub(super) fn read(path: &Path, known: impl FnOnce(&Key) -> Option<Guess>) -> Re
     };
     // one that was cut short meanwhile has no end where it was: the head has to do
     let tail = tail.filter(|t| !t.is_empty());
-    Ok(Read::Fresh(key, Ends { head, tail, size }))
+    Ok(Read::Fresh(key, Ends { head, tail, size }, file))
+}
+
+/// A page for the details; what can't be read is not there.
+pub(super) fn page(file: &File, at: u64, n: usize) -> Vec<u8> {
+    let mut b = read_at(file, at).unwrap_or_default();
+    b.truncate(n);
+    b
 }
 
 /// Up to [`SAMPLE`] bytes from `at`; fewer at the end of the file.

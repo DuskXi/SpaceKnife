@@ -8,16 +8,22 @@
 //!    bytes: text or not, and no format that would have shown its mark;
 //! 3. the extension, when the contents say nothing.
 //!
+//! [`look`] adds the details a header holds: what a model is, the size of a virtual disk inside.
+//!
 //! This crate opens no file and keeps no state: bytes in, a conclusion out. It has no
 //! dependencies, and one `unsafe` block (the call into the AVX2 build of a loop). Files are not
 //! trusted: whatever the bytes, the answer comes in bounded time and memory.
 
+pub mod details;
 pub mod kinds;
 pub mod model;
 mod signatures;
+pub mod source;
 
+use details::Details;
 use kinds::Kind;
 use model::{END, INPUT, LABELS, PADDING};
+use source::Source;
 
 /// The most bytes wanted from each end of a file.
 pub const SAMPLE: usize = 4096;
@@ -119,8 +125,41 @@ pub fn identify(
     model: impl FnOnce(&[u16; INPUT]) -> [f32; LABELS],
 ) -> Guess {
     let known: Vec<&'static Kind> = kinds::of_extension(ext).collect();
-    let mut guess = by_contents(sample, ext, &known, model);
-    guess.extension = compare(&guess, sample, ext, &known);
+    let guess = by_contents(sample, ext, &known, model);
+    with_extension(guess, sample, ext, &known)
+}
+
+/// [`identify`], a look at two places further on where a disc image and Btrfs have their marks,
+/// and the details of what it is ([`details`]).
+pub fn look(
+    source: &mut Source<'_>,
+    ext: &str,
+    model: impl FnOnce(&[u16; INPUT]) -> [f32; LABELS],
+) -> (Guess, Details) {
+    let sample = source.sample();
+    let known: Vec<&'static Kind> = kinds::of_extension(ext).collect();
+    let mut guess = by_contents(&sample, ext, &known, model);
+    // Both leave the start of the file empty, or to a boot program: only then is it worth the pages.
+    let vague = guess.kind.is_none_or(|k| matches!(k.id, "blank" | "disk"));
+    let empty = sample.head.len() == SAMPLE && sample.head[..512].iter().all(|b| *b == 0);
+    if vague && (empty || ext == "iso" || guess.kind.is_some()) {
+        if details::is_disc(source) {
+            guess = answer("iso", Basis::Signature, 1.0);
+        } else if empty && details::is_btrfs(source) {
+            guess = answer("filesystem", Basis::Signature, 1.0);
+        }
+    }
+    let guess = with_extension(guess, &sample, ext, &known);
+    let details = match guess.kind {
+        // told by the extension alone: the contents have nothing to say
+        Some(k) if guess.basis != Some(Basis::Extension) => details::of(source, k.id),
+        _ => Details::default(),
+    };
+    (guess, details)
+}
+
+fn with_extension(mut guess: Guess, sample: &Sample, ext: &str, known: &[&'static Kind]) -> Guess {
+    guess.extension = compare(&guess, sample, ext, known);
     if guess.kind.is_none()
         && guess.extension != Match::Differs
         // contents without a type are not text: of what the extension may be, not a kind of text

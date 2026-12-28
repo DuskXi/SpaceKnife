@@ -4,7 +4,8 @@
 //! `sk_identify` draws the conclusion from bytes; this module gets them, and is where the promises
 //! about reading are kept:
 //!
-//! * at most 4 KB from each end of a file ([`read`]); the bytes are dropped at once, only the
+//! * at most 4 KB from each end of a file ([`open::read`]), and for the details of a few formats up
+//!   to 16 pages of 4 KB more (`sk_identify::source`); the bytes are dropped at once, only the
 //!   conclusion is kept or passed on;
 //! * nothing whose contents are not on this computer is opened (`crate::cloud`), nothing but plain
 //!   files, no link is followed, and the time of last access stays as it was where the system lets
@@ -27,7 +28,9 @@ use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
+use sk_identify::details::Details;
 use sk_identify::model::Model;
+use sk_identify::source::Source;
 use sk_identify::{Guess, Sample};
 use sk_protocol::identify::{IdentifiedFile, IdentifyState};
 use sk_protocol::place::PlaceKind;
@@ -120,11 +123,25 @@ fn one(item: &Item, folders: &Folders<'_>, cancelled: &dyn Fn() -> bool) -> Opti
         open::read(&item.path, |key| MEMORY.lock().get(key, &ext))
     };
     let looked = match looked {
-        Ok(open::Read::Known(guess)) => Ok(guess),
-        Ok(open::Read::Fresh(key, bytes)) => {
-            let guess = sk_identify::identify(&bytes.sample(), &ext, |x| MODEL.get().scores(x));
-            MEMORY.lock().put(key, &ext, guess);
-            Ok(guess)
+        Ok(open::Read::Known(found)) => Ok(found),
+        Ok(open::Read::Fresh(key, bytes, file)) => {
+            // each page further on waits for the disk's turn as well
+            let mut fetch = |at: u64, n: usize| {
+                let _permit = folder.gate.as_ref().and_then(|g| turn(g, cancelled));
+                if cancelled() {
+                    return Vec::new();
+                }
+                open::page(&file, at, n)
+            };
+            let sample = bytes.sample();
+            let mut source = Source::new(&sample, &mut fetch);
+            let (guess, details) = sk_identify::look(&mut source, &ext, |x| MODEL.get().scores(x));
+            if cancelled() {
+                return None; // the pages may be missing: nothing to remember
+            }
+            let found = (guess, Arc::new(details));
+            MEMORY.lock().put(key, &ext, found.clone());
+            Ok(found)
         }
         Err(why) => Err(why),
     };
@@ -229,22 +246,25 @@ struct Key {
     changed: Option<std::time::SystemTime>,
 }
 
+/// What is known of a file: its type and the details.
+type Found = (Guess, Arc<Details>);
+
 /// The last conclusions. The extension is part of the key: it takes part in the conclusion, and a
 /// renamed file is the same file.
 #[derive(Default)]
 struct Memory {
-    known: HashMap<(Key, String), Guess>,
+    known: HashMap<(Key, String), Found>,
     order: VecDeque<(Key, String)>,
 }
 
 impl Memory {
-    fn get(&self, key: &Key, ext: &str) -> Option<Guess> {
-        self.known.get(&(*key, ext.to_owned())).copied()
+    fn get(&self, key: &Key, ext: &str) -> Option<Found> {
+        self.known.get(&(*key, ext.to_owned())).cloned()
     }
 
-    fn put(&mut self, key: Key, ext: &str, guess: Guess) {
+    fn put(&mut self, key: Key, ext: &str, found: Found) {
         let key = (key, ext.to_owned());
-        if self.known.insert(key.clone(), guess).is_none() {
+        if self.known.insert(key.clone(), found).is_none() {
             self.order.push_back(key);
         }
         while self.order.len() > REMEMBERED {

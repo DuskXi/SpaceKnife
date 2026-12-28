@@ -214,7 +214,7 @@ methods! {
     TREE_SUMMARY / TreeSummary = "tree.summary"(TreeSummaryParams) -> TreeSummaryResult;
         "Details-panel data of a node: parent, largest files, per-class totals, newest change, tag, volume.";
     IDENTIFY_FILES / IdentifyFiles = "identify.files"(IdentifyParams) -> IdentifyResult;
-        "What files are, from their first and last bytes (docs/identify.md): at most 4 KB are read from each end, only when the user asks. $/cancel stops it.";
+        "What files are, from their first and last bytes (docs/identify.md): at most 4 KB are read from each end and 64 KB more for the details of some formats, only when the user asks. $/cancel stops it.";
     SNAPSHOT_LIST / SnapshotList = "snapshot.list"(Empty) -> SnapshotListResult;
         "Auto-saved snapshots, newest first (W1).";
     SNAPSHOT_SAVE / SnapshotSave = "snapshot.save"(SnapshotSaveParams) -> SnapshotInfo;

@@ -6,7 +6,7 @@ mod common;
 use common::*;
 use serde_json::{Value, json};
 
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR SECRET-IN-THE-FILE";
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x01\0\0\0\0\x80 SECRET-IN-THE-FILE";
 
 #[tokio::test]
 async fn files_of_a_scan_and_by_path() {
@@ -44,6 +44,16 @@ async fn files_of_a_scan_and_by_path() {
     assert_eq!(files[1]["state"], "not_file");
     assert_eq!(files[2]["kind"], "txt");
     assert_eq!(files[2]["node"], Value::Null);
+    let details = files[0]["details"].as_array().unwrap();
+    let size: Vec<_> = details.iter().map(|d| (&d["key"], &d["value"])).collect();
+    assert_eq!(
+        size,
+        [
+            (&json!("image.width"), &json!(256)),
+            (&json!("image.height"), &json!(128))
+        ]
+    );
+    assert_eq!(files[0]["texts"], json!([]));
     // a conclusion, not the contents
     assert!(!r.to_string().contains("SECRET"));
 }
