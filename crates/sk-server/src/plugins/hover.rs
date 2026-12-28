@@ -1,49 +1,48 @@
 //! What the pointer is on in a plugin's page lights up in the picture beside it (docs/plugins.md,
 //! section 5.6). Nothing of the picture is changed, and nothing is told that `scan.read` does not
-//! give anyway. Which blocks those are is found out here, among those that are drawn; whether it is
-//! the moment for it, the window knows.
+//! give anyway. Which blocks those are is found out by [`crate::lit`]; whether it is the moment for
+//! it, the window knows.
 
-use std::collections::VecDeque;
-use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sk_core::view::lit::{self, Lit};
 use sk_protocol::filter::FilterSyntax;
-use sk_protocol::filter_expr::Query;
+use sk_protocol::filter_expr::Expr;
 use sk_protocol::plugins::{PluginAskWhat, PluginHover, PluginHovered};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
 use super::View;
 use super::api::{self, CallResult, Home, error};
 use crate::app::Server;
-use crate::compute::Latest;
-use crate::tools::plain_path;
+use crate::lit::{self, Ask, Meaning, Places, Special};
+use crate::views::ViewHost;
 
 const PATHS: usize = 200;
 /// Ten times a second; of what comes faster only the last is looked at.
 const EVERY: Duration = Duration::from_millis(100);
-/// For all of it: it has to keep up with a hand.
+/// For the window's answer.
 const WITHIN: Duration = Duration::from_millis(400);
-/// Filters looked up lately, for a picture as it is.
-const KEPT: usize = 16;
+/// For a condition over the whole scan, while the pointer stays where it is; the user is told of it
+/// when it isn't there at once.
+const FIND_WITHIN: Duration = Duration::from_secs(10);
 
 /// What a page asked to light up.
 #[derive(Default)]
 pub struct Hovers {
-    newest: AtomicU64,
+    /// the number of the last one
+    newest: watch::Sender<u64>,
     last: Mutex<Option<Instant>>,
     waits: Mutex<Option<(u64, oneshot::Sender<PluginHovered>)>>,
-    finding: Latest<()>,
-    known: Arc<Mutex<VecDeque<(Known, Lit)>>>,
+    /// a condition that is being looked up, and its answer to come
+    flight: Mutex<Option<(Looked, watch::Receiver<Option<Value>>)>>,
 }
 
-/// The view, its frame, and the filter.
-type Known = (String, u64, String);
+/// The view, the color, and what for.
+#[derive(Clone)]
+struct Looked(String, String, Meaning);
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -57,19 +56,13 @@ struct Args {
     #[serde(default)]
     filter: Option<String>,
     #[serde(default)]
+    special: Option<String>,
+    #[serde(default)]
     color: Option<String>,
 }
 
 fn not_lit(why: &str) -> CallResult {
     Ok(json!({"shown": 0, "why": why}))
-}
-
-fn parse(text: &str) -> Result<Query, String> {
-    let r = crate::views::current_vocab().parse_as(FilterSyntax::Skf, text, None);
-    let why = r.diagnostics.first();
-    let why = why.map(|d| format!("the filter does not parse: {:?} at {}", d.code, d.start));
-    let query = r.query.filter(|q| !q.is_empty());
-    query.ok_or_else(|| why.unwrap_or_else(|| "the filter is empty".into()))
 }
 
 /// The window's answer.
@@ -82,6 +75,13 @@ pub fn answered(view: &View, request: u64, h: PluginHovered) {
     }
 }
 
+/// Tells the window; None: nothing any more.
+fn tell(server: &Arc<Server>, view: &View, h: Option<PluginHover>) {
+    api::ask(server, view, PluginAskWhat::Hover, |e| {
+        e.hover = Some(h.unwrap_or_default());
+    });
+}
+
 /// `sk.view.hover(…)`; null: nothing any more.
 pub async fn hover(
     server: &Arc<Server>,
@@ -89,12 +89,17 @@ pub async fn hover(
     mut a: Value,
     home: &Home,
 ) -> CallResult {
-    let mine = view.hovers.newest.fetch_add(1, Ordering::SeqCst) + 1;
-    let newest = || view.hovers.newest.load(Ordering::SeqCst) == mine;
-    if a.is_null() {
-        api::ask(server, view, PluginAskWhat::Hover, |e| {
-            e.hover = Some(PluginHover::default());
+    let next = || {
+        let mut mine = 0;
+        view.hovers.newest.send_modify(|n| {
+            *n += 1;
+            mine = *n;
         });
+        mine
+    };
+    if a.is_null() {
+        next();
+        tell(server, view, None);
         return Ok(Value::Null);
     }
     home.expand(&mut a);
@@ -102,9 +107,12 @@ pub async fn hover(
         Ok(a) => a,
         Err(e) => return error("BAD_REQUEST", e.to_string()),
     };
-    let ways = [a.paths.is_some(), a.class_id.is_some(), a.filter.is_some()];
-    if ways.iter().filter(|w| **w).count() != 1 {
-        return error("BAD_REQUEST", "give one of paths, class_id and filter");
+    let which = a.paths.is_some() || a.class_id.is_some() || a.filter.is_some();
+    if a.special.is_some() == which {
+        return error(
+            "BAD_REQUEST",
+            "give paths, class_id and filter (together: what they all hold for), or special alone",
+        );
     }
     let color = a.color.unwrap_or_default();
     let hex = |c: &str| {
@@ -116,12 +124,42 @@ pub async fn hover(
     if a.paths.as_ref().is_some_and(|p| p.len() > PATHS) {
         return error("BAD_REQUEST", format!("at most {PATHS} paths"));
     }
-    let query = match a.filter.as_deref().map(parse) {
-        Some(Err(why)) => return error("BAD_REQUEST", why),
-        Some(Ok(q)) => Some(q),
-        None => None,
+    let special = a.special.unwrap_or_default();
+    let Some(special) = Special::parse(&special) else {
+        return error("BAD_REQUEST", "special is \"free\" or \"unknown\"");
+    };
+    let filter = a.filter.as_deref().map(|f| (f, FilterSyntax::Skf));
+    let query = match lit::condition(filter, a.class_id.map(Expr::Class)) {
+        Ok(q) => q,
+        Err(why) => return error("BAD_REQUEST", why),
+    };
+    let ask = Ask {
+        places: a.paths.map(Places::Paths),
+        query,
+        special,
     };
 
+    let at = server.plugin_host.context.lock().clone();
+    let host = server.views.lookup(&at.view_id);
+    let wanted = a.scan_id.as_ref().is_none_or(|id| *id == at.scan_id);
+    let Some(host) = host.filter(|_| wanted && !at.scan_id.is_empty()) else {
+        next();
+        return not_lit("not_here");
+    };
+    let of = Meaning::of(&ask).map(|m| Looked(host.id.clone(), color.clone(), m));
+    // the page says it again while the same is still looked up: one answer for both
+    let flight = view.hovers.flight.lock().clone();
+    if let (Some(of), Some((doing, mut answer))) = (&of, flight)
+        && (&doing.0, &doing.1) == (&of.0, &of.1)
+        && doing.2.same(&of.2)
+        && let Ok(v) = answer.wait_for(Option::is_some).await
+        && let Some(v) = v.clone()
+    {
+        return Ok(v);
+    }
+
+    let mine = next();
+    let newest = || *view.hovers.newest.borrow() == mine;
     let wait = {
         let mut last = view.hovers.last.lock();
         let now = Instant::now();
@@ -134,83 +172,97 @@ pub async fn hover(
         return not_lit("not_now");
     }
 
-    let at = server.plugin_host.context.lock().clone();
-    let host = server.views.lookup(&at.view_id);
-    let wanted = a.scan_id.as_ref().is_none_or(|id| *id == at.scan_id);
-    let Some(host) = host.filter(|_| wanted && !at.scan_id.is_empty()) else {
-        return not_lit("not_here");
-    };
-    let class_id = a.class_id.unwrap_or_default();
-    let (paths, text) = (a.paths, a.filter.unwrap_or_default());
-    let (view_id, known) = (host.id.clone(), view.hovers.known.clone());
-    let find = move || {
-        let (ctx, key, found) = {
-            let v = host.view.lock();
-            let frame = v.last.as_ref()?;
-            let key: Known = (host.id.clone(), frame.serial, text);
-            let found = known
-                .lock()
-                .iter()
-                .find(|k| k.0 == key)
-                .map(|k| k.1.clone());
-            (v.ctx.clone(), key, found)
-        };
-        // (the filter over the whole scan, as the filter box does it, and not while the view is held)
-        let r = query
-            .filter(|_| found.is_none())
-            .map(|q| ctx.evaluate(&q, None));
-        let v = host.view.lock();
-        let frame = v.last.as_ref().filter(|f| f.serial == key.1)?;
-        let nodes = ctx.store.read();
-        let lit = if let Some(paths) = paths {
-            let ids: Vec<_> = paths
-                .iter()
-                .map(|p| nodes.find_shown(Path::new(&plain_path(p))))
-                .collect();
-            let users = nodes.find_shown(&sk_core::paths::home_dir());
-            let roots = nodes.roots();
-            lit::of_nodes(&frame.draw, &nodes, &ids, |n| {
-                roots.contains(&n) || Some(n) == users
-            })
-        } else if let Some(r) = r {
-            let lit = lit::of_filter(&frame.draw, &nodes, &r);
-            let mut known = known.lock();
-            if known.len() >= KEPT {
-                known.pop_front();
+    /// What is looked up, for as long as it is.
+    struct Flight<'a>(&'a Hovers, watch::Sender<Option<Value>>);
+    impl Drop for Flight<'_> {
+        fn drop(&mut self) {
+            let mut f = self.0.flight.lock();
+            if f.as_ref()
+                .is_some_and(|f| f.1.same_channel(&self.1.subscribe()))
+            {
+                *f = None;
             }
-            known.push_back((key, lit.clone()));
-            lit
-        } else {
-            found.unwrap_or_default()
-        };
-        Some((frame.generation, lit))
+        }
+    }
+    let flight = of.clone().map(|of| {
+        let (tx, rx) = watch::channel(None);
+        *view.hovers.flight.lock() = Some((of, rx));
+        Flight(&view.hovers, tx)
+    });
+    let out = light(server, view, host, ask, color, mine).await;
+    if let (Some(f), Ok(v)) = (&flight, &out) {
+        f.1.send_replace(Some(v.clone()));
+    }
+    out
+}
+
+async fn light(
+    server: &Arc<Server>,
+    view: &Arc<View>,
+    host: Arc<ViewHost>,
+    ask: Ask,
+    color: String,
+    mine: u64,
+) -> CallResult {
+    let newest = || *view.hovers.newest.borrow() == mine;
+    let view_id = host.id.clone();
+    let special = match ask.special {
+        Special::None => "",
+        Special::Free => "free",
+        Special::Unknown => "unknown",
     };
-    let found = view.hovers.finding.run((), find);
-    let Ok(Ok(Some((generation, lit)))) = tokio::time::timeout(WITHIN, found).await else {
-        return not_lit("not_now");
+    let mut said = false;
+    let slow = |generation| {
+        said = true;
+        let finding = PluginHover {
+            view_id: view_id.clone(),
+            generation,
+            finding: true,
+            ..PluginHover::default()
+        };
+        tell(server, view, Some(finding));
+    };
+    // it ends as soon as the pointer is on something else
+    let mut newer = view.hovers.newest.subscribe();
+    let found = tokio::select! {
+        r = tokio::time::timeout(FIND_WITHIN, lit::find(host, ask, slow)) => r,
+        _ = newer.wait_for(|n| *n != mine) => return not_lit("not_now"),
     };
     if !newest() {
         return not_lit("not_now");
     }
-    if class_id.is_empty() && lit.nodes.is_empty() && lit.inside.is_empty() {
-        // what was lit before is not it
-        api::ask(server, view, PluginAskWhat::Hover, |e| {
-            e.hover = Some(PluginHover::default());
-        });
-        return Ok(json!({"shown": 0, "nearest": 0, "outside": lit.outside}));
+    let Ok(Some(f)) = found else {
+        if said {
+            tell(server, view, None);
+        }
+        return not_lit("not_now");
+    };
+    let lit = f.lit;
+    if lit.total == 0 && lit.missing == 0 && lit.nodes.is_empty() && f.inside.is_empty() {
+        // nothing is like that: what was lit before is not it
+        tell(server, view, None);
+        return Ok(
+            json!({"shown": 0, "nearest": 0, "outside": lit.outside, "missing": lit.missing}),
+        );
     }
 
     let (tx, rx) = oneshot::channel();
-    let (shown, nearest) = (lit.nodes.len(), lit.inside.len());
-    let by_class = !class_id.is_empty();
+    let nearest = f.inside.len();
+    let shown = lit.nodes.len() + nearest + usize::from(!special.is_empty() && lit.total > 0);
     let request = api::ask(server, view, PluginAskWhat::Hover, |e| {
         // (set before it goes out, or the answer could be there first)
         e.hover = Some(PluginHover {
-            view_id,
-            generation,
+            view_id: view_id.clone(),
+            generation: f.generation,
+            finding: false,
             nodes: lit.nodes,
-            inside: lit.inside,
-            class_id,
+            inside: f.inside,
+            special: special.to_owned(),
+            levels: f.levels,
+            outside: lit.outside as u32,
+            missing: lit.missing as u32,
+            total: lit.total,
+            seen: lit.seen,
             color,
         });
         *view.hovers.waits.lock() = Some((e.request, tx));
@@ -218,9 +270,12 @@ pub async fn hover(
     debug_assert!(request > 0);
     match tokio::time::timeout(WITHIN, rx).await {
         Ok(Ok(h)) if h.lit => Ok(json!({
-            "shown": if by_class { h.blocks } else { (shown + nearest) as i64 },
+            "shown": shown,
             "nearest": nearest,
             "outside": lit.outside,
+            "missing": lit.missing,
+            "size_on_disk": lit.total,
+            "in_view": lit.seen,
         })),
         _ => not_lit("not_now"),
     }

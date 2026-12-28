@@ -8,11 +8,13 @@ use sk_core::layout::registry;
 use sk_core::tr;
 use sk_core::view::{results_page, showable};
 use sk_protocol::EmptyResult;
+use sk_protocol::filter_expr::Expr;
 use sk_protocol::methods::*;
-use sk_protocol::view::{ViewListResult, VisualInfo, VisualListResult};
+use sk_protocol::view::{ViewListResult, ViewLit, VisualInfo, VisualListResult};
 
 use crate::compute::Latest;
-use crate::rpc::Router;
+use crate::lit::{self, Ask, Places, Special};
+use crate::rpc::{Router, RpcError};
 use crate::topics::TopicRegistry;
 use crate::views::{apply_settings, settings_key};
 
@@ -199,6 +201,54 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
             .collect();
         visuals.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.id.cmp(&b.id)));
         Ok(VisualListResult { visuals })
+    });
+
+    r.add::<ViewLitMethod, _, _>(|call, p| async move {
+        let host = call.server.views.get(&call.session, &p.view_id)?;
+        let special = Special::parse(&p.special);
+        let special = special.ok_or_else(|| RpcError::invalid_params("special: free, unknown"))?;
+        let and = p.class_id.map(Expr::Class).into_iter();
+        let and = and.chain(p.tag.map(Expr::Tag));
+        let filter = p.filter.as_deref().map(|f| (f, p.syntax));
+        let query = lit::condition(filter, and).map_err(RpcError::invalid_params)?;
+        let places = match (p.nodes, p.generation, p.paths) {
+            (Some(n), Some(g), None) => Some(Places::Nodes(n, g)),
+            (None, _, p) => p.map(Places::Paths),
+            _ => return Err(RpcError::invalid_params("nodes with generation, or paths")),
+        };
+        if (special == Special::None) == (places.is_none() && query.is_none()) {
+            return Err(RpcError::invalid_params(
+                "places, a condition, or special alone",
+            ));
+        }
+        // a newer one of this view ends it
+        let mut mine = 0;
+        host.lights.newest.send_modify(|n| {
+            *n += 1;
+            mine = *n;
+        });
+        let mut newer = host.lights.newest.subscribe();
+        let ask = Ask {
+            places,
+            query,
+            special,
+        };
+        let found = tokio::select! {
+            f = lit::find(host.clone(), ask, |_| ()) => f,
+            _ = newer.wait_for(|n| *n != mine) => return Err(RpcError::superseded()),
+        };
+        // (no picture yet, or the tree was numbered anew: nothing of it is there)
+        let f = found.map(|f| ViewLit {
+            generation: f.generation,
+            nodes: f.lit.nodes,
+            inside: f.inside,
+            levels: f.levels,
+            outside: f.lit.outside as u32,
+            missing: f.lit.missing as u32,
+            total: f.lit.total,
+            seen: f.lit.seen,
+        });
+        Ok(f.unwrap_or_default())
     });
 
     let latest: Arc<Latest<(String, u32, u32)>> = Arc::new(Latest::new());

@@ -28,6 +28,7 @@ use super::classes::{ClassMap, FALLBACK_BASE, FolderClasses, looks_like_stream};
 use super::moment::resolve;
 use super::names::{NameIndex, glob_of_ext};
 use super::text::Matcher;
+use crate::aside::Stop;
 
 /// Store flag of each attribute.
 pub fn attr_flag(a: AttrName) -> Flags {
@@ -238,6 +239,8 @@ struct Eval<'a> {
     tags: Vec<u8>,
     /// the class each folder gives the files in it, when the tree asks for classes
     folder_col: Option<Arc<Vec<u8>>>,
+    /// looked at in the longer loops, and between the passes
+    stop: Stop,
 }
 
 /// Nodes evaluated by one task.
@@ -367,6 +370,7 @@ impl<'a> Eval<'a> {
                 .unwrap_or_else(|| Arc::new(NameIndex::new())),
             tags,
             folder_col: folder_col.filter(|c| c.iter().any(|&v| v != 0)),
+            stop: crate::aside::here(),
         }
     }
 
@@ -430,6 +434,7 @@ impl<'a> Eval<'a> {
             .enumerate()
             .with_min_len(1 << 14)
             .for_each(|(i, o)| {
+                self.stop.check_at(i);
                 let k = kind[i];
                 if k == Kind::File as u8 {
                     let e = exts[i] as usize;
@@ -454,6 +459,7 @@ impl<'a> Eval<'a> {
         const RUN: usize = 1 << 12;
         let (kind, parent, nodes) = (self.kind, self.parent, self.nodes);
         out.par_chunks_mut(RUN).enumerate().for_each(|(c, chunk)| {
+            self.stop.check();
             let mut path: Vec<u8> = Vec::with_capacity(260);
             let (mut folder, mut base) = (-1i32, 0usize);
             for (k, o) in chunk.iter_mut().enumerate() {
@@ -639,6 +645,7 @@ impl<'a> Eval<'a> {
                 None => lift = Some(folders),
             }
         }
+        self.stop.check();
         if let Some(mut l) = lift {
             down(&self.order, self.parent, &mut l);
             if list.len() == 1 {
@@ -658,7 +665,10 @@ impl<'a> Eval<'a> {
             .enumerate()
             .skip(1)
             .with_min_len(1 << 14)
-            .for_each(|(i, o)| *o = kind[i] == Kind::Dir as u8 && self.holds(&cond, i, false));
+            .for_each(|(i, o)| {
+                self.stop.check_at(i);
+                *o = kind[i] == Kind::Dir as u8 && self.holds(&cond, i, false);
+            });
         out
     }
 
@@ -970,6 +980,7 @@ pub fn evaluate_query(nodes: &Nodes, query: &Query, ctx: &FilterContext) -> Filt
         .par_chunks_mut(BLOCK)
         .enumerate()
         .for_each(|(b, out)| {
+            ev.stop.check();
             let from = b * BLOCK;
             let gone = Flags::GONE.bits();
             let kinds = &ev.kind[from..];
@@ -980,6 +991,7 @@ pub fn evaluate_query(nodes: &Nodes, query: &Query, ctx: &FilterContext) -> Filt
             ev.narrow(&cond, from, out);
         });
     drop(cond);
+    ev.stop.check();
     let n = ev.n;
     let mut count = vec![0u32; n];
     let mut alloc = vec![0i64; n];
@@ -1003,6 +1015,7 @@ pub fn evaluate_query(nodes: &Nodes, query: &Query, ctx: &FilterContext) -> Filt
             }
         });
     // add every node's values into its ancestors, children first
+    ev.stop.check();
     let parent = ev.parent;
     ev.order.up(n, |i| {
         if count[i] == 0 {
@@ -1016,6 +1029,7 @@ pub fn evaluate_query(nodes: &Nodes, query: &Query, ctx: &FilterContext) -> Filt
             size[p] += size[i];
         }
     });
+    ev.stop.check();
     let Hits { maybe, sure } = hits;
     let mut folder_hit = maybe.unwrap_or_else(|| vec![false; n]);
     let (mut folders, mut whole) = (Vec::new(), Vec::new());

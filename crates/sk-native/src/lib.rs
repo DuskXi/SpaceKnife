@@ -23,6 +23,7 @@ pub mod fold;
 pub mod hardscan;
 #[cfg(feature = "mft")]
 pub mod mft;
+pub mod threads;
 mod util;
 
 /// The crate version (as `spaceknife_native.__version__` was).

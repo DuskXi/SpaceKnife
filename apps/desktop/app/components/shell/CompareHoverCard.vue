@@ -1,11 +1,11 @@
 <!-- The hover card of a change (UI-W6-20…22): both sizes, the change in percent, and the children
-     that changed most (CompareHoverCard in shell/Compare.tsx). -->
+     that changed most; of what moved also where to or from, and what says so (UI-W6-47). -->
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from "vue";
 
 import Icon from "@/components/ui/Icon.vue";
 import { useHoverCard } from "@/composables/useHoverCard";
-import { KIND_ICON, sideName } from "@/lib/compare";
+import { KIND_ICON, movedInOut, moveEvidence, moveSince, otherEnd, sideName, tailPath } from "@/lib/compare";
 import { fmtDelta, fmtInt, fmtSize } from "@/lib/format";
 import { cardAvoid, hoverFacts, placeCompareCard } from "@/lib/hoverCard";
 import { t } from "@/lib/i18n";
@@ -78,10 +78,11 @@ const view = computed(() => {
   if (!r) return null;
   const it = r.item;
   const pct = it.base > 0 ? (it.delta / it.base) * 100 : null;
-  const sep = it.path.includes("\\") ? "\\" : "/";
-  const parts = it.path.split(sep);
-  const path = parts.length > 3 ? `…${sep}${parts.slice(-2).join(sep)}` : it.path;
-  return { it, pct, path, tname: target.value ? sideName(target.value) : t("目标") };
+  const m = it.moved;
+  const move = m && { way: m.way, other: otherEnd(m), evidence: moveEvidence(m.part_of), since: moveSince(m.part_of) };
+  // a folder, or small items together, in which things moved
+  const inside = m ? null : movedInOut(it.moved_in, it.moved_out);
+  return { it, pct, move, inside, path: tailPath(it.path), tname: target.value ? sideName(target.value) : t("目标") };
 });
 </script>
 
@@ -100,6 +101,20 @@ const view = computed(() => {
       </span>
       <span v-if="view.pct != null && view.it.status !== 'deleted'" class="mono">{{ `${view.pct >= 0 ? "+" : "−"}${Math.abs(view.pct).toFixed(1)}%` }}</span>
     </div>
+    <div v-if="view.move" class="cmp-card-move small">
+      <div class="cmp-card-end">
+        <Icon name="moved" :size="13" />
+        <span>{{ view.move.other }}</span>
+      </div>
+      <div class="muted">{{ view.move.evidence }}</div>
+      <div v-if="view.move.since" class="muted">{{ view.move.since }}</div>
+    </div>
+    <div v-if="view.inside" class="cmp-card-move small">
+      <div class="cmp-card-end">
+        <Icon name="moved" :size="13" />
+        <span>{{ view.inside }}</span>
+      </div>
+    </div>
     <div v-if="info.children.length > 0" class="cmp-card-kids">
       <div v-for="k in info.children" :key="k.node" class="cmp-card-kid small">
         <Icon :name="KIND_ICON[k.kind]" :size="13" />
@@ -108,6 +123,6 @@ const view = computed(() => {
         <span class="mono">{{ fmtDelta(k.delta) }}</span>
       </div>
     </div>
-    <div class="muted small cmp-card-hint">{{ t("双击放大 · 右键更多") }}</div>
+    <div class="muted small cmp-card-hint">{{ view.move ? t("双击放大 · 右键看另一头") : t("双击放大 · 右键更多") }}</div>
   </div>
 </template>

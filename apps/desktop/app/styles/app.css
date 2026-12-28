@@ -343,10 +343,19 @@ button.pane-crumb:hover { background: var(--sk-color-bg-hover); color: var(--sk-
 .app-main > :first-child { flex: 1 1 auto; min-width: 0; }
 .plugin-column { flex: none; display: flex; min-height: 0; }
 .plugin-column.at-left { order: -1; flex-direction: row-reverse; }
-.plugin-column.at-left .inspector { border-left: 0; border-right: 1px solid var(--sk-color-line-subtle); }
+/* a band of its own between the picture and a plugin: a line alone makes the two look like one
+   (lib/pluginSize.ts, EDGE). The grip is always there: this is what is dragged */
+.plugin-column:not(.in-tab) .inspector { border: 0; }
+.plugin-column:not(.in-tab) > .col-resizer { width: 8px; background: var(--sk-color-line-strong); }
+.plugin-column:not(.in-tab) > .col-resizer::before { left: -2px; width: 12px; }
+.plugin-column:not(.in-tab) > .col-resizer::after { inset: 50% auto auto 50%; width: 2px; height: 36px; margin: -18px 0 0 -1px; border-radius: 1px; background: var(--sk-color-text-secondary); }
+.plugin-column.at-bottom > .col-resizer.row { width: auto; height: 8px; }
+.plugin-column.at-bottom > .col-resizer.row::before { inset: -2px 0 auto; width: auto; height: 12px; }
+.plugin-column.at-bottom > .col-resizer.row::after { width: 36px; height: 2px; margin: -1px 0 0 -18px; }
+.plugin-column:not(.in-tab) > .col-resizer:is(:hover, :focus-visible)::after, body:is(.col-resizing, .row-resizing) .plugin-column:not(.in-tab) > .col-resizer::after { background: var(--sk-color-accent-default); }
 .app-main.plugin-below { flex-direction: column; }
-.plugin-column.at-bottom { flex-direction: column; height: var(--plugin-h); }
-.plugin-column.at-bottom .inspector { flex: 1 1 auto; width: auto; max-width: none; border-left: 0; border-top: 1px solid var(--sk-color-line-subtle); }
+.plugin-column.at-bottom { flex-direction: column; height: calc(var(--plugin-h) + 8px); }
+.plugin-column.at-bottom .inspector { flex: 1 1 auto; width: auto; max-width: none; }
 .plugin-column:not(.in-tab) .plugin-placer { cursor: grab; }
 /* where a plugin's page would go, while its title is dragged */
 .plugin-zones { position: fixed; z-index: 65; background: color-mix(in srgb, var(--sk-color-bg-app, var(--sk-color-bg-window)) 40%, transparent); pointer-events: none; }
@@ -1138,6 +1147,13 @@ body.row-resizing .col-resizer::after { background: var(--sk-color-accent-defaul
 .cmp-badge { display: inline-flex; align-items: center; height: 15px; padding: 0 5px; border-radius: 4px; font-size: 10px; font-weight: 600; flex: none; }
 .cmp-badge.new { background: var(--sk-color-accent-default); color: var(--sk-color-text-on-accent); }
 .cmp-badge.deleted { box-shadow: inset 0 0 0 1px var(--sk-color-line-strong); color: var(--sk-color-text-secondary); }
+.cmp-badge.here { background: var(--sk-color-text-secondary); color: var(--sk-color-bg-panel); }
+/* what moved: its colour with stripes, as on the map (UI-W6-44) */
+.cmp-striped { background: repeating-linear-gradient(135deg, var(--cmp-fill) 0 3px, color-mix(in srgb, var(--cmp-fill) 78%, #000) 3px 6px); }
+.cmp-moved-sum { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: -2px -6px; padding: 2px 6px; border: 0; border-radius: var(--sk-radius-sm); background: transparent; color: inherit; text-align: left; }
+.cmp-moved-sum:hover { background: var(--sk-color-bg-hover); }
+.cmp-moved-sum > :first-child { flex: none; }
+.cmp-moved-sum > .muted { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cmp-list { padding: 8px 0 4px; border-bottom: 1px solid var(--sk-color-line-subtle); }
 .cmp-list-head { padding: 4px 16px 6px; }
 .cmp-empty { padding: 4px 16px 8px; }
@@ -1147,6 +1163,13 @@ body.row-resizing .col-resizer::after { background: var(--sk-color-accent-defaul
 .cmp-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .cmp-row-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .cmp-row-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sk-color-text-primary); }
+.cmp-move { position: relative; display: flex; align-items: stretch; }
+.cmp-move .cmp-row { padding-top: 5px; padding-bottom: 5px; }
+.cmp-move.on .cmp-row { background: color-mix(in srgb, var(--sk-color-accent-default) 14%, transparent); font-weight: 600; }
+.cmp-move-from { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 400; color: var(--sk-color-text-tertiary); }
+/* over the size, on hover or focus: the way back to where it was */
+.cmp-move-back { position: absolute; right: 12px; bottom: 3px; width: 22px; height: 20px; opacity: 0; background: var(--sk-color-bg-raised); }
+.cmp-move:hover .cmp-move-back, .cmp-move-back:focus-visible { opacity: 1; }
 .cmp-reason { color: var(--sk-color-text-tertiary); white-space: nowrap; flex: none; }
 .cmp-bar { height: 3px; border-radius: 2px; min-width: 2px; }
 .cmp-row-delta { flex: none; width: 70px; text-align: right; color: var(--sk-color-text-primary); }
@@ -1164,6 +1187,9 @@ body.row-resizing .col-resizer::after { background: var(--sk-color-accent-defaul
 .cmp-card-title { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .cmp-card-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cmp-card-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmp-card-move { display: flex; flex-direction: column; gap: 3px; padding-top: 6px; border-top: 1px solid var(--sk-color-line-subtle); }
+.cmp-card-end { display: flex; gap: 6px; color: var(--sk-color-text-primary); overflow-wrap: anywhere; }
+.cmp-card-end svg { flex: none; margin-top: 2px; }
 .cmp-card-kids { display: flex; flex-direction: column; gap: 4px; padding-top: 6px; border-top: 1px solid var(--sk-color-line-subtle); }
 .cmp-card-kid { display: flex; align-items: center; gap: 6px; }
 .cmp-card-hint { padding-top: 2px; color: var(--sk-color-text-tertiary); }
