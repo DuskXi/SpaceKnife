@@ -380,6 +380,21 @@ async function panel(p, ask, { scan_id, now }, problems) {
   }
   if (rows.length < (mark === "bars" ? 1 : 2)) return void wrong("there is not enough in it to draw");
 
+  // in the colours of the map: a file's class, of a folder what most of it is
+  if (mark === "tree" && rows.every((r) => r.path || r.id)) {
+    try {
+      const kinds = await each(rows, async (r) => {
+        if (r.id) return r.id;
+        const said = await ask("describe", { path: r.path, top: 1 });
+        return said.class ?? said.by_class?.[0]?.class;
+      });
+      rows = rows.map((r, i) => ({ ...r, kind: kinds[i] ?? "other" }));
+      out.kinds = [...new Set(rows.map((r) => r.kind))];
+    } catch (e) {
+      if (e?.name === "AbortError") throw e; // (else it stays in one colour)
+    }
+  }
+
   if (mark === "heat") {
     if (rows.some((r) => !r.path)) return void wrong("heat needs folders as rows: children, cleanup or total, without groups");
     const kinds = p.columns !== "ages";
@@ -471,7 +486,11 @@ const written = (p, r) => {
 /** What the model put into a group, for the user to see. */
 export function membersOf(r) {
   if (!r?.group || !r.members?.length) return "";
-  const names = r.members.slice(0, 3).map(lastOf).join(t("、"));
+  const last = r.members.map(lastOf);
+  // (four files called model.safetensors are told apart by the folder they are in)
+  const alike = new Set(last).size < last.length;
+  const cut = (path) => path.split(onWindows(path) ? /[\\/]+/ : /\/+/).filter(Boolean).slice(alike ? -2 : -1).join(onWindows(path) ? "\\" : "/");
+  const names = r.members.slice(0, 3).map(cut).join(t("、"));
   return r.count > 3 ? t("{names} 等 {n} 项", { names, n: count(r.count) }) : names;
 }
 

@@ -35,6 +35,7 @@ export const tools = {
   describe: { run: ({ path = H, top = 10 }) => {
     const i = item(path);
     const kinds = [...new Set(under(path).map((f) => f[3]))].map((k) => [k, under(path).filter((f) => f[3] === k)]);
+    if (i.kind === "file") return { ...i, class: under(path)[0][3] };
     return { ...i, folders: 3, item_count: children(path).length, largest_items: children(path).slice(0, top), largest_files: under(path).map(([p]) => item(p)).sort((a, b) => b.size_on_disk - a.size_on_disk).slice(0, top), by_class: kinds.map(([k, l]) => ({ class: k, size_on_disk: add(l, 1), files: add(l, 4) })).sort((a, b) => b.size_on_disk - a.size_on_disk) };
   } },
   find: { run: ({ path = H, query, limit = 50 }) => {
