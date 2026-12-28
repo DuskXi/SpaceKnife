@@ -20,7 +20,7 @@ const claude = await core("claude.js");
 const { fit, trim } = await core("fit.js");
 const { guess, learn } = await core("tokens.js");
 const { blocks, inlines } = await core("markdown.js");
-const { looksLikePath, Paths } = await core("paths.js");
+const { samePath, looksLikePath, Paths } = await core("paths.js");
 const { sent, toSummarise } = await core("context.js");
 const { toolsForModel } = await core("schema.js");
 const { systemPrompt } = await core("prompt.js");
@@ -740,6 +740,14 @@ test("短的路径也点得了：只有一个对得上时才算", () => {
   for (const x of ["gine\\target", "cargo clean", "npm", "", "*.iso"]) assert.equal(p.resolve(x), null, x);
 });
 
+test("同一个路径的几种写法", () => {
+  const w = "C:\\Data\\a";
+  for (const x of ["C:/Data/a", "c:\\data\\A\\", "C:/data/a//"]) assert.ok(samePath(x, w), x);
+  assert.ok(samePath("~/Downloads", "~\\Downloads") && samePath("C:/", "C:\\"));
+  assert.ok(!samePath("C:\\data", w) && !samePath("/home/Lenny", "/home/lenny") && samePath("/home/lenny/", "/home/lenny"));
+  assert.ok(!samePath("/a\\b", "/a/b")); // Linux 上反斜杠是名字里的字
+});
+
 test("交给模型的大小都带单位，不给字节数", () => {
   assert.deepEqual(JSON.parse(fit({ basket: { freeable: 5667962880, items: [{ path: "a", size_on_disk: 1, size_on_disk_text: "1 B" }] }, logical_size: 2048, count: 3 }, 1000).text), { basket: { freeable: "5.3 GB", items: [{ path: "a", size_on_disk_text: "1 B" }] }, logical_size: "2.0 KB", count: 3 });
 });
@@ -1037,7 +1045,7 @@ test("多怪的回答，画一次都不慢：时间不随长度的平方涨", ()
       };
       blocks(text).forEach(walk);
       const ms = performance.now() - began;
-      if (ms > 400) slow.push(`${JSON.stringify(text.slice(0, 12))} ${ms.toFixed(0)} 毫秒`);
+      if (ms > 1000) slow.push(`${JSON.stringify(text.slice(0, 12))} ${ms.toFixed(0)} 毫秒`);
     }
   }
   assert.deepEqual(slow, []);

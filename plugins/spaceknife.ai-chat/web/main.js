@@ -11,6 +11,7 @@ import { netProblem } from "./core/errors.js";
 import { asJson, asText } from "./core/exports.js";
 import { setLanguage, short, size, t } from "./core/i18n.js";
 import { userMessage } from "./core/messages.js";
+import { samePath } from "./core/paths.js";
 import { factsOf, forget, goesTo, limitOf, list, listed, newTo, SERVICES } from "./core/services.js";
 import { Composer } from "./ui/composer.js";
 import { fill, h, icon, iconButton, visible } from "./ui/dom.js";
@@ -406,8 +407,14 @@ async function switchView(result, args) {
 async function unstage(result, paths) {
   const c = chat;
   try {
-    const said = await sk.tools.call("unstage_own", { paths });
-    result.staged = { ...result.staged, added: 0, before: 0, refused: [], missing: [], ...result.staged, out: said.taken_out ?? [] };
+    // the program wants them as it wrote them itself; the model may have written them another way
+    const own = ({ items = [] }) => items.filter((i) => i.mine && paths.some((p) => samePath(p, i.path))).map((i) => i.path);
+    const there = own(await sk.tools.call("deletion_basket", {}));
+    const out = there.length ? ((await sk.tools.call("unstage_own", { paths: there })).taken_out ?? []) : [];
+    // (looked at again, not taken from the answer: what is still in there may be deleted later)
+    const left = own(await sk.tools.call("deletion_basket", {}));
+    const before = result.staged?.out ?? [];
+    result.staged = { added: 0, before: 0, refused: [], refusedCount: 0, missing: [], inside: null, ...result.staged, out: [...before, ...out], left };
     delete result.staged.unknown;
     if (chat === c) log.changed(result);
     void store(c);
@@ -475,7 +482,8 @@ function suggest() {
   return h("div", { class: "empty" }, h("h2", null, t("问问你的磁盘")), context.scan ? h("div", { class: "suggestions" }, ["what", "overview", "cleanup", "old"].map(ask)) : drives());
 }
 
-/** Nothing is open: the drives to scan, one click each. */
+/** Nothing is open: the drives to scan, one click each. Where a drive is goes along as data, not in the
+ *  user's words: on macOS and Linux it holds the volume's name, and whoever made the disk chose that. */
 function drives() {
   const box = h("div", { class: "suggestions" }, h("p", { class: "muted" }, t("先在 SpaceKnife 里打开一次扫描，或者让它扫描一个文件夹。")));
   // a model that can't call tools can't scan either
@@ -490,7 +498,7 @@ function drives() {
         real.map((d) =>
           h(
             "button",
-            { type: "button", class: "suggestion drive", onclick: () => send(t("扫描 {path}，看看空间都用在哪。", { path: d.path }), null) },
+            { type: "button", class: "suggestion drive", onclick: () => send(t("扫描我选的这个盘，看看空间都用在哪。"), { drive: d.path }, t("扫描 {path}", { path: d.path })) },
             icon("drive"),
             h("span", null, `${t("扫描 {path}", { path: d.path })}${d.label ? `  ${visible(d.label)}` : ""}`),
             h("span", { class: "muted small" }, `${size(d.used)} / ${size(d.total)}`),

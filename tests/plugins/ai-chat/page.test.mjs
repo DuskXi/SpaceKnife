@@ -72,19 +72,33 @@ const CASES = {
     await until(() => !p.busy() && kept, "答完");
     assert.ok(kept.includes("要紧的问题"), "发请求的时候，问题已经存下来了");
   },
-  async "放进去以后能从卡片上取出来：只取这一次放的，存盘再打开也记得"() {
+  async "放进去以后能从卡片上取出来：模型怎么写路径都行；没取成的照实说还在"() {
     const p = await open("claude");
-    let out = null;
-    p.host.tools.unstage_own = { run: (a) => ((out = a.paths), { taken_out: ["C:\\data\\a"], not_yours_or_not_there: ["C:\\data\\b"] }) };
-    fake.answer = ({ turn }) => (turn ? { text: "放好了。" } : { calls: [{ name: "stage_for_deletion", args: { scan_id: "s1", paths: ["C:\\data\\a", "C:\\data\\b"] } }] });
+    let basket = ["C:\\data\\a", "C:\\data\\b", "C:\\data\\用户自己放的"];
+    const inside = () => ({ items: basket.map((path) => ({ path, mine: !path.includes("用户") })) });
+    const stuck = new Set(["C:\\data\\b"]); // 程序没能取出来的
+    let asked = null;
+    p.host.tools.deletion_basket = { run: inside };
+    p.host.tools.unstage_own = {
+      run: ({ paths }) => {
+        asked = paths;
+        const out = basket.filter((x) => paths.includes(x) && !stuck.has(x));
+        basket = basket.filter((x) => !out.includes(x));
+        return { taken_out: out, basket: inside() };
+      },
+    };
+    fake.answer = ({ turn }) => (turn ? { text: "放好了。" } : { calls: [{ name: "stage_for_deletion", args: { scan_id: "s1", paths: ["c:/DATA/a/", "C:/data/b"] } }] });
     p.ask("放进删除篮");
     await until(() => p.button("取出来") && !p.busy(), "卡片");
     p.click("取出来");
     await until(() => /取出来了 1 项，不在删除篮里了/.test(p.text(".card")), "写明了");
-    assert.deepEqual(out, ["C:\\data\\a", "C:\\data\\b"]);
-    assert.equal(p.button("取出来"), null);
-    assert.ok(!p.text(".card").includes("C:\\data\\b"));
-    await until(() => JSON.stringify([...p.host.store.values()]).includes('"out":["C:'), "存下来");
+    assert.deepEqual(asked, ["C:\\data\\a", "C:\\data\\b"]); // 用程序自己的写法去取
+    assert.match(p.text(".card"), /还有 1 项没能取出来，仍在删除篮里/);
+    stuck.clear();
+    p.click("取出来");
+    await until(() => /取出来了 2 项/.test(p.text(".card")) && !p.button("取出来"), "再取一次");
+    assert.deepEqual(basket, ["C:\\data\\用户自己放的"]);
+    await until(() => JSON.stringify([...p.host.store.values()]).includes('"left":[]'), "存下来");
   },
   async "图：点一行就定位，方向键走得动，名字里的怪字写出来"() {
     const p = await open("claude");
@@ -131,7 +145,9 @@ const CASES = {
     assert.match(p.text(".drive"), /扫描 D:\\ {2}资料40 B \/ 100 B/);
     p.click(p.all(".drive")[0]);
     await until(() => fake.chats().length, "发出去");
-    assert.ok(words(fake.chats()[0]).some((x) => x.text?.startsWith("扫描 D:\\，看看空间都用在哪")));
+    const said = words(fake.chats()[0]).map((x) => x.text ?? "").join("");
+    assert.match(said, /^扫描我选的这个盘，看看空间都用在哪。\n\n<view about="the drive the user picked[^>]*>\n\{"drive":"D:/);
+    assert.match(p.text(".bubble"), /D:\\/);
   },
   async "没勾 Ollama 模型库的地址：说清楚，什么都不发；勾上以后自己去查大小"() {
     const p = await open("ollama");

@@ -203,7 +203,7 @@ export function toModel(c) {
 export const chartText = (c) => [`[${titleOf(c)}] ${totalOf(c)}`, ...linesOf(c).map((l) => `  ${l.value.padStart(9)}  ${l.share.padStart(4)}  ${l.row?.path ?? l.name}`)].join("\n");
 
 /** Whether an answer already has a table of its own: then no chart is drawn beside it unasked. */
-export const hasTable = (text) => (text.match(/^\s*\|.*\|\s*$/gm) ?? []).length >= 4;
+export const hasTable = (text) => text.split("\n").filter((l) => l.length > 2 && /^\s{0,8}\|/.test(l) && l.trimEnd().endsWith("|")).length >= 4;
 
 /** Picks the one chart that goes under an answer from what was looked up for it: for models that are
  *  not asked to draw. */

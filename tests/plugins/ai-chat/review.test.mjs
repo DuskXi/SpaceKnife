@@ -376,6 +376,7 @@ const CASES = {
       tools: {
         ...tools(),
         stage_for_deletion: { run: () => ((basket = ["C:\\data\\a"]), { added: 1, merged: 0, refused: [], basket: inside() }) },
+        deletion_basket: { run: inside },
         // 照后端的样子：路径要一字不差
         unstage_own: { run: ({ paths = [] }) => { const out = basket.filter((x) => !paths.length || paths.includes(x)); basket = basket.filter((x) => !out.includes(x)); return { taken_out: out, not_yours_or_not_there: paths.filter((x) => !out.includes(x)), basket: inside() }; } },
       },
@@ -384,6 +385,7 @@ const CASES = {
     await until(() => p.button("取出来"), "卡片");
     p.click("取出来");
     await sleep(200);
+    assert.deepEqual(basket, []); // 用程序自己的写法去取，取到了
     assert.ok(!basket.length || !/不在删除篮里/.test(p.text(".card")), `篮里还有 ${basket}，卡片却写着：${p.text(".card")}`);
   },
   async "AI-25 一长串空行，判断有没有表格也不慢"() {

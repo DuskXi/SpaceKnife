@@ -182,13 +182,14 @@ class Question {
     if (this.editing) return;
     const { m } = this;
     const place = m.view && (m.view.selected || m.view.folder);
+    const drive = m.view?.drive && h("div", { class: "place", title: visible(m.view.drive) }, h("bdi", null, visible(m.view.drive)));
     const filter = m.view?.filter && t("过滤：{filter}", { filter: visible(m.view.filter) });
     const key = JSON.stringify([m.text, !!m.data]);
     if (key === this.key) return;
     this.key = key;
     fill(
       this.element,
-      h("div", { class: "bubble" }, h("div", { class: "plain" }, m.text), place && pathLink(place, `${t("提问时在看这里")}${t("：")}${place}`, () => this.log.on.reveal(place, m.view.scan_id), { class: "place path" }, false), filter && h("div", { class: "place", title: filter }, h("bdi", null, filter))),
+      h("div", { class: "bubble" }, h("div", { class: "plain" }, m.text), drive, place && pathLink(place, `${t("提问时在看这里")}${t("：")}${place}`, () => this.log.on.reveal(place, m.view.scan_id), { class: "place path" }, false), filter && h("div", { class: "place", title: filter }, h("bdi", null, filter))),
       h("div", { class: "tools" }, iconButton("edit", t("改了再问"), () => this.edit())),
       m.data !== undefined &&
         h("details", { class: "call" }, h("summary", null, icon("search", 14), h("span", { class: "what" }, m.data ? t("这个模型不会用工具：SpaceKnife 先查好了再问") : t("这个模型不会用工具，现在也没有打开的扫描"))), m.data && h("pre", { tabindex: "0" }, m.data)),
@@ -474,7 +475,15 @@ class Call {
       } catch {}
       return result.declined ? null : h("div", { class: "card" }, h("p", { class: "strong" }, t("没有放进删除篮")), error && h("p", { class: "muted" }, error));
     }
-    if (s.out) return h("div", { class: "card" }, h("p", { class: "strong" }, s.out.length ? t("取出来了 {n} 项，不在删除篮里了", { n: count(s.out.length) }) : t("这几项已经不在删除篮里，或者不是它放的")), this.list(s.out.length ? s.out : (s.inside ?? this.paths)));
+    if (s.out) {
+      return h(
+        "div",
+        { class: "card" },
+        s.out.length > 0 && [h("p", { class: "strong" }, t("取出来了 {n} 项，不在删除篮里了", { n: count(s.out.length) })), this.list(s.out)],
+        s.left?.length > 0 && [h("p", { class: "strong" }, t("还有 {n} 项没能取出来，仍在删除篮里", { n: count(s.left.length) })), this.list(s.left), h("p", { class: "muted small" }, t("也可以在删除篮里自己取出来。")), this.takeOut(s.left)],
+        !s.out.length && !s.left?.length && [h("p", { class: "strong" }, t("删除篮里没有它放的这几项")), this.list(s.inside ?? this.paths)],
+      );
+    }
     const some = s.added + s.before > 0;
     return h(
       "div",

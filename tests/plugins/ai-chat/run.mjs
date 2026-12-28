@@ -193,12 +193,13 @@ const listing = (dir) => readdirSync(dir, { recursive: true }).map((f) => `${f} 
 
 // ------------------------------------------------------------------ 程序
 
+/** 一个没人用的口。几组同时起的时候，系统挨个发的号会撞上（放开到用上之间隔着几秒），所以自己随便挑。 */
 const freePort = () =>
   new Promise((ok) => {
-    const s = createServer().listen(0, "127.0.0.1", () => {
-      const { port } = s.address();
-      s.close(() => ok(port));
-    });
+    const port = 20_000 + Math.floor(Math.random() * 25_000);
+    const s = createServer()
+      .once("error", () => ok(freePort()))
+      .listen(port, "127.0.0.1", () => s.close(() => ok(port)));
   });
 
 async function start(work) {

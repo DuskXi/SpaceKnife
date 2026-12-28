@@ -7,6 +7,14 @@ const BOUNDARY = /[\s，。、；：！？）】」』》)\],;!?"'|*<>]/;
 /** Whether a text in backticks is a path as SpaceKnife writes them. */
 export const looksLikePath = (t) => t.length < 2000 && !/[\n\r]/.test(t) && (/^[A-Za-z]:[\\/]/.test(t) || /^~(?:[\\/]|$)/.test(t) || /^\/[^/\s*][^*]*$/.test(t)) && !/[*?|"]/.test(t);
 
+/** Whether a path as someone wrote it is the program's `known`: Windows doesn't mind which way the
+ *  separators lean, nor capitals, nor one at the end. */
+export function samePath(written, known) {
+  const win = /^[A-Za-z]:|\\/.test(known);
+  const f = (p) => (win ? p.replaceAll("/", "\\").toLowerCase() : p).replace(/(?<=[^\\/])[\\/]+$/, "");
+  return f(written) === f(known);
+}
+
 const plain = (p) => (p.length > 3 ? p.replace(/[\\/]+$/, "") : p);
 
 export class Paths {
