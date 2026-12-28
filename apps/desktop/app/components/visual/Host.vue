@@ -19,6 +19,7 @@ import { fmtDelta, fmtInt, fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { palette } from "@/lib/theme";
 import { setViewSettings, viewCall } from "@/state/actions";
+import { countOf } from "@/state/pluginHover";
 import { type Hint, patchView, setting, useApp } from "@/state/store";
 import { type ColorMode, rgba } from "@/treemap/paint";
 import { acquireGl, type GlContext } from "@/visual/glContext";
@@ -243,6 +244,7 @@ const pointing = computed(() => {
   const h = view.value?.hint;
   if (!h?.by) return "";
   const name = h.by;
+  if ("cls" in h && !countOf(props.viewId, h.cls)) return t("插件「{name}」指着的都太小，这里没有画出来", { name });
   const inside = "nodes" in h && !!h.inside?.length;
   if (inside && "nodes" in h && !h.nodes.length) return t("插件「{name}」指着的在虚线框里面，没有单独画出来", { name });
   return inside ? t("插件「{name}」指着亮着的这些；虚线框里面还有，没有单独画出来", { name }) : t("插件「{name}」指着亮着的这些", { name });

@@ -92,7 +92,7 @@ subscribe((s) => {
 });
 
 /** How many blocks of the picture are of a class. */
-function countOf(viewId: string, cls: string): number {
+export function countOf(viewId: string, cls: string): number {
   const s = get();
   const f = s.views[viewId]?.frame;
   const at = s.vocab?.classes.findIndex((c) => c.id === cls) ?? -1;

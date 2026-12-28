@@ -157,7 +157,12 @@ onScopeDispose(() => {
   set({ pluginOnTop: false });
 });
 
-const focusView = () => window.sk.plugins?.focus(true);
+/** Tab reached the view's place: the keyboard goes over. The focus doesn't stay here, or it would
+ *  go over again each time the window gets it back: what the user then types is the window's. */
+function focusView(): void {
+  place.value?.blur();
+  window.sk.plugins?.focus(true);
+}
 </script>
 
 <template>

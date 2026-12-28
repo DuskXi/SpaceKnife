@@ -289,6 +289,7 @@
  "插件「{name}」指着亮着的这些": "The plugin “{name}” points at what is lit",
  "插件「{name}」指着亮着的这些；虚线框里面还有，没有单独画出来": "The plugin “{name}” points at what is lit; more is inside the dashed outlines, without a block of its own",
  "插件「{name}」指着的在虚线框里面，没有单独画出来": "What the plugin “{name}” points at is inside the dashed outline; it has no block of its own",
+ "插件「{name}」指着的都太小，这里没有画出来": "What the plugin “{name}” points at is too small to be drawn here",
  "插件「{name}」说": "The plugin “{name}” says",
  "插件「{name}」指的是这里": "The plugin “{name}” means this",
  "插件「{name}」放了 {n} 项": "Plugin “{name}” put {n|# item|# items} here",
