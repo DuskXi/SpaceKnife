@@ -1543,6 +1543,16 @@ impl Tools {
             }
             out["item_count"] = kids["total"].clone();
         }
+        if node["kind"] == "dir" {
+            // the newest change of anything in it
+            out["latest_change"] = unix_time(s["latest_mtime"].as_i64().unwrap_or(0));
+        }
+        let v = &s["volume"];
+        if v["mount_point"].is_string() {
+            let (total, free) = (v["total"].as_i64(), v["free"].as_i64());
+            out["drive"] = json!({"path": v["mount_point"], "total": total, "free": free,
+                "free_text": free.map(size_text)});
+        }
         if !s["folder_class"].is_null() {
             out["folder_type"] = s["folder_class"].clone();
         }

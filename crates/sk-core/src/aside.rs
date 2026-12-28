@@ -84,7 +84,27 @@ pub fn here() -> Stop {
 /// Whether this thread is at work aside: it may be slow, so it holds no lock meanwhile that the
 /// user's own work waits for.
 pub fn is_aside() -> bool {
-    HERE.with_borrow(Option::is_some)
+    std::thread::current()
+        .name()
+        .is_some_and(|n| n.starts_with(NAME))
+}
+
+/// The user's own work, with everything the computer has, that can be stopped all the same.
+pub fn stoppable<T>(stop: &Stop, f: impl FnOnce() -> T) -> Result<T, Stopped> {
+    caught(|| with(stop, f))
+}
+
+/// Runs `f` on this thread; [`here`] gives `stop` there.
+fn with<T>(stop: &Stop, f: impl FnOnce() -> T) -> T {
+    struct Back(Option<Stop>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            HERE.set(self.0.take());
+        }
+    }
+    let _back = Back(HERE.replace(Some(stop.clone())));
+    stop.check();
+    f()
 }
 
 /// Whether what was caught is a job being stopped: whoever catches panics lets it pass.
@@ -97,6 +117,8 @@ pub fn threads() -> usize {
     (sk_native::cpus::usable() / 4).clamp(1, 16)
 }
 
+const NAME: &str = "aside-";
+
 struct Pool {
     threads: rayon::ThreadPool,
     /// held while a job runs: the processor time all of them had used after the last one
@@ -106,7 +128,7 @@ struct Pool {
 static POOL: LazyLock<Option<Pool>> = LazyLock::new(|| {
     let threads = rayon::ThreadPoolBuilder::new()
         .num_threads(threads())
-        .thread_name(|i| format!("aside-{i}"))
+        .thread_name(|i| format!("{NAME}{i}"))
         .start_handler(|_| sk_native::threads::stand_back())
         .build()
         .inspect_err(|e| tracing::error!("no threads for work aside: {e}"))
@@ -120,17 +142,7 @@ static POOL: LazyLock<Option<Pool>> = LazyLock::new(|| {
 /// Does `f` aside (blocking until it is done, and before that until what runs there is), and says
 /// what processor time it took.
 pub fn run<T: Send>(stop: &Stop, f: impl FnOnce() -> T + Send) -> (Result<T, Stopped>, Duration) {
-    let job = || {
-        struct Back(Option<Stop>);
-        impl Drop for Back {
-            fn drop(&mut self) {
-                HERE.set(self.0.take());
-            }
-        }
-        let _back = Back(HERE.replace(Some(stop.clone())));
-        stop.check();
-        f()
-    };
+    let job = || with(stop, f);
     let Some(pool) = &*POOL else {
         return (caught(job), Duration::ZERO);
     };

@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "ff4f338a3608910c";
+export const SCHEMA_HASH = "3feac795936960ad";
 
 export interface AgeCond {
   end: number;
@@ -966,6 +966,22 @@ export interface Limits {
   max_outbound_chunk_bytes: number;
 }
 
+/** A block that something is a part of. */
+export interface LitPart {
+  /**
+   * The block's key: a file or folder, some that share a block («+152 items»), or the folder
+   * that the picture shows
+   */
+  key: number;
+  /** So many levels below the picture's folder it is (the deepest of several); 0: not said */
+  level: number;
+  /** The one file or folder that it is, with its allocated bytes; "" for more than one */
+  name: string;
+  /** Of the block's size, 0 to 1 */
+  part: number;
+  size: number;
+}
+
 /** One second of the W2 load curve. */
 export interface LoadPoint {
   /** Task Manager 'active time' of the whole disk, % */
@@ -1623,18 +1639,28 @@ export interface PluginHideHomeParams {
 
 /**
  * What lights up in a picture while the pointer is on something in the plugin's page
- * (docs/plugins.md, section 5.6). All empty: nothing any more.
+ * (docs/plugins.md, section 5.6). Without a view: nothing any more.
  */
 export interface PluginHover {
-  /** All blocks of this class */
-  class_id: string;
   /** `#rrggbb` of what the pointer is on; "" for the program's own */
   color: string;
+  /** It isn't known yet: a filter over a large scan takes a moment */
+  finding: boolean;
   generation: number;
-  /** It is somewhere in these: marked another way */
-  inside: number[];
-  /** These blocks are it */
+  /** It is a part of these */
+  inside: LitPart[];
+  /** The picture shows so many levels */
+  levels: number;
+  missing: number;
+  /** The keys of the blocks that are it */
   nodes: number[];
+  /** So many of the places are not in the folder that the picture shows, or not in the scan */
+  outside: number;
+  seen: number;
+  /** The block of the free space (`free`) or of the unknown (`unknown`); "" for neither */
+  special: string;
+  /** Allocated bytes of all of it, and of what is in those blocks */
+  total: number;
   /** The window's view, and the numbering of the nodes */
   view_id: string;
 }
@@ -1644,8 +1670,6 @@ export interface PluginHover {
  * a page could ask fifteen times a second.)
  */
 export interface PluginHovered {
-  /** With `class_id`: this many blocks */
-  blocks?: number;
   lit: boolean;
 }
 
@@ -2841,6 +2865,43 @@ export interface ViewListResult {
   views: ViewState[];
 }
 
+/** Which blocks of the picture that is. Nothing in the view has changed. */
+export interface ViewLit {
+  generation: number;
+  /** It is a part of these */
+  inside: LitPart[];
+  /** The picture shows so many levels */
+  levels: number;
+  /** And so many are not in the scan */
+  missing: number;
+  /** The keys of the blocks that are it */
+  nodes: number[];
+  /** So many of the places are in the scan, but not in the folder that the picture shows */
+  outside: number;
+  seen: number;
+  /** Allocated bytes of all of it, and of what is in those blocks */
+  total: number;
+}
+
+/**
+ * What to find in a view's picture: files and folders (`nodes` or `paths`); with a condition
+ * (`class_id`, `filter`, `tag`: all that are given), what holds for it, in those or anywhere; or
+ * the block of the `free` or `unknown` space.
+ */
+export interface ViewLitParams {
+  class_id?: string | null;
+  filter?: string | null;
+  /** The numbering `nodes` were read in; needed with them */
+  generation?: number | null;
+  nodes?: number[] | null;
+  paths?: string[] | null;
+  /** `free` or `unknown`; alone */
+  special?: string;
+  syntax?: "skf" | "everything";
+  tag?: "red" | "yellow" | "green" | "blue" | null;
+  view_id: string;
+}
+
 export interface ViewOpenParams {
   scan_id: string;
   settings?: ViewSettingsParams | null;
@@ -3300,6 +3361,8 @@ export interface Methods {
   "view.home": { params: ViewIdParams; result: ViewUpdate };
   /** Views of this session (optionally of one scan). */
   "view.list": { params: ViewListParams; result: ViewListResult };
+  /** Which blocks of a view's picture are something named elsewhere, whole or in part. Nothing changes; a newer one for the same view ends it. */
+  "view.lit": { params: ViewLitParams; result: ViewLit };
   /** Open a view (tab / pane) on a scan; sends its first frame. */
   "view.open": { params: ViewOpenParams; result: ViewUpdate };
   /** Send a fresh frame of a view. */

@@ -120,7 +120,19 @@ export interface Pointed {
  * of its bands, `#rrggbb` (the accent without one). `inside`: folders that what is meant is somewhere
  * in, but is not drawn: they get a dashed line and nothing else, for they are not it. `by`: the
  * plugin that points, said in a corner of the picture. */
-export type Hint = ({ generation: number; nodes: readonly number[]; inside?: readonly number[] } | { cls: string; node: number }) & { color?: string; by?: string };
+/** It is a part of this block: of so much of it, 0 to 1; and which one it is. */
+export interface HintPart {
+  /** the block's key */
+  node: number;
+  part: number;
+  label?: string;
+}
+export type Hint = ({ generation: number; nodes: readonly number[]; inside?: readonly (number | HintPart)[]; special?: "free" | "unknown" } | { cls: string; node: number }) & {
+  color?: string;
+  /** whose pointer it is, and what is said of it in a corner */
+  by?: string;
+  says?: string;
+};
 
 export type ConnState = "starting" | "ready" | "lost" | "failed";
 

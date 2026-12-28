@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::macros::str_enum;
 use crate::place::PlaceKind;
 use crate::validate::{self as v, Validate, ValidationResult};
+use crate::view::LitPart;
 
 str_enum! {
     pub enum PluginSourceKind {
@@ -768,18 +769,35 @@ pub struct PluginAskEvent {
 }
 
 /// What lights up in a picture while the pointer is on something in the plugin's page
-/// (docs/plugins.md, section 5.6). All empty: nothing any more.
+/// (docs/plugins.md, section 5.6). Without a view: nothing any more.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PluginHover {
     /// The window's view, and the numbering of the nodes
     pub view_id: String,
     pub generation: u64,
-    /// These blocks are it
+    /// It isn't known yet: a filter over a large scan takes a moment
+    #[serde(default)]
+    pub finding: bool,
+    /// The keys of the blocks that are it
     pub nodes: Vec<u32>,
-    /// It is somewhere in these: marked another way
-    pub inside: Vec<u32>,
-    /// All blocks of this class
-    pub class_id: String,
+    /// It is a part of these
+    pub inside: Vec<LitPart>,
+    /// The block of the free space (`free`) or of the unknown (`unknown`); "" for neither
+    #[serde(default)]
+    pub special: String,
+    /// The picture shows so many levels
+    #[serde(default)]
+    pub levels: u32,
+    /// Allocated bytes of all of it, and of what is in those blocks
+    #[serde(default)]
+    pub total: i64,
+    #[serde(default)]
+    pub seen: i64,
+    /// So many of the places are not in the folder that the picture shows, or not in the scan
+    #[serde(default)]
+    pub outside: u32,
+    #[serde(default)]
+    pub missing: u32,
     /// `#rrggbb` of what the pointer is on; "" for the program's own
     pub color: String,
 }
@@ -790,9 +808,6 @@ pub struct PluginHover {
 #[serde(deny_unknown_fields)]
 pub struct PluginHovered {
     pub lit: bool,
-    /// With `class_id`: this many blocks
-    #[serde(default)]
-    pub blocks: i64,
 }
 
 str_enum! {

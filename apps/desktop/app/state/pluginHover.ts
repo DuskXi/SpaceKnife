@@ -3,11 +3,12 @@
 // a light on what is there: nothing is changed, and whatever the user does in the window ends it.
 
 import type { PluginAskEvent, PluginHover } from "@/protocol/generated";
+import { fmtPct, fmtSize } from "@/lib/format";
+import { t } from "@/lib/i18n";
 import { call } from "@/state/actions";
 import { lightUp } from "@/state/marks";
 import { pluginInSight } from "@/state/plugins";
 import { activeTab, focusedViewId, get, type Hint, subscribe } from "@/state/store";
-import { Kind } from "@/visual/frame";
 
 /** Not heard of again for so long: whatever the page was about is over. */
 const LASTS_MS = 10_000;
@@ -27,8 +28,32 @@ let held = 0;
 
 export function endHover(): void {
   clearTimeout(timer);
+  next = null;
+  shown = "";
   if (lit) lightUp(lit, null);
   lit = "";
+}
+
+/** What is lit next, when the picture is ready for it: a hand goes down a chart faster than a large
+ *  picture is drawn, and each one drawn in between would only be waited for. */
+let next: Hint | null = null;
+/** what is lit, as a text: the same again is not drawn again */
+let shown = "";
+function light(viewId: string, what: Hint): void {
+  if (lit !== viewId) endHover();
+  lit = viewId;
+  clearTimeout(timer);
+  timer = setTimeout(endHover, LASTS_MS);
+  const waits = next !== null;
+  next = what;
+  if (waits) return;
+  requestAnimationFrame(() => {
+    const [now, text] = [next, JSON.stringify(next)];
+    next = null;
+    if (!now || !lit || text === shown) return;
+    shown = text;
+    lightUp(lit, now);
+  });
 }
 
 /** Whatever happens in the window's own page; the pointer moving into it is enough. */
@@ -50,7 +75,7 @@ function may(h: PluginHover): boolean {
   const tab = activeTab(s);
   if (!pluginInSight(s) || pointerHere || theirs) return false;
   if (tab.kind !== "scan" || tab.compare || focusedViewId(s) !== h.view_id) return false;
-  if (s.views[h.view_id]?.info?.generation !== h.generation && !h.class_id) return false;
+  if (s.views[h.view_id]?.info?.generation !== h.generation) return false;
   return !s.paletteOpen && !s.menu && !document.querySelector(".modal-back, .menu, .ctxmenu");
 }
 
@@ -67,37 +92,40 @@ function flickers(what: string): boolean {
   return true;
 }
 
+/** What the program says of it in a corner of the picture. */
+function words(h: PluginHover, name: string): string {
+  if (h.finding) return t("正在找插件「{name}」指着的…", { name });
+  const size = fmtSize(h.total);
+  if (!h.nodes.length && !h.inside.length && !(h.special && h.total)) {
+    if (h.outside) return t("插件「{name}」指着的不在现在放大的这个文件夹里", { name });
+    if (h.missing) return t("插件「{name}」指着的不在这次扫描里", { name });
+    return t("插件「{name}」指着的一共 {size}，在每一块里都太少，没有标出来", { name, size });
+  }
+  const share = h.total > 0 ? h.seen / h.total : 1;
+  const all = share > 0.99 ? t("插件「{name}」指着的一共 {size}", { name, size }) : t("插件「{name}」指着的一共 {size}，图上亮着其中 {share}", { name, size, share: fmtPct(h.seen, h.total) });
+  return h.inside.length ? t("{all}。条纹铺多少，就占那一块多少", { all }) : all;
+}
+
+/** Which one it is, in a block that isn't it: with how deep, when that is why it has none itself. */
+function label(i: PluginHover["inside"][number], levels: number): string | undefined {
+  if (!i.name) return undefined;
+  const it = `${i.name} ${fmtSize(i.size)}`;
+  return i.level > levels ? t("{it}（在第 {level} 层，现在显示 {levels} 层）", { it, level: i.level, levels }) : it;
+}
+
 /** `sk.view.hover` of a plugin's page. */
 export async function hoverForPlugin(ev: PluginAskEvent, name: string): Promise<void> {
   const h = ev.hover;
   if (!h?.view_id) return endHover();
   const ok = may(h);
-  const more = { color: h.color || undefined, by: name };
-  const what: Hint = h.class_id ? { cls: h.class_id, node: 0, ...more } : { generation: h.generation, nodes: h.nodes, inside: h.inside, ...more };
+  const inside = h.inside.map((i) => ({ node: i.key, part: i.part, label: label(i, h.levels) }));
+  const what: Hint = { generation: h.generation, nodes: h.nodes, inside, special: (h.special || undefined) as "free" | undefined, color: h.color || undefined, by: name, says: words(h, name) };
   if (!ok) endHover();
-  else if (!lit || !flickers(`${h.class_id} ${h.nodes} ${h.inside}`)) {
-    if (lit !== h.view_id) endHover();
-    lit = h.view_id;
-    lightUp(lit, what);
-    clearTimeout(timer);
-    timer = setTimeout(endHover, LASTS_MS);
-  }
-  const blocks = ok && h.class_id ? countOf(h.view_id, h.class_id) : 0;
-  await call("plugin.answer", { view: ev.view, request: ev.request, path: null, hovered: { lit: ok, blocks } }).catch(() => undefined);
+  else if (!lit || h.finding || !flickers(`${h.special} ${h.nodes} ${JSON.stringify(h.inside)}`)) light(h.view_id, what);
+  if (!h.finding) await call("plugin.answer", { view: ev.view, request: ev.request, path: null, hovered: { lit: ok } }).catch(() => undefined);
 }
 
 // put away, closed, or another tab
 subscribe((s) => {
   if (lit && (!pluginInSight(s) || focusedViewId(s) !== lit)) endHover();
 });
-
-/** How many blocks of the picture are of a class. */
-export function countOf(viewId: string, cls: string): number {
-  const s = get();
-  const f = s.views[viewId]?.frame;
-  const at = s.vocab?.classes.findIndex((c) => c.id === cls) ?? -1;
-  if (!f || at < 0) return 0;
-  let n = 0;
-  for (let i = 0; i < f.count; i++) if (f.cls[i] === at && f.kind[i] !== Kind.FOLDER) n++;
-  return n;
-}
