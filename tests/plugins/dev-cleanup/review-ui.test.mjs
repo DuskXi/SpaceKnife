@@ -305,6 +305,20 @@ test("DC-51 面板变窄、变宽以后，键盘还停在原来那个项目上",
   }
 });
 
+test("DC-52 补查到第几个：数字一直在变，读屏软件不能每变一次就把整条提示念一遍", { skip }, async () => {
+  let slow = false;
+  const page = await open({ scan: busy, size: "500,420", change: async (name, _args, go) => (slow && name === "find" && (await later(400)), go()) });
+  slow = true;
+  await page.eval(`document.querySelector('[title="把现在的列表存成 CSV"]').click()`);
+  const number = `[...document.querySelectorAll(".news p")].find((e) => /^\\d+ \\/ \\d+$/.test(e.innerText.trim()))`;
+  await page.until(`!!${number}`, 5);
+  // 最近的一层说了算：role=alert、status 会念，aria-live="off" 不念
+  const heard = await page.eval(`(() => { const e = ${number}.closest("[aria-live], [role=alert], [role=status]"); return !!e && e.getAttribute("aria-live") !== "off"; })()`);
+  for (let i = 0; i < 100 && !page.saved.length; i++) await later(100);
+  assert.equal(page.saved.length, 1, "对照：查完就存了");
+  assert.equal(heard, false, "数字在会念出来的提示里");
+});
+
 test("DC-38 换到别的扫描以后，「整个扫描：甲」看的还是甲", { skip }, async () => {
   const page = await open({ scan: few });
   // 用户去看另一个扫描的标签，再回来：列表还是之前那个，下拉框里也写着它的名字
