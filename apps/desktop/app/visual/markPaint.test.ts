@@ -1,0 +1,193 @@
+// The marks' colour on the blocks keeps their labels readable, in both themes and with any accent,
+// and can be told from the blocks without it; the pictures of the marks are made once per change and
+// let go when nothing is to be seen (markPaint.ts).
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import { themes } from "@design/tokens";
+
+import { diffTiers } from "@/lib/diff";
+import { applyAccent, applyTheme, onAccentHex, accentHex, palette } from "@/lib/theme";
+import { labelColors, type RGBA, rgba } from "@/treemap/paint";
+
+import { center } from "./colors";
+import { Kind } from "./frame";
+import { flameGeometry } from "./flame/geometry";
+import { blend, contrastOn, MarkLayers, paintOver, paintUnder, READABLE, type Skin, skinOf, tintOver, tintsOf } from "./markPaint";
+import { HINT_FADE_MS, HINT_HOLD_MS, MARK_FADE_MS, markSet } from "./marks";
+import { encodeFrame, PathRecorder, rectScene } from "./testing/fixtures";
+import { treemapGeometry } from "./treemap/geometry";
+import { HIT_ROOT, type PaintSettings, type RectFrame } from "./types";
+
+const THEMES = ["dark", "light"] as const;
+// the presets, and colours a user may choose
+const ACCENTS = ["#8B9CFF", "#D4FF3A", "#5EC8B8", "#F2A65A", "#FF2020", "#FFE600", "#101010", "#FFFFFF"];
+afterEach(() => (applyTheme("dark"), applyAccent("#8B9CFF")));
+
+/** Every hex colour below a token group. */
+const all = (o: object): [string, string][] => Object.entries(o).flatMap(([k, v]) => (typeof v === "string" ? (v.startsWith("#") && v.length === 7 ? [[k, v] as [string, string]] : []) : v && typeof v === "object" ? all(v).map(([n, c]) => [`${k}.${n}`, c] as [string, string]) : []));
+
+/** What a row can be painted with: classes, ages, changes, branches, rings, headers, stripes. */
+function skins(): [string, Skin][] {
+  const P = palette();
+  const T = P.treemap;
+  const fills = [...all(T.class), ...all(T.time), ...all(T.diff), ...all(P.visual.branch), ...all(P.visual.ring), ["collapsed", T.collapsed] as [string, string]];
+  const out: [string, Skin][] = fills.map(([n, c]) => {
+    const bg = rgba(c);
+    const [ink, sub] = labelColors(bg);
+    return [`${n} ${c}`, { bg, ink, sub }];
+  });
+  for (const [n, l] of Object.entries(T.level)) out.push([`header ${n}`, { bg: rgba(l.headerBg), ink: l.headerText, sub: l.headerSub }]);
+  for (const n of ["free", "unknown", "pending"] as const) for (const s of ["stripeA", "stripeB"] as const) out.push([`${n} ${s}`, { bg: rgba(T[n][s]), ink: T[n].text, sub: T[n].sub }]);
+  out.push(["centre", { bg: center().bg, ink: center().text, sub: center().sub }]);
+  return out;
+}
+const under = (s: Skin, accent: string): RGBA => blend(tintOver(s, accent, palette().treemap.pointed.tint), palette().treemap.pointed.tint, s.bg);
+const apart = (a: RGBA, b: RGBA) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+describe("the colour over a block", () => {
+  it.each(THEMES)("leaves every name and size as readable as before, or 6.5 and 5 to 1 (%s)", (theme) => {
+    applyTheme(theme);
+    expect(skins().length).toBeGreaterThan(60);
+    for (const accent of [themes[theme].color.accent.default, ...ACCENTS])
+      for (const [name, s] of skins()) {
+        const bg = under(s, accent);
+        for (const k of ["ink", "sub"] as const) expect(contrastOn(s[k], bg), `${name}, ${k} under ${accent}`).toBeGreaterThanOrEqual(Math.min(READABLE[k], contrastOn(s[k], s.bg)) - 1e-9);
+      }
+  });
+
+  it.each(THEMES)("can be seen on orange, yellow, green, light blue and dark grey (%s)", (theme) => {
+    applyTheme(theme);
+    const C = palette().treemap.class;
+    for (const c of ["video", "archive", "data", "exec", "code", "other", "game"] as const) {
+      const bg = rgba(C[c]);
+      const [ink, sub] = labelColors(bg);
+      expect(apart(under({ bg, ink, sub }, accentHex()), bg), c).toBeGreaterThan(0.1); // (light blue is next to the accent)
+    }
+  });
+
+  it.each(THEMES)("has a line around it that stands out from the picture's ground, with a thin one of the opposite shade (%s)", (theme) => {
+    applyTheme(theme);
+    expect(contrastOn(accentHex(), rgba(palette().treemap.ground))).toBeGreaterThanOrEqual(3);
+    expect(contrastOn(onAccentHex(), rgba(accentHex()))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("is worked out from what the row is really painted with", () => {
+    const rows = [Kind.FOLDER, Kind.FILE, Kind.FREE, Kind.PENDING, Kind.SMALL].map((kind, i) => ({ key: i + 1, node: i + 1, parent: -1, kind, depth: 1, geo: [i * 60, 0, 50, 50] as const, cls: 0, size: 1n, delta: 5n << 30n }));
+    const f = encodeFrame<RectFrame>("drawlist.v1", rows, { width: 400, height: 60 }).frame;
+    const s = { colorMode: "class", classIds: ["video"], classColors: ["#112233"], diffTiers: null } as unknown as PaintSettings;
+    const T = palette().treemap;
+    expect(skinOf(f, 0, s)).toMatchObject({ bg: rgba(T.level[0].headerBg), ink: T.level[0].headerText });
+    expect(skinOf(f, 1, s).bg).toEqual(rgba("#112233")); // the user's colour for the class
+    expect(skinOf(f, 2, s)).toMatchObject({ bg: rgba(T.free.stripeA), ink: T.free.text });
+    expect(skinOf(f, 3, s).bg).toEqual(rgba(T.pending.stripeA));
+    expect(skinOf(f, HIT_ROOT, s).bg).toEqual(center().bg);
+    const diff = { ...s, diffTiers: diffTiers(8 * 2 ** 30).tiers } as PaintSettings;
+    expect(skinOf(f, 1, diff).bg).not.toEqual(rgba("#112233"));
+    expect(tintsOf(f, s)(1)).toEqual({ over: expect.stringMatching(/^rgb\(/), both: expect.stringMatching(/^rgb\(/) });
+  });
+});
+
+// ------------------------------------------------------------------ the pictures
+
+type Call = { op: string; alpha: number; mode: string; fill: string; width: number; path?: unknown };
+/** A canvas that keeps what is done to it. */
+function sheet() {
+  const calls: Call[] = [];
+  const state = { globalAlpha: 1, globalCompositeOperation: "source-over", fillStyle: "", strokeStyle: "", lineWidth: 1, shadowBlur: 0 };
+  const saved: (typeof state)[] = [];
+  const canvas = { width: 0, height: 0 } as HTMLCanvasElement & { ctx: CanvasRenderingContext2D; calls: Call[] };
+  const ctx = new Proxy(state as Record<string, unknown>, {
+    get(t, k: string) {
+      if (k in state) return t[k];
+      if (k === "canvas") return canvas;
+      if (k === "save") return () => void saved.push({ ...state });
+      if (k === "restore") return () => void Object.assign(state, saved.pop());
+      return (path: unknown) => void calls.push({ op: k, alpha: state.globalAlpha, mode: state.globalCompositeOperation, fill: String(k === "stroke" ? state.strokeStyle : state.fillStyle), width: state.lineWidth, path });
+    },
+    set: (t, k: string, v) => ((t[k] = v), true),
+  }) as unknown as CanvasRenderingContext2D;
+  Object.assign(canvas, { getContext: () => ctx, ctx, calls });
+  return canvas;
+}
+const recorder = () => new PathRecorder() as unknown as Path2D;
+const settings = { colorMode: "class", classIds: [], classColors: [], diffTiers: null } as unknown as PaintSettings;
+const pick = (rows: number[], light: boolean) => {
+  const f = rectScene({ layout: "flame.v1" }).frame;
+  return markSet(flameGeometry, f, { rows, light }, 1, tintsOf(f, settings), recorder);
+};
+
+describe("the pictures of the marks", () => {
+  it("veil everything once per weight and take what is lit out of both", () => {
+    const [c, work] = [sheet(), sheet()];
+    const [full, light] = [pick([1], false), pick([0], true)];
+    paintOver(c.ctx, work.ctx, full, light, 400, 200);
+    expect(c.calls.filter((x) => x.op === "fillRect").map((x) => x.fill)).toEqual([palette().treemap.pointed.veil, palette().treemap.pointed.veilLight]);
+    const out = c.calls.filter((x) => x.mode === "destination-out" && x.op === "fill");
+    expect(out.map((x) => x.path)).toEqual([full.area, light.area]);
+    expect(out.every((x) => x.fill === "#000000")).toBe(true); // all of it, not as much as the veil is opaque
+    expect(c.calls.filter((x) => x.op === "drawImage")).toHaveLength(2); // one outline each, made aside
+  });
+
+  it("lay the colour on in one go, folders under their files", () => {
+    const f = encodeFrame<RectFrame>("drawlist.v1", [{ key: 1, node: 1, parent: -1, kind: Kind.FOLDER, depth: 1, geo: [0, 0, 100, 100], size: 2n }, { key: 2, node: 2, parent: 0, kind: Kind.FILE, depth: 2, geo: [2, 20, 90, 70], size: 1n }], { width: 400, height: 200 }).frame;
+    const s = markSet(treemapGeometry, f, { rows: [0], light: true }, 1, tintsOf(f, settings), recorder);
+    const [c, work] = [sheet(), sheet()];
+    paintUnder(c.ctx, work.ctx, [s], 400, 200);
+    const laid = c.calls.filter((x) => x.op === "drawImage");
+    expect(laid).toHaveLength(2);
+    expect(laid[0]!.alpha).toBe(palette().treemap.pointed.tint);
+    const fills = work.calls.filter((x) => x.op === "fill" && x.mode === "source-over").slice(0, 2);
+    expect(fills.map((x) => [x.path, x.alpha])).toEqual(s.tints.map((t) => [t.path, 1]));
+  });
+
+  it("are made once, faded by one number, and let go", () => {
+    const made: ReturnType<typeof sheet>[] = [];
+    const L = new MarkLayers(() => (made.push(sheet()), made.at(-1)!));
+    const c = sheet();
+    expect(L.live(0)).toBe(false);
+    L.over(c.ctx, 0);
+    expect(made).toHaveLength(0);
+
+    L.put("full", pick([1], false), 400, 200);
+    L.show("full", true, 0, false);
+    for (let t = 0; t <= MARK_FADE_MS; t += 20) (L.over(c.ctx, t), L.under(c.ctx, t));
+    expect(made).toHaveLength(3); // over, under, and the one they are made on
+    const drawn = made.reduce((n, x) => n + x.calls.length, 0);
+    L.over(c.ctx, 5000);
+    expect(made.reduce((n, x) => n + x.calls.length, 0)).toBe(drawn);
+    expect([L.level("full", MARK_FADE_MS / 2), L.level("full", 5000), L.moving(5000), L.live(5000)]).toEqual([0.75, 1, false, true]);
+    // under the labels that are there already
+    c.calls.length = 0;
+    L.under(c.ctx, 5000);
+    expect(c.calls.filter((x) => x.op === "drawImage").map((x) => x.mode)).toEqual(["destination-over"]);
+
+    // the light ones over them, and back: the full ones are as they were, nothing is made again
+    L.put("light", pick([0], true), 400, 200);
+    L.show("light", true, 6000, false);
+    L.over(c.ctx, 6000 + HINT_FADE_MS);
+    const both = made.reduce((n, x) => n + x.calls.length, 0);
+    L.show("light", false, 7000, false);
+    expect(L.level("light", 7000 + HINT_HOLD_MS - 1)).toBe(1);
+    L.over(c.ctx, 7000 + HINT_HOLD_MS + HINT_FADE_MS);
+    expect([L.level("light", 8000), L.level("full", 8000)]).toEqual([0, 1]);
+    expect(made.reduce((n, x) => n + x.calls.length, 0)).toBe(both);
+
+    L.show("full", false, 9000, true); // 「减少动画」: gone at once
+    expect([L.live(9000), L.level("full", 9000)]).toEqual([false, 0]);
+    L.rest();
+    expect(made.every((x) => x.width === 0 && x.height === 0)).toBe(true);
+  });
+
+  it("are gone at once with another picture", () => {
+    const L = new MarkLayers(sheet);
+    L.put("full", pick([1], false), 400, 200);
+    L.show("full", true, 0, true);
+    expect(L.level("full", 1)).toBe(1);
+    L.cut();
+    expect(L.live(1)).toBe(false);
+    L.show("full", true, 2, true);
+    L.put("full", null, 800, 200); // another size: what there was is of no use
+    expect(L.live(3)).toBe(false);
+  });
+});

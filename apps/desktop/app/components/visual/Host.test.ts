@@ -10,7 +10,9 @@ import { nextTick } from "vue";
 import type { SkApi } from "@/shared/api";
 import { get, resetState, set, type ViewData } from "@/state/store";
 import { hosts } from "@/visual/hosts";
-import { HIT_NONE, HIT_ROOT, type HoverInfo, type VisualFrame } from "@/visual/types";
+import { encodeFrame, PathRecorder } from "@/visual/testing/fixtures";
+import { treemapGeometry } from "@/visual/treemap/geometry";
+import { HIT_NONE, HIT_ROOT, type HoverInfo, type RectFrame, type VisualFrame } from "@/visual/types";
 
 const calls = vi.hoisted(() => ({ viewCall: vi.fn(async () => undefined), setViewSettings: vi.fn(async () => undefined) }));
 vi.mock("@/state/actions", () => calls);
@@ -195,6 +197,46 @@ describe("Host", () => {
       expect((host.emitted("hover")!.at(-1) as [HoverInfo])[0]).toMatchObject({ target: 0, pointer: { x: 20, y: 50 } });
     }
     host.unmount();
+  });
+
+  it("shows what a plugin marked with its words, and lets go of it", async () => {
+    vi.stubGlobal("Path2D", class extends PathRecorder {});
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1000);
+    const was = component.geometry;
+    component.geometry = treemapGeometry as never;
+    try {
+      const f = encodeFrame<RectFrame>("drawlist.v1", [{ key: 7, node: 7, parent: -1, kind: 0, depth: 1, geo: [400, 200, 200, 100], size: 1n }], { width: 1000, height: 600, generation: 1 }).frame;
+      const marks = { generation: 1, nodes: [7], by: { id: "a", name: "A" }, note: "看这里" };
+      set({ settings: { values: { "appearance.reduce_motion": "on" } } as never });
+      putView(f, { marks });
+      const host = mount(Host, { props: { viewId: VIEW } });
+      await nextTick();
+      await nextTick();
+      const layer = () => host.find<HTMLElement>(".mark-layer");
+      const canvas = host.findAll("canvas")[2]!.element as HTMLCanvasElement;
+      expect(layer().text()).toContain("看这里");
+      expect(layer().element.style.opacity).toBe("1"); // there at once under 「减少动画」, with the marks
+      expect(canvas.width).toBe(1000);
+      expect(get().views[VIEW]!.noted).toBe(true);
+      // another numbering of the tree: these numbers mean other folders now
+      putView({ ...f, info: { ...f.info, generation: 2, seq: 2 } } as VisualFrame, { marks });
+      await nextTick();
+      expect([canvas.width, get().views[VIEW]!.noted]).toEqual([0, false]);
+      putView(f, { marks });
+      await nextTick();
+      expect(canvas.width).toBe(1000);
+      putView(f, {});
+      await nextTick();
+      await nextTick();
+      expect([canvas.width, layer().exists()]).toEqual([0, false]);
+      // lit from a chart: no words, no numbers
+      putView(f, { hint: { generation: 1, nodes: [7] } });
+      await nextTick();
+      expect([canvas.width, layer().exists()]).toEqual([1000, false]);
+      host.unmount();
+    } finally {
+      component.geometry = was;
+    }
   });
 
   it("answers where a row is while mounted", async () => {

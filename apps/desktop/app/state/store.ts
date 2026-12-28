@@ -99,8 +99,24 @@ export interface ViewData {
    * in the filter; it marked these nodes (of this numbering) (docs/plugins.md, section 5.2) */
   by?: { id: string; name: string };
   filterBy?: { id: string; name: string };
-  marks?: { generation: number; nodes: number[] };
+  marks?: Pointed;
+  /** its words stand beside the marks; false: there was no room, the line above the picture has them */
+  noted?: boolean;
+  /** lit for as long as the pointer is on something elsewhere (a row of a plugin's chart):
+   * `lightUp` of state/marks.ts */
+  hint?: Hint;
 }
+
+/** What a plugin points out in a picture: nodes of this numbering, in its order, and its words. */
+export interface Pointed {
+  generation: number;
+  nodes: number[];
+  by: { id: string; name: string };
+  note: string;
+}
+
+/** What is lit lightly: nodes of this numbering, or a class within a node (0: everything). */
+export type Hint = { generation: number; nodes: readonly number[] } | { cls: string; node: number };
 
 export type ConnState = "starting" | "ready" | "lost" | "failed";
 
