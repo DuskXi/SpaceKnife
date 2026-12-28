@@ -25,7 +25,7 @@ fn sure(s: Sure) -> LookSure {
 fn folder_look(l: &Look) -> FolderLook {
     FolderLook {
         kind: l.kind.as_str().into(),
-        name: l.kind.label().into(),
+        name: l.title(),
         sure: l.sure.map(sure),
         also: l.also.map(|k| k.as_str().into()),
         count: i64::from(l.count),
@@ -45,7 +45,12 @@ fn folder_look(l: &Look) -> FolderLook {
             .iter()
             .map(|p| LookPart {
                 material: p.material.as_str().into(),
-                name: p.material.label().into(),
+                name: match p.material {
+                    c::Material::Unknown if !l.untold.is_empty() => {
+                        format!("{} ({})", p.material.label(), l.untold.join(" "))
+                    }
+                    m => m.label().into(),
+                },
                 files: i64::from(p.files),
                 bytes: p.bytes,
                 share: p.share,

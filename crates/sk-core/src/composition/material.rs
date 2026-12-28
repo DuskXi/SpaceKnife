@@ -68,6 +68,12 @@ fixed! {
         Medical = "medical_images",
         Genome = "genome_data",
         Temp = "temporary_files",
+        /// by where they lie, for files that nothing else is known of
+        AppData = "app_data",
+        GameData = "game_data",
+        Chat = "chat_data",
+        Cache = "cache_data",
+        System = "system_data",
         /// an extension that isn't in the table
         Unknown = "unknown_extension",
         NoExtension = "no_extension",
@@ -118,6 +124,11 @@ impl Material {
             Material::Medical => t("医学影像"),
             Material::Genome => t("基因数据"),
             Material::Temp => t("名字像临时文件的"),
+            Material::AppData => t("软件自己的数据"),
+            Material::GameData => t("游戏自己的数据"),
+            Material::Chat => t("聊天数据"),
+            Material::Cache => t("缓存的数据"),
+            Material::System => t("系统的数据"),
             Material::Unknown => t("认不出扩展名的"),
             Material::NoExtension => t("没有扩展名的"),
         }
@@ -142,6 +153,15 @@ impl Set {
         self.0 >> m as u8 & 1 == 1
     }
 }
+
+/// What files are only by where they lie.
+pub const BY_PLACE: Set = Set::of(&[
+    Material::AppData,
+    Material::GameData,
+    Material::Chat,
+    Material::Cache,
+    Material::System,
+]);
 
 const MIB: i64 = 1 << 20;
 

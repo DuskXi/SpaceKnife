@@ -101,7 +101,7 @@ fn sign_path(at: &str, s: &Sign) -> String {
 
 fn add_signs(at: &str, s: &Signs, to: &mut BTreeSet<String>) {
     match s {
-        Signs::All(l) => to.extend(l.iter().map(|s| sign_path(at, s))),
+        Signs::All(l) => to.extend(l.iter().filter(|s| !s.not).map(|s| sign_path(at, s))),
         Signs::Same(ends) => to.extend(
             ends.iter()
                 .map(|(e, dir)| format!("{at}/one{e}{}", if *dir { "/" } else { "" })),
@@ -125,12 +125,10 @@ fn ways(lib: &Library, rule: &Rule) -> Vec<(&'static str, BTreeSet<String>, Stri
         }
         return out;
     }
-    let mut places: Vec<(&'static str, String)> = rule.patterns.iter().map(path_of).collect();
-    if rule.holds {
-        places.push((C, "some/thing".into()));
-    }
-    for (root, at) in places {
-        for s in &rule.signs {
+    let places = rule.patterns.iter().map(|p| (path_of(p), &rule.signs));
+    let any = ((C, "some/thing".to_owned()), &rule.holds);
+    for ((root, at), signs) in places.chain([any]) {
+        for s in signs {
             let mut all = BTreeSet::from([format!("{at}/")]);
             add_signs(&at, s, &mut all);
             out.push((root, all, at.clone()));
@@ -190,7 +188,7 @@ fn a_name_alone_is_not_enough() {
 #[test]
 fn the_rules_are_in_order() {
     let lib = rules::builtin();
-    assert_eq!(lib.rules.len(), 157);
+    assert_eq!(lib.rules.len(), 158);
     let table = crate::classes::ClassTable::builtin();
     for r in &lib.rules {
         for class in [&r.takes, &r.rest].into_iter().flatten() {
@@ -349,6 +347,58 @@ fn projects() {
     is("Users/lenny/Downloads", &["[2-2] home"]);
 }
 
+/// Found wrong in real scans.
+#[test]
+fn what_only_seems_to_be_something() {
+    let store = scan(
+        C,
+        &[
+            // a home that was copied somewhere, with a stray package.json
+            "backup/lenny/AppData/Local/Programs/Editor/ext/one/package.json",
+            "backup/lenny/AppData/Local/Programs/Editor/ext/one/dist/a.js",
+            "backup/lenny/AppData/Roaming/x",
+            "backup/lenny/Downloads/package.json",
+            "backup/lenny/package.json",
+            "backup/lenny/node_modules/a/package.json",
+            "backup/lenny/work/site/package.json",
+            "backup/lenny/work/site/src/a.js",
+            "backup/lenny/work/site/dist/a.js",
+            // a project built among its sources
+            "code/lib/CMakeLists.txt",
+            "code/lib/CMakeCache.txt",
+            "code/lib/a.cpp",
+            "code/lib/out/CMakeCache.txt",
+            // a package with a module of that name, and runs
+            "code/llm/wandb/logger.py",
+            "code/llm/main.py",
+            "code/run/wandb/run-1/files/a",
+            // Unity's own player
+            "Program Files/Unity/Hub/Editor/6/Editor/Data/player/UnityPlayer.dll",
+            "Program Files/Unity/Hub/Editor/6/Editor/Data/player/Data/a",
+        ],
+    );
+    let is = |p: &str, want: &[&str]| assert_eq!(told(&store, p), want, "{p}");
+    is("backup/lenny", &["[2-2] home"]);
+    is("backup/lenny/Downloads", &["[2-2] home"]);
+    let ext = "backup/lenny/AppData/Local/Programs/Editor/ext/one/dist";
+    is(ext, &["[2-2] home", "[3-4] appdata"]);
+    is(
+        "backup/lenny/work/site/dist",
+        &["[2-2] home", "[4-4] node-project", "[5-5] js-build"],
+    );
+    is("code/lib", &["[2-2] cmake-project"]);
+    is(
+        "code/lib/out",
+        &["[2-2] cmake-project", "[3-3] cmake-build"],
+    );
+    is("code/llm", &[]);
+    is("code/run", &["[2-2] training-run"]);
+    is(
+        "Program Files/Unity/Hub/Editor/6/Editor/Data/player",
+        &["[1-1] program-files", "[2-4] unity-editors"],
+    );
+}
+
 #[test]
 fn a_picture() {
     let store = scan(C, STEAM);
@@ -391,6 +441,7 @@ fn a_picture_says_what_a_path_says() {
         "Program Files (x86)/Steam/steamapps/common/Bar/UnityPlayer.dll",
         "Program Files (x86)/Steam/steamapps/workshop/appworkshop_1.acf",
         "Games/Baz/UnityPlayer.dll",
+        "Games/Baz/Baz_Data/level0",
         "code/web/package.json",
         "code/web/node_modules/.bin/x",
         "code/web/.git/HEAD",
@@ -596,7 +647,7 @@ enabled = false
     let (lib, wrong) = rules::library(&file(mine));
     assert_eq!(wrong, Vec::<String>::new());
     assert!(lib.find("docker-desktop").is_none());
-    assert_eq!(lib.rules.len(), 157);
+    assert_eq!(lib.rules.len(), 158);
     let store = scan(C, &["Steam/steam.exe", "pictures/greece.holiday"]);
     let nodes = store.read();
     let found = Places::with(Arc::new(lib)).now(&nodes);

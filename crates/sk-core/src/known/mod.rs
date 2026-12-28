@@ -108,8 +108,11 @@ fn why(rules: &[Rule], rule: &Rule, sure: bool, sign: usize) -> Vec<String> {
         let outer = rules[w as usize].name();
         return vec![tr!("在「{place}」里面", place = outer)];
     }
-    match rule.signs.get(sign) {
-        Some(Signs::All(list)) => list.iter().map(sign_text).collect(),
+    match rule.sign(sign) {
+        Some(Signs::All(list)) => {
+            let there = list.iter().filter(|s| !s.not);
+            there.map(sign_text).collect()
+        }
         Some(Signs::Same([(a, _), (b, _)])) => vec![tr!(
             "里面有名字一样的 {a} 和 {b}",
             a = format!("*{a}"),

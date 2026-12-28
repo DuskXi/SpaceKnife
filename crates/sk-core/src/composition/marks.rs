@@ -180,7 +180,7 @@ fn projects(lib: &Library) -> impl Iterator<Item = (&[u8], bool, Mark)> {
         } else {
             Mark::Project
         };
-        r.signs.iter().filter_map(move |s| match s {
+        r.holds.iter().filter_map(move |s| match s {
             Signs::All(l) if l.len() == 1 && l[0].segs.len() == 1 => {
                 Some((&*l[0].segs[0].text, l[0].dir, mark))
             }

@@ -5,10 +5,12 @@
 //! ([`crate::known`]), then what a folder looks like, and files that lie in no such folder go by their own kind. Every byte is in exactly
 //! one group.
 
+use std::collections::HashMap;
+
 use sk_store::{NodeId, Nodes, StoreError};
 
 use super::look::{Kind, Look, NEARLY_ALL, Sure, Why, looks};
-use super::material::{MATERIALS, Material, fixed};
+use super::material::{BY_PLACE, MATERIALS, Material, fixed};
 use super::profile::{Below, Profiles, Tally};
 use crate::i18n::t;
 use crate::insights::{self, InsightKind};
@@ -87,13 +89,17 @@ impl Purpose {
             Material::Source | Material::History => Purpose::Code,
             Material::Build | Material::Package => Purpose::Build,
             Material::Program | Material::Font => Purpose::Software,
-            Material::GameAsset | Material::Rom => Purpose::Games,
+            Material::GameAsset | Material::GameData | Material::Rom => Purpose::Games,
             Material::VmDisk => Purpose::Virtual,
             Material::Installer | Material::DiskImage | Material::Archive => Purpose::Archives,
             Material::Backup => Purpose::Backups,
             Material::Database => Purpose::Databases,
             Material::Document | Material::Ebook | Material::Mail => Purpose::Documents,
             Material::Log | Material::Dump | Material::Temp => Purpose::Logs,
+            Material::AppData => Purpose::Software,
+            Material::Chat => Purpose::Chat,
+            Material::Cache => Purpose::Cache,
+            Material::System => Purpose::System,
             Material::Text | Material::Unknown | Material::NoExtension => Purpose::Other,
         }
     }
@@ -115,7 +121,10 @@ impl Purpose {
             Kind::SourceProject | Kind::SourceFiles | Kind::History => Purpose::Code,
             Kind::BuildOutput | Kind::PythonEnv | Kind::Packages => Purpose::Build,
             Kind::Game | Kind::GameFiles | Kind::Roms => Purpose::Games,
-            Kind::Software | Kind::Fonts => Purpose::Software,
+            Kind::Software | Kind::Fonts | Kind::AppData => Purpose::Software,
+            Kind::Chat => Purpose::Chat,
+            Kind::Cache => Purpose::Cache,
+            Kind::System => Purpose::System,
             Kind::Installers | Kind::DiskImages | Kind::Archives => Purpose::Archives,
             Kind::VirtualMachine | Kind::VirtualDisks => Purpose::Virtual,
             Kind::Backups => Purpose::Backups,
@@ -161,7 +170,7 @@ impl Purpose {
         use sk_protocol::known::KnownKind as K;
         // (what is known by what it holds alone, such as a training run, is told by its contents:
         // here they are weighed)
-        let by_holding = r.holds && r.kind == K::Ai;
+        let by_holding = !r.holds.is_empty() && r.kind == K::Ai;
         if r.generic || r.project || by_holding {
             return None;
         }
@@ -270,6 +279,20 @@ struct Sorting<'a> {
     logical: bool,
     below: Vec<Vec<usize>>,
     out: Vec<Vec<Place>>,
+    /// per folder that was sorted by itself, what each material in it went to: also of the folders
+    /// in it that have none
+    went: Vec<Option<Went>>,
+}
+
+type Went = [Purpose; MATERIALS];
+
+/// What files of a material are for that lie among others, and whether that is by where they lie.
+fn loose(material: Material, area: Area) -> (Purpose, bool) {
+    match Purpose::of(material) {
+        // what nothing is known of is the program's whose data lies there
+        Purpose::Other if area == Area::AppData => (Purpose::Software, true),
+        p => (p, BY_PLACE.has(material)),
+    }
 }
 
 /// Counts taken out of a folder's.
@@ -416,8 +439,10 @@ impl Sorting<'_> {
     fn one_thing(&self, i: usize) -> Option<Purpose> {
         let l = &self.looks[i];
         let sure = l.sure?;
-        // it is so by a folder in it, which speaks for itself
-        if l.kind == Kind::Home || l.why.iter().any(|r| r.why == Why::OneFolder) {
+        // it is so by a folder in it, which speaks for itself; or all there is known of it is where
+        // it lies, and that is as true of each folder in it
+        let placed = matches!(l.kind, Kind::AppData | Kind::System);
+        if l.kind == Kind::Home || placed || l.why.iter().any(|r| r.why == Why::OneFolder) {
             return None;
         }
         let share: f64 = l
@@ -496,6 +521,7 @@ impl Sorting<'_> {
     fn sort(&mut self, i: usize, above: Area) {
         if let Some(p) = self.rule(i) {
             let all = Rest::of(&self.profiles.list[i].all, self.logical).sum();
+            self.went[i] = Some([p; MATERIALS]);
             return self.put(p, i, By::Rule, false, all);
         }
         let area = Area::of(self.nodes, self.profiles.list[i].node, above);
@@ -507,6 +533,7 @@ impl Sorting<'_> {
                     self.sort(b, area);
                 }
                 let own = Rest::of(&self.profiles.list[i].own, self.logical).sum();
+                self.went[i] = Some([Purpose::Software; MATERIALS]);
                 return self.put(Purpose::Software, i, By::Place, true, own);
             }
             Area::Programs => return self.program(i, Purpose::Software),
@@ -526,10 +553,12 @@ impl Sorting<'_> {
                 self.sort(b, area);
             }
             let own = Rest::of(&self.profiles.list[i].own, self.logical);
+            self.went[i] = Some(std::array::from_fn(|m| loose(Material::ALL[m], area).0));
             return self.files(i, &own, area);
         };
         let mut rest = Rest::of(&self.profiles.list[i].all, self.logical);
         let mut apart = false;
+        self.went[i] = Some([home; MATERIALS]);
         let kind = self.looks[i].kind;
         if !matches!(
             kind,
@@ -593,6 +622,9 @@ impl Sorting<'_> {
                 (other.weight[m], other.bytes[m], other.files[m]) =
                     (rest.weight[m], rest.bytes[m], rest.files[m]);
                 (rest.weight[m], rest.bytes[m], rest.files[m]) = (0, 0, 0);
+                if let Some(went) = &mut self.went[i] {
+                    went[m] = loose(material, area).0;
+                }
                 any = true;
             } else {
                 (other.weight[m], other.bytes[m], other.files[m]) = (0, 0, 0);
@@ -610,8 +642,10 @@ impl Sorting<'_> {
         if self.guest(i) {
             let all = Rest::of(&self.profiles.list[i].all, self.logical).sum();
             let p = Purpose::of_kind(self.looks[i].kind);
+            self.went[i] = Some([p; MATERIALS]);
             return self.put(p, i, By::Look, false, all);
         }
+        self.went[i] = Some([home; MATERIALS]);
         let mut rest = Rest::of(&self.profiles.list[i].all, self.logical);
         let apart = self.guests(i, &mut rest);
         self.put(home, i, By::Place, apart, rest.sum());
@@ -647,6 +681,7 @@ impl Sorting<'_> {
                 Some(p) => (p, By::Rule),
                 None => (Purpose::of_kind(self.looks[b].kind), By::Look),
             };
+            self.went[b] = Some([p; MATERIALS]);
             self.put(p, b, by, false, all);
             any = true;
         }
@@ -655,19 +690,18 @@ impl Sorting<'_> {
 
     /// Files by their own kind.
     fn files(&mut self, i: usize, files: &Rest, area: Area) {
-        let mut sums = [(0i64, 0i64, 0u32); PURPOSES];
+        // by themselves, and by where they lie
+        let mut sums = [[(0i64, 0i64, 0u32); PURPOSES]; 2];
         for (m, &material) in Material::ALL.iter().enumerate() {
-            let s = &mut sums[Purpose::of(material) as usize];
+            let (p, placed) = loose(material, area);
+            let s = &mut sums[usize::from(placed)][p as usize];
             s.0 += files.weight[m];
             s.1 += files.bytes[m];
             s.2 += files.files[m];
         }
-        for (&p, sum) in Purpose::ALL.iter().zip(sums) {
-            // what nothing is known of is the program's whose data lies there
-            if area == Area::AppData && p == Purpose::Other {
-                self.put(Purpose::Software, i, By::Place, true, sum);
-            } else {
-                self.put(p, i, By::Files, true, sum);
+        for (sums, by) in sums.into_iter().zip([By::Files, By::Place]) {
+            for (&p, sum) in Purpose::ALL.iter().zip(sums) {
+                self.put(p, i, by, true, sum);
             }
         }
     }
@@ -705,17 +739,64 @@ pub fn groups(
     most: usize,
     found: Option<&Found>,
 ) -> Result<Groups, StoreError> {
-    let below = Below {
-        most: FOLDERS,
-        least: LEAST,
-        ..Below::default()
-    };
-    let mut profiles = Profiles::build(nodes, node, below)?;
+    Ok(sorted(nodes, node, most, found)?.0)
+}
+
+/// Where the files went that [`groups`] sorted.
+struct Where {
+    /// per profile
+    went: Vec<Option<Went>>,
+    /// files a rule knows by themselves
+    single: HashMap<NodeId, Purpose>,
+}
+
+const BELOW: Below<'static> = Below {
+    also: &[],
+    most: FOLDERS,
+    least: LEAST,
+};
+
+/// The group of each file in `node`, as [`groups`] sorts them: per node of the scan, its purpose's
+/// place in [`Purpose::ALL`] + 1; 0 for folders, for what is elsewhere, and for further links to a
+/// file.
+pub fn purposes(nodes: &Nodes, node: NodeId, found: Option<&Found>) -> Result<Vec<u8>, StoreError> {
+    let (_, by) = sorted(nodes, node, 0, found)?;
+    // (the folders with a profile are the same ones again, and in the same order)
+    let mut of: Vec<(NodeId, u32, Material)> = Vec::new();
+    let profiles = Profiles::walk(nodes, node, BELOW, found, |id, owner, m| {
+        of.push((id, owner, m));
+    })?;
+    // what isn't sorted by itself goes with the folder it is in
+    let mut went: Vec<Option<Went>> = Vec::with_capacity(profiles.list.len());
+    for (i, p) in profiles.list.iter().enumerate() {
+        let own = by.went.get(i).copied().flatten();
+        let above = || p.above.and_then(|a| went[a as usize]);
+        went.push(own.or_else(above));
+    }
+    let mut out = vec![0; nodes.len()];
+    for (id, owner, m) in of {
+        let single = by.single.get(&id).copied();
+        let purpose = single.or_else(|| Some(went[owner as usize]?[m as usize]));
+        if let (Some(p), Some(o)) = (purpose, out.get_mut(id as usize)) {
+            *o = p as u8 + 1;
+        }
+    }
+    Ok(out)
+}
+
+fn sorted(
+    nodes: &Nodes,
+    node: NodeId,
+    most: usize,
+    found: Option<&Found>,
+) -> Result<(Groups, Where), StoreError> {
+    let mut profiles = Profiles::build(nodes, node, BELOW, found)?;
     let looks = looks(&profiles);
     let logical = profiles.list[0].all.logical();
     let whole = Rest::of(&profiles.list[0].all, logical).sum();
     // files a rule knows by themselves
     let mut out = vec![Vec::new(); PURPOSES];
+    let mut single = HashMap::new();
     for f in std::mem::take(&mut profiles.large) {
         if f.node == node {
             continue;
@@ -729,6 +810,7 @@ pub fn groups(
             continue;
         }
         profiles.without(nodes, f);
+        single.insert(f.node, purpose);
         let (size, bytes) = (nodes.size(f.node), nodes.alloc(f.node));
         out[purpose as usize].push(Place {
             node: f.node,
@@ -756,6 +838,7 @@ pub fn groups(
         logical,
         below: folders,
         out,
+        went: vec![None; looks.len()],
     };
     let mut area = Area::User;
     let above: Vec<NodeId> = nodes.ancestors(node).collect();
@@ -763,6 +846,7 @@ pub fn groups(
         area = Area::of(nodes, n, area);
     }
     s.sort(0, area);
+    let went = std::mem::take(&mut s.went);
     let (weight, bytes, files) = whole;
     let least = weight / LEAST;
     let mut list: Vec<Group> = Purpose::ALL
@@ -795,10 +879,11 @@ pub fn groups(
         })
         .collect();
     list.sort_by_key(|g| (std::cmp::Reverse(g.weight), g.purpose));
-    Ok(Groups {
+    let groups = Groups {
         bytes,
         weight,
         files,
         list,
-    })
+    };
+    Ok((groups, Where { went, single }))
 }

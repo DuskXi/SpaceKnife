@@ -445,7 +445,11 @@ impl ScanHandle {
         if let Some(l) = self.known_look(&nodes, node) {
             return Ok(l);
         }
-        let look = Arc::new(sk_core::composition::look(&nodes, node)?);
+        let look = Arc::new(sk_core::composition::look(
+            &nodes,
+            node,
+            Some(&self.folder_classes.found(&nodes)),
+        )?);
         self.keep_looks(&nodes, [(node, look.clone())]);
         Ok(look)
     }
@@ -464,7 +468,12 @@ impl ScanHandle {
             return Ok(out);
         }
         let ids: Vec<NodeId> = missing.iter().map(|&i| of[i]).collect();
-        let looks = sk_core::composition::look_below(&nodes, top, &ids)?;
+        let looks = sk_core::composition::look_below(
+            &nodes,
+            top,
+            &ids,
+            Some(&self.folder_classes.found(&nodes)),
+        )?;
         for (&i, l) in missing.iter().zip(looks) {
             out[i] = l.map(Arc::new);
         }

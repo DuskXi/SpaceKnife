@@ -18,6 +18,6 @@ pub mod vocab;
 
 pub use classes::{ClassMap, FolderClasses};
 pub use engine::{
-    FilterContext, FilterResult, attr_flag, evaluate, evaluate_query, tag_bit, unix_now,
+    FilterContext, FilterResult, attr_flag, evaluate, evaluate_query, of_files, tag_bit, unix_now,
 };
 pub use names::{Glob, NameIndex};

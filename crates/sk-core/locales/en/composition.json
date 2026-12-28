@@ -99,5 +99,14 @@
  "里面有 {n} 个这样的文件夹": "{n|# such folder|# such folders} in it",
  "音乐工程": "Music projects",
  "音乐工程和音色": "Music projects and sounds",
- "音频": "Audio"
+ "音频": "Audio",
+ "软件自己的数据": "Programs' own data",
+ "缓存的数据": "Cached data",
+ "系统的数据": "System data",
+ "{what}混在一起": "A mix: {what}",
+ "一部分是{what}，其余很杂": "Part {what}, the rest all sorts",
+ "{what}，和认不出的文件混在一起": "A mix: {what}, and files of unknown types",
+ "多数是没有扩展名的文件": "Mostly files without an extension",
+ "多数是 {ext} 文件，不认识这种扩展名": "Mostly {ext}, an unknown extension",
+ "游戏自己的数据": "Games' own data"
 }

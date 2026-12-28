@@ -11,6 +11,7 @@ use serde::Deserialize;
 use sk_protocol::known::KnownKind;
 use sk_protocol::settings::Language;
 
+use crate::composition::Material;
 use crate::i18n;
 use crate::tr;
 
@@ -127,6 +128,8 @@ pub struct Pattern {
 /// Something that speaks for a place.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sign {
+    /// it must not be there
+    pub not: bool,
     /// `../`, so often
     pub up: u8,
     pub segs: Vec<Seg>,
@@ -152,9 +155,10 @@ pub struct Rule {
     many: Option<Text>,
     pub kind: KnownKind,
     pub patterns: Vec<Pattern>,
+    /// what else speaks for a folder that one of `patterns` fits
     pub signs: Vec<Signs>,
-    /// `signs` are what a folder of any name holds
-    pub holds: bool,
+    /// what makes a folder of any name the place
+    pub holds: Vec<Signs>,
     /// (the rule, by its place in the library)
     pub within: Option<u16>,
     pub quiet: bool,
@@ -164,6 +168,8 @@ pub struct Rule {
     pub rest: Option<String>,
     pub project: bool,
     pub leaf: Option<Leaf>,
+    /// what files in it are that nothing else is known of
+    pub unknown: Option<Material>,
     pub user: bool,
 }
 
@@ -184,6 +190,11 @@ impl Text {
 }
 
 impl Rule {
+    /// The signs by one number: `signs`, then `holds`.
+    pub fn sign(&self, n: usize) -> Option<&Signs> {
+        self.signs.iter().chain(&self.holds).nth(n)
+    }
+
     /// What the place is called, in the interface language.
     pub fn name(&self) -> &str {
         self.name.shown()
@@ -255,6 +266,7 @@ struct Raw {
     #[serde(default)]
     project: bool,
     leaf: Option<String>,
+    unknown: Option<String>,
 }
 
 fn yes() -> bool {
@@ -333,7 +345,10 @@ fn pattern(s: &str, within: bool) -> Result<Pattern, String> {
 
 fn sign(s: &str) -> Result<Sign, String> {
     let bad = || tr!("看不懂这条旁证：{text}", text = s);
-    let mut rest = s;
+    let (mut rest, not) = match s.strip_prefix('!') {
+        Some(r) => (r, true),
+        None => (s, false),
+    };
     let mut up = 0;
     while let Some(r) = rest.strip_prefix("../") {
         rest = r;
@@ -344,6 +359,7 @@ fn sign(s: &str) -> Result<Sign, String> {
         return Err(bad());
     }
     Ok(Sign {
+        not,
         up,
         segs: list,
         dir: rest.ends_with('/'),
@@ -362,12 +378,12 @@ fn signs(s: &str) -> Result<Signs, String> {
         let end = |x: &str| (x.trim_end_matches('/').into(), x.ends_with('/'));
         return Ok(Signs::Same([end(a), end(b)]));
     }
-    if parts.len() > 6 {
+    let all: Vec<Sign> = parts.into_iter().map(sign).collect::<Result<_, _>>()?;
+    // (what isn't there alone says nothing)
+    if all.len() > 6 || all[0].not {
         return Err(tr!("看不懂这条旁证：{text}", text = s));
     }
-    Ok(Signs::All(
-        parts.into_iter().map(sign).collect::<Result<_, _>>()?,
-    ))
+    Ok(Signs::All(all))
 }
 
 fn text(raw: &Raw, field: &str, plain: String) -> Text {
@@ -400,35 +416,38 @@ fn rule(v: &toml::Value, user: bool) -> Result<(String, Option<Named>), String> 
     }
     let kind = raw.kind.as_deref().unwrap_or("");
     let kind = KnownKind::from_str(kind).ok_or_else(|| tr!("没有「{kind}」这一类", kind = kind))?;
-    let holds = !raw.holds.is_empty();
-    if holds == !raw.paths.is_empty() || holds && !raw.signs.is_empty() {
-        return Err(tr!("paths 和 holds 要写一个，只能写一个"));
+    if raw.holds.is_empty() && raw.paths.is_empty() {
+        return Err(tr!("paths 和 holds 至少要写一个"));
+    }
+    if raw.paths.is_empty() && !raw.signs.is_empty() {
+        return Err(tr!("signs 是给 paths 的，要和它一起写"));
     }
     let patterns = expanded(&raw.paths)?;
     let patterns: Vec<Pattern> = patterns
         .iter()
         .map(|s| pattern(s, raw.within.is_some()))
         .collect::<Result<_, _>>()?;
-    let marks = expanded(if holds { &raw.holds } else { &raw.signs })?;
-    let marks: Vec<Signs> = marks.iter().map(|s| signs(s)).collect::<Result<_, _>>()?;
+    let read = |list: &[String]| -> Result<Vec<Signs>, String> {
+        expanded(list)?.iter().map(|s| signs(s)).collect()
+    };
+    let (marks, holds) = (read(&raw.signs)?, read(&raw.holds)?);
     if raw.within.is_some() {
         let each = |p: &Pattern| p.segs.last().is_some_and(Seg::any);
-        if holds || !marks.is_empty() || patterns.iter().any(|p| p.top != Top::Anywhere) {
+        if !holds.is_empty() || !marks.is_empty() || patterns.iter().any(|p| p.top != Top::Anywhere)
+        {
             return Err(tr!("写了 within 就不能写 holds、signs，路径从里面算起"));
         }
         if patterns.iter().any(each) && patterns.len() > 1 {
             return Err(tr!("* 只能单独写一条"));
         }
     }
-    if holds {
-        let found_by = |s: &Signs| match s {
-            Signs::All(l) => l[0].up == 0 && !l[0].segs[0].any(),
-            Signs::Same(_) => true,
-            Signs::Place => false,
-        };
-        if !marks.iter().all(found_by) {
-            return Err(tr!("holds 的第一样要说得出名字"));
-        }
+    let found_by = |s: &Signs| match s {
+        Signs::All(l) => l[0].up == 0 && !l[0].segs[0].any(),
+        Signs::Same(_) => true,
+        Signs::Place => false,
+    };
+    if !holds.iter().all(found_by) {
+        return Err(tr!("holds 的第一样要说得出名字"));
     }
     let class = |c: &Option<String>| c.clone().filter(|c| !c.is_empty());
     let leaf = match &raw.leaf {
@@ -449,6 +468,16 @@ fn rule(v: &toml::Value, user: bool) -> Result<(String, Option<Named>), String> 
             return Err(tr!("closed 没有「{word}」这一项", word = w));
         }
     };
+    let unknown = match &raw.unknown {
+        None => None,
+        Some(u) => Some(
+            Material::ALL
+                .iter()
+                .copied()
+                .find(|m| m.as_str() == u)
+                .ok_or_else(|| tr!("unknown 没有「{word}」这一项", word = u))?,
+        ),
+    };
     let made = Rule {
         name: text(&raw, "name", raw.name.trim().to_owned()),
         many: raw.many.clone().map(|m| text(&raw, "many", m)),
@@ -464,6 +493,7 @@ fn rule(v: &toml::Value, user: bool) -> Result<(String, Option<Named>), String> 
         rest: class(&raw.rest),
         project: raw.project,
         leaf,
+        unknown,
         user,
         id: raw.id.clone(),
     };
@@ -554,6 +584,8 @@ pub struct Library {
     pub holds: Names<(u16, bool)>,
     /// rules that are only looked for inside others
     pub inside: Vec<u16>,
+    /// the rule for somebody's home
+    pub home: Option<u16>,
 }
 
 impl Library {
@@ -586,7 +618,9 @@ impl Library {
             above_last: Names::new(),
             holds: Names::new(),
             inside: Vec::new(),
+            home: None,
         };
+        lib.home = lib.find("home");
         for (i, r) in lib.rules.iter().enumerate() {
             let i = i as u16;
             if r.within.is_some() {
@@ -601,10 +635,7 @@ impl Library {
                     [] => {}
                 }
             }
-            if !r.holds {
-                continue;
-            }
-            for s in &r.signs {
+            for s in &r.holds {
                 match s {
                     Signs::All(l) => {
                         let first = &l[0];

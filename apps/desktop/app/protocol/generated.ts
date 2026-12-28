@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "3d22cbbd500dce42";
+export const SCHEMA_HASH = "984fced0bf1afe38";
 
 export interface AgeCond {
   end: number;
@@ -3074,7 +3074,7 @@ export interface ViewLit {
 
 /**
  * What to find in a view's picture: files and folders (`nodes` or `paths`); with a condition
- * (`class_id`, `filter`, `tag`: all that are given), what holds for it, in those or anywhere; or
+ * (`class_id`, `filter`, `tag`, `purpose`: all that are given), what holds for it, in those or anywhere; or
  * the block of the `free` or `unknown` space.
  */
 export interface ViewLitParams {
@@ -3084,6 +3084,8 @@ export interface ViewLitParams {
   generation?: number | null;
   nodes?: number[] | null;
   paths?: string[] | null;
+  /** What the files are for: the `purpose` of a group of `tree.purposes`, sorted as there for each of the places (none: for the whole scan) */
+  purpose?: string | null;
   /** `free` or `unknown`; alone */
   special?: string;
   syntax?: "skf" | "everything";

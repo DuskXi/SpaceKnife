@@ -1015,6 +1015,74 @@ pub fn evaluate(nodes: &Nodes, nf: &FilterNormal, ctx: &FilterContext) -> Filter
     evaluate_query(nodes, &Query::from_normal(nf), ctx)
 }
 
+/// The number of matching files below each node (1 for a file), their allocated and their logical
+/// bytes.
+fn sums(
+    nodes: &Nodes,
+    order: &Order,
+    matched: &[bool],
+    stop: &Stop,
+) -> (Vec<u32>, Vec<i64>, Vec<i64>) {
+    let n = matched.len();
+    let mut count = vec![0u32; n];
+    let mut alloc = vec![0i64; n];
+    let mut size = vec![0i64; n];
+    let flags = nodes.flags_col();
+    let (a_col, s_col) = (nodes.allocs(), nodes.sizes());
+    let dup = Flags::HARDLINK_DUP.bits();
+    count
+        .par_iter_mut()
+        .zip(alloc.par_iter_mut())
+        .zip(size.par_iter_mut())
+        .enumerate()
+        .with_min_len(1 << 14)
+        .for_each(|(i, ((c, a), s))| {
+            if matched[i] {
+                *c = 1;
+                if flags[i].load(Relaxed) & dup == 0 {
+                    *a = a_col[i];
+                    *s = s_col[i];
+                }
+            }
+        });
+    // add every node's values into its ancestors, children first
+    stop.check();
+    let parent = nodes.parents();
+    order.up(n, |i| {
+        if count[i] == 0 {
+            return;
+        }
+        let p = parent[i];
+        if p >= 0 {
+            let p = p as usize;
+            count[p] += count[i];
+            alloc[p] += alloc[i];
+            size[p] += size[i];
+        }
+    });
+    stop.check();
+    (count, alloc, size)
+}
+
+/// What a filter would give that matches just these files (one per node).
+pub fn of_files(nodes: &Nodes, matched: Vec<bool>) -> FilterResult {
+    let t0 = Instant::now();
+    let n = matched.len();
+    let order = Order::of(nodes, n);
+    let (count, alloc, size) = sums(nodes, &order, &matched, &crate::aside::here());
+    FilterResult {
+        n,
+        matched,
+        count,
+        alloc,
+        size,
+        folder_hit: vec![false; n],
+        folders: Vec::new(),
+        whole: Vec::new(),
+        elapsed_s: t0.elapsed().as_secs_f64(),
+    }
+}
+
 /// Evaluate a filter over `nodes`; an empty one matches every file.
 pub fn evaluate_query(nodes: &Nodes, query: &Query, ctx: &FilterContext) -> FilterResult {
     let t0 = Instant::now();
@@ -1039,43 +1107,9 @@ pub fn evaluate_query(nodes: &Nodes, query: &Query, ctx: &FilterContext) -> Filt
     drop(cond);
     ev.stop.check();
     let n = ev.n;
-    let mut count = vec![0u32; n];
-    let mut alloc = vec![0i64; n];
-    let mut size = vec![0i64; n];
+    let (count, alloc, size) = sums(nodes, &ev.order, &matched, &ev.stop);
     let flags = nodes.flags_col();
-    let (a_col, s_col) = (nodes.allocs(), nodes.sizes());
-    let dup = Flags::HARDLINK_DUP.bits();
-    count
-        .par_iter_mut()
-        .zip(alloc.par_iter_mut())
-        .zip(size.par_iter_mut())
-        .enumerate()
-        .with_min_len(1 << 14)
-        .for_each(|(i, ((c, a), s))| {
-            if matched[i] {
-                *c = 1;
-                if flags[i].load(Relaxed) & dup == 0 {
-                    *a = a_col[i];
-                    *s = s_col[i];
-                }
-            }
-        });
-    // add every node's values into its ancestors, children first
-    ev.stop.check();
     let parent = ev.parent;
-    ev.order.up(n, |i| {
-        if count[i] == 0 {
-            return;
-        }
-        let p = parent[i];
-        if p >= 0 {
-            let p = p as usize;
-            count[p] += count[i];
-            alloc[p] += alloc[i];
-            size[p] += size[i];
-        }
-    });
-    ev.stop.check();
     let Hits { maybe, sure } = hits;
     let mut folder_hit = maybe.unwrap_or_else(|| vec![false; n]);
     let (mut folders, mut whole) = (Vec::new(), Vec::new());

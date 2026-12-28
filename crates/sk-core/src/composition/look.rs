@@ -59,6 +59,11 @@ fixed! {
         Home = "home_folder",
         /// files named like temporary ones
         Temporary = "temporary_files",
+        /// by where it lies: what a program, a chat, a cache or the system keeps in its own way
+        AppData = "app_data",
+        Chat = "chat_data",
+        Cache = "cache_data",
+        System = "system_data",
         /// several of these, none most of it
         Mixed = "mixed",
         /// mostly files whose extension says nothing
@@ -115,6 +120,10 @@ impl Kind {
             Kind::Science => t("科学数据"),
             Kind::Home => t("用户的家目录"),
             Kind::Temporary => t("名字像临时文件的"),
+            Kind::AppData => t("软件自己的数据"),
+            Kind::Chat => t("聊天数据"),
+            Kind::Cache => t("缓存的数据"),
+            Kind::System => t("系统的数据"),
             Kind::Mixed => t("几类混在一起"),
             Kind::Unrecognised => t("多数文件认不出类型"),
             Kind::Linked => t("都是别处文件的硬链接"),
@@ -281,6 +290,8 @@ pub struct Look {
     /// allocated bytes, and files, of all
     pub bytes: i64,
     pub files: u32,
+    /// the extensions most of what isn't told has: names of files, for the interface only
+    pub untold: Vec<Box<str>>,
 }
 
 const PARTS: usize = 8;
@@ -311,6 +322,7 @@ const FOOTAGE: Set = Set::of(&[
 const STUDIO: Set = Set::of(&[Material::AudioProject, Material::Audio]);
 const IN_GAME: Set = Set::of(&[
     Material::GameAsset,
+    Material::GameData,
     Material::Program,
     Material::Audio,
     Material::Video,
@@ -350,7 +362,10 @@ const PLAIN: &[(Kind, Set)] = &[
     (Kind::Packages, one(Material::Package)),
     (Kind::Software, one(Material::Program)),
     (Kind::Installers, one(Material::Installer)),
-    (Kind::GameFiles, one(Material::GameAsset)),
+    (
+        Kind::GameFiles,
+        Set::of(&[Material::GameAsset, Material::GameData]),
+    ),
     (Kind::Roms, one(Material::Rom)),
     (Kind::VirtualDisks, one(Material::VmDisk)),
     (Kind::DiskImages, one(Material::DiskImage)),
@@ -367,6 +382,10 @@ const PLAIN: &[(Kind, Set)] = &[
     (Kind::Medical, one(Material::Medical)),
     (Kind::Genome, one(Material::Genome)),
     (Kind::Temporary, one(Material::Temp)),
+    (Kind::AppData, one(Material::AppData)),
+    (Kind::Chat, one(Material::Chat)),
+    (Kind::Cache, one(Material::Cache)),
+    (Kind::System, one(Material::System)),
     (Kind::Unrecognised, UNTOLD),
 ];
 
@@ -654,6 +673,7 @@ impl Tally {
             parts: self.parts(),
             bytes: self.all_bytes(),
             files: self.all_files(),
+            untold: Vec::new(),
         };
         out.parts.retain(|p| p.share >= 0.01);
         out.parts.truncate(PARTS);
@@ -719,6 +739,40 @@ impl Tally {
 }
 
 impl Look {
+    /// What it is called for the user: a mix by what is in it, and what isn't told by its extension.
+    pub fn title(&self) -> String {
+        let share = |of: Set| -> f64 {
+            let of = self.parts.iter().filter(|p| of.has(p.material));
+            of.map(|p| p.share).sum()
+        };
+        let told = self.parts.iter().filter(|p| !UNTOLD.has(p.material));
+        let largest: Vec<&str> = told
+            .filter(|p| p.share >= 0.1)
+            .take(3)
+            .map(|p| p.material.label())
+            .collect();
+        match (self.kind, largest.as_slice()) {
+            (Kind::Mixed, []) => self.kind.label().into(),
+            (Kind::Mixed, [one]) => tr!("一部分是{what}，其余很杂", what = *one),
+            (Kind::Mixed, list) if share(UNTOLD) >= 0.3 => {
+                tr!("{what}，和认不出的文件混在一起", what = list.join(t("、")))
+            }
+            (Kind::Mixed, list) => tr!("{what}混在一起", what = list.join(t("、"))),
+            (Kind::Unrecognised, _) if self.untold.is_empty() => {
+                if share(one(Material::NoExtension)) >= MOST {
+                    t("多数是没有扩展名的文件").into()
+                } else {
+                    self.kind.label().into()
+                }
+            }
+            (Kind::Unrecognised, _) => tr!(
+                "多数是 {ext} 文件，不认识这种扩展名",
+                ext = self.untold.join(t("、"))
+            ),
+            _ => self.kind.label().into(),
+        }
+    }
+
     /// In one line and the interface language: 「看起来是模型训练」, 「几类混在一起：视频 41%、压缩包 23%」.
     pub fn line(&self) -> String {
         let listed = |n: usize| {

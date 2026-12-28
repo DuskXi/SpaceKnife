@@ -15,26 +15,29 @@ pub mod marks;
 pub mod material;
 pub mod profile;
 
-pub use groups::{By, Group, Groups, Place, Purpose, groups};
+pub use groups::{By, Group, Groups, Place, Purpose, groups, purposes};
 pub use look::{Kind, Look, Part, Reason, Sure, Why};
 pub use material::Material;
 pub use profile::{Below, Profiles, Tally};
 
 use sk_store::{NodeId, Nodes, StoreError};
 
+use crate::known::find::Found;
+
 /// Folders below a folder that are looked at to say what it is.
 const INSIDE: usize = 256;
 
-/// What `node` looks like.
-pub fn look(nodes: &Nodes, node: NodeId) -> Result<Look, StoreError> {
+/// What `node` looks like. `found`: the known places of the scan.
+pub fn look(nodes: &Nodes, node: NodeId, found: Option<&Found>) -> Result<Look, StoreError> {
     let below = Below {
         most: INSIDE,
         least: 500,
         ..Below::default()
     };
-    let profiles = Profiles::build(nodes, node, below)?;
+    let profiles = Profiles::build(nodes, node, below, found)?;
     let mut out = look::looks(&profiles).swap_remove(0);
     look::with_alike(&mut out, marks::alike(nodes, node));
+    out.untold = profiles.untold(nodes);
     Ok(out)
 }
 
@@ -43,13 +46,14 @@ pub fn look_below(
     nodes: &Nodes,
     top: NodeId,
     of: &[NodeId],
+    found: Option<&Found>,
 ) -> Result<Vec<Option<Look>>, StoreError> {
     let below = Below {
         also: of,
         most: INSIDE,
         least: 500,
     };
-    let profiles = Profiles::build(nodes, top, below)?;
+    let profiles = Profiles::build(nodes, top, below, found)?;
     let looks = look::looks(&profiles);
     Ok(of
         .iter()

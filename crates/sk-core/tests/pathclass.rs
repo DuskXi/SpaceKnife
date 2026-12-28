@@ -104,6 +104,7 @@ fn games() -> Spec {
                     "Baz",
                     d([
                         ("UnityPlayer.dll", f(50)),
+                        ("Baz_Data", d([("level0", f(5))])),
                         ("Baz.exe", f(10)),
                         ("cg.mp4", f(70)),
                     ]),

@@ -50,6 +50,8 @@ pub struct Found {
     /// (and the first thing in it, which tells where it went when it is listed again)
     closed: HashMap<NodeId, (Closed, NodeId)>,
     closed_inside: HashMap<NodeId, Closed>,
+    /// homes seen so far
+    homes: HashSet<NodeId>,
     pub clues: Clues,
     /// the parts of the path of each root
     tops: HashMap<NodeId, Vec<String>>,
@@ -226,7 +228,14 @@ fn speaks(nodes: &Nodes, at: NodeId, s: &Signs) -> Option<By> {
         Signs::All(list) => {
             let mut by = [0; 3];
             for (i, s) in list.iter().enumerate() {
-                let c = sign(nodes, at, s)?;
+                let c = sign(nodes, at, s);
+                if s.not {
+                    if c.is_some() {
+                        return None;
+                    }
+                    continue;
+                }
+                let c = c?;
                 if let Some(b) = by.get_mut(i) {
                     *b = c;
                 }
@@ -256,14 +265,20 @@ const USERS_OWN: &[&str] = &[
     "3d objects",
 ];
 
+/// A folder that every home has.
+fn users_own(name: &[u8]) -> bool {
+    let name = String::from_utf8_lossy(name).to_lowercase();
+    USERS_OWN.contains(&name.as_str()) || name.starts_with("onedrive")
+}
+
 /// No project is a drive, a home, the folder of the homes, or one that every user has.
 fn may_be_project(at: At) -> bool {
     if at.is_top() || at.is_home() {
         return false;
     }
     let name = String::from_utf8_lossy(at.name()).to_lowercase();
-    let own = USERS_OWN.contains(&name.as_str()) || name.starts_with("onedrive");
-    !(own && at.up().is_home()) && !(at.up().is_top() && matches!(name.as_str(), "users" | "home"))
+    !(users_own(at.name()) && at.up().is_home())
+        && !(at.up().is_top() && matches!(name.as_str(), "users" | "home"))
 }
 
 struct Answer {
@@ -288,6 +303,7 @@ impl Found {
             chains: HashMap::new(),
             closed: HashMap::new(),
             closed_inside: HashMap::new(),
+            homes: HashSet::new(),
             clues: Clues::default(),
             tops: HashMap::new(),
         }
@@ -350,8 +366,28 @@ impl Found {
 
     /// Not looked for where it is.
     fn shut_out(&self, nodes: &Nodes, id: NodeId, h: &Hit) -> bool {
-        match self.lib.rules[h.rule as usize].of_project() {
+        let rule = &self.lib.rules[h.rule as usize];
+        // somebody's home, wherever it was copied to, is no project; nor are the folders everybody has
+        if rule.project && self.lib.home.is_some() {
+            let is_home = |id: NodeId| {
+                let hits = self.hits.get(&id).into_iter().flatten();
+                hits.clone()
+                    .any(|h| h.sure && Some(h.rule) == self.lib.home)
+            };
+            let up = nodes.parent(id);
+            if is_home(id) || up > 0 && users_own(nodes.name_bytes(id)) && is_home(up as NodeId) {
+                return true;
+            }
+        }
+        // what is only known by what lies beside it (a `dist` beside a package.json) is as much a
+        // project's as that is
+        let beside = || match rule.sign(h.sign as usize) {
+            Some(Signs::All(l)) => l.iter().all(|s| s.up > 0),
+            _ => false,
+        };
+        match rule.of_project() {
             Closed::No => false,
+            Closed::All if beside() => self.shut(nodes, id) >= Closed::Projects,
             c => self.shut(nodes, id) >= c,
         }
     }
@@ -419,13 +455,18 @@ impl Found {
             if at.is_top() || rule.project && !may_be_project(at) {
                 continue;
             }
-            let mut signs = rule.signs.iter().enumerate();
+            // (known by its place already)
+            if out.hits.iter().any(|h| h.rule == r && h.sure) {
+                continue;
+            }
+            let mut signs = rule.holds.iter().enumerate();
             if let Some((i, by)) = signs.find_map(|(i, s)| Some((i, speaks(nodes, id, s)?))) {
+                out.hits.retain(|h| h.rule != r);
                 out.hits.push(Hit {
                     rule: r,
                     len: 1,
                     sure: true,
-                    sign: i as u8,
+                    sign: (rule.signs.len() + i) as u8,
                     by,
                 });
             }
@@ -465,6 +506,10 @@ impl Found {
                     .insert(a.folder, (c, nodes.child_range(a.folder).0));
                 newly |= old.is_none_or(|o| o.0 != c);
             }
+            // (what lies in a home is no project, as closed as that is to it)
+            if a.hits.iter().any(|h| Some(h.rule) == self.lib.home) {
+                newly |= self.homes.insert(a.folder);
+            }
             if !a.hits.is_empty() {
                 fresh.push(a.folder);
                 self.hits.insert(a.folder, a.hits);
@@ -478,20 +523,22 @@ impl Found {
             // something found before may lie in what is closed only now
             fresh = self.hits.keys().copied().collect();
         }
-        let shut = |f: &NodeId| {
-            let hits = self.hits.get(f).into_iter().flatten();
-            hits.clone().any(|h| self.shut_out(nodes, *f, h))
+        let left = |f: &NodeId| {
+            let hits = self.hits.get(f)?;
+            let stays = |h: &&Hit| !self.shut_out(nodes, *f, h);
+            let left: Vec<Hit> = hits.iter().filter(stays).copied().collect();
+            (left.len() < hits.len()).then_some((*f, left))
         };
-        let shut: Vec<NodeId> = fresh
+        // (all of them are asked before any goes: some go by what others are)
+        let left: Vec<(NodeId, Vec<Hit>)> = fresh
             .par_iter()
             .with_min_len(1024)
-            .copied()
-            .filter(shut)
+            .filter_map(left)
             .collect();
-        for f in shut {
-            let mut hits = self.hits.remove(&f).unwrap_or_default();
-            hits.retain(|h| !self.shut_out(nodes, f, h));
-            if !hits.is_empty() {
+        for (f, hits) in left {
+            if hits.is_empty() {
+                self.hits.remove(&f);
+            } else {
                 self.hits.insert(f, hits);
             }
         }

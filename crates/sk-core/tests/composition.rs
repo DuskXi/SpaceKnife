@@ -28,9 +28,9 @@ fn look(spec: Spec) -> Look {
     let store = build(&d([("x", spec)]));
     let nodes = store.read();
     let all = find(&nodes, "x");
-    let out = c::look(&nodes, all).unwrap();
+    let out = c::look(&nodes, all, None).unwrap();
     // the same from the folder above
-    let below = c::look_below(&nodes, 0, &[all]).unwrap();
+    let below = c::look_below(&nodes, 0, &[all], None).unwrap();
     let below = below[0].as_ref().unwrap();
     assert_eq!(
         (below.kind, below.sure, below.count),
@@ -680,6 +680,19 @@ fn check_sums(nodes: &Nodes, node: u32) -> c::Groups {
     assert_eq!(g.bytes, alloc);
     assert_eq!(g.list.iter().map(|x| x.bytes).sum::<i64>(), alloc);
     assert_eq!(g.list.iter().map(|x| x.files).sum::<u32>(), g.files);
+    // file by file it is the same
+    let of = c::purposes(nodes, node, Some(&found)).unwrap();
+    let mut sums = std::collections::BTreeMap::<Purpose, (i64, u32)>::new();
+    for (i, p) in of.iter().enumerate().filter(|x| *x.1 > 0) {
+        let e = sums.entry(Purpose::ALL[*p as usize - 1]).or_default();
+        *e = (e.0 + nodes.alloc(i as u32), e.1 + 1);
+    }
+    let want: std::collections::BTreeMap<_, _> = g
+        .list
+        .iter()
+        .map(|x| (x.purpose, (x.bytes, x.files)))
+        .collect();
+    assert_eq!(sums, want);
     for x in &g.list {
         let named: i64 = x.places.iter().map(|p| p.bytes).sum();
         assert_eq!(named + x.more_bytes, x.bytes);
@@ -863,7 +876,7 @@ fn a_folder_that_is_only_online() {
         w.reaggregate();
     }
     let nodes = store.read();
-    let l = c::look(&nodes, find(&nodes, "x")).unwrap();
+    let l = c::look(&nodes, find(&nodes, "x"), None).unwrap();
     assert_eq!(
         (l.kind, l.sure, l.bytes),
         (Kind::Photos, Some(Sure::High), 0)
@@ -892,4 +905,81 @@ fn a_place_has_its_rules_name() {
     assert_eq!(game.by, c::By::Rule);
     assert_eq!(game.rule.as_deref(), Some("GOG 上的一个游戏"));
     assert_eq!(of(Purpose::Photos).rule, None);
+}
+
+/// Files that nothing is known of by themselves are what the place they lie in keeps.
+#[test]
+fn what_a_known_place_says_of_unknown_files() {
+    let blobs = |n: usize, size: i64| -> Spec {
+        Spec::Dir((0..n).map(|i| (format!("sha256-{i}"), f(size))).collect())
+    };
+    let store = build(&dir([
+        at(
+            ".ollama",
+            d([(
+                "models",
+                d([
+                    ("manifests", d([("a", f(300))])),
+                    ("blobs", blobs(6, 4 << 30)),
+                ]),
+            )]),
+        ),
+        at(
+            "Tencent Files",
+            d([("nt_qq", dir([many("m", 40, "qdb", 30 << 20)]))]),
+        ),
+        at("elsewhere", blobs(6, 4 << 30)),
+        at("strange", dir([many("x", 9, "blk", 1 << 30)])),
+    ]));
+    let nodes = store.read();
+    let found = sk_core::known::Places::default().now(&nodes);
+    let look =
+        |p: &str, known: bool| c::look(&nodes, find(&nodes, p), known.then_some(&*found)).unwrap();
+    // (the folder deep inside as well, and without the place nothing is said)
+    for (p, kind) in [
+        (".ollama", Kind::Models),
+        (".ollama/models/blobs", Kind::Models),
+        ("Tencent Files", Kind::Chat),
+        ("elsewhere", Kind::Unrecognised),
+        ("strange", Kind::Unrecognised),
+    ] {
+        assert_eq!(look(p, true).kind, kind, "{p}");
+        assert_eq!(look(p, false).kind, Kind::Unrecognised, "{p}");
+    }
+    // a person is told which files they are, and where nothing helps, that they have no extension
+    assert_eq!(
+        look("strange", true).title(),
+        "多数是 .blk 文件，不认识这种扩展名"
+    );
+    assert_eq!(look("elsewhere", true).title(), "多数是没有扩展名的文件");
+    // the fixed words of the line have none of it
+    assert!(!look("strange", true).line().contains("blk"));
+    let g = check_sums(&nodes, 0);
+    let of = |p: Purpose| {
+        g.list
+            .iter()
+            .find(|x| x.purpose == p)
+            .map_or(0, |x| x.files)
+    };
+    assert_eq!((of(Purpose::Chat), of(Purpose::Models)), (40, 7));
+}
+
+/// A mix is called by what is in it.
+#[test]
+fn a_mix_says_what_of() {
+    let mix = |parts: &[(&str, i64)]| {
+        look(dir(parts.iter().enumerate().map(|(i, (ext, mb))| {
+            many(&format!("n{i}"), 10, ext, mb << 20)
+        })))
+        .title()
+    };
+    assert_eq!(
+        mix(&[("mp4", 40), ("zip", 35), ("pdf", 25)]),
+        "视频、压缩包、文档混在一起"
+    );
+    assert_eq!(
+        mix(&[("mp4", 35), ("zip", 30), ("qzx", 35)]),
+        "视频、压缩包，和认不出的文件混在一起"
+    );
+    assert_eq!(mix(&[("mp4", 95), ("zip", 5)]), "视频");
 }

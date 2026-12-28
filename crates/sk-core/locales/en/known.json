@@ -2,7 +2,6 @@
  "编号只能用小写字母、数字和 -": "An id takes lower-case letters, digits and - only",
  "没有名字，或者名字太长": "It has no name, or too long a one",
  "没有「{kind}」这一类": "There is no kind \"{kind}\"",
- "paths 和 holds 要写一个，只能写一个": "It needs either paths or holds, not both",
  "写了 within 就不能写 holds、signs，路径从里面算起": "With within there is no holds or signs, and its paths start in there",
  "* 只能单独写一条": "A path that is \"*\" has to be the only one",
  "holds 的第一样要说得出名字": "The first thing in holds has to have a name",
@@ -22,5 +21,8 @@
  "只有名字对得上": "Only its name says so",
  "在「{place}」里面": "It is in \"{place}\"",
  "里面有名字一样的 {a} 和 {b}": "There are {a} and {b} of the same name in it",
- "它就在该在的位置": "It is where the system puts it"
+ "它就在该在的位置": "It is where the system puts it",
+ "unknown 没有「{word}」这一项": "unknown can't be \"{word}\"",
+ "paths 和 holds 至少要写一个": "It needs paths or holds",
+ "signs 是给 paths 的，要和它一起写": "signs go with paths: it has none"
 }

@@ -171,8 +171,8 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 | 字段 | 意思 |
 |---|---|
 | `paths` | 认哪几段，从哪一段起到哪一段止。`^` 是盘的根，最前面的 `/` 是 Linux、macOS 的根（`D:\bin` 不是 Linux 的 `/bin`），`~` 是家目录，`{a,b}` 任选，`*` 是一段里的任意字。最前面圆括号里的只是上下文 |
-| `holds` | 名字不限，里面有这些就是。和 `paths` 二选一 |
-| `signs` | 旁证，一条成立就行；一条里用 `+` 连的都要有。`/` 结尾是文件夹，`../` 往上一级。`place` 表示位置本身就是旁证：只用于系统自己建、普通程序没有权限建的地方 |
+| `holds` | 名字不限，里面有这些就是。可以单独写，也可以和 `paths` 一起写：家目录在 `Users` 下面认得，备份到别处的，凭里面的 `AppData/Local` 和 `AppData/Roaming` 也认得 |
+| `signs` | 旁证，一条成立就行；一条里用 `+` 连的都要有。`/` 结尾是文件夹，`../` 往上一级。`place` 表示位置本身就是旁证：只用于系统自己建、普通程序没有权限建的地方。前面加 `!` 是不能有（`CMakeCache.txt + !CMakeLists.txt`：和源码放在一起编译的，整个文件夹不是编译产物） |
 | `within` | 只在另一条认得的里面才算，旁证跟着那一条 |
 | `generic` | 泛泛的说法：同一个文件夹有更具体的，让给具体的 |
 | `quiet` | 对项目来说：在别的项目里面时不提。其余的：名字是普通词（`build`、`dist`、`bin`），旁证不够时连「名字像」也不提 |
@@ -182,6 +182,7 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 | `rest` | 里面没有类别的文件算这个大类（安装的软件） |
 | `project` | 这是一个项目，里面的文件按设置 `classes.projects` 算 |
 | `leaf` | 里面的代码类文件在类别树里归哪一组（编译产物、依赖包、版本库、开发缓存） |
+| `unknown` | 里面那些什么都认不出的文件算什么，给「里面是什么」用（Ollama 的 `blobs` 没有扩展名，可它们是模型权重）。不影响类别树 |
 
 旁证只看名字和文件夹怎么摆，**不读任何文件的内容**。
 
@@ -211,6 +212,11 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 4. 项目里面同一种的子项目不再说一遍（Rust 工作区里的每个包、CMake 的每个子文件夹）；另一种的说（Rust 项目里的 Node.js 前端）。
 
 图上和路径里用的是同一套取舍，同一个文件夹两边叫法一样（有测试）。
+
+还有两条是拿真盘对出来的：
+
+- 家目录（也包括备份出来的一份）和它的「下载」「文档」这些，里面落了个 `package.json` 也不算项目。
+- 只凭**旁边**有什么认的编译产物（`package.json` 旁边的 `dist`），在软件文件夹里不认：那是装好的程序，不是编译出来的。自己里面就有记号的（`target` 里的 `CACHEDIR.TAG`）到哪都认。
 
 **固定的名字和文件夹自己的名字分开给。** 「一个游戏」是固定的话，这个游戏叫什么是文件夹的名字，界面可以一起显示，给 AI 时按文件名的规矩处理。
 
@@ -266,7 +272,7 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 
 | | 1268 万项、132.5 万个文件夹 | 322 万项、32.5 万个文件夹 |
 |---|---|---|
-| 认一遍所有文件夹（157 条规则） | 0.22 秒，认得约 1.8 万处 | 0.07 秒 |
+| 认一遍所有文件夹（158 条规则） | 0.22 秒，认得约 1.8 万处 | 0.07 秒 |
 | 连归类一起 | 0.26 秒 | 0.08 秒 |
 | 打开后第一幅画面，连上面这些 | 0.30 秒 | 0.09 秒 |
 | 之后每一幅（1080p / 4K） | 0.7 / 3.6 毫秒 | 0.5 / 1.6 毫秒 |
@@ -479,7 +485,7 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 
 ## 附二：路径识别库的第一批清单
 
-共 157 条。格式见第 3.1 节。Steam 之外的几家启动器、macOS 和部分 Linux 的规则，手头的扫描里没有出现，是按它们通常的样子写的，还没有真的核对过。
+共 158 条。格式见第 3.1 节。Steam 之外的几家启动器、macOS 和部分 Linux 的规则，手头的扫描里没有出现，是按它们通常的样子写的，还没有真的核对过。
 
 ### 游戏（`game`，28 条）
 
@@ -508,7 +514,7 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 | `hypergryph-launcher` | 鹰角启动器 | `Hypergryph Launcher` | `Launcher.exe`、`games/` |
 | `hypergryph-game` | 一个游戏 | 在 `hypergryph-launcher` 里：`games/*` | 在认得的里面 |
 | `wegame` | WeGame | `WeGame` | `wegame.exe`、`tgp_daemon.exe` |
-| `unity-game` | Unity 做的游戏或程序 | 名字不限 | `UnityPlayer.dll`、`%.exe + %_Data/`、`UnityPlayer.so` |
+| `unity-game` | Unity 做的游戏或程序 | 名字不限 | `UnityPlayer.dll + *_Data/`、`%.exe + %_Data/`、`UnityPlayer.so + *_Data/` |
 | `unreal-game` | Unreal 做的游戏或程序 | 名字不限 | `Engine/Binaries/ + */Content/Paks/` |
 | `godot-game` | Godot 做的游戏或程序 | 名字不限 | `%.exe + %.pck` |
 | `minecraft` | Minecraft | `.minecraft`、`minecraft` | `versions/ + libraries/`、`launcher_profiles.json`、`saves/ + options.txt` |
@@ -538,7 +544,7 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 | `site-packages` | Python 依赖 | `site-packages`、`dist-packages` | `*.dist-info/`、`*.egg-info/`、`pip/` |
 | `cargo-target` | Rust 编译输出 | `target` | `.rustc_info.json`、`CACHEDIR.TAG`、`../Cargo.toml` |
 | `maven-target` | Maven 编译输出 | `target` | `../pom.xml` |
-| `cmake-build` | CMake 编译输出 | 名字不限 | `CMakeCache.txt` |
+| `cmake-build` | CMake 编译输出 | 名字不限 | `CMakeCache.txt + !CMakeLists.txt` |
 | `gradle-build` | Gradle 编译输出 | `build` | `../build.gradle`、`../build.gradle.kts` |
 | `msbuild-output` | .NET 或 C++ 编译输出 | `{bin,obj,x64,Debug,Release}` | `../*.csproj`、`../*.vcxproj`、`../*.fsproj` |
 | `js-build` | 前端编译输出 | `{dist,build,out,.next,.nuxt,.output,.svelte-kit,.turbo,.parcel-cache,.vite,.angular}` | `../package.json` |
@@ -550,7 +556,7 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 | `homebrew` | Homebrew | `/opt/homebrew`、`(/home)/linuxbrew/.linuxbrew`、`(Library/Caches)/Homebrew` | `Cellar/`、`downloads/` |
 | `vscode` | VS Code 的数据 | `({AppData/Roaming,.config,Application Support})/{Code,Code - Insiders,VSCodium}` | `User/` |
 | `cursor` | Cursor 的数据 | `({AppData/Roaming,.config,Application Support})/Cursor` | `User/` |
-| `vscode-extensions` | VS Code 类编辑器的扩展 | `{.vscode,.vscode-insiders,.cursor,.vscode-server}` | `extensions/extensions.json`、`extensions/ + argv.json`、`cli/` |
+| `vscode-extensions` | VS Code 类编辑器的扩展 | `{.vscode,.vscode-insiders,.vscode-server,.vscode-oss,.cursor,.windsurf,.antigravity,.trae}` | `extensions/extensions.json`、`extensions/ + argv.json`、`cli/` |
 | `jetbrains` | JetBrains 开发工具的数据 | `JetBrains` | `Toolbox/`、`{IntelliJIdea,IdeaIC,PyCharm,CLion,Rider,WebStorm,GoLand,RustRover,DataGrip,PhpStorm}*/`、`Shared/` |
 | `android-sdk` | Android SDK | `Android/Sdk`、`Android/sdk` | `platform-tools/`、`build-tools/`、`platforms/` |
 | `unity-editors` | Unity 编辑器 | `Unity/Hub/Editor` | `*/Editor/` |
@@ -558,7 +564,7 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 | `visual-studio` | Visual Studio | `Microsoft Visual Studio` | `Installer/`、`20??/` |
 | `windows-sdk` | Windows SDK | `Windows Kits` | `1?/`、`8.1/` |
 
-### 缓存（`cache`，24 条）
+### 缓存（`cache`，25 条）
 
 | 编号 | 叫什么 | 认哪几段 | 旁证（一条成立就行） |
 |---|---|---|---|
@@ -584,7 +590,8 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 | `lightroom-previews` | Lightroom 预览缓存 | `*Previews.lrdata` | `previews.db`、`root-pixels.db` |
 | `adobe-media-cache` | Adobe 媒体缓存 | `(Adobe/Common)/{Media Cache Files,Media Cache}` | `*.cfa`、`*.pek`、`*.mcdb` |
 | `user-cache` | 应用的缓存 | 在 `home` 里：`.cache`、`Library/Caches` | 在认得的里面 |
-| `gpu-shader-cache` | 显卡着色器缓存 | `(NVIDIA)/{DXCache,GLCache,OptixCache}`、`(AMD)/{DxCache,DxcCache,GLCache,VkCache}`、`(AppData/Local)/D3DSCache`、`(NVIDIA Corporation)/NV_Cache` | `*.nvph`、`*.toc`、`*.bin`、`*.parc`、`*/` |
+| `gpu-shader-cache` | 显卡着色器缓存 | `(NVIDIA)/{DXCache,GLCache,OptixCache}`、`(AMD)/{DxCache,DxcCache,GLCache,VkCache}`、`(NVIDIA Corporation)/NV_Cache` | `*.nvph`、`*.toc`、`*.bin`、`*.parc` |
+| `d3d-shader-cache` | 显卡着色器缓存 | `(AppData/Local)/D3DSCache` | 位置本身 |
 | `driver-unpacked` | 解开的显卡驱动安装包 | `^/{NVIDIA,AMD}` | `DisplayDriver/`、`*/setup.exe`、`*/Setup.exe` |
 
 ### 虚拟机和容器（`vm`，12 条）
@@ -608,7 +615,7 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 
 | 编号 | 叫什么 | 认哪几段 | 旁证（一条成立就行） |
 |---|---|---|---|
-| `training-run` | 一次模型训练的输出 | 名字不限 | `events.out.tfevents.*`、`trainer_state.json`、`wandb/ + *.py` |
+| `training-run` | 一次模型训练的输出 | 名字不限 | `events.out.tfevents.*`、`trainer_state.json`、`wandb/latest-run/`、`wandb/run-*/`、`wandb/offline-run-*/` |
 | `ollama` | Ollama 的模型 | `.ollama` | `models/manifests/`、`models/blobs/` |
 | `lm-studio` | LM Studio 的模型 | `.lmstudio`、`(.cache)/lm-studio` | `models/`、`extensions/` |
 | `huggingface` | Hugging Face 缓存 | `(.cache)/huggingface` | `hub/`、`datasets/`、`modules/`、`download/` |
@@ -689,7 +696,7 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 | `windows-installer` | 安装程序的缓存 | 在 `windows` 里：`Installer` | 在认得的里面 |
 | `windows-update` | Windows 更新 | 在 `windows` 里：`SoftwareDistribution` | 在认得的里面 |
 | `windows-old` | 旧的 Windows | `^/Windows.old` | `Windows/`、`WINDOWS/` |
-| `home` | 用户的家目录 | `(^/{Users,home})/*`、`(/{Users,home})/*`、`/root` | `NTUSER.DAT`、`AppData/`、`.bashrc`、`.profile`、`Library/ + Documents/` |
+| `home` | 用户的家目录 | `(^/{Users,home})/*`、`(/{Users,home})/*`、`/root`，或者名字不限 | `NTUSER.DAT`、`AppData/`、`.bashrc`、`.profile`、`Library/ + Documents/`；名字不限时：`NTUSER.DAT + AppData/`、`AppData/Local/ + AppData/Roaming/`、`Library/Preferences/ + Library/Caches/ + Documents/` |
 | `temp` | 临时文件夹 | `(AppData/Local)/Temp`、`/tmp`、`(/var)/tmp`、`(^/Windows)/Temp` | 位置本身 |
 | `recycle-bin` | 回收站 | `^/$Recycle.Bin`、`^/$RECYCLE.BIN`、`.Trash-*`、`(.local/share)/Trash`、`(~)/.Trash` | `S-1-5-*/`、`files/ + info/`、位置本身 |
 | `system-volume-information` | 还原点和卷影副本 | `^/System Volume Information` | 位置本身 |

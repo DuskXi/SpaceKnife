@@ -3,10 +3,11 @@
 # paths    which folders of a path: "^" is the top of a drive, a "/" in front the top of a Unix
 #          system, "~" a home folder, {a,b} either, "*" anything within a name. What stands in
 #          round brackets at the start only has to be above it, and isn't part of the place.
-# holds    instead of paths: a folder of any name that holds one of these.
+# holds    instead of paths, or as well: a folder of any name that holds one of these.
 # signs    what else speaks for it, one of them is enough; with " + " between, all are needed.
 #          A slash at the end: a folder. "../": beside it. "%": the same name twice. "place": the
 #          place itself does, where only the system and administrators can make folders.
+#          "!": it must not be there.
 # within   only inside another known place, on that one's signs. A "*" at the end: each folder there.
 # quiet    too common a name to say "looks like it" by the name alone.
 #          A project: not said of one inside another project.
@@ -20,6 +21,8 @@
 # rest     those that are in no class are of this one.
 # project  it is a project (the setting classes.projects says what that means).
 # leaf     where they go below "code", when they are of a project.
+# unknown  what the ones are that nothing else is known of (a material of docs/composition.md): the
+#          blobs of Ollama have no extension, and are models all the same.
 #
 # It says what something is. Nothing in here is about whether it may be deleted.
 
@@ -44,6 +47,7 @@ signs = ["appmanifest_*.acf", "libraryfolders.vdf", "../libraryfolder.vdf"]
 generic = true
 closed = true
 takes = "game"
+unknown = "game_data"
 
 [[place]]
 id = "steam-library"
@@ -53,6 +57,7 @@ kind = "game"
 paths = ["{Steam,SteamLibrary,steam}/steamapps/common", "steamapps/common"]
 signs = ["../appmanifest_*.acf", "../libraryfolders.vdf", "../../libraryfolder.vdf"]
 closed = true
+unknown = "game_data"
 
 [[place]]
 id = "steam-game"
@@ -80,6 +85,7 @@ i18n.en.name = "Steam shader cache"
 kind = "cache"
 paths = ["steamapps/shadercache"]
 signs = ["../appmanifest_*.acf"]
+unknown = "cache_data"
 
 [[place]]
 id = "steam-compatdata"
@@ -108,6 +114,7 @@ signs = [".egstore/"]
 quiet = true
 closed = true
 takes = "game"
+unknown = "game_data"
 
 [[place]]
 id = "epic-data"
@@ -133,6 +140,7 @@ kind = "game"
 holds = ["goggame-*.info", "goggame-*.hashdb"]
 closed = true
 takes = "game"
+unknown = "game_data"
 
 [[place]]
 id = "xbox-game"
@@ -144,6 +152,7 @@ signs = ["Content/MicrosoftGame.config", "Content/appxmanifest.xml"]
 quiet = true
 closed = true
 takes = "game"
+unknown = "game_data"
 
 [[place]]
 id = "battle-net"
@@ -161,6 +170,7 @@ kind = "game"
 holds = [".build.info + Data/", ".product.db + Data/"]
 closed = true
 takes = "game"
+unknown = "game_data"
 
 [[place]]
 id = "ubisoft-connect"
@@ -178,6 +188,7 @@ kind = "game"
 holds = ["uplay_install.manifest", "uplay_install.state"]
 closed = true
 takes = "game"
+unknown = "game_data"
 
 [[place]]
 id = "ea-game"
@@ -189,6 +200,7 @@ signs = ["__Installer/"]
 quiet = true
 closed = true
 takes = "game"
+unknown = "game_data"
 
 [[place]]
 id = "riot"
@@ -199,6 +211,7 @@ paths = ["Riot Games"]
 signs = ["Riot Client/"]
 closed = true
 takes = "game"
+unknown = "game_data"
 
 [[place]]
 id = "mihoyo-launcher"
@@ -219,6 +232,7 @@ closed = true
 many = "{n} 个游戏"
 i18n.en.many = "{n|# game|# games}"
 takes = "game"
+unknown = "game_data"
 
 [[place]]
 id = "hypergryph-launcher"
@@ -239,6 +253,7 @@ closed = true
 many = "{n} 个游戏"
 i18n.en.many = "{n|# game|# games}"
 takes = "game"
+unknown = "game_data"
 
 [[place]]
 id = "wegame"
@@ -254,9 +269,10 @@ id = "unity-game"
 name = "Unity 做的游戏或程序"
 i18n.en.name = "Made with Unity"
 kind = "game"
-holds = ["UnityPlayer.dll", "%.exe + %_Data/", "UnityPlayer.so"]
+holds = ["UnityPlayer.dll + *_Data/", "%.exe + %_Data/", "UnityPlayer.so + *_Data/"]
 generic = true
 takes = "game"
+unknown = "game_data"
 
 [[place]]
 id = "unreal-game"
@@ -266,6 +282,7 @@ kind = "game"
 holds = ["Engine/Binaries/ + */Content/Paks/"]
 generic = true
 takes = "game"
+unknown = "game_data"
 
 [[place]]
 id = "godot-game"
@@ -275,6 +292,7 @@ kind = "game"
 holds = ["%.exe + %.pck"]
 generic = true
 takes = "game"
+unknown = "game_data"
 
 [[place]]
 id = "minecraft"
@@ -286,6 +304,7 @@ signs = ["versions/ + libraries/", "launcher_profiles.json", "saves/ + options.t
 quiet = true
 closed = true
 takes = "game"
+unknown = "game_data"
 
 [[place]]
 id = "saved-games"
@@ -295,6 +314,7 @@ kind = "game"
 paths = ["(~)/Saved Games", "(~/{Documents,OneDrive*/Documents})/{My Games,Paradox Interactive}"]
 signs = ["place"]
 takes = "game"
+unknown = "app_data"
 
 # ---------------------------------------------------------------------- development: projects
 
@@ -336,6 +356,7 @@ within = "unity-project"
 paths = ["Library", "Temp", "Obj"]
 closed = true
 leaf = "dev-cache"
+unknown = "cache_data"
 
 [[place]]
 id = "unreal-project"
@@ -353,6 +374,7 @@ kind = "cache"
 within = "unreal-project"
 paths = ["{Intermediate,DerivedDataCache,Binaries}"]
 leaf = "dev-cache"
+unknown = "cache_data"
 
 [[place]]
 id = "godot-project"
@@ -444,7 +466,7 @@ id = "training-run"
 name = "一次模型训练的输出"
 i18n.en.name = "Output of a training run"
 kind = "ai"
-holds = ["events.out.tfevents.*", "trainer_state.json", "wandb/ + *.py"]
+holds = ["events.out.tfevents.*", "trainer_state.json", "wandb/latest-run/", "wandb/run-*/", "wandb/offline-run-*/"]
 
 # ---------------------------------------------------------------------- development: what is built and downloaded
 
@@ -457,6 +479,7 @@ paths = ["node_modules"]
 signs = [".package-lock.json", ".modules.yaml", ".yarn-integrity", ".pnpm/", ".bin/", "../package.json", "*/package.json", "@*/*/package.json"]
 closed = true
 leaf = "installed"
+unknown = "code_packages"
 
 [[place]]
 id = "python-venv"
@@ -466,6 +489,7 @@ kind = "dev"
 holds = ["pyvenv.cfg"]
 closed = true
 leaf = "installed"
+unknown = "code_packages"
 
 [[place]]
 id = "conda-env"
@@ -475,6 +499,7 @@ kind = "dev"
 holds = ["conda-meta/"]
 closed = true
 leaf = "installed"
+unknown = "code_packages"
 
 [[place]]
 id = "site-packages"
@@ -486,6 +511,7 @@ signs = ["*.dist-info/", "*.egg-info/", "pip/"]
 quiet = true
 closed = true
 leaf = "installed"
+unknown = "code_packages"
 
 [[place]]
 id = "cargo-target"
@@ -497,6 +523,7 @@ signs = [".rustc_info.json", "CACHEDIR.TAG", "../Cargo.toml"]
 quiet = true
 closed = true
 leaf = "build-folder"
+unknown = "build_output"
 
 [[place]]
 id = "maven-target"
@@ -507,15 +534,17 @@ paths = ["target"]
 signs = ["../pom.xml"]
 quiet = true
 leaf = "build-folder"
+unknown = "build_output"
 
 [[place]]
 id = "cmake-build"
 name = "CMake 编译输出"
 i18n.en.name = "CMake build output"
 kind = "dev"
-holds = ["CMakeCache.txt"]
+holds = ["CMakeCache.txt + !CMakeLists.txt"]
 closed = true
 leaf = "build-folder"
+unknown = "build_output"
 
 [[place]]
 id = "gradle-build"
@@ -526,6 +555,7 @@ paths = ["build"]
 signs = ["../build.gradle", "../build.gradle.kts"]
 quiet = true
 leaf = "build-folder"
+unknown = "build_output"
 
 [[place]]
 id = "msbuild-output"
@@ -536,6 +566,7 @@ paths = ["{bin,obj,x64,Debug,Release}"]
 signs = ["../*.csproj", "../*.vcxproj", "../*.fsproj"]
 quiet = true
 leaf = "build-folder"
+unknown = "build_output"
 
 [[place]]
 id = "js-build"
@@ -547,6 +578,7 @@ signs = ["../package.json"]
 quiet = true
 closed = true
 leaf = "build-folder"
+unknown = "build_output"
 
 [[place]]
 id = "python-build"
@@ -557,6 +589,7 @@ paths = ["{build,dist}"]
 signs = ["../setup.py", "../pyproject.toml"]
 quiet = true
 leaf = "build-folder"
+unknown = "build_output"
 
 [[place]]
 id = "pycache"
@@ -567,6 +600,7 @@ paths = ["__pycache__"]
 signs = ["*.pyc"]
 quiet = true
 leaf = "dev-cache"
+unknown = "cache_data"
 
 [[place]]
 id = "python-tool-cache"
@@ -576,6 +610,7 @@ kind = "cache"
 paths = ["{.mypy_cache,.pytest_cache,.ruff_cache}"]
 signs = ["CACHEDIR.TAG", ".gitignore"]
 leaf = "dev-cache"
+unknown = "cache_data"
 
 [[place]]
 id = "visual-studio-cache"
@@ -585,6 +620,7 @@ kind = "cache"
 paths = [".vs"]
 signs = ["../*.sln", "../*.slnx", "*/v1?/"]
 leaf = "dev-cache"
+unknown = "cache_data"
 
 [[place]]
 id = "xcode-derived"
@@ -594,6 +630,7 @@ kind = "dev"
 paths = ["(Developer)/Xcode/DerivedData"]
 signs = ["*/info.plist", "ModuleCache.noindex/"]
 leaf = "build-folder"
+unknown = "build_output"
 
 [[place]]
 id = "gradle-local"
@@ -604,6 +641,7 @@ paths = [".gradle"]
 signs = ["../build.gradle", "../settings.gradle", "../build.gradle.kts", "../settings.gradle.kts"]
 quiet = true
 leaf = "dev-cache"
+unknown = "cache_data"
 
 # ---------------------------------------------------------------------- development: tools and their caches
 
@@ -614,6 +652,7 @@ i18n.en.name = "pip download cache"
 kind = "cache"
 paths = ["(AppData/Local)/pip", "(.cache)/pip", "(Library/Caches)/pip"]
 signs = ["cache/", "http/", "http-v2/", "wheels/"]
+unknown = "cache_data"
 
 [[place]]
 id = "uv-cache"
@@ -623,6 +662,7 @@ kind = "cache"
 paths = ["(AppData/Local)/uv/cache", "(.cache)/uv"]
 signs = ["CACHEDIR.TAG", "wheels-v*/", "archive-v*/"]
 closed = true
+unknown = "cache_data"
 
 [[place]]
 id = "npm-cache"
@@ -632,6 +672,7 @@ kind = "cache"
 paths = ["npm-cache", ".npm"]
 signs = ["_cacache/"]
 closed = true
+unknown = "cache_data"
 
 [[place]]
 id = "pnpm-store"
@@ -641,6 +682,7 @@ kind = "cache"
 paths = ["pnpm/store", ".pnpm-store", "pnpm-store"]
 signs = ["v*/files/", "v*/index/", "v*/index.db"]
 closed = true
+unknown = "cache_data"
 
 [[place]]
 id = "yarn-cache"
@@ -650,6 +692,7 @@ kind = "cache"
 paths = ["Yarn/Cache", "(.cache)/yarn"]
 signs = ["v*/"]
 closed = true
+unknown = "cache_data"
 
 [[place]]
 id = "bun"
@@ -659,7 +702,7 @@ kind = "dev"
 paths = [".bun"]
 signs = ["install/", "bin/"]
 quiet = true
-closed = "projects"
+closed = true
 
 [[place]]
 id = "cargo-home"
@@ -670,6 +713,7 @@ paths = [".cargo"]
 signs = ["registry/", "bin/"]
 quiet = true
 closed = true
+unknown = "cache_data"
 
 [[place]]
 id = "rustup"
@@ -688,6 +732,7 @@ kind = "cache"
 paths = ["go/pkg/mod"]
 signs = ["cache/"]
 closed = true
+unknown = "cache_data"
 
 [[place]]
 id = "go-build"
@@ -696,6 +741,7 @@ i18n.en.name = "Go build cache"
 kind = "cache"
 paths = ["go-build"]
 signs = ["trim.txt", "testexpire.txt"]
+unknown = "cache_data"
 
 [[place]]
 id = "maven-repository"
@@ -705,6 +751,7 @@ kind = "cache"
 paths = [".m2"]
 signs = ["repository/", "settings.xml"]
 closed = true
+unknown = "cache_data"
 
 [[place]]
 id = "gradle-home"
@@ -714,6 +761,7 @@ kind = "cache"
 paths = ["(~)/.gradle"]
 signs = ["caches/", "wrapper/"]
 closed = true
+unknown = "cache_data"
 
 [[place]]
 id = "nuget"
@@ -723,6 +771,7 @@ kind = "cache"
 paths = [".nuget"]
 signs = ["packages/"]
 closed = true
+unknown = "cache_data"
 
 [[place]]
 id = "compiler-cache"
@@ -732,6 +781,7 @@ kind = "cache"
 paths = ["{ccache,.ccache,sccache}"]
 signs = ["ccache.conf", "CACHEDIR.TAG", "0/ + 1/ + a/"]
 quiet = true
+unknown = "cache_data"
 
 [[place]]
 id = "conda-root"
@@ -774,7 +824,7 @@ id = "vscode-extensions"
 name = "VS Code 类编辑器的扩展"
 i18n.en.name = "Extensions of VS Code and its kin"
 kind = "dev"
-paths = ["{.vscode,.vscode-insiders,.cursor,.vscode-server}"]
+paths = ["{.vscode,.vscode-insiders,.vscode-server,.vscode-oss,.cursor,.windsurf,.antigravity,.trae}"]
 signs = ["extensions/extensions.json", "extensions/ + argv.json", "cli/"]
 quiet = true
 closed = true
@@ -941,6 +991,7 @@ kind = "ai"
 paths = [".ollama"]
 signs = ["models/manifests/", "models/blobs/"]
 takes = "data"
+unknown = "model_weights"
 
 [[place]]
 id = "lm-studio"
@@ -950,6 +1001,7 @@ kind = "ai"
 paths = [".lmstudio", "(.cache)/lm-studio"]
 signs = ["models/", "extensions/"]
 takes = "data"
+unknown = "model_weights"
 
 [[place]]
 id = "huggingface"
@@ -960,6 +1012,7 @@ paths = ["(.cache)/huggingface"]
 signs = ["hub/", "datasets/", "modules/", "download/"]
 closed = "projects"
 takes = "data"
+unknown = "model_weights"
 
 [[place]]
 id = "huggingface-model"
@@ -969,6 +1022,7 @@ kind = "ai"
 paths = ["models--*--*"]
 signs = ["snapshots/", "refs/ + blobs/"]
 quiet = true
+unknown = "model_weights"
 
 [[place]]
 id = "huggingface-dataset"
@@ -978,6 +1032,7 @@ kind = "ai"
 paths = ["datasets--*--*"]
 signs = ["snapshots/", "refs/ + blobs/"]
 quiet = true
+unknown = "data_files"
 
 [[place]]
 id = "torch-cache"
@@ -988,6 +1043,7 @@ paths = ["(.cache)/torch"]
 signs = ["hub/", "kernels/"]
 closed = "projects"
 takes = "data"
+unknown = "model_weights"
 
 [[place]]
 id = "sd-webui"
@@ -1012,6 +1068,7 @@ i18n.en.name = "Chrome user data"
 kind = "browser"
 paths = ["Google/Chrome/User Data", "(.config)/google-chrome", "(Application Support)/Google/Chrome"]
 signs = ["Local State"]
+unknown = "app_data"
 
 [[place]]
 id = "edge"
@@ -1020,6 +1077,7 @@ i18n.en.name = "Edge user data"
 kind = "browser"
 paths = ["Microsoft/Edge/User Data", "(.config)/microsoft-edge", "(Application Support)/Microsoft Edge"]
 signs = ["Local State"]
+unknown = "app_data"
 
 [[place]]
 id = "brave"
@@ -1028,6 +1086,7 @@ i18n.en.name = "Brave user data"
 kind = "browser"
 paths = ["BraveSoftware/Brave-Browser/User Data", "BraveSoftware/Brave-Browser"]
 signs = ["Local State"]
+unknown = "app_data"
 
 [[place]]
 id = "chromium"
@@ -1036,6 +1095,7 @@ i18n.en.name = "Chromium user data"
 kind = "browser"
 paths = ["Chromium/User Data", "(.config)/chromium", "(Application Support)/Chromium"]
 signs = ["Local State"]
+unknown = "app_data"
 
 [[place]]
 id = "firefox"
@@ -1044,6 +1104,7 @@ i18n.en.name = "Firefox user data"
 kind = "browser"
 paths = ["Mozilla/Firefox", ".mozilla/firefox", "(Application Support)/Firefox"]
 signs = ["profiles.ini", "Profiles/"]
+unknown = "app_data"
 
 [[place]]
 id = "wechat"
@@ -1052,6 +1113,7 @@ i18n.en.name = "WeChat files"
 kind = "chat"
 paths = ["WeChat Files", "xwechat_files"]
 signs = ["All Users/", "all_users/", "wxid_*/", "Applet/"]
+unknown = "chat_data"
 
 [[place]]
 id = "qq"
@@ -1060,6 +1122,7 @@ i18n.en.name = "QQ files"
 kind = "chat"
 paths = ["Tencent Files"]
 signs = ["*/nt_qq/", "*/Image/", "nt_qq/"]
+unknown = "chat_data"
 
 [[place]]
 id = "telegram"
@@ -1068,6 +1131,7 @@ i18n.en.name = "Telegram data"
 kind = "chat"
 paths = ["Telegram Desktop", "TelegramDesktop"]
 signs = ["tdata/"]
+unknown = "chat_data"
 
 [[place]]
 id = "discord"
@@ -1077,6 +1141,7 @@ kind = "chat"
 paths = ["discord"]
 signs = ["Local Storage/", "app-*/"]
 quiet = true
+unknown = "chat_data"
 
 [[place]]
 id = "feishu"
@@ -1085,6 +1150,7 @@ i18n.en.name = "Feishu (Lark) data"
 kind = "chat"
 paths = ["LarkShell"]
 signs = ["sdk_storage/", "aha/"]
+unknown = "chat_data"
 
 [[place]]
 id = "dingtalk"
@@ -1093,6 +1159,7 @@ i18n.en.name = "DingTalk data"
 kind = "chat"
 paths = ["DingTalk"]
 signs = ["*_v2/", "globalStorage/", "log/"]
+unknown = "chat_data"
 
 [[place]]
 id = "slack"
@@ -1102,6 +1169,7 @@ kind = "chat"
 paths = ["({AppData/Roaming,.config,Application Support})/Slack"]
 signs = ["Local Storage/", "storage/"]
 quiet = true
+unknown = "chat_data"
 
 # ---------------------------------------------------------------------- cloud drives (those the system knows of are marked by it, docs/places.md)
 
@@ -1152,6 +1220,7 @@ i18n.en.name = "Lightroom previews"
 kind = "cache"
 paths = ["*Previews.lrdata"]
 signs = ["previews.db", "root-pixels.db"]
+unknown = "cache_data"
 
 [[place]]
 id = "photos-library"
@@ -1177,6 +1246,7 @@ i18n.en.name = "Adobe media cache"
 kind = "cache"
 paths = ["(Adobe/Common)/{Media Cache Files,Media Cache}"]
 signs = ["*.cfa", "*.pek", "*.mcdb"]
+unknown = "cache_data"
 
 [[place]]
 id = "bluray"
@@ -1201,6 +1271,7 @@ i18n.en.name = "iPhone and iPad backups"
 kind = "backup"
 paths = ["MobileSync/Backup"]
 signs = ["*/Manifest.db", "*/Info.plist"]
+unknown = "backups"
 
 [[place]]
 id = "windows-image-backup"
@@ -1209,6 +1280,7 @@ i18n.en.name = "Windows system image backup"
 kind = "backup"
 paths = ["^/WindowsImageBackup"]
 signs = ["*/MediaId", "*/Catalog/"]
+unknown = "backups"
 
 # ---------------------------------------------------------------------- the system
 
@@ -1221,6 +1293,7 @@ paths = ["^/Windows"]
 signs = ["System32/ + explorer.exe", "System32/ + WinSxS/"]
 closed = "projects"
 rest = "exec"
+unknown = "system_data"
 
 [[place]]
 id = "winsxs"
@@ -1255,6 +1328,7 @@ paths = ["^/Windows.old"]
 signs = ["Windows/", "WINDOWS/"]
 closed = "projects"
 rest = "exec"
+unknown = "system_data"
 
 [[place]]
 id = "program-files"
@@ -1266,6 +1340,7 @@ signs = ["place"]
 generic = true
 closed = "projects"
 rest = "exec"
+unknown = "app_data"
 
 [[place]]
 id = "installed-program"
@@ -1287,6 +1362,7 @@ signs = ["place"]
 generic = true
 closed = "projects"
 rest = "exec"
+unknown = "app_data"
 
 [[place]]
 id = "windowsapps"
@@ -1297,6 +1373,7 @@ paths = ["WindowsApps"]
 signs = ["*_8wekyb3d8bbwe/", "*__8wekyb3d8bbwe/"]
 closed = "projects"
 rest = "exec"
+unknown = "app_data"
 
 [[place]]
 id = "home"
@@ -1305,6 +1382,7 @@ i18n.en.name = "A user's home folder"
 kind = "system"
 paths = ["(^/{Users,home})/*", "(/{Users,home})/*", "/root"]
 signs = ["NTUSER.DAT", "AppData/", ".bashrc", ".profile", "Library/ + Documents/"]
+holds = ["NTUSER.DAT + AppData/", "AppData/Local/ + AppData/Roaming/", "Library/Preferences/ + Library/Caches/ + Documents/"]
 quiet = true
 generic = true
 
@@ -1317,6 +1395,7 @@ within = "home"
 paths = [".cache", "Library/Caches"]
 generic = true
 closed = "projects"
+unknown = "cache_data"
 
 [[place]]
 id = "appdata"
@@ -1328,6 +1407,7 @@ paths = ["AppData/{Local,Roaming,LocalLow}", "AppData", "Library", ".local/share
 generic = true
 closed = "projects"
 rest = "exec"
+unknown = "app_data"
 
 [[place]]
 id = "temp"
@@ -1355,6 +1435,7 @@ kind = "system"
 paths = ["^/System Volume Information"]
 signs = ["place"]
 takes = "exec"
+unknown = "system_data"
 
 [[place]]
 id = "ntfs-metadata"
@@ -1365,6 +1446,7 @@ paths = ["^/$NTFS*"]
 signs = ["place"]
 closed = true
 takes = "exec"
+unknown = "system_data"
 
 [[place]]
 id = "store-app-data"
@@ -1382,9 +1464,19 @@ id = "gpu-shader-cache"
 name = "显卡着色器缓存"
 i18n.en.name = "Graphics shader cache"
 kind = "cache"
-paths = ["(NVIDIA)/{DXCache,GLCache,OptixCache}", "(AMD)/{DxCache,DxcCache,GLCache,VkCache}", "(AppData/Local)/D3DSCache", "(NVIDIA Corporation)/NV_Cache"]
-signs = ["*.nvph", "*.toc", "*.bin", "*.parc", "*/"]
+paths = ["(NVIDIA)/{DXCache,GLCache,OptixCache}", "(AMD)/{DxCache,DxcCache,GLCache,VkCache}", "(NVIDIA Corporation)/NV_Cache"]
+signs = ["*.nvph", "*.toc", "*.bin", "*.parc"]
 quiet = true
+unknown = "cache_data"
+
+[[place]]
+id = "d3d-shader-cache"
+name = "显卡着色器缓存"
+i18n.en.name = "Graphics shader cache"
+kind = "cache"
+paths = ["(AppData/Local)/D3DSCache"]
+signs = ["place"]
+unknown = "cache_data"
 
 [[place]]
 id = "driver-unpacked"
@@ -1394,6 +1486,7 @@ kind = "cache"
 paths = ["^/{NVIDIA,AMD}"]
 signs = ["DisplayDriver/", "*/setup.exe", "*/Setup.exe"]
 quiet = true
+unknown = "app_data"
 
 [[place]]
 id = "linux-system"
@@ -1405,6 +1498,7 @@ signs = ["place"]
 generic = true
 closed = "projects"
 rest = "exec"
+unknown = "system_data"
 
 [[place]]
 id = "linux-state"
@@ -1444,6 +1538,7 @@ paths = ["/{System,Library}"]
 signs = ["CoreServices/", "Library/CoreServices/", "Library/", "Application Support/"]
 closed = "projects"
 rest = "exec"
+unknown = "system_data"
 
 [[place]]
 id = "mac-app"
