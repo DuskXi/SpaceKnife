@@ -4,11 +4,12 @@
 // 和 core.test.mjs 一样不能把 SK_TEST_WORK 放在系统的临时文件夹里。界面上的在 review-ui.test.mjs。
 
 import assert from "node:assert/strict";
+import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 
 import { startTools } from "./tools.mjs";
-import { workFolder, writer } from "./tree.mjs";
+import { cloudIn, workFolder, writer } from "./tree.mjs";
 
 const WEB = "../../../plugins/spaceknife.dev-cleanup/web";
 const { look } = await import(`${WEB}/core/look.js`);
@@ -180,6 +181,13 @@ function makeTree(disk) {
   big("svc2/build/a.obj", 300);
   f("svc2/build/notes-app/package.json", 10, 300);
 
+  // DC-31　云盘的整个同步文件夹建在了产物里
+  f("holder/CMakeLists.txt", 10, 300);
+  f("holder/build/CMakeCache.txt", 10, 300);
+  f("holder/build/CMakeFiles/x", 10, 300);
+  big("holder/build/a.obj", 300);
+  big("holder/build/我的同步/论文.docx", 300);
+
   // DC-07　读不到的文件夹
   f("closed/Cargo.toml", 10, 300);
   f("closed/target/CACHEDIR.TAG", 10, 300);
@@ -197,7 +205,9 @@ before(async () => {
   work = workFolder();
   disk = join(work.dir, "disk");
   makeTree(disk);
-  tools = await startTools(join(work.dir, "home"));
+  const env = cloudIn(work.dir, join(disk, "synced"));
+  appendFileSync(join(work.dir, "config", "Nextcloud", "nextcloud.cfg"), `0\\Folders\\2\\localPath=${join(disk, "holder", "build", "我的同步").replaceAll("\\", "/")}/\n`);
+  tools = await startTools(join(work.dir, "home"), env);
   const { scan_id } = await tools.call("scan", { paths: [disk] });
   scan = (await tools.call("list_scans")).scans.find((s) => s.scan_id === scan_id);
   result = await look({ tools, scan });
@@ -289,6 +299,12 @@ test("DC-30 找里面有没有别的项目，不受项目放在哪个文件夹�
   assert.equal(sure("ci/.build/mobile/build"), undefined, "上级叫 .build，notes-app 就看不到了");
   assert.equal(sure("js/mobile/build"), undefined, "上级叫 js，notes-app 就看不到了");
   assert.equal(sure("server/site/.output"), undefined, "上级叫 server，notes-app 就看不到了");
+});
+
+test("DC-31 产物里包着云盘的整个同步文件夹，要提醒", { skip: process.platform === "darwin" && "macOS 上造不出来" }, async () => {
+  const at = await tools.call("describe", { scan_id: scan.scan_id, path: join(disk, "holder", "build"), top: 0 });
+  assert.deepEqual(at.location?.holds_synced_folder_of, ["Nextcloud"], "对照：程序认得出来");
+  assert.equal(sure("holder/build"), undefined, "删了它，云端和别的设备上的也可能跟着没有");
 });
 
 // -------------------------------------------------------------------- 多久没动

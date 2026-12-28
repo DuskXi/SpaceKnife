@@ -173,6 +173,14 @@ test("DC-29 刚说过「不放」又按一次：程序不再问，要说清为�
   assert.equal(await ticked(page), 1, "没有放进去，勾却没有了");
 });
 
+test("DC-32 没有查成在不在云盘、网络盘上，要说出来，不能和「只在这台电脑上」一个样子", { skip }, async () => {
+  const page = await open({ change: async (name, _args, go) => {
+    if (name === "describe") throw new Error("not in the scan");
+    return go();
+  } });
+  assert.match(await page.eval(`document.body.innerText`), /云盘|网络盘/, "只写着「有 1 处没有看成（可能刚被删掉）」，看不出是哪件事");
+});
+
 test("DC-11 快捷按钮勾上了列表里还没画出来的，要写明有多少看不见；DC-20 超过 200 项时有办法先放一部分", { skip }, async (t) => {
   const page = await slow;
   const drawn = await page.eval(`document.querySelectorAll(".project").length`);
