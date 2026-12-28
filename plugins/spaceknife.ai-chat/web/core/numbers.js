@@ -24,8 +24,14 @@ export function numbersOf(text) {
   return out;
 }
 
-/** `list`: numbers, or `{ value, half }` where they are rounded themselves. */
-export const near = (list, n) => list.some((x) => Math.abs((x.value ?? x) - n.value) <= n.half + (x.half ?? 0));
+/** Whether one of `list` is meant: numbers, or `{ value, half }` where they are rounded themselves. Rounded as it is
+ *  written, but not so roughly that it says something else: 537 GB are no `1 TB`. */
+const OFF = 0.15;
+export const near = (list, n) => list.some((x) => {
+  const value = x.value ?? x;
+  const off = Math.abs(value - n.value);
+  return off <= n.half + (x.half ?? 0) && (n.kind !== "size" || off <= OFF * Math.max(value, n.value));
+});
 
 const none = () => ({ size: [], share: [], plain: [] });
 

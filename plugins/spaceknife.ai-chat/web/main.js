@@ -17,6 +17,7 @@ import { spoken } from "./core/show.js";
 import { costWords, spending } from "./core/money.js";
 import { prices } from "./core/prices.js";
 import { factsOf, forget, goesTo, limitOf, list, listed, newTo, SERVICES } from "./core/services.js";
+import { doing, ready, say } from "./core/busy.js";
 import { Composer } from "./ui/composer.js";
 import { fill, h, icon, iconButton, visible } from "./ui/dom.js";
 import { History } from "./ui/history.js";
@@ -32,6 +33,7 @@ for (const [type, by] of [["pointerdown", "pointer"], ["keydown", "keys"]]) docu
 const going = new Map();
 let context = await sk.context();
 setLanguage(context.language);
+say({ text: t("在读对话") });
 document.title = t("AI 助手");
 await Promise.all([config.load(), chats.load(), prices.load(), spending.load()]);
 
@@ -157,9 +159,13 @@ async function models() {
   return [...some.map((m) => ({ name: m.name ?? m.id, note: m.remote && by.service === "ollama" ? t("云端") : m.context ? short(m.context) : null, on: m === own, run: () => m !== own && void pick(m.id) })), null, { name: t("模型和设置…"), run: () => open("settings") }];
 }
 
+/** The conversation whose answer the program is told about: the one that is open, else another. */
+const busiest = () => going.get(chat.id) ?? going.values().next().value;
+
 /** What the lower part says: the model, how full it is, whether an answer is coming, and what the
  *  user should know before they ask. */
 function state() {
+  say(doing(busiest()));
   const { service, model } = config.by;
   const busy = going.has(chat.id);
   const notices = note ? [{ text: note }] : [];
@@ -204,7 +210,8 @@ function tell(text) {
 
 /** The one with this id, where it is being answered, or else from the store. */
 async function show(id) {
-  const c = going.get(id)?.chat ?? (id === chat.id ? chat : await chats.open(id));
+  const c = going.get(id)?.chat ?? (id === chat.id ? chat : await chats.open(id, (done, total) => say({ text: t("在读对话"), detail: chats.list.find((x) => x.id === id)?.title ?? "", ...(total > 1 && { done, total }) })));
+  say(doing(busiest()));
   if (!c) return tell(t("这个对话读不出来"));
   chat = c;
   log.show(chat, () => going.has(chat.id));
@@ -326,6 +333,7 @@ async function answer(alone = false) {
   let last = Date.now();
   // the numbers move also while nothing comes
   const moving = setInterval(() => {
+    say(doing(busiest()));
     if (c !== chat || !c.live) return;
     log.tick();
     composer.usage(c.live.used() ?? c.used, costWords(c.spent), true);
@@ -368,7 +376,7 @@ async function shorten() {
   if (going.has(chat.id)) return;
   const c = chat;
   const stop = new AbortController();
-  going.set(c.id, { chat: c, stop });
+  going.set(c.id, { chat: c, stop, shortens: true });
   note = t("在压缩前面的内容…");
   clearTimeout(noteTimer);
   state();
@@ -626,7 +634,11 @@ else {
 }
 composer.where(context.scan);
 open("chat");
+say(doing(busiest()));
+ready();
 window.early.stop();
+// (in the program's own bar)
+sk.on("stop", () => busiest()?.stop.abort());
 sk.on("command", (c) => void command(c));
 /** The user sent items of the map over here, to ask about them. */
 sk.on("quote", (q) => {

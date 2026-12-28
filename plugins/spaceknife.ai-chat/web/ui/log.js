@@ -595,6 +595,7 @@ class Call {
       try {
         error = JSON.parse(result.text).error ?? "";
       } catch {}
+      if (result.misused) error = t("模型这一步写得不对，所以什么都没有放。它可以再试一次，你也可以自己在图上放。");
       return result.declined ? null : h("div", { class: "card" }, h("p", { class: "strong" }, t("没有放进删除篮")), error && h("p", { class: "muted" }, error));
     }
     if (s.out) {

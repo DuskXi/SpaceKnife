@@ -345,6 +345,8 @@ const toolOf = (name, tools) => tools.find((t) => t.name === name) ?? tools.find
 async function use(call, on) {
   const { tools, takes, asked, signal, chat } = on;
   const no = (error, more) => ({ ok: false, text: JSON.stringify({ error, ...more }) });
+  // (`misused`: the words are for the model, the user reads others)
+  const refused = (error) => ({ ...no(error), misused: true });
   const tool = toolOf(call.name, tools);
   if (!tool) return no(`There is no tool ${JSON.stringify(call.name)}. The tools: ${tools.map((t) => t.name).join(", ")}.`);
   if (call.bad) return no("The arguments are not a JSON object. Write them again.");
@@ -353,7 +355,7 @@ async function use(call, on) {
   const strict = !READS.has(tool.name);
   if (strict) {
     const wrong = [...(call.loose ? ["the arguments are not a clean JSON object"] : []), ...exact(takes[tool.name] ?? tool.input_schema, args)];
-    if (wrong.length) return no(`Nothing was done: ${wrong.slice(0, 5).join("; ")}. ${tool.name} is only run as it is written: call it again, with exactly the fields it has.`);
+    if (wrong.length) return refused(`Nothing was done: ${wrong.slice(0, 5).join("; ")}. ${tool.name} is only run as it is written: call it again, with exactly the fields it has.`);
   } else if (tool.name !== DESIGN) {
     const m = mend(takes[tool.name] ?? tool.input_schema, args);
     // what isn't known could change what is meant: then nothing is done
@@ -365,7 +367,7 @@ async function use(call, on) {
   asked.set("scans moved", moved);
   const told = moved.get(args.scan_id);
   if (told && !told.now) return no(`${told.words} (As said before.)`, { open_scans: told.open });
-  if (told && strict) return no(`${told.words}. Nothing was done: look things up there first, then call this again.`);
+  if (told && strict) return refused(`${told.words}. Nothing was done: look things up there first, then call this again.`);
   if (told) args = { ...args, scan_id: told.now };
   const run1 = () => perform({ ...call, name: tool.name, args }, on);
   try {
@@ -380,7 +382,7 @@ async function use(call, on) {
       const to = scans.some((x) => x.scan_id === old) ? { now: null, words: String(e.message) } : instead(old, args, chat.messages, scans);
       moved.set(old, to);
       if (!to.now) return no(`${to.words} ${to.open?.length ? "Go on with one of the open scans if it is the right place; otherwise scan once more, or say so." : "No scan is open: scan once more, or say so."}`, { open_scans: to.open });
-      if (strict) return no(`${to.words}. Nothing was done: look things up there first, then call this again.`);
+      if (strict) return refused(`${to.words}. Nothing was done: look things up there first, then call this again.`);
       args = { ...args, scan_id: to.now };
       more = { ...more, scan: to.words };
       said = await run1();
@@ -411,7 +413,7 @@ async function use(call, on) {
       const said = await perform({ ...call, name: "describe", args: { scan_id: args.scan_id, path: args.path } }, on);
       return { ...said, text: withMore(said.text, { ...more, note: `This is a ${single.kind}, not a folder: here is what it is.` }) };
     }
-    if (!lost.length && strict) return no(`Not in this scan as written, so nothing was done. Written this way it is there: ${more.read_as?.join(", ") ?? "-"}. Is it what the user meant? Then ask again.`);
+    if (!lost.length && strict) return refused(`Not in this scan as written, so nothing was done. Written this way it is there: ${more.read_as?.join(", ") ?? "-"}. Is it what the user meant? Then ask again.`);
     if (!lost.length && JSON.stringify(was) !== JSON.stringify(args)) {
       const said = await run1();
       return { ...said, text: withMore(said.text, more) };

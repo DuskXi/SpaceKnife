@@ -306,7 +306,7 @@ function panelView(c, p, reveal, marks) {
   const few = telling(p, 12).map((l) => ({ ...l, i: p.rows.indexOf(l.row) }));
   const shown = p.mark !== "capacity" && few.length < lines.length ? few : lines;
   const table = () =>
-    rowsOf(shown.map((l) => ({ ...l, path: l.row?.path, scan: l.row?.scan ?? c.scan, note: l.row?.note ?? (l.row && whatIs(l.row, marks, c, reveal)), on: l.row?.on, called: l.row?.named, after: [marked(l.row), say(l.row)], bar: ["bars", "waterfall"].includes(p.mark) && barOf(p, l.row) })), { title, change: p.measure === "change", share: lines.some((l) => l.share), colours: swatches, reveal });
+    rowsOf(shown.map((l) => ({ ...l, path: l.row?.path, scan: l.row?.scan ?? c.scan, note: noteOf(l.row, marks, c, reveal), on: l.row?.on, called: l.row?.named, after: [marked(l.row), say(l.row)], bar: ["bars", "waterfall"].includes(p.mark) && barOf(p, l.row) })), { title, change: p.measure === "change", share: lines.some((l) => l.share), colours: swatches, reveal });
   // (a mark is seen at once)
   const numbers = () => h("details", { class: "numbers", open: shown.some((l) => l.row && marked(l.row)) || null }, h("summary", null, icon("right", 12), t("看数字")), table(), lines.length > shown.length && h("p", { class: "muted small" }, t("只列出最大的 {n} 个，一共 {m} 个。", { n: shown.length, m: lines.length })));
   const strip = () => h("div", { class: "strip", "aria-hidden": "true" }, lines.map((l, i) => l.bytes > 0 && h("span", { "data-i": i, class: l.what === "free" ? "free" : null, "data-tip": tip(l.name, l.value, l.share), style: `flex:${l.bytes} 1 0;--ink:${colours[i]}` })));
@@ -332,7 +332,8 @@ function panelView(c, p, reveal, marks) {
     const i = e.closest("[data-i]")?.dataset.i;
     const row = i === undefined ? null : lines[i]?.row;
     if (i === undefined || row) traced(e, () => traceOf(c, p, row, e.dataset.k === undefined ? null : Number(e.dataset.k)));
-    else traced(e, () => null); // (what is left over is nowhere in particular)
+    // (what is left over is nowhere in particular, but for the free space)
+    else traced(e, () => (lines[i]?.what === "free" && p.mark === "capacity" ? { scan_id: c.scan, special: "free" } : null));
   }
   // the row of what is selected on the map
   view.pick = (path) => {
@@ -340,6 +341,14 @@ function panelView(c, p, reveal, marks) {
     for (const e of view.querySelectorAll("[data-i]")) e.classList.toggle("mine", e.dataset.i === String(at));
   };
   return view;
+}
+
+/** What stands below a row: whose word it is, and what it really is. */
+function noteOf(r, marks, c, reveal) {
+  if (!r) return null;
+  const is = r.group ? whatIs(r, marks, c, reveal) : null;
+  if (!r.note) return is ?? whatIs(r, marks, c, reveal);
+  return is ? h("span", { class: "why" }, visible(r.note), is) : r.note;
 }
 
 /** What a row really is, beside the name the model gave it: of a group all that is in it, those with a

@@ -222,6 +222,11 @@ const listed = (said) => (typeof said.more === "boolean" ? !said.more : (said.ma
 /** What could be cleaned up, by who says so: `[null, SpaceKnife's own], [extension pack, its], …` */
 const bySayer = (rows) => [null, ...new Set(rows.map((r) => r.pack).filter(Boolean))].map((pack) => [pack, rows.filter((r) => (r.pack ?? null) === pack)]).filter(([, some]) => some.length);
 const packSays = (name) => t("扩展包「{name}」说能清理的", { name });
+/** What is said at a row that has some of theirs in it, among others. */
+const packNote = (rows) => {
+  const packs = [...new Set(rows.map((r) => r.pack).filter(Boolean))];
+  return packs.length ? { note: t("里面有扩展包「{names}」说的，SpaceKnife 不认得", { names: packs.join(t("、")) }) } : {};
+};
 
 /** Whether filters that match more files than are listed share none: looked for together, they come to
  *  as much as one by one. Only for masks for names in the same place, of which a file has to fit just one. */
@@ -622,7 +627,7 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
       const match = list(g.match).filter((m) => typeof m === "string" && m).slice(0, 200);
       const mine = all.filter((r) => !used.has(r) && match.some((m) => belongs(r, m)));
       mine.forEach((r) => used.add(r));
-      return { name: words(g.name, 60), named: true, value: sum(mine), group: true, scan: scan_id, parts: mine.flatMap((r) => r.parts).sort((a, b) => b.value - a.value) };
+      return { name: words(g.name, 60), named: true, value: sum(mine), group: true, scan: scan_id, parts: mine.flatMap((r) => r.parts).sort((a, b) => b.value - a.value), ...packNote(mine) };
     });
     const none = rows.filter((r) => !r.parts.length).map((r) => r.name);
     const why = `nothing in the data belongs to ${none.map((x) => JSON.stringify(x)).join(", ")}: match takes paths as they were given, or masks for names`;
@@ -801,10 +806,13 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
 const unsaid = (d) => `the total called ${JSON.stringify(d.name)} doesn't say which folder it is of: give its path, paths or query`;
 
 /** Words for all of it, which say nothing about what it is. */
-const ALL = /全部|整个|所有|总共|总计|合计|总量|一共|现在|当前|目前|整块|占用|空间|大小|磁盘|硬盘|盘|文件夹|目录|扫描|的|在|用|\b(?:the|whole|entire|all|everything|total|now|current|currently|today|before|used|space|size|drive|disk|folder|directory|scan|of|in|on|it|is|this)\b/gi;
+const ALL = /全部|整个|所有|总共|总计|合计|一共|现在|当前|目前|整块|占用|磁盘|硬盘|盘|文件夹|目录|扫描|的|在|用|\b(?:the|whole|entire|all|everything|total|now|current|currently|today|before|used|drive|disk|folder|directory|scan|of|in|on|it|is|this)\b/gi;
+const DISK = /磁盘|硬盘|盘|\b(?:drive|disk)\b/i;
 /** Whether a name means the whole of a scan, whose top is `top`: it says just that, or calls it by its name. */
 export function callsIt(top, name) {
   const bare = (x) => x.normalize("NFKC").toLowerCase().replace(/[\s\\/:"'()（）「」“”,，.。、·-]/g, "");
+  // (of a folder in it the size is not that of the disk)
+  if (DISK.test(name) && !/^(?:[A-Za-z]:[\\/]?|\/)$/.test(top) && bare(lastOf(top)) !== bare(name)) return false;
   const left = bare(name.replace(ALL, " "));
   return !left || [top, lastOf(top)].some((x) => bare(x) === left || bare(x) === bare(name));
 }
@@ -911,8 +919,7 @@ function taken(got, wrong, lies) {
   const most = away.some((r) => r.named) ? 10 : 6;
   if (away.length > most) {
     const more = away.slice(most - 1);
-    const packs = [...new Set(more.map((r) => r.pack).filter(Boolean))];
-    away = [...away.slice(0, most - 1), { name: t("其余"), value: sum(more), group: true, scan: more[0].scan, parts: more.flatMap((r) => r.parts).sort((a, b) => b.value - a.value), ...(packs.length && { note: t("里面有扩展包「{names}」说的，SpaceKnife 不认得", { names: packs.join(t("、")) }) }) }];
+    away = [...away.slice(0, most - 1), { name: t("其余"), value: sum(more), group: true, scan: more[0].scan, parts: more.flatMap((r) => r.parts).sort((a, b) => b.value - a.value), ...packNote(more) }];
   }
   const left = start.value - sum(away);
   if (left < 0) return wrong("more is taken away than there is");

@@ -1624,9 +1624,9 @@ test("能清理的：扩展包说的从不算成 SpaceKnife 认得的，容量�
 
 test("总数没写是哪个文件夹的：名字真的说的是整个扫描才算，别的不画", async () => {
   const { callsIt, design } = await core("design.js");
-  for (const x of ["全部", "整个盘", "现在", "Total", "The whole drive", "current", "W 盘", "整个 W 盘现在的大小", "W:", "W:\\", "all of W:"]) assert.ok(callsIt("W:\\", x), x);
+  for (const x of ["全部", "整个盘", "现在", "Total", "The whole drive", "current", "W 盘", "整个 W 盘现在", "W:", "W:\\", "all of W:"]) assert.ok(callsIt("W:\\", x), x);
   for (const x of ["Lenny", "Lenny 文件夹", "整个 lenny"]) assert.ok(callsIt("C:\\Users\\Lenny", x), x);
-  for (const x of ["npm 缓存", "所有视频", "Docker disk", "下载", "All videos", "D 盘", "scan results", "总账", "Windows"]) assert.ok(!callsIt("W:\\", x), x);
+  for (const x of ["npm 缓存", "所有视频", "Docker disk", "下载", "All videos", "D 盘", "磁盘大小", "Total disk space", "scan results", "总账", "Windows"]) assert.ok(!callsIt("W:\\", x), x);
   globalThis.sk = { tools: { call: async (name, a) => structuredClone(disk.tools[name].run(a)) } };
   const draw = (panel) => {
     const missing = [];

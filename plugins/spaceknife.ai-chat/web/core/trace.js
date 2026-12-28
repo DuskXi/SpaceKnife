@@ -54,13 +54,17 @@ export function traceOfChart(c, r) {
   return r.path ? traced(c.scan, [r.path]) : null;
 }
 
+/** Whether it takes more than one of places, a class and a filter to say what is meant. */
+export const several = (x) => !!x && [x.paths, x.class_id, x.filter].filter(Boolean).length > 1;
+
 /**
- * The same as the program takes it: places, or a class, or a filter, just one of them. Null when it can't be
- * said so: half of it would light up more than was meant.
+ * The same as an older program takes it: places, or a class, or a filter, just one of them. Null when it can't
+ * be said so: half of it would light up more than was meant.
  * @param at what the map shows now: `{ scan_id, folder }`
  */
 export function toHover(what, at) {
   if (!what || what.nowhere) return null;
+  if (what.special) return what;
   let { scan_id, paths, class_id, filter } = what;
   if (class_id && filter) (filter = `:class:${class_id};${filter}`), (class_id = undefined);
   if (paths && (class_id || filter)) {
