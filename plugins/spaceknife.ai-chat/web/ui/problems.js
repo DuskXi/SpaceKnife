@@ -36,7 +36,7 @@ export function explain(p, by) {
     case "no_model":
       return of(t("还没有选模型"), t("先选一个服务和一个模型。"), "settings");
     case "no_key":
-      return of(t("还没有填 {name} 的密钥", { name }), t("没有密钥它不会回答，所以什么都没有发过去。密钥在 SpaceKnife 的「设置 › 插件」里填，插件看不到它。"), "key", "retry");
+      return of(t("没有 {name} 的密钥", { name }), t("什么都没有发过去。密钥在 SpaceKnife 的「设置 › 插件」里填，插件看不到它；填过又没了的，或者没有输入解锁口令的，也算没有。"), "key", "retry");
     case "key":
       return of(t("{name} 不认这个密钥", { name }), local ? t("在自己电脑上的 Ollama 不用密钥；ollama.com 上的模型要。") : t("密钥没有填、填错了，或者已经作废。重新填一次。"), "key", "retry");
     case "money":

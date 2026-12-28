@@ -94,7 +94,9 @@ export const isCloud = (model, facts = null) => !!facts?.remote || !!listed.olla
  *  have the key forgotten at any time. */
 export async function keyed(by) {
   const service = SERVICES[by.service];
-  if (service?.fixed && !(await sk.secrets.has(service.secret))) throw new Problem("no_key");
+  if (!service?.fixed || (await sk.secrets.has(service.secret))) return;
+  // (without its address nothing goes out either, and that is said first)
+  if (await sk.endpoints.get(service.endpoint)) throw new Problem("no_key");
 }
 
 /** Where what is asked of a model goes: `{ id, host, reach, cloud }`; two with the same `id` go to the

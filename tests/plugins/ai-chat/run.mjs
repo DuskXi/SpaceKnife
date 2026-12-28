@@ -744,7 +744,7 @@ const GROUPS = { openai: {
     await ui.click(".composer textarea");
     await ui.type("有哪些 js 文件");
     await ui.enter();
-    await until(() => ui.has("还没有填 Gemini 的密钥"), "没填密钥时的说明");
+    await until(() => ui.has("没有 Gemini 的密钥"), "没填密钥时的说明");
     check(fake.requests.length === before, "没填密钥：说清楚，一个请求都没有发");
     await app.backend.call("plugin.secret", { id: ID, secret: "gemini-key", value: KEY });
     await ui.click("再试一次");

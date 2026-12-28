@@ -577,6 +577,24 @@ for (const service of ["claude", "gemini"]) {
   });
 }
 
+test("程序说缺了什么：地址在，缺的就是密钥；地址不在，说地址", async () => {
+  const send = host.sk.net.fetch;
+  for (const service of ["openai", "claude"]) {
+    await use(service, MODELS[service]);
+    // 填过的密钥拿不到了（换了电脑，或者没有输入口令）：程序不发，答 NOT_CONFIGURED
+    host.sk.net.fetch = async () => {
+      throw new SkError("NOT_CONFIGURED", "the key is not there any more");
+    };
+    assert.equal((await go(talk())).error.kind, "no_key");
+    host.sk.net.fetch = send;
+    delete host.at[service];
+    host.keys.clear();
+    forget();
+    assert.equal((await go(talk())).error.kind, "address_missing");
+  }
+  assert.equal(fake.requests.filter((r) => r.method === "POST").length, 0);
+});
+
 test("可以不要密钥的服务：没填也照问", async () => {
   host.keys.clear();
   for (const service of ["openai", "ollama"]) {

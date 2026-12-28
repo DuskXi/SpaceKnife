@@ -41,14 +41,14 @@ async function startDownload(p) {
 }
 
 const CASES = {
-  async "忘掉密钥以后再问：说还没有填，什么都不发；填好了再试就行"() {
+  async "忘掉密钥以后再问：说没有密钥，什么都不发；填好了再试就行"() {
     const p = await open("claude");
     p.ask("第一个问题");
     await until(() => !p.busy() && p.text(".log").includes("好"), "答完");
     p.host.keys.clear();
     const before = fake.requests.length;
     p.ask("第二个问题");
-    await until(() => /还没有填 Claude 的密钥/.test(p.text(".problem")), "说了");
+    await until(() => /没有 Claude 的密钥/.test(p.text(".problem")), "说了");
     assert.match(p.text(".problem"), /什么都没有发过去/);
     assert.equal(fake.requests.length, before);
     p.click("去填密钥");
