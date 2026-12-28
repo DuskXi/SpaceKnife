@@ -73,9 +73,20 @@
       for (const m of early.splice(0)) f(m);
     },
   }));
+  // each message has a number; the program sends no more when too many of them weren't taken
+  let got = [];
+  const took = () => {
+    const numbers = got.splice(0);
+    if (numbers.length) post({ got: numbers });
+  };
   // the program calls this with a JSON text
   lock(window, "__skReceive", (text) => {
     const m = JSON.parse(text);
+    if (m.n) {
+      if (!got.length) setTimeout(took, 50); // some together: they are messages too
+      got.push(m.n);
+      delete m.n;
+    }
     if ("ping" in m) return post({ pong: m.ping });
     if (receive) receive(m);
     else if (early.length < 100) early.push(m);

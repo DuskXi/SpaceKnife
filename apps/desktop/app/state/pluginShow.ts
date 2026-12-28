@@ -1,0 +1,316 @@
+// What a plugin may change of the picture (docs/plugins.md, section 5.2). The backend checked what
+// is asked for; whether it is the moment for it is decided here, where the user is: they come
+// first, and everything goes back to how it was with one click.
+
+import type { FilterSyntax } from "@/lib/filterSyntax";
+import { t } from "@/lib/i18n";
+import type { PluginAskEvent, PluginShow, PluginShown, ViewSettingsParams } from "@/protocol/generated";
+import { activate, call, carried, closeTab, editFilter, openPluginScan, setViewSettings, viewCall } from "@/state/actions";
+import { focusedViewId, get, patchView, set, type Tab, toast } from "@/state/store";
+import { offered } from "@/state/visuals";
+import { hosts } from "@/visual/hosts";
+import { registeredLayouts } from "@/visual/registry";
+
+type Of = { id: string; name: string };
+
+/** The pointer in the picture or the toolbar: the user is about to click there. */
+const POINTING_MS = 1500;
+/** After the picture was changed, for this long no click or key does anything to it: it was meant
+ *  for what was there before. */
+const SHIELD_MS = 500;
+
+/** The user went on in the window with the keyboard still in the plugin (the wheel): theirs for a while. */
+const ELSEWHERE_MS = 30_000;
+
+let pointerAt = 0;
+let pressed = false;
+/** The user is using the window: since when, and whether its own page had the keyboard meanwhile.
+ *  Over once they are back in the plugin. */
+let theirs: { at: number; keyboard: boolean } | null = null;
+/** they did something in the picture since the plugin last changed it: what is there now is theirs */
+let acted = true;
+/** the picture is being changed, or just was: what they do now was meant for the one before */
+let changing = false;
+let shield = 0;
+/** a press that was held off: its click is too */
+let swallowed = false;
+/** they did something while it was being changed: the rest is left */
+let stopped = false;
+
+const PRESSES = ["mousedown", "click", "dblclick", "contextmenu"];
+
+/** The part of the window that a plugin may change. Keys belong to it from wherever nothing else
+ *  takes them: the picture itself can't have the keyboard. */
+const inPicture = (at: Element, type: string): boolean =>
+  !at.closest(".plugin-column, .plugin-moved, .modal-back") && (type === "keydown" ? !at.closest(".titlebar") : !!at.closest(".app-main, .toolbar"));
+
+/** What the user does themselves; true: it must not get through. */
+export function noteUser(e: Event): boolean {
+  if (!e.isTrusted) return false;
+  if (e.type === "pointerup" || e.type === "pointercancel") pressed = false;
+  if (e.type === "pointerdown" && get().pointing) set({ pointing: null });
+  const at = e.target instanceof Element ? e.target : null;
+  if (!at) return false;
+  const press = e.type === "pointerdown" || e.type === "wheel" || e.type === "keydown";
+  // the way back, another tab: theirs as well, but nothing of the picture
+  if (press && at.closest(".plugin-moved, .titlebar")) theirs = { at: Date.now(), keyboard: document.hasFocus() };
+  if (!inPicture(at, e.type)) return false;
+  const held = changing || Date.now() < shield;
+  if (e.type === "pointermove") pointerAt = Date.now();
+  if (press) {
+    theirs = { at: Date.now(), keyboard: document.hasFocus() };
+    if (get().pointing) set({ pointing: null });
+    if (held) stopped = true;
+    else acted = true;
+    if (e.type === "pointerdown") [pressed, swallowed] = [true, held];
+    return held;
+  }
+  if (!PRESSES.includes(e.type)) return false;
+  const part = swallowed;
+  if (e.type === "click" || e.type === "contextmenu") swallowed = false;
+  return held || part;
+}
+
+if (typeof window !== "undefined") window.addEventListener("focus", () => void (theirs && (theirs.keyboard = true)));
+
+/** The user turned to a plugin (chose one of its commands, opened it): it may show things. */
+export const turnToPlugin = (): void => void (theirs = null);
+
+/** Why nothing is changed now; "" when it may be. */
+async function notNow(hidden: boolean): Promise<string> {
+  const s = get();
+  if (hidden) return "hidden";
+  if (s.paletteOpen || s.menu || document.querySelector(".modal-back, .menu, .ctxmenu")) return "asking";
+  const typing = document.hasFocus() && !!document.activeElement?.matches("input, textarea, select");
+  if (pressed || typing || Date.now() - pointerAt < POINTING_MS) return "dragging";
+  if (!((await window.sk.plugins?.inFront()) ?? true)) return "background";
+  // the window is in front, and its own page had the keyboard and has it no more: that is with the
+  // plugin's page now, which can't take it by itself (docs/plugins.md, section 12, A7)
+  if (theirs && document.hasFocus()) theirs.keyboard = true;
+  else if (theirs && (theirs.keyboard || Date.now() - theirs.at > ELSEWHERE_MS)) theirs = null;
+  return theirs ? "theirs" : "";
+}
+
+// ------------------------------------------------------------------ how it was before
+
+interface Kept {
+  settings: ViewSettingsParams;
+  zoom: number;
+  selected: number | null;
+  /** the numbering of those two */
+  generation: number | undefined;
+  text: string;
+  syntax: FilterSyntax;
+  filterBy: Of | undefined;
+}
+let kept: { from: string; views: Map<string, Kept> } | null = null;
+
+function keep(viewId: string): void {
+  const v = get().views[viewId];
+  if (!kept || !v || kept.views.has(viewId)) return;
+  kept.views.set(viewId, {
+    settings: carried(v.state),
+    zoom: v.state.zoom_node,
+    selected: v.state.selected ?? null,
+    generation: v.info?.generation,
+    text: v.filterText,
+    syntax: v.filterSyntax,
+    filterBy: v.filterBy,
+  });
+}
+
+/** Everything back to how it was before the plugin changed it; false: it changed nothing. */
+export async function putBack(): Promise<boolean> {
+  const { moved } = get();
+  const was = kept;
+  if (!moved || !was) return false;
+  kept = null;
+  set({ moved: null, pointing: null });
+  for (const [id, k] of was.views) {
+    const v = get().views[id];
+    if (!v) continue;
+    patchView(id, { by: undefined, marks: undefined });
+    await setViewSettings(id, k.settings);
+    if (v.filterText !== k.text || v.filterSyntax !== k.syntax) await editFilter(id, k.text, null, true, k.syntax);
+    patchView(id, { filterBy: k.filterBy });
+    // the tree may have been numbered anew: then the numbers are of other folders
+    const same = get().views[id]?.info?.generation === k.generation;
+    if (!same || k.zoom === 0) await viewCall(id, "view.home");
+    else if (get().views[id]?.state.zoom_node !== k.zoom) await viewCall(id, "view.zoom", { key: k.zoom });
+    await viewCall(id, "view.select", { key: same ? k.selected : null });
+    patchView(id, { by: undefined });
+  }
+  if (get().tabs.some((x) => x.id === was.from)) activate(was.from);
+  for (const id of moved.opened) if (get().tabs.find((x) => x.id === id && !x.mine)) await closeTab(id);
+  return true;
+}
+
+/** The line about it is closed; what was changed stays, and so does the way back for the plugin. */
+export const dismissMoved = (): void => set((s) => (s.moved ? { moved: { ...s.moved, shown: false } } : {}));
+
+// ------------------------------------------------------------------ doing it
+
+const settled = async (test: () => boolean, ms = 4000): Promise<boolean> => {
+  for (let i = 0; i < ms / 50; i++) {
+    if (test()) return true;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return test();
+};
+
+/** The tab that shows the scan; opened when there is none. */
+async function tabOf(scanId: string, by: Of): Promise<{ tab: Tab; made: boolean } | null> {
+  const find = () => get().tabs.find((x) => x.kind === "scan" && x.scanId === scanId);
+  const there = find();
+  if (there) return { tab: there, made: false };
+  await openPluginScan(scanId, by.name, true);
+  const tab = find();
+  return tab ? { tab, made: true } : null;
+}
+
+/** Where only the program speaks: beside the basket nobody is told to delete anything, and the
+ *  details have a button that leads there. */
+const OURS = ["basket", "details"];
+
+async function change(q: PluginShow, by: Of): Promise<Pick<PluginShown, "done" | "not_done">> {
+  const done: string[] = [];
+  const not: PluginShown["not_done"] = [];
+  const no = (what: string, why: string) => void not.push({ what, why });
+  const moved = { by, shown: true, note: q.note, tabs: [...(get().moved?.tabs ?? [])], opened: [...(get().moved?.opened ?? [])] };
+  if (!kept || acted || get().moved?.by.id !== by.id) {
+    kept = { from: get().active, views: new Map() };
+    moved.tabs = [];
+    moved.opened = [];
+  }
+  acted = stopped = false;
+  set({ pointing: null }); // what is said now is not about what was pointed at before
+
+  let viewId = focusedViewId() ?? null;
+  if (q.scan_id) {
+    // one with two scans side by side is the user's work: not even gone to
+    if (get().tabs.some((x) => x.kind === "scan" && x.scanId === q.scan_id && x.compare)) return { done, not_done: [{ what: "picture", why: "comparing" }] };
+    const at = await tabOf(q.scan_id, by);
+    if (!at) return { done, not_done: [{ what: "scan_id", why: "" }] };
+    if (at.made) moved.opened.push(at.tab.id);
+    if (at.made || get().active !== at.tab.id) done.push("tab");
+    activate(at.tab.id);
+    moved.tabs.push(at.tab.id);
+    viewId = at.tab.viewIds[at.tab.focusedPane] ?? at.tab.viewIds[0] ?? null;
+  }
+  if (viewId && q.scan_id) {
+    const id = viewId;
+    if (!moved.opened.includes(get().active)) keep(id);
+    const v = () => get().views[id];
+
+    const settings: ViewSettingsParams = {};
+    if (q.visual) {
+      const there = offered(get().visuals, registeredLayouts(), false).some((o) => o.info.id === q.visual && o.enabled);
+      if (there) ((settings.visual = q.visual), done.push("visual"));
+      else no("visual", "");
+    }
+    if (q.depth) ((settings.detail = q.depth), done.push("depth"));
+    if (q.colors) ((settings.color_mode = q.colors as ViewSettingsParams["color_mode"]), done.push("colors"));
+    if (Object.keys(settings).length) await setViewSettings(id, settings);
+
+    if (q.filter != null && stopped) no("filter", "theirs");
+    else if (q.filter != null) {
+      const was = v();
+      await editFilter(id, q.filter, null, true, "skf");
+      const bad = v()?.parse?.diagnostics.find((d) => d.severity === "error");
+      if (bad) {
+        // theirs, if there was one, is as it was
+        no("filter", "");
+        await editFilter(id, was?.filterText ?? "", null, true, was?.filterSyntax);
+        patchView(id, { filterBy: was?.filterBy });
+      } else {
+        await settled(() => stopped || (v()?.filter?.text ?? "") === q.filter!.trim() || (!q.filter && !v()?.filter?.active));
+        patchView(id, { filterBy: q.filter ? by : undefined });
+        done.push("filter");
+      }
+    }
+
+    if (q.node != null) {
+      await settled(() => stopped || !!v()?.info);
+      if (stopped) no("path", "theirs");
+      else if (v()?.info?.generation !== q.generation) no("path", "");
+      else {
+        if (!q.zoom) await viewCall(id, "view.reveal", { key: q.node });
+        else if (q.node === 0) await viewCall(id, "view.home");
+        else if (v()?.state.zoom_node !== q.node) await viewCall(id, "view.zoom", { key: q.node });
+        done.push(q.marks.length ? "place" : "path");
+      }
+    }
+    patchView(id, { marks: undefined });
+    if (q.marks.length && stopped) no("highlight", "theirs");
+    else if (q.marks.length) {
+      await settled(() => {
+        const f = v()?.frame;
+        return !!f && f.info.seq === v()?.info?.seq;
+      });
+      const f = v()?.frame;
+      const room = (node: number) => {
+        const row = f?.rowOf(node) ?? -1;
+        const b = row >= 0 ? hosts.get(id)?.boundsCss(row) : null;
+        return !!b && b.w >= 4 && b.h >= 4;
+      };
+      const seen = q.marks.filter((m) => room(m.node));
+      for (const m of q.marks) if (!seen.includes(m)) no(m.path, "small");
+      if (seen.length) {
+        patchView(id, { marks: { generation: q.generation, nodes: seen.map((m) => m.node) } });
+        done.push("highlight");
+      }
+    }
+    patchView(id, { by });
+  }
+  let pointed = false;
+  if (q.point_at) {
+    const e = document.querySelector(`[data-point="${q.point_at}"]`);
+    const r = e?.getBoundingClientRect();
+    pointed = !!r && r.width > 0 && r.height > 0;
+    if (!pointed) no("point_at", "not_there");
+    else {
+      set({ pointing: { at: q.point_at, by, note: OURS.includes(q.point_at) ? "" : q.note } });
+      done.push("point_at");
+    }
+  }
+  if (q.note && pointed && OURS.includes(q.point_at)) no("note", "ours");
+  else if (q.note) done.push("note");
+  if (done.length) {
+    // what is said beside the place that is pointed at isn't said twice
+    const changed = done.some((d) => d !== "point_at" && d !== "note");
+    set({ moved: { ...moved, note: pointed ? "" : q.note, shown: changed || (!!q.note && !pointed) } });
+  }
+  return { done, not_done: not };
+}
+
+let running = Promise.resolve();
+/** `show` of a plugin's page: done, or why not now; the backend hears it either way. */
+export function showForPlugin(ev: PluginAskEvent, p: { name: string; view: string; hidden: boolean }): Promise<void> {
+  const answer = (a: Partial<PluginShown>): Promise<unknown> => {
+    const id = focusedViewId() ?? null;
+    const st = id ? get().views[id]?.state : undefined;
+    const shown: PluginShown = { not_now: "", done: [], not_done: [], visual: st?.visual ?? "", colors: st?.color_mode ?? "", depth: st?.detail ?? 0, ...a };
+    return call("plugin.answer", { view: ev.view, request: ev.request, path: null, may: null, shown, view_id: id }).catch(() => undefined);
+  };
+  const run = async (): Promise<void> => {
+    const why = await notNow(p.hidden);
+    if (why) return void (await answer({ not_now: why }));
+    if (ev.show!.back) {
+      const was = await putBack();
+      return void (await answer(was ? { done: ["back"] } : { not_done: [{ what: "back", why: "nothing" }] }));
+    }
+    try {
+      changing = true;
+      const did = await change(ev.show!, { id: ev.plugin, name: p.name });
+      changing = false;
+      if (did.done.length) shield = Date.now() + SHIELD_MS;
+      await answer(did);
+    } catch (err) {
+      changing = false;
+      toast(t("插件「{name}」没能切换视图：{error}", { name: p.name, error: String(err) }));
+      await answer({ not_done: [{ what: "picture", why: "" }] });
+    }
+  };
+  running = running.then(run, run);
+  return running;
+}

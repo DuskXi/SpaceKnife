@@ -245,6 +245,12 @@ pub struct VolumeScan {
     /// Open and kept scans: the largest top-level folders
     #[serde(default)]
     pub folders: Vec<FolderStat>,
+    /// Open and kept scans: files whose contents are only online (they take no space here)
+    #[serde(default)]
+    pub online_files: i64,
+    /// Their bytes that are not on this computer
+    #[serde(default)]
+    pub online_bytes: i64,
 }
 
 /// A complete snapshot of a whole volume: how much it held then.
@@ -278,6 +284,12 @@ pub struct ClassTotal {
     pub bytes: i64,
     /// Their mount points
     pub volumes: Vec<String>,
+    /// Files in them whose contents are only online
+    #[serde(default)]
+    pub online_files: i64,
+    /// Their bytes that are not on this computer
+    #[serde(default)]
+    pub online_bytes: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -285,9 +297,12 @@ pub struct MachineDisks {
     pub disks: Vec<PhysicalDisk>,
     pub volumes: Vec<VolumeOverview>,
     pub collected_at: DateTime,
-    /// None until a volume's mix is known
+    /// This computer's own volumes; None until one's mix is known
     #[serde(default)]
     pub classes: Option<ClassTotal>,
+    /// The same of the volumes that are not this computer's (servers, cloud drives)
+    #[serde(default)]
+    pub away_classes: Option<ClassTotal>,
 }
 
 /// Params of `machine.read_health`. Lenient like the Python model (a Payload): unknown fields are

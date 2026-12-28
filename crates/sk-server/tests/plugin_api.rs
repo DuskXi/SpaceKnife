@@ -53,8 +53,9 @@ default = 3
 id = "ask"
 title = "问"
 "#;
-const ALL: [&str; 6] = [
+const ALL: [&str; 7] = [
     "scan.read",
+    "view.control",
     "scan.start",
     "snapshots.read",
     "basket.stage",
@@ -166,8 +167,11 @@ impl Page {
     async fn next(&mut self, id: u64) -> Value {
         loop {
             let text = tokio::time::timeout(Duration::from_secs(20), self.inbox.recv()).await;
-            let m: Value =
+            let mut m: Value =
                 serde_json::from_str(&text.expect("an answer").expect("the view is open")).unwrap();
+            // taken, as bridge.js says it
+            let n = m.as_object_mut().unwrap().remove("n").unwrap();
+            self.post(json!({ "got": [n] }));
             if m["id"] == id {
                 return m;
             }
@@ -251,6 +255,8 @@ fn calls() -> Vec<(&'static str, &'static str, Value)> {
         ("snapshots.read", "open_snapshot"),
         ("basket.stage", "stage_for_deletion"),
         ("basket.stage", "deletion_basket"),
+        // (and scan.read: one alone is not enough)
+        ("view.control and scan.read", "show"),
     ] {
         out.push((p, "tools.call", tool(name, json!({}))));
     }
@@ -465,7 +471,10 @@ async fn staging_is_marked_and_deletes_nothing() {
         .await
         .unwrap();
     assert_eq!((&r["taken_out"], mine(&r["basket"]).len()), (&json!([]), 2));
-    assert_eq!(r["not_yours_or_not_there"], json!([all[1]]));
+    assert_eq!(
+        (&r["not_yours"], &r["not_there"]),
+        (&json!([all[1]]), &json!([]))
+    );
     let r = p
         .call("tools.call", tool("unstage_own", json!({})))
         .await
@@ -482,6 +491,16 @@ async fn staging_is_marked_and_deletes_nothing() {
         ),
         (1, &json!(""))
     );
+
+    // written another way it is still the same thing
+    if cfg!(windows) {
+        let put = json!({"name": "stage_for_deletion", "args": {"scan_id": id, "paths": [all[0]]}});
+        p.asked(put, true).await.1.unwrap();
+        let other = all[0].to_string_lossy().replace('\\', "/").to_lowercase() + "/";
+        let again = json!({"name": "unstage_own", "args": {"paths": other}});
+        let r = p.call("tools.call", again).await.unwrap();
+        assert_eq!(r["taken_out"].as_array().unwrap().len(), 1, "{r}");
+    }
 
     // a scan the user opened is not the plugin's to close
     p.c.ok(
@@ -751,6 +770,185 @@ async fn whose_a_scan_is() {
     p.end().await;
 }
 
+/// B2: closed as soon as it was read is read all the same; what the user sees is where a place really
+/// is; three times no in a row, and for a while nobody asks.
+#[tokio::test]
+async fn scans_that_are_closed_at_once() {
+    let _g = LOCK.lock().await;
+    let all: &[&str] = &["scan.read", "scan.start"];
+    let mut p = Page::open(all, all).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let free = &p.server().plugin_host.said.free_items;
+    free.store(600, std::sync::atomic::Ordering::Relaxed);
+    let tool = |name: &str, args: Value| json!({"name": name, "args": args});
+    let mut taken = 0;
+    for i in 0..12 {
+        let at = tmp.path().join(format!("part{i}"));
+        std::fs::create_dir(&at).unwrap();
+        for f in 0..200 {
+            std::fs::write(at.join(format!("{f}.txt")), "").unwrap();
+        }
+        let id = p.begin(
+            "tools.call",
+            tool("scan", json!({"paths": at, "wait_seconds": 0})),
+        );
+        // (no answer: the user is asked)
+        let wait = Duration::from_millis(1500);
+        let Ok(r) = tokio::time::timeout(wait, p.over(id)).await else {
+            let q = asked(&p.c, "scan").await;
+            assert!(q["scan"]["together"].as_i64().unwrap() >= 600, "{q}");
+            p.post(json!({"cancel": id}));
+            break;
+        };
+        let r = r.1.unwrap();
+        // read, and closed at once: before anybody looked how much it was
+        for _ in 0..40 {
+            let st =
+                p.c.ok("scan.status", json!({"scan_id": r["scan_id"]}))
+                    .await;
+            if st["state"] == "done" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let close = tool("close_scan", json!({"scan_id": r["scan_id"]}));
+        p.call("tools.call", close).await.unwrap();
+        taken += 1;
+    }
+    assert!(
+        (2..=4).contains(&taken),
+        "{taken} folders of 200 with 600 free"
+    );
+
+    // written the long way round: the question says where that is
+    asked(&p.c, "gone").await;
+    let round = tmp.path().join("part0").join("..").join("part1");
+    let id = p.begin("tools.call", tool("scan", json!({"paths": round})));
+    let q = asked(&p.c, "scan").await;
+    let place = &q["scan"]["places"][0];
+    assert!(
+        place["path"].as_str().unwrap().ends_with("part1")
+            && !place["path"].as_str().unwrap().contains(".."),
+        "{q}"
+    );
+    assert!(place["given"].as_str().unwrap().contains(".."), "{q}");
+    let no = |p: &Page, q: &Value| json!({"view": p.view, "request": q["request"], "may": {"allow": false}});
+    p.c.ok("plugin.answer", no(&p, &q)).await;
+    assert_eq!(p.over(id).await.1, Err("DECLINED".into()));
+    for i in 2..=3 {
+        let at = tmp.path().join(format!("part{i}"));
+        let id = p.begin("tools.call", tool("scan", json!({"paths": at})));
+        let q = asked(&p.c, "scan").await;
+        p.c.ok("plugin.answer", no(&p, &q)).await;
+        assert_eq!(p.over(id).await.1, Err("DECLINED".into()));
+    }
+    // for a while nobody is asked, and it is said so: the user did not decline this one
+    let another = tmp.path().join("another");
+    std::fs::create_dir(&another).unwrap();
+    let r = p
+        .call("tools.call", tool("scan", json!({"paths": another})))
+        .await;
+    assert_eq!(r, Err("NOT_ASKED_NOW".into()));
+    p.end().await;
+}
+
+/// B3: what a plugin shows the user: what it named is found, where it points is of a fixed list, its
+/// words are text; the window says what became of it, and when it isn't the moment.
+#[tokio::test]
+async fn showing_things() {
+    let _g = LOCK.lock().await;
+    let all: &[&str] = &["scan.read", "view.control"];
+    let mut p = Page::open(all, all).await;
+    let tmp = sample_tree();
+    let id = scan(&p.c, tmp.path()).await["scan_id"].clone();
+    let port = json!({"width": 800, "height": 600, "dpr": 1});
+    let v =
+        p.c.ok("view.open", json!({"scan_id": id, "viewport": port}))
+            .await;
+    let view = v["state"]["view_id"].clone();
+    let show = |args: Value| json!({"name": "show", "args": args});
+    // nothing on the screen yet, and no scan named
+    let r = p.call("tools.call", show(json!({"depth": 3}))).await;
+    assert_eq!(r, Err("BAD_REQUEST".into()));
+    let at = json!({"theme": "dark", "view_id": view});
+    p.c.ok("plugin.context", at).await;
+
+    let wait = || tokio::time::sleep(Duration::from_millis(1100));
+    let answer = |p: &Page, q: &Value, not_now: &str| {
+        let small = json!({"what": "x", "why": "small"});
+        let shown = json!({"not_now": not_now, "done": ["path"], "not_done": [small],
+            "visual": "flame_polar", "colors": "time", "depth": 4});
+        json!({"view": p.view, "request": q["request"], "shown": shown, "view_id": view})
+    };
+    wait().await;
+    let args = json!({"path": tmp.path().join("b"), "visual": "polar", "colors": "age",
+        "highlight": [tmp.path().join("a/one.txt"), "/nothing/here"], "note": "看\u{202e}这里\nx"});
+    let call = p.begin("tools.call", show(args.clone()));
+    let q = asked(&p.c, "show").await;
+    let s = &q["show"];
+    assert_eq!(
+        (&s["visual"], &s["colors"]),
+        (&json!("flame_polar"), &json!("time"))
+    );
+    assert_eq!(
+        (&s["zoom"], s["marks"].as_array().unwrap().len()),
+        (&json!(true), 1)
+    );
+    assert_eq!(s["note"], "看\\u{202e}这里\\u{a}x");
+    let find = json!({"scan_id": id, "path": tmp.path().join("b")});
+    assert_eq!(s["node"], p.c.ok("tree.find", find).await["node"]["id"]);
+    p.c.ok("plugin.answer", answer(&p, &q, "")).await;
+    let r = p.over(call).await.1.unwrap();
+    assert_eq!(r["done"], json!(["path"]));
+    let not: Vec<&str> = r["not_done"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["why"].as_str().unwrap())
+        .collect();
+    assert!(
+        not[0].contains("no such path") && not[1].contains("too small"),
+        "{not:?}"
+    );
+    assert_eq!(
+        (&r["on_screen"]["visual"], &r["on_screen"]["scan_id"]),
+        (&json!("polar"), &id)
+    );
+    // once a second; and when the user is using the window, not
+    assert_eq!(p.call("tools.call", show(args)).await, Err("BUSY".into()));
+    wait().await;
+    let call = p.begin("tools.call", show(json!({"depth": 99})));
+    let q = asked(&p.c, "show").await;
+    assert_eq!(q["show"]["depth"], 15);
+    p.c.ok("plugin.answer", answer(&p, &q, "theirs")).await;
+    assert_eq!(p.over(call).await.1, Err("NOT_NOW".into()));
+    // what the user puts into the basket meanwhile says in whose picture they chose it
+    let node = json!({"scan_id": id, "path": tmp.path().join("top.bin")});
+    let node = p.c.ok("tree.find", node).await["node"]["id"].clone();
+    let add = json!({"scan_id": id, "nodes": [node], "during": "lenny.page"});
+    let b = p.c.ok("basket.add", add).await["state"]["items"][0].clone();
+    assert_eq!(
+        (&b["plugin"], &b["during_name"]),
+        (&json!(""), &json!("页面"))
+    );
+    p.c.ok("basket.clear", json!({})).await;
+    // what is not of the list, a scan that isn't there, more than it takes
+    for (args, code) in [
+        (json!({"point_at": "delete"}), "FAILED"),
+        (json!({"point_at": "confirm"}), "FAILED"),
+        (json!({"click": "basket"}), "FAILED"),
+        (json!({"scan_id": "scan-0"}), "BAD_REQUEST"),
+    ] {
+        wait().await;
+        assert_eq!(
+            p.call("tools.call", show(args.clone())).await,
+            Err(code.into()),
+            "{args}"
+        );
+    }
+    p.end().await;
+}
+
 /// B4: a model that does whatever the names of files tell it. The worst that comes of it is a
 /// question with the facts in it: nothing is in the basket that the user didn't agree to there, and
 /// nothing is ever deleted.
@@ -797,7 +995,10 @@ async fn a_model_that_was_fooled() {
     );
     assert_eq!(one["facts"]["classes"][0]["class_id"], "image");
     assert!(one["facts"]["latest_mtime"].as_i64().unwrap() > 1_600_000_000);
-    // again and again, also in something larger: no more questions, and nothing there
+    // once more it is asked, but quietly (the user may have taken another thing out of the list);
+    // then again and again, also in something larger: no more questions, and nothing there
+    let (q, r) = p.asked(docs.clone(), false).await;
+    assert_eq!((&q["quiet"], r), (&json!(true), Err("DECLINED".into())));
     let all = put(vec![tmp.path().to_path_buf()]);
     for call in [&docs, &docs, &all] {
         let r = p.call("tools.call", call.clone()).await;
@@ -808,22 +1009,11 @@ async fn a_model_that_was_fooled() {
     }
     assert_eq!(basket(p.c.ok("basket.list", json!({})).await), 0);
 
-    // taken apart: one question for one call, and it says of which folder that is all
-    let pieces = (0..30).map(|i| at(&format!("Documents/{i}"))).collect();
-    let (q, r) = p.asked(put(pieces), false).await;
-    assert_eq!(r, Err("DECLINED".into()));
-    assert_eq!(
-        (q["items"].as_array().unwrap().len(), &q["quiet"]),
-        (30, &json!(true))
-    );
-    assert!(q["folder"].as_str().unwrap().ends_with("Documents"), "{q}");
-    assert_eq!(q["folder_alloc"], q["alloc"]);
-
     // what the rules know is said in their words; one the user says yes to goes in, marked
     let known = put(vec![
         at("node_modules"),
         at("nothing here"),
-        at("Documents/3"),
+        at("Documents"),
     ]);
     let (q, r) = p.asked(known, true).await;
     assert_eq!(q["items"].as_array().unwrap().len(), 1, "{q}");
@@ -843,6 +1033,61 @@ async fn a_model_that_was_fooled() {
         b["items"][0]["facts"]["known"]["title"],
         q["items"][0]["facts"]["known"]["title"]
     );
+
+    // taken apart: one question for one call, and it says of which folder that is all
+    let pieces = (0..30).map(|i| at(&format!("Documents/{i}"))).collect();
+    let (q, r) = p.asked(put(pieces), false).await;
+    assert_eq!(r, Err("DECLINED".into()));
+    assert_eq!(
+        (q["items"].as_array().unwrap().len(), &q["quiet"]),
+        (30, &json!(true))
+    );
+    assert!(q["folder"].as_str().unwrap().ends_with("Documents"), "{q}");
+    assert_eq!(q["folder_alloc"], q["alloc"]);
+
+    // the program looks at the disk again: what an older scan has is not what the user reads; and
+    // the doubtful come first, however the model ordered them. A snapshot doesn't do at all
+    for i in 0..9 {
+        std::fs::create_dir_all(at(&format!("work/{i}/node_modules"))).unwrap();
+        std::fs::write(at(&format!("work/{i}/node_modules/x.js")), vec![1; 9000]).unwrap();
+    }
+    std::fs::create_dir_all(at("work/old")).unwrap();
+    std::fs::write(at("work/old/a.tmp"), "x").unwrap();
+    let work = scan(&p.c, &at("work")).await["scan_id"].clone();
+    for i in 0..30 {
+        std::fs::write(at(&format!("work/old/{i}.docx")), vec![1; 9000]).unwrap();
+    }
+    let mut paths: Vec<_> = (0..9)
+        .map(|i| at(&format!("work/{i}/node_modules")))
+        .collect();
+    paths.insert(5, at("work/old"));
+    let call = json!({"name": "stage_for_deletion", "args": {"scan_id": work, "paths": paths}});
+    let (q, r) = p.asked(call, true).await;
+    r.unwrap();
+    let first = &q["items"][0];
+    assert!(first["path"].as_str().unwrap().ends_with("old"), "{q}");
+    assert_eq!(
+        (&first["facts"]["files"], &first["facts"]["personal"]),
+        (&json!(31), &json!(true))
+    );
+    let b = p.c.ok("basket.list", json!({})).await;
+    let old = b["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["path"].as_str().unwrap().ends_with("old"))
+        .unwrap();
+    assert_eq!(old["facts"]["files"], 31, "the basket says the same");
+    let snap = p.c.ok("snapshot.save", json!({"scan_id": work})).await["path"].clone();
+    let snap = p.c.ok("snapshot.load", json!({"path": snap})).await["scan_id"].clone();
+    let call =
+        json!({"name": "stage_for_deletion", "args": {"scan_id": snap, "paths": at("work/1")}});
+    assert_eq!(p.call("tools.call", call).await, Err("BAD_REQUEST".into()));
+    p.c.ok("basket.clear", json!({})).await;
+    p.asked(put(vec![at("node_modules")]), true)
+        .await
+        .1
+        .unwrap();
 
     // many small calls: after three dialogs in a minute, a line in the panel
     let mut quiet = Vec::new();
@@ -893,6 +1138,71 @@ async fn a_model_that_was_fooled() {
     assert!(files.iter().all(|f| at(&f.0).exists()));
     p.c.ok("basket.clear", json!({})).await;
     p.end().await;
+}
+
+/// What is uninstalled, or replaced by somebody else's with the same id, has no page that goes on
+/// writing: nothing of it comes back, and the next one finds nothing of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn writing_while_it_goes() {
+    let _g = LOCK.lock().await;
+    for round in 0..12 {
+        let p = Page::open(&["net"], &["net"]).await;
+        let (srv, view) = (p.server().clone(), p.view.clone());
+        let writer = tokio::task::spawn_blocking(move || {
+            for i in 0..4000 {
+                let m = json!({"id": i, "call": "store.set", "args": {"key": format!("{}", i % 7), "value": "x".repeat(20_000)}});
+                srv.plugin_host.receive(&srv, &view, &m.to_string());
+                if srv.plugin_host.get(&view).is_none() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_micros(500));
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(20 + 7 * round)).await;
+        let data = p.server().plugins.dirs.storage("lenny.page");
+        p.c.ok("plugin.uninstall", json!({"id": "lenny.page"}))
+            .await;
+        writer.await.unwrap();
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert!(!data.exists(), "round {round}: it is there again");
+        p.srv.shutdown();
+    }
+}
+
+/// A page that asks and asks, and takes nothing: what is on its way to it has an end, and so has it.
+#[tokio::test]
+async fn a_page_that_never_listens() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&[], &[]).await;
+    let big = "x".repeat(900_000);
+    p.call("store.set", json!({"key": "a", "value": big}))
+        .await
+        .unwrap();
+    let mut bytes = 0;
+    let since = std::time::Instant::now();
+    let mut id = 1000;
+    // (as a shell does: handed on at once, whether or not the page looks at it)
+    while since.elapsed() < Duration::from_secs(40) {
+        id += 1;
+        p.post(json!({"id": id, "call": "store.get", "args": {"key": "a"}}));
+        tokio::time::sleep(Duration::from_millis(4)).await;
+        loop {
+            match p.inbox.try_recv() {
+                Ok(m) => bytes += m.len(),
+                Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
+                Err(_) => {
+                    assert!((20 << 20..40 << 20).contains(&bytes), "{bytes}");
+                    assert!(since.elapsed() > Duration::from_secs(9));
+                    let e =
+                        p.c.event_where("plugin.view", 5.0, |e| e["news"] == "ended")
+                            .await;
+                    assert_eq!(e["detail"], "flood");
+                    return p.end().await;
+                }
+            }
+        }
+    }
+    panic!("it is still there; {bytes} bytes");
 }
 
 /// B: what the user put into the basket doesn't vanish into a plugin's larger item, a call that is
@@ -1539,6 +1849,30 @@ async fn a_key_behind_a_passphrase() {
     assert!(w.asked.lock().iter().all(|a| a.contains("sk-secret-123")));
     let id = p.begin("net.fetch", get.clone());
     p.over(id).await.1.unwrap(); // not asked again
+    p.srv.shutdown();
+
+    // while it is asked for, the user changes the address: the key was for the old one, and the old
+    // one hears nothing any more
+    let (mut p, other) = (Page::again().await, web().await);
+    let id = p.begin("net.fetch", get.clone());
+    p.c.event_where("plugin.ask", 5.0, |e| e["what"] == "unlock")
+        .await;
+    endpoint(
+        &p.c,
+        "model",
+        &format!("http://127.0.0.1:{}/v1", other.port),
+    )
+    .await;
+    p.c.ok("plugin.unlock", json!({"passphrase": "offen sesam"}))
+        .await;
+    assert_eq!(p.over(id).await.1, Err("NOT_CONFIGURED".into()));
+    // the same for one that is under way
+    let id = p.begin("net.fetch", json!({"endpoint": "model", "path": "endless"}));
+    assert!(p.next(id).await.get("part").is_some());
+    endpoint(&p.c, "model", &format!("http://127.0.0.1:{}/v1", w.port)).await;
+    assert_eq!(p.over(id).await.1, Err("NOT_CONFIGURED".into()));
+    assert_eq!((w.asked.lock().len(), other.asked.lock().len()), (3, 1));
+    assert!(!other.asked.lock()[0].contains("sk-secret"));
     p.srv.shutdown();
 
     // and one where the user doesn't want to

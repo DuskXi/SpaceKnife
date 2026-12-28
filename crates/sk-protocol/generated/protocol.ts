@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "f00849cf4fefecc5";
+export const SCHEMA_HASH = "1b61de602a4dd9c9";
 
 export interface AgeCond {
   end: number;
@@ -22,21 +22,23 @@ export interface AgeCond {
 
 export interface AttrCond {
   end: number;
-  forbidden: ("archive" | "system" | "readonly" | "hidden" | "compressed" | "encrypted" | "offline" | "temporary" | "notindexed" | "sparse" | "ads")[];
+  forbidden: ("archive" | "system" | "readonly" | "hidden" | "compressed" | "encrypted" | "offline" | "temporary" | "notindexed" | "sparse" | "ads" | "cloud")[];
   kind: "attr";
   negated: boolean;
-  required: ("archive" | "system" | "readonly" | "hidden" | "compressed" | "encrypted" | "offline" | "temporary" | "notindexed" | "sparse" | "ads")[];
+  required: ("archive" | "system" | "readonly" | "hidden" | "compressed" | "encrypted" | "offline" | "temporary" | "notindexed" | "sparse" | "ads" | "cloud")[];
   start: number;
   /** Canonical spelling of this single condition */
   text: string;
 }
 
 export interface AttrSet {
-  forbidden: ("archive" | "system" | "readonly" | "hidden" | "compressed" | "encrypted" | "offline" | "temporary" | "notindexed" | "sparse" | "ads")[];
-  required: ("archive" | "system" | "readonly" | "hidden" | "compressed" | "encrypted" | "offline" | "temporary" | "notindexed" | "sparse" | "ads")[];
+  forbidden: ("archive" | "system" | "readonly" | "hidden" | "compressed" | "encrypted" | "offline" | "temporary" | "notindexed" | "sparse" | "ads" | "cloud")[];
+  required: ("archive" | "system" | "readonly" | "hidden" | "compressed" | "encrypted" | "offline" | "temporary" | "notindexed" | "sparse" | "ads" | "cloud")[];
 }
 
 export interface BasketAddParams {
+  /** The plugin (its id) that had changed the picture the user chose them in; "" for none */
+  during?: string;
   /**
    * The numbering `nodes` (or `key`) were read in: the `generation` of the FrameInfo,
    * ViewResults or TreeSummaryResult they came from. Ids of another numbering are refused
@@ -88,6 +90,8 @@ export interface BasketItem {
   /** Bytes freed by deleting it (cloud placeholders, partial hard links: 0) */
   alloc: number;
   dirs: number;
+  /** The user chose it in a picture that this plugin had changed: its name; "" for none */
+  during_name: string;
   /**
    * What SpaceKnife itself found out about it: of what a plugin put there, and of what its rules
    * say to keep
@@ -102,6 +106,8 @@ export interface BasketItem {
   /** Why it cannot be deleted as is (locked by …, missing …) */
   note: string;
   path: string;
+  /** What is known of it when it is not only on this computer; None: nothing to tell */
+  place: NodePlace | null;
   /** The plugin that put it there, by its id; "" for the user (or an assistant) */
   plugin: string;
   /** Its name, in the interface language */
@@ -136,6 +142,12 @@ export interface BasketVolume {
   /** Bytes the basket frees on this volume */
   freeable: number;
   mount_point: string;
+  /** Where its data is: this computer, a server, a cloud service */
+  place: "local" | "lan" | "network" | "cloud" | "host" | "other";
+  /** Its server path */
+  server: string;
+  /** The service or protocol behind it */
+  service: string;
   total: number;
   /** The volume has a recycle bin */
   trash: boolean;
@@ -258,6 +270,10 @@ export interface ClassTotal {
   bytes: number;
   /** Every class with bytes, largest first */
   classes: ClassStat[];
+  /** Their bytes that are not on this computer */
+  online_bytes: number;
+  /** Files in them whose contents are only online */
+  online_files: number;
   /** Their mount points */
   volumes: string[];
 }
@@ -677,7 +693,7 @@ export interface FilterToken {
 export interface FilterVocab {
   classes: FilterClassInfo[];
   unsupported_ages: ("modify" | "create" | "access")[];
-  unsupported_attrs: ("archive" | "system" | "readonly" | "hidden" | "compressed" | "encrypted" | "offline" | "temporary" | "notindexed" | "sparse" | "ads")[];
+  unsupported_attrs: ("archive" | "system" | "readonly" | "hidden" | "compressed" | "encrypted" | "offline" | "temporary" | "notindexed" | "sparse" | "ads" | "cloud")[];
 }
 
 /** ``flame.v1``: one band per level, the zoom root's bar in band 0. */
@@ -860,6 +876,11 @@ export interface ItemClass {
  * it is a plugin's word (docs/plugins.md, section 5.4).
  */
 export interface ItemFacts {
+  /**
+   * When this was seen on the disk, Unix seconds: the scan's time, or later when it was looked
+   * at again (0: unknown)
+   */
+  as_of: number;
   /** Allocated bytes by file class, the largest first */
   classes: ItemClass[];
   files: number;
@@ -872,6 +893,13 @@ export interface ItemFacts {
 }
 
 export interface ItemKnown {
+  /**
+   * The rule says to clean it another way, or to look first: deleted as it is, something is lost
+   * or a program breaks
+   */
+  care: boolean;
+  /** It goes by the name alone, and what is in it is not what such a folder has */
+  doubtful: boolean;
   /** The folder the rule is about, when the item is inside it */
   inside: string;
   /** The rule says not to delete it */
@@ -912,7 +940,9 @@ export interface LogRecordEvent {
 }
 
 export interface MachineDisks {
-  /** None until a volume's mix is known */
+  /** The same of the volumes that are not this computer's (servers, cloud drives) */
+  away_classes: ClassTotal | null;
+  /** This computer's own volumes; None until one's mix is known */
   classes: ClassTotal | null;
   collected_at: string;
   disks: PhysicalDisk[];
@@ -1007,6 +1037,23 @@ export interface NodeInfo {
   parent: number;
   /** Logical bytes (subtree total for directories) */
   size: number;
+}
+
+/** What is known of an item that is not only on this computer. */
+export interface NodePlace {
+  /** The drive it is on; for a folder another drive is mounted on, that drive */
+  drive: "local" | "lan" | "network" | "cloud" | "host" | "other";
+  /** The scan did not go into this folder, and why */
+  not_entered: "mount" | "online" | null;
+  /** Their bytes that are not on this computer */
+  online_bytes: number | null;
+  /** Files in it (or itself) whose contents are only online; None: not counted */
+  online_files: number | null;
+  /** The server path of that drive (\\server\share, host:/export) */
+  server: string;
+  /** The service or protocol behind that drive ("Google Drive", "SMB"); '' when not known */
+  service: string;
+  synced: SyncedBy[];
 }
 
 export interface OpItemResult {
@@ -1320,7 +1367,10 @@ export interface PluginAnswerParams {
   /** Where the user wants the file; None: nowhere */
   path?: string | null;
   request: number;
+  /** To a change of the picture; with the view that is on the screen after it */
+  shown?: PluginShown | null;
   view: string;
+  view_id?: string | null;
 }
 
 export interface PluginAskBasketParams {
@@ -1340,9 +1390,10 @@ export interface PluginAskEvent {
   request: number;
   scan: PluginScanAsk | null;
   scan_id: string;
+  show: PluginShow | null;
   stage: PluginStageAsk | null;
   view: string;
-  what: "reveal" | "save" | "toast" | "fill" | "unlock" | "scan" | "stage" | "gone" | "tab" | "untab";
+  what: "reveal" | "save" | "toast" | "fill" | "unlock" | "scan" | "stage" | "show" | "gone" | "tab" | "untab";
 }
 
 /** What comes from SpaceKnife itself, signed. */
@@ -1604,11 +1655,21 @@ export interface PluginLogLine {
   text: string;
 }
 
+export interface PluginMark {
+  node: number;
+  path: string;
+}
+
 /** Whether the plugin may do what it asked for. */
 export interface PluginMay {
   allow: boolean;
   /** Of a scan: this plugin needn't ask about these places again while the program runs */
   remember?: boolean;
+}
+
+export interface PluginNotShown {
+  what: string;
+  why: string;
 }
 
 /** A line of what the program says about a plugin (docs/plugins.md, section 9). */
@@ -1727,12 +1788,14 @@ export interface PluginScanLast {
 }
 
 export interface PluginScanPlace {
+  /** How the plugin wrote it, when that is something else; "" when not */
+  given: string;
   kind: "volume" | "removable" | "network" | "home" | "folder";
   /** Of a whole drive: its name and sizes */
   label: string;
   /** The newest complete scan of it that was kept */
   last: PluginScanLast | null;
-  /** What nobody sees in it is written out */
+  /** Where it really is, links followed; what nobody sees in it is written out */
   path: string;
   total: number | null;
   used: number | null;
@@ -1791,6 +1854,43 @@ export interface PluginSettingParams {
   value: unknown;
 }
 
+/**
+ * What a plugin wants to change of the picture (docs/plugins.md, section 5.2). The user comes
+ * first: the window does it, or says why not.
+ */
+export interface PluginShow {
+  /** Put back what the plugin changed; nothing else of this counts then */
+  back: boolean;
+  colors: string | null;
+  depth: number | null;
+  /** In SpaceKnife's syntax; "" takes the filter away */
+  filter: string | null;
+  generation: number;
+  marks: PluginMark[];
+  /** Where to go: zoom into it, or select it in its folder. Ids of `generation` */
+  node: number | null;
+  /** The plugin's words: a line of plain text, shown as such with its name */
+  note: string;
+  /** A part of the window, of a fixed list; "" for none */
+  point_at: string;
+  /** "" for what is on the screen; one without a tab gets one */
+  scan_id: string;
+  visual: string | null;
+  zoom: boolean;
+}
+
+/** What the window did of a [`PluginShow`]. */
+export interface PluginShown {
+  colors: string;
+  depth: number;
+  done: string[];
+  not_done: PluginNotShown[];
+  /** Why nothing was done now; "" when something was */
+  not_now: string;
+  /** What is on the screen now */
+  visual: string;
+}
+
 export interface PluginSource {
   commit: string;
   kind: "file" | "official" | "listed" | "repository";
@@ -1827,6 +1927,8 @@ export interface PluginStageItem {
   facts: ItemFacts;
   /** What nobody sees in it is written out */
   path: string;
+  /** What is known of it when it is not only on this computer; None: nothing to tell */
+  place: NodePlace | null;
 }
 
 export interface PluginUninstallParams {
@@ -1970,6 +2072,8 @@ export interface ScanRescanParams {
 export interface ScanRootInfo {
   node: number;
   path: string;
+  /** The cloud service that keeps the folder in sync ("OneDrive"); '' for none known */
+  synced_by: string;
   volume: VolumeInfo | null;
   whole_volume: boolean;
 }
@@ -2177,6 +2281,14 @@ export interface SizeCond {
   text: string;
 }
 
+/** A folder the scan met and did not go into. */
+export interface SkippedFolder {
+  node: number;
+  path: string;
+  /** Why, and what drive is mounted there */
+  place: NodePlace;
+}
+
 export interface SnapshotInfo {
   bytes_alloc: number;
   created_at: string;
@@ -2187,7 +2299,13 @@ export interface SnapshotInfo {
   method: "hard" | "mft" | null;
   node_count: number;
   path: string;
+  /** Where the drive of its first root was then */
+  place: "local" | "lan" | "network" | "cloud" | "host" | "other";
   roots: string[];
+  /** Its server path */
+  server: string;
+  /** The service or protocol behind that drive */
+  service: string;
 }
 
 export interface SnapshotListResult {
@@ -2233,6 +2351,15 @@ export interface SummaryGap {
   part: "contents" | "classes" | "top_files" | "folder_class" | "tags" | "volume" | "parent";
   /** Why, in the interface language */
   reason: string;
+}
+
+/** A cloud service that keeps an item (or something in it) in sync. */
+export interface SyncedBy {
+  /** The service is known to have a command that frees the space here and keeps the files online (OneDrive's "Free up space") */
+  free_up: boolean;
+  relation: "inside" | "root" | "contains";
+  /** Its name ("OneDrive"); never an account */
+  service: string;
 }
 
 export interface SystemInfo {
@@ -2297,6 +2424,8 @@ export interface TreeNodeResult {
   /** False inside the MFT pseudo folders ($NTFS 元数据, $孤立文件): no such path exists */
   on_disk: boolean;
   path: string;
+  /** What is known of it when it is not only on this computer; None: nothing to tell */
+  place: NodePlace | null;
 }
 
 export interface TreeSummaryParams {
@@ -2323,6 +2452,10 @@ export interface TreeSummaryResult {
   on_disk: boolean;
   parent: NodeInfo | null;
   path: string;
+  /** What is known of the node when it is not only on this computer (with the files in it that are only online); None: nothing to tell */
+  place: NodePlace | null;
+  /** Folders below it that the scan did not go into: network and cloud drives, other disks, folders only online (not the system's own, such as /proc); at most 50 */
+  skipped: SkippedFolder[];
   tag: "red" | "yellow" | "green" | "blue" | null;
   top_files: TopFile[];
   /** The volume of the scan root that holds the node */
@@ -2647,6 +2780,8 @@ export interface VolumeInfo {
   mount_point: string;
   /** Scannable but not recommended, and why (e.g. a Windows drive seen from WSL over 9P) */
   note: string;
+  /** Where its data is: this computer, a server, a cloud service */
+  place: "local" | "lan" | "network" | "cloud" | "host" | "other";
   /** Why the volume cannot be scanned now ('' = available) */
   reason: string;
   /** Network volumes: the server path (\\server\share, host:/export) */
@@ -2654,6 +2789,8 @@ export interface VolumeInfo {
   /** Free only for the super-user (ext4's 5 %): counted neither as used nor free */
   reserved: number;
   serial: string;
+  /** The service or protocol behind it ("Google Drive", "SMB"); '' for this computer's drives, or when not known */
+  service: string;
   total: number;
   used: number;
 }
@@ -2685,6 +2822,10 @@ export interface VolumeScan {
   /** Open and kept scans: the largest top-level folders */
   folders: FolderStat[];
   method: "hard" | "mft" | null;
+  /** Their bytes that are not on this computer */
+  online_bytes: number;
+  /** Open and kept scans: files whose contents are only online (they take no space here) */
+  online_files: number;
   running: boolean;
   /** The open scan (its tab can be shown) */
   scan_id: string | null;

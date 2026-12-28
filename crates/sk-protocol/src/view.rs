@@ -96,6 +96,15 @@ pub mod columns {
     pub const FLAG_SCANNING: u16 = 64;
     pub const FLAG_IN_TRASH: u16 = 128;
     pub const FLAG_TRASH_ROOT: u16 = 256;
+    /// a folder a cloud service keeps in sync (the top one)
+    pub const FLAG_SYNCED: u16 = 512;
+    /// a file whose contents are only online (with FLAG_SYNCED: part of them is here), or a folder
+    /// not entered because it is
+    pub const FLAG_ONLINE: u16 = 1024;
+    /// another drive is mounted here; the scan did not go in
+    pub const FLAG_NOT_ENTERED: u16 = 2048;
+    /// a drive that is not this computer's is mounted here
+    pub const FLAG_AWAY: u16 = 4096;
 
     /// `cls` of a block in no one class.
     pub const CLS_NONE: u8 = 255;

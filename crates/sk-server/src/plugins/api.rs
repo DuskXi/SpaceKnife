@@ -179,17 +179,18 @@ pub async fn call(
         "settings.get" => Ok(Value::Object(p.settings())),
         "store.get" => {
             let a: Key = args(a)?;
-            Ok(json!({ "value": view.store(server).get(&a.key) }))
+            Ok(json!({ "value": view.store(server)?.get(&a.key) }))
         }
         "store.set" => {
             let a: KeyValue = args(a)?;
-            stored(view.store(server).set(&a.key, &a.value))
+            view.may_write(a.value.to_string().len())?;
+            stored(view.store(server)?.set(&a.key, &a.value))
         }
         "store.delete" => {
             let a: Key = args(a)?;
-            stored(view.store(server).delete(&a.key))
+            stored(view.store(server)?.delete(&a.key))
         }
-        "store.keys" => Ok(json!(view.store(server).keys().collect::<Vec<_>>())),
+        "store.keys" => Ok(json!(view.store(server)?.keys().collect::<Vec<_>>())),
         "files.part" => {
             let a: TextArg = args(a)?;
             let mut draft = view.draft.lock();
@@ -322,6 +323,8 @@ async fn tool(
         super::scans::scan(server, view, p, a.args).await
     } else if a.name == "stage_for_deletion" {
         super::stage::stage(server, view, p, a.args).await
+    } else if a.name == "show" {
+        super::show::show(server, view, a.args).await
     } else if view.verdict(of) == Some(super::scans::Verdict::No) {
         super::scans::declined(p, "this")
     } else {
@@ -513,6 +516,7 @@ pub fn ask(
         path: String::new(),
         scan: None,
         stage: None,
+        show: None,
         front: false,
     };
     fill(&mut e);
@@ -766,6 +770,17 @@ async fn fetch(
         if let (Ok(n), Ok(v)) = (s.header.parse(), whole.parse()) {
             keys.push((n, v, value));
         }
+    }
+    // asking for a passphrase may have taken minutes: what the user changed meanwhile counts, and
+    // the key was read for the address of before
+    let now = plugin_of(server, view)?;
+    let same = now.address(&a.endpoint) == Some((address.clone(), reach))
+        && now.record.secrets == p.record.secrets;
+    if !same || !allows(&now, Permission::Net) {
+        return error(
+            "NOT_CONFIGURED",
+            "the user changed this address or its key in the meantime: nothing was sent",
+        );
     }
     let headers = net::headers_of(
         a.headers.iter().map(|(k, v)| (k.as_str(), v.as_str())),

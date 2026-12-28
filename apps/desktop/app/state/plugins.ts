@@ -7,6 +7,7 @@ import { onThemeChange, themeName } from "@/lib/theme";
 import { marksOf, unread, works } from "@/lib/plugins";
 import type { PluginAdvisory, PluginAskEvent, PluginInfo, PluginScanAsk, PluginStageAsk, PluginViewEvent } from "@/protocol/generated";
 import { activate, call, dropPluginScan, openPluginScan, openSettingsTab, viewCall } from "@/state/actions";
+import { noteUser, showForPlugin, turnToPlugin } from "@/state/pluginShow";
 import { activeTab, focusedViewId, get, set, subscribe, toast } from "@/state/store";
 
 export interface OpenPlugin {
@@ -52,6 +53,7 @@ export function openPlugin(p: Pick<PluginInfo, "id" | "name" | "icon" | "source"
   if (!canShowPlugins()) return;
   const now = get().plugin;
   if (now?.id === p.id && now.phase !== "ended") return patch({ hidden: false });
+  turnToPlugin();
   // the shell closes the one that is open when it makes the next
   set({ plugin: { id: p.id, name: p.name, icon: p.icon, source: p.source.kind, view: "", phase: "opening", message: "", hidden: false, advisories: p.advisories } });
 }
@@ -99,7 +101,7 @@ const ending = (how: string): string =>
   ({
     crashed: t("它出错停下了"),
     memory: t("它占用的内存超过 1 GB，已经停掉"),
-    flood: t("它一下子发来太多数据，已经停掉"),
+    flood: t("它收发的数据太多，已经停掉"),
     hung: t("已经停掉"),
     failed: t("它的界面打不开"),
     exposed: t("这台电脑上的网页组件没能挡住插件自己联网，所以没有打开它。更新系统或 SpaceKnife 以后再试"),
@@ -145,6 +147,7 @@ let waiting: { plugin: string; command: string } | null = null;
 /** Runs a plugin's command (menus, the palette): opens its panel, then tells its page. */
 export async function runPluginCommand(id: string, command: string | null): Promise<void> {
   commanded = Date.now();
+  turnToPlugin();
   const now = get().plugin;
   if (now?.id === id && now.view && now.phase === "ready") {
     hidePlugin(false);
@@ -209,6 +212,11 @@ onThemeChange(() => void tellWhere());
  *  something. A scan that a plugin opened is theirs from the first thing they do in its tab: that
  *  it is on the screen is not enough, the plugin may have put it there. */
 export function userActs(e: Event): void {
+  if (noteUser(e)) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }
+  if (e.type !== "pointerdown" && e.type !== "wheel" && e.type !== "keydown") return;
   const at = e.target instanceof Element ? e.target : null;
   if (!e.isTrusted || !at?.closest(".app-main, .toolbar") || at.closest(".plugin-column")) return;
   const tab = activeTab();
@@ -221,7 +229,9 @@ export function userActs(e: Event): void {
 
 export async function onPluginAsk(ev: PluginAskEvent): Promise<void> {
   const p = get().plugin;
-  if (ev.what === "untab") return dropPluginScan(ev.scan_id); // also after its panel was closed
+  // both also after its panel was closed: a scan that runs has a tab
+  if (ev.what === "untab") return dropPluginScan(ev.scan_id);
+  if (ev.what === "tab") return openPluginScan(ev.scan_id, ev.name || ev.plugin, ev.front);
   if (!p || p.id !== ev.plugin) return;
   // what takes the user somewhere waits for them to be there: not over a question, not while typing
   // (the keyboard is with the plugin, or they just chose a command of its)
@@ -248,8 +258,8 @@ export async function onPluginAsk(ev: PluginAskEvent): Promise<void> {
     case "gone":
       if (p.question?.request === ev.request) patch({ question: null });
       return;
-    case "tab":
-      return openPluginScan(ev.scan_id, p.name, ev.front);
+    case "show":
+      return showForPlugin(ev, p);
     case "save":
       // the first time at once: they asked the plugin for it. Once one was turned down the next is
       // asked about in the panel: behind a file dialog nothing of the window can be used, not even

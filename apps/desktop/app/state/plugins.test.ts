@@ -117,7 +117,7 @@ describe("the open plugin", () => {
 });
 
 describe("what the open plugin asks of the window", () => {
-  const ask = (e: Partial<PluginAskEvent>) => onPluginAsk({ view: "v1", plugin: "lenny.a", request: 7, what: "toast", name: "", scan_id: "", path: "", front: false, scan: null, stage: null, ...e });
+  const ask = (e: Partial<PluginAskEvent>) => onPluginAsk({ view: "v1", plugin: "lenny.a", request: 7, what: "toast", name: "", scan_id: "", path: "", front: false, scan: null, stage: null, show: null, ...e });
   const up = async () => {
     open();
     void make();
@@ -187,12 +187,12 @@ describe("what the open plugin asks of the window", () => {
 
   it("gives a scan its tab, which is the user's once they do something in it", async () => {
     await up();
-    await ask({ what: "tab", scan_id: "s1", front: true });
+    await ask({ what: "tab", name: "lenny.a", scan_id: "s1", front: true });
     await ask({ what: "untab", plugin: "closed.meanwhile", scan_id: "s1" });
     expect(asked.went).toEqual([["tab", "s1", "lenny.a", true], ["untab", "s1"]]);
     document.body.innerHTML = '<div class="titlebar"></div><div class="app-main"><div class="picture"></div><div class="plugin-column"><p></p></div></div>';
     set({ tabs: [{ id: "t", kind: "scan", scanId: "s1", viewIds: [], focusedPane: 0, title: "x", plugin: "A" }], active: "t" });
-    const act = (at: string, isTrusted = true) => userActs({ isTrusted, target: document.querySelector(at) } as unknown as Event);
+    const act = (at: string, isTrusted = true) => userActs({ type: "pointerdown", isTrusted, target: document.querySelector(at) } as unknown as Event);
     act(".titlebar");
     act(".plugin-column p");
     act(".picture", false);

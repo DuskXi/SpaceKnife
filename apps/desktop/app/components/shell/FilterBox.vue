@@ -21,6 +21,8 @@ const text = useApp((s) => (props.viewId ? (s.views[props.viewId]?.filterText ??
 const parse = useApp((s) => (props.viewId ? (s.views[props.viewId]?.parse ?? null) : null));
 const syntax = useApp((s) => (props.viewId ? s.views[props.viewId]?.filterSyntax : undefined) ?? defaultFilterSyntax(s));
 const classes = useApp((s) => s.vocab?.classes ?? []);
+// what a plugin filled in is marked until the user changes it (docs/plugins.md, section 5.2)
+const filterBy = useApp((s) => (props.viewId ? s.views[props.viewId]?.filterBy : undefined));
 const focused = ref(false);
 const active = ref(0);
 const closed = ref(false);
@@ -164,7 +166,7 @@ function onMenuKey(e: KeyboardEvent): void {
 </script>
 
 <template>
-  <div :class="['filter', { disabled, 'pane-filter': pane }]" :data-help="syntax === 'everything' ? 'filtering-everything' : 'filtering'">
+  <div :class="['filter', { disabled, 'pane-filter': pane }]" :data-point="pane ? undefined : 'filter'" :data-help="syntax === 'everything' ? 'filtering-everything' : 'filtering'">
     <label :for="inputId" class="sr-only">{{ pane ? t("过滤{pane}", { pane }) : t("过滤") }}</label>
     <div ref="menuBox" class="filter-syntax">
       <button
@@ -210,6 +212,7 @@ function onMenuKey(e: KeyboardEvent): void {
       @scroll="mirror && (mirror.scrollLeft = ($event.currentTarget as HTMLInputElement).scrollLeft)"
       @blur="onBlur"
     />
+    <span v-if="filterBy" class="filter-by" :title="t('插件「{name}」填的过滤：文件夹里不只有看得见的这些', { name: filterBy.name })"><Icon name="plugin" :size="12" /> {{ t("插件「{name}」填的", { name: filterBy.name }) }}</span>
     <button v-if="text" class="filter-clear" :aria-label="pane ? t('清除{pane}过滤', { pane }) : t('清除过滤')" :title="t('清除过滤（Esc）')" @mousedown.prevent @click="clear">
       <Icon name="close" :size="12" />
     </button>

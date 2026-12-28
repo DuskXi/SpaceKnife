@@ -33,6 +33,8 @@ fn d() -> VolumeInfo {
 
 fn kept(v: &VolumeInfo, at: DateTime<Utc>) -> Kept {
     Kept {
+        online_files: 0,
+        online_bytes: 0,
         mount: v.mount_point.clone(),
         identity: identity(v),
         at,

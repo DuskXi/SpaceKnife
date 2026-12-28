@@ -20,6 +20,9 @@
   --sk-color-line-subtle: #DEE0E4;
   --sk-color-line-swatch: #16192026;
   --sk-color-meter-used: #868A91;
+  --sk-color-place-cloud: #00618A;
+  --sk-color-place-net: #7440A6;
+  --sk-color-place-other: #4F5461;
   --sk-color-scroll-thumb: #A0A5AF;
   --sk-color-scroll-thumb-hover: #7E838E;
   --sk-color-shadow: #12161F57;
@@ -267,6 +270,9 @@
     --sk-color-line-subtle: #1D2027;
     --sk-color-line-swatch: #00000000;
     --sk-color-meter-used: #5A5F6B;
+    --sk-color-place-cloud: #7CCBF2;
+    --sk-color-place-net: #C9A9F7;
+    --sk-color-place-other: #B4B9C4;
     --sk-color-scroll-thumb: #454A55;
     --sk-color-scroll-thumb-hover: #6B707C;
     --sk-color-shadow: #000000B3;
@@ -406,6 +412,9 @@
   --sk-color-line-subtle: #1D2027;
   --sk-color-line-swatch: #00000000;
   --sk-color-meter-used: #5A5F6B;
+  --sk-color-place-cloud: #7CCBF2;
+  --sk-color-place-net: #C9A9F7;
+  --sk-color-place-other: #B4B9C4;
   --sk-color-scroll-thumb: #454A55;
   --sk-color-scroll-thumb-hover: #6B707C;
   --sk-color-shadow: #000000B3;
@@ -544,6 +553,9 @@
   --sk-color-line-subtle: #DEE0E4;
   --sk-color-line-swatch: #16192026;
   --sk-color-meter-used: #868A91;
+  --sk-color-place-cloud: #00618A;
+  --sk-color-place-net: #7440A6;
+  --sk-color-place-other: #4F5461;
   --sk-color-scroll-thumb: #A0A5AF;
   --sk-color-scroll-thumb-hover: #7E838E;
   --sk-color-shadow: #12161F57;

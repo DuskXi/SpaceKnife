@@ -10,7 +10,7 @@ import { set } from "@/state/store";
 
 import PluginScanDialog from "./PluginScanDialog.vue";
 
-const place = (p: Partial<PluginScanPlace> = {}): PluginScanPlace => ({ path: "G:\\", kind: "volume", label: "数据", total: 4e12, used: 1e12, last: null, ...p });
+const place = (p: Partial<PluginScanPlace> = {}): PluginScanPlace => ({ path: "G:\\", given: "", kind: "volume", label: "数据", total: 4e12, used: 1e12, last: null, ...p });
 const ask = (places: PluginScanPlace[], more: object = {}) =>
   set({
     plugin: { id: "a", name: "AI 助手", icon: "", source: "official", view: "v", phase: "ready", message: "", hidden: false, advisories: [], question: { request: 1, dialog: true, scan: { places, items: null, together: 0, quiet: false, ...more } } },
@@ -53,12 +53,13 @@ describe("a plugin's large scan", () => {
   });
 
   it("says that it stands still, and what was read without asking", async () => {
-    ask([place({ path: "/a", kind: "folder", label: "", total: null, used: null }), place({ path: "/home/lenny", kind: "home", label: "", total: null })], { items: 1200, together: 300_500 });
+    ask([place({ path: "/a", kind: "folder", label: "", total: null, used: null }), place({ path: "/home/lenny", given: "/small", kind: "home", label: "", total: null })], { items: 1200, together: 300_500 });
     const w = mount(PluginScanDialog);
     await flushPromises();
     expect(w.text()).toContain("要扫描 2 个地方");
     expect(w.text()).toContain("不知道有多大");
     expect(w.text()).toContain("你的用户文件夹");
+    expect(w.text()).toContain("它写的是 /small，指到这里");
     expect(w.text()).toContain("已经读了 1,200 项");
     expect(w.text()).toContain("加起来读了 300,500 项");
     w.unmount();

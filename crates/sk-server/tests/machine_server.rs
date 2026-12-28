@@ -539,6 +539,8 @@ async fn class_total_adds_up_volumes() {
         snapshot: None,
         classes,
         folders: Vec::new(),
+        online_files: 0,
+        online_bytes: 0,
     };
     let cs = |id: &str, bytes: i64, files: i64| ClassStat {
         class_id: id.into(),

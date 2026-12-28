@@ -72,6 +72,9 @@ pub fn mft_unsupported(roots: &[RootInfo]) -> Option<String> {
     if vol.is_remote {
         return Some(tr!("{path} 在网络位置上", path = path));
     }
+    if vol.place.away() {
+        return Some(tr!("{path} 是别的程序提供的盘，没有 MFT", path = path));
+    }
     if !vol.fs_type.eq_ignore_ascii_case("NTFS") {
         let fs = if vol.fs_type.is_empty() {
             t("未知文件系统").to_owned()

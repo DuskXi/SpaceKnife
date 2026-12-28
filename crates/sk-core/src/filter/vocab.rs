@@ -30,6 +30,7 @@ pub fn platform_base() -> FilterVocab {
     } else {
         v.unsupported_attrs = POSIX_MISSING_ATTRS.to_vec();
         if cfg!(target_os = "linux") {
+            v.unsupported_attrs.push(AttrName::Cloud); // the clients there leave no mark on a file
             v.unsupported_ages = vec![AgeField::Create]; // no birth time from stat() on Linux
         }
     }

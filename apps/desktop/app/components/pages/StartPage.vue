@@ -9,17 +9,20 @@ import { computed, onScopeDispose, ref, watch } from "vue";
 
 import Icon from "@/components/ui/Icon.vue";
 import Kbd from "@/components/ui/Kbd.vue";
+import PlaceMark from "@/components/ui/PlaceMark.vue";
 import StartRecents from "@/components/pages/StartRecents.vue";
 import { fmtSize, fmtSizeAs } from "@/lib/format";
 import { inBrowser, serverName } from "@/lib/host";
 import { byLang, t } from "@/lib/i18n";
+import { byPlace, driveMark, isAway, PLACE_ICON, placeTone } from "@/lib/places";
 import { baseName, IS_WIN, LOAD_ZH, LOADS, MEDIA_ZH, methodBadge, methodText, METHODS, mftCapable, sameRoot, splitPaths, volumeName } from "@/lib/volumes";
 import { call, openSnapshot, refreshLists, refreshVolumes, startScan } from "@/state/actions";
 import { patchStartForm, setting, startFormOf, type Tab, toast, useApp } from "@/state/store";
 
 const props = defineProps<{ tab: Tab }>();
 
-const volumes = useApp((s) => s.volumes);
+// this computer's drives first, then those on servers and in the cloud
+const volumes = useApp((s) => byPlace(s.volumes));
 const conn = useApp((s) => s.conn);
 const form = useApp((s) => startFormOf(s, props.tab.id));
 const elevated = useApp((s) => s.volumesElevated);
@@ -161,6 +164,8 @@ function onDrop(e: DragEvent): void {
 
 // ------------------------------------------------------------------ volumes (radio group)
 
+/** The first volume that is not this computer's: the group of them starts there (-1: none). */
+const awayFrom = computed(() => volumes.value.findIndex((v) => placeTone(v.place)));
 const usable = computed(() => volumes.value.filter((v) => !v.reason));
 function pick(mp: string): void {
   patch({ picked: mp, path: "", check: null });
@@ -176,7 +181,13 @@ function onVolumeKey(e: KeyboardEvent): void {
   volumeGroup.value?.querySelector<HTMLElement>(`[data-mp="${CSS.escape(next.mount_point)}"]`)?.focus();
 }
 const pct = (used: number, total: number) => (total ? Math.round((used / total) * 100) : 0);
-const volumeMeta = (v: (typeof volumes.value)[number]) => [v.fs_type || "—", MEDIA_ZH[v.media] ?? v.media, v.total ? fmtSize(v.total, true) : "—"].join(" · ");
+// a drive that isn't this computer's has no disk of its own to name
+const volumeMeta = (v: (typeof volumes.value)[number]) =>
+  [v.fs_type || "—", isAway(v) ? "" : (MEDIA_ZH[v.media] ?? v.media), v.total ? fmtSize(v.total, true) : "—"].filter(Boolean).join(" · ");
+const iconOf = (v: (typeof volumes.value)[number]) => {
+  const tone = placeTone(v.place);
+  return tone ? PLACE_ICON[tone] : "drive";
+};
 const pathPlaceholder = computed(() => t("例如 {paths}", { paths: IS_WIN() ? "C:\\Users\\Public\\Videos; D:\\Downloads" : "~/Videos; ~/Downloads" }));
 </script>
 
@@ -194,25 +205,23 @@ const pathPlaceholder = computed(() => t("例如 {paths}", { paths: IS_WIN() ? "
           </div>
           <div v-if="!volumes.length" class="volumes-empty muted">{{ t("正在读取卷…") }}</div>
           <div v-else ref="volumeGroup" class="volumes" role="radiogroup" :aria-label="t('卷')" @keydown="onVolumeKey">
+            <template v-for="(v, i) in volumes" :key="v.mount_point">
+            <h2 v-if="i === awayFrom" class="volumes-group">{{ t("不在这台电脑上") }}</h2>
             <button
-              v-for="v in volumes"
-              :key="v.mount_point"
               :data-mp="v.mount_point"
               role="radio"
               :aria-checked="v.mount_point === selected?.mount_point"
               :aria-disabled="!!v.reason"
               :tabindex="v.mount_point === selected?.mount_point || (!selected && v === volumes[0]) ? 0 : -1"
-              :class="['volume', { on: v.mount_point === selected?.mount_point, unavailable: !!v.reason }]"
+              :class="['volume', placeTone(v.place) ? ['away', placeTone(v.place)] : '', { on: v.mount_point === selected?.mount_point, unavailable: !!v.reason }]"
               :title="v.remote_path || v.mount_point"
               @click="!v.reason && pick(v.mount_point)"
             >
               <span class="vol-top">
-                <span class="vol-icon"><Icon name="drive" :size="18" /></span>
+                <span class="vol-icon"><Icon :name="iconOf(v)" :size="18" /></span>
                 <span class="vol-text">
-                  <span class="vol-name">
-                    {{ volumeName(v) }}
-                    <span v-if="v.remote_path" class="vol-remote mono">{{ v.remote_path }}</span>
-                  </span>
+                  <span class="vol-name">{{ volumeName(v) }}</span>
+                  <PlaceMark v-if="driveMark(v)" bare :mark="driveMark(v)!" />
                   <span class="vol-meta">{{ volumeMeta(v) }}</span>
                 </span>
                 <span :class="['vol-radio', { on: v.mount_point === selected?.mount_point }]">
@@ -231,6 +240,7 @@ const pathPlaceholder = computed(() => t("例如 {paths}", { paths: IS_WIN() ? "
                 {{ methodBadge(v, form.method, elevated).text }}
               </span>
             </button>
+            </template>
           </div>
           <div class="path-area">
             <div class="path-label">

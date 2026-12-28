@@ -374,6 +374,18 @@ impl ScanHandle {
         roots.iter().find(|r| chain.contains(&r.node)).cloned()
     }
 
+    /// What is known of `node` when it is not only on this computer (docs/places.md).
+    pub fn place_of(
+        &self,
+        nodes: &Nodes,
+        node: NodeId,
+        online: Option<(i64, i64)>,
+    ) -> Option<sk_protocol::place::NodePlace> {
+        let root = self.root_of(nodes, node);
+        let volume = root.as_ref().and_then(|r| r.volume.as_ref());
+        sk_core::view::places::facts(nodes, node, volume, online)
+    }
+
     /// `subtree::summarize` below `node` with the scan's classes, at most once per store version
     /// (the details panel, the Disks page and the end of a scan ask for the same summary).
     /// Calls for one scan run one at a time; `cache` false while the scan still writes.
@@ -582,6 +594,36 @@ impl ScanManager {
     fn remove(&self, id: &str) -> Option<Arc<ScanHandle>> {
         self.order.lock().retain(|x| x != id);
         self.scans.lock().remove(id)
+    }
+
+    /// Folders as they are on the disk now, read beside the scans and shown to nobody; None when that
+    /// takes longer than `most`, or can't be done.
+    pub fn peek(&self, paths: &[String], most: Duration) -> Option<ScanHandle> {
+        let opts = ScanOptions {
+            count_links_each: self.settings.get_str("scan.hardlinks") == "each",
+            ..ScanOptions::default()
+        };
+        let scanner = Arc::new(Scanner::new(paths, opts).ok()?);
+        let since = Instant::now();
+        let watch = scanner.clone();
+        let mut look = move |_: &ScanProgress| {
+            if since.elapsed() > most {
+                watch.cancel();
+            }
+        };
+        let end = scanner.run(Some(&mut look), Duration::from_millis(20));
+        (end.state == ScanState::Done).then(|| {
+            ScanHandle::new(
+                &self.settings,
+                scanner.store().clone(),
+                scanner.roots(),
+                ScanSource::Scan,
+                Some(scanner),
+                None,
+                None,
+                ScanMethodUsed::Hard,
+            )
+        })
     }
 
     /// Evict idle scans (finished longest ago first) until there is room for one more.
@@ -1179,10 +1221,7 @@ fn mft_eligible(roots: &[RootInfo]) -> bool {
         return false;
     }
     let r = &roots[0];
-    r.whole_volume
-        && r.volume
-            .as_ref()
-            .is_some_and(|v| !v.is_remote && v.fs_type.eq_ignore_ascii_case("NTFS"))
+    r.whole_volume && r.volume.as_ref().is_some_and(VolumeInfo::is_local_ntfs)
 }
 
 /// The auto-snapshot file of `roots` (the system's own strings) now.
@@ -1299,6 +1338,8 @@ pub fn last_scan<S: AsRef<std::ffi::OsStr>>(roots: &[S]) -> Option<SnapshotHeade
 
 pub fn snapshot_info(path: &Path, header: &SnapshotHeader) -> p::SnapshotInfo {
     let size = std::fs::metadata(path).map_or(0, |m| m.len() as i64);
+    let volume = header.volumes.first().map(crate::util::volume_from_json);
+    let volume = volume.unwrap_or_default();
     p::SnapshotInfo {
         path: path.display().to_string(),
         created_at: chrono::DateTime::from_timestamp(header.created_at as i64, 0)
@@ -1317,6 +1358,13 @@ pub fn snapshot_info(path: &Path, header: &SnapshotHeader) -> p::SnapshotInfo {
             .unwrap_or(0),
         file_bytes: size,
         method: saved_method(&header.stats),
+        place: volume.place,
+        service: volume.service,
+        server: if volume.place.away() {
+            sk_core::place::without_user(&volume.remote_path)
+        } else {
+            String::new()
+        },
     }
 }
 

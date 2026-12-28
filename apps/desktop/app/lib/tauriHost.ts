@@ -87,6 +87,7 @@ export async function tauriApi(): Promise<SkApi> {
       close: (view, hung) => send("plugin_close", { view, hung }),
       place: (place, visible) => send("plugin_place", { place, visible }),
       focus: (plugin) => send("plugin_focus", { plugin }),
+      inFront: () => invoke<boolean>("plugin_in_front"),
     },
     files: {
       // a webview's File carries no path; drops come with their paths through onDropPaths

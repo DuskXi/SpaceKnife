@@ -21,7 +21,9 @@ const mostly = computed(() => {
   return some.map((c) => t("{what} {pct}%", { what: className(c.class_id), pct: Math.round((c.bytes / all) * 100) })).join(byLang("、", ", "));
 });
 // what the rules know changes all the time (caches do): only the unknown is worth a second look
-const look = computed(() => !props.facts.known && (props.facts.personal || recent.value));
+const look = computed(() => (props.facts.known ? props.facts.known.doubtful : props.facts.personal || recent.value));
+/** Said only when it isn't of just now: what is written here can be of another time. */
+const age = computed(() => (props.facts.as_of > 0 ? Date.now() / 1000 - props.facts.as_of : 0));
 </script>
 
 <template>
@@ -32,12 +34,15 @@ const look = computed(() => !props.facts.known && (props.facts.personal || recen
       <template v-if="facts.latest_mtime"> · {{ t("最近改动 {ago}", { ago: fmtAgo(facts.latest_mtime) }) }}</template>
       <template v-if="mostly"> · {{ t("主要是{what}", { what: mostly }) }}</template>
     </span>
+    <span v-if="ofPlugin && age > 600" :class="age > 86400 ? 'warn-text' : 'muted'">{{ t("这是 {ago}扫描时看到的，现在可能不一样", { ago: fmtAgo(facts.as_of) }) }}</span>
     <span v-if="facts.known?.keep" class="warn-text"><Icon name="warning" :size="12" /> {{ t("SpaceKnife 的规则说不要删。{title}：{reason}", { title: facts.known.title, reason: facts.known.reason }) }}</span>
+    <span v-else-if="facts.known?.care" class="warn-text"><Icon name="warning" :size="12" /> {{ t("按名字和位置看，像是「{title}」：{reason}", { title: facts.known.title, reason: facts.known.reason }) }}</span>
+    <span v-else-if="facts.known?.doubtful" class="warn-text">{{ t("名字像「{title}」，但里面主要是{what}。", { title: facts.known.title, what: mostly }) }}</span>
     <span v-else-if="facts.known" class="muted">
       {{
         facts.known.inside
           ? t("它在「{title}」（{folder}）里面：{reason}", { title: facts.known.title, folder: facts.known.inside, reason: facts.known.reason })
-          : t("SpaceKnife 认得它，是「{title}」：{reason}", { title: facts.known.title, reason: facts.known.reason })
+          : t("按名字和位置看，像是「{title}」：{reason}", { title: facts.known.title, reason: facts.known.reason })
       }}
     </span>
     <span v-else-if="ofPlugin" :class="look ? 'warn-text' : 'muted'">{{ t("SpaceKnife 不认得这是什么，说它能删的是插件。") }}</span>

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::base::yes;
 use crate::compare::ChangeKind;
 use crate::macros::str_enum;
+use crate::place::{NodePlace, PlaceKind};
 use crate::validate::{self as v, Validate, ValidationResult};
 
 /// Kinds of basket items: the same five as a change item.
@@ -124,6 +125,12 @@ pub struct BasketItem {
     /// Its name, in the interface language
     #[serde(default)]
     pub plugin_name: String,
+    /// What is known of it when it is not only on this computer; None: nothing to tell
+    #[serde(default)]
+    pub place: Option<NodePlace>,
+    /// The user chose it in a picture that this plugin had changed: its name; "" for none
+    #[serde(default)]
+    pub during_name: String,
     /// What SpaceKnife itself found out about it: of what a plugin put there, and of what its rules
     /// say to keep
     #[serde(default)]
@@ -137,6 +144,10 @@ pub struct ItemFacts {
     pub files: i64,
     /// Newest modification in it, Unix seconds (0: unknown)
     pub latest_mtime: i64,
+    /// When this was seen on the disk, Unix seconds: the scan's time, or later when it was looked
+    /// at again (0: unknown)
+    #[serde(default)]
+    pub as_of: i64,
     /// Allocated bytes by file class, the largest first
     pub classes: Vec<ItemClass>,
     /// Much of it is documents, photos or videos
@@ -158,6 +169,13 @@ pub struct ItemKnown {
     pub reason: String,
     /// The rule says not to delete it
     pub keep: bool,
+    /// The rule says to clean it another way, or to look first: deleted as it is, something is lost
+    /// or a program breaks
+    #[serde(default)]
+    pub care: bool,
+    /// It goes by the name alone, and what is in it is not what such a folder has
+    #[serde(default)]
+    pub doubtful: bool,
     /// The folder the rule is about, when the item is inside it
     pub inside: String,
 }
@@ -174,6 +192,15 @@ pub struct BasketVolume {
     /// Where deleted items go (or why they cannot)
     #[serde(default)]
     pub trash_note: String,
+    /// Where its data is: this computer, a server, a cloud service
+    #[serde(default)]
+    pub place: PlaceKind,
+    /// The service or protocol behind it
+    #[serde(default)]
+    pub service: String,
+    /// Its server path
+    #[serde(default)]
+    pub server: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -201,6 +228,9 @@ pub struct BasketAddParams {
     /// (UNKNOWN_NODE: the tree was renumbered since); None: not checked (node-generation.v1)
     #[serde(default)]
     pub generation: Option<u64>,
+    /// The plugin (its id) that had changed the picture the user chose them in; "" for none
+    #[serde(default)]
+    pub during: String,
 }
 
 impl Validate for BasketAddParams {

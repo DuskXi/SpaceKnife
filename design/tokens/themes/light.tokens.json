@@ -42,6 +42,11 @@
       "warningFill": { "$value": "#F5C542", "$description": "警告的填充色：亮黄（同 treemap.state.newBadgeBg），配深字 text.onWarning；警告的浅底（日志级别、提示条）按它调淡，文字仍用 status.warning" },
       "warningBase": { "$value": "#FFF8D6", "$description": "警告浅底下面垫的淡黄：亮黄按 8–22% 调进它，帮助页的「注意」框、提示条、芯片是 #FEF4CA–#FDEDB5 的浅黄。直接叠在冷灰表面上会成米色、卡其色（最像已否决的「纸本」），所以浅色里浅底不透明" }
     },
+    "place": {
+      "net": { "$value": "#7440A6", "$description": "#C9A9F7 的浅色版：同一色相，在各表面、hover 和自己 12% 的浅底上当文字 ≥ 4.5:1" },
+      "cloud": { "$value": "#00618A", "$description": "#7CCBF2 的浅色版：同一色相，在各表面、hover 和自己 12% 的浅底上当文字 ≥ 4.5:1" },
+      "other": { "$value": "#4F5461", "$description": "#B4B9C4 的浅色版" }
+    },
     "tag": {
       "red": { "$value": "#DC434A", "$description": "▲ 外框表面上的标签形状（详情栏、标签按钮、结果列表）：在所有表面含 bg.active（选中的标签按钮）上 ≥ 3:1。画布上的标签不用它：底座两套主题都是深色，画布固定取暗色的标签色" },
       "yellow": { "$value": "#957700", "$description": "■ 外框表面上的标签形状（详情栏、标签按钮、结果列表）：在所有表面含 bg.active（选中的标签按钮）上 ≥ 3:1。画布上的标签不用它：底座两套主题都是深色，画布固定取暗色的标签色" },

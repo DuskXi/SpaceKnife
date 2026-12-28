@@ -326,11 +326,13 @@ fn quoted_time(times: &mut LocalTimes, ts: i64, out: &mut String) {
     }
 }
 
-/// The filter an export was made with, as it is written into the file ("" for none).
+/// The filter an export was made with, as it is written into the file ("" for none), and the drives
+/// of the scan (JSON names those that are not this computer's, docs/places.md).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FilterLabel<'a> {
     pub text: &'a str,
     pub syntax: FilterSyntax,
+    pub drives: &'a [crate::volume::VolumeInfo],
 }
 
 impl<'a> From<&'a str> for FilterLabel<'a> {
@@ -368,6 +370,20 @@ pub fn json_chunks(
         if filter.syntax != FilterSyntax::Skf {
             let _ = write!(buf, ", \"filter_syntax\": \"{}\"", filter.syntax);
         }
+    }
+    let away = filter.drives.iter().filter(|v| v.place.away());
+    for (i, v) in away.enumerate() {
+        buf.push_str(if i == 0 { ",\n\"drives\": [" } else { ", " });
+        buf.push_str("{\"path\": \"");
+        json_escape_into(&v.mount_point, &mut buf);
+        let _ = write!(buf, "\", \"place\": \"{}\", \"service\": \"", v.place);
+        json_escape_into(&v.service, &mut buf);
+        buf.push_str("\", \"server\": \"");
+        json_escape_into(&v.remote_path, &mut buf);
+        buf.push_str("\"}");
+    }
+    if filter.drives.iter().any(|v| v.place.away()) {
+        buf.push(']');
     }
     buf.push_str(",\n\"roots\": [");
     let mut times = LocalTimes::new();

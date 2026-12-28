@@ -3,8 +3,10 @@
 import { computed } from "vue";
 
 import Icon from "@/components/ui/Icon.vue";
+import PlaceMark from "@/components/ui/PlaceMark.vue";
 import { fmtDuration, fmtInt, fmtSize } from "@/lib/format";
 import { byLang, t } from "@/lib/i18n";
+import { rootMark } from "@/lib/places";
 import { activeTip, levelName, levelText, scanPercent } from "@/lib/scanProgress";
 import { LEVEL_CAP, monitorText } from "@/lib/statusBar";
 import { continueScan, updateSettings } from "@/state/actions";
@@ -25,6 +27,8 @@ const vol = computed(() => {
   const formVolume = f ? volumes.value.find((v) => v.mount_point === (f.path.trim() ? f.check?.items.find((i) => i.volume)?.volume : f.picked)) : undefined;
   return scan.value?.roots[0]?.volume ?? formVolume ?? volumes.value.find((v) => v.is_system) ?? volumes.value[0];
 });
+// where the drive is, when it is not this computer's; or who keeps the scanned folder in sync
+const place = computed(() => rootMark(scan.value?.roots[0] ?? { volume: vol.value }));
 const io = computed(() => {
   const s = scan.value;
   return s && (s.state === "scanning" || s.state === "queued") ? s.io : null;
@@ -125,6 +129,7 @@ function toggleMonitor(): void {
       </button>
     </template>
     <span class="flex" />
+    <span v-if="place" class="status-item status-place"><PlaceMark :mark="place" :size="14" /></span>
     <button
       v-if="vol"
       class="status-item"

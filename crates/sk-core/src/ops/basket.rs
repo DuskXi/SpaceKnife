@@ -68,6 +68,9 @@ pub struct BasketItem {
     pub size: i64,
     pub files: i64,
     pub dirs: i64,
+    /// files in it whose contents are only online, and their bytes that are not here
+    pub online_files: i64,
+    pub online_bytes: i64,
     /// mount point of the volume holding it
     pub volume: String,
     /// the scan root it was found under
@@ -84,6 +87,8 @@ pub struct BasketItem {
     pub rev: u64,
     /// the plugin that put it there, by its id; "" for the user
     pub plugin: String,
+    /// the user chose it in a picture that this plugin had changed
+    pub during: String,
 }
 
 impl BasketItem {
@@ -122,7 +127,9 @@ impl BasketItem {
             rev: self.rev as i64,
             plugin: self.plugin.clone(),
             plugin_name: String::new(), // the server knows it, and the facts
+            during_name: String::new(),
             facts: None,
+            place: None, // the server knows this too
         }
     }
 }
@@ -203,6 +210,9 @@ struct Measure {
     link_alloc: Vec<i64>,
     nlink: Vec<i64>,
     member_sizes: Vec<i64>,
+    /// files whose contents are only online, and their bytes that are not here
+    online_files: i64,
+    online_bytes: i64,
     /// one item (Windows): the longest path below it, in UTF-16 units after its own
     longest: Option<usize>,
 }
@@ -219,6 +229,8 @@ impl Measure {
             link_alloc: cat(&a.link_alloc, &b.link_alloc),
             nlink: cat(&a.nlink, &b.nlink),
             member_sizes: cat(&a.member_sizes, &b.member_sizes),
+            online_files: a.online_files + b.online_files,
+            online_bytes: a.online_bytes + b.online_bytes,
             longest: None,
         }
     }
@@ -526,6 +538,10 @@ fn measure(nodes: &Nodes, ids: &[NodeId], members: bool) -> Measure {
         let ino = ino_key(nodes.ino(i));
         let linked = kind == Kind::File && nlink > 1 && ino != 0 && !cloud;
         let alloc = nodes.alloc(i);
+        if cloud && kind == Kind::File {
+            out.online_files += 1;
+            out.online_bytes += (nodes.size(i) - alloc).max(0);
+        }
         if counted && (cloud || linked) {
             // a placeholder frees nothing locally; links are counted by the basket-wide pass
             out.base -= alloc;
@@ -742,6 +758,22 @@ impl Basket {
         members: Option<&[i64]>,
     ) -> Result<AddResult, BasketError> {
         self.add_for(nodes, scan_id, ids, members, "")
+    }
+
+    /// These were chosen in a picture that a plugin had changed.
+    pub fn chosen_during(&self, ids: &[String], plugin: &str) {
+        let mut g = self.inner.lock();
+        for e in g.entries.iter_mut().filter(|e| ids.contains(&e.item.id)) {
+            e.item.during = plugin.to_owned();
+        }
+    }
+
+    /// The plugins whose pictures items were chosen in, by the item's id.
+    pub fn during(&self) -> HashMap<String, String> {
+        let g = self.inner.lock();
+        let some = g.entries.iter().filter(|e| !e.item.during.is_empty());
+        some.map(|e| (e.item.id.clone(), e.item.during.clone()))
+            .collect()
     }
 
     /// How many items a plugin has here, and how much space they take.
@@ -1327,6 +1359,8 @@ impl Inner {
             size: 0,
             files: 0,
             dirs: 0,
+            online_files: 0,
+            online_bytes: 0,
             volume: self.volume(nodes, id),
             root: root_path(nodes, id),
             status: ItemStatus::Ready,
@@ -1335,6 +1369,7 @@ impl Inner {
             member_keys: Vec::new(),
             rev: 0,
             plugin: self.plugin.clone(),
+            during: String::new(),
         };
         let mut entry = Entry::new(item, key);
         entry.measure = measure(nodes, &[id], false);
@@ -1521,6 +1556,8 @@ impl Inner {
                     size: 0,
                     files: 0,
                     dirs: 0,
+                    online_files: 0,
+                    online_bytes: 0,
                     volume: volume.to_string(),
                     root: root.to_string(),
                     status: ItemStatus::Ready,
@@ -1529,6 +1566,7 @@ impl Inner {
                     member_keys: Vec::new(),
                     rev: 0,
                     plugin: self.plugin.clone(),
+                    during: String::new(),
                 };
                 self.groups.insert(folder_key.clone(), item.id.clone());
                 self.entries.push(Entry::new(item, folder_key.clone()));
@@ -1735,6 +1773,8 @@ impl Inner {
             e.item.size = e.measure.size;
             e.item.files = e.measure.files;
             e.item.dirs = e.measure.dirs;
+            e.item.online_files = e.measure.online_files;
+            e.item.online_bytes = e.measure.online_bytes;
             e.link_note = if short[i] > 0 && live {
                 if e.item.kind == ChangeKind::File {
                     fill(text("links_file"), &[("count", lacking[i].into())])

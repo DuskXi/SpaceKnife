@@ -188,7 +188,7 @@ NTFS 上很小的文件直接存在文件表里，占用为 0 字节。不带前
 | `readonly` 只读 | `r` | `notindexed` 不索引 | `ni` |
 | `hidden` 隐藏 | `h` | `sparse` 稀疏 | `sp` |
 | `compressed` 压缩 | `c` | `alternatedatastream` 备用数据流 | `ads` |
-| `encrypted` 加密 | `e` | | |
+| `encrypted` 加密 | `e` | `cloud` 只在云端 | `cl` |
 
 - 多个 `:attr:` 条件要全部满足。
 - `:attr:-a` 表示没有归档属性；`|:attr:a` 是对整个属性条件取反。

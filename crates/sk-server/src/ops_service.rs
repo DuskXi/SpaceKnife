@@ -199,8 +199,8 @@ struct Live {
 }
 
 /// The basket and the operations of this backend.
-/// An item's facts: of which state of it (`rev`), in which language.
-type Known = (i64, sk_core::i18n::Language, Option<ItemFacts>);
+/// An item's facts: of which state of it (`rev`, its size and files), in which language.
+type Known = ((i64, i64, i64), sk_core::i18n::Language, Option<ItemFacts>);
 
 pub struct OpsService {
     pub basket: Arc<Basket>,
@@ -209,6 +209,8 @@ pub struct OpsService {
     trash_info: Mutex<HashMap<String, (Instant, TrashStatus)>>,
     /// [`OpsService::with_facts`], by the item's id
     facts: Mutex<HashMap<String, Known>>,
+    /// [`OpsService::seen`], by path
+    fresh: Mutex<HashMap<String, ItemFacts>>,
     dirty_at: Mutex<Option<Instant>>,
     refreshing: AtomicBool,
     locking: AtomicBool,
@@ -230,6 +232,7 @@ impl OpsService {
             ids: AtomicU64::new(1),
             trash_info: Mutex::new(HashMap::new()),
             facts: Mutex::default(),
+            fresh: Mutex::default(),
             dirty_at: Mutex::new(None),
             refreshing: AtomicBool::new(false),
             locking: AtomicBool::new(false),
@@ -287,9 +290,9 @@ impl OpsService {
             .map(|i| i.volume.clone())
             .collect();
         let mut volumes = Vec::new();
+        let mut known = HashMap::new();
         for mount in mounts {
-            let (total, free) = sk_core::volume::volume_for(Path::new(&mount))
-                .map_or((0, 0), |v| (v.total, v.free));
+            let on = sk_core::volume::volume_for(Path::new(&mount)).unwrap_or_default();
             let st = self.trash(&mount);
             let note = if st.available {
                 let mut note = if st.same_volume {
@@ -310,15 +313,30 @@ impl OpsService {
             };
             volumes.push(BasketVolume {
                 freeable: freeable.get(&mount).copied().unwrap_or(0),
-                mount_point: mount,
-                total,
-                free,
+                mount_point: mount.clone(),
+                total: on.total,
+                free: on.free,
                 trash: st.available,
                 trash_note: note,
+                place: on.place,
+                service: on.service.clone(),
+                server: on.remote_path.clone(),
             });
+            known.insert(mount, on);
         }
         BasketState {
-            items: items.iter().map(BasketItem::to_protocol).collect(),
+            items: items
+                .iter()
+                .map(|i| {
+                    let online = Some((i.online_files, i.online_bytes));
+                    let volume = known.get(&i.volume);
+                    let place = sk_core::view::places::facts_of_path(&i.path, volume, online);
+                    sk_protocol::ops::BasketItem {
+                        place: (!place.is_plain()).then_some(place),
+                        ..i.to_protocol()
+                    }
+                })
+                .collect(),
             volumes,
             freeable: freeable.values().sum(),
         }
@@ -329,13 +347,32 @@ impl OpsService {
         crate::compute::blocking(move || {
             let mut state = srv.ops.state_sync();
             srv.ops.with_facts(&srv, &mut state);
-            for i in state.items.iter_mut().filter(|i| !i.plugin.is_empty()) {
-                let name = srv.plugins.get(&i.plugin).and_then(|p| p.manifest);
-                i.plugin_name = name.map_or_else(|| i.plugin.clone(), |m| m.name.shown());
+            let name = |id: &str| {
+                let m = srv.plugins.get(id).and_then(|p| p.manifest);
+                m.map_or_else(|| id.to_owned(), |m| m.name.shown())
+            };
+            let during = srv.ops.basket.during();
+            for i in &mut state.items {
+                if !i.plugin.is_empty() {
+                    i.plugin_name = name(&i.plugin);
+                } else if let Some(id) = during.get(&i.id) {
+                    i.during_name = name(id);
+                }
             }
             state
         })
         .await
+    }
+
+    /// What was just seen of an item on the disk, for the question about it: the basket says the
+    /// same, not what an older scan has.
+    pub fn seen(&self, path: &Path, facts: &ItemFacts) {
+        let mut all = self.fresh.lock();
+        if all.len() > 1000 {
+            all.clear();
+        }
+        let path = sk_store::names::printable(path.as_os_str().as_encoded_bytes());
+        all.insert(path.into_owned(), facts.clone());
     }
 
     /// Beside each item what SpaceKnife knows of it: all of it for what a plugin put there, for the
@@ -347,7 +384,7 @@ impl OpsService {
         kept.retain(|id, _| state.items.iter().any(|i| i.id == *id));
         for i in &mut state.items {
             if let Some((rev, l, f)) = kept.get(&i.id)
-                && (*rev, *l) == (i.rev, lang)
+                && (*rev, *l) == ((i.rev, i.alloc, i.files), lang)
             {
                 i.facts = f.clone();
                 continue;
@@ -355,7 +392,10 @@ impl OpsService {
             let dir = i.kind == BasketItemKind::Dir;
             let scan = server.scans.lookup(&i.scan_id);
             let own = !i.plugin.is_empty();
-            let whole = scan.filter(|_| own).and_then(|h| {
+            // (once: when the item changes after that, what the scan has is the newer)
+            let fresh = own.then(|| self.fresh.lock().remove(&i.path)).flatten();
+            let whole = fresh.or_else(|| {
+                let h = scan.filter(|_| own)?;
                 let node = h.store.read().find_shown(Path::new(&i.path))?;
                 Some(stage::facts(&h, node))
             });
@@ -371,7 +411,10 @@ impl OpsService {
                     ..ItemFacts::default()
                 })
             });
-            kept.insert(i.id.clone(), (i.rev, lang, facts.clone()));
+            kept.insert(
+                i.id.clone(),
+                ((i.rev, i.alloc, i.files), lang, facts.clone()),
+            );
             i.facts = facts;
         }
     }
@@ -514,6 +557,9 @@ impl OpsService {
         }
         result.refused.splice(0..0, refused);
         let new_items = result.added.clone();
+        if !p.during.is_empty() && !session.is_internal() {
+            self.basket.chosen_during(&new_items, &p.during);
+        }
         let out = self.added(server, result).await;
         self.check_locks(server, new_items);
         out

@@ -188,7 +188,7 @@ How to tag items is described in [Tags and file classes](../tags-classes/).
 | `readonly` | `r` | `notindexed` | `ni` |
 | `hidden` | `h` | `sparse` | `sp` |
 | `compressed` | `c` | `alternatedatastream` | `ads` |
-| `encrypted` | `e` | | |
+| `encrypted` | `e` | `cloud` (only online) | `cl` |
 
 - Several `:attr:` conditions must all hold.
 - `:attr:-a` means "has no archive attribute". `|:attr:a` negates the whole condition.

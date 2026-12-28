@@ -172,6 +172,8 @@ pub const ATTR_WORDS: &[(&str, AttrName)] = &[
     ("ads", AttrName::Ads),
     ("alternatedatastream", AttrName::Ads),
     ("alternatedatastreams", AttrName::Ads),
+    ("cl", AttrName::Cloud),
+    ("cloud", AttrName::Cloud),
 ];
 
 /// The short spelling of an attribute (`h` for hidden).
@@ -188,6 +190,7 @@ pub const fn attr_letter(a: AttrName) -> &'static str {
         AttrName::Notindexed => "ni",
         AttrName::Sparse => "sp",
         AttrName::Ads => "ads",
+        AttrName::Cloud => "cl",
     }
 }
 

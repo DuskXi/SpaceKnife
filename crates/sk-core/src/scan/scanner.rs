@@ -59,6 +59,7 @@ impl RootInfo {
             node: self.node,
             whole_volume: self.whole_volume,
             volume: self.volume.as_ref().map(VolumeInfo::to_protocol),
+            synced_by: crate::cloud::sync_folders().service_of(&self.path.to_string_lossy()),
         }
     }
 }

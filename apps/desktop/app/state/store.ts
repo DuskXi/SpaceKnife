@@ -95,6 +95,11 @@ export interface ViewData {
   /** class lit in the picture from 「类别统计」 (UI-MAIN-65), within the node whose make-up the
    * panel shows; the filter stays as it is */
   hoverClass?: { id: string; node: number } | null;
+  /** a plugin changed this picture, and the user has not gone on in it themselves since; it filled
+   * in the filter; it marked these nodes (of this numbering) (docs/plugins.md, section 5.2) */
+  by?: { id: string; name: string };
+  filterBy?: { id: string; name: string };
+  marks?: { generation: number; nodes: number[] };
 }
 
 export type ConnState = "starting" | "ready" | "lost" | "failed";
@@ -160,6 +165,11 @@ export interface AppState {
   inspectorHidden: boolean;
   /** the open plugin (state/plugins.ts); its panel takes the details column's place */
   plugin: OpenPlugin | null;
+  /** what a plugin changed of the picture, and the way back (state/pluginShow.ts): the tabs it
+   * changed, those it opened */
+  moved: { by: { id: string; name: string }; shown: boolean; note: string; tabs: string[]; opened: string[] } | null;
+  /** a part of the window a plugin points at (`data-point`) */
+  pointing: { at: string; by: { id: string; name: string }; note: string } | null;
   /** the installed plugins that are on and have commands, for the menus (state/plugins.ts) */
   pluginCommands: PluginCommands[];
   /** something is known of an installed plugin that the user has not read */
@@ -269,6 +279,8 @@ function initialState(): AppState {
     paletteOpen: false,
     inspectorHidden: false,
     plugin: null,
+    moved: null,
+    pointing: null,
     pluginCommands: [],
     pluginsToRead: false,
     pluginFill: null,
