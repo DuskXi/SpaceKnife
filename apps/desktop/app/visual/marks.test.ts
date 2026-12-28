@@ -7,7 +7,7 @@ import { flameGeometry } from "./flame/geometry";
 import { polarGeometry, polarOf } from "./flamePolar/geometry";
 import { Kind } from "./frame";
 import { Shape, STRIDE, type Tier, type Tint } from "./lit";
-import { Fade, HINT_FADE_MS, HINT_HOLD_MS, MARK_FADE_MS, type MarkPick, type MarkSet, markSet, type NoteRoom, placeNote, Rim, within } from "./marks";
+import { carryRows, Fade, HINT_FADE_MS, HINT_HOLD_MS, MARK_FADE_MS, type MarkPick, type MarkSet, markSet, type NoteRoom, placeNote, Rim, within } from "./marks";
 import { encodeFrame, type FixtureRow, polarScene, rectScene } from "./testing/fixtures";
 import { treemapGeometry } from "./treemap/geometry";
 import { type Box, HIT_NONE, HIT_ROOT, type RectFrame, type VisualFrame, type VisualGeometry } from "./types";
@@ -119,6 +119,18 @@ describe("somewhere in the folder that fills the treemap", () => {
     expect([s.veiled, s.box, s.left]).toEqual([false, { x: 0, y: 0, w: 1000, h: 600 }, [{ at: "Downloads", what: "a.txt · 3 MB" }]]);
     expect(decoded(s).every((d) => d.color === "accent" || d.color === "ink")).toBe(true); // nothing is covered
     expect(decoded(s).some((d) => d.color === "accent")).toBe(true);
+  });
+});
+
+describe("marks of the picture before", () => {
+  it("are carried to the rows that lie where they were", () => {
+    const f = blocks([0, 0, 100, 100], [102, 0, 100, 100], [204, 0, 100, 100]);
+    // other rows, one a bit wider, one new
+    const g = blocks([204, 0, 100, 100], [102, 0, 101, 100], [400, 0, 50, 50], [0, 0, 100, 100]);
+    expect([...carryRows(treemapGeometry, f, Uint8Array.of(1, 2, 0), g)]).toEqual([0, 2, 0, 1]);
+    const p = polarScene().frame;
+    const how = p.key.map((k) => k % 3);
+    expect([...carryRows(polarGeometry, p, Uint8Array.from(how), p)]).toEqual([...how]);
   });
 });
 
