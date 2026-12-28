@@ -93,7 +93,8 @@ function dots(p, lines, reveal) {
   const f = log ? Math.log2 : (v) => v;
   const [lo, hi] = [log ? f(least) - 0.5 : 0, f(most) + (log ? 0.5 : most * 0.05)];
   const up = (v) => 1 - (f(v) - lo) / (hi - lo || 1);
-  const across = (s) => 0.03 + 0.94 * ((s - from) / (to - from || 1));
+  // (all of one day: in the middle)
+  const across = (s) => (to - from < 86_400 ? 0.5 : 0.03 + 0.94 * ((s - from) / (to - from)));
   const marks = log ? [1, 1024, 1024 ** 2, 1024 ** 3, 1024 ** 4].flatMap((u) => [u, 32 * u]).filter((v) => v > least && v < most) : ticks(most, p.measure === "files");
   const day = (s) => new Date(s * 1000).toISOString().slice(0, 7);
   return h(
@@ -117,7 +118,7 @@ function tree(p, lines, reveal) {
       const room = b.w > 44 && b.h > 18;
       return h(
         "span",
-        { class: `box-of ${r?.est ? "est" : ""} ${r?.path ? "go" : ""} ${dim(p, r) || !r ? "dim" : ""}`, "data-i": i, "data-tip": tip(lines[i].name, lines[i].value, lines[i].share), onclick: () => r?.path && reveal(r.path, r.scan), style: `left:${pct(b.x / 320)};top:${pct(b.y / 170)};width:${pct(b.w / 320)};height:${pct(b.h / 170)};--part:${Math.round(38 - (24 * i) / Math.max(1, boxes.length - 1))}%` },
+        { class: `box-of ${room ? "room" : ""} ${r?.est ? "est" : ""} ${r?.path ? "go" : ""} ${dim(p, r) || !r ? "dim" : ""}`, "data-i": i, "data-tip": tip(lines[i].name, lines[i].value, lines[i].share), onclick: () => r?.path && reveal(r.path, r.scan), style: `left:${pct(b.x / 320)};top:${pct(b.y / 170)};width:${pct(b.w / 320)};height:${pct(b.h / 170)};--part:${Math.round(38 - (24 * i) / Math.max(1, boxes.length - 1))}%` },
         room && h("bdi", null, visible(lines[i].name)),
         room && b.h > 34 && h("span", null, lines[i].value),
       );

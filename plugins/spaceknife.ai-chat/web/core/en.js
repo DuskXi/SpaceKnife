@@ -488,4 +488,5 @@ export const en = {
   "<5 年": "<5 y",
   "5 年+": "5 y+",
   "{names} 等 {n} 项": "{names} and others, {n} in all",
+  "设置没能存下来，关掉面板再打开又是原来的：{why}": "The settings could not be kept: they will be as before once the panel is closed and opened: {why}",
 };

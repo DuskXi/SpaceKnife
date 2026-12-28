@@ -51,9 +51,15 @@ const said = h("div", { class: "sr-only", role: "status" });
 // ------------------------------------------------------------------ the pages
 
 const log = new Log({ reveal, again, edit, act, suggest, unstage, hint, switch: switchView });
+config.failed = (e) => {
+  const words = t("设置没能存下来，关掉面板再打开又是原来的：{why}", { why: e.message });
+  tell(words);
+  // (that stands above the box where one writes, which isn't there now)
+  if (page !== "chat") void sk.toast(words)?.catch?.(() => undefined);
+};
 const placed = (off) => {
   // (kept at once: closing the panel must not turn it on again)
-  config.set({ without: off }).catch((e) => tell(off ? t("「不带位置」没能存下来，关掉面板再打开又会带上：{why}", { why: e.message }) : t("没能存下来：{why}", { why: e.message })));
+  void config.set({ without: off }, (e) => tell(off ? t("「不带位置」没能存下来，关掉面板再打开又会带上：{why}", { why: e.message }) : t("没能存下来：{why}", { why: e.message })));
   if (!chat.messages.length) log.order();
 };
 const composer = new Composer({ send: (text, view, quotes) => send(text, view, "", quotes), reveal, hint, stop: () => going.get(chat.id)?.stop.abort(), models, summarise: () => void shorten(), placed }, config.settings.without);

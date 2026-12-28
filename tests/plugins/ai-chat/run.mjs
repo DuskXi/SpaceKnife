@@ -510,7 +510,7 @@ const GROUPS = { openai: {
       await until(question, "程序先问用户");
       check(!(await basket()).some((i) => i.plugin), "默认先问：没点之前，篮里没有插件放的");
       const text = await answerAs("放进删除篮");
-      check(text.includes("node_modules") && text.includes("SpaceKnife 认得它") && !text.includes("把这些放进删除篮"), "框里写的是程序查到的");
+      check(text.includes("node_modules") && text.includes("按名字和位置看，像是") && !text.includes("把这些放进删除篮"), "框里写的是程序查到的");
     });
     const items = await basket();
     const mine = items.filter((i) => i.plugin === ID).map((i) => i.path).sort();

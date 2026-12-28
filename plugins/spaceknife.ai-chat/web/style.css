@@ -188,10 +188,11 @@ pre { margin: 0; padding: 8px; overflow: auto; border-radius: var(--radius); bac
 .plot .spot::before { content: ""; position: absolute; inset: -5px; }
 .plot .spot.on { z-index: 1; width: 10px; height: 10px; margin: -5px; opacity: 1; }
 .plot-tree { height: 170px; margin-bottom: 8px; }
-.box-of { position: absolute; display: flex; flex-direction: column; padding: 3px 5px; border-radius: 4px; background: color-mix(in oklab, var(--accent) var(--part), var(--surface)); box-shadow: inset 0 0 0 1px var(--surface); color: var(--text); overflow: hidden; white-space: nowrap; }
+.box-of { position: absolute; display: flex; flex-direction: column; border-radius: 4px; background: color-mix(in oklab, var(--accent) var(--part), var(--surface)); box-shadow: inset 0 0 0 1px var(--surface); color: var(--text); overflow: hidden; white-space: nowrap; }
 .box-of.dim { background: var(--sunken); color: var(--muted); }
 .box-of.go { cursor: pointer; }
 .box-of.on { box-shadow: inset 0 0 0 2px var(--accent); }
+.box-of.room { padding: 3px 5px; }
 .box-of > * { overflow: hidden; text-overflow: ellipsis; }
 .numbers > summary { display: flex; align-items: center; gap: 4px; width: fit-content; color: var(--muted); font-size: 11px; cursor: pointer; }
 .numbers[open] > summary { margin-bottom: 4px; }
