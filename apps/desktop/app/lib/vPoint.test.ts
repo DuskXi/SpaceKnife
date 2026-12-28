@@ -116,6 +116,31 @@ describe("a row that is pointed at", () => {
     expect(hint()).toMatchObject({ nodes: [3] });
   });
 
+  it("stays lit in the gap between two rows, and goes out as soon as the pointer is out of the list, or rests there", async () => {
+    const list = w.find("#group").element;
+    const over = (to: Element) => (to.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })), flushPromises());
+    const intoGap = async (from: string) => (at(from).dispatchEvent(new MouseEvent("mouseleave", { relatedTarget: list })), await over(list));
+    await move(null, "r1");
+    await wait(PASS_MS);
+    await intoGap("r1");
+    await wait(200); // slowly
+    expect(hint()).toMatchObject({ nodes: [1] });
+    await over(at("r2"));
+    await move(null, "r2");
+    expect(hint()).toMatchObject({ nodes: [2] });
+    await wait(1000);
+    expect(hint()).toMatchObject({ nodes: [2] });
+    await intoGap("r2");
+    await over(document.body); // out of the list
+    expect(hint()).toBeUndefined();
+    await wait(1000);
+    await move(null, "r3");
+    await wait(PASS_MS);
+    await intoGap("r3");
+    await wait(300); // it rests between the rows
+    expect(hint()).toBeUndefined();
+  });
+
   it("takes no answer to an earlier row, nor one that comes when the pointer has gone", async () => {
     const answers: (() => void)[] = [];
     found = (p) => new Promise((ok) => answers.push(() => ok({ ...none, nodes: [...p.nodes!], total: 1, seen: 1 })));

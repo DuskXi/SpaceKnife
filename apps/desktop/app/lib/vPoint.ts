@@ -27,13 +27,34 @@ function rowAt(at: EventTarget | null): Row | null {
   }
   return null;
 }
+/** Between two rows: what the pointer is on there, and how long that is no leaving. */
+let gap: { in: Element; timer: ReturnType<typeof setTimeout> } | null = null;
+const GAP_MS = 250;
+function endGap(): void {
+  if (!gap) return;
+  clearTimeout(gap.timer);
+  gap = null;
+  document.removeEventListener("mouseover", inGap, true);
+}
+const inGap = (e: Event) => e.target instanceof Node && !gap?.in.contains(e.target) && go(e.target);
+
 function go(to: EventTarget | null): void {
+  endGap();
   const row = rowAt(to);
   if (row) pointAt(row);
   else pointAway();
 }
 const enter = (e: Event) => go(e.currentTarget);
-const leave = (e: Event) => go((e as MouseEvent).relatedTarget);
+function leave(e: Event): void {
+  const to = (e as MouseEvent).relatedTarget;
+  // onto what is around the row, which is no row itself: the next one may come at once, and it goes
+  // on then as if there were no gap. Out of there it has left.
+  const around = to instanceof Element && to !== document.body && to !== document.documentElement && to.contains(e.currentTarget as Node);
+  if (!around || rowAt(to)) return go(to);
+  endGap();
+  gap = { in: to, timer: setTimeout(() => go(null), GAP_MS) };
+  document.addEventListener("mouseover", inGap, true);
+}
 // a click leaves the focus behind, and coming back to the window brings it back: not the keyboard
 const focus = (e: Event) => e.target instanceof Element && e.target.matches(":focus-visible") && go(e.target);
 const blur = (e: Event) => go((e as FocusEvent).relatedTarget);
