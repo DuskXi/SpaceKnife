@@ -554,6 +554,56 @@ const CASES = {
     assert.ok(got.length <= 6, `用户的画面被切了 ${got.length} 次`);
   },
 
+  // ------------------------------------------------------------------ 第十二轮
+  async "AI-40 点了「不带位置」，关掉面板再打开也还是不带"() {
+    const at = { folder: "C:\\private\\离婚协议", selected: "C:\\private\\离婚协议\\草稿.docx", filter: "律师" };
+    const kept = process.env.SK_REVIEW_KEPT;
+    const p = await open("claude", { reach: { claude: "public" }, scan: { ...scan, ...at }, ...(kept && { store: Object.fromEntries(JSON.parse(kept)) }) });
+    if (!kept) {
+      p.click("提问时不带位置");
+      await sleep(500);
+      // 页面在一个进程里只能开一次：另起一个，接着存下的东西打开
+      const env = { ...process.env, SK_REVIEW_KEPT: JSON.stringify([...p.host.store]) };
+      const said = await new Promise((done) => execFile(process.execPath, [import.meta.filename], { env, timeout: 20_000 }, (e, _out, err) => done(e ? err.trim() || String(e) : null)));
+      return assert.equal(said, null, said ?? "");
+    }
+    p.ask("空间都用在哪？");
+    await until(() => fake.chats().length, "发出去");
+    await p.idle();
+    const sent = JSON.stringify(fake.chats().map((r) => r.body.messages));
+    assert.deepEqual(["离婚协议", "草稿.docx", "律师"].filter((x) => sent.includes(x)), [], "重新打开以后又带上了位置");
+  },
+  async "AI-41 点了「不带位置」，把前面的问题改了再问，不带旧的位置，或者先写明会带"() {
+    const at = { folder: "C:\\private\\离婚协议", selected: "C:\\private\\离婚协议\\草稿.docx", filter: "律师" };
+    const p = await open("claude", { reach: { claude: "public" }, scan: { ...scan, ...at } });
+    p.ask("空间都用在哪？");
+    await p.idle();
+    p.click("提问时不带位置");
+    const n = fake.chats().length;
+    p.click("改了再问");
+    p.all(".editing textarea")[0].value = "换个问法";
+    const told = p.text(".editing").includes("草稿.docx");
+    p.click(p.all(".editing button").find((b) => b.textContent.trim() === "发送"));
+    await until(() => fake.chats().length > n, "发出去");
+    await p.idle();
+    const sent = JSON.stringify(fake.chats().slice(n).map((r) => r.body.messages));
+    assert.ok(told || !["离婚协议", "草稿.docx", "律师"].some((x) => sent.includes(x)), "旧的位置跟着发了，改的框里没有写");
+  },
+
+  // ------------------------------------------------------------------ 第十三轮
+  async "AI-42 「让它切换视图」选了不要，存不下时要说"() {
+    process.on("unhandledRejection", () => undefined); // （没有人接的错误，这里不算）
+    const p = await open("claude", { tools: { ...tools(), show: shows([]) } });
+    p.click("设置");
+    const views = await until(() => p.all("select").find((x) => [...x.options].some((o) => o.value === "never")), "让它切换视图");
+    const put = p.host.sk.store.set;
+    p.host.sk.store.set = async (k, v) => (k === "settings" ? Promise.reject(new Error("disk full")) : put(k, v));
+    views.value = "never";
+    views.dispatchEvent(new p.window.Event("change", { bubbles: true }));
+    await sleep(500);
+    assert.match(p.text(), /disk full|没能存/, "看着是改好了，重新打开又变回「自己来」");
+  },
+
   // ------------------------------------------------------------------ 查过没有问题的
   async "好的：四家服务，停下就断开"() {
     fake.answer = () => ({ text: "说", endless: true });
