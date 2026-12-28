@@ -333,3 +333,15 @@ fn an_extension_pack_brings_content_and_asks_for_nothing() {
         );
     }
 }
+
+/// What `view.control` answers says whether a path is in a scan: only with `scan.read`.
+#[test]
+fn changing_the_picture_needs_the_scans() {
+    let asks = |p: &str| format!("[[permissions]]\nuse = \"{p}\"\nwhy = \"要\"\n");
+    let parse = |more: String| Manifest::parse(&format!("{HEAD}{PAGE}{more}"), &page());
+    let Err(e) = parse(asks("view.control")) else {
+        panic!("taken")
+    };
+    assert!(format!("{e:?}").contains("scan.read"), "{e:?}");
+    parse(asks("scan.read") + &asks("view.control")).unwrap();
+}

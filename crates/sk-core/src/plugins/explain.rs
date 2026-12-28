@@ -42,8 +42,11 @@ pub fn what(p: Permission) -> &'static str {
         }
         Permission::ScanStart => "能扫描这台电脑上的文件夹，大的每次先问你；看到有哪些盘",
         Permission::SnapshotsRead => "能看到以前保存的扫描",
+        Permission::ViewControl => {
+            "能切换你正在看的视图：打开标签、放大、换图和配色、填过滤、标出几项、指出界面上的一处。每次都写明是它动的，点一下就换回来；它按不了任何按钮"
+        }
         Permission::BasketStage => {
-            "能看到删除篮里有什么，也能往里放东西、取出自己放的；它不能删除，删不删由你"
+            "能看到删除篮里有什么，先问过你才能往里放东西，也能取出自己放的；它不能删除，删不删由你"
         }
         Permission::Net => "能把它看到的东西发到列出的地址",
         Permission::FilesSave => "能让你把结果存成文件，每次由你选位置",
@@ -162,6 +165,9 @@ pub fn notices(
         let mut can = Vec::new();
         if may(Permission::ScanStart) {
             can.push(t("扫描这台电脑上的文件夹"));
+        }
+        if may(Permission::ViewControl) {
+            can.push(t("切换你正在看的视图，随时能换回来"));
         }
         if may(Permission::BasketStage) {
             can.push(t("往删除篮里放东西"));

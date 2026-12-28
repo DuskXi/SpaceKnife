@@ -109,6 +109,8 @@ pub fn need_of(tool: &str) -> Option<Need> {
         "list_snapshots" | "open_snapshot" => Need::All(&[P::SnapshotsRead]),
         // only what the caller opened itself
         "close_scan" => Need::Any(&[P::ScanStart, P::SnapshotsRead]),
+        // (what it answers says whether a path is in a scan)
+        "show" => Need::All(&[P::ViewControl, P::ScanRead]),
         "stage_for_deletion" | "deletion_basket" | "unstage_own" => Need::All(&[P::BasketStage]),
         _ => return None,
     })
@@ -206,6 +208,16 @@ impl Toolbox {
                 "Take own items out",
                 "Take items out of the Delete basket again: only those this plugin put there, not \
                  the user's or another plugin's. Without paths: all of them. Nothing is deleted.",
+                false,
+            ));
+            all.push(tool::<ShowArgs>(
+                "show",
+                "Show something",
+                "Change what the user sees in SpaceKnife's window: go to a folder or file, mark \
+                 items in the picture, switch the picture or its colours, filter it, or point at \
+                 a part of the window. Every argument is optional: give only what should change. \
+                 It answers what was done and what was not. The user can put it all back, and \
+                 comes first: after NOT_NOW don't try again until they ask for something.",
                 false,
             ));
         }
@@ -341,6 +353,10 @@ impl Toolbox {
     /// Closes one of its scans, with the tab that nobody has looked at.
     pub async fn drop_scan(&self, id: &str) {
         let tab = self.inner.opened.lock().get(id).is_some_and(|o| o.tab);
+        if self.is_plugin() {
+            // however short it was open: what it read counts
+            self.inner.server.plugin_host.said.count(id, true);
+        }
         let session = Arc::new(Session::internal(self.inner.client.clone()));
         if let Err(e) = self
             .call(&session, "scan.close", json!({ "scan_id": id }))
@@ -397,7 +413,7 @@ pub fn error_text(e: &RpcError) -> String {
 }
 
 /// A tool's arguments; ones it cannot use are the tool's error, with why.
-fn parse<T: DeserializeOwned>(args: Value) -> RpcResult<T> {
+pub fn parse<T: DeserializeOwned>(args: Value) -> RpcResult<T> {
     serde_json::from_value(args)
         .map_err(|e| RpcError::invalid_params(format!("invalid arguments: {e}")))
 }
@@ -561,6 +577,112 @@ struct StageArgs {
     /// Absolute paths of files or folders inside the scan (one path, or a list).
     #[serde(deserialize_with = "one_or_many")]
     paths: Vec<String>,
+}
+
+/// The pictures of a scan.
+#[derive(Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ShowVisual {
+    Treemap,
+    Flame,
+    Polar,
+}
+
+#[derive(Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ShowColors {
+    Type,
+    Age,
+    Branch,
+    Flat,
+}
+
+/// The parts of the window that can be pointed at. Nothing in it deletes, confirms, allows or
+/// takes a key: nobody can be led there (docs/plugins.md, section 5.2).
+#[derive(Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ShowPoint {
+    Breadcrumbs,
+    Filter,
+    Visuals,
+    Depth,
+    Colors,
+    Basket,
+    Details,
+    Progress,
+    FreeSpace,
+}
+
+impl ShowVisual {
+    pub fn id(self) -> &'static str {
+        match self {
+            ShowVisual::Treemap => "treemap",
+            ShowVisual::Flame => "flame",
+            ShowVisual::Polar => "flame_polar",
+        }
+    }
+}
+
+impl ShowColors {
+    pub fn id(self) -> &'static str {
+        match self {
+            ShowColors::Type => "class",
+            ShowColors::Age => "time",
+            ShowColors::Branch => "branch",
+            ShowColors::Flat => "flat",
+        }
+    }
+}
+
+impl ShowPoint {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ShowPoint::Breadcrumbs => "breadcrumbs",
+            ShowPoint::Filter => "filter",
+            ShowPoint::Visuals => "visuals",
+            ShowPoint::Depth => "depth",
+            ShowPoint::Colors => "colors",
+            ShowPoint::Basket => "basket",
+            ShowPoint::Details => "details",
+            ShowPoint::Progress => "progress",
+            ShowPoint::FreeSpace => "free_space",
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ShowArgs {
+    /// Which scan; without: the one on the screen.
+    #[serde(default)]
+    pub scan_id: Option<String>,
+    /// Go there: a folder fills the picture, a file is selected in its folder.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// Paths to mark in the picture (one, or a list of at most 20).
+    #[serde(default, deserialize_with = "one_or_many_opt")]
+    pub highlight: Option<Vec<String>>,
+    /// The picture: treemap (areas), flame (folders in rows) or polar (folders in rings).
+    #[serde(default)]
+    pub visual: Option<ShowVisual>,
+    /// How many levels of folders are drawn, 1 to 15.
+    #[serde(default)]
+    pub depth: Option<u32>,
+    /// What the colours mean: type of file, age, branch (the top folder) or flat (nothing).
+    #[serde(default)]
+    pub colors: Option<ShowColors>,
+    /// Show only what matches, in SpaceKnife's filter syntax (`*.mp4;>1gb`); "" shows all again.
+    #[serde(default)]
+    pub filter: Option<String>,
+    /// Point at a part of the window, for "where do I …" questions.
+    #[serde(default)]
+    pub point_at: Option<ShowPoint>,
+    /// One short sentence for the user, shown with it as your words.
+    #[serde(default)]
+    pub note: Option<String>,
+    /// true: put everything back as it was before you changed it.
+    #[serde(default)]
+    pub back: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -783,6 +905,8 @@ fn scan_json(st: &Value) -> Value {
         "logical_size": st["bytes_size"],
         "errors": st["errors"],
         "elapsed_s": st["elapsed_s"],
+        // of a snapshot: when the scan that it kept was made
+        "finished_at": st["finished_at"],
     });
     // Windows: the file systems with hard links whose listings don't tell them apart
     let untold = |root: &Value| {
@@ -939,6 +1063,16 @@ pub fn real_path(path: &str) -> RpcResult<PathBuf> {
 
 fn local_paths(paths: &[String]) -> RpcResult<Vec<String>> {
     paths.iter().map(|p| local_path(p)).collect()
+}
+
+/// What `stage_for_deletion` is asked to put into the basket: the scan, and the paths in it.
+pub fn stage_places(args: &Value) -> RpcResult<(String, Vec<String>)> {
+    let a: StageArgs = parse(args.clone())?;
+    if a.paths.is_empty() {
+        return Err(RpcError::invalid_params("give the paths to stage"));
+    }
+    let paths = a.paths.iter().map(|p| plain_path(p)).collect();
+    Ok((a.scan_id, paths))
 }
 
 /// What the tool `scan` is asked to read, and how long its caller waits.
@@ -1702,7 +1836,7 @@ impl Tools {
         if let Some(r) = r {
             let state = &r["state"];
             out = json!({"added": r["added"], "merged": r["merged"],
-                         "already_covered": r["absorbed"],
+                         "already_covered": r["merged"], "replaced": r["absorbed"],
                          "refused": r["refused"],
                          "basket": basket_json(state, self.toolbox.plugin())});
         }
@@ -1726,28 +1860,37 @@ impl Tools {
         let own = self.toolbox.plugin().unwrap_or_default().to_owned();
         let state = self.call("basket.list", json!({})).await?;
         let wanted: Vec<String> = a.paths.iter().map(|p| plain_path(p)).collect();
-        let (mut ids, mut taken) = (Vec::new(), Vec::new());
+        // (written as it may be written to put it there)
+        let is = |w: &String, path: &str| crate::plugins::scans::same_name(w, path);
+        let (mut ids, mut taken, mut others) = (Vec::new(), Vec::new(), Vec::new());
         for x in state["items"].as_array().into_iter().flatten() {
             let path = x["path"].as_str().unwrap_or_default();
-            let named = wanted.is_empty() || wanted.iter().any(|w| w == path);
-            if x["plugin"] == own.as_str() && named {
+            if !wanted.is_empty() && !wanted.iter().any(|w| is(w, path)) {
+                continue;
+            }
+            if x["plugin"] == own.as_str() {
                 ids.push(x["id"].clone());
                 taken.push(path.to_owned());
+            } else if !wanted.is_empty() {
+                others.push(path.to_owned());
             }
         }
-        let not: Vec<&String> = wanted.iter().filter(|w| !taken.contains(w)).collect();
-        let not = json!(not);
+        let found = |w: &String| taken.iter().chain(&others).any(|p| is(w, p));
+        let none: Vec<&String> = wanted.iter().filter(|w| !found(w)).collect();
+        let none = json!(none);
         let state = match ids.is_empty() {
             true => state,
             false => self.call("basket.remove", json!({"ids": ids})).await?,
         };
-        Ok(json!({"taken_out": taken, "not_yours_or_not_there": not,
-                  "basket": basket_json(&state, Some(&own))}))
+        Ok(
+            json!({"taken_out": taken, "not_yours": others, "not_there": none,
+                  "basket": basket_json(&state, Some(&own))}),
+        )
     }
 }
 
 /// The basket as the tools answer it; for a plugin with which items are its own.
-fn basket_json(state: &Value, plugin: Option<&str>) -> Value {
+pub fn basket_json(state: &Value, plugin: Option<&str>) -> Value {
     let items: Vec<Value> = state["items"]
         .as_array()
         .map(|i| {
@@ -2199,7 +2342,7 @@ fn cleanup_walk(h: &crate::scans::ScanHandle, top: u32) -> Vec<Value> {
             if i.cleanup != Cleanup::Keep && (own || within.is_none() || !i.inside) {
                 let (size, alloc) = nodes.effective_size(n);
                 let mut v = insight_json(&i);
-                v["path"] = json!(nodes.path_lossy(n));
+                v["path"] = json!(nodes.path_printable(n));
                 v["size_on_disk"] = json!(alloc);
                 v["size_on_disk_text"] = json!(size_text(alloc));
                 v["logical_size"] = json!(size);

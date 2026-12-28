@@ -9,12 +9,15 @@
 //! the backend's token over HTTP and gets a token of its own for each view ([`http`]).
 
 pub mod api;
+pub mod asking;
 pub mod http;
 pub mod net;
 pub mod outside;
 pub mod repo;
 pub mod scans;
 pub mod shelf;
+pub mod show;
+pub mod stage;
 pub mod updates;
 
 use std::collections::{HashMap, VecDeque};
@@ -25,6 +28,7 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sk_core::plugins::address::Address;
 use sk_core::plugins::manifest::Manifest;
 use sk_core::plugins::page::{Addresses, MAX_MESSAGE, Page};
 use sk_core::plugins::storage::Storage;
@@ -43,6 +47,12 @@ const BURST: f64 = 100.0;
 const PER_SECOND: f64 = 50.0;
 /// Messages waiting for a page; one that doesn't take them is closed.
 const WAITING: usize = 1024;
+/// What may be on its way to a page that has not said that it took it.
+const MAX_ON_THE_WAY: usize = 32 << 20;
+/// How long a page may take nothing when that much waits for it.
+const DEAF: Duration = Duration::from_secs(10);
+/// What a page may write into its store in a minute, all writes together.
+const WRITES_A_MINUTE: usize = 64 << 20;
 /// How often a page is asked whether it still answers, and how long it may take.
 const PING_EVERY: Duration = Duration::from_secs(5);
 const PING_WAIT: Duration = Duration::from_secs(10);
@@ -105,6 +115,9 @@ pub struct View {
     /// None once the view ended: the shell sees its inbox close
     out: Mutex<Option<mpsc::Sender<String>>>,
     ended: AtomicBool,
+    /// messages the page has not taken yet
+    on_the_way: Mutex<OnTheWay>,
+    taken: tokio::sync::Notify,
     /// the page's messages: how many are still allowed, as of when
     budget: Mutex<(f64, Instant)>,
     /// the last question not answered yet, since when
@@ -116,12 +129,17 @@ pub struct View {
     calls: Mutex<HashMap<u64, Under>>,
     requests: Arc<Semaphore>,
     store: Mutex<Option<Storage>>,
+    /// what was written since when
+    written: Mutex<(Instant, usize)>,
     /// the text of a file it is about to save
     draft: Mutex<String>,
     /// bodies of requests that come in pieces, by the page's number, the oldest first
     bodies: Mutex<Vec<(u64, String)>>,
     toast: Mutex<Option<Instant>>,
     reveal: Mutex<Option<Instant>>,
+    show: Mutex<Option<Instant>>,
+    /// when it changed the picture, in the last minute
+    shows: Mutex<Vec<Instant>>,
     fill: Mutex<Option<Instant>>,
     /// numbers for what the interface is asked, and who waits for an answer
     questions: AtomicU64,
@@ -136,10 +154,19 @@ pub struct View {
 pub enum Answer {
     /// where a file goes; None: nowhere
     Path(Option<String>),
-    Scan {
-        allow: bool,
-        remember: bool,
-    },
+    /// what was changed of the picture
+    Shown(sk_protocol::plugins::PluginShown),
+    /// whether the plugin may do what it asked for
+    May { allow: bool, remember: bool },
+}
+
+/// See [`View::numbered`].
+#[derive(Default)]
+struct OnTheWay {
+    sent: HashMap<String, usize>,
+    bytes: usize,
+    /// since when nothing more fits
+    full: Option<Instant>,
 }
 
 /// A call under way.
@@ -147,34 +174,101 @@ struct Under {
     stop: AbortHandle,
     /// what it needs
     need: Option<crate::tools::Need>,
-    /// where its request goes: an endpoint's id
-    to: Option<String>,
+    /// where its request goes: an endpoint's id, and the address that had when it was asked for
+    to: Option<(String, Option<Address>)>,
 }
 
 impl View {
     /// Sends the page a message; false when the view is gone or doesn't take any more.
     pub fn send(&self, message: &Value) -> bool {
+        let Some(text) = self.numbered(message) else {
+            return false;
+        };
         let out = self.out.lock();
-        out.as_ref()
-            .is_some_and(|o| o.try_send(message.to_string()).is_ok())
+        out.as_ref().is_some_and(|o| o.try_send(text).is_ok())
     }
 
     /// As [`View::send`], waiting while the page has not taken what came before.
     pub async fn send_wait(&self, message: &Value) -> bool {
+        let text = loop {
+            let taken = self.taken.notified();
+            let mut taken = std::pin::pin!(taken);
+            taken.as_mut().enable();
+            if self.ended.load(Ordering::Acquire) {
+                return false;
+            }
+            if let Some(text) = self.numbered(message) {
+                break text;
+            }
+            taken.await;
+        };
         let out = self.out.lock().clone();
         match out {
-            Some(o) => o.send(message.to_string()).await.is_ok(),
+            Some(o) => o.send(text).await.is_ok(),
             None => false,
         }
     }
 
-    /// What the plugin keeps, read when it is first asked for.
-    fn store(&self, server: &Server) -> parking_lot::MappedMutexGuard<'_, Storage> {
-        parking_lot::MutexGuard::map(self.store.lock(), |s| {
+    /// The message's text, with a number that the page says when it has taken it (bridge.js); None
+    /// while it has not taken too much of what came before. The shells hand on what they get: only
+    /// this keeps a page that never listens from filling the memory between here and there.
+    fn numbered(&self, message: &Value) -> Option<String> {
+        let mut message = message.clone();
+        let n = crate::util::random_hex(8); // not to be guessed: a page can't say it for others
+        message["n"] = json!(n);
+        let text = message.to_string();
+        let mut on = self.on_the_way.lock();
+        if on.bytes > 0 && on.bytes + text.len() > MAX_ON_THE_WAY {
+            on.full.get_or_insert_with(Instant::now);
+            return None;
+        }
+        on.bytes += text.len();
+        on.sent.insert(n, text.len());
+        Some(text)
+    }
+
+    /// The page has taken these.
+    fn took(&self, numbers: &[String]) {
+        let mut on = self.on_the_way.lock();
+        for n in numbers {
+            if let Some(bytes) = on.sent.remove(n) {
+                on.bytes -= bytes;
+                on.full = None;
+            }
+        }
+        drop(on);
+        self.taken.notify_waiters();
+    }
+
+    /// What the plugin keeps, read when it is first asked for; nothing once the view has ended:
+    /// its folder is gone then, or another plugin's.
+    fn store(
+        &self,
+        server: &Server,
+    ) -> Result<parking_lot::MappedMutexGuard<'_, Storage>, api::CallError> {
+        let store = self.store.lock();
+        // (under the lock that `close_store` takes: what is written now is written before it)
+        if self.ended.load(Ordering::Acquire) {
+            return api::error("CANCELLED", "the page is closed");
+        }
+        Ok(parking_lot::MutexGuard::map(store, |s| {
             s.get_or_insert_with(|| {
                 Storage::open(server.plugins.dirs.storage(&self.plugin).join("store"))
             })
-        })
+        }))
+    }
+
+    /// One more value to write: so much in a minute.
+    fn may_write(&self, bytes: usize) -> Result<(), api::CallError> {
+        let mut w = self.written.lock();
+        if w.0.elapsed() > Duration::from_secs(60) {
+            *w = (Instant::now(), 0);
+        }
+        if w.1 + bytes > WRITES_A_MINUTE {
+            return api::error("BUSY", "too much was written in the last minute");
+        }
+        w.1 += bytes;
+        Ok(())
     }
 
     /// Refuses what the page did less than `every` ago (`last`: when).
@@ -245,7 +339,10 @@ impl NetLine {
         NetLine {
             at: chrono::Utc::now().timestamp_millis(),
             host: host.to_owned(),
-            path: path.chars().take(200).collect(),
+            path: sk_core::plugins::manifest::visible(path)
+                .chars()
+                .take(200)
+                .collect(),
             post,
             counts: Default::default(),
             ms: 0,
@@ -334,12 +431,31 @@ pub struct PluginHost {
     pub fetching: shelf::Fetching,
     /// the shell says whether the system keeps the plugins' pages in as well; None: not yet
     sandbox: Mutex<Option<bool>>,
+    /// taken while a view is made or ended: there is one at a time
+    opening: Mutex<()>,
+    /// plugins whose files are being changed: none of them opens
+    held: Mutex<Vec<String>>,
     /// the user typed the passphrase for the keys, or said that they won't
     pub passphrase: tokio::sync::Notify,
     /// what the user said about the plugins' scans
     pub said: scans::Said,
+    /// how their questions went, and what was not wanted in the basket
+    pub lately: asking::Lately,
+    pub unwanted: stage::Refused,
     /// the language the pages were told
     said_in: Mutex<Option<sk_core::i18n::Language>>,
+}
+
+/// See [`PluginHost::hold`].
+pub struct Held(Arc<Server>, String);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let mut held = self.0.plugin_host.held.lock();
+        if let Some(i) = held.iter().position(|h| *h == self.1) {
+            held.remove(i);
+        }
+    }
 }
 
 /// Answers a call whose message can't be taken: without that the page would wait for ever.
@@ -359,6 +475,8 @@ fn refuse(view: &View, text: &str, code: &'static str, why: &str) {
 struct Message {
     ready: Option<u32>,
     pong: Option<u64>,
+    /// the numbers of the messages it has taken
+    got: Option<Vec<String>>,
     key: Option<String>,
     log: Option<Log>,
     /// a call: its number, what, with what
@@ -420,6 +538,10 @@ impl PluginHost {
         let Some(entry) = &manifest.page else {
             return refuse(tr!("它是扩展包，没有自己的页面"));
         };
+        let _one = self.opening.lock();
+        if self.held.lock().iter().any(|h| h == plugin) {
+            return refuse(tr!("正在换它的文件，过一会儿再打开"));
+        }
         for old in self.all() {
             self.end(server, &old.id, End::Closed);
         }
@@ -440,10 +562,15 @@ impl PluginHost {
             calls: Mutex::default(),
             requests: Arc::new(Semaphore::new(api::REQUESTS)),
             store: Mutex::default(),
+            written: Mutex::new((Instant::now(), 0)),
+            on_the_way: Mutex::default(),
+            taken: tokio::sync::Notify::new(),
             draft: Mutex::default(),
             bodies: Mutex::default(),
             toast: Mutex::default(),
             reveal: Mutex::default(),
+            show: Mutex::default(),
+            shows: Mutex::default(),
             fill: Mutex::default(),
             questions: AtomicU64::new(1),
             no_passphrase: AtomicBool::new(false),
@@ -453,6 +580,17 @@ impl PluginHost {
         self.views.lock().insert(view.id.clone(), view.clone());
         self.watch(server, &view);
         Ok(Opened { view, inbox })
+    }
+
+    /// Before a plugin's files and data are changed: its view goes, with what it was just writing
+    /// written, and it doesn't open again until the answer is dropped.
+    pub fn hold(&self, server: &Arc<Server>, plugin: &str) -> Held {
+        let _one = self.opening.lock();
+        self.held.lock().push(plugin.to_owned());
+        for v in self.all().iter().filter(|v| v.plugin == plugin) {
+            self.end(server, &v.id, End::Closed);
+        }
+        Held(server.clone(), plugin.to_owned())
     }
 
     pub fn get(&self, view: &str) -> Option<Arc<View>> {
@@ -495,6 +633,8 @@ impl PluginHost {
         };
         v.ended.store(true, Ordering::Release);
         *v.out.lock() = None;
+        v.taken.notify_waiters();
+        drop(v.store.lock().take()); // what it is writing now is written first
         for (_, c) in v.calls.lock().drain() {
             c.stop.abort();
         }
@@ -563,7 +703,7 @@ impl PluginHost {
                     (Some(n), _) if let Some(no) = n.missing(|x| api::allows(&p, x)) => {
                         api::denied(no)
                     }
-                    (_, Some(to)) if p.address(to).is_none() => api::no_address(),
+                    (_, Some((to, at))) if p.address(to).map(|a| a.0) != *at => api::no_address(),
                     _ => return true,
                 };
                 c.stop.abort();
@@ -584,6 +724,10 @@ impl PluginHost {
             return;
         }
         self.tell_context(server);
+    }
+
+    pub fn theme(&self) -> String {
+        self.context.lock().theme.clone()
     }
 
     /// The user did something themselves in the view of a scan: it is theirs, whoever started it.
@@ -660,6 +804,13 @@ impl PluginHost {
     /// Text a page posted. `view` is the one the shell got it from.
     pub fn receive(&self, server: &Arc<Server>, view: &str, text: &str) {
         let Some(v) = self.get(view) else { return };
+        // what it took: not one of the messages it is allowed, there is one for so many of ours
+        if text.starts_with("{\"got\":") && text.len() < MAX_MESSAGE {
+            if let Ok(Message { got: Some(n), .. }) = serde_json::from_str(text) {
+                v.took(&n);
+            }
+            return;
+        }
         let within = v.within_budget();
         if text.len() > MAX_MESSAGE {
             // (one far beyond is not even looked at)
@@ -713,7 +864,10 @@ impl PluginHost {
             lines.push_back(LogLine {
                 at: chrono::Utc::now().timestamp_millis(),
                 level: level.unwrap_or("info").to_owned(),
-                text: l.text.chars().take(2000).collect(),
+                text: sk_core::plugins::manifest::visible(&l.text)
+                    .chars()
+                    .take(2000)
+                    .collect(),
             });
         }
     }
@@ -735,7 +889,11 @@ impl PluginHost {
             return;
         }
         let need = api::needs(&call, &args);
-        let to = (call == "net.fetch").then(|| args["endpoint"].as_str().map(str::to_owned));
+        let to = args["endpoint"].as_str().filter(|_| call == "net.fetch");
+        let to = to.map(|to| {
+            let p = server.plugins.get(&v.plugin);
+            (to.to_owned(), p.and_then(|p| Some(p.address(to)?.0)))
+        });
         let (s, view) = (server.clone(), v.clone());
         let task = server.rt.spawn(async move {
             let done = api::call(&s, &view, id, &call, args).await;
@@ -748,7 +906,7 @@ impl PluginHost {
         let under = Under {
             stop: task.abort_handle(),
             need,
-            to: to.flatten(),
+            to,
         };
         calls.insert(id, under);
     }
@@ -764,6 +922,12 @@ impl PluginHost {
                     return;
                 };
                 if v.ended.load(Ordering::Acquire) {
+                    return;
+                }
+                let full = v.on_the_way.lock().full;
+                if full.is_some_and(|t| t.elapsed() > DEAF) {
+                    // it asks and asks, and takes nothing
+                    server.plugin_host.end(&server, &v.id, End::Flood);
                     return;
                 }
                 let since = *v.asked.lock();

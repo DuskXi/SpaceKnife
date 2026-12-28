@@ -5,8 +5,9 @@
 import { t } from "@/lib/i18n";
 import { onThemeChange, themeName } from "@/lib/theme";
 import { marksOf, unread, works } from "@/lib/plugins";
-import type { PluginAdvisory, PluginAskEvent, PluginInfo, PluginScanAsk, PluginViewEvent } from "@/protocol/generated";
+import type { PluginAdvisory, PluginAskEvent, PluginInfo, PluginScanAsk, PluginStageAsk, PluginViewEvent } from "@/protocol/generated";
 import { activate, call, dropPluginScan, openPluginScan, openSettingsTab, viewCall } from "@/state/actions";
+import { noteUser, showForPlugin, turnToPlugin } from "@/state/pluginShow";
 import { activeTab, focusedViewId, get, set, subscribe, toast } from "@/state/store";
 
 export interface OpenPlugin {
@@ -25,8 +26,9 @@ export interface OpenPlugin {
   advisories: PluginAdvisory[];
   /** a file it wants to save, asked about in the panel */
   save?: { request: number; name: string } | null;
-  /** a large scan it wants: asked about in a dialog, or in the panel until the user opens that */
-  scan?: { request: number; ask: PluginScanAsk; dialog: boolean } | null;
+  /** what it wants to do that the user is asked about first: a large scan, or things for the
+   *  Delete basket. In a dialog, or in the panel until the user opens that */
+  question?: { request: number; dialog: boolean; scan?: PluginScanAsk | null; stage?: PluginStageAsk | null } | null;
   /** it needs a key that is encrypted: the passphrase is asked for in the panel. A text: why the
    *  one typed didn't do */
   unlock?: boolean | string;
@@ -51,6 +53,7 @@ export function openPlugin(p: Pick<PluginInfo, "id" | "name" | "icon" | "source"
   if (!canShowPlugins()) return;
   const now = get().plugin;
   if (now?.id === p.id && now.phase !== "ended") return patch({ hidden: false });
+  turnToPlugin();
   // the shell closes the one that is open when it makes the next
   set({ plugin: { id: p.id, name: p.name, icon: p.icon, source: p.source.kind, view: "", phase: "opening", message: "", hidden: false, advisories: p.advisories } });
 }
@@ -90,7 +93,7 @@ export function closePlugin(hung = false): void {
   set({ plugin: null });
 }
 
-export const reopenPlugin = (): void => patch({ view: "", phase: "opening", message: "", save: null, scan: null, declined: false });
+export const reopenPlugin = (): void => patch({ view: "", phase: "opening", message: "", save: null, question: null, declined: false });
 export const hidePlugin = (hidden: boolean): void => patch({ hidden });
 
 /** How a view ended, for the panel; "" when it was closed. */
@@ -98,7 +101,7 @@ const ending = (how: string): string =>
   ({
     crashed: t("它出错停下了"),
     memory: t("它占用的内存超过 1 GB，已经停掉"),
-    flood: t("它一下子发来太多数据，已经停掉"),
+    flood: t("它收发的数据太多，已经停掉"),
     hung: t("已经停掉"),
     failed: t("它的界面打不开"),
     exposed: t("这台电脑上的网页组件没能挡住插件自己联网，所以没有打开它。更新系统或 SpaceKnife 以后再试"),
@@ -129,7 +132,7 @@ export function onPluginView(ev: PluginViewEvent): void {
     if (!p.view && ev.detail === "closed") return; // an earlier view of it, while the next is made
     const message = ending(ev.detail);
     if (!message) return set({ plugin: null });
-    patch({ view: "", phase: "ended", message, scan: null, save: null });
+    patch({ view: "", phase: "ended", message, question: null, save: null });
     if (p.hidden) toast(t("插件「{name}」：{message}", { name: p.name, message }));
   }
 }
@@ -144,6 +147,7 @@ let waiting: { plugin: string; command: string } | null = null;
 /** Runs a plugin's command (menus, the palette): opens its panel, then tells its page. */
 export async function runPluginCommand(id: string, command: string | null): Promise<void> {
   commanded = Date.now();
+  turnToPlugin();
   const now = get().plugin;
   if (now?.id === id && now.view && now.phase === "ready") {
     hidePlugin(false);
@@ -208,6 +212,11 @@ onThemeChange(() => void tellWhere());
  *  something. A scan that a plugin opened is theirs from the first thing they do in its tab: that
  *  it is on the screen is not enough, the plugin may have put it there. */
 export function userActs(e: Event): void {
+  if (noteUser(e)) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }
+  if (e.type !== "pointerdown" && e.type !== "wheel" && e.type !== "keydown") return;
   const at = e.target instanceof Element ? e.target : null;
   if (!e.isTrusted || !at?.closest(".app-main, .toolbar") || at.closest(".plugin-column")) return;
   const tab = activeTab();
@@ -220,7 +229,9 @@ export function userActs(e: Event): void {
 
 export async function onPluginAsk(ev: PluginAskEvent): Promise<void> {
   const p = get().plugin;
-  if (ev.what === "untab") return dropPluginScan(ev.scan_id); // also after its panel was closed
+  // both also after its panel was closed: a scan that runs has a tab
+  if (ev.what === "untab") return dropPluginScan(ev.scan_id);
+  if (ev.what === "tab") return openPluginScan(ev.scan_id, ev.name || ev.plugin, ev.front);
   if (!p || p.id !== ev.plugin) return;
   // what takes the user somewhere waits for them to be there: not over a question, not while typing
   // (the keyboard is with the plugin, or they just chose a command of its)
@@ -235,19 +246,20 @@ export async function onPluginAsk(ev: PluginAskEvent): Promise<void> {
       return openSettingsTab("plugins");
     case "unlock":
       return patch({ unlock: true });
-    case "scan": {
+    case "scan":
+    case "stage": {
       // a dialog, unless the user said no a moment ago, or is typing or being asked something
       // else: then the panel says it, and they open the dialog
       const typing = document.hasFocus() && !!document.activeElement?.matches("input, textarea");
-      const dialog = !ev.scan!.quiet && !p.hidden && !asking && !typing;
-      if (p.hidden) toast(t("插件「{name}」想扫描，打开它的面板看看", { name: p.name }));
-      return patch({ scan: { request: ev.request, ask: ev.scan!, dialog } });
+      const dialog = !(ev.scan ?? ev.stage)!.quiet && !p.hidden && !asking && !typing;
+      if (p.hidden) toast(t("插件「{name}」有事要问你，打开它的面板看看", { name: p.name }));
+      return patch({ question: { request: ev.request, dialog, scan: ev.scan, stage: ev.stage } });
     }
     case "gone":
-      if (p.scan?.request === ev.request) patch({ scan: null });
+      if (p.question?.request === ev.request) patch({ question: null });
       return;
-    case "tab":
-      return openPluginScan(ev.scan_id, p.name, ev.front);
+    case "show":
+      return showForPlugin(ev, p);
     case "save":
       // the first time at once: they asked the plugin for it. Once one was turned down the next is
       // asked about in the panel: behind a file dialog nothing of the window can be used, not even
@@ -270,14 +282,15 @@ export async function unlockKeys(passphrase: string | null): Promise<void> {
   }
 }
 
-export const lookAtScan = (): void => patch({ scan: { ...get().plugin!.scan!, dialog: true } });
-/** The user's answer to a scan that the open plugin wants. */
-export async function answerScan(allow: boolean, remember: boolean): Promise<void> {
+export const lookAtQuestion = (): void => patch({ question: { ...get().plugin!.question!, dialog: true } });
+/** The user's answer to what the open plugin wants to do; `remember`: of a scan, for good. */
+export async function answerPlugin(allow: boolean, remember = false): Promise<void> {
   const p = get().plugin;
-  if (!p?.scan) return;
-  patch({ scan: null });
-  if (!allow && !p.hidden) window.sk.plugins?.focus(true); // back to where they were
-  await call("plugin.answer", { view: p.view, request: p.scan.request, path: null, scan: { allow, remember } }).catch(() => undefined);
+  if (!p?.question) return;
+  patch({ question: null });
+  // back to where they were, unless a scan's tab comes up
+  if (!p.hidden && !(allow && p.question.scan)) window.sk.plugins?.focus(true);
+  await call("plugin.answer", { view: p.view, request: p.question.request, path: null, may: { allow, remember } }).catch(() => undefined);
 }
 
 /** Where the open plugin may write its file: the user chooses, or (`name` null) doesn't want to. */

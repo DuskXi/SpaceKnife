@@ -87,6 +87,8 @@ pub struct BasketItem {
     pub rev: u64,
     /// the plugin that put it there, by its id; "" for the user
     pub plugin: String,
+    /// the user chose it in a picture that this plugin had changed
+    pub during: String,
 }
 
 impl BasketItem {
@@ -124,8 +126,10 @@ impl BasketItem {
             tag: None,
             rev: self.rev as i64,
             plugin: self.plugin.clone(),
-            plugin_name: String::new(), // the server knows it
-            place: None,                // and this
+            plugin_name: String::new(), // the server knows it, and the facts
+            during_name: String::new(),
+            facts: None,
+            place: None, // the server knows this too
         }
     }
 }
@@ -756,6 +760,54 @@ impl Basket {
         self.add_for(nodes, scan_id, ids, members, "")
     }
 
+    /// These were chosen in a picture that a plugin had changed.
+    pub fn chosen_during(&self, ids: &[String], plugin: &str) {
+        let mut g = self.inner.lock();
+        for e in g.entries.iter_mut().filter(|e| ids.contains(&e.item.id)) {
+            e.item.during = plugin.to_owned();
+        }
+    }
+
+    /// The plugins whose pictures items were chosen in, by the item's id.
+    pub fn during(&self) -> HashMap<String, String> {
+        let g = self.inner.lock();
+        let some = g.entries.iter().filter(|e| !e.item.during.is_empty());
+        some.map(|e| (e.item.id.clone(), e.item.during.clone()))
+            .collect()
+    }
+
+    /// How many items a plugin has here, and how much space they take.
+    pub fn of_plugin(&self, plugin: &str) -> (i64, i64) {
+        let g = self.inner.lock();
+        let own = g.entries.iter().filter(|e| e.item.plugin == plugin);
+        own.fold((0, 0), |a, e| (a.0 + 1, a.1 + e.item.alloc))
+    }
+
+    /// What would come of [`Basket::add_for`], one item after the other: why it is refused; None:
+    /// it would be in the basket (or is).
+    pub fn refuses(&self, nodes: &Nodes, ids: &[i64], plugin: &str) -> Vec<Option<String>> {
+        let mut g = self.inner.lock();
+        g.plugin = plugin.to_owned();
+        let one = |g: &mut Inner, node: i64| {
+            if let Some(bad) = g.check_node(nodes, node) {
+                return Some(bad.to_string());
+            }
+            if let Some(reason) = protected_reason(&Inner::node_path(nodes, node).0) {
+                return Some(reason);
+            }
+            let key = g.node_key(nodes, node as NodeId);
+            match g.covering(&key) {
+                Some(_) => None,
+                None => g.not_for_a_plugin(&key),
+            }
+        };
+        let out = ids.iter().map(|&n| one(&mut g, n)).collect();
+        g.plugin.clear();
+        g.shared.clear();
+        g.twins.clear();
+        out
+    }
+
     /// As [`Basket::add`], for a plugin (its id): what is new is marked as its. What the user had
     /// there already stays the user's.
     pub fn add_for(
@@ -1317,6 +1369,7 @@ impl Inner {
             member_keys: Vec::new(),
             rev: 0,
             plugin: self.plugin.clone(),
+            during: String::new(),
         };
         let mut entry = Entry::new(item, key);
         entry.measure = measure(nodes, &[id], false);
@@ -1513,6 +1566,7 @@ impl Inner {
                     member_keys: Vec::new(),
                     rev: 0,
                     plugin: self.plugin.clone(),
+                    during: String::new(),
                 };
                 self.groups.insert(folder_key.clone(), item.id.clone());
                 self.entries.push(Entry::new(item, folder_key.clone()));

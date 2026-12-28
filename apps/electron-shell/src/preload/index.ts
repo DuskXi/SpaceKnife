@@ -10,7 +10,7 @@ const VERSION_ARG = "--sk-app-version=";
 const appVersion = process.argv.find((arg) => arg.startsWith(VERSION_ARG))?.slice(VERSION_ARG.length);
 
 /** Calls with an answer (ipcMain.handle). */
-const INVOKE = new Set(["sk:backend", "sk:isMaximized", "sk:openPath", "sk:installUpdate", "sk:openFolders", "sk:openFile", "sk:saveFile", "sk:openSnapshot", "sk:pluginOpen"]);
+const INVOKE = new Set(["sk:backend", "sk:isMaximized", "sk:openPath", "sk:installUpdate", "sk:openFolders", "sk:openFile", "sk:saveFile", "sk:openSnapshot", "sk:pluginOpen", "sk:pluginInFront"]);
 /** Calls without one (ipcMain.on). */
 const SEND = new Set(["sk:win", "sk:showItemInFolder", "sk:copyText", "sk:setLanguage", "sk:setTheme", "sk:openTerminal", "sk:openFullDiskAccess", "sk:openExternal", "sk:pluginPrepare", "sk:pluginClose", "sk:pluginPlace", "sk:pluginFocus"]);
 /** What main tells the page. */

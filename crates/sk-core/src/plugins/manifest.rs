@@ -39,6 +39,8 @@ pub enum Permission {
     ScanStart,
     /// list and open saved snapshots
     SnapshotsRead,
+    /// change the picture the user looks at: a few fixed things, never a click
+    ViewControl,
     /// put items into the Delete basket, see it (never empty or execute it)
     BasketStage,
     /// send requests through the program, only to the addresses listed
@@ -48,10 +50,11 @@ pub enum Permission {
 }
 
 impl Permission {
-    pub const ALL: [Permission; 6] = [
+    pub const ALL: [Permission; 7] = [
         Permission::ScanRead,
         Permission::ScanStart,
         Permission::SnapshotsRead,
+        Permission::ViewControl,
         Permission::BasketStage,
         Permission::Net,
         Permission::FilesSave,
@@ -62,6 +65,7 @@ impl Permission {
             Permission::ScanRead => "scan.read",
             Permission::ScanStart => "scan.start",
             Permission::SnapshotsRead => "snapshots.read",
+            Permission::ViewControl => "view.control",
             Permission::BasketStage => "basket.stage",
             Permission::Net => "net",
             Permission::FilesSave => "files.save",
@@ -78,6 +82,7 @@ impl Permission {
             Permission::ScanRead => "读扫描结果",
             Permission::ScanStart => "发起扫描",
             Permission::SnapshotsRead => "读以前的扫描",
+            Permission::ViewControl => "切换你在看的视图",
             Permission::BasketStage => "放进删除篮",
             Permission::Net => "联网",
             Permission::FilesSave => "保存文件",
@@ -93,7 +98,7 @@ impl Permission {
             Permission::ScanStart => Some(t("这台电脑有哪些盘、扫描的是哪些文件夹")),
             Permission::SnapshotsRead => Some(t("以前保存的扫描里的文件名、路径、大小和时间")),
             Permission::BasketStage => Some(t("删除篮里有哪些文件")),
-            Permission::Net | Permission::FilesSave => None,
+            Permission::ViewControl | Permission::Net | Permission::FilesSave => None,
         }
     }
 }
@@ -1077,6 +1082,10 @@ fn build(raw: RawManifest, files: &Files, c: &mut Checker) -> Manifest {
         c.i18n(&at, &p.i18n, &["why"]);
         let why = c.text(&format!("{at} why"), &p.why, &p.i18n, "why", 200, true);
         permissions.push(Asked { permission, why });
+    }
+    let asks = |p: Permission| permissions.iter().any(|a| a.permission == p);
+    if asks(Permission::ViewControl) && !asks(Permission::ScanRead) {
+        c.add(tr!("要 view.control 的，也要声明 scan.read"));
     }
     permissions.sort_by_key(|a| a.permission);
 

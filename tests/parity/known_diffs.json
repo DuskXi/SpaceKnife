@@ -124,6 +124,14 @@
     {
       "path": "**/skipped",
       "why": "0.3.8 by design (docs/places.md): the folders below a node that the scan did not go into, none here. A new field of TreeSummaryResult."
+    },
+    {
+      "path": "**/items/*/facts",
+      "why": "0.3.8 by design (docs/plugins.md, section 5.4): what SpaceKnife itself found out about an item that a plugin put there, or that its rules say to keep. A new field of BasketItem."
+    },
+    {
+      "path": "**/items/*/during_name",
+      "why": "0.3.8 by design (docs/plugins.md, section 5.2): the plugin that had changed the picture in which the user chose an item, \"\" for none. A new field of BasketItem."
     }
   ]
 }

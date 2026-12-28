@@ -1,0 +1,171 @@
+// @vitest-environment happy-dom
+// A plugin changes the picture (state/pluginShow.ts): only when the user isn't using it, and
+// everything goes back.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { PluginShow, PluginShown } from "@/protocol/generated";
+
+const { did } = vi.hoisted(() => ({ did: { calls: [] as unknown[][], answers: [] as PluginShown[] } }));
+vi.mock("@/visual/registry", () => ({ registeredLayouts: () => ["drawlist.v1", "flame.v1"] }));
+vi.mock("@/visual/hosts", () => ({ hosts: new Map([["v1", { boundsCss: (row: number) => ({ x: 0, y: 0, w: row === 1 ? 1 : 50, h: 50 }) }]]) }));
+vi.mock("@/state/actions", async () => {
+  const { get, patchView, set } = await import("./store");
+  const state = (id: string, p: object) => patchView(id, { state: { ...get().views[id]!.state, ...p } as never });
+  return {
+    call: vi.fn(async (m: string, p: { shown: PluginShown }) => void (m === "plugin.answer" && did.answers.push(p.shown))),
+    carried: (s: { visual: string; detail: number; color_mode: string }) => ({ visual: s.visual, detail: s.detail, color_mode: s.color_mode }),
+    setViewSettings: vi.fn(async (id: string, p: { visual?: string; detail?: number; color_mode?: string }) => (did.calls.push(["set", p]), state(id, p))),
+    viewCall: vi.fn(async (id: string, m: string, p: { key?: number } = {}) => {
+      did.calls.push([m, p.key]);
+      if (m === "view.zoom") state(id, { zoom_node: p.key });
+      if (m === "view.home") state(id, { zoom_node: 0 });
+      if (m === "view.select" || m === "view.reveal") state(id, { selected: p.key ?? null });
+    }),
+    editFilter: vi.fn(async (id: string, text: string) => {
+      did.calls.push(["filter", text]);
+      const bad = text === "((" ? [{ severity: "error" }] : [];
+      patchView(id, { filterText: text, filterBy: undefined, parse: { diagnostics: bad } as never, filter: { text, active: !!text } as never });
+    }),
+    activate: vi.fn((id: string) => set({ active: id })),
+    closeTab: vi.fn(async (id: string) => set((s) => ({ tabs: s.tabs.filter((x) => x.id !== id) }))),
+    openPluginScan: vi.fn(async (scan: string) => set((s) => ({ tabs: [...s.tabs, { id: `t-${scan}`, kind: "scan" as const, scanId: scan, viewIds: ["v2"], focusedPane: 0, title: scan, plugin: "A" }] }))),
+  };
+});
+
+import { dismissMoved, noteUser, putBack, showForPlugin, turnToPlugin } from "./pluginShow";
+import { get, set, type ViewData } from "./store";
+
+let front = true;
+let clock = 1_000_000;
+const focus = vi.spyOn(document, "hasFocus");
+const view = (scan: string): ViewData =>
+  ({
+    state: { scan_id: scan, visual: "treemap", detail: 5, color_mode: "class", zoom_node: 0, selected: 9 },
+    info: { generation: 3, seq: 1 },
+    frame: { info: { seq: 1 }, rowOf: (n: number) => (n > 100 ? -1 : n) },
+    filter: null,
+    parse: null,
+    filterText: "",
+    filterSyntax: "skf",
+    hoverKey: null,
+  }) as never;
+const show = async (q: Partial<PluginShow>, p: { hidden?: boolean } = {}): Promise<PluginShown> => {
+  const all: PluginShow = { back: false, scan_id: "s1", node: null, zoom: false, generation: 3, marks: [], visual: null, depth: null, colors: null, filter: null, point_at: "", note: "", ...q };
+  const ev = { view: "p", plugin: "a", request: 1, what: "show" as const, name: "", path: "", scan_id: "", scan: null, stage: null, front: false, show: all };
+  await showForPlugin(ev, { name: "A", view: "p", hidden: p.hidden ?? false });
+  return did.answers.at(-1)!;
+};
+const act = (type: string, at = ".picture") => noteUser({ type, isTrusted: true, target: document.querySelector(at) } as unknown as Event);
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: (clock += 1_000_000) });
+  Object.assign(did, { calls: [], answers: [] });
+  front = true;
+  focus.mockReturnValue(false);
+  vi.stubGlobal("window", Object.assign(window, { sk: { plugins: { inFront: async () => front } } }));
+  document.body.innerHTML = '<div class="toolbar"><i data-point="filter"></i><i data-point="basket"></i></div><div class="app-main"><div class="plugin-moved"><b></b></div><div class="picture"></div><div class="plugin-column"><p></p></div></div>';
+  for (const e of document.querySelectorAll("[data-point]")) e.getBoundingClientRect = () => ({ width: 10, height: 10, left: 0, top: 0 }) as DOMRect;
+  const tab = (id: string, scanId?: string) => ({ id, kind: scanId ? ("scan" as const) : ("start" as const), scanId, viewIds: scanId ? ["v1"] : [], focusedPane: 0, title: id });
+  set({ tabs: [tab("t0"), tab("t1", "s1")], active: "t0", views: { v1: view("s1"), v2: view("s2") }, moved: null, pointing: null, menu: null, paletteOpen: false, visuals: [{ id: "treemap", layout: "drawlist.v1", modes: [], available: true }, { id: "flame", layout: "flame.v1", modes: [], available: true }] as never });
+  turnToPlugin();
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("a plugin changes the picture", () => {
+  it("does what is asked, says what not, and puts it all back", async () => {
+    const r = await show({ node: 4, zoom: true, visual: "flame", depth: 7, colors: "time", filter: "*.mp4", note: "看这里", marks: [{ path: "/a", node: 5 }, { path: "/b", node: 1 }, { path: "/c", node: 500 }] });
+    expect(r.done).toEqual(["tab", "visual", "depth", "colors", "filter", "place", "highlight", "note"]);
+    expect(r.not_done).toEqual([{ what: "/b", why: "small" }, { what: "/c", why: "small" }]);
+    expect(r).toMatchObject({ visual: "flame", depth: 7, colors: "time" });
+    const v = () => get().views.v1!;
+    expect(v()).toMatchObject({ by: { name: "A" }, filterBy: { name: "A" }, marks: { generation: 3, nodes: [5] } });
+    expect(get().moved).toMatchObject({ shown: true, note: "看这里", tabs: ["t1"] });
+    // the line is closed: the way back is still to how it was before all of it
+    dismissMoved();
+    await show({ depth: 2 });
+    expect(get().moved!.shown).toBe(true);
+    did.calls.length = 0;
+    expect(await putBack()).toBe(true);
+    expect(v().state).toMatchObject({ visual: "treemap", detail: 5, color_mode: "class", zoom_node: 0, selected: 9 });
+    expect(v()).toMatchObject({ filterText: "", filterBy: undefined, by: undefined, marks: undefined });
+    expect([get().active, get().moved]).toEqual(["t0", null]);
+    expect(await show({ back: true })).toMatchObject({ done: [], not_done: [{ what: "back", why: "nothing" }] });
+  });
+
+  it("opens a tab for a scan without one, and closes it again unless the user used it", async () => {
+    expect((await show({ scan_id: "s2" })).done).toEqual(["tab"]);
+    expect(get().active).toBe("t-s2");
+    await putBack();
+    expect(get().tabs.map((x) => x.id)).toEqual(["t0", "t1"]);
+    await show({ scan_id: "s2" });
+    set((s) => ({ tabs: s.tabs.map((x) => (x.id === "t-s2" ? { ...x, mine: true } : x)) }));
+    await putBack();
+    expect(get().tabs).toHaveLength(3);
+  });
+
+  it("leaves the picture to the user", async () => {
+    const why = async (q: Partial<PluginShow> = { depth: 3 }, p = {}) => (await show(q, p)).not_now;
+    expect(await why({ depth: 3 }, { hidden: true })).toBe("hidden");
+    front = false;
+    expect(await why()).toBe("background");
+    front = true;
+    // on the way to a click
+    act("pointermove");
+    expect(await why()).toBe("dragging");
+    vi.advanceTimersByTime(1600);
+    // a click: from now on not, however long ago, until they are back in the plugin
+    act("pointerdown");
+    act("pointerup");
+    vi.advanceTimersByTime(60_000);
+    focus.mockReturnValue(true);
+    expect(await why()).toBe("theirs");
+    act("pointermove", ".plugin-column p");
+    expect(await why()).toBe("theirs");
+    focus.mockReturnValue(false);
+    expect(await why()).toBe("");
+    set({ paletteOpen: true });
+    expect(await why()).toBe("asking");
+    expect(did.calls.filter((c) => c[0] === "set")).toHaveLength(1);
+  });
+
+  it("holds off a click that was meant for what was there before", async () => {
+    expect(act("click")).toBe(false);
+    await show({ depth: 3 });
+    expect(act("click")).toBe(true);
+    expect(act("keydown")).toBe(true);
+    expect(act("click", ".plugin-moved b")).toBe(false); // the way back works at once
+    vi.advanceTimersByTime(600);
+    expect(act("click")).toBe(false);
+  });
+
+  it("goes back to what the user made of it, not further", async () => {
+    await show({ depth: 3 });
+    vi.advanceTimersByTime(600);
+    act("wheel");
+    get().views.v1!.state.detail = 9; // theirs
+    vi.advanceTimersByTime(2000);
+    await show({ depth: 1 });
+    await putBack();
+    expect(get().views.v1!.state.detail).toBe(9);
+  });
+
+  it("points at a part of the window, and not at one that isn't there", async () => {
+    expect(await show({ scan_id: "", point_at: "filter", note: "在这里过滤" })).toMatchObject({ done: ["point_at", "note"] });
+    expect(get().pointing).toMatchObject({ at: "filter", note: "在这里过滤", by: { name: "A" } });
+    expect(get().moved!.shown).toBe(false); // said once
+    act("pointerdown");
+    expect(get().pointing).toBeNull();
+    vi.advanceTimersByTime(2000);
+    act("pointerup");
+    expect((await show({ scan_id: "", point_at: "details" })).not_done).toEqual([{ what: "point_at", why: "not_there" }]);
+  });
+
+  it("takes a filter that can't be read away again", async () => {
+    expect(await show({ filter: "((" })).toMatchObject({ not_done: [{ what: "filter", why: "" }] });
+    expect(get().views.v1).toMatchObject({ filterText: "", filterBy: undefined });
+  });
+});

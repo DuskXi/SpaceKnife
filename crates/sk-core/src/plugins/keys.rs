@@ -49,7 +49,8 @@ impl Plugins {
         }
         let kept = p.record.secrets.get(secret);
         let there = kept.and_then(|b| Kept::parse(&b.kept));
-        match there.is_some_and(|k| self.vault.has(k, &name_of(&p.id, secret))) {
+        let there = kept.zip(there);
+        match there.is_some_and(|(b, k)| self.vault.has(k, &name_of(&p.id, secret, b))) {
             true => state,
             false => KeyState::Gone,
         }
@@ -58,10 +59,10 @@ impl Plugins {
     /// The key itself, for a request to the address it is for.
     pub fn key(&self, p: &Installed, secret: &str) -> Result<Option<String>, Fail> {
         let kept = p.record.secrets.get(secret);
-        let Some(kept) = kept.and_then(|b| Kept::parse(&b.kept)) else {
+        let Some((b, kept)) = kept.and_then(|b| Some((b, Kept::parse(&b.kept)?))) else {
             return Ok(None);
         };
-        self.vault.get(kept, &name_of(&p.id, secret))
+        self.vault.get(kept, &name_of(&p.id, secret, b))
     }
 
     pub fn key_places(&self) -> KeyPlaces {
@@ -76,17 +77,52 @@ impl Plugins {
         }
     }
 
-    /// Saves a key where the user wants the keys; where it was kept in the answer.
-    pub(super) fn save_key(&self, id: &str, secret: &str, value: &str) -> Result<Kept, Error> {
+    /// Saves a key where the user wants the keys, under what it is `of`; where that was in the
+    /// answer.
+    pub(super) fn save_key(&self, name: &str, value: &str) -> Result<Kept, Error> {
         let place = self.key_places().place;
-        let name = name_of(id, secret);
-        self.vault.set(place, &name, value).map_err(fail)?;
+        self.vault.set(place, name, value).map_err(fail)?;
         for other in Kept::ALL.into_iter().filter(|k| *k != place) {
-            if let Err(e) = self.vault.forget_in(other, &name) {
-                tracing::warn!("a key of {id} is still in {}: {e}", other.as_str());
+            if let Err(e) = self.vault.forget_in(other, name) {
+                tracing::warn!("the key {name} is still in {}: {e}", other.as_str());
             }
         }
         Ok(place)
+    }
+
+    /// The user says that a key may go to the address its endpoint has now: from then on it is kept
+    /// for that one.
+    pub fn confirm_secret(&self, id: &str, secret: &str) -> Result<(), Error> {
+        let Some(p) = self.get(id) else {
+            return super::not_installed(id);
+        };
+        let now = p.manifest.as_ref().and_then(|m| {
+            let s = m.secret(secret)?;
+            Some((p.address_there(&s.endpoint)?.0.url(), s.how()))
+        });
+        let was = p.record.secrets.get(secret);
+        let (Some(was), Some((to, how))) = (was, now) else {
+            return error("refused", tr!("清单里没有这一项"));
+        };
+        let Some(value) = self.key(&p, secret).map_err(fail)? else {
+            return error("refused", tr!("密钥已经不在了，要重新填"));
+        };
+        let of = |kept: String| super::registry::Bound {
+            to: to.clone(),
+            how: how.clone(),
+            kept,
+        };
+        let name = name_of(id, secret, &of(String::new()));
+        let kept = self.save_key(&name, &value)?;
+        let of = of(kept.as_str().to_owned());
+        self.fill(id, |_, r| {
+            r.secrets.insert(secret.to_owned(), of.clone()).is_some()
+        })?;
+        let old = name_of(id, secret, was);
+        if old != name {
+            self.vault.forget(&old);
+        }
+        Ok(())
     }
 
     /// The passphrase, typed by the user: right, and the keys can be had until the program ends.
@@ -144,7 +180,7 @@ impl Plugins {
                         let Some(from) = Kept::parse(&b.kept).filter(|k| *k != to) else {
                             continue;
                         };
-                        let name = name_of(id, secret);
+                        let name = name_of(id, secret, b);
                         let value = self.vault.get(from, &name);
                         let put = value.and_then(|v| match v {
                             None => Ok(false), // gone already: it stays "to be typed again"

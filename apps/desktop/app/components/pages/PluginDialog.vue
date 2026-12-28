@@ -77,6 +77,7 @@ const install = () => emit("install", { permissions: { ...allowed }, addresses: 
         <template v-else>
           <div v-if="update || changes.length" class="plugin-changes">
             <h4>{{ t("和装着的 {version} 有什么不同", { version: preview.replaces!.version }) }}</h4>
+            <p v-if="p.permissions.some((x) => x.name === 'basket.stage') && !p.ask_basket" class="warn-text small">{{ t("你关掉了「往删除篮里放东西之前先问我」，更新以后照旧。") }}</p>
             <p v-if="changes.some((c) => c.more)" class="plugin-notice"><strong>{{ t("这一版要的比原来多，或者改了发到哪里：不同意就留在原来的版本。") }}</strong></p>
             <ul v-if="changes.length">
               <li v-for="(c, i) in changes" :key="i" :class="{ more: c.more }">{{ c.text }}</li>

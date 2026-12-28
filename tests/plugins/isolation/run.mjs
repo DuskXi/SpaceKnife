@@ -594,7 +594,8 @@ async function sdk(app, work) {
   const theme = got.context?.theme;
   same("context", { language: "zh-CN", theme, dressed: true, app: true });
   same("has", [1, true, false, true, "undefined"]);
-  same("tools", ["scan_status", "list_scans", "describe", "list_children", "find", "cleanup_candidates", "compare_folders", "stage_for_deletion", "deletion_basket"]);
+  same("tools", ["scan_status", "list_scans", "describe", "list_children", "find", "cleanup_candidates", "compare_folders", "stage_for_deletion", "deletion_basket", "unstage_own"]);
+  same("much", 45 * 900_000);
   same("tool", 0);
   same("denied", "出错 PERMISSION_DENIED: the user has not allowed scan.start");
   same("store", [{ n: 1 }, true, ["a"]]);

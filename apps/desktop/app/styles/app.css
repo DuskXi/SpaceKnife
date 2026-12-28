@@ -815,13 +815,32 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .plugin-panel-told .plugin-advisory-texts { max-height: 140px; }
 .plugin-unlock { flex-direction: column; align-items: stretch; }
 .plugin-unlock .set-text-input { flex: 1; min-width: 0; }
-.modal.plugin-scan { width: 480px; max-width: calc(100vw - 40px); outline: none; }
-.plugin-scan h3 { display: flex; align-items: flex-start; gap: 6px; overflow-wrap: anywhere; }
-.plugin-scan h3 .icon { flex: none; margin-top: 2px; }
-.plugin-scan p { margin: 8px 0 0; }
-.plugin-scan .export-check { margin-top: 12px; }
-.plugin-scan-places { display: flex; flex-direction: column; gap: 8px; max-height: 40vh; margin: 0; padding: 0; overflow: auto; list-style: none; }
-.plugin-scan-places li { display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.plugin-moved { display: flex; align-items: center; gap: 8px; flex: none; min-height: 32px; padding: 4px 12px; border-bottom: 1px solid var(--sk-color-border-subtle); background: var(--sk-color-bg-subtle, var(--sk-color-bg-overlay)); font-size: 12px; overflow-wrap: anywhere; }
+.plugin-moved > .icon { flex: none; }
+.plugin-ring { position: fixed; z-index: 60; border: 2px dashed var(--sk-color-text-primary); border-radius: var(--sk-radius-md); pointer-events: none; }
+.plugin-bubble { position: fixed; z-index: 60; padding: 8px 12px; border: 1px solid var(--sk-color-border-subtle); border-radius: var(--sk-radius-md); background: var(--sk-color-bg-overlay); box-shadow: var(--sk-shadow-popover); font-size: 12px; overflow-wrap: anywhere; pointer-events: none; }
+.filter-by { position: absolute; right: 28px; top: 50%; z-index: 2; display: flex; align-items: center; gap: 4px; max-width: 55%; padding: 2px 6px; overflow: hidden; border-radius: var(--sk-radius-sm); transform: translateY(-50%); background: var(--sk-color-bg-field); color: var(--sk-color-status-warning); font-size: 11px; white-space: nowrap; }
+.filter-by .icon { flex: none; }
+.modal.plugin-question { display: flex; flex-direction: column; width: 520px; max-width: calc(100vw - 40px); max-height: calc(100vh - 40px); outline: none; }
+/* the text scrolls, the buttons stay: whatever a path is called, there is a way to say no */
+.plugin-question-body { flex: 1 1 auto; min-height: 0; overflow: auto; }
+.plugin-question h3 { flex: none; max-height: 6em; overflow: auto; }
+.plugin-question .modal-buttons { flex: none; }
+.plugin-question-group { margin-top: 10px; }
+.plugin-question-group summary { cursor: pointer; }
+.plugin-question-group ul { margin-top: 8px; padding-left: 14px; }
+.plugin-question h3 { display: flex; align-items: flex-start; gap: 6px; overflow-wrap: anywhere; }
+.plugin-question h3 .icon { flex: none; margin-top: 2px; }
+.plugin-question p { margin: 8px 0 0; }
+.plugin-question .export-check { margin-top: 12px; }
+.plugin-question-list { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.plugin-question-list li { display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.plugin-question-item { display: flex; justify-content: space-between; gap: 12px; }
+.plugin-question-item > :last-child { flex: none; }
+.modal .bk-warn { justify-content: flex-start; }
+.bk-asked { max-height: 30vh; margin-top: 8px; overflow: auto; }
+.item-facts { display: flex; flex-direction: column; gap: 2px; font-size: 12px; overflow-wrap: anywhere; }
+.bk-facts { margin: 4px 0 0 28px; }
 .tab-plugin { flex: none; opacity: 0.7; }
 .tab .tab-place, .crumbs .tab-place { color: var(--place); }
 .plugin-addresses { display: flex; flex-direction: column; gap: 6px; margin: 0 0 0 22px; padding: 0; border: 0; min-width: 0; }

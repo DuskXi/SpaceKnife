@@ -241,6 +241,7 @@ function enable(p: PluginInfo, enabled: boolean): void {
 }
 
 const allow = (p: PluginInfo, permission: string, allowed: boolean) => void change(() => call("plugin.permission", { id: p.id, permission, allowed }));
+const askBasket = (p: PluginInfo, ask: boolean) => void change(() => call("plugin.ask_basket", { id: p.id, ask }));
 const hideHome = (p: PluginInfo, hide_home: boolean) => void change(() => call("plugin.hide_home", { id: p.id, hide_home }));
 const uninstall = (p: { id: string }, keep_data: boolean) => void change(() => call("plugin.uninstall", { id: p.id, keep_data }));
 
@@ -337,6 +338,10 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
           <label v-if="seesPaths(p)" class="plugin-permission">
             <input type="checkbox" :checked="p.hide_home" :disabled="busy" @change="hideHome(p, !p.hide_home)" />
             <span>{{ t("把路径里的用户文件夹换成 ~ 再给它") }}</span>
+          </label>
+          <label v-if="p.permissions.some((x) => x.name === 'basket.stage')" class="plugin-permission">
+            <input type="checkbox" :checked="p.ask_basket" :disabled="busy" @change="askBasket(p, !p.ask_basket)" />
+            <span>{{ t("往删除篮里放东西之前先问我") }}</span>
           </label>
           <PluginFields v-if="p.code && p.state === 'good'" :key="p.version" :plugin="p" :busy="busy" :wanted="wanted?.plugin === p.id ? wanted.field : ''" :keys="list?.keys" @list="list = $event" />
           <p class="muted small plugin-facts">

@@ -16,9 +16,7 @@ struct Bench {
 
 /// The key "key" of a plugin, in the file an isolated home has.
 fn key_of(p: &Plugins, id: &str) -> Option<String> {
-    p.vault
-        .get(vault::Kept::File, &format!("{id}/key"))
-        .unwrap()
+    p.vault.in_the_file(&format!("{id}/key#"))
 }
 
 /// Without keys, as the program is now.

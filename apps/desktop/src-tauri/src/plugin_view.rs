@@ -256,6 +256,21 @@ pub fn plugin_focus(window: WebviewWindow, plugin: bool) {
     }
 }
 
+/// Whether the window is the one the user works in, with the keyboard in whichever of its web views.
+/// (Tauri's `is_focused` asks for the window's own on Windows, where a web view's child has it.)
+#[tauri::command]
+pub fn plugin_in_front(window: WebviewWindow) -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+        // SAFETY: no arguments; it only answers which window that is
+        let front = unsafe { GetForegroundWindow() };
+        window.hwnd().is_ok_and(|w| w.0 as isize == front as isize)
+    }
+    #[cfg(not(windows))]
+    window.is_focused().unwrap_or(false)
+}
+
 /// A click into the open view (tests, probe.rs).
 #[cfg(feature = "probe")]
 pub fn click() {

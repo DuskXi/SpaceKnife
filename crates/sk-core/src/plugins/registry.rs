@@ -98,6 +98,9 @@ pub struct Record {
     /// paths are given to it with the user's folder as `~`
     #[serde(default = "yes")]
     pub hide_home: bool,
+    /// the program asks the user before it puts something into the Delete basket
+    #[serde(default = "yes")]
+    pub ask_basket: bool,
     /// the author's addresses the user ticked, by the endpoint's id; one that isn't here is not used
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub addresses: BTreeMap<String, bool>,
@@ -315,6 +318,7 @@ mod tests {
             enabled: true,
             permissions: BTreeMap::from([("net".into(), false)]),
             hide_home: true,
+            ask_basket: true,
             installed_at: 1,
             enabled_at: 2,
             endpoints: BTreeMap::new(),

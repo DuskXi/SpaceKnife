@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "4960c1a27e7b8c03";
+export const SCHEMA_HASH = "dcca9899b4ffae39";
 
 export interface AgeCond {
   end: number;
@@ -37,6 +37,8 @@ export interface AttrSet {
 }
 
 export interface BasketAddParams {
+  /** The plugin (its id) that had changed the picture the user chose them in; "" for none */
+  during?: string;
   /**
    * The numbering `nodes` (or `key`) were read in: the `generation` of the FrameInfo,
    * ViewResults or TreeSummaryResult they came from. Ids of another numbering are refused
@@ -88,6 +90,13 @@ export interface BasketItem {
   /** Bytes freed by deleting it (cloud placeholders, partial hard links: 0) */
   alloc: number;
   dirs: number;
+  /** The user chose it in a picture that this plugin had changed: its name; "" for none */
+  during_name: string;
+  /**
+   * What SpaceKnife itself found out about it: of what a plugin put there, and of what its rules
+   * say to keep
+   */
+  facts: ItemFacts | null;
   files: number;
   id: string;
   kind: "file" | "dir" | "link" | "other" | "group";
@@ -856,6 +865,44 @@ export interface IoStatusList {
   disks: IoStatus[];
 }
 
+export interface ItemClass {
+  bytes: number;
+  class_id: string;
+  files: number;
+}
+
+/**
+ * What SpaceKnife itself knows of a file or folder, for the user who decides about it. Nothing in
+ * it is a plugin's word (docs/plugins.md, section 5.4).
+ */
+export interface ItemFacts {
+  /**
+   * When this was seen on the disk, Unix seconds: the scan's time, or later when it was looked
+   * at again (0: unknown)
+   */
+  as_of: number;
+  /** Allocated bytes by file class, the largest first */
+  classes: ItemClass[];
+  files: number;
+  /** What the rules know it as; None: SpaceKnife doesn't know what it is */
+  known: ItemKnown | null;
+  /** Newest modification in it, Unix seconds (0: unknown) */
+  latest_mtime: number;
+  /** Much of it is documents, photos or videos */
+  personal: boolean;
+}
+
+export interface ItemKnown {
+  /** It goes by the name alone, and what is in it is not what such a folder has */
+  doubtful: boolean;
+  /** The folder the rule is about, when the item is inside it */
+  inside: string;
+  /** The rule says not to delete it */
+  keep: boolean;
+  reason: string;
+  title: string;
+}
+
 export interface Limits {
   hello_timeout_s: number;
   max_inbound_message_bytes: number;
@@ -1310,12 +1357,20 @@ export interface PluginAdvisory {
 }
 
 export interface PluginAnswerParams {
+  /** To a question about a scan or the Delete basket */
+  may?: PluginMay | null;
   /** Where the user wants the file; None: nowhere */
   path?: string | null;
   request: number;
-  /** To a question about a scan */
-  scan?: PluginScanAnswer | null;
+  /** To a change of the picture; with the view that is on the screen after it */
+  shown?: PluginShown | null;
   view: string;
+  view_id?: string | null;
+}
+
+export interface PluginAskBasketParams {
+  ask: boolean;
+  id: string;
 }
 
 /**
@@ -1330,8 +1385,10 @@ export interface PluginAskEvent {
   request: number;
   scan: PluginScanAsk | null;
   scan_id: string;
+  show: PluginShow | null;
+  stage: PluginStageAsk | null;
   view: string;
-  what: "reveal" | "save" | "toast" | "fill" | "unlock" | "scan" | "gone" | "tab" | "untab";
+  what: "reveal" | "save" | "toast" | "fill" | "unlock" | "scan" | "stage" | "show" | "gone" | "tab" | "untab";
 }
 
 /** What comes from SpaceKnife itself, signed. */
@@ -1455,6 +1512,8 @@ export interface PluginIdParams {
 export interface PluginInfo {
   /** What the user is told of it: information and advice. It works all the same */
   advisories: PluginAdvisory[];
+  /** The user is asked before it puts something into the Delete basket */
+  ask_basket: boolean;
   author: string;
   bytes: number;
   /** `state` changed: which files, as far as that is known */
@@ -1591,6 +1650,23 @@ export interface PluginLogLine {
   text: string;
 }
 
+export interface PluginMark {
+  node: number;
+  path: string;
+}
+
+/** Whether the plugin may do what it asked for. */
+export interface PluginMay {
+  allow: boolean;
+  /** Of a scan: this plugin needn't ask about these places again while the program runs */
+  remember?: boolean;
+}
+
+export interface PluginNotShown {
+  what: string;
+  why: string;
+}
+
 /** A line of what the program says about a plugin (docs/plugins.md, section 9). */
 export interface PluginNotice {
   kind: "see" | "send" | "do" | "content" | "risk" | "source";
@@ -1684,13 +1760,6 @@ export interface PluginRequests {
   requests: PluginRequest[];
 }
 
-/** What the user said to a scan. */
-export interface PluginScanAnswer {
-  allow: boolean;
-  /** This plugin needn't ask about these places again while the program runs */
-  remember?: boolean;
-}
-
 /**
  * A scan that a plugin wants, for the question to the user (docs/plugins.md, section 5.1): all of
  * it is found out by the program, none said by the plugin.
@@ -1714,12 +1783,14 @@ export interface PluginScanLast {
 }
 
 export interface PluginScanPlace {
+  /** How the plugin wrote it, when that is something else; "" when not */
+  given: string;
   kind: "volume" | "removable" | "network" | "home" | "folder";
   /** Of a whole drive: its name and sizes */
   label: string;
   /** The newest complete scan of it that was kept */
   last: PluginScanLast | null;
-  /** What nobody sees in it is written out */
+  /** Where it really is, links followed; what nobody sees in it is written out */
   path: string;
   total: number | null;
   used: number | null;
@@ -1778,6 +1849,43 @@ export interface PluginSettingParams {
   value: unknown;
 }
 
+/**
+ * What a plugin wants to change of the picture (docs/plugins.md, section 5.2). The user comes
+ * first: the window does it, or says why not.
+ */
+export interface PluginShow {
+  /** Put back what the plugin changed; nothing else of this counts then */
+  back: boolean;
+  colors: string | null;
+  depth: number | null;
+  /** In SpaceKnife's syntax; "" takes the filter away */
+  filter: string | null;
+  generation: number;
+  marks: PluginMark[];
+  /** Where to go: zoom into it, or select it in its folder. Ids of `generation` */
+  node: number | null;
+  /** The plugin's words: a line of plain text, shown as such with its name */
+  note: string;
+  /** A part of the window, of a fixed list; "" for none */
+  point_at: string;
+  /** "" for what is on the screen; one without a tab gets one */
+  scan_id: string;
+  visual: string | null;
+  zoom: boolean;
+}
+
+/** What the window did of a [`PluginShow`]. */
+export interface PluginShown {
+  colors: string;
+  depth: number;
+  done: string[];
+  not_done: PluginNotShown[];
+  /** Why nothing was done now; "" when something was */
+  not_now: string;
+  /** What is on the screen now */
+  visual: string;
+}
+
 export interface PluginSource {
   commit: string;
   kind: "file" | "official" | "listed" | "repository";
@@ -1789,6 +1897,33 @@ export interface PluginSource {
   verified: boolean;
   /** The host of the user's proxy, when only that could be asked; "" else */
   via: string;
+}
+
+/**
+ * What a plugin wants to put into the Delete basket, for the question to the user
+ * (docs/plugins.md, section 5.4): what the program found out, not what the plugin says of it.
+ */
+export interface PluginStageAsk {
+  alloc: number;
+  /** The folder they are all in, when it is one of its own (no drive), and how large that is */
+  folder: string;
+  folder_alloc: number;
+  items: PluginStageItem[];
+  /** As [`PluginScanAsk::quiet`] */
+  quiet: boolean;
+  /** What it has in the basket already */
+  there: number;
+  there_alloc: number;
+}
+
+export interface PluginStageItem {
+  alloc: number;
+  dir: boolean;
+  facts: ItemFacts;
+  /** What nobody sees in it is written out */
+  path: string;
+  /** What is known of it when it is not only on this computer; None: nothing to tell */
+  place: NodePlace | null;
 }
 
 export interface PluginUninstallParams {
@@ -2774,6 +2909,8 @@ export interface Methods {
   "path.forms": { params: PathFormsParams; result: PathForms };
   /** The user's answer to a plugin.ask. */
   "plugin.answer": { params: PluginAnswerParams; result: EmptyResult };
+  /** Ask the user before a plugin puts something into the Delete basket, or don't. */
+  "plugin.ask_basket": { params: PluginAskBasketParams; result: PluginList };
   /** Fetch the catalogs and advisories, when that is due (or `force`): the plugins page asks for it, nothing else does. */
   "plugin.catalog": { params: PluginCatalogParams; result: PluginList };
   /** Run one of the open plugin's commands. */

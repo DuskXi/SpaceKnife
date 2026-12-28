@@ -111,6 +111,8 @@ export interface SkApi {
     place(place: ViewPlace, visible: boolean): void;
     /** Gives the keyboard to the plugin's view (true) or back to the page. */
     focus(plugin: boolean): void;
+    /** whether the window is the one the user works in now */
+    inFront(): Promise<boolean>;
   } | null;
   files: {
     /** Absolute path of a file or folder dropped on the window ('' when unknown: a Tauri webview's

@@ -19,9 +19,9 @@ use sk_core::plugins::{content::Content, explain};
 use sk_core::tr;
 use sk_protocol::EmptyResult;
 use sk_protocol::methods::{
-    PluginAnswer, PluginCatalogMethod, PluginCommandMethod, PluginContextMethod, PluginEnable,
-    PluginEndpointMethod, PluginForgetKeys, PluginHideHome, PluginInspect, PluginInstall,
-    PluginKeysMethod, PluginListMethod, PluginLogMethod, PluginPermissionMethod,
+    PluginAnswer, PluginAskBasket, PluginCatalogMethod, PluginCommandMethod, PluginContextMethod,
+    PluginEnable, PluginEndpointMethod, PluginForgetKeys, PluginHideHome, PluginInspect,
+    PluginInstall, PluginKeysMethod, PluginListMethod, PluginLogMethod, PluginPermissionMethod,
     PluginRequestsMethod, PluginRollback, PluginSecretMethod, PluginSeen, PluginSettingMethod,
     PluginShow, PluginUninstall, PluginUnlock, PluginUpdatesMethod, PluginsChanged,
 };
@@ -37,7 +37,7 @@ use sk_protocol::plugins::{
 use crate::app::{Config, Server};
 use crate::plugins::api::own_ports;
 use crate::plugins::outside::Outside;
-use crate::plugins::{Answer, End, Whereabouts, net, repo, shelf, updates};
+use crate::plugins::{Answer, Whereabouts, net, repo, shelf, updates};
 use crate::rpc::{Call, Router, RpcError, RpcResult};
 use crate::topics::TopicRegistry;
 
@@ -223,6 +223,7 @@ fn describe(
             })
             .collect(),
         hide_home: true,
+        ask_basket: true,
         files: 0,
         bytes: 0,
         enabled: false,
@@ -382,6 +383,7 @@ fn installed(plugins: &Plugins, p: &Installed) -> PluginInfo {
             settings: Vec::new(),
             commands: Vec::new(),
             hide_home: true,
+            ask_basket: true,
             files: 0,
             bytes: 0,
             enabled: false,
@@ -401,6 +403,7 @@ fn installed(plugins: &Plugins, p: &Installed) -> PluginInfo {
         filled(plugins, &mut out, p, m);
     }
     out.hide_home = r.hide_home;
+    out.ask_basket = r.ask_basket;
     out.enabled = r.enabled;
     out.installed_at = r.installed_at;
     out.advisories = told(&p.told);
@@ -506,6 +509,7 @@ fn preview(p: &Preview) -> PluginPreview {
             x.allowed = r.allowed.get(&x.name).copied().unwrap_or(true);
         }
         plugin.hide_home = r.hide_home;
+        plugin.ask_basket = r.ask_basket;
     }
     // the author's addresses, each with a tick of its own
     let before = goes_on.map(|r| &r.addresses);
@@ -697,8 +701,12 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
         found.await?.map(|p| preview(&p)).map_err(refused)
     });
 
-    r.add::<PluginInstall, _, _>(|call, p| {
-        change(call, move |plugins| {
+    r.add::<PluginInstall, _, _>(|call, p| async move {
+        by_the_user(&call)?;
+        let id = call.server.plugins.previewed(&p.preview_id);
+        let id = id.unwrap_or_default();
+        let _held = call.server.plugin_host.hold(&call.server, &id);
+        let done = change(call, move |plugins| {
             let consent = Consent {
                 permissions: p.permissions,
                 addresses: p.addresses,
@@ -707,7 +715,8 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
                 seen: p.seen.into_iter().collect(),
             };
             plugins.install(&p.preview_id, &consent).map(|_| ())
-        })
+        });
+        done.await
     });
 
     r.add::<PluginEnable, _, _>(|call, p| {
@@ -728,6 +737,10 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
 
     r.add::<PluginHideHome, _, _>(|call, p| {
         change(call, move |plugins| plugins.hide_home(&p.id, p.hide_home))
+    });
+
+    r.add::<PluginAskBasket, _, _>(|call, p| {
+        change(call, move |plugins| plugins.ask_basket(&p.id, p.ask))
     });
 
     r.add::<PluginEndpointMethod, _, _>(|call, p| async move {
@@ -799,8 +812,22 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
 
     r.add::<PluginAnswer, _, _>(|call, p| async move {
         by_the_user(&call)?;
-        let answer = match p.scan {
-            Some(s) => Answer::Scan {
+        if let Some(shown) = p.shown {
+            // the page hears of the picture as it is now before it hears what was done
+            let server = call.server.clone();
+            crate::compute::blocking(move || {
+                let theme = server.plugin_host.theme();
+                let view = p.view_id.as_deref();
+                let at = Whereabouts::of(&server, &call.session, view, &theme);
+                server.plugin_host.set_context(&server, at);
+                let host = &server.plugin_host;
+                host.answer(&p.view, p.request, Answer::Shown(shown));
+            })
+            .await?;
+            return Ok(EmptyResult {});
+        }
+        let answer = match p.may {
+            Some(s) => Answer::May {
                 allow: s.allow,
                 remember: s.remember,
             },
@@ -910,14 +937,14 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
     r.add::<PluginRollback, _, _>(|call, p| async move {
         by_the_user(&call)?;
         // what the newer version still writes would go to the older one's data
-        let host = &call.server.plugin_host;
-        for v in host.all().iter().filter(|v| v.plugin == p.id) {
-            host.end(&call.server, &v.id, End::Closed);
-        }
+        let _held = call.server.plugin_host.hold(&call.server, &p.id);
         change(call, move |plugins| plugins.rollback(&p.id)).await
     });
 
-    r.add::<PluginUninstall, _, _>(|call, p| {
-        change(call, move |plugins| plugins.uninstall(&p.id, p.keep_data))
+    r.add::<PluginUninstall, _, _>(|call, p| async move {
+        by_the_user(&call)?;
+        // (what it wrote after that would be there for good, or for the next one with its id)
+        let _held = call.server.plugin_host.hold(&call.server, &p.id);
+        change(call, move |plugins| plugins.uninstall(&p.id, p.keep_data)).await
     });
 }

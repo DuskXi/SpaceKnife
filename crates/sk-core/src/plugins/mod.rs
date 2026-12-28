@@ -279,6 +279,8 @@ pub struct Replaces {
     /// and of the author's addresses, by the endpoint's id
     pub addresses: BTreeMap<String, bool>,
     pub hide_home: bool,
+    /// the user is asked before it puts something into the Delete basket
+    pub ask_basket: bool,
     /// what is otherwise than in the installed one
     pub changes: Vec<Change>,
 }
@@ -659,6 +661,7 @@ impl Plugins {
                 allowed: BTreeMap::new(),
                 addresses: BTreeMap::new(),
                 hide_home: true,
+                ask_basket: true,
                 changes: Vec::new(),
             }
         };
@@ -673,6 +676,7 @@ impl Plugins {
                 let r = old.record;
                 let mut out = replaces(r.version, r.source, false, new);
                 (out.allowed, out.hide_home) = (r.permissions, r.hide_home);
+                out.ask_basket = r.ask_basket;
                 out.addresses = r.addresses;
                 out.changes = changes.unwrap_or_default();
                 Some(out)
@@ -794,7 +798,7 @@ impl Plugins {
         }
         aside.drop_all();
         for secret in put.gone {
-            self.vault.forget(&id, &secret);
+            self.vault.forget(&secret);
         }
         self.inner.lock().previews.retain(|q| q.id != preview);
         self.load(self.on());
@@ -843,10 +847,10 @@ impl Plugins {
             s.retain(|k, _| m.secret(k).is_some());
             s
         });
-        let gone = before.iter().flat_map(|b| b.secrets.keys());
+        let gone = before.iter().flat_map(|b| &b.secrets);
         let gone = gone
-            .filter(|k| !secrets.contains_key(*k))
-            .cloned()
+            .filter(|(k, _)| !secrets.contains_key(*k))
+            .map(|(k, b)| vault::name_of(id, k, b))
             .collect();
         let settings = kept.map_or_else(BTreeMap::new, |b| {
             let mut v = b.settings.clone();
@@ -890,6 +894,7 @@ impl Plugins {
                     })
                     .collect(),
                 hide_home: consent.hide_home,
+                ask_basket: kept.is_none_or(|b| b.ask_basket),
                 installed_at: now,
                 enabled_at: now,
                 endpoints,
@@ -995,6 +1000,13 @@ impl Plugins {
         }
     }
 
+    /// The id of a plugin that was looked at and may be installed.
+    pub fn previewed(&self, preview: &str) -> Option<String> {
+        let g = self.inner.lock();
+        let p = g.previews.iter().find(|p| p.id == preview)?;
+        Some(p.manifest.id.clone())
+    }
+
     /// Switches a plugin on or off. On: its files are read and compared again first.
     pub fn enable(&self, id: &str, on: bool) -> Result<(), Error> {
         if on {
@@ -1055,6 +1067,14 @@ impl Plugins {
                 r.addresses.insert(endpoint.to_owned(), allowed);
             }
             fixed
+        })
+    }
+
+    /// Whether the user is asked before it puts something into the Delete basket.
+    pub fn ask_basket(&self, id: &str, ask: bool) -> Result<(), Error> {
+        self.edit(id, |r| {
+            r.ask_basket = ask;
+            true
         })
     }
 
@@ -1123,7 +1143,9 @@ impl Plugins {
             return error("refused", tr!("清单里没有这一项"));
         };
         let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) else {
-            self.vault.forget(id, secret);
+            if let Some(b) = p.record.secrets.get(secret) {
+                self.vault.forget(&vault::name_of(id, secret, b));
+            }
             return self.fill(id, |_, r| {
                 r.secrets.remove(secret);
                 true
@@ -1137,33 +1159,29 @@ impl Plugins {
         let Some((to, _)) = p.address_there(&s.endpoint) else {
             return error("refused", tr!("先填地址，再填密钥"));
         };
-        let kept = self.save_key(id, secret, value)?;
+        let mut of = Bound {
+            to: to.url(),
+            how: s.how(),
+            kept: String::new(),
+        };
+        let name = vault::name_of(id, secret, &of);
+        self.save_key(&name, value)?
+            .as_str()
+            .clone_into(&mut of.kept);
         self.fill(id, |_, r| {
-            r.secrets.insert(
-                secret.to_owned(),
-                Bound {
-                    to: to.url(),
-                    how: s.how(),
-                    kept: kept.as_str().to_owned(),
-                },
-            );
+            r.secrets.insert(secret.to_owned(), of.clone());
             true
-        })
-    }
-
-    /// The user says that a key may go to the address its endpoint has now.
-    pub fn confirm_secret(&self, id: &str, secret: &str) -> Result<(), Error> {
-        let now = self.get(id).and_then(|p| {
-            let s = p.manifest.as_ref()?.secret(secret)?.clone();
-            Some((p.address_there(&s.endpoint)?.0.url(), s.how()))
-        });
-        self.fill(id, |_, r| match (r.secrets.get_mut(secret), now) {
-            (Some(b), Some((to, how))) => {
-                (b.to, b.how) = (to, how);
-                true
-            }
-            _ => false,
-        })
+        })?;
+        // the one before, when it was for something else
+        let old = p
+            .record
+            .secrets
+            .get(secret)
+            .map(|b| vault::name_of(id, secret, b));
+        if let Some(old) = old.filter(|old| *old != name) {
+            self.vault.forget(&old);
+        }
+        Ok(())
     }
 
     pub fn set_setting(&self, id: &str, key: &str, value: &serde_json::Value) -> Result<(), Error> {
@@ -1222,8 +1240,8 @@ impl Plugins {
         remove(&self.dirs.digests(id)).ok();
         self.shelf.forget(id);
         // keys go in any case: nothing is left to say what they are for
-        for secret in gone.iter().flat_map(|g| g.secrets.keys()) {
-            self.vault.forget(id, secret);
+        for (secret, b) in gone.iter().flat_map(|g| &g.secrets) {
+            self.vault.forget(&vault::name_of(id, secret, b));
         }
         self.load(self.on());
         if gone.is_some() || forgot {
@@ -1236,7 +1254,7 @@ impl Plugins {
 
 /// What an install did.
 struct Put {
-    /// the keys nobody is to have any more
+    /// the keys nobody is to have any more, by what they are kept as
     gone: Vec<String>,
     before: Before,
 }
