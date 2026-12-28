@@ -17,7 +17,8 @@ const FILES = [
 ];
 /** 一块盘的工具。`files` 像上面那样；`total`、`free`：装着它的那个盘；`cleanup`：能清理的文件夹（名字）和是什么；
  *  `older`：另有以前的一次扫描 `old`。 */
-export function diskOf(H, FILES, { total = 1000 * GB, free = 380 * GB, cleanup = CLEAN, older = false } = {}) {
+export function diskOf(H, SOME, { total = 1000 * GB, free = 380 * GB, cleanup = CLEAN, older = false } = {}) {
+  const FILES = SOME.map(([path, bytes, ...more]) => [path, Math.round(bytes), ...more]);
   const text = (b) => (b >= GB ? `${(b / GB).toFixed(1)} GB` : `${Math.round(b / 1024)} KB`);
   const under = (path) => FILES.filter(([p]) => p === path || p.startsWith(`${path}\\`));
   const add = (l, k) => l.reduce((n, f) => n + f[k], 0);
@@ -47,6 +48,7 @@ export function diskOf(H, FILES, { total = 1000 * GB, free = 380 * GB, cleanup =
     } },
     find: { run: ({ path = H, query, limit = 50 }) => {
       const masks = [];
+      const within = []; // `\\名字`：在叫这个名字的文件夹里
       let older = 0;
       let least = 0;
       let most = Infinity;
@@ -58,10 +60,11 @@ export function diskOf(H, FILES, { total = 1000 * GB, free = 380 * GB, cleanup =
         if (large) least = Math.max(least, unit(large));
         else if (small) most = Math.min(most, unit(small));
         else if (m) older = Math.max(older, m[2] === "d" ? m[1] * DAY : m[1] * 60);
+        else if (q.startsWith("\\")) within.push(mask(q.slice(1)));
         else masks.push(mask(q));
       }
-      const l = under(path).filter(([p, bytes, days]) => bytes >= least && bytes < most && days * DAY > older && (!masks.length || masks.some((x) => x.test(p.split("\\").at(-1))))).sort((a, b) => b[1] - a[1]);
-      return { under: path, query, matching_files: add(l, 4), matching_size_on_disk: add(l, 1), results: l.slice(0, limit).map(([p]) => item(p)) };
+      const l = under(path).filter(([p, bytes, days]) => bytes >= least && bytes < most && days * DAY > older && (!masks.length || masks.some((x) => x.test(p.split("\\").at(-1)))) && (!within.length || p.split("\\").slice(0, -1).some((n) => within.some((x) => x.test(n))))).sort((a, b) => b[1] - a[1]);
+      return { under: path, query, matching_files: add(l, 4), matching_size_on_disk: add(l, 1), more: l.length > limit, results: l.slice(0, limit).map(([p]) => { const { files: _, kind: __, ...x } = item(p); return x; }) }; // （真的程序也不写 kind 和 files）
     } },
     cleanup_candidates: { run: ({ path = H, limit = 100 }) => {
       const all = [...new Set(FILES.flatMap(([p]) => p.split("\\").map((n, i, l) => [n, l.slice(0, i + 1).join("\\"), l[i - 1]]).filter(([n, , around]) => cleanup[n] ?? cleanup[`${around}\\*`]).map(([, at]) => at)))].map((at) => ({ ...item(at), what: cleanup[at.split("\\").at(-1)] ?? cleanup[`${at.split("\\").at(-2)}\\*`], cleanup: "review" }));

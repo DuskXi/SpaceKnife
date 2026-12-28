@@ -26,7 +26,9 @@
 //       of: what a row that is no place stands for: { in?, query?, class?, after?, before?, min?, max? }, of
 //       the folder `in`, or the whole scan, what fits it all; times in seconds, sizes in bytes
 
+import { inWords, parse, work, written as writtenOut } from "./calc.js";
 import { size, t } from "./i18n.js";
+import { near, numbersOf } from "./numbers.js";
 import { flat, nameOf as lastOf, onWindows, samePath, within } from "./paths.js";
 import { inside, percent, signed, CLASS_NAMES, SPAN_NAMES, AGES } from "./charts.js";
 import { isGone } from "./gone.js";
@@ -213,9 +215,24 @@ export function once(items) {
   });
 }
 
+/** Whether everything a filter found is in the answer. (A folder all of whose files fit is one entry: they
+ *  can't be counted against the files.) */
+const listed = (said) => (typeof said.more === "boolean" ? !said.more : (said.matching_files ?? 0) <= (said.results ?? []).length);
+
 /** What could be cleaned up, by who says so: `[null, SpaceKnife's own], [extension pack, its], …` */
 const bySayer = (rows) => [null, ...new Set(rows.map((r) => r.pack).filter(Boolean))].map((pack) => [pack, rows.filter((r) => (r.pack ?? null) === pack)]).filter(([, some]) => some.length);
 const packSays = (name) => t("扩展包「{name}」说能清理的", { name });
+
+/** Whether filters that match more files than are listed share none: looked for together, they come to
+ *  as much as one by one. Only for masks for names in the same place, of which a file has to fit just one. */
+async function noneTwice(rows, got, ask, measure) {
+  const queries = rows.map((r) => r.query ?? "");
+  const masks = queries.every((q) => q && q.split(";").every((x) => /^\s*[^\s\\:|<>=][^\\:|<>=]*$/.test(x) && !/^\s*[mca]\s*$/i.test(x)));
+  const under = new Set(got.map((g) => flat(g.under ?? "")));
+  if (!masks || under.size !== 1 || rows.some((r) => r.group)) return false;
+  const all = await ask("find", { path: got[0].under, query: queries.join(";"), limit: 1 });
+  return (measure === "files" ? all.matching_files : all.matching_size_on_disk) === sum(rows) && all.matching_files === sum(rows, "count");
+}
 
 /** Whether the rows can be added up: made of places, none of which is in two of them. */
 function apart(rows) {
@@ -225,7 +242,7 @@ function apart(rows) {
 
 /** One source → `{ rows, total, axis?, under, more? }`; `total`: of the whole, also of what is not in
  *  `rows`; `more`: there are more than were asked for. */
-export async function source(d, ask, { mark, measure, scan_id, now }) {
+export async function source(d, ask, { mark, measure, scan_id, now, known, signal }) {
   const path = words(d.path, 4096) || undefined;
   const query = words(d.query, 1000);
   const name = words(d.name, 60);
@@ -235,12 +252,14 @@ export async function source(d, ask, { mark, measure, scan_id, now }) {
     if (i.files === undefined && i.kind !== "file") throw new Error(`SpaceKnife doesn't say how many files there are in what ${d.from} gives: use size`);
     return i.files ?? 1;
   };
-  const row = (under) => (i) => ({ name: inside(i.path ?? i.name, under), path: i.path, scan: scan_id, value: worth(i), at: seconds(i.modified), parts: [{ path: i.path, value: worth(i) }] });
+  const row = (under, value = worth) => (i) => ({ name: inside(i.path ?? i.name, under), path: i.path, scan: scan_id, value: value(i), at: seconds(i.modified), parts: [{ path: i.path, value: value(i) }] });
   const folder = async () => {
     const said = await ask("describe", { path, top: 100 });
     if (said.kind !== "dir") throw new Error(`${said.path} is not a folder`);
     return said;
   };
+  // (what a filter finds are files)
+  const single = (i) => (files ? (i.files ?? 1) : (i.size_on_disk ?? 0));
   const matching = async (...more) => {
     const said = await ask("find", { path, query: [query, ...more].filter(Boolean).join(";"), limit: 1 });
     return (files ? said.matching_files : said.matching_size_on_disk) ?? 0;
@@ -257,7 +276,7 @@ export async function source(d, ask, { mark, measure, scan_id, now }) {
   if (d.from === "matches") {
     if (!query) throw new Error("matches needs a query");
     const said = await ask("find", { path, query, limit: 500 });
-    return { rows: (said.results ?? []).map(row(said.under)), total: files ? said.matching_files : said.matching_size_on_disk, under: said.under, count: said.matching_files };
+    return { rows: (said.results ?? []).map(row(said.under, single)), total: files ? said.matching_files : said.matching_size_on_disk, under: said.under, count: listed(said) ? (said.results ?? []).length : said.matching_files };
   }
   if (d.from === "cleanup") {
     const said = await ask("cleanup_candidates", { path, limit: 200 });
@@ -303,6 +322,13 @@ export async function source(d, ask, { mark, measure, scan_id, now }) {
     for (const i of was.values()) rows.push({ name: i.name, value: -(i.size_on_disk ?? 0) });
     return { rows: rows.filter((r) => r.value), total: (after.folder?.size_on_disk ?? 0) - (before.folder?.size_on_disk ?? 0), change: true, was: before.folder?.size_on_disk ?? 0, under: after.folder?.path };
   }
+  if (d.from === "total" && query && list(d.paths).length) {
+    const paths = once([...new Set(list(d.paths).filter((x) => typeof x === "string" && x))].slice(0, 30).map((x) => ({ path: x }))).map((x) => x.path);
+    const said = await each(paths, (x) => ask("find", { path: x, query, limit: 500 }));
+    const parts = said.flatMap((x) => (x.results ?? []).map((y) => ({ path: y.path, value: single(y) })));
+    const count = sum(said, "matching_files");
+    return { rows: [{ name: name || query, named: !!name, query, group: true, value: sum(said, files ? "matching_files" : "matching_size_on_disk"), scan: scan_id, count, places: parts, ...(said.every(listed) && { parts }) }], under: said[0]?.under };
+  }
   if (d.from === "total" && list(d.paths).length) {
     if (query || path) throw new Error("total takes one of path, paths and query with path");
     const paths = [...new Set(list(d.paths).filter((x) => typeof x === "string" && x))];
@@ -315,19 +341,23 @@ export async function source(d, ask, { mark, measure, scan_id, now }) {
   }
   if (d.from === "total" && query) {
     const said = await ask("find", { path, query, limit: 500 });
-    const parts = (said.results ?? []).map((x) => ({ path: x.path, value: worth(x) }));
+    const parts = (said.results ?? []).map((x) => ({ path: x.path, value: single(x) }));
     // (more files than are listed: then nobody can tell whether one of them is in another row too)
-    return { rows: [{ name: name || query, named: !!name, query, of: { ...(path && { in: said.under }), query }, value: (files ? said.matching_files : said.matching_size_on_disk) ?? 0, scan: scan_id, count: said.matching_files, places: parts, ...(said.matching_files <= parts.length && { parts }) }], under: said.under };
+    return { rows: [{ name: name || query, named: !!name, query, of: { ...(path && { in: said.under }), query }, value: (files ? said.matching_files : said.matching_size_on_disk) ?? 0, scan: scan_id, count: said.matching_files, places: parts, ...(listed(said) && { parts }) }], under: said.under };
   }
   if (d.from === "total") {
     const said = await ask("describe", { path, top: 1 });
     return { rows: [{ name: name || lastOf(said.path), named: !!name, chosen: true, path: said.path, scan: scan_id, value: worth(said), parts: [{ path: said.path, value: worth(said) }] }], under: said.path };
   }
-  if (d.from === "estimate") {
-    if (!(d.bytes > 0) || d.bytes > 1e18) throw new Error("estimate needs bytes, your estimate as a number");
-    if (files) throw new Error("estimate gives a size, not a number of files");
-    if (!name) throw new Error("estimate needs a name");
-    return { rows: [{ name, named: true, value: d.bytes, est: true }] };
+  if (d.from === "calc") {
+    // (a plain number of bytes is a size)
+    const formula = /^\s*\d{5,}(?:\.\d+)?\s*$/.test(String(d.formula)) ? `${d.formula} bytes` : String(d.formula);
+    const [r] = await work([{ name, formula }], scan_id, { signal, known: known ?? new Map(), now });
+    if (r.error) throw new Error(`${r.error}. Correct the formula; where none can say it, give your own number with its unit instead (3 GB), and why`);
+    const { value, unit, own, share } = r.x;
+    if (share || Object.entries(unit).some(([k, v]) => v !== (k === (files ? "n" : "b") ? 1 : 0)) || !unit[files ? "n" : "b"]) throw new Error(`${JSON.stringify(name)} is ${writtenOut(r.x)}: this chart shows ${files ? "numbers of files" : "sizes"}`);
+    if (!(value > 0)) throw new Error(`${JSON.stringify(name)} is ${writtenOut(r.x)}: nothing to show`);
+    return { rows: [{ name, named: true, value, made: inWords(parse(formula)).slice(0, 160), ...(own && { est: true }), ...(words(d.why, 160) && { why: words(d.why, 160) }) }], notes: r.notes };
   }
 }
 
@@ -369,41 +399,72 @@ async function over(d, { ask, mark, path, query, files, older, now }) {
 // ------------------------------------------------------------------ as it was told
 
 /** The numbers of a panel, for `check`: sizes in bytes, shares in percent, how many there are of something,
- *  and every number in its names. What the model only guessed is none of them. */
+ *  and every number in its names; `guessed`: what is only estimated in it. */
 function numbersIn(p) {
-  const lines = linesOfPanel(p).filter((l) => !l.row?.est);
+  const all = linesOfPanel(p);
+  const lines = all.filter((l) => !l.row?.est);
   const amounts = [p.total, p.undrawn, freed(p), ...lines.flatMap((l) => [l.bytes, ...(l.row?.cells ?? [])])].filter((x) => Number.isFinite(x) && x !== 0).map(Math.abs);
   const names = [...p.rows.flatMap((r) => [!r.named && r.name, r.path, r.query, ...(r.members ?? []).map((m) => m.path)]), ...p.from.flatMap((f) => [f.path, f.query]), ...(p.columns ?? [])].filter(Boolean);
   const digits = names.flatMap((x) => x.normalize("NFKC").replace(/[\s,]/g, "").match(/\d+(?:\.\d+)?/g) ?? []);
+  const files = p.measure === "files";
+  const about = p.about ?? [];
+  const guesses = [...all.filter((l) => l.row?.est).map((l) => l.bytes), ...(p.guessed ? [p.guessed] : [])];
   return {
-    sizes: p.measure === "files" ? [] : amounts,
-    shares: p.total > 0 ? lines.filter((l) => l.share).map((l) => (100 * Math.abs(l.bytes)) / p.total) : [],
-    counts: new Set([...(p.measure === "files" ? amounts : []), p.rows.length, p.cut?.of, ...p.rows.flatMap((r) => [r.count, r.members?.length])].filter((x) => x > 0)),
+    size: [...(files ? [] : amounts), ...about.map((x) => x.bytes)],
+    share: p.total > 0 ? lines.filter((l) => l.share).map((l) => (100 * Math.abs(l.bytes)) / p.total) : [],
+    plain: [...(files ? amounts : []), p.rows.length, p.cut?.of, ...about.map((x) => x.files), ...p.rows.flatMap((r) => [r.count, r.members?.length])].filter((x) => x > 0),
     digits: new Set(digits.flatMap((x) => [x, String(Number(x))])), // (07 is 7, in a month)
+    guessed: { size: files ? [] : guesses, share: [], plain: files ? guesses : [] },
   };
+}
+
+/** What was worked out before (calc.js) and belongs here: of the same places, or only an estimate. */
+function sumsFor(panels, known) {
+  const places = panels.flatMap((p) => [...p.from.map((f) => f.path), ...p.rows.flatMap((r) => [r.path, ...(r.members ?? []).map((m) => m.path)])]).filter(Boolean);
+  const out = { size: [], share: [], plain: [], guessed: { size: [], share: [], plain: [] } };
+  for (const x of known?.values() ?? []) {
+    if (!x.own && !(x.places?.length && x.places.every((a) => places.some((b) => samePath(a, b) || within(a, b))))) continue;
+    (x.own ? out.guessed : out)[x.share ? "share" : x.unit.b === 1 ? "size" : "plain"].push(x.share ? x.value * 100 : x.value);
+  }
+  return out;
 }
 
 /** Numbers in words that say how much: "九成", "三百天", "half". */
 const HOW_MUCH = /百分之|分之|一半|大半|过半|翻[了一两几]*番|[零〇一二三四五六七八九十百千万亿两几]+(?:点[零一二三四五六七八九]+)?\s*(?:成|倍|折|[TGMK]B?(?![a-z]))|[三四五六七八九十百千万亿]+\s*(?:天|年|个月|个|项|份|次)|\b(?:half|twice|double|triple|dozens?|hundreds?|thousands?|millions?|billions?|per ?cent)\b/i;
 
-const UNITS = { B: 1, KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 };
-/** What the model wrote on a chart may repeat a number that stands there, rounded as it is written: a size a
- *  size, a share a share, a count a count. Any other is not of this chart, though it may be true of
- *  something else: people would read it as measured. */
-function check(text, panels, problems) {
+/** 九, 十二, 两百三十: a small number in Chinese as one, or NaN. */
+function inDigits(text) {
+  let [sum, one] = [0, 0];
+  for (const c of text) {
+    const n = c === `两` ? 2 : `零一二三四五六七八九`.indexOf(c);
+    if (n >= 0) one = n;
+    else if (c === `十` || c === `百`) (sum += (one || 1) * (c === `十` ? 10 : 100)), (one = 0);
+    else return NaN;
+  }
+  return sum + one;
+}
+
+/** What the model wrote on a chart may repeat a number that stands there, or was worked out about the same
+ *  places, rounded as it is written: a size a size, a share a share, a count a count. Any other is not of
+ *  this chart, though it may be true of something else: people would read it as measured. One that is only
+ *  estimated stays too, but says so. Returns the text with that, and whether there is one: `{ text, est }`. */
+function check(text, panels, problems, known = null, words = true) {
   const plain = text.normalize("NFKC");
   const no = (what) => problems.push(`${JSON.stringify(what)} in ${JSON.stringify(text)} is no number of this chart: leave numbers out of titles, names and notes, the chart shows them`);
-  const shown = panels.map(numbersIn);
-  for (const [all, digits, unit] of plain.matchAll(/(\d[\d,]*(?:\.\d+)?)\s*([TGMK]i?B|[TGMK](?![a-z])|%|倍|成|折|[x×](?![a-z0-9]))?/gi)) {
-    const n = digits.replaceAll(",", "");
-    const u = unit?.toUpperCase().replace("IB", "B").replace(/^([TGMK])$/, "$1B");
-    const [value, half] = [Number(n), 0.5 * 10 ** -(n.split(".")[1]?.length ?? 0) * (1 + 1e-9)];
-    const near = (list, one = 1) => list.some((x) => Math.abs(x / one - value) <= half);
-    if (shown.some((s) => (UNITS[u] ? near(s.sizes, UNITS[u]) : u === "%" ? near(s.shares) : !u && (s.counts.has(value) || s.digits.has(n))))) continue;
-    no(all.trim());
+  const shown = [...panels.map(numbersIn), sumsFor(panels, known)];
+  const guesses = [];
+  for (const n of numbersOf(text)) {
+    if (n.kind !== "other" && shown.some((s) => near(s[n.kind], n) || (n.kind === "plain" && s.digits?.has(n.digits)))) continue;
+    if (n.kind !== "other" && shown.some((s) => near(s.guessed[n.kind], n))) guesses.push(n);
+    else no(n.said);
   }
-  const word = HOW_MUCH.exec(plain);
+  // (a row that is worked out may be called half of something: its formula says what it is)
+  const counts = new Set(shown.flatMap((s) => s.plain));
+  const word = words && HOW_MUCH.exec(plain.replace(/([二两三四五六七八九十百]+)\s*(?:个(?!月)|项|份)/g, (all, n) => (counts.has(inDigits(n)) ? "" : all)));
   if (word) no(word[0].trim());
+  let out = guesses.length ? plain : text;
+  for (const n of guesses.reverse()) if (!/(?:约|大概|估计|≈|~|about|around|roughly|approx\.?|some)\s*$/i.test(out.slice(0, n.at))) out = /[\u3400-\u9fff]/.test(out) ? `${out.slice(0, n.at).trimEnd()}约 ${out.slice(n.at)}` : `${out.slice(0, n.at)}about ${out.slice(n.at)}`;
+  return { text: out, est: guesses.length > 0 };
 }
 
 const SORT = {
@@ -418,7 +479,7 @@ const worth = (left, total) => left > total / 2000;
 
 /** @param p a panel as reading.js read it; `p.fixed` becomes the panel as it could be drawn, when it can't
  *  @param said what was done to it: `{ ignored, read }`, in words for the model */
-async function panel(p, ask, { scan_id, now, folders = true, several = false, strict = false }, problems, said) {
+async function panel(p, ask, { scan_id, now, folders = true, several = false, strict = false, known = null, signal = null }, problems, said) {
   let mark = p.mark === "drive" ? "capacity" : p.mark;
   p.fixed = null;
   const wrong = (text, fix = null) => {
@@ -445,7 +506,9 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
     data = data.filter((d) => !all(d));
   }
   if (!data.length && !(mark === "capacity" && (p.rest || p.data.length))) return wrong(skipped.length ? skipped.map((x) => x.why).join("; ") : "a panel needs data", (c) => (c.data.length ? c : null));
-  if (!folders && ["strip", "tree", "bars"].includes(mark) && !list(p.groups).length && data.length && data.every((d) => d.from === "children")) return wrong("the map beside the chat shows the folders by size already, so this tells the user nothing new: group by what they are for instead, a total with a name and all its paths for each");
+  // (of a folder further down it does: the map shows that one small)
+  const top = data.length && data.every((d) => d.from === "children" && d.path) ? (await ask("describe", { top: 1 })).path : null;
+  if (!folders && ["strip", "tree", "bars"].includes(mark) && !list(p.groups).length && p.measure !== "files" && p.sort !== "name" && data.length && data.every((d) => d.from === "children" && (!d.path || samePath(d.path, top)))) return wrong("the map beside the chat shows the folders by size already, so this tells the user nothing new: group by what they are for instead, a total with a name and all its paths for each");
   const measure = p.measure === "files" ? "files" : "size";
   const got = [];
   const bad = [];
@@ -454,7 +517,8 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
     try {
       if (d[LOOSE] && !callsIt((await ask("describe", { top: 1 })).path, d.name)) throw new Error(unsaid(d));
       if (d.path || d.paths) d = await present(d, ask, said);
-      got.push({ d: { ...d, was, minus: mark === "waterfall" ? got.length > 0 : d.could_go === true }, ...(await source(d, ask, { mark, measure, scan_id, now })) });
+      got.push({ d: { ...d, was, minus: mark === "waterfall" ? got.length > 0 : d.could_go === true }, ...(await source(d, ask, { mark, measure, scan_id, now, known, signal })) });
+      for (const n of got.at(-1).notes ?? []) said.read.push(`${d.name}: ${n}`);
     } catch (e) {
       if (e?.name === "AbortError" || e?.gone) throw e;
       skipped.push({ name: d.name ?? d.path ?? "", why: `data ${JSON.stringify(d.from)}${d.path ? ` of ${JSON.stringify(d.path)}` : ""}: ${e.message}` });
@@ -469,6 +533,7 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
   const one = got.length === 1 ? got[0] : null;
   const change = !!one?.change;
   const out = { mark, title: words(p.title), measure: change ? "change" : measure, ...(one?.axis && { axis: one.axis }), from: got.map((g) => ({ from: g.d.from, path: g.under, ...(g.packs && { packs: true }), ...(g.d.query && { query: words(g.d.query, 200) }) })), grouped: false, estimated: false };
+  if (top && got.every((g) => !samePath(g.under ?? "", top))) out.deeper = true;
   const groups = list(p.groups).filter((g) => g && words(g.name) && list(g.match).length).slice(0, MOST.groups);
   const restOf = typeof p.rest_of === "string";
   let rows = got.flatMap((g) => g.rows);
@@ -480,15 +545,15 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
   if (change && !["bars", "waterfall"].includes(mark)) as("bars");
   out.mark = mark;
 
-  // an estimate is nobody's measurement: it stands by itself
-  if (rows.some((r) => r.est)) {
+  // what is worked out, or only estimated, is no part of the disk: it stands beside what is, in no sum
+  if (rows.some(beside)) {
     if (mark !== "bars" || groups.length || restOf) {
-      const guesses = rows.filter((r) => r.est);
-      rows = rows.filter((r) => !r.est);
-      for (const r of guesses) skipped.push({ name: r.name, why: "an estimate stands only in bars, by itself: it goes into no sum, group or rest" });
+      for (const r of rows.filter(beside)) skipped.push({ name: r.name, why: "what is worked out stands only in bars, beside what was measured" });
+      rows = rows.filter((r) => !beside(r));
       if (!rows.length) return wrong(skipped.at(-1).why);
-    } else out.estimated = true;
+    } else if (rows.some((r) => r.est)) (out.estimated = true), (out.guessed = sum(rows.filter((r) => r.est)));
   }
+  const found = (l) => l.filter((r) => !beside(r));
 
   // (places in the user's folder and others side by side)
   const whole = restOf ? await ask("describe", { path: words(p.rest_of, 4096) || undefined, top: 1 }).catch((e) => {
@@ -505,6 +570,7 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
     if (loose.some((x) => folded(x.path)) && loose.some((x) => !folded(x.path))) return wrong("it can't be told whether one of these folders holds the user's own (~), so something could count twice: take only folders in ~, or only others");
   }
 
+  let proven = false; // that nothing is counted twice, though not all of it is listed
   if (mark === "capacity") {
     if (measure === "files" || groups.length || restOf) return wrong("a drive shows sizes, without groups or rest_of: put together what belongs together with paths", ({ groups: _, rest_of: __, measure: ___, ...c }) => (c.data.length ? c : null));
     const drive = await inDrive(got, ask, wrong, less);
@@ -515,7 +581,7 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
   } else if (mark === "waterfall" && !change) {
     rows = taken(got, wrong, lies);
     if (!rows) return;
-  } else if (rows.every((r) => r.path || r.parts || r.query || r.est) && !out.axis) {
+  } else if (rows.every((r) => r.path || r.parts || r.query || beside(r)) && !out.axis) {
     // the same place twice is one row; and where rows are added up, one inside another is no row either
     const adds = ["strip", "tree", "flow"].includes(mark) || groups.length || restOf;
     const seen = new Set();
@@ -524,7 +590,8 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
       const listed = new Set(once(rows.filter((r) => r.path)));
       const totals = rows.filter((r) => !r.path || r.chosen || listed.has(r)); // (what was chosen by name isn't dropped without a word)
       const loose = totals.find((r) => !r.parts);
-      if (loose && totals.length > 1) return wrong(`${JSON.stringify(loose.query)} matches too many files to tell whether one of them would count twice: use folders (paths), or bars`);
+      proven = !!loose && totals.length > 1 && (await noneTwice(totals, got, ask, measure));
+      if (loose && totals.length > 1 && !proven) return wrong(`${JSON.stringify(loose.query)} matches too many files to tell whether one of them would count twice: use folders (paths), or bars`);
       if (!loose && !apart(totals)) return wrong("some of these lie inside others and would count twice: choose folders that don't", less(got.filter((g) => g.rows.every((x) => x.parts?.every((y) => totals.some((o) => o !== x && o.parts?.some((z) => holds(z, y))))) ).map((g) => data.find((d) => d.from === g.d.from && d.path === g.d.path && d.name === g.d.name && d.paths === g.d.paths))));
       rows = totals;
     }
@@ -532,8 +599,8 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
   // (one of them may hold the others, when it isn't known where `~` is)
   const spots = rows.flatMap((r) => r.parts ?? []);
   const blurred = !told && spots.some((x) => folded(x.path)) && spots.some((x) => !folded(x.path));
-  const sure = !out.estimated && !blurred && apart(rows);
-  if (mark !== "capacity") out.total = one && !(blurred && one.d.from === "cleanup") ? (one.total ?? rows[0]?.value) : sure ? sum(rows) : undefined;
+  const sure = !blurred && found(rows).length > 0 && (proven || apart(found(rows)));
+  if (mark !== "capacity") out.total = one && one.d.from !== "calc" && !(blurred && one.d.from === "cleanup") ? (one.total ?? rows[0]?.value) : sure ? sum(found(rows)) : undefined;
 
   if (restOf) {
     if (!got.every((g) => g.d.from === "total") || !["strip", "bars", "tree"].includes(mark)) return wrong("rest_of goes with totals, in a strip, bars or tree");
@@ -606,9 +673,9 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
     // (a month in which nothing happened is part of the time that is shown, but not before the first)
     const first = rows.findIndex((r) => r.value);
     rows = out.axis === "time" ? rows.slice(Math.max(0, first)) : rows.filter((r) => r.value);
-    const chosen = got.every((g) => ["total", "estimate"].includes(g.d.from)); // (one by one: none is dropped)
+    const chosen = got.every((g) => ["total", "calc"].includes(g.d.from)); // (one by one: none is dropped)
     const sort = p.sort ?? (out.axis || (chosen && !restOf) ? "as_given" : "largest");
-    const most = Math.min(Number.isInteger(p.top) && p.top > 0 ? p.top : several && mark === "bars" ? 6 : 10, { strip: 8, heat: 8, flow: 8, tree: 24 }[mark] ?? MOST.rows);
+    const most = Math.min(Number.isInteger(p.top) && p.top > 0 ? p.top : several && mark === "bars" ? 6 : mark === "heat" ? 12 : 10, { strip: 8, heat: 12, flow: 8, tree: 24 }[mark] ?? MOST.rows);
     const of = Math.max(rows.length, (!groups.length && one?.count) || 0);
     const keep = mark === "heat" && p.columns === "ages" ? Math.min(6, most) : most;
     let by = "largest";
@@ -623,7 +690,8 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
       }
     }
     if (SORT[sort]) rows.sort(SORT[sort]);
-    const rest = out.total != null ? out.total - sum(rows) : 0;
+    if (p.sort === "name") out.sorted = "name";
+    const rest = out.total != null ? out.total - sum(found(rows)) : 0;
     if (["heat", "flow"].includes(mark)) {
       if (worth(rest, out.total)) out.undrawn = rest;
       if (of > rows.length && !groups.length) out.cut = { shown: rows.length, of, by };
@@ -718,9 +786,15 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
     const all = (r.group || r.query ? (parts ?? places ?? []) : []).map(({ path, value }) => ({ path, value }));
     return { ...r, ...(all.length && { members: all.slice(0, KEPT), count: r.count ?? all.length }) };
   });
+  // (how large what it is of is may stand in its title)
+  const of = [...new Set(out.from.map((f) => f.path).filter(Boolean))].slice(0, 6);
+  out.about = (await Promise.all(of.map((path) => ask("describe", { path, top: 1 }).then((x) => ({ path: x.path, bytes: x.size_on_disk ?? 0, files: x.files ?? 1 }), (e) => {
+    if (e?.name === "AbortError" || e?.gone) throw e;
+    return null;
+  })))).filter(Boolean);
   if (skipped.length) (out.skipped = skipped.map((x) => words(x.name, 60)).filter(Boolean)), said.skipped.push(...skipped.map((x) => `${x.name ? `${JSON.stringify(x.name)}: ` : ""}${x.why}`));
-  if (strict) for (const text of [out.title, ...out.rows.flatMap((r) => [r.say, r.named && !r.query && r.name])]) text && check(text, [out], problems);
-  else mute(out, said);
+  if (strict) for (const [text, words] of [[out.title, true], ...out.rows.flatMap((r) => [[r.say, true], [r.named && !r.query && r.name, !beside(r)]])]) text && check(text, [out], problems, known, words);
+  else mute(out, said, known);
   return out;
 }
 
@@ -734,6 +808,9 @@ export function callsIt(top, name) {
   const left = bare(name.replace(ALL, " "));
   return !left || [top, lastOf(top)].some((x) => bare(x) === left || bare(x) === bare(name));
 }
+
+/** Whether a row is worked out by a formula, and so no place on the disk. */
+const beside = (r) => r.made !== undefined;
 
 /** A row whose places are there, or could be found, written as the program writes them. */
 async function present(d, ask, said) {
@@ -754,19 +831,27 @@ async function present(d, ask, said) {
 
 /** Takes away what the model wrote on a panel where it has a number that isn't there: its chart is right,
  *  its words are not. The plugin's own stand there then. */
-function mute(p, said) {
-  const false_ = (text) => {
-    const found = [];
-    if (text) check(text, [p], found);
-    if (found.length) said.ignored.push(`${JSON.stringify(text)}, words with a number that isn't in this chart`);
-    return found.length > 0;
+function mute(p, said, known) {
+  const honest = (text, words = true) => {
+    const wrong = [];
+    const { text: out, est } = check(text, [p], wrong, known, words);
+    if (wrong.length) said.ignored.push(`${JSON.stringify(text)}, words with a number that isn't in this chart`);
+    return wrong.length ? null : { out, est };
   };
-  if (false_(p.title)) p.title = "";
+  if (p.title) {
+    const x = honest(p.title);
+    p.title = x?.out ?? "";
+    if (x?.est) p.title_est = true;
+  }
   for (const r of p.rows) {
-    if (r.say && false_(r.say)) delete r.say;
-    if (!r.named || r.query || !false_(r.name)) continue;
-    r.named = false;
-    r.name = r.path ? lastOf(r.path) : trueOf({ ...r, name: "" }) || t("其余");
+    if (r.say) (r.say = honest(r.say)?.out), r.say ?? delete r.say;
+    if (!r.named || r.query) continue;
+    const x = honest(r.name, !beside(r));
+    if (x) r.name = x.out;
+    else {
+      r.named = false;
+      r.name = r.path ? lastOf(r.path) : beside(r) ? t("估算") : trueOf({ ...r, name: "" }) || t("其余");
+    }
   }
 }
 
@@ -843,8 +928,8 @@ const keyOf = (p) => JSON.stringify([p.mark, p.data, p.groups ?? null, p.columns
  *  the model's words that isn't in the chart is a reason to fail; with one, those words are left out.
  *  `folders`: false refuses a chart of nothing but the folders and their sizes. `there`: the panels that
  *  were drawn before (`keyOf`), which are not drawn again; those of this one are added. `notes`: gets
- *  what was done to the call: `{ ignored, read_as, rows_left_out }`. */
-export async function design(args, { signal, now = Date.now() / 1000, missing = null, folders = true, there = new Set(), notes = {} } = {}) {
+ *  what was done to the call: `{ ignored, read_as, rows_left_out }`. `known`: what was worked out before, by name (calc.js). */
+export async function design(args, { signal, now = Date.now() / 1000, missing = null, folders = true, there = new Set(), notes = {}, known = null } = {}) {
   const read = readDesign(args);
   const said = { ignored: read.ignored, read: read.read, skipped: [...read.unused] };
   const { scan_id, panels } = read;
@@ -864,10 +949,12 @@ export async function design(args, { signal, now = Date.now() / 1000, missing = 
   const out = [];
   const keys = [];
   const fixed = [];
+  // (the folders by size beside something else are a comparison, not the map once more)
+  if (panels.some((p) => !["strip", "tree", "bars"].includes(p.mark) || p.measure === "files" || p.data.some((d) => d.from !== "children"))) folders = true;
   for (const [i, p] of panels.entries()) {
     if (there.has(keyOf(p))) continue;
     const wrong = [];
-    const made = await panel(p, ask, { scan_id, now, folders, several: panels.length > 1, strict: !missing }, wrong, said);
+    const made = await panel(p, ask, { scan_id, now, folders, several: panels.length > 1, strict: !missing, known, signal }, wrong, said);
     if (made && !wrong.length) {
       out.push(made);
       fixed.push(p.clear);
@@ -882,15 +969,16 @@ export async function design(args, { signal, now = Date.now() / 1000, missing = 
   if (missing && out.length) problems.length = 0;
   let title = words(read.title) || words(panels[0]?.title);
   const false_ = [];
-  if (title) check(title, out, false_);
+  const honest = title && check(title, out, false_, known);
   if (false_.length && missing) said.ignored.push(`the title ${JSON.stringify(title)}: it has a number that isn't in the chart, so the chart has a title of its own`), (title = "");
   else problems.push(...false_);
   if (problems.length) fail(problems, fixed);
-  title ||= nameOfPanel(out[0]);
+  const est = !!title && honest.est;
+  title = title ? honest.text : nameOfPanel(out[0]);
   for (const k of keys) there.add(k);
   Object.assign(notes, notesOf(said), said.skipped.length && { rows_left_out: said.skipped.slice(0, 8) });
   const wrote = [title, ...out.flatMap((p) => [p.title, ...p.rows.flatMap((r) => [r.say, r.named && r.name])])].filter(Boolean);
-  return { kind: "design", title, scan: scan_id, panels: out, words: wrote, ...(missing?.length && { missed: missing.length }) };
+  return { kind: "design", title, ...(est && { title_est: true }), scan: scan_id, panels: out, words: wrote, ...(missing?.length && { missed: missing.length }) };
 }
 
 /** Whether a chart shows what the space is used for: two groups or more that are not just folders under
@@ -898,7 +986,7 @@ export async function design(args, { signal, now = Date.now() / 1000, missing = 
 export function byPurpose(c) {
   return c?.kind === "design" && c.panels.some((p) => {
     if (p.measure === "change" || p.axis || !(["strip", "tree", "flow", "capacity"].includes(p.mark) || p.grouped || p.from.some((f) => f.from === "rest"))) return false;
-    const mine = p.rows.filter((r) => r.named && !r.stand && !r.away && !r.est && trueOf(r));
+    const mine = p.rows.filter((r) => r.named && !r.stand && !r.away && !beside(r) && trueOf(r));
     // (put together from several places, or taken from different folders)
     const parent = (path) => flat(path).split(/[\\/]/).slice(0, -1).join("/");
     return mine.length >= 2 && (mine.some((r) => r.query || r.count > 1) || new Set(mine.map((r) => parent(r.path ?? r.members?.[0]?.path ?? ""))).size > 1);
@@ -906,7 +994,7 @@ export function byPurpose(c) {
 }
 
 /** Whether a chart says more than how large the folders are, which the map beside the chat shows. */
-export const tells = (c) => c?.kind === "design" && (byPurpose(c) || c.panels.some((p) => p.axis || p.spans || p.columns || p.measure === "change" || ["waterfall", "capacity", "scatter"].includes(p.mark) || p.from.some((f) => ["cleanup", "kinds", "ages", "files"].includes(f.from))));
+export const tells = (c) => c?.kind === "design" && (byPurpose(c) || c.panels.some((p) => p.axis || p.spans || p.columns || p.deeper || p.sorted === "name" || ["change", "files"].includes(p.measure) || ["waterfall", "capacity", "scatter"].includes(p.mark) || p.from.some((f) => ["cleanup", "kinds", "ages", "files", "rest"].includes(f.from))));
 
 /** Whether a chart that was kept can be drawn: it comes back from the disk. */
 export const sound = (c) => typeof c?.title === "string" && Array.isArray(c.panels) && c.panels.every(whole);
@@ -951,6 +1039,9 @@ const short = (path, more) => path.split(onWindows(path) ? /[\\/]+/ : /\/+/).fil
 
 /** What a row really is, where the model gave it a name or put it together: "" when its name says it. */
 export function trueOf(r) {
+  // (a formula that is just a number says no more than the row does)
+  if (r.est && /^[\d.,]+(?:\s*[A-Z]+)?$/.test(r.made)) return r.why ? t("凭什么估：{why}", { why: r.why }) : t("没有说凭什么估");
+  if (beside(r)) return r.est ? (r.why ? t("凭 {how}：{why}", { how: r.made, why: r.why }) : t("凭 {how}，没有说为什么", { how: r.made })) : t("算出来的：{how}", { how: r.made });
   if (r.group && r.members?.length === 1 && lastOf(r.members[0].path).toLowerCase() === r.name.toLowerCase()) return "";
   if (r.group && r.members?.length) {
     const last = r.members.map((m) => lastOf(m.path));
@@ -1047,7 +1138,7 @@ export function madeBy(c) {
   const out = [];
   if (c.missed > 0) out.push(t("还有 {n} 块没能画出来。", { n: c.missed }));
   if (c.panels.some((p) => p.grouped)) out.push(t("分组是模型分的。"));
-  if (c.panels.some((p) => p.estimated)) out.push(t("斜纹的是模型估的，不是 SpaceKnife 量的，没有算进别的数里。"));
+  if (c.panels.some((p) => p.estimated)) out.push(t("带斜纹、写着「约」的是模型估的，不是 SpaceKnife 量的，没有算进扫描的合计。"));
   out.push(t("标题、名字和说明是模型写的，数字来自扫描。"));
   return out.join("");
 }

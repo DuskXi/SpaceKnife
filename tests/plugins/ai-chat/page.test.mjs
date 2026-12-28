@@ -394,7 +394,7 @@ const CASES = {
     p.ask("看看里面有什么，不用画图");
     await until(() => p.text(".gauge .num") && seen.now.size, "开始动");
     p.click(p.all(".gauge")[0]); // 答到一半点开看成分
-    await until(() => /查到的结果/.test(p.text(".made")), "成分里有查到的结果");
+    await until(() => /查到的结果/.test(p.text(".fullness")), "成分里有查到的结果");
     await p.idle();
     clearInterval(watch);
     const all = [...seen.now].join("\n");
@@ -413,9 +413,9 @@ const CASES = {
     const { parts, tokens, limit, reserve } = p.host.store.get(`chat/${p.host.store.get("open")}/0`).used;
     const sum = ["system", "tools", "question", "model", "summary"].reduce((n, k) => n + parts[k], 0) + Object.values(parts.results).reduce((n, x) => n + x, 0);
     assert.ok(Math.abs(sum - tokens) <= 1 && tokens < limit && reserve > 0, `${sum} ${tokens}`);
-    for (const x of ["系统说明", "工具的说明", "你的问题", "查到的结果", "看一处", "模型想的和写的", "给回答留的", "还剩"]) assert.ok(p.text(".made").includes(x), x);
+    for (const x of ["系统说明", "工具的说明", "你的问题", "查到的结果", "看一处", "模型想的和写的", "给回答留的", "还剩"]) assert.ok(p.text(".fullness").includes(x), x);
     p.click(p.all(".gauge")[0]);
-    assert.ok(p.all(".made")[0].hidden);
+    assert.ok(p.all(".fullness")[0].hidden);
   },
   async "图跟着话走：写一段、画一张、再写一段，次序照旧；超过四小张的分成几张卡片"() {
     const p = await open("claude", { tools: { ...tools(), ...disk.tools } });
@@ -430,6 +430,36 @@ const CASES = {
     const at = ["先看是哪些文件。", "各是哪类", "再看每个文件夹。", "一个一个看 1/2", "一个一个看 2/2", "总的来说"].map((x) => flow.replace(/\s+/g, " ").indexOf(x));
     assert.ok(at.every((x, i) => x >= 0 && (!i || x > at[i - 1])), at.join());
     assert.deepEqual(p.all(".chart.design").map((c) => c.querySelectorAll(".panel").length), [1, 4, 1]);
+  },
+  async "算一算、估的数、正文里的数：图放到正文写着它的地方；估的一眼看得出；没核对上的数旁边有记号"() {
+    const p = await open("claude", { tools: { ...tools(), ...disk.tools } });
+    const D = disk.HOME;
+    const sums = { name: "calc", args: { scan_id: "s1", formulas: [`剩下 = size('${D}') - size('${D}\\\\envs')`, "两份 = 40 GB"] } };
+    const chart = { name: "design_chart", args: { scan_id: "s1", title: "envs 和重复的 40 GB", panels: [{ mark: "bars", data: [{ from: "total", path: `${D}\\envs` }, { from: "calc", name: "重复的", formula: "两份", why: "模型常存两份" }] }] } };
+    fake.answer = ({ turn }) => [{ calls: [sums] }, { calls: [chart] }, { text: "清掉 envs 还剩 503 GB。\n\n![envs 和重复的 40 GB](chart)\n\n重复的大约 40 GB，别的 77.7 GB 是我随口说的。" }][turn];
+    p.ask("envs 有多大，画给我");
+    await p.idle();
+    await until(() => p.all(".md .unsure.number").length >= 2, "记号");
+    // 算式那一步写着算了什么；结果由程序算，估的写明是估的
+    assert.match(p.text(".call"), /算一算 · 剩下 · 两份/);
+    const said = p.host.store.get(`chat/${p.host.store.get("open")}/0`).messages.find((m) => m.calc);
+    assert.match(said.text, /"name":"剩下","is":"503 GB"\}.*"name":"两份","is":"40\.0 GB","estimate"/);
+    // 图在正文那一行的位置上，调用底下不再有一张
+    assert.equal(p.all(".chart.design").length, 1, p.text(".log"));
+    assert.ok(p.all(".md .slot .chart.design").length === 1);
+    assert.match(p.text(".md"), /还剩 503 GB。[^]*扫描 34\.0 GB，另有估的约 40\.0 GB[^]*重复的大约/);
+    // 标题里估的数加「约」和记号；那一行写明凭什么估；条是斜纹的
+    assert.match(p.text(".chart.design figcaption .strong"), /envs 和重复的约 40 GB≈/);
+    assert.match(p.text(".chart.design"), /约 40\.0 GB（模型估的）[^]*凭 两份：模型常存两份/);
+    assert.equal(p.all(".chart.design .bar-of.est").length, 1);
+    // 正文：算过的不动，估的「≈」，没影的「?」
+    assert.deepEqual(p.all(".md .unsure.number").filter((e) => !e.closest(".chart")).map((e) => [e.parentNode.textContent, e.textContent]), [["40 GB≈", "≈"], ["77.7 GB?", "?"]]);
+    assert.match(p.text(".answer .foot"), /带「\?」的数是模型自己写的/);
+    // 指着估的那一行：主图上没有它，如实说，也不去亮别的
+    p.hinted.length = 0;
+    point(p, [...p.all('.chart.design [role="row"]')].find((r) => r.textContent.includes("重复的")));
+    await until(() => p.text(".tip.away:not([hidden])") === "这是估的，图上没有", "说明");
+    assert.deepEqual(p.hinted.filter(Boolean), []);
   },
   async "引用很多项：收成一枚，点开看，能一起去掉"() {
     const p = await open("openai");

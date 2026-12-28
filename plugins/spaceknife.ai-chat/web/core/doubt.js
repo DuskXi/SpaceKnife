@@ -6,6 +6,7 @@
 import { placesOf } from "./charts.js";
 import { blocks, inlines } from "./markdown.js";
 import { callsOf, textOf } from "./messages.js";
+import { doubtful, sourcesOf } from "./numbers.js";
 import { flat, Paths, samePath, within } from "./paths.js";
 
 /** Talk of cleaning up. Rather a word too many: a mark that wasn't needed does no harm. */
@@ -106,6 +107,16 @@ export async function doubt(chat) {
       if (m.chart.unsure.length || partly(m.chart)) marked.push(m);
     }
     if (m.role !== "assistant" || !textOf(m)) continue;
+    // numbers that are nowhere in what was looked up or worked out (if anything was)
+    const known = chat.messages.slice(0, chat.messages.indexOf(m));
+    if (known.some((x) => x.role === "tool" && x.ok)) {
+      const numbers = doubtful(textOf(m), sourcesOf(known), paths.at);
+      if (JSON.stringify(numbers) !== JSON.stringify(m.numbers ?? {})) {
+        if (Object.keys(numbers).length) m.numbers = numbers;
+        else delete m.numbers;
+        marked.push(m);
+      }
+    }
     const by = new Map(); // scan → paths
     for (const p of claimed(textOf(m), text, paths)) {
       const scan = paths.scanOf(p) ?? view?.scan_id;

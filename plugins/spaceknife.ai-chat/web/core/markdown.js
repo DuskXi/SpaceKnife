@@ -231,7 +231,7 @@ export function inlines(text, pathAt = () => 0, depth = 0) {
     if (depth < 8 && (c === "[" || (c === "!" && text[i + 1] === "["))) {
       const m = /^!?\[((?:[^[\]]|\[[^[\]]*\])*)\]\(\s*<?([^\s)>]*)>?(?:\s+["'][^"']*["'])?\s*\)/.exec(text.slice(i, i + 2 * FAR));
       if (m) {
-        put({ type: "link", url: m[2], kids: inlines(m[1] || m[2], pathAt, depth + 1) });
+        put({ type: "link", url: m[2], ...(c === "!" && { image: m[1] }), kids: inlines(m[1] || m[2], pathAt, depth + 1) });
         i += m[0].length;
         continue;
       }

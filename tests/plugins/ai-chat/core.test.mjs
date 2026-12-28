@@ -521,16 +521,20 @@ test("看不见的字、改方向的字写出来，表情留着", () => {
 
 test("给模型的说明只许变短：不超过现在的长度，里面没有写好的调用", async () => {
   // 改短了就把这里的数跟着改小；要加长，先想想能不能由程序来做（容错、参数格式、报错里给改好的调用）
-  const MOST = { eager: 1364, model: 1232, auto: 1232, chart: 396, design_chart: 1182, howTo: 283 };
+  // （三种模型各自一共多长：系统说明、插件自己的工具、开放式的问题附上的要求。加了什么，就从别处省出来）
+  const MOST = { eager: 3288, model: 2810, auto: 1077 };
   const { howTo } = await core("open.js");
   const { designTool } = await core("reading.js");
   const { chartTool } = await core("charts.js");
-  const names = ["list_scans", "list_drives", "scan", "describe", "find", "chart", "design_chart", "show", "stage_for_deletion"];
-  const texts = { ...Object.fromEntries(["eager", "model", "auto"].map((charts) => [charts, systemPrompt({ tools: names, charts })])), chart: JSON.stringify(chartTool), design_chart: JSON.stringify(designTool), howTo: howTo("分析", true) };
-  for (const [k, text] of Object.entries(texts)) assert.ok(guess(text) <= MOST[k], `${k}：${guess(text)}，最多 ${MOST[k]}`);
+  const { calcTool } = await core("calc.js");
+  const names = ["list_scans", "list_drives", "scan", "describe", "find", "calc", "show", "stage_for_deletion"];
+  const texts = { ...Object.fromEntries(["eager", "model", "auto"].map((charts) => [charts, systemPrompt({ tools: charts === "auto" ? names : [...names, "chart", "design_chart"], charts })])), howTo: howTo("分析") };
+  const tools = [chartTool, designTool, calcTool].map((x) => guess(JSON.stringify(x)));
+  const all = { eager: guess(texts.eager) + tools[0] + tools[1] + tools[2] + guess(texts.howTo), model: guess(texts.model) + tools[0] + tools[1] + tools[2], auto: guess(texts.auto) + tools[2] };
+  for (const [k, n] of Object.entries(all)) assert.ok(n <= MOST[k], `${k}：${n}，最多 ${MOST[k]}`);
   // 写好的调用：带引号的字段名后面跟着值，或者反引号里的一整段参数（工具的参数格式本身不算）
   const said = (v) => (typeof v === "string" ? [v] : v && typeof v === "object" ? Object.entries(v).flatMap(([k, x]) => (k === "description" || k === "content" || typeof x === "object" ? said(x) : [])) : []);
-  for (const text of [texts.eager, texts.model, texts.howTo, ...said(chartTool), ...said(designTool)]) {
+  for (const text of [texts.eager, texts.model, texts.howTo, ...said(chartTool), ...said(designTool), ...said(calcTool)]) {
     assert.doesNotMatch(text, /[{,]\s*"?\w+"?\s*:\s*["[{]/, text.slice(0, 80));
     assert.doesNotMatch(text, /for example|e\.g\.|such as this|do not write|don't write/i, text.slice(0, 80));
   }
@@ -623,7 +627,9 @@ for (const service of ["openai", "ollama", "claude", "gemini"]) {
     const last = await go(chat);
     assert.deepEqual([last.stop, textOf(last)], ["end", "可以清理 `C:\\cache`。"]);
     assert.deepEqual(chat.messages.map((m) => m.role), ["user", "assistant", "tool", "assistant", "tool", "tool", "assistant"]);
-    assert.deepEqual(host.calls.map((c) => c.name), ["cleanup_candidates", "describe", "describe", "cleanup_candidates"]); // 最后一次是插件自己核对认不认得
+    // （不带路径的 describe：插件问整个扫描有多大，好写占多少，只问一次。最后一次是它自己核对认不认得）
+    assert.equal(host.calls.filter((c) => c.name === "describe" && !c.args.path).length, 1);
+    assert.deepEqual(host.calls.filter((c) => c.args.path || c.name !== "describe").map((c) => c.name), ["cleanup_candidates", "describe", "describe", "cleanup_candidates"]);
     const { body } = fake.chats().at(-1);
     assert.deepEqual([chat.used.tokens, chat.used.exact], [last.usage.input + last.usage.output, true]);
     assert.equal(chat.used.limit, { ollama: 16384, openai: 32768, claude: 1_000_000, gemini: 1_000_000 }[service]);
@@ -1695,18 +1701,30 @@ test("设计图表 · 时间、累计、散点、热力、瀑布：数字都从�
   [p] = (await drawn({ mark: "waterfall", data: [{ from: "total", name: "现在" }, { from: "total", path: `${D}\\envs`, name: "旧环境", minus: true }, { from: "total", query: "*.ckpt", minus: true }] })).panels;
   near(p.rows.at(-1).end, all - 34 * GB - disk.tools.find.run({ query: "*.ckpt" }).matching_size_on_disk);
   assert.deepEqual([p.rows.map(designs.trueOf), p.rows[1].from > p.rows[1].end], [["ml", "envs", "", ""], true]);
-  // 估的数：单独一条，哪里都不算进去
-  [p] = (await drawn({ mark: "bars", data: [{ from: "total", path: `${D}\\envs` }, { from: "estimate", name: "重复的", bytes: 100 * GB }] })).panels;
-  assert.deepEqual([p.total, p.rest, p.estimated], [undefined, undefined, true]);
-  assert.match(designs.designText({ kind: "design", title: "x", panels: [p] }), /约 100 GB（模型估的）[^]*斜纹的是模型估的，不是 SpaceKnife 量的，没有算进别的数里/);
-  // 要算占比、归类、其余的时候，估的那一条不画；只是图形不合适，就换成横条
-  const guess = [{ from: "total", path: `${D}\\envs` }, { from: "estimate", name: "重复的", bytes: 100 * GB }];
-  [p] = (await drawn({ data: guess, mark: "bars", groups: [{ name: "a", match: ["envs"] }] })).panels;
-  assert.deepEqual([p.skipped, p.estimated, p.rows.some((r) => r.est)], [["重复的"], false, false]);
-  [p] = (await drawn({ data: guess, mark: "bars", rest_of: "" })).panels;
-  assert.deepEqual([p.rest, p.estimated], [undefined, true]);
-  [p] = (await drawn({ mark: "strip", data: [{ from: "total", path: `${D}\\envs` }, { from: "estimate", name: "重复的", bytes: 100 * GB }] })).panels;
-  assert.deepEqual([p.mark, p.estimated, p.total], ["bars", true, undefined]);
+  // 过滤式的结果没有写有几个文件（真的程序就不写）：每一项就是一个
+  [p] = (await drawn({ mark: "bars", data: [{ from: "matches", query: "*.safetensors" }], measure: "files" })).panels;
+  assert.deepEqual(p.rows.map((x) => x.value), [1, 1, 1, 1, 1]);
+  // 估的数：照画，标明是估的、凭什么估；扫描的合计里不算它，另写
+  const envs = { from: "total", path: `${D}\\envs` };
+  [p] = (await drawn({ mark: "bars", data: [envs, { from: "estimate", name: "重复的", bytes: 100 * GB, reason: "每个模型都存了两份" }] })).panels;
+  near(p.total, 34 * GB);
+  assert.deepEqual([p.rest, p.estimated, p.guessed, p.rows.map((r) => !!r.est)], [undefined, true, 100 * GB, [false, true]].map((x, i) => (i === 3 ? p.rows.map((r) => !!r.est) : x)));
+  assert.equal(p.rows.filter((r) => r.est).length, 1);
+  const said = designs.designText({ kind: "design", title: "x", panels: [p] });
+  assert.match(said, /约 100 GB（模型估的）[^]*写着「约」的是模型估的，不是 SpaceKnife 量的，没有算进扫描的合计/);
+  assert.equal(designs.trueOf(p.rows.find((r) => r.est)), "凭什么估：每个模型都存了两份");
+  // 要算占比、归类、其余的时候，估的单独一块；只是图形不合适，就换成横条
+  const guess = [envs, { from: "calc", name: "重复的", formula: "100 GB" }];
+  for (const more of [{ mark: "bars", groups: [{ name: "a", match: ["envs"] }] }, { mark: "bars", rest_of: "" }, { mark: "strip" }]) {
+    const both = (await drawn({ data: guess, ...more })).panels;
+    assert.deepEqual(both.map((x) => [x.mark, x.estimated, x.rows.some((r) => r.est)]), [[more.mark === "strip" ? "bars" : more.mark, false, false], ["bars", true, true]], JSON.stringify(more));
+  }
+  // 用扫描的数算出来的：不是估的，写明怎么算的；写了自己的数就是估的
+  [p] = (await drawn({ mark: "bars", data: [envs, { from: "calc", name: "一半", formula: `size('${D}\\envs') * 0.5` }, { from: "calc", name: "两样", formula: `size('${D}\\envs', '${D}\\runs')` }] })).panels;
+  assert.deepEqual(p.rows.filter((r) => r.made).map((r) => [r.name, !!r.est, designs.trueOf(r)]).sort(), [["一半", true, "凭 envs × 0.5，没有说为什么"], ["两样", false, "算出来的：envs + runs"]].sort());
+  // 算不出来的：说清楚，也说还能直接给估的数
+  await assert.rejects(drawn({ mark: "bars", data: [{ from: "calc", name: "x", formula: "size(" }] }), /Correct the formula; where none can say it, give your own number with its unit/);
+  await assert.rejects(drawn({ mark: "bars", data: [{ from: "calc", name: "x", formula: `files('${D}')` }] }), /this chart shows sizes/);
   [p] = (await drawn({ mark: "waterfall", data: [{ from: "changes", older_scan_id: "old" }] })).panels;
   near(p.rows.at(-1).end, all);
   near(p.rows.at(-2).end, all); // 一步步加减，正好走到现在
@@ -1844,7 +1862,7 @@ test("主动画图：开放的问题要出一组；一组里错了一块，别�
   // 图上有的（四舍五入到写出来的那一位）留着；大小、占比、个数各对各的
   const gb = Math.round(disk.tools.describe.run({ path: `${D}\\datasets` }).size_on_disk / GB);
   const step2 = { calls: [{ name: "describe", args: { scan_id: "s1", path: `${D}\\envs` } }] };
-  for (const [title, keeps] of [["能腾出 900 GB", false], ["环境有 34 GB", false], ["占了九成", false], [`素材有 ${gb} GB`, true], [`素材占 ${gb}%`, false], [`素材有 ${gb} 个`, false]]) {
+  for (const [title, keeps] of [["能腾出 900 GB", false], ["环境有 35.5 GB", false], ["占了九成", false], ["两个项目", true], ["九十个项目", false], [`素材有 ${gb} GB`, true], [`素材占 ${gb}%`, false], [`素材有 ${gb} 个`, false]]) {
     fake.answer = ({ turn }) => [step2, step([ages, good], title), { text: "好" }][turn];
     const talked = talk("分析一下");
     await go(talked);
@@ -1904,9 +1922,9 @@ test("看相接在工具的结果里：开放的问题才有，一个文件夹�
   const chat = talk("分析一下");
   await go(chat);
   const [all, again, one, tiny] = said(chat);
-  assert.match(all[0], /9 folders have the same folders in them .* Chart: heat of children with columns folders/);
+  assert.match(JSON.stringify(all[0]), /9 folders have the same folders in them .*"mark":"heat".*"columns":"folders"/);
   assert.equal(again, null); // 同一个文件夹只说一次
-  assert.ok(one?.length && !/9 folders/.test(one.join())); // 别的文件夹：别的特征
+  assert.ok(one?.length && !/9 folders/.test(JSON.stringify(one))); // 别的文件夹：别的特征
   assert.equal(tiny, null); // 占不到二十分之一的不看
   // 追问：又从头看
   const before = chat.messages.length;
@@ -2138,6 +2156,13 @@ test("路径：认得出工具给过的，长的优先，边界要对", () => {
 });
 
 // ------------------------------------------------------------------ 文字和清单
+
+test("样式：一个名字只有一处定义，撞了名会悄悄改掉别处的样子", () => {
+  const css = readFileSync(new URL("../../../plugins/spaceknife.ai-chat/web/style.css", import.meta.url), "utf8");
+  const seen = new Map();
+  for (const [, name, body] of css.matchAll(/^\.([\w-]+) \{([^}]*)\}/gm)) if (/(?:^|;)\s*(?:display|position|padding|box-shadow)\s*:/.test(body)) seen.set(name, (seen.get(name) ?? 0) + 1);
+  assert.deepEqual([...seen].filter(([, n]) => n > 1).map(([name]) => name), []);
+});
 
 test("用词：中文里也写 token，不译；和前后的字空一格", () => {
   const [bad, tight] = [[], []];

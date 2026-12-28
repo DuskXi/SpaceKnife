@@ -28,11 +28,12 @@ const traced = (scan_id, paths, of = {}) => {
 };
 
 /** The places a row is made of; a start and an end stand for the whole, an estimate for nothing. */
-const placesIn = (r) => (!r || r.stand || r.est ? [] : r.members?.length ? r.members.map((m) => m.path) : r.path ? [r.path] : []);
+const placesIn = (r) => (!r || r.stand || r.made !== undefined ? [] : r.members?.length ? r.members.map((m) => m.path) : r.path ? [r.path] : []);
 
 /** What is behind a mark of a design: row `r` of panel `p`, or what is in column `k` of it; without a
  *  row, all of column `k`. Null: nothing the map could show. */
 export function traceOf(c, p, r, k = null) {
+  if (r?.made !== undefined) return { nowhere: r.est ? "est" : "made" };
   const col = k === null ? null : p.cols?.[k];
   if (k !== null && !col) return null;
   const scan = r?.scan ?? c.scan;
@@ -59,7 +60,7 @@ export function traceOfChart(c, r) {
  * @param at what the map shows now: `{ scan_id, folder }`
  */
 export function toHover(what, at) {
-  if (!what) return null;
+  if (!what || what.nowhere) return null;
   let { scan_id, paths, class_id, filter } = what;
   if (class_id && filter) (filter = `:class:${class_id};${filter}`), (class_id = undefined);
   if (paths && (class_id || filter)) {

@@ -11,6 +11,8 @@ import { netProblem, Problem } from "./errors.js";
 import { fit } from "./fit.js";
 import { gather } from "./gather.js";
 import { answerMessage, callsOf, cutShort, markOf, moreMessage, newId, parseArgs, SHOW, STAGE, textOf } from "./messages.js";
+import { CALC, calcTool, calculate, earlier } from "./calc.js";
+import { derived, summed } from "./derive.js";
 import { instead, isGone } from "./gone.js";
 import { Live, madeOf } from "./live.js";
 import { isLost, lookFor, OWN } from "./lost.js";
@@ -99,7 +101,7 @@ async function answering(chat, { signal, changed, mayGo = () => true }) {
       const all = can ? await sk.tools.list() : [];
       // what each takes, also what this model isn't told of
       const takes = Object.fromEntries(toolsForModel(all).map((t) => [t.name, t.input_schema]));
-      const tools = can ? [...toolsForModel(all, { small: limit < SMALL || (charts === "eager" && limit < ROOMY), scans: charts === "eager", simple: charts === "auto", views: config.settings.views !== "never" }), ...(["eager", "model"].includes(charts) ? [chartTool, designTool] : [])] : [];
+      const tools = can ? [...toolsForModel(all, { small: limit < SMALL || (charts === "eager" && limit < ROOMY), scans: charts === "eager", simple: charts === "auto", views: config.settings.views !== "never" }), calcTool, ...(["eager", "model"].includes(charts) ? [chartTool, designTool] : [])] : [];
       // (without a look at the drives it can't show how full one is)
       const at = tools.indexOf(designTool);
       if (at >= 0 && !tools.some((t) => t.name === "list_drives")) tools[at] = designOnly;
@@ -440,6 +442,9 @@ async function perform(call, { tools, asked, declined, room, ratio, signal, pick
   if (call.name === STAGE && declined.has(STAGE)) return { ...no("The user decided not to put something into the Delete basket just now. Don't try again; tell them what you suggest and leave it to them."), declined: true };
   try {
     if (call.name === DESIGN) return reminded(await designed(call.args, { asked, signal, wanted, question, rewrite, chat, only: tools.find((t) => t.name === DESIGN) }), { asked, wanted, question });
+    if (call.name === CALC) {
+      return await calculate(call.args, { signal, known: sums(asked, chat) });
+    }
     if (call.name === CHART) {
       // (the folders by size are on the map already: said once, then it is its own affair)
       const { kind, of = "items", query } = call.args;
@@ -460,9 +465,10 @@ async function perform(call, { tools, asked, declined, room, ratio, signal, pick
     // (a scan says with `items` how many there are)
     for (const x of Array.isArray(said?.items) ? said.items : []) if (x?.path === "~") x.is = OWN;
     pick.see(call.name, call.args, said);
-    const { text: short, cut } = fit(said, room, ratio);
+    const whole = await wholeOf(call.args.scan_id, said, { asked, signal });
+    const { text: short, cut } = fit(derived(said, { whole }), room, ratio);
     const special = open ? await specials(call, said, { asked, signal }) : [];
-    const text = special.length ? withMore(short, { stands_out: special }) : short;
+    const text = withMore(short, { ...summed(said, short), ...(special.length && { stands_out: special }) });
     return { ok: true, text, ...(cut && { cut }), ...(call.name === STAGE && { staged: stagedOf([call.args.paths].flat().filter((p) => typeof p === "string"), said) }) };
   } catch (e) {
     signal?.throwIfAborted();
@@ -483,6 +489,20 @@ async function perform(call, { tools, asked, declined, room, ratio, signal, pick
     // the reason, for the model to do better (a path that isn't in the scan, a permission it lacks)
     return no(String(e.message ?? e).slice(0, 2000));
   }
+}
+
+/** What was worked out in the conversation so far, by name. */
+function sums(asked, chat) {
+  if (!asked.has("sums")) asked.set("sums", earlier(chat.messages));
+  return asked.get("sums");
+}
+
+/** How large all of a scan is, asked for once; 0 when the answer has nothing to be a part of it. */
+async function wholeOf(scan_id, said, { asked, signal }) {
+  if (typeof scan_id !== "string" || !(said?.size_on_disk ?? said?.matching_size_on_disk ?? said?.folder?.size_on_disk)) return 0;
+  const key = `whole ${scan_id}`;
+  if (!asked.has(key)) asked.set(key, sk.tools.call("describe", { scan_id, top: 1 }, { signal }).then((x) => x?.size_on_disk ?? 0, () => 0));
+  return asked.get(key);
 }
 
 /** What stands out in the folder a tool just looked at, once for each: in words, for the model. */
@@ -517,7 +537,7 @@ async function designed(args, { asked, signal, wanted, question, rewrite, only, 
     const notes = {};
     const folders = !wanted() || asked.has("told of the map");
     if (!folders) asked.set("told of the map", 1);
-    const chart = await design(what, { signal, missing, folders, notes, there: asked.get("panels drawn") });
+    const chart = await design(what, { signal, missing, folders, notes, there: asked.get("panels drawn"), known: sums(asked, chat) });
     const other = !asked.has("told of the language") && inOtherLetters(question, chart.words);
     if (other) {
       asked.set("told of the language", 1);

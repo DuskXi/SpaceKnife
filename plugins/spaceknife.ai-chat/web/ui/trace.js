@@ -48,17 +48,29 @@ export function follow(root, shown = () => null) {
       return null;
     }
   };
+  /** Says something beside what is pointed at. */
+  const tell = (x, mouse, text) => {
+    words.textContent = text;
+    if (words.parentNode !== root) root.append(words);
+    words.hidden = false;
+    const box = x.getBoundingClientRect();
+    const [left, top] = mouse ? [mouse.clientX + 10, mouse.clientY + 18] : [box.left, box.bottom + 4];
+    words.style.left = `${Math.max(4, Math.min(left, window.innerWidth - words.offsetWidth - 4))}px`;
+    words.style.top = `${Math.max(4, Math.min(top, window.innerHeight - words.offsetHeight - 4))}px`;
+  };
   const to = (x, mouse = null) => {
     if (x === at) return;
     at = x;
     turn++;
     clearTimeout(timer);
     words.hidden = true;
-    const what = x && typeof sk.view?.hover === "function" ? toHover(known.get(x)(), shown()) : null;
+    const of = x && typeof sk.view?.hover === "function" ? known.get(x)() : null;
+    const what = toHover(of, shown());
     if (!what) {
       if (lit) void send(null);
       lit = false;
       clearInterval(watch);
+      if (of?.nowhere) timer = setTimeout(() => tell(x, mouse, of.nowhere === "est" ? t("这是估的，图上没有") : t("这是算出来的，图上没有")), WAIT);
       return;
     }
     const mine = turn;
@@ -84,12 +96,7 @@ export function follow(root, shown = () => null) {
       if (said.why) words.textContent = goes ? t("旁边现在没有显示这次扫描，点一下过去") : t("旁边现在没有显示这次扫描");
       else if (tiny) words.textContent = goes ? t("太小，图上没有单独画出来，点一下过去") : t("太小，图上没有单独画出来");
       else words.textContent = goes ? t("现在的画面里没有它，点一下过去") : t("现在的画面里没有它");
-      if (words.parentNode !== root) root.append(words);
-      words.hidden = false;
-      const box = x.getBoundingClientRect();
-      const [left, top] = mouse ? [mouse.clientX + 10, mouse.clientY + 18] : [box.left, box.bottom + 4];
-      words.style.left = `${Math.max(4, Math.min(left, window.innerWidth - words.offsetWidth - 4))}px`;
-      words.style.top = `${Math.max(4, Math.min(top, window.innerHeight - words.offsetHeight - 4))}px`;
+      tell(x, mouse, words.textContent);
     }, WAIT);
   };
   const of = (e) => {

@@ -22,7 +22,7 @@ export const TAKES = {
   days: ["path", "query", "month"],
   changes: ["path", "older_scan_id"],
   total: ["path", "paths", "query", "name", "could_go"],
-  estimate: ["name", "bytes"],
+  calc: ["name", "formula", "why"],
 };
 export const FROM = Object.keys(TAKES);
 /** These say which data is meant; the others only what it is called or how it counts. */
@@ -34,13 +34,13 @@ const text = (description) => ({ type: "string", description });
 const texts = (description) => ({ type: "array", items: { type: "string" }, description });
 export const designTool = {
   name: DESIGN,
-  description: "Draws a chart you design. You say where its numbers come from and how to show them; SpaceKnife fills them in. For what `chart` has no kind for.",
+  description: "Draws charts you design: you say where the numbers come from and how to show them, SpaceKnife fills them in",
   input_schema: {
     type: "object",
     required: ["scan_id", "title", "panels"],
     properties: {
       scan_id: { type: "string" },
-      title: text("The point, in words without numbers; like every name in the user's language"),
+      title: text("The point, in the user's language like every name"),
       panels: {
         type: "array",
         items: {
@@ -59,17 +59,18 @@ export const designTool = {
                     type: "string",
                     enum: FROM,
                     description:
-                      "children, files (the largest), kinds, ages: of `path`. matches: files that fit `query`. sizes: by size of file. months: changed in each `step`. days: on each day of `month`. changes: since `older_scan_id`. cleanup: what SpaceKnife can clean; with a `name` as one row. total: one row called `name`, of a `path`, several `paths` or what fits `query`. estimate: your own guess, `name` and `bytes`",
+                      "children, files (the largest), kinds, ages: of `path`. matches: files that fit `query`. sizes: by size of file. months: changed in each `step`. days: on each day of `month`. changes: since `older_scan_id`. cleanup: what SpaceKnife can clean; with a `name` as one row. total: one row called `name`, of a `path`, several `paths` or what fits `query`. calc: one row called `name`, by a `formula` as in `calc`; your own number in it makes it an estimate, say `why`",
                   },
                   path: text("Default: the whole scan"),
                   paths: texts("Only total"),
                   query: text("As for `find`; matches, sizes, months, days, total"),
-                  name: text("Only total, cleanup, estimate"),
+                  name: text("Only total, cleanup, calc"),
+                  formula: { type: "string" },
+                  why: { type: "string" },
                   step: { type: "string", enum: ["month", "quarter", "year"], description: "Only months" },
                   month: text("Only days: YYYY-MM"),
                   older_scan_id: text("Only changes"),
                   could_go: { type: "boolean", description: "Only total, on a drive: it could be cleaned up" },
-                  bytes: { type: "number", description: "Only estimate" },
                 },
               },
             },
@@ -105,7 +106,7 @@ const WORDS = {
     file: "files", largest_files: "files", top_files: "files", find: "matches", search: "matches", match: "matches", query: "matches", filter: "matches",
     cleanup_candidates: "cleanup", cleanable: "cleanup", clean: "cleanup", clean_up: "cleanup", type: "kinds", types: "kinds", classes: "kinds", class: "kinds", categories: "kinds", kind: "kinds", file_types: "kinds",
     age: "ages", by_age: "ages", size: "sizes", by_size: "sizes", month: "months", monthly: "months", by_month: "months", day: "days", daily: "days", by_day: "days",
-    change: "changes", diff: "changes", difference: "changes", compare: "changes", sum: "total", totals: "total", path: "total", paths: "total", guess: "estimate", estimated: "estimate",
+    change: "changes", diff: "changes", difference: "changes", compare: "changes", sum: "total", totals: "total", path: "total", paths: "total", guess: "calc", estimate: "calc", estimated: "calc", formula: "calc", computed: "calc", calculation: "calc", calculated: "calc",
   },
   step: { monthly: "month", months: "month", quarterly: "quarter", quarters: "quarter", yearly: "year", annually: "year", annual: "year", years: "year" },
   columns: { type: "kinds", types: "kinds", class: "kinds", classes: "kinds", kind: "kinds", age: "ages", folder: "folders", subfolders: "folders", names: "folders" },
@@ -148,7 +149,7 @@ function lifted(args) {
   // a field of a panel, one step too far out: with one panel it is clear whose it is
   if (several.length === 1 && isObject(unpack(several[0]))) {
     const { scan_id, title, panels: _, ...stray } = all;
-    const mine = named(stray, { ...PANEL, ...Object.fromEntries(["from", ...WHICH, "bytes"].map((k) => [k, ROW[k]])) }, WORDS);
+    const mine = named(stray, { ...PANEL, ...Object.fromEntries(["from", ...WHICH, "formula"].map((k) => [k, ROW[k]])) }, WORDS);
     const out = Object.fromEntries(Object.entries(mine).filter(([k]) => PANEL[k] || ROW[k]));
     if (Object.keys(out).length) {
       several[0] = { ...out, ...named(unpack(several[0]), PANEL, WORDS) };
@@ -158,8 +159,8 @@ function lifted(args) {
   return {
     ...all,
     panels: several.map(unpack).filter(isObject).map((x) => {
-      const p = named(x, { ...PANEL, ...Object.fromEntries(["from", ...WHICH, "bytes"].map((k) => [k, ROW[k]])) }, WORDS);
-      const mine = ["from", ...WHICH, "bytes"].filter((k) => k in p && !empty(p[k]));
+      const p = named(x, { ...PANEL, ...Object.fromEntries(["from", ...WHICH, "formula"].map((k) => [k, ROW[k]])) }, WORDS);
+      const mine = ["from", ...WHICH, "formula"].filter((k) => k in p && !empty(p[k]));
       if (!mine.length) return p;
       const rest = Object.fromEntries(Object.entries(p).filter(([k]) => !mine.includes(k)));
       const beside = Object.fromEntries(mine.map((k) => [k, p[k]]));
@@ -187,8 +188,8 @@ export function meant(row, { mark, many }, said) {
     const from = has("older_scan_id") ? "changes" : has("month") ? "days" : has("step") ? "months" : has("paths") ? "total"
       : has("query") ? (has("name") || wholes ? "total" : "matches")
       : has("path") && (has("name") || wholes) ? "total"
-      : has("bytes") && has("name") ? "estimate" : null;
-    if (!from && !has("path") && !has("bytes") && (LEFT_OVER.test(d.name ?? "") || (wholes && !has("name")))) return { rest: true };
+      : has("formula") && has("name") ? "calc" : null;
+    if (!from && !has("path") && (LEFT_OVER.test(d.name ?? "") || (wholes && !has("name")))) return { rest: true };
     if (!from) return { error: `a row${has("name") ? ` called ${JSON.stringify(d.name)}` : ""} doesn't say where it is from` };
     d.from = from;
     read(`a row without from as ${from}`);
@@ -204,7 +205,7 @@ export function meant(row, { mark, many }, said) {
   else if (d.from === "matches" && has("name") && has("query")) read("matches with a name as total"), (d.from = "total");
   else if (d.from === "children" && has("name") && many && has("path")) read("children with a name as total"), (d.from = "total");
   // (a guess is what it says it is, wherever it is of)
-  if (d.from === "estimate") for (const k of WHICH) if (has(k)) drop(k);
+  if (d.from === "calc") for (const k of WHICH) if (has(k)) drop(k);
   if (d.from === "months" && d.step === "day") (d.from = "days"), delete d.step, read("months by day as days");
   if (d.from === "days" && d.step === "day") delete d.step;
   if (d.from === "months" && mark === "calendar" && has("step") && d.step !== "month") drop("step");
@@ -218,15 +219,16 @@ export function meant(row, { mark, many }, said) {
     if (WHICH.includes(k)) return { error: `${d.from} takes no ${k}`, without: Object.fromEntries(Object.entries(d).filter(([x]) => x !== k)) };
     drop(k);
   }
-  const missing = { matches: "query", changes: "older_scan_id", estimate: "bytes" }[d.from];
-  if (missing && !has(missing)) return { error: `${d.from} needs ${missing}${d.from === "estimate" ? ", your estimate as a number" : ""}` };
-  if (d.from === "estimate" && !(d.bytes > 0 && d.bytes < 1e18)) return { error: "estimate needs bytes, your estimate as a number" };
-  if (d.from === "estimate" && !has("name")) return { error: "estimate needs a name" };
+  const missing = { matches: "query", changes: "older_scan_id", calc: "formula" }[d.from];
+  if (missing && !has(missing)) return { error: `${d.from} needs ${missing}${d.from === "calc" ? ": size(…) of what it is made of, or your own estimate with its unit (3 GB), and why" : ""}` };
+  if (d.from === "calc" && !has("name")) return { error: "calc needs a name" };
   if (d.from === "total" && (d.paths?.length ?? 0) > 1 && !has("name")) return { error: "a total of several paths needs a name" };
   if (d.from === "total" && has("name") && !has("path") && !has("paths") && !has("query")) d[LOOSE] = true;
-  if (d.from === "total" && has("query") && has("paths")) return { error: "total takes a query or paths, not both" };
   return { d };
 }
+
+/** Whether a panel is nothing but one bar. */
+const lone = (p) => p.mark === "bars" && p.data.length === 1 && p.data[0].from === "total" && !p.wrong.length && !p.rest && !list(p.groups).length && p.rest_of === undefined && p.measure !== "files";
 
 /** Why a text that looks like JSON isn't any: `null` when it is, or doesn't look like it. */
 function broken(v) {
@@ -291,14 +293,34 @@ export function readDesign(args) {
     }
     if (rows.length > 12) out.wrong.push("at most 12 sources in a panel");
     // looks give way to what is shown
-    const guess = data.some((d) => d.from === "estimate");
-    if (guess && mark !== "bars" && !list(p.groups).length && p.rest_of === undefined) (mark = "bars"), said.read.push(`${p.mark} with an estimate as bars`);
+    // (what is worked out is no part of the disk: it stands in bars, with others in a panel of its own)
+    const beside = data.filter((d) => d.from === "calc").length;
+    if (beside && mark !== "bars" && (beside === data.length || ["waterfall", "drive"].includes(mark))) (mark = "bars"), said.read.push(`${p.mark} with calc as bars`);
     if (mark === "flow" && p.columns === "ages") (mark = "heat"), said.read.push("flow by ages as heat");
     // (what is taken away needs something to be taken from: the whole)
     if (mark === "waterfall" && data.length && !["total", "changes"].includes(data[0].from)) data.unshift({ from: "total" }), clear.unshift({ from: "total" }), said.read.push("the waterfall starts with the whole scan");
-    if (p.rest_of !== undefined && data.some((d) => d.from !== "total")) (delete out.rest_of), said.ignored.push("rest_of: only totals leave a rest");
+    if (p.rest_of !== undefined && data.some((d) => !["total", "calc"].includes(d.from))) (delete out.rest_of), said.ignored.push("rest_of: only totals leave a rest");
     return { ...out, mark, data, clear: { ...Object.fromEntries(Object.entries(p).filter(([k]) => k !== "data" && PANEL[k])), mark, data: clear } };
   });
+  panels = panels.flatMap((p) => {
+    const beside = p.data.filter((d) => d.from === "calc");
+    if (!beside.length || beside.length === p.data.length || (p.mark === "bars" && !list(p.groups).length && p.rest_of === undefined)) return [p];
+    said.read.push("calc in bars of its own");
+    const rest = p.data.filter((d) => d.from !== "calc");
+    return [{ ...p, data: rest, clear: { ...p.clear, data: rest } }, { mark: "bars", data: beside, skipped: [], wrong: [], rest: false, clear: { mark: "bars", data: beside } }];
+  });
+  // several of one bar each are one of several
+  if (panels.length > 1 && panels.filter(lone).length > 1) {
+    const [first, ...more] = panels.filter(lone);
+    const named_ = (p) => ({ ...p.data[0], ...(!p.data[0].name && p.title && { name: p.title }) });
+    first.data = [first, ...more].map(named_);
+    first.clear = { ...first.clear, data: first.data };
+    first.skipped = [first, ...more].flatMap((p) => p.skipped);
+    delete first.title;
+    delete first.clear.title;
+    panels = panels.filter((p) => !more.includes(p));
+    said.read.push("panels of one bar each as one panel");
+  }
   // what can't stand together stands side by side
   panels = panels.flatMap((p) => {
     const alone = p.data.filter((d) => ALONE.includes(d.from));
