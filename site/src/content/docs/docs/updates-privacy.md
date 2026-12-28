@@ -166,7 +166,7 @@ All of them go to GitHub, and only for updates:
 
 ### This website
 
-The website sets no cookies and loads no analytics scripts. When you download a file through it, the download server counts it: the day, the file, and the name of the site you came from (such as `github.com`), if your browser tells. Your address and your browser are not recorded with it. The counts are [public](https://duskxi.github.io/spaceknife-stats/).
+The website sets no cookies and loads no analytics scripts. When you download a file through it, the download server counts it: the day, the file, and the name of the site or app you came from (such as `github.com` or WeChat), if the link or your browser tells. Your address and which browser you use are not recorded. The counts are [public](https://duskxi.github.io/spaceknife-stats/).
 
 ### On your computer
 

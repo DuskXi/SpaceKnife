@@ -1,10 +1,12 @@
 // The Worker behind the download links (workers/download): what it fetches, what it never does, and
 // what it counts.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, test } from "node:test";
+import { runInNewContext } from "node:vm";
 
-import { Counts, source, started } from "../../workers/download/counts.js";
+import { cameFrom, Counts, source, started } from "../../workers/download/counts.js";
 import { serve, target } from "../../workers/download/files.js";
 
 const realFetch = globalThis.fetch;
@@ -145,6 +147,40 @@ test("a source is a host name or a word, and nothing else", () => {
     [null, ""], ["", ""], ["小红书", ""], ["a b", ""], ["<script>", ""], ["https://x.example/a?b=c", ""], ["me@example.com", ""], [".a", ""], ["a".repeat(61), ""],
   ])
     assert.equal(source(given), kept, given);
+});
+
+test("the page's word comes first, then the browser's Referer", () => {
+  const from = (query, referer) => cameFrom(request(`/v0.3.8/a.exe${query}`, { headers: referer ? { Referer: referer } : {} }));
+  assert.equal(from("?from=xhs", "https://spaceknife.kaltsit.dev/"), "xhs");
+  assert.equal(from("", "https://www.v2ex.com/t/1234#r5"), "v2ex.com"); // a link straight to the file
+  assert.equal(from("?from=%3Cb%3E", "https://old.reddit.com/"), "old.reddit.com");
+  assert.equal(from("", "android-app://com.reddit.frontpage/"), "com.reddit.frontpage");
+  assert.equal(from("", "https://spaceknife.kaltsit.dev/"), "spaceknife.kaltsit.dev");
+  assert.equal(from("", "not an address"), "");
+  assert.equal(from(""), "");
+});
+
+/** What public/from.js makes of a visit. */
+function landing({ search = "", referrer = "", agent = "Mozilla/5.0 Chrome/150" }) {
+  const document = { referrer, documentElement: { dataset: {} }, addEventListener() {} };
+  const location = { search, hostname: "spaceknife.kaltsit.dev", origin: "https://spaceknife.kaltsit.dev", pathname: "/zh/" };
+  runInNewContext(readFileSync(new URL("../../site/public/from.js", import.meta.url), "utf8"), { document, location, navigator: { userAgent: agent }, URL, URLSearchParams });
+  return document.documentElement.dataset.from ?? "";
+}
+
+test("the website's page finds out where a visitor came from", () => {
+  const wechat = "Mozilla/5.0 (Linux; Android 15) Chrome/130 Mobile Safari/537.36 MicroMessenger/8.0.60";
+  assert.equal(landing({ search: "?from=xhs", referrer: "https://www.google.com/" }), "xhs");
+  assert.equal(landing({ search: "?utm_source=chatgpt.com" }), "chatgpt.com");
+  assert.equal(landing({ search: "?ref=producthunt" }), "producthunt");
+  assert.equal(landing({ search: "?from=xhs&from=timeline", agent: wechat }), "xhs"); // passed on in WeChat
+  assert.equal(landing({ referrer: "https://www.zhihu.com/" }), "zhihu.com");
+  assert.equal(landing({ referrer: "android-app://com.reddit.frontpage/" }), "com.reddit.frontpage");
+  assert.equal(landing({ agent: wechat }), "weixin.qq.com");
+  assert.equal(landing({ referrer: "https://mp.weixin.qq.com/", agent: wechat }), "mp.weixin.qq.com");
+  assert.equal(landing({ referrer: "https://spaceknife.kaltsit.dev/zh/docs/" }), "");
+  assert.equal(landing({ search: "?from=%E5%B0%8F%E7%BA%A2%E4%B9%A6" }), "");
+  assert.equal(landing({}), "");
 });
 
 /** `ctx.storage.sql` of a Durable Object, over Node's SQLite. */

@@ -7,11 +7,20 @@
 
 import { target } from "./files.js";
 
-/** The site a download came through, as the website's page says (`?from=`): a host name or a short
- * word (`xhs`), "" when it says nothing usable. */
+/** A site as it is counted: a host name or a short word (`xhs`), "" for anything else. Kept as it
+ * came: which names are the same place is for whoever shows the counts to say. */
 export function source(text) {
   const s = (text ?? "").toLowerCase().replace(/^www\./, "");
   return /^[0-9a-z](?:[0-9a-z.-]{0,58}[0-9a-z])?$/.test(s) ? s : "";
+}
+
+/** Where a request came from: what the website's page says, else the page with the link, as the
+ * browser tells it (`Referer`): somebody linked to the file itself. The website's own name there
+ * means that the page didn't know either. */
+export function cameFrom(request) {
+  const said = source(new URL(request.url).searchParams.get("from"));
+  if (said) return said;
+  return source(URL.parse(request.headers.get("Referer") ?? "")?.hostname);
 }
 
 /** The release's file a request starts to download; null: it doesn't. A download in several pieces

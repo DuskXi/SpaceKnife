@@ -3,7 +3,7 @@
 // and passes it on to `Files`; Cloudflare's cache stands between the two (wrangler.jsonc).
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 
-import { Counts, source, started } from "./counts.js";
+import { cameFrom, Counts, started } from "./counts.js";
 import { answer, serve } from "./files.js";
 
 const counter = (env) => env.COUNTER.getByName("downloads");
@@ -36,7 +36,7 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === "/counts.json" && request.method === "GET")
       return answer(JSON.stringify(await counter(env).report()), 200, "public, max-age=300", { "Content-Type": "application/json" });
-    const from = source(url.searchParams.get("from"));
+    const from = cameFrom(request);
     // the cache tells copies apart by the whole address: only the part that names the file's
     // contents gets there
     const version = url.searchParams.get("v") ?? "";
