@@ -134,7 +134,7 @@ fn one(item: &Item, folders: &Folders<'_>, cancelled: &dyn Fn() -> bool) -> Opti
                 open::page(&file, at, n)
             };
             let sample = bytes.sample();
-            let mut source = Source::new(&sample, &mut fetch);
+            let mut source = Source::new(&sample, &mut fetch).stopping(cancelled);
             let (guess, details) = sk_identify::look(&mut source, &ext, |x| MODEL.get().scores(x));
             if cancelled() {
                 return None; // the pages may be missing: nothing to remember

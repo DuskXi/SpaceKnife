@@ -247,6 +247,9 @@ fn maker(d: &mut Details, name: &[u8]) {
     );
 }
 
+/// Directories of further pictures looked at in one file: they may name each other, and themselves.
+const PICTURES: usize = 16;
+
 /// TIFF's directories, wherever in the file they begin.
 struct Tiff {
     base: u64,
@@ -287,14 +290,27 @@ impl Tiff {
             return None;
         }
         let mut out = Vec::new();
-        for i in 0..u64::from(n) {
+        // what can't be read any more is left out
+        let all = s.upto(from + 2, 12 * usize::from(n));
+        let two = |b: &[u8]| {
+            let b = [b[0], b[1]];
+            if self.little {
+                u16::from_le_bytes(b)
+            } else {
+                u16::from_be_bytes(b)
+            }
+        };
+        let four = |b: &[u8]| {
+            let b = [b[0], b[1], b[2], b[3]];
+            if self.little {
+                u32::from_le_bytes(b)
+            } else {
+                u32::from_be_bytes(b)
+            }
+        };
+        for (i, e) in (0u64..).zip(all.as_chunks::<12>().0) {
             let at = from + 2 + 12 * i;
-            // what can't be read any more is left out
-            let (Some(tag), Some(kind), Some(count)) =
-                (self.u16(s, at), self.u16(s, at + 2), self.u32(s, at + 4))
-            else {
-                break;
-            };
+            let (tag, kind, count) = (two(e), two(&e[2..]), four(&e[4..]));
             let width = match kind {
                 1 | 2 | 6 | 7 => 1,
                 3 | 8 => 2,
@@ -305,7 +321,7 @@ impl Tiff {
             let at = if u64::from(count) * width <= 4 {
                 at + 8
             } else {
-                self.base + u64::from(self.u32(s, at + 8)?)
+                self.base + u64::from(four(&e[8..]))
             };
             out.push(Entry {
                 tag,
@@ -348,6 +364,7 @@ impl Tiff {
             }
         };
         measure(self, s, &main);
+        let mut left = PICTURES;
         for e in &main {
             match e.tag {
                 271 => maker(d, &self.text(s, e)),
@@ -362,6 +379,10 @@ impl Tiff {
                 // pictures of other sizes: the raw data of most cameras is one of them
                 330 if picture => {
                     for i in 0..u64::from(e.count.min(6)) {
+                        if left == 0 {
+                            break;
+                        }
+                        left -= 1;
                         let at = self.u32(s, e.at + 4 * i)?;
                         if let Some(sub) = self.entries(s, at) {
                             measure(self, s, &sub);

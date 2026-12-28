@@ -6,6 +6,12 @@ pub const PAGE: usize = 4096;
 /// Pages read of a file beyond its two ends, at most: 64 KB.
 pub const PAGES: usize = 16;
 
+/// Bytes looked at in one file, over and over again included, at most. Files as programs write them
+/// take a tenth of it; one whose directories point at each other would go on much longer.
+pub const WORK: usize = 4 << 20;
+/// What a look at a few bytes counts for: finding them costs more than copying them.
+const LOOK: usize = 64;
+
 /// Reads up to so many bytes at a place in the file; fewer at its end or when it can't.
 pub type Fetch<'a> = dyn FnMut(u64, usize) -> Vec<u8> + 'a;
 
@@ -16,6 +22,8 @@ pub struct Source<'a> {
     fetch: &'a mut Fetch<'a>,
     pages: Vec<(u64, Vec<u8>)>,
     left: usize,
+    work: usize,
+    stop: Option<&'a dyn Fn() -> bool>,
 }
 
 impl<'a> Source<'a> {
@@ -28,7 +36,21 @@ impl<'a> Source<'a> {
             fetch,
             pages: Vec::new(),
             left: PAGES,
+            work: 0,
+            stop: None,
         }
+    }
+
+    /// Asked now and then whether to go on: no more bytes once it says true, and what was found so
+    /// far is all there is.
+    pub fn stopping(mut self, stop: &'a dyn Fn() -> bool) -> Source<'a> {
+        self.stop = Some(stop);
+        self
+    }
+
+    /// Bytes looked at so far, as [`WORK`] counts them.
+    pub fn work(&self) -> usize {
+        self.work.min(WORK)
     }
 
     pub fn size(&self) -> u64 {
@@ -74,6 +96,16 @@ impl<'a> Source<'a> {
 
     /// Some of the bytes at `from`, at least one; None when they can't be had.
     fn piece(&mut self, from: u64, want: usize) -> Option<Vec<u8>> {
+        if self.work >= WORK {
+            return None;
+        }
+        let before = self.work >> 16;
+        self.work += LOOK + want.min(PAGE);
+        // every 64 KB, some 50 µs
+        if self.work >> 16 != before && self.stop.is_some_and(|s| s()) {
+            self.work = WORK;
+            return None;
+        }
         let within = |part: &[u8], start: u64| -> Option<Vec<u8>> {
             let skip = usize::try_from(from.checked_sub(start)?).ok()?;
             let rest = part.get(skip..).filter(|r| !r.is_empty())?;

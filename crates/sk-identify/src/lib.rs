@@ -89,7 +89,7 @@ pub struct Guess {
 }
 
 /// Extensions that say nothing about the contents.
-const GENERIC: &str = "ab aux sys bin dat data img raw tmp temp bak old orig out db cache dump file res pack pak pkg asset assets \
+const GENERIC: &str = "ab aux pb sig sys bin dat data img raw tmp temp bak old orig out db cache dump file res pack pak pkg asset assets \
     blob part partial crdownload download 001 rom image model map idx index sav save lock log 1 2 3";
 
 /// Extensions whose files always carry a mark we know: without it, the file is something else.
@@ -243,7 +243,7 @@ fn by_contents(
         _ => {}
     }
 
-    let text = signatures::text_like(sample.head) && signatures::text_like(sample.tail);
+    let text = signatures::text(sample);
     let scores = features(sample).map(|x| model(&x));
     let best = scores.as_ref().map(|scores| {
         let (label, score) = top(scores, |_| true);
@@ -370,6 +370,8 @@ fn compare(guess: &Guess, sample: &Sample, ext: &str, known: &[&'static Kind]) -
         Some(Basis::Signature) => match guess.kind {
             // any program may keep its files as XML or JSON, or leave them empty
             Some(k) if matches!(k.id, "blank" | "xml" | "json" | "jsonl") => listed(MARKED, ext),
+            // Windows keeps what an update changed of a file under the file's own name
+            Some(k) if k.id == "msdelta" => false,
             _ => true,
         },
         // text where a binary format should be

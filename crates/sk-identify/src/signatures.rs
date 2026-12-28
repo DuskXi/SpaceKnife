@@ -247,6 +247,9 @@ const AT_HEAD: &[(usize, &[u8], &str)] = &[
     (0, b"PA30", "msdelta"),
     (0, b"PA31", "msdelta"),
     (0, b"PA19", "msdelta"),
+    // as the component store keeps them: behind a checksum
+    (4, b"PA30", "msdelta"),
+    (4, b"PA31", "msdelta"),
     (0, b"DCM\x01", "msdelta"),
     (0, b"DCN\x01", "msdelta"),
     (0, b"DCS\x01", "msdelta"),
@@ -1704,6 +1707,51 @@ fn pnm(h: &[u8]) -> bool {
 }
 
 // --------------------------------------------------------------------------- text
+
+/// Whether both ends of a file are text.
+pub(crate) fn text(sample: &crate::Sample) -> bool {
+    let little = match sample.head {
+        [0xff, 0xfe, ..] => true,
+        [0xfe, 0xff, ..] => false,
+        // DOS programs closed a text with Ctrl+Z
+        _ => {
+            let tail = sample.tail.strip_suffix(b"\x1a").unwrap_or(sample.tail);
+            return text_like(sample.head) && (tail.is_empty() || text_like(tail));
+        }
+    };
+    // the mark at the start speaks for the end as well, which by itself is just pairs of bytes
+    let end = sample.size.saturating_sub(sample.tail.len() as u64);
+    let skip = usize::from(end % 2 == 1);
+    utf16(&sample.head[2..], little) && utf16(sample.tail.get(skip..).unwrap_or(&[]), little)
+}
+
+/// Whether the bytes, from a character's first on, are UTF-16 as text has it: no control
+/// characters, no halves of pairs but where the sample cuts one.
+fn utf16(b: &[u8], little: bool) -> bool {
+    let units: Vec<u16> = b
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|p| {
+            if little {
+                u16::from_le_bytes(*p)
+            } else {
+                u16::from_be_bytes(*p)
+            }
+        })
+        .collect();
+    let mut halves = 0;
+    for c in char::decode_utf16(units) {
+        match c {
+            Ok('\t' | '\n' | '\r' | '\u{c}' | '\u{1b}' | '\u{8}' | '\u{1a}') => {}
+            // the last two of each plane are no characters
+            Ok(c) if c < ' ' || u32::from(c) & 0xfffe == 0xfffe => return false,
+            Ok(_) => {}
+            Err(_) => halves += 1,
+        }
+    }
+    halves <= 2
+}
 
 /// Whether the bytes are text: UTF-8 or UTF-16, or an older encoding without control characters.
 pub(crate) fn text_like(b: &[u8]) -> bool {

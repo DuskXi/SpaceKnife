@@ -506,6 +506,53 @@ fn from_the_review() {
         .flat_map(|c| [c, 0])
         .collect();
     assert!(look(&wide, "sql").kind.unwrap().text);
+    // and long ones with it that have hardly a plain character: the end is told by the start
+    for (text, n) in [
+        ("今天的日志：没有问题。\r\n", 900),
+        ("記録、異常なし😀\n", 1200),
+    ] {
+        for little in [true, false] {
+            let wide: Vec<u8> = "\u{feff}"
+                .chars()
+                .chain(text.repeat(n).chars())
+                .collect::<String>()
+                .encode_utf16()
+                .flat_map(|u| {
+                    if little {
+                        u.to_le_bytes()
+                    } else {
+                        u.to_be_bytes()
+                    }
+                })
+                .collect();
+            for ext in ["txt", "log", "ini", "srt", ""] {
+                let g = look(&wide, ext);
+                assert!(g.kind.is_some_and(|k| k.text), ".{ext}: {g:?}");
+                assert_ne!(g.extension, Match::Differs, ".{ext}");
+            }
+        }
+    }
+    // a text closed with Ctrl+Z, as DOS did
+    let old = [&b"DEVICE=HIMEM.SYS\r\n".repeat(400)[..], b"\x1a"].concat();
+    assert!(look(&old, "").kind.unwrap().text);
+    // the mark alone makes no text
+    assert_eq!(id(&[&[0xff, 0xfe][..], &noise(9000)].concat(), "txt"), None);
+    // the component store's delta files: a checksum in front, and the names of what they change
+    for start in [
+        &b"\x4e\x9a\x01\x77PA30"[..],
+        b"\x4e\x9a\x01\x77PA31",
+        b"DCS\x01",
+    ] {
+        for ext in ["dll", "ttf", "vbs", "ini", "png"] {
+            let g = look(&with(start), ext);
+            assert_eq!(g.kind.unwrap().id, "msdelta");
+            assert_ne!(g.extension, Match::Differs, ".{ext}");
+        }
+    }
+    // extensions of too many things
+    for ext in ["sig", "pb"] {
+        assert_eq!(id(&bytes, ext), None, ".{ext}");
+    }
 }
 
 /// Formats added after the review, from their specifications.

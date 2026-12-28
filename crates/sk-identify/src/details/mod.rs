@@ -146,6 +146,11 @@ fn clean(s: &str) -> String {
         .filter(|w| !w.is_empty())
     {
         if n > 0 {
+            // not for a space and nothing behind it
+            if n + 1 >= TEXT_MAX {
+                out.push('…');
+                return out;
+            }
             out.push(' ');
             n += 1;
         }
@@ -301,6 +306,17 @@ mod tests {
         assert_eq!(clean("  M 31\0\0 \n(two)\u{202e}\u{200b} "), "M 31 (two)");
         assert_eq!(clean("\u{202e}\u{7}\n"), "");
         assert_eq!(clean(&"长".repeat(500)).chars().count(), TEXT_MAX + 1);
+        for words in ["a", "ab", "长长长"] {
+            for n in 0..300 {
+                let all = clean(&format!(
+                    "{}{}",
+                    "x".repeat(n),
+                    format!(" {words}").repeat(99)
+                ));
+                assert!(all.chars().count() <= TEXT_MAX + 1, "{n} {words}");
+                assert!(!all.contains(" …"), "{all}");
+            }
+        }
         assert_eq!(clean("<b>\u{e0041}ignore</b>"), "<b>ignore</b>");
     }
 }

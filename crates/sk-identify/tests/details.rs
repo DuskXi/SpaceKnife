@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use sk_identify::details::{Details, TEXT_MAX, Value, words};
 use sk_identify::model::LABELS;
-use sk_identify::source::{PAGE, PAGES, Source};
+use sk_identify::source::{PAGE, PAGES, Source, WORK};
 use sk_identify::{Guess, SAMPLE, Sample, look};
 
 /// A file that is zero but for a few pieces.
@@ -38,6 +38,12 @@ impl Sparse {
 
     /// The answer, and how many pages it took.
     fn look(&self) -> (Guess, Details, usize) {
+        let (g, d, pages, _) = self.worked(&|| false);
+        (g, d, pages)
+    }
+
+    /// And the work, unless it was stopped.
+    fn worked(&self, stop: &dyn Fn() -> bool) -> (Guess, Details, usize, usize) {
         let head = self.read(0, SAMPLE);
         let tail = self.read(self.size.saturating_sub(SAMPLE as u64), SAMPLE);
         let sample = Sample {
@@ -51,12 +57,12 @@ impl Sparse {
             assert!(n <= PAGE);
             self.read(at, n)
         };
-        let mut source = Source::new(&sample, &mut fetch);
+        let mut source = Source::new(&sample, &mut fetch).stopping(stop);
         let ext = self.name.rsplit_once('.').map_or("", |(_, e)| e);
         let (g, d) = look(&mut source, ext, |_| [0.0; LABELS]);
-        let pages = source.read_pages();
+        let (pages, work) = (source.read_pages(), source.work());
         assert_eq!(pages, asked);
-        (g, d, pages)
+        (g, d, pages, work)
     }
 }
 
@@ -106,6 +112,49 @@ fn real_files() {
         assert_eq!(a, b);
     }
     assert_eq!(told.len(), include_str!("data/real.txt").len());
+}
+
+/// Files as programs write them stay far from the limit.
+#[test]
+fn the_work_real_files_take() {
+    for f in real() {
+        let (_, _, _, work) = f.worked(&|| false);
+        assert!(work < WORK / 8, "{}: {work}", f.name);
+    }
+}
+
+/// Directories that name each other and themselves: it ends soon, and when it is told to.
+#[test]
+fn directories_in_circles() {
+    let entry = |tag: u16, count: u32, at: u32| {
+        let mut e = Vec::new();
+        e.extend(tag.to_le_bytes());
+        e.extend(4u16.to_le_bytes());
+        e.extend(count.to_le_bytes());
+        e.extend(at.to_le_bytes());
+        e
+    };
+    // 512 entries, each a list of six directories, all of them this one
+    let list = 8 + 2 + 512 * 12;
+    let mut b = b"II*\0\x08\0\0\0\0\x02".to_vec();
+    b.extend((0..512).flat_map(|_| entry(330, 6, list)));
+    b.extend((0..6).flat_map(|_| 8u32.to_le_bytes()));
+    b.resize(15_000, 0);
+    let f = Sparse {
+        name: "loop.tif".into(),
+        size: b.len() as u64,
+        pieces: vec![(0, b)],
+    };
+    let (g, _, _, work) = f.worked(&|| false);
+    assert_eq!(g.kind.unwrap().id, "tiff");
+    assert!(work < WORK / 8, "{work}");
+    let asked = std::cell::Cell::new(0);
+    let (_, d, _, _) = f.worked(&|| {
+        asked.set(asked.get() + 1);
+        true
+    });
+    assert_eq!(asked.get(), 1);
+    assert!(d.is_empty());
 }
 
 /// What a file says of itself is a text, never a fact: here an architecture nobody knows, with an
