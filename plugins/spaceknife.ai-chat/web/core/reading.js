@@ -43,13 +43,12 @@ export const designTool = {
       title: text("The point, in words without numbers; like every name in the user's language"),
       panels: {
         type: "array",
-        description: "1 to 4 small charts",
         items: {
           type: "object",
           required: ["mark", "data"],
           properties: {
             mark: { type: "string", enum: MARKS, description: "bars: compare. strip, tree: parts of a whole, few or many. line, area: over time. histogram: sizes, ages or time. calendar: months or days. scatter: files by age and size. heat: folders by `columns`. flow: folders or groups to kinds of files. waterfall: a total, what the next ones take away, what is left. drive: how full the drive is" },
-            title: text("What this one shows"),
+            title: { type: "string" },
             data: {
               type: "array",
               items: {
@@ -60,7 +59,7 @@ export const designTool = {
                     type: "string",
                     enum: FROM,
                     description:
-                      "children, files (the largest), kinds, ages: of `path`. matches: files that fit `query`. sizes: by size of file. months: changed in each `step`. days: on each day of `month`. changes: since `older_scan_id`. cleanup: what SpaceKnife can clean; with a `name` as one row. total: one row called `name`, of a `path`, of several `paths` or of what fits `query`. estimate: your own guess, `name` and `bytes`",
+                      "children, files (the largest), kinds, ages: of `path`. matches: files that fit `query`. sizes: by size of file. months: changed in each `step`. days: on each day of `month`. changes: since `older_scan_id`. cleanup: what SpaceKnife can clean; with a `name` as one row. total: one row called `name`, of a `path`, several `paths` or what fits `query`. estimate: your own guess, `name` and `bytes`",
                   },
                   path: text("Default: the whole scan"),
                   paths: texts("Only total"),
@@ -76,7 +75,7 @@ export const designTool = {
             },
             groups: { type: "array", description: "Puts rows together under your names", items: { type: "object", required: ["name", "match"], properties: { name: { type: "string" }, match: texts("Paths, or masks for names") } } },
             rest_of: text("Folder, \"\" for the whole scan: also shows what the totals leave of it"),
-            columns: { type: "string", enum: ["kinds", "ages"], description: "Only heat" },
+            columns: { type: "string", enum: ["kinds", "ages", "folders"], description: "Only heat. folders: those of one name in each" },
             measure: { type: "string", enum: ["size", "files"] },
             sort: { type: "string", enum: ["largest", "name", "oldest", "newest", "as_given"] },
             top: { type: "integer", description: "Most rows" },
@@ -109,7 +108,7 @@ const WORDS = {
     change: "changes", diff: "changes", difference: "changes", compare: "changes", sum: "total", totals: "total", path: "total", paths: "total", guess: "estimate", estimated: "estimate",
   },
   step: { monthly: "month", months: "month", quarterly: "quarter", quarters: "quarter", yearly: "year", annually: "year", annual: "year", years: "year" },
-  columns: { type: "kinds", types: "kinds", class: "kinds", classes: "kinds", kind: "kinds", age: "ages" },
+  columns: { type: "kinds", types: "kinds", class: "kinds", classes: "kinds", kind: "kinds", age: "ages", folder: "folders", subfolders: "folders", names: "folders" },
   measure: { bytes: "size", size_on_disk: "size", space: "size", gb: "size", count: "files", file_count: "files", number: "files", number_of_files: "files" },
   sort: { size: "largest", desc: "largest", descending: "largest", largest_first: "largest", biggest: "largest", alphabetical: "name", time: "oldest", none: "as_given" },
 };
@@ -271,7 +270,7 @@ export function readDesign(args) {
     for (const x of m.odd) if (x.at.startsWith(`panels.${i}.`) && !/\.data\.\d+$/.test(x.at)) out.wrong.push(`${x.at.split(".").slice(2).join(".")} has no field ${x.key}`);
     // (how it looks changes no number)
     if (!MARKS.includes(mark)) said.read.push(`mark ${JSON.stringify(mark ?? "")} as bars`), (mark = "bars");
-    for (const [k, all] of [["measure", ["size", "files"]], ["columns", ["kinds", "ages"]]]) if (p[k] !== undefined && !all.includes(p[k])) out.wrong.push(`${k} ${JSON.stringify(p[k])}: use ${all.join(" or ")}`);
+    for (const [k, all] of [["measure", ["size", "files"]], ["columns", ["kinds", "ages", "folders"]]]) if (p[k] !== undefined && !all.includes(p[k])) out.wrong.push(`${k} ${JSON.stringify(p[k])}: use ${all.join(" or ")}`);
     const rows = list(p.data);
     const data = [];
     const clear = [];
@@ -333,7 +332,7 @@ export function strictSchema(scan_id, only = designTool) {
         data: { type: "array", items: { anyOf: rows } },
         groups: { anyOf: [{ type: "array", items: shape({ name: { type: "string" }, match: { type: "array", items: { type: "string" } } }) }, { type: "null" }] },
         rest_of: maybe("string"),
-        columns: choice(["kinds", "ages"]),
+        columns: choice(["kinds", "ages", "folders"]),
         measure: choice(["size", "files"]),
       }),
     },

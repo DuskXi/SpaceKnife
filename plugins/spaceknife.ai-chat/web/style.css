@@ -158,6 +158,7 @@ pre { margin: 0; padding: 8px; overflow: auto; border-radius: var(--radius); bac
 /* one the model designed */
 .strip > .free { background: none; box-shadow: inset 0 0 0 1px var(--border); }
 .chart.design { position: relative; }
+.cards { display: flex; flex-direction: column; gap: 8px; }
 .panels { display: grid; gap: 14px 18px; }
 /* narrow: one below the other, in their order (the columns are no boxes then) */
 .panels.several { container-type: inline-size; }

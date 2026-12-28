@@ -757,7 +757,7 @@ const CASES = {
     assert.deepEqual(seen, ["2026-02", "2026-02"]);
   },
   async "好的：插件自己多发的那一次，最多一次，停得下来，答到一半停下就不发"() {
-    const asks = (body) => JSON.stringify(body.messages).includes("there is no chart by purpose yet");
+    const asks = (body) => JSON.stringify(body.messages).includes("no chart yet that says more than the map");
     fake.answer = ({ turn, body }) => (asks(body) ? { text: "慢慢说", endless: true } : turn === 0 ? { calls: [{ name: "describe", args: { scan_id: "s1" } }] } : { text: "都在这里。" });
     const p = await open("claude", { tools: { ...tools(), ...disk } });
     p.ask("分析一下");

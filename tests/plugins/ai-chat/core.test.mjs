@@ -521,7 +521,7 @@ test("看不见的字、改方向的字写出来，表情留着", () => {
 
 test("给模型的说明只许变短：不超过现在的长度，里面没有写好的调用", async () => {
   // 改短了就把这里的数跟着改小；要加长，先想想能不能由程序来做（容错、参数格式、报错里给改好的调用）
-  const MOST = { eager: 1379, model: 1232, auto: 1232, chart: 396, design_chart: 1182, howTo: 331 };
+  const MOST = { eager: 1364, model: 1232, auto: 1232, chart: 396, design_chart: 1182, howTo: 283 };
   const { howTo } = await core("open.js");
   const { designTool } = await core("reading.js");
   const { chartTool } = await core("charts.js");
@@ -1791,11 +1791,17 @@ test("设计图表 · 写错了：一次说全，改不好就退回最接近的�
   const asked = fake.chats().map((x) => x.body).find((b) => b.output_config?.format);
   assert.deepEqual([asked.output_config.format.type, asked.tools, asked.output_config.format.schema.required], ["json_schema", undefined, ["scan_id", "title", "panels"]]);
   assert.match(second.text, /sees this plain chart instead/);
-  // 一个问题里不会一直画下去
+  // 画几张不设上限，同一种图用几次都行；同样的数据画同样的图才拦
   fake.answer = ({ turn }) => (turn < 7 ? { calls: [{ name: "design_chart", args: { scan_id: "s1", title: `第${"一二三四五六七"[turn]}张`, panels: [{ mark: "bars", data: [{ from: "kinds", path: [D, `${D}\\runs`, `${D}\\models`, `${D}\\envs`, `${D}\\datasets`, `${D}\\runs\\exp1`, `${D}\\runs\\exp2`][turn] }] }] } }] } : { text: "好" });
   const again = talk("再画");
   await go(again);
-  assert.deepEqual(again.messages.filter((m) => m.role === "tool").map((m) => m.ok), [true, true, true, true, false, false, false]);
+  assert.deepEqual(again.messages.filter((m) => m.role === "tool").map((m) => m.ok), Array(7).fill(true));
+  fake.answer = ({ turn }) => (turn < 3 ? { calls: [{ name: "design_chart", args: { scan_id: "s1", title: `第${"一二三"[turn]}张`, panels: [{ mark: "bars", title: "换个说法".slice(turn), data: [{ from: "kinds" }] }] } }] } : { text: "好" });
+  const same = talk("还画");
+  await go(same);
+  const said = same.messages.filter((m) => m.role === "tool");
+  assert.deepEqual([said[0].ok, said[1].ok], [true, false]);
+  assert.match(said[1].text, /drawn already/);
 });
 
 test("主动画图：开放的问题要出一组；一组里错了一块，别的照画；画过了就不再补固定图", async () => {
@@ -1809,8 +1815,8 @@ test("主动画图：开放的问题要出一组；一组里错了一块，别�
   await go(chat);
   const { body } = fake.chats().at(-1);
   const system = JSON.stringify(body.system);
-  assert.match(JSON.stringify(body.messages[0]), /分析一下[^]*<how_to_answer>[^]*by PURPOSE[^]*drive for a whole drive/);
-  assert.match(system, /set of 2 to 4 charts without being asked/);
+  assert.match(JSON.stringify(body.messages[0]), /分析一下[^]*<how_to_answer>[^]*stands_out[^]*as many as it takes/);
+  assert.match(system, /charts without being asked for/);
   const said = chat.messages.filter((m) => m.role === "tool");
   assert.deepEqual(said.map((m) => [m.ok, m.chart?.panels?.length]), [[true, 1], [false, undefined], [false, undefined]]);
   assert.match(said[0].text, /"not_drawn":\["panel 2 \\"坏的\\": .*matches needs query/);
@@ -1822,7 +1828,7 @@ test("主动画图：开放的问题要出一组；一组里错了一块，别�
   await go(tongue);
   assert.deepEqual(tongue.messages.filter((m) => m.role === "tool").map((m) => m.ok), [false, true]);
   assert.match(tongue.messages.find((m) => m.role === "tool").text, /the user writes in Chinese/);
-  assert.match(tongue.messages[0].how, /by PURPOSE[^]*every title and name in Chinese/);
+  assert.match(tongue.messages[0].how, /groups you name[^]*every title and name in Chinese/);
   assert.match(opens.howTo("Analyse it", true), /every title and name in the language of the user's message/);
   assert.equal(opens.inOtherLetters("Analyse it", ["空间"]), null);
   // 瀑布图起点以后不写 minus 也当减掉的；没写整张的标题就用第一块的；写在「其余」上的说明不要
@@ -1851,13 +1857,13 @@ test("主动画图：开放的问题要出一组；一组里错了一块，别�
   fake.answer = () => ({ text: "好" });
   await go(talk("分析一下"));
   const last = fake.chats().at(-1).body;
-  assert.ok(!/drive for a whole drive|could_go/.test(JSON.stringify(last)) && /waterfall, with cleanup/.test(JSON.stringify(last.messages)));
+  assert.ok(!/how full the drive is|could_go/.test(JSON.stringify(last)) && /stands_out/.test(JSON.stringify(last.messages)));
   host.tools.list_drives = drives;
   // 只画了文件夹的占比：退回一次，说明道理；画了别的，当场提醒；答完了还没有，自动补一次，只补一次
   const folders = { calls: [{ name: "chart", args: { kind: "share", scan_id: "s1" } }] };
   const old = { calls: [{ name: "chart", args: { kind: "age", scan_id: "s1" } }] };
   fake.answer = ({ turn, body }) => {
-    const more = JSON.stringify(body.messages).includes("there is no chart by purpose yet");
+    const more = JSON.stringify(body.messages).includes("no chart yet that says more than the map");
     return more ? (body.messages.at(-1).content.some((x) => x.type === "tool_result") ? { text: "大头是训练。" } : step([good])) : [folders, old, folders, { text: "最大的是 models。" }][turn];
   };
   const third = talk("空间都花在哪了？帮我看看");
@@ -1871,18 +1877,48 @@ test("主动画图：开放的问题要出一组；一组里错了一块，别�
   assert.ok(!toSummarise({ ...third, messages: [...third.messages, userMessage("好", null), { ...third.messages.at(-1), id: "z" }] }, 1e5).text.includes("how_to_answer"));
   assert.ok(!asText({ ...third, created: 0 }).includes("how_to_answer"));
   assert.deepEqual(fake.chats().at(-1).body.messages.map((m) => m.role), ["user", "assistant", "user", "assistant", "user", "assistant", "user", "assistant", "user", "assistant", "user"]);
-  // 画过一次按用途的，后面的问题不再要求；问单独一项、不要图的也不要求
+  // 追问也重新看数据，照样要求；问单独一项、不要图的不要求
   const before = third.messages.length;
   third.messages.push(userMessage("再帮我分析一下", { scan_id: "s1" }));
   fake.answer = ({ turn }) => [old, { text: "好" }][turn];
   await go(third);
-  assert.deepEqual([third.messages[before].how, third.messages.some((m, i) => i > before && m.role === "more")], ["", false]);
+  assert.match(third.messages[before].how, /stands_out/);
+  assert.equal(third.messages.filter((m, i) => i > before && m.role === "more").length, 1);
   for (const text of ["pip 的缓存有多大？", "分析一下，不要画图", "选中的这一项是什么？能不能删，删了会怎样？", "How large is the pip cache?", "切到火焰图，看看 Projects 里面。"]) assert.ok(!opens.isOpen({ text }), text);
-  for (const text of ["扫描一下我的W盘并且为我分析一下", "怎么清理比较好？", "扫描我选的这个盘，看看空间都用在哪。", "Where did all my space go?", "How should I clean this up?", "Give me an overview"]) assert.ok(opens.isOpen({ text }), text);
+  for (const text of ["扫描一下我的W盘并且为我分析一下", "再分析一下这个项目", "怎么清理比较好？", "扫描我选的这个盘，看看空间都用在哪。", "Where did all my space go?", "How should I clean this up?", "Give me an overview"]) assert.ok(opens.isOpen({ text }), text);
   // 「需要时」：不催它画
   await config.setOptions(config.by, { charts: "model" });
   await go(talk("分析一下"));
   assert.match(JSON.stringify(fake.chats().at(-1).body.system), /Most answers need no chart/);
+});
+
+test("看相接在工具的结果里：开放的问题才有，一个文件夹说一次；追问别的文件夹，重新看", async () => {
+  const { SHAPES } = await import("./shapes.mjs");
+  await use("claude", MODELS.claude);
+  const { tools: vm } = SHAPES.相近的项目;
+  Object.assign(host.tools, vm);
+  const W = "D:\\work";
+  const look = (path) => ({ name: "list_children", args: { scan_id: "s1", path } });
+  const said = (chat, from = 0) => chat.messages.slice(from).filter((m) => m.role === "tool").map((m) => JSON.parse(m.text).stands_out ?? null);
+  fake.answer = ({ turn }) => (turn ? { text: "好" } : { calls: [look(W), { name: "describe", args: { scan_id: "s1", path: W } }, look(`${W}\\run-01`), look(`${W}\\run-01\\src`)] });
+  const chat = talk("分析一下");
+  await go(chat);
+  const [all, again, one, tiny] = said(chat);
+  assert.match(all[0], /9 folders have the same folders in them .* Chart: heat of children with columns folders/);
+  assert.equal(again, null); // 同一个文件夹只说一次
+  assert.ok(one?.length && !/9 folders/.test(one.join())); // 别的文件夹：别的特征
+  assert.equal(tiny, null); // 占不到二十分之一的不看
+  // 追问：又从头看
+  const before = chat.messages.length;
+  chat.messages.push(userMessage("再看看 run-02 这个项目，也分析一下", { scan_id: "s1", folder: `${W}\\run-02` }));
+  fake.answer = ({ turn }) => (turn ? { text: "好" } : { calls: [look(`${W}\\run-02`)] });
+  await go(chat);
+  assert.ok(said(chat, before)[0]?.length);
+  // 问具体的一件事：不看
+  fake.answer = ({ turn }) => (turn ? { text: "好" } : { calls: [look(W)] });
+  const single = talk("run-01 有多大？");
+  await go(single);
+  assert.deepEqual(said(single), [null]);
 });
 
 test("设计图表 · 错了两次、第三次对了：一定画出来；没成的不占名额，错误换了不算又错", async () => {

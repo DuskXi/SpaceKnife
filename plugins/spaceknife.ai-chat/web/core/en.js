@@ -612,4 +612,6 @@ export const en = {
   "SpaceKnife 或扩展包说能清理的": "Could be cleaned up, say SpaceKnife or an extension pack",
   "标出来的都清掉的话，空着的大约是 {size}。里面有的只是扩展包说能清，SpaceKnife 不认得，要你自己看。": "Without what is marked, about {size} would be free. For some of it only an extension pack says that it can go; SpaceKnife doesn’t know it, so look for yourself.",
   "让它重写了 {n} 次": "asked to rewrite a call {n}×",
+  "同名的文件夹各有多大": "How large the folders of the same name are",
+  "只列了最大的 {n} 个同名文件夹，一共 {m} 个。": "Only the {n} largest names out of {m} are listed.",
 };

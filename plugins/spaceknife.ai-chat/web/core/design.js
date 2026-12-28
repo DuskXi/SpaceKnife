@@ -40,7 +40,7 @@ const DRAWN = [...MARKS.filter((x) => x !== "drive"), "capacity"];
 /** How many questions are on their way to the program at a time. */
 const AT_ONCE = 4;
 /** Limits of one chart: what a narrow panel can hold, and what the program is asked for it. */
-const MOST = { panels: 4, sources: 12, groups: 12, rows: 24, dots: 300, asks: 60, text: 90 };
+const MOST = { panels: 12, sources: 12, groups: 12, rows: 24, dots: 300, asks: 60, text: 90 };
 /** How many places of a group are kept, to be seen and checked. */
 const KEPT = 100;
 /** How many folders are looked into for one table, and how many columns there is room for. */
@@ -91,8 +91,8 @@ function belongs(row, match) {
 // ------------------------------------------------------------------ the numbers
 
 /** Asks the program, a few calls at a time and not without end. */
-function asker(scan_id, signal) {
-  let left = MOST.asks;
+export function asker(scan_id, signal, asks = MOST.asks) {
+  let left = asks;
   const said = new Map();
   const waiting = [];
   let busy = 0;
@@ -225,7 +225,7 @@ function apart(rows) {
 
 /** One source → `{ rows, total, axis?, under, more? }`; `total`: of the whole, also of what is not in
  *  `rows`; `more`: there are more than were asked for. */
-async function source(d, ask, { mark, measure, scan_id, now }) {
+export async function source(d, ask, { mark, measure, scan_id, now }) {
   const path = words(d.path, 4096) || undefined;
   const query = words(d.query, 1000);
   const name = words(d.name, 60);
@@ -653,8 +653,18 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
     if (mark === "heat" && rows.some((r) => !r.path)) return wrong("heat needs folders as rows: children, cleanup or total, without groups");
     if (mark === "flow" && rows.some((r) => !r.parts)) return wrong("flow needs folders as rows: children, cleanup, or total with path or paths");
     if (rows.flatMap((r) => (r.path ? [r] : r.parts)).length > LOOKED) return wrong(`flow looks into everything that is in a group, at most ${LOOKED} in all: let groups match folders (children), not single files`);
-    const kinds = p.columns !== "ages";
+    const same = mark === "heat" && p.columns === "folders"; // (what is called the same in them)
+    const kinds = p.columns !== "ages" && !same;
+    const called = new Map(); // names as they are first written
     const cells = await each(rows, async (r) => {
+      if (same) {
+        const { items = [] } = await ask("list_children", { path: r.path, limit: 200 });
+        return new Map(items.filter((x) => x.kind === "dir").map((x) => {
+          const id = onWindows(x.path) ? lastOf(x.path).toLowerCase() : lastOf(x.path);
+          if (!called.has(id)) called.set(id, lastOf(x.path));
+          return [id, (measure === "files" ? x.files : x.size_on_disk) ?? 0];
+        }));
+      }
       if (kinds) {
         const out = new Map();
         for (const said of await Promise.all((r.path ? [r] : r.parts).map((x) => ask("describe", { path: x.path, top: 1 }))))
@@ -669,14 +679,23 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
     });
     let ids = SPAN_NAMES.map((_, i) => String(i));
     if (kinds) ids = [...new Set(cells.flatMap((c) => [...c.keys()]))].map((id) => [id, sum(cells.map((c) => ({ value: c.get(id) })))]).filter((x) => x[1]).sort((a, b) => b[1] - a[1]).map(([id]) => id);
-    else out.spans = true;
+    else if (same) {
+      ids = [...called.keys()].filter((id) => cells.filter((c) => c.get(id)).length >= 2).map((id) => [id, sum(cells.map((c) => ({ value: c.get(id) })))]).sort((a, b) => b[1] - a[1]).map(([id]) => id);
+      if (!ids.length) return wrong("no folders in these are called the same: use columns kinds or ages", (c) => ({ ...c, columns: "kinds" }));
+      out.same = true;
+    } else out.spans = true;
     if (!ids.length) return wrong("there is not enough in it to draw");
     // (what flows somewhere has to arrive there: small kinds go together)
     const few = mark === "flow" && ids.length > COLUMNS ? ids.splice(COLUMNS - 1) : [];
     if (ids.length > COLUMNS) (out.columns_of = ids.length), (ids.length = COLUMNS);
-    out.columns = ids.map((id) => (kinds ? (CLASS_NAMES[id]?.() ?? id) : SPAN_NAMES[id]()));
-    out.cols = ids.map((id) => (kinds ? { class: id } : { ...(id < AGES.length && { after: Math.round(now) - AGES[id] * 86400 }), ...(id > 0 && { before: Math.round(now) - AGES[id - 1] * 86400 }) }));
+    out.columns = ids.map((id) => (kinds ? (CLASS_NAMES[id]?.() ?? id) : same ? called.get(id) : SPAN_NAMES[id]()));
+    out.cols = ids.map((id) => (kinds ? { class: id } : same ? { below: called.get(id) } : { ...(id < AGES.length && { after: Math.round(now) - AGES[id] * 86400 }), ...(id > 0 && { before: Math.round(now) - AGES[id - 1] * 86400 }) }));
     rows = rows.map((r, i) => ({ ...r, cells: [...ids.map((id) => cells[i].get(id) ?? 0), ...(few.length ? [sum(few.map((id) => ({ value: cells[i].get(id) })))] : [])] }));
+    // (what is in none of these columns is part of the row all the same)
+    if (same && rows.some((r) => worth(r.value - r.cells.reduce((n, v) => n + v, 0), r.value))) {
+      rows = rows.map((r) => ({ ...r, cells: [...r.cells, Math.max(0, r.value - r.cells.reduce((n, v) => n + v, 0))] }));
+      out.columns.push(t("其余")), out.cols.push({});
+    }
     if (few.length) out.columns.push(t("其余类别")), out.cols.push({});
     if (mark === "heat") delete out.total;
     else out.total = sum(rows);
@@ -886,6 +905,9 @@ export function byPurpose(c) {
   });
 }
 
+/** Whether a chart says more than how large the folders are, which the map beside the chat shows. */
+export const tells = (c) => c?.kind === "design" && (byPurpose(c) || c.panels.some((p) => p.axis || p.spans || p.columns || p.measure === "change" || ["waterfall", "capacity", "scatter"].includes(p.mark) || p.from.some((f) => ["cleanup", "kinds", "ages", "files"].includes(f.from))));
+
 /** Whether a chart that was kept can be drawn: it comes back from the disk. */
 export const sound = (c) => typeof c?.title === "string" && Array.isArray(c.panels) && c.panels.every(whole);
 const strings = (v) => Array.isArray(v) && v.every((x) => typeof x === "string");
@@ -950,6 +972,7 @@ export function nameOfPanel(p) {
   if (p.axis === "span" || p.spans) return t("多久没改过");
   if (p.axis === "bins") return t("文件有多大");
   if (p.axis === "time") return t("什么时候改的");
+  if (p.same) return t("同名的文件夹各有多大");
   if (["heat", "flow"].includes(p.mark) || from === "kinds") return t("各是哪类文件");
   if (from === "changes") return t("变了多少");
   if (from === "files") return t("最大的文件");
@@ -987,7 +1010,8 @@ export function cutOf(p) {
   if (p.cut && ["oldest", "newest", "some"].includes(p.cut.by)) out.push(p.cut.by === "oldest" ? t("只画了最旧的 {n} 项，另外 {m} 项没有画。", left) : p.cut.by === "newest" ? t("只画了最新的 {n} 项，另外 {m} 项没有画。", left) : t("只画了 {n} 项，另外 {m} 项没有画。", left));
   else if (p.cut) out.push(p.cut.grouped ? t("只有最大的 {n} 项分了组，一共 {m} 项。", { n: count(p.cut.shown), m: count(p.cut.of) }) : t("只画了最大的 {n} 项，另外 {m} 项没有画。", { n: count(p.cut.shown), m: count(p.cut.of - p.cut.shown) }));
   if (p.undrawn > 0) out.push(t("没有画进来的还有 {size}。", { size: amount(p, p.undrawn) }));
-  if (p.columns_of) out.push(t("只列了最多的 {n} 类，一共 {m} 类。", { n: p.columns.length, m: p.columns_of }));
+  if (p.columns_of && p.same) out.push(t("只列了最大的 {n} 个同名文件夹，一共 {m} 个。", { n: p.cols.filter((x) => x.below).length, m: p.columns_of }));
+  else if (p.columns_of) out.push(t("只列了最多的 {n} 类，一共 {m} 类。", { n: p.columns.length, m: p.columns_of }));
   return out.join("");
 }
 

@@ -4,7 +4,7 @@
 // (ui/trace.js); and the other way round, which row the item belongs to that is selected on the map.
 
 import { AGES } from "./charts.js";
-import { samePath, within } from "./paths.js";
+import { onWindows, samePath, within } from "./paths.js";
 
 const MOST = 100;
 const DAY = 86_400;
@@ -38,6 +38,8 @@ export function traceOf(c, p, r, k = null) {
   const scan = r?.scan ?? c.scan;
   if (r?.of) return traced(scan, r.of.in ? [r.of.in] : [], r.of);
   const places = r ? placesIn(r) : p.rows.flatMap(placesIn);
+  // (folders of the same name in several: the one in this row, or all of them)
+  if (col?.below) return traced(scan, places.map((path) => `${path}${/[\\/]$/.test(path) ? "" : onWindows(path) ? "\\" : "/"}${col.below}`));
   return places.length ? traced(scan, places, col ?? {}) : null;
 }
 

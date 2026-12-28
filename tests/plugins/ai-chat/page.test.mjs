@@ -417,6 +417,20 @@ const CASES = {
     p.click(p.all(".gauge")[0]);
     assert.ok(p.all(".made")[0].hidden);
   },
+  async "图跟着话走：写一段、画一张、再写一段，次序照旧；超过四小张的分成几张卡片"() {
+    const p = await open("claude", { tools: { ...tools(), ...disk.tools } });
+    const draw = (title, panels) => [{ name: "design_chart", args: { scan_id: "s1", title, panels } }];
+    const kinds = [{ mark: "bars", data: [{ from: "kinds" }] }];
+    const five = [["models", "strip"], ["runs", "strip"], ["envs", "bars"], ["datasets", "bars"], ["", "histogram"]].map(([x, mark]) => ({ mark, title: `里面是什么 ${x}`, data: [mark === "histogram" ? { from: "ages" } : { from: "children", path: `${disk.HOME}\\${x}` }] }));
+    fake.answer = ({ turn }) => [{ text: "先看是哪些文件。", calls: draw("各是哪类", kinds) }, { text: "再看每个文件夹。", calls: draw("一个一个看", five) }, { text: "总的来说，模型占得最多。" }][turn];
+    p.ask("看看都有哪些文件，画给我");
+    await p.idle();
+    await until(() => p.all(".chart.design").length === 3, "三张卡片");
+    const flow = p.text(".log");
+    const at = ["先看是哪些文件。", "各是哪类", "再看每个文件夹。", "一个一个看 1/2", "一个一个看 2/2", "总的来说"].map((x) => flow.replace(/\s+/g, " ").indexOf(x));
+    assert.ok(at.every((x, i) => x >= 0 && (!i || x > at[i - 1])), at.join());
+    assert.deepEqual(p.all(".chart.design").map((c) => c.querySelectorAll(".panel").length), [1, 4, 1]);
+  },
   async "引用很多项：收成一枚，点开看，能一起去掉"() {
     const p = await open("openai");
     p.emit("quote", { scan_id: "s1", items: Array.from({ length: 120 }, (_, i) => ({ path: `C:\\data\\f${i}`, kind: "dir", size_on_disk: 2 ** 30 })), total: 150 });

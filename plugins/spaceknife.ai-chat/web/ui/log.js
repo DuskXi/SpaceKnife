@@ -18,6 +18,9 @@ import { quoteTags } from "./quotes.js";
 import { traced } from "./trace.js";
 import { nowOf, stepsOf, stepsView } from "./usage.js";
 
+/** So many small charts are in one card. */
+const CARD = 4;
+
 /** Longest tool result shown at once. */
 const SHOWN = 20_000;
 
@@ -59,6 +62,11 @@ export class Log {
   }
 
   chart(c) {
+    // four small ones to a card; more get cards of their own
+    if (c.kind === "design" && Array.isArray(c.panels) && c.panels.length > CARD) {
+      const n = Math.ceil(c.panels.length / CARD);
+      return h("div", { class: "cards" }, Array.from({ length: n }, (_, i) => this.chart({ ...c, title: `${c.title}  ${i + 1}/${n}`, panels: c.panels.slice(i * CARD, (i + 1) * CARD), ...(i < n - 1 && { missed: undefined }) })));
+    }
     const view = chartView(c, (path, scan) => this.on.reveal(path, scan));
     view.pick?.(this.selected?.path, this.selected?.scan);
     return view;

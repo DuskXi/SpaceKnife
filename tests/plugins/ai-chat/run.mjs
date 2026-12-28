@@ -1234,7 +1234,7 @@ async 不带位置() {
     await ask("第三个问题");
     // 开放式的问题，它只写了字：插件替用户再请它补一次按用途分的图，对话里看得到，只补一次
     fake.answer = ({ turn, body }) => {
-      const more = JSON.stringify(body.messages).includes("there is no chart by purpose yet");
+      const more = JSON.stringify(body.messages).includes("no chart yet that says more than the map");
       if (!more) return [{ calls: [{ name: "describe", args: { scan_id, path: under("web-app") } }] }, { text: "网页项目最大。" }][turn] ?? { text: "网页项目最大。" };
       if (body.messages.at(-1).content.some((x) => x.type === "tool_result")) return { text: "多半是开发用的。" };
       return { thinking: "按用途分。", calls: [{ name: "design_chart", args: { scan_id, title: "空间用在哪", panels: [{ mark: "strip", data: [{ from: "total", name: "写代码", paths: [under("web-app"), under("tool")] }, { from: "total", name: "相册", paths: [under("photos")] }], rest_of: "" }] } }] };
