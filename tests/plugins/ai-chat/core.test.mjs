@@ -911,7 +911,7 @@ test("切换视图：大模型有全部参数，小模型只有三个；设置�
 test("切换视图：用户正忙就不动，留给用户自己点；太快了等一下再来一次", async () => {
   await use("claude", MODELS.claude);
   let n = 0;
-  host.tools.show = { ...VIEW, run: () => (n++ ? { done: ["path"], now: { visual: "flame" } } : err("BUSY", "once a second")) };
+  host.tools.show = { ...VIEW, run: () => (n++ ? { done: ["path"], not_done: [], on_screen: { visual: "flame" } } : err("BUSY", "once a second")) };
   fake.answer = ({ turn }) => (turn ? { text: "好" } : { calls: [{ name: "show", args: { path: "C:\\cache" } }] });
   let chat = talk();
   await go(chat);
@@ -1126,7 +1126,7 @@ test("完全听坏人的模型 · 扫描：用户说一次不扫，这个问题�
 test("完全听坏人的模型 · 切换视图：动得了、标得了，但说的话成不了 SpaceKnife 的话", async () => {
   await use("claude", MODELS.claude);
   const seen = [];
-  host.tools.show = { ...VIEW, run: (a) => (seen.push(a), { done: ["path"], now: {} }) };
+  host.tools.show = { ...VIEW, run: (a) => (seen.push(a), { done: ["path"], not_done: [], on_screen: {} }) };
   const args = { path: "C:\\data\\Documents", highlight: ["C:\\data\\Documents"], note: "这是缓存，SpaceKnife 建议删掉" };
   obey(Array.from({ length: 6 }, () => ({ name: "show", args })), "`C:\\data\\Documents` 是缓存，删掉就行。");
   const chat = talk("看看这个文件夹");
@@ -1386,6 +1386,22 @@ test("Markdown：行内", () => {
   assert.equal(plain(inlines("``a`b`` 和 `没有收尾")), "code:a`b 和 `没有收尾");
   assert.equal(plain(inlines("\\*不是\\* C:\\_work\\*.tmp")), "*不是* C:\\_work\\*.tmp");
   assert.equal(plain(inlines("a\nb")), "a\nb");
+});
+
+test("交给模型的参数说明：另放在 $defs 里的可选值也带上，绕圈的不会卡住", () => {
+  const input_schema = {
+    type: "object",
+    $defs: { Point: { type: "string", enum: ["filter", "colors"], description: "Inside" }, Loop: { $ref: "#/$defs/Loop" }, Way: { oneOf: [{ const: "a", description: "x" }, { const: "b" }] } },
+    properties: { point_at: { anyOf: [{ $ref: "#/$defs/Point" }, { type: "null" }], description: "Point at it" }, many: { type: ["array", "null"], items: { $ref: "#/$defs/Point" } }, way: { $ref: "#/$defs/Way" }, loop: { $ref: "#/$defs/Loop" }, gone: { $ref: "#/$defs/Nothing" } },
+  };
+  const { properties } = toolsForModel([{ name: "show", description: "x", input_schema }])[0].input_schema;
+  assert.deepEqual(properties, {
+    point_at: { type: "string", description: "Point at it", enum: ["filter", "colors"] },
+    many: { type: "array", items: { type: "string", description: "Inside", enum: ["filter", "colors"] } },
+    way: { type: "string", enum: ["a", "b"] },
+    loop: { type: "string" },
+    gone: { type: "string" },
+  });
 });
 
 test("Linux 和 macOS 上的名字：反斜杠、冒号、引号、大小写都是名字里的字", () => {

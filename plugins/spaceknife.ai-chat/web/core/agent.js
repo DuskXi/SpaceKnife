@@ -244,7 +244,7 @@ async function use(call, { tools, asked, declined, room, ratio, signal, pick }) 
   } catch (e) {
     signal?.throwIfAborted();
     // the user is busy in the window, which goes first: they get a button instead
-    if (call.name === SHOW && e.code === "NOT_NOW") return { ok: true, later: true, text: JSON.stringify({ shown: false, why: "The user is doing something in the window themselves, so nothing was changed. There is a button in the conversation now with which they can switch to it. Don't try again; say in words where to look." }) };
+    if (call.name === SHOW && e.code === "NOT_NOW") return { ok: true, later: true, text: JSON.stringify({ shown: false, why: `Nothing was changed: ${e.message}. There is a button in the conversation now with which the user can switch to it. Don't try again; say in words where to look.` }) };
     // asked by the program, and they said no
     if (e.code === "DECLINED") {
       declined.add(call.name);

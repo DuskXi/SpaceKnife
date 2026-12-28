@@ -4,20 +4,28 @@
 
 import { SHOW } from "./messages.js";
 
-function plain(s) {
-  if (!s || typeof s !== "object") return { type: "string" };
+function plain(s, defs = s?.$defs ?? {}, depth = 0) {
+  if (!s || typeof s !== "object" || depth > 20) return { type: "string" };
+  // (the values one may choose from are often kept apart, and only named here)
+  if (typeof s.$ref === "string") {
+    const { $ref, ...own } = s;
+    return plain({ ...defs[$ref.split("/").at(-1)], ...own }, defs, depth + 1);
+  }
   const any = s.anyOf ?? s.oneOf;
   if (any) {
-    const first = any.find((x) => x?.type !== "null") ?? {};
-    return plain({ ...first, description: s.description ?? first.description });
+    const some = any.filter((x) => x?.type !== "null");
+    const first = some[0] ?? {};
+    // one value each: a list of them
+    const all = some.length > 1 && some.every((x) => x?.const !== undefined) ? { type: "string", enum: some.map((x) => x.const) } : first;
+    return plain({ ...all, ...(s.description && { description: s.description }) }, defs, depth + 1);
   }
   const type = Array.isArray(s.type) ? s.type.find((t) => t !== "null") : s.type;
   const out = { type: type ?? (s.properties ? "object" : "string") };
   if (s.description) out.description = s.description.replace(/\s+/g, " ").trim();
   if (Array.isArray(s.enum)) out.enum = s.enum.filter((x) => x !== null);
-  if (out.type === "array") out.items = plain(s.items);
+  if (out.type === "array") out.items = plain(s.items, defs, depth + 1);
   if (out.type === "object") {
-    out.properties = Object.fromEntries(Object.entries(s.properties ?? {}).map(([k, v]) => [k, plain(v)]));
+    out.properties = Object.fromEntries(Object.entries(s.properties ?? {}).map(([k, v]) => [k, plain(v, defs, depth + 1)]));
     if (s.required?.length) out.required = s.required;
   }
   return out;

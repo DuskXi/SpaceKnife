@@ -11,7 +11,7 @@ import { netProblem } from "./core/errors.js";
 import { asJson, asText } from "./core/exports.js";
 import { setLanguage, short, size, t } from "./core/i18n.js";
 import { doubt } from "./core/doubt.js";
-import { callsOf, userMessage } from "./core/messages.js";
+import { callsOf, SHOW, userMessage } from "./core/messages.js";
 import { nameOf, samePath, within } from "./core/paths.js";
 import { costWords, spending } from "./core/money.js";
 import { prices } from "./core/prices.js";
@@ -392,7 +392,7 @@ function act(name, by, error) {
 async function switchView(result, args) {
   const c = chat;
   try {
-    await sk.view.show(args);
+    await sk.tools.call(SHOW, args);
     delete result.later;
     if (chat === c) log.changed(result);
     void store(c);

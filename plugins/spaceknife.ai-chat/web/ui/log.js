@@ -457,7 +457,7 @@ class Call {
 
   /** A change of the view that was not made, since the user was busy there. */
   later() {
-    return h("div", { class: "card" }, h("p", null, t("你正在用那边的窗口，所以没有动它。")), h("div", { class: "row" }, h("button", { type: "button", class: "ghost", onclick: () => void this.log.on.switch(this.result, this.call.args) }, t("切过去"))));
+    return h("div", { class: "card" }, h("p", null, t("没有动那边的画面：你正在用它，或者它这会儿不在最前面。")), h("div", { class: "row" }, h("button", { type: "button", class: "ghost", onclick: () => void this.log.on.switch(this.result, this.call.args) }, t("切过去"))));
   }
 
   /** Out of the basket again: only what this plugin put there, the program sees to that. */

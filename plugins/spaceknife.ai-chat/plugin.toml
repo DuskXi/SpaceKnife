@@ -30,6 +30,11 @@ why = "没有打开扫描时，你可以让它扫描一个文件夹。"
 i18n.en.why = "When no scan is open, you can ask it to scan a folder."
 
 [[permissions]]
+use = "view.control"
+why = "说到一个文件夹、一处界面时，直接切过去、标出来给你看；点「换回来」就回到原样。"
+i18n.en.why = "To show you the folder or the part of the window it talks about; “Put it back” undoes it."
+
+[[permissions]]
 use = "snapshots.read"
 why = "和以前的扫描比，看多了什么。"
 i18n.en.why = "To compare with earlier scans and see what has grown."

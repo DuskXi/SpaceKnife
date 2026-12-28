@@ -124,16 +124,15 @@ const CASES = {
     p.ask("在哪");
     await until(() => p.button("切过去") && !p.busy(), "卡片");
     assert.match(p.text(".call"), /切换视图 · 火焰图 · C:\\data\\a · 标出 1 项/);
-    p.view = () => {
-      throw new Error("no tab");
-    };
+    const again = [];
+    p.host.tools.show = { run: (a) => (again.push(a), Object.assign(new Error("no tab"), { code: "x" })) };
     p.click("切过去");
     await until(() => /没能切过去：no tab/.test(p.text(".notices")), "说为什么");
     assert.ok(p.button("切过去"));
-    p.view = () => ({ done: ["path"] });
+    p.host.tools.show = { run: (a) => (again.push(a), { done: ["path"], not_done: [], on_screen: {} }) };
     p.click("切过去");
     await until(() => !p.button("切过去"), "切了");
-    assert.deepEqual(p.shown, [args, args]);
+    assert.deepEqual(again, [args, args]);
     p.click("设置");
     await until(() => /让它切换视图/.test(p.text(".page")), "设置");
   },

@@ -382,7 +382,7 @@ export const en = {
   "清掉过滤": "filter cleared",
   "指出界面上的一处": "points at a part of the window",
   "在扫描，或者在等你答应": "scanning, or waiting for your OK",
-  "你正在用那边的窗口，所以没有动它。": "You were using the window over there, so it was left alone.",
+  "没有动那边的画面：你正在用它，或者它这会儿不在最前面。": "The picture was left alone: you are using it, or the window isn't in front right now.",
   "切过去": "Switch to it",
   "没能切过去：{why}": "The view could not be changed: {why}",
   "自己来": "When it helps",
