@@ -13,6 +13,13 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
   - Also in the command palette, on the command line (`run … search "…"`), and for AI assistants (`find` with `syntax`).
 - **AI assistants can compare two folders.** The new MCP tool `compare_folders` matches two folders item by item, by their path inside each, for example a copy and its original or a backup: what is only on one side (a whole folder counts once, with its files), the files whose size differs (or also their modified time), and how many are the same. It looks at names, sizes and times only, never at the files' contents.
 
+- **What isn't on this computer is marked, everywhere.** Network drives, cloud drives such as Google Drive or rclone, and folders that OneDrive, iCloud, Dropbox or another service keeps in sync now have an icon, a text and a color of their own.
+  - On the start page they come after your own drives, under **Not on this computer**. Tabs, the status bar, the picture, the hover card and the details panel say what you are looking at, and **Disks** adds them up separately.
+  - Files that are only online are counted on their own ("5 files are online, 134 GB takes no space here"), and the filter `:attr:cloud` finds them. Scans still never make a cloud service download anything.
+  - Drives and online-only folders a scan doesn't go into are listed in the details panel; click one to scan it.
+  - The Delete basket says when deleting an item also deletes it online and on your other devices, or on a server, and mentions OneDrive's **Free up space** for when you only want the space here. It doesn't stop you or ask twice.
+  - AI assistants and the JSON export get the same facts.
+
 ### Fixes
 
 - **Folder masks with an extension find folders.** `\*.app` or `\*.photoslibrary` in the filter box matched nothing, because a mask that ends in an extension only looked at files.
@@ -43,6 +50,13 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
   - 每个视图各记各的语法，切换时换回你在那种语法里写过的内容。新视图用你最后一次的选择（设置「常规 › 过滤框的语法」）；一开始仍是 SpaceSniffer 式，原来的过滤照常能用。
   - 命令面板、命令行（`run … search "…"`）和 AI 助手（`find` 的 `syntax`）也能用。
 - **AI 助手可以比较两个文件夹。** 新的 MCP 工具 `compare_folders` 把两个文件夹按各自下面的相对路径逐项比，比如一份拷贝和它的原件、一个备份：只在一边的项（整个文件夹只在一边时算一项，带上它的文件数）、大小不同（也可以比修改时间）的文件、相同的有多少。只看名称、大小和时间，不读文件内容。
+
+- **不在这台电脑上的东西，处处都标出来。** 网络盘、云盘（Google Drive、rclone 等），以及由 OneDrive、iCloud、Dropbox 等服务同步的文件夹，现在各有图标、文字和颜色。
+  - 启动页上它们排在本机的盘后面，自成一组「不在这台电脑上」。标签、状态栏、画面、悬停卡和详情面板都写明你看的是什么，「本机磁盘」里单独合计。
+  - 只在云端的文件单独数出来（「5 个文件在云端，134 GB 不占本机空间」），过滤 `:attr:cloud` 能找到它们。扫描照旧不会让云盘程序下载任何东西。
+  - 扫描没有进去的盘和只在云端的文件夹，列在详情面板里，点一处就能单独扫描。
+  - 删除篮会说明哪些项删了以后云端和其他设备上也会删掉、哪些删的是服务器上的文件；只想腾出本机空间时，提示可以用 OneDrive 的「释放空间」。不拦，也不多问一次。
+  - AI 助手和 JSON 导出也带上这些信息。
 
 ### 修复
 
