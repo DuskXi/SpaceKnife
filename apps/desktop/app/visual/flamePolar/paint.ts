@@ -5,7 +5,7 @@
 
 import type { PolarGeometry } from "@/protocol/generated";
 import { palette } from "@/lib/theme";
-import { fillOf, labelColors, Pattern, rgba, type RGBA, type TagItem } from "@/treemap/paint";
+import { fillOf, labelColors, Pattern, placeEdge, rgba, type RGBA, type TagItem } from "@/treemap/paint";
 
 import { branchFill, center, haloOverlay, ringFill } from "../colors";
 import { DStat, Flag, Kind } from "../frame";
@@ -159,7 +159,7 @@ function pushRow(b: SectorBuilder, f: PolarFrame, g: PolarGeometry, i: number, s
   const fill = sectorFill(f, i, s);
   const aggregate = kind === Kind.SMALL || kind === Kind.MORE;
   b.push(t0, t1, r0, r1, fill, {
-    border: place ? rgba(placeColor(place.tone)) : undefined,
+    border: place ? placeEdge(place.tone, fill) : undefined,
     borderWidth: place ? Math.max(1, Math.round(1.5 * dpr)) : 0,
     pattern: aggregate ? Pattern.DOTS : Pattern.NONE,
     patternColor: aggregate ? rgba(luminance(fill) > 0.18 ? T.dot.onLight : T.dot.onDark) : NONE,

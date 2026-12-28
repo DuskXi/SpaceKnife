@@ -2,9 +2,12 @@
 // (docs/UI-SPEC.md T section: colours, geometry, label rules, layering) in the colours of the theme
 // on screen (lib/theme.ts palette(), read at each paint).
 
+import { themes } from "@design/tokens";
+
 import { diffColor, type Tiers } from "@/lib/diff";
 import { FONT_MONO, FONT_UI } from "@/lib/fonts";
 import { t } from "@/lib/i18n";
+import type { PlaceTone } from "@/lib/places";
 import { palette } from "@/lib/theme";
 import { branchFill } from "@/visual/colors";
 import { ICON_ROOM, ICON_SIZE, type LabelIcon, placeColor, rowPlace } from "@/visual/places";
@@ -48,6 +51,13 @@ export function labelColors(fill: RGBA): [string, string] {
   return contrast(fill, rgba(T.label.light)) >= contrast(fill, rgba(T.label.dark))
     ? [T.label.light, T.label.lightSub]
     : [T.label.dark, T.label.darkSub];
+}
+
+/** The edge of a solid row that is not (only) on this computer: its tone in whichever theme's shade
+ * stands out more on the fill (a dark blue edge would drown in a dark blue bar). */
+export function placeEdge(tone: PlaceTone, fill: RGBA): RGBA {
+  const [light, dark] = [rgba(themes.dark.color.place[tone]), rgba(themes.light.color.place[tone])];
+  return contrast(fill, light) >= contrast(fill, dark) ? light : dark;
 }
 
 export interface TextItem {
@@ -344,8 +354,8 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
       const aggregate = kind === Kind.SMALL || kind === Kind.MORE;
       const radius = blockRadius(kind, T.geometry) * dpr;
       b.push(x, y, w, h, fill, {
-        border: place ? rgba(placeColor(place.tone)) : undefined,
-        borderWidth: place ? bw : 0,
+        border: place ? placeEdge(place.tone, fill) : undefined,
+        borderWidth: place ? Math.max(1, Math.round(1.5 * dpr)) : 0,
         radius,
         pattern: aggregate ? Pattern.DOTS : Pattern.NONE,
         patternColor: aggregate ? rgba(luminance(fill) > 0.18 ? T.dot.onLight : T.dot.onDark) : NONE,

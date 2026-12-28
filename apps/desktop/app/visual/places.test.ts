@@ -4,7 +4,7 @@ import { themes } from "@design/tokens";
 import { describe, expect, it } from "vitest";
 
 import { applyTheme } from "@/lib/theme";
-import { paint, Pattern, type PaintOptions, rgba, STRIDE } from "@/treemap/paint";
+import { paint, Pattern, placeEdge, type PaintOptions, type RGBA, rgba, STRIDE } from "@/treemap/paint";
 
 import { paintFlame } from "./flame/paint";
 import { Flag, Kind, Label } from "./frame";
@@ -84,6 +84,21 @@ describe("the treemap", () => {
     // in a comparison the fill says the change
     const diff = paint(f, { ...options, diff: { tiers: { grow: [1, 2, 3], shrink: [1, 2] } as never, formatDelta: String } });
     expect(diff.instances[at(4) + 19]).toBe(Pattern.NONE);
+  });
+});
+
+describe("the edge of a solid row", () => {
+  it("stands out on every branch hue, in both themes", () => {
+    const lum = ([r, g, b]: RGBA) => {
+      const f = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+    };
+    const contrast = (a: RGBA, b: RGBA) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+    for (const theme of ["dark", "light"] as const)
+      for (const hue of Object.values(themes[theme].visual.branch))
+        for (const hex of typeof hue === "string" ? [hue] : Object.values(hue)) {
+          for (const tone of ["cloud", "net"] as const) expect(contrast(placeEdge(tone, rgba(hex)), rgba(hex)), `${tone} on ${hex}`).toBeGreaterThan(2);
+        }
   });
 });
 

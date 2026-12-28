@@ -4,7 +4,7 @@
 
 import { FONT_MONO, FONT_UI } from "@/lib/fonts";
 import { palette } from "@/lib/theme";
-import { fillOf, labelColors, type Painted, Pattern, type RGBA, rgba, STRIDE, type TagItem, type TextItem, withIcon } from "@/treemap/paint";
+import { fillOf, labelColors, type Painted, Pattern, placeEdge, type RGBA, rgba, STRIDE, type TagItem, type TextItem, withIcon } from "@/treemap/paint";
 import type { PreparedText } from "@/treemap/text";
 
 import { branchFill, center, haloOverlay, ringFill } from "../colors";
@@ -156,7 +156,7 @@ function barOf(f: RectFrame, i: number, s: PaintSettings): Bar {
   return {
     fill,
     shape: {
-      border: place ? rgba(placeColor(place.tone)) : undefined,
+      border: place ? placeEdge(place.tone, fill) : undefined,
       borderWidth: place ? Math.max(1, Math.round(1.5 * dpr)) : 0,
       radius,
       pattern: aggregate ? Pattern.DOTS : Pattern.NONE,
