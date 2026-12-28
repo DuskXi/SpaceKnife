@@ -1,6 +1,7 @@
-// Which site sent the visitor. The name goes along with a download (?from=, Landing.astro), so that
-// the download counts tell which places send people (docs/packaging.md, section 9). Nothing is stored
-// in the browser, and nothing is sent by this script.
+// Which site sent the visitor. Found out on the page they enter by, handed from page to page in the
+// links they click (?from=), and in the end given to the download (Landing.astro), so that the
+// download counts tell which places send people (docs/packaging.md, section 9). Nothing is stored in
+// the browser, and nothing is sent by this script.
 (() => {
   /** The apps whose built-in browser says so, and seldom where the link was. */
   const APPS = [
@@ -33,12 +34,27 @@
   from = from.toLowerCase().replace(/^www\./, "");
   if (!/^[0-9a-z](?:[0-9a-z.-]{0,58}[0-9a-z])?$/.test(from)) return;
   document.documentElement.dataset.from = from;
-  // on the way from a page of the guide, or from the other language, to the downloads
-  document.addEventListener("click", (e) => {
+  // out of the address bar again: whoever copies the address passes it on without this visit's source
+  if (asked.has("from")) {
+    asked.delete("from");
+    const rest = asked.toString();
+    history.replaceState(history.state, "", location.pathname + (rest ? `?${rest}` : "") + location.hash);
+  }
+  // to the next page of this website, also into a new tab
+  const along = (e) => {
     const a = e.target instanceof Element ? e.target.closest("a[href]") : null;
-    if (!a || a.origin !== location.origin || !/^\/(?:zh\/)?$/.test(a.pathname) || a.pathname === location.pathname) return;
-    const to = new URL(a.href);
+    if (!a || a.origin !== location.origin || a.pathname === location.pathname) return;
+    const plain = a.href;
+    const to = new URL(plain);
     to.searchParams.set("from", from);
     a.href = to.href;
-  });
+    setTimeout(() => (a.href = plain)); // the link as it was, for "copy link" later on
+  };
+  document.addEventListener("click", along);
+  document.addEventListener("auxclick", along);
+  // the guide's language menu is no link: it changes the path and keeps the rest of the address
+  const menu = (e) => {
+    if (e.target instanceof Element && e.target.closest("starlight-lang-select")) history.replaceState(history.state, "", `?from=${from}${location.hash}`);
+  };
+  document.addEventListener("change", menu, true);
 })();

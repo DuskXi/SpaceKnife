@@ -238,7 +238,7 @@ CI：「Portable build」（[portable.yml](../.github/workflows/portable.yml)）
 - **计数**（`counts.js`，存在一个 Durable Object 里，`/counts.json` 公开）：
   - 每次下载记哪天、哪个文件、从哪个网站来；分段下载只算开头那一段，`HEAD` 和 Download check 不算。不记地址、浏览器和 Cookie。
   - GitHub 看不到缓存命中的下载，却会数到 Worker 自己去取的那几次，所以另记取了几次：**一个文件的总下载数 = GitHub 的数 − Worker 取的 + 这里的下载**。[spaceknife-stats](https://github.com/DuskXi/spaceknife-stats) 每天按这个合并，README 的下载徽章用它给出的总数（一天更新一次）；`/counts.json` 不答时沿用前一天的。
-  - 来源由网页带上（`site/public/from.js`），点下载时附在链接上，依次看：地址里的 `?from=xhs`、`?utm_source=…`、`?ref=…`；引荐页的主机名（就是浏览器发的 `Referer` 头，别的网站只给到域名）；在哪个 App 里打开的（微信、微博等内置浏览器会说自己是谁）。别处直接链接到文件、不经官网的，Worker 看 `Referer` 头。都不存 Cookie，也不用第三方脚本。复制链接再打开的没有引荐，发帖时用带 `?from=xhs` 的官网链接。这里记的是原样的名字，`old.reddit.com` 和 Reddit 的 App 算同一处，由 spaceknife-stats 显示时归并。每天最多分 200 个来源，再多的归到 `other`。
+  - 来源由网页带上（`site/public/from.js`，全站每一页都有）：在访客进站的那一页认出来，之后点站内的链接就一路带着（`?from=`，到了下一页马上从地址栏里去掉，免得别人复制链接时带走），最后点下载时附在链接上。依次看：地址里的 `?from=xhs`、`?utm_source=…`、`?ref=…`；引荐页的主机名（就是浏览器发的 `Referer` 头，别的网站只给到域名）；在哪个 App 里打开的（微信、微博等内置浏览器会说自己是谁）。别处直接链接到文件、不经官网的，Worker 看 `Referer` 头。都不存 Cookie，也不用第三方脚本。复制链接再打开的没有引荐，发帖时用带 `?from=xhs` 的官网链接。这里记的是原样的名字，`old.reddit.com` 和 Reddit 的 App 算同一处，由 spaceknife-stats 显示时归并。每天最多分 200 个来源，再多的归到 `other`。
 - **不通时**：网站构建时（`site/src/data/release.ts`）逐个文件问一遍，大小和 GitHub 上一致的才链接到这里；用户点下载时网页再问一次（`Landing.astro`），不通就直接去 GitHub。每个按钮下面另有「也可从 GitHub 下载」。
 - **Download check** 工作流（`download-check.yml`）在发布时把每个文件经这里取一遍，和 GitHub 记的 SHA-256 核对，顺便把它们留在缓存里。Release 以 `publish` 自己发布的版本不会触发它（用工作流的令牌建的发布不触发别的工作流），手动运行一次。
 - 应用里的更新检查和下载照旧走 GitHub。

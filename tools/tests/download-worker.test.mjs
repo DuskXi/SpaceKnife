@@ -160,13 +160,68 @@ test("the page's word comes first, then the browser's Referer", () => {
   assert.equal(from(""), "");
 });
 
-/** What public/from.js makes of a visit. */
-function landing({ search = "", referrer = "", agent = "Mozilla/5.0 Chrome/150" }) {
-  const document = { referrer, documentElement: { dataset: {} }, addEventListener() {} };
-  const location = { search, hostname: "spaceknife.kaltsit.dev", origin: "https://spaceknife.kaltsit.dev", pathname: "/zh/" };
-  runInNewContext(readFileSync(new URL("../../site/public/from.js", import.meta.url), "utf8"), { document, location, navigator: { userAgent: agent }, URL, URLSearchParams });
-  return document.documentElement.dataset.from ?? "";
+const HERE = "https://spaceknife.kaltsit.dev";
+
+/** A page with public/from.js: the source it knows, its address afterwards, and where a link goes. */
+function visit(address, { referrer = "", agent = "Mozilla/5.0 Chrome/150" } = {}) {
+  const at = new URL(address, HERE);
+  class Element {
+    constructor(href) {
+      Object.assign(this, { href });
+    }
+    get origin() {
+      return new URL(this.href).origin;
+    }
+    get pathname() {
+      return new URL(this.href).pathname;
+    }
+    closest() {
+      return this;
+    }
+  }
+  const on = {};
+  const document = { referrer, documentElement: { dataset: {} }, addEventListener: (type, f) => (on[type] = f) };
+  const later = [];
+  const page = {
+    document, Element, URL, URLSearchParams,
+    location: { search: at.search, hash: at.hash, hostname: at.hostname, origin: at.origin, pathname: at.pathname },
+    navigator: { userAgent: agent },
+    history: { state: null, replaceState: (_s, _t, to) => (page.address = to) },
+    setTimeout: (f) => later.push(f),
+    address: at.pathname + at.search + at.hash,
+  };
+  runInNewContext(readFileSync(new URL("../../site/public/from.js", import.meta.url), "utf8"), page);
+  return {
+    from: document.documentElement.dataset.from ?? "",
+    address: page.address,
+    follow(href, type = "click") {
+      const a = new Element(new URL(href, HERE + page.address).href);
+      on[type]?.({ target: a });
+      const went = a.href;
+      later.splice(0).forEach((f) => f());
+      return { went, left: a.href };
+    },
+  };
 }
+const landing = ({ search = "", ...rest }) => visit(`/zh/${search}`, rest).from;
+
+test("the source goes along from page to page, and never stays in the address", () => {
+  // into the guide from a search engine, through two of its pages, to the downloads
+  let page = visit("/zh/docs/filtering/", { referrer: "https://www.google.com/" });
+  for (const next of ["/zh/docs/monitoring/#更新", "/zh/docs/", "/zh/"]) {
+    const { went, left } = page.follow(next);
+    assert.equal(new URL(went).searchParams.get("from"), "google.com", next);
+    assert.equal(left, new URL(next, HERE).href); // the link itself stays as it was
+    page = visit(went, { referrer: `${HERE}/zh/docs/x/` });
+    assert.equal(page.from, "google.com");
+    assert.ok(!page.address.includes("from="), page.address);
+  }
+  assert.match(visit("/zh/?from=xhs&utm_medium=a#download").address, /^\/zh\/\?utm_medium=a#download$/);
+  assert.match(page.follow("/docs/", "auxclick").went, /from=google\.com/); // a new tab
+  assert.equal(page.follow("https://github.com/DuskXi/SpaceKnife").went, "https://github.com/DuskXi/SpaceKnife");
+  assert.equal(page.follow("#download").went, `${HERE}/zh/#download`);
+  assert.equal(visit("/zh/docs/").follow("/zh/").went, `${HERE}/zh/`); // nothing known, nothing added
+});
 
 test("the website's page finds out where a visitor came from", () => {
   const wechat = "Mozilla/5.0 (Linux; Android 15) Chrome/130 Mobile Safari/537.36 MicroMessenger/8.0.60";
