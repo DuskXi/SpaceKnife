@@ -131,8 +131,8 @@ export function spaceknife({ data = "sample" } = {}) {
     closeBundle() {
       if (!building || !existsSync(out)) return; // (a server that ends comes here too)
       const { page = {} } = manifest();
-      // (the first line is for editors, and leads nowhere from there)
-      writeFileSync(join(out, "plugin.toml"), readFileSync(join(root, "plugin.toml"), "utf8").replace(/^#:schema.*\n/, ""));
+      // (that line is for editors, and leads nowhere from there)
+      writeFileSync(join(out, "plugin.toml"), readFileSync(join(root, "plugin.toml"), "utf8").replace(/^#:schema.*\n/m, ""));
       for (const f of [page.icon, ...readdirSync(root).filter((n) => /^(README|LICENSE|CHANGELOG)/i.test(n))]) if (f && !existsSync(join(out, f))) cpSync(join(root, f), join(out, f));
     },
   };

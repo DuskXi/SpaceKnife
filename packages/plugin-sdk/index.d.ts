@@ -171,7 +171,7 @@ export function survey(sk: Sk, question: ArgsOf<"survey">, how?: Stoppable): Pro
 
 /** `1.5 GB`, as SpaceKnife writes it, for sums of your own; answers often have it already
  *  (`size_on_disk_text`). */
-export function size(bytes: number, base?: 1000 | 1024): string;
+export function size(bytes: number, how?: { base?: 1000 | 1024 } | number): string;
 
 export type { Permission };
 

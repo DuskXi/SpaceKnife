@@ -46,7 +46,8 @@ export async function survey(sk, question, how) {
 
 const UNITS = ["B", "KB", "MB", "GB", "TB", "PB"];
 
-export function size(bytes, base = /Mac/.test(globalThis.navigator?.userAgent) ? 1000 : 1024) {
+// (an object, so that `list.map(size)` is right)
+export function size(bytes, { base = /Mac/.test(globalThis.navigator?.userAgent) ? 1000 : 1024 } = {}) {
   let value = Math.abs(bytes);
   let unit = 0;
   for (; value >= base && unit < UNITS.length - 1; unit++) value /= base;
