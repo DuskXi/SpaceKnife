@@ -5,7 +5,7 @@ import { byKind, choose, isIdle, NO_FILTER } from "./core/choose.js";
 import { cachesAsCsv, listAsCsv } from "./core/csv.js";
 import { setLanguage, size, t } from "./core/i18n.js";
 import { look, SMALLEST } from "./core/look.js";
-import { isInside, nameOf } from "./core/paths.js";
+import { isInside, nameOf, parentOf } from "./core/paths.js";
 import { fill, h, icon, iconButton, pick, visible } from "./ui/dom.js";
 import { cacheRow, projectRow, shortName, unsureRow, whenCell } from "./ui/rows.js";
 
@@ -23,8 +23,8 @@ let working = null; // an AbortController while it looks
 let tab = "projects";
 let filter = { ...NO_FILTER };
 let shown = ROWS;
-let basket = []; // paths
-let notes = []; // what to know about the result, below it
+let basket = []; // { path, mine } of what is in it
+let notes = () => []; // what to know about the result, below it
 const selected = new Set();
 
 const page = {
@@ -32,7 +32,7 @@ const page = {
   /** Whether the lists are tables now (style.css has the same width). */
   wide: () => matchMedia("(min-width: 760px)").matches,
   open: new Set(),
-  inBasket: (path) => basket.some((b) => b === path || isInside(path, b)),
+  inBasket: (path) => basket.some((b) => b.path === path || isInside(path, b.path)),
   select(paths, on) {
     for (const p of paths) on ? selected.add(p) : selected.delete(p);
     drawSelection();
@@ -139,7 +139,7 @@ function drawList() {
     all.length ? [intro(all), head?.()] : h("p", { class: "intro quiet" }, t(none)),
     h("ul", { class: "rows" }, list),
     more > 0 && h("button", { type: "button", class: "ghost more", onclick: () => ((shown += ROWS), drawList()) }, t("再显示一些（还有 {n} 个）", { n: more })),
-    notes.map((n) => h("p", { class: "after quiet" }, n)));
+    notes().map((n) => h("p", { class: "after quiet" }, n)));
   drawSelection();
 }
 
@@ -154,13 +154,15 @@ function drawSelection() {
   const items = result ? [...result.projects.flatMap((p) => p.items), ...result.unsure].filter((i) => selected.has(i.path)) : [];
   const listed = new Set([...chosen().flatMap((c) => c.items), ...(result?.unsure ?? [])]);
   const hidden = items.filter((i) => !listed.has(i)).length;
-  const many = items.length > MOST_IN_BASKET;
+  const mine = basket.filter((b) => b.mine).length;
+  const many = items.length + mine > MOST_IN_BASKET;
   ui.foot.hidden = !result || tab === "caches";
   fill(ui.foot,
     h("div", { class: "chosen" },
       h("p", { role: "status" }, items.length ? h("strong", null, t("选了 {n} 项，{size}", { n: items.length, size: size(items.reduce((n, i) => n + i.size, 0)) })) : t("还没有选"), items.length > 0 && h("button", { type: "button", class: "link", onclick: () => page.select([...selected], false) }, t("全部不选"))),
       hidden > 0 && h("p", { class: "quiet" }, t("其中 {n} 项被筛掉了，列表里看不见", { n: hidden })),
-      many ? h("p", { class: "warn" }, t("一个插件最多往删除篮里放 {n} 项：先少选一些。", { n: MOST_IN_BASKET })) : h("p", { class: "quiet" }, t("放进去还不会删。去删除篮里看一遍，由你决定删不删。"))),
+      many ? h("p", { class: "warn" }, t("一个插件最多往删除篮里放 {n} 项，已经放了 {mine} 项：先少选一些。", { n: MOST_IN_BASKET, mine })) : h("p", { class: "quiet" }, t("放进去还不会删。去删除篮里看一遍，由你决定删不删。")),
+      mine > 0 && h("p", { class: "quiet" }, t("删除篮里有 {n} 项是从这里放进去的", { n: mine }), h("button", { type: "button", class: "link", onclick: takeOut }, t("全部取出")))),
     h("button", { type: "button", class: "primary", disabled: !items.length || many, onclick: () => stage(items) }, icon("basket"), t("放进删除篮")));
 }
 
@@ -172,7 +174,7 @@ async function start(where) {
   const { signal } = mine;
   under = where;
   result = null;
-  notes = [];
+  notes = () => [];
   dated = false;
   selected.clear();
   say(null);
@@ -190,14 +192,18 @@ async function start(where) {
     result = await look({ tools: sk.tools, scan, under, signal, step });
     await readBasket();
     for (const draw of [drawTabs, drawSide, drawList]) draw();
-    const missing = await readDates();
+    const failed = await readDates();
     if (working !== mine) return;
     dated = true;
-    notes = [missing, t("小于 {size} 的没有列出。只看了名字、位置、大小和时间，没有读文件内容。", { size: size(SMALLEST) })];
-    if (scan.source === "snapshot") notes.unshift(t("这是一个快照：写的是那时候的情况，现在可能不一样了。"));
-    if (scan.state !== "done") notes.unshift(t("这次扫描没有扫完，没扫到的地方不在这里。"));
-    if (result.cut) notes.unshift(t("符合的太多，只看了最大的一部分。选一个小一点的文件夹再查，会更全。"));
-    notes = notes.filter(Boolean);
+    const { cut } = result;
+    notes = () =>
+      [
+        failed && t("有的日期没有看成：{why}", { why: signal.aborted ? t("停下来了。") : failed.message }),
+        cut && t("符合的太多，只看了最大的一部分。选一个小一点的文件夹再查，会更全。"),
+        scan.state !== "done" && t("这次扫描没有扫完，没扫到的地方不在这里。"),
+        scan.source === "snapshot" && t("这是一个快照：写的是那时候的情况，现在可能不一样了。"),
+        t("小于 {size} 的没有列出。只看了名字、位置、大小和时间，没有读文件内容。", { size: size(SMALLEST) }),
+      ].filter(Boolean);
     drawList();
     ui.status.textContent = "";
   } catch (e) {
@@ -212,7 +218,7 @@ async function start(where) {
 }
 
 /** The dates of all projects, each shown as soon as it is known. Without some of them the list is as good
- *  as it was, only those never count as old. → what to say about it */
+ *  as it was, only those never count as old. → why some are missing, or null */
 async function readDates() {
   try {
     await result.dates((p) => {
@@ -221,8 +227,9 @@ async function readDates() {
     });
   } catch (e) {
     for (const p of result?.projects ?? []) p.changed ??= null;
-    return t("有的日期没有看成：{why}", { why: working?.signal.aborted ? t("停下来了。") : e.message });
+    return e;
   }
+  return null;
 }
 
 /** The scan the window shows, once it is finished; null: none is open. */
@@ -243,13 +250,25 @@ async function finishedScan(signal) {
 }
 
 async function readBasket() {
-  basket = await sk.tools.call("deletion_basket").then((b) => b.items.map((i) => i.path), () => []);
+  basket = await sk.tools.call("deletion_basket").then((b) => b.items, () => []);
+}
+
+/** Takes everything out again that was put in from here, now or earlier; what the user put in stays. */
+async function takeOut() {
+  try {
+    const r = await sk.tools.call("unstage_own");
+    basket = r.basket.items;
+    drawList();
+    say(t("从删除篮里取出了 {n} 项。", { n: r.taken_out.length }));
+  } catch (e) {
+    say(t("没有取出来：{why}", { why: e.message }));
+  }
 }
 
 async function stage(items) {
   try {
     const r = await sk.tools.call("stage_for_deletion", { scan_id: scan.scan_id, paths: items.map((i) => i.path) });
-    if (r.basket) basket = r.basket.items.map((i) => i.path);
+    if (r.basket) basket = r.basket.items;
     selected.clear();
     drawList();
     const why = [...(r.refused ?? []).map((x) => [x.path, x.reason]), ...(r.not_in_scan ?? []).map((p) => [p, t("已经不在扫描里了")])];
@@ -273,30 +292,42 @@ async function save() {
 
 // ------------------------------------------------------------------ from the program
 
-const folderCommand = (c) => c.id === "folder" && sk.context().then((now) => ((context = now), start(now.scan?.folder ?? null)));
+/** The commands of plugin.toml: they differ in where to look. */
+async function command({ id }) {
+  context = await sk.context();
+  const { scan_id, folder, selected: chosen } = context.scan ?? {};
+  let where = { whole: null, folder, selected: chosen }[id] ?? null;
+  // (a file was selected: the folder it is in)
+  if (id === "selected" && where && (await sk.tools.call("describe", { scan_id, path: where, top: 0 })).kind !== "dir") where = parentOf(where);
+  await start(where);
+}
 
 // back from the basket: some may have been taken out, or deleted
 addEventListener("focus", async () => {
   if (!result || working) return;
-  const before = basket.join("\n");
+  const paths = () => basket.map((b) => b.path).join("\n");
+  const before = paths();
   await readBasket();
-  if (basket.join("\n") !== before) drawList();
+  if (paths() !== before) drawList();
 });
 
 context = await sk.context();
 setLanguage(context.language);
 const waiting = window.early.splice(0);
 window.early.stop();
-sk.on("command", folderCommand);
+sk.on("command", command);
 sk.on("context", (c) => {
   const [language, open] = [context?.language, context?.scan?.scan_id];
   context = c;
   setLanguage(c.language);
-  if (language && language !== c.language) for (const draw of [drawTabs, drawSide, drawList]) draw();
+  if (language && language !== c.language) {
+    say(null); // it was in the other one
+    for (const draw of [drawTabs, drawSide, drawList]) draw();
+  }
   drawTop();
   if (c.scan?.scan_id === open || working) return;
   if (!result) start(null);
   else if (c.scan && c.scan.scan_id !== scan.scan_id) say(t("现在打开的是另一个扫描，这里列的还是之前那个。"), h("button", { type: "button", class: "ghost", onclick: () => start(null) }, t("查现在这个")));
 });
-if (waiting.length) folderCommand(waiting.at(-1));
+if (waiting.length) command(waiting.at(-1));
 else start(null);

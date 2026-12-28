@@ -34,6 +34,20 @@ use = "files.save"
 why = "把清单存成 CSV 文件，存在哪由你选。"
 i18n.en.why = "To save the list as a CSV file where you choose."
 
+# TODO: `opens = ["tab", "panel"]` above, `places` here, once the program knows them (docs/plugins.md,
+# section 5.3): this one on the start page and when a scan is done, "selected" in the details.
+[[commands]]
+id = "whole"
+title = "找能重新生成的开发文件"
+when = "always"
+i18n.en.title = "Find development files that can be made again"
+
+[[commands]]
+id = "selected"
+title = "在这里找能重新生成的"
+when = "selection"
+i18n.en.title = "Find here what can be made again"
+
 [[commands]]
 id = "folder"
 title = "开发者清理：看当前文件夹"

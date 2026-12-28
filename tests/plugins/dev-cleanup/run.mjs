@@ -144,6 +144,23 @@ const STEPS = {
     check(existsSync(under("code", "rust-tool", "target", "CACHEDIR.TAG")), "放进去不等于删除：文件还在");
   },
 
+  async 取出() {
+    // 用户自己也放了一项：取出时不能带走它
+    const { scan_id } = (await app.backend.call("scan.list")).scans[0];
+    const { node } = await app.backend.call("tree.find", { scan_id, path: under("code", "java", "target") });
+    await app.backend.call("basket.add", { scan_id, nodes: [node.id] });
+    check((await foot()).includes("有 2 项是从这里放进去的"), "下面写着这里放了几项");
+    await ui.click("全部取出");
+    await until(() => ui.has("从删除篮里取出了 2 项"), "取出来了");
+    const left = await basket();
+    check(left.length === 1 && left[0].path.endsWith("target") && left[0].path.includes("java"), "取出的是这里放的全部，用户自己放的还在");
+    check(!(await foot()).includes("从这里放进去的"), "取出以后不再写");
+    await ui.click(`[data-path=${JSON.stringify(under("code", "rust-tool", "target"))}]`);
+    await ui.click("放进删除篮");
+    await until(async () => (await basket()).length === 2, "取出来的可以再放");
+    check(true, "取出来的可以再勾、再放");
+  },
+
   async 拿不准和共用缓存() {
     await ui.click("拿不准");
     const text = await ui.text(".list");
@@ -186,6 +203,9 @@ const STEPS = {
     await until(() => ui.eval(`document.documentElement.dataset.theme === "dark"`), "换成深色");
     await shot("08-深色");
     await app.backend.call("settings.update", { values: { "general.language": "en" } });
+    await until(() => ui.has("Only names, places"), "开着的面板换成英文");
+    const now = await ui.text();
+    check(!/[\u4e00-\u9fff]/.test(now.replaceAll("资料", "")), `开着的时候换语言，马上全是英文${/.*[\u4e00-\u9fff].*/.exec(now)?.[0] ?? ""}`);
     ui.close();
     await app.main.eval(`document.querySelector(".plugin-panel .icon-btn:last-child").click()`);
     await sleep(600);
@@ -206,6 +226,13 @@ const STEPS = {
     await app.backend.call("plugin.command", { view, command: "folder" });
     await until(async () => (await ui.eval(`document.querySelector(".top select").value`)) === (at.folder ?? ""), "看当前文件夹");
     check(true, `命令「看当前文件夹」：${at.folder}`);
+    // 选中的是 java/target（在「导出和定位」里点过它的路径）
+    await app.backend.call("plugin.command", { view, command: "selected" });
+    await until(async () => (await ui.eval(`document.querySelector(".top select").value`)) === at.selected && ui.has("没有找到，或者都被筛掉了"), "只看选中的");
+    check(true, `命令「在这里找」：只看 ${at.selected}`);
+    await app.backend.call("plugin.command", { view, command: "whole" });
+    await until(async () => (await names()).length === 20, "看整个扫描");
+    check(true, "命令「找能重新生成的开发文件」：看整个扫描");
   },
 };
 
