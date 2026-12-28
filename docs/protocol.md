@@ -143,7 +143,7 @@ token 是这次启动生成的，放在打印出的链接的片段里（`#token=
 | `plugin.updates` / `plugin.rollback` | 问一遍从仓库装的插件有没有新版本（只列标签，不下载；结果在 `plugin.list` 每一项的 `update` 和 `checked_at` 里；要联网，可能很久）；退回留着的上一版（`previous`），连同它当时的数据，不联网。都返回新的 `plugin.list` |
 | `plugin.endpoint` / `plugin.secret` / `plugin.setting` | 用户给插件填的：地址（作者写死的用 `allowed` 勾上或勾掉；内网的先答 `ask_lan`，带 `lan` 再来一次才算数；不能用时答 `problem`）、密钥（只进不出，`value` 空是忘掉、`null` 是「也发给新地址」）、它自己的设置 |
 | `plugin.keys` / `plugin.unlock` / `plugin.forget_keys` | 所有插件的密钥存在哪（`place`：`system`、`sealed`、`file`、`memory`；换了就搬过去，旧的删掉）；输入口令（`null` 是这次不用）；删掉这台电脑上的全部，或者只删用口令加密的那个文件（`sealed_only`）。现在在哪、能选哪些在 `plugin.list` 的 `keys` 里 |
-| `plugin.context` / `plugin.command` / `plugin.answer` | 主窗口告诉打开着的插件：主题和正在看的视图（扫描、文件夹、选中项、过滤式由后端从视图里取，按权限给）；用户触发了它的一条命令；用户在正看着的扫描里自己动过（`touched`：插件开的扫描从此归用户）；用户对 `plugin.ask` 的回答：文件存到哪（`path`），大的扫描、往删除篮里放东西许不许（`may`，[plugins.md](plugins.md) 第 5.1、5.4 节）。删除篮的每一项带 `facts`：程序自己查到的文件数、最近改动、主要类别、规则认不认得 |
+| `plugin.context` / `plugin.command` / `plugin.answer` | 主窗口告诉打开着的插件：主题和正在看的视图（扫描、文件夹、选中项、过滤式由后端从视图里取，按权限给）；用户触发了它的一条命令；用户在正看着的扫描里自己动过（`touched`：插件开的扫描从此归用户）；用户对 `plugin.ask` 的回答：文件存到哪（`path`），大的扫描、往删除篮里放东西许不许（`may`，[plugins.md](plugins.md) 第 5.1、5.4 节）、切换视图做了哪些（`shown`，第 5.2 节）。删除篮的每一项带 `facts`：程序自己查到的文件数、最近改动、主要类别、规则认不认得 |
 | `plugin.requests` | 这次启动以来插件的联网记录：时间、去哪、发了收了多少、结果，不含内容 |
 | `plugin.show` / `plugin.log` | 请主窗口打开一个插件的面板；它的页面最近打印的话（200 行） |
 | `palette.commands` | 全部命令及默认快捷键（设置 › 快捷键页） |

@@ -160,6 +160,7 @@ async function trashNow(): Promise<void> {
             /></span>
             <span class="bk-path mono">{{ parentOf(it.path, it.kind === "group" ? undefined : it.name) }}</span>
             <span v-if="it.plugin" class="bk-from">{{ t("插件「{name}」放的", { name: it.plugin_name }) }}</span>
+            <span v-else-if="it.during_name" class="bk-from">{{ t("插件「{name}」切换画面时放的", { name: it.during_name }) }}</span>
           </span>
           <span class="bk-size">
             <span class="mono">{{ fmtSize(it.alloc) }}</span>

@@ -20,7 +20,7 @@ const fitText = computed(() => {
 </script>
 
 <template>
-  <div class="stepper" role="group" :aria-label="t('细节层级')">
+  <div class="stepper" data-point="depth" role="group" :aria-label="t('细节层级')">
     <button :aria-label="t('降低细节层级（Ctrl+-）')" :title="t('降低细节层级（Ctrl+-）')" :disabled="st.detail <= 1" @click="setViewSettings(viewId, { detail: st.detail - 1 })">
       <Icon name="minus" :size="14" />
     </button>

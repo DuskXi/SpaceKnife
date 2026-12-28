@@ -322,6 +322,8 @@ async fn tool(
         super::scans::scan(server, view, p, a.args).await
     } else if a.name == "stage_for_deletion" {
         super::stage::stage(server, view, p, a.args).await
+    } else if a.name == "show" {
+        super::show::show(server, view, a.args).await
     } else if view.verdict(of) == Some(super::scans::Verdict::No) {
         super::scans::declined(p, "this")
     } else {
@@ -513,6 +515,7 @@ pub fn ask(
         path: String::new(),
         scan: None,
         stage: None,
+        show: None,
         front: false,
     };
     fill(&mut e);

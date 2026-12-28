@@ -7,6 +7,7 @@ import { onThemeChange, themeName } from "@/lib/theme";
 import { marksOf, unread, works } from "@/lib/plugins";
 import type { PluginAdvisory, PluginAskEvent, PluginInfo, PluginScanAsk, PluginStageAsk, PluginViewEvent } from "@/protocol/generated";
 import { activate, call, dropPluginScan, openPluginScan, openSettingsTab, viewCall } from "@/state/actions";
+import { noteUser, showForPlugin, turnToPlugin } from "@/state/pluginShow";
 import { activeTab, focusedViewId, get, set, subscribe, toast } from "@/state/store";
 
 export interface OpenPlugin {
@@ -52,6 +53,7 @@ export function openPlugin(p: Pick<PluginInfo, "id" | "name" | "icon" | "source"
   if (!canShowPlugins()) return;
   const now = get().plugin;
   if (now?.id === p.id && now.phase !== "ended") return patch({ hidden: false });
+  turnToPlugin();
   // the shell closes the one that is open when it makes the next
   set({ plugin: { id: p.id, name: p.name, icon: p.icon, source: p.source.kind, view: "", phase: "opening", message: "", hidden: false, advisories: p.advisories } });
 }
@@ -145,6 +147,7 @@ let waiting: { plugin: string; command: string } | null = null;
 /** Runs a plugin's command (menus, the palette): opens its panel, then tells its page. */
 export async function runPluginCommand(id: string, command: string | null): Promise<void> {
   commanded = Date.now();
+  turnToPlugin();
   const now = get().plugin;
   if (now?.id === id && now.view && now.phase === "ready") {
     hidePlugin(false);
@@ -209,6 +212,11 @@ onThemeChange(() => void tellWhere());
  *  something. A scan that a plugin opened is theirs from the first thing they do in its tab: that
  *  it is on the screen is not enough, the plugin may have put it there. */
 export function userActs(e: Event): void {
+  if (noteUser(e)) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }
+  if (e.type !== "pointerdown" && e.type !== "wheel" && e.type !== "keydown") return;
   const at = e.target instanceof Element ? e.target : null;
   if (!e.isTrusted || !at?.closest(".app-main, .toolbar") || at.closest(".plugin-column")) return;
   const tab = activeTab();
@@ -248,6 +256,8 @@ export async function onPluginAsk(ev: PluginAskEvent): Promise<void> {
     case "gone":
       if (p.question?.request === ev.request) patch({ question: null });
       return;
+    case "show":
+      return showForPlugin(ev, p);
     case "tab":
       return openPluginScan(ev.scan_id, p.name, ev.front);
     case "save":

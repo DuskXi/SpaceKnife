@@ -84,6 +84,8 @@ pub struct BasketItem {
     pub rev: u64,
     /// the plugin that put it there, by its id; "" for the user
     pub plugin: String,
+    /// the user chose it in a picture that this plugin had changed
+    pub during: String,
 }
 
 impl BasketItem {
@@ -122,6 +124,7 @@ impl BasketItem {
             rev: self.rev as i64,
             plugin: self.plugin.clone(),
             plugin_name: String::new(), // the server knows it, and the facts
+            during_name: String::new(),
             facts: None,
         }
     }
@@ -744,6 +747,22 @@ impl Basket {
         self.add_for(nodes, scan_id, ids, members, "")
     }
 
+    /// These were chosen in a picture that a plugin had changed.
+    pub fn chosen_during(&self, ids: &[String], plugin: &str) {
+        let mut g = self.inner.lock();
+        for e in g.entries.iter_mut().filter(|e| ids.contains(&e.item.id)) {
+            e.item.during = plugin.to_owned();
+        }
+    }
+
+    /// The plugins whose pictures items were chosen in, by the item's id.
+    pub fn during(&self) -> HashMap<String, String> {
+        let g = self.inner.lock();
+        let some = g.entries.iter().filter(|e| !e.item.during.is_empty());
+        some.map(|e| (e.item.id.clone(), e.item.during.clone()))
+            .collect()
+    }
+
     /// How many items a plugin has here, and how much space they take.
     pub fn of_plugin(&self, plugin: &str) -> (i64, i64) {
         let g = self.inner.lock();
@@ -1335,6 +1354,7 @@ impl Inner {
             member_keys: Vec::new(),
             rev: 0,
             plugin: self.plugin.clone(),
+            during: String::new(),
         };
         let mut entry = Entry::new(item, key);
         entry.measure = measure(nodes, &[id], false);
@@ -1529,6 +1549,7 @@ impl Inner {
                     member_keys: Vec::new(),
                     rev: 0,
                     plugin: self.plugin.clone(),
+                    during: String::new(),
                 };
                 self.groups.insert(folder_key.clone(), item.id.clone());
                 self.entries.push(Entry::new(item, folder_key.clone()));

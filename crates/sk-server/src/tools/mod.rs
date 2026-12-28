@@ -107,6 +107,8 @@ pub fn need_of(tool: &str) -> Option<Need> {
         "list_snapshots" | "open_snapshot" => Need::All(&[P::SnapshotsRead]),
         // only what the caller opened itself
         "close_scan" => Need::Any(&[P::ScanStart, P::SnapshotsRead]),
+        // (what it answers says whether a path is in a scan)
+        "show" => Need::All(&[P::ViewControl, P::ScanRead]),
         "stage_for_deletion" | "deletion_basket" | "unstage_own" => Need::All(&[P::BasketStage]),
         _ => return None,
     })
@@ -204,6 +206,16 @@ impl Toolbox {
                 "Take own items out",
                 "Take items out of the Delete basket again: only those this plugin put there, not \
                  the user's or another plugin's. Without paths: all of them. Nothing is deleted.",
+                false,
+            ));
+            all.push(tool::<ShowArgs>(
+                "show",
+                "Show something",
+                "Change what the user sees in SpaceKnife's window: go to a folder or file, mark \
+                 items in the picture, switch the picture or its colours, filter it, or point at \
+                 a part of the window. Every argument is optional: give only what should change. \
+                 It answers what was done and what was not. The user can put it all back, and \
+                 comes first: after NOT_NOW don't try again until they ask for something.",
                 false,
             ));
         }
@@ -395,7 +407,7 @@ pub fn error_text(e: &RpcError) -> String {
 }
 
 /// A tool's arguments; ones it cannot use are the tool's error, with why.
-fn parse<T: DeserializeOwned>(args: Value) -> RpcResult<T> {
+pub fn parse<T: DeserializeOwned>(args: Value) -> RpcResult<T> {
     serde_json::from_value(args)
         .map_err(|e| RpcError::invalid_params(format!("invalid arguments: {e}")))
 }
@@ -559,6 +571,112 @@ struct StageArgs {
     /// Absolute paths of files or folders inside the scan (one path, or a list).
     #[serde(deserialize_with = "one_or_many")]
     paths: Vec<String>,
+}
+
+/// The pictures of a scan.
+#[derive(Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ShowVisual {
+    Treemap,
+    Flame,
+    Polar,
+}
+
+#[derive(Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ShowColors {
+    Type,
+    Age,
+    Branch,
+    Flat,
+}
+
+/// The parts of the window that can be pointed at. Nothing in it deletes, confirms, allows or
+/// takes a key: nobody can be led there (docs/plugins.md, section 5.2).
+#[derive(Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ShowPoint {
+    Breadcrumbs,
+    Filter,
+    Visuals,
+    Depth,
+    Colors,
+    Basket,
+    Details,
+    Progress,
+    FreeSpace,
+}
+
+impl ShowVisual {
+    pub fn id(self) -> &'static str {
+        match self {
+            ShowVisual::Treemap => "treemap",
+            ShowVisual::Flame => "flame",
+            ShowVisual::Polar => "flame_polar",
+        }
+    }
+}
+
+impl ShowColors {
+    pub fn id(self) -> &'static str {
+        match self {
+            ShowColors::Type => "class",
+            ShowColors::Age => "time",
+            ShowColors::Branch => "branch",
+            ShowColors::Flat => "flat",
+        }
+    }
+}
+
+impl ShowPoint {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ShowPoint::Breadcrumbs => "breadcrumbs",
+            ShowPoint::Filter => "filter",
+            ShowPoint::Visuals => "visuals",
+            ShowPoint::Depth => "depth",
+            ShowPoint::Colors => "colors",
+            ShowPoint::Basket => "basket",
+            ShowPoint::Details => "details",
+            ShowPoint::Progress => "progress",
+            ShowPoint::FreeSpace => "free_space",
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ShowArgs {
+    /// Which scan; without: the one on the screen.
+    #[serde(default)]
+    pub scan_id: Option<String>,
+    /// Go there: a folder fills the picture, a file is selected in its folder.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// Paths to mark in the picture (one, or a list of at most 20).
+    #[serde(default, deserialize_with = "one_or_many_opt")]
+    pub highlight: Option<Vec<String>>,
+    /// The picture: treemap (areas), flame (folders in rows) or polar (folders in rings).
+    #[serde(default)]
+    pub visual: Option<ShowVisual>,
+    /// How many levels of folders are drawn, 1 to 15.
+    #[serde(default)]
+    pub depth: Option<u32>,
+    /// What the colours mean: type of file, age, branch (the top folder) or flat (nothing).
+    #[serde(default)]
+    pub colors: Option<ShowColors>,
+    /// Show only what matches, in SpaceKnife's filter syntax (`*.mp4;>1gb`); "" shows all again.
+    #[serde(default)]
+    pub filter: Option<String>,
+    /// Point at a part of the window, for "where do I …" questions.
+    #[serde(default)]
+    pub point_at: Option<ShowPoint>,
+    /// One short sentence for the user, shown with it as your words.
+    #[serde(default)]
+    pub note: Option<String>,
+    /// true: put everything back as it was before you changed it.
+    #[serde(default)]
+    pub back: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
