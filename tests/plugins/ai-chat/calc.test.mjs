@@ -94,6 +94,11 @@ test("一个装着另一个：只算一次，说明白；比的不是一部分�
   assert.equal(await value(`used('D:') - size('${D}')`), 620 * GB - at(D));
   assert.match((await one(`share(size('${D}\\envs'), size('${D}\\runs'))`)).notes[0], /it is no part/);
   assert.match((await one(`size('${D}\\runs') - size('${D}\\envs')`)).notes[0], /not inside what it is taken from/);
+  // 和以前那次扫描比，说的是长了多少，不是谁在谁里面
+  const older = structuredClone(disk.tools.describe.run({ path: `${D}\\runs` }));
+  use({ describe: (a) => (a.scan_id === "s0" ? { ...older, path: a.path, size_on_disk: 10 * GB } : disk.tools.describe.run(a)) });
+  for (const f of [`size('${D}\\runs') - size('s0::${D}\\runs')`, `(size('${D}') - size('${D}\\runs')) - (size('s0::${D}') - size('s0::${D}\\runs'))`]) assert.deepEqual((await one(f)).notes, [], f);
+  use();
   // 过滤式没写在哪找，找的是整个扫描
   assert.match((await one(`size('${D}\\runs') - size('*.ckpt')`)).notes[0], /"\*\.ckpt" in .* is not inside what it is taken from/);
   for (const f of [`size('${D}\\runs') - size('*.ckpt in ${D}\\runs')`, `size('${D}') - size('*.ckpt')`, "size('*.ckpt') - size('*.ckpt;>1gb')"]) assert.deepEqual((await one(f)).notes, [], f);
@@ -330,7 +335,7 @@ test("正文里的数：查到过、算过的不动，估的标出来，对不�
   assert.deepEqual(said("估计能省 60 GB，再加 7 GB。"), { "60 GB": "est", "7 GB": "est" });
   assert.deepEqual(said("| 名字 | 大小 |\n|---|---|\n| a | 99.5 GB |\n\n- 占了 **73%**\n- 有 48,047 个文件\n- 有 3,999 个文件"), { "99.5 GB": "unknown", "73%": "unknown", "3,999": "unknown" });
   // 文件名、说明是别人写的字：里面的数不算出处
-  const named = sourcesOf([tool(JSON.stringify({ folder: { path: "D:\\99 GB", size_on_disk_text: "3.0 GB" }, items: [{ name: "88%.txt", path: "D:\\77.7 GB.iso", size_on_disk_text: "1.0 GB", what: "占 66 GB 的缓存" }], stands_out: [{ what: "one file, '55 GB.iso', is 91% of it (2.7 GB)", panel: {} }] }))]);
+  const named = sourcesOf([tool(JSON.stringify({ folder: { path: "D:\\99 GB", size_on_disk_text: "3.0 GB" }, items: [{ name: "88%.txt", path: "D:\\77.7 GB.iso", size_on_disk_text: "1.0 GB", what: "占 66 GB 的缓存" }], stands_out: [{ found: "one file, '55 GB.iso', is 91% of it (2.7 GB)", panel: {} }] }))]);
   assert.deepEqual(doubtful("99 GB、88%、77.7 GB、66 GB、55 GB；3 GB、1.0 GB、91%、2.7 GB", named), { "99 GB": "unknown", "88%": "unknown", "77.7 GB": "unknown", "66 GB": "unknown", "55 GB": "unknown" });
   assert.deepEqual(said("2026 年的 9 个项目，`>1gb` 和 `D:\\77 GB\\a`，快了 3 倍，10 到 12 点。\n\n```\n88 GB\n```"), {});
 });

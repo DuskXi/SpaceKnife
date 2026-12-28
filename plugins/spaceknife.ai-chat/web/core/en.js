@@ -641,4 +641,7 @@ export const en = {
   "这个合计里可能有重复算的，说不清": "Something in this sum may be counted twice; it can’t be told",
   "这个回答问 SpaceKnife 的次数或画的图到了上限，后面的没有再做。": "This answer reached the limit of lookups or charts; the rest was not done.",
   "。": ". ",
+  "AI 助手没能打开": "The AI assistant could not open",
+  "存着的对话和设置都没有动。": "The conversations and settings that are stored were left as they are.",
+  "上次的对话读不出来：{why}": "The last conversation can’t be read: {why}",
 };

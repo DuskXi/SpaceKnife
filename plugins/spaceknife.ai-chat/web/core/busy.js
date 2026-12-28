@@ -36,7 +36,8 @@ export function doing(g) {
   if (g.shortens) return { text: t("在压缩前面的内容…"), ...more };
   if (!live) return { text: t("在连模型服务"), stop: true, show: "icon" };
   if (m?.loading) return { text: t("Ollama 在把模型载入显存"), ...more };
-  if (live.phase === "reading" && live.reads > 0) return { text: t("在读 {n} token", { n: `${live.exact ? "" : "≈"}${count(Math.round(live.reads))}` }), ...more };
-  // (what it writes is there to be read: only the icon says so)
+  // (only the icon says so: a bar pushes the page down, and with each thing it looks up it reads again. The page
+  // has a line of its own for it, usage.js)
+  if (live.phase === "reading" && live.reads > 0) return { text: t("在读 {n} token", { n: `${live.exact ? "" : "≈"}${count(Math.round(live.reads))}` }), ...more, show: "icon" };
   return { text: t("在回答"), ...more, show: "icon" };
 }

@@ -71,9 +71,9 @@ export async function openBackend({ cli, work, claude, permissions }) {
     else early.push(m);
   };
   const window = { __sk: { post: (m) => channel.send(JSON.stringify(m)), listen: (f) => ((receive = f), early.splice(0).forEach(f)) } };
-  const document = { documentElement: { dataset: {} } };
+  const document = { documentElement: { dataset: {} }, readyState: "complete" };
   const v1 = await (await fetch(`${http}/sk/plugins/${view.view}/files/_sk/v1.js`, { headers: auth })).text();
-  vm.runInThisContext(`((window, document) => {${v1}\n})`)(window, document);
+  vm.runInThisContext(`((window, document, requestAnimationFrame) => {${v1}\n})`)(window, document, (f) => setTimeout(f, 0));
   globalThis.sk = window.sk;
 
   const b = {

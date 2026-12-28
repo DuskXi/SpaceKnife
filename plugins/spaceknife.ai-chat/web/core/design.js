@@ -103,7 +103,12 @@ export function asker(scan_id, signal, asks = MOST.asks, total = null) {
     else busy++;
     try {
       signal?.throwIfAborted();
-      return await sk.tools.call(name, ["list_drives", "list_scans"].includes(name) ? {} : { scan_id, ...args }, { signal }).catch((e) => {
+      return await sk.tools.call(name, ["list_drives", "list_scans"].includes(name) ? {} : { scan_id, ...args }, { signal }).catch(async (e) => {
+        // (another scan, one that the arguments name: that part is wrong, the rest goes on)
+        if (isGone(e) && args.scan_id !== undefined && args.scan_id !== scan_id) {
+          const { scans = [] } = await sk.tools.call("list_scans", {}, { signal }).catch(() => ({}));
+          throw new Error(`${JSON.stringify(args.scan_id)} is not the scan_id of an open scan${scans.length ? `; these are open: ${scans.slice(0, 8).map((x) => `${x.scan_id} of ${JSON.stringify(x.roots ?? [])}`).join(", ")}` : ""}`);
+        }
         // (not a matter of one row: the whole scan is closed)
         if (isGone(e)) e.gone = true;
         throw e;
@@ -179,26 +184,29 @@ const folded = (path) => /^~(?:[\\/]|$)/.test(path);
 export async function whereHomeIs(places, ask) {
   const plain = places.filter((x) => !folded(x.path)).map((x) => x.path);
   if (!plain.length || plain.length === places.length) return true;
-  if (ask.home === undefined) {
-    ask.home = null;
-    const win = onWindows(plain[0]);
-    const usual = win ? plain.map((p) => `${p.slice(0, 2)}\\Users`) : ["/home", "/Users", "/var/home", "/"]; // (/var/home: Fedora's immutable editions)
-    const top = (await ask("describe", { top: 1 })).path;
-    for (const path of [...new Set([...usual, top, ...plain])].filter((p) => p && !folded(p)).slice(0, 7)) {
-      const said = await ask("list_children", { path, limit: 500 }).catch((e) => {
-        if (e?.name === "AbortError" || e?.gone) throw e;
-        return null; // (not in this scan)
-      });
-      if (said?.items?.some((i) => i.path === "~")) {
-        ask.home = said.folder?.path ?? path;
-        break;
-      }
-    }
-  }
-  if (!ask.home) return false;
-  const sep = onWindows(ask.home) ? "\\" : "/";
-  for (const x of places) if (folded(x.path)) x.full = `${ask.home.endsWith(sep) ? ask.home : ask.home + sep}${x.path}`;
+  // (one looks for it and all wait; when that breaks off, the next one looks again)
+  ask.looks ??= lookForHome(plain, ask).catch((e) => {
+    ask.looks = null;
+    throw e;
+  });
+  const home = await ask.looks;
+  if (!home) return false;
+  const sep = onWindows(home) ? "\\" : "/";
+  for (const x of places) if (folded(x.path)) x.full = `${home.endsWith(sep) ? home : home + sep}${x.path}`;
   return true;
+}
+async function lookForHome(plain, ask) {
+  const win = onWindows(plain[0]);
+  const usual = win ? plain.map((p) => `${p.slice(0, 2)}\\Users`) : ["/home", "/Users", "/var/home", "/"]; // (/var/home: Fedora's immutable editions)
+  const top = (await ask("describe", { top: 1 })).path;
+  for (const path of [...new Set([...usual, top, ...plain])].filter((p) => p && !folded(p)).slice(0, 7)) {
+    const said = await ask("list_children", { path, limit: 500 }).catch((e) => {
+      if (e?.name === "AbortError" || e?.gone || e?.spent) throw e;
+      return null; // (not in this scan)
+    });
+    if (said?.items?.some((i) => i.path === "~")) return said.folder?.path ?? path;
+  }
+  return null;
 }
 /** The path a place is compared by. */
 const real = (x) => x.full ?? x.path;

@@ -16,13 +16,19 @@ export const CALC = "calc";
 export const calcTool = {
   name: CALC,
   description:
-    "Does sums for you, exactly; don't do them yourself. size(…), files(…), cleanup(…) of paths or filters in quotes ('*.iso in D:\\a'; 's2::D:\\a': in scan s2); days('…') since it changed; free('D:'), capacity('D:'). + - * / ( ), sum, avg, min, max, share(part, whole), growth(new, old), names of earlier results. A number of your own (3 GB) makes an estimate.",
+    // (rules, no sample calls: a made-up path or scan number is copied as it stands)
+    "Works out sums exactly, from SpaceKnife's own numbers: use it instead of reckoning yourself. " +
+    "size, files (how many) and cleanup (what SpaceKnife can clean) take one or several things in quotes, each a path or a filter as for `find`. A filter looks through the whole scan, unless the word in and a folder follow it inside the quotes. " +
+    "Everything is about the scan in `scan_id`. To take something from another open scan, put the `scan_id` that list_scans gives for it, in full, and two colons before the path or filter, inside the quotes. " +
+    "days takes a path: how many days ago it was changed. free, used and capacity take the path of a drive. " +
+    "With these go + - * / and brackets, sum, avg, min, max, count (how many different things), share (a part, then the whole) and growth (the new amount, then the old). The name of an earlier result stands for it. " +
+    "What lies in something else in the same sum is counted once. An amount you write yourself, or one that is multiplied, makes the result an estimate.",
   input_schema: {
     type: "object",
     required: ["scan_id", "formulas"],
     properties: {
       scan_id: { type: "string" },
-      formulas: { type: "array", items: { type: "string" }, description: "name = formula" },
+      formulas: { type: "array", items: { type: "string" }, description: "Each text: a name you choose, an equals sign, the formula" },
     },
   },
 };
@@ -342,7 +348,9 @@ export async function work(formulas, scan_id, { signal, known = new Map(), now =
     const inside = again.find((y) => y.inside);
     // (a filter without a folder looks through the whole scan)
     const at = (y) => y.path ?? y.under;
-    const stray = b.terms.find((y) => at(y) !== undefined && !a.terms.some((z) => at(z) !== undefined && (y.query !== undefined || z.query === undefined) && z.scan === y.scan && (samePath(at(y), at(z)) || within(at(y), at(z)))));
+    // (with an earlier scan in it, it is about what grew, and nothing is a part of anything)
+    const single = new Set([...a.terms, ...b.terms].map((y) => y.scan).filter((x) => x !== undefined)).size === 1;
+    const stray = single && b.terms.find((y) => at(y) !== undefined && !a.terms.some((z) => at(z) !== undefined && (y.query !== undefined || z.query === undefined) && z.scan === y.scan && (samePath(at(y), at(z)) || within(at(y), at(z)))));
     const unclear = a.unclear || b.unclear;
     return {
       ...x,

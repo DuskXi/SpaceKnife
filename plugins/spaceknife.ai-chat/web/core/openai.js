@@ -90,6 +90,7 @@ function quirkOf(p, body, quirks, gemini) {
 export async function chat({ endpoint, model, system, messages, tools, options, answer, quirks, signal, changed, format }) {
   const gemini = endpoint === "gemini";
   let r;
+  const tried = [];
   for (;;) {
     const body = { model, messages: toWire(system, messages, answer.by, quirks, gemini), stream: true };
     if (!quirks.no_usage) body.stream_options = { include_usage: true };
@@ -103,8 +104,13 @@ export async function chat({ endpoint, model, system, messages, tools, options, 
       break;
     } catch (e) {
       const quirk = e instanceof Problem && quirkOf(e, body, quirks, gemini);
-      if (!quirk || quirks[quirk]) throw e;
+      if (!quirk || quirks[quirk]) {
+        // (leaving it out was no help: nothing is learned from it)
+        for (const q of tried) delete quirks[q];
+        throw e;
+      }
       quirks[quirk] = true;
+      tried.push(quirk);
     }
   }
   const began = performance.now();

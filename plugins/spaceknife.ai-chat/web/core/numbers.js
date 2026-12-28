@@ -37,15 +37,16 @@ const none = () => ({ size: [], share: [], plain: [] });
 
 /** Fields whose text is a number of the program's. A name or a path is somebody's words: a file called
  *  `99 GB.txt` makes nothing 99 GB large. */
-const MEASURED = /(?:_text|size|size_on_disk|alloc|free|freeable|total|used|part|part_of_scan|average_file|listed|what)$/;
+const MEASURED = /(?:_text|size|size_on_disk|alloc|free|freeable|total|used|part|part_of_scan|average_file|listed|^found)$/;
 function measured(v, key, take, given) {
   if (typeof v === "number") {
-    if (Number.isFinite(v)) given.plain.push(v), Number.isInteger(v) && v >= 2 ** 20 && given.size.push(v);
+    if (key.endsWith("_percent")) given.share.push(v);
+    else if (Number.isFinite(v)) given.plain.push(v), Number.isInteger(v) && v >= 2 ** 20 && given.size.push(v);
   } else if (typeof v === "string") {
     // (in what stands out, names are in quotes: traits.js)
-    if (key === "what" ? /\d/.test(v) : MEASURED.test(key)) take(v.replace(/'[^']*'/g, ""));
+    if (MEASURED.test(key)) take(v.replace(/'[^']*'/g, ""));
   } else if (Array.isArray(v)) for (const x of v) measured(x, key, take, given);
-  else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) measured(x, k === "what" && !("panel" in v || "panels" in v) ? "name" : k, take, given);
+  else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) measured(x, k, take, given);
 }
 
 /** Everything a conversation has for a number to come from: `{ given, guessed, maybe, limits }`, each `{ size, share,

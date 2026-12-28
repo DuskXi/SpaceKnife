@@ -93,7 +93,7 @@ const TRAITS = [
   function kinds(f) {
     const l = f.classes.filter((x) => x.size_on_disk >= 0.12 * f.all);
     if (!l.length || sum(l) < 0.9 * f.all || l.length > 3) return null;
-    const said = l.map((x) => `${x.class} ${percent(x.size_on_disk, f.all)}`).join(", ");
+    const said = l.map((x) => `${q(x.class)} ${percent(x.size_on_disk, f.all)}`).join(", ");
     return l.length === 1 ? { weight: 0.3, what: `almost all of it is of one kind: ${said}`, panels: [] } : { weight: 0.55, what: `only ${l.length} kinds of files matter: ${said}`, panels: [f.kids.filter((x) => x.kind === "dir").length > 1 ? { mark: "flow", data: [{ from: "children", path: f.path }] } : { mark: "strip", data: [{ from: "kinds", path: f.path }] }] };
   },
   // the drive is nearly full
@@ -101,7 +101,7 @@ const TRAITS = [
     const { drives = [] } = await ask("list_drives", {});
     const on = drives.filter((d) => d.total > 0 && (samePath(f.path, d.path) || within(f.path, d.path))).sort((a, b) => b.path.length - a.path.length)[0];
     if (!on || !(on.free <= 0.12 * on.total)) return null;
-    return { weight: 1 - on.free / on.total, what: `the drive ${on.path} is nearly full: ${size(on.free)} of ${size(on.total)} are free`, panels: [{ mark: "drive", data: [{ from: "cleanup", path: f.path }] }] };
+    return { weight: 1 - on.free / on.total, what: `the drive ${q(on.path)} is nearly full: ${size(on.free)} of ${size(on.total)} are free`, panels: [{ mark: "drive", data: [{ from: "cleanup", path: f.path }] }] };
   },
   // much of it SpaceKnife knows how to clean
   async function cleanup(f, ask) {
@@ -151,7 +151,7 @@ export async function standsOut(scan_id, path, { signal, now = Date.now() / 1000
 }
 
 /** Those as the model reads them. */
-export const inWords = (found) => found.map((x) => ({ what: x.what, ...(x.panels.length === 1 ? { panel: x.panels[0] } : x.panels.length && { panels: x.panels }) }));
+export const inWords = (found) => found.map((x) => ({ found: x.what, ...(x.panels.length === 1 ? { panel: x.panels[0] } : x.panels.length && { panels: x.panels }) }));
 
 /** Which folder the answer of a tool is about, if it is one that was looked at: `{ scan_id, path? }`. */
 export function lookedAt(name, args, said) {
