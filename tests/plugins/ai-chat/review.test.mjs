@@ -1181,6 +1181,49 @@ const CASES = {
     }
   },
 
+  async "AI-79 数字紧挨着汉字，中间没有空格，也要核对：正文"() {
+    const { sourcesOf, doubtful } = await core("numbers.js");
+    const from = sourcesOf([{ role: "tool", ok: true, text: '{"size_on_disk":12}' }]);
+    for (const [text, said] of [["能腾出900GB。", "900GB"], ["能腾出900 GB空间。", "900 GB"], ["缓存占了95%。", "95%"], ["有5000个重复文件。", "5000"], ["envs有900GB，约剩50GB。", "900GB"]]) assert.ok(Object.keys(doubtful(text, from)).some((x) => x === said), `「${text}」没有记号`);
+  },
+  async "AI-79 数字紧挨着汉字，中间没有空格，也要核对：标题、行的名字、估的数"() {
+    const total = (path, name) => ({ from: "total", path: `${HOME}\\${path}`, ...(name && { name }) });
+    const a = await drawn({ mark: "bars", data: [total("envs", "能腾出900GB的缓存"), total("datasets")] }, "能腾出900GB");
+    assert.doesNotMatch(a.seen, /900\s*GB/);
+    const b = await drawn({ mark: "bars", data: [total("envs"), total("datasets")] }, "垃圾占了95%");
+    assert.doesNotMatch(b.seen, /95%/);
+    const c = await drawn({ mark: "waterfall", data: [{ from: "total", name: "现在" }, { from: "calc", name: "缓存", formula: "-400 GB" }] }, "清理后剩137GB");
+    assert.ok(!/137\s*GB/.test(c.whole) || /约|≈/.test(c.whole), c.whole);
+  },
+  async "AI-80 英文标题里的 most of，也要和说的那一项对"() {
+    globalThis.sk = { tools: { call: async (name, a) => disk[name].run(a ?? {}) } };
+    const { design } = await core("design.js");
+    for (const title of ["envs is most of it", "envs takes up most of the space"]) {
+      const c = await design({ scan_id: "s1", title, panels: [{ mark: "bars", data: [{ from: "children" }] }] }, { missing: [] });
+      assert.ok(c.title !== title || c.off, `envs 只占 6%：${c.title}`);
+    }
+  },
+  async "AI-81 两次扫描读不了的文件夹不一样多，写成百分比也要说一声"() {
+    const G = 2 ** 30;
+    const size = { now: 40, old: 100 };
+    globalThis.sk = { tools: { call: async (name, a) => {
+      if (name === "list_scans") return { scans: [{ scan_id: "now", state: "done", roots: ["D:\\ml"], unreadable_folders: 2 }, { scan_id: "old", state: "done", roots: ["D:\\ml"] }] };
+      return { path: a.path ?? "D:\\ml", kind: "dir", files: 1, size_on_disk: size[a.scan_id] * G };
+    } } };
+    const { calculate } = await core("calc.js");
+    const of = async (formula) => (await calculate({ scan_id: "now", formulas: [`x = ${formula}`] }, {})).calc[0];
+    assert.match(String((await of("size('D:\\ml') - size('old::D:\\ml')")).said), /没能读/);
+    assert.match(String((await of("growth(size('D:\\ml'), size('old::D:\\ml'))")).said), /没能读/, "增长 −60% 没有写");
+  },
+  async "AI-82 里面有读不了的文件夹，图上要写明"() {
+    const G = 2 ** 30;
+    const items = [{ path: "D:\\ml\\a", name: "a", kind: "dir", files: 1, size_on_disk: 5 * G }, { path: "D:\\ml\\b", name: "b", kind: "dir", files: 1, size_on_disk: 3 * G }, { path: "D:\\ml\\secret", name: "secret", kind: "dir", files: 0, size_on_disk: 0, flags: ["access_denied"] }];
+    globalThis.sk = { tools: { call: async (name, a) => (name === "list_scans" ? { scans: [{ scan_id: "s1", state: "done", roots: ["D:\\ml"], unreadable_folders: 1 }] } : name === "list_children" ? { folder: { path: "D:\\ml", size_on_disk: 8 * G }, total: 3, items } : { path: a.path ?? "D:\\ml", kind: "dir", files: 2, size_on_disk: 8 * G }) } };
+    const { design, cutOf, linesOfPanel } = await core("design.js");
+    const { panels: [p] } = await design({ scan_id: "s1", title: "看看", panels: [{ mark: "bars", data: [{ from: "children" }] }] }, { missing: [] });
+    assert.match(`${cutOf(p)}${linesOfPanel(p).map((l) => l.name)}`, /secret/, "secret 有多大不知道，图上一个字没有");
+  },
+
   // ------------------------------------------------------------------ 查过没有问题的
   async "好的：算式只认写死的几个函数，没有 eval，也不顺着原型往上找"() {
     globalThis.sk = { tools: { call: async (name, a) => disk[name].run(a) } };
