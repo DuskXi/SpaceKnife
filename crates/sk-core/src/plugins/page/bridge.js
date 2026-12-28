@@ -56,8 +56,11 @@
   if (!native || Object.hasOwn(window, "__sk")) return;
   const MAX = 1 << 20;
   const post = (message) => {
-    const text = JSON.stringify(message);
-    if (text.length > MAX) throw new RangeError("a message to SpaceKnife can't be longer than 1 MB");
+    let text = JSON.stringify(message);
+    // half a character (an odd file name, a text cut in two) is nothing the other end can read
+    if (text.includes("\\ud")) text = text.replace(/\\(?:u(d[89a-f][0-9a-f]{2})|[^])/g, (all, half) => (half ? "\\ufffd" : all));
+    // counted as the other end does, in bytes
+    if (text.length > MAX / 3 && new TextEncoder().encode(text).length > MAX) throw new RangeError("a message to SpaceKnife can't be longer than 1 MB");
     native(text);
   };
   let receive = null;

@@ -192,8 +192,17 @@ impl Installed {
 
 impl Installed {
     /// The address of an endpoint, and the kind of machine it may be; None while the user has not
-    /// typed it.
+    /// typed it, or, for one of the author's, not ticked it.
     pub fn address(&self, endpoint: &str) -> Option<(Address, Reach)> {
+        let fixed = !self.manifest.as_ref()?.endpoint(endpoint)?.url.is_empty();
+        let ticked = self.record.addresses.get(endpoint) == Some(&true);
+        (!fixed || ticked)
+            .then(|| self.address_there(endpoint))
+            .flatten()
+    }
+
+    /// The same whether it is ticked or not: what a key typed for it is bound to.
+    pub fn address_there(&self, endpoint: &str) -> Option<(Address, Reach)> {
         let e = self.manifest.as_ref()?.endpoint(endpoint)?;
         if !e.url.is_empty() {
             return Some((Address::parse(&e.url).ok()?, Reach::Public));
@@ -211,7 +220,7 @@ impl Installed {
             .manifest
             .as_ref()
             .and_then(|m| m.secret(id))
-            .and_then(|s| Some((self.address(&s.endpoint)?.0.url(), s.how())));
+            .and_then(|s| Some((self.address_there(&s.endpoint)?.0.url(), s.how())));
         if now.is_some_and(|(to, how)| to == b.to && how == b.how) {
             KeyState::Ready
         } else {
@@ -267,6 +276,8 @@ pub struct Replaces {
     /// what the user allowed the installed one, and whether it gets paths with their folder as `~`:
     /// where the same goes on
     pub allowed: BTreeMap<String, bool>,
+    /// and of the author's addresses, by the endpoint's id
+    pub addresses: BTreeMap<String, bool>,
     pub hide_home: bool,
     /// what is otherwise than in the installed one
     pub changes: Vec<Change>,
@@ -294,6 +305,8 @@ pub struct Preview {
 pub struct Consent {
     /// permission name → allowed; one not named is not allowed
     pub permissions: BTreeMap<String, bool>,
+    /// the author's addresses, by the endpoint's id; the same
+    pub addresses: BTreeMap<String, bool>,
     /// give it paths with the user's folder as `~`
     pub hide_home: bool,
     /// hand it the data and keys of the one it replaces, where [`Replaces::ask_data`]
@@ -644,6 +657,7 @@ impl Plugins {
                 new_permissions,
                 source: old,
                 allowed: BTreeMap::new(),
+                addresses: BTreeMap::new(),
                 hide_home: true,
                 changes: Vec::new(),
             }
@@ -659,6 +673,7 @@ impl Plugins {
                 let r = old.record;
                 let mut out = replaces(r.version, r.source, false, new);
                 (out.allowed, out.hide_home) = (r.permissions, r.hide_home);
+                out.addresses = r.addresses;
                 out.changes = changes.unwrap_or_default();
                 Some(out)
             }
@@ -864,6 +879,16 @@ impl Plugins {
                         )
                     })
                     .collect(),
+                addresses: p
+                    .manifest
+                    .endpoints
+                    .iter()
+                    .filter(|e| !e.url.is_empty())
+                    .map(|e| {
+                        let ticked = consent.addresses.get(&e.id) == Some(&true);
+                        (e.id.clone(), ticked)
+                    })
+                    .collect(),
                 hide_home: consent.hide_home,
                 installed_at: now,
                 enabled_at: now,
@@ -1022,6 +1047,17 @@ impl Plugins {
         })
     }
 
+    /// Whether requests may go to one of the author's addresses.
+    pub fn allow_address(&self, id: &str, endpoint: &str, allowed: bool) -> Result<(), Error> {
+        self.fill(id, |m, r| {
+            let fixed = m.endpoint(endpoint).is_some_and(|e| !e.url.is_empty());
+            if fixed {
+                r.addresses.insert(endpoint.to_owned(), allowed);
+            }
+            fixed
+        })
+    }
+
     pub fn hide_home(&self, id: &str, hide: bool) -> Result<(), Error> {
         self.edit(id, |r| {
             r.hide_home = hide;
@@ -1098,7 +1134,7 @@ impl Plugins {
         {
             return error("refused", tr!("密钥太长，或者有不能放进请求头的字符"));
         }
-        let Some((to, _)) = p.address(&s.endpoint) else {
+        let Some((to, _)) = p.address_there(&s.endpoint) else {
             return error("refused", tr!("先填地址，再填密钥"));
         };
         let kept = self.save_key(id, secret, value)?;
@@ -1119,7 +1155,7 @@ impl Plugins {
     pub fn confirm_secret(&self, id: &str, secret: &str) -> Result<(), Error> {
         let now = self.get(id).and_then(|p| {
             let s = p.manifest.as_ref()?.secret(secret)?.clone();
-            Some((p.address(&s.endpoint)?.0.url(), s.how()))
+            Some((p.address_there(&s.endpoint)?.0.url(), s.how()))
         });
         self.fill(id, |_, r| match (r.secrets.get_mut(secret), now) {
             (Some(b), Some((to, how))) => {

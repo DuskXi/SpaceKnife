@@ -81,7 +81,7 @@ pub fn needs(call: &str, args: &Value) -> Option<Permission> {
     match call {
         "tools.call" => crate::tools::permission_of(args["name"].as_str().unwrap_or("")),
         "view.reveal" => Some(Permission::ScanRead),
-        "net.fetch" => Some(Permission::Net),
+        "net.fetch" | "net.part" => Some(Permission::Net),
         "files.part" | "files.save" => Some(Permission::FilesSave),
         _ => None,
     }
@@ -129,6 +129,24 @@ pub async fn call(
         "tools.call" => tool(view, &p, a, &hide).await,
         "view.reveal" => reveal(server, view, a, &hide).await,
         "net.fetch" => fetch(server, view, &p, id, a).await,
+        "net.part" => {
+            let a: BodyPart = args(a)?;
+            let mut all = view.bodies.lock();
+            let mut body = match all.iter().position(|b| b.0 == a.body) {
+                Some(i) => all.remove(i).1,
+                None => String::new(),
+            };
+            if body.len() + a.text.len() > MAX_BODY {
+                return error("TOO_LARGE", "the body of a request is at most 16 MB");
+            }
+            body.push_str(&a.text);
+            all.push((a.body, body));
+            // one that was begun and never sent makes room
+            if all.len() > BODIES {
+                all.remove(0);
+            }
+            Ok(Value::Null)
+        }
         "secrets.has" => {
             let a: Id = args(a)?;
             let (s, has) = (server.clone(), p.clone());
@@ -618,6 +636,30 @@ struct Fetch {
     headers: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     body: String,
+    /// the body came before, in pieces, under this number
+    parts: Option<u64>,
+}
+
+/// A piece of the body of a request to come, which it names with `parts`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BodyPart {
+    body: u64,
+    text: String,
+}
+
+/// The body of one request.
+const MAX_BODY: usize = 16 << 20;
+/// How many of them a page may have here: v1.js sends one after the other, and the next may begin
+/// before the request of the last one took it.
+const BODIES: usize = 2;
+
+/// The user has not typed this address, or not ticked it, or not any more.
+pub fn no_address<T>() -> Result<T, CallError> {
+    error(
+        "NOT_CONFIGURED",
+        "the user has not entered or ticked this address",
+    )
 }
 
 /// A key of the plugin's that the user typed; None: it isn't there any more, or they don't want to
@@ -663,7 +705,14 @@ async fn fetch(
     id: u64,
     a: Value,
 ) -> CallResult {
-    let a: Fetch = args(a)?;
+    let mut a: Fetch = args(a)?;
+    if let Some(number) = a.parts {
+        let mut all = view.bodies.lock();
+        let Some(i) = all.iter().position(|b| b.0 == number) else {
+            return error("BAD_REQUEST", format!("there is no body {number}"));
+        };
+        a.body = all.remove(i).1;
+    }
     let post = match a.method.to_ascii_uppercase().as_str() {
         "" | "GET" => false,
         "POST" => true,
@@ -680,10 +729,7 @@ async fn fetch(
         );
     }
     let Some((address, reach)) = p.address(&a.endpoint) else {
-        return error(
-            "NOT_CONFIGURED",
-            "the user has not entered this address yet",
-        );
+        return no_address();
     };
     let Ok(_slot) = view.requests.clone().try_acquire_owned() else {
         return error("BUSY", format!("at most {REQUESTS} requests at once"));

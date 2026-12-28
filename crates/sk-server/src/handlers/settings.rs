@@ -62,6 +62,7 @@ pub fn apply_live(server: &Arc<Server>, st: &SettingsStore) {
         server,
         st.get_bool("plugins.enabled") && !server.config.no_plugins,
     );
+    server.plugin_host.language(server);
     if monitor_changed {
         server.monitors.apply_settings(server);
     }

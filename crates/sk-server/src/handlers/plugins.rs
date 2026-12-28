@@ -243,7 +243,7 @@ fn filled(plugins: &Plugins, out: &mut PluginInfo, p: &Installed, m: &Manifest) 
         .endpoints
         .iter()
         .map(|e| {
-            let at = p.address(&e.id);
+            let at = p.address_there(&e.id);
             PluginEndpoint {
                 id: e.id.clone(),
                 title: e.title.shown(),
@@ -251,6 +251,9 @@ fn filled(plugins: &Plugins, out: &mut PluginInfo, p: &Installed, m: &Manifest) 
                 placeholder: e.placeholder.clone(),
                 fixed: !e.url.is_empty(),
                 reach: at.map_or_else(String::new, |(_, r)| reach_name(r).to_owned()),
+                allowed: p.address(&e.id).is_some(),
+                new: false,
+                suggest: e.suggest.clone(),
             }
         })
         .collect();
@@ -496,12 +499,33 @@ fn preview(p: &Preview) -> PluginPreview {
     // (the lines are of all it asks for: the user can still tick any of it)
     let mut plugin = describe(&p.manifest, &p.content, &p.source, |_| true, new);
     // what the user chose for the installed one goes on; what is new is ticked and marked
-    if let Some(r) = p.replaces.as_ref().filter(|r| r.same_owner || r.ask_data) {
+    let goes_on = p.replaces.as_ref();
+    let goes_on = goes_on.filter(|r| (r.same_owner || r.ask_data) && !r.left);
+    if let Some(r) = goes_on {
         for x in &mut plugin.permissions {
             x.allowed = r.allowed.get(&x.name).copied().unwrap_or(true);
         }
         plugin.hide_home = r.hide_home;
     }
+    // the author's addresses, each with a tick of its own
+    let before = goes_on.map(|r| &r.addresses);
+    let fixed = p.manifest.endpoints.iter().filter(|e| !e.url.is_empty());
+    plugin.endpoints = fixed
+        .map(|e| {
+            let was = before.and_then(|b| b.get(&e.id).copied());
+            PluginEndpoint {
+                id: e.id.clone(),
+                title: e.title.shown(),
+                url: e.url.clone(),
+                placeholder: String::new(),
+                fixed: true,
+                reach: reach_name(Reach::Public).to_owned(),
+                allowed: was.unwrap_or(!e.optional),
+                new: before.is_some() && was.is_none(),
+                suggest: String::new(),
+            }
+        })
+        .collect();
     plugin.icon = icon(&p.icon);
     plugin.advisories = told(&p.told);
     (plugin.files, plugin.bytes) = (p.files.len() as i64, p.files.bytes() as i64);
@@ -677,6 +701,7 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
         change(call, move |plugins| {
             let consent = Consent {
                 permissions: p.permissions,
+                addresses: p.addresses,
                 hide_home: p.hide_home,
                 keep_data: p.keep_data,
                 seen: p.seen.into_iter().collect(),
@@ -714,6 +739,12 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
             problem,
             list,
         };
+        if let Some(allowed) = p.allowed {
+            let now = change(call, move |plugins| {
+                plugins.allow_address(&p.id, &p.endpoint, allowed)
+            });
+            return Ok(answer(true, false, String::new(), now.await?));
+        }
         let to = if p.url.trim().is_empty() {
             None
         } else {
