@@ -25,7 +25,7 @@ const DESIGNS = {
     await made({ title: "清理以后剩多少", panels: [{ mark: "waterfall", data: [{ from: "total", name: "现在" }, { from: "total", path: `${D}\\envs\\old-py38`, name: "旧的环境", minus: true }, { from: "total", query: "*.ckpt;m>200d", name: "半年前的检查点", minus: true }, { from: "estimate", name: "重复的模型", bytes: 40 * 2 ** 30, minus: true }] }] }),
   ],
   时间: [
-    await made({ title: "检查点是什么时候留下的", panels: [{ mark: "area", data: [{ from: "months", query: "*.ckpt", step: "month" }], notes: [{ at: "2026-09", text: "换了新模型" }] }] }),
+    await made({ title: "检查点是什么时候留下的", panels: [{ mark: "area", data: [{ from: "months", query: "*.ckpt", step: "month" }], notes: [{ at: "2026-05", text: "加了数据" }, { at: "2026-07", text: "换了新模型" }] }] }),
     await made({ title: "越攒越多", panels: [{ mark: "line", data: [{ from: "months", step: "quarter" }], running: true }] }),
     await made({ title: "又大又旧的文件", panels: [{ mark: "scatter", data: [{ from: "matches", query: "*" }], highlight: ["images.tar"], notes: [{ at: "images.tar", text: "三百天没动过" }] }] }),
   ],

@@ -1407,6 +1407,7 @@ test("设计图表 · 分组：按路径和名字分，没分进去的单列，�
   assert.deepEqual(sizes(p), [["下载的模型", 248], ["训练检查点", 126.2], ["旧版的环境", 23]]);
   assert.ok(Math.abs(p.rows.reduce((n, r) => n + r.value, 0) + p.rest.value - p.total) < 1);
   assert.deepEqual([p.grouped, p.rows[1].on, p.rows[2].members.length], [true, true, 2]);
+  assert.equal(designs.membersOf(p.rows[0]), "llm-70b\\model.safetensors、llm-34b\\model.safetensors、llm-13b\\model.safetensors 等 5 项"); // 重名的带上文件夹
   assert.match(designs.madeBy(c), /分组是模型分的/);
   await assert.rejects(drawn({ mark: "bars", data: [{ from: "matches", query: "*" }], groups: [{ name: "空的", match: ["*.zip"] }] }), /nothing in the data belongs to "空的"/);
 });
@@ -1441,6 +1442,8 @@ test("设计图表 · 时间、累计、散点、热力、瀑布：数字都从�
   [p] = (await drawn({ mark: "line", data: [{ from: "months", query: "*.ckpt", step: "month" }], running: true })).panels;
   near(p.rows.at(-1).value, disk.tools.find.run({ query: "*.ckpt" }).matching_size_on_disk);
   assert.ok(p.rows.every((r, i) => !i || r.value >= p.rows[i - 1].value));
+  [p] = (await drawn({ mark: "tree", data: [{ from: "files" }], top: 9 })).panels;
+  assert.deepEqual([p.kinds, p.rows.every((r) => r.kind)], [["data", "archive", "video", "code"], true]); // 和主图一样按类别上色
   [p] = (await drawn({ mark: "scatter", data: [{ from: "files" }] })).panels;
   assert.ok(p.rows.length > 20 && p.rows.every((r) => r.at && r.path));
   for (const columns of ["kinds", "ages"]) {

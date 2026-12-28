@@ -3,6 +3,7 @@
 // the model only estimates. Every number also stands in rows of text, which are the chart's table.
 
 import { amount, linesOfPanel, madeBy, membersOf } from "../core/design.js";
+import { CLASS_NAMES } from "../core/charts.js";
 import { size, t } from "../core/i18n.js";
 import { linkUp, tint, rowsOf } from "./chart.js";
 import { h, icon, visible } from "./dom.js";
@@ -72,14 +73,23 @@ function overTime(p, lines) {
   if (p.mark === "area") svg.append(draw("polygon", { class: "fill", points: `${points.join(" ")} ${100 * at(n - 1)},100 ${100 * at(0)},100` }));
   svg.append(draw("polyline", { class: "line", points: points.join(" "), "vector-effect": "non-scaling-stroke" }));
   const label = (v) => (p.measure === "files" ? String(v) : size(v));
+  // what is said at a point stands above the plot, clear of the line, with a thin one down to it; two
+  // that are close stand one above the other
+  const said = p.rows.map((r, i) => ({ r, i })).filter((x) => x.r.say);
+  let [before, floor] = [-Infinity, 0];
+  for (const x of said) {
+    floor = at(x.i) - before < 0.34 ? floor + 1 : 0;
+    [x.floor, before] = [floor, at(x.i)];
+  }
+  const floors = said.length ? 1 + Math.max(...said.map((x) => x.floor)) : 0;
   return h(
     "div",
-    { class: "plot plot-over", "aria-hidden": "true" },
+    { class: "plot plot-over", "aria-hidden": "true", style: floors ? `margin-top:${14 + 18 * floors}px` : null },
     marks.map((v) => h("span", { class: "grid", style: `top:${pct(up(v))}` }, h("span", null, label(v)))),
     svg,
     p.rows.map((r, i) =>
-      h("span", { class: `slot ${r.on ? "strong" : ""}`, "data-i": i, "data-tip": tip(r.name, lines[i].value, r.say), style: `left:${pct(i / n)};width:${pct(1 / n)}` }, h("span", { class: "dot", style: `top:${pct(up(r.value))}` }), r.say && h("span", { class: `label ${i > n / 2 ? "left" : ""}`, style: `top:${pct(up(r.value))}` }, visible(r.say))),
-    ),
+      h("span", { class: `slot ${r.on || r.say ? "strong" : ""}`, "data-i": i, "data-tip": tip(r.name, lines[i].value, r.say), style: `left:${pct(i / n)};width:${pct(1 / n)}` }, h("span", { class: "dot", style: `top:${pct(up(r.value))}` }))),
+    said.map(({ r, i, floor: k }) => [h("span", { class: "lead", style: `left:${pct(at(i))};top:${-14 - 18 * k}px;bottom:${pct(1 - up(r.value))}` }), h("span", { class: `label above ${at(i) > 0.5 ? "left" : ""}`, style: `${at(i) > 0.5 ? "right" : "left"}:${pct(at(i) > 0.5 ? 1 - at(i) : at(i))};top:${-20 - 18 * k}px` }, visible(r.say))]),
     h("span", { class: "ends" }, [0, Math.floor((n - 1) / 2), n - 1].filter((x, i, a) => a.indexOf(x) === i).map((i) => h("span", { style: `left:${pct(at(i))}`, class: i === 0 ? "first" : i === n - 1 ? "last" : "" }, p.rows[i].name))),
   );
 }
@@ -107,6 +117,9 @@ function dots(p, lines, reveal) {
   );
 }
 
+const ofKind = (id) => `var(--class-${id}, var(--class-other))`;
+const legend = (kinds) => h("p", { class: "kinds muted" }, kinds.map((id) => h("span", null, h("span", { class: "swatch", "aria-hidden": "true", style: `background:${ofKind(id)}` }), CLASS_NAMES[id]?.() ?? id)));
+
 function tree(p, lines, reveal) {
   const all = lines.map((l) => (l.row ? l.row.value : p.rest.value));
   const boxes = squares(all, 320, 170);
@@ -118,7 +131,7 @@ function tree(p, lines, reveal) {
       const room = b.w > 44 && b.h > 18;
       return h(
         "span",
-        { class: `box-of ${room ? "room" : ""} ${r?.est ? "est" : ""} ${r?.path ? "go" : ""} ${dim(p, r) || !r ? "dim" : ""}`, "data-i": i, "data-tip": tip(lines[i].name, lines[i].value, lines[i].share), onclick: () => r?.path && reveal(r.path, r.scan), style: `left:${pct(b.x / 320)};top:${pct(b.y / 170)};width:${pct(b.w / 320)};height:${pct(b.h / 170)};--part:${Math.round(38 - (24 * i) / Math.max(1, boxes.length - 1))}%` },
+        { class: `box-of ${room ? "room" : ""} ${r?.est ? "est" : ""} ${r?.path ? "go" : ""} ${dim(p, r) || !r ? "dim" : ""}`, "data-i": i, "data-tip": tip(lines[i].name, lines[i].value, lines[i].share), onclick: () => r?.path && reveal(r.path, r.scan), style: `left:${pct(b.x / 320)};top:${pct(b.y / 170)};width:${pct(b.w / 320)};height:${pct(b.h / 170)};${r?.kind ? `--ink:${ofKind(r.kind)};--part:62%` : `--part:${Math.round(38 - (24 * i) / Math.max(1, boxes.length - 1))}%`}` },
         room && h("bdi", null, visible(lines[i].name)),
         room && b.h > 34 && h("span", null, lines[i].value),
       );
@@ -181,7 +194,7 @@ function panelView(c, p, reveal, marks) {
   // (one that stands out has the full colour, the others together the pale end)
   const colours = lines.map((l, i) => (!l.row ? "var(--rest)" : some ? (l.row.on ? "var(--accent)" : tint(0.25 * (1 - i / Math.max(1, n - 1)))) : l.row.id && p.axis !== "span" && Number.isNaN(Number(l.row.id)) ? `var(--class-${l.row.id}, var(--class-other))` : tint(p.axis === "span" ? i / Math.max(1, n - 1) : 1 - i / Math.max(1, n - 1))));
   const title = visible(p.title || c.title);
-  const swatches = p.mark === "strip" ? colours : null;
+  const swatches = p.mark === "strip" ? colours : p.kinds ? lines.map((l) => (l.row ? ofKind(l.row.kind) : "var(--rest)")) : null;
   const shown = p.mark === "scatter" ? lines.slice(0, 12) : lines;
   const table = () =>
     rowsOf(shown.map((l) => ({ ...l, path: l.row?.path, scan: l.row?.scan ?? c.scan, note: l.row?.note ?? membersOf(l.row), on: l.row?.on, after: [marked(l.row), say(l.row)], bar: ["bars", "waterfall"].includes(p.mark) && barOf(p, l.row) })), { title, change: p.measure === "change", share: lines.some((l) => l.share), colours: swatches, reveal });
@@ -193,7 +206,7 @@ function panelView(c, p, reveal, marks) {
     line: () => [overTime(p, lines), numbers()],
     area: () => [overTime(p, lines), numbers()],
     scatter: () => [dots(p, lines, reveal), numbers()],
-    tree: () => [tree(p, lines, reveal), lines.length > 8 ? numbers() : table()],
+    tree: () => [tree(p, lines, reveal), p.kinds && legend(p.kinds), lines.length > 8 ? numbers() : table()],
     heat: () => heat(p, lines, reveal, marked, title),
   }[p.mark];
   // (one panel alone: that stands in the caption)

@@ -163,23 +163,26 @@ pre { margin: 0; padding: 8px; overflow: auto; border-radius: var(--radius); bac
 .panel > .head .muted { flex: none; margin-left: auto; }
 .made { margin: 8px 0 0; font-size: 11px; }
 .rows > .strong .of, .rows > .strong .value { font-weight: 600; }
+.rows > .strong .about { font-weight: 400; }
 .say { flex: none; max-width: 60%; padding: 0 6px; border-radius: 999px; background: var(--sunken); color: var(--soft); font-size: 11px; font-weight: 400; line-height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bar-of.float > span { border-radius: 3px; }
 .bar-of.dim > span, .spot.dim { opacity: 0.4; }
 /* only an estimate: striped, with a broken edge */
 .bar-of.est > span, .strip > .est, .box-of.est { background: repeating-linear-gradient(135deg, var(--ink, var(--accent)) 0 3px, transparent 3px 7px); outline: 1px dashed var(--ink, var(--accent)); outline-offset: -1px; }
-.plot { position: relative; height: 128px; margin: 6px 0 20px; font-size: 10px; color: var(--muted); }
+.plot { position: relative; height: 128px; margin: 18px 0 20px; font-size: 10px; color: var(--muted); }
 .plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .plot .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .plot .fill { fill: color-mix(in srgb, var(--accent) 18%, transparent); }
 .plot .grid { position: absolute; left: 0; right: 0; border-top: 1px solid var(--line); }
 .plot .grid > span { position: absolute; left: 0; bottom: 1px; }
-.plot .slot { position: absolute; top: 0; bottom: 0; }
+.plot .slot { position: absolute; z-index: 1; top: 0; bottom: 0; }
 .plot .slot.on { background: linear-gradient(var(--border), var(--border)) 50% 0 / 1px 100% no-repeat; }
 .plot .dot { position: absolute; left: 50%; width: 8px; height: 8px; margin: -4px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--surface); opacity: 0; }
-.plot .slot.on .dot, .plot .slot.strong .dot, .plot .slot:has(.label) .dot { opacity: 1; }
+.plot .slot.on .dot, .plot .slot.strong .dot { opacity: 1; }
+.plot .lead { position: absolute; width: 1px; background: var(--border); }
 .plot .label { position: absolute; left: 50%; margin: -22px 0 0 6px; max-width: 120px; padding: 0 4px; border-radius: 4px; background: color-mix(in srgb, var(--surface) 85%, transparent); color: var(--text); font-size: 11px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 .plot .label.left { left: auto; right: 50%; margin: -22px 6px 0 0; }
+.plot .label.above { left: auto; right: auto; margin: 0 5px; padding: 0 2px; background: var(--surface); max-width: 60%; }
 .plot .ends { position: absolute; left: 0; right: 0; top: calc(100% + 4px); height: 14px; }
 .plot .ends > span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
 .plot .ends > .first { left: 0 !important; transform: none; }
@@ -187,8 +190,10 @@ pre { margin: 0; padding: 8px; overflow: auto; border-radius: var(--radius); bac
 .plot .spot { position: absolute; width: 8px; height: 8px; margin: -4px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1.5px var(--surface); cursor: pointer; }
 .plot .spot::before { content: ""; position: absolute; inset: -5px; }
 .plot .spot.on { z-index: 1; width: 10px; height: 10px; margin: -5px; opacity: 1; }
-.plot-tree { height: 170px; margin-bottom: 8px; }
-.box-of { position: absolute; display: flex; flex-direction: column; border-radius: 4px; background: color-mix(in oklab, var(--accent) var(--part), var(--surface)); box-shadow: inset 0 0 0 1px var(--surface); color: var(--text); overflow: hidden; white-space: nowrap; }
+.plot-tree { height: 170px; margin: 6px 0 8px; }
+.kinds { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 0 0 6px; font-size: 11px; }
+.kinds > span { display: inline-flex; align-items: center; gap: 5px; }
+.box-of { position: absolute; display: flex; flex-direction: column; border-radius: 4px; background: color-mix(in oklab, var(--ink, var(--accent)) var(--part), var(--surface)); box-shadow: inset 0 0 0 1px var(--surface); color: var(--text); overflow: hidden; white-space: nowrap; }
 .box-of.dim { background: var(--sunken); color: var(--muted); }
 .box-of.go { cursor: pointer; }
 .box-of.on { box-shadow: inset 0 0 0 2px var(--accent); }
