@@ -49,7 +49,9 @@ struct Notes {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Tag {
-    /// the installed commit this is about
+    /// the installed release this is about ([`super::registry::Source::release`])
+    of: String,
+    /// the commit in it
     commit: String,
     /// the one the tag is on; None: there is no such tag
     on: Option<String>,
@@ -146,15 +148,16 @@ impl Shelf {
         files.map(|p| registry::stamp(&p)).collect()
     }
 
-    /// The commit a plugin's tag is on, as the repository's own host says; `commit`: the installed one.
-    /// That it was on another isn't forgotten because the tag went.
-    pub fn tag_is_on(&self, id: &str, commit: &str, on: Option<&str>) -> io::Result<()> {
+    /// The commit a plugin's tag is on, as the repository's own host says. `of`: the installed release,
+    /// `commit` the one in it. That it was on another isn't forgotten because the tag went.
+    pub fn tag_is_on(&self, id: &str, of: &str, commit: &str, on: Option<&str>) -> io::Result<()> {
         self.under_lock(|notes| {
-            let was = notes.tags.get(id).filter(|t| t.commit == commit);
+            let was = notes.tags.get(id).filter(|t| t.of == of);
             if on.is_none() && was.is_some_and(|t| t.on.is_some()) {
                 return Ok(());
             }
             let tag = Tag {
+                of: of.to_owned(),
                 commit: commit.to_owned(),
                 on: on.map(str::to_owned),
             };
@@ -179,12 +182,17 @@ impl Shelf {
         self.load();
     }
 
-    pub fn checked(&self, id: &str, commit: &str) -> Checked {
+    /// What is known of the installed release `of`.
+    pub fn checked(&self, id: &str, of: &str) -> Checked {
         let g = self.inner.lock();
-        match g.tags.get(id).filter(|t| t.commit == commit) {
+        match g.tags.get(id).filter(|t| t.of == of) {
             None => Checked::No,
             Some(Tag { on: None, .. }) => Checked::Gone,
-            Some(Tag { on: Some(c), .. }) if c == commit => Checked::Same,
+            Some(Tag {
+                on: Some(c),
+                commit,
+                ..
+            }) if c == commit => Checked::Same,
             Some(_) => Checked::Other,
         }
     }

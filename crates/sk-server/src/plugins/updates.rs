@@ -6,14 +6,13 @@
 //! Without an installed plugin nothing is asked at all.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use parking_lot::Mutex;
 use sk_core::plugins::git::repository::Repository;
 use sk_core::plugins::registry::{Record, Source};
 
+use super::outside::Outside;
 use super::repo;
-use crate::app::Server;
 
 /// What a plugin's repository said last.
 #[derive(Debug, Default)]
@@ -86,15 +85,15 @@ impl Updates {
 /// Fetches the catalogs and advisories ([`super::shelf`]), then looks at the repositories of
 /// the installed plugins, one after the other. When that is under way
 /// already, waits for it instead.
-pub async fn check(server: &Arc<Server>) {
-    super::shelf::refresh(server).await;
-    let updates = &server.plugin_host.updates;
+pub async fn check(out: &Outside) {
+    super::shelf::refresh(out).await;
+    let updates = out.updates();
     let Ok(_under_way) = updates.under_way.try_lock() else {
         drop(updates.under_way.lock().await);
         return;
     };
     let mut all = HashMap::new();
-    for p in server.plugins.list().0 {
+    for p in out.installed() {
         let Source::Repository {
             url,
             path,
@@ -106,8 +105,7 @@ pub async fn check(server: &Arc<Server>) {
         else {
             continue;
         };
-        let Ok(r) = Repository::parse(&format!("{url}#{path}"), server.config.local_repositories)
-        else {
+        let Ok(r) = Repository::parse(&format!("{url}#{path}"), out.local_repositories()) else {
             continue;
         };
         let mut seen = Seen {
@@ -115,18 +113,19 @@ pub async fn check(server: &Arc<Server>) {
             path: path.clone(),
             ..Seen::default()
         };
-        match repo::tags(server, &r).await {
+        match repo::tags(out, &r).await {
             Err(e) => seen.problem = e.message,
             Ok((refs, itself)) => {
                 let mut on = refs.tags.iter().filter(|t| t.0 == *tag);
                 let on = on.next().map(|t| t.1.to_string());
-                if itself && !via.is_empty() && !tag.is_empty() {
-                    let (s, id) = (server.clone(), p.id.clone());
+                // one that came through a proxy: now its own host can say which commit it is
+                let of = p.record.source.release();
+                if let (true, false, Some(of)) = (itself, via.is_empty(), of) {
+                    let (o, id) = (out.clone(), p.id.clone());
                     let (commit, on) = (commit.clone(), on.clone());
                     let done = crate::compute::blocking(move || {
-                        let said = s.plugins.shelf.tag_is_on(&id, &commit, on.as_deref());
-                        s.plugins.load(s.plugins.on());
-                        said
+                        let shelf = o.shelf();
+                        shelf.tag_is_on(&id, &of, &commit, on.as_deref())
                     });
                     if let Ok(Err(e)) = done.await {
                         tracing::warn!("plugin {}: {e}", p.id);
@@ -142,13 +141,13 @@ pub async fn check(server: &Arc<Server>) {
     if !all.is_empty() {
         *updates.seen.lock() = all;
         *updates.at.lock() = chrono::Utc::now().timestamp();
-        crate::handlers::plugins::changed(server);
+        out.show().await;
     }
 }
 
 /// The same with the program's own check: not while all plugins are switched off, or without one.
-pub async fn check_by_itself(server: &Arc<Server>) {
-    if server.plugins.on() && !server.plugins.list().0.is_empty() {
-        check(server).await;
+pub async fn check_by_itself(out: &Outside) {
+    if out.on() && !out.installed().is_empty() {
+        check(out).await;
     }
 }

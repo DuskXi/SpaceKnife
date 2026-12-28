@@ -271,6 +271,7 @@ describe("PluginsPage", () => {
 
     await button(w, "详情").trigger("click");
     await button(w, "退回 1.0.0…").trigger("click");
+    expect(w.find(".plugin-back").text()).toContain("退回 1.0.0？");
     sent.answers["plugin.rollback"] = list([old]);
     await button(w, "确定").trigger("click");
     await flushPromises();
@@ -317,7 +318,7 @@ describe("PluginsPage", () => {
   });
 
   it("tells what is known against a plugin, and leaves it to the user", async () => {
-    const a = { entry: 3, date: "2026-12-28", reason: "偷传文件名", advice: "建议停用", seen: false };
+    const a = { entry: 3, date: "2026-12-28", reason: "偷传文件名", advice: "建议停用", mark: "3-aa", seen: false, more: 0 };
     const w = await page(list([plugin({ advisories: [a] })]));
     const note = w.find('[role="note"]');
     for (const said of ["SpaceKnife 写于 2026-12-28，第 3 条", "偷传文件名", "建议：建议停用", "用不用由你决定"]) expect(note.text()).toContain(said);
@@ -338,7 +339,7 @@ describe("PluginsPage", () => {
     await button(w, "仍然启用").trigger("click");
     await flushPromises();
     expect(sent.calls.slice(-2)).toEqual([
-      ["plugin.seen", { id: "lenny.page", entries: [3] }],
+      ["plugin.seen", { id: "lenny.page", marks: ["3-aa"] }],
       ["plugin.enable", { id: "lenny.page", enabled: true }],
     ]);
     // put away: not stressed again, still there under 「详情」
@@ -348,7 +349,7 @@ describe("PluginsPage", () => {
   });
 
   it("tells it first in the dialog, which goes on all the same", async () => {
-    const a = { entry: 3, date: "", reason: "偷传文件名", advice: "建议停用", seen: false };
+    const a = { entry: 3, date: "", reason: "偷传文件名", advice: "建议停用", mark: "3-aa", seen: false, more: 0 };
     const w = await page(list([]));
     sent.answers["plugin.inspect"] = preview({ plugin: plugin({ advisories: [a] }) });
     await button(w, "选文件").trigger("click");
@@ -360,6 +361,20 @@ describe("PluginsPage", () => {
     sent.answers["plugin.install"] = list([plugin()]);
     await go.trigger("click");
     await flushPromises();
-    expect(last()[1]).toMatchObject({ seen: [3] });
+    expect(last()[1]).toMatchObject({ seen: ["3-aa"] });
+  });
+
+  // docs/plugins-security-review.md, 11-06: the texts were put into the program's own question
+  it("says all that is known of the version before, beside the question and not in it", async () => {
+    const say = (entry: number, reason: string, more = 0) => ({ entry, date: "", reason, advice: "换一个版本", mark: `${entry}-a`, seen: true, more });
+    const w = await page(list([plugin({ version: "1.1.0", previous: "1.0.0", previous_advisories: [say(1, "第一件"), say(2, "第二件", 7)] })]));
+    await button(w, "详情").trigger("click");
+    await button(w, "退回 1.0.0…").trigger("click");
+    const note = w.find('.plugin-back [role="note"]').text();
+    for (const said of ["第一件", "第二件", "还有 7 条没有列出"]) expect(note).toContain(said);
+    expect(w.find(".plugin-back .class-confirm").text()).not.toContain("第一件");
+    sent.answers["plugin.rollback"] = list([plugin()]);
+    await button(w, "仍然退回").trigger("click");
+    expect(sent.calls.at(-1)).toEqual(["plugin.rollback", { id: "lenny.page" }]);
   });
 });

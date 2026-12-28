@@ -6,7 +6,6 @@
 //! The files are in two places. Both are asked for the lists, so that whoever has one of them can't
 //! hide a newer one; a package comes from the first that gives the right one.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::join_all;
@@ -22,15 +21,16 @@ use sk_core::plugins::signed::{Keys, MAX_BYTES, Paper};
 use sk_core::tr;
 
 use super::net::{self, Target};
+use super::outside::Outside;
 use super::repo::{Found, told};
 use super::updates::News;
-use crate::app::Server;
 
-/// Where the files are, the one to ask first first: SpaceKnife's download host (there is none yet),
-/// and a branch of the main repository.
-const PLACES: [Option<&str>; 2] = [
-    None,
-    Some("https://raw.githubusercontent.com/DuskXi/SpaceKnife/plugin-catalog"),
+/// Where the files are, the one to ask first first: SpaceKnife's download host, which passes on what
+/// is in a branch of the main repository, and that branch itself. (Two ways to the same files.
+/// Without keys, [`Keys::OURS`], neither is asked.)
+const PLACES: [&str; 2] = [
+    "https://dl.spaceknife.kaltsit.dev/plugins",
+    "https://raw.githubusercontent.com/DuskXi/SpaceKnife/plugin-catalog",
 ];
 
 /// For a place to begin with its answer, before the other one is asked.
@@ -68,10 +68,10 @@ impl Fetching {
     }
 }
 
-fn places(server: &Server) -> Vec<String> {
-    match &server.config.local_catalog {
+fn places(out: &Outside) -> Vec<String> {
+    match out.local_catalog() {
         Some(l) => l.places.clone(),
-        None => PLACES.iter().flatten().map(|p| (*p).to_owned()).collect(),
+        None => PLACES.iter().map(|p| (*p).to_owned()).collect(),
     }
 }
 
@@ -84,21 +84,21 @@ fn bad_place() -> Error {
 
 /// One file; None: that place says there is none.
 async fn get(
-    server: &Arc<Server>,
+    out: &Outside,
     place: &str,
     path: &str,
     most: usize,
 ) -> Result<Option<Vec<u8>>, Error> {
     let address = Address::parse(place).map_err(|_| bad_place())?;
     let reach = match address.ip() {
-        Some(ip) if server.config.local_catalog.is_some() && ip.is_loopback() => Reach::Loopback,
+        Some(ip) if out.local_catalog().is_some() && ip.is_loopback() => Reach::Loopback,
         _ if address.https => Reach::Public,
         _ => return Err(bad_place()),
     };
     let path = address.below(path).ok_or_else(bad_place)?;
-    let own = super::api::own_ports(server);
+    let own = out.own_ports();
     let target = Target { address, reach };
-    let local = server.config.local_catalog.as_ref();
+    let local = out.local_catalog();
     let start = local.map_or(START, |l| l.start);
     let got = net::whole(
         &target,
@@ -127,29 +127,26 @@ async fn get(
 
 /// Whether it is time to look by itself: the program's own check for updates is on, and the last
 /// good look was a day ago.
-pub fn due(server: &Server) -> bool {
+pub fn due(out: &Outside) -> bool {
     let now = chrono::Utc::now().timestamp();
-    let (advisories_at, _) = server.plugins.shelf.fetched_at();
-    let tried = *server.plugin_host.fetching.tried_at.lock();
-    server.plugins.shelf.on()
-        && server.settings.get_bool("general.update_check")
-        && now - advisories_at > EVERY
-        && now - tried > AGAIN
+    let (advisories_at, _) = out.shelf().fetched_at();
+    let tried = *out.fetching().tried_at.lock();
+    out.shelf().on() && out.update_check() && now - advisories_at > EVERY && now - tried > AGAIN
 }
 
 /// Whether the advisories are so old that something may be missing.
-pub fn old(server: &Server) -> bool {
-    let (advisories_at, _) = server.plugins.shelf.fetched_at();
+pub fn old(out: &Outside) -> bool {
+    let (advisories_at, _) = out.shelf().fetched_at();
     chrono::Utc::now().timestamp() - advisories_at > OLD
 }
 
 /// Fetches the lists: first the advisories, which also say which keys still count, then the
 /// catalogs. Without good advisories the others are not looked at.
-pub async fn refresh(server: &Arc<Server>) {
-    if !server.plugins.shelf.on() {
+pub async fn refresh(out: &Outside) {
+    if !out.shelf().on() {
         return;
     }
-    let f = &server.plugin_host.fetching;
+    let f = out.fetching();
     let Ok(_under_way) = f.under_way.try_lock() else {
         drop(f.under_way.lock().await);
         return;
@@ -157,10 +154,10 @@ pub async fn refresh(server: &Arc<Server>) {
     *f.tried_at.lock() = chrono::Utc::now().timestamp();
     let mut problem = String::new();
     for paper in [Paper::Advisories, Paper::Official, Paper::Listed] {
-        if server.plugins.shelf.keys.of(paper).is_none() {
+        if out.shelf().keys.of(paper).is_none() {
             continue;
         }
-        if let Err(e) = one(server, paper).await {
+        if let Err(e) = one(out, paper).await {
             tracing::warn!("plugin catalog: {}: {e}", paper.name());
             problem = e;
             if paper == Paper::Advisories {
@@ -169,16 +166,13 @@ pub async fn refresh(server: &Arc<Server>) {
         }
     }
     *f.problem.lock() = problem;
-    let s = server.clone();
-    let loaded = crate::compute::blocking(move || s.plugins.load(s.plugins.on()));
-    loaded.await.ok();
-    crate::handlers::plugins::changed(server);
+    out.show().await;
 }
 
-async fn one(server: &Arc<Server>, paper: Paper) -> Result<(), String> {
-    let places = places(server);
+async fn one(out: &Outside, paper: Paper) -> Result<(), String> {
+    let places = places(out);
     let all = join_all(places.iter().map(|p| async move {
-        let got = get(server, p, paper.path(), MAX_BYTES);
+        let got = get(out, p, paper.path(), MAX_BYTES);
         match tokio::time::timeout(LIST, got).await {
             Ok(got) => got.map_err(|e| e.message),
             Err(_) => Err(tr!("{host} 没有回应", host = p.as_str())),
@@ -200,8 +194,8 @@ async fn one(server: &Arc<Server>, paper: Paper) -> Result<(), String> {
             _ => Err(why),
         };
     }
-    let s = server.clone();
-    let taken = crate::compute::blocking(move || s.plugins.shelf.take(paper, &got));
+    let o = out.clone();
+    let taken = crate::compute::blocking(move || o.shelf().take(paper, &got));
     taken.await.unwrap_or_else(|e| Err(e.message))
 }
 
@@ -214,10 +208,10 @@ fn paper_of(id: &str) -> (Paper, Source) {
 }
 
 /// The newest version of it that runs here, and why the newer ones are passed over.
-pub fn newest<'a>(server: &Server, of: &'a Listing) -> (Option<&'a Release>, Vec<String>) {
+pub fn newest<'a>(out: &Outside, of: &'a Listing) -> (Option<&'a Release>, Vec<String>) {
     let mut skipped = Vec::new();
     for r in of.releases.iter().filter(|r| r.version.pre.is_empty()) {
-        match r.unfit(&server.plugins.host) {
+        match r.unfit(out.host()) {
             None => return (Some(r), skipped),
             Some(why) => skipped.push(tr!(
                 "{version}：{why}",
@@ -230,15 +224,15 @@ pub fn newest<'a>(server: &Server, of: &'a Listing) -> (Option<&'a Release>, Vec
 }
 
 /// What the catalog has newer than an installed official or listed plugin.
-pub fn news(server: &Server, p: &Installed) -> Option<News> {
+pub fn news(out: &Outside, p: &Installed) -> Option<News> {
     let (paper, source) = paper_of(&p.id);
     if p.record.source != source {
         return None;
     }
-    let catalog = server.plugins.shelf.catalog(paper)?;
+    let catalog = out.shelf().catalog(paper)?;
     let here = semver::Version::parse(&p.record.version).ok()?;
     let listing = catalog.get(&p.id)?;
-    let newer = newest(server, listing).0.filter(|r| r.version > here);
+    let newer = newest(out, listing).0.filter(|r| r.version > here);
     Some(News {
         version: newer.map_or_else(String::new, |r| r.version.to_string()),
         ..News::default()
@@ -246,17 +240,17 @@ pub fn news(server: &Server, p: &Installed) -> Option<News> {
 }
 
 /// Downloads a plugin of the catalogs: `version`, or the newest that runs here.
-pub async fn find(server: &Arc<Server>, id: &str, version: &str) -> Result<Found, Error> {
+pub async fn find(out: &Outside, id: &str, version: &str) -> Result<Found, Error> {
     let (paper, source) = paper_of(id);
     let missing = || Error {
         code: "none",
         message: tr!("插件目录里没有它"),
     };
-    let catalog = server.plugins.shelf.catalog(paper).ok_or_else(missing)?;
+    let catalog = out.shelf().catalog(paper).ok_or_else(missing)?;
     let listing = catalog.get(id).ok_or_else(missing)?;
     let mut skipped = Vec::new();
     let release = if version.is_empty() {
-        let (release, why) = newest(server, listing);
+        let (release, why) = newest(out, listing);
         skipped = why;
         release.ok_or_else(|| Error {
             code: "none",
@@ -267,7 +261,7 @@ pub async fn find(server: &Arc<Server>, id: &str, version: &str) -> Result<Found
         all.find(|r| r.version.to_string() == version)
             .ok_or_else(missing)?
     };
-    let host = &server.plugins.host;
+    let host = out.host();
     if let Some(why) = release.unfit(host) {
         return Err(Error {
             code: "refused",
@@ -276,9 +270,9 @@ pub async fn find(server: &Arc<Server>, id: &str, version: &str) -> Result<Found
     }
     let mut last = missing();
     let download = async {
-        for place in places(server) {
+        for place in places(out) {
             let size = usize::try_from(release.size).unwrap_or(0);
-            let bytes = match get(server, &place, &release.file, size).await {
+            let bytes = match get(out, &place, &release.file, size).await {
                 Ok(Some(b)) => b,
                 Ok(None) => {
                     last.message = tr!("{host} 没有这个文件", host = place.as_str());
@@ -322,40 +316,4 @@ pub async fn find(server: &Arc<Server>, id: &str, version: &str) -> Result<Found
         versions: versions.map(|r| r.version.to_string()).collect(),
         skipped,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    /// What fetches things may look at the plugins and hand what it got to the shelf, nothing else:
-    /// no switch, permission, file, setting or key can be reached from there (docs/plugins.md,
-    /// section 15, 18).
-    #[test]
-    fn what_fetches_can_change_nothing() {
-        let may = [
-            ("plugins", &["shelf", "host", "list", "load", "on"][..]),
-            ("settings", &["get_str", "get_bool"]),
-            ("plugin_host", &["updates", "fetching"]),
-            ("handlers::plugins", &["changed"]),
-        ];
-        for (name, text) in [
-            ("shelf.rs", include_str!("shelf.rs")),
-            ("updates.rs", include_str!("updates.rs")),
-            ("repo.rs", include_str!("repo.rs")),
-        ] {
-            let text = text.split("#[cfg(test)]").next().unwrap();
-            let code = text.lines().filter(|l| !l.trim_start().starts_with("//"));
-            let code = code.collect::<Vec<_>>().join("\n");
-            assert!(code.contains("plugins."), "{name}");
-            for (of, may) in may {
-                // (not a setting's name, "plugins.github_proxy")
-                let of = of.replace("::", r"\s*::\s*");
-                let call = format!(r#"(?:^|[^"\w:]|crate::){of}\s*(?:\.|::)\s*([a-z]\w*)\b"#);
-                for c in regex::Regex::new(&call).unwrap().captures_iter(&code) {
-                    let whole = c[0].trim();
-                    let module = whole.contains("::") && of == "plugins"; // sk_core::plugins::…
-                    assert!(module || may.contains(&&c[1]), "{name}: {whole}");
-                }
-            }
-        }
-    }
 }

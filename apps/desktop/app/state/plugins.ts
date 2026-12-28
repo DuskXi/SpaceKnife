@@ -4,7 +4,7 @@
 
 import { t } from "@/lib/i18n";
 import { onThemeChange, themeName } from "@/lib/theme";
-import { entriesOf, works } from "@/lib/plugins";
+import { marksOf, unread, works } from "@/lib/plugins";
 import type { PluginAdvisory, PluginAskEvent, PluginInfo, PluginViewEvent } from "@/protocol/generated";
 import { activate, call, openSettingsTab, viewCall } from "@/state/actions";
 import { focusedViewId, get, set, subscribe, toast } from "@/state/store";
@@ -150,11 +150,14 @@ export async function runPluginCommand(id: string, command: string | null): Prom
   await openPluginById(id);
 }
 
-/** Which plugins offer something, for the menus: asked again when they change. */
+/** What the rest of the window says of the plugins, asked again when they change: which offer
+ *  something for the menus, and whether there is something about one that the user has not read (an
+ *  extension pack has no panel that could say it). */
 export async function loadPluginCommands(): Promise<void> {
-  if (!canShowPlugins()) return;
   const l = await call("plugin.list", {}).catch(() => null);
   if (!l) return;
+  set({ pluginsToRead: l.plugins.some((p) => unread(p.advisories).length > 0) });
+  if (!canShowPlugins()) return;
   // what became known of the open one meanwhile
   const open = l.plugins.find((p) => p.id === get().plugin?.id);
   if (open) patch({ advisories: open.advisories });
@@ -166,7 +169,7 @@ const failed = (err: unknown) => toast(err instanceof Error ? err.message : Stri
 /** The user has read what the panel says of its plugin; or they rather switch it off. */
 export async function pluginSeen(): Promise<void> {
   const p = get().plugin;
-  if (p) await call("plugin.seen", { id: p.id, entries: entriesOf(p.advisories) }).catch(failed);
+  if (p) await call("plugin.seen", { id: p.id, marks: marksOf(p.advisories) }).catch(failed);
 }
 export async function switchOffPlugin(): Promise<void> {
   const p = get().plugin;

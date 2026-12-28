@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "d5185d36b75b138a";
+export const SCHEMA_HASH = "0ebe3f6280090511";
 
 export interface AgeCond {
   end: number;
@@ -1269,8 +1269,12 @@ export interface PluginAdvisory {
   date: string;
   /** Its number in SpaceKnife's advisories; 0: the program found it out on this computer */
   entry: number;
+  /** What `plugin.seen` takes for it: another one when it says something else later */
+  mark: string;
+  /** With the last one: how many more there are that aren't listed */
+  more: number;
   reason: string;
-  /** The user has read it and put it away (`plugin.seen`) */
+  /** The user has read it and put it away */
   seen: boolean;
 }
 
@@ -1462,8 +1466,8 @@ export interface PluginInstallParams {
   /** Permission name → allowed; one that isn't named is not allowed */
   permissions?: Record<string, boolean>;
   preview_id: string;
-  /** The advisories the dialog showed: they are not said once more */
-  seen?: number[];
+  /** The marks of the advisories the dialog showed: they are not said once more */
+  seen?: string[];
 }
 
 /** The data of a plugin that isn't installed any more. */
@@ -1621,9 +1625,9 @@ export interface PluginSecretParams {
 }
 
 export interface PluginSeenParams {
-  /** `PluginAdvisory::entry` of those the user has read */
-  entries: number[];
   id: string;
+  /** `PluginAdvisory::mark` of those the user has read */
+  marks: string[];
 }
 
 export interface PluginSetting {

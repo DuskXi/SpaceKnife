@@ -720,7 +720,8 @@ fn checked_after_all() {
     let record = || std::fs::read(&b.p.dirs.registry).unwrap();
     let said = |commit: &str, on: Option<&str>| {
         let before = record();
-        b.p.shelf.tag_is_on(id, commit, on).unwrap();
+        let of = from_repository(commit, "").release().unwrap();
+        b.p.shelf.tag_is_on(id, &of, commit, on).unwrap();
         b.p.load(true);
         assert_eq!(record(), before);
         let p = b.p.get(id).unwrap();
@@ -741,7 +742,8 @@ fn checked_after_all() {
     assert!(p.told[0].advice.contains("先停用"));
     // the tag went after that: it still was on another one (9-03)
     assert_eq!(told(&said("aa", None)), [(0, false)]);
-    b.p.seen(id, &BTreeSet::from([0])).unwrap();
+    let mark = BTreeSet::from([p.told[0].mark.clone()]);
+    b.p.seen(id, &mark).unwrap();
     assert_eq!(told(&said("aa", Some("cc"))), [(0, true)]);
     let p = said("aa", Some("aa"));
     assert!(p.checked == Checked::Same && p.told.is_empty());
@@ -757,8 +759,35 @@ fn checked_after_all() {
     // the next start knows
     let again = plugins(b.tmp.path(), "0.3.8");
     assert_eq!(again.get(id).unwrap().checked, Checked::Same);
+    // what was put away was about that release: another one of the plugin has its own (11-03), and
+    // the same commit in another repository was not checked (11-04)
+    let of = |url: &str, tag: &str| Source::Repository {
+        url: url.into(),
+        path: String::new(),
+        tag: tag.into(),
+        commit: "aa".into(),
+        verified: false,
+        via: "proxy.example".into(),
+    };
+    said("aa", Some("cc"));
+    for source in [
+        of("https://github.com/lenny/tools", "v2"),
+        of("https://github.com/other/tools", "v1"),
+    ] {
+        let release = source.release().unwrap();
+        assert_eq!(b.p.shelf.checked(id, &release), Checked::No);
+        registry::change(&b.p.dirs.registry, |r| {
+            r.plugins.get_mut(id).unwrap().source = source;
+            Ok(())
+        })
+        .unwrap();
+        b.p.shelf.tag_is_on(id, &release, "aa", Some("dd")).unwrap();
+        b.p.load(true);
+        assert_eq!(told(&b.p.get(id).unwrap()), [(0, false)]);
+    }
     b.p.uninstall(id, false).unwrap();
-    assert_eq!(b.p.shelf.checked(id, "aa"), Checked::No);
+    let release = of("https://github.com/other/tools", "v1").release();
+    assert_eq!(b.p.shelf.checked(id, &release.unwrap()), Checked::No);
 }
 
 /// A power cut in the middle: whichever half was written, the next start has one whole plugin, and

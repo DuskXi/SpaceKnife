@@ -2,7 +2,7 @@
      space drags the window (data-tauri-drag-region; a double click there maximizes, Tauri's own). In a
      browser tab (headless mode) no window buttons: the computer's chip instead. -->
 <script setup lang="ts">
-import { onScopeDispose, ref, watch } from "vue";
+import { computed, onScopeDispose, ref, watch } from "vue";
 
 import Icon from "@/components/ui/Icon.vue";
 import { fmtSize } from "@/lib/format";
@@ -18,6 +18,8 @@ import UpdateBadge from "./UpdateBadge.vue";
 
 const sk = window.sk;
 const tabs = useApp((s) => s.tabs);
+const toRead = useApp((s) => s.pluginsToRead);
+const settingsName = computed(() => (toRead.value ? t("设置（Ctrl+,），有插件的风险提示还没看") : t("设置（Ctrl+,）")));
 const active = useApp((s) => s.active);
 const scans = useApp((s) => s.scans);
 const native = sk.host === "app";
@@ -144,7 +146,7 @@ function endDrag(): void {
     <button class="title-btn" :aria-label="t('帮助（F1）')" :title="t('帮助（F1）')" @click="openHelp()">
       <Icon name="info" />
     </button>
-    <button class="title-btn" :aria-label="t('设置（Ctrl+,）')" :title="t('设置（Ctrl+,）')" @click="openSettingsTab()">
+    <button :class="['title-btn', { marked: toRead }]" :aria-label="settingsName" :title="settingsName" @click="openSettingsTab()">
       <Icon name="settings" />
     </button>
     <div v-if="native && !mac" class="window-btns">

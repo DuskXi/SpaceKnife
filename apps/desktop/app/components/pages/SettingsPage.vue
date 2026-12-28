@@ -32,6 +32,7 @@ const state = useApp((s) => s.settings);
 const page = useApp((s) => s.settingsPage);
 const query = useApp((s) => s.settingsQuery);
 const conn = useApp((s) => s.conn);
+const toRead = useApp((s) => s.pluginsToRead);
 const meta = computed(() => state.value?.meta ?? EMPTY_META);
 // the search also matches the page names, in the interface language (t() is reactive)
 const hits = computed(() => (query.value.trim() ? searchSettings(meta.value, query.value.trim()) : null));
@@ -69,6 +70,7 @@ const openFile = () => state.value && void window.sk.shell.openPath(state.value.
           >
             <Icon :name="navPage(id).icon" />
             <span class="flex">{{ navPage(id).name }}</span>
+            <span v-if="id === 'plugins' && toRead" class="settings-nav-mark" role="img" :aria-label="t('有插件的风险提示还没看')" :title="t('有插件的风险提示还没看')" />
             <span v-if="hits && (counts.get(id) ?? 0) > 0" class="settings-hit-count mono">{{ counts.get(id) }}</span>
           </button>
         </div>

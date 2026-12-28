@@ -158,6 +158,8 @@ export interface AppState {
   plugin: OpenPlugin | null;
   /** the installed plugins that are on and have commands, for the menus (state/plugins.ts) */
   pluginCommands: PluginCommands[];
+  /** something is known of an installed plugin that the user has not read */
+  pluginsToRead: boolean;
   /** a plugin asked the user to fill in one of its fields (pages/PluginsPage.vue) */
   pluginFill: { plugin: string; field: string } | null;
   /** preferred width of the details column, px (UI-MAIN-64) */
@@ -264,6 +266,7 @@ function initialState(): AppState {
     inspectorHidden: false,
     plugin: null,
     pluginCommands: [],
+    pluginsToRead: false,
     pluginFill: null,
     inspectorWidth: storedInspectorWidth(),
     logOpen: false,

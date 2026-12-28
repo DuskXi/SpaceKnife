@@ -8,7 +8,6 @@
 //! GitHub can't be reached does the proxy say which commit a tag is on, and the user is told that
 //! nobody checked it.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use hyper::header::{HeaderMap, HeaderName, HeaderValue};
@@ -21,7 +20,7 @@ use sk_core::plugins::registry::Source;
 use sk_core::tr;
 
 use super::net::{self, NetError, Target};
-use crate::app::Server;
+use super::outside::Outside;
 
 /// All of it, however slowly a server answers.
 const WHOLE: Duration = Duration::from_secs(600);
@@ -50,12 +49,8 @@ fn fail<T>(code: &'static str, message: String) -> Result<T, Error> {
 }
 
 /// Finds `version` ("": the newest that runs here). The errors are for the user.
-pub async fn find(
-    server: &Arc<Server>,
-    repository: &Repository,
-    version: &str,
-) -> Result<Found, Error> {
-    match tokio::time::timeout(WHOLE, look(server, repository, version)).await {
+pub async fn find(out: &Outside, repository: &Repository, version: &str) -> Result<Found, Error> {
+    match tokio::time::timeout(WHOLE, look(out, repository, version)).await {
         Ok(r) => r,
         Err(_) => fail("timeout", tr!("十分钟还没有取完，停下来了：仓库的主机太慢")),
     }
@@ -90,8 +85,8 @@ fn releases(tags: Vec<(String, Oid)>) -> Vec<Release> {
     out
 }
 
-async fn look(server: &Arc<Server>, r: &Repository, version: &str) -> Result<Found, Error> {
-    let (refs, hosts, via) = refs(server, r).await?;
+async fn look(out: &Outside, r: &Repository, version: &str) -> Result<Found, Error> {
+    let (refs, hosts, via) = refs(out, r).await?;
     let releases = releases(refs.tags);
     let versions: Vec<String> = releases
         .iter()
@@ -128,7 +123,7 @@ async fn look(server: &Arc<Server>, r: &Repository, version: &str) -> Result<Fou
             );
         };
         let files = files(&hosts, it.commit, &mut { FETCHED }).await?;
-        says_the_same(&files, it, server)?;
+        says_the_same(&files, it, out)?;
         return Ok(Found {
             files,
             source: source(&it.tag, it.commit),
@@ -145,9 +140,9 @@ async fn look(server: &Arc<Server>, r: &Repository, version: &str) -> Result<Fou
             // the connection, not this version
             Err(e) if ["connect", "net", "refused"].contains(&e.code) => return Err(e),
             Err(e) => e.message,
-            Ok(files) => match says_the_same(&files, it, server) {
+            Ok(files) => match says_the_same(&files, it, out) {
                 Err(e) => e.message,
-                Ok(m) => match m.unfit(&server.plugins.host) {
+                Ok(m) => match m.unfit(out.host()) {
                     Some(why) => why,
                     None => {
                         return Ok(Found {
@@ -183,11 +178,11 @@ async fn look(server: &Arc<Server>, r: &Repository, version: &str) -> Result<Fou
 /// What the repository has, the hosts its content may be asked of, best first, and who said it: "",
 /// its own host, or the proxy's.
 async fn refs<'a>(
-    server: &'a Arc<Server>,
+    out: &'a Outside,
     r: &'a Repository,
 ) -> Result<(wire::Refs, Vec<Host<'a>>, String), Error> {
-    let mut own = Host::new(server, r)?;
-    let Some(mut proxy) = Host::through_proxy(server, r)? else {
+    let mut own = Host::new(out, r)?;
+    let Some(mut proxy) = Host::through_proxy(out, r)? else {
         return Ok((own.refs().await?, vec![own], String::new()));
     };
     let direct = match tokio::time::timeout(DIRECT, own.refs()).await {
@@ -204,8 +199,8 @@ async fn refs<'a>(
 
 /// What the repository has, for a look at newer versions; and whether its own host said so, not the
 /// user's proxy.
-pub async fn tags(server: &Arc<Server>, r: &Repository) -> Result<(wire::Refs, bool), Error> {
-    match tokio::time::timeout(Duration::from_secs(60), refs(server, r)).await {
+pub async fn tags(out: &Outside, r: &Repository) -> Result<(wire::Refs, bool), Error> {
+    match tokio::time::timeout(Duration::from_secs(60), refs(out, r)).await {
         Ok(all) => all.map(|(refs, _, via)| (refs, via.is_empty())),
         Err(_) => fail("connect", tr!("{host} 没有回应", host = r.url.as_str())),
     }
@@ -237,8 +232,8 @@ async fn files(hosts: &[Host<'_>], commit: Oid, room: &mut usize) -> Result<File
 }
 
 /// The manifest of a release, when it is of the version the tag names.
-fn says_the_same(files: &Files, it: &Release, server: &Server) -> Result<Manifest, Error> {
-    let m = Manifest::read_for(files, &server.plugins.host).map_err(|r| Error {
+fn says_the_same(files: &Files, it: &Release, out: &Outside) -> Result<Manifest, Error> {
+    let m = Manifest::read_for(files, out.host()).map_err(|r| Error {
         code: "manifest",
         message: visible(&r.problems.join(sk_core::i18n::t("；"))),
     })?;
@@ -257,7 +252,7 @@ fn says_the_same(files: &Files, it: &Release, server: &Server) -> Result<Manifes
 
 /// The host of a repository, asked over connections of one request each.
 struct Host<'a> {
-    server: &'a Arc<Server>,
+    out: &'a Outside,
     repository: &'a Repository,
     /// where it answers: the address as typed, or where that was sent on to
     at: Address,
@@ -273,9 +268,9 @@ fn address(text: &str) -> Result<Address, Error> {
 }
 
 impl<'a> Host<'a> {
-    fn new(server: &'a Arc<Server>, repository: &'a Repository) -> Result<Host<'a>, Error> {
+    fn new(out: &'a Outside, repository: &'a Repository) -> Result<Host<'a>, Error> {
         Ok(Host {
-            server,
+            out,
             repository,
             at: address(&repository.url)?,
             proxy: None,
@@ -284,13 +279,13 @@ impl<'a> Host<'a> {
 
     /// The same behind the user's proxy to GitHub, when there is one and it is for this repository.
     fn through_proxy(
-        server: &'a Arc<Server>,
+        out: &'a Outside,
         repository: &'a Repository,
     ) -> Result<Option<Host<'a>>, Error> {
-        let local = server.config.local_repositories;
-        let set = match &server.config.local_proxy {
-            Some(p) if local => p.clone(),
-            _ if repository.on_github() => server.settings.get_str("plugins.github_proxy"),
+        let local = out.local_repositories();
+        let set = match out.local_proxy() {
+            Some(p) if local => p.to_owned(),
+            _ if repository.on_github() => out.github_proxy(),
             _ => return Ok(None),
         };
         // (the settings file can be written by hand)
@@ -301,7 +296,7 @@ impl<'a> Host<'a> {
         if set.is_empty() {
             return Ok(None);
         }
-        let mut host = Host::new(server, repository)?;
+        let mut host = Host::new(out, repository)?;
         host.proxy = Some(address(&set)?);
         Ok(Some(host))
     }
@@ -395,7 +390,7 @@ impl<'a> Host<'a> {
         body: Option<Vec<u8>>,
         most: usize,
     ) -> Result<net::Whole, Error> {
-        let local = self.server.config.local_repositories;
+        let local = self.out.local_repositories();
         let to = self.proxy.as_ref().unwrap_or(&self.at);
         let reach = match to.ip() {
             Some(ip) if local && ip.is_loopback() => Reach::Loopback,
@@ -425,7 +420,7 @@ impl<'a> Host<'a> {
             address: to.clone(),
             reach,
         };
-        let own = super::api::own_ports(self.server);
+        let own = self.out.own_ports();
         // some hosts give a web page to whoever isn't git
         let got = net::whole(
             &target,

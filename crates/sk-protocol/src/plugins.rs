@@ -260,8 +260,12 @@ pub struct PluginAdvisory {
     pub date: String,
     pub reason: String,
     pub advice: String,
-    /// The user has read it and put it away (`plugin.seen`)
+    /// What `plugin.seen` takes for it: another one when it says something else later
+    pub mark: String,
+    /// The user has read it and put it away
     pub seen: bool,
+    /// With the last one: how many more there are that aren't listed
+    pub more: i64,
 }
 
 /// A plugin that can be had from one of the catalogs.
@@ -409,9 +413,9 @@ pub struct PluginInstallParams {
     /// Where `ask_data`: go on with the data and keys of the one it replaces
     #[serde(default)]
     pub keep_data: bool,
-    /// The advisories the dialog showed: they are not said once more
+    /// The marks of the advisories the dialog showed: they are not said once more
     #[serde(default)]
-    pub seen: Vec<i64>,
+    pub seen: Vec<String>,
 }
 
 impl Validate for PluginInstallParams {
@@ -419,6 +423,9 @@ impl Validate for PluginInstallParams {
         v::str_len("preview_id", &self.preview_id, 1, 64)?;
         for name in self.permissions.keys() {
             v::str_len("permissions", name, 1, 40)?;
+        }
+        for mark in &self.seen {
+            v::str_len("seen", mark, 1, 60)?;
         }
         Ok(())
     }
@@ -441,12 +448,15 @@ impl Validate for PluginEnableParams {
 #[serde(deny_unknown_fields)]
 pub struct PluginSeenParams {
     pub id: String,
-    /// `PluginAdvisory::entry` of those the user has read
-    pub entries: Vec<i64>,
+    /// `PluginAdvisory::mark` of those the user has read
+    pub marks: Vec<String>,
 }
 
 impl Validate for PluginSeenParams {
     fn validate(&self) -> ValidationResult {
+        for mark in &self.marks {
+            v::str_len("marks", mark, 1, 60)?;
+        }
         v::str_len("id", &self.id, 1, 60)
     }
 }

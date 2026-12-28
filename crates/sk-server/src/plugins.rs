@@ -11,6 +11,7 @@
 pub mod api;
 pub mod http;
 pub mod net;
+pub mod outside;
 pub mod repo;
 pub mod shelf;
 pub mod updates;

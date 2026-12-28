@@ -64,6 +64,16 @@ impl Source {
         }
     }
 
+    /// Exactly which release of which repository this is, in a line; None: not one of a repository.
+    pub fn release(&self) -> Option<String> {
+        match self {
+            Source::Repository {
+                path, tag, commit, ..
+            } if !tag.is_empty() => Some(format!("{} {path} {tag} {commit}", self.owner())),
+            _ => None,
+        }
+    }
+
     pub const fn kind(&self) -> &'static str {
         match self {
             Source::File => "file",
@@ -103,9 +113,9 @@ pub struct Record {
     /// what the user chose of the plugin's settings
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub settings: BTreeMap<String, Value>,
-    /// the entries of [`super::advisories`] about it that the user has read and put away
+    /// what the user was told of it and has put away ([`super::advisories::Told::mark`])
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub seen: BTreeSet<u64>,
+    pub seen: BTreeSet<String>,
     /// what a later version wrote
     #[serde(flatten)]
     pub extra: Map<String, Value>,

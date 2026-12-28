@@ -8,7 +8,7 @@ export const works = (p: Pick<PluginInfo, "enabled" | "state">): boolean => p.en
 
 /** What the user was told and has not put away yet. */
 export const unread = (all: PluginAdvisory[]): PluginAdvisory[] => all.filter((a) => !a.seen);
-export const entriesOf = (all: PluginAdvisory[]): number[] => all.map((a) => a.entry);
+export const marksOf = (all: PluginAdvisory[]): string[] => all.map((a) => a.mark);
 
 /** Where a plugin comes from, as every place that shows one says it (section 8.1). */
 export function sourceBadge(kind: PluginSource["kind"]): string {
