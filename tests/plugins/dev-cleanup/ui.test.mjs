@@ -179,6 +179,34 @@ test("边找边看：先有骨架和进度，找到的能勾，停下以后都�
   assert.deepEqual(page.errors, []);
 });
 
+test("程序自己画进度时：告诉它在做什么、看到哪里、做了多少；按了它的「停下」就停；完了、停了都说", { skip }, async () => {
+  const told = [];
+  let hold = null;
+  const o = { busy: true, heard: (m) => m.call?.startsWith("busy.") && told.push([m.call, m.args]), change: async (name, args, go) => {
+    if (hold && args.sort === "modified") await hold;
+    return go();
+  } };
+  const page = await start(o);
+  await page.ready();
+  assert.equal(told.at(-1)[0], "busy.done", "查完说一声");
+  const sets = told.filter(([call]) => call === "busy.set").map(([, a]) => a);
+  assert.ok(sets.every((a) => a.text && a.text.length <= 80 && a.stop === true && (a.total === undefined || a.done <= a.total)), JSON.stringify(sets));
+  const last = sets.at(-1);
+  assert.deepEqual([last.done, last.total], [2, 2]);
+  assert.ok(last.detail.startsWith(disk), last.detail);
+  // 自己的条子和按钮不再画
+  told.length = 0;
+  hold = new Promise(() => {});
+  await page.press("重新查");
+  await page.until(`/查日期\\s*0 \\/ 2/.test(document.querySelector(".steps").innerText)`);
+  assert.equal(await page.eval(`[...document.querySelectorAll(".steps .track, .steps button")].filter((e) => e.getClientRects().length).length`), 0);
+  await page.tell("stop");
+  await page.until(`document.body.innerText.includes("停下来了")`);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(told.at(-1)[0], "busy.done", "停下也说一声");
+  assert.deepEqual(page.errors, []);
+});
+
 test("页面收起来时：不再问新的，正在跑的取消；回来接着查完", { skip }, async () => {
   const asked = [];
   let cancelled = 0;
@@ -204,6 +232,21 @@ test("页面收起来时：不再问新的，正在跑的取消；回来接着�
   const after = asked.length;
   await new Promise((r) => setTimeout(r, 1000));
   assert.equal(asked.length, after, "查完就停下来，不再问");
+  assert.deepEqual(page.errors, []);
+});
+
+test("放进删除篮以后只重做变了的那几行：正要点的别的行不会换掉", { skip }, async () => {
+  const page = await open();
+  await page.eval(`(document.querySelectorAll(".head").forEach((h) => h.click()), window.kept = [...document.querySelectorAll(".project")])`);
+  await page.eval(`document.querySelector(".project [data-path]").click()`);
+  await page.press("放进删除篮");
+  await page.until(`document.querySelector(".news").innerText.includes("放进删除篮 1 项")`);
+  assert.deepEqual(await page.eval(`[...document.querySelectorAll(".project")].map((r, i) => r === kept[i])`), [false, true]);
+  assert.match(await text(page, ".project"), /已经在删除篮里/);
+  assert.equal(await page.eval(`document.querySelector(".project [data-path]").disabled`), true);
+  await page.press("全部取出");
+  await page.until(`!document.querySelector(".project [data-path]").disabled`);
+  assert.equal(await page.eval(`document.querySelectorAll(".project")[1] === kept[1]`), true);
   assert.deepEqual(page.errors, []);
 });
 

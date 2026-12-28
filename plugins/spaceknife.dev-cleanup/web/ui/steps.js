@@ -1,8 +1,11 @@
 // How far the search is: its four steps, each with how much of it is done, what was found up to now, and
 // why it takes long when it does. A number stands there only when it is known.
+//
+// Where the program draws the progress of plugins itself (docs/plugins.md, section 5.7), it is told what goes
+// on, and what it shows (the line, the bar, the button to stop) is left out here.
 
 import { count, size, t } from "../core/i18n.js";
-import { fill, h, icon } from "./dom.js";
+import { fill, h, icon, visible } from "./dom.js";
 
 const STEPS = [
   ["find", "找文件夹", "正在扫描结果里找…"],
@@ -11,14 +14,20 @@ const STEPS = [
   ["dates", "查日期", "正在看源码多久没动…"],
 ];
 const SLOW = 4; // seconds, after which it says why
+const quietly = (told) => void Promise.resolve(told).catch(() => {});
 
 /** @param stop what the button in it does */
 export function stepsView(stop) {
   const line = h("p", { class: "status", role: "status" });
   const found = h("p", { class: "found" });
+  const where = h("p", { class: "quiet at" });
   const why = h("p", { class: "quiet" });
   const list = h("ol");
-  const box = h("section", { class: "steps", hidden: true }, h("div", { class: "line" }, line, h("button", { type: "button", class: "ghost", onclick: stop }, t("停止"))), list, found, why);
+  const theirs = sk.has("busy.set");
+  const box = h("section", { class: `steps ${theirs ? "told" : ""}`, hidden: true }, h("div", { class: "line" }, line, h("button", { type: "button", class: "ghost", onclick: stop }, t("停止"))), list, where, found, why);
+  if (theirs) sk.on("stop", stop);
+  /** (More often than it can show is fine: it takes the last.) */
+  const tell = (more) => theirs && quietly(sk.busy.set({ text: line.textContent, stop: true, ...more }));
   let far, from, inDates, now;
 
   const draw = () => {
@@ -41,27 +50,31 @@ export function stepsView(stop) {
       box.hidden = false;
       line.textContent = text;
       fill(found, share != null && h("span", { class: "track" }, h("span", { style: `width:${100 * share}%` })));
-      fill(list);
-      fill(why);
+      for (const e of [list, where, why]) fill(e);
+      tell();
     },
     begin() {
       far = Object.fromEntries(STEPS.map(([id]) => [id, [0, 0]]));
       [from, inDates, now] = [performance.now(), 0, 0];
       box.hidden = false;
       fill(found, " ");
-      fill(why);
+      for (const e of [where, why]) fill(e);
       line.textContent = t(STEPS[0][2]);
       draw();
+      tell();
     },
     /** What look() tells of (`step`). */
-    step({ what, done, total }) {
+    step({ what, done, total, at: folder }) {
       far[what] = [done, total];
       // (the steps in the middle go on side by side, and find more to do as they go)
       const at = what === "dates" ? 3 : far.find[0] < far.find[1] ? 0 : far.check[0] < far.check[1] ? 1 : 2;
       if (what === "dates") inDates ||= performance.now();
       if (at !== now) line.textContent = t(STEPS[at][2]);
       now = at;
+      if (folder) where.textContent = visible(folder);
       draw();
+      const [d, n] = far[STEPS[at][0]];
+      tell({ done: d, total: n, detail: where.textContent || undefined });
     },
     /** What was found, and how long it has taken; `items`: of the scan, `asked`: calls. */
     tick({ projects, folders, bytes, items, asked }) {
@@ -76,6 +89,7 @@ export function stepsView(stop) {
     end() {
       box.hidden = true;
       line.textContent = "";
+      if (theirs) quietly(sk.busy.done());
     },
   };
 }

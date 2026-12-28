@@ -26,15 +26,18 @@ export const asHome = (home) => {
 };
 
 /** @param o `tools`：startTools()；`scan`：现在打开的扫描；`change(name, args, answer)`：改动某次答复；
- *  `look`：用户正在看哪里，`{ folder, selected }`，null 是没有在看扫描；`command`：打开它的命令；`heard(消息)`：页面发来的每一条；
+ *  `look`：用户正在看哪里，`{ folder, selected }`，null 是没有在看扫描；`command`：打开它的命令；`heard(消息)`：页面发来的每一条；`busy`：
+ *  程序自己画进度；
  *  `size`：窗口多大
  *  @returns 页面：`eval`、`until`、`basket`、`saved`、`context` */
-export async function openPage({ tools, scan, home, language = "zh-CN", look = {}, command = null, size = "1000,900", change = async (_n, _a, answer) => answer(), heard = () => {} }) {
+export async function openPage({ tools, scan, home, language = "zh-CN", look = {}, command = null, size = "1000,900", change = async (_n, _a, answer) => answer(), heard = () => {}, busy = false }) {
   const site = http.createServer((q, a) => {
     const path = new URL(q.url, "http://x").pathname;
     const file = path.startsWith("/_sk/") ? join(SDK, path.slice(5)) : join(WEB, path === "/" ? "index.html" : path);
     if (!existsSync(file)) return void a.writeHead(404).end();
-    a.writeHead(200, { "content-type": `${TYPES[extname(file)] ?? "text/plain"}; charset=utf-8` }).end(readFileSync(file));
+    // 程序自己画进度的接口（docs/plugins.md 第 5.7 节）：v1.js 里还没有时照说明补上，好先测页面这一半
+    const text = (s) => (busy && path === "/_sk/v1.js" && !s.includes("busy:") ? s.replace("    files: { save },", '    files: { save },\n    busy: { set: (what) => call("busy.set", what), done: () => call("busy.done") },') : s);
+    a.writeHead(200, { "content-type": `${TYPES[extname(file)] ?? "text/plain"}; charset=utf-8` }).end(text(readFileSync(file, "utf8")));
   });
   await new Promise((r) => site.listen(0, "127.0.0.1", r));
   const profile = join(home, "browser");

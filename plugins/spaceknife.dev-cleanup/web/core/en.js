@@ -100,6 +100,8 @@ export const en = {
   "正在扫描": "Scanning",
   "最近一次写入：{when}": "Anything last written: {when}",
   "最近一次写入": "Anything last written",
+  "没有查": "not looked at",
+  "正在补查 {n} 个项目的源码日期，查完就存。": ["Looking when the sources of {n} project changed, then it is saved.", "Looking when the sources of {n} projects changed, then it is saved."],
   "选中的已经不在扫描里了，可能刚被删掉。": "What was selected isn't in the scan any more; it may just have been deleted.",
   "当前文件夹：{name}": "This folder: {name}",
   "看哪里": "Look in",

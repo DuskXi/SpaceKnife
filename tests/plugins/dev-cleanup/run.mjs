@@ -24,7 +24,11 @@ const { values: o } = parseArgs({ options: { shell: { type: "string", default: "
 const ID = "lenny.dev-cleanup";
 const problems = [];
 const check = (ok, text) => (ok ? console.log(`✓ ${text}`) : (problems.push(text), console.log(`✗ ${text}`)));
-const listing = (dir) => readdirSync(dir, { recursive: true }).map((f) => `${f} ${statSync(join(dir, f)).isFile() ? statSync(join(dir, f)).size : ""}`).sort().join("\n");
+/** 一个文件夹里的全部文件和大小；列的时候刚好没了的（系统的临时文件）跳过。 */
+const listing = (dir) => readdirSync(dir, { recursive: true }).flatMap((f) => {
+  const s = statSync(join(dir, f), { throwIfNoEntry: false });
+  return s ? [`${f} ${s.isFile() ? s.size : ""}`] : [];
+}).sort().join("\n");
 
 const work = workFolder();
 const disk = o.many ? resolve(o.many) : join(work.dir, "disk");

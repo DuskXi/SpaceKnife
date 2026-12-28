@@ -41,7 +41,8 @@ const FOLDERS = [
 ].join("|");
 
 /** @param o `tools`: sk.tools; `scan`: one of list_scans; `under`: a folder of it, null: all of it;
- *  `signal` stops it, `ended` what may be asked later, too (`source`); `step({ what, done, total })` hears how far each of the four steps is; `found(out, p)`
+ *  `signal` stops it, `ended` what may be asked later, too (`source`); `step({ what, done, total, at })` hears how far each of the four steps is, and which
+ *  folder it is at; `found(out, p)`
  *  hears of a project as soon as it is known, and again when there is more of it (without `p`: of anything
  *  else that is new)
  *  → `out`: `projects`, `unsure`, `caches`; `cut`: there was too much to look at all of it; `missed`: how
@@ -61,11 +62,11 @@ export async function look({ tools, scan, under = null, signal, ended, step = ()
     get missed() { return ask.missed; },
   };
   const steps = { find: [0, 0], check: [0, 0], sort: [0, 0], dates: [0, 0] };
-  const say = (what, done, total = 0) => {
+  const say = (what, done, total = 0, at = null) => {
     const now = steps[what];
     now[0] += done;
     now[1] += total;
-    if (!stop.signal.aborted) step({ what, done: now[0], total: now[1] });
+    if (!stop.signal.aborted) step({ what, done: now[0], total: now[1], at });
   };
   /** The folders above a path that are in the scan, nearest first. */
   const above = function* (path) {
@@ -156,7 +157,7 @@ export async function look({ tools, scan, under = null, signal, ended, step = ()
         placing.push(place(items.get(hit.path)));
         placing.at(-1).catch(() => {}); // (told of below)
       } else open.add(hit.path);
-      say("check", 1);
+      say("check", 1, 0, hit.path);
     };
     /** Looks at folders, those that others lie in first: what lies in a recognised one is part of it, so one
      *  waits while anything above it is still to be looked at or, if `deeper`, searched. */
@@ -352,7 +353,7 @@ export async function look({ tools, scan, under = null, signal, ended, step = ()
     say("dates", 0, out.projects.length);
     await each([...out.projects].sort((a, b) => b.size - a.size), async (p) => {
       Object.assign(p, await tried(() => dates.lastOf(p), NO_DATES));
-      say("dates", 1);
+      say("dates", 1, 0, p.path);
       f(p);
     });
   });

@@ -90,13 +90,21 @@ function partsView({ made, doubtful, history, rest }) {
 export function insideOf(p, items, page) {
   const folders = items.map((i) => folderRow(i, p.path, page));
   const parts = h("div");
-  const file = p.file && !p.alone && pathButton(relative(p.file, p.path), t("在视图里定位"), () => page.reveal(p.file));
   const line = (name, ...what) => h("div", null, h("dt", null, name), h("dd", null, ...what));
-  const facts = h("dl", { class: "about" }, p.changed && [
-    line(p.alone ? t("上次写入") : t("源码上次改动"), `${date(p.changed)} `, !page.snapshot() && h("span", { class: "quiet" }, when(p.changed)), file && h("div", null, file)),
-    p.made > p.changed && line(t("产物上次写入"), date(p.made)),
-    p.around > p.changed && line(t("仓库里别处上次写入"), date(p.around)),
-  ]);
+  const facts = h("dl", { class: "about" });
+  let dates = [];
+  /** The dates come first, whenever they are known. */
+  facts.redate = () => {
+    for (const e of dates) e.remove();
+    const file = p.file && !p.alone && h("div", null, pathButton(relative(p.file, p.path), t("在视图里定位"), () => page.reveal(p.file)));
+    dates = !p.changed ? [] : [
+      line(p.alone ? t("上次写入") : t("源码上次改动"), `${date(p.changed)} `, !page.snapshot() && h("span", { class: "quiet" }, when(p.changed)), file),
+      p.made > p.changed && line(t("产物上次写入"), date(p.made)),
+      p.around > p.changed && line(t("仓库里别处上次写入"), date(p.around)),
+    ].filter(Boolean);
+    facts.prepend(...dates);
+  };
+  facts.redate();
   const costs = byKind(items).map(([kind]) => {
     // what the user folded or unfolded stays so, also when this is made again
     const key = `${p.path}\n${kind.id}`;

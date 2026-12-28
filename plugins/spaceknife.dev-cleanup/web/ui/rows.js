@@ -9,6 +9,9 @@ import { reasonText } from "../core/words.js";
 import { bar, commandLine, h, icon, pathLine, visible } from "./dom.js";
 import { factsOf, insideOf, LINKS, notesOf, placeNotes, placeTags, shortName, tick, whenCell } from "./detail.js";
 
+/** Which of some folders are in the Delete basket: a row says so, and is made again when it changes. */
+export const marksOf = (items, page) => items.map((i) => Number(page.inBasket(i.path))).join("");
+
 const sizeCell = (bytes) => h("span", { class: "size" }, size(bytes), bar(bytes));
 
 export function projectRow({ project: p, items, size: sum }, page) {
@@ -39,7 +42,10 @@ export function projectRow({ project: p, items, size: sum }, page) {
     sizeCell(sum),
     inside);
   show();
-  Object.assign(row, { all: row.querySelector("[data-all]"), paths: free, items, project: p, bytes: sum, show, redate: () => row.querySelector(":scope > .when").replaceWith(whenCell(p, page.snapshot())) });
+  Object.assign(row, { all: row.querySelector("[data-all]"), paths: free, items, project: p, marks: marksOf(items, page), show, redate() {
+    row.querySelector(":scope > .when").replaceWith(whenCell(p, page.snapshot()));
+    inside.querySelector("dl.about")?.redate();
+  } });
   page.watch(row);
   return row;
 }
@@ -54,11 +60,12 @@ function step(e, row) {
 
 export function unsureRow(item, page) {
   const name = item.project && item.project !== item.path ? `${nameOf(item.project)}/${way(item.path, item.project)}` : nameOf(item.path);
-  return h("li", { class: "doubt" },
+  const row = h("li", { class: "doubt" },
     tick(item.path, name, page),
     h("div", { class: "title" }, h("div", { class: "line" }, h("strong", null, visible(name)), placeTags([item])), pathLine(item.path, t("在视图里定位"), () => page.reveal(item.path))),
     h("div", { class: "why" }, h("p", null, reasonText(item.doubt)), placeNotes([item]), page.inBasket(item.path) && h("p", { class: "quiet" }, t("已经在删除篮里")), item.kind && [notesOf(item), !item.lacks && factsOf(item.kind, false)]),
     sizeCell(item.size));
+  return Object.assign(row, { items: [item], marks: marksOf([item], page) });
 }
 
 export function cacheRow({ path, size: bytes, cache }, page) {

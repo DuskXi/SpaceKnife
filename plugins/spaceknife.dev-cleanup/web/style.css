@@ -97,9 +97,11 @@ select { width: 100%; height: 28px; padding: 0 4px; border: 0; border-radius: va
 .steps li .number { grid-column: 1 / -1; min-height: 17px; color: var(--muted); }
 .track { grid-column: 1 / -1; display: block; width: 100%; height: 4px; border-radius: 2px; background: var(--active); overflow: hidden; }
 .track > span { display: block; height: 100%; border-radius: 2px; background: var(--accent); transition: width 0.2s; }
+.at { overflow: hidden; font-family: var(--mono); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.told .line, .told .track, .told .at { display: none; }
 .found { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 16px; }
 .found strong { font-size: 15px; }
-.found:empty, .steps ol:empty, .steps .quiet:empty { display: none; }
+.found:empty, .steps ol:empty, .steps .quiet:empty, .told:not(:has(ol *)) { display: none; }
 .skeleton span { display: block; height: 14px; border-radius: 4px; background: linear-gradient(90deg, var(--sunken) 30%, var(--active) 50%, var(--sunken) 70%) 0 0 / 300% 100%; animation: wait 1.6s linear infinite; }
 .rows > .skeleton { grid-template-columns: 16px 5fr 4fr 64px; column-gap: 16px; padding: 18px 0; }
 .skeleton.wait { display: grid; gap: 12px; }

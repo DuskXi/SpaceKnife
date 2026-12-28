@@ -13,7 +13,7 @@ import { placeText } from "./core/words.js";
 import { chartsView, colourOf, daysText, rangeText } from "./ui/charts.js";
 import { detailOf, shortName } from "./ui/detail.js";
 import { arrange, fill, h, icon, iconButton, pick, refill, visible } from "./ui/dom.js";
-import { cacheRow, projectRow, unsureRow } from "./ui/rows.js";
+import { cacheRow, marksOf, projectRow, unsureRow } from "./ui/rows.js";
 import { skeleton, stepsView } from "./ui/steps.js";
 
 const HALF_A_YEAR = 180;
@@ -37,7 +37,7 @@ const selected = new Set();
 
 /** One message in words, with buttons: what came of something, or what went wrong. */
 const say = (text, ...more) => fill(ui.news, text && h("div", { class: "note", role: "alert" }, h("p", null, text), more, iconButton("close", t("知道了"), () => say(null), { class: "icon-btn small" })));
-const basket = basketOf({ say, changed: () => drawList() });
+const basket = basketOf({ say, changed: () => drawBasket() });
 
 // The page has room for tables from the first of these widths on, for charts and details beside the list
 // from the second; style.css has the same.
@@ -110,10 +110,12 @@ const inView = new IntersectionObserver((rows) => {
 });
 function findSource(p) {
   if (!result || p.last === undefined || p.changed !== undefined) return;
-  result.source(p).then(() => {
-    made.get(p)?.redate();
-    if (p === current) drawDetail(false);
-  });
+  result.source(p).then(() => redate(p));
+}
+/** Writes a project's dates anew where they stand. */
+function redate(p) {
+  made.get(p)?.redate();
+  if (p === current) ui.detail.querySelector("dl.about")?.redate();
 }
 
 // ------------------------------------------------------------------ the frame
@@ -263,13 +265,21 @@ function drawList(anew = true) {
   drawSelection();
 }
 
+/** What is in the Delete basket has changed: only the rows it changes are made again, a click may be on its way
+ *  to another. */
+function drawBasket() {
+  for (const [of, row] of made) if (row.marks !== undefined && row.marks !== marksOf(row.items, page)) made.delete(of);
+  drawList(false);
+  drawDetail(false);
+}
+
 let drawn = ""; // what the details show, as they were drawn last
 /** The details beside the list: of the project that was clicked, or of the first. */
 function drawDetail(anew = true) {
   ui.beside.hidden = !working && !page.projects().length;
   if (!page.roomy()) return;
   if (!picked || !page.projects().includes(current)) [current, picked] = [(tab === "projects" && part[0]?.project) || page.projects().find((p) => p === current) || null, false];
-  const now = [current?.path, current?.items.length, current?.changed, !!working, basket.items.length].join("\n");
+  const now = [current?.path, current?.items.length, basket.items.length].join("\n");
   if (!anew && now === drawn) return;
   drawn = now;
   if (current) findSource(current);
@@ -391,7 +401,7 @@ async function start(where = null, which = null) {
     try {
       found(await look({ tools, scan, under, signal, ended, step: (s) => signal.aborted || steps.step(s), found }));
       await result.dates((p) => {
-        made.get(p)?.redate();
+        redate(p);
         if (inSight.has(p)) findSource(p);
         drawSoon();
       });
@@ -474,11 +484,20 @@ const whichScan = (scans) => [
 async function stage(items) {
   // (what was not put in stays ticked, for another try)
   for (const path of await basket.stage(scan.scan_id, items.map((i) => i.path))) selected.delete(path);
-  drawList();
-  drawDetail();
+  drawBasket();
 }
 
 async function save() {
+  // (asked only for the rows that were seen until now)
+  const missing = tab === "projects" ? chosen().map((c) => c.project).filter((p) => p.last !== undefined && p.changed === undefined) : [];
+  if (missing.length) {
+    const of = result;
+    say(t("正在补查 {n} 个项目的源码日期，查完就存。", { n: missing.length }));
+    await Promise.all(missing.map(of.source));
+    if (result !== of) return; // another search began meanwhile
+    say(null);
+    missing.forEach(redate);
+  }
   const text = tab === "caches" ? cachesAsCsv(result.caches) : listAsCsv(tab === "projects" ? chosen() : [], tab === "unsure" ? result.unsure : []);
   try {
     if (await sk.files.save({ name: `${t("开发者清理")}.csv`, text })) say(t("存好了。"));
@@ -519,9 +538,7 @@ addEventListener("focus", async () => {
   const paths = () => basket.items.map((b) => b.path).join("\n");
   const before = paths();
   await basket.read();
-  if (paths() === before) return;
-  drawList();
-  drawDetail();
+  if (paths() !== before) drawBasket();
 });
 
 context = await sk.context();
