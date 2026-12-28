@@ -2,7 +2,7 @@
 // whole messages (`chat/<id>/<n>`), since the program takes at most 1 MB at once. Only pieces that
 // changed are written.
 
-import { cutShort, newId } from "./messages.js";
+import { answerMessage, cutShort, newId } from "./messages.js";
 import { bytesOf } from "./request.js";
 
 const LIST = "chats";
@@ -43,6 +43,8 @@ export const chats = {
         delete m.state;
       }
     }
+    // closed before anything of the answer was stored: a place that says so, and to ask again from
+    if (chat.messages.length && chat.messages.at(-1).role !== "assistant") chat.messages.push({ ...answerMessage({ service: "", model: "" }), stop: "cut" });
     return chat;
   },
 

@@ -250,7 +250,7 @@ class Answer {
     if (m.waiting) kids.push(h("p", { class: "muted small", role: "status" }, t("对方太忙，{n} 秒后再试…", { n: Math.max(1, Math.round((m.waiting.until - Date.now()) / 1000)) })));
     else if (busy && m.stop === "" && !m.parts.length) kids.push(h("p", { class: "wait", role: "status" }, h("span", { class: "dots", "aria-hidden": "true" }), t("等模型回答…")));
     if (m.error) kids.push(this.problem(m.error, latest && !busy));
-    else if (m.stop === "cut" && !busy) kids.push(this.problem({ kind: "cut" }, latest));
+    else if (m.stop === "cut" && !busy) kids.push(this.problem({ kind: m.parts.length ? "cut" : "unanswered" }, latest));
     else if (m.stop === "stopped") kids.push(h("p", { class: "muted small" }, t("你停下了它")));
     else if (m.stop === "length") kids.push(h("p", { class: "note" }, t("写到长度上限，停在了这里。")));
     else if (m.stop === "refused") kids.push(h("p", { class: "note" }, t("模型拒绝回答这个问题。")));

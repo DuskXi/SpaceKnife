@@ -80,6 +80,8 @@ export function explain(p, by) {
       return of(t("回答太长，收不下了"), t("一次回答最多 32 MB。"), "retry");
     case "too_many":
       return of(t("同时在问的太多了"), t("等别的对话答完，再试一次。"), "retry");
+    case "unanswered":
+      return of(t("这个问题没有收到回答"), t("还没有答，面板或程序就关掉了。"), "retry");
     case "cut":
       return of(t("回答没有收完，连接就断了"), t("上面是收到的部分。"), "retry");
     case "bad_answer":

@@ -327,4 +327,6 @@ export const en = {
   "里面有查到的文件名和路径。现在什么都还没有发过去，由你决定。": "It has file names and paths that were looked up. Nothing has been sent there yet; it is up to you.",
   发过去: "Send it",
   开新对话问: "Ask in a new conversation",
+  这个问题没有收到回答: "This question got no answer",
+  "还没有答，面板或程序就关掉了。": "The panel or the program was closed before one came.",
 };

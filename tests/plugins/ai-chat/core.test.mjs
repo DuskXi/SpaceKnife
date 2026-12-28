@@ -776,7 +776,8 @@ test("对话分段存，只写变了的；存满了说出来，内存里的还�
   await chats.save(chat);
   assert.deepEqual(host.sets, [`chat/${chat.id}/${e.pieces - 1}`, "chats"]);
   const read = await chats.open(chat.id);
-  assert.deepEqual(read.messages, chat.messages);
+  assert.deepEqual(read.messages.slice(0, -1), chat.messages);
+  assert.deepEqual([read.messages.at(-1).role, read.messages.at(-1).stop], ["assistant", "cut"]); // 最后一个问题没有回答：留个地方说
   assert.equal(read.title, "长的");
 
   chat.messages.length = 1;

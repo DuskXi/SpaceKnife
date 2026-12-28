@@ -188,6 +188,16 @@ const CASES = {
     await until(() => p.button("发过去"), "让用户定");
     assert.deepEqual(fake.chats(), []);
   },
+  async "刚问完就关掉：再打开说没有收到回答，再试一次就接上"() {
+    const store = { settings: settings("openai"), open: "c1", chats: [{ id: "c1", title: "问", named: false, created: 1, updated: 2, pieces: 1, bytes: 100 }], "chat/c1/0": { summary: null, messages: [{ id: "q", role: "user", at: 1, text: "在吗" }] } };
+    const p = await open("openai", { store });
+    assert.match(p.text(".problem"), /这个问题没有收到回答/);
+    p.click("再试一次");
+    await until(() => p.text(".log").includes("好"), "回答");
+    await p.idle();
+    assert.equal(p.all(".problem").length, 0);
+    assert.equal(p.all(".answer").length, 1);
+  },
   async "下载时固定在设置页最上面，下载完回到原处"() {
     const p = await open("ollama");
     await startDownload(p);
