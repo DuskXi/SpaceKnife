@@ -73,18 +73,61 @@ pub fn plugin_of(session: &Session) -> Option<&str> {
     client.name.strip_prefix(PLUGIN_CLIENT)
 }
 
+/// The permissions a call of a plugin needs.
+#[derive(Clone, Copy, Debug)]
+pub enum Need {
+    /// one of them is enough
+    Any(&'static [Permission]),
+    All(&'static [Permission]),
+}
+
+impl Need {
+    /// What is missing; None: the call may be made.
+    pub fn missing(self, allowed: impl Fn(Permission) -> bool) -> Option<Permission> {
+        match self {
+            Need::Any(of) if of.iter().any(|p| allowed(*p)) => None,
+            Need::Any(of) => of.first().copied(),
+            Need::All(of) => of.iter().copied().find(|p| !allowed(*p)),
+        }
+    }
+}
+
 /// What a plugin needs to use a tool (docs/plugins.md, section 6); None: plugins can't use it. A new
 /// tool is none of theirs until it is in this list.
-pub fn permission_of(tool: &str) -> Option<Permission> {
+pub fn need_of(tool: &str) -> Option<Need> {
+    use Permission as P;
     Some(match tool {
         "list_scans" | "scan_status" | "describe" | "list_children" | "find"
-        | "cleanup_candidates" | "compare_folders" => Permission::ScanRead,
-        // closes only what the caller opened
-        "list_drives" | "scan" | "close_scan" => Permission::ScanStart,
-        "list_snapshots" | "open_snapshot" => Permission::SnapshotsRead,
-        "stage_for_deletion" | "deletion_basket" | "unstage_own" => Permission::BasketStage,
+        | "cleanup_candidates" | "compare_folders" => Need::All(&[P::ScanRead]),
+        "list_drives" | "scan" => Need::All(&[P::ScanStart]),
+        "list_snapshots" | "open_snapshot" => Need::All(&[P::SnapshotsRead]),
+        // only what the caller opened itself
+        "close_scan" => Need::Any(&[P::ScanStart, P::SnapshotsRead]),
+        "stage_for_deletion" | "deletion_basket" | "unstage_own" => Need::All(&[P::BasketStage]),
         _ => return None,
     })
+}
+
+/// A scan that was just opened, on its way to the caller. Nobody there to take it (the call was
+/// given up while it opened): it is closed again, or it would keep its place for good.
+struct Fresh {
+    toolbox: Toolbox,
+    id: String,
+    status: Option<Value>,
+}
+
+impl Fresh {
+    fn take(mut self) -> Value {
+        self.status.take().unwrap_or_default()
+    }
+}
+
+impl Drop for Fresh {
+    fn drop(&mut self) {
+        if self.status.is_some() {
+            self.toolbox.close_scan(std::mem::take(&mut self.id));
+        }
+    }
 }
 
 /// The tools, for one caller: what it opened is its own to close.
@@ -271,16 +314,20 @@ impl Toolbox {
         self.inner.gone.store(true, Ordering::SeqCst);
         let scans: Vec<String> = self.inner.opened.lock().iter().cloned().collect();
         for id in scans {
-            let me = self.clone();
-            self.inner.server.rt.clone().spawn(async move {
-                let session = Arc::new(Session::internal(me.inner.client.clone()));
-                let p = json!({ "scan_id": id });
-                if let Err(e) = me.call(&session, "scan.close", p).await {
-                    tracing::debug!("{}: scan {id}: {}", me.inner.client.name, e.message);
-                }
-                me.closed(&id);
-            });
+            self.close_scan(id);
         }
+    }
+
+    fn close_scan(&self, id: String) {
+        let me = self.clone();
+        self.inner.server.rt.clone().spawn(async move {
+            let session = Arc::new(Session::internal(me.inner.client.clone()));
+            let p = json!({ "scan_id": id });
+            if let Err(e) = me.call(&session, "scan.close", p).await {
+                tracing::debug!("{}: scan {id}: {}", me.inner.client.name, e.message);
+            }
+            me.closed(&id);
+        });
     }
 }
 
@@ -410,7 +457,8 @@ struct FindArgs {
     /// Only files under this absolute path (default: the whole scan).
     #[serde(default)]
     path: Option<String>,
-    /// `size` (largest first; the default) or `name`.
+    /// `size` (largest first; the default), `name` or `modified` (last changed first; a folder: when
+    /// itself did, not what is in it).
     #[serde(default)]
     sort: Option<String>,
     /// Rows to skip (paging).
@@ -948,17 +996,22 @@ impl Tools {
         let task = tokio::spawn(async move {
             let st = me.call(&session, method, params).await?;
             let id = st["scan_id"].as_str().unwrap_or_default().to_owned();
-            me.inner.opened.lock().insert(id);
+            me.inner.opened.lock().insert(id.clone());
             if let Some(p) = place {
                 p.forget(); // until `closed`
             }
             if me.inner.gone.load(Ordering::SeqCst) {
                 me.close_scans();
             }
-            Ok(st)
+            Ok(Fresh {
+                toolbox: me,
+                id,
+                status: Some(st),
+            })
         });
         task.await
             .unwrap_or_else(|e| Err(RpcError::internal(e.to_string())))
+            .map(Fresh::take)
     }
 
     async fn scan(&self, a: ScanArgs) -> RpcResult<Value> {
@@ -1237,12 +1290,13 @@ impl Tools {
                 serde_json::to_string(d).unwrap_or_default()
             )));
         }
-        let by_name = match a.sort.as_deref().unwrap_or("size") {
-            "size" => false,
-            "name" => true,
+        let order = match a.sort.as_deref().unwrap_or("size") {
+            "size" => Order::Size,
+            "name" => Order::Name,
+            "modified" => Order::Modified,
             other => {
                 return Err(RpcError::invalid_params(format!(
-                    "sort {other:?}: use \"size\" or \"name\""
+                    "sort {other:?}: use \"size\", \"name\" or \"modified\""
                 )));
             }
         };
@@ -1274,7 +1328,7 @@ impl Tools {
         {
             Ok(_) => match self.server().views.lookup(&view_id) {
                 Some(host) => {
-                    crate::compute::compute(move || matches(&h, &host, top, by_name, offset, limit))
+                    crate::compute::compute(move || matches(&h, &host, top, order, offset, limit))
                         .await
                         .and_then(|r| r)
                 }
@@ -1570,14 +1624,22 @@ fn basket_json(state: &Value, plugin: Option<&str>) -> Value {
     out
 }
 
-/// What a view's filter matches below `top`: the page `offset..offset + limit`, largest first (or
-/// by name), and how many files match in all. A folder that matches as a whole (Everything syntax)
+/// What `find` puts first.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Order {
+    Size,
+    Name,
+    Modified,
+}
+
+/// What a view's filter matches below `top`: the page `offset..offset + limit` in an order, and how
+/// many files match in all. A folder that matches as a whole (Everything syntax)
 /// is one result, what is in it is not listed again.
 fn matches(
     h: &crate::scans::ScanHandle,
     host: &crate::views::ViewHost,
     top: u32,
-    by_name: bool,
+    order: Order,
     offset: usize,
     limit: usize,
 ) -> RpcResult<Value> {
@@ -1597,8 +1659,10 @@ fn matches(
     // the best offset + limit, kept as the walk goes (only into folders that hold a match)
     let keep = offset + limit;
     let mut found = 0usize;
-    let size_of = |n: u32| {
-        if nodes.is_dir(n) {
+    let rank = |n: u32| {
+        if order == Order::Modified {
+            i64::from(nodes.mtime(n))
+        } else if nodes.is_dir(n) {
             result.alloc[n as usize]
         } else {
             nodes.alloc(n)
@@ -1618,13 +1682,13 @@ fn matches(
         let whole = n != top && result.whole_folder(n);
         if result.matched[i] || whole {
             found += 1;
-            if by_name {
+            if order == Order::Name {
                 first.push((nodes.name(n).to_lowercase(), n));
                 if first.len() > keep {
                     first.pop();
                 }
             } else {
-                largest.push(Reverse((size_of(n), Reverse(n))));
+                largest.push(Reverse((rank(n), Reverse(n))));
                 if largest.len() > keep {
                     largest.pop();
                 }
@@ -1634,7 +1698,7 @@ fn matches(
             stack.extend(nodes.children(n));
         }
     }
-    let ordered: Vec<u32> = if by_name {
+    let ordered: Vec<u32> = if order == Order::Name {
         first
             .into_sorted_vec()
             .into_iter()
@@ -1700,6 +1764,7 @@ fn insight_json(i: &sk_core::insights::Insight) -> Value {
         });
     }
     let mut v = json!({
+        "rule": i.rule,
         "what": i.title,
         "why": i.reason,
         "cleanup": i.cleanup.as_str(),

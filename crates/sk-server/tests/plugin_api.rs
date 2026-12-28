@@ -286,9 +286,11 @@ async fn nothing_without_its_permission() {
                 continue; // would wait for the user
             }
             let r = p.call(call, args.clone()).await;
+            // (what it opened itself, a plugin closes with either)
+            let either = args["name"] == "close_scan" && one == "snapshots.read";
             assert_eq!(
                 r == Err(DENIED.into()),
-                need != one,
+                need != one && !either,
                 "{one}: {call} {args}: {r:?}"
             );
         }
@@ -607,6 +609,15 @@ async fn a_plugin_takes_only_its_share() {
     for n in 0..12 {
         let call = scan_of(&plugins, ["a", "b"][n % 2]);
         let _ = tokio::time::timeout(Duration::from_micros(300 * n as u64), call).await;
+    }
+    // nobody took what those opened: it is closed, and both places are free again
+    for rel in ["a", "b"] {
+        let mut tries = 0;
+        while let Err(e) = scan_of(&plugins, rel).await {
+            tries += 1;
+            assert!(tries < 100, "a place is lost: {}", e.message);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
     plugins.close_scans();
     for _ in 0..100 {

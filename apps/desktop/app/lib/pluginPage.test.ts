@@ -28,11 +28,11 @@ function page() {
   const window = { __sk: { post, listen: (f: typeof receive) => (receive = f) } } as Record<string, unknown>;
   const document = { documentElement: { dataset: {} as Record<string, string>, lang: "" } };
   new Function("window", "document", source)(window, document);
-  const sk = window.sk as { tools: { call: Call }; context: () => Promise<unknown>; net: { fetch: (o: object) => Promise<{ text: () => Promise<string> }> } };
+  const sk = window.sk as { on: (e: string, f: (d: unknown) => void) => void; tools: { call: Call }; context: () => Promise<unknown>; net: { fetch: (o: object) => Promise<{ text: () => Promise<string> }> } };
   const calls = () => sent.filter((m) => m.call === "tools.call");
   // its own first calls (context, settings)
   for (const m of sent.filter((x) => x.id)) receive({ id: m.id, ok: { theme: "dark", language: "en" } });
-  return { sk, sent, calls, document, answer: (id: number) => receive({ id, ok: id }) };
+  return { sk, sent, calls, document, event: (event: string, data: unknown) => receive({ event, data }), answer: (id: number) => receive({ id, ok: id }) };
 }
 
 beforeEach(() => void vi.useFakeTimers());
@@ -119,6 +119,20 @@ describe("a plugin's calls", () => {
     p.answer(p.sent.at(-1)!.id!);
     await c;
     expect(p.document.documentElement.dataset.theme).toBe("light");
+  });
+});
+
+describe("a command", () => {
+  it("waits for the page's scripts to listen, and comes once", async () => {
+    const p = page();
+    p.event("command", { id: "ask" });
+    const got: unknown[] = [];
+    p.sk.on("command", (d) => got.push(d));
+    p.sk.on("command", (d) => got.push(["second", d]));
+    await settle();
+    expect(got).toEqual([{ id: "ask" }]);
+    p.event("command", { id: "again" });
+    expect(got).toEqual([{ id: "ask" }, { id: "again" }, ["second", { id: "again" }]]);
   });
 });
 
