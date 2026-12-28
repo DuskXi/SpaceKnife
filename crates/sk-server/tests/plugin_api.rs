@@ -1107,11 +1107,19 @@ async fn a_model_that_was_fooled() {
     // nobody answers, and the panel is closed: nothing
     let last = p.begin("tools.call", put(vec![at("Documents/7/letter.docx")]));
     let q = asked(&p.c, "stage").await;
+    // (work that opening another plugin would end)
+    let first = |r: Value| r["plugins"][0].clone();
+    assert_eq!(first(p.c.ok("plugin.list", json!({})).await)["busy"], true);
     p.post(json!({"cancel": last}));
     assert_eq!(asked(&p.c, "gone").await["request"], q["request"]);
     let late = json!({"view": p.view, "request": q["request"], "may": {"allow": true}});
     p.c.ok("plugin.answer", late).await;
     assert_eq!(basket(p.c.ok("basket.list", json!({})).await), 4);
+
+    assert_eq!(first(p.c.ok("plugin.list", json!({})).await)["busy"], false);
+    let hide = json!({"id": "lenny.page", "place": "title", "shown": false});
+    let l = first(p.c.ok("plugin.place", hide).await);
+    assert_eq!(l["places"][0]["shown"], false);
 
     // the user may do without the question, and only the user
     p.c.ok(

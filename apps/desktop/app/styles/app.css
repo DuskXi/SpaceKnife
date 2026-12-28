@@ -342,8 +342,9 @@ button.pane-crumb:hover { background: var(--sk-color-bg-hover); color: var(--sk-
 .app-main { display: flex; min-width: 0; min-height: 0; }
 .app-main > :first-child { flex: 1 1 auto; min-width: 0; }
 .plugin-column { flex: none; display: flex; min-height: 0; }
+.plugin-column.in-tab { flex: 1 1 auto; min-width: 0; }
+.plugin-column.in-tab .inspector { flex: 1 1 auto; width: auto; max-width: none; border-left: 0; }
 .plugin-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.plugin-title .plugin-icon { width: 16px; height: 16px; }
 .plugin-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
 .plugin-notice-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 12px; background: color-mix(in srgb, var(--sk-color-status-warning-fill) 14%, var(--sk-color-status-warning-base)); font-size: 12px; }
 .plugin-ended { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 48px 24px; text-align: center; font-size: 13px; }
@@ -790,7 +791,23 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 /* 「插件」: an installed plugin's row and what is under it, and the dialog before one is installed */
 .set-badge.warn { color: var(--sk-color-status-warning); }
 .plugin-item + .plugin-item { border-top: 1px solid var(--sk-color-line-subtle); }
-.plugin-icon { flex: none; width: 20px; height: 20px; color: var(--sk-color-text-tertiary); object-fit: contain; }
+.plugin-icon { position: relative; flex: none; display: inline-flex; color: var(--sk-color-text-tertiary); }
+.plugin-icon canvas { display: block; }
+.plugin-mark { position: absolute; right: -4px; bottom: -4px; display: flex; padding: 1px; border-radius: 50%; background: var(--sk-color-bg-panel); color: var(--sk-color-text-primary); }
+.title-sep { flex: none; align-self: center; width: 1px; height: 16px; margin: 0 4px; background: var(--sk-color-line-subtle); }
+.title-btn.fresh { border-radius: var(--sk-radius-md); box-shadow: inset 0 0 0 2px var(--sk-color-accent-default); }
+.title-btn[aria-pressed="true"] { background: var(--sk-color-bg-hover); }
+.plugin-launch .menu { top: 38px; max-width: 320px; }
+.plugin-cards { flex: none; display: flex; flex-direction: column; gap: 8px; }
+.plugin-card { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 12px 16px; border-radius: 8px; background: var(--sk-color-bg-panel); box-shadow: inset 0 0 0 1px var(--sk-color-line-subtle); }
+.plugin-card .plugin-title { max-width: 100%; }
+.plugin-card p { margin: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.plugin-offer { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+.plugin-offer .plugin-name { font-size: 12px; font-weight: 400; }
+.plugin-offer .plugin-icon { margin-inline-end: 4px; }
+.ins-section .plugin-offer { align-self: stretch; }
+.plugin-places { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.plugin-places legend { margin-bottom: 6px; padding: 0; color: var(--sk-color-text-secondary); }
 .plugin-more { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 0 16px 14px 52px; }
 .plugin-more p, .plugin-dialog p { margin: 0; }
 .plugin-notice { font-size: 12px; line-height: 1.6; color: var(--sk-color-text-primary); }

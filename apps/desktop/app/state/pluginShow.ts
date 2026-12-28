@@ -6,7 +6,8 @@ import type { FilterSyntax } from "@/lib/filterSyntax";
 import { t } from "@/lib/i18n";
 import type { PluginAskEvent, PluginShow, PluginShown, ViewSettingsParams } from "@/protocol/generated";
 import { activate, call, carried, closeTab, editFilter, openPluginScan, setViewSettings, viewCall } from "@/state/actions";
-import { focusedViewId, get, patchView, set, type Tab, toast } from "@/state/store";
+import { movePlugin } from "@/state/plugins";
+import { activeTab, focusedViewId, get, patchView, set, type Tab, toast } from "@/state/store";
 import { offered } from "@/state/visuals";
 import { hosts } from "@/visual/hosts";
 import { registeredLayouts } from "@/visual/registry";
@@ -103,7 +104,8 @@ interface Kept {
   syntax: FilterSyntax;
   filterBy: Of | undefined;
 }
-let kept: { from: string; views: Map<string, Kept> } | null = null;
+/** `tab`: the plugin was in a tab of its own, and moved beside the picture */
+let kept: { from: string; tab: boolean; views: Map<string, Kept> } | null = null;
 
 function keep(viewId: string): void {
   const v = get().views[viewId];
@@ -140,7 +142,8 @@ export async function putBack(): Promise<boolean> {
     await viewCall(id, "view.select", { key: same ? k.selected : null });
     patchView(id, { by: undefined });
   }
-  if (get().tabs.some((x) => x.id === was.from)) activate(was.from);
+  if (was.tab) movePlugin("tab", false);
+  else if (get().tabs.some((x) => x.id === was.from)) activate(was.from);
   for (const id of moved.opened) if (get().tabs.find((x) => x.id === id && !x.mine)) await closeTab(id);
   return true;
 }
@@ -178,17 +181,22 @@ async function change(q: PluginShow, by: Of): Promise<Pick<PluginShown, "done" |
   const no = (what: string, why: string) => void not.push({ what, why });
   const moved = { by, shown: true, note: q.note, tabs: [...(get().moved?.tabs ?? [])], opened: [...(get().moved?.opened ?? [])] };
   if (!kept || acted || get().moved?.by.id !== by.id) {
-    kept = { from: get().active, views: new Map() };
+    kept = { from: get().active, tab: false, views: new Map() };
     moved.tabs = [];
     moved.opened = [];
   }
   acted = stopped = false;
   set({ pointing: null }); // what is said now is not about what was pointed at before
 
+  // one with two scans side by side is the user's work: not even gone to
+  if (q.scan_id && get().tabs.some((x) => x.kind === "scan" && x.scanId === q.scan_id && x.compare)) return { done, not_done: [{ what: "picture", why: "comparing" }] };
+  // from its own tab to beside the picture, where it can be there: the user sees both
+  if (activeTab().kind === "plugin") {
+    movePlugin("panel", false);
+    kept.tab = activeTab().kind !== "plugin";
+  }
   let viewId = focusedViewId() ?? null;
   if (q.scan_id) {
-    // one with two scans side by side is the user's work: not even gone to
-    if (get().tabs.some((x) => x.kind === "scan" && x.scanId === q.scan_id && x.compare)) return { done, not_done: [{ what: "picture", why: "comparing" }] };
     const at = await tabOf(q.scan_id, by);
     if (!at) return { done, not_done: [{ what: "scan_id", why: "" }] };
     if (at.made) moved.opened.push(at.tab.id);
@@ -274,6 +282,7 @@ async function change(q: PluginShow, by: Of): Promise<Pick<PluginShown, "done" |
     }
   }
   if (q.note && pointed && OURS.includes(q.point_at)) no("note", "ours");
+  else if (q.note && !pointed && activeTab().kind !== "scan") no("note", "not_there"); // its line is above a picture
   else if (q.note) done.push("note");
   if (done.length) {
     // what is said beside the place that is pointed at isn't said twice

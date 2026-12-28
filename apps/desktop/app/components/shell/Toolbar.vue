@@ -106,8 +106,8 @@ const fold = computed(() => collapse(level.value));
     <ToolbarCrumbs v-else-if="scanTab && !split" :view-id="viewId" />
     <nav v-else-if="!scanTab" class="crumbs" :aria-label="t('当前位置')" :data-fit-min="CRUMBS_MIN">
       <span class="crumb-cur">
-        <Icon :name="tab.kind === 'machine' ? 'diskGauge' : 'drive'" />
-        {{ tab.kind === "machine" ? t("本机磁盘") : t("新扫描") }}
+        <Icon :name="tab.kind === 'machine' ? 'diskGauge' : tab.kind === 'plugin' ? 'plugin' : 'drive'" />
+        {{ tab.kind === "machine" ? t("本机磁盘") : tab.kind === "plugin" ? t("插件「{name}」", { name: tab.title }) : t("新扫描") }}
       </span>
     </nav>
     <span v-else class="flexless" />

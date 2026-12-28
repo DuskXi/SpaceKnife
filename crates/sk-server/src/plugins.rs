@@ -593,6 +593,12 @@ impl PluginHost {
         Held(server.clone(), plugin.to_owned())
     }
 
+    /// Whether a plugin's page has something under way.
+    pub fn busy(&self, plugin: &str) -> bool {
+        let of = |v: &Arc<View>| v.plugin == plugin && !v.calls.lock().is_empty();
+        self.all().iter().any(of)
+    }
+
     pub fn get(&self, view: &str) -> Option<Arc<View>> {
         self.views.lock().get(view).cloned()
     }
@@ -848,8 +854,9 @@ impl PluginHost {
                 self.tell(server, &v, PluginViewNews::Answers, "");
             }
         }
-        // two keys, and what they do is the interface's: nothing a plugin gains by making them up
-        if let Some(key @ ("palette" | "leave")) = m.key.as_deref() {
+        // a few keys, and what they do is the interface's: nothing a plugin gains by making them up
+        let ours = ["palette", "leave", "close", "next", "previous"];
+        if let Some(key) = m.key.as_deref().filter(|k| ours.contains(k)) {
             self.tell(server, &v, PluginViewNews::Key, key);
         }
         if let Some(l) = m.log {

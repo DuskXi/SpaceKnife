@@ -63,7 +63,7 @@ async function askPlugin(viewId: string, key: number, plugin: string, command: s
 }
 
 const menu = useApp((s) => s.menu);
-const pluginCommands = useApp((s) => s.pluginCommands);
+const pluginOffers = useApp((s) => s.pluginOffers);
 const view = useApp((s) => (s.menu ? s.views[s.menu.viewId] : undefined));
 const vocab = useApp((s) => s.vocab);
 const settings = useApp((s) => s.settings); // tag display names (W7 标签)
@@ -216,7 +216,7 @@ const items = computed<Item[]>(() => {
       run: () => void (group.value ? basketAddBlock(m.scanId, m.viewId, m.key, m.generation) : n != null && basketAdd(m.scanId, n, m.generation)),
     },
     // the commands of the plugins that are on, for something selected: each says whose it is
-    ...pluginCommands.value.flatMap((p) =>
+    ...pluginOffers.value.flatMap((p) =>
       p.commands
         .filter((c) => c.when === "selection")
         .map((c): Item => ({ id: `plugin:${p.id}/${c.id}`, icon: "plugin", label: t("{command}（插件「{name}」）", { command: c.title, name: p.name }), run: () => void askPlugin(m.viewId, m.key, p.id, c.id) })),
