@@ -56,6 +56,12 @@ pub struct ServeArgs {
     /// The system's locale as the launcher read it (the interface language «system»).
     #[arg(long)]
     pub system_locale: Option<String>,
+    /// The shell shows plugins in views of their own and serves them over HTTP (docs/plugins.md).
+    #[arg(long)]
+    pub plugin_views: bool,
+    /// Start without plugins, whatever the settings say.
+    #[arg(long)]
+    pub no_plugins: bool,
 }
 
 /// Logging of a long-running backend: stderr at `level`, the log bus, the rotating log file.
@@ -235,7 +241,9 @@ pub fn serve(args: ServeArgs) -> i32 {
         system_locale: args.system_locale.clone(),
         static_dir: None,
         tls: None,
-        no_plugin_code: Some(sk_core::plugins::NoCode::NotHere),
+        no_plugin_code: (!args.plugin_views).then_some(sk_core::plugins::NoCode::NotHere),
+        plugin_http: args.plugin_views,
+        no_plugins: args.no_plugins,
     };
     let tuning = Tuning {
         hello_timeout: Duration::from_secs_f64(args.hello_timeout.max(0.1)),

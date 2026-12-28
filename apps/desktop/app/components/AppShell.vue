@@ -9,6 +9,7 @@ import MachinePage from "@/components/pages/MachinePage.vue";
 import ScanPage from "@/components/pages/ScanPage.vue";
 import SettingsPage from "@/components/pages/SettingsPage.vue";
 import StartPage from "@/components/pages/StartPage.vue";
+import PluginPanel from "@/components/plugins/PluginPanel.vue";
 import BrowserLayer from "@/components/shell/BrowserLayer.vue";
 import ContextMenu from "@/components/shell/ContextMenu.vue";
 import ExportDialog from "@/components/shell/ExportDialog.vue";
@@ -28,6 +29,7 @@ import { activeTab, useApp } from "@/state/store";
 import { visibleSurface } from "@/state/updates";
 
 const tab = useApp((s) => activeTab(s));
+const plugin = useApp((s) => s.plugin !== null);
 const conn = useApp((s) => s.conn);
 const message = useApp((s) => s.connMessage);
 const toastText = useApp((s) => s.toast);
@@ -47,11 +49,14 @@ onScopeDispose(() => window.removeEventListener("keydown", onKey));
   <div class="app" :inert="inert || undefined">
     <TitleBar />
     <Toolbar />
-    <ScanPage v-if="tab.kind === 'scan'" :tab="tab" />
-    <SettingsPage v-else-if="tab.kind === 'settings'" />
-    <HelpPage v-else-if="tab.kind === 'help'" />
-    <MachinePage v-else-if="tab.kind === 'machine'" />
-    <StartPage v-else :tab="tab" />
+    <div class="app-main">
+      <ScanPage v-if="tab.kind === 'scan'" :tab="tab" />
+      <SettingsPage v-else-if="tab.kind === 'settings'" />
+      <HelpPage v-else-if="tab.kind === 'help'" />
+      <MachinePage v-else-if="tab.kind === 'machine'" />
+      <StartPage v-else :tab="tab" />
+      <PluginPanel v-if="plugin" />
+    </div>
     <LogPanel />
     <StatusBar />
     <div v-if="conn === 'failed'" class="fatal">

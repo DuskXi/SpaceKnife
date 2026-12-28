@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "510b856bd3346aef";
+export const SCHEMA_HASH = "0575950fd2b72c0b";
 
 export interface AgeCond {
   end: number;
@@ -97,6 +97,10 @@ export interface BasketItem {
   /** Why it cannot be deleted as is (locked by …, missing …) */
   note: string;
   path: string;
+  /** The plugin that put it there, by its id; "" for the user (or an assistant) */
+  plugin: string;
+  /** Its name, in the interface language */
+  plugin_name: string;
   /**
    * Changes whenever what the item covers grows or it is added anew (a small-item group that
    * took in more members keeps its id): basket.execute's `confirm` names the rev the user saw
@@ -1258,9 +1262,56 @@ export interface PlatformInfo {
   system: string;
 }
 
+export interface PluginAnswerParams {
+  /** Where the user wants the file; None: nowhere */
+  path?: string | null;
+  request: number;
+  view: string;
+}
+
+/**
+ * Something a plugin's page asks of the window (docs/plugins.md, section 5). The words in it are
+ * the plugin's: shown as text, with its name.
+ */
+export interface PluginAskEvent {
+  name: string;
+  path: string;
+  plugin: string;
+  request: number;
+  scan_id: string;
+  view: string;
+  what: "reveal" | "save" | "toast" | "fill";
+}
+
 export interface PluginChangedFile {
   change: "added" | "removed" | "changed";
   path: string;
+}
+
+export interface PluginCommand {
+  id: string;
+  title: string;
+  when: "always" | "scan" | "selection";
+}
+
+export interface PluginCommandParams {
+  /** The command's id in the manifest */
+  command: string;
+  view: string;
+}
+
+/** Where the user is, for the open plugin (which hears of it what it may). */
+export interface PluginContext {
+  filter?: string;
+  filter_syntax?: string;
+  /** The folder the view is zoomed into */
+  folder?: string;
+  /** The scan of the view; "" for none */
+  scan_id?: string;
+  /** The path of the selected item; "" for none */
+  selected?: string;
+  /** `light` or `dark` */
+  theme?: string;
 }
 
 export interface PluginEnableParams {
@@ -1268,8 +1319,45 @@ export interface PluginEnableParams {
   id: string;
 }
 
+/** An address a plugin sends requests to. */
+export interface PluginEndpoint {
+  /** The author fixed it */
+  fixed: boolean;
+  id: string;
+  placeholder: string;
+  /** `public`, `loopback` (this computer), `lan`; "" without an address */
+  reach: string;
+  title: string;
+  /** "" while the user has not typed it */
+  url: string;
+}
+
+/** An address the user types for a plugin. */
+export interface PluginEndpointParams {
+  endpoint: string;
+  id: string;
+  /** The user was told that it is in the local network, and wants it */
+  lan?: boolean;
+  /** "": takes it away */
+  url: string;
+}
+
+export interface PluginEndpointResult {
+  /** It is in use now */
+  accepted: boolean;
+  /** It is in the local network: ask, then send it again with `lan` */
+  ask_lan: boolean;
+  list: PluginList;
+  /** Why it can't be used; "" otherwise */
+  problem: string;
+}
+
 export interface PluginHideHomeParams {
   hide_home: boolean;
+  id: string;
+}
+
+export interface PluginIdParams {
   id: string;
 }
 
@@ -1280,10 +1368,12 @@ export interface PluginInfo {
   changed_files: PluginChangedFile[];
   /** It has a page of its own; else it is an extension pack */
   code: boolean;
+  commands: PluginCommand[];
   /** What it brings («12 条清理规则、类别配色»); "" for nothing */
   contents: string;
   description: string;
   enabled: boolean;
+  endpoints: PluginEndpoint[];
   files: number;
   /** Paths are given to it with the user's folder as `~` */
   hide_home: boolean;
@@ -1300,6 +1390,8 @@ export interface PluginInfo {
   permissions: PluginPermission[];
   /** Why it can't be used; "" when it can */
   problem: string;
+  secrets: PluginSecret[];
+  settings: PluginSetting[];
   source: PluginSource;
   state: "good" | "unfit" | "changed" | "broken";
   version: string;
@@ -1329,6 +1421,20 @@ export interface PluginList {
   plugins: PluginInfo[];
   /** Why the list can't be read; "" when it can */
   problem: string;
+}
+
+export interface PluginLog {
+  /** The last 200, oldest first */
+  lines: PluginLogLine[];
+}
+
+/** A line a plugin's page printed. */
+export interface PluginLogLine {
+  /** Unix milliseconds */
+  at: number;
+  /** debug, info, warn, error */
+  level: string;
+  text: string;
 }
 
 /** A line of what the program says about a plugin (docs/plugins.md, section 9). */
@@ -1378,6 +1484,75 @@ export interface PluginReplaces {
   version: string;
 }
 
+/** A request that was sent for a plugin: where and how much, nothing of what was in it. */
+export interface PluginRequest {
+  /** Unix milliseconds */
+  at: number;
+  /** "" when it went well */
+  error: string;
+  host: string;
+  /** GET, POST */
+  method: string;
+  ms: number;
+  /** Without the query */
+  path: string;
+  received: number;
+  sent: number;
+  /** 0: none came */
+  status: number;
+}
+
+export interface PluginRequests {
+  /** The last 200, oldest first */
+  requests: PluginRequest[];
+}
+
+/** A key a plugin's requests need; its value is never here. */
+export interface PluginSecret {
+  /** The address it goes to, and no other */
+  endpoint: string;
+  id: string;
+  /** `system` (the system's credential store), `file`, `memory` (until the app ends); "" without */
+  kept: string;
+  /** It was typed for another address than there is now: not sent until the user says so */
+  other_address: boolean;
+  set: boolean;
+  title: string;
+}
+
+/**
+ * A key the user types for a plugin. It is kept apart, never sent back, and the plugin never
+ * sees it.
+ */
+export interface PluginSecretParams {
+  id: string;
+  secret: string;
+  /** The key; "": forgets it; None: the one that is there may go to the address there is now */
+  value?: string | null;
+}
+
+export interface PluginSetting {
+  description: string;
+  key: string;
+  kind: "text" | "number" | "switch" | "choice";
+  max: number | null;
+  min: number | null;
+  options: PluginSettingOption[];
+  title: string;
+  value: unknown;
+}
+
+export interface PluginSettingOption {
+  title: string;
+  value: string;
+}
+
+export interface PluginSettingParams {
+  id: string;
+  key: string;
+  value: unknown;
+}
+
 export interface PluginSource {
   commit: string;
   kind: "file" | "official" | "listed" | "repository";
@@ -1393,6 +1568,16 @@ export interface PluginUninstallParams {
   id: string;
   /** Leave what it stored */
   keep_data?: boolean;
+}
+
+/** Something about an open plugin view (docs/plugins.md, section 2). */
+export interface PluginViewEvent {
+  /** Which key, or how it ended */
+  detail: string;
+  news: "show" | "ready" | "silent" | "answers" | "key" | "ended";
+  /** The plugin's id */
+  plugin: string;
+  view: string;
 }
 
 export interface PluginsEvent {
@@ -2304,8 +2489,16 @@ export interface Methods {
   "palette.remember": { params: PaletteRememberParams; result: EmptyResult };
   /** A node's path four ways (copy path, W5-09…14). */
   "path.forms": { params: PathFormsParams; result: PathForms };
+  /** The user's answer to a plugin.ask. */
+  "plugin.answer": { params: PluginAnswerParams; result: EmptyResult };
+  /** Run one of the open plugin's commands. */
+  "plugin.command": { params: PluginCommandParams; result: EmptyResult };
+  /** Where the user is, for the open plugin (which hears of it what it may). */
+  "plugin.context": { params: PluginContext; result: EmptyResult };
   /** Switch a plugin on or off; on only while its files are the ones the user agreed to. */
   "plugin.enable": { params: PluginEnableParams; result: PluginList };
+  /** Type the address a plugin sends requests to, or take it away. */
+  "plugin.endpoint": { params: PluginEndpointParams; result: PluginEndpointResult };
   /** Give a plugin paths with the user's folder as ~, or as they are. */
   "plugin.hide_home": { params: PluginHideHomeParams; result: PluginList };
   /** Look at a plugin (a folder or .skplugin file) without installing it: what it is, asks for and brings. */
@@ -2314,8 +2507,18 @@ export interface Methods {
   "plugin.install": { params: PluginInstallParams; result: PluginList };
   /** The installed plugins and how they are (docs/plugins.md). */
   "plugin.list": { params: Empty; result: PluginList };
+  /** What a plugin's page printed, the last lines. */
+  "plugin.log": { params: PluginIdParams; result: PluginLog };
   /** Allow or refuse a permission the plugin asks for. */
   "plugin.permission": { params: PluginPermissionParams; result: PluginList };
+  /** The last requests sent for a plugin. */
+  "plugin.requests": { params: PluginIdParams; result: PluginRequests };
+  /** Type a key for a plugin, forget it, or let it go to a changed address. */
+  "plugin.secret": { params: PluginSecretParams; result: PluginList };
+  /** Change one of a plugin's own settings. */
+  "plugin.setting": { params: PluginSettingParams; result: PluginList };
+  /** Ask the app's window to open a plugin's panel. */
+  "plugin.show": { params: PluginIdParams; result: EmptyResult };
   /** Remove a plugin, and what it stored unless asked to keep it. */
   "plugin.uninstall": { params: PluginUninstallParams; result: PluginList };
   /** Stop a running scan (partial tree stays). */
@@ -2447,6 +2650,10 @@ export interface Events {
   "log.record": LogRecordEvent;
   /** Progress and results of a file operation. */
   "ops.progress": OpProgressEvent;
+  /** A plugin's page asks something of the window: show a path, save a file, a notice, a key. */
+  "plugin.ask": PluginAskEvent;
+  /** An open plugin view: it is ready, silent, answers again, ended, or a key of the window's was pressed in it. */
+  "plugin.view": PluginViewEvent;
   /** The installed plugins or their switches changed (every session); plugin.list has them. */
   "plugins.changed": PluginsEvent;
   /** Status of a scan for a 'scan' subscription. */

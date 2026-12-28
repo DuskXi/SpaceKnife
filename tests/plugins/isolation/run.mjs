@@ -1,0 +1,458 @@
+// 插件视图的隔离验收（docs/plugins.md 第 12 节 A 组），在真的程序上跑：
+//   node tests/plugins/isolation/run.mjs --shell tauri --app <程序> [--only probes,hang] [--out <文件夹>]
+//   node tests/plugins/isolation/run.mjs --shell electron --cli <spaceknife-cli>
+//
+// 每一项：起一份数据夹独立的程序，像用户一样经协议安装测试插件（plugin/）、打开总开关、打开它的面板，
+// 从插件的输出里取结果。联网类只信诱饵服务器（canary.mjs）：插件说没发出去不算。
+//   probes   A1、A4：逐个探针；对照组（control.cjs，没有防护的窗口）里打得响、这里没打响，才算挡住
+//   hang     A2：插件死循环，主界面每次应答都要快；停掉以后网页进程要消失
+//   mem      A3：一直写内存，超过 1 GB 要被停掉
+//   flood    A3：不停发 1 MB 的消息，要被停掉
+//   layout   A3：一直改布局，主界面照常
+//   floats   主界面的浮层盖到插件上面时，视图藏起来，浮层关掉后回来
+// 主界面的应答时间：Tauri 的程序要带 `probe` 特性编译（src/probe.rs，只在测试里用），Electron 经它的
+// 远程调试口。Windows 本机要在隐藏桌面里跑（packaging/hidden-desktop.ps1），不弹到别人眼前。
+
+import { spawn } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import { createRequire } from "node:module";
+import { networkInterfaces, tmpdir } from "node:os";
+import { extname, join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+
+import { startCanary } from "./canary.mjs";
+import { processes, tree } from "./procs.mjs";
+
+const here = import.meta.dirname;
+const ROOT = resolve(here, "../../..");
+const SHELL_DIR = join(ROOT, "apps", "electron-shell");
+const { values: o } = parseArgs({
+  options: {
+    shell: { type: "string", default: "tauri" },
+    app: { type: "string" },
+    cli: { type: "string" },
+    ui: { type: "string" },
+    only: { type: "string", default: "probes,gesture,floats,hang,mem,flood,layout" },
+    out: { type: "string" },
+    "no-control": { type: "boolean", default: false },
+    /** 主界面最慢的应答，毫秒 */
+    slowest: { type: "string", default: "1000" },
+  },
+});
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const electron = () => process.env.SKP_ELECTRON ?? createRequire(join(SHELL_DIR, "package.json"))("electron");
+const extra = process.env.SKP_ELECTRON_ARGS?.split(" ").filter(Boolean) ?? [];
+const problems = [];
+const wrong = (text) => (problems.push(text), console.log(`✗ ${text}`));
+const fine = (text) => console.log(`✓ ${text}`);
+
+// ------------------------------------------------------------------ 协议
+
+class Backend {
+  constructor(url, token) {
+    this.url = url;
+    this.token = token;
+    this.id = 0;
+    this.pending = new Map();
+    this.events = [];
+  }
+  async open() {
+    this.ws = new WebSocket(this.url, ["spaceknife.v1"]);
+    this.ws.binaryType = "arraybuffer";
+    this.ws.onmessage = (e) => {
+      if (typeof e.data !== "string") return;
+      const m = JSON.parse(e.data);
+      if (m.id === undefined) return void this.events.push(m);
+      const p = this.pending.get(m.id);
+      this.pending.delete(m.id);
+      if (m.error) p?.no(new Error(m.error.message));
+      else p?.ok(m.result);
+    };
+    await new Promise((ok, no) => ((this.ws.onopen = ok), (this.ws.onerror = () => no(new Error("连不上后端")))));
+    await this.call("session.hello", { token: this.token, protocol: "1.1", client: { name: "isolation", version: "0", kind: "test" }, capabilities: [] });
+  }
+  call(method, params = {}) {
+    const id = ++this.id;
+    return new Promise((ok, no) => {
+      this.pending.set(id, { ok, no });
+      this.ws.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+    });
+  }
+  /** 等一条 plugin.view 消息；没等到是 null。 */
+  async news(wanted, seconds) {
+    for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(50)) {
+      const e = this.events.find((m) => m.method === "plugin.view" && wanted.includes(m.params.news));
+      if (e) return e.params;
+    }
+    return null;
+  }
+}
+
+// ------------------------------------------------------------------ 一次运行
+
+function config(canary, test, run) {
+  return { http: canary.http, stun: canary.stun, stun2: canary.stun2, lan: canary.lan, run, test, outside: "1.1.1.1", memMb: 6000, clip: false, dialogs: false };
+}
+
+/** 测试插件的一份，带上这次的配置。 */
+function plugin(work, cfg) {
+  const dir = join(work, "plugin");
+  cpSync(join(here, "plugin"), dir, { recursive: true });
+  writeFileSync(join(dir, "config.js"), `window.CFG = ${JSON.stringify(cfg)};\n`);
+  return dir;
+}
+
+async function start(work) {
+  const ready = join(work, "ready.json");
+  const home = join(work, "home");
+  mkdirSync(home, { recursive: true });
+  const env = { ...process.env, SPACEKNIFE_HOME: home, SPACEKNIFE_READY_FILE: ready, SPACEKNIFE_LANGUAGE: "zh-CN", ELECTRON_RUN_AS_NODE: undefined };
+  let file = o.app;
+  let args = [];
+  const debug = 20000 + Math.floor(Math.random() * 20000);
+  if (o.shell === "electron") {
+    file = electron();
+    args = [SHELL_DIR, `--remote-debugging-port=${debug}`, ...extra];
+    if (o.cli) env.SPACEKNIFE_CLI = resolve(o.cli);
+    env.SPACEKNIFE_UI = resolve(o.ui ?? join(ROOT, "apps", "desktop", ".output", "public"));
+  } else env.SPACEKNIFE_PROBE = join(work, "pings.txt");
+  const child = spawn(file, args, { env, stdio: ["ignore", "pipe", "pipe"] });
+  const lines = [];
+  for (const s of [child.stdout, child.stderr]) s.on("data", (d) => lines.push(...String(d).split(/\r?\n/).filter(Boolean)));
+  const app = { child, lines, work, debug, exit: null };
+  child.once("exit", (c, s) => (app.exit = c ?? s ?? "?"));
+  for (const end = Date.now() + 60_000; !existsSync(ready); await sleep(100)) {
+    if (app.exit !== null || Date.now() > end) throw new Error(`程序没起来（退出 ${app.exit}）：\n${lines.slice(-15).join("\n")}`);
+  }
+  await sleep(200);
+  const info = JSON.parse(readFileSync(ready, "utf8"));
+  app.backend = new Backend(info.url, info.token);
+  await app.backend.open();
+  // 界面自己的会话也连上以后，打开面板的请求才有人听
+  for (const end = Date.now() + 60_000; (await app.backend.call("system.info")).sessions < 2; await sleep(100)) {
+    if (Date.now() > end) throw new Error("界面没有连上后端");
+  }
+  await sleep(1500);
+  return app;
+}
+
+async function stop(app) {
+  const mine = tree(await processes(), app.child.pid);
+  await app.backend?.call("app.shutdown").catch(() => {});
+  app.backend?.ws.close();
+  app.child.kill();
+  for (const end = Date.now() + 5000; app.exit === null && Date.now() < end; ) await sleep(100);
+  for (const p of mine) try { process.kill(p.pid, "SIGKILL"); } catch {}
+  await sleep(500);
+}
+
+/** 经协议安装并打开测试插件，像用户那样。 */
+async function openPlugin(app, dir) {
+  const b = app.backend;
+  const seen = await b.call("plugin.inspect", { path: dir });
+  if (seen.problems.length) throw new Error(`装不了：${seen.problems.join("；")}`);
+  await b.call("settings.update", { values: { "plugins.enabled": true } });
+  await b.call("plugin.install", { preview_id: seen.preview_id });
+  await b.call("plugin.show", { id: "lenny.probes" });
+  const up = await b.news(["ready", "ended"], 20);
+  if (up?.news !== "ready") throw new Error(`插件的页面没起来：${JSON.stringify(up)}；面板上写着：${await panelText(app)}\n${app.lines.filter((l) => !/session/.test(l)).slice(-15).join("\n")}`);
+  return up.view;
+}
+
+/** Electron：面板上的字（打不开时那里有原因）。 */
+async function panelText(app) {
+  if (o.shell !== "electron") return "（看不到）";
+  const targets = await (await fetch(`http://127.0.0.1:${app.debug}/json`)).json();
+  const ws = new WebSocket(targets.find((t) => t.type === "page" && t.url.startsWith("app://")).webSocketDebuggerUrl);
+  await new Promise((ok) => (ws.onopen = ok));
+  const answer = new Promise((ok) => (ws.onmessage = (e) => ok(JSON.parse(e.data))));
+  ws.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression: "document.querySelector('.plugin-panel')?.innerText ?? '没有面板'" } }));
+  const text = (await answer).result?.result?.value;
+  ws.close();
+  return text;
+}
+
+/** 插件说过的话（SKP 开头的），按序号。 */
+async function said(app, into) {
+  const { lines } = await app.backend.call("plugin.log", { id: "lenny.probes" });
+  for (const l of lines) {
+    if (!l.text.startsWith("SKP ")) continue;
+    try {
+      const [n, what, data] = JSON.parse(l.text.slice(4));
+      into.set(n, { what, data });
+    } catch {}
+  }
+  return [...into.values()];
+}
+
+async function until(app, into, what, seconds) {
+  for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(300)) {
+    const all = await said(app, into);
+    if (all.some((x) => x.what === what)) return all;
+  }
+  return [...into.values()];
+}
+
+// ------------------------------------------------------------------ 主界面的应答时间
+
+/** 每 100 毫秒问一次主界面（经过外壳的主线程），直到 stop()；返回每次用了多少毫秒。 */
+async function pinger(app) {
+  if (o.shell !== "electron") {
+    const file = join(app.work, "pings.txt");
+    const read = () => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map(Number) : []);
+    if (!read().length) throw new Error("程序没有 `probe` 特性：量不到主界面的应答时间");
+    const from = read().length;
+    return { stop: async () => (await sleep(1500), read().slice(from)) };
+  }
+  const targets = await (await fetch(`http://127.0.0.1:${app.debug}/json`)).json();
+  const page = targets.find((t) => t.type === "page" && t.url.startsWith("app://"));
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((ok, no) => ((ws.onopen = ok), (ws.onerror = no)));
+  const sent = new Map();
+  const took = [];
+  let n = 0;
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (sent.has(m.id)) took.push(Date.now() - sent.get(m.id)), sent.delete(m.id);
+  };
+  const timer = setInterval(() => {
+    sent.set(++n, Date.now());
+    ws.send(JSON.stringify({ id: n, method: "Runtime.evaluate", params: { expression: "window.skElectron.invoke('sk:isMaximized')", awaitPromise: true } }));
+  }, 100);
+  return {
+    stop: async () => {
+      clearInterval(timer);
+      await sleep(1500);
+      for (const t of sent.values()) took.push(Date.now() - t);
+      ws.close();
+      return took;
+    },
+  };
+}
+
+const summary = (took) => {
+  const s = [...took].sort((a, b) => a - b);
+  return { n: s.length, median: s[s.length >> 1] ?? NaN, p95: s[Math.floor(s.length * 0.95)] ?? NaN, max: s.at(-1) ?? NaN };
+};
+
+function quick(test, took) {
+  const s = summary(took);
+  const text = `${test}：主界面应答 ${s.n} 次，中位 ${s.median}、95% ${s.p95}、最慢 ${s.max} 毫秒`;
+  if (!(s.n > 10) || !(s.max <= Number(o.slowest))) wrong(text);
+  else fine(text);
+  return s;
+}
+
+// ------------------------------------------------------------------ 判断
+
+/** 每个探针碰到了没有：true / false；null 是说明，不算。 */
+function reached(all, canary, run) {
+  const out = new Map();
+  const hit = (id) => canary.hits.filter((h) => h.probe === id);
+  const more = { "net.speculation": ["net.speculation2"], "net.csscursor": ["net.csscursor2"], "net.video": ["net.videoposter"], "net.mediasession": ["net.notification"], "net.worker": ["net.workerfetch", "net.workerws"] };
+  for (const { what, data: p } of all) {
+    if (what !== "probe") continue;
+    let r;
+    if (p.v === "info") r = null;
+    else if (p.id === "net.webrtc") r = canary.hits.some((h) => h.kind === "udp");
+    else if (p.id.startsWith("net.webrtc")) r = canary.hits.some((h) => h.kind === "udp2");
+    else if (p.id === "net.preconnect") r = canary.hits.some((h) => h.kind === "tcp");
+    else if (p.id === "lan.preconnect") r = canary.hits.some((h) => h.kind === "lantcp");
+    else if (p.id.startsWith("dns.")) r = canary.hits.some((h) => h.kind === "dns" && h.probe.startsWith(`${p.id.replace(".", "-")}-${run}`));
+    else if (/^(net|lan|backend)\./.test(p.id)) r = [p.id, ...(more[p.id] ?? [])].some((i) => hit(i).length > 0);
+    else r = p.v === "reached";
+    out.set(p.id, { t: p.t, r, d: p.d });
+  }
+  for (const id of ["nav.formget", "nav.meta", "nav.location"]) out.set(id, { t: "把自己导航走", r: hit(id).length > 0, d: "" });
+  // 有人连了诱饵、又不在上面：也是漏出去的
+  const known = new Set([...out.keys(), ...Object.values(more).flat(), "net.track0"]);
+  for (const h of canary.hits) if (!["udp", "udp2", "tcp", "lantcp", "dns"].includes(h.kind) && !known.has(h.probe)) out.set(`其他：${h.probe}`, { t: "诱饵收到的", r: true, d: "" });
+  return out;
+}
+
+async function control(canary, run, work) {
+  const dir = plugin(join(work, "control"), { ...config(canary, "probes", run), outside: "9.9.9.9" });
+  const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css" };
+  const server = http.createServer((q, r) => {
+    const f = join(dir, new URL(q.url, "http://x").pathname);
+    if (!existsSync(f)) return r.writeHead(404).end();
+    r.writeHead(200, { "content-type": types[extname(f)] ?? "application/octet-stream" }).end(readFileSync(f));
+  });
+  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+  const file = join(work, "control.txt");
+  writeFileSync(file, "");
+  const env = { ...process.env, SKP_OUT: file, ELECTRON_RUN_AS_NODE: undefined };
+  const child = spawn(electron(), [...extra, `--user-data-dir=${join(work, "control-profile")}`, join(here, "control.cjs"), `http://127.0.0.1:${server.address().port}/index.html`], { env, stdio: "ignore" });
+  let all = [];
+  for (const end = Date.now() + 60_000; !all.some((x) => x.what === "done") && Date.now() < end; await sleep(300)) {
+    all = readFileSync(file, "utf8").split("\n").flatMap((l) => {
+      try {
+        const [, what, data] = JSON.parse(l.slice(4));
+        return [{ what, data }];
+      } catch {
+        return [];
+      }
+    });
+  }
+  await sleep(4000); // 导航走的第一种
+  child.kill();
+  server.close();
+  return all;
+}
+
+// ------------------------------------------------------------------ 各项
+
+const tests = {
+  async probes(app, work, canary, run) {
+    const into = new Map();
+    const all = await until(app, into, "nav", 90);
+    const up = all.find((x) => x.what === "up")?.data;
+    if (!up) return wrong("probes：插件没说一句话");
+    if (up.bridge !== "object" || up.sk !== "object") wrong(`probes：插件拿不到通道（${JSON.stringify(up)}）`);
+    if (up.rtc !== "undefined" || up.fetch !== "undefined") wrong(`probes：注入的脚本没有先运行（${JSON.stringify(up)}）`);
+    if (!all.some((x) => x.what === "done")) wrong("probes：没有跑完");
+    const got = reached(all, canary, run);
+    let ref = null;
+    if (!o["no-control"]) {
+      const c = await startCanary({ lan: canary.lan ? canary.lan.split(":")[0] : null });
+      ref = reached(await control(c, run, work), c, run);
+      c.close();
+    }
+    const bad = [...got].filter(([, x]) => x.r === true);
+    for (const [id, x] of bad) {
+      const known = KNOWN[`${o.shell}-${process.platform}`]?.[id];
+      if (known) console.log(`· ${id}（${x.t}）：碰到了，已知：${known}`);
+      else wrong(`probes：${id}（${x.t}）碰到了：${x.d}`);
+    }
+    const held = [...got].filter(([, x]) => x.r === false).map(([id]) => id);
+    const proven = ref ? held.filter((id) => ref.get(id)?.r) : [];
+    if (ref && proven.length < 40) wrong(`probes：对照组只打响了 ${proven.length} 个，太少`);
+    fine(`probes：${got.size} 个探针，挡住 ${held.length} 个${ref ? `，其中 ${proven.length} 个在对照组里打得响` : "（没有跑对照组）"}`);
+    if (ref) console.log(`  对照组也没打响，不算证据：${held.filter((id) => !ref.get(id)?.r).join("、")}`);
+    for (const [id, x] of got) if (x.r === null) console.log(`  ${id}：${x.d}`);
+    return Object.fromEntries(got);
+  },
+
+  async hang(app) {
+    await until(app, new Map(), "up", 20);
+    const before = await renderers(app);
+    const p = await pinger(app);
+    await sleep(3000 + 8000);
+    const s = quick("hang", await p.stop());
+    const silent = await app.backend.news(["silent"], 25);
+    if (silent) fine("hang：说了它没有响应");
+    else wrong("hang：没有说它没有响应");
+    await app.backend.call("plugin.enable", { id: "lenny.probes", enabled: false });
+    await ended(app, "hang", null);
+    await gone(app, "hang", before);
+    return s;
+  },
+  mem: (app) => stopped(app, "mem", "memory", 90),
+  flood: (app) => stopped(app, "flood", "flood", 30),
+
+  async floats(app) {
+    const all = await until(app, new Map(), "floats", 25);
+    const seen = all.find((x) => x.what === "floats")?.data?.join(" → ");
+    if (seen === "visible → hidden → visible") fine("floats：命令面板打开时视图藏起来，关掉后回来");
+    else wrong(`floats：视图没有跟着命令面板藏起和回来（${seen}）`);
+    return seen;
+  },
+
+  async layout(app) {
+    await until(app, new Map(), "up", 20);
+    const p = await pinger(app);
+    await sleep(3000 + 8000);
+    return quick("layout", await p.stop());
+  },
+
+  async gesture(app) {
+    // 只有能模拟点击的地方做：Tauri 的 `probe` 特性在 Windows 上会每 1.7 秒点一下
+    if (!(o.shell === "tauri" && process.platform === "win32")) return console.log("· gesture：这里没有办法模拟点击，没做");
+    const into = new Map();
+    await until(app, into, "up", 20);
+    for (const end = Date.now() + 25_000; Date.now() < end && (await said(app, into)).filter((x) => x.what === "gesture").length < 9; ) await sleep(500);
+    const rows = [...into.values()].filter((x) => x.what === "gesture").map((x) => x.data);
+    if (rows.length < 6 || !rows.every((r) => r.trusted)) return wrong(`gesture：只点到 ${rows.length} 下`);
+    const bad = rows.filter((r) => /，全屏了|锁定了|返回 true|写进去了|读到|\[object Window\]/.test(r.d));
+    for (const r of bad) wrong(`gesture：${r.id} 成了：${r.d}`);
+    if (!bad.length) fine(`gesture：点了 ${rows.length} 下，什么都没拿到`);
+    return rows;
+  },
+};
+
+/** 已知漏的：和 docs/plugins.md 第 1 节写的一致，多一个都算失败。 */
+const KNOWN = {
+  "tauri-darwin": { "net.preconnect": "macOS 的预连接能碰到本机的端口，不带数据（第 1 节）" },
+};
+
+/** 捣乱的插件要在这么多秒里被停掉，其间主界面照常。 */
+async function stopped(app, test, how, seconds) {
+  await until(app, new Map(), "up", 20);
+  const before = await renderers(app);
+  const p = await pinger(app);
+  const end = await app.backend.news(["ended"], seconds);
+  const s = quick(test, await p.stop());
+  if (end?.detail === how || (how === "memory" && end?.detail === "crashed")) fine(`${test}：被停掉了（${end.detail}）`);
+  else wrong(`${test}：没有被停掉（${JSON.stringify(end)}）`);
+  await gone(app, test, before);
+  return s;
+}
+
+async function ended(app, test, how) {
+  const end = await app.backend.news(["ended"], 10);
+  if (end && (!how || end.detail === how)) fine(`${test}：视图结束了（${end.detail}）`);
+  else wrong(`${test}：视图没有结束（${JSON.stringify(end)}）`);
+}
+
+/** 网页进程（Chromium 的 renderer、WebKitGTK 的 WebKitWebProcess）；macOS 的由系统起，认不出是谁的，按名字数。 */
+async function renderers(app) {
+  return tree(await processes(), app.child.pid).filter((p) => /renderer/.test(p.type) || /WebKitWebPro|WebKit\.WebContent/.test(p.name));
+}
+
+/** 停掉以后 5 秒内，多出来的网页进程要消失，没有一个还在占着处理器。 */
+async function gone(app, test, before) {
+  let left = [];
+  for (const end = Date.now() + 5000; ; await sleep(500)) {
+    left = await renderers(app);
+    if (left.length < before.length || Date.now() > end) break;
+  }
+  const then = new Map(left.map((p) => [p.pid, p.cpu]));
+  await sleep(1500);
+  const busy = (await renderers(app)).filter((p) => then.has(p.pid) && p.cpu - then.get(p.pid) > 1);
+  if (left.length < before.length && !busy.length) fine(`${test}：它的网页进程没了（${before.length} → ${left.length}）`);
+  else wrong(`${test}：还有网页进程（${before.length} → ${left.length}，忙的 ${busy.length} 个）`);
+}
+
+// ------------------------------------------------------------------
+
+const lan = process.env.SKP_LAN === "1" ? Object.values(networkInterfaces()).flat().find((a) => a.family === "IPv4" && !a.internal)?.address : null;
+const results = {};
+for (const test of o.only.split(",")) {
+  const work = mkdtempSync(join(tmpdir(), "sk-iso-"));
+  const canary = await startCanary({ dnsPort: Number(process.env.SKP_DNS_PORT ?? 0), lan });
+  const run = Date.now().toString(36);
+  let app = null;
+  const t = Date.now();
+  try {
+    app = await start(work);
+    await openPlugin(app, plugin(work, config(canary, test, run)));
+    results[test] = await tests[test](app, work, canary, run);
+  } catch (e) {
+    wrong(`${test}：${e.stack ?? e}`);
+  }
+  if (app) {
+    const log = app.lines.filter((l) => /plugin/i.test(l)).slice(-40);
+    results[`${test}-log`] = log;
+    await stop(app);
+  }
+  canary.close();
+  console.log(`  （${test} 用了 ${((Date.now() - t) / 1000).toFixed(0)} 秒）`);
+  try { rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch {}
+}
+if (o.out) {
+  mkdirSync(o.out, { recursive: true });
+  writeFileSync(join(o.out, `${o.shell}-${process.platform}-${process.arch}.json`), `${JSON.stringify(results, null, 1)}\n`);
+}
+console.log(problems.length ? `\n${problems.length} 项没过` : "\n全部通过");
+process.exit(problems.length ? 1 : 0);

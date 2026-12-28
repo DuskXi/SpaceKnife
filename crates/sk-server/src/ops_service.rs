@@ -319,7 +319,15 @@ impl OpsService {
 
     pub async fn state(&self, server: &Arc<Server>) -> RpcResult<BasketState> {
         let srv = server.clone();
-        crate::compute::blocking(move || srv.ops.state_sync()).await
+        crate::compute::blocking(move || {
+            let mut state = srv.ops.state_sync();
+            for i in state.items.iter_mut().filter(|i| !i.plugin.is_empty()) {
+                let name = srv.plugins.get(&i.plugin).and_then(|p| p.manifest);
+                i.plugin_name = name.map_or_else(|| i.plugin.clone(), |m| m.name.shown());
+            }
+            state
+        })
+        .await
     }
 
     /// The basket to every session.
@@ -438,6 +446,7 @@ impl OpsService {
         if !nodes.is_empty() && members.as_ref().is_none_or(|m| !m.is_empty()) {
             let basket = self.basket.clone();
             let id = handle.id.clone();
+            let plugin = crate::tools::plugin_of(session).unwrap_or("").to_owned();
             result = crate::compute::compute(move || {
                 let r = handle.store.read();
                 // renumbered since the ids were read: they name other items now
@@ -445,7 +454,7 @@ impl OpsService {
                     return Err(stale_nodes());
                 }
                 basket
-                    .add(&r, &id, &nodes, members.as_deref())
+                    .add_for(&r, &id, &nodes, members.as_deref(), &plugin)
                     .map_err(|e| RpcError::invalid_params(e.to_string()))
             })
             .await??;

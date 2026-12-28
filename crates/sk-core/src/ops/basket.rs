@@ -82,6 +82,8 @@ pub struct BasketItem {
     /// the basket's version when what it covers last grew, or when it was added: a confirmation
     /// names it ([`Basket::confirmed_targets`]); set by the basket
     pub rev: u64,
+    /// the plugin that put it there, by its id; "" for the user
+    pub plugin: String,
 }
 
 impl BasketItem {
@@ -118,6 +120,8 @@ impl BasketItem {
             note: self.note.clone(),
             tag: None,
             rev: self.rev as i64,
+            plugin: self.plugin.clone(),
+            plugin_name: String::new(), // the server knows it
         }
     }
 }
@@ -552,6 +556,8 @@ struct Inner {
     shared: HashMap<NodeId, HashSet<Vec<u8>>>,
     /// during one add(): folder → its names that compare the same as another one's
     twins: HashMap<NodeId, HashSet<String>>,
+    /// during one add(): the plugin that adds, "" for the user
+    plugin: String,
     version: u64,
 }
 
@@ -578,6 +584,7 @@ impl Basket {
                 volumes: HashMap::new(),
                 absorbed_paths: HashMap::new(),
                 shared: HashMap::new(),
+                plugin: String::new(),
                 twins: HashMap::new(),
                 version: 0,
             }),
@@ -730,7 +737,21 @@ impl Basket {
         ids: &[i64],
         members: Option<&[i64]>,
     ) -> Result<AddResult, BasketError> {
+        self.add_for(nodes, scan_id, ids, members, "")
+    }
+
+    /// As [`Basket::add`], for a plugin (its id): what is new is marked as its. What the user had
+    /// there already stays the user's.
+    pub fn add_for(
+        &self,
+        nodes: &Nodes,
+        scan_id: &str,
+        ids: &[i64],
+        members: Option<&[i64]>,
+        plugin: &str,
+    ) -> Result<AddResult, BasketError> {
         let mut g = self.inner.lock();
+        g.plugin = plugin.to_owned();
         let mut result = AddResult::default();
         match members {
             Some(members) => {
@@ -1269,6 +1290,7 @@ impl Inner {
             key: String::new(),
             member_keys: Vec::new(),
             rev: 0,
+            plugin: self.plugin.clone(),
         };
         let mut entry = Entry::new(item, key);
         entry.measure = measure(nodes, &[id], false);
@@ -1438,6 +1460,7 @@ impl Inner {
                     key: String::new(),
                     member_keys: Vec::new(),
                     rev: 0,
+                    plugin: self.plugin.clone(),
                 };
                 self.groups.insert(folder_key.clone(), item.id.clone());
                 self.entries.push(Entry::new(item, folder_key.clone()));

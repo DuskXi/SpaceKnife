@@ -35,6 +35,8 @@ export interface BackendOptions {
   /** where the backend writes its address and token once it listens (takeReadyFile): the first
    *  backend of the app only */
   readyFile?: string;
+  /** started with --no-plugins: none works in this run */
+  noPlugins?: boolean;
   onLog?: (line: string) => void;
 }
 
@@ -82,8 +84,10 @@ export function takeReadyFile(env: NodeJS.ProcessEnv): string | undefined {
 /** spaceknife-cli's arguments: the backend for a window, logging plainly on stderr; with a ready file
  *  (takeReadyFile) its address and token go there too, as the Tauri shell writes them
  *  (src-tauri/src/backend.rs). */
-export function backendArgs(allowOrigins: readonly string[], readyFile?: string): string[] {
-  const args = ["serve", "--token-stdin", "--log-format", "plain"];
+export function backendArgs(allowOrigins: readonly string[], readyFile?: string, noPlugins = false): string[] {
+  // --plugin-views: this shell shows plugins (pluginView.ts)
+  const args = ["serve", "--token-stdin", "--log-format", "plain", "--plugin-views"];
+  if (noPlugins) args.push("--no-plugins");
   for (const origin of allowOrigins) args.push("--allow-origin", origin);
   if (readyFile) args.push("--ready-file", resolve(readyFile));
   return args;
@@ -91,7 +95,7 @@ export function backendArgs(allowOrigins: readonly string[], readyFile?: string)
 
 /** The backend's environment: this process's, with how the app runs (never a ready file: that is
  *  an argument, for the first backend only). */
-export function backendEnv(opts: Omit<BackendOptions, "cli" | "allowOrigins" | "onLog" | "readyFile">, base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export function backendEnv(opts: Omit<BackendOptions, "cli" | "allowOrigins" | "onLog" | "readyFile" | "noPlugins">, base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...base, SPACEKNIFE_SHELL: SHELL };
   takeReadyFile(env);
   if (opts.home) env.SPACEKNIFE_HOME = resolve(opts.home);
@@ -105,7 +109,7 @@ export function backendEnv(opts: Omit<BackendOptions, "cli" | "allowOrigins" | "
 export function startBackend(opts: BackendOptions): Promise<Backend> {
   if (!existsSync(opts.cli)) return Promise.reject(new Error(mt("backendMissing", { path: opts.cli })));
   const token = randomBytes(24).toString("base64url");
-  const proc = spawn(opts.cli, backendArgs(opts.allowOrigins, opts.readyFile), {
+  const proc = spawn(opts.cli, backendArgs(opts.allowOrigins, opts.readyFile, opts.noPlugins), {
     cwd: dirname(opts.cli),
     env: backendEnv(opts, process.env),
     stdio: ["pipe", "pipe", "pipe"],

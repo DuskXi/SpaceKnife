@@ -303,6 +303,18 @@ button.pane-crumb:hover { background: var(--sk-color-bg-hover); color: var(--sk-
   border-radius: var(--sk-radius-lg); background: var(--sk-color-bg-overlay); box-shadow: var(--sk-shadow-popover); font-size: 12px;
 }
 
+/* the page and, at its right, the panel of an open plugin */
+.app-main { display: flex; min-width: 0; min-height: 0; }
+.app-main > :first-child { flex: 1 1 auto; min-width: 0; }
+.plugin-column { flex: none; display: flex; min-height: 0; }
+.plugin-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.plugin-title .plugin-icon { width: 16px; height: 16px; }
+.plugin-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
+.plugin-notice-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 12px; background: color-mix(in srgb, var(--sk-color-status-warning-fill) 14%, var(--sk-color-status-warning-base)); font-size: 12px; }
+.plugin-ended { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 48px 24px; text-align: center; font-size: 13px; }
+.plugin-ended p { margin: 0; }
+.plugin-place { flex: 1 1 auto; min-height: 0; display: grid; place-items: center; background: var(--sk-color-bg-panel); outline: none; }
+
 /* ---------------------------------------------------------------- inspector */
 .inspector {
   flex: none; display: flex; flex-direction: column; border-left: 1px solid var(--sk-color-line-subtle); background: var(--sk-color-bg-panel); min-height: 0;

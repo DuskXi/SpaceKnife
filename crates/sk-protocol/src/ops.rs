@@ -118,6 +118,12 @@ pub struct BasketItem {
     /// (basket-confirm.v1)
     #[serde(default)]
     pub rev: i64,
+    /// The plugin that put it there, by its id; "" for the user (or an assistant)
+    #[serde(default)]
+    pub plugin: String,
+    /// Its name, in the interface language
+    #[serde(default)]
+    pub plugin_name: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

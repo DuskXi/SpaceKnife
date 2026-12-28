@@ -6,16 +6,21 @@
 //! - [`registry`] `config/plugins.json`, shared between processes
 //! - [`content`] rules, export templates and colours of extension packs
 //! - [`explain`] what the user is told before switching one on
+//! - [`page`] what a plugin's view may load, and with which policy
 //!
 //! The rule everything here keeps: what is used is what the user agreed to. The files are read
 //! into memory and compared with the fingerprint of the agreed ones before anything in them is
 //! used, and what is used afterwards is that memory, never the disk again.
 
+pub mod address;
 pub mod content;
 pub mod explain;
 pub mod manifest;
 pub mod package;
+pub mod page;
 pub mod registry;
+pub mod storage;
+pub mod vault;
 mod zip;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -28,12 +33,14 @@ use parking_lot::Mutex;
 
 use crate::i18n::t;
 use crate::tr;
+use address::{Address, Reach};
 use content::Content;
 use explain::Notice;
 use manifest::{Host, Manifest, OFFICIAL_PREFIX, Permission};
 pub use package::PackageError as Error;
 use package::{Digests, Files};
-use registry::{Record, Registry, Source, Stamp};
+use registry::{Bound, Filled, Record, Registry, Source, Stamp};
+use vault::Vault;
 
 /// Looked-at plugins kept in memory for an install to follow.
 const PREVIEWS: usize = 3;
@@ -141,11 +148,60 @@ impl Installed {
 
     pub fn notices(&self) -> Vec<Notice> {
         self.manifest.as_ref().map_or_else(Vec::new, |m| {
-            explain::notices(m, &self.content, &self.record.source, |p| {
-                self.record.allows(p)
+            let allows = |p| self.record.allows(p);
+            explain::notices(m, &self.content, &self.record.source, allows, |e| {
+                self.address(e)
             })
         })
     }
+}
+
+impl Installed {
+    /// The address of an endpoint, and the kind of machine it may be; None while the user has not
+    /// typed it.
+    pub fn address(&self, endpoint: &str) -> Option<(Address, Reach)> {
+        let e = self.manifest.as_ref()?.endpoint(endpoint)?;
+        if !e.url.is_empty() {
+            return Some((Address::parse(&e.url).ok()?, Reach::Public));
+        }
+        let f = self.record.endpoints.get(endpoint)?;
+        Some((Address::parse(&f.url).ok()?, f.reach))
+    }
+
+    /// Whether a key was typed, and may go to the address its endpoint has now.
+    pub fn secret(&self, id: &str) -> KeyState {
+        let Some(b) = self.record.secrets.get(id) else {
+            return KeyState::None;
+        };
+        let to = self
+            .manifest
+            .as_ref()
+            .and_then(|m| m.secret(id))
+            .and_then(|s| self.address(&s.endpoint));
+        if to.is_some_and(|(a, _)| a.url() == b.to) {
+            KeyState::Ready
+        } else {
+            KeyState::OtherAddress
+        }
+    }
+
+    /// The values of the plugin's settings: the user's, else the defaults.
+    pub fn settings(&self) -> serde_json::Map<String, serde_json::Value> {
+        let all = self.manifest.iter().flat_map(|m| &m.settings);
+        all.map(|s| {
+            let own = self.record.settings.get(&s.key).filter(|v| s.takes(v));
+            (s.key.clone(), own.cloned().unwrap_or_else(|| s.default()))
+        })
+        .collect()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyState {
+    None,
+    Ready,
+    /// typed for another address than the endpoint has now: not sent until the user says so
+    OtherAddress,
 }
 
 /// An icon's bytes and type (`image/svg+xml`, `image/png`).
@@ -212,6 +268,7 @@ pub struct Plugins {
     pub dirs: Dirs,
     pub host: Host,
     pub code: Result<(), NoCode>,
+    pub vault: Vault,
     inner: Mutex<Inner>,
 }
 
@@ -227,11 +284,12 @@ fn unique() -> String {
 }
 
 impl Plugins {
-    pub fn new(dirs: Dirs, host: Host, code: Result<(), NoCode>) -> Plugins {
+    pub fn new(dirs: Dirs, host: Host, code: Result<(), NoCode>, vault: Vault) -> Plugins {
         Plugins {
             dirs,
             host,
             code,
+            vault,
             inner: Mutex::default(),
         }
     }
@@ -376,6 +434,16 @@ impl Plugins {
         out
     }
 
+    /// A plugin's files were found to be otherwise than they were read.
+    pub fn found(&self, id: &str, state: State) {
+        let mut g = self.inner.lock();
+        if let Some(p) = g.installed.iter_mut().find(|p| p.id == id) {
+            p.state = state;
+            let on = g.on;
+            use_content(on, &g.installed);
+        }
+    }
+
     // ------------------------------------------------------------------ installing
 
     /// Looks at a folder or `.skplugin` file.
@@ -516,7 +584,34 @@ impl Plugins {
         });
         if !keep {
             remove(&self.dirs.storage(id))?;
+            for secret in before.iter().flat_map(|b| b.secrets.keys()) {
+                self.vault.forget(id, secret);
+            }
         }
+        // what the user typed goes on where the new version still asks for it
+        let kept = before.filter(|_| keep);
+        let m = &p.manifest;
+        let endpoints = kept.map_or_else(BTreeMap::new, |b| {
+            let mut e = b.endpoints.clone();
+            e.retain(|k, _| m.endpoint(k).is_some_and(|e| e.url.is_empty()));
+            e
+        });
+        let secrets = kept.map_or_else(BTreeMap::new, |b| {
+            let mut s = b.secrets.clone();
+            s.retain(|k, _| {
+                let asked = m.secret(k).is_some();
+                if !asked {
+                    self.vault.forget(id, k);
+                }
+                asked
+            });
+            s
+        });
+        let settings = kept.map_or_else(BTreeMap::new, |b| {
+            let mut v = b.settings.clone();
+            v.retain(|k, v| m.settings.iter().any(|s| s.key == *k && s.takes(v)));
+            v
+        });
         let place = self.dirs.files(id);
         if std::fs::symlink_metadata(&place).is_ok() {
             rename(&place, old)?;
@@ -552,6 +647,9 @@ impl Plugins {
                 hide_home: consent.hide_home,
                 installed_at: now,
                 enabled_at: now,
+                endpoints,
+                secrets,
+                settings,
                 extra: Default::default(),
             },
         );
@@ -636,6 +734,123 @@ impl Plugins {
         })
     }
 
+    // ------------------------------------------------------------------ what the user fills in
+
+    /// Changes the record of a plugin whose manifest is known; `f` answers false when the manifest
+    /// asks for no such thing.
+    fn fill(&self, id: &str, f: impl FnOnce(&Manifest, &mut Record) -> bool) -> Result<(), Error> {
+        let Some(m) = self.get(id).and_then(|p| p.manifest) else {
+            return not_installed(id);
+        };
+        let mut asked = false;
+        self.edit(id, |r| {
+            asked = f(&m, r);
+            true
+        })?;
+        if asked {
+            Ok(())
+        } else {
+            error("refused", tr!("清单里没有这一项"))
+        }
+    }
+
+    /// The address the user typed for an endpoint (None: takes it away).
+    pub fn set_endpoint(
+        &self,
+        id: &str,
+        endpoint: &str,
+        to: Option<(&Address, Reach)>,
+    ) -> Result<(), Error> {
+        self.fill(id, |m, r| {
+            if !m.endpoint(endpoint).is_some_and(|e| e.url.is_empty()) {
+                return false;
+            }
+            match to {
+                Some((a, reach)) => {
+                    r.endpoints.insert(
+                        endpoint.to_owned(),
+                        Filled {
+                            url: a.url(),
+                            reach,
+                        },
+                    );
+                }
+                None => {
+                    r.endpoints.remove(endpoint);
+                }
+            }
+            true
+        })
+    }
+
+    /// Keeps a key the user typed (None: forgets it). It is for the address its endpoint has now.
+    pub fn set_secret(&self, id: &str, secret: &str, value: Option<&str>) -> Result<(), Error> {
+        let Some(p) = self.get(id) else {
+            return not_installed(id);
+        };
+        let Some(s) = p.manifest.as_ref().and_then(|m| m.secret(secret)).cloned() else {
+            return error("refused", tr!("清单里没有这一项"));
+        };
+        let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+            self.vault.forget(id, secret);
+            return self.fill(id, |_, r| {
+                r.secrets.remove(secret);
+                true
+            });
+        };
+        if value.len() > vault::MAX_BYTES
+            || !value.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
+        {
+            return error("refused", tr!("密钥太长，或者有不能放进请求头的字符"));
+        }
+        let Some((to, _)) = p.address(&s.endpoint) else {
+            return error("refused", tr!("先填地址，再填密钥"));
+        };
+        let kept = self
+            .vault
+            .set(id, secret, value)
+            .map_err(|e| io_error(&e))?;
+        self.fill(id, |_, r| {
+            r.secrets.insert(
+                secret.to_owned(),
+                Bound {
+                    to: to.url(),
+                    kept: kept.as_str().to_owned(),
+                },
+            );
+            true
+        })
+    }
+
+    /// The user says that a key may go to the address its endpoint has now.
+    pub fn confirm_secret(&self, id: &str, secret: &str) -> Result<(), Error> {
+        let to = self.get(id).and_then(|p| {
+            let endpoint = p.manifest.as_ref()?.secret(secret)?.endpoint.clone();
+            Some(p.address(&endpoint)?.0.url())
+        });
+        self.fill(id, |_, r| match (r.secrets.get_mut(secret), to) {
+            (Some(b), Some(to)) => {
+                b.to = to;
+                true
+            }
+            _ => false,
+        })
+    }
+
+    pub fn set_setting(&self, id: &str, key: &str, value: &serde_json::Value) -> Result<(), Error> {
+        self.fill(id, |m, r| {
+            let Some(s) = m.settings.iter().find(|s| s.key == key && s.takes(value)) else {
+                return false;
+            };
+            if *value == s.default() {
+                r.settings.remove(key);
+            } else {
+                r.settings.insert(key.to_owned(), value.clone());
+            }
+            true
+        })
+    }
+
     /// Takes a plugin out: its files, its record, and what it stored unless `keep_data`.
     pub fn uninstall(&self, id: &str, keep_data: bool) -> Result<(), Error> {
         // the id becomes a path
@@ -652,7 +867,12 @@ impl Plugins {
             if !keep_data {
                 remove(&self.dirs.storage(id))?;
             }
-            Ok(r.plugins.remove(id).is_some())
+            let gone = r.plugins.remove(id);
+            // keys go in any case: nothing is left to say what they are for
+            for secret in gone.iter().flat_map(|g| g.secrets.keys()) {
+                self.vault.forget(id, secret);
+            }
+            Ok(gone.is_some())
         });
         remove(&old).ok();
         let (there, _) = done.map_err(|e| io_error(&e))?;

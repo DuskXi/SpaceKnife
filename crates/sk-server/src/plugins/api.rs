@@ -1,0 +1,722 @@
+//! What a plugin's page may ask for (`sk.…`, docs/plugins.md, sections 5 and 6). Every call is
+//! checked here, when it comes: the plugin is still on, asked for the permission, and the user
+//! still allows it. There is nothing here that deletes, moves, runs or reads a file's content, so
+//! no permission can turn it on.
+
+use std::sync::Arc;
+
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use sk_core::plugins::address::reach_of;
+use sk_core::plugins::manifest::Permission;
+use sk_core::plugins::{Installed, KeyState};
+use sk_core::tr;
+use sk_protocol::methods::PluginAsk;
+use sk_protocol::plugins::{PluginAskEvent, PluginAskWhat};
+use tokio::sync::{mpsc, oneshot};
+
+use super::net::{self, Counts, Part, Target};
+use super::{NetLine, View};
+use crate::app::Server;
+use crate::rpc::RpcError;
+
+/// Calls of one page under way at once.
+pub const AT_ONCE: usize = 8;
+/// Requests of one page under way at once.
+pub const REQUESTS: usize = 4;
+/// Largest answer to a call (a request's pieces are smaller).
+const MAX_ANSWER: usize = 1 << 20;
+/// A file to be saved, as text.
+const MAX_FILE: usize = 20 << 20;
+/// Between two notices of a plugin.
+const TOAST_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+/// How long the user may take in a file dialog.
+const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// Why a call failed, as the page gets it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallError {
+    pub code: &'static str,
+    pub message: String,
+}
+
+pub type CallResult = Result<Value, CallError>;
+
+pub fn error<T>(code: &'static str, message: impl Into<String>) -> Result<T, CallError> {
+    Err(CallError {
+        code,
+        message: message.into(),
+    })
+}
+
+pub fn denied<T>(p: Permission) -> Result<T, CallError> {
+    error(
+        "PERMISSION_DENIED",
+        format!("the user has not allowed {}", p.as_str()),
+    )
+}
+
+impl From<RpcError> for CallError {
+    fn from(e: RpcError) -> CallError {
+        CallError {
+            code: "FAILED",
+            message: e.message,
+        }
+    }
+}
+
+/// The permission a call needs; None: it needs none, or isn't one. Which tools a plugin may use is
+/// asked with [`crate::tools::permission_of`].
+pub fn needs(call: &str, args: &Value) -> Option<Permission> {
+    match call {
+        "tools.call" => crate::tools::permission_of(args["name"].as_str().unwrap_or("")),
+        "view.reveal" => Some(Permission::ScanRead),
+        "net.fetch" => Some(Permission::Net),
+        "files.part" | "files.save" => Some(Permission::FilesSave),
+        _ => None,
+    }
+}
+
+fn args<T: DeserializeOwned>(v: Value) -> Result<T, CallError> {
+    serde_json::from_value(v).or_else(|e| error("BAD_REQUEST", e.to_string()))
+}
+
+/// The plugin of a view as it is now: still on, or no call is answered.
+pub fn plugin_of(server: &Server, view: &View) -> Result<Installed, CallError> {
+    let p = server
+        .plugins
+        .get(&view.plugin)
+        .filter(|p| server.plugins.on() && p.works());
+    match p {
+        Some(p) => Ok(p),
+        None => error("PERMISSION_DENIED", "the plugin is switched off"),
+    }
+}
+
+/// Whether the plugin may use a permission now.
+pub fn allows(p: &Installed, permission: Permission) -> bool {
+    p.manifest.as_ref().is_some_and(|m| m.asks(permission)) && p.record.allows(permission)
+}
+
+/// One call of a page. A request's answer goes out in pieces before the call's own.
+pub async fn call(
+    server: &Arc<Server>,
+    view: &Arc<View>,
+    id: u64,
+    name: &str,
+    a: Value,
+) -> CallResult {
+    let p = plugin_of(server, view)?;
+    if let Some(need) = needs(name, &a)
+        && !allows(&p, need)
+    {
+        return denied(need);
+    }
+    let hide = Home::of(&p);
+    let answer = match name {
+        "context" => Ok(context(server, view, &p)),
+        "tools.list" => Ok(tools(view, &p)),
+        "tools.call" => tool(view, a, &hide).await,
+        "view.reveal" => reveal(server, view, a, &hide).await,
+        "net.fetch" => fetch(server, view, &p, id, a).await,
+        "secrets.has" => {
+            let a: Id = args(a)?;
+            Ok(json!(p.secret(&a.id) == KeyState::Ready))
+        }
+        "secrets.ask" => {
+            let a: Id = args(a)?;
+            let known = |m: &sk_core::plugins::manifest::Manifest| {
+                m.secret(&a.id).is_some() || m.endpoint(&a.id).is_some()
+            };
+            if !p.manifest.as_deref().is_some_and(known) {
+                return error("BAD_REQUEST", "the manifest has no such secret or endpoint");
+            }
+            ask(server, view, PluginAskWhat::Fill, |e| e.name = a.id);
+            Ok(Value::Null)
+        }
+        "endpoints.get" => {
+            // where it is, to show it; the page can't change it
+            let a: Id = args(a)?;
+            Ok(p.address(&a.id).map_or(
+                Value::Null,
+                |(at, reach)| json!({ "host": at.authority(), "reach": reach }),
+            ))
+        }
+        "settings.get" => Ok(Value::Object(p.settings())),
+        "store.get" => {
+            let a: Key = args(a)?;
+            Ok(json!({ "value": view.store(server).get(&a.key) }))
+        }
+        "store.set" => {
+            let a: KeyValue = args(a)?;
+            stored(view.store(server).set(&a.key, &a.value))
+        }
+        "store.delete" => {
+            let a: Key = args(a)?;
+            stored(view.store(server).delete(&a.key))
+        }
+        "store.keys" => Ok(json!(view.store(server).keys().collect::<Vec<_>>())),
+        "files.part" => {
+            let a: TextArg = args(a)?;
+            let mut draft = view.draft.lock();
+            if draft.len() + a.text.len() > MAX_FILE {
+                draft.clear();
+                return error("TOO_LARGE", "a file is at most 20 MB");
+            }
+            draft.push_str(&a.text);
+            Ok(Value::Null)
+        }
+        "files.save" => save(server, view, a).await,
+        "toast" => {
+            let a: TextArg = args(a)?;
+            let mut last = view.toast.lock();
+            if last.is_some_and(|t| t.elapsed() < TOAST_EVERY) {
+                return error("BUSY", "one notice every two seconds");
+            }
+            *last = Some(std::time::Instant::now());
+            let text: String = a
+                .text
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(200)
+                .collect();
+            ask(server, view, PluginAskWhat::Toast, |e| e.name = text);
+            Ok(Value::Null)
+        }
+        _ => error("UNKNOWN", format!("there is no {name:?}")),
+    }?;
+    if answer.to_string().len() > MAX_ANSWER {
+        return error("TOO_LARGE", "the answer is larger than 1 MB: ask for less");
+    }
+    Ok(answer)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Id {
+    id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Key {
+    key: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeyValue {
+    key: String,
+    value: Value,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TextArg {
+    text: String,
+}
+
+fn stored(r: Result<(), sk_core::plugins::storage::StoreError>) -> CallResult {
+    use sk_core::plugins::storage::StoreError;
+    r.map(|()| Value::Null).map_err(|e| CallError {
+        code: match e {
+            StoreError::Full => "QUOTA",
+            StoreError::Key => "BAD_REQUEST",
+            StoreError::Io(_) => "FAILED",
+        },
+        message: e.to_string(),
+    })
+}
+
+// ------------------------------------------------------------------ what it sees
+
+/// What the page is told of the window: always the language and the theme; where the user is only
+/// with `scan.read`.
+pub fn context(server: &Server, view: &View, p: &Installed) -> Value {
+    let c = server.plugin_host.context.lock().clone();
+    let mut out = json!({
+        "language": sk_core::i18n::language().as_str(),
+        "theme": c.theme,
+        "plugin": { "id": view.plugin, "version": view.manifest.version.to_string() },
+        "app": { "version": server.plugins.host.version.to_string() },
+        "scan": null,
+    });
+    if allows(p, Permission::ScanRead) && !c.scan_id.is_empty() {
+        out["scan"] = json!({
+            "scan_id": c.scan_id, "folder": c.folder, "selected": c.selected,
+            "filter": c.filter, "filter_syntax": c.filter_syntax,
+        });
+        Home::of(p).hide(&mut out["scan"]);
+    }
+    out
+}
+
+/// The tools it may use now, as a model's function calls describe them.
+fn tools(view: &View, p: &Installed) -> Value {
+    let all = view.toolbox.list();
+    let may = all
+        .into_iter()
+        .filter(|t| crate::tools::permission_of(t.name).is_some_and(|need| allows(p, need)));
+    may.map(|t| {
+        json!({
+            "name": t.name, "title": t.title, "description": t.description,
+            "input_schema": t.input_schema, "read_only": t.read_only,
+        })
+    })
+    .collect()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ToolArgs {
+    name: String,
+    #[serde(default)]
+    args: Value,
+}
+
+async fn tool(view: &View, a: Value, home: &Home) -> CallResult {
+    let mut a: ToolArgs = args(a)?;
+    // checked in `call` already when it is one a plugin may use
+    if crate::tools::permission_of(&a.name).is_none() || !view.toolbox.has(&a.name) {
+        return error("UNKNOWN", format!("there is no tool {:?}", a.name));
+    }
+    if a.args.is_null() {
+        a.args = json!({});
+    }
+    home.expand(&mut a.args);
+    let mut out = view.toolbox.run(a.name, a.args).await?;
+    home.hide(&mut out);
+    Ok(out)
+}
+
+/// The user's folder as `~` in what a plugin gets, and back in what it says (docs/plugins.md,
+/// section 15, 5): the folder's name is often the user's. Other names stay as they are.
+pub struct Home(Option<String>);
+
+impl Home {
+    fn of(p: &Installed) -> Home {
+        let home = sk_core::paths::home_dir().to_string_lossy().into_owned();
+        let whole = home.trim_end_matches(['/', '\\']).to_owned();
+        Home((p.record.hide_home && whole.len() > 3).then_some(whole))
+    }
+
+    /// In every text of a value, wherever the folder stands as a whole.
+    pub fn hide(&self, v: &mut Value) {
+        let Some(home) = &self.0 else { return };
+        match v {
+            Value::String(s) => {
+                if let Some(new) = hide_in(s, home) {
+                    *s = new;
+                }
+            }
+            Value::Array(a) => a.iter_mut().for_each(|x| self.hide(x)),
+            Value::Object(o) => {
+                let is_home = o
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .is_some_and(|p| same(p, home));
+                if is_home && let Some(name) = o.get_mut("name") {
+                    *name = json!("~");
+                }
+                // keys can be paths too
+                let mut out = serde_json::Map::new();
+                for (k, mut x) in std::mem::take(o) {
+                    self.hide(&mut x);
+                    out.insert(hide_in(&k, home).unwrap_or(k), x);
+                }
+                *o = out;
+            }
+            _ => {}
+        }
+    }
+
+    /// `~/x` in an argument is the user's folder.
+    pub fn expand(&self, v: &mut Value) {
+        let Some(home) = &self.0 else { return };
+        match v {
+            Value::String(s) => {
+                if let Some(rest) = s.strip_prefix('~')
+                    && (rest.is_empty() || rest.starts_with(['/', '\\']))
+                {
+                    *s = format!("{home}{rest}");
+                }
+            }
+            Value::Array(a) => a.iter_mut().for_each(|x| self.expand(x)),
+            Value::Object(o) => o.values_mut().for_each(|x| self.expand(x)),
+            _ => {}
+        }
+    }
+}
+
+fn same(a: &str, b: &str) -> bool {
+    if cfg!(any(windows, target_os = "macos")) {
+        a.to_lowercase() == b.to_lowercase()
+    } else {
+        a == b
+    }
+}
+
+/// `text` with every whole `home` in it as `~`; None when there is none.
+fn hide_in(text: &str, home: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut rest = text;
+    let mut found = false;
+    while !rest.is_empty() {
+        let end = home.len();
+        let here = rest.get(..end).is_some_and(|s| same(s, home))
+            && rest[end..]
+                .chars()
+                .next()
+                .is_none_or(|c| !(c.is_alphanumeric() || "._-".contains(c)));
+        if here {
+            out.push('~');
+            rest = &rest[end..];
+            found = true;
+        } else {
+            let c = rest.chars().next()?;
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    found.then_some(out)
+}
+
+// ------------------------------------------------------------------ what the window does for it
+
+/// Tells the interface what a plugin asks of it; the number of the question.
+fn ask(
+    server: &Server,
+    view: &View,
+    what: PluginAskWhat,
+    fill: impl FnOnce(&mut PluginAskEvent),
+) -> u64 {
+    let request = view
+        .questions
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut e = PluginAskEvent {
+        view: view.id.clone(),
+        plugin: view.plugin.clone(),
+        request,
+        what,
+        name: String::new(),
+        scan_id: String::new(),
+        path: String::new(),
+    };
+    fill(&mut e);
+    server.broadcast::<PluginAsk>(&e, None);
+    request
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Reveal {
+    scan_id: String,
+    path: String,
+}
+
+async fn reveal(server: &Arc<Server>, view: &View, a: Value, home: &Home) -> CallResult {
+    let mut path = json!(args::<Reveal>(a.clone())?.path);
+    home.expand(&mut path);
+    let a: Reveal = args(a)?;
+    let path = path.as_str().unwrap_or("").to_owned();
+    // only what is in the scan: nothing else is shown to the user as if it were
+    let found = view
+        .toolbox
+        .run(
+            "describe".into(),
+            json!({ "scan_id": a.scan_id, "path": path }),
+        )
+        .await?;
+    ask(server, view, PluginAskWhat::Reveal, |e| {
+        e.scan_id = a.scan_id;
+        e.path = found["path"].as_str().unwrap_or(&path).to_owned();
+    });
+    Ok(Value::Null)
+}
+
+/// Endings a plugin may propose for a file: text, and nothing that runs when it is opened. The
+/// user may write any other in the dialog.
+const ENDINGS: [&str; 7] = ["txt", "csv", "tsv", "md", "json", "xml", "log"];
+
+fn file_name(name: &str) -> String {
+    let clean: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || r#"\/:*?"<>|"#.contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .take(80)
+        .collect();
+    let clean = clean.trim_matches([' ', '.']).to_owned();
+    let ok = clean.rsplit_once('.').is_some_and(|(stem, e)| {
+        !stem.is_empty() && ENDINGS.contains(&e.to_ascii_lowercase().as_str())
+    });
+    match (clean.is_empty(), ok) {
+        (true, _) => "untitled.txt".into(),
+        (_, true) => clean,
+        (_, false) => format!("{clean}.txt"),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Save {
+    name: String,
+}
+
+/// The user chooses where, every time; the page learns whether, not where.
+async fn save(server: &Arc<Server>, view: &Arc<View>, a: Value) -> CallResult {
+    let a: Save = args(a)?;
+    let text = std::mem::take(&mut *view.draft.lock());
+    let (tx, rx) = oneshot::channel();
+    let request = ask(server, view, PluginAskWhat::Save, |e| {
+        e.name = file_name(&a.name)
+    });
+    view.answers.lock().insert(request, tx);
+    let chosen = tokio::time::timeout(ANSWER_WAIT, rx).await;
+    view.answers.lock().remove(&request);
+    let Ok(Ok(Some(path))) = chosen else {
+        return Ok(json!({ "saved": false }));
+    };
+    let path = std::path::PathBuf::from(path);
+    let written = crate::compute::blocking(move || {
+        sk_core::update::write_atomic(&path, &text).map_err(|e| {
+            tr!(
+                "写不了 {path}：{reason}",
+                path = path.display().to_string(),
+                reason = crate::util::os_message(&e)
+            )
+        })
+    })
+    .await?;
+    if let Err(why) = written {
+        // for the user, with the path; the page hears only that it failed
+        ask(server, view, PluginAskWhat::Toast, |e| e.name = why);
+        return error("FAILED", "the file could not be written");
+    }
+    Ok(json!({ "saved": true }))
+}
+
+// ------------------------------------------------------------------ requests
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Fetch {
+    endpoint: String,
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    method: String,
+    #[serde(default)]
+    headers: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    body: String,
+}
+
+async fn fetch(
+    server: &Arc<Server>,
+    view: &Arc<View>,
+    p: &Installed,
+    id: u64,
+    a: Value,
+) -> CallResult {
+    let a: Fetch = args(a)?;
+    let post = match a.method.to_ascii_uppercase().as_str() {
+        "" | "GET" => false,
+        "POST" => true,
+        _ => return error("BAD_REQUEST", "the method is GET or POST"),
+    };
+    let known = p
+        .manifest
+        .as_ref()
+        .is_some_and(|m| m.endpoint(&a.endpoint).is_some());
+    if !known {
+        return error(
+            "BAD_REQUEST",
+            format!("the manifest has no endpoint {:?}", a.endpoint),
+        );
+    }
+    let Some((address, reach)) = p.address(&a.endpoint) else {
+        return error(
+            "NOT_CONFIGURED",
+            "the user has not entered this address yet",
+        );
+    };
+    let Ok(_slot) = view.requests.clone().try_acquire_owned() else {
+        return error("BUSY", format!("at most {REQUESTS} requests at once"));
+    };
+    // the keys of this address, and of this one only
+    let mut keys = Vec::new();
+    for s in p
+        .manifest
+        .iter()
+        .flat_map(|m| &m.secrets)
+        .filter(|s| s.endpoint == a.endpoint)
+    {
+        if p.secret(&s.id) != KeyState::Ready {
+            continue;
+        }
+        let (plugin, secret, s2) = (view.plugin.clone(), s.id.clone(), server.clone());
+        let value =
+            crate::compute::blocking(move || s2.plugins.vault.get(&plugin, &secret)).await?;
+        let Some(value) = value else { continue };
+        let whole = s.format.replacen("{}", &value, 1);
+        if let (Ok(n), Ok(v)) = (s.header.parse(), whole.parse()) {
+            keys.push((n, v, value));
+        }
+    }
+    let headers = net::headers_of(
+        a.headers.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+        &keys,
+    )?;
+    let own = own_ports(server);
+    let agent = format!(
+        "SpaceKnife/{} (plugin {})",
+        server.plugins.host.version, view.plugin
+    );
+    let host = address.authority();
+    let line = NetLine::start(&host, a.path.split('?').next().unwrap_or(""), post);
+    let counts = parking_lot::Mutex::new(Counts::default());
+    // written also when this future is dropped: the page cancelled it, or it had to go
+    let mut entry = Entry {
+        server,
+        view,
+        counts: &counts,
+        line: Some(line),
+        error: "cancelled".into(),
+    };
+    let request = net::Request {
+        target: Target { address, reach },
+        path: a.path,
+        post,
+        headers,
+        keys,
+        body: a.body.into_bytes(),
+    };
+    let (tx, mut rx) = mpsc::channel(4);
+    // (`rx` goes with this one: when the page is gone, the request ends)
+    let hand_on = async move {
+        while let Some(part) = rx.recv().await {
+            let part = match part {
+                Part::Head { status, headers } => json!({ "status": status, "headers": headers }),
+                Part::Text(t) => json!({ "text": t }),
+            };
+            if !view.send_wait(&json!({ "id": id, "part": part })).await {
+                break;
+            }
+        }
+    };
+    let (done, ()) = tokio::join!(net::send(request, &own, &agent, &counts, tx), hand_on);
+    entry.error = done
+        .as_ref()
+        .err()
+        .map_or_else(String::new, |e| e.message.clone());
+    drop(entry);
+    done?;
+    Ok(Value::Null)
+}
+
+impl From<net::NetError> for CallError {
+    fn from(e: net::NetError) -> CallError {
+        CallError {
+            code: e.code,
+            message: e.message,
+        }
+    }
+}
+
+/// Puts a request into the plugin's list when it is over, however that came.
+struct Entry<'a> {
+    server: &'a Arc<Server>,
+    view: &'a View,
+    counts: &'a parking_lot::Mutex<Counts>,
+    line: Option<NetLine>,
+    error: String,
+}
+
+impl Drop for Entry<'_> {
+    fn drop(&mut self) {
+        if let Some(line) = self.line.take() {
+            let counts = self.counts.lock().clone();
+            self.server
+                .plugin_host
+                .sent(&self.view.plugin, line.end(counts, &self.error));
+        }
+    }
+}
+
+/// The ports this program listens on: the backend's and the MCP server's.
+pub fn own_ports(server: &Server) -> net::OwnPorts {
+    let mcp = server.settings.get_int("advanced.mcp_port");
+    [i64::from(server.port()), mcp]
+        .into_iter()
+        .filter_map(|p| u16::try_from(p).ok())
+        .collect()
+}
+
+/// Whether an address written as numbers is one no request goes to, whatever the user says.
+pub fn hopeless(a: &sk_core::plugins::address::Address) -> bool {
+    a.ip().is_some_and(|ip| reach_of(ip).is_none())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_users_folder_is_hidden_where_it_is_whole() {
+        let home = if cfg!(windows) {
+            r"C:\Users\lenny"
+        } else {
+            "/home/lenny"
+        };
+        let h = Home(Some(home.to_owned()));
+        let sep = std::path::MAIN_SEPARATOR;
+        let mut v = json!({
+            "path": home, "name": "lenny",
+            "list": [format!("{home}{sep}a.txt"), format!("{home}2{sep}a"), "lenny", format!("“{home}” is large")],
+            format!("{home}{sep}k"): 1,
+        });
+        h.hide(&mut v);
+        assert_eq!(v["path"], "~");
+        assert_eq!(v["name"], "~");
+        assert_eq!(
+            v["list"],
+            json!([
+                format!("~{sep}a.txt"),
+                format!("{home}2{sep}a"),
+                "lenny",
+                "“~” is large"
+            ])
+        );
+        assert_eq!(v[format!("~{sep}k")], 1);
+        let mut a = json!({ "path": "~/a", "paths": ["~", "~x", "b~"] });
+        h.expand(&mut a);
+        assert_eq!(
+            a,
+            json!({ "path": format!("{home}/a"), "paths": [home, "~x", "b~"] })
+        );
+        let mut same = json!([home]);
+        Home(None).hide(&mut same);
+        assert_eq!(same, json!([home]));
+    }
+
+    #[test]
+    fn names_for_files() {
+        for (name, want) in [
+            ("list.csv", "list.csv"),
+            ("run.bat", "run.bat.txt"),
+            ("a/../b.md", "a_.._b.md"),
+            ("", "untitled.txt"),
+            (".md", "md.txt"),
+            ("x\u{0}y.txt", "x_y.txt"),
+            ("page.html", "page.html.txt"),
+        ] {
+            assert_eq!(file_name(name), want, "{name:?}");
+        }
+    }
+}

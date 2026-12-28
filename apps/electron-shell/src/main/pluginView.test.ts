@@ -1,0 +1,28 @@
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("electron", () => ({ app: {}, session: {}, WebContentsView: class {} }));
+
+import { Budget, httpOf, mayRequest, placeOf, resolverRules } from "./pluginView";
+
+describe("a plugin's view", () => {
+  it("asks for its own files only", () => {
+    const base = "skplugin://lenny.page.localhost/";
+    for (const ok of [`${base}web/index.html`, `${base}_sk/v1.js`, "data:image/png;base64,AA", "blob:null/1"]) expect(mayRequest(ok, base)).toBe(true);
+    for (const no of ["skplugin://lenny.other.localhost/a", "skplugin://lenny.page.localhost.evil.test/", "http://127.0.0.1:1/", "https://example.com/", "app://spaceknife/index.html", "file:///etc/passwd", "ws://127.0.0.1:1/v1"]) {
+      expect(mayRequest(no, base), no).toBe(false);
+    }
+  });
+
+  it("is stopped above 16 MB in a second", () => {
+    const b = new Budget();
+    expect(b.over(16 << 20, 1000)).toBe(false);
+    expect(b.over(16 << 20, 2000)).toBe(false);
+    expect(b.over(1, 2999)).toBe(true);
+  });
+
+  it("resolves no names", () => {
+    expect(resolverRules(false)).toBe("MAP * ~NOTFOUND , EXCLUDE 127.0.0.1");
+    expect(httpOf("ws://127.0.0.1:4711/v1")).toBe("http://127.0.0.1:4711");
+    expect(placeOf({ x: 1.4, y: 2.5, width: 0, height: 10.2 })).toEqual({ x: 1, y: 3, width: 1, height: 10 });
+  });
+});

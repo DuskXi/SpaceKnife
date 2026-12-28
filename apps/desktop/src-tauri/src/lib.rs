@@ -15,7 +15,10 @@ pub mod files;
 pub mod install;
 pub mod links;
 pub mod navigation;
+pub mod plugin_view;
 pub mod portable;
+#[cfg(feature = "probe")]
+pub mod probe;
 pub mod startup_check;
 pub mod terminal;
 pub mod text;
@@ -92,6 +95,12 @@ pub fn run() {
             commands::dialog_open_folders,
             commands::dialog_open_file,
             commands::dialog_save_file,
+            plugin_view::plugin_open,
+            plugin_view::plugin_close,
+            plugin_view::plugin_place,
+            plugin_view::plugin_focus,
+            #[cfg(feature = "probe")]
+            probe::probe_pong,
         ])
         .setup(|app| {
             console::set_app(app.handle());
@@ -102,6 +111,8 @@ pub fn run() {
             #[cfg(windows)]
             window::keep_event_target();
             backend::start(app.handle());
+            #[cfg(feature = "probe")]
+            probe::start(app.handle());
             Ok(())
         })
         .build(tauri::generate_context!());
@@ -111,6 +122,12 @@ pub fn run() {
     };
     app.run(|app, event| {
         if let tauri::RunEvent::Exit = event {
+            // a web view or a driver that keeps the process from ending does not keep it for ever
+            std::thread::spawn(|| {
+                std::thread::sleep(Duration::from_secs(10));
+                std::process::exit(0);
+            });
+            plugin_view::close_all();
             // sessions closed, scans stopped, the snapshot cache written
             backend::stop(app, Duration::from_secs(5));
         }

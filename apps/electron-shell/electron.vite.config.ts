@@ -13,6 +13,12 @@ export default defineConfig({
     build: { rollupOptions: { input: { index: resolve(here, "src/main/index.ts") } } },
   },
   preload: {
-    build: { rollupOptions: { input: { index: resolve(here, "src/preload/index.ts") } } },
+    build: {
+      rollupOptions: {
+        input: { index: resolve(here, "src/preload/index.ts"), plugin: resolve(here, "src/preload/plugin.ts") },
+        // a plugin's page is in a sandboxed process, whose preload has to be CommonJS
+        output: { format: "cjs", entryFileNames: "[name].cjs" },
+      },
+    },
   },
 });

@@ -1,0 +1,369 @@
+//! The view a plugin runs in (docs/plugins.md, section 2.1): a web view of its own over the right
+//! column of the window, made with wry itself, so that nothing of Tauri's is in it (no scripts, no
+//! IPC, no key). It loads what the backend answers with (`sk_core::plugins::page`), reaches no
+//! network, goes nowhere else, and gets no permission.
+//!
+//! This decides nothing about what a plugin may do: it carries texts between the page and the
+//! backend's plugin host (`sk_server::plugins`), places the view, and ends its web process. One
+//! view at a time. Everything here that touches a view runs on the main thread.
+
+use std::cell::RefCell;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use serde::Deserialize;
+use sk_core::plugins::page::{Addresses, BRIDGE, SCHEME};
+use sk_server::app::Server;
+use sk_server::plugins::{End, View as Plugin};
+use tauri::{AppHandle, Manager, WebviewWindow};
+use wry::dpi::{LogicalPosition, LogicalSize};
+
+/// What a page may post in a second before its web process is ended: messages queue on the main
+/// thread, and a page that posts faster than they are taken holds up the whole window.
+const BYTES_PER_SECOND: usize = 16 << 20;
+/// What a plugin's web process may take, and how often that is looked at.
+const MEMORY: u64 = 1 << 30;
+const LOOK_EVERY: Duration = Duration::from_secs(2);
+/// Messages taken from the page and not yet looked at by the backend.
+const WAITING: usize = 256;
+
+/// The place of a view in the window, in CSS pixels.
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct Place {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+impl Place {
+    fn rect(self) -> wry::Rect {
+        wry::Rect {
+            position: LogicalPosition::new(self.x, self.y).into(),
+            size: LogicalSize::new(self.width.max(1.0), self.height.max(1.0)).into(),
+        }
+    }
+}
+
+struct Shown {
+    id: String,
+    view: wry::WebView,
+    // after the view: it has to outlive it
+    _context: wry::WebContext,
+    #[cfg(target_os = "linux")]
+    pid: Option<i32>,
+}
+
+thread_local! {
+    static SHOWN: RefCell<Option<Shown>> = const { RefCell::new(None) };
+}
+
+/// Why this system can't show plugins the way they have to be; None when it can.
+pub fn unsupported() -> Option<sk_core::plugins::NoCode> {
+    (!platform::can_isolate()).then_some(sk_core::plugins::NoCode::NotHere)
+}
+
+/// Runs `f` on the main thread and waits for what it returns.
+async fn on_main<T: Send + 'static>(
+    app: &AppHandle,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.run_on_main_thread(move || drop(tx.send(f())))
+        .map_err(|e| e.to_string())?;
+    rx.await.map_err(|e| e.to_string())
+}
+
+// ------------------------------------------------------------------ commands (main window only)
+
+/// Opens a plugin's view in `place`; its id. Refused with a text for the user.
+#[tauri::command]
+pub async fn plugin_open(
+    app: AppHandle,
+    window: WebviewWindow,
+    id: String,
+    place: Place,
+    background: String,
+) -> Result<String, String> {
+    let server = app
+        .state::<crate::backend::Backend>()
+        .server()
+        .ok_or("the backend is not running")?;
+    let s = server.clone();
+    let opened = tauri::async_runtime::spawn_blocking(move || {
+        s.plugin_host.open(&s, &id, Addresses::tauri())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.message)?;
+    let (plugin, mut inbox) = (opened.view, opened.inbox);
+    let view = plugin.id.clone();
+    let (s, p) = (server.clone(), plugin.clone());
+    let made = on_main(&app, move || {
+        SHOWN.with(|v| close(v.borrow_mut().take()));
+        make(&window, &s, &p, place, &background).map_err(|e| e.to_string())
+    })
+    .await
+    .and_then(|r| r);
+    if let Err(e) = made {
+        tracing::error!("plugin {}: its view could not be made: {e}", plugin.plugin);
+        server.plugin_host.end(&server, &view, End::Failed);
+        return Err(e);
+    }
+    // what the backend has for the page; when it closes the inbox, the view goes
+    let (a, id) = (app.clone(), view.clone());
+    tauri::async_runtime::spawn(async move {
+        while let Some(text) = inbox.recv().await {
+            let id = id.clone();
+            let _ = a.run_on_main_thread(move || {
+                with(&id, |v| {
+                    // a JSON text as a string literal of the script
+                    let quoted = serde_json::Value::from(text).to_string();
+                    let _ = v
+                        .view
+                        .evaluate_script(&format!("window.__skReceive?.({quoted})"));
+                });
+            });
+        }
+        let _ = a.run_on_main_thread(move || {
+            SHOWN.with(|v| {
+                let mut v = v.borrow_mut();
+                if v.as_ref().is_some_and(|v| v.id == id) {
+                    close(v.take());
+                }
+            });
+        });
+    });
+    watch_memory(app, server, view.clone());
+    Ok(view)
+}
+
+/// Closes a view; `hung`: the user stopped it because it did not answer.
+#[tauri::command]
+pub async fn plugin_close(app: AppHandle, view: String, hung: bool) {
+    if let Some(server) = app.state::<crate::backend::Backend>().server() {
+        let how = if hung { End::Hung } else { End::Closed };
+        server.plugin_host.end(&server, &view, how);
+    }
+}
+
+/// Moves the open view, and shows or hides it.
+#[tauri::command]
+pub fn plugin_place(place: Place, visible: bool) {
+    SHOWN.with(|v| {
+        if let Some(v) = v.borrow().as_ref() {
+            platform::place(&v.view, place);
+            let _ = v.view.set_visible(visible);
+        }
+    });
+}
+
+/// Gives the keyboard to the plugin's view, or back to the window's page.
+#[tauri::command]
+pub fn plugin_focus(window: WebviewWindow, plugin: bool) {
+    if plugin {
+        SHOWN.with(|v| {
+            if let Some(v) = v.borrow().as_ref() {
+                let _ = v.view.focus();
+            }
+        });
+    } else {
+        let _ = window.with_webview(platform::focus_main);
+    }
+}
+
+/// A click into the open view (tests, probe.rs).
+#[cfg(feature = "probe")]
+pub fn click() {
+    SHOWN.with(|v| {
+        if let Some(v) = v.borrow().as_ref() {
+            platform::click(v);
+        }
+    });
+}
+
+/// The app is about to end: no view may outlive its window.
+pub fn close_all() {
+    SHOWN.with(|v| close(v.borrow_mut().take()));
+}
+
+// ------------------------------------------------------------------ the view
+
+fn with(id: &str, f: impl FnOnce(&Shown)) {
+    SHOWN.with(|v| {
+        if let Some(v) = v.borrow().as_ref().filter(|v| v.id == id) {
+            f(v);
+        }
+    });
+}
+
+/// Ends its web process first: dropping the view alone leaves one in an endless loop running
+/// (WebKitGTK).
+fn close(shown: Option<Shown>) {
+    if let Some(v) = shown {
+        platform::end_process(&v);
+        drop(v);
+    }
+}
+
+/// From any thread, also from inside one of the view's own callbacks: the backend is told, closes
+/// the inbox, and the view goes on the main thread afterwards.
+fn ended(server: &Arc<Server>, view: &str, how: End) {
+    let (server, view) = (server.clone(), view.to_owned());
+    server
+        .rt
+        .clone()
+        .spawn(async move { server.plugin_host.end(&server, &view, how) });
+}
+
+fn make(
+    window: &WebviewWindow,
+    server: &Arc<Server>,
+    plugin: &Arc<Plugin>,
+    place: Place,
+    background: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut context = wry::WebContext::new(Some(
+        crate::window::ui_dir(window.app_handle()).join("plugins"),
+    ));
+    let name = plugin.plugin.clone();
+    let deny = move |what: &str| tracing::info!("plugin {name}: {what} refused");
+
+    // what the page posts: counted here, looked at on another thread
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(WAITING);
+    let (s, id) = (server.clone(), plugin.id.clone());
+    server.rt.spawn(async move {
+        while let Some(text) = rx.recv().await {
+            s.plugin_host.receive(&s, &id, &text);
+        }
+    });
+    let (s, id) = (server.clone(), plugin.id.clone());
+    let flooded = AtomicBool::new(false);
+    let second = RefCell::new((Instant::now(), 0usize));
+    let ipc = move |request: http::Request<String>| {
+        if flooded.load(Ordering::Relaxed) {
+            return;
+        }
+        let text = request.into_body();
+        let bytes = {
+            let mut w = second.borrow_mut();
+            if w.0.elapsed() >= Duration::from_secs(1) {
+                *w = (Instant::now(), 0);
+            }
+            w.1 += text.len();
+            w.1
+        };
+        if bytes > BYTES_PER_SECOND {
+            flooded.store(true, Ordering::Relaxed);
+            // now, in this callback: taking the view apart waits behind the messages that are
+            // already here
+            with(&id, platform::end_process);
+            ended(&s, &id, End::Flood);
+            return;
+        }
+        let _ = tx.try_send(text);
+    };
+
+    let (page, other) = (plugin.page.clone(), plugin.page.clone());
+    let own = Addresses::Scheme.base(&plugin.plugin);
+    let (d1, d2, d3, d4) = (deny.clone(), deny.clone(), deny.clone(), deny);
+    let builder = wry::WebViewBuilder::new_with_web_context(&mut context)
+        .with_custom_protocol(SCHEME.into(), move |_, request| {
+            let a = page.answer(request.method().as_str(), request.uri().path());
+            let mut r = http::Response::builder().status(a.status);
+            for (k, v) in a.headers {
+                r = r.header(k, v);
+            }
+            r.body(a.body.to_vec().into()).unwrap_or_default()
+        })
+        .with_ipc_handler(ipc)
+        .with_navigation_handler(move |url| {
+            let ok = other.owns(&url) || url.starts_with(&own);
+            if !ok {
+                d1("going somewhere else");
+            }
+            ok
+        })
+        .with_new_window_req_handler(move |_, _| {
+            d2("a window");
+            wry::NewWindowResponse::Deny
+        })
+        .with_download_started_handler(move |_, _| {
+            d3("a download");
+            false
+        })
+        .with_permission_handler(move |kind| {
+            d4(&format!("a permission ({kind:?})"));
+            wry::PermissionResponse::Deny
+        })
+        // files dropped on it would hand it their contents
+        .with_drag_drop_handler(|_| true)
+        .with_initialization_script_for_main_only(BRIDGE, false)
+        .with_incognito(true)
+        .with_devtools(false)
+        .with_hotkeys_zoom(false)
+        .with_focused(false)
+        .with_clipboard(false)
+        .with_bounds(place.rect());
+    let builder = match crate::window::parse_hex(background) {
+        Some(c) => builder.with_background_color((c.0, c.1, c.2, 255)),
+        None => builder,
+    };
+    let view = platform::build(window, builder, server, &plugin.id)?;
+    let url = plugin.page.url();
+    SHOWN.with(|v| {
+        *v.borrow_mut() = Some(Shown {
+            id: plugin.id.clone(),
+            view,
+            _context: context,
+            #[cfg(target_os = "linux")]
+            pid: None,
+        });
+    });
+    platform::load(server, &plugin.id, url)
+}
+
+/// Looks at the memory of the view's web process now and then, and ends it above [`MEMORY`].
+fn watch_memory(app: AppHandle, server: Arc<Server>, view: String) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(LOOK_EVERY).await;
+            let id = view.clone();
+            let taken = on_main(&app, move || {
+                let mut found = None;
+                with(&id, |v| found = Some(platform::memory(v)));
+                found
+            });
+            match taken.await {
+                Ok(Some(bytes)) if bytes > MEMORY => {
+                    tracing::warn!("a plugin's web process takes {} MB", bytes >> 20);
+                    let id = view.clone();
+                    let _ = on_main(&app, move || with(&id, platform::end_process)).await;
+                    ended(&server, &view, End::Memory);
+                    return;
+                }
+                Ok(Some(_)) => {}
+                _ => return,
+            }
+        }
+    });
+}
+
+/// `load` once everything that keeps the page in is in place.
+#[cfg(not(target_os = "macos"))]
+fn load_now(id: &str, url: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let mut r = Ok(());
+    with(id, |v| r = v.view.load_url(url));
+    r.map_err(Into::into)
+}
+
+#[cfg(windows)]
+#[path = "plugin_view_windows.rs"]
+mod platform;
+#[cfg(target_os = "linux")]
+#[path = "plugin_view_linux.rs"]
+mod platform;
+#[cfg(target_os = "macos")]
+#[path = "plugin_view_macos.rs"]
+mod platform;

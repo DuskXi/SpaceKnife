@@ -18,6 +18,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
+use sk_core::plugins::manifest::Permission;
 use sk_protocol::envelope::RequestId;
 use sk_protocol::filter::FilterSyntax;
 use sk_protocol::session::{ClientInfo, ClientKind};
@@ -61,6 +62,29 @@ pub struct ToolSpec {
     pub read_only: bool,
 }
 
+/// The name of a plugin's sessions starts with this, its id follows.
+const PLUGIN_CLIENT: &str = "plugin:";
+
+/// The plugin a session of this process belongs to, if any.
+pub fn plugin_of(session: &Session) -> Option<&str> {
+    let client = session.client().filter(|_| session.is_internal())?;
+    client.name.strip_prefix(PLUGIN_CLIENT)
+}
+
+/// What a plugin needs to use a tool (docs/plugins.md, section 6); None: plugins can't use it. A new
+/// tool is none of theirs until it is in this list.
+pub fn permission_of(tool: &str) -> Option<Permission> {
+    Some(match tool {
+        "list_scans" | "scan_status" | "describe" | "list_children" | "find"
+        | "cleanup_candidates" | "compare_folders" => Permission::ScanRead,
+        // closes only what the caller opened
+        "list_drives" | "scan" | "close_scan" => Permission::ScanStart,
+        "list_snapshots" | "open_snapshot" => Permission::SnapshotsRead,
+        "stage_for_deletion" | "deletion_basket" => Permission::BasketStage,
+        _ => return None,
+    })
+}
+
 /// The tools, for one caller: what it opened is its own to close.
 #[derive(Clone)]
 pub struct Toolbox {
@@ -96,6 +120,11 @@ impl Toolbox {
                 ids: AtomicU64::new(1),
             }),
         }
+    }
+
+    /// The tools for a plugin: the app's, and what it puts into the Delete basket is marked as its.
+    pub fn for_plugin(server: Arc<Server>, plugin: &str) -> Toolbox {
+        Toolbox::new(server, Mode::App, &format!("{PLUGIN_CLIENT}{plugin}"))
     }
 
     pub fn mode(&self) -> Mode {

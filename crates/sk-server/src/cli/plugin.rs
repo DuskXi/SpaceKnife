@@ -101,6 +101,7 @@ pub fn use_packs() {
     let on = sk_core::settings::SettingsStore::new(None).get_bool("plugins.enabled");
     if on {
         let host = Host::new(env!("CARGO_PKG_VERSION"));
-        Plugins::new(plugins::Dirs::user(), host, Err(NoCode::NoWindow)).load(true);
+        let vault = plugins::vault::Vault::of_this_copy(false);
+        Plugins::new(plugins::Dirs::user(), host, Err(NoCode::NoWindow), vault).load(true);
     }
 }

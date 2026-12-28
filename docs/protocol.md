@@ -138,6 +138,7 @@ token 是这次启动生成的，放在打印出的链接的片段里（`#token=
 | `plugin.list` | 装着的插件（[plugins.md](plugins.md)）：名字、版本、来源、能不能用和原因、变过的文件、权限、按权限生成的说明；总开关；这里不能运行带代码的插件时的原因 |
 | `plugin.inspect` / `plugin.install` | 查看一个插件（`path`：文件夹或 `.skplugin`；`id`：装着的、文件变过的那个），不安装；安装看过的那一份（`preview_id`），带上用户同意的权限，并启用。能装的就是看过的那些字节 |
 | `plugin.enable` / `plugin.permission` / `plugin.hide_home` / `plugin.uninstall` | 开关一个插件（打开前重新核对文件）、它的一个权限、路径里的用户文件夹换不换成 `~`；卸载（`keep_data` 留着它存的数据）。都返回新的 `plugin.list`。`plugin.*` 一律不给 MCP 自己的内部会话 |
+| `plugin.show` / `plugin.log` | 请主窗口打开一个插件的面板；它的页面最近打印的话（200 行） |
 | `palette.commands` | 全部命令及默认快捷键（设置 › 快捷键页） |
 | `palette.query` | 命令面板（W4）的主列表：直达项（输入是路径 → 是否在扫描内、大小、Tab 补全；输入含过滤语法 → 着色 token 与错误，按设置 `general.filter_syntax` 的语法读）、最近（路径跳转按扫描目标、过滤全局共用，带当前大小）、命令（ID、名称、命中区间、状态或禁用原因、快捷键、图标）。空输入时命令为固定 9 条；输入后对名称、全拼、首字母和英文别名做模糊匹配并排序。`paths` 为真时由前端再请求 `palette.paths` |
 | `palette.check` | 一条命令在当前位置的状态（与 `palette.query` 里的命令同一判断：是否可用、状态或禁用原因）。快捷键按它决定执行，还是提示不能执行的原因 |
@@ -162,6 +163,7 @@ token 是这次启动生成的，放在打印出的链接的片段里（`#token=
 | `view.frame` | 不由请求触发的新帧（扫描进行中最多每秒 4 次，扫描结束时一次，设置改变几何参数时一次），随后到达对应的二进制帧 |
 | `settings.changed` | 任何一端修改设置、或设置文件被外部编辑后，推送给所有会话的完整设置文档 |
 | `plugins.changed` | `{enabled}`：装着的插件、它们的开关或总开关变了（也包括别的进程改的），推送给所有会话；内容用 `plugin.list` 取 |
+| `plugin.view` | `{view, plugin, news, detail}`：打开着的插件视图起来了（`ready`）、不答应了又答应了（`silent` / `answers`）、在里面按了窗口的键（`key`：`palette` / `leave`）、结束了（`ended`：`closed` / `crashed` / `memory` / `flood` / `hung` / `failed`）；`show` 是请窗口打开它的面板 |
 | `update.changed` | `{status}`：检查开始与结束、下载进度（最多每秒 4 次）、卡片关闭、跳过或恢复一个系列、相关设置或界面语言改变时，推送给所有声明了 `updates.v1` 的会话 |
 
 ### 更新检查（`updates.v1`）

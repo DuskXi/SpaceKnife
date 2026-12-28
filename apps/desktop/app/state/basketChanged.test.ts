@@ -59,7 +59,7 @@ const item = (id: string, rev: number, name: string): BasketItem => ({
   status: "ready",
   note: "",
   tag: null,
-  rev,
+  rev, plugin: "", plugin_name: "",
 });
 const basket = (...items: BasketItem[]): BasketState => ({ items, volumes: [], freeable: items.reduce((n, i) => n + i.alloc, 0) });
 

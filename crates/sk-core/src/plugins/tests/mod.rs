@@ -16,7 +16,15 @@ fn plugins(tmp: &Path, version: &str) -> Plugins {
         registry: tmp.join("config").join("plugins.json"),
         data: tmp.join("data"),
     };
-    let p = Plugins::new(dirs, Host::new(version), Ok(()));
+    let p = Plugins::new(
+        dirs,
+        Host::new(version),
+        Ok(()),
+        Vault::new(
+            vault::Kept::File,
+            tmp.join("config").join("plugin-secrets.json"),
+        ),
+    );
     p.load(true);
     p
 }
@@ -479,7 +487,12 @@ fn official_ids_and_programs_without_a_window() {
             .is_empty()
     );
 
-    let headless = Plugins::new(b.p.dirs.clone(), b.p.host.clone(), Err(NoCode::NoWindow));
+    let headless = Plugins::new(
+        b.p.dirs.clone(),
+        b.p.host.clone(),
+        Err(NoCode::NoWindow),
+        Vault::new(vault::Kept::Memory, PathBuf::new()),
+    );
     let look = headless.inspect(files, Source::File).unwrap();
     assert_eq!(
         headless.install(&look.id, &yes(&[])).unwrap_err().code,
@@ -493,9 +506,14 @@ fn the_dialog_says_what_is_allowed() {
     let b = bench();
     let look = b.look(&page_files(PAGE)).unwrap();
     let say = |allowed: &[Permission]| {
-        explain::notices(&look.manifest, &look.content, &look.source, |p| {
-            allowed.contains(&p)
-        })
+        let fixed = explain::fixed_addresses(&look.manifest);
+        explain::notices(
+            &look.manifest,
+            &look.content,
+            &look.source,
+            |p| allowed.contains(&p),
+            fixed,
+        )
     };
     let all = |n: &[Notice]| {
         n.iter()
@@ -535,4 +553,91 @@ fn two_managers_at_once() {
     assert!(!b.p.get("lenny.pack").unwrap().record.enabled);
     other.enable("lenny.pack", true).unwrap();
     assert!(b.p.stale() || b.p.get("lenny.pack").unwrap().record.enabled);
+}
+
+const ASKS: &str = "manifest = 1\nid = \"lenny.page\"\nversion = \"1.0.0\"\nname = \"页面\"\n[requires]\napi = 1\n[page]\nentry = \"index.html\"\n[[permissions]]\nuse = \"net\"\nwhy = \"发\"\n[[endpoints]]\nid = \"model\"\ntitle = \"模型\"\n[[endpoints]]\nid = \"fixed\"\ntitle = \"更新\"\nurl = \"https://api.example.com/v1\"\n[[secrets]]\nid = \"key\"\ntitle = \"密钥\"\nendpoint = \"model\"\nheader = \"Authorization\"\nformat = \"Bearer {}\"\n[[settings]]\nkey = \"n\"\ntype = \"number\"\ntitle = \"个数\"\ndefault = 3\nmin = 1\nmax = 9\n";
+
+/// Addresses, keys and settings the user fills in: only what the manifest asks for, the key only
+/// for the address it was typed for.
+#[test]
+fn what_the_user_fills_in() {
+    let b = bench();
+    let id = b.add(&page_files(ASKS), &yes(&["net"]));
+    let a = |u: &str| Address::parse(u).unwrap();
+    let state = || b.p.get(&id).unwrap().secret("key");
+    assert!(
+        b.p.set_secret(&id, "key", Some("sk-1")).is_err(),
+        "the address first"
+    );
+    assert!(
+        b.p.set_endpoint(&id, "fixed", Some((&a("https://evil.test"), Reach::Public)))
+            .is_err()
+    );
+    assert!(
+        b.p.set_endpoint(&id, "none", Some((&a("https://evil.test"), Reach::Public)))
+            .is_err()
+    );
+    b.p.set_endpoint(
+        &id,
+        "model",
+        Some((&a("https://one.test/v1/"), Reach::Public)),
+    )
+    .unwrap();
+    assert_eq!(state(), KeyState::None);
+    b.p.set_secret(&id, "key", Some(" sk-1 ")).unwrap();
+    assert_eq!(
+        (state(), b.p.vault.get(&id, "key").as_deref()),
+        (KeyState::Ready, Some("sk-1"))
+    );
+    for bad in ["a\nHost: b", "é", &"x".repeat(3000)] {
+        assert!(b.p.set_secret(&id, "key", Some(bad)).is_err());
+    }
+    // nothing of the key in the record
+    assert!(
+        !std::fs::read_to_string(&b.p.dirs.registry)
+            .unwrap()
+            .contains("sk-1")
+    );
+
+    b.p.set_endpoint(&id, "model", Some((&a("https://two.test"), Reach::Public)))
+        .unwrap();
+    assert_eq!(state(), KeyState::OtherAddress);
+    b.p.confirm_secret(&id, "key").unwrap();
+    assert_eq!(state(), KeyState::Ready);
+
+    let value = || b.p.get(&id).unwrap().settings()["n"].clone();
+    assert_eq!(value(), 3.0);
+    b.p.set_setting(&id, "n", &5.into()).unwrap();
+    assert_eq!(value(), 5);
+    for bad in [
+        serde_json::json!(10),
+        serde_json::json!("5"),
+        serde_json::Value::Null,
+    ] {
+        assert!(b.p.set_setting(&id, "n", &bad).is_err());
+    }
+
+    // a new version of the same plugin: what it still asks for goes on, the rest is forgotten
+    let next = ASKS.replace("1.0.0", "1.1.0").replace("max = 9", "max = 4");
+    let keep = Consent {
+        keep_data: true,
+        ..yes(&["net"])
+    };
+    b.add(&page_files(&next), &keep);
+    assert_eq!(
+        (state(), value()),
+        (KeyState::Ready, serde_json::json!(3.0))
+    );
+    // another one with the same id: nothing of it
+    b.add(&page_files(ASKS), &yes(&["net"]));
+    assert_eq!((state(), b.p.vault.get(&id, "key")), (KeyState::None, None));
+    b.p.set_endpoint(
+        &id,
+        "model",
+        Some((&a("http://127.0.0.1:1"), Reach::Loopback)),
+    )
+    .unwrap();
+    b.p.set_secret(&id, "key", Some("sk-2")).unwrap();
+    b.p.uninstall(&id, true).unwrap();
+    assert_eq!(b.p.vault.get(&id, "key"), None);
 }

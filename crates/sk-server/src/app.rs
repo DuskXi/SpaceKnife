@@ -62,6 +62,11 @@ pub struct ServeOptions {
     /// why plugins with code can't run in this frontend (docs/plugins.md, section 10); None: its
     /// shell gives them views of their own
     pub no_plugin_code: Option<sk_core::plugins::NoCode>,
+    /// the shell is another process and talks to the plugin views over HTTP
+    /// ([`crate::plugins::http`])
+    pub plugin_http: bool,
+    /// started with `--no-plugins`: no plugin works in this run, whatever the settings say
+    pub no_plugins: bool,
 }
 
 impl Default for ServeOptions {
@@ -77,6 +82,8 @@ impl Default for ServeOptions {
             static_dir: None,
             tls: None,
             no_plugin_code: Some(sk_core::plugins::NoCode::NoWindow),
+            plugin_http: false,
+            no_plugins: false,
         }
     }
 }
@@ -180,6 +187,10 @@ pub struct Config {
     pub on_socket: Option<crate::http::SocketHook>,
     /// [`ServeOptions::no_plugin_code`]
     pub no_plugin_code: Option<sk_core::plugins::NoCode>,
+    /// [`ServeOptions::plugin_http`]
+    pub plugin_http: bool,
+    /// [`ServeOptions::no_plugins`]
+    pub no_plugins: bool,
 }
 
 /// Everything the sessions share.
@@ -199,6 +210,9 @@ pub struct Server {
     /// the app's MCP server ([`crate::mcp::http`])
     pub mcp: crate::mcp::http::McpHttp,
     pub plugins: sk_core::plugins::Plugins,
+    /// the open views of plugins
+    pub plugin_host: crate::plugins::PluginHost,
+    pub plugin_waiting: crate::plugins::http::Waiting,
     pub server_info: ServerInfo,
     pub schema_hash: String,
     pub started_at: sk_protocol::DateTime,
@@ -395,6 +409,8 @@ pub async fn start_with(opts: ServeOptions, tuning: Tuning) -> anyhow::Result<Se
         io_sampler: tuning.io_sampler,
         on_socket: tuning.on_socket,
         no_plugin_code: opts.no_plugin_code,
+        plugin_http: opts.plugin_http,
+        no_plugins: opts.no_plugins,
     };
     let server = build(config, tuning.routes, tuning.settings_file, tuning.log_bus);
     server.port.store(port, Ordering::SeqCst);
@@ -477,6 +493,8 @@ fn build(
         summaries: VolumeSummaries::new(&config, &settings),
         mcp: crate::mcp::http::McpHttp::default(),
         plugins: crate::handlers::plugins::manager(&config),
+        plugin_host: Default::default(),
+        plugin_waiting: Default::default(),
         server_info: ServerInfo {
             name: "spaceknife-backend".to_owned(),
             version: env!("CARGO_PKG_VERSION").to_owned(),

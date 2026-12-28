@@ -1,0 +1,13 @@
+# 测试用：不断去碰不该碰到的东西的插件（tests/plugins/isolation/run.mjs）。不要装到自己的 SpaceKnife 里。
+manifest = 1
+id = "lenny.probes"
+version = "1.0.0"
+name = "隔离探针"
+author = "SpaceKnife"
+license = "MIT"
+
+[requires]
+api = 1
+
+[page]
+entry = "index.html"

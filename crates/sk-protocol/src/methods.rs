@@ -330,6 +330,24 @@ methods! {
         "Give a plugin paths with the user's folder as ~, or as they are.";
     PLUGIN_UNINSTALL / PluginUninstall = "plugin.uninstall"(PluginUninstallParams) -> PluginList;
         "Remove a plugin, and what it stored unless asked to keep it.";
+    PLUGIN_ENDPOINT / PluginEndpointMethod = "plugin.endpoint"(PluginEndpointParams) -> PluginEndpointResult;
+        "Type the address a plugin sends requests to, or take it away.";
+    PLUGIN_SECRET / PluginSecretMethod = "plugin.secret"(PluginSecretParams) -> PluginList;
+        "Type a key for a plugin, forget it, or let it go to a changed address.";
+    PLUGIN_SETTING / PluginSettingMethod = "plugin.setting"(PluginSettingParams) -> PluginList;
+        "Change one of a plugin's own settings.";
+    PLUGIN_CONTEXT / PluginContextMethod = "plugin.context"(PluginContext) -> EmptyResult;
+        "Where the user is, for the open plugin (which hears of it what it may).";
+    PLUGIN_COMMAND / PluginCommandMethod = "plugin.command"(PluginCommandParams) -> EmptyResult;
+        "Run one of the open plugin's commands.";
+    PLUGIN_ANSWER / PluginAnswer = "plugin.answer"(PluginAnswerParams) -> EmptyResult;
+        "The user's answer to a plugin.ask.";
+    PLUGIN_REQUESTS / PluginRequestsMethod = "plugin.requests"(PluginIdParams) -> PluginRequests;
+        "The last requests sent for a plugin.";
+    PLUGIN_SHOW / PluginShow = "plugin.show"(PluginIdParams) -> EmptyResult;
+        "Ask the app's window to open a plugin's panel.";
+    PLUGIN_LOG / PluginLogMethod = "plugin.log"(PluginIdParams) -> PluginLog;
+        "What a plugin's page printed, the last lines.";
     SETTINGS_EXPORT / SettingsExport = "settings.export"(SettingsFileParams) -> EmptyResult;
         "Write the settings (and edited file classes) to a file.";
     SETTINGS_IMPORT / SettingsImport = "settings.import"(SettingsImportParams) -> SettingsImportResult;
@@ -394,6 +412,10 @@ events! {
         "The file class table changed (every session).";
     EVENT_PLUGINS / PluginsChanged = "plugins.changed"(PluginsEvent);
         "The installed plugins or their switches changed (every session); plugin.list has them.";
+    EVENT_PLUGIN_ASK / PluginAsk = "plugin.ask"(PluginAskEvent);
+        "A plugin's page asks something of the window: show a path, save a file, a notice, a key.";
+    EVENT_PLUGIN_VIEW / PluginView = "plugin.view"(PluginViewEvent);
+        "An open plugin view: it is ready, silent, answers again, ended, or a key of the window's was pressed in it.";
     EVENT_UPDATE / UpdateChanged = "update.changed"(UpdateChangedEvent);
         "Update check result or download progress (sessions with updates.v1).";
 }
@@ -417,10 +439,10 @@ mod tests {
     fn names_are_unique() {
         let names: HashSet<_> = METHODS.iter().map(|m| m.name).collect();
         assert_eq!(names.len(), METHODS.len());
-        assert_eq!(METHODS.len(), 100);
+        assert_eq!(METHODS.len(), 109);
         let events: HashSet<_> = EVENTS.iter().map(|e| e.name).collect();
         assert_eq!(events.len(), EVENTS.len());
-        assert_eq!(EVENTS.len(), 12);
+        assert_eq!(EVENTS.len(), 14);
         assert!(!method(SESSION_HELLO).unwrap().requires_session);
         assert!(method(SCAN_START).unwrap().requires_session);
         assert_eq!(method("visual.list").unwrap().name, VisualList::NAME);

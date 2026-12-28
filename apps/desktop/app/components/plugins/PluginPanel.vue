@@ -1,0 +1,107 @@
+<!-- The panel of the open plugin, at the right of the window: the title bar is the program's (which
+     plugin it is, where it comes from, stop and close), the rest is the place of the plugin's own
+     web view, which the shell lays over it (docs/plugins.md, section 2.1). -->
+<script setup lang="ts">
+import { computed, onMounted, onScopeDispose, ref, watch } from "vue";
+
+import ColumnResizer from "@/components/shell/ColumnResizer.vue";
+import Icon from "@/components/ui/Icon.vue";
+import { covered } from "@/lib/floats";
+import { t } from "@/lib/i18n";
+import { sourceBadge } from "@/lib/plugins";
+import { columnWidth } from "@/lib/scanPage";
+import { closePlugin, hidePlugin, makeView, reopenPlugin } from "@/state/plugins";
+import { useApp } from "@/state/store";
+
+const plugin = useApp((s) => s.plugin);
+const width = useApp((s) => s.inspectorWidth);
+const shown = computed(() => !!plugin.value && !plugin.value.hidden);
+const place = ref<HTMLElement | null>(null);
+
+const hex = (rgb: string): string => {
+  const n = rgb.match(/\d+(\.\d+)?/g)?.slice(0, 3).map((x) => Math.round(Number(x)));
+  return n?.length === 3 ? `#${n.map((x) => x.toString(16).padStart(2, "0")).join("")}` : "#ffffff";
+};
+
+// where the view is and whether it is seen, told to the shell when it changes
+let told = "";
+let queued = false;
+function follow(): void {
+  queued = false;
+  const e = place.value;
+  if (!e || !plugin.value) return;
+  const r = e.getBoundingClientRect();
+  const at = { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) };
+  if (plugin.value.phase === "opening" && !plugin.value.view && shown.value && at.width > 0) {
+    void makeView(at, hex(getComputedStyle(e).backgroundColor)).then(later);
+    return;
+  }
+  if (!plugin.value.view) return;
+  const visible = shown.value && at.width > 0 && at.height > 0 && !covered(r);
+  const now = JSON.stringify([plugin.value.view, at, visible]);
+  if (now === told) return;
+  told = now;
+  // hidden: it stays where it was, a view without a size may stop drawing for good
+  window.sk.plugins?.place(at.width > 0 ? at : { x: 0, y: 0, width: 1, height: 1 }, visible);
+}
+function later(): void {
+  if (queued) return;
+  queued = true;
+  requestAnimationFrame(follow);
+}
+
+const size = new ResizeObserver(later);
+const changes = new MutationObserver(later);
+onMounted(() => {
+  size.observe(document.body);
+  if (place.value) size.observe(place.value);
+  // menus, dialogs and notices come and go, and move, as elements of the page
+  changes.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden"] });
+  window.addEventListener("resize", later);
+  later();
+});
+onScopeDispose(() => {
+  size.disconnect();
+  changes.disconnect();
+  window.removeEventListener("resize", later);
+});
+watch([plugin, shown, width], later, { flush: "post" });
+
+const focusView = () => window.sk.plugins?.focus(true);
+</script>
+
+<template>
+  <div v-if="plugin" v-show="shown" class="plugin-column" :style="columnWidth(width)">
+    <ColumnResizer />
+    <aside class="inspector plugin-panel" :aria-label="t('插件「{name}」', { name: plugin.name })">
+      <div class="inspector-head">
+        <div class="plugin-title">
+          <img v-if="plugin.icon" class="plugin-icon" :src="plugin.icon" alt="" />
+          <Icon v-else class="plugin-icon" name="plugin" :size="16" />
+          <span class="plugin-name">{{ plugin.name }}</span>
+          <span :class="['set-badge', { warn: plugin.source !== 'official' }]">{{ t("插件 · {source}", { source: sourceBadge(plugin.source) }) }}</span>
+        </div>
+        <div class="inspector-tools">
+          <button class="icon-btn small" :aria-label="t('显示详情栏，插件继续运行')" :title="t('显示详情栏，插件继续运行')" @click="hidePlugin(true)">
+            <Icon name="sidebar" />
+          </button>
+          <button class="icon-btn small" :aria-label="t('关闭插件')" :title="t('关闭插件')" @click="closePlugin()">
+            <Icon name="close" />
+          </button>
+        </div>
+      </div>
+      <div v-if="plugin.phase === 'silent'" class="plugin-notice-bar" role="alert">
+        <span>{{ t("它没有响应") }}</span>
+        <button class="ghost small" @click="closePlugin(true)">{{ t("停掉") }}</button>
+      </div>
+      <div v-if="plugin.phase === 'ended'" class="plugin-ended" role="alert">
+        <p>{{ plugin.message }}</p>
+        <button class="ghost small" @click="reopenPlugin()">{{ t("重新打开") }}</button>
+      </div>
+      <!-- the shell's view lies exactly over this; Tab into it hands the keyboard over -->
+      <div v-else ref="place" class="plugin-place" tabindex="0" :aria-label="t('插件的界面')" @focus="focusView">
+        <span v-if="plugin.phase === 'opening'" class="muted small">{{ t("正在打开…") }}</span>
+      </div>
+    </aside>
+  </div>
+</template>

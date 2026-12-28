@@ -99,6 +99,81 @@ pub struct PluginChangedFile {
     pub path: String,
 }
 
+/// An address a plugin sends requests to.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginEndpoint {
+    pub id: String,
+    pub title: String,
+    /// "" while the user has not typed it
+    pub url: String,
+    pub placeholder: String,
+    /// The author fixed it
+    pub fixed: bool,
+    /// `public`, `loopback` (this computer), `lan`; "" without an address
+    pub reach: String,
+}
+
+/// A key a plugin's requests need; its value is never here.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginSecret {
+    pub id: String,
+    pub title: String,
+    /// The address it goes to, and no other
+    pub endpoint: String,
+    pub set: bool,
+    /// It was typed for another address than there is now: not sent until the user says so
+    pub other_address: bool,
+    /// `system` (the system's credential store), `file`, `memory` (until the app ends); "" without
+    pub kept: String,
+}
+
+str_enum! {
+    pub enum PluginSettingKind {
+        Text = "text",
+        Number = "number",
+        Switch = "switch",
+        Choice = "choice",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginSettingOption {
+    pub value: String,
+    pub title: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginSetting {
+    pub key: String,
+    pub title: String,
+    pub description: String,
+    pub kind: PluginSettingKind,
+    pub value: serde_json::Value,
+    #[serde(default)]
+    pub min: Option<f64>,
+    #[serde(default)]
+    pub max: Option<f64>,
+    #[serde(default)]
+    pub options: Vec<PluginSettingOption>,
+}
+
+str_enum! {
+    pub enum PluginWhen {
+        Always = "always",
+        /// a scan is open
+        Scan = "scan",
+        /// something is selected in it
+        Selection = "selection",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginCommand {
+    pub id: String,
+    pub title: String,
+    pub when: PluginWhen,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PluginInfo {
     pub id: String,
@@ -118,6 +193,10 @@ pub struct PluginInfo {
     pub contents: String,
     pub permissions: Vec<PluginPermission>,
     pub notices: Vec<PluginNotice>,
+    pub endpoints: Vec<PluginEndpoint>,
+    pub secrets: Vec<PluginSecret>,
+    pub settings: Vec<PluginSetting>,
+    pub commands: Vec<PluginCommand>,
     /// Paths are given to it with the user's folder as `~`
     pub hide_home: bool,
     pub files: i64,
@@ -263,6 +342,248 @@ impl Validate for PluginUninstallParams {
     fn validate(&self) -> ValidationResult {
         v::str_len("id", &self.id, 1, 60)
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginIdParams {
+    pub id: String,
+}
+
+impl Validate for PluginIdParams {
+    fn validate(&self) -> ValidationResult {
+        v::str_len("id", &self.id, 1, 60)
+    }
+}
+
+/// A line a plugin's page printed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginLogLine {
+    /// Unix milliseconds
+    pub at: i64,
+    /// debug, info, warn, error
+    pub level: String,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginLog {
+    /// The last 200, oldest first
+    pub lines: Vec<PluginLogLine>,
+}
+
+str_enum! {
+    pub enum PluginViewNews {
+        /// asked for: open this plugin's panel (`view` is "")
+        Show = "show",
+        /// its page is up
+        Ready = "ready",
+        /// it has not answered for a while / it answers again
+        Silent = "silent",
+        Answers = "answers",
+        /// a key of the window's pressed in it: `palette` (Ctrl+K), `leave` (F6, Escape)
+        Key = "key",
+        /// it is gone: `closed`, `crashed`, `memory`, `flood`, `hung`, `failed`
+        Ended = "ended",
+    }
+}
+
+str_enum! {
+    pub enum PluginAskWhat {
+        /// show `path` of `scan_id` in the view
+        Reveal = "reveal",
+        /// let the user choose where to save a file proposed as `name`; plugin.answer has the path
+        Save = "save",
+        /// a notice: `name`
+        Toast = "toast",
+        /// let the user fill in the address or key called `name`
+        Fill = "fill",
+    }
+}
+
+/// Something a plugin's page asks of the window (docs/plugins.md, section 5). The words in it are
+/// the plugin's: shown as text, with its name.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginAskEvent {
+    pub view: String,
+    pub plugin: String,
+    pub request: u64,
+    pub what: PluginAskWhat,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub scan_id: String,
+    #[serde(default)]
+    pub path: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginAnswerParams {
+    pub view: String,
+    pub request: u64,
+    /// Where the user wants the file; None: nowhere
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+impl Validate for PluginAnswerParams {
+    fn validate(&self) -> ValidationResult {
+        v::str_len("view", &self.view, 1, 64)?;
+        v::opt_str_len("path", &self.path, 1, 4096)
+    }
+}
+
+/// Where the user is, for the open plugin (which hears of it what it may).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginContext {
+    /// `light` or `dark`
+    #[serde(default)]
+    pub theme: String,
+    /// The scan of the view; "" for none
+    #[serde(default)]
+    pub scan_id: String,
+    /// The folder the view is zoomed into
+    #[serde(default)]
+    pub folder: String,
+    /// The path of the selected item; "" for none
+    #[serde(default)]
+    pub selected: String,
+    #[serde(default)]
+    pub filter: String,
+    #[serde(default)]
+    pub filter_syntax: String,
+}
+
+impl Validate for PluginContext {
+    fn validate(&self) -> ValidationResult {
+        v::str_len("theme", &self.theme, 0, 16)?;
+        v::str_len("scan_id", &self.scan_id, 0, 64)?;
+        v::str_len("folder", &self.folder, 0, 40_000)?;
+        v::str_len("selected", &self.selected, 0, 40_000)?;
+        v::str_len("filter", &self.filter, 0, 10_000)?;
+        v::str_len("filter_syntax", &self.filter_syntax, 0, 16)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginCommandParams {
+    pub view: String,
+    /// The command's id in the manifest
+    pub command: String,
+}
+
+impl Validate for PluginCommandParams {
+    fn validate(&self) -> ValidationResult {
+        v::str_len("view", &self.view, 1, 64)?;
+        v::str_len("command", &self.command, 1, 40)
+    }
+}
+
+/// An address the user types for a plugin.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginEndpointParams {
+    pub id: String,
+    pub endpoint: String,
+    /// "": takes it away
+    pub url: String,
+    /// The user was told that it is in the local network, and wants it
+    #[serde(default)]
+    pub lan: bool,
+}
+
+impl Validate for PluginEndpointParams {
+    fn validate(&self) -> ValidationResult {
+        v::str_len("id", &self.id, 1, 60)?;
+        v::str_len("endpoint", &self.endpoint, 1, 40)?;
+        v::str_len("url", &self.url, 0, 300)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginEndpointResult {
+    /// It is in use now
+    pub accepted: bool,
+    /// It is in the local network: ask, then send it again with `lan`
+    pub ask_lan: bool,
+    /// Why it can't be used; "" otherwise
+    pub problem: String,
+    pub list: PluginList,
+}
+
+/// A key the user types for a plugin. It is kept apart, never sent back, and the plugin never
+/// sees it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginSecretParams {
+    pub id: String,
+    pub secret: String,
+    /// The key; "": forgets it; None: the one that is there may go to the address there is now
+    #[serde(default)]
+    pub value: Option<String>,
+}
+
+impl Validate for PluginSecretParams {
+    fn validate(&self) -> ValidationResult {
+        v::str_len("id", &self.id, 1, 60)?;
+        v::str_len("secret", &self.secret, 1, 40)?;
+        v::opt_str_len("value", &self.value, 0, 4000)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginSettingParams {
+    pub id: String,
+    pub key: String,
+    pub value: serde_json::Value,
+}
+
+impl Validate for PluginSettingParams {
+    fn validate(&self) -> ValidationResult {
+        v::str_len("id", &self.id, 1, 60)?;
+        v::str_len("key", &self.key, 1, 40)
+    }
+}
+
+/// A request that was sent for a plugin: where and how much, nothing of what was in it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginRequest {
+    /// Unix milliseconds
+    pub at: i64,
+    pub host: String,
+    /// Without the query
+    pub path: String,
+    /// GET, POST
+    pub method: String,
+    /// 0: none came
+    pub status: i64,
+    pub sent: i64,
+    pub received: i64,
+    pub ms: i64,
+    /// "" when it went well
+    pub error: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginRequests {
+    /// The last 200, oldest first
+    pub requests: Vec<PluginRequest>,
+}
+
+/// Something about an open plugin view (docs/plugins.md, section 2).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginViewEvent {
+    pub view: String,
+    /// The plugin's id
+    pub plugin: String,
+    pub news: PluginViewNews,
+    /// Which key, or how it ended
+    #[serde(default)]
+    pub detail: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

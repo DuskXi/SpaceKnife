@@ -174,6 +174,32 @@ pub struct Setting {
     pub kind: SettingKind,
 }
 
+impl Setting {
+    pub fn default(&self) -> serde_json::Value {
+        match &self.kind {
+            SettingKind::Text { default } | SettingKind::Choice { default, .. } => {
+                default.as_str().into()
+            }
+            SettingKind::Number { default, .. } => (*default).into(),
+            SettingKind::Switch { default } => (*default).into(),
+        }
+    }
+
+    /// Whether the user may choose this value (an older version's may not fit any more).
+    pub fn takes(&self, value: &serde_json::Value) -> bool {
+        match &self.kind {
+            SettingKind::Text { .. } => value.as_str().is_some_and(|s| s.chars().count() <= 2000),
+            SettingKind::Number { min, max, .. } => {
+                value.as_f64().is_some_and(|n| *min <= n && n <= *max)
+            }
+            SettingKind::Switch { .. } => value.is_boolean(),
+            SettingKind::Choice { options, .. } => value
+                .as_str()
+                .is_some_and(|s| options.iter().any(|(o, _)| o == s)),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum When {
     Always,
@@ -434,6 +460,16 @@ const RESERVED_HEADERS: [&str; 17] = [
     "accept-encoding",
     "user-agent",
 ];
+
+/// Whether a plugin may name this request header (for a key, or set it itself): none of those that
+/// steer the connection or say who asks.
+pub fn header_ok(name: &str) -> bool {
+    let low = name.to_ascii_lowercase();
+    HEADER.is_match(name)
+        && !RESERVED_HEADERS.contains(&low.as_str())
+        && !low.starts_with("proxy-")
+        && !low.starts_with("sec-")
+}
 
 /// Whether `id` can be a plugin's: lower-case letters, digits, `-`, at least one `.`; it is also
 /// the plugin's host name and folder, so none of Windows' device names.
@@ -729,6 +765,10 @@ impl Manifest {
         self.endpoints.iter().find(|e| e.id == id)
     }
 
+    pub fn secret(&self, id: &str) -> Option<&Secret> {
+        self.secrets.iter().find(|s| s.id == id)
+    }
+
     /// None when this version runs in `host`; else why not, in the interface language.
     pub fn unfit(&self, host: &Host) -> Option<String> {
         if self.api > API {
@@ -945,12 +985,7 @@ fn build(raw: RawManifest, files: &Files, c: &mut Checker) -> Manifest {
                 endpoint = s.endpoint.as_str()
             ));
         }
-        let lower = s.header.to_ascii_lowercase();
-        if !HEADER.is_match(&s.header)
-            || RESERVED_HEADERS.contains(&lower.as_str())
-            || lower.starts_with("proxy-")
-            || lower.starts_with("sec-")
-        {
+        if !header_ok(&s.header) {
             c.add(tr!(
                 "secrets 的 {id}：不能用请求头 {header}",
                 id = s.id.as_str(),

@@ -63,6 +63,12 @@ fn home_override() -> Option<PathBuf> {
     Some(std::path::absolute(&p).unwrap_or(p))
 }
 
+/// Whether the folders are somewhere of their own (an isolated home, a portable copy), not the
+/// user's.
+pub fn relocated() -> bool {
+    home_override().is_some()
+}
+
 /// Whose rules the folders follow (a parameter, so the tests try each everywhere).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum System {

@@ -76,6 +76,14 @@
     {
       "path": "**/targets/*/pack",
       "why": "0.3.8 by design (plugins, docs/plugins.md): the extension pack an export template comes from, \"\" for the program's own. A new field of ExportTarget."
+    },
+    {
+      "path": "**/items/*/plugin",
+      "why": "0.3.8 by design (plugins, docs/plugins.md): the plugin that put an item into the Delete basket, \"\" for the user. A new field of BasketItem."
+    },
+    {
+      "path": "**/items/*/plugin_name",
+      "why": "0.3.8 by design (plugins, docs/plugins.md): that plugin's name. A new field of BasketItem."
     }
   ]
 }

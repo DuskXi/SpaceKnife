@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 
 import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, nativeTheme, protocol, session, shell } from "electron";
 
-import type { BackendState } from "../../../desktop/app/shared/api";
+import type { BackendState, ViewPlace } from "../../../desktop/app/shared/api";
 import { WINDOW_BG } from "../../../desktop/app/shared/theme";
 import { appImageEnv, nodeFiles as appImageFiles, carriedSwitches, placeAppImage, startupCheck } from "./appimage";
 import { type Backend, type BackendOptions, backendEnv, cliPath, startBackend, takeReadyFile } from "./backend";
@@ -26,6 +26,7 @@ import { contentSecurityPolicy, inlineScriptHashes } from "./csp";
 import { fileIn, mimeOf } from "./files";
 import { removeTree } from "./plainfs";
 import { appBundle, portableHome, untranslocate } from "./portable";
+import { endForSure, PLUGIN_SCHEME, pluginPreload, PluginViews, resolverRules } from "./pluginView";
 import { terminalCommands } from "./terminal";
 import { type Lang, mt, setLang } from "./text";
 import { ThemeKeeper } from "./theme";
@@ -88,11 +89,20 @@ if (process.platform === "win32") app.setAppUserModelId(APP_ID);
 
 protocol.registerSchemesAsPrivileged([
   { scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true } },
+  // (corsEnabled: a page with an opaque origin loads its own modules with CORS)
+  { scheme: PLUGIN_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
 ]);
+app.commandLine.appendSwitch("host-resolver-rules", resolverRules(DEV_URL !== null));
 
 let backend: Backend | null = null;
 let backendState: BackendState = { state: "starting" };
 let win: BrowserWindow | null = null;
+/** The open plugin's view (pluginView.ts). */
+const plugins = new PluginViews(
+  () => win,
+  () => backend?.info ?? null,
+  pluginPreload(here),
+);
 
 /** The repository of a checkout (SPACEKNIFE_REPO, else two folders above this app). */
 function repoRoot(): string {
@@ -126,6 +136,7 @@ function backendOptions(allowOrigins: string[], onLog: (line: string) => void): 
     locale: systemLocale(),
     appVersion: app.getVersion(),
     installKind: INSTALL_KIND,
+    noPlugins: process.argv.includes("--no-plugins"),
     onLog,
   };
 }
@@ -203,7 +214,7 @@ function createWindow(): void {
     title: "SpaceKnife",
     icon: windowIcon(),
     webPreferences: {
-      preload: join(here, "../preload/index.mjs"),
+      preload: join(here, "../preload/index.cjs"),
       contextIsolation: true,
       sandbox: false,
       spellcheck: false,
@@ -215,7 +226,10 @@ function createWindow(): void {
   win.once("ready-to-show", () => (process.env.SPACEKNIFE_START_MINIMIZED === "1" ? win?.minimize() : win?.show()));
   win.on("maximize", () => win?.webContents.send("sk:maximized", true));
   win.on("unmaximize", () => win?.webContents.send("sk:maximized", false));
-  win.on("closed", () => (win = null));
+  win.on("closed", () => {
+    win = null;
+    plugins.removeAll();
+  });
   // a link never opens a window nor leaves the app (the help page sends its links to sk:openExternal;
   // this catches what slips past it, a dropped file included)
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -233,8 +247,28 @@ function createWindow(): void {
 }
 
 function registerIpc(): void {
-  ipcMain.handle("sk:backend", () => backendState);
-  ipcMain.on("sk:win", (_e, action: string) => {
+  // the window's own page only: a plugin's page is another process that must not reach these, not
+  // even once it got out of its preload
+  type Handler = Parameters<typeof ipcMain.handle>[1];
+  type Listener = Parameters<typeof ipcMain.on>[1];
+  const own = (sender: unknown) => win !== null && sender === win.webContents;
+  const handle = (channel: string, f: Handler) =>
+    ipcMain.handle(channel, (e, ...args: unknown[]) => {
+      if (!own(e.sender)) throw new Error("not for this page");
+      return f(e, ...args) as unknown;
+    });
+  const on = (channel: string, f: Listener) =>
+    ipcMain.on(channel, (e, ...args: unknown[]) => {
+      if (own(e.sender)) f(e, ...args);
+    });
+  handle("sk:pluginOpen", (_e, id: unknown, place: ViewPlace, background: unknown) => plugins.open(String(id), place, String(background)));
+  on("sk:pluginClose", (_e, view: unknown, hung: unknown) => plugins.close(view, hung));
+  on("sk:pluginPlace", (_e, place: ViewPlace, visible: unknown) => plugins.place(place, visible));
+  on("sk:pluginFocus", (_e, plugin: unknown) => plugins.focus(plugin));
+  // and what the plugin's page says, from its view only
+  ipcMain.on("plugin:post", (e, text: unknown) => plugins.posted(e, text));
+  handle("sk:backend", () => backendState);
+  on("sk:win", (_e, action: string) => {
     if (!win) return;
     if (action === "minimize") win.minimize();
     else if (action === "toggleMaximize") (win.isMaximized() ? win.unmaximize() : win.maximize());
@@ -245,45 +279,45 @@ function registerIpc(): void {
     }
   });
   app.on("browser-window-focus", (_e, w) => w.flashFrame(false));
-  ipcMain.handle("sk:isMaximized", () => win?.isMaximized() ?? false);
-  ipcMain.on("sk:showItemInFolder", (_e, path: unknown) => {
+  handle("sk:isMaximized", () => win?.isMaximized() ?? false);
+  on("sk:showItemInFolder", (_e, path: unknown) => {
     if (typeof path === "string") shell.showItemInFolder(path);
   });
-  ipcMain.handle("sk:openPath", (_e, path: unknown) => (typeof path === "string" ? shell.openPath(path) : ""));
-  ipcMain.on("sk:copyText", (_e, text: unknown) => clipboard.writeText(String(text)));
-  ipcMain.on("sk:setLanguage", (_e, lang: Lang) => setLang(lang));
+  handle("sk:openPath", (_e, path: unknown) => (typeof path === "string" ? shell.openPath(path) : ""));
+  on("sk:copyText", (_e, text: unknown) => clipboard.writeText(String(text)));
+  on("sk:setLanguage", (_e, lang: Lang) => setLang(lang));
   // the page applies the setting to itself; here the window, Electron's UI and the file
-  ipcMain.on("sk:setTheme", (_e, theme: unknown) => themes?.set(theme));
+  on("sk:setTheme", (_e, theme: unknown) => themes?.set(theme));
   // the system's theme changed (or themeSource did): the window's own background follows
   nativeTheme.on("updated", () => themes?.updated());
-  ipcMain.on("sk:openTerminal", (_e, dir: unknown) => void openTerminal(dir));
+  on("sk:openTerminal", (_e, dir: unknown) => void openTerminal(dir));
   // one fixed settings pane, not a URL from the page (spaceknife.privacy.FULL_DISK_ACCESS_SETTINGS)
-  ipcMain.on("sk:openFullDiskAccess", () => {
+  on("sk:openFullDiskAccess", () => {
     if (process.platform === "darwin") void shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles");
   });
-  ipcMain.on("sk:openExternal", (_e, url: unknown) => {
+  on("sk:openExternal", (_e, url: unknown) => {
     const page = projectPage(url);
     if (page) void shell.openExternal(page);
     else console.warn(`[shell] not opening ${String(url)}: not a page of the project (GitHub, the website)`);
   });
-  ipcMain.handle("sk:installUpdate", (_e, path: unknown, how: unknown) => installUpdate(String(path), how === "classic" ? "classic" : "seamless"));
-  ipcMain.handle("sk:openFolders", async (_e, title: unknown) => {
+  handle("sk:installUpdate", (_e, path: unknown, how: unknown) => installUpdate(String(path), how === "classic" ? "classic" : "seamless"));
+  handle("sk:openFolders", async (_e, title: unknown) => {
     // the page names what the folders are for when it is not a scan (the hidden folders' Browse…)
     const opts = { title: typeof title === "string" && title ? title : mt("pickFolders"), properties: ["openDirectory" as const, "multiSelections" as const] };
     const res = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
     return res.canceled ? [] : res.filePaths;
   });
-  ipcMain.handle("sk:openFile", async (_e, o: { title: string; filters: { name: string; extensions: string[] }[] }) => {
+  handle("sk:openFile", async (_e, o: { title: string; filters: { name: string; extensions: string[] }[] }) => {
     const opts = { title: String(o.title), properties: ["openFile" as const], filters: o.filters };
     const res = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
     return res.canceled ? null : (res.filePaths[0] ?? null);
   });
-  ipcMain.handle("sk:saveFile", async (_e, o: { title: string; filters: { name: string; extensions: string[] }[]; defaultName: string }) => {
+  handle("sk:saveFile", async (_e, o: { title: string; filters: { name: string; extensions: string[] }[]; defaultName: string }) => {
     const opts = { title: String(o.title), defaultPath: String(o.defaultName), filters: o.filters };
     const res = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts);
     return res.canceled || !res.filePath ? null : res.filePath;
   });
-  ipcMain.handle("sk:openSnapshot", async () => {
+  handle("sk:openSnapshot", async () => {
     const opts = { title: mt("openSnapshot"), properties: ["openFile" as const], filters: [{ name: mt("snapshotFilter"), extensions: ["sks"] }] };
     const res = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
     return res.canceled ? null : (res.filePaths[0] ?? null);
@@ -602,5 +636,7 @@ app.on("before-quit", (event) => {
   if (quitting || !backend) return;
   event.preventDefault();
   quitting = true;
+  plugins.removeAll();
+  endForSure(15_000); // the backend's own time to stop, and then some
   void backend.stop().finally(() => app.quit());
 });

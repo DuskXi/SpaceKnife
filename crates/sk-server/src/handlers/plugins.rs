@@ -4,23 +4,32 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use sk_core::plugins::address::{Address, Reach};
 use sk_core::plugins::explain::{NoticeKind, notices};
-use sk_core::plugins::manifest::{Host, Manifest, Permission};
+use sk_core::plugins::manifest::{Host, Manifest, Permission, SettingKind, When};
 use sk_core::plugins::registry::Source;
-use sk_core::plugins::{Consent, Dirs, Error, Icon, Installed, Plugins, Preview, State};
+use sk_core::plugins::vault::Vault;
+use sk_core::plugins::{Consent, Dirs, Error, Icon, Installed, KeyState, Plugins, Preview, State};
 use sk_core::plugins::{content::Content, explain};
 use sk_core::tr;
+use sk_protocol::EmptyResult;
 use sk_protocol::methods::{
-    PluginEnable, PluginHideHome, PluginInspect, PluginInstall, PluginListMethod,
-    PluginPermissionMethod, PluginUninstall, PluginsChanged,
+    PluginAnswer, PluginCommandMethod, PluginContextMethod, PluginEnable, PluginEndpointMethod,
+    PluginHideHome, PluginInspect, PluginInstall, PluginListMethod, PluginLogMethod,
+    PluginPermissionMethod, PluginRequestsMethod, PluginSecretMethod, PluginSettingMethod,
+    PluginShow, PluginUninstall, PluginsChanged,
 };
 use sk_protocol::plugins::{
-    PluginChangedFile, PluginFileChange, PluginInfo, PluginList, PluginNotice, PluginNoticeKind,
-    PluginPermission, PluginPreview, PluginReplaces, PluginSource, PluginSourceKind, PluginState,
-    PluginsEvent,
+    PluginChangedFile, PluginCommand, PluginEndpoint, PluginEndpointResult, PluginFileChange,
+    PluginInfo, PluginList, PluginLog, PluginLogLine, PluginNotice, PluginNoticeKind,
+    PluginPermission, PluginPreview, PluginReplaces, PluginRequest, PluginRequests, PluginSecret,
+    PluginSetting, PluginSettingKind, PluginSettingOption, PluginSource, PluginSourceKind,
+    PluginState, PluginWhen, PluginsEvent,
 };
 
 use crate::app::{Config, Server};
+use crate::plugins::api::own_ports;
+use crate::plugins::net;
 use crate::rpc::{Call, Router, RpcError, RpcResult};
 use crate::topics::TopicRegistry;
 
@@ -31,7 +40,13 @@ pub fn manager(config: &Config) -> Plugins {
         .as_deref()
         .unwrap_or(env!("CARGO_PKG_VERSION"));
     let code = config.no_plugin_code.map_or(Ok(()), Err);
-    Plugins::new(Dirs::user(), Host::new(version), code)
+    let portable = config.install_kind.as_deref() == Some("portable");
+    Plugins::new(
+        Dirs::user(),
+        Host::new(version),
+        code,
+        Vault::of_this_copy(portable),
+    )
 }
 
 /// The switch over all plugins is as the settings say: read what is installed when that is news.
@@ -61,8 +76,19 @@ pub async fn poll(server: &Arc<Server>) {
     }
 }
 
+/// Something else changed the plugins (a view that found files changed, one that kept crashing).
+pub fn changed(server: &Arc<Server>) {
+    let before = sk_core::classes::version();
+    let server = server.clone();
+    server
+        .rt
+        .clone()
+        .spawn(async move { announce(&server, before).await });
+}
+
 /// Tells every session; recolours the views when the plugins' class colours changed.
 async fn announce(server: &Arc<Server>, classes_before: u64) {
+    server.plugin_host.recheck(server);
     let event = PluginsEvent {
         enabled: server.plugins.on(),
     };
@@ -158,7 +184,29 @@ fn describe(
                 new: new(a.permission),
             })
             .collect(),
-        notices: lines(notices(m, content, from, &allowed)),
+        notices: lines(notices(
+            m,
+            content,
+            from,
+            &allowed,
+            explain::fixed_addresses(m),
+        )),
+        endpoints: Vec::new(),
+        secrets: Vec::new(),
+        settings: Vec::new(),
+        commands: m
+            .commands
+            .iter()
+            .map(|c| PluginCommand {
+                id: c.id.clone(),
+                title: c.title.shown(),
+                when: match c.when {
+                    When::Always => PluginWhen::Always,
+                    When::Scan => PluginWhen::Scan,
+                    When::Selection => PluginWhen::Selection,
+                },
+            })
+            .collect(),
         hide_home: true,
         files: 0,
         bytes: 0,
@@ -168,6 +216,117 @@ fn describe(
         changed_files: Vec::new(),
         installed_at: 0,
     }
+}
+
+/// What the user fills in for a plugin, as it is now.
+fn filled(out: &mut PluginInfo, p: &Installed, m: &Manifest) {
+    out.endpoints = m
+        .endpoints
+        .iter()
+        .map(|e| {
+            let at = p.address(&e.id);
+            PluginEndpoint {
+                id: e.id.clone(),
+                title: e.title.shown(),
+                url: at.as_ref().map_or_else(String::new, |(a, _)| a.url()),
+                placeholder: e.placeholder.clone(),
+                fixed: !e.url.is_empty(),
+                reach: at.map_or_else(String::new, |(_, r)| reach_name(r).to_owned()),
+            }
+        })
+        .collect();
+    out.secrets = m
+        .secrets
+        .iter()
+        .map(|s| {
+            let state = p.secret(&s.id);
+            PluginSecret {
+                id: s.id.clone(),
+                title: s.title.shown(),
+                endpoint: s.endpoint.clone(),
+                set: state != KeyState::None,
+                other_address: state == KeyState::OtherAddress,
+                kept: p
+                    .record
+                    .secrets
+                    .get(&s.id)
+                    .map_or_else(String::new, |b| b.kept.clone()),
+            }
+        })
+        .collect();
+    let values = p.settings();
+    out.settings = m
+        .settings
+        .iter()
+        .map(|s| {
+            let (kind, min, max, options) = match &s.kind {
+                SettingKind::Text { .. } => (PluginSettingKind::Text, None, None, Vec::new()),
+                SettingKind::Number { min, max, .. } => (
+                    PluginSettingKind::Number,
+                    Some(*min),
+                    Some(*max),
+                    Vec::new(),
+                ),
+                SettingKind::Switch { .. } => (PluginSettingKind::Switch, None, None, Vec::new()),
+                SettingKind::Choice { options, .. } => {
+                    let options = options.iter().map(|(value, title)| PluginSettingOption {
+                        value: value.clone(),
+                        title: title.shown(),
+                    });
+                    (PluginSettingKind::Choice, None, None, options.collect())
+                }
+            };
+            PluginSetting {
+                key: s.key.clone(),
+                title: s.title.shown(),
+                description: s.description.shown(),
+                kind,
+                value: values.get(&s.key).cloned().unwrap_or_default(),
+                min,
+                max,
+                options,
+            }
+        })
+        .collect();
+}
+
+const fn reach_name(r: Reach) -> &'static str {
+    match r {
+        Reach::Public => "public",
+        Reach::Loopback => "loopback",
+        Reach::Lan => "lan",
+    }
+}
+
+/// An address the user typed: what it is now, and whether it may be used. Ok(None): it is in the
+/// local network and the user has not been asked about that yet.
+async fn check_address(
+    server: &Arc<Server>,
+    url: &str,
+    lan: bool,
+) -> Result<Option<(Address, Reach)>, String> {
+    let a = Address::parse(url)?;
+    let reach = match net::look_up(&a).await {
+        Ok(r) => r,
+        Err(net::LookUp::Refused) => {
+            return Err(tr!("这个地址不是公网、局域网或这台电脑上的，不能用"));
+        }
+        // no answer now: it can only be meant as a public one, and has to be that when it is used
+        Err(net::LookUp::Unknown) if a.https => Reach::Public,
+        Err(net::LookUp::Unknown) => {
+            return Err(tr!("现在找不到这台主机：{host}", host = a.host.as_str()));
+        }
+    };
+    if !a.allows(reach) {
+        return Err(tr!("公网的地址要用 https://，不然密钥和文件名会明文传过去"));
+    }
+    if reach == Reach::Loopback && own_ports(server).contains(&a.port) {
+        return Err(tr!("这是 SpaceKnife 自己的端口"));
+    }
+    if reach == Reach::Lan && !lan {
+        return Ok(None);
+    }
+    Ok(Some((a, reach)))
 }
 
 fn installed(p: &Installed) -> PluginInfo {
@@ -189,6 +348,10 @@ fn installed(p: &Installed) -> PluginInfo {
             contents: String::new(),
             permissions: Vec::new(),
             notices: Vec::new(),
+            endpoints: Vec::new(),
+            secrets: Vec::new(),
+            settings: Vec::new(),
+            commands: Vec::new(),
             hide_home: true,
             files: 0,
             bytes: 0,
@@ -200,6 +363,10 @@ fn installed(p: &Installed) -> PluginInfo {
         },
     };
     out.icon = icon(&p.icon);
+    out.notices = lines(p.notices());
+    if let Some(m) = &p.manifest {
+        filled(&mut out, p, m);
+    }
     out.hide_home = r.hide_home;
     out.enabled = r.enabled;
     out.installed_at = r.installed_at;
@@ -250,7 +417,10 @@ fn preview(p: &Preview) -> PluginPreview {
 }
 
 fn list(server: &Server) -> PluginList {
-    let (plugins, problem) = server.plugins.list();
+    let (plugins, mut problem) = server.plugins.list();
+    if server.config.no_plugins {
+        problem = tr!("这次启动用了 --no-plugins，插件都不起作用；下次照常");
+    }
     PluginList {
         enabled: server.plugins.on(),
         no_code: server
@@ -337,6 +507,105 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
 
     r.add::<PluginHideHome, _, _>(|call, p| {
         change(call, move |plugins| plugins.hide_home(&p.id, p.hide_home))
+    });
+
+    r.add::<PluginEndpointMethod, _, _>(|call, p| async move {
+        by_the_user(&call)?;
+        let server = call.server.clone();
+        let answer = |accepted, ask_lan, problem: String, list| PluginEndpointResult {
+            accepted,
+            ask_lan,
+            problem,
+            list,
+        };
+        let to = if p.url.trim().is_empty() {
+            None
+        } else {
+            match check_address(&server, &p.url, p.lan).await {
+                Ok(Some(a)) => Some(a),
+                Ok(None) => return Ok(answer(false, true, String::new(), list(&server))),
+                Err(why) => return Ok(answer(false, false, why, list(&server))),
+            }
+        };
+        let now = change(call, move |plugins| {
+            plugins.set_endpoint(&p.id, &p.endpoint, to.as_ref().map(|(a, r)| (a, *r)))
+        });
+        Ok(answer(true, false, String::new(), now.await?))
+    });
+
+    r.add::<PluginSecretMethod, _, _>(|call, p| {
+        change(call, move |plugins| match &p.value {
+            Some(v) => plugins.set_secret(&p.id, &p.secret, Some(v)),
+            None => plugins.confirm_secret(&p.id, &p.secret),
+        })
+    });
+
+    r.add::<PluginSettingMethod, _, _>(|call, p| {
+        change(call, move |plugins| {
+            plugins.set_setting(&p.id, &p.key, &p.value)
+        })
+    });
+
+    r.add::<PluginContextMethod, _, _>(|call, p| async move {
+        by_the_user(&call)?;
+        call.server.plugin_host.set_context(&call.server, p);
+        Ok(EmptyResult {})
+    });
+
+    r.add::<PluginCommandMethod, _, _>(|call, p| async move {
+        by_the_user(&call)?;
+        if !call.server.plugin_host.command(&p.view, &p.command) {
+            return Err(RpcError::invalid_params(tr!(
+                "插件没有开着，或者没有这个命令"
+            )));
+        }
+        Ok(EmptyResult {})
+    });
+
+    r.add::<PluginAnswer, _, _>(|call, p| async move {
+        by_the_user(&call)?;
+        call.server.plugin_host.answer(&p.view, p.request, p.path);
+        Ok(EmptyResult {})
+    });
+
+    r.add::<PluginRequestsMethod, _, _>(|call, p| async move {
+        by_the_user(&call)?;
+        let all = call.server.plugin_host.requests(&p.id).into_iter();
+        Ok(PluginRequests {
+            requests: all
+                .map(|l| PluginRequest {
+                    at: l.at,
+                    host: l.host,
+                    path: l.path,
+                    method: if l.post { "POST" } else { "GET" }.to_owned(),
+                    status: i64::from(l.counts.status),
+                    sent: l.counts.sent as i64,
+                    received: l.counts.received as i64,
+                    ms: l.ms,
+                    error: l.error,
+                })
+                .collect(),
+        })
+    });
+
+    r.add::<PluginShow, _, _>(|call, p| async move {
+        by_the_user(&call)?;
+        call.server.plugin_host.show(&call.server, &p.id);
+        Ok(EmptyResult {})
+    });
+
+    r.add::<PluginLogMethod, _, _>(|call, p| async move {
+        by_the_user(&call)?;
+        let lines = call.server.plugin_host.log(&p.id).into_iter();
+        Ok(PluginLog {
+            lines: lines
+                .map(|l| PluginLogLine {
+                    at: l.at,
+                    level: l.level,
+                    text: l.text,
+                })
+                .collect(),
+        })
     });
 
     r.add::<PluginUninstall, _, _>(|call, p| {

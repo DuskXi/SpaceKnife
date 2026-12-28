@@ -1,0 +1,230 @@
+// The view a plugin runs in, in the Electron shell (docs/plugins.md, section 2.1): a WebContentsView
+// with a session of its own (nothing kept), a sandboxed process, and a preload with one function
+// that sends a text. It loads what the backend answers with, reaches no network, goes nowhere else
+// and gets no permission.
+//
+// This decides nothing about what a plugin may do: it carries texts between the page and the
+// backend (crates/sk-server/src/plugins/http.rs), places the view, and ends its process. One view
+// at a time.
+
+import { join } from "node:path";
+import { Worker } from "node:worker_threads";
+
+import { app, session, WebContentsView, type BrowserWindow, type IpcMainEvent, type Session } from "electron";
+
+import type { BackendInfo, ViewPlace } from "../../../desktop/app/shared/api";
+
+export const PLUGIN_SCHEME = "skplugin";
+
+/** What a page may post in a second before its process is ended (the Tauri shell's limit). */
+const BYTES_PER_SECOND = 16 << 20;
+/** What a plugin's process may take, KB, and how often that is looked at. */
+const MEMORY_KB = 1 << 20;
+const LOOK_EVERY = 2000;
+
+/** Names are resolved for the whole app or not at all, and a session's proxy doesn't cover DNS
+ *  prefetching: nothing but this computer resolves in this app. The interface reaches only the
+ *  backend on 127.0.0.1; what downloads is the backend. `dev`: Nuxt's dev server by its name. */
+export const resolverRules = (dev: boolean): string => `MAP * ~NOTFOUND , EXCLUDE 127.0.0.1${dev ? " , EXCLUDE localhost" : ""}`;
+
+/** Whether a request of a plugin's page may go on: its own files, and data it holds itself. */
+export const mayRequest = (url: string, base: string): boolean => url.startsWith(base) || url.startsWith("data:") || url.startsWith("blob:");
+
+/** http://127.0.0.1:<port> of the backend's WebSocket address. */
+export const httpOf = (ws: string): string => ws.replace(/^ws/, "http").replace(/\/v1$/, "");
+
+export const placeOf = (p: ViewPlace) => ({ x: Math.round(p.x), y: Math.round(p.y), width: Math.max(1, Math.round(p.width)), height: Math.max(1, Math.round(p.height)) });
+
+/** The bytes of the current second; `over` once they are too many. */
+export class Budget {
+  private second = 0;
+  private bytes = 0;
+  over(length: number, now = Date.now()): boolean {
+    const second = Math.floor(now / 1000);
+    if (second !== this.second) [this.second, this.bytes] = [second, 0];
+    this.bytes += length;
+    return this.bytes > BYTES_PER_SECOND;
+  }
+}
+
+/** What the backend says about a view it opened. */
+interface Opened {
+  view: string;
+  token: string;
+  url: string;
+  base: string;
+}
+
+type End = "closed" | "crashed" | "memory" | "flood" | "hung" | "failed";
+
+interface Shown extends Opened {
+  http: string;
+  web: WebContentsView;
+  channel: WebSocket;
+  budget: Budget;
+  watch: NodeJS.Timeout;
+  over: boolean;
+}
+
+export class PluginViews {
+  private shown: Shown | null = null;
+
+  constructor(
+    private readonly window: () => BrowserWindow | null,
+    private readonly backend: () => BackendInfo | null,
+    private readonly preload: string,
+  ) {}
+
+  /** Makes a plugin's view; its id, or why not (a text for the user). */
+  async open(id: string, place: ViewPlace, background: string): Promise<{ view: string } | { error: string }> {
+    const info = this.backend();
+    const win = this.window();
+    if (!info || !win) return { error: "the backend is not running" };
+    const http = httpOf(info.url);
+    const answer = await fetch(`${http}/sk/plugins/${encodeURIComponent(id)}`, { method: "POST", headers: { authorization: `Bearer ${info.token}` } });
+    if (!answer.ok) return { error: await answer.text() };
+    const o = (await answer.json()) as Opened;
+    this.remove(); // the backend closed it: one view at a time
+    try {
+      await this.make(win, http, o, place, background);
+      return { view: o.view };
+    } catch (err) {
+      console.error(`[plugin] ${id}: its view could not be made: ${String(err)}`);
+      this.end(o, http, "failed");
+      this.remove(o.view);
+      return { error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  private async make(win: BrowserWindow, http: string, o: Opened, place: ViewPlace, background: string): Promise<void> {
+    const auth = { authorization: `Bearer ${o.token}` };
+    const ses = session.fromPartition(`plugin-${o.view}`); // no "persist:": in memory only
+    await this.lock(ses, o.base);
+    ses.protocol.handle(PLUGIN_SCHEME, async (request) => {
+      if (!request.url.startsWith(o.base)) return new Response(null, { status: 403 });
+      const path = new URL(request.url).pathname;
+      // status, headers (the policy) and body are the backend's
+      const r = await fetch(`${http}/sk/plugins/${o.view}/files${path}`, { method: request.method === "HEAD" ? "HEAD" : request.method === "GET" ? "GET" : "OPTIONS", headers: auth });
+      return new Response(r.body, { status: r.status, headers: r.headers });
+    });
+    const web = new WebContentsView({
+      webPreferences: { session: ses, preload: this.preload, sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, devTools: false },
+    });
+    const wc = web.webContents;
+    wc.setWindowOpenHandler(() => ({ action: "deny" }));
+    wc.on("will-navigate", (e) => !e.url.startsWith(o.base) && e.preventDefault());
+    wc.on("will-frame-navigate", (e) => !e.url.startsWith(o.base) && e.preventDefault());
+    wc.on("will-attach-webview", (e) => e.preventDefault());
+    wc.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
+    wc.on("render-process-gone", () => {
+      if (this.shown?.view === o.view && !this.shown.over) this.end(o, http, "crashed");
+      this.remove(o.view);
+    });
+    wc.on("preload-error", (_e, _path, err) => console.error(`[plugin] ${o.url}: preload: ${String(err)}`));
+    wc.on("did-fail-load", (_e, code, what, url) => console.warn(`[plugin] ${url}: ${what} (${code})`));
+    // Ctrl +/-, 0 and the like are the window's
+    wc.setIgnoreMenuShortcuts(true);
+    // undici's WebSocket takes headers, which the DOM's type doesn't know
+    const channel = new WebSocket(`${http.replace(/^http/, "ws")}/sk/plugins/${o.view}/channel`, { headers: auth } as unknown as string[]);
+    const shown: Shown = { ...o, http, web, channel, budget: new Budget(), over: false, watch: setInterval(() => this.look(), LOOK_EVERY) };
+    this.shown = shown;
+    await new Promise<void>((done, fail) => {
+      channel.addEventListener("open", () => done(), { once: true });
+      channel.addEventListener("error", () => fail(new Error("no channel to the backend")), { once: true });
+    });
+    channel.addEventListener("message", (e) => !wc.isDestroyed() && wc.send("plugin:text", String(e.data)));
+    channel.addEventListener("close", () => this.remove(o.view)); // the view has to go
+    // a plugin doesn't read files: no file dialog, whatever the page asks for
+    // (not awaited: without a page yet there is nobody to answer; the command waits for the page)
+    wc.debugger.attach("1.3");
+    wc.debugger
+      .sendCommand("Page.setInterceptFileChooserDialog", { enabled: true })
+      .catch((err: unknown) => !wc.isDestroyed() && console.warn(`[plugin] file dialogs can't be kept off: ${String(err)}`));
+    win.contentView.addChildView(web);
+    web.setBackgroundColor(background);
+    web.setBounds(placeOf(place));
+    void wc.loadURL(o.url).catch((err: unknown) => console.warn(`[plugin] ${o.url}: ${String(err)}`));
+  }
+
+  /** What the session of a plugin may do: ask for its own files. */
+  private async lock(ses: Session, base: string): Promise<void> {
+    ses.setPermissionRequestHandler((_wc, _permission, done) => done(false));
+    ses.setPermissionCheckHandler(() => false);
+    ses.setDevicePermissionHandler(() => false);
+    ses.on("will-download", (e) => e.preventDefault());
+    ses.webRequest.onBeforeRequest((d, done) => done({ cancel: !mayRequest(d.url, base) }));
+    await ses.setProxy({ proxyRules: "127.0.0.1:1", proxyBypassRules: "<-loopback>" });
+  }
+
+  /** A text the page posted (ipcMain): from the open view's own page only. */
+  posted(e: IpcMainEvent, text: unknown): void {
+    const s = this.shown;
+    if (!s || s.over || typeof text !== "string" || e.sender !== s.web.webContents || e.senderFrame !== s.web.webContents.mainFrame) return;
+    if (s.budget.over(text.length)) {
+      s.over = true;
+      // now: closing the view waits behind the messages that are already here
+      s.web.webContents.forcefullyCrashRenderer();
+      this.end(s, s.http, "flood");
+      return;
+    }
+    if (s.channel.readyState === WebSocket.OPEN) s.channel.send(text);
+  }
+
+  close(view: unknown, hung: unknown): void {
+    const s = this.shown;
+    if (!s || s.view !== view) return;
+    this.end(s, s.http, hung === true ? "hung" : "closed");
+    this.remove(s.view);
+  }
+
+  place(place: ViewPlace, visible: unknown): void {
+    this.shown?.web.setBounds(placeOf(place));
+    this.shown?.web.setVisible(visible === true);
+  }
+
+  focus(plugin: unknown): void {
+    if (plugin === true) this.shown?.web.webContents.focus();
+    else this.window()?.webContents.focus();
+  }
+
+  /** The window is gone, or the app is about to end. */
+  removeAll(): void {
+    this.remove();
+  }
+
+  /** Tells the backend how a view ended (it tells the interface). */
+  private end(o: Opened, http: string, how: End): void {
+    void fetch(`${http}/sk/plugins/${o.view}/end?how=${how}`, { method: "DELETE", headers: { authorization: `Bearer ${o.token}` } }).catch(() => undefined);
+  }
+
+  private remove(view?: string): void {
+    const s = this.shown;
+    if (!s || (view !== undefined && s.view !== view)) return;
+    this.shown = null;
+    clearInterval(s.watch);
+    this.window()?.contentView.removeChildView(s.web);
+    if (!s.web.webContents.isDestroyed()) s.web.webContents.close({ waitForBeforeUnload: false });
+    s.channel.close();
+  }
+
+  private look(): void {
+    const s = this.shown;
+    if (!s || s.over || s.web.webContents.isDestroyed()) return;
+    const pid = s.web.webContents.getOSProcessId();
+    const m = app.getAppMetrics().find((p) => p.pid === pid)?.memory;
+    if (m && (m.privateBytes ?? m.workingSetSize) > MEMORY_KB) {
+      s.over = true;
+      this.end(s, s.http, "memory");
+      s.web.webContents.forcefullyCrashRenderer();
+    }
+  }
+}
+
+/** The preload of a plugin's page, next to this file's folder in the build. */
+export const pluginPreload = (here: string): string => join(here, "../preload/plugin.cjs");
+
+/** Ending the app may hang in Chromium or a driver after a view's process was ended by force: then
+ *  this ends the process, from a thread of its own. */
+export function endForSure(ms: number): void {
+  new Worker(`setTimeout(() => process.kill(${process.pid}, "SIGKILL"), ${ms})`, { eval: true }).unref();
+}

@@ -37,6 +37,7 @@ import type { InstallHow } from "@/shared/install";
 import { isThemeSetting, type ThemeSetting } from "@/shared/theme";
 import { getLang, setLang, t } from "@/lib/i18n";
 import { applyAccent, applyTheme } from "@/lib/theme";
+import { onPluginView } from "@/state/plugins";
 
 let rpc: Rpc | null = null;
 let backendInfo: BackendInfo | null = null;
@@ -128,6 +129,7 @@ async function connect(): Promise<void> {
   // the file class table changed (W7): the parser vocabulary and the colours follow
   r.on("classes.changed", () => void r.call("filter.vocab", {}).then((vocab) => set({ vocab })).catch(() => undefined));
   r.on("plugins.changed", () => pluginListeners.forEach((f) => f()));
+  r.on("plugin.view", (ev) => onPluginView(ev));
   r.on("log.record", (ev) => addLog(ev));
   r.onClose(() => {
     if (rpc !== r) return;
@@ -227,7 +229,8 @@ async function applyUpdate(viewId: string, upd: ViewUpdate): Promise<void> {
 // ------------------------------------------------------------------ views
 
 export function defaultViewport(): { width: number; height: number; dpr: number } {
-  const inspector = get().inspectorHidden ? 0 : get().inspectorWidth;
+  const { plugin } = get();
+  const inspector = get().inspectorHidden && !(plugin && !plugin.hidden) ? 0 : get().inspectorWidth;
   return {
     width: Math.max(200, window.innerWidth - inspector),
     height: Math.max(200, window.innerHeight - 40 - 48 - 28),

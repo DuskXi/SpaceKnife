@@ -1,0 +1,36 @@
+// What floats above the window's page. A plugin's view is a web view of its own over the page:
+// nothing of the page can be drawn on top of it, so it is hidden while one of these lies over its
+// place (docs/plugins.md, section 2.1). floats.test.ts holds the list against the style sheets.
+
+export const FLOATS = [
+  ".pal-layer",
+  ".modal-back",
+  ".ctxmenu",
+  ".menu",
+  ".cmp-menu",
+  ".update-card",
+  ".filter-panel",
+  ".legend-tip",
+  ".crumb-error",
+  ".toast",
+  ".op-toast",
+  ".fatal",
+] as const;
+
+export interface Box {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+const overlap = (a: Box, b: Box): boolean => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+/** Whether something that floats lies over `place`. */
+export function covered(place: Box, root: ParentNode = document): boolean {
+  for (const e of root.querySelectorAll(FLOATS.join(","))) {
+    const r = e.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0 && overlap(place, r) && getComputedStyle(e).visibility !== "hidden") return true;
+  }
+  return false;
+}

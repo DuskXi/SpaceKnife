@@ -39,6 +39,7 @@ import type {
 import type { VisualFrame } from "@/visual/types";
 import type { FilterSyntax } from "@/lib/filterSyntax";
 import { getLang, type Lang, t } from "@/lib/i18n";
+import type { OpenPlugin } from "@/state/plugins";
 import { storedInspectorWidth } from "@/lib/inspectorWidth";
 import { onThemeChange, themeName } from "@/lib/theme";
 
@@ -153,6 +154,8 @@ export interface AppState {
   views: Record<string, ViewData>;
   paletteOpen: boolean;
   inspectorHidden: boolean;
+  /** the open plugin (state/plugins.ts); its panel takes the details column's place */
+  plugin: OpenPlugin | null;
   /** preferred width of the details column, px (UI-MAIN-64) */
   inspectorWidth: number;
   logOpen: boolean;
@@ -255,6 +258,7 @@ function initialState(): AppState {
     views: {},
     paletteOpen: false,
     inspectorHidden: false,
+    plugin: null,
     inspectorWidth: storedInspectorWidth(),
     logOpen: false,
     logTab: "log",

@@ -13,6 +13,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use super::address::Reach;
 use super::manifest::Permission;
 
 /// The file's format; a newer one is left alone (nothing is loaded, nothing written).
@@ -85,9 +86,34 @@ pub struct Record {
     /// when it was last switched on, Unix seconds: the latest wins where only one can
     #[serde(default)]
     pub enabled_at: i64,
+    /// the addresses the user typed, by the endpoint's id
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub endpoints: BTreeMap<String, Filled>,
+    /// the keys the user typed (their values are in the [`super::vault`]), by the secret's id
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub secrets: BTreeMap<String, Bound>,
+    /// what the user chose of the plugin's settings
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub settings: BTreeMap<String, Value>,
     /// what a later version wrote
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+/// An address the user typed, and the kind of machine they agreed it is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Filled {
+    pub url: String,
+    pub reach: Reach,
+}
+
+/// A key goes to the address it was typed for; when that changes, only after the user said so.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bound {
+    /// the address, as [`super::address::Address::url`] writes it
+    pub to: String,
+    /// where the key is kept ([`super::vault::Kept`])
+    pub kept: String,
 }
 
 fn yes() -> bool {
@@ -174,7 +200,7 @@ pub fn change<T>(
 }
 
 /// Held until dropped; the system lets go of it when a process dies.
-fn lock(path: &Path) -> io::Result<std::fs::File> {
+pub(super) fn lock(path: &Path) -> io::Result<std::fs::File> {
     let mut name = path.as_os_str().to_owned();
     name.push(".lock");
     let file = std::fs::OpenOptions::new()
@@ -200,6 +226,9 @@ mod tests {
             hide_home: true,
             installed_at: 1,
             enabled_at: 2,
+            endpoints: BTreeMap::new(),
+            secrets: BTreeMap::new(),
+            settings: BTreeMap::new(),
             extra: Map::new(),
         }
     }

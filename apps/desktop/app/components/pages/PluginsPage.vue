@@ -14,6 +14,7 @@ import { t } from "@/lib/i18n";
 import { sourceBadge } from "@/lib/plugins";
 import type { PluginInfo, PluginList, PluginPreview } from "@/protocol/generated";
 import { call, onPluginsChanged, updateSettings } from "@/state/actions";
+import { canShowPlugins, openPlugin } from "@/state/plugins";
 import { toast } from "@/state/store";
 
 const list = shallowRef<PluginList | null>(null);
@@ -116,6 +117,7 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
             <div v-if="p.description" class="set-desc">{{ p.description }}</div>
           </div>
           <div class="set-control">
+            <button v-if="p.code && canShowPlugins()" class="ghost small" :disabled="!list?.enabled || !p.enabled || p.state !== 'good'" @click="openPlugin(p)">{{ t("打开") }}</button>
             <button class="ghost small" :aria-expanded="open.has(p.id)" @click="toggle(p.id)">{{ open.has(p.id) ? t("收起") : t("详情") }}</button>
             <button
               :class="['switch', { on: p.enabled && p.state === 'good' }]"

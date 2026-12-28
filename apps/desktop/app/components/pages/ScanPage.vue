@@ -22,6 +22,8 @@ import { set, type Tab, useApp } from "@/state/store";
 const props = defineProps<{ tab: Tab }>();
 
 const basketOpen = useApp((s) => s.basketOpen);
+// an open plugin's panel has the column's place (AppShell.vue)
+const plugin = useApp((s) => !!s.plugin && !s.plugin.hidden);
 const hidden = useApp((s) => s.inspectorHidden);
 const width = useApp((s) => s.inspectorWidth);
 
@@ -51,6 +53,7 @@ const running = computed(() => isRunning(scan.value));
         </div>
       </div>
       <BasketDrawer v-if="basketOpen" />
+      <template v-else-if="plugin" />
       <button v-else-if="hidden" class="inspector-open icon-btn" :aria-label="t('显示侧栏')" :title="t('显示侧栏')" @click="set({ inspectorHidden: false })">
         <Icon name="sidebar" />
       </button>
@@ -76,6 +79,7 @@ const running = computed(() => isRunning(scan.value));
         />
       </div>
       <BasketDrawer v-if="basketOpen" />
+      <template v-else-if="plugin" />
       <button v-else-if="hidden" class="inspector-open icon-btn" :aria-label="t('显示侧栏')" :title="t('显示侧栏')" @click="set({ inspectorHidden: false })">
         <Icon name="sidebar" />
       </button>

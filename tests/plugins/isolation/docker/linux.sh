@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# 在容器里编译、再断网跑隔离验收（Dockerfile 的镜像）。源码只读挂在 /src，产物在卷 /target，结果写 /out：
+#   docker build -t sk-plugin-iso tests/plugins/isolation/docker
+#   docker run --rm -v "$PWD":/src:ro -v sk-iso-target:/target -v sk-iso-cargo:/root/.cargo/registry \
+#     sk-plugin-iso bash /src/tests/plugins/isolation/docker/linux.sh build
+#   docker run --rm --network none --cap-add NET_ADMIN -v "$PWD":/src:ro -v sk-iso-target:/target -v "$PWD/out":/out \
+#     sk-plugin-iso bash /src/tests/plugins/isolation/docker/linux.sh run --shell tauri
+# 界面先在外面生成好（apps/desktop 里 pnpm generate；Electron 外壳里 pnpm build）。
+set -e
+mkdir -p /work && tar -C /src --exclude=node_modules --exclude=./target --exclude=./.git --exclude=./.claude --exclude=./site -cf - . | tar -C /work -xf -
+cd /work
+export CARGO_TARGET_DIR=/target CARGO_BUILD_JOBS=${JOBS:-8}
+if [ "$1" = build ]; then
+  cargo build --locked -p spaceknife-desktop --features probe,tauri/custom-protocol
+  cargo build --locked -p sk-server --bin spaceknife-cli
+  exit
+fi
+shift
+# 断开真网：这里造一个假网卡和默认路由，任何发往外面的包都落在这台「假互联网」上；DNS 指到诱饵
+ip link set lo up
+ip link add sk0 type dummy && ip addr add 10.99.0.2/24 dev sk0 && ip link set sk0 up
+ip neigh add 10.99.0.1 lladdr 02:00:00:00:00:01 dev sk0 && ip route add default via 10.99.0.1
+tcpdump -i sk0 -n -l > /out/outside.txt 2>/dev/null &
+echo "nameserver 127.0.0.1" > /etc/resolv.conf
+export SKP_DNS_PORT=53 SKP_LAN=1 SKP_ELECTRON=/opt/electron/node_modules/electron/dist/electron SKP_ELECTRON_ARGS="--no-sandbox"
+Xvfb :99 -screen 0 1500x950x24 >/dev/null 2>&1 &
+export DISPLAY=:99 GDK_BACKEND=x11 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1 NO_AT_BRIDGE=1
+sleep 1
+openbox >/dev/null 2>&1 &
+code=0
+dbus-run-session -- node tests/plugins/isolation/run.mjs --app /target/debug/spaceknife --cli /target/debug/spaceknife-cli --out /out "$@" || code=$?
+sleep 1
+if grep -q '> 1\.1\.1\.1\.' /out/outside.txt; then
+  echo "✗ 插件视图有包发往外网（/out/outside.txt）"; code=1
+else
+  echo "✓ 抓包：插件视图没有一个包发往外网（对照组发了 $(grep -c '> 9\.9\.9\.9\.' /out/outside.txt) 个）"
+fi
+exit $code

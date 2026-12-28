@@ -2,6 +2,7 @@
 //! the manifest and the source, in the program's words. The plugin's own words appear only as
 //! names and reasons, marked as such by whoever shows them.
 
+use super::address::{Address, Reach};
 use super::content::Content;
 use super::manifest::{Manifest, Permission};
 use super::registry::Source;
@@ -46,12 +47,13 @@ pub fn what(p: Permission) -> &'static str {
     })
 }
 
-/// The lines for a plugin that may do what `allows` says.
+/// The lines for a plugin that may do what `allows` says; `address`: what its endpoints are now.
 pub fn notices(
     m: &Manifest,
     content: &Content,
     source: &Source,
     allows: impl Fn(Permission) -> bool,
+    address: impl Fn(&str) -> Option<(Address, Reach)>,
 ) -> Vec<Notice> {
     let mut out = Vec::new();
     let mut add = |kind, text: String, strong: String| out.push(Notice { kind, text, strong });
@@ -94,9 +96,13 @@ pub fn notices(
             let to: Vec<String> = m
                 .endpoints
                 .iter()
-                .map(|e| match e.url.is_empty() {
-                    true => tr!("你填的地址（{title}）", title = e.title.shown()),
-                    false => host_of(&e.url).to_owned(),
+                .map(|e| match address(&e.id) {
+                    Some((a, Reach::Loopback)) => {
+                        tr!("{host}（在这台电脑上）", host = a.authority())
+                    }
+                    Some((a, Reach::Lan)) => tr!("{host}（在局域网里）", host = a.authority()),
+                    Some((a, Reach::Public)) => a.authority(),
+                    None => tr!("你填的地址（{title}）", title = e.title.shown()),
                 })
                 .collect();
             add(
@@ -186,8 +192,10 @@ pub fn content_line(c: &Content) -> String {
     parts.join(t("、"))
 }
 
-/// The host (and port) of an address.
-pub fn host_of(url: &str) -> &str {
-    let rest = url.split_once("://").map_or(url, |(_, r)| r);
-    rest.split(['/', '?', '#']).next().unwrap_or(rest)
+/// The addresses of a plugin that isn't installed yet: those the author fixed.
+pub fn fixed_addresses(m: &Manifest) -> impl Fn(&str) -> Option<(Address, Reach)> + '_ {
+    |id| {
+        let e = m.endpoint(id).filter(|e| !e.url.is_empty())?;
+        Some((Address::parse(&e.url).ok()?, Reach::Public))
+    }
 }

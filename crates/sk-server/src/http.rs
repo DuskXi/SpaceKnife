@@ -43,6 +43,9 @@ pub(crate) fn router(server: Arc<Server>) -> HttpRouter {
     if server.config.static_dir.is_some() {
         r = r.route("/sk/info", any(info)).fallback(static_file);
     } else {
+        if server.config.plugin_http {
+            r = r.merge(crate::plugins::http::routes());
+        }
         r = r.fallback(|| async { (StatusCode::NOT_FOUND, "Not Found\n") });
     }
     r.with_state(server)

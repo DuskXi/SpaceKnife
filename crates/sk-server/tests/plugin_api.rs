@@ -1,0 +1,961 @@
+//! What a plugin's page may ask for (docs/plugins.md, section 12, groups B and C): every call
+//! without its permission, with the permission taken away, with the plugin and with all plugins
+//! switched off; nothing that deletes; requests that go only where the user agreed to, with the
+//! key only there. The page is this test, talking to the host as a shell does.
+
+mod common;
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use common::*;
+use parking_lot::Mutex;
+use serde_json::{Value, json};
+use sk_core::plugins::page::Addresses;
+use sk_server::app::Server;
+use sk_server::{ServeOptions, ServerHandle};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+/// The home folder and what is installed in it are the process's: one test at a time.
+static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+const HEAD: &str = r#"manifest = 1
+id = "lenny.page"
+version = "1.0.0"
+name = "页面"
+[requires]
+api = 1
+[page]
+entry = "index.html"
+"#;
+const REST: &str = r#"
+[[endpoints]]
+id = "model"
+title = "模型"
+[[endpoints]]
+id = "other"
+title = "另一个"
+[[secrets]]
+id = "key"
+title = "密钥"
+endpoint = "model"
+header = "Authorization"
+format = "Bearer {}"
+[[settings]]
+key = "n"
+type = "number"
+title = "个数"
+default = 3
+[[commands]]
+id = "ask"
+title = "问"
+"#;
+const ALL: [&str; 6] = [
+    "scan.read",
+    "scan.start",
+    "snapshots.read",
+    "basket.stage",
+    "net",
+    "files.save",
+];
+
+fn manifest(asks: &[&str]) -> String {
+    let mut m = HEAD.to_owned();
+    for p in asks {
+        m += &format!("[[permissions]]\nuse = \"{p}\"\nwhy = \"要\"\n");
+    }
+    if asks.contains(&"net") { m + REST } else { m }
+}
+
+/// A server with the plugin installed, and its page open.
+struct Page {
+    srv: ServerHandle,
+    c: Client,
+    inbox: tokio::sync::mpsc::Receiver<String>,
+    view: String,
+    id: u64,
+    /// events that came while an answer was waited for
+    events: Vec<Value>,
+}
+
+async fn install(c: &Client, manifest: &str, allowed: &[&str]) {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join("plugin.toml"), manifest).unwrap();
+    std::fs::write(tmp.path().join("index.html"), "<p>").unwrap();
+    let p = c.ok("plugin.inspect", json!({"path": tmp.path()})).await;
+    assert_eq!(p["problems"], json!([]));
+    let permissions: BTreeMap<&str, bool> = allowed.iter().map(|p| (*p, true)).collect();
+    c.ok(
+        "plugin.install",
+        json!({"preview_id": p["preview_id"], "permissions": permissions, "hide_home": false}),
+    )
+    .await;
+    c.ok(
+        "settings.update",
+        json!({"values": {"plugins.enabled": true}}),
+    )
+    .await;
+}
+
+impl Page {
+    async fn open(asks: &[&str], allowed: &[&str]) -> Page {
+        let srv = server_with(
+            ServeOptions {
+                token: TOKEN.to_owned(),
+                no_plugin_code: None,
+                ..ServeOptions::default()
+            },
+            |_| {},
+        )
+        .await;
+        let c = Client::open(&srv.url).await;
+        install(&c, &manifest(asks), allowed).await;
+        let o = srv
+            .server
+            .plugin_host
+            .open(&srv.server, "lenny.page", Addresses::Scheme)
+            .unwrap();
+        Page {
+            view: o.view.id.clone(),
+            inbox: o.inbox,
+            srv,
+            c,
+            id: 0,
+            events: Vec::new(),
+        }
+    }
+
+    fn server(&self) -> &Arc<Server> {
+        &self.srv.server
+    }
+
+    fn post(&self, m: Value) {
+        self.server()
+            .plugin_host
+            .receive(self.server(), &self.view, &m.to_string());
+    }
+
+    fn begin(&mut self, call: &str, args: Value) -> u64 {
+        self.id += 1;
+        self.post(json!({"id": self.id, "call": call, "args": args}));
+        self.id
+    }
+
+    /// The next message about call `id`.
+    async fn next(&mut self, id: u64) -> Value {
+        loop {
+            let text = tokio::time::timeout(Duration::from_secs(20), self.inbox.recv()).await;
+            let m: Value =
+                serde_json::from_str(&text.expect("an answer").expect("the view is open")).unwrap();
+            if m["id"] == id {
+                return m;
+            }
+            self.events.push(m);
+        }
+    }
+
+    async fn call(&mut self, call: &str, args: Value) -> Result<Value, String> {
+        let id = self.begin(call, args);
+        self.over(id).await.1
+    }
+
+    /// The pieces and the end of a call.
+    async fn over(&mut self, id: u64) -> (Vec<Value>, Result<Value, String>) {
+        let mut parts = Vec::new();
+        loop {
+            let mut m = self.next(id).await;
+            if m.get("part").is_some() {
+                parts.push(m["part"].take());
+            } else if m.get("error").is_some() {
+                return (parts, Err(m["error"]["code"].as_str().unwrap().to_owned()));
+            } else {
+                return (parts, Ok(m["ok"].take()));
+            }
+        }
+    }
+
+    async fn end(self) {
+        self.c
+            .ok("plugin.uninstall", json!({"id": "lenny.page"}))
+            .await;
+        self.c
+            .ok(
+                "settings.update",
+                json!({"values": {"plugins.enabled": false}}),
+            )
+            .await;
+        self.srv.shutdown();
+    }
+}
+
+/// Every call that needs a permission, with the permission, and arguments that would do something.
+fn calls() -> Vec<(&'static str, &'static str, Value)> {
+    let tool = |name: &str, args: Value| json!({"name": name, "args": args});
+    let mut out: Vec<(&str, &str, Value)> = vec![
+        (
+            "scan.read",
+            "view.reveal",
+            json!({"scan_id": "x", "path": "/"}),
+        ),
+        (
+            "net",
+            "net.fetch",
+            json!({"endpoint": "model", "path": "a"}),
+        ),
+        ("files.save", "files.part", json!({"text": "x"})),
+        ("files.save", "files.save", json!({"name": "x.txt"})),
+    ];
+    for (p, name) in [
+        ("scan.read", "list_scans"),
+        ("scan.read", "scan_status"),
+        ("scan.read", "describe"),
+        ("scan.read", "list_children"),
+        ("scan.read", "find"),
+        ("scan.read", "cleanup_candidates"),
+        ("scan.read", "compare_folders"),
+        ("scan.start", "list_drives"),
+        ("scan.start", "scan"),
+        ("scan.start", "close_scan"),
+        ("snapshots.read", "list_snapshots"),
+        ("snapshots.read", "open_snapshot"),
+        ("basket.stage", "stage_for_deletion"),
+        ("basket.stage", "deletion_basket"),
+    ] {
+        out.push((p, "tools.call", tool(name, json!({}))));
+    }
+    out
+}
+
+const DENIED: &str = "PERMISSION_DENIED";
+
+/// B: asked for and not allowed; not asked for at all; taken away later; the plugin off; all off.
+#[tokio::test]
+async fn nothing_without_its_permission() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&ALL, &[]).await;
+    // every tool there is has been thought about: it needs a permission, or plugins can't use it
+    let known: Vec<String> = calls()
+        .iter()
+        .filter_map(|c| c.2["name"].as_str().map(str::to_owned))
+        .collect();
+    let tools =
+        sk_server::tools::Toolbox::new(p.server().clone(), sk_server::tools::Mode::App, "test");
+    for t in tools.list() {
+        assert!(
+            known.iter().any(|k| k == t.name),
+            "{} is new: what does a plugin need for it?",
+            t.name
+        );
+    }
+    for (_, call, args) in calls() {
+        assert_eq!(
+            p.call(call, args.clone()).await,
+            Err(DENIED.into()),
+            "{call} {args}"
+        );
+    }
+    assert_eq!(p.call("tools.list", json!({})).await, Ok(json!([])));
+    assert_eq!(
+        p.call("context", json!({})).await.unwrap()["scan"],
+        Value::Null
+    );
+
+    // one by one: what belongs to it is let through (and fails for its own reasons), the rest not
+    for one in ALL {
+        p.c.ok(
+            "plugin.permission",
+            json!({"id": "lenny.page", "permission": one, "allowed": true}),
+        )
+        .await;
+        for (need, call, args) in calls() {
+            if call == "files.save" && need == one {
+                continue; // would wait for the user
+            }
+            let r = p.call(call, args.clone()).await;
+            assert_eq!(
+                r == Err(DENIED.into()),
+                need != one,
+                "{one}: {call} {args}: {r:?}"
+            );
+        }
+        p.c.ok(
+            "plugin.permission",
+            json!({"id": "lenny.page", "permission": one, "allowed": false}),
+        )
+        .await;
+        // and taken away again
+        for (_, call, args) in calls().into_iter().filter(|c| c.0 == one) {
+            assert_eq!(
+                p.call(call, args).await,
+                Err(DENIED.into()),
+                "{one}: {call}"
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(400)).await; // the page's quota
+    }
+    p.end().await;
+
+    // not in the manifest: the user can't even allow it
+    let mut p = Page::open(&["scan.read"], &ALL).await;
+    p.c.err(
+        "plugin.permission",
+        json!({"id": "lenny.page", "permission": "net", "allowed": true}),
+    )
+    .await;
+    for (need, call, args) in calls().into_iter().filter(|c| c.0 != "scan.read") {
+        assert_eq!(
+            p.call(call, args).await,
+            Err(DENIED.into()),
+            "{need} {call}"
+        );
+    }
+    p.end().await;
+}
+
+/// B: what a page asked for before the plugin was switched off gets no answer, its view goes.
+#[tokio::test]
+async fn off_is_off() {
+    let _g = LOCK.lock().await;
+    for all in [false, true] {
+        let mut p = Page::open(&ALL, &ALL).await;
+        p.call("store.set", json!({"key": "a", "value": 1}))
+            .await
+            .unwrap();
+        if all {
+            p.c.ok(
+                "settings.update",
+                json!({"values": {"plugins.enabled": false}}),
+            )
+            .await;
+        } else {
+            p.c.ok(
+                "plugin.enable",
+                json!({"id": "lenny.page", "enabled": false}),
+            )
+            .await;
+        }
+        let gone = tokio::time::timeout(Duration::from_secs(5), async {
+            while p.inbox.recv().await.is_some() {}
+        });
+        gone.await.expect("the view goes");
+        p.begin("store.get", json!({"key": "a"}));
+        assert!(p.inbox.recv().await.is_none());
+        p.end().await;
+    }
+}
+
+/// B: whatever a page names, no protocol method is reached: those that delete, empty the basket,
+/// change settings or install plugins, tried one by one with everything allowed.
+#[tokio::test]
+async fn no_way_to_any_other_method() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&ALL, &ALL).await;
+    let mut n = 0;
+    for m in sk_protocol::methods::METHODS {
+        if ["view.reveal", "settings.get"].contains(&m.name) {
+            // calls of these names are a plugin's too: something else (checked in other tests)
+            continue;
+        }
+        for (call, args) in [
+            (m.name, json!({})),
+            ("tools.call", json!({"name": m.name, "args": {}})),
+        ] {
+            let r = p.call(call, args).await;
+            assert!(r == Err("UNKNOWN".into()), "{call} {}: {r:?}", m.name);
+            n += 1;
+        }
+        // within the page's quota
+        tokio::time::sleep(Duration::from_millis(45)).await;
+    }
+    assert!(n > 200);
+    p.end().await;
+}
+
+/// B: the tools' answers are the backend's own; what is staged is marked, and stays there.
+#[tokio::test]
+async fn staging_is_marked_and_deletes_nothing() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&ALL, &["scan.read", "basket.stage"]).await;
+    let tmp = sample_tree();
+    let id = scan(&p.c, tmp.path()).await["scan_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_done(&p.c, &id).await;
+    let all: Vec<_> = std::fs::read_dir(tmp.path())
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    let args = json!({"scan_id": id, "paths": [all[0]]});
+    p.call(
+        "tools.call",
+        json!({"name": "stage_for_deletion", "args": args}),
+    )
+    .await
+    .unwrap();
+    let b = p.c.ok("basket.list", json!({})).await;
+    assert_eq!(
+        (&b["items"][0]["plugin"], &b["items"][0]["plugin_name"]),
+        (&json!("lenny.page"), &json!("页面"))
+    );
+    // the user's own is the user's
+    let node =
+        p.c.ok("tree.find", json!({"scan_id": id, "path": all[1]}))
+            .await["node"]["id"]
+            .clone();
+    p.c.ok("basket.add", json!({"scan_id": id, "nodes": [node]}))
+        .await;
+    let b = p.c.ok("basket.list", json!({})).await;
+    let marks: Vec<&str> = b["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["plugin"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        marks.iter().filter(|m| m.is_empty()).count(),
+        1,
+        "{marks:?}"
+    );
+    assert!(all.iter().all(|f| f.exists()));
+    // a scan the user opened is not the plugin's to close
+    p.c.ok(
+        "plugin.permission",
+        json!({"id": "lenny.page", "permission": "scan.start", "allowed": true}),
+    )
+    .await;
+    let r = p
+        .call(
+            "tools.call",
+            json!({"name": "close_scan", "args": {"scan_id": id}}),
+        )
+        .await;
+    assert_eq!(r, Err("FAILED".into()));
+    p.c.ok("basket.clear", json!({})).await;
+    p.end().await;
+}
+
+/// B: the store is the plugin's own, and full is an error.
+#[tokio::test]
+async fn the_store() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&[], &[]).await;
+    assert_eq!(
+        p.call("store.get", json!({"key": "a"})).await,
+        Ok(json!({"value": null}))
+    );
+    p.call("store.set", json!({"key": "a", "value": {"b": [1, "二"]}}))
+        .await
+        .unwrap();
+    assert_eq!(
+        p.call("store.get", json!({"key": "a"})).await,
+        Ok(json!({"value": {"b": [1, "二"]}}))
+    );
+    let big = "x".repeat(1_000_000);
+    let mut last = Ok(Value::Null);
+    for i in 0..20 {
+        last = p
+            .call("store.set", json!({"key": format!("k{i}"), "value": big}))
+            .await;
+        if last.is_err() {
+            assert!(i >= 15, "{i}");
+            break;
+        }
+    }
+    assert_eq!(last, Err("QUOTA".into()));
+    assert_eq!(
+        p.call("store.keys", json!({}))
+            .await
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        17
+    );
+    p.call("store.delete", json!({"key": "a"})).await.unwrap();
+    assert_eq!(
+        p.call("store.get", json!({"key": "a"})).await,
+        Ok(json!({"value": null}))
+    );
+    p.end().await;
+}
+
+/// What the page hears of the window: where the user is only with the permission to see it.
+#[tokio::test]
+async fn context_settings_and_commands() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&["scan.read", "net"], &["scan.read"]).await;
+    let here = json!({"theme": "dark", "scan_id": "s1", "folder": "/a", "selected": "/a/b", "filter": "*.iso", "filter_syntax": "skf"});
+    p.c.ok("plugin.context", here).await;
+    let c = p.call("context", json!({})).await.unwrap();
+    assert_eq!(
+        (&c["theme"], &c["scan"]["selected"], &c["language"]),
+        (&json!("dark"), &json!("/a/b"), &json!("zh-CN"))
+    );
+    assert!(
+        p.events
+            .iter()
+            .any(|e| e["event"] == "context" && e["data"]["scan"]["folder"] == "/a")
+    );
+    p.c.ok(
+        "plugin.permission",
+        json!({"id": "lenny.page", "permission": "scan.read", "allowed": false}),
+    )
+    .await;
+    assert_eq!(
+        p.call("context", json!({})).await.unwrap()["scan"],
+        Value::Null
+    );
+    assert!(
+        p.events
+            .iter()
+            .any(|e| e["event"] == "context" && e["data"]["scan"].is_null())
+    );
+
+    assert_eq!(
+        p.call("settings.get", json!({})).await,
+        Ok(json!({"n": 3.0}))
+    );
+    p.c.ok(
+        "plugin.setting",
+        json!({"id": "lenny.page", "key": "n", "value": 5}),
+    )
+    .await;
+    assert_eq!(p.call("settings.get", json!({})).await, Ok(json!({"n": 5})));
+    assert!(
+        p.events
+            .iter()
+            .any(|e| e["event"] == "settings" && e["data"]["n"] == 5)
+    );
+    p.c.err(
+        "plugin.setting",
+        json!({"id": "lenny.page", "key": "none", "value": 5}),
+    )
+    .await;
+
+    p.c.ok("plugin.command", json!({"view": p.view, "command": "ask"}))
+        .await;
+    p.c.err(
+        "plugin.command",
+        json!({"view": p.view, "command": "other"}),
+    )
+    .await;
+    p.call("context", json!({})).await.unwrap();
+    assert!(
+        p.events
+            .iter()
+            .any(|e| e["event"] == "command" && e["data"]["id"] == "ask")
+    );
+    p.end().await;
+}
+
+/// The user chooses where a file goes; the page learns whether, not where.
+#[tokio::test]
+async fn saving_a_file() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&["files.save"], &["files.save"]).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let to = tmp.path().join("out.csv");
+    for (choice, saved) in [(Some(&to), true), (None, false)] {
+        p.call("files.part", json!({"text": "a,b\n"}))
+            .await
+            .unwrap();
+        p.call("files.part", json!({"text": "1,2\n"}))
+            .await
+            .unwrap();
+        let id = p.begin("files.save", json!({"name": "../list.bat"}));
+        let e = p.c.event("plugin.ask", 5.0).await;
+        assert_eq!(
+            (&e["what"], &e["name"]),
+            (&json!("save"), &json!("_list.bat.txt"))
+        );
+        p.c.ok(
+            "plugin.answer",
+            json!({"view": p.view, "request": e["request"], "path": choice}),
+        )
+        .await;
+        assert_eq!(p.over(id).await.1, Ok(json!({"saved": saved})));
+    }
+    assert_eq!(std::fs::read_to_string(&to).unwrap(), "a,b\n1,2\n");
+    p.end().await;
+}
+
+/// Too many calls at once are told so; one that is stopped is not answered any more.
+#[tokio::test]
+async fn at_most_eight_at_once() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&["files.save"], &["files.save"]).await;
+    let ids: Vec<u64> = (0..8)
+        .map(|_| p.begin("files.save", json!({"name": "x"})))
+        .collect();
+    assert_eq!(p.call("context", json!({})).await, Err("BUSY".into()));
+    for id in &ids[..7] {
+        p.post(json!({"cancel": id}));
+    }
+    p.call("context", json!({})).await.unwrap();
+    // the last one ends when its permission goes
+    p.c.ok(
+        "plugin.permission",
+        json!({"id": "lenny.page", "permission": "files.save", "allowed": false}),
+    )
+    .await;
+    assert_eq!(p.over(ids[7]).await.1, Err(DENIED.into()));
+    assert!(
+        !p.events.iter().any(|e| e.get("id").is_some()),
+        "{:?}",
+        p.events
+    );
+    p.end().await;
+}
+
+// ------------------------------------------------------------------------------------ requests
+
+/// A web server that answers as it is told and keeps what it was asked.
+struct Web {
+    port: u16,
+    asked: Arc<Mutex<Vec<String>>>,
+    /// connections a client closed before the answer was over
+    broken: Arc<Mutex<usize>>,
+}
+
+async fn web() -> Web {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let w = Web {
+        port: l.local_addr().unwrap().port(),
+        asked: Arc::default(),
+        broken: Arc::default(),
+    };
+    let (asked, broken) = (w.asked.clone(), w.broken.clone());
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = l.accept().await {
+            let (asked, broken) = (asked.clone(), broken.clone());
+            tokio::spawn(async move {
+                let mut got = Vec::new();
+                let mut buf = [0u8; 4096];
+                loop {
+                    let n = s.read(&mut buf).await.unwrap_or(0);
+                    got.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&got);
+                    let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                        if n == 0 { return } else { continue }
+                    };
+                    let want = head.lines().find_map(|l| {
+                        l.to_lowercase()
+                            .strip_prefix("content-length: ")
+                            .map(|v| v.parse::<usize>().unwrap())
+                    });
+                    if body.len() >= want.unwrap_or(0) || n == 0 {
+                        break;
+                    }
+                }
+                let text = String::from_utf8_lossy(&got).into_owned();
+                asked.lock().push(text.clone());
+                let path = text.split(' ').nth(1).unwrap_or("").to_owned();
+                let whole = |status: &str, more: &str, body: &str| {
+                    format!(
+                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nSet-Cookie: a=1\r\n{more}Connection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                };
+                if path.ends_with("/stream") {
+                    // server-sent events, a character and the key cut in two
+                    let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n";
+                    s.write_all(head.as_bytes()).await.unwrap();
+                    let body = "data: 你好\n\ndata: your key is sk-secret-123\n\n".as_bytes();
+                    for piece in body.chunks(7) {
+                        let _ = s
+                            .write_all(format!("{:x}\r\n", piece.len()).as_bytes())
+                            .await;
+                        let _ = s.write_all(piece).await;
+                        let _ = s.write_all(b"\r\n").await;
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                    let _ = s.write_all(b"0\r\n\r\n").await;
+                } else if path.ends_with("/endless") {
+                    let head = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nmore\r\n";
+                    let _ = s.write_all(head.as_bytes()).await;
+                    // until the client goes
+                    while s.read(&mut buf).await.is_ok_and(|n| n > 0) {}
+                    *broken.lock() += 1;
+                } else if path.ends_with("/huge") {
+                    let _ = s
+                        .write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n")
+                        .await;
+                    let piece = vec![b'x'; 1 << 20];
+                    for _ in 0..40 {
+                        if s.write_all(&piece).await.is_err() {
+                            break;
+                        }
+                    }
+                } else if path.ends_with("/away") {
+                    let _ = s.write_all(whole("302 Found", "Location: http://127.0.0.1:1/stolen\r\nX-Echo: Bearer sk-secret-123\r\n", "").as_bytes()).await;
+                } else {
+                    let _ = s.write_all(whole("200 OK", "", "fine").as_bytes()).await;
+                }
+                let _ = s.shutdown().await;
+            });
+        }
+    });
+    w
+}
+
+async fn endpoint(c: &Client, id: &str, url: &str) -> Value {
+    c.ok(
+        "plugin.endpoint",
+        json!({"id": "lenny.page", "endpoint": id, "url": url}),
+    )
+    .await
+}
+
+fn text_of(parts: &[Value]) -> String {
+    parts.iter().filter_map(|p| p["text"].as_str()).collect()
+}
+
+#[tokio::test]
+async fn requests_with_the_users_key() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&["net"], &["net"]).await;
+    let (w, other) = (web().await, web().await);
+    let get = |path: &str| json!({"endpoint": "model", "path": path});
+    assert_eq!(
+        p.call("net.fetch", get("a")).await,
+        Err("NOT_CONFIGURED".into())
+    );
+    p.c.err(
+        "plugin.secret",
+        json!({"id": "lenny.page", "secret": "key", "value": "sk-secret-123"}),
+    )
+    .await;
+    let at = format!("http://127.0.0.1:{}/v1", w.port);
+    let r = endpoint(&p.c, "model", &at).await;
+    assert_eq!(
+        (
+            &r["accepted"],
+            &r["list"]["plugins"][0]["endpoints"][0]["reach"]
+        ),
+        (&json!(true), &json!("loopback"))
+    );
+    endpoint(&p.c, "other", &format!("http://127.0.0.1:{}", other.port)).await;
+    let l =
+        p.c.ok(
+            "plugin.secret",
+            json!({"id": "lenny.page", "secret": "key", "value": "sk-secret-123"}),
+        )
+        .await;
+    assert_eq!(l["plugins"][0]["secrets"][0]["set"], true);
+    assert!(!l.to_string().contains("sk-secret"));
+    assert_eq!(
+        p.call("secrets.has", json!({"id": "key"})).await,
+        Ok(json!(true))
+    );
+    assert_eq!(
+        p.call("endpoints.get", json!({"id": "model"})).await,
+        Ok(json!({"host": format!("127.0.0.1:{}", w.port), "reach": "loopback"}))
+    );
+
+    let body = json!({"endpoint": "model", "path": "chat?x=1", "method": "POST", "headers": {"content-type": "application/json"}, "body": "{\"q\":\"你\"}"});
+    let id = p.begin("net.fetch", body);
+    let (parts, end) = p.over(id).await;
+    assert_eq!(
+        (end, parts[0]["status"].as_i64(), text_of(&parts).as_str()),
+        (Ok(Value::Null), Some(200), "fine")
+    );
+    assert!(!parts[0].to_string().contains("set-cookie"));
+    let asked = w.asked.lock()[0].to_lowercase();
+    assert!(
+        asked.starts_with("post /v1/chat?x=1 http/1.1\r\n"),
+        "{asked}"
+    );
+    assert!(
+        asked.contains("authorization: bearer sk-secret-123\r\n")
+            && asked.ends_with("{\"q\":\"你\"}")
+    );
+    assert!(
+        asked.contains("user-agent: spaceknife/")
+            && !asked.contains("cookie")
+            && !asked.contains("origin")
+    );
+
+    // the key goes to its own address only
+    let id = p.begin("net.fetch", json!({"endpoint": "other", "path": "a"}));
+    p.over(id).await.1.unwrap();
+    assert!(!other.asked.lock()[0].contains("sk-secret"));
+
+    // an answer that comes in pieces, and says the key
+    let id = p.begin("net.fetch", get("stream"));
+    let (parts, end) = p.over(id).await;
+    end.unwrap();
+    assert!(parts.len() > 4);
+    assert_eq!(text_of(&parts), "data: 你好\n\ndata: your key is […]\n\n");
+
+    // a redirect is the plugin's to see, not followed
+    let id = p.begin("net.fetch", get("away"));
+    let (parts, end) = p.over(id).await;
+    end.unwrap();
+    assert_eq!(parts[0]["status"], 302);
+    assert!(parts[0].to_string().contains("[…]") && !parts[0].to_string().contains("sk-secret"));
+
+    // stopped half-way: the connection is closed
+    let id = p.begin("net.fetch", get("endless"));
+    p.next(id).await;
+    p.post(json!({"cancel": id}));
+    for _ in 0..100 {
+        if *w.broken.lock() == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(*w.broken.lock(), 1);
+    // too much
+    let id = p.begin("net.fetch", get("huge"));
+    assert_eq!(p.over(id).await.1, Err("NET_TOO_LARGE".into()));
+
+    // the address changes: the key waits for the user's word
+    endpoint(
+        &p.c,
+        "model",
+        &format!("http://127.0.0.1:{}/v2", other.port),
+    )
+    .await;
+    assert_eq!(
+        p.call("secrets.has", json!({"id": "key"})).await,
+        Ok(json!(false))
+    );
+    let id = p.begin("net.fetch", get("a"));
+    p.over(id).await.1.unwrap();
+    assert!(!other.asked.lock().iter().any(|a| a.contains("sk-secret")));
+    p.c.ok(
+        "plugin.secret",
+        json!({"id": "lenny.page", "secret": "key"}),
+    )
+    .await;
+    let id = p.begin("net.fetch", get("a"));
+    p.over(id).await.1.unwrap();
+    assert!(other.asked.lock().last().unwrap().contains("sk-secret"));
+
+    // what the user can look at afterwards: where, how much, how it went
+    let r = p.c.ok("plugin.requests", json!({"id": "lenny.page"})).await;
+    let r = r["requests"].as_array().unwrap();
+    assert_eq!(
+        (
+            &r[0]["path"],
+            &r[0]["method"],
+            &r[0]["status"],
+            &r[0]["sent"]
+        ),
+        (&json!("chat"), &json!("POST"), &json!(200), &json!(11))
+    );
+    assert!(r.iter().any(|x| x["error"] == "cancelled"));
+    let log = sk_core::log::LogBus::global();
+    assert!(
+        !format!(
+            "{:?}",
+            log.recent(usize::MAX, sk_protocol::streams::LogLevel::Trace)
+        )
+        .contains("sk-secret")
+    );
+    assert!(!json!(r).to_string().contains("sk-secret"));
+    p.end().await;
+}
+
+/// C: where a request may not go, whoever asks for it.
+#[tokio::test]
+async fn where_requests_do_not_go() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&["net"], &["net"]).await;
+    let w = web().await;
+    let own = p.srv.port;
+    // as the user types them
+    for (url, lan) in [
+        ("http://169.254.169.254/latest".to_owned(), false),
+        ("http://0.0.0.0:80".to_owned(), false),
+        ("http://[fe80::1]/".to_owned(), false),
+        ("http://224.0.0.1".to_owned(), false),
+        ("http://1.1.1.1".to_owned(), false), // public without TLS
+        (format!("http://127.0.0.1:{own}/v1"), false),
+        (format!("http://2130706433:{own}/"), false),
+        (format!("http://[::ffff:127.0.0.1]:{own}/"), false),
+        (format!("http://localhost:{own}/"), false),
+        ("ftp://127.0.0.1".to_owned(), false),
+        ("http://192.168.1.5:11434".to_owned(), true),
+        ("https://10.0.0.1/v1".to_owned(), true),
+    ] {
+        let r = endpoint(&p.c, "model", &url).await;
+        assert_eq!(r["accepted"], false, "{url}: {r}");
+        assert_eq!(r["ask_lan"], lan, "{url}");
+        assert_eq!(r["problem"].as_str().unwrap().is_empty(), lan, "{url}");
+    }
+    let r = p.c.ok("plugin.endpoint", json!({"id": "lenny.page", "endpoint": "model", "url": "http://192.168.1.5:11434", "lan": true})).await;
+    assert_eq!(r["accepted"], true);
+
+    // out of the address
+    endpoint(&p.c, "model", &format!("http://127.0.0.1:{}/v1", w.port)).await;
+    for path in [
+        "../admin",
+        "%2e%2e/admin",
+        "a/../../b",
+        "..%2fadmin",
+        "a//b",
+        "a\\..\\..\\b",
+        "http://evil.test/",
+        "a#b",
+        "a\r\nHost: evil.test",
+    ] {
+        let r = p
+            .call("net.fetch", json!({"endpoint": "model", "path": path}))
+            .await;
+        assert_eq!(r, Err("NET_REFUSED".into()), "{path}");
+    }
+    for bad in [
+        json!({"endpoint": "none"}),
+        json!({"endpoint": "http://evil.test"}),
+        json!({"endpoint": "model", "method": "DELETE"}),
+        json!({"endpoint": "model", "headers": {"Host": "evil.test"}}),
+        json!({"endpoint": "model", "headers": {"Cookie": "a=1"}}),
+        json!({"endpoint": "model", "headers": {"authorization": "x"}}),
+        json!({"endpoint": "model", "url": "http://evil.test"}),
+    ] {
+        assert_eq!(
+            p.call("net.fetch", bad.clone()).await,
+            Err("BAD_REQUEST".into()),
+            "{bad}"
+        );
+    }
+    assert!(w.asked.lock().is_empty());
+    p.end().await;
+}
+
+/// C: a name that means another machine than when the user agreed to it (it was public, it is this
+/// computer's now): what is written in the record is what counts.
+#[tokio::test]
+async fn a_name_that_changed_its_mind() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&["net"], &["net"]).await;
+    let w = web().await;
+    endpoint(&p.c, "model", &format!("http://localhost:{}", w.port)).await;
+    let id = p.begin("net.fetch", json!({"endpoint": "model", "path": "a"}));
+    p.over(id).await.1.unwrap();
+    let file = common::init().join("config/plugins.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    for (kind, scheme) in [("public", "https"), ("lan", "http")] {
+        let text = text
+            .replace("\"loopback\"", &format!("\"{kind}\""))
+            .replace("http://localhost", &format!("{scheme}://localhost"));
+        write_slowly(&file, &text);
+        p.srv.server.plugins.load(true);
+        let r = p
+            .call("net.fetch", json!({"endpoint": "model", "path": "a"}))
+            .await;
+        assert_eq!(r, Err("NET_REFUSED".into()), "{kind}");
+    }
+    assert_eq!(w.asked.lock().len(), 1);
+    p.end().await;
+}
+
+fn write_slowly(file: &Path, text: &str) {
+    std::thread::sleep(Duration::from_millis(20)); // another modification time
+    std::fs::write(file, text).unwrap();
+}

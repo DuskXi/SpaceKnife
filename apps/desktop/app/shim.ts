@@ -117,6 +117,7 @@ export function browserApi(cfg: BrowserApiConfig, env: BrowserEnv): SkApi {
         return text ? text.split(";").map((x) => x.trim()).filter(Boolean) : [];
       },
     },
+    plugins: null, // no web view of their own in a browser tab (docs/plugins.md, section 10)
     files: {
       pathOf: () => "", // a dropped file is this computer's, not the server's
       onDropPaths: () => noop,

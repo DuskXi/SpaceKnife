@@ -1,0 +1,607 @@
+//! The open plugin views (docs/plugins.md, section 2): what a shell's view of a plugin talks to.
+//!
+//! A shell makes the view, serves it the files [`View::page`] answers with, hands over what the
+//! page posts ([`PluginHost::receive`]) and what is for the page ([`Opened::inbox`]). It decides
+//! nothing: which plugin a message is from is known by the view it came through, never by what it
+//! says, and everything a plugin may do is checked here.
+//!
+//! The Tauri shell is in this process and calls this directly; the Electron shell opens a view with
+//! the backend's token over HTTP and gets a token of its own for each view ([`http`]).
+
+pub mod api;
+pub mod http;
+pub mod net;
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use parking_lot::Mutex;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sk_core::plugins::manifest::{Manifest, Permission};
+use sk_core::plugins::page::{Addresses, MAX_MESSAGE, Page};
+use sk_core::plugins::storage::Storage;
+use sk_core::plugins::{Error, State};
+use sk_core::tr;
+use sk_protocol::methods::PluginView;
+use sk_protocol::plugins::{PluginContext, PluginViewEvent, PluginViewNews};
+use tokio::sync::{Semaphore, mpsc, oneshot};
+use tokio::task::AbortHandle;
+
+use crate::app::Server;
+use crate::tools::Toolbox;
+
+/// Messages a page may send at once, and per second after that; more are dropped.
+const BURST: f64 = 100.0;
+const PER_SECOND: f64 = 50.0;
+/// Messages waiting for a page; one that doesn't take them is closed.
+const WAITING: usize = 1024;
+/// How often a page is asked whether it still answers, and how long it may take.
+const PING_EVERY: Duration = Duration::from_secs(5);
+const PING_WAIT: Duration = Duration::from_secs(10);
+/// A plugin whose view ended by itself this often in this time is switched off.
+const CRASHES: usize = 3;
+const CRASH_WINDOW: Duration = Duration::from_secs(300);
+/// Lines of a plugin's output kept for the plugins page.
+const LOG_LINES: usize = 200;
+
+/// How a view ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum End {
+    /// the user closed it, or the program did
+    Closed,
+    /// its web process ended by itself
+    Crashed,
+    /// it took too much memory
+    Memory,
+    /// it sent too much at once
+    Flood,
+    /// it did not answer, and the user stopped it
+    Hung,
+    /// the shell could not make the view
+    Failed,
+}
+
+impl End {
+    /// The plugin's own fault.
+    fn counts(self) -> bool {
+        matches!(self, End::Crashed | End::Memory | End::Flood | End::Hung)
+    }
+
+    const fn as_str(self) -> &'static str {
+        match self {
+            End::Closed => "closed",
+            End::Crashed => "crashed",
+            End::Memory => "memory",
+            End::Flood => "flood",
+            End::Hung => "hung",
+            End::Failed => "failed",
+        }
+    }
+}
+
+/// An open view of a plugin.
+pub struct View {
+    /// names the view; not a secret
+    pub id: String,
+    /// what the Electron shell's calls for this view carry
+    pub token: String,
+    pub plugin: String,
+    pub manifest: Arc<Manifest>,
+    /// of the files it runs
+    fingerprint: String,
+    pub page: Page,
+    /// None once the view ended: the shell sees its inbox close
+    out: Mutex<Option<mpsc::Sender<String>>>,
+    ended: AtomicBool,
+    /// the page's messages: how many are still allowed, as of when
+    budget: Mutex<(f64, Instant)>,
+    /// the last question not answered yet, since when
+    asked: Mutex<Option<Instant>>,
+    hung: AtomicBool,
+    /// the tools, for this view: the scans it opens are its own to close
+    toolbox: Toolbox,
+    /// calls under way, by the page's number: what stops them, and the permission they need
+    calls: Mutex<HashMap<u64, (AbortHandle, Option<Permission>)>>,
+    requests: Arc<Semaphore>,
+    store: Mutex<Option<Storage>>,
+    /// the text of a file it is about to save
+    draft: Mutex<String>,
+    toast: Mutex<Option<Instant>>,
+    /// numbers for what the interface is asked, and who waits for an answer
+    questions: AtomicU64,
+    answers: Mutex<HashMap<u64, oneshot::Sender<Option<String>>>>,
+}
+
+impl View {
+    /// Sends the page a message; false when the view is gone or doesn't take any more.
+    pub fn send(&self, message: &Value) -> bool {
+        let out = self.out.lock();
+        out.as_ref()
+            .is_some_and(|o| o.try_send(message.to_string()).is_ok())
+    }
+
+    /// As [`View::send`], waiting while the page has not taken what came before.
+    pub async fn send_wait(&self, message: &Value) -> bool {
+        let out = self.out.lock().clone();
+        match out {
+            Some(o) => o.send(message.to_string()).await.is_ok(),
+            None => false,
+        }
+    }
+
+    /// What the plugin keeps, read when it is first asked for.
+    fn store(&self, server: &Server) -> parking_lot::MappedMutexGuard<'_, Storage> {
+        parking_lot::MutexGuard::map(self.store.lock(), |s| {
+            s.get_or_insert_with(|| {
+                Storage::open(server.plugins.dirs.storage(&self.plugin).join("store"))
+            })
+        })
+    }
+
+    /// Whether one more message fits into the page's quota.
+    fn within_budget(&self) -> bool {
+        let mut b = self.budget.lock();
+        let now = Instant::now();
+        b.0 = (b.0 + now.duration_since(b.1).as_secs_f64() * PER_SECOND).min(BURST);
+        b.1 = now;
+        if b.0 < 1.0 {
+            return false;
+        }
+        b.0 -= 1.0;
+        true
+    }
+}
+
+/// What a shell gets for a view it is about to make.
+pub struct Opened {
+    pub view: Arc<View>,
+    /// messages for the page; closed when the view has to go
+    pub inbox: mpsc::Receiver<String>,
+}
+
+/// A line a plugin's page printed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogLine {
+    pub at: i64,
+    pub level: String,
+    pub text: String,
+}
+
+/// A request that was sent for a plugin, for the user's list (docs/plugins.md, section 7.2): where,
+/// how much, how it went; nothing of what was in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NetLine {
+    pub at: i64,
+    pub host: String,
+    /// without the query
+    pub path: String,
+    pub post: bool,
+    pub counts: net::Counts,
+    pub ms: i64,
+    /// "" when it went well
+    pub error: String,
+    began: Instant,
+}
+
+impl NetLine {
+    fn start(host: &str, path: &str, post: bool) -> NetLine {
+        NetLine {
+            at: chrono::Utc::now().timestamp_millis(),
+            host: host.to_owned(),
+            path: path.chars().take(200).collect(),
+            post,
+            counts: Default::default(),
+            ms: 0,
+            error: String::new(),
+            began: Instant::now(),
+        }
+    }
+
+    fn end(mut self, counts: net::Counts, error: &str) -> NetLine {
+        self.counts = counts;
+        self.ms = self.began.elapsed().as_millis() as i64;
+        self.error = error.chars().take(300).collect();
+        self
+    }
+}
+
+#[derive(Default)]
+pub struct PluginHost {
+    views: Mutex<HashMap<String, Arc<View>>>,
+    requests: Mutex<HashMap<String, VecDeque<NetLine>>>,
+    /// where the user is, as the interface last said
+    context: Mutex<PluginContext>,
+    logs: Mutex<HashMap<String, VecDeque<LogLine>>>,
+    crashes: Mutex<HashMap<String, Vec<Instant>>>,
+}
+
+/// What a page may post (bridge.js, v1.js).
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Message {
+    ready: Option<u32>,
+    pong: Option<u64>,
+    key: Option<String>,
+    log: Option<Log>,
+    /// a call: its number, what, with what
+    id: Option<u64>,
+    call: Option<String>,
+    args: Value,
+    /// stop the call of this number
+    cancel: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Log {
+    level: String,
+    text: String,
+}
+
+static PINGS: AtomicU64 = AtomicU64::new(1);
+
+impl PluginHost {
+    /// Opens a plugin: its files are read again and have to be the ones the user agreed to. There
+    /// is one view at a time: one that is open is closed.
+    pub fn open(
+        &self,
+        server: &Arc<Server>,
+        plugin: &str,
+        addresses: Addresses,
+    ) -> Result<Opened, Error> {
+        let refuse = |message: String| {
+            Err(Error {
+                code: "refused",
+                message,
+            })
+        };
+        let plugins = &server.plugins;
+        if let Err(no) = plugins.code {
+            return refuse(no.reason().to_owned());
+        }
+        let Some(p) = plugins.get(plugin) else {
+            return refuse(tr!("没有装 {id} 这个插件", id = plugin));
+        };
+        if !plugins.on() || !p.record.enabled {
+            return refuse(tr!("先在设置的「插件」页启用它"));
+        }
+        let files = match plugins.verified_files(plugin, &p.record) {
+            Ok(f) => f,
+            Err(state) => {
+                plugins.found(plugin, state.clone());
+                crate::handlers::plugins::changed(server);
+                return refuse(match state {
+                    State::Unfit(why) | State::Broken(why) => why,
+                    _ => tr!("它的文件和你同意的不一样了：看过再启用"),
+                });
+            }
+        };
+        let (State::Good, Some(manifest)) = (&p.state, &p.manifest) else {
+            return refuse(tr!("先在设置的「插件」页启用它"));
+        };
+        let Some(entry) = &manifest.page else {
+            return refuse(tr!("它是扩展包，没有自己的页面"));
+        };
+        for old in self.all() {
+            self.end(server, &old.id, End::Closed);
+        }
+        let (out, inbox) = mpsc::channel(WAITING);
+        let view = Arc::new(View {
+            id: crate::util::random_hex(16),
+            token: crate::util::new_token(),
+            plugin: plugin.to_owned(),
+            page: Page::new(plugin, &entry.entry, files, addresses),
+            manifest: manifest.clone(),
+            fingerprint: p.record.fingerprint.clone(),
+            out: Mutex::new(Some(out)),
+            ended: AtomicBool::new(false),
+            budget: Mutex::new((BURST, Instant::now())),
+            asked: Mutex::new(None),
+            hung: AtomicBool::new(false),
+            toolbox: Toolbox::for_plugin(server.clone(), plugin),
+            calls: Mutex::default(),
+            requests: Arc::new(Semaphore::new(api::REQUESTS)),
+            store: Mutex::default(),
+            draft: Mutex::default(),
+            toast: Mutex::default(),
+            questions: AtomicU64::new(1),
+            answers: Mutex::default(),
+        });
+        self.views.lock().insert(view.id.clone(), view.clone());
+        self.watch(server, &view);
+        Ok(Opened { view, inbox })
+    }
+
+    pub fn get(&self, view: &str) -> Option<Arc<View>> {
+        self.views.lock().get(view).cloned()
+    }
+
+    pub fn all(&self) -> Vec<Arc<View>> {
+        self.views.lock().values().cloned().collect()
+    }
+
+    /// The last lines a plugin's page printed.
+    pub fn log(&self, plugin: &str) -> Vec<LogLine> {
+        self.logs
+            .lock()
+            .get(plugin)
+            .map_or_else(Vec::new, |l| l.iter().cloned().collect())
+    }
+
+    /// A view is gone, or has to go: closing its inbox tells the shell. A plugin whose views keep
+    /// ending by themselves is switched off.
+    pub fn end(&self, server: &Arc<Server>, view: &str, how: End) {
+        let Some(v) = self.views.lock().remove(view) else {
+            return;
+        };
+        v.ended.store(true, Ordering::Release);
+        *v.out.lock() = None;
+        for (_, (stop, _)) in v.calls.lock().drain() {
+            stop.abort();
+        }
+        v.answers.lock().clear();
+        v.toolbox.close();
+        tracing::info!("plugin {}: view {}", v.plugin, how.as_str());
+        let mut off = false;
+        if how.counts() {
+            let mut crashes = self.crashes.lock();
+            let times = crashes.entry(v.plugin.clone()).or_default();
+            times.retain(|t| t.elapsed() < CRASH_WINDOW);
+            times.push(Instant::now());
+            off = times.len() >= CRASHES;
+            if off {
+                times.clear();
+            }
+        }
+        self.tell(server, &v, PluginViewNews::Ended, how.as_str());
+        if off {
+            tracing::warn!(
+                "plugin {}: ended {CRASHES} times in a row, switched off",
+                v.plugin
+            );
+            let (server, plugin) = (server.clone(), v.plugin.clone());
+            server.rt.clone().spawn_blocking(move || {
+                if let Err(e) = server.plugins.enable(&plugin, false) {
+                    tracing::warn!("plugin {plugin}: {e}");
+                }
+                crate::handlers::plugins::changed(&server);
+            });
+        }
+    }
+
+    /// Asks the interface to open a plugin's panel.
+    pub fn show(&self, server: &Server, plugin: &str) {
+        let event = PluginViewEvent {
+            view: String::new(),
+            plugin: plugin.to_owned(),
+            news: PluginViewNews::Show,
+            detail: String::new(),
+        };
+        server.broadcast::<PluginView>(&event, None);
+    }
+
+    /// Closes the views of plugins that may not run any more (switched off, uninstalled, changed).
+    pub fn recheck(&self, server: &Arc<Server>) {
+        for v in self.all() {
+            let fine = server.plugins.on()
+                && server
+                    .plugins
+                    .get(&v.plugin)
+                    .is_some_and(|p| p.works() && p.record.fingerprint == v.fingerprint);
+            if !fine {
+                self.end(server, &v.id, End::Closed);
+                continue;
+            }
+            // a permission taken away stops what was under way with it
+            let Some(p) = server.plugins.get(&v.plugin) else {
+                continue;
+            };
+            let mut stopped = Vec::new();
+            v.calls.lock().retain(|id, (stop, need)| {
+                let keep = need.is_none_or(|n| api::allows(&p, n));
+                if !keep {
+                    stop.abort();
+                    stopped.extend(need.map(|n| (*id, n)));
+                }
+                keep
+            });
+            for (id, need) in stopped {
+                v.send(&answer(id, api::denied(need)));
+            }
+            v.send(&json!({ "event": "settings", "data": p.settings() }));
+            v.send(&json!({ "event": "context", "data": api::context(server, &v, &p) }));
+        }
+    }
+
+    /// Where the user is, from the interface; the open page hears what it may.
+    pub fn set_context(&self, server: &Server, c: PluginContext) {
+        *self.context.lock() = c;
+        for v in self.all() {
+            if let Some(p) = server.plugins.get(&v.plugin) {
+                v.send(&json!({ "event": "context", "data": api::context(server, &v, &p) }));
+            }
+        }
+    }
+
+    /// The user chose one of the plugin's commands.
+    pub fn command(&self, view: &str, command: &str) -> bool {
+        self.get(view).is_some_and(|v| {
+            v.manifest.commands.iter().any(|c| c.id == command)
+                && v.send(&json!({ "event": "command", "data": { "id": command } }))
+        })
+    }
+
+    /// The user's answer to something a page asked for ([`api`]): a path, or no.
+    pub fn answer(&self, view: &str, request: u64, path: Option<String>) {
+        if let Some(tx) = self
+            .get(view)
+            .and_then(|v| v.answers.lock().remove(&request))
+        {
+            let _ = tx.send(path);
+        }
+    }
+
+    /// The last requests sent for a plugin.
+    pub fn requests(&self, plugin: &str) -> Vec<NetLine> {
+        self.requests
+            .lock()
+            .get(plugin)
+            .map_or_else(Vec::new, |l| l.iter().cloned().collect())
+    }
+
+    fn sent(&self, plugin: &str, line: NetLine) {
+        let mut all = self.requests.lock();
+        let lines = all.entry(plugin.to_owned()).or_default();
+        if lines.len() >= LOG_LINES {
+            lines.pop_front();
+        }
+        lines.push_back(line);
+    }
+
+    /// Tells the interface about a view.
+    fn tell(&self, server: &Server, v: &View, what: PluginViewNews, detail: &str) {
+        server.broadcast::<PluginView>(
+            &PluginViewEvent {
+                view: v.id.clone(),
+                plugin: v.plugin.clone(),
+                news: what,
+                detail: detail.to_owned(),
+            },
+            None,
+        );
+    }
+
+    /// Text a page posted. `view` is the one the shell got it from.
+    pub fn receive(&self, server: &Arc<Server>, view: &str, text: &str) {
+        let Some(v) = self.get(view) else { return };
+        if text.len() > MAX_MESSAGE {
+            return;
+        }
+        let within = v.within_budget();
+        // too many: read only when that is cheap, to say so to a call
+        if !within && text.len() > 4096 {
+            return;
+        }
+        let Ok(m) = serde_json::from_str::<Message>(text) else {
+            return;
+        };
+        if let (Some(id), Some(call)) = (m.id, m.call) {
+            return self.begin(server, &v, id, call, m.args, within);
+        }
+        if !within {
+            return;
+        }
+        if let Some(id) = m.cancel {
+            if let Some((stop, _)) = v.calls.lock().remove(&id) {
+                stop.abort();
+            }
+            return;
+        }
+        if m.ready.is_some() {
+            self.tell(server, &v, PluginViewNews::Ready, "");
+        }
+        if m.pong.is_some() {
+            *v.asked.lock() = None;
+            if v.hung.swap(false, Ordering::AcqRel) {
+                self.tell(server, &v, PluginViewNews::Answers, "");
+            }
+        }
+        // two keys, and what they do is the interface's: nothing a plugin gains by making them up
+        if let Some(key @ ("palette" | "leave")) = m.key.as_deref() {
+            self.tell(server, &v, PluginViewNews::Key, key);
+        }
+        if let Some(l) = m.log {
+            let level = ["debug", "info", "warn", "error"]
+                .into_iter()
+                .find(|x| *x == l.level);
+            let mut logs = self.logs.lock();
+            let lines = logs.entry(v.plugin.clone()).or_default();
+            if lines.len() >= LOG_LINES {
+                lines.pop_front();
+            }
+            lines.push_back(LogLine {
+                at: chrono::Utc::now().timestamp_millis(),
+                level: level.unwrap_or("info").to_owned(),
+                text: l.text.chars().take(2000).collect(),
+            });
+        }
+    }
+
+    /// Runs a call of the page, beside the others, and answers it.
+    fn begin(
+        &self,
+        server: &Arc<Server>,
+        v: &Arc<View>,
+        id: u64,
+        call: String,
+        args: Value,
+        within: bool,
+    ) {
+        let mut calls = v.calls.lock();
+        if !within || calls.len() >= api::AT_ONCE || calls.contains_key(&id) {
+            drop(calls);
+            v.send(&answer(id, api::error("BUSY", "too many calls at once")));
+            return;
+        }
+        let need = api::needs(&call, &args);
+        let (s, view) = (server.clone(), v.clone());
+        let task = server.rt.spawn(async move {
+            let done = api::call(&s, &view, id, &call, args).await;
+            // no answer to a call that was stopped: that one has been answered
+            if view.calls.lock().remove(&id).is_some() {
+                view.send_wait(&answer(id, done)).await;
+            }
+        });
+        // under the lock the task takes at its end: it can't be over before it is in the list
+        calls.insert(id, (task.abort_handle(), need));
+    }
+
+    /// Asks the page every few seconds whether it still answers; the interface says when it
+    /// doesn't, and the user may stop it.
+    fn watch(&self, server: &Arc<Server>, view: &Arc<View>) {
+        let (server, view) = (Arc::downgrade(server), Arc::downgrade(view));
+        tokio_handle(&server).spawn(async move {
+            loop {
+                tokio::time::sleep(PING_EVERY).await;
+                let (Some(server), Some(v)) = (server.upgrade(), view.upgrade()) else {
+                    return;
+                };
+                if v.ended.load(Ordering::Acquire) {
+                    return;
+                }
+                let since = *v.asked.lock();
+                match since {
+                    None => {
+                        *v.asked.lock() = Some(Instant::now());
+                        v.send(&json!({ "ping": PINGS.fetch_add(1, Ordering::Relaxed) }));
+                    }
+                    Some(t) if t.elapsed() >= PING_WAIT => {
+                        if !v.hung.swap(true, Ordering::AcqRel) {
+                            server
+                                .plugin_host
+                                .tell(&server, &v, PluginViewNews::Silent, "");
+                        }
+                    }
+                    Some(_) => {}
+                }
+            }
+        });
+    }
+}
+
+fn answer(id: u64, r: api::CallResult) -> Value {
+    match r {
+        Ok(v) => json!({ "id": id, "ok": v }),
+        Err(e) => json!({ "id": id, "error": { "code": e.code, "message": e.message } }),
+    }
+}
+
+fn tokio_handle(server: &std::sync::Weak<Server>) -> tokio::runtime::Handle {
+    server
+        .upgrade()
+        .map_or_else(tokio::runtime::Handle::current, |s| s.rt.clone())
+}
