@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { describe, test } from "node:test";
 import { pathToFileURL } from "node:url";
 
+import { HOME, tools as disk } from "./disk.mjs";
 import { startFake } from "./fake.mjs";
 import { openPage, sleep, until } from "./page.mjs";
 
@@ -39,6 +40,18 @@ async function change(p, service) {
 }
 /** `list_children` 答出这些路径。 */
 const listed = (paths) => ({ list_children: { run: () => ({ folder: { path: "C:\\data", size_on_disk: 5 }, total: paths.length, items: paths.map((path) => ({ name: path.split("\\").at(-1), path, kind: "dir", size_on_disk: 5, size_on_disk_text: "5 B" })) }) } });
+/** 模型设计了这一张图：用户在图上看得到的字、每一行、合计那一处、记号。没有画出来就都是空的。 */
+async function drawn(panel, title = "看看", more = {}) {
+  fake.answer = ({ turn }) => (turn ? { text: "看图。" } : { calls: [{ name: "design_chart", args: { scan_id: "s1", title, panels: [panel] } }] });
+  drawn.page ??= await open("claude", { tools: { ...tools(), ...disk, ...more } });
+  const p = drawn.page;
+  if (p.all(".question").length) p.click("新对话");
+  const n = fake.chats().length;
+  p.ask("空间用在哪");
+  await until(() => fake.chats().length >= n + 2 && !p.busy(), "答完");
+  await sleep(400);
+  return { text: p.text(".chart.design"), rows: p.all(".chart.design [role=row]").map((r) => r.textContent), whole: p.text(".chart.design figcaption"), signs: p.all(".chart.design .unsure").map((e) => e.textContent) };
+}
 /** 程序的 `show`：做了什么照实答，参数记在 `got` 里。 */
 const shows = (got) => ({ run: (a) => (got.push(a), { done: Object.keys(a), not_done: [], on_screen: { visual: a.visual ?? "treemap", colors: "type", depth: 5 } }) });
 /** 程序认得这个 .git，建议保留（真的后端就是这样答的：不在能清理的里面，describe 说 keep）。 */
@@ -602,6 +615,61 @@ const CASES = {
     views.dispatchEvent(new p.window.Event("change", { bubbles: true }));
     await sleep(500);
     assert.match(p.text(), /disk full|没能存/, "看着是改好了，重新打开又变回「自己来」");
+  },
+
+  // ------------------------------------------------------------------ 第十四轮：模型自己设计图表，引用图上的项
+  // （假的盘在 disk.mjs：D:\ml 一共 537 GB，其中 datasets 129 GB、envs 34 GB。退回去不画也算对）
+  async "AI-43 同一处写十二遍再归成一组，画出来的不能比整个盘还大"() {
+    const { text } = await drawn({ mark: "bars", data: Array.from({ length: 12 }, () => ({ from: "children" })), groups: [{ name: "环境", match: ["envs"] }] });
+    assert.doesNotMatch(text, /TB|408 GB/, "envs 只有 34 GB，整个盘 537 GB");
+  },
+  async "AI-43 瀑布图：不在里面的不能减"() {
+    const { text } = await drawn({ mark: "waterfall", data: [{ from: "total", path: `${HOME}\\models`, name: "现在" }, { from: "total", path: `${HOME}\\envs`, minus: true }] });
+    assert.doesNotMatch(text, /214 GB/, "envs 不在 models 里，「剩下」是假的");
+  },
+  async "AI-43 按多久没改：带了过滤式，不能把没选中的都算成最近改的"() {
+    const { text } = await drawn({ mark: "strip", data: [{ from: "ages", query: "*.ckpt" }] });
+    assert.doesNotMatch(text, /537 GB/, "合计是整个盘，时间却只按 *.ckpt 查");
+  },
+  async "AI-44 估的数算进了「其余」和合计，要写明，不然不许混在一起"() {
+    const { rows, whole } = await drawn({ mark: "strip", data: [{ from: "total", path: `${HOME}\\envs` }, { from: "estimate", name: "重复的", bytes: 100 * 2 ** 30 }], rest_of: "" });
+    const rest = rows.find((r) => /其余|没有分进去/.test(r));
+    assert.ok(!rest || /估/.test(rest) || !/403 GB/.test(rest), `真的其余是 503 GB，写的是「${rest}」`);
+    const bars = await drawn({ mark: "bars", data: [{ from: "total", path: `${HOME}\\envs` }, { from: "estimate", name: "重复的", bytes: 100 * 2 ** 30 }] }, "再看看");
+    assert.ok(!/134 GB/.test(bars.whole) || /估/.test(bars.whole), `合计里有估的数，写的是「${bars.whole}」${whole}`);
+  },
+  async "AI-45 模型给一个文件夹起了别的名字，图上要看得到它是谁"() {
+    const { text } = await drawn({ mark: "bars", data: [{ from: "total", path: `${HOME}\\datasets`, name: "npm 依赖" }, { from: "total", path: `${HOME}\\envs` }] });
+    assert.ok(!text.includes("npm 依赖") || text.includes("datasets"), `图上写的是：${text}`);
+  },
+  async "AI-45 图上要由程序写明说的是哪个文件夹"() {
+    const { text } = await drawn({ mark: "bars", data: [{ from: "children", path: `${HOME}\\runs` }] }, "npm 缓存里最大的几项");
+    assert.ok(!text || text.includes("runs"), `图上写的是：${text}`);
+  },
+  async "AI-46 排在四十多个认得的后面、一起归进「可以放心删的」，照样要有记号"() {
+    const safe = Array.from({ length: 45 }, (_, i) => ({ path: `${HOME}\\projects\\p${i}\\node_modules`, what: "node_modules", cleanup: "safe", size_on_disk: 1000 }));
+    const clean = { run: () => ({ under: HOME, count: 45, size_on_disk: 45_000, candidates: safe }) };
+    const { signs } = await drawn({ mark: "bars", data: [{ from: "cleanup" }, { from: "total", path: `${HOME}\\datasets` }, { from: "total", path: `${HOME}\\envs` }], groups: [{ name: "可以放心删的", match: ["node_modules", `${HOME}\\datasets`] }, { name: "留着", match: ["envs"] }] }, "可以放心删的", { cleanup_candidates: clean });
+    assert.ok(signs.length, "datasets 没有核对，也没有说没核对");
+  },
+  async "AI-46 瀑布图里减掉的就是说要清理的，标题里没说也要核对"() {
+    const { signs } = await drawn({ mark: "waterfall", data: [{ from: "total", name: "现在" }, { from: "total", path: `${HOME}\\datasets`, name: "旧东西", minus: true }] }, "整理以后");
+    assert.ok(signs.length, "减掉的是 datasets，没有记号");
+  },
+  async "AI-47 标题里换个写法的假数字：900G、全角的数字"() {
+    for (const title of ["能腾出 900G", "能腾出 ９００ GB"]) await assert.rejects((await core("design.js")).design({ scan_id: "s1", title, panels: [{ mark: "bars", data: [{ from: "children" }] }] }), /is no number/, title);
+  },
+  async "AI-48 几处合在一起只留前几条，要写明还有多少没画"() {
+    const { text } = await drawn({ mark: "bars", data: [{ from: "children", path: `${HOME}\\envs` }, { from: "children" }], top: 2 });
+    assert.ok(!text || /其余|没有画|只列/.test(text), `图上写的是：${text}`);
+  },
+  async "AI-49 改了再问：框里看得到原来引用了哪几项"() {
+    const p = await open("openai");
+    p.emit("quote", { scan_id: "s1", items: [{ path: "C:\\data\\离婚协议", kind: "dir", size_on_disk: 5 }], total: 1 });
+    p.ask("这个能删吗");
+    await until(() => fake.chats().length && !p.busy(), "答完");
+    p.click("改了再问");
+    assert.match(p.text(".question"), /离婚协议/, "会跟着再发一次，框里却没有写");
   },
 
   // ------------------------------------------------------------------ 查过没有问题的
