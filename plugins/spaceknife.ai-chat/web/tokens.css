@@ -19,7 +19,7 @@
   --class-game: #BE1022;
   --class-code: #95ABD7;
   --class-data: #4CD39F;
-  --class-other: #C7D1E5;
+  --class-other: #AEBAD2; /* (a little darker than in the map, where blocks have edges) */
   --danger: var(--sk-danger, #A9212C);
   --warning: var(--sk-warning, #845D00);
   --success: var(--sk-success, #006D3D);
@@ -39,7 +39,7 @@
   --class-archive: #E5C547;
   --class-code: #B7CBF3;
   --class-data: #7BE8B9;
-  --class-other: #4A5162;
+  --class-other: #626B7F;
   --danger: var(--sk-danger, #FF6B6B);
   --warning: var(--sk-warning, #F5C542);
   --success: var(--sk-success, #3FCB80);
@@ -48,7 +48,7 @@
   --soft: color-mix(in srgb, var(--text) 82%, var(--bg));
   --off: color-mix(in srgb, var(--text) 40%, var(--bg));
   --line: color-mix(in srgb, var(--border) 65%, var(--bg));
-  --rest: color-mix(in srgb, var(--text) 16%, var(--surface));
+  --rest: color-mix(in srgb, var(--text) 32%, var(--surface));
   --sunken: color-mix(in srgb, var(--text) 6%, var(--bg));
   --hover: color-mix(in srgb, var(--text) 8%, var(--bg));
   --active: color-mix(in srgb, var(--text) 13%, var(--bg));

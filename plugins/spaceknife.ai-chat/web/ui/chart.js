@@ -6,13 +6,14 @@ import { t } from "../core/i18n.js";
 import { h, pathLink, visible } from "./dom.js";
 
 const KNOWN = ["video", "image", "audio", "archive", "exec", "doc", "game", "code", "data", "other"];
-/** One hue from strong to pale, the largest first; ages the other way round: the older the stronger. */
-const mix = (part) => `color-mix(in oklab, var(--accent) ${Math.round(part * 100)}%, var(--surface))`;
+/** One hue from strong (1) to pale (0): the largest first; ages the other way round, the older the
+ *  stronger. The palest still stands out from the card, 2:1 in both themes. */
+const mix = (part) => `color-mix(in oklab, var(--accent) ${Math.round(46 + 54 * part)}%, var(--surface))`;
 function colour(c, line, i, n) {
   if (!line.row) return "var(--rest)";
   if (c.kind === "types") return `var(--class-${KNOWN.includes(line.row.id) ? line.row.id : "other"})`;
-  if (c.kind === "age") return mix(0.18 + (0.82 * i) / Math.max(1, n - 1));
-  return mix(1 - (0.74 * i) / Math.max(1, n - 1));
+  if (c.kind === "age") return mix(i / Math.max(1, n - 1));
+  return mix(1 - i / Math.max(1, n - 1));
 }
 
 /** @param reveal `(path, scan)`: shows an item in the view */
