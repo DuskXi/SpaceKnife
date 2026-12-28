@@ -24,6 +24,7 @@ use super::net::{self, Counts, Part, Target};
 use super::{NetLine, View};
 use crate::app::Server;
 use crate::rpc::RpcError;
+use crate::tools::{Need, need_of};
 
 /// Calls of one page under way at once.
 pub const AT_ONCE: usize = 8;
@@ -76,15 +77,15 @@ impl From<RpcError> for CallError {
 }
 
 /// The permission a call needs; None: it needs none, or isn't one. Which tools a plugin may use is
-/// asked with [`crate::tools::permission_of`].
-pub fn needs(call: &str, args: &Value) -> Option<Permission> {
-    match call {
-        "tools.call" => crate::tools::permission_of(args["name"].as_str().unwrap_or("")),
-        "view.reveal" => Some(Permission::ScanRead),
-        "net.fetch" | "net.part" => Some(Permission::Net),
-        "files.part" | "files.save" => Some(Permission::FilesSave),
-        _ => None,
-    }
+/// asked with [`need_of`].
+pub fn needs(call: &str, args: &Value) -> Option<Need> {
+    Some(match call {
+        "tools.call" => return need_of(args["name"].as_str().unwrap_or("")),
+        "view.reveal" => Need::All(&[Permission::ScanRead]),
+        "net.fetch" | "net.part" => Need::All(&[Permission::Net]),
+        "files.part" | "files.save" => Need::All(&[Permission::FilesSave]),
+        _ => return None,
+    })
 }
 
 fn args<T: DeserializeOwned>(v: Value) -> Result<T, CallError> {
@@ -117,10 +118,8 @@ pub async fn call(
     a: Value,
 ) -> CallResult {
     let p = plugin_of(server, view)?;
-    if let Some(need) = needs(name, &a)
-        && !allows(&p, need)
-    {
-        return denied(need);
+    if let Some(no) = needs(name, &a).and_then(|n| n.missing(|x| allows(&p, x))) {
+        return denied(no);
     }
     let hide = Home::of(&p);
     let answer = match name {
@@ -287,7 +286,7 @@ fn tools(view: &View, p: &Installed) -> Value {
     let all = view.toolbox.list();
     let may = all
         .into_iter()
-        .filter(|t| crate::tools::permission_of(t.name).is_some_and(|need| allows(p, need)));
+        .filter(|t| need_of(t.name).is_some_and(|n| n.missing(|x| allows(p, x)).is_none()));
     may.map(|t| {
         json!({
             "name": t.name, "title": t.title, "description": t.description,
@@ -308,7 +307,7 @@ struct ToolArgs {
 async fn tool(view: &View, p: &Installed, a: Value, home: &Home) -> CallResult {
     let mut a: ToolArgs = args(a)?;
     // checked in `call` already when it is one a plugin may use
-    if crate::tools::permission_of(&a.name).is_none() || !view.toolbox.has(&a.name) {
+    if need_of(&a.name).is_none() || !view.toolbox.has(&a.name) {
         return error("UNKNOWN", format!("there is no tool {:?}", a.name));
     }
     if a.args.is_null() {

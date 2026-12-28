@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sk_core::plugins::manifest::{Manifest, Permission};
+use sk_core::plugins::manifest::Manifest;
 use sk_core::plugins::page::{Addresses, MAX_MESSAGE, Page};
 use sk_core::plugins::storage::Storage;
 use sk_core::plugins::{Error, State};
@@ -133,7 +133,7 @@ pub struct View {
 struct Under {
     stop: AbortHandle,
     /// what it needs
-    need: Option<Permission>,
+    need: Option<crate::tools::Need>,
     /// where its request goes: an endpoint's id
     to: Option<String>,
 }
@@ -539,7 +539,9 @@ impl PluginHost {
             let mut stopped = Vec::new();
             v.calls.lock().retain(|id, c| {
                 let why = match (c.need, &c.to) {
-                    (Some(n), _) if !api::allows(&p, n) => api::denied(n),
+                    (Some(n), _) if let Some(no) = n.missing(|x| api::allows(&p, x)) => {
+                        api::denied(no)
+                    }
                     (_, Some(to)) if p.address(to).is_none() => api::no_address(),
                     _ => return true,
                 };
