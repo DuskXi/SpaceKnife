@@ -1091,6 +1091,13 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .cmp-badge { display: inline-flex; align-items: center; height: 15px; padding: 0 5px; border-radius: 4px; font-size: 10px; font-weight: 600; flex: none; }
 .cmp-badge.new { background: var(--sk-color-accent-default); color: var(--sk-color-text-on-accent); }
 .cmp-badge.deleted { box-shadow: inset 0 0 0 1px var(--sk-color-line-strong); color: var(--sk-color-text-secondary); }
+.cmp-badge.here { background: var(--sk-color-text-secondary); color: var(--sk-color-bg-panel); }
+/* what moved: its colour with stripes, as on the map (UI-W6-44) */
+.cmp-striped { background: repeating-linear-gradient(135deg, var(--cmp-fill) 0 3px, color-mix(in srgb, var(--cmp-fill) 78%, #000) 3px 6px); }
+.cmp-moved-sum { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: -2px -6px; padding: 2px 6px; border: 0; border-radius: var(--sk-radius-sm); background: transparent; color: inherit; text-align: left; }
+.cmp-moved-sum:hover { background: var(--sk-color-bg-hover); }
+.cmp-moved-sum > :first-child { flex: none; }
+.cmp-moved-sum > .muted { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cmp-list { padding: 8px 0 4px; border-bottom: 1px solid var(--sk-color-line-subtle); }
 .cmp-list-head { padding: 4px 16px 6px; }
 .cmp-empty { padding: 4px 16px 8px; }
@@ -1100,6 +1107,13 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .cmp-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .cmp-row-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .cmp-row-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sk-color-text-primary); }
+.cmp-move { position: relative; display: flex; align-items: stretch; }
+.cmp-move .cmp-row { padding-top: 5px; padding-bottom: 5px; }
+.cmp-move.on .cmp-row { background: color-mix(in srgb, var(--sk-color-accent-default) 14%, transparent); font-weight: 600; }
+.cmp-move-from { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 400; color: var(--sk-color-text-tertiary); }
+/* over the size, on hover or focus: the way back to where it was */
+.cmp-move-back { position: absolute; right: 12px; bottom: 3px; width: 22px; height: 20px; opacity: 0; background: var(--sk-color-bg-raised); }
+.cmp-move:hover .cmp-move-back, .cmp-move-back:focus-visible { opacity: 1; }
 .cmp-reason { color: var(--sk-color-text-tertiary); white-space: nowrap; flex: none; }
 .cmp-bar { height: 3px; border-radius: 2px; min-width: 2px; }
 .cmp-row-delta { flex: none; width: 70px; text-align: right; color: var(--sk-color-text-primary); }
@@ -1117,6 +1131,9 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .cmp-card-title { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .cmp-card-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cmp-card-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmp-card-move { display: flex; flex-direction: column; gap: 3px; padding-top: 6px; border-top: 1px solid var(--sk-color-line-subtle); }
+.cmp-card-end { display: flex; gap: 6px; color: var(--sk-color-text-primary); overflow-wrap: anywhere; }
+.cmp-card-end svg { flex: none; margin-top: 2px; }
 .cmp-card-kids { display: flex; flex-direction: column; gap: 4px; padding-top: 6px; border-top: 1px solid var(--sk-color-line-subtle); }
 .cmp-card-kid { display: flex; align-items: center; gap: 6px; }
 .cmp-card-hint { padding-top: 2px; color: var(--sk-color-text-tertiary); }

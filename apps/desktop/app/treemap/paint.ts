@@ -4,7 +4,7 @@
 
 import { themes } from "@design/tokens";
 
-import { diffColor, type Tiers } from "@/lib/diff";
+import { badgeRoom, type ChangeBadge, changeText, diffColor, isMoved, moveColor, rowBadge, type Tiers } from "@/lib/diff";
 import { FONT_MONO, FONT_UI } from "@/lib/fonts";
 import { t } from "@/lib/i18n";
 import type { PlaceTone } from "@/lib/places";
@@ -12,7 +12,7 @@ import { palette } from "@/lib/theme";
 import { branchFill } from "@/visual/colors";
 import { ICON_ROOM, ICON_SIZE, type LabelIcon, placeColor, rowPlace } from "@/visual/places";
 
-import { DStat, Flag, Kind, Label, type DrawFrame } from "./frame";
+import { Flag, Kind, Label, type DrawFrame } from "./frame";
 
 export type ColorMode = "class" | "flat" | "time" | "branch";
 
@@ -79,8 +79,11 @@ export interface TagItem {
   y: number;
   tag: number;
   alpha: number;
-  /** compare views: a 「新增」 (solid) or 「已删除」 (outline) badge instead of a tag marker (UI-W6-16) */
-  badge?: "new" | "deleted";
+  /** compare views: a 「新增」 (solid), 「已删除」 (outline), 「搬走」 or 「搬来」 badge instead of a tag
+   * marker (UI-W6-16, UI-W6-44) */
+  badge?: ChangeBadge;
+  /** `x` is the badge's right edge */
+  right?: boolean;
 }
 
 export interface PaintOptions {
@@ -193,7 +196,7 @@ export function blockRadius(kind: number, g: { fileRadius: number; folderRadius:
 /** Fill of a block that is not an open folder. 「顶层分支」 needs the frame's branch and depth columns
  * (a frame without them is neutral). */
 export function fillOf(
-  f: Pick<DrawFrame, "kind" | "cls" | "tone" | "delta"> & Partial<Pick<DrawFrame, "branch" | "depth">>,
+  f: Pick<DrawFrame, "kind" | "cls" | "tone" | "delta"> & Partial<Pick<DrawFrame, "branch" | "depth" | "dstat" | "size">>,
   i: number,
   mode: ColorMode,
   classIds: string[],
@@ -204,6 +207,7 @@ export function fillOf(
   const kind = f.kind[i]!;
   if (tiers && f.delta) {
     const d = Number(f.delta[i]);
+    if (isMoved(f.dstat?.[i])) return rgba(moveColor(Number(f.size?.[i] ?? d), tiers));
     return d === 0 ? rgba(T.collapsed) : rgba(diffColor(d, tiers));
   }
   // files, collapsed folders and aggregates take their branch's hue at their depth's tier
@@ -217,6 +221,16 @@ export function fillOf(
   if (custom) return rgba(custom);
   const cls = classIds[f.cls[i]!] ?? "other";
   return rgba((T.class as Record<string, string>)[cls] ?? T.class.other);
+}
+
+/** The stripes over what moved in a comparison (UI-W6-44): dark ones where the label is light, light
+ * ones where it is dark. Colour alone does not tell the three kinds of change apart for everyone. */
+export function fillStripes(fill: RGBA, dpr: number): { pattern: number; patternColor: RGBA; patternSize: number } {
+  const S = palette().treemap.diff.stripe;
+  const [r, g, b, a] = rgba(luminance(fill) > 0.18 ? S.onLight : S.onDark);
+  // the shaders put a stripe in the place of the fill, not over it
+  const on = (c: number, under: number) => c * a + under * (1 - a);
+  return { pattern: Pattern.STRIPES_45, patternColor: [on(r, fill[0]), on(g, fill[1]), on(b, fill[2]), fill[3]], patternSize: 7 * dpr };
 }
 
 /** The instances and labels of a frame. `reuse`: the `instances` of the previous paint, filled again
@@ -284,7 +298,12 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
         topOnly: true,
         alpha,
       });
-      const right = f.tag[i] ? 22 * dpr : 5 * dpr;
+      // a folder that moved as a whole says so in its header (UI-W6-44)
+      const mark = o.diff && isMoved(f.dstat?.[i]) ? rowBadge(f.dstat, i, f.parent[i]!) : null;
+      const badge = mark && w >= (badgeRoom(mark) + 70) * dpr ? mark : null;
+      const tagRoom = f.tag[i] ? 22 * dpr : 5 * dpr;
+      const right = tagRoom + (badge ? badgeRoom(badge) * dpr : 0);
+      if (badge) tags.push({ x: x + w - tagRoom, y: y + bw + (headerH - 15 * dpr) / 2, tag: 0, alpha, badge, right: true });
       const title: TextItem = {
         x: x + 6 * dpr,
         y: y + bw + 13 * dpr,
@@ -293,7 +312,7 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
         color: lit ? T.halo.text : lvl.headerText,
         maxWidth: w - 6 * dpr - right,
         sub: {
-          text: o.diff && f.delta ? o.diff.formatDelta(Number(f.delta[i])) : o.formatSize(size),
+          text: o.diff && f.delta ? changeText(Number(f.delta[i]), size, f.dstat?.[i], o.diff.formatDelta, o.formatSize) : o.formatSize(size),
           font: `400 ${10.5 * fsc * dpr}px ${FONT_MONO}`,
           color: lit ? T.halo.sub : lvl.headerSub,
         },
@@ -308,7 +327,7 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
     let text: string;
     let sub: string;
     let line1 = name;
-    let line2 = o.diff && f.delta ? o.diff.formatDelta(Number(f.delta[i])) : o.formatSize(size);
+    let line2 = o.diff && f.delta ? changeText(Number(f.delta[i]), size, f.dstat?.[i], o.diff.formatDelta, o.formatSize) : o.formatSize(size);
     let weight = 500;
     let alpha = dim ? T.dimOpacity : 1;
     if (kind === Kind.FREE || kind === Kind.UNKNOWN || kind === Kind.PENDING) {
@@ -360,6 +379,8 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
         pattern: aggregate ? Pattern.DOTS : Pattern.NONE,
         patternColor: aggregate ? rgba(luminance(fill) > 0.18 ? T.dot.onLight : T.dot.onDark) : NONE,
         patternSize: 6 * dpr,
+        // aggregates keep their dots
+        ...(o.diff && !aggregate && isMoved(f.dstat?.[i]) ? fillStripes(fill, dpr) : null),
         alpha,
       });
       [text, sub] = labelColors(fill);
@@ -407,10 +428,9 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
       }
     }
     if (f.tag[i] && w >= 22 * dpr && h >= 18 * dpr) tags.push({ x: x + w - 18 * dpr, y: y + 4 * dpr, tag: f.tag[i]!, alpha });
-    // 「新增」 / 「已删除」 on blocks of at least 70 × 40 (UI-W6-16, W6 待定 7)
-    const st = f.dstat ? f.dstat[i]! : DStat.SAME;
-    if ((st === DStat.NEW || st === DStat.DELETED) && cw >= 70 && ch >= 40)
-      tags.push({ x: x + 6 * dpr, y: y + h - 21 * dpr, tag: 0, alpha, badge: st === DStat.NEW ? "new" : "deleted" });
+    // 「新增」 / 「已删除」 / 「搬走」 / 「搬来」 on blocks of at least 70 × 40 (UI-W6-16, W6 待定 7)
+    const badge = rowBadge(f.dstat, i, f.parent[i]!);
+    if (badge && cw >= 70 && ch >= 40) tags.push({ x: x + 6 * dpr, y: y + h - 21 * dpr, tag: 0, alpha, badge });
   }
 
   // state layers: hover inset, then the selection on top (UI-TM-28, UI-TM-30)

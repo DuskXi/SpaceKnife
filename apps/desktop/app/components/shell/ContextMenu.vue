@@ -16,9 +16,10 @@ import { tagLabel } from "@/lib/tags";
 import type { PathForms } from "@/protocol/generated";
 import { basketAdd, basketAddBlock, call, rescanFolder, viewCall } from "@/state/actions";
 import { closeMenu } from "@/state/menu";
+import { goToOtherEnd } from "@/state/compare";
 import { runPluginCommand } from "@/state/plugins";
 import { toast, useApp } from "@/state/store";
-import { Kind } from "@/visual/frame";
+import { DStat, Kind } from "@/visual/frame";
 import { hitOfKey } from "@/visual/hover";
 import { rowTitle } from "@/visual/rowTitle";
 import { HIT_NONE, HIT_ROOT } from "@/visual/types";
@@ -183,6 +184,7 @@ const items = computed<Item[]>(() => {
   const noTerminal = noPath ?? (fm && folderPath == null ? notOpenable() : undefined);
   const parentRow = r >= 0 ? f.parent[r]! : -1;
   const n = node.value;
+  const moved = r >= 0 ? f.dstat?.[r] : f.info.root?.dstat;
   const folderNode = folder.value ? n : parentRow >= 0 ? f.node[parentRow]! : null;
   const all: Item[] = [
     { id: "open", icon: folder.value ? "folder" : "file", label: t("打开"), disabled: noOpen, run: () => path != null && void window.sk.shell.openPath(path) },
@@ -198,6 +200,9 @@ const items = computed<Item[]>(() => {
     { id: "copy", icon: "copy", label: t("复制路径"), sub: "copy", disabled: noPath },
     { id: "tag", icon: "tag", label: t("加标签"), sub: "tag", disabled: group.value ? t("小项聚合块不能加标签") : undefined },
     { id: "zoom", icon: "layers", label: t("只看这里（放大）"), keys: "Enter", run: () => void viewCall(m.viewId, "view.zoom", { key: m.key }) },
+    ...(moved === DStat.MOVED_OUT || moved === DStat.MOVED_IN
+      ? [{ id: "moved", icon: "moved" as IconName, label: moved === DStat.MOVED_OUT ? t("看它搬到了哪里") : t("看它从哪里搬来"), run: () => void goToOtherEnd(m.viewId, m.key).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e))) }]
+      : []),
     ...(folder.value ? [{ id: "classify", icon: "palette" as IconName, label: t("归类"), sub: "classify" as const, disabled: gone }] : []),
     {
       id: "rescan",

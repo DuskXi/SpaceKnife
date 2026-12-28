@@ -196,10 +196,19 @@ export const tokens = {
         "2": "#9A5313",
         "3": "#F08A2A"
       },
+      "move": {
+        "0": "#551652",
+        "1": "#70306C",
+        "2": "#92508C"
+      },
       "shrink": {
         "0": "#0F3050",
         "1": "#18497A",
         "2": "#236AA5"
+      },
+      "stripe": {
+        "onDark": "#00000029",
+        "onLight": "#FFFFFF4D"
       }
     },
     "dimOpacity": 0.12,
@@ -610,10 +619,19 @@ export const themes: Readonly<Record<ThemeName, Theme>> = {
           "2": "#ED8032",
           "3": "#D76900"
         },
+        "move": {
+          "0": "#F3C6F5",
+          "1": "#D29BD4",
+          "2": "#854888"
+        },
         "shrink": {
           "0": "#C6DCF3",
           "1": "#85B6E9",
           "2": "#2569A8"
+        },
+        "stripe": {
+          "onDark": "#00000029",
+          "onLight": "#FFFFFF4D"
         }
       },
       "dimOpacity": 0.12,
@@ -925,9 +943,14 @@ export const cssVar = {
   "treemap.diff.grow.1": "var(--sk-treemap-diff-grow-1)",
   "treemap.diff.grow.2": "var(--sk-treemap-diff-grow-2)",
   "treemap.diff.grow.3": "var(--sk-treemap-diff-grow-3)",
+  "treemap.diff.move.0": "var(--sk-treemap-diff-move-0)",
+  "treemap.diff.move.1": "var(--sk-treemap-diff-move-1)",
+  "treemap.diff.move.2": "var(--sk-treemap-diff-move-2)",
   "treemap.diff.shrink.0": "var(--sk-treemap-diff-shrink-0)",
   "treemap.diff.shrink.1": "var(--sk-treemap-diff-shrink-1)",
   "treemap.diff.shrink.2": "var(--sk-treemap-diff-shrink-2)",
+  "treemap.diff.stripe.onDark": "var(--sk-treemap-diff-stripe-on-dark)",
+  "treemap.diff.stripe.onLight": "var(--sk-treemap-diff-stripe-on-light)",
   "treemap.dimOpacity": "var(--sk-treemap-dim-opacity)",
   "treemap.dot.onDark": "var(--sk-treemap-dot-on-dark)",
   "treemap.dot.onLight": "var(--sk-treemap-dot-on-light)",
