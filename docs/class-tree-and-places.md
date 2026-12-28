@@ -111,7 +111,21 @@
 - 例外照旧：`.3gp` 同时在视频和音频里，`:class:音频` 仍然匹配它；但在树里它只属于视频，`音频/…` 不匹配。
 - Everything 语法里写法一样（`class:code/rust`），两种语法来回换时意思不丢。
 
-### 2.8 用在哪里
+### 2.8 和「里面是什么」对不对得上
+
+看成分（[composition.md](composition.md)）说的是文件自己是什么，类别树还要看它放在哪里。同一个文件夹，两边绝大多数时候说的是同一类；下面这几种情况按设计就会不同：
+
+| 在哪里 | 类别树 | 成分 |
+|---|---|---|
+| 游戏、模型缓存、系统区里 | 整个归游戏、数据、程序 | 按文件本身：视频、图片、程序…… |
+| 依赖包、编译产物、版本库、开发缓存里 | 代码下面的那一组 | 按文件本身：程序文件、源代码、图片…… |
+| 没有类别的文件，在项目、安装的软件、应用数据里 | 跟着那个地方走 | 「认不出扩展名的」 |
+| 用户给文件夹指定了类别，或挪过扩展名 | 听用户的 | 不受影响 |
+| 选了「都算代码」的项目里 | 全归代码 | 按文件本身 |
+
+`tree.summary` 的 `folder_class` 说得出是哪个文件夹、凭什么归过去的，界面拿它来解释。除去这些，剩下的不同只有几种，加起来不到千分之三：`.csv` 和 `.tsv` 在类别树里总是表格，成分把 1 MB 以上的说成数据文件；安装程序都是 `.exe`，成分按名字分得出；几个只有成分认得的扩展名，类别树说「认不出」。
+
+### 2.9 用在哪里
 
 - **类别统计**：点一个大类展开中级，再点展开细级。滑块停在哪一级，默认就列到哪一级。
 - **图例**：只列当前画面里有的，太小的并成「其余」，总数不变。
@@ -423,18 +437,18 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 | `vcs` 版本库 | `vcs` 版本库 |  | 在 `.git`、`.hg`、`.svn` 里 |
 | `in-project` 项目里的其他文件 | `media` 图片、声音和视频 |  | 只在「全算代码」时有 |
 |  | `data` 数据和模型 |  | 只在「全算代码」时有 |
-|  | `rest` 其余的 |  | 只在「全算代码」时有 |
+|  | `rest` 其余的 |  | 没有类别、跟着项目走的；选「都算代码」时还有文档、程序这些 |
 
 ### `data` 数据/模型（4 个中级，12 个细级）
 
 | 中级 | 细级 | 扩展名 | 另外怎么认 |
 |---|---|---|---|
-| `model` 模型文件 | `weights` 模型权重 | safetensors gguf ggml onnx tflite mlmodel ckpt pt pth；**收进来**：pdparams nemo keras distcp |  |
-|  | `checkpoint` 训练检查点 |  | 权重文件名里有步数，或在按步数编号的文件夹里，或是优化器状态 |
+| `model` 模型文件 | `weights` 模型权重 | safetensors gguf ggml onnx tflite mlmodel ckpt pt pth；**收进来**：pdparams nemo keras distcp | 库按惯例起名的 `.bin`（`pytorch_model.bin` 等，1 MB 以上） |
+|  | `checkpoint` 训练检查点 |  | 权重文件名里有步数（`epoch=3.ckpt`），或在按步数编号的文件夹里（`checkpoint-1000`，隔一层也算），或是优化器状态（`optimizer.pt`） |
 | `files` 数据文件 | `records` JSON 和 JSONL | json jsonl ndjson |  |
 |  | `columns` 列式表（Parquet、Arrow 等） | parquet arrow feather avro orc |  |
 |  | `arrays` 数组和序列化 | h5 hdf5 he5 npy npz pkl pickle joblib tfrecord；**收进来**：mds |  |
-|  | `metrics` 训练记录和指标 | **收进来**：tfevents wandb | 在训练文件夹里（旁边有 TensorBoard 记录、`trainer_state.json`、`wandb`）的 `.jsonl`、`.json` |
+|  | `metrics` 训练记录和指标 | **收进来**：tfevents wandb |  |
 | `database` 数据库 | `sqlite` SQLite 和 DuckDB | db sqlite sqlite3 db3 duckdb；**收进来**：db-wal db-shm |  |
 |  | `server` 服务器数据库 | ibd myd myi mdf ldf ndf dbf；**收进来**：frm |  |
 |  | `app-database` 应用数据库 | mdb accdb ldb vscdb realm kdbx；**收进来**：edb |  |

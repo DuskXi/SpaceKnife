@@ -238,7 +238,7 @@ struct Eval<'a> {
     index: Arc<NameIndex>,
     /// own tags and those of the folders above, when the tree asks for tags
     tags: Vec<u8>,
-    /// what every file is, when the tree asks for a class inside a class
+    /// what every file is, when the tree asks for classes
     inside: Option<Classes>,
     /// the class each folder gives the files in it, when the tree asks for classes
     folder_col: Option<Arc<Vec<u8>>>,
@@ -358,9 +358,7 @@ impl<'a> Eval<'a> {
             }
             _ => None,
         };
-        let asks =
-            |e: &Expr| matches!(e, Expr::Class(c) if c.contains('/') || c == "code" || c == OTHER);
-        let inside = expr.any(&asks).then(|| {
+        let inside = expr.any(&|e| matches!(e, Expr::Class(_))).then(|| {
             let basis = Basis::new(ctx.classes.clone());
             basis.set_folder_classes(ctx.folder_classes.clone());
             basis.classes(nodes)
@@ -544,16 +542,17 @@ impl<'a> Eval<'a> {
             .collect();
         let size = self.nodes.sizes();
         let (kind, ext) = (self.kind, self.ext);
-        // an extension that code shares with drawings in three dimensions, which are in no class
+        // files that are in another class than their extension
         let inside = self.inside.as_ref();
-        let mesh = |i: usize, e: u16| {
-            inside
-                .is_some_and(|c| c.kinds.meshes(e).is_some() && c.is_mesh(self.nodes, i as NodeId))
-        };
+        let moved = |i: usize| inside.and_then(|c| c.moved(self.nodes, i as NodeId));
         let member = |i: usize, want_other: bool| -> bool {
             let e = ext[i];
-            if mesh(i, e) {
-                return want_other || class_id == OTHER;
+            if let Some(c) = moved(i) {
+                return if want_other {
+                    c as usize == other
+                } else {
+                    idx == Some(c as usize)
+                };
             }
             for &(id, packet, stream_cls, plain, other_plain) in &splits {
                 if id == e {

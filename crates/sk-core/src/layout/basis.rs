@@ -183,13 +183,13 @@ impl Classes {
         self.folders.as_ref().map(|f| &f.found)
     }
 
-    /// Class index of a node by its extension alone (and size, for `ts`; and what lies beside it,
-    /// for `obj`).
+    /// Class index of a node by its extension alone (and size, for `ts`; what lies beside it, for
+    /// `obj`; its name, for `bin`).
     #[inline]
     pub fn ext_cls_of(&self, nodes: &Nodes, id: NodeId) -> u8 {
         let e = nodes.ext(id);
-        if self.kinds.meshes(e).is_some() && self.is_mesh(nodes, id) {
-            return self.other;
+        if let Some(c) = self.moved(nodes, id) {
+            return c;
         }
         for &(ext_id, packet, stream, plain) in &self.ext.splits {
             if ext_id == e {
@@ -207,13 +207,13 @@ impl Classes {
             .unwrap_or(self.other)
     }
 
-    /// An `obj` that is a drawing in three dimensions, unless the user put them in a class.
-    pub fn is_mesh(&self, nodes: &Nodes, id: NodeId) -> bool {
-        let e = nodes.ext(id);
-        let code = self.kinds.meshes(e);
-        code.is_some()
-            && self.ext.colors.get(e as usize).copied() == code
-            && self.kinds.is_mesh(nodes, id, self.folders.as_ref())
+    /// The class of a file that isn't in the one of its extension ([`Kinds::moved`]), unless the
+    /// user put the extension in another.
+    #[inline]
+    pub fn moved(&self, nodes: &Nodes, id: NodeId) -> Option<u8> {
+        let (from, to) = self.kinds.moved(nodes, id, self.folders.as_ref())?;
+        let now = self.ext.colors.get(nodes.ext(id) as usize);
+        (now == Some(&from)).then_some(to)
     }
 
     /// The detail of the class tree a file is in: below the class it has here.

@@ -232,6 +232,29 @@ mod scans {
                 ]),
             ),
             (
+                "run",
+                d([
+                    (
+                        "checkpoint-1000",
+                        d([
+                            ("model.safetensors", f(100)),
+                            ("ema", names(&["model.safetensors"])),
+                        ]),
+                    ),
+                    (
+                        "final",
+                        names(&["model.safetensors", "epoch=3.ckpt", "optimizer.pt"]),
+                    ),
+                ]),
+            ),
+            (
+                "hub",
+                d([
+                    ("pytorch_model.bin", f(5 << 20)),
+                    ("firmware.bin", f(5 << 20)),
+                ]),
+            ),
+            (
                 "next",
                 d([("include", names(&["x.h"])), ("src", names(&["x.cpp"]))]),
             ),
@@ -270,6 +293,17 @@ mod scans {
             ("lib/node_modules/p/i.png", "code/installed"),
             ("lib/node_modules/p/i.js", "code/installed"),
             ("lib/data/w.safetensors", "data/weights"),
+            // by names: what a run saved, what a library calls a model
+            ("run/checkpoint-1000/model.safetensors", "data/checkpoint"),
+            (
+                "run/checkpoint-1000/ema/model.safetensors",
+                "data/checkpoint",
+            ),
+            ("run/final/model.safetensors", "data/weights"),
+            ("run/final/epoch=3.ckpt", "data/checkpoint"),
+            ("run/final/optimizer.pt", "data/checkpoint"),
+            ("hub/pytorch_model.bin", "data/weights"),
+            ("hub/firmware.bin", "other/unknown"),
             ("lib/data/w.qzx", "code/rest"),
         ] {
             let d = classes.detail_of(&nodes, find(&nodes, file));
