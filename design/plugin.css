@@ -1,0 +1,163 @@
+/* What plugins get as /_sk/v1.css (docs/plugins.md, section 5.10): SpaceKnife's colours, sizes and basic
+   controls. tools/gen_design.mjs makes crates/sk-core/src/plugins/page/v1.css of it.
+
+   The names are an interface: plugins that people have installed use them. Add, but don't rename or
+   take away. Nothing here styles an element by itself, and every class is in :where(), so whatever a
+   plugin writes comes before it.
+
+   In @variables: a design token in braces, the same for both themes, or `light | dark`. */
+@variables {
+  /* surfaces */
+  bg: {color.bg.panel};
+  canvas: {color.bg.window};
+  surface: {color.bg.raised};
+  sunken: {color.bg.sunken};
+  hover: {color.bg.hover};
+  active: {color.bg.active};
+  /* text */
+  text: {color.text.primary};
+  text-muted: {color.text.tertiary};
+  text-off: {color.text.disabled};
+  /* lines */
+  line: {color.line.subtle};
+  border: {color.line.strong};
+  /* the one colour that asks to be pressed */
+  accent: {color.accent.default};
+  on-accent: {color.text.onAccent};
+  /* states */
+  danger: {color.status.danger};
+  warning: {color.status.warning};
+  success: {color.status.success};
+  /* what changed: more, less, and what only went to another place. Told apart with any colour vision */
+  more: #D76900 | #C96100;
+  less: #2569A8 | #3D85C6;
+  moved: #96306F | #92508C;
+  /* things that have no colour of their own, in this order; the rest together in the last */
+  chart-1: #257DE0 | #338CED;
+  chart-2: #D9631A | #E76624;
+  chart-3: #0A9477 | #00A888;
+  chart-4: #9A6B00 | #D28E05;
+  chart-5: #C24A86 | #E24D8B;
+  chart-6: #3F8F2E | #0AAC23;
+  chart-rest: {color.meter.used};
+  /* file classes and ages, as in the picture */
+  class-video: {treemap.class.video};
+  class-image: {treemap.class.image};
+  class-audio: {treemap.class.audio};
+  class-archive: {treemap.class.archive};
+  class-exec: {treemap.class.exec};
+  class-doc: {treemap.class.doc};
+  class-game: {treemap.class.game};
+  class-code: {treemap.class.code};
+  class-data: {treemap.class.data};
+  class-other: {treemap.class.other};
+  age-0: {treemap.time.0};
+  age-1: {treemap.time.1};
+  age-2: {treemap.time.2};
+  age-3: {treemap.time.3};
+  age-4: {treemap.time.4};
+  /* type. (Names before the generic ones: where WebKitGTK takes a variable font for those, lines have
+     no height and what stands in them can't be clicked) */
+  font: "Geist", system-ui, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", sans-serif;
+  font-mono: "Geist Mono", ui-monospace, "Cascadia Mono", Consolas, Menlo, "DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", monospace;
+  size-small: {font.size.small};
+  size-label: {font.size.label};
+  size-body: {font.size.body};
+  size-title: {font.size.title};
+  size-heading: {font.size.heading};
+  /* spaces, by their pixels */
+  space-4: {space.2};
+  space-8: {space.4};
+  space-12: {space.5};
+  space-16: {space.6};
+  space-24: {space.8};
+  /* shapes */
+  radius: {radius.md};
+  radius-small: {radius.sm};
+  radius-large: {radius.lg};
+  shadow: {shadow.popover};
+}
+
+/* ------------------------------------------------------------ the page */
+:where(.sk-page) { margin: 0; background: var(--sk-bg); color: var(--sk-text); font: 400 var(--sk-size-body)/1.45 var(--sk-font); font-variant-numeric: tabular-nums; }
+:where(.sk-page, .sk-page *, [class*="sk-"]) { box-sizing: border-box; }
+:where(.sk-page :focus-visible) { outline: 2px solid var(--sk-accent); outline-offset: 1px; }
+:where(.sk-muted) { color: var(--sk-text-muted); font-size: var(--sk-size-label); }
+:where(.sk-mono) { font-family: var(--sk-font-mono); }
+/* the beginning is cut off, the end is what tells paths apart: put the text into a <bdi> */
+:where(.sk-path) { display: block; min-width: 0; overflow: hidden; direction: rtl; text-align: left; text-overflow: ellipsis; white-space: nowrap; color: var(--sk-text-muted); font-size: var(--sk-size-small); }
+:where(.sk-empty) { display: grid; justify-items: center; gap: var(--sk-space-8); max-width: 380px; margin: 0 auto; padding: 48px var(--sk-space-12); color: var(--sk-text-muted); text-align: center; }
+
+/* ------------------------------------------------------------ controls */
+:where(.sk-button) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 var(--sk-space-12); border: 0; border-radius: var(--sk-radius); background: var(--sk-surface); box-shadow: inset 0 0 0 1px var(--sk-border); color: var(--sk-text); font: inherit; white-space: nowrap; cursor: pointer; }
+:where(.sk-button:hover) { background: var(--sk-hover); }
+:where(.sk-button:active, .sk-button[aria-pressed="true"]) { background: var(--sk-active); }
+:where(.sk-button.sk-primary) { background: var(--sk-accent); box-shadow: none; color: var(--sk-on-accent); font-weight: 600; }
+:where(.sk-button.sk-primary:hover) { background: color-mix(in srgb, var(--sk-accent) 90%, var(--sk-text)); }
+:where(.sk-button.sk-plain:not(:hover, :active, [aria-pressed="true"])) { background: transparent; }
+:where(.sk-button.sk-plain) { box-shadow: none; }
+:where(.sk-button.sk-small) { height: 28px; padding: 0 var(--sk-space-8); font-size: var(--sk-size-label); }
+:where(.sk-button:disabled, .sk-button[aria-disabled="true"]) { background: transparent; box-shadow: inset 0 0 0 1px var(--sk-line); color: var(--sk-text-off); cursor: default; }
+:where(.sk-button.sk-primary:disabled) { background: var(--sk-active); box-shadow: none; }
+
+:where(.sk-icon-button) { flex: none; display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--sk-radius); background: transparent; color: var(--sk-text-muted); cursor: pointer; }
+:where(.sk-icon-button.sk-small) { width: 28px; height: 28px; }
+:where(.sk-icon-button:hover:not(:disabled)) { background: var(--sk-hover); color: var(--sk-text); }
+:where(.sk-icon-button:active:not(:disabled), .sk-icon-button[aria-pressed="true"]) { background: var(--sk-active); color: var(--sk-text); }
+:where(.sk-icon-button:disabled) { color: var(--sk-text-off); cursor: default; }
+
+:where(.sk-input) { width: 100%; height: 32px; padding: 0 10px; border: 0; border-radius: var(--sk-radius); background-color: var(--sk-surface); box-shadow: inset 0 0 0 1px var(--sk-border); color: var(--sk-text); font: inherit; }
+:where(textarea.sk-input) { height: auto; min-height: 64px; padding-block: 6px; line-height: 1.45; resize: vertical; }
+:where(select.sk-input) { padding-right: 28px; background-image: linear-gradient(45deg, transparent 50%, var(--sk-text-muted) 50%), linear-gradient(-45deg, transparent 50%, var(--sk-text-muted) 50%); background-position: right 15px center, right 11px center; background-size: 4px 4px; background-repeat: no-repeat; appearance: none; text-overflow: ellipsis; }
+:where(.sk-input option, .sk-input optgroup) { background-color: var(--sk-surface); }
+:where(.sk-input.sk-small) { height: 28px; font-size: var(--sk-size-label); }
+:where(.sk-input::placeholder) { color: var(--sk-text-muted); }
+:where(.sk-input:focus) { outline: 2px solid var(--sk-accent); outline-offset: -1px; }
+:where(.sk-input[aria-invalid="true"]) { box-shadow: inset 0 0 0 1px var(--sk-danger); }
+:where(.sk-input:disabled) { background-color: transparent; color: var(--sk-text-off); }
+
+/* <button role="switch" aria-checked="true"> */
+:where(.sk-switch) { position: relative; flex: none; width: 30px; height: 18px; padding: 0; border: 0; border-radius: 9px; background: var(--sk-border); cursor: pointer; }
+:where(.sk-switch)::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--sk-text-muted); transition: left 0.15s; }
+:where(.sk-switch[aria-checked="true"]) { background: var(--sk-accent); }
+:where(.sk-switch[aria-checked="true"])::after { left: 14px; background: var(--sk-on-accent); }
+:where(.sk-switch:disabled) { opacity: 0.45; cursor: default; }
+
+/* one of a few: buttons with role="tab" and aria-selected, or with aria-pressed */
+:where(.sk-tabs) { display: flex; gap: 2px; height: 32px; padding: 3px; border-radius: var(--sk-radius); background: var(--sk-canvas); box-shadow: inset 0 0 0 1px var(--sk-line); }
+:where(.sk-tabs > button) { flex: 1; min-width: 0; padding: 0 var(--sk-space-8); border: 0; border-radius: var(--sk-radius-small); background: transparent; color: var(--sk-text-muted); font: inherit; font-size: var(--sk-size-label); font-weight: 500; white-space: nowrap; cursor: pointer; }
+:where(.sk-tabs > button:hover) { color: var(--sk-text); }
+:where(.sk-tabs > button:is([aria-selected="true"], [aria-pressed="true"])) { background: var(--sk-surface); box-shadow: inset 0 0 0 1px var(--sk-border); color: var(--sk-text); }
+
+/* ------------------------------------------------------------ content */
+:where(.sk-card) { min-width: 0; padding: var(--sk-space-16); border-radius: var(--sk-radius-large); background: var(--sk-surface); box-shadow: inset 0 0 0 1px var(--sk-line); }
+:where(.sk-note) { padding: 10px var(--sk-space-12); border-radius: var(--sk-radius-large); background: var(--sk-surface); box-shadow: inset 0 0 0 1px var(--sk-line); line-height: 1.55; }
+:where(.sk-note.sk-warning) { background: color-mix(in srgb, var(--sk-warning) 9%, var(--sk-surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sk-warning) 40%, var(--sk-surface)); }
+:where(.sk-note.sk-danger) { background: color-mix(in srgb, var(--sk-danger) 9%, var(--sk-surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sk-danger) 40%, var(--sk-surface)); }
+:where(.sk-tag) { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border-radius: var(--sk-radius-small); background: var(--sk-surface); box-shadow: inset 0 0 0 1px var(--sk-line); color: var(--sk-text-muted); font-size: var(--sk-size-small); line-height: 16px; white-space: nowrap; }
+:where(.sk-swatch) { flex: none; display: inline-block; width: 10px; height: 10px; border-radius: 3px; background: var(--color, var(--sk-chart-rest)); }
+
+:where(.sk-list) { margin: 0; padding: 0; list-style: none; }
+:where(.sk-list > li) { display: flex; align-items: center; gap: var(--sk-space-8); min-height: 32px; padding: 4px var(--sk-space-8); border-radius: var(--sk-radius-small); }
+:where(.sk-list > li:hover) { background: var(--sk-hover); }
+:where(.sk-list > li[aria-selected="true"]) { background: var(--sk-active); }
+
+:where(.sk-table) { width: 100%; border-collapse: collapse; }
+:where(.sk-table :is(th, td)) { padding: 6px var(--sk-space-8); border-bottom: 1px solid var(--sk-line); text-align: start; vertical-align: baseline; }
+:where(.sk-table th) { color: var(--sk-text-muted); font-size: var(--sk-size-label); font-weight: 500; white-space: nowrap; }
+:where(.sk-table thead th) { position: sticky; top: 0; background: var(--sk-bg); }
+:where(.sk-table .sk-number) { text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
+:where(.sk-table tbody tr:hover) { background: var(--sk-hover); }
+
+/* a thin bar for how large something is beside the others: `--value`, 0 to 1 */
+:where(.sk-bar) { display: block; height: 4px; border-radius: 2px; background: linear-gradient(var(--color, var(--sk-chart-rest)) 0 0) no-repeat left / calc(100% * var(--value, 0)) 100% var(--sk-line); }
+/* <div class="sk-progress" role="progressbar" aria-valuenow="40"><i style="width: 40%"></i></div>; without
+   aria-valuenow nobody knows how much there is */
+:where(.sk-progress) { height: 6px; border-radius: 3px; background: var(--sk-line); overflow: hidden; }
+:where(.sk-progress > i) { display: block; height: 100%; border-radius: 3px; background: var(--sk-accent); transition: width 0.25s ease-out; }
+:where(.sk-progress:not([aria-valuenow]) > i) { width: 30%; animation: sk-pass 1.4s ease-in-out infinite; }
+@keyframes sk-pass { from { margin-left: -30%; } to { margin-left: 100%; } }
+@media (prefers-reduced-motion: reduce) {
+  :where(.sk-progress:not([aria-valuenow]) > i) { width: 100%; opacity: 0.35; animation: none; }
+  :where(.sk-switch)::after, :where(.sk-progress > i) { transition: none; }
+}

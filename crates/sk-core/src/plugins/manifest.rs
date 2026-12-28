@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 use regex::Regex;
+use schemars::JsonSchema;
 use semver::{Op, Version, VersionReq};
 use serde::Deserialize;
 use toml::Value;
@@ -379,106 +380,160 @@ pub struct Refused {
 
 // ----------------------------------------------------------------------------- as written
 
-#[derive(Deserialize)]
+// The comments on the fields are what an editor shows for them (`schema`): written for the authors of
+// plugins.
+
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RawManifest {
+    /// The version of this file's format: 1.
     #[allow(dead_code)]
+    #[schemars(extend("enum" = [1]))]
     manifest: i64,
+    /// `<your name>.<plugin>`: lower-case letters, digits, dots and hyphens, with a dot in it. Never
+    /// change it once published: settings and data belong to it. `spaceknife.` is taken.
+    #[schemars(regex(pattern = ID_PATTERN), length(max = 60))]
     id: String,
+    /// The version, as the git tag has it without its `v`: `1.2.0`.
     version: String,
+    /// What everyone sees whose language has no translation in `i18n`.
     name: String,
+    /// One sentence on what it does.
     #[serde(default)]
     description: String,
     #[serde(default)]
     author: String,
+    /// As SPDX writes it: `MIT`.
     #[serde(default)]
     license: String,
+    /// Only shown, never opened by itself.
     #[serde(default)]
     homepage: String,
+    /// Translations, by language and field: `[i18n.zh]`, then `name = "…"`.
     #[serde(default)]
     i18n: BTreeMap<String, BTreeMap<String, String>>,
+    /// Which SpaceKnife it runs on.
     requires: RawRequires,
+    /// The page it shows. Without it the plugin is an extension pack: data, no code.
     page: Option<RawPage>,
+    /// What it may do. The user reads this when switching it on, and can switch off any of them later.
     #[serde(default)]
     permissions: Vec<RawPermission>,
+    /// The addresses it may reach, with the permission `net`.
     #[serde(default)]
     endpoints: Vec<RawEndpoint>,
+    /// Keys the user enters in SpaceKnife's settings. The plugin never sees them.
     #[serde(default)]
     secrets: Vec<RawSecret>,
+    /// Settings SpaceKnife shows for it; `sk.settings` reads them.
     #[serde(default)]
     settings: Vec<RawSetting>,
+    /// What the user can choose without opening it first.
     #[serde(default)]
     commands: Vec<RawCommand>,
+    /// Rules, templates and colours it brings along.
     #[serde(default)]
     contents: RawContents,
-    /// a name kept for later (docs/plugins.md, section 3)
+    // a name kept for later (docs/plugins.md, section 3)
+    #[schemars(skip)]
     wasm: Option<Value>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RawRequires {
+    /// The interface its page was written for: 1.
+    #[schemars(extend("enum" = [1]))]
     api: i64,
+    /// The versions of SpaceKnife it runs on: `>=0.3.8`, `>=0.3.8, <0.5`.
     #[serde(default)]
     host: String,
+    /// Left out: all of them.
     #[serde(default)]
+    #[schemars(extend("items" = one_of(["windows", "linux", "macos"])))]
     platforms: Vec<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RawPage {
+    /// The page, in the plugin's folder: `index.html`.
     entry: String,
+    /// Its icon, an SVG or PNG in the plugin's folder.
     #[serde(default)]
     icon: String,
+    /// Where it can be; the first is where it opens, and the user can move it. `left` or `right`: a
+    /// column at either side. `bottom`: a strip below the picture. `tab`: a tab of its own. Left out:
+    /// a column.
     #[serde(default)]
+    #[schemars(extend("items" = one_of(["left", "right", "bottom", "tab", "panel"])))]
     opens: Vec<String>,
+    /// The width it would like as a column, 280 to 1200.
     #[serde(default)]
+    #[schemars(extend("minimum" = 280, "maximum" = 1200))]
     width: i64,
+    /// The height it would like as a strip, 120 to 800.
     #[serde(default)]
+    #[schemars(extend("minimum" = 120, "maximum" = 800))]
     height: i64,
+    /// SpaceKnife shows its loading screen until the page calls `sk.ready()`.
     #[serde(default)]
     waits: bool,
 }
 
 type RawI18n = BTreeMap<String, BTreeMap<String, String>>;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RawPermission {
+    /// `scan.read`: read the open scans. `scan.start`: start scans, list the drives.
+    /// `snapshots.read`: list and open snapshots. `view.control`: change the picture. `basket.stage`:
+    /// put items into the Delete basket. `net`: reach the `endpoints`. `files.save`: save a file where
+    /// the user says.
     #[serde(rename = "use")]
+    #[schemars(extend("enum" = Permission::ALL.map(Permission::as_str)))]
     name: String,
+    /// What for, in a sentence the user understands. It is shown as your words.
     why: String,
     #[serde(default)]
     i18n: RawI18n,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RawEndpoint {
+    /// For `sk.net.fetch({ endpoint })`.
     id: String,
     title: String,
+    /// A fixed address. Left out: the user enters one in the settings.
     #[serde(default)]
     url: String,
+    /// Shown in the empty field.
     #[serde(default)]
     placeholder: String,
+    /// Not ticked until the user wants it.
     #[serde(default)]
     optional: bool,
+    /// An address on this computer that the user can take over with one click.
     #[serde(default)]
     suggest: String,
+    /// Request headers of its own that the page wants to set.
     #[serde(default)]
     headers: Vec<String>,
     #[serde(default)]
     i18n: RawI18n,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RawSecret {
     id: String,
     title: String,
+    /// The endpoint it is sent to, and to no other.
     endpoint: String,
+    /// The request header it goes into: `Authorization`.
     header: String,
+    /// What is sent there; `{}` is the key: `Bearer {}`.
     #[serde(default = "just_the_key")]
     format: String,
     #[serde(default)]
@@ -489,25 +544,30 @@ fn just_the_key() -> String {
     "{}".to_owned()
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RawSetting {
+    /// Its name in `sk.settings`.
     key: String,
     #[serde(rename = "type")]
+    #[schemars(extend("enum" = ["text", "number", "switch", "choice"]))]
     kind: String,
     title: String,
     #[serde(default)]
     description: String,
+    #[schemars(with = "serde_json::Value")]
     default: Option<Value>,
+    /// Of a number.
     min: Option<f64>,
     max: Option<f64>,
+    /// Of a choice.
     #[serde(default)]
     options: Vec<RawOption>,
     #[serde(default)]
     i18n: RawI18n,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RawOption {
     value: String,
@@ -516,35 +576,85 @@ struct RawOption {
     i18n: RawI18n,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RawCommand {
+    /// What the event `command` says.
     id: String,
     title: String,
+    /// When it can be used: `always`; `scan`: while one is open; `selection`: while something is
+    /// selected.
     #[serde(default)]
+    #[schemars(extend("enum" = ["always", "scan", "selection"]))]
     when: String,
+    /// Where it is offered, besides the command palette: `start`: a card on the start page;
+    /// `scan-done`: above the picture when a scan is done; `details`: beside what is selected.
     #[serde(default)]
+    #[schemars(extend("items" = one_of(["start", "scan-done", "details"])))]
     places: Vec<String>,
     #[serde(default)]
     i18n: RawI18n,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 struct RawContents {
+    /// Files with rules on what can be cleaned up: `rules/*.toml`.
     #[serde(default)]
     insights: Vec<String>,
+    /// Templates for exports: `templates/*.sktpl`.
     #[serde(default)]
     export_templates: Vec<String>,
+    /// A file with colours for the file classes.
     #[serde(default)]
     class_colors: String,
 }
 
+fn one_of<const N: usize>(words: [&str; N]) -> serde_json::Value {
+    serde_json::json!({ "type": "string", "enum": words[..] })
+}
+
+/// The JSON Schema of `plugin.toml`, for editors (packages/plugin-sdk). It knows the fields and the
+/// words they take; what only [`Manifest::parse`] can tell, `plugin check` says.
+pub fn schema() -> serde_json::Value {
+    /// Defaults that say nothing, and formats that mean nothing to an editor.
+    fn tidy(v: &mut serde_json::Value) {
+        use serde_json::Value as V;
+        match v {
+            V::Object(o) => {
+                let idle = |d: &V| match d {
+                    V::Null | V::Bool(false) => true,
+                    V::String(s) => s.is_empty(),
+                    V::Array(a) => a.is_empty(),
+                    V::Object(o) => o
+                        .values()
+                        .all(|x| matches!(x, V::Array(a) if a.is_empty()) || *x == ""),
+                    V::Number(n) => n.as_i64() == Some(0),
+                    V::Bool(true) => false,
+                };
+                // (`default` is a field of settings, too: there it holds a schema)
+                if o.get("default").is_some_and(idle) && !o.contains_key("key") {
+                    o.remove("default");
+                }
+                o.remove("format")
+                    .filter(|f| f.is_object())
+                    .map(|f| o.insert("format".into(), f));
+                o.values_mut().for_each(tidy);
+            }
+            V::Array(a) => a.iter_mut().for_each(tidy),
+            _ => {}
+        }
+    }
+    let mut s = serde_json::to_value(schemars::schema_for!(RawManifest)).unwrap_or_default();
+    tidy(&mut s);
+    s["title"] = "plugin.toml of a SpaceKnife plugin".into();
+    s
+}
+
 // ----------------------------------------------------------------------------- checks
 
-static ID: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^[a-z0-9]+(?:-[a-z0-9]+)*(?:\.[a-z0-9]+(?:-[a-z0-9]+)*)+$").unwrap()
-});
+const ID_PATTERN: &str = r"^[a-z0-9]+(?:-[a-z0-9]+)*(?:\.[a-z0-9]+(?:-[a-z0-9]+)*)+$";
+static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(ID_PATTERN).unwrap());
 static SLUG: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[a-z0-9]+(?:[-_][a-z0-9]+)*$").unwrap());
 static LANG: LazyLock<Regex> =

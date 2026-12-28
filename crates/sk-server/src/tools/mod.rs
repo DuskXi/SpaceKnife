@@ -7,6 +7,7 @@
 //! requests are. **No tool deletes anything**: the most one does is put items into the Delete
 //! basket; executing it stays in the user's hands, in the app.
 
+pub mod answers;
 mod place;
 mod survey;
 
@@ -327,6 +328,12 @@ impl Toolbox {
             let out = std::panic::AssertUnwindSafe(tools.dispatch(&name, args))
                 .catch_unwind()
                 .await;
+            if cfg!(debug_assertions)
+                && let Ok(Ok(v)) = &out
+                && let Err(why) = answers::check(&name, v)
+            {
+                panic!("the answer is not what its type says (tools/answers.rs): {why}\n{v}");
+            }
             out.unwrap_or_else(|_| {
                 tracing::error!("tool {name} panicked");
                 Err(RpcError::internal(
@@ -783,6 +790,11 @@ fn tool<T: JsonSchema>(
         input_schema: schema::<T>(),
         read_only,
     }
+}
+
+/// The tools of a mode, for the types plugins are written against.
+pub fn specs(mode: Mode) -> Vec<ToolSpec> {
+    tools(mode)
 }
 
 /// The tools of a mode, in a fixed order.

@@ -17,6 +17,7 @@ required-features = ["probe"]
 sk-store = { workspace = true }
 sk-protocol = { workspace = true }
 sk-native = { workspace = true }
+schemars = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

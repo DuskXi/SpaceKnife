@@ -459,3 +459,50 @@ test("visualization icons", () => {
   for (const name of ["vizTreemap", "vizFlame", "vizFlamePolar"]) assert.ok(icons.has(name), name);
   assert.ok(existsSync(join(g.BUILD, "icons", "viz-flame-polar.svg")));
 });
+
+// --------------------------------------------------------------------------- the plugins' style sheet
+
+/** Its variables, for a theme. */
+function pluginVariables(css, theme) {
+  const block = (start) => css.slice(css.indexOf(start) + start.length, css.indexOf("}", css.indexOf(start)));
+  const read = (text) => [...text.matchAll(/^\s*(--sk-[a-z0-9-]+): (.+);$/gm)].map(([, name, v]) => [name.slice(5), v]);
+  return Object.fromEntries([...read(block(":root {")), ...(theme === "dark" ? read(block('[data-theme="dark"] {')) : [])]);
+}
+
+describe("design/plugin.css", () => {
+  const css = g.emitPluginCss(g.loadThemes());
+
+  test("no name goes away: plugins that people have use them", () => {
+    const variables = `bg canvas surface sunken hover active text text-muted text-off line border accent on-accent danger warning success more less moved
+      chart-1 chart-2 chart-3 chart-4 chart-5 chart-6 chart-rest class-video class-image class-audio class-archive class-exec class-doc class-game class-code class-data class-other
+      age-0 age-1 age-2 age-3 age-4 font font-mono size-small size-label size-body size-title size-heading space-4 space-8 space-12 space-16 space-24 radius radius-small radius-large shadow`.split(/\s+/);
+    assert.deepEqual(variables.filter((v) => !(v in pluginVariables(css, "light"))), []);
+    const classes = `page button primary plain small icon-button input switch tabs card list table number tag note warning danger progress bar swatch path empty muted mono`.split(" ");
+    assert.deepEqual(classes.filter((c) => !new RegExp(`\\.sk-${c}(?![a-z-])`).test(css)), []);
+  });
+
+  test("nothing without a class, and nothing that is hard to override", () => {
+    const rules = css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, "");
+    const selectors = [...rules.matchAll(/(?:^|[{}])\s*([^{}@]+?)\s*\{/g)].map((m) => m[1]).filter((s) => !/^:root|^\[data-theme/.test(s));
+    assert.ok(selectors.length > 40, String(selectors.length));
+    for (const s of selectors) assert.match(s, /^:where\(.*\)(::after|::placeholder)?(, :where\(.*\)(::after)?)*$/, s);
+  });
+
+  for (const theme of ["light", "dark"])
+    test(`can be read, ${theme}`, () => {
+      const v = pluginVariables(css, theme);
+      const rows = ["bg", "surface"].flatMap((bg) => [
+        ...["text", "text-muted", "danger", "warning", "success"].map((c) => pair(`${c} on ${bg}`, v[c], v[bg], 4.5)),
+        ...["more", "less", "moved", ...[1, 2, 3, 4, 5, 6].map((n) => `chart-${n}`)].map((c) => pair(`${c} on ${bg}`, v[c], v[bg], 3)),
+      ]);
+      rows.push(pair("a primary button", v["on-accent"], v.accent, 4.5));
+      assert.deepEqual(rows.filter(([, is, need]) => !(is >= need)), []);
+    });
+
+  test("a token that isn't there is an error", () => {
+    const wrong = (line) => g.emitPluginCss(g.loadThemes(), `@variables {\n${line}\n}\n:where(.a) { color: var(--sk-bg); }\n`);
+    assert.throws(() => wrong("  bg: {color.nope};"), /no token/);
+    assert.throws(() => wrong("  other: #112233;"), /not in @variables/);
+    assert.throws(() => wrong("  bg: #112233;\n  bg: #112233;"), /twice/);
+  });
+});

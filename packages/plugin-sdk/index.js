@@ -1,0 +1,45 @@
+// The few lines that every plugin would write again otherwise. Everything else of the package is types,
+// and what is needed while developing.
+
+export function teller(sk) {
+  const drawn = sk.has("busy.set");
+  const jobs = []; // what goes on now; the one begun last is the one that is shown
+  const tell = () => {
+    if (!drawn) return;
+    if (jobs.length) sk.busy.set(jobs.at(-1).words);
+    else sk.busy.done();
+  };
+  if (drawn) sk.on("stop", () => jobs.at(-1)?.controller.abort());
+
+  async function during(first, work) {
+    const controller = new AbortController();
+    const job = { controller, words: first };
+    const say = (now) => {
+      job.words = { ...first, ...now };
+      if (job === jobs.at(-1)) tell();
+    };
+    jobs.push(job);
+    tell();
+    try {
+      return await work({ signal: controller.signal, stop: () => controller.abort(), say });
+    } finally {
+      // done, failed or stopped: whatever became of it, it is over
+      jobs.splice(jobs.indexOf(job), 1);
+      tell();
+    }
+  }
+
+  return { drawn, during };
+}
+
+export async function survey(sk, question, how) {
+  const all = await sk.tools.call("survey", question, how);
+  for (let next = all.next; next; ) {
+    const page = await sk.tools.call("survey", { scan_id: question.scan_id, next }, how);
+    for (const [name, table] of Object.entries(page.tables)) all.tables[name].rows.push(...table.rows);
+    next = page.next;
+  }
+  for (const table of Object.values(all.tables)) table.more = false;
+  all.next = null;
+  return all;
+}

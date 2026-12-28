@@ -4166,6 +4166,7 @@ dependencies = [
  "regex",
  "ring",
  "roxmltree",
+ "schemars 1.2.3",
  "security-framework",
  "semver",
  "serde",
