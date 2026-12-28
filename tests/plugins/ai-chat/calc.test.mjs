@@ -266,9 +266,11 @@ test("下一轮再用上一轮的结果：手写的两个数不当成同一处�
 });
 
 test("算式写得怪一点也认得；认不出的说清楚哪里不对", async () => {
+  // 只写一处，没说要它的什么：在一个合计里只能是多大
+  assert.equal(await value(`'${D}\\envs' + '${D}\\runs'`), at(`${D}\\envs`) + at(`${D}\\runs`));
   const envs = at(`${D}\\envs`);
   for (const f of [`=size('${D}\\envs')`, `SIZE("${D}\\envs")`, `size('${D.replaceAll("\\", "\\\\")}\\\\envs')`, `size('d:/ml/envs/')`, `（size('${D}\\envs')）×1`, `size('${D}\\envs') ÷ 1`]) assert.equal(await value(f), envs, f);
-  for (const [f, what] of [["", /missing/], ["size(", /ends too early|ends where/], [`size('${D}`, /quote is not closed/], ["size()", /needs a path/], ["foo('x')", /there is no foo/], ["size('envs')", /write the whole path/], [`size('${D}\\没有这个')`, /There is no/], ["1 2", /left over/], [`size('${D}') $ 2`, /nothing a formula has/], ["constructor('x')", /there is no constructor/], ["__proto__ + 1", /no earlier result/], [`'${D}\\envs'`, /alone is no number/]]) assert.match(await why(f), what, f);
+  for (const [f, what] of [["", /missing/], ["size(", /ends too early|ends where/], [`size('${D}`, /quote is not closed/], ["size()", /needs a path/], ["foo('x')", /there is no foo/], ["size('envs')", /write the whole path/], [`size('${D}\\没有这个')`, /There is no/], ["1 2", /left over/], [`size('${D}') $ 2`, /nothing a formula has/], ["constructor('x')", /there is no constructor/], ["__proto__ + 1", /no earlier result/]]) assert.match(await why(f), what, f);
 });
 
 test("坏算式卡不死界面，也问不了程序很多次", async () => {
@@ -291,10 +293,10 @@ test("只问只读的几样；指到哪里看得清", async () => {
   assert.deepEqual(pointsTo("*.iso;>1gb in D:\\my stuff", "s1"), { scan_id: "s1", query: "*.iso;>1gb", path: "D:\\my stuff" });
   assert.deepEqual(pointsTo("s2::~\\a", "s1"), { scan_id: "s2", path: "~\\a" });
   assert.deepEqual(pointsTo("D:", "s1"), { scan_id: "s1", path: "D:\\" });
-  // 绕路的写法不收，也没有去问程序
+  // 绕路的写法不收，也没有去问程序（有哪些扫描不算：写了另一个扫描，要知道它是哪天的）
   asked = [];
   for (const x of [`${D}\\envs\\..\\runs`, `*.iso in ${D}\\..`, "s2::/a/../b"]) assert.match(await why(`size('${x}')`), /without "\." or "\.\."/, x);
-  assert.deepEqual(asked, []);
+  assert.deepEqual(asked.filter(([name]) => name !== "list_scans"), []);
   assert.equal(inWords(parse(`(size('${D}\\envs', '${D}\\runs') - 3 GB) / 2`)), "((envs + runs) − 3.0 GB) ÷ 2");
 });
 
@@ -335,7 +337,7 @@ test("正文里的数：查到过、算过的不动，估的标出来，对不�
   assert.deepEqual(said("估计能省 60 GB，再加 7 GB。"), { "60 GB": "est", "7 GB": "est" });
   assert.deepEqual(said("| 名字 | 大小 |\n|---|---|\n| a | 99.5 GB |\n\n- 占了 **73%**\n- 有 48,047 个文件\n- 有 3,999 个文件"), { "99.5 GB": "unknown", "73%": "unknown", "3,999": "unknown" });
   // 文件名、说明是别人写的字：里面的数不算出处
-  const named = sourcesOf([tool(JSON.stringify({ folder: { path: "D:\\99 GB", size_on_disk_text: "3.0 GB" }, items: [{ name: "88%.txt", path: "D:\\77.7 GB.iso", size_on_disk_text: "1.0 GB", what: "占 66 GB 的缓存" }], stands_out: [{ found: "one file, '55 GB.iso', is 91% of it (2.7 GB)", panel: {} }] }))]);
+  const named = sourcesOf([tool(JSON.stringify({ folder: { path: "D:\\99 GB", size_on_disk_text: "3.0 GB" }, items: [{ name: "88%.txt", path: "D:\\77.7 GB.iso", size_on_disk_text: "1.0 GB", what: "占 66 GB 的缓存" }], stands_out: ["one file, '55 GB.iso', is 91% of it (2.7 GB)"] }))]);
   assert.deepEqual(doubtful("99 GB、88%、77.7 GB、66 GB、55 GB；3 GB、1.0 GB、91%、2.7 GB", named), { "99 GB": "unknown", "88%": "unknown", "77.7 GB": "unknown", "66 GB": "unknown", "55 GB": "unknown" });
   assert.deepEqual(said("2026 年的 9 个项目，`>1gb` 和 `D:\\77 GB\\a`，快了 3 倍，10 到 12 点。\n\n```\n88 GB\n```"), {});
 });

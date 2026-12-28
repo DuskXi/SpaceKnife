@@ -560,6 +560,13 @@ function reminded(result, { asked, wanted, question }) {
   return { ...result, text: JSON.stringify({ ...JSON.parse(result.text), still_to_do: remind(question) }) };
 }
 
+/** Which forms the user has seen in this conversation, and how often: a fact, for the model to know. */
+function formsSoFar(chat, chart) {
+  const n = new Map();
+  for (const c of [...chat.messages.map((m) => m.chart), chart]) for (const p of c?.panels ?? []) n.set(p.mark === "capacity" ? "drive" : p.mark, (n.get(p.mark === "capacity" ? "drive" : p.mark) ?? 0) + 1);
+  return [...n].sort((a, b) => b[1] - a[1]).map(([mark, k]) => `${mark} ${k}`).join(", ");
+}
+
 /** A chart the model designed. What of it can't be drawn is left out, and it is told why. When nothing
  *  can, it gets the same call as it would work, reckoned from its own. A new mistake is a step forward; the
  *  same one again is not: then the call is written once by its schema, and when that doesn't help either,
@@ -585,13 +592,19 @@ async function designed(args, { asked, signal, wanted, question, rewrite, only, 
       asked.get("panels drawn").clear();
       return say(false, { error: `Not drawn: the user writes in ${other}, and the titles and names in this chart don't. Call ${DESIGN} once more with the same data and every title and name in ${other}.` });
     }
+    // (once: what it says again stays, and the user sees what isn't so)
+    if (chart.off && !asked.has("told of a title")) {
+      asked.set("told of a title", 1);
+      asked.get("panels drawn").clear();
+      return say(false, { error: `Not drawn: a title says what isn't so. ${chart.off.map((x) => `${JSON.stringify(x.name)} is not ${JSON.stringify(x.said)}: it has ${x.value}, ${JSON.stringify(x.best)} has ${x.other}`).join("; ")}. Call ${DESIGN} once more with a title that fits these numbers.` });
+    }
     asked.set("designs drawn", 1);
     asked.delete("design mistake");
     // what was made up for is no longer missing
     const before = asked.get("incomplete");
     if (before?.missed) before.missed = Math.max(0, before.missed - chart.panels.length);
     if (chart.missed) asked.set("incomplete", chart);
-    const told = { ...notes, ...(missing.length && { not_drawn: missing, what_now: `The user sees the other panels. Correct these and draw only them, once, in a ${DESIGN} of their own, or leave them out without a word.` }) };
+    const told = { ...notes, forms_in_this_conversation: formsSoFar(chat, chart), ...(missing.length && { not_drawn: missing, what_now: `The user sees the other panels. Correct these and draw only them, once, in a ${DESIGN} of their own, or leave them out without a word.` }) };
     return { ok: true, chart, text: withMore(toModel(chart), told) };
   };
   try {

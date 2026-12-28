@@ -90,6 +90,8 @@ export class Log {
     const same = (x) => bare(x) !== "" && bare(x) === bare(title);
     const chart = this.placed.get(key) ?? all.find((c) => same(c.title)) ?? all.find((c) => c.panels?.some((p) => same(p.title))) ?? (only ? null : all.find((c) => !this.slots.has(c)));
     if (!chart) return null;
+    // (once is enough: some name the chart, and further down a panel of it)
+    if ([...this.placed].some(([k, c]) => c === chart && k !== key && k.startsWith(`${m.id} `))) return h("span", { hidden: true });
     this.placed.set(key, chart);
     const slot = h("div", null, this.chart(chart));
     this.slots.set(chart, slot);

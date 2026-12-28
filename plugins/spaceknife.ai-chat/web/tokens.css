@@ -20,6 +20,19 @@
   --class-code: #95ABD7;
   --class-data: #4CD39F;
   --class-other: #AEBAD2; /* (a little darker than in the map, where blocks have edges) */
+  /* how long ago something was changed, as in the map (design/tokens, treemap.time) */
+  --age-0: #7FE0C9;
+  --age-1: #3FB39A;
+  --age-2: #258672;
+  --age-3: #1C5F53;
+  --age-4: #173F39;
+  /* what has no colour of its own in the program: one after the other */
+  --cat-1: #257DE0;
+  --cat-2: #F47230;
+  --cat-3: #00B894;
+  --cat-4: #F2A600;
+  --cat-5: #EE7FAC;
+  --cat-6: #008A17;
   --danger: var(--sk-danger, #A9212C);
   --warning: var(--sk-warning, #845D00);
   --success: var(--sk-success, #006D3D);
@@ -42,6 +55,15 @@
   --class-code: #B7CBF3;
   --class-data: #7BE8B9;
   --class-other: #626B7F;
+  /* (the two oldest a little lighter than in the map, where they are large blocks with an edge) */
+  --age-3: #24786A;
+  --age-4: #1F574E;
+  --cat-1: #338CED;
+  --cat-2: #E76624;
+  --cat-3: #00A888;
+  --cat-4: #D28E05;
+  --cat-5: #E24D8B;
+  --cat-6: #0AAC23;
   --danger: var(--sk-danger, #FF6B6B);
   --warning: var(--sk-warning, #F5C542);
   --success: var(--sk-success, #3FCB80);

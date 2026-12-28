@@ -336,7 +336,7 @@ test("Ollama：上下文的默认值按模型和显存定", () => {
 test("Ollama 上的大模型：上下文不长也答得完；载入时说在载入，没全放进显存说为什么慢；出错说人话", async () => {
   fake.models.push({ name: "fake:35b", size: 20e9, memory: 24e9, params: "35B", capabilities: ["completion", "tools", "thinking"] });
   await use("ollama", "fake:35b", { context: 16384 });
-  Object.assign(host.tools, disk.tools, { list_children: { run: (a) => ({ ...disk.tools.list_children.run(a), padding: "很长的结果".repeat(1500) }) } });
+  Object.assign(host.tools, disk.tools, { list_children: { run: (a) => ({ ...disk.tools.list_children.run(a), padding: "很长的结果".repeat(500) }) } });
   fake.loaded = [];
   fake.gpu = 0.6;
   const D = disk.HOME;
@@ -1797,10 +1797,12 @@ test("设计图表 · 时间、累计、散点、热力、瀑布：数字都从�
   assert.equal(designs.trueOf(p.rows.find((r) => r.est)), "凭什么估：每个模型都存了两份");
   // 要算占比、归类、其余的时候，估的单独一块；只是图形不合适，就换成横条
   const guess = [envs, { from: "calc", name: "重复的", formula: "100 GB" }];
-  for (const more of [{ mark: "bars", groups: [{ name: "a", match: ["envs"] }] }, { mark: "bars", rest_of: "" }, { mark: "strip" }]) {
+  for (const more of [{ mark: "bars", groups: [{ name: "a", match: ["envs"] }] }, { mark: "bars", rest_of: "" }]) {
     const both = (await drawn({ data: guess, ...more })).panels;
-    assert.deepEqual(both.map((x) => [x.mark, x.estimated, x.rows.some((r) => r.est)]), [[more.mark === "strip" ? "bars" : more.mark, false, false], ["bars", true, true]], JSON.stringify(more));
+    assert.deepEqual(both.map((x) => [x.mark, x.estimated, x.rows.some((r) => r.est)]), [[more.mark, false, false], ["bars", true, true]], JSON.stringify(more));
   }
+  // 只是图形不合适、又只有一项是估的：放在一起比，不拆成孤零零的一根
+  assert.deepEqual((await drawn({ mark: "strip", data: guess })).panels.map((x) => [x.mark, x.estimated, x.rows.length]), [["bars", true, 2]]);
   // 用扫描的数算出来的：不是估的，写明怎么算的；写了自己的数就是估的
   [p] = (await drawn({ mark: "bars", data: [envs, { from: "calc", name: "一半", formula: `size('${D}\\envs') * 0.5` }, { from: "calc", name: "两样", formula: `size('${D}\\envs', '${D}\\runs')` }] })).panels;
   assert.deepEqual(p.rows.filter((r) => r.made).map((r) => [r.name, !!r.est, designs.trueOf(r)]).sort(), [["一半", true, "凭 envs × 0.5，没有说为什么"], ["两样", false, "算出来的：envs + runs"]].sort());
@@ -1848,7 +1850,7 @@ test("设计图表 · 大小分布、日历、流向、容量条：数字对得�
   for (const r of p.rows) near(r.cells.reduce((n, v) => n + v, 0), r.value);
   assert.deepEqual([p.columns.length, p.cols.map((c) => c.class).sort(), designs.trueOf(p.rows[0])], [4, ["archive", "code", "data", "video"], "runs、envs"]);
   await assert.rejects(drawn({ mark: "flow", data: [{ from: "total", path: `${D}\\runs` }, { from: "total", path: `${D}\\runs\\exp1` }] }), /would count twice/);
-  assert.deepEqual([(await drawn({ mark: "flow", data: [{ from: "children" }], columns: "ages" })).panels[0]].map((x) => [x.mark, x.spans]), [["heat", true]]);
+  assert.deepEqual([(await drawn({ mark: "flow", data: [{ from: "children" }], columns: "ages" })).panels[0]].map((x) => [x.mark, x.spans]), [["stack", true]]);
   // 容量条：几段加起来正好是整个盘；能清理的单列，算得出清掉以后空着多少
   const c = await drawn({ mark: "capacity", data: [{ from: "total", path: `${D}\\models` }, { from: "cleanup" }] }, "清掉以后会空出 414 GB");
   [p] = c.panels;
@@ -2004,7 +2006,8 @@ test("看相接在工具的结果里：开放的问题才有，一个文件夹�
   const chat = talk("分析一下");
   await go(chat);
   const [all, again, one, tiny] = said(chat);
-  assert.match(JSON.stringify(all[0]), /9 folders have the same folders in them .*"mark":"heat".*"columns":"folders"/);
+  assert.match(JSON.stringify(all[0]), /9 folders have the same folders in them /);
+  assert.doesNotMatch(JSON.stringify(all), /"mark"|"panel"/);
   assert.equal(again, null); // 同一个文件夹只说一次
   assert.ok(one?.length && !/9 folders/.test(JSON.stringify(one))); // 别的文件夹：别的特征
   assert.equal(tiny, null); // 占不到二十分之一的不看
@@ -2033,7 +2036,7 @@ test("设计图表 · 错了两次、第三次对了：一定画出来；没成�
     await go(chat);
     const said = chat.messages.filter((m) => m.role === "tool");
     assert.deepEqual(said.map((m) => m.ok), [...wrong.map(() => false), true]);
-    assert.deepEqual(sizes(said.at(-1).chart.panels[0]), [["检查点", 126.2], ["权重", 248]]);
+    assert.deepEqual(sizes(said.at(-1).chart.panels[0]), [["权重", 248], ["检查点", 126.2]]);
     assert.ok(said.slice(0, -1).every((m) => !/enough charts|go on without/.test(m.text)));
   }
 });

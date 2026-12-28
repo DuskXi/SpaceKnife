@@ -37,7 +37,7 @@ const none = () => ({ size: [], share: [], plain: [] });
 
 /** Fields whose text is a number of the program's. A name or a path is somebody's words: a file called
  *  `99 GB.txt` makes nothing 99 GB large. */
-const MEASURED = /(?:_text|size|size_on_disk|alloc|free|freeable|total|used|part|part_of_scan|average_file|listed|^found)$/;
+const MEASURED = /(?:_text|size|size_on_disk|alloc|free|freeable|total|used|part|part_of_scan|average_file|listed|^stands_out)$/;
 function measured(v, key, take, given) {
   if (typeof v === "number") {
     if (key.endsWith("_percent")) given.share.push(v);
