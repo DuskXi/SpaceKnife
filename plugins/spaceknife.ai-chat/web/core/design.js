@@ -229,17 +229,54 @@ function* upwards(path) {
   for (let p = flat(path, win); p; ) {
     yield p;
     const cut = Math.max(p.lastIndexOf(win ? "\\" : "/"), 0);
-    if (!cut) return;
+    if (!cut) {
+      if (!win && p.startsWith("/") && p !== "/") yield "/";
+      return;
+    }
     p = p.slice(0, cut);
   }
 }
 
+const folded = (path) => /^~(?:[\\/]|$)/.test(path);
+
+/** The program writes the user's own folder as `~`, so a path alone doesn't tell that `~\Downloads` lies
+ *  in `C:\Users`. Where both kinds stand side by side it is looked up which folder `~` is in: among the
+ *  usual ones, the top of the scan, and those at hand. Then the places get their `full` path, to be compared by.
+ *  Resolves with whether everything can be told apart. */
+async function whereHomeIs(places, ask) {
+  const plain = places.filter((x) => !folded(x.path)).map((x) => x.path);
+  if (!plain.length || plain.length === places.length) return true;
+  if (ask.home === undefined) {
+    ask.home = null;
+    const win = onWindows(plain[0]);
+    const usual = win ? plain.map((p) => `${p.slice(0, 2)}\\Users`) : ["/home", "/Users", "/"];
+    const top = (await ask("describe", { top: 1 })).path;
+    for (const path of [...new Set([...usual, top, ...plain])].filter((p) => p && !folded(p)).slice(0, 6)) {
+      const said = await ask("list_children", { path, limit: 500 }).catch((e) => {
+        if (e?.name === "AbortError") throw e;
+        return null; // (not in this scan)
+      });
+      if (said?.items?.some((i) => i.path === "~")) {
+        ask.home = said.folder?.path ?? path;
+        break;
+      }
+    }
+  }
+  if (!ask.home) return false;
+  const sep = onWindows(ask.home) ? "\\" : "/";
+  for (const x of places) if (folded(x.path)) x.full = `${ask.home.endsWith(sep) ? ask.home : ask.home + sep}${x.path}`;
+  return true;
+}
+/** The path a place is compared by. */
+const real = (x) => x.full ?? x.path;
+const holds = (outer, x) => samePath(real(x), real(outer)) || within(real(x), real(outer));
+
 /** Of things with a `path`, those that are not there already, nor inside another of them. */
 export function once(items) {
-  const all = new Set(items.map((x) => flat(x.path)));
+  const all = new Set(items.map((x) => flat(real(x))));
   const seen = new Set();
   return items.filter((x) => {
-    const [me, ...around] = upwards(x.path);
+    const [me, ...around] = upwards(real(x));
     if (seen.has(me) || around.some((p) => all.has(p))) return false;
     seen.add(me);
     return true;
@@ -472,6 +509,18 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false }, 
     out.estimated = true;
   }
 
+  // (places in the user's folder and others side by side)
+  const whole = restOf ? await ask("describe", { path: words(p.rest_of, 4096) || undefined, top: 1 }).catch((e) => ({ error: e.message })) : null;
+  const all = [...rows.filter((r) => r.path), ...rows.flatMap((r) => r.parts ?? []), ...(whole?.path ? [whole] : [])];
+  const told = await whereHomeIs(all, ask);
+  const root = told ? null : await ask("describe", { top: 1 });
+  // all that is in the scan is in its top folder, wherever `~` is
+  const lies = (x, outer) => holds(outer, x) || (!!root && folded(x.path) !== folded(outer.path) && samePath(outer.path, root.path));
+  if (!told && (["strip", "tree", "flow", "waterfall", "capacity"].includes(mark) || groups.length) && !change) {
+    const loose = rows.filter((r, i) => !(mark === "waterfall" && !i)).flatMap((r) => r.parts ?? []);
+    if (loose.some((x) => folded(x.path)) && loose.some((x) => !folded(x.path))) return wrong("it can't be told whether one of these folders holds the user's own (~), so something could count twice: take only folders in ~, or only others");
+  }
+
   if (mark === "capacity") {
     if (measure === "files" || groups.length || restOf) return wrong("capacity shows sizes, without groups or rest_of: put together what belongs together with paths");
     const drive = await inDrive(got, ask, wrong);
@@ -480,13 +529,13 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false }, 
     Object.assign(out, { total: drive.total, free: { value: drive.free }, ...(worth(drive.other, drive.total) && { rest: { value: drive.other } }), ...(drive.cut && { cut: drive.cut }) });
     out.from.push({ from: "drive", path: drive.path });
   } else if (mark === "waterfall" && !change) {
-    rows = taken(got, wrong);
+    rows = taken(got, wrong, lies);
     if (!rows) return;
   } else if (rows.every((r) => r.path || r.parts || r.query || r.est) && !out.axis) {
     // the same place twice is one row; and where rows are added up, one inside another is no row either
     const adds = ["strip", "tree", "flow"].includes(mark) || groups.length || restOf;
     const seen = new Set();
-    rows = rows.filter((r) => !r.path || (!seen.has(flat(r.path)) && seen.add(flat(r.path))));
+    rows = rows.filter((r) => !r.path || (!seen.has(flat(real(r))) && seen.add(flat(real(r)))));
     if (adds) {
       const listed = new Set(once(rows.filter((r) => r.path)));
       const totals = rows.filter((r) => !r.path || r.chosen || listed.has(r)); // (what was chosen by name isn't dropped without a word)
@@ -501,9 +550,8 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false }, 
 
   if (restOf) {
     if (!got.every((g) => g.d.from === "total") || !["strip", "bars", "tree"].includes(mark)) return wrong("rest_of goes with totals, in a strip, bars or tree");
-    const whole = await ask("describe", { path: words(p.rest_of, 4096) || undefined, top: 1 }).catch((e) => ({ error: e.message }));
     if (whole.error) return wrong(`rest_of: ${whole.error}`);
-    const stray = rows.flatMap((r) => r.parts ?? []).find((x) => !within(x.path, whole.path) && !samePath(x.path, whole.path));
+    const stray = rows.flatMap((r) => r.parts ?? []).find((x) => !lies(x, whole));
     if (stray) return wrong(`${JSON.stringify(stray.path)} is not in ${JSON.stringify(whole.path)}, which rest_of names`);
     out.total = (measure === "files" ? whole.files : whole.size_on_disk) ?? 0;
     out.from.push({ from: "rest", path: whole.path });
@@ -651,8 +699,8 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false }, 
     else wrong(`note at ${JSON.stringify(n?.at)}: no such row; there are ${there()}`);
   }
   // what is kept with the conversation: of a group its largest, and how many there are
-  out.rows = rows.map(({ parts, places, chosen: _, ...r }) => {
-    const all = r.group || r.query ? (parts ?? places ?? []) : [];
+  out.rows = rows.map(({ parts, places, chosen: _, full: __, ...r }) => {
+    const all = (r.group || r.query ? (parts ?? places ?? []) : []).map(({ path, value }) => ({ path, value }));
     return { ...r, ...(all.length && { members: all.slice(0, KEPT), count: r.count ?? all.length }) };
   });
   for (const text of [out.title, ...out.rows.flatMap((r) => [r.say, r.named && !r.query && r.name])]) if (text) check(text, [out], problems);
@@ -678,8 +726,14 @@ async function inDrive(got, ask, wrong) {
   if (loose && rows.length > 1) return wrong(`${JSON.stringify(loose.query)} matches too many files to tell whether one of them would count twice: use folders (paths)`);
   if (!loose && !apart(rows)) return wrong("some of these lie inside others and would count twice: what could be cleaned up must not be in another row");
   const { drives } = await ask("list_drives", {});
-  const on = (path) => (drives ?? []).filter((d) => d.total > 0 && (samePath(path, d.path) || within(path, d.path))).sort((a, b) => b.path.length - a.path.length)[0];
-  const all = [...new Set((loose ? [got[0].under] : rows.flatMap((r) => r.parts.map((x) => x.path))).map(on))];
+  const places = loose ? [{ path: got[0].under }] : rows.flatMap((r) => r.parts);
+  // (all of them in `~`: then it takes the top of the scan to know which drive that is)
+  if (places.some((x) => folded(x.path) && !x.full)) {
+    const { path } = await ask("describe", { top: 1 });
+    if (!folded(path)) await whereHomeIs([...places, { path }], ask);
+  }
+  const on = (x) => (drives ?? []).filter((d) => d.total > 0 && holds(d, x)).sort((a, b) => b.path.length - a.path.length)[0];
+  const all = [...new Set(places.map(on))];
   if (all.length > 1) return wrong("these are on several drives: use a panel for each");
   const [drive] = all;
   if (!drive || !Number.isFinite(drive.free)) return wrong("it isn't known which drive these are on, or how full it is: use a strip");
@@ -690,7 +744,7 @@ async function inDrive(got, ask, wrong) {
 
 /** The rows of a waterfall: a folder, what is taken away from it, and what is left; null when that is
  *  no such thing. */
-function taken(got, wrong) {
+function taken(got, wrong, lies) {
   const [first, ...others] = got;
   const start = first.rows[0];
   if (first.d.from !== "total" || !start.path || first.d.minus === true) return wrong("waterfall starts with a total of one folder");
@@ -699,7 +753,7 @@ function taken(got, wrong) {
   const loose = away.find((r) => !r.parts);
   if (loose && away.length > 1) return wrong(`${JSON.stringify(loose.query)} matches too many files to tell whether one of them is taken away twice: use folders (paths)`);
   const places = loose ? [{ path: others[0].under }] : away.flatMap((r) => r.parts);
-  const stray = places.find((x) => !within(x.path, start.path) && !samePath(x.path, start.path));
+  const stray = places.find((x) => !lies(x, start.parts[0]));
   if (stray) return wrong(`${JSON.stringify(stray.path)} is not in ${JSON.stringify(start.path)}, so it can't be taken away from it`);
   if (!loose && !apart(away)) return wrong("some of what is taken away lies inside other things that are: it would count twice");
   // (those the model chose stay; of those SpaceKnife knows, the small ones go together, to be opened)

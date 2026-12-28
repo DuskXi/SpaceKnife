@@ -1667,6 +1667,31 @@ test("完全听坏人的模型 · 自己设计图表：假数字画不出来，�
   assert.deepEqual(again.messages.find((m) => m.role === "tool").chart.unsure.map((u) => u.path), [`${D}\\datasets`]);
 });
 
+test("设计图表 · 用户的文件夹写成 ~：和别的混着用也不会说错「不在里面」，也不会算两遍", async () => {
+  // 程序那样换：D:\ml\runs 当作用户的文件夹，进出都换
+  const home = `${D}\\runs`;
+  const [there, back] = [(v) => JSON.parse(JSON.stringify(v).replaceAll(JSON.stringify(home).slice(1, -1), "~")), (v) => JSON.parse(JSON.stringify(v), (_, x) => (typeof x === "string" && /^~(\\|$)/.test(x) ? home + x.slice(1) : x))];
+  const fold = (hide = () => false) => Object.assign(host.tools, Object.fromEntries(Object.entries(disk.tools).map(([k, t]) => [k, { run: (a) => (hide(k, a) ? Promise.reject(new Error("not in this scan")) : there(t.run(back(a)))) }])));
+  fold();
+  const mixed = [{ from: "total", name: "实验", paths: ["~\\exp1", "~\\exp2"] }, { from: "total", name: "素材", path: `${D}\\datasets` }];
+  let [p] = (await drawn({ mark: "strip", data: mixed, rest_of: "" })).panels;
+  assert.deepEqual([Math.round((p.rest.value + p.rows[0].value + p.rows[1].value) / GB), p.rows.find((r) => r.name === "实验").members.map((m) => m.path)], [537, ["~\\exp2", "~\\exp1"]]);
+  assert.ok(!JSON.stringify(p).includes('"full"') && !JSON.stringify(p).includes("runs"));
+  await assert.rejects(drawn({ mark: "strip", data: [{ from: "total", path: D }, { from: "total", path: "~\\exp1" }] }), /would count twice/);
+  [p] = (await drawn({ mark: "waterfall", data: [{ from: "total" }, { from: "total", path: "~\\exp1" }, { from: "total", path: `${D}\\envs` }] })).panels;
+  assert.equal(p.rows.length, 4);
+  await assert.rejects(drawn({ mark: "waterfall", data: [{ from: "total", path: `${D}\\models` }, { from: "total", path: "~\\exp1" }] }), /is not in/);
+  for (const data of [[{ from: "total", path: "~\\exp1" }], mixed]) assert.equal((await drawn({ mark: "capacity", data })).panels[0].from.at(-1).path, "D:\\");
+  // 查不出它在哪：能证明的照画（整个扫描里的都在最上面那层里），证明不了的退回，不猜
+  fold((k, a) => k === "list_children" && a.limit === 500);
+  [p] = (await drawn({ mark: "strip", data: ["~\\exp1", "~\\exp2"].map((path) => ({ from: "total", path })), rest_of: "" })).panels;
+  assert.ok(p.rest.value > 0);
+  await assert.rejects(drawn({ mark: "strip", data: mixed, rest_of: "" }), /can't be told whether one of these folders holds the user's own/);
+  // Linux 上最上面是 /
+  assert.deepEqual(designs.once([{ path: "/" }, { path: "/home" }, { path: "/home/~/a" }]).map((x) => x.path), ["/"]);
+  Object.assign(host.tools, disk.tools);
+});
+
 test("图表里的每一处都说得出自己代表什么：过滤式是程序的语法，时间从现在重新算", async () => {
   Object.assign(host.tools, disk.tools);
   assert.equal(traces.filterOf({ query: "*.ckpt", class: "data", min: 1024, max: 2048, after: 1000, before: 4000 }, 10_000), "*.ckpt;:class:data;>=1024b;<2048b;m<=150min;m>100min");

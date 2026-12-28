@@ -966,7 +966,9 @@ async 不带位置() {
     await ask("画给我看", 40);
     check(said.length === 4 && said.every((x) => JSON.parse(x).shown), `四张设计的图都画出来了${said.filter((x) => !JSON.parse(x).shown).join("；")}`);
     const marks = await ui.eval(`[".strip", ".bar-of", ".plot-over .line", ".plot-tree", ".heat td", ".bar-of.float", ".plot-dots .spot", ".plot-flow .band", ".plot-columns .column", ".strip > .free", ".calendar td[data-i]"].map((x) => document.querySelectorAll(".chart.design " + x).length)`);
-    check(marks.every((n) => n > 0), `每种图形都在（${marks.join("、")}）`);
+    // （容器里最外层不是一个盘，列不出来：容量条照实说画不了，别的照画）
+    const known = await ui.eval(`(async () => { const [d, { drives }] = [await sk.tools.call("describe", { scan_id: ${JSON.stringify(scan_id)}, top: 1 }), await sk.tools.call("list_drives", {})]; return d.path.startsWith("~") ? drives.some((x) => x.path === "/" || x.path === "/home") : drives.some((x) => d.path.startsWith(x.path)); })()`);
+    check(marks.every((n, i) => n > 0 || (i === 9 && !known)), `每种图形都在（${marks.join("、")}）${known ? "" : "；不知道在哪个盘上，没有画容量条"}`);
     const [first, , third] = said.map((x) => JSON.parse(x).panels);
     const photos = first[0].rows.find(([name]) => name === "照片");
     check(photos?.[1] === (await ui.eval(`(async () => (await sk.tools.call("describe", { scan_id: ${JSON.stringify(scan_id)}, path: ${JSON.stringify(under("photos"))} })).size_on_disk_text)()`)), `分组的数字和程序自己说的一样（${photos}）`);
