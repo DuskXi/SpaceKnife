@@ -1,0 +1,437 @@
+// The conversation as it is shown: questions, answers with what was looked up in between, what went
+// wrong. Only what changed is drawn, once a frame.
+
+import { count, t } from "../core/i18n.js";
+import { callsOf } from "../core/messages.js";
+import { Paths } from "../core/paths.js";
+import { fill, h, icon, iconButton, pathLink } from "./dom.js";
+import { Markdown } from "./markdown.js";
+import { explain, whoSaid } from "./problems.js";
+
+/** Longest tool result shown at once. */
+const SHOWN = 20_000;
+
+export class Log {
+  /** @param on what the user can do here: `reveal(path, scan)`, `again()`, `edit(message, text)`,
+   *  `act(name)` (problems.js), `suggest()` (elements for an empty conversation) */
+  constructor(on) {
+    this.on = on;
+    this.element = h("div", { class: "log", role: "log", "aria-live": "off", "aria-label": t("对话"), tabindex: "0" });
+    this.element.addEventListener("scroll", () => (this.stuck = this.atEnd()));
+    this.chat = null;
+    this.stuck = true;
+    this.dirty = new Set();
+    this.confirms = new Map();
+  }
+
+  atEnd() {
+    const e = this.element;
+    return e.scrollHeight - e.scrollTop - e.clientHeight < 40;
+  }
+
+  /** Shows a conversation. `busy()`: whether an answer is on its way. */
+  show(chat, busy) {
+    this.chat = chat;
+    this.busy = busy;
+    this.views = new Map();
+    this.paths = new Paths();
+    for (const m of chat.messages) if (m.role === "tool") this.learn(m);
+    this.links = { at: this.paths.at, open: (p) => this.on.reveal(p, this.paths.scanOf(p)) };
+    this.stuck = true;
+    this.order();
+  }
+
+  learn(tool) {
+    const call = this.callOf(tool);
+    if (call && tool.ok) this.paths.take(call, tool.text);
+  }
+
+  callOf(tool) {
+    for (const m of this.chat.messages) if (m.role === "assistant") for (const c of callsOf(m)) if (c.id === tool.call) return c;
+    return null;
+  }
+
+  /** Something in a message changed (or it is new). */
+  changed(m) {
+    if (m.role === "tool") {
+      if (!m.state) this.learn(m);
+      // drawn with the call it belongs to
+      m = this.chat.messages.slice(0, this.chat.messages.indexOf(m)).findLast((x) => x.role === "assistant");
+    }
+    if (m) this.dirty.add(m.id);
+    this.soon();
+  }
+
+  soon() {
+    if (this.queued) return;
+    this.queued = true;
+    // (a hidden page gets no frames; a timer catches up now and then)
+    const run = () => {
+      if (!this.queued) return;
+      this.queued = false;
+      this.draw();
+    };
+    requestAnimationFrame(run);
+    setTimeout(run, 500);
+  }
+
+  draw() {
+    const { messages } = this.chat;
+    if (messages.some((m) => m.role !== "tool" && !this.views.has(m.id)) || [...this.views.keys()].some((id) => !messages.some((m) => m.id === id))) return this.order();
+    for (const id of this.dirty) this.views.get(id)?.update();
+    this.dirty.clear();
+    this.ends();
+    this.follow();
+  }
+
+  follow() {
+    if (this.stuck) this.element.scrollTop = this.element.scrollHeight;
+  }
+
+  /** All messages in their places; those that are there already are kept. */
+  order() {
+    const { messages, summary } = this.chat;
+    if (!messages.length) {
+      this.views.clear();
+      fill(this.element, this.on.suggest());
+      return;
+    }
+    const kids = [];
+    for (const m of messages) {
+      if (m.role === "tool") continue;
+      let v = this.views.get(m.id);
+      if (!v) {
+        v = m.role === "user" ? new Question(m, this) : new Answer(m, this);
+        this.views.set(m.id, v);
+      }
+      v.update();
+      kids.push(v.element);
+      if (summary?.upTo === m.id || messages.some((x) => x.role === "tool" && x.id === summary?.upTo && idsOf(m).includes(x.call))) kids.push(this.fold(summary));
+    }
+    for (const id of [...this.views.keys()]) if (!messages.some((m) => m.id === id)) this.views.delete(id);
+    if (kids.length !== this.element.childNodes.length || kids.some((k, i) => k !== this.element.childNodes[i])) fill(this.element, kids);
+    this.dirty.clear();
+    this.ends();
+    this.follow();
+  }
+
+  fold(s) {
+    return h(
+      "details",
+      { class: "summary" },
+      h("summary", null, t("以上的内容压缩成了摘要，之后发给模型的是摘要")),
+      s.skipped ? h("p", { class: "muted" }, t("最前面的 {n} 条太长，摘要里也没有包含。", { n: s.skipped })) : null,
+      h("div", { class: "plain" }, s.text),
+    );
+  }
+
+  /** What stands under the last answer of each question: how long it took, "again". */
+  ends() {
+    const { messages } = this.chat;
+    const shown = messages.filter((m) => m.role !== "tool");
+    shown.forEach((m, i) => {
+      if (m.role !== "assistant") return;
+      const last = shown[i + 1]?.role !== "assistant";
+      this.views.get(m.id)?.end(last ? this.turn(m) : null, i === shown.length - 1);
+    });
+  }
+
+  /** The answers to one question together. */
+  turn(last) {
+    const { messages } = this.chat;
+    const from = messages.slice(0, messages.indexOf(last)).findLastIndex((m) => m.role === "user");
+    const all = messages.slice(from + 1, messages.indexOf(last) + 1).filter((m) => m.role === "assistant");
+    const sum = (k) => all.reduce((n, m) => n + (m.usage?.[k] ?? 0), 0);
+    return { last, output: sum("output"), input: sum("input"), speed: last.usage?.speed ?? null };
+  }
+
+  /** Asks in the conversation whether a call may run; resolves with the answer. */
+  confirm(call, signal) {
+    return new Promise((done, failed) => {
+      this.confirms.set(call.id, (yes) => (this.confirms.delete(call.id), done(yes)));
+      signal?.addEventListener("abort", () => (this.confirms.delete(call.id), failed(signal.reason)), { once: true });
+    });
+  }
+}
+
+const idsOf = (m) => (m.role === "assistant" ? callsOf(m).map((c) => c.id) : []);
+
+class Question {
+  constructor(m, log) {
+    this.m = m;
+    this.log = log;
+    this.element = h("article", { class: "question", "aria-label": t("你") });
+  }
+
+  update() {
+    if (this.editing) return;
+    const { m } = this;
+    const place = m.view?.selected || m.view?.folder;
+    const key = JSON.stringify([m.text, !!m.data]);
+    if (key === this.key) return;
+    this.key = key;
+    fill(
+      this.element,
+      h("div", { class: "bubble" }, h("div", { class: "plain" }, m.text), place && pathLink(place, `${t("提问时在看这里")}${t("：")}${place}`, () => this.log.on.reveal(place, m.view.scan_id), { class: "place path" }, false)),
+      h("div", { class: "tools" }, iconButton("edit", t("改了再问"), () => this.edit())),
+      m.data !== undefined &&
+        h("details", { class: "call" }, h("summary", null, icon("search", 14), h("span", { class: "what" }, m.data ? t("这个模型不会用工具：SpaceKnife 先查好了再问") : t("这个模型不会用工具，现在也没有打开的扫描"))), m.data && h("pre", { tabindex: "0" }, m.data)),
+    );
+  }
+
+  edit() {
+    if (this.log.busy()) return;
+    this.editing = true;
+    const box = h("textarea", { class: "field", rows: "3", "aria-label": t("改了再问"), value: this.m.text });
+    const close = () => {
+      this.editing = false;
+      this.key = null;
+      this.update();
+    };
+    const send = () => {
+      const text = box.value.trim();
+      if (!text) return;
+      this.editing = false;
+      this.log.on.edit(this.m, text);
+    };
+    box.addEventListener("keydown", (e) => {
+      if (e.isComposing) return;
+      if (e.key === "Escape") (e.preventDefault(), close());
+      if (e.key === "Enter" && !e.shiftKey) (e.preventDefault(), send());
+    });
+    fill(this.element, h("div", { class: "editing" }, box, h("p", { class: "muted small" }, t("这个问题后面的内容会换成新的回答。")), h("div", { class: "row" }, h("button", { type: "button", class: "primary", onclick: send }, t("发送")), h("button", { type: "button", class: "ghost", onclick: close }, t("取消")))));
+    box.focus();
+  }
+}
+
+class Answer {
+  constructor(m, log) {
+    this.m = m;
+    this.log = log;
+    this.body = h("div", { class: "parts" });
+    this.foot = h("div", { class: "foot" });
+    this.element = h("article", { class: "answer", "aria-label": m.by.model || t("回答") }, this.body, this.foot);
+    /** what stands for each part */
+    this.parts = [];
+  }
+
+  update() {
+    const { m } = this;
+    const going = m.stop === "";
+    m.parts.forEach((p, i) => {
+      let v = this.parts[i];
+      if (!v || v.type !== p.type || (p.type === "call" && v.id !== p.id)) {
+        for (const x of this.parts.splice(i)) x.element.remove();
+        v = p.type === "text" ? new Text(this.log) : p.type === "thinking" ? new Thinking() : new Call(p, this.log);
+        this.parts.push(v);
+        this.body.append(v.element);
+      }
+      v.update(p, going && i === m.parts.length - 1, m);
+    });
+    for (const x of this.parts.splice(m.parts.length)) x.element.remove();
+    this.element.classList.toggle("going", going);
+  }
+
+  /** `turn`: this is the last answer to its question; `latest`: the last in the conversation. */
+  end(turn, latest) {
+    const { m, log } = this;
+    const busy = latest && log.busy();
+    const key = JSON.stringify([!!turn, latest, busy, m.stop, m.error, m.waiting, m.parts.length > 0, turn?.output]);
+    if (key === this.key) return;
+    this.key = key;
+    const kids = [];
+    if (m.waiting) kids.push(h("p", { class: "muted small", role: "status" }, t("对方太忙，{n} 秒后再试…", { n: Math.max(1, Math.round((m.waiting.until - Date.now()) / 1000)) })));
+    else if (busy && m.stop === "" && !m.parts.length) kids.push(h("p", { class: "wait", role: "status" }, h("span", { class: "dots", "aria-hidden": "true" }), t("等模型回答…")));
+    if (m.error) kids.push(this.problem(m.error, latest && !busy));
+    else if (m.stop === "cut" && !busy) kids.push(this.problem({ kind: "cut" }, latest));
+    else if (m.stop === "stopped") kids.push(h("p", { class: "muted small" }, t("你停下了它")));
+    else if (m.stop === "length") kids.push(h("p", { class: "note" }, t("写到长度上限，停在了这里。")));
+    else if (m.stop === "refused") kids.push(h("p", { class: "note" }, t("模型拒绝回答这个问题。")));
+    else if (m.stop === "rounds" && !busy) kids.push(h("div", { class: "note" }, h("p", null, t("已经查了很多步，先停下来。要接着查吗？")), latest && h("button", { type: "button", class: "ghost", onclick: () => log.on.act("go_on") }, t("接着查"))));
+    else if (m.stop === "end" && !m.parts.some((p) => p.type === "text" && p.text.trim())) kids.push(h("p", { class: "note" }, t("它没有写出回答。再问一次，或者换一个模型。")));
+    if (turn && !busy && m.stop && (turn.output || m.parts.length)) {
+      const words = [m.by.model, turn.output ? t("{n} 词元", { n: count(turn.output) }) : null, turn.speed ? t("每秒 {n} 词元", { n: turn.speed < 10 ? turn.speed.toFixed(1) : Math.round(turn.speed) }) : null].filter(Boolean);
+      kids.push(h("div", { class: "end" }, h("span", { class: "muted small" }, words.join(" · ")), latest && !m.error && iconButton("refresh", t("重新回答"), () => log.on.again())));
+    }
+    fill(this.foot, kids);
+  }
+
+  problem(p, can) {
+    const { title, help, actions } = explain(p, this.m.by);
+    const NAMES = {
+      retry: t("再试一次"),
+      address: t("去填地址"),
+      key: t("去填密钥"),
+      model: t("选模型"),
+      settings: t("打开设置"),
+      summarise: t("压缩后继续"),
+      new: t("新对话"),
+    };
+    return h(
+      "div",
+      { class: "problem", role: "alert" },
+      h("p", { class: "strong" }, icon("warning", 14), title),
+      help && h("p", null, help),
+      whoSaid(p) && h("p", { class: "said" }, whoSaid(p)),
+      can && h("div", { class: "row" }, actions.map((a, i) => h("button", { type: "button", class: i ? "ghost" : "primary", onclick: () => this.log.on.act(a) }, NAMES[a]))),
+    );
+  }
+}
+
+class Text {
+  type = "text";
+  constructor(log) {
+    this.log = log;
+    this.md = new Markdown(log.links);
+    this.element = this.md.element;
+  }
+  update(p) {
+    if (p.text === this.text) return;
+    this.text = p.text;
+    this.md.update(p.text);
+  }
+}
+
+class Thinking {
+  type = "thinking";
+  constructor() {
+    this.text = h("div", { class: "plain" });
+    this.head = h("span", { class: "what" });
+    this.element = h("details", { class: "thinking" }, h("summary", null, icon("thought", 14), this.head), this.text);
+  }
+  update(p, going) {
+    this.head.textContent = going ? t("正在想…") : t("想的过程");
+    if (p.text !== this.text.textContent) this.text.textContent = p.text;
+    this.element.hidden = !p.text && !going;
+  }
+}
+
+/** What a tool call does, for people. */
+function describeCall(c) {
+  const a = c.args ?? {};
+  const list = (v) => (Array.isArray(v) ? v.join(t("、")) : (v ?? ""));
+  const here = a.path || t("整个扫描");
+  switch (c.name) {
+    case "describe":
+      return t("看 {path}", { path: here });
+    case "list_children":
+      return t("列出 {path} 里有什么", { path: here });
+    case "find":
+      return t("查找 {query}", { query: a.query ?? "" });
+    case "cleanup_candidates":
+      return t("找认得出、能清理的文件夹");
+    case "list_scans":
+      return t("看打开着哪些扫描");
+    case "scan":
+      return t("扫描 {path}", { path: list(a.paths) });
+    case "scan_status":
+      return t("看扫描到哪了");
+    case "list_drives":
+      return t("看有哪些盘");
+    case "list_snapshots":
+      return t("看保存的快照");
+    case "open_snapshot":
+      return t("打开快照 {path}", { path: a.path ?? "" });
+    case "close_scan":
+      return t("关掉它打开的扫描");
+    case "compare_folders":
+      return t("对比 {a} 和 {b}", { a: a.left_path ?? "", b: a.right_path ?? "" });
+    case "stage_for_deletion":
+      return t("放进删除篮");
+    case "deletion_basket":
+      return t("看删除篮里有什么");
+    default:
+      return t("调用 {name}", { name: c.name });
+  }
+}
+
+class Call {
+  type = "call";
+  constructor(c, log) {
+    this.id = c.id;
+    this.log = log;
+    this.head = h("span", { class: "what" });
+    this.state = h("span", { class: "state" });
+    this.icon = h("span", { class: "sign" });
+    this.more = h("div", { class: "more" });
+    this.card = h("div");
+    this.box = h("details", { class: "call" }, h("summary", null, this.icon, this.head, this.state), this.more);
+    this.box.addEventListener("toggle", () => this.open());
+    this.element = h("div", null, this.box, this.card);
+  }
+
+  update(c, _going, m) {
+    const { messages } = this.log.chat;
+    const result = messages.slice(messages.indexOf(m) + 1).find((x) => x.role === "tool" && x.call === c.id) ?? null;
+    const writing = m.stop === "" && !result;
+    const key = JSON.stringify([c.name, writing ? 0 : c.args, writing, result?.state, result?.text.length, m.stop]);
+    if (key === this.key) return;
+    this.key = key;
+    this.call = c;
+    this.result = result;
+    this.head.textContent = writing ? t("准备查…") : describeCall(c);
+    this.head.title = this.head.textContent;
+    const state = result?.state ?? (result ? (result.ok ? "ok" : "failed") : writing ? "running" : "none");
+    this.box.dataset.state = state;
+    fill(this.icon, icon(c.name === "stage_for_deletion" ? "basket" : "search", 14));
+    this.state.textContent = { running: "…", asking: t("等你决定"), failed: result?.declined ? t("你没让") : t("没成"), none: t("没有做") }[state] ?? (result?.cut ? t("只取了一部分") : "");
+    fill(this.card, state === "asking" ? this.ask() : c.name === "stage_for_deletion" && result && !result.state ? this.staged() : null);
+    this.shown = false;
+    this.open();
+  }
+
+  open() {
+    if (!this.box.open || this.shown) return;
+    this.shown = true;
+    const { call, result } = this;
+    const pretty = (text) => {
+      try {
+        return JSON.stringify(JSON.parse(text), null, 2);
+      } catch {
+        return text;
+      }
+    };
+    const got = result?.text ? pretty(result.text) : "";
+    fill(
+      this.more,
+      h("p", { class: "muted small" }, t("调用的工具和参数")),
+      h("pre", { tabindex: "0" }, `${call.name} ${JSON.stringify(call.args ?? {}, null, 2)}`),
+      got && h("p", { class: "muted small" }, result.cut ? t("交给模型的结果（太长，省去了 {n} 项）", { n: count(result.cut) }) : t("交给模型的结果")),
+      got && h("pre", { tabindex: "0" }, got.length > SHOWN ? `${got.slice(0, SHOWN)}\n…` : got),
+    );
+  }
+
+  list(paths) {
+    return h("ul", { class: "paths" }, paths.map((p) => h("li", null, pathLink(p, t("在视图里定位"), () => this.log.on.reveal(p, this.call.args.scan_id)))));
+  }
+
+  get paths() {
+    const p = this.call.args?.paths;
+    return (Array.isArray(p) ? p : [p]).filter((x) => typeof x === "string");
+  }
+
+  ask() {
+    const say = (yes) => () => this.log.confirms.get(this.id)?.(yes);
+    return h("div", { class: "card", role: "alert" }, h("p", { class: "strong" }, t("要把这 {n} 项放进删除篮吗？", { n: this.paths.length })), this.list(this.paths), h("div", { class: "row" }, h("button", { type: "button", class: "primary", onclick: say(true) }, t("放进去")), h("button", { type: "button", class: "ghost", onclick: say(false) }, t("不放"))));
+  }
+
+  staged() {
+    let r = {};
+    try {
+      r = JSON.parse(this.result.text);
+    } catch {}
+    if (!this.result.ok) return this.result.declined ? null : h("div", { class: "card" }, h("p", { class: "strong" }, t("没有放进删除篮")), h("p", { class: "muted" }, r.error ?? ""));
+    const refused = r.refused ?? [];
+    const missing = r.not_in_scan ?? [];
+    const out = new Set([...refused.map((x) => x.path), ...missing]);
+    const inside = this.paths.filter((p) => !out.has(p));
+    return h(
+      "div",
+      { class: "card" },
+      inside.length > 0 && [h("p", { class: "strong" }, t("放进删除篮 {n} 项，还没有删除任何东西", { n: inside.length })), this.list(inside), h("p", { class: "muted small" }, t("删不删由你在删除篮里决定。不要的话，点删除篮下面「插件…放了 n 项」旁边的「全部取出」。"))],
+      refused.length > 0 && [h("p", { class: "strong" }, t("{n} 项没有放", { n: refused.length })), h("ul", { class: "paths" }, refused.map((x) => h("li", null, h("span", { class: "mono" }, x.path), h("span", { class: "muted" }, ` ${x.reason}`))))],
+      missing.length > 0 && h("p", { class: "muted small" }, t("{n} 项不在这次扫描里", { n: missing.length })),
+    );
+  }
+}
+

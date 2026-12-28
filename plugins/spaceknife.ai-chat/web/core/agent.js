@@ -1,0 +1,197 @@
+// Answers a question: asks the model, runs the tools it calls, gives it what they said, and so on
+// until it is done. The user can stop it at any point; it stops by itself when the context is full
+// or after many steps, and then the user says whether to go on.
+
+import { config } from "./config.js";
+import { costOf, measure, reserve, sent, toSummarise } from "./context.js";
+import { netProblem, Problem } from "./errors.js";
+import { fit } from "./fit.js";
+import { gather } from "./gather.js";
+import { answerMessage, callsOf, newId, textOf } from "./messages.js";
+import { SUMMARY, systemPrompt } from "./prompt.js";
+import { toolsForModel } from "./schema.js";
+import { factsOf, limitOf, SERVICES } from "./services.js";
+import { learn } from "./tokens.js";
+
+/** Steps (answers with tool calls) before the user is asked whether to go on. */
+export const ROUNDS = 24;
+/** A context shorter than this gets the short list of tools. */
+const SMALL = 12_000;
+/** The longest a service's "try again later" is waited for, seconds. */
+const PATIENCE = 30;
+
+const sleep = (ms, signal) =>
+  new Promise((done, failed) => {
+    if (signal?.aborted) return failed(signal.reason);
+    const stop = () => (clearTimeout(timer), failed(signal.reason));
+    const timer = setTimeout(() => (signal?.removeEventListener("abort", stop), done()), ms);
+    signal?.addEventListener("abort", stop, { once: true });
+  });
+
+/**
+ * Goes on with a conversation that ends in a question or in tool results.
+ * @param chat the conversation; answers and tool results are added to `chat.messages`
+ * @param on `signal`; `changed(message)` after every piece; `confirm(call)`: whether the user lets it
+ */
+export async function run(chat, { signal, changed, confirm }) {
+  const by = config.by;
+  const service = SERVICES[by.service];
+  const learned = config.of(by);
+  let answer = null;
+  try {
+    // before anything is asked, so that whatever fails has a place to be shown
+    const next = () => {
+      answer = answerMessage(by);
+      chat.messages.push(answer);
+      changed(answer);
+    };
+    next();
+    if (!service || !by.model) throw new Problem("no_model");
+    const facts = await factsOf(by, { signal });
+    const { limit, ask } = limitOf(by, facts);
+    const options = config.options(by);
+    const asked = new Map(); // the calls so far and how often each came: small models go in circles
+    for (let round = 0; ; round++) {
+      const can = facts.tools !== false && learned.tools !== false;
+      const tools = can ? toolsForModel(await sk.tools.list(), limit < SMALL) : [];
+      const question = chat.messages.findLast((m) => m.role === "user");
+      if (!can && question && question.data === undefined) {
+        question.data = await gather(question.view, Math.floor(limit * 0.4), { signal });
+        changed(question);
+      }
+      const system = systemPrompt({ tools: tools.map((t) => t.name), extra: config.settings.extra });
+      const messages = sent(chat, answer);
+      const cost = measure({ system, tools, messages }, learned.ratio);
+      if (cost.all + reserve(limit) > limit) throw new Problem(toSummarise(chat, 1) ? "full" : "too_small", "", { used: cost.all, limit });
+
+      try {
+        await patiently(answer, signal, changed, () =>
+          service.chat({ endpoint: service.endpoint, model: by.model, system, messages, tools, options, context: ask, answer, quirks: learned.quirks, signal, changed: () => changed(answer) }),
+        );
+      } catch (e) {
+        if (e.kind !== "no_tools" || !tools.length) throw e;
+        // it said so itself: from now on the program collects first
+        learned.tools = false;
+        void config.keepLearned();
+        answer.parts = [];
+        continue;
+      }
+      answer.took = Date.now() - answer.at;
+      const { input, output } = answer.usage;
+      learned.ratio = learn(learned.ratio, cost.all / learned.ratio, input);
+      void config.keepLearned();
+      chat.used = { tokens: input != null ? input + (output ?? 0) : cost.all + Math.ceil(costOf(answer) * learned.ratio), limit, exact: input != null };
+      changed(answer);
+      const calls = callsOf(answer);
+      if (answer.stop !== "tools") {
+        // a call that was cut off never runs
+        if (calls.length) answer.parts = answer.parts.filter((p) => p.type !== "call");
+        return;
+      }
+
+      const free = limit - reserve(limit) - chat.used.tokens;
+      const room = Math.min(12_000, Math.floor(limit * 0.3), Math.floor(free / calls.length));
+      for (const call of calls) {
+        signal?.throwIfAborted();
+        const result = { id: newId(), role: "tool", at: Date.now(), call: call.id, name: call.name, ok: false, text: "", state: "running", ...(call.keep?.id && { own: true }) };
+        chat.messages.push(result);
+        changed(result);
+        try {
+          Object.assign(result, await use(call, { tools, asked, room: Math.max(200, room), ratio: learned.ratio, signal, confirm, result, changed }));
+        } finally {
+          delete result.state;
+          result.took = Date.now() - result.at;
+          if (!result.text) result.text = '{"error":"stopped by the user"}';
+        }
+        changed(result);
+      }
+      if (round + 1 >= ROUNDS) {
+        answer.stop = "rounds";
+        changed(answer);
+        return;
+      }
+      next();
+    }
+  } catch (e) {
+    const p = netProblem(e);
+    delete answer.waiting;
+    if (signal?.aborted) {
+      answer.stop = "stopped";
+      // what it was still writing when it was stopped is no call
+      const answered = new Set(chat.messages.filter((m) => m.role === "tool").map((m) => m.call));
+      answer.parts = answer.parts.filter((x) => x.type !== "call" || answered.has(x.id));
+    } else {
+      if (!(p instanceof Problem)) console.error(e);
+      if (p.kind === "too_long" && p.limit) learned.limit = p.limit;
+      answer.stop = "error";
+      answer.error = p instanceof Problem ? { kind: p.kind, detail: p.detail, status: p.status, wait: p.wait, used: p.used, limit: p.limit } : { kind: "bug", detail: String(e?.message ?? e) };
+      answer.parts = answer.parts.filter((x) => x.type !== "call");
+    }
+    changed(answer);
+  }
+}
+
+/** Waits and asks once more when the service is busy, if nothing has come yet. */
+async function patiently(answer, signal, changed, ask) {
+  for (let again = 0; ; again++) {
+    try {
+      return await ask();
+    } catch (e) {
+      const wait = e.wait ?? 3 * (again + 1);
+      if (!["busy", "rate"].includes(e.kind) || again >= 2 || wait > PATIENCE || answer.parts.length || signal?.aborted) throw e;
+      answer.waiting = { kind: e.kind, until: Date.now() + wait * 1000 };
+      changed(answer);
+      await sleep(wait * 1000, signal);
+      delete answer.waiting;
+      changed(answer);
+    }
+  }
+}
+
+/** Runs one tool call: what of the result message it sets. */
+async function use(call, { tools, asked, room, ratio, signal, confirm, result, changed }) {
+  const no = (error) => ({ ok: false, text: JSON.stringify({ error }) });
+  if (!tools.some((t) => t.name === call.name)) return no(`There is no tool ${JSON.stringify(call.name)}. The tools: ${tools.map((t) => t.name).join(", ")}.`);
+  if (call.bad) return no("The arguments are not a JSON object. Write them again.");
+  const key = call.name + JSON.stringify(call.args);
+  const times = (asked.get(key) ?? 0) + 1;
+  asked.set(key, times);
+  // (a scan's progress changes)
+  if (times > 2 && !["scan", "scan_status"].includes(call.name)) return no("You asked for exactly this before; the result is above and has not changed. Use it, ask for something else, or answer.");
+  if (call.name === "stage_for_deletion" && config.settings.askFirst) {
+    result.state = "asking";
+    changed(result);
+    const yes = await confirm(call, signal);
+    if (!yes) return { ...no("The user decided not to put these into the Delete basket."), declined: true };
+    result.state = "running";
+    changed(result);
+  }
+  try {
+    const { text, cut } = fit(await sk.tools.call(call.name, call.args, { signal }), room, ratio);
+    return { ok: true, text, ...(cut && { cut }) };
+  } catch (e) {
+    signal?.throwIfAborted();
+    // the reason, for the model to do better (a path that isn't in the scan, a permission it lacks)
+    return no(String(e.message ?? e).slice(0, 2000));
+  }
+}
+
+/** Takes the earlier messages together into notes that are sent in their place from now on. The
+ *  messages stay where they are, for the user. */
+export async function summarise(chat, { signal, changed }) {
+  const by = config.by;
+  const service = SERVICES[by.service];
+  if (!service || !by.model) throw new Problem("no_model");
+  const learned = config.of(by);
+  const facts = await factsOf(by, { signal });
+  const { limit, ask } = limitOf(by, facts);
+  const part = toSummarise(chat, Math.floor((limit * 0.6) / learned.ratio));
+  if (!part) throw new Problem("nothing");
+  const answer = answerMessage(by);
+  const messages = [{ id: newId(), role: "user", at: Date.now(), text: part.text }];
+  await service.chat({ endpoint: service.endpoint, model: by.model, system: SUMMARY, messages, tools: [], options: config.options(by), context: ask, answer, quirks: learned.quirks, signal, changed: () => changed?.(answer) });
+  const text = textOf(answer).trim();
+  if (!text || answer.stop !== "end") throw new Problem("bad_answer", "");
+  chat.summary = { text, upTo: part.upTo, at: Date.now(), skipped: part.skipped };
+  delete chat.used;
+}

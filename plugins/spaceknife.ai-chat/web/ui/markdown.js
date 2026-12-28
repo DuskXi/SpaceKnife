@@ -1,0 +1,94 @@
+// The elements of an answer's Markdown (core/markdown.js). While it streams only the blocks that
+// changed are made anew, so a selection further up stays.
+
+import { blocks, inlines } from "../core/markdown.js";
+import { looksLikePath } from "../core/paths.js";
+import { t } from "../core/i18n.js";
+import { h, pathLink } from "./dom.js";
+
+/** @param links `{ at(text, i), open(path) }`: known paths, and what a click on one does */
+export class Markdown {
+  constructor(links) {
+    this.links = links;
+    this.element = h("div", { class: "md" });
+    this.shown = [];
+  }
+
+  update(text) {
+    const now = blocks(text);
+    let same = 0;
+    // (a block's kind can change with what follows, its source then does too)
+    while (same < now.length && same < this.shown.length && now[same].source === this.shown[same].source && now[same].type === this.shown[same].type) same++;
+    while (this.element.childNodes.length > same) this.element.lastChild.remove();
+    this.element.append(...now.slice(same).map((b) => this.block(b)));
+    this.shown = now;
+  }
+
+  /** As [update], also what did not change: paths became known since. */
+  again(text) {
+    this.shown = [];
+    this.update(text);
+  }
+
+  block(b) {
+    switch (b.type) {
+      case "h":
+        return h(`h${Math.min(6, b.level + 2)}`, null, this.line(b.text));
+      case "code":
+        // one path alone in a block of code is still a path
+        return h("pre", { tabindex: "0" }, looksLikePath(b.text.trim()) ? this.path(b.text.trim()) : h("code", { "data-lang": b.lang || null }, b.text));
+      case "quote":
+        return h("blockquote", null, b.blocks.map((x) => this.block(x)));
+      case "hr":
+        return h("hr");
+      case "table":
+        return h(
+          "div",
+          { class: "table", tabindex: "0", role: "region", "aria-label": t("表格") },
+          h("table", null, h("thead", null, h("tr", null, b.head.map((c, i) => h("th", { "data-align": b.align[i] || null }, this.line(c))))), h("tbody", null, b.rows.map((r) => h("tr", null, r.map((c, i) => h("td", { "data-align": b.align[i] || null }, this.line(c))))))),
+        );
+      case "list":
+        return h(b.ordered ? "ol" : "ul", { start: b.ordered && b.start !== 1 ? b.start : null }, b.items.map((it) => this.item(it)));
+      default:
+        return h("p", null, this.line(b.text));
+    }
+  }
+
+  item(it) {
+    const task = it.done === undefined ? null : h("input", { type: "checkbox", checked: it.done, disabled: true });
+    // an item of one paragraph is a line, not a paragraph in a list
+    const [first, ...rest] = it.blocks;
+    const kids = first?.type === "p" ? [this.line(first.text), rest.map((x) => this.block(x))] : it.blocks.map((x) => this.block(x));
+    return h("li", { class: task && "task" }, task, kids);
+  }
+
+  line(text) {
+    return this.kids(inlines(text, this.links.at));
+  }
+
+  kids(list) {
+    return list.map((x) => {
+      switch (x.type) {
+        case "text":
+          return x.text;
+        case "br":
+          return h("br");
+        case "path":
+          return this.path(x.text);
+        case "code":
+          return looksLikePath(x.text) ? this.path(x.text) : h("code", null, x.text);
+        case "link": {
+          // the program opens no addresses for a plugin: it is there to read and copy
+          const kids = this.kids(x.kids);
+          return x.kids.length === 1 && x.kids[0].text === x.url ? h("span", { class: "url" }, kids) : [...kids, x.url && h("span", { class: "url" }, ` (${x.url})`)];
+        }
+        default:
+          return h({ strong: "strong", em: "em", del: "del" }[x.type], null, this.kids(x.kids));
+      }
+    });
+  }
+
+  path(text) {
+    return pathLink(text, t("在视图里定位"), () => this.links.open(text));
+  }
+}

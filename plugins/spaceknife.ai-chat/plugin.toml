@@ -1,0 +1,102 @@
+# The AI assistant of SpaceKnife (docs/plugin-ai-chat.md). Only the interface every plugin has
+# (docs/plugins.md, section 5): it can delete nothing and reaches only the addresses below.
+manifest = 1
+id = "spaceknife.ai-chat"
+version = "0.1.0"
+name = "AI 助手"
+description = "用你自己的模型（自己电脑上的 Ollama，或 OpenAI 兼容的服务）问扫描结果：空间用在哪、那是什么、怎么清理。它给建议，删不删由你决定。"
+author = "SpaceKnife"
+license = "MIT"
+homepage = "https://github.com/DuskXi/SpaceKnife"
+i18n.en.name = "AI assistant"
+i18n.en.description = "Ask your own model (Ollama on your computer, or any OpenAI-compatible service) about your scans: where the space went, what it is, how to clean it up. It gives advice; what is deleted is up to you."
+
+[requires]
+api = 1
+host = ">=0.3.8"
+
+[page]
+entry = "web/index.html"
+icon = "icon.svg"
+
+[[permissions]]
+use = "scan.read"
+why = "回答问题要看扫描里有什么、多大，和你正在看哪里。"
+i18n.en.why = "To answer, it has to see what is in a scan, how large it is, and where you are looking."
+
+[[permissions]]
+use = "scan.start"
+why = "没有打开扫描时，你可以让它扫描一个文件夹。"
+i18n.en.why = "When no scan is open, you can ask it to scan a folder."
+
+[[permissions]]
+use = "snapshots.read"
+why = "和以前的扫描比，看多了什么。"
+i18n.en.why = "To compare with earlier scans and see what has grown."
+
+[[permissions]]
+use = "basket.stage"
+why = "你让它把建议清理的项放进删除篮时用；删不删由你决定。"
+i18n.en.why = "To put what you want to clean up into the Delete basket when you ask for it; whether it is deleted is up to you."
+
+[[permissions]]
+use = "net"
+why = "把问题和查到的结果发给你填的模型服务。"
+i18n.en.why = "To send your questions and what was looked up to the model service you entered."
+
+[[permissions]]
+use = "files.save"
+why = "把对话存成文件。"
+i18n.en.why = "To save a conversation as a file."
+
+[[endpoints]]
+id = "ollama"
+title = "Ollama 的地址"
+placeholder = "http://127.0.0.1:11434"
+i18n.en.title = "Address of Ollama"
+
+[[endpoints]]
+id = "openai"
+title = "OpenAI 兼容服务的地址"
+placeholder = "https://api.openai.com/v1"
+i18n.en.title = "OpenAI-compatible service"
+
+[[secrets]]
+id = "ollama-key"
+title = "Ollama 的密钥（自己电脑上的不用填）"
+endpoint = "ollama"
+header = "Authorization"
+format = "Bearer {}"
+i18n.en.title = "Ollama key (not needed on your own computer)"
+
+[[secrets]]
+id = "openai-key"
+title = "OpenAI 兼容服务的密钥"
+endpoint = "openai"
+header = "Authorization"
+format = "Bearer {}"
+i18n.en.title = "Key of the OpenAI-compatible service"
+
+[[commands]]
+id = "ask"
+title = "问 AI 助手"
+when = "always"
+i18n.en.title = "Ask the AI assistant"
+
+[[commands]]
+id = "what"
+title = "问 AI 这是什么、能不能删"
+when = "selection"
+i18n.en.title = "Ask AI what this is and whether it can go"
+
+[[commands]]
+id = "overview"
+title = "问 AI 空间都被什么占了"
+when = "scan"
+i18n.en.title = "Ask AI where the space went"
+
+[[commands]]
+id = "cleanup"
+title = "问 AI 有哪些可以清理"
+when = "scan"
+i18n.en.title = "Ask AI what can be cleaned up"

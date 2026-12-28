@@ -1,0 +1,45 @@
+// For a model that can't call tools: what the program looks up itself, before the question is sent.
+// Always the same few things, about the place the user is at; short lines rather than JSON, which
+// costs half the room.
+
+import { guess } from "./tokens.js";
+
+const line = (i) => `- ${i.size_on_disk_text}  ${i.path ?? i.name}${i.files != null && i.kind === "dir" ? `  (${i.files} files)` : ""}${i.modified ? `  changed ${String(i.modified).slice(0, 10)}` : ""}`;
+
+/** The text for the message, within `room` tokens; "" when no scan is open. */
+export async function gather(view, room, { signal } = {}) {
+  if (!view?.scan_id) return "";
+  const scan_id = view.scan_id;
+  const ask = (name, args) => sk.tools.call(name, { scan_id, ...args }, { signal }).catch((e) => {
+    if (signal?.aborted) throw signal.reason;
+    return { error: e.message };
+  });
+  const place = view.selected || view.folder || undefined;
+  const [what, inside, clean] = [
+    await ask("describe", { path: place, top: 15 }),
+    await ask("list_children", { path: place, limit: 40 }),
+    await ask("cleanup_candidates", { path: view.folder || undefined, limit: 20 }),
+  ];
+  const parts = [];
+  if (what.error) parts.push(`The place could not be read: ${what.error}`);
+  else {
+    parts.push(`${view.selected ? "Selected" : "Folder"}: ${what.path}: ${what.size_on_disk_text} on disk, ${what.kind === "dir" ? `${what.files} files, ${what.folders} folders` : "a file"}`);
+    if (what.about) parts.push(`What SpaceKnife knows about it: ${JSON.stringify(what.about)}`);
+    if (what.by_class?.length) parts.push(`By kind: ${what.by_class.slice(0, 10).map((c) => `${c.class} ${c.size_on_disk_text}`).join(", ")}`);
+  }
+  if (inside.items?.length) parts.push(`Largest in it (${inside.items.length} of ${inside.total}):\n${inside.items.map(line).join("\n")}`);
+  if (what.largest_files?.length) parts.push(`Largest files below it:\n${what.largest_files.map(line).join("\n")}`);
+  if (clean.candidates?.length) {
+    parts.push(`Folders SpaceKnife knows how to clean (${clean.candidates.length} of ${clean.count}, ${clean.size_on_disk_text} in all; safe: can be deleted as it is, tool: clean with the app's own way, review: look first):\n${clean.candidates
+      .map((c) => `- ${c.size_on_disk_text}  ${c.path}  ${c.what ?? ""} [${c.cleanup}]${c.command ? ` command: ${c.command}` : ""}`)
+      .join("\n")}`);
+  }
+  // whole lines from the end go first when it is too much
+  let text = parts.join("\n\n");
+  let left = 0;
+  while (guess(text) > room && text.includes("\n")) {
+    text = text.slice(0, text.lastIndexOf("\n"));
+    left++;
+  }
+  return left ? `${text}\n(${left} more lines left out)` : text;
+}

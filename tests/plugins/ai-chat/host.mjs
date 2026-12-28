@@ -1,0 +1,70 @@
+// 单元测试用的 `sk`：接口和错误码照 docs/plugins.md 第 5 节，联网真的发到本机的假服务。
+
+export class SkError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
+
+/** @param at 每个地址 id 在哪：`{ ollama: "http://127.0.0.1:1234/", openai: "…/v1/" }` */
+export function makeHost({ at = {}, tools = {}, quota = Infinity } = {}) {
+  const store = new Map();
+  const host = { at, tools, store, denied: new Set(), calls: [], quota, sets: [] };
+  const copy = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+  const may = (p) => {
+    if (host.denied.has(p)) throw new SkError("PERMISSION_DENIED", `the user has not allowed ${p}`);
+  };
+  host.sk = {
+    net: {
+      async fetch({ endpoint, path = "", method, headers = {}, body, signal }) {
+        may("net");
+        if (!host.at[endpoint]) throw new SkError("NOT_CONFIGURED", "the user has not entered this address yet");
+        let r;
+        try {
+          r = await fetch(new URL(path, host.at[endpoint]), { method: method ?? (body === undefined ? "GET" : "POST"), headers, body, signal, redirect: "manual" });
+        } catch (e) {
+          if (signal?.aborted) throw signal.reason;
+          throw new SkError("NET_FAILED", `no connection: ${e.message}`);
+        }
+        const read = async function* () {
+          const d = new TextDecoder();
+          try {
+            for await (const b of r.body ?? []) yield d.decode(b, { stream: true });
+          } catch (e) {
+            if (signal?.aborted) throw signal.reason;
+            throw new SkError("NET_FAILED", `the connection: ${e.message}`);
+          }
+        };
+        const text = async () => {
+          let all = "";
+          for await (const t of read()) all += t;
+          return all;
+        };
+        return { status: r.status, ok: r.ok, headers: r.headers, body: { [Symbol.asyncIterator]: read }, text, json: async () => JSON.parse(await text()) };
+      },
+    },
+    tools: {
+      list: async () => Object.entries(host.tools).map(([name, t]) => ({ name, title: name, description: t.description ?? name, input_schema: t.input_schema ?? { type: "object", properties: {} }, read_only: true })),
+      async call(name, args, { signal } = {}) {
+        signal?.throwIfAborted();
+        host.calls.push({ name, args: copy(args) });
+        const out = await host.tools[name].run(args, signal);
+        if (out instanceof Error) throw out;
+        return copy(out);
+      },
+    },
+    store: {
+      get: async (k) => copy(store.get(k)),
+      async set(k, v) {
+        if (JSON.stringify([...store.entries()].filter(([x]) => x !== k)).length + JSON.stringify(v).length > host.quota) throw new SkError("QUOTA", "the store is full");
+        host.sets.push(k);
+        store.set(k, copy(v));
+      },
+      delete: async (k) => void store.delete(k),
+      keys: async () => [...store.keys()],
+    },
+  };
+  globalThis.sk = host.sk;
+  return host;
+}

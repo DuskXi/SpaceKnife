@@ -1,0 +1,28 @@
+// How many tokens a text has, roughly: there is no tokenizer here, and every model has its own. The
+// numbers a service gives with its answers correct the guess for that model (`learn`).
+
+/** Letters and digits come about 4 to a token, paths and JSON 3, Chinese and the like 1. */
+export function guess(text) {
+  let wide = 0;
+  let plain = 0;
+  let marks = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c > 0x2e7f) wide++;
+    else if ((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 32) plain++;
+    else marks++;
+  }
+  return Math.ceil(wide * 0.9 + plain / 4 + marks / 1.6);
+}
+
+/** The guess corrected by what was seen (`ratio`: counted by the service / guessed here). */
+export const tokens = (text, ratio = 1) => Math.ceil(guess(text) * ratio);
+
+/** A better `ratio` after an answer: `counted` tokens for what was guessed as `guessed`. */
+export function learn(ratio, guessed, counted) {
+  if (!(guessed > 200) || !(counted > 0)) return ratio;
+  const seen = counted / guessed;
+  // far off: the service counts something else (only what wasn't cached, say)
+  if (seen < 0.4 || seen > 2.5) return ratio;
+  return ratio === 1 ? seen : ratio * 0.5 + seen * 0.5;
+}

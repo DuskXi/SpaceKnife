@@ -1,0 +1,384 @@
+// The AI assistant of SpaceKnife. This file puts the pieces together: the conversation that is open,
+// the ones that are being answered, the three pages (conversation, list, settings), the commands.
+//
+// It has the interface every plugin has (docs/plugins.md, section 5) and nothing else. What it sends,
+// keeps, and can do at worst is written down in docs/plugin-ai-chat.md.
+
+import { run, summarise } from "./core/agent.js";
+import { chats, titleOf } from "./core/chats.js";
+import { config } from "./core/config.js";
+import { netProblem } from "./core/errors.js";
+import { asJson, asText } from "./core/exports.js";
+import { setLanguage, t } from "./core/i18n.js";
+import { userMessage } from "./core/messages.js";
+import { limitOf, factsOf, forget } from "./core/services.js";
+import { Composer } from "./ui/composer.js";
+import { fill, h, iconButton } from "./ui/dom.js";
+import { History } from "./ui/history.js";
+import { Log } from "./ui/log.js";
+import { explain } from "./ui/problems.js";
+import { Settings } from "./ui/settings.js";
+
+/** Conversations being answered: id → `{ chat, stop }`. */
+const going = new Map();
+let context = await sk.context();
+setLanguage(context.language);
+document.title = t("AI 助手");
+await Promise.all([config.load(), chats.load()]);
+
+let chat = chats.make();
+let page = "chat";
+let note = "";
+let noteTimer = 0;
+const said = h("div", { class: "sr-only", role: "status" });
+
+// ------------------------------------------------------------------ the pages
+
+const log = new Log({ reveal, again, edit, act, suggest });
+const composer = new Composer({ send, stop: () => going.get(chat.id)?.stop.abort(), model: () => open("settings"), summarise: () => void shorten() });
+const history = new History({
+  current: () => chat.id,
+  open: async (id) => (await show(id), open("chat")),
+  rename: async (id, title) => {
+    if (chat.id === id) Object.assign(chat, { title, named: true });
+    await kept(chats.rename(id, title));
+    head();
+  },
+  remove: async (id) => {
+    going.get(id)?.stop.abort();
+    await kept(chats.remove(id));
+    if (chat.id === id) fresh();
+    history.show();
+  },
+  save: (id, kind) => void save(id, kind),
+});
+const settings = new Settings({
+  changed: () => {
+    forget();
+    state();
+    // what an empty conversation offers depends on whether there is a model
+    if (!chat.messages.length) log.order();
+  },
+  cleared: async () => {
+    for (const g of going.values()) g.stop.abort();
+    await kept(chats.clear());
+    fresh();
+    void settings.show();
+  },
+});
+
+const header = h("header", { class: "bar-top" });
+const main = h("main", null, log.element);
+document.body.append(header, main, composer.element, said);
+
+function head() {
+  const back = iconButton("back", t("回到对话"), () => open("chat"));
+  const title = page === "chat" ? chat.title || t("新对话") : page === "history" ? t("全部对话") : t("设置");
+  fill(
+    header,
+    page === "chat" ? iconButton("history", t("全部对话"), () => open("history")) : back,
+    h("h1", { title }, title),
+    iconButton("plus", t("新对话"), () => (fresh(), open("chat")), { disabled: page === "chat" && !chat.messages.length }),
+    iconButton("settings", t("设置"), () => open(page === "settings" ? "chat" : "settings"), { "aria-pressed": String(page === "settings") }),
+  );
+}
+
+function open(what) {
+  page = what;
+  composer.element.hidden = what !== "chat";
+  fill(main, what === "chat" ? log.element : what === "history" ? history.element : settings.element);
+  if (what === "history") history.show();
+  if (what === "settings") void settings.show();
+  head();
+  if (what === "chat") {
+    log.follow();
+    state();
+    composer.focus();
+  } else main.scrollTop = 0;
+}
+
+/** What the lower part says: the model, how full it is, whether an answer is coming. */
+function state() {
+  const { service, model } = config.by;
+  composer.state({ busy: going.has(chat.id), model: service ? model : "", used: chat.used, note });
+}
+
+/** A line above the input for a few seconds. */
+function tell(text) {
+  note = text;
+  said.textContent = text;
+  clearTimeout(noteTimer);
+  noteTimer = setTimeout(() => ((note = ""), state()), 6000);
+  state();
+}
+
+// ------------------------------------------------------------------ conversations
+
+/** The one with this id, where it is being answered, or else from the store. */
+async function show(id) {
+  const c = going.get(id)?.chat ?? (id === chat.id ? chat : await chats.open(id));
+  if (!c) return tell(t("这个对话读不出来"));
+  chat = c;
+  log.show(chat, () => going.has(chat.id));
+  void sk.store.set("open", id).catch(() => undefined);
+}
+
+function fresh() {
+  chat = chats.make();
+  log.show(chat, () => going.has(chat.id));
+  head();
+  state();
+}
+
+/** Waits for something to be stored; says so when it can't be. */
+async function kept(work) {
+  try {
+    await work;
+  } catch (e) {
+    tell(e.code === "QUOTA" ? t("对话存不下了（最多 16 MB）：删掉几个旧的。这一个关掉窗口就没了。") : t("没能存下来：{why}", { why: e.message }));
+  }
+}
+
+const saving = new Map(); // id → the save under way, and whether another is wanted
+/** Stores a conversation, one save at a time. */
+function store(c) {
+  const s = saving.get(c.id);
+  if (s) return (s.more = true), s.done;
+  const now = { more: false };
+  now.done = (async () => {
+    do {
+      now.more = false;
+      await kept(chats.save(c));
+    } while (now.more);
+    saving.delete(c.id);
+  })();
+  saving.set(c.id, now);
+  return now.done;
+}
+
+function send(text, view) {
+  if (going.has(chat.id)) return;
+  chat.messages.push(userMessage(text, view));
+  if (!chat.named) chat.title ||= titleOf(text);
+  composer.clear();
+  void sk.store.set("open", chat.id).catch(() => undefined);
+  void answer();
+}
+
+function edit(message, text) {
+  if (going.has(chat.id)) return;
+  const at = chat.messages.indexOf(message);
+  if (at < 0) return;
+  cutAt(at);
+  const { view } = message;
+  chat.messages.push(userMessage(text, view));
+  if (at === 0 && !chat.named) chat.title = titleOf(text);
+  void answer();
+}
+
+/** Takes away the messages from `at` on, and the summary if it covers any of them. */
+function cutAt(at) {
+  const gone = chat.messages.splice(at);
+  if (gone.some((m) => m.id === chat.summary?.upTo)) chat.summary = null;
+  delete chat.used;
+}
+
+/** Answers the last question once more. */
+function again() {
+  if (going.has(chat.id)) return;
+  const last = chat.messages.findLastIndex((m) => m.role === "user");
+  if (last < 0) return;
+  // looked up anew, for the model that is chosen now
+  delete chat.messages[last].data;
+  cutAt(last + 1);
+  void answer();
+}
+
+/** Goes on where the last answer broke off: with what was looked up already. */
+function retry() {
+  const last = chat.messages.at(-1);
+  if (last?.role === "assistant" && last.stop !== "rounds") chat.messages.pop();
+  void answer();
+}
+
+async function answer() {
+  const c = chat;
+  const stop = new AbortController();
+  going.set(c.id, { chat: c, stop });
+  head();
+  state();
+  log.order();
+  log.stuck = true;
+  log.follow();
+  void store(c);
+  let last = Date.now();
+  await run(c, {
+    signal: stop.signal,
+    confirm: (call, signal) => log.confirm(call, signal),
+    changed: (m) => {
+      if (c === chat) log.changed(m);
+      // so that closing the panel loses little
+      if (Date.now() - last > 3000) {
+        last = Date.now();
+        void store(c);
+      }
+    },
+  });
+  going.delete(c.id);
+  void store(c);
+  if (c === chat) {
+    log.dirty.add(c.messages.at(-1)?.id);
+    log.order();
+    head();
+    state();
+    said.textContent = c.messages.at(-1)?.stop === "end" ? t("回答完了") : "";
+  }
+}
+
+/** Puts a summary in the place of what came before; then, if a question is open, answers it. */
+async function shorten() {
+  if (going.has(chat.id)) return;
+  const c = chat;
+  const stop = new AbortController();
+  going.set(c.id, { chat: c, stop });
+  note = t("在压缩前面的内容…");
+  clearTimeout(noteTimer);
+  state();
+  let done = false;
+  try {
+    await summarise(c, { signal: stop.signal });
+    done = true;
+    note = "";
+  } catch (e) {
+    if (stop.signal.aborted) note = "";
+    else {
+      const p = explain(netProblem(e), config.by);
+      tell([p.title, e.detail].filter(Boolean).join(t("：")));
+    }
+  }
+  going.delete(c.id);
+  if (!done) return state();
+  await store(c);
+  if (c !== chat) return;
+  log.show(c, () => going.has(c.id));
+  const last = c.messages.at(-1);
+  if (last?.role === "assistant" && last.error) retry();
+  else tell(t("压缩好了，可以接着问"));
+}
+
+function act(name) {
+  const s = { address: config.by.service, key: `${config.by.service}-key` };
+  if (name === "retry") retry();
+  else if (name === "go_on") void answer();
+  else if (name === "summarise") void shorten();
+  else if (name === "new") (fresh(), composer.focus());
+  else if (name === "model" || name === "settings") open("settings");
+  else if (s[name]) sk.secrets.ask(s[name]).catch(() => tell(t("在「设置 › 插件」里填")));
+}
+
+async function reveal(path, scan) {
+  const scan_id = scan ?? context.scan?.scan_id;
+  if (!scan_id) return tell(t("没有打开的扫描，没法定位"));
+  try {
+    await sk.view.reveal({ scan_id, path });
+  } catch (e) {
+    if (e.code !== "BUSY") tell(e.code === "PERMISSION_DENIED" ? t("「读扫描结果」这项权限关着，没法定位") : t("这次扫描里找不到它：可能删了、改了名，或者那次扫描已经关掉"));
+  }
+}
+
+async function save(id, kind) {
+  const c = going.get(id)?.chat ?? (id === chat.id ? chat : await chats.open(id));
+  if (!c) return;
+  const name = (c.title || t("对话")).slice(0, 60);
+  try {
+    if (await sk.files.save(kind === "json" ? { name: `${name}.json`, text: asJson(c) } : { name: `${name}.txt`, text: asText(c, { results: kind === "full" }) })) await sk.toast(t("存好了"));
+  } catch (e) {
+    if (e.code !== "BUSY") tell(e.code === "PERMISSION_DENIED" ? t("「保存文件」这项权限关着") : t("没能存下来：{why}", { why: e.message }));
+  }
+}
+
+// ------------------------------------------------------------------ an empty conversation
+
+/** The last part of a path. */
+const nameOf = (p) => p.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) || p;
+
+const QUESTIONS = {
+  what: (v) => (v?.selected ? t("「{name}」是什么？能不能删，删了会怎样？", { name: nameOf(v.selected) }) : null),
+  overview: () => t("空间都被什么占了？"),
+  cleanup: () => t("有哪些可以清理的？按能腾出多少空间排一下，说明各是什么、怎么清理。"),
+  old: () => t("找出一年多没有改过的大文件。"),
+};
+
+function suggest() {
+  const { service, model } = config.by;
+  if (!service || !model) {
+    return h(
+      "div",
+      { class: "empty" },
+      h("h2", null, t("问问你的磁盘")),
+      h("p", null, t("AI 助手看你打开的扫描，回答空间用在哪、那是什么、怎么清理。它用你自己的模型：自己电脑上的 Ollama，或者一个在线服务。")),
+      h("p", { class: "muted" }, t("问题和查到的文件名、路径、大小会发给你选的服务；用自己电脑上的模型，就什么都不发出去。文件的内容从不发送。")),
+      h("p", { class: "muted" }, t("它给信息和建议，删不删由你决定；它自己删不了任何东西。")),
+      h("button", { type: "button", class: "primary", onclick: () => open("settings") }, t("选模型服务")),
+    );
+  }
+  const view = context.scan;
+  const ask = (id) => {
+    const text = QUESTIONS[id](view);
+    return text && h("button", { type: "button", class: "suggestion", onclick: () => send(text, view) }, text);
+  };
+  return h("div", { class: "empty" }, h("h2", null, t("问问你的磁盘")), view ? h("div", { class: "suggestions" }, ["what", "overview", "cleanup", "old"].map(ask)) : h("p", { class: "muted" }, t("先在 SpaceKnife 里打开一次扫描，或者让它扫描一个文件夹。")));
+}
+
+// ------------------------------------------------------------------ what the program says
+
+async function command({ id }) {
+  if (id === "ask") return open("chat");
+  const text = QUESTIONS[id]?.(context.scan);
+  if (!text) return open("chat");
+  // a question of its own: not in the middle of another conversation
+  if (chat.messages.length) fresh();
+  open("chat");
+  // nothing to ask yet: the question stays in the box
+  if (!config.by.model) return void (composer.box.value = text), composer.grow();
+  send(text, context.scan);
+}
+
+/** Another language: every text is made anew, once nothing is being answered. */
+const speak = () => (going.size ? setTimeout(speak, 1000) : location.reload());
+
+sk.on("context", (c) => {
+  const other = c.language !== context.language;
+  context = c;
+  composer.where(c.scan);
+  if (other) speak();
+  if (log.chat && !chat.messages.length) log.order();
+});
+sk.on("settings", () => {
+  // the address, a key or a permission may have changed
+  forget();
+  if (page === "settings") void settings.show();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || e.defaultPrevented) return;
+  if (going.has(chat.id) && page === "chat") {
+    e.preventDefault();
+    going.get(chat.id).stop.abort();
+  } else if (page !== "chat") {
+    e.preventDefault();
+    open("chat");
+  }
+});
+
+const before = await sk.store.get("open").catch(() => null);
+if (before && chats.list.some((c) => c.id === before)) await show(before);
+else log.show(chat, () => going.has(chat.id));
+composer.where(context.scan);
+open("chat");
+window.early.stop();
+sk.on("command", (c) => void command(c));
+for (const c of window.early.splice(0)) await command(c);
+// what a program closed in the middle of deleting left behind
+void chats.sweep().catch(() => undefined);
+// the numbers under the input, for a conversation that has none yet
+if (config.by.model && !chat.used) void factsOf(config.by).then((f) => (chat.used ??= { tokens: 0, limit: limitOf(config.by, f).limit, exact: true }, state()), () => undefined);
