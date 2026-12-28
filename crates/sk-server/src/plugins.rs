@@ -19,6 +19,7 @@ pub mod scans;
 pub mod shelf;
 pub mod show;
 pub mod stage;
+pub mod tryout;
 pub mod updates;
 
 use std::collections::{HashMap, VecDeque};
@@ -36,7 +37,7 @@ use sk_core::plugins::storage::Storage;
 use sk_core::plugins::{Error, State};
 use sk_core::tr;
 use sk_protocol::methods::PluginView;
-use sk_protocol::plugins::{PluginViewEvent, PluginViewNews};
+use sk_protocol::plugins::{PluginBusy, PluginViewEvent, PluginViewNews};
 use tokio::sync::{Semaphore, mpsc, oneshot};
 use tokio::task::AbortHandle;
 
@@ -62,6 +63,8 @@ const CRASHES: usize = 3;
 const CRASH_WINDOW: Duration = Duration::from_secs(300);
 /// Lines of a plugin's output kept for the plugins page.
 const LOG_LINES: usize = 200;
+/// How often the interface hears what a page is at.
+const WORK_EVERY: Duration = Duration::from_millis(100);
 
 /// How a view ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -121,6 +124,8 @@ pub struct View {
     taken: tokio::sync::Notify,
     /// the page's messages: how many are still allowed, as of when
     budget: Mutex<(f64, Instant)>,
+    /// what it says it is at, and when the interface last heard of that
+    work: Mutex<Work>,
     /// the last question not answered yet, since when
     asked: Mutex<Option<Instant>>,
     hung: AtomicBool,
@@ -521,6 +526,11 @@ fn refuse(view: &View, text: &str, code: &'static str, why: &str) {
 #[serde(default, deny_unknown_fields)]
 struct Message {
     ready: Option<u32>,
+    drawn: Option<u32>,
+    up: Option<u32>,
+    /// what it is at, or that it is done with that
+    busy: Option<BusySaid>,
+    idle: Option<u32>,
     pong: Option<u64>,
     /// the numbers of the messages it has taken
     got: Option<Vec<String>>,
@@ -539,6 +549,52 @@ struct Message {
 struct Log {
     level: String,
     text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BusySaid {
+    text: String,
+    #[serde(default)]
+    detail: String,
+    #[serde(default)]
+    done: Option<i64>,
+    #[serde(default)]
+    total: Option<i64>,
+    #[serde(default)]
+    stop: bool,
+    #[serde(default)]
+    bar: bool,
+}
+
+#[derive(Default)]
+struct Work {
+    now: Option<PluginBusy>,
+    said: Option<Instant>,
+    /// the interface is about to hear of it
+    due: bool,
+}
+
+/// The page's words as the window shows them: one line each, nothing in them that isn't seen, and
+/// no total that can't be one.
+fn at_work(b: BusySaid) -> PluginBusy {
+    let line = |s: &str, most: usize| {
+        let s: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
+        let s = sk_core::plugins::manifest::visible(&s);
+        match s.char_indices().nth(most) {
+            Some((i, _)) => format!("{}…", &s[..i]),
+            None => s,
+        }
+    };
+    let done = b.done.filter(|d| *d >= 0);
+    PluginBusy {
+        text: line(&b.text, 80),
+        detail: line(&b.detail, 300),
+        done,
+        total: b.total.filter(|t| *t > 0 && done.is_some_and(|d| d <= *t)),
+        stop: b.stop,
+        bar: b.bar,
+    }
 }
 
 static PINGS: AtomicU64 = AtomicU64::new(1);
@@ -613,6 +669,7 @@ impl PluginHost {
             ended: AtomicBool::new(false),
             budget: Mutex::new((BURST, Instant::now())),
             asked: Mutex::new(None),
+            work: Mutex::default(),
             hung: AtomicBool::new(false),
             toolbox: Toolbox::for_plugin(server.clone(), plugin),
             calls: Mutex::default(),
@@ -655,7 +712,9 @@ impl PluginHost {
 
     /// Whether a plugin's page has something under way.
     pub fn busy(&self, plugin: &str) -> bool {
-        let of = |v: &Arc<View>| v.plugin == plugin && !v.calls.lock().is_empty();
+        let of = |v: &Arc<View>| {
+            v.plugin == plugin && (!v.calls.lock().is_empty() || v.work.lock().now.is_some())
+        };
         self.all().iter().any(of)
     }
 
@@ -742,6 +801,7 @@ impl PluginHost {
             plugin: plugin.to_owned(),
             news: PluginViewNews::Show,
             detail: String::new(),
+            busy: None,
         };
         server.broadcast::<PluginView>(&event, None);
     }
@@ -862,9 +922,52 @@ impl PluginHost {
                 plugin: v.plugin.clone(),
                 news: what,
                 detail: detail.to_owned(),
+                busy: None,
             },
             None,
         );
+    }
+
+    /// What the page is at now, for the interface: ten times a second at most, the last of it.
+    fn work(&self, server: &Arc<Server>, v: &Arc<View>, now: Option<PluginBusy>) {
+        let wait = {
+            let mut w = v.work.lock();
+            if w.now == now {
+                return;
+            }
+            w.now = now;
+            if w.due {
+                return;
+            }
+            w.due = true;
+            let since = w.said.map_or(WORK_EVERY, |t| t.elapsed());
+            WORK_EVERY.saturating_sub(since)
+        };
+        let (server, v, rt) = (server.clone(), v.clone(), server.rt.clone());
+        let tell = async move {
+            tokio::time::sleep(wait).await;
+            let mut w = v.work.lock();
+            (w.due, w.said) = (false, Some(Instant::now()));
+            if v.ended.load(Ordering::Acquire) {
+                return;
+            }
+            let event = PluginViewEvent {
+                view: v.id.clone(),
+                plugin: v.plugin.clone(),
+                news: PluginViewNews::Busy,
+                detail: String::new(),
+                busy: w.now.clone(),
+            };
+            server.broadcast::<PluginView>(&event, None);
+        };
+        rt.spawn(tell);
+    }
+
+    /// The user wants the page to stop what it is at.
+    pub fn stop_work(&self, view: &str) {
+        if let Some(v) = self.get(view) {
+            v.send(&json!({ "event": "stop", "data": null }));
+        }
     }
 
     /// Text a page posted. `view` is the one the shell got it from.
@@ -910,7 +1013,20 @@ impl PluginHost {
             return;
         }
         if m.ready.is_some() {
+            self.work(server, &v, None); // (a page that was loaded again)
             self.tell(server, &v, PluginViewNews::Ready, "");
+        }
+        if m.drawn.is_some() {
+            self.tell(server, &v, PluginViewNews::Drawn, "");
+        }
+        if m.up.is_some() {
+            self.tell(server, &v, PluginViewNews::Up, "");
+        }
+        if m.idle.is_some() {
+            self.work(server, &v, None);
+        }
+        if let Some(b) = m.busy {
+            self.work(server, &v, Some(at_work(b)));
         }
         if m.pong.is_some() {
             *v.asked.lock() = None;

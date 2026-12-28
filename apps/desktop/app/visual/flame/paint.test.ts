@@ -253,9 +253,9 @@ describe("paintFlame labels", () => {
     const a = tall.rowOf(2);
     const b = tall.rowOf(3);
     expect(p.tags).toEqual([
-      { ...flameGeometry.anchor(tall, a, "tag")!, tag: 2, alpha: 1 },
-      { x: tall.x[a]! + 6, y: tall.y[a]! + tall.h[a]! - 21, tag: 0, alpha: 1, badge: "new" },
-      { x: tall.x[b]! + 6, y: tall.y[b]! + tall.h[b]! - 21, tag: 0, alpha: 1, badge: "deleted" },
+      { ...flameGeometry.anchor(tall, a, "tag")!, tag: 2, alpha: 1, row: a },
+      { x: tall.x[a]! + 6, y: tall.y[a]! + tall.h[a]! - 21, tag: 0, alpha: 1, badge: "new", row: a },
+      { x: tall.x[b]! + 6, y: tall.y[b]! + tall.h[b]! - 21, tag: 0, alpha: 1, badge: "deleted", row: b },
     ]);
     // 31 px bars carry the tag but no badge
     const short = rectScene({ layout: "flame.v1", tree }).frame;

@@ -183,6 +183,16 @@ test("the home folder is found in every spelling, and only as a whole name", () 
   assert.throws(() => checks.homeMatcher(["/"]), /too short/);
 });
 
+test("a build that takes plugins signed with the test key is no release", () => {
+  const rust = readFileSync(new URL("../../crates/sk-server/src/plugins/tryout.rs", import.meta.url), "utf8");
+  const mark = /MARK: &str = "([^"]+)"/.exec(rust)[1];
+  const dir = tmp();
+  const z = put(dir, "a.zip", zip([["x/spaceknife.exe", Buffer.from(`\0${mark}: \0`)]], {}));
+  const { problems } = checks.findBuildPaths([z], { homes: [HOME], user: "" });
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /spaceknife\.exe: a build for trying out plugins/);
+});
+
 test("files, zip members, tar.gz members and deb members are searched; links are not followed", (t) => {
   const dir = tmp();
   const pkg = join(dir, "pkg");
