@@ -229,11 +229,11 @@ CI：「Portable build」（[portable.yml](../.github/workflows/portable.yml)）
 
 手动运行 Release（Actions › Release › Run workflow）给已经在 GitHub 上的 tag 发布：可以填同一份文件树的四个构建运行号，直接用它们的文件，不再构建（工作流核对四个运行成功、构建的提交和 tag 的文件完全相同；这时没有构建来源证明）。`dry_run` 只核对和汇总，不建发布；`publish` 不留草稿，直接发布并立刻读回检查（由 Release 自己的 read-back 作业：`release_check` 和 `compat034`，没有 `compat035`；用工作流的令牌建的发布不会触发 Release check，要按 0.3.5 的方式读，手动运行一次 Release check）。两者在本机也能跑：`node tools/release.mjs assemble` 接 `gh run download` 下载的产物；`cargo run -p sk-core --example release_check -- <版本> [--sums DIR] [--download]` 读真实的发布列表。
 
-**下载域名**（网站的下载按钮用，`workers/download/`）：`https://dl.kaltsit.dev/<tag>/<文件名>` 由一个 Cloudflare Worker 去 GitHub 取同一个文件，再经 Cloudflare 的网络传给用户，这样中国大陆等从 GitHub 下载很慢的地方也能用。发布时**什么都不用上传**，发布完就能下。
+**下载域名**（网站的下载按钮用，`workers/download/`）：`https://dl.spaceknife.kaltsit.dev/<tag>/<文件名>` 由一个 Cloudflare Worker 去 GitHub 取同一个文件，再经 Cloudflare 的网络传给用户，这样中国大陆等从 GitHub 下载很慢的地方也能用。发布时**什么都不用上传**，发布完就能下。
 
 - 只取本仓库发布的文件，和 `plugin-catalog` 分支上的插件目录（`/plugins/…`），别的地址一律 404，不是公开代理。GitHub 答不上来时把用户转去 GitHub 的同一个文件。
 - **缓存**：Worker 前面开着 Cloudflare 的缓存（`wrangler.jsonc` 的 `cache`），断点续传也由它切。发布的文件名带版本号，内容不再变，缓存一年；新版本就是新的链接，不用清。插件目录缓存 5 分钟，404 不缓存。网站的链接还带着文件 SHA-256 的前 16 位，同名的文件真换了内容，链接也跟着变。要整个清掉就重新部署一次（新部署从空的缓存开始），在 Cloudflare 后台清不到它。缓存不保证存满一年，被清掉的下次再去 GitHub 取。
-- **费用**：Workers 免费版每天 10 万次请求（命中缓存的也算），超了答错误 1027，不收费；账号换成付费版就不是这样，要另设上限。一次下载平均 44 MB，10 万次约 4.4 TB。
+- **费用**：Workers 免费版每天 10 万次请求（命中缓存的也算），超了答错误 1027，不收费；账号换成付费版就不是这样，要另设上限。**额度是整个账号共用的**：同一账号里别的 Worker 也算在内，下载被人狂刷时会连累它们一起停到第二天（UTC 零点）。一次下载平均 44 MB，10 万次约 4.4 TB。
 - **不通时**：网站构建时（`site/src/data/release.ts`）逐个文件问一遍，大小和 GitHub 上一致的才链接到这里；用户点下载时网页再问一次（`Landing.astro`），不通就直接去 GitHub。每个按钮下面另有「也可从 GitHub 下载」。
 - **Download check** 工作流（`download-check.yml`）在发布时把每个文件经这里取一遍，和 GitHub 记的 SHA-256 核对，顺便把它们留在缓存里。Release 以 `publish` 自己发布的版本不会触发它（用工作流的令牌建的发布不触发别的工作流），手动运行一次。
 - 应用里的更新检查和下载照旧走 GitHub。
@@ -241,10 +241,9 @@ CI：「Portable build」（[portable.yml](../.github/workflows/portable.yml)）
 
 设置一次（Cloudflare 和仓库设置，由账号的主人来做或同意）：
 
-1. API 令牌：Account › Workers Scripts：Edit；Zone（只选这个域名）› Workers Routes：Edit、DNS：Edit、Zone：Read。只在本机部署时用，放在仓库根目录的 `.env`（已忽略），不放进 GitHub。
-2. DNS：`dl` 一条经代理的 `AAAA 100::`（占位，请求都由 Worker 回答，不会到那里）。
-3. 部署：在 `workers/download/` 里 `pnpm dlx wrangler@4 deploy`。代码改了才要再部署。
-4. 仓库 Settings › Secrets and variables › Actions › Variables：`DOWNLOAD_BASE_URL` 设成 `https://dl.kaltsit.dev`，重新构建网站。删掉这个变量再构建，按钮就都回到 GitHub。
+1. API 令牌：Account › Workers Scripts：Edit；Zone（只选这个域名）› Workers Routes：Edit、Zone：Read。只在本机部署时用，放在仓库根目录的 `.env`（已忽略），不放进 GitHub。它管得到账号里所有的 Worker，用完就删。
+2. 部署：在 `workers/download/` 里 `pnpm dlx wrangler@4 deploy`。域名是 Worker 的自定义域名，DNS 记录和证书由 Cloudflare 一起建好（免费的通用证书只管一级子域名，`dl.spaceknife` 是两级）。代码改了才要再部署，发新版不用。
+3. 仓库 Settings › Secrets and variables › Actions › Variables：`DOWNLOAD_BASE_URL` 设成 `https://dl.spaceknife.kaltsit.dev`，重新构建网站。删掉这个变量再构建，按钮就都回到 GitHub。
 
 测试：`node --test tools/tests/download-worker.test.mjs`；在本机跑起来用 `pnpm dlx wrangler@4 dev`（没有前面那层缓存）。
 

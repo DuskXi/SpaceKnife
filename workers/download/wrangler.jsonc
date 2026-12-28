@@ -7,7 +7,9 @@
   // Cloudflare's cache in front of the Worker. A deployment starts with an empty one: that is also
   // how to clear it, purging in the dashboard doesn't reach it.
   "cache": { "enabled": true },
-  "routes": [{ "pattern": "dl.kaltsit.dev/*", "zone_name": "kaltsit.dev" }],
+  // A custom domain, not a route: it comes with its own certificate, Cloudflare's free one covers
+  // only one level (*.kaltsit.dev). The DNS record is made with it.
+  "routes": [{ "pattern": "dl.spaceknife.kaltsit.dev", "custom_domain": true }],
   "workers_dev": false,
   "preview_urls": false
 }
