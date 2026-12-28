@@ -11,6 +11,10 @@ The filter box picks out files by name, folder, size, age, file class, tag and a
 
 That expression finds videos larger than 1 GB that nobody has modified for more than a year.
 
+:::tip[A second syntax]
+This page describes the SpaceSniffer style. The funnel at the left of the box switches to the [Everything style](../filtering-everything/), where a space means "and" and a word finds every name that contains it: `video: size:>1gb dm:<last1year`.
+:::
+
 ## Quick reference
 
 | Expression | Finds |
@@ -358,6 +362,7 @@ These rules give every expression one clear meaning:
 
 ## Related
 
+- [Filters (Everything style)](../filtering-everything/): the other syntax of the filter box.
 - [Tags and file classes](../tags-classes/): tag items, and edit the classes behind `:class:`.
 - [Export and reports](../export/): export only the files a filter matches.
 - [Command line](../command-line/): run `filter` in a script, without a window.

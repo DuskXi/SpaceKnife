@@ -41,7 +41,7 @@ use windows_sys::Win32::System::Ioctl::{
 };
 use windows_sys::core::GUID;
 
-use super::health::{ata_sector_size, ata_statistics, nvme_health};
+use super::health::{ata_sector_size, ata_statistics, nvme_health, nvme_identify_strings};
 use super::links::{pcie, pcie_gen_code, sata_identify, usb_windows};
 use super::linux::media_bus;
 use super::{Probe, new_disk};
@@ -198,13 +198,6 @@ fn protocol_data(
     let size = size_of::<STORAGE_PROTOCOL_DATA_DESCRIPTOR>() + length;
     let raw = h.ioctl(IOCTL_STORAGE_QUERY_PROPERTY, &input, size).ok()?;
     protocol_payload(&raw, length).map(<[u8]>::to_vec)
-}
-
-fn ascii(b: &[u8]) -> String {
-    String::from_utf8_lossy(b)
-        .replace('\0', " ")
-        .trim()
-        .to_owned()
 }
 
 fn prop_u32(inst: u32, fmtid: GUID, pid: u32) -> Option<u32> {
@@ -478,12 +471,15 @@ fn disk(number: u32, path: &str, inst: u32, since: Option<DateTime>) -> Option<P
             };
         }
         DiskInterface::Nvme => {
-            // Identify, CNS = controller
-            if let Some(ident) = protocol_data(&h, ProtocolTypeNvme, NVME_IDENTIFY, 1, 4096, 0) {
+            // Identify, CNS = controller; a page that isn't one (some drivers answer with
+            // Identify Namespace) leaves the device descriptor's strings (issue #33)
+            if let Some((s, m, f)) = protocol_data(&h, ProtocolTypeNvme, NVME_IDENTIFY, 1, 4096, 0)
+                .and_then(|ident| nvme_identify_strings(&ident))
+            {
                 let pick = |s: String, old: String| if s.is_empty() { old } else { s };
-                serial = pick(ascii(&ident[4..24]), serial);
-                model = pick(ascii(&ident[24..64]), model);
-                firmware = pick(ascii(&ident[64..72]), firmware);
+                serial = pick(s, serial);
+                model = pick(m, model);
+                firmware = pick(f, firmware);
             }
             // SMART / Health (02h)
             health = protocol_data(&h, ProtocolTypeNvme, NVME_LOG, 2, 512, 0)

@@ -548,6 +548,50 @@ const CASES: &[(&str, &str, &str, Option<&str>)] = &[
         Some("npm-cache"),
     ),
     ("windows", r"C:\src\app\node_modules", "file", None), // node kind filter
+    // node_modules that belong to something installed, not to a project of the user's
+    (
+        "windows",
+        r"C:\Users\a\AppData\Local\nvm\v20.19.2\node_modules",
+        "dir",
+        None,
+    ),
+    (
+        "windows",
+        r"C:\Users\a\AppData\Local\insomnia\app-13.3.1\resources\app.asar.unpacked\node_modules",
+        "dir",
+        None,
+    ),
+    (
+        "windows",
+        r"C:\Users\a\AppData\Local\SomeApp\app-2.1.0\resources\app\node_modules",
+        "dir",
+        None,
+    ),
+    (
+        "windows",
+        r"D:\work\site\node_modules",
+        "dir",
+        Some("node-modules"),
+    ),
+    // graphics shader caches
+    (
+        "windows",
+        r"C:\Users\a\AppData\Local\NVIDIA\DXCache",
+        "dir",
+        Some("gpu-shader-cache"),
+    ),
+    (
+        "windows",
+        r"C:\Users\a\AppData\Local\D3DSCache",
+        "dir",
+        Some("gpu-shader-cache"),
+    ),
+    (
+        "windows",
+        r"C:\Users\a\AppData\Local\AMD\DxCache",
+        "dir",
+        Some("gpu-shader-cache"),
+    ),
 ];
 
 #[test]

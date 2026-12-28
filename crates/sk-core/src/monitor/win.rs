@@ -5,7 +5,8 @@
 //! the next read is issued before the batch is decoded, so the kernel keeps buffering meanwhile.
 //! The extended information class (Windows 10 1709+) carries each file's size, allocation and
 //! last write time, so `modified` changes arrive with numbers; volumes without it fall back to
-//! `ReadDirectoryChangesW` (`modified` without numbers, `is_dir` unknown).
+//! `ReadDirectoryChangesW` (`modified` without numbers, `is_dir` unknown): the pipeline then asks
+//! the file ([`ask_file`]).
 //!
 //! Lost events are never silent: a read that completes with no bytes (the kernel's buffer
 //! overflowed) becomes `overflow` for the root and watching goes on. When the root goes away the
@@ -146,7 +147,7 @@ impl NotifyDecoder {
                         out.push(Change::modified(
                             path,
                             size.max(0),
-                            self.alloc(alloc, attrs),
+                            occupied(alloc, attrs, self.cluster),
                             unix_of_filetime(ft),
                         ));
                         modified += 1;
@@ -188,17 +189,19 @@ impl NotifyDecoder {
         }
         out
     }
+}
 
-    fn alloc(&self, alloc: i64, attrs: u32) -> Option<i64> {
-        if attrs & FA_PACKED != 0 {
-            None // AllocatedLength is not what a compressed or sparse file occupies
-        } else if attrs & FA_RECALL != 0 || (self.cluster > 0 && alloc % self.cluster != 0) {
-            // a cloud placeholder counts as 0, like the scan does; resident data lives in the MFT
-            // record and takes no clusters
-            Some(0)
-        } else {
-            Some(alloc.max(0))
-        }
+/// What a file occupies, from the allocation the file system states for it; None: not known
+/// from that (its folder's listing has it).
+fn occupied(alloc: i64, attrs: u32, cluster: i64) -> Option<i64> {
+    if attrs & FA_PACKED != 0 {
+        None // AllocatedLength is not what a compressed or sparse file occupies
+    } else if attrs & FA_RECALL != 0 || (cluster > 0 && alloc % cluster != 0) {
+        // a cloud placeholder counts as 0, like the scan does; resident data lives in the MFT
+        // record and takes no clusters
+        Some(0)
+    } else {
+        Some(alloc.max(0))
     }
 }
 
@@ -237,7 +240,7 @@ pub fn encode_records(records: &[(u32, &str, u32, i64, i64, i64)], extended: boo
 }
 
 #[cfg(windows)]
-pub use imp::{RdcwWatcher, is_network_path};
+pub use imp::{RdcwWatcher, ask_file, is_network_path};
 
 #[cfg(windows)]
 mod imp {
@@ -252,10 +255,12 @@ mod imp {
         GetLastError, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY,
-        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FileStandardInfo,
-        GetDiskFreeSpaceW, GetDriveTypeW, GetFileInformationByHandleEx, GetFinalPathNameByHandleW,
-        GetVolumePathNameW, OPEN_EXISTING, ReadDirectoryChangesExW, ReadDirectoryChangesW,
+        CreateFileW, FILE_BASIC_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_NO_RECALL,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY,
+        FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        FILE_STANDARD_INFO, FileBasicInfo, FileStandardInfo, GetDiskFreeSpaceW, GetDriveTypeW,
+        GetFileInformationByHandleEx, GetFinalPathNameByHandleW, GetVolumePathNameW, OPEN_EXISTING,
+        ReadDirectoryChangesExW, ReadDirectoryChangesW,
     };
     use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
     use windows_sys::Win32::System::Threading::{
@@ -264,7 +269,7 @@ mod imp {
 
     use super::super::poll::{Emitter, Worker};
     use super::super::{Change, Sink, WatchState, WatchStatus, Watcher, t};
-    use super::NotifyDecoder;
+    use super::{FILE_ATTRIBUTE_DIRECTORY, NotifyDecoder, occupied, unix_of_filetime};
     use crate::helper::win32::{Handle, io_pending, wait_io};
     use crate::monitor::LockExt;
 
@@ -345,6 +350,79 @@ mod imp {
             return spc as i64 * bps as i64;
         }
         0
+    }
+
+    const FA_REPARSE: u32 = 0x400;
+
+    /// NUL-terminated `\\?\` form, taken as it is: long paths, and names Win32 would change (a
+    /// trailing dot or space, `CON`).
+    fn verbatim(path: &Path) -> Vec<u16> {
+        const SEP: u16 = b'\\' as u16;
+        let given: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .map(|c| if c == u16::from(b'/') { SEP } else { c })
+            .collect();
+        let (prefix, rest) = match given.as_slice() {
+            [SEP, SEP, q, SEP, ..] if *q == u16::from(b'?') => ("", &given[..]),
+            [SEP, SEP, rest @ ..] => ("\\\\?\\UNC\\", rest),
+            _ => ("\\\\?\\", &given[..]),
+        };
+        let mut out: Vec<u16> = prefix.encode_utf16().collect();
+        out.extend_from_slice(rest);
+        out.push(0);
+        out
+    }
+
+    /// A changed file's numbers from the file itself, as the extended change information gives
+    /// them; None: it can't be opened (gone, no access) or is no plain file (any more), so its
+    /// folder's listing tells. Only its attributes are opened: nothing is read or recalled, and
+    /// whoever has the file open is not disturbed.
+    pub fn ask_file(path: &Path, cluster: i64) -> Option<Change> {
+        let name = verbatim(path);
+        // SAFETY: NUL-terminated name; the handle is closed by its owner.
+        let h = unsafe {
+            CreateFileW(
+                name.as_ptr(),
+                FILE_READ_ATTRIBUTES,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL,
+                std::ptr::null_mut(),
+            )
+        };
+        if h == INVALID_HANDLE_VALUE || h.is_null() {
+            return None;
+        }
+        let h = Handle(h);
+        // SAFETY: zeroed POD out structs of the stated sizes.
+        let (mut std, mut basic): (FILE_STANDARD_INFO, FILE_BASIC_INFO) =
+            unsafe { (std::mem::zeroed(), std::mem::zeroed()) };
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                h.0,
+                FileStandardInfo,
+                (&mut std as *mut FILE_STANDARD_INFO).cast(),
+                std::mem::size_of::<FILE_STANDARD_INFO>() as u32,
+            ) != 0
+                && GetFileInformationByHandleEx(
+                    h.0,
+                    FileBasicInfo,
+                    (&mut basic as *mut FILE_BASIC_INFO).cast(),
+                    std::mem::size_of::<FILE_BASIC_INFO>() as u32,
+                ) != 0
+        };
+        let attrs = basic.FileAttributes;
+        if !ok || std.DeletePending || attrs & (FILE_ATTRIBUTE_DIRECTORY | FA_REPARSE) != 0 {
+            return None;
+        }
+        Some(Change::modified(
+            path,
+            std.EndOfFile.max(0),
+            occupied(std.AllocationSize, attrs, cluster),
+            unix_of_filetime(basic.LastWriteTime),
+        ))
     }
 
     fn final_path(h: HANDLE) -> String {
@@ -552,7 +630,7 @@ mod imp {
                 let detail = if self.extended {
                     String::new()
                 } else {
-                    t("此卷不提供扩展变化信息，文件大小变化需重新列出目录")
+                    t("此卷不提供扩展变化信息，改过的文件要逐个查询大小")
                 };
                 *self.sh.state.locked() = (WatchState::Running, detail);
             }
@@ -1286,5 +1364,31 @@ mod tests {
         unsafe { CloseHandle(dup as HANDLE) };
         assert!(!still_open, "the read's event stayed open");
         w.stop(); // and the watcher stops as usual
+    }
+
+    /// By any name a scan lists, a long path or one Win32 would change, and whoever has it open.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_is_asked_by_any_name_and_whoever_has_it_open() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("d".repeat(120)).join("e".repeat(120));
+        let verbatim = PathBuf::from(format!(r"\\?\{}", dir.display()).replace('/', r"\"));
+        std::fs::create_dir_all(&verbatim).unwrap();
+        for name in ["plain.bin", "ends with a dot.", "and a space ", "con"] {
+            std::fs::write(verbatim.join(name), vec![b'x'; 9000]).unwrap();
+            let c = ask_file(&dir.join(name), 4096).unwrap_or_else(|| panic!("{name:?}"));
+            assert_eq!((c.path, c.size), (dir.join(name), Some(9000)));
+            assert!(c.alloc.unwrap() >= 9000 && c.mtime.unwrap() > 1_700_000_000);
+        }
+        let alone = std::fs::OpenOptions::new()
+            .write(true)
+            .share_mode(0)
+            .open(verbatim.join("plain.bin"))
+            .unwrap();
+        assert!(ask_file(&dir.join("plain.bin"), 4096).is_some());
+        drop(alone);
+        assert!(ask_file(&dir, 4096).is_none(), "a folder");
+        assert!(ask_file(&dir.join("gone.bin"), 4096).is_none());
     }
 }

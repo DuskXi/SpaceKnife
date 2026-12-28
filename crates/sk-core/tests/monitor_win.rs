@@ -329,7 +329,7 @@ fn plain_call_fallback() {
     wait_until(|| w.status().state == WatchState::Running);
     assert_eq!(
         w.status().detail,
-        sk_core::i18n::t("此卷不提供扩展变化信息，文件大小变化需重新列出目录")
+        sk_core::i18n::t("此卷不提供扩展变化信息，改过的文件要逐个查询大小")
     );
     let p = root.join("a.txt");
     std::fs::write(&p, b"x").unwrap();

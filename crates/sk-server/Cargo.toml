@@ -12,6 +12,7 @@ sk-native = { workspace = true }
 anyhow = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["raw_value"] }
+schemars = { workspace = true }
 tokio = { workspace = true }
 axum = { workspace = true }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
@@ -32,6 +33,7 @@ tower = { version = "0.5.2", default-features = false, features = ["util"] }
 clap = { workspace = true }
 unicode-width = "0.2"
 tracing-subscriber = { workspace = true }
+rmcp = { version = "3.12", default-features = false, features = ["server", "transport-io", "transport-streamable-http-server"] }
 
 [target."cfg(windows)".dependencies.windows-sys]
 version = "0.61.2"

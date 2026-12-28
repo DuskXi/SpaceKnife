@@ -110,6 +110,9 @@ pub struct Tuning {
     /// told when a browser's WebSocket opens and closes (headless mode prints it); only for the
     /// connections [`crate::http::serve_guarded`] serves, which know their remote address
     pub on_socket: Option<crate::http::SocketHook>,
+    /// This backend is the app's: it serves the MCP server when the settings say so
+    /// ([`Config::mcp_server`]). Off for `spaceknife-cli mcp`'s own backend and in tests.
+    pub mcp_server: bool,
 }
 
 impl Default for Tuning {
@@ -128,6 +131,7 @@ impl Default for Tuning {
             io_sampler: None,
             limits: crate::http::Limits::default(),
             on_socket: None,
+            mcp_server: true,
         }
     }
 }
@@ -142,6 +146,7 @@ impl Tuning {
             hello_timeout: Duration::from_millis(500),
             update_checks: false,
             io_sampling: false,
+            mcp_server: false,
             ..Tuning::default()
         }
     }
@@ -158,6 +163,8 @@ pub struct Config {
     pub capabilities: Vec<String>,
     pub update_checks: bool,
     pub io_sampling: bool,
+    /// serves the app's MCP server when `advanced.mcp_enabled` is on ([`crate::mcp::http`])
+    pub mcp_server: bool,
     pub app_version: Option<String>,
     pub install_kind: Option<String>,
     pub static_dir: Option<PathBuf>,
@@ -183,6 +190,8 @@ pub struct Server {
     pub ops: OpsService,
     pub updates: UpdateService,
     pub summaries: VolumeSummaries,
+    /// the app's MCP server ([`crate::mcp::http`])
+    pub mcp: crate::mcp::http::McpHttp,
     pub server_info: ServerInfo,
     pub schema_hash: String,
     pub started_at: sk_protocol::DateTime,
@@ -370,6 +379,7 @@ pub async fn start_with(opts: ServeOptions, tuning: Tuning) -> anyhow::Result<Se
         capabilities: tuning.capabilities,
         update_checks: tuning.update_checks,
         io_sampling: tuning.io_sampling,
+        mcp_server: tuning.mcp_server,
         app_version: opts.app_version.clone(),
         install_kind: opts.install_kind.clone(),
         static_dir: opts.static_dir.clone(),
@@ -457,6 +467,7 @@ fn build(
         ops: OpsService::new(&config, &settings),
         updates: UpdateService::new(&config, &settings),
         summaries: VolumeSummaries::new(&config, &settings),
+        mcp: crate::mcp::http::McpHttp::default(),
         server_info: ServerInfo {
             name: "spaceknife-backend".to_owned(),
             version: env!("CARGO_PKG_VERSION").to_owned(),

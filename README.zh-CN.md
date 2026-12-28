@@ -68,15 +68,16 @@ SpaceKnife 用嵌套树图实时展示每个文件夹、每个文件占了多少
 - **快**：Rust 并行遍历目录；Windows 上可读取 NTFS 主文件表（MFT）快速扫描（通过一个只读的提权助手，需要管理员确认）。
 - **不拖慢电脑**：扫描可以限制自己造成的磁盘负载（极速 / 均衡 / 安静 / 空闲 / 自定义），别的程序在用磁盘时自动让路。
 - **实时监控**：扫描后继续跟踪文件变化（Windows ReadDirectoryChangesW + USN 日志补偿；Linux inotify，额度不够时改为轮询；macOS FSEvents），变化的块会闪烁。
-- **过滤语言**：按名称、类型、大小、时间、属性、标签过滤，可以组合；与 SpaceSniffer 的过滤写法兼容并做了扩展（[语法](docs/filter-syntax.md)）。
+- **过滤语言**：按名称、类型、大小、时间、属性、标签过滤，可以组合；与 SpaceSniffer 的过滤写法兼容并做了扩展（[语法](docs/filter-syntax.md)）；过滤框也可以切换成兼容 Everything 的搜索语法（[语法](docs/filter-syntax-everything.md)）。
 - **快照与对比**：扫描后自动保存快照；任意两次对比，或与「现在」对比，只看增长或减少。
 - **安全的清理**：右键菜单与删除篮，默认移到回收站，可以撤销；系统和程序目录受保护。
 - **导出与命令行**：CSV / JSON / HTML 等模板导出；`spaceknife-cli scan / run / snapshot` 可在终端里用，`spaceknife-cli headless` 可以在浏览器里使用 SpaceKnife。
+- **AI 助手（MCP）**：支持 MCP 的 AI 助手（Claude、Cursor、VS Code 等）可以扫描、查看空间去了哪里、找出能清理的东西；连到应用时还能替你把项放进删除篮，但删除不了任何东西（[AI 助手](https://spaceknife.kaltsit.dev/zh/docs/ai-assistants/)）。
 - **双语界面**：简体中文与英文，默认跟随系统语言，设置里即时切换。
 
 ## 下载
 
-安装包在 [Releases](https://github.com/DuskXi/SpaceKnife/releases)（目前是预发布版）：
+安装包在 [Releases](https://github.com/DuskXi/SpaceKnife/releases)（目前是预发布版）；最新版本的主要安装包也可以从[官网](https://spaceknife.kaltsit.dev/zh/#download)下载，经 Cloudflare 提供（暂未上线，近期将会上线），在从 GitHub 下载很慢的地方（比如国内）通常快得多。各系统的文件：
 
 | 系统 | 文件 |
 |---|---|
@@ -122,7 +123,7 @@ macOS 版还没有经过苹果公证，第一次打开会被系统拦下，需�
 - UI 需求规格（512 条）：[docs/UI-SPEC.md](docs/UI-SPEC.md)
 - 协议：[docs/protocol.md](docs/protocol.md)
 - 可视化（引擎、线上布局、前端组件）：[docs/visuals.md](docs/visuals.md)
-- 过滤语法（SKF 1）：[docs/filter-syntax.md](docs/filter-syntax.md)
+- 过滤语法（SKF 1）：[docs/filter-syntax.md](docs/filter-syntax.md)；兼容 Everything 的语法：[docs/filter-syntax-everything.md](docs/filter-syntax-everything.md)
 - 设计 token 与图标：[design/README.md](design/README.md)
 - 打包与发布（安装包、便携版、Tauri 与 Electron 两个外壳、更新）：[docs/packaging.md](docs/packaging.md)
 
@@ -182,6 +183,8 @@ cargo run -p sk-server --bin spaceknife-cli -- snapshot list
 
 `spaceknife-cli headless [--listen <地址>]` 不开窗口，把界面提供给浏览器。
 
+`spaceknife-cli mcp` 通过 MCP 把 SpaceKnife 提供给 AI 助手（stdio，由助手启动）。应用运行时也可以提供 MCP，只在本机、要带令牌：「设置 › 高级 › AI 助手（MCP）」，默认关（[AI 助手](https://spaceknife.kaltsit.dev/zh/docs/ai-assistants/)）。
+
 环境变量 `SPACEKNIFE_HOME` 可以把快照等数据放到指定目录（测试和体验环境用它与真实数据隔离）。
 
 README 的截图用模拟数据离屏生成，不显示窗口、不读真实磁盘（`--home` 用一个中性的空目录）：
@@ -238,7 +241,7 @@ cd apps/electron-shell && pnpm typecheck && pnpm test
 | `crates/sk-native` | 原生扫描：并行目录遍历、MFT 解析 |
 | `crates/sk-store` | 列式文件树存储与快照 |
 | `crates/sk-core` | 扫描、过滤引擎、布局、视图、监控、导出、文件操作、设置、更新 |
-| `crates/sk-server` | WebSocket 服务与命令行 `spaceknife-cli`（scan、run、snapshot、serve、headless） |
+| `crates/sk-server` | WebSocket 服务与命令行 `spaceknife-cli`（scan、run、snapshot、serve、headless、mcp）、MCP 服务器 |
 | `design/tokens`、`design/icons` | 设计 token 与图标源文件；`design/build` 是生成物 |
 | `apps/desktop` | 桌面应用：Tauri 2（`src-tauri`）加 Nuxt 4 / Vue 3 界面（`app`）；安装包与便携版 |
 | `apps/electron-shell` | Tauri 跑不了的地方用的 Electron 外壳（主进程和 preload；界面就是 `apps/desktop` 的） |

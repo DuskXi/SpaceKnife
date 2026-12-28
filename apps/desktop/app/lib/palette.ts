@@ -19,6 +19,9 @@ export interface PaletteLine {
   enabled: boolean;
 }
 
+/** The key of a filter's preview: the same text may mean something else in the other language. */
+export const previewKey = (x: { text: string; syntax: string }): string => `${x.syntax}:${x.text}`;
+
 /** Whether a direct row runs: a valid filter in a scan tab; a path to jump to (in this scan's tab)
  * or to scan (outside it). */
 export const directEnabled = (d: PaletteDirect, scanTab: boolean): boolean =>

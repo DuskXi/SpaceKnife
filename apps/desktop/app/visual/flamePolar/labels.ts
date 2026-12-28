@@ -4,6 +4,7 @@
 // along the bisector from the inner edge. The centre disc names the zoom root, or the hovered row.
 // Text is fitted once per frame or hover, then drawn every display frame.
 
+import { FONT_MONO, FONT_UI } from "@/lib/fonts";
 import { fmtShare } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { fit } from "@/treemap/text";
@@ -15,8 +16,6 @@ import { HIT_ROOT, type Hit, type PaintSettings, type PolarFrame } from "../type
 import { discRadius, pointAt, polarOf, sweepOf, tangentWidth, TURN } from "./geometry";
 
 // the same stacks as treemap/paint.ts
-const FONT_UI = '"Geist", "Geist Variable", "Noto Sans SC", "Noto Sans SC Variable", system-ui, sans-serif';
-const FONT_MONO = '"Geist Mono", "Geist Mono Variable", ui-monospace, "Cascadia Mono", monospace';
 
 export interface LabelLine {
   text: string;

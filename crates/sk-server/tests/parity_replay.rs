@@ -2262,12 +2262,16 @@ async fn replay_in(
         .cloned()
         .unwrap_or_default();
     known.extend(sc["known_diffs"].as_array().cloned().unwrap_or_default());
+    // Windows: the recording's temp folder was on C:, this one may be on another drive
+    let drive: String = places.root.to_string_lossy().chars().take(3).collect();
+    let moved = |e: &Value, a: &Value| cfg!(windows) && e == "C:\\" && a == drive.as_str();
     let bad: Vec<_> = diffs
         .into_iter()
-        .filter(|(p, _, _)| {
-            !known
-                .iter()
-                .any(|k| glob_match(k["path"].as_str().unwrap(), p))
+        .filter(|(p, e, a)| {
+            !moved(e, a)
+                && !known
+                    .iter()
+                    .any(|k| glob_match(k["path"].as_str().unwrap(), p))
         })
         .collect();
     Replayed {

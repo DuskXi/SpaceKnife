@@ -314,7 +314,8 @@ jobs:
           cache: pnpm
           cache-dependency-path: apps/electron-shell/pnpm-lock.yaml
 
-      # Electron's own download is not needed for the type check, the unit tests or the build
+      # Electron's own download is not needed for the type check or the build; the tests get it when
+      # they start (apps/electron-shell/vitest.setup.ts)
       - name: Install dependencies
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"

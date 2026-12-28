@@ -8,10 +8,11 @@ use std::sync::Arc;
 use sk_core::settings::io::{ImportContext, export_to, read_plan};
 use sk_core::{classes, pathclass, paths, tr};
 use sk_protocol::methods::{
-    SettingsExport, SettingsImport, SystemCacheClear, SystemHelperStop, SystemMaintenance,
-    TagsClearSaved,
+    McpStatusMethod, McpTokenMethod, SettingsExport, SettingsImport, SystemCacheClear,
+    SystemHelperStop, SystemMaintenance, TagsClearSaved,
 };
 use sk_protocol::settings::{MaintenanceInfo, SettingsImportResult};
+use sk_protocol::system::McpToken;
 use sk_protocol::{EmptyResult, ErrorCode};
 
 use crate::app::Server;
@@ -196,5 +197,22 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
         .await?;
         call.server.views.forget_tags(&call.server).await;
         info(&call.server).await
+    });
+
+    // the app's MCP server (docs/mcp.md)
+    r.add::<McpStatusMethod, _, _>(
+        |call, _| async move { Ok(call.server.mcp.status(&call.server)) },
+    );
+
+    r.add::<McpTokenMethod, _, _>(|call, p| async move {
+        if call.session.is_internal() {
+            // an assistant's own calls go through such a session: never its key
+            return Err(RpcError::invalid_request("not for MCP"));
+        }
+        let mcp = call.server.clone();
+        let token = crate::compute::blocking(move || mcp.mcp.token(p.regenerate))
+            .await?
+            .map_err(|e| RpcError::internal(e.to_string()))?;
+        Ok(McpToken { token })
     });
 }

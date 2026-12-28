@@ -17,6 +17,7 @@
 //! ([`rich`]).
 
 pub mod headless;
+pub mod mcp;
 pub mod rich;
 pub mod run;
 pub mod scan;
@@ -66,6 +67,9 @@ pub enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
         args: Vec<OsString>,
     },
+    /// Serve SpaceKnife to an AI assistant (MCP, over stdio): scans, snapshots, what is where and
+    /// what can be cleaned up. The assistant starts it; see docs/mcp.md.
+    Mcp(mcp::McpArgs),
     /// Print the backend and protocol versions.
     Version,
 }
@@ -137,6 +141,7 @@ fn dispatch(cli: Cli) -> i32 {
         Command::Snapshot(SnapshotCommand::List) => scan::snapshot_list(),
         Command::Snapshot(SnapshotCommand::Show(a)) => scan::snapshot_show(&a.file, a.top, a.depth),
         Command::Serve(a) => serve::serve(a),
+        Command::Mcp(a) => mcp::mcp(a),
         Command::Headless { args } => {
             let mut argv: Vec<OsString> = vec!["spaceknife-cli".into(), "headless".into()];
             argv.extend(args);

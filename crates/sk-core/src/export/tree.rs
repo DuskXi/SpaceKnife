@@ -42,8 +42,9 @@ pub enum SortKey {
     None,
 }
 
-/// A filter mask: one bool per node (the files that pass the filter). Shorter than the store
-/// when it was computed before the store grew: newer rows do not match.
+/// A filter mask: one bool per node (the files that pass the filter, and folders to show although
+/// nothing in them does). Shorter than the store when it was computed before the store grew: newer
+/// rows do not match.
 pub type Mask<'a> = Option<&'a [bool]>;
 
 #[cfg(windows)]
@@ -175,8 +176,8 @@ struct Counts {
 /// filter mask is given or counts are asked for — the subtree counts and sizes of the visible
 /// elements, folded bottom-up.
 ///
-/// With a mask only matching files are visible, and a folder is visible when its subtree holds a
-/// visible file; folder sizes and counts are those of the visible elements. The root is always
+/// With a mask only matching files are visible, and a folder is visible when it matches itself or
+/// its subtree holds something visible; folder sizes and counts are those of the visible elements. The root is always
 /// visible.
 ///
 /// Memory: 13 bytes per element (ids, child runs, folder flag), 8 more with counts and 17 more with
@@ -359,6 +360,10 @@ impl<'n> ExportTree<'n> {
                 .collect(),
             None => self.is_dir.iter().map(|&d| !d).collect(),
         };
+        // folders that match by themselves (`empty:`)
+        let own_dir = |p: usize, id: NodeId| {
+            self.is_dir[p] && mask.is_some_and(|m| m.get(id as usize) == Some(&true))
+        };
         let (mut sub_size, mut sub_alloc) = if mask.is_some() {
             (vec![0i64; m], vec![0i64; m])
         } else {
@@ -372,7 +377,8 @@ impl<'n> ExportTree<'n> {
             let (mut f, mut d, mut s, mut al) = (0u32, 0u32, 0i64, 0i64);
             for c in ks..ks + kc {
                 f += own_leaf[c] as u32 + files[c];
-                let vis_dir = self.is_dir[c] && (mask.is_none() || files[c] > 0);
+                let vis_dir = self.is_dir[c]
+                    && (mask.is_none() || files[c] + dirs[c] > 0 || own_dir(c, self.ids[c]));
                 d += vis_dir as u32 + dirs[c];
                 if mask.is_some() {
                     let id = self.ids[c];
@@ -393,7 +399,11 @@ impl<'n> ExportTree<'n> {
         }
         if mask.is_some() {
             let mut vis: Vec<bool> = (0..m)
-                .map(|p| own_leaf[p] || (self.is_dir[p] && files[p] > 0))
+                .map(|p| {
+                    own_leaf[p]
+                        || own_dir(p, self.ids[p])
+                        || (self.is_dir[p] && files[p] + dirs[p] > 0)
+                })
                 .collect();
             vis[0] = true;
             self.vis = Some(vis);

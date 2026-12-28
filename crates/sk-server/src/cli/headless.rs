@@ -796,7 +796,7 @@ pub fn cli(argv: &[OsString], form: Form) -> i32 {
 /// A portable copy: its data folder is this process's home ([`sk_core::paths::set_home`], as the
 /// app's own `prepare_environment` does) unless SPACEKNIFE_HOME is set. Returns the folder.
 /// The environment is never changed (sk-server/tests/environment.rs).
-fn prepare_home() -> Option<PathBuf> {
+pub(crate) fn prepare_home() -> Option<PathBuf> {
     if std::env::var_os("SPACEKNIFE_HOME").is_some_and(|h| !h.is_empty()) {
         return None;
     }

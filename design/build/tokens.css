@@ -47,7 +47,7 @@
   --sk-control-icon: 16px;
   --sk-control-icon-lg: 20px;
   --sk-font-family-cjk: "Noto Sans SC", "Noto Sans SC Variable", sans-serif;
-  --sk-font-family-mono: "Geist Mono", "Geist Mono Variable", ui-monospace, "Cascadia Mono", monospace;
+  --sk-font-family-mono: "Geist Mono", "Geist Mono Variable", ui-monospace, "Cascadia Mono", "Noto Sans SC", "Noto Sans SC Variable", monospace;
   --sk-font-family-ui: "Geist", "Geist Variable", "Noto Sans SC", "Noto Sans SC Variable", system-ui, sans-serif;
   --sk-font-line-height-body: 1.45;
   --sk-font-line-height-tight: 1.2;

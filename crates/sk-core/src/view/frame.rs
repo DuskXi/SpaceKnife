@@ -79,8 +79,15 @@ pub fn filter_info(view: &View, frame: Option<&Frame>) -> Option<FilterInfo> {
             _ => (0, 0, 0),
         },
     };
+    let folders = match (frame, &f.result) {
+        (Some(fr), _) if fr.filter_totals.is_some() => fr.filter_folders,
+        (_, Some(r)) if view.zoom.members.is_none() => r.folder_total(view.zoom.node),
+        _ => 0,
+    };
     Some(FilterInfo {
         text: f.text.clone(),
+        syntax: f.syntax,
+        folders,
         active: f.active(),
         stale: f.stale,
         mode: view.filter_mode,

@@ -725,6 +725,32 @@
       ],
       "type": "object"
     },
+    "ChipValue": {
+      "description": "One value of a condition chip.",
+      "properties": {
+        "kind": {
+          "description": "How it is coloured, like the same thing in the filter box",
+          "enum": [
+            "negate",
+            "separator",
+            "mask",
+            "folder",
+            "compare",
+            "keyword",
+            "value"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "kind"
+      ],
+      "type": "object"
+    },
     "ClassCond": {
       "properties": {
         "class_id": {
@@ -1437,7 +1463,9 @@
             "tag",
             "attr",
             "unit",
-            "prefix"
+            "prefix",
+            "size",
+            "date"
           ],
           "type": "string"
         },
@@ -1950,6 +1978,57 @@
       ],
       "type": "object"
     },
+    "FilterChip": {
+      "description": "One condition of an Everything-syntax expression, for the \"conditions\" block.",
+      "properties": {
+        "category": {
+          "enum": [
+            "name",
+            "class",
+            "folder",
+            "tag",
+            "size",
+            "age",
+            "attr",
+            "path",
+            "number",
+            "group"
+          ],
+          "type": "string"
+        },
+        "field": {
+          "description": "What it compares: a size (\"logical\", \"disk\"), a time (\"modify\", …), a number (\"len\", …);\n\"file\" on a name that only the file's own name can match, \"parent\" on a folder's path",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "joiner": {
+          "enum": [
+            "or",
+            "and"
+          ],
+          "type": "string"
+        },
+        "negated": {
+          "description": "Everything but this",
+          "type": "boolean"
+        },
+        "values": {
+          "items": {
+            "$ref": "#/$defs/ChipValue"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "category",
+        "negated",
+        "joiner",
+        "values"
+      ],
+      "type": "object"
+    },
     "FilterClassInfo": {
       "properties": {
         "aliases": {
@@ -2012,6 +2091,18 @@
             "unknown_unit",
             "unit_mismatch",
             "out_of_range",
+            "unknown_function",
+            "unsupported_function",
+            "unclosed_group",
+            "unmatched_close",
+            "bad_regex",
+            "bad_date",
+            "ambiguous_date",
+            "need_full_path",
+            "bad_combination",
+            "empty_range",
+            "too_complex",
+            "other_syntax",
             "unsupported"
           ],
           "type": "string"
@@ -2091,6 +2182,12 @@
           "format": "int64",
           "type": "integer"
         },
+        "folders": {
+          "default": 0,
+          "description": "Everything syntax: the folders that match (by name, or a `folder:` condition); what is in\nthem counts in `files`",
+          "format": "int64",
+          "type": "integer"
+        },
         "mode": {
           "enum": [
             "dim",
@@ -2106,6 +2203,14 @@
         "stale": {
           "description": "The text has errors; the previous valid filter is still shown",
           "type": "boolean"
+        },
+        "syntax": {
+          "default": "skf",
+          "enum": [
+            "skf",
+            "everything"
+          ],
+          "type": "string"
         },
         "text": {
           "type": "string"
@@ -2235,6 +2340,14 @@
     },
     "FilterParse": {
       "properties": {
+        "chips": {
+          "default": [],
+          "description": "Everything syntax only: its conditions; empty while there are errors",
+          "items": {
+            "$ref": "#/$defs/FilterChip"
+          },
+          "type": "array"
+        },
         "completion": {
           "anyOf": [
             {
@@ -2292,7 +2405,7 @@
             }
           ],
           "default": null,
-          "description": "None while there are errors"
+          "description": "SKF 1 only; None while there are errors"
         },
         "pending": {
           "anyOf": [
@@ -2304,6 +2417,15 @@
             }
           ],
           "default": null
+        },
+        "syntax": {
+          "default": "skf",
+          "description": "The language `text` was read in",
+          "enum": [
+            "skf",
+            "everything"
+          ],
+          "type": "string"
         },
         "text": {
           "type": "string"
@@ -2334,6 +2456,14 @@
             "integer",
             "null"
           ]
+        },
+        "syntax": {
+          "default": "skf",
+          "enum": [
+            "skf",
+            "everything"
+          ],
+          "type": "string"
         },
         "text": {
           "type": "string"
@@ -3280,6 +3410,69 @@
       ],
       "type": "object"
     },
+    "McpStatus": {
+      "description": "The app's MCP server for AI assistants (setting `advanced.mcp_enabled`; docs/mcp.md).",
+      "properties": {
+        "cli": {
+          "description": "This program as an assistant starts it for `spaceknife-cli mcp` (stdio); empty when there\nis none next to the app",
+          "type": "string"
+        },
+        "enabled": {
+          "description": "The setting is on (and this backend serves MCP: not `spaceknife-cli mcp`'s own)",
+          "type": "boolean"
+        },
+        "error": {
+          "description": "Why it is not running although enabled (the port is taken …); empty otherwise",
+          "type": "string"
+        },
+        "port": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "running": {
+          "description": "Listening now",
+          "type": "boolean"
+        },
+        "url": {
+          "description": "`http://127.0.0.1:<port>/mcp` (also when not running: what an assistant is given)",
+          "type": "string"
+        }
+      },
+      "required": [
+        "enabled",
+        "running",
+        "url",
+        "port",
+        "error",
+        "cli"
+      ],
+      "type": "object"
+    },
+    "McpToken": {
+      "properties": {
+        "token": {
+          "description": "What an assistant sends as `Authorization: Bearer <token>`",
+          "type": "string"
+        }
+      },
+      "required": [
+        "token"
+      ],
+      "type": "object"
+    },
+    "McpTokenParams": {
+      "additionalProperties": false,
+      "properties": {
+        "regenerate": {
+          "default": false,
+          "description": "Make a new token first (assistants given the old one are refused from now on)",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
     "MonitorStatus": {
       "description": "Live change monitoring of a scan (M5): the status bar's 「实时监控」 item.",
       "properties": {
@@ -3771,6 +3964,15 @@
             "null"
           ]
         },
+        "syntax": {
+          "default": "skf",
+          "description": "The language it was read in: the setting `general.filter_syntax`",
+          "enum": [
+            "skf",
+            "everything"
+          ],
+          "type": "string"
+        },
         "text": {
           "type": "string"
         },
@@ -3934,6 +4136,14 @@
           "format": "int64",
           "type": "integer"
         },
+        "syntax": {
+          "default": "skf",
+          "enum": [
+            "skf",
+            "everything"
+          ],
+          "type": "string"
+        },
         "text": {
           "type": "string"
         },
@@ -3951,6 +4161,14 @@
       "additionalProperties": false,
       "properties": {
         "scan_id": {
+          "type": "string"
+        },
+        "syntax": {
+          "default": "skf",
+          "enum": [
+            "skf",
+            "everything"
+          ],
           "type": "string"
         },
         "text": {
@@ -4022,6 +4240,15 @@
             "null"
           ]
         },
+        "syntax": {
+          "default": "skf",
+          "description": "filter: the language it is written in",
+          "enum": [
+            "skf",
+            "everything"
+          ],
+          "type": "string"
+        },
         "text": {
           "description": "Absolute path (jump) or filter expression (filter)",
           "type": "string"
@@ -4058,6 +4285,15 @@
             "string",
             "null"
           ]
+        },
+        "syntax": {
+          "default": "skf",
+          "description": "filter: the language it is written in",
+          "enum": [
+            "skf",
+            "everything"
+          ],
+          "type": "string"
         },
         "text": {
           "type": "string"
@@ -4260,6 +4496,9 @@
             "size",
             "age",
             "attr",
+            "path",
+            "number",
+            "group",
             null
           ],
           "type": [
@@ -6784,6 +7023,14 @@
             "null"
           ]
         },
+        "syntax": {
+          "default": "skf",
+          "enum": [
+            "skf",
+            "everything"
+          ],
+          "type": "string"
+        },
         "text": {
           "type": "string"
         },
@@ -8032,6 +8279,18 @@
       "params": "#/$defs/ReadHealthParams",
       "requiresSession": true,
       "result": "#/$defs/ReadHealthResult"
+    },
+    "mcp.status": {
+      "doc": "The app's MCP server for AI assistants: on, listening, where (docs/mcp.md).",
+      "params": "#/$defs/Empty",
+      "requiresSession": true,
+      "result": "#/$defs/McpStatus"
+    },
+    "mcp.token": {
+      "doc": "The token assistants send to the app's MCP server; a new one with regenerate.",
+      "params": "#/$defs/McpTokenParams",
+      "requiresSession": true,
+      "result": "#/$defs/McpToken"
     },
     "ops.cancel": {
       "doc": "Stop a running file operation.",

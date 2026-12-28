@@ -11,7 +11,14 @@ use common::*;
 use serde_json::json;
 use sk_protocol::scan::ScanStateName;
 
+/// A finished scan that nothing watches: the monitor's own frames would mix with the pushes here
+/// (view_server.rs `scanned`).
 async fn scanned(c: &Client, root: &std::path::Path) -> String {
+    c.ok(
+        "settings.update",
+        json!({"values": {"scan.monitor": false}}),
+    )
+    .await;
     let st = c
         .ok(
             "scan.start",

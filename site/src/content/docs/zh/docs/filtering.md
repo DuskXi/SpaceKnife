@@ -11,6 +11,10 @@ description: 过滤语言的完整说明（名称、文件夹、大小、时间�
 
 这条表达式找出大于 1 GB、一年多没改过的视频。
 
+:::tip[还有第二种语法]
+本页讲的是 SpaceSniffer 式。点框左边的漏斗图标可以换成 [Everything 式](../filtering-everything/)：空格是「并且」，写一个词就是「名字里包含它」，例如 `video: size:>1gb dm:<last1year`。
+:::
+
 ## 速览
 
 | 表达式 | 找出 |
@@ -358,6 +362,7 @@ macOS 上这些键里的 Ctrl 也可以换成 ⌘。全部按键见[快捷键](.
 
 ## 相关页面
 
+- [过滤（Everything 式）](../filtering-everything/)：过滤框的另一种语法。
 - [标签与文件类别](../tags-classes/)：怎么打标签，怎么编辑 `:class:` 背后的类别。
 - [导出与报告](../export/)：只导出过滤匹配的文件。
 - [命令行](../command-line/)：在脚本里用 `filter`，不打开窗口。

@@ -275,6 +275,7 @@ squarify([34, 21, 18, 13, 11, 9, 8, 7, 6, 5, 5, 4, 4, 3, 3, 2, 2, 2, 1, 1, 1], 0
                 <span class="btn-meta mono">{fmtSize(a.size)}</span>
               </a>
               <p class="dl-file mono">{a.name}</p>
+              {a.url !== a.github && <a class="dl-alt" href={a.github} rel="noopener">{c.download.github}</a>}
               {a.sha256 && (
                 <div class="sha">
                   <span class="sha-label">{c.download.sha}</span>

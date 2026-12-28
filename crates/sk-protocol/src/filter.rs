@@ -7,8 +7,26 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::filter_expr::Query;
 use crate::macros::{const_str, str_enum};
 use crate::validate::{self as v, Validate, ValidationResult};
+
+str_enum! {
+    /// The language a filter is written in.
+    pub enum FilterSyntax {
+        /// SpaceKnife's own, after SpaceSniffer's (docs/filter-syntax.md)
+        Skf = "skf",
+        /// Compatible with the search syntax of voidtools' Everything
+        /// (docs/filter-syntax-everything.md)
+        Everything = "everything",
+    }
+}
+
+impl Default for FilterSyntax {
+    fn default() -> Self {
+        FilterSyntax::Skf
+    }
+}
 
 str_enum! {
     pub enum TagColor {
@@ -82,6 +100,12 @@ str_enum! {
         Size = "size",
         Age = "age",
         Attr = "attr",
+        /// Everything syntax: a condition on the full path
+        Path = "path",
+        /// Everything syntax: a length, a depth, a number of entries
+        Number = "number",
+        /// Everything syntax: conditions of different kinds joined by "or"
+        Group = "group",
     }
 }
 
@@ -124,6 +148,31 @@ str_enum! {
         /// A size prefix with a time unit or vice versa
         UnitMismatch = "unit_mismatch",
         OutOfRange = "out_of_range",
+        // ---- Everything syntax
+        /// A name before a ':' that is not known
+        UnknownFunction = "unknown_function",
+        /// A function of Everything for something SpaceKnife does not record
+        UnsupportedFunction = "unsupported_function",
+        /// A '<' without its '>'
+        UnclosedGroup = "unclosed_group",
+        /// A '>' without its '<'
+        UnmatchedClose = "unmatched_close",
+        /// Not a regular expression
+        BadRegex = "bad_regex",
+        /// Not a date
+        BadDate = "bad_date",
+        /// Day and month cannot be told apart ("03/04/2024")
+        AmbiguousDate = "ambiguous_date",
+        /// "parent:" / "ancestor:" want a full path
+        NeedFullPath = "need_full_path",
+        /// Two things that do not go together ("file: folder:", "regex:wfn:")
+        BadCombination = "bad_combination",
+        /// A range that holds nothing ("size:2mb..1mb")
+        EmptyRange = "empty_range",
+        /// Nested too deep, or too many conditions
+        TooComplex = "too_complex",
+        /// Warning: valid here, but it looks like the other syntax ("*.mp4;*.mkv")
+        OtherSyntax = "other_syntax",
         /// Warning: valid, but this platform does not record the attribute/time
         Unsupported = "unsupported",
     }
@@ -159,7 +208,39 @@ str_enum! {
         Attr = "attr",
         Unit = "unit",
         Prefix = "prefix",
+        /// Everything syntax: size words ("large")
+        Size = "size",
+        /// Everything syntax: date words ("lastweek")
+        Date = "date",
     }
+}
+
+str_enum! {
+    pub enum ChipJoiner {
+        Or = "or",
+        And = "and",
+    }
+}
+
+/// One value of a condition chip.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ChipValue {
+    pub text: String,
+    /// How it is coloured, like the same thing in the filter box
+    pub kind: TokenKind,
+}
+
+/// One condition of an Everything-syntax expression, for the "conditions" block.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FilterChip {
+    pub category: Category,
+    /// What it compares: a size ("logical", "disk"), a time ("modify", …), a number ("len", …);
+    /// "file" on a name that only the file's own name can match, "parent" on a folder's path
+    pub field: Option<String>,
+    /// Everything but this
+    pub negated: bool,
+    pub joiner: ChipJoiner,
+    pub values: Vec<ChipValue>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -410,17 +491,26 @@ pub struct Completion {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct FilterParse {
     pub text: String,
+    /// The language `text` was read in
+    #[serde(default)]
+    pub syntax: FilterSyntax,
     pub tokens: Vec<FilterToken>,
     pub conditions: Vec<FilterCond>,
     #[serde(default)]
     pub pending: Option<PendingCond>,
     #[serde(default)]
     pub diagnostics: Vec<FilterDiagnostic>,
-    /// None while there are errors
+    /// SKF 1 only; None while there are errors
     #[serde(default)]
     pub normal: Option<FilterNormal>,
+    /// Everything syntax only: its conditions; empty while there are errors
+    #[serde(default)]
+    pub chips: Vec<FilterChip>,
     #[serde(default)]
     pub completion: Option<Completion>,
+    /// What to evaluate; None while there are errors (backend only)
+    #[serde(skip)]
+    pub query: Option<Query>,
 }
 
 impl FilterParse {
@@ -461,6 +551,8 @@ pub struct FilterVocab {
 #[serde(deny_unknown_fields)]
 pub struct FilterParseParams {
     pub text: String,
+    #[serde(default)]
+    pub syntax: FilterSyntax,
     /// UTF-16 offset of the caret
     #[serde(default)]
     pub cursor: Option<u32>,

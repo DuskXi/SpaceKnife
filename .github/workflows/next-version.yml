@@ -354,7 +354,12 @@ jobs:
     name: rpm · Rocky Linux 9
     runs-on: ubuntu-22.04
     timeout-minutes: 60
-    container: rockylinux:9
+    container:
+      image: rockylinux:9
+      # the image lists no PATH since December 2026: without one, the steps after setup-node got
+      # nothing but Node's folder on theirs ("exec: sh: executable file not found")
+      env:
+        PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
     steps:
       - uses: actions/checkout@v7
 

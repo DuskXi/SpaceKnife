@@ -161,7 +161,8 @@ All of them go to GitHub, and only for updates:
 - The requests go through your proxy settings: the usual proxy environment variables, and on Windows and macOS the system's proxy settings.
 - The connection to GitHub is verified with HTTPS certificates.
 - GitHub limits requests without a token per address. When many computers share one address, a check can be refused for a while ("GitHub is limiting requests for now…"); SpaceKnife tries again later.
-- The command line (`spaceknife-cli scan`, `run`, `snapshot`) makes no network requests.
+- The command line (`spaceknife-cli scan`, `run`, `snapshot`, `mcp`) makes no network requests.
+- An [AI assistant](../ai-assistants/) you connect gets what it reads from SpaceKnife (paths, names, sizes and dates of your files) and may send it on, for example to an online model. SpaceKnife sends it nowhere itself; the MCP server in the app is off until you turn it on and listens on this computer only.
 
 ### On your computer
 

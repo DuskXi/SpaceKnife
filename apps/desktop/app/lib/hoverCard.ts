@@ -50,7 +50,8 @@ export function placeCompareCard(r: Box, card: { w: number; h: number }, bounds:
 }
 
 /** A translated text split at its {placeholders} (the word order is the language's): the template
- * renders `slot` parts as the named node. */
+ * renders `slot` parts as the named node. A text with counts goes through `fillParts` (lib/i18n):
+ * which words it has depends on the numbers. */
 export function splitPlaceholders(text: string): { text: string; slot: boolean }[] {
   return text.split(/\{(\w+)\}/).map((part, i) => ({ text: part, slot: i % 2 === 1 }));
 }

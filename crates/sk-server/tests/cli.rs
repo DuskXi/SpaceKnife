@@ -270,6 +270,45 @@ fn headless_survives_a_closed_stdout() {
     assert!(served, "{}", lines.all().join("\n"));
 }
 
+/// `run … search "…"`: a filter in the Everything syntax, also in what is exported; a mistake is
+/// named with its place.
+#[test]
+fn run_searches_in_the_everything_syntax() {
+    let root = scratch();
+    let tree = root.path().join("tree");
+    std::fs::create_dir_all(tree.join("node_modules/x")).unwrap();
+    std::fs::create_dir_all(tree.join("none")).unwrap();
+    std::fs::write(tree.join("node_modules/x/i.js"), "12345").unwrap();
+    std::fs::write(tree.join("notes.txt"), "1").unwrap();
+    let out = root.path().join("out.json");
+    let search = |text: &str| {
+        let mut c = cli(root.path(), "en");
+        c.arg("run").arg("scan").arg(&tree).args(["search", text]);
+        c.args(["export", "json"]).arg(&out).arg("autoclose");
+        run(c)
+    };
+    let (code, _, err) = search("node_modules|empty:");
+    assert_eq!(code, Some(0), "{err}");
+    assert!(err.contains("2 folders, 1 file"), "{err}");
+    let doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+    assert_eq!(doc["filter_syntax"], "everything");
+    let mut names: Vec<&str> = doc["roots"][0]["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["node_modules", "none"]);
+    let (code, _, err) = search("notes dupe:");
+    assert_eq!(code, Some(2), "{err}");
+    assert!(
+        err.contains("dupe:") && err.contains("doesn't record"),
+        "{err}"
+    );
+}
+
 /// `spaceknife-cli scan <folder> > NUL` (`>/dev/null`): 0.3.4's Python command line took NUL
 /// for a terminal and failed without its snapshot (fix/cli-nul-console). The scan ends with 0 and
 /// the snapshot is saved.

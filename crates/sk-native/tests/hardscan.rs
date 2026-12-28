@@ -1184,12 +1184,63 @@ fn link_set_marks_slice_entries() {
     );
     let mut links = LinkSet::new();
     let marked = links.mark_entries(&mut res.entries);
+    let known: Vec<u16> = res.entries.nlink.clone();
     if cfg!(windows) {
-        assert_eq!(marked, 0); // no link counts from a directory listing on Windows
+        // an NTFS or ReFS listing gives the file's id, not how many names it has
+        assert!(known.iter().all(|&n| n == 0) || known.iter().all(|&n| n == 1));
+        assert_eq!(marked, usize::from(known[0] == 0));
     } else {
+        assert_eq!(known, [2, 2]);
         assert_eq!(marked, 1);
         assert_eq!(links.len(), 1);
     }
+    assert_eq!(links.repeated().len(), marked);
+}
+
+#[test]
+fn link_set_finds_second_names_where_listings_do_not_count_them() {
+    // nlink 0: any id may turn up again, in this slice or in a later one; ids of another device
+    // are other files, id 0 is none
+    let mut rng = Rng(11);
+    let mut links = LinkSet::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut twice = std::collections::HashSet::new();
+    for _ in 0..4 {
+        let n = 3000;
+        let dev: Vec<u64> = (0..n).map(|_| 1 + rng.below(2)).collect();
+        // around a block's edge and far away
+        let ino: Vec<u64> = (0..n)
+            .map(|_| [0, 65_000, 1 << 40][rng.below(3) as usize] + rng.below(4000))
+            .collect();
+        let kinds: Vec<u8> = (0..n).map(|_| [0, 0, 1][rng.below(3) as usize]).collect();
+        let mut flags = vec![0u32; n];
+        links.mark(&dev, &ino, &vec![0; n], &kinds, &mut flags);
+        for i in 0..n {
+            let file = kinds[i] == kind::FILE && ino[i] != 0;
+            let again = file && !seen.insert((dev[i], ino[i]));
+            assert_eq!(flags[i] & flag::HARDLINK_DUP != 0, again, "{i}");
+            if again {
+                twice.insert(ino[i]);
+            }
+        }
+    }
+    let mut got = links.repeated();
+    got.sort_unstable();
+    let mut want: Vec<u64> = twice.into_iter().collect();
+    want.sort_unstable();
+    assert_eq!(got, want);
+    links.clear();
+    assert!(links.is_empty() && links.repeated().is_empty());
+}
+
+#[cfg(windows)]
+#[test]
+fn link_set_knows_a_file_by_its_record_number() {
+    // the same record with and without its reuse count (an MFT scan's rows and a listing's)
+    let mut links = LinkSet::new();
+    let mut flags = [0; 2];
+    links.mark(&[7; 2], &[42, 42 | 3 << 48], &[0; 2], &[0; 2], &mut flags);
+    assert_eq!(flags, [0, flag::HARDLINK_DUP]);
 }
 
 // ------------------------------------------------------------------------------ Windows specifics
@@ -1281,7 +1332,7 @@ mod windows {
     }
 
     /// Rows carry the file id the listing gave (USN replay finds folders by it on hard-scanned
-    /// trees): on NTFS every row's `ino` is its file reference.
+    /// trees): on NTFS every row's `ino` is its file reference, on ReFS a file's is its id packed.
     #[test]
     fn rows_carry_the_file_id() {
         let _s = serial();
@@ -1306,6 +1357,19 @@ mod windows {
             if fs_name.eq_ignore_ascii_case("NTFS") {
                 assert_eq!(ino, id, "{name}");
                 assert_ne!(ino, 0, "{name}");
+            } else if fs_name.eq_ignore_ascii_case("ReFS") {
+                // the handle's 64-bit form: how many hex digits the folder's number takes, the
+                // file's number in the folder, the folder's number (0 for a folder's own id)
+                let bits = 4 * (id >> 60);
+                let (folder, file) = (id & ((1 << bits) - 1), (id << 4 >> 4) >> bits);
+                let digits = u64::from((u64::BITS - file.leading_zeros()).div_ceil(4));
+                let want = if file == 0 {
+                    0
+                } else {
+                    digits << 44 | folder << (4 * digits) | file
+                };
+                assert_eq!(ino, want, "{name}: {id:x}");
+                assert_eq!(ino == 0, !name.ends_with(".txt"), "{name}");
             } else {
                 assert!(ino == 0 || ino == id, "{name}: {ino} / {id} on {fs_name}");
             }
@@ -1852,6 +1916,31 @@ mod windows {
             },
             ..opts
         }
+    }
+
+    /// Two folders of a listing with one id: its files' ids are no names either, and files taken
+    /// for each other would be missing from the totals.
+    #[test]
+    fn files_are_not_told_by_ids_that_are_not_theirs() {
+        let _s = serial();
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("own-ids");
+        for d in ["x", "y"] {
+            fs::create_dir_all(root.join(d)).unwrap();
+        }
+        for f in ["1.bin", "2.bin", "3.bin"] {
+            create(&root.join(f), b"not the same file");
+        }
+        let opts = SliceOptions {
+            seams: hardscan::TestSeams {
+                extd_self_ids: true,
+                ..Default::default()
+            },
+            ..SliceOptions::unbounded(vec![root_opts(&root)])
+        };
+        let mut res = scan(vec![task(1, &root, 0)], &opts);
+        assert_eq!(res.entries.len(), 5);
+        assert_eq!(LinkSet::new().mark_entries(&mut res.entries), 0);
     }
 
     #[test]

@@ -124,7 +124,7 @@ With the mouse: click to locate, double-click to zoom in, right-click for the sa
 | <kbd>Tab</kbd> | Complete with the highlighted suggestion |
 | <kbd>Esc</kbd> | In turn: close the completion list → clear the filter → leave the filter box |
 
-The filter syntax is described in [Filtering](../filtering/).
+The two filter syntaxes are described in [Filters](../filtering/) and [Filters (Everything style)](../filtering-everything/).
 
 ## Log panel
 
@@ -260,6 +260,7 @@ Every other command shows up when you type its name or one of the words below:
 | Lower detail level | <kbd>Ctrl</kbd>+<kbd>-</kbd> | `less detail` | — |
 | Cycle visualization | <kbd>V</kbd> | `visualization` · `chart` · `treemap` · `flame` · `icicle` · `flame_polar` · `radial` · `rings` | — |
 | Focus filter | <kbd>/</kbd> · <kbd>Ctrl</kbd>+<kbd>F</kbd> | `filter` · `find` | — |
+| Switch filter syntax | — | `filter syntax` · `search syntax` · `everything` · `spacesniffer` | — |
 | Edit path | <kbd>Ctrl</kbd>+<kbd>L</kbd> | `path` · `go to` · `address` | — |
 | Zoom in | <kbd>Enter</kbd> | `zoom` · `enter` | — |
 | Add to delete basket | <kbd>Delete</kbd> | `delete` · `remove` · `trash` | — |

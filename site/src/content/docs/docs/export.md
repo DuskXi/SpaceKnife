@@ -87,7 +87,7 @@ An export of `/home/lenny` filtered with `*.jpg`:
 ```
 
 - One element per line, indented by level. Only the roots have a `path`. Folders have `files`, `folders` and `children`.
-- The fields mean the same as the CSV columns. Unknown times are `null`, and `filter` holds the filter expression when one was applied.
+- The fields mean the same as the CSV columns. Unknown times are `null`, and `filter` holds the filter expression when one was applied. For an expression in the [Everything style](../filtering-everything/), `filter_syntax` says so.
 - The keys are in English in every interface language, so tools can rely on them.
 
 ### HTML report

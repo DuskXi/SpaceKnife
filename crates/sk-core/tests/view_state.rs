@@ -25,7 +25,7 @@ use sk_core::view::{
     frame_info, showable,
 };
 use sk_protocol::compare::CompareDirection;
-use sk_protocol::filter::TagColor;
+use sk_protocol::filter::{FilterSyntax, TagColor};
 use sk_protocol::view::{
     ColorModeName, DRAWLIST_LAYOUT, FLAME_LAYOUT, FilterModeName, FlameGeometry, FlameOrigin,
     FrameGeometry, PixelRect, ResultKind, ResultsSortName,
@@ -748,6 +748,143 @@ fn rows_add_up_to_the_totals() {
     }
 }
 
+fn searched(v: &mut View, text: &str) {
+    v.set_filter_as(FilterSyntax::Everything, text, None);
+    assert!(v.filter.active(), "{text}: {:?}", v.filter.diagnostics);
+    v.render();
+}
+
+#[test]
+fn rows_add_up_in_the_everything_syntax() {
+    for detail in [1, 3, 9] {
+        for text in [
+            "ext:mp4",
+            "videos",
+            "videos !trip",
+            "folder:<videos|temp>",
+            "temp|size:>1mb",
+            "!lenny",
+            "lenny",
+        ] {
+            for mode in [FilterModeName::Dim, FilterModeName::Hide] {
+                let mut v = results_view();
+                v.set_detail(detail);
+                v.filter_mode = mode;
+                searched(&mut v, text);
+                check_totals(&v);
+                for zoom in ["Users/lenny", "Users/lenny/Videos"] {
+                    v.zoom_to_node(node(&v, zoom));
+                    v.render();
+                    check_totals(&v);
+                }
+            }
+        }
+    }
+}
+
+/// A folder that matches as a whole is one row; the filter's numbers count it.
+#[test]
+fn a_matching_folder_is_one_row() {
+    let mut v = results_view();
+    v.set_detail(9);
+    let rows = |v: &View| -> Vec<(ResultKind, String, i64)> {
+        sort_rows(result_rows(v), ResultsSortName::Size)
+            .into_iter()
+            .map(|r| (r.kind, r.name, r.count))
+            .collect()
+    };
+    searched(&mut v, "videos");
+    let videos = node(&v, "Users/lenny/Videos");
+    let files = v.store().read().tot_files(videos) as i64;
+    assert_eq!(rows(&v), [(ResultKind::Folder, "Videos".to_owned(), files)]);
+    let info = sk_core::view::filter_info(&v, v.last.as_ref()).unwrap();
+    assert_eq!((info.folders, info.files), (1, files));
+    assert_eq!(info.syntax, FilterSyntax::Everything);
+    let flags = v.last.as_ref().unwrap().flags.clone();
+    assert!(flags[row_of(&v, "Users/lenny/Videos")] & flag::FOLDER_HIT != 0);
+    // only some of it: its files are listed
+    searched(&mut v, "videos !trip");
+    let some = rows(&v);
+    assert!(
+        some.contains(&(ResultKind::File, "wedding.mov".to_owned(), 1)),
+        "{some:?}"
+    );
+    // inside it, what is in it
+    searched(&mut v, "videos");
+    v.zoom_to_node(videos);
+    v.render();
+    assert!(rows(&v).iter().any(|r| r.1 == "trip.mp4"), "{:?}", rows(&v));
+    check_totals(&v);
+}
+
+/// Empty folders have no size, so nothing of them is drawn; the list has them all the same.
+#[test]
+fn empty_folders_are_listed() {
+    let spec = dir([
+        (
+            "a",
+            dir([("none", S::D(Vec::new())), ("x.bin", S::F(5000))]),
+        ),
+        ("none too", S::D(Vec::new())),
+    ]);
+    let mut v = plain(&spec, &[]);
+    searched(&mut v, "empty:");
+    let mut names: Vec<(String, u32, i64)> = result_rows(&v)
+        .into_iter()
+        .map(|r| (r.name, r.key, r.count))
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            ("none".to_owned(), node(&v, "a/none"), 0),
+            ("none too".to_owned(), node(&v, "none too"), 0)
+        ]
+    );
+    let info = sk_core::view::filter_info(&v, v.last.as_ref()).unwrap();
+    assert_eq!((info.folders, info.files, info.active), (2, 0, true));
+    check_totals(&v);
+}
+
+/// A folder that is a match as a whole is one row: nothing in it is listed again.
+#[test]
+fn whole_folders_hide_the_empty_ones_in_them() {
+    let none = || S::D(Vec::new());
+    let spec = dir([
+        (
+            "temp",
+            dir([
+                ("temp", none()),
+                ("x.bin", S::F(5000)),
+                ("deep", dir([("temp", dir([("temp", none())]))])),
+            ]),
+        ),
+        ("other", dir([("temp", dir([("temp", none())]))])),
+        ("y.bin", S::F(9000)),
+    ]);
+    let mut v = plain(&spec, &[]);
+    let listed = |v: &View| {
+        let mut l: Vec<(u32, i64)> = result_rows(v).iter().map(|r| (r.node, r.count)).collect();
+        l.sort();
+        l
+    };
+    searched(&mut v, "folder:temp");
+    let mut want = [(node(&v, "temp"), 1), (node(&v, "other/temp"), 0)];
+    want.sort();
+    assert_eq!(listed(&v), want);
+    check_totals(&v);
+    // inside it, what it holds is listed
+    v.zoom_to_node(node(&v, "temp"));
+    v.render();
+    let mut want = [
+        (node(&v, "temp/x.bin"), 1),
+        (node(&v, "temp/temp"), 0),
+        (node(&v, "temp/deep/temp"), 0),
+    ];
+    want.sort();
+    assert_eq!(listed(&v), want);
+}
+
 #[test]
 fn rows_inside_an_aggregate_zoom() {
     let mut v = results_view();
@@ -929,7 +1066,7 @@ fn switching_keeps_zoom_history_selection_and_filter() {
         v.zoom.clone(),
         v.back.len(),
         v.selected,
-        v.filter.normal.clone(),
+        v.filter.query.clone(),
         v.detail,
     );
     let first = v.render();
@@ -946,7 +1083,7 @@ fn switching_keeps_zoom_history_selection_and_filter() {
             v.zoom.clone(),
             v.back.len(),
             v.selected,
-            v.filter.normal.clone(),
+            v.filter.query.clone(),
             v.detail
         ),
         before

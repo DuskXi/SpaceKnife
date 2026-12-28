@@ -25,6 +25,7 @@ import {
   setViewSettings,
   showUpdate,
   startScan,
+  switchFilterSyntax,
   toggleSplit,
   viewCall,
 } from "./actions";
@@ -218,6 +219,9 @@ export async function runCommand(id: string): Promise<void> {
     case "nav.home":
       await viewCall(viewId, "view.home");
       return;
+    case "filter.syntax":
+      if (viewId) await switchFilterSyntax(viewId, s.views[viewId]?.filterSyntax === "everything" ? "skf" : "everything");
+      return focusFilter(viewId);
     case "filter.focus":
       focusFilter(viewId);
       return;

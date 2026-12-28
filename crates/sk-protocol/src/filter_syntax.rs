@@ -16,6 +16,7 @@ use std::sync::LazyLock;
 
 use crate::classes::builtin_classes;
 use crate::filter::*;
+use crate::filter_expr::Query;
 
 // --------------------------------------------------------------------------- vocabulary
 
@@ -344,6 +345,9 @@ impl CompiledVocab {
             Some(self.normalize(&p.conds))
         };
         FilterParse {
+            query: normal.as_ref().map(Query::from_normal),
+            chips: Vec::new(),
+            syntax: FilterSyntax::Skf,
             text: text.to_owned(),
             tokens: p.tokens,
             conditions: p.conds,
@@ -389,12 +393,12 @@ pub fn normalize(conds: &[FilterCond], vocab: Option<&FilterVocab>) -> FilterNor
 // --------------------------------------------------------------------------- offsets
 
 /// Code-point index <-> UTF-16 offset (identity unless the text has astral characters).
-struct U16 {
+pub(crate) struct U16 {
     cum: Option<Vec<u32>>,
 }
 
 impl U16 {
-    fn new(chars: &[char]) -> Self {
+    pub(crate) fn new(chars: &[char]) -> Self {
         if !chars.iter().any(|&c| c as u32 > 0xFFFF) {
             return Self { cum: None };
         }
@@ -408,14 +412,14 @@ impl U16 {
         Self { cum: Some(cum) }
     }
 
-    fn to16(&self, i: usize) -> u32 {
+    pub(crate) fn to16(&self, i: usize) -> u32 {
         match &self.cum {
             None => i as u32,
             Some(cum) => cum[i],
         }
     }
 
-    fn from16(&self, u: u32) -> usize {
+    pub(crate) fn from16(&self, u: u32) -> usize {
         match &self.cum {
             None => u as usize,
             // bisect_right(cum, u) - 1, at least 0

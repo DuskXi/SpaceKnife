@@ -3,6 +3,7 @@
 // on screen (lib/theme.ts palette(), read at each paint).
 
 import { diffColor, type Tiers } from "@/lib/diff";
+import { FONT_MONO, FONT_UI } from "@/lib/fonts";
 import { t } from "@/lib/i18n";
 import { palette } from "@/lib/theme";
 import { branchFill } from "@/visual/colors";
@@ -15,8 +16,6 @@ export type ColorMode = "class" | "flat" | "time" | "branch";
 export const STRIDE = 24;
 export const Pattern = { NONE: 0, STRIPES_135: 1, STRIPES_45: 2, DOTS: 3, SHADOW: 4 } as const;
 
-const FONT_UI = '"Geist", "Geist Variable", "Noto Sans SC", "Noto Sans SC Variable", system-ui, sans-serif';
-const FONT_MONO = '"Geist Mono", "Geist Mono Variable", ui-monospace, "Cascadia Mono", monospace';
 
 export type RGBA = [number, number, number, number];
 type Level = { bg: string; border: string; headerBg: string; headerText: string; headerSub: string };

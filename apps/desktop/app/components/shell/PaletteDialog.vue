@@ -8,7 +8,8 @@ import Icon from "@/components/ui/Icon.vue";
 import Kbd from "@/components/ui/Kbd.vue";
 import { fmtInt } from "@/lib/format";
 import { t } from "@/lib/i18n";
-import { firstRunnable, type PaletteGroup, type PaletteLine, paletteLines, withSep } from "@/lib/palette";
+import type { FilterSyntax } from "@/lib/filterSyntax";
+import { firstRunnable, type PaletteGroup, type PaletteLine, paletteLines, previewKey, withSep } from "@/lib/palette";
 import type { PalettePaths, PalettePreview, PaletteResult } from "@/protocol/generated";
 import { call, cancellable, editFilter, startScan, viewCall } from "@/state/actions";
 import { paletteContext, runCommand } from "@/state/commands";
@@ -89,11 +90,11 @@ watch(
           searching.value = false;
         }
         if (scanId) {
-          const exprs = [...r.direct.filter((d) => d.kind === "filter" && d.valid).map((d) => d.text), ...r.recent.filter((x) => x.kind === "filter").map((x) => x.text)];
-          for (const expr of exprs) {
-            const job = cancellable("palette.preview", { scan_id: scanId, text: expr });
+          const exprs = [...r.direct.filter((d) => d.kind === "filter" && d.valid), ...r.recent.filter((x) => x.kind === "filter")];
+          for (const x of exprs) {
+            const job = cancellable("palette.preview", { scan_id: scanId, text: x.text, syntax: x.syntax });
             jobs.push(job);
-            void job.promise.then((pv) => alive && pv && (previews.value = { ...previews.value, [expr]: pv })).catch(() => {});
+            void job.promise.then((pv) => alive && pv && (previews.value = { ...previews.value, [previewKey(x)]: pv })).catch(() => {});
           }
         }
       })
@@ -118,6 +119,12 @@ watch(current, (k) => document.getElementById(`pal-${k}`)?.scrollIntoView({ bloc
 
 // ------------------------------------------------------------------ running rows
 
+/** Filter the view by an expression of either language, and keep it among the recent ones. */
+function filterBy(view: string, x: { text: string; syntax: FilterSyntax }): void {
+  void editFilter(view, x.text, null, true, x.syntax);
+  void call("palette.remember", { kind: "filter", text: x.text, syntax: x.syntax, scan_id: null }).catch(() => {});
+}
+
 async function jump(node: number, path: string): Promise<void> {
   const view = viewId.value;
   if (!view) return;
@@ -133,10 +140,7 @@ function run(line: PaletteLine | null | undefined): void {
   setTimeout(() => {
     switch (row.kind) {
       case "filter":
-        if (view) {
-          void editFilter(view, row.d.text, null, true);
-          void call("palette.remember", { kind: "filter", text: row.d.text, scan_id: null }).catch(() => {});
-        }
+        if (view) filterBy(view, row.d);
         return;
       case "goto":
         if (row.d.state === "in_scan" && row.d.node != null) void jump(row.d.node, row.d.text);
@@ -144,10 +148,7 @@ function run(line: PaletteLine | null | undefined): void {
         return;
       case "recent":
         if (row.r.kind === "jump" && row.r.node != null) void jump(row.r.node, row.r.text);
-        else if (row.r.kind === "filter" && view) {
-          void editFilter(view, row.r.text, null, true);
-          void call("palette.remember", { kind: "filter", text: row.r.text, scan_id: null }).catch(() => {});
-        }
+        else if (row.r.kind === "filter" && view) filterBy(view, row.r);
         return;
       case "command":
         void runCommand(row.c.id);
@@ -163,7 +164,7 @@ function complete(line: PaletteLine | undefined): void {
   const row = line.row;
   if (row.kind === "filter") {
     const q = text.value;
-    void call("filter.parse", { text: q, cursor: q.length }).then((p) => {
+    void call("filter.parse", { text: q, syntax: row.d.syntax, cursor: q.length }).then((p) => {
       const c = p.completion;
       if (c && c.candidates[0] !== undefined) text.value = q.slice(0, c.start) + c.candidates[0] + q.slice(c.end);
     });

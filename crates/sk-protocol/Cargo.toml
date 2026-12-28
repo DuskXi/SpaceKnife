@@ -19,3 +19,6 @@ thiserror = { workspace = true }
 schemars = { workspace = true }
 chrono = { workspace = true }
 sha2 = { workspace = true }
+# regex: conditions of the Everything syntax: checked where they are written, with positions
+regex = { workspace = true }
+regex-syntax = "0.8"

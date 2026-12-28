@@ -178,6 +178,8 @@ pub(crate) struct Inner {
     version: AtomicU64,
     /// the numbering of its ids ([`Store::generation`])
     generation: AtomicU64,
+    /// rows marked `GONE` ([`Nodes::gone`])
+    gone: AtomicUsize,
     ram: AtomicUsize,
     policy: Arc<Policy>,
 }
@@ -246,6 +248,7 @@ impl Store {
                 opts,
             },
             ExtTable::new(Vec::new()),
+            0,
         );
         {
             let mut app = store.appender();
@@ -256,7 +259,8 @@ impl Store {
         store
     }
 
-    fn from_state(st: AppendState, ext: ExtTable) -> Store {
+    /// `gone`: how many of its rows are marked `GONE`.
+    fn from_state(st: AppendState, ext: ExtTable, gone: usize) -> Store {
         let policy = st.opts.policy.clone();
         let published = Published {
             n: st.n,
@@ -271,6 +275,7 @@ impl Store {
             ext: RwLock::new(ext),
             version: AtomicU64::new(0),
             generation: AtomicU64::new(new_generation()),
+            gone: AtomicUsize::new(gone),
             ram: AtomicUsize::new(ram),
             policy: policy.clone(),
         });
@@ -449,6 +454,19 @@ impl Nodes {
     #[inline]
     pub fn len(&self) -> usize {
         self.n
+    }
+
+    /// Rows a change in place left behind (`GONE`: deleted, or the old copy of a moved row).
+    /// Kept as they are marked ([`crate::mutate`]), not counted here.
+    #[inline]
+    pub fn gone(&self) -> usize {
+        self.inner.gone.load(Ordering::Acquire)
+    }
+
+    /// Items in the tree: the rows without node 0 and the ones that are [`Nodes::gone`].
+    #[inline]
+    pub fn items(&self) -> usize {
+        self.n.saturating_sub(1 + self.gone())
     }
 
     #[inline]
@@ -1720,6 +1738,11 @@ impl Writer<'_> {
         unsafe { self.app.put::<T>(c, node as usize, v) };
     }
 
+    /// `count` more rows were marked `GONE`.
+    pub(crate) fn add_gone(&mut self, count: usize) {
+        self.app.inner.gone.fetch_add(count, Ordering::AcqRel);
+    }
+
     /// Bumps the version (after changes made with [`Writer::set_raw`]).
     pub fn touch(&mut self) {
         self.app.bump();
@@ -1761,6 +1784,14 @@ impl Writer<'_> {
             + 1;
         self.app.inner.version.store(v, Ordering::Release);
         other.inner.version.store(v, Ordering::Release);
+        let gone = &self.app.inner.gone;
+        gone.store(
+            other
+                .inner
+                .gone
+                .swap(gone.load(Ordering::Acquire), Ordering::AcqRel),
+            Ordering::Release,
+        );
         // every id is new on both sides
         self.app
             .inner
@@ -1999,6 +2030,11 @@ impl StoreBuilder {
             // walking up from such a node (paths, ancestors, totals) would never end
             return Err(StoreError::Inconsistent("the parents form a cycle"));
         }
+        // SAFETY: as above. A snapshot saved while its folders were watched has such rows.
+        let gone = unsafe { std::slice::from_raw_parts(c.p::<u32>(Col::Flags), n) }
+            .iter()
+            .filter(|&&f| crate::mutate::is_gone(f))
+            .count();
         let cap = c.cap();
         let StoreBuilder {
             n,
@@ -2020,7 +2056,7 @@ impl StoreBuilder {
             settled: true,
             opts,
         };
-        Ok(Store::from_state(st, ExtTable::new(ext)))
+        Ok(Store::from_state(st, ExtTable::new(ext), gone))
     }
 }
 

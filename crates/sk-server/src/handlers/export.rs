@@ -83,17 +83,21 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
             } else {
                 0
             };
-            let text = if res.is_some() {
-                v.filter.text.clone()
+            let (text, syntax) = if res.is_some() {
+                (v.filter.text.clone(), v.filter.syntax)
             } else {
-                String::new()
+                Default::default()
             };
             let store = v.store().clone();
             drop(v);
             let nodes = store.read();
-            let mask = res.as_ref().map(|r| r.matched.as_slice());
+            let mask = res.as_ref().map(|r| r.export_mask());
+            let filter = export::FilterLabel {
+                text: &text,
+                syntax,
+            };
             export::write_export(&out, target.bom(), |sink| {
-                export::export_chunks(&target, &nodes, root, mask, &text, sink)
+                export::export_chunks(&target, &nodes, root, mask.as_deref(), filter, sink)
             })
             .map_err(|e| {
                 let reason = match &e {

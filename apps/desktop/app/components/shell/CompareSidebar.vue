@@ -6,7 +6,7 @@ import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
 import Icon from "@/components/ui/Icon.vue";
 import { day, fmtSpan, KIND_ICON, LIST_LIMIT, sideName, stamp, timeline } from "@/lib/compare";
 import { diffColor, diffTiers, growColors, maxChange, shrinkColors } from "@/lib/diff";
-import { fmtDelta, fmtInt, fmtSize, plural, sizeParts } from "@/lib/format";
+import { fmtDelta, fmtInt, fmtSize, sizeParts } from "@/lib/format";
 import { byLang, t } from "@/lib/i18n";
 import type { ChangeItem, CompareSummary } from "@/protocol/generated";
 import { call, viewCall } from "@/state/actions";
@@ -100,9 +100,7 @@ const summary = computed(() => {
   const fill = showFill
     ? {
         warn: days! <= 30,
-        text: plural(Math.floor(days!), t("日均 {daily} · 约 {days} 天后可用空间耗尽", { daily: fmtDelta(s.daily!), days: fmtInt(Math.floor(days!)) }), "Daily average {daily} · free space runs out in about 1 day", {
-          daily: fmtDelta(s.daily!),
-        }),
+        text: t("日均 {daily} · 约 {days} 天后可用空间耗尽", { daily: fmtDelta(s.daily!), days: fmtInt(Math.floor(days!)) }),
       }
     : null;
   return { label, num, unit, total: s.grow + s.shrink, fill };

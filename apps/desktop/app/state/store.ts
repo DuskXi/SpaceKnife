@@ -37,6 +37,7 @@ import type {
   VolumeInfo,
 } from "@/protocol/generated";
 import type { VisualFrame } from "@/visual/types";
+import type { FilterSyntax } from "@/lib/filterSyntax";
 import { getLang, type Lang, t } from "@/lib/i18n";
 import { storedInspectorWidth } from "@/lib/inspectorWidth";
 import { onThemeChange, themeName } from "@/lib/theme";
@@ -80,6 +81,10 @@ export interface ViewData {
   filter: FilterInfo | null;
   parse: FilterParse | null;
   filterText: string;
+  /** the language `filterText` is typed in */
+  filterSyntax: FilterSyntax;
+  /** what was in the box in the other language when it was switched (none: nothing, or cleared) */
+  otherFilterText?: string;
   /** block highlighted from outside the treemap (W3 result list hover, UI-W3-33) */
   hoverKey: number | null;
   /** class lit in the picture from 「类别统计」 (UI-MAIN-65), within the node whose make-up the

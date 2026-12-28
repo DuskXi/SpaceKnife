@@ -161,7 +161,8 @@ SpaceKnife 不发送任何关于你、你的电脑或你的文件的信息：没
 - 请求遵循你的代理设置：常见的代理环境变量，Windows 和 macOS 上还有系统的代理设置。
 - 和 GitHub 的连接用 HTTPS 证书验证。
 - GitHub 对不带令牌的请求按地址限制次数。很多电脑共用一个出口地址时，检查可能暂时被拒（「GitHub 暂时限制了查询次数…」）；SpaceKnife 稍后会再试。
-- 命令行（`spaceknife-cli scan`、`run`、`snapshot`）不发出任何网络请求。
+- 命令行（`spaceknife-cli scan`、`run`、`snapshot`、`mcp`）不发出任何网络请求。
+- 你连上的 [AI 助手](../ai-assistants/)会拿到它从 SpaceKnife 读到的内容（文件的路径、名称、大小和日期），并可能再发出去，比如发给在线模型。SpaceKnife 自己不往任何地方发送；应用里的 MCP 服务器在你打开之前是关着的，只在本机监听。
 
 ### 留在你电脑上的
 

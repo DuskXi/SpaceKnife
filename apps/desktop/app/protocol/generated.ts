@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "b0c8ff42e6c0fbed";
+export const SCHEMA_HASH = "08ba0976a082705c";
 
 export interface AgeCond {
   end: number;
@@ -188,6 +188,13 @@ export interface ChangeItem {
   status: "same" | "new" | "deleted" | "changed";
   /** Allocated bytes in the target (0 when deleted) */
   target: number;
+}
+
+/** One value of a condition chip. */
+export interface ChipValue {
+  /** How it is coloured, like the same thing in the filter box */
+  kind: "negate" | "separator" | "mask" | "folder" | "compare" | "keyword" | "value";
+  text: string;
 }
 
 export interface ClassCond {
@@ -399,7 +406,7 @@ export interface CompareTask {
 /** What can be inserted at the cursor; ``start``/``end`` is the span a candidate replaces. */
 export interface Completion {
   candidates: string[];
-  context: "keyword" | "class" | "tag" | "attr" | "unit" | "prefix";
+  context: "keyword" | "class" | "tag" | "attr" | "unit" | "prefix" | "size" | "date";
   end: number;
   start: number;
   typed: string;
@@ -545,6 +552,20 @@ export interface ExportTargets {
   targets: ExportTarget[];
 }
 
+/** One condition of an Everything-syntax expression, for the "conditions" block. */
+export interface FilterChip {
+  category: "name" | "class" | "folder" | "tag" | "size" | "age" | "attr" | "path" | "number" | "group";
+  /**
+   * What it compares: a size ("logical", "disk"), a time ("modify", …), a number ("len", …);
+   * "file" on a name that only the file's own name can match, "parent" on a folder's path
+   */
+  field: string | null;
+  joiner: "or" | "and";
+  /** Everything but this */
+  negated: boolean;
+  values: ChipValue[];
+}
+
 export interface FilterClassInfo {
   aliases: string[];
   /** Colour (#RRGGBB) chosen by the user for the dark theme; empty: the dark theme's colour for a built-in id, the light choice for a class of the user's */
@@ -558,7 +579,7 @@ export interface FilterClassInfo {
 
 /** An error (the expression is not applied) or, with `severity="warning"`, a hint. */
 export interface FilterDiagnostic {
-  code: "incomplete" | "unterminated_quote" | "text_after_quote" | "bad_escape" | "backslash_in_mask" | "unknown_keyword" | "bad_char" | "unknown_class" | "unknown_tag" | "unknown_attr" | "bad_list" | "unknown_prefix" | "bad_operator" | "bad_number" | "missing_unit" | "unknown_unit" | "unit_mismatch" | "out_of_range" | "unsupported";
+  code: "incomplete" | "unterminated_quote" | "text_after_quote" | "bad_escape" | "backslash_in_mask" | "unknown_keyword" | "bad_char" | "unknown_class" | "unknown_tag" | "unknown_attr" | "bad_list" | "unknown_prefix" | "bad_operator" | "bad_number" | "missing_unit" | "unknown_unit" | "unit_mismatch" | "out_of_range" | "unknown_function" | "unsupported_function" | "unclosed_group" | "unmatched_close" | "bad_regex" | "bad_date" | "ambiguous_date" | "need_full_path" | "bad_combination" | "empty_range" | "too_complex" | "other_syntax" | "unsupported";
   cond_end: number;
   /** UTF-16 span of the whole condition */
   cond_start: number;
@@ -577,10 +598,16 @@ export interface FilterInfo {
   alloc: number;
   diagnostics: FilterDiagnostic[];
   files: number;
+  /**
+   * Everything syntax: the folders that match (by name, or a `folder:` condition); what is in
+   * them counts in `files`
+   */
+  folders: number;
   mode: "dim" | "hide";
   size: number;
   /** The text has errors; the previous valid filter is still shown */
   stale: boolean;
+  syntax: "skf" | "everything";
   text: string;
 }
 
@@ -608,12 +635,16 @@ export interface FilterNormal {
 }
 
 export interface FilterParse {
+  /** Everything syntax only: its conditions; empty while there are errors */
+  chips: FilterChip[];
   completion: Completion | null;
   conditions: (MaskCond | FolderCond | ClassCond | TagCond | AttrCond | SizeCond | AgeCond)[];
   diagnostics: FilterDiagnostic[];
-  /** None while there are errors */
+  /** SKF 1 only; None while there are errors */
   normal: FilterNormal | null;
   pending: PendingCond | null;
+  /** The language `text` was read in */
+  syntax: "skf" | "everything";
   text: string;
   tokens: FilterToken[];
 }
@@ -621,6 +652,7 @@ export interface FilterParse {
 export interface FilterParseParams {
   /** UTF-16 offset of the caret */
   cursor?: number | null;
+  syntax?: "skf" | "everything";
   text: string;
 }
 
@@ -881,6 +913,34 @@ export interface MaskCond {
   text: string;
 }
 
+/** The app's MCP server for AI assistants (setting `advanced.mcp_enabled`; docs/mcp.md). */
+export interface McpStatus {
+  /**
+   * This program as an assistant starts it for `spaceknife-cli mcp` (stdio); empty when there
+   * is none next to the app
+   */
+  cli: string;
+  /** The setting is on (and this backend serves MCP: not `spaceknife-cli mcp`'s own) */
+  enabled: boolean;
+  /** Why it is not running although enabled (the port is taken …); empty otherwise */
+  error: string;
+  port: number;
+  /** Listening now */
+  running: boolean;
+  /** `http://127.0.0.1:<port>/mcp` (also when not running: what an assistant is given) */
+  url: string;
+}
+
+export interface McpToken {
+  /** What an assistant sends as `Authorization: Bearer <token>` */
+  token: string;
+}
+
+export interface McpTokenParams {
+  /** Make a new token first (assistants given the old one are refused from now on) */
+  regenerate?: boolean;
+}
+
 /** Live change monitoring of a scan (M5): the status bar's 「实时监控」 item. */
 export interface MonitorStatus {
   /** Changes applied to the tree so far */
@@ -1006,6 +1066,8 @@ export interface PaletteDirect {
   kind: "filter" | "path";
   node: number | null;
   state: "in_scan" | "outside" | "missing" | null;
+  /** The language it was read in: the setting `general.filter_syntax` */
+  syntax: "skf" | "everything";
   text: string;
   tokens: FilterToken[];
   valid: boolean;
@@ -1049,12 +1111,14 @@ export interface PalettePreview {
   alloc: number;
   files: number;
   size: number;
+  syntax: "skf" | "everything";
   text: string;
   valid: boolean;
 }
 
 export interface PalettePreviewParams {
   scan_id: string;
+  syntax?: "skf" | "everything";
   text: string;
 }
 
@@ -1072,6 +1136,8 @@ export interface PaletteRecent {
   is_dir: boolean;
   kind: "jump" | "filter";
   node: number | null;
+  /** filter: the language it is written in */
+  syntax: "skf" | "everything";
   /** Absolute path (jump) or filter expression (filter) */
   text: string;
   /** Filter colouring (W3 rules) */
@@ -1082,6 +1148,8 @@ export interface PaletteRememberParams {
   kind: "jump" | "filter";
   /** jump: the scan the path belongs to */
   scan_id?: string | null;
+  /** filter: the language it is written in */
+  syntax?: "skf" | "everything";
   text: string;
 }
 
@@ -1141,7 +1209,7 @@ export interface PathFormsParams {
 
 /** The unfinished condition under the cursor: not an error, not evaluated (dashed chip). */
 export interface PendingCond {
-  category: "name" | "class" | "folder" | "tag" | "size" | "age" | "attr" | null;
+  category: "name" | "class" | "folder" | "tag" | "size" | "age" | "attr" | "path" | "number" | "group" | null;
   end: number;
   start: number;
 }
@@ -1776,6 +1844,7 @@ export interface UpdateVersionParams {
 
 export interface ViewFilterParams {
   cursor?: number | null;
+  syntax?: "skf" | "everything";
   text: string;
   view_id: string;
 }
@@ -2094,6 +2163,10 @@ export interface Methods {
   "machine.disks": { params: Empty; result: MachineDisks };
   /** Read the disks' own records that need administrator rights (Linux: the elevated helper, behind polkit's password prompt). Only when the user asks; the answer is the whole page again. */
   "machine.read_health": { params: ReadHealthParams; result: ReadHealthResult };
+  /** The app's MCP server for AI assistants: on, listening, where (docs/mcp.md). */
+  "mcp.status": { params: Empty; result: McpStatus };
+  /** The token assistants send to the app's MCP server; a new one with regenerate. */
+  "mcp.token": { params: McpTokenParams; result: McpToken };
   /** Stop a running file operation. */
   "ops.cancel": { params: OpTaskParams; result: EmptyResult };
   /** Undo a file operation: put trashed items back, or call off a permanent deletion still waiting. */

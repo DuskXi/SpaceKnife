@@ -47,6 +47,30 @@ fn le(b: &[u8], at: usize, n: usize) -> i64 {
     v.min(i64::MAX as u128) as i64
 }
 
+/// The serial number, model and firmware revision of an NVMe Identify Controller page (bytes
+/// 4..24, 24..64 and 64..72, trimmed), or None when the page isn't one: the spec writes the
+/// three in printable ASCII, padded with spaces (some drives pad with NUL). A driver that answers
+/// with another page shows there binary fields as text — Identify Namespace, whose sizes sit
+/// where the serial would be (issue #33) — so a page with anything else in them is not used.
+pub fn nvme_identify_strings(ident: &[u8]) -> Option<(String, String, String)> {
+    let field = |at: std::ops::Range<usize>| -> Option<String> {
+        let b = ident.get(at)?;
+        b.iter()
+            .all(|&c| c == 0 || (0x20..=0x7e).contains(&c))
+            .then(|| {
+                String::from_utf8_lossy(b)
+                    .replace('\0', " ")
+                    .trim()
+                    .to_owned()
+            })
+    };
+    let (serial, model, firmware) = (field(4..24)?, field(24..64)?, field(64..72)?);
+    if serial.is_empty() && model.is_empty() && firmware.is_empty() {
+        return None; // an empty page says nothing either
+    }
+    Some((serial, model, firmware))
+}
+
 /// The NVMe SMART / Health log page; None for a short or empty answer.
 pub fn nvme_health(log: &[u8]) -> Option<DiskHealth> {
     if log.len() < 192 || log[..192].iter().all(|&b| b == 0) {
@@ -232,6 +256,58 @@ pub(crate) mod tests {
 
     pub(crate) fn qword(value: u64, valid: bool) -> [u8; 8] {
         (value | (1 << 63) | if valid { 1 << 62 } else { 0 }).to_le_bytes()
+    }
+
+    /// An Identify Controller page: serial, model and firmware where the spec puts them.
+    fn identify_controller(serial: &str, model: &str, firmware: &str, pad: u8) -> Vec<u8> {
+        let mut b = vec![0u8; 4096];
+        b[0..2].copy_from_slice(&0x144du16.to_le_bytes()); // PCI vendor id
+        for (at, len, text) in [(4, 20, serial), (24, 40, model), (64, 8, firmware)] {
+            b[at..at + len].fill(pad);
+            b[at..at + text.len()].copy_from_slice(text.as_bytes());
+        }
+        b
+    }
+
+    #[test]
+    fn nvme_identify_controller_strings() {
+        for pad in [b' ', 0] {
+            let page =
+                identify_controller("S6PJNF0R123456", "Example NVMe SSD 512GB", "5L2QEXA7", pad);
+            assert_eq!(
+                nvme_identify_strings(&page),
+                Some((
+                    "S6PJNF0R123456".to_owned(),
+                    "Example NVMe SSD 512GB".to_owned(),
+                    "5L2QEXA7".to_owned()
+                )),
+                "padded with {pad}"
+            );
+        }
+    }
+
+    /// What a driver answered for one disk (issue #33): Identify Namespace instead of Identify
+    /// Controller. Its sizes (here a 476.9 GB drive of 512-byte sectors) stood where the serial
+    /// goes, its flags where the model goes, zeros where the firmware goes.
+    #[test]
+    fn a_page_that_isnt_identify_controller_is_not_used() {
+        let sectors: u64 = 1_000_215_216;
+        let mut ns = vec![0u8; 4096];
+        ns[0..8].copy_from_slice(&sectors.to_le_bytes()); // NSZE
+        ns[8..16].copy_from_slice(&sectors.to_le_bytes()); // NCAP
+        ns[16..24].copy_from_slice(&(sectors / 3).to_le_bytes()); // NUSE
+        ns[24] = 0x27; // NSFEAT, NLBAF, FLBAS…
+        ns[25] = 0x25;
+        ns[26] = 0x3c;
+        ns[27] = 0x77;
+        assert_eq!(nvme_identify_strings(&ns), None);
+        // nothing readable at all, or too short
+        assert_eq!(nvme_identify_strings(&[0u8; 4096]), None);
+        assert_eq!(nvme_identify_strings(&[b' '; 40]), None);
+        // one bad byte in the serial is enough
+        let mut page = identify_controller("S6PJNF0R123456", "Example NVMe SSD", "5L2QEXA7", b' ');
+        page[10] = 0x9e;
+        assert_eq!(nvme_identify_strings(&page), None);
     }
 
     #[test]

@@ -21,8 +21,11 @@ pub mod winopts;
 
 use std::path::{Path, PathBuf};
 
-use sk_native::hardscan::{DeviceHint, Entries, LinkSet, Medium, Ref, SliceResult, Task};
-use sk_store::{Appender, EntryBatch, Flags, NodeId, SliceRef, StoreError};
+use sk_native::hardscan::{
+    DeviceHint, Entries, LinkSet, Medium, Ref, RootOptions, SliceResult, Task, ino_key, kind,
+};
+use sk_store::links::LinkRules;
+use sk_store::{Appender, EntryBatch, Flags, NodeId, SliceRef, StoreError, Writer};
 
 pub use gate::{IoGate, Permit};
 pub use scanner::{
@@ -200,6 +203,37 @@ pub fn entry_batch(app: &Appender<'_>, mut entries: Entries, ext_table: &[Vec<u8
     }
 }
 
+/// The files of a listing that may have another name in the tree (`ino_key`s): the listing says
+/// they have several, or cannot say.
+pub fn maybe_linked(e: &Entries) -> impl Iterator<Item = u64> + '_ {
+    (0..e.len())
+        .filter(|&i| e.nlink[i] != 1 && e.kind[i] == kind::FILE && e.ino[i] != 0)
+        .map(|i| ino_key(e.ino[i]))
+}
+
+/// Lets one name of every file in `inos` count, the one whose path sorts first
+/// ([`sk_store::links::settle`]). `roots` are the scan roots' nodes with the devices they were
+/// listed with.
+pub fn settle_links(
+    w: &mut Writer<'_>,
+    inos: Vec<u64>,
+    roots: &[(NodeId, &RootOptions)],
+) -> Vec<(NodeId, i64)> {
+    if inos.is_empty() {
+        return Vec::new();
+    }
+    let devices: Vec<(NodeId, u64)> = roots.iter().map(|(n, o)| (*n, o.dev)).collect();
+    sk_store::links::settle(
+        w,
+        inos,
+        &LinkRules {
+            devices: &devices,
+            mixed: roots.iter().any(|(_, o)| o.cross_mounts),
+            count_names: cfg!(windows),
+        },
+    )
+}
+
 /// What [`fold_slice`] did.
 #[derive(Debug, Default)]
 pub struct Folded {
@@ -241,6 +275,12 @@ pub fn fold_slice(
         && !entries.is_empty()
     {
         links.mark_entries(&mut entries);
+    }
+    if cfg!(windows) {
+        // «not known» has done its work: a row says 1 until a second name turns up
+        for n in &mut entries.nlink {
+            *n = (*n).max(1);
+        }
     }
     let count = entries.len();
     let batch = entry_batch(app, entries, &ext_table);

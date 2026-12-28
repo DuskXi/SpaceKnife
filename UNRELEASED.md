@@ -2,26 +2,58 @@
 
 **English** · [简体中文](#简体中文)
 
-What is already done for the next version, **0.3.7**, and not in a release yet. When that version is published, this list becomes its release notes and the file starts over.
+What is already done for the next version, **0.3.8**, and not in a release yet. When that version is published, this list becomes its release notes and the file starts over.
 
 ### What's new
 
+- **Filter with the search syntax of Everything.** The funnel at the left of the filter box switches between two syntaxes: the SpaceSniffer style as before, and one compatible with Everything, where a space means "and", `|` means "or", and a word finds every name that contains it.
+  - `report ext:pdf|ext:docx size:>1mb dm:lastyear`, `C:\Users\lenny\Downloads\ !ext:zip`, `regex:"^IMG_\d+"`, `empty:`, and the usual functions, modifiers and date words. What SpaceKnife doesn't record (file contents, duplicates, media details) is an error, never ignored silently.
+  - A word that matches a folder counts everything in it: `node_modules` shows how much all of them take. `folder:node_modules size:>1gb` finds the large ones, `file:` looks at a file's own name only.
+  - Every view keeps its own syntax, and switching brings back what you wrote in the other one. New views start with your last choice (Settings › General › Filter syntax); at first that is the SpaceSniffer style, whose filters work as before.
+  - Also in the command palette, on the command line (`run … search "…"`), and for AI assistants (`find` with `syntax`).
+- **AI assistants can compare two folders.** The new MCP tool `compare_folders` matches two folders item by item, by their path inside each, for example a copy and its original or a backup: what is only on one side (a whole folder counts once, with its files), the files whose size differs (or also their modified time), and how many are the same. It looks at names, sizes and times only, never at the files' contents.
 - **Hide a folder right from the picture** ([#26](https://github.com/DuskXi/SpaceKnife/issues/26)). Right-click a folder's block, bar or sector and choose **Hide this folder from the picture**: it goes on the list in Settings › Visualization › Hidden folders and leaves the picture at once, with no path to type. For a folder on the list the item reads **Stop hiding this folder** (it is drawn while Hide folders is off, or while you are zoomed into it). The command palette has both for the selected folder. They aren't offered for the scan's root, the MFT quick scan's `$NTFS metadata` and `$Orphaned files`, or in snapshot comparisons: the item is grayed out and says why.
 
 ### Fixes
 
-- **SpaceKnife closes by itself when the installer or another program asks it to (Windows).** Installing a new version while SpaceKnife was open, the installer's request to close it went unanswered, and SpaceKnife was ended 5 seconds later instead of closing. This version's installer also closes a running 0.3.5 or 0.3.6 properly. Closing the window yourself (its close button, Alt+F4, the taskbar) always worked.
+- **Folder masks with an extension find folders.** `\*.app` or `\*.photoslibrary` in the filter box matched nothing, because a mask that ends in an extension only looked at files.
+- **Chinese in paths and numbers no longer falls back to a serif font (mostly on Windows).** Paths, sizes and the other monospaced text showed their Chinese characters in SimSun; they now use the bundled Noto Sans SC, like the rest of the interface ([#31](https://github.com/DuskXi/SpaceKnife/issues/31)).
+- **Disks: no more garbled model and serial number for some NVMe drives (Windows).** When a drive's driver answered the identify request with the wrong page, its binary fields were shown as text; SpaceKnife now checks the answer and otherwise keeps the names Windows reports ([#33](https://github.com/DuskXi/SpaceKnife/issues/33)).
+- **Hard links count once in every scan.**
+  - Windows: a scan that lists every folder counted a file once for each of its hard links, so `C:\Windows` or a uv or pnpm cache looked larger than it is and the total could exceed the drive's used space. On NTFS and ReFS drives it now counts each file once, like the MFT scan; Btrfs drives still count every link.
+  - Windows, Linux and macOS: live monitoring added a new hard link as if it were a new file, and deleting the name that counted took the file's size away although other names were left. Both are right now, without a rescan.
+  - Every scan counts such a file at the path that sorts first, so two scans of the same drive no longer put its size in different folders. Compared with a snapshot from an earlier version, folders full of hard links can therefore show a change once.
+- **Live monitoring follows files that grow or shrink on ReFS drives and network shares (Windows).** There, a file that was already in the map kept its old size when it was written to, until something in its folder was added, deleted or renamed, or until a rescan. Its new size now shows up by itself, as on NTFS drives.
+- **The number of items stays right while live monitoring runs.** The count in the status bar grew with every change in a folder, although no items were added, and could stay too high for a long time.
+- **Two folders with the same path in an MFT scan.** SpaceKnife's own folders for NTFS metadata and orphaned files could have the same name as a real item in the drive's root; they now get a number, such as "(2)" ([#2](https://github.com/DuskXi/SpaceKnife/issues/2)).
+- **"1 item", not "1 items"**, everywhere in the English interface and the command line ([#1](https://github.com/DuskXi/SpaceKnife/issues/1)).
 
 ---
 
 ## 简体中文
 
-下一版 **0.3.7** 已经做完、但还没发布的更改。这一版发布时，这里的内容会成为它的发布说明，然后这个文件清空，重新开始记录。
+下一版 **0.3.8** 已经做完、但还没发布的更改。这一版发布时，这里的内容会成为它的发布说明，然后这个文件清空，重新开始记录。
 
 ### 新功能
 
+- **过滤可以用 Everything 的搜索语法写。** 点过滤框左边的漏斗图标，在两种语法之间切换：原来的 SpaceSniffer 式，和兼容 Everything 的写法：空格是「并且」，`|` 是「或者」，写一个词就是「名字里包含它」。
+  - `report ext:pdf|ext:docx size:>1mb dm:lastyear`、`C:\Users\lenny\Downloads\ !ext:zip`、`regex:"^IMG_\d+"`、`empty:`，以及常用的函数、修饰和日期的词。SpaceKnife 没有记录的（文件内容、重复文件、媒体信息）会报错，不会悄悄忽略。
+  - 一个词匹配到文件夹时，里面的内容整个算上：输入 `node_modules` 就知道它们一共占多少。`folder:node_modules size:>1gb` 找出其中大的，`file:` 只看文件自己的名字。
+  - 每个视图各记各的语法，切换时换回你在那种语法里写过的内容。新视图用你最后一次的选择（设置「常规 › 过滤框的语法」）；一开始仍是 SpaceSniffer 式，原来的过滤照常能用。
+  - 命令面板、命令行（`run … search "…"`）和 AI 助手（`find` 的 `syntax`）也能用。
+- **AI 助手可以比较两个文件夹。** 新的 MCP 工具 `compare_folders` 把两个文件夹按各自下面的相对路径逐项比，比如一份拷贝和它的原件、一个备份：只在一边的项（整个文件夹只在一边时算一项，带上它的文件数）、大小不同（也可以比修改时间）的文件、相同的有多少。只看名称、大小和时间，不读文件内容。
 - **在画面里直接隐藏文件夹**（[#26](https://github.com/DuskXi/SpaceKnife/issues/26)）。右键单击文件夹的块、条或扇区，选「在画面中隐藏这个文件夹」：它加进「设置 › 可视化 › 隐藏的文件夹」，立即离开画面，不用再输入路径。已经在列表里的文件夹，这一项是「不再隐藏这个文件夹」（「隐藏文件夹」关着时，或放大在它里面时，画面里能看到它）。命令面板对选中的文件夹也有这两条命令。扫描的根、MFT 快速扫描的 `$NTFS 元数据` 和 `$孤立文件`、快照对比里不能用：这一项是灰色的，并说明原因。
 
 ### 修复
 
-- **安装程序或别的程序请求关闭时，SpaceKnife 会自己关闭（Windows）。** 以前开着 SpaceKnife 安装新版本时，安装程序的关闭请求得不到回应，SpaceKnife 要等 5 秒后被强制结束，而不是自己关掉。这一版的安装程序也能正常关闭正在运行的 0.3.5 或 0.3.6。自己关窗口（关闭按钮、Alt+F4、任务栏）一直都正常。
+- **带扩展名的文件夹掩码找得到文件夹了。** 过滤框里的 `\*.app`、`\*.photoslibrary` 以前什么都匹配不到，因为以扩展名结尾的掩码只看了文件。
+- **路径和数字里的中文不再落到宋体（主要在 Windows 上）。** 路径、大小等等宽文字里的中文以前显示成系统的宋体，现在和界面其他地方一样用内置的 Noto Sans SC（[#31](https://github.com/DuskXi/SpaceKnife/issues/31)）。
+- **「本机磁盘」里部分 NVMe 盘的型号和序列号不再是乱码（Windows）。** 有的驱动对识别请求返回了另一种数据，里面的二进制内容被当成文字显示；现在先核对，不对就保留 Windows 报告的名称（[#33](https://github.com/DuskXi/SpaceKnife/issues/33)）。
+- **硬链接在哪种扫描里都只算一次。**
+  - Windows：逐个文件夹的硬扫描以前按每个硬链接各算一次，`C:\Windows`、uv 或 pnpm 的缓存看着比实际大，合计还可能超过盘的已用空间。现在 NTFS 和 ReFS 盘上每个文件只算一次，和 MFT 扫描一样；Btrfs 盘上仍然每个链接都算。
+  - Windows、Linux 和 macOS：实时监控把新建的硬链接当成新文件加进去；删掉计入大小的那个名字时，明明还有别的名字，大小却没了。现在都对，也不用重扫。
+  - 所有扫描都把大小算在路径排在最前的那个名字上，同一个盘扫两次，大小不会再落在不同的文件夹里。因此和以前版本的快照对比时，硬链接多的文件夹可能会显示一次变化。
+- **ReFS 盘和网络共享上，文件变大变小，实时监控跟得上了（Windows）。** 以前在这两种地方，图里已有的文件被改写后仍显示旧的大小，要等同一个文件夹里有新增、删除、改名，或者重新扫描才会更新。现在和 NTFS 盘一样自动更新。
+- **实时监控开着时，项数不再虚高。** 文件夹里每有变化，状态栏的「N 项」就跟着变大，哪怕没有多出东西，而且可能很久都降不回来。
+- **MFT 扫描里不再有两个路径相同的文件夹。** SpaceKnife 自己加的「NTFS 元数据」「孤立文件」文件夹可能和盘根目录里真有的项同名，现在重名时会加上「(2)」这样的编号（[#2](https://github.com/DuskXi/SpaceKnife/issues/2)）。
+- **英文界面和命令行里不再出现「1 items」**，数目是 1 时用单数（[#1](https://github.com/DuskXi/SpaceKnife/issues/1)）。

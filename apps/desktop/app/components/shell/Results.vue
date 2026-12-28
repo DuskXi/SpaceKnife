@@ -12,7 +12,9 @@ import { fmtInt, fmtShare, fmtSize, sizeParts } from "@/lib/format";
 import { splitPlaceholders } from "@/lib/hoverCard";
 import { t } from "@/lib/i18n";
 import {
+  type Capsule,
   capsules,
+  chipCapsules,
   describeRow,
   extClasses,
   type ListRange,
@@ -24,13 +26,14 @@ import {
   renderedRows,
   ROW_H,
   rowAt as pagedRow,
+  rowCount,
   scrollToRow,
   type Sort,
   SORTS,
   sortLabel,
 } from "@/lib/results";
 import { isRunning } from "@/lib/scanProgress";
-import type { FilterNormal, ResultRow, ViewResults } from "@/protocol/generated";
+import type { ResultRow, ViewResults } from "@/protocol/generated";
 import { basketAdd, cancellable, clearFilter, viewCall } from "@/state/actions";
 import { get, patchView, set, useApp } from "@/state/store";
 
@@ -175,6 +178,7 @@ function onKey(e: KeyboardEvent): void {
 }
 
 const files = computed(() => filter.value?.files ?? 0);
+const folders = computed(() => filter.value?.folders ?? 0);
 const alloc = computed(() => filter.value?.alloc ?? 0);
 const big = computed(() => sizeParts(alloc.value));
 const share = computed(() => splitPlaceholders(t("占已扫描 {size} 的 {share}")));
@@ -232,14 +236,16 @@ function onSortKey(e: KeyboardEvent): void {
 
 // ------------------------------------------------------------------ conditions (UI-W3-30)
 
-let lastValid: FilterNormal | null = null;
+// the conditions of the last expression without errors: that is what the picture still shows
+let lastValid: ((className: (id: string) => string) => Capsule[]) | null = null;
 const conditions = computed(() => {
   const p = parse.value;
-  if (p?.normal) lastValid = p.normal;
-  const normal = p?.normal ?? lastValid;
-  if (!normal) return null;
+  const normal = p?.normal;
+  if (normal) lastValid = (name) => capsules(normal, name);
+  else if (p?.syntax === "everything" && !p.diagnostics.some((d) => d.severity === "error")) lastValid = (name) => chipCapsules(p.chips, name);
+  if (!lastValid) return null;
   const v = vocab.value;
-  const caps = capsules(normal, (id) => v?.classes.find((c) => c.id === id)?.name ?? id);
+  const caps = lastValid((id) => v?.classes.find((c) => c.id === id)?.name ?? id);
   const pending = p?.pending?.category ?? null;
   if (!caps.length && !pending) return null;
   return { caps, pending };
@@ -276,7 +282,7 @@ const conditions = computed(() => {
         <div class="big-num">
           <span class="num">{{ big[0] }}</span>
           <span class="unit">{{ big[1] }}</span>
-          <span class="res-count mono">{{ t("{n} 项", { n: fmtInt(files) }) }}</span>
+          <span class="res-count mono">{{ folders ? t("{d} 个文件夹 · {n} 项", { d: fmtInt(folders), n: fmtInt(files) }) : t("{n} 项", { n: fmtInt(files) }) }}</span>
         </div>
         <div class="bar" role="img" :aria-label="t('占已扫描的 {share}', { share: fmtShare(alloc, scanned) })">
           <div :style="{ width: `${Math.min(100, scanned ? (alloc / scanned) * 100 : 0)}%` }" />
@@ -344,7 +350,7 @@ const conditions = computed(() => {
               <span class="res-name">
                 <span class="res-label" :title="d.name">{{ d.name }}</span>
                 <span v-if="r.tag" :class="['tag-mini', r.tag, { inherited: r.tag_inherited }]" role="img" :aria-label="d.tag" :title="d.tag" />
-                <span v-if="r.kind === 'folder'" class="res-n mono">{{ t("{n} 项", { n: fmtInt(r.count) }) }}</span>
+                <span v-if="r.kind === 'folder'" class="res-n mono">{{ rowCount(r) }}</span>
                 <span v-if="r.kind === 'group' && r.name && r.count > 1" class="res-n mono">{{ t("{n} 项", { n: fmtInt(r.count) }) }}</span>
               </span>
               <span class="res-path mono" :title="d.path">

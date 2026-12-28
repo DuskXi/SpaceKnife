@@ -1,6 +1,6 @@
 # SpaceKnife 过滤语法（SKF 1）
 
-本文是过滤语言的规范。参考实现是 `crates/sk-protocol/src/filter_syntax.rs`（解析、规范化、格式化，后端各处共用），求值在 `crates/sk-core/src/filter/`。界面通过协议方法 `filter.parse` 拿到同一份解析结果。
+本文是过滤语言的规范。过滤框还有第二种可以切换的语法，兼容 Everything 的搜索语法，见 [filter-syntax-everything.md](filter-syntax-everything.md)；两种语法编译成同一棵条件树（`crates/sk-protocol/src/filter_expr.rs`），由同一个引擎求值。参考实现是 `crates/sk-protocol/src/filter_syntax.rs`（解析、规范化、格式化，后端各处共用），求值在 `crates/sk-core/src/filter/`。界面通过协议方法 `filter.parse` 拿到同一份解析结果。
 
 ## 0. 设计原则与五条性质
 
@@ -358,5 +358,5 @@ bare       = 不含 ";" "\" "|" "<" ">" 的非空文本 ;
 | 测试 | 内容 |
 |---|---|
 | `crates/sk-protocol/tests/filter_syntax.rs` | 规范形式示例、等价写法归一、每个错误码的定位、UTF-16 位置、未完成条件与补全、SpaceSniffer 帮助示例；性质测试（随机生成的输入）：全覆盖（随机字符串不抛异常、区间合法、解析是函数）、幂等与完整（`parse(canonical(x))` 的条件树等于 `x` 的）、顺序与重复无关 |
-| `crates/sk-core/tests/filter_engine.rs` | 向量化引擎与一个独立的逐节点参考实现在随机树（约 2500 个节点、7–8 层、含非 ASCII 名字、硬链接、未知时间戳、标签）上逐项对拍，包括每个文件夹的匹配数和匹配大小 |
+| `crates/sk-core/tests/filter_engine.rs` | 引擎（规范化条件树先转成两种语法共用的条件树，`Expr::from_normal`）与一个独立的逐节点参考实现在随机树（约 2500 个节点、7–8 层、含非 ASCII 名字、硬链接、未知时间戳、标签）上逐项对拍，包括每个文件夹的匹配数和匹配大小 |
 | `crates/sk-core/tests/filter_compat.rs` | SpaceSniffer 实测结果逐条回放：结果一致，或双方都判为非法，或属于第 9 节列出的差异 |
