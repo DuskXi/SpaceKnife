@@ -2,11 +2,10 @@
 // changed are made anew, so a selection further up stays.
 
 import { blocks, inlines } from "../core/markdown.js";
-import { looksLikePath } from "../core/paths.js";
 import { t } from "../core/i18n.js";
-import { h, pathLink, straight } from "./dom.js";
+import { h, pathLink, straight, visible } from "./dom.js";
 
-/** @param links `{ at(text, i), open(path) }`: known paths, and what a click on one does */
+/** @param links `{ at(text, i), resolve(text), open(path) }`: known paths, and what a click on one does */
 export class Markdown {
   constructor(links) {
     this.links = links;
@@ -36,7 +35,7 @@ export class Markdown {
         return h(`h${Math.min(6, b.level + 2)}`, null, this.line(b.text));
       case "code":
         // one path alone in a block of code is still a path
-        return h("pre", { tabindex: "0" }, looksLikePath(b.text.trim()) ? this.path(b.text.trim()) : h("code", { "data-lang": b.lang || null }, straight(b.text)));
+        return h("pre", { tabindex: "0" }, this.links.resolve(b.text.trim()) ? this.path(b.text.trim()) : h("code", { "data-lang": b.lang || null }, straight(b.text)));
       case "quote":
         return h("blockquote", null, b.blocks.map((x) => this.block(x)));
       case "hr":
@@ -76,7 +75,7 @@ export class Markdown {
         case "path":
           return this.path(x.text);
         case "code":
-          return looksLikePath(x.text) ? this.path(x.text) : h("code", null, straight(x.text));
+          return this.links.resolve(x.text) ? this.path(x.text) : h("code", null, straight(x.text));
         case "link": {
           // the program opens no addresses for a plugin: it is there to read and copy
           const kids = this.kids(x.kids);
@@ -89,6 +88,7 @@ export class Markdown {
   }
 
   path(text) {
-    return pathLink(text, t("在视图里定位"), () => this.links.open(text));
+    const full = this.links.resolve(text) ?? text;
+    return pathLink(text, full === text ? t("在视图里定位") : `${t("在视图里定位")}\n${visible(full)}`, () => this.links.open(full));
   }
 }

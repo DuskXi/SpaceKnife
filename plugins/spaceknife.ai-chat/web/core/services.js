@@ -11,6 +11,9 @@ import * as openai from "./openai.js";
  *  user who knows can say so. */
 export const ASSUMED = 32_768;
 
+/** A context shorter than this gets the short list of tools. */
+export const SMALL = 12_000;
+
 /** Values of `reasoning_effort`; which of them a model takes, only the service knows. */
 const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh"];
 
@@ -34,7 +37,7 @@ export const SERVICES = {
       config.learned.gpu = ollama.learnMemory(config.learned.gpu ?? {}, loaded);
       const size = listed.ollama?.find((m) => m.id === model || m.name === model)?.size ?? 0;
       const auto = ollama.autoContext(d, { fileSize: size, seen: config.learned.gpu });
-      return { most: d.context, auto, tools: d.tools, think: d.think, thinkDefault: d.thinkDefault, remote: d.remote, kvPerToken: d.kvPerToken, size };
+      return { most: d.context, auto, tools: d.tools, think: d.think, thinkDefault: d.thinkDefault, remote: d.remote, billions: d.billions, kvPerToken: d.kvPerToken, size };
     },
     /** What is asked for with `num_ctx`; null: nothing (the cloud's own). */
     limit: (facts, chosen) => ({ limit: chosen || facts.auto || facts.most || ASSUMED, ask: chosen || facts.auto, from: chosen ? "user" : facts.auto ? "auto" : "service" }),
@@ -143,6 +146,22 @@ export async function factsOf(by, o) {
 }
 
 export const forget = () => known.clear();
+
+/** Fewer parameters (in billions) than this, on the user's own machine: it had better not decide too
+ *  much at once. */
+const ABLE = 20;
+
+/** Who decides about the charts of an answer: "model" (it has a tool for them), "auto" (the plugin
+ *  draws what was looked up: small models of one's own, and all that can't call tools) or "off".
+ *  The user's word first. */
+export function chartsOf(by, facts, limit, place) {
+  const { charts } = config.options(by);
+  const tools = facts.tools !== false && config.of(by).tools !== false;
+  if (charts === "off" || (charts === "model" && tools)) return charts;
+  if (charts === "auto" || !tools || limit < SMALL) return "auto";
+  const own = !SERVICES[by.service]?.fixed && !place?.cloud && ["loopback", "lan"].includes(place?.reach);
+  return own && !(facts.billions >= ABLE) ? "auto" : "model";
+}
 
 /** How long the model's input may be here: `{ limit, ask, from }`. */
 export const limitOf = (by, facts) => SERVICES[by.service].limit(facts, config.options(by).context, config.of(by));

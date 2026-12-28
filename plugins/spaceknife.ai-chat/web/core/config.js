@@ -30,9 +30,9 @@ export const config = {
 
   key: ({ service, model }) => `${service}/${model}`,
 
-  /** The options of a model: `{ context, think, temperature, keep }`, each "" or null when unset. */
+  /** The options of a model: `{ context, think, temperature, keep, charts }`, each "" or null when unset. */
   options(by = this.by) {
-    return { context: 0, think: "", temperature: null, keep: "", ...this.settings.options[this.key(by)] };
+    return { context: 0, think: "", temperature: null, keep: "", charts: "", ...this.settings.options[this.key(by)] };
   },
 
   async setOptions(by, patch) {

@@ -2,22 +2,25 @@
 // the longest lists, and the result says how many, so the model can ask for the next page. Nothing
 // is cut in the middle of a name.
 
+import { size } from "./i18n.js";
 import { guess } from "./tokens.js";
 
 /** What only repeats another field, in every entry of a list. */
-const TWICE = new Set(["size_on_disk_text", "total_text", "free_text", "used_text"]);
+const TWICE = new Set(["size_on_disk_text", "total_text", "free_text", "used_text", "size_text", "matching_size_on_disk_text"]);
+/** Numbers of bytes that come without a text: written as sizes here. */
+const BYTES = new Set(["logical_size", "matching_logical_size", "freeable", "total_alloc", "left_size", "right_size"]);
 
-/** A result without what the model doesn't need: empty fields, and numbers given as text too. */
+/** A result without what the model doesn't need: empty fields, and numbers given as text too. Sizes
+ *  become texts: models misread long numbers of bytes, and convert them wrong. */
 export function trim(v) {
   if (Array.isArray(v)) return v.map(trim);
   if (!v || typeof v !== "object") return v;
   const out = {};
   for (const [k, x] of Object.entries(v)) {
     if (x === null || x === "" || (Array.isArray(x) && !x.length && k !== "items" && k !== "candidates")) continue;
-    // sizes as text only: models misread long numbers of bytes, and write them wrong
     if (TWICE.has(`${k}_text`) && typeof v[`${k}_text`] === "string") continue;
     if (k === "logical_size" && x === v.size_on_disk) continue;
-    out[k] = trim(x);
+    out[k] = BYTES.has(k) && typeof x === "number" ? size(x) : trim(x);
   }
   return out;
 }

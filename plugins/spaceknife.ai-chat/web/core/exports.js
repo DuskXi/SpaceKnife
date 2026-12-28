@@ -1,6 +1,7 @@
 // A conversation as a text file (the program writes .txt, .json and the like only: a Markdown file
 // can make its reader load pictures from elsewhere).
 
+import { chartText } from "./charts.js";
 import { callsOf, textOf } from "./messages.js";
 import { t } from "./i18n.js";
 
@@ -15,7 +16,12 @@ export function asText(chat, { results = false } = {}) {
       const text = textOf(m);
       for (const c of callsOf(m)) calls.set(c.id, c);
       if (text) out.push(`## ${m.by.model}  ${when(m.at)}`, "", text, "");
+      if (m.chart) out.push(chartText(m.chart), "");
     } else {
+      if (m.chart) {
+        out.push(chartText(m.chart), "");
+        continue;
+      }
       const c = calls.get(m.call);
       out.push(`[${t("查询")}] ${m.name} ${JSON.stringify(c?.args ?? {})}`);
       if (results) out.push(m.text);

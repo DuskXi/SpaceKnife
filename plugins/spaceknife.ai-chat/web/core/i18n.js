@@ -15,11 +15,10 @@ export function t(text, values) {
 export const count = (n) => Number(n).toLocaleString(english ? "en" : "zh-CN");
 /** 12.3k, 1M: tokens. */
 export const short = (n) => (n >= 999_500 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, "")}M` : n < 1000 ? String(Math.round(n)) : n < 100_000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k` : `${Math.round(n / 1000)}k`);
+/** As the program writes sizes (sk-core, fmt.rs), so that a chart says the same as the text beside it. */
 export const size = (bytes) => {
   let n = bytes;
-  for (const u of ["B", "KB", "MB", "GB"]) {
-    if (n < 1024) return `${n < 10 && u !== "B" ? n.toFixed(1) : Math.round(n)} ${u}`;
-    n /= 1024;
-  }
-  return `${n.toFixed(1)} TB`;
+  let u = 0;
+  while (n >= 1024 && u < 4) (n /= 1024), u++;
+  return `${u ? n.toFixed(n >= 100 ? 0 : 1) : Math.round(n)} ${["B", "KB", "MB", "GB", "TB"][u]}`;
 };

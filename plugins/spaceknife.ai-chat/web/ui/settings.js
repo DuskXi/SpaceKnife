@@ -316,6 +316,8 @@ export class Settings {
         ["openai", "gemini"].includes(by.service) && h("p", { class: "muted small" }, t("不是每个模型都认；不认的会自动不带。")),
       ],
       facts.temperature !== false && h("label", { class: "line" }, h("span", null, t("温度")), number(o.temperature, t("默认"), t("温度"), 0, 2, 0.1, (n) => set({ temperature: n }))),
+      h("label", { class: "line" }, h("span", null, t("画图")), h("select", { class: "field short", onchange: (e) => set({ charts: e.target.value }) }, [["", t("自动")], ["model", t("模型决定")], ["auto", t("查完就画")], ["off", t("不画")]].map(([v, name]) => h("option", { value: v, selected: o.charts === v, disabled: v === "model" && facts.tools === false }, name)))),
+      h("p", { class: "muted small" }, t("图里的数字都来自扫描，不是模型写的。自动：大模型自己决定画不画、画什么；自己电脑上的小模型和不会用工具的，由插件按查到的结果画。")),
       by.service === "ollama" && !facts.remote && h("label", { class: "line" }, h("span", null, t("答完后留在内存里")), h("select", { class: "field short", onchange: (e) => set({ keep: e.target.value }) }, [["", t("默认（5 分钟）")], ["1m", t("1 分钟")], ["30m", t("30 分钟")], ["2h", t("2 小时")], ["-1m", t("一直")]].map(([v, name]) => h("option", { value: v, selected: o.keep === v }, name)))),
     );
   }

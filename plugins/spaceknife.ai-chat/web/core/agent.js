@@ -2,6 +2,7 @@
 // until it is done. The user can stop it at any point; it stops by itself when the context is full
 // or after many steps, and then the user says whether to go on.
 
+import { CHART, chartTool, collect, hasTable, Pick, toModel } from "./charts.js";
 import { config } from "./config.js";
 import { costOf, measure, reserve, sent, toSummarise } from "./context.js";
 import { netProblem, Problem } from "./errors.js";
@@ -10,13 +11,11 @@ import { gather } from "./gather.js";
 import { answerMessage, callsOf, cutShort, markOf, newId, STAGE, textOf } from "./messages.js";
 import { SUMMARY, systemPrompt } from "./prompt.js";
 import { toolsForModel } from "./schema.js";
-import { factsOf, goesTo, limitOf, meantFor, ready, SERVICES } from "./services.js";
+import { chartsOf, factsOf, goesTo, limitOf, meantFor, ready, SERVICES, SMALL } from "./services.js";
 import { learn } from "./tokens.js";
 
 /** Steps (answers with tool calls) before the user is asked whether to go on. */
 export const ROUNDS = 24;
-/** A context shorter than this gets the short list of tools. */
-const SMALL = 12_000;
 /** The longest a service's "try again later" is waited for, seconds. */
 const PATIENCE = 30;
 
@@ -56,6 +55,8 @@ export async function run(chat, { signal, changed, confirm, mayGo = () => true }
     const facts = await factsOf(by, { signal });
     const { limit, ask } = limitOf(by, facts);
     const options = config.options(by);
+    const question = chat.messages.findLast((m) => m.role === "user");
+    const pick = new Pick(question?.text);
     let first = true;
     const leave = async () => {
       await ready(by);
@@ -68,13 +69,14 @@ export async function run(chat, { signal, changed, confirm, mayGo = () => true }
     const refused = new Set(); // the steps in which the user said no to the Delete basket
     for (let round = 0; ; round++) {
       const can = facts.tools !== false && learned.tools !== false;
-      const tools = can ? toolsForModel(await sk.tools.list(), limit < SMALL) : [];
-      const question = chat.messages.findLast((m) => m.role === "user");
+      const charts = chartsOf(by, facts, limit, await goesTo(by, facts));
+      const tools = can ? [...toolsForModel(await sk.tools.list(), limit < SMALL), ...(charts === "model" ? [chartTool] : [])] : [];
       if (!can && question && question.data === undefined) {
-        question.data = await gather(question.view, Math.floor(limit * 0.4), { signal });
+        question.data = await gather(question.view, Math.floor(limit * 0.4), { signal, seen: (name, args, said) => pick.see(name, args, said, true) });
+        if (pick.chart) question.chart = pick.chart; // (kept: the question may be answered again)
         changed(question);
       }
-      const system = systemPrompt({ tools: tools.map((t) => t.name), extra: config.settings.extra });
+      const system = systemPrompt({ tools: tools.map((t) => t.name), charts, extra: config.settings.extra });
       const messages = sent(chat, answer);
       answer.prefix = markOf(JSON.stringify([system, tools, chat.summary?.text ?? ""]));
       const cost = measure({ system, tools, messages }, learned.ratio);
@@ -103,6 +105,11 @@ export async function run(chat, { signal, changed, confirm, mayGo = () => true }
       if (answer.stop !== "tools") {
         // a call that was cut off never runs
         if (calls.length) answer.parts = answer.parts.filter((p) => p.type !== "call");
+        const chart = pick.chart ?? question?.chart;
+        if (charts === "auto" && chart && answer.stop === "end" && !hasTable(textOf(answer))) {
+          answer.chart = chart;
+          changed(answer);
+        }
         return;
       }
 
@@ -114,7 +121,7 @@ export async function run(chat, { signal, changed, confirm, mayGo = () => true }
         chat.messages.push(result);
         changed(result);
         try {
-          Object.assign(result, await use(call, { tools, asked, refused, round, room: Math.max(200, room), ratio: learned.ratio, signal, confirm, result, changed }));
+          Object.assign(result, await use(call, { tools, asked, refused, round, room: Math.max(200, room), ratio: learned.ratio, signal, confirm, result, changed, pick }));
         } finally {
           if (!result.text) Object.assign(result, cutShort(call.name, result.state));
           delete result.state;
@@ -181,7 +188,7 @@ export function stagedOf(asked, r) {
 }
 
 /** Runs one tool call: what of the result message it sets. */
-async function use(call, { tools, asked, refused, round, room, ratio, signal, confirm, result, changed }) {
+async function use(call, { tools, asked, refused, round, room, ratio, signal, confirm, result, changed, pick }) {
   const no = (error) => ({ ok: false, text: JSON.stringify({ error }) });
   if (!tools.some((t) => t.name === call.name)) return no(`There is no tool ${JSON.stringify(call.name)}. The tools: ${tools.map((t) => t.name).join(", ")}.`);
   if (call.bad) return no("The arguments are not a JSON object. Write them again.");
@@ -204,7 +211,12 @@ async function use(call, { tools, asked, refused, round, room, ratio, signal, co
     changed(result);
   }
   try {
+    if (call.name === CHART) {
+      const chart = await collect(call.args, { signal });
+      return { ok: true, text: toModel(chart), chart };
+    }
     const said = await sk.tools.call(call.name, call.args, { signal });
+    pick.see(call.name, call.args, said);
     const { text, cut } = fit(said, room, ratio);
     return { ok: true, text, ...(cut && { cut }), ...(call.name === STAGE && { staged: stagedOf([call.args.paths].flat().filter((p) => typeof p === "string"), said) }) };
   } catch (e) {

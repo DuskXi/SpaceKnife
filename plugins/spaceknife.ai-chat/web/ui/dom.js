@@ -37,17 +37,28 @@ const PATHS = {
   edit: "m10.5 3 2.5 2.5-7 7H3.5V10zM9 4.5 11.5 7",
   save: "M8 2.5v8M5 7.5l3 3 3-3M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2",
   bin: "M3 4.5h10M6.5 4.5V3h3v1.5M4.25 4.5l.6 8a1 1 0 0 0 1 1h4.3a1 1 0 0 0 1-1l.6-8",
+  chart: "M3 13V8.5M8 13V3M13 13V6",
+  down: "m4.5 6.5 3.5 3.5 3.5-3.5",
+  target: "M8 2v2.5M8 11.5V14M2 8h2.5M11.5 8H14M11.5 8a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0",
+  drive: "M2.5 9.5h11M3.8 4h8.4l1.3 5.5V12a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V9.5zM11 11.25h.01",
   thought: "M8 2a4.25 4.25 0 0 0-2.5 7.7c.5.4.75.8.75 1.3h3.5c0-.5.25-.9.75-1.3A4.25 4.25 0 0 0 8 2M6.5 13.5h3",
 };
 
-export function icon(name, size = 16) {
-  const NS = "http://www.w3.org/2000/svg";
-  const s = document.createElementNS(NS, "svg");
-  for (const [k, v] of Object.entries({ width: size, height: size, viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" })) s.setAttribute(k, v);
-  const p = document.createElementNS(NS, "path");
-  p.setAttribute("d", PATHS[name]);
-  s.append(p);
-  return s;
+/** An element of a drawing. */
+function draw(tag, props, ...kids) {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(props)) e.setAttribute(k, v);
+  e.append(...kids);
+  return e;
+}
+
+export const icon = (name, size = 16) => draw("svg", { width: size, height: size, viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, draw("path", { d: PATHS[name] }));
+
+/** A small ring, filled as far as `part` (0 to 1). */
+export function ring(part) {
+  const all = 2 * Math.PI * 6;
+  const round = (cls, more) => draw("circle", { class: cls, cx: 8, cy: 8, r: 6, ...more });
+  return draw("svg", { width: 16, height: 16, viewBox: "0 0 16 16", fill: "none", "stroke-width": 2.5, "aria-hidden": "true", class: "ring" }, round("track", {}), part > 0 ? round("part", { "stroke-dasharray": `${Math.max(1, part * all)} ${all}`, "stroke-linecap": "round", transform: "rotate(-90 8 8)" }) : "");
 }
 
 /** A button with a picture only; its name is what it does. */

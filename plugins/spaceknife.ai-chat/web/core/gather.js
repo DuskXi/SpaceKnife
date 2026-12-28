@@ -8,14 +8,21 @@ import { guess } from "./tokens.js";
 const q = (text) => JSON.stringify(text ?? "");
 const line = (i) => `- ${i.size_on_disk_text}  ${q(i.path ?? i.name)}${i.files != null && i.kind === "dir" ? `  (${i.files} files)` : ""}${i.modified ? `  changed ${String(i.modified).slice(0, 10)}` : ""}`;
 
-/** The text for the message, within `room` tokens; "" when no scan is open. */
-export async function gather(view, room, { signal } = {}) {
+/** The text for the message, within `room` tokens; "" when no scan is open. `seen(name, args, said)`:
+ *  hears every answer whole. */
+export async function gather(view, room, { signal, seen } = {}) {
   if (!view?.scan_id) return "";
   const scan_id = view.scan_id;
-  const ask = (name, args) => sk.tools.call(name, { scan_id, ...args }, { signal }).catch((e) => {
-    if (signal?.aborted) throw signal.reason;
-    return { error: e.message };
-  });
+  const ask = async (name, args) => {
+    try {
+      const said = await sk.tools.call(name, { scan_id, ...args }, { signal });
+      seen?.(name, { scan_id, ...args }, said);
+      return said;
+    } catch (e) {
+      if (signal?.aborted) throw signal.reason;
+      return { error: e.message };
+    }
+  };
   const place = view.selected || view.folder || undefined;
   const [what, inside, clean] = [
     await ask("describe", { path: place, top: 15 }),

@@ -41,6 +41,53 @@ async function startDownload(p) {
 }
 
 const CASES = {
+  async "图：点一行就定位，方向键走得动，名字里的怪字写出来"() {
+    const p = await open("claude");
+    p.host.tools.list_children = { run: () => ({ folder: { path: "C:\\data", size_on_disk: 1000 }, total: 3, items: [["alpha", 600], ["cod\u202egpj.exe", 300], ["c", 100]].map(([name, size_on_disk]) => ({ name, path: `C:\\data\\${name}`, size_on_disk })) }) };
+    fake.answer = ({ turn }) => (turn ? { text: "`alpha` 最大。" } : { calls: [{ name: "chart", args: { kind: "share", scan_id: "s1" } }] });
+    p.ask("什么最占地方");
+    await until(() => p.all(".chart .path").length === 3 && p.text(".md").includes("alpha"), "图");
+    assert.match(p.text(".chart"), /data 里各占多少1000 B.*alpha600 B60%.*u\{202e\}/s);
+    assert.deepEqual(p.all(".strip > span").map((e) => e.style.cssText.includes("flex")), [true, true, true]);
+    p.click(p.all(".chart .go")[1]);
+    p.click(p.all(".md .path")[0]); // 答案里写的是短的
+    assert.deepEqual(p.revealed.map((x) => x.path), ["C:\\data\\cod\u202egpj.exe", "C:\\data\\alpha"]);
+    const stops = p.all(".chart .path");
+    assert.deepEqual(stops.map((e) => e.getAttribute("tabindex")), ["0", "-1", "-1"]);
+    stops[0].focus();
+    stops[0].dispatchEvent(new p.window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    assert.equal(p.document.activeElement, stops[1]);
+    // 存盘再打开，图还在
+    await p.idle();
+    assert.ok(JSON.stringify([...p.host.store.values()]).includes('"kind":"share"'));
+  },
+  async "型号的菜单：换一个，下一个问题就用它；Esc 关上"() {
+    const p = await open("claude");
+    await until(() => /Claude Test 5/.test(p.text(".model")), "好看的名字");
+    p.click(p.all(".model")[0]);
+    await until(() => p.all(".menu:not([hidden]) button").length === 3, "菜单");
+    assert.deepEqual(p.all(".menu [aria-checked]").map((e) => e.getAttribute("aria-checked")), ["true", "false"]);
+    p.document.activeElement.dispatchEvent(new p.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    assert.equal(p.all(".menu:not([hidden])").length, 0);
+    p.click(p.all(".model")[0]);
+    await until(() => p.all(".menu:not([hidden])").length, "又打开");
+    p.click(p.all(".menu button")[1]);
+    await until(() => p.host.store.get("settings").models.claude === "claude-old-4", "换了");
+    p.ask("在吗");
+    await until(() => fake.chats().length, "发出去");
+    assert.equal(fake.chats()[0].body.model, "claude-old-4");
+  },
+  async "没有打开的扫描：给几个盘，点一下就去问"() {
+    const p = await open("claude", { scan: null });
+    assert.match(p.text(".empty"), /先在 SpaceKnife 里打开一次扫描/); // 没给「发起扫描」的权限：只有一句话
+    p.host.tools.list_drives = { run: () => ({ drives: [{ path: "D:\\", label: "资料", total: 100, used: 40 }, { path: "E:\\", label: "", total: 0, used: 0 }] }) };
+    p.emit("context", { language: "zh-CN", theme: "light", scan: null }); // 重画一遍
+    await until(() => p.all(".drive").length === 1, "一个盘（没有大小的不列）");
+    assert.match(p.text(".drive"), /扫描 D:\\ {2}资料40 B \/ 100 B/);
+    p.click(p.all(".drive")[0]);
+    await until(() => fake.chats().length, "发出去");
+    assert.ok(words(fake.chats()[0]).some((x) => x.text?.startsWith("扫描 D:\\，看看空间都用在哪")));
+  },
   async "没勾 Ollama 模型库的地址：说清楚，什么都不发；勾上以后自己去查大小"() {
     const p = await open("ollama");
     const library = p.host.at["ollama-library"];

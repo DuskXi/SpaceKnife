@@ -1,5 +1,6 @@
 // Paths in answers that the user can click: those the tools gave in this conversation, wherever they
-// stand in the text, and whatever looks like a whole path in backticks.
+// stand in the text, and in backticks also whatever looks like a whole path, or is the end of just one
+// of them: models write `engine\target` in a table, whatever they are told, and it reads better.
 
 const BOUNDARY = /[\s，。、；：！？）】」』》)\],;!?"'|*<>]/;
 
@@ -13,12 +14,13 @@ export class Paths {
     /** path → the scan it is in */
     this.scans = new Map();
     this.sorted = null;
+    this.ends = null;
   }
 
   add(path, scan) {
     if (typeof path !== "string" || path.length < 3 || !scan) return;
     this.scans.set(plain(path), scan);
-    this.sorted = null;
+    this.sorted = this.ends = null;
   }
 
   /** Every `path` in a tool's answer (JSON text), as of the scan it was asked about. */
@@ -40,6 +42,26 @@ export class Paths {
     };
     walk(v, scan);
   }
+
+  /** The path a text in backticks stands for: itself, or the only known one that ends with it
+   *  (`engine\target`); null when it is none, or could be several. */
+  resolve = (text) => {
+    if (looksLikePath(text)) return text;
+    if (text.length < 2 || text.length > 500 || /[\n\r*?|"]/.test(text)) return null;
+    const flat = (p) => p.replaceAll("/", "\\").replace(/^(…|\.\.\.|\.)?\\+|\\+$/g, "").toLowerCase();
+    const last = (p) => p.slice(p.lastIndexOf("\\") + 1);
+    if (!this.ends) {
+      this.ends = new Map();
+      for (const p of this.scans.keys()) {
+        const k = last(flat(p));
+        if (!this.ends.has(k)) this.ends.set(k, []);
+        this.ends.get(k).push(p);
+      }
+    }
+    const end = flat(text);
+    const fit = (this.ends.get(last(end)) ?? []).filter((p) => `\\${flat(p)}`.endsWith(`\\${end}`));
+    return fit.length === 1 ? fit[0] : null;
+  };
 
   scanOf(path) {
     return this.scans.get(plain(path)) ?? null;

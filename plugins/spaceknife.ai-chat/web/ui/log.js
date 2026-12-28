@@ -1,10 +1,12 @@
 // The conversation as it is shown: questions, answers with what was looked up in between, what went
 // wrong. Only what changed is drawn, once a frame.
 
+import { CHART } from "../core/charts.js";
 import { count, t } from "../core/i18n.js";
 import { callsOf, STAGE } from "../core/messages.js";
 import { Paths } from "../core/paths.js";
 import { SERVICES } from "../core/services.js";
+import { chartView } from "./chart.js";
 import { fill, h, icon, iconButton, pathLink, straight, visible } from "./dom.js";
 import { Markdown } from "./markdown.js";
 import { explain, whoSaid } from "./problems.js";
@@ -36,15 +38,21 @@ export class Log {
     this.busy = busy;
     this.views = new Map();
     this.paths = new Paths();
-    for (const m of chat.messages) if (m.role === "tool") this.learn(m);
-    this.links = { at: this.paths.at, open: (p) => this.on.reveal(p, this.paths.scanOf(p)) };
+    for (const m of chat.messages) this.learn(m);
+    this.links = { at: this.paths.at, resolve: this.paths.resolve, open: (p) => this.on.reveal(p, this.paths.scanOf(p)) };
     this.stuck = true;
     this.order();
   }
 
-  learn(tool) {
-    const call = this.callOf(tool);
-    if (call && tool.ok) this.paths.take(call, tool.text);
+  /** The paths in what a message brought. */
+  learn(m) {
+    for (const r of m.chart?.rows ?? []) this.paths.add(r.path, m.chart.scan);
+    const call = m.role === "tool" && m.ok && this.callOf(m);
+    if (call) this.paths.take(call, m.text);
+  }
+
+  chart(c) {
+    return chartView(c, (path, scan) => this.on.reveal(path, scan));
   }
 
   callOf(tool) {
@@ -217,8 +225,9 @@ class Answer {
     this.m = m;
     this.log = log;
     this.body = h("div", { class: "parts" });
+    this.under = h("div");
     this.foot = h("div", { class: "foot" });
-    this.element = h("article", { class: "answer", "aria-label": m.by.model || t("回答") }, this.body, this.foot);
+    this.element = h("article", { class: "answer", "aria-label": m.by.model || t("回答") }, this.body, this.under, this.foot);
     /** what stands for each part */
     this.parts = [];
   }
@@ -237,6 +246,7 @@ class Answer {
       v.update(p, going && i === m.parts.length - 1, m);
     });
     for (const x of this.parts.splice(m.parts.length)) x.element.remove();
+    if (m.chart && !this.under.firstChild) fill(this.under, this.log.chart(m.chart));
     this.element.classList.toggle("going", going);
   }
 
@@ -349,6 +359,8 @@ function describeCall(c) {
       return t("对比 {a} 和 {b}", { a: a.left_path ?? "", b: a.right_path ?? "" });
     case "stage_for_deletion":
       return t("放进删除篮");
+    case CHART:
+      return t("画图");
     case "deletion_basket":
       return t("看删除篮里有什么");
     default:
@@ -375,7 +387,7 @@ class Call {
     const { messages } = this.log.chat;
     const result = messages.slice(messages.indexOf(m) + 1).find((x) => x.role === "tool" && x.call === c.id) ?? null;
     const writing = m.stop === "" && !result;
-    const key = JSON.stringify([c.name, writing ? 0 : c.args, writing, result?.state, result?.text.length, result?.staged, m.stop]);
+    const key = JSON.stringify([c.name, writing ? 0 : c.args, writing, result?.state, result?.text.length, result?.staged, !!result?.chart, m.stop]);
     if (key === this.key) return;
     this.key = key;
     this.call = c;
@@ -384,9 +396,9 @@ class Call {
     this.head.title = this.head.textContent;
     const state = result?.state ?? (result ? (result.ok ? "ok" : "failed") : writing ? "running" : "none");
     this.box.dataset.state = state;
-    fill(this.icon, icon(c.name === STAGE ? "basket" : "search", 14));
+    fill(this.icon, icon({ [STAGE]: "basket", [CHART]: "chart" }[c.name] ?? "search", 14));
     this.state.textContent = { running: "…", asking: t("等你决定"), failed: result?.declined ? t("你没让") : t("没成"), none: t("没有做") }[state] ?? (result?.cut ? t("只取了一部分") : "");
-    fill(this.card, state === "asking" ? this.ask() : c.name === STAGE && result && !result.state ? this.staged() : null);
+    fill(this.card, state === "asking" ? this.ask() : result?.chart ? this.log.chart(result.chart) : c.name === STAGE && result && !result.state ? this.staged() : null);
     this.shown = false;
     this.open();
   }

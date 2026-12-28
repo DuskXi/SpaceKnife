@@ -29,7 +29,9 @@ const { visible } = await import(`file://${join(PLUGIN, "web/ui/dom.js").replace
 const { config } = await core("config.js");
 const { chats } = await core("chats.js");
 const { run, summarise, ROUNDS } = await core("agent.js");
-const { forget, list, listed, SERVICES } = await core("services.js");
+const { chartsOf: charts_of, forget, list, listed, SERVICES } = await core("services.js");
+const charts = await core("charts.js");
+const { asText } = await core("exports.js");
 const { en } = await core("en.js");
 
 const all = async (gen) => {
@@ -577,6 +579,112 @@ for (const service of ["claude", "gemini"]) {
     assert.equal(fake.chats().length, 1);
   });
 }
+
+// ------------------------------------------------------------------ 图表
+
+const FOLDER = { path: "C:\\data", kind: "dir", size_on_disk: 1000, files: 9 };
+const kids = (...list) => list.map(([name, size_on_disk]) => ({ name, path: `C:\\data\\${name}`, kind: "dir", size_on_disk, size_on_disk_text: `${size_on_disk} B` }));
+const DRAWN = {
+  list_children: { run: (a) => (a.scan_id === "s0" ? { folder: { ...FOLDER, size_on_disk: 900 }, total: 3, items: kids(["a", 300], ["b", 300], ["old", 300]) } : { folder: FOLDER, total: 5, items: kids(["a", 600], ["b", 300], ["c", 50]) }) },
+  describe: { run: () => ({ ...FOLDER, item_count: 5, largest_items: kids(["a", 600], ["b", 300]), largest_files: kids(["a\\x.iso", 500], ["b\\y.iso", 100]), by_class: [{ class: "video", size_on_disk: 700 }, { class: "mine", size_on_disk: 300 }] }) },
+  cleanup_candidates: { run: () => ({ under: "C:\\data", count: 4, size_on_disk: 500, candidates: kids(["a\\cache", 300], ["b\\tmp", 100]).map((x) => ({ ...x, what: "Cache" })) }) },
+  find: { run: (a) => ({ under: "C:\\data", query: a.query, matching_files: 7, matching_size_on_disk: { "m>30d": 800, "m>180d": 500, "m>365d": 500, "m>730d": 100, "m>1825d": 0 }[a.query] ?? 400, results: kids(["a\\x.iso", 300], ["b\\y.iso", 100]) }) },
+};
+
+test("图里的数字都由插件自己问程序，模型写的不算", async () => {
+  await use("claude", MODELS.claude);
+  Object.assign(host.tools, DRAWN);
+  // 模型连数字一起编，插件不看
+  fake.answer = ({ turn }) => (turn ? { text: "`a` 占了一多半。" } : { calls: [{ name: "chart", args: { kind: "share", scan_id: "s1", path: "C:\\data", rows: [{ name: "编的", bytes: 1e12 }], total: 1e12 } }] });
+  const chat = talk("空间都用在哪");
+  const last = await go(chat);
+  assert.equal(textOf(last), "`a` 占了一多半。");
+  const { chart, text } = chat.messages[2];
+  assert.deepEqual([chart.kind, chart.total, chart.rows.map((r) => [r.name, r.path, r.bytes]), chart.rest], ["share", 1000, [["a", "C:\\data\\a", 600], ["b", "C:\\data\\b", 300], ["c", "C:\\data\\c", 50]], { bytes: 50, count: 2 }]);
+  assert.deepEqual(JSON.parse(text).rows[0], ["C:\\data\\a", "600 B", "60%"]);
+  assert.ok(!JSON.stringify(chat.messages.slice(2)).includes("编的"));
+  assert.equal(last.chart, undefined); // 由它自己决定，不另外画
+  assert.ok(fake.chats()[0].body.tools.some((x) => x.name === "chart"));
+  // 存成文本时是一张表
+  assert.match(asText({ ...chat, title: "", created: 0 }), /\[data 里各占多少\] 1000 B\n\s+600 B\s+60%\s+C:\\data\\a\n[^]*其余 2 项/);
+});
+
+test("每一种图", async () => {
+  Object.assign(host.tools, DRAWN);
+  const draw = (args) => charts.collect({ scan_id: "s1", path: "C:\\data", ...args });
+  const rows = (c) => charts.linesOf(c).map((l) => [l.name, l.value, l.share]);
+  assert.deepEqual(rows(await draw({ kind: "ranking", of: "files" })), [["a\\x.iso", "500 B", "50%"], ["b\\y.iso", "100 B", "10%"], ["其余 7 项", "400 B", "40%"]]);
+  assert.deepEqual(rows(await draw({ kind: "ranking", of: "cleanup" })), [["a\\cache", "300 B", "60%"], ["b\\tmp", "100 B", "20%"], ["其余 2 项", "100 B", "20%"]]);
+  assert.deepEqual(rows(await draw({ kind: "types" })), [["视频", "700 B", "70%"], ["mine", "300 B", "30%"]]); // 用户自己的类别没有译名
+  assert.deepEqual((await draw({ kind: "age" })).rows.map((r) => r.bytes), [200, 300, 0, 400, 100, 0]);
+  const c = await draw({ kind: "changes", older_scan_id: "s0" });
+  assert.deepEqual(rows(c), [["a", "+300 B", ""], ["old", "−300 B", ""], ["c", "+50 B", ""]]);
+  assert.equal(charts.totalOf(c), "+100 B  (900 B → 1000 B)");
+  await assert.rejects(draw({ kind: "changes" }), /older_scan_id/);
+  await assert.rejects(draw({ kind: "pie" }), /use share/);
+  host.tools.list_children = { run: () => ({ folder: FOLDER, total: 1, items: kids(["a", 1000]) }) };
+  await assert.rejects(draw({ kind: "share" }), /say it in words/);
+});
+
+test("小模型不管画图：查到什么就画什么，自己写了表格就不再画", async () => {
+  await use("ollama");
+  Object.assign(host.tools, DRAWN);
+  const step = (name, args = {}) => ({ calls: [{ name, args: { scan_id: "s1", ...args } }] });
+  fake.answer = ({ turn }) => [step("cleanup_candidates"), step("list_children"), { text: "先清 `a`。" }][turn];
+  let last = await go(talk("哪些能清"));
+  assert.deepEqual([last.chart.of, last.chart.rows[0].bytes], ["cleanup", 300]); // 后来看了别的，图还是画问的那个
+  const { body } = fake.chats().at(-1);
+  assert.ok(!body.tools.some((x) => x.function.name === "chart"));
+  assert.match(body.messages[0].content, /draws a chart of what was looked up/);
+  fake.answer = ({ turn }) => [step("list_children"), { text: "| 名字 | 大小 |\n|---|---|\n| a | 600 B |\n| b | 300 B |" }][turn];
+  last = await go(talk("什么最占地方"));
+  assert.equal(last.chart, undefined);
+  // 用户说了算
+  await config.setOptions(config.by, { charts: "off" });
+  fake.answer = ({ turn }) => [step("list_children"), { text: "好" }][turn];
+  assert.equal((await go(talk())).chart, undefined);
+  await config.setOptions(config.by, { charts: "model" });
+  await go(talk());
+  assert.ok(fake.chats().at(-1).body.tools.some((x) => x.function.name === "chart"));
+});
+
+test("不会用工具的模型也有图：插件先查好的，问清理就画清理的；重新回答时还在", async () => {
+  await use("ollama", "fake:plain");
+  Object.assign(host.tools, DRAWN);
+  const chat = talk("什么最占地方");
+  assert.equal((await go(chat)).chart.kind, "share");
+  chat.messages.splice(1);
+  assert.equal((await go(chat)).chart.kind, "share");
+  assert.equal((await go(talk("有哪些缓存可以清理"))).chart.of, "cleanup");
+});
+
+test("谁来画：在线的和自己机器上的大模型自己定，小的由插件画", () => {
+  const at = (reach, cloud = false) => ({ reach, cloud });
+  const who = (service, facts, limit, place) => charts_of({ service, model: "m" }, { tools: true, ...facts }, limit, place);
+  assert.equal(who("claude", {}, 1e6, at("public")), "model");
+  assert.equal(who("openai", {}, 128e3, at("public")), "model");
+  assert.equal(who("openai", {}, 32768, at("loopback")), "auto");
+  assert.equal(who("ollama", { billions: 8.2 }, 32768, at("loopback")), "auto");
+  assert.equal(who("ollama", { billions: 30.5 }, 32768, at("lan")), "model");
+  assert.equal(who("ollama", { billions: null }, 128e3, at("loopback", true)), "model");
+  assert.equal(who("ollama", { billions: 30.5 }, 8192, at("loopback")), "auto");
+  assert.equal(who("claude", { tools: false }, 1e6, at("public")), "auto");
+});
+
+test("短的路径也点得了：只有一个对得上时才算", () => {
+  const p = new Paths();
+  for (const x of ["C:\\Users\\lenny\\Projects\\engine\\target", "C:\\Users\\lenny\\Projects\\web\\target", "C:\\Users\\lenny\\Downloads", "~\\AppData\\Local\\npm-cache"]) p.add(x, "s1");
+  assert.equal(p.resolve("engine\\target"), "C:\\Users\\lenny\\Projects\\engine\\target");
+  assert.equal(p.resolve("projects/engine/target/"), "C:\\Users\\lenny\\Projects\\engine\\target");
+  assert.equal(p.resolve("target"), null); // 有两个
+  assert.equal(p.resolve("Downloads"), "C:\\Users\\lenny\\Downloads");
+  assert.equal(p.resolve("…\\npm-cache"), "~\\AppData\\Local\\npm-cache");
+  for (const x of ["gine\\target", "cargo clean", "npm", "", "*.iso"]) assert.equal(p.resolve(x), null, x);
+});
+
+test("交给模型的大小都带单位，不给字节数", () => {
+  assert.deepEqual(JSON.parse(fit({ basket: { freeable: 5667962880, items: [{ path: "a", size_on_disk: 1, size_on_disk_text: "1 B" }] }, logical_size: 2048, count: 3 }, 1000).text), { basket: { freeable: "5.3 GB", items: [{ path: "a", size_on_disk_text: "1 B" }] }, logical_size: "2.0 KB", count: 3 });
+});
 
 test("程序说缺了什么：地址在，缺的就是密钥；地址不在，说地址", async () => {
   const send = host.sk.net.fetch;

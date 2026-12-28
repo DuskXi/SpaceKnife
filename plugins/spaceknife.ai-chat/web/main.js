@@ -9,11 +9,11 @@ import { chats, titleOf } from "./core/chats.js";
 import { config } from "./core/config.js";
 import { netProblem } from "./core/errors.js";
 import { asJson, asText } from "./core/exports.js";
-import { setLanguage, t } from "./core/i18n.js";
+import { setLanguage, short, size, t } from "./core/i18n.js";
 import { userMessage } from "./core/messages.js";
-import { factsOf, forget, goesTo, limitOf, newTo, SERVICES } from "./core/services.js";
+import { factsOf, forget, goesTo, limitOf, list, listed, newTo, SERVICES } from "./core/services.js";
 import { Composer } from "./ui/composer.js";
-import { fill, h, iconButton, visible } from "./ui/dom.js";
+import { fill, h, icon, iconButton, visible } from "./ui/dom.js";
 import { History } from "./ui/history.js";
 import { Log } from "./ui/log.js";
 import { explain, placeName } from "./ui/problems.js";
@@ -43,7 +43,7 @@ const said = h("div", { class: "sr-only", role: "status" });
 // ------------------------------------------------------------------ the pages
 
 const log = new Log({ reveal, again, edit, act, suggest });
-const composer = new Composer({ send, stop: () => going.get(chat.id)?.stop.abort(), model: () => open("settings"), summarise: () => void shorten(), placed: () => !chat.messages.length && log.order() });
+const composer = new Composer({ send, stop: () => going.get(chat.id)?.stop.abort(), models, summarise: () => void shorten(), placed: () => !chat.messages.length && log.order() });
 const history = new History({
   current: () => chat.id,
   going: (id) => going.has(id),
@@ -63,14 +63,16 @@ const history = new History({
   },
   save: (id, kind) => void save(id, kind),
 });
+/** Something about where questions go was chosen. */
+function changed() {
+  forget();
+  void whither();
+  state();
+  // what an empty conversation offers depends on whether there is a model
+  if (!chat.messages.length) log.order();
+}
 const settings = new Settings({
-  changed: () => {
-    forget();
-    void whither();
-    state();
-    // what an empty conversation offers depends on whether there is a model
-    if (!chat.messages.length) log.order();
-  },
+  changed,
   pulling: () => state(),
   cleared: async () => {
     await finish([...going.keys(), ...saving.keys(), ...chats.list.map((e) => e.id), chat.id]);
@@ -111,6 +113,28 @@ function open(what) {
   } else main.scrollTop = 0;
 }
 
+/** How many models the button at the input offers; the rest are in the settings. */
+const OFFERED = 8;
+
+/** What the button at the input offers: the service's models, or the settings when there is nothing to
+ *  choose from yet. */
+async function models() {
+  const { by } = config;
+  const all = SERVICES[by.service] && (listed[by.service] ?? (await list(by.service, { signal: AbortSignal.timeout(8000) }).catch(() => null)));
+  const fit = all?.filter((m) => m.chat !== false) ?? [];
+  if (!by.model || !fit.length) return void open("settings");
+  const own = fit.find((m) => m.id === by.model) ?? { id: by.model, name: by.model };
+  const some = [own, ...fit.filter((m) => m !== own)].slice(0, OFFERED);
+  // (in the service's order: which one is chosen shows a tick)
+  some.sort((a, b) => fit.indexOf(a) - fit.indexOf(b));
+  const pick = async (id) => {
+    await config.set({ models: { ...config.settings.models, [by.service]: id } });
+    changed();
+    composer.focus();
+  };
+  return [...some.map((m) => ({ name: m.name ?? m.id, note: m.remote && by.service === "ollama" ? t("云端") : m.context ? short(m.context) : null, on: m === own, run: () => m !== own && void pick(m.id) })), null, { name: t("模型和设置…"), run: () => open("settings") }];
+}
+
 /** What the lower part says: the model, how full it is, whether an answer is coming, and what the
  *  user should know before they ask. */
 function state() {
@@ -128,7 +152,7 @@ function state() {
     notices.push({ text: t("这个对话前面的内容，连同查到的文件名和路径，也会发给 {name}。", { name: placeName(config.by, place) }), actions: [[t("开新对话"), () => (fresh(), composer.focus())]] });
   }
   if (settings.pulling) notices.push({ text: t("在下载 {name}", { name: settings.pulling }), actions: [[t("去看"), () => open("settings")]] });
-  composer.state({ busy, model: service ? model : "", used: chat.used, notices });
+  composer.state({ busy, model: service ? (listed[service]?.find((m) => m.id === model)?.name ?? model) : "", used: chat.used, notices });
 }
 
 /** Finds out where questions go now, for `state`. */
@@ -419,7 +443,36 @@ function suggest() {
     const text = QUESTIONS[id](view);
     return text && h("button", { type: "button", class: "suggestion", onclick: () => send(text, view, titleFor(id, view)) }, text, id === "what" && h("bdi", { class: "muted small mono" }, visible(nameOf(view.selected))));
   };
-  return h("div", { class: "empty" }, h("h2", null, t("问问你的磁盘")), context.scan ? h("div", { class: "suggestions" }, ["what", "overview", "cleanup", "old"].map(ask)) : h("p", { class: "muted" }, t("先在 SpaceKnife 里打开一次扫描，或者让它扫描一个文件夹。")));
+  return h("div", { class: "empty" }, h("h2", null, t("问问你的磁盘")), context.scan ? h("div", { class: "suggestions" }, ["what", "overview", "cleanup", "old"].map(ask)) : drives());
+}
+
+/** Nothing is open: the drives to scan, one click each. */
+function drives() {
+  const box = h("div", { class: "suggestions" }, h("p", { class: "muted" }, t("先在 SpaceKnife 里打开一次扫描，或者让它扫描一个文件夹。")));
+  // a model that can't call tools can't scan either
+  if (config.of(config.by).tools === false) return box;
+  void sk.tools.call("list_drives", {}).then(
+    ({ drives: all }) => {
+      const real = all.filter((d) => d.total > 0).slice(0, 6);
+      if (!real.length) return;
+      fill(
+        box,
+        h("p", { class: "muted" }, t("还没有打开的扫描。扫一个盘，再问它：")),
+        real.map((d) =>
+          h(
+            "button",
+            { type: "button", class: "suggestion drive", onclick: () => send(t("扫描 {path}，看看空间都用在哪。", { path: d.path }), null) },
+            icon("drive"),
+            h("span", null, `${t("扫描 {path}", { path: d.path })}${d.label ? `  ${visible(d.label)}` : ""}`),
+            h("span", { class: "muted small" }, `${size(d.used)} / ${size(d.total)}`),
+            h("span", { class: "bar" }, h("span", { style: `width:${Math.round((100 * d.used) / d.total)}%` })),
+          ),
+        ),
+      );
+    },
+    () => undefined, // not allowed to: the line stays
+  );
+  return box;
 }
 
 // ------------------------------------------------------------------ what the program says
@@ -466,7 +519,10 @@ document.addEventListener("keydown", (e) => {
 
 const before = await sk.store.get("open").catch(() => null);
 if (before && chats.list.some((c) => c.id === before)) await show(before);
-else log.show(chat, () => going.has(chat.id));
+else {
+  composer.where(context.scan); // what an empty conversation offers is about it
+  log.show(chat, () => going.has(chat.id));
+}
 composer.where(context.scan);
 open("chat");
 window.early.stop();

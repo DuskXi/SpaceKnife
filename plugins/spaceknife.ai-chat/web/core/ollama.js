@@ -45,7 +45,14 @@ export async function details(endpoint, model, { signal } = {}) {
     thinkDefault: v.thinking?.default ?? null,
     kvPerToken: kvPerToken(of),
     remote: !!v.remote_host || !!v.remote_model,
+    billions: billions(v.details?.parameter_size),
   };
+}
+
+/** `8.2B` → 8.2, `137M` → 0.137; null when it isn't said. */
+function billions(text) {
+  const [, n, unit] = /^([\d.]+)\s*([KMBT])$/i.exec(text ?? "") ?? [];
+  return n ? Number(n) * { K: 1e-6, M: 1e-3, B: 1, T: 1e3 }[unit.toUpperCase()] : null;
 }
 
 /** Memory one token of context takes, from the model's shape (keys and values of 2 bytes a number,

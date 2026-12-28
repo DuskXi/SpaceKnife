@@ -9,6 +9,17 @@
   --border: var(--sk-border, #CDD0D7);
   --accent: var(--sk-accent, #424AC6);
   --on-accent: var(--sk-on-accent, #FFFFFF);
+  /* the classes of files, as in the program's map (design/tokens) */
+  --class-video: #E07A1F;
+  --class-image: #2F8FDB;
+  --class-audio: #9B4586;
+  --class-archive: #D8B837;
+  --class-exec: #1FAE8A;
+  --class-doc: #505DC6;
+  --class-game: #BE1022;
+  --class-code: #95ABD7;
+  --class-data: #4CD39F;
+  --class-other: #C7D1E5;
   --danger: var(--sk-danger, #A9212C);
   --warning: var(--sk-warning, #845D00);
   --success: var(--sk-success, #006D3D);
@@ -25,6 +36,10 @@
   --border: var(--sk-border, #2A2E37);
   --accent: var(--sk-accent, #8B9CFF);
   --on-accent: var(--sk-on-accent, #0B0C10);
+  --class-archive: #E5C547;
+  --class-code: #B7CBF3;
+  --class-data: #7BE8B9;
+  --class-other: #4A5162;
   --danger: var(--sk-danger, #FF6B6B);
   --warning: var(--sk-warning, #F5C542);
   --success: var(--sk-success, #3FCB80);
@@ -33,6 +48,7 @@
   --soft: color-mix(in srgb, var(--text) 82%, var(--bg));
   --off: color-mix(in srgb, var(--text) 40%, var(--bg));
   --line: color-mix(in srgb, var(--border) 65%, var(--bg));
+  --rest: color-mix(in srgb, var(--text) 16%, var(--surface));
   --sunken: color-mix(in srgb, var(--text) 6%, var(--bg));
   --hover: color-mix(in srgb, var(--text) 8%, var(--bg));
   --active: color-mix(in srgb, var(--text) 13%, var(--bg));

@@ -1,10 +1,11 @@
 // The one form a conversation has here, whatever service it is with; each service's adapter
 // (openai.js, ollama.js) turns it into its own and its answers back into this.
 //
-//   { id, role: "user", at, text, view?, data? }
+//   { id, role: "user", at, text, view?, data?, chart? }
 //       view: where the user was in SpaceKnife when they asked (scan_id, folder, selected, filter)
-//       data: what the program collected first, for a model without tools (gather.js)
-//   { id, role: "assistant", at, by: { service, model }, to, prefix, parts, stop, usage?, error? }
+//       data: what the program collected first, for a model without tools (gather.js); chart: drawn
+//             from that, for the answers to it
+//   { id, role: "assistant", at, by: { service, model }, to, prefix, parts, stop, usage?, error?, chart? }
 //       to: where the request went (services.js, goesTo)
 //       prefix: a mark of what stood before the messages then: system prompt, tools, summary
 //       parts: { type: "thinking", text, keep? } | { type: "text", text, keep? }
@@ -14,9 +15,11 @@
 //             to the same service and model only
 //       stop: "" while it comes; "end", "tools", "length", "refused", "stopped" (by the user),
 //             "cut" (the stream broke off), "error" (then `error`: { kind, detail … })
-//   { id, role: "tool", at, call, name, ok, text, cut?, staged? }
+//       chart: one the plugin drew from what was looked up (charts.js)
+//   { id, role: "tool", at, call, name, ok, text, cut?, staged?, chart? }
 //       text: exactly what the model gets; cut: entries left out of it (fit.js)
 //       staged: what the program said about the Delete basket, whole (agent.js, stagedOf)
+//       chart: what the model had drawn (charts.js)
 
 let count = 0;
 export const newId = () => `${Date.now().toString(36)}${(count++ % 1296).toString(36).padStart(2, "0")}${Math.floor(Math.random() * 46656).toString(36).padStart(3, "0")}`;
