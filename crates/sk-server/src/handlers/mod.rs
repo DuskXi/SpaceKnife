@@ -2,6 +2,7 @@
 
 pub mod classes;
 pub mod compare;
+pub mod composition;
 pub mod export;
 pub mod filter;
 pub mod machine;
@@ -27,6 +28,7 @@ pub fn install(r: &mut Router, t: &mut TopicRegistry) {
     settings::install(r, t);
     palette::install(r, t);
     compare::install(r, t);
+    composition::install(r, t);
     classes::install(r, t);
     ops::install(r, t);
     export::install(r, t);

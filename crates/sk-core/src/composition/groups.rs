@@ -1,0 +1,730 @@
+//! A folder's space sorted by what it is for: a large folder is taken apart, and what serves the
+//! same purpose in different places is put together.
+//!
+//! What an insight rule knows by its place comes first ([`crate::insights`]), then what a folder
+//! looks like, and files that lie in no such folder go by their own kind. Every byte is in exactly
+//! one group.
+
+use sk_store::{NodeId, Nodes, StoreError};
+
+use super::look::{Kind, Look, NEARLY_ALL, Sure, Why, looks};
+use super::material::{MATERIALS, Material, fixed};
+use super::profile::{Below, Profiles, Tally};
+use crate::i18n::t;
+use crate::insights::{self, InsightKind};
+
+fixed! {
+    /// What space is used for.
+    Purpose {
+        Models = "models_and_training",
+        Data = "datasets",
+        Photos = "photos_and_pictures",
+        Astronomy = "astronomy",
+        Video = "video",
+        Audio = "audio",
+        Design = "design_and_3d",
+        Code = "code",
+        Build = "build_and_packages",
+        Games = "games",
+        Virtual = "virtual_machines",
+        Software = "software",
+        Archives = "archives_and_installers",
+        Backups = "backups",
+        Databases = "databases",
+        Documents = "documents",
+        Chat = "chat",
+        Cache = "caches",
+        Logs = "logs_and_temporary",
+        System = "system",
+        Other = "other",
+    }
+}
+
+const PURPOSES: usize = Purpose::ALL.len();
+
+impl Purpose {
+    pub fn label(self) -> &'static str {
+        match self {
+            Purpose::Models => t("模型和训练"),
+            Purpose::Data => t("数据集"),
+            Purpose::Photos => t("照片和图片"),
+            Purpose::Astronomy => t("天文图像"),
+            Purpose::Video => t("视频"),
+            Purpose::Audio => t("音频"),
+            Purpose::Design => t("设计和三维"),
+            Purpose::Code => t("代码和项目"),
+            Purpose::Build => t("编译产物和依赖包"),
+            Purpose::Games => t("游戏"),
+            Purpose::Virtual => t("虚拟机"),
+            Purpose::Software => t("软件和应用数据"),
+            Purpose::Archives => t("压缩包、镜像和安装包"),
+            Purpose::Backups => t("备份"),
+            Purpose::Databases => t("数据库"),
+            Purpose::Documents => t("文档"),
+            Purpose::Chat => t("聊天数据"),
+            Purpose::Cache => t("缓存"),
+            Purpose::Logs => t("日志和名字像临时文件的"),
+            Purpose::System => t("系统文件"),
+            Purpose::Other => t("说不准用途的"),
+        }
+    }
+
+    pub fn of(m: Material) -> Purpose {
+        match m {
+            Material::Weights | Material::Checkpoint | Material::TrainLog => Purpose::Models,
+            Material::Dataset
+            | Material::Science
+            | Material::Map
+            | Material::Medical
+            | Material::Genome => Purpose::Data,
+            Material::Astro => Purpose::Astronomy,
+            Material::RawPhoto | Material::Picture => Purpose::Photos,
+            Material::Video | Material::VideoProject => Purpose::Video,
+            Material::Audio | Material::AudioProject => Purpose::Audio,
+            Material::Design | Material::Model3d => Purpose::Design,
+            Material::Source | Material::History => Purpose::Code,
+            Material::Build | Material::Package => Purpose::Build,
+            Material::Program | Material::Font => Purpose::Software,
+            Material::GameAsset | Material::Rom => Purpose::Games,
+            Material::VmDisk => Purpose::Virtual,
+            Material::Installer | Material::DiskImage | Material::Archive => Purpose::Archives,
+            Material::Backup => Purpose::Backups,
+            Material::Database => Purpose::Databases,
+            Material::Document | Material::Ebook | Material::Mail => Purpose::Documents,
+            Material::Log | Material::Dump | Material::Temp => Purpose::Logs,
+            Material::Text | Material::Unknown | Material::NoExtension => Purpose::Other,
+        }
+    }
+
+    fn of_kind(k: Kind) -> Purpose {
+        match k {
+            Kind::TrainingProject | Kind::Checkpoints | Kind::Models => Purpose::Models,
+            Kind::Dataset | Kind::Science | Kind::Maps | Kind::Medical | Kind::Genome => {
+                Purpose::Data
+            }
+            Kind::Photos | Kind::Pictures => Purpose::Photos,
+            Kind::Astronomy => Purpose::Astronomy,
+            Kind::Videos | Kind::VideoProject => Purpose::Video,
+            Kind::Audio | Kind::AudioProject => Purpose::Audio,
+            Kind::Design | Kind::Models3d => Purpose::Design,
+            Kind::SourceProject | Kind::SourceFiles | Kind::History => Purpose::Code,
+            Kind::BuildOutput | Kind::PythonEnv | Kind::Packages => Purpose::Build,
+            Kind::Game | Kind::GameFiles | Kind::Roms => Purpose::Games,
+            Kind::Software | Kind::Fonts => Purpose::Software,
+            Kind::Installers | Kind::DiskImages | Kind::Archives => Purpose::Archives,
+            Kind::VirtualMachine | Kind::VirtualDisks => Purpose::Virtual,
+            Kind::Backups => Purpose::Backups,
+            Kind::Databases => Purpose::Databases,
+            Kind::Logs | Kind::Temporary => Purpose::Logs,
+            Kind::Documents | Kind::Ebooks | Kind::Mail => Purpose::Documents,
+            Kind::TextFiles
+            | Kind::Home
+            | Kind::Mixed
+            | Kind::Unrecognised
+            | Kind::Linked
+            | Kind::Empty => Purpose::Other,
+        }
+    }
+
+    fn of_rule(rule: &str, kind: InsightKind) -> Purpose {
+        // what these hold says more than whose it is
+        match rule {
+            "ollama-models" | "lmstudio-models" | "huggingface-cache" | "torch-cache" => {
+                return Purpose::Models;
+            }
+            "git-repo" | "git-objects" => return Purpose::Code,
+            "photos-library" => return Purpose::Photos,
+            "ios-backups" => return Purpose::Backups,
+            "outlook-ost" => return Purpose::Documents,
+            _ => {}
+        }
+        match kind {
+            InsightKind::App => Purpose::Software,
+            InsightKind::Cache => Purpose::Cache,
+            InsightKind::Build => Purpose::Build,
+            InsightKind::Vm => Purpose::Virtual,
+            InsightKind::Chat => Purpose::Chat,
+            InsightKind::Game => Purpose::Games,
+            InsightKind::System => Purpose::System,
+        }
+    }
+}
+
+/// Rules that go by a name many things have (`out`, `build`): what is in the folder outweighs them.
+const BY_COMMON_NAME: &[&str] = &["build-output"];
+
+/// What put a folder in its group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum By {
+    /// an insight rule: its place or name
+    Rule,
+    /// it lies where programs or the system keep their things
+    Place,
+    /// what it looks like
+    Look,
+    /// the kind of the files themselves
+    Files,
+}
+
+impl By {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            By::Rule => "rule",
+            By::Place => "place",
+            By::Look => "contents",
+            By::Files => "files",
+        }
+    }
+}
+
+/// A folder in a group.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Place {
+    pub node: NodeId,
+    pub by: By,
+    /// what it looks like
+    pub kind: Option<Kind>,
+    pub sure: Option<Sure>,
+    /// only some of what is in it: the rest is in other groups
+    pub partly: bool,
+    /// allocated bytes
+    pub bytes: i64,
+    /// what the shares go by: `bytes`, or the sizes where hardly anything is on this disk
+    pub weight: i64,
+    pub files: u32,
+}
+
+/// What serves one purpose.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Group {
+    pub purpose: Purpose,
+    pub bytes: i64,
+    pub weight: i64,
+    pub files: u32,
+    /// the largest first
+    pub places: Vec<Place>,
+    /// how many places aren't named, and how much is in them
+    pub more: u32,
+    pub more_bytes: i64,
+}
+
+/// A folder sorted by what its space is for, the largest group first.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Groups {
+    pub bytes: i64,
+    pub weight: i64,
+    pub files: u32,
+    pub list: Vec<Group>,
+}
+
+/// Folders looked at one by one, at most; what is in smaller ones counts with the folder they lie
+/// in.
+const FOLDERS: usize = 4096;
+/// The smallest part of the whole that a folder or a place in a group takes (1/n).
+const LEAST: i64 = 2000;
+
+/// The part of a project a folder in it takes to be a group's own: one a rule names, and any other.
+const CARVE_NAMED: f64 = 0.05;
+const CARVE: f64 = 0.2;
+
+struct Sorting<'a> {
+    nodes: &'a Nodes,
+    profiles: &'a Profiles,
+    looks: &'a [Look],
+    /// by sizes, not by the space on disk ([`Tally::logical`] of the whole)
+    logical: bool,
+    below: Vec<Vec<usize>>,
+    out: Vec<Vec<Place>>,
+}
+
+/// Counts taken out of a folder's.
+#[derive(Clone)]
+struct Rest {
+    /// what the shares go by, for the whole that is sorted
+    weight: [i64; MATERIALS],
+    bytes: [i64; MATERIALS],
+    files: [u32; MATERIALS],
+}
+
+impl Rest {
+    fn of(t: &Tally, logical: bool) -> Rest {
+        Rest {
+            weight: if logical { t.sizes } else { t.bytes },
+            bytes: t.bytes,
+            files: t.files,
+        }
+    }
+    fn without(&mut self, t: &Tally, logical: bool) {
+        let weight = if logical { &t.sizes } else { &t.bytes };
+        for (i, w) in weight.iter().enumerate() {
+            self.weight[i] -= w;
+            self.bytes[i] -= t.bytes[i];
+            self.files[i] -= t.files[i];
+        }
+    }
+    fn sum(&self) -> (i64, i64, u32) {
+        (
+            self.weight.iter().sum(),
+            self.bytes.iter().sum(),
+            self.files.iter().sum(),
+        )
+    }
+}
+
+/// Where programs and the system keep their things: what lies there is theirs, whatever it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Area {
+    /// the user's own
+    User,
+    System,
+    Programs,
+    /// the settings and data of programs in a home folder
+    AppData,
+}
+
+impl Area {
+    /// The area of `node`, which lies in a folder of area `above`.
+    fn of(nodes: &Nodes, node: NodeId, above: Area) -> Area {
+        const SYSTEM: &[&str] = &[
+            "windows",
+            "system volume information",
+            "system",
+            "private",
+            "bin",
+            "sbin",
+            "lib",
+            "lib32",
+            "lib64",
+            "boot",
+            "etc",
+            "var",
+            "run",
+            "dev",
+            "proc",
+            "sys",
+        ];
+        const PROGRAMS: &[&str] = &[
+            "program files",
+            "program files (x86)",
+            "programdata",
+            "applications",
+            "library",
+            "usr",
+            "opt",
+            "snap",
+        ];
+        const APPDATA: &[&str] = &["appdata", "library", ".local", ".config"];
+        if above != Area::User || node == 0 {
+            return above;
+        }
+        let up = nodes.parent(node);
+        if up <= 0 {
+            return above;
+        }
+        let up = up as NodeId;
+        let name = nodes.name_bytes(node);
+        let is = |of: &[&str]| of.iter().any(|n| name.eq_ignore_ascii_case(n.as_bytes()));
+        if nodes.parent(up) == 0 {
+            // right in a drive
+            let root = nodes.name_bytes(up);
+            let drive = root == b"/" || root.len() <= 3 && root.get(1) == Some(&b':');
+            return if !drive {
+                above
+            } else if is(SYSTEM) || name.starts_with(b"$NTFS") {
+                Area::System
+            } else if is(PROGRAMS) {
+                Area::Programs
+            } else {
+                above
+            };
+        }
+        let homes = nodes.parent(up);
+        let home = homes > 0 && {
+            let n = nodes.name_bytes(homes as NodeId);
+            n.eq_ignore_ascii_case(b"users") || n.eq_ignore_ascii_case(b"home")
+        };
+        if home && is(APPDATA) {
+            Area::AppData
+        } else {
+            above
+        }
+    }
+}
+
+impl Sorting<'_> {
+    /// What a rule says of this very folder (not of one it lies in).
+    fn rule(&self, i: usize) -> Option<Purpose> {
+        let node = self.profiles.list[i].node;
+        if i == 0 || node == 0 {
+            return None;
+        }
+        // an extension pack's word isn't SpaceKnife's
+        let r = insights::match_node(self.nodes, node, None)
+            .filter(|r| !r.inside && r.pack.is_empty())?;
+        let looks = &self.looks[i];
+        if BY_COMMON_NAME.contains(&r.rule.as_str())
+            && looks.sure == Some(Sure::High)
+            && !matches!(
+                Purpose::of_kind(looks.kind),
+                Purpose::Code | Purpose::Software
+            )
+        {
+            return None;
+        }
+        Some(Purpose::of_rule(&r.rule, r.kind))
+    }
+
+    /// The purpose of a folder that is one thing.
+    fn one_thing(&self, i: usize) -> Option<Purpose> {
+        let l = &self.looks[i];
+        let sure = l.sure?;
+        // it is so by a folder in it, which speaks for itself
+        if l.kind == Kind::Home || l.why.iter().any(|r| r.why == Why::OneFolder) {
+            return None;
+        }
+        let share: f64 = l
+            .parts
+            .iter()
+            .filter(|p| Purpose::of(p.material) == Purpose::of_kind(l.kind))
+            .map(|p| p.share)
+            .sum();
+        let whole = match l.kind {
+            Kind::SourceProject
+            | Kind::TrainingProject
+            | Kind::VideoProject
+            | Kind::AudioProject
+            | Kind::Game
+            | Kind::VirtualMachine
+            | Kind::PythonEnv => l.count == 1,
+            Kind::Software => sure == Sure::High,
+            _ => share >= NEARLY_ALL,
+        };
+        whole.then(|| Purpose::of_kind(l.kind))
+    }
+
+    /// Whether what lies in it belongs together, whatever each part is.
+    fn project(&self, i: usize) -> bool {
+        matches!(
+            self.looks[i].kind,
+            Kind::SourceProject
+                | Kind::TrainingProject
+                | Kind::VideoProject
+                | Kind::AudioProject
+                | Kind::Game
+                | Kind::VirtualMachine
+                | Kind::Software
+                | Kind::PythonEnv
+        )
+    }
+
+    /// The purpose a folder has for itself when that is another than `home`.
+    fn other(&self, i: usize, home: Purpose, whole: i64, least: f64) -> bool {
+        let part = self.profiles.list[i].all.total() as f64 / whole.max(1) as f64;
+        match self.rule(i) {
+            Some(p) => p != home && part >= CARVE_NAMED,
+            None => {
+                part >= least
+                    && self.looks[i].sure == Some(Sure::High)
+                    && self.one_thing(i).is_some_and(|p| p != home)
+            }
+        }
+    }
+
+    fn put(
+        &mut self,
+        p: Purpose,
+        i: usize,
+        by: By,
+        partly: bool,
+        (weight, bytes, files): (i64, i64, u32),
+    ) {
+        if files == 0 {
+            return;
+        }
+        let look = &self.looks[i];
+        self.out[p as usize].push(Place {
+            node: self.profiles.list[i].node,
+            by,
+            kind: (!matches!(by, By::Files | By::Place)).then_some(look.kind),
+            sure: look.sure.filter(|_| !matches!(by, By::Files | By::Place)),
+            partly,
+            bytes,
+            weight,
+            files,
+        });
+    }
+
+    fn sort(&mut self, i: usize, above: Area) {
+        if let Some(p) = self.rule(i) {
+            let all = Rest::of(&self.profiles.list[i].all, self.logical).sum();
+            return self.put(p, i, By::Rule, false, all);
+        }
+        let area = Area::of(self.nodes, self.profiles.list[i].node, above);
+        match area {
+            Area::System => return self.program(i, Purpose::System),
+            // each program by itself
+            Area::Programs if above != area || i == 0 => {
+                for b in self.below[i].clone() {
+                    self.sort(b, area);
+                }
+                let own = Rest::of(&self.profiles.list[i].own, self.logical).sum();
+                return self.put(Purpose::Software, i, By::Place, true, own);
+            }
+            Area::Programs => return self.program(i, Purpose::Software),
+            Area::AppData | Area::User => {}
+        }
+        let whole = self.profiles.list[i].all.total();
+        // nearly all of it one kind of file, and yet a folder of another in it: apart
+        let home = self.one_thing(i).filter(|&home| {
+            self.project(i)
+                || !self.below[i]
+                    .iter()
+                    .any(|&b| self.other(b, home, whole, CARVE_NAMED))
+        });
+        let Some(home) = home else {
+            // several things: each folder by itself, and the files by their kind
+            for b in self.below[i].clone() {
+                self.sort(b, area);
+            }
+            let own = Rest::of(&self.profiles.list[i].own, self.logical);
+            return self.files(i, &own, area);
+        };
+        let mut rest = Rest::of(&self.profiles.list[i].all, self.logical);
+        let mut apart = false;
+        let kind = self.looks[i].kind;
+        if !matches!(
+            kind,
+            Kind::Game | Kind::VirtualMachine | Kind::Software | Kind::PythonEnv
+        ) {
+            let least = if self.project(i) { CARVE } else { CARVE_NAMED };
+            apart = self.carve(i, home, whole, least, area, &mut rest);
+        }
+        self.files_of_project(i, area, &mut rest, &mut apart);
+        self.put(home, i, By::Look, apart, rest.sum());
+    }
+
+    /// Sorts the folders in a project that are for something else and large by themselves; whether
+    /// there are any.
+    fn carve(
+        &mut self,
+        i: usize,
+        home: Purpose,
+        whole: i64,
+        least: f64,
+        area: Area,
+        rest: &mut Rest,
+    ) -> bool {
+        let mut any = false;
+        for b in self.below[i].clone() {
+            let part = self.profiles.list[b].all.total() as f64 / whole.max(1) as f64;
+            if part < CARVE_NAMED {
+                continue;
+            }
+            if self.other(b, home, whole, least) {
+                rest.without(&self.profiles.list[b].all, self.logical);
+                self.sort(b, area);
+                any = true;
+            } else {
+                any |= self.carve(b, home, whole, least, area, rest);
+            }
+        }
+        any
+    }
+
+    /// Files of a project that are for something else and much of it.
+    fn files_of_project(&mut self, i: usize, area: Area, rest: &mut Rest, apart: &mut bool) {
+        if !matches!(self.looks[i].kind, Kind::SourceProject) {
+            return;
+        }
+        let total = rest.sum().0;
+        let mut other = Rest::of(&self.profiles.list[i].all, self.logical);
+        let mut any = false;
+        for (m, &material) in Material::ALL.iter().enumerate() {
+            let p = Purpose::of(material);
+            let part_of_it = matches!(
+                p,
+                Purpose::Code
+                    | Purpose::Build
+                    | Purpose::Photos
+                    | Purpose::Software
+                    | Purpose::Documents
+                    | Purpose::Other
+            );
+            if !part_of_it && rest.weight[m] as f64 >= CARVE * total as f64 {
+                (other.weight[m], other.bytes[m], other.files[m]) =
+                    (rest.weight[m], rest.bytes[m], rest.files[m]);
+                (rest.weight[m], rest.bytes[m], rest.files[m]) = (0, 0, 0);
+                any = true;
+            } else {
+                (other.weight[m], other.bytes[m], other.files[m]) = (0, 0, 0);
+            }
+        }
+        if any {
+            *apart = true;
+            self.files(i, &other, area);
+        }
+    }
+
+    /// A program's folder, or the system's: all of it, but for what a rule names and what somebody
+    /// put there to use with the program (games, machines, models).
+    fn program(&mut self, i: usize, home: Purpose) {
+        if self.guest(i) {
+            let all = Rest::of(&self.profiles.list[i].all, self.logical).sum();
+            let p = Purpose::of_kind(self.looks[i].kind);
+            return self.put(p, i, By::Look, false, all);
+        }
+        let mut rest = Rest::of(&self.profiles.list[i].all, self.logical);
+        let apart = self.guests(i, &mut rest);
+        self.put(home, i, By::Place, apart, rest.sum());
+    }
+
+    fn guest(&self, i: usize) -> bool {
+        let l = &self.looks[i];
+        l.count == 1
+            && l.sure == Some(Sure::High)
+            && !l.why.iter().any(|r| r.why == Why::OneFolder)
+            && matches!(
+                l.kind,
+                Kind::Game
+                    | Kind::VirtualMachine
+                    | Kind::Models
+                    | Kind::Checkpoints
+                    | Kind::TrainingProject
+                    | Kind::PythonEnv
+            )
+    }
+
+    fn guests(&mut self, i: usize, rest: &mut Rest) -> bool {
+        let mut any = false;
+        for b in self.below[i].clone() {
+            let rule = self.rule(b);
+            if rule.is_none() && !self.guest(b) {
+                any |= self.guests(b, rest);
+                continue;
+            }
+            rest.without(&self.profiles.list[b].all, self.logical);
+            let all = Rest::of(&self.profiles.list[b].all, self.logical).sum();
+            let (p, by) = match rule {
+                Some(p) => (p, By::Rule),
+                None => (Purpose::of_kind(self.looks[b].kind), By::Look),
+            };
+            self.put(p, b, by, false, all);
+            any = true;
+        }
+        any
+    }
+
+    /// Files by their own kind.
+    fn files(&mut self, i: usize, files: &Rest, area: Area) {
+        let mut sums = [(0i64, 0i64, 0u32); PURPOSES];
+        for (m, &material) in Material::ALL.iter().enumerate() {
+            let s = &mut sums[Purpose::of(material) as usize];
+            s.0 += files.weight[m];
+            s.1 += files.bytes[m];
+            s.2 += files.files[m];
+        }
+        for (&p, sum) in Purpose::ALL.iter().zip(sums) {
+            // what nothing is known of is the program's whose data lies there
+            if area == Area::AppData && p == Purpose::Other {
+                self.put(Purpose::Software, i, By::Place, true, sum);
+            } else {
+                self.put(p, i, By::Files, true, sum);
+            }
+        }
+    }
+}
+
+/// Sorts what is in `node`, naming at most `most` places of each group.
+pub fn groups(nodes: &Nodes, node: NodeId, most: usize) -> Result<Groups, StoreError> {
+    let below = Below {
+        most: FOLDERS,
+        least: LEAST,
+        ..Below::default()
+    };
+    let mut profiles = Profiles::build(nodes, node, below)?;
+    let looks = looks(&profiles);
+    let logical = profiles.list[0].all.logical();
+    let whole = Rest::of(&profiles.list[0].all, logical).sum();
+    // files a rule knows by themselves
+    let mut out = vec![Vec::new(); PURPOSES];
+    for f in std::mem::take(&mut profiles.large) {
+        if f.node == node {
+            continue;
+        }
+        let rule = insights::match_node(nodes, f.node, None);
+        let Some(r) = rule.filter(|r| !r.inside && r.pack.is_empty()) else {
+            continue;
+        };
+        let purpose = Purpose::of_rule(&r.rule, r.kind);
+        if purpose == Purpose::of(f.material) {
+            continue;
+        }
+        profiles.without(nodes, f);
+        let (size, bytes) = (nodes.size(f.node), nodes.alloc(f.node));
+        out[purpose as usize].push(Place {
+            node: f.node,
+            by: By::Rule,
+            kind: None,
+            sure: None,
+            partly: false,
+            bytes,
+            weight: if logical { size } else { bytes },
+            files: 1,
+        });
+    }
+    let mut folders = vec![Vec::new(); looks.len()];
+    for (i, p) in profiles.list.iter().enumerate() {
+        if let Some(a) = p.above {
+            folders[a as usize].push(i);
+        }
+    }
+    let mut s = Sorting {
+        nodes,
+        profiles: &profiles,
+        looks: &looks,
+        logical,
+        below: folders,
+        out,
+    };
+    let mut area = Area::User;
+    let above: Vec<NodeId> = nodes.ancestors(node).collect();
+    for &n in above.iter().rev().filter(|_| node != 0) {
+        area = Area::of(nodes, n, area);
+    }
+    s.sort(0, area);
+    let (weight, bytes, files) = whole;
+    let least = weight / LEAST;
+    let mut list: Vec<Group> = Purpose::ALL
+        .iter()
+        .zip(s.out)
+        .filter(|(_, places)| !places.is_empty())
+        .map(|(&purpose, mut places)| {
+            let all = |f: fn(&Place) -> i64| places.iter().map(f).sum::<i64>();
+            let (bytes, weight) = (all(|p| p.bytes), all(|p| p.weight));
+            let files = places.iter().map(|p| p.files).sum();
+            places.sort_by_key(|p| (std::cmp::Reverse(p.weight), p.node));
+            let named = places
+                .iter()
+                .take(most)
+                .take_while(|p| p.weight >= least)
+                .count();
+            let rest = places.split_off(named);
+            Group {
+                purpose,
+                bytes,
+                weight,
+                files,
+                places,
+                more: rest.len() as u32,
+                more_bytes: rest.iter().map(|p| p.bytes).sum(),
+            }
+        })
+        .collect();
+    list.sort_by_key(|g| (std::cmp::Reverse(g.weight), g.purpose));
+    Ok(Groups {
+        bytes,
+        weight,
+        files,
+        list,
+    })
+}

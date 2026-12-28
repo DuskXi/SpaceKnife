@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "53581691cb4a3cfe";
+export const SCHEMA_HASH = "1fffebbad27d2b98";
 
 export interface AgeCond {
   end: number;
@@ -741,6 +741,27 @@ export interface FolderCond {
   text: string;
 }
 
+/** What a folder looks like. */
+export interface FolderLook {
+  /** It looks like this as well */
+  also: string | null;
+  /** Allocated bytes */
+  bytes: number;
+  /** So many of them lie in it side by side; 1: it is one */
+  count: number;
+  files: number;
+  kind: string;
+  /** All of it in one line */
+  line: string;
+  /** `kind` in the interface language */
+  name: string;
+  /** The largest, of one percent or more */
+  parts: LookPart[];
+  /** None: nothing in particular was seen (`kind` is `mixed`, `unrecognised_files`, `linked_files` or `empty`); the parts still tell */
+  sure: "high" | "medium" | null;
+  why: LookReason[];
+}
+
 export interface FolderStat {
   bytes: number;
   name: string;
@@ -937,6 +958,27 @@ export interface LogRecordEvent {
   source: string;
   sub: string;
   time: string;
+}
+
+/** One kind of file in a folder. */
+export interface LookPart {
+  /** Allocated bytes */
+  bytes: number;
+  files: number;
+  material: string;
+  name: string;
+  /** Of everything in the folder, 0 to 1 (by size where hardly anything of the folder is on this disk) */
+  share: number;
+}
+
+/** What a folder was seen by. */
+export interface LookReason {
+  /** `share`: what takes `value` percent */
+  material: string | null;
+  text: string;
+  /** A percentage or a count, as `why` says */
+  value: number;
+  why: string;
 }
 
 export interface MachineDisks {
@@ -2070,6 +2112,39 @@ export interface ProgressEvent {
   value: Record<string, unknown>;
 }
 
+/** What serves one purpose. */
+export interface PurposeGroup {
+  /** Allocated bytes */
+  bytes: number;
+  files: number;
+  /** Places not named, and the allocated bytes in them */
+  more: number;
+  more_bytes: number;
+  /** `purpose` in the interface language */
+  name: string;
+  /** Largest first */
+  places: PurposePlace[];
+  purpose: string;
+  /** Of everything in the folder, 0 to 1 (by size where hardly anything of the folder is on this disk) */
+  share: number;
+}
+
+/** A folder (or a large file) in a group. */
+export interface PurposePlace {
+  by: "rule" | "place" | "contents" | "files";
+  /** Allocated bytes */
+  bytes: number;
+  files: number;
+  /** What the folder looks like, and that in the interface language; None: it is a file, or `by` is `files` or `place` */
+  kind: string | null;
+  name: string | null;
+  node: number;
+  /** Only some of what is in the folder: the rest is in other groups */
+  partly: boolean;
+  path: string;
+  sure: "high" | "medium" | null;
+}
+
 export interface Range {
   field: string;
   hi: number | null;
@@ -2489,6 +2564,17 @@ export interface TreeFindResult {
   node: NodeInfo | null;
 }
 
+export interface TreeLookParams {
+  node: number;
+  scan_id: string;
+}
+
+export interface TreeLookResult {
+  /** An insight rule knows the folder: what that says comes first */
+  known: boolean;
+  look: FolderLook;
+}
+
 export interface TreeNodeParams {
   node: number;
   scan_id: string;
@@ -2501,6 +2587,23 @@ export interface TreeNodeResult {
   path: string;
   /** What is known of it when it is not only on this computer; None: nothing to tell */
   place: NodePlace | null;
+}
+
+export interface TreePurposesParams {
+  node: number;
+  /** How many places of each group to name */
+  places?: number;
+  scan_id: string;
+}
+
+/** A folder's space by what it is for, the largest group first; everything is in exactly one group. */
+export interface TreePurposesResult {
+  /** Allocated bytes */
+  bytes: number;
+  files: number;
+  /** The numbering of the node ids in it (FrameInfo.generation) */
+  generation: number;
+  groups: PurposeGroup[];
 }
 
 export interface TreeSummaryParams {
@@ -3097,8 +3200,12 @@ export interface Methods {
   "tree.children": { params: TreeChildrenParams; result: TreeChildrenResult };
   /** Look up a node by absolute path. */
   "tree.find": { params: TreeFindParams; result: TreeFindResult };
+  /** What a folder looks like by the names, extensions and sizes of what is in it (never whether it may be deleted). */
+  "tree.look": { params: TreeLookParams; result: TreeLookResult };
   /** One node with its full path. */
   "tree.node": { params: TreeNodeParams; result: TreeNodeResult };
+  /** A folder's space sorted by what it is for, with the folders in each group. */
+  "tree.purposes": { params: TreePurposesParams; result: TreePurposesResult };
   /** Details-panel data of a node: parent, largest files, per-class totals, newest change, tag, volume. */
   "tree.summary": { params: TreeSummaryParams; result: TreeSummaryResult };
   /** Stop a running download. */

@@ -3,6 +3,7 @@
 pub mod aside;
 pub mod classes;
 pub mod cloud;
+pub mod composition;
 pub mod diff;
 pub mod disks;
 pub mod events;

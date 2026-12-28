@@ -121,6 +121,7 @@ token 是这次启动生成的，放在打印出的链接的片段里（`#token=
 | `scan.status`、`scan.list` | 扫描状态：项数、文件/文件夹数、占用与逻辑大小、近几秒的项速率与字节速率、百分比（整卷按已用空间，文件夹按同一目标上次扫描的项数）、剩余时间估计、无法访问的目录、可用/未知空间、快照路径 |
 | `scan.cancel`、`scan.close` | 停止扫描（保留已扫部分）；关闭并释放内存 |
 | `tree.node`、`tree.children`、`tree.find` | 节点详情与完整路径；按大小或名称排序、分页的子项；按绝对路径查找 |
+| `tree.look`、`tree.purposes` | 文件夹按里面的文件看起来是什么；它的空间按用途分类（[composition.md](composition.md)）。要看时才算，按扫描的版本记住；取值是固定的词，不说能不能删 |
 | `snapshot.list`、`snapshot.save`、`snapshot.load` | 自动保存的快照列表；保存；以「已完成的扫描」打开快照 |
 | `filter.parse` | 解析过滤式。`syntax` 说明是哪种语法：`skf`（[filter-syntax.md](filter-syntax.md)，不写时）或 `everything`（[filter-syntax-everything.md](filter-syntax-everything.md)）。返回语法着色 token、诊断（UTF-16 区间 + 错误码 + 可用值）、光标处未完成的条件、补全上下文，以及表达式的含义：`skf` 给规范化条件树与规范形式（`normal`），`everything` 给条件块（`chips`） |
 | `filter.vocab` | 过滤用的文件类别表，以及本平台不记录的属性和时间 |
