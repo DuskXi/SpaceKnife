@@ -117,6 +117,8 @@ pub struct View {
     store: Mutex<Option<Storage>>,
     /// the text of a file it is about to save
     draft: Mutex<String>,
+    /// bodies of requests that come in pieces, by the page's number, the oldest first
+    bodies: Mutex<Vec<(u64, String)>>,
     toast: Mutex<Option<Instant>>,
     reveal: Mutex<Option<Instant>>,
     fill: Mutex<Option<Instant>>,
@@ -317,6 +319,19 @@ pub struct PluginHost {
     sandbox: Mutex<Option<bool>>,
     /// the user typed the passphrase for the keys, or said that they won't
     pub passphrase: tokio::sync::Notify,
+    /// the language the pages were told
+    said_in: Mutex<Option<sk_core::i18n::Language>>,
+}
+
+/// Answers a call whose message can't be taken: without that the page would wait for ever.
+fn refuse(view: &View, text: &str, code: &'static str, why: &str) {
+    #[derive(Deserialize)]
+    struct Id {
+        id: u64,
+    }
+    if let Ok(m) = serde_json::from_str::<Id>(text) {
+        view.send(&answer(m.id, api::error(code, why)));
+    }
 }
 
 /// What a page may post (bridge.js, v1.js).
@@ -407,6 +422,7 @@ impl PluginHost {
             requests: Arc::new(Semaphore::new(api::REQUESTS)),
             store: Mutex::default(),
             draft: Mutex::default(),
+            bodies: Mutex::default(),
             toast: Mutex::default(),
             reveal: Mutex::default(),
             fill: Mutex::default(),
@@ -544,6 +560,18 @@ impl PluginHost {
         if std::mem::replace(&mut *self.context.lock(), c.clone()) == c {
             return;
         }
+        self.tell_context(server);
+    }
+
+    /// The interface's language may be another one now: that is in the context too.
+    pub fn language(&self, server: &Server) {
+        let now = sk_core::i18n::language();
+        if self.said_in.lock().replace(now).is_some_and(|l| l != now) {
+            self.tell_context(server);
+        }
+    }
+
+    fn tell_context(&self, server: &Server) {
         for v in self.all() {
             if let Some(p) = server.plugins.get(&v.plugin) {
                 v.send(&json!({ "event": "context", "data": api::context(server, &v, &p) }));
@@ -602,16 +630,21 @@ impl PluginHost {
     /// Text a page posted. `view` is the one the shell got it from.
     pub fn receive(&self, server: &Arc<Server>, view: &str, text: &str) {
         let Some(v) = self.get(view) else { return };
+        let within = v.within_budget();
         if text.len() > MAX_MESSAGE {
+            // (one far beyond is not even looked at)
+            if within && text.len() <= 2 * MAX_MESSAGE {
+                refuse(&v, text, "TOO_LARGE", "a message is at most 1 MB");
+            }
             return;
         }
-        let within = v.within_budget();
         // too many: read only when that is cheap, to say so to a call
         if !within && text.len() > 4096 {
             return;
         }
-        let Ok(m) = serde_json::from_str::<Message>(text) else {
-            return;
+        let m = match serde_json::from_str::<Message>(text) {
+            Ok(m) => m,
+            Err(e) => return refuse(&v, text, "BAD_REQUEST", &e.to_string()),
         };
         if let (Some(id), Some(call)) = (m.id, m.call) {
             return self.begin(server, &v, id, call, m.args, within);

@@ -47,7 +47,7 @@
           open++;
           channel.post(c.message);
         } catch (e) {
-          c.failed(e); // too long, or nothing JSON can say
+          c.failed(e instanceof RangeError ? new SkError("TOO_LARGE", e.message) : e); // or nothing JSON can say
         }
       }
     }
@@ -92,7 +92,25 @@
     else c.done(m.ok);
   });
 
+  const PIECE = 170_000; // six bytes each at worst: \u0000
+  /** Sends a text in pieces that fit a message, no character cut in two; 10 MB a second, as the
+   *  window closes a page that sends more than 16. */
+  const inPieces = async (text, send) => {
+    for (let i = 0, end; ; i = end) {
+      end = Math.min(text.length, i + PIECE);
+      const last = text.charCodeAt(end - 1);
+      if (end < text.length && last >= 0xd800 && last < 0xdc00) end--;
+      const piece = text.slice(i, end);
+      await send(piece);
+      if (end >= text.length) return;
+      await new Promise((r) => setTimeout(r, new TextEncoder().encode(JSON.stringify(piece)).length / 10_000));
+    }
+  };
+
   // ---------------------------------------------------------------- requests
+
+  let bodies = 0;
+  let ahead = Promise.resolve(); // the long bodies go one after the other
 
   /** A request sent by the program, to one of the manifest's endpoints. Resolves with the answer's
    *  head; `body` gives its text piece by piece as it comes, `text()` and `json()` the whole. */
@@ -154,7 +172,23 @@
         args.body = plain ? body : JSON.stringify(body);
         if (!plain && !Object.keys(headers).some((n) => n.toLowerCase() === "content-type")) args.headers["content-type"] = "application/json";
       }
-      call("net.fetch", args, { signal: stop.signal, onPart }).then(() => finish(null), finish);
+      const send = async () => {
+        const { body: long, ...rest } = args;
+        if (!(long?.length > PIECE)) return call("net.fetch", args, { signal: stop.signal, onPart });
+        // a long one goes ahead of its request, in pieces
+        const before = ahead;
+        let sent;
+        ahead = new Promise((r) => (sent = r));
+        await before;
+        try {
+          const parts = ++bodies;
+          await inPieces(long, (text) => call("net.part", { body: parts, text }, { signal: stop.signal }));
+          return call("net.fetch", { ...rest, parts }, { signal: stop.signal, onPart });
+        } finally {
+          sent();
+        }
+      };
+      send().then(() => finish(null), finish);
     });
 
   // ---------------------------------------------------------------- files
@@ -163,8 +197,7 @@
   /** The user chooses where to save a text file (20 MB at most); whether it was saved. */
   const save = ({ name, text }) => {
     const run = async () => {
-      // in pieces that fit a message
-      for (let i = 0; i < text.length || i === 0; i += 200_000) await call("files.part", { text: text.slice(i, i + 200_000) });
+      await inPieces(text, (piece) => call("files.part", { text: piece }));
       return (await call("files.save", { name })).saved;
     };
     const r = saving.then(run, run);

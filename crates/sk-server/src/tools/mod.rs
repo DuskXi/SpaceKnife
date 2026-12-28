@@ -82,7 +82,7 @@ pub fn permission_of(tool: &str) -> Option<Permission> {
         // closes only what the caller opened
         "list_drives" | "scan" | "close_scan" => Permission::ScanStart,
         "list_snapshots" | "open_snapshot" => Permission::SnapshotsRead,
-        "stage_for_deletion" | "deletion_basket" => Permission::BasketStage,
+        "stage_for_deletion" | "deletion_basket" | "unstage_own" => Permission::BasketStage,
         _ => return None,
     })
 }
@@ -141,7 +141,22 @@ impl Toolbox {
 
     /// The tools of this mode, in a fixed order.
     pub fn list(&self) -> Vec<ToolSpec> {
-        tools(self.inner.mode)
+        let mut all = tools(self.inner.mode);
+        if self.plugin().is_some() {
+            all.push(tool::<UnstageArgs>(
+                "unstage_own",
+                "Take own items out",
+                "Take items out of the Delete basket again: only those this plugin put there, not \
+                 the user's or another plugin's. Without paths: all of them. Nothing is deleted.",
+                false,
+            ));
+        }
+        all
+    }
+
+    /// The plugin these are the tools of; None: an assistant's.
+    fn plugin(&self) -> Option<&str> {
+        self.inner.client.name.strip_prefix(PLUGIN_CLIENT)
     }
 
     /// Whether this mode has a tool of that name.
@@ -440,6 +455,14 @@ struct StageArgs {
     scan_id: String,
     /// Absolute paths of files or folders inside the scan (one path, or a list).
     #[serde(deserialize_with = "one_or_many")]
+    paths: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct UnstageArgs {
+    /// Paths of items this plugin put into the basket (one path, or a list); without: all of them.
+    #[serde(default, deserialize_with = "one_or_many")]
     paths: Vec<String>,
 }
 
@@ -784,6 +807,9 @@ impl Tools {
             "compare_folders" => self.compare_folders(parse(args)?).await,
             "stage_for_deletion" => self.stage_for_deletion(parse(args)?).await,
             "deletion_basket" => self.deletion_basket().await,
+            "unstage_own" if self.toolbox.plugin().is_some() => {
+                self.unstage_own(parse(args)?).await
+            }
             _ => Err(RpcError::invalid_params(format!("unknown tool {name}"))),
         }
     }
@@ -1473,7 +1499,8 @@ impl Tools {
             let state = &r["state"];
             out = json!({"added": r["added"], "merged": r["merged"],
                          "already_covered": r["absorbed"],
-                         "refused": r["refused"], "basket": basket_json(state)});
+                         "refused": r["refused"],
+                         "basket": basket_json(state, self.toolbox.plugin())});
         }
         if !missing.is_empty() {
             out["not_in_scan"] = json!(missing);
@@ -1487,20 +1514,49 @@ impl Tools {
 
     async fn deletion_basket(&self) -> RpcResult<Value> {
         let r = self.call("basket.list", json!({})).await?;
-        Ok(basket_json(&r))
+        Ok(basket_json(&r, self.toolbox.plugin()))
+    }
+
+    /// Only what this plugin put there: the user's own choice is not a plugin's to undo.
+    async fn unstage_own(&self, a: UnstageArgs) -> RpcResult<Value> {
+        let own = self.toolbox.plugin().unwrap_or_default().to_owned();
+        let state = self.call("basket.list", json!({})).await?;
+        let wanted: Vec<String> = a.paths.iter().map(|p| plain_path(p)).collect();
+        let (mut ids, mut taken) = (Vec::new(), Vec::new());
+        for x in state["items"].as_array().into_iter().flatten() {
+            let path = x["path"].as_str().unwrap_or_default();
+            let named = wanted.is_empty() || wanted.iter().any(|w| w == path);
+            if x["plugin"] == own.as_str() && named {
+                ids.push(x["id"].clone());
+                taken.push(path.to_owned());
+            }
+        }
+        let not: Vec<&String> = wanted.iter().filter(|w| !taken.contains(w)).collect();
+        let not = json!(not);
+        let state = match ids.is_empty() {
+            true => state,
+            false => self.call("basket.remove", json!({"ids": ids})).await?,
+        };
+        Ok(json!({"taken_out": taken, "not_yours_or_not_there": not,
+                  "basket": basket_json(&state, Some(&own))}))
     }
 }
 
-fn basket_json(state: &Value) -> Value {
+/// The basket as the tools answer it; for a plugin with which items are its own.
+fn basket_json(state: &Value, plugin: Option<&str>) -> Value {
     let items: Vec<Value> = state["items"]
         .as_array()
         .map(|i| {
             i.iter()
                 .map(|x| {
                     let alloc = x["alloc"].as_i64().unwrap_or(0);
-                    json!({"path": x["path"], "kind": x["kind"], "size_on_disk": alloc,
+                    let mut out = json!({"path": x["path"], "kind": x["kind"], "size_on_disk": alloc,
                            "size_on_disk_text": size_text(alloc), "files": x["files"],
-                           "status": x["status"], "note": x["note"]})
+                           "status": x["status"], "note": x["note"]});
+                    if let Some(plugin) = plugin {
+                        out["mine"] = json!(x["plugin"] == plugin);
+                    }
+                    out
                 })
                 .collect()
         })
