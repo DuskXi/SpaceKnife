@@ -28,7 +28,9 @@ import { nodeMarks, skippedMark } from "@/lib/places";
 import { handOff, handable, notOnDisk, notOpenable, revealLabel } from "@/lib/reveal";
 import { isRunning } from "@/lib/scanProgress";
 import { tagLabel } from "@/lib/tags";
+import { palette } from "@/lib/theme";
 import { summaryInterval } from "@/lib/throttle";
+import { vPoint } from "@/lib/vPoint";
 import type { SummaryGap, TreeSummaryResult } from "@/protocol/generated";
 import { basketAdd, call, cancellable, newStartTab, viewCall } from "@/state/actions";
 import { colorsOf } from "@/state/classLevel";
@@ -53,6 +55,7 @@ const props = defineProps<{ viewId: string }>();
 const view = useApp((s) => s.views[props.viewId]);
 const vocab = useApp((s) => s.vocab);
 const settings = useApp((s) => s.settings); // tag display names (W7 标签)
+const theme = useApp((s) => s.theme);
 const pluginOffers = useApp((s) => s.pluginOffers);
 const offers = computed(() => offeredIn(pluginOffers.value, "details"));
 const page = ref<Page>("details");
@@ -238,7 +241,7 @@ function sortBy(v: "type" | "purpose"): void {
   writeText(BY_KEY, v);
 }
 
-const tags = computed(() => TAGS.map((tg) => ({ ...tg, name: t("{tag}（Ctrl+{key}）", { tag: tagLabel(settings.value, tg.color), key: tg.key }) })));
+const tags = computed(() => (void theme.value, TAGS).map((tg) => ({ ...tg, hex: palette().color.tag[tg.color], name: t("{tag}（Ctrl+{key}）", { tag: tagLabel(settings.value, tg.color), key: tg.key }) })));
 
 // ------------------------------------------------------------------ a synthetic block
 
@@ -363,6 +366,7 @@ const syntheticView = computed(() => {
               v-for="(f, i) in summary.top_files.slice(0, 5)"
               :key="f.node.id"
               :node="f.node"
+              :generation="summary.generation"
               :rel="f.rel_parent"
               :tag="f.tag ?? null"
               :cls="f.class_id"
@@ -379,7 +383,7 @@ const syntheticView = computed(() => {
             <span class="muted small mono">{{ summary.skipped.length }}</span>
           </div>
           <div class="top-list">
-            <button v-for="k in summary.skipped" :key="k.node" class="ins-skipped" :title="t('大小不算在上面。点一处，单独扫描它')" @click="scanOther(k.path)">
+            <button v-for="k in summary.skipped" :key="k.node" v-point="{ view: viewId, nodes: [k.node], generation: summary.generation }" class="ins-skipped" :title="t('大小不算在上面。点一处，单独扫描它')" @click="scanOther(k.path)">
               <span class="mono">{{ k.path }}</span>
               <PlaceMark :mark="skippedMark(k.place)" />
             </button>
@@ -394,6 +398,7 @@ const syntheticView = computed(() => {
             <button
               v-for="tg in tags"
               :key="tg.color"
+              v-point="{ view: viewId, tag: tg.color, color: tg.hex }"
               :aria-label="tg.name"
               :title="tg.name"
               :aria-pressed="summary.tag === tg.color"
@@ -420,6 +425,7 @@ const syntheticView = computed(() => {
             v-for="(f, i) in summary.top_files"
             :key="f.node.id"
             :node="f.node"
+            :generation="summary.generation"
             :rel="f.rel_parent"
             :tag="f.tag ?? null"
             :cls="f.class_id"

@@ -74,7 +74,7 @@ The panel on the right shows the selection, or the zoom root when nothing is sel
 | Tab | Shows |
 |---|---|
 | **Details** | Name and path; the size, with the number of files and folders and the latest change for a folder, or the file class and modification time for a file (hover that line for the exact number of bytes); when the folder is [classed by folder](../tags-classes/#classes-by-folder), a line such as "Everything here counts as Games · Steam library"; **Share** of the parent folder and of the volume's used space; for a folder, **What is in it** (the largest kinds, and where it can be told what the folder looks like and why); **Largest items**: the five largest files anywhere below it; **Tags** |
-| **Classes** | What the selection is made of. Choose **By type** or **By purpose** at the top. **By type**: a bar split in the class colors, then a row per class with its files, size, share and a bar, largest first. Click a row to filter by that class. **Code** and **Data** fold away while they hold less than 2% and less than 8 GB; **Show all classes** brings them back. For files a folder class took over, the tooltip says what their extensions make them, such as "By their extensions these are: Video 3.0 GB". Hover a row or a segment of the bar and the picture lights that class up: the rest dims, while the class's files, the small-items blocks mostly of it and the folders that count as it whole (a game install, say) keep their colors with a glowing edge, within the selected folder only. Move away and it's back; the filter stays as it is. Open a class to see its groups, and at the fine [class detail](../visualizations/#class-detail) its languages and formats. **By purpose**: the same space by what it is for (models and training, photos and pictures, code and projects…), every file counted once. Open one to see the largest places in it and why they are there; click a place to find it in the picture |
+| **Classes** | What the selection is made of. Choose **By type** or **By purpose** at the top. **By type**: a bar split in the class colors, then a row per class with its files, size, share and a bar, largest first. Click a row to filter by that class. **Code** and **Data** fold away while they hold less than 2% and less than 8 GB; **Show all classes** brings them back. For files a folder class took over, the tooltip says what their extensions make them, such as "By their extensions these are: Video 3.0 GB". Point at a row or a segment of the bar and the picture lights that class up, within the selected folder only (see [Point at a row, see it in the picture](#point-at-a-row-see-it-in-the-picture)). Open a class to see its groups, and at the fine [class detail](../visualizations/#class-detail) its languages and formats. **By purpose**: the same space by what it is for (models and training, photos and pictures, code and projects…), every file counted once. Open one to see the largest places in it and why they are there; click a place to find it in the picture |
 | **Largest files** | Up to 50 of the largest files below it |
 
 Click a file in **Largest items** or **Largest files** to **locate** it: it is selected, and if it isn't drawn (too deep or too small) the view zooms in, with history, until it is.
@@ -89,6 +89,20 @@ The panel changes with what you do:
 - While a scan runs and nothing is selected it shows **Scan details**.
 - When the delete basket is open it shows the basket.
 - For a merged block, free space or unknown space it explains what the block is.
+
+### Point at a row, see it in the picture
+
+Rest the pointer on a row and the blocks it stands for are striped while everything else dims; move away and the picture is back. Moving the keyboard focus to the row does the same. You can point at:
+
+- every row on the **Classes** tab and every segment of its bar, with the groups and languages in an open class;
+- the legends of the toolbar's [colors](../visualizations/#coloring): everything under **Classes**, the five bands of **Time**, and the branches;
+- **Largest items** and **Largest files**;
+- the four tag colors;
+- the places listed under **By purpose**.
+
+When only part of a block is it, the stripes cover that share of the block: a third striped is a third of it. What is too deep or too small to be drawn is marked in the block it lies in.
+
+The filter, the selection and the zoom stay as they are. To switch it off, turn off **Light up what you point at in a list** in Settings › Appearance.
 
 ### Keys for the selection
 

@@ -4,6 +4,7 @@
 // dashed line around all of it, for the block itself is not it. One or a few say in the block what is
 // in there; of many (a filter over the whole picture) the shares alone tell. Pure; lit.ts makes shapes of it.
 
+import { fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import type { HintPart } from "@/state/store";
 
@@ -42,6 +43,12 @@ export interface Parts {
   /** what lies in them (the treemap's nested blocks), and in which */
   nested: Hit[];
   within: number[];
+}
+
+/** Which one it is, in a block that isn't it (`view.lit`); how deep, when that is why it has none. */
+export function partLabel(i: { name: string; size: number; level: number }, levels: number): string {
+  const it = `${i.name} · ${fmtSize(i.size)}`; // (the name gives way where there is little room)
+  return i.level > levels ? t("{it}（在第 {level} 层，现在显示 {levels} 层）", { it, level: i.level, levels }) : it;
 }
 
 /** More than this many are a picture of shares. */

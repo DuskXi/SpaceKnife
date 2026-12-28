@@ -2,7 +2,8 @@
      stand for. At 「粗」 the ten classes; at 「中」 and 「细」 a class to a line with what is in it. A
      filled swatch: the colour stands for that; an empty one: it has none of its own. A click on a
      class looks at it alone, once more goes back. Every row says what it stands for: `data-class`
-     with `data-level` (1 a class, 2 a group, 3 a kind; ClassTree.index takes both). -->
+     with `data-level` (1 a class, 2 a group, 3 a kind; ClassTree.index takes both), and lights it in
+     the picture while the pointer or the keyboard is on it (UI-VZ-38). -->
 <script setup lang="ts">
 import { computed } from "vue";
 
@@ -16,6 +17,7 @@ import { fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { pageName } from "@/lib/settingsPages";
 import { palette } from "@/lib/theme";
+import { vPoint } from "@/lib/vPoint";
 import { openSettingsTab } from "@/state/actions";
 import { lookOnlyAt, shadesFor } from "@/state/classLevel";
 import { useApp } from "@/state/store";
@@ -55,14 +57,14 @@ const say = (id: string, name: string) => (only.value === id ? t("看回所有�
   <ClassSlider v-if="leveled" />
   <div v-else class="lt-lead muted">{{ legend.lead }}</div>
   <div v-if="!shades" class="lt-rows two">
-    <component :is="leveled ? 'button' : 'div'" v-for="c in classes" :key="c.id" class="lt-row" :data-class="c.id" data-level="1" :title="leveled ? say(c.id, c.name) : undefined" @click="leveled && lookOnlyAt(viewId, c.id)">
+    <component :is="leveled ? 'button' : 'div'" v-for="c in classes" :key="c.id" v-point="{ view: viewId, cls: c.id, color: c.color }" class="lt-row" :data-class="c.id" data-level="1" :title="leveled ? say(c.id, c.name) : undefined" @click="leveled && lookOnlyAt(viewId, c.id)">
       <span class="swatch" :style="{ background: c.color }" />
       <span class="lt-label">{{ c.name }}</span>
     </component>
     <div class="lt-row wide"><span class="swatch" :style="{ background: collapsed }" /><span class="lt-label">{{ t("折叠的文件夹、「+N 项」") }}</span></div>
   </div>
   <div v-else class="lt-tree">
-    <div v-for="c in rows" :key="c.id" :class="['lt-group', { off: only && only !== c.id }]" :data-class="c.id" data-level="1">
+    <div v-for="c in rows" :key="c.id" v-point="{ view: viewId, cls: c.id, color: c.color }" :class="['lt-group', { off: only && only !== c.id }]" :data-class="c.id" data-level="1">
       <button class="lt-top" :aria-pressed="only === c.id" :title="say(c.id, c.name)" @click="lookOnlyAt(viewId, c.id)">
         <span class="lt-name">{{ c.name }}</span>
         <span class="mono">{{ fmtSize(c.bytes) }}</span>
@@ -70,8 +72,8 @@ const say = (id: string, name: string) => (only.value === id ? t("看回所有�
       <div class="lt-kids">
         <template v-if="only && only !== c.id"><span class="lt-kid"><span class="swatch" :style="{ background: c.items[0]!.color }" />{{ t("灰的") }}</span></template>
         <template v-else>
-          <span v-for="k in c.own" :key="k.node" class="lt-kid" :data-class="k.id" :data-level="k.level"><span class="swatch" :style="{ background: k.color }" />{{ k.name }}</span>
-          <span v-for="k in c.rest" :key="k.node" class="lt-kid rest" :data-class="k.id" :data-level="k.level"><span class="swatch hollow" :style="{ color: k.color }" />{{ k.name }}</span>
+          <span v-for="k in c.own" :key="k.node" v-point="{ view: viewId, cls: k.id, color: k.color }" class="lt-kid" :data-class="k.id" :data-level="k.level"><span class="swatch" :style="{ background: k.color }" />{{ k.name }}</span>
+          <span v-for="k in c.rest" :key="k.node" v-point="{ view: viewId, cls: k.id, color: k.color }" class="lt-kid rest" :data-class="k.id" :data-level="k.level"><span class="swatch hollow" :style="{ color: k.color }" />{{ k.name }}</span>
           <span v-if="c.more" class="lt-kid rest">{{ t("还有 {n} 种", { n: c.more }) }}</span>
         </template>
       </div>

@@ -184,10 +184,6 @@ export const tokens = {
       "other": "#2B2F38",
       "video": "#E07A1F"
     },
-    "classFocus": {
-      "outline": "#FFFFFF8C",
-      "veil": "#060709D9"
-    },
     "classShade": {
       "archive": {
         "1": "#AB8341",
@@ -685,10 +681,6 @@ export const themes: Readonly<Record<ThemeName, Theme>> = {
         "other": "#C7D1E5",
         "video": "#E07A1F"
       },
-      "classFocus": {
-        "outline": "#0A0B0D8C",
-        "veil": "#FFFFFFD9"
-      },
       "classShade": {
         "archive": {
           "1": "#B38A47",
@@ -1092,8 +1084,6 @@ export const cssVar = {
   "treemap.class.image": "var(--sk-treemap-class-image)",
   "treemap.class.other": "var(--sk-treemap-class-other)",
   "treemap.class.video": "var(--sk-treemap-class-video)",
-  "treemap.classFocus.outline": "var(--sk-treemap-class-focus-outline)",
-  "treemap.classFocus.veil": "var(--sk-treemap-class-focus-veil)",
   "treemap.classShade.archive.1": "var(--sk-treemap-class-shade-archive-1)",
   "treemap.classShade.archive.2": "var(--sk-treemap-class-shade-archive-2)",
   "treemap.classShade.archive.3": "var(--sk-treemap-class-shade-archive-3)",

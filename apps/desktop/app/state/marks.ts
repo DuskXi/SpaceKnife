@@ -3,17 +3,13 @@
 
 import { get, type Hint, patchView, set } from "@/state/store";
 
-/** Lights the blocks of `what` in a view until something else, or null, comes: for as long as the
- *  pointer is on a row of a chart, a class, a folder in a list. Call it at every row; between two
- *  rows null is fine, the picture waits a moment before it goes back. Null also when the pointer
- *  leaves the list or the list goes away (its panel closes): nothing else ends it. What a plugin
- *  has marked there stays, under it. Nothing is lit for nodes of another numbering than the
- *  picture's, nor for one that has no block of its own there (`frame.rowOf(node) < 0`: hand over
- *  the folder it is in).
+/** Lights the blocks of `what` in a view until something else, or null, comes. For a row of the
+ *  program's own lists and legends there is `v-point` (state/pointAt.ts), which finds the blocks and
+ *  knows when to come and go; this is what it and the plugins' hover draw with. Between two rows null
+ *  is fine, the picture waits a moment before it goes back. What a plugin has marked stays, under it.
+ *  What has no block of its own there goes into `inside`, with the block it is in.
  *
- *    lightUp(viewId, { generation, nodes: [12, 40] });   // these folders and files
- *    lightUp(viewId, { cls: "video", node: 0 });         // a class, within a node (0: everywhere)
- *    lightUp(viewId, { cls: "video", node: 0, color: "#E07A1F" });  // the bands in the row's colour
+ *    lightUp(viewId, { generation, nodes: [12, 40], color: "#E07A1F" });
  *    lightUp(viewId, null);
  */
 export function lightUp(viewId: string, what: Hint | null): void {

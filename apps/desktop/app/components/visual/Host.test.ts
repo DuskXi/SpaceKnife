@@ -26,12 +26,9 @@ vi.mock("@/visual/overlays", () => ({
   breathingRows: () => [],
   trashMarks: () => [],
   flashOf: () => null,
-  classMarks: () => null,
-  classFade: () => 0,
   trashMoves: () => false,
   trailMark: () => null,
   drawBreath: vi.fn(),
-  drawClassMark: vi.fn(),
   drawFlash: () => false,
   drawTrail: () => [],
   drawTrash: vi.fn(),
@@ -245,6 +242,63 @@ describe("Host", () => {
       putView(f, { hint: { generation: 1, nodes: [7] } });
       await nextTick();
       expect([seen(), layer().exists()]).toEqual(["1", false]);
+      host.unmount();
+    } finally {
+      component.geometry = was;
+    }
+  });
+
+  it("keeps what is lit while the disk is written to: a new picture, a new numbering every moment, answers late", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1000);
+    const was = component.geometry;
+    component.geometry = treemapGeometry as never;
+    try {
+      // the keys are other ones in every numbering; the last block grows
+      const picture = (n: number) => {
+        const block = (key: number, geo: [number, number, number, number]) => ({ key: 100 * n + key, node: 100 * n + key, parent: -1, kind: 0, depth: 1, geo, size: 1n });
+        return encodeFrame<RectFrame>("drawlist.v1", [block(1, [0, 0, 300, 600]), block(2, [302, 0, 300, 600]), block(3, [604, 0, 100 + n, 600])], { width: 1000, height: 600, generation: n, seq: n }).frame;
+      };
+      const hint = (n: number) => ({ generation: n, nodes: [100 * n + 2], color: "#E07A1F" });
+      set({ settings: { values: { "appearance.reduce_motion": "on" } } as never });
+      lit.draw.mockClear();
+      putView(picture(1), { hint: hint(1) });
+      const host = mount(Host, { props: { viewId: VIEW } });
+      await nextTick();
+      const seen: string[] = [];
+      const canvas = host.find<HTMLElement>(".mark-canvas").element;
+      let shade = canvas.style.opacity;
+      Object.defineProperty(canvas, "style", { value: new Proxy({} as Record<string, string>, { set: (_t, k, v: string) => (k === "opacity" && seen.push((shade = v)), true) }) });
+      expect(shade).toBe("1");
+      for (let n = 2; n < 40; n++) {
+        const last = get().views[VIEW]!.hint!;
+        putView(picture(n), { hint: last }); // the picture is there, the answer for it isn't
+        await nextTick();
+        expect(shade).toBe("1");
+        // the labels: only the second block's is at full strength, in the rows of this picture
+        const of = instance.draw.mock.calls.at(-1) as unknown as [{ shade: (row: number) => number }];
+        expect([0, 1, 2].map((r) => of[0].shade(r) === 1)).toEqual([false, true, false]);
+        if (n % 3 === 0) putView(get().views[VIEW]!.frame!, { hint: hint(n - 1) }); // it is late: for the one before
+        if (n % 5 === 0) putView(get().views[VIEW]!.frame!, { hint: hint(n) });
+        await nextTick();
+        expect(shade).toBe("1");
+      }
+      expect(seen).toEqual([]); // not once touched
+      expect(lit.draw).toHaveBeenCalledTimes(1); // it is where it was
+      // a folder is read again: new numbers for what is in it, not for the tree
+      const again = encodeFrame<RectFrame>("drawlist.v1", [1, 2, 3].map((k) => ({ key: 9000 + k, node: 9000 + k, parent: -1, kind: 0, depth: 1, geo: [[0, 0, 300, 600], [302, 0, 300, 600], [604, 0, 140, 600]][k - 1] as [number, number, number, number], size: 1n })), { width: 1000, height: 600, generation: 39, seq: 40 }).frame;
+      putView(picture(39), { hint: hint(39) });
+      await nextTick();
+      putView(again, { hint: get().views[VIEW]!.hint! });
+      await nextTick();
+      expect(shade).toBe("1");
+      putView(again, { hint: { generation: 39, nodes: [9002], color: "#E07A1F" } });
+      await nextTick();
+      expect([shade, seen, lit.draw.mock.calls.length]).toEqual(["1", [], 1]);
+      // the next answer: it isn't there any more
+      const f = picture(40);
+      putView(f, { hint: { generation: 40, nodes: [] } });
+      await nextTick();
+      expect([shade, seen]).toEqual(["0", ["0"]]);
       host.unmount();
     } finally {
       component.geometry = was;

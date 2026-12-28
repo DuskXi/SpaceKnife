@@ -153,10 +153,6 @@
       "badgeBg": { "$value": "#CC483D", "$description": "「清空可释放」角标：与轮廓同色，白字" },
       "badgeText": { "$value": "#FFFFFF" }
     },
-    "classFocus": {
-      "veil": { "$value": "#FFFFFFD9", "$description": "= 树图底的 85%（同暗色）" },
-      "outline": { "$value": "#0A0B0D8C", "$description": "类别高亮细边：深色 55%（暗色是白色 55%）" }
-    },
     "pointed": {
       "veil": { "$value": "#FFFFFF99", "$description": "插件指出几块时其余部分的蒙层：白 60%，洗淡（同类别高亮的做法；压灰的话字和底一起变暗，更难读）" },
       "veilLight": { "$value": "#FFFFFF85", "$description": "轻的：白 52%，观感上约等于暗色的 40%" }
