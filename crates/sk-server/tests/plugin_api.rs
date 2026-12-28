@@ -547,6 +547,17 @@ async fn a_plugin_takes_only_its_share() {
         plugins.run("close_scan".into(), args).await.unwrap();
     }
     assert_eq!(scans(&p.c).await, 1);
+    // closed by somebody else (the program itself, to make room): the place is free again (7-09)
+    for rel in ["a", "b"] {
+        let id = scan_of(&plugins, rel).await.unwrap()["scan_id"].clone();
+        p.c.ok("scan.close", json!({"scan_id": id})).await;
+    }
+    let one = scan_of(&plugins, "a").await.unwrap()["scan_id"].clone();
+    p.c.ok("scan.close", json!({"scan_id": one})).await;
+    let r = plugins
+        .run("close_scan".into(), json!({"scan_id": one}))
+        .await;
+    assert!(r.is_ok(), "{r:?}");
     for n in 0..12 {
         let call = scan_of(&plugins, ["a", "b"][n % 2]);
         let _ = tokio::time::timeout(Duration::from_micros(300 * n as u64), call).await;

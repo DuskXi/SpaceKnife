@@ -233,6 +233,16 @@ impl Toolbox {
         self.inner.client.name.starts_with(PLUGIN_CLIENT)
     }
 
+    /// Gives back the places of scans that the program closed itself, to make room for others.
+    fn settle(&self) {
+        let known: Vec<String> = self.inner.opened.lock().iter().cloned().collect();
+        for id in known {
+            if self.inner.server.scans.lookup(&id).is_none() {
+                self.closed(&id);
+            }
+        }
+    }
+
     /// A scan of this caller's is closed.
     fn closed(&self, id: &str) {
         if self.inner.opened.lock().remove(id) && self.is_plugin() {
@@ -897,6 +907,7 @@ impl Tools {
     /// its place for good.
     async fn open(&self, method: &'static str, params: Value) -> RpcResult<Value> {
         let place = if self.toolbox.is_plugin() {
+            self.toolbox.settle();
             let Ok(p) = self.toolbox.inner.places.clone().try_acquire_owned() else {
                 return Err(RpcError::invalid_params(format!(
                     "at most {PLUGIN_SCANS} scans and snapshots at once: close one with \
@@ -1354,8 +1365,10 @@ impl Tools {
                 "this scan was opened in the app: only the user closes it",
             ));
         }
-        self.call("scan.close", json!({"scan_id": a.scan_id}))
-            .await?;
+        if self.server().scans.lookup(&a.scan_id).is_some() {
+            self.call("scan.close", json!({"scan_id": a.scan_id}))
+                .await?;
+        }
         self.toolbox.closed(&a.scan_id);
         Ok(json!({"closed": a.scan_id}))
     }

@@ -14,7 +14,7 @@ import { fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { authorText, sourceBadge } from "@/lib/plugins";
 import type { PluginInfo, PluginList, PluginPreview } from "@/protocol/generated";
-import { call, onPluginsChanged, updateSettings } from "@/state/actions";
+import { call, cancellable, onPluginsChanged, updateSettings } from "@/state/actions";
 import { canShowPlugins, openPlugin } from "@/state/plugins";
 import { set, toast, useApp } from "@/state/store";
 
@@ -65,12 +65,39 @@ async function change(run: () => Promise<PluginList>): Promise<boolean> {
   }
 }
 
-async function look(params: { path?: string; id?: string }): Promise<void> {
+interface Look {
+  path?: string;
+  id?: string;
+  repository?: string;
+  version?: string;
+}
+/** what is being fetched from a repository, and how to give it up */
+const fetching = shallowRef<{ cancel: () => void } | null>(null);
+const repository = ref("");
+/** why nothing came of the repository: stays there, it can be a line for every version */
+const nothing = ref("");
+
+async function look(p: Look): Promise<void> {
+  const { promise, cancel } = cancellable("plugin.inspect", { path: p.path ?? "", id: p.id ?? "", repository: p.repository ?? "", version: p.version ?? "" });
+  const mine = { cancel };
+  if (p.repository) fetching.value = mine;
+  nothing.value = "";
   try {
-    preview.value = await call("plugin.inspect", { path: params.path ?? "", id: params.id ?? "" });
+    const found = await promise; // null: given up
+    if (found) preview.value = found;
   } catch (err) {
-    fail(err);
+    if (p.repository && !preview.value) nothing.value = err instanceof Error ? err.message : String(err);
+    else fail(err);
+  } finally {
+    if (fetching.value === mine) fetching.value = null;
   }
+}
+onScopeDispose(() => fetching.value?.cancel());
+
+/** Another version of the plugin that is being looked at. */
+function lookAt(version: string): void {
+  const s = preview.value?.plugin.source;
+  if (s?.kind === "repository") void look({ repository: s.path ? `${s.url}#${s.path}` : s.url, version });
 }
 
 async function pickFile(): Promise<void> {
@@ -193,8 +220,17 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
         <button class="ghost small" :disabled="busy" @click="pickFile"><Icon name="file" :size="14" /> {{ t("选文件…") }}</button>
         <button class="ghost small" :disabled="busy" @click="pickFolder"><Icon name="folder" :size="14" /> {{ t("选文件夹…") }}</button>
       </SetRow>
+      <SetRow :name="t('从仓库地址安装')" :desc="t('https:// 开头的 git 仓库，插件不在最上面一层时后面加 #文件夹。装的是某一个版本，不会自己更新')">
+        <input v-model="repository" class="set-text-input" type="url" spellcheck="false" placeholder="https://github.com/lenny/tools" :aria-label="t('仓库地址')" :disabled="!!fetching" @keydown.enter="repository && look({ repository })" />
+        <button v-if="!fetching" class="ghost small" :disabled="busy || !repository.trim()" @click="look({ repository })">{{ t("查看…") }}</button>
+        <template v-else>
+          <span class="muted small" role="status">{{ t("正在取…") }}</span>
+          <button class="ghost small" @click="fetching.cancel()">{{ t("取消") }}</button>
+        </template>
+      </SetRow>
+      <div v-if="nothing" class="set-row"><span class="set-error plugin-nothing" role="alert">{{ nothing }}</span></div>
       <SetRow v-if="list?.no_code" :name="t('现在只能装扩展包')" :desc="list.no_code" />
     </div>
   </section>
-  <PluginDialog v-if="preview" :key="preview.preview_id" :preview="preview" :all-off="!list?.enabled" :busy="busy" @install="install" @close="preview = null" />
+  <PluginDialog v-if="preview" :key="preview.preview_id" :preview="preview" :all-off="!list?.enabled" :busy="busy || !!fetching" @install="install" @version="lookAt" @close="(fetching?.cancel(), (preview = null))" />
 </template>

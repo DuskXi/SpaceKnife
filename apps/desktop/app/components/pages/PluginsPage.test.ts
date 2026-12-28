@@ -15,6 +15,15 @@ vi.mock("@/state/actions", () => ({
     if (a instanceof Error) throw a;
     return a;
   }),
+  cancellable: vi.fn((method: string, params: Record<string, unknown>) => {
+    sent.calls.push([method, params]);
+    const a = sent.answers[method];
+    if (a === "waits") {
+      let cancel = () => undefined as void;
+      return { promise: new Promise((ok) => (cancel = () => ok(null))), cancel: () => cancel() };
+    }
+    return { promise: a instanceof Error ? Promise.reject(a) : Promise.resolve(a), cancel: () => undefined };
+  }),
   updateSettings: vi.fn(async (v: unknown) => void sent.updates.push(v)),
   onPluginsChanged: () => () => undefined,
 }));
@@ -55,7 +64,7 @@ const plugin = (p: Partial<PluginInfo> = {}): PluginInfo => ({
   ...p,
 });
 const list = (plugins: PluginInfo[], enabled = true): PluginList => ({ enabled, no_code: "", plugins, left: [], problem: "" });
-const preview = (p: Partial<PluginPreview> = {}): PluginPreview => ({ preview_id: "1-1", plugin: plugin(), replaces: null, problems: [], ...p });
+const preview = (p: Partial<PluginPreview> = {}): PluginPreview => ({ preview_id: "1-1", plugin: plugin(), replaces: null, problems: [], versions: [], skipped: [], ...p });
 
 async function page(l: PluginList) {
   sent.answers["plugin.list"] = l;
@@ -168,6 +177,34 @@ describe("PluginsPage", () => {
     w.unmount();
   });
 
+  it("looks into a repository, can give that up, and at another version of it", async () => {
+    const w = await page(list([]));
+    await w.find('input[type="url"]').setValue("https://github.com/lenny/tools");
+    sent.answers["plugin.inspect"] = "waits";
+    await button(w, "查看…").trigger("click");
+    expect(last()).toEqual(["plugin.inspect", { path: "", id: "", repository: "https://github.com/lenny/tools", version: "" }]);
+    expect(w.text()).toContain("正在取…");
+    await button(w, "取消").trigger("click");
+    await flushPromises();
+    expect(w.text()).not.toContain("正在取…");
+    expect(w.find('[role="dialog"]').exists()).toBe(false);
+
+    sent.answers["plugin.inspect"] = new Error("没有能在这里用的版本：\n1.0.0：太旧");
+    await button(w, "查看…").trigger("click");
+    await flushPromises();
+    expect(w.find('[role="alert"]').text()).toContain("1.0.0：太旧");
+
+    const source = { kind: "repository" as const, url: "https://github.com/lenny/tools", path: "ai", tag: "v1.0.0", commit: "ab", verified: true };
+    sent.answers["plugin.inspect"] = preview({ plugin: plugin({ source }), versions: ["2.0.0", "1.0.0"], skipped: ["2.0.0：要 SpaceKnife >=0.5"] });
+    await button(w, "查看…").trigger("click");
+    await flushPromises();
+    const dialog = w.find('[role="dialog"]');
+    expect(dialog.text()).toContain("跳过了 1 个更新的版本");
+    expect(dialog.text()).toContain("要 SpaceKnife >=0.5");
+    await dialog.find("select").setValue("2.0.0");
+    expect(last()[1]).toMatchObject({ repository: "https://github.com/lenny/tools#ai", version: "2.0.0" });
+  });
+
   it("switches one off, and a permission", async () => {
     const w = await page(list([plugin()]));
     sent.answers["plugin.enable"] = list([plugin({ enabled: false })]);
@@ -188,7 +225,7 @@ describe("PluginsPage", () => {
     sent.answers["plugin.inspect"] = preview();
     await w.find('[role="switch"]').trigger("click");
     await flushPromises();
-    expect(last()).toEqual(["plugin.inspect", { path: "", id: "lenny.page" }]);
+    expect(last()).toEqual(["plugin.inspect", { path: "", id: "lenny.page", repository: "", version: "" }]);
     expect(sent.calls.some(([m]) => m === "plugin.enable")).toBe(false);
     await button(w, "详情").trigger("click");
     expect(w.text()).toContain("改了 web/a.js");

@@ -164,6 +164,29 @@ impl Collector {
         Ok(true)
     }
 
+    /// Checks a folder that is named by itself (a repository's), before what is in it: the same rules,
+    /// and the same name only once. False: left out with everything in it.
+    pub fn wants_folder(&mut self, path: &str) -> Result<bool, PackageError> {
+        if litter(path) {
+            return Ok(false);
+        }
+        check_path(path)?;
+        let before = self
+            .seen
+            .insert(path.to_ascii_lowercase(), format!("{path}/"));
+        match before {
+            None => Ok(true),
+            Some(other) => fail(
+                "case",
+                tr!(
+                    "{a} 和 {b} 在不分大小写的系统上是同一个名字",
+                    a = path,
+                    b = other.trim_end_matches('/')
+                ),
+            ),
+        }
+    }
+
     /// Takes the content of a path [`Collector::wants`] said yes to.
     pub fn add(&mut self, path: &str, content: Vec<u8>) -> Result<(), PackageError> {
         if content.len() as u64 > self.room() {

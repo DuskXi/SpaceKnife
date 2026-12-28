@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "07612867ad21257b";
+export const SCHEMA_HASH = "dc121eb50ea6dd0a";
 
 export interface AgeCond {
   end: number;
@@ -1396,6 +1396,13 @@ export interface PluginInspectParams {
   id?: string;
   /** A folder or `.skplugin` file */
   path?: string;
+  /**
+   * Or a git repository's `https://` address, with `#folder` where the plugin isn't at its top.
+   * Takes as long as the download does; `$/cancel` stops it
+   */
+  repository?: string;
+  /** The version to take from the repository; "": the newest that runs here */
+  version?: string;
 }
 
 export interface PluginInstallParams {
@@ -1477,6 +1484,10 @@ export interface PluginPreview {
   /** Why it can't be installed; empty: it can */
   problems: string[];
   replaces: PluginReplaces | null;
+  /** From a repository: why newer versions were passed over */
+  skipped: string[];
+  /** From a repository: the versions there are, newest first */
+  versions: string[];
 }
 
 /** What installing would replace. */

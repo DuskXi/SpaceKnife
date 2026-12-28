@@ -467,6 +467,105 @@ pub async fn send(
     Ok(())
 }
 
+/// An answer taken whole.
+#[derive(Debug)]
+pub struct Whole {
+    pub status: u16,
+    headers: HeaderMap,
+    pub body: Vec<u8>,
+}
+
+impl Whole {
+    pub fn header(&self, name: &str) -> Option<String> {
+        let v = self.headers.get(name)?;
+        Some(v.to_str().ok()?.to_owned())
+    }
+}
+
+/// Between two pieces of an answer that is taken whole: nobody thinks there.
+const SILENT: Duration = Duration::from_secs(60);
+
+/// Sends one request of the program's own to such an address and takes the answer, `most` bytes of
+/// it at the longest. As [`send`]: no redirect is followed, dropping the future closes everything.
+pub async fn whole(
+    target: &Target,
+    path: &str,
+    body: Option<Vec<u8>>,
+    headers: HeaderMap,
+    agent: &str,
+    own: &OwnPorts,
+    most: usize,
+) -> Result<Whole, NetError> {
+    let Some(path) = target.address.below(path) else {
+        return fail("NET_REFUSED", "the path leaves the address");
+    };
+    let stream = match tokio::time::timeout(CONNECT, connect(target, own)).await {
+        Ok(s) => s?,
+        Err(_) => return fail("NET_TIMEOUT", "no connection within 15 seconds"),
+    };
+    let gone = |e: hyper::Error| NetError {
+        code: "NET_FAILED",
+        message: format!("the connection: {e}"),
+    };
+    let io = hyper_util::rt::TokioIo::new(stream);
+    let (mut sender, connection) = hyper::client::conn::http1::handshake(io)
+        .await
+        .map_err(gone)?;
+    let mut b = hyper::Request::builder()
+        .method(if body.is_some() { "POST" } else { "GET" })
+        .uri(path)
+        .header("host", target.address.authority())
+        .header("user-agent", agent);
+    let all = b.headers_mut().expect("the parts so far are valid");
+    all.extend(headers);
+    let request = b
+        .body(axum::body::Body::from(body.unwrap_or_default()))
+        .map_err(|e| NetError {
+            code: "BAD_REQUEST",
+            message: e.to_string(),
+        })?;
+    let take = async {
+        let silent = || NetError {
+            code: "NET_TIMEOUT",
+            message: "nothing came for 60 seconds".into(),
+        };
+        let answer = tokio::time::timeout(SILENT, sender.send_request(request)).await;
+        let answer = answer.map_err(|_| silent())?.map_err(gone)?;
+        let (head, body) = answer.into_parts();
+        let mut body = std::pin::pin!(body);
+        let mut out = Vec::new();
+        loop {
+            let next = poll_fn(|cx| body.as_mut().poll_frame(cx));
+            let next = tokio::time::timeout(SILENT, next).await;
+            let Some(frame) = next.map_err(|_| silent())? else {
+                break;
+            };
+            let Ok(data) = frame.map_err(gone)?.into_data() else {
+                continue; // trailers
+            };
+            if out.len() + data.len() > most {
+                return fail("NET_TOO_LARGE", format!("more than {most} bytes"));
+            }
+            out.extend_from_slice(&data);
+        }
+        Ok(Whole {
+            status: head.status.as_u16(),
+            headers: head.headers,
+            body: out,
+        })
+    };
+    // the connection is driven here, beside the taking of what comes over it
+    let mut take = std::pin::pin!(take);
+    let mut connection = std::pin::pin!(connection);
+    let mut open = true;
+    loop {
+        tokio::select! {
+            r = &mut take => return r,
+            _ = &mut connection, if open => open = false,
+        }
+    }
+}
+
 /// Takes keys out of bytes that come in pieces: `[…]` where one was, also where it was cut.
 struct Mask {
     secrets: Vec<Vec<u8>>,

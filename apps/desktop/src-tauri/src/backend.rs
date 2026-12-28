@@ -156,6 +156,7 @@ pub fn start(app: &AppHandle) {
             system_locale: facts.system_locale,
             no_plugin_code: crate::plugin_view::unsupported(),
             no_plugins: std::env::args_os().any(|a| a == "--no-plugins"),
+            local_repositories: false,
             ..Default::default()
         };
         let backend = app.state::<Backend>();

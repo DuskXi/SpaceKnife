@@ -39,6 +39,7 @@ url = "2"
 ureq = { workspace = true }
 # system task (helper, disks, io): plist output of diskutil / ioreg (parsed on every platform: tested here)
 plist = "1.7"
+sha1-checked = { version = "0.10", default-features = false, features = ["std"] }
 
 # analysis task (ops): recycle bin, Restart Manager, registry
 [target."cfg(windows)".dependencies.windows-sys]

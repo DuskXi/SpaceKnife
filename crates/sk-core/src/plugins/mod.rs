@@ -4,6 +4,7 @@
 //! - [`manifest`] `plugin.toml`, read strictly; which versions fit this program
 //! - [`package`], `zip` a plugin's files in memory, within limits; their fingerprint
 //! - [`registry`] `config/plugins.json`, shared between processes
+//! - [`git`] a plugin from a repository: what git sends, read and checked
 //! - [`content`] rules, export templates and colours of extension packs
 //! - [`explain`] what the user is told before switching one on
 //! - [`page`] what a plugin's view may load, and with which policy
@@ -15,6 +16,7 @@
 pub mod address;
 pub mod content;
 pub mod explain;
+pub mod git;
 pub mod manifest;
 pub mod package;
 pub mod page;

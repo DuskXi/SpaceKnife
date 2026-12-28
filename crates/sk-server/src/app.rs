@@ -67,6 +67,9 @@ pub struct ServeOptions {
     pub plugin_http: bool,
     /// started with `--no-plugins`: no plugin works in this run, whatever the settings say
     pub no_plugins: bool,
+    /// plugins may come from a repository on this computer, without TLS: only for tests, no command
+    /// line or setting reaches it
+    pub local_repositories: bool,
 }
 
 impl Default for ServeOptions {
@@ -84,6 +87,7 @@ impl Default for ServeOptions {
             no_plugin_code: Some(sk_core::plugins::NoCode::NoWindow),
             plugin_http: false,
             no_plugins: false,
+            local_repositories: false,
         }
     }
 }
@@ -191,6 +195,8 @@ pub struct Config {
     pub plugin_http: bool,
     /// [`ServeOptions::no_plugins`]
     pub no_plugins: bool,
+    /// [`ServeOptions::local_repositories`]
+    pub local_repositories: bool,
 }
 
 /// Everything the sessions share.
@@ -411,6 +417,7 @@ pub async fn start_with(opts: ServeOptions, tuning: Tuning) -> anyhow::Result<Se
         no_plugin_code: opts.no_plugin_code,
         plugin_http: opts.plugin_http,
         no_plugins: opts.no_plugins,
+        local_repositories: opts.local_repositories,
     };
     let server = build(config, tuning.routes, tuning.settings_file, tuning.log_bus);
     server.port.store(port, Ordering::SeqCst);

@@ -244,6 +244,7 @@ pub fn serve(args: ServeArgs) -> i32 {
         no_plugin_code: (!args.plugin_views).then_some(sk_core::plugins::NoCode::NotHere),
         plugin_http: args.plugin_views,
         no_plugins: args.no_plugins,
+        local_repositories: false,
     };
     let tuning = Tuning {
         hello_timeout: Duration::from_secs_f64(args.hello_timeout.max(0.1)),

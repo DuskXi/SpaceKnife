@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use sk_core::plugins::address::{Address, Reach};
 use sk_core::plugins::explain::{NoticeKind, notices};
+use sk_core::plugins::git::repository::Repository;
 use sk_core::plugins::manifest::{Host, Manifest, Permission, SettingKind, When};
 use sk_core::plugins::registry::Source;
 use sk_core::plugins::vault::Vault;
@@ -29,7 +30,7 @@ use sk_protocol::plugins::{
 
 use crate::app::{Config, Server};
 use crate::plugins::api::own_ports;
-use crate::plugins::{Whereabouts, net};
+use crate::plugins::{Whereabouts, net, repo};
 use crate::rpc::{Call, Router, RpcError, RpcResult};
 use crate::topics::TopicRegistry;
 
@@ -421,6 +422,8 @@ fn preview(p: &Preview) -> PluginPreview {
             ask_data: r.ask_data,
         }),
         problems: p.problems.clone(),
+        versions: Vec::new(),
+        skipped: Vec::new(),
     }
 }
 
@@ -489,6 +492,16 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
     r.add::<PluginInspect, _, _>(|call, p| async move {
         by_the_user(&call)?;
         let server = call.server.clone();
+        if !p.repository.is_empty() {
+            let local = server.config.local_repositories;
+            let r = Repository::parse(&p.repository, local).map_err(RpcError::invalid_request)?;
+            let found = repo::find(&server, &r, &p.version).await.map_err(refused)?;
+            let looked =
+                crate::compute::blocking(move || server.plugins.inspect(found.files, found.source));
+            let mut out = preview(&*looked.await?.map_err(refused)?);
+            (out.versions, out.skipped) = (found.versions, found.skipped);
+            return Ok(out);
+        }
         let found = crate::compute::blocking(move || match p.id.is_empty() {
             true => server.plugins.inspect_path(Path::new(&p.path)),
             false => server.plugins.inspect_installed(&p.id),

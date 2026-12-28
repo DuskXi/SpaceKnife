@@ -238,12 +238,21 @@ pub struct PluginInspectParams {
     /// Or an installed plugin whose files were changed, to agree to them as they are
     #[serde(default)]
     pub id: String,
+    /// Or a git repository's `https://` address, with `#folder` where the plugin isn't at its top.
+    /// Takes as long as the download does; `$/cancel` stops it
+    #[serde(default)]
+    pub repository: String,
+    /// The version to take from the repository; "": the newest that runs here
+    #[serde(default)]
+    pub version: String,
 }
 
 impl Validate for PluginInspectParams {
     fn validate(&self) -> ValidationResult {
         v::str_len("path", &self.path, 0, 4096)?;
-        v::str_len("id", &self.id, 0, 60)
+        v::str_len("id", &self.id, 0, 60)?;
+        v::str_len("repository", &self.repository, 0, 500)?;
+        v::str_len("version", &self.version, 0, 60)
     }
 }
 
@@ -278,6 +287,12 @@ pub struct PluginPreview {
     pub replaces: Option<PluginReplaces>,
     /// Why it can't be installed; empty: it can
     pub problems: Vec<String>,
+    /// From a repository: the versions there are, newest first
+    #[serde(default)]
+    pub versions: Vec<String>,
+    /// From a repository: why newer versions were passed over
+    #[serde(default)]
+    pub skipped: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

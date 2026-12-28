@@ -52,7 +52,7 @@ impl Source {
             Source::File => "file".to_owned(),
             Source::Official => "official".to_owned(),
             Source::Listed => "listed".to_owned(),
-            Source::Repository { url, path, .. } => format!("repository {url}#{path}"),
+            Source::Repository { url, path, .. } => super::git::repository::owner(url, path),
         }
     }
 

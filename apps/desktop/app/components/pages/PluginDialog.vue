@@ -17,7 +17,7 @@ import { authorText, sourceBadge } from "@/lib/plugins";
 import type { PluginPreview } from "@/protocol/generated";
 
 const props = defineProps<{ preview: PluginPreview; allOff: boolean; busy?: boolean }>();
-const emit = defineEmits<{ install: [PluginConsent]; close: [] }>();
+const emit = defineEmits<{ install: [PluginConsent]; version: [string]; close: [] }>();
 
 const p = computed(() => props.preview.plugin);
 const allowed = reactive<Record<string, boolean>>(Object.fromEntries(props.preview.plugin.permissions.map((x) => [x.name, true])));
@@ -42,6 +42,16 @@ const install = () => emit("install", { permissions: { ...allowed }, hide_home: 
         <span :class="['set-badge', { warn: p.source.kind !== 'official' }]">{{ sourceBadge(p.source.kind) }}</span>
       </p>
       <div class="plugin-dialog-body">
+        <label v-if="preview.versions.length > 1" class="plugin-version">
+          {{ t("版本") }}
+          <select class="set-text-input" :value="p.version" :disabled="busy" @change="emit('version', ($event.target as HTMLSelectElement).value)">
+            <option v-for="v in preview.versions" :key="v" :value="v">{{ v }}</option>
+          </select>
+        </label>
+        <details v-if="preview.skipped.length" class="muted small">
+          <summary>{{ t("跳过了 {n} 个更新的版本", { n: preview.skipped.length }) }}</summary>
+          <div v-for="x in preview.skipped" :key="x">{{ x }}</div>
+        </details>
         <ul v-if="refused" class="plugin-problems">
           <li v-for="x in preview.problems" :key="x">{{ x }}</li>
         </ul>

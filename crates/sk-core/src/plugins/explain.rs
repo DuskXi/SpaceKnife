@@ -4,7 +4,8 @@
 
 use super::address::{Address, Reach};
 use super::content::Content;
-use super::manifest::{Manifest, Permission};
+use super::git::repository::Repository;
+use super::manifest::{Manifest, Permission, visible};
 use super::registry::Source;
 use crate::i18n::t;
 use crate::tr;
@@ -188,11 +189,49 @@ pub fn notices(
             t("第三方插件。SpaceKnife 只做基本检查，不保证没有风险。").to_owned(),
             none(),
         ),
-        Source::File | Source::Repository { .. } => add(
-            NoticeKind::Source,
-            t("第三方插件。没有人替你看过它，作者的身份也未经核实。").to_owned(),
-            none(),
-        ),
+        Source::File | Source::Repository { .. } => {
+            if let Source::Repository {
+                url,
+                path,
+                tag,
+                commit,
+                verified,
+            } = source
+            {
+                let from = Repository {
+                    url: url.clone(),
+                    folder: path.clone(),
+                };
+                let commit: String = commit.chars().take(10).collect();
+                add(
+                    NoticeKind::Source,
+                    if tag.is_empty() {
+                        tr!(
+                            "来自 {repository}，提交 {commit}。这个仓库没有发布过版本，装的是现在这一份。",
+                            repository = from.to_string(),
+                            commit = commit
+                        )
+                    } else {
+                        tr!(
+                            "来自 {repository}，标签 {tag}，提交 {commit}。",
+                            repository = from.to_string(),
+                            tag = visible(tag),
+                            commit = commit
+                        )
+                    },
+                    if *verified || tag.is_empty() {
+                        none()
+                    } else {
+                        t("没有核对过是不是作者发布的那一份。").to_owned()
+                    },
+                );
+            }
+            add(
+                NoticeKind::Source,
+                t("第三方插件。没有人替你看过它，作者的身份也未经核实。").to_owned(),
+                none(),
+            );
+        }
     }
     out
 }

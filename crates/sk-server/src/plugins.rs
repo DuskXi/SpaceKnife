@@ -11,6 +11,7 @@
 pub mod api;
 pub mod http;
 pub mod net;
+pub mod repo;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
