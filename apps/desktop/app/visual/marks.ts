@@ -71,7 +71,7 @@ export interface MarkSet {
   /** with the light ones: what is in blocks (inside.ts) */
   chips: Chip[];
   left: Unsaid[];
-  /** where those blocks are: nothing is to lie over them (none of many) */
+  /** where it is lit: nothing is to lie over that (none of many) */
   boxes: Box[];
   /** the rest is under a veil; not when all that can be said is that it is somewhere in the picture */
   veiled: boolean;
@@ -158,23 +158,20 @@ export const overlap = (a: Box, b: Box, room = 0): boolean => a.x < b.x + b.w + 
 
 // ------------------------------------------------------------------ the marks
 
-/** The folders all of whose contents are lit, drawn and nearly all of it: they are lit themselves.
- *  Returns which those are. */
-function whole(f: VisualFrame, how: Uint8Array): Uint8Array {
-  const out = new Uint8Array(f.count);
+/** The folders all of whose contents are lit, drawn and nearly all of it: they are lit themselves. */
+function whole(f: VisualFrame, how: Uint8Array): void {
   const all = new Uint8Array(f.count).fill(1);
   const sum = new Float64Array(f.count);
   const has = new Uint8Array(f.count);
   // children come after their parents: from the end each folder's contents are known when it comes
   for (let i = f.count - 1; i >= 0; i--) {
-    if (!how[i] && f.kind[i] === Kind.FOLDER && has[i] && all[i] && sum[i]! >= ALL_OF_IT * Number(f.size[i]!)) how[i] = out[i] = 1;
+    if (!how[i] && f.kind[i] === Kind.FOLDER && has[i] && all[i] && sum[i]! >= ALL_OF_IT * Number(f.size[i]!)) how[i] = 1;
     const p = f.parent[i]!;
     if (p < 0) continue;
     has[p] = 1;
     sum[p]! += Number(f.size[i]!);
     if (!how[i]) all[p] = 0;
   }
-  return out;
 }
 
 export interface MarkInk {
@@ -198,7 +195,7 @@ export function markSet<F extends VisualFrame>(g: VisualGeometry<F>, f: F, pick:
   const picked = new Uint8Array(f.count);
   for (const r of pick.rows) if (r >= 0 && r < f.count) how[r] = picked[r] = 1;
   for (let i = 0; i < f.count; i++) if (!how[i] && f.parent[i]! >= 0 && how[f.parent[i]!]) how[i] = 1;
-  const grown = pick.light ? whole(f, how) : null;
+  if (pick.light) whole(f, how);
 
   const rows: Hit[] = [];
   const units: Hit[] = [];
@@ -241,13 +238,13 @@ export function markSet<F extends VisualFrame>(g: VisualGeometry<F>, f: F, pick:
     const { rows: own } = parts;
     putParts(shapes, space, { pieces: piecesOf(space, parts.cells, false), radius: (i) => radius(own[i]!), tint: (i) => ink.tintOf(own[i]!), nested: parts.nested.map(nests), own: parts.cells, part: parts.part, within: parts.within }, pen, (i) => wide(g.box(f, own[i]!).major * g.box(f, own[i]!).minor), dpr);
   }
-  // In a folder that is lit because all in it is, what lies side by side runs together as well: to
-  // the middle of the gaps, within the folder's own edge and under its header.
+  // Within a folder that is lit, what lies side by side runs together as well: to the middle of the
+  // gaps, within the folder's own edge and under its header. (Full marks leave it its blocks.)
   const by = Math.ceil(space.gapX / 2);
   const run = (r: Hit) => {
     const n = nests(r);
     const c = n.cell;
-    return grown?.[f.parent[r]!] && f.kind[r] !== Kind.FOLDER ? { ...n, cell: [c[0] - by, c[1] - by, c[2] + by, c[3] + by] as const, radius: 0 } : n;
+    return pick.light && f.kind[r] !== Kind.FOLDER ? { ...n, cell: [c[0] - by, c[1] - by, c[2] + by, c[3] + by] as const, radius: 0 } : n;
   };
   putLit(shapes, space, { pieces, radius: (i) => radius(units[i]!), tint: (i) => ink.tintOf(units[i]!), nested: within.filter((r) => g.cell(f, r)).map(run) }, pen, (p) => wide(area[p]!));
   if (!pick.light && inner.length) {
@@ -262,6 +259,7 @@ export function markSet<F extends VisualFrame>(g: VisualGeometry<F>, f: F, pick:
   if (parts) for (const r of [...parts.rows, ...parts.nested]) how[r] = 2;
   const set: MarkSet = { light: pick.light, dpr, space, rows, how, shapes, box, pieces: pieces.count, tier, marks: [], chips: [], left: [], boxes: [], veiled: rows.length > 0 || !!parts };
   if (parts) Object.assign(set, wordsOf(g, f, parts, dpr, ink.measure));
+  if (pick.light && count <= 8) set.boxes = [...units, ...(parts?.rows ?? [])].map((u) => g.bounds(f, u)).filter((b) => b !== null);
   if (all && all.label) set.left = [{ at: f.info.breadcrumb.at(-1)?.label ?? "", what: all.label }];
   if (!pick.light) numbers(g, f, pick, set, nested);
   return set;

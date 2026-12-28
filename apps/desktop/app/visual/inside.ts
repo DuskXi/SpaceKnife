@@ -132,9 +132,9 @@ export function partsOf<F extends VisualFrame>(g: VisualGeometry<F>, f: F, items
 }
 
 /** What is written, and where; of many nothing is. */
-export function wordsOf<F extends VisualFrame>(g: VisualGeometry<F>, f: F, p: Parts, dpr: number, measure: (text: string) => number): { chips: Chip[]; left: Unsaid[]; boxes: Box[] } {
+export function wordsOf<F extends VisualFrame>(g: VisualGeometry<F>, f: F, p: Parts, dpr: number, measure: (text: string) => number): { chips: Chip[]; left: Unsaid[] } {
   const many = p.rows.length > FEW;
-  const out = { chips: [] as Chip[], left: [] as Unsaid[], boxes: many ? [] : p.rows.map((r) => g.bounds(f, r)).filter((b) => b !== null) };
+  const out = { chips: [] as Chip[], left: [] as Unsaid[] };
   p.rows.forEach((r, i) => {
     const label = p.labels[i]!;
     // (the folder that a merged block belongs to has the name)

@@ -97,7 +97,6 @@ describe("the marks of blocks that something is in", () => {
     expect(c.x >= 10 && c.y >= 20 && c.x + c.w <= 310 && c.y + c.h <= 213).toBe(true);
     expect(overlap(c, { x: 10, y: 20, w: 74, h: 34 })).toBe(false);
     expect(s.left).toEqual([{ at: "tiny", what: "cache.bin · 1 GB" }]);
-    expect(s.boxes).toHaveLength(2);
   });
 
   it("keep the words inside a sector", () => {
@@ -117,7 +116,7 @@ describe("the marks of blocks that something is in", () => {
     const f = blocks(Array.from({ length: 60 }, (_, i) => ({ geo: [(i % 10) * 100, Math.floor(i / 10) * 100, i === 5 ? 3 : 90, 90] as const, name: `d${i}` })));
     const s = make(treemapGeometry, f, Array.from({ length: 60 }, (_, i) => one(i + 1, 0.2, i < 3 ? "x · 1 GB" : "")))!;
     const said = wordsOf(treemapGeometry, f, s, 1, measure);
-    expect([s.rows.length, said.chips.length, said.boxes.length]).toEqual([59, 0, 0]);
+    expect([s.rows.length, said.chips.length]).toEqual([59, 0]);
   });
 });
 

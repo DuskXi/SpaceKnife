@@ -90,7 +90,11 @@ describe("light marks", () => {
     expect([s.rows, s.pieces]).toEqual([[0, 1, 2], 1]);
     expect(decoded(s).find((x) => x.color === "row 0")!.cell).toEqual([0, 0, 301, 123]); // to the middle of the gap around it, inside the picture
     expect([...s.how]).toEqual([1, 1, 1, 0]);
+    // side by side in it they meet in the middle of the gap, and leave the header alone
+    expect(decoded(s).filter((x) => /row [12]/.test(x.color)).map((x) => x.cell)).toEqual([[2, 19, 104, 120], [104, 19, 298, 120]]);
+    expect(decoded(set(treemapGeometry, f, [0])).find((x) => x.color === "row 1")!.cell).toEqual([3, 20, 103, 119]);
     expect(set(treemapGeometry, f, [1], true).rows).toEqual([1]);
+    expect(set(treemapGeometry, f, [1, 3], true).boxes).toEqual([{ x: 3, y: 20, w: 100, h: 99 }, { x: 400, y: 0, w: 50, h: 50 }]);
     // there is more in it than the picture shows
     const half = blocks({ geo: [0, 0, 300, 122], kind: Kind.FOLDER, size: 400n }, { geo: [3, 20, 294, 99], parent: 0, size: 100n });
     expect(set(treemapGeometry, half, [1], true).rows).toEqual([1]);
