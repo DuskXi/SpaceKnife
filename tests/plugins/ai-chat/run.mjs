@@ -336,7 +336,7 @@ async function moving() {
   const many = (list, how) => new Set(list.filter((x) => how.test(x))).size;
   check(seen.now.some((x) => /在读 ≈?[\d,]+ 词元/.test(x)), `等第一个词时写明在读多少：${seen.now.find((x) => x.includes("在读"))}`);
   check(many(seen.think, /每秒约 [\d,.]+ 词元 · 写了约 \d+/) >= 5, `想的时候每秒多少一直在变（${seen.think.length} 次）：${seen.think.at(-1)}`);
-  check(many(seen.now, /在写 · 每秒约 [\d,.]+ 词元 · 写了约 \d+/) >= 5, `写的时候每秒多少一直在变：${seen.now.at(-1)}`);
+  check(many(seen.now, /在写 · 每秒约 [\d,.]+ 词元 · 写了约 \d+/) >= 5, `写的时候每秒多少一直在变（${many(seen.now, /在写 · 每秒约/)} 次）：${seen.now.at(-1)}`);
   check(seen.ring.length >= 4, `占了多少上下文也在变：${seen.ring.slice(0, 3).join("，")} … ${seen.ring.at(-1)}`);
   await ui.eval(`document.querySelector(".gauge").click()`);
   const made = await ui.text(".made");
