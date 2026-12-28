@@ -2,7 +2,7 @@
 # goes online. It uses only the interface every plugin has (docs/plugins.md, section 5).
 manifest = 1
 id = "spaceknife.dev-cleanup"
-version = "0.1.2"
+version = "0.2.0"
 name = "开发者清理"
 description = "按项目列出能重新生成的文件夹（target、node_modules、虚拟环境等）：占多少、源码多久没动、凭什么认出来、重新生成要付出什么。删不删由你决定。"
 author = "SpaceKnife"
@@ -18,6 +18,7 @@ host = ">=0.3.8"
 [page]
 entry = "web/index.html"
 icon = "icon.svg"
+opens = ["tab", "panel"] # its lists are wide tables; in the panel they fold (web/style.css)
 
 [[permissions]]
 use = "scan.read"
@@ -34,22 +35,22 @@ use = "files.save"
 why = "把清单存成 CSV 文件，存在哪由你选。"
 i18n.en.why = "To save the list as a CSV file where you choose."
 
-# TODO: `opens = ["tab", "panel"]` above, `places` here, once the program knows them (docs/plugins.md,
-# section 5.3): this one on the start page and when a scan is done, "selected" in the details.
 [[commands]]
 id = "whole"
 title = "找能重新生成的开发文件"
 when = "always"
+places = ["start", "scan-done"]
 i18n.en.title = "Find development files that can be made again"
 
 [[commands]]
 id = "selected"
 title = "在这里找能重新生成的"
 when = "selection"
+places = ["details"]
 i18n.en.title = "Find here what can be made again"
 
 [[commands]]
 id = "folder"
-title = "开发者清理：看当前文件夹"
+title = "看当前文件夹"
 when = "scan"
-i18n.en.title = "Developer cleanup: look in this folder"
+i18n.en.title = "Look in this folder"

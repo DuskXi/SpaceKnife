@@ -39,6 +39,13 @@ let app, ui;
 const shot = async (name, page = ui) => o.out && page.shot(join(o.out, `${name}.png`)).catch(() => {});
 const basket = async () => (await app.backend.call("basket.list")).items;
 const done = (seconds = 30) => until(() => ui.has("没有读文件内容"), "查完", seconds);
+/** 切到主界面的一个标签：按下时就切，不等松开。 */
+const switchTo = (title) =>
+  app.main.eval(`(() => {
+    const t = [...document.querySelectorAll(".tab")].find((x) => x.innerText.includes(${JSON.stringify(title)}));
+    const r = t.getBoundingClientRect();
+    for (const type of ["pointerdown", "pointerup", "click"]) t.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, isPrimary: true, clientX: r.left + 20, clientY: r.top + 10 }));
+  })()`);
 /** 在命令面板里写几个字，按回车。 */
 async function palette(text) {
   await app.main.eval(`window.focus()`);
@@ -90,7 +97,7 @@ const STEPS = {
     await until(() => app.main.eval(`!!document.querySelector(".plugin-dialog")`), "启用的对话框");
     const text = (await app.main.text(".plugin-dialog")).replace(/\s+/g, " ");
     await shot("00-启用对话框", app.main);
-    const wanted = ["它不能联网", "你扫描过的文件名、路径、大小和时间", "删除篮", "它不能删除"];
+    const wanted = ["开始页", "它不能联网", "你扫描过的文件名、路径、大小和时间", "删除篮", "它不能删除"];
     const missing = wanted.filter((x) => !text.includes(x));
     check(!missing.length, `启用对话框写着不能联网、看得到什么、不能删除${missing.length ? `；没有：${missing.join("、")}\n${text}` : ""}`);
     await app.main.eval(`document.querySelector(".plugin-dialog .primary").click()`);
@@ -98,17 +105,28 @@ const STEPS = {
     check(mine.permissions.map((p) => p.name).sort().join() === "basket.stage,files.save,scan.read", "只要三样权限");
   },
 
-  async 没有扫描时说怎么开始() {
-    await app.backend.call("plugin.show", { id: ID });
+  async 从开始页打开() {
+    // 装好以后开始页就有一张卡；没有扫描时点它，开成整页的标签
+    await switchTo("新扫描");
+    const card = await until(() => app.main.eval(`document.querySelector(".plugin-card")?.innerText`), "开始页的卡片");
+    check(card.includes("开发者清理") && card.includes("找能重新生成的开发文件"), "开始页有它的卡片");
+    await shot("01a-开始页", app.main);
+    await app.main.eval(`document.querySelector(".plugin-card button").click()`);
     ui = await app.panel(ID);
     await until(() => ui.has("还没有打开的扫描"), "空的面板");
     check(await ui.has("先在 SpaceKnife 里扫描你放代码的盘或文件夹"), "没有扫描：说明怎么开始");
+    check((await ui.eval("innerWidth")) >= 760 && (await app.main.eval(`!!document.querySelector(".plugin-column.in-tab")`)), "开成了整页的标签");
     await shot("01-没有扫描");
+    // 后面几步在右侧的面板里走，整页的另有一步
+    await app.main.eval(`document.querySelector(".plugin-panel [aria-label='放到右侧的面板里']").click()`);
+    await until(async () => (await ui.eval("innerWidth")) < 760, "挪到右侧");
   },
 
   async 扫完自己开始找() {
     await scanDisk();
     await done();
+    const offer = await app.main.eval(`document.querySelector(".scan-done .plugin-offer")?.innerText ?? ""`);
+    check(offer.includes("找能重新生成的开发文件") && offer.includes("开发者清理"), `扫完时图的上方有它的按钮：${offer}`);
     const all = await names();
     check(all.includes("web-app") && all.includes("mono/packages/a") && all.includes("cargo-out"), `列出了项目：${all.length} 个`);
     check(!all.some((n) => /家庭照片|in-place|stuff|library|靶场/.test(n)), "不该认的没有列");
@@ -241,6 +259,45 @@ const STEPS = {
     check(at.includes("java"), `点路径在视图里定位：${at.slice(0, 200)}`);
   },
 
+  async 详情栏的入口() {
+    // 上一步在视图里选中了 java/target；收起面板就看得到详情栏
+    const selected = JSON.parse(await ui.eval(`sk.context().then((c) => JSON.stringify(c.scan))`)).selected;
+    await app.main.eval(`document.querySelector(".plugin-panel [aria-label='显示详情栏，插件继续运行']").click()`);
+    const button = await until(() => app.main.eval(`[...document.querySelectorAll(".inspector:not(.plugin-panel) button")].find((b) => b.innerText.includes("在这里找能重新生成的"))?.innerText`), "详情栏的按钮");
+    check(button.includes("开发者清理"), `详情栏里有它的按钮：${button}`);
+    await shot("07b-详情栏", app.main);
+    await app.main.eval(`[...document.querySelectorAll(".inspector:not(.plugin-panel) button")].find((b) => b.innerText.includes("在这里找能重新生成的")).click()`);
+    await until(async () => (await ui.eval(`document.querySelector(".top select").value`)) === selected, "只看选中的");
+    check(true, "从详情栏打开：只看选中的文件夹");
+    await until(() => app.main.eval(`document.querySelector(".plugin-column")?.offsetWidth > 0`), "面板又出来了");
+    await set("看哪里", "");
+    await done();
+  },
+
+  async 整页的标签() {
+    await openProject("web-app");
+    await ui.click(`[data-path=${JSON.stringify(under("code", "web-app", ".next"))}]`);
+    await app.main.eval(`document.querySelector(".plugin-panel [aria-label='在标签页里打开']").click()`);
+    await until(async () => (await ui.eval("innerWidth")) >= 760, "变宽");
+    check((await foot()).includes("选了 1 项"), "挪成整页：不重新载入，勾还在");
+    check(await ui.eval(`getComputedStyle(document.querySelector(".cols")).display === "grid" && getComputedStyle(document.querySelector(".side select")).display === "none"`), "宽的时候是表格，筛选在左边");
+    await ui.eval(`[...document.querySelectorAll(".side .options button")].find((b) => b.innerText.startsWith("Rust")).click()`);
+    check((await names()).every((n) => ["cargo-out", "rust-tool", "feature", "sub"].includes(n)), "点左边的类别就筛选");
+    await ui.eval(`document.querySelector(".side .options button[aria-pressed]").closest(".side").querySelector(".pick:last-child .options button").click()`);
+    await shot("07c-整页");
+    await shot("07d-整页-窗口", app.main);
+    // 点路径：切到扫描的标签，插件还在
+    await openProject("net");
+    await ui.eval(`[...${row("net")}.querySelectorAll(".path:not(.narrow)")].at(-1).setAttribute("data-n", "")`);
+    await ui.click("[data-n]");
+    await until(() => app.main.eval(`document.querySelector(".tab.on")?.innerText.includes("disk")`), "切到扫描的标签");
+    check(true, "整页里点路径：切到扫描的标签定位");
+    await switchTo("开发者清理");
+    await ui.click("全部不选");
+    await app.main.eval(`document.querySelector(".plugin-panel [aria-label='放到右侧的面板里']").click()`);
+    await until(async () => (await ui.eval("innerWidth")) < 760, "挪回右侧");
+  },
+
   async 键盘和主题和英文() {
     await ui.eval(`document.querySelector(".tabs [aria-selected=true]").focus()`);
     await ui.key("ArrowRight", { vk: 39 });
@@ -298,7 +355,7 @@ const STEPS = {
 
 const MANY = {
   启用对话框: STEPS.启用对话框,
-  没有扫描时说怎么开始: STEPS.没有扫描时说怎么开始,
+  从开始页打开: STEPS.从开始页打开,
   async 很大的扫描() {
     await scanDisk(120);
     let from = Date.now();
