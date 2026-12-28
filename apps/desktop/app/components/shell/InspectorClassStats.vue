@@ -119,6 +119,8 @@ const rows = computed<Row[]>(() => {
     });
   return out;
 });
+/** `:class:` takes a group or a kind once the backend's words have it. */
+const filters = (r: Row) => r.depth === 0 || !!vocab.value?.kinds?.some((k) => k.id === r.id);
 const stack = computed(() => rows.value.filter((r) => r.depth === 0).flatMap((r) => r.parts.map((p) => ({ ...p, row: r }))).filter((p) => p.bytes > 0));
 
 // columns as wide as their longest value (mono: 1ch a character), never narrower than the heading
@@ -186,8 +188,8 @@ function toggle(): void {
         </button>
         <button
           :class="['cstat-row', { hot: hot === r.key, minor: r.minor }]"
-          :title="t('{about}。点击按这一类过滤', { about: r.about })"
-          @click="filterByClass(viewId, r.depth === 0 ? r.name : r.id)"
+          :title="filters(r) ? t('{about}。点击按这一类过滤', { about: r.about }) : r.about"
+          @click="filters(r) && filterByClass(viewId, r.depth === 0 ? r.name : r.id)"
           @mouseenter="setHot(r)"
           @mouseleave="setHot(null)"
           @focus="setHot(r)"

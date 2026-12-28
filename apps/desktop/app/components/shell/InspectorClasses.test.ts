@@ -77,6 +77,10 @@ describe("the class totals", () => {
 
   it("filter by the class, the group or the kind that is clicked", async () => {
     const w = stats();
+    await w.findAll(".cstat-row")[1]!.trigger("click"); // a backend whose filters don't know it
+    expect(filterByClass).not.toHaveBeenCalled();
+    set({ vocab: { classes: [], kinds: [{ id: "code/source" }] } as unknown as FilterVocab });
+    await nextTick();
     await w.findAll(".cstat-row")[1]!.trigger("click");
     expect(filterByClass).toHaveBeenLastCalledWith("v1", "code/source");
     await w.findAll(".cstat-row")[0]!.trigger("click");
