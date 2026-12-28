@@ -1,8 +1,8 @@
 //! A folder's space sorted by what it is for: a large folder is taken apart, and what serves the
 //! same purpose in different places is put together.
 //!
-//! What an insight rule knows by its place comes first ([`crate::insights`]), then what a folder
-//! looks like, and files that lie in no such folder go by their own kind. Every byte is in exactly
+//! What an insight rule knows by its place comes first ([`crate::insights`]), then the known places
+//! ([`crate::known`]), then what a folder looks like, and files that lie in no such folder go by their own kind. Every byte is in exactly
 //! one group.
 
 use sk_store::{NodeId, Nodes, StoreError};
@@ -12,6 +12,8 @@ use super::material::{MATERIALS, Material, fixed};
 use super::profile::{Below, Profiles, Tally};
 use crate::i18n::t;
 use crate::insights::{self, InsightKind};
+use crate::known::find::Found;
+use crate::known::rules::{Leaf, Rule};
 
 fixed! {
     /// What space is used for.
@@ -153,13 +155,39 @@ impl Purpose {
     }
 }
 
+impl Purpose {
+    /// What a known place is for; None where its files say it better, each for itself.
+    fn of_place(r: &Rule) -> Option<Purpose> {
+        use sk_protocol::known::KnownKind as K;
+        // (what is known by what it holds alone, such as a training run, is told by its contents:
+        // here they are weighed)
+        let by_holding = r.holds && r.kind == K::Ai;
+        if r.generic || r.project || by_holding {
+            return None;
+        }
+        Some(match (r.leaf, r.kind) {
+            (Some(Leaf::Vcs), _) => Purpose::Code,
+            (Some(Leaf::DevCache), _) => Purpose::Cache,
+            (Some(_), _) => Purpose::Build,
+            (_, K::Game) => Purpose::Games,
+            (_, K::Cache) => Purpose::Cache,
+            (_, K::Vm) => Purpose::Virtual,
+            (_, K::Ai) => Purpose::Models,
+            (_, K::Browser) => Purpose::Software,
+            (_, K::Chat) => Purpose::Chat,
+            (_, K::Backup) => Purpose::Backups,
+            (_, K::Dev | K::Cloud | K::Media | K::Software | K::System) => return None,
+        })
+    }
+}
+
 /// Rules that go by a name many things have (`out`, `build`): what is in the folder outweighs them.
 const BY_COMMON_NAME: &[&str] = &["build-output"];
 
 /// What put a folder in its group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum By {
-    /// an insight rule: its place or name
+    /// an insight rule, or a known place: where it lies, its name, what is in it
     Rule,
     /// it lies where programs or the system keep their things
     Place,
@@ -232,6 +260,7 @@ const CARVE: f64 = 0.2;
 
 struct Sorting<'a> {
     nodes: &'a Nodes,
+    found: Option<&'a Found>,
     profiles: &'a Profiles,
     looks: &'a [Look],
     /// by sizes, not by the space on disk ([`Tally::logical`] of the whole)
@@ -362,8 +391,15 @@ impl Sorting<'_> {
             return None;
         }
         // an extension pack's word isn't SpaceKnife's
-        let r = insights::match_node(self.nodes, node, None)
-            .filter(|r| !r.inside && r.pack.is_empty())?;
+        let r =
+            insights::match_node(self.nodes, node, None).filter(|r| !r.inside && r.pack.is_empty());
+        let Some(r) = r else {
+            let found = self.found?;
+            let sure = found.ending(node).filter(|h| h.sure).map(|h| h.rule);
+            let each = found.room(self.nodes.parent(node).max(0) as NodeId);
+            let mut rules = sure.chain(each).map(|r| &found.lib.rules[r as usize]);
+            return rules.find_map(Purpose::of_place);
+        };
         let looks = &self.looks[i];
         if BY_COMMON_NAME.contains(&r.rule.as_str())
             && looks.sure == Some(Sure::High)
@@ -637,8 +673,14 @@ impl Sorting<'_> {
     }
 }
 
-/// Sorts what is in `node`, naming at most `most` places of each group.
-pub fn groups(nodes: &Nodes, node: NodeId, most: usize) -> Result<Groups, StoreError> {
+/// Sorts what is in `node`, naming at most `most` places of each group. `found`: the known places
+/// of the scan.
+pub fn groups(
+    nodes: &Nodes,
+    node: NodeId,
+    most: usize,
+    found: Option<&Found>,
+) -> Result<Groups, StoreError> {
     let below = Below {
         most: FOLDERS,
         least: LEAST,
@@ -683,6 +725,7 @@ pub fn groups(nodes: &Nodes, node: NodeId, most: usize) -> Result<Groups, StoreE
     }
     let mut s = Sorting {
         nodes,
+        found,
         profiles: &profiles,
         looks: &looks,
         logical,

@@ -273,6 +273,14 @@ struct ClassIndex {
     order: HashMap<String, usize>,
     spellings: Vec<(String, String, String)>,
     display: Vec<String>,
+    /// per class, what a class inside it may be called → its id
+    kinds: HashMap<String, HashMap<String, String>>,
+    /// a class inside a class → the middle class it is in
+    up: HashMap<String, String>,
+    /// (spelling, name with its class's)
+    kind_names: Vec<(String, String)>,
+    /// a class inside a class → its name with its class's
+    shown: HashMap<String, String>,
 }
 
 impl ClassIndex {
@@ -290,15 +298,121 @@ impl ClassIndex {
             }
         }
         let mut order = HashMap::new();
+        // (each class with what is in it right after it)
+        let step = vocab.kinds.len() + 1;
         for (i, c) in vocab.classes.iter().enumerate() {
-            order.insert(c.id.clone(), i);
+            order.insert(c.id.clone(), i * step);
+        }
+        let mut kinds: HashMap<String, HashMap<String, String>> = HashMap::new();
+        let mut up = HashMap::new();
+        let mut kind_names = Vec::new();
+        let mut names: HashMap<String, String> = HashMap::new();
+        for (i, k) in vocab.kinds.iter().enumerate() {
+            let at = order.get(&k.class_id).copied().unwrap_or(usize::MAX / 2);
+            order.entry(k.id.clone()).or_insert(at + 1 + i);
+            up.extend(k.up.iter().map(|u| (k.id.clone(), u.clone())));
+            let class = vocab.classes.iter().find(|c| c.id == k.class_id);
+            let class = class.map_or(&k.class_id, |c| &c.name);
+            let shown = format!("{class}/{}", k.name);
+            names.entry(k.id.clone()).or_insert_with(|| shown.clone());
+            let own = k.id.rsplit('/').next().unwrap_or(&k.id);
+            let own = [k.name.as_str(), own].into_iter();
+            let of = kinds.entry(k.class_id.clone()).or_default();
+            for name in own.chain(k.aliases.iter().map(String::as_str)) {
+                let key = casefold(name);
+                of.entry(key.clone()).or_insert_with(|| k.id.clone());
+                kind_names.push((key, shown.clone()));
+            }
         }
         Self {
+            kinds,
+            up,
+            kind_names,
+            shown: names,
             lookup,
             order,
             spellings,
             display: vocab.classes.iter().map(|c| c.name.clone()).collect(),
         }
+    }
+}
+
+impl ClassIndex {
+    /// The class a spelling (case-folded) names, or the class inside one: `代码/Rust`,
+    /// `code/source/rust`. A whole name comes first: some have a slash themselves.
+    fn find(&self, key: &str) -> Option<&String> {
+        if let Some(id) = self.lookup.get(key) {
+            return Some(id);
+        }
+        let cuts = |s: &str| -> Vec<usize> { s.rmatch_indices('/').map(|m| m.0).collect() };
+        cuts(key).into_iter().find_map(|i| {
+            let class = self.lookup.get(key[..i].trim())?;
+            let kinds = self.kinds.get(class)?;
+            let rest = key[i + 1..].trim();
+            kinds.get(rest).or_else(|| {
+                // with the middle class written out
+                cuts(rest).into_iter().find_map(|j| {
+                    let mid = kinds.get(rest[..j].trim())?;
+                    let kind = kinds.get(rest[j + 1..].trim())?;
+                    (self.up.get(kind) == Some(mid)).then_some(kind)
+                })
+            })
+        })
+    }
+
+    /// Names that go on from what is typed (case-folded), to choose from.
+    fn near(&self, key: &str) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let add = |shown: &String, out: &mut Vec<String>| {
+            if !out.contains(shown) {
+                out.push(shown.clone());
+            }
+        };
+        for (spelling, _, shown) in &self.spellings {
+            if spelling.starts_with(key) {
+                add(shown, &mut out);
+            }
+        }
+        if key.is_empty() {
+            return out;
+        }
+        // by its own name, or after its class's
+        let rest = key.rmatch_indices('/').find_map(|(i, _)| {
+            let class = self.lookup.get(key[..i].trim())?;
+            Some((class, key[i + 1..].trim_start()))
+        });
+        for (spelling, shown) in &self.kind_names {
+            if spelling.starts_with(key) {
+                add(shown, &mut out);
+            }
+        }
+        if let Some((class, rest)) = rest
+            && let Some(kinds) = self.kinds.get(class)
+        {
+            let mut found: Vec<&String> = kinds
+                .iter()
+                .filter(|(spelling, _)| spelling.starts_with(rest))
+                .map(|(_, id)| id)
+                .collect();
+            found.sort_by_key(|id| self.order.get(*id).copied());
+            found.dedup();
+            for id in found {
+                if let Some(shown) = self.shown.get(id) {
+                    add(shown, &mut out);
+                }
+            }
+        }
+        out
+    }
+
+    /// Leaves out what is in another of the list: the class and the middle class have it already.
+    fn absorb(&self, list: &mut BTreeSet<String>) {
+        let all = list.clone();
+        let has = |id: &str| all.contains(id);
+        list.retain(|id| {
+            let class = id.split_once('/').map(|x| x.0);
+            !(class.is_some_and(has) || self.up.get(id).is_some_and(|u| u != id && has(u)))
+        });
     }
 }
 
@@ -328,10 +442,19 @@ impl CompiledVocab {
 
     /// The class id a spelling names (case-insensitive: name, alias or id).
     pub fn class_id(&self, spelling: &str) -> Option<&str> {
-        self.index
-            .lookup
-            .get(&casefold(spelling))
-            .map(String::as_str)
+        self.index.find(&casefold(spelling)).map(String::as_str)
+    }
+
+    /// What a class is called, or a class inside one with its class (`代码/Rust`).
+    pub fn class_name(&self, id: &str) -> Option<&str> {
+        let own = self.vocab.classes.iter().find(|c| c.id == id);
+        let own = own.map(|c| c.name.as_str());
+        own.or_else(|| self.index.shown.get(id).map(String::as_str))
+    }
+
+    /// The names that go on from what is typed of one.
+    pub fn class_names_near(&self, typed: &str) -> Vec<String> {
+        self.index.near(&casefold(typed))
     }
 
     /// Parse a filter expression. `cursor` (UTF-16 offset) enables pending/completion handling.
@@ -369,7 +492,7 @@ impl CompiledVocab {
 
     /// Merge conditions into the normal form (see the grammar document, section 6).
     pub fn normalize(&self, conds: &[FilterCond]) -> FilterNormal {
-        normalize_with(conds, &self.index.order)
+        normalize_with(conds, &self.index)
     }
 }
 
@@ -390,7 +513,7 @@ pub fn canonical(text: &str, vocab: Option<&FilterVocab>) -> Option<String> {
 pub fn normalize(conds: &[FilterCond], vocab: Option<&FilterVocab>) -> FilterNormal {
     match vocab {
         None => CompiledVocab::builtin().normalize(conds),
-        Some(v) => normalize_with(conds, &ClassIndex::new(v).order),
+        Some(v) => normalize_with(conds, &ClassIndex::new(v)),
     }
 }
 
@@ -1172,15 +1295,7 @@ impl<'v> Parser<'v> {
     fn value_candidates(&self, category: Category, typed: &str) -> Vec<String> {
         let key = casefold(typed);
         match category {
-            Category::Class => {
-                let mut seen: Vec<String> = Vec::new();
-                for (spelling, _id, display) in &self.classes.spellings {
-                    if spelling.starts_with(&key) && !seen.contains(display) {
-                        seen.push(display.clone());
-                    }
-                }
-                seen
-            }
+            Category::Class => self.classes.near(&key),
             Category::Tag => TAG_COLORS
                 .iter()
                 .map(|c| c.as_str())
@@ -1199,14 +1314,10 @@ impl<'v> Parser<'v> {
     fn class(&mut self, vs: usize, neg: bool) -> R<FilterCond> {
         let name = self.sub(vs, self.b);
         let cands = self.value_candidates(Category::Class, &name);
+        let partial = !cands.is_empty();
         self.complete(CompletionContext::Class, vs, self.b, cands);
         let key = casefold(&name);
-        let Some(cid) = self.classes.lookup.get(&key).cloned() else {
-            let partial = self
-                .classes
-                .spellings
-                .iter()
-                .any(|(sp, _, _)| sp.starts_with(&key));
+        let Some(cid) = self.classes.find(&key).cloned() else {
             let expected = self.classes.display.clone();
             return Err(self.fail_full(
                 FilterErrorCode::UnknownClass,
@@ -1672,7 +1783,7 @@ fn merge(
     }
 }
 
-fn normalize_with(conds: &[FilterCond], order: &HashMap<String, usize>) -> FilterNormal {
+fn normalize_with(conds: &[FilterCond], index: &ClassIndex) -> FilterNormal {
     let mut masks: BTreeSet<String> = BTreeSet::new();
     let mut classes: BTreeSet<String> = BTreeSet::new();
     let mut folders: BTreeSet<String> = BTreeSet::new();
@@ -1737,7 +1848,10 @@ fn normalize_with(conds: &[FilterCond], order: &HashMap<String, usize>) -> Filte
         }
     }
 
-    let class_key = |k: &String| (order.get(k).copied().unwrap_or(order.len()), k.clone());
+    index.absorb(&mut classes);
+    index.absorb(&mut not_classes);
+    let order = |k: &String| index.order.get(k).copied().unwrap_or(usize::MAX);
+    let class_key = |k: &String| (order(k), k.clone());
     let mut pieces: Vec<String> = Vec::new();
     let out_masks: Vec<String> = masks.into_iter().collect();
     let mut out_classes: Vec<String> = classes.into_iter().collect();

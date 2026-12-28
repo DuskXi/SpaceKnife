@@ -667,7 +667,8 @@ fn everything() -> Spec {
 }
 
 fn check_sums(nodes: &Nodes, node: u32) -> c::Groups {
-    let g = c::groups(nodes, node, 10).unwrap();
+    let found = sk_core::known::Places::default().now(nodes);
+    let g = c::groups(nodes, node, 10, Some(&found)).unwrap();
     let (_, alloc) = if node == 0 {
         nodes
             .roots()

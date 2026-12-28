@@ -1,254 +1,102 @@
-//! Folder classes: a recognised folder decides the class of the files in it (UI-W7-38; port of
-//! `spaceknife.pathclass`).
+//! Folder classes: a recognised folder decides the class of the files in it (UI-W7-38).
 //!
 //! The extension says what a file *is*; some folders say more. Everything inside a game install is
-//! the game's, whatever its extension, and everything in a project is the project's. The built-in
-//! rules (any platform's, so a snapshot from another system reads the same):
+//! the game's, whatever its extension. Which folders those are is known from [`crate::known`]: a
+//! rule there may say that a place
 //!
-//! - **game** (class `game`): Steam libraries (`steamapps`); the game folders of launchers (Epic,
-//!   GOG, Xbox, EA, Ubisoft, Riot, HoYoPlay / miHoYo, Hypergryph); builds of game engines (Unity:
-//!   `UnityPlayer.dll`, or `<name>.exe` beside `<name>_Data`; Unreal: `<game>/Content/Paks`;
-//!   Godot: a `.pck` beside an `.exe`; Blizzard: `.build.info`); games' folders in a home
-//!   (`.minecraft`, `Documents/My Games`, `Documents/Paradox Interactive`, `Saved Games`);
-//! - **project** (class `code`): a folder holding a project marker (`.git`, `package.json`,
-//!   `Cargo.toml`, `*.sln` …), never inside software, caches or package stores, and never a
-//!   volume, a home or a standard user folder;
-//! - **models** (class `data`): `.ollama`, `.lmstudio`, `.cache/huggingface` and the like;
-//! - **system** (class `exec`): `System Volume Information`, the MFT scan's `$NTFS` folder;
-//! - **software**, a fallback (class `exec`): `Program Files`, `ProgramData`, `Windows` at the
-//!   top of a volume, `/usr`, `/opt`, `/Applications`; a home's `AppData`, `Library`, `.local`,
-//!   `.config`.
+//! - *takes* every file in it (`takes`): games, the caches of models, the system's own folders;
+//! - takes those whose extension is in no class (`rest`): installed software, the system;
+//! - is a *project*, or holds what projects build, download or keep (`leaf`): build output,
+//!   dependencies, version control, tools' caches.
 //!
-//! A rule *swallows* its folder (every file in it takes the class), except a fallback: there only
-//! files whose extension is in no class take it. An outer folder wins over the folders inside it,
-//! a swallowing rule over a fallback. A rule whose class is not in the table is off. The user's
-//! choices (`class_folders.json`, [`set_folder`]) win over the rules, the deepest one inside its
-//! own folder; `""` means "by extension only".
+//! What being in a project means is the user's to choose ([`Projects`], the setting
+//! `classes.projects`). By default a file in a project is what it is by itself; build output,
+//! dependencies, version control and caches are code, and so is what has no class.
 //!
-//! The result is one `u8` per node ([`FolderClasses::column`]): 0 nothing, 1–127 the swallowing
-//! class's index + 1, 128–255 the fallback class's index + 128. It is computed in one pass over
-//! the folders by depth and kept per store (the caller keeps one [`FolderClasses`] beside each
-//! store), with two more bytes per node. Rows that a scan or a change adds take their parent's
-//! value; only folders that gain or lose what made them a rule's folder are worked out again.
+//! An outer folder that takes its files wins over the folders inside it, and any that takes them
+//! over one that takes the rest. A rule whose class is not in the table is off. The user's choices
+//! (`class_folders.json`, [`set_folder`]) win over the rules, the deepest one inside its own
+//! folder; `""` means "by extension only".
+//!
+//! The result is two bytes per node ([`Folders`]): `col`, 0 nothing, 1–127 the class that takes the
+//! files, its index + 1, 128–255 the class that takes the rest, its index + 128; and `area`, which
+//! of the kinds of folders of a project it is in ([`AREA`], [`IN_PROJECT`]). Folders that change
+//! have what is below them worked out again; rows that a scan adds take their folder's values.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
-use regex::Regex;
+use rayon::prelude::*;
 use sk_protocol::classes::OTHER;
 use sk_store::lookup::PathIndex;
 use sk_store::subtree::subtree_ids;
 use sk_store::{Flags, Kind, NodeId, Nodes};
 
 use crate::classes::ClassTable;
+use crate::known::Places;
+use crate::known::find::Found;
+use crate::known::rules::Rule;
 
-const GAME: u8 = 1;
-const PROJECT: u8 = 2;
-const MODELS: u8 = 3;
-const SYSTEM: u8 = 4;
-const SOFTWARE: u8 = 5;
-
-fn rule_class(rule: u8) -> &'static str {
-    match rule {
-        GAME => "game",
-        PROJECT => "code",
-        MODELS => "data",
-        _ => "exec", // SYSTEM, SOFTWARE
-    }
-}
-
-fn is_fallback(rule: u8) -> bool {
-    rule == SOFTWARE
-}
-
-/// Column values 1..=127 swallow, 128..=255 fall back.
+/// Column values 1..=127 take every file, 128..=255 the rest.
 pub const SWALLOW_MAX: usize = 127;
 pub const FALLBACK_BASE: u8 = 128;
+
+/// Bits of `area`: a [`crate::known::rules::Leaf`], or 0.
+pub const AREA: u8 = 7;
+/// Bit of `area`: in a project.
+pub const IN_PROJECT: u8 = 8;
+
+/// What projects are the files in them ([`Projects`]).
+const CODE: &str = "code";
 
 fn t(s: &str) -> String {
     crate::i18n::t(s).to_owned()
 }
 
-// --------------------------------------------------------------------------- the names the rules know
-
-const PROJECT_FILES: &[&str] = &[
-    "package.json",
-    "cargo.toml",
-    "pyproject.toml",
-    "setup.py",
-    "go.mod",
-    "cmakelists.txt",
-    "build.gradle",
-    "build.gradle.kts",
-    "settings.gradle",
-    "settings.gradle.kts",
-    "pom.xml",
-    "composer.json",
-    "gemfile",
-    "pubspec.yaml",
-    "package.swift",
-    "mix.exs",
-    "deno.json",
-    "meson.build",
-    "project.godot",
-];
-const PROJECT_ANY: &[&str] = &[".git", ".hg", ".svn"];
-const PROJECT_EXTS: &[&str] = &[
-    "sln",
-    "csproj",
-    "vcxproj",
-    "fsproj",
-    "vbproj",
-    "uproject",
-    "xcodeproj",
-    "xcworkspace",
-];
-const GAME_FILES: &[(&str, &str)] = &[
-    ("unityplayer.dll", "Unity 游戏"),
-    (".build.info", "暴雪游戏"),
-];
-const CANON: &[(&str, &str)] = &[
-    ("cargo.toml", "Cargo.toml"),
-    ("cmakelists.txt", "CMakeLists.txt"),
-    ("gemfile", "Gemfile"),
-    ("package.swift", "Package.swift"),
-];
-const LAUNCHERS: &[(&str, &[&str])] = &[
-    (
-        "epic games",
-        &["launcher", "directxredist", "epiconlineservices"],
-    ),
-    ("gog games", &[]),
-    ("xboxgames", &["gamesave"]),
-    ("ea games", &[]),
-    ("riot games", &["riot client"]),
-];
-const LAUNCHER_HOMES: &[&str] = &[
-    "gog galaxy",
-    "ubisoft game launcher",
-    "hoyoplay",
-    "mihoyo launcher",
-    "hypergryph launcher",
-];
-const STEAM: &str = "steamapps";
-const MINECRAFT: &str = ".minecraft";
-const SAVES_IN_DOCUMENTS: &[&str] = &["my games", "paradox interactive"];
-const SAVES_IN_HOME: &[&str] = &["saved games"];
-const MODELS_ANYWHERE: &[&str] = &[".ollama", ".lmstudio"];
-const MODELS_IN_CACHE: &[&str] = &["huggingface", "lm-studio", "torch"];
-const SYSTEM_AT_TOP: &[&str] = &["system volume information"];
-const SOFTWARE_AT_TOP: &[&str] = &[
-    "program files",
-    "program files (x86)",
-    "programdata",
-    "windows",
-    "applications",
-    "usr",
-    "opt",
-    "library",
-    "system",
-];
-const SOFTWARE_IN_HOME: &[&str] = &["appdata", "library", ".local", ".config"];
-const NO_PROJECTS: &[&str] = &[
-    "node_modules",
-    "site-packages",
-    "dist-packages",
-    ".cargo",
-    ".rustup",
-    ".npm",
-    ".gradle",
-    ".m2",
-    ".nuget",
-    ".vscode",
-    ".vscode-server",
-    ".cursor",
-    ".cache",
-    ".conda",
-    "anaconda3",
-    "miniconda3",
-    ".pyenv",
-    "$recycle.bin",
-    ".trash",
-    "windowsapps",
-    "steamapps",
-];
-const USER_FOLDERS: &[&str] = &[
-    "desktop",
-    "documents",
-    "downloads",
-    "pictures",
-    "videos",
-    "music",
-    "movies",
-    "public",
-    "dropbox",
-    "icloud drive",
-    "saved games",
-    "favorites",
-    "links",
-    "contacts",
-    "searches",
-    "3d objects",
-];
-const HOME_PARENTS: &[&str] = &["users", "home"];
-const HELPERS: &[&str] = &["games", "content", "paks", "engine", ".cache", "go", "pkg"];
-
-struct Known {
-    names: HashSet<&'static [u8]>,
-    keys: HashSet<u32>,
-    max_len: usize,
+/// What files in a project's folder count as.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Projects {
+    /// All of them code.
+    All,
+    /// Each what it is by itself; code when it is in no class.
+    Files,
+    /// The same, and what is built, downloaded or kept by tools is code.
+    #[default]
+    FilesAndOutput,
 }
 
-fn key(name: &[u8]) -> u32 {
-    ((name.len() as u32) << 16)
-        | ((name[0].to_ascii_lowercase() as u32) << 8)
-        | name[name.len() - 1].to_ascii_lowercase() as u32
-}
-
-static KNOWN: LazyLock<Known> = LazyLock::new(|| {
-    let mut names: HashSet<&'static [u8]> = HashSet::new();
-    let lists: [&[&str]; 16] = [
-        PROJECT_FILES,
-        PROJECT_ANY,
-        LAUNCHER_HOMES,
-        SAVES_IN_DOCUMENTS,
-        SAVES_IN_HOME,
-        MODELS_ANYWHERE,
-        MODELS_IN_CACHE,
-        SYSTEM_AT_TOP,
-        SOFTWARE_AT_TOP,
-        SOFTWARE_IN_HOME,
-        NO_PROJECTS,
-        USER_FOLDERS,
-        HOME_PARENTS,
-        HELPERS,
-        &[STEAM],
-        &[MINECRAFT],
+impl Projects {
+    pub const ALL: [(&str, Projects); 3] = [
+        ("all", Projects::All),
+        ("files", Projects::Files),
+        ("files_and_output", Projects::FilesAndOutput),
     ];
-    for l in lists {
-        names.extend(l.iter().map(|s| s.as_bytes()));
-    }
-    names.extend(GAME_FILES.iter().map(|(n, _)| n.as_bytes()));
-    for (l, kids) in LAUNCHERS {
-        names.insert(l.as_bytes());
-        names.extend(kids.iter().map(|s| s.as_bytes()));
-    }
-    let keys = names.iter().map(|n| key(n)).collect();
-    let max_len = names.iter().map(|n| n.len()).max().unwrap_or(0);
-    Known {
-        names,
-        keys,
-        max_len,
-    }
-});
 
-static VOLUME: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^(?:[a-z]:[\\/]?|/|[\\/]{2}[^\\/]+[\\/][^\\/]+[\\/]?)$").unwrap()
-});
-static HOME: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)(?:^|[\\/])(?:users|home)[\\/][^\\/]+[\\/]?$").unwrap());
+    pub fn parse(s: &str) -> Projects {
+        let found = Projects::ALL.iter().find(|p| p.0 == s);
+        found.map_or_else(Projects::default, |p| p.1)
+    }
+}
+
+static PROJECTS: AtomicU8 = AtomicU8::new(Projects::FilesAndOutput as u8);
+
+pub fn projects() -> Projects {
+    let now = PROJECTS.load(Ordering::Acquire);
+    let found = Projects::ALL.iter().find(|p| p.1 as u8 == now);
+    found.map_or_else(Projects::default, |p| p.1)
+}
+
+/// Whether that changed anything.
+pub fn set_projects(to: Projects) -> bool {
+    let changed = PROJECTS.swap(to as u8, Ordering::AcqRel) != to as u8;
+    if changed {
+        CHOICES_VERSION.fetch_add(1, Ordering::AcqRel);
+    }
+    changed
+}
 
 // --------------------------------------------------------------------------- the user's choices
 
@@ -384,415 +232,120 @@ pub fn save(path: &Path) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
-// --------------------------------------------------------------------------- reading names
+// --------------------------------------------------------------------------- the columns
+
+/// What a folder says of the files in it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Own {
+    col: u8,
+    area: u8,
+}
+
+/// Column value of a class that takes every file, or the rest; 0 when the table lacks it.
+fn value(table: &ClassTable, class: &str, all: bool) -> u8 {
+    if class == OTHER {
+        return 0;
+    }
+    match table.index_of(class) {
+        Some(i) if i < SWALLOW_MAX && all => i as u8 + 1,
+        Some(i) if i < SWALLOW_MAX => FALLBACK_BASE + i as u8,
+        _ => 0,
+    }
+}
+
+/// Column value of a user's choice: taken by `cid`; 0 for "by extension only".
+fn value_of(table: &ClassTable, cid: &str) -> u8 {
+    if cid.is_empty() {
+        0
+    } else {
+        value(table, cid, true)
+    }
+}
+
+/// What a rule says of the files in the place, in the present way of [`projects`].
+fn says(table: &ClassTable, r: &Rule, mode: Projects) -> Own {
+    let leaf = r.leaf.map_or(0, |l| l as u8);
+    let code_all = r.project && mode == Projects::All || leaf != 0 && mode != Projects::Files;
+    let col = if let Some(c) = &r.takes {
+        value(table, c, true)
+    } else if code_all {
+        value(table, CODE, true)
+    } else if r.project {
+        value(table, CODE, false)
+    } else if let Some(c) = &r.rest {
+        value(table, c, false)
+    } else {
+        0
+    };
+    Own {
+        col,
+        area: leaf | if r.project { IN_PROJECT } else { 0 },
+    }
+}
+
+fn takes_all(col: u8) -> bool {
+    col > 0 && col < FALLBACK_BASE
+}
+
+/// Of two values the one that counts: taking every file before taking the rest.
+fn stronger(a: u8, b: u8) -> u8 {
+    match (a, b) {
+        (0, b) => b,
+        (a, b) if takes_all(b) && !takes_all(a) => b,
+        (a, _) => a,
+    }
+}
+
+/// What every known folder says.
+fn all_say(found: &Found, table: &ClassTable, mode: Projects) -> HashMap<NodeId, Own> {
+    let rules: Vec<Own> = found
+        .lib
+        .rules
+        .iter()
+        .map(|r| says(table, r, mode))
+        .collect();
+    let mut out: HashMap<NodeId, Own> = HashMap::new();
+    let places = found.sure().map(|(f, h)| (f, h.rule));
+    for (folder, rule) in places.chain(found.rooms()) {
+        let new = rules[rule as usize];
+        if new == Own::default() {
+            continue;
+        }
+        let own = out.entry(folder).or_default();
+        own.col = stronger(own.col, new.col);
+        own.area = if own.area & AREA != 0 {
+            own.area | new.area & IN_PROJECT
+        } else {
+            own.area | new.area
+        };
+    }
+    out
+}
 
 fn is_gone(nodes: &Nodes, i: NodeId) -> bool {
     nodes.flags(i).intersects(Flags::GONE)
 }
 
-fn lower(s: &str) -> String {
-    s.to_lowercase()
-}
-
-/// A node's own name, case-folded; a scan root is stored under its whole path.
-fn base(nodes: &Nodes, node: NodeId) -> String {
-    let name = nodes.name(node);
-    if nodes.parent(node) == 0 {
-        let t = name.trim_end_matches(['\\', '/']);
-        let last = t.rsplit(['\\', '/']).next().unwrap_or("");
-        return lower(if last.is_empty() { &name } else { last });
-    }
-    lower(&name)
-}
-
-/// Nodes in `[a, b)` whose (ASCII-lower-cased) name the rules know, with that name; also names
-/// starting with `$ntfs` right below a scan root (the MFT scan's folder, in the UI language).
-fn names_among(
-    nodes: &Nodes,
-    a: NodeId,
-    b: NodeId,
-    roots: &HashSet<NodeId>,
-) -> BTreeMap<NodeId, String> {
-    let known = &*KNOWN;
-    let mut out = BTreeMap::new();
-    let mut buf = Vec::with_capacity(known.max_len);
-    for i in a..b {
-        let name = nodes.name_bytes(i);
-        if name.is_empty() {
-            continue;
-        }
-        if name.len() <= known.max_len && known.keys.contains(&key(name)) {
-            buf.clear();
-            buf.extend(name.iter().map(u8::to_ascii_lowercase));
-            if known.names.contains(buf.as_slice()) {
-                out.insert(i, String::from_utf8_lossy(&buf).into_owned());
-                continue;
-            }
-        }
-        if name[0] == b'$' && nodes.parent(i) >= 0 && roots.contains(&(nodes.parent(i) as NodeId)) {
-            let low = lower(&nodes.name(i));
-            if low.starts_with("$ntfs") {
-                out.insert(i, low);
-            }
-        }
-    }
-    out
-}
-
-// --------------------------------------------------------------------------- recognising folders
-
-#[derive(Clone, Debug)]
-struct Rule {
-    rule: u8,
-    reason: String,
-    /// a rule only while something inside says so (markers, engine files)
-    evidence: bool,
-}
-
-#[derive(Default)]
-struct Found {
-    roots: BTreeMap<NodeId, Rule>,
-    evidence: HashMap<NodeId, NodeId>,
-    blocks: Vec<NodeId>,
-}
-
-impl Found {
-    fn add(
-        &mut self,
-        nodes: &Nodes,
-        folder: i64,
-        rule: u8,
-        reason: String,
-        marker: Option<NodeId>,
-    ) {
-        let n = nodes.len() as i64;
-        if !(0 < folder && folder < n) || nodes.kind(folder as NodeId) != Kind::Dir {
-            return;
-        }
-        let folder = folder as NodeId;
-        let replace = match self.roots.get(&folder) {
-            None => true,
-            Some(old) => is_fallback(old.rule) && !is_fallback(rule),
-        };
-        if replace {
-            self.roots.insert(
-                folder,
-                Rule {
-                    rule,
-                    reason,
-                    evidence: marker.is_some(),
-                },
-            );
-        }
-        if let Some(m) = marker {
-            self.evidence.insert(m, folder);
-        }
-    }
-}
-
-fn root_set(nodes: &Nodes) -> HashSet<NodeId> {
-    nodes.roots().collect()
-}
-
-/// Rule folders that rows `[a, b)` make: by their own names, or as markers in a folder.
-fn detect(nodes: &Nodes, a: NodeId, b: NodeId) -> Found {
-    let n = nodes.len() as i64;
-    let roots = root_set(nodes);
-    let mut found = Found::default();
-    let names: Vec<(NodeId, String)> = names_among(nodes, a, b, &roots)
-        .into_iter()
-        .filter(|(i, _)| !is_gone(nodes, *i))
-        .collect();
-    let name_of = |i: i64| {
-        if 0 < i && i < n {
-            base(nodes, i as NodeId)
-        } else {
-            String::new()
-        }
-    };
-    let par = |i: i64| {
-        if 0 < i && i < n {
-            nodes.parent(i as NodeId) as i64
-        } else {
-            0
-        }
-    };
-    let at_top = |i: i64| {
-        let p = par(i);
-        p > 0 && roots.contains(&(p as NodeId)) && VOLUME.is_match(&nodes.name(p as NodeId))
-    };
-    let is_home = |i: i64| {
-        if i > 0 && roots.contains(&(i as NodeId)) {
-            return HOME.is_match(&nodes.name(i as NodeId));
-        }
-        let p = par(i);
-        p > 0 && HOME_PARENTS.contains(&name_of(p).as_str())
-    };
-    for (i, nm) in names {
-        let i64_ = i as i64;
-        let p = par(i64_);
-        let folder = nodes.kind(i) == Kind::Dir;
-        let nm = nm.as_str();
-        if PROJECT_ANY.contains(&nm) || (PROJECT_FILES.contains(&nm) && !folder) {
-            let marker = CANON.iter().find(|c| c.0 == nm).map_or(nm, |c| c.1);
-            found.add(
-                nodes,
-                p,
-                PROJECT,
-                crate::tr!("项目（{marker}）", marker = marker),
-                Some(i),
-            );
-        } else if let Some((_, reason)) = GAME_FILES.iter().find(|g| g.0 == nm).filter(|_| !folder)
-        {
-            found.add(nodes, p, GAME, t(reason), Some(i));
-        }
-        if !folder {
-            continue;
-        }
-        if NO_PROJECTS.contains(&nm) || (nm == "pkg" && name_of(p) == "go") {
-            found.blocks.push(i);
-        }
-        if nm == STEAM {
-            found.add(nodes, i64_, GAME, t("Steam 游戏库"), None);
-        } else if nm == MINECRAFT {
-            found.add(nodes, i64_, GAME, t("Minecraft"), None);
-        } else if MODELS_ANYWHERE.contains(&nm)
-            || (MODELS_IN_CACHE.contains(&nm) && name_of(p) == ".cache")
-        {
-            found.add(nodes, i64_, MODELS, t("模型缓存"), None);
-        } else if (SAVES_IN_DOCUMENTS.contains(&nm) && name_of(p) == "documents")
-            || (SAVES_IN_HOME.contains(&nm) && is_home(p))
-        {
-            found.add(nodes, i64_, GAME, t("游戏存档"), None);
-        } else if SYSTEM_AT_TOP.contains(&nm) && at_top(i64_) {
-            found.add(nodes, i64_, SYSTEM, t("系统卷信息"), None);
-        } else if nm.starts_with("$ntfs") && p > 0 && roots.contains(&(p as NodeId)) {
-            found.add(nodes, i64_, SYSTEM, t("NTFS 元数据"), None);
-        } else if SOFTWARE_AT_TOP.contains(&nm) && at_top(i64_) {
-            found.add(nodes, i64_, SOFTWARE, t("已安装的软件"), None);
-            found.blocks.push(i);
-        } else if SOFTWARE_IN_HOME.contains(&nm) && is_home(p) {
-            found.add(nodes, i64_, SOFTWARE, t("应用数据"), None);
-            found.blocks.push(i);
-        }
-        if nm == "paks" && name_of(p) == "content" {
-            // Unreal: <game>/<project>/Content/Paks
-            let proj = par(p);
-            let top = par(proj);
-            let engine = top > 0
-                && nodes
-                    .children(top as NodeId)
-                    .any(|k| name_of(k as i64) == "engine");
-            found.add(
-                nodes,
-                if engine { top } else { proj },
-                GAME,
-                t("Unreal 游戏"),
-                Some(i),
-            );
-        }
-        let launcher = LAUNCHERS.iter().find(|l| l.0 == nm);
-        let holder =
-            launcher.is_some() || (nm == "games" && LAUNCHER_HOMES.contains(&name_of(p).as_str()));
-        if holder {
-            // a launcher's folder of games: each child folder is a game
-            let skip: &[&str] = launcher.map_or(&[], |l| l.1);
-            let who = if nm == "games" {
-                nodes.name(p as NodeId).into_owned()
-            } else {
-                nodes.name(i).into_owned()
-            };
-            let label = crate::tr!("{name} 的游戏", name = who);
-            let kids: Vec<NodeId> = nodes.children(i).collect();
-            for k in kids {
-                if nodes.kind(k) == Kind::Dir
-                    && !is_gone(nodes, k)
-                    && !skip.contains(&name_of(k as i64).as_str())
-                {
-                    found.add(nodes, k as i64, GAME, label.clone(), None);
-                }
-            }
-        }
-    }
-    let (exe, other) = engines(nodes, a, b, &mut found);
-    let mut both: Vec<NodeId> = exe.intersection(&other).copied().collect();
-    both.sort_unstable();
-    for folder in both {
-        engine_folder(nodes, folder, &mut found);
-    }
-    found
-}
-
-/// Project files by extension (`*.sln` …) among rows `[a, b)`; and the folders that may hold an
-/// engine build: those with an `.exe` and those with a `<name>_Data` folder or a `.pck`.
-fn engines(
-    nodes: &Nodes,
-    a: NodeId,
-    b: NodeId,
-    found: &mut Found,
-) -> (HashSet<NodeId>, HashSet<NodeId>) {
-    let table = nodes.ext_table();
-    let project: HashSet<u16> = table
-        .iter()
-        .enumerate()
-        .filter(|(_, e)| PROJECT_EXTS.contains(&e.as_ref()))
-        .map(|(i, _)| i as u16)
-        .collect();
-    let exe_id = table
-        .iter()
-        .position(|e| e.as_ref() == "exe")
-        .map(|i| i as u16);
-    let pck_id = table
-        .iter()
-        .position(|e| e.as_ref() == "pck")
-        .map(|i| i as u16);
-    let mut exe = HashSet::new();
-    let mut other = HashSet::new();
-    let exts = nodes.exts();
-    for i in a..b {
-        if is_gone(nodes, i) {
-            continue;
-        }
-        let e = exts[i as usize];
-        let p = nodes.parent(i);
-        if p < 0 {
-            continue;
-        }
-        if e != 0 && project.contains(&e) {
-            found.add(
-                nodes,
-                p as i64,
-                PROJECT,
-                crate::tr!("项目（{marker}）", marker = nodes.name(i).into_owned()),
-                Some(i),
-            );
-        }
-        if Some(e) == exe_id && e != 0 {
-            exe.insert(p as NodeId);
-        }
-        if Some(e) == pck_id && e != 0 {
-            other.insert(p as NodeId);
-        }
-        if nodes.kind(i) == Kind::Dir && nodes.name_len(i) > 5 {
-            let nm = nodes.name_bytes(i);
-            if nm[nm.len() - 5..].eq_ignore_ascii_case(b"_data") {
-                other.insert(p as NodeId);
-            }
-        }
-    }
-    (exe, other)
-}
-
-fn engine_folder(nodes: &Nodes, folder: NodeId, found: &mut Found) {
-    let mut exes = HashSet::new();
-    let mut data: Vec<(String, NodeId)> = Vec::new();
-    let mut pck = None;
-    for k in nodes.children(folder) {
-        if is_gone(nodes, k) {
-            continue;
-        }
-        let low = lower(&nodes.name(k));
-        if nodes.kind(k) == Kind::Dir {
-            if let Some(stem) = low.strip_suffix("_data") {
-                data.push((stem.to_owned(), k));
-            }
-        } else if let Some(stem) = low.strip_suffix(".exe") {
-            exes.insert(stem.to_owned());
-        } else if low.ends_with(".pck") {
-            pck = Some(k);
-        }
-    }
-    if let Some((_, d)) = data.iter().find(|(stem, _)| exes.contains(stem)) {
-        found.add(nodes, folder as i64, GAME, t("Unity 游戏"), Some(*d));
-    } else if let Some(p) = pck.filter(|_| !exes.is_empty()) {
-        found.add(nodes, folder as i64, GAME, t("Godot 游戏"), Some(p));
-    }
-}
-
-/// A project may start at `folder` as far as the folder itself goes: not a volume, not a home or
-/// the folder holding homes, not a standard user folder right in a home.
-fn project_guard(nodes: &Nodes, folder: NodeId, roots: &HashSet<NodeId>) -> bool {
-    if roots.contains(&folder) {
-        let path = nodes.name(folder);
-        return !VOLUME.is_match(&path) && !HOME.is_match(&path);
-    }
-    let p = nodes.parent(folder);
-    let own = base(nodes, folder);
-    let pname = if p > 0 {
-        base(nodes, p as NodeId)
-    } else {
-        String::new()
-    };
-    if HOME_PARENTS.contains(&pname.as_str()) || HOME_PARENTS.contains(&own.as_str()) {
-        return false;
-    }
-    if p > 0 && roots.contains(&(p as NodeId)) {
-        let joined = format!(
-            "{}/{}",
-            nodes.name(p as NodeId).trim_end_matches(['\\', '/']),
-            nodes.name(folder)
-        );
-        if HOME.is_match(&joined) {
-            return false;
-        }
-    }
-    let home = (p > 0 && roots.contains(&(p as NodeId)) && HOME.is_match(&nodes.name(p as NodeId)))
-        || (p > 0
-            && nodes.parent(p as NodeId) > 0
-            && HOME_PARENTS.contains(&base(nodes, nodes.parent(p as NodeId) as NodeId).as_str()));
-    !(home && (USER_FOLDERS.contains(&own.as_str()) || own.starts_with("onedrive")))
-}
-
-// --------------------------------------------------------------------------- the column
-
-/// Rule -> column value under `table` (a rule whose class the table lacks is off).
-fn encode(table: &ClassTable) -> HashMap<u8, u8> {
-    let mut out = HashMap::new();
-    for rule in [GAME, PROJECT, MODELS, SYSTEM, SOFTWARE] {
-        let cid = rule_class(rule);
-        if cid == OTHER {
-            continue;
-        }
-        if let Some(idx) = table.index_of(cid).filter(|&i| i < SWALLOW_MAX) {
-            out.insert(
-                rule,
-                if is_fallback(rule) {
-                    FALLBACK_BASE + idx as u8
-                } else {
-                    idx as u8 + 1
-                },
-            );
-        }
-    }
-    out
-}
-
-/// Column value of a user's choice: swallowed by `cid`; 0 for "by extension only".
-fn value_of(table: &ClassTable, cid: &str) -> u8 {
-    if cid.is_empty() || cid == OTHER {
-        return 0;
-    }
-    match table.index_of(cid) {
-        Some(i) if i < SWALLOW_MAX => i as u8 + 1,
-        _ => 0,
-    }
-}
-
 /// Folders grouped by depth, shallow first.
 fn levels(nodes: &Nodes, dirs: &[NodeId]) -> Vec<Vec<NodeId>> {
-    let mut order: Vec<NodeId> = dirs.to_vec();
-    order.sort_by_key(|&d| nodes.depth(d));
     let mut out: Vec<Vec<NodeId>> = Vec::new();
-    let mut last = None;
-    for d in order {
-        let depth = nodes.depth(d);
-        if last != Some(depth) {
-            out.push(Vec::new());
-            last = Some(depth);
+    for &d in dirs {
+        let depth = nodes.depth(d) as usize;
+        if out.len() <= depth {
+            out.resize_with(depth + 1, Vec::new);
         }
-        out.last_mut().unwrap().push(d);
+        out[depth].push(d);
     }
     out
+}
+
+/// What is known of the folders of a store: the class each gives the files in it, and why.
+#[derive(Clone)]
+pub struct Folders {
+    /// one value per node, see the module's text
+    pub col: Arc<Vec<u8>>,
+    pub area: Arc<Vec<u8>>,
+    pub found: Arc<Found>,
 }
 
 #[derive(Default)]
@@ -801,221 +354,115 @@ struct Entry {
     version: u64,
     n: usize,
     col: Arc<Vec<u8>>,
-    own: Vec<u8>,
-    blocked: Vec<bool>,
-    blocks: Vec<bool>,
-    roots: HashMap<NodeId, Rule>,
-    evidence: HashMap<NodeId, NodeId>,
+    area: Arc<Vec<u8>>,
+    own: HashMap<NodeId, Own>,
     user: HashMap<NodeId, String>,
-}
-
-fn parent_of(nodes: &Nodes, i: NodeId) -> usize {
-    nodes.parent(i).max(0) as usize
+    found: Option<Arc<Found>>,
 }
 
 impl Entry {
     fn grow(&mut self, n: usize) {
-        if self.own.len() >= n {
+        if self.col.len() >= n {
             return;
         }
-        let cap = n.max(self.own.len() * 5 / 4 + 4096);
+        let cap = n.max(self.col.len() * 5 / 4 + 4096);
         Arc::make_mut(&mut self.col).resize(cap, 0);
-        self.own.resize(cap, 0);
-        self.blocked.resize(cap, false);
-        self.blocks.resize(cap, false);
+        Arc::make_mut(&mut self.area).resize(cap, 0);
     }
 
-    /// Folders `dirs`, outer before inner: an inherited swallow wins, then the folder's own rule,
-    /// then an inherited fallback; projects stay blocked below a blocking folder.
+    /// Folders `dirs`, outer before inner: what is above and takes every file wins, then the
+    /// folder's own word, then what is above and takes the rest.
     fn propagate(&mut self, nodes: &Nodes, dirs: &[NodeId]) {
         let col = Arc::make_mut(&mut self.col);
-        for level in levels(nodes, dirs) {
-            for d in level {
-                let (i, up) = (d as usize, parent_of(nodes, d));
-                let inh = col[up];
-                let mine = self.own[i];
-                col[i] = if inh > 0 && inh < FALLBACK_BASE {
-                    inh
-                } else if mine > 0 {
-                    mine
-                } else {
-                    inh
-                };
-                self.blocked[i] = self.blocked[up] || self.blocks[i];
-            }
+        let area = Arc::make_mut(&mut self.area);
+        for d in levels(nodes, dirs).into_iter().flatten() {
+            let (i, up) = (d as usize, nodes.parent(d).max(0) as usize);
+            let own = self.own.get(&d).copied().unwrap_or_default();
+            let above = (col[up], area[up]);
+            col[i] = if takes_all(above.0) || own.col == 0 {
+                above.0
+            } else {
+                own.col
+            };
+            area[i] = if above.1 & AREA != 0 {
+                above.1 | own.area & IN_PROJECT
+            } else {
+                above.1 | own.area
+            };
         }
     }
 
-    /// Rows other than folders take their folder's value.
+    /// Rows other than folders take their folder's values.
     fn fill(&mut self, nodes: &Nodes, ids: impl Iterator<Item = NodeId>) {
+        let kinds = nodes.kinds_raw();
         let col = Arc::make_mut(&mut self.col);
+        let area = Arc::make_mut(&mut self.area);
+        let (mut last, mut value) = (0, (col[0], area[0]));
         for i in ids {
-            if nodes.kind(i) != Kind::Dir {
-                let p = nodes.parent(i);
-                col[i as usize] = if p >= 0 { col[p as usize] } else { 0 };
-            }
-        }
-    }
-
-    /// Keep what was found; projects only where allowed. Returns the folders that changed.
-    fn take(&mut self, nodes: &Nodes, found: Found, table: &ClassTable) -> Vec<NodeId> {
-        let codes = encode(table);
-        let roots = root_set(nodes);
-        for &f in &found.blocks {
-            self.blocks[f as usize] = true;
-            self.blocked[f as usize] = true;
-        }
-        let mut changed = Vec::new();
-        for (folder, r) in found.roots {
-            if r.rule == PROJECT
-                && (self.blocked_above(nodes, folder) || !project_guard(nodes, folder, &roots))
-            {
+            if kinds[i as usize] == Kind::Dir as u8 {
                 continue;
             }
-            let value = codes.get(&r.rule).copied().unwrap_or(0);
-            let old_swallows = self
-                .roots
-                .get(&folder)
-                .is_some_and(|o| !is_fallback(o.rule));
-            if value == 0 || (old_swallows && is_fallback(r.rule)) {
-                continue;
+            // (those of one folder are in a row)
+            let up = nodes.parent(i).max(0) as usize;
+            if up != last {
+                last = up;
+                value = (col[up], area[up]);
             }
-            self.roots.insert(folder, r);
-            if self.own[folder as usize] != value {
-                self.own[folder as usize] = value;
-                changed.push(folder);
-            }
+            (col[i as usize], area[i as usize]) = value;
         }
-        for (marker, folder) in found.evidence {
-            if self.roots.contains_key(&folder) {
-                self.evidence.insert(marker, folder);
-            }
-        }
-        changed
     }
 
-    fn blocked_above(&self, nodes: &Nodes, folder: NodeId) -> bool {
-        if self.blocked[folder as usize] {
-            return true;
-        }
-        let mut p = nodes.parent(folder);
-        let mut steps = 0;
-        while p > 0 && steps <= nodes.len() {
-            if self.blocks[p as usize] {
-                return true;
-            }
-            p = nodes.parent(p as NodeId);
-            steps += 1;
-        }
-        false
-    }
-
-    fn build(&mut self, nodes: &Nodes, table: &ClassTable, n: usize, version: u64) {
+    fn build(&mut self, nodes: &Nodes, table: &ClassTable, found: Arc<Found>, n: usize) {
         self.col = Arc::new(vec![0; n]);
-        self.own = vec![0; n];
-        self.blocked = vec![false; n];
-        self.blocks = vec![false; n];
-        self.roots.clear();
-        self.evidence.clear();
-        let found = detect(nodes, 1, n as NodeId);
+        self.area = Arc::new(vec![0; n]);
+        self.own = all_say(&found, table, projects());
+        self.found = Some(found);
         let dirs: Vec<NodeId> = (1..n as NodeId)
+            .into_par_iter()
+            .with_min_len(1 << 14)
             .filter(|&i| nodes.kind(i) == Kind::Dir && !is_gone(nodes, i))
             .collect();
-        // blocking first (projects are kept only where nothing above blocks them), then the rules
-        for &f in &found.blocks {
-            self.blocks[f as usize] = true;
-        }
-        for level in levels(nodes, &dirs) {
-            for d in level {
-                self.blocked[d as usize] =
-                    self.blocked[parent_of(nodes, d)] || self.blocks[d as usize];
-            }
-        }
-        self.take(nodes, found, table);
         self.propagate(nodes, &dirs);
         self.fill(nodes, 1..n as NodeId);
         self.apply_user(nodes, table, n);
         self.n = n;
-        self.version = version;
     }
 
-    fn update(&mut self, nodes: &Nodes, table: &ClassTable, n: usize, version: u64) {
+    fn update(&mut self, nodes: &Nodes, table: &ClassTable, found: Arc<Found>, n: usize) {
         self.grow(n);
-        let mut dirty: HashSet<NodeId> = HashSet::new();
-        let gone_roots: Vec<NodeId> = self
-            .roots
-            .keys()
-            .copied()
-            .filter(|&f| is_gone(nodes, f))
-            .collect();
-        for f in gone_roots {
-            self.roots.remove(&f); // relisted: found again below
-            self.own[f as usize] = 0;
-        }
-        let mut alive: HashMap<NodeId, usize> = HashMap::new();
-        let codes = encode(table);
-        let mut markers: Vec<(NodeId, NodeId)> =
-            self.evidence.iter().map(|(&m, &f)| (m, f)).collect();
-        markers.sort_unstable();
-        for (marker, folder) in markers {
-            if is_gone(nodes, marker) {
-                self.evidence.remove(&marker);
-                continue;
-            }
-            let now = nodes.parent(marker);
-            if now >= 0 && now as NodeId != folder {
-                // the folder's row moved (relisted): the rule moves with it
-                let now = now as NodeId;
-                self.evidence.insert(marker, now);
-                if let Some(rule) = self.roots.remove(&folder)
-                    && now > 0
-                {
-                    self.own[now as usize] = codes.get(&rule.rule).copied().unwrap_or(0);
-                    self.roots.insert(now, rule);
-                    if (now as usize) < self.n {
-                        dirty.insert(now);
-                    }
-                }
-            }
-            *alive.entry(self.evidence[&marker]).or_default() += 1;
-        }
-        let lost: Vec<NodeId> = self
-            .roots
-            .iter()
-            .filter(|(f, r)| r.evidence && !alive.contains_key(f))
-            .map(|(&f, _)| f)
-            .collect();
-        for f in lost {
-            self.roots.remove(&f);
-            self.own[f as usize] = 0;
-            dirty.insert(f);
-        }
         let old_n = self.n;
+        let mut dirty: HashSet<NodeId> = HashSet::new();
+        if !self.found.as_ref().is_some_and(|f| Arc::ptr_eq(f, &found)) {
+            let own = all_say(&found, table, projects());
+            // (folders that are gone need nothing)
+            let changed = |a: &HashMap<NodeId, Own>, b: &HashMap<NodeId, Own>| {
+                let differ = a.iter().filter(|(k, v)| b.get(*k) != Some(v));
+                differ.map(|(k, _)| *k).collect::<Vec<_>>()
+            };
+            dirty.extend(changed(&own, &self.own));
+            dirty.extend(changed(&self.own, &own));
+            dirty.retain(|&f| (f as usize) < old_n && !is_gone(nodes, f));
+            self.own = own;
+            self.found = Some(found);
+        }
         if n > old_n {
-            let found = detect(nodes, old_n as NodeId, n as NodeId);
-            for &f in &found.blocks {
-                self.blocks[f as usize] = true;
-            }
-            let changed = self.take(nodes, found, table);
-            dirty.extend(changed.into_iter().filter(|&f| (f as usize) < old_n));
-            let new_dirs: Vec<NodeId> = (old_n as NodeId..n as NodeId)
+            let new: Vec<NodeId> = (old_n as NodeId..n as NodeId)
                 .filter(|&i| nodes.kind(i) == Kind::Dir && !is_gone(nodes, i))
                 .collect();
-            self.propagate(nodes, &new_dirs);
+            self.propagate(nodes, &new);
             self.fill(nodes, old_n as NodeId..n as NodeId);
+            // a folder that was listed again has what was below it before
+            let moved = new.into_iter().filter(|&d| {
+                let (a, b) = nodes.child_range(d);
+                b > a && (a as usize) < old_n
+            });
+            dirty.extend(moved);
         }
         for folder in outermost(nodes, &dirty) {
-            if is_gone(nodes, folder) {
-                continue;
-            }
             let below = below(nodes, folder, n);
             let mut dirs = vec![folder];
-            dirs.extend(
-                below
-                    .iter()
-                    .copied()
-                    .filter(|&i| nodes.kind(i) == Kind::Dir),
-            );
+            let kids = below.iter().copied();
+            dirs.extend(kids.filter(|&i| nodes.kind(i) == Kind::Dir));
             self.propagate(nodes, &dirs);
             self.fill(nodes, below.into_iter());
         }
@@ -1023,7 +470,6 @@ impl Entry {
             self.apply_user(nodes, table, n);
         }
         self.n = n;
-        self.version = version;
     }
 
     fn apply_user(&mut self, nodes: &Nodes, table: &ClassTable, n: usize) {
@@ -1106,17 +552,30 @@ impl Reason {
     }
 }
 
-/// The folder-class column of one store, kept up to date as the store grows and changes. Keep one
-/// beside each store (the Python module kept them in a weak dictionary per store); every call
-/// takes the store's current view (`&Nodes` under a reader guard).
+/// The folder classes of one store, kept up to date as the store grows and changes. Keep one
+/// beside each store; every call takes the store's current view (`&Nodes` under a reader guard).
 #[derive(Default)]
 pub struct FolderClasses {
     entry: Mutex<Entry>,
+    places: Places,
 }
 
 impl FolderClasses {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// With other rules than those in use.
+    pub fn with(places: Places) -> Self {
+        FolderClasses {
+            places,
+            ..Self::default()
+        }
+    }
+
+    /// The known places of the store as it is now.
+    pub fn found(&self, nodes: &Nodes) -> Arc<Found> {
+        self.places.now(nodes)
     }
 
     fn entry<'a>(
@@ -1128,20 +587,34 @@ impl FolderClasses {
         let key = (Arc::as_ptr(table) as usize, folders_version());
         let version = nodes.version();
         let n = nodes.len();
-        if e.key != Some(key) || n < e.n {
-            e.build(nodes, table, n, version);
+        let found = self.places.now(nodes);
+        let same_rules = |e: &Entry| {
+            let old = e.found.as_ref();
+            old.is_some_and(|f| Arc::ptr_eq(&f.lib, &found.lib))
+        };
+        if e.key != Some(key) || n < e.n || !same_rules(&e) {
+            e.build(nodes, table, found, n);
             e.key = Some(key);
         } else if e.version != version || n > e.n {
-            e.update(nodes, table, n, version);
+            e.update(nodes, table, found, n);
         }
+        e.version = version;
         e
     }
 
-    /// One `u8` per node of the view (see the module docs): the first `nodes.len()` values. The
-    /// vector is shared (copy-on-write): holding it never blocks the next update.
-    pub fn column(&self, nodes: &Nodes, table: &Arc<ClassTable>) -> Arc<Vec<u8>> {
+    /// What the folders say (see the module's text): the first `nodes.len()` values. The columns
+    /// are shared (copy-on-write): holding them never blocks the next update.
+    pub fn folders(&self, nodes: &Nodes, table: &Arc<ClassTable>) -> Folders {
         let e = self.entry(nodes, table);
-        e.col.clone()
+        Folders {
+            col: e.col.clone(),
+            area: e.area.clone(),
+            found: e.found.clone().expect("made with the entry"),
+        }
+    }
+
+    pub fn column(&self, nodes: &Nodes, table: &Arc<ClassTable>) -> Arc<Vec<u8>> {
+        self.folders(nodes, table).col
     }
 
     /// Why `node` (a folder, or a file's folder) takes a folder class, if it does.
@@ -1170,25 +643,41 @@ impl FolderClasses {
                 });
             }
         }
-        let mut pick: Option<(NodeId, &Rule)> = None;
+        // the outermost folder that takes every file; else the nearest that takes the rest
+        let mut pick: Option<(NodeId, u8)> = None;
         for &f in chain.iter().rev() {
-            // the outermost swallowing rule; else the nearest fallback
-            if let Some(r) = e.roots.get(&f) {
-                pick = Some((f, r));
-                if !is_fallback(r.rule) {
+            if let Some(own) = e.own.get(&f).filter(|o| o.col != 0) {
+                pick = Some((f, own.col));
+                if takes_all(own.col) {
                     break;
                 }
             }
         }
-        let (folder, r) = pick?;
-        let cid = rule_class(r.rule);
-        table.index_of(cid)?;
+        let (folder, col) = pick?;
+        let fallback = !takes_all(col);
+        let index = if fallback {
+            col - FALLBACK_BASE
+        } else {
+            col - 1
+        };
+        let found = e.found.as_ref()?;
+        let mode = projects();
+        let mut rules: Vec<u16> = found
+            .ending(folder)
+            .filter(|h| h.sure)
+            .map(|h| h.rule)
+            .collect();
+        rules.extend(found.room(folder));
+        let rules = rules.iter().map(|&r| &found.lib.rules[r as usize]);
+        let rule = rules
+            .filter(|r| says(table, r, mode).col == col)
+            .min_by_key(|r| r.generic)?;
         Some(Reason {
-            class_id: cid.to_owned(),
-            reason: r.reason.clone(),
+            class_id: table.ids()[index as usize].clone(),
+            reason: rule.name().to_owned(),
             folder,
             user: false,
-            fallback: is_fallback(r.rule),
+            fallback,
         })
     }
 }

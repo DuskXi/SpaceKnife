@@ -196,6 +196,14 @@
     {
       "path": "**/root/place_part",
       "why": "0.3.8 by design (docs/class-tree-and-places.md): as the column place_part, for the zoom root. A new field of FrameRoot (so is `place`)."
+    },
+    {
+      "path": "**/values/classes.projects",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md, section 1.1): the new setting classes.projects, what files in project folders count as; by default what they are by themselves, output being code."
+    },
+    {
+      "path": "**/defaults/classes.projects",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md, section 1.1): the new setting classes.projects, what files in project folders count as; by default what they are by themselves, output being code."
     }
   ]
 }

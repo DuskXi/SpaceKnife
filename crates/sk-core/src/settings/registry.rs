@@ -399,5 +399,14 @@ pub(crate) fn registry() -> Vec<Spec> {
         Spec::new("general.filter_syntax", C::General, "过滤", "过滤框的语法", "新视图和命令面板里的过滤按哪种语法写。点过滤框左边的图标可以随时换，这里跟着改；已经写好的过滤不受影响", Segmented, s("skf"))
             .opts(&[("skf", "SpaceSniffer 式"), ("everything", "Everything 式")])
             .syn(&["filter", "search", "syntax", "everything", "spacesniffer", "query"]),
+        // ------------------------------------------------------------ 文件类别 · 项目
+        Spec::new("classes.projects", C::Classes, "项目文件夹", "项目文件夹里的文件算什么", "项目是带着 .git、Cargo.toml、package.json 这类标志的文件夹。影响颜色、类别统计和 :class: 过滤", Segmented, s("files_and_output"))
+            .opts(&[
+                ("files_and_output", "文件本身，产物算代码"),
+                ("files", "文件本身"),
+                ("all", "都算代码"),
+            ])
+            .note("产物：编译出来的、下载的依赖包、版本库和开发缓存。没有类别的文件总是跟着项目算代码")
+            .syn(&["project", "code", "class", "dataset", "weights", "node_modules", "项目", "代码", "数据集", "权重", "类别"]),
     ]
 }

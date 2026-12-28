@@ -29,6 +29,7 @@ use super::moment::resolve;
 use super::names::{NameIndex, glob_of_ext};
 use super::text::Matcher;
 use crate::aside::Stop;
+use crate::layout::{Basis, Classes};
 
 /// Store flag of each attribute.
 pub fn attr_flag(a: AttrName) -> Flags {
@@ -237,6 +238,8 @@ struct Eval<'a> {
     index: Arc<NameIndex>,
     /// own tags and those of the folders above, when the tree asks for tags
     tags: Vec<u8>,
+    /// what every file is, when the tree asks for a class inside a class
+    inside: Option<Classes>,
     /// the class each folder gives the files in it, when the tree asks for classes
     folder_col: Option<Arc<Vec<u8>>>,
     /// looked at in the longer loops, and between the passes
@@ -351,10 +354,17 @@ impl<'a> Eval<'a> {
         };
         let folder_col = match &ctx.folder_classes {
             Some(fc) if expr.any(&|e| matches!(e, Expr::Class(_))) => {
-                fc.column(nodes, &ctx.classes)
+                fc.folders(nodes, &ctx.classes).map(|f| f.col)
             }
             _ => None,
         };
+        let asks =
+            |e: &Expr| matches!(e, Expr::Class(c) if c.contains('/') || c == "code" || c == OTHER);
+        let inside = expr.any(&asks).then(|| {
+            let basis = Basis::new(ctx.classes.clone());
+            basis.set_folder_classes(ctx.folder_classes.clone());
+            basis.classes(nodes)
+        });
         Eval {
             nodes,
             ctx,
@@ -369,6 +379,7 @@ impl<'a> Eval<'a> {
                 .clone()
                 .unwrap_or_else(|| Arc::new(NameIndex::new())),
             tags,
+            inside,
             folder_col: folder_col.filter(|c| c.iter().any(|&v| v != 0)),
             stop: crate::aside::here(),
         }
@@ -501,6 +512,9 @@ impl<'a> Eval<'a> {
     /// Files whose class is `class_id`: by extension (and size, for `ts`), under the folder
     /// classes.
     fn classes(&self, class_id: &str) -> Vec<bool> {
+        if class_id.contains('/') {
+            return self.inside_classes(class_id);
+        }
         let folder = self.folder_col.as_deref().map(Vec::as_slice);
         let map = &*self.ctx.classes;
         let table = self.nodes.ext_table();
@@ -530,8 +544,17 @@ impl<'a> Eval<'a> {
             .collect();
         let size = self.nodes.sizes();
         let (kind, ext) = (self.kind, self.ext);
+        // an extension that code shares with drawings in three dimensions, which are in no class
+        let inside = self.inside.as_ref();
+        let mesh = |i: usize, e: u16| {
+            inside
+                .is_some_and(|c| c.kinds.meshes(e).is_some() && c.is_mesh(self.nodes, i as NodeId))
+        };
         let member = |i: usize, want_other: bool| -> bool {
             let e = ext[i];
+            if mesh(i, e) {
+                return want_other || class_id == OTHER;
+            }
             for &(id, packet, stream_cls, plain, other_plain) in &splits {
                 if id == e {
                     let stream = looks_like_stream(size[i], packet);
@@ -565,6 +588,30 @@ impl<'a> Eval<'a> {
                     }
                 }
                 *o = hit;
+            });
+        out
+    }
+
+    /// Files of a class inside a class (`code/rust`).
+    fn inside_classes(&self, id: &str) -> Vec<bool> {
+        let mut out = vec![false; self.n];
+        let Some(classes) = &self.inside else {
+            return out;
+        };
+        let wanted = classes.kinds.tree.details_of(id);
+        if !wanted.contains(&true) {
+            return out;
+        }
+        let nodes = self.nodes;
+        out.par_iter_mut()
+            .enumerate()
+            .with_min_len(1 << 14)
+            .for_each(|(i, o)| {
+                self.stop.check_at(i);
+                if is_leaf(self.kind[i]) {
+                    let d = classes.detail_of(nodes, i as NodeId);
+                    *o = wanted.get(d as usize).copied().unwrap_or(false);
+                }
             });
         out
     }

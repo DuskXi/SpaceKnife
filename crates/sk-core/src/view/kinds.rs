@@ -151,6 +151,13 @@ fn walk(
     }
 }
 
+/// How many files are in a folder, with what the folder says of them: the answer for it stays as
+/// long as this does.
+fn files_in(nodes: &Nodes, classes: &Classes, node: NodeId) -> i64 {
+    let says = i64::from(classes.said_of(node));
+    i64::from(nodes.tot_files(node)) | says << 32
+}
+
 /// Folders remembered, at most.
 const KEEP: usize = 100_000;
 
@@ -170,7 +177,7 @@ impl KindCache {
     /// A folder's (or a file's) class on every level.
     pub fn at(&self, nodes: &Nodes, classes: &Classes, node: NodeId) -> Option<ClassAt> {
         let m = if nodes.kind(node) == Kind::Dir {
-            let key = (nodes.tot_alloc(node), i64::from(nodes.tot_files(node)));
+            let key = (nodes.tot_alloc(node), files_in(nodes, classes, node));
             let of = (classes.kinds.tree.version, 0);
             let known = {
                 let g = self.0.lock();
@@ -240,7 +247,7 @@ impl KindCache {
                         out.set(i, of_file(classes, d));
                         continue;
                     }
-                    kind::COLLAPSED => i64::from(nodes.tot_files(node as NodeId)),
+                    kind::COLLAPSED => files_in(nodes, classes, node as NodeId),
                     kind::SMALL | kind::MORE => i64::from(draw.count[i]),
                     _ => continue,
                 };

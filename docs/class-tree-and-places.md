@@ -54,12 +54,12 @@
 
 ### 2.3 一个扩展名几种语言
 
-看**同一个文件夹**里别的文件；这个文件夹里没有线索，再看隔壁的（上一级文件夹下面的几个文件夹，比如 `include` 旁边的 `src`）。还定不了就不猜。
+看**同一个文件夹**里别的文件；这个文件夹里没有线索，再看隔壁的（上一级文件夹下面的几个文件夹，比如 `include` 旁边的 `src`）。在项目里再往上看几级（`include/lib` 和 `src`）；直接放在盘根下的几个文件夹互相没有关系，不算隔壁。还定不了就不猜。
 
 | 扩展名 | 看旁边有什么 | 定不了时 |
 |---|---|---|
-| `.h` | `.cpp` `.cc` `.cxx` `.hpp` → C++；`.c` → C；`.mm` `.xib` → Objective-C。都有时算 C++ | 「C/C++ 头文件（分不出）」 |
-| `.m` | `.mm` `.xib` `.storyboard` → Objective-C；`.mlx` `.mat` `.slx` → MATLAB | 其他代码 |
+| `.h` | `.cpp` `.cc` `.cxx` `.hpp` → C++；`.c` → C；`.mm` `.xib`，或者 `.m` → Objective-C。都有时算 C++ | 「C/C++ 头文件（分不出）」 |
+| `.m` | `.mm` `.xib` `.storyboard` → Objective-C；`.mlx` `.mat` `.slx` → MATLAB；都没有、有 `.h` → Objective-C | 其他代码 |
 | `.ts` `.mts` | 先看大小像不像录像（和现在一样），不像的是 TypeScript；旁边只有 `.qm` 的是 Qt 的翻译 | |
 | `.pl` | `.pm` `.t` `.pod` → Perl；`.plt` → Prolog | 其他代码 |
 | `.fs` | `.fsproj` `.fsi` `.fsx` → F#；`.vs` `.vert` `.frag` → 着色器 | 其他代码 |
@@ -109,7 +109,7 @@
 - **能写也能读回来**：先认编号，再认名字。现有的名字里本来就有斜杠（`数据/模型`、`Video/Movies`、`Audio/Music`），所以整个名字先当大类找，找不到再从后往前拆。表里的名字已经核对过，没有一个拆开以后和现有的名字或别名撞上。用户给自己的类起名时，不许起成已有的「大类/下级」。
 - 大类和它的下级同时写（几个类别条件是「或」），化简成大类。中级同理。
 - 例外照旧：`.3gp` 同时在视频和音频里，`:class:音频` 仍然匹配它；但在树里它只属于视频，`音频/…` 不匹配。
-- Everything 语法那边不加新写法。
+- Everything 语法里写法一样（`class:code/rust`），两种语法来回换时意思不丢。
 
 ### 2.8 用在哪里
 
@@ -156,12 +156,17 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 
 | 字段 | 意思 |
 |---|---|
-| `paths` | 认哪几段，从哪一段起到哪一段止。`^` 是盘的根，`~` 是家目录，`{a,b}` 任选，`*` 是一段里的任意字。最前面圆括号里的只是上下文 |
+| `paths` | 认哪几段，从哪一段起到哪一段止。`^` 是盘的根，最前面的 `/` 是 Linux、macOS 的根（`D:\bin` 不是 Linux 的 `/bin`），`~` 是家目录，`{a,b}` 任选，`*` 是一段里的任意字。最前面圆括号里的只是上下文 |
 | `holds` | 名字不限，里面有这些就是。和 `paths` 二选一 |
 | `signs` | 旁证，一条成立就行；一条里用 `+` 连的都要有。`/` 结尾是文件夹，`../` 往上一级。`place` 表示位置本身就是旁证：只用于系统自己建、普通程序没有权限建的地方 |
 | `within` | 只在另一条认得的里面才算，旁证跟着那一条 |
+| `generic` | 泛泛的说法：同一个文件夹有更具体的，让给具体的 |
 | `quiet` | 名字是普通词（`build`、`dist`、`bin`），旁证不够时连「名字像」也不提 |
-| `closed` | 里面不再认开发类的东西：`node_modules` 里套着几千个「项目」，说出来只是噪音 |
+| `closed` | `true`：里面不再认项目、编译产物这些：`node_modules` 里套着几千个「项目」，说出来只是噪音。`"projects"`：只是不认项目（安装软件的地方、应用数据） |
+| `many` | 在外面那个地方里有好几个时怎么数（「{n} 个游戏」） |
+| `takes` | 里面的文件都算这个大类（游戏、模型缓存） |
+| `rest` | 里面没有类别的文件算这个大类（安装的软件） |
+| `project` | 这是一个项目，里面的文件按设置 `classes.projects` 算 |
 | `leaf` | 里面的代码类文件在类别树里归哪一组（编译产物、依赖包、版本库、开发缓存） |
 
 旁证只看名字和文件夹怎么摆，**不读任何文件的内容**。
@@ -204,7 +209,7 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 
 - **用户**：配置文件夹里放 `places/*.toml`，同编号的替换内置的，`enabled = false` 关掉一条。
 - **扩展包**：可以加，但只在内置的和用户的都不认得的地方才问它，名字标明来自哪个扩展包；不能用 `place`（自称位置就是证据），不能认盘的根、家目录和「文档」「下载」这类用户文件夹本身，不能给 `leaf`（不能把别人的文件归成「编译产物」）。和现在扩展包的洞察规则一样严。
-- 给 AI 的结果里，扩展包的规则只给扩展包的编号，不给它写的名字。
+- 给 AI 的（`describe` 的 `known_places`）只有规则的编号、哪一类、认得还是名字像、到哪个文件夹为止，不给名字。
 
 ### 3.6 图标
 
@@ -212,9 +217,9 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 
 ### 3.7 怎么算，怎么记
 
-- 扫描完走一遍所有文件夹的名字，用名字的长度和第一个字先筛掉绝大多数，剩下的才核对路径和旁证。只记认得的那些文件夹（编号和占几段），不给每项加东西。
+- 扫描完走一遍所有文件夹的名字，用名字的长度和第一个字先筛掉绝大多数，剩下的才核对路径和旁证。只记认得的那些文件夹（编号、占几段、凭哪几样旁证），不给每项加东西。
 - 查一条路径时，沿着上级文件夹一路查那张小表。画面上每一块、任意一条路径都这样查，不用提前算好。
-- 扫描中途新列出的文件夹随到随认；旁证后来才出现的（父文件夹先列出来，里面的还没列），列到时补认。
+- 扫描中途新列出的文件夹随到随认；旁证后来才出现的（父文件夹先列出来，里面的还没列），列到时补认。反过来，旁证被删掉了，就不再认。
 
 ## 4. 协议（只加不改）
 
@@ -238,31 +243,34 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 
 老界面和老插件看不到新东西，旧字段一个不变。
 
-## 5. 试出来的数
+## 5. 花多少
 
-原型拿真实的整盘快照试过（单线程）：
+拿真实的整盘快照量的（6 个线程，只有名字和大小，没有读盘）：
 
-| 扫描 | 路径库走一遍（150 条） | 查一条路径 | 给每一项定细级 |
-|---|---|---|---|
-| 1268 万项、132.5 万个文件夹（Windows） | 0.33 秒 | 0.18 微秒 | 0.12 秒 |
-| 568 万项、62.4 万个文件夹（Linux） | 0.12 秒 | 0.30 微秒 | 0.06 秒 |
-| 322 万项、32.5 万个文件夹 | 0.04 秒 | 0.20 微秒 | 0.03 秒 |
+| | 1268 万项、132.5 万个文件夹 | 322 万项、32.5 万个文件夹 |
+|---|---|---|
+| 认一遍所有文件夹（157 条规则） | 0.22 秒，认得约 1.8 万处 | 0.07 秒 |
+| 连归类一起 | 0.26 秒 | 0.08 秒 |
+| 打开后第一幅画面，连上面这些 | 0.30 秒 | 0.09 秒 |
+| 之后每一幅（1080p / 4K） | 0.7 / 3.6 毫秒 | 0.5 / 1.6 毫秒 |
+| 给每一项定细级（单线程） | 0.12 秒 | 0.04 秒 |
+| 查一条路径，连写成文字 | 2.6 微秒 | 1.9 微秒 |
+| 扫描途中每来 5 万项更新一次 | 中间值 5.5 毫秒，最长 14 毫秒 | 3.2 毫秒，最长 5.5 毫秒 |
 
-- 画面上几千块逐个查，加起来不到 2 毫秒。
-- 1268 万项里认得约 1.9 万处，「名字像」413 处。加 `quiet` 和 `closed` 以前，「名字像」有 4.3 万处，那就是在刷屏。
-- 每一级加起来等于上一级，程序里逐项核对过。
-- 原型没有做增量更新，也没有看隔壁文件夹；这两样会再花一点时间，正式写的时候重新量。扫描本身不加任何步骤。
+- 归类以前每项占 4 个字节，现在 2 个：1268 万项省 25 MB。认得的地方只记那些文件夹，几 MB。
+- 途中一点点更新出来的，和扫完从头算的逐项比过，一项不差。
 
 ## 6. 写到哪里了
 
 | | 做什么 | 状态 |
 |---|---|---|
-| 1 | 协议和类型；类别树的数据、编号、用户的类别怎么跟；画面、汇总、节点上的三级 | 有了。分不清的扩展名还没看旁边的文件，依赖包、编译产物这几组还是空的 |
-| 2 | 三种项目规则；看旁边的文件定语言；每项一个字节 | |
-| 3 | 过滤的写法 | |
-| 4 | 路径识别库：格式、内置清单、旁证、一条路径的几段；`pathclass.rs` 改问它 | `path.marks` 现在只拆路径，`spans` 和 `known` 是空的 |
-| 5 | 看成分改用这两层的表，删掉自带的两张 | |
-| 6 | 用户和扩展包的规则 | |
+| 1 | 协议和类型；类别树的数据、编号、用户的类别怎么跟；画面、汇总、节点上的三级 | 有了 |
+| 2 | 三种项目规则（设置 `classes.projects`）；看旁边的文件定语言 | 有了（`pathclass.rs`、`classtree/clues.rs`） |
+| 3 | 过滤的写法 | 有了，两种语法都认（[filter-syntax.md](filter-syntax.md) 3.7） |
+| 4 | 路径识别库：格式、内置清单、旁证、一条路径的几段；`pathclass.rs` 改问它；画面、`path.marks`、`tree.node`、`tree.summary`、`describe` | 有了（`known/`） |
+| 5 | 看成分改用这两层：扩展名问类别树，项目的标志和用途问路径识别库 | 有了，只留它自己才用得上的 |
+| 6 | 用户的规则 | 有了；改了以后重新打开程序才生效，写错的一条只影响那一条，原因在日志里 |
+| 7 | 扩展包的规则 | 还没有：要动插件的清单格式，和插件系统一起定 |
 
 ## 附一：类别树的全部取值
 
@@ -451,13 +459,14 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 
 ## 附二：路径识别库的第一批清单
 
-共 150 条。格式见第 3.1 节。Steam 之外的几家启动器、macOS 和部分 Linux 的规则，手头的扫描里没有出现，是按它们通常的样子写的，还没有真的核对过。
+共 157 条。格式见第 3.1 节。Steam 之外的几家启动器、macOS 和部分 Linux 的规则，手头的扫描里没有出现，是按它们通常的样子写的，还没有真的核对过。
 
-### 游戏（`game`，25 条）
+### 游戏（`game`，28 条）
 
 | 编号 | 叫什么 | 认哪几段 | 旁证（一条成立就行） |
 |---|---|---|---|
 | `steam` | Steam | `Steam`、`(~)/.steam/steam` | `steamapps/ + steam.exe`、`steamapps/ + steam.sh`、`steamapps/ + steam.dll`、`steamapps/ + ubuntu12_32/`、`steamapps/ + Steam.AppBundle/`、`steamapps/ + config/ + userdata/` |
+| `steam-apps` | Steam 游戏库 | `{Steam,SteamLibrary,steam}/steamapps`、`steamapps` | `appmanifest_*.acf`、`libraryfolders.vdf`、`../libraryfolder.vdf` |
 | `steam-library` | Steam 游戏库 | `{Steam,SteamLibrary,steam}/steamapps/common`、`steamapps/common` | `../appmanifest_*.acf`、`../libraryfolders.vdf`、`../../libraryfolder.vdf` |
 | `steam-game` | 一个游戏 | 在 `steam-library` 里：`*` | 在认得的里面 |
 | `steam-workshop` | Steam 创意工坊内容 | `steamapps/workshop` | `appworkshop_*.acf`、`../appmanifest_*.acf` |
@@ -475,19 +484,22 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 | `ea-game` | EA 的一个游戏 | `({EA Games,Origin Games})/*` | `__Installer/` |
 | `riot` | Riot 启动器和游戏 | `Riot Games` | `Riot Client/` |
 | `mihoyo-launcher` | 米哈游启动器 | `{miHoYo Launcher,HoYoPlay}` | `launcher.exe`、`games/` |
+| `mihoyo-game` | 一个游戏 | 在 `mihoyo-launcher` 里：`games/*` | 在认得的里面 |
 | `hypergryph-launcher` | 鹰角启动器 | `Hypergryph Launcher` | `Launcher.exe`、`games/` |
+| `hypergryph-game` | 一个游戏 | 在 `hypergryph-launcher` 里：`games/*` | 在认得的里面 |
 | `wegame` | WeGame | `WeGame` | `wegame.exe`、`tgp_daemon.exe` |
 | `unity-game` | Unity 做的游戏或程序 | 名字不限 | `UnityPlayer.dll`、`%.exe + %_Data/`、`UnityPlayer.so` |
 | `unreal-game` | Unreal 做的游戏或程序 | 名字不限 | `Engine/Binaries/ + */Content/Paks/` |
 | `godot-game` | Godot 做的游戏或程序 | 名字不限 | `%.exe + %.pck` |
 | `minecraft` | Minecraft | `.minecraft`、`minecraft` | `versions/ + libraries/`、`launcher_profiles.json`、`saves/ + options.txt` |
-| `saved-games` | 游戏存档 | `(~)/Saved Games`、`(~/Documents)/My Games` | 位置本身 |
+| `saved-games` | 游戏存档 | `(~)/Saved Games`、`(~/{Documents,OneDrive*/Documents})/{My Games,Paradox Interactive}` | 位置本身 |
 
-### 开发（`dev`，37 条）
+### 开发（`dev`，39 条）
 
 | 编号 | 叫什么 | 认哪几段 | 旁证（一条成立就行） |
 |---|---|---|---|
 | `git-repo` | Git 仓库的数据 | `.git`、`*.git` | `HEAD + objects/ + refs/` |
+| `svn-hg-data` | SVN 或 Mercurial 版本库 | `.svn`、`.hg` | `wc.db`、`entries`、`pristine/`、`store/`、`requires` |
 | `unity-project` | Unity 工程 | 名字不限 | `Assets/ + ProjectSettings/` |
 | `unreal-project` | Unreal 工程 | 名字不限 | `*.uproject` |
 | `godot-project` | Godot 工程 | 名字不限 | `project.godot` |
@@ -499,6 +511,7 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 | `java-project` | Java 或 Kotlin 项目 | 名字不限 | `pom.xml`、`settings.gradle`、`settings.gradle.kts`、`build.gradle`、`build.gradle.kts` |
 | `cmake-project` | CMake 项目 | 名字不限 | `CMakeLists.txt` |
 | `xcode-project` | Xcode 工程 | 名字不限 | `*.xcodeproj/`、`*.xcworkspace/` |
+| `project` | 一个项目 | 名字不限 | `.git/`、`.git`、`.hg/`、`.svn/`、`package.json`、`composer.json`、`Gemfile`、`pubspec.yaml`、`Package.swift`、`mix.exs`、`deno.json`、`meson.build`、`*.fsproj`、`*.vbproj` |
 | `node-modules` | Node.js 依赖 | `node_modules` | `.package-lock.json`、`.modules.yaml`、`.yarn-integrity`、`.pnpm/`、`.bin/`、`../package.json` |
 | `python-venv` | Python 虚拟环境 | 名字不限 | `pyvenv.cfg` |
 | `conda-env` | conda 环境 | 名字不限 | `conda-meta/` |
@@ -514,7 +527,7 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 | `bun` | Bun | `.bun` | `install/`、`bin/` |
 | `rustup` | Rust 工具链 | `.rustup` | `toolchains/` |
 | `conda-root` | conda | `{anaconda3,miniconda3,miniforge3,mambaforge,Anaconda3,Miniconda3}` | `conda-meta/ + pkgs/` |
-| `homebrew` | Homebrew | `^/opt/homebrew`、`(^/home)/linuxbrew/.linuxbrew`、`(Library/Caches)/Homebrew` | `Cellar/`、`downloads/` |
+| `homebrew` | Homebrew | `/opt/homebrew`、`(/home)/linuxbrew/.linuxbrew`、`(Library/Caches)/Homebrew` | `Cellar/`、`downloads/` |
 | `vscode` | VS Code 的数据 | `({AppData/Roaming,.config,Application Support})/{Code,Code - Insiders,VSCodium}` | `User/` |
 | `cursor` | Cursor 的数据 | `({AppData/Roaming,.config,Application Support})/Cursor` | `User/` |
 | `vscode-extensions` | VS Code 类编辑器的扩展 | `{.vscode,.vscode-insiders,.cursor,.vscode-server}` | `extensions/extensions.json`、`extensions/ + argv.json`、`cli/` |
@@ -525,7 +538,7 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 | `visual-studio` | Visual Studio | `Microsoft Visual Studio` | `Installer/`、`20??/` |
 | `windows-sdk` | Windows SDK | `Windows Kits` | `1?/`、`8.1/` |
 
-### 缓存（`cache`，23 条）
+### 缓存（`cache`，24 条）
 
 | 编号 | 叫什么 | 认哪几段 | 旁证（一条成立就行） |
 |---|---|---|---|
@@ -550,6 +563,7 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 | `compiler-cache` | 编译器缓存（ccache、sccache） | `{ccache,.ccache,sccache}` | `ccache.conf`、`CACHEDIR.TAG`、`0/ + 1/ + a/` |
 | `lightroom-previews` | Lightroom 预览缓存 | `*Previews.lrdata` | `previews.db`、`root-pixels.db` |
 | `adobe-media-cache` | Adobe 媒体缓存 | `(Adobe/Common)/{Media Cache Files,Media Cache}` | `*.cfa`、`*.pek`、`*.mcdb` |
+| `user-cache` | 应用的缓存 | 在 `home` 里：`.cache`、`Library/Caches` | 在认得的里面 |
 | `gpu-shader-cache` | 显卡着色器缓存 | `(NVIDIA)/{DXCache,GLCache,OptixCache}`、`(AMD)/{DxCache,DxcCache,GLCache,VkCache}`、`(AppData/Local)/D3DSCache`、`(NVIDIA Corporation)/NV_Cache` | `*.nvph`、`*.toc`、`*.bin`、`*.parc`、`*/` |
 | `driver-unpacked` | 解开的显卡驱动安装包 | `^/{NVIDIA,AMD}` | `DisplayDriver/`、`*/setup.exe`、`*/Setup.exe` |
 
@@ -559,7 +573,7 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 |---|---|---|---|
 | `android-avd` | Android 模拟器 | `(.android)/avd` | `*.avd/` |
 | `docker-desktop` | Docker Desktop 的数据 | `(AppData/Local)/Docker`、`(Library/Containers)/com.docker.docker` | `wsl/`、`log/`、`run/`、`Data/vms/` |
-| `docker-engine` | Docker 引擎的数据 | `(^/var/lib)/docker` | `overlay2/`、`image/`、`containers/` |
+| `docker-engine` | Docker 引擎的数据 | `(/var/lib)/docker` | `overlay2/`、`image/`、`containers/` |
 | `containerd` | containerd 的数据 | `containerd` | `io.containerd.content.v1.content/`、`io.containerd.metadata.v1.bolt/` |
 | `podman` | Podman 容器 | `containers` | `storage/overlay/`、`storage/overlay-layers/`、`storage/libpod/` |
 | `wsl-distro` | WSL 的一个 Linux 系统 | 名字不限 | `ext4.vhdx` |
@@ -636,17 +650,17 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 
 | 编号 | 叫什么 | 认哪几段 | 旁证（一条成立就行） |
 |---|---|---|---|
-| `program-files` | 安装软件的地方 | `^/Program Files`、`^/Program Files (x86)`、`^/Applications`、`^/opt` | 位置本身 |
+| `program-files` | 安装软件的地方 | `^/Program Files`、`^/Program Files (x86)`、`/Applications`、`/opt` | 位置本身 |
 | `installed-program` | 一个安装的软件 | `(^/{Program Files,Program Files (x86)})/*` | `*.exe`、`*/*.exe`、`*/*/*.exe` |
 | `program-data` | 软件的公用数据 | `^/ProgramData` | 位置本身 |
 | `windowsapps` | 应用商店的应用 | `WindowsApps` | `*_8wekyb3d8bbwe/`、`*__8wekyb3d8bbwe/` |
-| `appdata` | 软件的用户数据 | 在 `home` 里：`AppData/{Local,Roaming,LocalLow}`、`AppData`、`Library`、`.local/share`、`.config` | 在认得的里面 |
+| `appdata` | 软件的用户数据 | 在 `home` 里：`AppData/{Local,Roaming,LocalLow}`、`AppData`、`Library`、`.local/share`、`.local`、`.config` | 在认得的里面 |
 | `store-app-data` | 一个商店应用的数据 | `(AppData/Local/Packages)/*` | `LocalState/`、`AC/`、`Settings/` |
-| `snap` | Snap 软件包 | `(^/var/lib)/snapd`、`^/snap` | `snaps/`、`bin/` |
-| `flatpak` | Flatpak 软件 | `(^/var/lib)/flatpak`、`(.local/share)/flatpak` | `app/ + runtime/`、`repo/` |
+| `snap` | Snap 软件包 | `(/var/lib)/snapd`、`/snap` | `snaps/`、`bin/` |
+| `flatpak` | Flatpak 软件 | `(/var/lib)/flatpak`、`(.local/share)/flatpak` | `app/ + runtime/`、`repo/` |
 | `mac-app` | 一个 Mac 应用 | `*.app` | `Contents/Info.plist` |
 
-### 系统（`system`，12 条）
+### 系统（`system`，13 条）
 
 | 编号 | 叫什么 | 认哪几段 | 旁证（一条成立就行） |
 |---|---|---|---|
@@ -655,10 +669,11 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 | `windows-installer` | 安装程序的缓存 | 在 `windows` 里：`Installer` | 在认得的里面 |
 | `windows-update` | Windows 更新 | 在 `windows` 里：`SoftwareDistribution` | 在认得的里面 |
 | `windows-old` | 旧的 Windows | `^/Windows.old` | `Windows/`、`WINDOWS/` |
-| `home` | 用户的家目录 | `(^/{Users,home})/*` | `NTUSER.DAT`、`AppData/`、`.bashrc`、`.profile`、`Library/ + Documents/` |
-| `temp` | 临时文件夹 | `(AppData/Local)/Temp`、`^/tmp`、`(^/var)/tmp`、`(^/Windows)/Temp` | 位置本身 |
+| `home` | 用户的家目录 | `(^/{Users,home})/*`、`(/{Users,home})/*`、`/root` | `NTUSER.DAT`、`AppData/`、`.bashrc`、`.profile`、`Library/ + Documents/` |
+| `temp` | 临时文件夹 | `(AppData/Local)/Temp`、`/tmp`、`(/var)/tmp`、`(^/Windows)/Temp` | 位置本身 |
 | `recycle-bin` | 回收站 | `^/$Recycle.Bin`、`^/$RECYCLE.BIN`、`.Trash-*`、`(.local/share)/Trash`、`(~)/.Trash` | `S-1-5-*/`、`files/ + info/`、位置本身 |
 | `system-volume-information` | 还原点和卷影副本 | `^/System Volume Information` | 位置本身 |
-| `linux-system` | Linux 系统 | `^/{usr,etc,lib,lib64,bin,sbin,boot}` | 位置本身 |
-| `linux-state` | 系统和服务的数据 | `^/var` | `lib/ + log/` |
-| `macos-system` | macOS 系统 | `^/System` | `Library/CoreServices/`、`Library/` |
+| `ntfs-metadata` | NTFS 的元数据 | `^/$NTFS*` | 位置本身 |
+| `linux-system` | 系统的程序和配置 | `/{usr,etc,lib,lib64,bin,sbin,boot}` | 位置本身 |
+| `linux-state` | 系统和服务的数据 | `/var` | `lib/ + log/` |
+| `macos-system` | macOS 系统 | `/{System,Library}` | `CoreServices/`、`Library/CoreServices/`、`Library/`、`Application Support/` |

@@ -265,7 +265,7 @@ fn walk_with(
             stop.check_at(round);
             round += 1;
             let c = class_index(classes, nodes, id, by_ext);
-            let d = tree.detail_at(c as u8, classes.kinds.base_of(nodes, id));
+            let d = classes.detail_as(nodes, id, c as u8);
             if let Some(d) = details.get_mut(d as usize) {
                 *d = (d.0 + 1, d.1 + nodes.alloc(id));
             }

@@ -1,10 +1,12 @@
-//! What a file is, as far as its name, extension and size tell: finer than the file classes the
-//! user edits ([`crate::classes`]), fixed, and only used to say what folders are made of.
+//! What a file is, as far as its name, extension and size tell, to say what folders are made of. It
+//! goes by the rows of the class tree ([`crate::classtree`]), which the user's classes don't change,
+//! and knows some extensions more.
 //!
 //! An extension that two kinds of file share is told apart by what a scan knows of the file: its
 //! size (`.ts`, `.fit`, `.vhd`), its name (`.bin`), or what lies beside it (`.obj`).
 
 use crate::classes::looks_like_stream;
+use crate::classtree;
 use crate::i18n::t;
 
 macro_rules! fixed {
@@ -161,135 +163,32 @@ pub enum How {
     Bare,
 }
 
-const TABLE: &[(Material, &str)] = &[
-    (
-        Material::Weights,
-        "safetensors gguf ggml onnx ort tflite mlmodel caffemodel pdparams nemo ckpt t7 keras \
-         mnn llamafile distcp pte",
-    ),
-    (Material::TrainLog, "tfevents wandb"),
-    (
-        Material::Dataset,
-        "parquet arrow feather avro orc tfrecord tfrecords jsonl ndjson npy npz h5 hdf5 he5 hdf pkl \
-         pickle joblib mds beton lmdb",
-    ),
+/// Extensions the class tree doesn't have, or doesn't tell as finely.
+const MORE: &[(Material, &str)] = &[
+    (Material::Weights, "ort caffemodel t7 mnn llamafile pte"),
+    (Material::Dataset, "tfrecords hdf beton lmdb"),
     (
         Material::Science,
-        "nc nc4 cdf grib grib2 grb grb2 mat sav dta sas7bdat rds rdata jld2 vtk vtu cgns sgy segy tdms \
-         xtc trr dcd",
+        "nc4 cdf grib2 grb2 sas7bdat jld2 vtk vtu cgns sgy segy tdms xtc trr dcd",
     ),
-    (Material::Astro, "fits fts xisf"),
-    (
-        Material::RawPhoto,
-        "nef nrw cr2 cr3 crw arw sr2 srf dng orf raf rw2 srw x3f pef rwl mrw dcr kdc erf mef mos iiq 3fr gpr",
-    ),
-    (
-        Material::Picture,
-        "jpg jpeg jfif jpe heic heif png apng gif webp bmp tif tiff avif jxl svg svgz ico icns cur ani \
-         qoi jp2 j2k jxr hdp wdp exr hdr dds ktx ktx2 tga pcx pbm pgm ppm pnm emf wmf",
-    ),
-    (
-        Material::Video,
-        "mp4 mkv mov avi wmv webm m4v flv m2ts mpg mpeg mpe m1s qt rm rmvb 3gp f4v ogv vob mxf dv divx \
-         y4m m2t m2v h264 h265 hevc ivf asf wtv mk3d ogm lrv insv braw r3d bik bk2 usm",
-    ),
-    (
-        Material::VideoProject,
-        "prproj aep aepx drp dra veg kdenlive fcpxml fcpbundle mlt wlmp camproj tscproj",
-    ),
-    (
-        Material::Audio,
-        "mp3 flac wav m4a aac ogg opus wma aif aiff au ac3 eac3 amr mp2 voc ape mid midi dsf m4b m4r caf \
-         mka wv tta dts mpc spx weba oga gsm ra aifc w64 rf64 dff xm s3m it mod wem bnk bank fsb fev xwb ncm",
-    ),
+    (Material::RawPhoto, "crw gpr"),
+    (Material::Audio, "eac3 mod ncm"),
     (
         Material::AudioProject,
         "als flp cpr logicx ptx ptf rpp band aup aup3 sesx nki nkx nkc ncw sf2 sfz",
     ),
-    (
-        Material::Design,
-        "psd psb xcf kra clip pdn sai sai2 afphoto afdesign afpub ai eps indd idml cdr sketch fig xd pur \
-         procreate",
-    ),
-    (
-        Material::Model3d,
-        "blend blend1 fbx stl 3mf step stp iges igs gltf glb usd usda usdc usdz max ma mb c4d ztl zpr dae \
-         ply skp dwg dxf f3d sldprt sldasm slddrw ipt iam catpart catproduct 3dm gcode mtl vrm pmx",
-    ),
-    (
-        Material::Source,
-        "c h cc cpp cxx hh hpp hxx cs java kt kts scala groovy gradle go rs swift m mm py pyi pyw pyx ipynb \
-         js mjs cjs jsx tsx cts vue svelte astro css scss sass less html htm php rb pl pm lua r jl dart ex \
-         exs erl hs elm clj cljs fs fsx vb cmake sh bash zsh fish ps1 psm1 bat cmd proto glsl hlsl shader \
-         cginc usf ush wgsl metal cu cuh cl s asm f90 f95 f03 tcl nim zig sol sv vhdl csproj vcxproj \
-         sln uproject uplugin",
-    ),
-    (
-        Material::Build,
-        "pyc pyo class o lib a pdb ilk idb pch ipch tlog rlib rmeta iobj ipdb exp dwo gcda gcno map nib \
-         tsbuildinfo lastbuildstate",
-    ),
-    (
-        Material::Package,
-        "whl egg gem nupkg snupkg jar war ear aar crate conda vsix crx xpi",
-    ),
-    (
-        Material::Program,
-        "dll sys com so dylib drv ocx cpl ko efi pyd node wasm mui tlb winmd nls asar xbf pri cat",
-    ),
-    (
-        Material::Installer,
-        "msi msp msu msix msixbundle appx appxbundle apk aab xapk apks ipa deb rpm appimage flatpak pkg dmg",
-    ),
-    (
-        Material::GameAsset,
-        "pak pck ucas utoc uasset umap ubulk uexp assets ress ab bundle unity3d vpk bsa ba2 esm esp wad gcf \
-         rpf forge cpk psarc xnb mca",
-    ),
-    (
-        Material::Rom,
-        "nes sfc smc gba gbc gb nds 3ds cia nsp nsz xci wbfs rvz z64 n64 v64 chd cso pbp gdi wux wua",
-    ),
-    (
-        Material::VmDisk,
-        "vhdx avhdx vmdk vdi qcow2 qcow vmem vmsn vmss vmrs hdd hds ova xva sparseimage",
-    ),
-    (Material::DiskImage, "iso img wim esd swm nrg cue toast ffu"),
-    (
-        Material::Archive,
-        "zip 7z 7zip rar tar gz tgz bz2 xz zst lz lzma cab tbz tbz2 txz tzst lz4 lzo br sz zpaq zipx arj \
-         lha lzh cpio xar sit sitx",
-    ),
-    (
-        Material::Backup,
-        "bak vbk vib vrb tib tibx gho ghs mrimg mrbak bkf hbk",
-    ),
-    (
-        Material::Database,
-        "db sqlite sqlite3 db3 duckdb mdb accdb ldb vscdb realm ibd frm myd myi mdf ldf ndf dbf kdbx edb \
-         sst wt db-wal db-shm sqlite-wal sqlite-shm",
-    ),
-    (
-        Material::Log,
-        "log etl evtx evt blf trace journal xlog elog",
-    ),
-    (Material::Dump, "dmp mdmp hdmp"),
-    (
-        Material::Document,
-        "pdf doc docx docm dotx dotm xls xlsx xlsm xlsb ppt pptx pptm odt ods odp odg rtf wps et dps hwp ofd \
-         xps oxps pages numbers key vsd vsdx one tex",
-    ),
-    (
-        Material::Ebook,
-        "epub mobi azw azw3 kfx fb2 djvu cbz cbr cb7 chm",
-    ),
-    (
-        Material::Text,
-        "txt md rst org yaml yml toml ini cfg conf xml plist properties srt ass ssa vtt lrc nfo reg lock \
-         editorconfig xmp",
-    ),
-    (Material::Font, "ttf otf woff woff2 ttc fon eot pfb"),
-    (Material::Mail, "eml emlx msg pst ost mbox msf nsf"),
+    (Material::Design, "sai2 afdesign ai eps cdr pur"),
+    (Material::Source, "m pl fs f03 uproject uplugin"),
+    (Material::Build, "map nib lastbuildstate"),
+    (Material::Package, "snupkg aar conda"),
+    (Material::Program, "nls xbf pri"),
+    (Material::Installer, "pkg dmg"),
+    (Material::VmDisk, "sparseimage"),
+    (Material::Database, "sst wt sqlite-wal sqlite-shm"),
+    (Material::Log, "evt trace journal elog"),
+    (Material::Document, "tex"),
+    (Material::Ebook, "cb7"),
+    (Material::Mail, "msf"),
     (
         Material::Map,
         "osm mbtiles pmtiles shp gpkg geojson kml kmz gpx las laz e57 mwm obf ecw hgt",
@@ -302,11 +201,51 @@ const TABLE: &[(Material, &str)] = &[
         Material::Genome,
         "fastq fq bam cram vcf bcf fa fasta gff gtf bigwig pod5 fast5 2bit h5ad loom sra",
     ),
-    (
-        Material::Temp,
-        "tmp temp crdownload part partial download opdownload aria2 !qb !ut swp incomplete",
-    ),
 ];
+
+/// What the files of a row of the class tree are.
+fn of_row(top: &str, id: &str) -> Material {
+    match (top, id) {
+        ("video", _) => Material::Video,
+        ("image", "canon" | "nikon" | "sony" | "other-raw") => Material::RawPhoto,
+        ("image", "photoshop" | "other-design") => Material::Design,
+        ("image", _) => Material::Picture,
+        ("audio", _) => Material::Audio,
+        ("archive", "disc" | "system-image") => Material::DiskImage,
+        ("archive", "disk" | "memory") => Material::VmDisk,
+        ("archive", _) => Material::Archive,
+        ("exec", "windows" | "mobile" | "linux") => Material::Installer,
+        ("exec", "java-browser") => Material::Package,
+        ("exec", "shell" | "powershell" | "batch") => Material::Source,
+        ("exec", "log") => Material::Log,
+        ("exec", "dump") => Material::Dump,
+        ("exec", "ini") => Material::Text,
+        ("exec", _) => Material::Program,
+        ("doc", "ebook") => Material::Ebook,
+        ("doc", "txt" | "markup") => Material::Text,
+        ("doc", "mailbox" | "message") => Material::Mail,
+        ("doc", _) => Material::Document,
+        ("code", "native" | "symbols" | "bytecode" | "intermediate") => Material::Build,
+        ("code", "package-file") => Material::Package,
+        ("code", _) => Material::Source,
+        ("data", "weights") => Material::Weights,
+        ("data", "metrics") => Material::TrainLog,
+        ("data", "sqlite" | "server" | "app-database") => Material::Database,
+        ("data", "sql") => Material::Source,
+        ("data", "astronomy") => Material::Astro,
+        ("data", "science") => Material::Science,
+        ("data", _) => Material::Dataset,
+        ("other", "packed") => Material::GameAsset,
+        ("other", "model3d") => Material::Model3d,
+        ("other", "project") => Material::VideoProject,
+        ("other", "rom") => Material::Rom,
+        ("other", "config") => Material::Text,
+        ("other", "backup") => Material::Backup,
+        ("other", "temporary") => Material::Temp,
+        ("other", "font") => Material::Font,
+        _ => Material::Unknown,
+    }
+}
 
 /// Extensions with a rule of their own.
 const TOLD: &[(&str, How)] = &[
@@ -349,7 +288,7 @@ const TOLD: &[(&str, How)] = &[
 /// How the files of each extension of a store's table are told.
 pub fn by_extension<S: AsRef<str>>(table: &[S]) -> Vec<How> {
     let mut known = std::collections::HashMap::new();
-    for (m, all) in TABLE {
+    for (m, all) in MORE {
         for ext in all.split_whitespace() {
             known.insert(ext, How::Is(*m));
         }
@@ -358,10 +297,11 @@ pub fn by_extension<S: AsRef<str>>(table: &[S]) -> Vec<How> {
     table
         .iter()
         .map(|e| {
-            known
-                .get(e.as_ref().to_ascii_lowercase().as_str())
-                .copied()
-                .unwrap_or(How::Is(Material::Unknown))
+            let ext = e.as_ref().to_ascii_lowercase();
+            known.get(ext.as_str()).copied().unwrap_or_else(|| {
+                let (top, id) = classtree::row(classtree::base_of_ext(&ext));
+                How::Is(of_row(top, id))
+            })
         })
         .collect()
 }
@@ -599,14 +539,43 @@ mod tests {
     #[test]
     fn every_extension_is_told_once() {
         let mut seen = std::collections::HashMap::new();
-        for (m, all) in TABLE {
+        for (m, all) in MORE {
             for e in all.split_whitespace() {
                 assert_eq!(e, e.to_lowercase());
                 assert_eq!(seen.insert(e, *m), None, "{e} twice");
+                // only what the class tree says otherwise, or doesn't say
+                let (top, id) = classtree::row(classtree::base_of_ext(e));
+                assert_ne!(of_row(top, id), *m, "{e} is known by {top}/{id}");
             }
         }
         for (e, _) in TOLD {
             assert!(!seen.contains_key(e), "{e} twice");
+        }
+    }
+
+    /// Every row of the class tree that extensions lead to is something.
+    #[test]
+    fn the_rows_of_the_class_tree() {
+        let is = |e: &str| by_extension(&[e])[0];
+        for (ext, want) in [
+            ("safetensors", Material::Weights),
+            ("nef", Material::RawPhoto),
+            ("psd", Material::Design),
+            ("svg", Material::Picture),
+            ("ai", Material::Design),
+            ("vhdx", Material::VmDisk),
+            ("iso", Material::DiskImage),
+            ("rs", Material::Source),
+            ("rlib", Material::Build),
+            ("whl", Material::Package),
+            ("sqlite", Material::Database),
+            ("fits", Material::Astro),
+            ("dcm", Material::Medical),
+            ("fbx", Material::Model3d),
+            ("tmp", Material::Temp),
+            ("qzx", Material::Unknown),
+        ] {
+            assert_eq!(is(ext), How::Is(want), "{ext}");
         }
     }
 

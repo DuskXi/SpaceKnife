@@ -138,7 +138,9 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
             latest
                 .run(key, move || -> RpcResult<TreePurposesResult> {
                     let nodes = h.store.read();
-                    let g = c::groups(&nodes, p.node, p.places as usize).map_err(failed)?;
+                    let found = h.folder_classes.found(&nodes);
+                    let g = c::groups(&nodes, p.node, p.places as usize, Some(&found));
+                    let g = g.map_err(failed)?;
                     Ok(purposes(&nodes, h.store.generation(), g))
                 })
                 .await?

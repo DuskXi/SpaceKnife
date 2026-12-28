@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "172011e40184b786";
+export const SCHEMA_HASH = "dc93c193f1c614f1";
 
 export interface AgeCond {
   end: number;
@@ -716,6 +716,8 @@ export interface FilterKindInfo {
   /** 2: a middle class, 3: a language or format */
   level: number;
   name: string;
+  /** The middle class it is in (`code/source`); None: it is one */
+  up: string | null;
 }
 
 /**

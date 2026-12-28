@@ -1521,6 +1521,14 @@ impl Tools {
         } else {
             out["largest_files"] = json!(files);
             out["by_class"] = json!(classes);
+            let kinds = kinds_json(&s["levels"]);
+            if !kinds.is_empty() {
+                out["by_kind"] = json!(kinds);
+            }
+        }
+        let known = known_json(&s["marks"]);
+        if !known.is_empty() {
+            out["known_places"] = json!(known);
         }
         if node["kind"] == "dir" {
             let kids = self
@@ -1701,7 +1709,8 @@ impl Tools {
         let most = a.folders.unwrap_or(8).clamp(1, 100) as usize;
         let (bytes, files, groups) = crate::compute::compute(move || {
             let nodes = h.store.read();
-            let g = sk_core::composition::groups(&nodes, top, most)?;
+            let found = h.folder_classes.found(&nodes);
+            let g = sk_core::composition::groups(&nodes, top, most, Some(&found))?;
             Ok((g.bytes, g.files, contents::purposes(&nodes, &g)))
         })
         .await?
@@ -2224,6 +2233,55 @@ fn matches(
         out["matching_folders"] = json!(result.folder_total(top));
     }
     Ok(out)
+}
+
+/// The largest languages and formats of a summary's `levels`, by their fixed ids.
+fn kinds_json(levels: &Value) -> Vec<Value> {
+    const MOST: usize = 15;
+    let tree = sk_core::classtree::of(&sk_core::classes::active());
+    // (numbers of another tree mean something else)
+    if levels["version"].as_u64() != Some(tree.version) {
+        return Vec::new();
+    }
+    let details = levels["details"].as_array().into_iter().flatten();
+    details
+        .filter(|d| d["bytes"].as_i64().unwrap_or(0) > 0)
+        .take(MOST)
+        .filter_map(|d| {
+            let i = d["index"].as_u64()? as usize;
+            let b = d["bytes"].as_i64()?;
+            (i < tree.details()).then(|| {
+                json!({"kind": tree.detail_id(i), "size_on_disk": b,
+                       "size_on_disk_text": size_text(b), "files": d["files"]})
+            })
+        })
+        .collect()
+}
+
+/// The known places a path leads through, from the outside in: fixed words, and where they are.
+/// Their names stay out: those of the user's rules are anybody's text.
+fn known_json(marks: &Value) -> Vec<Value> {
+    let parts: Vec<&str> = marks["parts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let upto = |i: usize| {
+        let mut path = parts.first().copied().unwrap_or("").to_owned();
+        for p in parts.iter().take(i + 1).skip(1) {
+            path = join(&path, p);
+        }
+        path
+    };
+    let spans = marks["spans"].as_array().into_iter().flatten();
+    spans
+        .filter_map(|s| {
+            let to = s["to"].as_u64()? as usize;
+            let p = &s["place"];
+            Some(json!({"id": p["id"], "kind": p["kind"], "sure": p["sure"], "path": upto(to)}))
+        })
+        .collect()
 }
 
 fn insight_json(i: &sk_core::insights::Insight) -> Value {
