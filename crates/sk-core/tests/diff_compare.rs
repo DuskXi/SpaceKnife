@@ -7,6 +7,7 @@ use sk_core::diff::{
     ChangeTree, CompareOptions, DOMINANT, DiffError, DiffTree, Direction, MINOR, Status, compare,
     compare_with, short_label,
 };
+use sk_protocol::compare::CompareDirection;
 use sk_store::testing::{Rng, check_invariants};
 use sk_store::{Entry, EntryBatch, Flags, Kind, NodeId, Nodes, Store, StoreOptions, Times, mutate};
 
@@ -1243,7 +1244,10 @@ fn change_tree_keeps_what_changed() {
     assert_eq!(ct.new_files[1], 1);
     assert_eq!(ct.diff.delta[a as usize], -53);
     assert_eq!(
-        ct.amounts(true, false, Some(&[false, false, false, false, true])),
+        ct.amounts(
+            CompareDirection::Grow,
+            Some(&[false, false, false, false, true])
+        ),
         vec![7, 7, 7, 0, 7]
     );
     assert_eq!(short_label(&s, 3, 0), "y");

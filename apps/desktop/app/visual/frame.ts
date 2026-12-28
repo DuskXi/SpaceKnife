@@ -9,7 +9,9 @@ import type { PolarFrame, RectFrame, VisualFrame } from "./types";
 export const Kind = { FILE: 0, FOLDER: 1, COLLAPSED: 2, PENDING: 3, SMALL: 4, MORE: 5, FREE: 6, UNKNOWN: 7 } as const;
 /** RADIAL only in polar.v1: the label runs along the radius */
 export const Label = { NAME: 1, SIZE: 2, BIG: 4, SHORT: 8, RADIAL: 16 } as const;
-export const DStat = { SAME: 0, NEW: 1, DELETED: 2, CHANGED: 3 } as const;
+/** What a comparison says of a row; the last three: it moved away from here, it moved here, and a
+ * folder or an aggregate in which most of what changed only moved. */
+export const DStat = { SAME: 0, NEW: 1, DELETED: 2, CHANGED: 3, MOVED_OUT: 4, MOVED_IN: 5, MOSTLY_MOVED: 6 } as const;
 export const Flag = {
   MATCH: 1,
   DIM: 2,

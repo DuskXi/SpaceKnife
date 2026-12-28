@@ -6,6 +6,8 @@
 //! Stopping works by looking: a long loop takes [`here`] when it begins and calls [`Stop::check`]
 //! now and then. That leaves the job by unwinding (no panic: nothing is logged), so it is only for
 //! work that changes nothing others see. For the user's own work `here` never stops anything.
+//! A parallel loop has pieces of some thousand rounds at least (`with_min_len`): those that have not
+//! begun are still handed out one by one, each to stop at once.
 
 use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
@@ -185,7 +187,8 @@ mod tests {
         let t = std::thread::spawn(move || {
             run(&s, || {
                 let stop = here();
-                (0..1usize << 40).into_par_iter().for_each(|i| {
+                let all = (0..1usize << 40).into_par_iter();
+                all.with_min_len(1 << 32).for_each(|i| {
                     stop.check_at(i);
                     std::hint::black_box(i);
                 });

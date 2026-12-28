@@ -244,7 +244,7 @@ When you compare a scan with a snapshot (see [Snapshots and comparison](../snaps
 - Area, length or angle is the amount of change. A folder's size line shows its net change, such as "+14.8 GB" or "−5.7 GB".
 - Orange means growth, in four tiers, and blue means decrease, in three. The tiers are 1, 3 and 8 GB, and step down to smaller units when all changes are small; the side panel's legend shows the current bounds.
 - Items that are new since the base get a **New** badge when the block is big enough. Deleted items appear as decrease, sized by what they were in the base.
-- The **Coloring** group becomes **Changes shown** with **All**, **Growth** and **Decrease**; <kbd>C</kbd> steps through these instead of the colorings.
+- The **Coloring** group becomes **Changes shown** with **All**, **Growth**, **Decrease** and **Moved**; <kbd>C</kbd> steps through these instead of the colorings.
 - There are no free or unknown space blocks, so <kbd>F</kbd> and <kbd>U</kbd> do nothing. Split view is not available.
 - <kbd>Esc</kbd> first clears the selection; pressed again with nothing selected, it leaves the comparison.
 
