@@ -201,12 +201,18 @@ export function releaseCompare(c: TabCompare): void {
   for (const id of new Set([c.shownId, c.compareId])) if (id) quietly(call("compare.close", { compare_id: id }));
 }
 
-/** 「显示的变化」 (UI-W6-07); C cycles all → grow → shrink (W6 待定 16). */
+/** 「搬到了 …」 / 「从 … 搬来」: select the other end of a block that moved, bringing it into view. */
+export async function goToOtherEnd(viewId: string, key: number): Promise<void> {
+  const other = (await call("compare.node", { view_id: viewId, key, children: 0 })).item.moved?.other;
+  if (other) await viewCall(viewId, "view.reveal", { key: other.node });
+}
+
+/** 「显示的变化」 (UI-W6-07); C cycles all → grow → shrink → moved (W6 待定 16). */
 export function cycleDirection(viewId: string): void {
   const st = get().views[viewId]?.state;
   if (!st?.compare) return;
-  const order = ["all", "grow", "shrink"] as const;
-  void setViewSettings(viewId, { direction: order[(order.indexOf(st.direction) + 1) % 3] });
+  const order = ["all", "grow", "shrink", "moved"] as const;
+  void setViewSettings(viewId, { direction: order[(order.indexOf(st.direction) + 1) % order.length] });
 }
 
 /** Scans started by 「与现在对比」: their snapshot is compared with them once they finish. */

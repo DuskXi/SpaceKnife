@@ -24,10 +24,29 @@ export function numbersOf(text) {
   return out;
 }
 
-/** `list`: numbers, or `{ value, half }` where they are rounded themselves. */
-export const near = (list, n) => list.some((x) => Math.abs((x.value ?? x) - n.value) <= n.half + (x.half ?? 0));
+/** Whether one of `list` is meant: numbers, or `{ value, half }` where they are rounded themselves. Rounded as it is
+ *  written, but not so roughly that it says something else: 537 GB are no `1 TB`. */
+const OFF = 0.15;
+export const near = (list, n) => list.some((x) => {
+  const value = x.value ?? x;
+  const off = Math.abs(value - n.value);
+  return off <= n.half + (x.half ?? 0) && (n.kind !== "size" || off <= OFF * Math.max(value, n.value));
+});
 
 const none = () => ({ size: [], share: [], plain: [] });
+
+/** Fields whose text is a number of the program's. A name or a path is somebody's words: a file called
+ *  `99 GB.txt` makes nothing 99 GB large. */
+const MEASURED = /(?:_text|size|size_on_disk|alloc|free|freeable|total|used|part|part_of_scan|average_file|listed|what)$/;
+function measured(v, key, take, given) {
+  if (typeof v === "number") {
+    if (Number.isFinite(v)) given.plain.push(v), Number.isInteger(v) && v >= 2 ** 20 && given.size.push(v);
+  } else if (typeof v === "string") {
+    // (in what stands out, names are in quotes: traits.js)
+    if (key === "what" ? /\d/.test(v) : MEASURED.test(key)) take(v.replace(/'[^']*'/g, ""));
+  } else if (Array.isArray(v)) for (const x of v) measured(x, key, take, given);
+  else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) measured(x, k === "what" && !("panel" in v || "panels" in v) ? "name" : k, take, given);
+}
 
 /** Everything a conversation has for a number to come from: `{ given, guessed }`, each `{ size, share, plain }`. */
 export function sourcesOf(messages) {
@@ -58,9 +77,9 @@ export function sourcesOf(messages) {
     }
     // (what a chart or a formula gave stands above, estimates by themselves)
     if (m.ok && !m.calc && !m.chart) {
-      take(m.text);
-      // (bytes that came without a text)
-      given.size.push(...given.plain.splice(0).filter((x) => (given.plain.push(x), Number.isInteger(x.value) && x.value >= 2 ** 20)));
+      try {
+        measured(JSON.parse(m.text), "", take, given);
+      } catch {} // (cut short in the middle: then nothing of it counts)
     }
   }
   return { given, guessed };

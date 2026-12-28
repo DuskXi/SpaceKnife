@@ -19,8 +19,8 @@ export async function until(f, what, ms = 5000) {
   throw new Error(`等不到：${what}`);
 }
 
-/** @param o `at`、`tools` 同 makeHost；`scan`：当前位置；`store`：打开之前就存着的；`reach`：地址在哪 */
-export async function openPage({ at, tools, scan = null, store = {}, reach = {}, language = "zh-CN", keys = null, places = {} } = {}) {
+/** @param o `at`、`tools` 同 makeHost；`scan`：当前位置；`store`：打开之前就存着的；`reach`：地址在哪；`sk`：另外给的接口 */
+export async function openPage({ at, tools, scan = null, store = {}, reach = {}, language = "zh-CN", keys = null, places = {}, sk: more = {} } = {}) {
   const { Window } = await import(pathToFileURL(createRequire(join(ROOT, "apps/desktop/package.json")).resolve("happy-dom")).href);
   const window = new Window({ url: "http://plugin.test/" });
   for (const k of ["document", "location", "getSelection", "requestAnimationFrame", "HTMLElement", "Node"]) globalThis[k] = typeof window[k] === "function" && k !== "HTMLElement" && k !== "Node" ? window[k].bind(window) : window[k];
@@ -48,6 +48,7 @@ export async function openPage({ at, tools, scan = null, store = {}, reach = {},
     toast: async (x) => void page.toasts.push(x),
   });
   for (const [k, v] of Object.entries(store)) host.store.set(k, structuredClone(v));
+  Object.assign(host.sk, more); // （测试另外给的接口）
   window.sk = host.sk;
   window.early = Object.assign([], { stop() {} });
   page.emit = (event, data) => {

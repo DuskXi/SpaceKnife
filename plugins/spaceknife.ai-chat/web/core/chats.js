@@ -22,12 +22,14 @@ export const chats = {
   /** A new conversation; it is kept once something is in it. */
   make: () => ({ id: newId(), title: "", named: false, created: Date.now(), summary: null, messages: [] }),
 
-  async open(id) {
+  /** @param progress is told how many of its pieces are read, and of how many */
+  async open(id, progress = () => undefined) {
     const e = this.list.find((x) => x.id === id);
     if (!e) return null;
     const chat = { id, title: e.title, named: e.named, created: e.created, summary: null, messages: [] };
     const pieces = [];
     for (let n = 0; n < e.pieces; n++) {
+      progress(n, e.pieces);
       const p = await sk.store.get(key(id, n));
       pieces.push(p ? JSON.stringify(p) : "");
       if (n === 0) Object.assign(chat, { summary: p?.summary ?? null, used: p?.used, to: p?.to, spent: p?.spent });

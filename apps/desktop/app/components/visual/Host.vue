@@ -24,6 +24,7 @@ import { type ColorMode, rgba } from "@/treemap/paint";
 import { acquireGl, type GlContext } from "@/visual/glContext";
 import { pointerBox, scaled } from "@/visual/hit";
 import { type HostHandle, hosts } from "@/visual/hosts";
+import { Kind } from "@/visual/frame";
 import { hitOfKey, HoverLight, hoverTarget } from "@/visual/hover";
 import { bandColor, MarkLayers, tintsOf } from "@/visual/markPaint";
 import { type MarkPick, type MarkSet, markSet } from "@/visual/marks";
@@ -230,7 +231,13 @@ function remark<F extends VisualFrame>(g: VisualGeometry<F>, f: F): void {
 
 function hinted(f: VisualFrame, h: Hint | undefined): MarkPick | null {
   if (!h) return null;
-  if ("nodes" in h) return h.generation === f.info.generation ? { rows: h.nodes.map((k) => hitOfKey(f, k)), light: true } : null;
+  if ("nodes" in h) {
+    if (h.generation !== f.info.generation) return null;
+    const special = h.special === "free" ? Kind.FREE : h.special === "unknown" ? Kind.UNKNOWN : -1;
+    const rows = h.nodes.map((k) => hitOfKey(f, k));
+    for (let i = 0; special >= 0 && i < f.count; i++) if (f.kind[i] === special) rows.push(i);
+    return { rows, light: true };
+  }
   const at = f.rowOf(h.node);
   const cls = classIds.value.indexOf(h.cls);
   // within a folder that isn't drawn here, unless the picture lies in it: nothing
@@ -239,14 +246,7 @@ function hinted(f: VisualFrame, h: Hint | undefined): MarkPick | null {
 }
 
 /** Who points at what is lit: said by the program, in a corner. */
-const pointing = computed(() => {
-  const h = view.value?.hint;
-  if (!h?.by) return "";
-  const name = h.by;
-  const inside = "nodes" in h && !!h.inside?.length;
-  if (inside && "nodes" in h && !h.nodes.length) return t("插件「{name}」指着的在虚线框里面，没有单独画出来", { name });
-  return inside ? t("插件「{name}」指着亮着的这些；虚线框里面还有，没有单独画出来", { name }) : t("插件「{name}」指着亮着的这些", { name });
-});
+const pointing = computed(() => view.value?.hint?.says ?? "");
 
 // a note that is only now there: as visible as its marks are
 watch(note, (n) => n?.fade(st.anim ? 0 : st.marks.level("full", performance.now())), { flush: "post" });

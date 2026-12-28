@@ -10,7 +10,7 @@ use std::time::Duration;
 use common::*;
 use serde_json::{Value, json};
 use sk_protocol::binary::decode_frame;
-use sk_protocol::compare::DSTAT_NEW;
+use sk_protocol::compare::{DSTAT_MOSTLY_MOVED, DSTAT_MOVED_IN, DSTAT_MOVED_OUT, DSTAT_NEW};
 
 const BIG: usize = 300_000;
 
@@ -237,6 +237,175 @@ async fn snapshot_against_now() {
 
     c.ok("compare.close", json!({"compare_id": cmp})).await;
     c.err("compare.summary", json!({"view_id": view_id})).await;
+}
+
+/// A folder moved, a large file renamed, and some real growth: what moved is a list of its own,
+/// in neither growth nor decrease, and each end leads to the other one.
+#[tokio::test]
+async fn what_moved_is_neither_new_nor_deleted() {
+    let srv = server().await;
+    let c = Client::open(&srv.url).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("root");
+    build_tree(&root);
+    make_tree(
+        &root,
+        &[
+            ("work/project/a.bin", 500_000),
+            ("work/project/b.bin", 400_000),
+            ("work/project/src/c.bin", 300_000),
+            ("down/film.part", 700_000),
+        ],
+    );
+    let first = scan_saved(&c, &root).await;
+    let snap = first["snapshot"].as_str().unwrap().to_owned();
+    std::fs::create_dir_all(root.join("archive")).unwrap();
+    std::fs::rename(root.join("work/project"), root.join("archive/project")).unwrap();
+    std::fs::rename(root.join("down/film.part"), root.join("down/film.mkv")).unwrap();
+    std::fs::create_dir_all(root.join("new")).unwrap();
+    std::fs::write(root.join("new/big.iso"), vec![b'z'; BIG]).unwrap();
+    tokio::time::sleep(Duration::from_millis(1100)).await; // snapshot names have a 1 s resolution
+    let now = scan_saved(&c, &root).await;
+    let scan_id = now["scan_id"].as_str().unwrap();
+    let int = |v: &Value| v.as_i64().unwrap();
+
+    let info = compared(&c, scan_id, &snap, "now").await;
+    let moved = int(&info["moved"]);
+    assert!(moved >= 1_900_000, "{info}");
+    let grow = int(&info["grow"]);
+    assert!((BIG as i64..1_000_000).contains(&grow), "{info}");
+    assert!(int(&info["shrink"]) < 100_000, "{info}");
+    let cmp = info["compare_id"].as_str().unwrap().to_owned();
+
+    let (up, frame) = view_call(
+        &c,
+        "view.open",
+        json!({"scan_id": cmp, "viewport": {"width": 1200, "height": 800}}),
+    )
+    .await;
+    let view_id = up["state"]["view_id"].as_str().unwrap().to_owned();
+    let frame = frame.expect("a frame");
+    let stat = |f: &Frame, name: &str| {
+        let i = f.names.iter().position(|n| n == name);
+        f.dstat.as_ref().unwrap()[i.unwrap_or_else(|| panic!("{name}: {:?}", f.names))]
+    };
+    assert_eq!(stat(&frame, "film.part"), DSTAT_MOVED_OUT);
+    assert_eq!(stat(&frame, "film.mkv"), DSTAT_MOVED_IN);
+    assert_eq!(stat(&frame, "work"), DSTAT_MOSTLY_MOVED);
+    assert_eq!(stat(&frame, "archive"), DSTAT_MOSTLY_MOVED);
+    assert_eq!(stat(&frame, "big.iso"), DSTAT_NEW);
+
+    let s = c.ok("compare.summary", json!({"view_id": view_id})).await;
+    assert_eq!((int(&s["moved_in"]), int(&s["moved_out"])), (moved, moved));
+    assert_eq!(int(&s["net"]), int(&s["grow"]) - int(&s["shrink"]));
+    assert_eq!(s["grow_items"][0]["label"], "big.iso");
+    assert_eq!(s["grow_count"], 1, "{s}");
+    assert_eq!(
+        (&s["move_count"], &s["moved_files"]),
+        (&json!(2), &json!(4)),
+        "{s}"
+    );
+    let folder = &s["moves"][0];
+    assert_eq!(folder["kind"], "folder");
+    let ends = |m: &Value| {
+        let tail = |v: &Value| {
+            let p = v["path"].as_str().unwrap().replace('\\', "/");
+            p.rsplit_once("/root/").unwrap().1.to_owned()
+        };
+        (tail(&m["from"]), tail(&m["to"]))
+    };
+    assert_eq!(
+        ends(folder),
+        ("work/project".into(), "archive/project".into())
+    );
+    assert_eq!((&folder["files"], &folder["of"]), (&json!(3), &json!(3)));
+    assert_eq!(folder["evidence"], "file_id");
+    assert_eq!(
+        (&folder["renamed"], &folder["on_disk"]),
+        (&json!(false), &json!(true))
+    );
+    let file = &s["moves"][1];
+    assert_eq!(
+        ends(file),
+        ("down/film.part".into(), "down/film.mkv".into())
+    );
+    assert_eq!(
+        (&file["kind"], &file["renamed"]),
+        (&json!("file"), &json!(true))
+    );
+
+    // the hover card of each end leads to the other one
+    let from = folder["from"]["node"].clone();
+    let to = folder["to"]["node"].clone();
+    let card = |key: Value| {
+        let (c, view_id) = (&c, &view_id);
+        async move {
+            c.ok("compare.node", json!({"view_id": view_id, "key": key}))
+                .await
+        }
+    };
+    let (up, _) = view_call(
+        &c,
+        "view.set",
+        json!({"view_id": view_id, "settings": {"detail": 6}}),
+    )
+    .await;
+    assert!(!up.is_null());
+    let was = card(from.clone()).await;
+    assert_eq!(was["item"]["status"], "deleted");
+    assert_eq!(was["item"]["moved"]["way"], "out");
+    assert_eq!(was["item"]["moved"]["other"]["node"], to);
+    let is = card(to.clone()).await;
+    assert_eq!(is["item"]["status"], "new");
+    assert_eq!(is["item"]["moved"]["way"], "in");
+    assert_eq!(is["item"]["moved"]["other"]["node"], from);
+    assert_eq!(is["item"]["moved"]["part_of"], *folder);
+
+    // only what moved; then only growth: nothing that moved is in it
+    for (direction, there, gone) in [
+        ("moved", "film.mkv", "big.iso"),
+        ("grow", "big.iso", "film.mkv"),
+    ] {
+        let (_, frame) = view_call(
+            &c,
+            "view.set",
+            json!({"view_id": view_id, "settings": {"direction": direction}}),
+        )
+        .await;
+        let names = frame.expect("a frame").names;
+        assert!(names.iter().any(|n| n == there), "{direction}: {names:?}");
+        assert!(!names.iter().any(|n| n == gone), "{direction}: {names:?}");
+    }
+    // a filter: only its files, also of a folder that moved
+    let (_, _) = view_call(
+        &c,
+        "view.filter",
+        json!({"view_id": view_id, "text": "c.bin"}),
+    )
+    .await;
+    let s = c.ok("compare.summary", json!({"view_id": view_id})).await;
+    assert_eq!(s["move_count"], 1, "{s}");
+    assert_eq!(
+        (&s["moves"][0]["files"], &s["moves"][0]["of"]),
+        (&json!(1), &json!(1))
+    );
+    assert!((300_000..320_000).contains(&int(&s["moved_in"])), "{s}");
+
+    // not looked for: deleted and new, as before
+    let task = c
+        .ok(
+            "compare.open",
+            json!({"scan_id": scan_id, "base": snap, "target": "now", "moves": "off"}),
+        )
+        .await;
+    let id = task["compare_id"].as_str().unwrap().to_owned();
+    let ev = c
+        .event_where("compare.progress", 60.0, |e| {
+            e["compare_id"] == id.as_str() && e["phase"] == "ready"
+        })
+        .await;
+    assert_eq!(ev["info"]["moved"], 0);
+    assert_eq!(int(&ev["info"]["grow"]), grow + moved);
 }
 
 #[tokio::test]

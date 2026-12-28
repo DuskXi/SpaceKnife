@@ -4,7 +4,7 @@
 
 import { t } from "../core/i18n.js";
 import { samePath, within } from "../core/paths.js";
-import { toHover } from "../core/trace.js";
+import { several, toHover } from "../core/trace.js";
 import { h } from "./dom.js";
 
 /** Pointing for less than this many milliseconds is passing by. */
@@ -41,10 +41,17 @@ export function follow(root, shown = () => null) {
   let lit = false;
   let turn = 0;
   let watch = null; // while something is lit: looks whether what stands for it is still there
+  let together = true; // whether the program takes places together with a class or a filter
   const send = async (x) => {
     try {
       return await sk.view.hover(x);
-    } catch {
+    } catch (e) {
+      if (several(x) && e?.code === "BAD_REQUEST") {
+        together = false;
+        const { color, ...what } = x;
+        const less = toHover(what, shown());
+        return less && send({ ...less, ...(color && { color }) });
+      }
       return null;
     }
   };
@@ -65,7 +72,7 @@ export function follow(root, shown = () => null) {
     clearTimeout(timer);
     words.hidden = true;
     const of = x && typeof sk.view?.hover === "function" ? known.get(x)() : null;
-    const what = toHover(of, shown());
+    const what = of && !of.nowhere && (together || !several(of)) ? { ...of } : toHover(of, shown());
     if (!what) {
       if (lit) void send(null);
       lit = false;
@@ -89,10 +96,11 @@ export function follow(root, shown = () => null) {
       const said = await send(what);
       // (`not_now`: the user is doing something there; then nothing is said either)
       if (mine !== turn || said?.shown !== 0 || !(said.outside !== undefined || said.why === "not_here") || !x.isConnected) return;
+      if (said.missing > 0 && !said.outside) return tell(x, mouse, t("这次扫描里没有它"));
       const goes = x.closest(".go, .path, .box-of, .spot");
       const folder = shown()?.folder;
       // in the folder the map shows, and yet not on it: no block of its own
-      const tiny = !said.why && (!what.paths || (!!folder && what.paths.some((p) => samePath(p, folder) || within(p, folder))));
+      const tiny = !said.why && !!what.paths && !!folder && what.paths.some((p) => samePath(p, folder) || within(p, folder));
       if (said.why) words.textContent = goes ? t("旁边现在没有显示这次扫描，点一下过去") : t("旁边现在没有显示这次扫描");
       else if (tiny) words.textContent = goes ? t("太小，图上没有单独画出来，点一下过去") : t("太小，图上没有单独画出来");
       else words.textContent = goes ? t("现在的画面里没有它，点一下过去") : t("现在的画面里没有它");

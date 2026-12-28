@@ -245,16 +245,24 @@ const CASES = {
     const row = (panel, words) => [...panel.querySelectorAll('[role="row"]')].find((r) => r.textContent.includes(words));
     assert.deepEqual(await lit(row(strip, "训练"), "一类"), { scan_id: "s1", paths: [`${D}\\runs`, `${D}\\envs`] });
     assert.deepEqual(await lit(strip.querySelectorAll(".strip > span")[1], "一段"), { scan_id: "s1", paths: [`${D}\\datasets`] });
-    // 某个文件夹里的某一类：程序一次只收一样。图正好放大在那个文件夹里，说「这一类」就够了；不然不亮（亮整个文件夹就多了）
+    // 某个文件夹里的某一类：两样一起给。老程序一次只收一样：图正好放大在那个文件夹里，说「这一类」就够了，
+    // 不然不亮（亮整个文件夹就多了）
     const look = (folder) => p.emit("context", { ...p.context, scan: { scan_id: "s1", folder, selected: "", filter: "" } });
-    p.hinted.length = 0;
-    point(p, heat.querySelector("tbody td"));
-    await sleep(120);
-    assert.deepEqual(p.hinted.filter(Boolean), []);
-    look(`${D}\\models`);
+    const cell = heat.querySelector("tbody td");
+    assert.deepEqual(await lit(cell, "一格"), { scan_id: "s1", paths: [`${D}\\models`], class_id: "data" });
     point(p, p.all(".composer textarea")[0]);
-    assert.deepEqual(await lit(heat.querySelector("tbody td"), "一格"), { scan_id: "s1", class_id: "data" });
+    p.hint = (x) => { if (x?.paths && x.class_id) throw Object.assign(new Error("give one of paths, class_id and filter"), { code: "BAD_REQUEST" }); };
+    look(`${D}\\models`);
+    await lit(cell, "老程序");
+    await until(() => p.hinted.length === 2, "换成一样再说");
+    assert.deepEqual(p.hinted.at(-1), { scan_id: "s1", class_id: "data" });
     look(D);
+    point(p, p.all(".composer textarea")[0]);
+    p.hinted.length = 0;
+    point(p, cell);
+    await sleep(120);
+    assert.deepEqual(p.hinted.filter(Boolean), []); // 记住了，不再试
+    p.hint = null;
     assert.deepEqual(await lit(sizes.querySelectorAll(".slot")[4], "一柱"), { scan_id: "s1", filter: ">=1073741824b;<10737418240b" });
     assert.deepEqual(await lit(row(left, "torch21"), "减掉的一步"), { scan_id: "s1", paths: [`${D}\\envs\\torch21`] });
     assert.match((await lit(p.all(".chart.age .rows .on, .chart.age [data-i='1']")[0], "多久没改")).filter, /^m<=259\d{3}min;m>43\d{3}min$/);
@@ -274,7 +282,7 @@ const CASES = {
     await lit(row(strip, "datasets"), "一个文件夹");
     await until(() => tip() === "太小，图上没有单独画出来，点一下过去", "太小");
     await lit(sizes.querySelectorAll(".slot")[4], "一柱");
-    await until(() => tip() === "太小，图上没有单独画出来", "过滤式");
+    await until(() => tip() === "现在的画面里没有它", "过滤式");
     look(`${D}\\envs\\torch21`);
     await lit(row(strip, "训练"), "一类");
     await until(() => p.text(".tip.away:not([hidden])"), "提示");
@@ -460,6 +468,38 @@ const CASES = {
     point(p, [...p.all('.chart.design [role="row"]')].find((r) => r.textContent.includes("重复的")));
     await until(() => p.text(".tip.away:not([hidden])") === "这是估的，图上没有", "说明");
     assert.deepEqual(p.hinted.filter(Boolean), []);
+  },
+  async "进度：读对话、读上下文、回答时告诉程序在做什么，完了就说完了；程序的「停下」停得住；老程序没有这个接口也照常"() {
+    const said = [];
+    const api = { busy: { set: async (x) => void said.push(x), done: async () => void said.push(null) }, has: (x) => x === "busy.set", ready: async () => void said.push("ready") };
+    const p = await open("claude", { sk: api });
+    // 打开：先说在读对话，能看了就说好了
+    assert.deepEqual([said[0].text, said.filter((x) => x === "ready").length], ["在读对话", 1]);
+    assert.equal(said.filter((x) => x !== "ready").at(-1), null);
+    said.length = 0;
+    fake.answer = async () => (await sleep(700), { pause: 60, text: "慢慢说。".repeat(12) });
+    p.ask("说点什么");
+    await p.idle();
+    const texts = said.map((x) => x && `${x.text}${x.show === "icon" ? "（图标）" : ""}`);
+    assert.deepEqual(texts.filter((x) => /压缩/.test(x)), []);
+    assert.ok(texts.some((x) => /^在读 ≈[\d,]+ token$/.test(x)), texts.join("、"));
+    assert.deepEqual(texts.slice(-2), ["在回答（图标）", null]);
+    assert.ok(said.filter(Boolean).every((x) => x.stop && (x.detail === "claude-test-5" || x.text === "在连模型服务") && x.text.length <= 80), JSON.stringify(said));
+    assert.ok(texts.every((x, i) => !i || x !== texts[i - 1]), texts.join("、")); // 没变的不重复说
+    // 按程序那条上的「停下」
+    fake.answer = () => ({ text: "说", endless: true });
+    p.ask("再说");
+    await until(() => p.text(".log").includes("再说一句"), "在答");
+    p.emit("stop");
+    await p.idle();
+    assert.match(p.text(".log"), /你停下了它/);
+    assert.equal(said.at(-1), null);
+    // 它自己出错，回答照样走
+    api.busy.set = async () => { throw new Error("no"); };
+    fake.answer = () => ({ text: "没事" });
+    p.ask("还好吗");
+    await p.idle();
+    assert.match(p.text(".log"), /没事/);
   },
   async "引用很多项：收成一枚，点开看，能一起去掉"() {
     const p = await open("openai");

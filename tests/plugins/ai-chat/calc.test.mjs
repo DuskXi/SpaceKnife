@@ -171,5 +171,8 @@ test("正文里的数：查到过、算过的不动，估的标出来，对不�
   assert.deepEqual(said("一共 537 GB，envs 占 34 GB（6.3%），清完剩 412 GB，约 0.4 TB，占 42%。你要的 200 GB 够了。图上那一类 25 GB，正好 25%。"), {});
   assert.deepEqual(said("估计能省 60 GB，再加 7 GB。"), { "60 GB": "est", "7 GB": "est" });
   assert.deepEqual(said("| 名字 | 大小 |\n|---|---|\n| a | 99.5 GB |\n\n- 占了 **73%**\n- 有 48,047 个文件\n- 有 3,999 个文件"), { "99.5 GB": "unknown", "73%": "unknown", "3,999": "unknown" });
+  // 文件名、说明是别人写的字：里面的数不算出处
+  const named = sourcesOf([tool(JSON.stringify({ folder: { path: "D:\\99 GB", size_on_disk_text: "3.0 GB" }, items: [{ name: "88%.txt", path: "D:\\77.7 GB.iso", size_on_disk_text: "1.0 GB", what: "占 66 GB 的缓存" }], stands_out: [{ what: "one file, '55 GB.iso', is 91% of it (2.7 GB)", panel: {} }] }))]);
+  assert.deepEqual(doubtful("99 GB、88%、77.7 GB、66 GB、55 GB；3 GB、1.0 GB、91%、2.7 GB", named), { "99 GB": "unknown", "88%": "unknown", "77.7 GB": "unknown", "66 GB": "unknown", "55 GB": "unknown" });
   assert.deepEqual(said("2026 年的 9 个项目，`>1gb` 和 `D:\\77 GB\\a`，快了 3 倍，10 到 12 点。\n\n```\n88 GB\n```"), {});
 });

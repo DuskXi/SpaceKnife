@@ -97,7 +97,7 @@ export async function doubt(chat) {
   const marked = [];
   for (const m of chat.messages.slice(at + 1)) {
     // a chart a model designed: what is taken away in it, or its words call ready to go, is meant
-    const all = m.chart?.words && (CLEANING.test(text) || m.chart.words.some((x) => CLEANING.test(x)));
+    const all = m.chart?.words && (CLEANING.test(text) || m.chart.words.some((x) => CLEANING.test(x) || /spaceknife/i.test(x))); // (or speak in the program's name)
     const meant = !m.chart?.words || m.chart.unsure ? [] : placesOf(all ? m.chart : { ...m.chart, panels: taking(m.chart.panels) }, true);
     if (meant.length) {
       const scans = new Map(); // the largest first: as many as can be asked about one by one; one inside another has a row of its own

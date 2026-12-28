@@ -384,6 +384,79 @@ impl Validate for ViewResultsParams {
     }
 }
 
+/// What to find in a view's picture: files and folders (`nodes` or `paths`); with a condition
+/// (`class_id`, `filter`, `tag`: all that are given), what holds for it, in those or anywhere; or
+/// the block of the `free` or `unknown` space.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ViewLitParams {
+    pub view_id: String,
+    #[serde(default)]
+    pub nodes: Option<Vec<u32>>,
+    /// The numbering `nodes` were read in; needed with them
+    #[serde(default)]
+    pub generation: Option<u64>,
+    #[serde(default)]
+    pub paths: Option<Vec<String>>,
+    #[serde(default)]
+    pub class_id: Option<String>,
+    #[serde(default)]
+    pub filter: Option<String>,
+    #[serde(default)]
+    pub syntax: FilterSyntax,
+    #[serde(default)]
+    pub tag: Option<TagColor>,
+    /// `free` or `unknown`; alone
+    #[serde(default)]
+    pub special: String,
+}
+
+impl Validate for ViewLitParams {
+    fn validate(&self) -> ValidationResult {
+        check_view_id(&self.view_id)?;
+        let n = self.nodes.as_ref().map_or(0, Vec::len);
+        let p = self.paths.as_ref().map_or(0, Vec::len);
+        v::int_range("nodes", n.max(p), 0, 10_000)
+    }
+}
+
+/// Which blocks of the picture that is. Nothing in the view has changed.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ViewLit {
+    pub generation: u64,
+    /// The keys of the blocks that are it
+    pub nodes: Vec<u32>,
+    /// It is a part of these
+    pub inside: Vec<LitPart>,
+    /// The picture shows so many levels
+    pub levels: u32,
+    /// So many of the places are in the scan, but not in the folder that the picture shows
+    pub outside: u32,
+    /// And so many are not in the scan
+    pub missing: u32,
+    /// Allocated bytes of all of it, and of what is in those blocks
+    pub total: i64,
+    pub seen: i64,
+}
+
+/// A block that something is a part of.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct LitPart {
+    /// The block's key: a file or folder, some that share a block («+152 items»), or the folder
+    /// that the picture shows
+    pub key: u32,
+    /// Of the block's size, 0 to 1
+    pub part: f64,
+    /// So many levels below the picture's folder it is (the deepest of several); 0: not said
+    #[serde(default)]
+    pub level: u32,
+    /// The one file or folder that it is, with its allocated bytes; "" for more than one
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub size: i64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Crumb {
     pub key: u32,

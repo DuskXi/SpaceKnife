@@ -106,6 +106,20 @@ fn dir_mut<'a>(t: &'a mut Tree, path: &[&str]) -> &'a mut Tree {
     cur
 }
 
+/// Takes an item out of a folder.
+fn take(t: &mut Tree, folder: &[&str], name: &str) -> Node {
+    let item = dir_mut(t, folder).remove(name);
+    item.unwrap_or_else(|| panic!("no {name}"))
+}
+
+/// Puts an item into a folder, which is made if need be.
+fn put(t: &mut Tree, folder: &[&str], name: &str, item: Node) {
+    let (last, up) = folder.split_last().expect("a folder");
+    let up = dir_mut(t, up);
+    up.entry((*last).into()).or_insert(Node::Dir(Tree::new()));
+    dir_mut(up, &[last]).insert(name.into(), item);
+}
+
 // ------------------------------------------------------------------ the generator
 
 /// SplitMix64: small, seeded, the same sequence on every platform.
@@ -857,6 +871,26 @@ impl Gen {
             "driver-pack-2026.09.exe".into(),
             f((1.2 * GB) as i64, ts(2026, 9, 3)),
         );
+        // tidied up: an old project and the scanned papers went to the backups, an image to the
+        // virtual machines, and a folder of photos got another name
+        let project = take(&mut t, &["Videos", "Projects"], "2025 Coastline Trip");
+        put(
+            &mut t,
+            &["Backups", "Video Projects"],
+            "2025 Coastline Trip",
+            project,
+        );
+        let scans = take(&mut t, &["Documents"], "Scans");
+        put(&mut t, &["Backups"], "Scanned Papers", scans);
+        let image = take(&mut t, &["Downloads"], "ubuntu-24.04.3-desktop-amd64.iso");
+        put(
+            &mut t,
+            &["VMs", "Images"],
+            "ubuntu-24.04.3-desktop-amd64.iso",
+            image,
+        );
+        let photos = take(&mut t, &["Photos", "2026"], "2026-05");
+        put(&mut t, &["Photos", "2026"], "2026-05 Lisbon", photos);
         t
     }
 }

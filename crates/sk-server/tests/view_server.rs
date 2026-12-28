@@ -803,3 +803,83 @@ async fn new_views_take_the_settings_and_follow_live_geometry() {
     let _ = Arc::strong_count(&srv.server);
     srv.shutdown();
 }
+
+/// `view.lit`: what is named elsewhere, found in the picture; the view stays as it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_lit() {
+    let _g = SERIAL.lock().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let write = |rel: &str, kb: usize| {
+        let p = tmp.path().join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, vec![1u8; kb << 10]).unwrap();
+    };
+    for (rel, kb) in [
+        ("v/one.mp4", 900),
+        ("v/two.mp4", 700),
+        ("mix/a.mp4", 300),
+        ("mix/deep/er/b.txt", 900),
+    ] {
+        write(rel, kb);
+    }
+    let srv = server().await;
+    let c = Client::open(&srv.url).await;
+    let id = scan(&c, tmp.path()).await["scan_id"].clone();
+    let port = json!({"width": 900, "height": 700, "dpr": 1});
+    let v = c
+        .ok(
+            "view.open",
+            json!({"scan_id": id, "viewport": port, "settings": {"detail": 1}}),
+        )
+        .await;
+    let view = v["state"]["view_id"].clone();
+    let node = async |rel: &str| {
+        c.ok(
+            "tree.find",
+            json!({"scan_id": id, "path": tmp.path().join(rel)}),
+        )
+        .await["node"]["id"]
+            .clone()
+    };
+    let (videos, mix) = (node("v").await, node("mix").await);
+    let lit = async |mut p: Value| {
+        p["view_id"] = view.clone();
+        c.ok("view.lit", p).await
+    };
+    let r = lit(json!({"class_id": "video"})).await;
+    assert_eq!(r["nodes"], json!([videos]), "{r}");
+    assert_eq!(r["inside"][0]["key"], mix);
+    let part = r["inside"][0]["part"].as_f64().unwrap();
+    assert!((0.2..0.3).contains(&part), "{r}");
+    assert_eq!((&r["levels"], &r["seen"]), (&json!(1), &r["total"]));
+    // in a folder; by number, and only in the numbering they were read in
+    let r = lit(json!({"class_id": "video", "paths": [tmp.path().join("mix")]})).await;
+    assert_eq!(
+        (
+            r["nodes"].as_array().unwrap().len(),
+            r["inside"].as_array().unwrap().len()
+        ),
+        (0, 1)
+    );
+    let deep = node("mix/deep/er/b.txt").await;
+    let r = lit(json!({"nodes": [deep], "generation": r["generation"]})).await;
+    let i = &r["inside"][0];
+    assert_eq!(
+        (&i["key"], &i["level"], &i["name"]),
+        (&mix, &json!(4), &json!("b.txt"))
+    );
+    let r = lit(json!({"nodes": [deep], "generation": 9_000_000})).await;
+    assert_eq!((&r["nodes"], &r["inside"]), (&json!([]), &json!([])));
+    for bad in [
+        json!({}),
+        json!({"nodes": [1]}),
+        json!({"special": "free", "class_id": "video"}),
+        json!({"filter": ":nosuch:x"}),
+    ] {
+        let mut p = bad.clone();
+        p["view_id"] = view.clone();
+        c.err("view.lit", p).await;
+    }
+    let after = c.ok("view.render", json!({"view_id": view})).await;
+    assert_eq!(after["state"]["filter"], v["state"]["filter"]);
+}

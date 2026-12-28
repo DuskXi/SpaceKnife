@@ -285,6 +285,8 @@ export function onPluginView(ev: PluginViewEvent): void {
     // over a question to the user
     if (document.hasFocus() || document.querySelector(".modal-back")) return;
     window.sk.plugins?.focus(false);
+    // out of the page by key: on from its title bar
+    if (ev.detail === "leave") document.querySelector<HTMLElement>(".plugin-panel .inspector-tools button")?.focus();
     if (ev.detail === "palette") set((s) => ({ paletteOpen: !s.paletteOpen })); // as Ctrl+K in the window
     // its own tab's keys: made up by the page they do nothing but leave that
     else if (ev.detail === "close" && p.at === "tab" && pluginInSight()) closePlugin();

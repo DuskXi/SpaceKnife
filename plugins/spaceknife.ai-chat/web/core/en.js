@@ -628,4 +628,9 @@ export const en = {
   "算一算": "Working it out",
   "凭什么估：{why}": "Estimated because: {why}",
   "没有说凭什么估": "It didn’t say what this estimate rests on",
+  "在读对话": "Reading the conversation",
+  "Ollama 在把模型载入显存": "Ollama is loading the model",
+  "在回答": "Answering",
+  "这次扫描里没有它": "It is not in this scan",
+  "模型这一步写得不对，所以什么都没有放。它可以再试一次，你也可以自己在图上放。": "The model got this step wrong, so nothing was put in. It can try again, or you can do it yourself on the map.",
 };

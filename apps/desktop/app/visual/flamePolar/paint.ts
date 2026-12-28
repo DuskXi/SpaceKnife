@@ -4,11 +4,12 @@
 // the compare scale, then 「顶层分支」, then file colours with ring tones for folders.
 
 import type { PolarGeometry } from "@/protocol/generated";
+import { isMoved, rowBadge } from "@/lib/diff";
 import { palette } from "@/lib/theme";
-import { fillOf, labelColors, Pattern, placeEdge, rgba, type RGBA, type TagItem } from "@/treemap/paint";
+import { fillOf, fillStripes, labelColors, Pattern, placeEdge, rgba, type RGBA, type TagItem } from "@/treemap/paint";
 
 import { branchFill, center, haloOverlay, ringFill } from "../colors";
-import { DStat, Flag, Kind } from "../frame";
+import { Flag, Kind } from "../frame";
 import { placeColor, rowPlace } from "../places";
 import { HIT_ROOT, type Hit, type PaintSettings, type PolarFrame } from "../types";
 import { discRadius, polarGeometry, polarOf } from "./geometry";
@@ -164,6 +165,7 @@ function pushRow(b: SectorBuilder, f: PolarFrame, g: PolarGeometry, i: number, s
     pattern: aggregate ? Pattern.DOTS : Pattern.NONE,
     patternColor: aggregate ? rgba(luminance(fill) > 0.18 ? T.dot.onLight : T.dot.onDark) : NONE,
     patternSize: 6 * dpr,
+    ...(s.diffTiers && !aggregate && isMoved(f.dstat?.[i]) ? fillStripes(fill, dpr) : null),
     alpha,
     gap: g.gap,
   });
@@ -200,11 +202,11 @@ export function paintFrame(f: PolarFrame, s: PaintSettings, reuse?: Float32Array
     const label = rowLabel(f, i, s, text, sub, alpha);
     if (label) labels.push(label);
     if (f.tag[i]) tagAt(i, f.tag[i]!, alpha);
-    // 「新增」 / 「已删除」 where the sector holds a 70 × 40 box (UI-W6-16)
-    const st = f.dstat ? f.dstat[i]! : DStat.SAME;
-    if (st === DStat.NEW || st === DStat.DELETED) {
+    // 「新增」 / 「已删除」 / 「搬走」 / 「搬来」 where the sector holds a 70 × 40 box (UI-W6-16)
+    const badge = rowBadge(f.dstat, i, f.parent[i]!);
+    if (badge) {
       const p = polarGeometry.anchor(f, i, "badge");
-      if (p) tags.push({ x: p.x - 15 * dpr, y: p.y - 7.5 * dpr, tag: 0, alpha, badge: st === DStat.NEW ? "new" : "deleted" });
+      if (p) tags.push({ x: p.x - 15 * dpr, y: p.y - 7.5 * dpr, tag: 0, alpha, badge });
     }
   }
   return { instances: b.data, count: b.n, labels, tags, selected };

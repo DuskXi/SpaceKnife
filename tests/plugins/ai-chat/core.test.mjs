@@ -536,6 +536,8 @@ test("给模型的说明只许变短：不超过现在的长度，里面没有�
   const said = (v) => (typeof v === "string" ? [v] : v && typeof v === "object" ? Object.entries(v).flatMap(([k, x]) => (k === "description" || k === "content" || typeof x === "object" ? said(x) : [])) : []);
   for (const text of [texts.eager, texts.model, texts.howTo, ...said(chartTool), ...said(designTool), ...said(calcTool)]) {
     assert.doesNotMatch(text, /[{,]\s*"?\w+"?\s*:\s*["[{]/, text.slice(0, 80));
+    // （用户说过：一次对话里画多少张不用限制。说明里不许有「少画」的意思）
+    assert.doesNotMatch(text, /one is enough|one chart or none|at most \w+ (?:charts?|panels?)|only one chart|few charts/i, text.slice(0, 80));
     assert.doesNotMatch(text, /for example|e\.g\.|such as this|do not write|don't write/i, text.slice(0, 80));
   }
 });
@@ -1622,9 +1624,9 @@ test("能清理的：扩展包说的从不算成 SpaceKnife 认得的，容量�
 
 test("总数没写是哪个文件夹的：名字真的说的是整个扫描才算，别的不画", async () => {
   const { callsIt, design } = await core("design.js");
-  for (const x of ["全部", "整个盘", "现在", "Total", "The whole drive", "current", "W 盘", "整个 W 盘现在的大小", "W:", "W:\\", "all of W:"]) assert.ok(callsIt("W:\\", x), x);
+  for (const x of ["全部", "整个盘", "现在", "Total", "The whole drive", "current", "W 盘", "整个 W 盘现在", "W:", "W:\\", "all of W:"]) assert.ok(callsIt("W:\\", x), x);
   for (const x of ["Lenny", "Lenny 文件夹", "整个 lenny"]) assert.ok(callsIt("C:\\Users\\Lenny", x), x);
-  for (const x of ["npm 缓存", "所有视频", "Docker disk", "下载", "All videos", "D 盘", "scan results", "总账", "Windows"]) assert.ok(!callsIt("W:\\", x), x);
+  for (const x of ["npm 缓存", "所有视频", "Docker disk", "下载", "All videos", "D 盘", "磁盘大小", "Total disk space", "scan results", "总账", "Windows"]) assert.ok(!callsIt("W:\\", x), x);
   globalThis.sk = { tools: { call: async (name, a) => structuredClone(disk.tools[name].run(a)) } };
   const draw = (panel) => {
     const missing = [];
@@ -1907,7 +1909,7 @@ test("主动画图：开放的问题要出一组；一组里错了一块，别�
   // 「需要时」：不催它画
   await config.setOptions(config.by, { charts: "model" });
   await go(talk("分析一下"));
-  assert.match(JSON.stringify(fake.chats().at(-1).body.system), /Most answers need no chart/);
+  assert.match(JSON.stringify(fake.chats().at(-1).body.system), /Draw as many as say something new/);
 });
 
 test("看相接在工具的结果里：开放的问题才有，一个文件夹说一次；追问别的文件夹，重新看", async () => {
