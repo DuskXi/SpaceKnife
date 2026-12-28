@@ -32,6 +32,8 @@ vi.mock("@/visual/overlays", () => ({
   trailMark: () => null,
   drawBreath: vi.fn(),
   drawClassMark: vi.fn(),
+  drawInside: vi.fn(),
+  insideRows: () => [],
   drawFlash: () => false,
   drawTrail: () => [],
   drawTrash: vi.fn(),

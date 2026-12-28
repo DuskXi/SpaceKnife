@@ -36,10 +36,12 @@ import {
   drawBreath,
   drawClassMark,
   drawFlash,
+  drawInside,
   drawTrail,
   drawTrash,
   type Flash,
   flashOf,
+  insideRows,
   rowsOfClass,
   type TrailMark,
   trailMark,
@@ -94,6 +96,10 @@ interface HostState {
   /** what a plugin marked, and what is lit lightly over it */
   marks: MarkLayers;
   marked: boolean;
+  hinted: boolean;
+  /** folders in which something is that is pointed at elsewhere and has no block */
+  inside: Path2D[];
+  dashed: boolean;
   /** what lies in a recycle bin (「回收站特效」) */
   trash: TrashMark[];
   /** the class lit from 「类别统计」 (UI-MAIN-65): its index (-1: none) and the node whose make-up
@@ -149,6 +155,9 @@ const st: HostState = {
   breath: [],
   marks: new MarkLayers(),
   marked: false,
+  hinted: false,
+  inside: [],
+  dashed: false,
   trash: [],
   focusCls: -1,
   focusNode: -1,
@@ -209,7 +218,11 @@ function remark<F extends VisualFrame>(g: VisualGeometry<F>, f: F): void {
   const m = view.value?.marks;
   const full = make(m && m.generation === f.info.generation ? { rows: m.nodes.map((k) => hitOfKey(f, k)), light: false } : null);
   st.marks.put("full", full, w, h);
-  st.marks.put("light", make(hinted(f, view.value?.hint)), w, h);
+  const hint = view.value?.hint;
+  const light = make(hinted(f, hint));
+  st.marks.put("light", light, w, h);
+  st.hinted = !!light;
+  st.inside = hint && "nodes" in hint && hint.generation === f.info.generation ? insideRows(g, f, hint.inside ?? [], px) : [];
   if (full && m) noted.value = { said: m, set: full, w, h, drawn: f.layout === "drawlist.v1" ? undefined : (p) => g.hitTest(f, p.x, p.y) !== HIT_NONE };
   else if (m && view.value?.noted !== false) patchView(props.viewId, { noted: false }); // the line above the picture says it
   st.marked = !!full;
@@ -225,6 +238,16 @@ function hinted(f: VisualFrame, h: Hint | undefined): MarkPick | null {
   return { rows: rowsOfClass(f, cls, at), light: true };
 }
 
+/** Who points at what is lit: said by the program, in a corner. */
+const pointing = computed(() => {
+  const h = view.value?.hint;
+  if (!h?.by) return "";
+  const name = h.by;
+  const inside = "nodes" in h && !!h.inside?.length;
+  if (inside && "nodes" in h && !h.nodes.length) return t("插件「{name}」指着的在虚线框里面，没有单独画出来", { name });
+  return inside ? t("插件「{name}」指着亮着的这些；虚线框里面还有，没有单独画出来", { name }) : t("插件「{name}」指着亮着的这些", { name });
+});
+
 // a note that is only now there: as visible as its marks are
 watch(note, (n) => n?.fade(st.anim ? 0 : st.marks.level("full", performance.now())), { flush: "post" });
 
@@ -233,8 +256,10 @@ function showMarks(): void {
   const now = performance.now();
   const free = !st.anim && st.focusCls < 0;
   st.marks.show("full", free && st.marked, now, reduced.value);
-  st.marks.show("light", free && !!view.value?.hint, now, reduced.value);
-  if (!st.marks.live(now) && !noted.value) return;
+  st.marks.show("light", free && st.hinted, now, reduced.value);
+  const dashes = st.dashed || st.inside.length > 0;
+  st.dashed = st.inside.length > 0;
+  if (!st.marks.live(now) && !noted.value && !dashes) return;
   loops.main.run();
   loops.breath.run();
 }
@@ -312,7 +337,7 @@ function drawBreathing(now: number): boolean {
   if (!marks) st.marks.rest();
   if (!marks && !st.marked) noted.value = null;
   if (note.value) note.value.fade(st.anim ? 0 : st.marks.level("full", now));
-  if (!st.breath.length && !st.trash.length && !st.focus && !marks) {
+  if (!st.breath.length && !st.trash.length && !st.focus && !marks && !st.inside.length) {
     fit(bc, 0, 0); // nothing over the view: no full-size layer kept (8–12 B a pixel)
     return false;
   }
@@ -327,6 +352,7 @@ function drawBreathing(now: number): boolean {
     drawTrash(ctx, st.trash, now, moving, cur.frame.info.dpr, binLabel);
     drawBreath(ctx, st.breath, now, still, cur.frame.info.dpr);
     st.marks.over(ctx, now);
+    if (!st.anim && st.inside.length) drawInside(ctx, st.inside, cur.frame.info.dpr);
   }
   return (st.breath.length > 0 && !still) || moving || focusFading() || st.marks.moving(now) || st.anim !== null; // after a transition: draw again
 }
@@ -732,6 +758,7 @@ const empty = computed(() => {
     <canvas ref="glCanvas" class="treemap-layer" />
     <canvas ref="textCanvas" class="treemap-layer" />
     <canvas ref="breathCanvas" class="treemap-layer" />
+    <div v-if="pointing" class="mark-from" role="status">{{ pointing }}</div>
     <MarkNote v-if="noted?.said.note" ref="note" :about="noted" :view-id="viewId" />
     <div v-if="empty" class="treemap-empty">{{ view?.state.compare ? t("两次之间没有变化") : t("这里没有任何占用空间的内容") }}</div>
   </div>

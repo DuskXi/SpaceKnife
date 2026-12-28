@@ -117,8 +117,10 @@ export interface Pointed {
 }
 
 /** What is lit lightly: nodes of this numbering, or a class within a node (0: everything); `color`:
- * of its bands, `#rrggbb` (the accent without one). */
-export type Hint = ({ generation: number; nodes: readonly number[] } | { cls: string; node: number }) & { color?: string };
+ * of its bands, `#rrggbb` (the accent without one). `inside`: folders that what is meant is somewhere
+ * in, but is not drawn: they get a dashed line and nothing else, for they are not it. `by`: the
+ * plugin that points, said in a corner of the picture. */
+export type Hint = ({ generation: number; nodes: readonly number[]; inside?: readonly number[] } | { cls: string; node: number }) & { color?: string; by?: string };
 
 export type ConnState = "starting" | "ready" | "lost" | "failed";
 

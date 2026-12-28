@@ -28,6 +28,7 @@ import UpdatePrompt from "@/components/shell/UpdatePrompt.vue";
 import { inBrowser } from "@/lib/host";
 import { t } from "@/lib/i18n";
 import { boot } from "@/state/actions";
+import { pointerAway } from "@/state/pluginHover";
 import { userActs } from "@/state/plugins";
 import { onKey } from "@/state/shortcuts";
 import { activeTab, useApp } from "@/state/store";
@@ -49,10 +50,12 @@ onMounted(() => {
   void boot();
   window.addEventListener("keydown", onKey);
   for (const e of ACTS) window.addEventListener(e, userActs, { capture: true, passive: e === "wheel" || e === "pointermove" });
+  document.documentElement.addEventListener("pointerleave", pointerAway);
 });
 onScopeDispose(() => {
   window.removeEventListener("keydown", onKey);
   for (const e of ACTS) window.removeEventListener(e, userActs, { capture: true });
+  document.documentElement.removeEventListener("pointerleave", pointerAway);
 });
 </script>
 

@@ -25,8 +25,8 @@ use crate::compute::Latest;
 use crate::tools::plain_path;
 
 const PATHS: usize = 200;
-/// Fifteen times a second; of what comes faster only the last is looked at.
-const EVERY: Duration = Duration::from_millis(66);
+/// Ten times a second; of what comes faster only the last is looked at.
+const EVERY: Duration = Duration::from_millis(100);
 /// For all of it: it has to keep up with a hand.
 const WITHIN: Duration = Duration::from_millis(400);
 /// Filters looked up lately, for a picture as it is.
