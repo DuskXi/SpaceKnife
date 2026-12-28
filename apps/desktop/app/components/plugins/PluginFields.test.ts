@@ -21,7 +21,7 @@ const plugin = (p: Partial<PluginInfo> = {}) =>
     id: "lenny.page",
     code: true,
     endpoints: [{ id: "model", title: "模型", url: "", placeholder: "", fixed: false, reach: "" }],
-    secrets: [{ id: "key", title: "密钥", endpoint: "model", set: false, other_address: false, kept: "" }],
+    secrets: [{ id: "key", title: "密钥", endpoint: "model", set: false, other_address: false, kept: "", gone: false }],
     settings: [{ key: "n", title: "个数", description: "", kind: "number", value: 3, min: 1, max: 9, options: [] }],
     ...p,
   }) as unknown as PluginInfo;
@@ -62,7 +62,7 @@ describe("PluginFields", () => {
   });
 
   it("says that a key was typed for another address", async () => {
-    const w = page({ secrets: [{ id: "key", title: "密钥", endpoint: "model", set: true, other_address: true, kept: "system" }] });
+    const w = page({ secrets: [{ id: "key", title: "密钥", endpoint: "model", set: true, other_address: true, kept: "system", gone: false }] });
     expect(w.text()).toContain("现在不会发出去");
     sent.answers["plugin.secret"] = { plugins: [] };
     await button(w, "也发给新地址").trigger("click");

@@ -78,7 +78,7 @@ impl Storage {
         if after > MAX_BYTES || (old.is_none() && self.sizes.len() >= MAX_KEYS) {
             return Err(StoreError::Full);
         }
-        crate::update::write_atomic(&self.dir.join(name_of(key)), &text)?;
+        super::registry::write(&self.dir.join(name_of(key)), &text)?;
         self.sizes.insert(key.to_owned(), text.len() as u64);
         Ok(())
     }

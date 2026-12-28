@@ -22,6 +22,7 @@ pub mod catalog;
 pub mod content;
 pub mod explain;
 pub mod git;
+pub mod keys;
 pub mod manifest;
 pub mod package;
 pub mod page;
@@ -236,6 +237,8 @@ pub enum KeyState {
     /// typed for another address than the endpoint has now, or to be sent in another way: not sent
     /// until the user says so
     OtherAddress,
+    /// typed, but not there any more ([`Plugins::key_state`]): as if it had not been
+    Gone,
 }
 
 /// An icon's bytes and type (`image/svg+xml`, `image/png`).
@@ -445,6 +448,11 @@ impl Plugins {
             use_content(on, &g.installed);
         }
         !same
+    }
+
+    /// Whether what is installed was read at all yet.
+    pub fn was_read(&self) -> bool {
+        self.recovered.load(Ordering::Relaxed)
     }
 
     /// Whether another process changed the registry since it was read.
@@ -831,7 +839,7 @@ impl Plugins {
             v
         });
         aside.move_files()?;
-        crate::update::write_atomic(
+        registry::write(
             &self.dirs.digests(id),
             &serde_json::to_string(&p.files.digests())?,
         )?;
@@ -1093,10 +1101,7 @@ impl Plugins {
         let Some((to, _)) = p.address(&s.endpoint) else {
             return error("refused", tr!("先填地址，再填密钥"));
         };
-        let kept = self
-            .vault
-            .set(id, secret, value)
-            .map_err(|e| io_error(&e))?;
+        let kept = self.save_key(id, secret, value)?;
         self.fill(id, |_, r| {
             r.secrets.insert(
                 secret.to_owned(),
@@ -1279,7 +1284,7 @@ impl Aside {
             remove(&self.files).ok();
             rename_if_there(&self.aside(&self.files), &self.files).ok();
             if let Some(text) = &*self.before.borrow() {
-                crate::update::write_atomic(&self.digests, text).ok();
+                registry::write(&self.digests, text).ok();
             }
         }
         // (nothing makes new data before the plugin runs)

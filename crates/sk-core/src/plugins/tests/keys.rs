@@ -1,0 +1,240 @@
+//! Where users keep their keys (docs/plugins.md, section 7.3).
+
+use super::super::vault::system::{Pretend, Store as _};
+use super::super::vault::{Copy, Kept};
+use super::*;
+
+const ID: &str = "lenny.page";
+
+fn manifest() -> String {
+    let key = |id: &str| {
+        format!(
+            "[[secrets]]\nid = \"{id}\"\ntitle = \"{id}\"\nendpoint = \"m\"\nheader = \"X-{id}\"\n"
+        )
+    };
+    PAGE.to_owned() + &key("a") + &key("b")
+}
+
+/// A copy of the program with its folders in `home`, on the computer whose store is `store`.
+fn copy(home: &Path, of: Copy, store: &Pretend) -> Plugins {
+    let dirs = Dirs {
+        registry: home.join("config").join("plugins.json"),
+        data: home.join("data"),
+    };
+    let vault = Vault::new(of, home.join("config"));
+    let vault = vault.with(Box::new(store.clone())).cheap();
+    let p = Plugins::new(dirs, Host::new("0.3.8"), Ok(()), vault, no_shelf(home));
+    p.load(true);
+    p
+}
+
+fn state(p: &Plugins, secret: &str) -> KeyState {
+    p.key_state(&p.get(ID).unwrap(), secret)
+}
+
+fn key(p: &Plugins, secret: &str) -> Option<String> {
+    p.key(&p.get(ID).unwrap(), secret).unwrap()
+}
+
+fn install(b: &Bench, p: &Plugins) {
+    let look = p.inspect_path(&b.folder(&page_files(&manifest()))).unwrap();
+    p.install(&look.id, &yes(&["net"])).unwrap();
+    p.set_secret(ID, "a", Some("sk-a")).unwrap();
+    p.set_secret(ID, "b", Some("sk-b")).unwrap();
+}
+
+/// Everything in a folder that has this in it.
+fn holds(dir: &Path, what: &str) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        match e.path() {
+            p if p.is_dir() => out.extend(holds(&p, what)),
+            p => {
+                let bytes = std::fs::read(&p).unwrap();
+                if bytes.windows(what.len()).any(|w| w == what.as_bytes()) {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// From every place to every other: moved, and in that one only.
+#[test]
+fn moving_leaves_nothing_behind() {
+    let b = bench();
+    let store = Pretend::default();
+    let home = b.tmp.path().join("portable");
+    let p = copy(&home, Copy::Portable, &store);
+    install(&b, &p);
+    assert_eq!(p.key_places().place, Kept::System);
+    for from in Kept::ALL {
+        for to in Kept::ALL {
+            p.keep_keys(from, "passphrase").unwrap();
+            p.keep_keys(to, "passphrase").unwrap();
+            assert_eq!(
+                (key(&p, "a").as_deref(), key(&p, "b").as_deref()),
+                (Some("sk-a"), Some("sk-b")),
+                "{from:?} → {to:?}"
+            );
+            assert_eq!(state(&p, "a"), KeyState::Ready);
+            let there: Vec<Kept> = Kept::ALL
+                .into_iter()
+                .filter(|k| p.vault.has(*k, "lenny.page/a"))
+                .collect();
+            assert_eq!(there, [to]);
+            assert_eq!(p.key_places().place, to);
+            assert_eq!(store.keys.lock().is_empty(), to != Kept::System);
+            assert_eq!(holds(&home, "sk-a").is_empty(), to != Kept::File);
+            assert_eq!(p.key_places().sealed, to == Kept::Sealed);
+        }
+    }
+}
+
+/// It can't be put where the user wants it: all stays as it was, and is still in one place.
+#[test]
+fn a_move_that_fails() {
+    let b = bench();
+    let store = Pretend::default();
+    let home = b.tmp.path().join("portable");
+    let p = copy(&home, Copy::Portable, &store);
+    install(&b, &p);
+    p.keep_keys(Kept::File, "").unwrap();
+    *store.refuses.lock() = Some("full".into());
+    let e = p.keep_keys(Kept::System, "").unwrap_err();
+    assert!(
+        e.code == "io" && e.message.contains("full"),
+        "{}",
+        e.message
+    );
+    assert_eq!(key(&p, "a").as_deref(), Some("sk-a"));
+    assert_eq!(p.key_places().place, Kept::File);
+    assert!(store.keys.lock().is_empty());
+    // the record can't be written
+    *store.refuses.lock() = None;
+    let blocked = p.dirs.registry.with_file_name("plugins.json.tmp");
+    std::fs::create_dir(&blocked).unwrap();
+    for to in [Kept::System, Kept::Sealed, Kept::Memory] {
+        p.keep_keys(to, "passphrase").unwrap_err();
+        assert_eq!(key(&p, "b").as_deref(), Some("sk-b"));
+        assert!(!p.vault.has(to, "lenny.page/a") && !p.key_places().sealed);
+    }
+    std::fs::remove_dir(&blocked).unwrap();
+    // no real passphrase, and a place there isn't
+    for short in ["", "12345"] {
+        assert_eq!(
+            p.keep_keys(Kept::Sealed, short).unwrap_err().code,
+            "refused"
+        );
+    }
+    let installed = copy(&b.tmp.path().join("installed"), Copy::Installed, &store);
+    assert_eq!(
+        installed.keep_keys(Kept::File, "").unwrap_err().code,
+        "refused"
+    );
+}
+
+/// What was typed and isn't there any more is not said to be there.
+#[test]
+fn gone_is_not_there() {
+    let b = bench();
+    let store = Pretend::default();
+    let home = b.tmp.path().join("portable");
+    let p = copy(&home, Copy::Portable, &store);
+    install(&b, &p);
+    // the folder on another computer, and back
+    let away = b.tmp.path().join("away");
+    std::fs::rename(&home, &away).unwrap();
+    let other = copy(&away, Copy::Portable, &Pretend::default());
+    assert_eq!(state(&other, "a"), KeyState::Gone);
+    assert_eq!(key(&other, "a"), None);
+    let back = copy(&away, Copy::Portable, &store);
+    assert_eq!(state(&back, "a"), KeyState::Ready);
+    // deleted in the system's own window
+    let name = store.all().unwrap().into_iter().find(|n| n.ends_with("/a"));
+    store.delete(&name.unwrap()).unwrap();
+    assert_eq!(
+        (state(&back, "a"), state(&back, "b")),
+        (KeyState::Gone, KeyState::Ready)
+    );
+    // only for the run: gone with it, and typed again it is there
+    back.keep_keys(Kept::Memory, "").unwrap();
+    let next = copy(&away, Copy::Portable, &store);
+    assert_eq!(state(&next, "b"), KeyState::Gone);
+    next.set_secret(ID, "b", Some("sk-new")).unwrap();
+    assert_eq!(
+        (state(&next, "b"), key(&next, "b").as_deref()),
+        (KeyState::Ready, Some("sk-new"))
+    );
+    // moving takes along what there is
+    next.keep_keys(Kept::File, "").unwrap();
+    assert_eq!(
+        (state(&next, "a"), state(&next, "b")),
+        (KeyState::Gone, KeyState::Ready)
+    );
+}
+
+/// The passphrase is asked for once in a run; without it the key can't be had, and is known to be
+/// there.
+#[test]
+fn a_passphrase() {
+    let b = bench();
+    let store = Pretend::default();
+    let home = b.tmp.path().join("portable");
+    let p = copy(&home, Copy::Portable, &store);
+    install(&b, &p);
+    p.keep_keys(Kept::Sealed, "sésame 开门").unwrap();
+    assert!(holds(&home, "sésame").is_empty() && holds(&home, "sk-a").is_empty());
+    // on another computer as well
+    let next = copy(&home, Copy::Portable, &Pretend::default());
+    let places = next.key_places();
+    assert!(places.sealed && places.locked && places.place == Kept::Sealed);
+    assert_eq!(state(&next, "a"), KeyState::Ready);
+    let plugin = next.get(ID).unwrap();
+    assert!(matches!(next.key(&plugin, "a"), Err(vault::Fail::Locked)));
+    assert_eq!(
+        next.set_secret(ID, "a", Some("x")).unwrap_err().code,
+        "locked"
+    );
+    assert_eq!(next.keep_keys(Kept::File, "").unwrap_err().code, "locked");
+    assert_eq!(
+        next.unlock_keys("sesame 开门").unwrap_err().code,
+        "passphrase"
+    );
+    next.unlock_keys("sésame 开门").unwrap();
+    assert_eq!(key(&next, "a").as_deref(), Some("sk-a"));
+    // forgotten: started over, the keys have to be typed again
+    let next = copy(&home, Copy::Portable, &store);
+    next.drop_sealed_keys().unwrap();
+    assert_eq!(state(&next, "a"), KeyState::Gone);
+    next.keep_keys(Kept::Sealed, "another one").unwrap();
+    next.set_secret(ID, "a", Some("sk-2")).unwrap();
+    assert_eq!(key(&next, "a").as_deref(), Some("sk-2"));
+}
+
+/// Uninstalled: gone wherever it was. And all at once, also of copies that aren't there any more.
+#[test]
+fn nothing_is_left() {
+    let b = bench();
+    let store = Pretend::default();
+    let (one, two) = (b.tmp.path().join("one"), b.tmp.path().join("two"));
+    let p = copy(&one, Copy::Portable, &store);
+    install(&b, &p);
+    for place in Kept::ALL {
+        p.vault.seal("passphrase").ok();
+        p.vault.set(place, "lenny.page/a", "sk-a").unwrap();
+    }
+    p.uninstall(ID, false).unwrap();
+    assert!(store.keys.lock().is_empty() && holds(&one, "sk-").is_empty());
+    assert!(p.vault.sealed_names().is_empty());
+
+    install(&b, &p);
+    let q = copy(&two, Copy::Portable, &store);
+    install(&b, &q);
+    std::fs::remove_dir_all(&one).unwrap();
+    assert_eq!(store.keys.lock().len(), 4);
+    assert_eq!(q.forget_all_keys().unwrap(), 4);
+    assert!(store.keys.lock().is_empty());
+    assert_eq!(state(&q, "a"), KeyState::None);
+}

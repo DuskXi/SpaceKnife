@@ -247,7 +247,7 @@ pub fn change_or<T>(
     let before = registry.clone();
     let done = f(&mut registry).and_then(|out| {
         if registry != before {
-            crate::update::write_atomic(path, &serde_json::to_string_pretty(&registry)?)?;
+            write(path, &serde_json::to_string_pretty(&registry)?)?;
         }
         Ok(out)
     });
@@ -266,8 +266,38 @@ pub(super) fn lock(path: &Path) -> io::Result<std::fs::File> {
         .truncate(false)
         .write(true)
         .open(PathBuf::from(name))?;
-    file.lock()?;
+    match file.lock() {
+        // a file system without locks (some network drives): every write still replaces the whole
+        // file at once, only two at the same moment could lose one
+        Err(e) if unsupported(&e) => tracing::debug!("no lock on {}: {e}", path.display()),
+        done => done?,
+    }
     Ok(file)
+}
+
+fn unsupported(e: &io::Error) -> bool {
+    #[cfg(unix)]
+    let code = [libc::ENOTSUP, libc::EOPNOTSUPP, libc::ENOLCK, libc::ENOSYS];
+    #[cfg(not(unix))]
+    let code = [1, 50]; // ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED
+    e.kind() == io::ErrorKind::Unsupported || e.raw_os_error().is_some_and(|c| code.contains(&c))
+}
+
+/// Writes a small file in one go: whole and on the drive before it takes the old one's place, for
+/// a USB drive that is pulled out right after.
+pub(super) fn write(file: &Path, text: &str) -> io::Result<()> {
+    use std::io::Write as _;
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut name = file.file_name().unwrap_or_default().to_os_string();
+    name.push(".tmp");
+    let tmp = file.with_file_name(name);
+    let mut f = std::fs::File::create(&tmp)?;
+    f.write_all(text.as_bytes())?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(&tmp, file)
 }
 
 #[cfg(test)]

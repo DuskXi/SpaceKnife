@@ -11,11 +11,16 @@ import { covered } from "@/lib/floats";
 import { t } from "@/lib/i18n";
 import { sourceBadge, unread } from "@/lib/plugins";
 import { columnWidth } from "@/lib/scanPage";
-import { closePlugin, hidePlugin, makeView, pluginSeen, reopenPlugin, savePluginFile, switchOffPlugin } from "@/state/plugins";
+import { closePlugin, hidePlugin, makeView, pluginSeen, reopenPlugin, savePluginFile, switchOffPlugin, unlockKeys } from "@/state/plugins";
 import { useApp } from "@/state/store";
 
 const plugin = useApp((s) => s.plugin);
 const width = useApp((s) => s.inspectorWidth);
+const passphrase = ref("");
+watch(
+  () => plugin.value?.unlock,
+  (u) => u || (passphrase.value = ""),
+);
 const shown = computed(() => !!plugin.value && !plugin.value.hidden);
 const place = ref<HTMLElement | null>(null);
 
@@ -107,6 +112,15 @@ const focusView = () => window.sk.plugins?.focus(true);
         <span>{{ t("它没有响应") }}</span>
         <button class="ghost small" @click="closePlugin(true)">{{ t("停掉") }}</button>
       </div>
+      <form v-if="plugin.unlock && plugin.phase !== 'ended'" class="plugin-notice-bar plugin-unlock" role="alert" @submit.prevent="unlockKeys(passphrase)">
+        <span>{{ t("它要用你的密钥，密钥用口令加密着。这次启动只问一次") }}</span>
+        <span class="plugin-input">
+          <input v-model="passphrase" class="set-text-input" type="password" autocomplete="off" :aria-label="t('口令')" :placeholder="t('口令')" />
+          <button class="ghost small" type="submit" :disabled="!passphrase">{{ t("解锁") }}</button>
+          <button class="ghost small" type="button" @click="unlockKeys(null)">{{ t("这次不用") }}</button>
+        </span>
+        <span v-if="plugin.unlock !== true" class="set-error">{{ plugin.unlock }}</span>
+      </form>
       <div v-if="plugin.save && plugin.phase !== 'ended'" class="plugin-notice-bar" role="alert">
         <span>{{ t("它要把结果存成「{name}」", { name: plugin.save.name }) }}</span>
         <button class="ghost small" @click="savePluginFile(plugin.save.request, plugin.save.name)">{{ t("选位置…") }}</button>

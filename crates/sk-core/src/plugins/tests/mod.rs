@@ -3,6 +3,7 @@ use sk_store::Kind;
 use super::*;
 
 mod catalog;
+mod keys;
 
 /// What this file's tests put to use is the whole process's (rules, templates, colours).
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
@@ -11,6 +12,13 @@ struct Bench {
     tmp: tempfile::TempDir,
     p: Plugins,
     _one: parking_lot::MutexGuard<'static, ()>,
+}
+
+/// The key "key" of a plugin, in the file an isolated home has.
+fn key_of(p: &Plugins, id: &str) -> Option<String> {
+    p.vault
+        .get(vault::Kept::File, &format!("{id}/key"))
+        .unwrap()
 }
 
 /// Without keys, as the program is now.
@@ -29,10 +37,7 @@ fn plugins(tmp: &Path, version: &str) -> Plugins {
         dirs,
         Host::new(version),
         Ok(()),
-        Vault::new(
-            vault::Kept::File,
-            tmp.join("config").join("plugin-secrets.json"),
-        ),
+        Vault::new(vault::Copy::Isolated, tmp.join("config")).cheap(),
         no_shelf(tmp),
     );
     p.load(true);
@@ -589,7 +594,7 @@ fn going_back_gives_nothing_back() {
     // typed for the new address: not sent to the old one unasked
     assert_eq!(p.secret("k"), KeyState::OtherAddress);
     assert!(
-        b.p.vault.get(id, "k2").is_none(),
+        !b.p.vault.has(vault::Kept::File, "lenny.page/k2"),
         "nothing asks for it any more"
     );
     b.p.enable(id, true).unwrap();
@@ -1240,7 +1245,7 @@ fn official_ids_and_programs_without_a_window() {
         b.p.dirs.clone(),
         b.p.host.clone(),
         Err(NoCode::NoWindow),
-        Vault::new(vault::Kept::Memory, PathBuf::new()),
+        Vault::new(vault::Copy::Isolated, b.tmp.path().join("config")),
         no_shelf(b.tmp.path()),
     );
     let look = headless.inspect(files, Source::File).unwrap();
@@ -1336,7 +1341,7 @@ fn what_the_user_fills_in() {
     assert_eq!(state(), KeyState::None);
     b.p.set_secret(&id, "key", Some(" sk-1 ")).unwrap();
     assert_eq!(
-        (state(), b.p.vault.get(&id, "key").as_deref()),
+        (state(), key_of(&b.p, &id).as_deref()),
         (KeyState::Ready, Some("sk-1"))
     );
     for bad in ["a\nHost: b", "é", &"x".repeat(3000)] {
@@ -1380,7 +1385,7 @@ fn what_the_user_fills_in() {
     );
     // another one with the same id: nothing of it
     b.add(&page_files(ASKS), &yes(&["net"]));
-    assert_eq!((state(), b.p.vault.get(&id, "key")), (KeyState::None, None));
+    assert_eq!((state(), key_of(&b.p, &id)), (KeyState::None, None));
     b.p.set_endpoint(
         &id,
         "model",
@@ -1389,5 +1394,5 @@ fn what_the_user_fills_in() {
     .unwrap();
     b.p.set_secret(&id, "key", Some("sk-2")).unwrap();
     b.p.uninstall(&id, true).unwrap();
-    assert_eq!(b.p.vault.get(&id, "key"), None);
+    assert_eq!(key_of(&b.p, &id), None);
 }

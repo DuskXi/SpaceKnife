@@ -25,6 +25,9 @@ export interface OpenPlugin {
   advisories: PluginAdvisory[];
   /** a file it wants to save, asked about in the panel */
   save?: { request: number; name: string } | null;
+  /** it needs a key that is encrypted: the passphrase is asked for in the panel. A text: why the
+   *  one typed didn't do */
+  unlock?: boolean | string;
   /** the user turned one down: the next is asked about before a dialog opens */
   declined?: boolean;
 }
@@ -215,6 +218,8 @@ export async function onPluginAsk(ev: PluginAskEvent): Promise<void> {
       if (busy) return toast(t("插件「{name}」要你在设置里填一项", { name: p.name }));
       set({ pluginFill: { plugin: ev.plugin, field: ev.name } });
       return openSettingsTab("plugins");
+    case "unlock":
+      return patch({ unlock: true });
     case "save":
       // the first time at once: they asked the plugin for it. Once one was turned down the next is
       // asked about in the panel: behind a file dialog nothing of the window can be used, not even
@@ -224,6 +229,16 @@ export async function onPluginAsk(ev: PluginAskEvent): Promise<void> {
     case "reveal":
       if (busy) return;
       return revealPath(ev.scan_id, ev.path);
+  }
+}
+
+/** The passphrase the keys are encrypted with; null: the user doesn't want to use them now. */
+export async function unlockKeys(passphrase: string | null): Promise<void> {
+  try {
+    await call("plugin.unlock", { passphrase });
+    patch({ unlock: false });
+  } catch (err) {
+    patch({ unlock: err instanceof Error ? err.message : String(err) });
   }
 }
 

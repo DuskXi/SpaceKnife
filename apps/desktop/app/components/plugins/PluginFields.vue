@@ -3,17 +3,18 @@
      were sent. Typed here, in the program's own page: the plugin gets neither the addresses to
      change nor the keys to see. -->
 <script setup lang="ts">
-import { reactive, ref, shallowRef } from "vue";
+import { computed, reactive, ref, shallowRef } from "vue";
 
 import ConfirmButton from "@/components/pages/ConfirmButton.vue";
+import PluginKeys from "@/components/plugins/PluginKeys.vue";
 import { fail } from "@/composables/useMaintenance";
 import { fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
-import type { PluginEndpoint, PluginInfo, PluginList, PluginLogLine, PluginRequest, PluginSecret, PluginSetting } from "@/protocol/generated";
+import type { PluginEndpoint, PluginInfo, PluginKeys as Keys, PluginList, PluginLogLine, PluginRequest, PluginSecret, PluginSetting } from "@/protocol/generated";
 import { call } from "@/state/actions";
 
-/** `wanted`: the field the plugin asked for */
-const props = defineProps<{ plugin: PluginInfo; busy: boolean; wanted?: string }>();
+/** `wanted`: the field the plugin asked for; `keys`: where keys are kept */
+const props = defineProps<{ plugin: PluginInfo; busy: boolean; wanted?: string; keys?: Keys | null }>();
 const emit = defineEmits<{ list: [PluginList] }>();
 
 const url = reactive<Record<string, string>>(Object.fromEntries(props.plugin.endpoints.map((e) => [e.id, e.url])));
@@ -58,7 +59,10 @@ function number(s: PluginSetting, e: Event): void {
 const text = (e: Event) => (e.target as HTMLInputElement).value;
 
 const where = (reach: string) => ({ loopback: t("在这台电脑上"), lan: t("在局域网里") })[reach] ?? "";
-const kept = (k: string) => ({ system: t("存在系统的凭据库里"), file: t("这里没有系统凭据库，存在只有你能读的文件里"), memory: t("便携版不存盘，退出程序就忘") })[k] ?? "";
+/** One that was typed before and isn't there any more: why, as far as that can be known. */
+const goneText = (s: PluginSecret) => (s.kept === "memory" ? t("上次填的只留到程序退出，要重新填。") : t("这台电脑上还没有填：以前填过，现在那里没有了。"));
+/** Nothing can be put into a file whose passphrase wasn't typed. */
+const shut = computed(() => props.keys?.place === "sealed" && props.keys.locked);
 /** Where a key goes: the host, not what the author calls it. */
 function hostOf(id: string): string {
   const e = props.plugin.endpoints.find((x) => x.id === id);
@@ -112,17 +116,19 @@ const clock = (ms: number) => new Date(ms).toLocaleTimeString();
           autocomplete="off"
           :placeholder="s.set ? t('已经填了，要换就输入新的') : ''"
           :data-fill="s.id"
-          @keydown.enter="key[s.id] && secret(s, key[s.id]!)"
+          @keydown.enter="key[s.id] && !shut && secret(s, key[s.id]!)"
         />
-        <button class="ghost small" :disabled="busy || !key[s.id]" @click="secret(s, key[s.id]!)">{{ t("保存") }}</button>
+        <button class="ghost small" :disabled="busy || !key[s.id] || shut" @click="secret(s, key[s.id]!)">{{ t("保存") }}</button>
         <ConfirmButton v-if="s.set" :label="t('忘掉…')" :ask="t('忘掉这个密钥？')" :disabled="busy" @yes="secret(s, '')" />
       </span>
       <span v-if="s.other_address" class="plugin-ask" role="alert">
         {{ t("地址换过了，这个密钥是给原来的地址填的，现在不会发出去。") }}
         <button class="ghost small" @click="secret(s, null)">{{ t("也发给新地址") }}</button>
       </span>
-      <span v-else class="muted small">{{ t("插件「{name}」的密钥，只会发到 {host}，插件看不到它。", { name: plugin.name, host: hostOf(s.endpoint) }) }}{{ s.set ? kept(s.kept) : "" }}</span>
+      <span v-else class="muted small">{{ t("插件「{name}」的密钥，只会发到 {host}，插件看不到它。", { name: plugin.name, host: hostOf(s.endpoint) }) }}</span>
+      <span v-if="s.gone" class="set-note">{{ goneText(s) }}</span>
     </div>
+    <PluginKeys v-if="keys && plugin.secrets.length" :keys="keys" :busy="busy" @list="emit('list', $event)" />
     <div v-for="s in plugin.settings" :key="s.key" class="plugin-field">
       <label :for="`pv-${plugin.id}-${s.key}`">{{ s.title }}</label>
       <button v-if="s.kind === 'switch'" :id="`pv-${plugin.id}-${s.key}`" :class="['switch', { on: s.value === true }]" role="switch" :aria-checked="s.value === true" :disabled="busy" @click="setting(s, s.value !== true)"><span /></button>

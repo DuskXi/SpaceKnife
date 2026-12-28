@@ -307,7 +307,7 @@ impl Shelf {
                 return Ok(Err(e));
             }
             std::fs::create_dir_all(&self.dir)?;
-            crate::update::write_atomic(&self.place(paper), &String::from_utf8_lossy(bytes))?;
+            registry::write(&self.place(paper), &String::from_utf8_lossy(bytes))?;
             notes.serials.insert(name(o), o.serial);
             let now = chrono::Utc::now().timestamp();
             match paper {
@@ -343,7 +343,7 @@ impl Shelf {
         let done = f(&mut notes);
         if notes != before {
             let text = serde_json::to_string_pretty(&notes)?;
-            crate::update::write_atomic(&self.notes, &text)?;
+            registry::write(&self.notes, &text)?;
         }
         done
     }

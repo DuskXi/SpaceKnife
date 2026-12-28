@@ -460,7 +460,7 @@ fn told_and_nothing_else() {
         b.p.dirs.clone(),
         b.p.host.clone(),
         Ok(()),
-        Vault::new(vault::Kept::Memory, PathBuf::new()),
+        Vault::new(vault::Copy::Isolated, b.tmp.path().join("config")),
         shelf,
     );
     p.load(true);
@@ -593,10 +593,7 @@ fn what_comes_from_afar_changes_nothing_here() {
         b.p.dirs.clone(),
         b.p.host.clone(),
         Ok(()),
-        Vault::new(
-            vault::Kept::File,
-            b.tmp.path().join("config").join("plugin-secrets.json"),
-        ),
+        Vault::new(vault::Copy::Isolated, b.tmp.path().join("config")),
         shelf(b.tmp.path()),
     );
     p.load(true);

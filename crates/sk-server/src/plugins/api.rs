@@ -4,6 +4,7 @@
 //! no permission can turn it on.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -12,6 +13,7 @@ use sk_core::export::{PACK_ENDINGS, pack_may_write};
 use sk_core::i18n::t;
 use sk_core::plugins::address::reach_of;
 use sk_core::plugins::manifest::Permission;
+use sk_core::plugins::vault::Fail;
 use sk_core::plugins::{Installed, KeyState};
 use sk_core::tr;
 use sk_protocol::methods::PluginAsk;
@@ -36,6 +38,8 @@ const MAX_FILE: usize = 20 << 20;
 const TOAST_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
 const REVEAL_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 const FILL_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long a request waits for the user to type the passphrase.
+const PASSPHRASE: std::time::Duration = std::time::Duration::from_secs(600);
 /// How long the user may take in a file dialog.
 const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(600);
 
@@ -127,7 +131,13 @@ pub async fn call(
         "net.fetch" => fetch(server, view, &p, id, a).await,
         "secrets.has" => {
             let a: Id = args(a)?;
-            Ok(json!(p.secret(&a.id) == KeyState::Ready))
+            let (s, has) = (server.clone(), p.clone());
+            let state = move || s.plugins.key_state(&has, &a.id);
+            let state = crate::compute::blocking(state).await?;
+            // (one that the user didn't want to unlock is as good as none)
+            let shut =
+                view.no_passphrase.load(Ordering::Relaxed) && server.plugins.vault.sealed().1;
+            Ok(json!(state == KeyState::Ready && !shut))
         }
         "secrets.ask" => {
             let a: Id = args(a)?;
@@ -467,9 +477,7 @@ fn ask(
     what: PluginAskWhat,
     fill: impl FnOnce(&mut PluginAskEvent),
 ) -> u64 {
-    let request = view
-        .questions
-        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let request = view.questions.fetch_add(1, Ordering::Relaxed);
     let mut e = PluginAskEvent {
         view: view.id.clone(),
         plugin: view.plugin.clone(),
@@ -612,6 +620,42 @@ struct Fetch {
     body: String,
 }
 
+/// A key of the plugin's that the user typed; None: it isn't there any more, or they don't want to
+/// type the passphrase it is encrypted with. That is asked for once.
+async fn key(
+    server: &Arc<Server>,
+    view: &View,
+    p: &Installed,
+    secret: &str,
+) -> Result<Option<String>, CallError> {
+    let mut asked = false;
+    loop {
+        // before looking: an answer right after it counts
+        let answered = server.plugin_host.passphrase.notified();
+        let mut answered = std::pin::pin!(answered);
+        answered.as_mut().enable();
+        let (s, p2, id) = (server.clone(), p.clone(), secret.to_owned());
+        match crate::compute::blocking(move || s.plugins.key(&p2, &id)).await? {
+            Ok(value) => return Ok(value),
+            Err(Fail::Io(e)) => {
+                tracing::warn!("plugin {}: its key can't be read: {e}", p.id);
+                return Ok(None);
+            }
+            Err(Fail::Locked) => {}
+        }
+        if view.no_passphrase.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        if !asked {
+            ask(server, view, PluginAskWhat::Unlock, |_| {});
+            asked = true;
+        }
+        if tokio::time::timeout(PASSPHRASE, answered).await.is_err() {
+            return Ok(None);
+        }
+    }
+}
+
 async fn fetch(
     server: &Arc<Server>,
     view: &Arc<View>,
@@ -655,10 +699,13 @@ async fn fetch(
         if p.secret(&s.id) != KeyState::Ready {
             continue;
         }
-        let (plugin, secret, s2) = (view.plugin.clone(), s.id.clone(), server.clone());
-        let value =
-            crate::compute::blocking(move || s2.plugins.vault.get(&plugin, &secret)).await?;
-        let Some(value) = value else { continue };
+        // there was one: without it the other side would only say that it is wrong
+        let Some(value) = key(server, view, p, &s.id).await? else {
+            return error(
+                "NOT_CONFIGURED",
+                "the key is not there any more, or locked: the user has to enter it",
+            );
+        };
         let whole = s.format.replacen("{}", &value, 1);
         if let (Ok(n), Ok(v)) = (s.header.parse(), whole.parse()) {
             keys.push((n, v, value));
