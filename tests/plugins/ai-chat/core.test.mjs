@@ -320,7 +320,11 @@ test("Ollama：上下文的默认值按模型和显存定", () => {
   // 200 亿参数以上的自己画图，要看得更多：没见过显存就先要 3.2 万；放不下退到 1.6 万，不再短
   assert.equal(of(131072, { billions: 35 }), 32768);
   assert.equal(of(131072, { billions: 35 }, { fileSize: 18e9, seen: { about: 23e9 } }), 16384);
-  assert.equal(of(131072, { billions: 35 }, { fileSize: 22e9, seen: { about: 23e9 } }), 16384);
+  assert.equal(of(131072, { billions: 35 }, { fileSize: 22e9, seen: { about: 23e9 } }), 32768); // 模型自己就放不下：设短没有用
+  // Ollama 自己打算用得更长，又放得下：照它的；放不下就不跟
+  assert.equal(of(1048576, { serving: 65536 }), 65536);
+  assert.equal(of(1048576, { serving: 4096 }), 16384);
+  assert.equal(of(1048576, { serving: 262144 }, { fileSize: 5e9, seen: { about: 9e9 } }), 16384);
   assert.equal(of(8192, { billions: 35 }), 8192);
   let seen = ollama.learnMemory({}, [{ vram: 6e9, size: 6e9 }]);
   assert.deepEqual(seen, { least: 6e9, about: undefined });
@@ -362,6 +366,30 @@ test("Ollama 上的大模型：上下文不长也答得完；载入时说在载�
   ]) assert.equal(problemOf(500, JSON.stringify({ error: text })).kind, kind, text);
   Object.assign(host.tools, disk.tools);
   fake.models.pop();
+});
+
+test("Ollama：现在按多长载入，和模型最多多长，是两回事；别家也不混", async () => {
+  fake.models.push({ name: "fake:long", size: 34.4 * 2 ** 30, params: "35B", serving: 32768, most: 1048576, capabilities: ["completion", "tools", "thinking"] });
+  await use("ollama", "fake:long");
+  const facts = await SERVICES.ollama.facts("fake:long");
+  assert.deepEqual([facts.most, facts.serving, facts.auto], [1048576, 32768, 32768]);
+  fake.answer = () => ({ text: "好" });
+  await config.setOptions(config.by, { context: 262144 });
+  await go(talk("pip 的缓存有多大"));
+  assert.equal(fake.chats().at(-1).body.options.num_ctx, 262144); // 用户填的照发，不被 32768 卡住
+  await config.setOptions(config.by, { context: 0 });
+  fake.models.pop();
+  // LM Studio、llama.cpp：一次请求改不了服务载入的长度，照它现在的算，但说清楚模型自己最多多长
+  const openai = await core("openai.js");
+  const was = globalThis.sk.net.fetch;
+  globalThis.sk.net.fetch = async () => new Response(JSON.stringify({ data: [
+    { id: "a", max_context_length: 131072, loaded_context_length: 8192 },
+    { id: "b", meta: { n_ctx: 4096, n_ctx_train: 262144 } },
+    { id: "c", context_length: 200000 },
+    { id: "d", max_context_length: 131072 },
+  ] }), { status: 200, headers: { "content-type": "application/json" } });
+  assert.deepEqual((await openai.models("openai")).map((m) => [m.context, m.longest]), [[8192, 131072], [4096, 262144], [200000, undefined], [131072, undefined]]);
+  globalThis.sk.net.fetch = was;
 });
 
 test("Ollama：能力、显存估算、下载", async () => {

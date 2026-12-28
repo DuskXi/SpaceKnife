@@ -366,7 +366,7 @@ async function install() {
 }
 async function closePanel() {
   ui.close();
-  await app.main.eval(`document.querySelector(".plugin-panel .icon-btn:last-child").click()`);
+  await app.main.eval(`document.querySelector(".plugin-panel .inspector-tools > .icon-btn:last-child").click()`);
   await sleep(600);
 }
 /** 在插件的设置页里选一家服务、选一个模型。 */

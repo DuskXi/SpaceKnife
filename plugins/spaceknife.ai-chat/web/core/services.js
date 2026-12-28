@@ -37,7 +37,7 @@ export const SERVICES = {
       config.learned.gpu = ollama.learnMemory(config.learned.gpu ?? {}, loaded);
       const size = listed.ollama?.find((m) => m.id === model || m.name === model)?.size ?? 0;
       const auto = ollama.autoContext(d, { fileSize: size, seen: config.learned.gpu });
-      return { most: d.context, auto, tools: d.tools, think: d.think, thinkDefault: d.thinkDefault, remote: d.remote, billions: d.billions, kvPerToken: d.kvPerToken, size };
+      return { most: d.context, serving: d.serving, auto, tools: d.tools, think: d.think, thinkDefault: d.thinkDefault, remote: d.remote, billions: d.billions, kvPerToken: d.kvPerToken, size };
     },
     /** What is asked for with `num_ctx`; null: nothing (the cloud's own). */
     limit: (facts, chosen) => ({ limit: chosen || facts.auto || facts.most || ASSUMED, ask: chosen || facts.auto, from: chosen ? "user" : facts.auto ? "auto" : "service" }),
@@ -84,7 +84,7 @@ export const SERVICES = {
     async facts(model, o) {
       // (a service without a list still answers questions)
       const m = (listed.openai ?? (await list("openai", o).catch(() => []))).find((x) => x.id === model);
-      return { most: m?.context ?? null, auto: null, tools: m?.tools ?? null, think: EFFORTS, thinkDefault: null, remote: true };
+      return { most: m?.context ?? null, longest: m?.longest ?? null, auto: null, tools: m?.tools ?? null, think: EFFORTS, thinkDefault: null, remote: true };
     },
     limit: (facts, chosen, learned) => said(facts, chosen, learned, ASSUMED),
     chat: openai.chat,

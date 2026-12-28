@@ -10,7 +10,9 @@ import { events } from "./stream.js";
 /** Fields of an answer that hold the model's thinking, and go back under the same name. */
 const THINKING = ["reasoning_content", "reasoning"];
 
-/** The models of a service: `{ id, name, context? }`; `context`: the longest input, where it says. */
+/** The models of a service: `{ id, name, context?, longest? }`; `context`: the longest input it takes
+ *  now, where it says: a question can't ask for more; `longest`: what the model itself could read, when
+ *  the service runs it with less. */
 export async function models(endpoint, { signal } = {}) {
   const v = await json(endpoint, "models", { signal });
   const list = Array.isArray(v) ? v : (v?.data ?? v?.models);
@@ -18,10 +20,12 @@ export async function models(endpoint, { signal } = {}) {
   const number = (...all) => all.find((n) => Number.isInteger(n) && n > 0) ?? null;
   return list
     .filter((m) => typeof (m?.id ?? m?.name) === "string")
-    .map((m) => ({
+    .map((m) => ({ m, all: [m.loaded_context_length, m.meta?.n_ctx, m.context_length, m.max_model_len, m.context_window, m.max_context_length, m.meta?.n_ctx_train, m.top_provider?.context_length] }))
+    .map(({ m, all }) => ({
       id: m.id ?? m.name,
       name: m.id ?? m.name,
-      context: number(m.loaded_context_length, m.context_length, m.max_model_len, m.context_window, m.max_context_length, m.meta?.n_ctx, m.meta?.n_ctx_train, m.top_provider?.context_length),
+      context: number(...all),
+      ...((number(m.loaded_context_length, m.meta?.n_ctx) ?? Infinity) < (number(m.max_context_length, m.meta?.n_ctx_train) ?? 0) && { longest: number(m.max_context_length, m.meta?.n_ctx_train) }),
       tools: Array.isArray(m.supported_parameters) ? m.supported_parameters.includes("tools") : null,
     }))
     .sort((a, b) => a.id.localeCompare(b.id));

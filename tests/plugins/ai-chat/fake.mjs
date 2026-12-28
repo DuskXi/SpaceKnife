@@ -94,7 +94,7 @@ export async function startFake(answer, { models = [{ name: "fake:tools", size: 
     if (path === "/api/show") {
       const m = models.find((x) => x.name === body.model);
       if (!m) return json(404, { error: `model '${body.model}' not found` });
-      return json(200, { capabilities: m.capabilities, details: m.params ? { parameter_size: m.params } : {}, thinking: m.capabilities.includes("thinking") ? { values: [false, true], default: true } : undefined, model_info: { "general.architecture": "fake", "fake.context_length": context, "fake.block_count": 32, "fake.embedding_length": 4096, "fake.attention.head_count": 32, "fake.attention.head_count_kv": 8 } });
+      return json(200, { capabilities: m.capabilities, details: m.params ? { parameter_size: m.params } : {}, thinking: m.capabilities.includes("thinking") ? { values: [false, true], default: true } : undefined, ...(m.serving && { serving_context_length: m.serving }), model_info: { "general.architecture": "fake", "fake.context_length": m.most ?? context, "fake.block_count": 32, "fake.embedding_length": 4096, "fake.attention.head_count": 32, "fake.attention.head_count_kv": 8 } });
     }
     if (path === "/api/ps") return json(200, { models: fake.loaded });
     if (path === "/api/pull") {

@@ -343,6 +343,29 @@ const CASES = {
     assert.match(p.all(".card").at(-1).textContent, /这会儿没有问你，也没有放。想放的话，自己在图上放进删除篮/);
     assert.match(JSON.stringify(fake.chats().at(-1).body), /NOT asked about this Say so, and don't say that they declined/);
   },
+  async "上下文长度：填得到模型自己的上限，不被 Ollama 现在载入的长度卡住；写明各要多少，超过显存会怎样，不拦"() {
+    fake.models.push({ name: "fake:long", size: 34.4 * 2 ** 30, params: "35B", serving: 32768, most: 1048576, capabilities: ["completion", "tools", "thinking"] });
+    // 显卡 24 GB：上次载入时只放下了一部分
+    fake.loaded = [{ name: "fake:long", model: "fake:long", size: 37 * 2 ** 30, size_vram: 22 * 2 ** 30, context_length: 32768 }];
+    const p = await open("ollama", { settings: { models: { ollama: "fake:long" } } });
+    p.click("设置");
+    await until(() => p.text(".page").includes("模型最多"), "模型的选项");
+    const text = () => p.text(".page").replace(/\s+/g, " ");
+    assert.match(text(), /一次最多看 32\.8k[^]*模型最多 1M。[^]*Ollama 现在按 32\.8k 载入；这里可以设得更长/);
+    assert.match(text(), /加上模型本身的 34\.4 GB，一共大约 38\.4 GB。你的显卡上次大约放下了 22\.0 GB，光是模型就放不下/);
+    assert.match(text(), /上下文各要多少：32k 约 4\.0 GB、128k 约 16\.0 GB、256k 约 32\.0 GB/);
+    const box = p.all('input[aria-label="上下文长度（词元）"]')[0];
+    assert.equal(box.getAttribute("max"), "1048576");
+    box.value = "262144";
+    box.dispatchEvent(new p.window.Event("change", { bubbles: true }));
+    await until(() => text().includes("一次最多看 262k"), "填了就算");
+    assert.match(text(), /这么长的上下文大约要 32\.0 GB/);
+    fake.answer = () => ({ text: "好" });
+    p.click("回到对话");
+    p.ask("在吗");
+    await p.idle();
+    assert.equal(fake.chats().at(-1).body.options.num_ctx, 262144);
+  },
   async "引用很多项：收成一枚，点开看，能一起去掉"() {
     const p = await open("openai");
     p.emit("quote", { scan_id: "s1", items: Array.from({ length: 120 }, (_, i) => ({ path: `C:\\data\\f${i}`, kind: "dir", size_on_disk: 2 ** 30 })), total: 150 });
