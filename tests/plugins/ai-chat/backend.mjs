@@ -73,7 +73,8 @@ export async function openBackend({ cli, work, claude, permissions }) {
   // （没有窗口：焦点、按键这些都不会来，查有没有在打字也总是没有）
   const nobody = { addEventListener() {}, removeEventListener() {} };
   const window = { ...nobody, __sk: { post: (m) => channel.send(JSON.stringify(m)), listen: (f) => ((receive = f), early.splice(0).forEach(f)) } };
-  const document = { ...nobody, documentElement: { dataset: {} }, readyState: "complete", activeElement: null, hasFocus: () => false };
+  const document = { ...nobody, documentElement: { dataset: {} }, readyState: "complete", activeElement: null, hasFocus: () => false, adoptedStyleSheets: [] };
+  globalThis.CSSStyleSheet ??= class { replaceSync() {} }; // （样式也没有地方用）
   const v1 = await (await fetch(`${http}/sk/plugins/${view.view}/files/_sk/v1.js`, { headers: auth })).text();
   vm.runInThisContext(`((window, document, requestAnimationFrame) => {${v1}\n})`)(window, document, (f) => setTimeout(f, 0));
   globalThis.sk = window.sk;

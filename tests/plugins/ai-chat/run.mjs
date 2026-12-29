@@ -1104,7 +1104,8 @@ const GROUPS = { openai: {
       [closed, state, icon] = [await speed(), await ui.eval("document.visibilityState"), await app.main.eval(`!!document.querySelector(".title-btn.working")`)];
       await app.main.shot("61-收起来接着答");
     });
-    check(state === "visible" && closed >= open * 0.7, `收起来接着答：定时器一秒 ${closed} 次（开着时 ${open} 次），页面不觉得自己被藏起来`);
+    // （容器里的 Electron 有时按 75 毫秒的步子走，一秒 13 次而不是 20 次，开着、闲着的时候也会。当成藏起来的页面是一秒一次）
+    check(state === "visible" && closed >= open * 0.6, `收起来接着答：定时器一秒 ${closed} 次（开着时 ${open} 次），页面不觉得自己被藏起来`);
     check(icon, "收起来的时候，标题栏的图标上看得出在忙");
     check((await ui.eval(`[...document.querySelectorAll(".answer")].at(-1).innerText.split("慢慢地").length - 1`)) === 60, "收着也答完整了");
     await until(() => ui.eval(`document.visibilityState === "hidden"`), "答完歇着，页面藏起来", 15);
