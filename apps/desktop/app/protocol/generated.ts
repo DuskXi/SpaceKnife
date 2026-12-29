@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "983fe2ebe5df894c";
+export const SCHEMA_HASH = "c3b1af84457fe837";
 
 export interface AgeCond {
   end: number;
@@ -1738,7 +1738,7 @@ export interface PluginAskEvent {
 
 /** What a plugin's page says it is at (docs/plugins.md, section 5.7), in its own words. */
 export interface PluginBusy {
-  /** With a bar over its page; else only its icon shows it */
+  /** With a bar below its page; else only its icon shows it */
   bar: boolean;
   /** Where it is just now; "" for nothing */
   detail: string;
@@ -1748,6 +1748,8 @@ export interface PluginBusy {
   stop: boolean;
   text: string;
   total: number | null;
+  /** The keyboard is in a field of its page: the page stays where it is */
+  typing: boolean;
 }
 
 /** What comes from SpaceKnife itself, signed. */

@@ -538,8 +538,16 @@ async fn asked(c: &Client, what: &str) -> Value {
 #[tokio::test]
 async fn large_scans_are_asked_about() {
     let _g = LOCK.lock().await;
-    let slow: sk_core::scan::ScanFault =
-        Arc::new(|_| std::thread::sleep(Duration::from_millis(200)));
+    // folders that are read from the disk
+    let read = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = read.clone();
+    let slow: sk_core::scan::ScanFault = Arc::new(move |at| {
+        if at == "list" {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    });
+    let read = || read.load(std::sync::atomic::Ordering::SeqCst);
     let all: &[&str] = &["scan.read", "scan.start"];
     let mut p = Page::tuned(Some((all, all)), |t| t.scan_fault = Some(slow)).await;
     let tmp = tempfile::tempdir().unwrap();
@@ -553,6 +561,10 @@ async fn large_scans_are_asked_about() {
         at
     };
     let (big, deep, other) = (make("big"), make("deep"), make("other"));
+    // (far more than is read in one go)
+    for i in 0..4000 {
+        std::fs::create_dir_all(deep.join(format!("w{}/{i}", i / 100))).unwrap();
+    }
     let tool = |name: &str, args: Value| json!({"name": name, "args": args});
     let scan = |at: &Path| tool("scan", json!({"paths": at, "wait_seconds": 60}));
     let answer = |p: &Page, q: &Value, allow: bool, remember: bool| json!({"view": p.view, "request": q["request"], "may": {"allow": allow, "remember": remember}});
@@ -597,10 +609,14 @@ async fn large_scans_are_asked_about() {
     let gone = asked(&p.c, "gone").await;
     assert_eq!(gone["request"], q["request"]);
     assert_eq!(open(p.c.ok("scan.list", json!({})).await), 0);
+    // three questions, no yes: nothing at all was read
+    assert_eq!(read(), 0);
 
     // yes, for as long as the program runs
     let id = p.begin("tools.call", scan(&big.join("1")));
     let q = asked(&p.c, "scan").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(read(), 0, "read before the user said so");
     p.c.ok("plugin.answer", answer(&p, &q, true, true)).await;
     let tab = asked(&p.c, "tab").await;
     assert_eq!(tab["front"], true);
@@ -646,6 +662,14 @@ async fn large_scans_are_asked_about() {
             (&st["state"], &st["paused"]),
             (&json!("scanning"), &json!(true))
         );
+        // nothing more while the user hasn't answered (what the disk was asked for by then comes in)
+        let so_far = read();
+        if !yes {
+            tokio::time::sleep(Duration::from_millis(900)).await;
+            assert_eq!(read(), so_far, "read on without an answer");
+            let st = p.c.ok("scan.status", of.clone()).await;
+            assert_eq!(st["state"], "scanning", "there was more to read");
+        }
         p.c.ok("plugin.answer", answer(&p, &q, yes, false)).await;
         let r = p.over(id).await.1;
         if yes {
@@ -659,6 +683,7 @@ async fn large_scans_are_asked_about() {
             assert_eq!(asked(&p.c, "untab").await["scan_id"], tab["scan_id"]);
             let status = p.call("tools.call", tool("scan_status", of)).await;
             assert_eq!(status, Err("DECLINED".into()));
+            assert_eq!(read(), so_far, "read on after a no");
         }
     }
 

@@ -50,16 +50,15 @@ test("every job that builds Rust installs the pinned toolchain first", () => {
   let seen = 0;
   for (const [name, text] of Object.entries(workflows())) {
     for (const [job, lines] of Object.entries(jobs(text))) {
-      const body = lines.join("\n");
-      // the jobs that build Rust cache it (Swatinem/rust-cache)
+      // the jobs that build Rust cache it (Swatinem/rust-cache); what is signed is built from nothing
       const cache = lines.findIndex((l) => l.includes("Swatinem/rust-cache"));
-      if (cache < 0) {
-        assert.doesNotMatch(body, /\bcargo (build|test|clippy|run)\b/, `${name} ${job} runs cargo without the toolchain step and the cache`);
-        continue;
-      }
+      const cargo = lines.findIndex((l) => /\bcargo (build|test|clippy|run)\b/.test(l));
+      const first = Math.min(...[cache, cargo].filter((i) => i >= 0));
+      if (first === Infinity) continue;
       seen += 1;
+      if (cache < 0) assert.equal(`${name} ${job}`, "plugins.yml pack", `${name} ${job} runs cargo without the cache`);
       const install = lines.findIndex((l) => /rustup toolchain install --no-self-update\s*(#.*)?$/.test(l));
-      assert.ok(install >= 0 && install < cache, `${name} ${job}: rustup toolchain install (rust-toolchain.toml) before the cache`);
+      assert.ok(install >= 0 && install < first, `${name} ${job}: rustup toolchain install (rust-toolchain.toml) before the cache and cargo`);
     }
   }
   assert.ok(seen >= 6, `only ${seen} jobs build Rust: the job split above no longer reads the workflows`);

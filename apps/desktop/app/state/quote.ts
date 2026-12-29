@@ -31,7 +31,8 @@ export async function quoteTo(id: string, q: Quote): Promise<void> {
     const { given, total } = await call("plugin.quote", { view, view_id: q.viewId, generation: q.generation, from: q.from, keys: q.keys ?? [], which: q.which ?? "" });
     if (given < total) toast(t("指了 {n} 项，交过去最大的 {k} 项", { n: fmtInt(total), k: fmtInt(given) }));
   };
-  await whenOpen(id, (view) => give(view).catch(failed)).catch(failed);
+  // (one that is opened for it may change the picture no sooner than one that was open)
+  await whenOpen(id, Object.assign((view: string) => give(view).catch(failed), { pointed: true as const })).catch(failed);
 }
 
 /** To the one that is open, when it takes it; else the user says to which, where their hand is. */

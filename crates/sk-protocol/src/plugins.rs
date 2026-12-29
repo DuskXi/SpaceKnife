@@ -1293,8 +1293,10 @@ pub struct PluginBusy {
     pub total: Option<i64>,
     /// The user may stop it (`plugin.command` with `stop`)
     pub stop: bool,
-    /// With a bar over its page; else only its icon shows it
+    /// With a bar below its page; else only its icon shows it
     pub bar: bool,
+    /// The keyboard is in a field of its page: the page stays where it is
+    pub typing: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
