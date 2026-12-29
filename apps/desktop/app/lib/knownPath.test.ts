@@ -14,7 +14,7 @@ const read = (list: Piece[], of: readonly string[] = parts): string =>
 
 describe("piecesOf", () => {
   it("gives up the outside first, then the inside, then all but the name; the drive stays longest", () => {
-    expect([0, 1, 2, 3, 5, 6].map((cut) => read(piecesOf(6, steam, cut)))).toEqual([
+    expect([0, 1, 2, 3, 6, 7].map((cut) => read(piecesOf(6, steam, cut)))).toEqual([
       "C: › Program Files (x86) › [Steam › steamapps › common] › Ember Harbor",
       "C: › … › [Steam › steamapps › common] › Ember Harbor",
       "C: › … › [Steam › … › common] › Ember Harbor",
@@ -37,7 +37,13 @@ describe("piecesOf", () => {
   it("keeps the drive before an outer place", () => {
     const of = ["C:", "Dev", "shop", "node_modules"];
     const two = [span(2, 2, "a"), span(3, 3, "npm")];
-    expect([3, 5, 6].map((cut) => read(piecesOf(4, two, cut), of))).toEqual(["C: › [a] › [npm › node_modules]", "C: › … › [npm › node_modules]", "[npm › node_modules]"]);
+    expect([3, 6, 7].map((cut) => read(piecesOf(4, two, cut), of))).toEqual(["C: › [a] › [npm › node_modules]", "C: › … › [npm › node_modules]", "[npm › node_modules]"]);
+  });
+
+  it("gives up the inner places before the outermost one", () => {
+    const both = [span(2, 4, "Steam 游戏库"), span(5, 5, "一个游戏")];
+    const of7 = ["C:", "Program Files (x86)", "Steam", "steamapps", "common", "Odyssey", "Content"];
+    expect([3, 5, 6].map((cut) => read(piecesOf(7, both, cut), of7))).toEqual(["C: › [Steam 游戏库] › [一个游戏] › Content", "C: › [Steam 游戏库] › Content", "C: › … › Content"]);
   });
 
   it("does two in a path, one in the other, and none", () => {
