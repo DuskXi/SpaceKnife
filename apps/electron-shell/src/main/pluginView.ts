@@ -297,7 +297,7 @@ export class PluginViews {
       const how = err instanceof Exposed ? "exposed" : "failed";
       await this.end(o, http, how); // before the channel goes, which says "closed"
       this.remove(o.view);
-      return { error: how === "exposed" ? how : err instanceof Error ? err.message : String(err) };
+      return { error: how }; // (the window has words for both)
     }
   }
 
