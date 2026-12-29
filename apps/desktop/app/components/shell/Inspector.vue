@@ -5,10 +5,16 @@ import { computed, ref, shallowRef, watch } from "vue";
 
 import PluginIcon from "@/components/plugins/PluginIcon.vue";
 import InspectorClassStats from "@/components/shell/InspectorClassStats.vue";
+import InspectorContents from "@/components/shell/InspectorContents.vue";
+import InspectorPurposes from "@/components/shell/InspectorPurposes.vue";
 import InspectorTopRow from "@/components/shell/InspectorTopRow.vue";
 import Icon from "@/components/ui/Icon.vue";
 import Kbd from "@/components/ui/Kbd.vue";
+import KnownPath from "@/components/ui/KnownPath.vue";
+import KnownPlace from "@/components/ui/KnownPlace.vue";
 import PlaceMark from "@/components/ui/PlaceMark.vue";
+import { useFileKinds } from "@/composables/useFileKinds";
+import { useLook } from "@/composables/useLook";
 import { useThrottled } from "@/composables/useThrottled";
 import { classHex, inkOn } from "@/lib/classes";
 import { fmtAgo, fmtInt, fmtShare, fmtSize, sizeParts } from "@/lib/format";
@@ -16,15 +22,21 @@ import { inBrowser } from "@/lib/host";
 import { t } from "@/lib/i18n";
 import type { IconName } from "@/lib/icons";
 import { offeredIn } from "@/lib/plugins";
+import { NONE } from "@/lib/classTree";
+import { litSpans, placeAtEnd, splitPath } from "@/lib/knownPath";
 import { nodeMarks, skippedMark } from "@/lib/places";
 import { handOff, handable, notOnDisk, notOpenable, revealLabel } from "@/lib/reveal";
 import { isRunning } from "@/lib/scanProgress";
 import { tagLabel } from "@/lib/tags";
+import { palette } from "@/lib/theme";
 import { summaryInterval } from "@/lib/throttle";
+import { vPoint } from "@/lib/vPoint";
 import type { SummaryGap, TreeSummaryResult } from "@/protocol/generated";
 import { basketAdd, call, cancellable, newStartTab, viewCall } from "@/state/actions";
+import { colorsOf } from "@/state/classLevel";
+import { showsKnown } from "@/state/known";
 import { chooseCommand } from "@/state/plugins";
-import { get, patchStartForm, set, toast, useApp } from "@/state/store";
+import { get, patchStartForm, readText, set, toast, useApp, writeText } from "@/state/store";
 import { Kind } from "@/visual/frame";
 
 type Page = "details" | "classes" | "largest";
@@ -36,13 +48,14 @@ const TAGS = [
   { color: "green", key: 3 },
   { color: "blue", key: 4 },
 ] as const;
-const pageLabel = (p: Page) => ({ details: t("详情"), classes: t("类别统计"), largest: t("最大文件") })[p];
+const pageLabel = (p: Page) => ({ details: t("详情"), classes: t("类别"), largest: t("最大文件") })[p];
 
 const props = defineProps<{ viewId: string }>();
 
 const view = useApp((s) => s.views[props.viewId]);
 const vocab = useApp((s) => s.vocab);
 const settings = useApp((s) => s.settings); // tag display names (W7 标签)
+const theme = useApp((s) => s.theme);
 const pluginOffers = useApp((s) => s.pluginOffers);
 const offers = computed(() => offeredIn(pluginOffers.value, "details"));
 const page = ref<Page>("details");
@@ -148,14 +161,28 @@ const actions = computed(() => {
 
 // ------------------------------------------------------------------ details
 
+/** Files in the colours they have in the picture (state/classLevel.ts colorsOf): the selected one, the
+ * largest ones of the page on the screen. */
+const colors = useApp((s) => (void s.theme, colorsOf(props.viewId, s)));
+const fileKind = useFileKinds(
+  () => props.viewId,
+  () => ({ scanId: scanId.value, generation: summary.value?.generation ?? 0, nodes: summary.value && summary.value.node.kind !== "dir" ? [summary.value.node.id] : [] }),
+);
+const topKinds = useFileKinds(
+  () => props.viewId,
+  () => ({ scanId: scanId.value, generation: summary.value?.generation ?? 0, nodes: page.value === "classes" ? [] : (summary.value?.top_files ?? []).slice(0, page.value === "details" ? 5 : undefined).map((f) => f.node.id) }),
+);
+const iconOf = (cls: string, kind: number) => {
+  const hex = kind === NONE ? colors.value.top(cls) : colors.value.hex(kind);
+  return { background: hex, color: inkOn(hex) };
+};
+
 const details = computed(() => {
   const s = summary.value;
   if (!s) return null;
   const n = s.node;
   const dir = n.kind === "dir";
   const [num, unit] = sizeParts(n.alloc);
-  const sep = s.path.includes("\\") ? "\\" : "/";
-  const cut = s.path.lastIndexOf(sep, s.path.length - 2);
   const vol = s.volume;
   const used = vol ? vol.total - vol.free : 0;
   const cls = !dir ? s.classes[0]?.class_id : undefined;
@@ -180,9 +207,7 @@ const details = computed(() => {
     dir,
     num,
     unit,
-    head: cut > 0 ? s.path.slice(0, cut + 1) : "",
-    tail: cut > 0 ? s.path.slice(cut + 1) : s.path,
-    icon: cls ? { background: hexOf(cls), color: inkOn(hexOf(cls)) } : undefined,
+    icon: cls ? iconOf(cls, fileKind.value[0] ?? NONE) : undefined,
     stats,
     shares,
     folderClass,
@@ -190,7 +215,33 @@ const details = computed(() => {
   };
 });
 
-const tags = computed(() => TAGS.map((tg) => ({ ...tg, name: t("{tag}（Ctrl+{key}）", { tag: tagLabel(settings.value, tg.color), key: tg.key }) })));
+// ------------------------------------------------------------------ what it is, and what is in it
+
+const knownOn = useApp((s) => showsKnown(s));
+/** The path, and the places in it that are known (UI-VZ-37). */
+const path = computed(() => {
+  const s = summary.value;
+  if (!s) return null;
+  const marks = knownOn.value ? s.marks : null;
+  return { parts: marks?.parts.length ? marks.parts : splitPath(s.path), spans: litSpans(marks), place: placeAtEnd(marks) };
+});
+// not while the scan runs: the folder changes all the time, and a drive takes half a second to look at
+const look = useLook(() => {
+  const s = summary.value;
+  return s && page.value === "details" && s.node.kind === "dir" && !running.value && scanId.value ? { scanId: scanId.value, node: s.node.id, generation: s.generation, bytes: s.node.alloc, files: s.node.files } : null;
+});
+/** A rule has said what it is. */
+const isKnown = computed(() => path.value?.place?.sure === "known");
+
+/** 「按类型 / 按用途」 on the 「类别」 page; kept on this computer. */
+const BY_KEY = "sk.classesBy";
+const by = ref<"type" | "purpose">(readText(BY_KEY) === "purpose" ? "purpose" : "type");
+function sortBy(v: "type" | "purpose"): void {
+  by.value = v;
+  writeText(BY_KEY, v);
+}
+
+const tags = computed(() => (void theme.value, TAGS).map((tg) => ({ ...tg, hex: palette().color.tag[tg.color], name: t("{tag}（Ctrl+{key}）", { tag: tagLabel(settings.value, tg.color), key: tg.key }) })));
 
 // ------------------------------------------------------------------ a synthetic block
 
@@ -263,9 +314,10 @@ const syntheticView = computed(() => {
           </div>
           <div class="ins-name">
             <h2>{{ details.n.name.split(/[\\/]/).filter(Boolean).pop() ?? details.n.name }}</h2>
-            <div class="ins-path mono">{{ details.head }}<span>{{ details.tail }}</span></div>
+            <KnownPath v-if="path" class="ins-path" :parts="path.parts" :spans="path.spans" names="others" tail />
           </div>
         </div>
+        <KnownPlace v-if="path?.place" :place="path.place" />
         <div class="ins-size">
           <div class="big-num">
             <span class="num">{{ details.num }}</span>
@@ -296,6 +348,7 @@ const syntheticView = computed(() => {
         </section>
         <!-- apart from the program's own actions at the foot of the column: a plugin may call its
              button what it likes -->
+        <InspectorContents v-if="look && look.look.parts.length" :look="look.look" :known="isKnown" :view-id="viewId" :levels="summary.levels" />
         <section v-if="offers.length" class="ins-section">
           <h3>{{ t("插件") }}</h3>
           <button v-for="{ plugin: p, place } in offers" :key="p.id" class="ghost small plugin-offer" @click="chooseCommand(p.id, place.command)">
@@ -310,12 +363,14 @@ const syntheticView = computed(() => {
           <h3>{{ t("最大的子项") }}</h3>
           <div class="top-list">
             <InspectorTopRow
-              v-for="f in summary.top_files.slice(0, 5)"
+              v-for="(f, i) in summary.top_files.slice(0, 5)"
               :key="f.node.id"
               :node="f.node"
+              :generation="summary.generation"
               :rel="f.rel_parent"
               :tag="f.tag ?? null"
               :cls="f.class_id"
+              :kind="topKinds[i] ?? NONE"
               :whole="details.n.alloc"
               :view-id="viewId"
             />
@@ -328,7 +383,7 @@ const syntheticView = computed(() => {
             <span class="muted small mono">{{ summary.skipped.length }}</span>
           </div>
           <div class="top-list">
-            <button v-for="k in summary.skipped" :key="k.node" class="ins-skipped" :title="t('大小不算在上面。点一处，单独扫描它')" @click="scanOther(k.path)">
+            <button v-for="k in summary.skipped" :key="k.node" v-point="{ view: viewId, name: k.path, nodes: [k.node], generation: summary.generation }" class="ins-skipped" :title="t('大小不算在上面。点一处，单独扫描它')" @click="scanOther(k.path)">
               <span class="mono">{{ k.path }}</span>
               <PlaceMark :mark="skippedMark(k.place)" />
             </button>
@@ -343,6 +398,7 @@ const syntheticView = computed(() => {
             <button
               v-for="tg in tags"
               :key="tg.color"
+              v-point="{ view: viewId, name: tg.name, tag: tg.color, color: tg.hex }"
               :aria-label="tg.name"
               :title="tg.name"
               :aria-pressed="summary.tag === tg.color"
@@ -355,17 +411,25 @@ const syntheticView = computed(() => {
           </div>
         </section>
       </template>
-      <InspectorClassStats v-else-if="page === 'classes'" :s="summary" :view-id="viewId" :class-name="className" />
+      <component :is="by === 'purpose' && scanId ? InspectorPurposes : InspectorClassStats" v-else-if="page === 'classes'" :s="summary" :view-id="viewId" :scan-id="scanId" :class-name="className">
+        <template #switch>
+          <div class="segmented small ins-by" role="radiogroup" :aria-label="t('怎么分')">
+            <button v-for="v in ['type', 'purpose'] as const" :key="v" role="radio" :aria-checked="by === v" :class="{ on: by === v }" @click="sortBy(v)">{{ v === "type" ? t("按类型") : t("按用途") }}</button>
+          </div>
+        </template>
+      </component>
       <section v-else class="ins-section">
         <h3>{{ t("最大的 {n} 个文件", { n: summary.top_files.length }) }}</h3>
         <div class="top-list">
           <InspectorTopRow
-            v-for="f in summary.top_files"
+            v-for="(f, i) in summary.top_files"
             :key="f.node.id"
             :node="f.node"
+            :generation="summary.generation"
             :rel="f.rel_parent"
             :tag="f.tag ?? null"
             :cls="f.class_id"
+            :kind="topKinds[i] ?? NONE"
             :whole="summary.node.alloc"
             :view-id="viewId"
           />

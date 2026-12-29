@@ -8,6 +8,7 @@
 //! basket; executing it stays in the user's hands, in the app.
 
 pub mod answers;
+mod contents;
 mod place;
 mod survey;
 
@@ -41,6 +42,9 @@ pub enum Mode {
     /// the running app's: its scans and its Delete basket
     App,
 }
+
+/// Folders of one answer that are said to look like something, at most.
+const LOOKED_AT: usize = 60;
 
 /// How long [`scan`](Tools::scan) waits for a scan by default, seconds (under the 60 s many
 /// clients give a request).
@@ -112,7 +116,9 @@ pub fn need_of(tool: &str) -> Option<Need> {
     use Permission as P;
     Some(match tool {
         "list_scans" | "scan_status" | "describe" | "list_children" | "find"
-        | "cleanup_candidates" | "compare_folders" | "survey" => Need::All(&[P::ScanRead]),
+        | "cleanup_candidates" | "sort_by_purpose" | "compare_folders" | "survey" => {
+            Need::All(&[P::ScanRead])
+        }
         "list_drives" | "scan" => Need::All(&[P::ScanStart]),
         "list_snapshots" | "open_snapshot" => Need::All(&[P::SnapshotsRead]),
         // only what the caller opened itself
@@ -607,6 +613,19 @@ struct CleanupArgs {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct PurposeArgs {
+    /// A scan's id.
+    scan_id: String,
+    /// The folder to sort, an absolute path (default: the whole scan).
+    #[serde(default)]
+    path: Option<String>,
+    /// Folders to name in each group, largest first (default 8, at most 100).
+    #[serde(default)]
+    folders: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct SnapshotArgs {
     /// A snapshot file's path, from `list_snapshots`.
     path: String,
@@ -841,7 +860,10 @@ fn tools(mode: Mode) -> Vec<ToolSpec> {
              in sync, some of its files are only online, or it is on another computer's drive; \
              tell the user before suggesting to delete it. `not_scanned` lists the folders in it \
              the scan did not go into (other drives, folders only online), whose sizes are not in \
-             the totals.",
+             the totals. `contents` says what a folder looks like by the names, extensions and \
+             sizes of what is in it, how sure that is, and what it is made of; where `about` \
+             knows the folder, `about` comes first. It is no reason to delete anything: names can \
+             say what they like.",
             true,
         ),
         tool::<survey::SurveyArgs>(
@@ -863,7 +885,9 @@ fn tools(mode: Mode) -> Vec<ToolSpec> {
             "list_children",
             "List a folder",
             "The items of a folder in a scan, largest first (or by name), with their sizes and \
-             how many files and folders each holds.",
+             how many files and folders each holds. `contents` says of the first folders what \
+             they look like by what is in them (see `describe`), with the percentages of what \
+             takes the most.",
             true,
         ),
         tool::<FindArgs>(
@@ -885,7 +909,23 @@ fn tools(mode: Mode) -> Vec<ToolSpec> {
              once, under `about`. `location` is there for one that is not only on this computer \
              (kept in sync by a cloud service, on a server): deleting it has effects elsewhere. \
              One with `from_extension_pack` is the claim of an extension \
-             pack's author, not SpaceKnife's: it has no explanation, and may be wrong.",
+             pack's author, not SpaceKnife's: it has no explanation, and may be wrong. \
+             `contents` says what lies in it (see `describe`): if that is something else than \
+             the folder is known for, tell the user.",
+            true,
+        ),
+        tool::<PurposeArgs>(
+            "sort_by_purpose",
+            "Sort by purpose",
+            "The space of a folder (or a whole scan) sorted by what it is for: models and \
+             training, pictures, code, games, caches … A large folder is taken apart, and folders in \
+             different places that serve the same purpose come together, largest first. Every \
+             byte is in exactly one group. `by` says what put a folder there: `rule` \
+             (SpaceKnife knows it), `place` (it lies where \
+             programs or the system keep their things), `contents` (what it looks like by what is in it, \
+             with how sure that is) or `files` (loose files, by their extensions). A good start \
+             for telling the user where the space went; it says nothing about what may be \
+             deleted.",
             true,
         ),
         tool::<NoArgs>(
@@ -1232,6 +1272,7 @@ impl Tools {
             "find" => self.find(parse(args)?).await,
             "survey" => self.survey(parse(args)?).await,
             "cleanup_candidates" => self.cleanup_candidates(parse(args)?).await,
+            "sort_by_purpose" => self.sort_by_purpose(parse(args)?).await,
             "list_snapshots" => self.list_snapshots().await,
             "open_snapshot" => self.open_snapshot(parse(args)?).await,
             "close_scan" => self.close_scan(parse(args)?).await,
@@ -1556,6 +1597,14 @@ impl Tools {
         } else {
             out["largest_files"] = json!(files);
             out["by_class"] = json!(classes);
+            let kinds = kinds_json(&s["levels"]);
+            if !kinds.is_empty() {
+                out["by_kind"] = json!(kinds);
+            }
+        }
+        let known = known_json(&s["marks"]);
+        if !known.is_empty() {
+            out["known_places"] = json!(known);
         }
         if node["kind"] == "dir" {
             let kids = self
@@ -1608,6 +1657,14 @@ impl Tools {
         }
         if let Some(insight) = self.insight(&a.scan_id, &node).await {
             out["about"] = insight;
+        }
+        if node["kind"] == "dir"
+            && let Ok(h) = self.scan_handle(&a.scan_id)
+        {
+            let id = node["id"].as_u64().unwrap_or(0) as u32;
+            if let Ok(look) = crate::compute::compute(move || h.look(id)).await? {
+                out["contents"] = contents::full(&look);
+            }
         }
         Ok(out)
     }
@@ -1670,7 +1727,7 @@ impl Tools {
                        "offset": a.offset.unwrap_or(0), "limit": limit}),
             )
             .await?;
-        let items: Vec<Value> = r["items"]
+        let mut items: Vec<Value> = r["items"]
             .as_array()
             .map(|i| {
                 i.iter()
@@ -1678,7 +1735,66 @@ impl Tools {
                     .collect()
             })
             .unwrap_or_default();
+        let ids: Vec<Option<u32>> = r["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|n| (n["kind"] == "dir").then(|| n["id"].as_u64().unwrap_or(0) as u32))
+            .collect();
+        let top = node["id"].as_u64().unwrap_or(0) as u32;
+        self.add_contents(&a.scan_id, top, &ids, &mut items).await?;
         Ok(json!({"folder": node_json(&node, Some(path)), "total": r["total"], "items": items}))
+    }
+
+    /// Says of the first [`LOOKED_AT`] folders among `rows` (`ids`: None for what is none) what
+    /// they look like. Only adds to a row.
+    async fn add_contents(
+        &self,
+        scan_id: &str,
+        top: u32,
+        ids: &[Option<u32>],
+        rows: &mut [Value],
+    ) -> RpcResult<()> {
+        let at: Vec<(usize, u32)> = ids
+            .iter()
+            .enumerate()
+            .filter_map(|(i, n)| Some((i, (*n)?)))
+            .take(LOOKED_AT)
+            .collect();
+        if at.is_empty() {
+            return Ok(());
+        }
+        let h = self.scan_handle(scan_id)?;
+        let of: Vec<u32> = at.iter().map(|a| a.1).collect();
+        let looks = crate::compute::compute(move || h.looks_below(top, &of)).await?;
+        // a scan that changes just now: the rows without it
+        for ((i, _), look) in at.iter().zip(looks.unwrap_or_default()) {
+            if let Some(l) = look
+                && let Some(row) = rows.get_mut(*i)
+            {
+                row["contents"] = contents::short(&l);
+            }
+        }
+        Ok(())
+    }
+
+    async fn sort_by_purpose(&self, a: PurposeArgs) -> RpcResult<Value> {
+        let (node, path) = self.resolve(&a.scan_id, a.path.as_deref(), true).await?;
+        let h = self.scan_handle(&a.scan_id)?;
+        let top = node["id"].as_u64().unwrap_or(0) as u32;
+        let most = a.folders.unwrap_or(8).clamp(1, 100) as usize;
+        let (bytes, files, groups) = crate::compute::compute(move || {
+            let nodes = h.store.read();
+            let found = h.folder_classes.found(&nodes);
+            let g = sk_core::composition::groups(&nodes, top, most, Some(&found))?;
+            Ok((g.bytes, g.files, contents::purposes(&nodes, &g)))
+        })
+        .await?
+        .map_err(crate::handlers::composition::failed)?;
+        Ok(
+            json!({"under": path, "size_on_disk": bytes, "size_on_disk_text": size_text(bytes),
+                  "files": files, "groups": groups}),
+        )
     }
 
     async fn find(&self, a: FindArgs) -> RpcResult<Value> {
@@ -1788,7 +1904,7 @@ impl Tools {
         // each kind's explanation once (the same paragraph under every node_modules or target
         // folder made the answer too large for clients to show)
         let mut about = serde_json::Map::new();
-        let page: Vec<Value> = wanted
+        let mut page: Vec<Value> = wanted
             .into_iter()
             .skip(offset)
             .take(limit)
@@ -1806,6 +1922,12 @@ impl Tools {
                 f
             })
             .collect();
+        // what is in them, beside what they are by the rules: which folders these are is settled
+        let ids: Vec<Option<u32>> = page
+            .iter_mut()
+            .map(|f| Some(f.as_object_mut()?.remove("node")?.as_u64()? as u32))
+            .collect();
+        self.add_contents(&a.scan_id, top, &ids, &mut page).await?;
         let more = offset + page.len() < count;
         Ok(json!({"under": path, "count": count, "size_on_disk": total,
                   "size_on_disk_text": size_text(total), "offset": offset, "more": more,
@@ -2187,6 +2309,55 @@ fn matches(
         out["matching_folders"] = json!(result.folder_total(top));
     }
     Ok(out)
+}
+
+/// The largest languages and formats of a summary's `levels`, by their fixed ids.
+fn kinds_json(levels: &Value) -> Vec<Value> {
+    const MOST: usize = 15;
+    let tree = sk_core::classtree::of(&sk_core::classes::active());
+    // (numbers of another tree mean something else)
+    if levels["version"].as_u64() != Some(tree.version) {
+        return Vec::new();
+    }
+    let details = levels["details"].as_array().into_iter().flatten();
+    details
+        .filter(|d| d["bytes"].as_i64().unwrap_or(0) > 0)
+        .take(MOST)
+        .filter_map(|d| {
+            let i = d["index"].as_u64()? as usize;
+            let b = d["bytes"].as_i64()?;
+            (i < tree.details()).then(|| {
+                json!({"kind": tree.detail_id(i), "size_on_disk": b,
+                       "size_on_disk_text": size_text(b), "files": d["files"]})
+            })
+        })
+        .collect()
+}
+
+/// The known places a path leads through, from the outside in: fixed words, and where they are.
+/// Their names stay out: those of the user's rules are anybody's text.
+fn known_json(marks: &Value) -> Vec<Value> {
+    let parts: Vec<&str> = marks["parts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let upto = |i: usize| {
+        let mut path = parts.first().copied().unwrap_or("").to_owned();
+        for p in parts.iter().take(i + 1).skip(1) {
+            path = join(&path, p);
+        }
+        path
+    };
+    let spans = marks["spans"].as_array().into_iter().flatten();
+    spans
+        .filter_map(|s| {
+            let to = s["to"].as_u64()? as usize;
+            let p = &s["place"];
+            Some(json!({"id": p["id"], "kind": p["kind"], "sure": p["sure"], "path": upto(to)}))
+        })
+        .collect()
 }
 
 fn insight_json(i: &sk_core::insights::Insight) -> Value {
@@ -2807,6 +2978,7 @@ fn cleanup_walk(h: &crate::scans::ScanHandle, top: u32) -> Vec<Value> {
             if i.cleanup != Cleanup::Keep && (own || within.is_none() || !i.inside) {
                 let (size, alloc) = nodes.effective_size(n);
                 let mut v = insight_json(&i);
+                v["node"] = json!(n);
                 v["path"] = json!(nodes.path_printable(n));
                 v["size_on_disk"] = json!(alloc);
                 v["size_on_disk_text"] = json!(size_text(alloc));

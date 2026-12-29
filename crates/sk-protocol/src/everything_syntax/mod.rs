@@ -1121,24 +1121,11 @@ impl<'v> Parser<'v> {
         let from = self.p;
         let list = self.items(Category::Class)?;
         self.token(TokenKind::Value, (from, self.p));
-        let names: Vec<(String, String)> = (self.vocab.vocab().classes.iter())
-            .flat_map(|c| {
-                std::iter::once(&c.name)
-                    .chain(&c.aliases)
-                    .chain(std::iter::once(&c.id))
-                    .map(|n| (casefold(n), c.name.clone()))
-            })
-            .collect();
         let mut out = Vec::new();
         for (chars, at) in list {
             let word: String = chars.iter().map(|c| c.c).collect();
             let key = casefold(word.trim());
-            let mut near: Vec<String> = Vec::new();
-            for (n, shown) in &names {
-                if n.starts_with(&key) && !near.contains(shown) {
-                    near.push(shown.clone());
-                }
-            }
+            let near = self.vocab.class_names_near(word.trim());
             let near: Vec<String> = near.iter().map(|n| quoted(n)).collect();
             self.complete(CompletionContext::Class, at, near.clone());
             match self.vocab.class_id(word.trim()) {

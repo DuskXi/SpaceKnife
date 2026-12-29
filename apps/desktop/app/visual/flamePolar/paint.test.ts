@@ -63,7 +63,9 @@ describe("sector program layout", () => {
     const declared = new Map([...SECTOR_VS.matchAll(/layout\(location=(\d+)\) in (vec\d) (\w+);/g)].map((m) => [m[3]!, { location: Number(m[1]), type: m[2] }]));
     expect(declared.get("a_strip")).toEqual({ location: 0, type: "vec2" });
     for (const a of ATTRIBUTES) expect(declared.get(a.name)).toEqual({ location: a.location, type: "vec4" });
-    expect(declared.size).toBe(ATTRIBUTES.length + 1);
+    // and the fills before, from a buffer of their own (treemap/gl.ts recolor)
+    expect(declared.get("a_from")).toEqual({ location: 7, type: "vec4" });
+    expect(declared.size).toBe(ATTRIBUTES.length + 2);
     expect([SEGMENTS, STRIP_VERTICES]).toEqual([tokens.visual.flamePolar.segments, 2 * tokens.visual.flamePolar.segments + 2]);
   });
 
@@ -74,7 +76,7 @@ describe("sector program layout", () => {
       h ^= ch.charCodeAt(0);
       h = Math.imul(h, 0x01000193) >>> 0;
     }
-    expect(h.toString(16).padStart(8, "0")).toBe("8035ad3b");
+    expect(h.toString(16).padStart(8, "0")).toBe("4a47fc58");
     // the shared rules with geometry.ts sectorDistance and the rectangle program
     expect(SECTOR_FS).toContain("min(gap * 0.5, max(0.0, (span * s.z - 1.0) * 0.5))");
     expect(SECTOR_FS).toContain("float inside = clamp(0.5 - d, 0.0, 1.0);");

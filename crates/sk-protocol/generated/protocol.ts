@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "9800b8c7cd08c1b4";
+export const SCHEMA_HASH = "6f8432d90943cc8c";
 
 export interface AgeCond {
   end: number;
@@ -223,6 +223,15 @@ export interface ChipValue {
   text: string;
 }
 
+/** What an item is on each level, worked out for each by itself: the detail that takes the most need not be in the middle class that does. */
+export interface ClassAt {
+  detail: ClassShare;
+  mid: ClassShare;
+  top: ClassShare;
+  /** `ClassTree.version` the numbers belong to */
+  version: number;
+}
+
 export interface ClassCond {
   class_id: string;
   end: number;
@@ -252,10 +261,27 @@ export interface ClassFolder {
   path: string;
 }
 
+/** A folder's files by class, on every level; largest first, without the classes it has none of. */
+export interface ClassLevels {
+  details: LevelStat[];
+  mids: LevelStat[];
+  tops: LevelStat[];
+  /** `ClassTree.version` the numbers belong to */
+  version: number;
+}
+
 export interface ClassPart {
   bytes: number;
   /** The class the files would have by their extension */
   class_id: string;
+}
+
+/** The class that takes the most of an item on one level. */
+export interface ClassShare {
+  /** Its place in the list of its level */
+  index: number;
+  /** Percent of the item's allocated bytes, 1 to 100; a file: 100 */
+  percent: number;
 }
 
 export interface ClassStat {
@@ -281,6 +307,25 @@ export interface ClassTotal {
   online_files: number;
   /** Their mount points */
   volumes: string[];
+}
+
+/** All of it. An id is unique within its level; a middle class that holds one detail only has the same id as that. */
+export interface ClassTree {
+  details: ClassTreeNode[];
+  mids: ClassTreeNode[];
+  /** The file classes, in the order of `classes.get` */
+  tops: ClassTreeNode[];
+  /** Another one after the classes, the folder choices, the setting `classes.projects` or the language changed */
+  version: number;
+}
+
+/** One class of a level. */
+export interface ClassTreeNode {
+  id: string;
+  /** In the interface language */
+  name: string;
+  /** The class above it: its place in the list of the level above; 0 in `tops` */
+  up: number;
 }
 
 export interface ClassesEvent {
@@ -660,6 +705,21 @@ export interface FilterInfo {
   text: string;
 }
 
+/** A class inside a class, as a filter names it: `:class:code/rust` (docs/filter-syntax.md, 3.7). */
+export interface FilterKindInfo {
+  /** Other names that mean the same (its name in another language) */
+  aliases: string[];
+  /** The class it is in */
+  class_id: string;
+  /** `code/rust`: the class's id, a slash, and its own */
+  id: string;
+  /** 2: a middle class, 3: a language or format */
+  level: number;
+  name: string;
+  /** The middle class it is in (`code/source`); None: it is one */
+  up: string | null;
+}
+
 /**
  * The normal form: what the expression means, independent of how it was written.
  *
@@ -714,6 +774,8 @@ export interface FilterToken {
 /** Everything the parser needs besides the text; served by ``filter.vocab``. */
 export interface FilterVocab {
   classes: FilterClassInfo[];
+  /** The classes inside them, in the order of `classes.tree`: the middle classes, then the details */
+  kinds: FilterKindInfo[];
   unsupported_ages: ("modify" | "create" | "access")[];
   unsupported_attrs: ("archive" | "system" | "readonly" | "hidden" | "compressed" | "encrypted" | "offline" | "temporary" | "notindexed" | "sparse" | "ads" | "cloud")[];
 }
@@ -763,6 +825,27 @@ export interface FolderCond {
   text: string;
 }
 
+/** What a folder looks like. */
+export interface FolderLook {
+  /** It looks like this as well */
+  also: string | null;
+  /** Allocated bytes */
+  bytes: number;
+  /** So many of them lie in it side by side; 1: it is one */
+  count: number;
+  files: number;
+  kind: string;
+  /** All of it in one line */
+  line: string;
+  /** `kind` in the interface language */
+  name: string;
+  /** The largest, of one percent or more */
+  parts: LookPart[];
+  /** None: nothing in particular was seen (`kind` is `mixed`, `unrecognised_files`, `linked_files` or `empty`); the parts still tell */
+  sure: "high" | "medium" | null;
+  why: LookReason[];
+}
+
 export interface FolderStat {
   bytes: number;
   name: string;
@@ -770,6 +853,11 @@ export interface FolderStat {
 
 export interface FrameInfo {
   breadcrumb: Crumb[];
+  /**
+   * `ClassTree.version` the columns top, mid and detail belong to: another one than
+   * `classes.tree` gave, ask for it again
+   */
+  class_tree: number;
   dpr: number;
   filter: FilterInfo | null;
   /** Rows changed by a file change since the last frame (UI-TM-43) */
@@ -789,6 +877,8 @@ export interface FrameInfo {
    * that answer with the view's state
    */
   hidden_folders: number;
+  /** The known places drawn in this frame (the column `place`) */
+  known: KnownPlace[];
   /** Layout of the binary frame that follows */
   layout: string;
   layout_ms: number;
@@ -819,6 +909,9 @@ export interface FrameRoot {
   key: number;
   kind: number;
   node: number;
+  /** As the columns `place` and `place_part` */
+  place: number;
+  place_part: number;
   size: number;
   tag: number;
   tone: number;
@@ -842,6 +935,79 @@ export interface HelloResult {
   schema_hash: string;
   server: ServerInfo;
   session_id: string;
+}
+
+/** What one file looks like. */
+export interface IdentifiedFile {
+  basis: "signature" | "model" | "text" | "extension" | null;
+  /** The file class the type belongs to; `other` without a type */
+  class_id: string;
+  /** 0 to 1; never a promise */
+  confidence: number;
+  /** The most telling facts from its header */
+  details: IdentifyDetail[];
+  /** The file's extension, lower case, without the dot */
+  extension: string;
+  extension_match: "none" | "unknown" | "agrees" | "differs" | "unchecked";
+  /** What files with this extension usually are ("PDF 文档"); empty when not known */
+  extension_name: string;
+  /** Id of the type ("pebin"); None: neither contents nor extension tell */
+  kind: string | null;
+  /** Its name ("Windows 程序"); empty without a type */
+  name: string;
+  /** Its node, when it was asked for by node */
+  node: number | null;
+  path: string;
+  state: "ok" | "empty" | "missing" | "denied" | "busy" | "online" | "not_file" | "error";
+  sure: "high" | "medium" | "low" | null;
+  /** The conclusion in a sentence, or why there is none; ready to show */
+  text: string;
+  /** What is written in it, for the user only */
+  texts: IdentifyText[];
+}
+
+/**
+ * A fact from the file's header: a number, yes or no, or a word out of a list SpaceKnife has.
+ * Nothing written in the file is ever in here.
+ */
+export interface IdentifyDetail {
+  /** Stable, for rules and programs ("model.quantization"); docs/identify.md lists them */
+  key: string;
+  /** What it is ("量化"), ready to show */
+  label: string;
+  /** The value, ready to show */
+  shown: string;
+  /** Times as seconds since 1970, as the file has them */
+  value: boolean | number | string;
+}
+
+/**
+ * The files to look at: nodes of a scan, absolute paths, or both. Of each at most 4 KB are read
+ * from each end, and up to 64 KB more for the details of a few formats; ask only for what the user
+ * asked for.
+ */
+export interface IdentifyParams {
+  nodes?: number[];
+  paths?: string[];
+  /** The scan `nodes` are of */
+  scan_id?: string | null;
+}
+
+/** In the order asked for: the nodes, then the paths. */
+export interface IdentifyResult {
+  files: IdentifiedFile[];
+}
+
+/**
+ * Something written in the file by whoever made it: a title, a camera, a disk's label. Show it as
+ * plain text, as the file's own words. It must not go to a plugin or an AI assistant: a file could
+ * carry instructions to it.
+ */
+export interface IdentifyText {
+  key: string;
+  label: string;
+  /** One line, at most 120 characters, without control characters */
+  text: string;
 }
 
 /** Disk-load state of one physical disk (W2 curve, status bar UI-MAIN-50). */
@@ -939,6 +1105,34 @@ export interface ItemMove {
   way: "out" | "in";
 }
 
+/** A place somebody knows: one folder, or several one in the other (`Steam\steamapps\common`). */
+export interface KnownPlace {
+  /** The outermost folder of it, and the innermost (the same when it is one); None: the path is in no scan */
+  first: number | null;
+  /** The rule's id */
+  id: string;
+  kind: "game" | "dev" | "cache" | "vm" | "ai" | "browser" | "chat" | "cloud" | "media" | "backup" | "software" | "system";
+  last: number | null;
+  /** What it is called, in the interface language: the rule's words, never the folder's own name */
+  name: string;
+  /** A few words more ("4 个游戏"); empty: none */
+  note: string;
+  /** The extension pack whose words these are; None: SpaceKnife's or the user's own */
+  pack: string | null;
+  sure: "known" | "name_only";
+  /** What it was known by, in the interface language, a line each */
+  why: string[];
+}
+
+/** How much is in one class. */
+export interface LevelStat {
+  /** Allocated bytes */
+  bytes: number;
+  files: number;
+  /** Its place in the list of its level */
+  index: number;
+}
+
 export interface Limits {
   hello_timeout_s: number;
   max_inbound_message_bytes: number;
@@ -984,6 +1178,27 @@ export interface LogRecordEvent {
   source: string;
   sub: string;
   time: string;
+}
+
+/** One kind of file in a folder. */
+export interface LookPart {
+  /** Allocated bytes */
+  bytes: number;
+  files: number;
+  material: string;
+  name: string;
+  /** Of everything in the folder, 0 to 1 (by size where hardly anything of the folder is on this disk) */
+  share: number;
+}
+
+/** What a folder was seen by. */
+export interface LookReason {
+  /** `share`: what takes `value` percent */
+  material: string | null;
+  text: string;
+  /** A percentage or a count, as `why` says */
+  value: number;
+  why: string;
 }
 
 export interface MachineDisks {
@@ -1363,6 +1578,42 @@ export interface PathForms {
 export interface PathFormsParams {
   node: number;
   scan_id: string;
+}
+
+/** A path with what is known of its parts. */
+export interface PathMarks {
+  /** The item, when it is in the scan */
+  node: number | null;
+  /** The path in parts, the drive or "/" first */
+  parts: string[];
+  path: string;
+  /** From the outside in */
+  spans: PathSpan[];
+}
+
+export interface PathMarksParams {
+  /** Items of the scan */
+  nodes?: number[];
+  /** Paths as text; one that is in no scan is only looked at by its names (nothing is read from the disk) */
+  paths?: string[];
+  scan_id: string;
+}
+
+export interface PathMarksResult {
+  /** The numbering of the node ids in it (FrameInfo.generation) */
+  generation: number;
+  /** The nodes first, then the paths, each in the order given; a node that is not in the scan has no parts */
+  marks: PathMarks[];
+}
+
+/** Some parts of a path that are one known place. */
+export interface PathSpan {
+  /** The first and the last of `PathMarks.parts` in it, counted from 0; both belong to it */
+  from: number;
+  place: KnownPlace;
+  to: number;
+  /** The span it lies in, by its place in `PathMarks.spans` */
+  within: number | null;
 }
 
 /** The unfinished condition under the cursor: not an error, not evaluated (dashed chip). */
@@ -1967,7 +2218,7 @@ export interface PluginQuoteParams {
   view: string;
   /** The window's view, and the numbering of the nodes in it */
   view_id: string;
-  /** A class's id; `free` or `unknown` */
+  /** The id of a class or of what is inside one (`code`, `code/rust`); `free` or `unknown` */
   which?: string;
 }
 
@@ -2253,6 +2504,40 @@ export interface ProgressEvent {
   value: Record<string, unknown>;
 }
 
+/** What serves one purpose. */
+export interface PurposeGroup {
+  /** Allocated bytes */
+  bytes: number;
+  files: number;
+  /** Places not named, and the allocated bytes in them */
+  more: number;
+  more_bytes: number;
+  /** `purpose` in the interface language */
+  name: string;
+  /** Largest first */
+  places: PurposePlace[];
+  purpose: string;
+  /** Of everything in the folder, 0 to 1 (by size where hardly anything of the folder is on this disk) */
+  share: number;
+}
+
+/** A folder (or a large file) in a group. */
+export interface PurposePlace {
+  by: "rule" | "place" | "contents" | "files";
+  /** Allocated bytes */
+  bytes: number;
+  files: number;
+  /** What the folder looks like; None: it is a file, or `by` is `files` or `place` */
+  kind: string | null;
+  /** In the interface language what it is: what the rule calls it when `by` is `rule`, else what `kind` says */
+  name: string | null;
+  node: number;
+  /** Only some of what is in the folder: the rest is in other groups */
+  partly: boolean;
+  path: string;
+  sure: "high" | "medium" | null;
+}
+
 export interface Range {
   field: string;
   hi: number | null;
@@ -2328,8 +2613,26 @@ export interface ScanRescanParams {
 }
 
 export interface ScanRootInfo {
+  bytes_alloc: number;
+  /** The physical disk it is on, as in the scan's `disks`; '' when not known */
+  disk: string;
+  /** Everything of it was read */
+  done: boolean;
+  /** Seconds reading it took (so far) */
+  elapsed_s: number;
+  /** Why this root fell back to a hard scan */
+  fallback: string;
+  /** Files and folders in it so far */
+  items: number;
+  /**
+   * How this root was (or is being) read. A scan of several drives reads each one the fastest
+   * way it can
+   */
+  method: "hard" | "mft" | "snapshot";
   node: number;
   path: string;
+  /** Like the scan's `phase`, for this root; 'waiting': its $MFT is read after another drive's */
+  phase: string;
   /** The cloud service that keeps the folder in sync ("OneDrive"); '' for none known */
   synced_by: string;
   volume: VolumeInfo | null;
@@ -2375,6 +2678,8 @@ export interface ScanStatus {
   /** Directories that could not be listed (capped) */
   denied: string[];
   dirs: number;
+  /** Of every physical disk being scanned: each keeps to the limit on its own */
+  disks: IoStatus[];
   elapsed_s: number;
   errors: number;
   /** Items of the last scan of the same roots */
@@ -2385,11 +2690,14 @@ export interface ScanStatus {
   finished_at: string | null;
   /** Free bytes (whole-volume scans only) */
   free: number | null;
-  /** Load state of the disk being scanned (W2) */
+  /** Load state of the disk being scanned (W2); of several, the busiest one */
   io: IoStatus | null;
   items: number;
   message: string;
-  /** How the tree was (or is being) read */
+  /**
+   * How the tree was (or is being) read; 'mft' only when every root is (each one's own way is
+   * in `roots`)
+   */
   method: "hard" | "mft" | "snapshot";
   /** The target is a whole local NTFS volume: scan.use_mft can switch to MFT */
   mft_available: boolean;
@@ -2672,18 +2980,50 @@ export interface TreeFindResult {
   node: NodeInfo | null;
 }
 
+export interface TreeLookParams {
+  node: number;
+  scan_id: string;
+}
+
+export interface TreeLookResult {
+  /** An insight rule knows the folder: what that says comes first */
+  known: boolean;
+  look: FolderLook;
+}
+
 export interface TreeNodeParams {
   node: number;
   scan_id: string;
 }
 
 export interface TreeNodeResult {
+  /** Its class on every level; of a folder the one that takes the most. None: nothing in it */
+  class_at: ClassAt | null;
+  /** The known places its path leads through */
+  marks: PathMarks | null;
   node: NodeInfo;
   /** False inside the MFT pseudo folders ($NTFS 元数据, $孤立文件): no such path exists */
   on_disk: boolean;
   path: string;
   /** What is known of it when it is not only on this computer; None: nothing to tell */
   place: NodePlace | null;
+}
+
+export interface TreePurposesParams {
+  node: number;
+  /** How many places of each group to name */
+  places?: number;
+  scan_id: string;
+}
+
+/** A folder's space by what it is for, the largest group first; everything is in exactly one group. */
+export interface TreePurposesResult {
+  /** Allocated bytes */
+  bytes: number;
+  files: number;
+  /** The numbering of the node ids in it (FrameInfo.generation) */
+  generation: number;
+  groups: PurposeGroup[];
 }
 
 export interface TreeSummaryParams {
@@ -2705,6 +3045,10 @@ export interface TreeSummaryResult {
   generation: number;
   /** Newest modification time in the subtree (0 = unknown) */
   latest_mtime: number;
+  /** Its files by class on every level (`classes.tree`); `classes` above is the same as `tops` */
+  levels: ClassLevels | null;
+  /** The known places its path leads through */
+  marks: PathMarks | null;
   node: NodeInfo;
   /** False inside the MFT pseudo folders ($NTFS 元数据, $孤立文件): no such path exists */
   on_disk: boolean;
@@ -2875,7 +3219,7 @@ export interface ViewLit {
 
 /**
  * What to find in a view's picture: files and folders (`nodes` or `paths`); with a condition
- * (`class_id`, `filter`, `tag`: all that are given), what holds for it, in those or anywhere; or
+ * (`class_id`, `filter`, `tag`, `purpose`: all that are given), what holds for it, in those or anywhere; or
  * the block of the `free` or `unknown` space.
  */
 export interface ViewLitParams {
@@ -2885,6 +3229,8 @@ export interface ViewLitParams {
   generation?: number | null;
   nodes?: number[] | null;
   paths?: string[] | null;
+  /** What the files are for: the `purpose` of a group of `tree.purposes`, sorted as there for each of the places (none: for the whole scan) */
+  purpose?: string | null;
   /** `free` or `unknown`; alone */
   special?: string;
   syntax?: "skf" | "everything";
@@ -3153,6 +3499,8 @@ export interface Methods {
   "classes.get": { params: Empty; result: ClassesState };
   /** Back to the built-in file classes. */
   "classes.reset": { params: Empty; result: ClassesState };
+  /** The file classes in three levels, and what the numbers in frames and summaries stand for. */
+  "classes.tree": { params: Empty; result: ClassTree };
   /** Replace the file class table (order = colour precedence); views recolour and filters re-run. */
   "classes.update": { params: ClassesUpdateParams; result: ClassesState };
   /** Forget a comparison (or stop computing it). */
@@ -3177,6 +3525,8 @@ export interface Methods {
   "filter.parse": { params: FilterParseParams; result: FilterParse };
   /** File classes and platform limits for the filter. */
   "filter.vocab": { params: Empty; result: FilterVocab };
+  /** What files are, from their first and last bytes (docs/identify.md): at most 4 KB are read from each end and 64 KB more for the details of some formats, only when the user asks. $/cancel stops it. */
+  "identify.files": { params: IdentifyParams; result: IdentifyResult };
   /** Load state of every local disk, with history. */
   "io.status": { params: Empty; result: IoStatusList };
   /** This computer's disks with their links, the volumes on each and what scans tell of each volume. */
@@ -3207,6 +3557,8 @@ export interface Methods {
   "palette.remember": { params: PaletteRememberParams; result: EmptyResult };
   /** A node's path four ways (copy path, W5-09…14). */
   "path.forms": { params: PathFormsParams; result: PathForms };
+  /** The known places paths lead through (Steam's library, a Docker store): which parts, what it is, and what it was known by. */
+  "path.marks": { params: PathMarksParams; result: PathMarksResult };
   /** The user's answer to a plugin.ask. */
   "plugin.answer": { params: PluginAnswerParams; result: EmptyResult };
   /** Ask the user before a plugin puts something into the Delete basket, or don't. */
@@ -3321,8 +3673,12 @@ export interface Methods {
   "tree.children": { params: TreeChildrenParams; result: TreeChildrenResult };
   /** Look up a node by absolute path. */
   "tree.find": { params: TreeFindParams; result: TreeFindResult };
+  /** What a folder looks like by the names, extensions and sizes of what is in it (never whether it may be deleted). */
+  "tree.look": { params: TreeLookParams; result: TreeLookResult };
   /** One node with its full path. */
   "tree.node": { params: TreeNodeParams; result: TreeNodeResult };
+  /** A folder's space sorted by what it is for, with the folders in each group. */
+  "tree.purposes": { params: TreePurposesParams; result: TreePurposesResult };
   /** Details-panel data of a node: parent, largest files, per-class totals, newest change, tag, volume. */
   "tree.summary": { params: TreeSummaryParams; result: TreeSummaryResult };
   /** Stop a running download. */

@@ -1,10 +1,10 @@
 // The pure helpers of the scan progress band (shell/ScanProgress in the Electron renderer): split out
 // of the component so state modules and tests can use them without a framework.
 
-import type { IoStatus, ScanStatus } from "@/protocol/generated";
+import type { IoStatus, ScanRootInfo, ScanStatus } from "@/protocol/generated";
 import type { LoadLevel } from "@/state/store";
-import { fmtInt } from "@/lib/format";
-import { t } from "@/lib/i18n";
+import { fmtDuration, fmtInt } from "@/lib/format";
+import { byLang, t } from "@/lib/i18n";
 
 export const isRunning = (s: ScanStatus | undefined) => s?.state === "scanning" || s?.state === "queued";
 
@@ -66,12 +66,34 @@ export function phaseText(phase: string): string | undefined {
   }
 }
 
-/** The scan's target as the band names it: the volume, or the folder's last name. */
-export function targetName(scan: ScanStatus, title: string): string {
-  const root = scan.roots[0];
-  if (!root) return title;
-  if (root.whole_volume) return root.path.replace(/[\\/]+$/, "");
+/** A place a scan reads, in short: the volume, or the folder's last name. */
+export function rootName(root: Pick<ScanRootInfo, "path" | "whole_volume">): string {
+  if (root.whole_volume) return root.path.replace(/[\\/]+$/, "") || root.path;
   return root.path.split(/[\\/]/).filter(Boolean).pop() ?? root.path;
+}
+
+/** The scan's target as the band names it: its places, or how many when there are more than three. */
+export function targetName(scan: ScanStatus, title: string): string {
+  if (!scan.roots.length) return title;
+  if (scan.roots.length > 3) return t("{n} 个位置", { n: scan.roots.length });
+  return scan.roots.map(rootName).join(t("、"));
+}
+
+/** How the scan is (or was) read; one of several places says how many go which way. */
+export function methodText(scan: ScanStatus): string {
+  // 「快照」: the one snapshot this tab shows (elsewhere the same word names the snapshots, plural)
+  if (scan.source === "snapshot") return byLang("快照", "Snapshot");
+  const fast = scan.roots.filter((r) => r.method === "mft").length;
+  const listed = scan.roots.length - fast;
+  if (fast > 0 && listed > 0) return t("MFT 快速扫描 {fast} 个 · 硬扫描 {listed} 个", { fast, listed });
+  return scan.method === "mft" ? t("MFT 快速扫描") : t("硬扫描");
+}
+
+/** How far one place of a scan of several is. */
+export function rootState(root: ScanRootInfo): string {
+  if (root.done) return t("{n} 项 · {time}", { n: fmtInt(root.items), time: fmtDuration(root.elapsed_s) });
+  if (root.phase === "waiting") return t("等待读取");
+  return phaseText(root.phase) ?? t("{n} 项", { n: fmtInt(root.items) });
 }
 
 /** UI-W2-43: a text summary of the 60-second load curve for assistive technology. */

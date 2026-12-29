@@ -1,0 +1,19 @@
+[package]
+name = "identify-compare"
+version = "0.0.0"
+edition = "2024"
+description = "Compares crates/sk-identify with Google's own magika crate over a folder"
+license = "MIT"
+publish = false
+
+# By hand only (docs/identify.md, section 5): the official crate brings about 140 others and is
+# never part of SpaceKnife or its CI. Its own workspace, so neither sees it.
+[workspace]
+
+[dependencies]
+sk-identify = { path = "../../crates/sk-identify" }
+# the version sk-identify's model and labels come from
+magika = "=2.0.0-rc.1"
+
+[profile.release]
+debug-assertions = true

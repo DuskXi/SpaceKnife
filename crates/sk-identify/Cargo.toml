@@ -1,0 +1,9 @@
+[package]
+name = "sk-identify"
+description = "What a file is, told from its first and last bytes: format signatures and Magika's model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]

@@ -176,6 +176,7 @@ onScopeDispose(() => {
 /** Tab reached the view's place: the keyboard goes over. The focus doesn't stay here, or it would
  *  go over again each time the window gets it back: what the user then types is the window's. */
 function focusView(): void {
+  if (plugin.value?.loading) return; // nobody sees the page yet: what is typed isn't for it
   place.value?.blur();
   window.sk.plugins?.focus(true);
 }
@@ -228,7 +229,6 @@ function focusView(): void {
         <button class="ghost small" @click="savePluginFile(plugin.save.request, plugin.save.name)">{{ t("选位置…") }}</button>
         <button class="ghost small" @click="savePluginFile(plugin.save.request, null)">{{ t("不存") }}</button>
       </div>
-      <PluginBusyBar v-if="!plugin.loading && plugin.phase !== 'ended'" />
       <div v-if="plugin.phase === 'ended'" class="plugin-ended" role="alert">
         <p>{{ plugin.message }}</p>
         <button class="ghost small" @click="reopenPlugin()">{{ t("重新打开") }}</button>
@@ -239,6 +239,7 @@ function focusView(): void {
         <img v-if="still && !plugin.question?.dialog" class="plugin-still" :src="still" alt="" />
         <div v-if="dragged" :class="['quote-zone', { on: dragged.over }]" role="status">{{ dragged.over ? t("松手，引用到「{name}」", { name: plugin.name }) : t("拖到这里，引用到「{name}」", { name: plugin.name }) }}</div>
       </div>
+      <PluginBusyBar v-if="plugin.phase !== 'ended'" />
     </aside>
   </div>
 </template>

@@ -5,9 +5,9 @@ import { computed } from "vue";
 import Icon from "@/components/ui/Icon.vue";
 import PlaceMark from "@/components/ui/PlaceMark.vue";
 import { fmtDuration, fmtInt, fmtSize } from "@/lib/format";
-import { byLang, t } from "@/lib/i18n";
+import { t } from "@/lib/i18n";
 import { rootMark } from "@/lib/places";
-import { activeTip, levelName, levelText, scanPercent } from "@/lib/scanProgress";
+import { activeTip, levelName, levelText, methodText, scanPercent } from "@/lib/scanProgress";
 import { LEVEL_CAP, monitorText } from "@/lib/statusBar";
 import { continueScan, updateSettings } from "@/state/actions";
 import { endOf } from "@/state/pluginLook";
@@ -43,7 +43,7 @@ const pluginSeen = useApp((s) => pluginInSight(s));
 const look = useApp((s) => (setting(s, "plugins.show_looking", true) ? s.looking : null));
 const looking = computed(() => {
   const paths = look.value?.places.map((p) => p.path || t("整个扫描"));
-  return paths?.length ? { short: paths.length > 1 ? t("{path} 等 {n} 处", { path: endOf(paths[0]!), n: paths.length }) : endOf(paths[0]!), all: paths.join("\n") } : null;
+  return paths?.length ? { name: look.value!.name, short: paths.length > 1 ? t("{path} 等 {n} 处", { path: endOf(paths[0]!), n: paths.length }) : endOf(paths[0]!), all: paths.join("\n") } : null;
 });
 const cap = computed(() => {
   const x = io.value;
@@ -87,8 +87,7 @@ function toggleMonitor(): void {
         <span class="accent">
           <Icon name="bolt" :size="14" />
         </span>
-        <!-- 「快照」 here is the one snapshot the tab shows (elsewhere the same word names the snapshots, plural) -->
-        <span class="strong">{{ scan.source === "snapshot" ? byLang("快照", "Snapshot") : scan.method === "mft" ? t("MFT 快速扫描") : t("硬扫描") }}</span>
+        <span class="strong">{{ methodText(scan) }}</span>
         <span>·</span>
         <span>{{ t("{n} 项", { n: fmtInt(scan.items) }) }}</span>
         <span>·</span>
@@ -134,7 +133,7 @@ function toggleMonitor(): void {
         <Icon name="plugin" :size="14" />
         <span :class="{ strong: pluginSeen }">{{ plugin.name }}</span>
         <span v-if="plugin.phase === 'silent'" class="warn-text">{{ t("没有响应") }}</span>
-        <span v-else-if="looking" class="status-look" :title="looking.all">{{ t("正在看 {what}", { what: looking.short }) }}</span>
+        <span v-else-if="looking" class="status-look" :title="looking.all">{{ t("插件「{name}」正在看 {what}", { name: looking.name, what: looking.short }) }}</span>
       </button>
     </template>
     <span class="flex" />

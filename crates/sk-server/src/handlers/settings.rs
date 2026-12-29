@@ -55,6 +55,13 @@ pub fn apply_live(server: &Arc<Server>, st: &SettingsStore) {
     );
     server.views.apply_settings_live(server, st);
     server.views.refresh_vocab(server);
+    let projects = sk_core::pathclass::Projects::parse(&st.get_str("classes.projects"));
+    if sk_core::pathclass::set_projects(projects) {
+        let server = server.clone();
+        server.rt.clone().spawn(async move {
+            super::classes::announce(&server).await;
+        });
+    }
     let mcp = (server.config.mcp_server && st.get_bool("advanced.mcp_enabled"))
         .then(|| st.get_int("advanced.mcp_port").clamp(1, u16::MAX as i64) as u16);
     server.mcp.apply(server, mcp);

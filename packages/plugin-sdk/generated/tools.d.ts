@@ -35,6 +35,16 @@ export interface BigFile {
   size_on_disk: number;
 }
 
+/** A folder's space by what it is for: every byte is in one group. */
+export interface ByPurpose {
+  files: number;
+  /** The largest first */
+  groups: PurposeGroup[];
+  size_on_disk: number;
+  size_on_disk_text: string;
+  under: string;
+}
+
 export interface Candidate {
   /** How something can be cleaned up */
   cleanup: "safe" | "tool" | "review" | "keep";
@@ -45,6 +55,8 @@ export interface Candidate {
   what: string;
   app?: string;
   command?: string;
+  /** Something else than the folder is known for: tell the user */
+  contents?: LooksLike;
   extension_pack_id?: string;
   from_extension_pack?: string;
   location?: Whereabouts;
@@ -169,6 +181,18 @@ export interface Comparison {
   note?: string;
 }
 
+/** The same of one folder, with all that is known. */
+export interface Contents {
+  looks_like: FolderKind;
+  made_of: PartOf[];
+  seen_by: Sign[];
+  /** In a sentence, in the user's language */
+  text: string;
+  also_like?: FolderKind;
+  how_many?: number;
+  sure?: "medium" | "high";
+}
+
 /** What the user has before them. */
 export interface Context {
   app: ThisApp;
@@ -203,14 +227,20 @@ export interface Described {
   size_on_disk_text: string;
   about?: Insight;
   by_class?: ClassTotal[];
+  /** The 15 that take the most */
+  by_kind?: KindTotal[];
   /** Of a file */
   class?: string | null;
+  /** Of a folder */
+  contents?: Contents;
   drive?: DriveSpace;
   files?: number;
   flags?: string[];
   folder_type?: FolderType;
   folders?: number;
   item_count?: number;
+  /** From the outside in */
+  known_places?: KnownPlace[];
   /** Of a folder */
   largest_files?: Item[];
   /** Of a folder that has folders in it */
@@ -312,6 +342,8 @@ export interface FindArgs {
   syntax?: string | null;
 }
 
+export type FolderKind = "training_project" | "training_checkpoints" | "models" | "dataset" | "data_files" | "photos" | "astronomy" | "pictures" | "videos" | "video_project" | "audio" | "audio_project" | "design_files" | "models_3d" | "source_project" | "source_files" | "version_history" | "build_output" | "python_environment" | "code_packages" | "game" | "game_assets" | "game_images" | "software" | "installers" | "virtual_machine" | "virtual_disks" | "disk_images" | "archives" | "backups" | "databases" | "logs" | "documents" | "ebooks" | "text_files" | "fonts" | "mail" | "map_data" | "medical_images" | "genome_data" | "scientific_data" | "home_folder" | "temporary_files" | "app_data" | "chat_data" | "cache_data" | "system_data" | "mixed" | "unrecognised_files" | "linked_files" | "empty";
+
 export interface FolderType {
   class_id: string;
   fallback: boolean;
@@ -380,7 +412,8 @@ export interface Insight {
 
 /**
  * Conditions on a file or folder; all that are given have to hold. In names, `*` is any text and
- * `?` a character, and `build/` is a folder's only. Case matters where paths start with `/`.
+ * `?` a character, and one with a `/` at its end is a folder's only. Case matters where paths start
+ * with `/`.
  */
 export interface IsArgs {
   /** In `any` only: a name for this way to be one, given with each row as `as`. */
@@ -397,7 +430,7 @@ export interface IsArgs {
   class?: string | null;
   /** Files only: a filter as `find` takes it. */
   filter?: string | null;
-  /** One of these lies directly in it: `["Cargo.toml"]` makes a set of Rust projects. */
+  /** One of these lies directly in it (a kind of folder is often told best by a file in it). */
   has?: string[];
   /** Each of these lies directly in it. */
   has_all?: string[];
@@ -413,7 +446,7 @@ export interface IsArgs {
   max_size?: number | null;
   /** Bytes on disk at least, of a folder all that is in it. */
   min_size?: number | null;
-  /** It is called one of these: `["node_modules"]`, `["*.sln", "*.csproj"]`. */
+  /** It is called one of these. */
   name?: string[];
   /** It is called none of these. */
   name_none?: string[];
@@ -421,8 +454,8 @@ export interface IsArgs {
   /** Modified longer ago than so many days (a folder: when itself was, not what is in it). */
   older_than_days?: number | null;
   /**
-   * Its path ends with one of these: `["AppData/Local/npm-cache"]`. With `/` in front: all of
-   * the path below the drive is so: `["/Users/*"]`.
+   * Its path ends with one of these: folders with `/` between them, and its own name last. With a
+   * `/` in front as well: that is all of its path below the drive.
    */
   path?: string[];
   /** Its path ends with none of these. */
@@ -449,12 +482,46 @@ export interface Item {
   size_on_disk_text: string;
   /** Its file class; only in `largest_files` */
   class?: string | null;
+  /** Of a folder, one of the first 60 in a list */
+  contents?: LooksLike;
   /** Of a folder: everything in it, at any depth */
   files?: number;
   /** `access_denied`: it could not be read; `pending`: it was not read yet; `hidden` … */
   flags?: string[];
   folders?: number;
   modified?: string | null;
+}
+
+/** Finer than a class: a language, a format. */
+export interface KindTotal {
+  files: number;
+  kind: string;
+  size_on_disk: number;
+  size_on_disk_text: string;
+}
+
+/** A place that SpaceKnife knows and that the path leads through: Steam's library, a Git repository. */
+export interface KnownPlace {
+  /** The rule's */
+  id: string;
+  kind: "game" | "dev" | "cache" | "vm" | "ai" | "browser" | "chat" | "cloud" | "media" | "backup" | "software" | "system";
+  path: string;
+  /** `name_only`: anybody can call a folder that */
+  sure: "known" | "name_only";
+}
+
+/**
+ * What a folder looks like, by the names, extensions and sizes of what is in it. Names can say
+ * what they like: no reason to delete anything.
+ */
+export interface LooksLike {
+  looks_like: FolderKind;
+  also_like?: FolderKind;
+  /** So many of them, side by side */
+  how_many?: number;
+  /** Of the three kinds of files that take the most, by their names (`Material`) */
+  percent?: Record<string, number>;
+  sure?: "medium" | "high";
 }
 
 export interface Match {
@@ -468,6 +535,8 @@ export interface Match {
   kind?: "file" | "folder";
   modified?: string | null;
 }
+
+export type Material = "model_weights" | "training_checkpoints" | "training_logs" | "data_files" | "scientific_data" | "astronomy_images" | "raw_photos" | "pictures" | "video" | "video_projects" | "audio" | "audio_projects" | "design_files" | "models_3d" | "source_code" | "version_history" | "build_output" | "code_packages" | "programs" | "installers" | "game_assets" | "game_images" | "virtual_disks" | "disk_images" | "archives" | "backups" | "databases" | "logs" | "crash_dumps" | "documents" | "ebooks" | "text_and_settings" | "fonts" | "mail" | "map_data" | "medical_images" | "genome_data" | "temporary_files" | "app_data" | "game_data" | "chat_data" | "cache_data" | "system_data" | "unknown_extension" | "no_extension";
 
 /** How much is in something: files, bytes, and when the newest and the oldest file changed. */
 export interface MeasureArgs {
@@ -618,6 +687,49 @@ export interface OtherEnd {
   path: string;
 }
 
+export interface PartOf {
+  files: number;
+  kind: Material;
+  percent: number;
+  size_on_disk: number;
+}
+
+export type Purpose = "models_and_training" | "data" | "photos_and_pictures" | "astronomy" | "video" | "audio" | "design_and_3d" | "code" | "build_and_packages" | "games" | "virtual_machines" | "software" | "archives_and_installers" | "backups" | "databases" | "documents" | "chat" | "caches" | "logs_and_temporary" | "system" | "other";
+
+export interface PurposeArgs {
+  /** A scan's id. */
+  scan_id: string;
+  /** Folders to name in each group, largest first (default 8, at most 100). */
+  folders?: number | null;
+  /** The folder to sort, an absolute path (default: the whole scan). */
+  path?: string | null;
+}
+
+export interface PurposeFolder {
+  /** What put it there */
+  by: "rule" | "place" | "contents" | "files";
+  files: number;
+  path: string;
+  size_on_disk: number;
+  size_on_disk_text: string;
+  looks_like?: FolderKind;
+  /** The rest of it is in other groups */
+  only_some_of_it?: boolean;
+  sure?: "medium" | "high";
+}
+
+export interface PurposeGroup {
+  files: number;
+  folders: PurposeFolder[];
+  percent: number;
+  purpose: Purpose;
+  size_on_disk: number;
+  size_on_disk_text: string;
+  /** Folders that are not listed */
+  more_folders?: number;
+  more_size_on_disk?: number;
+}
+
 /**
  * What the user pointed the plugin to in the window: the event `quote`, for a page that says
  * `takes = ["quote"]`.
@@ -764,9 +876,12 @@ export interface Scans {
   scans: Scan[];
 }
 
+export type SeenBy = "share" | "numbered_checkpoints" | "training_state" | "training_logs" | "model_config" | "dataset_splits" | "dataset_info" | "camera_names" | "dated_folders" | "photo_catalog" | "camera_card" | "astronomy_frames" | "many_small_pictures" | "project_file" | "git" | "game_engine_project" | "game_runtime" | "game_manifest" | "vm_config" | "uninstaller" | "python_environment" | "video_disc" | "home_folders" | "alike_folders" | "several_inside" | "one_folder" | "one_large_file";
+
 /**
  * Conditions on a file or folder; all that are given have to hold. In names, `*` is any text and
- * `?` a character, and `build/` is a folder's only. Case matters where paths start with `/`.
+ * `?` a character, and one with a `/` at its end is a folder's only. Case matters where paths start
+ * with `/`.
  */
 export interface SetArgs {
   /**
@@ -790,7 +905,7 @@ export interface SetArgs {
   directly_in?: string[];
   /** Files only: a filter as `find` takes it. */
   filter?: string | null;
-  /** One of these lies directly in it: `["Cargo.toml"]` makes a set of Rust projects. */
+  /** One of these lies directly in it (a kind of folder is often told best by a file in it). */
   has?: string[];
   /** Each of these lies directly in it. */
   has_all?: string[];
@@ -810,7 +925,7 @@ export interface SetArgs {
   max_size?: number | null;
   /** Bytes on disk at least, of a folder all that is in it. */
   min_size?: number | null;
-  /** It is called one of these: `["node_modules"]`, `["*.sln", "*.csproj"]`. */
+  /** It is called one of these. */
   name?: string[];
   /** It is called none of these. */
   name_none?: string[];
@@ -822,8 +937,8 @@ export interface SetArgs {
   /** Only the outermost: one in another one of them is none. */
   outermost?: boolean;
   /**
-   * Its path ends with one of these: `["AppData/Local/npm-cache"]`. With `/` in front: all of
-   * the path below the drive is so: `["/Users/*"]`.
+   * Its path ends with one of these: folders with `/` between them, and its own name last. With a
+   * `/` in front as well: that is all of its path below the drive.
    */
   path?: string[];
   /** Its path ends with none of these. */
@@ -878,6 +993,12 @@ export interface Shown {
   done: string[];
   not_done: NotDone[];
   on_screen: OnScreen;
+}
+
+export interface Sign {
+  sign: SeenBy;
+  value: number;
+  of?: Material;
 }
 
 export interface Sizes {
@@ -1014,7 +1135,7 @@ export interface TableArgs {
   holding?: string[];
   /** With `group_by`: only files in members of these sets. */
   in?: string[];
-  /** With `of`: which of these names lie directly in each (`["*"]`: any, 40 at most). */
+  /** With `of`: which of these names lie directly in each (`*`: any; 40 are shown at most). */
   inside?: string[];
   /** With `of`: the names directly in each that are none of these. */
   inside_except?: string[];
@@ -1081,7 +1202,7 @@ export interface Whereabouts {
 /** Every tool of `sk.tools.call`: what it takes, and what it answers. */
 export interface Tools {
   /**
-   * Folders of a scan that SpaceKnife recognises (caches, temporary files, build output, installers, app data), largest first, with what each is, whether it is safe to clean, and how (some only with the app's own tool or command, which is shown, not run); how many there are and how large in all. Each kind's explanation is given once, under `about`. `location` is there for one that is not only on this computer (kept in sync by a cloud service, on a server): deleting it has effects elsewhere. One with `from_extension_pack` is the claim of an extension pack's author, not SpaceKnife's: it has no explanation, and may be wrong.
+   * Folders of a scan that SpaceKnife recognises (caches, temporary files, build output, installers, app data), largest first, with what each is, whether it is safe to clean, and how (some only with the app's own tool or command, which is shown, not run); how many there are and how large in all. Each kind's explanation is given once, under `about`. `location` is there for one that is not only on this computer (kept in sync by a cloud service, on a server): deleting it has effects elsewhere. One with `from_extension_pack` is the claim of an extension pack's author, not SpaceKnife's: it has no explanation, and may be wrong. `contents` says what lies in it (see `describe`): if that is something else than the folder is known for, tell the user.
    *
    * Needs "scan.read".
    */
@@ -1105,7 +1226,7 @@ export interface Tools {
    */
   deletion_basket: { args: NoArgs; answer: Basket };
   /**
-   * What is at a path of a scan: size on disk and logical, files and folders below, the largest files, the space by class (SpaceKnife's file classes: the files of a recognised folder, such as a program, a game or a code repository, take its class whatever their extension), the largest items in it, and what SpaceKnife knows about the folder (which app it belongs to, whether and how it can be cleaned up). `location` is there when it is not only on this computer: a cloud service keeps it in sync, some of its files are only online, or it is on another computer's drive; tell the user before suggesting to delete it. `not_scanned` lists the folders in it the scan did not go into (other drives, folders only online), whose sizes are not in the totals.
+   * What is at a path of a scan: size on disk and logical, files and folders below, the largest files, the space by class (SpaceKnife's file classes: the files of a recognised folder, such as a program, a game or a code repository, take its class whatever their extension), the largest items in it, and what SpaceKnife knows about the folder (which app it belongs to, whether and how it can be cleaned up). `location` is there when it is not only on this computer: a cloud service keeps it in sync, some of its files are only online, or it is on another computer's drive; tell the user before suggesting to delete it. `not_scanned` lists the folders in it the scan did not go into (other drives, folders only online), whose sizes are not in the totals. `contents` says what a folder looks like by the names, extensions and sizes of what is in it, how sure that is, and what it is made of; where `about` knows the folder, `about` comes first. It is no reason to delete anything: names can say what they like.
    *
    * Needs "scan.read".
    */
@@ -1117,7 +1238,7 @@ export interface Tools {
    */
   find: { args: FindArgs; answer: Found };
   /**
-   * The items of a folder in a scan, largest first (or by name), with their sizes and how many files and folders each holds.
+   * The items of a folder in a scan, largest first (or by name), with their sizes and how many files and folders each holds. `contents` says of the first folders what they look like by what is in them (see `describe`), with the percentages of what takes the most.
    *
    * Needs "scan.read".
    */
@@ -1162,6 +1283,12 @@ export interface Tools {
    * Needs "view.control" and "scan.read".
    */
   show: { args: ShowArgs; answer: Shown };
+  /**
+   * The space of a folder (or a whole scan) sorted by what it is for: models and training, pictures, code, games, caches … A large folder is taken apart, and folders in different places that serve the same purpose come together, largest first. Every byte is in exactly one group. `by` says what put a folder there: `rule` (SpaceKnife knows it), `place` (it lies where programs or the system keep their things), `contents` (what it looks like by what is in it, with how sure that is) or `files` (loose files, by their extensions). A good start for telling the user where the space went; it says nothing about what may be deleted.
+   *
+   * Needs "scan.read".
+   */
+  sort_by_purpose: { args: PurposeArgs; answer: ByPurpose };
   /**
    * Put files or folders into SpaceKnife's Delete basket for the user to review in the app. Nothing is deleted: the user decides there and deletes (or takes them out). Protected items (system folders, programs, drive roots) are refused, with why. An item with a `location` is not only on this computer: tell the user what its `if_deleted` says.
    *

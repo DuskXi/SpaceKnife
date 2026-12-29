@@ -57,4 +57,24 @@ describe("ScanDetails", () => {
     expect((slider.element as HTMLInputElement).value).toBe("55");
     w.unmount();
   });
+
+  it("shows how each place is read, and the load of the disk picked", async () => {
+    const root = (path: string, method: string, disk: string, fallback = "") => ({ path, method, disk, fallback, whole_volume: true, phase: "", done: true, items: 5, elapsed_s: 1 });
+    const two = {
+      ...scan(40),
+      roots: [root("G:\\", "mft", "d0"), root("K:\\", "mft", "d0"), root("W:\\", "hard", "d1", "no rights")],
+      disks: [{ ...io(40), measured: true, self_pct: 12 }, { ...io(40), disk: "d1", self_pct: 61 }],
+    } as unknown as ScanStatus;
+    const w = mount(ScanDetails, { props: { scan: two } });
+    const rows = w.findAll(".sd-roots li").map((r) => r.text());
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toContain("MFT 快速扫描");
+    expect(rows[2]).toContain("硬扫描");
+    expect(rows[2]).toContain("no rights");
+    const tabs = w.findAll('[aria-label="看哪块磁盘"] button');
+    expect(tabs.map((b) => b.text().replace(/\s+/g, " "))).toEqual(["G:、K: 12%", "W: 61%"]);
+    await tabs[1]!.trigger("click");
+    expect(tabs[1]!.attributes("aria-checked")).toBe("true");
+    w.unmount();
+  });
 });

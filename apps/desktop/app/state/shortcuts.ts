@@ -9,6 +9,7 @@ import { t } from "@/lib/i18n";
 import { Kind } from "@/visual/frame";
 import { hosts } from "@/visual/hosts";
 import { HIT_ROOT, type VisualFrame } from "@/visual/types";
+import { cycleClassLevel, lookOnlyAt } from "@/state/classLevel";
 import { cycleDirection, exitCompare } from "@/state/compare";
 import { cycleVisual, runShortcut, shortcutCommand } from "@/state/commands";
 import { helpHistory, openHelp, openHelpTab } from "@/state/help";
@@ -99,6 +100,7 @@ export function onKey(e: KeyboardEvent): unknown {
     // compare mode: Esc clears the selection, then leaves the comparison (W6 待定 16)
     if (tab.compare && st.selected == null) return (done(), void exitCompare(tab.id));
     // then, with nothing selected: leave filtering (the 「匹配结果」 panel goes back to the details)
+    if (st.selected == null && view?.onlyClass) return (done(), lookOnlyAt(viewId, null));
     if (st.selected == null && view?.filter?.active) return (done(), clearFilter(viewId));
     return (done(), void viewCall(viewId, "view.select", { key: null }));
   }
@@ -132,6 +134,8 @@ export function onKey(e: KeyboardEvent): unknown {
   if (!ctrl && !e.altKey && lower === "r" && st.has_trash) return (done(), void setViewSettings(viewId, { show_trash: !st.show_trash }));
   // 「隐藏文件夹」: the folders of the setting 「要隐藏的文件夹」, when the scan holds any
   if (!ctrl && !e.altKey && lower === "h" && st.hidden_folders > 0) return (done(), void setViewSettings(viewId, { hide_folders: !st.hide_folders }));
+  // 「类别粗细」: coarser, finer and round again (state/commands.ts view.cycle_class_level)
+  if (!ctrl && !e.altKey && !typeAhead && lower === "c" && e.shiftKey && s.classTree) return (done(), cycleClassLevel(viewId, st));
   if (!ctrl && !e.altKey && !typeAhead && lower === "c") return (done(), void setViewSettings(viewId, { color_mode: nextColor(st.color_mode) }));
   // V / Shift+V: the next / previous visualization, comparisons included. The key is also listed by
   // the backend's view.cycle_visual (palette/commands.py): change both together.

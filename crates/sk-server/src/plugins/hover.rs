@@ -140,6 +140,7 @@ pub async fn hover(
         places: a.paths.map(Places::Paths),
         query,
         special,
+        ..Ask::default()
     };
 
     let at = server.plugin_host.context.lock().clone();

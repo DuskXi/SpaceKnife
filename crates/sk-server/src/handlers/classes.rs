@@ -7,7 +7,7 @@ use sk_core::classes::{self, ClassTable};
 use sk_core::{pathclass, tr};
 use sk_protocol::classes::{ClassFolder, ClassesEvent, ClassesState};
 use sk_protocol::methods::{
-    ClassesChanged, ClassesFolder, ClassesGet, ClassesReset, ClassesUpdate,
+    ClassesChanged, ClassesFolder, ClassesGet, ClassesReset, ClassesTree, ClassesUpdate,
 };
 
 use crate::app::Server;
@@ -66,6 +66,10 @@ pub async fn apply_folders(server: &Arc<Server>) -> RpcResult<ClassesState> {
 
 pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
     r.add::<ClassesGet, _, _>(|_, _| async move { Ok(state()) });
+
+    r.add::<ClassesTree, _, _>(|_, _| async move {
+        Ok(sk_core::classtree::of(&classes::active()).shown())
+    });
 
     r.add::<ClassesUpdate, _, _>(|call, p| async move {
         let table = classes::build(&p.classes).map_err(RpcError::invalid_params)?;

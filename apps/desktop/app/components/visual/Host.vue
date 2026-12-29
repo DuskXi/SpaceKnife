@@ -23,8 +23,11 @@ import { t } from "@/lib/i18n";
 import { FONT_UI } from "@/lib/fonts";
 import { accentHex, onAccentHex, palette } from "@/lib/theme";
 import { setViewSettings, viewCall } from "@/state/actions";
+import { shadesFor } from "@/state/classLevel";
+import { knownFor } from "@/state/known";
 import { type Hint, patchView, setting, useApp } from "@/state/store";
 import { lost } from "@/state/pointed";
+import { underPointer } from "@/state/under";
 import { type ColorMode, rgba } from "@/treemap/paint";
 import { acquireGl, type GlContext } from "@/visual/glContext";
 import { pointerBox, scaled } from "@/visual/hit";
@@ -42,17 +45,12 @@ import { carryRows, type MarkPick, type MarkSet, markSet } from "@/visual/marks"
 import {
   type Breath,
   breathingRows,
-  classFade,
-  type ClassMark,
-  classMarks,
   drawBreath,
-  drawClassMark,
   drawFlash,
   drawTrail,
   drawTrash,
   type Flash,
   flashOf,
-  rowsOfClass,
   type TrailMark,
   trailMark,
   type TrashMark,
@@ -60,9 +58,11 @@ import {
   type TrashMode,
   trashMoves,
 } from "@/visual/overlays";
+import { ENTER_MS, entering } from "@/visual/known";
+import { RECOLOR_MS } from "@/visual/recolor";
 import { componentFor } from "@/visual/registry";
 import { breathGap, FPS_GAP, FrameLoop, frameGap, type Pace, type TransitionKind, transitionFor } from "@/visual/scheduler";
-import { HIT_NONE, HIT_ROOT, type Hit, type HoverInfo, type PaintSettings, type VisualComponent, type VisualContext, type VisualFrame, type VisualGeometry, type VisualInstance } from "@/visual/types";
+import { type DrawPass, HIT_NONE, HIT_ROOT, type Hit, type HoverInfo, type PaintSettings, type VisualComponent, type VisualContext, type VisualFrame, type VisualInstance } from "@/visual/types";
 
 const props = defineProps<{ viewId: string }>();
 const emit = defineEmits<{
@@ -114,14 +114,10 @@ interface HostState {
   quiet: boolean;
   /** what lies in a recycle bin (「回收站特效」) */
   trash: TrashMark[];
-  /** the class lit from 「类别统计」 (UI-MAIN-65): its index (-1: none) and the node whose make-up
-   * the panel shows, its rows, how far the veil has come in (0–1, kept while it fades out) and when */
-  focusCls: number;
-  focusNode: number;
-  focus: ClassMark | null;
-  focusColor: string;
-  focusLevel: number;
-  focusAt: number;
+  /** when the picture took other colours of the class level, which it fades to; null: it is there */
+  recolor: number | null;
+  /** when the known places that are new in the picture lit up; null: they have settled */
+  lightUp: number | null;
 }
 
 /** The badge on a recycle bin: what emptying it frees (macOS calls it the Trash). */
@@ -179,12 +175,8 @@ const st: HostState = {
   before: [],
   quiet: false,
   trash: [],
-  focusCls: -1,
-  focusNode: -1,
-  focus: null,
-  focusColor: "",
-  focusLevel: 0,
-  focusAt: 0,
+  recolor: null,
+  lightUp: null,
 };
 
 const view = useApp((s) => s.views[props.viewId]);
@@ -220,15 +212,8 @@ const dpr = useDevicePixelRatio();
 /** What the draw loops read from the latest settings (computed reads: cached, cheap per frame). */
 const live = () => ({ pace: { fpsGap: fpsGap.value, dynaSmooth: dynaSmooth.value } as Pace, reduced: reduced.value, trashMode: trashMode.value });
 
-/** The lit class's rows in `frame` (UI-MAIN-65). Without a class the last rows stay while the
- * veil fades out (`fading`), and go with a new frame. */
-function relight<F extends VisualFrame>(g: VisualGeometry<F>, frame: F, fading = false): void {
-  if (st.focusCls >= 0) st.focus = classMarks(g, frame, st.focusCls, frame.rowOf(st.focusNode), frame.info.dpr);
-  else if (!fading) st.focus = null;
-}
-
-/** What a plugin marked, or what is lit lightly, in this picture; in a picture that is on its way,
- * under a class the user looks at: nothing. What isn't drawn here (zoomed past, too small) is left
+/** What a plugin marked, or what is lit lightly, in this picture; in one that is on its way:
+ * nothing. What isn't drawn here (zoomed past, too small) is left
  * out, the others keep their numbers.
  *
  * Both are of a numbering of the tree. A file change may number it anew, and a folder that is read
@@ -238,7 +223,7 @@ function relight<F extends VisualFrame>(g: VisualGeometry<F>, frame: F, fading =
  * long as it takes: it is places, and state/pointed.ts finds them again. */
 function marksOf(light: boolean, now: MarkSet | null, out: Shapes): Made {
   const cur = st.cur;
-  if (!cur || !st.settings || st.anim || st.focusCls >= 0) return { set: null };
+  if (!cur || !st.settings || st.anim) return { set: null };
   const f = cur.frame;
   const shown = now && alike(frameOf.get(now)!, f) ? now : null;
   const pictureOf = (generation: number) => (generation === f.info.generation ? f : st.before.find((x) => x.info.generation === generation && alike(x, f)));
@@ -258,13 +243,12 @@ function marksOf(light: boolean, now: MarkSet | null, out: Shapes): Made {
   }
   const h = view.value?.hint;
   if (!h) return { set: null };
-  const of = "nodes" in h ? pictureOf(h.generation) : f;
+  const of = pictureOf(h.generation);
   let set: MarkSet | null = null;
   let after: MarkSet | null = null;
   if (of) {
-    const pick = hinted(of, h);
-    set = pick && make(of, pick, h);
-    const found = "nodes" in h ? [...h.nodes, ...(h.inside ?? []).map((x) => (typeof x === "number" ? x : x.node))].filter((k) => hitOfKey(of, k) !== HIT_NONE).length : 0;
+    set = make(of, hinted(of, h), h);
+    const found = [...h.nodes, ...(h.inside ?? []).map((x) => (typeof x === "number" ? x : x.node))].filter((k) => hitOfKey(of, k) !== HIT_NONE).length;
     if (set) foundOf.set(set, found);
     // less of it than when it was drawn
     const less = of === f && shown && madeFor.get(shown) === h && found < (foundOf.get(shown) ?? 0);
@@ -354,19 +338,11 @@ function remark(): void {
   unnoted();
 }
 
-function hinted(f: VisualFrame, h: Hint | undefined): MarkPick | null {
-  if (!h) return null;
-  if ("nodes" in h) {
-    const special = h.special === "free" ? Kind.FREE : h.special === "unknown" ? Kind.UNKNOWN : -1;
-    const rows = h.nodes.map((k) => hitOfKey(f, k));
-    for (let i = 0; special >= 0 && i < f.count; i++) if (f.kind[i] === special) rows.push(i);
-    return { rows, light: true, inside: withinOf(h.inside) };
-  }
-  const at = f.rowOf(h.node);
-  const cls = classIds.value.indexOf(h.cls);
-  // within a folder that isn't drawn here, unless the picture lies in it: nothing
-  if (cls < 0 || (at < 0 && h.node !== 0 && !f.info.breadcrumb.some((c) => c.key === h.node))) return null;
-  return { rows: rowsOfClass(f, cls, at), light: true };
+function hinted(f: VisualFrame, h: Hint): MarkPick {
+  const special = h.special === "free" ? Kind.FREE : h.special === "unknown" ? Kind.UNKNOWN : -1;
+  const rows = h.nodes.map((k) => hitOfKey(f, k));
+  for (let i = 0; special >= 0 && i < f.count; i++) if (f.kind[i] === special) rows.push(i);
+  return { rows, light: true, inside: withinOf(h.inside) };
 }
 
 /** The width of the words in a block. */
@@ -452,8 +428,17 @@ function drawMain(now: number): boolean {
     queueMicrotask(() => (syncHover("picture"), remark())); // the block under the pointer, in the new picture
     return drawMain(now);
   }
-  const more = cur.instance.draw({ now, alpha: 1, zoom: null, shade: st.marking?.shade });
-  return overLabels(tc, now) || more;
+  const more = cur.instance.draw({ ...steady(now), shade: st.marking?.shade });
+  return overLabels(tc, now) || more || st.recolor !== null || st.lightUp !== null;
+}
+/** The picture where nothing moves: the colours of another class level coming in, new known places
+ * lighting up. Under 「减少动画」 both are there at once. */
+function steady(now: number): DrawPass {
+  const share = (since: number | null, ms: number) => (since === null || reduced.value ? 1 : Math.min(1, Math.max(0, (now - since) / ms)));
+  const [mix, light] = [share(st.recolor, RECOLOR_MS), share(st.lightUp, ENTER_MS)];
+  if (mix === 1) st.recolor = null;
+  if (light === 1) st.lightUp = null;
+  return { now, alpha: 1, zoom: null, mix: easeOut(mix), glow: entering(light) };
 }
 function clearLabels(tc: HTMLCanvasElement): void {
   const ctx = tc.getContext("2d")!;
@@ -482,24 +467,17 @@ function drawLabels(): void {
   if (!cur || !tc || st.anim || st.quiet || tc.width !== cur.frame.info.width) return;
   const now = performance.now();
   clearLabels(tc);
-  cur.instance.drawLabels({ now, alpha: 1, zoom: null, shade: st.marking?.shade });
+  cur.instance.drawLabels({ ...steady(now), shade: st.marking?.shade });
   overLabels(tc, now);
 }
-// the veil of the class lit from 「类别统计」 coming in or going
-const focusFading = () => st.focus !== null && st.focusLevel !== (st.focusCls >= 0 ? 1 : 0);
-// on a canvas of their own: the class lit from 「类别统计」, what lies in a recycle bin, and the
-// folders still being scanned breathing over it (UI-TM-42)
+// on a canvas of their own: what lies in a recycle bin, and the folders still being scanned
+// breathing over it (UI-TM-42)
 function drawBreathing(now: number): boolean {
   const bc = breathCanvas.value;
   const cur = st.cur;
   if (!bc || !cur) return false;
   const { reduced: still, trashMode: mode } = live();
-  if (st.focus) {
-    st.focusLevel = classFade(st.focusLevel, st.focusCls >= 0, now - st.focusAt, still);
-    st.focusAt = now;
-    if (st.focusLevel === 0 && st.focusCls < 0) st.focus = null;
-  }
-  if (!st.breath.length && !st.trash.length && !st.focus) {
+  if (!st.breath.length && !st.trash.length) {
     fit(bc, 0, 0); // nothing over the view: no full-size layer kept (8–12 B a pixel)
     return false;
   }
@@ -510,21 +488,19 @@ function drawBreathing(now: number): boolean {
   ctx.clearRect(0, 0, W, H);
   const moving = trashMoves(st.trash, mode, still);
   if (!st.anim) {
-    if (st.focus) drawClassMark(ctx, st.focus, st.focusColor, st.focusLevel, W, H, cur.frame.info.dpr);
     drawTrash(ctx, st.trash, now, moving, cur.frame.info.dpr, binLabel);
     drawBreath(ctx, st.breath, now, still, cur.frame.info.dpr);
   }
-  return (st.breath.length > 0 && !still) || moving || focusFading() || st.anim !== null; // after a transition: draw again
+  return (st.breath.length > 0 && !still) || moving || st.anim !== null; // after a transition: draw again
 }
 // the bin's light and dashes move at 30 frames a second at most
 function ambientGap(): number {
   const { pace, reduced: still, trashMode: mode } = live();
   if (st.breath.length) return breathGap(pace, true, still);
-  if (focusFading()) return pace.fpsGap;
   return trashMoves(st.trash, mode, still) ? Math.max(pace.fpsGap, FPS_GAP["30"]!) : 0;
 }
 const loops = {
-  main: new FrameLoop(drawMain, () => frameGap(live().pace, { user: st.anim !== null || st.trail.length > 0, ambient: st.flash !== null })),
+  main: new FrameLoop(drawMain, () => frameGap(live().pace, { user: st.anim !== null || st.trail.length > 0 || st.recolor !== null || st.lightUp !== null, ambient: st.flash !== null })),
   breath: new FrameLoop(drawBreathing, ambientGap),
   // what is lit: its layer once per change, then only how much of it is seen
   marks: new FrameLoop((now) => st.marking?.step(now, reduced.value) ?? false, () => 0),
@@ -645,6 +621,10 @@ function onVisibility(): void {
 
 const frame = computed(() => view.value?.frame ?? null);
 const colorMode = computed(() => (view.value?.state.color_mode ?? "class") as ColorMode);
+// the colours of 「类别粗细」 and the folders the program knows: they go with the frame, so that all
+// that asks for a row's fill has them
+const shades = useApp((s) => (void s.theme, frame.value ? shadesFor(props.viewId, frame.value, s) : null));
+const knownRows = useApp((s) => (frame.value ? knownFor(props.viewId, frame.value, s) : null));
 
 /** A new frame, or a colour-mode / paint-setting change: hand it to the component. */
 function applyFrame(): void {
@@ -653,6 +633,9 @@ function applyFrame(): void {
   const component = componentFor(f.layout);
   if (!component) return;
   const g = component.geometry;
+  const other = f === st.cur?.frame && (f.shades ?? null) !== shades.value;
+  f.shades = shades.value;
+  f.known = knownRows.value;
   const mode = trashMode.value;
   const still = reduced.value;
   const settings: PaintSettings = {
@@ -677,8 +660,10 @@ function applyFrame(): void {
     // same frame, new colour mode or paint setting: repaint in place; not while the frame of
     // another visualization is on its way (the colour mode already is that one's)
     if (view.value?.state.visual === f.info.visual) {
+      const fade = other && !still && !st.anim && st.settings?.colorMode === "class" && settings.colorMode === "class" && st.settings.classColors === settings.classColors; // not with another theme
       st.settings = settings;
-      st.cur.instance.setFrame(st.cur.frame, settings);
+      st.cur.instance.setFrame(st.cur.frame, settings, fade);
+      st.recolor = fade ? performance.now() : null;
       st.hoverView?.clear(); // in the new colours
       showHover();
     }
@@ -686,8 +671,7 @@ function applyFrame(): void {
     if (!st.anim) loops.main.run();
     remark(); // in the new colours
     st.trash = mode === "off" ? [] : trashMarks(g, f, f.info.dpr);
-    relight(g, f);
-    loops.breath.run(); // 「减少动画」 or 「回收站特效」 may have changed: move again or hold still
+      loops.breath.run(); // 「减少动画」 or 「回收站特效」 may have changed: move again or hold still
     return;
   }
   st.light.dropped(); // another frame, its own rows: none lit
@@ -714,6 +698,9 @@ function applyFrame(): void {
     st.cur = { component, instance, frame: f };
   }
   st.anim = anim;
+  st.recolor = null;
+  // after a transition they light up in the picture that is there then
+  st.lightUp = !still && [...(f.known?.values() ?? [])].some((k) => k.fresh) ? performance.now() + (anim?.duration ?? 0) : null;
   st.settings = settings;
   st.flash = flashOf(g, f, f.info.flash ?? [], performance.now());
   if (prev && prev.frame.info.generation !== f.info.generation) st.before = [prev.frame, ...st.before.filter((x) => x.info.generation !== prev.frame.info.generation)].slice(0, 2);
@@ -727,7 +714,6 @@ function applyFrame(): void {
   loops.main.run();
   st.breath = breathingRows(g, f, f.info.dpr);
   st.trash = mode === "off" ? [] : trashMarks(g, f, f.info.dpr);
-  relight(g, f);
   loops.breath.run();
   syncHover("picture");
   quoting.drawn();
@@ -735,36 +721,11 @@ function applyFrame(): void {
   warm?.();
 }
 watch(
-  [frame, colorMode, unitEpoch, theme, haloLevels, hoverHighlight, selectionShadow, fontScale, levelContrast, borderContrast, colors, scanning, reduced, trashMode],
+  [frame, colorMode, unitEpoch, theme, haloLevels, hoverHighlight, selectionShadow, fontScale, levelContrast, borderContrast, colors, scanning, reduced, trashMode, shades, knownRows],
   applyFrame,
 );
 
-// the class the pointer is on in 「类别统计」 (UI-MAIN-65): its rows lit in the picture, everything
-// else under a veil; the filter stays as it is
-const focusCls = computed(() => {
-  const hc = view.value?.hoverClass ?? null;
-  return hc == null ? -1 : classIds.value.indexOf(hc.id);
-});
-const focusNode = computed(() => view.value?.hoverClass?.node ?? -1);
-function applyFocus(): void {
-  st.focusCls = focusCls.value;
-  st.focusNode = focusNode.value;
-  st.focusColor = focusCls.value >= 0 ? (colors.value[focusCls.value] ?? "") : st.focusColor;
-  const cur = st.cur;
-  const component = cur ? componentFor(cur.frame.layout) : null;
-  if (cur && component) relight(component.geometry, cur.frame, true);
-  st.focusAt = performance.now();
-  loops.breath.run();
-  remark();
-}
-watch([focusCls, focusNode, colors], applyFocus);
-
 watch([() => view.value?.marks, () => view.value?.hint], remark);
-
-// hover driven from outside (W3 result list): that row lit like a pointer hover (new pictures
-// light it again where the frame is taken in)
-const hoverKey = computed(() => view.value?.hoverKey ?? null);
-watch(hoverKey, () => syncHover("key"));
 
 // viewport: tell the backend (≥ 10 updates a second while resizing, UI-TM-05); a new device pixel
 // ratio (another monitor) is sent again even when the size stays
@@ -841,12 +802,14 @@ watch(
 onMounted(() => {
   if (acquire()) {
     // what the watchers above did not hand over while there was no context yet
-    applyFocus();
     applyFrame(); // lights the hovered row too (syncHover), the one lit from outside included
   }
   document.addEventListener("visibilitychange", onVisibility);
 });
+// the pointer is on nothing of a picture that is gone (nor is its frame kept for that)
+watch(() => props.viewId, (_now, gone) => underPointer(gone, null, HIT_NONE));
 onBeforeUnmount(() => {
+  underPointer(props.viewId, null, HIT_NONE);
   document.removeEventListener("visibilitychange", onVisibility);
   releaseContext?.();
   releaseContext = null;
@@ -882,7 +845,7 @@ function hoverInfo(p: At, clientX: number, clientY: number): HoverInfo {
 
 /** Why the hovered row is worked out again: a new picture (or the end of a transition, a context
  * back), the pointer moved or left, or the row lit from outside changed. */
-type HoverWhy = "picture" | "move" | "leave" | "key";
+type HoverWhy = "picture" | "move" | "leave";
 
 // The hovered row and its card, in one place for every cause (visual/hover.ts): worked out from
 // where the pointer is and the row lit from outside, for the picture on screen. So a new picture
@@ -903,7 +866,7 @@ function syncHover(why: HoverWhy): void {
   const moving = st.anim !== null;
   const p = cur && at && !moving ? toCanvasAt(at.x, at.y) : null;
   const before = st.light.row;
-  const hit = hoverTarget({ frame: cur?.frame ?? null, moving, pointer: p ? p.hit : null, key: hoverKey.value });
+  const hit = hoverTarget({ frame: cur?.frame ?? null, moving, pointer: p ? p.hit : null });
   if (cur && hit !== before) {
     if (why === "move" && trailOn.value && !reduced.value && before !== HIT_NONE) {
       const mark = trailMark(cur.component.geometry, cur.frame, before, performance.now());
@@ -913,6 +876,8 @@ function syncHover(why: HoverWhy): void {
     showHover();
     if (st.trail.length) loops.main.run();
   }
+  // the row of a list that stands for it is pointed out
+  if (hit !== before || why === "picture") underPointer(props.viewId, cur?.frame ?? null, hit);
   // the card is the pointer's: up for its row, with a new picture's numbers, and moving along
   // with a pointer it follows
   if (!p || !at || p.hit === HIT_NONE) {

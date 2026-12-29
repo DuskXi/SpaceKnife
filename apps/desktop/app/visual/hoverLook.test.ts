@@ -52,6 +52,30 @@ describe("a hovered row", () => {
     expect(polarHover(f, S, HIT_NONE, none, [])).toEqual({ under: [], over: [] });
   });
 
+  it("keeps the light and the name of a known place on its lit header", () => {
+    const f = rectScene().frame;
+    const texts: string[] = [];
+    let rows = 0;
+    const ctx = new Proxy({} as Record<string, unknown>, {
+      get: (t, k) => t[k as string] ?? (k === "measureText" ? () => ({ width: 10 }) : k === "createLinearGradient" ? () => ({ addColorStop: () => undefined }) : k === "fillText" ? (s: string) => texts.push(s) : k === "fillRect" ? () => rows++ : () => undefined),
+      set: (t, k, v) => ((t[k as string] = v), true),
+    }) as unknown as CanvasRenderingContext2D;
+    const child = [...f.parent].findIndex((p) => p === 0);
+    const drawn = (known: RectFrame["known"]) => {
+      texts.length = rows = 0;
+      treemapHover({ ...f, known, flags: f.flags.map(() => 0) }, O, child).over.find((p) => p.key === "header 0")!.paint(ctx);
+      return { rows, named: texts.includes("Git repository") };
+    };
+    expect(drawn(null)).toEqual({ rows: 0, named: false });
+    const lit = drawn(new Map([[0, { name: "Git repository", part: "whole", power: 1 }]]));
+    expect(lit.rows).toBeGreaterThan(5);
+    expect(lit.named).toBe(true);
+    // one that is a further folder of the place: the line alone, no name
+    const link = drawn(new Map([[0, { name: "Git repository", part: "link", power: 0.45 }]]));
+    expect(link.rows).toBeLessThanOrEqual(2);
+    expect(link.named).toBe(false);
+  });
+
   it("in the treemap has the line, and its folders' headers lit but those the selection lights", () => {
     const row = (key: number, parent: number, kind: number, geo: [number, number, number, number], flags = 0) => ({ key, node: key, parent, kind, depth: parent < 0 ? 1 : 2, geo, size: 1n, name: `n${key}`, flags });
     const f = encodeFrame<RectFrame>("drawlist.v1", [row(1, -1, Kind.FOLDER, [0, 0, 300, 200], Flag.ON_PATH), row(2, 0, Kind.FOLDER, [3, 22, 150, 170]), row(3, 1, Kind.FILE, [6, 40, 100, 100]), row(4, 0, Kind.FILE, [160, 22, 50, 50], Flag.SELECTED)], { width: 400, height: 300 }).frame;

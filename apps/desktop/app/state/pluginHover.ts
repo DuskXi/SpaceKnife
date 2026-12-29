@@ -9,11 +9,13 @@ import { call } from "@/state/actions";
 import { lightUp } from "@/state/marks";
 import { pluginInSight } from "@/state/plugins";
 import { activeTab, focusedViewId, get, type Hint, subscribe } from "@/state/store";
+import { partLabel } from "@/visual/inside";
 
 /** Not heard of again for so long: whatever the page was about is over. */
 const LASTS_MS = 10_000;
-/** The same coming back so often within this time is a flicker, not somebody going down a list. */
-const FLICKER = { times: 3, ms: 1000 };
+/** A block that went on or out so often within this time doesn't go out again for as long: three times
+ *  is what people who are sensitive to light can take. */
+const FLICKER = { changes: 5, ms: 1000 };
 
 /** the view that is lit now */
 let lit = "";
@@ -22,12 +24,17 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 let pointerHere = false;
 /** They did something there, by key too: till the pointer or the keyboard is with the plugin again. */
 let theirs = false;
-/** what was lit in the last moments, and since when it is held as it is */
-let lately: { what: string; at: number }[] = [];
+/** the blocks that are lit, when each went on or out in the last moments, and till when they are held
+ *  as they are; what the page said last, for the end of that */
+let on = new Set<string>();
+const changes = new Map<string, number[]>();
 let held = 0;
+let after: ReturnType<typeof setTimeout> | undefined;
 
 export function endHover(): void {
   clearTimeout(timer);
+  clearTimeout(after);
+  if (on.size) note(new Set());
   next = null;
   shown = "";
   if (lit) lightUp(lit, null);
@@ -40,7 +47,6 @@ let next: Hint | null = null;
 /** what is lit, as a text: the same again is not drawn again */
 let shown = "";
 function light(viewId: string, what: Hint, again: boolean): void {
-  if (lit !== viewId) endHover();
   lit = viewId;
   if (!again) {
     clearTimeout(timer);
@@ -80,18 +86,28 @@ function may(h: PluginHover): boolean {
   return !s.paletteOpen && !s.menu && !document.querySelector(".modal-back, .menu, .ctxmenu");
 }
 
-/** Whether to leave what is lit as it is: this comes back again and again (section 5.6: a picture
- *  that flickers can harm people). */
-function flickers(what: string): boolean {
+/** Whether to leave what is lit as it is: some block of it goes on and out again and again, whatever is
+ *  lit beside it (section 5.6: a picture that flickers can harm people). */
+function flickers(next: Set<string>): boolean {
   const now = Date.now();
   if (now < held) return true;
-  lately = lately.filter((l) => now - l.at < FLICKER.ms);
-  if (lately.at(-1)?.what === what) return false;
-  lately.push({ what, at: now });
-  if (lately.filter((l) => l.what === what).length <= FLICKER.times) return false;
-  held = now + FLICKER.ms;
-  return true;
+  const recent = (k: string) => (changes.get(k) ?? []).filter((x) => x > now - FLICKER.ms).length;
+  // (lit, it stands still; it doesn't come on for another time either)
+  if (differ(next).some((k) => recent(k) >= FLICKER.changes)) {
+    held = now + FLICKER.ms;
+    return true;
+  }
+  note(next);
+  return false;
 }
+const differ = (next: Set<string>): string[] => [...on, ...next].filter((k) => !(on.has(k) && next.has(k)));
+function note(next: Set<string>): void {
+  const now = Date.now();
+  for (const [k, at] of changes) if (at.at(-1)! < now - FLICKER.ms) changes.delete(k);
+  for (const k of differ(next)) changes.set(k, [...(changes.get(k) ?? []), now].slice(-FLICKER.changes));
+  on = next;
+}
+const blocks = (h: PluginHover): Set<string> => new Set([...h.nodes, ...h.inside.map((i) => i.key)].map(String).concat(h.special || []));
 
 /** What the program says of it in a corner of the picture. */
 function words(h: PluginHover, name: string): string {
@@ -107,17 +123,10 @@ function words(h: PluginHover, name: string): string {
   return h.inside.length ? t("{all}。条纹铺多少，就占那一块多少", { all }) : all;
 }
 
-/** Which one it is, in a block that isn't it: with how deep, when that is why it has none itself. */
-function label(i: PluginHover["inside"][number], levels: number): string | undefined {
-  if (!i.name) return undefined;
-  const it = `${i.name} · ${fmtSize(i.size)}`; // (the name gives way where there is little room)
-  return i.level > levels ? t("{it}（在第 {level} 层，现在显示 {levels} 层）", { it, level: i.level, levels }) : it;
-}
-
 /** What is lit is of a tree that has changed since: other numbers for all of it, or for some of that. */
 function outdated(viewId: string): boolean {
   const { hint, info, frame } = get().views[viewId] ?? {};
-  return !!hint && "nodes" in hint && (hint.generation !== info?.generation || hint.nodes.some((k) => frame?.rowOf(k) === -1));
+  return !!hint && (hint.generation !== info?.generation || hint.nodes.some((k) => frame?.rowOf(k) === -1));
 }
 
 /** `sk.view.hover` of a plugin's page. What is lit stays through a file change: an answer for the
@@ -125,14 +134,20 @@ function outdated(viewId: string): boolean {
  *  same is looked for again in the tree numbered anew, it isn't taken back. */
 export async function hoverForPlugin(ev: PluginAskEvent, name: string): Promise<void> {
   const h = ev.hover;
-  if (!h?.view_id) return endHover();
+  clearTimeout(after);
+  if (!h?.view_id) {
+    if (lit && flickers(new Set())) after = setTimeout(endHover, held - Date.now()); // out all the same, later
+    else endHover();
+    return;
+  }
   // of a new picture, by the program itself: only what is lit still, and for no longer than it would be
-  const ok = may(h) && (!h.again || lit === h.view_id);
+  let ok = may(h) && (!h.again || lit === h.view_id);
   if (ok && h.finding && lit === h.view_id && outdated(h.view_id)) return;
-  const inside = h.inside.map((i) => ({ node: i.key, part: i.part, label: label(i, h.levels) }));
+  const inside = h.inside.map((i) => ({ node: i.key, part: i.part, label: i.name ? partLabel(i, h.levels) : undefined }));
   const what: Hint = { generation: h.generation, nodes: h.nodes, inside, special: (h.special || undefined) as "free" | undefined, color: h.color || undefined, by: name, says: words(h, name) };
-  if (!ok) endHover();
-  else if (!lit || h.finding || !flickers(`${h.special} ${h.nodes} ${JSON.stringify(h.inside)}`)) light(h.view_id, what, h.again);
+  if (!ok || (lit && lit !== h.view_id)) endHover(); // (or it was another picture)
+  if (ok && (h.finding || !flickers(blocks(h)))) light(h.view_id, what, h.again);
+  else if (!lit) ok = false; // (it went on and out too often: not again for a moment)
   if (!h.finding) await call("plugin.answer", { view: ev.view, request: ev.request, path: null, hovered: { lit: ok } }).catch(() => undefined);
 }
 

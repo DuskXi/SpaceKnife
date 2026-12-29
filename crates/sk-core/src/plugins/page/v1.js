@@ -32,34 +32,23 @@
     }
   };
 
-  // The program takes 50 messages a second (a few more at once; what is printed counts too) and
-  // works on 8 calls at a time: what is more waits here instead of failing there.
+  // The program works on 8 calls at a time and keeps the pace itself, 50 a second: what is more waits
+  // here for an answer, and no timer, which hardly runs while nobody sees the page.
   const AT_ONCE = 8;
-  let room = 60;
   let open = 0; // calls sent, their answers not here yet
-  const soon = []; // what frees a place: never behind the calls that wait for one
-  const later = []; // calls
+  const later = [];
   const flush = () => {
-    while (room > 0) {
-      const c = soon.length ? null : open < AT_ONCE ? later.shift() : undefined;
-      if (c === undefined) return;
-      room--;
-      if (!c) channel.post(soon.shift());
-      else {
-        try {
-          c.sent = true;
-          open++;
-          channel.post(c.message);
-        } catch (e) {
-          c.failed(e instanceof RangeError ? new SkError("TOO_LARGE", e.message) : e); // or nothing JSON can say
-        }
+    while (open < AT_ONCE && later.length) {
+      const c = later.shift();
+      try {
+        c.sent = true;
+        open++;
+        channel.post(c.message);
+      } catch (e) {
+        c.failed(e instanceof RangeError ? new SkError("TOO_LARGE", e.message) : e); // or nothing JSON can say
       }
     }
   };
-  setInterval(() => {
-    room = Math.min(60, room + 3);
-    flush();
-  }, 100);
 
   let ids = 0;
   const calls = new Map();
@@ -77,7 +66,7 @@
       };
       const c = { message: { id, call: name, args }, sent: false, done: over(done), failed: over(failed), onPart };
       const stop = () => {
-        if (c.sent) soon.push({ cancel: id });
+        if (c.sent) channel.post({ cancel: id });
         else later.splice(later.indexOf(c), 1);
         c.failed(signal.reason);
       };
@@ -98,17 +87,16 @@
   });
 
   const PIECE = 170_000; // six bytes each at worst: \u0000
-  /** Sends a text in pieces that fit a message, no character cut in two; 10 MB a second, as the
-   *  window closes a page that sends more than 16. */
+  /** Sends a text in pieces that fit a message, no character cut in two, each when the program has
+   *  answered the one before: it answers at 10 MB a second, as the window closes a page that sends
+   *  more than 16. */
   const inPieces = async (text, send) => {
     for (let i = 0, end; ; i = end) {
       end = Math.min(text.length, i + PIECE);
       const last = text.charCodeAt(end - 1);
       if (end < text.length && last >= 0xd800 && last < 0xdc00) end--;
-      const piece = text.slice(i, end);
-      await send(piece);
+      await send(text.slice(i, end));
       if (end >= text.length) return;
-      await new Promise((r) => setTimeout(r, new TextEncoder().encode(JSON.stringify(piece)).length / 10_000));
     }
   };
 
@@ -214,18 +202,20 @@
 
   let news; // what the program doesn't know yet
   let pause = 0;
+  let said = "null"; // what it was told last
   /** Ten times a second at most, the last of it. */
   const tell = () => {
     pause = 0;
     if (news === undefined) return;
-    soon.push(news ? { busy: news } : { idle: 1 });
-    news = undefined;
-    flush();
+    const now = JSON.stringify(news);
+    if (now !== said) channel.post(news ? { busy: news } : { idle: 1 });
+    [news, said] = [undefined, now];
     pause = setTimeout(tell, 100);
   };
   const report = (b) => {
     news = b;
-    if (!pause) tell();
+    // (that it is over doesn't wait: a timer may take a minute)
+    if (!pause || !b) (clearTimeout(pause), tell());
   };
   const count = (n) => (Number.isFinite(n) && n >= 0 ? Math.round(n) : null);
   const busy = {
@@ -289,8 +279,7 @@
     busy,
     /** There is something to see: for a page whose manifest says `waits = true`. */
     ready: () => {
-      soon.push({ up: 1 });
-      flush();
+      channel.post({ up: 1 });
     },
   };
   for (const v of Object.values(sk)) if (typeof v === "object") Object.freeze(v);

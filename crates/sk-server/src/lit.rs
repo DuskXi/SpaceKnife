@@ -5,16 +5,19 @@
 use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
+use sk_core::composition::{self, Purpose};
 use sk_core::filter::moment::resolve;
+use sk_core::filter::{FilterResult, of_files};
 use sk_core::layout::rows::kind;
+use sk_core::view::ViewContext;
 use sk_core::view::lit::{self, Lit};
 use sk_protocol::filter::FilterSyntax;
 use sk_protocol::filter_expr::{Expr, Moment, Query};
 use sk_protocol::view::LitPart;
-use sk_store::NodeId;
+use sk_store::{Flags, NodeId, Nodes};
 
 use crate::compute;
 use crate::tools::plain_path;
@@ -22,6 +25,8 @@ use crate::views::ViewHost;
 
 /// Conditions looked up lately, for a picture as it is.
 const KEPT: usize = 32;
+/// Bytes of a filter, as in the filter box.
+const LONGEST: usize = 8192;
 /// Longer than this and somebody may want to say that it is being looked up.
 const AT_ONCE: Duration = Duration::from_millis(150);
 
@@ -39,6 +44,8 @@ pub enum Places {
 pub struct Ask {
     pub places: Option<Places>,
     pub query: Option<Query>,
+    /// what the files are for, as [`composition::groups`] sorts them
+    pub purpose: Option<Purpose>,
     pub special: Special,
 }
 
@@ -74,9 +81,24 @@ pub struct Found {
 #[derive(Clone)]
 pub struct Meaning {
     places: Option<Places>,
+    purpose: Option<Purpose>,
     expr: Expr,
     at: i64,
 }
+
+/// The files in some folders by what they are for.
+struct Sorted {
+    of: Vec<NodeId>,
+    generation: u64,
+    version: u64,
+    made: Instant,
+    /// see [`composition::purposes`]
+    purposes: Arc<Vec<u8>>,
+}
+
+/// Files change all the time where somebody works; sorting a drive takes most of a second. What
+/// came since is dark so long.
+const SORTED_FOR: Duration = Duration::from_secs(10);
 
 struct Known {
     of: Meaning,
@@ -89,27 +111,42 @@ struct Known {
 #[derive(Default)]
 pub struct Lights {
     known: Mutex<VecDeque<Known>>,
+    sorted: Mutex<Option<Sorted>>,
     /// the number of the last question of the window's
     pub newest: tokio::sync::watch::Sender<u64>,
 }
 
 impl Meaning {
     pub fn of(ask: &Ask) -> Option<Meaning> {
-        let q = ask.query.as_ref()?;
-        Some(Meaning::seen(
-            q,
-            ask.places.clone(),
-            chrono::Utc::now().timestamp(),
-        ))
+        let now = chrono::Utc::now().timestamp();
+        let mut m = match (&ask.query, ask.purpose) {
+            (Some(q), _) => Meaning::seen(q, ask.places.clone(), now),
+            (None, Some(_)) => Meaning {
+                places: ask.places.clone(),
+                purpose: None,
+                expr: Expr::All,
+                at: now,
+            },
+            (None, None) => return None,
+        };
+        m.purpose = ask.purpose;
+        Some(m)
     }
 
     fn seen(q: &Query, places: Option<Places>, at: i64) -> Meaning {
         let expr = settled(&q.expr, at);
-        Meaning { places, expr, at }
+        Meaning {
+            places,
+            purpose: None,
+            expr,
+            at,
+        }
     }
 
     pub fn same(&self, o: &Meaning) -> bool {
-        self.places == o.places && same(&self.expr, &o.expr, self.at.max(o.at))
+        self.places == o.places
+            && self.purpose == o.purpose
+            && same(&self.expr, &o.expr, self.at.max(o.at))
     }
 }
 
@@ -161,6 +198,9 @@ pub fn condition(
 ) -> Result<Option<Query>, String> {
     let mut and = and.into_iter().peekable();
     let mut query = match filter {
+        Some((text, _)) if text.len() > LONGEST => {
+            return Err(format!("the filter is longer than {LONGEST} bytes"));
+        }
         Some((text, syntax)) => {
             let r = crate::views::current_vocab().parse_as(syntax, text, None);
             let why = r.diagnostics.first();
@@ -178,6 +218,78 @@ pub fn condition(
     };
     query.expr = Expr::and([query.expr].into_iter().chain(and));
     Ok(Some(query))
+}
+
+impl Places {
+    fn ids(&self, nodes: &Nodes) -> Vec<Option<NodeId>> {
+        match self {
+            Places::Nodes(n, _) => n.iter().copied().map(Some).collect(),
+            Places::Paths(p) => {
+                let at = |p: &String| nodes.find_shown(Path::new(&plain_path(p)));
+                p.iter().map(at).collect()
+            }
+        }
+    }
+}
+
+/// The files that are for `p`, and hold for the condition as well if there is one.
+fn for_purpose(host: &ViewHost, ctx: &ViewContext, ask: &Ask, p: Purpose) -> Option<FilterResult> {
+    let nodes = ctx.store.read();
+    let of = match &ask.places {
+        Some(places) => {
+            let there = |n: &NodeId| (*n as usize) < nodes.len();
+            lit::outermost(
+                &nodes,
+                places.ids(&nodes).into_iter().flatten().filter(there),
+            )
+        }
+        None => vec![0],
+    };
+    let (generation, version) = (ctx.store.generation(), nodes.version());
+    let kept = {
+        let kept = host.lights.sorted.lock();
+        let good = |s: &&Sorted| {
+            let recent = s.version == version || s.made.elapsed() < SORTED_FOR;
+            s.of == of && s.generation == generation && recent
+        };
+        kept.as_ref().filter(good).map(|s| s.purposes.clone())
+    };
+    let purposes = match kept {
+        Some(s) => s,
+        None => {
+            let classes = ctx.basis.classes(&nodes);
+            let found = classes.found().map(|f| &**f);
+            let mut all = vec![0u8; nodes.len()];
+            for &n in &of {
+                let one = composition::purposes(&nodes, n, found).ok()?;
+                // (they lie apart: a file is in one of them)
+                all.iter_mut().zip(one).for_each(|(a, b)| *a = (*a).max(b));
+            }
+            let purposes = Arc::new(all);
+            *host.lights.sorted.lock() = Some(Sorted {
+                of,
+                generation,
+                version,
+                made: Instant::now(),
+                purposes: purposes.clone(),
+            });
+            purposes
+        }
+    };
+    let is = p as u8 + 1;
+    let gone = |i: usize| nodes.flags(i as NodeId).intersects(Flags::GONE);
+    let mut matched = vec![false; nodes.len()];
+    for (i, m) in matched.iter_mut().enumerate() {
+        *m = purposes.get(i) == Some(&is) && !gone(i);
+    }
+    if let Some(q) = &ask.query {
+        let r = ctx.evaluate(q, None);
+        matched
+            .iter_mut()
+            .zip(&r.matched)
+            .for_each(|(a, b)| *a &= b);
+    }
+    Some(of_files(&nodes, matched))
 }
 
 /// Looks for it in the picture as it is; None: there is no picture, or another tree by now. Dropped,
@@ -202,10 +314,15 @@ pub async fn find(host: Arc<ViewHost>, ask: Ask, slow: impl FnOnce(u64)) -> Opti
     }
 
     // the condition over the whole scan, as the filter box does it, and not while the view is held
-    let r = match ask.query.clone().filter(|_| known.is_none()) {
-        Some(q) => {
-            let of = ctx.clone();
-            let mut all = std::pin::pin!(compute::stoppable(move || of.evaluate(&q, None)));
+    let asks = known.is_none() && (ask.query.is_some() || ask.purpose.is_some());
+    let r = match asks {
+        true => {
+            let (of, h, ask) = (ctx.clone(), host.clone(), ask.clone());
+            let look = move || match ask.purpose {
+                Some(p) => for_purpose(&h, &of, &ask, p),
+                None => Some(of.evaluate(ask.query.as_ref()?, None)),
+            };
+            let mut all = std::pin::pin!(compute::stoppable(look));
             let r = tokio::select! {
                 r = &mut all => r,
                 () = tokio::time::sleep(AT_ONCE) => {
@@ -213,9 +330,9 @@ pub async fn find(host: Arc<ViewHost>, ask: Ask, slow: impl FnOnce(u64)) -> Opti
                     all.await
                 }
             };
-            Some(r.ok()?)
+            Some(r.ok()??)
         }
-        None => None,
+        false => None,
     };
 
     let find = move || {
@@ -223,13 +340,7 @@ pub async fn find(host: Arc<ViewHost>, ask: Ask, slow: impl FnOnce(u64)) -> Opti
         // (drawn again meanwhile: fine, while the numbers mean what they did)
         let frame = v.last.as_ref().filter(|f| f.generation == generation)?;
         let nodes = ctx.store.read();
-        let ids: Option<Vec<Option<NodeId>>> = ask.places.map(|p| match p {
-            Places::Nodes(n, _) => n.into_iter().map(Some).collect(),
-            Places::Paths(p) => {
-                let at = |p: &String| nodes.find_shown(Path::new(&plain_path(p)));
-                p.iter().map(at).collect()
-            }
-        });
+        let ids = ask.places.as_ref().map(|p| p.ids(&nodes));
         let kind_of = match ask.special {
             Special::Free => Some(kind::FREE),
             Special::Unknown => Some(kind::UNKNOWN),

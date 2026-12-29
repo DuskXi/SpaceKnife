@@ -2,7 +2,9 @@
 //! Each module is owned by one porting task; add only your own `pub mod` lines.
 pub mod aside;
 pub mod classes;
+pub mod classtree;
 pub mod cloud;
+pub mod composition;
 pub mod diff;
 pub mod disks;
 pub mod events;
@@ -11,8 +13,10 @@ pub mod filter;
 pub mod fmt;
 pub mod helper;
 pub mod i18n;
+pub mod identify;
 pub mod insights;
 pub mod io;
+pub mod known;
 pub mod layout;
 pub mod log;
 pub mod media;

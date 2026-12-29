@@ -17,6 +17,9 @@ import { HIT_NONE, HIT_ROOT, type HoverInfo, type RectFrame, type VisualFrame } 
 const calls = vi.hoisted(() => ({ viewCall: vi.fn(async () => undefined), setViewSettings: vi.fn(async () => undefined), call: vi.fn(async (_m: string, _p: { path: string }): Promise<unknown> => ({ node: null })) }));
 vi.mock("@/state/actions", () => calls);
 
+const under = vi.hoisted(() => ({ underPointer: vi.fn() }));
+vi.mock("@/state/under", () => under);
+
 const gl = vi.hoisted(() => ({
   acquireGl: vi.fn(() => ({ gl: { getExtension: () => null }, lost: false, begin: vi.fn(), shared: (_k: string, make: () => unknown) => make(), restored: vi.fn(), release: vi.fn() })),
 }));
@@ -26,12 +29,9 @@ vi.mock("@/visual/overlays", () => ({
   breathingRows: () => [],
   trashMarks: () => [],
   flashOf: () => null,
-  classMarks: () => null,
-  classFade: () => 0,
   trashMoves: () => false,
   trailMark: () => null,
   drawBreath: vi.fn(),
-  drawClassMark: vi.fn(),
   drawFlash: () => false,
   drawTrail: () => [],
   drawTrash: vi.fn(),
@@ -83,7 +83,7 @@ function fakeFrame(): VisualFrame {
 }
 
 function putView(frame: VisualFrame, patch: Partial<ViewData> = {}): void {
-  const view = { state: { scan_id: "s1", color_mode: "class", visual: "treemap", zoom_key: null }, info: null, frame, filter: null, parse: null, filterText: "", hoverKey: null, ...patch } as unknown as ViewData;
+  const view = { state: { scan_id: "s1", color_mode: "class", visual: "treemap", zoom_key: null }, info: null, frame, filter: null, parse: null, filterText: "", ...patch } as unknown as ViewData;
   set({ views: { ...get().views, [VIEW]: view } });
 }
 
@@ -183,18 +183,18 @@ describe("Host", () => {
     host.unmount();
   });
 
-  it("highlights the row the result list hovers", async () => {
+  it("tells the lists what the pointer is on, and lets go of it with the picture", async () => {
     const frame = fakeFrame();
     putView(frame);
     const host = mount(Host, { props: { viewId: VIEW } });
-    instance.hover.mockClear();
-    putView(frame, { hoverKey: 7 });
-    await nextTick();
-    expect(instance.hover).toHaveBeenLastCalledWith(0);
-    putView(frame, { hoverKey: 99 });
-    await nextTick();
-    expect(instance.hover).toHaveBeenLastCalledWith(HIT_ROOT);
+    await host.find(".treemap").trigger("mousemove", at(20, 50));
+    expect(under.underPointer).toHaveBeenLastCalledWith(VIEW, frame, 0);
+    await host.find(".treemap").trigger("mousemove", at(80, 50));
+    expect(under.underPointer).toHaveBeenLastCalledWith(VIEW, frame, HIT_NONE);
+    await host.setProps({ viewId: "view-2" });
+    expect(under.underPointer).toHaveBeenCalledWith(VIEW, null, HIT_NONE);
     host.unmount();
+    expect(under.underPointer).toHaveBeenLastCalledWith("view-2", null, HIT_NONE);
   });
 
   it("keeps the block under a still pointer lit, with its card, through new pictures", async () => {

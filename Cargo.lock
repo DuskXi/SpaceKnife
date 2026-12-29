@@ -4173,6 +4173,7 @@ dependencies = [
  "serde_json",
  "sha1-checked",
  "sha2 0.10.9",
+ "sk-identify",
  "sk-native",
  "sk-protocol",
  "sk-store",
@@ -4187,6 +4188,10 @@ dependencies = [
  "zbus",
  "zeroize",
 ]
+
+[[package]]
+name = "sk-identify"
+version = "0.3.7"
 
 [[package]]
 name = "sk-native"

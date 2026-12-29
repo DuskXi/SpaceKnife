@@ -20,11 +20,13 @@ use sk_protocol::compare::{CompareDirection, DSTAT_CHANGED, DSTAT_MOSTLY_MOVED, 
 use sk_protocol::filter::{FilterDiagnostic, FilterSyntax, TagColor};
 use sk_protocol::filter_expr::Query;
 use sk_protocol::filter_syntax::CompiledVocab;
+use sk_protocol::known::KnownPlace;
 use sk_protocol::view::{ColorModeName, DRAWLIST_LAYOUT, FilterModeName, ResultsSortName};
 use sk_store::{Flags, NodeId, Nodes, Store};
 
 use super::branch::BranchHues;
 use super::compare::CompareSource;
+use super::kinds::{KindCache, KindColumns};
 use super::places::PlaceCache;
 use super::tags::{TagStore, tag_index};
 use super::trash::{TrashCache, WithoutBins};
@@ -120,6 +122,8 @@ pub struct ViewContext {
     pub tags: Arc<Mutex<TagStore>>,
     pub trash: Arc<TrashCache>,
     pub places: Arc<PlaceCache>,
+    /// what takes the most of a folder
+    pub kinds: KindCache,
     /// the filter parser's vocabulary (the server replaces it when classes or language change)
     pub vocab: RwLock<Arc<CompiledVocab>>,
 }
@@ -150,7 +154,9 @@ impl ViewContext {
         tags: TagStore,
         basis: Arc<Basis>,
     ) -> Arc<ViewContext> {
-        let vocab = CompiledVocab::new(platform_vocab(basis.class_map().classes(), "zh"));
+        let map = basis.class_map();
+        let tree = crate::classtree::of(&map.full_table());
+        let vocab = CompiledVocab::new(platform_vocab(map.classes(), "zh", &tree));
         Arc::new(ViewContext {
             store,
             roots: RwLock::new(roots),
@@ -159,6 +165,7 @@ impl ViewContext {
             tags: Arc::new(Mutex::new(tags)),
             trash: Arc::new(TrashCache::new()),
             places: Arc::new(PlaceCache::new()),
+            kinds: KindCache::default(),
             vocab: RwLock::new(Arc::new(vocab)),
         })
     }
@@ -261,6 +268,8 @@ pub struct RootRow {
     pub branch: u8,
     pub delta: Option<i64>,
     pub dstat: Option<u8>,
+    pub place: u16,
+    pub place_part: u8,
 }
 
 /// The filter of a view.
@@ -295,6 +304,14 @@ pub struct Frame {
     pub tone: Vec<u8>,
     /// top-level branch colour slot per row (0 neutral, 1–8)
     pub branch: Vec<u8>,
+    /// the class that takes the most of a row, per level
+    pub kinds: KindColumns,
+    /// the tree the numbers in `kinds` are of
+    pub class_tree: u64,
+    /// known places: 1 + the place in `known` a row is a folder of, 0 none; and which folder of it
+    pub place: Vec<u16>,
+    pub place_part: Vec<u8>,
+    pub known: Vec<KnownPlace>,
     pub root: RootRow,
     pub selected_row: Option<usize>,
     /// (key, label) from the home root to the zoom root
@@ -406,6 +423,8 @@ pub struct View {
     pub scanning: bool,
     /// node -> allocation change, shown with the next frame
     flashes: Mutex<HashMap<NodeId, i64>>,
+    /// what takes the most of a folder, of what the filter leaves in the picture
+    matched_kinds: KindCache,
     serial: u64,
     scratch: Vec<bool>,
 }
@@ -442,6 +461,7 @@ impl View {
             hide_folders: s.hide_folders,
             hidden_paths: s.hidden_folders,
             hidden_found: Mutex::new(None),
+            matched_kinds: KindCache::default(),
             font_scale: s.font_scale,
             aspect: s.aspect,
             filter_mode: s.filter_mode,
@@ -1017,6 +1037,7 @@ impl View {
         );
         frame.draw.visual = vis.id.clone();
         self.annotate(&nodes, &mut frame, res.as_deref(), sizes);
+        self.classify(&nodes, &mut frame, res.as_deref().filter(|_| hide));
         if self.scanning {
             let (rows, root) = self.scanning_rows(&nodes, &frame.draw);
             for r in rows {
@@ -1291,6 +1312,42 @@ impl View {
         frame.dstat = dstat;
     }
 
+    /// The class of every row on each level, and the known places drawn. `res`: only what it
+    /// matches is in the picture.
+    fn classify(&self, nodes: &Nodes, frame: &mut Frame, res: Option<&FilterResult>) {
+        let classes = self.ctx.basis.classes(nodes);
+        let cache = if res.is_some() {
+            &self.matched_kinds
+        } else {
+            &self.ctx.kinds
+        };
+        cache.columns(nodes, &classes, &frame.draw, res, &mut frame.kinds);
+        frame.class_tree = classes.kinds.tree.version;
+        let n = frame.draw.len();
+        frame.place.clear();
+        frame.place_part.clear();
+        frame.known.clear();
+        let Some(found) = classes.found() else {
+            frame.place.resize(n, 0);
+            frame.place_part.resize(n, 0);
+            return;
+        };
+        let draw = &frame.draw;
+        let folder = |i: usize| {
+            let is = matches!(draw.kind[i], kind::FOLDER | kind::COLLAPSED | kind::PENDING)
+                && draw.node[i] >= 0;
+            is.then_some(draw.node[i] as NodeId)
+        };
+        let whole = self.zoom.members.is_none() && self.zoom.node > 0;
+        let root = whole.then_some(self.zoom.node);
+        let rows = std::iter::once(root).chain((0..n).map(folder));
+        let (cells, known) = found.picture(nodes, rows);
+        (frame.root.place, frame.root.place_part) = cells[0];
+        frame.place.extend(cells[1..].iter().map(|c| c.0));
+        frame.place_part.extend(cells[1..].iter().map(|c| c.1));
+        frame.known = known;
+    }
+
     fn root_row(
         &self,
         nodes: &Nodes,
@@ -1390,6 +1447,8 @@ impl View {
             branch: 0,
             delta,
             dstat,
+            place: 0,
+            place_part: 0,
         }
     }
 

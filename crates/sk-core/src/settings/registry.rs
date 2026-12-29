@@ -403,5 +403,22 @@ pub(crate) fn registry() -> Vec<Spec> {
         Spec::new("plugins.show_looking", C::Plugins, "插件", "标出插件正在看的文件夹", "AI 助手这类插件查一个文件夹时，在图上描出那一块，查完就灭；状态栏也写着在看哪里", Switch, b(true))
             .depends("plugins.enabled")
             .syn(&["plugin", "ai", "focus", "looking", "highlight", "高亮", "焦点", "助手"]),
+        // ------------------------------------------------------------ 文件类别 · 项目
+        Spec::new("classes.projects", C::Classes, "项目文件夹", "项目文件夹里的文件算什么", "项目是带着 .git、Cargo.toml、package.json 这类标志的文件夹。影响颜色、类别统计和 :class: 过滤", Segmented, s("files_and_output"))
+            .opts(&[
+                ("files_and_output", "文件本身，产物算代码"),
+                ("files", "文件本身"),
+                ("all", "都算代码"),
+            ])
+            .note("产物：编译出来的、下载的依赖包、版本库和开发缓存。没有类别的文件总是跟着项目算代码")
+            .syn(&["project", "code", "class", "dataset", "weights", "node_modules", "项目", "代码", "数据集", "权重", "类别"]),
+        // ------------------------------------------------------------ 外观 · 类别粗细、认得的地方、指着就亮
+        Spec::new("appearance.point_lights", C::Appearance, "树图视觉", "在图上亮出指着的那一行", "鼠标或键盘停在类别、图例、最大文件、标签这样的一行上时，图上对应的块盖上条纹，其余变暗；移开就恢复。不改过滤和选中", Switch, b(true))
+            .syn(&["point", "highlight", "legend", "list", "图例", "高亮", "条纹"]),
+        Spec::new("appearance.class_level", C::Appearance, "配色样式", "类别粗细", "按「类别」配色时分到多细：粗是大类，中把每一类分成几组（源代码、编译产物、依赖包……），细到语言和格式。工具栏的滑块和 Shift+C 改的是同一项", Segmented, s("medium"))
+            .opts(&[("coarse", "粗"), ("medium", "中"), ("fine", "细")])
+            .syn(&["class", "level", "detail", "language", "format", "slider", "颜色", "滑块"]),
+        Spec::new("appearance.known_places", C::Appearance, "树图视觉", "标出认得的地方", "Steam 游戏库、Docker 数据、Git 仓库这类认得的文件夹边上有一道光，写明它是什么；路径里也括出来。只说明是什么，不表示可以删", Switch, b(true))
+            .syn(&["known", "places", "glow", "light", "steam", "docker", "git", "发光"]),
     ]
 }

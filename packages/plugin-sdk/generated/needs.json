@@ -85,6 +85,12 @@
     ],
     "any": []
   },
+  "sort_by_purpose": {
+    "all": [
+      "scan.read"
+    ],
+    "any": []
+  },
   "stage_for_deletion": {
     "all": [
       "basket.stage"

@@ -29,6 +29,7 @@ use super::moment::resolve;
 use super::names::{NameIndex, glob_of_ext};
 use super::text::Matcher;
 use crate::aside::Stop;
+use crate::layout::{Basis, Classes};
 
 /// Store flag of each attribute.
 pub fn attr_flag(a: AttrName) -> Flags {
@@ -237,6 +238,8 @@ struct Eval<'a> {
     index: Arc<NameIndex>,
     /// own tags and those of the folders above, when the tree asks for tags
     tags: Vec<u8>,
+    /// what every file is, when the tree asks for classes
+    inside: Option<Classes>,
     /// the class each folder gives the files in it, when the tree asks for classes
     folder_col: Option<Arc<Vec<u8>>>,
     /// looked at in the longer loops, and between the passes
@@ -351,10 +354,15 @@ impl<'a> Eval<'a> {
         };
         let folder_col = match &ctx.folder_classes {
             Some(fc) if expr.any(&|e| matches!(e, Expr::Class(_))) => {
-                fc.column(nodes, &ctx.classes)
+                fc.folders(nodes, &ctx.classes).map(|f| f.col)
             }
             _ => None,
         };
+        let inside = expr.any(&|e| matches!(e, Expr::Class(_))).then(|| {
+            let basis = Basis::new(ctx.classes.clone());
+            basis.set_folder_classes(ctx.folder_classes.clone());
+            basis.classes(nodes)
+        });
         Eval {
             nodes,
             ctx,
@@ -369,6 +377,7 @@ impl<'a> Eval<'a> {
                 .clone()
                 .unwrap_or_else(|| Arc::new(NameIndex::new())),
             tags,
+            inside,
             folder_col: folder_col.filter(|c| c.iter().any(|&v| v != 0)),
             stop: crate::aside::here(),
         }
@@ -501,6 +510,9 @@ impl<'a> Eval<'a> {
     /// Files whose class is `class_id`: by extension (and size, for `ts`), under the folder
     /// classes.
     fn classes(&self, class_id: &str) -> Vec<bool> {
+        if class_id.contains('/') {
+            return self.inside_classes(class_id);
+        }
         let folder = self.folder_col.as_deref().map(Vec::as_slice);
         let map = &*self.ctx.classes;
         let table = self.nodes.ext_table();
@@ -530,8 +542,18 @@ impl<'a> Eval<'a> {
             .collect();
         let size = self.nodes.sizes();
         let (kind, ext) = (self.kind, self.ext);
+        // files that are in another class than their extension
+        let inside = self.inside.as_ref();
+        let moved = |i: usize| inside.and_then(|c| c.moved(self.nodes, i as NodeId));
         let member = |i: usize, want_other: bool| -> bool {
             let e = ext[i];
+            if let Some(c) = moved(i) {
+                return if want_other {
+                    c as usize == other
+                } else {
+                    idx == Some(c as usize)
+                };
+            }
             for &(id, packet, stream_cls, plain, other_plain) in &splits {
                 if id == e {
                     let stream = looks_like_stream(size[i], packet);
@@ -565,6 +587,30 @@ impl<'a> Eval<'a> {
                     }
                 }
                 *o = hit;
+            });
+        out
+    }
+
+    /// Files of a class inside a class (`code/rust`).
+    fn inside_classes(&self, id: &str) -> Vec<bool> {
+        let mut out = vec![false; self.n];
+        let Some(classes) = &self.inside else {
+            return out;
+        };
+        let wanted = classes.kinds.tree.details_of(id);
+        if !wanted.contains(&true) {
+            return out;
+        }
+        let nodes = self.nodes;
+        out.par_iter_mut()
+            .enumerate()
+            .with_min_len(1 << 14)
+            .for_each(|(i, o)| {
+                self.stop.check_at(i);
+                if is_leaf(self.kind[i]) {
+                    let d = classes.detail_of(nodes, i as NodeId);
+                    *o = wanted.get(d as usize).copied().unwrap_or(false);
+                }
             });
         out
     }
@@ -969,6 +1015,74 @@ pub fn evaluate(nodes: &Nodes, nf: &FilterNormal, ctx: &FilterContext) -> Filter
     evaluate_query(nodes, &Query::from_normal(nf), ctx)
 }
 
+/// The number of matching files below each node (1 for a file), their allocated and their logical
+/// bytes.
+fn sums(
+    nodes: &Nodes,
+    order: &Order,
+    matched: &[bool],
+    stop: &Stop,
+) -> (Vec<u32>, Vec<i64>, Vec<i64>) {
+    let n = matched.len();
+    let mut count = vec![0u32; n];
+    let mut alloc = vec![0i64; n];
+    let mut size = vec![0i64; n];
+    let flags = nodes.flags_col();
+    let (a_col, s_col) = (nodes.allocs(), nodes.sizes());
+    let dup = Flags::HARDLINK_DUP.bits();
+    count
+        .par_iter_mut()
+        .zip(alloc.par_iter_mut())
+        .zip(size.par_iter_mut())
+        .enumerate()
+        .with_min_len(1 << 14)
+        .for_each(|(i, ((c, a), s))| {
+            if matched[i] {
+                *c = 1;
+                if flags[i].load(Relaxed) & dup == 0 {
+                    *a = a_col[i];
+                    *s = s_col[i];
+                }
+            }
+        });
+    // add every node's values into its ancestors, children first
+    stop.check();
+    let parent = nodes.parents();
+    order.up(n, |i| {
+        if count[i] == 0 {
+            return;
+        }
+        let p = parent[i];
+        if p >= 0 {
+            let p = p as usize;
+            count[p] += count[i];
+            alloc[p] += alloc[i];
+            size[p] += size[i];
+        }
+    });
+    stop.check();
+    (count, alloc, size)
+}
+
+/// What a filter would give that matches just these files (one per node).
+pub fn of_files(nodes: &Nodes, matched: Vec<bool>) -> FilterResult {
+    let t0 = Instant::now();
+    let n = matched.len();
+    let order = Order::of(nodes, n);
+    let (count, alloc, size) = sums(nodes, &order, &matched, &crate::aside::here());
+    FilterResult {
+        n,
+        matched,
+        count,
+        alloc,
+        size,
+        folder_hit: vec![false; n],
+        folders: Vec::new(),
+        whole: Vec::new(),
+        elapsed_s: t0.elapsed().as_secs_f64(),
+    }
+}
+
 /// Evaluate a filter over `nodes`; an empty one matches every file.
 pub fn evaluate_query(nodes: &Nodes, query: &Query, ctx: &FilterContext) -> FilterResult {
     let t0 = Instant::now();
@@ -993,43 +1107,9 @@ pub fn evaluate_query(nodes: &Nodes, query: &Query, ctx: &FilterContext) -> Filt
     drop(cond);
     ev.stop.check();
     let n = ev.n;
-    let mut count = vec![0u32; n];
-    let mut alloc = vec![0i64; n];
-    let mut size = vec![0i64; n];
+    let (count, alloc, size) = sums(nodes, &ev.order, &matched, &ev.stop);
     let flags = nodes.flags_col();
-    let (a_col, s_col) = (nodes.allocs(), nodes.sizes());
-    let dup = Flags::HARDLINK_DUP.bits();
-    count
-        .par_iter_mut()
-        .zip(alloc.par_iter_mut())
-        .zip(size.par_iter_mut())
-        .enumerate()
-        .with_min_len(1 << 14)
-        .for_each(|(i, ((c, a), s))| {
-            if matched[i] {
-                *c = 1;
-                if flags[i].load(Relaxed) & dup == 0 {
-                    *a = a_col[i];
-                    *s = s_col[i];
-                }
-            }
-        });
-    // add every node's values into its ancestors, children first
-    ev.stop.check();
     let parent = ev.parent;
-    ev.order.up(n, |i| {
-        if count[i] == 0 {
-            return;
-        }
-        let p = parent[i];
-        if p >= 0 {
-            let p = p as usize;
-            count[p] += count[i];
-            alloc[p] += alloc[i];
-            size[p] += size[i];
-        }
-    });
-    ev.stop.check();
     let Hits { maybe, sure } = hits;
     let mut folder_hit = maybe.unwrap_or_else(|| vec![false; n]);
     let (mut folders, mut whole) = (Vec::new(), Vec::new());

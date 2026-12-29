@@ -8,8 +8,11 @@ import { badgeRoom, type ChangeBadge, changeText, diffColor, isMoved, moveColor,
 import { FONT_MONO, FONT_UI } from "@/lib/fonts";
 import { t } from "@/lib/i18n";
 import type { PlaceTone } from "@/lib/places";
+import { hexOfRgb, tintOf } from "@/lib/classShades";
 import { palette } from "@/lib/theme";
 import { branchFill } from "@/visual/colors";
+import { type AlsoText, alsoText, DEPTH, type GlowBox, glowOf, type KnownRow, LINE, LINE_ALPHA, REACH, SHED, shedRoom, strength } from "@/visual/known";
+import { foldedClass } from "@/visual/kinds";
 import { ICON_ROOM, ICON_SIZE, type LabelIcon, placeColor, rowPlace } from "@/visual/places";
 
 import { Flag, Kind, Label, type DrawFrame } from "./frame";
@@ -18,7 +21,8 @@ export type ColorMode = "class" | "flat" | "time" | "branch";
 
 /** Floats per instance; see the vertex shader in gl.ts for the meaning of each slot. */
 export const STRIDE = 24;
-export const Pattern = { NONE: 0, STRIPES_135: 1, STRIPES_45: 2, DOTS: 3, SHADOW: 4 } as const;
+/** GLOW: the light on a known place (visual/known.ts). */
+export const Pattern = { NONE: 0, STRIPES_135: 1, STRIPES_45: 2, DOTS: 3, SHADOW: 4, GLOW: 5 } as const;
 
 
 export type RGBA = [number, number, number, number];
@@ -71,6 +75,8 @@ export interface TextItem {
   icon?: { icon: LabelIcon; size: number; color: string; dx: number; dy: number };
   /** a header: the size goes right after the name */
   sub?: { text: string; font: string; color: string };
+  /** after these, where there is room for all of it: what a known place is */
+  also?: AlsoText;
   alpha: number;
   /** the row it is on (HIT_ROOT: the zoom root's) */
   row?: number;
@@ -161,6 +167,9 @@ class Builder {
       topOnly?: boolean;
       dashed?: boolean;
       alpha?: number;
+      /** Pattern.GLOW: where its line is, px from the top, and whether the place is new here */
+      line?: number;
+      fresh?: boolean;
     } = {},
   ): void {
     if (this.n * STRIDE >= this.data.length) {
@@ -182,9 +191,9 @@ class Builder {
     d[o + 18] = opts.borderWidth ?? 0;
     d[o + 19] = opts.pattern ?? Pattern.NONE;
     d[o + 20] = opts.patternSize ?? 0;
-    d[o + 21] = opts.dashed ? 1 : 0;
+    d[o + 21] = opts.line ?? (opts.dashed ? 1 : 0);
     d[o + 22] = opts.alpha ?? 1;
-    d[o + 23] = 0;
+    d[o + 23] = opts.fresh ? 1 : 0;
   }
 }
 
@@ -199,7 +208,7 @@ export function blockRadius(kind: number, g: { fileRadius: number; folderRadius:
 /** Fill of a block that is not an open folder. 「顶层分支」 needs the frame's branch and depth columns
  * (a frame without them is neutral). */
 export function fillOf(
-  f: Pick<DrawFrame, "kind" | "cls" | "tone" | "delta"> & Partial<Pick<DrawFrame, "branch" | "depth" | "dstat" | "size">>,
+  f: Pick<DrawFrame, "kind" | "cls" | "tone" | "delta"> & Partial<Pick<DrawFrame, "branch" | "depth" | "dstat" | "size" | "shades" | "kinds">>,
   i: number,
   mode: ColorMode,
   classIds: string[],
@@ -215,15 +224,26 @@ export function fillOf(
   }
   // files, collapsed folders and aggregates take their branch's hue at their depth's tier
   if (mode === "branch") return branchFill(f.branch?.[i] ?? 0, f.depth?.[i] ?? 1);
-  if (kind === Kind.COLLAPSED || kind === Kind.MORE) return rgba(T.collapsed);
+  const shaded = mode === "class" ? f.shades?.fill(i, rgba(T.collapsed)) : null;
+  if (shaded) return shaded;
+  if (kind === Kind.COLLAPSED || kind === Kind.MORE) return (mode === "class" && foldedTint(f, i, rgba(T.collapsed), classIds, classColors)) || rgba(T.collapsed);
   if (mode === "flat") return rgba(T.flat.file);
   if (mode === "time" && (kind === Kind.FILE || kind === Kind.SMALL)) {
     return rgba((T.time as Record<string, string>)[String(f.tone[i])] ?? T.time[4]);
   }
-  const custom = classColors?.[f.cls[i]!];
-  if (custom) return rgba(custom);
-  const cls = classIds[f.cls[i]!] ?? "other";
-  return rgba((T.class as Record<string, string>)[cls] ?? T.class.other);
+  return rgba(classHex(f.cls[i]!, classIds, classColors));
+}
+
+const classHex = (cls: number, ids: string[], own?: string[]): string => {
+  const T = palette().treemap.class as Record<string, string>;
+  return own?.[cls] || (T[ids[cls] ?? "other"] ?? T.other!);
+};
+
+/** 「粗」: a folded folder nearly all of one class, over the grey it would have; null: of none, or the
+ * finer levels have its colour (`shades`). */
+export function foldedTint(f: Pick<DrawFrame, "kind"> & Partial<Pick<DrawFrame, "shades" | "kinds">>, i: number, ground: RGBA, classIds: string[], classColors?: string[]): RGBA | null {
+  const cls = f.shades ? -1 : foldedClass(f, i);
+  return cls < 0 ? null : rgba(tintOf(hexOfRgb(ground), classHex(cls, classIds, classColors)));
 }
 
 /** The stripes over what moved in a comparison (UI-W6-44): dark ones where the label is light, light
@@ -287,8 +307,30 @@ export function headerLabel(f: DrawFrame, i: number, o: PaintOptions, lit: boole
     alpha,
     row: i,
   };
+  const at = knownAt(f, i, o);
+  if (at?.part === "whole") title.also = alsoText(at.name, `500 ${10.5 * fsc * dpr}px ${FONT_UI}`, rgba(lit ? T.halo.bg : lvl.headerBg), title.color);
   if (f.tag[i] && w >= 22 * dpr) tags.push({ x: x + w - 18 * dpr, y: y + 2 * dpr, tag: f.tag[i]!, alpha, row: i });
   return { text: place ? withIcon(title, place.icon, placeColor(place.tone), fsc * dpr) : title, tags };
+}
+
+/** What a folder is, when it is one the program knows and is pointed out here (UI-VZ-36). */
+const knownAt = (f: DrawFrame, i: number, o: PaintOptions): KnownRow | undefined => (o.diff || f.flags[i]! & Flag.DIM ? undefined : f.known?.get(i));
+
+/** The light on a known open folder: along its header's lower edge. As headerLabel, for the picture
+ *  and for the header that is lit while something in the folder is hovered (visual/treemap/hover.ts). */
+export function headerLight(f: DrawFrame, i: number, o: PaintOptions, lit: boolean): GlowBox | null {
+  const at = knownAt(f, i, o);
+  if (!at) return null;
+  const T = palette().treemap;
+  const { dpr } = o;
+  const band = headerBand(f, i, o);
+  const lvl = (T.level as unknown as Record<string, Level>)[String(Math.min(f.depth[i]!, 4) - 1)]!;
+  const away = (band.h - LINE * dpr) / dpr - 9 * (o.fontScale ?? 1); // the letters' middle to the line
+  const inks = lit ? [T.halo.text, T.halo.sub] : [lvl.headerText, lvl.headerSub];
+  const texts = inks.map((ink, k) => ({ ink, x: k ? 40 : 6, away }));
+  const s = strength(at);
+  const up = shedRoom(rgba(lit ? T.halo.bg : lvl.headerBg), texts, REACH[at.part], band.h / dpr, SHED.header * s);
+  return { ...band, h: f.h[i]! - 2 * (band.y - f.y[i]!), line: band.h - (LINE / 2) * dpr, lit: LINE_ALPHA * s, up, down: SHED.below * s, deep: DEPTH.below * dpr };
 }
 
 /** The instances and labels of a frame. `reuse`: the `instances` of the previous paint, filled again
@@ -297,7 +339,7 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
   const P = palette();
   const T = P.treemap;
   const dpr = o.dpr;
-  const b = new Builder(f.count * 2 + 8, reuse);
+  const b = new Builder(f.count * 2 + 8 + (f.known?.size ?? 0), reuse);
   const texts: TextItem[] = [];
   const tags: TagItem[] = [];
   const bw = Math.max(1, Math.round(dpr));
@@ -325,6 +367,7 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
     if (sel >= 0) light(sel);
   }
   let selected = -1;
+  const lights: [GlowBox, KnownRow][] = [];
 
   for (let i = 0; i < f.count; i++) {
     const kind = f.kind[i]!;
@@ -359,6 +402,8 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
       const head = headerLabel(f, i, o, lit);
       texts.push(head.text);
       tags.push(...head.tags);
+      const glow = headerLight(f, i, o, lit);
+      if (glow) lights.push([glow, f.known!.get(i)!]);
       continue;
     }
 
@@ -435,6 +480,14 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
     // the same thresholds with their own text
     const cw = w / dpr;
     const ch = h / dpr;
+    // a folded known place: the light falls into it from its upper edge
+    const at = kind === Kind.COLLAPSED ? knownAt(f, i, o) : undefined;
+    const also = at?.part === "whole" ? alsoText(at.name, `500 ${10.5 * fsc * dpr}px ${FONT_UI}`, fill, text) : undefined;
+    if (at?.part === "whole") {
+      const s = strength(at);
+      const down = shedRoom(fill, [{ ink: text, x: 6, away: 10 }, { ink: sub, x: 6, away: 24 }], REACH.whole, DEPTH.folded, SHED.folded * s);
+      lights.push([{ x, y, w, h, line: (LINE / 2) * dpr, lit: LINE_ALPHA * s, up: 0, down, deep: DEPTH.folded * dpr, radius: T.geometry.folderRadius * dpr }, at]);
+    }
     const show = lbl & Label.NAME || (kind >= Kind.SMALL && cw >= 30 && ch >= 15);
     if (show) {
       const big = (lbl & Label.BIG) !== 0;
@@ -455,6 +508,10 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
       };
       texts.push(place ? withIcon(title, place.icon, place.hollow ? placeColor(place.tone) : text, fsc * dpr) : title);
       const sizeLine = lbl & Label.SIZE || (kind >= Kind.SMALL && cw >= 42 && ch >= 31);
+      // what it is: a line of its own where there is room, else after the size or the name
+      const own = !!also && !short && !!sizeLine && ch >= 54;
+      if (also && (short || !sizeLine)) texts[texts.length - 1]!.also = also;
+      if (own) texts.push({ x: x + 6 * dpr, y: y1 + (big ? 31 : 28) * dpr, text: "", font: also.font, color: text, maxWidth: w - 11 * dpr, also, alpha, row: i });
       if (!short && sizeLine) {
         texts.push({
           x: x + 6 * dpr,
@@ -463,6 +520,7 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
           font: `400 ${(big ? 11.5 : 10.5) * fsc * dpr}px ${FONT_MONO}`,
           color: sub,
           maxWidth: w - 11 * dpr,
+          also: own ? undefined : also,
           alpha,
           row: i,
         });
@@ -472,6 +530,13 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
     // 「新增」 / 「已删除」 / 「搬走」 / 「搬来」 on blocks of at least 70 × 40 (UI-W6-16, W6 待定 7)
     const badge = rowBadge(f.dstat, i, f.parent[i]!);
     if (badge && cw >= 70 && ch >= 40) tags.push({ x: x + 6 * dpr, y: y + h - 21 * dpr, tag: 0, alpha, badge, row: i });
+  }
+
+  // the light on the known places, over what is in them
+  for (const [box, at] of lights) {
+    if (box.w < 14 * dpr || box.h < 10 * dpr) continue;
+    const g = glowOf(box, at, dpr);
+    b.push(box.x, box.y, box.w, g.h, g.fill, g.shape);
   }
 
   // state layers: hover inset, then the selection on top (UI-TM-28, UI-TM-30)

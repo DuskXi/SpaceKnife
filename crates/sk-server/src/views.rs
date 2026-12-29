@@ -190,6 +190,7 @@ pub fn current_vocab() -> Arc<CompiledVocab> {
         &sk_core::classes::painted(map.classes()),
         sk_core::classes::version(),
         sk_core::i18n::language().as_str(),
+        &sk_core::classtree::of(&map.full_table()),
     )
 }
 

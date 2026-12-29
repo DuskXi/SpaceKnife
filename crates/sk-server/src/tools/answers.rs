@@ -95,6 +95,41 @@ macro_rules! words {
     };
 }
 
+/// The words of a fixed list in sk-core, whatever that has.
+macro_rules! listed {
+    ($(#[doc = $doc:literal] $name:ident: $list:ty,)*) => {
+        $(#[doc = $doc]
+        pub struct $name;
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                let word = String::deserialize(d)?;
+                let known = <$list>::ALL.iter().any(|w| w.as_str() == word);
+                known.then_some($name).ok_or_else(|| D::Error::custom(format!("{word:?} is not in the list")))
+            }
+        }
+        impl JsonSchema for $name {
+            fn schema_name() -> std::borrow::Cow<'static, str> {
+                stringify!($name).into()
+            }
+            fn json_schema(_: &mut SchemaGenerator) -> Schema {
+                let words: Vec<&str> = <$list>::ALL.iter().map(|w| w.as_str()).collect();
+                schemars::json_schema!({ "type": "string", "enum": words, "description": $doc.trim() })
+            }
+        })*
+    };
+}
+
+listed! {
+    /// What a file is, by its name, extension and size
+    Material: sk_core::composition::Material,
+    /// What a folder looks like
+    FolderKind: sk_core::composition::Kind,
+    /// What a folder was seen to be by
+    SeenBy: sk_core::composition::Why,
+    /// What space is used for
+    Purpose: sk_core::composition::Purpose,
+}
+
 words! {
     FileOrFolder { File Folder }
     /// How something can be cleaned up
@@ -109,6 +144,10 @@ words! {
     WhyDark { NotHere NotNow }
     Rest { Rest }
     Class { Class }
+    Sure { Medium High }
+    /// `rule`: SpaceKnife knows it; `place`: programs or the system keep their things there;
+    /// `contents`: what is in it; `files`: loose files, by their extensions
+    PutBy { Rule Place Contents Files }
 }
 
 /// One thing the user pointed to; `kind` tells which it is.
@@ -224,7 +263,33 @@ answer! {
         flags: Vec<String>,
         /// Its file class; only in `largest_files`
         class: Nullable<String>,
+        /// Of a folder, one of the first 60 in a list
+        contents: LooksLike,
     }
+    /// What a folder looks like, by the names, extensions and sizes of what is in it. Names can say
+    /// what they like: no reason to delete anything.
+    LooksLike { looks_like: FolderKind, } + {
+        sure: Sure,
+        /// So many of them, side by side
+        how_many: i64,
+        also_like: FolderKind,
+        /// Of the three kinds of files that take the most, by their names (`Material`)
+        percent: BTreeMap<String, f64>,
+    }
+    /// The same of one folder, with all that is known.
+    Contents {
+        looks_like: FolderKind,
+        seen_by: Vec<Sign>,
+        made_of: Vec<PartOf>,
+        /// In a sentence, in the user's language
+        text: String,
+    } + {
+        sure: Sure,
+        how_many: i64,
+        also_like: FolderKind,
+    }
+    Sign { sign: SeenBy, value: i64, } + { of: Material, }
+    PartOf { kind: Material, percent: f64, files: i64, size_on_disk: i64, }
     Children {
         /// How many there are; the rest comes with `offset`
         total: i64,
@@ -235,6 +300,17 @@ answer! {
         roots: i64,
     }
     ClassTotal { class: Nullable<String>, size_on_disk: i64, size_on_disk_text: String, files: i64, }
+    /// Finer than a class: a language, a format.
+    KindTotal { kind: String, size_on_disk: i64, size_on_disk_text: String, files: i64, }
+    /// A place that SpaceKnife knows and that the path leads through: Steam's library, a Git repository.
+    KnownPlace {
+        /// The rule's
+        id: String,
+        kind: sk_protocol::known::KnownKind,
+        /// `name_only`: anybody can call a folder that
+        sure: sk_protocol::known::PlaceSure,
+        path: String,
+    }
     DriveSpace { path: String, total: Nullable<i64>, free: Nullable<i64>, free_text: Nullable<String>, }
     FolderType { class_id: String, reason: String, folder: String, user: bool, fallback: bool, }
     NotScanned { path: String, } + { location: Whereabouts, }
@@ -273,6 +349,12 @@ answer! {
         /// Of a folder
         largest_files: Vec<Item>,
         by_class: Vec<ClassTotal>,
+        /// The 15 that take the most
+        by_kind: Vec<KindTotal>,
+        /// From the outside in
+        known_places: Vec<KnownPlace>,
+        /// Of a folder
+        contents: Contents,
         /// Of a folder that has folders in it
         largest_items: Vec<Item>,
         item_count: i64,
@@ -327,6 +409,8 @@ answer! {
         from_extension_pack: String,
         extension_pack_id: String,
         location: Whereabouts,
+        /// What lies in it. If that is something else than the folder is known for, tell the user
+        contents: LooksLike,
     }
     Candidates {
         under: String,
@@ -338,6 +422,41 @@ answer! {
         candidates: Vec<Candidate>,
         /// Why, by what a candidate is (`what`)
         about: BTreeMap<String, String>,
+    }
+
+    /// A folder's space by what it is for: every byte is in one group.
+    ByPurpose {
+        under: String,
+        size_on_disk: i64,
+        size_on_disk_text: String,
+        files: i64,
+        /// The largest first
+        groups: Vec<PurposeGroup>,
+    }
+    PurposeGroup {
+        purpose: Purpose,
+        size_on_disk: i64,
+        size_on_disk_text: String,
+        percent: f64,
+        files: i64,
+        folders: Vec<PurposeFolder>,
+    } + {
+        /// Folders that are not listed
+        more_folders: i64,
+        more_size_on_disk: i64,
+    }
+    PurposeFolder {
+        path: String,
+        size_on_disk: i64,
+        size_on_disk_text: String,
+        files: i64,
+        /// What put it there
+        by: PutBy,
+    } + {
+        looks_like: FolderKind,
+        sure: Sure,
+        /// The rest of it is in other groups
+        only_some_of_it: bool,
     }
 
     Same { files: i64, size: i64, size_text: String, }
@@ -658,6 +777,7 @@ const TYPED: &[Typed] = &[
     typed::<super::FindArgs, Found>("find"),
     typed::<super::survey::SurveyArgs, Surveyed>("survey"),
     typed::<super::CleanupArgs, Candidates>("cleanup_candidates"),
+    typed::<super::PurposeArgs, ByPurpose>("sort_by_purpose"),
     typed::<super::NoArgs, Snapshots>("list_snapshots"),
     typed::<super::SnapshotArgs, Scan>("open_snapshot"),
     typed::<super::ScanIdArgs, Closed>("close_scan"),

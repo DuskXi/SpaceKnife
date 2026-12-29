@@ -54,6 +54,7 @@ SpaceKnife 的大部分操作都能只用键盘完成。这一页按场景列出
 | 按键 | 作用 |
 | --- | --- |
 | <kbd>C</kbd> | 切换配色：文件类别 → 扁平 → 修改时间 → 顶层分支 → 文件类别。在快照对比里改为切换显示「全部 → 增长 → 减少」 |
+| <kbd>Shift</kbd>+<kbd>C</kbd> | 类别粗细：粗 → 中 → 细 → 粗。用的是别的配色时，先换成「类别」 |
 | <kbd>V</kbd> | 下一种可视化：树图、火焰图、火焰-极坐标图。快照对比里只在支持对比的可视化之间切换 |
 | <kbd>Shift</kbd>+<kbd>V</kbd> | 上一种可视化 |
 | <kbd>F</kbd> | 显示或隐藏可用空间块（快照对比里不起作用） |
@@ -258,6 +259,7 @@ SpaceKnife 的大部分操作都能只用键盘完成。这一页按场景列出
 | 根 | <kbd>Ctrl</kbd>+<kbd>Home</kbd> | `home` · `root` | — |
 | 提高细节层级 | <kbd>Ctrl</kbd>+<kbd>=</kbd> | `more detail` · `deeper` | — |
 | 降低细节层级 | <kbd>Ctrl</kbd>+<kbd>-</kbd> | `less detail` | — |
+| 切换类别粗细 | <kbd>Shift</kbd>+<kbd>C</kbd> | `class level` · `class detail` · `language` · `format` | — |
 | 切换可视化 | <kbd>V</kbd> | `visualization` · `chart` · `treemap` · `flame` · `icicle` · `flame_polar` · `radial` · `rings` | — |
 | 聚焦过滤 | <kbd>/</kbd> · <kbd>Ctrl</kbd>+<kbd>F</kbd> | `filter` · `find` | — |
 | 切换过滤语法 | — | `filter syntax` · `search syntax` · `everything` · `spacesniffer` | — |

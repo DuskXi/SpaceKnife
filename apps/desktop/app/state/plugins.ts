@@ -10,6 +10,7 @@ import type { PluginAdvisory, PluginAskEvent, PluginBusy, PluginInfo, PluginScan
 import { activate, call, dropPluginScan, dropTab, openPluginScan, openSettingsTab, viewCall } from "@/state/actions";
 import { hoverForPlugin, noteForHover } from "@/state/pluginHover";
 import { holdOff, noteUser, showForPlugin, turnToPlugin } from "@/state/pluginShow";
+import { noteForWarm, warmWhenQuiet } from "@/state/pluginWarm";
 import { activeTab, type AppState, focusedViewId, get, newTabId, set, subscribe, type Tab, toast } from "@/state/store";
 
 export type Where = PluginInfo["opens"][number];
@@ -33,6 +34,10 @@ export interface OpenPlugin {
   developing?: boolean;
   /** what the page says it is at */
   busy?: PluginBusy | null;
+  /** since when it is */
+  busySince?: number;
+  /** a line at the foot of the panel is kept for that, so that the page never moves for it */
+  foot?: boolean;
   /** where its page can be, and is */
   opens: Where[];
   at: Where;
@@ -88,6 +93,7 @@ interface Kept {
   at?: Where;
   width?: number;
   height?: number;
+  foot?: boolean;
 }
 const WHERE_KEY = "sk.pluginAt";
 function allKept(): Record<string, Kept> {
@@ -192,7 +198,7 @@ export function openPlugin(p: Known): void {
   besideAt = null;
   if (now?.at === "tab" && (at !== "tab" || now.id !== p.id)) dropPluginTab();
   // the shell closes the one that is open when it makes the next
-  set({ plugin: { id: p.id, name: p.name, icon: p.icon, source: p.source.kind, opens: p.opens, at, width, height, view: "", phase: "opening", message: "", hidden: false, advisories: p.advisories, loading: true, waits: !!p.waits, developing: !!p.following, busy: null } });
+  set({ plugin: { id: p.id, name: p.name, icon: p.icon, source: p.source.kind, opens: p.opens, at, width, height, view: "", phase: "opening", message: "", hidden: false, advisories: p.advisories, loading: true, waits: !!p.waits, developing: !!p.following, busy: null, foot: !!last.foot } });
   if (at === "tab") showInTab(p.name);
 }
 
@@ -258,6 +264,14 @@ export function closePlugin(hung = false): void {
 
 export const reopenPlugin = (): void => patch({ view: "", phase: "opening", message: "", save: null, question: null, declined: false, loading: true, busy: null });
 
+/** It says what it is at: from now on, and the next times it is opened, there is a place for that. */
+export function keepFoot(): void {
+  const p = get().plugin;
+  if (!p || p.foot) return;
+  patch({ foot: true });
+  keep(p.id, { foot: true });
+}
+
 /** The page as it is, though it hasn't said that it is ready. */
 export const showAnyway = (): void => patch({ loading: false });
 /** The user wants it to stop what it says it is at. */
@@ -294,7 +308,11 @@ export function onPluginView(ev: PluginViewEvent): void {
   if (ev.news === "show") return void openPluginById(ev.plugin).catch(() => undefined);
   const p = get().plugin;
   if (!p || p.id !== ev.plugin || (p.view && p.view !== ev.view)) return;
-  if (ev.news === "busy") return patch({ busy: ev.busy ?? null });
+  if (ev.news === "busy") {
+    patch({ busy: ev.busy ?? null, busySince: ev.busy ? ((p.busy && p.busySince) ?? Date.now()) : undefined });
+    if (ev.busy?.bar && p.loading) keepFoot(); // before the page is there to be moved
+    return;
+  }
   if (ev.news === "looks") return set({ looking: ev.looks.length ? { view: ev.view, name: p.name, places: ev.looks } : null });
   if (ev.news === "drawn" || ev.news === "up") {
     if (ev.news === "up" || !p.waits) patch({ loading: false });
@@ -398,6 +416,7 @@ export async function loadPluginCommands(): Promise<void> {
       quotes: p.quotes && p.permissions.some((x) => x.name === "scan.read" && x.allowed),
     })),
   });
+  if (on.length) warmWhenQuiet();
 }
 
 /** The user has read what the panel says of its plugin; or they rather switch it off. */
@@ -439,6 +458,7 @@ onThemeChange(() => void tellWhere());
  *  something. A scan that a plugin opened is theirs from the first thing they do in its tab: that
  *  it is on the screen is not enough, the plugin may have put it there. */
 export function userActs(e: Event): void {
+  noteForWarm();
   noteForHover(e);
   if (noteUser(e)) {
     e.preventDefault();

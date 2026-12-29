@@ -16,6 +16,7 @@ use sk_protocol::filter::FilterClassInfo;
 use sk_store::Nodes;
 
 use crate::classes::ClassTable;
+pub use crate::pathclass::Folders;
 
 /// Extensions a recording and a source file share, told apart by size alone:
 /// extension -> (class of a recording, packet size).
@@ -115,6 +116,14 @@ impl ClassMap {
     /// The class table this map was made from, if any.
     pub fn table(&self) -> Option<&Arc<ClassTable>> {
         self.table.as_ref()
+    }
+
+    /// The class table, made from the classes when the map was not made from one.
+    pub fn full_table(&self) -> Arc<ClassTable> {
+        self.table
+            .clone()
+            .or_else(|| ClassTable::new(self.classes.clone()).ok().map(Arc::new))
+            .unwrap_or_else(crate::classes::active)
     }
 
     /// The built-in table (shared).
@@ -244,23 +253,25 @@ impl ClassMap {
     }
 }
 
-/// The folder-class column of a store (Python `pathclass.column`): one byte per node, values as
-/// described at [`FALLBACK_BASE`]. Implemented by the scan task's `pathclass`.
+/// What the folders of a store say of the files in them: one byte per node, values as described at
+/// [`FALLBACK_BASE`], and what more is known. Implemented by [`crate::pathclass`].
 pub trait FolderClasses: Send + Sync {
-    /// The column for `nodes` (at least `nodes.len()` long, up to date with the view), or None when
+    /// The columns for `nodes` (at least `nodes.len()` long, up to date with the view), or None when
     /// no folder class applies anywhere.
-    fn column(&self, nodes: &Nodes, classes: &ClassMap) -> Option<Arc<Vec<u8>>>;
+    fn folders(&self, nodes: &Nodes, classes: &ClassMap) -> Option<Folders>;
 }
 
 /// The scan task's folder classes (`pathclass`), for the table of `classes` (the active table when
 /// the map was not made from one).
 impl FolderClasses for crate::pathclass::FolderClasses {
-    fn column(&self, nodes: &Nodes, classes: &ClassMap) -> Option<Arc<Vec<u8>>> {
+    fn folders(&self, nodes: &Nodes, classes: &ClassMap) -> Option<Folders> {
         let table = classes
             .table()
             .cloned()
             .unwrap_or_else(crate::classes::active);
-        Some(crate::pathclass::FolderClasses::column(self, nodes, &table))
+        Some(crate::pathclass::FolderClasses::folders(
+            self, nodes, &table,
+        ))
     }
 }
 

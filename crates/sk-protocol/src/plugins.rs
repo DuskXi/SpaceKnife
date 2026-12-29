@@ -1112,7 +1112,7 @@ pub struct PluginQuoteParams {
     /// The keys of the blocks, or nodes
     #[serde(default)]
     pub keys: Vec<u32>,
-    /// A class's id; `free` or `unknown`
+    /// The id of a class or of what is inside one (`code`, `code/rust`); `free` or `unknown`
     #[serde(default)]
     pub which: String,
 }
