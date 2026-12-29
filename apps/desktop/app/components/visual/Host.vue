@@ -11,6 +11,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vu
 
 import { tokens } from "@design/tokens";
 
+import LookMarks, { type LookBox } from "@/components/visual/LookMarks.vue";
 import MarkNote, { type NoteAbout } from "@/components/visual/MarkNote.vue";
 import MarkTags from "@/components/visual/MarkTags.vue";
 import { useDevicePixelRatio, useReducedMotion } from "@/composables/useMedia";
@@ -22,18 +23,20 @@ import { FONT_UI } from "@/lib/fonts";
 import { accentHex, onAccentHex, palette } from "@/lib/theme";
 import { setViewSettings, viewCall } from "@/state/actions";
 import { type Hint, patchView, setting, useApp } from "@/state/store";
+import { lost } from "@/state/pointed";
 import { type ColorMode, rgba } from "@/treemap/paint";
 import { acquireGl, type GlContext } from "@/visual/glContext";
 import { pointerBox, scaled } from "@/visual/hit";
 import { type HostHandle, hosts } from "@/visual/hosts";
 import { Kind } from "@/visual/frame";
 import { hitOfKey, HoverLight, hoverTarget } from "@/visual/hover";
+import { HoverView, NO_HOVER } from "@/visual/hoverLook";
 import { cornerOf, said, shorten, type Unsaid, withinOf } from "@/visual/inside";
-import type { Shapes, Tier } from "@/visual/lit";
-import { Marking } from "@/visual/marking";
+import type { Shapes } from "@/visual/lit";
+import { type Made, Marking } from "@/visual/marking";
 import { MarkLayer } from "@/visual/markLayer";
 import { bandColor, tintsOf } from "@/visual/markPaint";
-import { type MarkPick, type MarkSet, markSet } from "@/visual/marks";
+import { carryRows, type MarkPick, type MarkSet, markSet } from "@/visual/marks";
 import {
   type Breath,
   breathingRows,
@@ -92,6 +95,8 @@ interface HostState {
   settings: PaintSettings | null;
   /** the row lit as hovered: worked out again for every picture by syncHover (visual/hover.ts) */
   light: HoverLight;
+  /** what shows that row: small elements over the picture */
+  hoverView: HoverView | null;
   /** where the pointer is over the picture (client px), null once it left */
   pointer: { x: number; y: number } | null;
   lastZoomKey: number | null;
@@ -100,6 +105,11 @@ interface HostState {
   breath: Breath[];
   /** what a plugin marked, and what is lit lightly over it */
   marking: Marking | null;
+  /** the last pictures of other numberings of the tree, the latest first: an answer about one of them
+   * may still come */
+  before: VisualFrame[];
+  /** the labels are about to be drawn anyway */
+  quiet: boolean;
   /** what lies in a recycle bin (「回收站特效」) */
   trash: TrashMark[];
   /** the class lit from 「类别统计」 (UI-MAIN-65): its index (-1: none) and the node whose make-up
@@ -139,6 +149,8 @@ const noted = shallowRef<NoteAbout | null>(null);
 const note = ref<InstanceType<typeof MarkNote> | null>(null);
 const textCanvas = ref<HTMLCanvasElement | null>(null);
 const markCanvas = ref<HTMLCanvasElement | null>(null);
+const hoverUnder = ref<HTMLDivElement | null>(null);
+const hoverOver = ref<HTMLDivElement | null>(null);
 const veilFull = ref<HTMLDivElement | null>(null);
 const veilLight = ref<HTMLDivElement | null>(null);
 /** what is written on the marks that are on the screen */
@@ -155,12 +167,15 @@ const st: HostState = {
   anim: null,
   settings: null,
   light: new HoverLight(),
+  hoverView: null,
   pointer: null,
   lastZoomKey: null,
   flash: null,
   trail: [],
   breath: [],
   marking: null,
+  before: [],
+  quiet: false,
   trash: [],
   focusCls: -1,
   focusNode: -1,
@@ -210,26 +225,81 @@ function relight<F extends VisualFrame>(g: VisualGeometry<F>, frame: F, fading =
   else if (!fading) st.focus = null;
 }
 
-/** What a plugin marked, or what is lit lightly, in this picture; of another numbering of the tree,
- * in a picture that is on its way, under a class the user looks at: nothing. What isn't drawn here
- * (zoomed past, too small) is left out, the others keep their numbers. */
-function marksOf(light: boolean, was: Tier | null, out: Shapes): MarkSet | null {
+/** What a plugin marked, or what is lit lightly, in this picture; in a picture that is on its way,
+ * under a class the user looks at: nothing. What isn't drawn here (zoomed past, too small) is left
+ * out, the others keep their numbers.
+ *
+ * Both are of a numbering of the tree. A file change may number it anew, and a folder that is read
+ * again has new numbers in it without that: then what is on the screen stays till it is known what it
+ * is now. An answer that comes late, for the numbering before, is still worth it: it is drawn where
+ * that picture had it. What is pointed at stays so for a second (`held`), what a plugin marked for as
+ * long as it takes: it is places, and state/pointed.ts finds them again. */
+function marksOf(light: boolean, now: MarkSet | null, out: Shapes): Made {
   const cur = st.cur;
-  if (!cur || !st.settings || st.anim || st.focusCls >= 0) return null;
-  const { frame: f } = cur;
-  const m = view.value?.marks;
-  const pick = light ? hinted(f, view.value?.hint) : m && m.generation === f.info.generation ? { rows: m.nodes.map((k) => hitOfKey(f, k)), light } : null;
-  if (!pick) return null;
+  if (!cur || !st.settings || st.anim || st.focusCls >= 0) return { set: null };
+  const f = cur.frame;
+  const shown = now && alike(frameOf.get(now)!, f) ? now : null;
+  const pictureOf = (generation: number) => (generation === f.info.generation ? f : st.before.find((x) => x.info.generation === generation && alike(x, f)));
+  const make = (of: VisualFrame, pick: MarkPick, who: object) => {
+    const set = made(of, pick, now, out);
+    if (set) madeFor.set(set, who);
+    return set;
+  };
+  if (!light) {
+    const m = view.value?.marks;
+    if (!m) return { set: null };
+    const mine = shown && madeFor.get(shown) === m.places ? shown : null;
+    const of = pictureOf(m.generation);
+    if (!of || (mine && lost(of, m))) return { set: carried(mine, f) };
+    const set = make(of, { rows: m.nodes.map((k) => (k < 0 ? HIT_NONE : hitOfKey(of, k))), light }, m.places);
+    return { set: carried(set ?? (of === f ? null : mine), f) };
+  }
+  const h = view.value?.hint;
+  if (!h) return { set: null };
+  const of = "nodes" in h ? pictureOf(h.generation) : f;
+  let set: MarkSet | null = null;
+  let after: MarkSet | null = null;
+  if (of) {
+    const pick = hinted(of, h);
+    set = pick && make(of, pick, h);
+    const found = "nodes" in h ? [...h.nodes, ...(h.inside ?? []).map((x) => (typeof x === "number" ? x : x.node))].filter((k) => hitOfKey(of, k) !== HIT_NONE).length : 0;
+    if (set) foundOf.set(set, found);
+    // less of it than when it was drawn
+    const less = of === f && shown && madeFor.get(shown) === h && found < (foundOf.get(shown) ?? 0);
+    if (less) [set, after] = [shown, set];
+    else if (of === f || !set) return { set };
+  } else set = shown;
+  return set ? { set: carried(set, f), held: h, after } : { set };
+}
+/** Marks of another picture, where that had them; the labels go by the rows of this one. */
+function carried(set: MarkSet | null, f: VisualFrame): MarkSet | null {
+  const was = set && frameOf.get(set)!;
+  if (!set || !was || was === f) return set;
+  const here: MarkSet = { ...set, how: carryRows(st.cur!.component.geometry, was, set.how, f) };
+  frameOf.set(here, f);
+  const who = madeFor.get(set);
+  if (who) madeFor.set(here, who);
+  foundOf.set(here, foundOf.get(set) ?? 0);
+  return here;
+}
+/** What each was made for, a hint or the places of a plugin's marks: they are still there for a moment
+ * when it is over. */
+const madeFor = new WeakMap<MarkSet, object>();
+/** How many of the nodes it is for were there. */
+const foundOf = new WeakMap<MarkSet, number>();
+function made(f: VisualFrame, pick: MarkPick, now: MarkSet | null, out: Shapes): MarkSet | null {
   const px = f.info.dpr;
-  const ink = { accent: rgba(accentHex()), ink: rgba(onAccentHex()), tintOf: tintsOf(f, st.settings, light ? bandColor(view.value?.hint?.color) : undefined), measure: measure(px) };
-  const set = markSet(cur.component.geometry, f, pick, px, ink, was, out);
+  const ink = { accent: rgba(accentHex()), ink: rgba(onAccentHex()), tintOf: tintsOf(f, st.settings!, pick.light ? bandColor(view.value?.hint?.color) : undefined), measure: measure(px) };
+  const set = markSet(st.cur!.component.geometry, f, pick, px, ink, now?.tier ?? null, out);
   if (!set.shapes.count) return null;
-  if (light) hintOf.set(set, view.value!.hint!);
+  frameOf.set(set, f);
   return set;
 }
-/** What each of the light ones was made for: they are still there for a moment when it is over. */
-const hintOf = new WeakMap<MarkSet, Hint>();
-
+/** The picture the marks' rows are of. */
+const frameOf = new WeakMap<MarkSet, VisualFrame>();
+/** One picture in place of the other: the same view of the same size, only things in it changed. */
+const alike = (a: VisualFrame, b: VisualFrame): boolean => a.layout === b.layout && a.info.width === b.info.width && a.info.height === b.info.height && a.info.dpr === b.info.dpr && rootOf(a) === rootOf(b);
+const rootOf = (f: VisualFrame): string => f.info.breadcrumb.map((c) => c.label).join("/");
 /** Other marks are on the screen: what is said of them goes with them. */
 function marksShown(full: MarkSet | null, light: MarkSet | null): void {
   const cur = st.cur;
@@ -246,8 +316,37 @@ function unnoted(): void {
   if (view.value?.marks && view.value.noted !== false && !st.anim && !tagged.value.full) patchView(props.viewId, { noted: false });
 }
 
+/** Where a plugin is looking, in this picture. */
+const looks = shallowRef<LookBox[]>([]);
+const LOOKS = 8;
+function relook(): void {
+  const [cur, l] = [st.cur, view.value?.looked];
+  // the user's own pointing comes first, and what they point at in a list
+  if (!cur || !l || st.anim || view.value?.hint || l.generation !== cur.frame.info.generation) {
+    if (looks.value.length) looks.value = [];
+    return;
+  }
+  const { frame: f, component } = cur;
+  const g = component.geometry;
+  const px = f.info.dpr;
+  const out: LookBox[] = [];
+  for (const { key, inside } of l.blocks) {
+    const hit = hitOfKey(f, key);
+    const b = hit === HIT_NONE || hit === HIT_ROOT ? null : g.bounds(f, hit);
+    if (!b || out.length >= LOOKS) continue;
+    let path: Path2D | null = null;
+    if (f.layout === "polar.v1") g.path(f, hit, px, (path = new Path2D()));
+    const room = b.w >= 150 * px && b.h >= 56 * px;
+    const text = !room ? "" : inside ? t("{name} 正在看里面的 {what}", { name: l.by, what: inside }) : t("{name} 正在看", { name: l.by });
+    out.push({ key, x: b.x / px, y: b.y / px, w: b.w / px, h: b.h / px, dpr: px, path, text });
+  }
+  looks.value = out;
+}
+watch([() => view.value?.looked, () => view.value?.hint], relook);
+
 /** Asks for the marks again. */
 function remark(): void {
+  relook();
   st.marking?.ask();
   loops.marks.run();
   unnoted();
@@ -256,7 +355,6 @@ function remark(): void {
 function hinted(f: VisualFrame, h: Hint | undefined): MarkPick | null {
   if (!h) return null;
   if ("nodes" in h) {
-    if (h.generation !== f.info.generation) return null;
     const special = h.special === "free" ? Kind.FREE : h.special === "unknown" ? Kind.UNKNOWN : -1;
     const rows = h.nodes.map((k) => hitOfKey(f, k));
     for (let i = 0; special >= 0 && i < f.count; i++) if (f.kind[i] === special) rows.push(i);
@@ -277,7 +375,7 @@ const measure = (dpr: number) => (text: string) => {
   return ctx.measureText(text).width;
 };
 /** Of what is in blocks: what had no room there. */
-const words = computed(() => (tagged.value.light && hintOf.get(tagged.value.light) === view.value?.hint ? tagged.value.light : null));
+const words = computed(() => (tagged.value.light && madeFor.get(tagged.value.light) === view.value?.hint ? tagged.value.light : null));
 const unsaid = computed(() => words.value?.left ?? []);
 const UNSAID = 3;
 /** 「ml-lab 里面：events.jsonl · 9.7 GB」, in the width of the corner. */
@@ -379,7 +477,7 @@ function overLabels(tc: HTMLCanvasElement, now: number): boolean {
 function drawLabels(): void {
   const { cur } = st;
   const tc = textCanvas.value;
-  if (!cur || !tc || st.anim || tc.width !== cur.frame.info.width) return;
+  if (!cur || !tc || st.anim || st.quiet || tc.width !== cur.frame.info.width) return;
   const now = performance.now();
   clearLabels(tc);
   cur.instance.drawLabels({ now, alpha: 1, zoom: null, shade: st.marking?.shade });
@@ -449,11 +547,16 @@ function acquire(): boolean {
   }
   st.glc = glc;
   st.ctx = { canvas, gl: glc.gl, text, shared: (key, make) => glc.shared(key, make) };
+  st.hoverView = new HoverView(hoverUnder.value!, hoverOver.value!);
   const lit = new MarkLayer(markCanvas.value!);
   st.marking = new Marking(lit, markCanvas.value!, { full: veilFull.value!, light: veilLight.value! }, {
     make: marksOf,
-    shown: marksShown,
+    shown: (full, light) => {
+      marksShown(full, light);
+      showHover();
+    },
     labels: drawLabels,
+    again: remark,
     level: (full, light) => {
       levels = [full, light];
       fadeTags();
@@ -492,6 +595,8 @@ function acquire(): boolean {
     loops.marks.stop();
     st.marking?.drop();
     st.marking = null;
+    st.hoverView?.clear();
+    st.hoverView = null;
     st.old?.instance.dispose();
     st.cur?.instance.dispose();
     st.old = null;
@@ -522,12 +627,14 @@ function onVisibility(): void {
     loops.marks.stop();
     st.marking?.cut();
     st.marking?.rest();
+    st.hoverView?.clear();
     for (const c of [textCanvas.value, breathCanvas.value]) if (c) fit(c, 0, 0);
   } else if (lose) {
     const back = lose;
     lose = null;
     back.restoreContext(); // webglcontextrestored: the instances make their objects, the frame is painted
     loops.breath.run();
+    showHover();
     remark();
   }
 }
@@ -570,6 +677,8 @@ function applyFrame(): void {
     if (view.value?.state.visual === f.info.visual) {
       st.settings = settings;
       st.cur.instance.setFrame(st.cur.frame, settings);
+      st.hoverView?.clear(); // in the new colours
+      showHover();
     }
     st.marking?.colors();
     if (!st.anim) loops.main.run();
@@ -579,7 +688,8 @@ function applyFrame(): void {
     loops.breath.run(); // 「减少动画」 or 「回收站特效」 may have changed: move again or hold still
     return;
   }
-  st.light.dropped(); // the instance gets another frame, or a new instance starts: no row lit
+  st.light.dropped(); // another frame, its own rows: none lit
+  st.hoverView?.clear();
   const zoomKey = view.value?.state.zoom_key ?? null;
   const prevZoom = st.lastZoomKey;
   st.lastZoomKey = zoomKey;
@@ -604,14 +714,21 @@ function applyFrame(): void {
   st.anim = anim;
   st.settings = settings;
   st.flash = flashOf(g, f, f.info.flash ?? [], performance.now());
-  st.marking?.cut(); // where things are now; after a transition at its end
+  if (prev && prev.frame.info.generation !== f.info.generation) st.before = [prev.frame, ...st.before.filter((x) => x.info.generation !== prev.frame.info.generation)].slice(0, 2);
+  // a picture on its way in has no marks, they come at its end; one in place of the last has them at once
+  if (anim || !prev) st.marking?.cut();
+  else {
+    st.quiet = true; // (the labels are drawn with the picture)
+    remark();
+    st.quiet = false;
+  }
   loops.main.run();
   st.breath = breathingRows(g, f, f.info.dpr);
   st.trash = mode === "off" ? [] : trashMarks(g, f, f.info.dpr);
   relight(g, f);
   loops.breath.run();
   syncHover("picture");
-  if (!anim) remark();
+  if (!anim) remark(); // (as it was: nothing to do)
   warm?.();
 }
 watch(
@@ -769,6 +886,14 @@ type HoverWhy = "picture" | "move" | "leave" | "key";
 // under a still pointer (a file change, a scan's progress) lights the block under it again and
 // keeps its card up with this frame's numbers; nothing is lit while a transition runs (its end
 // calls this again).
+/** What shows the row that is lit. The picture stays as it is: only this changes. */
+function showHover(): void {
+  const { cur, hoverView } = st;
+  if (!cur || !hoverView) return;
+  const look = st.anim ? NO_HOVER : cur.instance.hover(st.light.row);
+  // under a veil the folders' headers and labels stay faint: only the line, and the disc's words
+  hoverView.show(st.marking?.shade ? { under: look.under, over: look.over.filter((p) => p.key.startsWith("centre")) } : look, cur.frame.info.dpr);
+}
 function syncHover(why: HoverWhy): void {
   const cur = st.cur;
   const at = st.pointer;
@@ -781,8 +906,9 @@ function syncHover(why: HoverWhy): void {
       const mark = trailMark(cur.component.geometry, cur.frame, before, performance.now());
       if (mark) st.trail.push(mark);
     }
-    st.light.set(cur.instance, hit);
-    loops.main.run();
+    st.light.set(hit);
+    showHover();
+    if (st.trail.length) loops.main.run();
   }
   // the card is the pointer's: up for its row, with a new picture's numbers, and moving along
   // with a pointer it follows
@@ -838,8 +964,11 @@ const empty = computed(() => {
     <div ref="veilFull" class="mark-veil" />
     <div ref="veilLight" class="mark-veil" />
     <canvas ref="markCanvas" class="mark-canvas" width="1" height="1" />
+    <div ref="hoverUnder" class="hover-look" />
     <canvas ref="textCanvas" class="treemap-layer" />
+    <div ref="hoverOver" class="hover-look" />
     <canvas ref="breathCanvas" class="treemap-layer" />
+    <LookMarks v-if="looks.length" :boxes="looks" />
     <MarkTags v-if="tagged.full?.marks.some((m) => m.badge || m.ring)" ref="fullTags" :set="tagged.full" />
     <MarkTags v-if="tagged.light?.chips.length" ref="lightTags" :set="tagged.light" />
     <div v-if="pointing || unsaid.length" ref="corner" class="mark-from" role="status">

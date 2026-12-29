@@ -29,8 +29,9 @@
 //       of: what a row that is no place stands for: { in?, query?, class?, after?, before?, min?, max? }, of
 //       the folder `in`, or the whole scan, what fits it all; times in seconds, sizes in bytes
 
+import { monthsOf } from "./survey.js";
 import { madeFrom, parse, steps, work, written as writtenOut } from "./calc.js";
-import { closed, compared, isUnseen, missingSays, unevenly, unevenSays, unseenError } from "./seen.js";
+import { closed, compared, isUnseen, missingSays, unevenly, unevenSays, unreadIn, unseenError } from "./seen.js";
 import { size, t } from "./i18n.js";
 import { near, numbersOf } from "./numbers.js";
 import { flat, nameOf as lastOf, onWindows, samePath, within } from "./paths.js";
@@ -109,7 +110,7 @@ export function asker(scan_id, signal, asks = MOST.asks, total = null) {
     else busy++;
     try {
       signal?.throwIfAborted();
-      return await sk.tools.call(name, ["list_drives", "list_scans"].includes(name) ? {} : { scan_id, ...args }, { signal }).catch(async (e) => {
+      return await sk.tools.call(name, ["list_drives", "list_scans"].includes(name) ? {} : name === "compare_folders" ? args : { scan_id, ...args }, { signal }).catch(async (e) => {
         // (another scan, one that the arguments name: that part is wrong, the rest goes on)
         if (isGone(e) && args.scan_id !== undefined && args.scan_id !== scan_id) {
           const { scans = [] } = await sk.tools.call("list_scans", {}, { signal }).catch(() => ({}));
@@ -303,7 +304,8 @@ export async function source(d, ask, { mark, measure, scan_id, now, known, signa
   const older = (minutes) => matching(`m>${minutes}min`);
   if (d.from === "children") {
     const said = await ask("list_children", { path, limit: 500 });
-    return { rows: (said.items ?? []).map(row(said.folder?.path)), total: files ? (said.folder?.files ?? 0) : (said.folder?.size_on_disk ?? 0), under: said.folder?.path, count: said.total };
+    const unseen = unreadIn(said.items);
+    return { rows: (said.items ?? []).filter((i) => i.size_on_disk || !closed(i)).map(row(said.folder?.path)), total: files ? (said.folder?.files ?? 0) : (said.folder?.size_on_disk ?? 0), under: said.folder?.path, count: said.total - unseen.length, unseen };
   }
   if (d.from === "files") {
     const said = await folder();
@@ -357,7 +359,7 @@ export async function source(d, ask, { mark, measure, scan_id, now, known, signa
     const sides = [{ ask, scan_id }, { ask: (name, a) => ask(name, { scan_id: older, ...a }), scan_id: older }];
     const x = await compared(after, before, sides);
     const rows = x.rows.map(({ name: of, path: p, was, now: is, value, gone }) => ({ name: of, ...(!gone && { path: p, scan: scan_id }), value, was, now: is }));
-    return { rows: rows.filter((r) => r.value), total: x.now - x.was, change: true, was: x.was, under: after.folder?.path, unseen: x.unseen, uneven: await unevenly(sides) };
+    return { rows: rows.filter((r) => r.value), total: x.now - x.was, change: true, was: x.was, under: after.folder?.path, unseen: x.unseen, uneven: await unevenly(sides, after.folder?.path, x.unseen) };
   }
   if (d.from === "total" && query && list(d.paths).length) {
     const paths = once([...new Set(list(d.paths).filter((x) => typeof x === "string" && x))].slice(0, 30).map((x) => ({ path: x }))).map((x) => x.path);
@@ -430,6 +432,14 @@ async function over(d, { ask, mark, path, query, files, older, now }) {
   const all = query ? await ask("find", { path, query, limit: 1 }) : await ask("describe", { path, top: 100 });
   const total = (query ? (files ? all.matching_files : all.matching_size_on_disk) : files ? all.files : all.size_on_disk) ?? 0;
   const under = all.path ?? all.under;
+  // (every month in one go, where the program can: a calendar of three years is 37 questions otherwise)
+  const months = d.from === "months" ? await monthsOf(ask, under, query) : null;
+  if (months) {
+    const key = (s) => { const x = new Date(s * 1000); return `${x.getFullYear()}-${two(x.getMonth() + 1)}`; };
+    const much = (from, to) => [...months].reduce((n, [m, x]) => n + ((from === null ? m < to : m !== "" && m >= from && m < to) ? (files ? x.files : x.size) : 0), 0);
+    const rows = starts.slice(0, -1).map((s, i) => ({ name: label(new Date(s * 1000)), at: s, of: { ...(path && { in: under }), ...(query && { query }), after: s, before: starts[i + 1] }, value: much(key(s), starts[i + 1] > now ? "~" : key(starts[i + 1])) }));
+    return { rows, total: [...months.values()].reduce((n, x) => n + (files ? x.files : x.size), 0), axis: "time", unit: "month", before: much(null, key(starts[0])), under };
+  }
   // (whole minutes, upwards: what was changed right at midnight belongs to the new day, whenever one asks)
   const past = await rising(starts, (s) => (s >= now ? total : older(Math.max(1, Math.ceil((now - s) / 60)))));
   const rows = starts.slice(0, -1).map((s, i) => ({ name: label(new Date(s * 1000)), at: s, of: { ...(path && { in: under }), ...(query && { query }), after: s, before: starts[i + 1] }, value: Math.max(0, past[i + 1] - past[i]) }));
@@ -470,7 +480,7 @@ function sumsFor(panels, known) {
 }
 
 /** Numbers in words that say how much: "九成", "三百天", "half". */
-const HOW_MUCH = /百分之|分之|一半|大半|过半|翻[了一两几]*番|[零〇一二三四五六七八九十百千万亿两几]+(?:点[零一二三四五六七八九]+)?\s*(?:成|倍|折|[TGMK]B?(?![a-z]))|[三四五六七八九十百千万亿]+\s*(?:天|年|个月|个|项|份|次)|\b(?:half|twice|double|triple|dozens?|hundreds?|thousands?|millions?|billions?|per ?cent)\b/i;
+const HOW_MUCH = /百分之|分之|一半|大半|过半|翻[了一两几]*番|[零〇一二三四五六七八九十百千万亿两几]+(?:点[零一二三四五六七八九]+)?\s*(?:成|倍|折|(?:[多来余个]\s*)*(?:兆|[TGMK]B?(?![a-z]|\s*盘|:)))|[三四五六七八九十百千万亿]+\s*(?:天|年|个月|个|项|份|次)|\bmost of\b|\b(?:half|twice|double|triple|dozens?|hundreds?|thousands?|millions?|billions?|per ?cent)\b/i;
 
 /** 九, 十二, 两百三十: a small number in Chinese as one, or NaN. */
 function inDigits(text) {
@@ -493,14 +503,17 @@ function check(text, panels, problems, known = null, words = true) {
   const no = (what) => problems.push(`${JSON.stringify(what)} in ${JSON.stringify(text)} is no number of this chart: leave numbers out of titles, names and notes, the chart shows them`);
   const shown = [...panels.map(numbersIn), sumsFor(panels, known)];
   const guesses = [];
+  // (a date is no amount; where the chart itself is about years or months it has to be one of them)
+  const dated = shown.some((s) => [...(s.digits ?? [])].some((d) => /^(?:19|20)\d\d$/.test(d)));
   for (const n of numbersOf(text)) {
+    if (n.date && !dated) continue;
     if (n.kind !== "other" && shown.some((s) => near(s[n.kind], n) || (n.kind === "plain" && s.digits?.has(n.digits)))) continue;
     if (n.kind !== "other" && shown.some((s) => near(s.guessed[n.kind], n))) guesses.push(n);
     else no(n.said);
   }
   // (a row that is worked out may be called half of something: its formula says what it is)
   const counts = new Set(shown.flatMap((s) => s.plain));
-  const word = words && HOW_MUCH.exec(withoutTrueCounts(withoutTrueHalves(plain, panels), [...counts]).replace(/([二两三四五六七八九十百]+)\s*(?:个(?!月)|项|份)/g, (all, n) => (counts.has(inDigits(n)) ? "" : all)));
+  const word = words && HOW_MUCH.exec(withoutTrueCounts(withoutTrueHalves(plain, panels), [...counts]).replace(/([二两三四五六七八九十百]+)\s*(?:个(?!月|\s*[多来余]?\s*(?:兆|[TGMK]B?(?![a-z]|\s*盘|:)))|项|份)/g, (all, n) => (counts.has(inDigits(n)) ? "" : all)));
   if (word) no(word[0].trim());
   let out = guesses.length ? plain : text;
   for (const n of guesses.reverse()) if (!/(?:约|大概|估计|≈|~|about|around|roughly|approx\.?|some)\s*$/i.test(out.slice(0, n.at))) out = /[\u3400-\u9fff]/.test(out) ? `${out.slice(0, n.at).trimEnd()}约 ${out.slice(n.at)}` : `${out.slice(0, n.at)}about ${out.slice(n.at)}`;
@@ -911,7 +924,7 @@ async function whole_(p, ask, { mark, scan_id }, wrong, said) {
   if (!d && p.data.length) return wrong(`${mark} shows the levels below one folder: its data is one row of children with a path`);
   d = await present({ ...(d ?? { from: "children" }), ...(d?.paths?.length === 1 && { path: d.paths[0] }) }, ask, said);
   const levels = Math.min(LEVELS[1], Math.max(LEVELS[0], Number.isInteger(p.levels) ? p.levels : 3));
-  const found = await levelsOf(ask, words(d.path, 4096) || undefined, levels, (i) => (files ? (i.files ?? 1) : (i.size_on_disk ?? 0)));
+  const found = await levelsOf(ask, words(d.path, 4096) || undefined, levels, (i) => (files ? (i.files ?? 1) : (i.size_on_disk ?? 0)), files);
   if (found.rows.length < 3) return wrong("nothing in this folder is large enough for a level of its own");
   let rows = found.rows.map(({ modified, ...r }) => ({ ...r, scan: scan_id, at: seconds(modified) }));
   const color = p.color ?? "kinds";

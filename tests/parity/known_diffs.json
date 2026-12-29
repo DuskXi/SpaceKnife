@@ -82,6 +82,14 @@
       "why": "0.3.8 by design (plugins, docs/plugins.md): the new setting's default."
     },
     {
+      "path": "**/values/plugins.show_looking",
+      "why": "0.3.8 by design (plugins, docs/plugins.md, section 5.8): the new setting plugins.show_looking, whether the picture shows which folder a plugin is looking at."
+    },
+    {
+      "path": "**/defaults/plugins.show_looking",
+      "why": "0.3.8 by design (plugins, docs/plugins.md, section 5.8): the new setting's default."
+    },
+    {
       "path": "**/targets/*/pack",
       "why": "0.3.8 by design (plugins, docs/plugins.md): the extension pack an export template comes from, \"\" for the program's own. A new field of ExportTarget."
     },

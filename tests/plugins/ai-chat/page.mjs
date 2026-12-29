@@ -11,7 +11,7 @@ import { makeHost } from "./host.mjs";
 const ROOT = join(import.meta.dirname, "../../..");
 const WEB = join(ROOT, "plugins/spaceknife.ai-chat/web");
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-export async function until(f, what, ms = 5000) {
+export async function until(f, what, ms = 20_000) {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(10)) {
     const v = await f();
     if (v) return v;
@@ -30,7 +30,7 @@ export async function openPage({ at, tools, scan = null, store = {}, reach = {},
   Object.assign(host.places, places);
   if (keys) host.keys = keys; // 填过的密钥；不写就是 Claude、Gemini 都填过
   const listeners = new Map();
-  const page = { host, window, document: window.document, asked: [], revealed: [], hinted: [], saved: [], toasts: [], context: { language, theme: "light", scan } };
+  const page = { doing: null, host, window, document: window.document, asked: [], revealed: [], hinted: [], saved: [], toasts: [], context: { language, theme: "light", scan } };
   Object.assign(host.sk, {
     context: async () => structuredClone(page.context),
     on(event, f) {
@@ -46,6 +46,8 @@ export async function openPage({ at, tools, scan = null, store = {}, reach = {},
     },
     files: { save: async (x) => (page.saved.push(x), true) },
     toast: async (x) => void page.toasts.push(x),
+    // （插件说自己在忙什么，docs/plugins.md 第 5.7 节）
+    busy: { set: async (x) => void (page.doing = x), done: async () => void (page.doing = null) },
   });
   for (const [k, v] of Object.entries(store)) host.store.set(k, structuredClone(v));
   Object.assign(host.sk, more); // （测试另外给的接口）
@@ -71,5 +73,7 @@ export async function openPage({ at, tools, scan = null, store = {}, reach = {},
   page.ask = (text) => (page.type(text), page.click("发送"));
   page.busy = () => !!window.document.querySelector(".send.stop");
   page.idle = () => until(() => !page.busy(), "回答完");
+  /** 答完了，「说能删的」那几处也核对完了：记号都在了。固定等多少毫秒不行，机器一忙就不够。 */
+  page.settled = () => until(() => !page.busy() && !page.doing, "答完并核对完", 20_000);
   return page;
 }

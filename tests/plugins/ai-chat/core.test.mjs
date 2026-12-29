@@ -353,6 +353,8 @@ test("Ollama 上的大模型：上下文不长也答得完；载入时说在载�
   assert.equal(body.options.num_ctx, 16384);
   assert.ok(JSON.stringify(body).length < 60_000 && body.tools.length <= 12 && body.tools.some((t) => t.function.name === "design_chart"));
   const many = [...["scan", "scan_status", "describe", "compare_folders"].map((name) => ({ name, description: "", input_schema: { type: "object" } }))];
+  // survey 是给程序用的（参数一层套一层），插件自己问，不给模型看（docs/plugins.md 第 5.9 节）
+  assert.deepEqual(toolsForModel(["describe", "survey"].map((name) => ({ name, description: "x", input_schema: {} }))).map((t) => t.name), ["describe"]);
   assert.deepEqual([toolsForModel(many, { small: true, scans: true }), toolsForModel(many, { small: true })].map((l) => l.map((t) => t.name)), [["scan", "scan_status", "describe"], ["describe"]]);
   // 存着的没有变，只是没有再发
   assert.ok(chat.messages.filter((m) => m.role === "tool").every((m) => !m.text.includes("no room for this result")));

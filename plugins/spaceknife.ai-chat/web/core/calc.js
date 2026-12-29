@@ -11,7 +11,7 @@ import { count, isEnglish, size, t } from "./i18n.js";
 import { lookFor, isLost } from "./lost.js";
 import { nameOf, samePath, winding, within } from "./paths.js";
 import { amountOf, astray, less as lessOf, nameOf as nameOfArea, negative, outside, same as sameArea, scansIn, together, worthOf } from "./region.js";
-import { closed, stateOf, unevenly, unevenSays, unseenError, whyMissing } from "./seen.js";
+import { closed, stateOf, unevenly, unevenSays, unevenTold, unseenError, whyMissing } from "./seen.js";
 import { cancel, touches, union } from "./union.js";
 
 export const CALC = "calc";
@@ -504,6 +504,18 @@ export async function work(formulas, scan_id, { signal, known = new Map(), now =
     return num(value, a.unit, { own: rest.own, maybe: rest.maybe, data: rest.data, places: rest.places, notes: rest.notes, said: rest.said, share: all.every((x) => x.share), pct: all.every((x) => x.pct) });
   };
 
+  /** Which scans a formula is about, also by way of earlier results. */
+  const scansOf = (node, earlier) => {
+    const all = new Set();
+    const walk = (n) => {
+      if (n.text !== undefined) all.add(pointsTo(n.text, scan_id).scan_id);
+      else if (n.word !== undefined) for (const y of earlier(n.word)?.scans ?? []) all.add(y);
+      else if (n.here) for (const y of n.here) all.add(y.scan);
+      else for (const y of [n.a, n.b, ...(n.args ?? [])]) if (y) walk(y);
+    };
+    walk(node);
+    return [...all];
+  };
   const out = [];
   const scope = new Map();
   // (with two scans in it, a formula says of which day each is)
@@ -522,11 +534,17 @@ export async function work(formulas, scan_id, { signal, known = new Map(), now =
       // (whatever made it unclear: it never goes out as if it were measured)
       if (x.own) x.maybe = false; // (an estimate anyway, and called one)
       // (what one of two scans couldn't read looks like a change)
-      const two = several && x.terms ? [...new Set([...x.terms, ...x.minus].map((y) => y.scan).filter((y) => y !== undefined && y !== scan_id))] : [];
-      const uneven = two.length === 1 ? await unevenly([{ ask, scan_id }, { ask, scan_id: two[0] }]) : null;
-      if (uneven) {
-        x.notes = mix(x.notes, [`the two scans couldn't read the same folders (${uneven.was} then, ${uneven.now} now): some of the change may be only that`]);
-        x.said = mix(x.said, [unevenSays(uneven)]);
+      x.scans = scansOf(tree, earlier);
+      const older = x.scans.length === 2 && x.scans.find((y) => y !== scan_id);
+      if (older && x.scans.includes(scan_id)) {
+        const sides = [{ ask, scan_id }, { ask: askIn(older), scan_id: older }];
+        const places = [...new Set(x.places ?? [])].slice(0, 3);
+        const found = (await Promise.all((places.length ? places : [null]).map((path) => unevenly(sides, path)))).filter(Boolean);
+        const uneven = found.find((y) => !y.where) ?? (found.length ? { where: found.flatMap((y) => y.where) } : null);
+        if (uneven) {
+          x.notes = mix(x.notes, [unevenTold(uneven)]);
+          x.said = mix(x.said, [unevenSays(uneven)]);
+        }
       }
       if (x.maybe) {
         x.notes = mix([UNCLEAR], x.notes);

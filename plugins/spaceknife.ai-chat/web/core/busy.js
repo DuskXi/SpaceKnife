@@ -27,9 +27,10 @@ export function ready() {
   } catch {}
 }
 
-/** What to say while a conversation is answered; `g`: `{ chat, shortens? }`, or nothing. */
+/** What to say while a conversation is answered; `g`: `{ chat, shortens?, checks? }`, or nothing. */
 export function doing(g) {
   if (!g) return null;
+  if (g.checks) return { text: t("在核对"), show: "icon" };
   const { live, messages } = g.chat;
   const m = messages.findLast((x) => x.role === "assistant");
   const more = { ...(m?.by?.model && { detail: m.by.model }), stop: true };

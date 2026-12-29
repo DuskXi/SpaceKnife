@@ -171,8 +171,10 @@ async function models() {
   return [...some.map((m) => ({ name: m.name ?? m.id, note: m.remote && by.service === "ollama" ? t("云端") : m.context ? short(m.context) : null, on: m === own, run: () => m !== own && void pick(m.id) })), null, { name: t("模型和设置…"), run: () => open("settings") }];
 }
 
+/** The answer that is checked, after it is there. */
+let checking = null;
 /** The conversation whose answer the program is told about: the one that is open, else another. */
-const busiest = () => going.get(chat.id) ?? going.values().next().value;
+const busiest = () => going.get(chat.id) ?? going.values().next().value ?? checking;
 
 /** What the lower part says: the model, how full it is, whether an answer is coming, and what the
  *  user should know before they ask. */
@@ -366,13 +368,25 @@ async function answer(alone = false) {
   going.delete(c.id);
   if (c === chat) log.tick();
   void store(c);
-  state();
-  void settle(c);
-  void doubt(c).then((marked) => {
+  // SpaceKnife outlines the folders a plugin looks at (plugins.md, section 5.8). It still does while the answer is
+  // checked, and the user can go on meanwhile: so the plugin says that it is at work until that is over, and the
+  // outline with it, which stays a moment after the last look.
+  const mine = { checks: true };
+  const marks = (marked) => {
     if (!marked.length) return;
     if (c === chat) marked.forEach((m) => log.changed(m));
     void store(c);
-  });
+  };
+  const checked = doubt(c, { asks: () => ((checking = mine), say(doing(busiest()))), marks });
+  state();
+  void settle(c);
+  void checked
+    .then(marks)
+    .finally(async () => {
+      if (checking === mine) await new Promise((r) => setTimeout(r, 800));
+      if (checking === mine) checking = null;
+      say(doing(busiest()));
+    });
   // (not under the user's hands, while they write a name)
   if (page === "history" && !history.element.querySelector("input")) history.show();
   if (c === chat) {

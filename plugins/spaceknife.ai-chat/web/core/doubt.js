@@ -82,8 +82,9 @@ const taking = (panels) => panels.flatMap((p) => (p.mark === "waterfall" && !p.f
 export const partly = (c) => c.panels.some((p) => p.rows.some((r) => r.members && r.count > r.members.length));
 
 /** Marks the answers to the last question: `unsure`, the paths in it that need a mark. Asked for once the
- *  answer stands there: nobody waits for it. */
-export async function doubt(chat) {
+ *  answer stands there: nobody waits for it. `asks`: called before SpaceKnife is asked anything;
+ *  `marks(messages)`: with those whose numbers got a mark, which takes no asking. Returns the others that got one. */
+export async function doubt(chat, { asks = () => undefined, marks = () => undefined } = {}) {
   const at = chat.messages.findLastIndex((m) => m.role === "user");
   if (at < 0) return [];
   const paths = new Paths();
@@ -94,6 +95,19 @@ export async function doubt(chat) {
     for (const q of m.quotes?.items ?? []) paths.add(q.path, q.scan_id);
   }
   const { text, view } = chat.messages[at];
+  // numbers that are nowhere in what was looked up or worked out (if anything was): that is known at once
+  const counted = [];
+  for (const m of chat.messages.slice(at + 1)) {
+    if (m.role !== "assistant" || !textOf(m)) continue;
+    const known = chat.messages.slice(0, chat.messages.indexOf(m));
+    if (!known.some((x) => x.role === "tool" && x.ok)) continue;
+    const numbers = doubtful(textOf(m), sourcesOf(known), paths.at);
+    if (JSON.stringify(numbers) === JSON.stringify(m.numbers ?? {})) continue;
+    if (Object.keys(numbers).length) m.numbers = numbers;
+    else delete m.numbers;
+    counted.push(m);
+  }
+  if (counted.length) marks(counted);
   const marked = [];
   for (const m of chat.messages.slice(at + 1)) {
     // a chart a model designed: what is taken away in it, or its words call ready to go, is meant
@@ -103,26 +117,18 @@ export async function doubt(chat) {
       const scans = new Map(); // the largest first: as many as can be asked about one by one; one inside another has a row of its own
       for (const x of new Map(meant.sort((a, b) => b.value - a.value).map((x) => [`${x.scan} ${flat(x.path)}`, x])).values()) scans.set(x.scan, [...(scans.get(x.scan) ?? []), x.path]);
       m.chart.unsure = [];
+      asks();
       for (const [scan, list] of scans) m.chart.unsure.push(...(await opinions(list, scan)));
       if (m.chart.unsure.length || partly(m.chart)) marked.push(m);
     }
     if (m.role !== "assistant" || !textOf(m)) continue;
-    // numbers that are nowhere in what was looked up or worked out (if anything was)
-    const known = chat.messages.slice(0, chat.messages.indexOf(m));
-    if (known.some((x) => x.role === "tool" && x.ok)) {
-      const numbers = doubtful(textOf(m), sourcesOf(known), paths.at);
-      if (JSON.stringify(numbers) !== JSON.stringify(m.numbers ?? {})) {
-        if (Object.keys(numbers).length) m.numbers = numbers;
-        else delete m.numbers;
-        marked.push(m);
-      }
-    }
     const by = new Map(); // scan → paths
     for (const p of claimed(textOf(m), text, paths)) {
       const scan = paths.scanOf(p) ?? view?.scan_id;
       if (scan) by.set(scan, [...(by.get(scan) ?? []), p]);
     }
     const out = [];
+    if (by.size) asks();
     for (const [scan, list] of by) out.push(...(await opinions(list, scan)));
     if (!out.length && !m.unsure) continue;
     m.unsure = out;

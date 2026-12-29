@@ -7,6 +7,7 @@ import { test } from "node:test";
 import * as disk from "./disk.mjs";
 import { D as ROOT, filesDisk, minus, plus, randomly, worth } from "./files.mjs";
 import { MIXED } from "./mixed.mjs";
+import { surveying } from "./survey.mjs";
 
 const core = (f) => import(`../../../plugins/spaceknife.ai-chat/web/core/${f}`);
 globalThis.sk = { tools: {} };
@@ -359,7 +360,28 @@ test("两次没能读的文件夹不一样多：变化图和算式都写明，�
   assert.match(cutOf(await changed("bars")), /没能读的文件夹，以前那次 0 个，这次 12 个/);
   const r = JSON.parse((await calculate({ scan_id: "new", formulas: [`x = size('${R}\\a') - size('old::${R}\\a')`] })).text).results[0];
   assert.equal(r.is, "−5.0 GB");
-  assert.match(JSON.stringify(r), /couldn't read the same folders \(0 then, 12 now\)/);
+  assert.match(JSON.stringify(r), /couldn't read some folders \(0 then, 12 now\)[^]*may be only that/);
+  // 写成百分比也说（AI-81）
+  const g = (await calculate({ scan_id: "new", formulas: [`甲 = size('${R}\\a')`, `乙 = size('old::${R}\\a')`, "长了 = growth(甲, 乙)", `占 = share('${R}\\a', '${R}')`] })).calc;
+  assert.deepEqual(g.map((x) => /没能读/.test(String(x.said))), [false, false, true, false]);
+  // 数目一样、地方不一样：问得到就写明是哪几处，问不到（太大）就说不一定是同样几个；真的是同样几处就不说
+  const differ = async (left, right, files = 1) => {
+    twoScans({ [`${R}\\a`]: 4 }, { [`${R}\\a`]: 9 }, { unread: { new: 1, old: 1 } });
+    const { call } = sk.tools;
+    sk.tools.call = async (name, a) => {
+      if (name === "describe" && files > 1) return { ...(await call(name, a)), files };
+      if (name !== "compare_folders") return call(name, a);
+      assert.deepEqual(Object.keys(a).sort(), ["left_path", "left_scan_id", "limit", "moves", "right_path", "right_scan_id"]); // （多一个字段程序就不收）
+      return { identical: false, same: {}, not_compared: [...left.map((path) => ({ path, side: "left", why: "could not be read" })), ...right.map((path) => ({ path, side: "right", why: "could not be read" }))] };
+    };
+    const text = cutOf(await changed("bars"));
+    const { collect, unseenOf } = await core("charts.js");
+    assert.equal(unseenOf(await collect({ kind: "changes", scan_id: "new", older_scan_id: "old", path: R })), text);
+    return text;
+  };
+  assert.equal(await differ(["x\\locked"], ["y"]), "这次没能读 D:\\r\\x\\locked；以前那次没能读 D:\\r\\y：变了的，有一部分可能只是没读到。");
+  assert.equal(await differ(["x", "z"], ["x", "z"]), "");
+  assert.match(await differ(["x"], ["y"], 5e6), /两次扫描各有 1 个文件夹没能读，不一定是同样几个/);
 });
 
 test("算式里没看到的不是 0：没能读的、上一层没能读的、没进去的、没扫的盘；真的没有了才是 0", async () => {
@@ -391,6 +413,47 @@ test("标题里的「大半」「几十」：说的是谁就看谁，别的一�
   assert.deepEqual([left("envs 占了一大半", a, b), left("cache 占了一大半", a, b), left("占了一大半", b)], [false, true, true]);
   for (const bad of ["几十 GB", "几十来 GB", "几十个 GB", "dozens of GB", "dozens of gigabytes", "几十年"]) assert.equal(withoutTrueCounts(bad, [50]), bad);
   for (const fine of ["几十个文件", "dozens of files", "几十来个"]) assert.notEqual(withoutTrueCounts(fine, [50]), fine);
+});
+
+test("数字挨着汉字、不空格也认（AI-79）：有空格、没空格，正文和标题的结果都一样；日期和次序不算「多少」", async () => {
+  const { doubtful, numbersOf, sourcesOf } = await core("numbers.js");
+  const from = sourcesOf([{ role: "tool", ok: true, text: JSON.stringify({ size_on_disk_text: "34.0 GB", part_percent: 6, files: 48000 }) }]);
+  const tight = (x) => x.replace(/ +/g, "");
+  const texts = ["能腾出 900 GB。", "环境有 34 GB，占 6%。", "占了 95% 以上", "有 5000 个重复文件", "有 48000 个文件", "没有超过 900 GB 的文件", "清完剩 50 GB，约 3 TB 没动", "从 34 GB 涨到 77.5 GB"];
+  for (const x of texts) assert.deepEqual(Object.keys(doubtful(tight(x), from)).map(tight), Object.keys(doubtful(x, from)).map(tight), x);
+  assert.deepEqual(Object.keys(doubtful("能腾出900GB，环境有34GB。", from)), ["900GB"]);
+  // 名字里的不是数
+  assert.deepEqual(numbersOf("exp12 和 llama3、v2.5 里").map((n) => n.said), []);
+  // 标题：没有的数两种写法都拿掉，有的两种写法都留着；估的两种写法都补上「约」
+  const bars = { mark: "bars", data: [{ from: "total", path: `${D}\\envs` }, { from: "total", path: `${D}\\datasets` }] };
+  const kept = async (title, panel = bars) => (await draw(panel, disk, { title })).chart.title;
+  const envs = Math.round(size(`${D}\\envs`) / GB);
+  for (const f of [(x) => x, tight]) {
+    assert.notEqual(await kept(f("能腾出 900 GB")), f("能腾出 900 GB"));
+    assert.notEqual(await kept(f("垃圾占了 95%")), f("垃圾占了 95%"));
+    assert.equal(await kept(f(`环境有 ${envs} GB`)), f(`环境有 ${envs} GB`));
+    assert.match(await kept(f("清理后剩 137 GB"), { mark: "waterfall", data: [{ from: "total", name: "现在" }, { from: "calc", name: "缓存", formula: "-400 GB" }] }), /约 137 ?GB/);
+    // 日期、第几个照样能写
+    for (const fine of ["11 月 30 日以来变了什么", "2026 年攒下的", "第 2 大的是谁", "第 3 季度"]) assert.equal(await kept(f(fine)), f(fine));
+    // 过了多久是「多少」
+    assert.notEqual(await kept(f("放了 18 个月没动")), f("放了 18 个月没动"));
+  }
+});
+
+test("「大半」说的那样东西图上没有，就不作数（AI-80）；没说是谁、说的是所在的文件夹，看最大的一项；英文的 most of 一样", async () => {
+  const p = { total: 100, mark: "bars", measure: "size", from: [{ from: "children", path: "D:\\资料" }], rows: [["模型文件", 60], ["视频", 30], ["envs", 6]].map(([name, value]) => ({ name, value })) };
+  const left = (text) => withoutTrueHalves(text, [p]) !== text;
+  for (const fine of ["占了大半", "一个文件夹就占了大半", "资料里大半是模型", "模型文件占了一大半", "几个文件夹占了大半", "Most of it is 模型文件", "One folder takes up most of the space"]) assert.ok(left(fine), fine);
+  for (const bad of ["缓存占了大半", "视频占了一大半", "垃圾占了一半以上", "envs is most of it", "the cache is more than half"]) assert.ok(!left(bad), bad);
+  for (const bad of ["能腾出九百多 GB", "能腾出几万兆", "能腾出一个 T", "腾出两个多 TB"]) assert.notEqual((await draw({ mark: "bars", data: [{ from: "total", path: `${D}\\envs` }, { from: "total", path: `${D}\\datasets` }] }, disk, { title: bad })).chart.title, bad);
+});
+
+test("只看一次扫描时，没能读的文件夹也说一声（AI-82）：不画成 0，图下面写明；固定的图也一样", async () => {
+  twoScans({ [`${R}\\a`]: 5, [`${R}\\b`]: 3 }, {}, { shut: { new: [`${R}\\secret`] } });
+  const p = (await design({ scan_id: "new", title: "看看", panels: [{ mark: "tree", data: [{ from: "children", path: R }] }, { mark: "bars", measure: "files", data: [{ from: "children" }] }] }, { missing: [], notes: {} })).panels;
+  for (const x of p) assert.match(cutOf(x), /这次没能读 D:\\r\\secret：有多大不知道，没有画，也没有算进去。/), assert.ok(!x.rows.some((r) => /secret/.test(r.name)) && !x.cut);
+  const { collect, unseenOf } = await core("charts.js");
+  assert.match(unseenOf(await collect({ kind: "share", scan_id: "new", path: R })), /这次没能读 D:\\r\\secret/);
 });
 
 test("算式里有列不全的过滤式：没核对到的有多少，数得出来", async () => {
@@ -437,4 +500,46 @@ test("瀑布图里量过的、过滤式的、清理建议的、算式的步子�
   }
   console.log(`随机瀑布图：对 ${tally.exact}，说不清 ${tally.unclear}，不画 ${tally.refused}`);
   assert.ok(tally.exact > 60, JSON.stringify(tally));
+});
+
+test("程序会 survey 时一次问完整个扫描：和一处一处问的画出来一样，少问几十次；问不到就照旧一处一处问", async () => {
+  const drawn = async (d, panel, scan_id) => {
+    let calls = 0;
+    globalThis.sk = { tools: { list: async () => Object.keys(d.tools).map((name) => ({ name })), call: async (name, a) => (calls++, structuredClone(await d.tools[name].run(a))) } };
+    const c = await design({ scan_id, title: "看看", panels: [panel] }, { now: disk.NOW, missing: [], notes: {} });
+    const rows = c.panels[0].rows.map(({ name, path, value, level, start, from, at, class: k, dir }) => ({ name, path, value, level, start, from, at, class: k, dir }));
+    return { rows, calls, p: c.panels[0] };
+  };
+  for (const [d, scan_id] of [[disk, "s1"], ...Object.values(MIXED).map((x) => [x, "scan-now"])]) {
+    for (const panel of [
+      { mark: "calendar", data: [{ from: "months" }] },
+      { mark: "calendar", data: [{ from: "months", query: "*.iso;*.ckpt;*.mp4" }] },
+      { mark: "area", data: [{ from: "months", step: "year" }] },
+      { mark: "line", data: [{ from: "months", step: "quarter" }], running: true },
+      { mark: "bars", data: [{ from: "months" }], measure: "files" },
+      { mark: "flame", data: [{ from: "children" }], levels: 4 },
+      { mark: "polar", data: [{ from: "children" }], levels: 3 },
+    ]) {
+      const slow = await drawn(d, panel, scan_id).catch((e) => e.message);
+      const fast = await drawn(surveying(d), panel, scan_id).catch((e) => e.message);
+      const say = JSON.stringify(panel);
+      if (typeof slow === "string") {
+        assert.equal(typeof fast, "string", say);
+        continue;
+      }
+      if (panel.levels) {
+        // （一次问完的看得更全：小一点的文件夹里面也有，文件夹是哪一类也知道）
+        const spot = (r) => `${r.level} ${r.path} ${r.value} ${r.from.toFixed(9)}`;
+        const [was, is] = [slow, fast].map((x) => x.rows.map(spot));
+        assert.deepEqual(was.filter((x) => !is.includes(x)), [], say);
+        const looked = new Set(slow.rows.map((r) => r.path?.split("\\").slice(0, -1).join("\\")));
+        for (const r of fast.rows.filter((x) => !was.includes(spot(x)))) assert.ok(!looked.has(r.path.split("\\").slice(0, -1).join("\\")), `${say} ${r.path}`);
+      } else assert.deepEqual(fast.rows, slow.rows, say);
+      assert.ok(!fast.p.hidden, say);
+      assert.ok(fast.calls <= 8 || fast.calls < slow.calls / 3, `${say}：${slow.calls} 次变成 ${fast.calls} 次`);
+      // （答到一半坏了：回到老办法）
+      const bad = { tools: { ...surveying(d).tools, survey: { run: () => { throw new Error("too much"); } } } };
+      assert.deepEqual((await drawn(bad, panel, scan_id)).rows, slow.rows, say);
+    }
+  }
 });

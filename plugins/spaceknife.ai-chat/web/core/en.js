@@ -705,4 +705,7 @@ export const en = {
   "没能读的文件夹，以前那次 {was} 个，这次 {now} 个：变了的，有一部分可能只是没读到。": "Folders that could not be read: {was} in the earlier scan, {now} this time. Some of the change may be only that.",
   "{what}：有多大不知道，没有画，也没有算进去。": "{what}: the size isn’t known, so it is not drawn and not counted.",
   "（还有 {n} 处）": " (and {n} more)",
+  "在核对": "checking",
+  "{what}：变了的，有一部分可能只是没读到。": "{what}: some of the change may be only that.",
+  "两次扫描各有 {n} 个文件夹没能读，不一定是同样几个：变了的，有一部分可能只是没读到。": "Each scan had {n} folders that could not be read, not necessarily the same ones: some of the change may be only that.",
 };

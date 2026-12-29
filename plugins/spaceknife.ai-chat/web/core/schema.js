@@ -36,6 +36,9 @@ function plain(s, defs = s?.$defs ?? {}, depth = 0) {
 const FEW = ["describe", "list_children", "find", "cleanup_candidates", "stage_for_deletion", "deletion_basket", "list_scans", SHOW];
 /** With these a large model with little context can still scan what it is asked to look at. */
 const SCANS = ["scan", "scan_status"];
+/** For programs, not for models: a page of fields with sets that refer to each other. The plugin asks it itself where it
+ *  would go through many folders (survey.js). */
+const NOT = ["survey"];
 /** What small models use of `show`: with all ten arguments they fill in too much at once. */
 const SEEN = ["path", "visual", "highlight"];
 
@@ -43,7 +46,7 @@ const SEEN = ["path", "visual", "highlight"];
  *  too much to decide; `views`: whether it may change what the user sees. */
 export function toolsForModel(tools, { small = false, scans = false, simple = false, views = true } = {}) {
   return tools
-    .filter((t) => (!small || FEW.includes(t.name) || (scans && SCANS.includes(t.name))) && (views || t.name !== SHOW))
+    .filter((t) => !NOT.includes(t.name) && (!small || FEW.includes(t.name) || (scans && SCANS.includes(t.name))) && (views || t.name !== SHOW))
     .map((t) => {
       const input_schema = plain(t.input_schema);
       if (small && t.name === "find" && input_schema.properties.query) {

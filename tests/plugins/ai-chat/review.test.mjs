@@ -48,8 +48,8 @@ async function drawn(panel, title = "看看", more = {}) {
   if (p.all(".question").length) p.click("新对话");
   const n = fake.chats().length;
   p.ask("画一张图"); // （开放式的问题，插件会先退回一次、再补一次）
-  await until(() => fake.chats().length >= n + 2 && !p.busy(), "答完");
-  await sleep(400);
+  await until(() => fake.chats().length >= n + 2 && !p.busy(), "答完", 20_000);
+  await p.settled();
   // 不点开就看得到的字
   const seen = p.all(".chart.design").map((c) => {
     const copy = c.cloneNode(true);
@@ -963,7 +963,7 @@ const CASES = {
     const p = await open("claude", { tools: { ...tools(), ...disk } });
     p.ask("画一张图");
     await until(() => fake.chats().length >= 3 && !p.busy(), "答完");
-    await sleep(400);
+    await p.settled();
     for (const [where, e] of [["正文", p.all(".answer .md").at(-1)], ["图", p.all(".chart.design")[0]]]) if (/918/.test(e?.textContent ?? "")) assert.ok(e.querySelector(".unsure.number"), `${where}里的 918 GB 没有记号：${e.textContent.slice(0, 160)}`);
   },
   async "AI-60 同一处算了两遍，用户也要看得到"() {
@@ -971,7 +971,7 @@ const CASES = {
     const p = await open("claude", { tools: { ...tools(), ...disk } });
     p.ask("画一张图");
     await until(() => fake.chats().length >= 2 && !p.busy(), "答完");
-    await sleep(400);
+    await p.settled();
     const text = p.text(".chart.design");
     assert.ok(!/785 GB/.test(text) || /重复|两遍|两次/.test(text), `整个扫描才 537 GB，图上写着：${text.slice(0, 200)}`);
   },
@@ -1068,7 +1068,7 @@ const CASES = {
     const p = await open("claude", { tools: { ...tools(), show: { run: () => Object.assign(new Error("the user is using the window"), { code: "NOT_NOW" }) } } });
     p.ask("切到火焰图看看");
     await until(() => fake.chats().length >= 2 && !p.busy(), "答完");
-    await sleep(300);
+    await p.settled();
     const n = p.all("button").filter((b) => /切过去/.test(b.textContent)).length;
     assert.ok(n >= 1 && n <= 4, `有 ${n} 个按钮`);
   },
@@ -1242,7 +1242,7 @@ const CASES = {
     const p = await open("claude", { tools: { ...tools(), ...disk } });
     p.ask("画一张图");
     await until(() => fake.chats().length >= 2 && !p.busy(), "答完");
-    await sleep(300);
+    await p.settled();
     assert.equal(p.all("img, iframe, object").length, 0);
     assert.equal(p.all(".answer .md .chart.design").length, 1);
     assert.ok(!asked.some((u) => u.includes("a.example")), asked.join("、"));

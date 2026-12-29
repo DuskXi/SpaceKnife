@@ -133,6 +133,19 @@ impl Insight {
     }
 }
 
+/// What a rule for cleaning up says of an item itself, not of a folder it is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Word {
+    /// it can be cleaned up
+    Clean = 1,
+    /// so, but the rule goes by nothing but the name
+    CleanByName = 2,
+    Keep = 4,
+    /// a rule knows its name, and leaves it out at this place
+    LeftOut = 8,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuleText {
     pub title: String,
@@ -1380,6 +1393,37 @@ impl RuleSet {
         self.match_path(&nodes.path_lossy(node), kind, Some(size), lang)
     }
 
+    /// What these rules say of a node itself, whatever they say of a folder it is in.
+    pub fn word_on(&self, nodes: &Nodes, node: NodeId) -> Option<Word> {
+        let last = nodes.name_bytes(node);
+        if last.is_empty() {
+            return None;
+        }
+        let kind = nodes.kind(node);
+        let p = self.prepare(&nodes.path_lossy(node));
+        let at = p.segs.len() - 1;
+        let mut cands = Vec::new();
+        self.collect(&self.own, &p.low, at, at + 1, p.pmask, &mut cands);
+        if cands.is_empty() {
+            return None;
+        }
+        cands.sort_by_key(|&c| self.cand_key(c));
+        let size = Some(nodes.effective_size(node).1);
+        let kbit = kind_bit(kind);
+        let rule = |c: &Cand| &self.compiled[self.matchers[c.0].rule].rule;
+        if let Some(c) = cands.iter().find(|c| self.accepts(**c, &p, kbit, size)) {
+            let r = rule(c);
+            let name_only = |x: &String| !x.trim_start_matches("**/").contains('/');
+            return Some(match r.cleanup {
+                Cleanup::Keep => Word::Keep,
+                _ if r.parents.is_empty() && r.patterns.iter().all(name_only) => Word::CleanByName,
+                _ => Word::Clean,
+            });
+        }
+        let left_out = |c: &Cand| self.fits(*c, &p, kbit, size);
+        cands.iter().any(left_out).then_some(Word::LeftOut)
+    }
+
     // ------------------------------------------------------------------ internals
 
     fn prepare(&self, path: &str) -> PathInfo {
@@ -1498,6 +1542,16 @@ impl RuleSet {
     }
 
     fn accepts(&self, c: Cand, p: &PathInfo, kbit: u32, size: Option<i64>) -> bool {
+        let r = &self.compiled[self.matchers[c.0].rule];
+        let fold = r.pmask & p.pmask & FOLD != 0;
+        self.fits(c, p, kbit, size)
+            && r.exclude
+                .as_ref()
+                .is_none_or(|x| !x.full_match(fold, p.upto(c.1)))
+    }
+
+    /// [`RuleSet::accepts`], but for the places that the rule leaves out.
+    fn fits(&self, c: Cand, p: &PathInfo, kbit: u32, size: Option<i64>) -> bool {
         let (m, i) = c;
         let m = &self.matchers[m];
         let r = &self.compiled[m.rule];
@@ -1513,14 +1567,9 @@ impl RuleSet {
         if !m.pattern.full_match(fold, prefix) {
             return false;
         }
-        if let Some(parents) = &r.parents
-            && (i == 0 || !parents.full_match(fold, &p.segs[i - 1]))
-        {
-            return false;
-        }
-        r.exclude
+        r.parents
             .as_ref()
-            .is_none_or(|x| !x.full_match(fold, prefix))
+            .is_none_or(|parents| i > 0 && parents.full_match(fold, &p.segs[i - 1]))
     }
 
     /// Subtree matches among segments `0 .. upto` (the folders containing the item).

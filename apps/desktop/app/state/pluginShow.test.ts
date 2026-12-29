@@ -43,7 +43,7 @@ const view = (scan: string): ViewData =>
   ({
     state: { scan_id: scan, visual: "treemap", detail: 5, color_mode: "class", zoom_node: 0, selected: 9 },
     info: { generation: 3, seq: 1 },
-    frame: { info: { seq: 1 }, rowOf: (n: number) => (n > 100 ? -1 : n) },
+    frame: { info: { seq: 1, generation: 3 }, rowOf: (n: number) => (n > 100 ? -1 : n) },
     filter: null,
     parse: null,
     filterText: "",
@@ -170,7 +170,7 @@ describe("a plugin changes the picture", () => {
     const mark = async () => {
       vi.advanceTimersByTime(31_000);
       expect((await show({ marks: [{ path: "/a", node: 5 }], note: "看这里" })).done).toContain("highlight");
-      expect(v().marks).toEqual({ generation: 3, nodes: [5], by: { id: "a", name: "A" }, note: "看这里" });
+      expect(v().marks).toMatchObject({ places: ["/a"], generation: 3, nodes: [5], by: { id: "a", name: "A" }, note: "看这里" });
       patchView("v1", { noted: true }); // its words stand beside the mark
     };
     const key = (k: string) => noteUser({ type: "keydown", key: k, isTrusted: true, target: document.querySelector(".picture") } as unknown as Event);

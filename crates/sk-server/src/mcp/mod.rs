@@ -37,7 +37,8 @@ then `scan` a drive or folder (or `list_scans` for scans already open, `list_sna
 SpaceKnife's filter syntax (e.g. `*.iso;>1gb`, `\\node_modules`, `m>1y;>100mb`), and \
 `cleanup_candidates` for folders SpaceKnife knows how to clean (caches, temp files, build output) \
 with the reason and the safe way to clean them; `compare_folders` tells two folders apart (a copy \
-and its original, a backup), item by item. Every size is the space taken on disk (allocated) \
+and its original, a backup), item by item; `survey` answers questions across many folders (which \
+projects have build output, how much is of each month) in one call. Every size is the space taken on disk (allocated) \
 unless it says logical. Paths are absolute, as the system writes them. A file with several hard \
 links (uv, pnpm and other caches make them) counts once, at the path that sorts first, and its \
 other names show 0; `scan` says so where they can't be told apart. A cleanup candidate is \

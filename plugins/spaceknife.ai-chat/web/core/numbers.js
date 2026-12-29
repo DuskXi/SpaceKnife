@@ -6,23 +6,29 @@
 import { blocks, inlines } from "./markdown.js";
 
 export const UNITS = { B: 1, KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 };
-const NUMBER = /(?<![\p{L}\p{N}_.])(\d[\d,]*(?:\.\d+)?)\s*([TGMK]i?B(?![a-z])|[TGMK](?![a-z])|%|倍|成|折|[x×](?![a-z0-9]))?/giu;
+/** (`exp12` has no number in it; `能腾出900GB` does: Chinese and Japanese are written without spaces) */
+const NUMBER = /(?<![\p{Script=Latin}\p{N}_.])(\d[\d,]*(?:\.\d+)?)\s*([TGMK]i?B(?![a-z])|[TGMK](?![a-z])|%|倍|成|折|[x×](?![a-z0-9]))?/giu;
 /** What a number without a unit counts, where a word after it says so. */
 const COUNTED = /^\s*(?:个|项|张|份|files?\b|items?\b|folders?\b|directories\b)/i;
 
 /** Every number in a text: `{ said, at, value, half, kind }`, `half` of the last place that is written, `kind`
- *  one of size, share, plain, other (times and tenths, which nothing here gives). */
+ *  one of size, share, plain, other (times and tenths, which nothing here gives); `date`: a year, a month or a day of
+ *  one. Which one in a row something is (`第2`) says nothing of how much. */
 export function numbersOf(text) {
   const out = [];
-  for (const m of text.normalize("NFKC").matchAll(NUMBER)) {
+  const all = text.normalize("NFKC");
+  for (const m of all.matchAll(NUMBER)) {
+    if (!m[2] && /第\s*$/.test(all.slice(0, m.index))) continue;
     const digits = m[1].replace(/,+$/, "").replaceAll(",", "");
     const unit = m[2]?.toUpperCase().replace("IB", "B").replace(/^([TGMK])$/, "$1B");
     const one = UNITS[unit] ?? 1;
     const kind = UNITS[unit] ? "size" : unit === "%" ? "share" : unit ? "other" : "plain";
-    out.push({ said: m[0].trim(), at: m.index, value: Number(digits) * one, half: 0.5 * 10 ** -(digits.split(".")[1]?.length ?? 0) * one * (1 + 1e-9), kind, digits, counts: kind === "plain" && COUNTED.test(text.normalize("NFKC").slice(m.index + m[0].length)) });
+    out.push({ said: m[0].trim(), at: m.index, value: Number(digits) * one, half: 0.5 * 10 ** -(digits.split(".")[1]?.length ?? 0) * one * (1 + 1e-9), kind, digits, counts: kind === "plain" && COUNTED.test(all.slice(m.index + m[0].length)), ...(kind === "plain" && isDate(digits, all.slice(m.index + m[0].length)) && { date: true }) });
   }
   return out;
 }
+
+const isDate = (digits, after) => (/^(?:19|20)\d\d$/.test(digits) && /^\s*年/.test(after)) || (/^\d\d?$/.test(digits) && ((digits >= 1 && digits <= 12 && /^\s*月/.test(after)) || (digits >= 1 && digits <= 31 && /^\s*[日号]/.test(after))));
 
 /** Whether one of `list` is meant: numbers, or `{ value, half }` where they are rounded themselves. Rounded as it is
  *  written, but not so roughly that it says something else: 537 GB are no `1 TB`. */
