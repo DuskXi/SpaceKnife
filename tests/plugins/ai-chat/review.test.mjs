@@ -1406,7 +1406,60 @@ const CASES = {
     assert.deepEqual(doubtful("一共 1 千 3 百 GB。", from({ size_on_disk_text: "1300 GB" })), {});
   },
 
+  async "AI-98 一段里有很多没核对上的数，画「?」的时候页面不能停住"() {
+    const text = Array.from({ length: 4000 }, (_, i) => `${900 + (i % 90)} GB，`).join("");
+    fake.answer = ({ turn }) => (turn ? { text } : { calls: [{ name: "list_children", args: { scan_id: "s1" } }] });
+    const p = await open("openai");
+    let [last, gap] = [performance.now(), 0];
+    const beat = setInterval(() => {
+      const now = performance.now();
+      gap = Math.max(gap, now - last);
+      last = now;
+    }, 20);
+    p.ask("看看");
+    await until(() => fake.chats().length > 1, "第二步");
+    await until(() => p.all(".md .unsure.number").length === 4000, "都画上了", 60_000);
+    await sleep(50);
+    clearInterval(beat);
+    assert.ok(gap < 2000, `页面停住了 ${Math.round(gap)} 毫秒`);
+  },
+
+  async "AI-99 文件夹的名字就是数字、写在代码里：不算数，也不平白写「带『?』的数……」"() {
+    const [D, G] = ["C:\\data", 2 ** 30];
+    const child = (name, gb) => ({ path: `${D}\\${name}`, name, kind: "dir", size_on_disk: gb * G, size_on_disk_text: `${gb} GB`, files: 38 });
+    const list = { run: () => ({ path: D, children: [child("2024", 12), child("web", 3)], size_on_disk_text: "15 GB", files: 76 }) };
+    fake.answer = ({ turn }) => (turn ? { text: "The `2024` folder is 12 GB." } : { calls: [{ name: "list_children", args: { scan_id: "s1", path: D } }] });
+    const p = await open("openai", { tools: { ...tools(), list_children: list } });
+    p.ask("看看");
+    await until(() => fake.chats().length > 1, "第二步");
+    await p.settled();
+    assert.equal(p.all(".md .unsure.number").length, 0);
+    assert.equal(p.text(".unsure-note"), "", "一个「?」都没有，却写着带「?」的数");
+  },
+
   // ------------------------------------------------------------------ 查过没有问题的
+
+  async "好的：答完、核对完重画时，正按着的「新对话」「重新回答」「设置」还是原来那个，点了有反应"() {
+    fake.answer = ({ turn }) => (turn ? { pause: 20, text: `\`C:\\data\\p1\` 可以删，能腾出 911 GB。${"一二三四五。".repeat(10)}` } : { calls: [{ name: "list_children", args: { scan_id: "s1" } }] });
+    const p = await open("openai");
+    p.ask("哪些可以删？");
+    await until(() => p.text(".log").includes("一二三"), "在写");
+    const named = (label) => p.all("button").find((b) => (b.getAttribute("aria-label") ?? b.textContent).trim() === label);
+    const held = ["新对话", "设置", "全部对话"].map((x) => [x, named(x)]);
+    await until(() => !p.busy(), "答完");
+    const again = named("重新回答");
+    await p.settled();
+    await sleep(200);
+    for (const [x, b] of held) assert.ok(b && b === named(x), `「${x}」被换掉了`);
+    assert.ok(again && again === named("重新回答"), "「重新回答」被换掉了");
+    const n = fake.chats().length;
+    again.click();
+    await until(() => fake.chats().length > n, "重新回答");
+    await until(() => !p.busy(), "又答完");
+    held[0][1].click();
+    await until(() => !p.all(".question").length, "新对话打开了");
+  },
+
 
   async "好的：写完了还在存的时候换了地址，再按回车：先说前面的内容也会发过去，不直接发"() {
     const other = await startFake(() => ({ text: "好" }));
