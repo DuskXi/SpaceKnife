@@ -3,6 +3,7 @@
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
+import { listen } from "./fake.mjs";
 
 const UPSTREAM = "https://api.anthropic.com";
 /** 每百万 token 的价钱（美元，2026-12-28）。Haiku 一次提示超过 10 万 token 时贵 5 倍。 */
@@ -128,7 +129,7 @@ export async function startGateway({ key, budget, ledger, upstream = UPSTREAM })
       settle();
     }
   });
-  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+  await listen(server);
   g.url = `http://127.0.0.1:${server.address().port}`;
   g.close = () => (server.closeAllConnections(), new Promise((ok) => server.close(ok)));
   return g;
