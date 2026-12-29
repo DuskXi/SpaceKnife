@@ -4,23 +4,16 @@
 
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { after, before, test } from "node:test";
+import { after, before, test as run } from "node:test";
 
-import { findBrowser, openPage } from "./review-page.mjs";
+import { closeBrowser, closing, findBrowser, openPage } from "./review-page.mjs";
 import { startTools } from "./tools.mjs";
 import { cloudIn, workFolder, writer } from "./tree.mjs";
 
 const skip = !findBrowser() && "没有浏览器";
 let work, disk, tools, scan;
-const pages = [];
-let opened = 0;
-/** 同时最多开两个浏览器：再开就先关最早的。 */
-const start = async (o) => {
-  while (pages.length > 1) await pages.shift().close();
-  const page = await openPage({ tools, scan, home: join(work.dir, `b${++opened}`), ...o });
-  pages.push(page);
-  return page;
-};
+const test = (name, o, f) => run(name, o, closing(f));
+const start = (o) => openPage({ tools, scan, home: work.dir, ...o });
 const open = async (change) => {
   const page = await start({ change });
   await page.ready();
@@ -44,7 +37,7 @@ before(async () => {
   scan = (await tools.call("list_scans")).scans.find((s) => s.scan_id === scan_id);
 });
 after(async () => {
-  for (const p of pages) await p.close();
+  await closeBrowser();
   await tools?.stop();
   work?.remove();
 });
@@ -227,11 +220,11 @@ test("查的时候是骨架，进度由程序画；查完一次列全；按了�
 test("查不成：说为什么，可以再试一次", { skip }, async () => {
   let fails = true;
   const page = await start({ change: async (name, _args, go) => {
-    if (name === "survey" && fails) throw Object.assign(new Error("too many items are of these sets"), { code: "INVALID" });
+    if (name === "survey" && fails) throw Object.assign(new Error("the scan is closed"), { code: "INVALID" });
     return go();
   } });
   await page.until(`document.querySelector(".news").innerText.includes("没有查完")`);
-  assert.match(await text(page, ".news"), /too many items/);
+  assert.match(await text(page, ".news"), /the scan is closed/);
   assert.equal(await page.eval(`[...document.querySelectorAll(".skeleton")].filter((e) => e.getClientRects().length).length`), 0);
   fails = false;
   await page.press("再试一次");

@@ -6,9 +6,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
-import { after, before, test } from "node:test";
+import { after, before, test as run } from "node:test";
 
-import { asHome, findBrowser, openPage } from "./review-page.mjs";
+import { asHome, closeBrowser, closing, findBrowser, openPage } from "./review-page.mjs";
 import { findCli, startTools } from "./tools.mjs";
 import { workFolder, writer } from "./tree.mjs";
 
@@ -16,10 +16,10 @@ const BIG = 1_200_000;
 const skip = !findBrowser() && "没有浏览器";
 const ODD = ["a & !b; (c) #1", "x'y%20[z]", "App", "App2", "多字节 é \u202egnp", `long${"x".repeat(150)}`];
 let work, disk, tools, few, many, odd, all, busy;
-const pages = [];
-let opened = 0;
+const test = (name, o, f) => run(name, o, closing(f));
+const pages = []; // 开过的，最后看有没有出过错
 const start = async (o) => {
-  const page = await openPage({ tools, scan: few, home: join(work.dir, `b${++opened}`), ...o });
+  const page = await openPage({ tools, scan: few, home: work.dir, ...o });
   pages.push(page);
   return page;
 };
@@ -28,7 +28,6 @@ const open = async (o) => {
   await page.ready();
   return page;
 };
-let slow; // 205 个项目的那一页
 const foot = (page) => page.eval(`document.querySelector(".foot").innerText`);
 /** 一个项目的那一行，展开。 */
 const row = (name) => `(() => { const r = [...document.querySelectorAll(".project")].find((e) => e.querySelector(".name").innerText === ${JSON.stringify(name)}); const h = r.querySelector(".head"); if (h.getAttribute("aria-expanded") !== "true") h.click(); return r; })()`;
@@ -74,12 +73,9 @@ before(async () => {
     for (let k = 0; k < 110; k++) f(`busy/app${i}/node_modules/x/${k}.js`, 1, 5);
   }
   [few, many, odd, all, busy] = [await scan("few"), await scan("many"), await scan("odd"), await scan("home"), await scan("busy")];
-  // 一秒最多约 30 次调用，这一页要十几秒：先在后面载入，别的测试接着跑，最后才用它
-  slow = open({ scan: many });
-  slow.catch(() => {});
 });
 after(async () => {
-  for (const p of pages) await p.close();
+  await closeBrowser();
   await tools?.stop();
   work?.remove();
 });
@@ -420,7 +416,7 @@ test("DC-35 选中的东西刚刚没了：要说一声，不能一片空白", { 
 });
 
 test("DC-11 快捷按钮勾上了列表里还没画出来的，要写明有多少看不见；DC-20 超过 200 项时有办法先放一部分", { skip }, async (t) => {
-  const page = await slow;
+  const page = await open({ scan: many });
   const drawn = await page.eval(`document.querySelectorAll(".project").length`);
   assert.equal(await page.press("选中半年没动的"), true);
   const said = await foot(page);

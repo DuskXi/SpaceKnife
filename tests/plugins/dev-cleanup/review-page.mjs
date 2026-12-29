@@ -25,34 +25,112 @@ export const asHome = (home) => {
   return { hide, show };
 };
 
-/** @param o `tools`：startTools()；`scan`：现在打开的扫描；`change(name, args, answer)`：改动某次答复；
- *  `look`：用户正在看哪里，`{ folder, selected }`，null 是没有在看扫描；`command`：打开它的命令；`heard(消息)`：页面发来的每一条；`answers`：
- *  别的调用怎么答，`{ "view.reveal": (args) => … }`；
- *  `size`：窗口多大
- *  @returns 页面：`eval`、`until`、`basket`、`saved`、`context` */
-export async function openPage({ tools, scan, home, language = "zh-CN", look = {}, command = null, size = "1000,900", change = async (_n, _a, answer) => answer(), heard = () => {}, answers = {} }) {
+/** 等一件事，最多几毫秒；不留下计时器拖住进程。 */
+const within = (ms, what) => {
+  let clock;
+  return Promise.race([what, new Promise((r) => (clock = setTimeout(r, ms)))]).finally(() => clearTimeout(clock));
+};
+
+/** 同时最多几个页面；再开就先关最早的。 */
+const MOST = 2;
+/** 开着的页面，最早的在前。 */
+const pages = [];
+/** 这个进程的浏览器（一个 Promise），开第一个页面时才起。**一份测试只有一个**：一个浏览器要十来个进程、
+ *  几百 MB，每条测试各开一个、最后才关的时候，攒到过 313 个进程、14 GB（2026-12-29）。 */
+let browser = null;
+
+/** 用管道控制它，不用端口：测试的进程不管怎么结束，管道一断它就自己退，不会留下。 */
+async function startBrowser(home) {
+  const profile = join(home, "browser");
+  rmSync(profile, { recursive: true, force: true });
+  mkdirSync(profile, { recursive: true });
+  const child = spawn(findBrowser(), ["--headless=new", "--remote-debugging-pipe", "--no-startup-window", `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "--disable-extensions", "--disable-breakpad", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", ...(process.env.SK_GPU_ARGS?.split(" ").filter(Boolean) ?? [])], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
+  const [to, from] = child.stdio.slice(3);
+  const [pending, sessions] = [new Map(), new Map()]; // 等着答复的；每个页面听自己的消息
+  const gone = new Promise((r) => {
+    const end = () => {
+      for (const { no } of pending.values()) no(new Error("浏览器没有了"));
+      pending.clear();
+      browser = null;
+      r();
+    };
+    child.once("exit", end).once("error", end);
+  });
+  for (const pipe of [to, from]) pipe.on("error", () => {});
+  let n = 0;
+  const cdp = (method, params = {}, sessionId = undefined) => new Promise((ok, no) => (pending.set(++n, { ok, no }), to.write(`${JSON.stringify({ id: n, method, params, sessionId })}\0`)));
+  let rest = [];
+  from.on("data", (data) => {
+    for (let end; (end = data.indexOf(0)) >= 0; data = data.subarray(end + 1)) {
+      const m = JSON.parse(Buffer.concat([...rest, data.subarray(0, end)]).toString());
+      rest = [];
+      if (!m.id) sessions.get(m.sessionId)?.(m);
+      else if (m.error) pending.get(m.id)?.no(new Error(m.error.message));
+      else pending.get(m.id)?.ok(m.result);
+      pending.delete(m.id);
+    }
+    rest.push(data);
+  });
   const site = http.createServer((q, a) => {
     const path = new URL(q.url, "http://x").pathname;
     const file = path.startsWith("/_sk/") ? join(SDK, path.slice(5)) : join(WEB, path === "/" ? "index.html" : path);
     if (!existsSync(file)) return void a.writeHead(404).end();
     a.writeHead(200, { "content-type": `${TYPES[extname(file)] ?? "text/plain"}; charset=utf-8` }).end(readFileSync(file, "utf8"));
   });
-  await new Promise((r) => site.listen(0, "127.0.0.1", r));
-  const profile = join(home, "browser");
-  rmSync(profile, { recursive: true, force: true });
-  mkdirSync(profile, { recursive: true });
-  const browser = spawn(findBrowser(), ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "--disable-background-networking", "--disable-component-update", "--disable-sync", `--window-size=${size}`, ...(process.env.SK_GPU_ARGS?.split(" ").filter(Boolean) ?? []), "about:blank"], { stdio: "ignore" });
-  const gone = new Promise((r) => browser.once("exit", r));
-  const portFile = join(profile, "DevToolsActivePort");
-  for (let i = 0; !existsSync(portFile) && i < 200; i++) await sleep(50);
-  await sleep(100);
-  const port = readFileSync(portFile, "utf8").split("\n")[0];
-  const target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === "page");
-  const ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((ok, no) => ((ws.onopen = ok), (ws.onerror = no)));
-  let n = 0;
-  const pending = new Map();
-  const cdp = (method, params = {}) => new Promise((ok, no) => (pending.set(++n, (m) => (m.error ? no(new Error(m.error.message)) : ok(m.result))), ws.send(JSON.stringify({ id: n, method, params }))));
+  site.keepAliveTimeout = 0; // （不然它可能正好在页面要用的时候断开）
+  const close = async () => {
+    // （它可能还没答复就断开了：只等答复会一直等下去）
+    await within(3000, Promise.race([cdp("Browser.close").catch(() => {}), gone]));
+    to.destroy();
+    await within(5000, gone);
+    if (child.exitCode === null) child.kill();
+    site.close();
+    site.closeAllConnections();
+  };
+  const me = { cdp, sessions, close };
+  try {
+    await new Promise((r) => site.listen(0, "127.0.0.1", r));
+    me.address = `http://127.0.0.1:${site.address().port}/`;
+    if (!(await within(20_000, cdp("Browser.getVersion")))) throw new Error("浏览器二十秒没有起来");
+    return me;
+  } catch (e) {
+    await close();
+    throw e;
+  }
+}
+
+/** 开着的页面都关掉。 */
+export async function closePages() {
+  while (pages.length) await pages[0].close();
+}
+/** 连浏览器一起关掉。每份测试的 `after` 里要有。 */
+export async function closeBrowser() {
+  await closePages();
+  await (await browser?.catch(() => null))?.close();
+}
+/** 一条测试：测完当场关掉它开的页面，不管过没过。 */
+export const closing = (run) => async (t) => {
+  try {
+    await run(t);
+  } finally {
+    await closePages();
+  }
+};
+
+/** @param o `tools`：startTools()；`scan`：现在打开的扫描；`home`：浏览器的数据放哪（一个进程里第一次说的算）；
+ *  `change(name, args, answer)`：改动某次答复；
+ *  `look`：用户正在看哪里，`{ folder, selected }`，null 是没有在看扫描；`command`：打开它的命令；`heard(消息)`：页面发来的每一条；`answers`：
+ *  别的调用怎么答，`{ "view.reveal": (args) => … }`；
+ *  `size`：窗口多大
+ *  @returns 页面：`eval`、`until`、`basket`、`saved`、`context`、`close` */
+export async function openPage({ tools, scan, home, language = "zh-CN", look = {}, command = null, size = "1000,900", change = async (_n, _a, answer) => answer(), heard = () => {}, answers = {} }) {
+  while (pages.length >= MOST) await pages[0].close();
+  const { cdp: ask, sessions, address } = await (browser ??= startBrowser(home));
+  // 一个页面一个隐身的上下文：存的东西、窗口都各是各的
+  const { browserContextId } = await ask("Target.createBrowserContext", { disposeOnDetach: true });
+  const { targetId } = await ask("Target.createTarget", { url: "about:blank", browserContextId });
+  const { sessionId } = await ask("Target.attachToTarget", { targetId, flatten: true });
+  const cdp = (method, params) => ask(method, params, sessionId);
 
   const page = { basket: [], saved: [], errors: [], context: { language, theme: "light", scan: look && { scan_id: scan.scan_id, folder: scan.roots[0], selected: "", ...look } } };
   const covers = (above, path) => path === above || path.startsWith(`${above}\\`) || path.startsWith(`${above}/`);
@@ -90,9 +168,7 @@ export async function openPage({ tools, scan, home, language = "zh-CN", look = {
     return {};
   };
   const tell = (m) => cdp("Runtime.evaluate", { expression: `window.__tell(${JSON.stringify(m)})` }).catch(() => {});
-  ws.onmessage = async (e) => {
-    const m = JSON.parse(e.data);
-    if (m.id) return pending.get(m.id)?.(m), void pending.delete(m.id);
+  sessions.set(sessionId, async (m) => {
     if (m.method === "Runtime.exceptionThrown") page.errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
     if (m.method !== "Runtime.bindingCalled") return;
     const c = JSON.parse(m.params.payload);
@@ -103,12 +179,23 @@ export async function openPage({ tools, scan, home, language = "zh-CN", look = {
     } catch (x) {
       await tell({ id: c.id, error: { code: x.code ?? "FAILED", message: x.message } });
     }
-  };
+  });
+  let closed = null;
+  page.close = () => (closed ??= (async () => {
+    pages.splice(pages.indexOf(page), 1);
+    sessions.delete(sessionId);
+    await within(5000, ask("Target.disposeBrowserContext", { browserContextId }).catch(() => {}));
+  })());
+  pages.push(page);
+  /** 面板变成多大。 */
+  page.resize = (width, height) => cdp("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+  await page.resize(...size.split(",").map(Number));
+  await cdp("Emulation.setFocusEmulationEnabled", { enabled: true }); // （两个页面都像在眼前）
   await cdp("Runtime.enable");
   await cdp("Page.enable");
   await cdp("Runtime.addBinding", { name: "__post" });
   await cdp("Page.addScriptToEvaluateOnNewDocument", { source: `{ let f = () => {}; window.__tell = (m) => f(m); window.__sk = { post: (m) => window.__post(JSON.stringify(m)), listen: (g) => { f = g; } }; }` });
-  await cdp("Page.navigate", { url: `http://127.0.0.1:${site.address().port}/` });
+  await cdp("Page.navigate", { url: address });
   page.eval = async (expression) => {
     const r = await cdp("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
@@ -121,21 +208,7 @@ export async function openPage({ tools, scan, home, language = "zh-CN", look = {
   page.ready = () => page.until(`document.body.innerText.includes("没有读文件内容") && !document.querySelector(".top .icon-btn").disabled`, 45);
   page.press = (words) => page.eval(`(() => { const b = [...document.querySelectorAll("button")].find((e) => e.getClientRects().length && e.innerText.trim().startsWith(${JSON.stringify(words)})); if (!b || b.disabled) return false; b.click(); return true; })()`);
   page.tell = (event, data) => tell({ event, data });
-  /** 面板变成多大。 */
-  page.resize = (width, height) => cdp("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
   page.shot = async () => Buffer.from((await cdp("Page.captureScreenshot", { format: "png" })).data, "base64");
-  /** 等一件事，最多几毫秒；不留下计时器拖住进程。 */
-  const within = (ms, what) => {
-    let clock;
-    return Promise.race([what, new Promise((r) => (clock = setTimeout(r, ms)))]).finally(() => clearTimeout(clock));
-  };
-  page.close = async () => {
-    // （浏览器可能还没答复就断开了：只等答复会一直等下去）
-    await within(3000, Promise.race([cdp("Browser.close").catch(() => {}), gone]));
-    ws.close();
-    await within(5000, gone);
-    if (browser.exitCode === null) browser.kill();
-    site.close();
-  };
+  await page.until(`document.querySelector(".news")`); // （载入不成的，在这里就说）
   return page;
 }
