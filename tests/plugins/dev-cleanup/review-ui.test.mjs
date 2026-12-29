@@ -435,6 +435,22 @@ test("DC-71 没有查完时，不能说成一定有东西可清理", { skip }, a
   }
 });
 
+test("DC-72 没有查全时：小文件夹的按钮后到，不能把已经列出来的项目往下顶（DC-59）", { skip }, async () => {
+  let answer;
+  const held = new Promise((r) => (answer = r));
+  const page = await open({ change: async (name, args, go) => {
+    if (name === "list_children" && args.limit === 500) await held;
+    const r = await go();
+    if (name === "survey") r.tables.made.cut = true;
+    return r;
+  } });
+  const top = () => page.eval(`document.querySelector(".project").getBoundingClientRect().top`);
+  const before = await top();
+  answer();
+  await page.until(`document.querySelectorAll(".list .off button").length > 0`);
+  assert.ok(Math.abs((await top()) - before) < 2, `往下跳了 ${Math.round((await top()) - before)} 像素，正要勾的会勾到上一个`);
+});
+
 test("DC-38 换到别的扫描以后，「整个扫描：甲」看的还是甲", { skip }, async () => {
   const page = await open({ scan: few });
   // 用户去看另一个扫描的标签，再回来：列表还是之前那个，下拉框里也写着它的名字
