@@ -62,6 +62,9 @@ struct Shown {
     check: RefCell<Option<(Bait, String)>>,
     // after the view: it has to outlive it
     _context: wry::WebContext,
+    /// the window it is in, which wry lets go of with it (`platform::hold_main`)
+    #[cfg(windows)]
+    main: WebviewWindow,
 }
 
 /// The web view the walls were tried with and held (its version: WebView2 updates itself).
@@ -381,8 +384,12 @@ fn close(shown: Option<Shown>) {
         platform::end_process(&v);
         #[cfg(target_os = "linux")]
         platform::let_go(v);
+        #[cfg(windows)]
+        let main = v.main.clone();
         #[cfg(not(target_os = "linux"))]
         drop(v);
+        #[cfg(windows)]
+        platform::hold_main(&main);
     }
 }
 
@@ -530,7 +537,12 @@ fn make(
             .with_custom_protocol(sk_core::plugins::page::SCHEME.into(), move |_, r| {
                 serve(r.method().as_str(), r.uri())
             });
-        platform::build(window, builder, server, &plugin.id)?
+        let view = platform::build(window, builder, server, &plugin.id);
+        #[cfg(windows)]
+        if view.is_err() {
+            platform::hold_main(window); // it may have been there, and gone again
+        }
+        view?
     };
     let url = plugin.page.url();
     SHOWN.with(|v| {
@@ -540,6 +552,8 @@ fn make(
             loaded,
             check: RefCell::new(None),
             _context: context,
+            #[cfg(windows)]
+            main: window.clone(),
         });
     });
     let (app, s, id) = (
