@@ -662,6 +662,8 @@ for (let page = r; ; ) { …; if (!page.next) break; page = await sk.tools.call(
 
 **成品不压缩**：装插件的人想看它做什么，看得懂。
 
+**成品里没有作者电脑上的路径**：打包工具在每个模块前写它的来源，项目文件夹以外的写成从 `node_modules` 开始，或只写文件名（`vite.js` 的 `withoutPaths`）。别处还有的话，`sk-plugin check`、`pack`、`release` 找到作者的家文件夹就停，说出在哪个文件第几行。
+
 **从仓库安装时成品怎么放（待定，用户还没有点头）。** 现在的推荐：成品是源码那个提交的子提交，版本标签打在成品上，分支里只有源码。第 8.4 节的安装办法不用改，从标签能一步走回源码。`npm run release` 就是这么做的；要换成别的（例如取 Release 里的附件），只动 `packages/plugin-sdk/bin.js`。
 
 ## 6. 权限

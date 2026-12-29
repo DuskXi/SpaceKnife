@@ -3,7 +3,7 @@
 // v1.css, the tools are answered by spaceknife-cli.
 import { randomUUID } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { parse } from "smol-toml";
 import { openTools, runCli } from "./cli.js";
 
@@ -26,6 +26,21 @@ const POLICY = [
 /** Whether a request comes from this computer: with `vite --host` others can open the page too, and the
  *  key is in it. */
 export const fromHere = (address = "") => /^(::ffff:)?127\.|^::1$/.test(address);
+
+/** The bundler writes where each module came from as a comment above it. For one outside the plugin's
+ *  folder (a linked package, another drive) that is a path of this computer, with the user's name in
+ *  it: from node_modules on, or the file's name, says as much. `ids`: the modules' files. */
+export function withoutPaths(code, ids, root) {
+  const plain = (path) => path.replaceAll("\\", "/");
+  const from = `${plain(resolve(root))}/`;
+  const outside = new Set(ids.map((id) => plain(id).split("?")[0]).filter((file) => !file.startsWith(from)));
+  return code.replace(/^(\s*\/\/(?:#region)? ?)(\S.*)$/gm, (line, start, path) => {
+    const file = [path, plain(resolve(root, path))].map((f) => f.split("?")[0]).find((f) => outside.has(f));
+    if (!file) return line;
+    const at = file.lastIndexOf("/node_modules/");
+    return start + (at < 0 ? basename(file) : file.slice(at + 1));
+  });
+}
 
 /** The channel under v1.js: here it goes to the frame around the page. */
 const CHANNEL = `(() => {
@@ -133,6 +148,8 @@ export function spaceknife({ data = "sample" } = {}) {
         };
       };
     },
+
+    renderChunk: (code, chunk) => ({ code: withoutPaths(code, chunk.moduleIds, root), map: null }),
 
     closeBundle() {
       if (!building || !existsSync(out)) return; // (a server that ends comes here too)
