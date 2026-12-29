@@ -211,7 +211,7 @@ function chips() {
 
 const TABS = {
   projects: {
-    none: () => "没有找到，或者都被筛掉了。",
+    none: () => (result.projects.length ? "都被筛掉了。" : "没有找到。"),
     row: (c) => again(c.project, () => projectRow(c, page)),
     intro(all) {
       const old = all.filter((c) => isIdle(c.project, HALF_A_YEAR)).flatMap((c) => c.items.map((i) => i.path)).filter((p) => !basket.has(p));
@@ -252,8 +252,8 @@ function drawList(anew = true) {
   refill(parts.head, all.length > 0 && head?.());
   const isCut = result.cut?.[tab];
   refill(parts.intro,
-    isCut && [h("p", { class: "warn" }, t("没有查全：东西太多，只有最大的一部分。没有列出来的，不等于没有。")), narrower],
-    all.length ? intro(all) : [h("p", { class: "intro quiet" }, t(isCut ? "没有查到，但是没有查全，不能说没有。" : none())), tab === "projects" && h("div", { class: "off" }, chips())]);
+    (isCut || (tab === "projects" && result.cut?.dates)) && [h("p", { class: "warn" }, t(isCut ? "没有查全：东西太多，只有最大的一部分。没有列出来的，不等于没有。" : "东西太多，有的项目日期没有查全，不会当成很久没动。")), narrower],
+    all.length ? intro(all) : [h("p", { class: "intro quiet" }, t(isCut && !result[tab].length ? "没有查到，但是没有查全，不能说没有。" : none())), tab === "projects" && h("div", { class: "off" }, chips())]);
   arrange(parts.rows, list);
   fill(parts.after,
     more > 0 && h("button", { type: "button", class: "ghost more", onclick: () => ((shown += ROWS), drawList()) }, t("再显示一些（还有 {n} 个）", { n: more })),
@@ -356,7 +356,7 @@ async function start(where = null, which = null) {
     if (out.cut) narrower = smallerFolders();
   } catch (e) {
     if (working !== mine) return; // started again meanwhile
-    if (signal.aborted) say(t("停下来了，没有结果。这里空着是因为没有查完，不是没有东西可清理。"), tryAgain(t("重新查")));
+    if (signal.aborted) say(t("停下来了，没有结果。没有查完，不等于没有东西可清理。"), tryAgain(t("重新查")));
     else sayFailed(e);
   } finally {
     if (working === mine) {
@@ -384,9 +384,9 @@ const tryAgain = (text) => h("button", { type: "button", class: "ghost", onclick
 /** Why there is nothing to see: never as if there were nothing to clean. */
 function sayFailed(e) {
   // (more than the program works out at once: that is so the next time, too)
-  if (e.code === "TOO_MANY") return say(t("东西太多，程序一次算不完，所以没有结果，不是没有东西可清理。可以只看一个小一点的文件夹："), smallerFolders());
+  if (e.code === "TOO_MANY") return say(t("东西太多，程序一次算不完，所以没有结果，不等于没有东西可清理。"), smallerFolders());
   if (e.code === "PERMISSION_DENIED") return say(t("没有看扫描的权限：在设置的「插件」页里打开它。"), tryAgain(t("再试一次")));
-  say(t("没有查完，所以没有结果，不是没有东西可清理：{why}", { why: e.message }), tryAgain(t("再试一次")));
+  say(t("没有查完，所以没有结果，不等于没有东西可清理：{why}", { why: e.message }), tryAgain(t("再试一次")));
 }
 
 let narrower = null; // the way on where a result has not all there is
@@ -395,11 +395,14 @@ function smallerFolders() {
   const box = h("div", { class: "off" });
   const { scan_id, roots } = scan;
   const at = under ?? (roots.length === 1 ? roots[0] : null);
-  const button = (path, bytes) => h("button", { type: "button", class: "ghost", onclick: () => start(path, scan_id) }, `${visible(nameOf(path))}${bytes ? `　${size(bytes)}` : ""}`);
-  if (!at) box.append(...roots.map((path) => button(path)));
-  else sk.tools.call("list_children", { scan_id, path: at, sort: "size", limit: 12 }, { signal: life.signal }).then(
-    ({ items }) => box.append(...items.filter((i) => i.kind === "dir").slice(0, 6).map((i) => button(i.path, i.size_on_disk))),
-    () => {},
+  const show = (folders) => box.append(
+    h("span", null, t(folders.length ? "只看一个小一点的文件夹：" : "这里面没有小一点的文件夹可选。请单独扫描放代码的文件夹。")),
+    ...folders.map(([path, name, bytes]) => h("button", { type: "button", class: "ghost", title: visible(path), onclick: () => start(path, scan_id) }, `${visible(name)}${bytes ? `　${size(bytes)}` : ""}`)));
+  if (!at) show(roots.map((path) => [path, path])); // (two of them may have one name)
+  // (the largest may all be files: films, disks of virtual machines)
+  else sk.tools.call("list_children", { scan_id, path: at, sort: "size", limit: 500 }, { signal: life.signal }).then(
+    ({ items }) => show(items.filter((i) => i.kind === "dir").slice(0, 6).map((i) => [i.path, i.name, i.size_on_disk])),
+    () => show([]),
   );
   return box;
 }

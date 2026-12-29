@@ -275,7 +275,7 @@ test("范围外面的项目问不成时，日期写不知道，不拿生成的�
   } };
   const r = await look({ tools: failing, scan, under });
   assert.deepEqual(r.projects.map((p) => [rel(p.path), p.blind, isIdle(p, 0)]), [["mono/packages/a", true, false]]);
-  assert.deepEqual([r.projects[0].missing, r.projects[0].changed, r.projects[0].file, r.projects[0].last], [true, null, null, null], "不拿 node_modules 的日期顶替");
+  assert.deepEqual([r.projects[0].missing, r.projects[0].changed, r.projects[0].file, r.projects[0].last], ["failed", null, null, null], "不拿 node_modules 的日期顶替");
   assert.equal((await look({ tools, scan, under })).projects[0].blind, false, "对照：问得成");
   // 停下来的不算问不成
   const stop = new AbortController();
@@ -322,11 +322,11 @@ test("没给全的：少了哪一栏写明；会把结论说错的，不当成�
   } } });
   const count = (r) => [r.projects.flatMap((p) => p.items).length, r.unsure.length];
   assert.equal(result.cut, null);
-  assert.deepEqual((await cutting(["unsure"])).cut, { projects: false, unsure: true, caches: false });
-  assert.deepEqual((await cutting(["cache"])).cut, { projects: false, unsure: false, caches: true });
+  assert.deepEqual((await cutting(["unsure"])).cut, { projects: false, unsure: true, caches: false, dates: false });
+  assert.deepEqual((await cutting(["cache"])).cut, { projects: false, unsure: false, caches: true, dates: false });
   // 产物没给全：认不出来的也可能在少掉的里面
   const made = await cutting(["made"]);
-  assert.deepEqual([made.cut, ...count(made)], [{ projects: true, unsure: true, caches: false }, ...count(result)]);
+  assert.deepEqual([made.cut, ...count(made)], [{ projects: true, unsure: true, caches: false, dates: false }, ...count(result)]);
   // 里面有没有别人的东西没查完：没找到不等于没有
   const all = result.projects.flatMap((p) => p.items);
   const guest = await cutting(["guest"]);
@@ -338,8 +338,10 @@ test("没给全的：少了哪一栏写明；会把结论说错的，不当成�
   // 真的找到了的，照样说是哪一个
   assert.ok(guest.unsure.some((i) => [i.doubt, ...i.notes].some((d) => d[0] === DOUBTS.repository)));
   // 子模块没给全，或者项目的那一行没给：日期不知道
-  assert.ok((await cutting(["linked"], ["linked"])).projects.every((p) => p.blind && !isIdle(p, 0)));
-  assert.ok((await cutting(["projects"], ["projects"])).projects.filter((p) => !p.alone).every((p) => p.blind));
+  const linked = await cutting(["linked"], ["linked"]);
+  assert.ok(linked.projects.every((p) => p.blind && p.missing === "cut" && !isIdle(p, 0)));
+  assert.deepEqual(linked.cut, { projects: false, unsure: false, caches: false, dates: true });
+  assert.ok((await cutting(["projects"], ["projects"])).projects.filter((p) => !p.alone).every((p) => p.blind && p.missing === "cut"));
 });
 
 test("详情：占多少、清单、锁文件、最大的几样；问得不多", async () => {

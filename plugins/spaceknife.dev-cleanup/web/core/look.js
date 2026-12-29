@@ -34,12 +34,11 @@ const projectOf = ({ path, owner }) => {
 /** @param o `tools`: sk.tools; `scan`: one of list_scans; `under`: a folder of it, null: all of it; `signal`
  *    stops it
  *  → `projects`: { path, name, repository, alone, link, items, size, and its dates (choose.js) }, `unsure`,
- *    `caches`; `cut`: which of these three don't have all there is, or null */
+ *    `caches`; `cut`: which of these three don't have all there is, and whether some `dates` don't; or null */
 export async function look({ tools, scan, under = null, signal }) {
   const { rows, cut } = await ask(QUESTION, { tools, scan, under, signal });
   const isCut = (...tables) => tables.some((name) => cut.has(name));
   const out = { projects: [], unsure: [], caches: [], cut: null };
-  if (isCut("made", "lacking", "unsure", "cache")) out.cut = { projects: isCut("made"), unsure: isCut("made", "lacking", "unsure"), caches: isCut("cache") };
   // the project or the repository may lie around the folder that is looked at: then it has no row, and is asked
   // for from the outermost on. (Without an answer its dates are not known, and the page says so.)
   let from = under;
@@ -50,7 +49,7 @@ export async function look({ tools, scan, under = null, signal }) {
     const more = await ask(AROUND, { tools, scan, under: outermost, signal }).catch(() => signal?.throwIfAborted());
     for (const [name, list] of Object.entries(more?.rows ?? {})) rows[name] = [...rows[name], ...list];
     if (more) from = outermost;
-    if (more?.cut.has("linked")) cut.add("linked");
+    for (const name of more?.cut ?? []) cut.add(name);
   }
 
   // ---------------------------------------------------------------- repositories, and their copies
@@ -156,7 +155,7 @@ export async function look({ tools, scan, under = null, signal }) {
     const around = there && !isInside(there.path, path) ? time(there) : null; // (else it is one of the others)
     const blind = missing || isUnread([...(mine ?? [row]), ...(whole ?? [])]);
     const [at, changed] = [time(last), time(source)];
-    return { last: at === null && around === null ? null : Math.max(at ?? 0, around ?? 0), changed, file: source?.path ?? null, made: at !== null && at !== changed ? at : null, around, blind, missing };
+    return { last: at === null && around === null ? null : Math.max(at ?? 0, around ?? 0), changed, file: source?.path ?? null, made: at !== null && at !== changed ? at : null, around, blind, missing: missing && (isCut("linked", "projects", "repositories") ? "cut" : "failed") };
   };
 
   /** Puts what was recognised, or is doubtful, where it belongs. */
@@ -193,6 +192,8 @@ export async function look({ tools, scan, under = null, signal }) {
   for (const r of free(rows.unsure)) if (!seen.has(r.path)) place(r, { doubt: [UNSURE[Object.keys(UNSURE).find((n) => isSame(n, nameOf(r.path), r.path))]] });
   out.projects = [...projects.values()];
   for (const p of out.projects) p.items.sort((a, b) => b.size - a.size);
+  const less = { projects: isCut("made"), unsure: isCut("made", "lacking", "unsure"), caches: isCut("cache"), dates: out.projects.some((p) => p.missing === "cut") };
+  if (Object.values(less).some(Boolean)) out.cut = less;
   out.caches = rows.cache.map((r) => ({ path: r.path, size: r.size_on_disk, cache: CACHES.find((c) => c.id === r.as) }));
   return out;
 }

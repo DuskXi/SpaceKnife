@@ -17,7 +17,7 @@ const list = (names) => names.slice(0, MOST).map((n) => (n === NAMELESS ? t("云
 export const reasonText = ([text, values = {}]) => t(text, Object.fromEntries(Object.entries(values).map(([k, v]) => [k, Array.isArray(v) ? list(v) : visible(v)])));
 
 /** Why the dates of a project may be wrong (look.js, `blind`); null: they aren't. */
-export const datesText = (p) => (p.blind ? t(p.missing ? "日期没有查全，可以重新查一次" : "有读不到的文件夹，不一定准") : null);
+export const datesText = (p) => (p.blind ? t({ cut: "东西太多，日期没有查全", failed: "日期没有查全，可以重新查一次" }[p.missing] ?? "有读不到的文件夹，不一定准") : null);
 
 /** The proof of a kind (kinds.js). */
 export function proofText(proof) {
