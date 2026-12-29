@@ -1,6 +1,7 @@
 //! Which folders a plugin is looking at now (docs/plugins.md, section 5.8), for the window to show in
 //! the picture and in its status bar. The page doesn't say it: it is what it asks the tools for, so
-//! it is where it really looks, and every plugin has it.
+//! it is where it really looks, and every plugin has it. What the window hears is the place as the
+//! scan has it, once it was found there: of a path that isn't, nothing, whatever words are in it.
 //!
 //! While a tool works, its place. Between two of them the last ones, for as long as the page says
 //! that it is at work (`sk.busy`): a model thinks about what it has just seen. Nothing changes more
@@ -26,8 +27,8 @@ const PLACES: usize = 8;
 
 #[derive(Default)]
 pub struct Looks {
-    /// under way, by a number of its own
-    running: Vec<(u64, Vec<PluginLook>)>,
+    /// under way, by a number of its own; None: not found yet
+    running: Vec<(u64, Option<Vec<PluginLook>>)>,
     count: u64,
     /// of the last one that ended, and when that was
     last: Vec<PluginLook>,
@@ -40,9 +41,9 @@ pub struct Looks {
 
 impl Looks {
     fn now(&self, busy: bool) -> Vec<PluginLook> {
-        if !self.running.is_empty() {
+        if self.running.iter().any(|r| r.1.is_some()) {
             let mut all: Vec<PluginLook> = Vec::new();
-            for l in self.running.iter().flat_map(|r| &r.1) {
+            for l in self.running.iter().filter_map(|r| r.1.as_ref()).flatten() {
                 if all.len() < PLACES && !all.contains(l) {
                     all.push(l.clone());
                 }
@@ -91,20 +92,57 @@ pub fn begin(server: &Arc<Server>, view: &Arc<View>, tool: &str, args: &Value) -
         let mut l = view.looks.lock();
         l.count += 1;
         let id = l.count;
-        l.running.push((id, at));
+        l.running.push((id, None));
         id
     };
-    tell(server, view, Duration::ZERO);
+    let (s, v) = (server.clone(), view.clone());
+    server.rt.spawn(async move {
+        let s2 = s.clone();
+        let there = tokio::task::spawn_blocking(move || {
+            let there = at.into_iter().filter_map(|l| found(&s2, l));
+            there.collect::<Vec<_>>()
+        });
+        let there = there.await.unwrap_or_default();
+        if there.is_empty() {
+            return;
+        }
+        {
+            let mut l = v.looks.lock();
+            match l.running.iter_mut().find(|r| r.0 == id) {
+                Some(r) => r.1 = Some(there),
+                None => (l.last, l.at) = (there, Some(Instant::now())), // over already
+            }
+        }
+        tell(&s, &v, Duration::ZERO);
+    });
     Some(Looking(server.clone(), view.clone(), id))
+}
+
+/// The place as its scan has it; None: there is no such place.
+fn found(server: &Server, l: PluginLook) -> Option<PluginLook> {
+    let scan = server.scans.lookup(&l.scan_id)?;
+    if l.path.trim().is_empty() {
+        return Some(PluginLook {
+            path: String::new(),
+            ..l
+        });
+    }
+    let nodes = scan.store.read();
+    let path = crate::tools::plain_path(&l.path);
+    let node = nodes.find_shown(std::path::Path::new(&path))?;
+    Some(PluginLook {
+        path: nodes.path_printable(node),
+        ..l
+    })
 }
 
 impl Drop for Looking {
     fn drop(&mut self) {
         {
             let mut l = self.1.looks.lock();
-            if let Some(i) = l.running.iter().position(|r| r.0 == self.2) {
-                l.last = l.running.remove(i).1;
-                l.at = Some(Instant::now());
+            let mine = l.running.iter().position(|r| r.0 == self.2);
+            if let Some(there) = mine.and_then(|i| l.running.remove(i).1) {
+                (l.last, l.at) = (there, Some(Instant::now()));
             }
         }
         // (now for what else is under way; later for the end of this one, and of its longest)
@@ -198,7 +236,11 @@ mod tests {
         };
         let mut s = Looks::default();
         assert!(s.now(true).is_empty());
-        s.running = vec![(1, vec![l("/a")]), (2, vec![l("/a"), l("/b")])];
+        s.running = vec![
+            (1, Some(vec![l("/a")])),
+            (2, Some(vec![l("/a"), l("/b")])),
+            (3, None),
+        ];
         assert_eq!(s.now(false), [l("/a"), l("/b")]);
         s.running.clear();
         s.last = vec![l("/b")];

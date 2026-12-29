@@ -677,7 +677,7 @@ async function sdk(app, work) {
   const theme = got.context?.theme;
   same("context", { language: "zh-CN", theme, dressed: true, app: true });
   same("has", [1, true, false, true, "undefined"]);
-  same("tools", ["scan_status", "list_scans", "describe", "list_children", "find", "cleanup_candidates", "compare_folders", "stage_for_deletion", "deletion_basket", "unstage_own"]);
+  same("tools", ["scan_status", "list_scans", "describe", "survey", "list_children", "find", "cleanup_candidates", "compare_folders", "stage_for_deletion", "deletion_basket", "unstage_own"]);
   same("much", 45 * 900_000);
   same("tool", 0);
   same("denied", "出错 PERMISSION_DENIED: the user has not allowed scan.start");
@@ -808,6 +808,19 @@ async function loading(app, work) {
   }
   await says("看得见的时候", quick);
   if (!main) return out;
+  // 忙完、又忙起来：插件的页面一个像素都不动（审查 27-07）
+  const where = async () => JSON.stringify(await main.evaluate(`(({ left, top, width, height }) => [left, top, width, height])(document.querySelector(".plugin-place").getBoundingClientRect())`));
+  const inPage = await pluginPage(app).catch(() => null);
+  if (inPage) await inPage.evaluate("(window.__sizes = 0, addEventListener('resize', () => window.__sizes++), 1)");
+  const at = [await where()];
+  for (const command of ["rest", "ready", "rest", "ready"]) {
+    await b.call("plugin.command", { view, command });
+    await sleep(2200);
+    at.push(await where());
+  }
+  const sizes = inPage ? await inPage.evaluate("window.__sizes") : 0;
+  if (new Set(at).size === 1 && !sizes) fine(`loading：忙完又忙起来，插件的页面没有动过（${at[0]}）`);
+  else wrong(`loading：进度条把插件的页面推动了（${at.join(" ")}，页面自己量到变了 ${sizes} 次）`);
   const press = (label) => main.evaluate(`(document.querySelector('.plugin-panel [aria-label^="${label}"]').click(), 1)`);
   await press("显示详情栏");
   await sleep(500);

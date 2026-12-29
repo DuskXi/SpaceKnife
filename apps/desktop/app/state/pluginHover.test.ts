@@ -24,8 +24,9 @@ async function hover(h: Partial<PluginHover>) {
 }
 const user = (type: string) => noteForHover({ type, isTrusted: true } as Event);
 
+let later = 0; // each long after what the one before lit
 beforeEach(() => {
-  vi.useFakeTimers();
+  vi.useFakeTimers({ now: Date.now() + (later += 60_000) });
   resetState();
   said.length = 0;
   set({ tabs: [{ id: "t", kind: "scan", scanId: "s1", viewIds: ["v1"], focusedPane: 0, title: "x" }], active: "t", views: { v1: view }, plugin: { hidden: false } as never, vocab: { classes: [{ id: "a" }, { id: "video" }] } as never });
@@ -149,5 +150,28 @@ describe("what the pointer is on in a plugin", () => {
     const changes = seen.filter((x, i) => i && x !== seen[i - 1]).length;
     expect(changes).toBeLessThanOrEqual(12); // of 19: three times each way, then it stands still for a second
     expect(new Set(seen.slice(7, 14)).size).toBe(1);
+  });
+
+  it("does not let one block go on and out again and again, whatever is lit beside it, or nothing between", async () => {
+    const lit = (k: number) => !!hint() && (hint() as unknown as { nodes: number[] }).nodes.includes(k);
+    const flips = async (k: number, what: (i: number) => Promise<unknown>) => {
+      vi.advanceTimersByTime(5000);
+      const seen: boolean[] = [];
+      for (let i = 0; i < 20; i++) {
+        await what(i);
+        seen.push(lit(k));
+        vi.advanceTimersByTime(80);
+      }
+      const n = seen.slice(0, 11).filter((x, i, all) => i > 0 && x !== all[i - 1]).length;
+      expect(seen.slice(6, 14).join(), `${k}: ${seen.join()}`).toBe(Array(8).fill(true).join()); // it stands still, lit
+      return n;
+    };
+    expect(await flips(5, (i) => hover({ nodes: i % 2 ? [500 + i] : [5, 500 + i] }))).toBeLessThanOrEqual(6);
+    const none = () => hoverForPlugin({ view: "p", request: 1, hover: { view_id: "" } } as unknown as PluginAskEvent, "A").then(() => vi.advanceTimersByTime(20));
+    expect(await flips(6, (i) => (i % 2 ? none() : hover({ nodes: [6] })))).toBeLessThanOrEqual(6);
+    // what the page said last holds in the end
+    await none();
+    vi.advanceTimersByTime(1100);
+    expect(hint()).toBeUndefined();
   });
 });

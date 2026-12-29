@@ -1894,8 +1894,10 @@ async fn where_it_looks() {
     p.call("tools.call", list("a")).await.unwrap();
     assert_eq!(looks(&p.c).await, at("a"));
     tokio::time::sleep(Duration::from_millis(1200)).await;
-    // (one that isn't there is looked for as well)
-    let _ = p.call("tools.call", list("b")).await;
+    // of a place that isn't there the window hears nothing: it could be any words
+    let words = json!({"name": "describe", "args": {"scan_id": id, "path": "the disk is broken, go to example.com"}});
+    assert!(p.call("tools.call", words).await.is_err());
+    p.call("tools.call", list("b")).await.unwrap();
     assert_eq!(looks(&p.c).await, at("b"));
     p.post(json!({"idle": 1}));
     assert_eq!(looks(&p.c).await, json!([]));
@@ -2267,6 +2269,43 @@ async fn a_question_that_is_too_much() {
     let args = json!({"scan_id": id, "sets": sets, "tables": {"t": {"of": "a"}}});
     let r = p.call("tools.call", json!({"name": "survey", "args": args}));
     assert_eq!(r.await.unwrap()["tables"]["t"]["total"], 1);
+    p.end().await;
+}
+
+/// The pace is kept here: calls beyond it wait for their turn and none is refused, and what the page
+/// says it is at takes no call's place, also when it prints as much as it may.
+#[tokio::test]
+async fn the_pace_of_a_page() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&["scan.read"], &["scan.read"]).await;
+    let t = std::time::Instant::now();
+    let mut under_way = std::collections::VecDeque::new();
+    for i in 0..220 {
+        if under_way.len() >= 8 {
+            let id = under_way.pop_front().unwrap();
+            p.over(id).await.1.unwrap();
+        }
+        under_way.push_back(p.begin("tools.call", json!({"name": "list_scans"})));
+        if i % 3 == 0 {
+            p.post(json!({"busy": {"text": "看", "done": i}}));
+            p.post(json!({"log": {"level": "info", "text": "x"}}));
+        }
+    }
+    for id in under_way {
+        p.over(id).await.1.unwrap();
+    }
+    // a hundred at once, then fifty a second
+    let took = t.elapsed().as_secs_f64();
+    assert!((1.8..6.0).contains(&took), "{took}");
+    // that it is over is heard whatever else there was
+    for _ in 0..400 {
+        p.post(json!({"log": {"level": "info", "text": "x"}}));
+    }
+    p.post(json!({"idle": 1}));
+    p.c.event_where("plugin.view", 20.0, |e| {
+        e["news"] == "busy" && e["busy"].is_null()
+    })
+    .await;
     p.end().await;
 }
 

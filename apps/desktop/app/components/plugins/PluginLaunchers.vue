@@ -1,7 +1,7 @@
 <!-- The open plugins' icons in the title bar (docs/plugins.md, section 5.3), apart from the program's
      own buttons; more than four are in one menu. -->
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onScopeDispose, ref } from "vue";
 
 import PluginIcon from "@/components/plugins/PluginIcon.vue";
 import Icon from "@/components/ui/Icon.vue";
@@ -17,7 +17,17 @@ const fresh = useApp((s) => s.pluginNew);
 /** the open one while it is at work, and what it says */
 const at = useApp((s) => (s.plugin && (s.plugin.busy || (s.plugin.loading && s.plugin.phase !== "ended")) ? s.plugin.id : ""));
 const says = useApp((s) => s.plugin?.busy?.text ?? "");
-const title = (p: { id: string; name: string }): string => (at.value === p.id ? (says.value ? t("插件「{name}」说：{text}", { name: p.name, text: says.value }) : t("插件「{name}」：正在打开", { name: p.name })) : t("插件「{name}」", { name: p.name }));
+/** for how many minutes: put away, it goes on as fast as before, and the user may have forgotten it */
+const since = useApp((s) => s.plugin?.busySince ?? 0);
+const now = ref(Date.now());
+const clock = window.setInterval(() => (now.value = Date.now()), 15_000);
+onScopeDispose(() => clearInterval(clock));
+const minutes = computed(() => (since.value ? Math.floor((now.value - since.value) / 60_000) : 0));
+function title(p: { id: string; name: string }): string {
+  if (at.value !== p.id) return t("插件「{name}」", { name: p.name });
+  const what = says.value ? t("插件「{name}」说：{text}", { name: p.name, text: says.value }) : t("插件「{name}」：正在打开", { name: p.name });
+  return minutes.value ? `${what}\n${t("已经忙了 {n} 分钟", { n: minutes.value })}` : what;
+}
 const menu = ref(false);
 
 const go = (id: string): void => {
