@@ -6,10 +6,11 @@ import { type LevelNo, NONE } from "@/lib/classTree";
 import { testTree } from "@/lib/testing/classTree";
 import { palette } from "@/lib/theme";
 import { decodeFrame } from "@/protocol/rpc";
-import { rgba } from "@/treemap/paint";
+import { fillOf, rgba } from "@/treemap/paint";
 
 import { decodeVisualFrame, Kind } from "./frame";
-import { shadeRows } from "./kinds";
+import { folderFill, ringFill } from "./colors";
+import { foldedClass, shadeRows } from "./kinds";
 import { encodeBinary, type FixtureRow, frameInfo, rowColumns } from "./testing/fixtures";
 
 const tree = testTree();
@@ -116,6 +117,28 @@ describe("shadeRows", () => {
     const saturated = (c: ArrayLike<number>) => Math.max(c[0]!, c[1]!, c[2]!) - Math.min(c[0]!, c[1]!, c[2]!);
     expect(saturated(audio.fill(2, grey)!)).toBeLessThan(saturated(game.fill(2, grey)!) / 2);
     expect(saturated(audio.fill(4, grey)!)).toBeLessThan(0.15);
+  });
+
+  it("has the class of a folded folder at 「粗」 too, in all three pictures", () => {
+    const f = frameOf(MIXED);
+    const ids = ["video", "image", "audio", "archive", "exec", "doc", "game", "code", "data", "other"];
+    const at = tree.nodes.filter((n) => n.level === 1).map((n) => n.id);
+    const game = (palette().treemap.class as Record<string, string>).game!;
+    expect(at.every((id) => ids.includes(id))).toBe(true);
+    expect([0, 1, 2, 3, 4, 5].map((i) => at[foldedClass(f, i)] ?? null)).toEqual([null, "game", "game", null, null, "audio"]);
+    const collapsed = palette().treemap.collapsed;
+    expect(hexOfRgb(fillOf(f, 2, "class", at))).toBe(tintOf(collapsed, game));
+    expect(hexOfRgb(fillOf(f, 1, "class", at))).toBe(tintOf(collapsed, game));
+    expect(hexOfRgb(fillOf(f, 3, "class", at))).toBe(collapsed);
+    for (const mode of ["flat", "time"] as const) expect(hexOfRgb(fillOf(f, 2, mode, at))).toBe(collapsed);
+    // the user's own colour of a class
+    expect(hexOfRgb(fillOf(f, 2, "class", at, undefined, at.map(() => "#00FFFF")))).toBe(tintOf(collapsed, "#00FFFF"));
+    const s = { colorMode: "class" as const, classIds: at, classColors: [] };
+    expect(hexOfRgb(folderFill(f, 2, s))).toBe(tintOf(hexOfRgb(ringFill(1)), game));
+    expect(folderFill(f, 3, s)).toEqual(ringFill(1));
+    // with the finer levels on it is theirs to say
+    f.shades = shadesOf(MIXED, 2).s;
+    expect(fillOf(f, 3, "class", at)).toEqual(rgba(collapsed));
   });
 
   it("knows no row outside the frame", () => {

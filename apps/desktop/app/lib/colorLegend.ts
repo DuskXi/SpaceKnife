@@ -9,6 +9,7 @@ import type { SettingsPageId } from "@/state/store";
 import type { RGBA } from "@/treemap/paint";
 import { branchFill } from "@/visual/colors";
 import { Kind } from "@/visual/frame";
+import { foldedClass } from "@/visual/kinds";
 import type { VisualFrame } from "@/visual/types";
 
 import { colorOf } from "./classes";
@@ -73,6 +74,9 @@ function branches(f: VisualFrame): { row: number; slot: number }[] {
   return out.sort((a, b) => b.size - a.size);
 }
 
+/** What is grey when colouring by class. */
+export const MIXED = () => t("混得更杂的文件夹、「+N 项」");
+
 /** The legend of a colour mode. `frame`: the view's latest picture (「分支」 names its branches). */
 export function colorLegend(mode: ColorModeName, vocab: FilterVocab | null | undefined, frame: VisualFrame | null | undefined): ColorLegend {
   const T = palette().treemap;
@@ -83,9 +87,9 @@ export function colorLegend(mode: ColorModeName, vocab: FilterVocab | null | und
       return {
         title: t("类别配色"),
         lead: t("按文件类别着色，类别和颜色在「文件类别」设置里改"),
-        rows: [...(vocab?.classes ?? []).map((c) => ({ color: colorOf(c), label: c.name })), folded],
+        rows: [...(vocab?.classes ?? []).map((c) => ({ color: colorOf(c), label: c.name })), { ...folded, label: MIXED() }],
         more: 0,
-        notes: [t("「N 个小项」取占一半及以上空间的类别，都不到一半的算「其他」")],
+        notes: [t("「N 个小项」取占一半及以上空间的类别，都不到一半的算「其他」。折叠的文件夹里八成以上是同一类时，带一点那一类的颜色。")],
         settings,
       };
     case "flat":
@@ -122,7 +126,7 @@ export function colorLegend(mode: ColorModeName, vocab: FilterVocab | null | und
 
 /** What the colour of `row` stands for in `mode`, for the hover card; null when the card's other
  * lines say it already (a file's class in 「类别」) or the colour means nothing more (「扁平」, a
- * folded block but one of several kinds of a class, a comparison's colours). */
+ * folded block without a tint, a comparison's colours). */
 export function colorMeaning(mode: ColorModeName, f: VisualFrame, row: number, vocab: FilterVocab | null | undefined): string | null {
   if (row < 0 || row >= f.count || f.delta) return null;
   const kind = f.kind[row]!;
@@ -140,6 +144,10 @@ export function colorMeaning(mode: ColorModeName, f: VisualFrame, row: number, v
   // down to the group or kind its colour stands for (「类别粗细」)
   const at = mode === "class" ? f.shades?.tree.at(f.shades.node(row)) : undefined;
   if (kind === Kind.COLLAPSED && at?.level === 1) return t("几种混着，八成以上是「{cls}」", { cls: at.name });
+  if (kind === Kind.COLLAPSED && mode === "class" && !f.shades) {
+    const cls = vocab?.classes[foldedClass(f, row)];
+    return cls ? t("大部分是「{cls}」", { cls: cls.name }) : null;
+  }
   if (mode === "class" && kind === Kind.SMALL && vocab) {
     if (at) return t("大部分是「{cls}」", { cls: at.name });
     const cls = vocab.classes[f.cls[row]!];

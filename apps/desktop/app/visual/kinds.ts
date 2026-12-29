@@ -44,6 +44,12 @@ export interface ShadeOptions {
   family: (top: number) => readonly string[];
 }
 
+/** The class a folded folder is nearly all of (its place in the class list), -1: of none. At 「粗」 its
+ * tint is that class's. */
+export function foldedClass(f: Pick<VisualFrame, "kind"> & Partial<Pick<VisualFrame, "kinds">>, i: number): number {
+  return f.kinds && f.kind[i] === Kind.COLLAPSED && f.kinds.topShare[i]! >= 100 * FOLD_SHARE ? f.kinds.top[i]! : -1;
+}
+
 /** 「N 个小项」 take the colour of what is half of them or more, like at 「粗」. */
 const HALF = 0.5;
 

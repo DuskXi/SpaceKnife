@@ -12,7 +12,7 @@ import Icon from "@/components/ui/Icon.vue";
 import Kbd from "@/components/ui/Kbd.vue";
 import { colorOf } from "@/lib/classes";
 import { legendOf } from "@/lib/classLegend";
-import { colorLegend } from "@/lib/colorLegend";
+import { colorLegend, MIXED } from "@/lib/colorLegend";
 import { fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { pageName } from "@/lib/settingsPages";
@@ -61,7 +61,7 @@ const say = (id: string, name: string) => (only.value === id ? t("看回所有�
       <span class="swatch" :style="{ background: c.color }" />
       <span class="lt-label">{{ c.name }}</span>
     </component>
-    <div class="lt-row wide"><span class="swatch" :style="{ background: collapsed }" /><span class="lt-label">{{ t("折叠的文件夹、「+N 项」") }}</span></div>
+    <div class="lt-row wide"><span class="swatch" :style="{ background: collapsed }" /><span class="lt-label">{{ MIXED() }}</span></div>
   </div>
   <div v-else class="lt-tree">
     <div v-for="c in rows" :key="c.id" v-point="{ view: viewId, cls: c.id, color: c.color }" :class="['lt-group', { off: only && only !== c.id }]" :data-class="c.id" data-level="1">

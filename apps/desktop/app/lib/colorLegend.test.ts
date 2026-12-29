@@ -38,7 +38,7 @@ const scene = () =>
 describe("colour legend", () => {
   it("lists every class in its colour, and the folded blocks", () => {
     const l = colorLegend("class", vocab, null);
-    expect(l.rows.map((r) => r.label)).toEqual(["图片", "视频", "其他", "折叠的文件夹、「+N 项」"]);
+    expect(l.rows.map((r) => r.label)).toEqual(["图片", "视频", "其他", "混得更杂的文件夹、「+N 项」"]);
     expect(l.rows.slice(0, 3).map((r) => r.color)).toEqual(vocab.classes.map(colorOf));
     expect(l.rows[3]!.color).toBe(palette().treemap.collapsed);
     expect(l.settings).toBe("classes");
@@ -96,6 +96,10 @@ describe("what a block's colour means", () => {
     expect(colorMeaning("class", folded("game", 1), 0, vocab)).toBe("几种混着，八成以上是「Game」");
     expect(colorMeaning("class", folded("game/packs", 2), 0, vocab)).toBeNull();
     expect(colorMeaning("time", folded("game", 1), 0, vocab)).toBeNull();
+    // 「粗」: of any that has a tint
+    const coarse = (share: number) => ({ ...f, kind: f.kind.map(() => Kind.COLLAPSED), kinds: { top: f.kind.map(() => 0), topShare: f.kind.map(() => share) } }) as unknown as typeof f;
+    expect(colorMeaning("class", coarse(80), 0, vocab)).toBe("大部分是「图片」");
+    expect(colorMeaning("class", coarse(79), 0, vocab)).toBeNull();
   });
 
   it("gives the time band of a file, and of an aggregate by most of its space", () => {
