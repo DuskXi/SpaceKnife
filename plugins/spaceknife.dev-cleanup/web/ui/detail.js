@@ -6,7 +6,7 @@ import { byKind, DAY } from "../core/choose.js";
 import { ago, date, size, t } from "../core/i18n.js";
 import { NEEDS } from "../core/kinds.js";
 import { nameOf, relative } from "../core/paths.js";
-import { placeText, proofText, reasonText } from "../core/words.js";
+import { datesText, placeText, proofText, reasonText } from "../core/words.js";
 import { commandLine, fill, h, icon, pathButton, visible } from "./dom.js";
 
 export const LINKS = { worktree: "git 工作树", linked: "git 工作树或子模块" };
@@ -25,7 +25,7 @@ export function whenCell(p, snapshot) {
   const cell = h("div", { class: "when" }, !p.alone && h("span", { class: "quiet narrow" }, t("源码上次改动")));
   const more = (text, at) => cell.append(h("span", { class: "quiet", title: at && date(at) }, text));
   if (p.changed === null) {
-    more(t("看不出来"));
+    more(t(p.missing ? "没有查到" : "看不出来"));
     if (p.last) more(t("最近一次写入：{when}", { when: when(p.last, snapshot) }), p.last);
   }
   else {
@@ -35,7 +35,7 @@ export function whenCell(p, snapshot) {
     if (p.made > p.changed && when(p.made, snapshot) !== own) more(t("产物上次写入：{when}", { when: when(p.made, snapshot) }), p.made);
     if (p.around > p.changed && when(p.around, snapshot) !== own) more(t("仓库里别处：{when}", { when: when(p.around, snapshot) }), p.around);
   }
-  if (p.blind) more(t("有读不到的文件夹，不一定准"));
+  if (p.blind) more(datesText(p));
   return cell;
 }
 
@@ -95,7 +95,7 @@ export function insideOf(p, items, page) {
     line(p.alone ? t("上次写入") : t("源码上次改动"), `${date(p.changed)} `, !page.snapshot() && h("span", { class: "quiet" }, when(p.changed)), file),
     p.made > p.changed && line(t("产物上次写入"), date(p.made)),
     p.around > p.changed && line(t("仓库里别处上次写入"), date(p.around)),
-  ]);
+  ], p.blind && line(t("日期"), datesText(p)));
   const costs = byKind(items).map(([kind]) => {
     // what the user folded or unfolded stays so, also when this is made again
     const key = `${p.path}\n${kind.id}`;
