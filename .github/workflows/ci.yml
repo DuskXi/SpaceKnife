@@ -75,20 +75,35 @@ jobs:
         with:
           shared-key: plugins
 
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10
+
       - name: Set up Node 24
         uses: actions/setup-node@v7
         with:
           node-version: 24
+          cache: pnpm
+          cache-dependency-path: apps/desktop/pnpm-lock.yaml
 
       - name: Build the command line
         run: cargo build --locked -p sk-server --features test-catalog --bin spaceknife-cli
 
+      # (--next: they may already need what this tree has and the last release hadn't. The workflow that
+      # publishes them goes by the version the program really has.)
       - name: Manifests and files
         run: |
           shopt -s nullglob
           for m in plugins/*/plugin.toml; do
-            target/debug/spaceknife-cli plugin check "$(dirname "$m")"
+            target/debug/spaceknife-cli plugin check --next "$(dirname "$m")"
           done
+
+      # Tests of a plugin's page run it in happy-dom, which they take from the interface's packages.
+      # The files are enough for that: nothing is prepared for building the interface.
+      - name: Install the interface's packages
+        working-directory: apps/desktop
+        run: pnpm install --frozen-lockfile --ignore-scripts
 
       - name: The plugins' own tests
         run: |

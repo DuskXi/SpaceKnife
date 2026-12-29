@@ -204,7 +204,7 @@ async function rehearse(cli) {
     ends(run({ two: { "v1/official.json": forge() } }, {}), "pack", /./);
   });
   /** The first job is somebody else's: it makes a package of other files, and the catalog says so. */
-  const packed = (cwd, change, honest = false) => {
+  const packed = (cwd, change, honest = false, zipped = () => undefined) => {
     const file = join(cwd, "to-sign/sign/official.txt");
     const c = JSON.parse(readFileSync(file, "utf8"));
     const v = c.plugins[1].versions[0];
@@ -214,6 +214,7 @@ async function rehearse(cli) {
     rmSync(join(cwd, "to-sign", v.file));
     const zip = join(cwd, "x.zip");
     execFileSync("zip", ["-qrX", zip, "."], { cwd: box });
+    zipped(zip);
     const bytes = readFileSync(zip);
     const hex = (b) => createHash("sha256").update(b).digest("hex");
     Object.assign(v, { size: bytes.length, sha256: hex(bytes) });
@@ -227,6 +228,8 @@ async function rehearse(cli) {
     ends(run({}, { explain: (cwd) => packed(cwd, more, true) }), "explain", /spaceknife\.b 1\.0\.0: the catalog says other files than plugins\/spaceknife\.b has/);
     ends(run({}, { explain: (cwd) => packed(cwd, more) }), "explain", /its package has other files than plugins/);
     ends(run({}, { explain: (cwd) => packed(cwd, (box) => symlinkSync("/etc/passwd", join(box, "x"))) }), "explain", /its package has other files/);
+    const twice = (name) => (zip) => execFileSync("python3", ["-W", "ignore", "-c", "import sys, zipfile; zipfile.ZipFile(sys.argv[1], 'a').writestr(sys.argv[2], open(sys.argv[3]).read())", zip, name, join(src, "plugins/spaceknife.b/index.html")]);
+    for (const name of ["index.html", "INDEX.html"]) ends(run({}, { explain: (cwd) => packed(cwd, () => undefined, true, twice(name)) }), "explain", /its package has a name in it twice/);
     // (packed anew, but with the same in it: that is no matter)
     assert.equal(run({ main: "f".repeat(40) }, { explain: (cwd) => packed(cwd, () => undefined, true) }).stopped, "sign");
   });

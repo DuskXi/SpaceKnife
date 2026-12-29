@@ -13,7 +13,14 @@ use super::{eprint_line, print_line};
 #[derive(Debug, Subcommand)]
 pub enum PluginCommand {
     /// Check a plugin (a folder or a .skplugin file): its manifest, files and content.
-    Check { path: PathBuf },
+    Check {
+        path: PathBuf,
+        /// As the next version of this program would: the official plugins are written along with
+        /// it, before its number goes up (.github/workflows/ci.yml). What is published isn't
+        /// checked this way: [`PluginCommand::Pack`] goes by the version this is.
+        #[arg(long, hide = true)]
+        next: bool,
+    },
     /// Check a plugin's folder and pack it as <id>-<version>.skplugin.
     Pack {
         path: PathBuf,
@@ -43,7 +50,11 @@ pub enum PluginCommand {
 pub fn plugin(cmd: PluginCommand) -> i32 {
     super::apply_language();
     match cmd {
-        PluginCommand::Check { path } => check(&path, false).map_or(1, |_| 0),
+        PluginCommand::Check { path, next } => {
+            let mut host = this_program();
+            host.version.patch += u64::from(next);
+            check(&path, &host, false).map_or(1, |_| 0)
+        }
         PluginCommand::Pack { path, out, json } => pack(&path, out, json),
         PluginCommand::Paper { paper, file, text } => done(paper_of(&paper, &file, text)),
         PluginCommand::Toml { file } => done(toml_of(&file)),
@@ -109,9 +120,13 @@ fn paper_of(name: &str, file: &Path, text: bool) -> Result<serde_json::Value, St
     Ok(serde_json::json!({"serial": v["serial"], "spare": spare, "text": text}))
 }
 
+fn this_program() -> Host {
+    Host::new(env!("CARGO_PKG_VERSION"))
+}
+
 /// What [`sk_core::plugins::check`] found, printed; None when something is wrong.
-fn check(path: &Path, quiet: bool) -> Option<(Manifest, plugins::package::Files)> {
-    let (found, problems) = plugins::check(path, &Host::new(env!("CARGO_PKG_VERSION")));
+fn check(path: &Path, host: &Host, quiet: bool) -> Option<(Manifest, plugins::package::Files)> {
+    let (found, problems) = plugins::check(path, host);
     if let Some((m, content, files)) = found.as_ref().filter(|_| !quiet) {
         let kind = match m.has_code() {
             true => tr!("带代码的插件"),
@@ -150,7 +165,7 @@ fn check(path: &Path, quiet: bool) -> Option<(Manifest, plugins::package::Files)
 }
 
 fn pack(path: &Path, out: Option<PathBuf>, json: bool) -> i32 {
-    let Some((m, files)) = check(path, json) else {
+    let Some((m, files)) = check(path, &this_program(), json) else {
         return 1;
     };
     let name = format!("{}-{}.skplugin", m.id, m.version);
@@ -187,7 +202,7 @@ fn pack(path: &Path, out: Option<PathBuf>, json: bool) -> i32 {
 pub fn use_packs() {
     let on = sk_core::settings::SettingsStore::new(None).get_bool("plugins.enabled");
     if on {
-        let host = Host::new(env!("CARGO_PKG_VERSION"));
+        let host = this_program();
         let vault = plugins::vault::Vault::of_this_copy(false);
         let shelf = plugins::shelf::Shelf::of_user(plugins::signed::Keys::OURS, false);
         let none = Err(NoCode::NoWindow);
