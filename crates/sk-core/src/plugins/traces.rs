@@ -21,41 +21,27 @@ const NOBODY: &[&str] = &[
     "all", "alice", "bob", "default", "example", "lenny", "me", "name", "public", "shared",
     "someone", "user", "username", "you", "yourname",
 ];
-/// User names that say nothing of anybody, and are words that any program has.
-const WORDS: &[&str] = &[
-    "admin",
-    "administrator",
-    "build",
-    "default",
-    "dev",
-    "docker",
-    "guest",
-    "home",
-    "node",
-    "owner",
-    "public",
-    "root",
-    "runner",
-    "runneradmin",
-    "test",
-    "ubuntu",
-    "user",
-    "vagrant",
-];
+/// User names that any program has as words (`Math.max`, `<mark>`, the months), or that are nobody's.
+/// Stopping at those would only teach people to allow whatever is shown. The folder of a user who is
+/// called so is still found.
+const WORDS: &str = "admin administrator app apr april art aug august build chase code data default \
+    demo dev docker drew faith frank grace grant guest guy home hope jan joy jun june lane link local \
+    mark max may miles node owner page pat public ray rich rob root rose runner runneradmin skip \
+    system test ubuntu user vagrant val van ward web will work";
+/// A user's name in a path; in an address `%E5%BC%A0` is a character. (Not `%2F` and `%5C`.)
+const NAME: &str =
+    r#"(?:[^\\/:*?"'<>|\s`%$(){}\[\],;]|%(?:[013-46-9a-f][0-9a-f]|2[0-9a-e]|5[0-9abd-f]))+"#;
 
 /// `C:\Users\somebody`: a drive makes it a path for certain. (The first group: what is before it.)
 static DRIVE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(
-        r#"(?i)(^|[^a-z0-9])([a-z]:{SEP}users{SEP}([^\\/:*?"'<>|\s`%$(){{}}\[\],;]+))"#
-    ))
-    .unwrap()
+    Regex::new(&format!("(?i)(^|[^a-z0-9])([a-z]:{SEP}users{SEP}({NAME}))")).unwrap()
 });
 /// `/home/somebody/`, `/Users/somebody/`, `/mnt/c/Users/somebody/`: only as it is spelled, at the
 /// start of a path and with something after it, because addresses on the web look alike.
 static ROOTED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r#"(^|[\s"'`(=,\[]|file://)((?:(?:/mnt)?/[a-z])?/(?:Users|home)/([^\\/:*?"'<>|\s`%$(){}\[\],;]+))/"#,
-    )
+    Regex::new(&format!(
+        r#"(^|[\s"'`(=,\[]|file://)((?:(?:/mnt)?/[a-z])?/(?:Users|home)/((?i:{NAME})))/"#
+    ))
     .unwrap()
 });
 /// A source map within the file it belongs to.
@@ -77,7 +63,7 @@ pub enum Kind {
 pub struct Trace {
     pub kind: Kind,
     pub file: String,
-    /// Both from 1; the column in characters.
+    /// Both from 1, the column in characters; 0: it is in the file's own name.
     pub line: usize,
     pub column: usize,
     /// As it is there, but with `/`: what `--allow` takes.
@@ -117,7 +103,9 @@ impl Who {
             .into_iter()
             .chain(names.iter().cloned())
             .map(|n| n.to_lowercase())
-            .filter(|n| n.chars().count() > 2 && !WORDS.contains(&n.as_str()))
+            // (two letters are in every program; two Chinese characters are a whole name)
+            .filter(|n| n.chars().count() > if n.is_ascii() { 2 } else { 1 })
+            .filter(|n| !WORDS.split_whitespace().any(|w| w == n))
             .collect();
         Who {
             home: whole.flatten(),
@@ -130,9 +118,17 @@ impl Who {
     }
 }
 
-/// A name in a regular expression; a space can be written `%20`.
+/// A name in a regular expression; what is no ASCII letter can be written as in addresses, `%20`.
 fn spelled(name: &str) -> String {
-    regex::escape(name).replace(' ', "(?: |%20)")
+    let one = |c: char| {
+        let c = c.to_string();
+        if c.is_ascii() && c != " " {
+            return regex::escape(&c);
+        }
+        let coded: String = c.bytes().map(|b| format!("%{b:02x}")).collect();
+        format!("(?:{}|{coded})", regex::escape(&c))
+    };
+    name.chars().map(one).collect()
 }
 
 /// How texts are compared: one kind of separator, one case.
@@ -147,16 +143,35 @@ fn joined(a: Option<char>, b: Option<char>) -> bool {
     letter(a) && letter(b)
 }
 
+/// Where a name stands by itself.
+fn alone(name: &Regex, text: &str) -> Vec<Range<usize>> {
+    let cut = |at: usize| !joined(text[..at].chars().next_back(), text[at..].chars().next());
+    let all = name.find_iter(text).map(|f| f.range());
+    all.filter(|r| cut(r.start) && cut(r.end)).collect()
+}
+
 /// Everything in the files that tells of `who`, or of a user's folder, but what is in `allowed`.
 pub fn traces(m: &Manifest, files: &Files, who: &Who, allowed: &[String]) -> Vec<Trace> {
     let allowed: Vec<String> = allowed
         .iter()
         .map(|a| plain(a).trim_end_matches('/').to_lowercase())
         .collect();
-    // a name that the plugin is published under is no secret
-    let public = format!("{} {} {}", m.id, m.author, m.homepage).to_lowercase();
+    let public = format!("{} {} {}", m.id, m.author, m.homepage);
+    let meant = |text: &str| allowed.contains(&text.to_lowercase());
     let mut all = Vec::new();
     for (path, bytes) in files.iter() {
+        for (kind, _, text) in found_in(path, who, &public) {
+            if !meant(&text) {
+                let (file, line, column) = (path.to_owned(), 0, 0);
+                all.push(Trace {
+                    kind,
+                    file,
+                    line,
+                    column,
+                    text,
+                });
+            }
+        }
         let text = String::from_utf8_lossy(bytes);
         let mut found = found_in(&text, who, &public);
         for c in MAP.captures_iter(&text) {
@@ -169,7 +184,7 @@ pub fn traces(m: &Manifest, files: &Files, who: &Who, allowed: &[String]) -> Vec
                     .map(|(kind, _, t)| (kind, c.get(0).unwrap().start(), t)),
             );
         }
-        found.retain(|(_, _, t)| !allowed.contains(&t.to_lowercase()));
+        found.retain(|(_, _, t)| !meant(t));
         found.sort_by_key(|&(_, at, _)| at);
         let (mut line, mut start, mut seen) = (1, 0, 0);
         for (kind, at, said) in found {
@@ -219,11 +234,13 @@ fn found_in(text: &str, who: &Who, public: &str) -> Vec<(Kind, usize, String)> {
         Kind::Folder,
         folders.map(|c| c.get(2).unwrap().range()).collect(),
     );
-    for (_, r) in who.names.iter().filter(|(n, _)| !public.contains(n)) {
-        let names = r.find_iter(text).filter(|f| {
-            !joined(before(f.start()), after(f.start())) && !joined(before(f.end()), after(f.end()))
-        });
-        add(Kind::Name, names.map(|f| f.range()).collect());
+    // (a name that the plugin is published under is no secret)
+    for (_, r) in who
+        .names
+        .iter()
+        .filter(|(_, r)| alone(r, public).is_empty())
+    {
+        add(Kind::Name, alone(r, text));
     }
     found
         .into_iter()
@@ -304,6 +321,79 @@ mod tests {
             "https://users/mary",
         ] {
             assert_eq!(said(fine), [], "{fine}");
+        }
+    }
+
+    /// The same for somebody else, whose plugin is called `id`.
+    fn look_as(home: &str, id: &str, path: &str, text: &str) -> Vec<(Kind, usize, String)> {
+        let toml = format!(
+            "manifest = 1\nid = \"{id}\"\nversion = \"0.1.0\"\nname = \"Tiny\"\n\n[requires]\napi = 1\nhost = \">=0.1.0\"\n\n[page]\nentry = \"index.html\"\n"
+        );
+        let mut files = Collector::default();
+        for (path, text) in [("plugin.toml", &*toml), ("index.html", "<p>"), (path, text)] {
+            files.add(path, text.into()).unwrap();
+        }
+        let files = files.done();
+        let m = Manifest::read_for(&files, &Host::new("9.0.0")).unwrap();
+        let all = traces(&m, &files, &Who::new(Path::new(home), &[]), &[]);
+        all.into_iter().map(|t| (t.kind, t.line, t.text)).collect()
+    }
+
+    #[test]
+    fn names_that_are_not_ascii_or_in_a_file_name() {
+        for (text, kind, shown) in [
+            (
+                "file:///C:/Users/%E5%BC%A0%E4%BC%9F/kit",
+                Kind::Home,
+                "C:/Users/%E5%BC%A0%E4%BC%9F",
+            ),
+            (
+                "file:///C:/Users/%e5%bc%a0%e4%bc%9f/kit",
+                Kind::Home,
+                "C:/Users/%e5%bc%a0%e4%bc%9f",
+            ),
+            ("作者张伟写的", Kind::Name, "张伟"),
+            (
+                "file:///D:/Users/%E6%9D%8E%E5%9B%9B/kit",
+                Kind::Folder,
+                "D:/Users/%E6%9D%8E%E5%9B%9B",
+            ),
+            (
+                "file:///home/%E6%9D%8E%E5%9B%9B/kit",
+                Kind::Folder,
+                "/home/%E6%9D%8E%E5%9B%9B",
+            ),
+        ] {
+            let found = look_as(r"C:\Users\张伟", "me.tiny", "a.js", text);
+            assert_eq!(found, [(kind, 1, shown.to_owned())], "{text}");
+        }
+        let named = look_as(
+            "/home/mariahop",
+            "me.tiny",
+            "assets/mariahop-notes.txt",
+            "-",
+        );
+        assert_eq!(named, [(Kind::Name, 0, "mariahop".into())]);
+    }
+
+    #[test]
+    fn a_name_is_public_as_a_whole_word_only() {
+        assert_eq!(
+            look_as("/home/dan", "jordan.tool", "a.js", "made by dan").len(),
+            1
+        );
+        assert_eq!(look_as("/home/dan", "dan.tool", "a.js", "made by dan"), []);
+    }
+
+    #[test]
+    fn words_of_every_program_are_no_names() {
+        for name in ["max", "mark", "jan"] {
+            let home = format!("/home/{name}");
+            let text = format!("Math.max <mark> Jan\n{home}/kit");
+            assert_eq!(
+                look_as(&home, "me.tiny", "a.js", &text),
+                [(Kind::Home, 2, home)]
+            );
         }
     }
 

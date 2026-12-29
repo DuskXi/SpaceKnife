@@ -132,8 +132,11 @@ fn print_traces(told: &[Trace]) {
             Kind::Name => tr!("你的用户名"),
             Kind::Folder => tr!("某个用户的文件夹"),
         };
-        let (file, line, column) = (&t.file, t.line, t.column);
-        eprint_line(&format!("✗ {file}:{line}:{column}  {}（{what}）", t.text));
+        let place = match t.line {
+            0 => tr!("{file} 的文件名", file = t.file.as_str()),
+            line => format!("{}:{line}:{}", t.file, t.column),
+        };
+        eprint_line(&format!("✗ {place}  {}（{what}）", t.text));
     }
     if told.len() > SHOWN {
         eprint_line(&tr!("  还有 {n} 处", n = told.len() - SHOWN));

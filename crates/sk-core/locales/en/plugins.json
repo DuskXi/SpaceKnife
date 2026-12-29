@@ -53,6 +53,7 @@
  "{file} 不是 UTF-8 编码": "{file} isn't UTF-8",
  "{file} 太大": "{file} is too large",
  "{file} 有错：{error}": "{file} has an error: {error}",
+ "{file} 的文件名": "the name of {file}",
  "{file} 要写明 manifest = {n}": "{file} has to say manifest = {n}",
  "{host} 不是公网的地址，不从那里安装": "{host} isn't a public address: nothing is installed from there",
  "{host} 没有回应": "{host} doesn't answer",

@@ -16,6 +16,9 @@ const stop = (why) => {
   process.exit(1);
 };
 
+/** What SpaceKnife leaves out of a plugin (sk-core's package.rs), so that `plugin check` doesn't look at it. */
+const LITTER = [".git*", ".DS_Store", "Thumbs.db", "desktop.ini"].flatMap((name) => [name, `${name}/**`]).map((name) => `:(exclude,icase,glob)**/${name}`);
+
 /** The build as a commit of its own, a child of the one it was made of, with the tag. The branch isn't
  *  touched, and the source has no built files in it; SpaceKnife installs from the tag. */
 function release() {
@@ -27,7 +30,7 @@ function release() {
   const env = { GIT_INDEX_FILE: index, GIT_WORK_TREE: resolve(dist), GIT_DIR: resolve(git(["rev-parse", "--git-dir"])) };
   try {
     rmSync(index, { force: true });
-    execFileSync("git", ["add", "-A", "-f", "."], { cwd: resolve(dist), env: { ...process.env, ...env } });
+    execFileSync("git", ["add", "-A", "-f", "--", ".", ...LITTER], { cwd: resolve(dist), env: { ...process.env, ...env } });
     const commit = git(["commit-tree", git(["write-tree"], env), "-p", "HEAD", "-m", `${tag}, built`]);
     git(["tag", "-a", "-m", tag, tag, commit]);
   } finally {
