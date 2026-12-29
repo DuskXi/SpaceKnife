@@ -458,12 +458,16 @@ const fillIn = (id, text) =>
   })()`);
 /** 像用户那样打开一次扫描：命令面板里写路径。 */
 const endpoint = (id, path = "") => app.backend.call("plugin.endpoint", { id: ID, endpoint: id, url: `http://127.0.0.1:${fake.port}${path}` });
-async function scan() {
+/** 打开命令面板，像用户那样点那个按钮。不按 Ctrl+K：键盘从插件回来的头半秒，按键不当快捷键，除非用户在这里点过
+ *  （pluginShow.ts）。造出来的点击不带键盘，所以先交过去，和真的点一下时先后一样。 */
+async function openPalette() {
   await app.main.eval(`window.focus()`);
-  // 这里的鼠标键盘是真的，按键要先点进主界面才收得到：不如直接点那个按钮
-  if (GTK) await app.main.click(".palette-btn");
-  else await app.main.key("k", { code: "KeyK", vk: 75, modifiers: 2 });
+  await app.main.click(".palette-btn");
   await until(() => app.main.eval(`!!document.activeElement?.matches("input")`), "命令面板");
+}
+
+async function scan() {
+  await openPalette();
   await app.main.type(data);
   await sleep(700);
   await app.main.enter();
@@ -484,6 +488,8 @@ async function installByHand(from = dir) {
   installByHand.ticks = await app.main.eval(`[...document.querySelectorAll(".plugin-addresses input")].map((i) => i.checked)`);
   await app.main.eval(`document.querySelector(".plugin-dialog .primary").click()`);
   await until(async () => (await app.backend.call("plugin.list")).plugins.some((x) => x.id === ID && x.enabled), "启用了");
+  // （对话框收起来了才点得到下面的东西）
+  await until(() => app.main.eval(`!document.querySelector(".plugin-dialog, .modal-back")`), "对话框收起来");
   return text;
 }
 
@@ -663,7 +669,8 @@ const GROUPS = { openai: {
   async 答到一半删掉() {
     fake.answer = () => ({ text: "机密七七三一，", endless: true });
     const dropped = fake.dropped;
-    await ui.click("新对话");
+    await ui.click("新对话"); // 上一句刚写完就点：点得着
+    await until(async () => (await ui.text("header h1")) === "新对话", "点了「新对话」就是新对话");
     await ui.click(".composer textarea");
     await ui.type("机密问题八八四二");
     await ui.enter();
@@ -1377,8 +1384,7 @@ async 不带位置() {
     await ui.eval(`(document.querySelector('.composer [aria-label="不引用 tool"]').click(), 1)`);
     check(!(await tags()).includes("tool") && (await tags()).includes("photos"), "单独去掉一项，别的还在");
     // 命令面板：整个画面
-    await app.main.key("k", { code: "KeyK", vk: 75, modifiers: CTRL });
-    await until(() => app.main.eval(`!!document.querySelector(".palette input, [role=dialog] input")`), "命令面板");
+    await openPalette();
     await app.main.type("把整个画面引用到");
     await until(() => app.main.eval(`document.body.innerText.replace(/\\s+/g, "").includes("把整个画面引用到「AI助手」")`), "面板里有这一条");
     await app.main.enter();

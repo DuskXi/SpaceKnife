@@ -462,6 +462,34 @@ test("数字挨着汉字、不空格也认（AI-79）：有空格、没空格，
   for (const x of ["20 多 GB", "20+ GB"]) assert.equal(Object.keys(doubtful(`一共 ${x}。`, many({ size_on_disk_text: "11 GB" }))).length, 1, x);
   assert.deepEqual(doubtful("占了 90 多%。", many({ used_percent: 93.4 })), {});
   assert.deepEqual(["5 千字节", "2024 文件夹", "5 百分点", "1 万，2 千个", "2024 年 3 万个"].map((x) => numbersOf(x).map((n) => n.said)), [["5 千字节"], ["2024"], ["5"], ["1 万", "2 千"], ["2024", "3 万"]]);
+  // 加粗、代码、不换行的空格把数和单位分开了，也是一个数（AI-96）；隔着路径、代码、换行的不连
+  const { lineOf } = await core("numbers.js");
+  const { inlines } = await core("markdown.js");
+  const inLine = (x) => numbersOf(lineOf(inlines(x)).text).map((n) => n.said);
+  assert.deepEqual(["**900** GB", "*900*GB", "`900` GB", "**5** 万个", "**3** 万**5** 千个", "~~900~~ **GB**", "[900 GB](x)", "900\u00a0GB", "900\u202fGB", "９００　ＧＢ", "900\u200bGB"].map((x) => inLine(x).join("|")), ["900 GB", "900GB", "900 GB", "5 万", "3 万5 千", "900 GB", "900 GB", "900 GB", "900 GB", "900 GB", "900GB"]);
+  assert.deepEqual(["900 `a.txt` GB", "900\nGB", "`v900` GB", "3 万\n5 千个", "[911](x)5 GB"].map((x) => inLine(x).join("|")), ["900", "900", "", "3 万|5 千", "911|5 GB"]);
+  const small = many({ size_on_disk_text: "12 GB", files: 38, used_percent: 61 });
+  for (const x of ["**900** GB", "`900` GB", "**50000** 个文件", "**5** 万个文件", "**90**%", "900\u00a0GB"]) assert.equal(Object.keys(doubtful(`里面有 ${x}。`, small)).length, 1, x);
+  for (const x of ["**12** GB", "`12` GB", "**38** 个文件", "**61**%", "12\u00a0GB"]) assert.deepEqual(doubtful(`里面有 ${x}。`, small), {}, x);
+  // 夹着看不见的字也认；写在代码里、是查到过的文件夹名字的，不算数（AI-98、AI-99）
+  for (const c of ["\u034f", "\u061c", "\u2061", "\u2066", "\ufe0f", "\u00ad"]) assert.deepEqual(numbersOf(`9${c}00 ${c}GB`).map((n) => n.value), [900 * GB], escape(c));
+  const { placesIn, plainly } = await core("numbers.js");
+  for (const x of ["有 900 GB。", "９１５　ＧＢ", "9\u200b1㎇😀e\u03015", ""]) {
+    const [places, plain] = [placesIn(x), plainly(x)];
+    assert.equal(places.length, plain.length + 1);
+    for (let i = 0; i <= plain.length; i++) assert.ok(plainly(x.slice(0, places[i])).startsWith(plain.slice(0, i)), `${x} ${i}`);
+  }
+  const known = { resolve: (x) => (x === "2024" ? "C:\\data\\2024" : null) };
+  assert.deepEqual(doubtful("`2024` folders", small, known), {});
+  assert.equal(Object.keys(doubtful("`2025` folders", small, known)).length, 1);
+  // 问的是多大以上的，加粗了也还是条件；说能腾出的，加粗了也不是
+  const asked = sourcesOf([{ role: "tool", ok: true, text: JSON.stringify({ query: ">900gb", count: 0 }) }]);
+  for (const x of ["没有超过 **900** GB 的文件", "没有超过 **900 GB** 的文件", "没有超过 900 GB 的文件"]) assert.deepEqual(doubtful(x, asked), {}, x);
+  for (const x of ["能腾出超过 **900** GB 的空间", "能腾出超过 **900 GB** 的空间", "能腾出超过 900 GB 的空间"]) assert.equal(Object.keys(doubtful(x, asked)).length, 1, x);
+  // 合成一个数（AI-97）：「3万5」是 35000，后半截带单位的也合；日期、大过前半截的不合
+  assert.deepEqual(["3万5", "2千5", "1 万 2 千 3 百", "1 亿 2 千万", "2 千 5 百 GB", "3 万 50 个", "1 万 2 千 5", "2 千 3 千", "3 万 5 月", "3 万 2024 年"].map((x) => numbersOf(x).map((n) => Math.round(n.value / (n.kind === "size" ? GB : 1))).join("|")), ["35000", "2500", "12300", "120000000", "2500", "30050", "12500", "2000|3000", "30000|5", "30000|2024"]);
+  assert.ok(numbersOf("能清掉3万5的重复文件").every((n) => !n.label));
+  assert.deepEqual(doubtful("一共 1 千 3 百 GB，3 万 5000 文件。", many({ size_on_disk_text: "1300 GB", files: 35000 })), {});
   // 名字里的不是数
   assert.deepEqual(numbersOf("exp12 和 llama3、v2.5 里").map((n) => n.said), []);
   // 标题：没有的数两种写法都拿掉，有的两种写法都留着；估的两种写法都补上「约」
