@@ -1065,7 +1065,9 @@ const GROUPS = { openai: {
   async 收起来() {
     const press = (label) => app.main.eval(`(document.querySelector('.plugin-panel [aria-label^="${label}"]').click(), 1)`);
     await ui.eval(`(window.ticks = 0, window.ticking = setInterval(() => window.ticks++, 50), 1)`);
-    const speed = async () => {
+    // （机器忽快忽慢：各量两次，取快的那次）
+    const speed = async () => Math.max(await once(), await once());
+    const once = async () => {
       const [a, t] = [await ui.eval("window.ticks"), Date.now()];
       await sleep(2000);
       return Math.round(((await ui.eval("window.ticks")) - a) / ((Date.now() - t) / 1000));

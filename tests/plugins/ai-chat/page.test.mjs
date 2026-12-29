@@ -210,6 +210,25 @@ const CASES = {
     await until(() => fake.chats().length === 2 && !p.busy(), "改了再问");
     assert.ok(JSON.stringify(fake.chats()[1].body).includes("b.iso"));
   },
+  async "存得慢、存不下来：答完了的一定已经存好；磁盘卡住也只多等几秒；点「停下」马上停（AI-93）"() {
+    fake.answer = () => ({ text: "又连上了。" });
+    const p = await open("openai");
+    const { store } = globalThis.sk;
+    const real = store.set.bind(store);
+    let [kept, late] = ["", 200];
+    store.set = async (k, v) => (await sleep(late), k.startsWith("chat/") && (kept = JSON.stringify(v)), real(k, v));
+    p.ask("第一句");
+    await p.idle();
+    assert.ok(kept.includes("又连上了"), "写着答完了，还没有存好");
+    // 磁盘卡住：写完三秒左右照样算答完
+    store.set = () => new Promise(() => {});
+    const from = Date.now();
+    p.ask("第二句");
+    await until(() => p.text(".log").split("又连上了。").length === 3, "第二句写完");
+    await p.idle();
+    const took = Date.now() - from;
+    assert.ok(took > 1500 && took < 7000, `用了 ${took} 毫秒`);
+  },
   async "程序答得很慢时：估的记号和图一起出来，「说能删的」的记号晚一点也一定来，这段时间一直说在忙"() {
     const slow = Object.fromEntries(Object.entries({ ...tools(), ...disk.tools }).map(([k, x]) => [k, { ...x, run: async (a) => (await sleep(250), x.run(a)) }]));
     const p = await open("claude", { tools: slow });

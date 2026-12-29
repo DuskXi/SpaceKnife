@@ -442,10 +442,10 @@ test("数字挨着汉字、不空格也认（AI-79）：有空格、没空格，
   // 范围、减号、型号不受影响
   assert.deepEqual(["10-20 GB", "exp-12", "2-3 个"].map((x) => numbersOf(x).map((n) => n.said)), [["10", "20 GB"], ["12"], ["2", "3"]]);
   // 「多」「来」和写出来的单位（AI-84、AI-90）：没有的标出来，有的（924 GB 就是「900 多 GB」）不冤枉
-  for (const x of ["900多GB", "900 多 GB", "900兆", "900 吉字节", "900 gigabytes", "900 gigs", "900 GBs", "900-GB", "900多个G", "900來GB", "900 Gbyte", "900 Gbytes", "5000多个文件", "5000 多个重复的"]) assert.equal(Object.keys(doubtful(`腾出 ${x}。`, from)).length, 1, x);
+  for (const x of ["900多GB", "900 多 GB", "900兆", "900 吉字节", "900 gigabytes", "900 gigs", "900 GBs", "900-GB", "900多个G", "900來GB", "900 Gbyte", "900 Gbytes", "5000多个文件", "5000 多个重复的", "900+ GB", "900+GB", "900+ gigabytes", "5000+ files", "5000+ 个文件"]) assert.equal(Object.keys(doubtful(`腾出 ${x}。`, from)).length, 1, x);
   const more = sourcesOf([{ role: "tool", ok: true, text: JSON.stringify({ size_on_disk_text: "924 GB", files: 38 }) }]);
-  for (const x of ["900多GB", "920 多 GB", "924 吉字节", "924 gigabytes", "924-GB", "924 GBs", "900多个G", "30 多个文件", "30多个文件"]) assert.deepEqual(doubtful(`一共 ${x}。`, more), {}, x);
-  for (const x of ["800多GB", "930 多 GB", "924 兆", "924 megabytes", "40 多个文件", "50来个文件"]) assert.equal(Object.keys(doubtful(`一共 ${x}。`, more)).length, 1, x);
+  for (const x of ["900多GB", "920 多 GB", "924 吉字节", "924 gigabytes", "924-GB", "924 GBs", "900多个G", "30 多个文件", "30多个文件", "900+ GB", "920+GB", "30+ files"]) assert.deepEqual(doubtful(`一共 ${x}。`, more), {}, x);
+  for (const x of ["800多GB", "930 多 GB", "924 兆", "924 megabytes", "40 多个文件", "50来个文件", "800+ GB", "40+ files"]) assert.equal(Object.keys(doubtful(`一共 ${x}。`, more)).length, 1, x);
   // 名字里的不是数
   assert.deepEqual(numbersOf("exp12 和 llama3、v2.5 里").map((n) => n.said), []);
   // 标题：没有的数两种写法都拿掉，有的两种写法都留着；估的两种写法都补上「约」
@@ -461,7 +461,7 @@ test("数字挨着汉字、不空格也认（AI-79）：有空格、没空格，
     for (const fine of ["11 月 30 日以来变了什么", "2026 年攒下的", "第 2 大的是谁", "第 3 季度"]) assert.equal(await kept(f(fine)), f(fine));
     // 编号不是「多少」：「方案2」「图3」照样能叫；后面数着东西的、大的、带单位的还是要核对
     for (const fine of ["省事的是方案2", "方案2：先清缓存", "方案3的结果", "清掉第一批（批次1）"]) assert.equal(await kept(fine), fine);
-    for (const bad of ["腾出90", "剩下9GB", "清掉3个", "放了5年", "多出12%", "能删12万文件", "减少10万", "多出3亿文件", "清掉5千文件", "共20文件夹", "能删15文件", "剩3T", "占9成", "快了12倍", "省12块钱", "剩下 9 GB", "清掉3 个"]) assert.notEqual(await kept(bad), bad, bad);
+    for (const bad of ["腾出90", "剩下9GB", "清掉3个", "放了5年", "多出12%", "能删12万文件", "减少10万", "多出3亿文件", "清掉5千文件", "共20文件夹", "能删15文件", "剩3T", "占9成", "快了12倍", "省12块钱", "剩下 9 GB", "清掉3 个", "能腾出15+ TB", "能腾出15+TB"]) assert.notEqual(await kept(bad), bad, bad);
     const named = await draw({ mark: "bars", data: [{ from: "total", path: `${D}\\envs`, name: "方案2" }, { from: "total", path: `${D}\\datasets`, name: "算0" }] });
     assert.deepEqual(named.rows.map((r) => r.name).sort(), ["方案2", "算0"].sort());
     // 过了多久是「多少」
