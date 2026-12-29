@@ -353,7 +353,8 @@ async function start(where = null, which = null) {
     await new Promise((ok) => setTimeout(ok)); // (to draw it is work enough for one go, with thousands of projects)
     signal.throwIfAborted();
     [result, about] = [out, aboutProjects({ tools: sk.tools, scan, out, ended })];
-    if (out.cut) narrower = smallerFolders();
+    // (folded: the folders come later than the list, which must not move under the pointer)
+    if (out.cut) narrower = h("details", { class: "facts narrower" }, h("summary", null, t("只看一个小一点的文件夹")), smallerFolders());
   } catch (e) {
     if (working !== mine) return; // started again meanwhile
     if (signal.aborted) say(t("停下来了，没有结果。没有查完，不等于没有东西可清理。"), tryAgain(t("重新查")));
@@ -384,20 +385,21 @@ const tryAgain = (text) => h("button", { type: "button", class: "ghost", onclick
 /** Why there is nothing to see: never as if there were nothing to clean. */
 function sayFailed(e) {
   // (more than the program works out at once: that is so the next time, too)
-  if (e.code === "TOO_MANY") return say(t("东西太多，程序一次算不完，所以没有结果，不等于没有东西可清理。"), smallerFolders());
+  if (e.code === "TOO_MANY") return say(t("东西太多，程序一次算不完，所以没有结果，不等于没有东西可清理。"), smallerFolders(h("span", null, t("只看一个小一点的文件夹："))));
   if (e.code === "PERMISSION_DENIED") return say(t("没有看扫描的权限：在设置的「插件」页里打开它。"), tryAgain(t("再试一次")));
   say(t("没有查完，所以没有结果，不等于没有东西可清理：{why}", { why: e.message }), tryAgain(t("再试一次")));
 }
 
 let narrower = null; // the way on where a result has not all there is
-/** The largest folders in the one that is looked at, each a button that looks through that one only. */
-function smallerFolders() {
+/** The largest folders in the one that is looked at, each a button that looks through that one only; `lead`:
+ *  what stands before them. */
+function smallerFolders(lead = null) {
   const box = h("div", { class: "off" });
   const { scan_id, roots } = scan;
   const at = under ?? (roots.length === 1 ? roots[0] : null);
-  const show = (folders) => box.append(
-    h("span", null, t(folders.length ? "只看一个小一点的文件夹：" : "这里面没有小一点的文件夹可选。请单独扫描放代码的文件夹。")),
-    ...folders.map(([path, name, bytes]) => h("button", { type: "button", class: "ghost", title: visible(path), onclick: () => start(path, scan_id) }, `${visible(name)}${bytes ? `　${size(bytes)}` : ""}`)));
+  const show = (folders) => fill(box,
+    folders.length ? lead : h("span", null, t("这里面没有小一点的文件夹可选。请单独扫描放代码的文件夹。")),
+    folders.map(([path, name, bytes]) => h("button", { type: "button", class: "ghost", title: visible(path), onclick: () => start(path, scan_id) }, `${visible(name)}${bytes ? `　${size(bytes)}` : ""}`)));
   if (!at) show(roots.map((path) => [path, path])); // (two of them may have one name)
   // (the largest may all be files: films, disks of virtual machines)
   else sk.tools.call("list_children", { scan_id, path: at, sort: "size", limit: 500 }, { signal: life.signal }).then(
