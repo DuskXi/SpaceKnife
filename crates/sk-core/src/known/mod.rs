@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use sk_protocol::known::{KnownPlace, PathMarks, PathSpan, PlaceSure};
 use sk_store::{NodeId, Nodes};
 
+use crate::i18n::t;
 use crate::tr;
 use find::{At, Found, Hit};
 use rules::{Rule, Sign, Signs};
@@ -90,13 +91,61 @@ fn again(rules: &[Rule], inner: u16, outer: u16) -> bool {
     i.project && o.project && (i.quiet || inner == outer)
 }
 
-/// `steamapps`, `appmanifest_*.acf`: as a person would look for it.
+/// A name of a rule (`Editor`, `*.csproj`, `wxid_*`) in words. A rule's own signs are never shown:
+/// nobody has to know what a `*` is. Nor is the name that was found, which may be somebody's number.
+fn name_text(name: &str, dir: bool) -> String {
+    let wild = |c: char| matches!(c, '*' | '?');
+    if !name.contains(wild) {
+        return match (dir, name.contains('.')) {
+            (true, _) => tr!("{name} 文件夹", name = name),
+            (false, true) => name.to_owned(),
+            (false, false) => tr!("{name} 文件", name = name),
+        };
+    }
+    let ends: Vec<&str> = name.split(wild).filter(|p| !p.is_empty()).collect();
+    let (start, end) = (!name.starts_with(wild), !name.ends_with(wild));
+    match (&*ends, start, end) {
+        ([], ..) if dir => t("随便一个文件夹").into(),
+        ([], ..) => t("随便一个文件").into(),
+        ([a], true, false) if dir => tr!("名字以 {a} 开头的文件夹", a = *a),
+        ([a], true, false) => tr!("名字以 {a} 开头的文件", a = *a),
+        ([b], false, true) if dir => tr!("名字以 {b} 结尾的文件夹", b = *b),
+        ([b], false, true) if b.starts_with('.') => tr!("{ext} 文件", ext = *b),
+        ([b], false, true) => tr!("名字以 {b} 结尾的文件", b = *b),
+        ([a, b], true, true) if !dir && b.starts_with('.') => {
+            tr!("名字以 {a} 开头的 {ext} 文件", a = *a, ext = *b)
+        }
+        _ if dir => tr!("名字像 {a} 的文件夹", a = ends.join("…")),
+        _ => tr!("名字像 {a} 的文件", a = ends.join("…")),
+    }
+}
+
+/// What a sign looks for, as a person would.
 fn sign_text(s: &Sign) -> String {
-    let what = s.text.to_string();
+    let wild = |p: &&str| p.contains(['*', '?']);
+    let all: Vec<&str> = s.text.split('/').filter(|p| !p.is_empty()).collect();
+    let (last, way) = all.split_last().unwrap_or((&"", &[]));
+    // folders of any name on the way say nothing; the others are said
+    let known = way.len() - way.iter().rev().take_while(|p| !wild(p)).count();
+    let way = way[known..].join("/");
+    let what = match (way.is_empty(), wild(last)) {
+        (true, _) => name_text(last, s.dir),
+        (false, false) => name_text(&format!("{way}/{last}"), s.dir),
+        (false, true) => tr!(
+            "{what}，在 {outer} 文件夹里",
+            what = name_text(last, s.dir),
+            outer = way
+        ),
+    };
+    // (Chinese has no space before Chinese)
+    let what = match what.starts_with(|c: char| c.is_ascii()) {
+        true => format!(" {what}"),
+        false => what,
+    };
     match s.up {
-        0 => tr!("里面有 {what}", what = what),
-        1 => tr!("旁边有 {what}", what = what),
-        _ => tr!("上一级旁边有 {what}", what = what),
+        0 => tr!("里面有{what}", what = what),
+        1 => tr!("旁边有{what}", what = what),
+        _ => tr!("上一级旁边有{what}", what = what),
     }
 }
 
@@ -113,11 +162,17 @@ fn why(rules: &[Rule], rule: &Rule, sure: bool, sign: usize) -> Vec<String> {
             let there = list.iter().filter(|s| !s.not);
             there.map(sign_text).collect()
         }
-        Some(Signs::Same([(a, _), (b, _)])) => vec![tr!(
-            "里面有名字一样的 {a} 和 {b}",
-            a = format!("*{a}"),
-            b = format!("*{b}")
-        )],
+        Some(Signs::Same([(a, x), (b, y)])) => {
+            let end = |e: &str, dir: bool| match dir {
+                true => tr!("{name} 文件夹", name = e),
+                false => tr!("{ext} 文件", ext = e),
+            };
+            vec![tr!(
+                "里面有名字一样的 {a}和 {b}",
+                a = end(a, *x),
+                b = end(b, *y)
+            )]
+        }
         Some(Signs::Place) | None => vec![tr!("它就在该在的位置")],
     }
 }

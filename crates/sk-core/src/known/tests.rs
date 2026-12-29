@@ -248,11 +248,44 @@ fn a_path_through_a_game_library() {
         (&*s.place.name, &*s.place.note),
         ("Steam 游戏库", "2 个游戏")
     );
-    assert_eq!(s.place.why, ["旁边有 appmanifest_*.acf"]);
+    assert_eq!(s.place.why, ["旁边有名字以 appmanifest_ 开头的 .acf 文件"]);
     assert_eq!(s.within, Some(0));
     let steam = find(&nodes, "Program Files (x86)/Steam");
     assert_eq!(s.place.first, Some(steam));
     assert_eq!(s.place.last, Some(find(&nodes, lib)));
+}
+
+/// What speaks for a place is said in words: nobody has to know how rules are written.
+#[test]
+fn reasons_are_words() {
+    let lib = rules::builtin();
+    for r in &lib.rules {
+        for i in 0..r.signs.len() + r.holds.len() {
+            for w in super::why(&lib.rules, r, true, i) {
+                let own = w.contains(['*', '?', '{', '}', '%', '!']) || w.contains("..");
+                assert!(!own, "{}: {w}", r.id);
+                assert!(!w.contains("  ") && !w.contains("有 名"), "{}: {w}", r.id);
+            }
+        }
+    }
+    let of = |id: &str| -> Vec<String> {
+        let r = &lib.rules[lib.find(id).unwrap() as usize];
+        let all = (0..r.signs.len() + r.holds.len()).map(|i| super::why(&lib.rules, r, true, i));
+        all.map(|w| w.join("；")).collect()
+    };
+    assert_eq!(
+        of("qq"),
+        [
+            "里面有 nt_qq 文件夹",
+            "里面有 Image 文件夹",
+            "里面有 nt_qq 文件夹"
+        ]
+    );
+    assert!(
+        of("training-run").contains(&"里面有名字以 run- 开头的文件夹，在 wandb 文件夹里".into())
+    );
+    assert!(of("unity-game").contains(&"里面有名字一样的 .exe 文件和 _Data 文件夹".into()));
+    assert!(of("dotnet-project").contains(&"里面有 .csproj 文件".into()));
 }
 
 #[test]
