@@ -2,7 +2,7 @@
 # (docs/plugins.md, section 5): it can delete nothing and reaches only the addresses below.
 manifest = 1
 id = "spaceknife.ai-chat"
-version = "0.3.25"
+version = "0.3.26"
 name = "AI 助手"
 description = "用你自己的模型（自己电脑上的 Ollama，或 Claude、Gemini、OpenAI 兼容的服务）问扫描结果：空间用在哪、那是什么、怎么清理。它给建议，删不删由你决定。"
 author = "SpaceKnife"
