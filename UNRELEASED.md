@@ -25,7 +25,7 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
   - The Delete basket says when deleting an item also deletes it online and on your other devices, or on a server, and mentions OneDrive's **Free up space** for when you only want the space here. It doesn't stop you or ask twice.
   - AI assistants and the JSON export get the same facts.
 - **File classes go deeper, and the colors with them.** Three small squares follow **Classes** in the toolbar: coarse is the classes as before, medium their groups (source code, build output, virtual disks…), fine the languages and formats (Rust, Python, MP4…). Click one or press `Shift+C`: no block moves, only the colors change.
-  - The colors in one class are shades of the same family, 12 at most in a picture. A color once given stays for the rest of the scan.
+  - The colors in one class are shades of the same family, about a dozen in a picture. A color once given stays for the rest of the scan.
   - The legend of **Classes** can be clicked: look at one class alone, with clearly different colors in it and everything else gray.
   - The **Classes** page of the details panel opens to groups and languages. Filters know them too: `:class:code/rust`.
   - Files in a project count as what they are: weights as data, pictures as pictures; build output, downloaded packages and version control as code. Settings › File classes changes that.
@@ -82,7 +82,7 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
   - 删除篮会说明哪些项删了以后云端和其他设备上也会删掉、哪些删的是服务器上的文件；只想腾出本机空间时，提示可以用 OneDrive 的「释放空间」。不拦，也不多问一次。
   - AI 助手和 JSON 导出也带上这些信息。
 - **类别可以分得更细，颜色跟着分。** 工具栏的「类别」后面多了三个小方块：粗是原来的大类，中分到组（源代码、编译产物、虚拟磁盘……），细到语言和格式（Rust、Python、MP4……）。点一下或按 `Shift+C` 就换，方块不动，只换颜色。
-  - 同一大类的几种颜色是一个色系，一幅图最多 12 种。一次扫描里给过的颜色一直不变。
+  - 同一大类的几种颜色是一个色系，一幅图大约十来种。一次扫描里给过的颜色一直不变。
   - 「类别」的图例现在能点：点一个大类就只看它，里面的按不同颜色分开，别的变灰。
   - 详情面板的「类别」页能展开到组和语言。过滤也认：`:class:代码/Rust`。
   - 项目里的文件按文件本身算：权重归数据，图片归图片；编译出来的、下载的依赖包和版本库归代码。设置「文件类别」里可以换。

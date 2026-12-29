@@ -106,7 +106,7 @@ describe("shadeRows", () => {
     // with all twelve given away too: kinds enough for that, then a class nothing else is of
     const many = tree.nodes.filter((n) => n.level === 3 && !n.id.startsWith("game/")).map((n): Row => [Kind.FILE, 100, tree.nodes[n.parent]!.id, 100, n.id, 100]);
     const [with_, without] = [shadesOf([...many, [Kind.COLLAPSED, 5000, "game/packs", 45, "game/packs", 45, 100]], 3).s, shadesOf(many, 3).s];
-    expect(with_.used).toBe(without.used);
+    expect([...with_.own]).toEqual([...without.own]);
     many.forEach((_, i) => expect(with_.fill(i, grey)).toEqual(without.fill(i, grey)));
   });
 

@@ -73,7 +73,7 @@ const call = vi.fn(async (method: string, p: { node: number }): Promise<unknown>
 vi.mock("@/state/actions", async (orig) => ({
   ...(await orig<typeof import("@/state/actions")>()),
   call: (m: string, p: { node: number }) => call(m, p),
-  cancellable: (m: string) => ({ promise: Promise.resolve(m === "tree.purposes" ? purposes : { look: { ...look, parts: [{ ...part("model_weights", 700, "code/data"), share: 1 }], bytes: 700 }, known: false }), cancel: () => undefined }),
+  cancellable: (m: string) => ({ promise: Promise.resolve(m === "tree.summary" ? summary : m === "tree.purposes" ? purposes : { look: { ...look, parts: [{ ...part("model_weights", 700, "code/data"), share: 1 }], bytes: 700 }, known: false }), cancel: () => undefined }),
 }));
 const { default: ClassLegend } = await import("@/components/classes/ClassLegend.vue");
 const { default: ClassStats } = await import("./InspectorClassStats.vue");
@@ -122,7 +122,7 @@ beforeEach(() => {
   resetState();
   forgetColors();
   f = frameOf();
-  set({ classTree: tree, vocab, conn: "ready", settings: { values: {} } as unknown as SettingsState, views: { v1: { frame: f, info: f.info, state: { color_mode: "class", scan_id: "s1" } } } as unknown as AppState["views"] });
+  set({ classTree: tree, vocab, conn: "ready", settings: { values: {} } as unknown as SettingsState, views: { v1: { frame: f, info: f.info, state: { color_mode: "class", scan_id: "s1", zoom_node: 1 } } } as unknown as AppState["views"] });
 });
 afterEach(() => {
   mounted.forEach((w) => w.unmount());
@@ -209,6 +209,18 @@ describe.each(["dark", "light"] as ThemeName[])("in the %s theme", (theme) => {
     for (const o of others) expect(apart(faded, tintOf(ground, own)), o).toBeLessThan(apart(faded, tintOf(ground, o)));
     expect(apart(faded, ground)).toBeGreaterThan(0.04);
   });
+});
+
+it("the legend counts what can be counted: its filled swatches, and the bytes of the files as the totals do", async () => {
+  set({ settings: { values: { "appearance.class_level": "fine" } } as unknown as SettingsState });
+  const legend = show(ClassLegend, { props: { viewId: "v1" } });
+  const sizes = () => Object.fromEntries(legend.findAll(".lt-group").map((g) => [g.attributes("data-class"), g.find(".lt-top .mono").text()]));
+  // nothing until they are known, rather than another number
+  expect(new Set(Object.values(sizes()))).toEqual(new Set([""]));
+  await flushPromises();
+  // the picture has less of the archives (one is too small for a block) and more of the code (a folder)
+  expect(sizes()).toEqual({ code: "1.3 KB", archive: "1000 B", video: "500 B" });
+  expect(legend.find(".lt-count").text()).toBe(`这幅图用了 ${legend.findAll(".lt-kid .swatch:not(.hollow)").length} 种颜色`);
 });
 
 it("looking at one class alone greys the rest beside the picture too", async () => {

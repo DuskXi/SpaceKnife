@@ -6,7 +6,7 @@ import { applyTheme, palette } from "@/lib/theme";
 import { rgba } from "@/treemap/paint";
 import { toLch } from "@/visual/oklch";
 
-import { BUDGET, familyOf, homeSlots, labelContrast, shade, ShadeBook, type ShadeInput, tintOf } from "./classShades";
+import { BUDGET, counted, familyOf, homeSlots, labelContrast, shade, ShadeBook, type ShadeInput, tintOf, total } from "./classShades";
 import { NONE } from "./classTree";
 import { testTree } from "./testing/classTree";
 
@@ -72,8 +72,10 @@ describe("groups", () => {
   it("never more than twelve at once, the larger first", () => {
     const all = Object.fromEntries(tree.nodes.filter((n) => n.level === 2).map((n, i) => [n.id, 1000 - i]));
     const s = run(new ShadeBook(tree), 2, all);
-    expect(s.used).toBeLessThanOrEqual(BUDGET);
-    expect(s.used).toBeGreaterThan(9);
+    const weights = new Map(Object.entries(all).map(([id, b]) => [at(id, 2), b]));
+    const used = counted(weights, total(weights), s.hex);
+    expect(used).toBeLessThanOrEqual(BUDGET);
+    expect(used).toBeGreaterThan(9);
   });
 
   it("keep their colour for the rest of the scan, however small they get", () => {
