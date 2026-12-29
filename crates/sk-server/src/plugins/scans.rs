@@ -374,6 +374,20 @@ pub fn declined<T>(p: &Installed, places: &str) -> Result<T, CallError> {
     )
 }
 
+/// All that a plugin learns of a scan when it may start scans but not read them: whether what it asked
+/// for is being scanned or has been, and since when. A scan that is open can be of other places as
+/// well, and how large something is, where a snapshot of it lies or what went wrong in it is for those
+/// who may read. (A list of what is told, not of what isn't: a new field stays out by itself.)
+fn begun_only(mut of: Value, places: &[String]) -> Value {
+    let mut out = json!({ "roots": places });
+    for told in ["scan_id", "state", "finished_at", "note"] {
+        if !of[told].is_null() {
+            out[told] = of[told].take();
+        }
+    }
+    out
+}
+
 fn names(places: &[Place]) -> String {
     let all: Vec<&str> = places.iter().map(|p| p.path.as_str()).collect();
     all.join(", ")
@@ -461,6 +475,16 @@ pub async fn scan(server: &Arc<Server>, view: &Arc<View>, p: &Installed, a: Valu
         view.toolbox
             .run("scan_status".into(), json!({ "scan_id": id }))
     };
+    let own: Vec<String> = places.iter().map(|p| p.path.clone()).collect();
+    // (as it is when it is answered: the user may take a permission back meanwhile)
+    let told = |out: Value| {
+        let now = server.plugins.get(&p.id);
+        let reads = |p: &Installed| api::allows(p, Permission::ScanRead);
+        match reads(p) && now.is_some_and(|p| reads(&p)) {
+            true => out,
+            false => begun_only(out, &own),
+        }
+    };
 
     let (s, all) = (server.clone(), places);
     let (places, open) = crate::compute::blocking(move || {
@@ -476,7 +500,7 @@ pub async fn scan(server: &Arc<Server>, view: &Arc<View>, p: &Installed, a: Valu
              nothing was read again. It is the user's, not yours to close. If it has to be newer, \
              they can scan it again in the app."
         );
-        return Ok(out);
+        return Ok(told(out));
     }
     if said.refused(&view.plugin, &places) {
         return declined(p, &names(&places));
@@ -566,7 +590,7 @@ pub async fn scan(server: &Arc<Server>, view: &Arc<View>, p: &Installed, a: Valu
     if !note.is_empty() {
         out["note"] = json!(note);
     }
-    Ok(out)
+    Ok(told(out))
 }
 
 /// Stays with a scan that nobody was asked about, until it is over or the user was asked.

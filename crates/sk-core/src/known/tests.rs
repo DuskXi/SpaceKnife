@@ -464,6 +464,21 @@ fn known_by_what_they_hold() {
     is(data, &["[2-2] home", "[3-4] appdata", "[5-7] chrome"]);
 }
 
+/// The first look at a scan can be called off; the next one finds everything.
+#[test]
+fn a_look_that_is_called_off() {
+    use crate::aside::{self, Stop};
+    let store = scan(C, STEAM);
+    let nodes = store.read();
+    let places = places();
+    let stop = Stop::within(std::time::Duration::from_secs(60));
+    stop.stop();
+    assert!(aside::run(&stop, || places.now(&nodes)).0.is_err());
+    let all = |p: &Places| p.now(&nodes).sure().count();
+    assert!(all(&places) > 0);
+    assert_eq!(all(&places), all(&self::places()));
+}
+
 #[test]
 fn a_picture() {
     let store = scan(C, STEAM);

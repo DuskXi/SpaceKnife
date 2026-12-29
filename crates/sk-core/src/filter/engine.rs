@@ -511,7 +511,7 @@ impl<'a> Eval<'a> {
     /// classes.
     fn classes(&self, class_id: &str) -> Vec<bool> {
         if class_id.contains('/') {
-            return self.inside_classes(class_id);
+            return self.inside_classes(&[class_id]);
         }
         let folder = self.folder_col.as_deref().map(Vec::as_slice);
         let map = &*self.ctx.classes;
@@ -591,13 +591,17 @@ impl<'a> Eval<'a> {
         out
     }
 
-    /// Files of a class inside a class (`code/rust`).
-    fn inside_classes(&self, id: &str) -> Vec<bool> {
+    /// Files of any of these classes inside a class (`code/rust`), in one pass.
+    fn inside_classes(&self, ids: &[&str]) -> Vec<bool> {
         let mut out = vec![false; self.n];
         let Some(classes) = &self.inside else {
             return out;
         };
-        let wanted = classes.kinds.tree.details_of(id);
+        let mut wanted = vec![false; classes.kinds.tree.details()];
+        for id in ids {
+            let of = classes.kinds.tree.details_of(id);
+            wanted.iter_mut().zip(of).for_each(|(w, o)| *w |= o);
+        }
         if !wanted.contains(&true) {
             return out;
         }
@@ -638,7 +642,18 @@ impl<'a> Eval<'a> {
             let exts: Vec<(&str, &Matcher)> = exts.iter().map(|(e, m)| (*e, m)).collect();
             self.ext_fast(&exts, &mut out, false);
         }
-        for e in list {
+        // classes inside a class: one pass for all of them too
+        let inside = |e: &&&Expr| matches!(e, Expr::Class(c) if files && c.contains('/'));
+        let classes: Vec<&str> = (list.iter().filter(inside))
+            .filter_map(|e| match e {
+                Expr::Class(c) => Some(c.as_str()),
+                _ => None,
+            })
+            .collect();
+        if !classes.is_empty() {
+            or_into(&mut out, &self.inside_classes(&classes));
+        }
+        for e in list.iter().filter(|e| !inside(e)) {
             match e {
                 Expr::Text(t) if files && by_extension(t) => {}
                 Expr::Text(t) if files && !t.own => {

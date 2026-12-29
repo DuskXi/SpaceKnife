@@ -13,6 +13,7 @@ use rayon::prelude::*;
 use sk_store::{Flags, Kind, NodeId, Nodes};
 
 use super::rules::{Closed, Library, Pattern, SIGN_DEPTH, Seg, Sign, Signs, Top};
+use crate::aside::Stop;
 use crate::classtree::clues::{Clues, Words};
 
 /// Entries of a folder looked through for one sign, at most: by a name, by a pattern.
@@ -477,7 +478,14 @@ impl Found {
         out
     }
 
-    fn ask_all(&self, nodes: &Nodes, words: &Words, folders: &[NodeId]) -> Vec<Answer> {
+    /// `stop`: looked at between folders.
+    fn ask_all(
+        &self,
+        nodes: &Nodes,
+        words: &Words,
+        folders: &[NodeId],
+        stop: &Stop,
+    ) -> Vec<Answer> {
         let some = |a: &Answer| !a.hits.is_empty() || a.clues != 0;
         if folders.len() < 512 {
             let mut buf = Vec::new();
@@ -487,6 +495,7 @@ impl Found {
         folders
             .par_chunks(256)
             .flat_map_iter(|list| {
+                stop.check();
                 let mut buf = Vec::new();
                 let ask = |&f: &NodeId| self.ask(nodes, words, f, &mut buf);
                 list.iter().map(ask).filter(some).collect::<Vec<_>>()
@@ -688,7 +697,8 @@ impl Places {
                 s.found.clone()
             }
             old => {
-                let s = State::new(nodes, lib, n, version);
+                // (stopped half-way it leaves what was known as it is)
+                let s = State::new(nodes, lib, n, version, &crate::aside::here());
                 old.insert(s).found.clone()
             }
         }
@@ -703,7 +713,7 @@ fn tops(nodes: &Nodes) -> HashMap<NodeId, Vec<String>> {
 }
 
 impl State {
-    fn new(nodes: &Nodes, lib: Arc<Library>, n: usize, version: u64) -> State {
+    fn new(nodes: &Nodes, lib: Arc<Library>, n: usize, version: u64, stop: &Stop) -> State {
         let table = nodes.ext_table();
         let words = Arc::new(Words::new(&table));
         let mut found = Found::new(lib);
@@ -711,9 +721,13 @@ impl State {
         let folders: Vec<NodeId> = (1..n as NodeId)
             .into_par_iter()
             .with_min_len(1 << 14)
-            .filter(|&i| is_dir(nodes, i) && !gone(nodes, i))
+            .filter(|&i| {
+                stop.check_at(i as usize);
+                is_dir(nodes, i) && !gone(nodes, i)
+            })
             .collect();
-        let answers = found.ask_all(nodes, &words, &folders);
+        let answers = found.ask_all(nodes, &words, &folders, stop);
+        stop.check();
         found.keep(nodes, answers);
         State {
             found: Arc::new(found),
@@ -793,7 +807,9 @@ impl State {
             found.tops = tops(nodes);
         }
         let again: Vec<NodeId> = again.into_iter().filter(|&f| !gone(nodes, f)).collect();
-        let answers = found.ask_all(nodes, &self.words.1, &again);
+        // (never stopped: what is changed in place has to be changed to its end)
+        let never = Stop::default();
+        let answers = found.ask_all(nodes, &self.words.1, &again, &never);
         let closing: HashSet<NodeId> = answers
             .iter()
             .filter(|a| {
@@ -812,7 +828,7 @@ impl State {
         if opened {
             // what it kept out was never looked at
             let (lib, version) = (found.lib.clone(), self.version);
-            *self = State::new(nodes, lib, n, version);
+            *self = State::new(nodes, lib, n, version, &never);
             return;
         }
         found.keep(nodes, answers);

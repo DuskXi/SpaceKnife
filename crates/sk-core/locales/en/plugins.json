@@ -325,5 +325,6 @@
  "连不上 {host}：{reason}": "Can't connect to {host}: {reason}",
  "里面什么都没有：要么写 [page]，要么写 [contents]": "There is nothing in it: it needs a [page] or [contents]",
  "里面的 {path} 已经在删除篮里，不是这个插件放的：要放整个文件夹，由你自己来": "{path} in it is already in the Delete basket and wasn't put there by this plugin: only you can add the whole folder",
- "里面的东西太多，最多 {n} 个": "too many objects, at most {n}"
+ "里面的东西太多，最多 {n} 个": "too many objects, at most {n}",
+ "没有「{id}」这个类别": "There is no class “{id}”"
 }

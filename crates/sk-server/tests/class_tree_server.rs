@@ -344,6 +344,34 @@ async fn known_places() {
     srv.shutdown();
 }
 
+/// Several classes inside a class in one condition are looked for at once: with others beside them,
+/// and turned round, they hold for the same files as one by one.
+#[tokio::test]
+async fn several_kinds_in_one_filter() {
+    let _g = LOCK.lock().await;
+    let srv = server().await;
+    let c = Client::open(&srv.url).await;
+    let scan = open(&c, &tree()).await;
+    let port = json!({"width": 1200, "height": 800});
+    let v = c.ok("view.open", json!({"scan_id": scan, "viewport": port}));
+    let view = v.await["state"]["view_id"].clone();
+    let total = async |filter: &str| -> i64 {
+        let ask = json!({"view_id": view, "filter": filter});
+        c.ok("view.lit", ask).await["total"].as_i64().unwrap()
+    };
+    let (rust, python, logs) = (
+        total(":class:code/rust").await,
+        total(":class:code/python").await,
+        total("*.log").await,
+    );
+    assert!(rust >= 70 * MB && python >= 30 * MB && logs > 0);
+    let both = ":class:code/rust;:class:code/python";
+    assert_eq!(total(both).await, rust + python);
+    let all = total(":class:code/rust;|:class:code/python").await;
+    assert_eq!(all, rust);
+    srv.shutdown();
+}
+
 #[tokio::test]
 async fn what_projects_count_as() {
     let _g = LOCK.lock().await;
