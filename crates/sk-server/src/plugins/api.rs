@@ -319,7 +319,9 @@ async fn tool(
     }
     home.expand(&mut a.args);
     let compared = a.name == "compare_folders";
+    let surveyed = a.name == "survey";
     let of = a.args["scan_id"].as_str().unwrap_or("");
+    server.plugin_host.count_single(view, &a.name);
     let _looks = super::looking::begin(server, view, &a.name, &a.args);
     let out = if a.name == "scan" {
         super::scans::scan(server, view, p, a.args).await
@@ -341,6 +343,9 @@ async fn tool(
     if compared {
         home.hide_below(&mut out);
     }
+    if surveyed {
+        home.hide_names(&mut out);
+    }
     home.hide(&mut out);
     Ok(out)
 }
@@ -350,7 +355,7 @@ async fn tool(
 pub struct Home(Option<String>);
 
 impl Home {
-    fn of(p: &Installed) -> Home {
+    pub fn of(p: &Installed) -> Home {
         let home = sk_core::paths::home_dir().to_string_lossy().into_owned();
         let whole = home.trim_end_matches(['/', '\\']).to_owned();
         Home((p.record.hide_home && whole.len() > 3).then_some(whole))
@@ -429,6 +434,32 @@ impl Home {
             }
         }
         walk(v, &tails);
+    }
+
+    /// The same in a survey's rows, which list bare names of what lies in and next to an item:
+    /// `lenny` in `C:\Users` is `~`.
+    fn hide_names(&self, v: &mut Value) {
+        let Some((up, name)) = self.0.as_deref().and_then(|h| h.rsplit_once(['/', '\\'])) else {
+            return;
+        };
+        let is_up = |p: &str| same(p.trim_end_matches(['/', '\\']), up);
+        let tables = v["tables"].as_object_mut().into_iter().flatten();
+        for row in tables.flat_map(|(_, t)| t["rows"].as_array_mut().into_iter().flatten()) {
+            let path = row["path"].as_str().unwrap_or("").to_owned();
+            let next_to = path.rsplit_once(['/', '\\']).map_or("", |x| x.0);
+            for (key, there) in [
+                ("inside", is_up(&path)),
+                ("inside_except", is_up(&path)),
+                ("beside", is_up(next_to)),
+            ] {
+                let names = row.get_mut(key).filter(|_| there);
+                for n in names.and_then(Value::as_array_mut).into_iter().flatten() {
+                    if n.as_str().is_some_and(|n| same(n, name)) {
+                        *n = json!("~");
+                    }
+                }
+            }
+        }
     }
 
     /// Why a tool failed often names the path, as it was understood.
@@ -974,6 +1005,28 @@ mod tests {
         );
         let e = h.hide_error(RpcError::invalid_params(format!("no {home}{sep}x")));
         assert_eq!(e.message, format!("no ~{sep}x"));
+    }
+
+    #[test]
+    fn a_surveys_names_hide_the_users_folder_too() {
+        let (home, up, sep) = if cfg!(windows) {
+            (r"C:\Users\lenny", r"C:\Users", "\\")
+        } else {
+            ("/home/lenny", "/home", "/")
+        };
+        let mut v = json!({"tables": {"t": {"rows": [
+            {"path": up, "inside": ["Public", "lenny"], "inside_except": ["lenny"]},
+            {"path": format!("{up}{sep}Public"), "beside": ["lenny", "x"], "inside": ["lenny"]},
+            {"path": format!("{home}{sep}lenny"), "beside": ["lenny"]},
+        ]}}});
+        Home(Some(home.to_owned())).hide_names(&mut v);
+        let rows = &v["tables"]["t"]["rows"];
+        assert_eq!(rows[0]["inside"], json!(["Public", "~"]));
+        assert_eq!(rows[0]["inside_except"], json!(["~"]));
+        assert_eq!(rows[1]["beside"], json!(["~", "x"]));
+        // others of the name are not the user's folder
+        assert_eq!(rows[1]["inside"], json!(["lenny"]));
+        assert_eq!(rows[2]["beside"], json!(["lenny"]));
     }
 
     #[test]

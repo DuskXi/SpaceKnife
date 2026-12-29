@@ -19,6 +19,8 @@ export const FLOATS = [
   ".plugin-bubble",
   ".plugin-ring",
   ".plugin-zones",
+  ".quote-zone",
+  ".quote-chip",
   ".fatal",
 ] as const;
 

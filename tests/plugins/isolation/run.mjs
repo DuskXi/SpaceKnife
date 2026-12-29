@@ -17,6 +17,7 @@
 //   reopen   A6：页面用 document.open() 清掉监听器以后，再拖文件进来，用各种办法取
 //   focus    A7：主界面正在输入时，插件抢不走焦点
 //   floats   主界面的浮层盖到插件上面时，视图藏起来，浮层关掉后回来
+//   quote    用户在图上指给插件：按住 Ctrl 框、点，右键，拖过去；三种图。
 //   hover    插件里指着一条，主界面的图上对应的块亮起来；鼠标在主界面里时不亮。
 //            两边的页面都要有调试口（Tauri 只有本机测试用的那份有：--debug-port、--plugin-debug-port）
 //   typed    用鼠标、用 Tab 进过插件以后，在主界面打的字还是主界面的，按 F6 出得来。真的鼠标和键盘：
@@ -47,7 +48,7 @@ const { values: o } = parseArgs({
     app: { type: "string" },
     cli: { type: "string" },
     ui: { type: "string" },
-    only: { type: "string", default: "sdk,walls,sandbox,probes,gesture,files,reopen,focus,typed,floats,loading,cover,hover,hang,mem,blob,flood,small,empty,layout" },
+    only: { type: "string", default: "sdk,walls,sandbox,probes,gesture,files,reopen,focus,typed,floats,loading,cover,hover,quote,hang,mem,blob,flood,small,empty,layout" },
     out: { type: "string" },
     /** Tauri 的主界面的调试口：只有本机改过的测试程序才有 */
     "debug-port": { type: "string" },
@@ -904,6 +905,130 @@ async function hover(app, work) {
   await sleep(200);
   if (back.shown === 1 && !(await says())) fine("hover：鼠标离开主界面又亮，说不要了就灭");
   else wrong(`hover：离开以后不对（${JSON.stringify(back)}，${await says()}）`);
+  // 盘上一直在变：插件只说了一次，画面换了程序自己重算，逐帧看有没有变暗
+  const still = await ask({ filter: "*.mp4" });
+  await sleep(600);
+  const before = await says();
+  await main.evaluate(`(() => {
+    const all = [...document.querySelectorAll(".mark-canvas, .mark-veil")];
+    const w = (window.__steady = { frames: 0, least: 1, silent: 0, gen: new Set() });
+    const lit = all.filter((e) => getComputedStyle(e).opacity === "1");
+    w.layers = lit.length;
+    const step = () => {
+      if (w.over) return;
+      w.frames++;
+      for (const e of lit) w.least = Math.min(w.least, Number(getComputedStyle(e).opacity));
+      if (!document.querySelector(".mark-from")?.textContent) w.silent++;
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  })()`);
+  const end = Date.now() + 7000;
+  let wrote = 0;
+  while (Date.now() < end) {
+    writeFileSync(at(`视频/新${wrote}.mp4`), Buffer.alloc(4e5));
+    if (wrote % 7 === 3) rmSync(at(`视频/新${wrote - 2}.mp4`));
+    wrote++;
+    await sleep(60);
+  }
+  const steady = await main.evaluate(`(() => { const w = window.__steady; w.over = true; return JSON.stringify({ frames: w.frames, layers: w.layers, least: w.least, silent: w.silent }); })()`).then(JSON.parse);
+  const after = await says();
+  out.steady = { ...steady, wrote, before, after };
+  await shot("一直在变");
+  await ask(null);
+  if (still.shown >= 1 && steady.layers > 0 && steady.frames > 60 && steady.least === 1 && steady.silent === 0 && after !== before) fine(`hover：写了 ${wrote} 次文件，${steady.frames} 帧里没有一帧变暗，大小跟着变（${before} → ${after}）`);
+  else wrong(`hover：盘上在变的时候不对（${JSON.stringify(out.steady)}）`);
+  return out;
+}
+
+/** 用户在图上指给插件（设计稿第 5.5 节），用真的鼠标和键盘。 */
+async function quote(app, work) {
+  if (o.shell !== "electron" && !o["plugin-debug-port"]) return console.log("· quote：插件的页面没有调试口，没做");
+  const b = app.backend;
+  const tree = join(work, "tree");
+  for (const [name, size] of [["视频/一.mp4", 9e6], ["视频/二.mp4", 6e6], ["照片/a.jpg", 5e6], ["照片/b.jpg", 4e6], ["缓存/2.tmp", 3e6], ["文档/合同.docx", 4e6]]) {
+    mkdirSync(join(tree, name, ".."), { recursive: true });
+    writeFileSync(join(tree, name), Buffer.alloc(size));
+  }
+  const main = await mainPage(app);
+  await main.evaluate(`(async () => { const i = document.querySelector(".path-input"); i.value = ${JSON.stringify(tree)}; i.dispatchEvent(new Event("input", { bubbles: true })); await new Promise((r) => setTimeout(r, 600)); document.querySelector(".primary.big").click(); })()`);
+  await sleep(2500);
+  const dir = join(work, "sdk");
+  cpSync(join(here, "sdk"), dir, { recursive: true });
+  const seen = await b.call("plugin.inspect", { path: dir });
+  await b.call("settings.update", { values: { "plugins.enabled": true } });
+  await b.call("plugin.install", { preview_id: seen.preview_id, permissions: { "scan.read": true } });
+  await b.call("plugin.show", { id: "lenny.probes" });
+  await b.news(["ready"], 30);
+  await sleep(1500);
+  const page = await pluginPage(app);
+  const got = async () => {
+    await sleep(500);
+    const all = JSON.parse(await page.evaluate("JSON.stringify(globalThis.quoted.splice(0))"));
+    return all.map((q) => ({ from: q.from, total: q.total, names: q.items.map((i) => (i.path ?? i.in ?? "").split(/[\\/]/).pop()).sort(), first: q.items[0] }));
+  };
+  const box = JSON.parse(await main.evaluate(`JSON.stringify((({ left, top, width, height }) => ({ x: left, y: top, w: width, h: height }))(document.querySelector(".treemap").getBoundingClientRect()))`));
+  const CTRL = 2;
+  const mouse = (type, x, y, more = {}) => main.call("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1, ...more });
+  const ctrl = (down) => main.call("Input.dispatchKeyEvent", { type: down ? "keyDown" : "keyUp", key: "Control", code: "ControlLeft", windowsVirtualKeyCode: 17, modifiers: down ? CTRL : 0 });
+  const shot = async (n) => o.out && writeFileSync(join(o.out, `quote-${n}.png`), Buffer.from((await main.call("Page.captureScreenshot")).data, "base64"));
+  const drag = async (from, to, modifiers, n) => {
+    await mouse("mouseMoved", from.x, from.y, { modifiers, buttons: 0 });
+    await mouse("mousePressed", from.x, from.y, { modifiers });
+    for (const k of [0.2, 0.6, 1]) await mouse("mouseMoved", from.x + (to.x - from.x) * k, from.y + (to.y - from.y) * k, { modifiers });
+    await sleep(300);
+    if (n) await shot(n);
+    await mouse("mouseReleased", to.x, to.y, { modifiers });
+  };
+  const middle = { x: box.x + box.w / 2, y: box.y + box.h / 2 };
+  const out = {};
+  const say = (what, ok, r) => (ok ? fine(`quote：${what}（${JSON.stringify(r)}）`) : wrong(`quote：${what}不对（${JSON.stringify(r)}）`));
+  const next = async () => {
+    // （V 轮换三种图；键要落在主界面里）
+    await mouse("mouseMoved", middle.x, middle.y, { buttons: 0 });
+    for (const type of ["keyDown", "keyUp"]) await main.call("Input.dispatchKeyEvent", { type, key: "v", code: "KeyV", windowsVirtualKeyCode: 86, ...(type === "keyDown" && { text: "v" }) });
+    await sleep(1500);
+  };
+  for (const visual of ["treemap", "flame", "flame-polar"]) {
+    if (visual !== "treemap") await next();
+    // 整幅图框起来：最外面的文件夹各算一个
+    await ctrl(true);
+    await drag({ x: box.x + 1, y: box.y + 1 }, { x: box.x + box.w - 2, y: box.y + box.h - 2 }, CTRL, visual);
+    await ctrl(false);
+    const all = (out[visual] = await got());
+    say(`${visual} 上框住整幅图`, all.length === 1 && all[0].from === "items" && all[0].total >= 4 && ["照片", "视频"].every((n) => all[0].names.includes(n)), all.map((q) => [q.total, q.names]));
+  }
+  await next();
+  // 按住 Ctrl 单击两下再点回一个；松开才交
+  await ctrl(true);
+  const spots = [{ x: box.x + box.w * 0.1, y: box.y + box.h * 0.5 }, { x: box.x + box.w * 0.9, y: box.y + box.h * 0.85 }];
+  for (const p of [spots[0], spots[1], spots[0]]) (await mouse("mousePressed", p.x, p.y, { modifiers: CTRL }), await mouse("mouseReleased", p.x, p.y, { modifiers: CTRL }));
+  const early = await got();
+  await ctrl(false);
+  const one = await got();
+  say("Ctrl 单击：松开才交，点回去的不算", !early.length && one.length === 1 && one[0].total === 1, one);
+  // Esc 不交
+  await ctrl(true);
+  await mouse("mousePressed", spots[0].x, spots[0].y, { modifiers: CTRL });
+  await mouse("mouseReleased", spots[0].x, spots[0].y, { modifiers: CTRL });
+  await main.call("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27, modifiers: CTRL });
+  await ctrl(false);
+  say("Esc 不交", !(await got()).length, "");
+  // 右键
+  await mouse("mousePressed", spots[0].x, spots[0].y, { button: "right", buttons: 2 });
+  await mouse("mouseReleased", spots[0].x, spots[0].y, { button: "right" });
+  await sleep(500);
+  await shot("右键");
+  await main.evaluate(`[...document.querySelectorAll(".ctxmenu .cm-item")].find((e) => e.textContent.includes("引用到「接口测试」"))?.click()`);
+  const menu = await got();
+  say("右键引用", menu.length === 1 && menu[0].total === 1 && !!menu[0].first.path && menu[0].first.size_on_disk > 0, menu);
+  // 拖到插件的页面上
+  const to = JSON.parse(await main.evaluate(`JSON.stringify((({ left, top, width, height }) => ({ x: left + width / 2, y: top + height / 2 }))(document.querySelector(".plugin-place").getBoundingClientRect()))`));
+  await drag(middle, to, 0, "拖");
+  const dropped = await got();
+  say("拖过去", dropped.length === 1 && dropped[0].total === 1, dropped);
+  await drag(middle, spots[1], 0);
+  say("拖到别处不算", !(await got()).length, "");
   return out;
 }
 
@@ -1031,6 +1156,10 @@ for (const test of o.only.split(",")) {
     }
     if (test === "hover") {
       results.hover = await hover(app, work);
+      continue;
+    }
+    if (test === "quote") {
+      results.quote = await quote(app, work);
       continue;
     }
     if (test === "walls") {

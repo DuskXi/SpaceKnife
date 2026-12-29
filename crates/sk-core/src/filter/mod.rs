@@ -20,4 +20,4 @@ pub use classes::{ClassMap, FolderClasses};
 pub use engine::{
     FilterContext, FilterResult, attr_flag, evaluate, evaluate_query, of_files, tag_bit, unix_now,
 };
-pub use names::{Glob, NameIndex};
+pub use names::{Glob, NameIndex, glob_of_ext};

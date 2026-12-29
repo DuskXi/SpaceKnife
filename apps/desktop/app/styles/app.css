@@ -371,6 +371,18 @@ button.pane-crumb:hover { background: var(--sk-color-bg-hover); color: var(--sk-
 .plugin-zones { position: fixed; z-index: 65; background: color-mix(in srgb, var(--sk-color-bg-app, var(--sk-color-bg-window)) 40%, transparent); pointer-events: none; }
 .plugin-zone { position: absolute; display: grid; place-items: center; margin: 4px; border: 2px dashed var(--sk-color-line-strong, var(--sk-color-text-tertiary)); border-radius: var(--sk-radius-lg); color: var(--sk-color-text-secondary); font-size: 13px; font-weight: 600; }
 .plugin-zone.on { border-style: solid; border-color: var(--sk-color-accent-default); background: color-mix(in srgb, var(--sk-color-accent-default) 18%, var(--sk-color-bg-panel)); color: var(--sk-color-text-primary); }
+/* what the user points a plugin to (docs/plugins.md, section 5.5): blocks picked with Ctrl held, what is
+   dragged to its page, and the place for that */
+.quote-picked { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.quote-picked path { fill: color-mix(in srgb, var(--sk-color-accent-default) 22%, transparent); stroke: var(--sk-color-accent-default); stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.quote-picked rect { fill: none; stroke: var(--sk-color-text-primary); stroke-width: 1px; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+.quote-count { position: absolute; left: 50%; bottom: 12px; max-width: calc(100% - 24px); padding: 5px 12px; border-radius: var(--sk-radius-lg); background: var(--sk-color-bg-overlay); box-shadow: var(--sk-shadow-popover); color: var(--sk-color-text-primary); font-size: 12px; transform: translateX(-50%); pointer-events: none; }
+.quote-menu { width: auto; min-width: 200px; max-width: 360px; }
+.quote-menu .cm-item:is(:hover, :focus-visible) { background: var(--sk-color-bg-hover); }
+.quote-chip { position: fixed; z-index: 70; max-width: 240px; padding: 4px 10px; overflow: hidden; border-radius: var(--sk-radius-md); background: var(--sk-color-bg-overlay); box-shadow: var(--sk-shadow-popover); color: var(--sk-color-text-primary); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+.quote-chip.over { box-shadow: inset 0 0 0 1px var(--sk-color-accent-default), var(--sk-shadow-popover); }
+.quote-zone { position: absolute; inset: 8px; display: grid; place-items: center; padding: 16px; border: 2px dashed var(--sk-color-line-strong, var(--sk-color-text-tertiary)); border-radius: var(--sk-radius-lg); background: color-mix(in srgb, var(--sk-color-bg-panel) 82%, transparent); color: var(--sk-color-text-secondary); font-size: 13px; font-weight: 600; text-align: center; overflow-wrap: anywhere; pointer-events: none; }
+.quote-zone.on { border-style: solid; border-color: var(--sk-color-accent-default); background: color-mix(in srgb, var(--sk-color-accent-default) 18%, var(--sk-color-bg-panel)); color: var(--sk-color-text-primary); }
 .plugin-column.in-tab { flex: 1 1 auto; min-width: 0; }
 .plugin-column.in-tab .inspector { flex: 1 1 auto; width: auto; max-width: none; border-left: 0; }
 .plugin-title { display: flex; align-items: center; gap: 8px; min-width: 0; }

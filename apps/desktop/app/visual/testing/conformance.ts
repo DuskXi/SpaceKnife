@@ -4,6 +4,7 @@
 
 import { GEOMETRY_COLUMNS, isWithin } from "../frame";
 import type { Cell } from "../cells";
+import { TOUCH } from "../picking";
 import { HIT_NONE, HIT_ROOT, type Box, type Hit, type Pt, type VisualComponent, type VisualFrame, type VisualGeometry } from "../types";
 import { PathRecorder } from "./fixtures";
 
@@ -52,6 +53,21 @@ export function checkGeometry<F extends VisualFrame>(component: Pick<VisualCompo
     for (const slot of ["label", "tag", "badge"] as const) if (g.anchor(f, HIT_NONE, slot) !== null) errors.push(`HIT_NONE has a ${slot} anchor`);
     if (g.path(f, HIT_NONE, 0, new PathRecorder())) errors.push("HIT_NONE has an outline");
     if (g.cell(f, HIT_NONE)) errors.push("HIT_NONE has a cell");
+  });
+
+  // a frame over all of the picture has all of each row, one of no size nothing, and one of a pixel in
+  // the middle of a row's label that row
+  guard("touches", () => {
+    const all = g.touches(f, { x: -1, y: -1, w: W + 2, h: H + 2 });
+    const none = g.touches(f, { x: W / 2, y: H / 2, w: 0, h: 0 });
+    const beside = g.touches(f, { x: W + 20, y: 0, w: 50, h: H });
+    for (let i = 0; i < f.count; i++) {
+      const b = g.box(f, i);
+      if (b.minor >= 1 && all[i] !== TOUCH.WHOLE) errors.push(`row ${i}: not all of it is in a frame around the picture`);
+      if (none[i] || beside[i]) errors.push(`row ${i}: a frame that isn't over it touches it`);
+      const a = b.minor >= MIN_MINOR ? g.anchor(f, i, "label") : null;
+      if (a && g.hitTest(f, a.x, a.y) === i && !g.touches(f, { x: a.x - 0.5, y: a.y - 0.5, w: 1, h: 1 })[i]) errors.push(`row ${i}: a frame in the middle of it doesn't touch it`);
+    }
   });
 
   const empty = emptied(f);

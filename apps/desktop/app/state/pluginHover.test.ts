@@ -89,6 +89,19 @@ describe("what the pointer is on in a plugin", () => {
     expect(hint()).toBeUndefined();
   });
 
+  it("is lit anew in a new picture by the program itself, and for no longer than the page meant it", async () => {
+    await hover({ nodes: [5] });
+    vi.advanceTimersByTime(9000);
+    set({ views: { v1: { ...get().views.v1!, info: { generation: 4 } } as unknown as ViewData } });
+    expect((await hover({ nodes: [6], generation: 4, again: true }))!.lit).toBe(true);
+    expect(hint()).toMatchObject({ generation: 4, nodes: [6] });
+    vi.advanceTimersByTime(1100);
+    expect(hint()).toBeUndefined();
+    // it has gone out: a new picture is no reason to light it
+    expect((await hover({ nodes: [6], generation: 4, again: true }))!.lit).toBe(false);
+    expect(hint()).toBeUndefined();
+  });
+
   it("isn't taken back while the same is looked for again in the tree numbered anew", async () => {
     await hover({ nodes: [5] });
     const was = hint();

@@ -17,10 +17,12 @@
 
   const listeners = new Map();
   const last = {}; // the last data of `context` and `settings`: one that comes later hears it too
-  const unheard = []; // commands: the one that opened the page may come before its scripts listen
+  // the one that opened the page may come before its scripts listen
+  const unheard = { command: [], quote: [] };
+  const KEPT = { command: 8, quote: 5 };
   const emit = (event, data) => {
     if (event === "context" || event === "settings") last[event] = data;
-    if (event === "command" && !listeners.get(event)?.size) return void (unheard.length < 8 && unheard.push(data));
+    if (event in unheard && !listeners.get(event)?.size) return void (unheard[event].length < KEPT[event] && unheard[event].push(data));
     for (const f of [...(listeners.get(event) ?? [])]) {
       try {
         f(data);
@@ -244,13 +246,13 @@
     SkError,
     /** Whether this program has something: `sk.has("net.fetch")`. */
     has: (name) => name.split(".").reduce((o, k) => o?.[k], sk) !== undefined,
-    /** Calls `f` with the data of every `event` (context, settings, command, stop); returns what stops
-     *  it. `context` and `settings` that are known already come at once. */
+    /** Calls `f` with the data of every `event` (context, settings, command, quote, stop); returns what
+     *  stops it. `context` and `settings` that are known already come at once. */
     on(event, f) {
       if (!listeners.has(event)) listeners.set(event, new Set());
       listeners.get(event).add(f);
       if (event in last) queueMicrotask(() => listeners.get(event).has(f) && f(last[event]));
-      if (event === "command") for (const data of unheard.splice(0)) queueMicrotask(() => f(data));
+      if (event in unheard) for (const data of unheard[event].splice(0)) queueMicrotask(() => f(data));
       return () => void listeners.get(event).delete(f);
     },
     context: () =>

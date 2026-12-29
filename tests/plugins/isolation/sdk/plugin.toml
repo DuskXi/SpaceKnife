@@ -9,6 +9,7 @@ api = 1
 
 [page]
 entry = "index.html"
+takes = ["quote"]
 
 [[permissions]]
 use = "scan.read"

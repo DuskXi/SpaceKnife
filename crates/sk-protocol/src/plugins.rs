@@ -323,6 +323,10 @@ pub struct PluginInfo {
     /// Its page says itself when there is something to see in it
     #[serde(default)]
     pub waits: bool,
+    /// The user can point it to things in the window (plugin.quote): it asks for them, and may read
+    /// scans
+    #[serde(default)]
+    pub quotes: bool,
     /// Its page is doing something now: to open another plugin ends that
     #[serde(default)]
     pub busy: bool,
@@ -805,6 +809,9 @@ pub struct PluginHover {
     /// It isn't known yet: a filter over a large scan takes a moment
     #[serde(default)]
     pub finding: bool,
+    /// What is lit already, in a picture that was drawn anew: the page did not say it again
+    #[serde(default)]
+    pub again: bool,
     /// The keys of the blocks that are it
     pub nodes: Vec<u32>,
     /// It is a part of these
@@ -1045,6 +1052,55 @@ pub struct PluginCommandParams {
     /// Not a command: it should stop what it said it is busy with
     #[serde(default)]
     pub stop: bool,
+}
+
+str_enum! {
+    /// What the user points a plugin to.
+    pub enum PluginQuoteFrom {
+        /// files and folders, and the blocks of many small ones
+        Items = "items",
+        /// the picture as a whole: its folder, and how it is shown
+        View = "view",
+        /// a class of files, in the folder of the picture
+        Class = "class",
+        /// the free or the unknown space
+        Special = "special",
+    }
+}
+
+/// The user points a plugin to something in the window (docs/plugins.md, section 5.5). What it is told
+/// of it the program looks up itself.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginQuoteParams {
+    /// The plugin's view
+    pub view: String,
+    /// The window's view, and the numbering of the nodes in it
+    pub view_id: String,
+    pub generation: u64,
+    pub from: PluginQuoteFrom,
+    /// The keys of the blocks, or nodes
+    #[serde(default)]
+    pub keys: Vec<u32>,
+    /// The id of a class or of what is inside one (`code`, `code/rust`); `free` or `unknown`
+    #[serde(default)]
+    pub which: String,
+}
+
+/// So many of them were passed on, the largest.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginQuoted {
+    pub given: u32,
+    pub total: u32,
+}
+
+impl Validate for PluginQuoteParams {
+    fn validate(&self) -> ValidationResult {
+        v::str_len("view", &self.view, 1, 64)?;
+        v::str_len("view_id", &self.view_id, 1, 64)?;
+        v::list_len("keys", &self.keys, 0, 200_000)?;
+        v::str_len("which", &self.which, 0, 64)
+    }
 }
 
 impl Validate for PluginCommandParams {

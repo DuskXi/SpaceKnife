@@ -32,6 +32,7 @@ pub mod privacy;
 pub mod scan;
 pub mod settings;
 pub mod summary;
+pub mod survey;
 pub mod update;
 pub mod userfile;
 pub mod view;

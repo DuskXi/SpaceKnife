@@ -41,6 +41,7 @@ import type { ClassLevel, ClassTree } from "@/lib/classTree";
 import type { FilterSyntax } from "@/lib/filterSyntax";
 import { getLang, type Lang, t } from "@/lib/i18n";
 import type { OpenPlugin, PluginOffer, PluginSwitch } from "@/state/plugins";
+import type { Quote } from "@/state/quote";
 import type { Looked, Looking } from "@/state/pluginLook";
 import { storedInspectorWidth } from "@/lib/inspectorWidth";
 import { onThemeChange, themeName } from "@/lib/theme";
@@ -229,6 +230,9 @@ export interface AppState {
   pluginOnTop: boolean;
   /** the user wants another plugin while the open one is at work: they are asked first */
   pluginSwitch: PluginSwitch | null;
+  /** what the user points to, and is asked for which plugin; what they drag towards one */
+  quoteMenu: { quote: Quote; x: number; y: number } | null;
+  quoteDrag: { what: string; x: number; y: number; over: boolean } | null;
   /** the plugin that was just installed: its icon is pointed out until it is opened */
   pluginNew: string;
   /** the scan that just finished, until the user goes on (shell/ScanDone.vue) */
@@ -347,6 +351,8 @@ function initialState(): AppState {
     pointing: null,
     pluginOffers: [],
     pluginSwitch: null,
+    quoteMenu: null,
+    quoteDrag: null,
     pluginOnTop: false,
     pluginNew: "",
     scanDone: null,

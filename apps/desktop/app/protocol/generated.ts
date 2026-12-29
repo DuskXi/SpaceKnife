@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "8bdf2822490d8187";
+export const SCHEMA_HASH = "5956db17debbd159";
 
 export interface AgeCond {
   end: number;
@@ -1872,6 +1872,8 @@ export interface PluginHideHomeParams {
  * (docs/plugins.md, section 5.6). Without a view: nothing any more.
  */
 export interface PluginHover {
+  /** What is lit already, in a picture that was drawn anew: the page did not say it again */
+  again: boolean;
   /** `#rrggbb` of what the pointer is on; "" for the program's own */
   color: string;
   /** It isn't known yet: a filter over a large scan takes a moment */
@@ -1956,6 +1958,11 @@ export interface PluginInfo {
   previous_advisories: PluginAdvisory[];
   /** Why it can't be used; "" when it can */
   problem: string;
+  /**
+   * The user can point it to things in the window (plugin.quote): it asks for them, and may read
+   * scans
+   */
+  quotes: boolean;
   secrets: PluginSecret[];
   settings: PluginSetting[];
   source: PluginSource;
@@ -2177,6 +2184,29 @@ export interface PluginPreview {
   skipped: string[];
   /** From a repository: the versions there are, newest first */
   versions: string[];
+}
+
+/**
+ * The user points a plugin to something in the window (docs/plugins.md, section 5.5). What it is told
+ * of it the program looks up itself.
+ */
+export interface PluginQuoteParams {
+  from: "items" | "view" | "class" | "special";
+  generation: number;
+  /** The keys of the blocks, or nodes */
+  keys?: number[];
+  /** The plugin's view */
+  view: string;
+  /** The window's view, and the numbering of the nodes in it */
+  view_id: string;
+  /** The id of a class or of what is inside one (`code`, `code/rust`); `free` or `unknown` */
+  which?: string;
+}
+
+/** So many of them were passed on, the largest. */
+export interface PluginQuoted {
+  given: number;
+  total: number;
 }
 
 /** What installing would replace. */
@@ -3521,6 +3551,8 @@ export interface Methods {
   "plugin.permission": { params: PluginPermissionParams; result: PluginList };
   /** Show a plugin in one of the places it is offered in, or don't. */
   "plugin.place": { params: PluginPlaceParams; result: PluginList };
+  /** What the user points a plugin to in the window. */
+  "plugin.quote": { params: PluginQuoteParams; result: PluginQuoted };
   /** The last requests sent for a plugin. */
   "plugin.requests": { params: PluginIdParams; result: PluginRequests };
   /** Go back to the version before the installed one, with its settings and data of then. */
