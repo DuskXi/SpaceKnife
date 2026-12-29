@@ -467,6 +467,14 @@ const broken = (path, count = () => {}) => ({ call: async (name, args, o) => {
   return tools.call(name, args, o);
 } });
 
+test("DC-67 导出的清单：界面上写着「不一定准」的日期，清单里也要写明", () => {
+  // 清单常在表格里按「多久以前」排了再挑，看不到界面上那一句
+  const p = project("closed");
+  const text = (blind) => listAsCsv([{ project: { ...p, blind }, items: p.items }], []);
+  assert.doesNotMatch(text(false), /不一定准/);
+  assert.match(text(true), /不一定准/, text(true));
+});
+
 test("DC-15 主仓库的工作树清单取不到，不连累别的", async () => {
   const under = join(disk, "trees", "main", "feature");
   const all = await look({ tools, scan, under });

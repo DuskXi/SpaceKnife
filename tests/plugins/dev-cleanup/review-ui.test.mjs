@@ -355,6 +355,31 @@ test("DC-66 东西太多，程序不肯算：用人看得懂的话说，给一�
   assert.match(said, /太多/, said);
 });
 
+test("DC-68 程序没有答出项目的日期：不能拿产物的日期当「源码上次改动」，也不能说有读不到的文件夹", { skip }, async () => {
+  // 只看项目里的一个文件夹时，外面的项目要再问一次；那一次没有问成（算的时候超时、文件重新编了号）
+  const f = writer(disk);
+  f("unsaid/app/Cargo.toml", 10, 1); // 昨天还在改
+  f("unsaid/app/target/CACHEDIR.TAG", 10, 201);
+  f("unsaid/app/target/debug/a.rlib", BIG, 201);
+  const { scan_id } = await tools.call("scan", { paths: [join(disk, "unsaid")] });
+  const scan = (await tools.call("list_scans")).scans.find((s) => s.scan_id === scan_id);
+  const under = join(disk, "unsaid", "app", "target");
+  const seen = async (change) => {
+    const page = await open({ scan, look: { selected: under }, command: "selected", change });
+    return page.eval(`${row("app")}.querySelector(".when").innerText`);
+  };
+  const old = /[67] 个月前/;
+  assert.doesNotMatch(await seen(), old, "对照：问得成时写的是昨天");
+  let refused = 0;
+  const said = await seen(async (name, args, go) => {
+    if (name === "survey" && args.path !== under) throw (refused++, new Error("the question took too long"));
+    return go();
+  });
+  assert.equal(refused, 1);
+  assert.doesNotMatch(said, old, said); // 那是产物的日期
+  assert.doesNotMatch(said, /有读不到的文件夹/, said); // 没有哪个文件夹读不到
+});
+
 test("DC-38 换到别的扫描以后，「整个扫描：甲」看的还是甲", { skip }, async () => {
   const page = await open({ scan: few });
   // 用户去看另一个扫描的标签，再回来：列表还是之前那个，下拉框里也写着它的名字
