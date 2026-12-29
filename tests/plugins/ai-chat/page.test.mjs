@@ -1092,6 +1092,55 @@ const CASES = {
     await until(() => p.button("发过去"), "让用户定");
     assert.deepEqual(fake.chats(), []);
   },
+  async "换了去处的提醒：没画出来的、闪了一下就没了的，都不算看过；画出来、摆了一会儿再问才发（AI-100）"() {
+    const other = await startFake(() => ({ text: "好" }));
+    fake.answer = () => ({ text: "好" });
+    const p = await open("openai");
+    p.ask("只给第一家看的话");
+    await p.settled();
+    // 画不画由测试说了算
+    const frames = [];
+    globalThis.requestAnimationFrame = (f) => frames.push(f);
+    const paint = async () => (frames.splice(0).forEach((f) => f()), await sleep(20));
+    const notice = () => /也会发给/.test(p.text(".notices"));
+    const go = async (port, wanted) => {
+      p.host.at.openai = `http://127.0.0.1:${port}/v1/`;
+      p.emit("settings", {});
+      await until(() => notice() === wanted, `提醒${wanted ? "在" : "不在"}`);
+    };
+    const asks = async (text) => {
+      p.ask(text);
+      await until(() => p.button("发过去") || other.chats().length, "有了下文");
+    };
+    // 一直没有画出来（页面藏着）
+    await go(other.port, true);
+    await sleep(900);
+    await asks("第二句");
+    assert.equal(other.chats().length, 0, "没画出来，也算看过了");
+    // 闪了一下就换回去了：画的时候已经不在
+    await go(fake.port, false);
+    p.click("新对话");
+    p.ask("又一句");
+    await until(() => fake.chats().length > 1 && !p.busy(), "又答完");
+    await go(other.port, true);
+    await go(fake.port, false);
+    await paint();
+    await sleep(900);
+    await go(other.port, true);
+    await asks("第三句");
+    assert.equal(other.chats().length, 0, "闪了一下，也算看过了");
+    // 画出来了，摆了一会儿：照常发
+    await go(fake.port, false);
+    p.click("新对话");
+    p.ask("再一句");
+    await until(() => fake.chats().length > 2 && !p.busy(), "再答完");
+    await go(other.port, true);
+    await paint();
+    await sleep(900);
+    await asks("第四句");
+    assert.equal(other.chats().length, 1, "看过了还不发");
+    await other.close();
+  },
   async "刚问完就关掉：再打开说没有收到回答，再试一次就接上"() {
     const store = { settings: settings("openai"), open: "c1", chats: [{ id: "c1", title: "问", named: false, created: 1, updated: 2, pieces: 1, bytes: 100 }], "chat/c1/0": { summary: null, messages: [{ id: "q", role: "user", at: 1, text: "在吗" }] } };
     const p = await open("openai", { store });
