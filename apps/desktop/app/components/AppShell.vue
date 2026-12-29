@@ -27,6 +27,7 @@ import StatusBar from "@/components/shell/StatusBar.vue";
 import TitleBar from "@/components/shell/TitleBar.vue";
 import Toolbar from "@/components/shell/Toolbar.vue";
 import UpdatePrompt from "@/components/shell/UpdatePrompt.vue";
+import WindowButtons from "@/components/shell/WindowButtons.vue";
 import { inBrowser } from "@/lib/host";
 import { t } from "@/lib/i18n";
 import { boot } from "@/state/actions";
@@ -82,6 +83,7 @@ onScopeDispose(() => {
     </div>
     <div v-if="toastText" class="toast" role="status">{{ toastText }}</div>
   </div>
+  <WindowButtons />
   <Palette />
   <ContextMenu />
   <OpToast />

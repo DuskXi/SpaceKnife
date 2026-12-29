@@ -65,7 +65,7 @@ const PRESSES = ["mousedown", "click", "dblclick", "contextmenu"];
 /** The part of the window that a plugin may change. Keys belong to it from wherever nothing else
  *  takes them: the picture itself can't have the keyboard. */
 const inPicture = (at: Element, type: string): boolean =>
-  !at.closest(".plugin-column, .plugin-moved, .modal-back") && (type === "keydown" ? !at.closest(".titlebar") : !!at.closest(".app-main, .toolbar"));
+  !at.closest(".plugin-column, .plugin-moved, .modal-back") && (type === "keydown" ? !at.closest(".titlebar, .window-btns") : !!at.closest(".app-main, .toolbar"));
 
 /** What the user does themselves; true: it must not get through. */
 export function noteUser(e: Event): boolean {
@@ -79,7 +79,7 @@ export function noteUser(e: Event): boolean {
   // the plugin's title or edge held: they are just putting it somewhere
   if (e.type === "pointerdown" && at.closest(".plugin-placer, .col-resizer")) pressed = true;
   // the way back, another tab: theirs as well, but nothing of the picture
-  if (press && at.closest(".plugin-moved, .titlebar")) theirs = { at: Date.now(), keyboard: document.hasFocus() };
+  if (press && at.closest(".plugin-moved, .titlebar, .window-btns")) theirs = { at: Date.now(), keyboard: document.hasFocus() };
   if (!inPicture(at, e.type)) return false;
   const held = changing || Date.now() < shield;
   // somebody who clicks on and on hasn't seen yet that it is another picture: till they stop
