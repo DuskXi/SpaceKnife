@@ -10,17 +10,24 @@ use sk_server::plugins::End;
 use tauri::WebviewWindow;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC, COREWEBVIEW2_PROCESS_KIND_RENDERER, ICoreWebView2,
-    ICoreWebView2Environment, ICoreWebView2Environment8,
+    ICoreWebView2Controller, ICoreWebView2Environment, ICoreWebView2Environment8,
 };
 use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, ProcessFailedEventHandler};
 use windows_core::{HSTRING, Interface as _};
-use windows_sys::Win32::Foundation::CloseHandle;
+use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::System::ProcessStatus::{
     GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
 };
 use windows_sys::Win32::System::Threading::{
     OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, PROCESS_VM_READ,
     TerminateProcess,
+};
+use windows_sys::Win32::UI::Shell::{
+    DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, SIZE_MINIMIZED, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+    WM_ENTERSIZEMOVE, WM_MOVE, WM_MOVING, WM_NCDESTROY, WM_SETFOCUS, WM_SIZE,
 };
 use wry::{WebViewBuilderExtWindows as _, WebViewExtWindows as _};
 
@@ -152,6 +159,90 @@ pub fn focus_main(main: tauri::webview::PlatformWebview) {
         let _ = main
             .controller()
             .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+    }
+}
+
+/// Our subclass of the main window, beside wry's.
+const HOLD: usize = 2;
+
+/// The main web view follows its window again after a plugin's view has gone. wry 0.57 takes its
+/// subclass off the window with every view that was in it, not only with the window's own (0.58
+/// does that right, but Tauri is still on 0.57): from then on the interface kept its size when the
+/// window was made larger, and didn't get the keyboard when the window did. So ours does the same
+/// from then on, for as long as the window is there. On the main thread.
+pub fn hold_main(window: &WebviewWindow) {
+    let Ok(at) = window.hwnd() else { return };
+    let at = at.0 as isize;
+    let _ = window.with_webview(move |main| {
+        let (at, controller) = (at as HWND, main.controller());
+        let mut had = 0;
+        // SAFETY: the window of this process whose web view this is, on its thread; the box is the
+        // subclass's, which frees it when the window goes
+        unsafe {
+            if GetWindowSubclass(at, Some(held), HOLD, &mut had) == 0 {
+                let data = Box::into_raw(Box::new(controller.clone()));
+                if SetWindowSubclass(at, Some(held), HOLD, data as usize) == 0 {
+                    drop(Box::from_raw(data));
+                    tracing::warn!("plugin view: the interface can't follow its window any more");
+                }
+            }
+            fit(at, &controller); // the window may have changed meanwhile
+        }
+    });
+}
+
+/// The main web view, and the window wry has around it, as large as the window's inside.
+///
+/// # Safety
+/// `at` is the live window the controller's web view is in, and this is its thread.
+unsafe fn fit(at: HWND, controller: &ICoreWebView2Controller) {
+    let mut r = RECT::default();
+    // SAFETY: out pointers to locals; COM calls on the view's thread
+    unsafe {
+        if GetClientRect(at, &mut r) == 0 {
+            return;
+        }
+        let (w, h) = (r.right - r.left, r.bottom - r.top);
+        let mut bounds = Default::default();
+        if controller.Bounds(&mut bounds).is_ok() {
+            (bounds.left, bounds.top, bounds.right, bounds.bottom) = (0, 0, w, h);
+            let _ = controller.SetBounds(bounds);
+        }
+        let mut around = Default::default();
+        if controller.ParentWindow(&mut around).is_ok() {
+            let how = SWP_ASYNCWINDOWPOS | SWP_NOACTIVATE | SWP_NOZORDER;
+            SetWindowPos(around.0 as HWND, std::ptr::null_mut(), 0, 0, w, h, how);
+        }
+    }
+}
+
+/// What wry's own does (`parent_subclass_proc`).
+unsafe extern "system" fn held(
+    at: HWND,
+    message: u32,
+    w: WPARAM,
+    l: LPARAM,
+    _id: usize,
+    data: usize,
+) -> LRESULT {
+    let data = data as *mut ICoreWebView2Controller;
+    // SAFETY: the box of `hold_main`, there until WM_NCDESTROY, the last message a window gets
+    unsafe {
+        match message {
+            WM_SIZE if w != SIZE_MINIMIZED as usize => fit(at, &*data),
+            WM_SETFOCUS | WM_ENTERSIZEMOVE => {
+                let _ = (*data).MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+            }
+            WM_MOVE | WM_MOVING => {
+                let _ = (*data).NotifyParentWindowPositionChanged();
+            }
+            WM_NCDESTROY => {
+                RemoveWindowSubclass(at, Some(held), HOLD);
+                drop(Box::from_raw(data));
+            }
+            _ => {}
+        }
+        DefSubclassProc(at, message, w, l)
     }
 }
 
