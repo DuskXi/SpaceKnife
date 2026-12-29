@@ -73,6 +73,10 @@ describe("pickKnown", () => {
     const models = Object.fromEntries([1, 2, 3].map((i) => [i, spot("model", "ai")]));
     expect(shown(pick([home, ...inside(3)], models))).toEqual(["0 several model"]);
     expect(shown(pick([home, ...inside(2)], { 1: spot("model", "ai"), 2: spot("model", "ai") }))).toEqual(["1 model", "2 model"]);
+    // a small part of what is there says nothing about the whole
+    const large: R = [1, -1, 100_000, [0, 0, 600, 400], "home"];
+    expect(shown(pick([large, ...inside(3)], models))).toEqual(["1 model", "2 model", "3 model"]);
+    expect(shown(pick([large, ...inside(4)], projects(4)))).toEqual([]);
   });
 
   it("leaves out the parts of a lit one, and makes something else in it fainter", () => {
