@@ -1,5 +1,5 @@
 // The script a plugin's page uses (crates/sk-core/src/plugins/page/v1.js): how its calls are lined
-// up before the program, which takes 8 at a time and 50 messages a second.
+// up before the program, which takes 8 at a time and keeps the pace itself.
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -50,10 +50,10 @@ describe("what a page is at", () => {
     vi.advanceTimersByTime(100);
     expect(said().at(-1)).toMatchObject({ busy: { done: 20 } });
     p.sk.busy.set({ text: "b", done: Number.NaN, show: "icon", stop: true });
-    p.sk.busy.done();
-    vi.advanceTimersByTime(100);
+    p.sk.busy.done(); // (at once, and what it was at just before is not said any more)
     expect(said()).toHaveLength(3);
     expect(said().at(-1)).toEqual({ idle: 1 });
+    p.sk.busy.done();
     vi.advanceTimersByTime(500);
     expect(said()).toHaveLength(3);
     expect(() => p.sk.busy.set({ text: " " })).toThrow(TypeError);
@@ -101,27 +101,19 @@ describe("a plugin's calls", () => {
     expect(at).toBe(p.sent.length - 2);
   });
 
-  it("stay below the program's quota", async () => {
+  it("need no timer, which hardly runs while nobody sees the page: an answer brings the next", async () => {
     const p = page();
     let done = 0;
     for (let i = 0; i < 200; i++) void p.sk.tools.call("t").then(() => done++);
-    const answerAll = async () => {
-      for (let n = -1; n !== done; ) {
-        n = done;
-        for (const m of p.calls().slice(done, done + 8)) p.answer(m.id!);
-        await settle();
-      }
-    };
-    await answerAll();
-    expect(p.sent.length).toBeLessThanOrEqual(63); // 60, the script's own two calls and `ready`
-    vi.advanceTimersByTime(1000);
-    await answerAll();
-    expect(p.sent.length).toBeLessThanOrEqual(93);
-    for (let i = 0; i < 10 && done < 200; i++) {
-      vi.advanceTimersByTime(1000);
-      await answerAll();
+    for (let n = 0; n < 200; n++) {
+      p.sk.busy.set({ text: "a", done: n, total: 200 }); // (what it is at takes no call's place)
+      p.answer(p.calls()[n]!.id!);
+      await settle();
     }
-    expect(done).toBe(200);
+    expect([done, p.calls().length]).toEqual([200, 200]);
+    // that it is over is said without a timer as well
+    p.sk.busy.done();
+    expect(p.sent.at(-1)).toEqual({ idle: 1 });
   });
 
   it("fail alone when they can't be said in JSON", async () => {

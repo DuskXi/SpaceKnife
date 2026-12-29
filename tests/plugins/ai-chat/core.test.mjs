@@ -370,6 +370,24 @@ test("Ollama 上的大模型：上下文不长也答得完；载入时说在载�
   fake.models.pop();
 });
 
+test("先问模型载入了没有，再提问：答得慢一点也说得出「在载入」；一直不答的，不耽误提问", async () => {
+  for (const [late, says] of [[120, true], [3000, false]]) {
+    await use("ollama", MODELS.ollama);
+    Object.assign(fake, { loaded: [], psLate: 0 });
+    fake.answer = async () => (fake.at = performance.now(), await new Promise((r) => setTimeout(r, 150)), { text: "好" });
+    const chat = talk("在吗");
+    await go(chat); // （第一次还要问模型有多大）
+    Object.assign(fake, { loaded: [], psLate: late });
+    let loading = 0;
+    chat.messages.push(userMessage("再问一次"));
+    const from = performance.now();
+    await run(chat, { changed: (m) => (loading += m.loading ? 1 : 0) });
+    assert.equal(loading > 0, says, `晚 ${late} 毫秒`);
+    assert.ok(fake.at - from < 1500, `等了 ${Math.round(fake.at - from)} 毫秒才提问`);
+  }
+  delete fake.psLate;
+});
+
 test("Ollama：现在按多长载入，和模型最多多长，是两回事；别家也不混", async () => {
   fake.models.push({ name: "fake:long", size: 34.4 * 2 ** 30, params: "35B", serving: 32768, most: 1048576, capabilities: ["completion", "tools", "thinking"] });
   await use("ollama", "fake:long");

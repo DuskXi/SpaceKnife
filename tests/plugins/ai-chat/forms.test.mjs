@@ -439,11 +439,13 @@ test("数字挨着汉字、不空格也认（AI-79）：有空格、没空格，
   const texts = ["能腾出 900 GB。", "环境有 34 GB，占 6%。", "占了 95% 以上", "有 5000 个重复文件", "有 48000 个文件", "没有超过 900 GB 的文件", "清完剩 50 GB，约 3 TB 没动", "从 34 GB 涨到 77.5 GB"];
   for (const x of texts) assert.deepEqual(Object.keys(doubtful(tight(x), from)).map(tight), Object.keys(doubtful(x, from)).map(tight), x);
   assert.deepEqual(Object.keys(doubtful("能腾出900GB，环境有34GB。", from)), ["900GB"]);
-  // 「多」「来」和写出来的单位（AI-84）：没有的标出来，有的（924 GB 就是「900 多 GB」）不冤枉
-  for (const x of ["900多GB", "900 多 GB", "900兆", "900 吉字节", "900 gigabytes", "900 gigs", "九百"].slice(0, 6)) assert.equal(Object.keys(doubtful(`腾出 ${x}。`, from)).length, 1, x);
+  // 范围、减号、型号不受影响
+  assert.deepEqual(["10-20 GB", "exp-12", "2-3 个"].map((x) => numbersOf(x).map((n) => n.said)), [["10", "20 GB"], ["12"], ["2", "3"]]);
+  // 「多」「来」和写出来的单位（AI-84、AI-90）：没有的标出来，有的（924 GB 就是「900 多 GB」）不冤枉
+  for (const x of ["900多GB", "900 多 GB", "900兆", "900 吉字节", "900 gigabytes", "900 gigs", "900 GBs", "900-GB", "900多个G", "900來GB", "900 Gbyte", "900 Gbytes", "5000多个文件", "5000 多个重复的"]) assert.equal(Object.keys(doubtful(`腾出 ${x}。`, from)).length, 1, x);
   const more = sourcesOf([{ role: "tool", ok: true, text: JSON.stringify({ size_on_disk_text: "924 GB", files: 38 }) }]);
-  for (const x of ["900多GB", "920 多 GB", "924 吉字节", "924 gigabytes", "30 多个文件"]) assert.deepEqual(doubtful(`一共 ${x}。`, more), {}, x);
-  for (const x of ["800多GB", "930 多 GB", "924 兆", "924 megabytes"]) assert.equal(Object.keys(doubtful(`一共 ${x}。`, more)).length, 1, x);
+  for (const x of ["900多GB", "920 多 GB", "924 吉字节", "924 gigabytes", "924-GB", "924 GBs", "900多个G", "30 多个文件", "30多个文件"]) assert.deepEqual(doubtful(`一共 ${x}。`, more), {}, x);
+  for (const x of ["800多GB", "930 多 GB", "924 兆", "924 megabytes", "40 多个文件", "50来个文件"]) assert.equal(Object.keys(doubtful(`一共 ${x}。`, more)).length, 1, x);
   // 名字里的不是数
   assert.deepEqual(numbersOf("exp12 和 llama3、v2.5 里").map((n) => n.said), []);
   // 标题：没有的数两种写法都拿掉，有的两种写法都留着；估的两种写法都补上「约」

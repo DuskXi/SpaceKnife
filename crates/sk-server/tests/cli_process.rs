@@ -464,3 +464,78 @@ fn disk_limit_paces_the_mft_read() {
     assert_eq!(duty(Some("2%")), 0.05);
     assert!(load_limit("101").is_err() && load_limit("").is_err());
 }
+
+// ------------------------------------------------- the workflow of the official plugins (hidden)
+
+/// `spaceknife-cli plugin …`: its JSON, or what it says against it. The signatures are gone
+/// through in tools/plugins/rehearse.mjs, which has a program with keys for trying out.
+fn plugin(args: &[&str], file: &Path) -> Result<Value, String> {
+    let home = tempfile::tempdir().unwrap();
+    let out = cli()
+        .arg("plugin")
+        .args(args)
+        .arg(file)
+        .env("SPACEKNIFE_HOME", home.path())
+        .env("SPACEKNIFE_LANGUAGE", "en")
+        .output()
+        .unwrap();
+    if out.status.success() {
+        Ok(serde_json::from_slice(&out.stdout).unwrap())
+    } else {
+        assert!(out.stdout.is_empty(), "nothing that could be taken for it");
+        Err(String::from_utf8(out.stderr).unwrap())
+    }
+}
+
+#[test]
+fn a_paper_is_read_as_programs_read_it_or_not_at_all() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("paper");
+    let said = |args: &[&str], text: &str| {
+        std::fs::write(&file, text).unwrap();
+        plugin(args, &file)
+    };
+    let list = |all: Value| {
+        json!({"serial": 7, "generated": "2026-12-28T00:00:00Z", "advisories": all}).to_string()
+    };
+    let advisories = &["paper", "advisories", "--text"];
+    let one = json!({"entry": 1, "kind": "official", "id": "spaceknife.a"});
+    let text = list(json!([one]));
+    assert_eq!(
+        said(advisories, &text).unwrap(),
+        json!({"serial": 7, "spare": false, "text": text})
+    );
+    // withdrawn: nothing is left to understand of it
+    let gone = json!({"entry": 2, "withdrawn": true});
+    assert!(said(advisories, &list(json!([one, gone]))).is_ok());
+    // one that a program would pass over is said before it is signed
+    let e = said(advisories, &list(json!([one, {"entry": 3, "kind": "?"}]))).unwrap_err();
+    assert!(e.contains("1 of the 2"), "{e}");
+    let e = said(advisories, &list(json!([one, one]))).unwrap_err();
+    assert!(e.contains("1 of the 2"), "{e}");
+
+    let official = &["paper", "official", "--text"];
+    let catalog = json!({"format": 1, "serial": 3, "generated": "x", "plugins": []}).to_string();
+    assert_eq!(said(official, &catalog).unwrap()["serial"], 3);
+    assert!(said(official, "{}").is_err());
+    assert!(said(official, "no").is_err());
+    let long = format!("{catalog}{}", " ".repeat(5 << 20));
+    assert!(said(official, &long).unwrap_err().contains("too long"));
+    // not signed, or no paper of ours
+    assert!(said(&["paper", "official"], &catalog).is_err());
+    assert!(said(&["paper", "settings", "--text"], "{}").is_err());
+    assert!(plugin(official, &dir.path().join("none")).is_err());
+}
+
+#[test]
+fn a_toml_file_as_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.toml");
+    std::fs::write(&file, "[[advisory]]\nentry = 1\nreason = \"一句\"\n").unwrap();
+    assert_eq!(
+        plugin(&["toml"], &file).unwrap(),
+        json!({"advisory": [{"entry": 1, "reason": "一句"}]})
+    );
+    std::fs::write(&file, "a = ").unwrap();
+    assert!(plugin(&["toml"], &file).unwrap_err().contains("a.toml"));
+}

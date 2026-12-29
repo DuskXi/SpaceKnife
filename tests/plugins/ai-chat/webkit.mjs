@@ -15,7 +15,14 @@ export async function targets(port) {
 
 /** 窗口里网页的左上角在屏幕的哪里。 */
 function origin() {
-  const win = x("search", "--onlyvisible", "--name", "SpaceKnife").split("\n").at(-1);
+  // （一边列一边有窗口关掉，xdotool 就报错：再找一次）
+  let win;
+  for (let i = 0; !win; i++)
+    try {
+      win = x("search", "--onlyvisible", "--name", "SpaceKnife").split("\n").at(-1);
+    } catch (e) {
+      if (i > 5) throw e;
+    }
   const at = Object.fromEntries(x("getwindowgeometry", "--shell", win).split("\n").map((l) => l.split("=")));
   return [Number(at.X), Number(at.Y)];
 }

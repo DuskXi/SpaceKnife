@@ -972,32 +972,45 @@ const GROUPS = { openai: {
     await pickModel("fake:tools");
     await ui.click("回到对话");
   },
-  /** 读上下文时有一条进度，写字时只在图标上；按那一条上的「停下」停得住。 */
+  /** 在忙什么都写在面板最下面那一行，那一行一直留着，页面一个像素不动；按那一行上的「停下」停得住。 */
   async 进度条() {
-    const bar = () => app.main.text(".plugin-busy").catch(() => "");
+    const IDLE = "它现在没有在忙";
+    const bar = async () => ((await app.main.text(".plugin-busy").catch(() => "")) || "").replace(IDLE, "").trim();
+    const tall = () => ui.eval("innerHeight");
+    const height = await tall();
     await app.main.eval(`(window.bars = [], window.barring = setInterval(() => { const x = document.querySelector(".plugin-busy")?.innerText.replace(/\\s+/g, " ") ?? ""; if (window.bars.at(-1) !== x) window.bars.push(x); }, 50), 1)`);
     fake.answer = async () => (await sleep(2500), { pause: 60, text: "这里主要是照片。".repeat(20) });
     // 本机模型第一次用，要先载入显存
     await ask("你好", 40, async () => {
-      const loading = await until(async () => (await bar()).includes("载入显存") && bar(), "载入模型那一条");
+      const loading = await until(async () => (await bar()).includes("载入显存") && bar(), "载入模型那一条").catch(async (e) => {
+        console.log(`  （那一行写过：${JSON.stringify(await app.main.eval("window.bars"))}；服务那边：${JSON.stringify({ loaded: fake.loaded, 请求: fake.requests?.slice(-12).map((r) => r.path ?? r.url) })}）`);
+        throw e;
+      });
       check(loading.includes("fake:tools") && loading.includes("停下"), `第一次用本机模型时写着：${loading.replace(/\s+/g, " ")}`);
       await app.main.shot("59-载入模型");
     });
-    // （那一条收起来时页面往上挪：等它挪完再点输入框，不然点空）
-    const still = async () => (await until(async () => !(await bar()), "进度条收起来"), await sleep(400));
+    // （那一行出来以后至少停 0.6 秒）
+    const still = () => until(async () => !(await bar()), "那一行歇下来");
     await still();
-    // 载入以后：在读、在查、在写都只在图标上，面板一次也不挪（挪了就容易点错）
+    // 载入以后：在读、在写也写在那一行，图标上也看得到；忙着的时候从来不写「没有在忙」
     const icon = () => app.main.eval(`document.querySelector(".title-btn.working")?.title ?? ""`);
-    const bars = JSON.parse(await app.main.eval(`JSON.stringify(window.bars)`)).length;
     fake.answer = async ({ turn }) => (await sleep(1500), turn < 3 ? { calls: [{ name: "list_scans", args: {} }] } : { pause: 60, text: "这里主要是照片。".repeat(20) });
-    let reading = "";
+    let [reading, line, writing, moved] = ["", "", "", 0];
     await ask("看看这里有什么", 60, async () => {
       reading = await until(async () => (await icon()).includes("在读") && icon(), "图标上写着在读");
+      line = await until(async () => (await bar()).includes("在读") && bar(), "最下面那一行写着在读");
+      await app.main.eval(`(window.bars = [], 1)`);
       await app.main.shot("60-在读上下文");
+      writing = await until(async () => (await ui.eval(`[...document.querySelectorAll(".answer")].at(-1)?.innerText.includes("主要是照片")`)) && (await bar()).includes("在回答") && bar(), "那一行写着在回答", 30);
+      moved = (await tall()) - height;
+      const lied = JSON.parse(await app.main.eval(`JSON.stringify(window.bars)`)).filter((x) => x.includes(IDLE));
+      check(!lied.length, "查了几步，忙着的时候那一行从来没有写「它现在没有在忙」");
     });
-    check(/「AI 助手」说：在读 ≈?[\d,]+ token/.test(reading), `等第一个字时，图标上写着：${reading}`);
-    const seen = JSON.parse(await app.main.eval(`(clearInterval(window.barring), JSON.stringify(window.bars))`));
-    check(seen.length === bars, `查了几步、写完了，进度条一次也没有出来，面板没有挪过（出现过的：${seen.filter(Boolean).join("｜")}）`);
+    check(/「AI 助手」说：在读 ≈?[\d,]+ token/.test(reading) && /在读 ≈?[\d,]+ token/.test(line) && line.includes("停下"), `等第一个字时，图标和最下面那一行都写着：${line.replace(/\s+/g, " ")}`);
+    check(writing.includes("在回答"), `在写的时候：${writing.replace(/\s+/g, " ")}`);
+    await still();
+    check(moved === 0 && (await tall()) === height, `从头到尾页面没有挪过（高 ${height}，差 ${moved}）`);
+    await app.main.eval(`(clearInterval(window.barring), 1)`);
     // 模型被请出显存了：又要载入，按那一条上的「停下」
     fake.loaded = [];
     await still();
