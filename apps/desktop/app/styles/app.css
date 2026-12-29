@@ -1414,7 +1414,8 @@ body.row-resizing .col-resizer::after { background: var(--sk-color-accent-defaul
 .cmp-move .cmp-row { padding-top: 5px; padding-bottom: 5px; }
 .cmp-move.on .cmp-row { background: color-mix(in srgb, var(--sk-color-accent-default) 14%, transparent); font-weight: 600; }
 .cmp-move-from { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 400; color: var(--sk-color-text-tertiary); }
-/* over the size, on hover or focus: the way back to where it was */
+/* the size beside the name, and under it, on hover or focus, the way back to where it was */
+.cmp-move .cmp-row-delta { align-self: flex-start; }
 .cmp-move-back { position: absolute; right: 12px; bottom: 3px; width: 22px; height: 20px; opacity: 0; background: var(--sk-color-bg-raised); }
 .cmp-move:hover .cmp-move-back, .cmp-move-back:focus-visible { opacity: 1; }
 .cmp-reason { color: var(--sk-color-text-tertiary); white-space: nowrap; flex: none; }
