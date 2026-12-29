@@ -3,9 +3,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { SkApi } from "@/shared/api";
 import { noteForWarm, resetWarm, warmWhenQuiet } from "@/state/pluginWarm";
-import { resetState, set } from "@/state/store";
+import { get, resetState, set } from "@/state/store";
 
-const warm = vi.fn();
+const warm = vi.fn(async (_: object) => "");
 beforeEach(() => {
   resetState();
   resetWarm();
@@ -31,6 +31,19 @@ it("is done once, when the user is at nothing and no scan runs", () => {
   warmWhenQuiet();
   vi.advanceTimersByTime(60_000);
   expect(warm).toHaveBeenCalledTimes(1);
+});
+
+it("tells the user when the program ended over a plugin the last time", async () => {
+  const say = async (news: string) => {
+    resetWarm();
+    set({ toast: null });
+    warm.mockResolvedValueOnce(news);
+    warmWhenQuiet();
+    await vi.advanceTimersByTimeAsync(7000);
+    return get().toast ?? "";
+  };
+  expect(await say("")).toBe("");
+  expect(await say("ended")).toContain("上次打开插件时程序意外停了");
 });
 
 it("is not when a plugin was opened before, nor in a window without plugins", () => {

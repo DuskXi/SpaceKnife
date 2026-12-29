@@ -30,7 +30,7 @@
 // 远程调试口。Windows 本机要在隐藏桌面里跑（packaging/hidden-desktop.ps1），不弹到别人眼前。
 
 import { execFileSync, spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
 import { homedir, networkInterfaces, tmpdir } from "node:os";
@@ -1228,6 +1228,75 @@ async function sandbox(app, dir) {
   return { seen, no_sandbox, once, more };
 }
 
+/** Linux 上的 Tauri：系统的沙箱要是让程序中止，下次就不用它，可一次不算数，那也许是断电（安全审查 28-01）。
+ *  SKP_LATE=1：试的时候行、真开时中止（late.sh），连着两次以后不再用，一直不用。平常的：刚打开插件就被强行结束，
+ *  下一次照样有沙箱。 */
+async function trying(work, dir) {
+  const home = join(work, "home");
+  const mark = () => readdirSync(home, { recursive: true }).some((f) => String(f).endsWith("plugin-sandbox-trying"));
+  const own = (pid) => { try { return /^NSpid:.*\d\s+\d/m.test(readFileSync(`/proc/${pid}/status`, "utf8")); } catch { return false; } };
+  let there = false;
+  const once = async (cut = 0, idle = false) => {
+    rmSync(join(work, "ready.json"), { force: true });
+    const app = await start(work);
+    // 中止以后连接还在，可没有人答
+    const ask = (m, p) => Promise.race([app.backend.call(m, p).catch(() => null), sleep(8000)]);
+    if (!there) {
+      const seen = await ask("plugin.inspect", { path: dir });
+      await ask("settings.update", { values: { "plugins.enabled": true } });
+      await ask("plugin.install", { preview_id: seen?.preview_id });
+      there = true;
+    }
+    if (!idle) await ask("plugin.show", { id: "lenny.probes" });
+    const t = Date.now();
+    let gone = null; // 过了多久看出来进了沙箱
+    if (idle) await sleep(15_000);
+    else if (!cut) {
+      let had = false;
+      for (; Date.now() - t < 6000; await sleep(20)) {
+        const now = mark();
+        if (had && !now) { gone = Date.now() - t; break; }
+        had ||= now;
+      }
+      await sleep(Math.max(0, 6000 - (Date.now() - t)));
+    } else while (!mark() && Date.now() - t < cut) await sleep(5); // 记号一写上就断电
+    const left = mark();
+    const list = cut ? null : await ask("plugin.list");
+    const kept = list ? (await renderers(app)).some((p) => own(p.pid)) : null;
+    const mine = tree(await processes(), app.child.pid);
+    app.child.kill("SIGKILL");
+    for (const p of mine) try { process.kill(p.pid, "SIGKILL"); } catch {}
+    app.backend.ws.close();
+    await sleep(800);
+    return { answers: !!list, kept, said: list?.no_sandbox, gone, left, mark: mark() };
+  };
+  const all = [];
+  const say = (what, ok, got) => (all.push(got), (ok ? fine : wrong)(`trying：${what}（${JSON.stringify(got)}）`));
+  {
+    // 空闲 5 秒以后别的系统会先试一次，这里不试（安全审查 33-04）
+    const r = await once(0, true);
+    say("装着插件、什么都不点，程序好好的，也没有去试", r.answers && !r.mark, r);
+  }
+  if (process.env.SKP_LATE === "1") {
+    for (const what of ["第一次，程序中止", "第二次，又中止"]) {
+      const r = await once();
+      say(what, !r.answers && r.mark, r);
+    }
+    for (const what of ["第三次，不用沙箱，好好的", "第四次也是"]) {
+      const r = await once();
+      say(what, r.answers && r.said === true && !r.kept && r.mark, r);
+    }
+  } else {
+    let r = await once();
+    say("在沙箱里，记号马上就清了", r.answers && r.kept && !r.said && !r.mark && r.gone !== null, r);
+    r = await once(5000);
+    say("刚打开就被强行结束，记号还在", r.left && r.mark, r);
+    r = await once();
+    say("下一次照样有沙箱", r.answers && r.kept && !r.said && !r.mark, r);
+  }
+  return all;
+}
+
 /** 停掉以后 5 秒内，多出来的网页进程要消失，没有一个还在占着处理器。 */
 async function gone(app, test, before) {
   let left = [];
@@ -1253,6 +1322,10 @@ for (const test of o.only.split(",")) {
   let app = null;
   const t = Date.now();
   try {
+    if (test === "trying") {
+      if (process.platform === "linux" && o.shell === "tauri") results.trying = await trying(work, plugin(work, config(canary, "none", run)));
+      continue;
+    }
     app = await start(work, { clicks: ["gesture", "files", "floats"].includes(test), leak: test === "walls" || test === "warmwalls" });
     if (test === "sdk") {
       results.sdk = await sdk(app, work);

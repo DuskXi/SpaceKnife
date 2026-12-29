@@ -48,6 +48,7 @@
  "「检查更新」关着，不会自己去取。下面是这份程序自带的名单，点「现在取」以后才能装": "“Check for updates” is off, so nothing is fetched by itself. This is the list that came with the program; press “Fetch now” to install one",
  "上次卸载时留着它的数据（{version}，{source}）。": "Its data was kept when it was uninstalled ({version}, {source}). ",
  "上次填的只留到程序退出，要重新填。": "The last one was only kept until the program ended: enter it again.",
+ "上次打开插件时程序意外停了，可能是系统的沙箱造成的。再打开插件会再试一次；又停的话，以后就不用它，插件照样能用": "SpaceKnife stopped unexpectedly the last time a plugin was opened, perhaps because of the system's sandbox. Opening a plugin tries it once more; if that stops SpaceKnife again, the sandbox is left out from then on, and plugins still work",
  "上次扫描是{ago}：{items} 项，占 {size}，用了 {time}": "Last scanned {ago}: {items|# item|# items}, {size}, took {time}",
  "下载 {size}": "{size} to download",
  "不存": "Don't save",
