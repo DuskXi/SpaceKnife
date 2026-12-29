@@ -23,7 +23,7 @@ use sk_protocol::methods::{
     PluginAnswer, PluginAskBasket, PluginCatalogMethod, PluginCommandMethod, PluginContextMethod,
     PluginEnable, PluginEndpointMethod, PluginForgetKeys, PluginHideHome, PluginInspect,
     PluginInstall, PluginKeysMethod, PluginListMethod, PluginLogMethod, PluginOrderMethod,
-    PluginPermissionMethod, PluginPlaceMethod, PluginRequestsMethod, PluginRollback,
+    PluginPermissionMethod, PluginPlaceMethod, PluginQuote, PluginRequestsMethod, PluginRollback,
     PluginSecretMethod, PluginSeen, PluginSettingMethod, PluginShow, PluginUninstall, PluginUnlock,
     PluginUpdatesMethod, PluginsChanged,
 };
@@ -244,6 +244,7 @@ fn describe(
         width: m.page.as_ref().map_or(0, |p| i64::from(p.width)),
         height: m.page.as_ref().map_or(0, |p| i64::from(p.height)),
         waits: m.page.as_ref().is_some_and(|p| p.waits),
+        quotes: m.page.as_ref().is_some_and(|p| p.quotes),
         busy: false,
         cpu_ms: 0,
         hide_home: true,
@@ -411,6 +412,7 @@ fn installed(plugins: &Plugins, p: &Installed) -> PluginInfo {
             width: 0,
             height: 0,
             waits: false,
+            quotes: false,
             busy: false,
             cpu_ms: 0,
             hide_home: true,
@@ -906,6 +908,11 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
             )));
         }
         Ok(EmptyResult {})
+    });
+
+    r.add::<PluginQuote, _, _>(|call, p| async move {
+        by_the_user(&call)?;
+        crate::plugins::quote::quote(&call.server, &call.session, p).await
     });
 
     r.add::<PluginAnswer, _, _>(|call, p| async move {

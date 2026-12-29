@@ -34,14 +34,21 @@ pub const MAX_LISTS: usize = 256;
 /// Members of all sets together.
 pub const MAX_MEMBERS: usize = 1_000_000;
 /// Names that meet a condition.
-const MAX_HITS: usize = 4_000_000;
-/// Groups of a table; bytes that all sums together may take.
+const MAX_HITS: usize = 2_000_000;
+/// Groups of a table.
 const MAX_GROUPS: usize = 250_000;
-const MAX_BYTES: usize = 512 << 20;
+/// Bytes that a question may take in all for what it finds and adds up, taken from one purse as it
+/// goes ([`Room`]): so no number in the question counts for more than it may. (A few bytes for each
+/// item of the scan, whatever is asked, are not in it.)
+pub const MAX_BYTES: usize = 512 << 20;
+/// Of these, the rows of the answer: they are kept till the last page is fetched.
+pub const MAX_ROW_BYTES: usize = 128 << 20;
 /// Pairs of a set and what is left out of it, in all tables.
 pub const MAX_VIEWS: usize = 24;
 const NONE: u32 = u32::MAX;
 const CHUNK: usize = 1 << 15;
+/// Names compared with patterns, or conditions looked at, between two looks whether to stop.
+const LOOK: usize = 1 << 19;
 
 // ------------------------------------------------------------------ what is asked
 
@@ -335,6 +342,30 @@ pub enum Refused {
     TooMany,
 }
 
+/// What is left of the bytes a question may take.
+struct Room(AtomicUsize);
+
+impl Room {
+    fn take(&self, bytes: usize) -> Result<(), Refused> {
+        let less = |left: usize| left.checked_sub(bytes);
+        let taken = self.0.try_update(Relaxed, Relaxed, less);
+        taken.map(drop).map_err(|_| Refused::TooMany)
+    }
+
+    fn give(&self, bytes: usize) {
+        self.0.fetch_add(bytes, Relaxed);
+    }
+
+    fn left(&self) -> usize {
+        self.0.load(Relaxed)
+    }
+}
+
+/// Bytes of a hash map with so many entries of this size.
+fn map_bytes(entries: usize, of: usize) -> usize {
+    (entries.saturating_mul(8) / 7 + 1).next_power_of_two() * (of + 1)
+}
+
 // ------------------------------------------------------------------ names
 
 /// Hashes the numbers of nodes: they are spread well enough by one multiplication.
@@ -458,7 +489,7 @@ impl<'a> Lookup<'a> {
     }
 }
 
-fn hits(nodes: &Nodes, lists: &[Names], stop: &Stop) -> Result<Hits, Refused> {
+fn hits(nodes: &Nodes, lists: &[Names], room: &Room, stop: &Stop) -> Result<Hits, Refused> {
     let mut names = Lookup::default();
     let mut exts = Lookup::default();
     let mut globs: Vec<(&Glob, bool, usize)> = Vec::new();
@@ -467,6 +498,9 @@ fn hits(nodes: &Nodes, lists: &[Names], stop: &Stop) -> Result<Hits, Refused> {
         l.exts.iter().for_each(|(x, f)| exts.put(x, *f, i));
         globs.extend(l.globs.iter().map(|(g, folder)| (g, *folder, i)));
     }
+    // (names that are hard to match take their time, many of them more: so often one looks whether it
+    // is still wanted)
+    let every = (LOOK / (1 + globs.len())).max(1);
     let exact = lists.first().is_some_and(|l| l.exact);
     let n = nodes.len();
     let count = AtomicUsize::new(0);
@@ -480,6 +514,9 @@ fn hits(nodes: &Nodes, lists: &[Names], stop: &Stop) -> Result<Hits, Refused> {
             }
             let mut low = Vec::with_capacity(64);
             for i in (c * CHUNK).max(1)..((c + 1) * CHUNK).min(n) {
+                if i % every == 0 {
+                    stop.check();
+                }
                 let mut name = nodes.name_bytes(i as NodeId);
                 if nodes.parent(i as NodeId) == 0 {
                     name = Up::from(nodes, i as NodeId).next().unwrap_or(name);
@@ -507,6 +544,8 @@ fn hits(nodes: &Nodes, lists: &[Names], stop: &Stop) -> Result<Hits, Refused> {
     if count > MAX_HITS {
         return Err(Refused::TooMany);
     }
+    let entry = size_of::<(NodeId, Bits)>();
+    room.take(count * entry + 2 * map_bytes(count, entry))?;
     let mut out = Hits {
         own: ById::with_capacity_and_hasher(count, Default::default()),
         inside: ById::default(),
@@ -518,6 +557,7 @@ fn hits(nodes: &Nodes, lists: &[Names], stop: &Stop) -> Result<Hits, Refused> {
             out.inside.entry(p as NodeId).or_default().add(bits);
         }
     }
+    room.give(count * entry); // (the list they came in)
     Ok(out)
 }
 
@@ -628,8 +668,13 @@ impl Facts<'_> {
         &mut self,
         sets: &[Set],
         rounds: &[u32],
+        room: &Room,
         stop: &Stop,
     ) -> Result<ById<u32>, Refused> {
+        // (an item is held against each way to be of a set, and those with paths take longer)
+        let cost = |is: &Is| 1 + 8 * (is.path.len() + is.path_none.len()) + is.has_all.len();
+        let costs = sets.iter().flat_map(|s| s.any.iter().chain([&s.all]));
+        let every = (LOOK / costs.map(cost).sum::<usize>().max(1)).clamp(1, CHUNK);
         // the names, or what lies in it, lead to those of most sets; the others look at everything
         let led_by = |is: &Is| {
             is.name.is_some() || is.has.is_some() || !is.has_all.is_empty() || is.has_set != 0
@@ -655,7 +700,13 @@ impl Facts<'_> {
                 stop.check();
                 let mut found = Vec::new();
                 if count.load(Relaxed) <= MAX_MEMBERS {
-                    found.extend(ids.map(|i| (i, test(i, of))).filter(|x| x.1 != 0));
+                    let look = |(k, i): (usize, NodeId)| {
+                        if k % every == 0 {
+                            stop.check();
+                        }
+                        (i, test(i, of))
+                    };
+                    found.extend(ids.enumerate().map(look).filter(|x| x.1 != 0));
                     count.fetch_add(found.len(), Relaxed);
                 }
                 found
@@ -679,9 +730,11 @@ impl Facts<'_> {
                 });
                 found.par_extend(parts);
             }
-            if count.into_inner() > MAX_MEMBERS {
+            let count = count.into_inner();
+            if count > MAX_MEMBERS {
                 return Err(Refused::TooMany);
             }
+            room.take(2 * map_bytes(count, size_of::<(NodeId, u32)>()))?;
             for (i, bits) in found.into_iter().flatten() {
                 *out.entry(i).or_default() |= bits;
                 let p = self.nodes.parent(i);
@@ -1081,7 +1134,8 @@ pub fn run(
 ) -> Result<Vec<Table>, Refused> {
     let stop = aside::here();
     let n = nodes.len();
-    let hits = hits(nodes, &s.lists, &stop)?;
+    let room = Room(MAX_BYTES.into());
+    let hits = hits(nodes, &s.lists, &room, &stop)?;
     let filters: Vec<Vec<bool>> = s
         .filters
         .iter()
@@ -1099,7 +1153,7 @@ pub fn run(
         top: u32::from(nodes.depth(s.scope.min(n.max(1) as NodeId - 1))),
     };
     let rounds = s.rounds().expect("checked where the question came in");
-    let cand = facts.candidates(&s.sets, &rounds, &stop)?;
+    let cand = facts.candidates(&s.sets, &rounds, &room, &stop)?;
 
     let class_count = classes.map_or(0, Classes::len);
     let wants = |m: &Measure| Wants {
@@ -1177,16 +1231,13 @@ pub fn run(
         }],
         at: vec![NONE; n],
     };
+    // (vectors that grow may have twice of what is in them)
+    let each = 2 * (size_of::<Member>() + size_of::<Place>());
+    room.take(cand.len() * each)?;
     d.go(nodes, s.scope as usize, &stop);
     drop(d.may);
     let (members, places, at) = (d.members, d.places, d.at);
-    let measured = plans.iter().flat_map(|p| &p.measures);
-    let bytes = places.len() * slots.iter().map(|s| s.wants.bytes()).sum::<usize>()
-        + members.len() * measured.map(|m| slots[m.1].wants.bytes()).sum::<usize>();
-    if bytes > MAX_BYTES {
-        return Err(Refused::TooMany);
-    }
-
+    room.give((cand.len() - members.len()) * each);
     // the files, each for the place that its folder has
     let (parents, kinds) = (nodes.parents(), nodes.kinds_raw());
     let starts = if groupings
@@ -1205,8 +1256,15 @@ pub fn run(
         )
     };
     let unread = Flags::ACCESS_DENIED | Flags::ERROR;
-    let group_most = |g: &Grouping<'_>| MAX_GROUPS.min(MAX_BYTES / 4 / wants(&g.measure).bytes());
     let over = AtomicBool::new(false);
+    // what the threads have in their hands, all of them together
+    let bytes_of = |p: &Part| {
+        let places = p.0.iter().zip(&slots);
+        let places = places.map(|(m, s)| m.len() * s.wants.bytes());
+        let groups = p.1.iter().zip(&groupings);
+        let groups = groups.map(|(m, g)| m.len() * wants(&g.measure).bytes());
+        places.chain(groups).sum::<usize>()
+    };
     let parts = (0..n.div_ceil(CHUNK)).into_par_iter().map(|c| {
         stop.check();
         let mut out = blank();
@@ -1279,19 +1337,25 @@ pub fn run(
                 acc.file(nodes, classes, id);
             }
         }
+        if room.take(bytes_of(&out)).is_err() {
+            over.store(true, Relaxed);
+            return blank();
+        }
         out
     });
-    let (mut by_place, mut by_group) = parts.reduce(blank, |mut a, b| {
+    let (by_place, mut by_group) = parts.reduce(blank, |mut a, b| {
         stop.check();
+        let had = bytes_of(&a) + bytes_of(&b);
         for (to, from) in a.0.iter_mut().zip(b.0) {
             merge(to, from);
         }
-        for ((to, from), g) in a.1.iter_mut().zip(b.1).zip(&groupings) {
+        for (to, from) in a.1.iter_mut().zip(b.1) {
             merge(to, from);
-            if to.len() > group_most(g) {
+            if to.len() > MAX_GROUPS {
                 over.store(true, Relaxed);
             }
         }
+        room.give(had - bytes_of(&a));
         a
     });
     if over.into_inner() {
@@ -1305,6 +1369,8 @@ pub fn run(
             continue;
         }
         let (set, without) = views[*v];
+        let of_it = members.iter().filter(|m| m.sets & (1 << set) != 0).count();
+        room.take(members.len() * 8 + of_it * slots[*slot].wants.bytes())?;
         let mut sums: Vec<Option<Box<Acc>>> = Vec::new();
         sums.resize_with(members.len(), || None);
         let mut give = |to: usize, what: &Acc| match &mut sums[to] {
@@ -1347,15 +1413,31 @@ pub fn run(
         }
         done.insert((*v, *slot), sums);
     }
-    by_place.clear();
+    let used = by_place.iter().zip(&slots);
+    room.give(used.map(|(m, s)| m.len() * s.wants.bytes()).sum());
+    drop(by_place);
 
     let mut groups = by_group.drain(..);
     let mut out = Vec::new();
-    for (t, plan) in s.tables.iter().zip(&plans) {
+    // the rows: as many of each table as there is room for, a fair part of what is left for each
+    let mut rows_left = MAX_ROW_BYTES;
+    for (k, (t, plan)) in s.tables.iter().zip(&plans).enumerate() {
         stop.check();
+        let share = rows_left.min(room.left() / 2) / (s.tables.len() - k);
+        let bytes = row_bytes(t, class_count);
+        let keep = s.keep.min(share / bytes);
+        if keep == 0 {
+            return Err(Refused::TooMany);
+        }
         out.push(match t {
             Rows::Members(t) => {
-                let held = |set: usize| holding(&members, &places, t.of, set, plan.own);
+                let lists = t.holding.len() + 2; // (and what is in it, and is not)
+                let lists = lists * members.len() * size_of::<(u32, u32)>();
+                room.take(lists)?;
+                let held = |set: usize| {
+                    stop.check();
+                    holding(&members, &places, t.of, set, plan.own)
+                };
                 let with = t.owning.map(held);
                 let but = t.owning_none.map(held);
                 let holds: Vec<Vec<(u32, u32)>> = t.holding.iter().map(|x| held(*x)).collect();
@@ -1374,8 +1456,11 @@ pub fn run(
                     }
                     Sort::Name => all.sort_by_cached_key(|k| nodes.name(id(*k)).to_lowercase()),
                 }
-                all.truncate(s.keep);
-                let rows = all.into_iter().map(|k| {
+                all.truncate(keep);
+                let rows = all.into_iter().enumerate().map(|(at, k)| {
+                    if at % ROWS_AT_ONCE == 0 {
+                        stop.check();
+                    }
                     let m = &members[k];
                     let owner = |(set, v): (&usize, &usize)| {
                         if *set != t.of && m.sets & (1 << set) != 0 {
@@ -1403,17 +1488,16 @@ pub fn run(
                         sums: t.measures.iter().zip(&plan.measures).map(sum).collect(),
                     }
                 });
-                Table {
-                    total,
-                    rows: rows.collect(),
-                }
+                let rows: Vec<Row> = rows.collect();
+                room.give(lists);
+                Table { total, rows }
             }
             Rows::Groups { by, measure, .. } => {
                 let g = groups.next().unwrap_or_default();
                 let total = g.len();
                 let mut all: Vec<(GroupKey, Acc)> = g.into_iter().collect();
                 all.sort_by(|a, b| (b.1.alloc, a.0).cmp(&(a.1.alloc, b.0)));
-                all.truncate(s.keep);
+                all.truncate(keep);
                 let rows = all.into_iter().map(|(k, acc)| Row {
                     node: NONE,
                     alternative: None,
@@ -1428,8 +1512,30 @@ pub fn run(
                 }
             }
         });
+        let made = out.last().map_or(0, |t: &Table| t.rows.len()) * bytes;
+        rows_left = rows_left.saturating_sub(made);
+        room.take(made)?;
     }
     Ok(out)
+}
+
+/// Rows made between two looks whether to stop.
+const ROWS_AT_ONCE: usize = 64;
+
+/// Bytes that a row of such a table takes, at most.
+pub fn row_bytes(t: &Rows, classes: usize) -> usize {
+    let sum = |m: &Measure| {
+        let lists = 16 * (m.newest + m.largest) + if m.by_class { 24 * classes } else { 0 };
+        size_of::<Sum>() + lists
+    };
+    let more = match t {
+        Rows::Members(t) => {
+            let ids = 8 * t.owners.len() + size_of::<(u32, Option<NodeId>)>() * t.holding.len();
+            ids + t.measures.iter().map(sum).sum::<usize>()
+        }
+        Rows::Groups { by, measure, .. } => 8 * by.len() + sum(measure),
+    };
+    size_of::<Row>() + more
 }
 
 fn merge<K: std::hash::Hash + Eq, H: std::hash::BuildHasher>(
@@ -1892,6 +1998,64 @@ mod tests {
         assert_eq!(got[0], [at("Users/lenny/.cargo/registry")]);
         assert_eq!(got[1], [at("code/node_modules")]);
         assert_eq!(got[2], [at("Program Files/tool/node_modules")]);
+    }
+
+    #[test]
+    fn one_purse_for_all() {
+        let room = Room(1000.into());
+        room.take(600).unwrap();
+        assert_eq!(room.take(500), Err(Refused::TooMany));
+        room.give(200);
+        room.take(500).unwrap();
+        assert_eq!(room.left(), 100);
+        assert!(map_bytes(1_000_000, 36) >= 1_000_000 * 37);
+        // rows with much in them: fewer are kept, and it is said how many there are
+        let t = Rows::Members(Members {
+            owners: vec![0; 32],
+            holding: vec![0; 32],
+            measures: vec![
+                Measure {
+                    newest: 20,
+                    largest: 20,
+                    by_class: true,
+                    ..Measure::default()
+                };
+                6
+            ],
+            ..Members::default()
+        });
+        assert!(row_bytes(&t, 20) > 6 * (40 * 16 + 20 * 24));
+        assert!(MAX_ROW_BYTES / row_bytes(&t, 20) < 100_000);
+    }
+
+    /// Nobody wants it any more: names that are hard to match don't go on for seconds
+    /// (the security review, 29-04).
+    #[test]
+    fn hard_names_stop_soon() {
+        let folder: Vec<(String, Spec)> = (0..60_000)
+            .map(|i| (format!("{i}1a2b0c3d{i}"), f(1)))
+            .collect();
+        let store = build(&d(folder.iter().map(|(n, s)| (n.as_str(), s.clone()))));
+        let hard: Vec<String> = (0..1900).map(|i| format!("*1*2*0*3*z{i}*")).collect();
+        let mut set = set(&[0], None);
+        set.files = true;
+        let ask = Survey {
+            lists: vec![Names::new(&hard, false)],
+            sets: vec![set],
+            tables: vec![Rows::Members(Members::default())],
+            keep: 10,
+            ..Survey::default()
+        };
+        let longest = std::time::Duration::from_millis(100);
+        let t = std::time::Instant::now();
+        let work = || run(&store.read(), &ask, &FilterContext::current(), None);
+        let (done, _) = aside::run(&Stop::within(longest), work);
+        assert!(done.is_err(), "it was over before");
+        assert!(
+            t.elapsed() < std::time::Duration::from_secs(3),
+            "{:?}",
+            t.elapsed()
+        );
     }
 
     #[test]

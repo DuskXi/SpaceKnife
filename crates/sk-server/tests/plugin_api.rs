@@ -29,6 +29,7 @@ name = "页面"
 api = 1
 [page]
 entry = "index.html"
+takes = ["quote"]
 "#;
 const REST: &str = r#"
 [[endpoints]]
@@ -1092,6 +1093,36 @@ async fn pointing_at_things() {
     );
     assert_eq!(r.await.unwrap()["shown"], 0);
     assert_eq!(asked(&p.c, "hover").await["hover"]["view_id"], "");
+    // a file changes while something is lit: the program lights the same in the new picture
+    let call = p.begin("view.hover", json!({"paths": [at("b")]}));
+    let q = asked(&p.c, "hover").await;
+    p.c.ok("plugin.answer", answer(&p, &q, true)).await;
+    p.over(call).await.1.unwrap();
+    let total = |q: &Value| q["hover"]["total"].as_i64().unwrap();
+    std::fs::write(at("b").join("new.bin"), vec![7u8; 300_000]).unwrap();
+    let new = loop {
+        let new = asked(&p.c, "hover").await;
+        assert_eq!(
+            (&new["hover"]["again"], &new["hover"]["view_id"]),
+            (&json!(true), &view)
+        );
+        p.c.ok("plugin.answer", answer(&p, &new, true)).await;
+        if total(&new) > total(&q) {
+            break new;
+        }
+    };
+    let find = json!({"scan_id": id, "path": at("b")});
+    let b = p.c.ok("tree.find", find).await["node"]["id"].clone();
+    assert!(
+        new["hover"]["nodes"].as_array().unwrap().contains(&b),
+        "{new}"
+    );
+    // the window has put it out: that is the end of it
+    std::fs::write(at("b").join("more.bin"), vec![7u8; 300_000]).unwrap();
+    let more = asked(&p.c, "hover").await;
+    p.c.ok("plugin.answer", answer(&p, &more, false)).await;
+    std::fs::write(at("b").join("most.bin"), vec![7u8; 300_000]).unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
     // nothing any more
     assert_eq!(p.call("view.hover", Value::Null).await, Ok(Value::Null));
     assert_eq!(asked(&p.c, "hover").await["hover"]["view_id"], "");
@@ -2089,6 +2120,290 @@ async fn many_questions_at_once() {
             .to_owned();
         assert!(why.contains(says), "{sets}: {m}");
     }
+    p.end().await;
+}
+
+/// Nothing that a question can have many of counts for more than it may: every number in it has an end
+/// (the security review, 29-01).
+#[tokio::test]
+async fn a_question_that_is_too_much() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&["scan.read"], &["scan.read"]).await;
+    let tmp = sample_tree();
+    let id = scan(&p.c, tmp.path()).await["scan_id"].clone();
+    let many = |n: usize, f: &dyn Fn(usize) -> Value| Value::Array((0..n).map(f).collect());
+    let names = |n: usize| many(n, &|i| json!(format!("n{i}")));
+    let same = |n: usize| many(n, &|_| json!("a"));
+    let sets = |n: usize| -> Value {
+        (0..n)
+            .map(|i| (format!("s{i}"), json!({"level": 1})))
+            .collect::<serde_json::Map<_, _>>()
+            .into()
+    };
+    let one = || json!({"a": {"level": 1}, "b": {"level": 2}});
+    let table = |t: Value| json!({"t": t});
+    let long = "x".repeat(65);
+    let measures = |n: usize| -> Value {
+        (0..n)
+            .map(|i| (format!("m{i}"), json!({})))
+            .collect::<serde_json::Map<_, _>>()
+            .into()
+    };
+    let ways = |n: usize| many(n, &|_| json!({"level": 1}));
+    let cases = [
+        ("sets", sets(33), table(json!({"of": "s0"}))),
+        (
+            "tables",
+            one(),
+            (0..17)
+                .map(|i| (format!("t{i}"), json!({"of": "a"})))
+                .collect::<serde_json::Map<_, _>>()
+                .into(),
+        ),
+        ("owner", one(), table(json!({"of": "a", "owner": same(2)}))),
+        (
+            "holding",
+            one(),
+            table(json!({"of": "a", "holding": ["b", "b"]})),
+        ),
+        (
+            "measures",
+            one(),
+            table(json!({"of": "a", "measures": measures(7)})),
+        ),
+        (
+            "group_by",
+            one(),
+            table(json!({"group_by": ["class", "ext", "year"]})),
+        ),
+        (
+            "inside",
+            one(),
+            table(json!({"of": "a", "inside": names(101)})),
+        ),
+        (
+            "inside_except",
+            one(),
+            table(json!({"of": "a", "inside_except": names(101)})),
+        ),
+        (
+            "beside",
+            one(),
+            table(json!({"of": "a", "beside": names(101)})),
+        ),
+        (
+            "names",
+            json!({"a": {"name": names(2001)}}),
+            table(json!({"of": "a"})),
+        ),
+        (
+            "lists",
+            json!({"a": {"has_all": names(257)}}),
+            table(json!({"of": "a"})),
+        ),
+        (
+            "paths",
+            json!({"a": {"path": names(501)}}),
+            table(json!({"of": "a"})),
+        ),
+        (
+            "folders in a path",
+            json!({"a": {"path_none": ["x/".repeat(33)]}}),
+            table(json!({"of": "a"})),
+        ),
+        (
+            "alternatives",
+            json!({"a": {"any": ways(151)}, "b": {"any": ways(150)}}),
+            table(json!({"of": "a"})),
+        ),
+        (
+            "a filter",
+            json!({"a": {"kind": "file", "filter": "*.a;".repeat(2100)}}),
+            table(json!({"of": "a"})),
+        ),
+        (
+            "filters",
+            json!({"a": {"filter": ">1b"}, "b": {"filter": ">2b"}, "c": {"filter": ">3b"}, "d": {"filter": ">4b"}}),
+            table(json!({"of": "a"})),
+        ),
+        (
+            "the name of a set",
+            json!({long.as_str(): {"level": 1}}),
+            table(json!({"of": long})),
+        ),
+        (
+            "the name of a table",
+            one(),
+            json!({long.as_str(): {"of": "a"}}),
+        ),
+        (
+            "the name of a measure",
+            one(),
+            table(json!({"of": "a", "measures": {long.as_str(): {}}})),
+        ),
+        (
+            "a label",
+            json!({"a": {"any": [{"as": long, "level": 1}]}}),
+            table(json!({"of": "a"})),
+        ),
+    ];
+    for (what, sets, tables) in cases {
+        let args = json!({"scan_id": id, "sets": sets, "tables": tables});
+        let call = p.begin("tools.call", json!({"name": "survey", "args": args}));
+        let m = p.next(call).await;
+        let why = m["error"]["message"].as_str().unwrap_or_default();
+        let known = [
+            "at most",
+            "is there twice",
+            "1 to 64 bytes",
+            "not a path",
+            "one or two",
+            "longer than",
+        ];
+        assert!(known.iter().any(|k| why.contains(k)), "{what}: {why}");
+    }
+    // what is there twice without counting twice, a time that no clock has
+    let sets = json!({"a": {"has_all": same(5000), "in": [], "newer_than_days": 1e300, "older_than_days": -1e300}});
+    let args = json!({"scan_id": id, "sets": sets, "tables": {"t": {"of": "a"}}});
+    let r = p.call("tools.call", json!({"name": "survey", "args": args}));
+    assert_eq!(r.await.unwrap()["tables"]["t"]["total"], 1);
+    p.end().await;
+}
+
+/// What the user points the plugin to in the window (docs/plugins.md, section 5.5): the program says
+/// what it is, the plugin can't ask for it.
+#[tokio::test]
+async fn pointed_to_by_the_user() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&["scan.read"], &["scan.read"]).await;
+    let tmp = sample_tree();
+    for i in 0..60 {
+        std::fs::write(tmp.path().join(format!("a/tiny{i:02}")), [1; 5000]).unwrap();
+    }
+    std::fs::write(tmp.path().join("a/big"), vec![1; 60 << 20]).unwrap();
+    let id = scan(&p.c, tmp.path()).await["scan_id"].clone();
+    let port = json!({"width": 800, "height": 600, "dpr": 1});
+    let v =
+        p.c.ok("view.open", json!({"scan_id": id, "viewport": port}))
+            .await;
+    let view = v["state"]["view_id"].as_str().unwrap().to_owned();
+    let (generation, rest) = {
+        let host = p.server().views.lookup(&view).unwrap();
+        let v = host.view.lock();
+        let f = v.last.as_ref().unwrap();
+        let small = f.draw.kind.iter().position(|k| *k == 4).unwrap();
+        (f.generation, f.draw.key[small])
+    };
+    let at = |rel: &str| {
+        tmp.path()
+            .join(rel.replace('/', std::path::MAIN_SEPARATOR_STR))
+    };
+    let mut node = BTreeMap::new();
+    for rel in ["b", "a/one.txt"] {
+        let r = p.c.ok("tree.find", json!({"scan_id": id, "path": at(rel)}));
+        node.insert(rel, r.await["node"]["id"].clone());
+    }
+    let ask = |from: &str, keys: Value, which: &str| json!({"view": p.view, "view_id": view, "generation": generation, "from": from, "keys": keys, "which": which});
+    async fn heard(p: &mut Page) -> Value {
+        let i = p.events.iter().position(|e| e["event"] == "quote");
+        if let Some(i) = i {
+            return p.events.remove(i)["data"].take();
+        }
+        p.call("context", json!({})).await.unwrap();
+        let i = p.events.iter().position(|e| e["event"] == "quote");
+        p.events.remove(i.expect("told"))["data"].take()
+    }
+
+    let mine = ask("items", json!([node["a/one.txt"], node["b"], rest]), "");
+    let of_class = ask("class", json!([]), "video");
+    let whole = ask("view", json!([]), "");
+    let old = json!({"view": p.view, "view_id": view, "generation": generation + 1, "from": "items", "keys": [node["b"]]});
+    let r = p.c.ok("plugin.quote", mine.clone()).await;
+    assert_eq!(r, json!({"given": 3, "total": 3}));
+    let q = heard(&mut p).await;
+    assert_eq!(
+        (&q["scan_id"], &q["from"], &q["total"]),
+        (&id, &json!("items"), &json!(3))
+    );
+    let [small, b, one] = &q["items"].as_array().unwrap()[..] else {
+        panic!("{q}")
+    };
+    assert_eq!(
+        (&b["path"], &b["kind"], &b["files"]),
+        (&json!(at("b")), &json!("dir"), &json!(1))
+    );
+    assert_eq!(
+        (&one["path"], &one["class"]),
+        (&json!(at("a/one.txt")), &json!("doc"))
+    );
+    assert!(one["modified"].is_string() && one["size_on_disk"].as_i64() >= Some(10_000));
+    assert_eq!(
+        (&small["kind"], &small["in"]),
+        (&json!("rest"), &json!(at("a")))
+    );
+    assert!(
+        small["path"].is_null() && small["count"].as_i64() > Some(1),
+        "{small}"
+    );
+
+    assert_eq!(p.c.ok("plugin.quote", of_class).await["given"], 1);
+    let q = heard(&mut p).await;
+    let c = &q["items"][0];
+    assert_eq!(
+        (&q["class"], &c["kind"], &c["files"]),
+        (&json!("video"), &json!("class"), &json!(1))
+    );
+    assert_eq!(c["in"], json!(tmp.path()));
+    p.c.ok("plugin.quote", whole).await;
+    let q = heard(&mut p).await;
+    assert_eq!(
+        (&q["view"]["visual"], &q["items"][0]["path"]),
+        (&json!("treemap"), &json!(tmp.path()))
+    );
+
+    // of many the largest, and how many there were
+    let kids = json!({"scan_id": id, "path": at("a"), "limit": 100});
+    let kids = p.call("tools.call", json!({"name": "list_children", "args": kids}));
+    assert!(kids.await.is_ok());
+    let a =
+        p.c.ok("tree.find", json!({"scan_id": id, "path": at("a")}))
+            .await["node"]["id"]
+            .clone();
+    let all =
+        p.c.ok(
+            "tree.children",
+            json!({"scan_id": id, "node": a, "limit": 100}),
+        )
+        .await;
+    let keys: Vec<Value> = all["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["id"].clone())
+        .collect();
+    let many = json!({"view": p.view, "view_id": view, "generation": generation, "from": "items", "keys": keys});
+    assert_eq!(
+        p.c.ok("plugin.quote", many).await,
+        json!({"given": 50, "total": 63})
+    );
+    let q = heard(&mut p).await;
+    assert_eq!(
+        (q["items"].as_array().unwrap().len(), &q["items"][0]["path"]),
+        (50, &json!(at("a/big")))
+    );
+
+    // another numbering; the plugin can't do it itself; without the permission not at all
+    assert!(p.c.call("plugin.quote", old).await.is_err());
+    assert_eq!(
+        p.call("plugin.quote", mine.clone()).await,
+        Err("UNKNOWN".into())
+    );
+    p.c.ok(
+        "plugin.permission",
+        json!({"id": "lenny.page", "permission": "scan.read", "allowed": false}),
+    )
+    .await;
+    assert!(p.c.call("plugin.quote", mine).await.is_err());
     p.end().await;
 }
 

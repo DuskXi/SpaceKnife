@@ -355,7 +355,7 @@ async fn tool(
 pub struct Home(Option<String>);
 
 impl Home {
-    fn of(p: &Installed) -> Home {
+    pub fn of(p: &Installed) -> Home {
         let home = sk_core::paths::home_dir().to_string_lossy().into_owned();
         let whole = home.trim_end_matches(['/', '\\']).to_owned();
         Home((p.record.hide_home && whole.len() > 3).then_some(whole))
@@ -465,8 +465,12 @@ impl Home {
     /// Why a tool failed often names the path, as it was understood.
     fn hide_error(&self, e: impl Into<CallError>) -> CallError {
         let mut e = e.into();
-        if let Some(new) = self.0.as_ref().and_then(|home| hide_in(&e.message, home)) {
-            e.message = new;
+        let Some(home) = &self.0 else { return e };
+        // (an argument that was wrong is quoted there as Rust writes a text: `\` twice)
+        for home in [home.clone(), home.replace('\\', "\\\\")] {
+            if let Some(new) = hide_in(&e.message, &home) {
+                e.message = new;
+            }
         }
         e
     }
@@ -1005,6 +1009,14 @@ mod tests {
         );
         let e = h.hide_error(RpcError::invalid_params(format!("no {home}{sep}x")));
         assert_eq!(e.message, format!("no ~{sep}x"));
+        // quoted, as it is when an argument was wrong
+        let said = format!("sort {:?}: unknown", format!("{home}{sep}x"));
+        let e = h.hide_error(RpcError::invalid_params(said));
+        assert!(
+            e.message.starts_with("sort \"~") && !e.message.contains("lenny"),
+            "{}",
+            e.message
+        );
     }
 
     #[test]
