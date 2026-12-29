@@ -12,7 +12,7 @@ import { Paths, samePath, within } from "../core/paths.js";
 import { NONE, without } from "../core/quotes.js";
 import { SERVICES } from "../core/services.js";
 import { chartView } from "./chart.js";
-import { fill, h, icon, iconButton, pathLink, straight, visible } from "./dom.js";
+import { fill, h, icon, iconButton, pathLink, stay, straight, visible } from "./dom.js";
 import { spoken } from "../core/show.js";
 import { Markdown, opinion, sign } from "./markdown.js";
 import { explain, whoSaid } from "./problems.js";
@@ -187,7 +187,7 @@ export class Log {
       if (summary?.upTo === m.id || messages.some((x) => x.role === "tool" && x.id === summary?.upTo && idsOf(m).includes(x.call))) kids.push(this.fold(summary));
     }
     for (const id of [...this.views.keys()]) if (!messages.some((m) => m.id === id)) this.views.delete(id);
-    if (kids.length !== this.element.childNodes.length || kids.some((k, i) => k !== this.element.childNodes[i])) fill(this.element, kids);
+    stay(this.element, kids);
     this.dirty.clear();
     this.ends();
     this.follow();
@@ -356,10 +356,19 @@ class Answer {
       const steps = stepsOf(turn.usage);
       const { words, rows } = steps;
       const text = [m.by.model, ...words].join(" · ");
-      kids.push(h("div", { class: "end" }, h("span", { class: "muted small" }, rows.length ? h("button", { type: "button", class: "took", title: t("看每一步"), "aria-expanded": String(!!this.told), onclick: () => ((this.told = !this.told), this.end(turn, latest), this.foot.querySelector(".took")?.focus()) }, text) : text, turn.cost && [text && " · ", h("span", { class: "cost", tabindex: "0", title: this.why(turn) }, costWords(turn.cost))]), latest && !m.error && iconButton("refresh", t("重新回答"), () => log.on.again())));
+      this.turned = [turn, latest];
+      // (what is said above it comes later, when it has been checked)
+      const row = JSON.stringify([text, rows.length, turn.cost, latest && !m.error]);
+      if (this.row !== row) {
+        this.row = row;
+        const took = rows.length ? h("button", { type: "button", class: "took", title: t("看每一步"), onclick: () => ((this.told = !this.told), this.end(...this.turned)) }, text) : text;
+        this.last = h("div", { class: "end" }, h("span", { class: "muted small" }, took, turn.cost && [text && " · ", h("span", { class: "cost", tabindex: "0", title: this.why(turn) }, costWords(turn.cost))]), latest && !m.error && iconButton("refresh", t("重新回答"), () => log.on.again()));
+      }
+      this.last.querySelector(".took")?.setAttribute("aria-expanded", String(!!this.told));
+      kids.push(this.last);
       if (this.told && rows.length) kids.push(stepsView(steps));
     }
-    fill(this.foot, kids);
+    stay(this.foot, kids);
   }
 
   /** What a cost is made of. */

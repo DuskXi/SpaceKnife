@@ -20,7 +20,7 @@ import { prices } from "./core/prices.js";
 import { factsOf, forget, goesTo, limitOf, list, listed, newTo, SERVICES } from "./core/services.js";
 import { doing, ready, say } from "./core/busy.js";
 import { Composer } from "./ui/composer.js";
-import { fill, h, icon, iconButton, visible } from "./ui/dom.js";
+import { fill, h, icon, iconButton, refill, visible } from "./ui/dom.js";
 import { History } from "./ui/history.js";
 import { Log } from "./ui/log.js";
 import { explain, placeName } from "./ui/problems.js";
@@ -125,15 +125,14 @@ follow(document.body, () => context.scan);
 log.pick(context.scan?.selected ?? "", context.scan?.scan_id);
 
 function head() {
-  const back = iconButton("back", t("回到对话"), () => open("chat"));
   const title = page === "chat" ? chat.title || t("新对话") : page === "history" ? t("全部对话") : t("设置");
-  fill(
-    header,
-    page === "chat" ? iconButton("history", t("全部对话"), () => open("history")) : back,
+  const empty = page === "chat" && !chat.messages.length;
+  refill(header, JSON.stringify([page, title, empty]), () => [
+    page === "chat" ? iconButton("history", t("全部对话"), () => open("history")) : iconButton("back", t("回到对话"), () => open("chat")),
     h("h1", { title }, title),
-    iconButton("plus", t("新对话"), () => (fresh(), open("chat")), { disabled: page === "chat" && !chat.messages.length }),
+    iconButton("plus", t("新对话"), () => (fresh(), open("chat")), { disabled: empty }),
     iconButton("settings", t("设置"), () => open(page === "settings" ? "chat" : "settings"), { "aria-pressed": String(page === "settings") }),
-  );
+  ]);
 }
 
 function open(what) {
