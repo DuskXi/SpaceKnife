@@ -380,6 +380,61 @@ test("DC-68 程序没有答出项目的日期：不能拿产物的日期当「�
   assert.doesNotMatch(said, /有读不到的文件夹/, said); // 没有哪个文件夹读不到
 });
 
+/** 程序说东西太多，只看一个小一点的文件夹就肯算。 */
+const tooMany = async (name, args, go) => {
+  if (name === "survey" && !args.path) throw Object.assign(new Error("too many"), { code: "TOO_MANY" });
+  return go();
+};
+/** 另扫几个文件夹，用完就关：程序最多同时开 8 个扫描，再多就把最早的关掉，后面的测试就没有 `few` 了。 */
+const withScan = async (folders, use) => {
+  const { scan_id } = await tools.call("scan", { paths: folders.map((x) => join(disk, x)) });
+  try {
+    await use((await tools.call("list_scans")).scans.find((s) => s.scan_id === scan_id));
+  } finally {
+    await tools.call("close_scan", { scan_id });
+  }
+};
+/** 提示里可以点的文件夹：按钮上的字，和悬停时的说明。 */
+const offered = (page) => page.eval(`[...document.querySelectorAll(".news .off button")].map((b) => [b.innerText, b.title])`);
+
+test("DC-69 东西太多时：最大的十几样都是文件，也要给得出小一点的文件夹", { skip }, async () => {
+  const f = writer(disk);
+  for (let i = 0; i < 14; i++) f(`films/film${i}.mkv`, 3_000_000, 10);
+  f("films/code/app/Cargo.toml", 10, 201);
+  f("films/code/app/target/CACHEDIR.TAG", 10, 201);
+  f("films/code/app/target/debug/a.rlib", BIG, 201);
+  await withScan(["films"], async (scan) => {
+    const page = await start({ scan, change: tooMany });
+    await page.until(`document.querySelector(".news").innerText.includes("太多")`);
+    await later(800);
+    const said = await page.eval(`document.querySelector(".news").innerText`);
+    assert.ok((await offered(page)).some(([text]) => text.includes("code")), `冒号后面什么都没有：${said}`);
+  });
+});
+
+test("DC-70 东西太多时：两个扫描根同名，按钮要分得清是哪一个", { skip }, async () => {
+  const f = writer(disk);
+  for (const at of ["first", "second"]) f(`${at}/code/app/Cargo.toml`, 10, 201);
+  await withScan([join("first", "code"), join("second", "code")], async (scan) => {
+    const page = await start({ scan, change: tooMany });
+    await page.until(`document.querySelectorAll(".news .off button").length === 2`);
+    const [one, two] = await offered(page);
+    assert.notDeepEqual(one, two);
+  });
+});
+
+test("DC-71 没有查完时，不能说成一定有东西可清理", { skip }, async () => {
+  for (const code of ["TOO_MANY", "FAILED"]) {
+    const page = await start({ change: async (name, _args, go) => {
+      if (name === "survey") throw Object.assign(new Error("why"), { code });
+      return go();
+    } });
+    await page.until(`document.querySelector(".news").innerText.trim() !== ""`);
+    const said = await page.eval(`document.querySelector(".news").innerText`);
+    assert.doesNotMatch(said, /不是没有东西/, said); // 没有查完，有没有都不知道：「不等于没有」才对
+  }
+});
+
 test("DC-38 换到别的扫描以后，「整个扫描：甲」看的还是甲", { skip }, async () => {
   const page = await open({ scan: few });
   // 用户去看另一个扫描的标签，再回来：列表还是之前那个，下拉框里也写着它的名字
