@@ -94,8 +94,9 @@ function neighbours(space: Space, wide: readonly Cell[]): Near[][] {
 }
 
 /** The pieces of cells that lie beside one another, with only the gap between them, and their
- *  outlines. Meeting at a corner is not beside. `join`: false for each a piece of its own. */
-export function piecesOf(space: Space, cells: readonly Cell[], join = true): Pieces {
+ *  outlines. Meeting at a corner is not beside. `group`: the one each cell belongs to; those of others
+ *  beside it are pieces of their own. */
+export function piecesOf(space: Space, cells: readonly Cell[], group?: readonly number[]): Pieces {
   const { polar, w, h } = space;
   const [ox, oy] = [Math.ceil(space.gapX / 2), polar ? space.gapY : Math.ceil(space.gapY / 2)];
   // In a ring the soft edges of two lit neighbours have to overlap, or a thread of what is behind is
@@ -103,7 +104,8 @@ export function piecesOf(space: Space, cells: readonly Cell[], join = true): Pie
   // that neighbours don't always quite meet.
   const over = (c: Cell) => (polar && c[2] - c[0] < polar.unit ? (0.9 / Math.max(1, c[3]) / (2 * Math.PI)) * polar.unit : 0);
   const wide = cells.map((c): Cell => (polar ? [c[0] - over(c), Math.max(0, c[1] - oy), c[2] + over(c), c[3] + oy] : [Math.max(0, c[0] - ox), Math.max(0, c[1] - oy), Math.min(w, c[2] + ox), Math.min(h, c[3] + oy)]));
-  const near = join ? neighbours(space, wide) : cells.map((c, i): Near[] => (polar && c[2] - c[0] >= polar.unit ? [-polar.unit, polar.unit].map((dx) => ({ i, dx })) : []));
+  const beside = neighbours(space, wide);
+  const near = group ? beside.map((l, i) => l.filter((n) => group[n.i] === group[i])) : beside;
 
   const up = Int32Array.from(cells, (_, i) => i);
   const top = (i: number): number => {
