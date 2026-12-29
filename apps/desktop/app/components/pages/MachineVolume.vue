@@ -111,7 +111,7 @@ function scanVolume(mount: string): void {
         </template>
         <span v-if="g && history" class="mc-growth">
           <Sparkline :values="history.values" :title="history.title" />
-          <span class="small muted">{{ t("比 {when} 的快照 {delta}", { when: fmtAgo(seconds(g.since)), delta: fmtDelta(g.delta) }) }}</span>
+          <span class="small muted">{{ t("比 {when}的快照 {delta}", { when: fmtAgo(seconds(g.since)), delta: fmtDelta(g.delta) }) }}</span>
         </span>
       </div>
     </div>
