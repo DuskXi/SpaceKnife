@@ -92,6 +92,11 @@ pub fn has_sandbox() -> bool {
     true
 }
 
+/// Whether no view may be made here that the user didn't ask for; what to tell them then.
+pub fn unasked() -> Option<&'static str> {
+    None
+}
+
 /// Whether the open view's process is in one; None: not looked at here.
 pub fn kept_in(_shown: &Shown) -> Option<bool> {
     None

@@ -9,7 +9,7 @@ import { marksOf, unread, works } from "@/lib/plugins";
 import type { PluginAdvisory, PluginAskEvent, PluginBusy, PluginInfo, PluginScanAsk, PluginStageAsk, PluginViewEvent } from "@/protocol/generated";
 import { activate, call, dropPluginScan, dropTab, openPluginScan, openSettingsTab, viewCall } from "@/state/actions";
 import { hoverForPlugin, noteForHover } from "@/state/pluginHover";
-import { holdOff, noteUser, showForPlugin, turnToPlugin } from "@/state/pluginShow";
+import { holdOff, noteUser, pageGone, showForPlugin, turnToPlugin } from "@/state/pluginShow";
 import { noteForWarm, warmWhenQuiet } from "@/state/pluginWarm";
 import { activeTab, type AppState, focusedViewId, get, newTabId, set, subscribe, type Tab, toast } from "@/state/store";
 
@@ -72,7 +72,8 @@ export interface PluginOffer {
   quotes: boolean;
 }
 /** What goes on with a plugin's view once its page is up. */
-export type Then = (view: string) => Promise<unknown>;
+/** `pointed`: the user pointed to something in the picture, and their hand is there still. */
+export type Then = ((view: string) => Promise<unknown>) & { pointed?: true };
 export interface PluginSwitch {
   from: string;
   to: Known;
@@ -91,7 +92,6 @@ interface Kept {
   at?: Where;
   width?: number;
   height?: number;
-  foot?: boolean;
 }
 const WHERE_KEY = "sk.pluginAt";
 function allKept(): Record<string, Kept> {
@@ -187,7 +187,7 @@ export function openPlugin(p: Known): void {
   if (!canShowPlugins()) return;
   const now = get().plugin;
   if (now?.id === p.id && now.phase !== "ended") return bringBack();
-  turnToPlugin();
+  if (waiting?.plugin !== p.id || !waiting.then.pointed) turnToPlugin();
   if (get().pluginNew === p.id) set({ pluginNew: "" });
   const last = kept(p.id);
   const at = last.at && p.opens.includes(last.at) ? last.at : (p.opens[0] ?? "right");
@@ -196,7 +196,7 @@ export function openPlugin(p: Known): void {
   besideAt = null;
   if (now?.at === "tab" && (at !== "tab" || now.id !== p.id)) dropPluginTab();
   // the shell closes the one that is open when it makes the next
-  set({ plugin: { id: p.id, name: p.name, icon: p.icon, source: p.source.kind, opens: p.opens, at, width, height, view: "", phase: "opening", message: "", hidden: false, advisories: p.advisories, loading: true, waits: !!p.waits, busy: null, foot: !!last.foot } });
+  set({ plugin: { id: p.id, name: p.name, icon: p.icon, source: p.source.kind, opens: p.opens, at, width, height, view: "", phase: "opening", message: "", hidden: false, advisories: p.advisories, loading: true, waits: !!p.waits, busy: null } });
   if (at === "tab") showInTab(p.name);
 }
 
@@ -262,12 +262,9 @@ export function closePlugin(hung = false): void {
 
 export const reopenPlugin = (): void => patch({ view: "", phase: "opening", message: "", save: null, question: null, declined: false, loading: true, busy: null });
 
-/** It says what it is at: from now on, and the next times it is opened, there is a place for that. */
-export function keepFoot(): void {
-  const p = get().plugin;
-  if (!p || p.foot) return;
-  patch({ foot: true });
-  keep(p.id, { foot: true });
+/** A place below the page for what it says it is at; or no more. */
+export function keepFoot(foot = true): void {
+  if (!!get().plugin?.foot !== foot) patch({ foot });
 }
 
 /** The page as it is, though it hasn't said that it is ready. */
@@ -340,6 +337,7 @@ export function onPluginView(ev: PluginViewEvent): void {
     else if ((ev.detail === "next" || ev.detail === "previous") && p.at === "tab" && pluginInSight()) stepTab(ev.detail === "next" ? 1 : -1);
   } else if (ev.news === "ended") {
     if (!p.view && ev.detail === "closed") return; // an earlier view of it, while the next is made
+    pageGone();
     const message = ending(ev.detail);
     if (!message) {
       set({ plugin: null });

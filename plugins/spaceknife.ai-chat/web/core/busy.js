@@ -37,8 +37,7 @@ export function doing(g) {
   if (g.shortens) return { text: t("在压缩前面的内容…"), ...more };
   if (!live) return { text: t("在连模型服务"), stop: true };
   if (m?.loading) return { text: t("Ollama 在把模型载入显存"), ...more };
-  // (the program has a line for it at the foot of the panel, which stays: the page never moves for it, and it says that
-  // the plugin is at nothing when it isn't told)
+  // (the program has a line for it at the foot of the panel, and sees to it that the page doesn't move while someone is in it)
   if (live.phase === "reading" && live.reads > 0) return { text: t("在读 {n} token", { n: `${live.exact ? "" : "≈"}${count(Math.round(live.reads))}` }), ...more };
   return { text: t("在回答"), ...more };
 }

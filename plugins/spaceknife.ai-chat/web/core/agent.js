@@ -170,7 +170,6 @@ async function answering(chat, { signal, changed, mayGo = () => true }) {
       try {
         await patiently(answer, signal, changed, async () => {
           await leave(); // each time: it may have waited for a busy service
-          gone = true;
           if (service.cold && !facts.remote) {
             // (only to say so: loading a large model takes minutes, and nothing comes meanwhile. Asked before the question
             // goes out: once that is there, the model counts as loaded)
@@ -180,7 +179,10 @@ async function answering(chat, { signal, changed, mayGo = () => true }) {
               changed(answer);
             }, () => undefined);
             await Promise.race([told, new Promise((r) => setTimeout(r, 300))]);
+            signal?.throwIfAborted();
+            await leave(); // (the address may be another one by now)
           }
+          gone = true;
           await service.chat({ endpoint: service.endpoint, model: by.model, system, messages, tools, options, facts, context: ask, answer, quirks: learned.quirks, signal, changed: () => ((came ||= performance.now()), live.piece(answer), changed(answer)) });
         });
         pay(chat, answer, { by, place, before });
