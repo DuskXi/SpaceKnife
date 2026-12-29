@@ -60,8 +60,10 @@ export interface PickOptions {
 /** So many at once, the largest; the first FULL of them at full light. */
 export const MOST = 8;
 const FULL = 4;
-/** From so many side by side they are one. */
+/** From so many side by side they are one, where they are most of the folder they are in: three small
+ * ones say nothing about a home. */
 const SEVERAL = 3;
+const MAINLY = 0.5;
 /** So much of what is drawn is lit without its name too, where it is wide enough to be seen (CSS px;
  * a sector: along its outer arc): pointing at it tells. */
 const LARGE = { share: 0.025, block: [110, 60], bar: [60, 0], sector: 45 } as const;
@@ -108,8 +110,9 @@ export function pickKnown(f: VisualFrame, spots: ReadonlyMap<number, KnownSpot>,
   for (const list of together.values()) {
     const [i, k] = list[0]!;
     const up = f.parent[i]!;
-    if (list.length >= SEVERAL) {
-      if (up >= 0 && !spots.has(up)) add(up, `in ${f.key[up]} ${k.project ? "project" : k.id}`, k.kind, o.several(k.name, k.project), k.project ? 0.3 : 1, true);
+    const mainly = up >= 0 && list.reduce((a, [row]) => a + Number(f.size[row]), 0) >= MAINLY * Number(f.size[up]);
+    if (list.length >= SEVERAL && (mainly || k.project)) {
+      if (mainly && !spots.has(up)) add(up, `in ${f.key[up]} ${k.project ? "project" : k.id}`, k.kind, o.several(k.name, k.project), k.project ? 0.3 : 1, true);
     } else if (!k.project) for (const [row, one] of list) add(row, one.place, one.kind, one.name, 1, false);
   }
   let all = 0;

@@ -70,6 +70,10 @@ describe("pickKnown", () => {
     const projects = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [i + 1, spot(i % 2 ? "cargo-project" : "project", "dev")]));
     expect(shown(pick([home, ...inside(4)], projects(4)))).toEqual(["0 projects"]);
     expect(shown(pick([home, ...inside(2)], projects(2)))).toEqual([]);
+    // three small ones in a home: they don't say what it is
+    const small = (n: number): R[] => Array.from({ length: n }, (_, i): R => [10 + i, 0, 50 - i, [0, 40 * i, 500, 40], `.ext${i}`]);
+    expect(shown(pick([home, ...small(3)], Object.fromEntries([1, 2, 3].map((i) => [i, spot("extensions", "dev")]))))).toEqual(["1 extensions", "2 extensions", "3 extensions"]);
+    expect(shown(pick([home, ...small(3)], projects(3)))).toEqual([]);
     const models = Object.fromEntries([1, 2, 3].map((i) => [i, spot("model", "ai")]));
     expect(shown(pick([home, ...inside(3)], models))).toEqual(["0 several model"]);
     expect(shown(pick([home, ...inside(2)], { 1: spot("model", "ai"), 2: spot("model", "ai") }))).toEqual(["1 model", "2 model"]);
