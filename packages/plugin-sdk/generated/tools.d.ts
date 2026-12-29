@@ -55,7 +55,7 @@ export interface Candidate {
   what: string;
   app?: string;
   command?: string;
-  /** Something else than the folder is known for: tell the user */
+  /** What lies in it. If that is something else than the folder is known for, tell the user */
   contents?: LooksLike;
   extension_pack_id?: string;
   from_extension_pack?: string;
@@ -342,6 +342,7 @@ export interface FindArgs {
   syntax?: string | null;
 }
 
+/** What a folder looks like */
 export type FolderKind = "training_project" | "training_checkpoints" | "models" | "dataset" | "data_files" | "photos" | "astronomy" | "pictures" | "videos" | "video_project" | "audio" | "audio_project" | "design_files" | "models_3d" | "source_project" | "source_files" | "version_history" | "build_output" | "python_environment" | "code_packages" | "game" | "game_assets" | "game_images" | "software" | "installers" | "virtual_machine" | "virtual_disks" | "disk_images" | "archives" | "backups" | "databases" | "logs" | "documents" | "ebooks" | "text_files" | "fonts" | "mail" | "map_data" | "medical_images" | "genome_data" | "scientific_data" | "home_folder" | "temporary_files" | "app_data" | "chat_data" | "cache_data" | "system_data" | "mixed" | "unrecognised_files" | "linked_files" | "empty";
 
 export interface FolderType {
@@ -536,6 +537,7 @@ export interface Match {
   modified?: string | null;
 }
 
+/** What a file is, by its name, extension and size */
 export type Material = "model_weights" | "training_checkpoints" | "training_logs" | "data_files" | "scientific_data" | "astronomy_images" | "raw_photos" | "pictures" | "video" | "video_projects" | "audio" | "audio_projects" | "design_files" | "models_3d" | "source_code" | "version_history" | "build_output" | "code_packages" | "programs" | "installers" | "game_assets" | "game_images" | "virtual_disks" | "disk_images" | "archives" | "backups" | "databases" | "logs" | "crash_dumps" | "documents" | "ebooks" | "text_and_settings" | "fonts" | "mail" | "map_data" | "medical_images" | "genome_data" | "temporary_files" | "app_data" | "game_data" | "chat_data" | "cache_data" | "system_data" | "unknown_extension" | "no_extension";
 
 /** How much is in something: files, bytes, and when the newest and the oldest file changed. */
@@ -694,6 +696,7 @@ export interface PartOf {
   size_on_disk: number;
 }
 
+/** What space is used for */
 export type Purpose = "models_and_training" | "data" | "photos_and_pictures" | "astronomy" | "video" | "audio" | "design_and_3d" | "code" | "build_and_packages" | "games" | "virtual_machines" | "software" | "archives_and_installers" | "backups" | "databases" | "documents" | "chat" | "caches" | "logs_and_temporary" | "system" | "other";
 
 export interface PurposeArgs {
@@ -876,6 +879,7 @@ export interface Scans {
   scans: Scan[];
 }
 
+/** What a folder was seen to be by */
 export type SeenBy = "share" | "numbered_checkpoints" | "training_state" | "training_logs" | "model_config" | "dataset_splits" | "dataset_info" | "camera_names" | "dated_folders" | "photo_catalog" | "camera_card" | "astronomy_frames" | "many_small_pictures" | "project_file" | "git" | "game_engine_project" | "game_runtime" | "game_manifest" | "vm_config" | "uninstaller" | "python_environment" | "video_disc" | "home_folders" | "alike_folders" | "several_inside" | "one_folder" | "one_large_file";
 
 /**
