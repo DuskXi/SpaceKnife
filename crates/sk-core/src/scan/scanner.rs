@@ -1143,12 +1143,14 @@ impl Scanner {
             super::winopts::apply_env(&mut o); // skip_final, dot_check, keep_where_updated
             Arc::new(o)
         };
-        let quick = self.opts.budget.min(Duration::from_millis(10));
+        let fixed = super::fixed_budget();
+        let budget = fixed.unwrap_or(self.opts.budget);
+        let quick = fixed.unwrap_or(budget.min(Duration::from_millis(10)));
         let opts: Vec<DiskOptions> = disks
             .gates
             .iter()
             .map(|g| DiskOptions {
-                full: base(g.as_ref(), self.opts.budget),
+                full: base(g.as_ref(), budget),
                 short: base(g.as_ref(), quick),
             })
             .collect();

@@ -159,6 +159,11 @@ identities out of pages, palette results and every frame (keys, names, branch co
 rows), which hides real differences; fixtures without ties would need hundreds of files of
 distinct block counts, and new goldens.
 
+The Rust scan keeps that order only within one slice. A slice ends after 10 ms at first, and the
+folders it had no time for come with a later one: on a busy machine a deep folder's files came after
+those of its later neighbours, and two files of equal size changed places (`scan_tree`, step 17). So
+both replayers set `SPACEKNIFE_SCAN_BUDGET_MS=60000`, and a fixture is listed in one slice.
+
 The replayer and `parity.py check` replay each scenario in the system's temp folder (a folder on
 its volume, as when recorded: the basket's volumes and trash), list the fixture folders they built
 and compare with `listing.json`:

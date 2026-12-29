@@ -1428,6 +1428,9 @@ impl<'a> Run<'a> {
             ("SPACEKNIFE_UPDATE_FEED".to_owned(), self.feed.clone()),
             ("SPACEKNIFE_APP_VERSION".to_owned(), "0.3.4".to_owned()),
             ("SPACEKNIFE_INSTALL_KIND".to_owned(), "portable".to_owned()),
+            // a fixture in one slice: cut by the clock (10 ms), a busy machine gets its rows in
+            // another order, and with them entries of equal size (README.md, "Directory order")
+            ("SPACEKNIFE_SCAN_BUDGET_MS".to_owned(), "60000".to_owned()),
         ];
         if let Some(o) = self.sc["env"].as_object() {
             for (k, v) in o {

@@ -67,6 +67,18 @@ fn fixed_threads() -> Option<usize> {
         .map(|n| n.min(64))
 }
 
+/// `SPACEKNIFE_SCAN_BUDGET_MS` (0–60,000): how long every slice lists, the first ones too (tests
+/// that compare rows). What a slice has no time left for comes with a later one, so on a busy
+/// machine the rows' order, and which of two files of equal size stands first, is up to the clock.
+fn fixed_budget() -> Option<std::time::Duration> {
+    budget_value(&std::env::var("SPACEKNIFE_SCAN_BUDGET_MS").ok()?)
+}
+
+fn budget_value(v: &str) -> Option<std::time::Duration> {
+    let ms = v.trim().parse::<u64>().ok()?;
+    Some(std::time::Duration::from_millis(ms.min(60_000)))
+}
+
 /// Whether a scan's calls follow the walker ([`sk_native::hardscan::wanted_calls`]): on the
 /// shared carriers, unless `SPACEKNIFE_SCAN_THREADS` fixes them.
 pub fn calls_follow_the_walker() -> bool {
@@ -345,6 +357,14 @@ pub fn fold_slice(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fixed_budget_is_read_from_its_variable() {
+        let ms = |v| budget_value(v).map(|d| d.as_millis());
+        assert_eq!([ms("0"), ms(" 250 ")], [Some(0), Some(250)]);
+        assert_eq!(ms("99999999"), Some(60_000)); // a scan can still be stopped
+        assert_eq!([ms(""), ms("-1"), ms("fast")], [None; 3]);
+    }
 
     #[test]
     fn a_volume_tells_the_walker_its_medium() {
