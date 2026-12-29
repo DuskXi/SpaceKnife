@@ -110,6 +110,8 @@ while IFS=$'\t' read -r id version commit file size sha print; do
   [ -f "$package" ] || no "$what: its package is not there"
   [ "$(stat -c %s "$package")" = "$size" ] && [ "$(sha256sum < "$package" | cut -d ' ' -f 1)" = "$sha" ] || no "$what: the package is not the one in the catalog"
   inside=$(unzip -Z1 "$package" 2> /dev/null) || no "$what: its package can't be read"
+  # (programs take no package with a name in it twice: nobody could install that version)
+  [ -z "$(sort -f <<< "$inside" | uniq -di)" ] || no "$what: its package has a name in it twice"
   if grep -qE '^/|(^|/)\.\.(/|$)|\\' <<< "$inside"; then no "$what: its package has names that lead elsewhere"; fi
   mkdir "work/packed/$id"
   unzip -qq -o -d "work/packed/$id" "$package" < /dev/null > /dev/null 2>&1 || no "$what: its package can't be unpacked"

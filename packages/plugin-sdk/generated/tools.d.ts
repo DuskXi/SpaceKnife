@@ -870,10 +870,26 @@ export interface ScanArgs {
   wait_seconds?: number | null;
 }
 
+/**
+ * All that a plugin without `scan.read` learns of a scan it asked for. The user can take that
+ * permission back at any time.
+ */
+export interface ScanBegun {
+  /** What was asked for; the scan can be of other places as well */
+  roots: string[];
+  scan_id: string;
+  state: "queued" | "scanning" | "done" | "cancelled" | "failed";
+  finished_at?: string;
+  note?: string;
+}
+
 export interface ScanIdArgs {
   /** A scan's id, from `scan`, `list_scans` or `open_snapshot`. */
   scan_id: string;
 }
+
+/** What `scan` answers: without `scan.read` only that it began or is over (`"files" in scan` tells). */
+export type ScanOrBegun = Scan | ScanBegun;
 
 export interface Scans {
   scans: Scan[];
@@ -1272,11 +1288,11 @@ export interface Tools {
    */
   open_snapshot: { args: SnapshotArgs; answer: Scan };
   /**
-   * Scan folders or drives (read only: nothing on them changes) and wait for the result. Returns the scan's id and its totals. Large drives take minutes; a scan still running when the wait ends is answered with its progress.
+   * Scan folders or drives (read only: nothing on them changes) and wait for the result. Returns the scan's id and its totals (no totals for a plugin without `scan.read`). Large drives take minutes; a scan still running when the wait ends is answered with its progress.
    *
    * Needs "scan.start".
    */
-  scan: { args: ScanArgs; answer: Scan };
+  scan: { args: ScanArgs; answer: ScanOrBegun };
   /**
    * A scan's state and totals, or its progress while it runs.
    *

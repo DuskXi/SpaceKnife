@@ -25,7 +25,7 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
   - The Delete basket says when deleting an item also deletes it online and on your other devices, or on a server, and mentions OneDrive's **Free up space** for when you only want the space here. It doesn't stop you or ask twice.
   - AI assistants and the JSON export get the same facts.
 - **File classes go deeper, and the colors with them.** Three small squares follow **Classes** in the toolbar: coarse is the classes as before, medium their groups (source code, build output, virtual disks…), fine the languages and formats (Rust, Python, MP4…). Click one or press `Shift+C`: no block moves, only the colors change.
-  - The colors in one class are shades of the same family, 12 at most in a picture. A color once given stays for the rest of the scan.
+  - The colors in one class are shades of the same family, about a dozen in a picture. A color once given stays for the rest of the scan.
   - The legend of **Classes** can be clicked: look at one class alone, with clearly different colors in it and everything else gray.
   - The **Classes** page of the details panel opens to groups and languages. Filters know them too: `:class:code/rust`.
   - Files in a project count as what they are: weights as data, pictures as pictures; build output, downloaded packages and version control as code. Settings › File classes changes that.
@@ -52,6 +52,8 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
 - **Your own insight rules are used.** Rule files in the `insights` folder of the settings folder (what a folder is and whether it can be cleaned up) were documented but never read; they are now, when the app starts.
 - **Tags without a display name no longer show "true"** in Settings › Tags. The names themselves were not affected.
 - **A scan that was stopped while it was paused can be continued.** It stayed at "Scanning" and never moved again; resuming it before stopping was the way around it.
+- **Badges in a comparison no longer cover names and sizes.** In the flame graph, the polar flame graph and on low blocks, **New**, **Deleted** and the others lay on the words. They now go beside them, and where there is no room for the word there is a small mark.
+- **Delete works after a click in a list.** Click one of the largest files, a place under **By purpose** or a change in a comparison, press Delete, and it goes into the delete basket. Nothing happened before, because the row kept the key to itself.
 - **"1 item", not "1 items"**, everywhere in the English interface and the command line ([#1](https://github.com/DuskXi/SpaceKnife/issues/1)).
 
 ---
@@ -81,7 +83,7 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
   - 删除篮会说明哪些项删了以后云端和其他设备上也会删掉、哪些删的是服务器上的文件；只想腾出本机空间时，提示可以用 OneDrive 的「释放空间」。不拦，也不多问一次。
   - AI 助手和 JSON 导出也带上这些信息。
 - **类别可以分得更细，颜色跟着分。** 工具栏的「类别」后面多了三个小方块：粗是原来的大类，中分到组（源代码、编译产物、虚拟磁盘……），细到语言和格式（Rust、Python、MP4……）。点一下或按 `Shift+C` 就换，方块不动，只换颜色。
-  - 同一大类的几种颜色是一个色系，一幅图最多 12 种。一次扫描里给过的颜色一直不变。
+  - 同一大类的几种颜色是一个色系，一幅图大约十来种。一次扫描里给过的颜色一直不变。
   - 「类别」的图例现在能点：点一个大类就只看它，里面的按不同颜色分开，别的变灰。
   - 详情面板的「类别」页能展开到组和语言。过滤也认：`:class:代码/Rust`。
   - 项目里的文件按文件本身算：权重归数据，图片归图片；编译出来的、下载的依赖包和版本库归代码。设置「文件类别」里可以换。
@@ -108,4 +110,6 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
 - **自己写的洞察规则起作用了。** 设置文件夹里 `insights` 下的规则文件（说明某个文件夹是什么、能不能清理），文档里写了，程序却一直没有读；现在启动时会读。
 - **没有起显示名的标签不再显示成「true」**（设置 › 标签）。标签本身没有受影响。
 - **暂停着停下的扫描可以继续了。** 以前会一直停在「正在扫描」不动，要先恢复再停止才没事。
+- **对比里的小标签不再压住名字和大小。** 火焰图、火焰-极坐标图和比较矮的块里，「新增」「已删除」这些标签以前盖在字上，现在放在旁边；放不下字时换成小记号。
+- **在列表里点一行，再按 Delete 就管用了。** 最大的文件、「按用途」里的一处、对比里的一条变化，点中再按 Delete，就放进删除篮。以前没有反应，因为这个键被那一行自己留下了。
 - **英文界面和命令行里不再出现「1 items」**，数目是 1 时用单数（[#1](https://github.com/DuskXi/SpaceKnife/issues/1)）。

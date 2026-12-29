@@ -154,6 +154,7 @@ function drawTop() {
 
 function drawTabs() {
   const tabs = [["projects", "项目", result?.projects.length], ["unsure", "拿不准", result?.unsure.length], ["caches", "共用缓存", result?.caches.length]];
+  const orMore = (id) => (result?.cut?.[id] ? "+" : "");
   const go = (to) => {
     tab = to;
     shown = ROWS;
@@ -166,7 +167,7 @@ function drawTabs() {
     const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
     if (step) go(tabs[(tabs.findIndex((x) => x[0] === tab) + step + tabs.length) % tabs.length][0]);
   };
-  refill(ui.tabs, tabs.map(([id, name, n]) => h("button", { type: "button", role: "tab", "data-key": `tab/${id}`, "aria-controls": "list", "aria-selected": String(id === tab), tabindex: id === tab ? "0" : "-1", onclick: () => go(id), onkeydown: keys }, t(name), h("span", { class: "count" }, String(n ?? 0)))));
+  refill(ui.tabs, tabs.map(([id, name, n]) => h("button", { type: "button", role: "tab", "data-key": `tab/${id}`, "aria-controls": "list", "aria-selected": String(id === tab), tabindex: id === tab ? "0" : "-1", onclick: () => go(id), onkeydown: keys }, t(name), h("span", { class: "count" }, `${n ?? 0}${orMore(id)}`))));
   ui.tabs.hidden = !result;
 }
 
@@ -210,7 +211,7 @@ function chips() {
 
 const TABS = {
   projects: {
-    none: () => "没有找到，或者都被筛掉了。",
+    none: () => (result.projects.length ? "都被筛掉了。" : "没有找到。"),
     row: (c) => again(c.project, () => projectRow(c, page)),
     intro(all) {
       const old = all.filter((c) => isIdle(c.project, HALF_A_YEAR)).flatMap((c) => c.items.map((i) => i.path)).filter((p) => !basket.has(p));
@@ -238,7 +239,7 @@ function drawList(anew = true) {
   if (anew) made.clear();
   if (!result) {
     [part, rows] = [[], []];
-    fill(ui.list, working && h("ul", { class: "rows" }, bones));
+    fill(ui.list, working ? h("ul", { class: "rows" }, bones) : h("p", { class: "intro quiet" }, t("没有查完，这里没有结果。")));
     return drawSelection();
   }
   const { none, row, intro, head } = TABS[tab];
@@ -249,7 +250,10 @@ function drawList(anew = true) {
   rows = tab === "projects" ? list : [];
   const more = all.length - part.length;
   refill(parts.head, all.length > 0 && head?.());
-  refill(parts.intro, all.length ? intro(all) : [h("p", { class: "intro quiet" }, t(none())), tab === "projects" && h("div", { class: "off" }, chips())]);
+  const isCut = result.cut?.[tab];
+  refill(parts.intro,
+    (isCut || (tab === "projects" && result.cut?.dates)) && [h("p", { class: "warn" }, t(isCut ? "没有查全：东西太多，只有最大的一部分。没有列出来的，不等于没有。" : "东西太多，有的项目日期没有查全，不会当成很久没动。")), narrower],
+    all.length ? intro(all) : [h("p", { class: "intro quiet" }, t(isCut && !result[tab].length ? "没有查到，但是没有查全，不能说没有。" : none())), tab === "projects" && h("div", { class: "off" }, chips())]);
   arrange(parts.rows, list);
   fill(parts.after,
     more > 0 && h("button", { type: "button", class: "ghost more", onclick: () => ((shown += ROWS), drawList()) }, t("再显示一些（还有 {n} 个）", { n: more })),
@@ -349,9 +353,10 @@ async function start(where = null, which = null) {
     await new Promise((ok) => setTimeout(ok)); // (to draw it is work enough for one go, with thousands of projects)
     signal.throwIfAborted();
     [result, about] = [out, aboutProjects({ tools: sk.tools, scan, out, ended })];
+    if (out.cut) narrower = smallerFolders();
   } catch (e) {
     if (working !== mine) return; // started again meanwhile
-    if (signal.aborted) say(t("停下来了。"));
+    if (signal.aborted) say(t("停下来了，没有结果。没有查完，不等于没有东西可清理。"), tryAgain(t("重新查")));
     else sayFailed(e);
   } finally {
     if (working === mine) {
@@ -373,17 +378,39 @@ async function readDrive(of, signal) {
   charts.selection();
 }
 
+/** Looks at the same again. */
+const tryAgain = (text) => h("button", { type: "button", class: "ghost", onclick: () => start(under, scan?.scan_id) }, text);
+
+/** Why there is nothing to see: never as if there were nothing to clean. */
 function sayFailed(e) {
   // (more than the program works out at once: that is so the next time, too)
-  if (/^too many items/.test(e.message)) return say(t("这次扫描里的东西太多，程序一次算不完。请单独扫描一个小一点的文件夹，比如只放代码的那个，再在这里找。"));
-  say(t(e.code === "PERMISSION_DENIED" ? "没有看扫描的权限：在设置的「插件」页里打开它。" : "没有查完：{why}", { why: e.message }), h("button", { type: "button", class: "ghost", onclick: () => start(under, scan?.scan_id) }, t("再试一次")));
+  if (e.code === "TOO_MANY") return say(t("东西太多，程序一次算不完，所以没有结果，不等于没有东西可清理。"), smallerFolders());
+  if (e.code === "PERMISSION_DENIED") return say(t("没有看扫描的权限：在设置的「插件」页里打开它。"), tryAgain(t("再试一次")));
+  say(t("没有查完，所以没有结果，不等于没有东西可清理：{why}", { why: e.message }), tryAgain(t("再试一次")));
+}
+
+let narrower = null; // the way on where a result has not all there is
+/** The largest folders in the one that is looked at, each a button that looks through that one only. */
+function smallerFolders() {
+  const box = h("div", { class: "off" });
+  const { scan_id, roots } = scan;
+  const at = under ?? (roots.length === 1 ? roots[0] : null);
+  const show = (folders) => box.append(
+    h("span", null, t(folders.length ? "只看一个小一点的文件夹：" : "这里面没有小一点的文件夹可选。请单独扫描放代码的文件夹。")),
+    ...folders.map(([path, name, bytes]) => h("button", { type: "button", class: "ghost", title: visible(path), onclick: () => start(path, scan_id) }, `${visible(name)}${bytes ? `　${size(bytes)}` : ""}`)));
+  if (!at) show(roots.map((path) => [path, path])); // (two of them may have one name)
+  // (the largest may all be files: films, disks of virtual machines)
+  else sk.tools.call("list_children", { scan_id, path: at, sort: "size", limit: 500 }, { signal: life.signal }).then(
+    ({ items }) => show(items.filter((i) => i.kind === "dir").slice(0, 6).map((i) => [i.path, i.name, i.size_on_disk])),
+    () => show([]),
+  );
+  return box;
 }
 
 /** What to know about the result, below it. */
 const notes = () =>
   [
     scan.unreadable_folders > 0 && t("扫描时有 {n} 个文件夹读不到，里面有什么、什么时候改的都不知道。", { n: scan.unreadable_folders }),
-    result.cut && t("符合的太多，只看了最大的一部分。选一个小一点的文件夹再查，会更全。"),
     scan.state !== "done" && t("这次扫描没有扫完，没扫到的地方不在这里。"),
     page.snapshot() && t("这是一个快照：写的是那时候的情况，现在可能不一样了，所以不按多久没动来挑。"),
     t("小于 {size} 的没有列出。只看了名字、位置、大小和时间，没有读文件内容。", { size: size(SMALLEST) }),
@@ -423,9 +450,10 @@ async function stage(items) {
 }
 
 async function save() {
-  const text = tab === "caches" ? cachesAsCsv(result.caches) : listAsCsv(tab === "projects" ? chosen() : [], tab === "unsure" ? result.unsure : []);
+  const isCut = result.cut?.[tab];
+  const text = tab === "caches" ? cachesAsCsv(result.caches, isCut) : listAsCsv(tab === "projects" ? chosen() : [], tab === "unsure" ? result.unsure : [], isCut);
   try {
-    if (await sk.files.save({ name: `${t("开发者清理")}.csv`, text })) sayOfSaving(t("存好了。"));
+    if (await sk.files.save({ name: `${t("开发者清理")}.csv`, text })) sayOfSaving(t(isCut ? "存好了。没有查全，文件最后一行也写着。" : "存好了。"));
   } catch (e) {
     sayOfSaving(e.code === "PERMISSION_DENIED" ? t("没有存文件的权限：在设置的「插件」页里打开它。") : t("没有存好：{why}", { why: e.message }));
   }

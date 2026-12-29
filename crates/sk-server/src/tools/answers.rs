@@ -160,6 +160,15 @@ pub enum QuoteItem {
     Class(QuotedClass),
 }
 
+/// What `scan` answers: without `scan.read` only that it began or is over (`"files" in scan` tells).
+#[derive(Deserialize, JsonSchema)]
+#[serde(untagged)]
+#[allow(dead_code)]
+pub enum ScanOrBegun {
+    Scan(Scan),
+    Begun(ScanBegun),
+}
+
 answer! {
     /// A drive or mounted volume.
     Drive {
@@ -215,6 +224,17 @@ answer! {
         /// The snapshot that was kept of it, for `open_snapshot`
         snapshot: String,
         /// What else there is to know, for `scan`
+        note: String,
+    }
+    /// All that a plugin without `scan.read` learns of a scan it asked for. The user can take that
+    /// permission back at any time.
+    ScanBegun {
+        scan_id: String,
+        state: ScanStateName,
+        /// What was asked for; the scan can be of other places as well
+        roots: Vec<String>,
+    } + {
+        finished_at: String,
         note: String,
     }
     Scans { scans: Vec<Scan>, }
@@ -769,7 +789,7 @@ const fn typed<A: JsonSchema, R: JsonSchema + DeserializeOwned>(tool: &'static s
 /// Every tool; a test holds it against the list.
 const TYPED: &[Typed] = &[
     typed::<super::NoArgs, Drives>("list_drives"),
-    typed::<super::ScanArgs, Scan>("scan"),
+    typed::<super::ScanArgs, ScanOrBegun>("scan"),
     typed::<super::ScanIdArgs, Scan>("scan_status"),
     typed::<super::NoArgs, Scans>("list_scans"),
     typed::<super::DescribeArgs, Described>("describe"),

@@ -2,13 +2,22 @@
 
 import { themes } from "@design/tokens";
 
-import { badgeText } from "@/lib/diff";
+import { badgeText, type ChangeBadge } from "@/lib/diff";
 import { accentHex, onAccentHex, palette } from "@/lib/theme";
+import { BADGE_H, MINI } from "@/visual/changeBadge";
 import type { AlsoText } from "@/visual/known";
 import { drawLabelIcon } from "@/visual/places";
 import { HIT_ROOT, type Shade } from "@/visual/types";
 
 import type { TagItem, TextItem } from "./paint";
+
+/** The small marks, from their middle, CSS px. */
+const MINI_LINES: Record<ChangeBadge, readonly (readonly (readonly [number, number])[])[]> = {
+  new: [[[-3, 0], [3, 0]], [[0, -3], [0, 3]]],
+  deleted: [[[-2.5, -2.5], [2.5, 2.5]], [[2.5, -2.5], [-2.5, 2.5]]],
+  away: [[[-2.6, 2.6], [2.6, -2.6]], [[-1, -2.6], [2.6, -2.6], [2.6, 1]]],
+  here: [[[2.6, -2.6], [-2.6, 2.6]], [[1, 2.6], [-2.6, 2.6], [-2.6, -1]]],
+};
 
 export interface PreparedText extends TextItem {
   shown: string;
@@ -147,11 +156,11 @@ function drawBadge(ctx: CanvasRenderingContext2D, tag: TagItem, s: number): void
   const C = palette().color;
   const text = badgeText(tag.badge!);
   ctx.font = `600 ${10 * s}px "Geist", "Noto Sans SC", system-ui, sans-serif`;
-  const w = ctx.measureText(text).width + 10 * s;
-  const h = 15 * s;
+  const w = tag.mini ? MINI * s : ctx.measureText(text).width + 10 * s;
+  const h = (tag.mini ? MINI : BADGE_H) * s;
   const x = tag.right ? tag.x - w : tag.x;
   ctx.beginPath();
-  ctx.roundRect(x, tag.y, w, h, 4 * s);
+  ctx.roundRect(x, tag.y, w, h, (tag.mini ? 3 : 4) * s);
   if (tag.badge === "new") {
     ctx.fillStyle = accentHex();
     ctx.fill();
@@ -167,6 +176,15 @@ function drawBadge(ctx: CanvasRenderingContext2D, tag: TagItem, s: number): void
     ctx.strokeStyle = C.text.secondary;
     ctx.stroke();
     ctx.fillStyle = C.text.primary;
+  }
+  if (tag.mini) {
+    // + new, × gone, ↗ moved away, ↙ moved here
+    ctx.strokeStyle = ctx.fillStyle;
+    ctx.lineWidth = 1.4 * s;
+    ctx.beginPath();
+    for (const line of MINI_LINES[tag.badge!]) line.forEach(([a, b], k) => ctx[k ? "lineTo" : "moveTo"](x + w / 2 + a * s, tag.y + h / 2 + b * s));
+    ctx.stroke();
+    return;
   }
   ctx.textBaseline = "middle";
   ctx.fillText(text, x + 5 * s, tag.y + h / 2 + 0.5 * s);

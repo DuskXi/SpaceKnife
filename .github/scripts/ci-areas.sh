@@ -42,6 +42,11 @@ while IFS= read -r path; do
       desktop=true
       electron=true
       ;;
+    # the interface's packages: the tests of the plugins' pages take happy-dom from them
+    apps/desktop/package.json | apps/desktop/pnpm-lock.yaml)
+      desktop=true
+      plugins=true
+      ;;
     apps/desktop/*)
       desktop=true
       ;;

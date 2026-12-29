@@ -8,7 +8,7 @@ Each view keeps its own **zoom root** (the folder that fills the view), its own 
 :::note[When keys work]
 - Keys act on the **focused view**: in split view, the pane you clicked last.
 - Single-key shortcuts (<kbd>V</kbd>, <kbd>C</kbd>, <kbd>F</kbd>, <kbd>U</kbd>, <kbd>R</kbd>, <kbd>H</kbd>, <kbd>1</kbd>–<kbd>4</kbd>, <kbd>0</kbd>, <kbd>/</kbd>, <kbd>Backspace</kbd>…) don't fire while you type in a text field such as the filter box, the path field or the command palette.
-- A focused button or menu item keeps <kbd>Enter</kbd>, <kbd>Delete</kbd>, <kbd>Esc</kbd> and <kbd>Shift</kbd>+<kbd>F10</kbd> for itself; a focused drop-down list keeps <kbd>C</kbd> and <kbd>V</kbd>. Click the picture to get them back.
+- A focused button or menu item keeps <kbd>Enter</kbd>, <kbd>Esc</kbd> and <kbd>Shift</kbd>+<kbd>F10</kbd> for itself; a focused drop-down list keeps <kbd>C</kbd> and <kbd>V</kbd>. Click the picture to get them back.
 - On macOS you can press <kbd>⌘</kbd> wherever this page says <kbd>Ctrl</kbd> (<kbd>Ctrl</kbd> works too). <kbd>Alt</kbd> is <kbd>Option</kbd>.
 :::
 

@@ -833,8 +833,9 @@ fn tools(mode: Mode) -> Vec<ToolSpec> {
             "scan",
             "Scan",
             "Scan folders or drives (read only: nothing on them changes) and wait for the result. \
-             Returns the scan's id and its totals. Large drives take minutes; a scan still running \
-             when the wait ends is answered with its progress.",
+             Returns the scan's id and its totals (no totals for a plugin without `scan.read`). \
+             Large drives take minutes; a scan still running when the wait ends is answered with \
+             its progress.",
             false,
         ),
         tool::<ScanIdArgs>(

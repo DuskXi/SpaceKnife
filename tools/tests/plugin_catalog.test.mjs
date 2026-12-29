@@ -118,6 +118,7 @@ test("a change of plugins alone runs their checks, and none of the program's", {
   assert.equal(areas("tests/plugins/isolation/run.mjs"), "");
   assert.equal(areas("plugins/spaceknife.a/web/a.js", "crates/sk-store/src/lib.rs"), "rust plugins");
   assert.equal(areas("plugins/spaceknife.a/web/a.js", "apps/desktop/app/app.vue"), "desktop plugins");
+  assert.equal(areas("apps/desktop/pnpm-lock.yaml"), "desktop plugins"); // happy-dom, for the pages' tests
   assert.equal(areas("crates/sk-core/src/plugins/manifest.rs"), "rust plugins");
   assert.equal(areas("tools/plugins/catalog.mjs"), "rust desktop electron plugins");
   assert.equal(areas("docs/plugins.md"), "");

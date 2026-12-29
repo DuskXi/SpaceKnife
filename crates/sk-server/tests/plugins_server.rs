@@ -445,6 +445,25 @@ fn check_and_pack_on_the_command_line() {
     assert!(!file.exists());
     let (code, _, err) = cli(home, &["plugin", "pack", at, "--allow", "D:/Users/mary"]);
     assert_eq!((code, file.exists()), (0, true), "{err}");
+    std::fs::remove_file(dir.join("notes.txt")).unwrap();
+
+    // written for the next version: fine while both are being written, but nothing to publish yet
+    let version = env!("CARGO_PKG_VERSION").split('-').next().unwrap();
+    let (minor, patch) = version.rsplit_once('.').unwrap();
+    let patch: u64 = patch.parse().unwrap();
+    for (later, next) in [(1, 0), (2, 1)] {
+        let host = format!("api = 1\nhost = \">={minor}.{}\"", patch + later);
+        std::fs::write(dir.join("plugin.toml"), MANIFEST.replace("api = 1", &host)).unwrap();
+        for (args, is) in [
+            (vec!["plugin", "check", at], 1),
+            (vec!["plugin", "check", "--next", at], next),
+            (vec!["plugin", "pack", at], 1),
+        ] {
+            let (code, out, err) = cli(home, &args);
+            assert_eq!(code, is, "{later} {args:?} {out}{err}");
+            assert_eq!(err.contains("Needs SpaceKnife >="), is == 1, "{err}");
+        }
+    }
     // checking is all it did
     assert!(!home.join("config").join("plugins.json").exists());
     assert!(!home.join("data").join("plugins").exists());

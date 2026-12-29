@@ -34,6 +34,12 @@ enum What {
     Class(u32),
 }
 
+/// Whether there is such a class, group or kind.
+fn is_class(scan: &ScanHandle, nodes: &Nodes, id: &str) -> bool {
+    let tree = scan.ctx.basis.classes(nodes).kinds.tree.clone();
+    scan.ctx.basis.class_ids().iter().any(|c| **c == *id) || tree.details_of(id).contains(&true)
+}
+
 /// How many files of a class, a group or a kind there are below `node`, and how large.
 fn class_in(scan: &ScanHandle, nodes: &Nodes, node: u32, id: &str) -> Option<(i64, i64)> {
     let walk = summarize_node(&scan.ctx.basis, nodes, node, 0);
@@ -123,6 +129,12 @@ pub async fn quote(
             && let Some(at) = scan.saved.as_ref().and_then(|s| s.finished_at)
         {
             out["snapshot_of"] = json!(at);
+        }
+        if p.from == PluginQuoteFrom::Class && !is_class(&scan, &nodes, &p.which) {
+            return Err(RpcError::invalid_params(tr!(
+                "没有「{id}」这个类别",
+                id = p.which
+            )));
         }
         let real = |n: u32| n > 0 && (n as usize) < nodes.len();
         // (all that is in several roots together has no path)

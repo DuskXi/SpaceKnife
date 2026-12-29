@@ -152,6 +152,10 @@ describe("pieces, pixel by pixel", () => {
     expect(piecesOf(space(2), [[10, 10, 40, 40], [10, 60, 40, 80]]).count).toBe(2); // a header between
     expect(piecesOf(space(2), [[10, 10, 40, 40], [42, 42, 60, 60]]).count).toBe(2);
     expect(piecesOf(space(2), [[10, 10, 40, 40], [45, 10, 60, 40]]).count).toBe(2); // two folders' edges between
+    // what belongs to others stays apart, with a line of its own between
+    const three: [number, number, number, number][] = [[10, 40, 40, 60], [42, 40, 60, 60], [62, 40, 80, 60]];
+    expect([...piecesOf(space(2), three, [0, 0, 1]).of]).toEqual([0, 0, 1]);
+    expect(piecesOf(space(2), three, [0, 0, 1]).edges.filter((e) => e.side % 2).map((e) => [e.cell, e.side])).toEqual([[0, 3], [1, 1], [2, 1], [2, 3]]);
   });
 
   it("go round the ring, over the start of the turn too", () => {

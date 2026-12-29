@@ -168,7 +168,7 @@ describe("paintFrame", () => {
     expect(p.labels.map((l) => l.lines[0]!.text)).toEqual(["named", "radial"]);
   });
 
-  it("puts tag markers and compare badges on their anchors", () => {
+  it("puts tag markers on their anchors, and compare badges in the sector beside the words", () => {
     const big = polarScene({ width: 800, height: 800, detail: 3 }).frame;
     const p = paintFrame(big, S);
     const a = big.rowOf(2);
@@ -176,8 +176,9 @@ describe("paintFrame", () => {
     expect(p.tags).toEqual([{ x: at.x - 7, y: at.y - 7, tag: 1, alpha: 1, row: 0 }]);
     const tree: SceneNode = { ...SCENE_TREE, children: [{ key: 2, node: 2, kind: Kind.FILE, size: 600n, name: "new", delta: 600n, dstat: DStat.NEW }] };
     const c = polarScene({ tree, width: 800, height: 800, detail: 3 }).frame;
-    const badge = polarGeometry.anchor(c, 0, "badge")!;
-    expect(paintFrame(c, S).tags).toEqual([{ x: badge.x - 15, y: badge.y - 7.5, tag: 0, alpha: 1, badge: "new", row: 0 }]);
+    const [badge, ...more] = paintFrame(c, S).tags;
+    expect([badge!.badge, badge!.row, badge!.mini, more.length]).toEqual(["new", 0, undefined, 0]);
+    for (const [x, y] of [[0, 0], [30, 0], [0, 15], [30, 15]]) expect(polarGeometry.hitTest(c, badge!.x + x!, badge!.y + y!)).toBe(0);
   });
 
   it("reuses a buffer that is big enough and grows past it", () => {

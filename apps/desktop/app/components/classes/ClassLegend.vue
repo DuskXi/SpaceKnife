@@ -10,6 +10,7 @@ import { computed } from "vue";
 import ClassSlider from "@/components/classes/ClassSlider.vue";
 import Icon from "@/components/ui/Icon.vue";
 import Kbd from "@/components/ui/Kbd.vue";
+import { useClassTotals } from "@/composables/useClassTotals";
 import { colorOf } from "@/lib/classes";
 import { legendOf } from "@/lib/classLegend";
 import { colorLegend, MIXED } from "@/lib/colorLegend";
@@ -37,13 +38,20 @@ const shades = useApp((s) => {
 const legend = computed(() => (void theme.value, colorLegend("class", vocab.value, null)));
 const classes = computed(() => (void theme.value, (vocab.value?.classes ?? []).map((c) => ({ id: c.id, name: c.name, color: colorOf(c) }))));
 const collapsed = computed(() => (void theme.value, palette().treemap.collapsed));
-const rows = computed(() =>
-  (shades.value ? legendOf(shades.value) : []).map((c) => {
+/** How much of each class there is, counted file by file as on the 「类别」 page: the blocks of the
+ * picture are coloured by what most of them is, and their sum would be another number. */
+const totals = useClassTotals(() => (shades.value ? props.viewId : ""));
+const rows = computed(() => {
+  const sum = totals.value;
+  const list = (shades.value ? legendOf(shades.value) : []).map((c) => {
     const own = c.items.filter((x) => x.own);
     const rest = c.items.filter((x) => !x.own);
-    return { ...c, own, rest: rest.slice(0, REST), more: Math.max(0, rest.length - REST) };
-  }),
-);
+    return { ...c, total: sum?.get(c.id) ?? null, own, rest: rest.slice(0, REST), more: Math.max(0, rest.length - REST) };
+  });
+  return sum ? list.sort((a, b) => Number(b.id === only.value) - Number(a.id === only.value) || (b.total ?? 0) - (a.total ?? 0)) : list;
+});
+/** The filled swatches below: what the title says can be counted there. */
+const count = computed(() => rows.value.reduce((n, c) => n + c.own.length + (c.mixed ? 1 : 0), 0));
 const onlyName = computed(() => classes.value.find((c) => c.id === only.value)?.name ?? "");
 const say = (id: string, name: string) => (only.value === id ? t("看回所有类别") : t("只看「{name}」：它里面的按不同颜色分开，别的变灰", { name }));
 </script>
@@ -52,7 +60,7 @@ const say = (id: string, name: string) => (only.value === id ? t("看回所有�
   <div class="lt-head">
     <div class="lt-title">{{ legend.title }}</div>
     <button v-if="only" class="lt-only" @click="lookOnlyAt(viewId, null)">{{ t("只看「{name}」", { name: onlyName }) }}<Icon name="close" :size="11" /></button>
-    <span v-else-if="shades" class="lt-count">{{ t("这幅图用了 {n} 种颜色", { n: shades.used }) }}</span>
+    <span v-else-if="shades" class="lt-count">{{ t("这幅图用了 {n} 种颜色", { n: count }) }}</span>
   </div>
   <ClassSlider v-if="leveled" />
   <div v-else class="lt-lead muted">{{ legend.lead }}</div>
@@ -67,7 +75,7 @@ const say = (id: string, name: string) => (only.value === id ? t("看回所有�
     <div v-for="c in rows" :key="c.id" v-point="{ view: viewId, cls: c.id, color: c.color }" :class="['lt-group', { off: only && only !== c.id }]" :data-class="c.id" data-level="1">
       <button class="lt-top" :aria-pressed="only === c.id" :title="say(c.id, c.name)" @click="lookOnlyAt(viewId, c.id)">
         <span class="lt-name">{{ c.name }}</span>
-        <span class="mono">{{ fmtSize(c.bytes) }}</span>
+        <span class="mono">{{ c.total === null ? "" : fmtSize(c.total) }}</span>
       </button>
       <div class="lt-kids">
         <template v-if="only && only !== c.id"><span class="lt-kid"><span class="swatch" :style="{ background: c.items[0]?.color ?? c.mixed ?? c.color }" />{{ t("灰的") }}</span></template>
@@ -81,7 +89,7 @@ const say = (id: string, name: string) => (only.value === id ? t("看回所有�
     </div>
   </div>
   <div class="lt-note muted">
-    {{ shades ? t("占得多的先有自己的颜色，最多 12 种；空心的没有，和别的合用。折叠的文件夹里八成以上是同一种或同一大类时，带一点那种颜色。") : legend.notes[0] }}
+    {{ shades ? t("占得多的先有自己的颜色；空心的没有，和别的合用。折叠的文件夹里八成以上是同一种或同一大类时，带一点那种颜色。") : legend.notes[0] }}
     {{ leveled ? t("点一个大类只看它。") : "" }}
   </div>
   <div class="lt-hint">

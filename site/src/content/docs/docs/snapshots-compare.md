@@ -52,7 +52,7 @@ The map now shows a **change tree**: only items whose size changed, and their fo
 
 - **Area is the amount of change**, measured in allocated size. A 40 GB folder that grew by 2 MB is a tiny block; a 300 MB folder that is new is a big one.
 - **Colour is the direction and the amount.** Growth has four shades, decrease three. The legend in the side panel shows the steps: 1, 3 and 8 GB by default, scaled down when the largest change is smaller, so a comparison of a few megabytes still shows depth.
-- **New** and **Deleted** badges mark items that exist on one side only, on blocks large enough to hold the badge.
+- **New** and **Deleted** badges mark items that exist on one side only, on blocks large enough. They never cover the name or the size: where there is no room for the word there is a small mark instead, **+** new, **×** deleted, **↗** moved out, **↙** moved in.
 - **Purple with fine stripes is what only moved.** It is on the map twice: **Moved out** where it was, **Moved in** where it is now. See [Moved and renamed items](#moved-and-renamed-items).
 - Navigation is the usual one: double-click or <kbd>Enter</kbd> to zoom in, <kbd>Backspace</kbd> to go back. All visualizations can show a comparison (<kbd>V</kbd> / <kbd>Shift</kbd>+<kbd>V</kbd>). Split view isn't available while comparing.
 

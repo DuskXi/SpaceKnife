@@ -49,6 +49,7 @@ The four formats are made by the backend, so they are the same in every front en
 ### Adding items
 
 - <kbd>Delete</kbd> on the selected block (on a Mac keyboard: <kbd>fn</kbd>+<kbd>Delete</kbd>).
+- Click a row in a list (the largest files, **By purpose**, the changes in a comparison), then press <kbd>Delete</kbd>. It also works on a row you reached with <kbd>Tab</kbd>.
 - **Add to delete basket** in the context menu or in the details panel.
 - <kbd>Delete</kbd> on a row of the filter's results list: filter, then walk the list with <kbd>↓</kbd> and add what you want.
 - **Add to delete basket** in the [command palette](../command-palette/).

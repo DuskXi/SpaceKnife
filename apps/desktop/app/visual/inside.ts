@@ -36,8 +36,13 @@ export interface Unsaid {
 /** The blocks, as cells. */
 export interface Parts {
   rows: Hit[];
+  /** in the flame graphs, where a folder's contents are drawn beyond it: those of a block of which
+   *  all is meant (`part` null). One line goes around it and them */
+  beyond: Hit[];
+  /** of `rows` and then `beyond`, and which of `rows` each belongs to */
   cells: Cell[];
-  /** the part of each that is it; null: not known */
+  of: number[];
+  /** the part of each cell that is it; null: not known */
   part: (Cell | null)[];
   labels: string[];
   /** what lies in them (the treemap's nested blocks), and in which */
@@ -119,21 +124,24 @@ export function partsOf<F extends VisualFrame>(g: VisualGeometry<F>, f: F, items
   const all = rows.map((r) => picked.get(r)!);
   const out: Parts = {
     rows,
+    beyond: [],
+    of: rows.map((_, i) => i),
     cells: rows.map((r) => g.cell(f, r)!),
     part: rows.map((r, i) => (all[i]!.part === null ? null : g.cell(f, r, all[i]!.part!, STRIP * dpr))), // (without one the dashes alone say it)
     labels: all.map((x) => x.label),
     nested: [],
     within: [],
   };
-  if (f.layout === "drawlist.v1") {
-    const of = new Map<Hit, number>(rows.map((r, i) => [r, i]));
-    for (let i = 0; i < f.count; i++) {
-      const at = of.get(f.parent[i]!);
-      if (at === undefined || skip.has(i) || of.has(i) || !g.cell(f, i)) continue;
-      of.set(i, at);
-      out.nested.push(i);
-      out.within.push(at);
-    }
+  const nested = f.layout === "drawlist.v1";
+  const of = new Map<Hit, number>(rows.map((r, i) => [r, i]));
+  for (let i = 0; i < f.count; i++) {
+    const at = of.get(f.parent[i]!);
+    if (at === undefined || skip.has(i) || of.has(i) || (!nested && all[at]!.part !== null)) continue;
+    const cell = g.cell(f, i);
+    if (!cell) continue;
+    of.set(i, at);
+    if (nested) (out.nested.push(i), out.within.push(at));
+    else (out.beyond.push(i), out.cells.push(cell), out.part.push(null), out.of.push(at));
   }
   return out;
 }

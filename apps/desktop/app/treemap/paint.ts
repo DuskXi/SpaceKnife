@@ -11,6 +11,7 @@ import type { PlaceTone } from "@/lib/places";
 import { hexOfRgb, tintOf } from "@/lib/classShades";
 import { palette } from "@/lib/theme";
 import { branchFill } from "@/visual/colors";
+import { BADGE_H, badgeInBlock, MINI } from "@/visual/changeBadge";
 import { type AlsoText, alsoText, DEPTH, type GlowBox, glowOf, type KnownRow, LINE, LINE_ALPHA, REACH, SHED, shedRoom, strength } from "@/visual/known";
 import { foldedClass } from "@/visual/kinds";
 import { ICON_ROOM, ICON_SIZE, type LabelIcon, placeColor, rowPlace } from "@/visual/places";
@@ -90,6 +91,8 @@ export interface TagItem {
   /** compare views: a 「新增」 (solid), 「已删除」 (outline), 「搬走」 or 「搬来」 badge instead of a tag
    * marker (UI-W6-16, UI-W6-44) */
   badge?: ChangeBadge;
+  /** no room for its words (visual/changeBadge.ts): a small mark */
+  mini?: boolean;
   /** `x` is the badge's right edge */
   right?: boolean;
   row?: number;
@@ -288,10 +291,11 @@ export function headerLabel(f: DrawFrame, i: number, o: PaintOptions, lit: boole
   const tags: TagItem[] = [];
   // a folder that moved as a whole says so in its header (UI-W6-44)
   const mark = o.diff && isMoved(f.dstat?.[i]) ? rowBadge(f.dstat, i, f.parent[i]!) : null;
-  const badge = mark && w >= (badgeRoom(mark) + 70) * dpr ? mark : null;
+  const mini = !!mark && w < (badgeRoom(mark) + 70) * dpr;
+  const room = !mark || w < 70 * dpr ? 0 : mini ? MINI + 4 : badgeRoom(mark);
   const tagRoom = f.tag[i] ? 22 * dpr : 5 * dpr;
-  const right = tagRoom + (badge ? badgeRoom(badge) * dpr : 0);
-  if (badge) tags.push({ x: x + w - tagRoom, y: y + bw + (headerH - 15 * dpr) / 2, tag: 0, alpha, badge, right: true, row: i });
+  const right = tagRoom + room * dpr;
+  if (mark && room) tags.push({ x: x + w - tagRoom, y: y + bw + (headerH - (mini ? MINI : BADGE_H) * dpr) / 2, tag: 0, alpha, badge: mark, right: true, row: i, ...(mini ? { mini } : {}) });
   const title: TextItem = {
     x: x + 6 * dpr,
     y: y + bw + 13 * dpr,
@@ -488,6 +492,7 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
       const down = shedRoom(fill, [{ ink: text, x: 6, away: 10 }, { ink: sub, x: 6, away: 24 }], REACH.whole, DEPTH.folded, SHED.folded * s);
       lights.push([{ x, y, w, h, line: (LINE / 2) * dpr, lit: LINE_ALPHA * s, up: 0, down, deep: DEPTH.folded * dpr, radius: T.geometry.folderRadius * dpr }, at]);
     }
+    const first = texts.length;
     const show = lbl & Label.NAME || (kind >= Kind.SMALL && cw >= 30 && ch >= 15);
     if (show) {
       const big = (lbl & Label.BIG) !== 0;
@@ -529,7 +534,8 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
     if (f.tag[i] && w >= 22 * dpr && h >= 18 * dpr) tags.push({ x: x + w - 18 * dpr, y: y + 4 * dpr, tag: f.tag[i]!, alpha, row: i });
     // 「新增」 / 「已删除」 / 「搬走」 / 「搬来」 on blocks of at least 70 × 40 (UI-W6-16, W6 待定 7)
     const badge = rowBadge(f.dstat, i, f.parent[i]!);
-    if (badge && cw >= 70 && ch >= 40) tags.push({ x: x + 6 * dpr, y: y + h - 21 * dpr, tag: 0, alpha, badge, row: i });
+    const spot = badge && cw >= 70 && ch >= 40 ? badgeInBlock({ x, y, w, h }, texts.slice(first), f.tag[i]! > 0, badge, dpr) : null;
+    if (badge && spot) tags.push({ ...spot, tag: 0, alpha, badge, row: i });
   }
 
   // the light on the known places, over what is in them

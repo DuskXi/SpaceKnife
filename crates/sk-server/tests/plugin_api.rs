@@ -807,6 +807,59 @@ async fn whose_a_scan_is() {
     p.end().await;
 }
 
+/// A plugin that may start scans and not read them: of a scan that is open and has another place in it,
+/// it hears of its own only, and of one it starts itself no more than that it is there (review 39-01).
+#[tokio::test]
+async fn a_scan_with_another_place() {
+    let _g = LOCK.lock().await;
+    let all: &[&str] = &["scan.read", "scan.start"];
+    let tmp = tempfile::tempdir().unwrap();
+    let at = |name: &str| tmp.path().join(name);
+    make_tree(&at("mine"), &[("a.bin", 10), ("d/b.bin", 10)]);
+    make_tree(&at("other-zqsecret"), &[("c.bin", 5000), ("e/f.bin", 5000)]);
+    make_tree(&at("new"), &[("zqsecret.bin", 5000)]);
+    for reads in [false, true] {
+        let may: &[&str] = if reads { all } else { &["scan.start"] };
+        let mut p = Page::open(all, may).await;
+        let both = json!({"roots": [at("mine"), at("other-zqsecret")], "auto_snapshot": true});
+        let open = p.c.ok("scan.start", both).await["scan_id"].clone();
+        let mut done = json!(null);
+        for _ in 0..200 {
+            let st = p.c.ok("scan.status", json!({"scan_id": open})).await;
+            if st["state"] == "done" && !st["snapshot"].is_null() {
+                done = st;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(!done.is_null(), "the user's scan is over, and kept");
+        for (place, theirs) in [("mine", true), ("new", false)] {
+            let args = json!({"paths": at(place), "wait_seconds": 20});
+            let r = p.call("tools.call", json!({"name": "scan", "args": args}));
+            let r = r.await.unwrap();
+            assert_eq!(r["scan_id"] == open, theirs, "{r}");
+            assert_eq!(r["state"], "done");
+            if reads {
+                assert!(r["size_on_disk"].is_i64() && r["files"].is_i64(), "{r}");
+                assert_eq!(
+                    r["roots"].as_array().unwrap().len(),
+                    1 + usize::from(theirs)
+                );
+                continue;
+            }
+            assert_eq!(r["roots"], json!([at(place)]));
+            let told: Vec<&str> = r.as_object().unwrap().keys().map(|k| &**k).collect();
+            let may = ["finished_at", "note", "roots", "scan_id", "state"];
+            assert!(told.iter().all(|k| may.contains(k)), "{told:?}");
+            assert!(!r.to_string().contains("zqsecret"), "{r}");
+            // it can't ask for the rest either
+            let ask = json!({"name": "scan_status", "args": {"scan_id": r["scan_id"]}});
+            assert!(p.call("tools.call", ask).await.is_err());
+        }
+        p.end().await;
+    }
+}
+
 /// B2: closed as soon as it was read is read all the same; what the user sees is where a place really
 /// is; three times no in a row, and for a while nobody asks.
 #[tokio::test]
@@ -2462,6 +2515,10 @@ async fn pointed_to_by_the_user() {
         (q["items"].as_array().unwrap().len(), &q["items"][0]["path"]),
         (50, &json!(at("a/big")))
     );
+
+    // a class there isn't
+    let none = json!({"view": p.view, "view_id": view, "generation": generation, "from": "class", "keys": [], "which": "code/nothing"});
+    assert!(p.c.call("plugin.quote", none).await.is_err());
 
     // another numbering; the plugin can't do it itself; without the permission not at all
     assert!(p.c.call("plugin.quote", old).await.is_err());
