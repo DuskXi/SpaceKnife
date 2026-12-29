@@ -235,8 +235,8 @@ export function markSet<F extends VisualFrame>(g: VisualGeometry<F>, f: F, pick:
   shapes.reset();
   const nests = (r: Hit) => ({ cell: g.cell(f, r)!, radius: radius(r), tint: ink.tintOf(r) });
   if (parts) {
-    const { rows: own } = parts;
-    putParts(shapes, space, { pieces: piecesOf(space, parts.cells, false), radius: (i) => radius(own[i]!), tint: (i) => ink.tintOf(own[i]!), nested: parts.nested.map(nests), own: parts.cells, part: parts.part, within: parts.within }, pen, (i) => wide(g.box(f, own[i]!).major * g.box(f, own[i]!).minor), dpr);
+    const own = [...parts.rows, ...parts.beyond];
+    putParts(shapes, space, { pieces: piecesOf(space, parts.cells, parts.of), radius: (i) => radius(own[i]!), tint: (i) => ink.tintOf(own[i]!), nested: parts.nested.map(nests), own: parts.cells, part: parts.part, within: parts.within }, pen, (i) => wide(g.box(f, own[i]!).major * g.box(f, own[i]!).minor), dpr);
   }
   // Within a folder that is lit, what lies side by side runs together as well: to the middle of the
   // gaps, within the folder's own edge and under its header. (Full marks leave it its blocks.)
@@ -256,10 +256,10 @@ export function markSet<F extends VisualFrame>(g: VisualGeometry<F>, f: F, pick:
   const all = nested && !units.length && !parts && pick.inside?.find((x) => hitOfKey(f, x.node) === HIT_ROOT);
   if (all) putDashes(shapes, space, piecesOf(space, [[0, 0, space.w, space.h]]), pen, dpr);
   const box = all ? { x: 0, y: 0, w: space.w, h: space.h } : reachOf(space, [...pieces.wide, ...(parts?.cells ?? [])], weight.glow + space.gapY + 1);
-  if (parts) for (const r of [...parts.rows, ...parts.nested]) how[r] = 2;
+  if (parts) for (const r of [...parts.rows, ...parts.beyond, ...parts.nested]) how[r] = 2;
   const set: MarkSet = { light: pick.light, dpr, space, rows, how, shapes, box, pieces: pieces.count, tier, marks: [], chips: [], left: [], boxes: [], veiled: rows.length > 0 || !!parts };
   if (parts) Object.assign(set, wordsOf(g, f, parts, dpr, ink.measure));
-  if (pick.light && count <= 8) set.boxes = [...units, ...(parts?.rows ?? [])].map((u) => g.bounds(f, u)).filter((b) => b !== null);
+  if (pick.light && count <= 8) set.boxes = [...units, ...(parts?.rows ?? []), ...(parts?.beyond ?? [])].map((u) => g.bounds(f, u)).filter((b) => b !== null);
   if (all && all.label) set.left = [{ at: f.info.breadcrumb.at(-1)?.label ?? "", what: all.label }];
   if (!pick.light) numbers(g, f, pick, set, nested);
   return set;

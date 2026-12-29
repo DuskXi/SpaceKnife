@@ -331,5 +331,6 @@ pub async fn find(out: &Outside, id: &str, version: &str) -> Result<Found, Error
         source,
         versions: versions.map(|r| r.version.to_string()).collect(),
         skipped,
+        built: None,
     })
 }

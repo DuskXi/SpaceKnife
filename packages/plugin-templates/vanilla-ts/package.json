@@ -1,0 +1,22 @@
+{
+  "name": "{{slug}}",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "check": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "npm run check && vite build",
+    "watch": "vite build --watch",
+    "pack": "npm run build && sk-plugin pack",
+    "release": "npm test && npm run build && sk-plugin release"
+  },
+  "devDependencies": {
+    "@spaceknife/plugin": "file:./sdk",
+    "@types/node": "24.19.2",
+    "happy-dom": "21.0.4",
+    "typescript": "6.0.3",
+    "vite": "8.3.5",
+    "vitest": "5.1.2"
+  }
+}

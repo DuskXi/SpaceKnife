@@ -16,6 +16,7 @@ use sk_core::plugins::git::repository::{Moved, Repository, may_ask, moved_text, 
 use sk_core::plugins::git::{Error, Oid, pack, tree, wire};
 use sk_core::plugins::manifest::{Manifest, parse_version, visible};
 use sk_core::plugins::package::Files;
+use sk_core::plugins::page::unbuilt;
 use sk_core::plugins::registry::Source;
 use sk_core::tr;
 
@@ -42,6 +43,8 @@ pub struct Found {
     pub versions: Vec<String>,
     /// why newer ones were passed over, a line each
     pub skipped: Vec<String>,
+    /// when these files are source code: where the built ones are
+    pub built: Option<String>,
 }
 
 fn fail<T>(code: &'static str, message: String) -> Result<T, Error> {
@@ -108,11 +111,18 @@ async fn look(out: &Outside, r: &Repository, version: &str) -> Result<Found, Err
             return fail("empty", tr!("这个仓库是空的"));
         };
         let files = files(&hosts, commit, &mut { FETCHED }).await?;
+        let m = Manifest::read_for(&files, out.host()).ok();
+        let is_source = match m {
+            Some(m) => source_code(&m, &files).await.is_some(),
+            None => false,
+        };
         return Ok(Found {
             files,
             source: source("", commit),
             versions,
             skipped: Vec::new(),
+            built: is_source
+                .then(|| tr!("这个仓库还没有发布过版本，没有成品可以装：要请作者发布一个")),
         });
     }
     if !version.is_empty() {
@@ -122,13 +132,19 @@ async fn look(out: &Outside, r: &Repository, version: &str) -> Result<Found, Err
                 tr!("仓库里没有 {version} 这个版本", version = visible(version)),
             );
         };
-        let files = files(&hosts, it.commit, &mut { FETCHED }).await?;
-        says_the_same(&files, it, out)?;
+        let mut room = FETCHED;
+        let its = files(&hosts, it.commit, &mut room).await?;
+        let m = says_the_same(&its, it, out)?;
+        let built = match source_code(&m, &its).await {
+            Some(_) => Some(built_one(out, &hosts, &releases, it, &mut room).await),
+            None => None,
+        };
         return Ok(Found {
-            files,
+            files: its,
             source: source(&it.tag, it.commit),
             versions,
             skipped: Vec::new(),
+            built,
         });
     }
 
@@ -142,7 +158,7 @@ async fn look(out: &Outside, r: &Repository, version: &str) -> Result<Found, Err
             Err(e) => e.message,
             Ok(files) => match says_the_same(&files, it, out) {
                 Err(e) => e.message,
-                Ok(m) => match m.unfit(out.host()) {
+                Ok(m) => match why_not(&m, &files, out).await {
                     Some(why) => why,
                     None => {
                         return Ok(Found {
@@ -150,6 +166,7 @@ async fn look(out: &Outside, r: &Repository, version: &str) -> Result<Found, Err
                             source: source(&it.tag, it.commit),
                             versions,
                             skipped,
+                            built: None,
                         });
                     }
                 },
@@ -173,6 +190,52 @@ async fn look(out: &Outside, r: &Repository, version: &str) -> Result<Found, Err
         "no-version",
         format!("{}\n{}", tr!("没有能在这里用的版本："), skipped.join("\n")),
     )
+}
+
+/// Why a version can't be used here.
+async fn why_not(m: &Manifest, files: &Files, out: &Outside) -> Option<String> {
+    match m.unfit(out.host()) {
+        None => source_code(m, files).await,
+        why => why,
+    }
+}
+
+/// [`unbuilt`], away from the threads that wait for hosts: a page may be as large as a plugin.
+async fn source_code(m: &Manifest, files: &Files) -> Option<String> {
+    let (m, files) = (m.clone(), files.clone());
+    let looked = crate::compute::blocking(move || unbuilt(&m, &files)).await;
+    looked.ok().flatten()
+}
+
+/// Which of the other releases was built, for who chose one that is source code: the newest that runs
+/// here.
+async fn built_one(
+    out: &Outside,
+    hosts: &[Host<'_>],
+    releases: &[Release],
+    not: &Release,
+    room: &mut usize,
+) -> String {
+    let others = releases.iter().filter(|r| r.version != not.version);
+    for it in others.take(LOOKED_INTO) {
+        if *room == 0 {
+            break;
+        }
+        let Ok(files) = files(hosts, it.commit, room).await else {
+            continue;
+        };
+        let Ok(m) = says_the_same(&files, it, out) else {
+            continue;
+        };
+        if why_not(&m, &files, out).await.is_none() {
+            return tr!(
+                "标签 {tag} 上是打包好的成品，可以选 {version} 这个版本",
+                tag = visible(&it.tag),
+                version = it.version.to_string()
+            );
+        }
+    }
+    tr!("别的版本里也没有找到能装的成品：要请作者发布一个")
 }
 
 /// What the repository has, the hosts its content may be asked of, best first, and who said it: "",

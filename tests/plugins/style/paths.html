@@ -1,0 +1,58 @@
+<!doctype html>
+<meta charset="utf-8" />
+<link rel="stylesheet" href="../../../crates/sk-core/src/plugins/page/v1.css" />
+<body class="sk-page">
+<script>
+const PATHS = {
+  "begins with a slash": "/home/lenny/Documents/Projects/photo-viewer/target",
+  "ends with a backslash": "C:\\Users\\lenny\\Documents\\Projects\\photo viewer\\",
+  "ends with a bracket": "C:\\Users\\lenny\\Downloads\\some long folder name\\setup (1)",
+  "Arabic in it": "/home/lenny/ملفات/صور العائلة/2026/photo (2).jpg",
+  "begins with Arabic": "ملفات/صور/lenny/photo-long-name-(2).jpg",
+  "ends with Hebrew": "C:\\Users\\lenny\\Documents\\Projects\\שלום (1)",
+  "an override in the name": "/home/lenny/Documents/very long folder/photo\u202egpj.exe (1)",
+  "an isolate that isn't closed": "/home/lenny/Documents/very long folder/a\u2067b/c (1)",
+};
+const element = (tag, style, ...children) => {
+  const e = document.createElement(tag);
+  e.style = style;
+  e.append(...children);
+  return e;
+};
+/** [left, width] of each character. */
+function places(el) {
+  const range = document.createRange();
+  return [...el.firstChild.data].map((_, i) => {
+    range.setStart(el.firstChild, i);
+    range.setEnd(el.firstChild, i + 1);
+    const { left, width } = range.getBoundingClientRect();
+    return [left, width];
+  });
+}
+function measure() {
+  const out = [];
+  for (const [what, path] of Object.entries(PATHS)) {
+    // the same text as anybody would write it, from left to right
+    const plain = element("span", "direction: ltr; unicode-bidi: isolate", path);
+    document.body.append(element("div", "width: max-content; white-space: nowrap; font-size: var(--sk-size-small)", plain));
+    const want = places(plain);
+    for (const [wrapped, width] of [[true, 700], [true, 150], [false, 700], [false, 150]]) {
+      const text = wrapped ? element("bdi", "", path) : null;
+      const box = element("span", `width: ${width}px`, text ?? path);
+      box.className = "sk-path";
+      document.body.append(box);
+      const got = places(text ?? box);
+      const off = got[0][0] - want[0][0];
+      const near = (a, b) => Math.abs(a - b) < 0.6;
+      const kept = got.every(([left, w], i) => near(left - off, want[i][0]) && near(w, want[i][1]));
+      const { left, right } = box.getBoundingClientRect();
+      // without the <bdi> it is an ordinary text, and loses its end
+      const placed = wrapped && width < 500 ? near(Math.max(...got.map(([l, w]) => l + w)), right) : near(Math.min(...got.map(([l]) => l)), left);
+      if (!wrapped && what === "begins with Arabic") continue; // (which goes from right to left as a whole)
+      out.push([kept && placed, `${what}, ${wrapped ? "in a <bdi>" : "plain"}, ${width} wide`]);
+    }
+  }
+  return out;
+}
+</script>
+</body>

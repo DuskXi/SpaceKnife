@@ -4,12 +4,15 @@
 import { computed, nextTick, ref, watch } from "vue";
 
 import Icon from "@/components/ui/Icon.vue";
+import { classCounts, levelHint, levelName } from "@/lib/classLevels";
+import { CLASS_LEVELS } from "@/lib/classTree";
 import { DIRECTIONS, directionLabel } from "@/lib/compare";
 import { t } from "@/lib/i18n";
 import { colorLabel, spaceSwitches } from "@/lib/toolbar";
 import type { Collapse } from "@/lib/toolbarFit";
 import type { ViewState } from "@/protocol/generated";
 import { setViewSettings } from "@/state/actions";
+import { classLevel, setClassLevel } from "@/state/classLevel";
 import { pickVisual } from "@/state/commands";
 import { useApp } from "@/state/store";
 import { COLOR_MODES, offered, visualIcon } from "@/state/visuals";
@@ -18,6 +21,9 @@ import { registeredLayouts } from "@/visual/registry";
 const props = defineProps<{ viewId: string; st: ViewState; fold: Collapse; compare: boolean }>();
 const visuals = useApp((s) => s.visuals);
 const dir = useApp((s) => s.views[props.viewId]?.state.direction ?? "all");
+const leveled = useApp((s) => s.classTree !== null);
+const level = useApp((s) => classLevel(s));
+const counts = useApp((s) => classCounts(s.classTree));
 const open = ref(false);
 const box = ref<HTMLDivElement | null>(null);
 const button = ref<HTMLButtonElement | null>(null);
@@ -40,6 +46,7 @@ const groups = computed(() =>
     visualItems.value.length ? "visual" : "",
     props.fold.coloringInMenu && props.compare ? "direction" : "",
     props.fold.coloringInMenu && !props.compare ? "color" : "",
+    props.fold.coloringInMenu && leveled.value && props.st.color_mode === "class" && !props.compare ? "level" : "",
     chips.value.length ? "space" : "",
   ].filter(Boolean),
 );
@@ -110,6 +117,13 @@ function onKey(e: KeyboardEvent): void {
           >
             <span class="menu-check"><Icon v-if="st.color_mode === m" name="check" :size="14" /></span>
             {{ colorLabel(m) }}
+          </button>
+        </div>
+        <div v-else-if="g === 'level'" role="group" :aria-label="t('类别粗细')">
+          <div class="menu-label" aria-hidden="true">{{ t("类别粗细（Shift+C）") }}</div>
+          <button v-for="l in CLASS_LEVELS" :key="l" role="menuitemradio" :aria-checked="level === l" class="menu-item" @click="pick(() => setClassLevel(l))">
+            <span class="menu-check"><Icon v-if="level === l" name="check" :size="14" /></span>
+            {{ levelName(l) }}<span class="menu-key">{{ levelHint(l, counts) }}</span>
           </button>
         </div>
         <div v-else role="group" :aria-label="t('显示')">

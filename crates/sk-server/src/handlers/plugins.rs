@@ -21,25 +21,26 @@ use sk_core::tr;
 use sk_protocol::EmptyResult;
 use sk_protocol::methods::{
     PluginAnswer, PluginAskBasket, PluginCatalogMethod, PluginCommandMethod, PluginContextMethod,
-    PluginEnable, PluginEndpointMethod, PluginForgetKeys, PluginHideHome, PluginInspect,
-    PluginInstall, PluginKeysMethod, PluginListMethod, PluginLogMethod, PluginOrderMethod,
-    PluginPermissionMethod, PluginPlaceMethod, PluginQuote, PluginRequestsMethod, PluginRollback,
-    PluginSecretMethod, PluginSeen, PluginSettingMethod, PluginShow, PluginUninstall, PluginUnlock,
-    PluginUpdatesMethod, PluginsChanged,
+    PluginEnable, PluginEndpointMethod, PluginFollow, PluginForgetKeys, PluginHideHome,
+    PluginInspect, PluginInstall, PluginKeysMethod, PluginListMethod, PluginLogMethod,
+    PluginOrderMethod, PluginPermissionMethod, PluginPlaceMethod, PluginQuote,
+    PluginRequestsMethod, PluginRollback, PluginSecretMethod, PluginSeen, PluginSettingMethod,
+    PluginShow, PluginUninstall, PluginUnlock, PluginUpdatesMethod, PluginsChanged,
 };
 use sk_protocol::plugins::{
     PluginAdvisory, PluginCatalog, PluginChange, PluginChangedFile, PluginCommand, PluginEndpoint,
-    PluginEndpointResult, PluginFileChange, PluginInfo, PluginKeyPlace, PluginKeys, PluginLeft,
-    PluginList, PluginLog, PluginLogLine, PluginNotice, PluginNoticeKind, PluginOffer, PluginOpens,
-    PluginPermission, PluginPlace, PluginPlaceName, PluginPreview, PluginReplaces, PluginRequest,
-    PluginRequests, PluginSecret, PluginSetting, PluginSettingKind, PluginSettingOption,
-    PluginSource, PluginSourceKind, PluginState, PluginUpdate, PluginWhen, PluginsEvent,
+    PluginEndpointResult, PluginFileChange, PluginFollowed, PluginInfo, PluginKeyPlace, PluginKeys,
+    PluginLeft, PluginList, PluginLog, PluginLogLine, PluginNotice, PluginNoticeKind, PluginOffer,
+    PluginOpens, PluginPermission, PluginPlace, PluginPlaceName, PluginPreview, PluginReplaces,
+    PluginRequest, PluginRequests, PluginSecret, PluginSetting, PluginSettingKind,
+    PluginSettingOption, PluginSource, PluginSourceKind, PluginState, PluginUpdate, PluginWhen,
+    PluginsEvent,
 };
 
 use crate::app::{Config, Server};
 use crate::plugins::api::own_ports;
 use crate::plugins::outside::Outside;
-use crate::plugins::{Answer, Whereabouts, net, repo, shelf, updates};
+use crate::plugins::{Answer, Whereabouts, following, net, repo, shelf, updates};
 use crate::rpc::{Call, Router, RpcError, RpcResult};
 use crate::topics::TopicRegistry;
 
@@ -242,6 +243,7 @@ fn describe(
         height: m.page.as_ref().map_or(0, |p| i64::from(p.height)),
         waits: m.page.as_ref().is_some_and(|p| p.waits),
         quotes: m.page.as_ref().is_some_and(|p| p.quotes),
+        following: String::new(),
         busy: false,
         cpu_ms: 0,
         hide_home: true,
@@ -410,6 +412,7 @@ fn installed(plugins: &Plugins, p: &Installed) -> PluginInfo {
             height: 0,
             waits: false,
             quotes: false,
+            following: String::new(),
             busy: false,
             cpu_ms: 0,
             hide_home: true,
@@ -683,6 +686,10 @@ fn list(server: &Arc<Server>) -> PluginList {
             .map(|p| {
                 let mut out = installed(&server.plugins, p);
                 out.busy = server.plugin_host.busy(&p.id);
+                out.following = server.plugin_host.followed_from(&p.id);
+                if let Some(m) = &p.manifest {
+                    out.name = server.plugin_host.name_of(&p.id, m);
+                }
                 let spent = crate::tools::caller_of(server, &p.id).spent();
                 out.cpu_ms = i64::try_from(spent.as_millis()).unwrap_or(i64::MAX);
                 out.previous = server
@@ -772,6 +779,10 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
                 crate::compute::blocking(move || server.plugins.inspect(found.files, found.source));
             let mut out = preview(&*looked.await?.map_err(refused)?);
             (out.versions, out.skipped) = (found.versions, found.skipped);
+            // (right after what is wrong with this one)
+            if let Some(where_to) = found.built {
+                out.problems.insert(out.problems.len().min(1), where_to);
+            }
             return Ok(out);
         }
         if !p.catalog.is_empty() {
@@ -827,6 +838,33 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
 
     r.add::<PluginHideHome, _, _>(|call, p| {
         change(call, move |plugins| plugins.hide_home(&p.id, p.hide_home))
+    });
+
+    r.add::<PluginFollow, _, _>(|call, p| async move {
+        by_the_user(&call)?;
+        let server = call.server.clone();
+        let done = crate::compute::blocking(move || {
+            let host = &server.plugin_host;
+            if p.folder.is_empty() {
+                // (another one's is not ended by a click that came late)
+                if !host.followed_from(&p.id).is_empty() {
+                    host.unfollow(&server, None);
+                }
+                return Ok(String::new());
+            }
+            let folder = Path::new(&p.folder);
+            let by = following::synced_by(folder);
+            if !by.is_empty() && !p.sure {
+                return Ok(by);
+            }
+            host.follow(&server, &p.id, folder)
+                .map(|()| String::new())
+                .map_err(RpcError::invalid_request)
+        });
+        let synced_by = done.await??;
+        announce(&call.server, sk_core::classes::version()).await;
+        let list = listed(&call.server).await?;
+        Ok(PluginFollowed { synced_by, list })
     });
 
     r.add::<PluginPlaceMethod, _, _>(|call, p| {

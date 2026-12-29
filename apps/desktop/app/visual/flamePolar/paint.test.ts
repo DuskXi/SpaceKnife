@@ -63,7 +63,9 @@ describe("sector program layout", () => {
     const declared = new Map([...SECTOR_VS.matchAll(/layout\(location=(\d+)\) in (vec\d) (\w+);/g)].map((m) => [m[3]!, { location: Number(m[1]), type: m[2] }]));
     expect(declared.get("a_strip")).toEqual({ location: 0, type: "vec2" });
     for (const a of ATTRIBUTES) expect(declared.get(a.name)).toEqual({ location: a.location, type: "vec4" });
-    expect(declared.size).toBe(ATTRIBUTES.length + 1);
+    // and the fills before, from a buffer of their own (treemap/gl.ts recolor)
+    expect(declared.get("a_from")).toEqual({ location: 7, type: "vec4" });
+    expect(declared.size).toBe(ATTRIBUTES.length + 2);
     expect([SEGMENTS, STRIP_VERTICES]).toEqual([tokens.visual.flamePolar.segments, 2 * tokens.visual.flamePolar.segments + 2]);
   });
 
@@ -74,7 +76,7 @@ describe("sector program layout", () => {
       h ^= ch.charCodeAt(0);
       h = Math.imul(h, 0x01000193) >>> 0;
     }
-    expect(h.toString(16).padStart(8, "0")).toBe("8035ad3b");
+    expect(h.toString(16).padStart(8, "0")).toBe("4a47fc58");
     // the shared rules with geometry.ts sectorDistance and the rectangle program
     expect(SECTOR_FS).toContain("min(gap * 0.5, max(0.0, (span * s.z - 1.0) * 0.5))");
     expect(SECTOR_FS).toContain("float inside = clamp(0.5 - d, 0.0, 1.0);");
@@ -166,7 +168,7 @@ describe("paintFrame", () => {
     expect(p.labels.map((l) => l.lines[0]!.text)).toEqual(["named", "radial"]);
   });
 
-  it("puts tag markers and compare badges on their anchors", () => {
+  it("puts tag markers on their anchors, and compare badges in the sector beside the words", () => {
     const big = polarScene({ width: 800, height: 800, detail: 3 }).frame;
     const p = paintFrame(big, S);
     const a = big.rowOf(2);
@@ -174,8 +176,9 @@ describe("paintFrame", () => {
     expect(p.tags).toEqual([{ x: at.x - 7, y: at.y - 7, tag: 1, alpha: 1, row: 0 }]);
     const tree: SceneNode = { ...SCENE_TREE, children: [{ key: 2, node: 2, kind: Kind.FILE, size: 600n, name: "new", delta: 600n, dstat: DStat.NEW }] };
     const c = polarScene({ tree, width: 800, height: 800, detail: 3 }).frame;
-    const badge = polarGeometry.anchor(c, 0, "badge")!;
-    expect(paintFrame(c, S).tags).toEqual([{ x: badge.x - 15, y: badge.y - 7.5, tag: 0, alpha: 1, badge: "new", row: 0 }]);
+    const [badge, ...more] = paintFrame(c, S).tags;
+    expect([badge!.badge, badge!.row, badge!.mini, more.length]).toEqual(["new", 0, undefined, 0]);
+    for (const [x, y] of [[0, 0], [30, 0], [0, 15], [30, 15]]) expect(polarGeometry.hitTest(c, badge!.x + x!, badge!.y + y!)).toBe(0);
   });
 
   it("reuses a buffer that is big enough and grows past it", () => {

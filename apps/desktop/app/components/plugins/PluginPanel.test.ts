@@ -36,6 +36,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+// docs/plugins.md, section 8.9: the name is cut off in a narrow column, this isn't
+it("says beside the name that nobody has looked at what runs, while it is being written", async () => {
+  const badge = () => panel.find(".set-badge").text();
+  expect(badge()).toBe("插件 · 第三方，未经审核");
+  set({ plugin: { ...get().plugin!, developing: true } });
+  await wait(20);
+  expect(badge()).toBe("插件 · 开发中，未经审核");
+});
+
 describe("the place of a plugin's view", () => {
   it("shows a picture of the page while something lies over it, and the page again after that", async () => {
     expect(shell.placed).toEqual([true]);

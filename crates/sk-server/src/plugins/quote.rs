@@ -7,14 +7,17 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use sk_core::layout::rows::kind;
 use sk_core::plugins::manifest::Permission;
+use sk_core::summary::summarize_node;
 use sk_core::tr;
 use sk_protocol::plugins::{PluginQuoteFrom, PluginQuoteParams, PluginQuoted};
 use sk_protocol::scan::ScanSource;
+use sk_store::Nodes;
 
 use super::api::{self, Home};
 use crate::app::Server;
 use crate::ops_service::stale_nodes;
 use crate::rpc::{RpcError, RpcResult};
+use crate::scans::ScanHandle;
 use crate::session::Session;
 
 /// At once; of more, the largest.
@@ -27,6 +30,27 @@ enum What {
     Node(u32),
     /// many small ones in one block: the folder they are in, how many, how large
     Rest(u32, u32),
+    /// what is of one class in a folder
+    Class(u32),
+}
+
+/// Whether there is such a class, group or kind.
+fn is_class(scan: &ScanHandle, nodes: &Nodes, id: &str) -> bool {
+    let tree = scan.ctx.basis.classes(nodes).kinds.tree.clone();
+    scan.ctx.basis.class_ids().iter().any(|c| **c == *id) || tree.details_of(id).contains(&true)
+}
+
+/// How many files of a class, a group or a kind there are below `node`, and how large.
+fn class_in(scan: &ScanHandle, nodes: &Nodes, node: u32, id: &str) -> Option<(i64, i64)> {
+    let walk = summarize_node(&scan.ctx.basis, nodes, node, 0);
+    let sum = walk.summary()?;
+    let classes = scan.ctx.basis.classes(nodes);
+    if let Some(i) = scan.ctx.basis.class_ids().iter().position(|c| **c == *id) {
+        return Some((*sum.class_files.get(i)?, *sum.class_bytes.get(i)?));
+    }
+    let of = classes.kinds.tree.details_of(id);
+    let of = of.iter().zip(&sum.details).filter(|(of, _)| **of);
+    Some(of.fold((0, 0), |a, (_, d)| (a.0 + d.0, a.1 + d.1)))
 }
 
 pub async fn quote(
@@ -45,8 +69,6 @@ pub async fn quote(
     let Some(scan) = server.scans.lookup(&host.scan_id) else {
         return Err(RpcError::invalid_params(tr!("对比里的东西还不能引用")));
     };
-    let v = view.clone();
-    let (from, which) = (p.from, p.which.clone());
     let made = crate::compute::blocking(move || {
         // the picture first, and let go of it: as the palette's lookup
         let mut found: Vec<(i64, What)> = Vec::new();
@@ -84,7 +106,7 @@ pub async fn quote(
                 }
                 PluginQuoteFrom::Class => {
                     out["class"] = json!(p.which);
-                    found.push((0, What::Node(v.zoom.node)));
+                    found.push((0, What::Class(v.zoom.node)));
                 }
                 PluginQuoteFrom::Special => {
                     let of = if p.which == "free" {
@@ -108,9 +130,17 @@ pub async fn quote(
         {
             out["snapshot_of"] = json!(at);
         }
+        if p.from == PluginQuoteFrom::Class && !is_class(&scan, &nodes, &p.which) {
+            return Err(RpcError::invalid_params(tr!(
+                "没有「{id}」这个类别",
+                id = p.which
+            )));
+        }
         let real = |n: u32| n > 0 && (n as usize) < nodes.len();
         // (all that is in several roots together has no path)
-        found.retain(|(_, w)| matches!(w, What::Node(n) | What::Rest(n, _) if real(*n)));
+        found.retain(
+            |(_, w)| matches!(w, What::Node(n) | What::Rest(n, _) | What::Class(n) if real(*n)),
+        );
         for (size, w) in &mut found {
             if let What::Node(n) = w {
                 *size = nodes.effective_size(*n).1;
@@ -129,6 +159,13 @@ pub async fn quote(
                     "kind": "rest", "in": nodes.path_printable(folder),
                     "size_on_disk": size, "count": count,
                 }),
+                What::Class(folder) => {
+                    let (files, size) = class_in(&scan, &nodes, folder, &p.which).unwrap_or((0, 0));
+                    json!({
+                        "kind": "class", "class": p.which, "in": nodes.path_printable(folder),
+                        "size_on_disk": size, "files": files,
+                    })
+                }
             })
             .collect();
         Ok((out, items, total))
@@ -136,16 +173,6 @@ pub async fn quote(
     let (mut out, mut items, total) = made.await??;
 
     let home = Home::of(&plugin);
-    if from == PluginQuoteFrom::Class {
-        // how much of it there is in that folder, as `describe` says it
-        let folder = items.first().map(|i| i["path"].clone()).unwrap_or_default();
-        let args = json!({"scan_id": out["scan_id"], "path": folder});
-        let all = v.toolbox.run("describe".into(), args).await;
-        let all = all.map_err(|e| RpcError::invalid_params(e.message))?;
-        let of = all["by_class"].as_array().into_iter().flatten();
-        let of = of.into_iter().find(|c| c["class"] == which.as_str());
-        items = of.map(|c| json!({"kind": "class", "class": which, "in": folder, "size_on_disk": c["size_on_disk"], "files": c["files"]})).into_iter().collect();
-    }
     let mut room = MOST - 4096;
     let fits = |i: &&Value| {
         let size = i.to_string().len() + 1;

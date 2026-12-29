@@ -162,7 +162,11 @@ pub(super) fn alternatives<'e>(l: impl IntoIterator<Item = &'e Expr>, scope: Sco
     let mut tags: Vec<TagColor> = Vec::new();
     for e in l {
         match e {
-            Expr::Class(c) => classes.push(plain(c, false)),
+            // (a class inside a class has a slash, which is no path here)
+            Expr::Class(c) => classes.push(match c.split_once('/') {
+                Some((a, b)) => format!("{}/{}", plain(a, false), plain(b, false)),
+                None => plain(c, false),
+            }),
             Expr::Tag(c) => tags.push(*c),
             e => match ext_of(e) {
                 Some((x, case)) if scope != Scope::Of(Mark::Folder) => {

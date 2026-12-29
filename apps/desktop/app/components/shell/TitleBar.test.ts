@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// The title bar renders the store's tabs and drives the window through window.sk.
+// The title bar renders the store's tabs.
 
 import { mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,19 +12,7 @@ import { get, resetState, set } from "@/state/store";
 import TitleBar from "./TitleBar.vue";
 
 function fakeSk(platform: SkApi["platform"] = "win32") {
-  let onMax: ((m: boolean) => void) | null = null;
-  const sk = {
-    platform,
-    host: "app",
-    window: {
-      minimize: vi.fn(),
-      toggleMaximize: vi.fn(),
-      close: vi.fn(),
-      isMaximized: vi.fn(async () => false),
-      onMaximized: (cb: (m: boolean) => void) => ((onMax = cb), () => (onMax = null)),
-    },
-  };
-  return { sk: sk as unknown as SkApi, maximize: (m: boolean) => onMax?.(m) };
+  return { sk: { platform, host: "app" } as unknown as SkApi };
 }
 
 describe("TitleBar", () => {
@@ -34,31 +22,27 @@ describe("TitleBar", () => {
     vi.unstubAllGlobals();
   });
 
-  it("shows a tab per open tab and the window buttons", async () => {
-    const { sk, maximize } = fakeSk();
-    window.sk = sk;
+  it("shows a tab per open tab", async () => {
+    window.sk = fakeSk().sk;
     const first = get().tabs[0]!;
     set({ tabs: [first, { ...first, id: "tab-x", title: "D:\\" }] });
     const bar = mount(TitleBar);
     expect(bar.findAll("[role=tab]").map((t) => t.text())).toEqual([first.title, "D:\\"]);
     expect(bar.find("[role=tab][aria-selected=true]").text()).toBe(first.title);
-    await bar.find(".window-btns .close").trigger("click");
-    expect(sk.window.close).toHaveBeenCalled();
-    maximize(true);
-    await nextTick();
-    expect(bar.find(".window-btns button:nth-child(2)").attributes("aria-label")).toBe("还原");
     // the language is reactive: the labels follow without a remount
     setLang("en");
     await nextTick();
-    expect(bar.find(".window-btns .close").attributes("aria-label")).toBe("Close");
+    expect(bar.find(".tab-new").attributes("aria-label")).toBe("New tab (Ctrl+T)");
+    // the corner is the window buttons' (WindowButtons.vue)
+    expect(bar.find("header").classes()).toContain("own");
     bar.unmount();
   });
 
-  it("leaves the window buttons to macOS", () => {
+  it("leaves macOS the room for its own buttons", () => {
     window.sk = fakeSk("darwin").sk;
     const bar = mount(TitleBar);
     expect(bar.find("header").classes()).toContain("mac");
-    expect(bar.find(".window-btns").exists()).toBe(false);
+    expect(bar.find("header").classes()).not.toContain("own");
     bar.unmount();
   });
 });

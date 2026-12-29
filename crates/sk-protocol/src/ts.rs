@@ -197,6 +197,43 @@ fn str_of<'a>(v: &'a Value, key: &str) -> &'a str {
     v.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
+/// Declarations for the `$defs` of another schema (the plugin tools'), where what is not required may
+/// be left out.
+pub fn declarations(defs: &Map<String, Value>) -> String {
+    let mut names: Vec<&String> = defs.keys().collect();
+    names.sort();
+    let mut out = String::new();
+    for name in names {
+        let node = &defs[name];
+        out.push_str(&doc(node.get("description").and_then(Value::as_str), ""));
+        let fields = node
+            .as_object()
+            .and_then(|o| Some((o, o.get("properties")?.as_object()?)));
+        let Some((obj, props)) = fields else {
+            out.push_str(&format!("export type {name} = {};\n\n", type_of(node)));
+            continue;
+        };
+        out.push_str(&format!("export interface {name} {{\n"));
+        let required = required_of(obj);
+        let mut keys: Vec<&String> = props.keys().collect();
+        // what is always there first
+        keys.sort_by_key(|k| (!required.contains(k.as_str()), k.as_str()));
+        for key in keys {
+            let prop = &props[key];
+            out.push_str(&doc(prop.get("description").and_then(Value::as_str), "  "));
+            let line = prop_line(key, prop, required.contains(key.as_str()), false);
+            out.push_str(&format!("  {line};\n"));
+        }
+        out.push_str("}\n\n");
+    }
+    out
+}
+
+/// The TypeScript type of a schema.
+pub fn type_of(node: &Value) -> String {
+    ts_type(node)
+}
+
 /// The whole `generated.ts` text.
 pub fn generate() -> String {
     generate_from(&export_schema(), schema_hash())

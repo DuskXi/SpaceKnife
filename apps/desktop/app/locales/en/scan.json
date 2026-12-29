@@ -213,5 +213,12 @@
  "（上次 {n} 项）": "(last scan: {n|# item|# items})",
  "，上限 {n}%": ", limit {n}%",
  "，均低于上限 {n}%": ", both under the {n}% limit",
- "拖动可调整顺序": "Drag to reorder"
+ "拖动可调整顺序": "Drag to reorder",
+ "{n} 个位置": "{n|# location|# locations}",
+ "MFT 快速扫描 {fast} 个 · 硬扫描 {listed} 个": "MFT quick scan: {fast} · full scan: {listed}",
+ "等待读取": "Waiting to be read",
+ "{n} 项 · {time}": "{n|# item|# items} · {time}",
+ "看哪块磁盘": "Disk shown",
+ "上限对每块磁盘分别起作用，几块磁盘同时读取。": "The limit applies to each disk on its own; the disks are read at the same time.",
+ "、": ", "
 }

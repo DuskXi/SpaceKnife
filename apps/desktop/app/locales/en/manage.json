@@ -57,6 +57,7 @@
  "取消": "Cancel",
  "受保护的系统位置，不能删除": "Protected system location, can't be deleted",
  "变化汇总": "Change summary",
+ "另有 {n} 项没有标出来：别的扫描里的，或者一组小项": "{n} more are not marked: they are from another scan, or a group of small items",
  "只导出过滤匹配的项": "Export only the filter matches",
  "只看这里（放大）": "Show only this (zoom in)",
  "可用空间": "Free space",

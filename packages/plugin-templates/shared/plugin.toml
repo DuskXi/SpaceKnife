@@ -1,0 +1,30 @@
+#:schema ./sdk/generated/plugin.schema.json
+# What SpaceKnife reads before anything of this plugin runs. An unknown field is an error: your editor
+# marks it (VS Code: the extension "Even Better TOML"), and `npm run pack` says so too.
+manifest = 1
+# yours: <your name>.<plugin>. Never change it once others have the plugin: its settings and data belong to it
+id = "{{id}}"
+version = "0.1.0"
+name = "{{name}}"
+description = "The largest things in the folder you are looking at."
+license = "MIT"
+
+[i18n.zh]
+description = "你正在看的文件夹里，最大的是什么。"
+
+[requires]
+api = 1
+host = ">={{app}}"
+
+[page]
+entry = "index.html"
+icon = "icon.svg"
+# at the side of the window, or as a tab of its own; the first is where it opens. The user can move it
+opens = ["panel", "tab"]
+
+# Ask for as little as you can, and say what for: the user reads it when switching the plugin on, and
+# can switch any of them off later. The page has to cope with that.
+[[permissions]]
+use = "scan.read"
+why = "To list the largest things in the folder you are looking at, and to show one in the picture when you click it."
+i18n.zh.why = "列出你正在看的文件夹里最大的东西；你点一项时，在图上指给你看。"

@@ -683,7 +683,7 @@ async function sdk(app, work) {
   const theme = got.context?.theme;
   same("context", { language: "zh-CN", theme, dressed: true, app: true });
   same("has", [1, true, false, true, "undefined"]);
-  same("tools", ["scan_status", "list_scans", "describe", "survey", "list_children", "find", "cleanup_candidates", "compare_folders", "stage_for_deletion", "deletion_basket", "unstage_own"]);
+  same("tools", ["scan_status", "list_scans", "describe", "survey", "list_children", "find", "cleanup_candidates", "sort_by_purpose", "compare_folders", "stage_for_deletion", "deletion_basket", "unstage_own"]);
   same("much", 45 * 900_000);
   same("tool", 0);
   same("denied", "出错 PERMISSION_DENIED: the user has not allowed scan.start");
@@ -1150,7 +1150,7 @@ async function quote(app, work) {
   await filter("");
   await away();
   await sleep(800);
-  await main.evaluate(`[...document.querySelectorAll(".inspector button")].find((e) => e.textContent.trim() === "类别统计")?.click()`);
+  await main.evaluate(`[...document.querySelectorAll(".inspector button")].find((e) => e.textContent.trim() === "类别")?.click()`);
   await sleep(800);
   await shot("类别");
   const cls = await centre(".cstat-row");

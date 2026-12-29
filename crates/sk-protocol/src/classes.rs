@@ -44,6 +44,8 @@ const BUILTIN: &[(&str, &str, &str, &str)] = &[
             " srw x3f pef rwl mrw dcr kdc erf mef mos nrw sr2 srf iiq 3fr",
             " jfif jpe jp2 j2k jxr hdp wdp apng qoi svgz exr hdr dds ktx ktx2 tga pcx pbm pgm ppm pnm",
             " icns cur ani psb xcf kra clip pdn sai afphoto afdesign ai eps emf wmf cdr sketch fig xd",
+            // known by now, and until 0.3.8 in 「其他」
+            " indd idml afpub procreate",
         ),
     ),
     (
@@ -53,6 +55,8 @@ const BUILTIN: &[(&str, &str, &str, &str)] = &[
         concat!(
             "mp3 flac wav m4a aac ogg opus wma aif aiff alp au ac3 amr mp2 voc ape mid midi dsf 3gp",
             " m4b m4r caf mka wv tta dts mpc spx weba oga gsm ra aifc w64 rf64 dff xm s3m it sf2 wem bnk",
+            // known by now, and until 0.3.8 in 「其他」
+            " nki nkx ncw sfz fsb fev xwb bank",
         ),
     ),
     (
@@ -64,6 +68,8 @@ const BUILTIN: &[(&str, &str, &str, &str)] = &[
             " tbz tbz2 txz tzst lz4 lzo br sz zpaq zipx arj lha lzh cpio xar sit sitx",
             // virtual machine disks and memory, disc images
             " vdi qcow avhdx hdd hds vmem vmsn ova xva sparseimage nrg",
+            // known by now, and until 0.3.8 in 「其他」
+            " cue toast swm ffu vmss vmrs",
         ),
     ),
     (
@@ -75,6 +81,8 @@ const BUILTIN: &[(&str, &str, &str, &str)] = &[
             // app packages and extensions, runtime modules, updates, dumps and event logs
             " apk aab xapk ipa deb rpm snap appimage jar war ear vsix crx xpi pyd node wasm",
             " msp msu mui tlb winmd dmp mdmp etl evtx",
+            // known by now, and until 0.3.8 in 「其他」
+            " asar cat msixbundle appxbundle apks flatpak bash zsh fish psm1 psd1 blf xlog hdmp",
         ),
     ),
     (
@@ -85,6 +93,8 @@ const BUILTIN: &[(&str, &str, &str, &str)] = &[
             "pdf doc docx xls xlsx ppt pptx odt ods odp rtf txt md csv epub pages numbers key",
             " docm dotx dotm xlsm xlsb pptm odg wps et dps hwp ofd xps oxps djvu chm mobi azw azw3 fb2",
             " tex rst org tsv vsd vsdx one eml msg pst ost mbox",
+            // known by now, and until 0.3.8 in 「其他」
+            " cbz cbr kfx nsf emlx",
         ),
     ),
     // filled by folders: everything in a recognised game install
@@ -99,6 +109,10 @@ const BUILTIN: &[(&str, &str, &str, &str)] = &[
             " php rb pl pm lua r jl dart ex exs erl hs elm clj cljs fs fsx vb cmake",
             // build output and caches of compilers and package managers
             " pyc pyo class o lib a pdb ilk idb pch ipch tlog whl egg gem nupkg",
+            // known by now, and until 0.3.8 in 「其他」
+            " inl ipp csproj mlx html htm astro rmd ml mli lisp glsl hlsl shader cginc usf ush wgsl metal",
+            " vert frag comp cu cuh cl sv svh vhdl vh proto sln vcxproj thrift bazel mk asm s f90 f95 nim",
+            " zig sol tcl v diff patch obj rlib rmeta exp dwo iobj ipdb gcda gcno tsbuildinfo crate",
         ),
     ),
     (
@@ -111,6 +125,9 @@ const BUILTIN: &[(&str, &str, &str, &str)] = &[
             " joblib parquet arrow feather avro orc tfrecord jsonl ndjson json fits fts fit mat",
             // databases
             " db sqlite sqlite3 db3 duckdb mdb accdb ldb vscdb realm ibd myd myi mdf ldf ndf dbf kdbx sql",
+            // known by now, and until 0.3.8 in 「其他」
+            " pdparams nemo keras distcp mds tfevents wandb db-wal db-shm frm edb xisf ser grib grb dta",
+            " sav rds rdata dcm nii fastq bam vcf las laz shp gpkg mbtiles",
         ),
     ),
     (OTHER, "其他", "Other|Others|Unclassified", ""),

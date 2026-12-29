@@ -119,6 +119,11 @@
     };
   }
   addEventListener("error", (e) => say("error", [e.error ?? e.message ?? "error"]));
+  // a script or style that doesn't load tells nobody else, and then there may be nothing to see at all
+  addEventListener("error", (e) => {
+    const from = ["SCRIPT", "LINK"].includes(e.target?.tagName) && (e.target.src || e.target.href);
+    if (from) say("error", [`${new URL(from).pathname.slice(1)} did not load`]);
+  }, true);
   addEventListener("unhandledrejection", (e) => say("error", ["unhandled:", e.reason]));
 
   // keys that belong to the window, while the focus is in here: the page may use Escape itself

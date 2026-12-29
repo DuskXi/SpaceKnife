@@ -471,6 +471,7 @@ fn make(
     let check = Addresses::tauri().base(CHECK_ID);
     let check_own = Addresses::Scheme.base(CHECK_ID);
     let (in1, in2) = (loaded.clone(), loaded.clone());
+    let (host, mine) = (server.clone(), plugin.id.clone());
     // the program's own page and the plugin's files
     let serve = move |method: &str, uri: &http::Uri| -> Answer {
         if uri.host() == Some(CHECK_HOST) {
@@ -482,6 +483,9 @@ fn make(
                 .unwrap_or_default();
         }
         let a = page.answer(method, uri.path());
+        if a.status == 404 {
+            host.plugin_host.missing(&host, &mine, uri.path());
+        }
         let mut r = http::Response::builder().status(a.status);
         for (k, v) in a.headers {
             r = r.header(k, v);

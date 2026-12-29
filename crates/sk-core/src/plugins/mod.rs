@@ -21,6 +21,7 @@ pub mod advisories;
 pub mod catalog;
 pub mod content;
 pub mod explain;
+pub mod follow;
 pub mod git;
 pub mod icon;
 pub mod keys;
@@ -33,6 +34,7 @@ pub mod registry;
 pub mod shelf;
 pub mod signed;
 pub mod storage;
+pub mod traces;
 pub mod vault;
 mod zip;
 
@@ -705,6 +707,7 @@ impl Plugins {
             message: shown(r.problems).join("\n"),
         })?;
         let (content, mut problems) = Content::read(&manifest, &files);
+        problems.extend(page::unbuilt(&manifest, &files));
         problems.extend(self.objections(&manifest, &content, &source));
         let problems = shown(problems);
         let replaces = |version: String, old: Source, left: bool, new_permissions| {
@@ -1567,6 +1570,7 @@ pub fn check(path: &Path, host: &Host) -> (Option<(Manifest, Content, Files)>, V
         Err(r) => return (None, shown(r.problems)),
     };
     let (content, mut problems) = Content::read(&m, &files);
+    problems.extend(page::unbuilt(&m, &files));
     problems.extend(m.unfit(host));
     (Some((m, content, files)), shown(problems))
 }

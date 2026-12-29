@@ -3,11 +3,12 @@
 // lends the GL context and drives zoom and cross-fade timing through draw().
 
 import { GlRenderer, type Picture } from "@/treemap/gl";
-import type { TagItem } from "@/treemap/paint";
+import { STRIDE, type TagItem } from "@/treemap/paint";
 import { drawTags, drawTexts, type PreparedText, prepareTexts } from "@/treemap/text";
 
 import { type HoverLook, NO_HOVER } from "../hoverLook";
 import { type DrawPass, HIT_NONE, type Hit, type PaintSettings, type RectFrame, VISUAL_API, type VisualComponent, type VisualContext, type VisualInstance } from "../types";
+import { Fade } from "../recolor";
 import { flameGeometry } from "./geometry";
 import { flameHover } from "./hover";
 import { Instances, moveTags, moveTexts, paintFlame, paintFlameOverlay, zoomXform } from "./paint";
@@ -26,6 +27,7 @@ class FlameInstance implements VisualInstance<RectFrame> {
   private frame: RectFrame | null = null;
   private settings: PaintSettings | null = null;
   private texts: PreparedText[] = [];
+  private readonly fade = new Fade<PreparedText>(STRIDE);
   private tags: TagItem[] = [];
 
   constructor(ctx: VisualContext) {
@@ -33,11 +35,14 @@ class FlameInstance implements VisualInstance<RectFrame> {
     this.gl = rects(ctx);
   }
 
-  setFrame(f: RectFrame, s: PaintSettings): void {
+  setFrame(f: RectFrame, s: PaintSettings, recolor = false): void {
+    this.fade.start(recolor && f === this.frame ? this.mainBuf.data : undefined, this.main?.count ?? 0, this.texts);
     this.frame = f;
     this.settings = s;
     const p = paintFlame(f, s, this.mainBuf);
     this.main = this.gl.upload(p.instances, p.count, this.main);
+    const from = this.fade.fills(p.instances, p.count);
+    if (from || this.main.from) this.gl.recolor(this.main, from);
     // truncated once per frame (UI-TM-17); draws and animation frames reuse it
     this.texts = prepareTexts(this.ctx.text, p.texts);
     this.tags = p.tags;
@@ -57,7 +62,8 @@ class FlameInstance implements VisualInstance<RectFrame> {
     const m = zoomXform(f, p.zoom, this.settings.reduced);
     this.gl.use(f.info.width, f.info.height);
     const [sx, sy, tx, ty] = m ? [m.sx, m.sy, m.tx, m.ty] : [1, 1, 0, 0];
-    this.gl.draw(this.main, sx, sy, tx, ty, p.alpha);
+    if (this.fade.over(p.mix)) this.gl.recolor(this.main, null);
+    this.gl.draw(this.main, sx, sy, tx, ty, p.alpha, p.mix, p.glow);
     if (this.over) this.gl.draw(this.over, sx, sy, tx, ty, p.alpha);
     this.drawLabels(p);
     return false;
@@ -67,7 +73,8 @@ class FlameInstance implements VisualInstance<RectFrame> {
     const f = this.frame;
     if (!f || !this.settings) return;
     const m = zoomXform(f, p.zoom, this.settings.reduced);
-    drawTexts(this.ctx.text, m ? moveTexts(this.texts, m) : this.texts, p.alpha, p.shade);
+    const texts = this.fade.texts(p.mix) ?? this.texts;
+    drawTexts(this.ctx.text, m ? moveTexts(texts, m) : texts, p.alpha, p.shade);
     drawTags(this.ctx.text, m ? moveTags(this.tags, m) : this.tags, f.info.dpr, p.alpha, p.shade);
   }
 

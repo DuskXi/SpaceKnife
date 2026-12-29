@@ -82,7 +82,7 @@ pub struct Visualization {
 | `flame.v1` | `x y w h` | `FlameGeometry{kind:"flame", origin, row_h, rows, gap, root}` | 根条 | 已展开的实心条，子条在下一带 |
 | `polar.v1` | `a0 a1 r0 r1` | `PolarGeometry{kind:"polar", cx, cy, radius, hole, ring_w, rings, gap, unit}` | 中心圆 | 已展开的实心扇区，子扇区在下一环 |
 
-通用列（`key node parent kind depth cls label size count flags tag tone branch name_len`，对比视图另有 `delta dstat`）和每个字段的含义见 protocol.md 4.1–4.4。`FrameRoot` 是缩放根本身（它不是一行），字段与同名列相同。`flash[].row = −1` 表示缩放根，只在分区布局里出现。
+通用列（`key node parent kind depth cls label size count flags tag tone branch name_len top top_share mid mid_share detail detail_share place place_part`，对比视图另有 `delta dstat`）和每个字段的含义见 protocol.md 4.1–4.4。`FrameRoot` 是缩放根本身（它不是一行），字段与同名列相同。`flash[].row = −1` 表示缩放根，只在分区布局里出现。
 
 ## 5. 分区引擎（`layout/partition.rs`）
 
@@ -218,9 +218,9 @@ interface VisualGeometry<F> {                 // 纯函数，物理像素
   touches(f, frame): Uint8Array;              // 图上的一个框碰到哪些行：0 没碰到，1 一部分，2 整个在里面（引用，plugins.md 5.5）
 }
 interface VisualInstance<F> {
-  setFrame(f, s: PaintSettings): void;        // 新帧对象 = 新帧；同一帧对象 = 只改了绘制设置
+  setFrame(f, s: PaintSettings, recolor?): void; // 新帧对象 = 新帧；同一帧对象 = 只改了绘制设置；recolor：同一帧换了颜色，随 draw 的 mix 过渡（visual/recolor.ts）
   hover(hit): HoverLook;                      // 指着这一行时，图上面要摆的几样小东西（visual/hoverLook.ts）；图本身不重画
-  draw(p: { now, alpha, zoom: { row, t } | null, shade? }): boolean;  // 不清屏；shade(行)：别的亮着时这一行的文字还剩几成
+  draw(p: { now, alpha, zoom: { row, t } | null, shade?, mix?, glow? }): boolean;  // 不清屏；shade(行)：别的亮着时这一行的文字还剩几成；mix：换颜色走了多少；glow：新出现的「认得的地方」多亮
   drawLabels(p): void;                        // 只画文字层，图本身没变
   dispose(): void;
   contextRestored(): void;

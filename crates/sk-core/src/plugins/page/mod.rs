@@ -4,7 +4,11 @@
 //!
 //! The answers are made here, once, for both shells. A shell only hands them on.
 
+mod built;
+
 use std::sync::Arc;
+
+pub use built::unbuilt;
 
 use super::package::Files;
 
@@ -22,8 +26,8 @@ pub const BRIDGE: &str = include_str!("bridge.js");
 pub const CHECK: &str = include_str!("check.html");
 pub const CHECK_ID: &str = "check";
 pub const CHECK_HOST: &str = "check.localhost";
-const V1_JS: &str = include_str!("v1.js");
-const V1_CSS: &str = include_str!("v1.css");
+pub const V1_JS: &str = include_str!("v1.js");
+pub const V1_CSS: &str = include_str!("v1.css");
 
 /// Longest text a page may send in one message, and is sent.
 pub const MAX_MESSAGE: usize = 1 << 20;

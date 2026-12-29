@@ -1,0 +1,113 @@
+{
+  "cleanup_candidates": {
+    "all": [
+      "scan.read"
+    ],
+    "any": []
+  },
+  "close_scan": {
+    "all": [],
+    "any": [
+      "scan.start",
+      "snapshots.read"
+    ]
+  },
+  "compare_folders": {
+    "all": [
+      "scan.read"
+    ],
+    "any": []
+  },
+  "deletion_basket": {
+    "all": [
+      "basket.stage"
+    ],
+    "any": []
+  },
+  "describe": {
+    "all": [
+      "scan.read"
+    ],
+    "any": []
+  },
+  "find": {
+    "all": [
+      "scan.read"
+    ],
+    "any": []
+  },
+  "list_children": {
+    "all": [
+      "scan.read"
+    ],
+    "any": []
+  },
+  "list_drives": {
+    "all": [
+      "scan.start"
+    ],
+    "any": []
+  },
+  "list_scans": {
+    "all": [
+      "scan.read"
+    ],
+    "any": []
+  },
+  "list_snapshots": {
+    "all": [
+      "snapshots.read"
+    ],
+    "any": []
+  },
+  "open_snapshot": {
+    "all": [
+      "snapshots.read"
+    ],
+    "any": []
+  },
+  "scan": {
+    "all": [
+      "scan.start"
+    ],
+    "any": []
+  },
+  "scan_status": {
+    "all": [
+      "scan.read"
+    ],
+    "any": []
+  },
+  "show": {
+    "all": [
+      "view.control",
+      "scan.read"
+    ],
+    "any": []
+  },
+  "sort_by_purpose": {
+    "all": [
+      "scan.read"
+    ],
+    "any": []
+  },
+  "stage_for_deletion": {
+    "all": [
+      "basket.stage",
+      "scan.read"
+    ],
+    "any": []
+  },
+  "survey": {
+    "all": [
+      "scan.read"
+    ],
+    "any": []
+  },
+  "unstage_own": {
+    "all": [
+      "basket.stage"
+    ],
+    "any": []
+  }
+}

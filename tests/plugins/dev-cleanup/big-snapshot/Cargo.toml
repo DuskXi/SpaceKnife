@@ -1,0 +1,12 @@
+# 单独的一个小工具，不在主工作区里：只在量大扫描时用
+[package]
+name = "big-snapshot"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+sk-store = { path = "../../../../crates/sk-store" }
+serde_json = "1"

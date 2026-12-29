@@ -10,8 +10,10 @@
 
 pub mod api;
 pub mod asking;
+pub mod following;
 pub mod hover;
 pub mod http;
+mod look;
 mod looking;
 pub mod net;
 pub mod outside;
@@ -78,6 +80,10 @@ const WORK_EVERY: Duration = Duration::from_millis(100);
 pub enum End {
     /// the user closed it, or the program did
     Closed,
+    /// its files were built anew while it is written ([`following`]): it is to be opened again
+    Changed,
+    /// what was built asks for more than the user agreed to: it is not followed any more
+    Refused,
     /// its web process ended by itself
     Crashed,
     /// it took too much memory
@@ -101,6 +107,8 @@ impl End {
     const fn as_str(self) -> &'static str {
         match self {
             End::Closed => "closed",
+            End::Changed => "changed",
+            End::Refused => "refused",
             End::Crashed => "crashed",
             End::Memory => "memory",
             End::Flood => "flood",
@@ -143,6 +151,8 @@ pub struct View {
     /// the last question not answered yet, since when
     asked: Mutex<Option<Instant>>,
     hung: AtomicBool,
+    /// something went wrong in it, and the interface has heard of the first of it
+    troubled: AtomicBool,
     /// the tools, for this view: the scans it opens are its own to close
     toolbox: Toolbox,
     /// calls under way, by the page's number
@@ -234,11 +244,16 @@ impl View {
         self.work.lock().now.is_some()
     }
 
-    /// The plugins are on, this one is, and it is the version that was opened.
+    /// The plugins are on, and this one is.
+    fn is_on(&self, server: &Server) -> bool {
+        server.plugins.on() && server.plugins.get(&self.plugin).is_some_and(|p| p.works())
+    }
+
+    /// And what was opened is what runs: the installed version, or what its author built last.
     fn may_run(&self, server: &Server) -> bool {
         let p = server.plugins.get(&self.plugin);
-        let same = p.is_some_and(|p| p.works() && p.record.fingerprint == self.fingerprint);
-        same && server.plugins.on()
+        let same = p.is_some_and(|p| server.plugin_host.runs(&p) == self.fingerprint);
+        same && self.is_on(server)
     }
 
     fn has_ended(&self) -> bool {
@@ -247,6 +262,12 @@ impl View {
 
     /// Sends the page a message; false when the view is gone or doesn't take any more.
     pub fn send(&self, message: &Value) -> bool {
+        // held against the types that plugins are written with, in every test
+        if cfg!(debug_assertions)
+            && let Err(e) = crate::tools::answers::check_event(message)
+        {
+            panic!("the event is not what its type says (tools/answers.rs): {e}");
+        }
         let out = self.out.lock();
         let Some(place) = out.as_ref().and_then(|o| o.try_reserve().ok()) else {
             return false;
@@ -348,7 +369,7 @@ impl View {
             if view.has_ended() {
                 return None;
             }
-            if let Some(slow) = &server.config.store_fault {
+            if let Some(slow) = &server.config.plugin_fault {
                 slow("store");
             }
             let store = store.get_or_insert_with(|| {
@@ -584,6 +605,11 @@ pub struct PluginHost {
     pub unwanted: stage::Refused,
     /// the language the pages were told
     said_in: Mutex<Option<sk_core::i18n::Language>>,
+    /// the user's own colours, as the pages were told ([`look`])
+    dressed: Mutex<Value>,
+    /// the plugin that comes from its author's folder now, and those that did in this run
+    following: Mutex<Option<Arc<following::Followed>>>,
+    followed: Mutex<Vec<String>>,
 }
 
 /// See [`PluginHost::hold`].
@@ -729,6 +755,12 @@ impl PluginHost {
         let (State::Good, Some(manifest)) = (&p.state, &p.manifest) else {
             return refuse(tr!("先在设置的「插件」页启用它"));
         };
+        // while it is written: what its author built last, which asks for nothing else
+        let copy = self.copy_of(plugin, &p.record);
+        let (files, manifest, fingerprint) = match copy {
+            Some(c) => (c.files, c.manifest, c.fingerprint),
+            None => (files, manifest.clone(), p.record.fingerprint.clone()),
+        };
         let Some(entry) = &manifest.page else {
             return refuse(tr!("它是扩展包，没有自己的页面"));
         };
@@ -756,7 +788,7 @@ impl PluginHost {
             plugin: plugin.to_owned(),
             page: Page::new(plugin, &entry.entry, files, addresses),
             manifest: manifest.clone(),
-            fingerprint: p.record.fingerprint.clone(),
+            fingerprint,
             out: Mutex::new(Some(out)),
             ended: AtomicBool::new(false),
             budget: Mutex::new((BURST, Instant::now())),
@@ -767,6 +799,7 @@ impl PluginHost {
             looks: Mutex::default(),
             singly: Mutex::default(),
             hung: AtomicBool::new(false),
+            troubled: AtomicBool::new(false),
             toolbox: Toolbox::for_plugin(server.clone(), plugin),
             calls: Mutex::default(),
             requests: Arc::new(Semaphore::new(api::REQUESTS)),
@@ -791,9 +824,13 @@ impl PluginHost {
             answers: Mutex::default(),
             verdicts: Mutex::default(),
         });
+        if let Some(at) = &server.config.plugin_fault {
+            at("open");
+        }
         self.views.lock().insert(view.id.clone(), view.clone());
-        // who switched it off since it was looked at above has found no view to close
-        if !view.may_run(server) {
+        // who switched it off since it was looked at above has found no view to close (one whose author
+        // built another meanwhile is loaded again: `following`)
+        if !view.is_on(server) {
             self.end(server, &view.id, End::Closed);
             return refuse(tr!("先在设置的「插件」页启用它"));
         }
@@ -934,6 +971,7 @@ impl PluginHost {
 
     /// Closes the views of plugins that may not run any more (switched off, uninstalled, changed).
     pub fn recheck(&self, server: &Arc<Server>) {
+        self.check_following(server);
         self.said.recheck(server);
         for v in self.all() {
             if !v.may_run(server) {
@@ -989,6 +1027,17 @@ impl PluginHost {
         let now = sk_core::i18n::language();
         if self.said_in.lock().replace(now).is_some_and(|l| l != now) {
             self.tell_context(server);
+        }
+    }
+
+    /// The user's accent, the classes' colours or less motion may be others now.
+    pub fn look(&self, server: &Arc<Server>) {
+        let now = look::message(server);
+        let was = std::mem::replace(&mut *self.dressed.lock(), now.clone());
+        if was != now {
+            for v in self.all() {
+                v.send(&now);
+            }
         }
     }
 
@@ -1130,6 +1179,28 @@ impl PluginHost {
         });
     }
 
+    /// The page asked for a file that the plugin doesn't have. Its author reads that in the output, and
+    /// the user where they wait for the page: it may be all there is to know.
+    pub fn missing(&self, server: &Server, view: &str, path: &str) {
+        let Some(v) = self.get(view).filter(|v| v.may_say()) else {
+            return;
+        };
+        // (browsers ask for that one by themselves)
+        if path.ends_with("favicon.ico") {
+            return;
+        }
+        let path = sk_core::plugins::manifest::quoted(path.trim_start_matches('/'));
+        let what = tr!("页面要的文件「{path}」不在插件里", path = path);
+        self.note(&v.plugin, "error", what.clone());
+        self.trouble(server, &v, &what);
+    }
+
+    fn trouble(&self, server: &Server, v: &View, what: &str) {
+        if !v.troubled.swap(true, Ordering::AcqRel) {
+            self.tell(server, v, PluginViewNews::Trouble, what);
+        }
+    }
+
     /// The user wants the page to stop what it is at.
     pub fn stop_work(&self, view: &str) {
         if let Some(v) = self.get(view) {
@@ -1180,6 +1251,7 @@ impl PluginHost {
         }
         if m.ready.is_some() {
             self.work(server, &v, None); // (a page that was loaded again)
+            v.send(&look::message(server));
             self.tell(server, &v, PluginViewNews::Ready, "");
         }
         if m.drawn.is_some() {
@@ -1213,9 +1285,18 @@ impl PluginHost {
             let level = ["debug", "info", "warn", "error"]
                 .into_iter()
                 .find(|x| *x == l.level);
-            let text = sk_core::plugins::manifest::visible(&l.text);
-            let text = text.chars().take(2000).collect();
-            self.note(&v.plugin, level.unwrap_or("info"), text);
+            let shown = |text: &str, most| -> String {
+                let text = sk_core::plugins::manifest::visible(text);
+                text.chars().take(most).collect()
+            };
+            // (its own words, marked as such; where it was, the author reads below)
+            if level == Some("error")
+                && let Some(first) = l.text.lines().find(|l| !l.trim().is_empty())
+            {
+                let text = shown(first, 200);
+                self.trouble(server, &v, &tr!("插件说：{text}", text = text));
+            }
+            self.note(&v.plugin, level.unwrap_or("info"), shown(&l.text, 2000));
         }
     }
 

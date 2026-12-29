@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use sk_core::classes::ClassTable;
-use sk_core::filter::classes::{ClassMap, FolderClasses};
+use sk_core::filter::classes::{ClassMap, FolderClasses, Folders};
 use sk_core::layout::basis::Basis;
 use sk_core::summary::{Gaps, Walk, summarize_node};
 use sk_protocol::scan::SummaryPart;
@@ -42,7 +42,7 @@ fn tree() -> Store {
 struct Broken;
 
 impl FolderClasses for Broken {
-    fn column(&self, _: &Nodes, _: &ClassMap) -> Option<Arc<Vec<u8>>> {
+    fn folders(&self, _: &Nodes, _: &ClassMap) -> Option<Folders> {
         panic!("index 213288 is out of bounds for axis 0 with size 213161")
     }
 }

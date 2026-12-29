@@ -1,0 +1,484 @@
+{
+  "$defs": {
+    "RawCommand": {
+      "additionalProperties": false,
+      "properties": {
+        "i18n": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "type": "object"
+        },
+        "id": {
+          "description": "What the event `command` says.",
+          "type": "string"
+        },
+        "places": {
+          "description": "Where it is offered, besides the command palette: `start`: a card on the start page;\n`scan-done`: above the picture when a scan is done; `details`: beside what is selected.",
+          "items": {
+            "enum": [
+              "start",
+              "scan-done",
+              "details"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        },
+        "when": {
+          "description": "When it can be used: `always`; `scan`: while one is open; `selection`: while something is\nselected.",
+          "enum": [
+            "always",
+            "scan",
+            "selection"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title"
+      ],
+      "type": "object"
+    },
+    "RawContents": {
+      "additionalProperties": false,
+      "properties": {
+        "class-colors": {
+          "description": "A file with colours for the file classes.",
+          "type": "string"
+        },
+        "export-templates": {
+          "description": "Templates for exports: `templates/*.sktpl`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "insights": {
+          "description": "Files with rules on what can be cleaned up: `rules/*.toml`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "RawEndpoint": {
+      "additionalProperties": false,
+      "properties": {
+        "headers": {
+          "description": "Request headers of its own that the page wants to set.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "i18n": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "type": "object"
+        },
+        "id": {
+          "description": "For `sk.net.fetch({ endpoint })`.",
+          "type": "string"
+        },
+        "optional": {
+          "description": "Not ticked until the user wants it.",
+          "type": "boolean"
+        },
+        "placeholder": {
+          "description": "Shown in the empty field.",
+          "type": "string"
+        },
+        "suggest": {
+          "description": "An address on this computer that the user can take over with one click.",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "description": "A fixed address. Left out: the user enters one in the settings.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title"
+      ],
+      "type": "object"
+    },
+    "RawOption": {
+      "additionalProperties": false,
+      "properties": {
+        "i18n": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "type": "object"
+        },
+        "title": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "title"
+      ],
+      "type": "object"
+    },
+    "RawPage": {
+      "additionalProperties": false,
+      "properties": {
+        "entry": {
+          "description": "The page, in the plugin's folder: `index.html`.",
+          "type": "string"
+        },
+        "height": {
+          "description": "The height it would like as a strip, 120 to 800.",
+          "maximum": 800,
+          "minimum": 120,
+          "type": "integer"
+        },
+        "icon": {
+          "description": "Its icon, an SVG or PNG in the plugin's folder.",
+          "type": "string"
+        },
+        "opens": {
+          "description": "Where it can be; the first is where it opens, and the user can move it. `left` or `right`: a\ncolumn at either side. `bottom`: a strip below the picture. `tab`: a tab of its own. Left out:\na column.",
+          "items": {
+            "enum": [
+              "left",
+              "right",
+              "bottom",
+              "tab",
+              "panel"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "takes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "waits": {
+          "description": "SpaceKnife shows its loading screen until the page calls `sk.ready()`.",
+          "type": "boolean"
+        },
+        "width": {
+          "description": "The width it would like as a column, 280 to 1200.",
+          "maximum": 1200,
+          "minimum": 280,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "entry"
+      ],
+      "type": "object"
+    },
+    "RawPermission": {
+      "additionalProperties": false,
+      "properties": {
+        "i18n": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "type": "object"
+        },
+        "use": {
+          "description": "`scan.read`: read the open scans. `scan.start`: start scans, list the drives.\n`snapshots.read`: list and open snapshots. `view.control`: change the picture. `basket.stage`:\nput items into the Delete basket. `net`: reach the `endpoints`. `files.save`: save a file where\nthe user says.",
+          "enum": [
+            "scan.read",
+            "scan.start",
+            "snapshots.read",
+            "view.control",
+            "basket.stage",
+            "net",
+            "files.save"
+          ],
+          "type": "string"
+        },
+        "why": {
+          "description": "What for, in a sentence the user understands. It is shown as your words.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "use",
+        "why"
+      ],
+      "type": "object"
+    },
+    "RawRequires": {
+      "additionalProperties": false,
+      "properties": {
+        "api": {
+          "description": "The interface its page was written for: 1.",
+          "enum": [
+            1
+          ],
+          "type": "integer"
+        },
+        "host": {
+          "description": "The versions of SpaceKnife it runs on: `>=0.3.8`, `>=0.3.8, <0.5`.",
+          "type": "string"
+        },
+        "platforms": {
+          "description": "Left out: all of them.",
+          "items": {
+            "enum": [
+              "windows",
+              "linux",
+              "macos"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "api"
+      ],
+      "type": "object"
+    },
+    "RawSecret": {
+      "additionalProperties": false,
+      "properties": {
+        "endpoint": {
+          "description": "The endpoint it is sent to, and to no other.",
+          "type": "string"
+        },
+        "format": {
+          "default": "{}",
+          "description": "What is sent there; `{}` is the key: `Bearer {}`.",
+          "type": "string"
+        },
+        "header": {
+          "description": "The request header it goes into: `Authorization`.",
+          "type": "string"
+        },
+        "i18n": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "type": "object"
+        },
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "endpoint",
+        "header"
+      ],
+      "type": "object"
+    },
+    "RawSetting": {
+      "additionalProperties": false,
+      "properties": {
+        "default": true,
+        "description": {
+          "type": "string"
+        },
+        "i18n": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "type": "object"
+        },
+        "key": {
+          "description": "Its name in `sk.settings`.",
+          "type": "string"
+        },
+        "max": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "min": {
+          "description": "Of a number.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "options": {
+          "description": "Of a choice.",
+          "items": {
+            "$ref": "#/$defs/RawOption"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "text",
+            "number",
+            "switch",
+            "choice"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "type",
+        "title",
+        "default"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "author": {
+      "type": "string"
+    },
+    "commands": {
+      "description": "What the user can choose without opening it first.",
+      "items": {
+        "$ref": "#/$defs/RawCommand"
+      },
+      "type": "array"
+    },
+    "contents": {
+      "$ref": "#/$defs/RawContents",
+      "description": "Rules, templates and colours it brings along."
+    },
+    "description": {
+      "description": "One sentence on what it does.",
+      "type": "string"
+    },
+    "endpoints": {
+      "description": "The addresses it may reach, with the permission `net`.",
+      "items": {
+        "$ref": "#/$defs/RawEndpoint"
+      },
+      "type": "array"
+    },
+    "homepage": {
+      "description": "Only shown, never opened by itself.",
+      "type": "string"
+    },
+    "i18n": {
+      "additionalProperties": {
+        "additionalProperties": {
+          "type": "string"
+        },
+        "type": "object"
+      },
+      "description": "Translations, by language and field: `[i18n.zh]`, then `name = \"…\"`.",
+      "type": "object"
+    },
+    "id": {
+      "description": "`<your name>.<plugin>`: lower-case letters, digits, dots and hyphens, with a dot in it. Never\nchange it once published: settings and data belong to it. `spaceknife.` is taken.",
+      "maxLength": 60,
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*(?:\\.[a-z0-9]+(?:-[a-z0-9]+)*)+$",
+      "type": "string"
+    },
+    "license": {
+      "description": "As SPDX writes it: `MIT`.",
+      "type": "string"
+    },
+    "manifest": {
+      "description": "The version of this file's format: 1.",
+      "enum": [
+        1
+      ],
+      "type": "integer"
+    },
+    "name": {
+      "description": "What everyone sees whose language has no translation in `i18n`.",
+      "type": "string"
+    },
+    "page": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RawPage"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The page it shows. Without it the plugin is an extension pack: data, no code."
+    },
+    "permissions": {
+      "description": "What it may do. The user reads this when switching it on, and can switch off any of them later.",
+      "items": {
+        "$ref": "#/$defs/RawPermission"
+      },
+      "type": "array"
+    },
+    "requires": {
+      "$ref": "#/$defs/RawRequires",
+      "description": "Which SpaceKnife it runs on."
+    },
+    "secrets": {
+      "description": "Keys the user enters in SpaceKnife's settings. The plugin never sees them.",
+      "items": {
+        "$ref": "#/$defs/RawSecret"
+      },
+      "type": "array"
+    },
+    "settings": {
+      "description": "Settings SpaceKnife shows for it; `sk.settings` reads them.",
+      "items": {
+        "$ref": "#/$defs/RawSetting"
+      },
+      "type": "array"
+    },
+    "version": {
+      "description": "The version, as the git tag has it without its `v`: `1.2.0`.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "manifest",
+    "id",
+    "version",
+    "name",
+    "requires"
+  ],
+  "title": "plugin.toml of a SpaceKnife plugin",
+  "type": "object"
+}

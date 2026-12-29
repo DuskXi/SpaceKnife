@@ -166,7 +166,8 @@ function onMenuKey(e: KeyboardEvent): void {
 </script>
 
 <template>
-  <div :class="['filter', { disabled, 'pane-filter': pane }]" :data-point="pane ? undefined : 'filter'" :data-help="syntax === 'everything' ? 'filtering-everything' : 'filtering'">
+  <!-- in the toolbar it counts as this wide even where it has given way to the breadcrumb (lib/toolbarFit.ts) -->
+  <div :class="['filter', { disabled, 'pane-filter': pane }]" data-fit-min="220" data-fit-width="220" :data-point="pane ? undefined : 'filter'" :data-help="syntax === 'everything' ? 'filtering-everything' : 'filtering'">
     <label :for="inputId" class="sr-only">{{ pane ? t("过滤{pane}", { pane }) : t("过滤") }}</label>
     <div ref="menuBox" class="filter-syntax">
       <button

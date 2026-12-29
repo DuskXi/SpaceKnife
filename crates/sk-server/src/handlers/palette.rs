@@ -198,7 +198,7 @@ fn plugin_rows(server: &Server, q: &str, has_scan: bool) -> Vec<PaletteCommand> 
         let Some(m) = p.manifest.as_ref().filter(|m| m.has_code()) else {
             continue;
         };
-        let name = m.name.shown();
+        let name = server.plugin_host.name_of(&p.id, m);
         let open = tr!("打开插件「{name}」", name = name.as_str());
         let mut row = |id: String, title: String, enabled: bool| {
             if out.len() >= COMMANDS_SHOWN {

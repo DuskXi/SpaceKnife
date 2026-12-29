@@ -1,0 +1,1592 @@
+# The places SpaceKnife knows (docs/class-tree-and-places.md, section 3 and appendix 2).
+#
+# paths    which folders of a path: "^" is the top of a drive, a "/" in front the top of a Unix
+#          system, "~" a home folder, {a,b} either, "*" anything within a name. What stands in
+#          round brackets at the start only has to be above it, and isn't part of the place.
+# holds    instead of paths, or as well: a folder of any name that holds one of these.
+# signs    what else speaks for it, one of them is enough; with " + " between, all are needed.
+#          A slash at the end: a folder. "../": beside it. "%": the same name twice. "place": the
+#          place itself does, where only the system and administrators can make folders.
+#          "!": it must not be there.
+# within   only inside another known place, on that one's signs. A "*" at the end: each folder there.
+# quiet    too common a name to say "looks like it" by the name alone.
+#          A project: not said of one inside another project.
+# generic  gives way to a more particular one for the same folder.
+# closed   true: no projects, nor what they build or download, are looked for inside;
+#          "projects": no projects.
+# many     how several of them inside the place around them are counted.
+#
+# and what the files in it count as, for those the class tree can't tell by themselves:
+# takes    all are of this class.
+# rest     those that are in no class are of this one.
+# project  it is a project (the setting classes.projects says what that means).
+# leaf     where they go below "code", when they are of a project.
+# unknown  what the ones are that nothing else is known of (a material of docs/composition.md): the
+#          blobs of Ollama have no extension, and are models all the same.
+#
+# It says what something is. Nothing in here is about whether it may be deleted.
+
+# ---------------------------------------------------------------------- games
+
+[[place]]
+id = "steam"
+name = "Steam"
+i18n.en.name = "Steam"
+kind = "game"
+paths = ["Steam", "(~)/.steam/steam"]
+signs = ["steamapps/ + steam.exe", "steamapps/ + steam.sh", "steamapps/ + steam.dll", "steamapps/ + ubuntu12_32/", "steamapps/ + Steam.AppBundle/", "steamapps/ + config/ + userdata/"]
+quiet = true
+
+[[place]]
+id = "steam-apps"
+name = "Steam 游戏库"
+i18n.en.name = "Steam library"
+kind = "game"
+paths = ["{Steam,SteamLibrary,steam}/steamapps", "steamapps"]
+signs = ["appmanifest_*.acf", "libraryfolders.vdf", "../libraryfolder.vdf"]
+generic = true
+closed = true
+takes = "game"
+unknown = "game_data"
+
+[[place]]
+id = "steam-library"
+name = "Steam 游戏库"
+i18n.en.name = "Steam library"
+kind = "game"
+paths = ["{Steam,SteamLibrary,steam}/steamapps/common", "steamapps/common"]
+signs = ["../appmanifest_*.acf", "../libraryfolders.vdf", "../../libraryfolder.vdf"]
+closed = true
+unknown = "game_data"
+
+[[place]]
+id = "steam-game"
+name = "一个游戏"
+i18n.en.name = "A game"
+kind = "game"
+within = "steam-library"
+paths = ["*"]
+many = "{n} 个游戏"
+i18n.en.many = "{n|# game|# games}"
+
+[[place]]
+id = "steam-workshop"
+name = "Steam 创意工坊内容"
+i18n.en.name = "Steam Workshop content"
+kind = "game"
+paths = ["steamapps/workshop"]
+signs = ["appworkshop_*.acf", "../appmanifest_*.acf"]
+closed = true
+
+[[place]]
+id = "steam-shadercache"
+name = "Steam 着色器缓存"
+i18n.en.name = "Steam shader cache"
+kind = "cache"
+paths = ["steamapps/shadercache"]
+signs = ["../appmanifest_*.acf"]
+unknown = "cache_data"
+
+[[place]]
+id = "steam-compatdata"
+name = "Proton 兼容层数据"
+i18n.en.name = "Proton compatibility data"
+kind = "game"
+paths = ["steamapps/compatdata"]
+signs = ["*/pfx/"]
+closed = true
+
+[[place]]
+id = "epic-launcher"
+name = "Epic Games 启动器"
+i18n.en.name = "Epic Games launcher"
+kind = "game"
+paths = ["Epic Games/Launcher"]
+signs = ["Portal/", "Engine/"]
+
+[[place]]
+id = "epic-game"
+name = "Epic 上的一个游戏"
+i18n.en.name = "A game from Epic"
+kind = "game"
+paths = ["(Epic Games)/*"]
+signs = [".egstore/"]
+quiet = true
+closed = true
+takes = "game"
+unknown = "game_data"
+
+[[place]]
+id = "epic-data"
+name = "Epic Games 启动器数据"
+i18n.en.name = "Epic Games launcher data"
+kind = "game"
+paths = ["(^/ProgramData)/Epic/EpicGamesLauncher"]
+signs = ["Data/Manifests/", "Data/"]
+
+[[place]]
+id = "gog-galaxy"
+name = "GOG Galaxy"
+i18n.en.name = "GOG Galaxy"
+kind = "game"
+paths = ["GOG Galaxy"]
+signs = ["GalaxyClient.exe", "Dependencies/"]
+
+[[place]]
+id = "gog-game"
+name = "GOG 上的一个游戏"
+i18n.en.name = "A game from GOG"
+kind = "game"
+holds = ["goggame-*.info", "goggame-*.hashdb"]
+closed = true
+takes = "game"
+unknown = "game_data"
+
+[[place]]
+id = "xbox-game"
+name = "Xbox 应用装的一个游戏"
+i18n.en.name = "A game from the Xbox app"
+kind = "game"
+paths = ["(XboxGames)/*"]
+signs = ["Content/MicrosoftGame.config", "Content/appxmanifest.xml"]
+quiet = true
+closed = true
+takes = "game"
+unknown = "game_data"
+
+[[place]]
+id = "battle-net"
+name = "战网"
+i18n.en.name = "Battle.net"
+kind = "game"
+paths = ["Battle.net"]
+signs = ["Battle.net.exe", "Battle.net Launcher.exe"]
+
+[[place]]
+id = "blizzard-game"
+name = "暴雪的一个游戏"
+i18n.en.name = "A game from Blizzard"
+kind = "game"
+holds = [".build.info + Data/", ".product.db + Data/"]
+closed = true
+takes = "game"
+unknown = "game_data"
+
+[[place]]
+id = "ubisoft-connect"
+name = "育碧 Connect"
+i18n.en.name = "Ubisoft Connect"
+kind = "game"
+paths = ["Ubisoft Game Launcher"]
+signs = ["UbisoftConnect.exe", "upc.exe"]
+
+[[place]]
+id = "ubisoft-game"
+name = "育碧的一个游戏"
+i18n.en.name = "A game from Ubisoft"
+kind = "game"
+holds = ["uplay_install.manifest", "uplay_install.state"]
+closed = true
+takes = "game"
+unknown = "game_data"
+
+[[place]]
+id = "ea-game"
+name = "EA 的一个游戏"
+i18n.en.name = "A game from EA"
+kind = "game"
+paths = ["({EA Games,Origin Games})/*"]
+signs = ["__Installer/"]
+quiet = true
+closed = true
+takes = "game"
+unknown = "game_data"
+
+[[place]]
+id = "riot"
+name = "Riot 启动器和游戏"
+i18n.en.name = "Riot client and games"
+kind = "game"
+paths = ["Riot Games"]
+signs = ["Riot Client/"]
+closed = true
+takes = "game"
+unknown = "game_data"
+
+[[place]]
+id = "mihoyo-launcher"
+name = "米哈游启动器"
+i18n.en.name = "miHoYo launcher"
+kind = "game"
+paths = ["{miHoYo Launcher,HoYoPlay}"]
+signs = ["launcher.exe", "games/"]
+
+[[place]]
+id = "mihoyo-game"
+name = "一个游戏"
+i18n.en.name = "A game"
+kind = "game"
+within = "mihoyo-launcher"
+paths = ["games/*"]
+closed = true
+many = "{n} 个游戏"
+i18n.en.many = "{n|# game|# games}"
+takes = "game"
+unknown = "game_data"
+
+[[place]]
+id = "hypergryph-launcher"
+name = "鹰角启动器"
+i18n.en.name = "Hypergryph launcher"
+kind = "game"
+paths = ["Hypergryph Launcher"]
+signs = ["Launcher.exe", "games/"]
+
+[[place]]
+id = "hypergryph-game"
+name = "一个游戏"
+i18n.en.name = "A game"
+kind = "game"
+within = "hypergryph-launcher"
+paths = ["games/*"]
+closed = true
+many = "{n} 个游戏"
+i18n.en.many = "{n|# game|# games}"
+takes = "game"
+unknown = "game_data"
+
+[[place]]
+id = "wegame"
+name = "WeGame"
+i18n.en.name = "WeGame"
+kind = "game"
+paths = ["WeGame"]
+signs = ["wegame.exe", "tgp_daemon.exe"]
+quiet = true
+
+[[place]]
+id = "unity-game"
+name = "Unity 做的游戏或程序"
+i18n.en.name = "Made with Unity"
+kind = "game"
+holds = ["UnityPlayer.dll + *_Data/", "%.exe + %_Data/", "UnityPlayer.so + *_Data/"]
+generic = true
+takes = "game"
+unknown = "game_data"
+
+[[place]]
+id = "unreal-game"
+name = "Unreal 做的游戏或程序"
+i18n.en.name = "Made with Unreal"
+kind = "game"
+holds = ["Engine/Binaries/ + */Content/Paks/"]
+generic = true
+takes = "game"
+unknown = "game_data"
+
+[[place]]
+id = "godot-game"
+name = "Godot 做的游戏或程序"
+i18n.en.name = "Made with Godot"
+kind = "game"
+holds = ["%.exe + %.pck"]
+generic = true
+takes = "game"
+unknown = "game_data"
+
+[[place]]
+id = "minecraft"
+name = "Minecraft"
+i18n.en.name = "Minecraft"
+kind = "game"
+paths = [".minecraft", "minecraft"]
+signs = ["versions/ + libraries/", "launcher_profiles.json", "saves/ + options.txt"]
+quiet = true
+closed = true
+takes = "game"
+unknown = "game_data"
+
+[[place]]
+id = "saved-games"
+name = "游戏存档"
+i18n.en.name = "Saved games"
+kind = "game"
+paths = ["(~)/Saved Games", "(~/{Documents,OneDrive*/Documents})/{My Games,Paradox Interactive}"]
+signs = ["place"]
+takes = "game"
+unknown = "game_data"
+
+# ---------------------------------------------------------------------- development: projects
+
+[[place]]
+id = "git-repo"
+name = "Git 仓库的数据"
+i18n.en.name = "Git repository data"
+kind = "dev"
+paths = [".git", "*.git"]
+signs = ["HEAD + objects/ + refs/"]
+quiet = true
+closed = true
+leaf = "vcs"
+
+[[place]]
+id = "svn-hg-data"
+name = "SVN 或 Mercurial 版本库"
+i18n.en.name = "SVN or Mercurial repository data"
+kind = "dev"
+paths = [".svn", ".hg"]
+signs = ["wc.db", "entries", "pristine/", "store/", "requires"]
+closed = true
+leaf = "vcs"
+
+[[place]]
+id = "unity-project"
+name = "Unity 工程"
+i18n.en.name = "Unity project"
+kind = "dev"
+holds = ["Assets/ + ProjectSettings/"]
+project = true
+
+[[place]]
+id = "unity-library"
+name = "Unity 工程的缓存"
+i18n.en.name = "Unity project cache"
+kind = "cache"
+within = "unity-project"
+paths = ["Library", "Temp", "Obj"]
+closed = true
+leaf = "dev-cache"
+unknown = "cache_data"
+
+[[place]]
+id = "unreal-project"
+name = "Unreal 工程"
+i18n.en.name = "Unreal project"
+kind = "dev"
+holds = ["*.uproject"]
+project = true
+
+[[place]]
+id = "unreal-generated"
+name = "Unreal 工程生成的文件"
+i18n.en.name = "Files an Unreal project generates"
+kind = "cache"
+within = "unreal-project"
+paths = ["{Intermediate,DerivedDataCache,Binaries}"]
+leaf = "dev-cache"
+unknown = "cache_data"
+
+[[place]]
+id = "godot-project"
+name = "Godot 工程"
+i18n.en.name = "Godot project"
+kind = "dev"
+holds = ["project.godot"]
+project = true
+
+[[place]]
+id = "cargo-project"
+name = "Rust 项目"
+i18n.en.name = "Rust project"
+kind = "dev"
+holds = ["Cargo.toml"]
+project = true
+
+[[place]]
+id = "node-project"
+name = "Node.js 项目"
+i18n.en.name = "Node.js project"
+kind = "dev"
+holds = ["package.json + node_modules/", "package.json + .git/", "package.json + src/", "package.json + tsconfig.json"]
+generic = true
+project = true
+
+[[place]]
+id = "python-project"
+name = "Python 项目"
+i18n.en.name = "Python project"
+kind = "dev"
+holds = ["pyproject.toml", "setup.py", "requirements.txt + *.py"]
+generic = true
+project = true
+
+[[place]]
+id = "go-project"
+name = "Go 项目"
+i18n.en.name = "Go project"
+kind = "dev"
+holds = ["go.mod"]
+project = true
+
+[[place]]
+id = "dotnet-project"
+name = ".NET 或 Visual Studio 解决方案"
+i18n.en.name = ".NET or Visual Studio solution"
+kind = "dev"
+holds = ["*.sln", "*.slnx", "*.csproj", "*.vcxproj"]
+project = true
+
+[[place]]
+id = "java-project"
+name = "Java 或 Kotlin 项目"
+i18n.en.name = "Java or Kotlin project"
+kind = "dev"
+holds = ["pom.xml", "settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts"]
+project = true
+
+[[place]]
+id = "cmake-project"
+name = "CMake 项目"
+i18n.en.name = "CMake project"
+kind = "dev"
+holds = ["CMakeLists.txt"]
+generic = true
+project = true
+
+[[place]]
+id = "xcode-project"
+name = "Xcode 工程"
+i18n.en.name = "Xcode project"
+kind = "dev"
+holds = ["*.xcodeproj/", "*.xcworkspace/ + *.swift", "*.xcworkspace/ + Podfile"]
+project = true
+
+[[place]]
+id = "project"
+name = "一个项目"
+i18n.en.name = "A project"
+kind = "dev"
+holds = [".git/", ".git", ".hg/", ".svn/", "package.json", "composer.json", "Gemfile", "pubspec.yaml", "Package.swift", "mix.exs", "deno.json", "meson.build", "*.fsproj", "*.vbproj"]
+quiet = true
+generic = true
+project = true
+
+[[place]]
+id = "training-run"
+name = "一次模型训练的输出"
+i18n.en.name = "Output of a training run"
+kind = "ai"
+holds = ["events.out.tfevents.*", "trainer_state.json", "wandb/latest-run/", "wandb/run-*/", "wandb/offline-run-*/"]
+
+# ---------------------------------------------------------------------- development: what is built and downloaded
+
+[[place]]
+id = "node-modules"
+name = "Node.js 依赖"
+i18n.en.name = "Node.js dependencies"
+kind = "dev"
+paths = ["node_modules"]
+signs = [".package-lock.json", ".modules.yaml", ".yarn-integrity", ".pnpm/", ".bin/", "../package.json", "*/package.json", "@*/*/package.json"]
+closed = true
+leaf = "installed"
+unknown = "code_packages"
+
+[[place]]
+id = "python-venv"
+name = "Python 虚拟环境"
+i18n.en.name = "Python virtual environment"
+kind = "dev"
+holds = ["pyvenv.cfg"]
+closed = true
+leaf = "installed"
+unknown = "code_packages"
+
+[[place]]
+id = "conda-env"
+name = "conda 环境"
+i18n.en.name = "conda environment"
+kind = "dev"
+holds = ["conda-meta/"]
+closed = true
+leaf = "installed"
+unknown = "code_packages"
+
+[[place]]
+id = "site-packages"
+name = "Python 依赖"
+i18n.en.name = "Python dependencies"
+kind = "dev"
+paths = ["site-packages", "dist-packages"]
+signs = ["*.dist-info/", "*.egg-info/", "pip/"]
+quiet = true
+closed = true
+leaf = "installed"
+unknown = "code_packages"
+
+[[place]]
+id = "cargo-target"
+name = "Rust 编译输出"
+i18n.en.name = "Rust build output"
+kind = "dev"
+paths = ["target"]
+signs = [".rustc_info.json", "CACHEDIR.TAG", "../Cargo.toml"]
+quiet = true
+closed = true
+leaf = "build-folder"
+unknown = "build_output"
+
+[[place]]
+id = "maven-target"
+name = "Maven 编译输出"
+i18n.en.name = "Maven build output"
+kind = "dev"
+paths = ["target"]
+signs = ["../pom.xml"]
+quiet = true
+leaf = "build-folder"
+unknown = "build_output"
+
+[[place]]
+id = "cmake-build"
+name = "CMake 编译输出"
+i18n.en.name = "CMake build output"
+kind = "dev"
+holds = ["CMakeCache.txt + !CMakeLists.txt"]
+closed = true
+leaf = "build-folder"
+unknown = "build_output"
+
+[[place]]
+id = "gradle-build"
+name = "Gradle 编译输出"
+i18n.en.name = "Gradle build output"
+kind = "dev"
+paths = ["build"]
+signs = ["../build.gradle", "../build.gradle.kts"]
+quiet = true
+leaf = "build-folder"
+unknown = "build_output"
+
+[[place]]
+id = "msbuild-output"
+name = ".NET 或 C++ 编译输出"
+i18n.en.name = ".NET or C++ build output"
+kind = "dev"
+paths = ["{bin,obj,x64,Debug,Release}"]
+signs = ["../*.csproj", "../*.vcxproj", "../*.fsproj"]
+quiet = true
+leaf = "build-folder"
+unknown = "build_output"
+
+[[place]]
+id = "js-build"
+name = "前端编译输出"
+i18n.en.name = "Web build output"
+kind = "dev"
+paths = ["{dist,build,out,.next,.nuxt,.output,.svelte-kit,.turbo,.parcel-cache,.vite,.angular}"]
+signs = ["../package.json"]
+quiet = true
+closed = true
+leaf = "build-folder"
+unknown = "build_output"
+
+[[place]]
+id = "python-build"
+name = "Python 打包输出"
+i18n.en.name = "Python packaging output"
+kind = "dev"
+paths = ["{build,dist}"]
+signs = ["../setup.py", "../pyproject.toml"]
+quiet = true
+leaf = "build-folder"
+unknown = "build_output"
+
+[[place]]
+id = "pycache"
+name = "Python 字节码缓存"
+i18n.en.name = "Python bytecode cache"
+kind = "cache"
+paths = ["__pycache__"]
+signs = ["*.pyc"]
+quiet = true
+leaf = "dev-cache"
+unknown = "cache_data"
+
+[[place]]
+id = "python-tool-cache"
+name = "Python 工具缓存"
+i18n.en.name = "Python tool cache"
+kind = "cache"
+paths = ["{.mypy_cache,.pytest_cache,.ruff_cache}"]
+signs = ["CACHEDIR.TAG", ".gitignore"]
+leaf = "dev-cache"
+unknown = "cache_data"
+
+[[place]]
+id = "visual-studio-cache"
+name = "Visual Studio 缓存"
+i18n.en.name = "Visual Studio cache"
+kind = "cache"
+paths = [".vs"]
+signs = ["../*.sln", "../*.slnx", "*/v1?/"]
+leaf = "dev-cache"
+unknown = "cache_data"
+
+[[place]]
+id = "xcode-derived"
+name = "Xcode 编译输出"
+i18n.en.name = "Xcode build output"
+kind = "dev"
+paths = ["(Developer)/Xcode/DerivedData"]
+signs = ["*/info.plist", "ModuleCache.noindex/"]
+leaf = "build-folder"
+unknown = "build_output"
+
+[[place]]
+id = "gradle-local"
+name = "Gradle 项目缓存"
+i18n.en.name = "Gradle project cache"
+kind = "cache"
+paths = [".gradle"]
+signs = ["../build.gradle", "../settings.gradle", "../build.gradle.kts", "../settings.gradle.kts"]
+quiet = true
+leaf = "dev-cache"
+unknown = "cache_data"
+
+# ---------------------------------------------------------------------- development: tools and their caches
+
+[[place]]
+id = "pip-cache"
+name = "pip 下载缓存"
+i18n.en.name = "pip download cache"
+kind = "cache"
+paths = ["(AppData/Local)/pip", "(.cache)/pip", "(Library/Caches)/pip"]
+signs = ["cache/", "http/", "http-v2/", "wheels/"]
+unknown = "cache_data"
+
+[[place]]
+id = "uv-cache"
+name = "uv 缓存"
+i18n.en.name = "uv cache"
+kind = "cache"
+paths = ["(AppData/Local)/uv/cache", "(.cache)/uv"]
+signs = ["CACHEDIR.TAG", "wheels-v*/", "archive-v*/"]
+closed = true
+unknown = "cache_data"
+
+[[place]]
+id = "npm-cache"
+name = "npm 缓存"
+i18n.en.name = "npm cache"
+kind = "cache"
+paths = ["npm-cache", ".npm"]
+signs = ["_cacache/"]
+closed = true
+unknown = "cache_data"
+
+[[place]]
+id = "pnpm-store"
+name = "pnpm 仓库"
+i18n.en.name = "pnpm store"
+kind = "cache"
+paths = ["pnpm/store", ".pnpm-store", "pnpm-store"]
+signs = ["v*/files/", "v*/index/", "v*/index.db"]
+closed = true
+unknown = "cache_data"
+
+[[place]]
+id = "yarn-cache"
+name = "Yarn 缓存"
+i18n.en.name = "Yarn cache"
+kind = "cache"
+paths = ["Yarn/Cache", "(.cache)/yarn"]
+signs = ["v*/"]
+closed = true
+unknown = "cache_data"
+
+[[place]]
+id = "bun"
+name = "Bun"
+i18n.en.name = "Bun"
+kind = "dev"
+paths = [".bun"]
+signs = ["install/", "bin/"]
+quiet = true
+closed = true
+
+[[place]]
+id = "cargo-home"
+name = "Cargo（Rust 包缓存）"
+i18n.en.name = "Cargo (Rust package cache)"
+kind = "cache"
+paths = [".cargo"]
+signs = ["registry/", "bin/"]
+quiet = true
+closed = true
+unknown = "cache_data"
+
+[[place]]
+id = "rustup"
+name = "Rust 工具链"
+i18n.en.name = "Rust toolchains"
+kind = "dev"
+paths = [".rustup"]
+signs = ["toolchains/"]
+closed = "projects"
+
+[[place]]
+id = "go-modules"
+name = "Go 模块缓存"
+i18n.en.name = "Go module cache"
+kind = "cache"
+paths = ["go/pkg/mod"]
+signs = ["cache/"]
+closed = true
+unknown = "cache_data"
+
+[[place]]
+id = "go-build"
+name = "Go 编译缓存"
+i18n.en.name = "Go build cache"
+kind = "cache"
+paths = ["go-build"]
+signs = ["trim.txt", "testexpire.txt"]
+unknown = "cache_data"
+
+[[place]]
+id = "maven-repository"
+name = "Maven 本地仓库"
+i18n.en.name = "Maven local repository"
+kind = "cache"
+paths = [".m2"]
+signs = ["repository/", "settings.xml"]
+closed = true
+unknown = "cache_data"
+
+[[place]]
+id = "gradle-home"
+name = "Gradle 缓存"
+i18n.en.name = "Gradle cache"
+kind = "cache"
+paths = ["(~)/.gradle"]
+signs = ["caches/", "wrapper/"]
+closed = true
+unknown = "cache_data"
+
+[[place]]
+id = "nuget"
+name = "NuGet 包缓存"
+i18n.en.name = "NuGet package cache"
+kind = "cache"
+paths = [".nuget"]
+signs = ["packages/"]
+closed = true
+unknown = "cache_data"
+
+[[place]]
+id = "compiler-cache"
+name = "编译器缓存（ccache、sccache）"
+i18n.en.name = "Compiler cache (ccache, sccache)"
+kind = "cache"
+paths = ["{ccache,.ccache,sccache}"]
+signs = ["ccache.conf", "CACHEDIR.TAG", "0/ + 1/ + a/"]
+quiet = true
+unknown = "cache_data"
+
+[[place]]
+id = "conda-root"
+name = "conda"
+i18n.en.name = "conda"
+kind = "dev"
+paths = ["{anaconda3,miniconda3,miniforge3,mambaforge,Anaconda3,Miniconda3}"]
+signs = ["conda-meta/ + pkgs/"]
+closed = "projects"
+
+[[place]]
+id = "homebrew"
+name = "Homebrew"
+i18n.en.name = "Homebrew"
+kind = "dev"
+paths = ["/opt/homebrew", "(/home)/linuxbrew/.linuxbrew", "(Library/Caches)/Homebrew"]
+signs = ["Cellar/", "downloads/"]
+closed = "projects"
+
+[[place]]
+id = "vscode"
+name = "VS Code 的数据"
+i18n.en.name = "VS Code data"
+kind = "dev"
+paths = ["({AppData/Roaming,.config,Application Support})/{Code,Code - Insiders,VSCodium}"]
+signs = ["User/"]
+closed = "projects"
+
+[[place]]
+id = "cursor"
+name = "Cursor 的数据"
+i18n.en.name = "Cursor data"
+kind = "dev"
+paths = ["({AppData/Roaming,.config,Application Support})/Cursor"]
+signs = ["User/"]
+closed = "projects"
+
+[[place]]
+id = "vscode-extensions"
+name = "VS Code 类编辑器的扩展"
+i18n.en.name = "Extensions of VS Code and its kin"
+kind = "dev"
+paths = ["{.vscode,.vscode-insiders,.vscode-server,.vscode-oss,.cursor,.windsurf,.antigravity,.trae}"]
+signs = ["extensions/extensions.json", "extensions/ + argv.json", "cli/"]
+quiet = true
+closed = true
+
+[[place]]
+id = "jetbrains"
+name = "JetBrains 开发工具的数据"
+i18n.en.name = "JetBrains tools data"
+kind = "dev"
+paths = ["JetBrains"]
+signs = ["Toolbox/", "{IntelliJIdea,IdeaIC,PyCharm,CLion,Rider,WebStorm,GoLand,RustRover,DataGrip,PhpStorm}*/", "Shared/"]
+quiet = true
+closed = "projects"
+
+[[place]]
+id = "android-sdk"
+name = "Android SDK"
+i18n.en.name = "Android SDK"
+kind = "dev"
+paths = ["Android/Sdk", "Android/sdk"]
+signs = ["platform-tools/", "build-tools/", "platforms/"]
+closed = "projects"
+
+[[place]]
+id = "android-avd"
+name = "Android 模拟器"
+i18n.en.name = "Android emulator"
+kind = "vm"
+paths = ["(.android)/avd"]
+signs = ["*.avd/"]
+
+[[place]]
+id = "unity-editors"
+name = "Unity 编辑器"
+i18n.en.name = "Unity editors"
+kind = "dev"
+paths = ["Unity/Hub/Editor"]
+signs = ["*/Editor/"]
+closed = "projects"
+
+[[place]]
+id = "unreal-engine"
+name = "Unreal 引擎"
+i18n.en.name = "Unreal Engine"
+kind = "dev"
+paths = ["UE_*"]
+signs = ["Engine/Binaries/"]
+quiet = true
+closed = "projects"
+
+[[place]]
+id = "visual-studio"
+name = "Visual Studio"
+i18n.en.name = "Visual Studio"
+kind = "dev"
+paths = ["Microsoft Visual Studio"]
+signs = ["Installer/", "20??/"]
+closed = "projects"
+
+[[place]]
+id = "windows-sdk"
+name = "Windows SDK"
+i18n.en.name = "Windows SDK"
+kind = "dev"
+paths = ["Windows Kits"]
+signs = ["1?/", "8.1/"]
+closed = "projects"
+
+# ---------------------------------------------------------------------- virtual machines and containers
+
+[[place]]
+id = "docker-desktop"
+name = "Docker Desktop 的数据"
+i18n.en.name = "Docker Desktop data"
+kind = "vm"
+paths = ["(AppData/Local)/Docker", "(Library/Containers)/com.docker.docker"]
+signs = ["wsl/", "log/", "run/", "Data/vms/"]
+
+[[place]]
+id = "docker-engine"
+name = "Docker 引擎的数据"
+i18n.en.name = "Docker engine data"
+kind = "vm"
+paths = ["(/var/lib)/docker"]
+signs = ["overlay2/", "image/", "containers/"]
+
+[[place]]
+id = "docker-registry"
+name = "Docker 镜像仓库"
+i18n.en.name = "Docker registry"
+kind = "vm"
+paths = ["docker/registry/v2"]
+signs = ["blobs/ + repositories/"]
+unknown = "archives"
+
+[[place]]
+id = "containerd"
+name = "containerd 的数据"
+i18n.en.name = "containerd data"
+kind = "vm"
+paths = ["containerd"]
+signs = ["io.containerd.content.v1.content/", "io.containerd.metadata.v1.bolt/"]
+quiet = true
+
+[[place]]
+id = "podman"
+name = "Podman 容器"
+i18n.en.name = "Podman containers"
+kind = "vm"
+paths = ["containers"]
+signs = ["storage/overlay/", "storage/overlay-layers/", "storage/libpod/"]
+quiet = true
+
+[[place]]
+id = "wsl-distro"
+name = "WSL 的磁盘"
+i18n.en.name = "A disk of WSL"
+kind = "vm"
+holds = ["ext4.vhdx"]
+
+[[place]]
+id = "virtualbox"
+name = "VirtualBox 虚拟机"
+i18n.en.name = "VirtualBox machine"
+kind = "vm"
+holds = ["*.vbox"]
+
+[[place]]
+id = "vmware"
+name = "VMware 虚拟机"
+i18n.en.name = "VMware machine"
+kind = "vm"
+holds = ["*.vmx"]
+
+[[place]]
+id = "hyper-v"
+name = "Hyper-V 虚拟机"
+i18n.en.name = "Hyper-V machines"
+kind = "vm"
+holds = ["Virtual Machines/*.vmcx", "Virtual Machines/ + Virtual Hard Disks/"]
+
+[[place]]
+id = "parallels"
+name = "Parallels 虚拟机"
+i18n.en.name = "Parallels machine"
+kind = "vm"
+paths = ["*.pvm"]
+signs = ["config.pvs"]
+
+[[place]]
+id = "utm"
+name = "UTM 虚拟机"
+i18n.en.name = "UTM machine"
+kind = "vm"
+paths = ["*.utm"]
+signs = ["config.plist"]
+
+[[place]]
+id = "vagrant"
+name = "Vagrant"
+i18n.en.name = "Vagrant"
+kind = "vm"
+paths = [".vagrant.d", ".vagrant"]
+signs = ["boxes/", "machines/"]
+
+# ---------------------------------------------------------------------- models on this computer
+
+[[place]]
+id = "ollama"
+name = "Ollama 的模型"
+i18n.en.name = "Ollama models"
+kind = "ai"
+paths = [".ollama"]
+signs = ["models/manifests/", "models/blobs/"]
+takes = "data"
+unknown = "model_weights"
+
+[[place]]
+id = "lm-studio"
+name = "LM Studio 的模型"
+i18n.en.name = "LM Studio models"
+kind = "ai"
+paths = [".lmstudio", "(.cache)/lm-studio"]
+signs = ["models/", "extensions/"]
+takes = "data"
+unknown = "model_weights"
+
+[[place]]
+id = "huggingface"
+name = "Hugging Face 缓存"
+i18n.en.name = "Hugging Face cache"
+kind = "ai"
+paths = ["(.cache)/huggingface"]
+signs = ["hub/", "datasets/", "modules/", "download/"]
+closed = "projects"
+takes = "data"
+unknown = "model_weights"
+
+[[place]]
+id = "huggingface-model"
+name = "Hugging Face 上的一个模型"
+i18n.en.name = "A model from Hugging Face"
+kind = "ai"
+paths = ["models--*--*"]
+signs = ["snapshots/", "refs/ + blobs/"]
+quiet = true
+unknown = "model_weights"
+
+[[place]]
+id = "huggingface-dataset"
+name = "Hugging Face 上的一个数据集"
+i18n.en.name = "A dataset from Hugging Face"
+kind = "ai"
+paths = ["datasets--*--*"]
+signs = ["snapshots/", "refs/ + blobs/"]
+quiet = true
+unknown = "data_files"
+
+[[place]]
+id = "triton-cache"
+name = "Triton 编译缓存"
+i18n.en.name = "Triton compile cache"
+kind = "cache"
+paths = ["(~)/.triton"]
+signs = ["cache/", "dump/"]
+leaf = "dev-cache"
+unknown = "cache_data"
+
+[[place]]
+id = "torch-cache"
+name = "PyTorch 缓存"
+i18n.en.name = "PyTorch cache"
+kind = "ai"
+paths = ["(.cache)/torch"]
+signs = ["hub/", "kernels/"]
+closed = "projects"
+takes = "data"
+unknown = "model_weights"
+
+[[place]]
+id = "sd-webui"
+name = "Stable Diffusion WebUI"
+i18n.en.name = "Stable Diffusion WebUI"
+kind = "ai"
+holds = ["webui.py + models/ + extensions/"]
+
+[[place]]
+id = "comfyui"
+name = "ComfyUI"
+i18n.en.name = "ComfyUI"
+kind = "ai"
+holds = ["comfy/ + custom_nodes/ + models/"]
+
+# ---------------------------------------------------------------------- browsers and chat
+
+[[place]]
+id = "chrome"
+name = "Chrome 的用户数据"
+i18n.en.name = "Chrome user data"
+kind = "browser"
+paths = ["Google/Chrome/User Data", "(.config)/google-chrome", "(Application Support)/Google/Chrome"]
+signs = ["Local State"]
+closed = "projects"
+unknown = "app_data"
+
+[[place]]
+id = "edge"
+name = "Edge 的用户数据"
+i18n.en.name = "Edge user data"
+kind = "browser"
+paths = ["Microsoft/Edge/User Data", "(.config)/microsoft-edge", "(Application Support)/Microsoft Edge"]
+signs = ["Local State"]
+closed = "projects"
+unknown = "app_data"
+
+[[place]]
+id = "brave"
+name = "Brave 的用户数据"
+i18n.en.name = "Brave user data"
+kind = "browser"
+paths = ["BraveSoftware/Brave-Browser/User Data", "BraveSoftware/Brave-Browser"]
+signs = ["Local State"]
+closed = "projects"
+unknown = "app_data"
+
+[[place]]
+id = "chromium"
+name = "Chromium 的用户数据"
+i18n.en.name = "Chromium user data"
+kind = "browser"
+paths = ["Chromium/User Data", "(.config)/chromium", "(Application Support)/Chromium"]
+signs = ["Local State"]
+closed = "projects"
+unknown = "app_data"
+
+[[place]]
+id = "browser-data"
+name = "浏览器的用户数据"
+i18n.en.name = "Browser user data"
+kind = "browser"
+holds = ["Local State + Default/Preferences"]
+closed = "projects"
+unknown = "app_data"
+
+[[place]]
+id = "firefox"
+name = "Firefox 的用户数据"
+i18n.en.name = "Firefox user data"
+kind = "browser"
+paths = ["Mozilla/Firefox", ".mozilla/firefox", "(Application Support)/Firefox"]
+signs = ["profiles.ini", "Profiles/"]
+closed = "projects"
+unknown = "app_data"
+
+[[place]]
+id = "wechat"
+name = "微信的聊天文件"
+i18n.en.name = "WeChat files"
+kind = "chat"
+paths = ["WeChat Files", "xwechat_files"]
+signs = ["All Users/", "all_users/", "wxid_*/", "Applet/"]
+closed = "projects"
+unknown = "chat_data"
+
+[[place]]
+id = "qq"
+name = "QQ 的聊天文件"
+i18n.en.name = "QQ files"
+kind = "chat"
+paths = ["Tencent Files"]
+signs = ["*/nt_qq/", "*/Image/", "nt_qq/"]
+closed = "projects"
+unknown = "chat_data"
+
+[[place]]
+id = "telegram"
+name = "Telegram 的数据"
+i18n.en.name = "Telegram data"
+kind = "chat"
+paths = ["Telegram Desktop", "TelegramDesktop"]
+signs = ["tdata/"]
+closed = "projects"
+unknown = "chat_data"
+
+[[place]]
+id = "discord"
+name = "Discord 的数据"
+i18n.en.name = "Discord data"
+kind = "chat"
+paths = ["discord"]
+signs = ["Local Storage/", "app-*/"]
+quiet = true
+closed = "projects"
+unknown = "chat_data"
+
+[[place]]
+id = "feishu"
+name = "飞书的数据"
+i18n.en.name = "Feishu (Lark) data"
+kind = "chat"
+paths = ["LarkShell"]
+signs = ["sdk_storage/", "aha/"]
+closed = "projects"
+unknown = "chat_data"
+
+[[place]]
+id = "dingtalk"
+name = "钉钉的数据"
+i18n.en.name = "DingTalk data"
+kind = "chat"
+paths = ["DingTalk"]
+signs = ["*_v2/", "globalStorage/", "log/"]
+closed = "projects"
+unknown = "chat_data"
+
+[[place]]
+id = "slack"
+name = "Slack 的数据"
+i18n.en.name = "Slack data"
+kind = "chat"
+paths = ["({AppData/Roaming,.config,Application Support})/Slack"]
+signs = ["Local Storage/", "storage/"]
+quiet = true
+closed = "projects"
+unknown = "chat_data"
+
+# ---------------------------------------------------------------------- cloud drives (those the system knows of are marked by it, docs/places.md)
+
+[[place]]
+id = "dropbox"
+name = "Dropbox 同步文件夹"
+i18n.en.name = "Dropbox folder"
+kind = "cloud"
+paths = ["Dropbox*"]
+signs = [".dropbox.cache/", ".dropbox"]
+quiet = true
+
+[[place]]
+id = "nextcloud"
+name = "Nextcloud 同步文件夹"
+i18n.en.name = "Nextcloud folder"
+kind = "cloud"
+holds = [".sync_*.db", "._sync_*.db"]
+
+[[place]]
+id = "syncthing"
+name = "Syncthing 同步文件夹"
+i18n.en.name = "Syncthing folder"
+kind = "cloud"
+holds = [".stfolder/", ".stfolder"]
+
+[[place]]
+id = "baidu-netdisk"
+name = "百度网盘的下载"
+i18n.en.name = "Baidu Netdisk downloads"
+kind = "cloud"
+paths = ["BaiduNetdiskDownload"]
+signs = ["*.baiduyun.p.downloading", "*.baiduyun.p.downloading.cfg"]
+
+# ---------------------------------------------------------------------- photos, films and creative work
+
+[[place]]
+id = "lightroom"
+name = "Lightroom 目录库"
+i18n.en.name = "Lightroom catalog"
+kind = "media"
+holds = ["*.lrcat"]
+
+[[place]]
+id = "lightroom-previews"
+name = "Lightroom 预览缓存"
+i18n.en.name = "Lightroom previews"
+kind = "cache"
+paths = ["*Previews.lrdata"]
+signs = ["previews.db", "root-pixels.db"]
+unknown = "cache_data"
+
+[[place]]
+id = "photos-library"
+name = "「照片」图库"
+i18n.en.name = "Photos library"
+kind = "media"
+paths = ["*.photoslibrary"]
+signs = ["database/", "originals/"]
+
+[[place]]
+id = "camera-card"
+name = "相机存储卡的内容"
+i18n.en.name = "A camera's card"
+kind = "media"
+paths = ["DCIM"]
+signs = ["1???????/", "Camera/"]
+quiet = true
+
+[[place]]
+id = "adobe-media-cache"
+name = "Adobe 媒体缓存"
+i18n.en.name = "Adobe media cache"
+kind = "cache"
+paths = ["(Adobe/Common)/{Media Cache Files,Media Cache}"]
+signs = ["*.cfa", "*.pek", "*.mcdb"]
+unknown = "cache_data"
+
+[[place]]
+id = "bluray"
+name = "蓝光影碟"
+i18n.en.name = "Blu-ray disc"
+kind = "media"
+paths = ["BDMV"]
+signs = ["STREAM/ + PLAYLIST/"]
+
+[[place]]
+id = "dvd"
+name = "DVD 影碟"
+i18n.en.name = "DVD"
+kind = "media"
+paths = ["VIDEO_TS"]
+signs = ["VIDEO_TS.IFO"]
+
+[[place]]
+id = "ios-backup"
+name = "iPhone、iPad 的备份"
+i18n.en.name = "iPhone and iPad backups"
+kind = "backup"
+paths = ["MobileSync/Backup"]
+signs = ["*/Manifest.db", "*/Info.plist"]
+unknown = "backups"
+
+[[place]]
+id = "windows-image-backup"
+name = "Windows 系统映像备份"
+i18n.en.name = "Windows system image backup"
+kind = "backup"
+paths = ["^/WindowsImageBackup"]
+signs = ["*/MediaId", "*/Catalog/"]
+unknown = "backups"
+
+# ---------------------------------------------------------------------- the system
+
+[[place]]
+id = "windows"
+name = "Windows 系统"
+i18n.en.name = "Windows"
+kind = "system"
+paths = ["^/Windows"]
+signs = ["System32/ + explorer.exe", "System32/ + WinSxS/"]
+closed = "projects"
+rest = "exec"
+unknown = "system_data"
+
+[[place]]
+id = "winsxs"
+name = "Windows 组件存储"
+i18n.en.name = "Windows component store"
+kind = "system"
+within = "windows"
+paths = ["WinSxS"]
+
+[[place]]
+id = "windows-installer"
+name = "安装程序的缓存"
+i18n.en.name = "Installer cache"
+kind = "system"
+within = "windows"
+paths = ["Installer"]
+
+[[place]]
+id = "windows-update"
+name = "Windows 更新"
+i18n.en.name = "Windows Update"
+kind = "system"
+within = "windows"
+paths = ["SoftwareDistribution"]
+
+[[place]]
+id = "windows-old"
+name = "旧的 Windows"
+i18n.en.name = "Old Windows"
+kind = "system"
+paths = ["^/Windows.old"]
+signs = ["Windows/", "WINDOWS/"]
+closed = "projects"
+rest = "exec"
+unknown = "system_data"
+
+[[place]]
+id = "program-files"
+name = "安装软件的地方"
+i18n.en.name = "Where programs are installed"
+kind = "software"
+paths = ["^/Program Files", "^/Program Files (x86)", "/Applications", "/opt"]
+signs = ["place"]
+generic = true
+closed = "projects"
+rest = "exec"
+unknown = "app_data"
+
+[[place]]
+id = "installed-program"
+name = "一个安装的软件"
+i18n.en.name = "An installed program"
+kind = "software"
+paths = ["(^/{Program Files,Program Files (x86)})/*"]
+signs = ["*.exe", "*/*.exe", "*/*/*.exe"]
+quiet = true
+generic = true
+
+[[place]]
+id = "program-data"
+name = "软件的公用数据"
+i18n.en.name = "Programs' shared data"
+kind = "software"
+paths = ["^/ProgramData"]
+signs = ["place"]
+generic = true
+closed = "projects"
+rest = "exec"
+unknown = "app_data"
+
+[[place]]
+id = "windowsapps"
+name = "应用商店的应用"
+i18n.en.name = "Store apps"
+kind = "software"
+paths = ["WindowsApps"]
+signs = ["*_8wekyb3d8bbwe/", "*__8wekyb3d8bbwe/"]
+closed = "projects"
+rest = "exec"
+unknown = "app_data"
+
+[[place]]
+id = "home"
+name = "用户的家目录"
+i18n.en.name = "A user's home folder"
+kind = "system"
+paths = ["(^/{Users,home})/*", "(/{Users,home})/*", "/root"]
+signs = ["NTUSER.DAT", "AppData/", ".bashrc", ".profile", "Library/ + Documents/"]
+holds = ["NTUSER.DAT + AppData/", "AppData/Local/ + AppData/Roaming/", "Library/Preferences/ + Library/Caches/ + Documents/"]
+quiet = true
+generic = true
+
+[[place]]
+id = "user-cache"
+name = "应用的缓存"
+i18n.en.name = "Programs' caches"
+kind = "cache"
+within = "home"
+paths = [".cache", "Library/Caches"]
+generic = true
+closed = "projects"
+unknown = "cache_data"
+
+[[place]]
+id = "appdata"
+name = "软件的用户数据"
+i18n.en.name = "Programs' user data"
+kind = "software"
+within = "home"
+paths = ["AppData/{Local,Roaming,LocalLow}", "AppData", "Library", ".local/share", ".local", ".config"]
+generic = true
+closed = "projects"
+rest = "exec"
+unknown = "app_data"
+
+[[place]]
+id = "temp"
+name = "临时文件夹"
+i18n.en.name = "Temporary files folder"
+kind = "system"
+paths = ["(AppData/Local)/Temp", "/tmp", "(/var)/tmp", "(^/Windows)/Temp"]
+signs = ["place"]
+generic = true
+
+[[place]]
+id = "recycle-bin"
+name = "回收站"
+i18n.en.name = "Recycle bin"
+kind = "system"
+paths = ["^/$Recycle.Bin", "^/$RECYCLE.BIN", ".Trash-*", "(.local/share)/Trash", "(~)/.Trash"]
+signs = ["S-1-5-*/", "files/ + info/", "place"]
+closed = "projects"
+
+[[place]]
+id = "system-volume-information"
+name = "还原点和卷影副本"
+i18n.en.name = "Restore points and shadow copies"
+kind = "system"
+paths = ["^/System Volume Information"]
+signs = ["place"]
+takes = "exec"
+unknown = "system_data"
+
+[[place]]
+id = "ntfs-metadata"
+name = "NTFS 的元数据"
+i18n.en.name = "NTFS metadata"
+kind = "system"
+paths = ["^/$NTFS*"]
+signs = ["place"]
+closed = true
+takes = "exec"
+unknown = "system_data"
+
+[[place]]
+id = "store-app-data"
+name = "一个商店应用的数据"
+i18n.en.name = "A store app's data"
+kind = "software"
+paths = ["(AppData/Local/Packages)/*"]
+signs = ["LocalState/", "AC/", "Settings/"]
+quiet = true
+generic = true
+closed = "projects"
+
+[[place]]
+id = "gpu-shader-cache"
+name = "显卡着色器缓存"
+i18n.en.name = "Graphics shader cache"
+kind = "cache"
+paths = ["(NVIDIA)/{DXCache,GLCache,OptixCache}", "(AMD)/{DxCache,DxcCache,GLCache,VkCache}", "(NVIDIA Corporation)/NV_Cache"]
+signs = ["*.nvph", "*.toc", "*.bin", "*.parc"]
+quiet = true
+unknown = "cache_data"
+
+[[place]]
+id = "d3d-shader-cache"
+name = "显卡着色器缓存"
+i18n.en.name = "Graphics shader cache"
+kind = "cache"
+paths = ["(AppData/Local)/D3DSCache"]
+signs = ["place"]
+unknown = "cache_data"
+
+[[place]]
+id = "driver-unpacked"
+name = "解开的显卡驱动安装包"
+i18n.en.name = "Unpacked graphics driver installer"
+kind = "cache"
+paths = ["^/{NVIDIA,AMD}"]
+signs = ["DisplayDriver/", "*/setup.exe", "*/Setup.exe"]
+quiet = true
+unknown = "app_data"
+
+[[place]]
+id = "linux-system"
+name = "系统的程序和配置"
+i18n.en.name = "System programs and settings"
+kind = "system"
+paths = ["/{usr,etc,lib,lib64,bin,sbin,boot}"]
+signs = ["place"]
+generic = true
+closed = "projects"
+rest = "exec"
+unknown = "system_data"
+
+[[place]]
+id = "linux-state"
+name = "系统和服务的数据"
+i18n.en.name = "System and service data"
+kind = "system"
+paths = ["/var"]
+signs = ["lib/ + log/"]
+generic = true
+closed = "projects"
+
+[[place]]
+id = "snap"
+name = "Snap 软件包"
+i18n.en.name = "Snap packages"
+kind = "software"
+paths = ["(/var/lib)/snapd", "/snap"]
+signs = ["snaps/", "bin/"]
+quiet = true
+closed = "projects"
+
+[[place]]
+id = "flatpak"
+name = "Flatpak 软件"
+i18n.en.name = "Flatpak apps"
+kind = "software"
+paths = ["(/var/lib)/flatpak", "(.local/share)/flatpak"]
+signs = ["app/ + runtime/", "repo/"]
+closed = "projects"
+
+[[place]]
+id = "macos-system"
+name = "macOS 系统"
+i18n.en.name = "macOS system"
+kind = "system"
+paths = ["/{System,Library}"]
+signs = ["CoreServices/", "Library/CoreServices/", "Library/", "Application Support/"]
+closed = "projects"
+rest = "exec"
+unknown = "system_data"
+
+[[place]]
+id = "mac-app"
+name = "一个 Mac 应用"
+i18n.en.name = "A Mac app"
+kind = "software"
+paths = ["*.app"]
+signs = ["Contents/Info.plist"]
+quiet = true
+generic = true
+closed = "projects"

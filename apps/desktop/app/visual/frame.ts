@@ -4,7 +4,7 @@
 import type { FrameInfo } from "@/protocol/generated";
 import type { BinaryFrame } from "@/protocol/rpc";
 
-import type { PolarFrame, RectFrame, VisualFrame } from "./types";
+import type { PolarFrame, RectFrame, RowKinds, VisualFrame } from "./types";
 
 export const Kind = { FILE: 0, FOLDER: 1, COLLAPSED: 2, PENDING: 3, SMALL: 4, MORE: 5, FREE: 6, UNKNOWN: 7 } as const;
 /** RADIAL only in polar.v1: the label runs along the radius */
@@ -42,6 +42,13 @@ export const GEOMETRY_COLUMNS: Readonly<Record<string, readonly string[]>> = {
 export const isKnownLayout = (layout: string): boolean => Object.hasOwn(GEOMETRY_COLUMNS, layout);
 
 const decoder = new TextDecoder();
+
+/** What the rows are in the class tree; null from a backend that doesn't send it. */
+function decodeKinds(c: BinaryFrame["columns"]): RowKinds | null {
+  const [top, mid, detail, topShare, midShare, detailShare] = [c.top, c.mid, c.detail, c.top_share, c.mid_share, c.detail_share];
+  const ok = (x: unknown): x is Uint8Array => x instanceof Uint8Array;
+  return ok(top) && ok(mid) && ok(detail) && ok(topShare) && ok(midShare) && ok(detailShare) ? { top, mid, detail, topShare, midShare, detailShare } : null;
+}
 
 /** Typed columns of a wire frame; null when the layout is unknown or a geometry column is missing. */
 export function decodeVisualFrame(frame: BinaryFrame, info: FrameInfo): VisualFrame | null {
@@ -87,6 +94,8 @@ export function decodeVisualFrame(frame: BinaryFrame, info: FrameInfo): VisualFr
     delta: (c.delta as BigInt64Array | undefined) ?? null,
     dstat: (c.dstat as Uint8Array | undefined) ?? null,
     names,
+    kinds: decodeKinds(c),
+    places: c.place instanceof Uint16Array && c.place_part instanceof Uint8Array ? { of: c.place, part: c.place_part } : null,
     geometry,
     rowOf(k: number): number {
       if (!index) {

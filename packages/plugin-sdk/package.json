@@ -1,0 +1,26 @@
+{
+  "name": "@spaceknife/plugin",
+  "version": "0.3.8",
+  "private": true,
+  "description": "Types, a Vite plugin and a stand-in for tests: what a plugin for SpaceKnife is written with",
+  "license": "MIT",
+  "type": "module",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": { "types": "./index.d.ts", "default": "./index.js" },
+    "./vite": { "types": "./vite.d.ts", "default": "./vite.js" },
+    "./testing": { "types": "./testing.d.ts", "default": "./testing.js" },
+    "./plugin.schema.json": "./generated/plugin.schema.json",
+    "./package.json": "./package.json"
+  },
+  "bin": { "sk-plugin": "./bin.js" },
+  "files": ["*.js", "*.d.ts", "generated", "preview"],
+  "scripts": {
+    "test": "node --test \"tests/*.test.js\"",
+    "types": "tsc -p tests/tsconfig.json"
+  },
+  "dependencies": { "smol-toml": "1.9.1" },
+  "peerDependencies": { "vite": ">=7" },
+  "peerDependenciesMeta": { "vite": { "optional": true } },
+  "devDependencies": { "@types/node": "24.19.2", "ajv": "8.21.0", "typescript": "6.0.3", "vite": "8.3.5" }
+}
