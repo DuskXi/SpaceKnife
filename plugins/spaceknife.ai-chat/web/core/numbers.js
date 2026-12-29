@@ -6,46 +6,80 @@
 import { blocks, inlines } from "./markdown.js";
 
 export const UNITS = { B: 1, KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 };
+const SIZE = String.raw`[TGMK]i?B(?:s|ytes?)?(?![a-z])|[TGMK](?![a-z])|[兆吉](?:字节)?|[太千]字节|(?:tera|giga|mega|kilo)bytes?\b|gigs?\b|megs?\b`;
+/** `5 万`, `3 million`: what the digits are times. */
+const TIMES = String.raw`[十百千]?[万萬亿億]|百(?!分)|千(?!字节)|(?:thousand|million|billion)\b`;
+const MORE = String.raw`多|来|來|余|餘|\+`;
 /** (`exp12` has no number in it; `能腾出900GB` does: Chinese and Japanese are written without spaces) */
-const NUMBER = /(?<![\p{Script=Latin}\p{N}_.])(\d[\d,]*(?:\.\d+)?)(?:\s*(多|来|來|余|餘)(?:\s*个(?=\s*[TGMK]))?(?=\s*(?:[TGMK](?:i?B(?:s|ytes?)?)?(?![a-z])|[兆吉]|[太千]字节|个|项|张|份)))?(?:(?:\s*|-)([TGMK]i?B(?:s|ytes?)?(?![a-z])|[TGMK](?![a-z])|[兆吉](?:字节)?|[太千]字节|(?:tera|giga|mega|kilo)bytes?\b|gigs?\b|megs?\b|%|倍|成|折|[x×](?![a-z0-9])))?/giu;
+const NUMBER = new RegExp(
+  String.raw`(?<![\p{Script=Latin}\p{N}_.])(?<digits>\d[\d,]*(?:\.\d+)?)(?:(?:\s*(?<first>${MORE}))?\s*(?<times>${TIMES}))?` +
+    String.raw`(?:\s*(?<more>${MORE})(?:\s*个(?=\s*[TGMK]))?(?=\s*(?:${SIZE}|%|个|项|张|份|文件|files?\b|items?\b|folders?\b)))?` +
+    String.raw`(?:(?:\s*|-)(?<unit>${SIZE}|%|倍|成|折|[x×](?![a-z0-9])))?`,
+  "giu",
+);
 /** Units that are written out. */
 const OUT = [/^[千k]/i, /^[兆m]/i, /^[吉g]/i, /^[太t]/i];
-/** What a number without a unit counts, where a word after it says so. */
+/** What a number without a unit counts, where a word after it says so; `12 万文件` does without one in between, while
+ *  `2024 文件夹` is a folder's name. */
 const COUNTED = /^\s*(?:个|项|张|份|files?\b|items?\b|folders?\b|directories\b)/i;
+const COUNTED_BIG = /^\s*(?:文件|目录)/;
 
 /** Every number in a text: `{ said, at, value, half, kind }`, `half` of the last place that is written, `kind`
  *  one of size, share, plain, other (times and tenths, which nothing here gives); `date`: a year, a month or a day of
- *  one. Which one in a row something is (`第2`) says nothing of how much. */
+ *  one; `label`: which one of several something is; `more`, `times`: how it is written. Which one in a row it is (`第2`)
+ *  says nothing of how much. */
 export function numbersOf(text) {
   const out = [];
   const all = text.normalize("NFKC");
   for (const m of all.matchAll(NUMBER)) {
-    const written = m[3];
-    if (!written && /第\s*$/.test(all.slice(0, m.index))) continue;
-    const digits = m[1].replace(/,+$/, "").replaceAll(",", "");
+    const [before, after] = [all.slice(0, m.index), all.slice(m.index + m[0].length)];
+    // (`5k files` are 5000)
+    const k = /^k$/i.test(m.groups.unit ?? "") && COUNTED.test(after);
+    const { first, times = k ? "thousand" : undefined } = m.groups;
+    const written = k ? undefined : m.groups.unit;
+    if (!written && /第\s*$/.test(before)) continue;
+    const digits = m.groups.digits.replace(/,+$/, "").replaceAll(",", "");
     const unit = /^(?:[兆吉太千]|[tgmk]$|[tgmk]i?b(?:s|ytes?)?$|tera|giga|mega|kilo|gigs?$|megs?$)/i.test(written ?? "") ? ["KB", "MB", "GB", "TB"][OUT.findIndex((re) => re.test(written))] : written?.toUpperCase();
-    const one = UNITS[unit] ?? 1;
-    const kind = UNITS[unit] ? "size" : unit === "%" ? "share" : unit ? "other" : "plain";
-    out.push({ said: m[0].trim(), at: m.index, ...sized(digits, one, !!m[2]), kind, digits, counts: kind === "plain" && COUNTED.test(all.slice(m.index + m[0].length)), ...(kind === "plain" && isDate(digits, all.slice(m.index + m[0].length)) && { date: true }) });
+    const more = !!(first || m.groups.more);
+    const n = { said: m[0].trim(), at: m.index, ...sized(digits, (UNITS[unit] ?? 1) * timesOf(times), more), kind: UNITS[unit] ? "size" : unit === "%" ? "share" : unit ? "other" : "plain", ...(more && { more }) };
+    if (times) n.times = timesOf(times);
+    else n.digits = digits;
+    if (n.kind === "plain") {
+      n.counts = COUNTED.test(after) || (!!times && COUNTED_BIG.test(after));
+      if (!times && isLabel(digits, before, after)) n.label = true;
+      if (!times && isDate(digits, after)) n.date = true;
+    }
+    // (`1 万 2 千`, `3 万 5000` are one number)
+    const head = out.at(-1);
+    if (head?.kind === "plain" && n.kind === "plain" && !head.more && !n.date && n.value < (head.times ?? 0) && !all.slice(head.at + head.said.length, n.at).trim()) {
+      out[out.length - 1] = { ...n, said: all.slice(head.at, n.at + n.said.length), at: head.at, value: head.value + n.value, times: head.times, digits: undefined };
+    } else out.push(n);
   }
   return out;
 }
 
-/** What digits come to, and half of their last place; `more`: "900 多", up to the next one in the last place that says anything. */
+const POWERS = { 十: 10, 百: 100, 千: 1000, 万: 1e4, 萬: 1e4, 亿: 1e8, 億: 1e8, thousand: 1e3, million: 1e6, billion: 1e9 };
+const timesOf = (said) => (!said ? 1 : (POWERS[said.toLowerCase()] ?? [...said].reduce((n, c) => n * POWERS[c], 1)));
+
+/** What digits come to, and half of their last place; `more`: "900 多", "900+", up to the next one in the last place that says anything. */
 function sized(digits, one, more) {
   const last = digits.includes(".") ? 10 ** -digits.split(".")[1].length : more ? 10 ** /0*$/.exec(digits)[0].length : 1;
   const half = 0.5 * last * one * (1 + 1e-9);
   return { value: Number(digits) * one + (more ? half : 0), half };
 }
+/** `方案2`, `图3`: which one it is, not how much. A small one right after a word, at the end of what is said of it: what goes
+ *  on behind it may be what is counted (`12万文件`, `15文件`), and there is no list of all that. */
+const isLabel = (digits, before, after) => /^\d\d?$/.test(digits) && Number(digits) <= 20 && /[\u3400-\u9fff]$/.test(before) && /^(?:$|的|\s*[^\p{L}\p{N}\s%])/u.test(after);
 const isDate = (digits, after) => (/^(?:19|20)\d\d$/.test(digits) && /^\s*年/.test(after)) || (/^\d\d?$/.test(digits) && ((digits >= 1 && digits <= 12 && /^\s*月/.test(after)) || (digits >= 1 && digits <= 31 && /^\s*[日号]/.test(after))));
 
 /** Whether one of `list` is meant: numbers, or `{ value, half }` where they are rounded themselves. Rounded as it is
- *  written, but not so roughly that it says something else: 537 GB are no `1 TB`. */
+ *  written, but not so roughly that it says something else: 537 GB are no `1 TB`, 5100 files no `1 万`. (`10 多 GB` says
+ *  itself that it is anything up to 20.) */
 const OFF = 0.15;
 export const near = (list, n) => list.some((x) => {
   const value = x.value ?? x;
   const off = Math.abs(value - n.value);
-  return off <= n.half + (x.half ?? 0) && (n.kind !== "size" || off <= OFF * Math.max(value, n.value));
+  return off <= n.half + (x.half ?? 0) && (n.more || (n.kind !== "size" && !n.times) || off <= OFF * Math.max(value, n.value));
 });
 
 const none = () => ({ size: [], share: [], plain: [] });

@@ -8,6 +8,15 @@ import { pathToFileURL } from "node:url";
 
 import { makeHost } from "./host.mjs";
 
+/** happy-dom 在哪。没有就停，不跳过：跳过等于没有测，看着却是通过。 */
+function happyDom() {
+  try {
+    return pathToFileURL(createRequire(join(ROOT, "apps/desktop/package.json")).resolve("happy-dom")).href;
+  } catch (e) {
+    throw new Error("没有 happy-dom：先在 apps/desktop 里 pnpm install --frozen-lockfile", { cause: e });
+  }
+}
+
 const ROOT = join(import.meta.dirname, "../../..");
 const WEB = join(ROOT, "plugins/spaceknife.ai-chat/web");
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -21,7 +30,7 @@ export async function until(f, what, ms = 20_000) {
 
 /** @param o `at`、`tools` 同 makeHost；`scan`：当前位置；`store`：打开之前就存着的；`reach`：地址在哪；`sk`：另外给的接口 */
 export async function openPage({ at, tools, scan = null, store = {}, reach = {}, language = "zh-CN", keys = null, places = {}, sk: more = {} } = {}) {
-  const { Window } = await import(pathToFileURL(createRequire(join(ROOT, "apps/desktop/package.json")).resolve("happy-dom")).href);
+  const { Window } = await import(happyDom());
   const window = new Window({ url: "http://plugin.test/" });
   for (const k of ["document", "location", "getSelection", "requestAnimationFrame", "HTMLElement", "Node"]) globalThis[k] = typeof window[k] === "function" && k !== "HTMLElement" && k !== "Node" ? window[k].bind(window) : window[k];
   globalThis.window = window;
@@ -72,8 +81,9 @@ export async function openPage({ at, tools, scan = null, store = {}, reach = {},
   page.type = (text) => (window.document.querySelector(".composer textarea").value = text);
   page.ask = (text) => (page.type(text), page.click("发送"));
   page.busy = () => !!window.document.querySelector(".send.stop");
-  page.idle = () => until(() => !page.busy(), "回答完");
+  // （字隔一帧才画上去：停止键没了，最后几个字可能还没到页面上）
+  page.idle = async () => (await until(() => !page.busy(), "回答完"), await sleep(40), true);
   /** 答完了，「说能删的」那几处也核对完了：记号都在了。固定等多少毫秒不行，机器一忙就不够。 */
-  page.settled = () => until(() => !page.busy() && !page.doing, "答完并核对完", 20_000);
+  page.settled = async () => (await until(() => !page.busy() && !page.doing, "答完并核对完", 20_000), await sleep(40), true);
   return page;
 }

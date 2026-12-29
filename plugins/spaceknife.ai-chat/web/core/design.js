@@ -506,7 +506,7 @@ function check(text, panels, problems, known = null, words = true) {
   // (a date is no amount; where the chart itself is about years or months it has to be one of them)
   const dated = shown.some((s) => [...(s.digits ?? [])].some((d) => /^(?:19|20)\d\d$/.test(d)));
   for (const n of numbersOf(text)) {
-    if (n.date && !dated) continue;
+    if (n.label || (n.date && !dated)) continue;
     if (n.kind !== "other" && shown.some((s) => near(s[n.kind], n) || (n.kind === "plain" && s.digits?.has(n.digits)))) continue;
     if (n.kind !== "other" && shown.some((s) => near(s.guessed[n.kind], n))) guesses.push(n);
     else no(n.said);

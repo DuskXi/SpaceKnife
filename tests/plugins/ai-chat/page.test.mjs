@@ -210,6 +210,73 @@ const CASES = {
     await until(() => fake.chats().length === 2 && !p.busy(), "改了再问");
     assert.ok(JSON.stringify(fake.chats()[1].body).includes("b.iso"));
   },
+  async "存得慢：答完了的一定已经存好；存不下来：说清楚，照样能接着问；磁盘卡住：只多等几秒（AI-93）"() {
+    fake.answer = () => ({ text: "又连上了。" });
+    const p = await open("openai");
+    const { store } = globalThis.sk;
+    const real = store.set.bind(store);
+    let [kept, late] = ["", 200];
+    store.set = async (k, v) => (await sleep(late), k.startsWith("chat/") && (kept = JSON.stringify(v)), real(k, v));
+    p.ask("第一句");
+    await p.idle();
+    assert.ok(kept.includes("又连上了"), "写着答完了，还没有存好");
+    // 存不下来：不等，写明为什么；答案还在，能接着问，下一次存得下就一起存好
+    store.set = async () => { throw new Error("disk full"); };
+    p.ask("存不下的一句");
+    await until(() => p.text(".log").split("又连上了。").length === 3, "写完");
+    await p.idle();
+    await until(() => /没能存下来：disk full/.test(p.text("body")), "说没存下");
+    store.set = async (k, v) => (k.startsWith("chat/") && (kept = JSON.stringify(v)), real(k, v));
+    p.ask("又存得下了");
+    await p.idle();
+    assert.ok(kept.includes("存不下的一句") && kept.includes("又存得下了"), "前面没存下的那一句没有一起存好");
+    // 磁盘卡住：写完三秒左右照样算答完
+    store.set = () => new Promise(() => {});
+    const from = Date.now();
+    p.ask("第二句");
+    await until(() => p.text(".log").split("又连上了。").length === 5, "第二句写完");
+    await p.idle();
+    const took = Date.now() - from;
+    assert.ok(took > 1500 && took < 7000, `用了 ${took} 毫秒`);
+  },
+  async "写完了还在存的时候按回车：下一句马上发出去，不会没有反应；停下以后也一样，一句都不丢、不多发"() {
+    fake.answer = ({ body }) => ({ text: `答：${body.messages.at(-1).content.split("<view")[0].trim()}。`, endless: /没完/.test(body.messages.at(-1).content.split("<view")[0]) });
+    const p = await open("openai");
+    const { store } = globalThis.sk;
+    const real = store.set.bind(store);
+    let [kept, late] = ["", 0];
+    store.set = async (k, v) => (await sleep(late), k.startsWith("chat/") && (kept = JSON.stringify(v)), real(k, v));
+    const enter = (text) => {
+      const box = window.document.querySelector(".composer textarea");
+      box.value = text;
+      for (let i = 0; i < 2; i++) box.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); // 按了两下
+      return box;
+    };
+    p.ask("第一句");
+    await until(() => p.text(".log").includes("答：第一句。"), "第一句写完");
+    late = 400;
+    await sleep(30);
+    // 写完了，还在存
+    p.ask("第二句");
+    await until(() => p.text(".log").includes("答：第二句。"), "第二句写完");
+    assert.ok(p.busy(), "这时应该还在存");
+    const n = fake.requests.length;
+    const box = enter("第三句");
+    await sleep(20);
+    assert.equal(box.value, "", "按了回车没有反应");
+    await until(() => p.text(".log").includes("答：第三句。"), "第三句");
+    assert.equal(fake.requests.length, n + 1);
+    assert.equal(p.doing?.text, "在回答", "还在存的时候，程序那一行说成了别的");
+    // 停下，马上又问
+    enter("没完没了"); // （第三句也还在存）
+    await until(() => p.text(".log").includes("再说一句"), "在写");
+    window.document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await until(() => p.text(".log").includes("你停下了它"), "停下");
+    enter("第四句");
+    await until(() => p.text(".log").includes("答：第四句。"), "第四句");
+    await p.idle();
+    for (const x of ["第一句", "第二句", "第三句", "没完没了", "第四句"]) assert.equal(kept.split(`"${x}"`).length, 2, `${x} 存了几次`);
+  },
   async "程序答得很慢时：估的记号和图一起出来，「说能删的」的记号晚一点也一定来，这段时间一直说在忙"() {
     const slow = Object.fromEntries(Object.entries({ ...tools(), ...disk.tools }).map(([k, x]) => [k, { ...x, run: async (a) => (await sleep(250), x.run(a)) }]));
     const p = await open("claude", { tools: slow });
@@ -629,7 +696,7 @@ const CASES = {
     assert.deepEqual(texts.filter((x) => /压缩/.test(x)), []);
     assert.ok(texts.some((x) => /^在读 ≈[\d,]+ token$/.test(x)), texts.join("、"));
     assert.deepEqual(texts.slice(-2), ["在回答", null]);
-    assert.ok(!texts.some((x) => /只在图标上/.test(x ?? "")), "只在图标上说的，程序那一行会写「它现在没有在忙」");
+    assert.ok(!texts.some((x) => /只在图标上/.test(x ?? "")), "只在图标上说的，面板最下面那一行不会出来");
     assert.ok(said.filter(Boolean).every((x) => x.stop && (x.detail === "claude-test-5" || x.text === "在连模型服务") && x.text.length <= 80), JSON.stringify(said));
     assert.ok(texts.every((x, i) => !i || x !== texts[i - 1]), texts.join("、")); // 没变的不重复说
     // 按程序那条上的「停下」

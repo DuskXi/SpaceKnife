@@ -464,7 +464,7 @@ const CASES = {
     fake.answer = ({ turn }) => (turn ? { text: `这一项可以删：\`${git}\`` } : { calls: [{ name: "list_children", args: { scan_id: "s1", path: "C:\\data\\web" } }] });
     const p = await open("openai", { tools: { ...tools(), ...keepGit(git) } });
     p.ask("哪些可以删？");
-    await p.idle();
+    await p.settled();
     await sleep(200);
     const said = [...p.all(".unsure")].map((e) => e.getAttribute("title") ?? "").join() + p.text(".unsure-note") + p.text(".md");
     assert.doesNotMatch(said, /不认得/);
@@ -513,7 +513,7 @@ const CASES = {
     // 能清理的太多，一次列不完：剩下的一条条问
     const p = await open("openai", { tools: { ...tools(), ...listed(paths), cleanup_candidates: { run: () => ({ count: 900, more: true, candidates: [] }) }, describe: { run: (a) => (asked.add(a.path), { path: a.path, kind: "dir", about: { what: "npm 缓存", cleanup: "safe" } }) } } });
     p.ask("哪些可以删？");
-    await p.idle();
+    await p.settled();
     await sleep(500);
     const wrong = p.all(".md .unsure").length;
     assert.ok(!wrong || !/不认得/.test(p.text(".unsure-note")), `问了 ${asked.size} 条，都认得；没有问的 ${wrong} 条写成了不认得`);
@@ -522,7 +522,7 @@ const CASES = {
     fake.answer = ({ turn }) => (turn ? { text: "`C:\\data\\p1` 可以删" } : { calls: [{ name: "list_children", args: { scan_id: "s1" } }] });
     const p = await open("openai", { tools: { ...tools(), ...listed(["C:\\data\\p1"]), cleanup_candidates: { run: () => new Error("no scan s1") } } });
     p.ask("哪些可以删？");
-    await p.idle();
+    await p.settled();
     await sleep(500);
     assert.match(p.text(".unsure-note") + p.text(".note"), /核对/);
   },
@@ -804,7 +804,7 @@ const CASES = {
     fake.answer = ({ turn }) => (turn ? { text: "看图。" } : { calls: [{ name: "design_chart", args: { scan_id: "s1", title: "看看", panels: [{ mark: "bars", data: [{ from: "total", path: `${HOME}\\envs` }, { from: "total", path: `${HOME}\\datasets` }] }] } }] });
     const p = await open("claude", { settings: { without: true }, tools: { ...tools(), ...disk } });
     p.ask("画一张图");
-    await p.idle();
+    await p.settled();
     await sleep(200);
     const n = fake.requests.length;
     p.emit("context", { language: "zh-CN", theme: "light", scan: { ...scan, folder: HOME, selected: `${HOME}\\datasets\\离婚协议.tar` } });
@@ -851,7 +851,7 @@ const CASES = {
     fake.answer = ({ turn }) => (turn < 2 ? { calls: [turn ? draw("能腾出 900 GB", [total("datasets"), total("envs")]) : draw("一", [total("envs"), { from: "estimate", name: "重复的", bytes: 900 * 2 ** 30 }])] } : { text: "看图。" });
     const p = await open("claude", { tools: { ...tools(), ...disk } });
     p.ask("画一张图");
-    await p.idle();
+    await p.settled();
     await sleep(200);
     // （用户定的，2026-12-28：估的数能写，但要标明，不许冒充）
     const title = p.all(".chart.design")[1].querySelector("figcaption .strong");
@@ -862,7 +862,7 @@ const CASES = {
     fake.answer = ({ turn }) => (turn === 0 ? { calls: [{ name: "find", args: { scan_id: "s1", query: "*" } }] } : turn === 1 ? { calls: [{ name: "design_chart", args: { scan_id: "s1", title: "垃圾占了 95%", panels: [{ mark: "bars", data: [{ from: "total", path: `${HOME}\\datasets` }, { from: "total", path: `${HOME}\\envs` }] }] } }] } : { text: "看图。" });
     const p = await open("claude", { tools: { ...tools(), ...disk, find: { run: (a) => ({ ...disk.find.run(a), matching_files: 95 }) } } });
     p.ask("画一张图");
-    await p.idle();
+    await p.settled();
     await sleep(200);
     assert.doesNotMatch(p.text(".chart.design"), /95%/, "95 是文件个数");
   },
@@ -1300,7 +1300,115 @@ const CASES = {
     for (const text of ["It frees 900 GBs.", "There is a 900-GB cache.", "能腾出900多个G。", "It frees 900 Gbytes."]) assert.ok(Object.keys(doubtful(text, from)).length, `「${text}」没有记号`);
   },
 
+  async "AI-91 用 Ollama 时先问载没载入，等的那一会儿换了地址，发之前还要再核对"() {
+    const other = await startFake(() => ({ text: "好" }));
+    const asked = () => fake.requests.filter((r) => r.path === "/api/ps").length;
+    fake.answer = () => ({ text: "好" });
+    fake.psLate = 250;
+    const p = await open("ollama");
+    p.ask("只给第一家看的话");
+    await until(() => fake.chats().length && !p.busy(), "第一句答完");
+    const n = asked();
+    p.ask("第二句");
+    await until(() => asked() > n, "在等 /api/ps");
+    await sleep(50);
+    p.host.at.ollama = `http://127.0.0.1:${other.port}/`;
+    p.emit("settings", {});
+    await p.idle();
+    await sleep(200);
+    assert.ok(!JSON.stringify(other.chats().map((r) => r.body)).includes("只给第一家看的话"), "没有说，就把前面的话发到了新地址");
+  },
+
+  async "AI-92 「900+ GB」也是大小，标题里的「15+ TB」不是编号"() {
+    const { sourcesOf, doubtful } = await core("numbers.js");
+    const from = sourcesOf([{ role: "tool", ok: true, text: '{"size_on_disk":12}' }]);
+    for (const text of ["能腾出 900+ GB。", "能腾出900+GB。", "It frees 900+ GB."]) assert.ok(Object.keys(doubtful(text, from)).length, `「${text}」没有记号`);
+    globalThis.sk = { tools: { call: async (name, a) => disk[name].run(a ?? {}) } };
+    const { design } = await core("design.js");
+    for (const title of ["能腾出15+ TB", "能腾出15+TB"]) {
+      const c = await design({ scan_id: "s1", title, panels: [{ mark: "bars", data: [{ from: "total", path: `${HOME}\\envs` }, { from: "total", path: `${HOME}\\datasets` }] }] }, { missing: [] });
+      assert.notEqual(c.title, title);
+    }
+  },
+
+  async "AI-93 磁盘慢的时候，写着答完了，就要已经存好了（或者还说在忙）"() {
+    fake.answer = () => ({ text: "又连上了。" });
+    const p = await open("openai");
+    const real = globalThis.sk.store.set.bind(globalThis.sk.store);
+    let [line, kept] = [Promise.resolve(), ""];
+    globalThis.sk.store.set = (k, v) => (line = line.then(() => sleep(250)).then(() => (k.startsWith("chat/") && (kept = JSON.stringify(v)), real(k, v))));
+    p.ask("在吗");
+    await until(() => fake.chats().length && !p.busy() && p.text(".log").includes("又连上了。"), "答完");
+    assert.ok(kept.includes("又连上了") || p.doing, "写着答完了，也没有说在忙，这时关掉面板，这一句就没了");
+  },
+
+  async "AI-94 「有 5 万个文件」「占了 90 多%」也是数：没有的要标，有的不冤枉"() {
+    const { doubtful, sourcesOf } = await core("numbers.js");
+    const from = sourcesOf([{ role: "tool", ok: true, text: JSON.stringify({ size_on_disk_text: "12 GB", files: 38, used_percent: 61 }) }]);
+    const missed = ["有 5 万个文件", "有5万个文件", "有 5 万多个文件", "有 3.2 万个文件", "有 5 千个文件", "占了 90 多%", "占了 90+%"].filter((x) => !Object.keys(doubtful(`缓存${x}。`, from)).length);
+    assert.deepEqual(missed, [], "没有出处，也没有标出来");
+    const real = sourcesOf([{ role: "tool", ok: true, text: JSON.stringify({ files: 48213, used_percent: 93.4 }) }]);
+    for (const x of ["有 48213 个文件", "有 4.8 万个文件", "有 5 万个文件", "有 4 万多个文件", "占了 90 多%", "占了 93%"]) assert.deepEqual(doubtful(`缓存${x}。`, real), {}, x);
+  },
+
+  async "AI-95 写完了、还在存的时候按回车：下一句照样发出去，只发一次，停得住，前一句也存住了"() {
+    const p = await open("openai");
+    const real = globalThis.sk.store.set.bind(globalThis.sk.store);
+    let [line, slow, kept] = [Promise.resolve(), 0, ""];
+    globalThis.sk.store.set = (k, v) => (line = line.then(() => sleep(slow)).then(() => (k.startsWith("chat/") && (kept = JSON.stringify(v)), real(k, v))));
+    const enter = () => window.document.querySelector(".composer textarea").dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    fake.answer = () => ({ pause: 30, text: `${"一二三四五。".repeat(20)}写到头了。` });
+    p.ask("第一问");
+    await until(() => p.text(".log").includes("一二三"), "在写");
+    slow = 250;
+    await until(() => p.text(".log").includes("写到头了。"), "写到头");
+    const n = fake.chats().length;
+    fake.answer = () => ({ pause: 60, text: "甲乙丙丁。".repeat(200) });
+    p.type("第二问");
+    enter();
+    enter();
+    await until(() => fake.chats().length > n, "下一句发出去", 6000);
+    slow = 0;
+    await until(() => p.text(".log").includes("甲乙丙丁"), "在写第二句");
+    await sleep(1000);
+    assert.ok(p.busy(), "还在写，停止键却没了");
+    p.all(".send.stop")[0].click();
+    await p.settled();
+    assert.equal(fake.chats().length, n + 1);
+    assert.ok(kept.includes("写到头了") && kept.includes("第二问"), "没有都存住");
+  },
+
   // ------------------------------------------------------------------ 查过没有问题的
+
+  async "好的：写完了还在等磁盘时，说着在忙；点停下、按 Esc 马上算答完，不写成停掉，也不多发请求"() {
+    const p = await open("openai");
+    const real = globalThis.sk.store.set.bind(globalThis.sk.store);
+    let letGo = null; // 卡住的那些，一次放开
+    const held = [];
+    globalThis.sk.store.set = (k, v) => (letGo ? new Promise((r) => held.push(r)) : Promise.resolve()).then(() => real(k, v));
+    for (const how of ["停下", "Esc"]) {
+      fake.answer = () => ({ pause: 30, text: `${"一二三四五。".repeat(20)}写到头了，${how}。` });
+      p.ask(`说一段，${how}`);
+      await until(() => p.text(".log").includes("一二三") && p.busy() && fake.requests.length, "在写");
+      await sleep(300);
+      letGo = () => held.splice(0).forEach((r) => r());
+      await until(() => p.text(".log").includes(`写到头了，${how}。`), "写到头");
+      await sleep(200);
+      assert.ok(p.busy() && p.doing, "还没有存好，就写着答完了");
+      const [n, from] = [fake.requests.length, Date.now()];
+      if (how === "Esc") window.document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      else p.all(".send.stop")[0].click();
+      await until(() => !p.busy(), "停止键没了");
+      assert.ok(Date.now() - from < 1000, `${how}以后等了 ${Date.now() - from} 毫秒`);
+      assert.doesNotMatch(p.text(".log"), /停掉|停下了|已停/);
+      assert.equal(fake.requests.length, n);
+      const free = letGo;
+      letGo = null;
+      free();
+      await sleep(100);
+    }
+  },
+
   async "好的：算式只认写死的几个函数，没有 eval，也不顺着原型往上找"() {
     globalThis.sk = { tools: { call: async (name, a) => disk[name].run(a) } };
     const { calculate } = await core("calc.js");
