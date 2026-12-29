@@ -4,6 +4,7 @@
 // It has the interface every plugin has (docs/plugins.md, section 5) and nothing else. What it sends,
 // keeps, and can do at worst is written down in docs/plugin-ai-chat.md.
 
+import { unplaced } from "./core/quotes.js";
 import { run, summarise } from "./core/agent.js";
 import { chats, titleOf } from "./core/chats.js";
 import { config } from "./core/config.js";
@@ -300,7 +301,7 @@ function edit(message, text, quotes) {
   cutAt(at);
   // (asked anew: where they were then goes along only when they let it now; a drive they picked is no such place)
   const view = composer.without && !message.view?.drive ? null : message.view;
-  chat.messages.push(userMessage(text, view, quotes));
+  chat.messages.push(userMessage(text, view, composer.without ? unplaced(quotes) : quotes));
   if (at === 0 && !chat.named) chat.title = visible(titleOf(text));
   void answer(at === 0);
 }
@@ -627,10 +628,17 @@ async function command({ id }) {
 /** Another language: every text is made anew, once nothing is being answered. */
 const speak = () => (going.size || settings.pulling ? setTimeout(speak, 1000) : location.reload());
 
+/** Whether the scans that something in the question was quoted from are still open. */
+async function stillOpen() {
+  if (!composer.quotes.items.length) return;
+  const said = await sk.tools.call("list_scans", {}).catch(() => null);
+  if (Array.isArray(said?.scans)) composer.still(new Set(said.scans.map((x) => x.scan_id)));
+}
 sk.on("context", (c) => {
   const other = c.language !== context.language;
   context = c;
   composer.where(c.scan);
+  void stillOpen();
   log.pick(c.scan?.selected ?? "", c.scan?.scan_id);
   if (other) speak();
   if (log.chat && !chat.messages.length) log.order();

@@ -717,4 +717,7 @@ export const en = {
   "{day} 的快照": "Snapshot of {day}",
   "只看数，不画": "Numbers only, no chart",
   "更里面还有 {n} 个文件夹没能读，图上没有。": "{n} more folders further down could not be read and are not shown.",
+  "{what}（在看 {folder}）": "{what} (while in {folder})",
+  "一起带上当时的过滤：{filter}": "The filter that was on goes along: {filter}",
+  "有 {n} 项的那次扫描已经关了，AI 查不到它们更多的情况。": "The scan of {n} of these is closed: the AI can’t look up more about them.",
 };

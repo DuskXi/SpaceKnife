@@ -235,6 +235,12 @@ const CASES = {
     p.emit("quote", { scan_id: "s1", from: "special", total: 1, special: { name: "unknown", size_on_disk: 2 ** 31 }, items: [{ path: D, kind: "dir", size_on_disk: 5 }] });
     p.emit("quote", { scan_id: "s1", from: "items", total: 1, items: [{ kind: "rest", in: D, size_on_disk: 2 ** 30, count: 9 }] });
     assert.deepEqual(tags(), ["<b>x 里的视频", "未知空间", "<b>x 里零碎的 9 项"]);
+    // （不带位置：过滤式不带，也就不写）
+    assert.ok(!p.text(".composer .quoted").includes("过滤") && !p.all(".composer .quote .go")[0].title.includes("mp4"));
+    p.click("提问时带上位置");
+    assert.deepEqual(tags(), ["<b>x 里的视频", "未知空间（在看 <b>x）", "<b>x 里零碎的 9 项"]);
+    assert.match(p.text(".composer .quoted"), /一起带上当时的过滤：<i>\*\.mp4/);
+    assert.equal(p.all(".composer .quote .go")[0].title.split("\n").length, 3); // （换行是真的换行）
     assert.equal(p.all(".composer b, .composer i").length, 0);
     assert.match(p.all(".composer .quote .go")[0].title, /过滤：<i>\*\.mp4/);
     for (const i of [0, 1, 2]) {
@@ -247,7 +253,17 @@ const CASES = {
     await p.idle();
     const sent = words(fake.chats()[0]).map((c) => c.text).join("");
     assert.ok(sent.includes("no files for") && sent.includes("filter_on_the_map") && sent.match(/<\/quoted>/g).length === 1);
-    assert.deepEqual(p.all(".question .quote .name").map((e) => e.textContent), ["<b>x 里的视频", "未知空间", "<b>x 里零碎的 9 项"]);
+    assert.deepEqual(p.all(".question .quote .name").map((e) => e.textContent), ["<b>x 里的视频", "未知空间（在看 <b>x）", "<b>x 里零碎的 9 项"]);
+    // 那次扫描关了：标签下面写明；去掉时去掉的是点的那一个
+    p.emit("quote", { scan_id: "s1", from: "items", total: 2, filter: "律师", items: [{ path: "C:\\data\\甲", kind: "dir" }, { path: "C:\\data\\乙", kind: "dir" }] });
+    p.host.tools.list_scans = { run: () => ({ scans: [] }) };
+    p.emit("context", { ...p.context });
+    await until(() => /有 2 项的那次扫描已经关了/.test(p.text(".composer .quoted")), "写明关了");
+    p.click("提问时不带位置");
+    p.click("不引用 甲");
+    assert.deepEqual(tags(), ["乙"]);
+    p.click("提问时带上位置");
+    assert.match(p.text(".composer .quoted"), /律师/); // （改回来，过滤式还在）
   },
   async "模型只想先看看数（numbers_only）：用户看不到这张图，数照样算有出处；接着画同样的不算重复；算不出来也不冒出一张别的图"() {
     const p = await open("claude", { tools: { ...tools(), ...disk.tools } });

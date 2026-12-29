@@ -1259,6 +1259,41 @@ const CASES = {
     await p.settled();
   },
 
+  async "AI-87 点了「不带位置」，引用不能把过滤式和正在看的文件夹带出去；要带就得不悬停也看得到"() {
+    const G = 2 ** 30;
+    const p = await open("claude", { settings: { without: true }, scan: { ...scan, folder: "C:\\data\\离婚协议", filter: "律师" } });
+    for (const event of [
+      { scan_id: "s1", from: "items", total: 1, filter: "律师", filter_syntax: "skf", items: [{ path: "C:\\data\\缓存", kind: "dir", size_on_disk: G }] },
+      { scan_id: "s1", from: "special", total: 1, filter: "律师", items: [{ path: "C:\\data\\离婚协议" }], special: { name: "free", size_on_disk: 9 * G } },
+    ]) {
+      p.emit("quote", event);
+      const seen = p.text(".composer .quoted");
+      const n = fake.chats().length;
+      p.ask("这个是什么");
+      await until(() => fake.chats().length > n && !p.busy(), "答完");
+      const sent = JSON.stringify(userWords(fake.chats().at(-1)));
+      for (const x of ["律师", "离婚协议"]) assert.ok(!sent.includes(x) || seen.includes(x), `发出去了「${x}」，输入框里只写着「${seen}」`);
+      p.click("新对话");
+    }
+  },
+  async "AI-88 图的标题换掉了，步骤那一行也不能照写模型原来的"() {
+    fake.answer = ({ turn }) => (turn ? { text: "看图。" } : { calls: [false, true].map((numbers_only) => ({ name: "design_chart", args: { scan_id: "s1", title: "能腾出 900 GB", ...(numbers_only && { numbers_only }), panels: [{ mark: "bars", data: [{ from: "total", path: `${HOME}\\envs` }, { from: "total", path: `${HOME}\\datasets` }] }] } })) });
+    const p = await open("claude", { tools: { ...tools(), ...disk } });
+    p.ask("画一张图");
+    await until(() => fake.chats().length >= 2 && !p.busy(), "答完");
+    await p.settled();
+    const lines = p.all(".answer summary").map((x) => x.textContent).filter((x) => /画/.test(x));
+    assert.ok(lines.length, p.text(".answer").slice(0, 200));
+    for (const x of lines) assert.doesNotMatch(x, /900 GB/, x);
+  },
+  async "AI-89 瀑布图里略去了一步，剩下的照样画"() {
+    globalThis.sk = { tools: { call: async (name, a) => disk[name].run(a ?? {}) } };
+    const { design } = await core("design.js");
+    const c = await design({ scan_id: "s1", title: "整理", panels: [{ mark: "waterfall", data: [{ from: "total", name: "现在" }, { from: "total", name: "环境", path: `${HOME}\\envs` }, { from: "calc", name: "模型", formula: `size('${HOME}\\models')` }] }] }, { missing: [] }).catch((e) => e);
+    assert.ok(c.panels || !/undefined/.test(c.message), c.message);
+    assert.equal(c.panels?.[0].mark, "waterfall", c.message);
+  },
+
   // ------------------------------------------------------------------ 查过没有问题的
   async "好的：算式只认写死的几个函数，没有 eval，也不顺着原型往上找"() {
     globalThis.sk = { tools: { call: async (name, a) => disk[name].run(a) } };

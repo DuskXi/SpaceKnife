@@ -1345,7 +1345,8 @@ async 不带位置() {
     await sleep(400);
     await measure();
     await ctrl(true);
-    await drag({ x: box.x + 1, y: box.y + 1 }, { x: box.x + box.w - 2, y: box.y + box.h - 2 }, CTRL, "72-框选");
+    // （从里面一点起：Linux 的 Tauri 里最边上几个像素是窗口的边，按下去是改窗口大小。离边 8 像素以内程序算到边）
+    await drag({ x: box.x + 6, y: box.y + 6 }, { x: box.x + box.w - 6, y: box.y + box.h - 6 }, CTRL, "72-框选");
     check((await tags()).length === 1, "还按着 Ctrl 的时候不交");
     await ctrl(false);
     const many = await until(async () => ((await ui.text(".composer .quoted")).includes("引用了") ? ui.text(".composer .quoted") : null), "框到的收成一个标签");

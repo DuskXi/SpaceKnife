@@ -20,7 +20,7 @@ const ICON = { file: "file", link: "file", other: "file", class: "file", view: "
 
 /** @param on `reveal(path, scan)`; `remove(item | null)`, null for all
  *         of them: only where they can still be taken out
- *  @param more `{ open, toggle }`: whether the list behind the one tag is open */
+ *  @param more `{ open, toggle, scans? }`: whether the list behind the one tag is open; `scans`: those that are open now */
 export function quoteTags(quotes, on, more) {
   const { items, total } = quotes;
   if (!items.length) return [];
@@ -28,7 +28,7 @@ export function quoteTags(quotes, on, more) {
     const name = visible(nameFor(q));
     const at = placeOf(q);
     const show = () => at && on.reveal(at, q.scan_id);
-    const title = [at && `${t("在视图里定位")}\n${at}`, q.filter && t("过滤：{filter}", { filter: q.filter }), q.snapshot_of && t("{day} 的快照", { day: q.snapshot_of })].filter(Boolean).map(visible).join("\n");
+    const title = [at && `${t("在视图里定位")}\n${at}`, q.filter && t("过滤：{filter}", { filter: q.filter }), q.snapshot_of && t("{day} 的快照", { day: q.snapshot_of })].filter(Boolean).flatMap((x) => x.split("\n")).map(visible).join("\n");
     return pointing([q], h(
       "span",
       { class: "tag quote", role: "listitem" },
@@ -36,7 +36,14 @@ export function quoteTags(quotes, on, more) {
       on.remove && h("button", { type: "button", title: t("不引用 {name}", { name }), "aria-label": t("不引用 {name}", { name }), onclick: () => on.remove(q) }, icon("close", 12)),
     ));
   };
-  if (total <= FEW && items.length === total) return [h("div", { class: "quotes", role: "list", "aria-label": t("引用的项") }, items.map(tag))];
+  // (what goes along with them that isn't on their tags, and what became of their scan)
+  const filters = [...new Set(items.map((q) => q.filter).filter(Boolean))];
+  const lost = more.scans ? items.filter((q) => !more.scans.has(q.scan_id)).length : 0;
+  const also = [
+    filters.length > 0 && h("p", { class: "muted small" }, t("一起带上当时的过滤：{filter}", { filter: filters.slice(0, 3).map(visible).join(t("；")) }), filters.length > 3 && "…"),
+    lost > 0 && h("p", { class: "muted small" }, t("有 {n} 项的那次扫描已经关了，AI 查不到它们更多的情况。", { n: count(lost) })),
+  ];
+  if (total <= FEW && items.length === total) return [h("div", { class: "quotes", role: "list", "aria-label": t("引用的项") }, items.map(tag)), ...also];
   const head = pointing(items, h(
     "span",
     { class: "tag quote" },
@@ -45,6 +52,7 @@ export function quoteTags(quotes, on, more) {
   ));
   return [
     h("div", { class: "quotes" }, head),
+    ...also,
     more.open && h("div", { class: "quotes all", role: "list", tabindex: "0", "aria-label": t("引用的项") }, items.map(tag), total > items.length && h("span", { class: "muted small" }, t("还有 {n} 项太多，没有列出来", { n: count(total - items.length) }))),
   ];
 }

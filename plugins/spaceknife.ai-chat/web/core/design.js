@@ -613,6 +613,7 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
   out.mark = mark;
 
   // what is worked out, or only estimated, is no part of the disk: it stands beside what is, in no sum
+  let stepped = false; // whether the steps of a waterfall are worked out already
   if (rows.some(beside)) {
     if (rows.every((r) => beside(r) && !r.value)) return wrong("all of this is 0: nothing changed, there is nothing to show");
     if (mark === "waterfall" && !change) {
@@ -623,6 +624,7 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
         if (e?.name === "AbortError" || e?.gone || e?.spent) throw e;
         return wrong(e.step ? `step ${e.step}: ${e.message}` : e.message);
       }
+      stepped = true;
       Object.assign(out, { measure: "change", ...(rows.some((r) => r.est) && { estimated: true }) });
     } else if (mark !== "bars" || groups.length || restOf) {
       for (const r of rows.filter(beside)) skipped.push({ name: r.name, why: "what is worked out stands only in bars, beside what was measured" });
@@ -657,7 +659,7 @@ async function panel(p, ask, { scan_id, now, folders = true, several = false, st
     ({ rows } = drive);
     Object.assign(out, { total: drive.total, free: { value: drive.free }, ...(worth(drive.other, drive.total) && { rest: { value: drive.other } }), ...(drive.cut && { cut: drive.cut }) });
     out.from.push({ from: "drive", path: drive.path });
-  } else if (mark === "waterfall" && !change && !rows.some(beside)) {
+  } else if (mark === "waterfall" && !change && !stepped) {
     rows = taken(got, wrong, lies);
     if (!rows) return;
   } else if (rows.every((r) => r.path || r.parts || r.query || beside(r)) && !out.axis) {

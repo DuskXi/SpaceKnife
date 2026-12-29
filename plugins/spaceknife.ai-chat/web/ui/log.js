@@ -1,6 +1,7 @@
 // The conversation as it is shown: questions, answers with what was looked up in between, what went
 // wrong. Only what changed is drawn, once a frame.
 
+import { numbersOf } from "../core/numbers.js";
 import { CHART, placesOf } from "../core/charts.js";
 import { DESIGN } from "../core/design.js";
 import { count, size, t } from "../core/i18n.js";
@@ -443,7 +444,8 @@ function viewWords(a) {
   return [a.back === true && t("换回原来的样子"), visual, typeof a.path === "string" && a.path, marked > 0 && t("标出 {n} 项", { n: count(marked) }), a.depth && t("画 {n} 层", { n: a.depth }), colors, typeof a.filter === "string" && (a.filter ? t("过滤：{filter}", { filter: a.filter }) : t("清掉过滤")), a.point_at && t("指出界面上的一处")].filter(Boolean);
 }
 
-function describeCall(c) {
+/** @param chart what it drew: the words a model chose stand here only as they stand on the chart, after they were checked */
+function describeCall(c, chart = null) {
   const a = c.args ?? {};
   const list = (v) => (Array.isArray(v) ? v.join(t("、")) : (v ?? ""));
   const here = a.path || t("整个扫描");
@@ -477,14 +479,14 @@ function describeCall(c) {
     case CHART:
       return t("画图");
     case DESIGN:
-      if (a.numbers_only === true || a.numbers_only === "true") return [t("只看数，不画"), typeof a.title === "string" && a.title].filter(Boolean).join(" · ");
-      return [t("画图"), typeof a.title === "string" && a.title].filter(Boolean).join(" · ");
+      if (a.numbers_only === true || a.numbers_only === "true") return t("只看数，不画");
+      return [t("画图"), typeof chart?.title === "string" && chart.title].filter(Boolean).join(" · ");
     case SHOW:
       return [t("切换视图"), ...viewWords(a)].join(" · ");
     case "unstage_own":
       return t("从删除篮里取出它放的");
     case CALC:
-      return [t("算一算"), ...[a.formulas].flat().slice(0, 3).map((x) => String(x?.name ?? x ?? "").split(/[=＝:：]/)[0].trim())].filter(Boolean).join(" · ");
+      return [t("算一算"), ...[a.formulas].flat().slice(0, 3).map((x) => String(x?.name ?? x ?? "").split(/[=＝:：]/)[0].trim()).filter((x) => !numbersOf(x).length)].filter(Boolean).join(" · ");
     case "deletion_basket":
       return t("看删除篮里有什么");
     default:
@@ -517,7 +519,7 @@ class Call {
     this.call = c;
     this.result = result;
     const name = result?.as ?? c.name;
-    this.head.textContent = writing ? t("准备查…") : visible(describeCall({ ...c, name }));
+    this.head.textContent = writing ? t("准备查…") : visible(describeCall({ ...c, name }, result?.chart));
     this.head.title = this.head.textContent;
     const state = result?.state ?? (result ? (result.ok ? "ok" : "failed") : writing ? "running" : "none");
     this.box.dataset.state = state;
