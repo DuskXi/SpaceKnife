@@ -442,10 +442,26 @@ test("数字挨着汉字、不空格也认（AI-79）：有空格、没空格，
   // 范围、减号、型号不受影响
   assert.deepEqual(["10-20 GB", "exp-12", "2-3 个"].map((x) => numbersOf(x).map((n) => n.said)), [["10", "20 GB"], ["12"], ["2", "3"]]);
   // 「多」「来」和写出来的单位（AI-84、AI-90）：没有的标出来，有的（924 GB 就是「900 多 GB」）不冤枉
-  for (const x of ["900多GB", "900 多 GB", "900兆", "900 吉字节", "900 gigabytes", "900 gigs", "900 GBs", "900-GB", "900多个G", "900來GB", "900 Gbyte", "900 Gbytes", "5000多个文件", "5000 多个重复的", "900+ GB", "900+GB", "900+ gigabytes", "5000+ files", "5000+ 个文件"]) assert.equal(Object.keys(doubtful(`腾出 ${x}。`, from)).length, 1, x);
+  for (const x of ["900多GB", "900 多 GB", "900兆", "900 吉字节", "900 gigabytes", "900 gigs", "900 GBs", "900-GB", "900多个G", "900來GB", "900 Gbyte", "900 Gbytes", "5000多个文件", "5000 多个重复的", "900+ GB", "900+GB", "900+ gigabytes", "5000+ files", "5000+ 个文件", "8 百 GB", "1 万 GB", "7 万个文件", "7万个文件", "5 万多个文件", "10 多万个文件", "3.2 万个文件", "5 千个文件", "12 万文件", "2 百万个文件", "1 亿个文件", "1 万 2 千个文件", "3 万 5000 个文件", "5 thousand files", "3.2 million files", "12 thousand+ files", "5k files", "90 多%", "90+%"]) assert.equal(Object.keys(doubtful(`腾出 ${x}。`, from)).length, 1, x);
   const more = sourcesOf([{ role: "tool", ok: true, text: JSON.stringify({ size_on_disk_text: "924 GB", files: 38 }) }]);
   for (const x of ["900多GB", "920 多 GB", "924 吉字节", "924 gigabytes", "924-GB", "924 GBs", "900多个G", "30 多个文件", "30多个文件", "900+ GB", "920+GB", "30+ files"]) assert.deepEqual(doubtful(`一共 ${x}。`, more), {}, x);
   for (const x of ["800多GB", "930 多 GB", "924 兆", "924 megabytes", "40 多个文件", "50来个文件", "800+ GB", "40+ files"]) assert.equal(Object.keys(doubtful(`一共 ${x}。`, more)).length, 1, x);
+  // 几万、几千（AI-94）：真有的不冤枉，差得多的照样标（和大小一样，四舍五入以后差 15% 以上也标）；「10 多」说的就是 10 到 20
+  const many = (o) => sourcesOf([{ role: "tool", ok: true, text: JSON.stringify(o) }]);
+  for (const [files, fine, bad] of [
+    [48213, ["48213 个", "4.8 万个", "4.82 万个", "5 万个", "4 万多个", "4万多个", "5 万文件", "48 thousand files", "48k files", "4 万 8 千个", "4 万 8213 个"], ["48000 个", "4 万 8000 个", "4.7 万个", "6 万个", "5 万多个", "3 万多个", "4.8 千个", "48 万个", "50 thousand+ files", "4 万 7 千个"]],
+    [12000, ["1.2 万个", "1 万多个", "12 thousand files"], ["1 万个", "2 万个", "2 万多个", "1.3 万个"]],
+    [11000, ["1 万个", "1.1 万个"], ["1.2 万个"]],
+    [5100, ["5 千个", "5 千多个", "5k files", "5.1k files"], ["1 万个", "6 千多个"]],
+    [3400000, ["340 万个", "3.4 百万个", "3 百多万个", "3.4 million files"], ["34 万个", "3.4 亿个", "3.4 billion files"]],
+  ]) {
+    for (const x of fine) assert.deepEqual(doubtful(`一共 ${x}。`, many({ files })), {}, `${files}：${x}`);
+    for (const x of bad) assert.equal(Object.keys(doubtful(`一共 ${x}。`, many({ files }))).length, 1, `${files}：${x}`);
+  }
+  for (const x of ["10 多 GB", "10+ GB", "11 GB"]) assert.deepEqual(doubtful(`一共 ${x}。`, many({ size_on_disk_text: "11 GB" })), {}, x);
+  for (const x of ["20 多 GB", "20+ GB"]) assert.equal(Object.keys(doubtful(`一共 ${x}。`, many({ size_on_disk_text: "11 GB" }))).length, 1, x);
+  assert.deepEqual(doubtful("占了 90 多%。", many({ used_percent: 93.4 })), {});
+  assert.deepEqual(["5 千字节", "2024 文件夹", "5 百分点", "1 万，2 千个", "2024 年 3 万个"].map((x) => numbersOf(x).map((n) => n.said)), [["5 千字节"], ["2024"], ["5"], ["1 万", "2 千"], ["2024", "3 万"]]);
   // 名字里的不是数
   assert.deepEqual(numbersOf("exp12 和 llama3、v2.5 里").map((n) => n.said), []);
   // 标题：没有的数两种写法都拿掉，有的两种写法都留着；估的两种写法都补上「约」
