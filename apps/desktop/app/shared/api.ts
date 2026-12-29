@@ -113,7 +113,8 @@ export interface SkApi {
     /** Closes a view; `hung`: the user stopped it because it did not answer. */
     close(view: string, hung: boolean): void;
     place(place: ViewPlace, visible: boolean): void;
-    /** Gives the keyboard to the plugin's view (true) or back to the page. */
+    /** Gives the keyboard to the plugin's view (true) or back to the page; when the user is in another
+     *  window, for when they come back. Never brings the window to the front. */
     focus(plugin: boolean): void;
     /** What the view shows now, as a still picture (a data: address): it lies in the view's place
      *  while something of the window's is over it. "" when there is none in time. */

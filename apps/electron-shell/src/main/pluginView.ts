@@ -13,7 +13,7 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 
-import { app, session, WebContentsView, type BrowserWindow, type IpcMainEvent, type Session } from "electron";
+import { app, session, WebContentsView, type BrowserWindow, type IpcMainEvent, type Session, type WebContents } from "electron";
 
 import type { BackendInfo, ViewPlace } from "../../../desktop/app/shared/api";
 import checkPage from "../../../../crates/sk-core/src/plugins/page/check.html?raw";
@@ -91,10 +91,71 @@ interface Shown extends Opened, Tried {
   before: number;
   watch: NodeJS.Timeout;
   over: boolean;
+  inSight: boolean;
+}
+
+/** Whose the keyboard is in the window: the plugin's page's, or the window's own. Chromium gives it back
+ *  itself when the user comes from another window, but not when the window was minimized meanwhile, and
+ *  nobody has it once the view that had it is gone: what the user typed went nowhere until they
+ *  clicked. */
+export class Keys {
+  private theirs = false;
+  /** said while the user was in another window: it holds when they are back, whoever Chromium gives it */
+  private owed = false;
+  private readonly seen = new WeakSet<BrowserWindow>();
+
+  constructor(
+    private readonly window: () => BrowserWindow | null,
+    /** the plugin's page, where it is in sight */
+    private readonly plugin: () => WebContents | null,
+  ) {}
+
+  /** A plugin's page is made in the window. */
+  watch(win: BrowserWindow, plugin: WebContents): void {
+    this.theirs = false; // (the page before it had it)
+    plugin.on("focus", () => this.got(true));
+    if (this.seen.has(win)) return;
+    this.seen.add(win);
+    win.webContents.on("focus", () => this.got(false));
+    win.on("focus", () => this.back());
+  }
+
+  /** At once, or when the user comes back to the window: never brings that to the front. */
+  give(plugin: boolean): void {
+    this.theirs = plugin;
+    const win = this.window();
+    if (!win || win.isDestroyed()) return;
+    this.owed = !win.isFocused();
+    if (!this.owed) this.hand(win);
+  }
+
+  private got(plugin: boolean): void {
+    if (!this.owed) this.theirs = plugin;
+  }
+
+  private back(): void {
+    const win = this.window();
+    if (!win || win.isDestroyed()) return;
+    const nobody = !win.webContents.isFocused() && !this.plugin()?.isFocused();
+    if (this.owed || nobody) this.hand(win);
+    this.owed = false;
+  }
+
+  private hand(win: BrowserWindow): void {
+    const to = (this.theirs && this.plugin()) || win.webContents;
+    if (!to.isDestroyed() && !to.isFocused()) to.focus();
+  }
 }
 
 export class PluginViews {
   private shown: Shown | null = null;
+  private readonly keys = new Keys(
+    () => this.window(),
+    () => {
+      const s = this.shown;
+      return s?.inSight && !s.web.webContents.isDestroyed() ? s.web.webContents : null;
+    },
+  );
   /** the walls were tried, and held: once is enough, the engine is this program's */
   private held = false;
   /** the view that tries them ahead, while nobody waits for it */
@@ -215,7 +276,7 @@ export class PluginViews {
     wc.on("did-fail-load", (_e, code, what, url) => console.warn(`[plugin] ${url}: ${what} (${code})`));
     // undici's WebSocket takes headers, which the DOM's type doesn't know
     const channel = new WebSocket(`${http.replace(/^http/, "ws")}/sk/plugins/${o.view}/channel`, { headers: auth } as unknown as string[]);
-    const shown: Shown = Object.assign(state, { ...o, http, channel, rate: new Rate(), before: memoryOf(process.pid), over: false, watch: setInterval(() => this.look(), LOOK_EVERY) });
+    const shown: Shown = Object.assign(state, { ...o, http, channel, rate: new Rate(), before: memoryOf(process.pid), over: false, inSight: true, watch: setInterval(() => this.look(), LOOK_EVERY) });
     this.shown = shown;
     await new Promise<void>((done, fail) => {
       channel.addEventListener("open", () => done(), { once: true });
@@ -223,6 +284,7 @@ export class PluginViews {
     });
     channel.addEventListener("message", (e) => !wc.isDestroyed() && wc.send("plugin:text", String(e.data)));
     channel.addEventListener("close", () => this.remove(o.view)); // the view has to go
+    this.keys.watch(win, wc);
     win.contentView.addChildView(web);
     web.setBackgroundColor(background);
     web.setBounds(placeOf(place));
@@ -305,8 +367,10 @@ export class PluginViews {
   }
 
   place(place: ViewPlace, visible: unknown): void {
-    this.shown?.web.setBounds(placeOf(place));
-    this.shown?.web.setVisible(visible === true);
+    if (!this.shown) return;
+    this.shown.inSight = visible === true;
+    this.shown.web.setBounds(placeOf(place));
+    this.shown.web.setVisible(visible === true);
   }
 
   /** What the view shows, for the window's own page to put in its place while something lies over
@@ -319,8 +383,7 @@ export class PluginViews {
   }
 
   focus(plugin: unknown): void {
-    if (plugin === true) this.shown?.web.webContents.focus();
-    else this.window()?.webContents.focus();
+    this.keys.give(plugin === true);
   }
 
   /** The window is gone, or the app is about to end. */
@@ -341,6 +404,7 @@ export class PluginViews {
     clearInterval(s.watch);
     this.window()?.contentView.removeChildView(s.web);
     if (!s.web.webContents.isDestroyed()) s.web.webContents.close({ waitForBeforeUnload: false });
+    this.keys.give(false);
     void told.finally(() => s.channel.close());
   }
 

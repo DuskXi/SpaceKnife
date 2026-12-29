@@ -7,6 +7,7 @@
 import { onScopeDispose, ref, watch } from "vue";
 
 import Icon from "@/components/ui/Icon.vue";
+import { takeKeys } from "@/state/pluginShow";
 import { useApp } from "@/state/store";
 
 const props = defineProps<{ request: number; title: string; yes: string; no: string }>();
@@ -28,7 +29,7 @@ watch(
   ([, e]) => {
     wait();
     if (!e) return;
-    window.sk.plugins?.focus(false); // Esc is for the dialog
+    takeKeys(); // Esc is for the dialog
     e.focus();
   },
   { flush: "post" },
