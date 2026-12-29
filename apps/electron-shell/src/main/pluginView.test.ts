@@ -2,8 +2,80 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({ app: {}, session: {}, WebContentsView: class {} }));
 
-import { httpOf, keptIn, mayRequest, placeOf, resolverRules } from "./pluginView";
+import { EventEmitter } from "node:events";
+
+import { httpOf, Keys, keptIn, mayRequest, placeOf, resolverRules } from "./pluginView";
 import { Rate } from "../shared/rate";
+
+/** A window with its own page and a plugin's, as Chromium has them: one of the two has the keyboard, or
+ *  none; `focus()` works in the active window. */
+function bench() {
+  let has: unknown = null;
+  let active = true;
+  const page = () => {
+    const p = Object.assign(new EventEmitter(), { isFocused: () => has === p, isDestroyed: () => false, focus: vi.fn(() => ((has = p), p.emit("focus"))) });
+    return p;
+  };
+  const [main, plugin] = [page(), page()];
+  let there: ReturnType<typeof page> | null = plugin;
+  const win = Object.assign(new EventEmitter(), { webContents: main, isDestroyed: () => false, isFocused: () => active });
+  const keys = new Keys(() => win as never, () => there as never);
+  keys.watch(win as never, plugin as never);
+  return {
+    main, plugin, keys,
+    who: () => (has === main ? "main" : has === plugin ? "plugin" : "nobody"),
+    leave: () => ((active = false), (has = null)),
+    /** `gives`: whom Chromium gives it by itself */
+    back: (gives?: typeof main) => ((active = true), gives && ((has = gives), gives.emit("focus")), win.emit("focus")),
+    gone: () => ((there = null), has === plugin && (has = null)),
+  };
+}
+
+describe("the keyboard in a window with a plugin", () => {
+  it("is where it was when the user comes back, also after the window was minimized", () => {
+    for (const p of ["plugin", "main"] as const) {
+      const b = bench();
+      b[p].focus();
+      b.leave();
+      b.back(b[p]);
+      expect(b.who()).toBe(p);
+      b.leave();
+      b.back(); // minimized: Chromium gives it nobody
+      expect(b.who()).toBe(p);
+    }
+  });
+
+  it("is the window's when the plugin's page has gone, at once or when the user is back", () => {
+    const b = bench();
+    b.plugin.focus();
+    b.gone();
+    b.keys.give(false);
+    expect(b.who()).toBe("main");
+    const c = bench();
+    c.plugin.focus();
+    c.leave();
+    c.gone();
+    c.keys.give(false);
+    expect(c.main.focus).not.toHaveBeenCalled(); // that would bring the window to the front
+    c.back();
+    expect(c.who()).toBe("main");
+  });
+
+  it("goes to a question that came meanwhile, whoever Chromium gives it", () => {
+    const b = bench();
+    b.plugin.focus();
+    b.leave();
+    b.keys.give(false);
+    expect(b.main.focus).not.toHaveBeenCalled();
+    b.back(b.plugin);
+    expect(b.who()).toBe("main");
+    // and what the user does then holds
+    b.plugin.focus();
+    b.leave();
+    b.back();
+    expect(b.who()).toBe("plugin");
+  });
+});
 
 describe("a plugin's view", () => {
   it("asks for its own files only", () => {

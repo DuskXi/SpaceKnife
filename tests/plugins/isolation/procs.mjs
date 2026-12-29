@@ -8,10 +8,22 @@ const run = promisify(execFile);
 /** Windows：一个常驻的 PowerShell，问一次答一次。整套验收要问几百次，每次新起一个太重。它和窗口在同一个
  *  （隐藏的）桌面上；这边一退出，它读到输入的末尾，也就退出。 */
 const HELPER = String.raw`
-Add-Type 'using System;using System.Text;using System.Runtime.InteropServices;public static class W{public delegate bool F(IntPtr h,IntPtr l);[DllImport("user32.dll")]public static extern bool EnumWindows(F f,IntPtr l);[DllImport("user32.dll")]public static extern int GetClassName(IntPtr h,StringBuilder s,int n);[DllImport("user32.dll")]public static extern bool IsWindowVisible(IntPtr h);public static int Count(){int n=0;EnumWindows((h,l)=>{var s=new StringBuilder(64);GetClassName(h,s,64);if(s.ToString()=="#32770"&&IsWindowVisible(h))n++;return true;},IntPtr.Zero);return n;}}'
+Add-Type 'using System;using System.Text;using System.Runtime.InteropServices;public static class W{public delegate bool F(IntPtr h,IntPtr l);[DllImport("user32.dll")]public static extern bool EnumWindows(F f,IntPtr l);[DllImport("user32.dll")]public static extern int GetClassName(IntPtr h,StringBuilder s,int n);[DllImport("user32.dll")]public static extern bool IsWindowVisible(IntPtr h);[StructLayout(LayoutKind.Sequential)]public struct R{public int l,t,r,b;}[StructLayout(LayoutKind.Sequential)]public struct G{public int size,flags;public IntPtr active,focus,capture,menu,move,caret;public R rc;}
+[DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);[DllImport("user32.dll")]static extern int GetWindowTextLength(IntPtr h);[DllImport("user32.dll")]static extern bool GetWindowRect(IntPtr h,out R r);[DllImport("user32.dll")]static extern bool GetClientRect(IntPtr h,out R r);[DllImport("user32.dll")]static extern bool SetWindowPos(IntPtr h,IntPtr a,int x,int y,int w,int t,uint f);[DllImport("user32.dll")]static extern bool ShowWindow(IntPtr h,int n);[DllImport("user32.dll")]static extern bool GetGUIThreadInfo(uint t,ref G g);[DllImport("user32.dll")]static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l);[DllImport("user32.dll")]static extern IntPtr SendMessage(IntPtr h,uint m,IntPtr w,IntPtr l);[DllImport("user32.dll")]static extern uint MapVirtualKey(uint k,uint t);[DllImport("user32.dll")]static extern bool AttachThreadInput(uint a,uint b,bool on);[DllImport("kernel32.dll")]static extern uint GetCurrentThreadId();[DllImport("user32.dll")]static extern IntPtr SetActiveWindow(IntPtr h);[DllImport("user32.dll")]static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);[DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern IntPtr CreateWindowEx(uint e,string c,string n,uint s,int x,int y,int w,int h,IntPtr p,IntPtr m,IntPtr i,IntPtr d);
+static IntPtr other;static IntPtr Top(uint pid){IntPtr best=IntPtr.Zero;int most=-1;EnumWindows((h,l)=>{uint p;GetWindowThreadProcessId(h,out p);if(p==pid&&IsWindowVisible(h)&&GetWindowTextLength(h)>0){R r;GetWindowRect(h,out r);int a=(r.r-r.l)*(r.b-r.t);if(a>most){most=a;best=h;}}return true;},IntPtr.Zero);return best;}
+public static string Do(string[] a){SetThreadDpiAwarenessContext((IntPtr)(-4));var h=Top(uint.Parse(a[1]));if(h==IntPtr.Zero)return "! no window";uint p;uint t=GetWindowThreadProcessId(h,out p);
+if(a[2]=="size")SetWindowPos(h,IntPtr.Zero,20,20,int.Parse(a[3]),int.Parse(a[4]),0x14);
+if(a[2]=="show")ShowWindow(h,int.Parse(a[3]));
+if(a[2]=="away"||a[2]=="back"){if(other==IntPtr.Zero)other=CreateWindowEx(0,"STATIC","other",0x90000000,0,0,50,50,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero);uint me=GetCurrentThreadId();AttachThreadInput(me,t,true);SetActiveWindow(a[2]=="away"?other:h);AttachThreadInput(me,t,false);}
+if(a[2]=="clicked"){SendMessage(h,6,(IntPtr)2,IntPtr.Zero);}
+var g=new G();g.size=Marshal.SizeOf(typeof(G));GetGUIThreadInfo(t,ref g);var s=new StringBuilder(64);if(g.focus!=IntPtr.Zero)GetClassName(g.focus,s,64);
+if(a[2]=="key"&&g.focus!=IntPtr.Zero)for(int i=3;i<a.Length;i++){uint k=uint.Parse(a[i]);long c=MapVirtualKey(k,0)<<16|(k==0x2E?1L<<24:0)|1;PostMessage(g.focus,0x100,(IntPtr)k,new IntPtr(c));PostMessage(g.focus,0x101,(IntPtr)k,new IntPtr(c|0xC0000000L));}
+R z;GetClientRect(h,out z);return z.r+" "+z.b+" "+s;}
+public static int Count(){int n=0;EnumWindows((h,l)=>{var s=new StringBuilder(64);GetClassName(h,s,64);if(s.ToString()=="#32770"&&IsWindowVisible(h))n++;return true;},IntPtr.Zero);return n;}}'
 while (($ask = [Console]::In.ReadLine()) -ne $null) {
   try {
     if ($ask -eq 'dialogs') { [Console]::Out.WriteLine([W]::Count()) }
+    elseif ($ask -like 'window *') { [Console]::Out.WriteLine([W]::Do($ask.Split(' '))) }
     else {
       Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name,CommandLine,KernelModeTime,UserModeTime,PrivatePageCount | Where-Object { $_.Name -match 'msedgewebview2|electron|spaceknife' } | ForEach-Object {
         $c = [string]$_.CommandLine
@@ -93,6 +105,42 @@ export async function dialogs() {
   }
   const { stdout } = await run("xdotool", ["search", "--onlyvisible", "--name", "."]).catch(() => ({ stdout: "" }));
   return stdout.split("\n").filter(Boolean).length;
+}
+
+/** 程序的主窗口：`look`；`size` 宽 高；`max`、`min`、`restore`；`away` 切到别的窗口、`back` 切回来，`clicked` 用鼠标点着
+ *  主界面回来；`key` 按几下键（字母、数字、Delete、F9），交给这时有键盘的那一个。答窗口里面多大，Windows 上还有键盘在谁
+ *  手里（窗口类的名字）。没有办法的系统是 null。
+ *  Linux 上（xdotool）窗口是真的切换、键和鼠标是真的。Windows 的隐藏桌面上没有「在前台」：在同一个输入队列里换活动窗口，
+ *  程序收到的消息一样；鼠标点不到，`clicked` 只发一条「被点着激活」。 */
+export async function mainWindow(pid, what, ...more) {
+  if (process.platform === "win32") {
+    const show = { max: "show 3", min: "show 6", restore: "show 9" }[what];
+    if (what === "key") more = more.map((k) => ({ Delete: 0x2e, F9: 0x78 })[k] ?? k.toUpperCase().charCodeAt(0));
+    const [w, h, ...focus] = (await ask(`window ${pid} ${show ?? [what, ...more].join(" ")}`))[0].trim().split(" ");
+    return { width: +w, height: +h, focus: focus.join(" ") };
+  }
+  if (process.platform !== "linux") return null;
+  const x = async (...a) => (await run("xdotool", a.map(String))).stdout.trim();
+  const win = (await x("search", "--onlyvisible", "--name", "SpaceKnife").catch(() => "")).split("\n").filter(Boolean).at(-1) ?? mainWindow.last;
+  mainWindow.last = win;
+  if (what === "size") await x("windowsize", win, ...more);
+  // （容器里的 xdotool 不会最大化：拉到整个屏幕那么大）
+  if (what === "max") await x("windowmove", win, 0, 0, "windowsize", win, ...(await x("getdisplaygeometry")).split(" "));
+  if (what === "restore") await x("windowmap", win, "windowactivate", win);
+  if (what === "min") await x("windowminimize", win);
+  if (what === "away") {
+    mainWindow.other ??= spawn("xev", ["-geometry", "80x80+0+0", "-name", "other"], { stdio: "ignore" });
+    for (const end = Date.now() + 5000; Date.now() < end; ) {
+      const other = await x("search", "--onlyvisible", "--name", "^other$").catch(() => "");
+      if (other) { await x("windowactivate", other.split("\n")[0]); break; }
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  }
+  if (what === "back") await x("windowactivate", win);
+  if (what === "key") await x("key", "--delay", 40, ...more);
+  const at = Object.fromEntries((await x("getwindowgeometry", "--shell", win)).split("\n").map((l) => l.split("=")));
+  if (what === "clicked") await x("mousemove", +at.X + more[0], +at.Y + more[1], "click", 1);
+  return { width: +at.WIDTH, height: +at.HEIGHT, focus: "" };
 }
 
 /** root 和它的全部子孙；macOS 的 WebKit 进程由 launchd 拉起，按名字算进来。 */

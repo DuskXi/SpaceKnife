@@ -17,6 +17,7 @@ import { covered, room } from "@/lib/floats";
 import { t } from "@/lib/i18n";
 import { sourceBadge, unread } from "@/lib/plugins";
 import { clampPlugin } from "@/lib/pluginSize";
+import { keysBack } from "@/state/pluginShow";
 import { closePlugin, hidePlugin, lookAtQuestion, makeView, pluginInSight, pluginSeen, reopenPlugin, savePluginFile, switchOffPlugin, unlockKeys } from "@/state/plugins";
 import { activeTab, set, useApp } from "@/state/store";
 
@@ -101,7 +102,7 @@ function follow(): void {
   if (now !== told) {
     told = now;
     // the keyboard doesn't stay with a page that nobody sees
-    if (seen && goesOn && !document.hasFocus()) void window.sk.plugins?.inFront().then((front) => front && window.sk.plugins?.focus(false));
+    if (seen && (goesOn || !there)) keysBack();
     seen = visible ? plugin.value.view : "";
     set({ pluginOnTop: visible });
     // hidden: it stays where it was, a view without a size may stop drawing for good

@@ -9,7 +9,7 @@ import { marksOf, unread, works } from "@/lib/plugins";
 import type { PluginAdvisory, PluginAskEvent, PluginBusy, PluginInfo, PluginScanAsk, PluginStageAsk, PluginViewEvent } from "@/protocol/generated";
 import { activate, call, dropPluginScan, dropTab, openPluginScan, openSettingsTab, viewCall } from "@/state/actions";
 import { hoverForPlugin, noteForHover } from "@/state/pluginHover";
-import { holdOff, noteUser, pageGone, showForPlugin, turnToPlugin } from "@/state/pluginShow";
+import { holdOff, keysBack, noteUser, pageGone, showForPlugin, takeKeys, turnToPlugin } from "@/state/pluginShow";
 import { noteForWarm, warmWhenQuiet } from "@/state/pluginWarm";
 import { activeTab, type AppState, focusedViewId, get, newTabId, set, subscribe, type Tab, toast } from "@/state/store";
 
@@ -260,6 +260,7 @@ export function closePlugin(hung = false): void {
   const p = get().plugin;
   if (!p) return;
   if (p.view) window.sk.plugins?.close(p.view, hung);
+  keysBack();
   set({ plugin: null });
   dropPluginTab();
 }
@@ -334,7 +335,7 @@ export function onPluginView(ev: PluginViewEvent): void {
     // the page can say this by itself: only while the keyboard is with it, and nothing is opened
     // over a question to the user
     if (document.hasFocus() || document.querySelector(".modal-back")) return;
-    window.sk.plugins?.focus(false);
+    takeKeys();
     // out of the page by key: on from its title bar
     if (ev.detail === "leave") document.querySelector<HTMLElement>(".plugin-panel .inspector-tools button")?.focus();
     if (ev.detail === "palette") set((s) => ({ paletteOpen: !s.paletteOpen })); // as Ctrl+K in the window
@@ -344,8 +345,9 @@ export function onPluginView(ev: PluginViewEvent): void {
   } else if (ev.news === "ended") {
     if (!p.view && ev.detail === "closed") return; // an earlier view of it, while the next is made
     pageGone();
+    keysBack();
     // its author has built it anew: the same place, and nothing of the page before stays open. The
-    // keyboard stays where it is
+    // window isn't brought to the front
     if (ev.detail === "changed") return reopenPlugin();
     const message = ending(ev.detail);
     if (!message) {

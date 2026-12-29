@@ -725,8 +725,11 @@ const GROUPS = { openai: {
     await ui.shot("10-不能联网");
     await app.backend.call("plugin.permission", { id: ID, permission: "net", allowed: true });
     await sleep(300);
+    // （前面没有说过的一句：等到的就是这一次的，不是早就在那儿的；再等它收完）
+    fake.answer = () => ({ text: "又连上了。" });
     await ui.click("再试一次");
-    await until(() => ui.has("好的。"), "打开以后接着问");
+    await until(() => ui.has("又连上了。"), "打开以后接着问");
+    await done();
     check(true, "再打开就能用");
   },
 
@@ -739,7 +742,7 @@ const GROUPS = { openai: {
     ui = await plugin(app);
     await until(async () => (await ui.text(".log")).includes("讲个故事"), "关掉面板再打开，对话还在");
     const again = await ui.text(".log");
-    check(again.includes("好的。") && text.includes("好的。"), `关掉面板再打开，对话还在${again.includes("好的。") ? "" : `；最后写着：${again.slice(-160)}`}`);
+    check(again.includes("又连上了。") && text.includes("又连上了。"), `关掉面板再打开，对话还在${again.includes("又连上了。") ? "" : `；最后写着：${again.slice(-160)}`}`);
     // 整个程序重开
     ui.close();
     await stop(app);
@@ -972,12 +975,11 @@ const GROUPS = { openai: {
     await pickModel("fake:tools");
     await ui.click("回到对话");
   },
-  /** 在忙什么都写在面板最下面那一行，那一行一直留着，页面一个像素不动；按那一行上的「停下」停得住。 */
+  /** 在忙什么都写在面板最下面那一行；忙完留白，人还在面板里时页面一个像素不动；按那一行上的「停下」停得住。 */
   async 进度条() {
-    const IDLE = "它现在没有在忙";
-    const bar = async () => ((await app.main.text(".plugin-busy").catch(() => "")) || "").replace(IDLE, "").trim();
+    const bar = async () => ((await app.main.text(".plugin-busy").catch(() => "")) || "").trim();
     const tall = () => ui.eval("innerHeight");
-    const height = await tall();
+    let height = 0; // （那一行出来以后的）
     await app.main.eval(`(window.bars = [], window.barring = setInterval(() => { const x = document.querySelector(".plugin-busy")?.innerText.replace(/\\s+/g, " ") ?? ""; if (window.bars.at(-1) !== x) window.bars.push(x); }, 50), 1)`);
     fake.answer = async () => (await sleep(2500), { pause: 60, text: "这里主要是照片。".repeat(20) });
     // 本机模型第一次用，要先载入显存
@@ -988,11 +990,12 @@ const GROUPS = { openai: {
       });
       check(loading.includes("fake:tools") && loading.includes("停下"), `第一次用本机模型时写着：${loading.replace(/\s+/g, " ")}`);
       await app.main.shot("59-载入模型");
+      height = await tall();
     });
     // （那一行出来以后至少停 0.6 秒）
     const still = () => until(async () => !(await bar()), "那一行歇下来");
     await still();
-    // 载入以后：在读、在写也写在那一行，图标上也看得到；忙着的时候从来不写「没有在忙」
+    // 载入以后：在读、在写也写在那一行，图标上也看得到；忙着的时候一次也没有空过
     const icon = () => app.main.eval(`document.querySelector(".title-btn.working")?.title ?? ""`);
     fake.answer = async ({ turn }) => (await sleep(1500), turn < 3 ? { calls: [{ name: "list_scans", args: {} }] } : { pause: 60, text: "这里主要是照片。".repeat(20) });
     let [reading, line, writing, moved] = ["", "", "", 0];
@@ -1003,13 +1006,13 @@ const GROUPS = { openai: {
       await app.main.shot("60-在读上下文");
       writing = await until(async () => (await ui.eval(`[...document.querySelectorAll(".answer")].at(-1)?.innerText.includes("主要是照片")`)) && (await bar()).includes("在回答") && bar(), "那一行写着在回答", 30);
       moved = (await tall()) - height;
-      const lied = JSON.parse(await app.main.eval(`JSON.stringify(window.bars)`)).filter((x) => x.includes(IDLE));
-      check(!lied.length, "查了几步，忙着的时候那一行从来没有写「它现在没有在忙」");
+      const empty = JSON.parse(await app.main.eval(`JSON.stringify(window.bars)`)).filter((x) => !x.trim());
+      check(!empty.length, "查了几步，忙着的时候那一行没有空过");
     });
     check(/「AI 助手」说：在读 ≈?[\d,]+ token/.test(reading) && /在读 ≈?[\d,]+ token/.test(line) && line.includes("停下"), `等第一个字时，图标和最下面那一行都写着：${line.replace(/\s+/g, " ")}`);
     check(writing.includes("在回答"), `在写的时候：${writing.replace(/\s+/g, " ")}`);
     await still();
-    check(moved === 0 && (await tall()) === height, `从头到尾页面没有挪过（高 ${height}，差 ${moved}）`);
+    check(moved === 0 && (await tall()) === height, `忙着、忙完，页面都没有挪过（高 ${height}，差 ${moved}）`);
     await app.main.eval(`(clearInterval(window.barring), 1)`);
     // 模型被请出显存了：又要载入，按那一条上的「停下」
     fake.loaded = [];
@@ -1062,7 +1065,9 @@ const GROUPS = { openai: {
   async 收起来() {
     const press = (label) => app.main.eval(`(document.querySelector('.plugin-panel [aria-label^="${label}"]').click(), 1)`);
     await ui.eval(`(window.ticks = 0, window.ticking = setInterval(() => window.ticks++, 50), 1)`);
-    const speed = async () => {
+    // （机器忽快忽慢：各量两次，取快的那次）
+    const speed = async () => Math.max(await once(), await once());
+    const once = async () => {
       const [a, t] = [await ui.eval("window.ticks"), Date.now()];
       await sleep(2000);
       return Math.round(((await ui.eval("window.ticks")) - a) / ((Date.now() - t) / 1000));

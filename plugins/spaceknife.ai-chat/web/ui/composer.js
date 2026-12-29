@@ -60,7 +60,7 @@ export class Composer {
 
   send() {
     const text = this.box.value.trim();
-    if (!text || this.busy) return;
+    if (!text || !this.takes) return;
     this.on.send(text, this.place, this.going);
   }
 
@@ -165,9 +165,10 @@ export class Composer {
     return part;
   }
 
-  /** `s`: `{ busy, model, used: { tokens, limit, exact }, cost, notices: [{ text, actions: [[label, run]] }] }` */
+  /** `s`: `{ busy, takes (the next question: also while the last answer is only being stored), model, used: { tokens, limit, exact }, cost, notices: [{ text, actions: [[label, run]] }] }` */
   state(s) {
     this.busy = s.busy;
+    this.takes = s.takes;
     this.cost = s.cost;
     fill(this.model, h("span", { class: "name" }, s.model || t("选模型")), icon("down", 12));
     fill(this.go, s.busy ? h("button", { type: "button", class: "send stop", title: t("停下（Esc）"), "aria-label": t("停下"), onclick: () => this.on.stop() }, icon("stop")) : h("button", { type: "button", class: "send", title: t("发送（Enter）"), "aria-label": t("发送"), onclick: () => this.send() }, icon("send")));

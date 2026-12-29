@@ -34,7 +34,7 @@ beforeEach(() => {
   resetState();
   vi.clearAllMocks();
   f = picture();
-  window.sk = { platform: "win32", plugins: {} } as unknown as SkApi;
+  window.sk = { platform: "win32", plugins: { inFront: async () => false } } as unknown as SkApi;
   set({ tabs: [{ id: "t", kind: "scan", scanId: "s1", viewIds: ["v1"], focusedPane: 0 }] as never, active: "t", views: { v1: { state: { scan_id: "s1" }, info: { generation: 1 } } } as never, pluginOffers: [offer("a"), offer("b", false)], plugin: plugin("a") });
 });
 afterEach(() => vi.restoreAllMocks());

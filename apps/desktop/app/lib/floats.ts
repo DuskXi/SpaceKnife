@@ -22,6 +22,7 @@ export const FLOATS = [
   ".quote-zone",
   ".quote-chip",
   ".fatal",
+  ".window-btns", // (in the corner of the title bar: never over a plugin's view)
 ] as const;
 
 export interface Box {

@@ -195,7 +195,7 @@ function state() {
     notices.push({ text: t("这个对话前面的内容，连同查到的文件名和路径，也会发给 {name}。", { name: placeName(config.by, place) }), actions: [[t("开新对话"), () => (fresh(), composer.focus())]] });
   }
   if (settings.pulling) notices.push({ text: t("在下载 {name}", { name: settings.pulling }), actions: [[t("去看"), () => open("settings")]] });
-  composer.state({ busy, model: service ? (listed[service]?.find((m) => m.id === model)?.name ?? model) : "", used: chat.live?.used() ?? chat.used, cost: costWords(chat.spent), notices });
+  composer.state({ busy, takes: !busy || !!going.get(chat.id).hurry, model: service ? (listed[service]?.find((m) => m.id === model)?.name ?? model) : "", used: chat.live?.used() ?? chat.used, cost: costWords(chat.spent), notices });
 }
 
 /** Finds out where questions go now, for `state`. */
@@ -283,7 +283,13 @@ const mayGo = (c, alone = false) => (to, first = true) => (alone && first) || !n
 
 /** `title`: what the list calls the conversation, where the question itself says little. */
 function send(text, view, title = "", quotes = null) {
-  if (going.has(chat.id)) return;
+  const last = going.get(chat.id);
+  if (last?.hurry) {
+    // (written, and only being stored: with this question it is stored again before anything is sent)
+    last.next ??= () => send(text, view, title, quotes);
+    return last.hurry();
+  }
+  if (last) return;
   const alone = !chat.messages.length;
   // a change of the view that was not made belonged to the question before
   for (const m of chat.messages) if (m.later) (m.later = false), log.changed(m);
@@ -336,7 +342,8 @@ function retry() {
 async function answer(alone = false) {
   const c = chat;
   const stop = new AbortController();
-  going.set(c.id, { chat: c, stop });
+  const me = { chat: c, stop };
+  going.set(c.id, me);
   head();
   state();
   log.order();
@@ -366,9 +373,17 @@ async function answer(alone = false) {
     },
   });
   clearInterval(moving);
+  // When it looks finished people close the panel, and what isn't stored by then is gone: so it is stored first. A disk
+  // that hangs doesn't hold it up for long, a press on "stop" hardly at all, and the next question not at all.
+  await new Promise((r) => {
+    me.hurry = r;
+    void store(c).then(r);
+    setTimeout(r, stop.signal.aborted ? 500 : 3000);
+    stop.signal.addEventListener("abort", r, { once: true });
+    state();
+  });
   going.delete(c.id);
   if (c === chat) log.tick();
-  void store(c);
   // SpaceKnife outlines the folders a plugin looks at (plugins.md, section 5.8). It still does while the answer is
   // checked, and the user can go on meanwhile: so the plugin says that it is at work until that is over, and the
   // outline with it, which stays a moment after the last look.
@@ -395,6 +410,7 @@ async function answer(alone = false) {
     log.order();
     head();
     said.textContent = c.messages.at(-1)?.stop === "end" ? t("回答完了") : "";
+    me.next?.();
   }
 }
 

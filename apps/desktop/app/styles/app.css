@@ -131,9 +131,10 @@ button:disabled { cursor: default; }
 .drag { flex: 1 1 auto; }
 .title-btn { flex: none; width: 40px; height: 40px; border: 0; background: transparent; color: var(--sk-color-text-secondary); display: flex; align-items: center; justify-content: center; }
 .title-btn:hover { background: var(--sk-color-bg-hover); }
-/* over everything that covers the window (.modal-back, .pal-layer): a question of the page's never keeps
-   the window from being closed, minimized or made larger, as under a title bar of the system's */
-.window-btns { position: relative; z-index: 110; display: flex; margin-left: 4px; }
+/* over everything that covers the window (.modal-back, .pal-layer) and no part of it (WindowButtons.vue):
+   a question of the page's never keeps the window from being closed; the title bar leaves them the room */
+.window-btns { position: fixed; top: 0; right: 0; z-index: 110; display: flex; -webkit-app-region: no-drag; }
+.titlebar.own { padding-right: 142px; }
 .window-btns button { width: 46px; height: 40px; border: 0; background: transparent; color: var(--sk-color-text-secondary); display: flex; align-items: center; justify-content: center; }
 .window-btns button:hover { background: var(--sk-color-bg-hover); color: var(--sk-color-text-primary); }
 .window-btns button.close:hover { background: #C42B1C; color: #fff; }

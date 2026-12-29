@@ -62,9 +62,6 @@ struct Shown {
     check: RefCell<Option<(Bait, String)>>,
     // after the view: it has to outlive it
     _context: wry::WebContext,
-    /// the window it is in, which wry lets go of with it (`platform::hold_main`)
-    #[cfg(windows)]
-    main: WebviewWindow,
 }
 
 /// The web view the walls were tried with and held (its version: WebView2 updates itself).
@@ -322,9 +319,13 @@ pub async fn plugin_picture(app: AppHandle) -> String {
     }
 }
 
-/// Gives the keyboard to the plugin's view, or back to the window's page.
+/// Gives the keyboard to the plugin's view, or back to the window's page: at once, or when the user
+/// comes back to the window. Never brings the window to the front.
 #[tauri::command]
 pub fn plugin_focus(window: WebviewWindow, plugin: bool) {
+    #[cfg(windows)]
+    platform::focus(&window, plugin);
+    #[cfg(not(windows))]
     if plugin {
         SHOWN.with(|v| {
             if let Some(v) = v.borrow().as_ref() {
@@ -341,14 +342,10 @@ pub fn plugin_focus(window: WebviewWindow, plugin: bool) {
 #[tauri::command]
 pub fn plugin_in_front(window: WebviewWindow) -> bool {
     #[cfg(windows)]
-    {
-        use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
-        // SAFETY: no arguments; it only answers which window that is
-        let front = unsafe { GetForegroundWindow() };
-        window.hwnd().is_ok_and(|w| w.0 as isize == front as isize)
-    }
+    let front = platform::active(&window);
     #[cfg(not(windows))]
-    window.is_focused().unwrap_or(false)
+    let front = window.is_focused().unwrap_or(false);
+    front
 }
 
 /// A click into the open view (tests, probe.rs).
@@ -384,12 +381,8 @@ fn close(shown: Option<Shown>) {
         platform::end_process(&v);
         #[cfg(target_os = "linux")]
         platform::let_go(v);
-        #[cfg(windows)]
-        let main = v.main.clone();
         #[cfg(not(target_os = "linux"))]
         drop(v);
-        #[cfg(windows)]
-        platform::hold_main(&main);
     }
 }
 
@@ -541,12 +534,10 @@ fn make(
             .with_custom_protocol(sk_core::plugins::page::SCHEME.into(), move |_, r| {
                 serve(r.method().as_str(), r.uri())
             });
-        let view = platform::build(window, builder, server, &plugin.id);
+        // before there is a view that can go
         #[cfg(windows)]
-        if view.is_err() {
-            platform::hold_main(window); // it may have been there, and gone again
-        }
-        view?
+        platform::hold_main(window);
+        platform::build(window, builder, server, &plugin.id)?
     };
     let url = plugin.page.url();
     SHOWN.with(|v| {
@@ -556,8 +547,6 @@ fn make(
             loaded,
             check: RefCell::new(None),
             _context: context,
-            #[cfg(windows)]
-            main: window.clone(),
         });
     });
     let (app, s, id) = (
