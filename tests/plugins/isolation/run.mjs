@@ -59,6 +59,7 @@ const { values: o } = parseArgs({
     slowest: { type: "string", default: "1000" },
   },
 });
+if (o.out) mkdirSync(o.out, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const electron = () => process.env.SKP_ELECTRON ?? createRequire(join(SHELL_DIR, "package.json"))("electron");
 const extra = process.env.SKP_ELECTRON_ARGS?.split(" ").filter(Boolean) ?? [];
@@ -1043,6 +1044,80 @@ async function quote(app, work) {
   say("拖过去", dropped.length === 1 && dropped[0].total === 1, dropped);
   await drag(middle, spots[1], 0);
   say("拖到别处不算", !(await got()).length, "");
+  // 命令面板：选中的、整个画面
+  const press = async (key, code, vk, modifiers = 0, text) => {
+    for (const type of ["keyDown", "keyUp"]) await main.call("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: vk, modifiers, ...(type === "keyDown" && text && { text }) });
+  };
+  const click = async (p, more = {}) => (await mouse("mousePressed", p.x, p.y, more), await mouse("mouseReleased", p.x, p.y, more));
+  const palette = async (words) => {
+    await press("k", "KeyK", 75, CTRL);
+    await sleep(500);
+    await main.call("Input.insertText", { text: words });
+    await sleep(900);
+    await shot(`面板-${words}`);
+    await press("Enter", "Enter", 13, 0, "\r");
+    return got();
+  };
+  await click(spots[0]);
+  await sleep(500);
+  const picked = await palette("把选中的引用到");
+  say("命令面板：选中的", picked.length === 1 && picked[0].from === "items" && picked[0].names[0] === "一.mp4", picked);
+  const whole = await palette("把整个画面引用到");
+  say("命令面板：整个画面", whole.length === 1 && whole[0].from === "view" && whole[0].names[0] === "tree", whole);
+  // 匹配结果里的一行
+  const filter = async (text) => {
+    await main.evaluate(`(() => { const i = document.querySelector(".filter-input, .toolbar input"); i.focus(); i.select(); })()`);
+    await main.call("Input.insertText", { text });
+    await press("Enter", "Enter", 13, 0, "\r");
+    await sleep(1500);
+  };
+  const centre = async (sel, words = "") => JSON.parse(await main.evaluate(`JSON.stringify((() => { const e = [...document.querySelectorAll(${JSON.stringify(sel)})].find((x) => x.textContent.includes(${JSON.stringify(words)})); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })())`));
+  const choose = async () => {
+    await sleep(500);
+    await main.evaluate(`[...document.querySelectorAll(".ctxmenu .cm-item")].find((e) => e.textContent.includes("引用到「接口测试」"))?.click()`);
+    return got();
+  };
+  const right = async (p) => (await mouse("mousePressed", p.x, p.y, { button: "right", buttons: 2 }), await mouse("mouseReleased", p.x, p.y, { button: "right" }));
+  // （和插件的面板轮流用右栏：收起插件，指一行，它回来）
+  const away = async () => (await main.evaluate(`document.querySelector('.plugin-panel [aria-label^="显示详情栏"]').click()`), await sleep(800));
+  const back = () => main.evaluate(`!!document.querySelector(".plugin-panel")?.getBoundingClientRect().width`);
+  await away();
+  await filter("*.jpg");
+  await shot("结果");
+  await right(await centre(".res-row", "jpg"));
+  const row = await choose();
+  say("匹配结果里的一行，收着的插件回来了", (await back()) && row.length === 1 && row[0].names[0].endsWith(".jpg") && row[0].first.size_on_disk > 0, row);
+  // 类别统计里的一类
+  await filter("");
+  await away();
+  await sleep(800);
+  await main.evaluate(`[...document.querySelectorAll(".inspector button")].find((e) => e.textContent.trim() === "类别统计")?.click()`);
+  await sleep(800);
+  await shot("类别");
+  const cls = await centre(".cstat-row");
+  if (cls) {
+    await right(cls);
+    const of = await choose();
+    say("类别统计里的一类，收着的插件回来了", (await back()) && of.length === 1 && of[0].from === "class" && of[0].first?.files > 0, of);
+  } else wrong("quote：没有找到类别统计的行");
+  // 没有能收引用的：按着 Ctrl 点一下、点两下，和没有插件时一样
+  await b.call("plugin.permission", { id: "lenny.probes", permission: "scan.read", allowed: false });
+  await sleep(800);
+  const crumbs = () => main.evaluate(`document.querySelector(".crumbs, .breadcrumb, .address, .toolbar")?.textContent ?? ""`);
+  const top = await crumbs();
+  await ctrl(true);
+  await click(spots[0], { modifiers: CTRL });
+  await sleep(300);
+  const drawn = await main.evaluate(`!!document.querySelector(".quote-picked, .quote-count, .quote-menu")`);
+  await sleep(700);
+  const over = JSON.parse(await main.evaluate(`JSON.stringify((({ left, top, width }) => ({ x: left + width * 0.2, y: top + 8 }))(document.querySelector(".treemap").getBoundingClientRect()))`));
+  await click(over, { modifiers: CTRL });
+  await click(over, { modifiers: CTRL, clickCount: 2 });
+  await ctrl(false);
+  await sleep(1500);
+  await shot("没有插件");
+  const inside = await crumbs();
+  say("没有能收引用的插件：Ctrl 点什么都不多出来，双击照样放大", !drawn && inside !== top && inside.includes("视频"), { drawn, inside: inside.slice(0, 60) });
   return out;
 }
 
