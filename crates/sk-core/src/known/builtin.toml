@@ -314,7 +314,7 @@ kind = "game"
 paths = ["(~)/Saved Games", "(~/{Documents,OneDrive*/Documents})/{My Games,Paradox Interactive}"]
 signs = ["place"]
 takes = "game"
-unknown = "app_data"
+unknown = "game_data"
 
 # ---------------------------------------------------------------------- development: projects
 
