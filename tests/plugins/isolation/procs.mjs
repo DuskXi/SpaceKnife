@@ -8,13 +8,14 @@ const run = promisify(execFile);
 /** Windows：一个常驻的 PowerShell，问一次答一次。整套验收要问几百次，每次新起一个太重。它和窗口在同一个
  *  （隐藏的）桌面上；这边一退出，它读到输入的末尾，也就退出。 */
 const HELPER = String.raw`
-Add-Type 'using System;using System.Text;using System.Runtime.InteropServices;public static class W{public delegate bool F(IntPtr h,IntPtr l);[DllImport("user32.dll")]public static extern bool EnumWindows(F f,IntPtr l);[DllImport("user32.dll")]public static extern int GetClassName(IntPtr h,StringBuilder s,int n);[DllImport("user32.dll")]public static extern bool IsWindowVisible(IntPtr h);[StructLayout(LayoutKind.Sequential)]public struct R{public int l,t,r,b;}[StructLayout(LayoutKind.Sequential)]public struct G{public int size,flags;public IntPtr active,focus,capture,menu,move,caret;public R rc;}
+Add-Type 'using System;using System.Text;using System.Runtime.InteropServices;public static class W{public delegate bool F(IntPtr h,IntPtr l);[DllImport("user32.dll")]public static extern bool EnumWindows(F f,IntPtr l);[DllImport("user32.dll")]public static extern int GetClassName(IntPtr h,StringBuilder s,int n);[DllImport("user32.dll")]public static extern bool IsWindowVisible(IntPtr h);[StructLayout(LayoutKind.Sequential)]public struct P{public int x,y;}[DllImport("user32.dll")]static extern IntPtr ChildWindowFromPointEx(IntPtr h,P p,uint f);[DllImport("user32.dll")]static extern int MapWindowPoints(IntPtr f,IntPtr t,ref P p,uint n);[StructLayout(LayoutKind.Sequential)]public struct R{public int l,t,r,b;}[StructLayout(LayoutKind.Sequential)]public struct G{public int size,flags;public IntPtr active,focus,capture,menu,move,caret;public R rc;}
 [DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);[DllImport("user32.dll")]static extern int GetWindowTextLength(IntPtr h);[DllImport("user32.dll")]static extern bool GetWindowRect(IntPtr h,out R r);[DllImport("user32.dll")]static extern bool GetClientRect(IntPtr h,out R r);[DllImport("user32.dll")]static extern bool SetWindowPos(IntPtr h,IntPtr a,int x,int y,int w,int t,uint f);[DllImport("user32.dll")]static extern bool ShowWindow(IntPtr h,int n);[DllImport("user32.dll")]static extern bool GetGUIThreadInfo(uint t,ref G g);[DllImport("user32.dll")]static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l);[DllImport("user32.dll")]static extern IntPtr SendMessage(IntPtr h,uint m,IntPtr w,IntPtr l);[DllImport("user32.dll")]static extern uint MapVirtualKey(uint k,uint t);[DllImport("user32.dll")]static extern bool AttachThreadInput(uint a,uint b,bool on);[DllImport("kernel32.dll")]static extern uint GetCurrentThreadId();[DllImport("user32.dll")]static extern IntPtr SetActiveWindow(IntPtr h);[DllImport("user32.dll")]static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);[DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern IntPtr CreateWindowEx(uint e,string c,string n,uint s,int x,int y,int w,int h,IntPtr p,IntPtr m,IntPtr i,IntPtr d);
 static IntPtr other;static IntPtr Top(uint pid){IntPtr best=IntPtr.Zero;int most=-1;EnumWindows((h,l)=>{uint p;GetWindowThreadProcessId(h,out p);if(p==pid&&IsWindowVisible(h)&&GetWindowTextLength(h)>0){R r;GetWindowRect(h,out r);int a=(r.r-r.l)*(r.b-r.t);if(a>most){most=a;best=h;}}return true;},IntPtr.Zero);return best;}
 public static string Do(string[] a){SetThreadDpiAwarenessContext((IntPtr)(-4));var h=Top(uint.Parse(a[1]));if(h==IntPtr.Zero)return "! no window";uint p;uint t=GetWindowThreadProcessId(h,out p);
 if(a[2]=="size")SetWindowPos(h,IntPtr.Zero,20,20,int.Parse(a[3]),int.Parse(a[4]),0x14);
 if(a[2]=="show")ShowWindow(h,int.Parse(a[3]));
 if(a[2]=="away"||a[2]=="back"){if(other==IntPtr.Zero)other=CreateWindowEx(0,"STATIC","other",0x90000000,0,0,50,50,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero);uint me=GetCurrentThreadId();AttachThreadInput(me,t,true);SetActiveWindow(a[2]=="away"?other:h);AttachThreadInput(me,t,false);}
+if(a[2]=="click"){var at=h;var q=new P{x=int.Parse(a[3]),y=int.Parse(a[4])};for(;;){var b=ChildWindowFromPointEx(at,q,5);if(b==IntPtr.Zero||b==at)break;MapWindowPoints(at,b,ref q,1);at=b;}IntPtr w=new IntPtr(q.y<<16|(q.x&0xffff));PostMessage(at,0x200,IntPtr.Zero,w);PostMessage(at,0x201,(IntPtr)1,w);PostMessage(at,0x202,IntPtr.Zero,w);}
 if(a[2]=="clicked"){SendMessage(h,6,(IntPtr)2,IntPtr.Zero);}
 var g=new G();g.size=Marshal.SizeOf(typeof(G));GetGUIThreadInfo(t,ref g);var s=new StringBuilder(64);if(g.focus!=IntPtr.Zero)GetClassName(g.focus,s,64);
 if(a[2]=="key"&&g.focus!=IntPtr.Zero)for(int i=3;i<a.Length;i++){uint k=uint.Parse(a[i]);long c=MapVirtualKey(k,0)<<16|(k==0x2E?1L<<24:0)|1;PostMessage(g.focus,0x100,(IntPtr)k,new IntPtr(c));PostMessage(g.focus,0x101,(IntPtr)k,new IntPtr(c|0xC0000000L));}
@@ -109,7 +110,7 @@ export async function dialogs() {
 
 /** 程序的主窗口：`look`；`size` 宽 高；`max`、`min`、`restore`；`away` 切到别的窗口、`back` 切回来，`clicked` 用鼠标点着
  *  主界面回来；`key` 按几下键（字母、数字、Delete、F9），交给这时有键盘的那一个。答窗口里面多大，Windows 上还有键盘在谁
- *  手里（窗口类的名字）。没有办法的系统是 null。
+ *  手里（窗口类的名字）。没有办法的系统是 null。`click` 点窗口里面的一处（真的像素）：键盘跟着过去，调试口造的点击不会。
  *  Linux 上（xdotool）窗口是真的切换、键和鼠标是真的。Windows 的隐藏桌面上没有「在前台」：在同一个输入队列里换活动窗口，
  *  程序收到的消息一样；鼠标点不到，`clicked` 只发一条「被点着激活」。 */
 export async function mainWindow(pid, what, ...more) {
@@ -139,6 +140,7 @@ export async function mainWindow(pid, what, ...more) {
   if (what === "back") await x("windowactivate", win);
   if (what === "key") await x("key", "--delay", 40, ...more);
   const at = Object.fromEntries((await x("getwindowgeometry", "--shell", win)).split("\n").map((l) => l.split("=")));
+  if (what === "click") await x("mousemove", +at.X + more[0], +at.Y + more[1], "click", 1);
   if (what === "clicked") await x("mousemove", +at.X + more[0], +at.Y + more[1], "click", 1);
   return { width: +at.WIDTH, height: +at.HEIGHT, focus: "" };
 }

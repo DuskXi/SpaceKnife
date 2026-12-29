@@ -17,7 +17,7 @@ import { covered, room } from "@/lib/floats";
 import { t } from "@/lib/i18n";
 import { sourceBadge, unread } from "@/lib/plugins";
 import { clampPlugin } from "@/lib/pluginSize";
-import { keysBack } from "@/state/pluginShow";
+import { giveKeys, inSight, keysBack, putAway } from "@/state/pluginShow";
 import { closePlugin, hidePlugin, lookAtQuestion, makeView, pluginInSight, pluginSeen, reopenPlugin, savePluginFile, switchOffPlugin, unlockKeys } from "@/state/plugins";
 import { activeTab, set, useApp } from "@/state/store";
 
@@ -57,6 +57,7 @@ let told = "";
 let queued = false;
 /** Two are enough for a page to count as seen (Electron 44, at 125 %); one is not. */
 const CORNER = 4;
+let wasThere = false;
 /** where it was last, for when it goes on without being seen */
 let lastAt = { x: 0, y: 0, width: 320, height: 600 };
 // what floats at the foot of the window is in the middle of what is left, or up in a tab's toolbar
@@ -98,16 +99,20 @@ function follow(): void {
   if (!under) taking = null;
   const visible = there && !under && !typing;
   const goesOn = !visible && !typing && (loading || !!plugin.value.busy);
+  // (also when nothing else changes with it: it was out of the window already, with something over it)
+  if (wasThere && !there) putAway();
+  wasThere = there;
   const now = JSON.stringify([plugin.value.view, goesOn ? beside : at, visible, goesOn]);
   if (now !== told) {
     told = now;
     // the keyboard doesn't stay with a page that nobody sees
     // (nor is a password typed there, whatever put the focus into its field)
-    if (seen && (goesOn || !there || typing)) keysBack();
+    if (seen && there && (goesOn || typing)) keysBack();
     seen = visible ? plugin.value.view : "";
     set({ pluginOnTop: visible });
     // hidden: it stays where it was, a view without a size may stop drawing for good
     window.sk.plugins?.place(goesOn ? beside : at.width > 0 ? at : { x: 0, y: 0, width: 1, height: 1 }, visible || goesOn);
+    if (visible) inSight();
   }
   // (the view takes a moment to be drawn again: the picture lies under it till then)
   if (visible && still.value && !clearing) clearing = window.setTimeout(() => ((clearing = 0), seen && (still.value = "")), 300);
@@ -180,7 +185,7 @@ onScopeDispose(() => {
 function focusView(): void {
   if (plugin.value?.loading) return; // nobody sees the page yet: what is typed isn't for it
   place.value?.blur();
-  window.sk.plugins?.focus(true);
+  giveKeys();
 }
 </script>
 

@@ -94,12 +94,17 @@ interface Shown extends Opened, Tried {
   inSight: boolean;
 }
 
+/** How long it takes at most until a view that is no longer hidden is there. */
+const PROMISE_MS = 1000;
+
 /** Whose the keyboard is in the window: the plugin's page's, or the window's own. Chromium gives it back
  *  itself when the user comes from another window, but when the window was minimized meanwhile it gives
  *  it nobody, or the window's own page (review 43-02); and nobody has it once the view that had it is
  *  gone. */
 export class Keys {
   private theirs = false;
+  /** when it was said that the plugin's page gets it, while that wasn't in sight */
+  private promised = 0;
   /** said while the user was in another window: it holds when they are back, whoever Chromium gives it */
   private owed = false;
   /** minimized, and not used again yet: the window's own page may get it on the way, and nobody meant
@@ -132,15 +137,21 @@ export class Keys {
     const win = this.window();
     if (!win || win.isDestroyed()) return;
     this.owed = !win.isFocused() || win.isMinimized();
-    // (to a page that isn't in sight yet when it is: `inSight`)
-    if (!this.owed && (!plugin || this.plugin()?.inSight)) this.hand(win);
+    const later = plugin && !this.plugin()?.inSight;
+    this.promised = later ? Date.now() : 0;
+    if (!this.owed && !later) this.hand(win);
   }
 
-  /** The plugin's page is in sight again: the user may have gone there while it wasn't yet (out of a
-   *  password field, for which it is hidden). */
+  /** The plugin's page is in sight again: the user may have gone there a moment ago, while it wasn't yet
+   *  (out of a password field, for which it is hidden). But where the window's own page has the keyboard
+   *  it keeps it: it had it already when that was used, so that nothing said so here. */
   inSight(): void {
     const win = this.window();
-    if (this.theirs && !this.owed && !this.small && win && !win.isDestroyed() && win.isFocused()) this.hand(win);
+    const now = Date.now() - this.promised < PROMISE_MS;
+    this.promised = 0;
+    if (!this.theirs || this.owed || this.small || !win || win.isDestroyed() || !win.isFocused()) return;
+    if (now || !win.webContents.isFocused()) this.hand(win);
+    else this.theirs = false;
   }
 
   private got(plugin: boolean): void {
