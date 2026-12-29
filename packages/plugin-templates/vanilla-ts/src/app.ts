@@ -12,8 +12,8 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", 
 
 function row(item: Item, all: Item[], scan: Scan) {
   const bar = element("i", "sk-bar");
-  bar.style.setProperty("--value", String(share(item, all)));
-  bar.style.setProperty("--color", "var(--sk-chart-1)");
+  bar.style.setProperty("--sk-value", String(share(item, all)));
+  bar.style.setProperty("--sk-color", "var(--sk-chart-1)");
   const button = element("button", "item", element("span", "", element("b", "", item.name), ` ${item.size_on_disk_text}`), bar);
   button.onclick = () => sk.view.reveal({ scan_id: scan.scan_id, path: item.path });
   return button;

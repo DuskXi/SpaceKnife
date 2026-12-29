@@ -1,6 +1,6 @@
 ---
 title: 写一个插件
-description: 用 TypeScript 加 Vue 或 React 写一个 SpaceKnife 插件：五分钟跑起来，改一行马上看到，再打包装进 SpaceKnife。
+description: 用 TypeScript 加 Vue 或 React 写一个 SpaceKnife 插件：先跑起来，改一行马上看到，再打包装进 SpaceKnife。
 ---
 
 插件是一个网页。它显示在 SpaceKnife 窗口的侧栏或标签页里，能问 SpaceKnife「这个文件夹里什么最大」，能在图上指给用户看。你用平常写网页的办法写它。
@@ -29,6 +29,10 @@ npm run dev
 再故意写错一个字：`item.nam`。编辑器会标红：这一项里没有 `nam`，是不是 `name`？程序的每个答复都有类型，是从 SpaceKnife 自己的代码生成的。
 
 页面外面那圈是预览的框，代替 SpaceKnife 的窗口。上面能换扫描、宽度、深浅和语言；右边能关掉权限，下面列着页面问过什么、等了多久。
+
+:::note
+预览不是隔离：页面和外面那一框是同源的，页面用到的 npm 包碰得到你给它的数据。所以默认是编出来的盘；要看自己的扫描，用 `SK_DATA=mine npm run dev`，那时只答这台电脑。装进 SpaceKnife 以后，插件才关在自己的页面里。
+:::
 
 ## 装进 SpaceKnife
 
@@ -115,13 +119,19 @@ for (const row of tables.found.rows) console.log(row.owner?.project, size(row.si
 
 ## 样子
 
-SpaceKnife 给每个页面一份样式，深色浅色自动跟着变。颜色和尺寸是变量：`var(--sk-text)`、`var(--sk-surface)`、`var(--sk-accent)`；常用的控件是类：
+SpaceKnife 给每个页面一份样式。它跟着用户的设置变，改了马上生效：深色浅色、强调色、用户给文件类别选的颜色、减少动态效果。颜色和尺寸是变量：`var(--sk-text)`、`var(--sk-surface)`、`var(--sk-accent)`；常用的控件是类：
 
 ```html
 <button class="sk-button sk-primary">比较</button>
 <input class="sk-input" placeholder="按名称过滤" />
 <p class="sk-note sk-warning">有一次扫描没有扫完。</p>
 ```
+
+`sk-primary`、`sk-warning`、`sk-small` 这几个附加的类，只有和主要的类写在一起才起作用。
+
+路径太长时要留住结尾，写成 `<span class="sk-path"><bdi>{{ path }}</bdi></span>`。里面那层 `<bdi>` 不能省，不然斜杠和括号会跑到别的位置。
+
+文件类别分得更细的那些（组和细类）没有颜色变量：它们的颜色是每次扫描时才定的。
 
 你自己写的样式总是优先。全部名字在 `sdk/generated/v1.css` 里。侧栏最窄 280 像素，标签页和窗口一样宽，两种都看一下。
 

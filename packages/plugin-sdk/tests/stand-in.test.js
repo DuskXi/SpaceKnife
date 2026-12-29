@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { size, survey, teller } from "../index.js";
 import { standIn } from "../testing.js";
+import { fromHere, spaceknife } from "../vite.js";
 
 // as much of a page as v1.js touches
 Object.assign(globalThis, { document: { documentElement: { dataset: {} }, readyState: "complete" }, requestAnimationFrame: (f) => setTimeout(f, 0), addEventListener() {} });
@@ -83,4 +84,23 @@ test("size: as crates/sk-core/src/fmt.rs writes it", () => {
   for (const [bytes, text] of [[0, "0 B"], [1023, "1023 B"], [1024, "1.0 KB"], [1.25 * MB, "1.2 MB"], [1.75 * MB, "1.8 MB"], [99.96 * MB, "100.0 MB"], [100.5 * MB, "100 MB"], [101.5 * MB, "102 MB"], [-2048, "-2.0 KB"], [574 * 1024 * MB, "574 GB"], [3000 * 1024 ** 5, "3000 PB"]]) assert.equal(size(bytes, { base: 1024 }), text, String(bytes));
   assert.equal(size(1_500_000, { base: 1000 }), "1.5 MB");
   assert.deepEqual([1536, 1536].map(size), Array(2).fill(size(1536)));
+});
+
+test("the preview: with the user's own scans it answers this computer only", async () => {
+  assert.deepEqual(["127.0.0.1", "127.8.0.1", "::1", "::ffff:127.0.0.1"].map(fromHere), [true, true, true, true]);
+  assert.deepEqual(["192.168.1.5", "::ffff:192.168.1.5", "fe80::1", "10.0.0.127", "", undefined].map((a) => fromHere(a)), Array(6).fill(false));
+  const ask = (data, url, address) => {
+    let answer;
+    const plugin = spaceknife({ data });
+    plugin.configResolved({ root: ".", command: "serve", build: { outDir: "dist" } });
+    plugin.configureServer({ watcher: { add() {}, on() {} }, middlewares: { use: (f) => (answer = f) } });
+    const said = {};
+    const r = { writeHead: (status) => ((said.status = status), r), end: () => r, setHeader() {}, once() {} };
+    answer({ url, method: "GET", headers: {}, socket: { remoteAddress: address } }, r, () => (said.status = "next"));
+    return said.status;
+  };
+  for (const url of ["/__sk/", "/__sk/tool", "/__sk/plugin.json", "/__sk"]) assert.equal(ask("mine", url, "192.168.1.5"), 403, url);
+  assert.equal(ask("mine", "/__sk/", "::1"), 200);
+  assert.equal(ask("sample", "/__sk/", "192.168.1.5"), 200);
+  assert.equal(ask("mine", "/src/main.ts", "192.168.1.5"), "next");
 });

@@ -2858,3 +2858,48 @@ fn write_slowly(file: &Path, text: &str) {
     std::thread::sleep(Duration::from_millis(20)); // another modification time
     std::fs::write(file, text).unwrap();
 }
+
+/// The user's own colours are in the page's style sheet, and change while it is open.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_users_own_colours() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&["scan.read"], &["scan.read"]).await;
+    async fn told(p: &mut Page) -> Vec<Value> {
+        p.call("context", json!({})).await.unwrap(); // (what was sent before that is here now)
+        let looks = |m: &Value| m.get("look").cloned();
+        let all = p.events.iter().filter_map(looks).collect();
+        p.events.retain(|m| m.get("look").is_none());
+        all
+    }
+    p.post(json!({"ready": 1}));
+    let plain = json!({"accent": "", "light": {}, "dark": {}, "calm": false});
+    assert_eq!(told(&mut p).await, [plain]);
+
+    let set = |values: Value| json!({ "values": values });
+    let more = json!({"appearance.accent": "#5EC8B8", "appearance.reduce_motion": "on"});
+    p.c.ok("settings.update", set(more)).await;
+    let last = told(&mut p).await.pop().unwrap();
+    assert_eq!(
+        (&last["accent"], &last["calm"]),
+        (&json!("teal"), &json!(true))
+    );
+
+    let mut classes = p.c.ok("classes.get", json!({})).await["classes"].clone();
+    for c in classes.as_array_mut().unwrap() {
+        c.as_object_mut().unwrap().remove("aliases"); // (the names of the built-in ones)
+        if c["id"] == "video" {
+            c["color_light"] = json!("#112233");
+        }
+    }
+    p.c.ok("classes.update", json!({ "classes": classes }))
+        .await;
+    let last = told(&mut p).await.pop().unwrap();
+    assert_eq!(last["light"], json!({"class-video": "#112233"}));
+
+    // another setting is no news
+    p.c.ok("settings.update", set(json!({"scan.monitor": false})))
+        .await;
+    assert_eq!(told(&mut p).await, Vec::<Value>::new());
+    p.c.ok("classes.reset", json!({})).await;
+    p.c.ok("settings.reset", json!({})).await;
+}

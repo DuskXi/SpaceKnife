@@ -35,7 +35,7 @@ export function App() {
       <span>
         <b>{item.name}</b> {item.size_on_disk_text}
       </span>
-      <i className="sk-bar" style={{ "--value": share(item, items), "--color": "var(--sk-chart-1)" } as CSSProperties} />
+      <i className="sk-bar" style={{ "--sk-value": share(item, items), "--sk-color": "var(--sk-chart-1)" } as CSSProperties} />
     </button>
   ));
 }

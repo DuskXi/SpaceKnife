@@ -1,6 +1,6 @@
 ---
 title: Write a plugin
-description: Write a plugin for SpaceKnife in TypeScript with Vue or React. It runs in five minutes, shows every change at once, and packs into a file you can install.
+description: Write a plugin for SpaceKnife in TypeScript with Vue or React. Get it running, see every change at once, and pack it into a file you can install.
 ---
 
 A plugin is a web page. SpaceKnife shows it at the side of its window or in a tab. The page can ask SpaceKnife what is largest in a folder, and can point at things in the picture. You write it the way you write any web page.
@@ -29,6 +29,10 @@ Open `src/App.vue` (with React, `src/App.tsx`), change `{{ item.name }}` to `ðŸ“
 Now mistype something: `item.nam`. Your editor marks it: there is no `nam` here, did you mean `name`? Every answer of SpaceKnife has a type, made from SpaceKnife's own code.
 
 The frame around the page is the preview, which stands in for SpaceKnife's window. At the top you can change the scan, the width, the theme and the language. At the side you can switch off permissions, and see what the page has asked for and how long it took.
+
+:::note
+The preview is not a sandbox. The page and the frame around it have the same origin, so an npm package in your page can reach whatever data you give it. That is why the disk is made up. To see your own scans, use `SK_DATA=mine npm run dev`; it then answers this computer only. Once it is installed in SpaceKnife, a plugin is kept inside its own page.
+:::
 
 ## Install it in SpaceKnife
 
@@ -115,13 +119,19 @@ Ask for little. The user can switch off any of them at any time. The call then f
 
 ## The look
 
-SpaceKnife gives every page a style sheet that follows the light and dark theme. Colours and sizes are variables: `var(--sk-text)`, `var(--sk-surface)`, `var(--sk-accent)`. The usual controls are classes:
+SpaceKnife gives every page a style sheet. It follows the user's settings, at once when they change: the light or dark theme, the accent colour, the colours they chose for types of files, and reduced motion. Colours and sizes are variables: `var(--sk-text)`, `var(--sk-surface)`, `var(--sk-accent)`. The usual controls are classes:
 
 ```html
 <button class="sk-button sk-primary">Compare</button>
 <input class="sk-input" placeholder="Filter by name" />
 <p class="sk-note sk-warning">One of the scans was not finished.</p>
 ```
+
+The extra classes `sk-primary`, `sk-warning` and `sk-small` only work together with the class they belong to.
+
+A path that is too long should keep its end: `<span class="sk-path"><bdi>{{ path }}</bdi></span>`. Don't leave out the `<bdi>`, or slashes and brackets end up in the wrong place.
+
+The finer groups of file types have no colour variables: their colours are only chosen when a scan is shown.
 
 Your own styles always win. All names are in `sdk/generated/v1.css`. At the side of the window a page can be as narrow as 280 pixels, in a tab it is as wide as the window, so look at both.
 

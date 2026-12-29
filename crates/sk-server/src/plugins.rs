@@ -12,6 +12,7 @@ pub mod api;
 pub mod asking;
 pub mod hover;
 pub mod http;
+mod look;
 mod looking;
 pub mod net;
 pub mod outside;
@@ -519,6 +520,8 @@ pub struct PluginHost {
     pub unwanted: stage::Refused,
     /// the language the pages were told
     said_in: Mutex<Option<sk_core::i18n::Language>>,
+    /// the user's own colours, as the pages were told ([`look`])
+    dressed: Mutex<Value>,
 }
 
 /// See [`PluginHost::hold`].
@@ -897,6 +900,17 @@ impl PluginHost {
         }
     }
 
+    /// The user's accent, the classes' colours or less motion may be others now.
+    pub fn look(&self, server: &Arc<Server>) {
+        let now = look::message(server);
+        let was = std::mem::replace(&mut *self.dressed.lock(), now.clone());
+        if was != now {
+            for v in self.all() {
+                v.send(&now);
+            }
+        }
+    }
+
     fn tell_context(&self, server: &Server) {
         for v in self.all() {
             if let Some(p) = server.plugins.get(&v.plugin) {
@@ -1086,6 +1100,7 @@ impl PluginHost {
         }
         if m.ready.is_some() {
             self.work(server, &v, None); // (a page that was loaded again)
+            v.send(&look::message(server));
             self.tell(server, &v, PluginViewNews::Ready, "");
         }
         if m.drawn.is_some() {

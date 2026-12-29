@@ -41,6 +41,7 @@ pub fn load_saved() {
 pub async fn announce(server: &Arc<Server>) -> ClassesState {
     let out = state();
     server.broadcast::<ClassesChanged>(&ClassesEvent { state: out.clone() }, None);
+    server.plugin_host.look(server);
     server.views.reclassify(server).await; // colours, :class: filters, class totals
     out
 }

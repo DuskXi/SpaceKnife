@@ -23,6 +23,10 @@ const POLICY = [
   "form-action 'none'",
 ].join("; ");
 
+/** Whether a request comes from this computer: with `vite --host` others can open the page too, and the
+ *  key is in it. */
+export const fromHere = (address = "") => /^(::ffff:)?127\.|^::1$/.test(address);
+
 /** The channel under v1.js: here it goes to the frame around the page. */
 const CHANNEL = `(() => {
   if (window.parent === window) return location.replace("/__sk/");
@@ -91,6 +95,8 @@ export function spaceknife({ data = "sample" } = {}) {
       };
       server.middlewares.use((q, r, next) => {
         const path = q.url.split("?")[0];
+        // the user's own scans are for nobody else in the network
+        if (mine && path.startsWith("/__sk") && !fromHere(q.socket.remoteAddress)) return void r.writeHead(403, { "content-type": "text/plain" }).end("SK_DATA=mine: only on this computer");
         if (path === "/__sk") return void r.writeHead(302, { location: "/__sk/" }).end();
         if (path === "/__sk/tool" && q.method === "POST") {
           if (q.headers["x-sk"] !== key) return void r.writeHead(403).end();

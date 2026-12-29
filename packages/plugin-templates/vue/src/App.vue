@@ -34,6 +34,6 @@ const reveal = (item: Item) => sk.view.reveal({ scan_id: scan.value!.scan_id, pa
   <p v-else-if="items && !items.length" class="sk-empty">{{ t.empty }}</p>
   <button v-for="item in items" :key="item.path" class="item" @click="reveal(item)">
     <span><b>{{ item.name }}</b> {{ item.size_on_disk_text }}</span>
-    <i class="sk-bar" :style="{ '--value': share(item, items!), '--color': 'var(--sk-chart-1)' }"></i>
+    <i class="sk-bar" :style="{ '--sk-value': share(item, items!), '--sk-color': 'var(--sk-chart-1)' }"></i>
   </button>
 </template>

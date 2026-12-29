@@ -2,8 +2,9 @@
    controls. tools/gen_design.mjs makes crates/sk-core/src/plugins/page/v1.css of it.
 
    The names are an interface: plugins that people have installed use them. Add, but don't rename or
-   take away. Nothing here styles an element by itself, and every class is in :where(), so whatever a
-   plugin writes comes before it.
+   take away (tools/tests/gen_design.test.mjs has the list). Nothing here styles an element by itself,
+   and all of it is in :where(), so whatever a plugin writes comes before it. What the user has set
+   themselves, the accent and the colours of the file classes, comes with v1.js (`wear`).
 
    In @variables: a design token in braces, the same for both themes, or `light | dark`. */
 @variables {
@@ -13,7 +14,8 @@
   surface: {color.bg.raised};
   sunken: {color.bg.sunken};
   hover: {color.bg.hover};
-  active: {color.bg.active};
+  active: {color.bg.active}; /* while it is pressed */
+  selected: {color.bg.active};
   /* text */
   text: {color.text.primary};
   text-muted: {color.text.tertiary};
@@ -24,13 +26,14 @@
   /* the one colour that asks to be pressed */
   accent: {color.accent.default};
   on-accent: {color.text.onAccent};
+  focus: var(--sk-accent); /* around what the keyboard is on */
   /* states */
   danger: {color.status.danger};
   warning: {color.status.warning};
   success: {color.status.success};
   /* what changed: more, less, and what only went to another place. Told apart with any colour vision */
-  more: #D76900 | #C96100;
-  less: #2569A8 | #3D85C6;
+  increase: #D76900 | #C96100;
+  decrease: #2569A8 | #3D85C6;
   moved: #96306F | #92508C;
   /* things that have no colour of their own, in this order; the rest together in the last */
   chart-1: #257DE0 | #338CED;
@@ -65,12 +68,12 @@
   size-body: {font.size.body};
   size-title: {font.size.title};
   size-heading: {font.size.heading};
-  /* spaces, by their pixels */
-  space-4: {space.2};
-  space-8: {space.4};
-  space-12: {space.5};
-  space-16: {space.6};
-  space-24: {space.8};
+  /* spaces */
+  space-xs: {space.2};
+  space-s: {space.4};
+  space-m: {space.5};
+  space-l: {space.6};
+  space-xl: {space.8};
   /* shapes */
   radius: {radius.md};
   radius-small: {radius.sm};
@@ -78,32 +81,46 @@
   shadow: {shadow.popover};
 }
 
+/* These two are for one element, not for what is in it. */
+@property --sk-value { syntax: "*"; inherits: false; }
+@property --sk-color { syntax: "*"; inherits: false; }
+
 /* ------------------------------------------------------------ the page */
 :where(.sk-page) { margin: 0; background: var(--sk-bg); color: var(--sk-text); font: 400 var(--sk-size-body)/1.45 var(--sk-font); font-variant-numeric: tabular-nums; }
 :where(.sk-page, .sk-page *, [class*="sk-"]) { box-sizing: border-box; }
-:where(.sk-page :focus-visible) { outline: 2px solid var(--sk-accent); outline-offset: 1px; }
+:where(.sk-page :focus-visible, .sk-button:focus-visible, .sk-icon-button:focus-visible, .sk-switch:focus-visible, .sk-tabs > button:focus-visible, .sk-link:focus-visible) { outline: 2px solid var(--sk-focus); outline-offset: 1px; }
 :where(.sk-muted) { color: var(--sk-text-muted); font-size: var(--sk-size-label); }
 :where(.sk-mono) { font-family: var(--sk-font-mono); }
-/* the beginning is cut off, the end is what tells paths apart: put the text into a <bdi> */
-:where(.sk-path) { display: block; min-width: 0; overflow: hidden; direction: rtl; text-align: left; text-overflow: ellipsis; white-space: nowrap; color: var(--sk-text-muted); font-size: var(--sk-size-small); }
-:where(.sk-empty) { display: grid; justify-items: center; gap: var(--sk-space-8); max-width: 380px; margin: 0 auto; padding: 48px var(--sk-space-12); color: var(--sk-text-muted); text-align: center; }
+/* <span class="sk-path"><bdi>C:\Users\lenny</bdi></span>: too long, it loses its beginning, as the end is what
+   tells paths apart. Only the box runs from right to left. The text in it doesn't, or its slashes and
+   brackets would change places; so without the <bdi> it is an ordinary text that loses its end */
+:where(.sk-path) { display: block; min-width: 0; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; color: var(--sk-text-muted); font-size: var(--sk-size-small); }
+:where(.sk-path:has(> *)) { direction: rtl; }
+:where(.sk-path > *) { direction: ltr; unicode-bidi: isolate; }
+:where(.sk-empty) { display: grid; justify-items: center; gap: var(--sk-space-s); max-width: 380px; margin: 0 auto; padding: 48px var(--sk-space-m); color: var(--sk-text-muted); text-align: center; }
 
 /* ------------------------------------------------------------ controls */
-:where(.sk-button) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 var(--sk-space-12); border: 0; border-radius: var(--sk-radius); background: var(--sk-surface); box-shadow: inset 0 0 0 1px var(--sk-border); color: var(--sk-text); font: inherit; white-space: nowrap; cursor: pointer; }
+:where(.sk-button) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 var(--sk-space-m); border: 0; border-radius: var(--sk-radius); background: var(--sk-surface); box-shadow: inset 0 0 0 1px var(--sk-border); color: var(--sk-text); font: inherit; white-space: nowrap; cursor: pointer; }
 :where(.sk-button:hover) { background: var(--sk-hover); }
-:where(.sk-button:active, .sk-button[aria-pressed="true"]) { background: var(--sk-active); }
+:where(.sk-button:active) { background: var(--sk-active); }
+:where(.sk-button[aria-pressed="true"]) { background: var(--sk-selected); }
 :where(.sk-button.sk-primary) { background: var(--sk-accent); box-shadow: none; color: var(--sk-on-accent); font-weight: 600; }
 :where(.sk-button.sk-primary:hover) { background: color-mix(in srgb, var(--sk-accent) 90%, var(--sk-text)); }
 :where(.sk-button.sk-plain:not(:hover, :active, [aria-pressed="true"])) { background: transparent; }
 :where(.sk-button.sk-plain) { box-shadow: none; }
-:where(.sk-button.sk-small) { height: 28px; padding: 0 var(--sk-space-8); font-size: var(--sk-size-label); }
+:where(.sk-button.sk-small) { height: 28px; padding: 0 var(--sk-space-s); font-size: var(--sk-size-label); }
 :where(.sk-button:disabled, .sk-button[aria-disabled="true"]) { background: transparent; box-shadow: inset 0 0 0 1px var(--sk-line); color: var(--sk-text-off); cursor: default; }
 :where(.sk-button.sk-primary:disabled) { background: var(--sk-active); box-shadow: none; }
+
+:where(.sk-link) { padding: 0; border: 0; border-radius: 2px; background: none; color: var(--sk-accent); font: inherit; text-align: start; text-decoration: none; cursor: pointer; }
+:where(.sk-link:hover) { text-decoration: underline; }
+:where(.sk-link:disabled) { color: var(--sk-text-off); text-decoration: none; cursor: default; }
 
 :where(.sk-icon-button) { flex: none; display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--sk-radius); background: transparent; color: var(--sk-text-muted); cursor: pointer; }
 :where(.sk-icon-button.sk-small) { width: 28px; height: 28px; }
 :where(.sk-icon-button:hover:not(:disabled)) { background: var(--sk-hover); color: var(--sk-text); }
-:where(.sk-icon-button:active:not(:disabled), .sk-icon-button[aria-pressed="true"]) { background: var(--sk-active); color: var(--sk-text); }
+:where(.sk-icon-button:active:not(:disabled)) { background: var(--sk-active); color: var(--sk-text); }
+:where(.sk-icon-button[aria-pressed="true"]) { background: var(--sk-selected); color: var(--sk-text); }
 :where(.sk-icon-button:disabled) { color: var(--sk-text-off); cursor: default; }
 
 :where(.sk-input) { width: 100%; height: 32px; padding: 0 10px; border: 0; border-radius: var(--sk-radius); background-color: var(--sk-surface); box-shadow: inset 0 0 0 1px var(--sk-border); color: var(--sk-text); font: inherit; }
@@ -112,7 +129,7 @@
 :where(.sk-input option, .sk-input optgroup) { background-color: var(--sk-surface); }
 :where(.sk-input.sk-small) { height: 28px; font-size: var(--sk-size-label); }
 :where(.sk-input::placeholder) { color: var(--sk-text-muted); }
-:where(.sk-input:focus) { outline: 2px solid var(--sk-accent); outline-offset: -1px; }
+:where(.sk-input:focus) { outline: 2px solid var(--sk-focus); outline-offset: -1px; }
 :where(.sk-input[aria-invalid="true"]) { box-shadow: inset 0 0 0 1px var(--sk-danger); }
 :where(.sk-input:disabled) { background-color: transparent; color: var(--sk-text-off); }
 
@@ -125,39 +142,51 @@
 
 /* one of a few: buttons with role="tab" and aria-selected, or with aria-pressed */
 :where(.sk-tabs) { display: flex; gap: 2px; height: 32px; padding: 3px; border-radius: var(--sk-radius); background: var(--sk-canvas); box-shadow: inset 0 0 0 1px var(--sk-line); }
-:where(.sk-tabs > button) { flex: 1; min-width: 0; padding: 0 var(--sk-space-8); border: 0; border-radius: var(--sk-radius-small); background: transparent; color: var(--sk-text-muted); font: inherit; font-size: var(--sk-size-label); font-weight: 500; white-space: nowrap; cursor: pointer; }
+:where(.sk-tabs > button) { flex: 1; min-width: 0; padding: 0 var(--sk-space-s); border: 0; border-radius: var(--sk-radius-small); background: transparent; color: var(--sk-text-muted); font: inherit; font-size: var(--sk-size-label); font-weight: 500; white-space: nowrap; cursor: pointer; }
 :where(.sk-tabs > button:hover) { color: var(--sk-text); }
 :where(.sk-tabs > button:is([aria-selected="true"], [aria-pressed="true"])) { background: var(--sk-surface); box-shadow: inset 0 0 0 1px var(--sk-border); color: var(--sk-text); }
 
 /* ------------------------------------------------------------ content */
-:where(.sk-card) { min-width: 0; padding: var(--sk-space-16); border-radius: var(--sk-radius-large); background: var(--sk-surface); box-shadow: inset 0 0 0 1px var(--sk-line); }
-:where(.sk-note) { padding: 10px var(--sk-space-12); border-radius: var(--sk-radius-large); background: var(--sk-surface); box-shadow: inset 0 0 0 1px var(--sk-line); line-height: 1.55; }
+:where(.sk-card) { min-width: 0; padding: var(--sk-space-l); border-radius: var(--sk-radius-large); background: var(--sk-surface); box-shadow: inset 0 0 0 1px var(--sk-line); }
+:where(.sk-note) { padding: 10px var(--sk-space-m); border-radius: var(--sk-radius-large); background: var(--sk-surface); box-shadow: inset 0 0 0 1px var(--sk-line); line-height: 1.55; }
 :where(.sk-note.sk-warning) { background: color-mix(in srgb, var(--sk-warning) 9%, var(--sk-surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sk-warning) 40%, var(--sk-surface)); }
 :where(.sk-note.sk-danger) { background: color-mix(in srgb, var(--sk-danger) 9%, var(--sk-surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sk-danger) 40%, var(--sk-surface)); }
 :where(.sk-tag) { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border-radius: var(--sk-radius-small); background: var(--sk-surface); box-shadow: inset 0 0 0 1px var(--sk-line); color: var(--sk-text-muted); font-size: var(--sk-size-small); line-height: 16px; white-space: nowrap; }
-:where(.sk-swatch) { flex: none; display: inline-block; width: 10px; height: 10px; border-radius: 3px; background: var(--color, var(--sk-chart-rest)); }
+/* its colour is `--sk-color`. The edge is for those that are close to what is behind them */
+:where(.sk-swatch) { flex: none; display: inline-block; width: 10px; height: 10px; border-radius: 3px; background: var(--sk-color, var(--sk-chart-rest)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sk-text) 28%, transparent); forced-color-adjust: none; }
 
 :where(.sk-list) { margin: 0; padding: 0; list-style: none; }
-:where(.sk-list > li) { display: flex; align-items: center; gap: var(--sk-space-8); min-height: 32px; padding: 4px var(--sk-space-8); border-radius: var(--sk-radius-small); }
+:where(.sk-list > li) { display: flex; align-items: center; gap: var(--sk-space-s); min-height: 32px; padding: 4px var(--sk-space-s); border-radius: var(--sk-radius-small); }
 :where(.sk-list > li:hover) { background: var(--sk-hover); }
-:where(.sk-list > li[aria-selected="true"]) { background: var(--sk-active); }
 
 :where(.sk-table) { width: 100%; border-collapse: collapse; }
-:where(.sk-table :is(th, td)) { padding: 6px var(--sk-space-8); border-bottom: 1px solid var(--sk-line); text-align: start; vertical-align: baseline; }
+:where(.sk-table :is(th, td)) { padding: 6px var(--sk-space-s); border-bottom: 1px solid var(--sk-line); text-align: start; vertical-align: baseline; }
 :where(.sk-table th) { color: var(--sk-text-muted); font-size: var(--sk-size-label); font-weight: 500; white-space: nowrap; }
 :where(.sk-table thead th) { position: sticky; top: 0; background: var(--sk-bg); }
 :where(.sk-table .sk-number) { text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
 :where(.sk-table tbody tr:hover) { background: var(--sk-hover); }
+:where(.sk-list > li[aria-selected="true"], .sk-table tbody tr[aria-selected="true"]) { background: var(--sk-selected); }
 
-/* a thin bar for how large something is beside the others: `--value`, 0 to 1 */
-:where(.sk-bar) { display: block; height: 4px; border-radius: 2px; background: linear-gradient(var(--color, var(--sk-chart-rest)) 0 0) no-repeat left / calc(100% * var(--value, 0)) 100% var(--sk-line); }
+/* a thin bar for how large something is beside the others: `--sk-value`, 0 to 1, in `--sk-color` */
+:where(.sk-bar) { display: block; height: 4px; border-radius: 2px; background: linear-gradient(var(--sk-color, var(--sk-chart-rest)) 0 0) no-repeat left / calc(100% * var(--sk-value, 0)) 100% var(--sk-line); forced-color-adjust: none; }
 /* <div class="sk-progress" role="progressbar" aria-valuenow="40"><i style="width: 40%"></i></div>; without
    aria-valuenow nobody knows how much there is */
 :where(.sk-progress) { height: 6px; border-radius: 3px; background: var(--sk-line); overflow: hidden; }
 :where(.sk-progress > i) { display: block; height: 100%; border-radius: 3px; background: var(--sk-accent); transition: width 0.25s ease-out; }
 :where(.sk-progress:not([aria-valuenow]) > i) { width: 30%; animation: sk-pass 1.4s ease-in-out infinite; }
 @keyframes sk-pass { from { margin-left: -30%; } to { margin-left: 100%; } }
+/* less motion: when the system says so, or SpaceKnife's settings (then the page's root has data-motion="less") */
 @media (prefers-reduced-motion: reduce) {
   :where(.sk-progress:not([aria-valuenow]) > i) { width: 100%; opacity: 0.35; animation: none; }
   :where(.sk-switch)::after, :where(.sk-progress > i) { transition: none; }
+}
+:where([data-motion="less"] .sk-progress:not([aria-valuenow]) > i) { width: 100%; opacity: 0.35; animation: none; }
+:where([data-motion="less"] .sk-switch)::after, :where([data-motion="less"] .sk-progress > i) { transition: none; }
+
+/* where the system has its own few colours, what is only told by a background gets a line */
+@media (forced-colors: active) {
+  :where(.sk-button, .sk-icon-button, .sk-input, .sk-switch, .sk-tabs, .sk-card, .sk-note, .sk-tag, .sk-progress) { border: 1px solid ButtonText; }
+  :where(.sk-button[aria-pressed="true"], .sk-icon-button[aria-pressed="true"], .sk-tabs > button:is([aria-selected="true"], [aria-pressed="true"]), .sk-switch[aria-checked="true"], .sk-list > li[aria-selected="true"], .sk-table tbody tr[aria-selected="true"]) { background: Highlight; color: HighlightText; forced-color-adjust: none; }
+  :where(.sk-switch)::after, :where(.sk-progress > i) { background: ButtonText; forced-color-adjust: none; }
+  :where(.sk-button:disabled, .sk-icon-button:disabled, .sk-input:disabled) { border-color: GrayText; color: GrayText; }
 }

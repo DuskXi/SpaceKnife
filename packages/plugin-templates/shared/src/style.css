@@ -1,6 +1,6 @@
 /* The look comes from SpaceKnife (/_sk/v1.css): classes that begin with sk-, variables with --sk-. */
-.item { display: grid; gap: 4px; width: 100%; padding: 6px var(--sk-space-8); border: 0; border-radius: var(--sk-radius); background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.item { display: grid; gap: 4px; width: 100%; padding: 6px var(--sk-space-s); border: 0; border-radius: var(--sk-radius); background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .item:hover { background: var(--sk-hover); }
-.item span { display: flex; justify-content: space-between; gap: var(--sk-space-8); }
+.item span { display: flex; justify-content: space-between; gap: var(--sk-space-s); }
 .item b { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
-main { padding: var(--sk-space-8); }
+main { padding: var(--sk-space-s); }
