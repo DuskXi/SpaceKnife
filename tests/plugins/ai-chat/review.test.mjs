@@ -1351,6 +1351,33 @@ const CASES = {
     for (const x of ["有 48213 个文件", "有 4.8 万个文件", "有 5 万个文件", "有 4 万多个文件", "占了 90 多%", "占了 93%"]) assert.deepEqual(doubtful(`缓存${x}。`, real), {}, x);
   },
 
+  async "AI-95 写完了、还在存的时候按回车：下一句照样发出去，只发一次，停得住，前一句也存住了"() {
+    const p = await open("openai");
+    const real = globalThis.sk.store.set.bind(globalThis.sk.store);
+    let [line, slow, kept] = [Promise.resolve(), 0, ""];
+    globalThis.sk.store.set = (k, v) => (line = line.then(() => sleep(slow)).then(() => (k.startsWith("chat/") && (kept = JSON.stringify(v)), real(k, v))));
+    const enter = () => window.document.querySelector(".composer textarea").dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    fake.answer = () => ({ pause: 30, text: `${"一二三四五。".repeat(20)}写到头了。` });
+    p.ask("第一问");
+    await until(() => p.text(".log").includes("一二三"), "在写");
+    slow = 250;
+    await until(() => p.text(".log").includes("写到头了。"), "写到头");
+    const n = fake.chats().length;
+    fake.answer = () => ({ pause: 60, text: "甲乙丙丁。".repeat(200) });
+    p.type("第二问");
+    enter();
+    enter();
+    await until(() => fake.chats().length > n, "下一句发出去", 6000);
+    slow = 0;
+    await until(() => p.text(".log").includes("甲乙丙丁"), "在写第二句");
+    await sleep(1000);
+    assert.ok(p.busy(), "还在写，停止键却没了");
+    p.all(".send.stop")[0].click();
+    await p.settled();
+    assert.equal(fake.chats().length, n + 1);
+    assert.ok(kept.includes("写到头了") && kept.includes("第二问"), "没有都存住");
+  },
+
   // ------------------------------------------------------------------ 查过没有问题的
 
   async "好的：写完了还在等磁盘时，说着在忙；点停下、按 Esc 马上算答完，不写成停掉，也不多发请求"() {
