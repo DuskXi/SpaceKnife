@@ -190,14 +190,6 @@ test("DC-29 刚说过「不放」又按一次：程序不再问，要说清为�
   assert.equal(await ticked(page), 1, "没有放进去，勾却没有了");
 });
 
-test("DC-32 没有查成在不在云盘、网络盘上，要说出来，不能和「只在这台电脑上」一个样子", { skip: "0.4.0 起：在哪和产物在同一行里一起交回，没有「单独没有查成」这回事了" }, async () => {
-  const page = await open({ change: async (name, _args, go) => {
-    if (name === "describe") throw new Error("not in the scan");
-    return go();
-  } });
-  assert.match(await page.eval(`document.body.innerText`), /云盘|网络盘/, "只写着「有 1 处没有看成（可能刚被删掉）」，看不出是哪件事");
-});
-
 const names = (page) => page.eval(`[...document.querySelectorAll(".project .name")].map((e) => e.innerText).sort()`);
 
 test("入口：选中了一个文件夹，只看它；从命令面板看当前文件夹也是", { skip }, async () => {
@@ -280,20 +272,6 @@ test("DC-48 宽的页面：删除篮里拿出一项、又放进一项，回来�
   assert.equal(await page.eval(inDetail), true, "个数没变，详情里写的还是原来的");
 });
 
-test("DC-49 补查源码日期时又按了一次「存成 CSV」：只存一份，内容不重复", { skip: "0.4.0 起：日期一次给全，存 CSV 前不用补查" }, async () => {
-  let slow = false; // 项目多的时候要补查很久
-  const page = await open({ scan: busy, size: "500,420", change: async (name, _args, go) => (slow && name === "find" && (await later(400)), go()) });
-  slow = true;
-  const save = `document.querySelector('[title="把现在的列表存成 CSV"]').click()`;
-  await page.eval(save);
-  await later(200);
-  assert.match(await page.eval(`document.querySelector(".news").innerText`), /正在补查/, "对照：还在补查");
-  await page.eval(save);
-  for (let i = 0; i < 300 && !page.saved.length; i++) await later(100);
-  await later(1000);
-  assert.deepEqual(page.saved.map((s) => s.text.trim().split("\r\n").length), [15], "每一份有几行（1 行表头、14 个项目）");
-});
-
 test("DC-51 面板变窄、变宽以后，键盘还停在原来那个项目上", { skip }, async () => {
   const page = await open({ scan: few, size: "1500,1000" });
   const at = `document.activeElement.closest(".project")?.querySelector(".name").innerText ?? document.activeElement.tagName`;
@@ -304,20 +282,6 @@ test("DC-51 面板变窄、变宽以后，键盘还停在原来那个项目上",
     await later(400);
     assert.equal(await page.eval(at), name, `宽 ${width}`);
   }
-});
-
-test("DC-52 补查到第几个：数字一直在变，读屏软件不能每变一次就把整条提示念一遍", { skip: "0.4.0 起：不用补查了，没有一直在变的数字" }, async () => {
-  let slow = false;
-  const page = await open({ scan: busy, size: "500,420", change: async (name, _args, go) => (slow && name === "find" && (await later(400)), go()) });
-  slow = true;
-  await page.eval(`document.querySelector('[title="把现在的列表存成 CSV"]').click()`);
-  const number = `[...document.querySelectorAll(".news p")].find((e) => /^\\d+ \\/ \\d+$/.test(e.innerText.trim()))`;
-  await page.until(`!!${number}`, 5);
-  // 最近的一层说了算：role=alert、status 会念，aria-live="off" 不念
-  const heard = await page.eval(`(() => { const e = ${number}.closest("[aria-live], [role=alert], [role=status]"); return !!e && e.getAttribute("aria-live") !== "off"; })()`);
-  for (let i = 0; i < 300 && !page.saved.length; i++) await later(100);
-  assert.equal(page.saved.length, 1, "对照：查完就存了");
-  assert.equal(heard, false, "数字在会念出来的提示里");
 });
 
 test("DC-53 勾着的删掉以后约剩多少：程序默认移到回收站，要清空才空出来，得说清楚", { skip }, async () => {
@@ -357,60 +321,6 @@ test("DC-55 真的快照：里面存着拍的那时候盘还剩多少，不能�
   assert.doesNotMatch(said, /还剩/, said);
 });
 
-test("DC-56 还在查日期就存 CSV：补查先完，程序的进度条和「停下」还要在", { skip: "0.4.0 起：没有查完就没有列表，存不了" }, async () => {
-  const told = [];
-  let answer;
-  const held = new Promise((r) => (answer = r)); // 有一个项目的日期一直没有答复（同时最多问两个，只能压住一个）
-  const isDate = (args) => args.sort === "modified" && !/big|node_modules/.test(args.query);
-  const page = await start({ scan: busy, busy: true, size: "500,420", heard: (m) => m.call?.startsWith("busy.") && told.push([m.call, m.args]), change: async (name, args, go) => {
-    if (name === "find" && isDate(args) && /app7$/.test(args.path ?? "")) await held;
-    return go();
-  } });
-  await page.until(`/查日期\\s*13 \\/ 14/.test(document.querySelector(".steps").innerText)`, 40);
-  await later(1500); // 看得见的那几行问完
-  assert.equal(told.at(-1)[1]?.stop, true, "对照：还在查，程序那边有「停下」");
-  await page.eval(`document.querySelector('[title="把现在的列表存成 CSV"]').click()`);
-  for (let i = 0; i < 200 && !page.saved.length; i++) await later(100);
-  assert.equal(page.saved.length, 1, "对照：存好了");
-  await later(500);
-  const last = told.at(-1);
-  answer();
-  await page.ready();
-  assert.deepEqual([last[0], last[1]?.stop, last[1]?.bar], ["busy.set", true, true], "还在查，却说忙完了");
-});
-
-test("DC-57 报进度占查询的名额：一秒最多报四五次", { skip: "0.4.0 起：整个扫描只问一次，只报一次在忙" }, async () => {
-  // （v1.js 每发一条都扣一个名额，每秒只补 30 个。按时间算，不按占查询的几分之几：机器慢的时候查得少，报得不少。
-  // 以后程序不让进度占名额了，这条就可以去掉）
-  let [asked, told] = [0, 0];
-  await start({ scan: many, busy: true, heard: (m) => (m.call === "tools.call" && asked++, m.call === "busy.set" && told++) });
-  for (let i = 0; i < 600 && asked < 70; i++) await later(50); // 头几秒搜整个扫描，没有什么可报；然后一个一个核对
-  told = 0;
-  await later(5000);
-  assert.ok(told > 5, `对照：一直在报，${told} 次`);
-  assert.ok(told <= 30, `5 秒里报了 ${told} 次`);
-});
-
-test("DC-59 查完的那一刻：鼠标正停在一个项目上，底下不能换成别的项目", { skip: "0.4.0 起：没有查完就没有列表，底下没有东西可换" }, async () => {
-  for (const program of [false, true]) {
-    let answer;
-    const held = new Promise((r) => (answer = r)); // 有一个项目的日期一直没有答复，别的都列出来了
-    const page = await start({ scan: busy, busy: program, size: "500,900", change: async (name, args, go) => {
-      if (name === "find" && args.sort === "modified" && !/big|node_modules/.test(args.query) && /app7$/.test(args.path ?? "")) await held;
-      return go();
-    } });
-    await page.until(`/查日期\\s*13 \\/ 14/.test(document.querySelector(".steps").innerText)`, 40);
-    await later(1000);
-    // 第三个项目的勾选框，鼠标刚移过来
-    const at = JSON.parse(await page.eval(`(() => { const r = document.querySelectorAll(".project [data-all]")[2].getBoundingClientRect(); return JSON.stringify([r.left + r.width / 2, r.top + r.height / 2]); })()`));
-    const under = `document.elementFromPoint(${at.join(",")})?.closest(".project")?.querySelector(".name").innerText ?? "别的东西"`;
-    const before = await page.eval(`(document.elementFromPoint(${at.join(",")}).dispatchEvent(new PointerEvent("pointermove", { bubbles: true })), ${under})`);
-    answer();
-    await page.until(`!document.querySelector(".status").textContent`);
-    assert.equal(await page.eval(under), before, program ? "程序画进度" : "自己画进度");
-  }
-});
-
 test("DC-60 查的时候改了排序：查完那一刻重排，鼠标底下不能换成别的项目", { skip }, async () => {
   // 越大的越新：按大小排和按多久没动排，正好相反
   const at = join(work.dir, "sorted");
@@ -436,6 +346,19 @@ test("DC-60 查的时候改了排序：查完那一刻重排，鼠标底下不�
   assert.equal(await page.eval(under), before);
 });
 
+test("DC-66 东西太多，程序不肯算：用人看得懂的话说，给一条走得通的路", { skip }, async () => {
+  // 有 package.json 的文件夹超过 100 万个时，程序就这样答（crates/sk-server/src/tools/survey.rs）
+  const refused = "too many items are of these sets: narrow the names, or look below one folder";
+  const page = await start({ change: async (name, _args, go) => {
+    if (name === "survey") throw new Error(refused);
+    return go();
+  } });
+  await page.until(`document.querySelector(".news").innerText.trim() !== ""`);
+  const said = await page.eval(`document.querySelector(".news").innerText`);
+  assert.doesNotMatch(said, /narrow the names/, said);
+  assert.match(said, /太多/, said);
+});
+
 test("DC-38 换到别的扫描以后，「整个扫描：甲」看的还是甲", { skip }, async () => {
   const page = await open({ scan: few });
   // 用户去看另一个扫描的标签，再回来：列表还是之前那个，下拉框里也写着它的名字
@@ -457,21 +380,6 @@ test("DC-41 快照：图表也不能按多久没动来挑（DC-12）", { skip },
   } });
   const offered = await page.eval(`[...document.querySelectorAll('[data-key^="age/"], .plot .area')].filter((e) => e.getClientRects().length && !e.disabled).length`);
   assert.equal(offered, 0, "快照拍了多久不知道，图上却照现在的时间算，点一段就筛出来");
-});
-
-test("边找边勾：后来又找到的不会跟着勾上，放进去的就是勾着的", { skip: "0.4.0 起：查完一次列全，不会后来又找到" }, async () => {
-  // 有一个项目列得慢，别的先出来
-  const page = await start({ scan: odd, change: async (name, args, go) => (name === "list_children" && (await later(args.path.includes("longx") ? 1500 : 50)), go()) });
-  await page.until(`document.querySelectorAll(".project").length >= 1`);
-  const before = await page.eval(`document.querySelectorAll(".project").length`);
-  await page.eval(`document.querySelectorAll("[data-all]:not(:disabled)").forEach((b) => b.checked || b.click())`);
-  const said = Number(/选了 (\d+) 项/.exec(await foot(page))[1]);
-  await page.ready();
-  assert.ok(before < ODD.length, `勾的时候已经全出来了：${before}`);
-  assert.equal(Number(/选了 (\d+) 项/.exec(await foot(page))[1]), said);
-  await page.press("放进删除篮");
-  await page.until(`document.querySelector(".news").innerText.includes("放进删除篮 ${said} 项")`);
-  assert.equal(page.basket.length, said);
 });
 
 test("宽的页面：在详情里勾，点图表只筛不勾，放进去的就是勾着的", { skip }, async () => {

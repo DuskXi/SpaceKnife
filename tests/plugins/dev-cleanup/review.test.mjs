@@ -27,6 +27,50 @@ function makeTree(disk) {
   const big = (path, days = 0) => f(path, BIG, days);
   const git = (at, days = 300) => f(`${at}/.git/HEAD`, 10, days);
 
+  // DC-61　项目今天在改，只看它的一个子文件夹：那里有个很久没动的编译文件夹
+  f("wide/CMakeLists.txt", 10, 300);
+  f("wide/src/main.cpp", 10, 0);
+  f("wide/native/build/CMakeCache.txt", 10, 300);
+  f("wide/native/build/CMakeFiles/x", 10, 300);
+  big("wide/native/build/a.obj", 300);
+
+  // DC-62　产物里直接有 *.sln、*.csproj 这类
+  for (const [at, mark, dir, proof, other] of [["selfg", "build.gradle", "build", "classes/a.class", "App.sln"], ["selfv", "composer.json", "vendor", "autoload.php", "Demo.csproj"]]) {
+    f(`${at}/${mark}`, 10, 1);
+    f(`${at}/src/a.txt`, 10, 1);
+    f(`${at}/${dir}/${proof}`, 10, 300);
+    f(`${at}/${dir}/${other}`, 10, 300);
+    big(`${at}/${dir}/lib/x.bin`, 300);
+  }
+
+  // DC-63　编译文件夹起名叫 vendor，里面有自己的项目
+  f("named/CMakeLists.txt", 10, 300);
+  f("named/vendor/CMakeCache.txt", 10, 300);
+  f("named/vendor/CMakeFiles/x", 10, 300);
+  big("named/vendor/a.obj", 300);
+  f("named/vendor/mine/package.json", 10, 300);
+
+  // DC-15　工作树在主仓库里面
+  git("trees/main");
+  f("trees/main/.git/worktrees/feature/gitdir", 10, 300);
+  f("trees/main/feature/.git", 10, 300);
+  f("trees/main/feature/package.json", 10, 300);
+  big("trees/main/feature/node_modules/x/x.js", 300);
+
+  // DC-25　看全了、没有别人东西的一个 build、一个 .vs
+  f("sln2/App.sln", 10, 300);
+  big("sln2/.vs/x.suo", 300);
+  f("mobile2/build.gradle", 10, 300);
+  f("mobile2/build/classes/a.class", 10, 300);
+  big("mobile2/build/libs/a.jar", 300);
+
+  // DC-64　子模块：它的 .git 是一个文件，更新子模块时重写
+  git("outer");
+  f("outer/package.json", 10, 300);
+  big("outer/node_modules/x/x.js", 300);
+  f("outer/sub/.git", 10, 5);
+  f("outer/sub/a.txt", 10, 300);
+
   // DC-01　python -m venv . 建在自己的文件夹里：代码和数据就在旁边，没有 requirements.txt 这类标志
   git("lab");
   f("lab/analysis/pyvenv.cfg", 10, 300);
@@ -279,16 +323,17 @@ test("DC-24 .NET 的 bin：平台名、Release 开头的文件和文件夹，单
   for (const path of ["native/bin", "shipped/bin", "shipped2/bin"]) assert.equal(sure(path), undefined, path);
 });
 
-test("DC-25 查不成的不能当成没有", async () => {
-  const failing = (when) => look({ tools: { call: async (name, args, o) => {
-    if (when(name, args)) throw new Error("not in the scan");
-    return tools.call(name, args, o);
+test("DC-25 没有看全的不能当成没有", async () => {
+  /** 改一改程序对某个文件夹的那一行答复。 */
+  const changed = (at, change) => look({ tools: { call: async (...a) => {
+    const r = await tools.call(...a);
+    for (const row of r.tables?.made?.rows ?? []) if (rel(row.path) === at) change(row);
+    return r;
   } }, scan });
-  // 查「里面有没有别的项目」时失败；.vs 列不出来
-  const a = await failing((name, args) => name === "find" && /svc2\\x5cbuild/.test(args.query) && /package\\x2ejson/.test(args.query));
-  assert.equal(sure("svc2/build", a), undefined, "里面有没有别的项目没有查成，却当成没有");
-  const b = await failing((name, args) => name === "list_children" && args.path === join(disk, "sln", ".vs"));
-  assert.equal(sure("sln/.vs", b), undefined, "没有看到里面有什么，却当成没有手写的设置");
+  assert.ok(sure("sln2/.vs") && sure("real/target") && sure("mobile2/build"), "对照：看全了的都认");
+  assert.equal(sure("sln2/.vs", await changed("sln2/.vs", (r) => (r.inside_except_more = 3))), undefined, "还有 3 个文件没有给，可能有手写的设置");
+  assert.equal(sure("real/target", await changed("real/target", (r) => (r.inside_more = 1))), undefined, "还有一个文件夹没有给，可能是自己的");
+  assert.equal(sure("mobile2/build", await changed("mobile2/build", (r) => (r.measures.all.unread_folders = 1))), undefined, "里面有读不到的，不知道有没有别人的东西");
 });
 
 test("DC-26 target 里不认识的文件夹，要有 cargo 自己的标记才算 cargo 的", () => {
@@ -357,6 +402,46 @@ test("DC-06 停在中间：没有取全的不能当成查完了，更不能先�
   await assert.rejects(look({ tools: { call: async (name, args, o) => (o.signal.throwIfAborted(), halted.call(name, args, o)) }, scan, under: join(disk, "mono"), signal: stop.signal }), /停/);
 });
 
+test("DC-61 只看一个子文件夹时，项目和仓库在它外面：日期还是整个项目、整个仓库的", async () => {
+  // （「在这里找」「看当前文件夹」就是这样看的）
+  for (const [under, name] of [["mono/packages/a", "mono/packages/a"], ["wide/native", "wide"], ["wide/native/build", "wide"]]) {
+    const r = await look({ tools, scan, under: join(disk, under) });
+    const [p, whole] = [project(name, r), project(name)];
+    assert.equal(isIdle(whole, HALF_A_YEAR), false, `对照：看整个扫描时，${name} 不算`);
+    assert.equal(isIdle(p, HALF_A_YEAR), false, `只看 ${under}：今天还在改，却算半年没动`);
+    assert.deepEqual([p.changed, p.file, p.around, p.last], [whole.changed, whole.file, whole.around, whole.last], under);
+  }
+});
+
+test("DC-62 产物里有 *.sln、*.csproj：不能把产物自己当成项目，拿它自己的日期算没动多久", () => {
+  for (const [name, dir] of [["selfg", "build"], ["selfv", "vendor"]]) {
+    assert.ok(project(name), `${name}/${dir} 归到了 ${result.projects.filter((p) => rel(p.path).startsWith(name)).map((p) => rel(p.path))}`);
+    assert.equal(isIdle(project(name), HALF_A_YEAR), false, "源码昨天才改过");
+  }
+});
+
+test("DC-63 编译文件夹叫 vendor，里面有自己的项目：要提醒，不能当成依赖里别人的", () => {
+  assert.equal(sure("named/vendor"), undefined, "里面的 mine 是用户自己的项目");
+  assert.ok(unsure("named/vendor"));
+});
+
+test("DC-64 子模块的 .git 是一个文件：不是源码，不能写成「源码上次改动」", () => {
+  const p = project("outer");
+  assert.notEqual(rel(p.file), "outer/sub/.git");
+  assert.ok(Date.now() - p.changed > 200 * DAY, "源码 300 天没动，只是更新过子模块");
+});
+
+test("DC-65 子模块里有读不到的文件夹：日期也不能当真（DC-07）", async () => {
+  const at = join(disk, "outer", "sub");
+  const flagged = { call: async (...a) => {
+    const r = await tools.call(...a);
+    for (const m of r.tables?.linked?.rows ?? []) if (m.path === at) m.measures.all.unread_folders = 1;
+    return r;
+  } };
+  const r = await look({ tools: flagged, scan });
+  assert.equal(r.projects.find((p) => p.path === join(disk, "outer")).blind, true, "子模块里的改动算这个项目的，读不到就不知道");
+});
+
 test("DC-07 项目里有读不到的文件夹：日期不能当真", async () => {
   // Linux 上真的读不到时，程序在里面数得到（见报告）；Windows 上用管理员身份跑测试时造不出来
   const at = join(disk, "closed");
@@ -382,19 +467,21 @@ const broken = (path, count = () => {}) => ({ call: async (name, args, o) => {
   return tools.call(name, args, o);
 } });
 
-test("DC-15 一个文件夹取不到，不连累别的项目", async () => {
-  const r = await look({ tools: broken(join(disk, "web")), scan }).catch((e) => assert.fail(`整个查找失败：${e.message}`));
-  assert.ok(sure("real/target", r));
+test("DC-15 主仓库的工作树清单取不到，不连累别的", async () => {
+  const under = join(disk, "trees", "main", "feature");
+  const all = await look({ tools, scan, under });
+  assert.equal(project("trees/main/feature", all).link, "worktree", "对照：主仓库在范围外面，清单另外取");
+  const r = await look({ tools: broken(join(disk, "trees", "main", ".git", "worktrees")), scan, under }).catch((e) => assert.fail(`整个查找失败：${e.message}`));
+  assert.ok(sure("trees/main/feature/node_modules", r));
 });
 
-test("DC-15 查找失败以后，不再在后台接着问", async () => {
+test("DC-15 第二页取不到：整个算没有查成，不给一半，也不再接着问", async () => {
   let calls = 0;
-  const always = { call: async (name, args, o) => {
-    calls++;
-    if (name === "list_children" && calls > 6) throw new Error("not in the scan");
-    return tools.call(name, args, o);
+  const half = { call: async (name, args, o) => {
+    if (++calls > 1) throw new Error("ask again");
+    return { ...(await tools.call(name, args, o)), next: "还有" };
   } };
-  await look({ tools: always, scan }).catch(() => {});
+  await assert.rejects(look({ tools: half, scan }), /ask again/);
   const then = calls;
   await new Promise((done) => setTimeout(done, 500));
   assert.equal(calls, then, `又问了 ${calls - then} 次`);
