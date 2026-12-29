@@ -83,6 +83,18 @@ export function takeKeys(): void {
   promised = 0;
   window.sk.plugins?.focus(false);
 }
+/** Whether the user was with the plugin's page, or on the way there, when the program asked them
+ *  something: only then they go back to it. A question mustn't bring them there: where the keyboard is
+ *  tells whether they are with the plugin (docs/plugins.md, section 5.2; review 47-01). */
+let wereThere: Promise<boolean> = Promise.resolve(false);
+export function keysForQuestion(): void {
+  const [there, before] = [promised > 0 || !document.hasFocus(), lent];
+  // (another window is in front: it is where it was when they went there)
+  const look = async () => (((await window.sk.plugins?.inFront()) ?? true) ? there : before);
+  wereThere = look().catch(() => false);
+  takeKeys();
+}
+export const keysAfterQuestion = async (): Promise<void> => void ((await wereThere) && giveKeys());
 /** Nobody asks for it, but the page that has it is not in sight any more. */
 export function keysBack(): void {
   promised = 0; // (nor does the next page get it)
