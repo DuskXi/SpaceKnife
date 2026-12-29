@@ -471,6 +471,17 @@ test("数字挨着汉字、不空格也认（AI-79）：有空格、没空格，
   const small = many({ size_on_disk_text: "12 GB", files: 38, used_percent: 61 });
   for (const x of ["**900** GB", "`900` GB", "**50000** 个文件", "**5** 万个文件", "**90**%", "900\u00a0GB"]) assert.equal(Object.keys(doubtful(`里面有 ${x}。`, small)).length, 1, x);
   for (const x of ["**12** GB", "`12` GB", "**38** 个文件", "**61**%", "12\u00a0GB"]) assert.deepEqual(doubtful(`里面有 ${x}。`, small), {}, x);
+  // 夹着看不见的字也认；写在代码里、是查到过的文件夹名字的，不算数（AI-98、AI-99）
+  for (const c of ["\u034f", "\u061c", "\u2061", "\u2066", "\ufe0f", "\u00ad"]) assert.deepEqual(numbersOf(`9${c}00 ${c}GB`).map((n) => n.value), [900 * GB], escape(c));
+  const { placesIn, plainly } = await core("numbers.js");
+  for (const x of ["有 900 GB。", "９１５　ＧＢ", "9\u200b1㎇😀e\u03015", ""]) {
+    const [places, plain] = [placesIn(x), plainly(x)];
+    assert.equal(places.length, plain.length + 1);
+    for (let i = 0; i <= plain.length; i++) assert.ok(plainly(x.slice(0, places[i])).startsWith(plain.slice(0, i)), `${x} ${i}`);
+  }
+  const known = { resolve: (x) => (x === "2024" ? "C:\\data\\2024" : null) };
+  assert.deepEqual(doubtful("`2024` folders", small, known), {});
+  assert.equal(Object.keys(doubtful("`2025` folders", small, known)).length, 1);
   // 问的是多大以上的，加粗了也还是条件；说能腾出的，加粗了也不是
   const asked = sourcesOf([{ role: "tool", ok: true, text: JSON.stringify({ query: ">900gb", count: 0 }) }]);
   for (const x of ["没有超过 **900** GB 的文件", "没有超过 **900 GB** 的文件", "没有超过 900 GB 的文件"]) assert.deepEqual(doubtful(x, asked), {}, x);

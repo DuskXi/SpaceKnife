@@ -101,7 +101,7 @@ export async function doubt(chat, { asks = () => undefined, marks = () => undefi
     if (m.role !== "assistant" || !textOf(m)) continue;
     const known = chat.messages.slice(0, chat.messages.indexOf(m));
     if (!known.some((x) => x.role === "tool" && x.ok)) continue;
-    const numbers = doubtful(textOf(m), sourcesOf(known), paths.at);
+    const numbers = doubtful(textOf(m), sourcesOf(known), paths);
     if (JSON.stringify(numbers) === JSON.stringify(m.numbers ?? {})) continue;
     if (Object.keys(numbers).length) m.numbers = numbers;
     else delete m.numbers;

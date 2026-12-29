@@ -24,18 +24,22 @@ const OUT = [/^[千k]/i, /^[兆m]/i, /^[吉g]/i, /^[太t]/i];
 const COUNTED = /^\s*(?:个|项|张|份|files?\b|items?\b|folders?\b|directories\b)/i;
 const COUNTED_BIG = /^\s*(?:文件|目录)/;
 
-/** A text as numbers are looked for in it: `９００　ＧＢ` is `900 GB`, and what has no width is nothing. */
-export const plainly = (text) => text.replace(/[^\x20-\x7e\u3400-\u9fff]/gu, (c) => (/[\u00ad\u200b-\u200f\u2060\ufeff]/.test(c) ? "" : c.normalize("NFKC")));
-/** Where in `text` the letter `at` of `plainly(text)` stands. */
-export function origin(text, at) {
-  let [i, n] = [0, 0];
+/** A text as numbers are looked for in it: `９００　ＧＢ` is `900 GB`, and what nobody sees is nothing. */
+export const plainly = (text) => text.replace(/[^\x20-\x7e\u3400-\u9fff]/gu, (c) => (/\p{Default_Ignorable_Code_Point}/u.test(c) ? "" : c.normalize("NFKC")));
+/** For each letter of `plainly(text)`, how far that goes in `text`: `[n]`, the end of its first `n` letters there. Once for
+ *  a text, however many numbers are in it: a model that can't stop writes thousands. */
+export function placesIn(text) {
+  const out = [0];
+  let i = 0;
   for (const c of text) {
-    if (n >= at) break;
-    n += plainly(c).length;
     i += c.length;
+    for (let n = plainly(c).length; n > 0; n--) out.push(i);
   }
-  return i;
+  return out;
 }
+
+/** How much of what stands before a number is looked at. */
+const BEFORE = 60;
 
 /** Every number in a text: `{ said, at, value, half, kind }`, `at` in `plainly(text)`, `half` of the last place that is
  *  written, `kind` one of size, share, plain, other (times and tenths, which nothing here gives); `date`: a year, a
@@ -45,7 +49,7 @@ export function numbersOf(text) {
   const out = [];
   const all = plainly(text);
   for (const m of all.matchAll(NUMBER)) {
-    const [before, after] = [all.slice(0, m.index), all.slice(m.index + m[0].length)];
+    const [before, after] = [all.slice(Math.max(0, m.index - BEFORE), m.index), all.slice(m.index + m[0].length)];
     // (`5k files` are 5000)
     const k = /^k$/i.test(m.groups.unit ?? "") && COUNTED.test(after);
     const { first, times = k ? "thousand" : undefined } = m.groups;
@@ -174,13 +178,13 @@ export function sourcesOf(messages) {
 const ALONE = new RegExp(String.raw`^\s*[≈~約约]?\s*\d[\d,]*(?:\.\d+)?\s*(?:${TIMES})?\s*(?:${MORE})?\s*(?:${SIZE}|%)?\s*$`, "iu");
 /** The words of a line (inlines, core/markdown.js) one after the other, for `**900** GB` is one number: `{ text, parts:
  *  [{ x, at, end }] }`, the inlines with text in them and where in `text` it stands. What is a path or code is none of it:
- *  nothing goes on across that (in code only what is nothing but a number). */
-export function lineOf(list) {
+ *  nothing goes on across that (in code only what is nothing but a number, and no folder's name: `resolve`). */
+export function lineOf(list, resolve = () => null) {
   const parts = [];
   let text = "";
   const add = (kids) => {
     for (const x of kids) {
-      if (x.type === "text" || (x.type === "code" && ALONE.test(x.text))) {
+      if (x.type === "text" || (x.type === "code" && ALONE.test(x.text) && !resolve(x.text))) {
         const at = text.length;
         text += plainly(x.text);
         parts.push({ x, at, end: text.length });
@@ -196,13 +200,13 @@ export function lineOf(list) {
 }
 
 /** The lines of an answer's Markdown, without code. */
-function* linesOf(answer, at) {
+function* linesOf(answer, { at, resolve }) {
   function* block(b) {
     if (b.type === "code") return;
     if (b.type === "list") for (const i of b.items) for (const x of i.blocks) yield* block(x);
-    else if (b.type === "table") for (const x of [...b.head, ...b.rows.flat()]) yield lineOf(inlines(x, at));
+    else if (b.type === "table") for (const x of [...b.head, ...b.rows.flat()]) yield lineOf(inlines(x, at), resolve);
     else if (b.type === "quote") for (const x of b.blocks) yield* block(x);
-    else if (b.text !== undefined) yield lineOf(inlines(b.text, at));
+    else if (b.text !== undefined) yield lineOf(inlines(b.text, at), resolve);
   }
   for (const b of blocks(answer)) yield* block(b);
 }
@@ -214,29 +218,42 @@ const MEANT = /^\s*(?:以上|以下|or more|or less|and up)?\s*(?:的|个?文件
 /** `files over 1 GB`: the same with the things first. */
 const FIRST = /\b(?:files?|items?|folders?)\s+(?:over|under|above|below|larger than|smaller than)\s*$/i;
 const bounds = (before, after) => FIRST.test(before) || (MEANT.test(after) && (LIMIT[0].test(before) || LIMIT[1].test(after)));
-/** The sentence a number stands in, and all of the text that is written like it. */
-function around({ text, parts }, n) {
-  const end = n.at + n.said.length;
-  const [first, last] = [parts.find((p) => p.end > n.at), parts.findLast((p) => p.at < end)];
-  const from = Math.max(...[..."。！？!?；;\0\n"].map((c) => text.lastIndexOf(c, n.at))) + 1;
-  const to = text.slice(end).search(/[。！？!?；;\0\n]/);
-  return text.slice(Math.min(from, first.at), Math.max(to < 0 ? text.length : end + to, last.end));
+/** For the numbers of a line, one after the other: whether the sentence it stands in, or any of the text that is written
+ *  like it, says that something is freed. */
+function freeing({ text, parts }) {
+  const ends = [-1, ...[...text.matchAll(/[。！？!?；;\0\n]/g)].map((m) => m.index), text.length];
+  const said = new Map();
+  let [i, k] = [0, 0];
+  return (n) => {
+    const end = n.at + n.said.length;
+    while (parts[i].end <= n.at) i++;
+    let last = i;
+    while (parts[last + 1]?.at < end) last++;
+    while (ends[k + 1] < n.at) k++;
+    let to = k + 1;
+    while (ends[to] < end) to++;
+    const [a, b] = [Math.min(ends[k] + 1, parts[i].at), Math.max(ends[to], parts[last].end)];
+    const key = `${a} ${b}`;
+    if (!said.has(key)) said.set(key, FREES.test(text.slice(a, b)));
+    return said.get(key);
+  };
 }
 const FREES = /腾|省|释放|清[掉理出]|删|\b(?:free|save|reclaim|clean|delete)/i;
 
 /** The numbers in an answer that need a mark: `{ said: "est" | "maybe" | "unknown" }`; counts only where they are
  *  too many to have been counted at a glance. What was estimated stays that, also where something of the
  *  program's happens to be as large. */
-export function doubtful(answer, { given, guessed, maybe = none(), limits = none() }, at = () => null) {
+export function doubtful(answer, { given, guessed, maybe = none(), limits = none() }, { at, resolve } = {}) {
   const out = {};
-  for (const line of linesOf(answer, at)) {
+  for (const line of linesOf(answer, { at, resolve })) {
     const { text } = line;
+    const frees = freeing(line);
     for (const n of numbersOf(text)) {
       if (n.kind === "other" || (n.kind === "plain" && !(n.counts && n.value > 20)) || n.value === 0) continue;
       if (near(guessed[n.kind], n)) out[n.said] = "est";
       else if (near(maybe[n.kind], n)) out[n.said] = "maybe";
       else if (near(given[n.kind], n) || (n.kind === "share" && n.value === 100)) continue;
-      else if (near(limits[n.kind], n) && !FREES.test(around(line, n)) && bounds(text.slice(0, n.at), text.slice(n.at + n.said.length))) continue;
+      else if (near(limits[n.kind], n) && !frees(n) && bounds(text.slice(Math.max(0, n.at - BEFORE), n.at), text.slice(n.at + n.said.length))) continue;
       else out[n.said] = "unknown";
     }
   }

@@ -3,7 +3,7 @@
 
 import { winding } from "../core/paths.js";
 import { blocks, inlines } from "../core/markdown.js";
-import { lineOf, numbersOf, origin } from "../core/numbers.js";
+import { lineOf, numbersOf, placesIn } from "../core/numbers.js";
 import { t } from "../core/i18n.js";
 import { h, pathLink, straight, visible } from "./dom.js";
 import { traced } from "./trace.js";
@@ -111,13 +111,15 @@ export class Markdown {
   signsOf(list) {
     const out = new Map();
     if (!Object.keys(this.numbers).length) return out;
-    const { text, parts } = lineOf(list);
+    const { text, parts } = lineOf(list, this.links.resolve);
+    let [i, places] = [0, null];
     for (const n of numbersOf(text)) {
       if (!Object.hasOwn(this.numbers, n.said)) continue;
       const end = n.at + n.said.length;
-      const { x, at } = parts.findLast((p) => p.at < end);
-      if (!out.has(x)) out.set(x, []);
-      out.get(x).push([origin(x.text, Math.max(0, n.at - at)), origin(x.text, end - at), this.numbers[n.said]]);
+      while (parts[i + 1]?.at < end) i++;
+      const { x, at } = parts[i];
+      if (!out.has(x)) out.set(x, ((places = placesIn(x.text)), []));
+      out.get(x).push([places[Math.max(0, n.at - at)], places[end - at], this.numbers[n.said]]);
     }
     return out;
   }
