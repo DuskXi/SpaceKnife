@@ -1,0 +1,16 @@
+# 风险提示：关于某些插件，用户该知道什么（docs/plugins.md 第 8.6 节）。只是信息和建议，程序不会因此
+# 停用任何东西，用不用由用户决定。改了这个文件、推到 main 以后，发布插件的工作流会把它签名发出去。
+#
+# - 建议变得更急时，连原因一起改，或者另写一条：用户收起的是「这个编号加上这个原因」，只改建议不会再提一次。
+# - 每条有一个编号（entry），从 1 起，用过的不再用。写错了加 withdrawn = true，不要删掉那一条：少一条就发不出去。
+# - 写事实和建议，不写命令，也不写担保。中文和英文都要有。
+#
+# [[advisories]]
+# entry = 1
+# date = "2026-12-28"
+# kind = "official"                 # official、listed（按 id）；repository（按仓库地址）；fingerprint（按指纹）
+# id = "spaceknife.example"
+# below = "1.0.2"                   # 比它早的都算；或 versions = ["1.0.0", "1.0.1"]；都不写是所有版本
+# why = "broken"                    # harmful（有害）或别的
+# reason = { zh = "……", en = "…" }
+# advice = { zh = "更新到 1.0.2", en = "Update to 1.0.2" }
