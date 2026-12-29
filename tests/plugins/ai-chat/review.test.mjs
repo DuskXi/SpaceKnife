@@ -1294,6 +1294,12 @@ const CASES = {
     assert.equal(c.panels?.[0].mark, "waterfall", c.message);
   },
 
+  async "AI-90 正文里「900 GBs」「900-GB」「900多个G」也要核对"() {
+    const { sourcesOf, doubtful } = await core("numbers.js");
+    const from = sourcesOf([{ role: "tool", ok: true, text: '{"size_on_disk":12}' }]);
+    for (const text of ["It frees 900 GBs.", "There is a 900-GB cache.", "能腾出900多个G。", "It frees 900 Gbytes."]) assert.ok(Object.keys(doubtful(text, from)).length, `「${text}」没有记号`);
+  },
+
   // ------------------------------------------------------------------ 查过没有问题的
   async "好的：算式只认写死的几个函数，没有 eval，也不顺着原型往上找"() {
     globalThis.sk = { tools: { call: async (name, a) => disk[name].run(a) } };
