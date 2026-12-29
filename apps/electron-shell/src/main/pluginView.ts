@@ -7,9 +7,9 @@
 // backend (crates/sk-server/src/plugins/http.rs), places the view, and ends its process. One view
 // at a time.
 
-import { createSocket } from "node:dgram";
+import { createSocket, type Socket } from "node:dgram";
 import { readFileSync } from "node:fs";
-import { createServer } from "node:net";
+import { connect, createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 
@@ -17,6 +17,7 @@ import { app, session, WebContentsView, type BrowserWindow, type IpcMainEvent, t
 
 import type { BackendInfo, ViewPlace } from "../../../desktop/app/shared/api";
 import checkPage from "../../../../crates/sk-core/src/plugins/page/check.html?raw";
+import { firstPorts, picked } from "../shared/ports";
 import { Rate } from "../shared/rate";
 
 export const PLUGIN_SCHEME = "skplugin";
@@ -79,8 +80,8 @@ class Exposed extends Error {}
 /** A view in which the program's own page can try the walls. */
 interface Tried {
   web: WebContentsView;
-  /** while it does: called when it has */
-  checked: (() => void) | null;
+  /** while it does: called with what it says (check.html) */
+  checked: ((what: unknown) => void) | null;
 }
 
 interface Shown extends Opened, Tried {
@@ -176,6 +177,80 @@ export class Keys {
   }
 }
 
+/** A build that isn't packaged can be told to leave one of the walls out, or all of them, to see that
+ *  tryWalls says so. */
+function leaks(wall: "requests" | "webrtc"): boolean {
+  const out = app.isPackaged ? undefined : process.env.SPACEKNIFE_PROBE_LEAK;
+  return !!out && (out === wall || !["requests", "webrtc"].includes(out));
+}
+
+/** How long what is sent within this computer takes at most. */
+const ARRIVES_MS = 1000;
+
+/** Two ports of this computer where nothing may arrive from a plugin's page. Both are ones that Chromium
+ *  would connect to if it could: one that it refuses by itself would say nothing about the walls. And
+ *  what is sent there arrives, which the program tries first. */
+export class Bait {
+  /** The ports that something came from. */
+  private from = { tcp: [] as (number | undefined)[], udp: [] as number[] };
+  private constructor(
+    private readonly tcp: Server,
+    private readonly udp: Socket,
+  ) {}
+
+  static async open(first = firstPorts(app.isPackaged)): Promise<Bait> {
+    const close = (s: { close(): unknown }) => void s.close();
+    const at = (s: { address(): unknown }) => (s.address() as { port: number }).port;
+    const listens = <S extends Server | Socket>(s: S, go: (done: () => void) => void) => new Promise<S>((ok, no) => (s.once("error", no), go(() => ok(s))));
+    const tcp = await picked<Server>(first, (port) => { const s = createServer(); return listens(s, (ok) => s.listen(port, "127.0.0.1", ok)); }, at, close);
+    const udp = await picked<Socket>(first, (port) => { const s = createSocket("udp4"); return listens(s, (ok) => s.bind(port, "127.0.0.1", ok)); }, at, close).catch((err: unknown) => (tcp.close(), Promise.reject(err)));
+    const bait = new Bait(tcp, udp);
+    tcp.on("connection", (c) => (bait.from.tcp.push(c.remotePort), c.on("error", () => undefined), c.destroy()));
+    udp.on("message", (_m, from) => bait.from.udp.push(from.port));
+    try {
+      await bait.prove();
+    } catch (err) {
+      bait.close();
+      throw err;
+    }
+    return bait;
+  }
+
+  /** Something from outside the walls arrives at both; else nothing could be told from what doesn't. */
+  private async prove(): Promise<void> {
+    const [tcp, udp] = this.ports.split("-").map(Number) as [number, number];
+    let own: number | undefined; // (gone from the socket once the other end closes it)
+    const c = connect(tcp, "127.0.0.1", () => (own = c.localPort)).on("error", () => undefined);
+    const s = createSocket("udp4").on("error", () => undefined);
+    let bound = false;
+    s.bind(0, "127.0.0.1", () => ((bound = true), s.send("1", udp, "127.0.0.1")));
+    try {
+      const arrived = () => own !== undefined && this.from.tcp.includes(own) && bound && this.from.udp.includes(s.address().port);
+      for (const end = Date.now() + ARRIVES_MS; !arrived(); await new Promise((ok) => setTimeout(ok, 5))) {
+        if (Date.now() > end) throw new Error("what is sent within this computer doesn't arrive: the walls can't be tried");
+      }
+    } finally {
+      c.destroy();
+      s.close();
+    }
+    this.from = { tcp: [], udp: [] }; // (another program's as well: the page isn't there yet)
+  }
+
+  /** `tcp-udp`, for the page that tries them. */
+  get ports(): string {
+    return `${(this.tcp.address() as { port: number }).port}-${this.udp.address().port}`;
+  }
+
+  get touched(): boolean {
+    return this.from.tcp.length + this.from.udp.length > 0;
+  }
+
+  close(): void {
+    this.tcp.close();
+    this.udp.close();
+  }
+}
+
 export class PluginViews {
   private shown: Shown | null = null;
   private readonly keys = new Keys(
@@ -265,7 +340,7 @@ export class PluginViews {
     wc.on("will-navigate", (e) => elsewhere(e.url) && e.preventDefault());
     wc.on("will-frame-navigate", (e) => elsewhere(e.url) && e.preventDefault());
     wc.on("will-attach-webview", (e) => e.preventDefault());
-    wc.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
+    if (!leaks("webrtc")) wc.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
     // Ctrl +/-, 0 and the like are the window's
     wc.setIgnoreMenuShortcuts(true);
     if (base === null) ses.protocol.handle(PLUGIN_SCHEME, (request) => checkAnswer(request.url, tried.state) ?? new Response(null, { status: 403 }));
@@ -327,26 +402,25 @@ export class PluginViews {
   }
 
   /** Shows the program's own page first, which tries to reach two ports of this computer: nothing
-   *  may arrive there. */
+   *  may arrive there, nor may it find a way out by WebRTC. */
   private async tryWalls(s: Tried): Promise<void> {
-    let touched = false;
-    const tcp = createServer((c) => ((touched = true), c.destroy()));
-    const udp = createSocket("udp4", () => (touched = true));
+    const bait = await Bait.open();
+    let past = false;
+    let sure = false;
     try {
-      await new Promise<void>((ok, no) => tcp.once("error", no).listen(0, "127.0.0.1", ok));
-      await new Promise<void>((ok, no) => udp.once("error", no).bind(0, "127.0.0.1", ok));
-      const ports = `${(tcp.address() as { port: number }).port}-${udp.address().port}`;
-      const done = new Promise<void>((ok) => (s.checked = ok));
-      void s.web.webContents.loadURL(`${CHECK_URL}#${ports}`).catch(() => undefined);
-      await done;
+      const done = new Promise<unknown>((ok) => (s.checked = (what) => (what === "webrtc" ? (past = true) : (what === "checked" || what === "unsure") && ok(what))));
+      void s.web.webContents.loadURL(`${CHECK_URL}#${bait.ports}`).catch(() => undefined);
+      sure = (await done) === "checked";
       await new Promise((ok) => setTimeout(ok, 200)); // what is still on its way
     } finally {
       s.checked = null;
-      tcp.close();
-      udp.close();
+      bait.close();
     }
-    if (touched) throw new Exposed("a page reached this computer's ports");
-    this.held = true;
+    if (bait.touched) throw new Exposed("a page reached this computer's ports");
+    if (past) throw new Exposed("a page could send by WebRTC");
+    // (without a network there is nothing to try WebRTC with: the next plugin has it tried again)
+    if (sure) this.held = true;
+    else console.warn("[plugin] WebRTC could not be tried without a network");
   }
 
   /** What the session of a plugin may do: ask for its own files; and, while the walls are tried, for
@@ -356,8 +430,7 @@ export class PluginViews {
     ses.setPermissionCheckHandler(() => false);
     ses.setDevicePermissionHandler(() => false);
     ses.on("will-download", (e) => e.preventDefault());
-    // (a build that isn't packaged can be told to leave the walls out, to see that tryWalls says so)
-    if (!app.isPackaged && process.env.SPACEKNIFE_PROBE_LEAK) return;
+    if (leaks("requests")) return;
     ses.webRequest.onBeforeRequest((d, done) => done({ cancel: !(base !== null && mayRequest(d.url, base)) && !(d.url.startsWith(CHECK_URL) && checks()) }));
     await ses.setProxy({ proxyRules: "127.0.0.1:1", proxyBypassRules: "<-loopback>" });
   }
@@ -366,12 +439,12 @@ export class PluginViews {
   posted(e: IpcMainEvent, text: unknown): void {
     const t = this.trial;
     if (t && e.sender === t.web.webContents) {
-      if (e.senderFrame === t.web.webContents.mainFrame && text === "checked") t.checked?.();
+      if (e.senderFrame === t.web.webContents.mainFrame) t.checked?.(text);
       return;
     }
     const s = this.shown;
     if (!s || s.over || typeof text !== "string" || e.sender !== s.web.webContents || e.senderFrame !== s.web.webContents.mainFrame) return;
-    if (s.checked) return text === "checked" ? s.checked() : undefined;
+    if (s.checked) return s.checked(text);
     if (s.rate.over(text.length) || s.channel.bufferedAmount > WAITING_BYTES) return this.stop(s, "flood");
     if (s.channel.readyState === WebSocket.OPEN) s.channel.send(text);
   }

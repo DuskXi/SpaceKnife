@@ -118,6 +118,10 @@ pub struct Tuning {
     pub settings_file: Option<PathBuf>,
     /// the log bus the `log` topic reads (None: [`LogBus::global`])
     pub log_bus: Option<Arc<LogBus>>,
+    /// Test seam: the ports that are taken first, as if the system had picked them
+    /// ([`crate::ports::picked`]).
+    #[doc(hidden)]
+    pub first_ports: Vec<u16>,
     /// Test seam: every scan's [`sk_core::scan::ScanOptions::fault`] (a panic in a step of the
     /// scan, to see the server go on).
     #[doc(hidden)]
@@ -155,6 +159,7 @@ impl Default for Tuning {
             update_checks: true,
             io_sampling: true,
             routes: None,
+            first_ports: crate::ports::first(),
             settings_file: None,
             log_bus: None,
             scan_fault: None,
@@ -416,7 +421,17 @@ pub async fn start_with(opts: ServeOptions, tuning: Tuning) -> anyhow::Result<Se
         Some((cert, key)) => Some(crate::http::tls_acceptor(cert, key)?),
         None => None,
     };
-    let listener = tokio::net::TcpListener::bind(SocketAddr::new(opts.host, opts.port)).await?;
+    let at = |port| std::net::TcpListener::bind(SocketAddr::new(opts.host, port));
+    let listener = match opts.port {
+        0 => {
+            let port = |l: &std::net::TcpListener| Ok(l.local_addr()?.port());
+            crate::ports::picked(&tuning.first_ports, at, port)?
+        }
+        // (the user's own choice, whatever browsers say to it)
+        port => at(port)?,
+    };
+    listener.set_nonblocking(true)?;
+    let listener = tokio::net::TcpListener::from_std(listener)?;
     let port = listener.local_addr()?.port();
 
     let origins = allowed_origins(opts.host, &opts.allow_origins);

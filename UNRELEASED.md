@@ -56,6 +56,7 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
 - **Delete works after a click in a list.** Click one of the largest files, a place under **By purpose** or a change in a comparison, press Delete, and it goes into the delete basket. Nothing happened before, because the row kept the key to itself.
 - **"1 item", not "1 items"**, everywhere in the English interface and the command line ([#1](https://github.com/DuskXi/SpaceKnife/issues/1)).
 - **The window can be closed while a dialog is open.** The dimmed background of dialogs and of the command palette lay over the minimize, maximize and close buttons too: the first click only closed the dialog, and with some of them nothing happened at all. The three buttons now always work.
+- **The window no longer opens to "Lost connection to the backend" on some Windows computers.** The interface talks to the rest of SpaceKnife over a port of this computer that Windows picks. If Windows was set to pick from low numbers too (some network tools do that), it could be one of the few that browser engines refuse to connect to, such as 6666 or 10080, and SpaceKnife couldn't be used until it was started again. It now takes another one. With Windows' own settings this never happened. If you choose the port yourself in headless mode, it stays yours, and SpaceKnife tells you when browsers won't open it.
 
 ---
 
@@ -115,3 +116,4 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
 - **在列表里点一行，再按 Delete 就管用了。** 最大的文件、「按用途」里的一处、对比里的一条变化，点中再按 Delete，就放进删除篮。以前没有反应，因为这个键被那一行自己留下了。
 - **英文界面和命令行里不再出现「1 items」**，数目是 1 时用单数（[#1](https://github.com/DuskXi/SpaceKnife/issues/1)）。
 - **对话框开着时也能关窗口。** 对话框和命令面板变暗的背景把右上角的最小化、最大化、关闭也盖住了：点第一下只关掉对话框，有的怎么点都没反应。现在这三个按钮一直管用。
+- **个别 Windows 电脑上，窗口打开后不再一直是「后端连接中断」。** 界面通过本机的一个端口和 SpaceKnife 的其他部分通信，端口由 Windows 挑。如果 Windows 被设成从很小的号码挑起（有的网络工具会这样改），就可能挑到 6666、10080 这类浏览器内核不肯连的端口，这一次就用不了，要重新启动才行。现在会换一个。Windows 自己的默认设置下碰不到这个问题。无头模式里你自己指定的端口不会被换掉，浏览器连不上时会提示你。

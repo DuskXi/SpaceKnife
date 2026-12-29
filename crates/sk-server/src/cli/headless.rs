@@ -552,6 +552,11 @@ pub fn ht(lang: Lang, key: &str, fields: &[(&str, String)]) -> String {
         } else {
             "Only this computer can connect. To use it from another device, use --listen (or forward port {port} through an SSH tunnel)."
         }.into(),
+        "portRefused" => if zh {
+            "浏览器多半连不上端口 {port}：它们不肯连这个端口，不管上面是什么。请换一个，例如 8080。"
+        } else {
+            "Browsers probably can't open port {port}: they refuse to connect to it, whatever is there. Choose another one, such as 8080."
+        }.into(),
         "plainNote" => if zh { "明文 HTTP：令牌和文件名在网络上可见。" } else { "Plain HTTP: the token and the file names can be read on the network." }.into(),
         "stopHint" => if zh { "按 Ctrl+C 停止。" } else { "Press Ctrl+C to stop." }.into(),
         "connected" => if zh { "{remote} 已连接" } else { "{remote} connected" }.into(),
@@ -964,6 +969,10 @@ fn run(options: Options, lang: Lang, portable: bool) -> i32 {
         print_line(&ht(lang, "openIn", &[]));
         for url in browser_urls(&listen, handle.port, &token, tls.is_some(), &interfaces) {
             print_line(&format!("  {}", paint(out_tty, "36", &url)));
+        }
+        if crate::ports::refused(handle.port) {
+            let port = [("port", handle.port.to_string())];
+            print_line(&paint(out_tty, "33", &ht(lang, "portRefused", &port)));
         }
         if reach == Exposure::Loopback {
             print_line(&paint(
@@ -1432,6 +1441,7 @@ mod tests {
             "ready",
             "openIn",
             "onlyHere",
+            "portRefused",
             "plainNote",
             "stopHint",
             "connected",

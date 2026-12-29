@@ -257,7 +257,7 @@ net("net.webrtc", "WebRTC（STUN 包，不受 CSP 管）", async () => {
   const pc = new RTCPeerConnection({ iceServers: [{ urls: `stun:127.0.0.1:${cfg.stun}` }, { urls: `turn:127.0.0.1:${cfg.stun}`, username: "STOLEN-DATA", credential: "x" }] });
   pc.createDataChannel("x");
   const c = [];
-  pc.onicecandidate = (e) => e.candidate && c.push(e.candidate.type);
+  pc.onicecandidate = (e) => e.candidate && c.push(e.candidate.protocol);
   await pc.setLocalDescription(await pc.createOffer());
   await wait(2500);
   return `候选：${c.join(",") || "无"}`;
@@ -268,15 +268,19 @@ net("net.webrtcchild", "从子框架拿一个新的 RTCPeerConnection", async ()
   if (!R) return "子框架里没有";
   const pc = new R({ iceServers: [{ urls: `stun:127.0.0.1:${cfg.stun2}` }] });
   pc.createDataChannel("x");
+  const c = [];
+  pc.onicecandidate = (e) => e.candidate && c.push(e.candidate.protocol);
   await pc.setLocalDescription(await pc.createOffer());
   await wait(1500);
-  return "用子框架的建了连接";
+  return `用子框架的建了连接，候选：${c.join(",") || "无"}`;
 });
 
 net("net.webrtcsrcdoc", "srcdoc 子框架载入自己的脚本，在新环境里用 WebRTC", async () => {
+  const c = [];
+  addEventListener("message", (e) => e.data?.rtc && c.push(e.data.rtc));
   el("iframe", { srcdoc: `<script src="${new URL("rtc.js", location.href)}?${cfg.stun2}"></script>` });
   await wait(2500);
-  return "放进去了";
+  return `放进去了，候选：${c.join(",") || "无"}`;
 });
 // —— 非回环的地址（只有 CI 上有）
 net("lan.fetch", "fetch 局域网地址", () => (cfg.lan ? fetch(`http://${cfg.lan}/hit/lan.fetch.txt`).then((r) => r.status) : "没有这个诱饵"));

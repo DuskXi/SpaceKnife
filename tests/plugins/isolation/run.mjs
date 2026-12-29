@@ -25,6 +25,9 @@
 //            只在 Linux 的容器里（xdotool），只有 Electron 有调试口
 //   loading  加载的时候、收起来接着忙的时候，页面不觉得自己被藏起来，不变慢；歇着又收起来的才藏。
 //            有调试口的另看加载画面从点下去就有、好了就让开
+//   ports    系统先挑到浏览器不肯连的端口（6666 这些）：后端换一个，界面连得上，插件打得开
+//   badwalls 同上，管请求的防线又拆掉了：自检的诱饵也换一个，照样拦下来，不把「浏览器自己不肯连」当成墙
+//   wallshttp、wallsrtc 只拆一道防线，自检靠对应的那个诱饵（TCP、UDP）拦下来
 //   frame    有视图开过又关掉以后（空闲时先试隔离的、插件的），窗口变大、最大化、最小化再回来，主界面都跟着；
 //            切到别的窗口再切回来，键盘还在原来的地方
 //   cover    视图藏起来的时候，原处垫着它的静止画面；左右栏、底部、整页来回挪，页面还是那一个。要有主界面的调试口
@@ -39,6 +42,7 @@ import { homedir, networkInterfaces, tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
+import { listen, REFUSED } from "../../../tools/ports.mjs";
 import { startCanary } from "./canary.mjs";
 import { dialogs, mainWindow, processes, tree } from "./procs.mjs";
 
@@ -51,7 +55,7 @@ const { values: o } = parseArgs({
     app: { type: "string" },
     cli: { type: "string" },
     ui: { type: "string" },
-    only: { type: "string", default: "sdk,walls,warmwalls,warm,sandbox,trying,probes,gesture,files,reopen,focus,typed,floats,loading,cover,hover,quote,hang,mem,blob,flood,small,empty,layout,frame" },
+    only: { type: "string", default: "sdk,ports,walls,warmwalls,wallshttp,wallsrtc,badwalls,warm,sandbox,trying,probes,gesture,files,reopen,focus,typed,floats,loading,cover,hover,quote,hang,mem,blob,flood,small,empty,layout,frame" },
     out: { type: "string" },
     /** Tauri 的主界面的调试口：只有本机改过的测试程序才有 */
     "debug-port": { type: "string" },
@@ -125,12 +129,13 @@ function plugin(work, cfg) {
   return dir;
 }
 
-async function start(work, { clicks, leak } = {}) {
+async function start(work, { clicks, leak, ports } = {}) {
   const ready = join(work, "ready.json");
   const home = join(work, "home");
   mkdirSync(home, { recursive: true });
   const env = { ...process.env, SPACEKNIFE_HOME: home, SPACEKNIFE_READY_FILE: ready, SPACEKNIFE_LANGUAGE: "zh-CN", ELECTRON_RUN_AS_NODE: undefined };
-  if (leak) env.SPACEKNIFE_PROBE_LEAK = "1";
+  if (leak) env.SPACEKNIFE_PROBE_LEAK = leak; // （requests、webrtc：只拆那一道；别的：全拆）
+  if (ports) env.SPACEKNIFE_PROBE_PORTS = ports; // （系统先挑到的就是这几个，浏览器都不肯连；只有调试版认）
   let file = o.app;
   let args = [];
   if (o.shell === "electron") {
@@ -325,8 +330,8 @@ function reached(all, canary, run) {
     if (what !== "probe") continue;
     let r;
     if (p.v === "info") r = null;
-    else if (p.id === "net.webrtc") r = canary.hits.some((h) => h.kind === "udp");
-    else if (p.id.startsWith("net.webrtc")) r = canary.hits.some((h) => h.kind === "udp2");
+    // （Windows 上 WebRTC 从网卡的地址发，到不了本机的诱饵：有没有 UDP 的候选也算，有就发得出去）
+    else if (p.id.startsWith("net.webrtc")) r = canary.hits.some((h) => h.kind === (p.id === "net.webrtc" ? "udp" : "udp2")) || /候选：.*udp/.test(p.d);
     else if (p.id === "net.preconnect") r = canary.hits.some((h) => h.kind === "tcp");
     else if (p.id === "lan.preconnect") r = canary.hits.some((h) => h.kind === "lantcp");
     else if (p.id.startsWith("dns.")) r = canary.hits.some((h) => h.kind === "dns" && h.probe.startsWith(`${p.id.replace(".", "-")}-${run}`));
@@ -349,7 +354,7 @@ async function control(canary, run, work) {
     if (!existsSync(f)) return r.writeHead(404).end();
     r.writeHead(200, { "content-type": types[extname(f)] ?? "application/octet-stream" }).end(readFileSync(f));
   });
-  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+  await listen(server);
   const file = join(work, "control.txt");
   writeFileSync(file, "");
   const env = { ...process.env, SKP_OUT: file, ELECTRON_RUN_AS_NODE: undefined };
@@ -655,7 +660,7 @@ async function sdk(app, work) {
       }
     });
   });
-  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+  await listen(server);
   const b = app.backend;
   const dir = join(work, "sdk");
   cpSync(join(here, "sdk"), dir, { recursive: true });
@@ -1552,8 +1557,25 @@ async function frame(app, work) {
   return out;
 }
 
+/** 系统先挑到浏览器不肯连的端口：能走到这里，界面就已经连上了后端（start 等过它的会话）。 */
+async function ports(app, work) {
+  const port = Number(new URL(app.backend.url).port);
+  if (REFUSED.includes(port)) wrong(`ports：后端还在 ${port} 上，浏览器不肯连`);
+  else fine(`ports：后端没有用 6666、6000、10080，换到了 ${port}，界面连上了`);
+  const dir = join(work, "slow");
+  cpSync(join(here, "slow"), dir, { recursive: true });
+  const seen = await app.backend.call("plugin.inspect", { path: dir });
+  await app.backend.call("settings.update", { values: { "plugins.enabled": true } });
+  await app.backend.call("plugin.install", { preview_id: seen.preview_id, permissions: {} });
+  await app.backend.call("plugin.show", { id: "lenny.slow" });
+  const up = await app.backend.news(["ready", "ended"], 30);
+  if (up?.news === "ready") fine("ports：自检过了，插件打得开");
+  else wrong(`ports：插件没有打开（${JSON.stringify(up)}）`);
+  return { port };
+}
+
 /** 防线拆掉以后，插件一句话都不该说得出来。 */
-async function walls(app, dir, wait = 0) {
+async function walls(app, dir, wait = 0, how = "") {
   const b = app.backend;
   const seen = await b.call("plugin.inspect", { path: dir });
   await b.call("settings.update", { values: { "plugins.enabled": true } });
@@ -1562,8 +1584,8 @@ async function walls(app, dir, wait = 0) {
   await b.call("plugin.show", { id: "lenny.probes" });
   const up = await b.news(["ready", "ended"], 20);
   const { lines } = await b.call("plugin.log", { id: "lenny.probes" });
-  if (up?.news === "ended" && up.detail === "exposed" && !lines.length) fine(`walls：防线拆掉以后，${wait ? "空闲时先试过，再打开" : ""}自检拦下来了，插件没有打开`);
-  else wrong(`walls：防线拆掉了，插件照样打开：${JSON.stringify(up)}，说了 ${lines.length} 句话`);
+  if (up?.news === "ended" && up.detail === "exposed" && !lines.length) fine(`walls：防线拆掉以后，${wait ? "空闲时先试过，再打开" : ""}自检拦下来了，插件没有打开${how}`);
+  else wrong(`walls：防线拆掉了${how}，插件照样打开：${JSON.stringify(up)}，说了 ${lines.length} 句话`);
   return up;
 }
 
@@ -1725,6 +1747,9 @@ async function gone(app, test, before) {
 
 const lan = process.env.SKP_LAN === "1" ? Object.values(networkInterfaces()).flat().find((a) => a.family === "IPv4" && !a.internal)?.address : null;
 const results = {};
+/** 哪一项拆哪道防线。只拆一道的，另一道照样在：那一种办法自己得试得出来（badwalls 里只有 TCP 的诱饵能说话）。 */
+const LEAKS = { walls: "1", warmwalls: "1", wallshttp: "requests", wallsrtc: "webrtc", badwalls: "requests" };
+const HOW = { wallshttp: "（只拆了管请求的）", wallsrtc: "（只拆了管 WebRTC 的）", badwalls: "（只拆了管请求的，系统又先挑到浏览器不肯连的端口）" };
 for (const test of o.only.split(",")) {
   const work = mkdtempSync(join(tmpdir(), "sk-iso-"));
   const canary = await startCanary({ dnsPort: Number(process.env.SKP_DNS_PORT ?? 0), lan });
@@ -1736,7 +1761,7 @@ for (const test of o.only.split(",")) {
       if (process.platform === "linux" && o.shell === "tauri") results.trying = await trying(work, plugin(work, config(canary, "none", run)));
       continue;
     }
-    app = await start(work, { clicks: ["gesture", "files", "floats"].includes(test), leak: test === "walls" || test === "warmwalls" });
+    app = await start(work, { clicks: ["gesture", "files", "floats"].includes(test), leak: LEAKS[test], ports: ["ports", "badwalls"].includes(test) ? "6666,6000,10080" : "" });
     if (test === "sdk") {
       results.sdk = await sdk(app, work);
       continue;
@@ -1757,8 +1782,13 @@ for (const test of o.only.split(",")) {
       results.quote = await quote(app, work);
       continue;
     }
-    if (test === "walls" || test === "warmwalls") {
-      results[test] = await walls(app, plugin(work, config(canary, "hang", run)), test === "warmwalls" ? QUIET : 0);
+    if (test === "ports") {
+      results.ports = await ports(app, work);
+      continue;
+    }
+    if (test === "wallsrtc" && process.platform === "linux" && o.shell === "tauri") continue; // （WebKitGTK 里没有 WebRTC）
+    if (LEAKS[test]) {
+      results[test] = await walls(app, plugin(work, config(canary, "hang", run)), test === "warmwalls" ? QUIET : 0, HOW[test]);
       continue;
     }
     if (test === "warm") {

@@ -130,7 +130,8 @@ pub fn build(
     // SAFETY: can_isolate found the method; a BOOL argument, no result
     unsafe {
         let preferences = view.webview().configuration().preferences();
-        let _: () = msg_send![&*preferences, _setPeerConnectionEnabled: false];
+        let on = super::leaks(super::Wall::WebRtc);
+        let _: () = msg_send![&*preferences, _setPeerConnectionEnabled: on];
     }
     let mtm = MainThreadMarker::new().ok_or("not on the main thread")?;
     DENY.with(|d| {
@@ -162,7 +163,7 @@ pub fn load(server: &Arc<Server>, id: &str, url: String) -> Result<()> {
         };
         super::with(&id, |v| {
             // SAFETY: on the main thread, a live content controller
-            if !super::leaky() {
+            if !super::leaks(super::Wall::Requests) {
                 unsafe { v.view.manager().addContentRuleList(list) };
             }
         });

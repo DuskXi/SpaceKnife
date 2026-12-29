@@ -38,15 +38,25 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 use wry::{WebViewBuilderExtWindows as _, WebViewExtWindows as _};
 
-use super::{Place, Shown};
+use super::{Place, Shown, Wall};
 
-/// wry's own (giving any replaces them), then: every name but the page's own is not found, a proxy
-/// where nobody listens, for this computer's addresses too, and no WebRTC past the proxy.
-const ARGUMENTS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
-    --host-resolver-rules=\"MAP * ~NOTFOUND , EXCLUDE *.localhost\" \
-    --proxy-server=127.0.0.1:1 --proxy-bypass-list=<-loopback> \
-    --force-webrtc-ip-handling-policy=disable_non_proxied_udp \
+/// wry's own arguments: giving any replaces them.
+const WRY: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
+/// Every name but the page's own is not found, and a proxy where nobody listens, for this computer's
+/// addresses too.
+const REQUESTS: &str = "--host-resolver-rules=\"MAP * ~NOTFOUND , EXCLUDE *.localhost\" \
+    --proxy-server=127.0.0.1:1 --proxy-bypass-list=<-loopback>";
+/// No WebRTC past the proxy.
+const WEBRTC: &str = "--force-webrtc-ip-handling-policy=disable_non_proxied_udp \
     --webrtc-ip-handling-policy=disable_non_proxied_udp";
+
+/// What the web view is started with.
+fn arguments() -> String {
+    let walls = [(Wall::Requests, REQUESTS), (Wall::WebRtc, WEBRTC)];
+    let up = walls.into_iter().filter(|(w, _)| !super::leaks(*w));
+    let all: Vec<&str> = [WRY].into_iter().chain(up.map(|(_, a)| a)).collect();
+    all.join(" ")
+}
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -76,11 +86,7 @@ pub fn build(
     id: &str,
 ) -> Result<wry::WebView> {
     let view = builder
-        .with_additional_browser_args(if super::leaky() {
-            ARGUMENTS.split(" --").next().unwrap_or("")
-        } else {
-            ARGUMENTS
-        })
+        .with_additional_browser_args(arguments())
         .with_browser_accelerator_keys(false)
         .with_default_context_menus(false)
         .with_browser_extensions_enabled(false)
