@@ -126,9 +126,15 @@ async fn a_view_and_what_its_page_says() {
     );
 
     // what the program sends it, and the end of it
-    assert!(o.view.send(&json!({"event": "x"})));
+    // (what it looks like comes first, as soon as the page is there)
+    assert!(o.view.send(&json!({"event": "stop", "data": null})));
+    let look: Value = serde_json::from_str(&o.inbox.recv().await.unwrap()).unwrap();
+    assert!(look["look"].is_object(), "{look}");
     let got: Value = serde_json::from_str(&o.inbox.recv().await.unwrap()).unwrap();
-    assert_eq!((&got["event"], got["n"].is_string()), (&json!("x"), true));
+    assert_eq!(
+        (&got["event"], got["n"].is_string()),
+        (&json!("stop"), true)
+    );
     s.plugin_host.end(s, &id, End::Closed);
     assert_eq!(news(&c, "ended").await["detail"], "closed");
     assert_eq!(o.inbox.recv().await, None);
@@ -360,9 +366,17 @@ async fn the_electron_shells_way() {
         .plugin_host
         .get(view)
         .unwrap()
-        .send(&json!({"event": "x"}));
-    let got = ws.next().await.unwrap().unwrap();
-    assert!(got.to_text().unwrap().starts_with(r#"{"event":"x","n":""#));
+        .send(&json!({"event": "stop", "data": null}));
+    let mut got = Vec::new();
+    for _ in 0..2 {
+        let m = ws.next().await.unwrap().unwrap();
+        got.push(serde_json::from_str::<Value>(m.to_text().unwrap()).unwrap());
+    }
+    assert!(got[0]["look"].is_object(), "{got:?}");
+    assert_eq!(
+        (&got[1]["event"], got[1]["n"].is_string()),
+        (&json!("stop"), true)
+    );
     assert_eq!(
         ask(
             port,
