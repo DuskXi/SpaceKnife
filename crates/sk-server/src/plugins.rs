@@ -29,6 +29,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use futures_util::FutureExt as _;
 use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -40,7 +41,7 @@ use sk_core::plugins::{Error, State};
 use sk_core::tr;
 use sk_protocol::methods::PluginView;
 use sk_protocol::plugins::{PluginBusy, PluginViewEvent, PluginViewNews};
-use tokio::sync::{Semaphore, mpsc, oneshot};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 use tokio::task::AbortHandle;
 
 use crate::app::Server;
@@ -147,7 +148,10 @@ pub struct View {
     /// calls under way, by the page's number
     calls: Mutex<HashMap<u64, Under>>,
     requests: Arc<Semaphore>,
+    /// held while the disk is read or written: only a thread that may wait for that waits for this
     store: Mutex<Option<Storage>>,
+    /// one call of the store after the other, as they came ([`View::line_up`])
+    line: Arc<Semaphore>,
     /// what was written since when
     written: Mutex<(Instant, usize)>,
     /// the mark of its data folder when it was opened (`Storage`)
@@ -211,6 +215,9 @@ impl Drop for Unhanded {
         }
     }
 }
+
+/// A place in the line for the store.
+type Place = std::pin::Pin<Box<dyn Future<Output = Option<OwnedSemaphorePermit>> + Send>>;
 
 /// A call under way.
 struct Under {
@@ -311,22 +318,51 @@ impl View {
         self.taken.notify_waiters();
     }
 
-    /// What the plugin keeps, read when it is first asked for; nothing once the view has ended:
-    /// its folder is gone then, or another plugin's.
-    fn store(
-        &self,
-        server: &Server,
-    ) -> Result<parking_lot::MappedMutexGuard<'_, Storage>, api::CallError> {
-        let store = self.store.lock();
-        // (under the lock that `close_store` takes: what is written now is written before it)
-        if self.ended.load(Ordering::Acquire) {
-            return api::error("CANCELLED", "the page is closed");
+    /// Does something with what the plugin keeps, which is read when it is first asked for; nothing
+    /// once the view has ended: its folder is gone then, or another plugin's. Never on a thread that
+    /// carries the messages: the disk may take its time, and all of the program would wait with it
+    /// (review 43-01). `place`: from [`View::line_up`]; it is given up when the work is done, not when
+    /// the call is, or a write that was cancelled could come after a later one.
+    async fn with_store<T: Send + 'static>(
+        self: &Arc<Self>,
+        server: &Arc<Server>,
+        place: Option<Place>,
+        f: impl FnOnce(&mut Storage) -> T + Send + 'static,
+    ) -> Result<T, api::CallError> {
+        let place = match place {
+            Some(p) => p.await,
+            None => None,
+        };
+        let (server, view) = (server.clone(), self.clone());
+        let done = crate::compute::blocking(move || {
+            let _place = place;
+            let mut store = view.store.lock();
+            // (under the lock: `PluginHost::settle` waits for what is written now)
+            if view.has_ended() {
+                return None;
+            }
+            if let Some(slow) = &server.config.store_fault {
+                slow("store");
+            }
+            let store = store.get_or_insert_with(|| {
+                Storage::open(server.plugins.dirs.storage(&view.plugin), view.data.clone())
+            });
+            Some(f(store))
+        });
+        match done.await? {
+            Some(v) => Ok(v),
+            None => api::error("CANCELLED", "the page is closed"),
         }
-        Ok(parking_lot::MutexGuard::map(store, |s| {
-            s.get_or_insert_with(|| {
-                Storage::open(server.plugins.dirs.storage(&self.plugin), self.data.clone())
-            })
-        }))
+    }
+
+    /// The next place in the line for the store, taken now.
+    fn line_up(&self) -> Place {
+        let mut place = Box::pin(self.line.clone().acquire_owned());
+        // (it stands in the line from the first time it is asked)
+        match place.as_mut().now_or_never() {
+            Some(first) => Box::pin(std::future::ready(first.ok())),
+            None => Box::pin(async move { place.await.ok() }),
+        }
     }
 
     /// One more value to write: so much in a minute.
@@ -530,6 +566,8 @@ pub struct PluginHost {
     opening: Mutex<()>,
     /// plugins whose files are being changed: none of them opens
     held: Mutex<Vec<String>>,
+    /// views that have ended while they were writing what their plugin keeps
+    writing: Mutex<Vec<Arc<View>>>,
     /// the user typed the passphrase for the keys, or said that they won't
     pub passphrase: tokio::sync::Notify,
     /// what the user said about the plugins' scans
@@ -694,6 +732,7 @@ impl PluginHost {
         for old in self.all() {
             self.end(server, &old.id, End::Closed);
         }
+        self.settle(plugin);
         let data = match sk_core::plugins::storage::mark(&plugins.dirs.storage(plugin)) {
             Ok(mark) => mark,
             Err(e) => {
@@ -725,6 +764,7 @@ impl PluginHost {
             calls: Mutex::default(),
             requests: Arc::new(Semaphore::new(api::REQUESTS)),
             store: Mutex::default(),
+            line: Arc::new(Semaphore::new(1)),
             written: Mutex::new((Instant::now(), 0)),
             data,
             handed: Mutex::default(),
@@ -749,14 +789,30 @@ impl PluginHost {
         Ok(Opened { view, inbox })
     }
 
+    /// Waits until nothing is written any more for a plugin's views that have ended. Under `opening`.
+    fn settle(&self, plugin: &str) {
+        let mine: Vec<_> = {
+            let mut all = self.writing.lock();
+            let (mine, others) = std::mem::take(&mut *all)
+                .into_iter()
+                .partition(|v| v.plugin == plugin);
+            *all = others;
+            mine
+        };
+        for v in mine {
+            drop(v.store.lock().take());
+        }
+    }
+
     /// Before a plugin's files and data are changed: its view goes, with what it was just writing
-    /// written, and it doesn't open again until the answer is dropped.
+    /// written, and it doesn't open again until the answer is dropped. On a thread that may wait.
     pub fn hold(&self, server: &Arc<Server>, plugin: &str) -> Held {
         let _one = self.opening.lock();
         self.held.lock().push(plugin.to_owned());
         for v in self.all().iter().filter(|v| v.plugin == plugin) {
             self.end(server, &v.id, End::Closed);
         }
+        self.settle(plugin);
         Held(server.clone(), plugin.to_owned())
     }
 
@@ -809,7 +865,14 @@ impl PluginHost {
         v.ended.store(true, Ordering::Release);
         *v.out.lock() = None;
         v.taken.notify_waiters();
-        drop(v.store.lock().take()); // what it is writing now is written first
+        // what it is writing now is written still, and nothing after that
+        let over = |v: &Arc<View>| v.store.try_lock().map(|mut s| drop(s.take())).is_some();
+        let mut writing = self.writing.lock();
+        writing.retain(|v| !over(v));
+        if !over(&v) {
+            writing.push(v.clone());
+        }
+        drop(writing);
         for (_, c) in v.calls.lock().drain() {
             c.stop.abort();
         }
@@ -1169,6 +1232,7 @@ impl PluginHost {
             return;
         };
         let need = api::needs(&call, &args);
+        let place = call.starts_with("store.").then(|| v.line_up());
         let to = args["endpoint"].as_str().filter(|_| call == "net.fetch");
         let to = to.map(|to| {
             let p = server.plugins.get(&v.plugin);
@@ -1181,7 +1245,7 @@ impl PluginHost {
             // (a tool's own work says for itself whether it stops half way: `Toolbox::run`)
             let caller = view.toolbox.caller();
             tokio::time::sleep(turn).await;
-            let work = api::call(&s, &view, id, &call, args);
+            let work = api::call(&s, &view, id, &call, args, place);
             let done = crate::compute::on_behalf(caller, true, work).await;
             let scan = done.as_ref().ok().filter(|_| opens);
             let scan = scan.and_then(|v| Some(v["scan_id"].as_str()?.to_owned()));

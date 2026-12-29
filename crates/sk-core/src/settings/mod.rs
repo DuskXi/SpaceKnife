@@ -295,8 +295,15 @@ pub type Listener = Arc<dyn Fn(&SettingsStore) + Send + Sync>;
 /// The settings document: thread-safe reads, validated patches, atomic saves, change listeners.
 pub struct SettingsStore {
     file: PathBuf,
+    /// held by who changes the settings, or reads the file again, until that is done
+    changing: Mutex<()>,
+    /// never held while the disk is read or written: nearly every request asks for a setting, and
+    /// all of them would wait for a slow disk
     inner: Mutex<Inner>,
     listeners: Mutex<Vec<(String, Listener)>>,
+    /// called while the file is being written
+    #[cfg(test)]
+    on_save: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
 fn mtime(path: &Path) -> Option<SystemTime> {
@@ -309,6 +316,7 @@ impl SettingsStore {
         let file = file.unwrap_or_else(|| paths::config_dir().join("settings.json"));
         let store = SettingsStore {
             file,
+            changing: Mutex::new(()),
             inner: Mutex::new(Inner {
                 version: 0,
                 values: defaults().clone(),
@@ -316,11 +324,10 @@ impl SettingsStore {
                 mtime: None,
             }),
             listeners: Mutex::new(Vec::new()),
+            #[cfg(test)]
+            on_save: Mutex::new(None),
         };
-        {
-            let mut g = store.inner.lock();
-            store.load(&mut g);
-        }
+        store.load();
         store
     }
 
@@ -330,19 +337,19 @@ impl SettingsStore {
 
     // ------------------------------------------------------------ persistence
 
-    fn load(&self, g: &mut Inner) -> bool {
+    /// Reads the file; true when that changed the values. Under `changing`.
+    fn load(&self) -> bool {
         let meta = match std::fs::metadata(&self.file) {
             Ok(m) => m,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                g.mtime = None;
+                self.inner.lock().mtime = None;
                 return false;
             }
             Err(e) => {
-                g.error = Some((FileProblem::Unreadable, e.to_string()));
+                self.inner.lock().error = Some((FileProblem::Unreadable, e.to_string()));
                 return false;
             }
         };
-        g.mtime = meta.modified().ok();
         let parsed = std::fs::read_to_string(&self.file)
             .map_err(|e| e.to_string())
             .and_then(|text| serde_json::from_str::<SettingsFile>(&text).map_err(|e| e.to_string()))
@@ -351,6 +358,8 @@ impl SettingsStore {
                 merged.extend(doc.values);
                 validate(&merged).map_err(|e| e.to_string())
             });
+        let mut g = self.inner.lock();
+        g.mtime = meta.modified().ok();
         match parsed {
             Ok(values) => {
                 let changed = values != g.values;
@@ -366,13 +375,14 @@ impl SettingsStore {
         }
     }
 
-    fn save(&self, g: &mut Inner) -> Result<(), SettingsError> {
+    /// Writes the values as they are now. Under `changing`.
+    fn save(&self) -> Result<(), SettingsError> {
+        let values = self.values();
         let io = |e: std::io::Error| SettingsError::Io(format!("{}: {e}", self.file.display()));
         if let Some(parent) = self.file.parent() {
             std::fs::create_dir_all(parent).map_err(io)?;
         }
-        let changed: Values = g
-            .values
+        let changed: Values = values
             .iter()
             .filter(|(k, v)| defaults().get(*k) != Some(*v))
             .map(|(k, v)| (k.clone(), v.clone()))
@@ -383,22 +393,31 @@ impl SettingsStore {
         };
         let text =
             serde_json::to_string_pretty(&doc).map_err(|e| SettingsError::Io(e.to_string()))?;
+        #[cfg(test)]
+        if let Some(f) = self.on_save.lock().as_ref() {
+            f();
+        }
         let tmp = self.file.with_extension("tmp");
         std::fs::write(&tmp, text).map_err(io)?;
         std::fs::rename(&tmp, &self.file).map_err(io)?;
-        g.mtime = mtime(&self.file);
+        let now = mtime(&self.file);
+        self.inner.lock().mtime = now;
         Ok(())
     }
 
     /// Reload after an external edit of the file (UI-W7-25). True if the values changed.
     pub fn poll(&self) -> bool {
-        let now = mtime(&self.file);
         let (changed, error) = {
-            let mut g = self.inner.lock();
-            if now == g.mtime {
+            // (being written from here: looked at the next time)
+            let Some(_one) = self.changing.try_lock() else {
+                return false;
+            };
+            let now = mtime(&self.file);
+            if now == self.inner.lock().mtime {
                 return false;
             }
-            let changed = self.load(&mut g);
+            let changed = self.load();
+            let mut g = self.inner.lock();
             if changed {
                 g.version += 1;
             }
@@ -472,6 +491,7 @@ impl SettingsStore {
                 keys = unknown.join(", ")
             )));
         }
+        let one = self.changing.lock();
         {
             let mut g = self.inner.lock();
             let locked: Vec<&str> = patch
@@ -503,14 +523,16 @@ impl SettingsStore {
             }
             g.values = values;
             g.version += 1;
-            self.save(&mut g)?;
         }
+        self.save()?;
+        drop(one);
         self.notify();
         Ok(true)
     }
 
     /// Back to the defaults: one page (`category`) or everything.
     pub fn reset(&self, category: Option<SettingCategory>) -> Result<bool, SettingsError> {
+        let one = self.changing.lock();
         {
             let mut g = self.inner.lock();
             let mut values = g.values.clone();
@@ -525,8 +547,9 @@ impl SettingsStore {
             }
             g.values = values;
             g.version += 1;
-            self.save(&mut g)?;
         }
+        self.save()?;
+        drop(one);
         self.notify();
         Ok(true)
     }
@@ -704,6 +727,36 @@ mod tests {
         let mut v = defaults().clone();
         v.insert("treemap.flame_origin".into(), "left".into());
         assert!(validate(&v).is_err());
+    }
+
+    /// Nearly every request asks for a setting: none of them waits for the disk (review 43-01).
+    #[test]
+    fn nobody_waits_while_the_file_is_written() {
+        use std::sync::mpsc::channel;
+        let long = std::time::Duration::from_secs(10);
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Arc::new(SettingsStore::new(Some(tmp.path().join("settings.json"))));
+        let ((at, writing), (go, wait)) = (channel(), channel());
+        *store.on_save.lock() = Some(Box::new(move || {
+            at.send(()).unwrap();
+            wait.recv_timeout(long).unwrap();
+        }));
+        let key = "general.flash_on_done";
+        let now = !store.get_bool(key);
+        let s = store.clone();
+        let patch = Values::from([(key.to_owned(), now.into())]);
+        let write = std::thread::spawn(move || s.update(&patch, None).unwrap());
+        writing.recv_timeout(long).unwrap();
+        // the new value is there already, and the file isn't read in between
+        let (tx, rx) = channel();
+        let s = store.clone();
+        std::thread::spawn(move || tx.send((s.get_bool(key), s.state().version, s.poll())));
+        assert_eq!(rx.recv_timeout(long), Ok((now, 1, false)));
+        go.send(()).unwrap();
+        assert!(write.join().unwrap());
+        assert!(!store.poll(), "its own writing is no change from outside");
+        let again = SettingsStore::new(Some(store.file().to_owned()));
+        assert_eq!(again.get_bool(key), now);
     }
 
     #[test]

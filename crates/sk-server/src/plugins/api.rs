@@ -122,6 +122,7 @@ pub async fn call(
     id: u64,
     name: &str,
     a: Value,
+    place: Option<super::Place>,
 ) -> CallResult {
     let p = plugin_of(server, view)?;
     if let Some(no) = needs(name, &a).and_then(|n| n.missing(|x| allows(&p, x))) {
@@ -155,12 +156,13 @@ pub async fn call(
         "secrets.has" => {
             let a: Id = args(a)?;
             let (s, has) = (server.clone(), p.clone());
-            let state = move || s.plugins.key_state(&has, &a.id);
-            let state = crate::compute::blocking(state).await?;
             // (one that the user didn't want to unlock is as good as none)
-            let shut =
-                view.no_passphrase.load(Ordering::Relaxed) && server.plugins.vault.sealed().1;
-            Ok(json!(state == KeyState::Ready && !shut))
+            let unwanted = view.no_passphrase.load(Ordering::Relaxed);
+            let ready = move || {
+                let there = s.plugins.key_state(&has, &a.id) == KeyState::Ready;
+                there && !(unwanted && s.plugins.vault.sealed().1)
+            };
+            Ok(json!(crate::compute::blocking(ready).await?))
         }
         "secrets.ask" => {
             let a: Id = args(a)?;
@@ -185,18 +187,25 @@ pub async fn call(
         "settings.get" => Ok(Value::Object(p.settings())),
         "store.get" => {
             let a: Key = args(a)?;
-            Ok(json!({ "value": view.store(server)?.get(&a.key) }))
+            let value = view.with_store(server, place, move |s| s.get(&a.key));
+            Ok(json!({ "value": value.await? }))
         }
         "store.set" => {
             let a: KeyValue = args(a)?;
             view.may_write(a.value.to_string().len())?;
-            stored(view.store(server)?.set(&a.key, &a.value))
+            let set = view.with_store(server, place, move |s| s.set(&a.key, &a.value));
+            stored(set.await?)
         }
         "store.delete" => {
             let a: Key = args(a)?;
-            stored(view.store(server)?.delete(&a.key))
+            let gone = view.with_store(server, place, move |s| s.delete(&a.key));
+            stored(gone.await?)
         }
-        "store.keys" => Ok(json!(view.store(server)?.keys().collect::<Vec<_>>())),
+        "store.keys" => {
+            let all =
+                |s: &mut sk_core::plugins::storage::Storage| json!(s.keys().collect::<Vec<_>>());
+            Ok(view.with_store(server, place, all).await?)
+        }
         "files.part" => {
             let a: TextArg = args(a)?;
             let mut draft = view.draft.lock();
