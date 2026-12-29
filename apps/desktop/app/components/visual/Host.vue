@@ -773,7 +773,10 @@ onMounted(() => {
   }
   document.addEventListener("visibilitychange", onVisibility);
 });
+// the pointer is on nothing of a picture that is gone (nor is its frame kept for that)
+watch(() => props.viewId, (_now, gone) => underPointer(gone, null, HIT_NONE));
 onBeforeUnmount(() => {
+  underPointer(props.viewId, null, HIT_NONE);
   document.removeEventListener("visibilitychange", onVisibility);
   releaseContext?.();
   releaseContext = null;
