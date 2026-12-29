@@ -12,7 +12,7 @@ const TREE: Record<string, Record<string, string>> = {
   exec: { program: "exe library", installer: "windows mobile", script: "shell powershell", records: "log dump", "by-folder": "in-video in-image" },
   doc: { office: "pdf word", ebook: "ebook", text: "txt markup", mail: "mailbox message", rest: "rest" },
   game: { packs: "packs", program: "program", media: "video picture" },
-  code: { source: "rust python typescript csharp cpp go java", build: "native symbols", packages: "package-file installed", vcs: "vcs", "in-project": "media data" },
+  code: { source: "rust python typescript csharp cpp go java", build: "native symbols build-folder", packages: "package-file installed", vcs: "vcs", "in-project": "media data" },
   data: { model: "weights checkpoint", files: "records columns", database: "sqlite server", scientific: "astronomy science", "by-folder": "in-video in-image" },
   other: { resources: "font packed", config: "config", temp: "backup temporary", unrecognised: "no-extension unknown" },
 };

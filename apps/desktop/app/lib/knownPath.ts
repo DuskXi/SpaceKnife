@@ -3,10 +3,15 @@
 
 import type { KnownPlace, PathMarks } from "@/protocol/generated";
 
-/** The kinds too general to be pointed out: nearly every path leads through 「安装软件的地方」, a home
- * or the system's folder. They are named where the folder itself is what is looked at. */
-const GENERAL = new Set<KnownPlace["kind"]>(["software", "system"]);
-export const isLit = (p: Pick<KnownPlace, "kind">): boolean => !GENERAL.has(p.kind);
+type Place = Pick<KnownPlace, "id" | "kind">;
+/** Too general to be pointed out: nearly every path leads through 「安装软件的地方」, a home or the
+ * system's folder. They are named where the folder itself is what is looked at. */
+export const isGeneral = (p: Place): boolean => p.kind === "software" || p.kind === "system" || p.id === "user-cache";
+/** One of the user's own projects (`project`, `cargo-project`, …): he works in them all day and knows
+ * what they are, a light in every path would only be in the way. Said like the general ones. */
+export const isProject = (p: Pick<KnownPlace, "id">): boolean => /(^|-)project$/.test(p.id);
+/** Pointed out in paths. */
+export const isLit = (p: Place): boolean => !isGeneral(p) && !isProject(p);
 
 export interface KnownSpan {
   /** the first and the last part in it */

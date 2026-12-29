@@ -8,8 +8,9 @@ import { paint, Pattern, rgba, STRIDE } from "@/treemap/paint";
 import { paintFlame } from "./flame/paint";
 import { centreLabel } from "./flamePolar/labels";
 import { paintFrame, SLOT, STRIDE as SECTOR_STRIDE } from "./flamePolar/paint";
-import { alsoText, entering, inkColors, type KnownRow, knownRows, layOver, lightAt, lightColors, onGround, shedAt, shedRoom } from "./known";
-import { polarScene, rectScene } from "./testing/fixtures";
+import { alsoText, entering, inkColors, hasRoom, type KnownRow, type KnownSpot, layOver, lightAt, lightColors, MOST, onGround, type PickOptions, pickKnown, shedAt, shedRoom } from "./known";
+import { Kind } from "./frame";
+import { encodeFrame, polarScene, rectScene } from "./testing/fixtures";
 import type { PaintSettings } from "./types";
 
 const settings: PaintSettings = {
@@ -39,30 +40,70 @@ afterEach(() => void applyTheme("dark"));
 type Level = { headerBg: string; headerText: string; headerSub: string };
 const levels = (): Level[] => Object.values(palette().treemap.level as unknown as Record<string, Level>);
 
-describe("knownRows", () => {
-  // root (0) with the folder sub (2) in it
-  const f = rectScene().frame;
-  const folder = [...f.kind].findIndex((k, i) => i > 0 && k === f.kind[0]);
+describe("pickKnown", () => {
+  /** [node, parent row, size, x, y, w, h, name, folded?] */
+  type R = [number, number, number, [number, number, number, number], string, boolean?];
+  const frame = (rows: R[]) => encodeFrame("drawlist.v1", rows.map(([node, parent, size, geo, name, folded]) => ({ key: node, node, parent, kind: folded ? Kind.COLLAPSED : Kind.FOLDER, depth: parent < 0 ? 1 : 2, geo, size: BigInt(size), name }))).frame;
+  const spot = (id: string, kind: string, more: Partial<KnownSpot> = {}): KnownSpot => ({ place: `${id} ${Math.random()}`, id, kind, name: id, part: "whole", project: id.endsWith("project"), ...more });
+  const o: PickOptions = { fontScale: 1, was: new Set(), several: (name, projects) => (projects ? "projects" : `several ${name}`) };
+  const pick = (rows: R[], spots: Record<number, KnownSpot>, more: Partial<PickOptions> = {}) => pickKnown(frame(rows), new Map(Object.entries(spots).map(([i, k]) => [Number(i), k])), { ...o, ...more });
+  const shown = (p: ReturnType<typeof pick>) => [...p.rows].map(([i, k]) => `${i} ${k.name}${k.part === "link" ? " link" : ""}`);
 
-  it("lights folders, fainter inside another known place and further in", () => {
-    const rows = knownRows(f, new Map([[0, { name: "a", part: "whole" }], [folder, { name: "b", part: "whole" }]]));
-    expect(rows.get(0)!.power).toBe(1);
-    expect(rows.get(folder)!.power).toBe(f.parent[folder] === 0 ? 0.7 : 1);
-    expect(knownRows(f, new Map([[folder, { name: "b", part: "link" }]])).get(folder)!.power).toBe(0.45);
+  it("lights only what it can write on", () => {
+    const rows: R[] = [[1, -1, 900, [0, 0, 300, 200], "Docker"], [2, -1, 800, [300, 0, 90, 200], "node_modules"], [3, -1, 700, [400, 0, 60, 24], "uv", true], [4, -1, 90000, [0, 300, 900, 600], "the rest"]];
+    expect(shown(pick(rows, { 0: spot("docker", "vm"), 1: spot("packages", "dev"), 2: spot("uv-cache", "cache") }))).toEqual(["0 docker"]);
+    expect(shown(pick(rows, { 0: spot("docker", "vm") }, { fontScale: 4 }))).toEqual([]);
   });
 
-  it("never a file", () => {
-    const file = [...f.kind].findIndex((k) => k !== f.kind[0]);
-    expect(knownRows(f, new Map([[file, { name: "x", part: "whole" }]])).size).toBe(0);
+  it("lights a large part of the picture without its name: pointing at it tells", () => {
+    const rows: R[] = [[1, -1, 40, [0, 0, 120, 200], "Tencent Files"], [2, -1, 960, [130, 0, 900, 600], "the rest"]];
+    const chat = { 0: spot("the chat files of QQ", "chat") };
+    expect(shown(pick(rows, chat))).toEqual(["0 the chat files of QQ"]);
+    // a small part of it, and a block that is too small to be looked at
+    expect(shown(pick([[1, -1, 10, [0, 0, 120, 200], "Tencent Files"], rows[1]!], chat))).toEqual([]);
+    expect(shown(pick([[1, -1, 40, [0, 0, 60, 200], "Tencent Files"], rows[1]!], chat))).toEqual([]);
   });
 
-  it("many of them are fainter, but for the four largest", () => {
-    const n = 20;
-    const many = { count: n, kind: new Uint8Array(n).fill(f.kind[0]!), parent: new Int32Array(n).fill(-1), size: BigInt64Array.from({ length: n }, (_, i) => BigInt(1000 - i)) } as unknown as Parameters<typeof knownRows>[0];
-    const powers = [...knownRows(many, new Map(Array.from({ length: n }, (_, i) => [i, { name: "x", part: "whole" as const }]))).values()].map((k) => k.power);
-    expect(powers.slice(0, 4)).toEqual([1, 1, 1, 1]);
-    expect(Math.max(...powers.slice(4))).toBeLessThan(0.7);
-    expect(Math.min(...powers)).toBeGreaterThanOrEqual(0.55);
+  it("makes several side by side one, and never lights a single project", () => {
+    const home: R = [1, -1, 1000, [0, 0, 600, 400], "work"];
+    const inside = (n: number): R[] => Array.from({ length: n }, (_, i): R => [10 + i, 0, 300 - i, [0, 40 * i, 500, 40], `p${i}`]);
+    const projects = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [i + 1, spot(i % 2 ? "cargo-project" : "project", "dev")]));
+    expect(shown(pick([home, ...inside(4)], projects(4)))).toEqual(["0 projects"]);
+    expect(shown(pick([home, ...inside(2)], projects(2)))).toEqual([]);
+    const models = Object.fromEntries([1, 2, 3].map((i) => [i, spot("model", "ai")]));
+    expect(shown(pick([home, ...inside(3)], models))).toEqual(["0 several model"]);
+    expect(shown(pick([home, ...inside(2)], { 1: spot("model", "ai"), 2: spot("model", "ai") }))).toEqual(["1 model", "2 model"]);
+  });
+
+  it("leaves out the parts of a lit one, and makes something else in it fainter", () => {
+    const rows: R[] = [[1, -1, 900, [0, 0, 600, 400], "Launcher"], [2, 0, 500, [0, 20, 400, 300], "Game"], [3, 0, 300, [400, 20, 200, 300], "cache"]];
+    const p = pick(rows, { 0: spot("launcher", "game"), 1: spot("game", "game"), 2: spot("shaders", "cache") });
+    expect(shown(p)).toEqual(["0 launcher", "2 shaders"]);
+    expect(p.rows.get(2)!.power).toBeLessThan(p.rows.get(0)!.power);
+    // an outer one that can't say what it is doesn't take the light from the inner one
+    expect(shown(pick([[1, -1, 900, [0, 0, 60, 400], "Launcher"], [2, 0, 500, [100, 20, 400, 300], "Game"]], { 0: spot("launcher", "game"), 1: spot("game", "game") }))).toEqual(["1 game"]);
+  });
+
+  it("lights eight at most, the largest, and keeps one that was lit while it is nearly as large", () => {
+    const rows = Array.from({ length: 12 }, (_, i): R => [i + 1, -1, 1000 - 10 * i, [0, 30 * i, 500, 30], `f${i}`]);
+    const spots = Object.fromEntries(rows.map((_, i) => [i, { ...spot(`cache${i}`, "cache"), place: `place ${i}` }]));
+    const p = pick(rows, spots);
+    expect([...p.rows.keys()]).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    expect(p.lit.size).toBe(MOST);
+    expect([...pick(rows, spots, { was: new Set(["place 8"]) }).rows.keys()]).toContain(8);
+  });
+
+  it("carries the line on through the further folders of a lit place, not of one that isn't", () => {
+    const rows: R[] = [[1, -1, 900, [0, 0, 600, 400], "Steam"], [2, 0, 800, [0, 20, 600, 380], "steamapps"], [3, -1, 100, [0, 400, 50, 60], "Epic"], [4, 2, 90, [0, 420, 50, 40], "in"]];
+    const spots = { 0: spot("steam", "game", { place: "s" }), 1: spot("steam", "game", { place: "s", part: "link" }), 2: spot("epic", "game", { place: "e" }), 3: spot("epic", "game", { place: "e", part: "link" }) };
+    expect(shown(pick(rows, spots))).toEqual(["0 steam", "1 steam link"]);
+  });
+
+  it("needs a wide sector", () => {
+    const f = polarScene().frame;
+    const i = [...f.names].indexOf("sub");
+    expect(hasRoom(f, i, "Git", { fontScale: 1 })).toBe(true);
+    expect(hasRoom(f, i, "Git", { fontScale: 20 })).toBe(false);
   });
 });
 

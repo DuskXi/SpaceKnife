@@ -30,7 +30,7 @@ const NODES: Readonly<Record<string, readonly string[]>> = {
   build_output: ["code/build"],
   code_packages: ["code/packages", "exec/java-browser"],
   programs: ["exec/program"],
-  installers: ["exec/installer"],
+  installers: ["exec/installer", "exec/exe"],
   game_assets: ["other/packed", "game/packs"],
   game_images: ["other/rom"],
   virtual_disks: ["archive/vm"],
@@ -84,36 +84,38 @@ export type Inside = ReadonlyMap<number, number>;
 /** From a summary's totals. */
 export function insideOf(tree: ClassTree | null, levels: { version: number; details: readonly { index: number; bytes: number }[] } | null | undefined): Inside {
   const out = new Map<number, number>();
-  if (tree && levels?.version === tree.version) for (const d of levels.details) out.set(tree.node(3, d.index), d.bytes);
+  if (tree && levels?.version === tree.version) for (const d of levels.details) if (tree.node(3, d.index) !== NONE) out.set(tree.node(3, d.index), d.bytes);
   return out;
 }
 
-/** The kinds that hold what a folder took over from another class: 「项目里的其他文件」 its data, a
- * game's its videos. */
-function takenOver(tree: ClassTree, node: number, from: string): boolean {
+/** How well a kind that holds what a folder has taken over (「项目里的其他文件」, 「装好的依赖」, a game's)
+ * fits files of the class `from`: 2 it is named for them, 1 it holds anything, 0 it isn't such a kind. */
+function takenOver(tree: ClassTree, node: number, from: string): 0 | 1 | 2 {
   const [top, own] = tree.at(node)!.id.split("/") as [string, string];
-  if (top === from) return false;
   const media = { video: "video", image: "picture", audio: "sound" }[from];
-  const names = top === "game" ? [media ?? (from === "exec" || from === "code" ? "program" : "packs")] : [`in-${from}`, media ? "media" : from === "data" ? "data" : "rest", "rest"];
-  return names.includes(own);
+  if (top === "game") return own === (media ?? (from === "exec" || from === "code" ? "program" : "")) ? 2 : 1;
+  if (own === `in-${from}` || (top === "code" && top !== from && own === (media ? "media" : from === "data" ? "data" : "rest"))) return 2;
+  return own.startsWith("in-") || ["rest", "media", "build-folder", "dev-cache", "installed", "vcs"].includes(own) || `${top}/${own}` === "code/data" ? 1 : 0;
 }
 
 /** The node of the class tree that a material or a purpose is in a folder: what its files are there.
- * Mostly its own; where a folder decides about its files (a project, a game: the class page and the
- * picture have them there) the kind these are in. NONE: the tree has nothing like it. */
+ * Mostly its own; where a folder decides about its files (a project, its build output, a game: the
+ * class page and the picture have them there) the kind these are in, which is the one that holds
+ * about as much. NONE: the tree has nothing like it. */
 export function nodeOfLook(word: string, bytes: number, tree: ClassTree, inside: Inside): number {
   const find = (id: string) => (tree.index(id, 3) !== NONE ? tree.index(id, 3) : tree.index(id, 2));
   const own = (word.includes("/") ? [word] : (NODES[word] ?? [])).map(find).filter((n) => n !== NONE);
   if (!own.length) return NONE;
-  const largest = (f: (n: number) => boolean) => {
-    const list = [...inside].filter(([n, b]) => b > 0 && f(n)).sort((a, b) => b[1] - a[1] || a[0] - b[0]);
-    return { node: list[0]?.[0] ?? NONE, sum: list.reduce((a, [, b]) => a + b, 0) };
-  };
-  const mine = largest((n) => own.some((o) => n === o || tree.at(n)!.parent === o));
-  if (mine.sum >= bytes / 2) return mine.node;
+  const mine = [...inside].filter(([n, b]) => b > 0 && own.some((o) => n === o || tree.at(n)!.parent === o)).sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+  // (a good part of it is enough: in a whole drive the rest is in many of the others, and the largest
+  // of those, a game's, says nothing about it)
+  if (mine.reduce((a, [, b]) => a + b, 0) >= bytes / 5) return mine[0]![0];
   const from = tree.at(tree.up(own[0]!, 1))!.id;
-  const there = largest((n) => takenOver(tree, n, from));
-  return there.sum >= bytes / 2 ? there.node : mine.node !== NONE ? mine.node : own[0]!;
+  const there = [...inside]
+    .map(([node, b]) => ({ node, fits: takenOver(tree, node, from), off: Math.abs(b - bytes), enough: b >= bytes / 2 }))
+    .filter((x) => x.fits > 0 && x.enough)
+    .sort((a, b) => b.fits - a.fits || a.off - b.off || a.node - b.node);
+  return there[0]?.node ?? mine[0]?.[0] ?? own[0]!;
 }
 
 /** Its colour: the one that has in the picture. */

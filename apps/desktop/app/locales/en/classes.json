@@ -42,5 +42,7 @@
  "放在软件或系统的地方": "In a place for software or the system",
  "散放的文件": "Loose files",
  "{what} · 只是里面的一部分": "{what} · only a part of it",
- "每个文件只算在一类里。先听路径规则的，规则不认得的看里面有什么。只说是什么，不代表能不能删。": "Every file counts once. The rules for known places come first, then what is in the folder. It says what this is, not whether it can be deleted."
+ "每个文件只算在一类里。先听路径规则的，规则不认得的看里面有什么。只说是什么，不代表能不能删。": "Every file counts once. The rules for known places come first, then what is in the folder. It says what this is, not whether it can be deleted.",
+ "放项目的文件夹": "Where projects are kept",
+ "好几处：{name}": "Several: {name}"
 }
