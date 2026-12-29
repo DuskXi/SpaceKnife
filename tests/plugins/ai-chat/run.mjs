@@ -10,6 +10,7 @@
 //
 // 还有一组只在 Linux、macOS 上跑、要写明才跑的 --group names：名字里有换行、反斜杠、引号，或者不是 UTF-8。
 // --group view：切换用户正在看的视图。
+// --group quote：用户在图上指给它：右键、框选、拖过去、命令面板（plugins.md 第 5.5 节）。
 // --group busy：程序画的加载画面、进度条和「停下」，面板收起来以后回答不变慢（plugins.md 第 5.7 节）；AI 正在看哪里，图上描哪里（第 5.8 节）。
 // 几组互不依赖，各起一份程序、一份数据、一个假服务；不写 --group 时一组接一组。要同时跑就各用一个桌面：
 // 同一个桌面上的两个窗口会抢焦点、互相遮住（被遮住的不出帧）。
@@ -1296,6 +1297,81 @@ async 不带位置() {
     await until(async () => (await context()).scan.folder === under("photos"), "点了才切");
     check((await moved()).includes("换回来"), "用户点了「切过去」才切");
     await app.main.eval(`[...document.querySelectorAll(".plugin-moved:not(.scan-done) button")].find((b) => b.innerText.trim() === "换回来").click()`);
+  },
+}, quote: {
+  /** 用户在图上指给它（plugins.md 第 5.5 节），用真的鼠标和键盘：右键、按住 Ctrl 框、拖过去、命令面板；都成了输入框里的标签。 */
+  async 指给它看() {
+    await install();
+    await endpoint("ollama");
+    await scan();
+    await app.backend.call("plugin.show", { id: ID });
+    ui = await plugin(app);
+    await ui.click("设置");
+    await until(() => ui.has("Ollama"), "设置页");
+    await pickService("Ollama");
+    await pickModel("fake:tools");
+    await ui.click("回到对话");
+    const CTRL = 2;
+    // （图上方「扫完了」那一条收起来以后，图会往上挪：每次用之前重新量）
+    let box;
+    const measure = async () => (box = JSON.parse(await app.main.eval(`JSON.stringify((({ left, top, width, height }) => ({ x: left, y: top, w: width, h: height }))(document.querySelector(".treemap").getBoundingClientRect()))`)));
+    await measure();
+    const at = (x, y) => ({ x: box.x + box.w * x, y: box.y + box.h * y });
+    const mouse = (type, p, more = {}) => app.main.call("Input.dispatchMouseEvent", { type, ...p, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1, ...more });
+    const ctrl = (down) => app.main.call("Input.dispatchKeyEvent", { type: down ? "rawKeyDown" : "keyUp", key: "Control", code: "ControlLeft", windowsVirtualKeyCode: 17, modifiers: down ? CTRL : 0 });
+    const drag = async (from, to, modifiers = 0, name = null) => {
+      await mouse("mouseMoved", from, { modifiers, buttons: 0 });
+      await mouse("mousePressed", from, { modifiers });
+      for (const k of [0.2, 0.6, 1]) await mouse("mouseMoved", { x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k }, { modifiers });
+      await sleep(300);
+      if (name) await app.main.shot(name);
+      await mouse("mouseReleased", to, { modifiers });
+    };
+    const tags = () => ui.eval(`[...document.querySelectorAll(".composer .quoted .tag .name")].map((e) => e.textContent)`);
+    // 右键一张照片
+    await mouse("mousePressed", at(0.9, 0.3), { button: "right", buttons: 2 });
+    await mouse("mouseReleased", at(0.9, 0.3), { button: "right" });
+    await until(() => app.main.eval(`!![...document.querySelectorAll(".ctxmenu .cm-item")].find((e) => e.textContent.includes("引用到「AI 助手」"))`), "右键菜单里有「引用到」");
+    await app.main.shot("70-右键引用");
+    await app.main.eval(`([...document.querySelectorAll(".ctxmenu .cm-item")].find((e) => e.textContent.includes("引用到「AI 助手」")).click(), 1)`);
+    const [first] = await until(async () => ((await tags()).length === 1 ? tags() : null), "右键的成了一个标签");
+    check(/^trip (?:one|two)\.jpg$/.test(first), `右键一项，引用进输入框：${first}`);
+    // 再引用一次同样的：不多出来
+    await drag(at(0.9, 0.3), await app.main.eval(`(({ left, top, width, height }) => ({ x: left + width / 2, y: top + height / 2 }))(document.querySelector(".plugin-place").getBoundingClientRect())`), 0, "71-拖过去");
+    await sleep(800);
+    check((await tags()).join() === first, `拖过去同一项，不会多出一个：${(await tags()).join("、")}`);
+    // 按住 Ctrl 把整幅图框起来
+    await until(() => app.main.eval(`!document.querySelector(".scan-done")`), "「扫完了」那一条收起来", 40);
+    await sleep(400);
+    await measure();
+    await ctrl(true);
+    await drag({ x: box.x + 1, y: box.y + 1 }, { x: box.x + box.w - 2, y: box.y + box.h - 2 }, CTRL, "72-框选");
+    check((await tags()).length === 1, "还按着 Ctrl 的时候不交");
+    await ctrl(false);
+    const many = await until(async () => ((await ui.text(".composer .quoted")).includes("引用了") ? ui.text(".composer .quoted") : null), "框到的收成一个标签");
+    check(/引用了 [4-9] 项/.test(many), `框起整幅图：${many.replace(/\s+/g, " ")}`);
+    await ui.eval(`(document.querySelector(".composer .quoted [aria-expanded]").click(), 1)`);
+    const all = await until(async () => ((await tags()).length > 3 ? tags() : null), "点开看得到每一项");
+    check(["photos", "web-app", "tool"].every((x) => all.includes(x)), `点开是一项一项的：${all.join("、")}`);
+    await ui.shot("73-引用的标签");
+    // 去掉一个
+    await ui.eval(`(document.querySelector('.composer [aria-label="不引用 tool"]').click(), 1)`);
+    check(!(await tags()).includes("tool") && (await tags()).includes("photos"), "单独去掉一项，别的还在");
+    // 命令面板：整个画面
+    await app.main.key("k", { code: "KeyK", vk: 75, modifiers: CTRL });
+    await until(() => app.main.eval(`!!document.querySelector(".palette input, [role=dialog] input")`), "命令面板");
+    await app.main.type("把整个画面引用到");
+    await until(() => app.main.eval(`document.body.innerText.replace(/\\s+/g, "").includes("把整个画面引用到「AI助手」")`), "面板里有这一条");
+    await app.main.enter();
+    await until(async () => (await tags()).some((x) => x.startsWith("整个画面")), "整个画面也是一个标签");
+    check(true, `整个画面：${(await tags()).find((x) => x.startsWith("整个画面"))}`);
+    // 发出去：当数据带上，标签跟到问题下面
+    fake.answer = () => ({ text: "照片占得最多。" });
+    await ask("这几个哪个最没用");
+    const sent = JSON.stringify(fake.chats().at(-1).body.messages.at(-1));
+    check(sent.includes("<quoted about=") && sent.includes("photos") && sent.includes("all that the map showed") && !/"path\\?":\\?"[^"]*tool\\?"/.test(sent), "发给模型的标着是数据，去掉的那一项没有带");
+    check((await tags()).length === 0 && (await ui.text(".question .quotes")).includes("引用了"), "发出去以后输入框清空，问题下面还看得到引用了什么");
+    await ui.shot("74-问题下面");
   },
 }, names: {
   /** 只在 Linux、macOS 上跑：名字里能有换行、反斜杠、冒号、引号，还可以不是 UTF-8。 */

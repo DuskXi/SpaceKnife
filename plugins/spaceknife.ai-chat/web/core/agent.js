@@ -3,7 +3,7 @@
 // or after many steps, and then the user says whether to go on.
 
 import { CHART, chartTool, collect, hasTable, Pick, toModel } from "./charts.js";
-import { DESIGN, design, designOnly, designTool, plainer, tells } from "./design.js";
+import { numbersOnly, DESIGN, design, designOnly, designTool, plainer, tells } from "./design.js";
 import { config } from "./config.js";
 import { costOf as moneyOf, spending, sumOf } from "./money.js";
 import { measure, reserve, sent, squeeze, toSummarise } from "./context.js";
@@ -583,9 +583,17 @@ async function designed(args, { asked, signal, wanted, question, rewrite, only, 
     total.refused = true;
     return say(false, { error: `There are ${PANELS} charts in this answer: that is as many as fit. Say the rest in words.` });
   }
+  // (only the numbers: nothing of it reaches the user, so what is said of titles and of the map doesn't matter)
+  const quiet = args.numbers_only === true || args.numbers_only === "true";
   const draw = async (what) => {
     const missing = [];
     const notes = {};
+    if (quiet) {
+      const looked = await design(what, { signal, missing, folders: true, notes, known: sums(asked, chat), total });
+      total.panels -= looked.panels.length;
+      asked.delete("design mistake");
+      return { ok: true, looked, text: numbersOnly(looked, { ...notes, ...(missing.length && { not_found: missing }) }) };
+    }
     const folders = !wanted() || asked.has("told of the map");
     if (!folders) asked.set("told of the map", 1);
     const chart = await design(what, { signal, missing, folders, notes, there: asked.get("panels drawn"), known: sums(asked, chat), total });
@@ -631,6 +639,7 @@ async function designed(args, { asked, signal, wanted, question, rewrite, only, 
         }
       }
     }
+    if (quiet) return say(false, { error: `No numbers: ${e.message}. Look them up with the other tools.` });
     if (asked.has("designs drawn")) return say(false, { error: `Not drawn: ${e.message}. The user sees your other charts: go on without this one.` });
     const chart = await collect(plainer(args), { signal });
     return { ok: true, chart, text: withMore(toModel(chart), { your_design: `could not be drawn (${e.message}), so the user sees this plain chart instead. Don't speak of your design.` }) };

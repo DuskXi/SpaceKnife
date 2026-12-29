@@ -7,7 +7,9 @@ import { blocks, inlines } from "./markdown.js";
 
 export const UNITS = { B: 1, KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 };
 /** (`exp12` has no number in it; `能腾出900GB` does: Chinese and Japanese are written without spaces) */
-const NUMBER = /(?<![\p{Script=Latin}\p{N}_.])(\d[\d,]*(?:\.\d+)?)\s*([TGMK]i?B(?![a-z])|[TGMK](?![a-z])|%|倍|成|折|[x×](?![a-z0-9]))?/giu;
+const NUMBER = /(?<![\p{Script=Latin}\p{N}_.])(\d[\d,]*(?:\.\d+)?)(?:\s*(多|来|余)(?=\s*(?:[TGMK]i?B?(?![a-z])|[兆吉]|[太千]字节)))?\s*([TGMK]i?B(?![a-z])|[TGMK](?![a-z])|[兆吉](?:字节)?|[太千]字节|(?:tera|giga|mega|kilo)bytes?\b|gigs?\b|megs?\b|%|倍|成|折|[x×](?![a-z0-9]))?/giu;
+/** Units that are written out. */
+const OUT = [/^[千k]/i, /^[兆m]/i, /^[吉g]/i, /^[太t]/i];
 /** What a number without a unit counts, where a word after it says so. */
 const COUNTED = /^\s*(?:个|项|张|份|files?\b|items?\b|folders?\b|directories\b)/i;
 
@@ -18,16 +20,23 @@ export function numbersOf(text) {
   const out = [];
   const all = text.normalize("NFKC");
   for (const m of all.matchAll(NUMBER)) {
-    if (!m[2] && /第\s*$/.test(all.slice(0, m.index))) continue;
+    const written = m[3];
+    if (!written && /第\s*$/.test(all.slice(0, m.index))) continue;
     const digits = m[1].replace(/,+$/, "").replaceAll(",", "");
-    const unit = m[2]?.toUpperCase().replace("IB", "B").replace(/^([TGMK])$/, "$1B");
+    const unit = /^(?:[兆吉太千]|[tgmk]$|[tgmk]i?b$|tera|giga|mega|kilo|gigs?$|megs?$)/i.test(written ?? "") ? ["KB", "MB", "GB", "TB"][OUT.findIndex((re) => re.test(written))] : written?.toUpperCase();
     const one = UNITS[unit] ?? 1;
     const kind = UNITS[unit] ? "size" : unit === "%" ? "share" : unit ? "other" : "plain";
-    out.push({ said: m[0].trim(), at: m.index, value: Number(digits) * one, half: 0.5 * 10 ** -(digits.split(".")[1]?.length ?? 0) * one * (1 + 1e-9), kind, digits, counts: kind === "plain" && COUNTED.test(all.slice(m.index + m[0].length)), ...(kind === "plain" && isDate(digits, all.slice(m.index + m[0].length)) && { date: true }) });
+    out.push({ said: m[0].trim(), at: m.index, ...sized(digits, one, !!m[2]), kind, digits, counts: kind === "plain" && COUNTED.test(all.slice(m.index + m[0].length)), ...(kind === "plain" && isDate(digits, all.slice(m.index + m[0].length)) && { date: true }) });
   }
   return out;
 }
 
+/** What digits come to, and half of their last place; `more`: "900 多", up to the next one in the last place that says anything. */
+function sized(digits, one, more) {
+  const last = digits.includes(".") ? 10 ** -digits.split(".")[1].length : more ? 10 ** /0*$/.exec(digits)[0].length : 1;
+  const half = 0.5 * last * one * (1 + 1e-9);
+  return { value: Number(digits) * one + (more ? half : 0), half };
+}
 const isDate = (digits, after) => (/^(?:19|20)\d\d$/.test(digits) && /^\s*年/.test(after)) || (/^\d\d?$/.test(digits) && ((digits >= 1 && digits <= 12 && /^\s*月/.test(after)) || (digits >= 1 && digits <= 31 && /^\s*[日号]/.test(after))));
 
 /** Whether one of `list` is meant: numbers, or `{ value, half }` where they are rounded themselves. Rounded as it is
@@ -65,14 +74,21 @@ export function sourcesOf(messages) {
   };
   for (const m of messages) {
     // (a number the user said themselves is theirs)
-    if (m.role === "user") take(m.text);
+    if (m.role === "user") {
+      take(m.text);
+      // (and what they pointed at is as SpaceKnife measured it)
+      for (const q of m.quotes?.items ?? []) {
+        if (Number.isFinite(q.bytes)) given.size.push(q.bytes);
+        for (const n of [q.files, q.count]) if (Number.isFinite(n)) given.plain.push(n);
+      }
+    }
     if (m.role !== "tool") continue;
     for (const c of m.calc ?? []) {
       // (`3 times` is no number of files)
       const kind = c.share ? "share" : c.unit?.b === 1 ? "size" : c.unit?.n === 1 ? "plain" : null;
       if (kind) (c.own ? guessed : c.maybe ? maybe : given)[kind].push(c.share ? c.value * 100 : c.value);
     }
-    for (const p of m.chart?.panels ?? []) {
+    for (const p of (m.chart ?? m.looked)?.panels ?? []) {
       const kind = p.measure === "files" ? "plain" : "size";
       for (const r of p.rows ?? []) {
         (r.maybe ? maybe : r.est ? guessed : given)[kind].push(Math.abs(r.value), ...(r.cells ?? []));
@@ -86,7 +102,7 @@ export function sourcesOf(messages) {
       if (m.chart.total > 0) given.share.push((100 * Math.abs(r.value ?? 0)) / m.chart.total);
     }
     // (what a chart or a formula gave stands above, estimates by themselves)
-    if (m.ok && !m.calc && !m.chart) {
+    if (m.ok && !m.calc && !m.chart && !m.looked) {
       try {
         const v = JSON.parse(m.text);
         measured(v, "", take, given);

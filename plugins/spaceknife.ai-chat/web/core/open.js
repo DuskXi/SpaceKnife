@@ -18,8 +18,8 @@ const OPEN = [
 /** About one thing, or a number: that is answered, not looked over. And whoever wants no charts gets none. */
 const CLOSED = /选中|这一?[项件]|这个(?!盘|磁盘|硬盘|电脑|文件夹|目录|扫描|项目|工程|仓库|库)|这几[个项件]|切到|切换到|图上|火焰图|是什么意思|是做什么|能不能删|能删吗|可以删|可不可以|多大|有多少|还剩|在哪个|删除篮|(?:不要|别|不用|无需)[^，。,.!?！？]{0,4}(?:图|画)|\bselected\b|\bon the map\b|\bswitch to\b|\b(?:this|that) (?:file|item|one)\b|\bwhat (?:is|does|are) (?:this|that|these|it)\b|\b(?:how|what) (?:big|large|much|many|size)\b|\bdelete basket\b|\b(?:no|without|don't)\b.{0,12}\b(?:charts?|draw)/i;
 
-/** Whether a question is an open one, by its words. */
-export const isOpen = (m) => !m.quotes?.items.length && m.text.length < 600 && OPEN.some((x) => x.test(m.text)) && !CLOSED.test(m.text);
+/** Whether a question is an open one, by its words. About a few items it isn't; all that the map shows is no few items. */
+export const isOpen = (m) => !m.quotes?.items.some((q) => q.kind !== "view") && m.text.length < 600 && OPEN.some((x) => x.test(m.text)) && !CLOSED.test(m.text);
 
 /** The language a text is in, as far as its letters tell; null: as the user writes. */
 const LANGUAGES = [

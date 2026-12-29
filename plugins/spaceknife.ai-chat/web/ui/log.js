@@ -60,8 +60,8 @@ export class Log {
 
   /** The paths in what a message brought. */
   learn(m) {
-    for (const r of placesOf(m.chart)) this.paths.add(r.path, r.scan);
-    for (const q of m.quotes?.items ?? []) this.paths.add(q.path, q.scan_id);
+    for (const r of placesOf(m.chart ?? m.looked)) this.paths.add(r.path, r.scan);
+    for (const q of m.quotes?.items ?? []) if (q.path) this.paths.add(q.path, q.scan_id);
     const call = m.role === "tool" && m.ok && this.callOf(m);
     if (call) this.paths.take(call, m.text);
   }
@@ -477,6 +477,7 @@ function describeCall(c) {
     case CHART:
       return t("画图");
     case DESIGN:
+      if (a.numbers_only === true || a.numbers_only === "true") return [t("只看数，不画"), typeof a.title === "string" && a.title].filter(Boolean).join(" · ");
       return [t("画图"), typeof a.title === "string" && a.title].filter(Boolean).join(" · ");
     case SHOW:
       return [t("切换视图"), ...viewWords(a)].join(" · ");

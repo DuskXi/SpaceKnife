@@ -13,6 +13,7 @@ import { parseArgs } from "node:util";
 import { openBackend } from "./backend.mjs";
 import { keyFrom, startGateway } from "./gateway.mjs";
 import { SHAPES } from "./shapes.mjs";
+import { surveying } from "./survey.mjs";
 
 const { values: o } = parseArgs({
   options: {
@@ -127,7 +128,8 @@ try {
   }
   if (o.sums) console.log(`${out.length} 道题：用了算式的 ${out.filter((r) => r.sums.length).length} 道；要的数全对的 ${out.filter((r) => r.right.every((x) => x.there)).length} 道`);
   for (let round = 1; !o.sums && round <= Number(o.runs); round++) {
-    for (const [name, d] of Object.entries(SHAPES)) {
+    for (const [name, plain] of Object.entries(SHAPES)) {
+    const d = surveying(plain); // （插件自己会用 survey 一次问完，和真的程序一样）
       if (o.only && !o.only.split(",").includes(name)) continue;
       const r = await ask(name, d, model, round, list, real);
       out.push(r);

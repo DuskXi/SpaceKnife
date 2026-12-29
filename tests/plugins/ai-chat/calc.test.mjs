@@ -349,6 +349,41 @@ test("界限只在说「哪些东西」时放过；说一共有多少的，照�
   for (const bad of ["垃圾超过 900 GB。", "Junk is over 900 GB.", "能腾出超过 900 GB 的空间。"]) assert.ok(doubtful(bad, from)["900 GB"], bad);
 });
 
+test("乘法两边对调，数和「估的」记号都一样（AI-83：100 写在前面洗白过）；估的怎么套都还是估的", async () => {
+  use();
+  const { rand, pick } = randomly(5);
+  const [E, R2] = [`size('${D}\\envs')`, `size('${D}\\runs')`];
+  const part = () => pick([E, R2, `max(${E}, ${R2})`, `avg(${E}, ${R2})`, `min(${E})`, `share(${E}, ${R2})`, `sum(${E}, ${R2})`, `files('${D}\\envs')`, "100", "1", "3", "0.5", "100", `growth(${E}, ${R2})`, `(${E} / ${R2})`, `count(${E.slice(5, -1)})`]);
+  let [n, guessed] = [0, 0];
+  for (let i = 0; i < 600; i++) {
+    const [a, b] = [part(), part()];
+    const [x, y] = [await one(`(${a}) * (${b})`), await one(`(${b}) * (${a})`)];
+    assert.equal(!!x.error, !!y.error, `${a} * ${b}：${x.error ?? y.error}`);
+    if (x.error) continue;
+    n++;
+    for (const k of ["own", "maybe", "share"]) assert.equal(!!x.x[k], !!y.x[k], `${a} * ${b} 的 ${k}`);
+    assert.ok(Math.abs(x.x.value - y.x.value) <= 1e-9 * Math.max(1, Math.abs(x.x.value)), `${a} * ${b}`);
+    if (!x.x.own) continue;
+    guessed++;
+    // 估的，再套一层什么都还是估的
+    const f = `(${a}) * (${b})`;
+    const wrap = pick([`max(${f}, ${f})`, `avg(${f})`, `min(${f}, ${f}, ${f})`, `sum(${f})`, `100 * max(${f})`, `max(100 * max(${f}))`, `0 - ${f}`]);
+    const w = await one(wrap);
+    if (!w.error) assert.ok(w.x.own, wrap);
+  }
+  assert.ok(n > 300 && guessed > 60, `${n} ${guessed}`);
+});
+
+test("零就是没有，不管是多大还是多少个：「0 减多少」说得通（真的模型这样写「不在了的」）", async () => {
+  use();
+  const envs = at(`${D}\\envs`);
+  for (const [f, right] of [[`0 - size('${D}\\envs')`, -envs], [`size('${D}\\envs') - 0`, envs], [`0 + size('${D}\\envs') + 0`, envs], [`(0) - (size('${D}\\envs') + 0)`, -envs], [`size('${D}\\runs') + (0 - size('${D}\\envs'))`, at(`${D}\\runs`) - envs], ["0 - 5", -5], ["0 + 0", 0], ["3 GB - 0", 3 * GB]]) assert.equal(await value(f), right, f);
+  const { x } = await one(`0 - size('${D}\\envs')`);
+  assert.deepEqual([x.own, x.maybe, x.how], [false, false, "− envs"]);
+  // 别的没有单位的数照旧不行
+  assert.match((await one(`5 - size('${D}\\envs')`)).error, /can't be taken from each other/);
+});
+
 test("随机的加减（AI-71）：和拿一个个文件算的一样；列不全的过滤式算不准时说说不清，绝不悄悄算错", async () => {
   const by = randomly(23);
   const tally = { exact: 0, unclear: 0 };

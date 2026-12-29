@@ -2136,6 +2136,56 @@ test("名字和通配：慢不了", () => {
   assert.ok(performance.now() - began < 200);
 });
 
+test("引用没有路径的：整个画面、零碎、一类、空闲（docs/plugins.md 第 5.5 节）；过滤式和快照跟着走；坏的不收", async () => {
+  const D = "D:\\data";
+  const { added, bytesOf, nameFor, NONE, said, without } = quotes;
+  const G = 2 ** 30;
+  const dir = { path: D, kind: "dir", size_on_disk: 100 * G, files: 900, modified: "2026-12-01T08:00:00Z", about: { what: "项目", cleanup: "review", extra: "x".repeat(9999) } };
+  const events = [
+    { scan_id: "s1", from: "items", total: 2, items: [{ path: `${D}\\a`, kind: "dir", size_on_disk: 40 * G, files: 7 }, { kind: "rest", in: D, size_on_disk: 2 * G, count: 312 }] },
+    { scan_id: "s1", from: "view", total: 1, items: [dir], view: { visual: "treemap", levels: 5, color_mode: "class" }, filter: "*.mp4", filter_syntax: "skf" },
+    { scan_id: "s1", from: "class", total: 1, class: "video", items: [{ kind: "class", class: "video", in: D, size_on_disk: 30 * G, files: 12 }] },
+    { scan_id: "s1", from: "special", total: 1, special: { name: "free", size_on_disk: 500 * G }, items: [dir] },
+    { scan_id: "old", from: "items", total: 1, snapshot_of: "2026-11-02T10:00:00+01:00", items: [{ path: `${D}\\a`, kind: "dir", size_on_disk: 10 * G }] },
+  ];
+  const all = events.reduce(added, NONE);
+  assert.deepEqual(all.items.map(nameFor), ["a", "data 里零碎的 312 项", "整个画面：data", "data 里的视频", "可用空间", "a"]);
+  assert.equal(all.total, 6);
+  // 再指一遍：不多出来，换成新说的
+  const again = added(all, { ...events[1], view: { visual: "flame", levels: 3 } });
+  assert.deepEqual([again.total, again.items[2].view], [6, { visual: "flame", levels: 3 }]);
+  assert.deepEqual([...events, ...events].reduce(added, NONE).total, 6);
+  // 合计：在里面的只算一次，空闲不算
+  assert.equal(bytesOf(all), 110 * G);
+  assert.equal(bytesOf(without(all, all.items[2])), 82 * G); // （去掉整个画面：a、零碎、视频，和快照里的 a）
+  // 给模型的：按扫描、过滤式、快照分开，说明白各是什么；没认识的字段不带
+  const s = said(all);
+  assert.deepEqual(s.attached.map((g) => [g.scan_id, g.filter_on_the_map, g.snapshot_of, g.items.length]), [["s1", undefined, undefined, 4], ["s1", "*.mp4", undefined, 1], ["old", undefined, "2026-11-02", 1]]);
+  const [rest, kind, free] = s.attached[0].items.slice(1);
+  assert.deepEqual([rest.in, rest.count, rest.size_on_disk, kind.class, kind.files, free.size_on_disk, free.in], [D, 312, "2.0 GB", "video", 12, "500 GB", D]);
+  assert.match(rest.what, /many small things/);
+  assert.match(free.what, /free space/);
+  assert.deepEqual(s.attached[1].items[0].about, { what: "项目", cleanup: "review" });
+  assert.deepEqual(s.attached[1].items[0].drawn_as, { visual: "treemap", levels: 5, color_mode: "class" });
+  // 坏的
+  for (const bad of [{ from: "special", special: { name: "x" } }, { from: "items", items: [{ kind: "rest" }, { kind: "class", in: D }, { kind: "rest", in: 5 }, 7] }]) assert.deepEqual(added(NONE, { scan_id: "s1", total: 0, ...bad }).items, []);
+  // 问整个画面还是开放式的问题；问几项的不是
+  const { isOpen } = await core("open.js");
+  const ask = (text, e) => isOpen(userMessage(text, null, added(NONE, e)));
+  assert.deepEqual([ask("分析一下", events[1]), ask("分析一下", events[0]), ask("分析一下", events[2])], [true, false, false]);
+  // 正文里照着写的数，有出处
+  const { doubtful, sourcesOf } = await core("numbers.js");
+  assert.deepEqual(doubtful("视频一共 30.0 GB，零碎的有 312 项。", sourcesOf([userMessage("？", null, all)])), {});
+  // 不会用工具的模型：没有路径的照说，一类文件列出最大的几个
+  host.tools.find = { run: ({ path, query }) => ({ under: path, query, matching_files: 1, results: [{ path: `${path}\\x.mp4`, size_on_disk: 5, size_on_disk_text: "5 B" }] }) };
+  host.tools.describe = { run: ({ path }) => ({ path, kind: "dir", files: 1, folders: 0, size_on_disk: 5, size_on_disk_text: "5 B" }) };
+  const { gather } = await core("gather.js");
+  const words = await gather(null, 5000, { quotes: all });
+  for (const x of [/many small things[^]*312/, /Largest of them:\n- 5 B {2}"D:.{2}data.{2}x[.]mp4"/, /free space of the drive/]) assert.match(words, x);
+  // 存成文字
+  assert.match(asText({ title: "", created: 0, messages: [userMessage("？", null, all)] }), /- D:\\data\\a {2}40\.0 GB\n- data 里零碎的 312 项 {2}D:\\data {2}2\.0 GB/);
+});
+
 test("引用的几项：去重、太多时写有几项、坏的不收；发出去时标明是数据", () => {
   const dir = (path, size_on_disk = 5) => ({ path, kind: "dir", size_on_disk });
   let q = quotes.added(quotes.NONE, { scan_id: "s1", items: [dir("C:\\a"), dir("C:\\b", 2e9)], total: 2 });

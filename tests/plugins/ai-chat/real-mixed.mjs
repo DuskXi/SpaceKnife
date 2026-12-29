@@ -12,6 +12,7 @@ import { parseArgs } from "node:util";
 import { openBackend } from "./backend.mjs";
 import { keyFrom, startGateway } from "./gateway.mjs";
 import { MIXED, TALKS } from "./mixed.mjs";
+import { surveying } from "./survey.mjs";
 
 const { values: o } = parseArgs({ options: { cli: { type: "string" }, work: { type: "string" }, env: { type: "string" }, budget: { type: "string", default: "5" }, model: { type: "string", default: "haiku" }, only: { type: "string" }, turns: { type: "string", default: "9" }, tag: { type: "string", default: "mixed" } } });
 if (!o.env) {
@@ -40,7 +41,8 @@ try {
   const { run } = await core("agent.js");
   const { userMessage, textOf } = await core("messages.js");
   console.log(`模型：${model}；已经花了 $${gateway.spent.toFixed(3)}，上限 $${o.budget}`);
-  for (const [name, d] of Object.entries(MIXED)) {
+  for (const [name, plain] of Object.entries(MIXED)) {
+    const d = surveying(plain); // （插件自己会用 survey 一次问完，和真的程序一样）
     if (o.only && !o.only.split(",").includes(name)) continue;
     const drives = { name: "list_drives", description: "The drives of this computer: size, used and free space.", input_schema: { type: "object", properties: {} } };
     globalThis.sk = {
