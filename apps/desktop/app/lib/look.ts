@@ -30,7 +30,7 @@ const NODES: Readonly<Record<string, readonly string[]>> = {
   build_output: ["code/build"],
   code_packages: ["code/packages", "exec/java-browser"],
   programs: ["exec/program"],
-  installers: ["exec/installer", "exec/exe"],
+  installers: ["exec/installer"],
   game_assets: ["other/packed", "game/packs"],
   game_images: ["other/rom"],
   virtual_disks: ["archive/vm"],
@@ -66,6 +66,14 @@ const NODES: Readonly<Record<string, readonly string[]>> = {
   archives_and_installers: ["archive/compressed", "archive/image", "exec/installer"],
   logs_and_temporary: ["exec/records", "other/temp"],
   other: ["other/unrecognised", "other/resources"],
+};
+/** Where the class tree may have it instead: it goes by the place where the materials go by the name,
+ * or the other way round (the weights in a checkpoint's folder, a small `.json`). */
+const ELSE: Readonly<Record<string, readonly string[]>> = {
+  model_weights: ["data/checkpoint"],
+  training_checkpoints: ["data/weights"],
+  installers: ["exec/exe"],
+  text_and_settings: ["data/records"],
 };
 /** What no class stands for: a hue of the class it is nearest to. */
 const NO_NODE: Readonly<Record<string, readonly [string, number]>> = {
@@ -106,10 +114,13 @@ export function nodeOfLook(word: string, bytes: number, tree: ClassTree, inside:
   const find = (id: string) => (tree.index(id, 3) !== NONE ? tree.index(id, 3) : tree.index(id, 2));
   const own = (word.includes("/") ? [word] : (NODES[word] ?? [])).map(find).filter((n) => n !== NONE);
   if (!own.length) return NONE;
-  const mine = [...inside].filter(([n, b]) => b > 0 && own.some((o) => n === o || tree.at(n)!.parent === o)).sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+  const among = (list: readonly number[]) => [...inside].filter(([n, b]) => b > 0 && list.some((o) => n === o || tree.at(n)!.parent === o)).sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+  const mine = among(own);
   // (a good part of it is enough: in a whole drive the rest is in many of the others, and the largest
   // of those, a game's, says nothing about it)
   if (mine.reduce((a, [, b]) => a + b, 0) >= bytes / 5) return mine[0]![0];
+  const instead = among((ELSE[word] ?? []).map(find)).find(([, b]) => b >= bytes / 2);
+  if (instead) return instead[0];
   const from = tree.at(tree.up(own[0]!, 1))!.id;
   const there = [...inside]
     .map(([node, b]) => ({ node, fits: takenOver(tree, node, from), off: Math.abs(b - bytes), enough: b >= bytes / 2 }))

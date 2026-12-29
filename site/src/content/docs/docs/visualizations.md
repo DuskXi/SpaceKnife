@@ -146,7 +146,7 @@ With the **Classes** coloring, three small squares follow the **Classes** button
 
 - Changing the level only changes colors; no block moves. All views share it, and it is also in **Settings › Appearance › Class detail**.
 - The colors in one class are shades of the same family. A picture has at most 12: the largest groups get one of their own, the others stay in their class's color. A color once given stays for the rest of the scan, however you zoom.
-- A folded folder that is 80% or more of one kind is tinted in its color.
+- A folded folder that is 80% or more of one kind is tinted in its color. One with several kinds, but 80% or more of one class, is tinted in the color of the class. Anything more mixed is gray.
 
 **The legend**: rest the pointer on **Classes** and the legend lists how much each class in the picture takes and which groups or languages are in it. A filled swatch has a color of its own, an empty one shares it. Move the pointer into the legend and click a class to **look at it alone**: what is in it gets clearly different colors, everything else turns gray. Click it again or press <kbd>Esc</kbd> to see all classes. With the keyboard, press <kbd>↓</kbd> on **Classes** to go into the legend.
 
@@ -156,7 +156,7 @@ SpaceKnife knows some folders: a Steam library, Docker's data, a Git repository,
 
 - Knowing takes evidence, such as install records in the folder. A folder that is only named like one has no light; in paths it has a gray dashed bracket and says "Named like …". The hover card and the details panel say what it was known by.
 - A picture lights at most eight of them, the largest first. The name is written after the size where it fits; a very large one without the room has only the light: point at it and read the hover card.
-- Several of a kind side by side get one light, on the folder they are in. Your own projects are not lit one by one: a folder with several of them says "Where projects are kept". Places that aren't lit are still named in the hover card and the details panel.
+- A folder that is mostly several of one kind gets one light for all of them. Your own projects are not lit one by one: a folder with several of them says "Where projects are kept". Places that aren't lit are still named in the hover card and the details panel.
 - It only says what the folder is, **not that it can be deleted**. For that see [Free up space](../cleanup/).
 - To do without, turn off **Settings › Appearance › Point out known places**.
 

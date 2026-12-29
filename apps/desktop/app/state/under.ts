@@ -9,6 +9,7 @@ import { call } from "@/state/actions";
 import type { Row, Stands } from "@/state/pointAt";
 import { get, setting } from "@/state/store";
 import { Kind } from "@/visual/frame";
+import { foldedClass } from "@/visual/kinds";
 import type { VisualFrame } from "@/visual/types";
 
 const TAG_COLORS = ["", "red", "yellow", "green", "blue"];
@@ -41,7 +42,10 @@ function* outwards(f: VisualFrame, row: number): Generator<number> {
   for (let r = row; r >= 0; r = f.parent[r]!) yield r;
 }
 
-const classOf = (f: VisualFrame, row: number): string | undefined => get().vocab?.classes[f.cls[row]!]?.id;
+const classOf = (f: VisualFrame, row: number): string | undefined => {
+  const folded = foldedClass(f, row);
+  return get().vocab?.classes[folded < 0 ? f.cls[row]! : folded]?.id;
+};
 
 /** How well what a row stands for fits what the pointer is on: 0 not at all, more is more exactly. */
 export function fits(s: Stands, u: Under): number {
@@ -55,7 +59,7 @@ export function fits(s: Stands, u: Under): number {
     const kinds = f.shades;
     const at = kinds?.node(row) ?? -1;
     if (!kinds || at < 0) return 0;
-    const level = ([3, 2] as const).find((l) => kinds.tree.at(kinds.tree.up(at, l))?.id === s.cls);
+    const level = ([3, 2, 1] as const).find((l) => kinds.tree.at(kinds.tree.up(at, l))?.id === s.cls);
     return level ?? 0;
   }
   if (s.paths) {

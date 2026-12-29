@@ -40,13 +40,14 @@ const endOf = (p: Piece): number => (p.kind === "part" ? p.at : p.kind === "dots
 export type Piece = { kind: "part"; at: number } | { kind: "dots"; from: number; to: number } | { kind: "span"; span: KnownSpan; kids: Piece[]; plate: boolean };
 
 /** How many steps `piecesOf` has: at the last one only where one is is left. */
-export const CUTS = 6;
+export const CUTS = 7;
 /** From this step on the drive is said in short (「C:」). */
 export const SHORT_ROOT = 4;
 
 /** The parts of a path, those of a place together. `cut` gives up more and more of it: 1 the parts
  * between the drive, the places and the end; 2 the ones inside a place; 3 a place is only its name;
- * 4 the drive's own name (whoever draws it: SHORT_ROOT); 5 all between the drive and the last piece; 6 all but that. The
+ * 4 the drive's own name (whoever draws it: SHORT_ROOT); 5 all places but the outermost, which says
+ * whose it is; 6 all between the drive and the last piece; 7 all but that. The
  * last part always stays, with 1 also the `keep` parts in front of it: they say more than the first. */
 export function piecesOf(count: number, spans: readonly KnownSpan[], cut: number, keep = 0): Piece[] {
   const last = count - 1;
@@ -83,8 +84,12 @@ export function piecesOf(count: number, spans: readonly KnownSpan[], cut: number
     list = inSpans(list, (p) => ({ ...p, plate: true, kids: p.span.to === last ? p.kids.slice(-1) : [] }));
     list = list.filter((p, i, all) => p.kind !== "dots" || (all[i + 1]?.kind !== "span" && all[i - 1]?.kind !== "span"));
   }
-  if (cut >= 5 && list.length > 2) list = [list[0]!, { kind: "dots", from: endOf(list[0]!) + 1, to: startOf(list[list.length - 1]!) - 1 }, list[list.length - 1]!];
-  if (cut >= 6) list = list.slice(-1);
+  if (cut >= 5) {
+    const outer = list.find((p) => p.kind === "span");
+    list = list.filter((p, i) => p.kind !== "span" || p === outer || i === list.length - 1);
+  }
+  if (cut >= 6 && list.length > 2) list = [list[0]!, { kind: "dots", from: endOf(list[0]!) + 1, to: startOf(list[list.length - 1]!) - 1 }, list[list.length - 1]!];
+  if (cut >= 7) list = list.slice(-1);
   return list;
 }
 

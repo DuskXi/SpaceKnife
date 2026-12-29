@@ -18,18 +18,19 @@ vi.mock("@/state/actions", () => ({ call }));
 import { edges, underPointer } from "./under";
 
 const tree = testTree();
-/** 0 a folder, 1 a Rust file in it with a red tag, 2 some small items in it, 3 a film beside it */
+/** 0 a folder, 1 a Rust file in it with a red tag, 2 some small items in it, 3 a film beside it, 4 a
+ * folded folder of several kinds of code */
 const frame = {
   info: { seq: 1, generation: 1, breadcrumb: [{ key: 50, label: "C:" }] },
-  count: 4,
-  key: [10, 11, 1 << 30, 13],
-  node: [10, 11, -1, 13],
-  parent: [-1, 0, 0, -1],
-  kind: [Kind.FOLDER, Kind.FILE, Kind.SMALL, Kind.FILE],
-  cls: [255, 0, 255, 1],
-  tag: [0, 1, 0, 0],
-  names: ["old", "a.rs", "", "b.mp4"],
-  shades: { tree, node: (r: number) => (r === 1 ? tree.index("code/rust", 3) : r === 3 ? tree.index("video/film", 2) : -1) },
+  count: 5,
+  key: [10, 11, 1 << 30, 13, 14],
+  node: [10, 11, -1, 13, 14],
+  parent: [-1, 0, 0, -1, -1],
+  kind: [Kind.FOLDER, Kind.FILE, Kind.SMALL, Kind.FILE, Kind.COLLAPSED],
+  cls: [255, 0, 255, 1, 255],
+  tag: [0, 1, 0, 0, 0],
+  names: ["old", "a.rs", "", "b.mp4", "src"],
+  shades: { tree, node: (r: number) => (r === 1 ? tree.index("code/rust", 3) : r === 3 ? tree.index("video/film", 2) : r === 4 ? tree.index("code", 1) : -1) },
 } as unknown as VisualFrame;
 
 const rows: Record<string, Point> = {
@@ -88,6 +89,8 @@ describe("the rows for the block under the pointer", () => {
     expect(under()).toEqual(["video"]);
     await over(0); // the folder itself: of no class
     expect(under()).toEqual(["folder"]);
+    await over(4); // several kinds of code: the class says it, none of its groups
+    expect(under()).toEqual(["code"]);
     await over(null);
     expect(under()).toEqual([]);
   });

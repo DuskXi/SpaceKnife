@@ -35,6 +35,12 @@ describe("nodeOfLook", () => {
     expect(at("pictures", 50, { "code/media": 200, "code/build-folder": 50 })).toBe("code/media");
   });
 
+  it("is what the tree calls it where the two go by different things", () => {
+    expect(at("model_weights", 76, { "data/checkpoint": 100 })).toBe("data/checkpoint");
+    expect(at("model_weights", 76, { "data/checkpoint": 900, "data/weights": 70 })).toBe("data/weights");
+    expect(at("installers", 100, { "exec/exe": 100 })).toBe("exec/exe");
+  });
+
   it("isn't taken for something else that only is larger", () => {
     // a whole drive: files of unknown kinds are in games as well
     expect(at("unknown_extension", 500, { "other/unknown": 160, "game/packs": 900, "exec/in-image": 120 })).toBe("other/unknown");

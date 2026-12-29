@@ -9,6 +9,11 @@ import { type RGBA, rgba } from "@/treemap/paint";
 import { Kind } from "./frame";
 import type { RowKinds, VisualFrame } from "./types";
 
+export interface Mixed {
+  bytes: number;
+  folded: boolean;
+}
+
 /** A frame's colours at a class level. */
 export interface RowShades extends Shades {
   readonly tree: ClassTree;
@@ -18,12 +23,16 @@ export interface RowShades extends Shades {
   readonly only: number;
   /** bytes drawn per group or kind */
   readonly weights: ReadonlyMap<number, number>;
+  /** what is nearly all of one class, but of no one group or kind in it: per class the bytes drawn,
+   * and whether folded folders are among it */
+  readonly mixed: ReadonlyMap<number, Mixed>;
   /** a class's five hues, by its node */
   family(top: number): readonly string[];
-  /** what the row's colour stands for, NONE when it is not one of these */
+  /** what the row's colour stands for: a kind, a group, or the class alone of what is mixed in it;
+   * NONE: of nothing there is enough */
   node(row: number): number;
-  /** the fill of a file or of small files, of a folded folder nearly all of one kind over the grey it
-   * would have (`ground`); null: as without class levels */
+  /** the fill of a file or of small files, of a folded folder nearly all of one kind or class over the
+   * grey it would have (`ground`); null: as without class levels */
   fill(row: number, ground: RGBA): RGBA | null;
 }
 
@@ -35,10 +44,17 @@ export interface ShadeOptions {
   family: (top: number) => readonly string[];
 }
 
+/** The class a folded folder is nearly all of (its place in the class list), -1: of none. At 「粗」 its
+ * tint is that class's. */
+export function foldedClass(f: Pick<VisualFrame, "kind"> & Partial<Pick<VisualFrame, "kinds">>, i: number): number {
+  return f.kinds && f.kind[i] === Kind.COLLAPSED && f.kinds.topShare[i]! >= 100 * FOLD_SHARE ? f.kinds.top[i]! : -1;
+}
+
 /** 「N 个小项」 take the colour of what is half of them or more, like at 「粗」. */
 const HALF = 0.5;
 
-/** What stands for a row at a level: its kind where that takes enough of it, else its group, else none. */
+/** What stands for a row at a level: its kind where that takes enough of it, else its group, else its
+ * class (a game's folder of videos, sound and packs is a game's), else none. */
 function nodeOf(f: VisualFrame, k: RowKinds, tree: ClassTree, level: 2 | 3, i: number): number {
   const kind = f.kind[i]!;
   const least = kind === Kind.FILE ? 0 : kind === Kind.SMALL ? HALF : kind === Kind.COLLAPSED ? FOLD_SHARE : 2;
@@ -46,18 +62,26 @@ function nodeOf(f: VisualFrame, k: RowKinds, tree: ClassTree, level: 2 | 3, i: n
     const n = tree.node(3, k.detail[i]!);
     if (n !== NONE) return n;
   }
-  return k.midShare[i]! >= 100 * least ? tree.node(2, k.mid[i]!) : NONE;
+  if (k.midShare[i]! >= 100 * least) return tree.node(2, k.mid[i]!);
+  return k.topShare[i]! >= 100 * least ? tree.node(1, k.top[i]!) : NONE;
 }
 
 export function shadeRows(f: VisualFrame, kinds: RowKinds, o: ShadeOptions): RowShades {
   const at = new Int16Array(f.count).fill(NONE);
   const weights = new Map<number, number>();
+  const mixed = new Map<number, Mixed>();
   for (let i = 0; i < f.count; i++) {
     const n = nodeOf(f, kinds, o.tree, o.level, i);
     if (n === NONE) continue;
     at[i] = n;
-    weights.set(n, (weights.get(n) ?? 0) + Number(f.size[i]));
+    const bytes = Number(f.size[i]);
+    if (o.tree.at(n)!.level > 1) weights.set(n, (weights.get(n) ?? 0) + bytes);
+    else {
+      const had = mixed.get(n);
+      mixed.set(n, { bytes: (had?.bytes ?? 0) + bytes, folded: !!had?.folded || f.kind[i] === Kind.COLLAPSED });
+    }
   }
+  // (what is mixed takes none of the twelve: nothing else in the picture changes its colour for it)
   const shades = shade({ ...o, weights });
   return {
     ...shades,
@@ -65,6 +89,7 @@ export function shadeRows(f: VisualFrame, kinds: RowKinds, o: ShadeOptions): Row
     level: o.level,
     only: o.only,
     weights,
+    mixed,
     family: o.family,
     node: (i) => (i >= 0 && i < f.count ? at[i]! : NONE),
     fill(i, ground) {

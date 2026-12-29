@@ -290,7 +290,11 @@ Limits the disk read load a scan may cause.
 
 Groups files by extension for treemap colors, :class: filters and class statistics.
 
-This page has no switches or choices: it is the file class editor. See [Tags and file classes](../tags-classes/).
+| Setting | Default | Values | Description | Key |
+| --- | --- | --- | --- | --- |
+| Files in project folders count as | What they are; output is code | What they are; output is code `"files_and_output"` · What they are `"files"` · Code `"all"` | A project is a folder with a mark such as .git, Cargo.toml or package.json. This changes colours, class totals and :class: filters. Output: what is built, downloaded dependencies, version control and development caches. Files in no class always count as code with their project. | `classes.projects` |
+
+The rest of the page is the file class editor. See [Tags and file classes](../tags-classes/).
 
 ### Tags
 

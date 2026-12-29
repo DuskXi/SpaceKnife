@@ -8,9 +8,11 @@ import { badgeRoom, type ChangeBadge, changeText, diffColor, isMoved, moveColor,
 import { FONT_MONO, FONT_UI } from "@/lib/fonts";
 import { t } from "@/lib/i18n";
 import type { PlaceTone } from "@/lib/places";
+import { hexOfRgb, tintOf } from "@/lib/classShades";
 import { palette } from "@/lib/theme";
 import { branchFill } from "@/visual/colors";
 import { type AlsoText, alsoText, DEPTH, type GlowBox, glowOf, type KnownRow, LINE, LINE_ALPHA, REACH, SHED, shedRoom, strength } from "@/visual/known";
+import { foldedClass } from "@/visual/kinds";
 import { ICON_ROOM, ICON_SIZE, type LabelIcon, placeColor, rowPlace } from "@/visual/places";
 
 import { Flag, Kind, Label, type DrawFrame } from "./frame";
@@ -206,7 +208,7 @@ export function blockRadius(kind: number, g: { fileRadius: number; folderRadius:
 /** Fill of a block that is not an open folder. 「顶层分支」 needs the frame's branch and depth columns
  * (a frame without them is neutral). */
 export function fillOf(
-  f: Pick<DrawFrame, "kind" | "cls" | "tone" | "delta"> & Partial<Pick<DrawFrame, "branch" | "depth" | "dstat" | "size" | "shades">>,
+  f: Pick<DrawFrame, "kind" | "cls" | "tone" | "delta"> & Partial<Pick<DrawFrame, "branch" | "depth" | "dstat" | "size" | "shades" | "kinds">>,
   i: number,
   mode: ColorMode,
   classIds: string[],
@@ -224,15 +226,24 @@ export function fillOf(
   if (mode === "branch") return branchFill(f.branch?.[i] ?? 0, f.depth?.[i] ?? 1);
   const shaded = mode === "class" ? f.shades?.fill(i, rgba(T.collapsed)) : null;
   if (shaded) return shaded;
-  if (kind === Kind.COLLAPSED || kind === Kind.MORE) return rgba(T.collapsed);
+  if (kind === Kind.COLLAPSED || kind === Kind.MORE) return (mode === "class" && foldedTint(f, i, rgba(T.collapsed), classIds, classColors)) || rgba(T.collapsed);
   if (mode === "flat") return rgba(T.flat.file);
   if (mode === "time" && (kind === Kind.FILE || kind === Kind.SMALL)) {
     return rgba((T.time as Record<string, string>)[String(f.tone[i])] ?? T.time[4]);
   }
-  const custom = classColors?.[f.cls[i]!];
-  if (custom) return rgba(custom);
-  const cls = classIds[f.cls[i]!] ?? "other";
-  return rgba((T.class as Record<string, string>)[cls] ?? T.class.other);
+  return rgba(classHex(f.cls[i]!, classIds, classColors));
+}
+
+const classHex = (cls: number, ids: string[], own?: string[]): string => {
+  const T = palette().treemap.class as Record<string, string>;
+  return own?.[cls] || (T[ids[cls] ?? "other"] ?? T.other!);
+};
+
+/** 「粗」: a folded folder nearly all of one class, over the grey it would have; null: of none, or the
+ * finer levels have its colour (`shades`). */
+export function foldedTint(f: Pick<DrawFrame, "kind"> & Partial<Pick<DrawFrame, "shades" | "kinds">>, i: number, ground: RGBA, classIds: string[], classColors?: string[]): RGBA | null {
+  const cls = f.shades ? -1 : foldedClass(f, i);
+  return cls < 0 ? null : rgba(tintOf(hexOfRgb(ground), classHex(cls, classIds, classColors)));
 }
 
 /** The stripes over what moved in a comparison (UI-W6-44): dark ones where the label is light, light

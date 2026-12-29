@@ -12,7 +12,7 @@ import Icon from "@/components/ui/Icon.vue";
 import Kbd from "@/components/ui/Kbd.vue";
 import { colorOf } from "@/lib/classes";
 import { legendOf } from "@/lib/classLegend";
-import { colorLegend } from "@/lib/colorLegend";
+import { colorLegend, MIXED } from "@/lib/colorLegend";
 import { fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { pageName } from "@/lib/settingsPages";
@@ -61,7 +61,7 @@ const say = (id: string, name: string) => (only.value === id ? t("看回所有�
       <span class="swatch" :style="{ background: c.color }" />
       <span class="lt-label">{{ c.name }}</span>
     </component>
-    <div class="lt-row wide"><span class="swatch" :style="{ background: collapsed }" /><span class="lt-label">{{ t("折叠的文件夹、「+N 项」") }}</span></div>
+    <div class="lt-row wide"><span class="swatch" :style="{ background: collapsed }" /><span class="lt-label">{{ MIXED() }}</span></div>
   </div>
   <div v-else class="lt-tree">
     <div v-for="c in rows" :key="c.id" v-point="{ view: viewId, cls: c.id, color: c.color }" :class="['lt-group', { off: only && only !== c.id }]" :data-class="c.id" data-level="1">
@@ -70,9 +70,10 @@ const say = (id: string, name: string) => (only.value === id ? t("看回所有�
         <span class="mono">{{ fmtSize(c.bytes) }}</span>
       </button>
       <div class="lt-kids">
-        <template v-if="only && only !== c.id"><span class="lt-kid"><span class="swatch" :style="{ background: c.items[0]!.color }" />{{ t("灰的") }}</span></template>
+        <template v-if="only && only !== c.id"><span class="lt-kid"><span class="swatch" :style="{ background: c.items[0]?.color ?? c.mixed ?? c.color }" />{{ t("灰的") }}</span></template>
         <template v-else>
           <span v-for="k in c.own" :key="k.node" v-point="{ view: viewId, cls: k.id, color: k.color }" class="lt-kid" :data-class="k.id" :data-level="k.level"><span class="swatch" :style="{ background: k.color }" />{{ k.name }}</span>
+          <span v-if="c.mixed" class="lt-kid"><span class="swatch" :style="{ background: c.mixed }" />{{ t("几种混着的文件夹") }}</span>
           <span v-for="k in c.rest" :key="k.node" v-point="{ view: viewId, cls: k.id, color: k.color }" class="lt-kid rest" :data-class="k.id" :data-level="k.level"><span class="swatch hollow" :style="{ color: k.color }" />{{ k.name }}</span>
           <span v-if="c.more" class="lt-kid rest">{{ t("还有 {n} 种", { n: c.more }) }}</span>
         </template>
@@ -80,7 +81,7 @@ const say = (id: string, name: string) => (only.value === id ? t("看回所有�
     </div>
   </div>
   <div class="lt-note muted">
-    {{ shades ? t("占得多的先有自己的颜色，最多 12 种；空心的没有，和别的合用。折叠的文件夹里八成以上是同一种时，带一点那种颜色。") : legend.notes[0] }}
+    {{ shades ? t("占得多的先有自己的颜色，最多 12 种；空心的没有，和别的合用。折叠的文件夹里八成以上是同一种或同一大类时，带一点那种颜色。") : legend.notes[0] }}
     {{ leveled ? t("点一个大类只看它。") : "" }}
   </div>
   <div class="lt-hint">
