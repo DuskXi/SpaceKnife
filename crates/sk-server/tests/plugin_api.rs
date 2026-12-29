@@ -261,9 +261,9 @@ fn calls() -> Vec<(&'static str, &'static str, Value)> {
         ("scan.start", "close_scan"),
         ("snapshots.read", "list_snapshots"),
         ("snapshots.read", "open_snapshot"),
-        ("basket.stage", "stage_for_deletion"),
         ("basket.stage", "deletion_basket"),
         // (and scan.read: one alone is not enough)
+        ("basket.stage and scan.read", "stage_for_deletion"),
         ("view.control and scan.read", "show"),
     ] {
         out.push((p, "tools.call", tool(name, json!({}))));
