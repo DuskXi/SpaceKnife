@@ -674,7 +674,10 @@ impl Places {
         let n = nodes.len();
         let version = nodes.version();
         match &mut *state {
-            Some(s) if s.n <= n && Arc::ptr_eq(&s.found.lib, &lib) => {
+            // (mostly new, as when a whole drive comes in at once: all of it anew, on all threads)
+            Some(s)
+                if s.n <= n && n - s.n <= s.n.max(1 << 20) && Arc::ptr_eq(&s.found.lib, &lib) =>
+            {
                 if s.n < n || s.version != version {
                     s.update(nodes, n);
                     s.version = version;
