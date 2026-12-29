@@ -492,6 +492,72 @@ async fn a_folder_and_no_release() {
     srv.shutdown();
 }
 
+/// The source of a plugin has its manifest and its page as well, and shows nothing (docs/plugins.md,
+/// section 8.4): it isn't installed, and who chose it hears where the built one is.
+#[tokio::test]
+async fn source_code_is_not_installed() {
+    let _g = LOCK.lock().await;
+    let (srv, c, git) = start().await;
+    let put = |repo: &str, tag: &str, version: &str, built: bool| {
+        let (script, file) = match built {
+            true => ("./assets/index.js", "assets/index.js"),
+            false => ("/src/main.ts", "src/main.ts"),
+        };
+        let page = format!("<script type=\"module\" src=\"{script}\"></script>");
+        let toml = manifest(version, "");
+        let files = [("plugin.toml", &*toml), ("index.html", &*page), (file, "1")];
+        git.put(repo, tag, &files)
+    };
+    put("/lenny/tools", "v1.0.0", "1.0.0", true);
+    put("/lenny/tools", "v1.1.0", "1.1.0", true);
+    put("/lenny/tools", "v1.2.0", "1.2.0", false);
+    let url = format!("{}/lenny/tools", git.base);
+    // by itself: the newest that was built, and why not the newer one
+    let p = look(&c, &url, "").await.unwrap();
+    assert_eq!(
+        (&p["plugin"]["version"], &p["problems"]),
+        (&json!("1.1.0"), &json!([]))
+    );
+    let skipped = p["skipped"][0].as_str().unwrap();
+    assert!(
+        skipped.starts_with("1.2.0：") && skipped.contains("src/main.ts"),
+        "{skipped}"
+    );
+    // chosen: what it is, and which one to take
+    let p = look(&c, &url, "1.2.0").await.unwrap();
+    let said = |p: &Value, n: usize| p["problems"][n].as_str().unwrap_or_default().to_owned();
+    assert!(said(&p, 0).contains("npm run build"), "{p}");
+    assert!(
+        said(&p, 1).contains("v1.1.0") && said(&p, 1).contains("成品"),
+        "{p}"
+    );
+    let all = json!({"preview_id": p["preview_id"], "permissions": {}});
+    let e = c.call("plugin.install", all).await.unwrap_err();
+    assert!(e.message.contains("npm run build"), "{}", e.message);
+
+    // nothing was built anywhere
+    put("/lenny/source", "v1.0.0", "1.0.0", false);
+    put("/lenny/source", "v1.1.0", "1.1.0", false);
+    let url = format!("{}/lenny/source", git.base);
+    let e = look(&c, &url, "").await.unwrap_err();
+    assert!(
+        e.contains("1.1.0：") && e.contains("1.0.0：") && e.contains("npm run build"),
+        "{e}"
+    );
+    let p = look(&c, &url, "1.1.0").await.unwrap();
+    assert!(said(&p, 1).contains("请作者发布"), "{p}");
+    // nor released
+    put("/lenny/fresh", "", "0.1.0", false);
+    let p = look(&c, &format!("{}/lenny/fresh", git.base), "")
+        .await
+        .unwrap();
+    assert!(
+        said(&p, 0).contains("src/main.ts") && said(&p, 1).contains("还没有发布过版本"),
+        "{p}"
+    );
+    srv.shutdown();
+}
+
 #[tokio::test]
 async fn sent_elsewhere() {
     let _g = LOCK.lock().await;
@@ -614,7 +680,11 @@ async fn what_a_bad_server_answers() {
     {
         let mut repos = git.state.repos.lock();
         let r = repos.get_mut("/lenny/tools").unwrap();
-        let evil = commit_of(&[("plugin.toml", &toml), ("index.html", "<script src=evil>")]).1;
+        let evil = commit_of(&[
+            ("plugin.toml", &toml),
+            ("index.html", "<script>evil</script>"),
+        ])
+        .1;
         r.packs.values_mut().for_each(|p| *p = evil.clone());
     }
     let e = look(&c, &url, "").await.unwrap_err();
@@ -632,7 +702,10 @@ async fn through_a_proxy() {
     let toml = manifest("1.0.0", "");
     let page = ("index.html", "<p>");
     let files = [("plugin.toml", &*toml), page];
-    let evil = [("plugin.toml", &*toml), ("index.html", "<script src=evil>")];
+    let evil = [
+        ("plugin.toml", &*toml),
+        ("index.html", "<script>evil</script>"),
+    ];
     let repo = "/lenny/tools";
     let url = format!("{}{repo}", git.base);
     let host = proxy.base.strip_prefix("http://").unwrap().to_owned();

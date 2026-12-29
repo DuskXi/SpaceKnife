@@ -776,6 +776,10 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
                 crate::compute::blocking(move || server.plugins.inspect(found.files, found.source));
             let mut out = preview(&*looked.await?.map_err(refused)?);
             (out.versions, out.skipped) = (found.versions, found.skipped);
+            // (right after what is wrong with this one)
+            if let Some(where_to) = found.built {
+                out.problems.insert(out.problems.len().min(1), where_to);
+            }
             return Ok(out);
         }
         if !p.catalog.is_empty() {

@@ -42,7 +42,7 @@ onScopeDispose(() => [...timers, late].forEach(clearTimeout));
     <span class="muted small" role="status">{{ step }}</span>
     <PluginProgress v-if="plugin.busy" :busy="plugin.busy" />
     <div v-else class="sb-bar indeterminate" role="progressbar" :aria-label="step"><span /></div>
-    <p v-if="quiet && plugin.view" class="small" role="alert">{{ t("它一直没有说好了") }}</p>
+    <p v-if="(quiet || (long && plugin.trouble)) && plugin.view" class="small" role="alert">{{ plugin.trouble ? t("它一直没有说好了：{why}", { why: plugin.trouble }) : t("它一直没有说好了") }}</p>
     <div v-if="long" class="plugin-buttons">
       <button v-if="plugin.view" class="ghost small" @click="showAnyway()">{{ t("直接显示") }}</button>
       <button class="ghost small" @click="reopenPlugin()">{{ t("重新打开") }}</button>

@@ -764,6 +764,8 @@ str_enum! {
         Busy = "busy",
         /// which folders it is looking at: `looks`, empty for none any more
         Looks = "looks",
+        /// the first thing that went wrong in it: `detail` says it, for who waits for the page
+        Trouble = "trouble",
         /// a key of the window's pressed in it: `palette` (Ctrl+K), `leave` (F6, Escape), and for
         /// its own tab `close` (Ctrl+W), `next` and `previous` (Ctrl+Tab)
         Key = "key",

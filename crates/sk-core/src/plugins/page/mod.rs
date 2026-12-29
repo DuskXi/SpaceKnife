@@ -4,7 +4,11 @@
 //!
 //! The answers are made here, once, for both shells. A shell only hands them on.
 
+mod built;
+
 use std::sync::Arc;
+
+pub use built::unbuilt;
 
 use super::package::Files;
 

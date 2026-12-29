@@ -150,6 +150,8 @@ pub struct View {
     /// the last question not answered yet, since when
     asked: Mutex<Option<Instant>>,
     hung: AtomicBool,
+    /// something went wrong in it, and the interface has heard of the first of it
+    troubled: AtomicBool,
     /// the tools, for this view: the scans it opens are its own to close
     toolbox: Toolbox,
     /// calls under way, by the page's number
@@ -745,6 +747,7 @@ impl PluginHost {
             looks: Mutex::default(),
             singly: Mutex::default(),
             hung: AtomicBool::new(false),
+            troubled: AtomicBool::new(false),
             toolbox: Toolbox::for_plugin(server.clone(), plugin),
             calls: Mutex::default(),
             requests: Arc::new(Semaphore::new(api::REQUESTS)),
@@ -1096,6 +1099,29 @@ impl PluginHost {
         });
     }
 
+    /// The page asked for a file that the plugin doesn't have. Its author reads that in the output, and
+    /// the user where they wait for the page: it may be all there is to know.
+    pub fn missing(&self, server: &Server, view: &str, path: &str) {
+        let Some(v) = self.get(view).filter(|v| v.may_say()) else {
+            return;
+        };
+        // (browsers ask for that one by themselves)
+        if path.ends_with("favicon.ico") {
+            return;
+        }
+        let path: String = sk_core::plugins::manifest::visible(path.trim_start_matches('/'));
+        let path: String = path.chars().take(200).collect();
+        let what = tr!("页面要的文件 {path} 不在插件里", path = path);
+        self.note(&v.plugin, "error", what.clone());
+        self.trouble(server, &v, &what);
+    }
+
+    fn trouble(&self, server: &Server, v: &View, what: &str) {
+        if !v.troubled.swap(true, Ordering::AcqRel) {
+            self.tell(server, v, PluginViewNews::Trouble, what);
+        }
+    }
+
     /// The user wants the page to stop what it is at.
     pub fn stop_work(&self, view: &str) {
         if let Some(v) = self.get(view) {
@@ -1180,9 +1206,18 @@ impl PluginHost {
             let level = ["debug", "info", "warn", "error"]
                 .into_iter()
                 .find(|x| *x == l.level);
-            let text = sk_core::plugins::manifest::visible(&l.text);
-            let text = text.chars().take(2000).collect();
-            self.note(&v.plugin, level.unwrap_or("info"), text);
+            let shown = |text: &str, most| -> String {
+                let text = sk_core::plugins::manifest::visible(text);
+                text.chars().take(most).collect()
+            };
+            // (where it was, the author reads below)
+            if level == Some("error")
+                && let Some(first) = l.text.lines().find(|l| !l.trim().is_empty())
+            {
+                let text = shown(first, 200);
+                self.trouble(server, &v, &tr!("页面报的错：{text}", text = text));
+            }
+            self.note(&v.plugin, level.unwrap_or("info"), shown(&l.text, 2000));
         }
     }
 

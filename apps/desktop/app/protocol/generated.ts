@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "04c4ef727c6342c5";
+export const SCHEMA_HASH = "400b0c550120711e";
 
 export interface AgeCond {
   end: number;
@@ -2473,7 +2473,7 @@ export interface PluginViewEvent {
   /** Which key, or how it ended */
   detail: string;
   looks: PluginLook[];
-  news: "show" | "ready" | "silent" | "answers" | "drawn" | "up" | "busy" | "looks" | "key" | "ended";
+  news: "show" | "ready" | "silent" | "answers" | "drawn" | "up" | "busy" | "looks" | "trouble" | "key" | "ended";
   /** The plugin's id */
   plugin: string;
   view: string;

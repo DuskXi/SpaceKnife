@@ -79,7 +79,8 @@ pub fn read(at: &Anchor, agreed: (&Manifest, &Files), host: &Host) -> Result<Cop
         return Err(moved());
     }
     let manifest = Manifest::read_for(&files, host).map_err(|r| No::Yet(r.problems.join("；")))?;
-    if let Some(why) = manifest.unfit(host) {
+    let unbuilt = || super::page::unbuilt(&manifest, &files);
+    if let Some(why) = manifest.unfit(host).or_else(unbuilt) {
         return Err(No::Yet(why));
     }
     if !same(agreed.0, &manifest) {

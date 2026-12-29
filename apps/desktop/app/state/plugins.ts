@@ -32,6 +32,8 @@ export interface OpenPlugin {
   waits?: boolean;
   /** it runs what its author built last, which nobody has looked at (section 8.9) */
   developing?: boolean;
+  /** the first thing that went wrong in the page */
+  trouble?: string;
   /** what the page says it is at */
   busy?: PluginBusy | null;
   /** since when it is */
@@ -311,6 +313,7 @@ export function onPluginView(ev: PluginViewEvent): void {
     return;
   }
   if (ev.news === "looks") return set({ looking: ev.looks.length ? { view: ev.view, name: p.name, places: ev.looks } : null });
+  if (ev.news === "trouble") return patch({ trouble: ev.detail });
   if (ev.news === "drawn" || ev.news === "up") {
     if (ev.news === "up" || !p.waits) patch({ loading: false });
     return;

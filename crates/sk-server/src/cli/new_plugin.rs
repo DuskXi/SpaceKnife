@@ -152,7 +152,7 @@ mod tests {
                 let f = all.iter().find(|(n, _)| n == name);
                 String::from_utf8(f.unwrap_or_else(|| panic!("{t:?}: {name}")).1.clone()).unwrap()
             };
-            // as it is written, before anything is built, SpaceKnife can read its manifest
+            // as it is written SpaceKnife can read its manifest, and says that it has to be built
             let folder = tempfile::tempdir().unwrap();
             for (name, bytes) in &all {
                 let path = folder.path().join(name);
@@ -161,7 +161,8 @@ mod tests {
             }
             let host = Host::new(env!("CARGO_PKG_VERSION"));
             let (found, problems) = sk_core::plugins::check(folder.path(), &host);
-            assert!(problems.is_empty(), "{t:?}: {problems:?}");
+            assert_eq!(problems.len(), 1, "{t:?}: {problems:?}");
+            assert!(problems[0].contains("src/main.ts"), "{t:?}: {problems:?}");
             let m = found.unwrap().0;
             assert_eq!(m.id, "me.my-space-report");
             assert_eq!(m.name.shown(), "My space report");
