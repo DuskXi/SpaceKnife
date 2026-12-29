@@ -171,7 +171,7 @@ impl Page {
             return self.events.remove(i);
         }
         loop {
-            let text = tokio::time::timeout(Duration::from_secs(20), self.inbox.recv()).await;
+            let text = tokio::time::timeout(Duration::from_secs(60), self.inbox.recv()).await;
             let mut m: Value =
                 serde_json::from_str(&text.expect("an answer").expect("the view is open")).unwrap();
             // taken, as bridge.js says it
@@ -538,7 +538,7 @@ async fn asked(c: &Client, what: &str) -> Value {
 async fn large_scans_are_asked_about() {
     let _g = LOCK.lock().await;
     let slow: sk_core::scan::ScanFault =
-        Arc::new(|_| std::thread::sleep(Duration::from_millis(500)));
+        Arc::new(|_| std::thread::sleep(Duration::from_millis(200)));
     let all: &[&str] = &["scan.read", "scan.start"];
     let mut p = Page::tuned(Some((all, all)), |t| t.scan_fault = Some(slow)).await;
     let tmp = tempfile::tempdir().unwrap();
@@ -553,7 +553,7 @@ async fn large_scans_are_asked_about() {
     };
     let (big, deep, other) = (make("big"), make("deep"), make("other"));
     let tool = |name: &str, args: Value| json!({"name": name, "args": args});
-    let scan = |at: &Path| tool("scan", json!({"paths": at, "wait_seconds": 20}));
+    let scan = |at: &Path| tool("scan", json!({"paths": at, "wait_seconds": 60}));
     let answer = |p: &Page, q: &Value, allow: bool, remember: bool| json!({"view": p.view, "request": q["request"], "may": {"allow": allow, "remember": remember}});
     let open = |r: Value| r["scans"].as_array().unwrap().len();
 

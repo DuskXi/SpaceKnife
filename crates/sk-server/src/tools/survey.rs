@@ -55,23 +55,24 @@ const SHOWN: usize = 100;
 // ------------------------------------------------------------------ what is asked
 
 /// Conditions on a file or folder; all that are given have to hold. In names, `*` is any text and
-/// `?` a character, and `build/` is a folder's only. Case matters where paths start with `/`.
+/// `?` a character, and one with a `/` at its end is a folder's only. Case matters where paths start
+/// with `/`.
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 struct IsArgs {
     /// In `any` only: a name for this way to be one, given with each row as `as`.
     #[serde(rename = "as")]
     label: Option<String>,
-    /// It is called one of these: `["node_modules"]`, `["*.sln", "*.csproj"]`.
+    /// It is called one of these.
     name: Vec<String>,
     /// It is called none of these.
     name_none: Vec<String>,
-    /// Its path ends with one of these: `["AppData/Local/npm-cache"]`. With `/` in front: all of
-    /// the path below the drive is so: `["/Users/*"]`.
+    /// Its path ends with one of these: folders with `/` between them, and its own name last. With a
+    /// `/` in front as well: that is all of its path below the drive.
     path: Vec<String>,
     /// Its path ends with none of these.
     path_none: Vec<String>,
-    /// One of these lies directly in it: `["Cargo.toml"]` makes a set of Rust projects.
+    /// One of these lies directly in it (a kind of folder is often told best by a file in it).
     has: Vec<String>,
     /// Each of these lies directly in it.
     has_all: Vec<String>,
@@ -205,7 +206,7 @@ struct TableArgs {
     holding: Vec<String>,
     /// With `of`: how much is in each, under names of your choice, with different things left out.
     measures: BTreeMap<String, MeasureArgs>,
-    /// With `of`: which of these names lie directly in each (`["*"]`: any, 40 at most).
+    /// With `of`: which of these names lie directly in each (`*`: any; 40 are shown at most).
     inside: Vec<String>,
     /// With `of`: the names directly in each that are none of these.
     inside_except: Vec<String>,
