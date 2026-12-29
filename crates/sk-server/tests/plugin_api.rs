@@ -2123,6 +2123,153 @@ async fn many_questions_at_once() {
     p.end().await;
 }
 
+/// Nothing that a question can have many of counts for more than it may: every number in it has an end
+/// (the security review, 29-01).
+#[tokio::test]
+async fn a_question_that_is_too_much() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&["scan.read"], &["scan.read"]).await;
+    let tmp = sample_tree();
+    let id = scan(&p.c, tmp.path()).await["scan_id"].clone();
+    let many = |n: usize, f: &dyn Fn(usize) -> Value| Value::Array((0..n).map(f).collect());
+    let names = |n: usize| many(n, &|i| json!(format!("n{i}")));
+    let same = |n: usize| many(n, &|_| json!("a"));
+    let sets = |n: usize| -> Value {
+        (0..n)
+            .map(|i| (format!("s{i}"), json!({"level": 1})))
+            .collect::<serde_json::Map<_, _>>()
+            .into()
+    };
+    let one = || json!({"a": {"level": 1}, "b": {"level": 2}});
+    let table = |t: Value| json!({"t": t});
+    let long = "x".repeat(65);
+    let measures = |n: usize| -> Value {
+        (0..n)
+            .map(|i| (format!("m{i}"), json!({})))
+            .collect::<serde_json::Map<_, _>>()
+            .into()
+    };
+    let ways = |n: usize| many(n, &|_| json!({"level": 1}));
+    let cases = [
+        ("sets", sets(33), table(json!({"of": "s0"}))),
+        (
+            "tables",
+            one(),
+            (0..17)
+                .map(|i| (format!("t{i}"), json!({"of": "a"})))
+                .collect::<serde_json::Map<_, _>>()
+                .into(),
+        ),
+        ("owner", one(), table(json!({"of": "a", "owner": same(2)}))),
+        (
+            "holding",
+            one(),
+            table(json!({"of": "a", "holding": ["b", "b"]})),
+        ),
+        (
+            "measures",
+            one(),
+            table(json!({"of": "a", "measures": measures(7)})),
+        ),
+        (
+            "group_by",
+            one(),
+            table(json!({"group_by": ["class", "ext", "year"]})),
+        ),
+        (
+            "inside",
+            one(),
+            table(json!({"of": "a", "inside": names(101)})),
+        ),
+        (
+            "inside_except",
+            one(),
+            table(json!({"of": "a", "inside_except": names(101)})),
+        ),
+        (
+            "beside",
+            one(),
+            table(json!({"of": "a", "beside": names(101)})),
+        ),
+        (
+            "names",
+            json!({"a": {"name": names(2001)}}),
+            table(json!({"of": "a"})),
+        ),
+        (
+            "lists",
+            json!({"a": {"has_all": names(257)}}),
+            table(json!({"of": "a"})),
+        ),
+        (
+            "paths",
+            json!({"a": {"path": names(501)}}),
+            table(json!({"of": "a"})),
+        ),
+        (
+            "folders in a path",
+            json!({"a": {"path_none": ["x/".repeat(33)]}}),
+            table(json!({"of": "a"})),
+        ),
+        (
+            "alternatives",
+            json!({"a": {"any": ways(151)}, "b": {"any": ways(150)}}),
+            table(json!({"of": "a"})),
+        ),
+        (
+            "a filter",
+            json!({"a": {"kind": "file", "filter": "*.a;".repeat(2100)}}),
+            table(json!({"of": "a"})),
+        ),
+        (
+            "filters",
+            json!({"a": {"filter": ">1b"}, "b": {"filter": ">2b"}, "c": {"filter": ">3b"}, "d": {"filter": ">4b"}}),
+            table(json!({"of": "a"})),
+        ),
+        (
+            "the name of a set",
+            json!({long.as_str(): {"level": 1}}),
+            table(json!({"of": long})),
+        ),
+        (
+            "the name of a table",
+            one(),
+            json!({long.as_str(): {"of": "a"}}),
+        ),
+        (
+            "the name of a measure",
+            one(),
+            table(json!({"of": "a", "measures": {long.as_str(): {}}})),
+        ),
+        (
+            "a label",
+            json!({"a": {"any": [{"as": long, "level": 1}]}}),
+            table(json!({"of": "a"})),
+        ),
+    ];
+    for (what, sets, tables) in cases {
+        let args = json!({"scan_id": id, "sets": sets, "tables": tables});
+        let call = p.begin("tools.call", json!({"name": "survey", "args": args}));
+        let m = p.next(call).await;
+        let why = m["error"]["message"].as_str().unwrap_or_default();
+        let known = [
+            "at most",
+            "is there twice",
+            "1 to 64 bytes",
+            "not a path",
+            "one or two",
+            "longer than",
+        ];
+        assert!(known.iter().any(|k| why.contains(k)), "{what}: {why}");
+    }
+    // what is there twice without counting twice, a time that no clock has
+    let sets = json!({"a": {"has_all": same(5000), "in": [], "newer_than_days": 1e300, "older_than_days": -1e300}});
+    let args = json!({"scan_id": id, "sets": sets, "tables": {"t": {"of": "a"}}});
+    let r = p.call("tools.call", json!({"name": "survey", "args": args}));
+    assert_eq!(r.await.unwrap()["tables"]["t"]["total"], 1);
+    p.end().await;
+}
+
 /// What the user points the plugin to in the window (docs/plugins.md, section 5.5): the program says
 /// what it is, the plugin can't ask for it.
 #[tokio::test]

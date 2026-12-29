@@ -22,6 +22,8 @@ use crate::views::ViewHost;
 
 /// Conditions looked up lately, for a picture as it is.
 const KEPT: usize = 32;
+/// Bytes of a filter, as in the filter box.
+const LONGEST: usize = 8192;
 /// Longer than this and somebody may want to say that it is being looked up.
 const AT_ONCE: Duration = Duration::from_millis(150);
 
@@ -161,6 +163,9 @@ pub fn condition(
 ) -> Result<Option<Query>, String> {
     let mut and = and.into_iter().peekable();
     let mut query = match filter {
+        Some((text, _)) if text.len() > LONGEST => {
+            return Err(format!("the filter is longer than {LONGEST} bytes"));
+        }
         Some((text, syntax)) => {
             let r = crate::views::current_vocab().parse_as(syntax, text, None);
             let why = r.diagnostics.first();
