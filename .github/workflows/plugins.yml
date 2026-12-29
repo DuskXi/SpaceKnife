@@ -10,9 +10,10 @@
 # is read from the very bytes that are signed:
 #
 #   pack      builds the program and makes the texts and packages. No secret.
-#   explain   looks at those files itself, compares every new package with plugins/ at this commit, file
-#             by file, and says what is different from what is out (tools/plugins/explain.sh). Installs
-#             nothing: only curl, jq, openssl, unzip and the like of the runner.
+#   explain   looks at those files itself, compares every new package and every word of the papers with
+#             plugins/ at this commit, and says what is different from what is out
+#             (tools/plugins/explain.sh). Installs nothing: only curl, jq, openssl, unzip, python3 and
+#             the like of the runner.
 #   sign      in the environment plugin-signing, approved by the repository's owner each time. Signs
 #             exactly the bytes that `explain` summed up, with openssl.
 #   publish   in the environment plugin-publish: pushes one commit to `plugin-catalog`, never rewrites it,

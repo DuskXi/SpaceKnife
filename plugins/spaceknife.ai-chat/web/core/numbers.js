@@ -7,7 +7,7 @@ import { blocks, inlines } from "./markdown.js";
 
 export const UNITS = { B: 1, KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 };
 /** (`exp12` has no number in it; `能腾出900GB` does: Chinese and Japanese are written without spaces) */
-const NUMBER = /(?<![\p{Script=Latin}\p{N}_.])(\d[\d,]*(?:\.\d+)?)(?:\s*(多|来|來|余|餘)(?:\s*个(?=\s*[TGMK]))?(?=\s*(?:[TGMK](?:i?B(?:s|ytes?)?)?(?![a-z])|[兆吉]|[太千]字节|个|项|张|份)))?(?:(?:\s*|-)([TGMK]i?B(?:s|ytes?)?(?![a-z])|[TGMK](?![a-z])|[兆吉](?:字节)?|[太千]字节|(?:tera|giga|mega|kilo)bytes?\b|gigs?\b|megs?\b|%|倍|成|折|[x×](?![a-z0-9])))?/giu;
+const NUMBER = /(?<![\p{Script=Latin}\p{N}_.])(\d[\d,]*(?:\.\d+)?)(?:\s*(多|来|來|余|餘|\+)(?:\s*个(?=\s*[TGMK]))?(?=\s*(?:[TGMK](?:i?B(?:s|ytes?)?)?(?![a-z])|[兆吉]|[太千]字节|(?:tera|giga|mega|kilo)bytes?\b|gigs?\b|megs?\b|个|项|张|份|files?\b|items?\b|folders?\b)))?(?:(?:\s*|-)([TGMK]i?B(?:s|ytes?)?(?![a-z])|[TGMK](?![a-z])|[兆吉](?:字节)?|[太千]字节|(?:tera|giga|mega|kilo)bytes?\b|gigs?\b|megs?\b|%|倍|成|折|[x×](?![a-z0-9])))?/giu;
 /** Units that are written out. */
 const OUT = [/^[千k]/i, /^[兆m]/i, /^[吉g]/i, /^[太t]/i];
 /** What a number without a unit counts, where a word after it says so. */
@@ -31,7 +31,7 @@ export function numbersOf(text) {
   return out;
 }
 
-/** What digits come to, and half of their last place; `more`: "900 多", up to the next one in the last place that says anything. */
+/** What digits come to, and half of their last place; `more`: "900 多", "900+", up to the next one in the last place that says anything. */
 function sized(digits, one, more) {
   const last = digits.includes(".") ? 10 ** -digits.split(".")[1].length : more ? 10 ** /0*$/.exec(digits)[0].length : 1;
   const half = 0.5 * last * one * (1 + 1e-9);

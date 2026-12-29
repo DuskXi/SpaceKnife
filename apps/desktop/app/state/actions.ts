@@ -623,6 +623,8 @@ async function showScan(scanId: string, title: string, replaceTab?: string, of?:
   const viewId = await openView(scanId);
   const tab: Tab = { id: newTabId(), kind: "scan", scanId, viewIds: [viewId], focusedPane: 0, title, ...(of && { plugin: of.plugin }) };
   const old = replaceTab ? get().tabs.find((t) => t.id === replaceTab) : undefined;
+  const over = early.get(scanId);
+  early.delete(scanId);
   const tabs = placeTab(get().tabs, tab, replaceTab);
   if (!tabs) {
     releaseTab(tab);
@@ -630,6 +632,7 @@ async function showScan(scanId: string, title: string, replaceTab?: string, of?:
   }
   set({ tabs, ...(of?.front !== false && { active: tab.id }) });
   if (old) releaseTab(old);
+  if (over && Date.now() - over < EARLY_MS) tellDone(scanId);
   return true;
 }
 
@@ -821,14 +824,26 @@ export async function resetSettings(category: SettingsPageId | null): Promise<vo
 }
 
 /** Scan status updates; a scan that just finished in a background window asks for attention. */
+/** Scans that were over before their tab was there, and when: one of a few files takes less than its
+ *  first picture. */
+const early = new Map<string, number>();
+const EARLY_MS = 10_000;
+
+/** A scan is done: in its tab, what the plugins offer to do with it now; one that a plugin started has
+ *  an owner already, and is told of when it is behind another tab. */
+function tellDone(scanId: string): void {
+  const its = get().tabs.filter((x) => x.scanId === scanId);
+  if (!its.length) return void early.set(scanId, Date.now());
+  if (its.some((x) => !x.plugin || x.mine)) set({ scanDone: scanId });
+  const tab = its.find((x) => x.plugin && x.id !== get().active);
+  if (tab) toast(t("插件「{name}」扫完了「{title}」，在后面的标签里", { name: tab.plugin!, title: tab.title }), 4000);
+}
+
 function onScanStatus(status: ScanStatus): void {
   const before = get().scans[status.scan_id]?.state;
   set((s) => ({ scans: { ...s.scans, [status.scan_id]: status } }));
   const finished = status.state === "done" && (before === "scanning" || before === "queued");
-  // what the plugins offer to do with it now; one that a plugin started has an owner already
-  if (finished && get().tabs.some((x) => x.scanId === status.scan_id && (!x.plugin || x.mine))) set({ scanDone: status.scan_id });
-  const tab = finished ? get().tabs.find((x) => x.plugin && x.scanId === status.scan_id && x.id !== get().active) : undefined;
-  if (tab) toast(t("插件「{name}」扫完了「{title}」，在后面的标签里", { name: tab.plugin!, title: tab.title }), 4000);
+  if (finished) tellDone(status.scan_id);
   if (finished) compareWhenDone(status.scan_id); // 「与现在对比」 from the start page (UI-W6-01)
   if (finished && !document.hasFocus() && setting(get(), "general.flash_on_done", true)) window.sk.window.flash();
 }

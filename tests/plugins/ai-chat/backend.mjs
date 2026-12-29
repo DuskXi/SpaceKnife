@@ -70,8 +70,10 @@ export async function openBackend({ cli, work, claude, permissions }) {
     else if (receive) receive(m);
     else early.push(m);
   };
-  const window = { __sk: { post: (m) => channel.send(JSON.stringify(m)), listen: (f) => ((receive = f), early.splice(0).forEach(f)) } };
-  const document = { documentElement: { dataset: {} }, readyState: "complete" };
+  // （没有窗口：焦点、按键这些都不会来，查有没有在打字也总是没有）
+  const nobody = { addEventListener() {}, removeEventListener() {} };
+  const window = { ...nobody, __sk: { post: (m) => channel.send(JSON.stringify(m)), listen: (f) => ((receive = f), early.splice(0).forEach(f)) } };
+  const document = { ...nobody, documentElement: { dataset: {} }, readyState: "complete", activeElement: null, hasFocus: () => false };
   const v1 = await (await fetch(`${http}/sk/plugins/${view.view}/files/_sk/v1.js`, { headers: auth })).text();
   vm.runInThisContext(`((window, document, requestAnimationFrame) => {${v1}\n})`)(window, document, (f) => setTimeout(f, 0));
   globalThis.sk = window.sk;

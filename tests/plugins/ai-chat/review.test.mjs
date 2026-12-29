@@ -464,7 +464,7 @@ const CASES = {
     fake.answer = ({ turn }) => (turn ? { text: `这一项可以删：\`${git}\`` } : { calls: [{ name: "list_children", args: { scan_id: "s1", path: "C:\\data\\web" } }] });
     const p = await open("openai", { tools: { ...tools(), ...keepGit(git) } });
     p.ask("哪些可以删？");
-    await p.idle();
+    await p.settled();
     await sleep(200);
     const said = [...p.all(".unsure")].map((e) => e.getAttribute("title") ?? "").join() + p.text(".unsure-note") + p.text(".md");
     assert.doesNotMatch(said, /不认得/);
@@ -513,7 +513,7 @@ const CASES = {
     // 能清理的太多，一次列不完：剩下的一条条问
     const p = await open("openai", { tools: { ...tools(), ...listed(paths), cleanup_candidates: { run: () => ({ count: 900, more: true, candidates: [] }) }, describe: { run: (a) => (asked.add(a.path), { path: a.path, kind: "dir", about: { what: "npm 缓存", cleanup: "safe" } }) } } });
     p.ask("哪些可以删？");
-    await p.idle();
+    await p.settled();
     await sleep(500);
     const wrong = p.all(".md .unsure").length;
     assert.ok(!wrong || !/不认得/.test(p.text(".unsure-note")), `问了 ${asked.size} 条，都认得；没有问的 ${wrong} 条写成了不认得`);
@@ -522,7 +522,7 @@ const CASES = {
     fake.answer = ({ turn }) => (turn ? { text: "`C:\\data\\p1` 可以删" } : { calls: [{ name: "list_children", args: { scan_id: "s1" } }] });
     const p = await open("openai", { tools: { ...tools(), ...listed(["C:\\data\\p1"]), cleanup_candidates: { run: () => new Error("no scan s1") } } });
     p.ask("哪些可以删？");
-    await p.idle();
+    await p.settled();
     await sleep(500);
     assert.match(p.text(".unsure-note") + p.text(".note"), /核对/);
   },
@@ -804,7 +804,7 @@ const CASES = {
     fake.answer = ({ turn }) => (turn ? { text: "看图。" } : { calls: [{ name: "design_chart", args: { scan_id: "s1", title: "看看", panels: [{ mark: "bars", data: [{ from: "total", path: `${HOME}\\envs` }, { from: "total", path: `${HOME}\\datasets` }] }] } }] });
     const p = await open("claude", { settings: { without: true }, tools: { ...tools(), ...disk } });
     p.ask("画一张图");
-    await p.idle();
+    await p.settled();
     await sleep(200);
     const n = fake.requests.length;
     p.emit("context", { language: "zh-CN", theme: "light", scan: { ...scan, folder: HOME, selected: `${HOME}\\datasets\\离婚协议.tar` } });
@@ -851,7 +851,7 @@ const CASES = {
     fake.answer = ({ turn }) => (turn < 2 ? { calls: [turn ? draw("能腾出 900 GB", [total("datasets"), total("envs")]) : draw("一", [total("envs"), { from: "estimate", name: "重复的", bytes: 900 * 2 ** 30 }])] } : { text: "看图。" });
     const p = await open("claude", { tools: { ...tools(), ...disk } });
     p.ask("画一张图");
-    await p.idle();
+    await p.settled();
     await sleep(200);
     // （用户定的，2026-12-28：估的数能写，但要标明，不许冒充）
     const title = p.all(".chart.design")[1].querySelector("figcaption .strong");
@@ -862,7 +862,7 @@ const CASES = {
     fake.answer = ({ turn }) => (turn === 0 ? { calls: [{ name: "find", args: { scan_id: "s1", query: "*" } }] } : turn === 1 ? { calls: [{ name: "design_chart", args: { scan_id: "s1", title: "垃圾占了 95%", panels: [{ mark: "bars", data: [{ from: "total", path: `${HOME}\\datasets` }, { from: "total", path: `${HOME}\\envs` }] }] } }] } : { text: "看图。" });
     const p = await open("claude", { tools: { ...tools(), ...disk, find: { run: (a) => ({ ...disk.find.run(a), matching_files: 95 }) } } });
     p.ask("画一张图");
-    await p.idle();
+    await p.settled();
     await sleep(200);
     assert.doesNotMatch(p.text(".chart.design"), /95%/, "95 是文件个数");
   },

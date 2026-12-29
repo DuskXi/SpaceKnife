@@ -366,9 +366,17 @@ async function answer(alone = false) {
     },
   });
   clearInterval(moving);
+  // When it looks finished people close the panel, and what isn't stored by then is gone: so it is stored first. A disk
+  // that hangs doesn't hold it up for long, and a press on "stop" hardly at all.
+  await Promise.race([
+    store(c),
+    new Promise((r) => {
+      setTimeout(r, stop.signal.aborted ? 500 : 3000);
+      stop.signal.addEventListener("abort", r, { once: true });
+    }),
+  ]);
   going.delete(c.id);
   if (c === chat) log.tick();
-  void store(c);
   // SpaceKnife outlines the folders a plugin looks at (plugins.md, section 5.8). It still does while the answer is
   // checked, and the user can go on meanwhile: so the plugin says that it is at work until that is over, and the
   // outline with it, which stays a moment after the last look.

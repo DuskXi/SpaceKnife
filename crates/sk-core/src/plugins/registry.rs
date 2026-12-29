@@ -297,8 +297,8 @@ fn unsupported(e: &io::Error) -> bool {
 }
 
 /// On Windows a file that was just written is often open in another program for a moment, a virus
-/// scanner or an index: it can't be replaced or taken away meanwhile. That is waited for, half a
-/// second at most.
+/// scanner or an index: it can't be replaced or taken away meanwhile; or one with its name, empty, is
+/// there again for a moment when it was renamed just now. That is waited for, half a second at most.
 pub(super) fn patiently<T>(mut f: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     // denied (to be deleted, but still open), a sharing or lock violation, the file exists
     let held = |e: &io::Error| {
