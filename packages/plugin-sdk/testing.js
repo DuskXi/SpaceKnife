@@ -38,7 +38,11 @@ export function standIn({ answers = {}, scan = {}, language = "en", theme = "lig
 
   // v1.js puts `sk` where it can't be replaced; here that is a window of its own, and the next test has another
   const timers = [];
-  const window = { __sk: { post: (m) => program.receive(JSON.parse(JSON.stringify(m))), listen: (f) => (hear = f) } };
+  const heard = [];
+  const window = {
+    __sk: { post: (m) => program.receive(JSON.parse(JSON.stringify(m))), listen: (f) => (hear = f) },
+    addEventListener: (...a) => (heard.push(a), globalThis.addEventListener?.(...a)),
+  };
   const every = (...a) => timers[timers.push(setInterval(...a)) - 1];
   new Function("window", "setInterval", V1)(window, every);
   globalThis.sk = window.sk;
@@ -57,6 +61,7 @@ export function standIn({ answers = {}, scan = {}, language = "en", theme = "lig
     close() {
       closed = true;
       timers.forEach(clearInterval);
+      for (const a of heard) globalThis.removeEventListener?.(...a);
       if (globalThis.sk === window.sk) delete globalThis.sk;
     },
   };

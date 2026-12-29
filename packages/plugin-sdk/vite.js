@@ -45,7 +45,8 @@ function shorten(ids, root) {
   const files = new Set(ids.map((id) => plain(id).split("?")[0]));
   return (path) => {
     const [name, ...query] = plain(path).split("?");
-    const file = [name, plain(resolve(root, name))].find((f) => files.has(f));
+    // (bundlers write them from the folder that the command was run in, which need not be the plugin's)
+    const file = [name, plain(resolve(root, name)), plain(resolve(name))].find((f) => files.has(f));
     if (!file) return;
     const at = file.lastIndexOf("/node_modules/");
     const inside = file.startsWith(from) ? file.slice(from.length) : at < 0 ? basename(file) : file.slice(at + 1);

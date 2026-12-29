@@ -7,7 +7,7 @@ import { standIn } from "../testing.js";
 import { fromHere, spaceknife } from "../vite.js";
 
 // as much of a page as v1.js touches
-Object.assign(globalThis, { document: { documentElement: { dataset: {} }, readyState: "complete" }, requestAnimationFrame: (f) => setTimeout(f, 0), addEventListener() {} });
+Object.assign(globalThis, { document: { documentElement: { dataset: {} }, readyState: "complete", hasFocus: () => false }, requestAnimationFrame: (f) => setTimeout(f, 0), addEventListener() {}, removeEventListener() {} });
 let open = [];
 const stand = (options) => {
   const s = standIn(options);

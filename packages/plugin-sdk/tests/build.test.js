@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { after, test } from "node:test";
 import { build } from "vite";
 import { spaceknife, withoutPaths } from "../vite.js";
@@ -25,6 +25,9 @@ test("the files of the modules are named without this computer's folders", () =>
   is(`// ${kit}/Row.vue?vue&type=script`, "// Row.vue?vue&type=script");
   is("// src/main.ts", "// src/main.ts");
   is(`// src/App.vue?vue&type=script&src=${root}/src/App.vue&lang.ts`, "// src/App.vue?vue&type=script&lang.ts");
+  // from the folder that the command was run in
+  const here = resolve("elsewhere/kit/a.js").replaceAll("\\", "/");
+  assert.equal(withoutPaths("// elsewhere/kit/a.js\n// other.js", [here], root), "// a.js\n// other.js");
   // in a text, as Vue and React write it while developing
   is(`["__file", "${root}/src/App.vue"]`, '["__file", "src/App.vue"]');
   is(`f = ${JSON.stringify(`${root}/src/main.ts`.replaceAll("/", "\\"))};`, process.platform === "win32" ? 'f = "src/main.ts";' : `f = ${JSON.stringify(`${root}/src/main.ts`.replaceAll("/", "\\"))};`);
