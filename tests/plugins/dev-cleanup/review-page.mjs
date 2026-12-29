@@ -12,8 +12,12 @@ const ROOT = resolve(import.meta.dirname, "../../..");
 const WEB = join(ROOT, "plugins/spaceknife.dev-cleanup/web");
 const SDK = join(ROOT, "crates/sk-core/src/plugins/page");
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
+/** Linux 上先找 Google Chrome：Ubuntu 24.04 不让没有登记的程序自己建沙箱，GitHub 的机器上 /usr/bin/chromium
+ *  正是这样的一份，起不来。 */
 export const findBrowser = () =>
-  [process.env.SK_TEST_BROWSER, "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Google/Chrome/Application/chrome.exe", "/usr/bin/chromium", "/usr/bin/google-chrome"].find((p) => p && existsSync(p));
+  [process.env.SK_TEST_BROWSER, "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Google/Chrome/Application/chrome.exe", "/usr/bin/google-chrome", "/usr/bin/chromium"].find((p) => p && existsSync(p));
+/** 容器里、CI 上，浏览器的沙箱不一定起得来。只有测试这样起它，打开的也只有这个插件自己的页面。 */
+const UNBOXED = process.platform === "linux" && (process.env.CI || process.getuid() === 0) ? ["--no-sandbox"] : [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** 和程序一样把用户文件夹换成 `~` 再给插件（crates/sk-server/src/plugins/api.rs 的 Home；默认就是开的）：
@@ -44,17 +48,19 @@ async function startBrowser(home) {
   const profile = join(home, "browser");
   rmSync(profile, { recursive: true, force: true });
   mkdirSync(profile, { recursive: true });
-  const child = spawn(findBrowser(), ["--headless=new", "--remote-debugging-pipe", "--no-startup-window", `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "--disable-extensions", "--disable-breakpad", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", ...(process.env.SK_GPU_ARGS?.split(" ").filter(Boolean) ?? [])], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
+  const child = spawn(findBrowser(), ["--headless=new", "--remote-debugging-pipe", "--no-startup-window", `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "--disable-extensions", "--disable-breakpad", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", ...UNBOXED, ...(process.env.SK_GPU_ARGS?.split(" ").filter(Boolean) ?? [])], { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
   const [to, from] = child.stdio.slice(3);
+  let said = ""; // 起不来时，原因只写在这里
+  child.stderr.on("data", (d) => (said = (said + d).slice(-2000)));
   const [pending, sessions] = [new Map(), new Map()]; // 等着答复的；每个页面听自己的消息
   const gone = new Promise((r) => {
     const end = () => {
-      for (const { no } of pending.values()) no(new Error("浏览器没有了"));
+      for (const { no } of pending.values()) no(new Error(`浏览器没有了：${said}`));
       pending.clear();
       browser = null;
       r();
     };
-    child.once("exit", end).once("error", end);
+    child.once("exit", () => setTimeout(end, 100)).once("error", end); // （它最后说的可能还在路上）
   });
   for (const pipe of [to, from]) pipe.on("error", () => {});
   let n = 0;
@@ -91,7 +97,7 @@ async function startBrowser(home) {
   try {
     await new Promise((r) => site.listen(0, "127.0.0.1", r));
     me.address = `http://127.0.0.1:${site.address().port}/`;
-    if (!(await within(20_000, cdp("Browser.getVersion")))) throw new Error("浏览器二十秒没有起来");
+    if (!(await within(20_000, cdp("Browser.getVersion")))) throw new Error(`浏览器二十秒没有起来：${said}`);
     return me;
   } catch (e) {
     await close();

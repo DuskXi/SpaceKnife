@@ -116,7 +116,7 @@ Each `[[permissions]]` entry in `plugin.toml` has a `why`: what you do with it. 
 | `scan.start` | Start scans and list the drives |
 | `snapshots.read` | List and open saved snapshots |
 | `view.control` | Change the view the user is looking at |
-| `basket.stage` | Put things into the Delete basket; whether they are deleted is up to the user |
+| `basket.stage` | Put things into the Delete basket; whether they are deleted is up to the user. Needs `scan.read` as well |
 | `net` | Go online, only to the addresses in the manifest |
 | `files.save` | Save a text file where the user says |
 

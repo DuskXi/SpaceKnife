@@ -16,6 +16,9 @@ const AFTER_IN_MS = 1000;
 const STAYS_MS = 600;
 /** At nothing for so long, it is something else that it is at next. */
 const ANOTHER_MS = 2000;
+/** The same where the user asked it to stop: then it has stopped, and what comes next is what they began.
+ *  Nobody sees that and clicks sooner than this; what does come sooner hasn't stopped. */
+const BEGUN_MS = 300;
 
 const foot = useApp((s) => !!s.plugin?.foot);
 const busy = useApp((s) => (s.plugin?.busy?.bar ? s.plugin.busy : null));
@@ -25,6 +28,7 @@ const last = shallowRef<PluginBusy | null>(null);
 const work = ref(0);
 let begun = 0;
 let ended = 0;
+let asked = false;
 let since = 0;
 let timer = 0;
 
@@ -62,7 +66,7 @@ watch(
     if (b) last.value = b;
     if (b && !was) {
       begun = Date.now();
-      if (ended && begun - ended > ANOTHER_MS) work.value++;
+      if (ended && begun - ended > (asked ? BEGUN_MS : ANOTHER_MS)) [work.value, asked] = [work.value + 1, false];
     }
     if (!b && was) ended = Date.now();
     look();
@@ -70,6 +74,7 @@ watch(
   { immediate: true },
 );
 
+const stopped = () => void (asked = true);
 const moved = (e: PointerEvent) => {
   const was = away;
   away = !(e.target instanceof Element && e.target.closest(PANEL));
@@ -90,6 +95,6 @@ onScopeDispose(() => {
 <template>
   <div v-if="foot" :class="['plugin-busy', { on: shown }]">
     <!-- (hidden, not gone: whether it was asked to stop is remembered for as long as it is at the same) -->
-    <PluginProgress v-if="last" v-show="shown" :key="work" :busy="last" line />
+    <PluginProgress v-if="last" v-show="shown" :key="work" :busy="last" line @stop="stopped" />
   </div>
 </template>

@@ -116,7 +116,7 @@ for (const row of tables.found.rows) console.log(row.owner?.project, size(row.si
 | `scan.start` | 开始扫描，列出磁盘 |
 | `snapshots.read` | 列出和打开保存的快照 |
 | `view.control` | 切换用户正在看的视图 |
-| `basket.stage` | 往删除篮里放东西；删不删由用户决定 |
+| `basket.stage` | 往删除篮里放东西；删不删由用户决定。要同时有 `scan.read` |
 | `net` | 联网，只能到清单里写的地址 |
 | `files.save` | 存一个文本文件，位置由用户选 |
 

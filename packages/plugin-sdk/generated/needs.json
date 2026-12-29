@@ -93,7 +93,8 @@
   },
   "stage_for_deletion": {
     "all": [
-      "basket.stage"
+      "basket.stage",
+      "scan.read"
     ],
     "any": []
   },

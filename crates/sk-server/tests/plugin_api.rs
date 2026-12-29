@@ -261,9 +261,10 @@ fn calls() -> Vec<(&'static str, &'static str, Value)> {
         ("scan.start", "close_scan"),
         ("snapshots.read", "list_snapshots"),
         ("snapshots.read", "open_snapshot"),
-        ("basket.stage", "stage_for_deletion"),
         ("basket.stage", "deletion_basket"),
-        // (and scan.read: one alone is not enough)
+        ("basket.stage", "unstage_own"),
+        // (one alone is not enough)
+        ("basket.stage and scan.read", "stage_for_deletion"),
         ("view.control and scan.read", "show"),
     ] {
         out.push((p, "tools.call", tool(name, json!({}))));
@@ -1219,6 +1220,36 @@ async fn pointing_at_things() {
         let r = p.call("view.hover", bad.clone()).await;
         assert_eq!(r, Err("BAD_REQUEST".into()), "{bad}");
     }
+    p.end().await;
+}
+
+/// What putting things into the basket answers says whether a path is in the scan: a plugin that can't
+/// read the scans isn't told, and one that no longer can puts nothing there (review 40-01).
+#[tokio::test]
+async fn staging_needs_the_scans() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&ALL, &["scan.start", "basket.stage"]).await;
+    let tmp = sample_tree();
+    let id = scan(&p.c, tmp.path()).await["scan_id"].clone();
+    wait_done(&p.c, id.as_str().unwrap()).await;
+    let there = std::fs::read_dir(tmp.path()).unwrap().flatten().next();
+    let put = |path: std::path::PathBuf| json!({"name": "stage_for_deletion", "args": {"scan_id": id, "paths": [path]}});
+    let there = put(there.unwrap().path());
+    for call in [there.clone(), put(tmp.path().join("not here"))] {
+        assert_eq!(p.call("tools.call", call).await, Err(DENIED.into()));
+    }
+    let see = json!({"name": "deletion_basket", "args": {}});
+    assert!(p.call("tools.call", see).await.is_ok());
+
+    // taken away while the user is asked: the question goes, and nothing is put there
+    let allow = |yes: bool| json!({"id": "lenny.page", "permission": "scan.read", "allowed": yes});
+    p.c.ok("plugin.permission", allow(true)).await;
+    let n = p.begin("tools.call", there);
+    asked(&p.c, "stage").await;
+    p.c.ok("plugin.permission", allow(false)).await;
+    assert_eq!(p.over(n).await.1, Err(DENIED.into()));
+    let l = p.c.ok("basket.list", json!({})).await;
+    assert_eq!(l["items"], json!([]));
     p.end().await;
 }
 

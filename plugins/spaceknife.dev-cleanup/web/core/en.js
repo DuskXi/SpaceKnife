@@ -129,6 +129,7 @@ export const en = {
   "没有查完，所以没有结果，不等于没有东西可清理：{why}": "It could not finish, so there is no result. That doesn't mean there is nothing to clean. {why}",
   "东西太多，程序一次算不完，所以没有结果，不等于没有东西可清理。": "There is too much to work out at once, so there is no result. That doesn't mean there is nothing to clean.",
   "只看一个小一点的文件夹：": "Look in a smaller folder instead:",
+  "只看一个小一点的文件夹": "Look in a smaller folder instead",
   "这里面没有小一点的文件夹可选。请单独扫描放代码的文件夹。": "There is no smaller folder in it to choose. Scan the folder with your code on its own.",
   "再试一次": "Try again",
   "还没有打开的扫描": "No scan is open",

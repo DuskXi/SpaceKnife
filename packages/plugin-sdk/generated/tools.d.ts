@@ -1312,7 +1312,7 @@ export interface Tools {
   /**
    * Put files or folders into SpaceKnife's Delete basket for the user to review in the app. Nothing is deleted: the user decides there and deletes (or takes them out). Protected items (system folders, programs, drive roots) are refused, with why. An item with a `location` is not only on this computer: tell the user what its `if_deleted` says.
    *
-   * Needs "basket.stage".
+   * Needs "basket.stage" and "scan.read".
    */
   stage_for_deletion: { args: StageArgs; answer: Staged };
   /**

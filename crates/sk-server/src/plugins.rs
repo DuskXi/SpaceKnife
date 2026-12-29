@@ -35,7 +35,7 @@ use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sk_core::plugins::address::Address;
-use sk_core::plugins::manifest::Manifest;
+use sk_core::plugins::manifest::{Manifest, Permission};
 use sk_core::plugins::page::{Addresses, MAX_MESSAGE, Page};
 use sk_core::plugins::storage::Storage;
 use sk_core::plugins::{Error, State};
@@ -519,14 +519,15 @@ impl Whereabouts {
     }
 }
 
-/// Whether a plugin may put things into the Delete basket now.
-pub fn may_stage(server: &Server, plugin: &str) -> bool {
-    use sk_core::plugins::manifest::Permission;
-    server.plugins.on()
-        && server
-            .plugins
-            .get(plugin)
-            .is_some_and(|p| p.works() && api::allows(&p, Permission::BasketStage))
+/// What a plugin isn't allowed that it needs to put things into the Delete basket now; None: it may.
+pub fn may_not_stage(server: &Server, plugin: &str) -> Option<Permission> {
+    let p = server.plugins.get(plugin);
+    let p = p.filter(|p| server.plugins.on() && p.works());
+    let allowed = |x| p.as_ref().is_some_and(|p| api::allows(p, x));
+    match crate::tools::need_of("stage_for_deletion") {
+        Some(need) => need.missing(allowed),
+        None => Some(Permission::BasketStage),
+    }
 }
 
 #[derive(Default)]
@@ -1210,12 +1211,12 @@ impl PluginHost {
                 let text = sk_core::plugins::manifest::visible(text);
                 text.chars().take(most).collect()
             };
-            // (where it was, the author reads below)
+            // (its own words, marked as such; where it was, the author reads below)
             if level == Some("error")
                 && let Some(first) = l.text.lines().find(|l| !l.trim().is_empty())
             {
                 let text = shown(first, 200);
-                self.trouble(server, &v, &tr!("页面报的错：{text}", text = text));
+                self.trouble(server, &v, &tr!("插件说：{text}", text = text));
             }
             self.note(&v.plugin, level.unwrap_or("info"), shown(&l.text, 2000));
         }

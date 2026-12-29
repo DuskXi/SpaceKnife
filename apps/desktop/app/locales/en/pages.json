@@ -193,7 +193,7 @@
  "多了": "new",
  "存储卡": "Memory card",
  "它一直没有说好了": "It has not said that it is ready",
- "它一直没有说好了：{why}": "It has not said that it is ready. {why}",
+ "它一直没有说好了。{why}": "It has not said that it is ready. {why}",
  "它们都在 {folder} 里，占这个文件夹的 {pct}%。": "They are all in {folder}: {pct}% of that folder.",
  "它会出现在：{places}。不想看见的，装好以后在插件页里去掉。": "It appears in: {places}. Switch off what you don't want to see on the plugins page after installing.",
  "它写的是 {path}，指到这里。": "It wrote {path}, which leads here.",

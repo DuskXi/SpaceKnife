@@ -333,7 +333,7 @@ async fn what_went_wrong_first() {
     let told = trouble(c.drain_events().await);
     assert_eq!(told.len(), 1, "{told:?}");
     assert!(
-        told[0].ends_with("TypeError: x is not a function"),
+        told[0] == "插件说：TypeError: x is not a function",
         "{told:?}"
     );
     s.plugin_host.end(s, &o.view.id, End::Closed);

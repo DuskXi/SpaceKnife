@@ -55,6 +55,7 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
 - **Badges in a comparison no longer cover names and sizes.** In the flame graph, the polar flame graph and on low blocks, **New**, **Deleted** and the others lay on the words. They now go beside them, and where there is no room for the word there is a small mark.
 - **Delete works after a click in a list.** Click one of the largest files, a place under **By purpose** or a change in a comparison, press Delete, and it goes into the delete basket. Nothing happened before, because the row kept the key to itself.
 - **"1 item", not "1 items"**, everywhere in the English interface and the command line ([#1](https://github.com/DuskXi/SpaceKnife/issues/1)).
+- **The window can be closed while a dialog is open.** The dimmed background of dialogs and of the command palette lay over the minimize, maximize and close buttons too: the first click only closed the dialog, and with some of them nothing happened at all. The three buttons now always work.
 
 ---
 
@@ -113,3 +114,4 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
 - **对比里的小标签不再压住名字和大小。** 火焰图、火焰-极坐标图和比较矮的块里，「新增」「已删除」这些标签以前盖在字上，现在放在旁边；放不下字时换成小记号。
 - **在列表里点一行，再按 Delete 就管用了。** 最大的文件、「按用途」里的一处、对比里的一条变化，点中再按 Delete，就放进删除篮。以前没有反应，因为这个键被那一行自己留下了。
 - **英文界面和命令行里不再出现「1 items」**，数目是 1 时用单数（[#1](https://github.com/DuskXi/SpaceKnife/issues/1)）。
+- **对话框开着时也能关窗口。** 对话框和命令面板变暗的背景把右上角的最小化、最大化、关闭也盖住了：点第一下只关掉对话框，有的怎么点都没反应。现在这三个按钮一直管用。

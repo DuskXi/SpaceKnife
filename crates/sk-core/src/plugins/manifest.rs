@@ -1336,8 +1336,10 @@ fn build(raw: RawManifest, files: &Files, c: &mut Checker) -> Manifest {
         permissions.push(Asked { permission, why });
     }
     let asks = |p: Permission| permissions.iter().any(|a| a.permission == p);
-    if asks(Permission::ViewControl) && !asks(Permission::ScanRead) {
-        c.add(tr!("要 view.control 的，也要声明 scan.read"));
+    for p in [Permission::ViewControl, Permission::BasketStage] {
+        if asks(p) && !asks(Permission::ScanRead) {
+            c.add(tr!("要 {name} 的，也要声明 scan.read", name = p.as_str()));
+        }
     }
     permissions.sort_by_key(|a| a.permission);
 

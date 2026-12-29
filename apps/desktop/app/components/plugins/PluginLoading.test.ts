@@ -60,7 +60,7 @@ describe("a plugin that loads", () => {
     await pass(1000);
     expect(panel.text()).not.toContain("src/main.ts"); // it may come up all the same
     await pass(4500);
-    expect(panel.find("[role=alert]").text()).toBe("它一直没有说好了：页面要的文件 src/main.ts 不在插件里");
+    expect(panel.find("[role=alert]").text()).toBe("它一直没有说好了。页面要的文件 src/main.ts 不在插件里");
     news("ready");
     news("drawn");
     await pass(100);
@@ -250,13 +250,37 @@ describe("a plugin at work", () => {
     expect(panel.text()).toContain("正在停…");
     for (let i = 0; i < 5; i++) {
       news("busy", { stop: i % 2 > 0, done: i });
+      await pass(800);
+      // "done", and at it again before anybody could have asked for it
       if (i === 2) onPluginView({ view: "v1", plugin: "lenny.a", news: "busy", detail: "", busy: null, looks: [] });
-      await pass(1000);
+      await pass(200);
     }
     news("busy", { stop: true });
     await pass(500);
     expect(panel.find(".plugin-busy").text()).toContain("它还没有停下");
     expect(button("关闭插件")).toBeDefined();
+  });
+
+  it("can be stopped again when the user begins something else right after it stopped", async () => {
+    const idle = () => onPluginView({ view: "v1", plugin: "lenny.a", news: "busy", detail: "", busy: null, looks: [] });
+    const line = () => panel.find(".plugin-busy").text();
+    news("busy", { stop: true });
+    await pass(1100);
+    // more than once, and also while the line of the last one stays for its moment
+    for (const [stops, rests] of [[100, 1000], [6000, 1000], [100, 400]] as const) {
+      await button("停下")!.trigger("click");
+      expect(line()).toContain("正在停…");
+      await pass(stops);
+      expect(line().includes("它还没有停下")).toBe(stops > 5000);
+      idle();
+      await pass(rests);
+      news("busy", { stop: true });
+      await pass(1100);
+      expect(line()).not.toContain("正在停…");
+      expect(button("停下")).toBeDefined();
+      await pass(6000);
+      expect(line()).not.toContain("它还没有停下");
+    }
   });
 
   it("is read out every few seconds, not ten times in one", async () => {
