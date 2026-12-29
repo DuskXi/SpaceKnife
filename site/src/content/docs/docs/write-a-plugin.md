@@ -42,7 +42,14 @@ npm run pack
 
 This checks the types, builds the plugin, has SpaceKnife check it and writes `me.my-plugin-0.1.0.skplugin`. On SpaceKnife's plugins page, choose **Install from a file** and pick it.
 
-SpaceKnife works with that copy, so after a change, pack and install again. What the page prints with `console.log`, and its errors, are on the plugins page under **Plugin output**.
+SpaceKnife works with that copy, so after a change, pack and install again. To see your changes in SpaceKnife's window as you make them, you don't have to install each time:
+
+1. Run `npm run watch`. It keeps running and builds into `dist` whenever you save.
+2. On the plugins page, open the details of your plugin, choose **Develop: follow a folder…** and pick `dist`.
+
+From then on SpaceKnife loads the page again after every build. If you change the permissions, the name or the like in `plugin.toml`, it stops, and you have to install again: users have to agree to those. It also ends when you quit SpaceKnife.
+
+What the page prints with `console.log`, and its errors, are on the plugins page under **Plugin output**.
 
 ## What is where
 

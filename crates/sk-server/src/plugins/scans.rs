@@ -154,8 +154,15 @@ impl Said {
     }
 
     /// Only a "yes" lets it read on without asking: after a "no" it stays at its limit, or every
-    /// "no" would give it as much again.
-    fn answered(&self, plugin: &Installed, places: &[Place], allow: bool, remember: bool) {
+    /// "no" would give it as much again. `print`: of the files that asked.
+    fn answered(
+        &self,
+        plugin: &Installed,
+        print: &str,
+        places: &[Place],
+        allow: bool,
+        remember: bool,
+    ) {
         let all = places.iter().map(|p| p.real.clone());
         if !allow {
             let now = Instant::now();
@@ -166,10 +173,9 @@ impl Said {
             self.spent.lock().remove(&plugin.id);
             self.no.lock().retain(|n| n.0 != plugin.id);
             if remember {
-                let print = &plugin.record.fingerprint;
                 let mut free = self.free.lock();
                 let all = places.iter().map(|p| (p.real.clone(), p.drive()));
-                free.extend(all.map(|(at, on)| (plugin.id.clone(), print.clone(), at, on)));
+                free.extend(all.map(|(at, on)| (plugin.id.clone(), print.to_owned(), at, on)));
             }
         }
     }
@@ -198,7 +204,7 @@ impl Said {
             let p = server.plugins.get(id).filter(|_| server.plugins.on());
             p.is_some_and(|p| {
                 p.works()
-                    && p.record.fingerprint == *print
+                    && server.plugin_host.runs(&p) == *print
                     && api::allows(&p, Permission::ScanStart)
             })
         });
@@ -433,7 +439,7 @@ async fn allow(
         asking::Said::No => (false, false),
         asking::Said::Yes { remember } => (true, remember),
     };
-    said.answered(p, places, allow, remember);
+    said.answered(p, &view.fingerprint, places, allow, remember);
     if !allow {
         return declined(p, &names(places));
     }
@@ -525,7 +531,7 @@ pub async fn scan(server: &Arc<Server>, view: &Arc<View>, p: &Installed, a: Valu
             s.plugin_host.said.tab(&v.plugin, &id);
             api::ask(&s, &v, PluginAskWhat::Tab, |e| {
                 e.scan_id = id.clone();
-                e.name = v.manifest.name.shown();
+                e.name = s.plugin_host.name_of(&v.plugin, &v.manifest);
                 e.front = asked;
             });
             if asked {
@@ -607,7 +613,7 @@ async fn guard(server: Arc<Server>, view: Arc<View>, p: Installed, id: String, p
             let _ = server.scans.resume(&server, &id);
             api::ask(&server, &view, PluginAskWhat::Tab, |e| {
                 e.scan_id = id;
-                e.name = view.manifest.name.shown();
+                e.name = server.plugin_host.name_of(&view.plugin, &view.manifest);
                 e.front = true;
             });
         } else {

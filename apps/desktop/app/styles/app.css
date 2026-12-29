@@ -895,6 +895,8 @@ body.row-resizing .col-resizer::after { background: var(--sk-color-accent-defaul
 .plugin-notice { font-size: 12px; line-height: 1.6; color: var(--sk-color-text-primary); }
 .plugin-notice.risk, .plugin-notice.source { color: var(--sk-color-text-secondary); }
 .plugin-notice strong { color: var(--sk-color-status-warning); font-weight: 600; }
+.plugin-follow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.plugin-follow > span { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
 .plugin-permission { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; color: var(--sk-color-text-primary); }
 .plugin-permission input { flex: none; margin: 2px 0 0; accent-color: var(--sk-color-accent-default); }
 .plugin-permission .small { display: block; }

@@ -257,6 +257,20 @@ function move(p: PluginInfo, step: 1 | -1): void {
   void change(() => call("plugin.order", { ids }));
 }
 const hideHome = (p: PluginInfo, hide_home: boolean) => void change(() => call("plugin.hide_home", { id: p.id, hide_home }));
+/** For whoever writes one: it runs from the folder they build into (docs/plugins.md, section 8.9). */
+const synced = ref<{ id: string; folder: string; by: string } | null>(null);
+async function follow(id: string, folder: string, sure = false): Promise<void> {
+  synced.value = null;
+  await change(async () => {
+    const r = await call("plugin.follow", { id, folder, sure });
+    if (r.synced_by) synced.value = { id, folder, by: r.synced_by };
+    return r.list;
+  });
+}
+async function pickFollowed(p: PluginInfo): Promise<void> {
+  const [folder] = await window.sk.dialog.openFolders(t("选择插件打包出来的文件夹"));
+  if (folder) await follow(p.id, folder);
+}
 const uninstall = (p: { id: string }, keep_data: boolean) => void change(() => call("plugin.uninstall", { id: p.id, keep_data }));
 
 function toggle(id: string): void {
@@ -430,6 +444,15 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
             <p v-if="p.code && works(p)" class="muted small plugin-cost">
               {{ p.cpu_ms ? t("这次启动以来，SpaceKnife 替它查询用了 {time} 处理器时间。", { time: fmtDuration(p.cpu_ms / 1000) }) : t("这次启动以来，SpaceKnife 还没有替它算过什么。") }}{{ t("这些查询最多占大约四分之一的核，让着你自己的操作") }}
             </p>
+            <div v-if="p.following" class="plugin-notice warn plugin-follow">
+              <span>{{ t("开发中：它跟着 {path} 的改动重新载入，没有人看过新的代码。关掉 SpaceKnife 就停", { path: p.following }) }}</span>
+              <button class="ghost small" :disabled="busy" @click="follow(p.id, '')">{{ t("停下") }}</button>
+            </div>
+            <div v-else-if="synced?.id === p.id" class="plugin-notice warn plugin-follow">
+              <span>{{ t("这个文件夹由 {service} 同步：能改你网盘的人和别的电脑，也能换掉这里运行的代码", { service: synced.by }) }}</span>
+              <button class="ghost small" :disabled="busy" @click="follow(p.id, synced.folder, true)">{{ t("仍然跟着它") }}</button>
+              <button class="ghost small" @click="synced = null">{{ t("取消") }}</button>
+            </div>
             <p class="muted small plugin-facts">
               {{ [authorText(p), p.license, t("{n} 个文件", { n: p.files }), fmtSize(p.bytes), p.installed_at ? t("{when} 装的", { when: fmtWhen(new Date(p.installed_at * 1000).toISOString()) }) : "", p.id].filter(Boolean).join(" · ") }}
             </p>
@@ -443,6 +466,13 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
             </div>
             <div class="plugin-buttons">
               <button v-if="p.previous && goingBack !== p.id" class="ghost small" :disabled="busy" @click="goingBack = p.id">{{ t("退回 {version}…", { version: p.previous }) }}</button>
+              <ConfirmButton
+                v-if="p.code && p.source.kind === 'file' && works(p) && !p.following && !list?.no_code"
+                :label="t('开发：跟着文件夹…')"
+                :ask="t('给写插件的人用。选你打包出来的文件夹，以后它一变，插件就重新载入，不再给你看改了什么。新的代码能用的，只有你给过它的权限。')"
+                :disabled="busy"
+                @yes="pickFollowed(p)"
+              />
               <ConfirmButton v-if="p.code" :label="t('卸载，留着数据…')" :ask="t('删掉插件，留着它存的数据？')" :disabled="busy" @yes="uninstall(p, true)" />
               <ConfirmButton :label="t('卸载…')" :ask="p.code ? t('删掉插件和它存的数据、密钥？') : t('删掉这个扩展包？')" :disabled="busy" @yes="uninstall(p, false)" />
             </div>

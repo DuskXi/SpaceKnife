@@ -21,6 +21,7 @@ pub mod advisories;
 pub mod catalog;
 pub mod content;
 pub mod explain;
+pub mod follow;
 pub mod git;
 pub mod icon;
 pub mod keys;

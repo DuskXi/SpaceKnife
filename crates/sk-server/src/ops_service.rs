@@ -349,7 +349,7 @@ impl OpsService {
             srv.ops.with_facts(&srv, &mut state);
             let name = |id: &str| {
                 let m = srv.plugins.get(id).and_then(|p| p.manifest);
-                m.map_or_else(|| id.to_owned(), |m| m.name.shown())
+                m.map_or_else(|| id.to_owned(), |m| srv.plugin_host.name_since(id, &m))
             };
             let during = srv.ops.basket.during();
             for i in &mut state.items {

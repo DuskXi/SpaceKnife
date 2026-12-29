@@ -330,6 +330,8 @@ methods! {
         "Allow or refuse a permission the plugin asks for.";
     PLUGIN_HIDE_HOME / PluginHideHome = "plugin.hide_home"(PluginHideHomeParams) -> PluginList;
         "Give a plugin paths with the user's folder as ~, or as they are.";
+    PLUGIN_FOLLOW / PluginFollow = "plugin.follow"(PluginFollowParams) -> PluginFollowed;
+        "Run a plugin from the folder its author builds into, and again when that changes; until the program ends.";
     PLUGIN_ASK_BASKET / PluginAskBasket = "plugin.ask_basket"(PluginAskBasketParams) -> PluginList;
         "Ask the user before a plugin puts something into the Delete basket, or don't.";
     PLUGIN_PLACE / PluginPlaceMethod = "plugin.place"(PluginPlaceParams) -> PluginList;

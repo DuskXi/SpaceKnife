@@ -327,6 +327,9 @@ pub struct PluginInfo {
     /// scans
     #[serde(default)]
     pub quotes: bool,
+    /// The folder it runs from while it is written (plugin.follow); "" for the installed files
+    #[serde(default)]
+    pub following: String,
     /// Its page is doing something now: to open another plugin ends that
     #[serde(default)]
     pub busy: bool,
@@ -677,6 +680,33 @@ impl Validate for PluginHideHomeParams {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct PluginFollowParams {
+    pub id: String,
+    /// The folder with the built plugin, chosen by the user; "" ends it
+    pub folder: String,
+    /// The user has been told that other computers can write into it
+    #[serde(default)]
+    pub sure: bool,
+}
+
+impl Validate for PluginFollowParams {
+    fn validate(&self) -> ValidationResult {
+        v::str_len("id", &self.id, 1, 60)?;
+        v::str_len("folder", &self.folder, 0, 4096)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginFollowed {
+    /// Not begun: the cloud service that keeps the folder the same on other computers. Ask the user,
+    /// and say `sure`
+    #[serde(default)]
+    pub synced_by: String,
+    pub list: PluginList,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct PluginUninstallParams {
     pub id: String,
     /// Leave what it stored
@@ -737,7 +767,7 @@ str_enum! {
         /// a key of the window's pressed in it: `palette` (Ctrl+K), `leave` (F6, Escape), and for
         /// its own tab `close` (Ctrl+W), `next` and `previous` (Ctrl+Tab)
         Key = "key",
-        /// it is gone: `closed`, `crashed`, `memory`, `flood`, `hung`, `failed`
+        /// it is gone: `closed`, `changed` (open it again: its files were built anew), `refused` (what was built asks for more: it isn't followed any more), `crashed`, `memory`, `flood`, `hung`, `failed`
         Ended = "ended",
     }
 }

@@ -7,6 +7,7 @@
     "check": "vue-tsc --noEmit",
     "test": "vitest run",
     "build": "npm run check && vite build",
+    "watch": "vite build --watch",
     "pack": "npm run build && sk-plugin pack",
     "release": "npm test && npm run build && sk-plugin release"
   },

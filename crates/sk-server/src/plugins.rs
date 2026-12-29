@@ -10,6 +10,7 @@
 
 pub mod api;
 pub mod asking;
+pub mod following;
 pub mod hover;
 pub mod http;
 mod look;
@@ -77,6 +78,10 @@ const WORK_EVERY: Duration = Duration::from_millis(100);
 pub enum End {
     /// the user closed it, or the program did
     Closed,
+    /// its files were built anew while it is written ([`following`]): it is to be opened again
+    Changed,
+    /// what was built asks for more than the user agreed to: it is not followed any more
+    Refused,
     /// its web process ended by itself
     Crashed,
     /// it took too much memory
@@ -100,6 +105,8 @@ impl End {
     const fn as_str(self) -> &'static str {
         match self {
             End::Closed => "closed",
+            End::Changed => "changed",
+            End::Refused => "refused",
             End::Crashed => "crashed",
             End::Memory => "memory",
             End::Flood => "flood",
@@ -522,6 +529,9 @@ pub struct PluginHost {
     said_in: Mutex<Option<sk_core::i18n::Language>>,
     /// the user's own colours, as the pages were told ([`look`])
     dressed: Mutex<Value>,
+    /// the plugin that comes from its author's folder now, and those that did in this run
+    following: Mutex<Option<Arc<following::Followed>>>,
+    followed: Mutex<Vec<String>>,
 }
 
 /// See [`PluginHost::hold`].
@@ -664,6 +674,12 @@ impl PluginHost {
         let (State::Good, Some(manifest)) = (&p.state, &p.manifest) else {
             return refuse(tr!("先在设置的「插件」页启用它"));
         };
+        // while it is written: what its author built last, which asks for nothing else
+        let copy = self.copy_of(plugin, &p.record);
+        let (files, manifest, fingerprint) = match copy {
+            Some(c) => (c.files, c.manifest, c.fingerprint),
+            None => (files, manifest.clone(), p.record.fingerprint.clone()),
+        };
         let Some(entry) = &manifest.page else {
             return refuse(tr!("它是扩展包，没有自己的页面"));
         };
@@ -690,7 +706,7 @@ impl PluginHost {
             plugin: plugin.to_owned(),
             page: Page::new(plugin, &entry.entry, files, addresses),
             manifest: manifest.clone(),
-            fingerprint: p.record.fingerprint.clone(),
+            fingerprint,
             out: Mutex::new(Some(out)),
             ended: AtomicBool::new(false),
             budget: Mutex::new((BURST, Instant::now())),
@@ -837,13 +853,14 @@ impl PluginHost {
 
     /// Closes the views of plugins that may not run any more (switched off, uninstalled, changed).
     pub fn recheck(&self, server: &Arc<Server>) {
+        self.check_following(server);
         self.said.recheck(server);
         for v in self.all() {
             let fine = server.plugins.on()
                 && server
                     .plugins
                     .get(&v.plugin)
-                    .is_some_and(|p| p.works() && p.record.fingerprint == v.fingerprint);
+                    .is_some_and(|p| p.works() && self.runs(&p) == v.fingerprint);
             if !fine {
                 self.end(server, &v.id, End::Closed);
                 continue;

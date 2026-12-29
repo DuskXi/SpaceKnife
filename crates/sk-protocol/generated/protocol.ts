@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "28968a8c4cbff282";
+export const SCHEMA_HASH = "9800b8c7cd08c1b4";
 
 export interface AgeCond {
   end: number;
@@ -1603,6 +1603,23 @@ export interface PluginEndpointResult {
   problem: string;
 }
 
+export interface PluginFollowParams {
+  /** The folder with the built plugin, chosen by the user; "" ends it */
+  folder: string;
+  id: string;
+  /** The user has been told that other computers can write into it */
+  sure?: boolean;
+}
+
+export interface PluginFollowed {
+  list: PluginList;
+  /**
+   * Not begun: the cloud service that keeps the folder the same on other computers. Ask the user,
+   * and say `sure`
+   */
+  synced_by: string;
+}
+
 export interface PluginForgetKeysParams {
   /**
    * Only the file with a passphrase, for one that was forgotten; else every key of every copy of
@@ -1683,6 +1700,8 @@ export interface PluginInfo {
   enabled: boolean;
   endpoints: PluginEndpoint[];
   files: number;
+  /** The folder it runs from while it is written (plugin.follow); "" for the installed files */
+  following: string;
   height: number;
   /** Paths are given to it with the user's folder as `~` */
   hide_home: boolean;
@@ -3202,6 +3221,8 @@ export interface Methods {
   "plugin.enable": { params: PluginEnableParams; result: PluginList };
   /** Type the address a plugin sends requests to, or take it away. */
   "plugin.endpoint": { params: PluginEndpointParams; result: PluginEndpointResult };
+  /** Run a plugin from the folder its author builds into, and again when that changes; until the program ends. */
+  "plugin.follow": { params: PluginFollowParams; result: PluginFollowed };
   /** Delete the keys of all plugins on this computer, or only the file with a passphrase. */
   "plugin.forget_keys": { params: PluginForgetKeysParams; result: PluginList };
   /** Give a plugin paths with the user's folder as ~, or as they are. */

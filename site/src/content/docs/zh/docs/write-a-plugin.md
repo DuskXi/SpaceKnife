@@ -42,7 +42,14 @@ npm run pack
 
 它检查类型、打包、让 SpaceKnife 查一遍，然后写出 `me.my-plugin-0.1.0.skplugin`。在 SpaceKnife 的插件页点**从文件安装**，选它。
 
-SpaceKnife 用的是这份复制，所以改了以后要再打包、再装一次。页面里 `console.log` 写的东西和报错，在插件页的**插件的输出**里看。
+SpaceKnife 用的是这份复制，改了以后要再打包、再装一次。想在 SpaceKnife 的窗口里边改边看，可以不用每次重装：
+
+1. 运行 `npm run watch`，它会一直开着，你一存盘就重新打包到 `dist`。
+2. 在插件页展开你的插件，点**开发：跟着文件夹…**，选 `dist`。
+
+以后每次打包，SpaceKnife 都把页面重新载入。改了 `plugin.toml` 里的权限、名字这类东西，它会停下，要重新安装一次：那些要由用户同意。关掉 SpaceKnife 也会停。
+
+页面里 `console.log` 写的东西和报错，在插件页的**插件的输出**里看。
 
 ## 它是怎么写的
 

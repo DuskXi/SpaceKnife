@@ -592,5 +592,12 @@
  "由 AI 助手自己启动": "Started by the AI assistant",
  "AI 助手运行 {cli} mcp：不用开着 SpaceKnife，也不用打开上面的开关": "The assistant runs {cli} mcp: SpaceKnife needn't be open, and the switch above can stay off",
  "这份 SpaceKnife 旁边没有能一直用的 spaceknife-cli：AppImage 先用 --appimage-extract 解包，再让助手运行解出来的 squashfs-root/spaceknife-cli；macOS 上先把应用移到「应用程序」文件夹再打开": "There is no spaceknife-cli next to this SpaceKnife that stays put: unpack an AppImage with --appimage-extract and have the assistant run squashfs-root/spaceknife-cli; on macOS, move the app to the Applications folder and open it from there",
- "（插件「{name}」）": " (plugin “{name}”)"
+ "（插件「{name}」）": " (plugin “{name}”)",
+ "选择插件打包出来的文件夹": "Choose the folder with the built plugin",
+ "开发中：它跟着 {path} 的改动重新载入，没有人看过新的代码。关掉 SpaceKnife 就停": "In development: any change in {path} loads it again, and nobody has looked at the new code. This ends when you quit SpaceKnife",
+ "这个文件夹由 {service} 同步：能改你网盘的人和别的电脑，也能换掉这里运行的代码": "{service} syncs this folder: whoever can change your cloud files, and your other computers, can replace the code that runs here",
+ "仍然跟着它": "Follow it anyway",
+ "开发：跟着文件夹…": "Develop: follow a folder…",
+ "给写插件的人用。选你打包出来的文件夹，以后它一变，插件就重新载入，不再给你看改了什么。新的代码能用的，只有你给过它的权限。": "For people who write plugins. Choose the folder you build into: whenever it changes, the plugin is loaded again without showing you what changed. The new code has only the permissions you have given.",
+ "不再跟着文件夹了：plugin.toml 里除了版本和说明，还有别的变了，要重新安装一次。再打开就是原来装好的那一份": "No longer following the folder: more than the version and the description has changed in plugin.toml, so it has to be installed again. If you open it now, it is the installed one"
 }

@@ -276,6 +276,7 @@ const ending = (how: string): string =>
     flood: t("它收发的数据太多，已经停掉"),
     hung: t("已经停掉"),
     failed: t("它的界面打不开"),
+    refused: t("不再跟着文件夹了：plugin.toml 里除了版本和说明，还有别的变了，要重新安装一次。再打开就是原来装好的那一份"),
     exposed: t("这台电脑上的网页组件没能挡住插件自己联网，所以没有打开它。更新系统或 SpaceKnife 以后再试"),
   })[how] ?? "";
 
@@ -322,6 +323,9 @@ export function onPluginView(ev: PluginViewEvent): void {
     else if ((ev.detail === "next" || ev.detail === "previous") && p.at === "tab" && pluginInSight()) stepTab(ev.detail === "next" ? 1 : -1);
   } else if (ev.news === "ended") {
     if (!p.view && ev.detail === "closed") return; // an earlier view of it, while the next is made
+    // its author has built it anew: the same place, and nothing of the page before stays open. The
+    // keyboard stays where it is
+    if (ev.detail === "changed") return reopenPlugin();
     const message = ending(ev.detail);
     if (!message) {
       set({ plugin: null });
@@ -377,7 +381,8 @@ export async function loadPluginCommands(): Promise<void> {
   if (!canShowPlugins()) return;
   // what became known of the open one meanwhile
   const open = l.plugins.find((p) => p.id === get().plugin?.id);
-  if (open) patch({ advisories: open.advisories });
+  // (its name says whether it is being written: docs/plugins.md, section 8.9)
+  if (open) patch({ advisories: open.advisories, name: open.name });
   const on = l.enabled ? l.plugins.filter((p) => p.code && works(p)) : [];
   set({
     pluginOffers: on.map((p) => ({

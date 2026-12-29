@@ -2903,3 +2903,142 @@ async fn the_users_own_colours() {
     p.c.ok("classes.reset", json!({})).await;
     p.c.ok("settings.reset", json!({})).await;
 }
+
+/// Section 8.9: while it is written, the page is what its author built last. It is loaded again when
+/// that changes, with nothing of the page before left open; it may be other code and nothing else.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_folder_it_is_built_into() {
+    let _g = LOCK.lock().await;
+    let all: &[&str] = &["scan.read", "basket.stage"];
+    let mut p = Page::open(all, all).await;
+    let toml = manifest(all);
+    let dist = tempfile::tempdir().unwrap();
+    let build = |toml: &str, page: &str| {
+        std::fs::write(dist.path().join("index.html"), page).unwrap();
+        std::fs::write(dist.path().join("plugin.toml"), toml).unwrap();
+    };
+    let follow = |folder: &Path| json!({"id": "lenny.page", "folder": folder});
+    async fn info(p: &Page) -> Value {
+        p.c.ok("plugin.list", json!({})).await["plugins"][0].clone()
+    }
+    async fn ended(p: &Page, how: &str) {
+        let of = |e: &Value| e["news"] == "ended" && e["view"] == p.view.as_str();
+        let e = p.c.event_where("plugin.view", 20.0, of).await;
+        assert_eq!(e["detail"], how);
+    }
+    /// As the interface does it when it hears that.
+    fn open(p: &mut Page) -> String {
+        let host = &p.srv.server.plugin_host;
+        let o = host.open(&p.srv.server, "lenny.page", Addresses::Scheme);
+        let o = o.unwrap_or_else(|e| panic!("{}", e.message));
+        (p.view, p.inbox) = (o.view.id.clone(), o.inbox);
+        p.events.clear();
+        String::from_utf8(o.view.page.answer("GET", "/index.html").body.to_vec()).unwrap()
+    }
+
+    // a folder with nothing in it, or with another plugin, is not taken
+    p.c.err("plugin.follow", follow(dist.path())).await;
+    build(&toml.replace("lenny.page", "lenny.other"), "<p>x");
+    p.c.err("plugin.follow", follow(dist.path())).await;
+    assert_eq!(info(&p).await["following"], "");
+
+    build(&toml, "<p>one");
+    p.c.ok("plugin.follow", follow(dist.path())).await;
+    ended(&p, "changed").await;
+    assert_eq!(open(&mut p), "<p>one");
+    let now = info(&p).await;
+    assert_eq!(now["following"], json!(dist.path()));
+    assert!(
+        now["name"].as_str().unwrap().ends_with("（开发中）"),
+        "{now}"
+    );
+
+    // the user is asked something when it changes: that question is over, and a late answer to it
+    // is nothing
+    let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    make_tree(tmp.path(), &[("Letters/a.docx", 50_000), ("b.bin", 10)]);
+    let id = scan(&p.c, tmp.path()).await["scan_id"].clone();
+    let put = json!({"name": "stage_for_deletion", "args": {"scan_id": id, "paths": [tmp.path().join("Letters")]}});
+    // (three times: nobody said "no", or nothing would be asked for a while)
+    for n in 0..3 {
+        p.begin("tools.call", put.clone());
+        let q = asked(&p.c, "stage").await;
+        let before = p.view.clone();
+        let page = format!("<p>two {n}");
+        build(&toml.replace("1.0.0", "1.0.1"), &page);
+        ended(&p, "changed").await;
+        assert_eq!(open(&mut p), page);
+        let late = json!({"view": before, "request": q["request"], "may": {"allow": true}});
+        let _ = p.c.call("plugin.answer", late).await;
+    }
+    let basket = |v: &Value| v["items"].as_array().unwrap().len();
+    assert_eq!(basket(&p.c.ok("basket.list", json!({})).await), 0);
+    // "no" to it is "no" to the next build as well: asked again, it comes quietly
+    assert_eq!(p.asked(put.clone(), false).await.1, Err("DECLINED".into()));
+    build(&toml, "<p>three");
+    ended(&p, "changed").await;
+    open(&mut p);
+    let (q, r) = p.asked(put.clone(), true).await;
+    assert_eq!((&q["quiet"], r.is_ok()), (&json!(true), true));
+    // what it put there says that nobody had looked at it, also when this is over
+    let marked = |v: Value| {
+        v["items"][0]["plugin_name"]
+            .as_str()
+            .unwrap()
+            .contains("开发中")
+    };
+    assert!(marked(p.c.ok("basket.list", json!({})).await));
+
+    // half written: the one before goes on
+    std::fs::write(dist.path().join("plugin.toml"), "manifest = ").unwrap();
+    std::fs::write(dist.path().join("index.html"), "<p>half").unwrap();
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert!(p.server().plugin_host.get(&p.view).is_some());
+
+    // it asks for more: that is for the user to look at
+    build(
+        &manifest(&["scan.read", "basket.stage", "files.save"]),
+        "<p>four",
+    );
+    ended(&p, "refused").await;
+    assert_eq!(info(&p).await["following"], "");
+    assert_eq!(open(&mut p), "<p>", "the installed one");
+    assert!(marked(p.c.ok("basket.list", json!({})).await));
+    let log = p.c.ok("plugin.log", json!({"id": "lenny.page"})).await;
+    assert!(log.to_string().contains("请重新安装一次"), "{log}");
+    p.c.ok("basket.clear", json!({})).await;
+
+    // it ends by itself with whatever the user does to the installed one
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join("plugin.toml"), &toml).unwrap();
+    std::fs::write(tmp.path().join("index.html"), "<p>").unwrap();
+    for n in 0..4 {
+        build(&toml, "<p>five");
+        p.c.ok("plugin.follow", follow(dist.path())).await;
+        assert_ne!(info(&p).await["following"], "");
+        let on = |on: bool| json!({"values": {"plugins.enabled": on}});
+        let one = |on: bool| json!({"id": "lenny.page", "enabled": on});
+        match n {
+            0 => p.c.ok("settings.update", on(false)).await,
+            1 => p.c.ok("plugin.enable", one(false)).await,
+            2 => {
+                p.c.ok("plugin.follow", json!({"id": "lenny.page", "folder": ""}))
+                    .await
+            }
+            _ => {
+                let data = json!({"id": "lenny.page", "keep_data": false});
+                p.c.ok("plugin.uninstall", data).await
+            }
+        };
+        assert_eq!(
+            p.server().plugin_host.followed_from("lenny.page"),
+            "",
+            "{n}"
+        );
+        assert!(p.server().plugin_host.all().is_empty(), "{n}");
+        p.c.ok("settings.update", on(true)).await;
+        if n == 1 {
+            p.c.ok("plugin.enable", one(true)).await;
+        }
+    }
+}
