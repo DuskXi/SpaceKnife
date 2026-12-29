@@ -1437,6 +1437,35 @@ const CASES = {
     assert.equal(p.text(".unsure-note"), "", "一个「?」都没有，却写着带「?」的数");
   },
 
+  async "AI-100 「前面的内容会发给谁」刚摆出来、页面就停住了：停住的时间不算用户看过"() {
+    const other = await startFake(() => ({ text: "好" }));
+    fake.answer = () => ({ text: "好" });
+    const p = await open("openai");
+    p.ask("只给第一家看的话");
+    await until(() => fake.chats().length && !p.busy(), "第一句答完");
+    await p.settled();
+    p.type("第二句");
+    // 提醒一进页面就停 1 秒（还没有画出来），这期间按了回车
+    let pressed = false;
+    new window.MutationObserver(() => {
+      if (pressed || !/也会发给/.test(p.text("body"))) return;
+      pressed = true;
+      for (const till = Date.now() + 1000; Date.now() < till; );
+      window.document.querySelector(".composer textarea").dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    }).observe(window.document.body, { childList: true, subtree: true });
+    p.host.at.openai = `http://127.0.0.1:${other.port}/v1`;
+    p.emit("settings", {});
+    await until(() => pressed, "提醒摆出来了");
+    await sleep(500);
+    assert.ok(!JSON.stringify(other.chats().map((r) => r.body)).includes("只给第一家看的话"), "用户还没看到提醒，前面的话就发到了新地址");
+    // 看见了、过一会儿再按，照样发
+    await sleep(1000);
+    if (!p.text(".composer textarea")) p.type("第二句");
+    const again = p.button("再试一次") ?? p.button("发送");
+    again?.click();
+    await until(() => other.chats().length, "看过以后照样能发", 5000);
+  },
+
   // ------------------------------------------------------------------ 查过没有问题的
 
   async "好的：几千个没核对上的数，加粗的、夹着路径的、在表格里的，画「?」时页面也不停住（AI-98）"() {
