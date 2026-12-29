@@ -2,6 +2,7 @@
 // Always the same few things, about the place the user is at; short lines rather than JSON, which
 // costs half the room.
 
+import { said } from "./quotes.js";
 import { guess } from "./tokens.js";
 
 /** Names as JSON strings: one with a line break in it (Linux and macOS allow that) stays one line. */
@@ -27,6 +28,13 @@ export async function gather(view, room, { quotes, signal, seen } = {}) {
   const parts = [];
   // what they put into the question comes first, and is all there is when their place doesn't go along
   for (const x of (quotes?.items ?? []).slice(0, QUOTED)) {
+    // (what has no path of its own is said as it came; of a kind of files, the largest)
+    if (!x.path || x.kind === "view") parts.push(`Attached: ${JSON.stringify(said({ items: [x], total: 1 }).attached[0])}`);
+    if (x.kind === "class") {
+      const f = await ask("find", { path: x.in, query: `:class:${x.class}`, limit: 10 }, x.scan_id);
+      if (f.results?.length) parts.push(`Largest of them:\n${f.results.map(line).join("\n")}`);
+    }
+    if (!x.path) continue;
     const i = await ask("describe", { path: x.path, top: 5 }, x.scan_id);
     if (i.error) parts.push(`Attached: ${q(x.path)}: could not be read: ${q(i.error)}`);
     else parts.push(`Attached: ${q(i.path)}: ${i.size_on_disk_text} on disk, ${i.kind === "dir" ? `${i.files} files, ${i.folders} folders` : "a file"}${i.modified ? `, changed ${String(i.modified).slice(0, 10)}` : ""}${i.about && !i.about.from_extension_pack ? `; what SpaceKnife knows about it: ${JSON.stringify(i.about)}` : ""}${i.largest_files?.length && i.kind === "dir" ? `\nLargest files in it:\n${i.largest_files.map(line).join("\n")}` : ""}`);

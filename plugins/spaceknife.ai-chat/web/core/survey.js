@@ -29,8 +29,8 @@ export async function monthsOf(ask, path, query) {
 }
 
 /** Everything in a folder that is at least so large, folders and files, with what kind of files it is:
- *  `{ path, dir, size, files, modified, kinds }`. */
+ *  `{ path, dir, size, files, modified, class, unread }`, `unread`: how many folders below it couldn't be read. */
 export async function largeIn(ask, path, bytes) {
   const t = await survey(ask, { ...(path && { path }), sets: { large: { kind: "any", min_size: Math.max(1, Math.floor(bytes)) } }, tables: { large: { of: "large", measures: { all: { by_class: true } }, limit: 5000 } } });
-  return t && t.large.map((r) => ({ path: r.path, dir: r.kind !== "file", size: r.size_on_disk ?? 0, files: r.files ?? 1, modified: r.modified, class: [...(r.measures?.all?.by_class ?? [])].sort((a, b) => b.size_on_disk - a.size_on_disk)[0]?.class }));
+  return t && t.large.map((r) => ({ path: r.path, dir: r.kind !== "file", size: r.size_on_disk ?? 0, files: r.files ?? 1, modified: r.modified, unread: r.measures?.all?.unread_folders ?? 0, class: [...(r.measures?.all?.by_class ?? [])].sort((a, b) => b.size_on_disk - a.size_on_disk)[0]?.class }));
 }

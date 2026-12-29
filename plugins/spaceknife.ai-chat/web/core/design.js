@@ -936,7 +936,7 @@ async function whole_(p, ask, { mark, scan_id }, wrong, said) {
     rows = rows.map((r) => of.get(r.path) ?? r);
     Object.assign(out, { color, ...(color === "kinds" && { kinds: [...new Set(rows.map((r) => r.kind).filter(Boolean))] }) });
   }
-  return { ...out, levels, ...(found.hidden > 0 && { hidden: found.hidden }), from: [{ from: "levels", path: found.path }], total: found.total, rows: rows.map(({ class: _, dir: __, ...r }) => r), about: [{ path: found.path, bytes: files ? 0 : found.total, files: files ? found.total : 0 }] };
+  return { ...out, levels, ...(found.hidden > 0 && { hidden: found.hidden }), ...(found.unseen.length && { unseen: found.unseen }), ...(found.unread > 0 && { unread: found.unread }), from: [{ from: "levels", path: found.path }], total: found.total, rows: rows.map(({ class: _, dir: __, ...r }) => r), about: [{ path: found.path, bytes: files ? 0 : found.total, files: files ? found.total : 0 }] };
 }
 
 const unsaid = (d) => `the total called ${JSON.stringify(d.name)} doesn't say which folder it is of: give its path, paths or query`;
@@ -1078,9 +1078,19 @@ async function stepsOf(got, { files, ...o }, said) {
   const all = got.flatMap((g, i) => g.rows.map((r) => ({ r, less: i > 0 && !beside(r), tree: treeOf(g, r, files, o.scan_id) })));
   const last = all.at(-1).r;
   const moved = Math.max(0, ...all.slice(1, -1).map((x) => Math.abs(x.r.value)));
-  const ends = all.length > 2 && beside(last) && last.value > 0.5 * all[0].r.value && last.value > 2 * moved;
-  const between = ends ? all.slice(0, -1) : all;
-  const after = await steps(between, o.scan_id, o);
+  let after = await steps(all, o.scan_id, o);
+  // (the last one says what comes out, when it is that, or far too large for a step)
+  const ends = all.length > 2 && beside(last) && last.value > 0 && (Math.abs(last.value - after.at(-2).value) <= 0.01 * Math.max(all[0].r.value, last.value) || (last.value > 0.5 * all[0].r.value && last.value > 2 * moved));
+  let between = ends ? all.slice(0, -1) : all;
+  if (ends) after = after.slice(0, -1);
+  // (what is there already adds nothing: that is no step)
+  const empty = between.slice(1).filter(({ r }, i) => beside(r) && r.value > 0 && Math.abs(after[i + 1].value - after[i].value) < 1).map((x) => x.r);
+  if (empty.length) {
+    said.read.push(...empty.map((r) => `${r.name}: left out, all of it is in the amount already`));
+    after = after.filter((_, i) => !i || !empty.includes(between[i].r));
+    between = between.filter((x) => !empty.includes(x.r));
+    if (between.length < 2) throw new Error("no step changes the amount where it starts");
+  }
   const flags = (...xs) => (xs.some((x) => x.own) ? { est: true } : xs.some((x) => x.maybe) ? { est: true, maybe: true } : {});
   const rows = between.slice(1).map(({ r, less }, i) => {
     const value = after[i + 1].value - after[i].value;
@@ -1298,6 +1308,7 @@ export function cutOf(p) {
   if (p.skipped?.length) out.push(t("{names} 没能画出来。", { names: p.skipped.slice(0, 6).join(t("、")) }));
   if (p.unseen?.length) out.push(missingSays(p.unseen));
   if (p.uneven) out.push(unevenSays(p.uneven));
+  if (p.unread > 0) out.push(t("更里面还有 {n} 个文件夹没能读，图上没有。", { n: count(p.unread) }));
   const left = p.cut && { n: count(p.cut.shown), m: count(p.cut.of - p.cut.shown) };
   if (p.cut && ["oldest", "newest", "some"].includes(p.cut.by)) out.push(p.cut.by === "oldest" ? t("只画了最旧的 {n} 项，另外 {m} 项没有画。", left) : p.cut.by === "newest" ? t("只画了最新的 {n} 项，另外 {m} 项没有画。", left) : t("只画了 {n} 项，另外 {m} 项没有画。", left));
   else if (p.cut) out.push(p.cut.grouped ? t("只有最大的 {n} 项分了组，一共 {m} 项。", { n: count(p.cut.shown), m: count(p.cut.of) }) : t("只画了最大的 {n} 项，另外 {m} 项没有画。", { n: count(p.cut.shown), m: count(p.cut.of - p.cut.shown) }));
@@ -1358,6 +1369,11 @@ export function scalesOf(c) {
   return { of: (p) => (longest(p) && fits(p) ? most.get(sameScale(p)) : longest(p)), apart: c.panels.some((p) => longest(p) && !fits(p)) };
 }
 
+/** What the model is told of numbers that it only wanted to know. */
+export function numbersOnly(c, more) {
+  const { shown: _, note: _n, ...rest } = JSON.parse(designToModel(c));
+  return JSON.stringify({ shown: false, note: "The user sees none of this. To show it, call the tool without numbers_only, in the form that says it best.", ...rest, ...more });
+}
 /** What is said under a chart about what in it is not the program's. */
 export function madeBy(c) {
   const out = [];

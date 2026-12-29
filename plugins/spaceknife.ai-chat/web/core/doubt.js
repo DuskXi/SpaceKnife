@@ -91,8 +91,8 @@ export async function doubt(chat, { asks = () => undefined, marks = () => undefi
   const calls = new Map(chat.messages.filter((m) => m.role === "assistant").flatMap((m) => callsOf(m).map((c) => [c.id, c])));
   for (const m of chat.messages) {
     if (m.role === "tool" && m.ok && calls.has(m.call)) paths.take(calls.get(m.call), m.text);
-    for (const r of placesOf(m.chart)) paths.add(r.path, r.scan);
-    for (const q of m.quotes?.items ?? []) paths.add(q.path, q.scan_id);
+    for (const r of placesOf(m.chart ?? m.looked)) paths.add(r.path, r.scan);
+    for (const q of m.quotes?.items ?? []) if (q.path) paths.add(q.path, q.scan_id);
   }
   const { text, view } = chat.messages[at];
   // numbers that are nowhere in what was looked up or worked out (if anything was): that is known at once

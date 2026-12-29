@@ -105,6 +105,8 @@ export interface VisualGeometry<F extends VisualFrame = VisualFrame> {
   anchor(f: F, hit: Hit, slot: AnchorSlot): Pt | null;
   /** room on a row: its long and short extent (breathing picks, minimum sizes, ordering) */
   box(f: F, hit: Hit): { major: number; minor: number };
+  /** of each row whether a frame drawn over the picture touches it, or has all of it (picking.ts) */
+  touches(f: F, frame: Box): Uint8Array;
   /** the row's outline moved `inset` px inward; false when there is nothing to outline */
   path(f: F, hit: Hit, inset: number, out: PathSink): boolean;
   /** the row as a cell (cells.ts): a rectangle, or a stretch of the turn and of the radius; null for

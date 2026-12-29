@@ -67,6 +67,7 @@ export const designTool = {
     properties: {
       scan_id: { type: "string" },
       title: text("The point, in the user's language like every name"),
+      numbers_only: { type: "boolean", description: "true: nothing is drawn, you only get the numbers, to decide what is worth showing. Without it the user sees the chart at once: there are no drafts" },
       panels: {
         type: "array",
         items: {

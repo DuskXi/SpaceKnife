@@ -2,7 +2,7 @@
 # (docs/plugins.md, section 5): it can delete nothing and reaches only the addresses below.
 manifest = 1
 id = "spaceknife.ai-chat"
-version = "0.3.17"
+version = "0.3.18"
 name = "AI 助手"
 description = "用你自己的模型（自己电脑上的 Ollama，或 Claude、Gemini、OpenAI 兼容的服务）问扫描结果：空间用在哪、那是什么、怎么清理。它给建议，删不删由你决定。"
 author = "SpaceKnife"
@@ -23,6 +23,8 @@ icon = "icon.svg"
 # beside the map, on either side, or as a tab of its own; the user has the last word
 opens = ["right", "tab"]
 width = 420
+# the user can point at things on the map and send them over: with a right click, with Ctrl and a box, by dragging
+takes = ["quote"]
 
 [[permissions]]
 use = "scan.read"

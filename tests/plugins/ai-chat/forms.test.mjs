@@ -120,6 +120,23 @@ test("分段条里只有一项是算出来的：放在一起比，不拆成孤�
   assert.deepEqual([p.chart.panels.length, p.mark, p.rows.length], [1, "bars", 3]);
 });
 
+test("最后一步写的是「之后还剩多少」：就是终点，不画成「+0」（真的模型十次里有三次这样写）；本来就在里面的不算一步", async () => {
+  const [envs, sets] = ["envs", "datasets"].map((x) => `size('${D}\\${x}')`);
+  const step = (name, formula) => ({ from: "calc", name, formula });
+  const start = { from: "total", name: "现在" };
+  const rows = async (...data) => (await draw({ mark: "waterfall", data })).rows.map((r) => [r.name, Math.round(r.value / GB), !!r.stand]);
+  const left = Math.round((size(D) - size(`${D}\\envs`) - size(`${D}\\datasets`)) / GB);
+  const [e, s] = ["envs", "datasets"].map((x) => Math.round(size(`${D}\\${x}`) / GB));
+  assert.deepEqual(await rows(start, step("环境", `-${envs}`), step("数据", `-${sets}`), step("之后还剩", `size('${D}') - ${envs} - ${sets}`)), [["现在", Math.round(size(D) / GB), true], ["环境", -e, false], ["数据", -s, false], ["之后还剩", left, true]]);
+  // 从空闲开始往上加，终点不到起点的两倍也认得
+  const free = 380;
+  assert.deepEqual(await rows(step("现在空着", "free('D:')"), step("环境", envs), step("数据", sets), step("之后空着", `free('D:') + ${envs} + ${sets}`)), [["现在空着", free, true], ["环境", e, false], ["数据", s, false], ["之后空着", Math.round(free + (size(`${D}\\envs`) + size(`${D}\\datasets`)) / GB), true]]);
+  // 又加一遍已经在里面的：不画一步 +0，告诉模型
+  const p = await draw({ mark: "waterfall", data: [start, step("数据", `-${sets}`), step("环境", envs)] });
+  assert.deepEqual(p.rows.map((r) => r.name), ["现在", "数据", "最后"]);
+  assert.match(JSON.stringify(p.notes), /环境: left out, all of it is in the amount already/);
+});
+
 test("瀑布图：变化比总数小得多时从接近的地方画起，写明；变化大的照旧从零开始", async () => {
   const small = await draw({ mark: "waterfall", data: [{ from: "changes", older_scan_id: "scan-then" }] }, MIXED.工作盘, { scan_id: "scan-now" });
   assert.ok(small.base > 0 && small.rows.every((r) => Math.min(...(r.stand ? [r.end] : [r.from, r.end])) >= small.base));
@@ -422,6 +439,11 @@ test("数字挨着汉字、不空格也认（AI-79）：有空格、没空格，
   const texts = ["能腾出 900 GB。", "环境有 34 GB，占 6%。", "占了 95% 以上", "有 5000 个重复文件", "有 48000 个文件", "没有超过 900 GB 的文件", "清完剩 50 GB，约 3 TB 没动", "从 34 GB 涨到 77.5 GB"];
   for (const x of texts) assert.deepEqual(Object.keys(doubtful(tight(x), from)).map(tight), Object.keys(doubtful(x, from)).map(tight), x);
   assert.deepEqual(Object.keys(doubtful("能腾出900GB，环境有34GB。", from)), ["900GB"]);
+  // 「多」「来」和写出来的单位（AI-84）：没有的标出来，有的（924 GB 就是「900 多 GB」）不冤枉
+  for (const x of ["900多GB", "900 多 GB", "900兆", "900 吉字节", "900 gigabytes", "900 gigs", "九百"].slice(0, 6)) assert.equal(Object.keys(doubtful(`腾出 ${x}。`, from)).length, 1, x);
+  const more = sourcesOf([{ role: "tool", ok: true, text: JSON.stringify({ size_on_disk_text: "924 GB", files: 38 }) }]);
+  for (const x of ["900多GB", "920 多 GB", "924 吉字节", "924 gigabytes", "30 多个文件"]) assert.deepEqual(doubtful(`一共 ${x}。`, more), {}, x);
+  for (const x of ["800多GB", "930 多 GB", "924 兆", "924 megabytes"]) assert.equal(Object.keys(doubtful(`一共 ${x}。`, more)).length, 1, x);
   // 名字里的不是数
   assert.deepEqual(numbersOf("exp12 和 llama3、v2.5 里").map((n) => n.said), []);
   // 标题：没有的数两种写法都拿掉，有的两种写法都留着；估的两种写法都补上「约」
@@ -446,6 +468,21 @@ test("「大半」说的那样东西图上没有，就不作数（AI-80）；没
   for (const fine of ["占了大半", "一个文件夹就占了大半", "资料里大半是模型", "模型文件占了一大半", "几个文件夹占了大半", "Most of it is 模型文件", "One folder takes up most of the space"]) assert.ok(left(fine), fine);
   for (const bad of ["缓存占了大半", "视频占了一大半", "垃圾占了一半以上", "envs is most of it", "the cache is more than half"]) assert.ok(!left(bad), bad);
   for (const bad of ["能腾出九百多 GB", "能腾出几万兆", "能腾出一个 T", "腾出两个多 TB"]) assert.notEqual((await draw({ mark: "bars", data: [{ from: "total", path: `${D}\\envs` }, { from: "total", path: `${D}\\datasets` }] }, disk, { title: bad })).chart.title, bad);
+});
+
+test("火焰图里没能读的也写明（AI-85）：一处处问的写出是哪几个；一次问完的，更里面的写有几个", async () => {
+  const now = { [`${R}\\a\\x`]: 5, [`${R}\\a\\b\\y`]: 9, [`${R}\\c\\z`]: 3 };
+  const shut = { new: [`${R}\\top`, `${R}\\a\\b\\deep`] };
+  const flame = async (mark) => (await design({ scan_id: "new", title: "看看", panels: [{ mark, data: [{ from: "children" }], levels: 4 }] }, { missing: [], notes: {} })).panels[0];
+  twoScans(now, {}, { shut });
+  for (const mark of ["flame", "polar"]) assert.match(cutOf(await flame(mark)), /没能读 D:\\r\\top；这次没能读 D:\\r\\a\\b\\deep：有多大不知道/);
+  twoScans(now, {}, { shut });
+  const { call } = sk.tools;
+  const row = (path, kind, gb, unread) => ({ path, kind, size_on_disk: gb * GB, files: 1, measures: { all: { by_class: [], ...(unread && { unread_folders: unread }) } } });
+  sk.tools.list = async () => [{ name: "survey" }];
+  sk.tools.call = async (name, a) => (name === "survey" ? { tables: { large: { rows: [row(`${R}\\a`, "folder", 14, 1), row(`${R}\\a\\b`, "folder", 9, 1), row(`${R}\\a\\b\\y`, "file", 9), row(`${R}\\a\\x`, "file", 5), row(`${R}\\c`, "folder", 3), row(`${R}\\c\\z`, "file", 3)] } }, next: null } : call(name, a));
+  const p = await flame("flame");
+  assert.equal(cutOf(p), "这次没能读 D:\\r\\top：有多大不知道，没有画，也没有算进去。更里面还有 1 个文件夹没能读，图上没有。");
 });
 
 test("只看一次扫描时，没能读的文件夹也说一声（AI-82）：不画成 0，图下面写明；固定的图也一样", async () => {

@@ -4,7 +4,7 @@
 import { whereHomeIs } from "./design.js";
 import { flat, nameOf, onWindows, samePath } from "./paths.js";
 import { largeIn } from "./survey.js";
-import { compared, unevenly } from "./seen.js";
+import { compared, unevenly, unreadIn } from "./seen.js";
 
 /** How many levels there may be, and how much of the whole a folder has to be to get a place of its own, and
  *  one to be looked into. */
@@ -39,6 +39,8 @@ export async function levelsOf(ask, path, levels, worth, files = false) {
   if (!(total > 0)) throw new Error("there is nothing in it");
   const root = { name: nameOf(top.path) || top.path, path: top.path, value: total, level: 0, from: 0, branch: -1, dir: true, kids: [] };
   let [now, left, hidden] = [[root], LOOKED, 0];
+  const unseen = []; // what couldn't be read, as far as it was come upon; `unread`: how many more there are further down
+  let unread = 0;
   // (all of them in one go, where the program can, and what kind of files each is; by size only)
   const large = files ? null : await largeIn(ask, top.path, SEEN * total);
   // (the user's folder is `~` wherever it is: what is above it has to be known)
@@ -55,6 +57,8 @@ export async function levelsOf(ask, path, levels, worth, files = false) {
       at.set(key(full(x)), k);
     }
     for (const x of at.values()) x.kids.sort(bySize);
+    unseen.push(...unreadIn((await ask("list_children", { path: top.path, limit: 200 })).items));
+    unread = root.kids.reduce((n, k) => n + (large.find((x) => x.path === k.path)?.unread ?? 0), 0);
     now = [];
   }
   for (let level = 1; level <= levels && now.length; level++) {
@@ -66,6 +70,7 @@ export async function levelsOf(ask, path, levels, worth, files = false) {
       await Promise.all(
         some.map(async (x) => {
           const { items = [] } = await ask("list_children", { path: x.path, limit: 200 });
+          unseen.push(...unreadIn(items));
           x.kids = items
             .map((i) => ({ name: i.name ?? nameOf(i.path), path: i.path, value: worth(i), level, dir: i.kind === "dir", class: i.class, modified: i.modified, kids: [] }))
             .filter((i) => i.value >= SEEN * total)
@@ -87,7 +92,7 @@ export async function levelsOf(ask, path, levels, worth, files = false) {
     }
   };
   walk(root);
-  return { rows: rows.map(({ kids: _, ...x }) => x), total, path: top.path, hidden };
+  return { rows: rows.map(({ kids: _, ...x }) => x), total, path: top.path, hidden, unseen, unread };
 }
 
 /** So many folders are looked into, in both scans, to find where something changed. */

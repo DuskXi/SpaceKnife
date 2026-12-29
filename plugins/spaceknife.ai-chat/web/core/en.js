@@ -708,4 +708,13 @@ export const en = {
   "在核对": "checking",
   "{what}：变了的，有一部分可能只是没读到。": "{what}: some of the change may be only that.",
   "两次扫描各有 {n} 个文件夹没能读，不一定是同样几个：变了的，有一部分可能只是没读到。": "Each scan had {n} folders that could not be read, not necessarily the same ones: some of the change may be only that.",
+  "整个画面：{folder}": "All of the map: {folder}",
+  "{folder} 里零碎的": "small items in {folder}",
+  "{folder} 里零碎的 {n} 项": "{n} small items in {folder}",
+  "{folder} 里的{kind}": "{kind} in {folder}",
+  "可用空间": "Free space",
+  "未知空间": "Unknown space",
+  "{day} 的快照": "Snapshot of {day}",
+  "只看数，不画": "Numbers only, no chart",
+  "更里面还有 {n} 个文件夹没能读，图上没有。": "{n} more folders further down could not be read and are not shown.",
 };

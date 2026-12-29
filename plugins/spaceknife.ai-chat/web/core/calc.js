@@ -93,10 +93,17 @@ export function parse(text) {
     if (!is(type)) throw new Error(all[i] ? `${JSON.stringify(type)} is expected before ${JSON.stringify(all[i].value ?? all[i].type)}` : `the formula ends where ${JSON.stringify(type)} is expected`);
     i++;
   };
+  const nil = (x) => x.number === 0 && !x.bytes;
   // (deep only by its brackets, of which there are at most as many as tokens)
   const sum = () => {
     let a = product();
-    while (is("+") || is("-")) a = { do: all[i++].type, a, b: product() };
+    while (is("+") || is("-")) {
+      const sign = all[i++].type;
+      const b = product();
+      // (a zero is nothing, of whatever: `0 - size(…)` is what went away)
+      if (nil(b)) continue;
+      a = !nil(a) ? { do: sign, a, b } : sign === "+" ? b : { do: "-", a: { number: 0, none: true }, b };
+    }
     return a;
   };
   const product = () => {
@@ -142,7 +149,7 @@ export function parse(text) {
  *  Every number has everything in it once as it stands: nothing is left to be done later. `places`: what it is
  *  about; `notes`, `said`: what there is to say about it, for the model and for the user. A share has its `part`
  *  and what it is a part `of`, when these are known, and `pct` when it was multiplied by a hundred. */
-const num = (value, unit = {}, more = {}) => ({ value, unit, area: null, terms: null, minus: [], own: false, maybe: false, data: false, places: [], notes: [], said: [], ...more });
+const num = (value, unit = {}, more = {}) => ({ value, unit, area: null, terms: null, minus: [], own: false, maybe: false, data: false, places: [], notes: [], said: [], ...more, share: !!more.share, pct: !!more.pct }); // (yes or no: two that aren't shares must be alike in it)
 const KIND = { b: "a size", n: "a number of files", d: "a number of days" };
 const kindOf = (u) => {
   const l = Object.entries(u).filter(([, v]) => v);
@@ -609,7 +616,7 @@ export function earlier(messages) {
   for (const m of messages) {
     if (Array.isArray(m.calc)) m.calc.forEach(take);
     // (rows of a chart that were worked out: calc in design.js)
-    for (const p of m.chart?.panels ?? []) for (const r of p.rows ?? []) if (r.made !== undefined) take({ name: r.name, value: r.value, unit: p.measure === "files" ? { n: 1 } : { b: 1 }, data: true, own: !!r.est, maybe: !!r.maybe, how: r.made, terms: null });
+    for (const p of (m.chart ?? m.looked)?.panels ?? []) for (const r of p.rows ?? []) if (r.made !== undefined) take({ name: r.name, value: r.value, unit: p.measure === "files" ? { n: 1 } : { b: 1 }, data: true, own: !!r.est, maybe: !!r.maybe, how: r.made, terms: null });
   }
   return out;
 }

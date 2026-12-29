@@ -227,6 +227,51 @@ const CASES = {
     assert.match(marks(), /[?!]/, "核对完了还没有记号");
     assert.equal(p.doing, null);
   },
+  async "引用整个画面、零碎、一类、空闲：标签写明是什么，指着各亮各的，名字里的标签只是文字"() {
+    const p = await open("claude", { settings: { without: true } });
+    const D = "C:\\data\\<b>x";
+    const tags = () => p.all(".composer .quote .name").map((e) => e.textContent);
+    p.emit("quote", { scan_id: "s1", from: "class", total: 1, class: "video", filter: "<i>*.mp4", items: [{ kind: "class", class: "video", in: D, size_on_disk: 2 ** 30, files: 3 }] });
+    p.emit("quote", { scan_id: "s1", from: "special", total: 1, special: { name: "unknown", size_on_disk: 2 ** 31 }, items: [{ path: D, kind: "dir", size_on_disk: 5 }] });
+    p.emit("quote", { scan_id: "s1", from: "items", total: 1, items: [{ kind: "rest", in: D, size_on_disk: 2 ** 30, count: 9 }] });
+    assert.deepEqual(tags(), ["<b>x 里的视频", "未知空间", "<b>x 里零碎的 9 项"]);
+    assert.equal(p.all(".composer b, .composer i").length, 0);
+    assert.match(p.all(".composer .quote .go")[0].title, /过滤：<i>\*\.mp4/);
+    for (const i of [0, 1, 2]) {
+      const n = p.hinted.length;
+      point(p, p.all(".composer .quote")[i]);
+      await until(() => p.hinted.length > n && p.hinted.at(-1), "亮");
+    }
+    assert.deepEqual(p.hinted.filter(Boolean), [{ scan_id: "s1", paths: [D], class_id: "video" }, { scan_id: "s1", special: "unknown" }, { scan_id: "s1", paths: [D] }]);
+    p.ask("这是什么");
+    await p.idle();
+    const sent = words(fake.chats()[0]).map((c) => c.text).join("");
+    assert.ok(sent.includes("no files for") && sent.includes("filter_on_the_map") && sent.match(/<\/quoted>/g).length === 1);
+    assert.deepEqual(p.all(".question .quote .name").map((e) => e.textContent), ["<b>x 里的视频", "未知空间", "<b>x 里零碎的 9 项"]);
+  },
+  async "模型只想先看看数（numbers_only）：用户看不到这张图，数照样算有出处；接着画同样的不算重复；算不出来也不冒出一张别的图"() {
+    const p = await open("claude", { tools: { ...tools(), ...disk.tools } });
+    const panel = { mark: "bars", data: [{ from: "total", path: `${disk.HOME}\\envs` }, { from: "total", path: `${disk.HOME}\\datasets` }] };
+    const call = (more) => ({ calls: [{ name: "design_chart", args: { scan_id: "s1", title: "草稿：probe", panels: [panel], ...more } }] });
+    const envs = `${(disk.tools.describe.run({ path: `${disk.HOME}\\envs` }).size_on_disk / 2 ** 30).toFixed(1)} GB`;
+    fake.answer = ({ turn }) => [call({ numbers_only: true }), { text: `环境占 ${envs}，另外 77 GB 是编的。` }][turn];
+    p.ask("环境占多少");
+    await p.settled();
+    assert.equal(p.all(".chart").length, 0);
+    assert.match(p.text(".call .what"), /只看数，不画/);
+    const told = JSON.parse(p.host.store.get("chat/" + p.host.store.get("open") + "/0").messages.find((m) => m.role === "tool").text);
+    assert.deepEqual([told.shown, told.panels[0].rows.length], [false, 2]);
+    assert.deepEqual(p.all(".answer .unsure.number").length, 1); // （只有编的那个）
+    fake.answer = ({ turn }) => [call({ numbers_only: true }), call({ title: "环境和数据集" }), { text: "看图。" }][turn];
+    p.ask("画出来看看");
+    await p.settled();
+    assert.equal(p.all(".chart.design").length, 1);
+    assert.match(p.text(".chart.design figcaption"), /环境和数据集/);
+    fake.answer = ({ turn }) => (turn < 2 ? call({ numbers_only: true, panels: [{ mark: "bars", data: [{ from: "total", path: "D:\\没有这里" }] }] }) : { text: "没有。" });
+    p.ask("那里呢");
+    await p.settled();
+    assert.equal(p.all(".chart").length, 1);
+  },
   async "模型设计的图：每种图形都画得出来，数字都在表里，名字只是文字，点了能定位"() {
     const p = await open("claude", { tools: { ...tools(), ...disk.tools } });
     const evil = "<img src=x onerror=alert()>";

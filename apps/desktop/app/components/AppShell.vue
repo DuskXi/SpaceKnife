@@ -11,6 +11,7 @@ import SettingsPage from "@/components/pages/SettingsPage.vue";
 import StartPage from "@/components/pages/StartPage.vue";
 import PluginPanel from "@/components/plugins/PluginPanel.vue";
 import PluginPointer from "@/components/plugins/PluginPointer.vue";
+import PluginQuote from "@/components/plugins/PluginQuote.vue";
 import PluginScanDialog from "@/components/plugins/PluginScanDialog.vue";
 import PluginStageDialog from "@/components/plugins/PluginStageDialog.vue";
 import PluginSwitchDialog from "@/components/plugins/PluginSwitchDialog.vue";
@@ -89,6 +90,7 @@ onScopeDispose(() => {
   <PluginScanDialog />
   <PluginStageDialog />
   <PluginSwitchDialog />
+  <PluginQuote />
   <UpdatePrompt />
   <BrowserLayer />
 </template>

@@ -666,7 +666,7 @@ say(doing(busiest()));
 ready();
 window.early.stop();
 // (in the program's own bar)
-sk.on("stop", () => busiest()?.stop.abort());
+sk.on("stop", () => busiest()?.stop?.abort()); // (while an answer is only checked, there is nothing to stop)
 sk.on("command", (c) => void command(c));
 /** The user sent items of the map over here, to ask about them. */
 sk.on("quote", (q) => {

@@ -4,6 +4,7 @@
 
 import type { FlameGeometry } from "@/protocol/generated";
 
+import { touchedRects } from "../picking";
 import { type AnchorSlot, type Box, HIT_NONE, HIT_ROOT, type Hit, type PathSink, type Pt, type RectFrame, type VisualGeometry } from "../types";
 
 /** The frame's flame geometry; null on a frame of another layout. */
@@ -136,4 +137,5 @@ export const flameGeometry: VisualGeometry<RectFrame> = {
   },
   // every bar has a fill of its own, open folders included (the compare scale counts them all)
   filled: () => true,
+  touches: touchedRects,
 };

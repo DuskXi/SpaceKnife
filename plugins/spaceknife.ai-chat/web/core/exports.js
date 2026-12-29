@@ -1,6 +1,7 @@
 // A conversation as a text file (the program writes .txt, .json and the like only: a Markdown file
 // can make its reader load pictures from elsewhere).
 
+import { nameFor, placeOf } from "./quotes.js";
 import { chartText } from "./charts.js";
 import { callsOf, textOf } from "./messages.js";
 import { t, size } from "./i18n.js";
@@ -11,7 +12,7 @@ export function asText(chat, { results = false } = {}) {
   const out = [chat.title || t("对话"), when(chat.created), ""];
   const calls = new Map();
   for (const m of chat.messages) {
-    if (m.role === "user") out.push(`## ${t("你")}  ${when(m.at)}`, "", m.text, ...(m.quotes?.items ?? []).map((q) => `- ${q.path}${q.bytes != null ? `  ${size(q.bytes)}` : ""}`), "");
+    if (m.role === "user") out.push(`## ${t("你")}  ${when(m.at)}`, "", m.text, ...(m.quotes?.items ?? []).map((q) => `- ${q.path && q.kind !== "view" ? q.path : `${nameFor(q)}${placeOf(q) ? `  ${placeOf(q)}` : ""}`}${q.bytes != null ? `  ${size(q.bytes)}` : ""}`), "");
     else if (m.role === "more") continue;
     else if (m.role === "assistant") {
       const text = textOf(m);

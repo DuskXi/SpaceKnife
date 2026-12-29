@@ -25,7 +25,8 @@
 //             model was on the GPU, when not all (ollama.js); loading: while it is being loaded
 //       unsure: [{ path, what?, cleanup? }], said to be ready to go, and SpaceKnife doesn't know them or says otherwise (doubt.js)
 //       chart: one the plugin drew from what was looked up (charts.js)
-//   { id, role: "tool", at, call, name, ok, text, cut?, staged?, chart?, later? }
+//   { id, role: "tool", at, call, name, ok, text, cut?, staged?, chart?, looked?, later? }   (looked: a chart of which the
+//       model only wanted the numbers: the user doesn't see it)
 //       text: exactly what the model gets; cut: entries left out of it (fit.js)
 //       staged: what the program said about the Delete basket, whole (agent.js, stagedOf)
 //       chart: what the model had drawn (charts.js)

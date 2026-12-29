@@ -2,8 +2,7 @@
 // can be taken out again, and below the question once it is sent.
 
 import { count, size, t } from "../core/i18n.js";
-import { nameOf } from "../core/paths.js";
-import { bytesOf } from "../core/quotes.js";
+import { bytesOf, nameFor, placeOf } from "../core/quotes.js";
 import { h, icon, visible } from "./dom.js";
 import { traced } from "./trace.js";
 
@@ -11,7 +10,13 @@ import { traced } from "./trace.js";
 const FEW = 3;
 
 /** The items light up on the map while the mouse or the keyboard is on their tag. */
-const pointing = (items, tag) => traced(tag, () => ({ scan_id: items[0].scan_id, paths: items.filter((q) => q.scan_id === items[0].scan_id).map((q) => q.path) }));
+const pointing = (items, tag) => traced(tag, () => {
+  const [{ scan_id, kind, name, class: class_id }] = items;
+  if (items.length === 1 && kind === "special") return { scan_id, special: name };
+  const paths = [...new Set(items.filter((q) => q.scan_id === scan_id && q.kind !== "special").map(placeOf))];
+  return paths.length ? { scan_id, paths, ...(items.length === 1 && kind === "class" && { class_id }) } : null;
+});
+const ICON = { file: "file", link: "file", other: "file", class: "file", view: "target", special: "drive" };
 
 /** @param on `reveal(path, scan)`; `remove(item | null)`, null for all
  *         of them: only where they can still be taken out
@@ -20,12 +25,14 @@ export function quoteTags(quotes, on, more) {
   const { items, total } = quotes;
   if (!items.length) return [];
   const tag = (q) => {
-    const name = visible(nameOf(q.path));
-    const show = () => on.reveal(q.path, q.scan_id);
+    const name = visible(nameFor(q));
+    const at = placeOf(q);
+    const show = () => at && on.reveal(at, q.scan_id);
+    const title = [at && `${t("在视图里定位")}\n${at}`, q.filter && t("过滤：{filter}", { filter: q.filter }), q.snapshot_of && t("{day} 的快照", { day: q.snapshot_of })].filter(Boolean).map(visible).join("\n");
     return pointing([q], h(
       "span",
       { class: "tag quote", role: "listitem" },
-      h("button", { type: "button", class: "go", title: `${t("在视图里定位")}\n${visible(q.path)}`, onclick: show }, icon(q.kind === "file" ? "file" : "folder", 12), h("bdi", { class: "name", dir: "ltr" }, name), q.bytes != null && h("span", { class: "muted" }, size(q.bytes))),
+      h("button", { type: "button", class: "go", title: title || name, onclick: show }, icon(ICON[q.kind] ?? "folder", 12), h("bdi", { class: "name", dir: q.path && q.kind !== "view" ? "ltr" : "auto" }, name), q.bytes != null && h("span", { class: "muted" }, size(q.bytes))),
       on.remove && h("button", { type: "button", title: t("不引用 {name}", { name }), "aria-label": t("不引用 {name}", { name }), onclick: () => on.remove(q) }, icon("close", 12)),
     ));
   };
