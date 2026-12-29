@@ -9,7 +9,11 @@ use sk_store::{Kind, NodeId, Nodes};
 
 use super::rows::NO_CLASS;
 use crate::classtree::Kinds;
-use crate::filter::classes::{ClassMap, FALLBACK_BASE, FolderClasses, looks_like_stream, resolve};
+use crate::filter::classes::{
+    ClassMap, FALLBACK_BASE, FolderClasses, Folders, looks_like_stream, resolve,
+};
+use crate::known::find::Found;
+use crate::pathclass::AREA;
 
 /// Per-store inputs of the layout engines; reusable across calls and engines.
 pub struct Basis {
@@ -52,8 +56,8 @@ pub struct Classes {
     /// the levels below the classes
     pub kinds: Arc<Kinds>,
     ext: Arc<ExtClasses>,
-    /// folder-class column (None: no folder class anywhere)
-    col: Option<Arc<Vec<u8>>>,
+    /// what the folders say (None: nothing is asked of them)
+    folders: Option<Folders>,
     other: u8,
 }
 
@@ -142,16 +146,13 @@ impl Basis {
                 }
             }
         };
-        let col = self
-            .folder_classes()
-            .and_then(|f| f.column(nodes, &map))
-            .filter(|c| c.iter().any(|&v| v != 0));
+        let folders = self.folder_classes().and_then(|f| f.folders(nodes, &map));
         Classes {
             other: map.other_index() as u8,
             kinds: self.kinds(&map, &table),
             map,
             ext,
-            col,
+            folders,
         }
     }
 }
@@ -169,10 +170,27 @@ impl Classes {
         self.other
     }
 
-    /// Class index of a node by its extension alone (and size, for `ts`).
+    /// What the folders say of what is in one of them, as a number that changes with it.
+    pub fn said_of(&self, folder: NodeId) -> u16 {
+        let at = |v: &[u8]| v.get(folder as usize).copied().unwrap_or(0);
+        self.folders
+            .as_ref()
+            .map_or(0, |f| u16::from(at(&f.col)) << 8 | u16::from(at(&f.area)))
+    }
+
+    /// The known places of the store.
+    pub fn found(&self) -> Option<&Arc<Found>> {
+        self.folders.as_ref().map(|f| &f.found)
+    }
+
+    /// Class index of a node by its extension alone (and size, for `ts`; what lies beside it, for
+    /// `obj`; its name, for `bin`).
     #[inline]
     pub fn ext_cls_of(&self, nodes: &Nodes, id: NodeId) -> u8 {
         let e = nodes.ext(id);
+        if let Some(c) = self.moved(nodes, id) {
+            return c;
+        }
         for &(ext_id, packet, stream, plain) in &self.ext.splits {
             if ext_id == e {
                 return if looks_like_stream(nodes.size(id), packet) {
@@ -189,11 +207,32 @@ impl Classes {
             .unwrap_or(self.other)
     }
 
+    /// The class of a file that isn't in the one of its extension ([`Kinds::moved`]), unless the
+    /// user put the extension in another.
+    #[inline]
+    pub fn moved(&self, nodes: &Nodes, id: NodeId) -> Option<u8> {
+        let (from, to) = self.kinds.moved(nodes, id, self.folders.as_ref())?;
+        let now = self.ext.colors.get(nodes.ext(id) as usize);
+        (now == Some(&from)).then_some(to)
+    }
+
     /// The detail of the class tree a file is in: below the class it has here.
     #[inline]
     pub fn detail_of(&self, nodes: &Nodes, id: NodeId) -> u8 {
-        let base = self.kinds.base_of(nodes, id);
-        self.kinds.tree.detail_at(self.cls_of(nodes, id), base)
+        self.detail_as(nodes, id, self.cls_of(nodes, id))
+    }
+
+    /// The detail below `class` that a file is in, or would be.
+    #[inline]
+    pub fn detail_as(&self, nodes: &Nodes, id: NodeId, class: u8) -> u8 {
+        let base = self.kinds.base_of(nodes, id, self.folders.as_ref());
+        let area = self
+            .folders
+            .as_ref()
+            .and_then(|f| f.area.get(id as usize).copied());
+        self.kinds
+            .tree
+            .detail_in(class, base, area.unwrap_or(0) & AREA)
     }
 
     /// Colour class of a node: by extension, under the folder classes. A folder has a class only
@@ -202,9 +241,9 @@ impl Classes {
     pub fn cls_of(&self, nodes: &Nodes, id: NodeId) -> u8 {
         let mut out = self.ext_cls_of(nodes, id);
         let col = self
-            .col
+            .folders
             .as_ref()
-            .and_then(|c| c.get(id as usize).copied())
+            .and_then(|f| f.col.get(id as usize).copied())
             .unwrap_or(0);
         if col != 0 {
             out = resolve(col, out as usize, self.other as usize) as u8;

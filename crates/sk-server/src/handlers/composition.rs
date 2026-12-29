@@ -25,7 +25,7 @@ fn sure(s: Sure) -> LookSure {
 fn folder_look(l: &Look) -> FolderLook {
     FolderLook {
         kind: l.kind.as_str().into(),
-        name: l.kind.label().into(),
+        name: l.title(),
         sure: l.sure.map(sure),
         also: l.also.map(|k| k.as_str().into()),
         count: i64::from(l.count),
@@ -45,7 +45,12 @@ fn folder_look(l: &Look) -> FolderLook {
             .iter()
             .map(|p| LookPart {
                 material: p.material.as_str().into(),
-                name: p.material.label().into(),
+                name: match p.material {
+                    c::Material::Unknown if !l.untold.is_empty() => {
+                        format!("{} ({})", p.material.label(), l.untold.join(" "))
+                    }
+                    m => m.label().into(),
+                },
                 files: i64::from(p.files),
                 bytes: p.bytes,
                 share: p.share,
@@ -81,7 +86,7 @@ fn purposes(nodes: &Nodes, generation: u64, g: Groups) -> TreePurposesResult {
                             c::By::Files => SortedBy::Files,
                         },
                         kind: p.kind.map(|k| k.as_str().into()),
-                        name: p.kind.map(|k| k.label().into()),
+                        name: p.rule.clone().or_else(|| p.kind.map(|k| k.label().into())),
                         sure: p.sure.map(sure),
                         partly: p.partly,
                         files: i64::from(p.files),
@@ -138,7 +143,9 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
             latest
                 .run(key, move || -> RpcResult<TreePurposesResult> {
                     let nodes = h.store.read();
-                    let g = c::groups(&nodes, p.node, p.places as usize).map_err(failed)?;
+                    let found = h.folder_classes.found(&nodes);
+                    let g = c::groups(&nodes, p.node, p.places as usize, Some(&found));
+                    let g = g.map_err(failed)?;
                     Ok(purposes(&nodes, h.store.generation(), g))
                 })
                 .await?

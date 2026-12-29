@@ -273,7 +273,7 @@ export async function openView(scanId: string, settings?: ViewSettingsParams): P
   set((s) => ({
     views: {
       ...s.views,
-      [viewId]: { state: upd.state, info: null, frame: null, filter: null, parse: null, filterText: "", filterSyntax: defaultFilterSyntax(s), hoverKey: null },
+      [viewId]: { state: upd.state, info: null, frame: null, filter: null, parse: null, filterText: "", filterSyntax: defaultFilterSyntax(s) },
     },
   }));
   if (upd.frame) await applyFrame(upd.frame);

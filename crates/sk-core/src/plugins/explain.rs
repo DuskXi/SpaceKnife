@@ -102,6 +102,13 @@ pub fn notices(
             },
             none(),
         );
+        if may(Permission::ScanRead) && m.page.as_ref().is_some_and(|p| p.quotes) {
+            add(
+                NoticeKind::See,
+                t("你可以在图上指东西给它（右键、按住 Ctrl 框选、拖过去）：它会知道你指的是哪几项。").to_owned(),
+                none(),
+            );
+        }
         let net = may(Permission::Net);
         if net {
             let (mut to, mut off) = (Vec::new(), Vec::new());

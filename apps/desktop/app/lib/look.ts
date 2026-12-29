@@ -46,6 +46,10 @@ const NODES: Readonly<Record<string, readonly string[]>> = {
   fonts: ["other/font"],
   mail: ["doc/mail"],
   temporary_files: ["other/temporary"],
+  // by where they lie, for files that nothing else is known of
+  app_data: ["exec/by-folder"],
+  system_data: ["exec/by-folder"],
+  game_data: ["game/packs", "game/program"],
   unknown_extension: ["other/unknown"],
   no_extension: ["other/no-extension"],
   // purposes
@@ -77,6 +81,8 @@ const NO_NODE: Readonly<Record<string, readonly [string, number]>> = {
   medical_images: ["image", 4],
   genome_data: ["data", 4],
   chat: ["doc", 4],
+  chat_data: ["doc", 4],
+  cache_data: ["exec", 2],
   caches: ["exec", 2],
   system: ["exec", 1],
 };

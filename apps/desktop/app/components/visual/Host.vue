@@ -11,6 +11,8 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vu
 
 import { tokens } from "@design/tokens";
 
+import { useQuoting } from "@/components/visual/quoting";
+import LookMarks, { type LookBox } from "@/components/visual/LookMarks.vue";
 import MarkNote, { type NoteAbout } from "@/components/visual/MarkNote.vue";
 import MarkTags from "@/components/visual/MarkTags.vue";
 import { useDevicePixelRatio, useReducedMotion } from "@/composables/useMedia";
@@ -25,9 +27,11 @@ import { shadesFor } from "@/state/classLevel";
 import { knownFor } from "@/state/known";
 import { type Hint, patchView, setting, useApp } from "@/state/store";
 import { lost } from "@/state/pointed";
+import { underPointer } from "@/state/under";
 import { type ColorMode, rgba } from "@/treemap/paint";
 import { acquireGl, type GlContext } from "@/visual/glContext";
 import { pointerBox, scaled } from "@/visual/hit";
+import { rowTitle } from "@/visual/rowTitle";
 import { type HostHandle, hosts } from "@/visual/hosts";
 import { Kind } from "@/visual/frame";
 import { hitOfKey, HoverLight, hoverTarget } from "@/visual/hover";
@@ -298,8 +302,37 @@ function unnoted(): void {
   if (view.value?.marks && view.value.noted !== false && !st.anim && !tagged.value.full) patchView(props.viewId, { noted: false });
 }
 
+/** Where a plugin is looking, in this picture. */
+const looks = shallowRef<LookBox[]>([]);
+const LOOKS = 8;
+function relook(): void {
+  const [cur, l] = [st.cur, view.value?.looked];
+  // the user's own pointing comes first, and what they point at in a list
+  if (!cur || !l || st.anim || view.value?.hint || l.generation !== cur.frame.info.generation) {
+    if (looks.value.length) looks.value = [];
+    return;
+  }
+  const { frame: f, component } = cur;
+  const g = component.geometry;
+  const px = f.info.dpr;
+  const out: LookBox[] = [];
+  for (const { key, inside } of l.blocks) {
+    const hit = hitOfKey(f, key);
+    const b = hit === HIT_NONE || hit === HIT_ROOT ? null : g.bounds(f, hit);
+    if (!b || out.length >= LOOKS) continue;
+    let path: Path2D | null = null;
+    if (f.layout === "polar.v1") g.path(f, hit, px, (path = new Path2D()));
+    const room = b.w >= 150 * px && b.h >= 56 * px;
+    const text = !room ? "" : inside ? t("{name} 正在看里面的 {what}", { name: l.by, what: inside }) : t("{name} 正在看", { name: l.by });
+    out.push({ key, x: b.x / px, y: b.y / px, w: b.w / px, h: b.h / px, dpr: px, path, text });
+  }
+  looks.value = out;
+}
+watch([() => view.value?.looked, () => view.value?.hint], relook);
+
 /** Asks for the marks again. */
 function remark(): void {
+  relook();
   st.marking?.ask();
   loops.marks.run();
   unnoted();
@@ -683,6 +716,7 @@ function applyFrame(): void {
   st.trash = mode === "off" ? [] : trashMarks(g, f, f.info.dpr);
   loops.breath.run();
   syncHover("picture");
+  quoting.drawn();
   if (!anim) remark(); // (as it was: nothing to do)
   warm?.();
 }
@@ -692,11 +726,6 @@ watch(
 );
 
 watch([() => view.value?.marks, () => view.value?.hint], remark);
-
-// hover driven from outside (W3 result list): that row lit like a pointer hover (new pictures
-// light it again where the frame is taken in)
-const hoverKey = computed(() => view.value?.hoverKey ?? null);
-watch(hoverKey, () => syncHover("key"));
 
 // viewport: tell the backend (≥ 10 updates a second while resizing, UI-TM-05); a new device pixel
 // ratio (another monitor) is sent again even when the size stays
@@ -813,7 +842,7 @@ function hoverInfo(p: At, clientX: number, clientY: number): HoverInfo {
 
 /** Why the hovered row is worked out again: a new picture (or the end of a transition, a context
  * back), the pointer moved or left, or the row lit from outside changed. */
-type HoverWhy = "picture" | "move" | "leave" | "key";
+type HoverWhy = "picture" | "move" | "leave";
 
 // The hovered row and its card, in one place for every cause (visual/hover.ts): worked out from
 // where the pointer is and the row lit from outside, for the picture on screen. So a new picture
@@ -834,7 +863,7 @@ function syncHover(why: HoverWhy): void {
   const moving = st.anim !== null;
   const p = cur && at && !moving ? toCanvasAt(at.x, at.y) : null;
   const before = st.light.row;
-  const hit = hoverTarget({ frame: cur?.frame ?? null, moving, pointer: p ? p.hit : null, key: hoverKey.value });
+  const hit = hoverTarget({ frame: cur?.frame ?? null, moving, pointer: p ? p.hit : null });
   if (cur && hit !== before) {
     if (why === "move" && trailOn.value && !reduced.value && before !== HIT_NONE) {
       const mark = trailMark(cur.component.geometry, cur.frame, before, performance.now());
@@ -844,6 +873,8 @@ function syncHover(why: HoverWhy): void {
     showHover();
     if (st.trail.length) loops.main.run();
   }
+  // the row of a list that stands for it is pointed out
+  if (hit !== before || why === "picture") underPointer(props.viewId, cur?.frame ?? null, hit);
   // the card is the pointer's: up for its row, with a new picture's numbers, and moving along
   // with a pointer it follows
   if (!p || !at || p.hit === HIT_NONE) {
@@ -866,17 +897,29 @@ function onLeave(): void {
 // the zoom root's bar or disc: a click shows it in the details panel (no selection), a double
 // click goes up a level, a right click opens its menu
 function onClick(ev: MouseEvent): void {
+  if (quoting.took()) return;
   const p = toCanvas(ev);
   if (!p) return;
   void viewCall(props.viewId, "view.select", { key: p.hit >= 0 ? p.f.key[p.hit]! : null });
 }
 
 function onDouble(ev: MouseEvent): void {
+  if (ev.ctrlKey || ev.metaKey) return;
   const p = toCanvas(ev);
   if (!p) return;
   if (p.hit >= 0) void viewCall(props.viewId, "view.zoom", { key: p.f.key[p.hit]! });
   else if (p.hit === HIT_ROOT) void viewCall(props.viewId, "view.up");
 }
+
+// what the user points a plugin to (docs/plugins.md, section 5.5)
+const quoting = useQuoting({
+  viewId: () => props.viewId,
+  host,
+  picture: () => (st.cur && !st.anim && glCanvas.value ? { f: st.cur.frame, g: st.cur.component.geometry, rect: glCanvas.value.getBoundingClientRect() } : null),
+  name: (f, hit) => rowTitle(f, hit, { scanning: scanning.value, formatInt: (n) => fmtInt(n) }).line1 ?? "",
+});
+const picked = quoting.picked;
+onBeforeUnmount(quoting.clear);
 
 function onMenu(ev: MouseEvent): void {
   ev.preventDefault();
@@ -886,6 +929,8 @@ function onMenu(ev: MouseEvent): void {
   emit("menu", p.hit, p.f, ev);
 }
 
+const quoteSays = (n: number): string => (window.sk?.platform === "darwin" ? t("选了 {n} 项，松开 ⌘ 就引用给插件，Esc 不引用", { n: fmtInt(n) }) : t("选了 {n} 项，松开 Ctrl 就引用给插件，Esc 不引用", { n: fmtInt(n) }));
+
 const empty = computed(() => {
   const f = frame.value;
   return !!f && f.count === 0 && !(f.info.root && f.info.root.size > 0);
@@ -893,7 +938,7 @@ const empty = computed(() => {
 </script>
 
 <template>
-  <div ref="host" class="treemap" :data-view-id="viewId" @mousemove="onMove" @mouseleave="onLeave" @click="onClick" @dblclick="onDouble" @contextmenu="onMenu">
+  <div ref="host" class="treemap" :data-view-id="viewId" @mousemove="onMove" @mouseleave="onLeave" @click="onClick" @dblclick="onDouble" @contextmenu="onMenu" @pointerdown="quoting.onDown" @pointermove="quoting.onMove" @pointerup="quoting.onUp" @pointercancel="quoting.clear">
     <canvas ref="glCanvas" class="treemap-layer" />
     <div ref="veilFull" class="mark-veil" />
     <div ref="veilLight" class="mark-veil" />
@@ -902,6 +947,7 @@ const empty = computed(() => {
     <canvas ref="textCanvas" class="treemap-layer" />
     <div ref="hoverOver" class="hover-look" />
     <canvas ref="breathCanvas" class="treemap-layer" />
+    <LookMarks v-if="looks.length" :boxes="looks" />
     <MarkTags v-if="tagged.full?.marks.some((m) => m.badge || m.ring)" ref="fullTags" :set="tagged.full" />
     <MarkTags v-if="tagged.light?.chips.length" ref="lightTags" :set="tagged.light" />
     <div v-if="pointing || unsaid.length" ref="corner" class="mark-from" role="status">
@@ -910,6 +956,11 @@ const empty = computed(() => {
       <span v-for="(what, i) in unsaid.slice(0, UNSAID)" :key="i" class="mark-what">{{ unsaidLine(what) }}</span>
       <span v-if="unsaid.length > UNSAID" class="mark-what">{{ t("还有 {n} 处", { n: unsaid.length - UNSAID }) }}</span>
     </div>
+    <svg v-if="picked" class="quote-picked" :viewBox="`0 0 ${picked.w} ${picked.h}`" preserveAspectRatio="none" aria-hidden="true">
+      <path :d="picked.path" />
+      <rect v-if="picked.frame" v-bind="{ x: picked.frame.x, y: picked.frame.y, width: picked.frame.w, height: picked.frame.h }" />
+    </svg>
+    <div v-if="picked" class="quote-count" role="status">{{ quoteSays(picked.n) }}</div>
     <MarkNote v-if="noted?.said.note" ref="note" :about="noted" :view-id="viewId" />
     <div v-if="empty" class="treemap-empty">{{ view?.state.compare ? t("两次之间没有变化") : t("这里没有任何占用空间的内容") }}</div>
   </div>

@@ -93,6 +93,24 @@ describe("ColorModes", () => {
     expect([tip().exists(), document.activeElement === mode(2).element]).toEqual([false, true]);
   });
 
+  it("puts the legend from the mode to the right, within the window: less of the picture under it", async () => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(300);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return { left: { time: 700, branch: 760 }[this.dataset.mode ?? ""] ?? 500 } as DOMRect;
+    });
+    const at = async (i: number) => {
+      await mode(i).trigger("focus");
+      await nextTick();
+      return tip().attributes("style");
+    };
+    vi.stubGlobal("innerWidth", 1200);
+    expect(await at(2)).toBe("left: 200px; right: auto;");
+    vi.stubGlobal("innerWidth", 1000); // no room beyond the edge
+    expect(await at(3)).toBe("left: 192px; right: auto;");
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
   it("shows the legend at once for the keyboard, and Esc closes it", async () => {
     await mode(3).trigger("focus");
     expect(tip().find(".lt-title").text()).toBe("分支配色");

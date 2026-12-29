@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+for f in "$@"; do
+  if [ -f "$f" ]; then
+    gzip -9 "$f" && echo "done: $f"
+  else
+    echo "no such file: $f" >&2
+    exit 1
+  fi
+done

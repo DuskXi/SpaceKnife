@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "172011e40184b786";
+export const SCHEMA_HASH = "8f71ba38d6f3f9a2";
 
 export interface AgeCond {
   end: number;
@@ -716,6 +716,8 @@ export interface FilterKindInfo {
   /** 2: a middle class, 3: a language or format */
   level: number;
   name: string;
+  /** The middle class it is in (`code/source`); None: it is one */
+  up: string | null;
 }
 
 /**
@@ -933,6 +935,79 @@ export interface HelloResult {
   schema_hash: string;
   server: ServerInfo;
   session_id: string;
+}
+
+/** What one file looks like. */
+export interface IdentifiedFile {
+  basis: "signature" | "model" | "text" | "extension" | null;
+  /** The file class the type belongs to; `other` without a type */
+  class_id: string;
+  /** 0 to 1; never a promise */
+  confidence: number;
+  /** The most telling facts from its header */
+  details: IdentifyDetail[];
+  /** The file's extension, lower case, without the dot */
+  extension: string;
+  extension_match: "none" | "unknown" | "agrees" | "differs" | "unchecked";
+  /** What files with this extension usually are ("PDF 文档"); empty when not known */
+  extension_name: string;
+  /** Id of the type ("pebin"); None: neither contents nor extension tell */
+  kind: string | null;
+  /** Its name ("Windows 程序"); empty without a type */
+  name: string;
+  /** Its node, when it was asked for by node */
+  node: number | null;
+  path: string;
+  state: "ok" | "empty" | "missing" | "denied" | "busy" | "online" | "not_file" | "error";
+  sure: "high" | "medium" | "low" | null;
+  /** The conclusion in a sentence, or why there is none; ready to show */
+  text: string;
+  /** What is written in it, for the user only */
+  texts: IdentifyText[];
+}
+
+/**
+ * A fact from the file's header: a number, yes or no, or a word out of a list SpaceKnife has.
+ * Nothing written in the file is ever in here.
+ */
+export interface IdentifyDetail {
+  /** Stable, for rules and programs ("model.quantization"); docs/identify.md lists them */
+  key: string;
+  /** What it is ("量化"), ready to show */
+  label: string;
+  /** The value, ready to show */
+  shown: string;
+  /** Times as seconds since 1970, as the file has them */
+  value: boolean | number | string;
+}
+
+/**
+ * The files to look at: nodes of a scan, absolute paths, or both. Of each at most 4 KB are read
+ * from each end, and up to 64 KB more for the details of a few formats; ask only for what the user
+ * asked for.
+ */
+export interface IdentifyParams {
+  nodes?: number[];
+  paths?: string[];
+  /** The scan `nodes` are of */
+  scan_id?: string | null;
+}
+
+/** In the order asked for: the nodes, then the paths. */
+export interface IdentifyResult {
+  files: IdentifiedFile[];
+}
+
+/**
+ * Something written in the file by whoever made it: a title, a camera, a disk's label. Show it as
+ * plain text, as the file's own words. It must not go to a plugin or an AI assistant: a file could
+ * carry instructions to it.
+ */
+export interface IdentifyText {
+  key: string;
+  label: string;
+  /** One line, at most 120 characters, without control characters */
+  text: string;
 }
 
 /** Disk-load state of one physical disk (W2 curve, status bar UI-MAIN-50). */
@@ -1677,14 +1752,19 @@ export interface PluginCatalog {
   advisories_at: number;
   /** The day they were made, as they say themselves */
   advisories_made: string;
+  /** When the official plugins' catalog was last fetched, Unix seconds; 0: never */
+  catalog_at: number;
   /** It is time to look again: the plugins page does with `plugin.catalog` */
   due: boolean;
-  /** Those that aren't installed */
+  /** This program can't check what is signed: nothing is fetched, and nothing installed from here */
+  no_keys: boolean;
   offers: PluginOffer[];
   /** They are so old that something may be missing */
   old: boolean;
   /** Why the last try to fetch them came to nothing; "" else */
   problem: string;
+  /** For trying out only: the folder the catalog comes from, which anybody could have signed */
+  tryout: string;
 }
 
 export interface PluginCatalogParams {
@@ -1792,6 +1872,8 @@ export interface PluginHideHomeParams {
  * (docs/plugins.md, section 5.6). Without a view: nothing any more.
  */
 export interface PluginHover {
+  /** What is lit already, in a picture that was drawn anew: the page did not say it again */
+  again: boolean;
   /** `#rrggbb` of what the pointer is on; "" for the program's own */
   color: string;
   /** It isn't known yet: a filter over a large scan takes a moment */
@@ -1876,6 +1958,11 @@ export interface PluginInfo {
   previous_advisories: PluginAdvisory[];
   /** Why it can't be used; "" when it can */
   problem: string;
+  /**
+   * The user can point it to things in the window (plugin.quote): it asks for them, and may read
+   * scans
+   */
+  quotes: boolean;
   secrets: PluginSecret[];
   settings: PluginSetting[];
   source: PluginSource;
@@ -1984,6 +2071,13 @@ export interface PluginLogLine {
   text: string;
 }
 
+/** A folder or file that a plugin's tools are looking at (docs/plugins.md, section 5.8). */
+export interface PluginLook {
+  /** "": all of the scan */
+  path: string;
+  scan_id: string;
+}
+
 export interface PluginMark {
   node: number;
   path: string;
@@ -2009,15 +2103,27 @@ export interface PluginNotice {
   text: string;
 }
 
-/** A plugin that can be had from one of the catalogs. */
+/** A plugin of one of the catalogs, or an official one that this program knows of by itself. */
 export interface PluginOffer {
+  /** Not in a catalog that was fetched: known by its name only */
+  by_name: boolean;
+  /** It has a page of its own; else it is an extension pack */
+  code: boolean;
   description: string;
+  /** A `data:` address of its icon; "" when it isn't known */
+  icon: string;
   id: string;
+  /** The version that is installed; "" for none */
+  installed: string;
   /** A third party's that was looked at; else an official one */
   listed: boolean;
   name: string;
-  /** Why there is none; "" else */
+  /** What it asks for, in the program's words */
+  permissions: string[];
+  /** Why there is no version; "" else */
   problem: string;
+  /** Bytes to download */
+  size: number;
   /** The newest version that runs here; "" for none */
   version: string;
 }
@@ -2078,6 +2184,29 @@ export interface PluginPreview {
   skipped: string[];
   /** From a repository: the versions there are, newest first */
   versions: string[];
+}
+
+/**
+ * The user points a plugin to something in the window (docs/plugins.md, section 5.5). What it is told
+ * of it the program looks up itself.
+ */
+export interface PluginQuoteParams {
+  from: "items" | "view" | "class" | "special";
+  generation: number;
+  /** The keys of the blocks, or nodes */
+  keys?: number[];
+  /** The plugin's view */
+  view: string;
+  /** The window's view, and the numbering of the nodes in it */
+  view_id: string;
+  /** The id of a class or of what is inside one (`code`, `code/rust`); `free` or `unknown` */
+  which?: string;
+}
+
+/** So many of them were passed on, the largest. */
+export interface PluginQuoted {
+  given: number;
+  total: number;
 }
 
 /** What installing would replace. */
@@ -2318,7 +2447,8 @@ export interface PluginViewEvent {
   busy: PluginBusy | null;
   /** Which key, or how it ended */
   detail: string;
-  news: "show" | "ready" | "silent" | "answers" | "drawn" | "up" | "busy" | "key" | "ended";
+  looks: PluginLook[];
+  news: "show" | "ready" | "silent" | "answers" | "drawn" | "up" | "busy" | "looks" | "key" | "ended";
   /** The plugin's id */
   plugin: string;
   view: string;
@@ -2378,8 +2508,9 @@ export interface PurposePlace {
   /** Allocated bytes */
   bytes: number;
   files: number;
-  /** What the folder looks like, and that in the interface language; None: it is a file, or `by` is `files` or `place` */
+  /** What the folder looks like; None: it is a file, or `by` is `files` or `place` */
   kind: string | null;
+  /** In the interface language what it is: what the rule calls it when `by` is `rule`, else what `kind` says */
   name: string | null;
   node: number;
   /** Only some of what is in the folder: the rest is in other groups */
@@ -2463,8 +2594,26 @@ export interface ScanRescanParams {
 }
 
 export interface ScanRootInfo {
+  bytes_alloc: number;
+  /** The physical disk it is on, as in the scan's `disks`; '' when not known */
+  disk: string;
+  /** Everything of it was read */
+  done: boolean;
+  /** Seconds reading it took (so far) */
+  elapsed_s: number;
+  /** Why this root fell back to a hard scan */
+  fallback: string;
+  /** Files and folders in it so far */
+  items: number;
+  /**
+   * How this root was (or is being) read. A scan of several drives reads each one the fastest
+   * way it can
+   */
+  method: "hard" | "mft" | "snapshot";
   node: number;
   path: string;
+  /** Like the scan's `phase`, for this root; 'waiting': its $MFT is read after another drive's */
+  phase: string;
   /** The cloud service that keeps the folder in sync ("OneDrive"); '' for none known */
   synced_by: string;
   volume: VolumeInfo | null;
@@ -2510,6 +2659,8 @@ export interface ScanStatus {
   /** Directories that could not be listed (capped) */
   denied: string[];
   dirs: number;
+  /** Of every physical disk being scanned: each keeps to the limit on its own */
+  disks: IoStatus[];
   elapsed_s: number;
   errors: number;
   /** Items of the last scan of the same roots */
@@ -2520,11 +2671,14 @@ export interface ScanStatus {
   finished_at: string | null;
   /** Free bytes (whole-volume scans only) */
   free: number | null;
-  /** Load state of the disk being scanned (W2) */
+  /** Load state of the disk being scanned (W2); of several, the busiest one */
   io: IoStatus | null;
   items: number;
   message: string;
-  /** How the tree was (or is being) read */
+  /**
+   * How the tree was (or is being) read; 'mft' only when every root is (each one's own way is
+   * in `roots`)
+   */
   method: "hard" | "mft" | "snapshot";
   /** The target is a whole local NTFS volume: scan.use_mft can switch to MFT */
   mft_available: boolean;
@@ -3046,7 +3200,7 @@ export interface ViewLit {
 
 /**
  * What to find in a view's picture: files and folders (`nodes` or `paths`); with a condition
- * (`class_id`, `filter`, `tag`: all that are given), what holds for it, in those or anywhere; or
+ * (`class_id`, `filter`, `tag`, `purpose`: all that are given), what holds for it, in those or anywhere; or
  * the block of the `free` or `unknown` space.
  */
 export interface ViewLitParams {
@@ -3056,6 +3210,8 @@ export interface ViewLitParams {
   generation?: number | null;
   nodes?: number[] | null;
   paths?: string[] | null;
+  /** What the files are for: the `purpose` of a group of `tree.purposes`, sorted as there for each of the places (none: for the whole scan) */
+  purpose?: string | null;
   /** `free` or `unknown`; alone */
   special?: string;
   syntax?: "skf" | "everything";
@@ -3350,6 +3506,8 @@ export interface Methods {
   "filter.parse": { params: FilterParseParams; result: FilterParse };
   /** File classes and platform limits for the filter. */
   "filter.vocab": { params: Empty; result: FilterVocab };
+  /** What files are, from their first and last bytes (docs/identify.md): at most 4 KB are read from each end and 64 KB more for the details of some formats, only when the user asks. $/cancel stops it. */
+  "identify.files": { params: IdentifyParams; result: IdentifyResult };
   /** Load state of every local disk, with history. */
   "io.status": { params: Empty; result: IoStatusList };
   /** This computer's disks with their links, the volumes on each and what scans tell of each volume. */
@@ -3416,6 +3574,8 @@ export interface Methods {
   "plugin.permission": { params: PluginPermissionParams; result: PluginList };
   /** Show a plugin in one of the places it is offered in, or don't. */
   "plugin.place": { params: PluginPlaceParams; result: PluginList };
+  /** What the user points a plugin to in the window. */
+  "plugin.quote": { params: PluginQuoteParams; result: PluginQuoted };
   /** The last requests sent for a plugin. */
   "plugin.requests": { params: PluginIdParams; result: PluginRequests };
   /** Go back to the version before the installed one, with its settings and data of then. */

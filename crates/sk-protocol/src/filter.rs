@@ -550,6 +550,9 @@ pub struct FilterKindInfo {
     pub class_id: String,
     /// 2: a middle class, 3: a language or format
     pub level: u8,
+    /// The middle class it is in (`code/source`); None: it is one
+    #[serde(default)]
+    pub up: Option<String>,
     /// Other names that mean the same (its name in another language)
     #[serde(default)]
     pub aliases: Vec<String>,

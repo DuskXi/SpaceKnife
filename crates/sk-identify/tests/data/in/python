@@ -1,0 +1,12 @@
+import sys
+from pathlib import Path
+
+
+def total(folder: Path) -> int:
+    """Bytes of the files in a folder."""
+    return sum(f.stat().st_size for f in folder.rglob("*") if f.is_file())
+
+
+if __name__ == "__main__":
+    for name in sys.argv[1:]:
+        print(name, total(Path(name)))

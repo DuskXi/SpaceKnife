@@ -20,7 +20,7 @@ const color = computed(() => (props.kind === NONE ? colors.value.top(props.cls) 
 </script>
 
 <template>
-  <button v-point="{ view: viewId, nodes: [node.id], generation, color }" class="top-row" @click="reveal(viewId, node.id)">
+  <button v-point="{ view: viewId, name: node.name, nodes: [node.id], generation, color }" class="top-row" @click="reveal(viewId, node.id)">
     <span class="top-line">
       <span class="swatch" :style="{ background: color }" />
       <span class="top-name">{{ node.name }}</span>

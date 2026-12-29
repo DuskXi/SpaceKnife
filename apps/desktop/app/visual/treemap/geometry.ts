@@ -5,6 +5,7 @@ import { tokens } from "@design/tokens";
 
 import { hitTest, Kind } from "@/treemap/frame";
 
+import { touchedRects } from "../picking";
 import type { Box, RectFrame, VisualGeometry } from "../types";
 
 /** A block this many times as wide as it is high is cut from the left. */
@@ -54,4 +55,5 @@ export const treemapGeometry: VisualGeometry<RectFrame> = {
   },
   // an open folder is a box with a header; its children cover its area
   filled: (f, row) => f.kind[row] !== Kind.FOLDER,
+  touches: touchedRects,
 };

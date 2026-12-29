@@ -175,3 +175,216 @@ fn a_tree_is_made_once() {
     let table = ClassTable::builtin();
     assert!(Arc::ptr_eq(&of(&table), &of(&table)));
 }
+
+// --------------------------------------------------------------------------- in a scan
+
+mod scans {
+    use std::sync::Arc;
+
+    use sk_protocol::filter_syntax::CompiledVocab;
+    use sk_store::testing::{Spec, build_with, d, f, find};
+    use sk_store::{NodeId, Store};
+
+    use crate::filter::classes::ClassMap;
+    use crate::filter::vocab::platform_vocab;
+    use crate::filter::{FilterContext, evaluate};
+    use crate::layout::Basis;
+
+    fn names(list: &[&str]) -> Spec {
+        Spec::Dir(list.iter().map(|n| ((*n).to_owned(), f(100))).collect())
+    }
+
+    fn mixed() -> Store {
+        let spec = d([
+            ("cpp", names(&["a.cpp", "a.h", "b.c"])),
+            ("c", names(&["a.c", "a.h"])),
+            ("mac", names(&["a.h", "a.m"])),
+            ("maths", names(&["a.m", "a.mat"])),
+            (
+                "alone",
+                names(&["a.m", "a.h", "a.pl", "a.fs", "a.v", "a.cl"]),
+            ),
+            ("chips", names(&["a.v", "a.sv"])),
+            ("shaders", names(&["a.fs", "a.vert", "a.cl"])),
+            ("dotnet", names(&["a.fs", "a.fsproj"])),
+            ("drawings", names(&["a.obj", "a.mtl"])),
+            ("built", names(&["a.obj"])),
+            ("qt", names(&["a.ts", "a.qm"])),
+            ("web", names(&["a.ts", "a.tsx", "a.qm"])),
+            (
+                "lib",
+                d([
+                    (".git", d([])),
+                    ("include", d([("lib", names(&["x.h"]))])),
+                    ("src", names(&["x.cpp"])),
+                    (
+                        "node_modules",
+                        d([(".bin", d([])), ("p", names(&["i.js", "i.png"]))]),
+                    ),
+                    ("data", names(&["w.safetensors", "w.qzx"])),
+                ]),
+            ),
+            (
+                "other",
+                d([
+                    ("include", d([("lib", names(&["x.h"]))])),
+                    ("src", names(&["x.cpp"])),
+                ]),
+            ),
+            (
+                "run",
+                d([
+                    (
+                        "checkpoint-1000",
+                        d([
+                            ("model.safetensors", f(100)),
+                            ("ema", names(&["model.safetensors"])),
+                        ]),
+                    ),
+                    (
+                        "final",
+                        names(&["model.safetensors", "epoch=3.ckpt", "optimizer.pt"]),
+                    ),
+                ]),
+            ),
+            (
+                "hub",
+                d([
+                    ("pytorch_model.bin", f(5 << 20)),
+                    ("firmware.bin", f(5 << 20)),
+                ]),
+            ),
+            (
+                "next",
+                d([("include", names(&["x.h"])), ("src", names(&["x.cpp"]))]),
+            ),
+        ]);
+        build_with(&spec, "D:\\", 1, &[])
+    }
+
+    #[test]
+    fn a_shared_extension_goes_by_its_neighbours() {
+        let store = mixed();
+        let nodes = store.read();
+        let classes = Basis::for_scan().classes(&nodes);
+        let tree = &classes.kinds.tree;
+        for (file, want) in [
+            ("cpp/a.h", "code/cpp"),
+            ("c/a.h", "code/c"),
+            ("mac/a.h", "code/objc"),
+            ("mac/a.m", "code/objc"),
+            ("maths/a.m", "code/matlab"),
+            ("alone/a.pl", "code/other-code"),
+            ("alone/a.fs", "code/other-code"),
+            ("alone/a.v", "code/other-code"),
+            ("chips/a.v", "code/hardware"),
+            ("shaders/a.fs", "code/shader"),
+            ("shaders/a.cl", "code/shader"),
+            ("dotnet/a.fs", "code/functional"),
+            ("drawings/a.obj", "other/model3d"),
+            ("built/a.obj", "code/native"),
+            ("qt/a.ts", "code/other-code"),
+            ("web/a.ts", "code/typescript"),
+            // beside it, and further up only in a project
+            ("next/include/x.h", "code/cpp"),
+            ("lib/include/lib/x.h", "code/cpp"),
+            ("other/include/lib/x.h", "code/c-header"),
+            // what lies in a project
+            ("lib/node_modules/p/i.png", "code/installed"),
+            ("lib/node_modules/p/i.js", "code/installed"),
+            ("lib/data/w.safetensors", "data/weights"),
+            // by names: what a run saved, what a library calls a model
+            ("run/checkpoint-1000/model.safetensors", "data/checkpoint"),
+            (
+                "run/checkpoint-1000/ema/model.safetensors",
+                "data/checkpoint",
+            ),
+            ("run/final/model.safetensors", "data/weights"),
+            ("run/final/epoch=3.ckpt", "data/checkpoint"),
+            ("run/final/optimizer.pt", "data/checkpoint"),
+            ("hub/pytorch_model.bin", "data/weights"),
+            ("hub/firmware.bin", "other/unknown"),
+            ("lib/data/w.qzx", "code/rest"),
+        ] {
+            let d = classes.detail_of(&nodes, find(&nodes, file));
+            assert_eq!(tree.detail_id(d as usize), want, "{file}");
+        }
+    }
+
+    #[test]
+    fn neighbours_after_a_folder_was_listed_again() {
+        use sk_store::testing::listing_of;
+        let store = mixed();
+        let basis = Basis::for_scan();
+        let told = |file: &str| {
+            let nodes = store.read();
+            let classes = basis.classes(&nodes);
+            let d = classes.detail_of(&nodes, find(&nodes, file));
+            classes.kinds.tree.detail_id(d as usize)
+        };
+        let relist = |path: &str, kids: Spec| {
+            let folder = find(&store.read(), path);
+            let mut w = store.write();
+            let batch = listing_of(kids.children(), 1, &mut |e| w.ext_id(e));
+            sk_store::mutate::relist(&mut w, folder, &batch).unwrap();
+        };
+        assert_eq!(told("next/include/x.h"), "code/cpp");
+        // the folder above has another row now, with what was in it
+        relist("", d([("next", d([])), ("c", d([]))]));
+        assert_eq!(told("next/include/x.h"), "code/cpp");
+        relist("next/src", names(&["x.c"]));
+        assert_eq!(told("c/a.h"), "code/c");
+        relist("c", names(&["a.h", "a.cpp"]));
+        assert_eq!(told("c/a.h"), "code/cpp");
+    }
+
+    #[test]
+    fn filters_of_every_level() {
+        let store = mixed();
+        let nodes = store.read();
+        let map = ClassMap::active();
+        let tree = crate::classtree::of(&map.full_table());
+        let vocab = CompiledVocab::new(platform_vocab(map.classes(), "zh-CN", &tree));
+        let mut ctx = FilterContext::current();
+        ctx.folder_classes = Some(Arc::new(crate::pathclass::FolderClasses::new()));
+        let hits = |text: &str| -> Vec<NodeId> {
+            let normal = vocab.parse(text, None).normal.expect(text);
+            let r = evaluate(&nodes, &normal, &ctx);
+            let file = |&i: &NodeId| !nodes.is_dir(i) && r.count[i as usize] > 0;
+            (1..nodes.len() as NodeId).filter(file).collect()
+        };
+        // a level holds what the ones in it hold, and nothing twice
+        for top in map.ids() {
+            let all = hits(&format!(":class:{top}"));
+            let of = |level: u8| {
+                let words = tree.words(true);
+                let ids = words
+                    .into_iter()
+                    .filter(|k| k.class_id == *top && k.level == level);
+                let mut found: Vec<NodeId> = ids
+                    .flat_map(|k| hits(&format!(":class:{}", k.id)))
+                    .collect();
+                found.sort_unstable();
+                found
+            };
+            assert_eq!(of(2), all, "{top}");
+            assert_eq!(of(3), all, "{top}");
+        }
+        let at = |files: &[&str]| {
+            let mut ids: Vec<NodeId> = files.iter().map(|p| find(&nodes, p)).collect();
+            ids.sort_unstable();
+            ids
+        };
+        assert_eq!(
+            hits(":class:代码/开发/C"),
+            at(&["c/a.c", "c/a.h", "cpp/b.c"])
+        );
+        assert_eq!(
+            hits(":class:other/model3d"),
+            at(&["drawings/a.obj", "drawings/a.mtl"])
+        );
+        let packages = hits(":class:code/packages");
+        assert_eq!(packages, hits(":class:代码/开发/依赖包"));
+        assert_eq!(packages.len(), 2);
+    }
+}

@@ -675,27 +675,33 @@ impl CompareManager {
 
     /// `tree.node` on a comparison's change tree (None: not a comparison).
     pub fn tree_node(&self, id: &str, node: NodeId) -> Option<RpcResult<TreeNodeResult>> {
-        self.with_node(id, node, |nodes, on_disk| TreeNodeResult {
+        self.with_node(id, node, |nodes, on_disk, ctx| TreeNodeResult {
             node: node_info(nodes, node),
             path: nodes.path_printable(node),
             on_disk,
             place: sk_core::view::places::facts(nodes, node, None, None),
             class_at: None,
-            marks: Some(sk_core::known::marks(nodes, node)),
+            marks: ctx
+                .basis
+                .classes(nodes)
+                .found()
+                .map(|f| f.marks(nodes, node)),
         })
     }
 
     /// (path as the store keeps it, on disk) of a change tree row: `path.forms` of a comparison
     /// (None: not a comparison).
     pub fn path_bytes(&self, id: &str, node: NodeId) -> Option<RpcResult<(Vec<u8>, bool)>> {
-        self.with_node(id, node, |nodes, on_disk| (nodes.path_bytes(node), on_disk))
+        self.with_node(id, node, |nodes, on_disk, _| {
+            (nodes.path_bytes(node), on_disk)
+        })
     }
 
     fn with_node<T>(
         &self,
         id: &str,
         node: NodeId,
-        f: impl FnOnce(&sk_store::Nodes, bool) -> T,
+        f: impl FnOnce(&sk_store::Nodes, bool, &ViewContext) -> T,
     ) -> Option<RpcResult<T>> {
         let h = self.lookup(id)?;
         let Some(r) = h.ready() else {
@@ -708,7 +714,7 @@ impl CompareManager {
             )));
         }
         let nodes = r.tree.store().read();
-        Some(Ok(f(&nodes, h.on_disk(&r.tree, node))))
+        Some(Ok(f(&nodes, h.on_disk(&r.tree, node), &r.ctx)))
     }
 
     /// The same items in the tab's live tree (file operations from a compare view): for each

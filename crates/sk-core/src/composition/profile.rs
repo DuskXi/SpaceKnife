@@ -6,6 +6,7 @@ use sk_store::{Flags, Kind, NodeId, Nodes, StoreError};
 
 use super::marks::{Beside, Finder, MARKS, Mark};
 use super::material::{self, How, MATERIALS, Material, Named, Set};
+use crate::known::find::Found;
 
 /// What lies in a folder, counted.
 #[derive(Clone, Debug)]
@@ -157,6 +158,8 @@ pub struct Profiles {
     pub list: Vec<Profile>,
     /// the files of [`LARGE`] and more
     pub large: Vec<Large>,
+    /// by extension, how much of it isn't told
+    untold: HashMap<u16, i64>,
     at: HashMap<NodeId, u32>,
 }
 
@@ -202,6 +205,8 @@ struct Frame {
     step: u32,
     /// in a folder of version control
     history: bool,
+    /// what the known place it is in says of files that nothing else is known of
+    here: Option<Material>,
 }
 
 impl Profiles {
@@ -212,20 +217,43 @@ impl Profiles {
         self.at.get(&node).map(|&i| i as usize)
     }
 
-    pub fn build(nodes: &Nodes, top: NodeId, below: Below<'_>) -> Result<Profiles, StoreError> {
+    /// `found`: the known places of the scan.
+    pub fn build(
+        nodes: &Nodes,
+        top: NodeId,
+        below: Below<'_>,
+        found: Option<&Found>,
+    ) -> Result<Profiles, StoreError> {
+        Profiles::walk(nodes, top, below, found, |_, _, _| ())
+    }
+
+    /// The same, telling of each file that counts: the profile it counts in, and what it is.
+    pub fn walk(
+        nodes: &Nodes,
+        top: NodeId,
+        below: Below<'_>,
+        found: Option<&Found>,
+        mut each: impl FnMut(NodeId, u32, Material),
+    ) -> Result<Profiles, StoreError> {
         let stop = crate::aside::here();
         let mut chosen = choose(nodes, top, below);
         let table = nodes.ext_table();
         let how = material::by_extension(&table);
         let finder = Finder::new(&table);
         let whole = top == 0 || nodes.is_dir(top);
+        let places = places(found);
+        let here = std::iter::once(top)
+            .chain(nodes.ancestors(top))
+            .find_map(|n| places.get(&n).copied());
         if !whole {
             let own = &mut chosen.list[0].own;
             let (size, alloc) = nodes.effective_size(top);
             let m = how
                 .get(nodes.ext(top) as usize)
                 .map_or(Material::Unknown, |h| h.tell(size, nodes.name_bytes(top)));
+            let m = told_by_place(m, here);
             own.file(m, size, alloc);
+            each(top, 0, m);
         }
         // numbered folders: whose they are, and whether weights lie in them
         let mut steps: Vec<(u32, u8, bool)> = Vec::new();
@@ -244,6 +272,7 @@ impl Profiles {
             within: 0,
             step: NO_STEP,
             history: whole && in_history(nodes, top),
+            here,
         });
         let mut seen = 0usize;
         while let Some(f) = todo.pop() {
@@ -252,7 +281,7 @@ impl Profiles {
                 return Err(StoreError::RunawayWalk(top));
             }
             let mut beside = Beside::default();
-            let mut objects: Vec<(i64, i64)> = Vec::new();
+            let mut objects: Vec<(NodeId, i64, i64)> = Vec::new();
             let mut solid = false;
             let mut data: Vec<&[u8]> = Vec::new();
             for id in f.a..f.b {
@@ -290,6 +319,7 @@ impl Profiles {
                             within,
                             step,
                             history: f.history || material::history(name),
+                            here: places.get(&id).copied().or(f.here),
                         });
                     }
                     continue;
@@ -313,6 +343,7 @@ impl Profiles {
                     .unwrap_or(How::Is(Material::Unknown));
                 if f.history {
                     own.file(Material::History, size, alloc);
+                    each(id, f.owner, Material::History);
                     continue;
                 }
                 let mut m = how.tell(size, name);
@@ -344,13 +375,17 @@ impl Profiles {
                     }
                     Material::Model3d => solid = true,
                     _ if material::tensorboard(name) => m = Material::TrainLog,
-                    _ => {}
+                    _ => m = told_by_place(m, f.here),
+                }
+                if m == Material::Unknown {
+                    *chosen.untold.entry(ext).or_default() += size;
                 }
                 if how == How::Obj {
-                    objects.push((size, alloc));
+                    objects.push((id, size, alloc));
                     continue;
                 }
                 own.file(m, size, alloc);
+                each(id, f.owner, m);
                 if alloc >= LARGE {
                     chosen.large.push(Large {
                         node: id,
@@ -375,13 +410,14 @@ impl Profiles {
             if unity {
                 own.mark(Mark::GameRuntime, f.depth);
             }
-            for (size, bytes) in objects {
+            for (id, size, bytes) in objects {
                 let m = if solid {
                     Material::Model3d
                 } else {
                     Material::Build
                 };
                 own.file(m, size, bytes);
+                each(id, f.owner, m);
             }
         }
         for (owner, depth, holds) in steps {
@@ -403,6 +439,24 @@ impl Profiles {
         Ok(chosen)
     }
 
+    /// The extensions that most of what isn't told has, at most three: such as a person can read.
+    pub fn untold(&self, nodes: &Nodes) -> Vec<Box<str>> {
+        let all: i64 = self.untold.values().sum();
+        let table = nodes.ext_table();
+        let mut list: Vec<(i64, &str)> = self
+            .untold
+            .iter()
+            .filter(|(_, size)| **size * 10 >= all && **size > 0)
+            .filter_map(|(ext, size)| Some((*size, &**table.get(*ext as usize)?)))
+            .filter(|(_, e)| e.chars().count() <= 12 && e.chars().all(char::is_alphanumeric))
+            .collect();
+        list.sort_by_key(|(size, e)| (std::cmp::Reverse(*size), *e));
+        list.iter()
+            .take(3)
+            .map(|(_, e)| format!(".{e}").into())
+            .collect()
+    }
+
     /// Takes a file out of the counts of the folders it lies in.
     pub fn without(&mut self, nodes: &Nodes, f: Large) {
         let (size, bytes) = (nodes.size(f.node), nodes.alloc(f.node));
@@ -421,6 +475,29 @@ impl Profiles {
     }
 }
 
+/// What the known places say of files in them that nothing else is known of.
+fn places(found: Option<&Found>) -> HashMap<NodeId, Material> {
+    let mut out = HashMap::new();
+    let Some(f) = found else { return out };
+    for (n, h) in f.sure() {
+        let r = &f.lib.rules[h.rule as usize];
+        // (of several the one that is more particular)
+        if let Some(m) = r.unknown
+            && (!r.generic || !out.contains_key(&n))
+        {
+            out.insert(n, m);
+        }
+    }
+    out
+}
+
+fn told_by_place(m: Material, here: Option<Material>) -> Material {
+    match m {
+        Material::Unknown | Material::NoExtension => here.unwrap_or(m),
+        m => m,
+    }
+}
+
 fn in_history(nodes: &Nodes, node: NodeId) -> bool {
     node != 0
         && std::iter::once(node)
@@ -433,6 +510,7 @@ fn choose(nodes: &Nodes, top: NodeId, below: Below<'_>) -> Profiles {
     let mut out = Profiles {
         list: Vec::new(),
         large: Vec::new(),
+        untold: HashMap::new(),
         at: HashMap::new(),
     };
     let add = |out: &mut Profiles, node: NodeId, above: Option<u32>, far: u8| {

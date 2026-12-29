@@ -255,6 +255,30 @@ pub struct ScanRootInfo {
     /// The cloud service that keeps the folder in sync ("OneDrive"); '' for none known
     #[serde(default)]
     pub synced_by: String,
+    /// How this root was (or is being) read. A scan of several drives reads each one the fastest
+    /// way it can
+    #[serde(default)]
+    pub method: ScanMethodUsed,
+    /// Like the scan's `phase`, for this root; 'waiting': its $MFT is read after another drive's
+    #[serde(default)]
+    pub phase: String,
+    /// Why this root fell back to a hard scan
+    #[serde(default)]
+    pub fallback: String,
+    /// Everything of it was read
+    #[serde(default)]
+    pub done: bool,
+    /// Files and folders in it so far
+    #[serde(default)]
+    pub items: i64,
+    #[serde(default)]
+    pub bytes_alloc: i64,
+    /// Seconds reading it took (so far)
+    #[serde(default)]
+    pub elapsed_s: f64,
+    /// The physical disk it is on, as in the scan's `disks`; '' when not known
+    #[serde(default)]
+    pub disk: String,
 }
 
 str_enum! {
@@ -355,7 +379,8 @@ pub struct ScanStatus {
     pub snapshot: Option<String>,
     #[serde(default)]
     pub source: ScanSource,
-    /// How the tree was (or is being) read
+    /// How the tree was (or is being) read; 'mft' only when every root is (each one's own way is
+    /// in `roots`)
     #[serde(default)]
     pub method: ScanMethodUsed,
     /// What a fast scan is doing: helper (starting the read-only helper, may wait for the administrator prompt), mft (reading and parsing the $MFT), receive, build; empty otherwise
@@ -369,9 +394,12 @@ pub struct ScanStatus {
     pub mft_available: bool,
     #[serde(default)]
     pub paused: bool,
-    /// Load state of the disk being scanned (W2)
+    /// Load state of the disk being scanned (W2); of several, the busiest one
     #[serde(default)]
     pub io: Option<IoStatus>,
+    /// Of every physical disk being scanned: each keeps to the limit on its own
+    #[serde(default)]
+    pub disks: Vec<IoStatus>,
     /// Live change monitoring; None: not monitored (off, or a snapshot)
     #[serde(default)]
     pub monitor: Option<MonitorStatus>,

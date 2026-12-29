@@ -5,7 +5,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { PluginInfo, PluginList, PluginPreview } from "@/protocol/generated";
+import type { PluginCatalog, PluginInfo, PluginList, PluginOffer, PluginPreview } from "@/protocol/generated";
 
 const sent = vi.hoisted(() => ({ calls: [] as [string, Record<string, unknown>][], answers: {} as Record<string, unknown>, updates: [] as unknown[] }));
 vi.mock("@/state/actions", () => ({
@@ -58,6 +58,7 @@ const plugin = (p: Partial<PluginInfo> = {}): PluginInfo => ({
   width: 0,
   height: 0,
   waits: false,
+  quotes: false,
   busy: false,
   cpu_ms: 0,
   hide_home: true,
@@ -317,8 +318,8 @@ describe("PluginsPage", () => {
     expect(last()[1]).toMatchObject({ version: "1.0.0" });
   });
 
-  const offer = { id: "spaceknife.helper", name: "助手", description: "回答问题", listed: false, version: "1.0.0", problem: "" };
-  const catalog = { offers: [offer], advisories_at: Date.now() / 1000, advisories_made: "2026-12-28T00:00:00Z", old: false, due: false, problem: "" };
+  const offer: PluginOffer = { id: "spaceknife.helper", name: "助手", description: "回答问题", icon: "", listed: false, code: true, version: "1.0.0", size: 2048, permissions: ["读扫描结果", "联网"], problem: "", installed: "", by_name: false };
+  const catalog: PluginCatalog = { offers: [offer], no_keys: false, tryout: "", catalog_at: Date.now() / 1000, advisories_at: Date.now() / 1000, advisories_made: "2026-12-28T00:00:00Z", old: false, due: false, problem: "" };
 
   it("fetches the catalogs only when it is time to, and installs one of them through the dialog", async () => {
     sent.answers["plugin.catalog"] = { ...list([]), catalog };
@@ -327,7 +328,8 @@ describe("PluginsPage", () => {
     expect(sent.calls.filter(([m]) => m === "plugin.catalog")).toEqual([["plugin.catalog", { force: false }]]);
     expect(w.text()).toContain("2026-12-28");
     sent.answers["plugin.inspect"] = preview({ plugin: plugin({ id: offer.id, source: { ...plugin().source, kind: "official" } }), versions: ["1.0.0", "0.9.0"] });
-    await w.find('[aria-label="启用「助手」"]').trigger("click");
+    expect(w.find(".plugin-offered").text()).toContain("会问你要的权限：读扫描结果 · 联网");
+    await button(w, "安装…").trigger("click");
     await flushPromises();
     expect(last()).toEqual(["plugin.inspect", { path: "", id: "", repository: "", catalog: offer.id, version: "" }]);
     expect(w.find('[role="dialog"]').text()).toContain("官方");
@@ -337,6 +339,44 @@ describe("PluginsPage", () => {
     sent.calls = [];
     await page({ ...list([]), catalog });
     expect(sent.calls.map(([m]) => m)).toEqual(["plugin.list"]);
+  });
+
+  it("always shows the official ones, and says why they can't be had now", async () => {
+    const named = { ...offer, version: "", size: 0, by_name: true };
+    const never = { ...catalog, offers: [named], catalog_at: 0 };
+    const cases: [Partial<PluginList>, string, boolean][] = [
+      [{ catalog: never }, "还没有取到。下面是这份程序自带的名单", true],
+      [{ catalog: { ...never, problem: "没有回应" } }, "没有取到：没有回应", true],
+      [{ catalog: { ...never, no_keys: true } }, "还不能核对官方插件", false],
+      [{ catalog, no_code: "从微软商店装的只能用扩展包" }, "从微软商店装的只能用扩展包", true],
+      [{ catalog: { ...catalog, old: true } }, "超过 14 天没有取到新的", true],
+    ];
+    for (const [l, says, fetches] of cases) {
+      const w = await page({ ...list([]), ...l });
+      const own = w.find(".plugins-official");
+      expect(own.find(".plugins-state").text()).toContain(says);
+      expect(own.find(".plugin-offered").text()).toContain("回答问题");
+      expect(own.findAll("button").some((b) => /取$/.test(b.text()))).toBe(fetches);
+      expect(own.findAll("button").find((b) => b.text() === "安装…")!.attributes("disabled") === undefined).toBe(says.includes("14 天"));
+      w.unmount();
+    }
+    const w = await page({ ...list([]), catalog: { ...catalog, offers: [], tryout: "D:/try" } });
+    expect(w.find(".plugins-official").text()).toContain("官方插件来自 D:/try");
+    expect(w.find(".plugins-official").text()).toContain("没有官方插件的名单");
+  });
+
+  it("shows an installed official one with the version there is now", async () => {
+    const p = plugin({ id: offer.id, version: "1.0.0", source: { ...plugin().source, kind: "official" } });
+    const there = { ...catalog, offers: [{ ...offer, installed: "1.0.0", version: "1.1.0" }] };
+    let w = await page({ ...list([p]), catalog: there });
+    expect(w.find(".plugin-offered").text()).toMatch(/1\.0\.0.*已安装/);
+    w.unmount();
+    w = await page({ ...list([{ ...p, update: { version: "1.1.0", commits: false, retagged: false, problem: "" } }]), catalog: there });
+    expect(w.find(".plugin-offered").text()).toContain("有新版本 1.1.0");
+    sent.answers["plugin.inspect"] = preview();
+    await w.find(".plugin-offered button").trigger("click");
+    await flushPromises();
+    expect(last()).toEqual(["plugin.inspect", { path: "", id: "", repository: "", catalog: offer.id, version: "" }]);
   });
 
   it("tells what is known against a plugin, and leaves it to the user", async () => {

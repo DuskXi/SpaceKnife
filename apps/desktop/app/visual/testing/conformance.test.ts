@@ -1,5 +1,7 @@
 // checkGeometry against plain reference geometries on the fixture scenes, and against broken ones.
 
+import { polarGeometry } from "../flamePolar/geometry";
+import { touchedRects } from "../picking";
 import { describe, expect, it } from "vitest";
 
 import { Kind } from "../frame";
@@ -44,6 +46,7 @@ const rects: VisualGeometry<RectFrame> = {
   },
   space: (f) => ({ w: f.info.width, h: f.info.height, gapX: 2, gapY: 2, polar: null }),
   filled: (f, row) => f.kind[row] !== Kind.FOLDER,
+  touches: touchedRects,
 };
 
 const TURN = 2 * Math.PI;
@@ -119,6 +122,7 @@ const sectors: VisualGeometry<PolarFrame> = {
   },
   space: (f) => ({ w: f.info.width, h: f.info.height, gapX: 0, gapY: 2, polar: { cx: polarOf(f)!.cx, cy: polarOf(f)!.cy, unit: polarOf(f)!.unit } }),
   filled: () => true,
+  touches: polarGeometry.touches,
 };
 
 const rectComponent = (layout: string): Pick<VisualComponent<RectFrame>, "layout" | "geometry"> => ({ layout, geometry: rects });

@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use sk_core::composition::Purpose;
 use sk_core::layout::registry;
 use sk_core::tr;
 use sk_core::view::{results_page, showable};
@@ -211,12 +212,21 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
         let and = and.chain(p.tag.map(Expr::Tag));
         let filter = p.filter.as_deref().map(|f| (f, p.syntax));
         let query = lit::condition(filter, and).map_err(RpcError::invalid_params)?;
+        let purpose = match &p.purpose {
+            None => None,
+            Some(word) => {
+                let found = Purpose::ALL.iter().find(|x| x.as_str() == word);
+                let found = found.ok_or_else(|| RpcError::invalid_params("no such purpose"))?;
+                Some(*found)
+            }
+        };
         let places = match (p.nodes, p.generation, p.paths) {
             (Some(n), Some(g), None) => Some(Places::Nodes(n, g)),
             (None, _, p) => p.map(Places::Paths),
             _ => return Err(RpcError::invalid_params("nodes with generation, or paths")),
         };
-        if (special == Special::None) == (places.is_none() && query.is_none()) {
+        let nothing = places.is_none() && query.is_none() && purpose.is_none();
+        if (special == Special::None) == nothing {
             return Err(RpcError::invalid_params(
                 "places, a condition, or special alone",
             ));
@@ -231,6 +241,7 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
         let ask = Ask {
             places,
             query,
+            purpose,
             special,
         };
         let found = tokio::select! {

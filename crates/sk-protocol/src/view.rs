@@ -402,7 +402,7 @@ impl Validate for ViewResultsParams {
 }
 
 /// What to find in a view's picture: files and folders (`nodes` or `paths`); with a condition
-/// (`class_id`, `filter`, `tag`: all that are given), what holds for it, in those or anywhere; or
+/// (`class_id`, `filter`, `tag`, `purpose`: all that are given), what holds for it, in those or anywhere; or
 /// the block of the `free` or `unknown` space.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -423,6 +423,9 @@ pub struct ViewLitParams {
     pub syntax: FilterSyntax,
     #[serde(default)]
     pub tag: Option<TagColor>,
+    /// What the files are for: the `purpose` of a group of `tree.purposes`, sorted as there for each of the places (none: for the whole scan)
+    #[serde(default)]
+    pub purpose: Option<String>,
     /// `free` or `unknown`; alone
     #[serde(default)]
     pub special: String,

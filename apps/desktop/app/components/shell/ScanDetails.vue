@@ -8,7 +8,7 @@ import Icon from "@/components/ui/Icon.vue";
 import Kbd from "@/components/ui/Kbd.vue";
 import { fmtInt, fmtKeys, fmtSize } from "@/lib/format";
 import { byLang, t } from "@/lib/i18n";
-import { activeTip, curveSummary, fmtMs, isRunning, levels, loadCurve } from "@/lib/scanProgress";
+import { activeTip, curveSummary, fmtMs, isRunning, levels, loadCurve, rootName, rootState } from "@/lib/scanProgress";
 import type { ScanStatus } from "@/protocol/generated";
 import { setScanLoad, useMft } from "@/state/actions";
 import { type LoadLevel, set, setting, useApp } from "@/state/store";
@@ -19,6 +19,8 @@ const props = defineProps<{ scan: ScanStatus }>();
 
 const platform = window.sk.platform;
 const mft = computed(() => props.scan.method === "mft");
+/** a scan of several places reads each one its own way */
+const several = computed(() => props.scan.roots.length > 1);
 const waiting = computed(() => props.scan.phase === "helper");
 const canSwitch = computed(() => props.scan.mft_available && !mft.value && isRunning(props.scan));
 // a whole volume reads its $MFT in about a second per million entries, plus starting the helper
@@ -27,7 +29,15 @@ const reason = computed(() => (platform === "win32" ? (props.scan.mft_available 
 
 // ------------------------------------------------------------------ load (UI-W2-27…45)
 
-const io = computed(() => props.scan.io);
+// every physical disk keeps to the limit on its own: with several, the one picked is shown
+const picked = ref("");
+const disks = computed(() => props.scan.disks ?? []);
+const io = computed(() => disks.value.find((d) => d.disk === picked.value) ?? (disks.value.length > 1 ? disks.value[0]! : props.scan.io));
+const onDisk = (disk: string) =>
+  props.scan.roots
+    .filter((r) => r.disk === disk)
+    .map(rootName)
+    .join(t("、")) || disk;
 const customDefault = useApp((s) => setting(s, "scan.custom_limit", 70));
 const custom = ref(io.value?.level === "custom" ? Math.round(io.value.limit) : customDefault.value);
 // two sources, compared one by one: every progress event brings a new `io`, and a getter returning
@@ -82,7 +92,20 @@ const showLog = () => set({ logOpen: true, logTab: "log", logDismissed: false })
     </div>
     <section class="sd-section">
       <h3>{{ t("扫描方式") }}</h3>
-      <div class="sd-method">
+      <ul v-if="several" class="sd-roots">
+        <li v-for="r in scan.roots" :key="r.path">
+          <Icon :name="r.method === 'mft' ? 'bolt' : 'folder'" :size="14" :class="r.method === 'mft' ? 'accent' : 'muted'" />
+          <div class="sd-root">
+            <div class="row-between">
+              <span class="strong sd-root-name" :title="r.path">{{ rootName(r) }}</span>
+              <span class="small muted mono">{{ rootState(r) }}</span>
+            </div>
+            <div class="small muted">{{ r.method === "mft" ? t("MFT 快速扫描") : t("硬扫描") }}</div>
+            <div v-if="r.fallback" class="small muted" role="status">{{ r.fallback }}</div>
+          </div>
+        </li>
+      </ul>
+      <div v-else class="sd-method">
         <span :class="['sd-method-icon', { fast: mft }]">
           <Icon :name="mft ? 'bolt' : 'folder'" :size="16" />
         </span>
@@ -98,7 +121,7 @@ const showLog = () => set({ logOpen: true, logTab: "log", logDismissed: false })
           <span class="small">{{ t("约 {n} 秒完成 · 仅启动只读扫描助手", { n: estimate }) }}</span>
         </span>
       </button>
-      <div v-if="scan.fallback" class="sd-note muted small" role="status"><Icon name="warning" :size="13" /> {{ scan.fallback }}</div>
+      <div v-if="scan.fallback && !several" class="sd-note muted small" role="status"><Icon name="warning" :size="13" /> {{ scan.fallback }}</div>
     </section>
     <section v-if="io && curve" class="sd-section">
       <div class="row-between">
@@ -112,6 +135,12 @@ const showLog = () => set({ logOpen: true, logTab: "log", logDismissed: false })
           <span v-else class="muted">{{ t("无法测量此磁盘") }}</span>
         </span>
       </div>
+      <div v-if="disks.length > 1" class="segmented small sd-levels" role="radiogroup" :aria-label="t('看哪块磁盘')">
+        <button v-for="d in disks" :key="d.disk" role="radio" :aria-checked="d.disk === io.disk" :class="d.disk === io.disk ? 'on' : ''" @click="picked = d.disk">
+          {{ onDisk(d.disk) }}<span v-if="d.measured" class="mono">&nbsp;{{ Math.round(d.self_pct) }}%</span>
+        </button>
+      </div>
+      <p v-if="disks.length > 1" class="muted small">{{ t("上限对每块磁盘分别起作用，几块磁盘同时读取。") }}</p>
       <div class="segmented small sd-levels" role="radiogroup" :aria-label="t('磁盘负载上限')" @keydown="onLevelKey">
         <button
           v-for="l in options"

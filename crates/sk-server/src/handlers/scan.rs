@@ -303,7 +303,7 @@ pub fn summary_of(h: &ScanHandle, node: NodeId, top: usize) -> Result<TreeSummar
         place,
         skipped,
         levels,
-        marks: Some(sk_core::known::marks(&nodes, node)),
+        marks: Some(h.folder_classes.found(&nodes).marks(&nodes, node)),
     })
 }
 
@@ -503,7 +503,7 @@ pub fn install(r: &mut Router, t: &mut TopicRegistry) {
                 on_disk: on_disk(&nodes, p.node),
                 place: h.place_of(&nodes, p.node, None),
                 class_at: h.ctx.kinds.at(&nodes, &h.ctx.basis.classes(&nodes), p.node),
-                marks: Some(sk_core::known::marks(&nodes, p.node)),
+                marks: Some(h.folder_classes.found(&nodes).marks(&nodes, p.node)),
             }
         })
         .await
@@ -514,15 +514,16 @@ pub fn install(r: &mut Router, t: &mut TopicRegistry) {
         crate::compute::compute(move || {
             let nodes = h.store.read();
             let here = |n: &NodeId| (*n as usize) < nodes.len();
+            let found = h.folder_classes.found(&nodes);
             let of_nodes = p.nodes.iter().map(|&n| match here(&n) {
-                true => sk_core::known::marks(&nodes, n),
+                true => found.marks(&nodes, n),
                 false => PathMarks::default(),
             });
             let of_paths = p
                 .paths
                 .iter()
                 .map(|path| match nodes.find_shown(Path::new(path)) {
-                    Some(n) if n != 0 => sk_core::known::marks(&nodes, n),
+                    Some(n) if n != 0 => found.marks(&nodes, n),
                     _ => sk_core::known::marks_of_text(path),
                 });
             PathMarksResult {

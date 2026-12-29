@@ -9,6 +9,7 @@
 
 mod contents;
 mod place;
+mod survey;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -114,7 +115,9 @@ pub fn need_of(tool: &str) -> Option<Need> {
     use Permission as P;
     Some(match tool {
         "list_scans" | "scan_status" | "describe" | "list_children" | "find"
-        | "cleanup_candidates" | "sort_by_purpose" | "compare_folders" => Need::All(&[P::ScanRead]),
+        | "cleanup_candidates" | "sort_by_purpose" | "compare_folders" | "survey" => {
+            Need::All(&[P::ScanRead])
+        }
         "list_drives" | "scan" => Need::All(&[P::ScanStart]),
         "list_snapshots" | "open_snapshot" => Need::All(&[P::SnapshotsRead]),
         // only what the caller opened itself
@@ -173,6 +176,8 @@ struct Inner {
     opened: Mutex<HashMap<String, Opened>>,
     /// places for the scans a plugin has open or is opening
     places: Arc<tokio::sync::Semaphore>,
+    /// answers of `survey` with rows still to be fetched, the oldest first
+    surveys: Mutex<Vec<survey::Answer>>,
     /// its page is gone: what still opens is closed at once
     gone: std::sync::atomic::AtomicBool,
     /// the sessions of the tool calls under way (each call has its own)
@@ -197,6 +202,7 @@ impl Toolbox {
                 mode,
                 opened: Mutex::default(),
                 places: Arc::new(tokio::sync::Semaphore::new(PLUGIN_SCANS)),
+                surveys: Mutex::default(),
                 gone: false.into(),
                 calls: Mutex::new(HashSet::new()),
                 ids: AtomicU64::new(1),
@@ -848,6 +854,21 @@ fn tools(mode: Mode) -> Vec<ToolSpec> {
              say what they like.",
             true,
         ),
+        tool::<survey::SurveyArgs>(
+            "survey",
+            "Survey a scan",
+            "Several questions about a whole scan, answered in one call: use it instead of \
+             `describe` or `find` for one folder after the other. First give names to `sets` of \
+             folders or files: by what they are called, by what lies in them (`has`) or next to \
+             them (`beside`), by size, age or class. Then ask for `tables`, each of one of two \
+             kinds. With `of`, a row for each member of a set: `owner` adds the nearest member of \
+             other sets that it lies in (or is), `measures` how much is in it, with other sets left \
+             out where you say so. With `group_by`, a row for each class, ext, year, month or member \
+             of a set, in which every file counts once. Sets may refer to each other, tables only \
+             to sets. Sizes are bytes. When the answer has a `next`, there are more rows: call \
+             again with scan_id and next only.",
+            true,
+        ),
         tool::<ChildrenArgs>(
             "list_children",
             "List a folder",
@@ -885,7 +906,7 @@ fn tools(mode: Mode) -> Vec<ToolSpec> {
             "sort_by_purpose",
             "Sort by purpose",
             "The space of a folder (or a whole scan) sorted by what it is for: models and \
-             training, photos, code, games, caches … A large folder is taken apart, and folders in \
+             training, pictures, code, games, caches … A large folder is taken apart, and folders in \
              different places that serve the same purpose come together, largest first. Every \
              byte is in exactly one group. `by` says what put a folder there: `rule` \
              (SpaceKnife knows it), `place` (it lies where \
@@ -1038,6 +1059,48 @@ fn node_json(n: &Value, path: Option<String>) -> Value {
         out["flags"] = json!(f);
     }
     out
+}
+
+/// A file or folder in few words, with the names of `describe`'s fields.
+pub(crate) fn item_json(
+    scan: &crate::scans::ScanHandle,
+    nodes: &sk_store::Nodes,
+    n: sk_store::NodeId,
+    classes: &sk_core::layout::basis::Classes,
+    class_ids: &[String],
+) -> Value {
+    let (size, alloc) = nodes.effective_size(n);
+    let dir = nodes.is_dir(n);
+    let mut v = json!({
+        "path": nodes.path_printable(n),
+        "kind": match nodes.kind(n) {
+            sk_store::Kind::File => "file",
+            sk_store::Kind::Dir => "dir",
+            sk_store::Kind::Link => "link",
+            sk_store::Kind::Other => "other",
+        },
+        "size_on_disk": alloc,
+        "logical_size": size,
+        "modified": unix_time(nodes.mtime(n).into()),
+    });
+    if dir {
+        v["files"] = json!(nodes.tot_files(n));
+        v["folders"] = json!(nodes.tot_dirs(n));
+    } else {
+        v["class"] = json!(class_ids.get(classes.cls_of(nodes, n) as usize));
+    }
+    let flags = crate::scans::flag_names(nodes.flags(n));
+    if !flags.is_empty() {
+        v["flags"] = json!(flags);
+    }
+    let place = scan.place_of(nodes, n, None);
+    if let Some(p) = place.as_ref().and_then(place::place_json) {
+        v["location"] = p;
+    }
+    if let Some(i) = sk_core::insights::match_node(nodes, n, None) {
+        v["about"] = insight_json(&i);
+    }
+    v
 }
 
 fn unix_time(secs: i64) -> Value {
@@ -1195,6 +1258,7 @@ impl Tools {
             "describe" => self.describe(parse(args)?).await,
             "list_children" => self.list_children(parse(args)?).await,
             "find" => self.find(parse(args)?).await,
+            "survey" => self.survey(parse(args)?).await,
             "cleanup_candidates" => self.cleanup_candidates(parse(args)?).await,
             "sort_by_purpose" => self.sort_by_purpose(parse(args)?).await,
             "list_snapshots" => self.list_snapshots().await,
@@ -1521,6 +1585,14 @@ impl Tools {
         } else {
             out["largest_files"] = json!(files);
             out["by_class"] = json!(classes);
+            let kinds = kinds_json(&s["levels"]);
+            if !kinds.is_empty() {
+                out["by_kind"] = json!(kinds);
+            }
+        }
+        let known = known_json(&s["marks"]);
+        if !known.is_empty() {
+            out["known_places"] = json!(known);
         }
         if node["kind"] == "dir" {
             let kids = self
@@ -1701,7 +1773,8 @@ impl Tools {
         let most = a.folders.unwrap_or(8).clamp(1, 100) as usize;
         let (bytes, files, groups) = crate::compute::compute(move || {
             let nodes = h.store.read();
-            let g = sk_core::composition::groups(&nodes, top, most)?;
+            let found = h.folder_classes.found(&nodes);
+            let g = sk_core::composition::groups(&nodes, top, most, Some(&found))?;
             Ok((g.bytes, g.files, contents::purposes(&nodes, &g)))
         })
         .await?
@@ -2224,6 +2297,55 @@ fn matches(
         out["matching_folders"] = json!(result.folder_total(top));
     }
     Ok(out)
+}
+
+/// The largest languages and formats of a summary's `levels`, by their fixed ids.
+fn kinds_json(levels: &Value) -> Vec<Value> {
+    const MOST: usize = 15;
+    let tree = sk_core::classtree::of(&sk_core::classes::active());
+    // (numbers of another tree mean something else)
+    if levels["version"].as_u64() != Some(tree.version) {
+        return Vec::new();
+    }
+    let details = levels["details"].as_array().into_iter().flatten();
+    details
+        .filter(|d| d["bytes"].as_i64().unwrap_or(0) > 0)
+        .take(MOST)
+        .filter_map(|d| {
+            let i = d["index"].as_u64()? as usize;
+            let b = d["bytes"].as_i64()?;
+            (i < tree.details()).then(|| {
+                json!({"kind": tree.detail_id(i), "size_on_disk": b,
+                       "size_on_disk_text": size_text(b), "files": d["files"]})
+            })
+        })
+        .collect()
+}
+
+/// The known places a path leads through, from the outside in: fixed words, and where they are.
+/// Their names stay out: those of the user's rules are anybody's text.
+fn known_json(marks: &Value) -> Vec<Value> {
+    let parts: Vec<&str> = marks["parts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let upto = |i: usize| {
+        let mut path = parts.first().copied().unwrap_or("").to_owned();
+        for p in parts.iter().take(i + 1).skip(1) {
+            path = join(&path, p);
+        }
+        path
+    };
+    let spans = marks["spans"].as_array().into_iter().flatten();
+    spans
+        .filter_map(|s| {
+            let to = s["to"].as_u64()? as usize;
+            let p = &s["place"];
+            Some(json!({"id": p["id"], "kind": p["kind"], "sure": p["sure"], "path": upto(to)}))
+        })
+        .collect()
 }
 
 fn insight_json(i: &sk_core::insights::Insight) -> Value {

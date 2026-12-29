@@ -6,6 +6,7 @@ mod common;
 use common::*;
 use serde_json::{Value, json};
 use sk_protocol::binary::decode_frame;
+use sk_server::tools::{Mode, Toolbox};
 use sk_store::testing::{Spec, build_with, d, f};
 
 /// The class table is process-wide: one test at a time.
@@ -222,5 +223,161 @@ async fn paths_in_parts() {
     );
     assert_eq!(m[3]["node"], Value::Null);
     assert_eq!(m[3]["parts"].as_array().unwrap().len(), 3);
+    srv.shutdown();
+}
+
+fn path(rel: &str) -> String {
+    let sep = if cfg!(windows) { "\\" } else { "/" };
+    format!("{}{sep}{}", root(), rel.replace('/', sep))
+}
+
+fn places_tree() -> Spec {
+    let game = || d([("Content", many(4, "pak", 90 * MB))]);
+    d([
+        (
+            "SteamLibrary",
+            d([(
+                "steamapps",
+                d([
+                    ("appmanifest_1.acf", f(100)),
+                    ("common", d([("One", game()), ("Two", game())])),
+                ]),
+            )]),
+        ),
+        (
+            "app",
+            d([
+                ("Cargo.toml", f(100)),
+                ("weights.safetensors", f(200 * MB)),
+                (
+                    "target",
+                    d([("CACHEDIR.TAG", f(100)), ("a.png", f(100 * MB))]),
+                ),
+            ]),
+        ),
+        ("Docker", d([("notes.txt", f(MB))])),
+    ])
+}
+
+#[tokio::test]
+async fn known_places() {
+    let _g = LOCK.lock().await;
+    let srv = server().await;
+    let c = Client::open(&srv.url).await;
+    let scan = open(&c, &places_tree()).await;
+    let update = c
+        .ok(
+            "view.open",
+            json!({"scan_id": scan, "viewport": {"width": 1600, "height": 1000}}),
+        )
+        .await;
+    let known = update["frame"]["known"].as_array().unwrap().clone();
+    let at = |id: &str| known.iter().position(|k| k["id"] == id);
+    let steam = at("steam-library").unwrap_or_else(|| panic!("{known:?}"));
+    assert_eq!(known[steam]["note"], "2 个游戏");
+    assert_eq!(known[steam]["kind"], "game");
+    assert!(at("steam-game").is_some() && at("cargo-project").is_some());
+    assert!(at("docker-desktop").is_none());
+    let buf = c.binary(5.0).await;
+    let frame = decode_frame(&buf).unwrap();
+    let place: Vec<u16> = frame.column("place").unwrap().to_vec().unwrap();
+    let part: Vec<u8> = frame.column("place_part").unwrap().to_vec().unwrap();
+    let node: Vec<i32> = frame.column("node").unwrap().to_vec().unwrap();
+    let of = |i: usize| -> Vec<(i32, u8)> {
+        let rows = (0..place.len()).filter(|&r| usize::from(place[r]) == i + 1);
+        rows.map(|r| (node[r], part[r])).collect()
+    };
+    // three folders are one place: the first, one between, the last
+    let rows = of(steam);
+    let id = |v: &Value| v.as_i64().unwrap() as i32;
+    assert_eq!(rows.iter().map(|r| r.1).collect::<Vec<_>>(), [1, 0, 2]);
+    assert_eq!(rows[0].0, id(&known[steam]["first"]));
+    assert_eq!(rows[2].0, id(&known[steam]["last"]));
+
+    let r = c
+        .ok(
+            "path.marks",
+            json!({"scan_id": scan, "paths": [path("SteamLibrary/steamapps/common/One/Content"), path("app/target")]}),
+        )
+        .await;
+    let spans = |i: usize| -> Vec<(String, i64, i64)> {
+        let all = r["marks"][i]["spans"].as_array().unwrap();
+        let one = |s: &Value| {
+            let id = s["place"]["id"].as_str().unwrap().to_owned();
+            (id, s["from"].as_i64().unwrap(), s["to"].as_i64().unwrap())
+        };
+        all.iter().map(one).collect()
+    };
+    let top = r["marks"][0]["parts"].as_array().unwrap().len() as i64 - 5;
+    assert_eq!(
+        spans(0),
+        [
+            ("steam-library".into(), top, top + 2),
+            ("steam-game".into(), top + 3, top + 3)
+        ]
+    );
+    assert_eq!(
+        spans(1),
+        [
+            ("cargo-project".into(), top, top),
+            ("cargo-target".into(), top + 1, top + 1)
+        ]
+    );
+
+    // what an assistant gets: fixed words, places and numbers
+    let tools = Toolbox::new(srv.server.clone(), Mode::App, "test");
+    let v = tools
+        .run(
+            "describe".into(),
+            json!({"scan_id": scan, "path": path("app/target")}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        v["known_places"],
+        json!([
+            {"id": "cargo-project", "kind": "dev", "sure": "known", "path": path("app")},
+            {"id": "cargo-target", "kind": "dev", "sure": "known", "path": path("app/target")},
+        ])
+    );
+    assert_eq!(v["by_kind"][0]["kind"], "code/build-folder", "{v}");
+    srv.shutdown();
+}
+
+#[tokio::test]
+async fn what_projects_count_as() {
+    let _g = LOCK.lock().await;
+    let srv = server().await;
+    let c = Client::open(&srv.url).await;
+    let scan = open(&c, &places_tree()).await;
+    let classes = async || -> Value {
+        let s = c
+            .ok("tree.summary", json!({"scan_id": scan, "node": 0}))
+            .await;
+        let all = s["classes"].as_array().unwrap().iter();
+        let mb = |c: &Value| c["bytes"].as_i64().unwrap() / MB;
+        let named = all.map(|c| (c["class_id"].as_str().unwrap().to_owned(), json!(mb(c))));
+        named
+            .filter(|(k, _)| ["code", "data", "image"].contains(&&**k))
+            .collect()
+    };
+    assert_eq!(classes().await, json!({"code": 100, "data": 200}));
+    let version = c.ok("classes.tree", json!({})).await["version"].clone();
+    for (way, want) in [
+        ("all", json!({"code": 300})),
+        ("files", json!({"code": 0, "data": 200, "image": 100})),
+        ("files_and_output", json!({"code": 100, "data": 200})),
+    ] {
+        c.ok(
+            "settings.update",
+            json!({"values": {"classes.projects": way}}),
+        )
+        .await;
+        c.event("classes.changed", 5.0).await;
+        assert_eq!(classes().await, want, "{way}");
+        // the numbers are of another tree now
+        let now = c.ok("classes.tree", json!({})).await["version"].clone();
+        assert_ne!(now, version);
+    }
     srv.shutdown();
 }

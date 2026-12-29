@@ -3,6 +3,7 @@
 use sk_store::{Kind, NodeId, Nodes};
 
 use super::material::fixed;
+use crate::known::rules::{Library, Signs};
 
 fixed! {
     /// A sign of what a folder is.
@@ -44,25 +45,12 @@ fixed! {
 
 pub const MARKS: usize = Mark::ALL.len();
 
+/// What a project is known by is said by the rules for known places ([`projects`]); these speak for
+/// one as well, if not by themselves.
 const FILES: &[(&str, Mark)] = &[
-    ("cargo.toml", Mark::Project),
-    ("package.json", Mark::Project),
-    ("pyproject.toml", Mark::Project),
-    ("setup.py", Mark::Project),
     ("requirements.txt", Mark::Project),
-    ("go.mod", Mark::Project),
-    ("pom.xml", Mark::Project),
-    ("build.gradle", Mark::Project),
-    ("build.gradle.kts", Mark::Project),
-    ("cmakelists.txt", Mark::Project),
     ("makefile", Mark::Project),
-    ("meson.build", Mark::Project),
-    ("composer.json", Mark::Project),
-    ("gemfile", Mark::Project),
-    ("package.swift", Mark::Project),
-    ("pubspec.yaml", Mark::Project),
     ("environment.yml", Mark::Project),
-    ("project.godot", Mark::EngineProject),
     ("steam_api.dll", Mark::GameRuntime),
     ("steam_api64.dll", Mark::GameRuntime),
     ("libsteam_api.so", Mark::GameRuntime),
@@ -108,10 +96,6 @@ const FOLDERS: &[(&str, Mark)] = &[
 
 /// By extension, whatever the name.
 const EXTENSIONS: &[(&str, Mark)] = &[
-    ("sln", Mark::Project),
-    ("csproj", Mark::Project),
-    ("vcxproj", Mark::Project),
-    ("uproject", Mark::EngineProject),
     ("lrcat", Mark::PhotoCatalog),
     ("cocatalog", Mark::PhotoCatalog),
     ("vmx", Mark::VmConfig),
@@ -160,7 +144,7 @@ const HOMES: &[&str] = &[
     "视频",
 ];
 
-type ByStart = [Vec<(&'static str, Mark)>; 256];
+type ByStart = [Vec<(Box<[u8]>, Mark)>; 256];
 
 /// Finds the marks among the names of a scan.
 pub struct Finder {
@@ -170,10 +154,10 @@ pub struct Finder {
     exts: Vec<u8>,
 }
 
-fn by_start(all: &'static [(&'static str, Mark)]) -> ByStart {
+fn by_start(all: &[(&str, Mark)]) -> ByStart {
     let mut out: ByStart = std::array::from_fn(|_| Vec::new());
     for &(n, m) in all {
-        out[n.as_bytes()[0] as usize].push((n, m));
+        out[n.as_bytes()[0] as usize].push((n.as_bytes().into(), m));
     }
     out
 }
@@ -182,21 +166,55 @@ fn named(all: &ByStart, name: &[u8]) -> Option<Mark> {
     let first = name.first()?.to_ascii_lowercase();
     all[first as usize]
         .iter()
-        .find(|(n, _)| n.len() == name.len() && n.as_bytes().eq_ignore_ascii_case(name))
+        .find(|(n, _)| n.eq_ignore_ascii_case(name))
         .map(|f| f.1)
+}
+
+/// What by itself makes a folder a project ([`crate::known::rules`]): its name, whether it is a
+/// folder, and the mark.
+fn projects(lib: &Library) -> impl Iterator<Item = (&[u8], bool, Mark)> {
+    lib.rules.iter().filter(|r| r.project).flat_map(|r| {
+        let engine = ["unity-project", "unreal-project", "godot-project"].contains(&&*r.id);
+        let mark = if engine {
+            Mark::EngineProject
+        } else {
+            Mark::Project
+        };
+        r.holds.iter().filter_map(move |s| match s {
+            Signs::All(l) if l.len() == 1 && l[0].segs.len() == 1 => {
+                Some((&*l[0].segs[0].text, l[0].dir, mark))
+            }
+            _ => None,
+        })
+    })
 }
 
 impl Finder {
     pub fn new<S: AsRef<str>>(ext_table: &[S]) -> Finder {
+        let lib = crate::known::rules::builtin();
+        let (mut files, mut folders) = (by_start(FILES), by_start(FOLDERS));
+        let mut exts: Vec<(Box<[u8]>, Mark)> = EXTENSIONS
+            .iter()
+            .map(|(e, m)| (e.as_bytes().into(), *m))
+            .collect();
+        for (name, dir, mark) in projects(&lib) {
+            match name.strip_prefix(b"*.") {
+                Some(ext) if !dir => exts.push((ext.into(), mark)),
+                Some(_) => {}
+                None => {
+                    let to = if dir { &mut folders } else { &mut files };
+                    to[name[0] as usize].push((name.into(), mark));
+                }
+            }
+        }
         Finder {
-            files: by_start(FILES),
-            folders: by_start(FOLDERS),
+            files,
+            folders,
             exts: ext_table
                 .iter()
                 .map(|e| {
-                    let mark = EXTENSIONS
-                        .iter()
-                        .find(|x| x.0.eq_ignore_ascii_case(e.as_ref()));
+                    let e = e.as_ref().as_bytes();
+                    let mark = exts.iter().find(|x| x.0.eq_ignore_ascii_case(e));
                     mark.map_or(0, |m| m.1 as u8 + 1)
                 })
                 .collect(),

@@ -10,6 +10,7 @@ use sk_core::plugins::advisories::Told;
 use sk_core::plugins::explain::{NoticeKind, notices};
 use sk_core::plugins::git::repository::Repository;
 use sk_core::plugins::manifest::{Host, Manifest, Permission, Place, SettingKind, When};
+use sk_core::plugins::official;
 use sk_core::plugins::registry::Source;
 use sk_core::plugins::shelf::{Checked, Shelf};
 use sk_core::plugins::signed::{Keys, Paper};
@@ -22,7 +23,7 @@ use sk_protocol::methods::{
     PluginAnswer, PluginAskBasket, PluginCatalogMethod, PluginCommandMethod, PluginContextMethod,
     PluginEnable, PluginEndpointMethod, PluginForgetKeys, PluginHideHome, PluginInspect,
     PluginInstall, PluginKeysMethod, PluginListMethod, PluginLogMethod, PluginOrderMethod,
-    PluginPermissionMethod, PluginPlaceMethod, PluginRequestsMethod, PluginRollback,
+    PluginPermissionMethod, PluginPlaceMethod, PluginQuote, PluginRequestsMethod, PluginRollback,
     PluginSecretMethod, PluginSeen, PluginSettingMethod, PluginShow, PluginUninstall, PluginUnlock,
     PluginUpdatesMethod, PluginsChanged,
 };
@@ -243,6 +244,7 @@ fn describe(
         width: m.page.as_ref().map_or(0, |p| i64::from(p.width)),
         height: m.page.as_ref().map_or(0, |p| i64::from(p.height)),
         waits: m.page.as_ref().is_some_and(|p| p.waits),
+        quotes: m.page.as_ref().is_some_and(|p| p.quotes),
         busy: false,
         cpu_ms: 0,
         hide_home: true,
@@ -410,6 +412,7 @@ fn installed(plugins: &Plugins, p: &Installed) -> PluginInfo {
             width: 0,
             height: 0,
             waits: false,
+            quotes: false,
             busy: false,
             cpu_ms: 0,
             hide_home: true,
@@ -485,45 +488,86 @@ fn told(all: &[Told]) -> Vec<PluginAdvisory> {
 }
 
 /// What the plugins page shows of the catalogs.
-fn catalog(server: &Arc<Server>, installed: &[Installed]) -> Option<PluginCatalog> {
+fn catalog(server: &Arc<Server>, installed: &[Installed]) -> PluginCatalog {
     let out = Outside::of(server);
     let s = &server.plugins.shelf;
-    if !s.on() {
-        return None;
-    }
-    let mut offers = Vec::new();
+    let mut offers: Vec<PluginOffer> = Vec::new();
+    let known = official::known();
+    let titles = |all: &mut dyn Iterator<Item = Permission>| -> Vec<String> {
+        all.map(|p| p.title().to_owned()).collect()
+    };
     for (paper, source) in [
         (Paper::Official, Source::Official),
         (Paper::Listed, Source::Listed),
     ] {
-        let Some(c) = s.catalog(paper) else { continue };
-        for l in &c.plugins {
-            let there = |p: &Installed| p.id == l.id && p.record.source == source;
-            if installed.iter().any(there) {
-                continue;
-            }
+        let there = |id: &str| {
+            let mut all = installed.iter();
+            let p = all.find(|p| p.id == id && p.record.source == source);
+            p.map_or_else(String::new, |p| p.record.version.clone())
+        };
+        let icon_of = |id: &str| known.iter().find(|k| k.id == id).and_then(|k| k.icon);
+        let listing = s.catalog(paper).filter(|_| s.on());
+        for l in listing.iter().flat_map(|c| &c.plugins) {
             let (newest, skipped) = shelf::newest(&out, l);
             offers.push(PluginOffer {
                 id: l.id.clone(),
                 name: l.name.shown(),
                 description: l.description.shown(),
+                icon: icon_of(&l.id).map_or_else(String::new, svg),
                 listed: paper == Paper::Listed,
+                // (a catalog doesn't say it, but only a plugin with a page can ask for anything)
+                code: match known.iter().find(|k| k.id == l.id) {
+                    Some(k) => k.code,
+                    None => newest.is_none_or(|r| r.permissions().next().is_some()),
+                },
                 version: newest.map_or_else(String::new, |r| r.version.to_string()),
+                size: newest.map_or(0, |r| r.size as i64),
+                permissions: newest.map_or_else(Vec::new, |r| titles(&mut r.permissions())),
                 problem: match newest {
                     Some(_) => String::new(),
                     None => skipped.first().cloned().unwrap_or_default(),
                 },
+                installed: there(&l.id),
+                by_name: false,
+            });
+        }
+        for k in known.iter().filter(|_| paper == Paper::Official) {
+            if offers.iter().any(|o| o.id == k.id) {
+                continue;
+            }
+            offers.push(PluginOffer {
+                id: k.id.clone(),
+                name: k.name.shown(),
+                description: k.description.shown(),
+                icon: k.icon.map_or_else(String::new, svg),
+                code: k.code,
+                permissions: titles(&mut k.permissions.iter().copied()),
+                installed: there(&k.id),
+                by_name: true,
+                ..PluginOffer::default()
             });
         }
     }
-    Some(PluginCatalog {
+    let (advisories_at, catalog_at) = s.fetched_at();
+    let tryout = out.local_catalog().and_then(|l| l.folder.as_ref());
+    PluginCatalog {
         offers,
-        advisories_at: s.fetched_at().0,
+        no_keys: !s.on(),
+        tryout: tryout.map_or_else(String::new, |f| f.display().to_string()),
+        catalog_at,
+        advisories_at,
         advisories_made: s.advisories().generated.clone(),
-        old: shelf::old(&out),
+        old: s.on() && shelf::old(&out),
         due: shelf::due(&out),
         problem: server.plugin_host.fetching.problem(),
-    })
+    }
+}
+
+/// An SVG text of the program's own.
+fn svg(text: &str) -> String {
+    use base64::Engine as _;
+    let b = base64::engine::general_purpose::STANDARD.encode(text);
+    format!("data:image/svg+xml;base64,{b}")
 }
 
 fn preview(p: &Preview) -> PluginPreview {
@@ -662,7 +706,7 @@ fn list(server: &Arc<Server>) -> PluginList {
             .collect(),
         checked_at: server.plugin_host.updates.checked_at(),
         keys: Some(keys(server)),
-        catalog: catalog(server, &plugins),
+        catalog: Some(catalog(server, &plugins)),
         left: server
             .plugins
             .left()
@@ -864,6 +908,11 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
             )));
         }
         Ok(EmptyResult {})
+    });
+
+    r.add::<PluginQuote, _, _>(|call, p| async move {
+        by_the_user(&call)?;
+        crate::plugins::quote::quote(&call.server, &call.session, p).await
     });
 
     r.add::<PluginAnswer, _, _>(|call, p| async move {

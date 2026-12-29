@@ -23,10 +23,10 @@ class FakeInstance {
 type Pointer = { x: number; y: number } | null;
 
 /** What the host does with a picture: the instance gets it, then the row is worked out again. */
-function show(inst: FakeInstance, light: HoverLight, f: RectFrame, pointer: Pointer, key: number | null, moving = false): void {
+function show(inst: FakeInstance, light: HoverLight, f: RectFrame, pointer: Pointer, moving = false): void {
   inst.setFrame(f);
   light.dropped();
-  inst.take(light, hoverTarget({ frame: f, moving, pointer: pointer ? g.hitTest(f, pointer.x, pointer.y) : null, key }));
+  inst.take(light, hoverTarget({ frame: f, moving, pointer: pointer ? g.hitTest(f, pointer.x, pointer.y) : null }));
 }
 
 const picture = (seq: number) => rectScene({ info: { seq } }).frame;
@@ -36,47 +36,29 @@ describe("hovered row", () => {
   it("stays on the block under a still pointer through new pictures (a file change redraws the view)", () => {
     const inst = new FakeInstance();
     const light = new HoverLight();
-    show(inst, light, picture(1), AT_ROW_3, null);
+    show(inst, light, picture(1), AT_ROW_3);
     expect(inst.lit).toBe(3);
     for (let seq = 2; seq < 6; seq++) {
-      show(inst, light, picture(seq), AT_ROW_3, null);
+      show(inst, light, picture(seq), AT_ROW_3);
       expect(inst.lit).toBe(3);
     }
-  });
-
-  it("stays on a row lit from outside (result list) through new pictures", () => {
-    const inst = new FakeInstance();
-    const light = new HoverLight();
-    const f1 = picture(1);
-    const key = f1.key[1]!;
-    show(inst, light, f1, null, key);
-    expect(inst.lit).toBe(1);
-    show(inst, light, picture(2), null, key);
-    expect(inst.lit).toBe(1);
-  });
-
-  it("follows the pointer over the picture, not an outside key left behind", () => {
-    const f = picture(1);
-    expect(hoverTarget({ frame: f, moving: false, pointer: 3, key: f.key[1]! })).toBe(3);
-    expect(hoverTarget({ frame: f, moving: false, pointer: HIT_NONE, key: f.key[1]! })).toBe(HIT_NONE);
-    expect(hoverTarget({ frame: f, moving: false, pointer: null, key: f.key[1]! })).toBe(1);
   });
 
   it("lights nothing during a transition and the row again at its end", () => {
     const inst = new FakeInstance();
     const light = new HoverLight();
     const f = picture(1);
-    show(inst, light, f, AT_ROW_3, null, true);
+    show(inst, light, f, AT_ROW_3, true);
     expect(inst.lit).toBe(HIT_NONE);
-    inst.take(light, hoverTarget({ frame: f, moving: false, pointer: g.hitTest(f, AT_ROW_3.x, AT_ROW_3.y), key: null }));
+    inst.take(light, hoverTarget({ frame: f, moving: false, pointer: g.hitTest(f, AT_ROW_3.x, AT_ROW_3.y) }));
     expect(inst.lit).toBe(3);
   });
 
-  it("lights nothing for a key the picture does not show, or without a picture", () => {
+  it("lights nothing without the pointer or without a picture, and knows no key the picture doesn't show", () => {
     const f = picture(1);
     expect(hitOfKey(f, 987_654_321)).toBe(HIT_NONE);
-    expect(hoverTarget({ frame: f, moving: false, pointer: null, key: 987_654_321 })).toBe(HIT_NONE);
-    expect(hoverTarget({ frame: null, moving: false, pointer: 3, key: null })).toBe(HIT_NONE);
+    expect(hoverTarget({ frame: f, moving: false, pointer: null })).toBe(HIT_NONE);
+    expect(hoverTarget({ frame: null, moving: false, pointer: 3 })).toBe(HIT_NONE);
   });
 
   it("reaches the instance once per change, and again after the instance dropped its row", () => {

@@ -127,6 +127,7 @@ describe("folders being scanned", () => {
       cell: () => null,
       space: () => ({ w: 400, h: 400, gapX: 2, gapY: 2, polar: null }),
       filled: () => true,
+    touches: () => new Uint8Array(0),
     };
     const marked = Array.from({ length: p.frame.count }, (_, i) => i).filter((i) => p.frame.flags[i]! & Flag.SCANNING);
     expect(breathingRows(geometry, p.frame, 1, recorder).map((b) => b.hit)).toEqual(marked);

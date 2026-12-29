@@ -73,6 +73,9 @@ pub struct ViewHost {
     session: Weak<Session>,
     /// what was looked up in its picture
     pub lights: crate::lit::Lights,
+    /// the number of the last picture that was drawn for a change of the files, once it is on its
+    /// way to the window
+    pub redrawn: tokio::sync::watch::Sender<u64>,
     /// nobody looks at it (a tool opened it for its answer): it isn't drawn again by itself
     unseen: bool,
     /// the view itself; locked on blocking threads only
@@ -187,6 +190,7 @@ pub fn current_vocab() -> Arc<CompiledVocab> {
         &sk_core::classes::painted(map.classes()),
         sk_core::classes::version(),
         sk_core::i18n::language().as_str(),
+        &sk_core::classtree::of(&map.full_table()),
     )
 }
 
@@ -327,6 +331,7 @@ impl ViewManager {
             session_id: session.id.clone(),
             session: Arc::downgrade(session),
             lights: Default::default(),
+            redrawn: Default::default(),
             unseen: session.is_internal(),
             view: Arc::new(Mutex::new(view)),
             lock: tokio::sync::Mutex::new(()),
@@ -698,9 +703,11 @@ impl ViewManager {
                 match self.render_push(host, why, refilter).await {
                     Ok(Some(info)) => {
                         host.push.lock().last_push = Some(Instant::now());
+                        let seq = info.seq;
                         if let Some(s) = host.session() {
                             s.emit::<ViewFrame>(&ViewFrameEvent { frame: info });
                         }
+                        host.redrawn.send_replace(seq);
                     }
                     Ok(None) => {
                         // closed: what was still pending for it goes too

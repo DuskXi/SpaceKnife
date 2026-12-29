@@ -24,6 +24,7 @@ use crate::compare::*;
 use crate::composition::*;
 use crate::export::*;
 use crate::filter::*;
+use crate::identify::*;
 use crate::io::*;
 use crate::known::*;
 use crate::machine::*;
@@ -221,6 +222,8 @@ methods! {
         "A folder's space sorted by what it is for, with the folders in each group.";
     PATH_MARKS / PathMarksMethod = "path.marks"(PathMarksParams) -> PathMarksResult;
         "The known places paths lead through (Steam's library, a Docker store): which parts, what it is, and what it was known by.";
+    IDENTIFY_FILES / IdentifyFiles = "identify.files"(IdentifyParams) -> IdentifyResult;
+        "What files are, from their first and last bytes (docs/identify.md): at most 4 KB are read from each end and 64 KB more for the details of some formats, only when the user asks. $/cancel stops it.";
     SNAPSHOT_LIST / SnapshotList = "snapshot.list"(Empty) -> SnapshotListResult;
         "Auto-saved snapshots, newest first (W1).";
     SNAPSHOT_SAVE / SnapshotSave = "snapshot.save"(SnapshotSaveParams) -> SnapshotInfo;
@@ -373,6 +376,8 @@ methods! {
         "Where the user is, for the open plugin (which hears of it what it may).";
     PLUGIN_COMMAND / PluginCommandMethod = "plugin.command"(PluginCommandParams) -> EmptyResult;
         "Run one of the open plugin's commands.";
+    PLUGIN_QUOTE / PluginQuote = "plugin.quote"(PluginQuoteParams) -> PluginQuoted;
+        "What the user points a plugin to in the window.";
     PLUGIN_ANSWER / PluginAnswer = "plugin.answer"(PluginAnswerParams) -> EmptyResult;
         "The user's answer to a plugin.ask.";
     PLUGIN_REQUESTS / PluginRequestsMethod = "plugin.requests"(PluginIdParams) -> PluginRequests;
@@ -472,7 +477,7 @@ mod tests {
     fn names_are_unique() {
         let names: HashSet<_> = METHODS.iter().map(|m| m.name).collect();
         assert_eq!(names.len(), METHODS.len());
-        assert_eq!(METHODS.len(), 124);
+        assert_eq!(METHODS.len(), 126);
         let events: HashSet<_> = EVENTS.iter().map(|e| e.name).collect();
         assert_eq!(events.len(), EVENTS.len());
         assert_eq!(EVENTS.len(), 14);

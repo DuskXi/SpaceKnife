@@ -9,6 +9,7 @@
 //!
 //! Details are numbered per [`Tree`], at most [`MOST`] of them, so that a byte holds one.
 
+pub mod clues;
 mod table;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -23,7 +24,11 @@ use sk_protocol::settings::Language;
 use sk_store::{NodeId, Nodes};
 
 use crate::classes::ClassTable;
+use crate::composition::material::{self, Material};
 use crate::i18n;
+use crate::known::rules::Leaf;
+use crate::pathclass::{Folders, IN_PROJECT};
+use clues::{Ask, Told};
 
 /// Details of a tree, at most ([`NO_KIND`] is none of them).
 pub const MOST: usize = 255;
@@ -77,6 +82,12 @@ pub fn base(top: &str, id: &str) -> u8 {
     at.unwrap_or_else(|| panic!("no {top}/{id} in the table")) as u8
 }
 
+/// The class and the id of a row of the table.
+pub fn row(base: u8) -> (&'static str, &'static str) {
+    let b = &BASES.list[base as usize];
+    (b.top, b.id)
+}
+
 /// What a file is by its extension alone (lower case).
 pub fn base_of_ext(ext: &str) -> u8 {
     static UNKNOWN: LazyLock<(u8, u8)> =
@@ -103,6 +114,8 @@ pub struct Tree {
     details: Vec<Node>,
     /// class × base → detail
     at: Vec<u8>,
+    /// the class of code, and its details for what is in a folder of each [`Leaf`]
+    code: Option<(u8, [u8; 4])>,
 }
 
 /// How finely what a class took over from others is told apart in it.
@@ -124,6 +137,7 @@ impl Tree {
             mids: Vec::new(),
             details: Vec::new(),
             at: vec![NO_KIND; n * bases.list.len()],
+            code: None,
         };
         // what each class holds of its own
         for (c, class) in table.classes().iter().enumerate() {
@@ -218,6 +232,8 @@ impl Tree {
             }
             t.others(c, &class.id, takes[c]);
         }
+        let code = table.index_of("code").map(|c| c as u8);
+        t.code = code.map(|c| (c, Leaf::ALL.map(|(id, _)| t.detail_at(c, base("code", id)))));
         t
     }
 
@@ -325,6 +341,16 @@ impl Tree {
             .unwrap_or(NO_KIND)
     }
 
+    /// The same in a folder of the [`Leaf`] `area` (0: in none): what is code there is all one
+    /// thing.
+    #[inline]
+    pub fn detail_in(&self, class: u8, base: u8, area: u8) -> u8 {
+        match self.code {
+            Some((code, of)) if area != 0 && class == code => of[(area as usize - 1).min(3)],
+            _ => self.detail_at(class, base),
+        }
+    }
+
     pub fn details(&self) -> usize {
         self.details.len()
     }
@@ -339,6 +365,12 @@ impl Tree {
     }
     pub fn top_of(&self, detail: u8) -> usize {
         self.mids[self.mid_of(detail)].up
+    }
+
+    /// Which details are in the class inside a class that `id` names.
+    pub fn details_of(&self, id: &str) -> Vec<bool> {
+        let is = |d: usize| self.detail_id(d) == id || self.mid_id(self.details[d].up) == id;
+        (0..self.details.len()).map(is).collect()
     }
 
     /// `code/rust`
@@ -383,17 +415,21 @@ impl Tree {
 
     /// For the filter's words, in `language`.
     pub fn words(&self, zh: bool) -> Vec<FilterKindInfo> {
-        let one = |n: &Node, id: String, class: usize, level: u8| FilterKindInfo {
+        let one = |n: &Node, id: String, class: usize, up: Option<String>| FilterKindInfo {
             id,
             name: if zh { n.zh.clone() } else { n.en.clone() },
             class_id: self.table.ids()[class].clone(),
-            level,
+            level: if up.is_some() { 3 } else { 2 },
+            up,
             aliases: vec![if zh { n.en.clone() } else { n.zh.clone() }],
         };
         let mids = self.mids.iter().enumerate();
         let details = self.details.iter().enumerate();
-        mids.map(|(i, m)| one(m, self.mid_id(i), m.up, 2))
-            .chain(details.map(|(i, d)| one(d, self.detail_id(i), self.mids[d.up].up, 3)))
+        mids.map(|(i, m)| one(m, self.mid_id(i), m.up, None))
+            .chain(details.map(|(i, d)| {
+                let up = Some(self.mid_id(d.up));
+                one(d, self.detail_id(i), self.mids[d.up].up, up)
+            }))
             .collect()
     }
 }
@@ -427,49 +463,125 @@ pub fn of(table: &Arc<ClassTable>) -> Arc<Tree> {
     tree
 }
 
+/// How the files of one extension are told.
+#[derive(Clone, Copy)]
+enum Telling {
+    /// all the same
+    Plain,
+    /// by their size (that of a packet, and what a recording is), then like [`Telling::Ask`]
+    Stream(i64, u8, Ask),
+    /// several languages share it: by what lies beside them
+    Ask(Ask),
+    /// a model's weights, or what a training run saved to go on from: by names
+    Weights,
+    /// `.bin`: weights by the names that libraries give them
+    Bin,
+}
+
 /// Tells what the files of one store are.
 pub struct Kinds {
     pub tree: Arc<Tree>,
     /// per extension of the store
-    ext: Vec<u8>,
-    /// (extension, packet, what a recording is)
-    streams: Vec<(u16, i64, u8)>,
+    ext: Vec<(u8, Telling)>,
+    /// the classes of code, data and nothing
+    classes: [Option<u8>; 3],
 }
 
 impl Kinds {
     /// For a store with these extensions.
     pub fn new(tree: Arc<Tree>, exts: &[Arc<str>]) -> Kinds {
-        let streams = [("ts", 188, "disc"), ("mts", 192, "camera")];
+        let weights = base("data", "weights");
+        let one = |e: &Arc<str>| {
+            let e = e.to_lowercase();
+            let by = match (e.as_str(), Ask::of(&e)) {
+                ("ts", Some(a)) => Telling::Stream(188, base("video", "disc"), a),
+                ("mts", Some(a)) => Telling::Stream(192, base("video", "camera"), a),
+                ("bin", _) => Telling::Bin,
+                (_, Some(a)) => Telling::Ask(a),
+                (e, None) if base_of_ext(e) == weights => Telling::Weights,
+                _ => Telling::Plain,
+            };
+            let own = match e.as_str() {
+                "ts" | "mts" => base("code", "typescript"),
+                "m" | "pl" | "fs" => base("code", "other-code"),
+                e => base_of_ext(e),
+            };
+            (own, by)
+        };
         Kinds {
+            ext: exts.iter().map(one).collect(),
+            classes: ["code", "data", OTHER].map(|c| tree.table.index_of(c).map(|i| i as u8)),
             tree,
-            ext: exts
-                .iter()
-                .map(|e| match e.to_lowercase().as_str() {
-                    "ts" | "mts" => base("code", "typescript"),
-                    e => base_of_ext(e),
-                })
-                .collect(),
-            streams: exts
-                .iter()
-                .enumerate()
-                .filter_map(|(i, e)| {
-                    let s = streams.iter().find(|s| e.eq_ignore_ascii_case(s.0))?;
-                    Some((i as u16, s.1, base("video", s.2)))
-                })
-                .collect(),
         }
     }
 
-    /// What the file is by itself.
+    /// What a file of a shared extension is as far as its neighbours tell.
+    fn told(nodes: &Nodes, id: NodeId, ask: Ask, folders: Option<&Folders>) -> Option<Told> {
+        let f = folders?;
+        let folder = nodes.parent(id);
+        let project = |at: NodeId| {
+            let area = f.area.get(at as usize).copied();
+            area.unwrap_or(0) & IN_PROJECT != 0
+        };
+        (folder > 0).then(|| f.found.clues.told(nodes, folder as NodeId, ask, project))?
+    }
+
+    /// Weights that are a model's, or a checkpoint's: by the step of a run in their name or in that
+    /// of the folder they lie in, or the one around it.
+    fn weights(nodes: &Nodes, id: NodeId) -> u8 {
+        static ROWS: LazyLock<[u8; 2]> =
+            LazyLock::new(|| ["weights", "checkpoint"].map(|id| base("data", id)));
+        let name = nodes.name_bytes(id);
+        let mut folders = nodes.ancestors(id).take(2);
+        let saved = material::optimizer(name)
+            || material::numbered_step(name)
+            || folders.any(|f| material::numbered_step(nodes.name_bytes(f)));
+        ROWS[usize::from(saved)]
+    }
+
+    /// What a `.bin` is that a library named.
+    fn bin(nodes: &Nodes, id: NodeId) -> Option<u8> {
+        let m = material::How::Bin.tell(nodes.size(id), nodes.name_bytes(id));
+        matches!(m, Material::Weights | Material::Checkpoint).then(|| Kinds::weights(nodes, id))
+    }
+
+    /// The class of a file that isn't in the one of its extension, and that one: a drawing in three
+    /// dimensions that is an `obj` like a compiler's, a model that is a `.bin`.
     #[inline]
-    pub fn base_of(&self, nodes: &Nodes, id: NodeId) -> u8 {
-        let e = nodes.ext(id);
-        for &(ext, packet, stream) in &self.streams {
-            if ext == e && crate::classes::looks_like_stream(nodes.size(id), packet) {
-                return stream;
+    pub fn moved(&self, nodes: &Nodes, id: NodeId, folders: Option<&Folders>) -> Option<(u8, u8)> {
+        let [code, data, other] = self.classes;
+        match self.ext.get(nodes.ext(id) as usize)?.1 {
+            Telling::Ask(Ask::Obj)
+                if Kinds::told(nodes, id, Ask::Obj, folders) == Some(Told::Mesh) =>
+            {
+                Some((code?, other?))
             }
+            Telling::Bin if Kinds::bin(nodes, id).is_some() => Some((other?, data?)),
+            _ => None,
         }
-        self.ext.get(e as usize).copied().unwrap_or(0)
+    }
+
+    /// What the file is by itself, by its name, and by what lies beside it.
+    #[inline]
+    pub fn base_of(&self, nodes: &Nodes, id: NodeId, folders: Option<&Folders>) -> u8 {
+        static TOLD: LazyLock<[u8; 10]> = LazyLock::new(Told::bases);
+        let Some(&(own, by)) = self.ext.get(nodes.ext(id) as usize) else {
+            return 0;
+        };
+        let asked = |a| Kinds::told(nodes, id, a, folders).map(|t| TOLD[t as usize]);
+        match by {
+            Telling::Plain => own,
+            Telling::Stream(packet, recording, ask) => {
+                if crate::classes::looks_like_stream(nodes.size(id), packet) {
+                    recording
+                } else {
+                    asked(ask).unwrap_or(own)
+                }
+            }
+            Telling::Ask(ask) => asked(ask).unwrap_or(own),
+            Telling::Weights => Kinds::weights(nodes, id),
+            Telling::Bin => Kinds::bin(nodes, id).unwrap_or(own),
+        }
     }
 }
 

@@ -40,11 +40,13 @@ export function endHover(): void {
 let next: Hint | null = null;
 /** what is lit, as a text: the same again is not drawn again */
 let shown = "";
-function light(viewId: string, what: Hint): void {
+function light(viewId: string, what: Hint, again: boolean): void {
   if (lit !== viewId) endHover();
   lit = viewId;
-  clearTimeout(timer);
-  timer = setTimeout(endHover, LASTS_MS);
+  if (!again) {
+    clearTimeout(timer);
+    timer = setTimeout(endHover, LASTS_MS);
+  }
   const waits = next !== null;
   next = what;
   if (waits) return;
@@ -118,12 +120,13 @@ function outdated(viewId: string): boolean {
 export async function hoverForPlugin(ev: PluginAskEvent, name: string): Promise<void> {
   const h = ev.hover;
   if (!h?.view_id) return endHover();
-  const ok = may(h);
+  // of a new picture, by the program itself: only what is lit still, and for no longer than it would be
+  const ok = may(h) && (!h.again || lit === h.view_id);
   if (ok && h.finding && lit === h.view_id && outdated(h.view_id)) return;
   const inside = h.inside.map((i) => ({ node: i.key, part: i.part, label: i.name ? partLabel(i, h.levels) : undefined }));
   const what: Hint = { generation: h.generation, nodes: h.nodes, inside, special: (h.special || undefined) as "free" | undefined, color: h.color || undefined, by: name, says: words(h, name) };
   if (!ok) endHover();
-  else if (!lit || h.finding || !flickers(`${h.special} ${h.nodes} ${JSON.stringify(h.inside)}`)) light(h.view_id, what);
+  else if (!lit || h.finding || !flickers(`${h.special} ${h.nodes} ${JSON.stringify(h.inside)}`)) light(h.view_id, what, h.again);
   if (!h.finding) await call("plugin.answer", { view: ev.view, request: ev.request, path: null, hovered: { lit: ok } }).catch(() => undefined);
 }
 

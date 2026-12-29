@@ -6,7 +6,7 @@
 //! volume summary, the name index). Status goes to the handle's listeners (the `scan` topic, the
 //! views) from a ticker at most 4 times a second, and once more at the end.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -18,9 +18,7 @@ use sk_core::events::{self, EventLevel, Source};
 use sk_core::helper::{HelperClient, HelperError, LaunchOptions, MftOptions, Phase, SharedHelper};
 use sk_core::io::{IoGovernor, IoRegistry, Level, RegistryOptions};
 use sk_core::scan::mft::{MftBuild, table_to_store};
-use sk_core::scan::{
-    RootInfo, ScanOptions, ScanProgress, ScanState, Scanner, native_threads, normalise_root,
-};
+use sk_core::scan::{RootInfo, ScanOptions, ScanProgress, ScanState, Scanner, native_threads};
 use sk_core::settings::SettingsStore;
 use sk_core::summary::Walk;
 use sk_core::view::{TagStore, ViewContext};
@@ -58,9 +56,33 @@ pub const SUMMARY_KEEP: usize = 8;
 /// A listener of a scan's status.
 pub type StatusListener = Arc<dyn Fn(&ScanStatus) + Send + Sync>;
 
+/// How one root of a scan is read.
+#[derive(Clone, Debug, Default)]
+pub struct RootRead {
+    pub method: ScanMethodUsed,
+    /// as [`HandleState::phase`]; `waiting`: another drive's $MFT is read first
+    pub phase: String,
+    pub fallback: String,
+    /// when its $MFT read began, and the seconds it took
+    pub since: Option<Instant>,
+    pub took: Option<f64>,
+}
+
+/// A physical disk a scan reads: the roots on it (their places), its load limit, and that limit as
+/// the scanner and the monitor ask it.
+#[derive(Clone)]
+pub struct DiskLimit {
+    pub roots: Vec<usize>,
+    pub gov: Arc<IoGovernor>,
+    pub gate: Arc<dyn sk_core::scan::IoGate>,
+}
+
 /// What changes while a scan lives.
 pub struct HandleState {
+    /// `Mft`: every root is read that way
     pub method: ScanMethodUsed,
+    /// each root's own way (a scan of several; of one, the scan's)
+    pub roots: Vec<RootRead>,
     pub phase: String,
     pub fallback: String,
     pub snapshot_path: Option<String>,
@@ -90,7 +112,8 @@ pub struct ScanHandle {
     pub source: ScanSource,
     pub scanner: Option<Arc<Scanner>>,
     pub saved: Option<ScanProgress>,
-    pub governor: Option<Arc<IoGovernor>>,
+    /// the physical disks it reads (empty: no load limit)
+    pub disks: Vec<DiskLimit>,
     pub auto_snapshot: bool,
     pub wanted: ScanMethod,
     pub ads: bool,
@@ -157,10 +180,11 @@ impl ScanHandle {
         source: ScanSource,
         scanner: Option<Arc<Scanner>>,
         saved: Option<ScanProgress>,
-        governor: Option<Arc<IoGovernor>>,
+        disks: Vec<DiskLimit>,
         method: ScanMethodUsed,
     ) -> ScanHandle {
         let paths_: Vec<&Path> = roots.iter().map(|r| r.path.as_path()).collect();
+        let count = roots.len();
         let tags = TagStore::new(tags_file(settings, &paths_));
         let folder_classes = Arc::new(sk_core::pathclass::FolderClasses::new());
         let basis = sk_core::layout::Basis::default().with_folder_classes(folder_classes.clone());
@@ -175,13 +199,20 @@ impl ScanHandle {
             source,
             scanner,
             saved,
-            governor,
+            disks,
             auto_snapshot: true,
             wanted: ScanMethod::Hard,
             ads: false,
             mft_ok: false,
             st: Mutex::new(HandleState {
                 method,
+                roots: vec![
+                    RootRead {
+                        method,
+                        ..RootRead::default()
+                    };
+                    count
+                ],
                 phase: String::new(),
                 fallback: String::new(),
                 snapshot_path: None,
@@ -203,6 +234,23 @@ impl ScanHandle {
 
     pub fn running(&self) -> bool {
         self.st.lock().running
+    }
+
+    /// The load limit of the disk a root is on.
+    fn governor_of(&self, root: usize) -> Option<&Arc<IoGovernor>> {
+        let disk = self.disks.iter().find(|d| d.roots.contains(&root));
+        disk.map(|d| &d.gov)
+    }
+
+    /// Changes how a root is read, and with it how the scan as a whole is.
+    fn set_root(&self, root: usize, f: impl FnOnce(&mut RootRead)) {
+        let mut st = self.st.lock();
+        f(&mut st.roots[root]);
+        let mft = st.roots.iter().all(|r| r.method == ScanMethodUsed::Mft);
+        st.method = match mft {
+            true => ScanMethodUsed::Mft,
+            false => ScanMethodUsed::Hard,
+        };
     }
 
     /// The roots for display (a name no text can hold shows U+FFFD).
@@ -281,12 +329,15 @@ impl ScanHandle {
             mft_available: self.mft_ok,
             paused: false,
             io: None,
+            disks: Vec::new(),
             monitor: None,
         };
         pr.apply_to(&mut status);
         {
             let st = self.st.lock();
-            if let Some((done, left)) = Self::mft_progress(&st) {
+            if roots.len() == 1
+                && let Some((done, left)) = Self::mft_progress(&st)
+            {
                 status.progress = Some(done);
                 status.remaining_s = left;
             }
@@ -298,12 +349,14 @@ impl ScanHandle {
             };
             status.phase = st.phase.clone();
             status.fallback = st.fallback.clone();
-            if let Some(g) = &self.governor
-                && st.running
-            {
-                status.io = Some(g.status(true));
+            if st.running {
+                status.disks = self.disks.iter().map(|d| d.gov.status(true)).collect();
+                let busiest = status.disks.iter();
+                let busiest = busiest.max_by(|a, b| a.self_pct.total_cmp(&b.self_pct));
+                status.io = busiest.cloned();
             }
         }
+        self.fill_roots(&mut status);
         let whole: Vec<&RootInfo> = roots
             .iter()
             .filter(|r| r.whole_volume && r.volume.is_some())
@@ -325,6 +378,47 @@ impl ScanHandle {
         }
         status.monitor = server.monitors.status(&self.id);
         status
+    }
+
+    /// How each root is read and how far it is.
+    fn fill_roots(&self, status: &mut ScanStatus) {
+        let far = match &self.scanner {
+            Some(s) => s.root_progress(),
+            None => Vec::new(),
+        };
+        let st = self.st.lock();
+        let one = status.roots.len() == 1;
+        let nodes = self.store.read();
+        for (i, r) in status.roots.iter_mut().enumerate() {
+            if let Some(d) = self.disks.iter().find(|d| d.roots.contains(&i)) {
+                r.disk = d.gov.disk().id;
+            }
+            let Some(read) = st.roots.get(i) else {
+                continue;
+            };
+            r.method = read.method;
+            r.items = nodes.tot_files(r.node) as i64 + nodes.tot_dirs(r.node) as i64;
+            r.bytes_alloc = nodes.tot_alloc(r.node);
+            if one {
+                // the scan's own numbers
+                if status.method != ScanMethodUsed::Snapshot {
+                    r.method = status.method;
+                }
+                r.phase.clone_from(&status.phase);
+                r.fallback.clone_from(&status.fallback);
+                r.done = status.state == p::ScanStateName::Done;
+                r.elapsed_s = status.elapsed_s;
+                continue;
+            }
+            r.phase.clone_from(&read.phase);
+            r.fallback.clone_from(&read.fallback);
+            let far = far.get(i);
+            r.done = far.is_none_or(|f| f.done);
+            r.elapsed_s = read.took.unwrap_or_else(|| {
+                let since = read.since.map(|t| t.elapsed().as_secs_f64());
+                since.or(far.map(|f| f.elapsed_s)).unwrap_or(0.0)
+            });
+        }
     }
 
     /// Tell the listeners (the `scan` topic, the views) the current status.
@@ -445,7 +539,11 @@ impl ScanHandle {
         if let Some(l) = self.known_look(&nodes, node) {
             return Ok(l);
         }
-        let look = Arc::new(sk_core::composition::look(&nodes, node)?);
+        let look = Arc::new(sk_core::composition::look(
+            &nodes,
+            node,
+            Some(&self.folder_classes.found(&nodes)),
+        )?);
         self.keep_looks(&nodes, [(node, look.clone())]);
         Ok(look)
     }
@@ -464,7 +562,12 @@ impl ScanHandle {
             return Ok(out);
         }
         let ids: Vec<NodeId> = missing.iter().map(|&i| of[i]).collect();
-        let looks = sk_core::composition::look_below(&nodes, top, &ids)?;
+        let looks = sk_core::composition::look_below(
+            &nodes,
+            top,
+            &ids,
+            Some(&self.folder_classes.found(&nodes)),
+        )?;
         for (&i, l) in missing.iter().zip(looks) {
             out[i] = l.map(Arc::new);
         }
@@ -496,7 +599,7 @@ impl ScanHandle {
 
 // ------------------------------------------------------------------------------- node info
 
-fn flag_names(flags: Flags) -> Vec<String> {
+pub(crate) fn flag_names(flags: Flags) -> Vec<String> {
     const NAMES: [(Flags, &str); 20] = [
         (Flags::ACCESS_DENIED, "access_denied"),
         (Flags::MOUNT, "mount"),
@@ -589,7 +692,12 @@ pub struct ScanManager {
     pub closed: Mutex<Vec<(Instant, usize)>>,
     /// [`crate::app::Tuning::scan_fault`] (tests)
     fault: Option<sk_core::scan::ScanFault>,
+    /// [`crate::app::Tuning::fast_read`] (tests)
+    fast_read: Option<FastRead>,
 }
+
+/// [`crate::app::Tuning::fast_read`]: the root's path, its tree or why there is none.
+pub type FastRead = Arc<dyn Fn(&str) -> Result<sk_store::Store, String> + Send + Sync>;
 
 impl ScanManager {
     pub fn new(config: &Config, settings: &Arc<SettingsStore>) -> ScanManager {
@@ -617,6 +725,7 @@ impl ScanManager {
             io_starting: AtomicBool::new(false),
             low_io: AtomicUsize::new(0),
             fault: config.scan_fault.clone(),
+            fast_read: config.fast_read.clone(),
             closed: Mutex::new(Vec::new()),
         }
     }
@@ -693,7 +802,7 @@ impl ScanManager {
                 ScanSource::Scan,
                 Some(scanner),
                 None,
-                None,
+                Vec::new(),
                 ScanMethodUsed::Hard,
             )
         })
@@ -763,10 +872,7 @@ impl ScanManager {
         if gated {
             self.io_started().await;
         }
-        let governor = if gated && self.io.running() && !params.roots.is_empty() {
-            let io = self.io.clone();
-            let first = normalise_root(&params.roots[0]);
-            let gov = crate::compute::blocking(move || io.governor_for_path(&first)).await?;
+        let limits = if gated && self.io.running() {
             let level = params
                 .load_level
                 .or_else(|| Level::from_str(&st.get_str("scan.load_manual")))
@@ -777,15 +883,16 @@ impl ScanManager {
                 .or_else(|| Some(st.get_int("scan.custom_limit") as f64));
             // in folders listed at once (the walker's gate, docs/native.md 4.2), up to its widest width
             let most = sk_core::scan::listing_max();
-            gov.set_max_workers(most);
-            gov.set_level(level, custom);
-            gov.set_yield_when_busy(st.get_bool("scan.yield_when_busy"));
-            gov.set_manual_concurrency(
-                workers
-                    .filter(|_| manual)
-                    .map(|w| (w as usize).clamp(1, most)),
-            );
-            Some(gov)
+            let yields = st.get_bool("scan.yield_when_busy");
+            let fixed = workers
+                .filter(|_| manual)
+                .map(|w| (w as usize).clamp(1, most));
+            Some(move |gov: &Arc<IoGovernor>| {
+                gov.set_max_workers(most);
+                gov.set_level(level, custom);
+                gov.set_yield_when_busy(yields);
+                gov.set_manual_concurrency(fixed);
+            })
         } else {
             None
         };
@@ -798,9 +905,6 @@ impl ScanManager {
             } else {
                 Vec::new()
             },
-            gate: governor
-                .clone()
-                .map(|g| Arc::new(g) as Arc<dyn sk_core::scan::IoGate>),
             fault: self.fault.clone(),
             ..ScanOptions::default()
         };
@@ -810,6 +914,20 @@ impl ScanManager {
             .map_err(|e| RpcError::new(ErrorCode::ScanFailed, e.to_string()))?;
         let scanner = Arc::new(scanner);
         let roots = scanner.roots();
+        // every physical disk keeps to the limit on its own, and they are read at the same time
+        let mut disks = Vec::new();
+        if let Some(set) = limits {
+            let io = self.io.clone();
+            let paths_: Vec<PathBuf> = roots.iter().map(|r| r.path.clone()).collect();
+            disks = crate::compute::blocking(move || disk_limits(&io, &paths_)).await?;
+            disks.iter().for_each(|d| set(&d.gov));
+            scanner.set_disks(
+                disks
+                    .iter()
+                    .map(|d| (d.roots.clone(), Some(d.gate.clone())))
+                    .collect(),
+            );
+        }
         {
             // the expected total (progress by items, room reserved up front) and the media probes
             // (they may block: warm their cache before status() needs them)
@@ -835,7 +953,7 @@ impl ScanManager {
             ScanSource::Scan,
             Some(scanner),
             None,
-            governor,
+            disks,
             ScanMethodUsed::Hard,
         );
         handle.auto_snapshot = auto;
@@ -876,10 +994,16 @@ impl ScanManager {
     }
 
     fn mft_wanted(&self, h: &ScanHandle) -> bool {
-        if h.wanted == ScanMethod::Hard || !h.mft_ok {
-            return false;
-        }
-        self.settings.get_bool("scan.elevate") || self.mft_ready()
+        h.mft_ok && self.mft_allowed(h)
+    }
+
+    /// The fast scan was asked for (or left to us), and there are rights for it, or they may be
+    /// asked for.
+    fn mft_allowed(&self, h: &ScanHandle) -> bool {
+        h.wanted != ScanMethod::Hard
+            && (self.settings.get_bool("scan.elevate")
+                || self.mft_ready()
+                || self.fast_read.is_some())
     }
 
     /// Go on with a stopped hard scan (W2 待定 16): its queue still holds the folders it had not
@@ -904,7 +1028,10 @@ impl ScanManager {
         std::thread::Builder::new()
             .name(format!("scan-{}", h.id))
             .spawn(move || {
-                guarded(&srv, &hh, || run_hard(&srv, &hh, true));
+                guarded(&srv, &hh, || match hh.roots.read().len() > 1 {
+                    true => run_parts(&srv, &hh, true),
+                    false => run_hard(&srv, &hh, true, None),
+                });
                 end_run(&srv, &hh);
             })
             .map_err(|e| RpcError::internal(e.to_string()))?;
@@ -1017,11 +1144,14 @@ impl ScanManager {
         params: &p::ScanSetLoadParams,
     ) -> RpcResult<Arc<ScanHandle>> {
         let h = self.get(&params.scan_id)?;
-        let Some(gov) = &h.governor else {
+        if h.disks.is_empty() {
             return Err(RpcError::invalid_request(tr!("这次扫描没有磁盘负载控制")));
-        };
-        gov.set_level(params.level, params.custom.map(f64::from));
-        gov.set_manual_concurrency(params.concurrency.map(|c| c as usize));
+        }
+        for d in &h.disks {
+            d.gov.set_level(params.level, params.custom.map(f64::from));
+            d.gov
+                .set_manual_concurrency(params.concurrency.map(|c| c as usize));
+        }
         h.publish(server);
         Ok(h)
     }
@@ -1220,7 +1350,7 @@ impl ScanManager {
             ScanSource::Snapshot,
             None,
             Some(saved),
-            None,
+            Vec::new(),
             method,
         );
         h.st.lock().snapshot_path = Some(target.to_owned());
@@ -1288,13 +1418,31 @@ fn no_upgrade(h: &ScanHandle, reason: &str, level: EventLevel) {
     );
 }
 
-/// One whole local NTFS volume on Windows: the $MFT holds exactly this tree.
-fn mft_eligible(roots: &[RootInfo]) -> bool {
-    if !cfg!(windows) || roots.len() != 1 {
-        return false;
+/// The physical disks these roots are on, each once, with its load limit. Asks the system.
+fn disk_limits(io: &IoRegistry, roots: &[PathBuf]) -> Vec<DiskLimit> {
+    let mut out: Vec<DiskLimit> = Vec::new();
+    for (i, path) in roots.iter().enumerate() {
+        let gov = io.governor_for_path(path);
+        match out.iter_mut().find(|d| Arc::ptr_eq(&d.gov, &gov)) {
+            Some(d) => d.roots.push(i),
+            None => out.push(DiskLimit {
+                roots: vec![i],
+                gate: Arc::new(gov.clone()),
+                gov,
+            }),
+        }
     }
-    let r = &roots[0];
-    r.whole_volume && r.volume.as_ref().is_some_and(VolumeInfo::is_local_ntfs)
+    out
+}
+
+/// A whole local NTFS volume on Windows: the $MFT holds exactly this root's tree.
+fn mft_root(r: &RootInfo) -> bool {
+    cfg!(windows) && r.whole_volume && r.volume.as_ref().is_some_and(VolumeInfo::is_local_ntfs)
+}
+
+/// One root, and the $MFT holds it: a running hard scan of it can switch over.
+fn mft_eligible(roots: &[RootInfo]) -> bool {
+    roots.len() == 1 && mft_root(&roots[0])
 }
 
 /// The auto-snapshot file of `roots` (the system's own strings) now.
@@ -1304,10 +1452,17 @@ pub fn auto_path<S: AsRef<std::ffi::OsStr>>(roots: &[S]) -> PathBuf {
 
 fn stats_of(h: &ScanHandle) -> serde_json::Map<String, serde_json::Value> {
     let pr = h.progress();
-    let method = if h.st.lock().method == ScanMethodUsed::Mft {
-        "mft"
-    } else {
-        "hard"
+    let (method, ways) = {
+        let st = h.st.lock();
+        let ways: Vec<ScanMethodUsed> = match st.roots.len() {
+            1 => vec![st.method],
+            _ => st.roots.iter().map(|r| r.method).collect(),
+        };
+        let method = match st.method {
+            ScanMethodUsed::Mft => "mft",
+            _ => "hard",
+        };
+        (method, ways)
     };
     let v = serde_json::json!({
         "items": pr.items,
@@ -1321,8 +1476,8 @@ fn stats_of(h: &ScanHandle) -> serde_json::Map<String, serde_json::Value> {
         "finished_at": pr.finished_at.map(|t| t.to_rfc3339()),
         "denied": pr.denied,
         "state": pr.state.as_str(),
-        "roots": h.roots.read().iter().map(|r| serde_json::json!({
-            "path": r.path.to_string_lossy(), "whole_volume": r.whole_volume
+        "roots": h.roots.read().iter().zip(ways).map(|(r, way)| serde_json::json!({
+            "path": r.path.to_string_lossy(), "whole_volume": r.whole_volume, "method": way.as_str()
         })).collect::<Vec<_>>(),
         "method": method,
     });
@@ -1481,11 +1636,12 @@ fn run_scan(server: &Arc<Server>, h: &Arc<ScanHandle>) {
         on: lower_io(server, h),
     };
     guarded(server, h, || {
-        let mft_done = server.scans.mft_wanted(h) && run_mft(server, h, None);
-        if mft_done {
+        if h.roots.read().len() > 1 {
+            run_parts(server, h, false);
+        } else if server.scans.mft_wanted(h) && run_mft(server, h, None) {
             finish(server, h, Some(0));
         } else {
-            run_hard(server, h, false);
+            run_hard(server, h, false, None);
         }
     });
     drop(low);
@@ -1548,8 +1704,11 @@ fn end_run(_server: &Arc<Server>, h: &Arc<ScanHandle>) {
 
 /// The idle level reads at the OS's low I/O priority (setting 「空闲时使用系统低 I/O 优先级」).
 fn lower_io(server: &Server, h: &ScanHandle) -> bool {
-    let Some(g) = &h.governor else { return false };
-    if !g.low_io_priority() || !server.settings.get_bool("scan.idle_low_io") {
+    // the priority is the process's: every disk of the scan is at the idle level, or none
+    if h.disks.is_empty()
+        || !h.disks.iter().all(|d| d.gov.low_io_priority())
+        || !server.settings.get_bool("scan.idle_low_io")
+    {
         return false;
     }
     if server.scans.low_io.fetch_add(1, Ordering::SeqCst) == 0 {
@@ -1634,7 +1793,7 @@ fn run_mft(server: &Arc<Server>, h: &Arc<ScanHandle>, client: Option<Arc<HelperC
     }
     h.publish(server);
     let volume: String = root_path.chars().take(2).collect();
-    let duty = mft_duty(h.governor.as_deref());
+    let duty = mft_duty(h.governor_of(0).map(|g| &**g));
     let hh = h.clone();
     let mut progress = move |phase: Phase, elapsed: f64, read: Option<f64>| {
         let mut st = hh.st.lock();
@@ -1701,15 +1860,258 @@ fn run_mft(server: &Arc<Server>, h: &Arc<ScanHandle>, client: Option<Arc<HelperC
     true
 }
 
+/// A scan of several roots: each one read the fastest way there is for it, all at the same time.
+/// Whole NTFS drives come from their $MFT (one after the other: there is one helper, which does one
+/// thing at a time), everything else is listed meanwhile, every physical disk within its own limit.
+fn run_parts(server: &Arc<Server>, h: &Arc<ScanHandle>, again: bool) {
+    let scanner = h.scanner.clone().expect("a scan");
+    let roots = h.roots.read().clone();
+    let mut fast: Vec<usize> = Vec::new();
+    if server.scans.mft_allowed(h) {
+        let all = server.scans.fast_read.is_some();
+        let whole = (0..roots.len()).filter(|&i| all || mft_root(&roots[i]));
+        fast.extend(whole.filter(|&i| scanner.take_root(i)));
+    }
+    // a hard disk's $MFT may take half a minute: the quick ones don't wait for it
+    fast.sort_by_key(|&i| {
+        let v = roots[i].volume.as_ref();
+        v.is_some_and(|v| {
+            use sk_core::media::Media;
+            let media = sk_core::media::media_of(&v.mount_point, &v.device, v.is_remote);
+            matches!(media, Media::Hdd | Media::UsbHdd)
+        })
+    });
+    for &i in &fast {
+        h.set_root(i, |r| {
+            *r = RootRead {
+                method: ScanMethodUsed::Mft,
+                phase: "waiting".into(),
+                ..RootRead::default()
+            }
+        });
+    }
+    let reader = (!fast.is_empty()).then(|| {
+        let (srv, hh, all) = (server.clone(), h.clone(), fast.clone());
+        let started = std::thread::Builder::new()
+            .name(format!("mft-{}", h.id))
+            .spawn(move || read_roots(&srv, &hh, all));
+        if let Err(e) = &started {
+            for &i in &fast {
+                list_instead(h, i, &e.to_string());
+            }
+        }
+        started.ok()
+    });
+    run_hard(server, h, again, reader.flatten());
+}
+
+/// Reads the $MFT of these roots, one after the other, and puts each tree into the scan's; what
+/// can't be read is listed like the rest.
+fn read_roots(server: &Arc<Server>, h: &Arc<ScanHandle>, roots: Vec<usize>) {
+    let scanner = h.scanner.clone().expect("a scan");
+    let left = Mutex::new(VecDeque::from(roots));
+    let work = || {
+        let mut client: Option<Arc<HelperClient>> = None;
+        loop {
+            let Some(&i) = left.lock().front() else { break };
+            if scanner.cancelled() {
+                break;
+            }
+            let ready = client.as_ref().is_some_and(|c| c.alive());
+            if !ready && server.scans.fast_read.is_none() {
+                root_phase(server, h, i, "helper");
+                let elevate = server.settings.get_bool("scan.elevate");
+                match server.scans.helper.get(elevate) {
+                    Ok(c) => client = Some(c),
+                    Err(e) => {
+                        // not one of them can be read this way then
+                        for i in std::mem::take(&mut *left.lock()) {
+                            list_instead(h, i, &e.message);
+                        }
+                        break;
+                    }
+                }
+            }
+            if scanner.cancelled() {
+                break; // stopped while the administrator prompt was open
+            }
+            match read_root(server, h, i, client.as_ref()) {
+                Ok(()) => {}
+                Err(_) if scanner.cancelled() => break, // left as it was
+                Err(why) => list_instead(h, i, &why),
+            }
+            left.lock().pop_front();
+        }
+    };
+    let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+    {
+        let mut st = h.st.lock();
+        st.mft_client = None;
+        st.transient = 0;
+        st.phase.clear();
+    }
+    // the scan waits for every root taken: stopped, or a panic (a bug) in a read
+    let rest = std::mem::take(&mut *left.lock());
+    match run {
+        Ok(()) => {
+            for i in rest {
+                h.set_root(i, |r| *r = RootRead::default());
+                scanner.return_root(i); // to go on with, should the scan be continued
+            }
+        }
+        Err(payload) => {
+            let why = sk_core::scan::panic_message(payload.as_ref());
+            tracing::error!("scan {}: reading an $MFT panicked: {why}", h.id);
+            for i in rest {
+                list_instead(h, i, &why);
+            }
+        }
+    }
+    h.publish(server);
+}
+
+/// What the reading of a root's $MFT is at; it is the scan's own phase, too, when nothing is listed.
+fn root_phase(server: &Server, h: &ScanHandle, root: usize, phase: &str) {
+    {
+        let mut st = h.st.lock();
+        st.roots[root].phase = phase.into();
+        if st.method == ScanMethodUsed::Mft {
+            st.phase = phase.into();
+        }
+    }
+    h.publish(server);
+}
+
+/// The $MFT of a root could not be read: why, and the root is listed like the others.
+fn list_instead(h: &ScanHandle, root: usize, reason: &str) {
+    let path = h.root_paths().swap_remove(root);
+    let why = tr!("{reason}，已改用硬扫描", reason = reason.to_owned());
+    h.set_root(root, |r| {
+        *r = RootRead {
+            fallback: why.clone(),
+            ..RootRead::default()
+        }
+    });
+    h.st.lock().fallback = tr!("{path}：{note}", path = path.clone(), note = why);
+    events::emit(
+        Source::Scan,
+        &tr!(
+            "{path}：MFT 快速扫描不可用：{reason}；改用硬扫描",
+            path = path.clone(),
+            reason = reason.to_owned()
+        ),
+        EventLevel::Warning,
+        Some(&h.id),
+        Some(&path),
+    );
+    if let Some(s) = &h.scanner {
+        s.return_root(root);
+    }
+}
+
+/// One root's $MFT, read and put into the scan's tree. An error: nothing of it is in there.
+fn read_root(
+    server: &Arc<Server>,
+    h: &Arc<ScanHandle>,
+    root: usize,
+    client: Option<&Arc<HelperClient>>,
+) -> Result<(), String> {
+    let scanner = h.scanner.clone().expect("a scan");
+    let path = h.root_paths().swap_remove(root);
+    let since = Instant::now();
+    h.set_root(root, |r| r.since = Some(since));
+    h.st.lock().mft_client = client.cloned();
+    root_phase(server, h, root, "mft");
+    let tree = match (&server.scans.fast_read, client) {
+        (Some(read), _) => read(&path)?,
+        (None, Some(client)) => mft_tree(server, h, root, &path, client)?,
+        (None, None) => return Err(tr!("扫描助手已关闭")),
+    };
+    let items = tree.read().items();
+    if scanner.cancelled() {
+        return Err(tr!("扫描已停止"));
+    }
+    scanner.graft_root(root, tree).map_err(|e| e.to_string())?;
+    let took = since.elapsed().as_secs_f64();
+    h.st.lock().transient = 0;
+    h.set_root(root, |r| {
+        r.took = Some(took);
+        r.phase.clear();
+    });
+    tracing::info!(
+        "scan {}: {path} from its $MFT, {items} items in {took:.2} s",
+        h.id
+    );
+    h.publish(server);
+    Ok(())
+}
+
+/// The tree of a whole NTFS drive, from its $MFT read by the helper.
+fn mft_tree(
+    server: &Arc<Server>,
+    h: &Arc<ScanHandle>,
+    root: usize,
+    path: &str,
+    client: &Arc<HelperClient>,
+) -> Result<sk_store::Store, String> {
+    let scanner = h.scanner.clone().expect("a scan");
+    let (hh, sc) = (h.clone(), scanner.clone());
+    let mut progress = move |phase: Phase, _elapsed: f64, read: Option<f64>| {
+        let far = match phase {
+            Phase::Send => MFT_READ_SHARE + (1.0 - MFT_READ_SHARE) * 0.3,
+            _ => MFT_READ_SHARE * read.unwrap_or(0.0),
+        };
+        sc.root_read(root, far);
+        if phase == Phase::Send {
+            hh.st.lock().roots[root].phase = "receive".into();
+        }
+    };
+    let opts = MftOptions {
+        duty: mft_duty(h.governor_of(root).map(|g| &**g)),
+        ..MftOptions::default()
+    };
+    let volume: String = path.chars().take(2).collect();
+    let table = client
+        .scan_mft(&volume, opts, Some(&mut progress))
+        .map_err(|e| e.message)?;
+    h.st.lock().transient = table.record.len() * MFT_BUILD_BYTES_PER_ROW;
+    root_phase(server, h, root, "build");
+    let build = MftBuild {
+        include_ads: h.ads,
+        count_links_each: server.settings.get_str("scan.hardlinks") == "each",
+        folder_names: None,
+    };
+    table_to_store(table, path, &build).map_err(|e| e.to_string())
+}
+
 fn warnings_on(server: &Server) -> bool {
     server.settings.get_bool("general.log_scan_warnings")
 }
 
-fn run_hard(server: &Arc<Server>, h: &Arc<ScanHandle>, again: bool) {
+/// Lists the scan's roots. `reader`: those read elsewhere meanwhile come in from this thread.
+fn run_hard(
+    server: &Arc<Server>,
+    h: &Arc<ScanHandle>,
+    again: bool,
+    reader: Option<std::thread::JoinHandle<()>>,
+) {
     let scanner = h.scanner.clone().expect("a scan");
     let roots = h.roots.read().clone();
     let listed = h.root_paths().join(", ");
-    let started = if again {
+    let started = if roots.len() > 1 {
+        let ways: Vec<ScanMethodUsed> = h.st.lock().roots.iter().map(|r| r.method).collect();
+        let each: Vec<String> = h
+            .root_paths()
+            .into_iter()
+            .zip(ways)
+            .map(|(path, way)| tr!("{path}（{way}）", path = path, way = way_name(way)))
+            .collect();
+        let paths = each.join(sk_core::i18n::t("、"));
+        match again {
+            true => tr!("继续扫描 {paths}", paths = paths),
+            false => tr!("开始扫描 {paths}", paths = paths),
+        }
+    } else if again {
         tr!("继续扫描 {paths}（硬扫描）", paths = listed)
     } else {
         tr!("开始扫描 {paths}（硬扫描）", paths = listed)
@@ -1767,6 +2169,9 @@ fn run_hard(server: &Arc<Server>, h: &Arc<ScanHandle>, again: bool) {
         reported = denied.len();
     };
     scanner.run(Some(&mut progressed), TICK);
+    if let Some(reader) = reader {
+        let _ = reader.join(); // done with, or stopping (it says itself what went wrong)
+    }
     let upgrade = {
         let mut st = h.st.lock();
         if scanner.state() == ScanState::Cancelled {
@@ -1823,7 +2228,10 @@ fn finish(server: &Arc<Server>, h: &Arc<ScanHandle>, reported: Option<usize>) {
     );
     match done.state {
         ScanState::Done => {
-            let text = if h.st.lock().method == ScanMethodUsed::Mft {
+            let each = roots_took(h);
+            let text = if !each.is_empty() {
+                tr!("扫描完成：{took}（{each}）", took = took, each = each)
+            } else if h.st.lock().method == ScanMethodUsed::Mft {
                 tr!("MFT 快速扫描完成：{took}", took = took)
             } else {
                 tr!("硬扫描完成：{took}", took = took)
@@ -1870,6 +2278,38 @@ fn finish(server: &Arc<Server>, h: &Arc<ScanHandle>, reported: Option<usize>) {
         let nodes = h.store.read();
         h.ctx.names.update(&nodes, nodes.len());
     }
+}
+
+fn way_name(way: ScanMethodUsed) -> String {
+    match way {
+        ScanMethodUsed::Mft => tr!("MFT 快速扫描"),
+        _ => tr!("硬扫描"),
+    }
+}
+
+/// How each root of a scan of several was read, and how long that took; empty for a scan of one.
+fn roots_took(h: &ScanHandle) -> String {
+    let far = h.scanner.as_ref().map(|s| s.root_progress());
+    let st = h.st.lock();
+    if st.roots.len() < 2 {
+        return String::new();
+    }
+    let each: Vec<String> = h
+        .root_paths()
+        .into_iter()
+        .zip(&st.roots)
+        .enumerate()
+        .map(|(i, (path, r))| {
+            let listed = far.as_ref().and_then(|f| f.get(i)).map(|f| f.elapsed_s);
+            tr!(
+                "{path} {way} {seconds} 秒",
+                path = path,
+                way = way_name(r.method),
+                seconds = format!("{:.1}", r.took.or(listed).unwrap_or(0.0))
+            )
+        })
+        .collect();
+    each.join(sk_core::i18n::t("、"))
 }
 
 /// Save a finished scan to the auto-snapshot folder; a failure only costs a log warning.

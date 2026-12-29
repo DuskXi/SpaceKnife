@@ -127,9 +127,10 @@ pub struct PurposePlace {
     pub node: u32,
     pub path: String,
     pub by: SortedBy,
-    /// What the folder looks like, and that in the interface language; None: it is a file, or `by` is `files` or `place`
+    /// What the folder looks like; None: it is a file, or `by` is `files` or `place`
     #[serde(default)]
     pub kind: Option<String>,
+    /// In the interface language what it is: what the rule calls it when `by` is `rule`, else what `kind` says
     #[serde(default)]
     pub name: Option<String>,
     #[serde(default)]

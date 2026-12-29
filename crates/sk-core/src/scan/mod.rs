@@ -30,8 +30,8 @@ use sk_store::{Appender, EntryBatch, Flags, NodeId, SliceRef, StoreError, Writer
 pub use gate::{IoGate, Permit};
 pub use scanner::{
     BYTES_CEILING, ESTIMATE_AFTER_S, LaneProfile, MAX_RECORDED_DENIED, RATE_WINDOW_S, RootInfo,
-    ScanError, ScanFault, ScanOptions, ScanProfile, ScanProgress, Scanner, panic_message,
-    scan_path,
+    RootProgress, ScanError, ScanFault, ScanOptions, ScanProfile, ScanProgress, Scanner,
+    panic_message, scan_path,
 };
 pub use sk_protocol::scan::ScanStateName as ScanState;
 

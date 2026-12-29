@@ -405,5 +405,12 @@
  "新视图和命令面板里的过滤按哪种语法写。点过滤框左边的图标可以随时换，这里跟着改；已经写好的过滤不受影响": "The syntax for filters in new views and in the command palette. Click the icon at the left of the filter box to switch any time; this setting follows. Filters already written stay as they are.",
  "SpaceSniffer 式": "SpaceSniffer style",
  "Everything 式": "Everything style",
- "切换过滤语法": "Switch filter syntax"
+ "切换过滤语法": "Switch filter syntax",
+ "项目文件夹": "Project folders",
+ "项目文件夹里的文件算什么": "Files in project folders count as",
+ "项目是带着 .git、Cargo.toml、package.json 这类标志的文件夹。影响颜色、类别统计和 :class: 过滤": "A project is a folder with a mark such as .git, Cargo.toml or package.json. This changes colours, class totals and :class: filters",
+ "文件本身，产物算代码": "What they are; output is code",
+ "文件本身": "What they are",
+ "都算代码": "Code",
+ "产物：编译出来的、下载的依赖包、版本库和开发缓存。没有类别的文件总是跟着项目算代码": "Output: what is built, downloaded dependencies, version control and development caches. Files in no class always count as code with their project"
 }

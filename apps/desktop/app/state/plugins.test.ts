@@ -27,7 +27,7 @@ const source = { kind: "file" as const, url: "", path: "", tag: "", commit: "", 
 const open = (id = "lenny.a") => openPlugin({ id, name: id, icon: "", source, advisories: [], opens: ["right"], width: 0, height: 0 });
 const place = { x: 1, y: 2, width: 300, height: 400 };
 const make = () => makeView(place, "#ffffff");
-const tell = (e: Partial<PluginViewEvent>) => onPluginView({ view: "v1", plugin: "lenny.a", news: "ready", detail: "", busy: null, ...e });
+const tell = (e: Partial<PluginViewEvent>) => onPluginView({ view: "v1", plugin: "lenny.a", news: "ready", detail: "", busy: null, looks: [], ...e });
 const settle = () => new Promise((r) => setTimeout(r));
 
 beforeEach(() => {

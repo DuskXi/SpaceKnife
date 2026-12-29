@@ -20,7 +20,8 @@ import { basketAdd, basketAddBlock, call, rescanFolder, viewCall } from "@/state
 import { closeMenu } from "@/state/menu";
 import { goToOtherEnd } from "@/state/compare";
 import { runPluginCommand } from "@/state/plugins";
-import { toast, useApp } from "@/state/store";
+import { quoteTo, takers } from "@/state/quote";
+import { get, toast, useApp } from "@/state/store";
 import { DStat, Kind } from "@/visual/frame";
 import { hitOfKey } from "@/visual/hover";
 import { rowTitle } from "@/visual/rowTitle";
@@ -231,6 +232,13 @@ const items = computed<Item[]>(() => {
       disabled: gone,
       run: () => void (group.value ? basketAddBlock(m.scanId, m.viewId, m.key, m.generation) : n != null && basketAdd(m.scanId, n, m.generation)),
     },
+    // those that take what the user points to
+    ...takers(get(), m.viewId).flatMap((p): Item[] => {
+      const which = kind.value === Kind.FREE ? "free" : kind.value === Kind.UNKNOWN ? "unknown" : "";
+      if (which ? !m.generation : m.generation == null || (!group.value && (n == null || n <= 0))) return [];
+      const q = { viewId: m.viewId, generation: m.generation!, ...(which ? { from: "special" as const, which } : { from: "items" as const, keys: [group.value ? m.key : n!] }) };
+      return [{ id: `quote:${p.id}`, icon: "plugin", label: t("引用到「{name}」", { name: p.name }), by: { name: p.name, icon: p.icon }, run: () => void quoteTo(p.id, q) }];
+    }),
     // the commands of the plugins that are on, for something selected: each says whose it is
     ...pluginOffers.value.flatMap((p) =>
       p.commands

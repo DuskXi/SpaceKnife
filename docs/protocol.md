@@ -123,6 +123,7 @@ token 是这次启动生成的，放在打印出的链接的片段里（`#token=
 | `tree.node`、`tree.children`、`tree.find` | 节点详情与完整路径；按大小或名称排序、分页的子项；按绝对路径查找 |
 | `tree.look`、`tree.purposes` | 文件夹按里面的文件看起来是什么；它的空间按用途分类（[composition.md](composition.md)）。要看时才算，按扫描的版本记住；取值是固定的词，不说能不能删 |
 | `path.marks`、`classes.tree` | 路径里哪几段是认得的地方；类别的三级（[class-tree-and-places.md](class-tree-and-places.md) 第 4 节） |
+| `identify.files` | 按内容识别文件类型（[identify.md](identify.md)）：扫描里的节点或绝对路径，最多 500 个；每个读头尾各 4 KB，少数格式的细节最多再读 64 KB；只回结论（类型、类别、依据、把握、和扩展名对不对得上，固定取值的细节 `details`），从不回内容。文件里写的文字单独在 `texts` 里，只给界面显示，不许转给插件和 AI。只在用户要了才调；`$/cancel` 取消 |
 | `snapshot.list`、`snapshot.save`、`snapshot.load` | 自动保存的快照列表；保存；以「已完成的扫描」打开快照 |
 | `filter.parse` | 解析过滤式。`syntax` 说明是哪种语法：`skf`（[filter-syntax.md](filter-syntax.md)，不写时）或 `everything`（[filter-syntax-everything.md](filter-syntax-everything.md)）。返回语法着色 token、诊断（UTF-16 区间 + 错误码 + 可用值）、光标处未完成的条件、补全上下文，以及表达式的含义：`skf` 给规范化条件树与规范形式（`normal`），`everything` 给条件块（`chips`） |
 | `filter.vocab` | 过滤用的文件类别表，以及本平台不记录的属性和时间 |
@@ -135,7 +136,7 @@ token 是这次启动生成的，放在打印出的链接的片段里（`#token=
 | `view.tag` | 给选中项打红 / 黄 / 绿 / 蓝标签，或清除它及其下所有标签（Ctrl+0）；标签按扫描根持久保存 |
 | `view.reveal` | 定位一个块或节点（匹配结果单击、详情面板的子项）：已画出的块直接选中；在小项聚合块里的就选中聚合块；被细节层级折叠或在当前根之外的，视图导航（记入后退历史）到能把它画出来的最高祖先，仍太小时退到它的父文件夹 |
 | `view.results` | 匹配结果列表的一页（`offset` / `limit` ≤ 500）。行按当前帧里的可见块分组：单独画出的匹配文件一行；折叠文件夹、小项聚合块、+N 块里的匹配各合并成一行；画不出的零字节等项归入最近的已画祖先（在缩放根下则为一行 `rest`）。各行项数之和 = 匹配项数，字节之和 = 匹配大小。`everything` 语法里整个匹配的文件夹是一行，没有文件的匹配（`empty:`）各占一行、项数为 0。`sort`（size / name / count）按视图记住；返回 `seq` 标明分组依据的帧，`max_alloc` 用于相对大小条 |
-| `view.lit` | 主界面的列表、图例里指着的东西，在这幅画面上是哪几块（只查，不改视图）。给 `nodes`（带读到它们时的 `generation`）或 `paths`；加上 `class_id`、`filter`（`syntax`）、`tag` 是条件，一起给就要都符合，只给条件是在整次扫描里找；`special`（`free` / `unknown`）单独给。返回 `nodes`（整块都是）、`inside`（只是一部分：`key`、`part` 占多少、`level`，只有一项时带 `name`、`size`）、`levels`、`outside`、`missing`、`total`、`seen`。一次最多 500 块。同一个视图里后来的顶掉前面的，前面的从中间停；请求取消也停 |
+| `view.lit` | 主界面的列表、图例里指着的东西，在这幅画面上是哪几块（只查，不改视图）。给 `nodes`（带读到它们时的 `generation`）或 `paths`；加上 `class_id`、`filter`（`syntax`）、`purpose`（`tree.purposes` 里一组的 `purpose`：给了 `nodes` 就按那几个文件夹各自分的组，没给按整个扫描；和那一组的字节数相同）、`tag` 是条件，一起给就要都符合，只给条件是在整次扫描里找；`special`（`free` / `unknown`）单独给。返回 `nodes`（整块都是）、`inside`（只是一部分：`key`、`part` 占多少、`level`，只有一项时带 `name`、`size`）、`levels`、`outside`、`missing`、`total`、`seen`。一次最多 500 块。同一个视图里后来的顶掉前面的，前面的从中间停；请求取消也停 |
 | `settings.get` / `settings.update` / `settings.reset` | 设置（W7）：值 + 元数据（名称、说明、控件、选项、范围、生效时机、是否可改及原因）一次下发，三端按元数据渲染同一页面；`update` 带版本号，冲突返回 −32013；按页恢复默认 |
 | `mcp.status` / `mcp.token` | 应用内的 MCP 服务器（[mcp.md](mcp.md)）：开没开、在不在监听、地址、端口被占用等原因、旁边的 `spaceknife-cli`；AI 助手要带的令牌（`regenerate` 换新的）。`mcp.token` 不给 MCP 自己的内部会话 |
 | `plugin.list` | 装着的插件（[plugins.md](plugins.md)）：名字、版本、来源、能不能用和原因、变过的文件、权限、按权限生成的说明；总开关；这里不能运行带代码的插件时的原因 |
@@ -147,6 +148,7 @@ token 是这次启动生成的，放在打印出的链接的片段里（`#token=
 | `plugin.endpoint` / `plugin.secret` / `plugin.setting` | 用户给插件填的：地址（作者写死的用 `allowed` 勾上或勾掉；内网的先答 `ask_lan`，带 `lan` 再来一次才算数；不能用时答 `problem`）、密钥（只进不出，`value` 空是忘掉、`null` 是「也发给新地址」）、它自己的设置 |
 | `plugin.keys` / `plugin.unlock` / `plugin.forget_keys` | 所有插件的密钥存在哪（`place`：`system`、`sealed`、`file`、`memory`；换了就搬过去，旧的删掉）；输入口令（`null` 是这次不用）；删掉这台电脑上的全部，或者只删用口令加密的那个文件（`sealed_only`）。现在在哪、能选哪些在 `plugin.list` 的 `keys` 里 |
 | `plugin.context` / `plugin.command` / `plugin.answer` | 主窗口告诉打开着的插件：主题和正在看的视图（扫描、文件夹、选中项、过滤式由后端从视图里取，按权限给）；用户触发了它的一条命令；用户在正看着的扫描里自己动过（`touched`：插件开的扫描从此归用户）；用户对 `plugin.ask` 的回答：文件存到哪（`path`），大的扫描、往删除篮里放东西许不许（`may`，[plugins.md](plugins.md) 第 5.1、5.4 节）、切换视图做了哪些（`shown`，第 5.2 节）。删除篮的每一项带 `facts`：程序自己查到的文件数、最近改动、主要类别、规则认不认得 |
+| `plugin.quote` | 用户在界面上指东西给打开着的插件（[plugins.md](plugins.md) 第 5.5 节）：窗口只说是哪几块（`keys`，连同编号 `generation`）、哪一类、哪种特殊块或整个画面，内容由后端从扫描里查，作为事件 `quote` 送进插件页面。答复 `{given, total}`：最多交 50 项 |
 | `plugin.requests` | 这次启动以来插件的联网记录：时间、去哪、发了收了多少、结果，不含内容 |
 | `plugin.show` / `plugin.log` | 请主窗口打开一个插件的面板；它的页面最近打印的话（200 行） |
 | `palette.commands` | 全部命令及默认快捷键（设置 › 快捷键页） |

@@ -35,6 +35,7 @@ const EN_FILES: &[(&str, &str)] = &[
         include_str!("../locales/en/composition.json"),
     ),
     ("core.json", include_str!("../locales/en/core.json")),
+    ("known.json", include_str!("../locales/en/known.json")),
     ("plugins.json", include_str!("../locales/en/plugins.json")),
     ("settings.json", include_str!("../locales/en/settings.json")),
     ("update.json", include_str!("../locales/en/update.json")),

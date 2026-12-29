@@ -154,7 +154,9 @@ impl ViewContext {
         tags: TagStore,
         basis: Arc<Basis>,
     ) -> Arc<ViewContext> {
-        let vocab = CompiledVocab::new(platform_vocab(basis.class_map().classes(), "zh"));
+        let map = basis.class_map();
+        let tree = crate::classtree::of(&map.full_table());
+        let vocab = CompiledVocab::new(platform_vocab(map.classes(), "zh", &tree));
         Arc::new(ViewContext {
             store,
             roots: RwLock::new(roots),
@@ -1323,10 +1325,27 @@ impl View {
         frame.class_tree = classes.kinds.tree.version;
         let n = frame.draw.len();
         frame.place.clear();
-        frame.place.resize(n, 0);
         frame.place_part.clear();
-        frame.place_part.resize(n, 0);
         frame.known.clear();
+        let Some(found) = classes.found() else {
+            frame.place.resize(n, 0);
+            frame.place_part.resize(n, 0);
+            return;
+        };
+        let draw = &frame.draw;
+        let folder = |i: usize| {
+            let is = matches!(draw.kind[i], kind::FOLDER | kind::COLLAPSED | kind::PENDING)
+                && draw.node[i] >= 0;
+            is.then_some(draw.node[i] as NodeId)
+        };
+        let whole = self.zoom.members.is_none() && self.zoom.node > 0;
+        let root = whole.then_some(self.zoom.node);
+        let rows = std::iter::once(root).chain((0..n).map(folder));
+        let (cells, known) = found.picture(nodes, rows);
+        (frame.root.place, frame.root.place_part) = cells[0];
+        frame.place.extend(cells[1..].iter().map(|c| c.0));
+        frame.place_part.extend(cells[1..].iter().map(|c| c.1));
+        frame.known = known;
     }
 
     fn root_row(

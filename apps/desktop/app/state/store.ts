@@ -41,6 +41,8 @@ import type { ClassLevel, ClassTree } from "@/lib/classTree";
 import type { FilterSyntax } from "@/lib/filterSyntax";
 import { getLang, type Lang, t } from "@/lib/i18n";
 import type { OpenPlugin, PluginOffer, PluginSwitch } from "@/state/plugins";
+import type { Quote } from "@/state/quote";
+import type { Looked, Looking } from "@/state/pluginLook";
 import { storedInspectorWidth } from "@/lib/inspectorWidth";
 import { onThemeChange, themeName } from "@/lib/theme";
 
@@ -92,8 +94,6 @@ export interface ViewData {
   filterSyntax: FilterSyntax;
   /** what was in the box in the other language when it was switched (none: nothing, or cleared) */
   otherFilterText?: string;
-  /** block highlighted from outside the treemap (W3 result list hover, UI-W3-33) */
-  hoverKey: number | null;
   /** 「只看这一类」: the class (its id) told apart in eight hues, the others grey (UI-VZ-35) */
   onlyClass?: string | null;
   /** a plugin changed this picture, and the user has not gone on in it themselves since; it filled
@@ -106,6 +106,8 @@ export interface ViewData {
   /** lit for as long as the pointer is on something elsewhere (a row of a plugin's chart):
    * `lightUp` of state/marks.ts */
   hint?: Hint;
+  /** where a plugin is looking, as far as it is in this picture (state/pluginLook.ts) */
+  looked?: Looked;
 }
 
 /** What a plugin points out in a picture, in its order, and its words. They are places: which nodes
@@ -129,7 +131,8 @@ export interface Pointed {
 export interface HintPart {
   /** the block's key */
   node: number;
-  part: number;
+  /** null: not known */
+  part: number | null;
   label?: string | null;
 }
 
@@ -214,6 +217,8 @@ export interface AppState {
   inspectorHidden: boolean;
   /** the open plugin (state/plugins.ts); its panel takes the details column's place */
   plugin: OpenPlugin | null;
+  /** which folders it is looking at now */
+  looking: Looking | null;
   /** what a plugin changed of the picture, and the way back (state/pluginShow.ts): the tabs it
    * changed, those it opened */
   moved: { by: { id: string; name: string }; shown: boolean; note: string; tabs: string[]; opened: string[] } | null;
@@ -225,6 +230,9 @@ export interface AppState {
   pluginOnTop: boolean;
   /** the user wants another plugin while the open one is at work: they are asked first */
   pluginSwitch: PluginSwitch | null;
+  /** what the user points to, and is asked for which plugin; what they drag towards one */
+  quoteMenu: { quote: Quote; x: number; y: number } | null;
+  quoteDrag: { what: string; x: number; y: number; over: boolean } | null;
   /** the plugin that was just installed: its icon is pointed out until it is opened */
   pluginNew: string;
   /** the scan that just finished, until the user goes on (shell/ScanDone.vue) */
@@ -338,10 +346,13 @@ function initialState(): AppState {
     paletteOpen: false,
     inspectorHidden: false,
     plugin: null,
+    looking: null,
     moved: null,
     pointing: null,
     pluginOffers: [],
     pluginSwitch: null,
+    quoteMenu: null,
+    quoteDrag: null,
     pluginOnTop: false,
     pluginNew: "",
     scanDone: null,

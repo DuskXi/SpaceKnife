@@ -56,7 +56,7 @@ SpaceKnife 要让人一眼看出三件事：这个盘是不是本机的；这个
 ## 3. 不触发下载
 
 - 扫描只列名字和大小，从不打开文件。Windows 上按 `RECALL_ON_DATA_ACCESS` / `RECALL_ON_OPEN` 标出只在云端的文件，占用算 0；macOS 上整个进程不许拉取（`io::no_cloud_downloads`），只在云端的文件夹不进去。
-- **以后任何要读文件内容的功能（预览、查重、看压缩包里面），打开文件之前先问 `cloud::contents_here(flags)`**（有扫描结果时），或者 `cloud::contents_here_on_disk(path)`（没有时，看文件现在的属性）。只在云端的、脱机的，不许打开。`cloud.rs` 的测试守着这条规则。
+- **以后任何要读文件内容的功能（预览、查重、看压缩包里面），打开文件之前先问 `cloud::contents_here(flags)`**（有扫描结果时），或者 `cloud::contents_here_on_disk(path)`（没有时，看文件现在的属性）。只在云端的、脱机的，不许打开。`cloud.rs` 的测试守着这条规则。按内容识别类型（[identify.md](identify.md)）是第一个这样的功能；它还不读云盘上的文件（`place` 是 `cloud`）。
 - 记一笔，还没做：Windows 上逐个文件夹扫描时，如果某个文件夹的列表还没下载过（云盘程序用「按需填充」），列它会让云盘程序去取列表（不取内容）。`NtQueryDirectoryFileEx` 的 `SL_RETURN_ON_DISK_ENTRIES_ONLY` 可以只要本机已有的条目。那是扫描最热的一段，改之前要量过。OneDrive 的列表总是完整的，不受影响。
 
 ## 4. 给界面和工具的事实
