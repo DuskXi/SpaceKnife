@@ -12,21 +12,46 @@ import { Rate } from "../shared/rate";
 function bench() {
   let has: unknown = null;
   let active = true;
+  let minimized = false;
+  let asked = 0;
   const page = () => {
     const p = Object.assign(new EventEmitter(), { isFocused: () => has === p, isDestroyed: () => false, focus: vi.fn(() => ((has = p), p.emit("focus"))) });
     return p;
   };
   const [main, plugin] = [page(), page()];
   let there: ReturnType<typeof page> | null = plugin;
-  const win = Object.assign(new EventEmitter(), { webContents: main, isDestroyed: () => false, isFocused: () => active });
-  const keys = new Keys(() => win as never, () => there as never);
+  const win = Object.assign(new EventEmitter(), { webContents: main, isDestroyed: () => false, isFocused: () => active, isMinimized: () => minimized });
+  let inSight = true;
+  const keys = new Keys(() => win as never, () => (there ? { page: there as never, inSight } : null));
   keys.watch(win as never, plugin as never);
   return {
     main, plugin, keys,
     who: () => (has === main ? "main" : has === plugin ? "plugin" : "nobody"),
-    leave: () => ((active = false), (has = null)),
+    leave: () => ((active = false), (has = null), win.emit("blur")),
+    /** as Chromium does it: whoever had it loses it before the window says so; `stray`: the window's own
+     *  page gets it for a moment */
+    minimize: (stray = false) => {
+      minimized = true;
+      has = null;
+      if (stray) main.focus();
+      active = false;
+      win.emit("minimize");
+      win.emit("blur");
+      asked = plugin.focus.mock.calls.length + main.focus.mock.calls.length;
+    },
+    restore: (stray = false) => {
+      minimized = false;
+      win.emit("restore");
+      win.emit("focus"); // it isn't active yet
+      expect(plugin.focus.mock.calls.length + main.focus.mock.calls.length).toBe(asked);
+      active = true;
+      if (stray) main.focus();
+      win.emit("focus");
+      win.emit("focus");
+    },
     /** `gives`: whom Chromium gives it by itself */
     back: (gives?: typeof main) => ((active = true), gives && ((has = gives), gives.emit("focus")), win.emit("focus")),
+    sight: (now: boolean) => ((inSight = now), now && keys.inSight()),
     gone: () => ((there = null), has === plugin && (has = null)),
   };
 }
@@ -39,8 +64,26 @@ describe("the keyboard in a window with a plugin", () => {
       b.leave();
       b.back(b[p]);
       expect(b.who()).toBe(p);
+      b.minimize();
+      b.restore(); // Chromium gives it nobody
+      expect(b.who()).toBe(p);
+      for (const [going, coming] of [[true, false], [false, true], [true, true]]) {
+        b.minimize(going);
+        b.restore(coming);
+        expect(b.who(), `${p} ${going} ${coming}`).toBe(p);
+      }
+    }
+  });
+
+  it("is with the page that is clicked, though the window says meanwhile that it was left", () => {
+    for (const p of ["plugin", "main"] as const) {
+      const b = bench();
+      b[p === "main" ? "plugin" : "main"].focus();
+      b.leave(); // (X11)
+      b.back(b[p]);
+      expect(b.who()).toBe(p);
       b.leave();
-      b.back(); // minimized: Chromium gives it nobody
+      b.back();
       expect(b.who()).toBe(p);
     }
   });
@@ -59,6 +102,28 @@ describe("the keyboard in a window with a plugin", () => {
     expect(c.main.focus).not.toHaveBeenCalled(); // that would bring the window to the front
     c.back();
     expect(c.who()).toBe("main");
+  });
+
+  it("goes to the plugin's page when that is in sight, though the user went there a moment before", () => {
+    const b = bench();
+    b.main.focus();
+    b.sight(false); // (hidden while a password is typed)
+    b.main.focus.mockClear();
+    b.keys.give(true);
+    expect(b.main.focus).not.toHaveBeenCalled();
+    b.sight(true);
+    expect(b.who()).toBe("plugin");
+    // the user is at something of the window's meanwhile: it stays there
+    b.sight(false);
+    b.main.focus();
+    b.sight(true);
+    expect(b.who()).toBe("main");
+    // put away while they are elsewhere
+    b.plugin.focus();
+    b.leave();
+    b.sight(false);
+    b.back();
+    expect(b.who()).toBe("main");
   });
 
   it("goes to a question that came meanwhile, whoever Chromium gives it", () => {

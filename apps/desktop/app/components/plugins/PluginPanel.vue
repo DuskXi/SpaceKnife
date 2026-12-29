@@ -102,7 +102,8 @@ function follow(): void {
   if (now !== told) {
     told = now;
     // the keyboard doesn't stay with a page that nobody sees
-    if (seen && (goesOn || !there)) keysBack();
+    // (nor is a password typed there, whatever put the focus into its field)
+    if (seen && (goesOn || !there || typing)) keysBack();
     seen = visible ? plugin.value.view : "";
     set({ pluginOnTop: visible });
     // hidden: it stays where it was, a view without a size may stop drawing for good

@@ -287,10 +287,14 @@ pub async fn plugin_close(app: AppHandle, view: String, hung: bool) {
 
 /// Moves the open view, and shows or hides it.
 #[tauri::command]
-pub fn plugin_place(place: Place, visible: bool) {
+#[cfg_attr(not(windows), allow(unused_variables))]
+pub fn plugin_place(window: WebviewWindow, place: Place, visible: bool) {
     SHOWN.with(|v| {
         if let Some(v) = v.borrow().as_ref() {
             platform::place(&v.view, place);
+            #[cfg(windows)]
+            platform::show(&window, &v.view, visible);
+            #[cfg(not(windows))]
             let _ = v.view.set_visible(visible);
         }
     });

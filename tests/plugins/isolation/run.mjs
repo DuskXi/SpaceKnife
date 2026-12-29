@@ -472,6 +472,8 @@ const tests = {
     await main.evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))`);
     await sleep(1200);
     if (await main.evaluate(`!!document.querySelector(".plugin-still, .pal-layer")`)) wrong("cover：浮层关掉以后画面没有收走");
+    // 没有垫上，多半是取得太慢（界面只等 0.2 秒）：量几张
+    if (seen.bytes <= 2000) console.log(`· cover：取一张画面要 ${JSON.stringify(await main.evaluate(`(async () => { const all = []; for (let i = 0; i < 4; i++) { const t = performance.now(); const p = await window.sk.plugins.picture(); all.push([Math.round(performance.now() - t), p.length]); } return all; })()`))}（毫秒，字节）`);
     await drawn("命令面板盖过以后");
     const before = app.backend.events.length;
     const wide = async () => (o.shell === "electron" ? (await target(app, "skplugin://")).evaluate("innerWidth") : null);
@@ -1271,6 +1273,26 @@ async function comeBack({ app, b, win, main, page, view, tree }) {
     await check(`在插件里打着字，${how}马上接着打，字都在原来的地方，主界面什么都没有收到`, now.typed === "abcvv" && !now.heard && now.basket === was.basket && now.visual === was.visual ? undefined : `${told(now)}（以前：${told(was)}）`);
   }
 
+  // 焦点在密码框里时插件的视图藏着，键盘不留在它那里；从密码框按 Tab 进插件，视图露面比键盘晚到一步
+  await main.evaluate(`(() => { window.__m.splice(0); const i = document.createElement("input"); i.type = "password"; i.id = "pass"; i.style = "position:fixed;left:10px;top:200px;z-index:9"; document.body.append(i); i.focus(); return 1; })()`);
+  await sleep(700);
+  await win("key", "p");
+  await sleep(400);
+  {
+    const [typed, s] = [await main.evaluate(`document.querySelector("#pass").value`), await state()];
+    await check("键盘在插件里时焦点到了密码框，打的字进密码框，不进插件", typed === "p" && !s.typed.includes("p") ? undefined : `密码框里是「${typed}」，${told(s)}`);
+  }
+  await main.evaluate(`(document.activeElement.blur(), document.querySelector(".plugin-place").focus(), 1)`);
+  await sleep(700);
+  await page.evaluate(`(() => { const t = document.querySelector("#chat"); t.value = ""; t.focus(); return 1; })()`);
+  await win("key", "b");
+  await sleep(400);
+  {
+    const s = await state();
+    await check("从密码框按 Tab 进插件，字打得进去", s.typed === "b" && !s.heard ? undefined : told(s));
+    await main.evaluate(`(document.querySelector("#pass").remove(), 1)`);
+  }
+
   // 出去的时候，程序弹出了询问框（PluginQuestion 就是这样收回键盘的）
   let was = await into();
   await outOf("away");
@@ -1359,9 +1381,7 @@ async function frame(app, work) {
   };
   /** 切到别的窗口再切回来，和最小化再回来，各按一下键，看谁收到。 */
   const keys = async (when, want) => {
-    const page = want === "插件" ? await pluginPage(app).catch(() => null) : null;
-    if (page) await page.evaluate(`(window.__k ??= (() => { const k = { n: 0 }; addEventListener("keydown", () => k.n++, true); return k; })(), 1)`);
-    const heard = async () => [(await mainState(app)).keys, page ? await page.evaluate("window.__k.n") : 0];
+    const heard = async () => [(await mainState(app)).keys, want === "插件" ? await theirs() : 0];
     const press = async () => {
       const was = await heard();
       const at = await win("key", "F9");
@@ -1383,9 +1403,21 @@ async function frame(app, work) {
     }
   };
 
-  await sleep(process.platform === "linux" && o.shell === "tauri" ? 500 : QUIET);
-  await sizes("空闲时先试过隔离");
-  await keys("空闲时先试过隔离", "主界面");
+  /** 插件说它收到过几下：它忙着的时候每秒说一次。 */
+  const theirs = async () => {
+    const from = b.events.length;
+    for (const end = Date.now() + 5000; Date.now() < end; await sleep(50)) {
+      const said = b.events.slice(from).filter((m) => m.method === "plugin.view" && m.params.busy?.detail);
+      if (said.length > 1) return JSON.parse(said.at(-1).params.busy.detail).keys; // （第一条可能是之前量的）
+    }
+    throw new Error("插件没有说话");
+  };
+
+  const tried = process.platform !== "linux" || o.shell !== "tauri"; // （那里不自己先试）
+  await sleep(tried ? QUIET : 500);
+  await sizes(tried ? "空闲时先试过隔离" : "刚打开");
+  await keys(tried ? "空闲时先试过隔离" : "刚打开", "主界面");
+  let inside = false;
   for (const round of ["第一次", "第二次"]) {
     b.events.length = 0;
     await b.call("plugin.show", { id: "lenny.slow" });
@@ -1398,18 +1430,20 @@ async function frame(app, work) {
       const main = await mainPage(app).catch(() => null);
       const page = main && (await pluginPage(app).catch(() => null));
       if (page) out.typing = await comeBack({ app, b, win, main, page, view: up.view, tree: join(work, "tree") });
-      else console.log("· frame：两边的页面没有都开着调试口，键盘在插件里的时候没有看");
-      if (page) {
-        // 用户按 Tab 走进插件
-        await main.evaluate(`(document.querySelector(".plugin-place").focus(), 1)`);
+      else console.log("· frame：两边的页面没有都开着调试口，没有看插件的输入框里打进去的字");
+      // 用户按 Tab 走进插件；没有调试口的，用真的鼠标点进去
+      if (main) await main.evaluate(`(document.querySelector(".plugin-place").focus(), 1)`);
+      else if (process.platform === "linux") await (await clicker(app)).click();
+      if (main || process.platform === "linux") {
         await sleep(600);
         await keys("键盘在插件里", "插件");
+        inside = true;
       }
     }
     await b.call("plugin.enable", { id: "lenny.slow", enabled: false });
     await b.news(["ended"], 10);
     await sleep(1000);
-    if (round === "第一次") {
+    if (round === "第一次" && inside) {
       // 不用切走，键盘马上就回到主界面
       const was = (await mainState(app)).keys;
       const at = await win("key", "F9");

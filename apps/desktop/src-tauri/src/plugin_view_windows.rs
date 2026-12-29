@@ -162,6 +162,17 @@ pub fn place(view: &wry::WebView, place: Place) {
     let _ = view.set_bounds(place.rect());
 }
 
+/// Shows the view, or hides it. In sight again it gets the keyboard, when the user went there while it
+/// wasn't yet (out of a password field, for which it is hidden).
+pub fn show(window: &WebviewWindow, view: &wry::WebView, visible: bool) {
+    // SAFETY: a plain question about a window
+    let was = unsafe { around(&view.controller()).is_some_and(|w| IsWindowVisible(w) != 0) };
+    let _ = view.set_visible(visible);
+    if visible && !was && PLUGIN.get() && active(window) {
+        focus(window, true);
+    }
+}
+
 thread_local! {
     /// Whose the keyboard is: the plugin's, or the interface's. Also while the user is in another
     /// window: that is where it goes when they come back.
@@ -201,6 +212,9 @@ pub fn focus(window: &WebviewWindow, plugin: bool) {
     }
     let Ok(at) = window.hwnd() else { return };
     let at = at.0 as isize;
+    if plugin && plugin_in(at as HWND).is_none() {
+        return; // it isn't in sight yet: when it is (`show`)
+    }
     let _ = window.with_webview(move |main| give_keys(at as HWND, main.controller()));
 }
 

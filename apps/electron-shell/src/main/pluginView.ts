@@ -95,19 +95,22 @@ interface Shown extends Opened, Tried {
 }
 
 /** Whose the keyboard is in the window: the plugin's page's, or the window's own. Chromium gives it back
- *  itself when the user comes from another window, but not when the window was minimized meanwhile, and
- *  nobody has it once the view that had it is gone: what the user typed went nowhere until they
- *  clicked. */
+ *  itself when the user comes from another window, but when the window was minimized meanwhile it gives
+ *  it nobody, or the window's own page (review 43-02); and nobody has it once the view that had it is
+ *  gone. */
 export class Keys {
   private theirs = false;
   /** said while the user was in another window: it holds when they are back, whoever Chromium gives it */
   private owed = false;
+  /** minimized, and not used again yet: the window's own page may get it on the way, and nobody meant
+   *  that */
+  private small = false;
   private readonly seen = new WeakSet<BrowserWindow>();
 
   constructor(
     private readonly window: () => BrowserWindow | null,
-    /** the plugin's page, where it is in sight */
-    private readonly plugin: () => WebContents | null,
+    /** the plugin's page, and whether it is in sight */
+    private readonly plugin: () => { page: WebContents; inSight: boolean } | null,
   ) {}
 
   /** A plugin's page is made in the window. */
@@ -117,7 +120,10 @@ export class Keys {
     if (this.seen.has(win)) return;
     this.seen.add(win);
     win.webContents.on("focus", () => this.got(false));
+    win.on("minimize", () => (this.small = true));
     win.on("focus", () => this.back());
+    // (that comes with it, a moment later; were it not to, this would go on as if minimized)
+    win.on("restore", () => setTimeout(() => this.small && this.back(), 100));
   }
 
   /** At once, or when the user comes back to the window: never brings that to the front. */
@@ -125,24 +131,36 @@ export class Keys {
     this.theirs = plugin;
     const win = this.window();
     if (!win || win.isDestroyed()) return;
-    this.owed = !win.isFocused();
-    if (!this.owed) this.hand(win);
+    this.owed = !win.isFocused() || win.isMinimized();
+    // (to a page that isn't in sight yet when it is: `inSight`)
+    if (!this.owed && (!plugin || this.plugin()?.inSight)) this.hand(win);
+  }
+
+  /** The plugin's page is in sight again: the user may have gone there while it wasn't yet (out of a
+   *  password field, for which it is hidden). */
+  inSight(): void {
+    const win = this.window();
+    if (this.theirs && !this.owed && !this.small && win && !win.isDestroyed() && win.isFocused()) this.hand(win);
   }
 
   private got(plugin: boolean): void {
-    if (!this.owed) this.theirs = plugin;
+    if (this.owed || (!plugin && (this.small || this.window()?.isMinimized()))) return;
+    this.theirs = plugin;
   }
 
   private back(): void {
     const win = this.window();
-    if (!win || win.isDestroyed()) return;
-    const nobody = !win.webContents.isFocused() && !this.plugin()?.isFocused();
-    if (this.owed || nobody) this.hand(win);
-    this.owed = false;
+    // (a window that is restored says so before it is active, and says it again then: a view that gets
+    // the keyboard before that doesn't keep it)
+    if (!win || win.isDestroyed() || !win.isFocused()) return;
+    const nobody = !win.webContents.isFocused() && !this.plugin()?.page.isFocused();
+    if (this.owed || this.small || nobody) this.hand(win);
+    this.owed = this.small = false;
   }
 
   private hand(win: BrowserWindow): void {
-    const to = (this.theirs && this.plugin()) || win.webContents;
+    const p = this.theirs ? this.plugin() : null;
+    const to = p?.inSight ? p.page : win.webContents;
     if (!to.isDestroyed() && !to.isFocused()) to.focus();
   }
 }
@@ -153,7 +171,7 @@ export class PluginViews {
     () => this.window(),
     () => {
       const s = this.shown;
-      return s?.inSight && !s.web.webContents.isDestroyed() ? s.web.webContents : null;
+      return s && !s.web.webContents.isDestroyed() ? { page: s.web.webContents, inSight: s.inSight } : null;
     },
   );
   /** the walls were tried, and held: once is enough, the engine is this program's */
@@ -368,9 +386,11 @@ export class PluginViews {
 
   place(place: ViewPlace, visible: unknown): void {
     if (!this.shown) return;
+    const again = visible === true && !this.shown.inSight;
     this.shown.inSight = visible === true;
     this.shown.web.setBounds(placeOf(place));
     this.shown.web.setVisible(visible === true);
+    if (again) this.keys.inSight();
   }
 
   /** What the view shows, for the window's own page to put in its place while something lies over
