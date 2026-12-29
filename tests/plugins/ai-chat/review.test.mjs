@@ -1439,6 +1439,34 @@ const CASES = {
 
   // ------------------------------------------------------------------ 查过没有问题的
 
+  async "好的：几千个没核对上的数，加粗的、夹着路径的、在表格里的，画「?」时页面也不停住（AI-98）"() {
+    const forms = {
+      加粗: (i) => `**${900 + (i % 90)}** GB，`,
+      夹着路径: (i) => `\`C:\\data\\p${i % 5}\` ${900 + (i % 90)} GB，`,
+      表格: (i) => `${i ? "" : "| 甲 | 乙 |\n|---|---|\n"}| 缓存 | ${900 + (i % 90)} GB |\n`,
+      一句一个: (i) => `能腾出 ${900 + (i % 90)} GB。`,
+    };
+    const p = await open("openai");
+    for (const [name, one] of Object.entries(forms)) {
+      if (p.all(".question").length) p.click("新对话");
+      const text = Array.from({ length: 3000 }, (_, i) => one(i)).join("");
+      fake.answer = ({ turn }) => (turn ? { text } : { calls: [{ name: "list_children", args: { scan_id: "s1" } }] });
+      let [last, gap] = [performance.now(), 0];
+      const beat = setInterval(() => {
+        const now = performance.now();
+        gap = Math.max(gap, now - last);
+        last = now;
+      }, 20);
+      p.ask("看看");
+      await until(() => p.all(".md .unsure.number").length === 3000, `${name}：都画上了`, 60_000);
+      await sleep(50);
+      clearInterval(beat);
+      assert.ok(gap < 3000, `${name}：页面停住了 ${Math.round(gap)} 毫秒`);
+      await p.settled();
+    }
+  },
+
+
   async "好的：答完、核对完重画时，正按着的「新对话」「重新回答」「设置」还是原来那个，点了有反应"() {
     fake.answer = ({ turn }) => (turn ? { pause: 20, text: `\`C:\\data\\p1\` 可以删，能腾出 911 GB。${"一二三四五。".repeat(10)}` } : { calls: [{ name: "list_children", args: { scan_id: "s1" } }] });
     const p = await open("openai");
