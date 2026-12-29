@@ -45,6 +45,20 @@ function claudeRefuses(body, headers) {
 }
 const claudeSignature = (body) => hash([body.system.map(({ cache_control, ...x }) => x), body.tools ?? null, body.messages.map((m) => ({ ...m, content: m.content.filter((c) => !c.type.includes("thinking")).map(({ cache_control, ...c }) => c) }))]);
 
+/** 在一个空着的端口上听。不让系统分（端口 0）：Node 的 fetch 不肯连 6000、6665 到 6669、10080 这些，只报「fetch failed」；
+ *  Windows 的动态端口可以设成从 1024 分起，又是挨着分的，轮到那一段时几份测试就一起连不上。 */
+export async function listen(server) {
+  for (let i = 0; ; i++)
+    try {
+      return await new Promise((ok, no) => {
+        server.once("error", no);
+        server.listen(20_000 + Math.floor(Math.random() * 25_000), "127.0.0.1", () => (server.off("error", no), ok()));
+      });
+    } catch (e) {
+      if (i >= 50 || !["EADDRINUSE", "EACCES"].includes(e.code)) throw e; // （有人占着，或者系统留着不让用：换一个）
+    }
+}
+
 export async function startFake(answer, { models = [{ name: "fake:tools", size: 5e9, capabilities: ["completion", "tools", "thinking"] }, { name: "fake:plain", size: 2e9, capabilities: ["completion"] }], context = 32768, claudes = null } = {}) {
   const fake = { models, refused: [], requests: [], dropped: 0, loaded: [], port: 0, answer, pulls: 0 };
   const server = http.createServer(async (q, r) => {
@@ -211,7 +225,7 @@ export async function startFake(answer, { models = [{ name: "fake:tools", size: 
     finished = true;
     r.end();
   });
-  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+  await listen(server);
   fake.port = server.address().port;
   fake.close = () => (server.closeAllConnections(), new Promise((ok) => server.close(ok)));
   fake.chats = () => fake.requests.filter((x) => x.path.endsWith("/chat/completions") || x.path === "/v1/messages" || (x.path === "/api/chat" && x.body.messages.length));

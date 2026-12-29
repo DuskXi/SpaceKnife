@@ -17,6 +17,7 @@ pub mod mcp;
 pub mod monitors;
 pub mod ops_service;
 pub mod plugins;
+pub mod ports;
 pub mod rpc;
 pub mod scans;
 pub mod session;

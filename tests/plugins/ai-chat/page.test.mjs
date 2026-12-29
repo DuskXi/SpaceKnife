@@ -10,7 +10,7 @@ import { execFile } from "node:child_process";
 import { describe, test } from "node:test";
 
 import { startFake } from "./fake.mjs";
-import { openPage, sleep, until } from "./page.mjs";
+import { clock, openPage, scene, sleep, until } from "./page.mjs";
 
 const scan = { scan_id: "s1", folder: "C:\\data", selected: "", filter: "", filter_syntax: "skf" };
 const tools = () => ({
@@ -280,9 +280,8 @@ const CASES = {
       return box;
     };
     p.ask("第一句");
-    await until(() => p.text(".log").includes("答：第一句。"), "第一句写完");
+    await p.idle();
     late = 400;
-    await sleep(30);
     // 写完了，还在存
     p.ask("第二句");
     await until(() => p.text(".log").includes("答：第二句。"), "第二句写完");
@@ -1017,12 +1016,14 @@ const CASES = {
     await until(() => p.text(".models").includes(CLOUD.name), "模型");
     p.click([...p.all(".models button")].find((b) => b.textContent.includes(CLOUD.name)));
     await until(() => /转给 ollama\.com/.test(p.text(".access")), "地址下面的说明");
+    clock.stop();
     p.click("回到对话");
     await until(() => /前面的内容.*Ollama 的云端（ollama\.com）/.test(p.text(".notices")), "提醒");
     // 提醒刚出来就按了回车：没来得及看，不算，先不发
     const n = fake.chats().length;
     p.ask("接着问");
     await until(() => p.button("发过去"), "让用户定");
+    clock.go();
     assert.equal(fake.chats().length, n);
     p.click("发过去");
     await p.idle();
@@ -1055,11 +1056,13 @@ const CASES = {
     const used = { tokens: 30_000, limit: 32_768, exact: true };
     const messages = [{ id: "q", role: "user", at: 1, text: "秘密" }, { id: "a", role: "assistant", at: 2, by: { service: "openai", model: "fake:tools" }, to: "openai 127.0.0.1:1", parts: [{ type: "text", text: "答" }], stop: "end" }];
     const store = { settings: settings("openai"), open: "c1", chats: [{ id: "c1", title: "问", named: false, created: 1, updated: 2, pieces: 1, bytes: 100 }], "chat/c1/0": { summary: null, used, to: "openai 127.0.0.1:1", messages } }; // 同一家，换了地址
+    clock.stop();
     const p = await open("openai", { store });
     p.click("压缩");
     await until(() => /前面的内容也会发给/.test(p.text(".notices")), "说了");
     p.click("重新回答");
     await until(() => p.button("发过去"), "让用户定");
+    clock.go();
     assert.deepEqual(fake.chats(), []);
     await sleep(800); // 看得见了
     p.click("发过去");
@@ -1083,6 +1086,7 @@ const CASES = {
   async "没记着去处的旧对话：按最后一个回答的算，照样拦"() {
     const messages = [{ id: "q", role: "user", at: 1, text: "秘密" }, { id: "a", role: "assistant", at: 2, by: { service: "ollama", model: "fake:tools" }, to: "ollama 127.0.0.1:11434", parts: [{ type: "text", text: "答" }], stop: "end" }];
     const store = { settings: settings("openai"), open: "c1", chats: [{ id: "c1", title: "问", named: false, created: 1, updated: 2, pieces: 1, bytes: 100 }], "chat/c1/0": { summary: null, messages } };
+    clock.stop();
     const p = await open("openai", { store });
     p.ask("在吗");
     await until(() => p.button("发过去"), "让用户定");
@@ -1188,6 +1192,7 @@ if (only) {
     process.exit(0);
   } catch (e) {
     console.error(e instanceof assert.AssertionError ? e.message : e.stack);
+    console.error(scene(fake));
     process.exit(1);
   }
 }

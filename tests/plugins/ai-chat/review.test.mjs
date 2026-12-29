@@ -12,7 +12,7 @@ import { pathToFileURL } from "node:url";
 
 import { HOME, tools as disk } from "./disk.mjs";
 import { startFake } from "./fake.mjs";
-import { openPage, sleep, until } from "./page.mjs";
+import { openPage, scene, sleep, until } from "./page.mjs";
 
 const core = (f) => import(pathToFileURL(join(import.meta.dirname, "../../../plugins/spaceknife.ai-chat/web/core", f)).href);
 const scan = { scan_id: "s1", folder: "C:\\data", selected: "", filter: "", filter_syntax: "skf" };
@@ -417,7 +417,7 @@ const CASES = {
     p.ask("放进去");
     await until(() => p.button("取出来"), "卡片");
     p.click("取出来");
-    await sleep(200);
+    await until(() => /C:\\data\\big/.test(p.text(".card").replaceAll("C:\\data\\big\\sub", "")), "卡片改了", 5000).catch(() => undefined);
     assert.match(p.text(".card").replaceAll("C:\\data\\big\\sub", ""), /C:\\data\\big/, `大文件夹还在篮里，会连它一起删，卡片只写：${p.text(".card")}`);
   },
   async "AI-27 程序还没有切换视图的工具时，设置里不摆这个选项"() {
@@ -1518,9 +1518,9 @@ const CASES = {
     globalThis.sk.store.set = (k, v) => (letGo ? new Promise((r) => held.push(r)) : Promise.resolve()).then(() => real(k, v));
     for (const how of ["停下", "Esc"]) {
       fake.answer = () => ({ pause: 30, text: `${"一二三四五。".repeat(20)}写到头了，${how}。` });
+      const asked = fake.requests.length;
       p.ask(`说一段，${how}`);
-      await until(() => p.text(".log").includes("一二三") && p.busy() && fake.requests.length, "在写");
-      await sleep(300);
+      await until(() => fake.requests.slice(asked).some((x) => x.body), "问出去了"); // （问题已经存好，答案还没写完）
       letGo = () => held.splice(0).forEach((r) => r());
       await until(() => p.text(".log").includes(`写到头了，${how}。`), "写到头");
       await sleep(200);
@@ -1753,6 +1753,7 @@ if (only) {
     process.exit(0);
   } catch (e) {
     console.error(e instanceof assert.AssertionError ? e.message : e.stack);
+    console.error(scene(fake));
     process.exit(1);
   }
 }

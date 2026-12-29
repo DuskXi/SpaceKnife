@@ -2,9 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({ app: {}, session: {}, WebContentsView: class {} }));
 
+import { createSocket, Socket } from "node:dgram";
 import { EventEmitter } from "node:events";
+import { connect, createServer } from "node:net";
 
-import { httpOf, Keys, keptIn, mayRequest, placeOf, resolverRules } from "./pluginView";
+import { Bait, httpOf, Keys, keptIn, mayRequest, placeOf, resolverRules } from "./pluginView";
+import { picked, REFUSED } from "../shared/ports";
 import { Rate } from "../shared/rate";
 
 /** A window with its own page and a plugin's, as Chromium has them: one of the two has the keyboard, or
@@ -161,6 +164,58 @@ describe("the keyboard in a window with a plugin", () => {
     b.leave();
     b.back();
     expect(b.who()).toBe("plugin");
+  });
+});
+
+/** Those of `ports` that nobody listens at. */
+async function free(ports: number[]): Promise<number[]> {
+  const is = (port: number) => new Promise<boolean>((ok) => { const s = createServer().once("error", () => ok(false)).listen(port, "127.0.0.1", () => s.close(() => ok(true))); });
+  const out: number[] = [];
+  for (const port of ports) if (await is(port)) out.push(port);
+  return out;
+}
+
+describe("what the walls are tried with", () => {
+  it("isn't at a port that Chromium refuses by itself", async () => {
+    const closed: number[] = [];
+    const asked: number[] = [];
+    const open = async (port: number) => (asked.push(port), port || 40000);
+    const got = await picked([6000, 6666], open, (p) => p, (p) => void closed.push(p));
+    expect([got, asked, closed]).toEqual([40000, [6000, 6666, 0], [6000, 6666]]);
+    // there is an end to it, and all are given back then
+    closed.length = 0;
+    await expect(picked([], async () => 6667, (p) => p, (p) => void closed.push(p))).rejects.toThrow("refuse");
+    expect(closed.length).toBe(32);
+    // with real ones: the first that isn't refused, for both
+    const spare = await Bait.open([]);
+    const good = Number(spare.ports.split("-")[0]);
+    spare.close();
+    const bait = await Bait.open([...(await free(REFUSED)).slice(0, 2), good]);
+    const ports = bait.ports.split("-").map(Number);
+    expect(ports).toEqual([good, good]);
+    // the program itself has reached it, which doesn't count: a plugin is opened then
+    expect(bait.touched).toBe(false);
+    bait.close();
+  });
+
+  it("sees either of the two that a page reaches, and not the program that tried them", async () => {
+    for (const which of ["tcp", "udp"]) {
+      const bait = await Bait.open([]);
+      const [tcp, udp] = bait.ports.split("-").map(Number) as [number, number];
+      expect(bait.touched).toBe(false);
+      const s = createSocket("udp4");
+      if (which === "tcp") connect(tcp, "127.0.0.1").on("error", () => undefined);
+      else s.send("1", udp, "127.0.0.1");
+      await vi.waitFor(() => expect(bait.touched, which).toBe(true));
+      s.close();
+      bait.close();
+    }
+  });
+
+  it("is something that arrives when there are no walls, or they were not tried", async () => {
+    const deaf = vi.spyOn(Socket.prototype, "send").mockImplementation(() => undefined as never);
+    await expect(Bait.open([])).rejects.toThrow("can't be tried");
+    deaf.mockRestore();
   });
 });
 
