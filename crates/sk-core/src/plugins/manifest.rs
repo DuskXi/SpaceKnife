@@ -749,7 +749,7 @@ pub fn visible(text: &str) -> String {
 /// nothing in it ends the quotation, or it could go on as if the program said it.
 pub fn quoted(name: &str) -> String {
     const MOST: usize = 80;
-    let mut few = name.chars().filter(|c| !"「」“”\"".contains(*c));
+    let mut few = name.chars().filter(|c| !"「」｢｣“”\"".contains(*c));
     let short: String = few.by_ref().take(MOST).collect();
     let more = if few.next().is_some() { "…" } else { "" };
     visible(&short) + more
