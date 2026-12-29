@@ -78,12 +78,10 @@ pub fn apply(server: &Arc<Server>, on: bool) {
 
 /// Another process changed what is installed.
 pub async fn poll(server: &Arc<Server>) {
-    if !server.plugins.stale() {
-        return;
-    }
     let before = sk_core::classes::version();
     let s = server.clone();
-    let changed = crate::compute::blocking(move || s.plugins.load(s.plugins.on())).await;
+    let look = move || s.plugins.stale() && s.plugins.load(s.plugins.on());
+    let changed = crate::compute::blocking(look).await;
     if changed.unwrap_or(false) {
         announce(server, before).await;
     }
@@ -734,6 +732,12 @@ fn by_the_user(call: &Call) -> RpcResult<()> {
     Ok(())
 }
 
+/// [`crate::plugins::PluginHost::hold`], where it may wait for what is still written.
+async fn hold(call: &Call, plugin: &str) -> RpcResult<crate::plugins::Held> {
+    let (server, plugin) = (call.server.clone(), plugin.to_owned());
+    crate::compute::blocking(move || server.plugin_host.hold(&server, &plugin)).await
+}
+
 /// Runs `work` on the plugins, tells every session, and answers with the list.
 async fn change(
     call: Call,
@@ -792,7 +796,7 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
         by_the_user(&call)?;
         let id = call.server.plugins.previewed(&p.preview_id);
         let id = id.unwrap_or_default();
-        let _held = call.server.plugin_host.hold(&call.server, &id);
+        let _held = hold(&call, &id).await?;
         let done = change(call, move |plugins| {
             let consent = Consent {
                 permissions: p.permissions,
@@ -1051,14 +1055,14 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
     r.add::<PluginRollback, _, _>(|call, p| async move {
         by_the_user(&call)?;
         // what the newer version still writes would go to the older one's data
-        let _held = call.server.plugin_host.hold(&call.server, &p.id);
+        let _held = hold(&call, &p.id).await?;
         change(call, move |plugins| plugins.rollback(&p.id)).await
     });
 
     r.add::<PluginUninstall, _, _>(|call, p| async move {
         by_the_user(&call)?;
         // (what it wrote after that would be there for good, or for the next one with its id)
-        let _held = call.server.plugin_host.hold(&call.server, &p.id);
+        let _held = hold(&call, &p.id).await?;
         change(call, move |plugins| plugins.uninstall(&p.id, p.keep_data)).await
     });
 }
