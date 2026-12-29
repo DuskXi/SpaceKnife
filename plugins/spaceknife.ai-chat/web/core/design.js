@@ -33,7 +33,7 @@ import { monthsOf } from "./survey.js";
 import { madeFrom, parse, steps, work, written as writtenOut } from "./calc.js";
 import { closed, compared, isUnseen, missingSays, unevenly, unevenSays, unreadIn, unseenError } from "./seen.js";
 import { size, t } from "./i18n.js";
-import { near, numbersOf } from "./numbers.js";
+import { near, numbersOf, plainly } from "./numbers.js";
 import { flat, nameOf as lastOf, onWindows, samePath, within } from "./paths.js";
 import { drivesOf, LEVELS, levelsOf, whereChanged } from "./forms.js";
 import { untrue, withoutTrueCounts, withoutTrueHalves } from "./claims.js";
@@ -499,7 +499,7 @@ function inDigits(text) {
  *  this chart, though it may be true of something else: people would read it as measured. One that is only
  *  estimated stays too, but says so. Returns the text with that, and whether there is one: `{ text, est }`. */
 function check(text, panels, problems, known = null, words = true) {
-  const plain = text.normalize("NFKC");
+  const plain = plainly(text);
   const no = (what) => problems.push(`${JSON.stringify(what)} in ${JSON.stringify(text)} is no number of this chart: leave numbers out of titles, names and notes, the chart shows them`);
   const shown = [...panels.map(numbersIn), sumsFor(panels, known)];
   const guesses = [];

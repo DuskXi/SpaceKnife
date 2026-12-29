@@ -239,6 +239,33 @@ const CASES = {
     const took = Date.now() - from;
     assert.ok(took > 1500 && took < 7000, `用了 ${took} 毫秒`);
   },
+  async "按下的时候按钮不会被换掉：从写完到核对完，没变的按钮都留在原地，按下、松开之间正好答完也点得着"() {
+    fake.answer = ({ turn }) => (turn ? { pause: 40, text: "`C:\\data\\Nope` 可以删，能腾出 900 GB。".repeat(3) } : { calls: [{ name: "list_children", args: { scan_id: "s1" } }] });
+    const p = await open("openai", { tools: { ...tools(), cleanup_candidates: { run: async () => (await sleep(150), { count: 0, candidates: [] }) } } });
+    // 拿下来一会儿再放回去也不行：浏览器照样不算点击
+    const out = new Set();
+    const label = (b) => b.getAttribute("aria-label") || b.textContent.trim();
+    new window.MutationObserver((all) => {
+      for (const m of all) for (const x of m.removedNodes) if (x.nodeType === 1) for (const b of [x, ...x.querySelectorAll("button, summary")]) if (b.matches("button, summary")) out.add(label(b));
+    }).observe(window.document.body, { childList: true, subtree: true });
+    p.ask("第一句");
+    await until(() => p.text(".log").includes("900 GB"), "在写");
+    const plus = p.button("新对话");
+    out.clear();
+    await p.settled();
+    await until(() => p.all(".unsure").length, "核对的记号");
+    await sleep(60);
+    assert.deepEqual([...out], ["停下"], "这些被拿下来过");
+    assert.ok(plus.isConnected && p.button("新对话") === plus);
+    // 换对话、换页面照样变
+    p.click(plus);
+    assert.equal(p.text("header h1"), "新对话");
+    assert.ok(p.all('header [aria-label="新对话"]')[0].disabled);
+    p.click("全部对话");
+    assert.equal(p.text("header h1"), "全部对话");
+    p.click("回到对话");
+    assert.equal(p.text("header h1"), "新对话");
+  },
   async "写完了还在存的时候按回车：下一句马上发出去，不会没有反应；停下以后也一样，一句都不丢、不多发"() {
     fake.answer = ({ body }) => ({ text: `答：${body.messages.at(-1).content.split("<view")[0].trim()}。`, endless: /没完/.test(body.messages.at(-1).content.split("<view")[0]) });
     const p = await open("openai");

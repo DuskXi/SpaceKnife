@@ -25,6 +25,8 @@
 //            只在 Linux 的容器里（xdotool），只有 Electron 有调试口
 //   loading  加载的时候、收起来接着忙的时候，页面不觉得自己被藏起来，不变慢；歇着又收起来的才藏。
 //            有调试口的另看加载画面从点下去就有、好了就让开
+//   frame    有视图开过又关掉以后（空闲时先试隔离的、插件的），窗口变大、最大化、最小化再回来，主界面都跟着；
+//            切到别的窗口再切回来，键盘还在原来的地方
 //   cover    视图藏起来的时候，原处垫着它的静止画面；左右栏、底部、整页来回挪，页面还是那一个。要有主界面的调试口
 // 主界面的应答时间：Tauri 的程序要带 `probe` 特性编译（src/probe.rs，只在测试里用），Electron 经它的
 // 远程调试口。Windows 本机要在隐藏桌面里跑（packaging/hidden-desktop.ps1），不弹到别人眼前。
@@ -38,7 +40,7 @@ import { extname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import { startCanary } from "./canary.mjs";
-import { dialogs, processes, tree } from "./procs.mjs";
+import { dialogs, mainWindow, processes, tree } from "./procs.mjs";
 
 const here = import.meta.dirname;
 const ROOT = resolve(here, "../../..");
@@ -49,7 +51,7 @@ const { values: o } = parseArgs({
     app: { type: "string" },
     cli: { type: "string" },
     ui: { type: "string" },
-    only: { type: "string", default: "sdk,walls,warmwalls,warm,sandbox,trying,probes,gesture,files,reopen,focus,typed,floats,loading,cover,hover,quote,hang,mem,blob,flood,small,empty,layout" },
+    only: { type: "string", default: "sdk,walls,warmwalls,warm,sandbox,trying,probes,gesture,files,reopen,focus,typed,floats,loading,cover,hover,quote,hang,mem,blob,flood,small,empty,layout,frame" },
     out: { type: "string" },
     /** Tauri 的主界面的调试口：只有本机改过的测试程序才有 */
     "debug-port": { type: "string" },
@@ -268,7 +270,7 @@ async function until(app, into, what, seconds) {
 async function pinger(app) {
   if (o.shell !== "electron") {
     const file = join(app.work, "pings.txt");
-    const read = () => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map(Number) : []);
+    const read = () => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map(parseFloat) : []);
     if (!read().length) throw new Error("程序没有 `probe` 特性：量不到主界面的应答时间");
     const from = read().length;
     return { stop: async () => (await sleep(1500), read().slice(from)) };
@@ -1199,6 +1201,230 @@ async function warm(app, work) {
   return { took };
 }
 
+/** 主界面这时多大（像素）、有没有键盘、收到过几下按键。没有调试口的由程序的 `probe` 特性说。 */
+async function mainState(app) {
+  const said = async () => {
+    if (app.debug) {
+      app.main ??= await mainPage(app);
+      return app.main.evaluate(`((k) => [Math.round(innerWidth * devicePixelRatio), Math.round(innerHeight * devicePixelRatio), +document.hasFocus(), k.n].join(" "))(window.__skKeys ??= (() => { const k = { n: 0 }; addEventListener("keydown", () => k.n++, true); return k; })())`);
+    }
+    // （最后一行可能还没有写完）
+    return readFileSync(join(app.work, "pings.txt"), "utf8").split("\n").at(-2)?.split(" ").slice(1).join(" ") ?? "";
+  };
+  const [width, height, focus, keys] = (await said()).split(" ").map(Number);
+  return { width, height, focus: !!focus, keys };
+}
+
+/** 在插件的输入框里打着字，切出去再回来，接着打：字都在原来的地方，主界面一个快捷键也没有触发（审查 41-01）。
+ *  主界面的图上选着一个文件夹：键要是到了那里，V 换图，Delete 把它放进删除篮。 */
+async function comeBack({ app, b, win, main, page, view, tree }) {
+  const out = {};
+  for (const [name, size] of [["视频/一.mp4", 9e6], ["照片/a.jpg", 5e6], ["缓存/2.tmp", 3e6]]) {
+    mkdirSync(join(tree, name, ".."), { recursive: true });
+    writeFileSync(join(tree, name), Buffer.alloc(size));
+  }
+  await win("size", 1400, 850); // 开始页和图要放得下
+  await main.evaluate(`(async () => { const i = document.querySelector(".path-input"); i.value = ${JSON.stringify(tree)}; i.dispatchEvent(new Event("input", { bubbles: true })); await new Promise((r) => setTimeout(r, 600)); document.querySelector(".primary.big").click(); })()`);
+  await sleep(2500);
+  await page.evaluate(`(() => { const t = document.createElement("textarea"); t.id = "chat"; t.style.cssText = "position:fixed;left:0;right:0;bottom:0;height:60px"; document.body.append(t); return 1; })()`);
+  await main.evaluate(`(window.__m ??= (() => { const l = []; addEventListener("keydown", (e) => l.push(e.key), true); return l; })(), 1)`);
+  const spot = await main.evaluate(`(() => { const r = document.querySelector(".treemap").getBoundingClientRect(); return [r.left + r.width * 0.62, r.top + r.height / 2].map(Math.round); })()`);
+  const state = async () => ({
+    typed: await page.evaluate(`document.querySelector("#chat")?.value ?? ""`),
+    heard: await main.evaluate("window.__m.splice(0).join(' ')"),
+    basket: (await b.call("basket.list")).items.length,
+    visual: await main.evaluate(`[...document.querySelectorAll(".toolbar [aria-checked=true], .toolbar [aria-pressed=true], .toolbar .active")].map((x) => x.getAttribute("aria-label") || x.title || x.innerText).join(" ")`),
+  });
+  /** 键盘交给插件的输入框，光标在两个字中间。 */
+  const into = async () => {
+    await b.call("plugin.command", { view, command: "ready" });
+    for (const type of ["mousePressed", "mouseReleased"]) await main.call("Input.dispatchMouseEvent", { type, x: spot[0], y: spot[1], button: "left", clickCount: 1 }); // 选着一块
+    await sleep(400);
+    await main.evaluate(`(window.sk.plugins.focus(false), document.activeElement?.blur(), 1)`);
+    await sleep(300);
+    await main.evaluate(`(document.querySelector(".plugin-place").focus(), 1)`);
+    await sleep(500);
+    await page.evaluate(`(() => { const t = document.querySelector("#chat"); t.value = "ad"; t.focus(); t.setSelectionRange(1, 1); return 1; })()`);
+    await win("key", "b");
+    await sleep(400);
+    return state();
+  };
+  const outOf = async (how) => (await win(how), await sleep(700));
+  const check = async (what, bad) => {
+    out[what] = bad ?? "好";
+    if (bad) wrong(`frame：${what}：${bad}`);
+    else fine(`frame：${what}`);
+  };
+  const told = (s) => `插件的输入框里是「${s.typed}」，主界面收到「${s.heard}」，删除篮里 ${s.basket} 项，图 ${s.visual}`;
+
+  for (const [how, leave, back] of [["切走再切回来", "away", "back"], ["最小化再回来", "min", "restore"]]) {
+    const was = await into();
+    if (was.typed !== "abd") await check(`${how}以前，键盘在插件的输入框里`, told(was));
+    await outOf(leave);
+    await win(back);
+    // 一回来就打。Electron 最小化回来的头几毫秒两边都没有键盘，按的键没有人收（也不会到主界面），人打不了那么快
+    if (o.shell === "electron" && back === "restore") await sleep(150);
+    await win("key", "c", "v", "v", "Delete");
+    await sleep(900);
+    const now = await state();
+    // （c v v 在 b 和 d 中间，Delete 删掉 d）
+    await check(`在插件里打着字，${how}马上接着打，字都在原来的地方，主界面什么都没有收到`, now.typed === "abcvv" && !now.heard && now.basket === was.basket && now.visual === was.visual ? undefined : `${told(now)}（以前：${told(was)}）`);
+  }
+
+  // 出去的时候，程序弹出了询问框（PluginQuestion 就是这样收回键盘的）
+  let was = await into();
+  await outOf("away");
+  await main.evaluate(`(window.sk.plugins.focus(false), 1)`);
+  await sleep(200);
+  await win("back");
+  await sleep(500);
+  await win("key", "F9");
+  await sleep(500);
+  let now = await state();
+  await check("出去的时候程序要收回键盘，回来以后键盘在主界面", now.heard === "F9" && now.typed === was.typed ? undefined : told(now));
+
+  // 用鼠标点着图回来
+  if (process.platform !== "win32" || o.shell === "tauri") {
+    was = await into();
+    await outOf("away");
+    if (process.platform === "win32") await win("clicked"), await win("back");
+    else await win("clicked", ...spot);
+    await sleep(700);
+    await win("key", "F9");
+    await sleep(500);
+    now = await state();
+    await check("用鼠标点着图回来，键盘在主界面", now.heard === "F9" && now.typed === was.typed ? undefined : told(now));
+  }
+
+  // 出去的时候，插件的面板收起来了，它还在忙（页面还在窗口角上露着一点）
+  was = await into();
+  await outOf("away");
+  await main.evaluate(`(document.querySelector('.plugin-panel [aria-label^="显示详情栏"]').click(), 1)`);
+  await sleep(500);
+  await win("back");
+  await win("key", "v", "Delete"); // 这几下是接着打给插件的
+  await sleep(300);
+  now = await state();
+  await check("出去的时候插件收起来了，一回来打的字不当快捷键", now.typed === was.typed && now.basket === was.basket && now.visual === was.visual ? undefined : `${told(now)}（以前：${told(was)}）`);
+  await sleep(900);
+  await win("key", "F9");
+  await sleep(500);
+  now = await state();
+  await check("停一下以后，键盘在主界面", now.heard.endsWith("F9") ? undefined : told(now));
+  // 对照：同样的键，键盘真在主界面时就是快捷键
+  was = now;
+  await win("key", "Delete");
+  await sleep(700);
+  await win("key", "v");
+  await sleep(700);
+  now = await state();
+  await check("对照：键盘在主界面时，V 换图，Delete 放进删除篮", now.basket > was.basket && now.visual !== was.visual ? undefined : `${told(now)}（以前：${told(was)}）`);
+  await b.call("basket.clear");
+  await b.call("plugin.show", { id: "lenny.slow" });
+  await sleep(800);
+  await main.evaluate(`(document.activeElement?.blur(), 1)`);
+  await page.evaluate(`(document.querySelector("#chat").remove(), 1)`);
+  return out;
+}
+
+/** 有视图开完就关以后，窗口还管得住主界面。wry 0.57 关掉任何一个视图，都把主窗口上给主界面用的钩子一起拆掉。 */
+async function frame(app, work) {
+  if (!(await mainWindow(app.child.pid, "look"))) return console.log("· frame：这里没有办法改窗口，没做");
+  const b = app.backend;
+  const win = (...a) => mainWindow(app.child.pid, ...a);
+  const out = {};
+  const dir = join(work, "slow");
+  cpSync(join(here, "slow"), dir, { recursive: true });
+  const seen = await b.call("plugin.inspect", { path: dir });
+  await b.call("settings.update", { values: { "plugins.enabled": true } });
+  await b.call("plugin.install", { preview_id: seen.preview_id, permissions: {} });
+
+  /** 每一步：改窗口，等主界面跟上。窗口里面和主界面的差（边框）一直是同一个数。 */
+  const sizes = async (when) => {
+    const bad = [];
+    for (const [what, ...step] of [["1300×800", "size", 1300, 800], ["1000×700", "size", 1000, 700], ["1400×850", "size", 1400, 850], ["最大化", "max"], ["还原", "restore"], ["最小化再回来", "min", "restore"], ["又改成 1200×750", "size", 1200, 750]]) {
+      if (step[0] === "min") await win("min"), await sleep(800), step.shift();
+      await win(...step);
+      let [w, m] = [];
+      for (const end = Date.now() + 3000; Date.now() < end; ) {
+        await sleep(300);
+        [w, m] = [await win("look"), await mainState(app)];
+        if (Math.abs(w.width - m.width) <= 2 && Math.abs(w.height - m.height) <= 2) break;
+      }
+      if (Math.abs(w.width - m.width) > 2 || Math.abs(w.height - m.height) > 2) bad.push(`${what}：窗口里面 ${w.width}×${w.height}，主界面 ${m.width}×${m.height}`);
+    }
+    out[when] = bad;
+    if (bad.length) wrong(`frame：${when}，主界面没有跟着窗口（${bad.join("；")}）`);
+    else fine(`frame：${when}，改大小、最大化、还原、最小化再回来，主界面都跟着`);
+  };
+  /** 切到别的窗口再切回来，和最小化再回来，各按一下键，看谁收到。 */
+  const keys = async (when, want) => {
+    const page = want === "插件" ? await pluginPage(app).catch(() => null) : null;
+    if (page) await page.evaluate(`(window.__k ??= (() => { const k = { n: 0 }; addEventListener("keydown", () => k.n++, true); return k; })(), 1)`);
+    const heard = async () => [(await mainState(app)).keys, page ? await page.evaluate("window.__k.n") : 0];
+    const press = async () => {
+      const was = await heard();
+      const at = await win("key", "F9");
+      await sleep(600);
+      const now = await heard();
+      return { who: now[0] > was[0] ? "主界面" : now[1] > was[1] ? "插件" : "没有人", focus: at.focus };
+    };
+    const before = await press();
+    out[`键盘 ${when}`] = { before };
+    for (const [how, go, back] of [["切走再切回来", "away", "back"], ["最小化再回来", "min", "restore"]]) {
+      await win(go);
+      await sleep(700);
+      await win(back);
+      await sleep(900);
+      const after = await press();
+      out[`键盘 ${when}`][how] = after;
+      if (after.who === want) fine(`frame：${when}，${how}，键盘在${want}那里`);
+      else wrong(`frame：${when}，${how}，按键到了${after.who}（该是${want}；以前是${before.who}；${JSON.stringify(after)}）`);
+    }
+  };
+
+  await sleep(process.platform === "linux" && o.shell === "tauri" ? 500 : QUIET);
+  await sizes("空闲时先试过隔离");
+  await keys("空闲时先试过隔离", "主界面");
+  for (const round of ["第一次", "第二次"]) {
+    b.events.length = 0;
+    await b.call("plugin.show", { id: "lenny.slow" });
+    const up = await b.news(["ready", "ended"], 30);
+    if (up?.news !== "ready") return wrong(`frame：没有打开（${JSON.stringify(up)}）`);
+    await b.call("plugin.command", { view: up.view, command: "ready" });
+    await sleep(1500);
+    if (round === "第一次") {
+      await sizes("插件开着");
+      const main = await mainPage(app).catch(() => null);
+      const page = main && (await pluginPage(app).catch(() => null));
+      if (page) out.typing = await comeBack({ app, b, win, main, page, view: up.view, tree: join(work, "tree") });
+      else console.log("· frame：两边的页面没有都开着调试口，键盘在插件里的时候没有看");
+      if (page) {
+        // 用户按 Tab 走进插件
+        await main.evaluate(`(document.querySelector(".plugin-place").focus(), 1)`);
+        await sleep(600);
+        await keys("键盘在插件里", "插件");
+      }
+    }
+    await b.call("plugin.enable", { id: "lenny.slow", enabled: false });
+    await b.news(["ended"], 10);
+    await sleep(1000);
+    if (round === "第一次") {
+      // 不用切走，键盘马上就回到主界面
+      const was = (await mainState(app)).keys;
+      const at = await win("key", "F9");
+      await sleep(600);
+      if ((await mainState(app)).keys > was) fine("frame：键盘在插件里的时候它关掉了，键盘回到主界面");
+      else wrong(`frame：键盘在插件里的时候它关掉了，按键没有人收（${JSON.stringify(at)}）`);
+      await keys("键盘在插件里的时候它关掉了", "主界面");
+    }
+    await sizes(`插件${round}开过又关掉`);
+    await keys(`插件${round}开过又关掉`, "主界面");
+    await b.call("plugin.enable", { id: "lenny.slow", enabled: true });
+  }
+  return out;
+}
+
 /** 防线拆掉以后，插件一句话都不该说得出来。 */
 async function walls(app, dir, wait = 0) {
   const b = app.backend;
@@ -1410,6 +1636,10 @@ for (const test of o.only.split(",")) {
     }
     if (test === "warm") {
       results.warm = await warm(app, work);
+      continue;
+    }
+    if (test === "frame") {
+      results.frame = await frame(app, work);
       continue;
     }
     if (test === "sandbox") {
