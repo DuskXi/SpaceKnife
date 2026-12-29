@@ -234,6 +234,13 @@ impl View {
         self.work.lock().now.is_some()
     }
 
+    /// The plugins are on, this one is, and it is the version that was opened.
+    fn may_run(&self, server: &Server) -> bool {
+        let p = server.plugins.get(&self.plugin);
+        let same = p.is_some_and(|p| p.works() && p.record.fingerprint == self.fingerprint);
+        same && server.plugins.on()
+    }
+
     fn has_ended(&self) -> bool {
         self.ended.load(Ordering::Acquire)
     }
@@ -785,6 +792,11 @@ impl PluginHost {
             verdicts: Mutex::default(),
         });
         self.views.lock().insert(view.id.clone(), view.clone());
+        // who switched it off since it was looked at above has found no view to close
+        if !view.may_run(server) {
+            self.end(server, &view.id, End::Closed);
+            return refuse(tr!("先在设置的「插件」页启用它"));
+        }
         self.watch(server, &view);
         Ok(Opened { view, inbox })
     }
@@ -924,12 +936,7 @@ impl PluginHost {
     pub fn recheck(&self, server: &Arc<Server>) {
         self.said.recheck(server);
         for v in self.all() {
-            let fine = server.plugins.on()
-                && server
-                    .plugins
-                    .get(&v.plugin)
-                    .is_some_and(|p| p.works() && p.record.fingerprint == v.fingerprint);
-            if !fine {
+            if !v.may_run(server) {
                 self.end(server, &v.id, End::Closed);
                 continue;
             }

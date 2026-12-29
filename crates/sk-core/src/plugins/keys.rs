@@ -115,7 +115,7 @@ impl Plugins {
         if let Some(old) = old.filter(|old| *old != name) {
             self.vault.forget(&old).ok();
         }
-        self.load(self.on());
+        self.reload();
         Ok(())
     }
 
@@ -236,7 +236,7 @@ impl Plugins {
             self.vault.drop_sealed().map_err(|e| fail(Fail::Io(e)))?;
         }
         self.vault.choose(to).map_err(|e| fail(Fail::Io(e)))?;
-        self.load(self.on());
+        self.reload();
         match left {
             None => Ok(()),
             Some((from, e)) => error(
@@ -253,7 +253,7 @@ impl Plugins {
     /// A forgotten passphrase: the file goes, and with it the keys in it.
     pub fn drop_sealed_keys(&self) -> Result<(), Error> {
         self.vault.drop_sealed().map_err(|e| fail(Fail::Io(e)))?;
-        self.load(self.on());
+        self.reload();
         Ok(())
     }
 
@@ -269,7 +269,7 @@ impl Plugins {
             Ok(())
         });
         done.map_err(|e| io_error(&e))?;
-        self.load(self.on());
+        self.reload();
         Ok(n)
     }
 }

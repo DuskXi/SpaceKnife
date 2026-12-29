@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::SystemTime;
 
-use parking_lot::Mutex;
+use parking_lot::{Mutex, ReentrantMutex};
 use serde::{Deserialize, Serialize};
 use sk_protocol::settings::{
     SettingCategory, SettingControl, SettingMeta, SettingOption, SettingValue, SettingsState,
@@ -301,6 +301,10 @@ pub struct SettingsStore {
     /// all of them would wait for a slow disk
     inner: Mutex<Inner>,
     listeners: Mutex<Vec<(String, Listener)>>,
+    /// one change is told after the other, or who listens could end with a value that is no more: each
+    /// of them asks what the settings are when it is told (one that changes a setting is told of that
+    /// in between)
+    telling: ReentrantMutex<()>,
     /// called while the file is being written
     #[cfg(test)]
     on_save: Mutex<Option<Box<dyn Fn() + Send>>>,
@@ -324,6 +328,7 @@ impl SettingsStore {
                 mtime: None,
             }),
             listeners: Mutex::new(Vec::new()),
+            telling: ReentrantMutex::new(()),
             #[cfg(test)]
             on_save: Mutex::new(None),
         };
@@ -606,6 +611,7 @@ impl SettingsStore {
     }
 
     fn notify(&self) {
+        let _one = self.telling.lock();
         let listeners: Vec<Listener> = self
             .listeners
             .lock()
@@ -757,6 +763,48 @@ mod tests {
         assert!(!store.poll(), "its own writing is no change from outside");
         let again = SettingsStore::new(Some(store.file().to_owned()));
         assert_eq!(again.get_bool(key), now);
+    }
+
+    /// Two changes at once: whoever listens ends with what the settings are, not with what they were
+    /// when the slower of the two was told (review 44-01).
+    #[test]
+    fn who_listens_ends_with_the_last_value() {
+        use std::sync::mpsc::channel;
+        let long = std::time::Duration::from_secs(10);
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Arc::new(SettingsStore::new(Some(tmp.path().join("settings.json"))));
+        let key = "general.flash_on_done";
+        let was = store.get_bool(key);
+        let does = Arc::new(Mutex::new(was)); // what the listener goes by
+        let ((there, is_there), (go, may_go)) = (channel(), channel());
+        let first = Mutex::new(Some((there, may_go)));
+        let d = does.clone();
+        store.add_listener("t", move |s| {
+            let now = s.get_bool(key);
+            let first = first.lock().take();
+            if let Some((there, may_go)) = first {
+                there.send(()).unwrap();
+                may_go.recv_timeout(long).unwrap();
+            }
+            *d.lock() = now;
+        });
+        let set = |to: bool| {
+            let s = store.clone();
+            let patch = Values::from([(key.to_owned(), to.into())]);
+            std::thread::spawn(move || s.update(&patch, None).unwrap())
+        };
+        let one = set(!was);
+        is_there.recv_timeout(long).unwrap();
+        let two = set(was);
+        let begun = std::time::Instant::now();
+        while store.version() < 2 && begun.elapsed() < long {
+            std::thread::yield_now();
+        }
+        // (it has been told by now, or waits for the first)
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        go.send(()).unwrap();
+        assert!(one.join().unwrap() && two.join().unwrap());
+        assert_eq!((store.get_bool(key), *does.lock()), (was, was));
     }
 
     #[test]

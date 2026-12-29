@@ -61,14 +61,13 @@ pub fn manager(config: &Config) -> Plugins {
     )
 }
 
-/// The switch over all plugins is as the settings say: read what is installed when that is news.
-pub fn apply(server: &Arc<Server>, on: bool) {
-    // (off from the start as well: what is installed is shown all the same)
-    if server.plugins.on() == on && server.plugins.was_read() {
+/// The switch over all plugins is as `on` says, which asks the settings: read what is installed when
+/// that is news (off from the start as well: what is installed is shown all the same).
+pub fn apply(server: &Arc<Server>, on: impl Fn() -> bool) {
+    let before = sk_core::classes::version();
+    if !server.plugins.follow(on) {
         return;
     }
-    let before = sk_core::classes::version();
-    server.plugins.load(on);
     let server = server.clone();
     server
         .rt
@@ -80,7 +79,7 @@ pub fn apply(server: &Arc<Server>, on: bool) {
 pub async fn poll(server: &Arc<Server>) {
     let before = sk_core::classes::version();
     let s = server.clone();
-    let look = move || s.plugins.stale() && s.plugins.load(s.plugins.on());
+    let look = move || s.plugins.stale() && s.plugins.reload();
     let changed = crate::compute::blocking(look).await;
     if changed.unwrap_or(false) {
         announce(server, before).await;
