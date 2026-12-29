@@ -9,6 +9,7 @@ const warm = vi.fn(async (_: object) => "");
 beforeEach(() => {
   resetState();
   resetWarm();
+  localStorage.clear();
   warm.mockClear();
   vi.useFakeTimers();
   window.sk = { plugins: { warm } } as unknown as SkApi;
@@ -42,6 +43,10 @@ it("tells the user when the program ended over a plugin the last time", async ()
     await vi.advanceTimersByTimeAsync(7000);
     return get().toast ?? "";
   };
+  expect(await say("")).toBe("");
+  expect(await say("ended")).toContain("上次打开插件时程序意外停了");
+  // once, however often the program is started before the next plugin; then it is another time
+  expect(await say("ended")).toBe("");
   expect(await say("")).toBe("");
   expect(await say("ended")).toContain("上次打开插件时程序意外停了");
 });
