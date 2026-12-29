@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 
+use rayon::prelude::*;
 use sk_store::{NodeId, Nodes, StoreError};
 
 use super::look::{Kind, Look, NEARLY_ALL, Sure, Why, looks};
@@ -740,13 +741,15 @@ pub fn groups(
     most: usize,
     found: Option<&Found>,
 ) -> Result<Groups, StoreError> {
-    Ok(sorted(nodes, node, most, found)?.0)
+    Ok(sorted(nodes, node, most, found, |_, _, _| ())?.0)
 }
 
 /// Where the files went that [`groups`] sorted.
 struct Where {
     /// per profile
     went: Vec<Option<Went>>,
+    /// per profile, the nearest above it
+    above: Vec<Option<u32>>,
     /// files a rule knows by themselves
     single: HashMap<NodeId, Purpose>,
 }
@@ -761,27 +764,30 @@ const BELOW: Below<'static> = Below {
 /// place in [`Purpose::ALL`] + 1; 0 for folders, for what is elsewhere, and for further links to a
 /// file.
 pub fn purposes(nodes: &Nodes, node: NodeId, found: Option<&Found>) -> Result<Vec<u8>, StoreError> {
-    let (_, by) = sorted(nodes, node, 0, found)?;
-    // (the folders with a profile are the same ones again, and in the same order)
-    let mut of: Vec<(NodeId, u32, Material)> = Vec::new();
-    let profiles = Profiles::walk(nodes, node, BELOW, found, |id, owner, m| {
-        of.push((id, owner, m));
+    // the profile each file counts in, and what it is
+    const NONE: u32 = u32::MAX;
+    let mut of = vec![NONE; nodes.len()];
+    let (_, by) = sorted(nodes, node, 0, found, |id, owner, m| {
+        if let Some(o) = of.get_mut(id as usize) {
+            *o = owner << 8 | m as u32;
+        }
     })?;
     // what isn't sorted by itself goes with the folder it is in
-    let mut went: Vec<Option<Went>> = Vec::with_capacity(profiles.list.len());
-    for (i, p) in profiles.list.iter().enumerate() {
-        let own = by.went.get(i).copied().flatten();
-        let above = || p.above.and_then(|a| went[a as usize]);
-        went.push(own.or_else(above));
+    let mut went: Vec<Option<Went>> = Vec::with_capacity(by.went.len());
+    for (own, above) in by.went.iter().zip(&by.above) {
+        let above = || above.and_then(|a| went[a as usize]);
+        went.push((*own).or_else(above));
     }
-    let mut out = vec![0; nodes.len()];
-    for (id, owner, m) in of {
-        let single = by.single.get(&id).copied();
-        let purpose = single.or_else(|| Some(went[owner as usize]?[m as usize]));
-        if let (Some(p), Some(o)) = (purpose, out.get_mut(id as usize)) {
-            *o = p as u8 + 1;
+    let of = of.into_par_iter().enumerate().with_min_len(1 << 16);
+    let out = of.map(|(id, o)| {
+        if o == NONE {
+            return 0;
         }
-    }
+        let single = by.single.get(&(id as NodeId)).copied();
+        let purpose = single.or_else(|| Some(went[o as usize >> 8]?[o as usize & 0xff]));
+        purpose.map_or(0, |p| p as u8 + 1)
+    });
+    let out = out.collect();
     Ok(out)
 }
 
@@ -790,8 +796,9 @@ fn sorted(
     node: NodeId,
     most: usize,
     found: Option<&Found>,
+    each: impl FnMut(NodeId, u32, Material),
 ) -> Result<(Groups, Where), StoreError> {
-    let mut profiles = Profiles::build(nodes, node, BELOW, found)?;
+    let mut profiles = Profiles::walk(nodes, node, BELOW, found, each)?;
     let looks = looks(&profiles);
     let logical = profiles.list[0].all.logical();
     let whole = Rest::of(&profiles.list[0].all, logical).sum();
@@ -886,5 +893,11 @@ fn sorted(
         files,
         list,
     };
-    Ok((groups, Where { went, single }))
+    let above = profiles.list.iter().map(|p| p.above).collect();
+    let by = Where {
+        went,
+        above,
+        single,
+    };
+    Ok((groups, by))
 }
