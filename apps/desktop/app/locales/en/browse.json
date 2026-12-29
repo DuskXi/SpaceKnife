@@ -284,6 +284,7 @@
  "距上次修改：{band}": "Since last modified: {band}",
  "距上次修改：{band}（占空间最多的一档）": "Since last modified: {band} (where most of the space is)",
  "大部分是「{cls}」": "Mostly {cls}",
+ "几种混着，八成以上是「{cls}」": "Several kinds, 80% or more {cls}",
  "多种类别混合，没有一类达到一半": "Mixed classes, none at half",
  "还有 {n} 个分支": "{n|# more branch|# more branches}",
  "右键打开「{page}」设置": "Right-click: {page} settings",

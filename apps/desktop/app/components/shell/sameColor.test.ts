@@ -49,7 +49,7 @@ function frameOf(): VisualFrame {
     { class_tree: 1 },
   ).frame;
   const u8 = (g: (r: (typeof rows)[number]) => number) => Uint8Array.from(rows, g);
-  return { ...f, kinds: { top: u8((r) => no(top(r.kind), 1)), mid: u8((r) => no(r.mid, 2)), detail: u8((r) => no(r.kind, 3)), midShare: u8(() => 100), detailShare: u8(() => 100) } };
+  return { ...f, kinds: { top: u8((r) => no(top(r.kind), 1)), mid: u8((r) => no(r.mid, 2)), detail: u8((r) => no(r.kind, 3)), topShare: u8(() => 100), midShare: u8(() => 100), detailShare: u8(() => 100) } };
 }
 
 const node = (x: { node: number; name: string; bytes: number }, kind: "file" | "dir" = "file") => ({ id: x.node, name: x.name, kind, ext: "", parent: 1, alloc: x.bytes, size: x.bytes, files: 4, dirs: 0, ctime: 1, mtime: 1, atime: 1 });

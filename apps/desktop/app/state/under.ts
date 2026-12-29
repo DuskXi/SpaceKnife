@@ -55,7 +55,8 @@ export function fits(s: Stands, u: Under): number {
     const kinds = f.shades;
     const at = kinds?.node(row) ?? -1;
     if (!kinds || at < 0) return 0;
-    const level = ([3, 2] as const).find((l) => kinds.tree.at(kinds.tree.up(at, l))?.id === s.cls);
+    // (a folder's class: classOf only knows it of files)
+    const level = ([3, 2, 1] as const).find((l) => kinds.tree.at(kinds.tree.up(at, l))?.id === s.cls);
     return level ?? 0;
   }
   if (s.paths) {

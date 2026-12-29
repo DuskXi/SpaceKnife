@@ -45,9 +45,9 @@ const decoder = new TextDecoder();
 
 /** What the rows are in the class tree; null from a backend that doesn't send it. */
 function decodeKinds(c: BinaryFrame["columns"]): RowKinds | null {
-  const [top, mid, detail, midShare, detailShare] = [c.top, c.mid, c.detail, c.mid_share, c.detail_share];
+  const [top, mid, detail, topShare, midShare, detailShare] = [c.top, c.mid, c.detail, c.top_share, c.mid_share, c.detail_share];
   const ok = (x: unknown): x is Uint8Array => x instanceof Uint8Array;
-  return ok(top) && ok(mid) && ok(detail) && ok(midShare) && ok(detailShare) ? { top, mid, detail, midShare, detailShare } : null;
+  return ok(top) && ok(mid) && ok(detail) && ok(topShare) && ok(midShare) && ok(detailShare) ? { top, mid, detail, topShare, midShare, detailShare } : null;
 }
 
 /** Typed columns of a wire frame; null when the layout is unknown or a geometry column is missing. */

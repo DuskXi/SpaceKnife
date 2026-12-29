@@ -44,6 +44,7 @@ export interface RowKinds {
   top: Uint8Array;
   mid: Uint8Array;
   detail: Uint8Array;
+  topShare: Uint8Array;
   midShare: Uint8Array;
   detailShare: Uint8Array;
 }

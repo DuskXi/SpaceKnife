@@ -121,7 +121,7 @@ export function tintOf(ground: string, color: string): string {
     return out;
   });
 }
-/** So much of a folded folder has to be of one kind for it to take its colour. */
+/** So much of a folded folder has to be of one kind, or one class, for it to take its colour. */
 export const FOLD_SHARE = 0.8;
 
 // ------------------------------------------------------------------ who gets which

@@ -22,7 +22,7 @@ const tree = testTree(7);
 const frame = () => {
   const f = encodeFrame("drawlist.v1", TREEMAP_ROWS, { class_tree: 7 }).frame;
   const of = (v: number) => new Uint8Array(f.count).fill(v);
-  return { ...f, kinds: { top: of(0), mid: of(0), detail: of(0), midShare: of(100), detailShare: of(100) } } as typeof f;
+  return { ...f, kinds: { top: of(0), mid: of(0), detail: of(0), topShare: of(100), midShare: of(100), detailShare: of(100) } } as typeof f;
 };
 
 beforeEach(async () => {

@@ -122,7 +122,7 @@ export function colorLegend(mode: ColorModeName, vocab: FilterVocab | null | und
 
 /** What the colour of `row` stands for in `mode`, for the hover card; null when the card's other
  * lines say it already (a file's class in 「类别」) or the colour means nothing more (「扁平」, a
- * folded block, a comparison's colours). */
+ * folded block but one of several kinds of a class, a comparison's colours). */
 export function colorMeaning(mode: ColorModeName, f: VisualFrame, row: number, vocab: FilterVocab | null | undefined): string | null {
   if (row < 0 || row >= f.count || f.delta) return null;
   const kind = f.kind[row]!;
@@ -137,9 +137,10 @@ export function colorMeaning(mode: ColorModeName, f: VisualFrame, row: number, v
     if (kind === Kind.SMALL) return t("距上次修改：{band}（占空间最多的一档）", { band: bandLabel(f.tone[row]!) });
     return null;
   }
+  // down to the group or kind its colour stands for (「类别粗细」)
+  const at = mode === "class" ? f.shades?.tree.at(f.shades.node(row)) : undefined;
+  if (kind === Kind.COLLAPSED && at?.level === 1) return t("几种混着，八成以上是「{cls}」", { cls: at.name });
   if (mode === "class" && kind === Kind.SMALL && vocab) {
-    // down to the group or kind its colour stands for (「类别粗细」)
-    const at = f.shades?.tree.at(f.shades.node(row));
     if (at) return t("大部分是「{cls}」", { cls: at.name });
     const cls = vocab.classes[f.cls[row]!];
     return cls ? t("大部分是「{cls}」", { cls: cls.name }) : t("多种类别混合，没有一类达到一半");

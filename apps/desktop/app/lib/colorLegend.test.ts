@@ -7,6 +7,7 @@ import { encodeFrame, type FixtureRow } from "@/visual/testing/fixtures";
 import { HIT_ROOT } from "@/visual/types";
 
 import { colorOf } from "./classes";
+import { testTree } from "./testing/classTree";
 import { colorLegend, colorMeaning, hexColor, LEGEND_BRANCHES, legendSettings, TIME_BANDS } from "./colorLegend";
 import { setLang } from "./i18n";
 import { palette } from "./theme";
@@ -87,6 +88,14 @@ describe("what a block's colour means", () => {
     // a file's class is on its own line already; without the classes nothing is said
     expect(colorMeaning("class", f, 11, vocab)).toBeNull();
     expect(colorMeaning("class", f, 12, null)).toBeNull();
+  });
+
+  it("names the class of a folded folder with several kinds of it, and says nothing of another", () => {
+    const tree = testTree();
+    const folded = (id: string, level: 1 | 2) => ({ ...f, kind: f.kind.map(() => Kind.COLLAPSED), shades: { tree, node: () => tree.index(id, level) } }) as unknown as typeof f;
+    expect(colorMeaning("class", folded("game", 1), 0, vocab)).toBe("几种混着，八成以上是「Game」");
+    expect(colorMeaning("class", folded("game/packs", 2), 0, vocab)).toBeNull();
+    expect(colorMeaning("time", folded("game", 1), 0, vocab)).toBeNull();
   });
 
   it("gives the time band of a file, and of an aggregate by most of its space", () => {
