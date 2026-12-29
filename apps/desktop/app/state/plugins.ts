@@ -9,7 +9,7 @@ import { marksOf, unread, works } from "@/lib/plugins";
 import type { PluginAdvisory, PluginAskEvent, PluginBusy, PluginInfo, PluginScanAsk, PluginStageAsk, PluginViewEvent } from "@/protocol/generated";
 import { activate, call, dropPluginScan, dropTab, openPluginScan, openSettingsTab, viewCall } from "@/state/actions";
 import { hoverForPlugin, noteForHover } from "@/state/pluginHover";
-import { holdOff, keysBack, noteUser, pageGone, showForPlugin, takeKeys, turnToPlugin } from "@/state/pluginShow";
+import { giveKeys, holdOff, keysBack, noteUser, pageGone, showForPlugin, takeKeys, turnToPlugin } from "@/state/pluginShow";
 import { noteForWarm, warmWhenQuiet } from "@/state/pluginWarm";
 import { activeTab, type AppState, focusedViewId, get, newTabId, set, subscribe, type Tab, toast } from "@/state/store";
 
@@ -547,7 +547,7 @@ export async function answerPlugin(allow: boolean, remember = false): Promise<vo
   if (!p?.question) return;
   patch({ question: null });
   // back to where they were, unless a scan's tab comes up
-  if (pluginInSight() && !(allow && p.question.scan)) window.sk.plugins?.focus(true);
+  if (pluginInSight() && !(allow && p.question.scan)) giveKeys();
   await call("plugin.answer", { view: p.view, request: p.question.request, path: null, may: { allow, remember } }).catch(() => undefined);
 }
 

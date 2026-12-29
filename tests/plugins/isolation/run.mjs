@@ -1293,6 +1293,9 @@ async function comeBack({ app, b, win, main, page, view, tree }) {
     await main.evaluate(`(document.querySelector("#pass").remove(), 1)`);
   }
 
+  const show = async () => (await b.call("plugin.show", { id: "lenny.slow" }), await sleep(900));
+  await covered({ win, main, page, check, into, show });
+
   // 出去的时候，程序弹出了询问框（PluginQuestion 就是这样收回键盘的）
   let was = await into();
   await outOf("away");
@@ -1347,6 +1350,96 @@ async function comeBack({ app, b, win, main, page, view, tree }) {
   await main.evaluate(`(document.activeElement?.blur(), 1)`);
   await page.evaluate(`(document.querySelector("#chat").remove(), 1)`);
   return out;
+}
+
+/** 插件的视图藏着又露出来（浮层盖上又走，密码框用完）：键盘在谁手里就还在谁手里，不会自己跳过去。主界面已经有键盘时
+ *  不会再「得到」一次，记录跟不上的话，视图一露面就把正在主界面里打的字抢走（审查 11d2a5c9）。 */
+async function covered({ win, main, page, check, into, show }) {
+  const keys = async (...k) => (await win("key", ...k), await sleep(400));
+  const field = (id) => main.evaluate(`document.querySelector("${id}")?.value ?? "没有"`);
+  const chat = () => page.evaluate(`document.querySelector("#chat").value`);
+  const heard = () => main.evaluate("window.__m.splice(0).join(' ')");
+  const make = (type, id, left) => main.evaluate(`(() => { const i = document.createElement("input"); i.type = "${type}"; i.id = "${id}"; i.style = "position:fixed;left:${left}px;top:200px;width:120px;height:30px;z-index:9"; document.body.append(i); return 1; })()`);
+  /** 程序自己冒出来的一条，盖在插件上面；它走了 */
+  const over = async () => (await main.evaluate(`(() => { const r = document.querySelector(".plugin-place").getBoundingClientRect(); const d = document.createElement("div"); d.className = "toast"; d.id = "over"; d.style = "position:fixed;left:" + (r.left + 20) + "px;top:" + (r.top + 20) + "px;width:100px;height:40px;right:auto;bottom:auto"; d.textContent = "x"; document.body.append(d); return 1; })()`), await sleep(900));
+  const off = async () => (await main.evaluate(`(document.querySelector("#over").remove(), 1)`), await sleep(1200));
+  const spotOf = (id) => main.evaluate(`(() => { const r = document.querySelector("${id}").getBoundingClientRect(); return [r.left + 10, r.top + 10].map((x) => Math.round(x * devicePixelRatio)); })()`);
+  const click = async (id) => {
+    await win("click", ...(await spotOf(id)));
+  };
+  await make("password", "pass", 10);
+  await make("text", "yy", 160);
+
+  for (const how of ["脚本把焦点放回输入框", "用户点了输入框"]) {
+    await into();
+    await main.evaluate(`(window.sk.plugins.focus(false), 1)`);
+    await sleep(300);
+    await main.evaluate(`(document.querySelector("#yy").value = "", document.querySelector("#pass").focus(), 1)`);
+    await sleep(700);
+    // 按 Tab 走到插件那里，视图还没露面；马上又回到主界面的输入框
+    await main.evaluate(`(document.activeElement.blur(), document.querySelector(".plugin-place").focus(), ${how.startsWith("脚本") ? `document.querySelector("#yy").focus(), ` : ""}1)`);
+    if (how.startsWith("用户")) await click("#yy");
+    await sleep(900);
+    await keys("m", "n");
+    const [y, c] = [await field("#yy"), await chat()];
+    await check(`插件的视图还没露面，${how}，接着打的字在输入框里`, y === "mn" && !/[mn]/.test(c) ? undefined : `输入框里是「${y}」，插件里是「${c}」`);
+  }
+
+  await into();
+  await heard();
+  await over();
+  await keys("e");
+  const [during, there] = [await heard(), await chat()];
+  await off();
+  await keys("f");
+  const [after, then] = [await heard(), await chat()];
+  await check("插件拿着键盘时被浮层盖住，盖着时打的字不当快捷键", !during ? undefined : `主界面收到「${during}」`);
+  await check("浮层走了，键盘还在插件里", !after && then.includes("f") ? undefined : `主界面收到「${after}」，插件里是「${then}」（盖着时「${there}」）`);
+
+  // 盖着的时候用户点了插件那一块，又回到主界面的输入框（审查 46-01）
+  for (const [wait, how] of [[500, "半秒后"], [60, "马上"]]) {
+    await into();
+    await main.evaluate(`(window.sk.plugins.focus(false), document.querySelector("#yy").value = "", 1)`);
+    await over();
+    await main.evaluate(`(document.querySelector(".plugin-place").focus(), 1)`);
+    await sleep(wait);
+    await win("click", ...(await spotOf("#yy")));
+    await sleep(wait);
+    await keys("i");
+    await off();
+    await keys("j");
+    const [y, c] = [await field("#yy"), await chat()];
+    await check(`盖着的时候点了插件，${how}又回输入框打字，浮层走了接着打，字都在那里`, y === "ij" && !/[ij]/.test(c) ? undefined : `输入框里是「${y}」，插件里是「${c}」`);
+  }
+
+  // 说了要给插件，它却收起来了，还在窗口外面接着忙：没有人看得见的页面拿不到键盘
+  await into();
+  await main.evaluate(`(window.sk.plugins.focus(false), document.activeElement?.blur(), 1)`);
+  await over();
+  await heard();
+  await main.evaluate(`(document.querySelector(".plugin-place").focus(), document.querySelector('.plugin-panel [aria-label^="显示详情栏"]').click(), 1)`);
+  await sleep(900);
+  await keys("F9");
+  {
+    const [m, there] = [await heard(), await page.evaluate("document.hasFocus()")];
+    await check("说了要给插件、它马上又收起来了，键盘还在主界面", m === "F9" && !there ? undefined : `主界面收到「${m}」，键盘${there ? "" : "不"}在插件里`);
+  }
+  await off();
+  await show();
+  for (const small of [false, true]) {
+    await into();
+    await main.evaluate(`(document.querySelector("#yy").value = "", 1)`);
+    await over();
+    await click("#yy");
+    await sleep(400);
+    await keys("g");
+    if (small) await win("min"), await sleep(500), await win("restore"), await sleep(700);
+    await off();
+    await keys("h");
+    const [y, c] = [await field("#yy"), await chat()];
+    await check(`盖着的时候到主界面的输入框里打字${small ? "，中间最小化过一次" : ""}，浮层走了接着打，字都在那里`, y === "gh" && !/[gh]/.test(c) ? undefined : `输入框里是「${y}」，插件里是「${c}」`);
+  }
+  await main.evaluate(`(document.querySelector("#pass").remove(), document.querySelector("#yy").remove(), window.__m.splice(0), 1)`);
 }
 
 /** 有视图开完就关以后，窗口还管得住主界面。wry 0.57 关掉任何一个视图，都把主窗口上给主界面用的钩子一起拆掉。 */

@@ -755,7 +755,12 @@ impl PluginHost {
         let (State::Good, Some(manifest)) = (&p.state, &p.manifest) else {
             return refuse(tr!("先在设置的「插件」页启用它"));
         };
-        // while it is written: what its author built last, which asks for nothing else
+        let _one = self.opening.lock();
+        if self.held.lock().iter().any(|h| h == plugin) {
+            return refuse(tr!("正在换它的文件，过一会儿再打开"));
+        }
+        // while it is written: what its author built last, which asks for nothing else (under `opening`:
+        // who changes or stops that closes the views after it)
         let copy = self.copy_of(plugin, &p.record);
         let (files, manifest, fingerprint) = match copy {
             Some(c) => (c.files, c.manifest, c.fingerprint),
@@ -764,10 +769,6 @@ impl PluginHost {
         let Some(entry) = &manifest.page else {
             return refuse(tr!("它是扩展包，没有自己的页面"));
         };
-        let _one = self.opening.lock();
-        if self.held.lock().iter().any(|h| h == plugin) {
-            return refuse(tr!("正在换它的文件，过一会儿再打开"));
-        }
         for old in self.all() {
             self.end(server, &old.id, End::Closed);
         }

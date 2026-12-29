@@ -118,6 +118,28 @@ describe("the keyboard in a window with a plugin", () => {
     b.main.focus();
     b.sight(true);
     expect(b.who()).toBe("main");
+    // so it does where it had the keyboard all the time: nothing says then that it gets it
+    const c = bench();
+    c.plugin.focus();
+    c.minimize();
+    c.sight(false);
+    c.restore(true);
+    expect(c.who()).toBe("main");
+    c.sight(true);
+    expect(c.who()).toBe("main");
+    c.leave();
+    c.back();
+    expect(c.who()).toBe("main");
+    // a page that comes into sight long after the user wanted to go there
+    const d = bench();
+    d.main.focus();
+    d.sight(false);
+    vi.useFakeTimers();
+    d.keys.give(true);
+    vi.advanceTimersByTime(1500);
+    d.sight(true);
+    vi.useRealTimers();
+    expect(d.who()).toBe("main");
     // put away while they are elsewhere
     b.plugin.focus();
     b.leave();
