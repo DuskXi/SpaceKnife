@@ -218,6 +218,14 @@
     if (!pause || !b) (clearTimeout(pause), tell());
   };
   const count = (n) => (Number.isFinite(n) && n >= 0 ? Math.round(n) : null);
+  /** Whether the user can be typing here: the program lets the page stay where it is then. */
+  const typing = () => {
+    let at = document.hasFocus() ? document.activeElement : null;
+    while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;
+    return !!at && (at.isContentEditable || at.matches("textarea, input:not([type=button], [type=submit], [type=reset], [type=checkbox], [type=radio], [type=range], [type=color], [type=file])"));
+  };
+  let at = null; // what it is at
+  for (const e of ["focus", "blur"]) window.addEventListener(e, () => at && setTimeout(() => at && report({ ...at, typing: typing() })), true);
   const busy = {
     /** Says what the page is at: `{ text, detail, done, total, stop, show }`. The program shows it,
      *  over the page's place while that has nothing to show yet, else in a bar; with `show: "icon"`
@@ -225,10 +233,11 @@
      *  it: that comes as the event `stop`. */
     set({ text, detail = "", done, total, stop = false, show = "bar" } = {}) {
       if (typeof text !== "string" || !text.trim()) throw new TypeError("sk.busy.set needs a text: what the page is at");
-      report({ text: text.slice(0, 400), detail: String(detail ?? "").slice(0, 1200), done: count(done), total: count(total), stop: !!stop, bar: show !== "icon" });
+      at = { text: text.slice(0, 400), detail: String(detail ?? "").slice(0, 1200), done: count(done), total: count(total), stop: !!stop, bar: show !== "icon" };
+      report({ ...at, typing: typing() });
     },
     /** It is over, however it ended. */
-    done: () => report(null),
+    done: () => report((at = null)),
   };
 
   const sk = {

@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "6f8432d90943cc8c";
+export const SCHEMA_HASH = "04c4ef727c6342c5";
 
 export interface AgeCond {
   end: number;
@@ -831,6 +831,8 @@ export interface FolderLook {
   also: string | null;
   /** Allocated bytes */
   bytes: number;
+  /** `ClassTree.version` the parts' `detail`s belong to */
+  class_version: number;
   /** So many of them lie in it side by side; 1: it is one */
   count: number;
   files: number;
@@ -1184,6 +1186,8 @@ export interface LogRecordEvent {
 export interface LookPart {
   /** Allocated bytes */
   bytes: number;
+  /** What most of these files are in the class tree: a place among its `details` (`class_version` says of which tree) */
+  detail: number | null;
   files: number;
   material: string;
   name: string;
@@ -1734,7 +1738,7 @@ export interface PluginAskEvent {
 
 /** What a plugin's page says it is at (docs/plugins.md, section 5.7), in its own words. */
 export interface PluginBusy {
-  /** With a bar over its page; else only its icon shows it */
+  /** With a bar below its page; else only its icon shows it */
   bar: boolean;
   /** Where it is just now; "" for nothing */
   detail: string;
@@ -1744,6 +1748,8 @@ export interface PluginBusy {
   stop: boolean;
   text: string;
   total: number | null;
+  /** The keyboard is in a field of its page: the page stays where it is */
+  typing: boolean;
 }
 
 /** What comes from SpaceKnife itself, signed. */
@@ -2508,6 +2514,8 @@ export interface ProgressEvent {
 export interface PurposeGroup {
   /** Allocated bytes */
   bytes: number;
+  /** What most of its files are in the class tree: a place among its `details` (`class_version` says of which tree) */
+  detail: number | null;
   files: number;
   /** Places not named, and the allocated bytes in them */
   more: number;
@@ -3020,6 +3028,8 @@ export interface TreePurposesParams {
 export interface TreePurposesResult {
   /** Allocated bytes */
   bytes: number;
+  /** `ClassTree.version` the groups' `detail`s belong to */
+  class_version: number;
   files: number;
   /** The numbering of the node ids in it (FrameInfo.generation) */
   generation: number;

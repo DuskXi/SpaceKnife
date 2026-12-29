@@ -8,6 +8,7 @@
 # 系统的沙箱（run 的 sandbox 那一项）要看几种环境：
 #   -e SKP_USER=1        用普通用户跑，像真的桌面；Electron 这时不带 --no-sandbox。root 跑时另要 --cap-add SYS_ADMIN，bwrap 才起得来
 #   -e SKP_NO_BWRAP=1    当作没有 bubblewrap：WebKit 的沙箱开不了
+#   -e SKP_LATE=1        试的时候起得来，真开插件时起不来，WebKit 就把程序中止（trying 那一项）
 #   -e SKP_SANDBOX=1|0   这里应该有 / 没有
 # 界面先在外面生成好（apps/desktop 里 pnpm generate；Electron 外壳里 pnpm build）。
 # 崩溃时不写转储：Docker Desktop 的 Linux 在 WSL 里，内核把转储交给 WSL，写进 Windows 用户的 C 盘
@@ -33,6 +34,7 @@ echo "nameserver 127.0.0.1" > /etc/resolv.conf
 export SKP_DNS_PORT=53 SKP_LAN=1 SKP_ELECTRON=/opt/electron/node_modules/electron/dist/electron
 [ -n "$SKP_USER" ] || export SKP_ELECTRON_ARGS="--no-sandbox"
 [ -z "$SKP_NO_BWRAP" ] || mv /usr/bin/bwrap /usr/bin/bwrap.away
+[ -z "$SKP_LATE" ] || { mv /usr/bin/bwrap /usr/bin/bwrap.real && install -m 755 tests/plugins/isolation/docker/late.sh /usr/bin/bwrap; }
 Xvfb :99 -ac -screen 0 1500x950x24 >/dev/null 2>&1 &
 export DISPLAY=:99 GDK_BACKEND=x11 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1 NO_AT_BRIDGE=1
 sleep 1

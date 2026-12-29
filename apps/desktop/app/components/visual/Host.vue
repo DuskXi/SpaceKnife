@@ -907,7 +907,7 @@ function onClick(ev: MouseEvent): void {
 }
 
 function onDouble(ev: MouseEvent): void {
-  if (ev.ctrlKey || ev.metaKey) return;
+  if (quoting.was()) return;
   const p = toCanvas(ev);
   if (!p) return;
   if (p.hit >= 0) void viewCall(props.viewId, "view.zoom", { key: p.f.key[p.hit]! });

@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use rayon::prelude::*;
 use sk_store::{NodeId, Nodes, StoreError};
 
+use super::in_tree::{self, InTree};
 use super::look::{Kind, Look, NEARLY_ALL, Sure, Why, looks};
 use super::material::{BY_PLACE, MATERIALS, Material, fixed};
 use super::profile::{Below, Profiles, Tally};
@@ -17,6 +18,7 @@ use crate::i18n::t;
 use crate::insights::{self, InsightKind};
 use crate::known::find::Found;
 use crate::known::rules::{Leaf, Rule};
+use crate::layout::Classes;
 
 fixed! {
     /// What space is used for.
@@ -250,6 +252,8 @@ pub struct Group {
     /// how many places aren't named, and how much is in them
     pub more: u32,
     pub more_bytes: i64,
+    /// what most of its files are in the class tree (`Groups::tree`), by its third level
+    pub detail: Option<u8>,
 }
 
 /// A folder sorted by what its space is for, the largest group first.
@@ -259,6 +263,8 @@ pub struct Groups {
     pub weight: i64,
     pub files: u32,
     pub list: Vec<Group>,
+    /// the version of the class tree the groups' `detail`s are of; 0: they weren't asked for
+    pub tree: u64,
 }
 
 /// Folders looked at one by one, at most; what is in smaller ones counts with the folder they lie
@@ -744,14 +750,65 @@ pub fn groups(
     Ok(sorted(nodes, node, most, found, |_, _, _| ())?.0)
 }
 
+/// The same, with what the class tree has the files of each group as.
+pub fn groups_in(
+    nodes: &Nodes,
+    node: NodeId,
+    most: usize,
+    classes: &Classes,
+) -> Result<Groups, StoreError> {
+    let found = classes.found().map(|f| &**f);
+    let mut in_tree = InTree::new(nodes, classes);
+    let each = |id, owner, m| in_tree.add(id, owner, m);
+    let (mut out, by) = sorted(nodes, node, most, found, each)?;
+    let tree = &classes.kinds.tree;
+    let mut sums = vec![vec![[(0, 0); 2]; tree.details()]; PURPOSES];
+    let went = by.all();
+    let went = |owner: u32, m: Material| Some(went.get(owner as usize)?.as_ref()?[m as usize]);
+    for (&(owner, m, detail, own), &sum) in in_tree.sums() {
+        if let Some(p) = went(owner, m) {
+            in_tree::more(
+                &mut sums[p as usize][detail as usize][usize::from(own)],
+                sum,
+            );
+        }
+    }
+    for (&id, &(purpose, owner, m)) in &by.single {
+        let (detail, own, (bytes, files)) = in_tree.of(id);
+        let at = (detail as usize, usize::from(own));
+        if let Some(p) = went(owner, m) {
+            in_tree::more(&mut sums[p as usize][at.0][at.1], (-bytes, -files));
+            in_tree::more(&mut sums[purpose as usize][at.0][at.1], (bytes, files));
+        }
+    }
+    for g in &mut out.list {
+        g.detail = in_tree::mostly(tree, &sums[g.purpose as usize], false);
+    }
+    out.tree = tree.version;
+    Ok(out)
+}
+
 /// Where the files went that [`groups`] sorted.
 struct Where {
     /// per profile
     went: Vec<Option<Went>>,
     /// per profile, the nearest above it
     above: Vec<Option<u32>>,
-    /// files a rule knows by themselves
-    single: HashMap<NodeId, Purpose>,
+    /// files a rule knows by themselves, and where they would have gone
+    single: HashMap<NodeId, (Purpose, u32, Material)>,
+}
+
+impl Where {
+    /// Per profile what each material went to: what isn't sorted by itself goes with the folder it
+    /// is in.
+    fn all(&self) -> Vec<Option<Went>> {
+        let mut went: Vec<Option<Went>> = Vec::with_capacity(self.went.len());
+        for (own, above) in self.went.iter().zip(&self.above) {
+            let above = || above.and_then(|a| went[a as usize]);
+            went.push((*own).or_else(above));
+        }
+        went
+    }
 }
 
 const BELOW: Below<'static> = Below {
@@ -772,18 +829,13 @@ pub fn purposes(nodes: &Nodes, node: NodeId, found: Option<&Found>) -> Result<Ve
             *o = owner << 8 | m as u32;
         }
     })?;
-    // what isn't sorted by itself goes with the folder it is in
-    let mut went: Vec<Option<Went>> = Vec::with_capacity(by.went.len());
-    for (own, above) in by.went.iter().zip(&by.above) {
-        let above = || above.and_then(|a| went[a as usize]);
-        went.push((*own).or_else(above));
-    }
+    let went = by.all();
     let of = of.into_par_iter().enumerate().with_min_len(1 << 16);
     let out = of.map(|(id, o)| {
         if o == NONE {
             return 0;
         }
-        let single = by.single.get(&(id as NodeId)).copied();
+        let single = by.single.get(&(id as NodeId)).map(|s| s.0);
         let purpose = single.or_else(|| Some(went[o as usize >> 8]?[o as usize & 0xff]));
         purpose.map_or(0, |p| p as u8 + 1)
     });
@@ -818,7 +870,7 @@ fn sorted(
             continue;
         }
         profiles.without(nodes, f);
-        single.insert(f.node, purpose);
+        single.insert(f.node, (purpose, f.owner, f.material));
         let (size, bytes) = (nodes.size(f.node), nodes.alloc(f.node));
         out[purpose as usize].push(Place {
             node: f.node,
@@ -883,6 +935,7 @@ fn sorted(
                 places,
                 more: rest.len() as u32,
                 more_bytes: rest.iter().map(|p| p.bytes).sum(),
+                detail: None,
             }
         })
         .collect();
@@ -892,6 +945,7 @@ fn sorted(
         weight,
         files,
         list,
+        tree: 0,
     };
     let above = profiles.list.iter().map(|p| p.above).collect();
     let by = Where {

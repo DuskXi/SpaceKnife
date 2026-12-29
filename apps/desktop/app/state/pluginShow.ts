@@ -21,6 +21,7 @@ const POINTING_MS = 1500;
 /** After the picture was changed, for this long no click or key does anything to it: it was meant
  *  for what was there before. */
 const SHIELD_MS = 500;
+const BACK_MS = 300;
 
 /** The user went on in the window with the keyboard still in the plugin (the wheel): theirs for a while. */
 const ELSEWHERE_MS = 30_000;
@@ -29,6 +30,20 @@ const ELSEWHERE_MS = 30_000;
  *  a moment. Also when a plugin's page goes from there, by itself or not: what was meant for it would
  *  meet a button of the program's. */
 export const holdOff = (): void => void (shield = Date.now() + SHIELD_MS);
+
+/** A plugin's page is gone by itself (it crashed, was ended, is loaded anew), and the user may be
+ *  typing in it still: their next letters would be the window's shortcuts, one of which puts what is
+ *  selected into the basket. No key gets there until they stop. Not when they were typing in a field of
+ *  the window: those are meant for it. */
+let keysTill = 0;
+/** when the window's own page got the keyboard last: with the plugin's gone it comes here by itself */
+let backAt = 0;
+export function pageGone(): void {
+  const here = document.hasFocus() && Date.now() - backAt > BACK_MS;
+  if (here && document.activeElement?.matches("input, textarea, select")) return;
+  holdOff();
+  keysTill = shield;
+}
 
 let pointerAt = 0;
 let pressed = false;
@@ -55,6 +70,7 @@ const inPicture = (at: Element, type: string): boolean =>
 /** What the user does themselves; true: it must not get through. */
 export function noteUser(e: Event): boolean {
   if (!e.isTrusted) return false;
+  if (e.type === "keydown" && Date.now() < keysTill) return (holdOff(), (keysTill = shield), true);
   if (e.type === "pointerup" || e.type === "pointercancel") pressed = false;
   if (e.type === "pointerdown" && get().pointing) set({ pointing: null });
   const at = e.target instanceof Element ? e.target : null;
@@ -87,7 +103,7 @@ export function noteUser(e: Event): boolean {
   return held || part;
 }
 
-if (typeof window !== "undefined") window.addEventListener("focus", () => void (theirs && (theirs.keyboard = true)));
+if (typeof window !== "undefined") window.addEventListener("focus", () => ((backAt = Date.now()), theirs && (theirs.keyboard = true)));
 
 /** The user turned to a plugin (chose one of its commands, opened it): it may show things. */
 export const turnToPlugin = (): void => void (theirs = null);

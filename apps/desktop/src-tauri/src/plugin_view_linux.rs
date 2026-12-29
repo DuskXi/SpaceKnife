@@ -10,6 +10,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
@@ -74,10 +75,12 @@ const CHECK_WITHIN: Duration = Duration::from_secs(12);
 /// Whether WebKit's sandbox works on this computer: a process of its own makes a page in one, and
 /// says whether it really is in there.
 pub fn has_sandbox() -> bool {
-    if std::fs::read_to_string(trying()).is_ok_and(|v| v == VERSION) {
-        // the last time it was switched on the program was gone before the page was up: WebKit ends
-        // it where the sandbox can't be had after all, however well it went when it was tried
-        tracing::warn!("plugin view: the sandbox ended the program the last time; left out");
+    let ended = std::fs::read_to_string(trying()).map_or(0, |mark| ended(&mark, &versions()));
+    ENDED.store(ended, Ordering::Relaxed);
+    if ended >= ENOUGH {
+        // each time it was switched on the program was gone before the page was up: WebKit ends it
+        // where the sandbox can't be had after all, however well it went when it was tried
+        tracing::warn!("plugin view: the sandbox ended the program {ended} times; left out");
         return false;
     }
     let run = || -> std::io::Result<bool> {
@@ -109,13 +112,66 @@ pub fn has_sandbox() -> bool {
     there
 }
 
-/// In the mark below: another version of the program tries again.
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// So often in a row the program has to be gone: once may have been a power cut.
+const ENOUGH: u32 = 2;
+/// How often it was, when this run began; none any more once a page was in the sandbox.
+static ENDED: AtomicU32 = AtomicU32::new(0);
+/// The mark below is of a view of this run.
+static MARKED: AtomicBool = AtomicBool::new(false);
 
 /// There from when a view is made with the sandbox until its page is seen to be in it, or the view
-/// is closed: the program is still there then.
+/// is closed: the program is still there then. A run that leaves the sandbox out leaves it as it is.
 fn trying() -> std::path::PathBuf {
     sk_core::paths::config_dir().join("plugin-sandbox-trying")
+}
+
+/// In the mark: with another version of the program or of WebKit it is tried again.
+fn versions() -> String {
+    use webkit2gtk::ffi;
+    // SAFETY: they only tell the library's version
+    let v = unsafe {
+        [
+            ffi::webkit_get_major_version(),
+            ffi::webkit_get_minor_version(),
+            ffi::webkit_get_micro_version(),
+        ]
+    };
+    format!("{} {}.{}.{}", env!("CARGO_PKG_VERSION"), v[0], v[1], v[2])
+}
+
+/// Whether no view may be made here that the user didn't ask for; what to tell them then. A view with
+/// the sandbox can end the program ([`trying`]), and it must not end while nobody does anything: here
+/// the user's click is waited for, and they are told when it went wrong the last time.
+pub fn unasked() -> Option<&'static str> {
+    let left = std::fs::read_to_string(trying()).map_or(0, |mark| ended(&mark, &versions()));
+    Some(if (1..ENOUGH).contains(&left) {
+        "ended"
+    } else {
+        ""
+    })
+}
+
+/// How often in a row the program was gone with the sandbox, by the mark that was left.
+fn ended(mark: &str, versions: &str) -> u32 {
+    let of = mark.rsplit_once(' ').filter(|m| m.0 == versions);
+    of.and_then(|m| m.1.parse().ok()).unwrap_or(0)
+}
+
+/// A view is about to be made with the sandbox.
+fn mark() {
+    let n = ENDED.load(Ordering::Relaxed) + 1;
+    if let Err(e) = std::fs::write(trying(), format!("{} {n}", versions())) {
+        tracing::warn!("plugin view: {}: {e}", trying().display());
+    }
+    MARKED.store(true, Ordering::Relaxed);
+}
+
+/// And the program is still there.
+fn unmark() {
+    if MARKED.swap(false, Ordering::Relaxed) {
+        ENDED.store(0, Ordering::Relaxed);
+        let _ = std::fs::remove_file(trying());
+    }
 }
 
 /// The other side of [`has_sandbox`]: the exit code. No window comes up.
@@ -170,13 +226,17 @@ fn apart(pid: i32) -> Option<bool> {
 
 /// The same of the open view's page.
 pub fn kept_in(_shown: &Shown) -> Option<bool> {
+    page_apart()
+}
+
+fn page_apart() -> Option<bool> {
     let before = BEFORE.with(|b| b.borrow().clone());
     let mut new = processes()
         .into_iter()
         .filter(|p| !before.contains_key(&p.0));
     let kept_in = apart(new.find(|p| p.1)?.0);
     if kept_in.is_some() {
-        let _ = std::fs::remove_file(trying());
+        unmark();
     }
     kept_in
 }
@@ -250,8 +310,8 @@ pub fn build(
             .map(|p| (p.0, private(p.0)))
             .collect()
     });
-    if sandbox && let Err(e) = std::fs::write(trying(), VERSION) {
-        tracing::warn!("plugin view: {}: {e}", trying().display());
+    if sandbox {
+        mark();
     }
     // wry takes no session, but a view whose session the new one shares: an empty one
     let first = WebView::with_context(&session(serve, sandbox)?);
@@ -263,6 +323,12 @@ pub fn build(
         s.set_enable_media_stream(false);
         s.set_enable_fullscreen(false);
     }
+    // as soon as there is a page: a program that is ended a moment later wasn't ended by the sandbox
+    web.connect_load_changed(|_, _| {
+        if MARKED.load(Ordering::Relaxed) {
+            page_apart();
+        }
+    });
     web.connect_enter_fullscreen(|_| true);
     web.connect_permission_request(|_, r| {
         r.deny();
@@ -329,7 +395,7 @@ pub fn end_process(shown: &Shown) {
 /// hangs on something the view holds: neither would ever be freed, nor the session with the
 /// sandbox's three processes, one more set with every view.
 pub fn let_go(shown: Shown) {
-    let _ = std::fs::remove_file(trying());
+    unmark();
     let hears = shown.view.webview().user_content_manager();
     drop(shown);
     if let Some(m) = hears {
@@ -414,3 +480,26 @@ pub fn memory(_shown: &Shown) -> u64 {
 
 #[cfg(feature = "probe")]
 pub fn click(_shown: &Shown) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_sandbox_is_left_out_after_the_second_end_in_a_row() {
+        for (mark, n) in [
+            ("0.3.8 2.48.1 1", 1),
+            ("0.3.8 2.48.1 2", 2),
+            // another version of the program, of WebKit: from the beginning
+            ("0.3.7 2.48.1 2", 0),
+            ("0.3.8 2.48.0 2", 0),
+            // as 0.3.8 wrote it while it was made, and nonsense
+            ("0.3.8", 0),
+            ("0.3.8 2.48.1", 0),
+            ("0.3.8 2.48.1 x", 0),
+            ("", 0),
+        ] {
+            assert_eq!(ended(mark, "0.3.8 2.48.1"), n, "{mark:?}");
+        }
+    }
+}

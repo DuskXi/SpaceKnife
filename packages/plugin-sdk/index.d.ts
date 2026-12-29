@@ -27,6 +27,8 @@ export type ErrorCode =
   | "BAD_REQUEST"
   /** an answer or a message can have 1 MB */
   | "TOO_LARGE"
+  /** `survey`: too much for one question; `message` says what to narrow down */
+  | "TOO_MANY"
   /** there is no such tool or call */
   | "UNKNOWN"
   /** the user was asked and said no: don't ask again by yourself */

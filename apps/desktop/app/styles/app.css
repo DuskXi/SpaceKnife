@@ -400,8 +400,9 @@ button.pane-crumb:hover { background: var(--sk-color-bg-hover); color: var(--sk-
 .plugin-loading .plugin-name { max-width: 100%; font-size: 15px; }
 .plugin-loading-icon { animation: plugin-breathe 1.8s ease-in-out infinite; }
 @keyframes plugin-breathe { 50% { opacity: 0.55; transform: scale(0.96); } }
-/* at the foot, as high whether it is at something or not: the page above never moves for it */
-.plugin-busy { position: relative; flex: none; display: flex; align-items: center; height: 34px; padding: 0 12px; border-top: 1px solid var(--sk-color-line-subtle); background: var(--sk-color-bg-panel); font-size: 12px; }
+/* at the foot, as high whether it is at something or not: with nothing in it, it is only the end of the panel */
+.plugin-busy { position: relative; flex: none; display: flex; align-items: center; height: 34px; padding: 0 12px; border-top: 1px solid transparent; background: var(--sk-color-bg-panel); font-size: 12px; }
+.plugin-busy.on { border-top-color: var(--sk-color-line-subtle); }
 .plugin-busy > .plugin-progress { flex: 1 1 auto; }
 .plugin-progress.line .sb-bar { position: absolute; inset: -1px 0 auto; height: 3px; border-radius: 0; }
 .plugin-progress.line .ghost.small { height: 24px; }

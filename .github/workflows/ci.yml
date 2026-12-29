@@ -26,6 +26,7 @@ jobs:
       rust: ${{ steps.areas.outputs.rust }}
       desktop: ${{ steps.areas.outputs.desktop }}
       electron: ${{ steps.areas.outputs.electron }}
+      plugins: ${{ steps.areas.outputs.plugins }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -51,10 +52,55 @@ jobs:
             areas=$(bash .github/scripts/ci-areas.sh < changed.txt)
           else
             echo "(everything)" > changed.txt
-            areas=$'rust=true\ndesktop=true\nelectron=true'
+            areas=$'rust=true\ndesktop=true\nelectron=true\nplugins=true'
           fi
           echo "$areas" | tee -a "$GITHUB_OUTPUT"
           { echo "### Jobs to run"; echo; echo "$areas" | sed 's/^/- /'; echo; echo "Changed files:"; echo; echo '```'; cat changed.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  # The official plugins (plugins/): what a program would say of each manifest and package, the plugins'
+  # own tests, and the workflow that publishes them, rehearsed on this machine with a key for trying out.
+  plugins:
+    name: Plugins
+    needs: changes
+    if: needs.changes.outputs.plugins == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Rust (rust-toolchain.toml)
+        run: rustup toolchain install --no-self-update
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: plugins
+
+      - name: Set up Node 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Build the command line
+        run: cargo build --locked -p sk-server --features test-catalog --bin spaceknife-cli
+
+      - name: Manifests and files
+        run: |
+          shopt -s nullglob
+          for m in plugins/*/plugin.toml; do
+            target/debug/spaceknife-cli plugin check "$(dirname "$m")"
+          done
+
+      - name: The plugins' own tests
+        run: |
+          shopt -s nullglob
+          for d in tests/plugins/*/; do
+            [ "$d" != tests/plugins/isolation/ ] || continue
+            all=("$d"*.test.mjs)
+            [ ${#all[@]} -eq 0 ] || node --test "${all[@]}"
+          done
+
+      - name: The workflow that publishes them, rehearsed
+        run: node tools/plugins/rehearse.mjs target/debug/spaceknife-cli
 
   rust:
     name: Rust · ${{ matrix.os }}
@@ -345,7 +391,7 @@ jobs:
   # name, so requiring each job would leave a pull request waiting forever.
   result:
     name: CI passed
-    needs: [changes, rust, fs-matrix, desktop, electron]
+    needs: [changes, plugins, rust, fs-matrix, desktop, electron]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

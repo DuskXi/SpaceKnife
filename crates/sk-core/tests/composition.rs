@@ -693,6 +693,21 @@ fn check_sums(nodes: &Nodes, node: u32) -> c::Groups {
         .map(|x| (x.purpose, (x.bytes, x.files)))
         .collect();
     assert_eq!(sums, want);
+    // and what the class tree has most of its files as, from the class down
+    let classes = sk_core::layout::Basis::for_scan().classes(nodes);
+    let tree = &classes.kinds.tree;
+    let told = c::groups_in(nodes, node, 10, &classes).unwrap();
+    assert_eq!(told.tree, tree.version);
+    for (x, y) in g.list.iter().zip(&told.list) {
+        assert_eq!((x.purpose, x.bytes, x.files), (y.purpose, y.bytes, y.files));
+        let mut tops = vec![(0, 0); tree.tops()];
+        for (i, _) in (of.iter().enumerate()).filter(|(_, p)| **p == x.purpose as u8 + 1) {
+            let top = &mut tops[tree.top_of(classes.detail_of(nodes, i as u32))];
+            *top = (top.0 + nodes.alloc(i as u32), top.1 + 1);
+        }
+        let own = tops[tree.top_of(y.detail.unwrap())];
+        assert_eq!(Some(&own), tops.iter().max(), "{:?}", x.purpose);
+    }
     for x in &g.list {
         let named: i64 = x.places.iter().map(|p| p.bytes).sum();
         assert_eq!(named + x.more_bytes, x.bytes);
@@ -1000,6 +1015,64 @@ fn a_mix_says_what_of() {
     assert_eq!(
         mix(&[("layer", 40), ("sdr", 38), ("png", 22)]),
         "多数是 .layer、.sdr 文件，不认识这种扩展名；另有图片"
+    );
+}
+
+/// A game's films are films by themselves and the game's in the picture: both are said.
+#[test]
+fn parts_say_what_the_class_tree_has_them_as() {
+    let game = |name: &str| {
+        (
+            name.to_owned(),
+            dir([
+                many("film", 4, "mp4", 90 * MB),
+                many("data", 3, "pak", 80 * MB),
+            ]),
+        )
+    };
+    let store = build(&d([
+        (
+            "steamapps",
+            dir([
+                at("appmanifest_1.acf", f(400)),
+                at("common", dir([vec![game("Alpha"), game("Beta")]])),
+            ]),
+        ),
+        (
+            "films",
+            dir([
+                many("a", 6, "mkv", 90 * MB),
+                many("list", 2, "json", 9 * KB),
+            ]),
+        ),
+    ]));
+    let nodes = store.read();
+    let classes = sk_core::layout::Basis::for_scan().classes(&nodes);
+    let tree = &classes.kinds.tree;
+    let told = |p: &str| -> Vec<(Material, String)> {
+        let l = c::look_in(&nodes, find(&nodes, p), &classes).unwrap();
+        assert_eq!(l.tree, tree.version);
+        let detail = |d: Option<u8>| tree.detail_id(d.unwrap() as usize);
+        l.parts
+            .iter()
+            .map(|p| (p.material, detail(p.detail)))
+            .collect()
+    };
+    assert_eq!(
+        told("steamapps"),
+        [
+            (Material::Video, "game/video".into()),
+            (Material::GameAsset, "game/packs".into())
+        ]
+    );
+    assert_eq!(told("films"), [(Material::Video, "video/mkv".into())]);
+    // a little more of them in games: films all the same
+    assert_eq!(
+        told(""),
+        [
+            (Material::Video, "video/mkv".into()),
+            (Material::GameAsset, "game/packs".into())
+        ]
     );
 }
 

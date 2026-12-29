@@ -47,6 +47,20 @@ pub enum PluginCommand {
     /// Write two snapshots of a made-up disk, for a plugin's preview, into a data folder of its own.
     #[command(hide = true)]
     Sample { home: PathBuf },
+    /// For the workflow that publishes the official plugins (docs/plugins.md, section 8.6): one of
+    /// its files as this program reads it, as JSON. An error when the program would not take it.
+    #[command(hide = true)]
+    Paper {
+        /// official, listed or advisories
+        paper: String,
+        file: PathBuf,
+        /// The file is what is to be signed, not a signed one.
+        #[arg(long)]
+        text: bool,
+    },
+    /// A TOML file as JSON, for the same.
+    #[command(hide = true)]
+    Toml { file: PathBuf },
 }
 
 pub fn plugin(cmd: PluginCommand) -> i32 {
@@ -72,7 +86,68 @@ pub fn plugin(cmd: PluginCommand) -> i32 {
             json,
             allow,
         } => pack(&path, out, json, &allow),
+        PluginCommand::Paper { paper, file, text } => done(paper_of(&paper, &file, text)),
+        PluginCommand::Toml { file } => done(toml_of(&file)),
     }
+}
+
+fn done(made: Result<serde_json::Value, String>) -> i32 {
+    match made {
+        Ok(v) => {
+            print_line(&v.to_string());
+            0
+        }
+        Err(e) => {
+            eprint_line(&e);
+            1
+        }
+    }
+}
+
+fn read(file: &Path) -> Result<Vec<u8>, String> {
+    std::fs::read(file).map_err(|e| format!("{}: {}", file.display(), crate::util::os_message(&e)))
+}
+
+fn toml_of(file: &Path) -> Result<serde_json::Value, String> {
+    let text = String::from_utf8(read(file)?).map_err(|e| e.to_string())?;
+    toml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))
+}
+
+fn paper_of(name: &str, file: &Path, text: bool) -> Result<serde_json::Value, String> {
+    use plugins::signed::{MAX_BYTES, Paper, open};
+    let all = [Paper::Official, Paper::Listed, Paper::Advisories];
+    let paper = all.into_iter().find(|p| p.name() == name);
+    let paper = paper.ok_or_else(|| format!("there is no {name:?}"))?;
+    let bytes = read(file)?;
+    let (text, spare) = if text {
+        let text = String::from_utf8(bytes).map_err(|e| e.to_string())?;
+        (text, false)
+    } else {
+        let keys = crate::plugins::tryout::KEYS;
+        let keys = keys.of(paper).ok_or("this program has no keys yet")?;
+        let o = open(paper, &bytes, keys)?;
+        (o.text, o.spare)
+    };
+    if text.len() > MAX_BYTES / 2 {
+        return Err("it is too long: programs take 4 MB of it, signed".into());
+    }
+    let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    if paper == Paper::Advisories {
+        let known = plugins::advisories::Advisories::read(&text, false)?;
+        let given = v["advisories"]
+            .as_array()
+            .map_or(0, |a| a.iter().filter(|e| e["withdrawn"] != true).count());
+        if known.count() != given {
+            return Err(format!(
+                "this program understands {} of the {given} entries: a wrong field, or a number \
+                 that is there twice",
+                known.count()
+            ));
+        }
+    } else {
+        plugins::catalog::Catalog::read(paper, &text)?;
+    }
+    Ok(serde_json::json!({"serial": v["serial"], "spare": spare, "text": text}))
 }
 
 /// What [`sk_core::plugins::check`] and [`traces`] found, printed; None when something is wrong.

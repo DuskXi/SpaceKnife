@@ -3062,6 +3062,13 @@
           "format": "int64",
           "type": "integer"
         },
+        "class_version": {
+          "default": 0,
+          "description": "`ClassTree.version` the parts' `detail`s belong to",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "count": {
           "description": "So many of them lie in it side by side; 1: it is one",
           "format": "int64",
@@ -4252,6 +4259,16 @@
           "description": "Allocated bytes",
           "format": "int64",
           "type": "integer"
+        },
+        "detail": {
+          "default": null,
+          "description": "What most of these files are in the class tree: a place among its `details` (`class_version` says of which tree)",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "files": {
           "format": "int64",
@@ -6331,7 +6348,7 @@
       "description": "What a plugin's page says it is at (docs/plugins.md, section 5.7), in its own words.",
       "properties": {
         "bar": {
-          "description": "With a bar over its page; else only its icon shows it",
+          "description": "With a bar below its page; else only its icon shows it",
           "type": "boolean"
         },
         "detail": {
@@ -6359,13 +6376,18 @@
             "integer",
             "null"
           ]
+        },
+        "typing": {
+          "description": "The keyboard is in a field of its page: the page stays where it is",
+          "type": "boolean"
         }
       },
       "required": [
         "text",
         "detail",
         "stop",
-        "bar"
+        "bar",
+        "typing"
       ],
       "type": "object"
     },
@@ -8650,6 +8672,16 @@
           "format": "int64",
           "type": "integer"
         },
+        "detail": {
+          "default": null,
+          "description": "What most of its files are in the class tree: a place among its `details` (`class_version` says of which tree)",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "files": {
           "format": "int64",
           "type": "integer"
@@ -10648,6 +10680,13 @@
         "bytes": {
           "description": "Allocated bytes",
           "format": "int64",
+          "type": "integer"
+        },
+        "class_version": {
+          "default": 0,
+          "description": "`ClassTree.version` the groups' `detail`s belong to",
+          "format": "uint64",
+          "minimum": 0,
           "type": "integer"
         },
         "files": {

@@ -348,7 +348,7 @@ const syntheticView = computed(() => {
         </section>
         <!-- apart from the program's own actions at the foot of the column: a plugin may call its
              button what it likes -->
-        <InspectorContents v-if="look && look.look.parts.length" :look="look.look" :known="isKnown" :view-id="viewId" :levels="summary.levels" />
+        <InspectorContents v-if="look && look.look.parts.length" :look="look.look" :known="isKnown" :view-id="viewId" />
         <section v-if="offers.length" class="ins-section">
           <h3>{{ t("插件") }}</h3>
           <button v-for="{ plugin: p, place } in offers" :key="p.id" class="ghost small plugin-offer" @click="chooseCommand(p.id, place.command)">

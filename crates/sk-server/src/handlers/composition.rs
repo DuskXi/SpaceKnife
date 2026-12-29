@@ -54,10 +54,12 @@ fn folder_look(l: &Look) -> FolderLook {
                 files: i64::from(p.files),
                 bytes: p.bytes,
                 share: p.share,
+                detail: p.detail.map(u32::from),
             })
             .collect(),
         files: i64::from(l.files),
         bytes: l.bytes,
+        class_version: l.tree,
     }
 }
 
@@ -95,11 +97,13 @@ fn purposes(nodes: &Nodes, generation: u64, g: Groups) -> TreePurposesResult {
                     .collect(),
                 more: i64::from(x.more),
                 more_bytes: x.more_bytes,
+                detail: x.detail.map(u32::from),
             })
             .collect(),
         files: i64::from(g.files),
         bytes: g.bytes,
         generation,
+        class_version: g.tree,
     }
 }
 
@@ -143,8 +147,8 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
             latest
                 .run(key, move || -> RpcResult<TreePurposesResult> {
                     let nodes = h.store.read();
-                    let found = h.folder_classes.found(&nodes);
-                    let g = c::groups(&nodes, p.node, p.places as usize, Some(&found));
+                    let classes = h.ctx.basis.classes(&nodes);
+                    let g = c::groups_in(&nodes, p.node, p.places as usize, &classes);
                     let g = g.map_err(failed)?;
                     Ok(purposes(&nodes, h.store.generation(), g))
                 })

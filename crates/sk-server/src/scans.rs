@@ -536,14 +536,13 @@ impl ScanHandle {
     /// asked for, never while scanning.
     pub fn look(&self, node: NodeId) -> Result<Arc<Look>, sk_store::StoreError> {
         let nodes = self.store.read();
-        if let Some(l) = self.known_look(&nodes, node) {
+        let classes = self.ctx.basis.classes(&nodes);
+        // (one from `looks_below` doesn't say what the class tree has its parts as)
+        let version = classes.kinds.tree.version;
+        if let Some(l) = self.known_look(&nodes, node).filter(|l| l.tree == version) {
             return Ok(l);
         }
-        let look = Arc::new(sk_core::composition::look(
-            &nodes,
-            node,
-            Some(&self.folder_classes.found(&nodes)),
-        )?);
+        let look = Arc::new(sk_core::composition::look_in(&nodes, node, &classes)?);
         self.keep_looks(&nodes, [(node, look.clone())]);
         Ok(look)
     }

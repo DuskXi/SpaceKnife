@@ -16,7 +16,7 @@ import { fmtAgo, fmtDateTime, fmtInt, fmtPct, fmtSize, sizeParts } from "@/lib/f
 import { cardAvoid, hiddenGap, hoverFacts, placeCard, splitPlaceholders } from "@/lib/hoverCard";
 import { t } from "@/lib/i18n";
 import { litSpans, placeAtEnd, splitPath } from "@/lib/knownPath";
-import { type Inside, lookColor, lookTitle, partsLine, partsShown } from "@/lib/look";
+import { lookColor, lookTitle, partsLine, partsShown } from "@/lib/look";
 import { nodeMarks } from "@/lib/places";
 import type { TreeNodeResult } from "@/protocol/generated";
 import { call } from "@/state/actions";
@@ -158,10 +158,7 @@ const contents = computed(() => {
   const l = look.value?.look;
   if (!l?.parts.length) return null;
   const { parts, rest } = partsShown(l, 5);
-  // what most of it is in the class tree: enough to tell whether its files are taken over by a project
-  const at = info.value?.class_at;
-  const inside: Inside = at && tree.value?.version === at.version ? new Map([[tree.value.node(3, at.detail.index), (l.bytes * at.detail.percent) / 100]]) : new Map();
-  const bar = parts.map((p) => ({ key: p.material, share: p.share, color: lookColor(p.material, p.bytes, colors.value, inside) }));
+  const bar = parts.map((p) => ({ key: p.material, share: p.share, color: lookColor(p.detail, l.class_version, colors.value) }));
   if (rest) bar.push({ key: "rest", share: rest.share, color: "transparent" });
   // a rule has said what it is: here is only what is in it
   return { parts: bar, title: known.value?.sure === "known" ? "" : lookTitle(l), line: partsLine(l) };

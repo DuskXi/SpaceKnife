@@ -546,15 +546,15 @@ export interface MeasureArgs {
   by_class?: boolean;
   /** Only files that this filter matches, as `find` takes it. */
   filter?: string | null;
-  /** Only files that lie in members of one of these sets. */
+  /** Only files that lie in members of one of these sets, or are one. */
   in?: string[];
   largest?: number;
   /** List so many of the files modified last, and of the largest (at most 20). */
   newest?: number;
   syntax?: string | null;
   /**
-   * Leave out what lies in members of these sets. The table's own set: what lies in another of
-   * its members counts for that one only.
+   * Leave out what lies in members of these sets, and files that are members themselves. The
+   * table's own set: what lies in another of its members counts for that one only.
    */
   without?: string[];
 }

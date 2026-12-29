@@ -144,15 +144,19 @@ const TRIAL: &str = "trial";
 
 /// Nobody is waiting: tries the walls in a view made as a plugin's is, so that the first plugin the
 /// user opens doesn't have to wait for that. When it fails, or a plugin is opened meanwhile, nothing
-/// is lost: it is looked at then, as if this had not been.
+/// is lost: it is looked at then, as if this had not been. `ended`: it wasn't tried, and the last time
+/// a plugin was opened the program ended.
 #[tauri::command]
-pub async fn plugin_warm(app: AppHandle, window: WebviewWindow, place: Place) {
+pub async fn plugin_warm(app: AppHandle, window: WebviewWindow, place: Place) -> &'static str {
+    if let Some(news) = platform::unasked() {
+        return news;
+    }
     let held = || CHECKED.lock().unwrap_or_else(|e| e.into_inner()).is_some();
     let Some(server) = app.state::<crate::backend::Backend>().server() else {
-        return;
+        return "";
     };
     if held() || unsupported().is_some() {
-        return;
+        return "";
     }
     let sandbox = system_sandbox(&server).await;
     let page = Page::new(TRIAL, "", Default::default(), Addresses::tauri());
@@ -171,6 +175,7 @@ pub async fn plugin_warm(app: AppHandle, window: WebviewWindow, place: Place) {
         tracing::warn!("plugin view: the check ahead: {e}");
         let _ = on_main(&app, end_trial).await;
     }
+    ""
 }
 
 fn end_trial() {

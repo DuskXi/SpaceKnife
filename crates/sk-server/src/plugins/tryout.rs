@@ -5,7 +5,13 @@
 //! for official must not be so for the user's. `tools/package_checks.mjs` looks for [`MARK`] in every
 //! file that a release ships.
 
+use sk_core::plugins::signed::Keys;
+
 use super::shelf::LocalCatalog;
+
+/// The keys that `spaceknife-cli plugin paper` takes a signature by.
+#[cfg(not(feature = "test-catalog"))]
+pub const KEYS: Keys = Keys::OURS;
 
 #[cfg(not(feature = "test-catalog"))]
 pub fn from_env() -> Option<LocalCatalog> {
@@ -15,11 +21,11 @@ pub fn from_env() -> Option<LocalCatalog> {
 #[cfg(feature = "test-catalog")]
 pub const MARK: &str = "SPACEKNIFE-TRYOUT-CATALOG";
 
+/// Their private halves are made from words that are in the tool.
 #[cfg(feature = "test-catalog")]
-pub fn from_env() -> Option<LocalCatalog> {
-    use sk_core::plugins::signed::{Key, Keys, Pair};
-    /// Their private halves are made from words that are in the tool.
-    const KEYS: Keys = Keys {
+pub const KEYS: Keys = {
+    use sk_core::plugins::signed::{Key, Pair};
+    Keys {
         official: Some(Pair {
             used: Key {
                 name: "tryout-1",
@@ -37,7 +43,11 @@ pub fn from_env() -> Option<LocalCatalog> {
             },
         }),
         listed: None,
-    };
+    }
+};
+
+#[cfg(feature = "test-catalog")]
+pub fn from_env() -> Option<LocalCatalog> {
     let folder = std::env::var_os("SPACEKNIFE_TRYOUT_CATALOG").filter(|f| !f.is_empty())?;
     if std::env::var_os("SPACEKNIFE_HOME").is_none_or(|h| h.is_empty()) {
         tracing::error!("{MARK}: not used without a SPACEKNIFE_HOME of its own");

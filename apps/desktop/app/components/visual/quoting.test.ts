@@ -48,7 +48,7 @@ it("takes what a frame has in it, with Ctrl held, and gives it when that is let 
   expect(q.picked.value).toMatchObject({ n: 2, frame: { x: 90, y: 60, w: 170, h: 60 } }); // the second file, the one beside
   expect(q.picked.value!.path).toContain("M");
   q.onUp(at(130, 60));
-  expect([q.took(), q.took(), told()]).toEqual([true, false, []]);
+  expect([q.took(), q.took(), q.was(), told()]).toEqual([true, false, true, []]);
   // one more, and one of them not
   for (const x of [20, 125]) (q.onDown(at(x, 50)), q.onUp(at(x, 50)));
   expect([q.picked.value!.n, q.picked.value!.frame]).toEqual([2, null]);
@@ -89,7 +89,8 @@ it("is over with Esc, another key, the window left, or another picture; a file's
 
 it("is nothing without a plugin that takes it, nor by a made-up event, nor in a comparison", () => {
   const q = make();
-  const no = () => (q.onDown(at(20, 50)), q.onUp(at(20, 50)), expect([q.picked.value, q.took()]).toEqual([null, false]));
+  // (then a click with Ctrl held is a click, and a double click one, as without plugins)
+  const no = () => (q.onDown(at(20, 50)), q.onUp(at(20, 50)), expect([q.picked.value, q.took(), q.was()]).toEqual([null, false, false]));
   q.onDown(at(20, 50, { isTrusted: false }));
   expect(q.picked.value).toBeNull();
   set({ views: { v1: { state: { scan_id: "c", compare: {} } } } as never });
