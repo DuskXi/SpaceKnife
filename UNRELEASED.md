@@ -31,6 +31,9 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
 - **Point at a row, see it in the picture.** Rest the pointer on a class, a color in the legend, one of the largest files, a tag, a search result, a change in a comparison or an item in the delete basket, and its blocks are striped while the rest dims. Where only part of a block is it, that much of the block is striped. In the command palette a filter shows what it would leave before you press Enter. The other way round, pointing at a block marks its row in the list. The filter and the selection stay as they are; Settings › Appearance › **Light up what you point at in a list** switches it off.
 - **Known places have a light.** Folders such as a Steam library, Docker's data or a Git repository have a light along their edge and say what they are, and the parts of a path that belong to one are bracketed. Only the largest few in a picture are lit, and several of a kind side by side share one light. One that is only named like that has no light and says "Named like …". It only says what a folder is, not that it can be deleted. Settings › Appearance › Point out known places turns it off.
 - **See what is mostly in a folder.** The hover card and the details panel have a bar and a line such as "Looks like: Model training (4 of them)", and the details say why. The **Classes** page can sort **By purpose** instead: how much goes to models and training, photos, code and projects, and where the largest places are. All of it is worked out from names, extensions and sizes; no file is read.
+- **Scanning several drives at once is much faster on Windows.** As soon as you picked more than one place, SpaceKnife listed every folder of all of them, even of drives it could have read in seconds. Now each one is read the fastest way there is for it, all at the same time: whole NTFS drives with the MFT quick scan, the rest folder by folder. Two drives with 14 million items together took 13 seconds instead of 27 on the test computer.
+  - **Scan details**, the status bar and the log say how each place was read and how long it took. If the quick scan doesn't work for one drive, only that one is listed instead, and you see why.
+  - The disk load limit now applies to each physical disk on its own. It used to follow the first one only.
 
 ### Fixes
 
@@ -83,6 +86,9 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
 - **指着一行，图上就亮。** 鼠标停在一个类别、图例里的一种颜色、一个最大文件、一种标签、一条匹配结果、对比里的一项变化或删除篮里的一项上，它在图上的块就盖上条纹，其余变暗。一块里只有一部分是它时，占多少铺多少。在命令面板里写过滤式，不用按回车就看得到会剩下哪些。反过来，指着图上的一块，列表里代表它的那一行会标出来。过滤和选中都不变；不想要就关掉「设置 › 外观 › 在图上亮出指着的那一行」。
 - **认得的地方亮一道光。** Steam 游戏库、Docker 的数据、Git 仓库这类文件夹，边上有一道光，写着它是什么；路径里属于它的几段也括起来。一幅图里只亮最大的几处，挨在一起的同类合成一道。只是名字像的不亮，写「像是…」。它只说明这是什么，不表示可以删。设置「外观 › 标出认得的地方」可以关掉。
 - **文件夹里主要是什么，一眼看得到。** 悬停卡和详情面板多了一条占比和一句话，比如「看起来是模型训练，有 4 个」，详情里写着凭什么。「类别」页可以换成「按用途」：模型和训练、照片和图片、代码和项目各占多少，最大的几处在哪。都按名字、扩展名和大小推断，不读文件内容。
+- **Windows 上一次扫几个盘快多了。** 以前只要选了不止一个位置，就全部逐个文件夹地列，连几秒就能读完的盘也一样。现在每个位置各用最快的办法，同时进行：整个 NTFS 盘用 MFT 快速扫描，其余的逐个文件夹列出。在测试用的电脑上，两个盘共 1400 万项从 27 秒降到 13 秒。
+  - 「扫描详情」、状态栏和日志写明每个位置用的是哪种、花了多久。某个盘用不了快速扫描时，只有它改用硬扫描，并写明原因。
+  - 磁盘负载上限现在对每块物理磁盘分别起作用，以前只看第一块。
 
 ### 修复
 

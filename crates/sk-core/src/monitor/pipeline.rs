@@ -22,7 +22,7 @@
 //! Changes run under the store's [`sk_store::Writer`]; [`MonitorHooks`] lets the views remap
 //! their node ids (while the writer is held) and flash what changed (after). While a hard scan
 //! still runs, folders with children waiting in its queue are deferred; while an MFT scan reads,
-//! everything waits for its tree.
+//! everything waits for its tree (in a scan of several drives, what changes on the drive read).
 //!
 //! Per-folder watchers (inotify, polling) get the scan's folders in ticks ([`ScanMonitor::feed`]),
 //! once the scan has listed them and only those it could list, with the mtime the scan recorded
@@ -164,6 +164,11 @@ pub trait MonitorHooks {
     fn mft_running(&self) -> bool {
         false
     }
+    /// Of a scan of several roots, those (their places) whose tree is read elsewhere and comes in
+    /// at once ([`crate::scan::Scanner::take_root`]): changes in them wait for it.
+    fn roots_read_elsewhere(&self) -> Vec<usize> {
+        Vec::new()
+    }
     /// Rows moved: called with the writer held (`nodes` is its view); views remap their ids.
     /// Never take the store's read or write guard in here.
     fn remapped(&mut self, _nodes: &Nodes, _remap: &IdRemap) {}
@@ -231,8 +236,9 @@ pub struct MonitorOptions {
     pub hard_rule: bool,
     /// Hard links count once ([`crate::scan::Scanner::links_once`]).
     pub links_once: bool,
-    /// The disk-load limit of the scan (asked before each listing batch while it runs).
-    pub gate: Option<Arc<dyn IoGate>>,
+    /// The disk-load limit of each root's disk, in the order of the roots (empty: no limit), asked
+    /// before each listing batch while the scan runs.
+    pub gates: Vec<Option<Arc<dyn IoGate>>>,
     /// The change journal (Windows, elevated helper running).
     pub usn: Option<Arc<dyn UsnSource>>,
     /// When the scan started (its first listing; None: when the monitor is made). Per-folder
@@ -256,7 +262,7 @@ impl Default for MonitorOptions {
             poll_rate: 2000,
             hard_rule: true,
             links_once: true,
-            gate: None,
+            gates: Vec::new(),
             usn: None,
             listed_after: None,
             dirty_max_wait: DIRTY_MAX_WAIT,
@@ -808,6 +814,20 @@ impl ScanMonitor {
             q.extend(later);
             return;
         }
+        let away = hooks.roots_read_elsewhere();
+        let batch = if away.is_empty() {
+            batch
+        } else {
+            let (keep, now): (Vec<Change>, Vec<Change>) = batch.into_iter().partition(|c| {
+                self.root_index(&c.path)
+                    .is_some_and(|root| away.contains(&root))
+            });
+            let mut q = self.inbox.queue.locked();
+            let later = std::mem::take(&mut *q);
+            *q = keep;
+            q.extend(later);
+            now
+        };
         let r =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.process(batch, hooks)));
         if r.is_err() {
@@ -1304,8 +1324,23 @@ impl ScanMonitor {
             .collect()
     }
 
-    fn permit(&self, running: bool) {
-        if let (Some(g), true) = (&self.opts.gate, running) {
+    /// The leave of the disks of these roots to read, while the scan runs.
+    fn permit(&self, running: bool, roots: impl Iterator<Item = usize>) {
+        if !running || self.opts.gates.is_empty() {
+            return;
+        }
+        let mut roots: Vec<usize> = roots.collect();
+        roots.sort_unstable();
+        roots.dedup();
+        let mut asked: Vec<&Arc<dyn IoGate>> = Vec::new();
+        for g in roots
+            .iter()
+            .filter_map(|&r| self.opts.gates.get(r)?.as_ref())
+        {
+            if asked.iter().any(|a| Arc::ptr_eq(a, g)) {
+                continue; // two roots on one disk
+            }
+            asked.push(g);
             while g.permit(Duration::from_millis(100)).is_none() {
                 if self.stop.load(Ordering::SeqCst) {
                     return;
@@ -1360,7 +1395,7 @@ impl ScanMonitor {
         items.sort_by_key(|i| std::cmp::Reverse(i.2));
         let mut listed: HashMap<NodeId, SliceResult> = HashMap::new();
         for chunk in items.chunks(LIST_BATCH) {
-            self.permit(running);
+            self.permit(running, chunk.iter().filter_map(|i| self.root_index(&i.1)));
             let this: &ScanMonitor = self;
             let got: Vec<(NodeId, Option<SliceResult>)> = std::thread::scope(|s| {
                 let hs: Vec<_> = chunk
@@ -1488,7 +1523,7 @@ impl ScanMonitor {
         while !queue.is_empty() && !self.stop.load(Ordering::SeqCst) {
             let rest = queue.split_off(queue.len().min(LIST_BATCH));
             let batch = std::mem::replace(&mut queue, rest);
-            self.permit(running);
+            self.permit(running, batch.iter().map(|t| t.root as usize));
             let Ok(res) = hardscan::scan_slice(batch, &opts) else {
                 return;
             };

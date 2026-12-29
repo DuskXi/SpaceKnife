@@ -6,7 +6,7 @@ import { computed } from "vue";
 import Icon from "@/components/ui/Icon.vue";
 import { fmtInt, fmtSize, middlePath } from "@/lib/format";
 import { t } from "@/lib/i18n";
-import { fmtRate, fmtRemaining, phaseText, scanPercent, targetName } from "@/lib/scanProgress";
+import { fmtRate, fmtRemaining, methodText, phaseText, scanPercent, targetName } from "@/lib/scanProgress";
 import type { ScanStatus } from "@/protocol/generated";
 import { call, pauseScan, resumeScan } from "@/state/actions";
 import { toast } from "@/state/store";
@@ -14,6 +14,7 @@ import { toast } from "@/state/store";
 const props = defineProps<{ scan: ScanStatus; title: string }>();
 
 const mft = computed(() => props.scan.method === "mft");
+const fast = computed(() => props.scan.roots.some((r) => r.method === "mft"));
 // an MFT scan's share comes from how much of the $MFT was read (then receiving and building)
 const pct = computed(() => (props.scan.progress != null ? scanPercent(props.scan.progress) : null));
 const used = computed(() => {
@@ -47,6 +48,10 @@ const stop = () => void call("scan.cancel", { scan_id: props.scan.scan_id }).cat
           <span v-if="scan.phase !== 'build'" class="muted">{{ t("读完后一次建好目录树") }}</span>
         </template>
         <template v-else>
+          <template v-if="fast">
+            <span class="sb-mft"><Icon name="bolt" :size="13" /> {{ methodText(scan) }}</span>
+            <span class="dot" />
+          </template>
           <span>{{ figures }}</span>
           <span class="dot" />
           <span class="mono">{{ t("{n} 项", { n: fmtInt(scan.items) }) }}</span>

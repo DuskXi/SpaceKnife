@@ -118,6 +118,50 @@
       "why": "0.3.8 by design (docs/places.md): the cloud service that keeps a scanned folder in sync, \"\" for none. A new field of ScanRootInfo."
     },
     {
+      "path": "**/roots/*/method",
+      "why": "0.3.8 by design (docs/native.md 4.3): how each root of a scan is read, how far it is and on which disk. New fields of ScanRootInfo."
+    },
+    {
+      "path": "**/roots/*/phase",
+      "why": "0.3.8 by design (docs/native.md 4.3): how each root of a scan is read, how far it is and on which disk. New fields of ScanRootInfo."
+    },
+    {
+      "path": "**/roots/*/fallback",
+      "why": "0.3.8 by design (docs/native.md 4.3): how each root of a scan is read, how far it is and on which disk. New fields of ScanRootInfo."
+    },
+    {
+      "path": "**/roots/*/done",
+      "why": "0.3.8 by design (docs/native.md 4.3): how each root of a scan is read, how far it is and on which disk. New fields of ScanRootInfo."
+    },
+    {
+      "path": "**/roots/*/items",
+      "why": "0.3.8 by design (docs/native.md 4.3): how each root of a scan is read, how far it is and on which disk. New fields of ScanRootInfo."
+    },
+    {
+      "path": "**/roots/*/bytes_alloc",
+      "why": "0.3.8 by design (docs/native.md 4.3): how each root of a scan is read, how far it is and on which disk. New fields of ScanRootInfo."
+    },
+    {
+      "path": "**/roots/*/elapsed_s",
+      "why": "0.3.8 by design (docs/native.md 4.3): how each root of a scan is read, how far it is and on which disk. New fields of ScanRootInfo."
+    },
+    {
+      "path": "**/roots/*/disk",
+      "why": "0.3.8 by design (docs/native.md 4.3): how each root of a scan is read, how far it is and on which disk. New fields of ScanRootInfo."
+    },
+    {
+      "path": "**/status/disks",
+      "why": "0.3.8 by design (docs/native.md 4.3): the load of every physical disk a scan reads, [] once it is over. A new field of ScanStatus."
+    },
+    {
+      "path": "steps/*/wait_scan/disks",
+      "why": "0.3.8 by design (docs/native.md 4.3): the load of every physical disk a scan reads, [] once it is over. A new field of ScanStatus."
+    },
+    {
+      "path": "steps/*/result/scans/*/disks",
+      "why": "0.3.8 by design (docs/native.md 4.3): the load of every physical disk a scan reads, [] once it is over. A new field of ScanStatus."
+    },
+    {
       "path": "**/away_classes",
       "why": "0.3.8 by design (docs/places.md): the file classes of the volumes that are not this computer's, null for none. A new field of MachineDisks."
     },

@@ -783,6 +783,11 @@ body.row-resizing .col-resizer::after { background: var(--sk-color-accent-defaul
 .sb-actions .primary { display: inline-flex; align-items: center; gap: 6px; height: 32px; }
 .sb-mft { display: inline-flex; align-items: center; gap: 4px; color: var(--sk-color-accent-default); font-weight: 500; }
 .sd-method-icon.fast { color: var(--sk-color-accent-default); }
+.sd-roots { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.sd-roots li { display: flex; gap: 8px; align-items: flex-start; }
+.sd-roots li > svg { flex: none; margin-top: 3px; }
+.sd-root { flex: 1; min-width: 0; }
+.sd-root-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sd-elevate { display: flex; align-items: center; gap: 10px; width: 100%; height: auto; min-height: 48px; padding: 8px 12px; text-align: left; }
 .sd-elevate-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .sd-elevate-text .small { opacity: 0.8; font-weight: 400; }
