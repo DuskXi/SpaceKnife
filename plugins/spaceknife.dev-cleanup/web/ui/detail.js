@@ -24,8 +24,7 @@ export function whenCell(p, snapshot) {
   // (where the page is narrow there is no head above the column that says what it is)
   const cell = h("div", { class: "when" }, !p.alone && h("span", { class: "quiet narrow" }, t("源码上次改动")));
   const more = (text, at) => cell.append(h("span", { class: "quiet", title: at && date(at) }, text));
-  if (p.changed === undefined) more(t("正在看…"));
-  else if (p.changed === null) {
+  if (p.changed === null) {
     more(t("看不出来"));
     if (p.last) more(t("最近一次写入：{when}", { when: when(p.last, snapshot) }), p.last);
   }
@@ -91,20 +90,12 @@ export function insideOf(p, items, page) {
   const folders = items.map((i) => folderRow(i, p.path, page));
   const parts = h("div");
   const line = (name, ...what) => h("div", null, h("dt", null, name), h("dd", null, ...what));
-  const facts = h("dl", { class: "about" });
-  let dates = [];
-  /** The dates come first, whenever they are known. */
-  facts.redate = () => {
-    for (const e of dates) e.remove();
-    const file = p.file && !p.alone && h("div", null, pathButton(relative(p.file, p.path), t("在视图里定位"), () => page.reveal(p.file)));
-    dates = !p.changed ? [] : [
-      line(p.alone ? t("上次写入") : t("源码上次改动"), `${date(p.changed)} `, !page.snapshot() && h("span", { class: "quiet" }, when(p.changed)), file),
-      p.made > p.changed && line(t("产物上次写入"), date(p.made)),
-      p.around > p.changed && line(t("仓库里别处上次写入"), date(p.around)),
-    ].filter(Boolean);
-    facts.prepend(...dates);
-  };
-  facts.redate();
+  const file = p.file && !p.alone && h("div", null, pathButton(relative(p.file, p.path), t("在视图里定位"), () => page.reveal(p.file)));
+  const facts = h("dl", { class: "about" }, p.changed && [
+    line(p.alone ? t("上次写入") : t("源码上次改动"), `${date(p.changed)} `, !page.snapshot() && h("span", { class: "quiet" }, when(p.changed)), file),
+    p.made > p.changed && line(t("产物上次写入"), date(p.made)),
+    p.around > p.changed && line(t("仓库里别处上次写入"), date(p.around)),
+  ]);
   const costs = byKind(items).map(([kind]) => {
     // what the user folded or unfolded stays so, also when this is made again
     const key = `${p.path}\n${kind.id}`;

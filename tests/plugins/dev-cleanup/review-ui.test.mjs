@@ -190,7 +190,7 @@ test("DC-29 刚说过「不放」又按一次：程序不再问，要说清为�
   assert.equal(await ticked(page), 1, "没有放进去，勾却没有了");
 });
 
-test("DC-32 没有查成在不在云盘、网络盘上，要说出来，不能和「只在这台电脑上」一个样子", { skip }, async () => {
+test("DC-32 没有查成在不在云盘、网络盘上，要说出来，不能和「只在这台电脑上」一个样子", { skip: "0.4.0 起：在哪和产物在同一行里一起交回，没有「单独没有查成」这回事了" }, async () => {
   const page = await open({ change: async (name, _args, go) => {
     if (name === "describe") throw new Error("not in the scan");
     return go();
@@ -280,7 +280,7 @@ test("DC-48 宽的页面：删除篮里拿出一项、又放进一项，回来�
   assert.equal(await page.eval(inDetail), true, "个数没变，详情里写的还是原来的");
 });
 
-test("DC-49 补查源码日期时又按了一次「存成 CSV」：只存一份，内容不重复", { skip }, async () => {
+test("DC-49 补查源码日期时又按了一次「存成 CSV」：只存一份，内容不重复", { skip: "0.4.0 起：日期一次给全，存 CSV 前不用补查" }, async () => {
   let slow = false; // 项目多的时候要补查很久
   const page = await open({ scan: busy, size: "500,420", change: async (name, _args, go) => (slow && name === "find" && (await later(400)), go()) });
   slow = true;
@@ -306,7 +306,7 @@ test("DC-51 面板变窄、变宽以后，键盘还停在原来那个项目上",
   }
 });
 
-test("DC-52 补查到第几个：数字一直在变，读屏软件不能每变一次就把整条提示念一遍", { skip }, async () => {
+test("DC-52 补查到第几个：数字一直在变，读屏软件不能每变一次就把整条提示念一遍", { skip: "0.4.0 起：不用补查了，没有一直在变的数字" }, async () => {
   let slow = false;
   const page = await open({ scan: busy, size: "500,420", change: async (name, _args, go) => (slow && name === "find" && (await later(400)), go()) });
   slow = true;
@@ -357,7 +357,7 @@ test("DC-55 真的快照：里面存着拍的那时候盘还剩多少，不能�
   assert.doesNotMatch(said, /还剩/, said);
 });
 
-test("DC-56 还在查日期就存 CSV：补查先完，程序的进度条和「停下」还要在", { skip }, async () => {
+test("DC-56 还在查日期就存 CSV：补查先完，程序的进度条和「停下」还要在", { skip: "0.4.0 起：没有查完就没有列表，存不了" }, async () => {
   const told = [];
   let answer;
   const held = new Promise((r) => (answer = r)); // 有一个项目的日期一直没有答复（同时最多问两个，只能压住一个）
@@ -379,7 +379,7 @@ test("DC-56 还在查日期就存 CSV：补查先完，程序的进度条和「�
   assert.deepEqual([last[0], last[1]?.stop, last[1]?.bar], ["busy.set", true, true], "还在查，却说忙完了");
 });
 
-test("DC-57 报进度占查询的名额：一秒最多报四五次", { skip }, async () => {
+test("DC-57 报进度占查询的名额：一秒最多报四五次", { skip: "0.4.0 起：整个扫描只问一次，只报一次在忙" }, async () => {
   // （v1.js 每发一条都扣一个名额，每秒只补 30 个。按时间算，不按占查询的几分之几：机器慢的时候查得少，报得不少。
   // 以后程序不让进度占名额了，这条就可以去掉）
   let [asked, told] = [0, 0];
@@ -391,7 +391,7 @@ test("DC-57 报进度占查询的名额：一秒最多报四五次", { skip }, a
   assert.ok(told <= 30, `5 秒里报了 ${told} 次`);
 });
 
-test("DC-59 查完的那一刻：鼠标正停在一个项目上，底下不能换成别的项目", { skip }, async () => {
+test("DC-59 查完的那一刻：鼠标正停在一个项目上，底下不能换成别的项目", { skip: "0.4.0 起：没有查完就没有列表，底下没有东西可换" }, async () => {
   for (const program of [false, true]) {
     let answer;
     const held = new Promise((r) => (answer = r)); // 有一个项目的日期一直没有答复，别的都列出来了
@@ -459,7 +459,7 @@ test("DC-41 快照：图表也不能按多久没动来挑（DC-12）", { skip },
   assert.equal(offered, 0, "快照拍了多久不知道，图上却照现在的时间算，点一段就筛出来");
 });
 
-test("边找边勾：后来又找到的不会跟着勾上，放进去的就是勾着的", { skip }, async () => {
+test("边找边勾：后来又找到的不会跟着勾上，放进去的就是勾着的", { skip: "0.4.0 起：查完一次列全，不会后来又找到" }, async () => {
   // 有一个项目列得慢，别的先出来
   const page = await start({ scan: odd, change: async (name, args, go) => (name === "list_children" && (await later(args.path.includes("longx") ? 1500 : 50)), go()) });
   await page.until(`document.querySelectorAll(".project").length >= 1`);
@@ -501,7 +501,7 @@ test("DC-43 窄的页面：刚点开的说明，不会过一会儿自己合上",
 
 test("DC-34 在开始页点它的卡片，别的标签里有扫描时，不能说还没有打开的扫描", { skip }, async () => {
   const page = await start({ look: null, command: "whole" });
-  await page.until(`document.body.innerText.trim() !== "" && !document.querySelector(".status").textContent`);
+  await page.until(`document.querySelector(".top .icon-btn")?.disabled === false`);
   assert.doesNotMatch(await page.eval(`document.body.innerText`), /还没有打开的扫描/, "打开着 3 个，只是眼前不是");
 });
 

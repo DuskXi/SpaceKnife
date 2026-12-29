@@ -3,19 +3,17 @@
 
 import { basketOf, MOST_IN_BASKET } from "./basket.js";
 import { aboutProjects } from "./core/about.js";
-import { byKind, choose, isIdle, NO_FILTER, steady } from "./core/choose.js";
+import { SMALLEST } from "./core/ask.js";
+import { byKind, choose, isIdle, NO_FILTER } from "./core/choose.js";
 import { cachesAsCsv, listAsCsv } from "./core/csv.js";
 import { setLanguage, size, t } from "./core/i18n.js";
-import { NO_DATES } from "./core/dates.js";
-import { look, SMALLEST } from "./core/look.js";
+import { look } from "./core/look.js";
 import { nameOf, parentOf } from "./core/paths.js";
-import { each } from "./core/reader.js";
 import { placeText } from "./core/words.js";
 import { chartsView, colourOf, daysText, rangeText } from "./ui/charts.js";
 import { detailOf, shortName } from "./ui/detail.js";
 import { arrange, fill, h, icon, iconButton, keepFocus, pick, refill, visible } from "./ui/dom.js";
 import { cacheRow, marksOf, projectRow, unsureRow } from "./ui/rows.js";
-import { skeleton, stepsView } from "./ui/steps.js";
 
 const HALF_A_YEAR = 180;
 const ROWS = 100;
@@ -24,22 +22,19 @@ let context = null; // sk.context()
 let scan = null; // the scan that was looked through, and
 let under = null; // the folder of it, or null
 let drive = null; // the drive it is of: { path, total, free }; null: not known, or there are several
-let result = null; // look(), while it goes on too
+let result = null; // look() of it; null while it looks
 let about = null; // aboutProjects() of it
-let dated = false; // whether no more dates will come
 let working = null; // an AbortController while it looks
 let life = null; // another, for what is asked about the result later
-let saving = null; // another, while dates are looked for that a list to be saved needs
 let tab = "projects";
 let filter = { ...NO_FILTER };
 let current = null; // the project whose details stand beside the list, and
 let picked = false; // whether the user chose it: else it is the first
 let shown = ROWS;
-let notes = () => []; // what to know about the result, below it
 const selected = new Set();
 
 /** One message in words, with buttons: what came of something, or what went wrong. What there is to say about
- *  saving the list has a place of its own: it may come long after, beside another. */
+ *  saving the list has a place of its own, beside another. */
 const note = (place) => (text, ...more) => fill(ui[place], text && h("div", { class: "note", role: "alert" }, h("p", null, text), more, iconButton("close", t("知道了"), () => fill(ui[place]), { class: "icon-btn small" })));
 const [say, sayOfSaving] = [note("said"), note("saving")];
 const basket = basketOf({ say, changed: () => drawBasket() });
@@ -69,8 +64,6 @@ const page = {
   get filter() {
     return filter;
   },
-  /** A row that has come into being: when a project's sources changed is asked for once it can be seen. */
-  watch: (row) => inView.observe(row),
   /** Changes what is listed. */
   set(changes) {
     filter = { ...filter, ...changes };
@@ -103,31 +96,25 @@ const page = {
     for (const r of rows) r.show();
     charts.selection();
   },
-  // (more than one a second is refused: nothing is lost)
-  reveal: (path) => sk.view.reveal({ scan_id: scan.scan_id, path }).catch((e) => e.code !== "BUSY" && say(e.message)),
+  /** Shows where something is. The program does that once a second: of what is clicked meanwhile, the last then. */
+  async reveal(path) {
+    if (wanted === path) return;
+    wanted = path;
+    try {
+      await sk.view.reveal({ scan_id: scan.scan_id, path });
+      if (wanted === path) wanted = null;
+    } catch (e) {
+      if (e.code !== "BUSY") return (wanted = null), say(e.message);
+      await new Promise((r) => setTimeout(r, 1000));
+      if (wanted === path) (wanted = null), page.reveal(path);
+    }
+  },
 };
-
-const inSight = new Set(); // projects whose rows can be seen
-const inView = new IntersectionObserver((rows) => {
-  for (const { target, isIntersecting } of rows) {
-    if (isIntersecting) inSight.add(target.project), findSource(target.project);
-    else inSight.delete(target.project);
-  }
-});
-function findSource(p) {
-  if (!result || p.last === undefined || p.changed !== undefined) return;
-  result.source(p).then(() => redate(p));
-}
-/** Writes a project's dates anew where they stand. */
-function redate(p) {
-  made.get(p)?.redate();
-  if (p === current) ui.detail.querySelector("dl.about")?.redate();
-}
+let wanted = null; // the path it is about to show
 
 // ------------------------------------------------------------------ the frame
 
 const ui = Object.fromEntries(["top", "news", "said", "saving", "tabs", "side", "list", "detail", "switch", "foot"].map((name) => [name, h("div", { class: name })]));
-const steps = stepsView(() => working?.abort());
 const charts = chartsView(page);
 fill(ui.news, ui.said, ui.saving);
 ui.list.id = "list";
@@ -136,7 +123,7 @@ ui.tabs.setAttribute("role", "tablist");
 ui.fold = h("details", { class: "fold" });
 ui.main = h("main", null, ui.fold, ui.list);
 ui.beside = h("aside", { class: "beside", "data-shows": "charts" }, ui.switch, ui.detail);
-document.body.append(ui.top, steps.box, ui.news, ui.tabs, h("div", { class: "work" }, ui.side, ui.main, ui.beside), ui.foot);
+document.body.append(ui.top, ui.news, ui.tabs, h("div", { class: "work" }, ui.side, ui.main, ui.beside), ui.foot);
 
 /** The charts stand beside the list, or folded above it. */
 function placeCharts() {
@@ -162,7 +149,7 @@ function drawTop() {
   fill(ui.top,
     pick(t("看哪里"), options, under, (where) => start(where, id), "always-list"),
     iconButton("refresh", t("重新查"), () => start(under, id), { disabled: !!working }, t("重新查")),
-    iconButton("save", t("把现在的列表存成 CSV"), save, { disabled: !result || !!saving }, t("存成 CSV")));
+    iconButton("save", t("把现在的列表存成 CSV"), save, { disabled: !result }, t("存成 CSV")));
 }
 
 function drawTabs() {
@@ -206,7 +193,8 @@ let part = []; // what is listed now, and
 let rows = []; // the rows of the projects in it
 const made = new Map(); // rows by what they stand for, to be shown again as they are
 const again = (x, make) => made.get(x) ?? made.set(x, make()).get(x);
-const bones = skeleton(8);
+/** What stands in the place of the list while it looks. */
+const bones = Array.from({ length: 8 }, () => h("li", { class: "skeleton", "aria-hidden": "true" }, h("span"), h("span"), h("span"), h("span")));
 const chosen = () => (result ? choose(result.projects, filter) : []);
 
 /** What the filter leaves out, each with a button that takes it off. */
@@ -222,7 +210,7 @@ function chips() {
 
 const TABS = {
   projects: {
-    none: () => (working ? null : "没有找到，或者都被筛掉了。"),
+    none: () => "没有找到，或者都被筛掉了。",
     row: (c) => again(c.project, () => projectRow(c, page)),
     intro(all) {
       const old = all.filter((c) => isIdle(c.project, HALF_A_YEAR)).flatMap((c) => c.items.map((i) => i.path)).filter((p) => !basket.has(p));
@@ -230,7 +218,7 @@ const TABS = {
       return h("div", { class: "intro" },
         h("p", { class: "sum" }, h("strong", null, size(all.reduce((n, c) => n + c.size, 0))), ` ${t("由工具生成，一般能重新生成：{n} 个项目里的 {folders} 个文件夹", { n: all.length, folders: all.reduce((n, c) => n + c.items.length, 0) })}`),
         off.length > 0 && h("div", { class: "off" }, off),
-        !page.snapshot() && h("button", { type: "button", class: "ghost", "data-key": "old", title: t("源码、工具生成的东西和所在的仓库，都半年以上没有写过"), disabled: !dated || !old.length, onclick: () => page.select(old, true) }, t(dated ? "选中半年没动的（{n} 项）" : "选中半年没动的（正在看日期）", { n: old.length })));
+        !page.snapshot() && h("button", { type: "button", class: "ghost", "data-key": "old", title: t("源码、工具生成的东西和所在的仓库，都半年以上没有写过"), disabled: !old.length, onclick: () => page.select(old, true) }, t("选中半年没动的（{n} 项）", { n: old.length })));
     },
     head: () => {
       const by = (sort, text, className) => h("button", { type: "button", class: className, "data-key": `by/${sort}`, "aria-pressed": String(filter.sort === sort), onclick: () => page.set({ sort }) }, t(text), filter.sort === sort && icon("down"));
@@ -243,8 +231,7 @@ const TABS = {
 
 const parts = { intro: h("div"), head: h("div", { class: "head-of" }), rows: h("ul", { class: "rows" }), after: h("div", { class: "below" }) };
 
-/** @param anew whether the rows are made again; else those that are there stay, and their order while more
- *  is being found */
+/** @param anew whether the rows are made again; else those that are there stay */
 function drawList(anew = true) {
   document.body.dataset.tab = tab;
   ui.side.hidden = ui.fold.hidden = !result || tab !== "projects";
@@ -255,16 +242,15 @@ function drawList(anew = true) {
     return drawSelection();
   }
   const { none, row, intro, head } = TABS[tab];
-  let all = tab === "projects" ? chosen() : [...result[tab]].sort((a, b) => b.size - a.size);
-  if (tab === "projects" && working && !anew) all = steady(all, rows.map((r) => r.project));
+  const all = tab === "projects" ? chosen() : [...result[tab]].sort((a, b) => b.size - a.size);
   part = all.slice(0, shown);
   parts.rows.style.setProperty("--most", String(all.reduce((n, x) => Math.max(n, x.size), 1)));
   const list = part.map(row);
   rows = tab === "projects" ? list : [];
   const more = all.length - part.length;
   refill(parts.head, all.length > 0 && head?.());
-  refill(parts.intro, all.length ? intro(all) : [none() && h("p", { class: "intro quiet" }, t(none())), tab === "projects" && h("div", { class: "off" }, chips())]);
-  arrange(parts.rows, [...list, tab === "projects" && working && !dated && bones.slice(0, list.length ? 2 : 8)]);
+  refill(parts.intro, all.length ? intro(all) : [h("p", { class: "intro quiet" }, t(none())), tab === "projects" && h("div", { class: "off" }, chips())]);
+  arrange(parts.rows, list);
   fill(parts.after,
     more > 0 && h("button", { type: "button", class: "ghost more", onclick: () => ((shown += ROWS), drawList()) }, t("再显示一些（还有 {n} 个）", { n: more })),
     notes().map((n) => h("p", { class: "after quiet" }, n)));
@@ -289,7 +275,6 @@ function drawDetail(anew = true) {
   const now = [current?.path, current && marksOf(current.items, page)].join("\n");
   if (!anew && now === drawn) return;
   drawn = now;
-  if (current) findSource(current);
   const c = current && { project: current, items: current.items };
   refill(ui.detail, c ? detailOf(c.project, c.items, page) : working ? h("div", { class: "skeleton wait", "aria-hidden": "true" }, h("span"), h("span"), h("span")) : h("p", { class: "quiet" }, t("点左边的一个项目，这里写它的详情。")));
 }
@@ -323,37 +308,16 @@ function drawSelection() {
   charts.selection();
 }
 
-// What comes in is drawn a few times a second, and not under a pointer that is on its way to something.
-let soon = null;
-let pointed = 0;
-let here = false; // whether the pointer is on the page
-ui.main.addEventListener("pointermove", () => (pointed = performance.now()));
-for (const type of ["pointermove", "pointerover"]) addEventListener(type, () => (here = true));
-document.documentElement.addEventListener("pointerleave", () => {
-  here = false;
-  // nothing can jump away from under it now; but when the program moves the page, it may only seem to leave
-  setTimeout(() => here || steps.fold(), 300);
-});
-let high = 0; // the steps above the list; what they grow by, it is scrolled, so that it stays under the pointer
-new ResizeObserver(() => {
-  const now = steps.box.getBoundingClientRect().height;
-  if (here && rows.length && high && now > high) ui.main.scrollTop += now - high;
-  high = now;
-}).observe(steps.box);
-function drawSoon() {
-  soon ??= setTimeout(function draw() {
-    if (performance.now() - pointed < 500) return void (soon = setTimeout(draw, 200));
-    soon = null;
-    drawTabs();
-    if (!document.activeElement?.matches(".side select")) drawSide(); // (it may be unfolded now)
-    drawList(false);
-    charts.draw();
-    drawDetail(false);
-    for (const r of rows) r.show();
-  }, 250);
-}
-
 // ------------------------------------------------------------------ what it does
+
+/** All there is to draw but the charts' place. */
+const draw = () => {
+  for (const f of [drawTop, drawTabs, drawSide, drawList, charts.draw, drawDetail]) f();
+  for (const r of rows) r.show(); // (one of them is the current one now)
+};
+/** What it is at, shown by the program with a button to stop it: `done` of 100, when that is known. */
+const tell = (text, done) => sk.busy.set({ text, stop: true, ...(done != null && { done, total: 100 }) });
+sk.on("stop", () => working?.abort());
 
 /** Looks through a scan, or a folder of it (`where`). `which`: the scan's id; without one (and then without a
  *  folder) the scan the user is looking at, or else the one that was looked through before. */
@@ -362,26 +326,16 @@ async function start(where = null, which = null) {
   life?.abort();
   const mine = (working = new AbortController());
   const ended = (life = new AbortController()).signal;
-  inSight.clear();
   const { signal } = mine;
   under = where;
   result = current = drive = null;
   picked = false;
-  notes = () => [];
-  dated = false;
   selected.clear();
-  for (const tell of [say, sayOfSaving]) tell(null);
-  let asked = 0;
-  const tools = { call: (...a) => (asked++, sk.tools.call(...a)) };
-  const numbers = () => {
-    const all = page.projects();
-    return { projects: all.length, folders: all.reduce((n, p) => n + p.items.length, 0), bytes: all.reduce((n, p) => n + p.size, 0), items: scan.items, asked };
-  };
-  let clock;
-  let all = false; // whether it got to the end
+  for (const f of [say, sayOfSaving]) f(null);
+  draw(); // (at once: what was listed is none of it any more)
   try {
     context = await sk.context();
-    for (const draw of [drawTop, drawTabs, drawSide, drawList, charts.draw, drawDetail]) draw();
+    drawTop();
     scan = await finishedScan(signal, which ?? context.scan?.scan_id ?? scan?.scan_id);
     if (!scan) return;
     // The folder was one of a scan that is closed now. (Paths don't say it: the user's own folder may be
@@ -390,49 +344,19 @@ async function start(where = null, which = null) {
     drawTop();
     if (page.snapshot()) Object.assign(filter, { idle: 0, until: Infinity });
     void readDrive(scan, ended);
-    await basket.read();
+    tell(t("正在看这次扫描里有什么…"));
+    const [out] = await Promise.all([look({ tools: sk.tools, scan, under, signal }), basket.read()]);
     signal.throwIfAborted();
-    steps.begin();
-    steps.tick(numbers());
-    clock = setInterval(() => steps.tick(numbers()), 300);
-    const found = (out, p) => {
-      if (signal.aborted) return;
-      if (!result) {
-        [result, about] = [out, aboutProjects({ tools: sk.tools, scan, out, ended })];
-        drawTop();
-      }
-      made.delete(p);
-      drawSoon();
-    };
-    let failed = null;
-    try {
-      found(await look({ tools, scan, under, signal, ended, step: (s) => signal.aborted || steps.step(s), found }));
-      await result.dates((p) => {
-        redate(p);
-        if (inSight.has(p)) findSource(p);
-        drawSoon();
-      });
-    } catch (e) {
-      if (working !== mine) return; // started again meanwhile
-      if (!result && !signal.aborted) throw e;
-      failed = e;
-    }
-    if (working !== mine) return;
-    finish(failed, signal.aborted);
-    all = !failed && !signal.aborted;
+    [result, about] = [out, aboutProjects({ tools: sk.tools, scan, out, ended })];
   } catch (e) {
-    if (working !== mine) return;
+    if (working !== mine) return; // started again meanwhile
     if (signal.aborted) say(t("停下来了。"));
     else sayFailed(e);
   } finally {
-    clearInterval(clock);
     if (working === mine) {
       working = null;
-      steps.end(all && here && numbers());
-      drawTop();
-      if (result) drawSoon();
-      else if (scan) drawList();
-      charts.draw();
+      sk.busy.done();
+      scan ? draw() : drawTop();
     }
   }
 }
@@ -450,28 +374,15 @@ async function readDrive(of, signal) {
 
 const sayFailed = (e) => say(t(e.code === "PERMISSION_DENIED" ? "没有看扫描的权限：在设置的「插件」页里打开它。" : "没有查完：{why}", { why: e.message }), h("button", { type: "button", class: "ghost", onclick: () => start(under, scan?.scan_id) }, t("再试一次")));
 
-/** Nothing more will come: what there is to know about what did. `failed`: why not all of it did; `stopped`:
- *  because the user said so. */
-function finish(failed, stopped) {
-  // (without some of the dates the list is as good as it was, only those never count as old)
-  const undated = page.projects().filter((p) => p.last === undefined);
-  for (const p of undated) made.delete(Object.assign(p, NO_DATES));
-  dated = true;
-  if (stopped) say(t("停下来了。已经找到的都在，照样能看、能勾。"));
-  else if (failed) sayFailed(failed);
-  const found = result;
-  notes = () =>
-    [
-      failed && t("没有查完：可能还有别的没有列出来，{n} 个项目没有查日期。", { n: undated.length }),
-      found?.missed > 0 && t("有 {n} 处没有看成（可能刚被删掉）：和它们有关的不一定全。", { n: found.missed }),
-      found?.unplaced && t("没有查成这些项目是不是由云盘同步、在不在网络盘上：没有标记的也可能是。"),
-      scan.unreadable_folders > 0 && t("扫描时有 {n} 个文件夹读不到，里面有什么、什么时候改的都不知道。", { n: scan.unreadable_folders }),
-      found?.cut && t("符合的太多，只看了最大的一部分。选一个小一点的文件夹再查，会更全。"),
-      scan.state !== "done" && t("这次扫描没有扫完，没扫到的地方不在这里。"),
-      page.snapshot() && t("这是一个快照：写的是那时候的情况，现在可能不一样了，所以不按多久没动来挑。"),
-      t("小于 {size} 的没有列出。只看了名字、位置、大小和时间，没有读文件内容。", { size: size(SMALLEST) }),
-    ].filter(Boolean);
-}
+/** What to know about the result, below it. */
+const notes = () =>
+  [
+    scan.unreadable_folders > 0 && t("扫描时有 {n} 个文件夹读不到，里面有什么、什么时候改的都不知道。", { n: scan.unreadable_folders }),
+    result.cut && t("符合的太多，只看了最大的一部分。选一个小一点的文件夹再查，会更全。"),
+    scan.state !== "done" && t("这次扫描没有扫完，没扫到的地方不在这里。"),
+    page.snapshot() && t("这是一个快照：写的是那时候的情况，现在可能不一样了，所以不按多久没动来挑。"),
+    t("小于 {size} 的没有列出。只看了名字、位置、大小和时间，没有读文件内容。", { size: size(SMALLEST) }),
+  ].filter(Boolean);
 
 const isGoing = (s) => ["queued", "scanning"].includes(s.state);
 const scanName = (s) => s.roots.map(visible).join(t("、"));
@@ -489,7 +400,7 @@ async function finishedScan(signal, id) {
     }
     if (!isGoing(s)) return s;
     id = s.scan_id;
-    steps.wait(t("扫描还没有完，完了就开始找。"), s.progress ?? null);
+    tell(t("扫描还没有完，完了就开始找。"), s.progress == null ? null : Math.round(100 * s.progress));
     await new Promise((done) => setTimeout(done, 1000));
     signal.throwIfAborted();
   }
@@ -506,42 +417,8 @@ async function stage(items) {
   drawBasket();
 }
 
-/** Finds out when the sources of some projects changed, those whose rows nobody has seen. It says how far it is;
- *  the user can go on without the rest. → whether the list is still the same */
-async function findSources(missing) {
-  const of = result;
-  const { signal } = (saving = new AbortController());
-  drawTop(); // (the button to save rests meanwhile)
-  const far = h("p", { class: "quiet", "aria-live": "off" }); // (a screen reader reads the rest once, not each number)
-  const text = t("正在补查没有看过的项目的源码日期，查完就存。");
-  const draw = (n) => {
-    far.textContent = `${n} / ${missing.length}`;
-    // (so that it goes on when it is put away; the search tells of itself, and some still come after the end)
-    if (!working && !signal.aborted && result === of) steps.told?.set({ text, done: n, total: missing.length, show: "icon" });
-  };
-  let n = 0;
-  draw(n);
-  sayOfSaving(text, far, h("button", { type: "button", class: "ghost", onclick: () => saving?.abort() }, t("不等了，现在就存")));
-  const enough = new Promise((r) => [signal, life.signal].forEach((s) => s.addEventListener("abort", r, { once: true })));
-  await Promise.race([enough, each(missing, async (p) => {
-    if (signal.aborted || result !== of) return;
-    await of.source(p);
-    redate(p);
-    draw(++n);
-  })]);
-  if (!working && result === of) steps.told?.done(); // (else a search is still at it, or another)
-  saving = null;
-  drawTop();
-  sayOfSaving(null);
-  return result === of;
-}
-
 async function save() {
-  // what is listed now, whatever the user turns to while dates are looked for
-  const [which, projects, { unsure, caches }] = [tab, chosen(), result];
-  const missing = which === "projects" ? projects.map((c) => c.project).filter((p) => p.last !== undefined && p.changed === undefined) : [];
-  if (missing.length && !(await findSources(missing))) return; // another search began meanwhile
-  const text = which === "caches" ? cachesAsCsv(caches) : listAsCsv(which === "projects" ? projects : [], which === "unsure" ? unsure : []);
+  const text = tab === "caches" ? cachesAsCsv(result.caches) : listAsCsv(tab === "projects" ? chosen() : [], tab === "unsure" ? result.unsure : []);
   try {
     if (await sk.files.save({ name: `${t("开发者清理")}.csv`, text })) sayOfSaving(t("存好了。"));
   } catch (e) {
@@ -570,10 +447,9 @@ async function command({ id }) {
 
 /** All of the page anew: the language changed, or the room it has. */
 function drawAll() {
-  steps.fold();
   keepFocus(document.body, () => {
     placeCharts();
-    for (const draw of [drawTop, drawTabs, drawSide, drawList, charts.draw, drawDetail]) draw();
+    draw();
   });
 }
 for (const width of [wide, roomy]) width.addEventListener("change", () => result && drawAll());

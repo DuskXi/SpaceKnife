@@ -12,11 +12,11 @@ import { startTools } from "./tools.mjs";
 import { cloudIn, makeTree, workFolder, writer } from "./tree.mjs";
 
 const WEB = "../../../plugins/spaceknife.dev-cleanup/web/core";
-const { look, RULED, SMALLEST } = await import(`${WEB}/look.js`);
-const { lastWork } = await import(`${WEB}/dates.js`);
+const { look } = await import(`${WEB}/look.js`);
+const { QUESTION, SMALLEST } = await import(`${WEB}/ask.js`);
 const { DOUBTS, KINDS } = await import(`${WEB}/kinds.js`);
 const paths = await import(`${WEB}/paths.js`);
-const { choose, isIdle, byKind, steady, NO_FILTER, DAY } = await import(`${WEB}/choose.js`);
+const { choose, isIdle, byKind, lastWork, NO_FILTER, DAY } = await import(`${WEB}/choose.js`);
 const { AGES, boxOf, byAge, dots, roomOf } = await import(`${WEB}/figures.js`);
 const { aboutProjects } = await import(`${WEB}/about.js`);
 const { pythonIn, redoOf } = await import(`${WEB}/redo.js`);
@@ -140,10 +140,6 @@ test("范围本身在一个叫 build 的文件夹里面，里面的项目照样�
 });
 
 test("源码多久没动：不算生成的、git 自己的和里面的工作树", async () => {
-  const heard = new Set();
-  await result.dates((p) => heard.add(p));
-  await Promise.all(result.projects.map(result.source));
-  assert.equal(heard.size, result.projects.length);
   const web = project("code/web-app");
   assert.equal(days(web.changed), 200, "node_modules、.next 是刚写的，不算源码的");
   assert.equal(days(web.made), 0);
@@ -160,7 +156,7 @@ test("源码多久没动：不算生成的、git 自己的和里面的工作树"
   assert.equal(lastWork({ last: undefined }), null);
 });
 
-test("一百多个文件都是刚生成的：先知道多久没动，源码的日期问到那一个项目时才查；每次问的都是同样几句", async () => {
+test("一百多个文件都是刚生成的：源码的日期照样找得到", async () => {
   const lots = join(work.dir, "lots");
   const f = writer(lots);
   const project = (name, days) => {
@@ -180,31 +176,17 @@ test("一百多个文件都是刚生成的：先知道多久没动，源码的�
   for (let i = 0; i < 120; i++) f(`cmake/out-x64/${i}.obj`, 12_000);
   const { scan_id } = await tools.call("scan", { paths: [lots] });
   const r = await look({ tools, scan: (await tools.call("list_scans")).scans.find((s) => s.scan_id === scan_id) });
-  tools.calls.length = 0;
-  await r.dates(() => {});
-  const finds = () => tools.calls.filter((c) => c.name === "find");
-  assert.equal(finds().length, 3, "每个项目一次");
-  assert.equal(new Set(finds().map((c) => c.args.query)).size, 1, "一样的问法，程序才记得住结果");
-  for (const p of r.projects) assert.deepEqual([p.changed, days(p.last), days(lastWork(p))], [undefined, 0, 0], p.name);
-  await Promise.all(r.projects.map(r.source));
+  for (const p of r.projects) assert.deepEqual([days(p.last), days(lastWork(p))], [0, 0], p.name);
   assert.deepEqual(Object.fromEntries(r.projects.map((p) => [p.name, days(p.changed)])), { plain: 40, named: 5, cmake: 40 });
   assert.ok(r.projects.find((p) => p.name === "named").file.endsWith("mod.rs"));
-  const n = finds().length;
-  await Promise.all(r.projects.map(r.source));
-  assert.equal(finds().length, n, "问过的不再问");
   await tools.call("close_scan", { scan_id });
 });
 
-test("由云盘同步的标出来；没有同步文件夹时只多问一次", { skip: process.platform === "darwin" && "macOS 上造不出来" }, async () => {
+test("由云盘同步的标出来，不为它多问", { skip: process.platform === "darwin" && "macOS 上造不出来" }, async () => {
   const where = result.projects.map((p) => [rel(p.path), p.items[0].place]).filter(([, place]) => placeText(place));
   assert.deepEqual(where.map(([path]) => path), ["cloud/notes-app"]);
   assert.equal(placeText(where[0][1])[0], "由 Nextcloud 同步");
-  tools.calls.length = 0;
-  await look({ tools, scan, under: join(disk, "code") });
-  assert.equal(tools.calls.filter((c) => c.name === "describe").length, 1);
-  tools.calls.length = 0;
   const inside = await look({ tools, scan, under: join(disk, "cloud", "notes-app") });
-  assert.equal(tools.calls.filter((c) => c.name === "describe").length, 1, "整个都在同步文件夹里，也只问一次");
   assert.deepEqual(inside.projects[0].items[0].place.sync, ["Nextcloud"]);
   assert.equal(placeText({ sync: ["a cloud service"] })[0], "由云盘程序同步");
   assert.match(placeText({ sync: [], drive: "lan" })[1], /那台服务器/);
@@ -233,58 +215,34 @@ test("用户文件夹写成 ~（默认就是）：范围在它外面、就是它
   }
 });
 
-test("会算整个扫描的查询：同时最多一两个；次数不跟着项目的个数涨", async () => {
-  const count = async (n, items) => {
-    let now = 0;
-    let most = 0;
-    const kinds = [];
-    const lots = join(work.dir, `count${n}`);
-    const f = writer(lots);
-    for (let i = 0; i < n; i++) {
-      f(`p${i}/CMakeLists.txt`);
-      f(`p${i}/build/CMakeCache.txt`);
-      f(`p${i}/build/CMakeFiles/x`);
-      f(`p${i}/build/a.obj`, 1_200_000);
-      f(`p${i}/dist/a.js`, 1_200_000);
-    }
-    const { scan_id } = await tools.call("scan", { paths: [lots] });
-    const s = (await tools.call("list_scans")).scans.find((x) => x.scan_id === scan_id);
-    const counted = { call: async (name, args, o) => {
-      const whole = ["find", "cleanup_candidates"].includes(name);
-      if (whole) kinds.push(name), (most = Math.max(most, ++now));
-      try {
-        return await tools.call(name, args, o);
-      } finally {
-        if (whole) now--;
-      }
-    } };
-    const r = await look({ tools: counted, scan: { ...s, items } });
-    assert.equal(r.projects.length, n);
-    await tools.call("close_scan", { scan_id });
-    return { finds: kinds.length, most };
-  };
-  const few = await count(4, 1000);
-  const many = await count(40, 5_000_000);
-  assert.ok(few.most <= 2 && many.most === 1, `同时 ${few.most}、${many.most} 个`);
-  assert.ok(many.finds <= few.finds + 4, `4 个项目 ${few.finds} 次，40 个项目 ${many.finds} 次`);
+test("不管有多少项目，都只问一次；答复分几页时取全", async () => {
+  const lots = join(work.dir, "count");
+  const f = writer(lots);
+  for (let i = 0; i < 40; i++) {
+    f(`p${i}/CMakeLists.txt`);
+    f(`p${i}/build/CMakeCache.txt`);
+    f(`p${i}/build/CMakeFiles/x`);
+    f(`p${i}/build/a.obj`, 1_200_000);
+    f(`p${i}/dist/a.js`, 1_200_000);
+  }
+  const { scan_id } = await tools.call("scan", { paths: [lots] });
+  const many = (await tools.call("list_scans")).scans.find((x) => x.scan_id === scan_id);
+  tools.calls.length = 0;
+  const one = await look({ tools, scan: many });
+  assert.deepEqual([one.projects.length, one.unsure.length, one.cut], [40, 40, false]);
+  assert.deepEqual(tools.calls.map((c) => c.name), ["survey"]);
+  // 每页只给几行：取到没有为止，结果一样
+  const small = { call: (name, args, o) => tools.call(name, args.tables ? { ...args, tables: Object.fromEntries(Object.entries(args.tables).map(([k, x]) => [k, { ...x, limit: 7 }])) } : args, o) };
+  tools.calls.length = 0;
+  const pages = await look({ tools: small, scan: many });
+  assert.ok(tools.calls.length > 5 && tools.calls.every((c) => c.name === "survey"), "40 行，一页 7 行");
+  assert.deepEqual(pages, one);
+  await tools.call("close_scan", { scan_id });
 });
 
-test("边找边出：大的在前，出来的不再撤回，也不会先认里面的再认外面的", async () => {
-  const heard = [];
-  let calls = 0;
-  let first = 0;
-  const counted = { call: (...a) => (calls++, tools.call(...a)) };
-  const steps = {};
-  const all = await look({ tools: counted, scan, step: (s) => (steps[s.what] = s), found: (out, p) => {
-    if (!p) return;
-    first ||= calls;
-    for (const i of p.items) if (!heard.includes(i.path)) heard.push(i.path);
-    assert.ok(out.projects.includes(p));
-  } });
-  assert.deepEqual([...heard].sort(), all.projects.flatMap((p) => p.items.map((i) => i.path)).sort(), "出来过的都还在，最后有的都出来过");
-  assert.ok(first < calls * 0.8, `第 ${first} 次调用后就出第一个，一共 ${calls} 次`);
-  for (const s of ["find", "check", "sort"]) assert.equal(steps[s].done, steps[s].total, `${s} 做完了`);
-  assert.equal(steps.find.total, 5);
+test("没给全的要写明", async () => {
+  const less = { call: async (...a) => { const r = await tools.call(...a); r.tables.unsure.cut = true; return r; } };
+  assert.equal((await look({ tools: less, scan })).cut, true);
 });
 
 test("详情：占多少、清单、锁文件、最大的几样；问得不多", async () => {
@@ -310,14 +268,16 @@ test("详情：占多少、清单、锁文件、最大的几样；问得不多",
   assert.deepEqual([(await of("builds/cargo-out")).lists, (await of("builds/cargo-out")).control], [[], null]);
 });
 
-test("能停：停了以后不再发请求", async () => {
+test("能停：停了以后不再取下一页", async () => {
   const stop = new AbortController();
   let n = 0;
-  const slow = { call: async (...a) => (++n === 5 && stop.abort(new Error("停")), tools.call(...a)) };
-  await assert.rejects(look({ tools: slow, scan, signal: stop.signal }), /停/);
-  const then = n;
-  await new Promise((r) => setTimeout(r, 200));
-  assert.equal(n, then);
+  const paged = { call: async (name, args, o) => {
+    if (++n === 2) stop.abort(new Error("停"));
+    o.signal.throwIfAborted(); // （sk.tools 也是这样）
+    return { ...(await tools.call(name, args.next ? { scan_id: args.scan_id, ...QUESTION } : args, o)), next: "还有" };
+  } };
+  await assert.rejects(look({ tools: paged, scan, signal: stop.signal }), /停/);
+  assert.equal(n, 2);
 });
 
 // -------------------------------------------------------------------- 不用扫描的
@@ -346,14 +306,6 @@ test("命令：只写看得出来的；别人起的名字不平常就不写进�
   assert.deepEqual(["a.cpython-312.pyc", "a.cpython-39.opt-1.pyc", "python3.11", "a.pyc", "python3"].map(pythonIn), ["3.12", "3.9", "3.11", null, null]);
 });
 
-test("规则认得的名字和内置规则一致", () => {
-  const toml = readFileSync(join(import.meta.dirname, "../../../crates/sk-core/src/insights/builtin.toml"), "utf8");
-  const rule = (id) => JSON.parse(toml.split("[[rule]]").find((r) => r.includes(`\nid = "${id}"`)).match(/\nnames = (\[[^\]]*\])/)[1]);
-  const ruled = new Set(["node-modules", "python-venv", "pycache", "dev-tool-caches", "js-framework-build", "visual-studio-cache", "cargo-target", "build-output", "unreal-ddc"].flatMap(rule));
-  for (const n of RULED) assert.ok(ruled.has(n), `内置规则里没有 ${n}`);
-  for (const k of KINDS) for (const n of k.names) if (ruled.has(n)) assert.ok(RULED.includes(n), `RULED 里少了 ${n}`);
-});
-
 test("盘、用户文件夹本身不算项目；装好的程序里的不看", () => {
   for (const p of ["C:\\", "~", "C:\\Users", "C:\\Users\\lenny", "/", "/home", "/home/lenny", "/Users/lenny", "/root"]) assert.ok(paths.isTooHigh(p), p);
   for (const p of ["C:\\src", "~\\app", "~/app", "C:\\Users\\lenny\\app", "/home/lenny/app", "/srv"]) assert.ok(!paths.isTooHigh(p), p);
@@ -361,20 +313,16 @@ test("盘、用户文件夹本身不算项目；装好的程序里的不看", ()
   for (const p of ["D:\\Program Files Backup\\x", "~\\src\\app", "/home/lenny/usr/x", "/home/lenny/app/.claude/worktrees/x"]) assert.ok(!paths.isInstalled(p), p);
 });
 
-test("路径：上级、相对、写进查询", () => {
+test("路径：上级、相对；名字怎么比", () => {
   assert.equal(paths.parentOf("C:\\a\\b"), "C:\\a");
   assert.equal(paths.parentOf("C:\\a"), "C:\\");
   assert.equal(paths.parentOf("C:\\"), null);
   assert.equal(paths.parentOf("/a"), "/");
   assert.equal(paths.parentOf("~\\a"), "~");
   assert.equal(paths.parentOf("~"), null);
-  assert.equal(paths.insideAny(["C:\\a b", '~/c"(x)']), String.raw`regex:path:"(?:C\x3a\x5ca\x20b\x5c|\x2fc\x22\x28x\x29\x2f)"`);
-  assert.equal(paths.pattern("we\\ird\n\u202e多"), String.raw`we\x5cird\x0a\x{202e}多`);
-  assert.equal(paths.named(["*.csproj", "bin", "bin"]), String.raw`regex:"^(?:.*\x2ecsproj|bin)$"`);
-  const lots = Array.from({ length: 300 }, (_, i) => `C:\\客户 (${i})\\packages\\web-application\\dist`);
-  assert.deepEqual(paths.inGroups(lots).flat(), lots, "一个不少");
-  for (const g of paths.inGroups(lots)) assert.ok(paths.insideAny(g).length < 6100);
-  assert.deepEqual(paths.inGroups([`C:\\${"(".repeat(3000)}`, "C:\\a"]).length, 2, "一个就太长的自己一组");
+  const at = (name, dir = false) => [{ name, dir }, "C:\\x"];
+  assert.deepEqual([["App.CSPROJ", "*.csproj"], ["bin", "Bin"], ["requirements-dev.txt", "requirements*.txt"], [".csproj", "*.csproj"], ["bin2", "bin"]].map(([n, w]) => paths.fits(at(n)[0], w, at(n)[1])), [true, true, true, false, false]);
+  assert.deepEqual([paths.fits({ name: "debug", dir: true }, "Debug/", "C:\\x"), paths.fits({ name: "debug" }, "Debug/", "C:\\x"), paths.fits({ name: "Bin" }, "bin", "/x")], [true, false, false], "末尾带 / 的只认文件夹；用 / 分隔的系统上一字不差");
   assert.equal(paths.parentOf("~/we\\ird/x"), "~/we\\ird");
   assert.equal(paths.isInside("/a/Bin", "/a/B"), false);
 });
@@ -433,13 +381,6 @@ test("盘还剩多少：勾着的删掉以后约剩多少；不知道是哪块�
   assert.equal(old.after, 1000, "不会比整块盘还大");
   assert.equal(Object.fromEntries(old.parts).rest, 0);
   assert.equal(Object.fromEntries(roomOf({ all: 10, chosen: 60, scan: 700, drive }).parts).made, 0, "勾了拿不准的，比列出来的还多");
-});
-
-test("还在找的时候，已经列出来的不动，新的按大小插进去", () => {
-  const [a, b, c, d] = ["a", "b", "c", "d"].map((name) => ({ name }));
-  const at = (project, size) => ({ project, size });
-  assert.deepEqual(steady([at(a, 9), at(c, 6), at(b, 5), at(d, 1)], [a, b]).map((x) => x.project.name), ["a", "c", "b", "d"]);
-  assert.deepEqual(steady([at(b, 9), at(a, 8)], [a, b]).map((x) => x.project.name), ["a", "b"], "后来变大的也不跳上去");
 });
 
 test("清单存成 CSV：引号、换行、会被当成公式的名字", () => {

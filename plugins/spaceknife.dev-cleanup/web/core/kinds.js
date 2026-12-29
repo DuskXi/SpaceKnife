@@ -12,8 +12,6 @@
 //   nested   a folder in it is the tool's too, and proof as good as `some`, when one of `some` lies in that
 //            one; `in`: only one with one of these names
 //   yours    what somebody writes into it by hand
-//   seek     how the search tells it from the many other folders of its name: what lies in it
-//   from     too common to search for by name: looked for next to these files
 //   alone    in no project at all: "sure": it is listed all the same, "unsure": apart; without it: not
 //   fetched  folders in it where the tool itself puts whole repositories or projects; any other in it is
 //            somebody's work
@@ -117,7 +115,7 @@ export const KINDS = [
     lost: "如果这台电脑就用它提供网站，删了网站会停，直到重新构建。",
   },
   {
-    id: "dotnet", title: ".NET 编译产物（bin、obj）", names: ["bin", "obj"], from: ["*.csproj", "*.fsproj", "*.vbproj"], common: true, need: "compile",
+    id: "dotnet", title: ".NET 编译产物（bin、obj）", names: ["bin", "obj"], common: true, need: "compile",
     proofs: ["*.csproj", "*.fsproj", "*.vbproj"].map((file) => ({ beside: [file], some: ["Debug/", "Release/", "project.assets.json"] })),
     nested: { in: ["x64", "x86", "ARM", "ARM64", "AnyCPU", "Any CPU", "Win32"], some: ["Debug/", "Release/"] },
     only: ["Debug/", "Release/", "project.assets.json", "project.packagespec.json", "project.nuget.cache", "*.nuget.dgspec.json", "*.nuget.g.props", "*.nuget.g.targets", "*.nuget.cache", "*.cache", "rider.project.*"],
@@ -133,35 +131,35 @@ export const KINDS = [
     lost: "窗口布局、断点、打开着的文件这些个人状态，和手写的 launch.vs.json、tasks.vs.json（怎么调试、怎么编译），不会重建。",
   },
   {
-    id: "unity", title: "Unity 的导入缓存（Library）", names: ["Library"], seek: ["ArtifactDB", "ScriptAssemblies"], common: true, need: "import",
+    id: "unity", title: "Unity 的导入缓存（Library）", names: ["Library"], common: true, need: "import",
     proofs: [{ beside: ["Assets", "ProjectSettings"], some: ["ArtifactDB", "ScriptAssemblies/"] }],
     what: "Unity 把 Assets 里的素材转换以后存的结果，和编译好的脚本。",
     redo: "下次用 Unity 打开项目时重新导入，大项目可能要几小时；注册表里的包要联网下载。",
     lost: "编辑器记着的当前场景和构建目标，和直接改过的 PackageCache 里的包。",
   },
   {
-    id: "unreal", title: "Unreal 的中间文件（Intermediate）", names: ["Intermediate"], from: ["*.uproject"], common: true, need: "compile",
+    id: "unreal", title: "Unreal 的中间文件（Intermediate）", names: ["Intermediate"], common: true, need: "compile",
     proofs: [{ beside: ["*.uproject"], some: ["Build/", "ProjectFiles/", "CachedAssetRegistry*", "ShaderAutogen/"] }],
     what: "Unreal 编译的中间文件，和给 Visual Studio 生成的工程文件。",
     redo: "下次编译、生成工程文件时重建。",
     lost: "ProjectFiles 里 .vcxproj.user 记着的调试设置（命令行参数这些）。编译好的 Binaries 和存着自动保存的 Saved 不在这里列。",
   },
   {
-    id: "unreal-ddc", title: "Unreal 转换好的素材（DerivedDataCache）", names: ["DerivedDataCache"], from: ["*.uproject"], need: "import",
+    id: "unreal-ddc", title: "Unreal 转换好的素材（DerivedDataCache）", names: ["DerivedDataCache"], need: "import",
     proofs: [{ beside: ["*.uproject"] }],
     what: "Unreal 转换好的贴图、模型，和编译好的着色器。",
     redo: "打开项目时重新转换、重新编译着色器，大项目可能很久。",
     lost: "我们不知道有什么会丢。",
   },
   {
-    id: "vendor", title: "vendor（Composer、Go 的依赖）", names: ["vendor"], seek: ["autoload.php", "modules.txt"], common: true, deps: true, need: "download",
+    id: "vendor", title: "vendor（Composer、Go 的依赖）", names: ["vendor"], common: true, deps: true, need: "download",
     proofs: [{ beside: ["composer.json"], inside: ["autoload.php"] }, { beside: ["go.mod"], inside: ["modules.txt"] }],
     what: "Composer 或 go mod vendor 放进项目里的依赖。",
     redo: "运行 composer install（或 go mod vendor）。缓存里没有的要联网下载。",
     lost: "直接改过的依赖里的文件。正在用它跑的网站、服务会停。很多 Go 项目把 vendor 提交进仓库：删了，git 里会显示成一大批删除。",
   },
   {
-    id: "pods", title: "CocoaPods 的依赖（Pods）", names: ["Pods"], seek: ["Manifest.lock"], common: true, deps: true, need: "download",
+    id: "pods", title: "CocoaPods 的依赖（Pods）", names: ["Pods"], common: true, deps: true, need: "download",
     proofs: [{ beside: ["Podfile"], inside: ["Manifest.lock"] }],
     what: "CocoaPods 按 Podfile 装进来的依赖。",
     redo: "运行 pod install，要联网下载。",

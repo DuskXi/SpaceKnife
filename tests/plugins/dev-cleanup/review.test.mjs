@@ -13,12 +13,11 @@ import { cloudIn, workFolder, writer } from "./tree.mjs";
 
 const WEB = "../../../plugins/spaceknife.dev-cleanup/web";
 const { look } = await import(`${WEB}/core/look.js`);
-const { holds, recognise } = await import(`${WEB}/core/recognise.js`);
 const { KINDS } = await import(`${WEB}/core/kinds.js`);
 const { choose, isIdle, NO_FILTER, DAY } = await import(`${WEB}/core/choose.js`);
 const { listAsCsv } = await import(`${WEB}/core/csv.js`);
 const { visible } = await import(`${WEB}/ui/dom.js`);
-const { nameOf, parentOf } = await import(`${WEB}/core/paths.js`);
+const { fits, nameOf, parentOf } = await import(`${WEB}/core/paths.js`);
 
 const BIG = 1_200_000;
 const HALF_A_YEAR = 180;
@@ -217,8 +216,6 @@ before(async () => {
   const { scan_id } = await tools.call("scan", { paths: [disk] });
   scan = (await tools.call("list_scans")).scans.find((s) => s.scan_id === scan_id);
   result = await look({ tools, scan });
-  await result.dates(() => {});
-  await Promise.all(result.projects.map(result.source)); // 页面上看到哪一行才问
 });
 after(async () => {
   await tools?.stop();
@@ -242,8 +239,8 @@ test("DC-03 没有依赖清单的虚拟环境，不能一边说能重新生成�
 });
 
 test("DC-04 旁边有 requirements.txt，就不能说没有依赖清单", () => {
-  assert.ok(holds(new Map([["requirements.txt", {}]]), "requirements*.txt"), "* 也要能是空的");
-  assert.ok(!holds(new Map([[".sln", {}]]), "*.sln"), "*.sln 仍然要有名字");
+  assert.ok(fits({ name: "requirements.txt" }, "requirements*.txt", "C:\\x"), "* 也要能是空的");
+  assert.ok(!fits({ name: ".sln" }, "*.sln", "C:\\x"), "*.sln 仍然要有名字");
   assert.deepEqual((sure("listed/.venv") ?? unsure("listed/.venv")).notes, []);
 });
 
@@ -266,9 +263,15 @@ test("DC-23 只看了前 4000 项的文件夹，不能当成看全了", () => {
 });
 
 test("DC-10 区分大小写的系统上，Bin 不是 bin，Obj 不是 obj", async () => {
-  const m = (...names) => new Map(names.map((n) => [n.toLowerCase(), { name: n }]));
-  const list = async (path) => (path === "/home/lenny/net" ? m("App.csproj", "Bin", "Obj") : m("车.obj"));
-  for (const path of ["/home/lenny/net/Bin", "/home/lenny/net/Obj"]) assert.ok(!(await recognise(path, list))?.kind, path);
+  for (const name of ["Bin", "Obj"]) assert.ok(!fits({ name, dir: true }, name.toLowerCase(), `/home/lenny/net/${name}`), name);
+  if (process.platform === "win32") return; // （认是程序认的，见 docs/plugins.md 第 5.9 节：路径以 / 开头的一字不差）
+  const net = join(work.dir, "case");
+  const f = writer(net);
+  f("App.csproj");
+  for (const name of ["Bin", "Obj"]) f(`${name}/Debug/车.obj`, BIG);
+  const { scan_id } = await tools.call("scan", { paths: [net] });
+  const r = await look({ tools, scan: (await tools.call("list_scans")).scans.find((x) => x.scan_id === scan_id) });
+  assert.deepEqual([...r.projects, ...r.unsure], []);
 });
 
 test("DC-24 .NET 的 bin：平台名、Release 开头的文件和文件夹，单凭它们不算认出来", () => {
@@ -327,7 +330,7 @@ test("DC-39 拿不准的文件夹很多时，里面的项目照样找得到", as
   const { scan_id } = await tools.call("scan", { paths: [lots] });
   const r = await look({ tools, scan: (await tools.call("list_scans")).scans.find((s) => s.scan_id === scan_id) });
   const found = r.projects.flatMap((p) => p.items).length;
-  assert.equal(found, 100, `只找到 ${found} 个，没看成 ${r.missed} 处`);
+  assert.equal(found, 100, `只找到 ${found} 个`);
 });
 
 test("DC-40 认出来的文件夹里面的，不再另外列一次", async () => {
@@ -343,33 +346,27 @@ test("DC-05 产物今天刚写过的项目，不能算半年没动", () => {
   assert.equal(isIdle(project("fresh"), HALF_A_YEAR), false);
 });
 
-test("DC-06 停在查日期的中间：所在仓库还没查到的，不能先算很久没动", async () => {
-  // 项目自己的日期答了以后，用户按了停止；main.js 的 readDates 接着把没有的补成 null
+test("DC-06 停在中间：没有取全的不能当成查完了，更不能先算很久没动", async () => {
   const stop = new AbortController();
-  let armed = false;
   let asked = 0;
   const halted = { call: async (name, args, o) => {
-    if (armed && args.sort === "modified" && ++asked === 2) stop.abort(new Error("停"));
-    o?.signal?.throwIfAborted();
-    return tools.call(name, args, o);
+    const r = await tools.call(name, args, o);
+    if (++asked === 1) stop.abort(new Error("停")); // 第一页答了以后，用户按了停止
+    return { ...r, next: "还有" };
   } };
-  const r = await look({ tools: halted, scan, under: join(disk, "mono"), signal: stop.signal });
-  armed = true;
-  await assert.rejects(r.dates(() => {}), /停/);
-  for (const p of r.projects) p.changed ??= null;
-  assert.equal(isIdle(project("mono/packages/a", r), HALF_A_YEAR), false, "仓库今天还在改，只是没有查到");
+  await assert.rejects(look({ tools: { call: async (name, args, o) => (o.signal.throwIfAborted(), halted.call(name, args, o)) }, scan, under: join(disk, "mono"), signal: stop.signal }), /停/);
 });
 
 test("DC-07 项目里有读不到的文件夹：日期不能当真", async () => {
-  // Linux 上真的读不到时，列表里就带着这个标记（见报告）；Windows 上用管理员身份跑测试时造不出来
-  const flagged = { call: async (name, args, o) => {
-    const r = await tools.call(name, args, o);
-    if (name !== "list_children" || args.path !== join(disk, "closed")) return r;
-    return { ...r, items: r.items.map((i) => (i.name === "src" ? { ...i, flags: ["access_denied"] } : i)) };
+  // Linux 上真的读不到时，程序在里面数得到（见报告）；Windows 上用管理员身份跑测试时造不出来
+  const at = join(disk, "closed");
+  const flagged = { call: async (...a) => {
+    const r = await tools.call(...a);
+    for (const p of r.tables.projects.rows) if (p.path === at) p.measures.all.unread_folders = 1;
+    return r;
   } };
-  const r = await look({ tools: flagged, scan: { ...scan, unreadable_folders: 1 }, under: join(disk, "closed") });
-  await r.dates(() => {});
-  assert.equal(isIdle(project("closed", r), HALF_A_YEAR), false);
+  assert.equal(isIdle(project("closed", await look({ tools, scan, under: at })), HALF_A_YEAR), true, "对照：读得到时是很久没动");
+  assert.equal(isIdle(project("closed", await look({ tools: flagged, scan, under: at })), HALF_A_YEAR), false);
 });
 
 test("DC-09 路径里名字重复时，不能把源码也排除掉", () => {

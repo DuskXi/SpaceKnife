@@ -42,11 +42,7 @@ export function projectRow({ project: p, items, size: sum }, page) {
     sizeCell(sum),
     inside);
   show();
-  Object.assign(row, { all: row.querySelector("[data-all]"), paths: free, items, project: p, marks: marksOf(items, page), show, redate() {
-    row.querySelector(":scope > .when").replaceWith(whenCell(p, page.snapshot()));
-    inside.querySelector("dl.about")?.redate();
-  } });
-  page.watch(row);
+  Object.assign(row, { all: row.querySelector("[data-all]"), paths: free, items, project: p, marks: marksOf(items, page), show });
   return row;
 }
 

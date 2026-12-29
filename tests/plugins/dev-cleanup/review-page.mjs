@@ -26,18 +26,16 @@ export const asHome = (home) => {
 };
 
 /** @param o `tools`：startTools()；`scan`：现在打开的扫描；`change(name, args, answer)`：改动某次答复；
- *  `look`：用户正在看哪里，`{ folder, selected }`，null 是没有在看扫描；`command`：打开它的命令；`heard(消息)`：页面发来的每一条；`busy`：
- *  程序自己画进度；
+ *  `look`：用户正在看哪里，`{ folder, selected }`，null 是没有在看扫描；`command`：打开它的命令；`heard(消息)`：页面发来的每一条；`answers`：
+ *  别的调用怎么答，`{ "view.reveal": (args) => … }`；
  *  `size`：窗口多大
  *  @returns 页面：`eval`、`until`、`basket`、`saved`、`context` */
-export async function openPage({ tools, scan, home, language = "zh-CN", look = {}, command = null, size = "1000,900", change = async (_n, _a, answer) => answer(), heard = () => {}, busy = false }) {
+export async function openPage({ tools, scan, home, language = "zh-CN", look = {}, command = null, size = "1000,900", change = async (_n, _a, answer) => answer(), heard = () => {}, answers = {} }) {
   const site = http.createServer((q, a) => {
     const path = new URL(q.url, "http://x").pathname;
     const file = path.startsWith("/_sk/") ? join(SDK, path.slice(5)) : join(WEB, path === "/" ? "index.html" : path);
     if (!existsSync(file)) return void a.writeHead(404).end();
-    // 旧程序不画进度（docs/plugins.md 第 5.7 节）：没有这个接口
-    const text = (s) => (busy || path !== "/_sk/v1.js" ? s : s.replace("\n    busy,", ""));
-    a.writeHead(200, { "content-type": `${TYPES[extname(file)] ?? "text/plain"}; charset=utf-8` }).end(text(readFileSync(file, "utf8")));
+    a.writeHead(200, { "content-type": `${TYPES[extname(file)] ?? "text/plain"}; charset=utf-8` }).end(readFileSync(file, "utf8"));
   });
   await new Promise((r) => site.listen(0, "127.0.0.1", r));
   const profile = join(home, "browser");
@@ -84,6 +82,7 @@ export async function openPage({ tools, scan, home, language = "zh-CN", look = {
       if (command) void page.tell("command", { id: command }), (command = null); // 程序在页面起来以后发给它
       return page.context;
     }
+    if (answers[call]) return answers[call](args);
     if (call === "settings.get") return {};
     if (call === "tools.call") return change(args.name, args.args, async () => (own[args.name] ? own[args.name](args.args) : tools.call(args.name, args.args)));
     if (call === "files.part") return void (text += args.text) ?? {};
@@ -119,7 +118,7 @@ export async function openPage({ tools, scan, home, language = "zh-CN", look = {
     for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(50)) if (await page.eval(expression).catch(() => false)) return;
     throw new Error(`等不到：${expression}\n${await page.eval("document.body?.innerText").catch(() => "")}`);
   };
-  page.ready = () => page.until(`document.body.innerText.includes("没有读文件内容") && !document.querySelector(".status").textContent`, 45);
+  page.ready = () => page.until(`document.body.innerText.includes("没有读文件内容") && !document.querySelector(".top .icon-btn").disabled`, 45);
   page.press = (words) => page.eval(`(() => { const b = [...document.querySelectorAll("button")].find((e) => e.getClientRects().length && e.innerText.trim().startsWith(${JSON.stringify(words)})); if (!b || b.disabled) return false; b.click(); return true; })()`);
   page.tell = (event, data) => tell({ event, data });
   /** 面板变成多大。 */

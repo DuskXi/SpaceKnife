@@ -1,7 +1,6 @@
 // 大扫描里快不快：造很多项目，每个里面很多文件夹，量查找要多久、每次调用要多久。
 //   node tests/plugins/dev-cleanup/many.mjs [项目数] [每个项目的文件夹数]
-// 用 --release 编的 spaceknife-cli 才量得准（见 tools.mjs）。面板里另有每秒 30 次的限速（docs/plugins.md
-// 第 5 节），最后一行按它估算。
+// 用 --release 编的 spaceknife-cli 才量得准（见 tools.mjs）。
 // 造好的树留在 SK_TEST_WORK 里下次接着用（30 万个文件夹造一次要 40 秒），用完自己删。
 
 import { existsSync, writeFileSync } from "node:fs";
@@ -38,13 +37,9 @@ try {
   };
   t = performance.now();
   const result = await look({ tools: timed, scan });
-  console.log(`列出 ${result.projects.length} 个项目：${seconds(t)} 秒，${took.length} 次调用`);
-  const first = took.length;
-  t = performance.now();
-  await result.dates(() => {}).then(() => console.log(`日期：${seconds(t)} 秒，${took.length - first} 次调用`), (e) => console.log(`日期没有查成：${e.message}`));
+  console.log(`列出 ${result.projects.length} 个项目，日期一起：${seconds(t)} 秒，${took.length} 次调用`);
   const slowest = took.sort((a, b) => b[0] - a[0]).slice(0, 3);
   console.log(`最慢的几次：${slowest.map(([ms, name]) => `${name} ${Math.round(ms)} 毫秒`).join("，")}`);
-  console.log(`在面板里（每秒 30 次）大约：列出 ${(first / 30).toFixed(0)} 秒，日期另加 ${((took.length - first) / 30).toFixed(0)} 秒`);
 } finally {
   await tools?.stop();
 }

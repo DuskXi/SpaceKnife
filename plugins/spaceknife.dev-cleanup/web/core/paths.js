@@ -32,6 +32,16 @@ export const way = (path, folder) => relative(path, folder).split(separator(path
  *  `Obj` is not `obj`. */
 export const isSame = (a, b, path) => a === b || (separator(path) === "\\" && a.toLowerCase() === b.toLowerCase());
 
+/** Whether an item is called so. `*` is any text, at the start of a name at least a letter; a name that ends in
+ *  `/` is a folder's only. `path`: where that is, which says whether `Bin` is `bin`. */
+export function fits({ name, dir }, wanted, path) {
+  const folder = wanted.endsWith("/");
+  const [start, end] = (folder ? wanted.slice(0, -1) : wanted).split("*");
+  if (folder && !dir) return false;
+  if (end === undefined) return isSame(name, start, path);
+  return name.length >= start.length + end.length + (start ? 0 : 1) && isSame(name.slice(0, start.length), start, path) && isSame(name.slice(name.length - end.length), end, path);
+}
+
 const HOME = String.raw`(?:~|[A-Za-z]:\\Users\\[^\\]+|\/(?:home|Users)\/[^/]+|\/root)`;
 
 /** A drive, a user's own folder, or what holds those: never a project, whatever lies in it. */
@@ -52,31 +62,3 @@ const INSTALLED = new RegExp(
 /** Where installed programs live, and their plugins: what lies there is part of them, not something the
  *  user is developing. */
 export const isInstalled = (path) => INSTALLED.test(path);
-
-/** Text for a regular expression in a query, taken letter by letter: no name can mean something else there. */
-export const pattern = (text) => text.replace(/[^\p{L}\p{N}_-]/gu, (c) => (c < "\x80" ? `\\x${c.charCodeAt(0).toString(16).padStart(2, "0")}` : `\\x{${c.codePointAt(0).toString(16)}}`));
-
-/** One condition for all of some names; `*` in one is any text. The program reads the names of a scan once
- *  for each such condition and remembers the last few: every name on its own would be read each time. */
-export const named = (names) => `regex:"^(?:${[...new Set(names)].map((n) => n.split("*").map(pattern).join(".*")).join("|")})$"`;
-
-/** (The search doesn't know a `~`: what follows it has to do.) */
-const folderPattern = (f) => pattern(under(f.replace(/^~/, ""), f));
-/** What the paths of everything in one of some folders match, in one condition; `more`: what follows in
- *  them. The program reads every path of the scan for it, each time. */
-export const insideAny = (folders, more = "") => `regex:path:"(?:${folders.map(folderPattern).join("|")})${more}"`;
-
-/** A query may have 8192 characters: this leaves room for the rest of the longest. */
-const ROOM = 6000;
-/** Folders in groups, each of which fits into one insideAny(). */
-export function inGroups(folders) {
-  const groups = [];
-  let left = 0;
-  for (const f of folders) {
-    const n = folderPattern(f).length + 1;
-    if (n > left) groups.push([]), (left = ROOM);
-    groups.at(-1).push(f);
-    left -= n;
-  }
-  return groups;
-}

@@ -1,8 +1,7 @@
 // The numbers the charts show, without how they are drawn. `chosen` is what choose() gives.
 
-import { DAY } from "./choose.js";
+import { DAY, lastWork } from "./choose.js";
 import { FAMILIES } from "./kinds.js";
-import { lastWork } from "./dates.js";
 
 /** Where one stretch of "not worked on for so long" ends and the next begins, in days. */
 export const AGES = [0, 7, 30, 90, 180, 365, 730, Infinity];

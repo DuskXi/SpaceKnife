@@ -1,8 +1,15 @@
 // What of the result is listed, in which order, and what a quick selection takes.
 
-import { lastWork } from "./dates.js";
-
 export const DAY = 86_400_000;
+
+/** When a project was last in use, from its dates (look.js): `last`: when anything was written in it or in the
+ *  repository around it, but for what version control keeps; `changed`: when its sources were, and which
+ *  `file` that was; `made`: when a tool wrote what it makes, and `around`: when anything else in the
+ *  repository was written, each only when that was later; `blind`: something could not be read. So it is its
+ *  sources, what tools made in it or the repository around it, whichever was written last; null: not known,
+ *  and it never counts as old. */
+export const lastWork = (p) => (p.blind ? null : (p.last ?? null));
+
 /** Not worked on for `idle` to `until` days, `size` to `most` bytes, and one kind only. */
 export const NO_FILTER = { idle: 0, until: Infinity, kind: "", size: 0, most: Infinity, sort: "size" };
 
@@ -28,19 +35,6 @@ export function choose(projects, { idle, until, kind, size, most, sort }, now = 
     name: (a, b) => a.project.name.localeCompare(b.project.name),
   };
   return out.sort(orders[sort]);
-}
-
-/** While more is still being found, what is shown stays in its order: what is new comes before the first
- *  that is smaller. `shown`: the projects as they stand now, from the top. */
-export function steady(chosen, shown) {
-  const rank = new Map(shown.map((p, i) => [p, i]));
-  const out = chosen.filter((c) => rank.has(c.project)).sort((a, b) => rank.get(a.project) - rank.get(b.project));
-  for (const c of chosen) {
-    if (rank.has(c.project)) continue;
-    const at = out.findIndex((x) => x.size < c.size);
-    out.splice(at < 0 ? out.length : at, 0, c);
-  }
-  return out;
 }
 
 /** What each kind takes, largest first: [kind, bytes]. */

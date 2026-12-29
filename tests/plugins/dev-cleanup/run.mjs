@@ -173,7 +173,8 @@ const STEPS = {
   async 扫完自己开始找() {
     await scanDisk();
     await done();
-    const offer = await app.main.eval(`document.querySelector(".scan-done .plugin-offer")?.innerText ?? ""`);
+    // （插件比主界面还快：那一条可能还没有出来）
+    const offer = await until(() => app.main.eval(`document.querySelector(".scan-done .plugin-offer")?.innerText`), "扫完时图的上方那一条");
     check(offer.includes("找能重新生成的开发文件") && offer.includes("开发者清理"), `扫完时图的上方有它的按钮：${offer}`);
     const all = await names();
     if (homeDir) check((await rowText("web-app")).includes("~") || (await ui.eval(`!!document.querySelector('.path[title*="~"]')`)), "用户文件夹写成 ~");
@@ -194,31 +195,20 @@ const STEPS = {
     await shot("03-展开");
   },
 
-  async 程序画的进度() {
-    // 在忙的时候，程序在标题栏下面画一条（docs/plugins.md 第 5.7 节）；插件自己只留四步的数和找到了多少
-    const again = () => ui.eval(`document.querySelector(".top [aria-label='重新查']").click()`);
-    const bar = () => app.main.eval(`document.querySelector(".plugin-busy")?.innerText ?? ""`);
-    await again();
-    const said = await until(async () => { const x = await bar(); return x.includes("停下") ? x : null; }, "程序画的进度条");
-    check(/^插件说：正在/.test(said), `程序画着进度：${said.replace(/\s+/g, " ")}`);
-    check(await ui.eval(`(() => { const e = document.querySelector(".steps"); return e.innerText.includes("找文件夹") && !e.querySelector(".line").getClientRects().length && ![...e.querySelectorAll("button")].some((b) => b.getClientRects().length); })()`), "插件里不再重复那行字和「停止」");
-    await shot("02a-正在查", app.main);
-    await shot("02b-正在查-插件里");
-    const from = Date.now();
-    await app.main.eval(`[...document.querySelectorAll(".plugin-busy button")].find((b) => b.innerText.trim() === "停下").click()`);
-    await until(async () => !(await bar()), "进度条收起来");
-    check((await ui.text()).includes("停下来了"), `按程序的「停下」就停：${Date.now() - from} 毫秒以后进度条收起来了`);
-    // 查完时鼠标正在列表上：插件里的那一块先不收，指着的那一行不动（审查 DC-59；程序那一条收起来是整个插件一起动）
-    await again();
-    await until(() => ui.eval(`document.querySelector(".top [aria-label='重新查']").disabled && document.querySelectorAll(".project").length > 3 && /查日期\\s*\\d+ \\/ /.test(document.querySelector(".steps").innerText)`), "又在查，已经列出几个");
-    const [x, y] = JSON.parse(await ui.eval(`(() => { const e = document.querySelector(".project .head"); e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect(); return JSON.stringify([Math.round(r.left + 20), Math.round(r.top + r.height / 2)]); })()`));
-    await ui.call("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
-    await until(() => ui.eval(`!document.querySelector(".top [aria-label='重新查']").disabled`), "查完", 30);
-    check((await ui.text(".steps")).includes("查完了"), `查完时鼠标在列表上，进度那一块不收：${(await ui.text(".steps")).split("\n").at(-1)}`);
-    await shot("02c-查完了");
-    await ui.click(".steps [aria-label='收起']");
-    check(await ui.eval(`document.querySelector(".steps").hidden`), "按「收起」就收");
-    check((await names()).includes("web-app") && !(await ui.text()).includes("停下来了"), "再查一遍，照样查得完");
+  async 重新查() {
+    // 一次问完，这么小的树一眨眼就好：程序的进度条忙了 0.4 秒才出现（docs/plugins.md 第 5.7 节），不该闪一下
+    const before = await names();
+    const took = JSON.parse(await ui.eval(`(async () => {
+      const button = () => document.querySelector(".top [aria-label='重新查']");
+      const from = performance.now();
+      button().click();
+      const cleared = button().disabled && !document.querySelector(".project"); // 点下去马上就清空了
+      while (button().disabled) await new Promise((r) => setTimeout(r, 10));
+      return JSON.stringify([cleared, Math.round(performance.now() - from)]);
+    })()`));
+    check(took[0] && took[1] < 5000, `重新查：马上清空，${took[1]} 毫秒出全`);
+    check((await names()).join() === before.join(), "列出来的一样");
+    check(!(await app.main.eval(`!!document.querySelector(".plugin-busy")`)), "一闪而过的不画进度条");
   },
 
   async 筛选和半年没动的() {
@@ -346,6 +336,7 @@ const STEPS = {
     await until(async () => (await ui.eval(`document.querySelector(".top select").value`)) === selected, "只看选中的");
     check(true, "从详情栏打开：只看选中的文件夹");
     await until(() => app.main.eval(`document.querySelector(".plugin-column")?.offsetWidth > 0`), "面板又出来了");
+    await settled();
     await set("看哪里", "");
     await done();
 
@@ -495,10 +486,8 @@ const MANY = {
       }
       return worst;
     })();
-    await until(async () => (await names()).length, "列出项目", 60);
-    const listed = Date.now() - from;
     await done(90);
-    console.log(`  列出：${(listed / 1000).toFixed(1)} 秒；日期也查完：${((Date.now() - from) / 1000).toFixed(1)} 秒`);
+    console.log(`  扫完以后 ${((Date.now() - from) / 1000).toFixed(1)} 秒全部列出，日期一起`);
     from = 0;
     const worst = await slowest;
     check(worst < 500, `查的时候主界面最慢 ${worst} 毫秒就有应答`);
@@ -506,10 +495,8 @@ const MANY = {
     await ui.click("再显示一些");
     check((await names()).length === 200, "再显示一些");
     await ui.click("重新查");
-    await until(async () => (await names()).length > 3, "又在查，先出来几个");
-    await ui.click("停止");
-    await until(() => ui.has("停下来了"), "停了", 2);
-    check((await names()).length > 3, "查到一半能停，已经找到的还在");
+    await until(() => ui.eval(`!document.querySelector(".top [aria-label='重新查']").disabled`), "又查完", 90);
+    check((await names()).length === 100, "重新查，照样列得全");
   },
 };
 

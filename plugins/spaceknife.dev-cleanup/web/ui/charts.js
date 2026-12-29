@@ -81,7 +81,6 @@ export function chartsView(page) {
     const { idle, until } = page.filter;
     const some = idle > 0 || until !== Infinity;
     const isOn = (c) => some && c.from >= idle && c.to <= until;
-    const notYet = page.projects().filter((p) => p.last === undefined).length;
     refill(cards.ages, head(t("多久没动"), t("源码、产物、所在仓库里最近一次写入。点一段就只看那一段")),
       h("div", { class: `columns ${some ? "some" : ""}` }, columns.map((c) => {
         const name = rangeText(c.from, c.to, daysText);
@@ -90,7 +89,7 @@ export function chartsView(page) {
           h("span", { class: "number" }, c.n ? size(c.size) : ""), h("span", { class: "column", style: `height:${(100 * c.size) / most}%` }));
       })),
       h("div", { class: "edges", "aria-hidden": "true" }, columns.slice(0, -1).map((c) => h("span", null, daysText(c.to)))),
-      notYet > 0 && page.working() ? h("p", { class: "quiet" }, t("还有 {n} 个项目正在查日期", { n: notYet })) : unknown > 0 && h("p", { class: "quiet" }, t("有 {n} 个项目看不出来，不在图上", { n: unknown })));
+      unknown > 0 && h("p", { class: "quiet" }, t("有 {n} 个项目看不出来，不在图上", { n: unknown })));
   }
 
   // ---------------------------------------------------------------- size against age
