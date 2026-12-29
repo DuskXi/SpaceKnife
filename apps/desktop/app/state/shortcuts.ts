@@ -6,6 +6,7 @@ import { activeTab, focusedViewId, get, set, setting, toast, toggleLog } from "@
 import { focusFilter } from "@/lib/filterInput";
 import { handOff, notOnDisk, notOpenable, revealLabel } from "@/lib/reveal";
 import { t } from "@/lib/i18n";
+import { walkedTo } from "@/lib/vPoint";
 import { Kind } from "@/visual/frame";
 import { hosts } from "@/visual/hosts";
 import { HIT_ROOT, type VisualFrame } from "@/visual/types";
@@ -75,7 +76,7 @@ export function onKey(e: KeyboardEvent): unknown {
   }
   if (typing || !viewId || !st) return;
   const bareTags = setting(s, "tags.omit_ctrl", true); // 「树图有焦点时可省略 Ctrl」 (UI-W7-34)
-  // a focused button, radio or menu item keeps Enter / Space / Delete / Escape for itself (UI-W3-38)
+  // a focused button, radio or menu item keeps Enter / Space / Escape for itself (UI-W3-38)
   const onControl = !!target?.closest("button, a, select, [role=button], [role=radio], [role=menuitem], [role=menuitemradio], [role=option], [role=switch], [role=tab]");
   // a focused drop-down picks its options by letter, so C and V don't cycle while it has the focus
   const typeAhead = target?.tagName === "SELECT";
@@ -104,8 +105,12 @@ export function onKey(e: KeyboardEvent): unknown {
     if (st.selected == null && view?.filter?.active) return (done(), clearFilter(viewId));
     return (done(), void viewCall(viewId, "view.select", { key: null }));
   }
-  if (key === "Delete" && !ctrl && !onControl) {
+  // into the delete basket, whatever has the focus (UI-MAIN-46): a click in a list leaves it on the row.
+  // Not out of a question, a menu or the basket itself
+  if (key === "Delete" && !ctrl && !target?.closest("[aria-modal=true], [role=menuitem], [role=menuitemradio], [role=option], .basket-drawer")) {
     const frame = view?.frame;
+    const at = walkedTo(target);
+    if (at?.view === viewId && frame) return (done(), basketAdd(st.scan_id, at.node, at.generation ?? frame.info.generation));
     const row = frame?.info.selected_row;
     if (row != null && frame && frame.kind[row]! < Kind.SMALL && frame.node[row]! > 0) return (done(), basketAdd(st.scan_id, frame.node[row]!, frame.info.generation));
   }

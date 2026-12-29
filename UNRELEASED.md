@@ -52,6 +52,7 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
 - **Your own insight rules are used.** Rule files in the `insights` folder of the settings folder (what a folder is and whether it can be cleaned up) were documented but never read; they are now, when the app starts.
 - **Tags without a display name no longer show "true"** in Settings › Tags. The names themselves were not affected.
 - **A scan that was stopped while it was paused can be continued.** It stayed at "Scanning" and never moved again; resuming it before stopping was the way around it.
+- **Delete works after a click in a list.** Click one of the largest files, a place under **By purpose** or a change in a comparison, press Delete, and it goes into the delete basket. Nothing happened before, because the row kept the key to itself.
 - **"1 item", not "1 items"**, everywhere in the English interface and the command line ([#1](https://github.com/DuskXi/SpaceKnife/issues/1)).
 
 ---
@@ -108,4 +109,5 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
 - **自己写的洞察规则起作用了。** 设置文件夹里 `insights` 下的规则文件（说明某个文件夹是什么、能不能清理），文档里写了，程序却一直没有读；现在启动时会读。
 - **没有起显示名的标签不再显示成「true」**（设置 › 标签）。标签本身没有受影响。
 - **暂停着停下的扫描可以继续了。** 以前会一直停在「正在扫描」不动，要先恢复再停止才没事。
+- **在列表里点一行，再按 Delete 就管用了。** 最大的文件、「按用途」里的一处、对比里的一条变化，点中再按 Delete，就放进删除篮。以前没有反应，因为这个键被那一行自己留下了。
 - **英文界面和命令行里不再出现「1 items」**，数目是 1 时用单数（[#1](https://github.com/DuskXi/SpaceKnife/issues/1)）。

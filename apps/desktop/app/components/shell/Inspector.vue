@@ -139,14 +139,17 @@ const moreActions = () => document.body.dispatchEvent(new KeyboardEvent("keydown
 const actions = computed(() => {
   const s = summary.value;
   if (!s) return [];
-  const list: { icon: IconName; label: string; keys: string; danger?: boolean; disabled?: boolean; run: () => void }[] = [];
+  // the keys act on the selection (state/shortcuts.ts): with nothing selected they do nothing, and
+  // aren't promised; the buttons are for what the panel shows, the folder in the picture
+  const key = (k: string) => (selRow.value == null ? undefined : k);
+  const list: { icon: IconName; label: string; keys?: string; danger?: boolean; disabled?: boolean; run: () => void }[] = [];
   // the system is handed path.forms' text, which must name it (a name written escaped, not valid
   // Unicode, does not: told when asked)
-  if (!inBrowser()) list.push({ icon: "reveal", label: revealLabel(), keys: "Ctrl+E", disabled: !s.on_disk || !handable(s.path), run: () => void revealSummary(s) });
+  if (!inBrowser()) list.push({ icon: "reveal", label: revealLabel(), keys: key("Ctrl+E"), disabled: !s.on_disk || !handable(s.path), run: () => void revealSummary(s) });
   list.push({
     icon: "copy",
     label: t("复制路径"),
-    keys: "Ctrl+C",
+    keys: key("Ctrl+C"),
     run: () => {
       window.sk.shell.copyText(s.path);
       toast(t("已复制"));
@@ -155,7 +158,7 @@ const actions = computed(() => {
   // the summary must be of the numbering the node was picked in (the frame's): a tree renumbered
   // in between names another item by that id, until the next frame and summary
   const sameNumbering = s.generation === frame.value?.info.generation;
-  list.push({ icon: "basket", danger: true, label: t("加入删除篮"), keys: "Delete", disabled: !s.on_disk || !sameNumbering, run: () => void (scanId.value && basketAdd(scanId.value, s.node.id, s.generation)) });
+  list.push({ icon: "basket", danger: true, label: t("加入删除篮"), keys: key("Delete"), disabled: !s.on_disk || !sameNumbering, run: () => void (scanId.value && basketAdd(scanId.value, s.node.id, s.generation)) });
   return list;
 });
 
@@ -442,7 +445,7 @@ const syntheticView = computed(() => {
           <Icon :name="a.icon" />
         </span>
         <span class="flex">{{ a.label }}</span>
-        <Kbd>{{ a.keys }}</Kbd>
+        <Kbd v-if="a.keys">{{ a.keys }}</Kbd>
       </button>
       <div v-if="!summary.on_disk" class="muted small inspector-note">{{ notOnDisk() }}</div>
     </div>

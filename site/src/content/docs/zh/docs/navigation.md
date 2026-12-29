@@ -8,7 +8,7 @@ description: 放大与返回、导航历史、面包屑、详情面板、悬停�
 :::note[按键什么时候生效]
 - 按键作用于**焦点视图**：分屏时是最后点过的那个窗格。
 - 在输入框里打字时（过滤框、路径框、命令面板），单键快捷键（<kbd>V</kbd>、<kbd>C</kbd>、<kbd>F</kbd>、<kbd>U</kbd>、<kbd>R</kbd>、<kbd>H</kbd>、<kbd>1</kbd>–<kbd>4</kbd>、<kbd>0</kbd>、<kbd>/</kbd>、<kbd>Backspace</kbd> 等）不生效。
-- 按钮或菜单项有焦点时，<kbd>Enter</kbd>、<kbd>Delete</kbd>、<kbd>Esc</kbd> 和 <kbd>Shift</kbd>+<kbd>F10</kbd> 留给它；下拉框有焦点时，<kbd>C</kbd> 和 <kbd>V</kbd> 留给它。点一下画面就恢复。
+- 按钮或菜单项有焦点时，<kbd>Enter</kbd>、<kbd>Esc</kbd> 和 <kbd>Shift</kbd>+<kbd>F10</kbd> 留给它；下拉框有焦点时，<kbd>C</kbd> 和 <kbd>V</kbd> 留给它。点一下画面就恢复。
 - macOS 上凡是写 <kbd>Ctrl</kbd> 的地方都可以按 <kbd>⌘</kbd>（按 <kbd>Ctrl</kbd> 也行），<kbd>Alt</kbd> 即 <kbd>Option</kbd>。
 :::
 
