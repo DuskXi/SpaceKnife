@@ -243,20 +243,23 @@ describe("paintFlame labels", () => {
     expect(paintFlame(small, settings()).texts[0]!.text).toBe("#42 个小项");
   });
 
-  it("places tag markers and compare badges at the geometry's anchors", () => {
+  it("places tag markers at the geometry's anchors, compare badges beside the words", () => {
     const tree = treeOf([
-      { key: 2, node: 2, kind: Kind.FILE, size: 400n, name: "a", tag: 2, dstat: DStat.NEW, delta: 400n },
-      { key: 3, node: 3, kind: Kind.FILE, size: 400n, name: "b", dstat: DStat.DELETED, delta: -400n },
+      { key: 2, node: 2, kind: Kind.FILE, size: 400n, name: "a", label: Label.NAME | Label.SIZE, tag: 2, dstat: DStat.NEW, delta: 400n },
+      { key: 3, node: 3, kind: Kind.FILE, size: 400n, name: "b", label: Label.NAME | Label.SIZE, dstat: DStat.DELETED, delta: -400n },
     ]);
     const tall = rectScene({ layout: "flame.v1", tree, width: 400, height: 600 }).frame;
     const p = paintFlame(tall, settings({ diffTiers: [1, 10, 100] }));
     const a = tall.rowOf(2);
     const b = tall.rowOf(3);
-    expect(p.tags).toEqual([
-      { ...flameGeometry.anchor(tall, a, "tag")!, tag: 2, alpha: 1, row: a },
-      { x: tall.x[a]! + 6, y: tall.y[a]! + tall.h[a]! - 21, tag: 0, alpha: 1, badge: "new", row: a },
-      { x: tall.x[b]! + 6, y: tall.y[b]! + tall.h[b]! - 21, tag: 0, alpha: 1, badge: "deleted", row: b },
-    ]);
+    expect(p.tags[0]).toEqual({ ...flameGeometry.anchor(tall, a, "tag")!, tag: 2, alpha: 1, row: a });
+    // two lines leave no room below them in a bar: after the size, on its line
+    expect(p.tags.slice(1).map((t) => [t.badge, t.row, t.mini])).toEqual([["new", a, undefined], ["deleted", b, undefined]]);
+    for (const t of p.tags.slice(1)) {
+      const size = p.texts.find((x) => x.row === t.row && x.font.includes("Mono"))!;
+      expect(t.x).toBeGreaterThan(size.x + size.text.length * 6);
+      expect([t.y < size.y, t.y + 15 > size.y]).toEqual([true, true]);
+    }
     // 31 px bars carry the tag but no badge
     const short = rectScene({ layout: "flame.v1", tree }).frame;
     expect(paintFlame(short, settings()).tags.map((t) => t.badge ?? t.tag)).toEqual([2]);
