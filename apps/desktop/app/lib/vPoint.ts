@@ -55,9 +55,25 @@ function leave(e: Event): void {
   gap = { in: to, timer: setTimeout(() => go(null), GAP_MS) };
   document.addEventListener("mouseover", inGap, true);
 }
+/** What the keyboard went to in a row. */
+let walked: EventTarget | null = null;
 // a click leaves the focus behind, and coming back to the window brings it back: not the keyboard
-const focus = (e: Event) => e.target instanceof Element && e.target.matches(":focus-visible") && go(e.target);
+const focus = (e: Event) => {
+  walked = e.target instanceof Element && e.target.matches(":focus-visible") ? e.target : null;
+  if (walked) go(walked);
+};
 const blur = (e: Event) => go((e as FocusEvent).relatedTarget);
+
+/** The one file or folder the row stands for that the keyboard is on (it is the one lit), for the keys
+ * that do something with it. Null after a click, which selects it: the selection is meant then; and for
+ * a row that stands for more than one. */
+export function walkedTo(at: EventTarget | null): { view: string; node: number; generation?: number | null } | null {
+  const row = at && at === walked ? rowAt(at) : null;
+  if (!row?.stands) return null;
+  const { nodes = [], was = [], generation, color: _color, short: _short, ...more } = row.stands;
+  const now = nodes.filter((n) => !was.includes(n));
+  return now.length === 1 && Object.values(more).every((v) => v == null) ? { view: row.view, node: now[0]!, generation } : null;
+}
 
 /** For a list that has the focus as a whole and moves a current row in it: that row, while it is. */
 export function usePoint(): { at(p: Point, ms?: number): void; away(): void } {

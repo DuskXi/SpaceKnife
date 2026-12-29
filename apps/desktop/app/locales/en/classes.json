@@ -9,7 +9,7 @@
  "类别粗细（Shift+C）": "Class detail (Shift+C)",
  "粗细": "Class detail",
  "「{page}」设置": "“{page}” settings",
- "占得多的先有自己的颜色，最多 12 种；空心的没有，和别的合用。折叠的文件夹里八成以上是同一种或同一大类时，带一点那种颜色。": "The largest get a color of their own, 12 at most; the ones with an empty swatch share one. A folded folder that is 80% or more of one kind or one class is tinted in its color.",
+ "占得多的先有自己的颜色；空心的没有，和别的合用。折叠的文件夹里八成以上是同一种或同一大类时，带一点那种颜色。": "The largest get a color of their own; the ones with an empty swatch share one. A folded folder that is 80% or more of one kind or one class is tinted in its color.",
  "点一个大类只看它。": "Click a class to look at it alone.",
  "只看「{name}」": "Only “{name}”",
  "只看「{name}」：它里面的按不同颜色分开，别的变灰": "Only “{name}”: what is in it gets different colors, everything else turns gray",

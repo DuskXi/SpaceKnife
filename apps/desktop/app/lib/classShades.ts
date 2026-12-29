@@ -167,8 +167,6 @@ export interface Shades {
   hex(node: number): string;
   /** the groups or kinds the colours stand for: the others only share one */
   readonly own: ReadonlySet<number>;
-  /** colours that take a real part of the picture */
-  readonly used: number;
 }
 
 /** The colours of a picture for whatever stands beside it (state/classLevel.ts colorsOf). */
@@ -205,13 +203,13 @@ export function shade(o: ShadeInput): Shades {
 
 const bySize = (w: ReadonlyMap<number, number>) => [...w].sort((a, b) => b[1] - a[1] || a[0] - b[0]);
 
-/** How many colours take a real part of the picture. */
-function counted(weights: ReadonlyMap<number, number>, all: number, hex: (n: number) => string): number {
+/** How many colours take a real part of the picture: that many are BUDGET at most. */
+export function counted(weights: ReadonlyMap<number, number>, all: number, hex: (n: number) => string): number {
   const share = new Map<string, number>();
   for (const [n, b] of weights) share.set(hex(n), (share.get(hex(n)) ?? 0) + b);
   return [...share.values()].filter((b) => b >= LEAST * all).length;
 }
-const total = (w: ReadonlyMap<number, number>) => [...w.values()].reduce((a, b) => a + b, 0);
+export const total = (w: ReadonlyMap<number, number>) => [...w.values()].reduce((a, b) => a + b, 0);
 
 /** The nodes whose colour is theirs, not shared: the class's own colour is its first group's where
  * that is in the picture (「代码」's is what is written by hand), else the largest one's. */
@@ -242,7 +240,7 @@ function shadeGroups(o: ShadeInput): Shades {
     book.groups.add(g);
     if (counted(weights, all, hex) > BUDGET) book.groups.delete(g);
   }
-  return { hex, own: owners(o, hex), used: counted(weights, all, hex) };
+  return { hex, own: owners(o, hex) };
 }
 
 function shadeKinds(o: ShadeInput): Shades {
@@ -298,7 +296,7 @@ function shadeKinds(o: ShadeInput): Shades {
     if (slot > 0 && counted(weights, all, hex) > BUDGET) take(k);
     else book.kinds.set(k, slot);
   }
-  return { hex, own: owners(o, hex), used: counted(weights, all, hex) };
+  return { hex, own: owners(o, hex) };
 }
 
 /** One class in the eight hues of the branches, the rest faded to grey. */
@@ -330,5 +328,5 @@ function shadeOnly(o: ShadeInput): Shades {
     const slot = mine.get(tree.up(n, o.level));
     return slot === undefined ? (n === only ? base : mixHex(base, grey, 0.45)) : V[String(ONLY_ORDER[slot])]!["2"]!;
   };
-  return { hex, own: new Set(mine.keys()), used: mine.size };
+  return { hex, own: new Set(mine.keys()) };
 }

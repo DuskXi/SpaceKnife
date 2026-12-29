@@ -8,6 +8,7 @@ import { palette } from "@/lib/theme";
 import { fillOf, fillStripes, labelColors, type Painted, Pattern, placeEdge, type RGBA, rgba, STRIDE, type TagItem, type TextItem, withIcon } from "@/treemap/paint";
 import type { PreparedText } from "@/treemap/text";
 
+import { badgeInBlock } from "../changeBadge";
 import { branchFill, center, folderFill, haloOverlay } from "../colors";
 import { Flag, Kind, Label } from "../frame";
 import { alsoText, DEPTH, glowOf, type KnownRow, LINE, LINE_ALPHA, REACH, SHED, shedRoom, strength } from "../known";
@@ -216,15 +217,12 @@ export function paintFlame(f: RectFrame, s: PaintSettings, out: Instances = new 
   const litRows = new Set(lit.rows);
   const radius = T.geometry.fileRadius * dpr;
 
-  const marks = (hit: Hit, tag: number, badge: ChangeBadge | null, alpha: number) => {
+  const marks = (hit: Hit, tag: number, badge: ChangeBadge | null, alpha: number, lines: readonly TextItem[]) => {
     const p = tag ? flameGeometry.anchor(f, hit, "tag") : null;
     if (p) tags.push({ x: p.x, y: p.y, tag, alpha, row: hit });
     // 「新增」 / 「已删除」 / 「搬走」 / 「搬来」 on bars of at least 70 × 40 (UI-W6-16)
-    if (badge) {
-      // the anchor is the badge's centre; the treemap's spot: 6 px in from the left, 21 px up
-      const q = flameGeometry.anchor(f, hit, "badge");
-      if (q) tags.push({ x: q.x - 15 * dpr, y: q.y - 7.5 * dpr, tag: 0, alpha, badge, row: hit });
-    }
+    const spot = badge && flameGeometry.anchor(f, hit, "badge") ? badgeInBlock(flameGeometry.bounds(f, hit)!, lines, !!p, badge, dpr) : null;
+    if (badge && spot) tags.push({ ...spot, tag: 0, alpha, badge, row: hit });
   };
 
   // the zoom root's bar: header style, bold name with the size right after it
@@ -248,7 +246,7 @@ export function paintFlame(f: RectFrame, s: PaintSettings, out: Instances = new 
       row: HIT_ROOT,
     };
     texts.push(place ? withIcon(name, place.icon, placeColor(place.tone), fsc * dpr) : name);
-    marks(HIT_ROOT, root.tag, badgeOf(root.dstat), alpha);
+    marks(HIT_ROOT, root.tag, badgeOf(root.dstat), alpha, texts);
   }
 
   for (let i = 0; i < f.count; i++) {
@@ -260,6 +258,7 @@ export function paintFlame(f: RectFrame, s: PaintSettings, out: Instances = new 
     const alpha = r.shape.alpha ?? 1;
 
     // labels (UI-TM-14..17): the backend decided; laid out like the treemap's file blocks
+    const first = texts.length;
     const lbl = f.label[i]!;
     const title = lbl & Label.NAME ? rowTitle(f, i, s) : null;
     if (title?.line1) {
@@ -300,7 +299,7 @@ export function paintFlame(f: RectFrame, s: PaintSettings, out: Instances = new 
           row: i,
         });
     }
-    marks(i, f.tag[i]!, rowBadge(f.dstat, i, f.parent[i]!), alpha);
+    marks(i, f.tag[i]!, rowBadge(f.dstat, i, f.parent[i]!), alpha, texts.slice(first));
   }
   for (const [i, k] of known ?? []) pushLight(b, f, i, k, s);
   return { instances: b.data, count: b.count, texts, tags };

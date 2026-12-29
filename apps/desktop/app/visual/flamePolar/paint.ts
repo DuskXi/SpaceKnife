@@ -8,6 +8,7 @@ import { isMoved, rowBadge } from "@/lib/diff";
 import { palette } from "@/lib/theme";
 import { fillOf, fillStripes, labelColors, Pattern, placeEdge, rgba, type RGBA, type TagItem } from "@/treemap/paint";
 
+import { badgeInSector } from "../changeBadge";
 import { branchFill, center, folderFill, haloOverlay } from "../colors";
 import { Flag, Kind } from "../frame";
 import { DEPTH, lightColors, LINE_ALPHA, REACH, SHED, shedRoom, strength } from "../known";
@@ -211,10 +212,8 @@ export function paintFrame(f: PolarFrame, s: PaintSettings, reuse?: Float32Array
     if (f.tag[i]) tagAt(i, f.tag[i]!, alpha);
     // 「新增」 / 「已删除」 / 「搬走」 / 「搬来」 where the sector holds a 70 × 40 box (UI-W6-16)
     const badge = rowBadge(f.dstat, i, f.parent[i]!);
-    if (badge) {
-      const p = polarGeometry.anchor(f, i, "badge");
-      if (p) tags.push({ x: p.x - 15 * dpr, y: p.y - 7.5 * dpr, tag: 0, alpha, badge, row: i });
-    }
+    const spot = badge && polarGeometry.anchor(f, i, "badge") ? badgeInSector({ cx: g.cx, cy: g.cy, r0: f.r0[i]!, r1: f.r1[i]!, t0: f.a0[i]! / g.unit, t1: f.a1[i]! / g.unit, gap: g.gap }, label, badge, dpr) : null;
+    if (badge && spot) tags.push({ ...spot, tag: 0, alpha, badge, row: i });
   }
   // the light on the known folders: along the outer arc, where what is in them is
   for (const [i, k] of known ?? []) {

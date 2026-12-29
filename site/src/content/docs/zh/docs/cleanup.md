@@ -49,6 +49,7 @@ description: 右键菜单、复制路径、删除篮、移到回收站与撤销�
 ### 加入
 
 - 选中块后按 <kbd>Delete</kbd>（Mac 键盘上是 <kbd>fn</kbd>+<kbd>Delete</kbd>）。
+- 在列表里点一行（最大的文件、按用途、对比的变化），再按 <kbd>Delete</kbd>；用 <kbd>Tab</kbd> 走到的那一行也可以直接按。
 - 右键菜单或详情面板里的「加入删除篮」。
 - 在过滤结果列表的某一行上按 <kbd>Delete</kbd>：先过滤，再用 <kbd>↓</kbd> 逐行往下，看中的就加入。
 - [命令面板](../command-palette/)里的「加入删除篮」。

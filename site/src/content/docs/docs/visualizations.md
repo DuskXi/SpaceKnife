@@ -145,7 +145,7 @@ With the **Classes** coloring, three small squares follow the **Classes** button
 | Fine | A language or a format: Rust, Python, MP4, ZIP… |
 
 - Changing the level only changes colors; no block moves. All views share it, and it is also in **Settings › Appearance › Class detail**.
-- The colors in one class are shades of the same family. A picture has at most 12: the largest groups get one of their own, the others stay in their class's color. A color once given stays for the rest of the scan, however you zoom.
+- The colors in one class are shades of the same family. A picture has about a dozen: the largest groups get one of their own, the others stay in their class's color. A color once given stays for the rest of the scan, however you zoom.
 - A folded folder that is 80% or more of one kind is tinted in its color. One with several kinds, but 80% or more of one class, is tinted in the color of the class. Anything more mixed is gray.
 
 **The legend**: rest the pointer on **Classes** and the legend lists how much each class in the picture takes and which groups or languages are in it. A filled swatch has a color of its own, an empty one shares it. Move the pointer into the legend and click a class to **look at it alone**: what is in it gets clearly different colors, everything else turns gray. Click it again or press <kbd>Esc</kbd> to see all classes. With the keyboard, press <kbd>↓</kbd> on **Classes** to go into the legend.
