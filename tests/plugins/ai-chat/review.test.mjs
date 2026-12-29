@@ -1342,7 +1342,46 @@ const CASES = {
     assert.ok(kept.includes("又连上了") || p.doing, "写着答完了，也没有说在忙，这时关掉面板，这一句就没了");
   },
 
+  async "AI-94 「有 5 万个文件」「占了 90 多%」也是数：没有的要标，有的不冤枉"() {
+    const { doubtful, sourcesOf } = await core("numbers.js");
+    const from = sourcesOf([{ role: "tool", ok: true, text: JSON.stringify({ size_on_disk_text: "12 GB", files: 38, used_percent: 61 }) }]);
+    const missed = ["有 5 万个文件", "有5万个文件", "有 5 万多个文件", "有 3.2 万个文件", "有 5 千个文件", "占了 90 多%", "占了 90+%"].filter((x) => !Object.keys(doubtful(`缓存${x}。`, from)).length);
+    assert.deepEqual(missed, [], "没有出处，也没有标出来");
+    const real = sourcesOf([{ role: "tool", ok: true, text: JSON.stringify({ files: 48213, used_percent: 93.4 }) }]);
+    for (const x of ["有 48213 个文件", "有 4.8 万个文件", "有 5 万个文件", "有 4 万多个文件", "占了 90 多%", "占了 93%"]) assert.deepEqual(doubtful(`缓存${x}。`, real), {}, x);
+  },
+
   // ------------------------------------------------------------------ 查过没有问题的
+
+  async "好的：写完了还在等磁盘时，说着在忙；点停下、按 Esc 马上算答完，不写成停掉，也不多发请求"() {
+    const p = await open("openai");
+    const real = globalThis.sk.store.set.bind(globalThis.sk.store);
+    let letGo = null; // 卡住的那些，一次放开
+    const held = [];
+    globalThis.sk.store.set = (k, v) => (letGo ? new Promise((r) => held.push(r)) : Promise.resolve()).then(() => real(k, v));
+    for (const how of ["停下", "Esc"]) {
+      fake.answer = () => ({ pause: 30, text: `${"一二三四五。".repeat(20)}写到头了，${how}。` });
+      p.ask(`说一段，${how}`);
+      await until(() => p.text(".log").includes("一二三") && p.busy() && fake.requests.length, "在写");
+      await sleep(300);
+      letGo = () => held.splice(0).forEach((r) => r());
+      await until(() => p.text(".log").includes(`写到头了，${how}。`), "写到头");
+      await sleep(200);
+      assert.ok(p.busy() && p.doing, "还没有存好，就写着答完了");
+      const [n, from] = [fake.requests.length, Date.now()];
+      if (how === "Esc") window.document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      else p.all(".send.stop")[0].click();
+      await until(() => !p.busy(), "停止键没了");
+      assert.ok(Date.now() - from < 1000, `${how}以后等了 ${Date.now() - from} 毫秒`);
+      assert.doesNotMatch(p.text(".log"), /停掉|停下了|已停/);
+      assert.equal(fake.requests.length, n);
+      const free = letGo;
+      letGo = null;
+      free();
+      await sleep(100);
+    }
+  },
+
   async "好的：算式只认写死的几个函数，没有 eval，也不顺着原型往上找"() {
     globalThis.sk = { tools: { call: async (name, a) => disk[name].run(a) } };
     const { calculate } = await core("calc.js");
