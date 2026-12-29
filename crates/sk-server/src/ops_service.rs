@@ -539,10 +539,11 @@ impl OpsService {
             let plugins = server.clone();
             result = crate::compute::compute(move || {
                 // the user may have taken it away since the call came
-                if !plugin.is_empty() && !crate::plugins::may_stage(&plugins, &plugin) {
-                    return Err(RpcError::invalid_request(
-                        "the user has not allowed basket.stage",
-                    ));
+                if !plugin.is_empty()
+                    && let Some(no) = crate::plugins::may_not_stage(&plugins, &plugin)
+                {
+                    let no = format!("the user has not allowed {}", no.as_str());
+                    return Err(RpcError::invalid_request(no));
                 }
                 let r = handle.store.read();
                 // renumbered since the ids were read: they name other items now

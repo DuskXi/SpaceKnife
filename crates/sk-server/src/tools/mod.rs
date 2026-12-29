@@ -124,7 +124,7 @@ pub fn need_of(tool: &str) -> Option<Need> {
         "list_snapshots" | "open_snapshot" => Need::All(&[P::SnapshotsRead]),
         // only what the caller opened itself
         "close_scan" => Need::Any(&[P::ScanStart, P::SnapshotsRead]),
-        // (what these two answer says whether a path is in a scan)
+        // (what these answer says whether a path is in a scan)
         "show" => Need::All(&[P::ViewControl, P::ScanRead]),
         "stage_for_deletion" => Need::All(&[P::BasketStage, P::ScanRead]),
         "deletion_basket" | "unstage_own" => Need::All(&[P::BasketStage]),

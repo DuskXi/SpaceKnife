@@ -9,6 +9,7 @@ import type { PluginBusy } from "@/protocol/generated";
 import { closePlugin, stopWork } from "@/state/plugins";
 
 const props = defineProps<{ busy: PluginBusy; line?: boolean }>();
+const emit = defineEmits<{ stop: [] }>();
 const says = computed(() => t("插件说：{text}", { text: props.line && props.busy.detail ? `${props.busy.text} · ${props.busy.detail}` : props.busy.text }));
 const share = computed(() => (props.busy.total ? Math.min(100, ((props.busy.done ?? 0) / props.busy.total) * 100) : null));
 const count = computed(() => {
@@ -36,6 +37,7 @@ const stopping = ref<"" | "asked" | "late">("");
 let timer = 0;
 function stop(): void {
   stopping.value = "asked";
+  emit("stop");
   stopWork();
   timer = window.setTimeout(() => (stopping.value = "late"), 5000);
 }
