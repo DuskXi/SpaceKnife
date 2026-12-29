@@ -296,10 +296,6 @@ const TOLD: &[(&str, How)] = &[
     ("csv", How::Size(MIB, Material::Document, Material::Dataset)),
     ("tsv", How::Size(MIB, Material::Document, Material::Dataset)),
     (
-        "json",
-        How::Size(16 * MIB, Material::Text, Material::Dataset),
-    ),
-    (
         "sql",
         How::Size(16 * MIB, Material::Source, Material::Database),
     ),
@@ -619,7 +615,8 @@ mod tests {
         assert_eq!(tell(4, 90 * MIB, "firmware.bin"), Material::Unknown);
         assert_eq!(tell(5, 90 * MIB, "ToolSetup-x64.exe"), Material::Installer);
         assert_eq!(tell(5, 90 * MIB, "tool.exe"), Material::Program);
-        assert_eq!(tell(6, 900, "a.json"), Material::Text);
+        // (of any size, as in the class tree)
+        assert_eq!(tell(6, 900, "a.json"), Material::Dataset);
         assert_eq!(tell(6, 90 * MIB, "a.json"), Material::Dataset);
         assert_eq!(tell(7, 900, "a.xyz"), Material::Unknown);
     }
