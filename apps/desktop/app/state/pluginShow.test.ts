@@ -33,11 +33,13 @@ vi.mock("@/state/actions", async () => {
   };
 });
 
-import { dismissMoved, noteUser, putBack, showForPlugin, turnToPlugin } from "./pluginShow";
+import { dismissMoved, noteUser, putBack, showForPlugin, takeKeys, turnToPlugin } from "./pluginShow";
 import { choosePlugin, onPluginView } from "./plugins";
 import { get, patchView, set, type ViewData } from "./store";
 
 let front = true;
+/** whom the shell was told to give the keyboard */
+const given: boolean[] = [];
 let clock = 1_000_000;
 const focus = vi.spyOn(document, "hasFocus");
 const view = (scan: string): ViewData =>
@@ -63,7 +65,8 @@ beforeEach(() => {
   Object.assign(did, { calls: [], answers: [] });
   front = true;
   focus.mockReturnValue(false);
-  vi.stubGlobal("window", Object.assign(window, { sk: { plugins: { inFront: async () => front } } }));
+  vi.stubGlobal("window", Object.assign(window, { sk: { plugins: { inFront: async () => front, focus: (p: boolean) => void given.push(p) } } }));
+  given.length = 0;
   document.body.innerHTML = '<div class="toolbar"><i data-point="filter"></i><i data-point="basket"></i></div><div class="app-main"><div class="plugin-moved"><b></b></div><div class="picture"></div><div class="plugin-column"><p></p></div></div>';
   for (const e of document.querySelectorAll("[data-point]")) e.getBoundingClientRect = () => ({ width: 10, height: 10, left: 0, top: 0 }) as DOMRect;
   const tab = (id: string, scanId?: string) => ({ id, kind: scanId ? ("scan" as const) : ("start" as const), scanId, viewIds: scanId ? ["v1"] : [], focusedPane: 0, title: id });
@@ -152,6 +155,63 @@ describe("a plugin changes the picture", () => {
     // they are typing in the window all along
     end();
     expect(key(".toolbar input")).toBe(false);
+    set({ plugin: null });
+  });
+
+  it("takes no letters that were meant for the plugin's page when the keyboard comes back by itself", async () => {
+    const key = () => act("keydown", "body");
+    const open = () => set({ plugin: { id: "a", name: "A", view: "p", phase: "ready", opens: ["right"], at: "right", advisories: [] } as never });
+    /** into the page: this one loses the keyboard, and the window stays in front */
+    const into = async () => {
+      open();
+      focus.mockReturnValue(false);
+      window.dispatchEvent(new Event("blur"));
+      await Promise.resolve();
+      await Promise.resolve();
+    };
+    const back = () => {
+      focus.mockReturnValue(true);
+      window.dispatchEvent(new Event("focus"));
+    };
+    // away to another window, where the page has gone or was put away meanwhile, and back
+    await into();
+    back();
+    for (let i = 0; i < 6; i++) {
+      expect(key(), `${i}`).toBe(true);
+      vi.advanceTimersByTime(300);
+    }
+    vi.advanceTimersByTime(600);
+    expect(key()).toBe(false);
+    // only once
+    back();
+    expect(key()).toBe(false);
+    // who clicks here means what is here: the click and what they type then
+    await into();
+    back();
+    expect([act("pointerdown"), act("pointerup"), act("click"), key()]).toEqual([false, false, false, false]);
+    // out of the page by a key of the program's, or because something here needs it
+    await into();
+    takeKeys();
+    expect(given).toEqual([false]);
+    back();
+    expect(key()).toBe(false);
+    // it was here when they went to another window
+    front = false;
+    await into();
+    back();
+    expect(key()).toBe(false);
+    set({ plugin: null });
+  });
+
+  it("gets the keyboard back when the page that has it is gone, and leaves it where it is else", () => {
+    const end = (here: boolean) => {
+      given.length = 0;
+      focus.mockReturnValue(here);
+      set({ plugin: { id: "a", name: "A", view: "p", phase: "ready", opens: ["right"], at: "right", advisories: [] } as never });
+      onPluginView({ view: "p", plugin: "a", news: "ended", detail: "crashed", busy: null, looks: [] });
+      return [...given];
+    };
+    expect([end(false), end(true)]).toEqual([[false], []]);
     set({ plugin: null });
   });
 

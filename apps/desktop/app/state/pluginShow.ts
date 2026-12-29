@@ -45,6 +45,23 @@ export function pageGone(): void {
   keysTill = shield;
 }
 
+/** The keyboard went from here to the plugin's page. When it is here again though nobody asked for it
+ *  (the user comes back from another window, and the plugin's page is gone or put away by now), what
+ *  they type is still meant for that page: no key gets anywhere until they stop. */
+let lent = false;
+function lost(): void {
+  const view = get().plugin?.view;
+  // (or it went to another window: that one is in front)
+  if (view) void window.sk.plugins?.inFront().then((front) => front && !document.hasFocus() && get().plugin?.view === view && (lent = true));
+}
+/** The user wants the keyboard here, or something here needs it. */
+export function takeKeys(): void {
+  lent = false;
+  window.sk.plugins?.focus(false);
+}
+/** Nobody asks for it, but the page that has it is not in sight any more. */
+export const keysBack = (): void => void (document.hasFocus() || window.sk.plugins?.focus(false));
+
 let pointerAt = 0;
 let pressed = false;
 /** The user is using the window: since when, and whether its own page had the keyboard meanwhile.
@@ -72,6 +89,7 @@ export function noteUser(e: Event): boolean {
   if (!e.isTrusted) return false;
   if (e.type === "keydown" && Date.now() < keysTill) return (holdOff(), (keysTill = shield), true);
   if (e.type === "pointerup" || e.type === "pointercancel") pressed = false;
+  if (e.type === "pointerdown") keysTill = 0; // they are here now
   if (e.type === "pointerdown" && get().pointing) set({ pointing: null });
   const at = e.target instanceof Element ? e.target : null;
   if (!at) return false;
@@ -103,7 +121,16 @@ export function noteUser(e: Event): boolean {
   return held || part;
 }
 
-if (typeof window !== "undefined") window.addEventListener("focus", () => ((backAt = Date.now()), theirs && (theirs.keyboard = true)));
+if (typeof window !== "undefined") {
+  window.addEventListener("focus", () => {
+    backAt = Date.now();
+    if (theirs) theirs.keyboard = true;
+    // (not the pointer: who clicks here from the page means what is here)
+    if (lent) keysTill = Date.now() + SHIELD_MS;
+    lent = false;
+  });
+  window.addEventListener("blur", lost);
+}
 
 /** The user turned to a plugin (chose one of its commands, opened it): it may show things. */
 export const turnToPlugin = (): void => void (theirs = null);
