@@ -21,13 +21,14 @@ const NOBODY: &[&str] = &[
     "all", "alice", "bob", "default", "example", "lenny", "me", "name", "public", "shared",
     "someone", "user", "username", "you", "yourname",
 ];
-/// User names that any program has as words (`Math.max`, `<mark>`, the months), or that are nobody's.
+/// User names that any program has as words (`Math.max`, `<mark>`, the months, "don't"), or that are nobody's.
 /// Stopping at those would only teach people to allow whatever is shown. The folder of a user who is
 /// called so is still found.
-const WORDS: &str = "admin administrator app apr april art aug august build chase code data default \
-    demo dev docker drew faith frank grace grant guest guy home hope jan joy jun june lane link local \
-    mark max may miles node owner page pat public ray rich rob root rose runner runneradmin skip \
-    system test ubuntu user vagrant val van ward web will work";
+const WORDS: &str = "admin administrator app apr april art aug august build chase code data \
+    default demo dev docker don drew evan faith frank grace grant guest guy home hope jan joy \
+    jun june lane len link local mac mark max may miles node owner page pat public ray rich rob \
+    root rose runner runneradmin skip system tab test ubuntu user vagrant val van ward web will \
+    work";
 /// A user's name in a path; in an address `%E5%BC%A0` is a character. (Not `%2F` and `%5C`.)
 const NAME: &str =
     r#"(?:[^\\/:*?"'<>|\s`%$(){}\[\],;]|%(?:[013-46-9a-f][0-9a-f]|2[0-9a-e]|5[0-9abd-f]))+"#;
