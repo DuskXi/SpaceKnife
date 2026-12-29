@@ -10,8 +10,9 @@
 # is read from the very bytes that are signed:
 #
 #   pack      builds the program and makes the texts and packages. No secret.
-#   explain   says what is different from what is out, from those files and what it fetches itself. Checks
-#             nothing out, installs nothing: only curl, jq, openssl, sha256sum of the runner.
+#   explain   looks at those files itself, compares every new package with plugins/ at this commit, file
+#             by file, and says what is different from what is out (tools/plugins/explain.sh). Installs
+#             nothing: only curl, jq, openssl, unzip and the like of the runner.
 #   sign      in the environment plugin-signing, approved by the repository's owner each time. Signs
 #             exactly the bytes that `explain` summed up, with openssl.
 #   publish   in the environment plugin-publish: pushes one commit to `plugin-catalog`, never rewrites it,
@@ -123,7 +124,8 @@ jobs:
     if: needs.pack.outputs.changed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    permissions: {}
+    permissions:
+      contents: read
     outputs:
       sums: ${{ steps.explain.outputs.sums }}
     steps:
@@ -132,83 +134,22 @@ jobs:
           name: to-sign
           path: to-sign
 
+      # (GitHub's own copy: what the job before had is not to be believed, that is what is looked at)
+      - name: The plugins at this commit
+        env:
+          TOKEN: ${{ github.token }}
+          API: ${{ github.api_url }}
+        run: |
+          set -euo pipefail
+          mkdir repo
+          curl -sSL --fail --max-time 600 -H "Authorization: Bearer $TOKEN" "$API/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" |
+            tar -xzf - -C repo --strip-components=1 --wildcards --no-wildcards-match-slash '*/plugins' '*/tools/plugins'
+
       - name: What is different from what is out
         id: explain
         env:
           FIRST: ${{ inputs.first }}
-        run: |
-          set -euo pipefail
-          mkdir old
-          printf -- '-----BEGIN PUBLIC KEY-----\n%s\n-----END PUBLIC KEY-----\n' "$PUBLIC_KEY" > key.pem
-          # the newest edition that is out, with a good signature; an empty one the first time
-          newest() {
-            local paper=$1 path=$2 best=-1 n=0 code serial
-            for place in $PLACES; do
-              n=$((n + 1))
-              code=$(curl -sS --max-time 60 --max-redirs 0 -o "got-$n" -w '%{http_code}' "$place/$path") || code=000
-              if [ "$code" = 404 ]; then continue; fi
-              if [ "$code" != 200 ]; then
-                [ "$FIRST" != true ] || { echo "::error::$place/$path answered $code: it isn't sure that nothing is out"; return 1; }
-                continue
-              fi
-              [ "$FIRST" != true ] || { echo "::error::$place/$path is there: this is not the first time"; return 1; }
-              jq -je .signed "got-$n" > text
-              { printf 'SpaceKnife plugins\n%s\n' "$paper"; cat text; } > message
-              jq -re --arg k "$KEY_NAME" 'first(.signatures[] | select(.key == $k)) | .sig' "got-$n" | base64 -d > sig
-              openssl pkeyutl -verify -pubin -inkey key.pem -rawin -in message -sigfile sig > /dev/null || { echo "::error::$place/$path is not well signed"; return 1; }
-              serial=$(jq -r .serial text)
-              if [ "$serial" -gt "$best" ]; then best=$serial; cp text "old/$paper.json"; fi
-            done
-            if [ "$best" -lt 0 ]; then
-              [ "$FIRST" = true ] || { echo "::error::$path is at none of the places"; return 1; }
-              echo '{"serial":0,"plugins":[],"advisories":[]}' > "old/$paper.json"
-            fi
-          }
-          newest official v1/official.json
-          newest advisories advisories.json
-          # as code: nothing in it is looked at as formatting, and no line can end it
-          show() { sed 's/^/    /'; }
-          {
-            echo "## To be signed"
-            echo
-            echo "Read from the files that are signed. Approve it when all of this is meant to go out."
-            for f in to-sign/sign/*.txt; do
-              paper=$(basename "$f" .txt)
-              echo; echo "### $paper, number $(jq -r .serial "$f") (out: $(jq -r .serial "old/$paper.json"))"
-              [ "$(jq -r .serial "$f")" = "$(($(jq -r .serial "old/$paper.json") + 1))" ] || { echo "::error::$paper has the wrong number" >&2; exit 1; }
-              if [ "$paper" = official ]; then
-                rows='[.plugins[] | . as $p | .versions[] | {key: "\($p.id) \(.version)", value: .}] | from_entries'
-                jq "$rows" "$f" > now.json; jq "$rows" "old/$paper.json" > was.json
-                echo; echo "New versions:"; echo
-                jq -r --slurpfile was was.json 'to_entries[] | select(.key as $k | $was[0] | has($k) | not) | "\(.key)\n  for \(.value.host // "any version"), \(.value.platforms // [] | join(", "))\n  may: \(.value.permissions | join(", "))\n  talks to: \(.value.hosts | if length > 0 then join(", ") else "only what the user types" end)\n  \(.value.size) bytes, from commit \(.value.commit)\n  sha256 \(.value.sha256)\n  fingerprint \(.value.fingerprint)"' now.json | show
-                echo; echo "Offered no more:"; echo
-                jq -r --slurpfile now now.json 'keys[] | select(. as $k | $now[0] | has($k) | not)' was.json | show
-                echo; echo "Out already, and different now (must be none):"; echo
-                jq -r --slurpfile now now.json 'to_entries[] | select($now[0][.key] != null and $now[0][.key] != .value) | .key' was.json | tee changed | show
-                [ ! -s changed ] || { echo "::error::versions that are out were changed" >&2; exit 1; }
-                echo; echo "Names and descriptions that change:"; echo
-                words='[.plugins[] | {key: .id, value: del(.versions)}] | from_entries'
-                jq "$words" "$f" > now.json; jq "$words" "old/$paper.json" > was.json
-                jq -r --slurpfile was was.json 'to_entries[] | select($was[0][.key] != .value) | "\(.key): \(.value | tojson)"' now.json | show
-              else
-                rows='[.advisories[] | {key: (.entry | tostring), value: .}] | from_entries'
-                jq "$rows" "$f" > now.json; jq "$rows" "old/$paper.json" > was.json
-                echo; echo "New or changed:"; echo
-                jq -r --slurpfile was was.json 'to_entries[] | select($was[0][.key] != .value) | "\(if $was[0][.key] then "changed" else "new" end) \(.key): \(.value | tojson)"' now.json | show
-                echo; echo "Gone (must be none):"; echo
-                jq -r --slurpfile now now.json 'keys[] | select(. as $k | $now[0] | has($k) | not)' was.json | tee gone | show
-                [ ! -s gone ] || { echo "::error::advisories are gone" >&2; exit 1; }
-              fi
-            done
-            # the packages are those that the catalog says, and nothing else is there
-            : > said
-            [ ! -f to-sign/sign/official.txt ] || jq -r '.plugins[].versions[] | "\(.sha256)  \(.file)"' to-sign/sign/official.txt | sort > said
-            (cd to-sign && find packages -type f -exec sha256sum {} + 2>/dev/null | sort) > are || true
-            [ -z "$(comm -13 said are)" ] || { echo "::error::a package is not the one in the catalog" >&2; exit 1; }
-            if [ -s to-sign/notes.txt ]; then echo; echo "Notes of the first job:"; echo; show < to-sign/notes.txt; fi
-          } > summary.md
-          cat summary.md >> "$GITHUB_STEP_SUMMARY"
-          { echo "sums<<END_OF_SUMS"; (cd to-sign && find sign packages -type f -exec sha256sum {} + 2>/dev/null | sort -k 2); echo "END_OF_SUMS"; } | tee -a "$GITHUB_OUTPUT"
+        run: bash repo/tools/plugins/explain.sh repo
 
   sign:
     name: Sign
@@ -232,7 +173,7 @@ jobs:
           SIGNING_KEY: ${{ secrets.PLUGIN_SIGNING_KEY }}
         run: |
           set -euo pipefail
-          (cd to-sign && find sign packages -type f -exec sha256sum {} + 2>/dev/null | sort -k 2) > are
+          (cd to-sign && find sign $([ ! -d packages ] || echo packages) -type f -exec sha256sum {} + | sort -k 2) > are
           diff <(printf '%s\n' "$SUMS") are || { echo "::error::these are not the files that were summed up"; exit 1; }
           newest=$(curl -sS --fail -H "Authorization: Bearer $TOKEN" "$API/repos/$GITHUB_REPOSITORY/commits/main" | jq -r .sha)
           [ "$newest" = "$GITHUB_SHA" ] || { echo "::error::main has gone on since: run it again there"; exit 1; }
@@ -281,7 +222,7 @@ jobs:
           SERVER: ${{ github.server_url }}
         run: |
           set -euo pipefail
-          (cd to-sign && find sign packages -type f -exec sha256sum {} + 2>/dev/null | sort -k 2) > are
+          (cd to-sign && find sign $([ ! -d packages ] || echo packages) -type f -exec sha256sum {} + | sort -k 2) > are
           diff <(printf '%s\n' "$SUMS") are || { echo "::error::these are not the files that were summed up"; exit 1; }
           printf -- '-----BEGIN PUBLIC KEY-----\n%s\n-----END PUBLIC KEY-----\n' "$PUBLIC_KEY" > key.pem
           for f in signed/*.json; do
