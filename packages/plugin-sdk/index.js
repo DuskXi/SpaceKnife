@@ -44,6 +44,19 @@ export async function survey(sk, question, how) {
   return all;
 }
 
+// Names of files come from anywhere: what a spreadsheet would take for a formula gets a `'` in front. So
+// does what would begin a cell of its own where rows are split at `;` (Excel goes by the country):
+// quotes don't keep it together there.
+const cell = (value) => {
+  if (typeof value === "number") return String(value);
+  let text = String(value ?? "").replace(/([;\t\r\n])(?=[\s"]*[=+\-@＝＋－＠])/g, "$1'");
+  if (/^(\s*[=+\-@＝＋－＠]|[\t\r\n])/.test(text)) text = `'${text}`;
+  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+};
+
+// (the mark at the start tells Excel that it is UTF-8)
+export const csv = (rows) => `\ufeff${rows.map((row) => row.map(cell).join(",")).join("\r\n")}\r\n`;
+
 const UNITS = ["B", "KB", "MB", "GB", "TB", "PB"];
 
 // (an object, so that `list.map(size)` is right)

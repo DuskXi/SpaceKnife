@@ -176,6 +176,7 @@ await busy.during({ text: "正在比较两次扫描", stop: true }, async ({ sig
 ## 几件容易忘的事
 
 - **文件名不是你写的。** 有人会把文件起名叫 `<img src=x onerror=…>`。Vue 和 React 会当成文字显示；不要用 `v-html` 和 `dangerouslySetInnerHTML`。
+- **存成表格时也一样。** 名字叫 `=1+1` 的文件，在表格软件里会变成公式。用 `csv`（`import { csv } from "@spaceknife/plugin"`）来写，它会处理好。
 - **页面开着时，扫描会变。** 用户会换盘、关标签页、停下扫描。听 `context`，不要只在开头读一次。
 - **没读到不等于没有。** 有些文件夹读不了（`flags` 里有 `access_denied`），没扫完的扫描 `state` 不是 `done`。
 - **出错的话用你自己的话说。** `error.message` 是写给你看的英文，用 `console.error` 记下来，再告诉用户怎么了、能做什么。
@@ -194,6 +195,8 @@ npm run release
 ```
 
 它把成品做成一个单独的提交，打上 `plugin.toml` 里的版本号，不动你的分支，然后告诉你怎么推送。别人在插件页的**从仓库地址安装**里填你的仓库地址就能装。
+
+打包和发布前会查一遍成品里有没有你电脑上的路径或你的用户名，因为装插件的人都看得到。有就停下，告诉你在哪个文件第几行。确实是有意写的，把报出来的那段加在后面：`npx sk-plugin release --allow "C:/Users/mary"`。
 
 - `id` 发布以后不要改：设置和数据是跟着它的。
 - 发布过的标签不要挪，有问题就发下一个版本。

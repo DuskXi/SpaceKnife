@@ -3,7 +3,7 @@
 // v1.css, the tools are answered by spaceknife-cli.
 import { randomUUID } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { parse } from "smol-toml";
 import { openTools, runCli } from "./cli.js";
 
@@ -27,19 +27,31 @@ const POLICY = [
  *  key is in it. */
 export const fromHere = (address = "") => /^(::ffff:)?127\.|^::1$/.test(address);
 
-/** The bundler writes where each module came from as a comment above it. For one outside the plugin's
- *  folder (a linked package, another drive) that is a path of this computer, with the user's name in
- *  it: from node_modules on, or the file's name, says as much. `ids`: the modules' files. */
+/** What says where the build was made: whole paths, with the user's name in them. Bundlers write where
+ *  a module came from above it, frameworks into what they need while developing, source maps the lot.
+ *  Every one of `ids`, the modules' files, becomes a path within the plugin; one from outside begins at
+ *  node_modules, or is only a name. Nothing else is touched. */
 export function withoutPaths(code, ids, root) {
-  const plain = (path) => path.replaceAll("\\", "/");
-  const from = `${plain(resolve(root))}/`;
-  const outside = new Set(ids.map((id) => plain(id).split("?")[0]).filter((file) => !file.startsWith(from)));
-  return code.replace(/^(\s*\/\/(?:#region)? ?)(\S.*)$/gm, (line, start, path) => {
-    const file = [path, plain(resolve(root, path))].map((f) => f.split("?")[0]).find((f) => outside.has(f));
-    if (!file) return line;
+  const short = shorten(ids, root);
+  return code
+    .replace(/^(\s*\/\/(?:#region)? ?)(\S.*)$/gm, (line, start, path) => start + (short(path) ?? path))
+    .replace(/(["'`])((?:[a-z]:[\\/]|\/)[^"'`\n]+)\1/gi, (text, quote, path) => (short(path) ? quote + short(path) + quote : text));
+}
+
+/** `short(path)`: what is written instead of a path; undefined when it is none of `ids`. */
+function shorten(ids, root) {
+  const plain = (path) => path.replace(/\\+/g, "/");
+  const from = `${plain(resolve(root)).replace(/\/$/, "")}/`;
+  const files = new Set(ids.map((id) => plain(id).split("?")[0]));
+  return (path) => {
+    const [name, ...query] = plain(path).split("?");
+    const file = [name, plain(resolve(root, name))].find((f) => files.has(f));
+    if (!file) return;
     const at = file.lastIndexOf("/node_modules/");
-    return start + (at < 0 ? basename(file) : file.slice(at + 1));
-  });
+    const inside = file.startsWith(from) ? file.slice(from.length) : at < 0 ? basename(file) : file.slice(at + 1);
+    // (`?vue&type=script&src=<the whole path of the other file>`)
+    return [inside, ...query.map((q) => q.replace(/&src=[^&]*/, ""))].join("?");
+  };
 }
 
 /** The channel under v1.js: here it goes to the frame around the page. */
@@ -150,6 +162,15 @@ export function spaceknife({ data = "sample" } = {}) {
     },
 
     renderChunk: (code, chunk) => ({ code: withoutPaths(code, chunk.moduleIds, root), map: null }),
+    outputOptions: (o) => ({
+      ...o,
+      sourcemapPathTransform(source, map) {
+        const file = resolve(dirname(map), source);
+        const outside = relative(root, file).startsWith("..") || isAbsolute(relative(root, file));
+        const said = o.sourcemapPathTransform?.(source, map) ?? source;
+        return outside ? shorten([file], root)(file) : said;
+      },
+    }),
 
     closeBundle() {
       if (!building || !existsSync(out)) return; // (a server that ends comes here too)

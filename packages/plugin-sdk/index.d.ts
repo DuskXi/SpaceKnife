@@ -175,6 +175,10 @@ export function survey(sk: Sk, question: ArgsOf<"survey">, how?: Stoppable): Pro
  *  (`size_on_disk_text`). */
 export function size(bytes: number, how?: { base?: 1000 | 1024 } | number): string;
 
+/** A table as a CSV file, for `sk.files.save`: spreadsheets open it, and no name of a file becomes a
+ *  formula there. Numbers stay numbers; `null` and `undefined` are empty. */
+export function csv(rows: readonly (readonly (string | number | null | undefined)[])[]): string;
+
 export type { Permission };
 
 declare global {

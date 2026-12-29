@@ -2,7 +2,7 @@
 // refuses.
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { size, survey, teller } from "../index.js";
+import { csv, size, survey, teller } from "../index.js";
 import { standIn } from "../testing.js";
 import { fromHere, spaceknife } from "../vite.js";
 
@@ -84,6 +84,30 @@ test("size: as crates/sk-core/src/fmt.rs writes it", () => {
   for (const [bytes, text] of [[0, "0 B"], [1023, "1023 B"], [1024, "1.0 KB"], [1.25 * MB, "1.2 MB"], [1.75 * MB, "1.8 MB"], [99.96 * MB, "100.0 MB"], [100.5 * MB, "100 MB"], [101.5 * MB, "102 MB"], [-2048, "-2.0 KB"], [574 * 1024 * MB, "574 GB"], [3000 * 1024 ** 5, "3000 PB"]]) assert.equal(size(bytes, { base: 1024 }), text, String(bytes));
   assert.equal(size(1_500_000, { base: 1000 }), "1.5 MB");
   assert.deepEqual([1536, 1536].map(size), Array(2).fill(size(1536)));
+});
+
+test("csv: a table, and no name of a file is a formula wherever the rows are split", () => {
+  assert.equal(csv([["path", "bytes"], ['C:\\a, "b"', -5], [null, undefined], ["a;b", 1.5]]), '\ufeffpath,bytes\r\n"C:\\a, ""b""",-5\r\n,\r\na;b,1.5\r\n');
+  assert.equal(csv([["=1+1", "+1.0 GB", "a;=1"]]), "\ufeff'=1+1,'+1.0 GB,a;'=1\r\n");
+  // as Excel reads: quotes count only at the start of a cell
+  const cells = (table, sign) => {
+    const all = [""];
+    let quoted = false;
+    for (let i = 0; i < table.length; i++) {
+      const c = table[i];
+      if (quoted) {
+        if (c !== '"') all[all.length - 1] += c;
+        else if (table[i + 1] === '"') all[all.length - 1] += table[i++];
+        else quoted = false;
+      } else if (c === sign || c === "\r" || c === "\n") all.push("");
+      else if (c === '"' && !all.at(-1)) quoted = true;
+      else all[all.length - 1] += c;
+    }
+    return all;
+  };
+  for (const name of ["=1", " @a", "\t=1", "＝1", "a;=1+1;b", "a; =1", 'a;"=1"', "a;\t-1", "/a\n=1+1", '/a";+1', "/a, =1", "a\r\n@b", ";=1", '";=1'])
+    for (const row of [[name, "x", name], ["x", name], [name, 1, 2]])
+      for (const sign of [",", ";", "\t"]) assert.deepEqual(cells(csv([row, row]).slice(1), sign).filter((c) => /^\s*[=+\-@＝＋－＠]/.test(c)), [], `${JSON.stringify(row)} split at ${JSON.stringify(sign)}`);
 });
 
 test("the preview: with the user's own scans it answers this computer only", async () => {

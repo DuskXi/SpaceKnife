@@ -34,6 +34,7 @@ pub mod registry;
 pub mod shelf;
 pub mod signed;
 pub mod storage;
+pub mod traces;
 pub mod vault;
 mod zip;
 

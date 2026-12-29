@@ -432,6 +432,19 @@ fn check_and_pack_on_the_command_line() {
     let (code, _, err) = cli(home, &["plugin", "check", at]);
     assert_eq!(code, 1);
     assert!(err.contains("hosts"), "{err}");
+    // what tells of the author's computer is a problem, until they say that it was meant
+    std::fs::write(dir.join("plugin.toml"), MANIFEST).unwrap();
+    std::fs::write(dir.join("notes.txt"), "one\nD:\\Users\\mary\\kit").unwrap();
+    std::fs::remove_file(&file).unwrap();
+    for what in ["check", "pack"] {
+        let (code, _, err) = cli(home, &["plugin", what, at]);
+        assert_eq!(code, 1, "{err}");
+        assert!(err.contains("notes.txt:2:1  D:/Users/mary"), "{err}");
+        assert!(err.contains("--allow \"D:/Users/mary\""), "{err}");
+    }
+    assert!(!file.exists());
+    let (code, _, err) = cli(home, &["plugin", "pack", at, "--allow", "D:/Users/mary"]);
+    assert_eq!((code, file.exists()), (0, true), "{err}");
     // checking is all it did
     assert!(!home.join("config").join("plugins.json").exists());
     assert!(!home.join("data").join("plugins").exists());

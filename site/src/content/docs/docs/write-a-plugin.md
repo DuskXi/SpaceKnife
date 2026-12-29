@@ -176,6 +176,7 @@ When the user presses **Stop**, `signal` is aborted and SpaceKnife stops working
 ## Easy to forget
 
 - **You don't choose the file names.** Somebody will name a file `<img src=x onerror=…>`. Vue and React show it as text. Don't use `v-html` or `dangerouslySetInnerHTML`.
+- **The same goes for tables you save.** A file called `=1+1` becomes a formula in a spreadsheet. Write them with `csv` (`import { csv } from "@spaceknife/plugin"`), which takes care of it.
 - **Scans change while your page is open.** The user scans another drive, closes a tab or stops a scan. Listen to `context` instead of reading once at the start.
 - **Not read doesn't mean empty.** Some folders can't be read (`access_denied` in `flags`), and a scan that wasn't finished has a `state` other than `done`.
 - **Say in your own words what went wrong.** `error.message` is English and written for you. Print it with `console.error`, and tell the user what happened and what they can do.
@@ -194,6 +195,8 @@ npm run release
 ```
 
 It puts the build into a commit of its own, tags it with the version from `plugin.toml`, leaves your branch alone and tells you how to push. Others then enter the address of your repository under **Install from a repository's address** on the plugins page.
+
+Before packing and publishing, the build is searched for paths of your computer and for your user name, because everybody who installs the plugin can read them. If there are any, it stops and says in which file and line. If one is meant to be there, add what was shown: `npx sk-plugin release --allow "C:/Users/mary"`.
 
 - Don't change the `id` after publishing: settings and data belong to it.
 - Don't move a published tag. If something is wrong, publish the next version.
