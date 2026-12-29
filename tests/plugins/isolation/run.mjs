@@ -810,6 +810,19 @@ async function loading(app, work) {
   }
   await says("看得见的时候", quick);
   if (!main) return out;
+  // 按了「停下」，它停了，用户马上又开始一件：不能一上来就写着「正在停…」
+  const stopping = await main.evaluate(`(async () => {
+    [...document.querySelectorAll(".plugin-busy button")].find((x) => x.innerText.trim() === "停下")?.click();
+    await new Promise((r) => setTimeout(r, 200));
+    return document.querySelector(".plugin-busy")?.innerText ?? "";
+  })()`);
+  await b.call("plugin.command", { view, command: "rest" });
+  await sleep(700);
+  await b.call("plugin.command", { view, command: "ready" });
+  await sleep(2200);
+  const again = await shows(".plugin-busy");
+  if (stopping.includes("正在停…") && again.includes("插件说：数着帧") && again.includes("停下") && !again.includes("正在停…")) fine("loading：停下以后马上又开始一件，又有「停下」可按");
+  else wrong(`loading：停下以后又开始一件，进度条不对（${stopping} → ${again}）`);
   // 忙完、又忙起来：插件的页面一个像素都不动（审查 27-07）
   const where = async () => JSON.stringify(await main.evaluate(`(({ left, top, width, height }) => [left, top, width, height])(document.querySelector(".plugin-place").getBoundingClientRect())`));
   const inPage = await pluginPage(app).catch(() => null);
