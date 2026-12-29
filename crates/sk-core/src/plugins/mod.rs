@@ -349,6 +349,10 @@ pub struct Plugins {
     pub shelf: Shelf,
     /// [`Plugins::recover`] was done
     recovered: std::sync::atomic::AtomicBool,
+    /// held while the files are read, and by who changes what was read of one of them
+    loading: Mutex<()>,
+    /// never held while the disk is read: every call of a plugin's page looks here first, on the
+    /// threads that carry everybody's messages
     inner: Mutex<Inner>,
 }
 
@@ -378,6 +382,7 @@ impl Plugins {
             vault,
             shelf,
             recovered: false.into(),
+            loading: Mutex::default(),
             inner: Mutex::default(),
         }
     }
@@ -415,7 +420,7 @@ impl Plugins {
             self.recover();
         }
         self.shelf.load();
-        let mut g = self.inner.lock();
+        let _one = self.loading.lock();
         // before the file: a change after this is another stamp
         let stamp = registry::stamp(&self.dirs.registry);
         let (registry, problem) = match registry::read(&self.dirs.registry) {
@@ -428,7 +433,7 @@ impl Plugins {
                 )
             }
         };
-        let before = std::mem::take(&mut g.installed);
+        let before = self.inner.lock().installed.clone();
         let installed: Vec<Installed> = registry
             .plugins
             .iter()
@@ -456,6 +461,7 @@ impl Plugins {
         installed.sort_by_key(|p| at(&p.id).unwrap_or(usize::MAX));
         let mut left = registry.left;
         left.retain(|id, _| manifest::id_ok(id) && !registry.plugins.contains_key(id));
+        let mut g = self.inner.lock();
         let same = g.on == on
             && g.problem == problem
             && g.left == left
@@ -621,6 +627,7 @@ impl Plugins {
 
     /// A plugin's files were found to be otherwise than they were read.
     pub fn found(&self, id: &str, state: State) {
+        let _one = self.loading.lock();
         let mut g = self.inner.lock();
         if let Some(p) = g.installed.iter_mut().find(|p| p.id == id) {
             p.state = state;
@@ -1058,11 +1065,13 @@ impl Plugins {
             };
             let fresh = self.read_installed(id, &p.record);
             let state = fresh.state.clone();
-            let mut g = self.inner.lock();
-            if let Some(slot) = g.installed.iter_mut().find(|q| q.id == id) {
-                *slot = fresh;
+            {
+                let _one = self.loading.lock();
+                let mut g = self.inner.lock();
+                if let Some(slot) = g.installed.iter_mut().find(|q| q.id == id) {
+                    *slot = fresh;
+                }
             }
-            drop(g);
             match state {
                 State::Good => {}
                 State::Unfit(why) | State::Broken(why) => return error("refused", why),

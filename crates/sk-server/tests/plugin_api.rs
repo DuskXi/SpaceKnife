@@ -1169,6 +1169,112 @@ async fn pointing_at_things() {
     p.end().await;
 }
 
+/// A disk that takes `ms` for whatever a plugin keeps.
+fn slow_disk(ms: u64) -> impl FnOnce(&mut sk_server::app::Tuning) {
+    move |t| {
+        t.store_fault = Some(Arc::new(move |_| {
+            std::thread::sleep(Duration::from_millis(ms));
+        }));
+    }
+}
+
+/// Nobody waits for the disk but the plugin (review 43-01): not the window, nor whoever closes the
+/// page. All messages are carried by one thread here, so that nothing can hide behind another; the
+/// window asks from a runtime of its own, or its clock would stop with the backend.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn what_a_plugin_keeps_holds_up_nobody() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::tuned(Some((&[], &[])), slow_disk(400)).await;
+    let url = p.srv.url.clone();
+    let asks = std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread();
+        let rt = { rt }.enable_all().build().unwrap();
+        rt.block_on(async {
+            let c = Client::open(&url).await;
+            let mut slowest = Duration::ZERO;
+            let begun = std::time::Instant::now();
+            while begun.elapsed() < Duration::from_millis(2500) {
+                let one = std::time::Instant::now();
+                c.ok("settings.get", json!({})).await;
+                slowest = slowest.max(one.elapsed());
+                tokio::time::sleep(Duration::from_millis(3)).await;
+            }
+            slowest
+        })
+    });
+    let mut last = 0;
+    for i in 0..8 {
+        last = p.begin("store.set", json!({"key": "a", "value": i}));
+    }
+    assert_eq!(p.over(last).await.1, Ok(Value::Null));
+    let slowest = tokio::task::spawn_blocking(|| asks.join().unwrap());
+    let slowest = slowest.await.unwrap();
+    assert!(slowest < Duration::from_millis(200), "{slowest:?}");
+
+    // closed while it writes: at once, and that is written; what comes after it isn't
+    for i in 100..103 {
+        p.begin("store.set", json!({"key": "a", "value": i}));
+    }
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let (s, view) = (p.server().clone(), p.view.clone());
+    let host = &s.plugin_host;
+    let one = std::time::Instant::now();
+    host.end(&s, &view, sk_server::plugins::End::Closed);
+    let took = one.elapsed();
+    assert!(took < Duration::from_millis(100), "{took:?}");
+    let again = tokio::task::spawn_blocking({
+        let s = s.clone();
+        move || s.plugin_host.open(&s, "lenny.page", Addresses::Scheme)
+    });
+    let o = again.await.unwrap().unwrap();
+    assert!(one.elapsed() > Duration::from_millis(200), "it waited");
+    (p.view, p.inbox) = (o.view.id.clone(), o.inbox);
+    let kept = p.call("store.get", json!({"key": "a"})).await;
+    assert_eq!(kept, Ok(json!({"value": 100})));
+
+    // uninstalled while it writes: nothing of it is left
+    p.begin("store.set", json!({"key": "b", "value": 1}));
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    host.end(&s, &p.view, sk_server::plugins::End::Closed);
+    let folder = s.plugins.dirs.storage("lenny.page");
+    assert!(folder.exists());
+    p.end().await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!folder.exists());
+}
+
+/// What a page asks of its store is done in the order it asked, whatever becomes of the calls between.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_store_does_one_thing_after_the_other() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::tuned(Some((&[], &[])), slow_disk(5)).await;
+    for round in 0..12 {
+        let mut reads = Vec::new();
+        for i in 0..4 {
+            let v = round * 10 + i;
+            p.begin("store.set", json!({"key": "a", "value": v}));
+            reads.push((p.begin("store.get", json!({"key": "a"})), v));
+        }
+        for (id, v) in reads {
+            assert_eq!(p.over(id).await.1, Ok(json!({"value": v})), "{round}");
+        }
+    }
+    // given up: done or not, but never after what was asked later
+    for round in 0..12 {
+        let gone = p.begin("store.set", json!({"key": "a", "value": "gone"}));
+        let also = p.begin("store.set", json!({"key": "a", "value": "gone too"}));
+        p.begin("store.set", json!({"key": "a", "value": round}));
+        if round % 2 == 0 {
+            tokio::time::sleep(Duration::from_millis(3)).await;
+        }
+        p.post(json!({"cancel": gone}));
+        p.post(json!({"cancel": also}));
+        let now = p.call("store.get", json!({"key": "a"})).await;
+        assert_eq!(now, Ok(json!({"value": round})));
+    }
+    p.end().await;
+}
+
 /// What putting things into the basket answers says whether a path is in the scan: a plugin that can't
 /// read the scans isn't told, and one that no longer can puts nothing there (review 40-01).
 #[tokio::test]
