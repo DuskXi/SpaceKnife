@@ -110,6 +110,8 @@ while IFS=$'\t' read -r id version commit file size sha print; do
   [ -f "$package" ] || no "$what: its package is not there"
   [ "$(stat -c %s "$package")" = "$size" ] && [ "$(sha256sum < "$package" | cut -d ' ' -f 1)" = "$sha" ] || no "$what: the package is not the one in the catalog"
   inside=$(unzip -Z1 "$package" 2> /dev/null) || no "$what: its package can't be read"
+  # (programs take no package with a name in it twice: nobody could install that version)
+  [ -z "$(sort -f <<< "$inside" | uniq -di)" ] || no "$what: its package has a name in it twice"
   if grep -qE '^/|(^|/)\.\.(/|$)|\\' <<< "$inside"; then no "$what: its package has names that lead elsewhere"; fi
   mkdir "work/packed/$id"
   unzip -qq -o -d "work/packed/$id" "$package" < /dev/null > /dev/null 2>&1 || no "$what: its package can't be unpacked"
@@ -121,6 +123,9 @@ if [ -d to-sign/packages ]; then
   [ -z "$(comm -13 <(sort work/names) <(cd to-sign && find packages -type f | sort))" ] || no "a package is not one in the catalog"
 fi
 
+# And every word of the papers is the repository's.
+python3 -I "$repo/tools/plugins/same.py" "$repo" work || no "what is to be signed isn't what the repository says"
+
 # ------------------------------------------------------------------ said
 
 count() { jq length "work/$1.json"; }
@@ -131,7 +136,7 @@ say() { with "$1" -r "${@:2}"; }
   echo "- **Advisories: $(count told) new, $(count retold) changed**, $(jq '.advisories | length' work/advisories.json) in all"
   echo "- **Versions of plugins: $(count new) new, $(count unlisted) offered no more**, $(jq '[.plugins[].versions[]] | length' work/official.json) in all, of $(jq '.plugins | length' work/official.json) plugins"
   echo
-  echo "Read from the files that are signed. Each package was compared, file by file, with \`plugins/\` at \`$GITHUB_SHA\`."
+  echo "Read from the files that are signed. Each package was compared, file by file, with \`plugins/\` at \`$GITHUB_SHA\`, and so was every word below."
   echo
   echo "Approve it when all of this is meant to go out. Go by this part alone: the job before could write a summary of its own."
   for paper in "${papers[@]}"; do
