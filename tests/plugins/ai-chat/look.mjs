@@ -8,6 +8,7 @@ import { extname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import { SCENES } from "./scenes.mjs";
+import { listen } from "./fake.mjs";
 
 const { values: o } = parseArgs({ options: { out: { type: "string" }, browser: { type: "string" }, only: { type: "string" }, work: { type: "string" } } });
 const WEB = resolve(import.meta.dirname, "../../../plugins/spaceknife.ai-chat/web");
@@ -50,7 +51,7 @@ const server = http.createServer((q, r) => {
   if (!file.startsWith(WEB) || !existsSync(file)) return r.writeHead(404).end();
   give(TYPES[extname(file)] ?? "application/octet-stream", readFileSync(file));
 });
-await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+await listen(server);
 const at = `http://127.0.0.1:${server.address().port}/`;
 
 const browser = o.browser ?? ["C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Google/Chrome/Application/chrome.exe", "/usr/bin/google-chrome", "/usr/bin/chromium", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].find(existsSync);

@@ -20,8 +20,15 @@ function happyDom() {
 const ROOT = join(import.meta.dirname, "../../..");
 const WEB = join(ROOT, "plugins/spaceknife.ai-chat/web");
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** 把钟停住再走：「提醒摆出来 0.7 秒以后再问就算看过了」（main.js 的 READ），机器停一下也会算进去，测「没来得及看」就要停着钟测。 */
+const now = Date.now;
+export const clock = { stop: () => ((at) => (Date.now = () => at))(now()), go: () => (Date.now = now) };
+
+/** 不过的时候：页面上写着什么、收到了几个请求、哪几次没连上。光看哪一句不对，猜不出是没问出去还是没画出来。 */
+export const scene = (fake) => `页面上：${globalThis.window?.document?.body?.textContent.replace(/\s+/g, " ").slice(-700) ?? "（没有打开）"}\n收到 ${fake.requests.length} 个请求；没连上的：${opened?.failed.join("、") || "没有"}`;
+let opened = null;
 export async function until(f, what, ms = 20_000) {
-  for (const end = Date.now() + ms; Date.now() < end; await sleep(10)) {
+  for (const end = performance.now() + ms; performance.now() < end; await sleep(10)) {
     const v = await f();
     if (v) return v;
   }
@@ -36,6 +43,7 @@ export async function openPage({ at, tools, scan = null, store = {}, reach = {},
   globalThis.window = window;
 
   const host = makeHost({ at, tools });
+  opened = host;
   Object.assign(host.places, places);
   if (keys) host.keys = keys; // 填过的密钥；不写就是 Claude、Gemini 都填过
   const listeners = new Map();
@@ -66,6 +74,18 @@ export async function openPage({ at, tools, scan = null, store = {}, reach = {},
     if (event === "context") page.context = data;
     for (const f of [...(listeners.get(event) ?? [])]) f(data);
   };
+  // SK_SLOW=毫秒：每画一次多花这么久，像机器很忙时那样（插件会隔久一点再画，log.js 的 soon）。等得太死的测试这样必定不过
+  const { Log } = await import(pathToFileURL(join(WEB, "ui/log.js")).href);
+  const { soon, draw } = Log.prototype;
+  Log.prototype.soon = function () {
+    page.log = this;
+    soon.call(this);
+  };
+  if (Number(process.env.SK_SLOW))
+    Log.prototype.draw = function () {
+      for (const end = performance.now() + Number(process.env.SK_SLOW); performance.now() < end; );
+      draw.call(this);
+    };
   await import(pathToFileURL(join(WEB, "main.js")).href);
 
   const all = (sel) => [...window.document.querySelectorAll(sel)];

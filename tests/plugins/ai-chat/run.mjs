@@ -5,7 +5,6 @@
 //
 // Tauri 在 Linux 上走 WebKit 的检查器（webkit.mjs，在容器里跑，见 linux.sh）；在 Windows 上程序要带调试口：WebView2 不理会提了权的程序的环境变量，所以要另编一份，在建两个网页
 // 视图的地方（window.rs、plugin_view_windows.rs）把 SK_TEST_WEBVIEW_ARGS、SK_TEST_PLUGIN_ARGS 接在启动参数后面。
-// 隐藏桌面上系统答不出哪个窗口在最前面，所以 plugin_in_front 也改成有 SK_TEST_IN_FRONT 就算在。
 // 这几处只在本机测试时改，不进提交。
 //
 // 还有一组只在 Linux、macOS 上跑、要写明才跑的 --group names：名字里有换行、反斜杠、引号，或者不是 UTF-8。
@@ -52,9 +51,19 @@ if (!o.group) {
 }
 const problems = [];
 const check = (ok, text) => (ok ? console.log(`✓ ${text}`) : (problems.push(text), console.log(`✗ ${text}`)));
+/** 测试自己停过的时候：每 50 毫秒记一次，隔了 0.3 秒以上才轮到的，是整个机器（或容器）停住了，不能算程序慢。 */
+const stalls = [];
+let beat = Date.now();
+setInterval(() => {
+  const now = Date.now();
+  if (now - beat > 300) stalls.push([beat, now]);
+  beat = now;
+}, 50).unref();
+const stalled = (from, to = Date.now()) => stalls.reduce((n, [a, b]) => n + Math.max(0, Math.min(b, to) - Math.max(a, from)), 0);
 async function until(f, what, seconds = 15) {
   let last;
-  for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(80)) {
+  const from = Date.now();
+  for (; Date.now() - from - stalled(from) < seconds * 1000; await sleep(80)) {
     try {
       last = await f();
       if (last) return last;
@@ -62,7 +71,7 @@ async function until(f, what, seconds = 15) {
       last = e;
     }
   }
-  throw new Error(`等不到：${what}（${last instanceof Error ? last.message : JSON.stringify(last)}）`);
+  throw new Error(`等不到：${what}（${last instanceof Error ? last.message : JSON.stringify(last)}）${stalled(from) ? `；机器停过 ${stalled(from)} 毫秒` : ""}`);
 }
 
 // ------------------------------------------------------------------ 后端和调试口
@@ -245,7 +254,8 @@ function listing(dir) {
 
 // ------------------------------------------------------------------ 程序
 
-/** 一个没人用的口。几组同时起的时候，系统挨个发的号会撞上（放开到用上之间隔着几秒），所以自己随便挑。 */
+/** 一个没人用的口。几组同时起的时候，系统挨个发的号会撞上（放开到用上之间隔着几秒），还可能是 fetch 不肯连的（fake.mjs 的
+ *  listen），所以自己随便挑。 */
 const freePort = () =>
   new Promise((ok) => {
     const port = 20_000 + Math.floor(Math.random() * 25_000);
@@ -264,11 +274,11 @@ async function start(work) {
   const env = { ...process.env, SPACEKNIFE_HOME: home, SPACEKNIFE_READY_FILE: ready, SPACEKNIFE_SYSTEM_LOCALE: "zh-CN", SPACEKNIFE_LANGUAGE: undefined, ELECTRON_RUN_AS_NODE: undefined, SPACEKNIFE_UI: resolve(o.ui ?? join(ROOT, "apps", "desktop", ".output", "public")) };
   if (o.cli) env.SPACEKNIFE_CLI = resolve(o.cli);
   const tauri = o.shell === "tauri";
-  const ports = tauri ? [await freePort(), await freePort()] : [];
+  const ports = tauri ? [await freePort(), await freePort()] : [await freePort()];
   if (GTK) env.WEBKIT_INSPECTOR_HTTP_SERVER = `127.0.0.1:${(ports[1] = ports[0])}`;
-  else if (tauri) Object.assign(env, { SK_TEST_IN_FRONT: "1", SK_TEST_WEBVIEW_ARGS: [`--remote-debugging-port=${ports[0]}`, ...extra].join(" "), SK_TEST_PLUGIN_ARGS: [`--remote-debugging-port=${ports[1]}`, ...extra].join(" ") });
+  else if (tauri) Object.assign(env, { SK_TEST_WEBVIEW_ARGS: [`--remote-debugging-port=${ports[0]}`, ...extra].join(" "), SK_TEST_PLUGIN_ARGS: [`--remote-debugging-port=${ports[1]}`, ...extra].join(" ") });
   const file = tauri ? resolve(o.app) : (process.env.SKP_ELECTRON ?? createRequire(join(SHELL_DIR, "package.json"))("electron"));
-  const child = spawn(file, tauri ? [] : [SHELL_DIR, "--remote-debugging-port=0", ...extra], { env, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(file, tauri ? [] : [SHELL_DIR, `--remote-debugging-port=${ports[0]}`, ...extra], { env, stdio: ["ignore", "pipe", "pipe"] });
   const lines = [];
   for (const s of [child.stdout, child.stderr]) s.on("data", (d) => lines.push(...String(d).split(/\r?\n/).filter(Boolean)));
   const app = { child, lines, exit: null };
@@ -287,7 +297,7 @@ async function start(work) {
     });
   }
   // Electron 的两个页面在同一个口上；Tauri 的插件视图是另一个浏览器，有自己的口
-  const port = ports[0] ?? await until(() => /DevTools listening on ws:\/\/[^:]+:(\d+)/.exec(lines.find((l) => l.startsWith("DevTools listening")) ?? "")?.[1], "调试口");
+  const [port] = ports;
   app.port = ports[1] ?? port;
   app.main = await Page.find(port, GTK ? "tauri://" : tauri ? "http://tauri.localhost" : "app://");
   await until(async () => (await app.backend.call("system.info")).sessions >= 2, "界面连上后端", 60);
@@ -1054,17 +1064,22 @@ const GROUPS = { openai: {
     const lit = all.filter((x) => x[1] || x[2]);
     check(all.some((x) => x[1].includes("AI 助手") && x[2].includes("photos")) && all.some((x) => x[1] && x[2].includes("web-app")), `查哪个文件夹，图上就描哪个：${[...new Set(lit.map((x) => x[1]))].join("；")}`);
     // （程序一秒最多换两次多一点：图标歇了以后，描着的最多晚半秒灭）
-    const late = lit.filter((x) => !x[3] && !all.some((y) => y[3] && x[0] - y[0] >= 0 && x[0] - y[0] < 500));
+    const late = lit.filter((x) => !x[3] && !all.some((y) => y[3] && x[0] - y[0] >= 0 && x[0] - y[0] < 500 + stalled(y[0], x[0])));
     if (late.length) console.log(`  （变化：${all.filter((x, i) => !i || x.slice(1).join() !== all[i - 1].slice(1).join()).map((x) => `${x[0] - done} ${x[2] || "没在看"}${x[1] ? "＋描着" : ""} ${x[3] ? "忙" : "闲"}`).join("；")}）`);
     check(!late.length, `只在忙的时候描着（描着 ${lit.length} 次，不该描的 ${late.length} 次${late.length ? `：${JSON.stringify(late[0])}` : ""}）`);
-    check(lit.every((x) => x[0] < done + 2500), `答完、核对完就灭：最后一次描着在答完${lit.at(-1)[0] <= done ? "以前" : `以后 ${lit.at(-1)[0] - done} 毫秒`}`);
+    check(lit.every((x) => x[0] < done + 2500 + stalled(done, x[0])), `答完、核对完就灭：最后一次描着在答完${lit.at(-1)[0] <= done ? "以前" : `以后 ${lit.at(-1)[0] - done} 毫秒`}`);
     // 停下也马上灭
     fake.answer = async ({ turn }) => (await sleep(turn ? 20_000 : 500), turn ? { text: "不该看到这句。" } : list(places[0]));
     await ask("再看一眼照片", 15, async () => {
       await until(async () => (await looks()).at(-1)[2].includes("photos"), "又在看 photos");
       await ui.eval(`(document.querySelector(".send.stop").click(), 1)`);
     });
-    await until(async () => !(await looks()).at(-1)[2], "停下以后灭", 3);
+    const halted = Date.now();
+    await until(async () => !(await looks()).at(-1)[2], "停下以后灭", 3).catch(async (e) => {
+      const seen = (await looks()).filter((x, i, all) => !i || x.slice(1).join() !== all[i - 1].slice(1).join());
+      console.log(`  （停下前后的变化：${seen.slice(-8).map((x) => `${x[0] - halted} ${x[2] || "没在看"}${x[1] ? "＋描着" : ""} ${x[3] ? "忙" : "闲"}`).join("；")}）`);
+      throw e;
+    });
     check(!(await looks()).at(-1)[1], "按「停下」，描的马上没了");
     await app.main.eval(`(clearInterval(window.looking), 1)`);
   },
