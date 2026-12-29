@@ -346,7 +346,7 @@ test("DC-66 东西太多，程序不肯算：用人看得懂的话说，给一�
   // 有 package.json 的文件夹超过 100 万个时，程序就这样答（crates/sk-server/src/tools/survey.rs）
   const refused = "too many items are of these sets: narrow the names, or look below one folder";
   const page = await start({ change: async (name, _args, go) => {
-    if (name === "survey") throw new Error(refused);
+    if (name === "survey") throw Object.assign(new Error(refused), { code: "TOO_MANY" }); // （程序改成给固定的码，话会变）
     return go();
   } });
   await page.until(`document.querySelector(".news").innerText.trim() !== ""`);

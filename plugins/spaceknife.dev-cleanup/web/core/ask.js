@@ -55,16 +55,16 @@ const sets = {
   // the same for a folder that would be its own project, `build` with an App.sln in it: the nearest around it
   around: { any: [{ has: SOURCE }, { has: loose, has_none: KINDS.flatMap((k) => k.any ?? []), name_none: shared }], name_none: SPECIAL, not_in: ["made"] },
   repository: { has: REPOSITORY, name_none: SPECIAL, not_in: ["made"] },
-  locked: { has: LOCKS, name_none: SPECIAL },
+  locked: { has: LOCKS, name_none: SPECIAL, not_in: ["made"] },
   // a worktree of git, or a submodule: its `.git` is a file; and the names of the worktrees that the main
   // repository knows
   linked: { has: [".git"], has_none: [".git/"], not_in: ["made"] },
   main: { has: [".git/"] },
   worktrees: { name: ["worktrees"], directly_in: ["control"] },
-  worktree: { has: ["gitdir"], directly_in: ["worktrees"] }, // (every set needs a name to go by: there can be millions of folders)
+  worktree: { directly_in: ["worktrees"] },
   // never a sign of work on the sources
   control: { kind: "any", name: REPOSITORY },
-  special: { name: SPECIAL },
+  special: { name: SPECIAL, not_in: ["made"] },
   // what else somebody has in a folder that a tool made: a repository, or a project right in it, where that
   // says something (all that lies in dependencies is one)
   guest: { kind: "any", name: REPOSITORY, in: ["made"] },

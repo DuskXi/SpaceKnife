@@ -7,15 +7,15 @@ import { CACHES } from "./caches.js";
 import { ALONE, DOUBTS, JUNK, KINDS, PYTHON_LISTS, SPECIAL, UNSURE } from "./kinds.js";
 import { fits, isInside, isInstalled, isOuter, isSame, isTooHigh, nameOf, parentOf, separator, way } from "./paths.js";
 
-/** Asks a question about a scan; `under`: about a folder of it only. All rows of each table, and `cut`: there
- *  were more than the program keeps. */
+/** Asks a question about a scan; `under`: about a folder of it only. The rows of each table, and `cut`: the
+ *  tables that had more than the program keeps, so what isn't in them may be there all the same. */
 async function ask(question, { tools, scan, under, signal }) {
   const { scan_id } = scan;
   const rows = Object.fromEntries(Object.keys(question.tables).map((name) => [name, []]));
-  let cut = false;
+  const cut = new Set();
   for (let next = { ...question, ...(under && { path: under }) }; next; ) {
     const a = await tools.call("survey", { scan_id, ...next }, { signal });
-    for (const [name, t] of Object.entries(a.tables)) rows[name].push(...t.rows), (cut ||= t.cut);
+    for (const [name, t] of Object.entries(a.tables)) rows[name].push(...t.rows), t.cut && cut.add(name);
     next = a.next && { next: a.next };
   }
   return { rows, cut };
@@ -34,10 +34,12 @@ const projectOf = ({ path, owner }) => {
 /** @param o `tools`: sk.tools; `scan`: one of list_scans; `under`: a folder of it, null: all of it; `signal`
  *    stops it
  *  → `projects`: { path, name, repository, alone, link, items, size, and its dates (choose.js) }, `unsure`,
- *    `caches`; `cut`: there was too much to list all of it */
+ *    `caches`; `cut`: which of these three don't have all there is, or null */
 export async function look({ tools, scan, under = null, signal }) {
   const { rows, cut } = await ask(QUESTION, { tools, scan, under, signal });
-  const out = { projects: [], unsure: [], caches: [], cut };
+  const isCut = (...tables) => tables.some((name) => cut.has(name));
+  const out = { projects: [], unsure: [], caches: [], cut: null };
+  if (isCut("made", "lacking", "unsure", "cache")) out.cut = { projects: isCut("made"), unsure: isCut("made", "lacking", "unsure"), caches: isCut("cache") };
   // the project or the repository may lie around the folder that is looked at: then it has no row, and is asked
   // for from the outermost on. (Without an answer its dates are not known, and the page says so.)
   let from = under;
@@ -48,6 +50,7 @@ export async function look({ tools, scan, under = null, signal }) {
     const more = await ask(AROUND, { tools, scan, under: outermost, signal }).catch(() => signal?.throwIfAborted());
     for (const [name, list] of Object.entries(more?.rows ?? {})) rows[name] = [...rows[name], ...list];
     if (more) from = outermost;
+    if (more?.cut.has("linked")) cut.add("linked");
   }
 
   // ---------------------------------------------------------------- repositories, and their copies
@@ -96,6 +99,8 @@ export async function look({ tools, scan, under = null, signal }) {
     const project = neighbours.get(path)?.find((r) => !isOwn(r.path) && !isTools(r.path));
     return project ? [DOUBTS.project, { name: nameOf(project.path) }] : null;
   };
+  /** Whether that wasn't looked at to the end: then to have found nobody's says nothing. */
+  const isUnchecked = (kind) => isCut("guest") || (isCut("neighbour") && mayHoldProjects(kind));
 
   const doubtsOf = (row, kind, proof, lacks, project) => {
     const { path } = row;
@@ -114,6 +119,7 @@ export async function look({ tools, scan, under = null, signal }) {
     if (row.measures?.all.unread_folders || row.flags?.some((f) => f === "access_denied" || f === "error")) doubts.push([DOUBTS.unseen]);
     const guest = guestIn(kind, path);
     if (guest) doubts.push(guest);
+    else if (isUnchecked(kind)) doubts.push([DOUBTS.unchecked]);
     if (kind.id === "venv" && !row.beside?.length) doubts.push([DOUBTS.list]);
     if (!project && kind.alone === "unsure") doubts.push([ALONE[kind.id]]);
     return doubts;
@@ -141,14 +147,16 @@ export async function look({ tools, scan, under = null, signal }) {
 
   const datesOf = (path, project, repository, row) => {
     const [mine, whole] = [ofProject.get(project), ofRepository.get(repository)].map((r) => r && partsOf(r));
-    const last = mine ? lastIn(mine, "all") : row.measures.all.last_change;
+    // the program had no answer for all of it (the dates of what a tool made say nothing of the sources), or
+    // something in it could not be read: what changed there is not known
+    const missing = isCut("linked") || (project !== null && !mine) || (Boolean(repository) && !whole);
+    const last = mine ? lastIn(mine, "all") : project ? null : row.measures.all.last_change;
     const source = mine ? lastIn(mine, "source") : last;
     const there = whole && lastIn(whole, "all");
     const around = there && !isInside(there.path, path) ? time(there) : null; // (else it is one of the others)
-    // something in it could not be read, or the program had no answer: what changed there is not known
-    const blind = (project && !mine) || (repository && !whole) || isUnread([...(mine ?? [row]), ...(whole ?? [])]);
+    const blind = missing || isUnread([...(mine ?? [row]), ...(whole ?? [])]);
     const [at, changed] = [time(last), time(source)];
-    return { last: at === null && around === null ? null : Math.max(at ?? 0, around ?? 0), changed, file: source?.path ?? null, made: at !== null && at !== changed ? at : null, around, blind };
+    return { last: at === null && around === null ? null : Math.max(at ?? 0, around ?? 0), changed, file: source?.path ?? null, made: at !== null && at !== changed ? at : null, around, blind, missing };
   };
 
   /** Puts what was recognised, or is doubtful, where it belongs. */

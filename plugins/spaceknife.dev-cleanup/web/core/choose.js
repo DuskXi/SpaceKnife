@@ -5,8 +5,8 @@ export const DAY = 86_400_000;
 /** When a project was last in use, from its dates (look.js): `last`: when anything was written in it or in the
  *  repository around it, but for what version control keeps; `changed`: when its sources were, and which
  *  `file` that was; `made`: when a tool wrote what it makes, and `around`: when anything else in the
- *  repository was written, each only when that was later; `blind`: something could not be read. So it is its
- *  sources, what tools made in it or the repository around it, whichever was written last; null: not known,
+ *  repository was written, each only when that was later; `blind`: these may be wrong, as something could not
+ *  be read, or (`missing`) the program had no answer for all of it. So it is its sources, what tools made in it or the repository around it, whichever was written last; null: not known,
  *  and it never counts as old. */
 export const lastWork = (p) => (p.blind ? null : (p.last ?? null));
 

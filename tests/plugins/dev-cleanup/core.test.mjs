@@ -275,6 +275,7 @@ test("范围外面的项目问不成时，日期写不知道，不拿生成的�
   } };
   const r = await look({ tools: failing, scan, under });
   assert.deepEqual(r.projects.map((p) => [rel(p.path), p.blind, isIdle(p, 0)]), [["mono/packages/a", true, false]]);
+  assert.deepEqual([r.projects[0].missing, r.projects[0].changed, r.projects[0].file, r.projects[0].last], [true, null, null, null], "不拿 node_modules 的日期顶替");
   assert.equal((await look({ tools, scan, under })).projects[0].blind, false, "对照：问得成");
   // 停下来的不算问不成
   const stop = new AbortController();
@@ -300,7 +301,7 @@ test("不管有多少项目，都只问一次；答复分几页时取全", async
   const many = (await tools.call("list_scans")).scans.find((x) => x.scan_id === scan_id);
   tools.calls.length = 0;
   const one = await look({ tools, scan: many });
-  assert.deepEqual([one.projects.length, one.unsure.length, one.cut], [40, 40, false]);
+  assert.deepEqual([one.projects.length, one.unsure.length, one.cut], [40, 40, null]);
   assert.deepEqual(tools.calls.map((c) => c.name), ["survey"]);
   // 每页只给几行：取到没有为止，结果一样
   const small = { call: (name, args, o) => tools.call(name, args.tables ? { ...args, tables: Object.fromEntries(Object.entries(args.tables).map(([k, x]) => [k, { ...x, limit: 7 }])) } : args, o) };
@@ -311,9 +312,34 @@ test("不管有多少项目，都只问一次；答复分几页时取全", async
   await tools.call("close_scan", { scan_id });
 });
 
-test("没给全的要写明", async () => {
-  const less = { call: async (...a) => { const r = await tools.call(...a); r.tables.unsure.cut = true; return r; } };
-  assert.equal((await look({ tools: less, scan })).cut, true);
+test("没给全的：少了哪一栏写明；会把结论说错的，不当成能重新生成，日期写不知道", async () => {
+  /** 程序说这几张表没给全；`less` 再去掉这几张表的行。 */
+  const cutting = (names, less = []) => look({ scan, tools: { call: async (name, args, o) => {
+    const r = await tools.call(name, args, o);
+    for (const n of names) if (r.tables?.[n]) r.tables[n].cut = true;
+    for (const n of less) if (r.tables?.[n]) r.tables[n].rows = [];
+    return r;
+  } } });
+  const count = (r) => [r.projects.flatMap((p) => p.items).length, r.unsure.length];
+  assert.equal(result.cut, null);
+  assert.deepEqual((await cutting(["unsure"])).cut, { projects: false, unsure: true, caches: false });
+  assert.deepEqual((await cutting(["cache"])).cut, { projects: false, unsure: false, caches: true });
+  // 产物没给全：认不出来的也可能在少掉的里面
+  const made = await cutting(["made"]);
+  assert.deepEqual([made.cut, ...count(made)], [{ projects: true, unsure: true, caches: false }, ...count(result)]);
+  // 里面有没有别人的东西没查完：没找到不等于没有
+  const all = result.projects.flatMap((p) => p.items);
+  const guest = await cutting(["guest"]);
+  assert.deepEqual(count(guest), [0, result.unsure.length + all.length]);
+  const neighbour = await cutting(["neighbour"]);
+  const left = neighbour.projects.flatMap((p) => p.items).map((i) => i.kind.id);
+  assert.ok(left.includes("node") && !left.some((id) => ["cmake", "gradle", "jvm", "unity"].includes(id)), `依赖里本来就都是别人的项目，另外几类要问：${left}`);
+  assert.ok(neighbour.unsure.some((i) => i.doubt[0] === DOUBTS.unchecked));
+  // 真的找到了的，照样说是哪一个
+  assert.ok(guest.unsure.some((i) => [i.doubt, ...i.notes].some((d) => d[0] === DOUBTS.repository)));
+  // 子模块没给全，或者项目的那一行没给：日期不知道
+  assert.ok((await cutting(["linked"], ["linked"])).projects.every((p) => p.blind && !isIdle(p, 0)));
+  assert.ok((await cutting(["projects"], ["projects"])).projects.filter((p) => !p.alone).every((p) => p.blind));
 });
 
 test("详情：占多少、清单、锁文件、最大的几样；问得不多", async () => {
@@ -456,6 +482,11 @@ test("盘还剩多少：勾着的删掉以后约剩多少；不知道是哪块�
   assert.equal(old.after, 1000, "不会比整块盘还大");
   assert.equal(Object.fromEntries(old.parts).rest, 0);
   assert.equal(Object.fromEntries(roomOf({ all: 10, chosen: 60, scan: 700, drive }).parts).made, 0, "勾了拿不准的，比列出来的还多");
+});
+
+test("CSV 没有查全时，最后一行写着", () => {
+  for (const text of [listAsCsv([], [], true), cachesAsCsv([], true)]) assert.match(text.trimEnd().split("\r\n").at(-1), /没有查全/);
+  for (const text of [listAsCsv([], []), cachesAsCsv([])]) assert.doesNotMatch(text, /没有查全/);
 });
 
 test("清单存成 CSV：引号、换行、会被当成公式的名字", () => {

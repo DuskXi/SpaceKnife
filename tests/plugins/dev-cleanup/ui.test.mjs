@@ -208,6 +208,8 @@ test("查的时候是骨架，进度由程序画；查完一次列全；按了�
   await page.until(`document.querySelector(".news").innerText.includes("停下来了")`);
   await new Promise((r) => setTimeout(r, 200));
   assert.equal(told.at(-1)[0], "busy.done", "停下也说一声");
+  assert.match(await text(page, ".news"), /没有查完，不是没有东西/);
+  assert.match(await text(page, ".list"), /没有查完，这里没有结果/);
   assert.equal(await page.eval(`[...document.querySelectorAll(".skeleton")].filter((e) => e.getClientRects().length).length`), 0);
   hold = null;
   await page.press("重新查");
@@ -215,6 +217,46 @@ test("查的时候是骨架，进度由程序画；查完一次列全；按了�
   assert.equal((await listed(page)).length, 2);
   assert.equal(await text(page, ".news"), "");
   assert.deepEqual(page.errors, []);
+});
+
+test("程序说东西太多：说清楚不是没有东西，点一个小一点的文件夹就能查", { skip }, async () => {
+  const asked = [];
+  const page = await start({ change: async (name, args, go) => {
+    if (name === "survey") asked.push(args.path ?? null);
+    if (name === "survey" && !args.path) throw Object.assign(new Error("too many members of made"), { code: "TOO_MANY" });
+    return go();
+  } });
+  await page.until(`document.querySelector(".news").innerText.includes("太多")`);
+  const said = await text(page, ".news");
+  assert.match(said, /不是没有东西可清理/);
+  assert.doesNotMatch(said, /too many|再试一次/);
+  // 提示关掉以后，列表那里也不是一片空白
+  await page.until(`[...document.querySelectorAll(".news button")].some((b) => b.innerText.startsWith("here"))`);
+  assert.match(await text(page, ".list"), /没有查完/);
+  await page.press("here");
+  await page.ready();
+  assert.deepEqual(await listed(page), ["app"]);
+  assert.deepEqual(asked.map((at) => at && at.slice(disk.length + 1)), [null, "here"]);
+});
+
+test("没给全：每一栏写着没有查全，没查到的不说成没有，能只看小一点的文件夹", { skip }, async () => {
+  const page = await open(async (name, args, go) => {
+    const r = await go();
+    if (name === "survey" && !args.path) for (const of of ["made", "cache"]) r.tables[of].cut = true;
+    return r;
+  });
+  assert.match(await text(page, ".tabs"), /项目\s*2\+/);
+  assert.match(await text(page, ".list"), /没有查全[^]*没有列出来的，不等于没有/);
+  assert.equal((await listed(page)).length, 2, "给了的照样列");
+  await page.press("共用缓存");
+  assert.match(await text(page, ".list"), /没有查到，但是没有查全/);
+  assert.doesNotMatch(await text(page, ".list"), /没有找到共用的缓存/);
+  await page.press("项目");
+  await page.until(`[...document.querySelectorAll(".list button")].some((b) => b.innerText.startsWith("cloud"))`);
+  await page.press("cloud");
+  await page.ready();
+  assert.deepEqual(await listed(page), ["notes"]);
+  assert.doesNotMatch(await text(page, ".list"), /没有查全/);
 });
 
 test("查不成：说为什么，可以再试一次", { skip }, async () => {
