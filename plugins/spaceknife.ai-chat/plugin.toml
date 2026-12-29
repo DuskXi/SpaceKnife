@@ -1,0 +1,164 @@
+# The AI assistant of SpaceKnife (docs/plugin-ai-chat.md). Only the interface every plugin has
+# (docs/plugins.md, section 5): it can delete nothing and reaches only the addresses below.
+manifest = 1
+id = "spaceknife.ai-chat"
+version = "0.3.20"
+name = "AI 助手"
+description = "用你自己的模型（自己电脑上的 Ollama，或 Claude、Gemini、OpenAI 兼容的服务）问扫描结果：空间用在哪、那是什么、怎么清理。它给建议，删不删由你决定。"
+author = "SpaceKnife"
+license = "MIT"
+homepage = "https://github.com/DuskXi/SpaceKnife"
+i18n.en.name = "AI assistant"
+i18n.en.description = "Ask your own model (Ollama on your computer, Claude, Gemini or any OpenAI-compatible service) about your scans: where the space went, what it is, how to clean it up. It gives advice; what is deleted is up to you."
+
+[requires]
+api = 1
+host = ">=0.3.8"
+
+[page]
+entry = "web/index.html"
+# the program shows that it is loading until the conversation is there (sk.ready())
+waits = true
+icon = "icon.svg"
+# beside the map, on either side, or as a tab of its own; the user has the last word
+opens = ["right", "tab"]
+width = 420
+# the user can point at things on the map and send them over: with a right click, with Ctrl and a box, by dragging
+takes = ["quote"]
+
+[[permissions]]
+use = "scan.read"
+why = "回答问题要看扫描里有什么、多大，和你正在看哪里。"
+i18n.en.why = "To answer, it has to see what is in a scan, how large it is, and where you are looking."
+
+[[permissions]]
+use = "scan.start"
+why = "没有打开扫描时，你可以让它扫描一个文件夹。"
+i18n.en.why = "When no scan is open, you can ask it to scan a folder."
+
+[[permissions]]
+use = "view.control"
+why = "说到一个文件夹、一处界面时，直接切过去、标出来给你看；点「换回来」就回到原样。"
+i18n.en.why = "To show you the folder or the part of the window it talks about; “Put it back” undoes it."
+
+[[permissions]]
+use = "snapshots.read"
+why = "和以前的扫描比，看多了什么。"
+i18n.en.why = "To compare with earlier scans and see what has grown."
+
+[[permissions]]
+use = "basket.stage"
+why = "把建议清理的项放进删除篮，放之前 SpaceKnife 会先问你；删不删由你决定。"
+i18n.en.why = "To put what could be cleaned up into the Delete basket; SpaceKnife asks you first, and whether it is deleted is up to you."
+
+[[permissions]]
+use = "net"
+why = "把问题和查到的结果发给你选的那一家模型服务；你点「同步…」时，取一份公开的价目表。"
+i18n.en.why = "To send your questions and what was looked up to the one model service you choose; and to fetch a public price list when you press “Sync…”."
+
+[[permissions]]
+use = "files.save"
+why = "把对话存成文件。"
+i18n.en.why = "To save a conversation as a file."
+
+[[endpoints]]
+id = "ollama"
+title = "Ollama 的地址"
+placeholder = "http://127.0.0.1:11434"
+suggest = "http://127.0.0.1:11434"
+i18n.en.title = "Address of Ollama"
+
+[[endpoints]]
+id = "openai"
+title = "OpenAI 兼容服务的地址"
+placeholder = "https://api.openai.com/v1"
+i18n.en.title = "OpenAI-compatible service"
+
+# These three are fixed. None is agreed to beforehand: the user ticks the one they want to use.
+[[endpoints]]
+id = "claude"
+title = "Claude"
+url = "https://api.anthropic.com/"
+optional = true
+headers = ["anthropic-version"]
+
+[[endpoints]]
+id = "gemini"
+title = "Gemini"
+url = "https://generativelanguage.googleapis.com/v1beta/openai/"
+optional = true
+
+# only the name of a model the user wants to download, to say how large it is
+[[endpoints]]
+id = "ollama-library"
+title = "Ollama 的模型库"
+url = "https://registry.ollama.ai/"
+optional = true
+i18n.en.title = "Ollama library"
+
+# only when the user presses "sync" at the price list: one public file, nothing of theirs goes along
+[[endpoints]]
+id = "prices"
+title = "models.dev 的价目表"
+url = "https://models.dev/"
+optional = true
+i18n.en.title = "Price list of models.dev"
+
+[[secrets]]
+id = "ollama-key"
+title = "Ollama 的密钥（自己电脑上的不用填）"
+endpoint = "ollama"
+header = "Authorization"
+format = "Bearer {}"
+i18n.en.title = "Ollama key (not needed on your own computer)"
+
+[[secrets]]
+id = "openai-key"
+title = "OpenAI 兼容服务的密钥"
+endpoint = "openai"
+header = "Authorization"
+format = "Bearer {}"
+i18n.en.title = "Key of the OpenAI-compatible service"
+
+[[secrets]]
+id = "claude-key"
+title = "Claude 的 API 密钥"
+endpoint = "claude"
+header = "x-api-key"
+format = "{}"
+i18n.en.title = "Claude API key"
+
+[[secrets]]
+id = "gemini-key"
+title = "Gemini 的 API 密钥"
+endpoint = "gemini"
+header = "Authorization"
+format = "Bearer {}"
+i18n.en.title = "Gemini API key"
+
+[[commands]]
+id = "ask"
+title = "问 AI 助手"
+when = "always"
+places = ["start"]
+i18n.en.title = "Ask the AI assistant"
+
+[[commands]]
+id = "what"
+title = "问 AI 这是什么、能不能删"
+when = "selection"
+places = ["details"]
+i18n.en.title = "Ask AI what this is and whether it can go"
+
+[[commands]]
+id = "overview"
+title = "让 AI 给一份概览"
+when = "scan"
+places = ["scan-done"]
+i18n.en.title = "Get an overview from AI"
+
+[[commands]]
+id = "cleanup"
+title = "问 AI 有哪些可以清理"
+when = "scan"
+i18n.en.title = "Ask AI what can be cleaned up"
