@@ -607,6 +607,8 @@ struct BusySaid {
     stop: bool,
     #[serde(default)]
     bar: bool,
+    #[serde(default)]
+    typing: bool,
 }
 
 #[derive(Default)]
@@ -636,6 +638,7 @@ fn at_work(b: BusySaid) -> PluginBusy {
         total: b.total.filter(|t| *t > 0 && done.is_some_and(|d| d <= *t)),
         stop: b.stop,
         bar: b.bar,
+        typing: b.typing,
     }
 }
 

@@ -823,6 +823,48 @@ async function loading(app, work) {
   const sizes = inPage ? await inPage.evaluate("window.__sizes") : 0;
   if (new Set(at).size === 1 && !sizes) fine(`loading：忙完又忙起来，插件的页面没有动过（${at[0]}）`);
   else wrong(`loading：进度条把插件的页面推动了（${at.join(" ")}，页面自己量到变了 ${sizes} 次）`);
+  // 忙完以后那一行是空的，看着是面板底部的留白；鼠标和键盘都在别处了才收掉
+  const line = () => main.evaluate(`(() => { const l = document.querySelector(".plugin-busy"); return l && { on: l.classList.contains("on"), text: l.innerText.trim(), height: l.offsetHeight }; })()`);
+  const height = async () => JSON.parse(await where())[3];
+  await main.call("Emulation.setFocusEmulationEnabled", { enabled: true });
+  await b.call("plugin.command", { view, command: "rest" });
+  await sleep(1500);
+  const blank = await line();
+  await shot("留白");
+  const [lower, before] = [await height(), Date.now()];
+  await main.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: 300, y: 400 });
+  await sleep(500);
+  if (blank && !blank.on && !blank.text && blank.height === 34 && !(await line()) && (await height()) === lower + 34) fine("loading：忙完以后留着一条空白，鼠标离开面板才收掉");
+  else wrong(`loading：忙完以后那一行不对（${JSON.stringify(blank)}，鼠标离开以后 ${JSON.stringify(await line())}，高 ${lower} → ${await height()}，${Date.now() - before} 毫秒）`);
+  // 聊天那样的页面，输入框贴着底：正在打字时又忙起来，输入框不动；焦点离开输入框，那一行才来
+  if (inPage) {
+    await inPage.call("Emulation.setFocusEmulationEnabled", { enabled: true });
+    await inPage.evaluate(`(() => {
+      const t = document.body.appendChild(document.createElement("textarea"));
+      t.id = "chat"; t.style.cssText = "position:fixed;left:0;right:0;bottom:0;height:60px";
+      t.focus();
+      window.__tops = new Set();
+      const look = () => { window.__tops.add(t.getBoundingClientRect().top); requestAnimationFrame(look); };
+      look();
+      return 1;
+    })()`);
+    await b.call("plugin.command", { view, command: "ready" });
+    for (const c of "正在打字的时候它又忙起来了") {
+      await inPage.call("Input.insertText", { text: c });
+      await sleep(250);
+    }
+    const typed = await inPage.evaluate(`({ text: document.querySelector("#chat").value, tops: [...window.__tops] })`);
+    const during = await line();
+    if (typed.text === "正在打字的时候它又忙起来了" && typed.tops.length === 1 && !during) fine(`loading：正在打字时它忙了 3 秒，输入框一直在 ${typed.tops[0]}`);
+    else wrong(`loading：打字的时候输入框动了（${JSON.stringify(typed)}，${JSON.stringify(during)}）`);
+    await inPage.evaluate(`(document.querySelector("#chat").blur(), 1)`);
+    await sleep(1500);
+    const after = await line();
+    if (after?.on && after.text.includes("插件说")) fine("loading：焦点离开输入框，在忙的那一行才来");
+    else wrong(`loading：焦点离开输入框，在忙的那一行没有来（${JSON.stringify(after)}）`);
+    await inPage.evaluate(`(document.querySelector("#chat").remove(), 1)`);
+    await inPage.call("Emulation.setFocusEmulationEnabled", { enabled: false }); // 开着的话，藏起来了它也说看得见
+  } else await b.call("plugin.command", { view, command: "ready" });
   const press = (label) => main.evaluate(`(document.querySelector('.plugin-panel [aria-label^="${label}"]').click(), 1)`);
   await press("显示详情栏");
   await sleep(500);

@@ -91,7 +91,6 @@ interface Kept {
   at?: Where;
   width?: number;
   height?: number;
-  foot?: boolean;
 }
 const WHERE_KEY = "sk.pluginAt";
 function allKept(): Record<string, Kept> {
@@ -196,7 +195,7 @@ export function openPlugin(p: Known): void {
   besideAt = null;
   if (now?.at === "tab" && (at !== "tab" || now.id !== p.id)) dropPluginTab();
   // the shell closes the one that is open when it makes the next
-  set({ plugin: { id: p.id, name: p.name, icon: p.icon, source: p.source.kind, opens: p.opens, at, width, height, view: "", phase: "opening", message: "", hidden: false, advisories: p.advisories, loading: true, waits: !!p.waits, busy: null, foot: !!last.foot } });
+  set({ plugin: { id: p.id, name: p.name, icon: p.icon, source: p.source.kind, opens: p.opens, at, width, height, view: "", phase: "opening", message: "", hidden: false, advisories: p.advisories, loading: true, waits: !!p.waits, busy: null } });
   if (at === "tab") showInTab(p.name);
 }
 
@@ -262,12 +261,9 @@ export function closePlugin(hung = false): void {
 
 export const reopenPlugin = (): void => patch({ view: "", phase: "opening", message: "", save: null, question: null, declined: false, loading: true, busy: null });
 
-/** It says what it is at: from now on, and the next times it is opened, there is a place for that. */
-export function keepFoot(): void {
-  const p = get().plugin;
-  if (!p || p.foot) return;
-  patch({ foot: true });
-  keep(p.id, { foot: true });
+/** A place below the page for what it says it is at; or no more. */
+export function keepFoot(foot = true): void {
+  if (!!get().plugin?.foot !== foot) patch({ foot });
 }
 
 /** The page as it is, though it hasn't said that it is ready. */
