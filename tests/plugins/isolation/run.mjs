@@ -30,7 +30,7 @@
 // 远程调试口。Windows 本机要在隐藏桌面里跑（packaging/hidden-desktop.ps1），不弹到别人眼前。
 
 import { execFileSync, spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
 import { homedir, networkInterfaces, tmpdir } from "node:os";
@@ -59,6 +59,7 @@ const { values: o } = parseArgs({
     slowest: { type: "string", default: "1000" },
   },
 });
+if (o.out) mkdirSync(o.out, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const electron = () => process.env.SKP_ELECTRON ?? createRequire(join(SHELL_DIR, "package.json"))("electron");
 const extra = process.env.SKP_ELECTRON_ARGS?.split(" ").filter(Boolean) ?? [];
@@ -822,6 +823,48 @@ async function loading(app, work) {
   const sizes = inPage ? await inPage.evaluate("window.__sizes") : 0;
   if (new Set(at).size === 1 && !sizes) fine(`loading：忙完又忙起来，插件的页面没有动过（${at[0]}）`);
   else wrong(`loading：进度条把插件的页面推动了（${at.join(" ")}，页面自己量到变了 ${sizes} 次）`);
+  // 忙完以后那一行是空的，看着是面板底部的留白；鼠标和键盘都在别处了才收掉
+  const line = () => main.evaluate(`(() => { const l = document.querySelector(".plugin-busy"); return l && { on: l.classList.contains("on"), text: l.innerText.trim(), height: l.offsetHeight }; })()`);
+  const height = async () => JSON.parse(await where())[3];
+  await main.call("Emulation.setFocusEmulationEnabled", { enabled: true });
+  await b.call("plugin.command", { view, command: "rest" });
+  await sleep(1500);
+  const blank = await line();
+  await shot("留白");
+  const [lower, before] = [await height(), Date.now()];
+  await main.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: 300, y: 400 });
+  await sleep(500);
+  if (blank && !blank.on && !blank.text && blank.height === 34 && !(await line()) && (await height()) === lower + 34) fine("loading：忙完以后留着一条空白，鼠标离开面板才收掉");
+  else wrong(`loading：忙完以后那一行不对（${JSON.stringify(blank)}，鼠标离开以后 ${JSON.stringify(await line())}，高 ${lower} → ${await height()}，${Date.now() - before} 毫秒）`);
+  // 聊天那样的页面，输入框贴着底：正在打字时又忙起来，输入框不动；焦点离开输入框，那一行才来
+  if (inPage) {
+    await inPage.call("Emulation.setFocusEmulationEnabled", { enabled: true });
+    await inPage.evaluate(`(() => {
+      const t = document.body.appendChild(document.createElement("textarea"));
+      t.id = "chat"; t.style.cssText = "position:fixed;left:0;right:0;bottom:0;height:60px";
+      t.focus();
+      window.__tops = new Set();
+      const look = () => { window.__tops.add(t.getBoundingClientRect().top); requestAnimationFrame(look); };
+      look();
+      return 1;
+    })()`);
+    await b.call("plugin.command", { view, command: "ready" });
+    for (const c of "正在打字的时候它又忙起来了") {
+      await inPage.call("Input.insertText", { text: c });
+      await sleep(250);
+    }
+    const typed = await inPage.evaluate(`({ text: document.querySelector("#chat").value, tops: [...window.__tops] })`);
+    const during = await line();
+    if (typed.text === "正在打字的时候它又忙起来了" && typed.tops.length === 1 && !during) fine(`loading：正在打字时它忙了 3 秒，输入框一直在 ${typed.tops[0]}`);
+    else wrong(`loading：打字的时候输入框动了（${JSON.stringify(typed)}，${JSON.stringify(during)}）`);
+    await inPage.evaluate(`(document.querySelector("#chat").blur(), 1)`);
+    await sleep(1500);
+    const after = await line();
+    if (after?.on && after.text.includes("插件说")) fine("loading：焦点离开输入框，在忙的那一行才来");
+    else wrong(`loading：焦点离开输入框，在忙的那一行没有来（${JSON.stringify(after)}）`);
+    await inPage.evaluate(`(document.querySelector("#chat").remove(), 1)`);
+    await inPage.call("Emulation.setFocusEmulationEnabled", { enabled: false }); // 开着的话，藏起来了它也说看得见
+  } else await b.call("plugin.command", { view, command: "ready" });
   const press = (label) => main.evaluate(`(document.querySelector('.plugin-panel [aria-label^="${label}"]').click(), 1)`);
   await press("显示详情栏");
   await sleep(500);
@@ -1043,6 +1086,80 @@ async function quote(app, work) {
   say("拖过去", dropped.length === 1 && dropped[0].total === 1, dropped);
   await drag(middle, spots[1], 0);
   say("拖到别处不算", !(await got()).length, "");
+  // 命令面板：选中的、整个画面
+  const press = async (key, code, vk, modifiers = 0, text) => {
+    for (const type of ["keyDown", "keyUp"]) await main.call("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: vk, modifiers, ...(type === "keyDown" && text && { text }) });
+  };
+  const click = async (p, more = {}) => (await mouse("mousePressed", p.x, p.y, more), await mouse("mouseReleased", p.x, p.y, more));
+  const palette = async (words) => {
+    await press("k", "KeyK", 75, CTRL);
+    await sleep(500);
+    await main.call("Input.insertText", { text: words });
+    await sleep(900);
+    await shot(`面板-${words}`);
+    await press("Enter", "Enter", 13, 0, "\r");
+    return got();
+  };
+  await click(spots[0]);
+  await sleep(500);
+  const picked = await palette("把选中的引用到");
+  say("命令面板：选中的", picked.length === 1 && picked[0].from === "items" && picked[0].names[0] === "一.mp4", picked);
+  const whole = await palette("把整个画面引用到");
+  say("命令面板：整个画面", whole.length === 1 && whole[0].from === "view" && whole[0].names[0] === "tree", whole);
+  // 匹配结果里的一行
+  const filter = async (text) => {
+    await main.evaluate(`(() => { const i = document.querySelector(".filter-input, .toolbar input"); i.focus(); i.select(); })()`);
+    await main.call("Input.insertText", { text });
+    await press("Enter", "Enter", 13, 0, "\r");
+    await sleep(1500);
+  };
+  const centre = async (sel, words = "") => JSON.parse(await main.evaluate(`JSON.stringify((() => { const e = [...document.querySelectorAll(${JSON.stringify(sel)})].find((x) => x.textContent.includes(${JSON.stringify(words)})); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })())`));
+  const choose = async () => {
+    await sleep(500);
+    await main.evaluate(`[...document.querySelectorAll(".ctxmenu .cm-item")].find((e) => e.textContent.includes("引用到「接口测试」"))?.click()`);
+    return got();
+  };
+  const right = async (p) => (await mouse("mousePressed", p.x, p.y, { button: "right", buttons: 2 }), await mouse("mouseReleased", p.x, p.y, { button: "right" }));
+  // （和插件的面板轮流用右栏：收起插件，指一行，它回来）
+  const away = async () => (await main.evaluate(`document.querySelector('.plugin-panel [aria-label^="显示详情栏"]').click()`), await sleep(800));
+  const back = () => main.evaluate(`!!document.querySelector(".plugin-panel")?.getBoundingClientRect().width`);
+  await away();
+  await filter("*.jpg");
+  await shot("结果");
+  await right(await centre(".res-row", "jpg"));
+  const row = await choose();
+  say("匹配结果里的一行，收着的插件回来了", (await back()) && row.length === 1 && row[0].names[0].endsWith(".jpg") && row[0].first.size_on_disk > 0, row);
+  // 类别统计里的一类
+  await filter("");
+  await away();
+  await sleep(800);
+  await main.evaluate(`[...document.querySelectorAll(".inspector button")].find((e) => e.textContent.trim() === "类别统计")?.click()`);
+  await sleep(800);
+  await shot("类别");
+  const cls = await centre(".cstat-row");
+  if (cls) {
+    await right(cls);
+    const of = await choose();
+    say("类别统计里的一类，收着的插件回来了", (await back()) && of.length === 1 && of[0].from === "class" && of[0].first?.files > 0, of);
+  } else wrong("quote：没有找到类别统计的行");
+  // 没有能收引用的：按着 Ctrl 点一下、点两下，和没有插件时一样
+  await b.call("plugin.permission", { id: "lenny.probes", permission: "scan.read", allowed: false });
+  await sleep(800);
+  const crumbs = () => main.evaluate(`document.querySelector(".crumbs, .breadcrumb, .address, .toolbar")?.textContent ?? ""`);
+  const top = await crumbs();
+  await ctrl(true);
+  await click(spots[0], { modifiers: CTRL });
+  await sleep(300);
+  const drawn = await main.evaluate(`!!document.querySelector(".quote-picked, .quote-count, .quote-menu")`);
+  await sleep(700);
+  const over = JSON.parse(await main.evaluate(`JSON.stringify((({ left, top, width }) => ({ x: left + width * 0.2, y: top + 8 }))(document.querySelector(".treemap").getBoundingClientRect()))`));
+  await click(over, { modifiers: CTRL });
+  await click(over, { modifiers: CTRL, clickCount: 2 });
+  await ctrl(false);
+  await sleep(1500);
+  await shot("没有插件");
+  const inside = await crumbs();
+  say("没有能收引用的插件：Ctrl 点什么都不多出来，双击照样放大", !drawn && inside !== top && inside.includes("视频"), { drawn, inside: inside.slice(0, 60) });
   return out;
 }
 
@@ -1153,6 +1270,75 @@ async function sandbox(app, dir) {
   return { seen, no_sandbox, once, more };
 }
 
+/** Linux 上的 Tauri：系统的沙箱要是让程序中止，下次就不用它，可一次不算数，那也许是断电（安全审查 28-01）。
+ *  SKP_LATE=1：试的时候行、真开时中止（late.sh），连着两次以后不再用，一直不用。平常的：刚打开插件就被强行结束，
+ *  下一次照样有沙箱。 */
+async function trying(work, dir) {
+  const home = join(work, "home");
+  const mark = () => readdirSync(home, { recursive: true }).some((f) => String(f).endsWith("plugin-sandbox-trying"));
+  const own = (pid) => { try { return /^NSpid:.*\d\s+\d/m.test(readFileSync(`/proc/${pid}/status`, "utf8")); } catch { return false; } };
+  let there = false;
+  const once = async (cut = 0, idle = false) => {
+    rmSync(join(work, "ready.json"), { force: true });
+    const app = await start(work);
+    // 中止以后连接还在，可没有人答
+    const ask = (m, p) => Promise.race([app.backend.call(m, p).catch(() => null), sleep(8000)]);
+    if (!there) {
+      const seen = await ask("plugin.inspect", { path: dir });
+      await ask("settings.update", { values: { "plugins.enabled": true } });
+      await ask("plugin.install", { preview_id: seen?.preview_id });
+      there = true;
+    }
+    if (!idle) await ask("plugin.show", { id: "lenny.probes" });
+    const t = Date.now();
+    let gone = null; // 过了多久看出来进了沙箱
+    if (idle) await sleep(15_000);
+    else if (!cut) {
+      let had = false;
+      for (; Date.now() - t < 6000; await sleep(20)) {
+        const now = mark();
+        if (had && !now) { gone = Date.now() - t; break; }
+        had ||= now;
+      }
+      await sleep(Math.max(0, 6000 - (Date.now() - t)));
+    } else while (!mark() && Date.now() - t < cut) await sleep(5); // 记号一写上就断电
+    const left = mark();
+    const list = cut ? null : await ask("plugin.list");
+    const kept = list ? (await renderers(app)).some((p) => own(p.pid)) : null;
+    const mine = tree(await processes(), app.child.pid);
+    app.child.kill("SIGKILL");
+    for (const p of mine) try { process.kill(p.pid, "SIGKILL"); } catch {}
+    app.backend.ws.close();
+    await sleep(800);
+    return { answers: !!list, kept, said: list?.no_sandbox, gone, left, mark: mark() };
+  };
+  const all = [];
+  const say = (what, ok, got) => (all.push(got), (ok ? fine : wrong)(`trying：${what}（${JSON.stringify(got)}）`));
+  {
+    // 空闲 5 秒以后别的系统会先试一次，这里不试（安全审查 33-04）
+    const r = await once(0, true);
+    say("装着插件、什么都不点，程序好好的，也没有去试", r.answers && !r.mark, r);
+  }
+  if (process.env.SKP_LATE === "1") {
+    for (const what of ["第一次，程序中止", "第二次，又中止"]) {
+      const r = await once();
+      say(what, !r.answers && r.mark, r);
+    }
+    for (const what of ["第三次，不用沙箱，好好的", "第四次也是"]) {
+      const r = await once();
+      say(what, r.answers && r.said === true && !r.kept && r.mark, r);
+    }
+  } else {
+    let r = await once();
+    say("在沙箱里，记号马上就清了", r.answers && r.kept && !r.said && !r.mark && r.gone !== null, r);
+    r = await once(5000);
+    say("刚打开就被强行结束，记号还在", r.left && r.mark, r);
+    r = await once();
+    say("下一次照样有沙箱", r.answers && r.kept && !r.said && !r.mark, r);
+  }
+  return all;
+}
+
 /** 停掉以后 5 秒内，多出来的网页进程要消失，没有一个还在占着处理器。 */
 async function gone(app, test, before) {
   let left = [];
@@ -1178,6 +1364,10 @@ for (const test of o.only.split(",")) {
   let app = null;
   const t = Date.now();
   try {
+    if (test === "trying") {
+      if (process.platform === "linux" && o.shell === "tauri") results.trying = await trying(work, plugin(work, config(canary, "none", run)));
+      continue;
+    }
     app = await start(work, { clicks: ["gesture", "files", "floats"].includes(test), leak: test === "walls" || test === "warmwalls" });
     if (test === "sdk") {
       results.sdk = await sdk(app, work);

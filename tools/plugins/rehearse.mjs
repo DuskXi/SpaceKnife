@@ -1,5 +1,5 @@
 // The workflow that publishes the official plugins (.github/workflows/plugins.yml), rehearsed on this
-// computer (Linux, with bash, curl, jq, openssl, git): its own scripts, word for word, against two
+// computer (Linux, with bash, curl, jq, openssl, unzip, git): its own scripts, word for word, against two
 // places, a GitHub and a repository that are all made here. Nothing goes to any network.
 //
 //   node tools/plugins/rehearse.mjs <spaceknife-cli built with --features sk-server/test-catalog>
@@ -16,13 +16,15 @@ import { Worker, isMainThread, parentPort, workerData } from "node:worker_thread
 
 const here = dirname(fileURLToPath(import.meta.url));
 if (!isMainThread) {
-  // the places and GitHub's one answer: in a thread of its own, the scripts are waited for in the other
+  // the places and GitHub's two answers: in a thread of its own, the scripts are waited for in the other
   const { createServer } = await import("node:http");
-  const { repo, state } = workerData;
+  const { repo, state, src } = workerData;
   const serve = (place) =>
     createServer((req, res) => {
       const now = JSON.parse(readFileSync(state, "utf8"));
       const path = req.url.slice(1);
+      // (the commit's files are those of the checkout as they are now)
+      if (/^repos\/[^/]+\/[^/]+\/tarball\/[0-9a-f]{40}$/.test(path)) return res.end(execFileSync("tar", ["-czhf", "-", "--transform", "s,^,lenny-SpaceKnife-0123abc/,", "-C", src, "plugins", "tools/plugins"], { maxBuffer: 1 << 28 }));
       if (place === "github") return res.end(JSON.stringify({ sha: now.main }));
       if (now[place] === "down") return res.writeHead(503).end();
       const forged = now[place]?.[path];
@@ -48,8 +50,9 @@ async function rehearse(cli) {
   const script = (name) => {
     const lines = flow.split("\n");
     const at = lines.indexOf(`      - name: ${name}`);
-    const from = lines.indexOf("        run: |", at);
+    const from = lines.findIndex((l, i) => i > at && l.startsWith("        run: "));
     assert.ok(at >= 0 && from > at, name);
+    if (lines[from] !== "        run: |") return lines[from].slice(13);
     const to = lines.findIndex((l, i) => i > from && l && !l.startsWith("          "));
     return lines.slice(from + 1, to < 0 ? undefined : to).map((l) => l.slice(10)).join("\n");
   };
@@ -64,11 +67,11 @@ async function rehearse(cli) {
   const set = (more) => writeFileSync(state, JSON.stringify(Object.assign(now, more)));
   set({});
   execFileSync("git", ["init", "-q", "--bare", repo]);
-  const worker = new Worker(fileURLToPath(import.meta.url), { workerData: { repo, state } });
+  const src = join(tmp, "src");
+  const worker = new Worker(fileURLToPath(import.meta.url), { workerData: { repo, state, src } });
   const ports = await new Promise((ok) => worker.once("message", ok));
 
   // a checkout with plugins of its own
-  const src = join(tmp, "src");
   mkdirSync(join(src, "target/release"), { recursive: true });
   symlinkSync(resolve(here, ".."), join(src, "tools"));
   symlinkSync(cli, join(src, "target/release/spaceknife-cli"));
@@ -95,7 +98,7 @@ async function rehearse(cli) {
       mkdirSync(cwd, { recursive: true });
       if (existsSync(files) && name !== "pack") cpSync(join(files, "to-sign"), join(cwd, "to-sign"), { recursive: true });
       if (name === "publish" && existsSync(join(files, "signed"))) cpSync(join(files, "signed"), join(cwd, "signed"), { recursive: true });
-      between[name]?.(cwd);
+      if (!step.startsWith("The plugins")) between[name]?.(cwd);
       const output = join(at, `${name}.out`);
       writeFileSync(output, "", { flag: "a" });
       const all = { PATH: process.env.PATH, HOME: tmp, TMPDIR: tmp, LANG: "C.UTF-8", GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: join(at, "summary.md"), GITHUB_ACTIONS: "true", GITHUB_SHA: main, GITHUB_REPOSITORY: "lenny/SpaceKnife", FIRST: String(!!more.first), PUBLIC_KEY: createPublicKey(key).export({ format: "der", type: "spki" }).toString("base64"), KEY_NAME: "tryout-1", PLACES: `http://127.0.0.1:${ports.one} http://127.0.0.1:${ports.two}`, ...env };
@@ -108,10 +111,11 @@ async function rehearse(cli) {
     if (!job("pack", "Make what is to be signed", src)) return fail("pack");
     if (!readFileSync(join(at, "pack.out"), "utf8").includes("changed=true")) return Object.assign(out, { stopped: "", nothing: true });
     cpSync(join(src, "to-sign"), join(files, "to-sign"), { recursive: true });
-    if (!job("explain", "What is different from what is out", join(at, "explain"))) return fail("explain");
+    const api = { TOKEN: "x", API: `http://127.0.0.1:${ports.github}` };
+    if (!job("explain", "The plugins at this commit", join(at, "explain"), api) || !job("explain", "What is different from what is out", join(at, "explain"))) return fail("explain");
     const SUMS = /^sums<<END_OF_SUMS\n([^]*?)\nEND_OF_SUMS$/m.exec(readFileSync(join(at, "explain.out"), "utf8"))[1];
     out.summary = readFileSync(join(at, "summary.md"), "utf8");
-    if (!job("sign", "Sign what was summed up, and nothing else", join(at, "sign"), { SUMS, TOKEN: "x", API: `http://127.0.0.1:${ports.github}`, SIGNING_KEY: more.key ?? pem })) return fail("sign");
+    if (!job("sign", "Sign what was summed up, and nothing else", join(at, "sign"), { SUMS, ...api, SIGNING_KEY: more.key ?? pem })) return fail("sign");
     assert.ok(!existsSync(join(at, "sign/key.pem")), "the key was left behind");
     cpSync(join(at, "sign/signed"), join(files, "signed"), { recursive: true });
     const hub = { SUMS, TOKEN: "", SERVER: `file://${join(tmp, "hub")}` };
@@ -151,7 +155,8 @@ async function rehearse(cli) {
     assert.deepEqual(versions(), ["spaceknife.a 1.0.0", "spaceknife.b 0.9.0"]);
     for (const p of catalog().plugins) assert.equal(createHash("sha256").update(there(p.versions[0].file)).digest("hex"), p.versions[0].sha256);
     assert.match(r.summary, /official, number 1 \(out: 0\)/);
-    assert.match(r.summary, /spaceknife\.b 0\.9\.0\n {6}for/);
+    assert.match(r.summary, /spaceknife\.b 0\.9\.0\n {6}may: scan\.read\n/);
+    assert.match(r.summary, /^## To be signed\n\n- \*\*Advisories: 0 new, 0 changed\*\*, 0 in all\n- \*\*Versions of plugins: 2 new, 0 offered no more\*\*, 2 in all, of 2 plugins\n/);
     assert.ok(!existsSync(join(tmp, "run")), "a name was run");
   });
   step("the first time, twice", () => ends(run({ first: true }), "pack", /not the first time/));
@@ -170,7 +175,8 @@ async function rehearse(cli) {
     // (it is out by then; what can't be fetched is said)
     ends(r, "fetch", /is not what was published/);
     assert.deepEqual(versions(), ["spaceknife.a 1.1.0 1.0.0", "spaceknife.b 0.9.0"]);
-    assert.match(r.summary, /new 1: /);
+    assert.match(r.summary, /Advisories: 1 new, 0 changed\*\*, 1 in all/);
+    assert.match(r.summary, /New advisories:\n\n {4}1: \{"below":/);
     assert.equal(commits(), "2");
   });
   if (process.exitCode) return void (await worker.terminate()); // (nothing below means anything then)
@@ -192,10 +198,64 @@ async function rehearse(cli) {
     writeFileSync(file, JSON.stringify(c));
   };
   step("the summary is read from what is signed, and doesn't trust the job before", () => {
-    ends(run({}, { explain: (cwd) => text(cwd, (c) => (c.plugins[0].versions[1].sha256 = "1".repeat(64))) }), "explain", /versions that are out were changed/);
+    ends(run({}, { explain: (cwd) => text(cwd, (c) => (c.plugins[0].versions[1].size += 1)) }), "explain", /versions that are out were changed/);
     ends(run({}, { explain: (cwd) => text(cwd, (c) => (c.serial += 7)) }), "explain", /wrong number/);
-    ends(run({}, { explain: (cwd) => appendFileSync(join(cwd, "to-sign", catalog().plugins[0].versions[0].file.replace(/a\/.*/, "b"), "x.skplugin"), "x") }), "explain", /not the one in the catalog/);
+    ends(run({}, { explain: (cwd) => appendFileSync(join(cwd, "to-sign", catalog().plugins[0].versions[0].file.replace(/a\/.*/, "b"), "x.skplugin"), "x") }), "explain", /a package is not one in the catalog/);
     ends(run({ two: { "v1/official.json": forge() } }, {}), "pack", /./);
+  });
+  /** The first job is somebody else's: it makes a package of other files, and the catalog says so. */
+  const packed = (cwd, change, honest = false) => {
+    const file = join(cwd, "to-sign/sign/official.txt");
+    const c = JSON.parse(readFileSync(file, "utf8"));
+    const v = c.plugins[1].versions[0];
+    const box = join(cwd, "box");
+    execFileSync("unzip", ["-q", "-d", box, join(cwd, "to-sign", v.file)]);
+    change(box);
+    rmSync(join(cwd, "to-sign", v.file));
+    const zip = join(cwd, "x.zip");
+    execFileSync("zip", ["-qrX", zip, "."], { cwd: box });
+    const bytes = readFileSync(zip);
+    const hex = (b) => createHash("sha256").update(b).digest("hex");
+    Object.assign(v, { size: bytes.length, sha256: hex(bytes) });
+    if (honest) v.fingerprint = hex(["index.html", "plugin.toml"].map((n) => [n, readFileSync(join(box, n))]).map(([n, b]) => `${n}\0${b.length}\0${hex(b)}\n`).join(""));
+    v.file = `packages/${c.plugins[1].id}/${v.version}-${v.sha256.slice(0, 16)}.skplugin`;
+    writeFileSync(join(cwd, "to-sign", v.file), bytes);
+    writeFileSync(file, JSON.stringify(c));
+  };
+  const more = (box) => appendFileSync(join(box, "index.html"), "<script src=evil.js></script>");
+  step("a package that isn't what the repository has is seen, whatever the catalog says of it", () => {
+    ends(run({}, { explain: (cwd) => packed(cwd, more, true) }), "explain", /spaceknife\.b 1\.0\.0: the catalog says other files than plugins\/spaceknife\.b has/);
+    ends(run({}, { explain: (cwd) => packed(cwd, more) }), "explain", /its package has other files than plugins/);
+    ends(run({}, { explain: (cwd) => packed(cwd, (box) => symlinkSync("/etc/passwd", join(box, "x"))) }), "explain", /its package has other files/);
+    // (packed anew, but with the same in it: that is no matter)
+    assert.equal(run({ main: "f".repeat(40) }, { explain: (cwd) => packed(cwd, () => undefined, true) }).stopped, "sign");
+  });
+  const paper = (cwd, name, f) => {
+    const file = join(cwd, `to-sign/sign/${name}.txt`);
+    writeFileSync(file, f(readFileSync(file, "utf8")));
+  };
+  step("nothing in a paper that a person would not see, or read otherwise than a program", () => {
+    const version = (f) => ({ explain: (cwd) => text(cwd, (c) => f(c.plugins[1].versions[0], c)) });
+    const wrong = /not as it should be/;
+    for (const f of [
+      (v) => (v.platforms = ["linux\r<!--"]),
+      (v) => (v.permissions = ["scan.read\n\n<!--"]),
+      (v) => (v.hosts = ["a.example\u2028<!--"]),
+      (v) => (v.why = "nothing to see"),
+      (v, c) => c.plugins.push(c.plugins[1]),
+      (v, c) => c.plugins[1].versions.push(v),
+      (v, c) => (c.generated = "2026-01-01T00:00:00Z"),
+      (v, c) => (c.note = "x"),
+    ]) ends(run({}, version(f)), "explain", wrong);
+    ends(run({}, version((v) => (v.commit = "a".repeat(40)))), "explain", /1\.0\.0 is from another commit/);
+    const twice = (cwd) => paper(cwd, "official", (t) => t.replace('"permissions":["scan.read"]', '"permissions":["net","scan.read"],"permissions":["scan.read"]'));
+    ends(run({}, { explain: twice }), "explain", /not written as it should be/);
+    // what an author may write is shown as it is, sign by sign
+    const r = run({ main: "f".repeat(40) }, version((v, c) => (c.plugins[1].description = `ok\r<!--\u202e\u200b${" ".repeat(250)}bad`)));
+    assert.equal(r.stopped, "sign", r.said);
+    assert.ok(r.summary.includes("ok\\r<!--\\u{202e}\\u{200b}") && r.summary.includes("bad") && !/[\r\u202e\u200b]/.test(r.summary), r.summary);
+    assert.ok(r.summary.split("\n").every((l) => l.length < 300));
+    assert.ok(r.summary.split("\n").filter((l) => l.includes("<!--")).every((l) => l.startsWith("    ")));
   });
   step("nothing but what was summed up is signed, or published", () => {
     ends(run({}, { sign: (cwd) => text(cwd, (c) => (c.plugins[0].name = "x")) }), "sign", /not the files that were summed up/);
@@ -211,16 +271,36 @@ async function rehearse(cli) {
     ends(run(), "pack", /lost 1/);
     list("advisories", entry(1) + entry(2, "until = \"2027\"\n"));
     ends(run(), "pack", /understands 1 of the 2/);
+    list("advisories", entry(1));
+  });
+  step("an advisory alone, the most urgent of all", () => {
+    // (spaceknife.b 1.0.0 waits: as it is out)
+    plugin("spaceknife.b", "0.9.0");
+    list("advisories", entry(1) + entry(2));
+    const both = (f) => ({ explain: (cwd) => paper(cwd, "advisories", (t) => JSON.stringify(f(JSON.parse(t)))) });
+    const bad = { ...{ entry: 1, date: "2026-12-29", kind: "official", id: "spaceknife.a", why: "harmful" }, reason: { zh: "它会删你的文件，改用别的" } };
+    ends(run({}, both((p) => ({ ...p, advisories: [bad, ...p.advisories] }))), "explain", /it has a number twice/);
+    ends(run({}, both((p) => ({ ...p, advisories: p.advisories.map((a) => ({ ...a, until: "x" })) }))), "explain", /an advisory in it is not as it should be/);
+    ends(run({}, both((p) => ({ ...p, advisories: p.advisories.slice(1) }))), "explain", /advisories are gone/);
+    const r = run();
+    ends(r, "", /advisories\.json: as it was signed/);
+    assert.match(r.summary, /Advisories: 1 new, 0 changed\*\*, 2 in all\n- \*\*Versions of plugins: 0 new, 0 offered no more/);
+    assert.match(r.summary, /New advisories:\n\n {4}2: \{"below":/);
+    assert.ok(!existsSync(join(r.at, "publish/signed/official.json")));
+    assert.equal(commits(), "3");
+    plugin("spaceknife.b", "1.0.0");
   });
   step("after all of that, the ordinary next time: one taken back, one version offered no more", () => {
-    list("advisories", entry(1, "withdrawn = true\n"));
+    list("advisories", entry(1, "withdrawn = true\n") + entry(2));
     list("unlisted", '[[versions]]\nid = "spaceknife.a"\nversion = "1.0.0"\nwhy = "x"\n');
     const r = run();
     ends(r, "", /as it was signed/);
     assert.deepEqual(versions(), ["spaceknife.a 1.1.0", "spaceknife.b 1.0.0 0.9.0"]);
     assert.match(r.summary, /Offered no more:\n\n {4}spaceknife\.a 1\.0\.0/);
+    assert.match(r.summary, /Advisories: 0 new, 1 changed\*\*, 2 in all/);
+    assert.match(r.summary, / {4}1 is: {2}\{[^]*? {4}1 will: \{/);
     assert.equal(catalog().serial, 3);
-    assert.equal(commits(), "3");
+    assert.equal(commits(), "4");
   });
   await worker.terminate();
   rmSync(tmp, { recursive: true, force: true });

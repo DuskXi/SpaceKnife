@@ -2,7 +2,8 @@
 // moment (docs/plugins.md, section 2.1, 9). When the user has plugins, that is done ahead, while they
 // are at nothing: making a web view takes the window's own thread for a little.
 
-import { get } from "@/state/store";
+import { t } from "@/lib/i18n";
+import { get, toast } from "@/state/store";
 
 /** The user did nothing for so long, and no scan runs. */
 const QUIET_MS = 5000;
@@ -17,6 +18,10 @@ let over = false;
 
 export const noteForWarm = (): void => void (acted = Date.now());
 
+/** On Linux with WebKitGTK nothing is tried ahead: where the system's sandbox can't be had, the web view
+ *  ends the whole program (section 2.1, 9). What the user is told when that seems to have been so. */
+const tell = (news: string) => news === "ended" && toast(t("上次打开插件时程序意外停了，可能是系统的沙箱造成的。再打开插件会再试一次；又停的话，以后就不用它，插件照样能用"), 15_000);
+
 /** Some plugin can be opened: the check is wanted, once. */
 export function warmWhenQuiet(): void {
   if (over || timer !== undefined || !window.sk.plugins) return;
@@ -28,7 +33,7 @@ export function warmWhenQuiet(): void {
     const busy = Object.values(s.scans).some((x) => x.state === "scanning" || x.state === "queued");
     if (busy || document.hidden || !s.pluginOffers.length || Date.now() - acted < QUIET_MS) return;
     stop();
-    window.sk.plugins?.warm({ x: window.innerWidth - PLACE.corner, y: window.innerHeight - PLACE.corner, width: PLACE.width, height: PLACE.height });
+    void window.sk.plugins?.warm({ x: window.innerWidth - PLACE.corner, y: window.innerHeight - PLACE.corner, width: PLACE.width, height: PLACE.height }).then(tell, () => undefined);
   }, LOOK_MS);
 }
 

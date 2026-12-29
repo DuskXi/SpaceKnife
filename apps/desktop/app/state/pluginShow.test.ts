@@ -34,6 +34,7 @@ vi.mock("@/state/actions", async () => {
 });
 
 import { dismissMoved, noteUser, putBack, showForPlugin, turnToPlugin } from "./pluginShow";
+import { choosePlugin, onPluginView } from "./plugins";
 import { get, patchView, set, type ViewData } from "./store";
 
 let front = true;
@@ -105,6 +106,54 @@ describe("a plugin changes the picture", () => {
     set((s) => ({ tabs: s.tabs.map((x) => (x.id === "t-s2" ? { ...x, mine: true } : x)) }));
     await putBack();
     expect(get().tabs).toHaveLength(3);
+  });
+
+  it("isn't given the picture by being opened for what the user points to in it", async () => {
+    const known = { id: "a", name: "A", icon: "", source: { kind: "file" }, opens: ["right"], advisories: [] } as never;
+    for (const [pointed, not_now] of [[true, "theirs"], [undefined, ""]] as const) {
+      set({ plugin: null });
+      focus.mockReturnValue(true);
+      act("pointerdown");
+      act("pointerup");
+      const then = vi.fn(async () => undefined);
+      await choosePlugin(known, Object.assign(then, { pointed }), []);
+      expect(get().plugin?.phase).toBe("opening");
+      onPluginView({ view: "p", plugin: "a", news: "ready", detail: "", busy: null, looks: [] });
+      await vi.waitFor(() => expect(then).toHaveBeenCalledWith("p"));
+      vi.advanceTimersByTime(5000);
+      expect((await show({ depth: 3 })).not_now, String(pointed)).toBe(not_now);
+    }
+    set({ plugin: null });
+  });
+
+  it("keeps what the user is typing in a page that is gone from the window", () => {
+    const field = document.querySelector(".toolbar")!.appendChild(document.createElement("input"));
+    const end = () => {
+      set({ plugin: { id: "a", name: "A", view: "p", phase: "ready", opens: ["right"], at: "right", advisories: [] } as never });
+      onPluginView({ view: "p", plugin: "a", news: "ended", detail: "crashed", busy: null, looks: [] });
+    };
+    const key = (at = "body") => act("keydown", at);
+    // the keyboard was in the page, and is in the window by itself now
+    end();
+    focus.mockReturnValue(true);
+    window.dispatchEvent(new Event("focus"));
+    for (let i = 0; i < 8; i++) {
+      expect([key(), key(".plugin-column p")], `${i}`).toEqual([true, true]);
+      vi.advanceTimersByTime(300);
+    }
+    // they stopped
+    vi.advanceTimersByTime(600);
+    expect(key()).toBe(false);
+    // it came here before that was said; to the field it was in last
+    window.dispatchEvent(new Event("focus"));
+    field.focus();
+    end();
+    expect(key(".toolbar input")).toBe(true);
+    vi.advanceTimersByTime(600);
+    // they are typing in the window all along
+    end();
+    expect(key(".toolbar input")).toBe(false);
+    set({ plugin: null });
   });
 
   it("leaves the picture to the user", async () => {

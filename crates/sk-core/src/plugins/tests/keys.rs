@@ -56,7 +56,11 @@ fn holds(dir: &Path, what: &str) -> Vec<PathBuf> {
         match e.path() {
             p if p.is_dir() => out.extend(holds(&p, what)),
             p => {
-                let bytes = std::fs::read(&p).unwrap();
+                // (one that is gone by now holds nothing)
+                let bytes = match std::fs::read(&p) {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                    read => read.unwrap(),
+                };
                 if bytes.windows(what.len()).any(|w| w == what.as_bytes()) {
                     out.push(p);
                 }

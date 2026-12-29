@@ -51,6 +51,8 @@ export function useQuoting(o: { viewId: () => string; host: Ref<HTMLElement | nu
   let last = { x: 0, y: 0 };
   /** the click that comes after the button is up is part of it */
   let took = false;
+  /** and so is a double click: it was two of them */
+  let ours = false;
 
   const sameAs = (f: VisualFrame) => `${f.layout} ${f.info.generation} ${f.info.breadcrumb.map((c) => c.label).join("/")}`;
   const at = (p: Picture, x: number, y: number) => ({ x: ((x - p.rect.left) * p.f.info.width) / p.rect.width, y: ((y - p.rect.top) * p.f.info.height) / p.rect.height });
@@ -93,7 +95,7 @@ export function useQuoting(o: { viewId: () => string; host: Ref<HTMLElement | nu
   }
 
   function onDown(e: PointerEvent): void {
-    took = false;
+    took = ours = false;
     if (e.button !== 0 || !e.isTrusted || !takers(get(), o.viewId()).length) return;
     const p = o.picture();
     if (!p) return;
@@ -106,7 +108,7 @@ export function useQuoting(o: { viewId: () => string; host: Ref<HTMLElement | nu
     if (!drag) e.preventDefault();
     begin(p);
     down = { x: e.clientX, y: e.clientY, id: e.pointerId, key, drag, moved: false };
-    took = !drag;
+    took = ours = !drag;
   }
   const receiver = () => {
     const s = get();
@@ -179,6 +181,8 @@ export function useQuoting(o: { viewId: () => string; host: Ref<HTMLElement | nu
     onDown,
     onMove,
     onUp,
+    /** Whether the button went down for that the last time. */
+    was: (): boolean => ours,
     /** Whether a click is the end of that, and no click on the picture. */
     took: (): boolean => {
       const was = took;

@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest as _, Sha256};
 
-use super::registry::Bound;
+use super::registry::{Bound, patiently};
 use crate::tr;
 pub use sealed::Cost;
 pub(super) use sealed::random;
@@ -500,6 +500,10 @@ impl Vault {
 }
 
 fn gone(file: &Path) -> io::Result<()> {
+    patiently(|| gone_now(file))
+}
+
+fn gone_now(file: &Path) -> io::Result<()> {
     match std::fs::remove_file(file) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
@@ -530,7 +534,6 @@ fn unfinished(file: &Path) -> PathBuf {
 fn write_private(file: &Path, text: &str) -> io::Result<()> {
     use std::io::Write as _;
     let tmp = unfinished(file);
-    let _ = std::fs::remove_file(&tmp);
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]
@@ -538,11 +541,14 @@ fn write_private(file: &Path, text: &str) -> io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt as _;
         opts.mode(0o600);
     }
-    let mut f = opts.open(&tmp)?;
+    let mut f = patiently(|| {
+        gone_now(&tmp)?;
+        opts.open(&tmp)
+    })?;
     f.write_all(text.as_bytes())?;
     f.sync_all()?;
     drop(f);
-    std::fs::rename(&tmp, file)
+    patiently(|| std::fs::rename(&tmp, file))
 }
 
 #[cfg(test)]
