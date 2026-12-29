@@ -6,6 +6,7 @@ import { onScopeDispose, type ShallowRef, shallowRef, watch } from "vue";
 
 import type { TreeLookResult } from "@/protocol/generated";
 import { cancellable } from "@/state/actions";
+import { useApp } from "@/state/store";
 
 const KEPT = 200;
 const known = new Map<string, TreeLookResult>();
@@ -13,6 +14,8 @@ const known = new Map<string, TreeLookResult>();
 /** `at`: the folder and what it holds now (null: none); `wait`: ms before it is asked about. */
 export function useLook(at: () => { scanId: string; node: number; generation: number; bytes: number; files: number } | null, wait = 0): ShallowRef<TreeLookResult | null> {
   const look = shallowRef<TreeLookResult | null>(null);
+  // (the answer says what the parts are in the class tree)
+  const tree = useApp((s) => s.classTree?.version ?? 0);
   let of = "";
   let timer: ReturnType<typeof setTimeout> | undefined;
   let job: { cancel(): void } | null = null;
@@ -20,7 +23,7 @@ export function useLook(at: () => { scanId: string; node: number; generation: nu
   watch(
     () => {
       const a = at();
-      return a ? `${a.scanId} ${a.generation} ${a.node}|${a.bytes} ${a.files}` : "";
+      return a ? `${a.scanId} ${a.generation} ${a.node}|${a.bytes} ${a.files} ${tree.value}` : "";
     },
     (key) => {
       stop();

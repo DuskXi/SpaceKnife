@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "8f71ba38d6f3f9a2";
+export const SCHEMA_HASH = "983fe2ebe5df894c";
 
 export interface AgeCond {
   end: number;
@@ -831,6 +831,8 @@ export interface FolderLook {
   also: string | null;
   /** Allocated bytes */
   bytes: number;
+  /** `ClassTree.version` the parts' `detail`s belong to */
+  class_version: number;
   /** So many of them lie in it side by side; 1: it is one */
   count: number;
   files: number;
@@ -1184,6 +1186,8 @@ export interface LogRecordEvent {
 export interface LookPart {
   /** Allocated bytes */
   bytes: number;
+  /** What most of these files are in the class tree: a place among its `details` (`class_version` says of which tree) */
+  detail: number | null;
   files: number;
   material: string;
   name: string;
@@ -2489,6 +2493,8 @@ export interface ProgressEvent {
 export interface PurposeGroup {
   /** Allocated bytes */
   bytes: number;
+  /** What most of its files are in the class tree: a place among its `details` (`class_version` says of which tree) */
+  detail: number | null;
   files: number;
   /** Places not named, and the allocated bytes in them */
   more: number;
@@ -3001,6 +3007,8 @@ export interface TreePurposesParams {
 export interface TreePurposesResult {
   /** Allocated bytes */
   bytes: number;
+  /** `ClassTree.version` the groups' `detail`s belong to */
+  class_version: number;
   files: number;
   /** The numbering of the node ids in it (FrameInfo.generation) */
   generation: number;

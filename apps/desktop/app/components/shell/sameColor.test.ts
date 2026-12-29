@@ -60,10 +60,10 @@ const sumBy = (key: (f: (typeof FILES)[number]) => string) => {
 };
 const stat = (level: LevelNo) => ([id, bytes]: [string, number]) => ({ index: no(id, level), bytes, files: 1 });
 const levels = { version: 1, tops: sumBy((f) => top(f.kind)).map(stat(1)), mids: sumBy((f) => f.mid).map(stat(2)), details: sumBy((f) => f.kind).map(stat(3)) };
-const part = (material: string, bytes: number) => ({ material, name: material, files: 1, bytes, share: bytes / 2800 });
-const look = { kind: "mixed", name: "Mix", sure: null, also: null, count: 1, line: "", why: [], files: 6, bytes: 2800, parts: [part("virtual_disks", 1000), part("model_weights", 800), part("video", 500), part("source_code", 500)] } as unknown as FolderLook;
+const part = (material: string, bytes: number, kind: string) => ({ material, name: material, files: 1, bytes, share: bytes / 2800, detail: no(kind, 3) });
+const look = { kind: "mixed", name: "Mix", sure: null, also: null, count: 1, line: "", why: [], files: 6, bytes: 2800, class_version: 1, parts: [part("virtual_disks", 1000, "archive/disk"), part("model_weights", 800, "code/data"), part("video", 500, "video/mp4"), part("source_code", 500, "code/rust")] } as unknown as FolderLook;
 const summary = { node: { ...node({ node: 1, name: "D:\\", bytes: 2800 }, "dir") }, path: "D:\\", generation: 1, classes: sumBy((f) => top(f.kind)).map(([class_id, bytes]) => ({ class_id, bytes, files: 1, parts: [] })), levels, place: null, top_files: FILES.map((f) => ({ node: node(f), rel_parent: "", tag: null, class_id: top(f.kind) })) } as unknown as TreeSummaryResult;
-const purposes = { groups: [["virtual_machines", 1000], ["models_and_training", 800], ["video", 500], ["code", 500]].map(([purpose, bytes]) => ({ purpose, name: purpose, files: 1, bytes, share: 0.2, places: [], more: 0, more_bytes: 0 })), files: 6, bytes: 2800, generation: 1 } as unknown as TreePurposesResult;
+const purposes = { class_version: 1, groups: ([["virtual_machines", 1000, "archive/disk"], ["models_and_training", 800, "code/data"], ["video", 500, "video/mp4"], ["code", 500, "code/rust"]] as const).map(([purpose, bytes, kind]) => ({ detail: no(kind, 3), purpose, name: purpose, files: 1, bytes, share: 0.2, places: [], more: 0, more_bytes: 0 })), files: 6, bytes: 2800, generation: 1 } as unknown as TreePurposesResult;
 
 const call = vi.fn(async (method: string, p: { node: number }): Promise<unknown> => {
   if (method !== "tree.node") return { generation: 1, marks: [] };
@@ -73,7 +73,7 @@ const call = vi.fn(async (method: string, p: { node: number }): Promise<unknown>
 vi.mock("@/state/actions", async (orig) => ({
   ...(await orig<typeof import("@/state/actions")>()),
   call: (m: string, p: { node: number }) => call(m, p),
-  cancellable: (m: string) => ({ promise: Promise.resolve(m === "tree.purposes" ? purposes : { look: { ...look, parts: [{ ...part("model_weights", 700), share: 1 }], bytes: 700 }, known: false }), cancel: () => undefined }),
+  cancellable: (m: string) => ({ promise: Promise.resolve(m === "tree.purposes" ? purposes : { look: { ...look, parts: [{ ...part("model_weights", 700, "code/data"), share: 1 }], bytes: 700 }, known: false }), cancel: () => undefined }),
 }));
 const { default: ClassLegend } = await import("@/components/classes/ClassLegend.vue");
 const { default: ClassStats } = await import("./InspectorClassStats.vue");
@@ -153,7 +153,7 @@ describe.each(["dark", "light"] as ThemeName[])("in the %s theme", (theme) => {
       const closed = stats.find('.cstat-turn[aria-expanded="false"]');
       if (closed.exists()) await closed.trigger("click");
     }
-    const contents = show(Contents, { props: { look, known: false, viewId: "v1", levels } });
+    const contents = show(Contents, { props: { look, known: false, viewId: "v1" } });
     const uses = show(Purposes, { props: { s: summary, viewId: "v1", scanId: "s1" } });
     const files = show({
       components: { TopRow },
@@ -214,7 +214,7 @@ describe.each(["dark", "light"] as ThemeName[])("in the %s theme", (theme) => {
 it("looking at one class alone greys the rest beside the picture too", async () => {
   set({ views: { v1: { ...get().views.v1!, onlyClass: "code" } } });
   f.shades = shadesFor("v1", f);
-  const contents = show(Contents, { props: { look, known: false, viewId: "v1", levels } });
+  const contents = show(Contents, { props: { look, known: false, viewId: "v1" } });
   await nextTick();
   expect(swatch(contents, '[data-material="virtual_disks"] .swatch')).toBe(drawn(11));
   expect(swatch(contents, '[data-material="source_code"] .swatch')).toBe(drawn(13));

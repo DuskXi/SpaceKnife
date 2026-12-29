@@ -7,20 +7,19 @@ import { computed, ref } from "vue";
 import Icon from "@/components/ui/Icon.vue";
 import { fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
-import { insideOf, lookColor, lookTitle, partsShown } from "@/lib/look";
+import { lookColor, lookTitle, partsShown } from "@/lib/look";
 import { palette } from "@/lib/theme";
-import type { ClassLevels, FolderLook } from "@/protocol/generated";
+import type { FolderLook } from "@/protocol/generated";
 import { colorsOf } from "@/state/classLevel";
 import { useApp } from "@/state/store";
 
-const props = defineProps<{ look: FolderLook; known: boolean; viewId: string; levels: ClassLevels | null }>();
+const props = defineProps<{ look: FolderLook; known: boolean; viewId: string }>();
 const colors = useApp((s) => (void s.theme, colorsOf(props.viewId, s)));
 const why = ref(false);
 
 const shown = computed(() => {
-  const inside = insideOf(colors.value.tree, props.levels);
   const { parts, rest } = partsShown(props.look, 5);
-  const list = parts.map((p) => ({ key: p.material, name: p.name, bytes: p.bytes, share: p.share, color: lookColor(p.material, p.bytes, colors.value, inside) }));
+  const list = parts.map((p) => ({ key: p.material, name: p.name, bytes: p.bytes, share: p.share, color: lookColor(p.detail, props.look.class_version, colors.value) }));
   if (rest) list.push({ key: "rest", name: t("其余的"), bytes: rest.bytes, share: rest.share, color: palette().treemap.class.other });
   return list;
 });

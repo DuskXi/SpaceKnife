@@ -52,6 +52,9 @@ pub struct LookPart {
     pub bytes: i64,
     /// Of everything in the folder, 0 to 1 (by size where hardly anything of the folder is on this disk)
     pub share: f64,
+    /// What most of these files are in the class tree: a place among its `details` (`class_version` says of which tree)
+    #[serde(default)]
+    pub detail: Option<u32>,
 }
 
 /// What a folder looks like.
@@ -78,6 +81,9 @@ pub struct FolderLook {
     pub files: i64,
     /// Allocated bytes
     pub bytes: i64,
+    /// `ClassTree.version` the parts' `detail`s belong to
+    #[serde(default)]
+    pub class_version: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -158,6 +164,9 @@ pub struct PurposeGroup {
     /// Places not named, and the allocated bytes in them
     pub more: i64,
     pub more_bytes: i64,
+    /// What most of its files are in the class tree: a place among its `details` (`class_version` says of which tree)
+    #[serde(default)]
+    pub detail: Option<u32>,
 }
 
 /// A folder's space by what it is for, the largest group first; everything is in exactly one group.
@@ -170,4 +179,7 @@ pub struct TreePurposesResult {
     /// The numbering of the node ids in it (FrameInfo.generation)
     #[serde(default)]
     pub generation: u64,
+    /// `ClassTree.version` the groups' `detail`s belong to
+    #[serde(default)]
+    pub class_version: u64,
 }

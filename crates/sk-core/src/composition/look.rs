@@ -272,6 +272,8 @@ pub struct Part {
     pub bytes: i64,
     /// 0 to 1
     pub share: f64,
+    /// what most of these files are in the class tree (`Look::tree`), by its third level
+    pub detail: Option<u8>,
 }
 
 /// What a folder looks like.
@@ -292,6 +294,8 @@ pub struct Look {
     pub files: u32,
     /// the extensions most of what isn't told has: names of files, for the interface only
     pub untold: Vec<Box<str>>,
+    /// the version of the class tree the parts' `detail`s are of; 0: they weren't asked for
+    pub tree: u64,
 }
 
 const PARTS: usize = 8;
@@ -414,6 +418,7 @@ impl Tally {
             files: self.files[m as usize],
             bytes: self.bytes[m as usize],
             share: self.share(one(m)),
+            detail: None,
         }
     }
 
@@ -680,6 +685,7 @@ impl Tally {
             bytes: self.all_bytes(),
             files: self.all_files(),
             untold: Vec::new(),
+            tree: 0,
         };
         out.parts.retain(|p| p.share >= 0.01);
         out.parts.truncate(PARTS);

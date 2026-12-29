@@ -10,7 +10,7 @@ import { usePathMarks } from "@/composables/usePathMarks";
 import { fmtInt, fmtShare, fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { placeAtEnd, splitPath } from "@/lib/knownPath";
-import { insideOf, lookColor } from "@/lib/look";
+import { purposeColors } from "@/lib/look";
 import { vPoint } from "@/lib/vPoint";
 import type { PurposePlace, TreePurposesResult, TreeSummaryResult } from "@/protocol/generated";
 import { cancellable } from "@/state/actions";
@@ -29,9 +29,10 @@ const result = shallowRef<TreePurposesResult | null>(null);
 const failed = ref("");
 const all = ref(false);
 const colors = useApp((s) => (void s.theme, colorsOf(props.viewId, s)));
+const classTree = useApp((s) => s.classTree?.version);
 let job: { cancel(): void } | null = null;
 watch(
-  () => [props.scanId, props.s.node.id, props.s.generation, props.s.node.alloc] as const,
+  () => [props.scanId, props.s.node.id, props.s.generation, props.s.node.alloc, classTree.value] as const,
   ([scan_id, node], old) => {
     job?.cancel();
     failed.value = "";
@@ -46,8 +47,9 @@ onScopeDispose(() => job?.cancel());
 
 const opened = reactive(new Map<string, boolean>());
 const groups = computed(() => {
-  const inside = insideOf(colors.value.tree, props.s.levels);
-  return (result.value?.groups ?? []).map((g, i) => ({ ...g, color: lookColor(g.purpose, g.bytes, colors.value, inside), open: g.places.length ? (opened.get(g.purpose) ?? i < OPEN) : null }));
+  const list = result.value?.groups ?? [];
+  const own = purposeColors(list, result.value?.class_version ?? 0, colors.value);
+  return list.map((g, i) => ({ ...g, color: own[i]!, open: g.places.length ? (opened.get(g.purpose) ?? i < OPEN) : null }));
 });
 const listed = computed(() => (all.value || groups.value.length <= MOST + 1 ? groups.value : groups.value.slice(0, MOST)));
 const rest = computed(() => groups.value.slice(listed.value.length));

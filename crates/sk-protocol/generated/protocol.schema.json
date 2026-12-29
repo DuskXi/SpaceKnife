@@ -3062,6 +3062,13 @@
           "format": "int64",
           "type": "integer"
         },
+        "class_version": {
+          "default": 0,
+          "description": "`ClassTree.version` the parts' `detail`s belong to",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "count": {
           "description": "So many of them lie in it side by side; 1: it is one",
           "format": "int64",
@@ -4252,6 +4259,16 @@
           "description": "Allocated bytes",
           "format": "int64",
           "type": "integer"
+        },
+        "detail": {
+          "default": null,
+          "description": "What most of these files are in the class tree: a place among its `details` (`class_version` says of which tree)",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "files": {
           "format": "int64",
@@ -8650,6 +8667,16 @@
           "format": "int64",
           "type": "integer"
         },
+        "detail": {
+          "default": null,
+          "description": "What most of its files are in the class tree: a place among its `details` (`class_version` says of which tree)",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "files": {
           "format": "int64",
           "type": "integer"
@@ -10648,6 +10675,13 @@
         "bytes": {
           "description": "Allocated bytes",
           "format": "int64",
+          "type": "integer"
+        },
+        "class_version": {
+          "default": 0,
+          "description": "`ClassTree.version` the groups' `detail`s belong to",
+          "format": "uint64",
+          "minimum": 0,
           "type": "integer"
         },
         "files": {
