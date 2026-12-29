@@ -1224,6 +1224,41 @@ const CASES = {
     assert.match(`${cutOf(p)}${linesOfPanel(p).map((l) => l.name)}`, /secret/, "secret 有多大不知道，图上一个字没有");
   },
 
+  async "AI-83 100 写在前面，乘 max、avg 出来的，也是估的"() {
+    globalThis.sk = { tools: { call: async (name, a) => disk[name].run(a ?? {}) } };
+    const { calculate } = await core("calc.js");
+    const [env, runs] = ["envs", "runs"].map((x) => `size('${HOME}\\${x}')`);
+    for (const formula of [`100 * ${env}`, `100 * max(${env}, ${env})`, `100 * avg(${env}, ${runs})`, `max(100 * max(${env}), ${env})`, `100 * min(files('${HOME}\\envs'))`]) {
+      const { calc, text } = await calculate({ scan_id: "s1", formulas: [`x = ${formula}`] }, {});
+      assert.ok(calc[0]?.own, `${formula} 没有标明是估的：${text.slice(0, 120)}`);
+    }
+    const { calc } = await calculate({ scan_id: "s1", formulas: [`x = 100 * avg(${env}, ${env})`, `y = ${env}`] }, {});
+    assert.equal(Math.round(calc[0].value / calc[1].value), 100, "乘了 100，写出来的却没有乘");
+  },
+  async "AI-84 正文里「900多GB」「900兆」也要核对"() {
+    const { sourcesOf, doubtful } = await core("numbers.js");
+    const from = sourcesOf([{ role: "tool", ok: true, text: '{"size_on_disk":12}' }]);
+    for (const text of ["能腾出900多GB。", "能腾出 900 多 GB。", "能腾出900兆。", "It frees 900 gigabytes."]) assert.ok(Object.keys(doubtful(text, from)).length, `「${text}」没有记号`);
+  },
+  async "AI-85 火焰图里有读不了的文件夹，也要写明"() {
+    const G = 2 ** 30;
+    const items = { "D:\\ml": [{ path: "D:\\ml\\a", name: "a", kind: "dir", files: 1, size_on_disk: 5 * G }, { path: "D:\\ml\\b", name: "b", kind: "dir", files: 1, size_on_disk: 3 * G }, { path: "D:\\ml\\secret", name: "secret", kind: "dir", files: 0, size_on_disk: 0, flags: ["access_denied"] }] };
+    globalThis.sk = { tools: { list: async () => [], call: async (name, a) => (name === "list_scans" ? { scans: [{ scan_id: "s1", state: "done", roots: ["D:\\ml"], unreadable_folders: 1 }] } : name === "list_children" ? { folder: { path: a.path ?? "D:\\ml", size_on_disk: 8 * G }, total: 3, items: items[a.path ?? "D:\\ml"] ?? [] } : { path: a.path ?? "D:\\ml", kind: "dir", files: 2, size_on_disk: 8 * G, by_class: [] }) } };
+    const { design, cutOf } = await core("design.js");
+    const { panels: [p] } = await design({ scan_id: "s1", title: "看看", panels: [{ mark: "flame", data: [{ from: "children" }], levels: 2 }] }, { missing: [] });
+    assert.match(cutOf(p), /secret/);
+  },
+  async "AI-86 正在核对的时候，程序送来「停下」，不出错"() {
+    const path = "C:\\data\\Cache";
+    const lag = (v) => ({ run: async (a) => (await sleep(500), v(a)) });
+    fake.answer = ({ turn }) => (turn ? { text: `\`${path}\` 可以放心删掉。` } : { calls: [{ name: "list_children", args: { scan_id: "s1", path: "C:\\data" } }] });
+    const p = await open("claude", { tools: { ...tools(), ...listed([path]), cleanup_candidates: lag(() => ({ count: 0, candidates: [] })) } });
+    p.ask("能删什么");
+    await until(() => p.doing?.text === "在核对", "在核对");
+    assert.doesNotThrow(() => p.emit("stop"));
+    await p.settled();
+  },
+
   // ------------------------------------------------------------------ 查过没有问题的
   async "好的：算式只认写死的几个函数，没有 eval，也不顺着原型往上找"() {
     globalThis.sk = { tools: { call: async (name, a) => disk[name].run(a) } };
