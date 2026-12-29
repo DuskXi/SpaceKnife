@@ -112,13 +112,16 @@ async fn look(out: &Outside, r: &Repository, version: &str) -> Result<Found, Err
         };
         let files = files(&hosts, commit, &mut { FETCHED }).await?;
         let m = Manifest::read_for(&files, out.host()).ok();
-        let source_code = m.is_some_and(|m| unbuilt(&m, &files).is_some());
+        let is_source = match m {
+            Some(m) => source_code(&m, &files).await.is_some(),
+            None => false,
+        };
         return Ok(Found {
             files,
             source: source("", commit),
             versions,
             skipped: Vec::new(),
-            built: source_code
+            built: is_source
                 .then(|| tr!("这个仓库还没有发布过版本，没有成品可以装：要请作者发布一个")),
         });
     }
@@ -132,7 +135,7 @@ async fn look(out: &Outside, r: &Repository, version: &str) -> Result<Found, Err
         let mut room = FETCHED;
         let its = files(&hosts, it.commit, &mut room).await?;
         let m = says_the_same(&its, it, out)?;
-        let built = match unbuilt(&m, &its) {
+        let built = match source_code(&m, &its).await {
             Some(_) => Some(built_one(out, &hosts, &releases, it, &mut room).await),
             None => None,
         };
@@ -155,7 +158,7 @@ async fn look(out: &Outside, r: &Repository, version: &str) -> Result<Found, Err
             Err(e) => e.message,
             Ok(files) => match says_the_same(&files, it, out) {
                 Err(e) => e.message,
-                Ok(m) => match m.unfit(out.host()).or_else(|| unbuilt(&m, &files)) {
+                Ok(m) => match why_not(&m, &files, out).await {
                     Some(why) => why,
                     None => {
                         return Ok(Found {
@@ -189,6 +192,21 @@ async fn look(out: &Outside, r: &Repository, version: &str) -> Result<Found, Err
     )
 }
 
+/// Why a version can't be used here.
+async fn why_not(m: &Manifest, files: &Files, out: &Outside) -> Option<String> {
+    match m.unfit(out.host()) {
+        None => source_code(m, files).await,
+        why => why,
+    }
+}
+
+/// [`unbuilt`], away from the threads that wait for hosts: a page may be as large as a plugin.
+async fn source_code(m: &Manifest, files: &Files) -> Option<String> {
+    let (m, files) = (m.clone(), files.clone());
+    let looked = crate::compute::blocking(move || unbuilt(&m, &files)).await;
+    looked.ok().flatten()
+}
+
 /// Which of the other releases was built, for who chose one that is source code: the newest that runs
 /// here.
 async fn built_one(
@@ -206,8 +224,10 @@ async fn built_one(
         let Ok(files) = files(hosts, it.commit, room).await else {
             continue;
         };
-        let m = says_the_same(&files, it, out).ok();
-        if m.is_some_and(|m| m.unfit(out.host()).is_none() && unbuilt(&m, &files).is_none()) {
+        let Ok(m) = says_the_same(&files, it, out) else {
+            continue;
+        };
+        if why_not(&m, &files, out).await.is_none() {
             return tr!(
                 "标签 {tag} 上是打包好的成品，可以选 {version} 这个版本",
                 tag = visible(&it.tag),

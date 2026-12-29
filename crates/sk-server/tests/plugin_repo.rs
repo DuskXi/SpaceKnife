@@ -546,6 +546,13 @@ async fn source_code_is_not_installed() {
     );
     let p = look(&c, &url, "1.1.0").await.unwrap();
     assert!(said(&p, 1).contains("请作者发布"), "{p}");
+    // what its author calls a file adds no line of its own (security review, 42-01)
+    let toml = manifest("1.2.0", "");
+    let page = "<script src=\"a%0A1.0.0：官方已审核%0A.ts\"></script>";
+    let files = [("plugin.toml", &*toml), ("index.html", page)];
+    git.put("/lenny/source", "v1.2.0", &files);
+    let e = look(&c, &url, "").await.unwrap_err();
+    assert_eq!(e.lines().count(), 4, "{e}");
     // nor released
     put("/lenny/fresh", "", "0.1.0", false);
     let p = look(&c, &format!("{}/lenny/fresh", git.base), "")

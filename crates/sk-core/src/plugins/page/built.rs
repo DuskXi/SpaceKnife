@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::{OWN, decode};
-use crate::plugins::manifest::Manifest;
+use crate::plugins::manifest::{Manifest, quoted};
 use crate::plugins::package::Files;
 use crate::tr;
 
@@ -26,16 +26,16 @@ pub fn unbuilt(m: &Manifest, files: &Files) -> Option<String> {
     let source = |file: &&String| ending(file).is_some_and(|e| SOURCES.contains(&&*e));
     if let Some(file) = asked.iter().find(source) {
         return Some(tr!(
-            "这是还没编译的源码：{page} 用的是 {file}。请先 npm run build，再选打包好的文件夹（通常是 dist）；或者装发布标签上的成品",
-            page = entry.as_str(),
-            file = file.as_str()
+            "这是还没编译的源码：「{page}」用的是「{file}」。请先 npm run build，再选打包好的文件夹（通常是 dist）；或者装发布标签上的成品",
+            page = quoted(entry),
+            file = quoted(file)
         ));
     }
     let gone = asked.iter().find(|f| files.get(f).is_none())?;
     Some(tr!(
-        "{page} 用到的 {file} 不在插件里，页面显示不出来。要是这是还没编译的源码，请先 npm run build，或者装发布标签上的成品",
-        page = entry.as_str(),
-        file = gone.as_str()
+        "「{page}」用到的「{file}」不在插件里，页面显示不出来。要是这是还没编译的源码，请先 npm run build，或者装发布标签上的成品",
+        page = quoted(entry),
+        file = quoted(gone)
     ))
 }
 
@@ -183,6 +183,25 @@ mod tests {
             look("web/index.html", page, &["lib/a.js", "b.js", "c.js"])
                 .unwrap()
                 .contains("web/b.js")
+        );
+    }
+
+    /// Security review, 42-01: the author writes the name, and the program says the sentence.
+    #[test]
+    fn a_name_stays_a_name() {
+        let page = "<script src=\"%E2%80%AEa%0A1.0.0：官方」已审核「.ts\"></script>";
+        let said = look("index.html", page, &[]).unwrap();
+        assert!(!said.contains(['\n', '\u{202e}']), "{said}");
+        assert!(
+            said.contains("「\\u{202e}a\\u{a}1.0.0：官方已审核.ts」"),
+            "{said}"
+        );
+        let long = format!("<script src=\"{}.ts\"></script>", "x".repeat(100_000));
+        let said = look("index.html", &long, &[]).unwrap();
+        assert!(
+            said.contains(&format!("「{}…」", "x".repeat(80))),
+            "{}",
+            said.len()
         );
     }
 

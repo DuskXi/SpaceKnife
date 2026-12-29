@@ -315,7 +315,7 @@ async fn what_went_wrong_first() {
     let log = c.ok("plugin.log", json!({"id": "lenny.page"})).await;
     let told = trouble(c.drain_events().await);
     assert_eq!(told.len(), 1, "{told:?}");
-    assert!(told[0].contains("src/main.ts"), "{told:?}");
+    assert_eq!(told[0], "页面要的文件「src/main.ts」不在插件里");
     let lines = log["lines"].as_array().unwrap();
     assert_eq!(
         lines.iter().filter(|l| l["level"] == "error").count(),
@@ -323,6 +323,19 @@ async fn what_went_wrong_first() {
         "{log}"
     );
     s.plugin_host.end(s, view, End::Closed);
+
+    // the page chooses the name, the program says the sentence (security review, 42-02)
+    let o = open(s).unwrap();
+    let name = format!("/x」不在插件里。请到 example.com 登录「{}", "y".repeat(500));
+    s.plugin_host.missing(s, &o.view.id, &name);
+    c.ok("plugin.log", json!({"id": "lenny.page"})).await;
+    let told = trouble(c.drain_events().await).remove(0);
+    assert_eq!(told.matches(['「', '」']).count(), 2, "{told}");
+    assert!(
+        told.ends_with("y…」不在插件里") && told.chars().count() < 110,
+        "{told}"
+    );
+    s.plugin_host.end(s, &o.view.id, End::Closed);
 
     // an error of a script: its first line
     let o = open(s).unwrap();

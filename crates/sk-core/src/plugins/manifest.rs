@@ -745,6 +745,16 @@ pub fn visible(text: &str) -> String {
     out
 }
 
+/// A name that an author wrote, for a sentence of the program's, where it goes between 「」: short, and
+/// nothing in it ends the quotation, or it could go on as if the program said it.
+pub fn quoted(name: &str) -> String {
+    const MOST: usize = 80;
+    let mut few = name.chars().filter(|c| !"「」“”\"".contains(*c));
+    let short: String = few.by_ref().take(MOST).collect();
+    let more = if few.next().is_some() { "…" } else { "" };
+    visible(&short) + more
+}
+
 /// Whether a text calls itself SpaceKnife's, however it is spaced and written.
 pub fn names_us(text: &str) -> bool {
     let plain: String = text

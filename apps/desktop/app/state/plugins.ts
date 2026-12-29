@@ -264,7 +264,7 @@ export function closePlugin(hung = false): void {
   dropPluginTab();
 }
 
-export const reopenPlugin = (): void => patch({ view: "", phase: "opening", message: "", save: null, question: null, declined: false, loading: true, busy: null });
+export const reopenPlugin = (): void => patch({ view: "", phase: "opening", message: "", save: null, question: null, declined: false, loading: true, busy: null, trouble: undefined });
 
 /** A place below the page for what it says it is at; or no more. */
 export function keepFoot(foot = true): void {

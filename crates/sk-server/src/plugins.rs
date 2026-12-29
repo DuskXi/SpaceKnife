@@ -1110,9 +1110,8 @@ impl PluginHost {
         if path.ends_with("favicon.ico") {
             return;
         }
-        let path: String = sk_core::plugins::manifest::visible(path.trim_start_matches('/'));
-        let path: String = path.chars().take(200).collect();
-        let what = tr!("页面要的文件 {path} 不在插件里", path = path);
+        let path = sk_core::plugins::manifest::quoted(path.trim_start_matches('/'));
+        let what = tr!("页面要的文件「{path}」不在插件里", path = path);
         self.note(&v.plugin, "error", what.clone());
         self.trouble(server, &v, &what);
     }

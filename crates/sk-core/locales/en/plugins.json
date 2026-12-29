@@ -69,7 +69,6 @@
  "{note}（扩展包「{pack}」）": "{note} (extension pack “{pack}”)",
  "{n} 个导出模板": "{n|# export template|# export templates}",
  "{n} 条清理规则": "{n|# cleanup rule|# cleanup rules}",
- "{page} 用到的 {file} 不在插件里，页面显示不出来。要是这是还没编译的源码，请先 npm run build，或者装发布标签上的成品": "{page} uses {file}, which is not in the plugin, so the page can't be shown. If this is source code that has not been built, run npm run build first, or install the built version from a release tag",
  "{path} 不是 UTF-8 编码的文本": "{path} isn't UTF-8 text",
  "{path} 不是原来那个文件夹了": "{path} is not the same folder any more",
  "{path} 不是普通的文件夹": "{path} is not an ordinary folder",
@@ -94,6 +93,7 @@
  "{what} 太多：最多 {max} 个": "Too many {what}: at most {max}",
  "{what} 要在 {least} 到 {most} 之间": "{what} has to be between {least} and {most}",
  "{why}。要用新的，请重新安装一次": "{why}. To use the new one, install it again",
+ "「{page}」用到的「{file}」不在插件里，页面显示不出来。要是这是还没编译的源码，请先 npm run build，或者装发布标签上的成品": "“{page}” uses “{file}”, which is not in the plugin, so the page can't be shown. If this is source code that has not been built, run npm run build first, or install the built version from a release tag",
  "一个插件最多往删除篮里放 {n} 项": "A plugin can put at most {n} items into the Delete basket",
  "一处都没有取到": "None of the places gave it",
  "上面这些都可能被发过去。": " All of the above may be sent there.",
@@ -346,7 +346,7 @@
  "这个版本还不支持 WASM 插件": "This version doesn't support WASM plugins yet",
  "这台电脑有哪些盘、扫描的是哪些文件夹": "which drives this computer has and which folders are scanned",
  "这是 SpaceKnife 自己的端口": "This is SpaceKnife's own port",
- "这是还没编译的源码：{page} 用的是 {file}。请先 npm run build，再选打包好的文件夹（通常是 dist）；或者装发布标签上的成品": "This is source code that has not been built: {page} uses {file}. Run npm run build first and choose the folder it writes (usually dist), or install the built version from a release tag",
+ "这是还没编译的源码：「{page}」用的是「{file}」。请先 npm run build，再选打包好的文件夹（通常是 dist）；或者装发布标签上的成品": "This is source code that has not been built: “{page}” uses “{file}”. Run npm run build first and choose the folder it writes (usually dist), or install the built version from a release tag",
  "这次启动用了 --no-plugins，插件都不起作用；下次照常": "Started with --no-plugins: no plugin works this time; the next start is as usual",
  "这次查看已经过期：重新选一次插件": "This is too long ago: choose the plugin again",
  "这次运行": "this run",
@@ -358,5 +358,5 @@
  "里面什么都没有：要么写 [page]，要么写 [contents]": "There is nothing in it: it needs a [page] or [contents]",
  "里面的 {path} 已经在删除篮里，不是这个插件放的：要放整个文件夹，由你自己来": "{path} in it is already in the Delete basket and wasn't put there by this plugin: only you can add the whole folder",
  "里面的东西太多，最多 {n} 个": "too many objects, at most {n}",
- "页面要的文件 {path} 不在插件里": "The page asks for the file {path}, which is not in the plugin"
+ "页面要的文件「{path}」不在插件里": "The page asks for the file “{path}”, which is not in the plugin"
 }
