@@ -1,5 +1,5 @@
-// What the plugin is doing, for the program to show: a loading picture while there is nothing to see, a thin
-// bar after that, a small ring at the icon while the panel is closed (docs/plugins.md, section 5.7). The
+// What the plugin is doing, for the program to show: a loading picture while there is nothing to see, a
+// line with a thin bar at the foot of the panel after that, a small dot at the icon (docs/plugins.md, section 5.7). The
 // program draws it; a program that can't yet is asked first and left alone.
 
 import { count, t } from "./i18n.js";
@@ -30,15 +30,15 @@ export function ready() {
 /** What to say while a conversation is answered; `g`: `{ chat, shortens?, checks? }`, or nothing. */
 export function doing(g) {
   if (!g) return null;
-  if (g.checks) return { text: t("在核对"), show: "icon" };
+  if (g.checks) return { text: t("在核对") };
   const { live, messages } = g.chat;
   const m = messages.findLast((x) => x.role === "assistant");
   const more = { ...(m?.by?.model && { detail: m.by.model }), stop: true };
   if (g.shortens) return { text: t("在压缩前面的内容…"), ...more };
-  if (!live) return { text: t("在连模型服务"), stop: true, show: "icon" };
+  if (!live) return { text: t("在连模型服务"), stop: true };
   if (m?.loading) return { text: t("Ollama 在把模型载入显存"), ...more };
-  // (only the icon says so: a bar pushes the page down, and with each thing it looks up it reads again. The page
-  // has a line of its own for it, usage.js)
-  if (live.phase === "reading" && live.reads > 0) return { text: t("在读 {n} token", { n: `${live.exact ? "" : "≈"}${count(Math.round(live.reads))}` }), ...more, show: "icon" };
-  return { text: t("在回答"), ...more, show: "icon" };
+  // (the program has a line for it at the foot of the panel, which stays: the page never moves for it, and it says that
+  // the plugin is at nothing when it isn't told)
+  if (live.phase === "reading" && live.reads > 0) return { text: t("在读 {n} token", { n: `${live.exact ? "" : "≈"}${count(Math.round(live.reads))}` }), ...more };
+  return { text: t("在回答"), ...more };
 }

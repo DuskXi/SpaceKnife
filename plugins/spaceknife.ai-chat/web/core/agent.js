@@ -172,12 +172,14 @@ async function answering(chat, { signal, changed, mayGo = () => true }) {
           await leave(); // each time: it may have waited for a busy service
           gone = true;
           if (service.cold && !facts.remote) {
-            // (only to say so: loading a large model takes minutes, and nothing comes meanwhile)
-            void service.cold(by.model, ask, { signal }).then((yes) => {
+            // (only to say so: loading a large model takes minutes, and nothing comes meanwhile. Asked before the question
+            // goes out: once that is there, the model counts as loaded)
+            const told = service.cold(by.model, ask, { signal }).then((yes) => {
               if (!yes || answer.stop || answer.parts.length) return;
               answer.loading = true;
               changed(answer);
             }, () => undefined);
+            await Promise.race([told, new Promise((r) => setTimeout(r, 300))]);
           }
           await service.chat({ endpoint: service.endpoint, model: by.model, system, messages, tools, options, facts, context: ask, answer, quirks: learned.quirks, signal, changed: () => ((came ||= performance.now()), live.piece(answer), changed(answer)) });
         });

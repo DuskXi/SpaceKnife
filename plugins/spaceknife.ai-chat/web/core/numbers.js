@@ -7,7 +7,7 @@ import { blocks, inlines } from "./markdown.js";
 
 export const UNITS = { B: 1, KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 };
 /** (`exp12` has no number in it; `能腾出900GB` does: Chinese and Japanese are written without spaces) */
-const NUMBER = /(?<![\p{Script=Latin}\p{N}_.])(\d[\d,]*(?:\.\d+)?)(?:\s*(多|来|余)(?=\s*(?:[TGMK]i?B?(?![a-z])|[兆吉]|[太千]字节)))?\s*([TGMK]i?B(?![a-z])|[TGMK](?![a-z])|[兆吉](?:字节)?|[太千]字节|(?:tera|giga|mega|kilo)bytes?\b|gigs?\b|megs?\b|%|倍|成|折|[x×](?![a-z0-9]))?/giu;
+const NUMBER = /(?<![\p{Script=Latin}\p{N}_.])(\d[\d,]*(?:\.\d+)?)(?:\s*(多|来|來|余|餘)(?:\s*个(?=\s*[TGMK]))?(?=\s*(?:[TGMK](?:i?B(?:s|ytes?)?)?(?![a-z])|[兆吉]|[太千]字节|个|项|张|份)))?(?:(?:\s*|-)([TGMK]i?B(?:s|ytes?)?(?![a-z])|[TGMK](?![a-z])|[兆吉](?:字节)?|[太千]字节|(?:tera|giga|mega|kilo)bytes?\b|gigs?\b|megs?\b|%|倍|成|折|[x×](?![a-z0-9])))?/giu;
 /** Units that are written out. */
 const OUT = [/^[千k]/i, /^[兆m]/i, /^[吉g]/i, /^[太t]/i];
 /** What a number without a unit counts, where a word after it says so. */
@@ -23,7 +23,7 @@ export function numbersOf(text) {
     const written = m[3];
     if (!written && /第\s*$/.test(all.slice(0, m.index))) continue;
     const digits = m[1].replace(/,+$/, "").replaceAll(",", "");
-    const unit = /^(?:[兆吉太千]|[tgmk]$|[tgmk]i?b$|tera|giga|mega|kilo|gigs?$|megs?$)/i.test(written ?? "") ? ["KB", "MB", "GB", "TB"][OUT.findIndex((re) => re.test(written))] : written?.toUpperCase();
+    const unit = /^(?:[兆吉太千]|[tgmk]$|[tgmk]i?b(?:s|ytes?)?$|tera|giga|mega|kilo|gigs?$|megs?$)/i.test(written ?? "") ? ["KB", "MB", "GB", "TB"][OUT.findIndex((re) => re.test(written))] : written?.toUpperCase();
     const one = UNITS[unit] ?? 1;
     const kind = UNITS[unit] ? "size" : unit === "%" ? "share" : unit ? "other" : "plain";
     out.push({ said: m[0].trim(), at: m.index, ...sized(digits, one, !!m[2]), kind, digits, counts: kind === "plain" && COUNTED.test(all.slice(m.index + m[0].length)), ...(kind === "plain" && isDate(digits, all.slice(m.index + m[0].length)) && { date: true }) });

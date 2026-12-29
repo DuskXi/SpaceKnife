@@ -625,10 +625,11 @@ const CASES = {
     fake.answer = async () => (await sleep(700), { pause: 60, text: "慢慢说。".repeat(12) });
     p.ask("说点什么");
     await p.idle();
-    const texts = said.map((x) => x && `${x.text}${x.show === "icon" ? "（图标）" : ""}`);
+    const texts = said.map((x) => x && `${x.text}${x.show ? "（只在图标上）" : ""}`);
     assert.deepEqual(texts.filter((x) => /压缩/.test(x)), []);
-    assert.ok(texts.some((x) => /^在读 ≈[\d,]+ token（图标）$/.test(x)), texts.join("、"));
-    assert.deepEqual(texts.slice(-2), ["在回答（图标）", null]);
+    assert.ok(texts.some((x) => /^在读 ≈[\d,]+ token$/.test(x)), texts.join("、"));
+    assert.deepEqual(texts.slice(-2), ["在回答", null]);
+    assert.ok(!texts.some((x) => /只在图标上/.test(x ?? "")), "只在图标上说的，程序那一行会写「它现在没有在忙」");
     assert.ok(said.filter(Boolean).every((x) => x.stop && (x.detail === "claude-test-5" || x.text === "在连模型服务") && x.text.length <= 80), JSON.stringify(said));
     assert.ok(texts.every((x, i) => !i || x !== texts[i - 1]), texts.join("、")); // 没变的不重复说
     // 按程序那条上的「停下」
