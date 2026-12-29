@@ -1037,12 +1037,15 @@ fn the_dialog_speaks_for_itself() {
             .join("\n")
     };
     for (permissions, part) in [
-        (["basket.stage", "net"], "删除篮里有哪些文件"),
-        (["scan.start", "net"], "扫描的是哪些文件夹"),
-        (["snapshots.read", "net"], "以前保存的扫描"),
-        (["scan.read", "net"], "你扫描过的文件名"),
+        (
+            &["basket.stage", "scan.read", "net"][..],
+            "删除篮里有哪些文件",
+        ),
+        (&["scan.start", "net"], "扫描的是哪些文件夹"),
+        (&["snapshots.read", "net"], "以前保存的扫描"),
+        (&["scan.read", "net"], "你扫描过的文件名"),
     ] {
-        let all = says(&permissions);
+        let all = says(permissions);
         assert!(
             all.contains(part) && all.contains("上面这些都可能被发过去"),
             "{all}"
