@@ -49,25 +49,66 @@ fn install(b: &Bench, p: &Plugins) {
     p.set_secret(ID, "b", Some("sk-b")).unwrap();
 }
 
-/// Everything in a folder that has this in it.
+/// Every file in a folder that has this in it. A move is over when the call returns, no thread goes on
+/// with it, so what is there now counts, also when it is gone a moment later. That a file is listed and
+/// can't be read is no trace of ours: on Windows a virus scanner's driver makes an empty one for less
+/// than a millisecond where one was just written (seen as `PLUGIN-SECRETS.JSON.tmp`, always of 0 bytes,
+/// where the program writes the name in small letters). So the folder is looked at until the names are
+/// the same before and after all of them were read.
 fn holds(dir: &Path, what: &str) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        match e.path() {
-            p if p.is_dir() => out.extend(holds(&p, what)),
-            p => {
-                // (one that is gone by now holds nothing)
-                let bytes = match std::fs::read(&p) {
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-                    read => read.unwrap(),
-                };
-                if bytes.windows(what.len()).any(|w| w == what.as_bytes()) {
-                    out.push(p);
-                }
+    fn names(dir: &Path, out: &mut BTreeSet<PathBuf>) {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            match e.file_type() {
+                Ok(t) if t.is_dir() => names(&e.path(), out),
+                _ => drop(out.insert(e.path())),
             }
         }
     }
-    out
+    let list = || {
+        let mut out = BTreeSet::new();
+        names(dir, &mut out);
+        out
+    };
+    let mut found = BTreeSet::new();
+    let mut last = String::new();
+    for _ in 0..100 {
+        let all = list();
+        let mut whole = true;
+        for p in &all {
+            match std::fs::read(p) {
+                Ok(bytes) if bytes.windows(what.len()).any(|w| w == what.as_bytes()) => {
+                    found.insert(p.clone());
+                }
+                Ok(_) => {}
+                Err(e) => (whole, last) = (false, format!("{}: {e}", p.display())),
+            }
+        }
+        if whole && list() == all {
+            let left = all
+                .iter()
+                .find(|p| p.extension().is_some_and(|e| e == "tmp"));
+            assert_eq!(left, None, "a file that wasn't finished is left");
+            return found.into_iter().collect();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("the files keep coming and going, the last one: {last}");
+}
+
+/// What would be taken away only after the call returned is seen all the same.
+#[test]
+fn a_trace_that_goes_a_moment_later_is_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let late = dir.path().join("late.json");
+    std::fs::write(&late, "sk-a").unwrap();
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            std::fs::remove_file(&late).unwrap();
+        });
+        assert_eq!(holds(dir.path(), "sk-a"), std::slice::from_ref(&late));
+    });
+    assert!(holds(dir.path(), "sk-a").is_empty());
 }
 
 /// From every place to every other: moved, and in that one only.
