@@ -3,7 +3,8 @@
 //! kind each belongs to; and how much is in each, leaving out what is of a third kind. What a page
 //! would ask thousands of times, one folder after the other, takes three passes over the columns:
 //!
-//! 1. over all names, in parallel: which name conditions each meets, all of them at once ([`Hits`]);
+//! 1. over all names, in parallel: which name conditions each meets, all of them at once ([`Hits`]).
+//!    Below one folder only what can matter to it is looked at ([`around`]);
 //! 2. down the tree: of which sets each folder is, and what it lies in. A folder in the same things
 //!    as its parent shares its place ([`Place`]), so there are few, whatever the size of the scan;
 //! 3. over all files, in parallel: each counts for the place its folder has. What a set's member has
@@ -31,10 +32,10 @@ use crate::layout::basis::Classes;
 
 pub const MAX_SETS: usize = 32;
 pub const MAX_LISTS: usize = 256;
-/// Members of all sets together.
-pub const MAX_MEMBERS: usize = 1_000_000;
-/// Names that meet a condition.
-const MAX_HITS: usize = 2_000_000;
+/// Members of all sets together, in the scope: what `within`, `not_in` and `directly_in` leave.
+pub const MAX_MEMBERS: usize = if cfg!(test) { 20_000 } else { 1_000_000 };
+/// So many of them are paid for at a time.
+const GROW: usize = 10_000;
 /// Groups of a table.
 const MAX_GROUPS: usize = 250_000;
 /// Bytes that a question may take in all for what it finds and adds up, taken from one purse as it
@@ -338,8 +339,12 @@ pub struct Table {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Refused {
-    /// too many members, groups or names that meet a condition
-    TooMany,
+    /// more than [`MAX_MEMBERS`]: the set that has the most of them
+    Members(usize),
+    /// more than [`MAX_GROUPS`] of a table
+    Groups,
+    /// more than [`MAX_BYTES`]
+    Room,
 }
 
 /// What is left of the bytes a question may take.
@@ -349,7 +354,7 @@ impl Room {
     fn take(&self, bytes: usize) -> Result<(), Refused> {
         let less = |left: usize| left.checked_sub(bytes);
         let taken = self.0.try_update(Relaxed, Relaxed, less);
-        taken.map(drop).map_err(|_| Refused::TooMany)
+        taken.map(drop).map_err(|_| Refused::Room)
     }
 
     fn give(&self, bytes: usize) {
@@ -406,10 +411,106 @@ impl Bits {
     }
 }
 
+/// What is known of some of the items: a bit for each item of the scan, and what is known one after
+/// the other, in their order. Less than half of what a map takes.
+struct Few<T> {
+    there: Vec<u64>,
+    /// values before each word of `there`
+    before: Vec<u32>,
+    values: Vec<T>,
+}
+
+impl<T: Copy + Default> Few<T> {
+    /// Of `n` items; what is said of one several times is put together with `add`.
+    fn new(
+        n: usize,
+        all: impl Iterator<Item = (NodeId, T)> + Clone,
+        add: impl Fn(&mut T, T),
+        room: &Room,
+    ) -> Result<Few<T>, Refused> {
+        let mut there = vec![0u64; n.div_ceil(64)];
+        for (i, _) in all.clone() {
+            there[i as usize / 64] |= 1 << (i % 64);
+        }
+        let mut count = 0;
+        let before = there.iter().map(|w| {
+            let had = count;
+            count += w.count_ones();
+            had
+        });
+        let before = before.collect();
+        room.take(count as usize * size_of::<T>())?;
+        let mut out = Few {
+            there,
+            before,
+            values: vec![T::default(); count as usize],
+        };
+        for (i, v) in all {
+            let at = out.at(i).expect("its bit was set just now");
+            add(&mut out.values[at], v);
+        }
+        Ok(out)
+    }
+
+    fn at(&self, i: NodeId) -> Option<usize> {
+        let (w, bit) = (i as usize / 64, 1u64 << (i % 64));
+        let word = self.there[w];
+        let before = (word & (bit - 1)).count_ones();
+        (word & bit != 0).then(|| (self.before[w] + before) as usize)
+    }
+
+    fn get(&self, i: NodeId) -> Option<T> {
+        self.at(i).map(|at| self.values[at])
+    }
+}
+
 /// Which lists have the name of an item, and the name of something directly in it.
 struct Hits {
-    own: ById<Bits>,
-    inside: ById<Bits>,
+    own: Few<Bits>,
+    inside: Few<Bits>,
+}
+
+/// What matters to a question about one folder, a bit for each item: all that is in it, what it lies
+/// in, and next to those as many levels down as the sets can ask (each that asks for another in it or
+/// beside it, one more). None: everything.
+fn around(nodes: &Nodes, scope: usize, levels: usize, stop: &Stop) -> Option<Vec<u64>> {
+    const IN: u8 = 0;
+    const ABOVE: u8 = 1; // and what is in those: one more each level
+    const OUT: u8 = u8::MAX;
+    let (n, parents) = (nodes.len(), nodes.parents());
+    if scope == 0 || scope >= n {
+        return None;
+    }
+    let mut far = vec![OUT; n];
+    let mut up = parents[scope];
+    while up > 0 {
+        far[up as usize] = ABOVE;
+        up = parents[up as usize];
+    }
+    far[scope] = IN;
+    let mut round = 0usize;
+    Order::of(nodes, n).down(n, |i| {
+        stop.check_at(round);
+        round += 1;
+        if far[i] == OUT && parents[i] > 0 {
+            far[i] = match far[parents[i] as usize] {
+                IN => IN,
+                p if usize::from(p) <= levels => p + 1,
+                _ => OUT,
+            };
+        }
+    });
+    let mut out = vec![0u64; n.div_ceil(64)];
+    for (word, far) in out.iter_mut().zip(far.chunks(64)) {
+        for (k, _) in far.iter().enumerate().filter(|x| *x.1 != OUT) {
+            *word |= 1 << k;
+        }
+    }
+    Some(out)
+}
+
+fn has_bit(bits: Option<&[u64]>, i: usize) -> bool {
+    bits.is_none_or(|b| b[i / 64] & (1 << (i % 64)) != 0)
 }
 
 fn is_gone(nodes: &Nodes, i: usize) -> bool {
@@ -489,7 +590,13 @@ impl<'a> Lookup<'a> {
     }
 }
 
-fn hits(nodes: &Nodes, lists: &[Names], room: &Room, stop: &Stop) -> Result<Hits, Refused> {
+fn hits(
+    nodes: &Nodes,
+    lists: &[Names],
+    only: Option<&[u64]>,
+    room: &Room,
+    stop: &Stop,
+) -> Result<Hits, Refused> {
     let mut names = Lookup::default();
     let mut exts = Lookup::default();
     let mut globs: Vec<(&Glob, bool, usize)> = Vec::new();
@@ -503,19 +610,18 @@ fn hits(nodes: &Nodes, lists: &[Names], room: &Room, stop: &Stop) -> Result<Hits
     let every = (LOOK / (1 + globs.len())).max(1);
     let exact = lists.first().is_some_and(|l| l.exact);
     let n = nodes.len();
-    let count = AtomicUsize::new(0);
-    let found: Vec<Vec<(NodeId, Bits)>> = (0..n.div_ceil(CHUNK))
+    let found: Result<Vec<Vec<(NodeId, Bits)>>, Refused> = (0..n.div_ceil(CHUNK))
         .into_par_iter()
         .map(|c| {
             stop.check();
             let mut out = Vec::new();
-            if count.load(Relaxed) > MAX_HITS {
-                return out;
-            }
             let mut low = Vec::with_capacity(64);
             for i in (c * CHUNK).max(1)..((c + 1) * CHUNK).min(n) {
                 if i % every == 0 {
                     stop.check();
+                }
+                if !has_bit(only, i) {
+                    continue;
                 }
                 let mut name = nodes.name_bytes(i as NodeId);
                 if nodes.parent(i as NodeId) == 0 {
@@ -536,29 +642,26 @@ fn hits(nodes: &Nodes, lists: &[Names], room: &Room, stop: &Stop) -> Result<Hits
                     out.push((i as NodeId, bits));
                 }
             }
-            count.fetch_add(out.len(), Relaxed);
-            out
+            out.shrink_to_fit();
+            room.take(bytes_in(&out))?;
+            Ok(out)
         })
         .collect();
-    let count = count.into_inner();
-    if count > MAX_HITS {
-        return Err(Refused::TooMany);
-    }
-    let entry = size_of::<(NodeId, Bits)>();
-    room.take(count * entry + 2 * map_bytes(count, entry))?;
-    let mut out = Hits {
-        own: ById::with_capacity_and_hasher(count, Default::default()),
-        inside: ById::default(),
-    };
-    for (i, bits) in found.into_iter().flatten() {
-        out.own.insert(i, bits);
+    let found = found?;
+    let all = found.iter().flatten().copied();
+    let own = Few::new(n, all.clone(), Bits::add, room)?;
+    stop.check();
+    let up = |(i, bits): (NodeId, Bits)| {
         let p = nodes.parent(i);
-        if p > 0 {
-            out.inside.entry(p as NodeId).or_default().add(bits);
-        }
-    }
-    room.give(count * entry); // (the list they came in)
-    Ok(out)
+        (p > 0).then_some((p as NodeId, bits))
+    };
+    let inside = Few::new(n, all.filter_map(up), Bits::add, room)?;
+    room.give(found.iter().map(bytes_in).sum());
+    Ok(Hits { own, inside })
+}
+
+fn bytes_in<T>(v: &Vec<T>) -> usize {
+    v.capacity() * size_of::<T>()
 }
 
 // ------------------------------------------------------------------ what each is
@@ -587,7 +690,7 @@ struct Seen {
 impl Facts<'_> {
     fn see(&self, i: NodeId) -> Seen {
         let up = self.nodes.parent(i).max(0) as NodeId;
-        let of = |map: &ById<Bits>, id| map.get(&id).copied().unwrap_or_default();
+        let of = |few: &Few<Bits>, id| few.get(id).unwrap_or_default();
         Seen {
             own: of(&self.hits.own, i),
             inside: of(&self.hits.inside, i),
@@ -663,14 +766,17 @@ impl Facts<'_> {
         s.any.iter().position(|a| self.holds(a, i, &seen))
     }
 
-    /// Bits of the sets that an item may be of, for all that may be of any.
+    /// Bits of the sets that an item may be of, for all that may be of any: by what they are
+    /// themselves. How many there are doesn't matter yet, only their bytes: most may lie where they
+    /// don't count.
     fn candidates(
         &mut self,
         sets: &[Set],
         rounds: &[u32],
+        only: Option<&[u64]>,
         room: &Room,
         stop: &Stop,
-    ) -> Result<ById<u32>, Refused> {
+    ) -> Result<Few<u32>, Refused> {
         // (an item is held against each way to be of a set, and those with paths take longer)
         let cost = |is: &Is| 1 + 8 * (is.path.len() + is.path_none.len()) + is.has_all.len();
         let costs = sets.iter().flat_map(|s| s.any.iter().chain([&s.all]));
@@ -681,7 +787,8 @@ impl Facts<'_> {
         };
         let led = |s: &Set| led_by(&s.all) || !s.any.is_empty() && s.any.iter().all(led_by);
         let needed = sets.iter().fold(0, |b, s| b | s.needs());
-        let mut out: ById<u32> = ById::default();
+        let n = self.nodes.len();
+        let mut out: Vec<Vec<(NodeId, u32)>> = Vec::new();
         for round in rounds {
             let (mut near, mut far) = (Vec::new(), Vec::new());
             for (k, s) in sets.iter().enumerate() {
@@ -695,64 +802,67 @@ impl Facts<'_> {
                 let all = of.iter().filter(|(_, s)| self.is_one(s, i, &seen));
                 all.fold(0, |b, (bit, _)| b | bit)
             };
-            let count = AtomicUsize::new(0);
-            let some = |ids: &mut dyn Iterator<Item = NodeId>, of: &[(u32, &Set)]| {
+            type Found = Result<Vec<(NodeId, u32)>, Refused>;
+            let some = |ids: &mut dyn Iterator<Item = usize>, of: &[(u32, &Set)]| -> Found {
                 stop.check();
-                let mut found = Vec::new();
-                if count.load(Relaxed) <= MAX_MEMBERS {
-                    let look = |(k, i): (usize, NodeId)| {
-                        if k % every == 0 {
-                            stop.check();
-                        }
-                        (i, test(i, of))
-                    };
-                    found.extend(ids.enumerate().map(look).filter(|x| x.1 != 0));
-                    count.fetch_add(found.len(), Relaxed);
-                }
-                found
+                let look = |(k, i): (usize, usize)| {
+                    if k % every == 0 {
+                        stop.check();
+                    }
+                    (i as NodeId, test(i as NodeId, of))
+                };
+                let mut found: Vec<_> = ids.enumerate().map(look).filter(|x| x.1 != 0).collect();
+                found.shrink_to_fit();
+                room.take(bytes_in(&found))?;
+                Ok(found)
             };
-            let mut found: Vec<Vec<(NodeId, u32)>> = Vec::new();
+            let first = out.len();
+            let chunks = (0..n.div_ceil(CHUNK)).into_par_iter();
             if !near.is_empty() {
-                let (own, inside) = (&self.hits.own, &self.hits.inside);
-                let mut ids: Vec<NodeId> = own.keys().copied().collect();
-                ids.extend(inside.keys().filter(|i| !own.contains_key(i)));
-                let known = |i: &NodeId| own.contains_key(i) || inside.contains_key(i);
-                ids.extend(self.sets_in.keys().filter(|i| !known(i)));
-                let parts = ids.par_chunks(4096);
-                found.par_extend(parts.map(|p| some(&mut p.iter().copied(), &near)));
+                let mut asked = vec![0u64; n.div_ceil(64)];
+                for i in self.sets_in.keys() {
+                    asked[*i as usize / 64] |= 1 << (i % 64);
+                }
+                let (own, inside) = (&self.hits.own.there, &self.hits.inside.there);
+                let known = |i: &usize| {
+                    let w = i / 64;
+                    (own[w] | inside[w] | asked[w]) & (1 << (i % 64)) != 0
+                };
+                let parts = chunks.clone().map(|c| {
+                    let all = c * CHUNK..((c + 1) * CHUNK).min(n);
+                    some(&mut all.filter(known), &near)
+                });
+                out.extend(parts.collect::<Result<Vec<_>, _>>()?);
             }
             if !far.is_empty() {
-                let n = self.nodes.len();
-                let parts = (0..n.div_ceil(CHUNK)).into_par_iter().map(|c| {
+                let parts = chunks.map(|c| {
                     let all = (c * CHUNK).max(1)..((c + 1) * CHUNK).min(n);
-                    let there = all.filter(|i| !is_gone(self.nodes, *i));
-                    some(&mut there.map(|i| i as NodeId), &far)
+                    let there = |i: &usize| has_bit(only, *i) && !is_gone(self.nodes, *i);
+                    some(&mut all.filter(there), &far)
                 });
-                found.par_extend(parts);
+                out.extend(parts.collect::<Result<Vec<_>, _>>()?);
             }
-            let count = count.into_inner();
-            if count > MAX_MEMBERS {
-                return Err(Refused::TooMany);
-            }
-            room.take(2 * map_bytes(count, size_of::<(NodeId, u32)>()))?;
-            for (i, bits) in found.into_iter().flatten() {
-                *out.entry(i).or_default() |= bits;
-                let p = self.nodes.parent(i);
-                if bits & needed != 0 && p > 0 {
+            let asked = out[first..].iter().flatten();
+            let asked = asked.filter(|x| x.1 & needed != 0);
+            room.take(map_bytes(asked.clone().count(), size_of::<(NodeId, u32)>()))?;
+            for (i, bits) in asked {
+                let p = self.nodes.parent(*i);
+                if p > 0 {
                     *self.sets_in.entry(p as NodeId).or_default() |= bits & needed;
                 }
             }
-            if out.len() > MAX_MEMBERS {
-                return Err(Refused::TooMany);
-            }
         }
-        Ok(out)
+        let all = out.iter().flatten().copied();
+        let few = Few::new(n, all, |a, b| *a |= b, room)?;
+        room.give(out.iter().map(bytes_in).sum());
+        Ok(few)
     }
 }
 
 // ------------------------------------------------------------------ what is in what
 
-/// Where a folder is, the same for all that lie in the same things.
+/// Where a folder is, the same for all that lie in the same things. A file has one only when it is a
+/// member itself.
 #[derive(Clone)]
 struct Place {
     /// the sets with a member that it is in, or is
@@ -813,21 +923,25 @@ impl Views {
 /// The way down the tree.
 struct Down<'a> {
     sets: &'a [Set],
-    cand: &'a ById<u32>,
-    /// a bit for every candidate
-    may: Vec<u64>,
+    cand: &'a Few<u32>,
+    room: &'a Room,
+    /// there is no more room: nothing goes on
+    refused: Option<Refused>,
     views: &'a [(usize, u32)],
     /// what is above comes first
     members: Vec<Member>,
     places: Vec<Place>,
-    /// of a folder: its place; [`NONE`] outside of the scope
+    /// of a folder, and of a file that is a member: its place; [`NONE`] outside of the scope
     at: Vec<u32>,
 }
 
 impl Down<'_> {
-    /// `i` lies in the place `p`; the place of what is in it.
-    fn visit(&mut self, i: usize, p: u32, up: i32, dir: bool, above: bool) -> u32 {
-        if self.may[i / 64] & (1 << (i % 64)) == 0 {
+    /// `i` lies in the place `p`; its own, which is that of what is in it.
+    fn visit(&mut self, i: usize, p: u32, up: i32, above: bool) -> u32 {
+        let Some(cand) = self.cand.get(i as NodeId) else {
+            return p;
+        };
+        if self.refused.is_some() {
             return p;
         }
         let place = &self.places[p as usize];
@@ -836,7 +950,6 @@ impl Down<'_> {
         } else {
             0
         };
-        let cand = self.cand[&(i as NodeId)];
         let mut is = 0u32;
         for (k, s) in self.sets.iter().enumerate() {
             if cand & (1 << k) != 0
@@ -850,6 +963,13 @@ impl Down<'_> {
         if is == 0 {
             return p;
         }
+        if self.members.len().is_multiple_of(GROW)
+            && let Err(e) = self.grow()
+        {
+            self.refused = Some(e);
+            return p;
+        }
+        let place = &self.places[p as usize];
         let me = self.members.len() as u32;
         self.members.push(Member {
             node: i as NodeId,
@@ -857,9 +977,6 @@ impl Down<'_> {
             at: p,
             above,
         });
-        if !dir {
-            return p;
-        }
         let mut place = place.clone();
         place.in_sets |= is;
         (place.node, place.sets) = (i as NodeId, is);
@@ -874,13 +991,27 @@ impl Down<'_> {
         self.places.len() as u32 - 1
     }
 
-    fn go(&mut self, nodes: &Nodes, scope: usize, stop: &Stop) {
+    /// Room for [`GROW`] more members.
+    fn grow(&self) -> Result<(), Refused> {
+        if self.members.len() >= MAX_MEMBERS {
+            let of = |k: &usize| {
+                let its = self.members.iter().filter(|m| m.sets & (1 << k) != 0);
+                its.count()
+            };
+            let most = (0..self.sets.len()).max_by_key(of);
+            return Err(Refused::Members(most.unwrap_or(0)));
+        }
+        // (vectors that grow may have twice of what is in them)
+        let each = 2 * (size_of::<Member>() + size_of::<Place>());
+        self.room.take(GROW * each)
+    }
+
+    fn go(&mut self, nodes: &Nodes, scope: usize, stop: &Stop) -> Result<(), Refused> {
         let n = nodes.len();
         if scope >= n {
-            return;
+            return Ok(());
         }
         let (parents, kinds) = (nodes.parents(), nodes.kinds_raw());
-        let is_dir = |i: usize| kinds[i] == Kind::Dir as u8;
         let mut p = 0; // above the roots of the scan: no folder of its own
         if scope != 0 {
             let mut above = Vec::new();
@@ -890,9 +1021,9 @@ impl Down<'_> {
                 up = parents[up as usize];
             }
             for i in above.into_iter().rev() {
-                p = self.visit(i, p, parents[i], true, true);
+                p = self.visit(i, p, parents[i], true);
             }
-            p = self.visit(scope, p, parents[scope], is_dir(scope), false);
+            p = self.visit(scope, p, parents[scope], false);
         }
         self.at[scope] = p;
         let mut round = 0usize;
@@ -902,14 +1033,14 @@ impl Down<'_> {
             if parents[i] >= 0 && i != scope && i != 0 {
                 let up = self.at[parents[i] as usize];
                 if up != NONE {
-                    let dir = is_dir(i);
-                    let place = self.visit(i, up, parents[i], dir, false);
-                    if dir {
+                    let place = self.visit(i, up, parents[i], false);
+                    if place != up || kinds[i] == Kind::Dir as u8 {
                         self.at[i] = place;
                     }
                 }
             }
         });
+        self.refused.take().map_or(Ok(()), Err)
     }
 }
 
@@ -1135,7 +1266,10 @@ pub fn run(
     let stop = aside::here();
     let n = nodes.len();
     let room = Room(MAX_BYTES.into());
-    let hits = hits(nodes, &s.lists, &room, &stop)?;
+    let rounds = s.rounds().expect("checked where the question came in");
+    let only = around(nodes, s.scope as usize, rounds.len(), &stop);
+    let only = only.as_deref();
+    let hits = hits(nodes, &s.lists, only, &room, &stop)?;
     let filters: Vec<Vec<bool>> = s
         .filters
         .iter()
@@ -1152,8 +1286,7 @@ pub fn run(
         rules: s.sets.iter().any(ruled).then(crate::insights::active_rules),
         top: u32::from(nodes.depth(s.scope.min(n.max(1) as NodeId - 1))),
     };
-    let rounds = s.rounds().expect("checked where the question came in");
-    let cand = facts.candidates(&s.sets, &rounds, &room, &stop)?;
+    let cand = facts.candidates(&s.sets, &rounds, only, &room, &stop)?;
 
     let class_count = classes.map_or(0, Classes::len);
     let wants = |m: &Measure| Wants {
@@ -1213,14 +1346,11 @@ pub fn run(
         "checked where the question came in"
     );
 
-    let mut may = vec![0u64; n.div_ceil(64)];
-    for i in cand.keys() {
-        may[*i as usize / 64] |= 1 << (i % 64);
-    }
     let mut d = Down {
         sets: &s.sets,
         cand: &cand,
-        may,
+        room: &room,
+        refused: None,
         views: &views,
         members: Vec::new(),
         places: vec![Place {
@@ -1231,14 +1361,11 @@ pub fn run(
         }],
         at: vec![NONE; n],
     };
-    // (vectors that grow may have twice of what is in them)
-    let each = 2 * (size_of::<Member>() + size_of::<Place>());
-    room.take(cand.len() * each)?;
-    d.go(nodes, s.scope as usize, &stop);
-    drop(d.may);
+    d.go(nodes, s.scope as usize, &stop)?;
     let (members, places, at) = (d.members, d.places, d.at);
-    room.give((cand.len() - members.len()) * each);
-    // the files, each for the place that its folder has
+    room.give(bytes_in(&cand.values));
+    drop(cand);
+    // the files, each for the place that its folder has, or its own when it is a member
     let (parents, kinds) = (nodes.parents(), nodes.kinds_raw());
     let starts = if groupings
         .iter()
@@ -1257,6 +1384,7 @@ pub fn run(
     };
     let unread = Flags::ACCESS_DENIED | Flags::ERROR;
     let over = AtomicBool::new(false);
+    let many = AtomicBool::new(false);
     // what the threads have in their hands, all of them together
     let bytes_of = |p: &Part| {
         let places = p.0.iter().zip(&slots);
@@ -1288,10 +1416,9 @@ pub fn run(
             if parents[i] < 0 || is_gone(nodes, i) {
                 continue;
             }
-            let p = if id == s.scope {
-                0
-            } else {
-                at[parents[i] as usize]
+            let p = match at[i] {
+                NONE => at[parents[i] as usize],
+                own => own,
             };
             if p == NONE {
                 continue;
@@ -1352,14 +1479,18 @@ pub fn run(
         for (to, from) in a.1.iter_mut().zip(b.1) {
             merge(to, from);
             if to.len() > MAX_GROUPS {
+                many.store(true, Relaxed);
                 over.store(true, Relaxed);
             }
         }
         room.give(had - bytes_of(&a));
         a
     });
+    if many.into_inner() {
+        return Err(Refused::Groups);
+    }
     if over.into_inner() {
-        return Err(Refused::TooMany);
+        return Err(Refused::Room);
     }
 
     // what is in each member: the places next to it, and what is in the members in it
@@ -1383,25 +1514,13 @@ pub fn run(
                 give(m as usize, acc);
             }
         }
-        let Slot {
-            filter: f,
-            wants: w,
-            ..
-        } = slots[*slot];
         for (k, m) in members.iter().enumerate().rev() {
             stop.check_at(k);
             if m.sets & (1 << set) == 0 {
                 continue;
             }
-            let i = m.node;
-            if !nodes.is_dir(i) && f.is_none_or(|f| filters[f].get(i as usize) == Some(&true)) {
-                let mut own = Acc::new(w);
-                own.file(nodes, classes, i);
-                sums[k] = Some(Box::new(own));
-                continue; // (a file is counted in what it lies in already)
-            }
             let up = places[m.at as usize].near[*v];
-            if up != NONE && m.sets & without == 0 && nodes.is_dir(i) {
+            if up != NONE && m.sets & without == 0 {
                 let (above, me) = sums.split_at_mut(k);
                 if let Some(a) = me[0].as_deref() {
                     match &mut above[up as usize] {
@@ -1427,7 +1546,7 @@ pub fn run(
         let bytes = row_bytes(t, class_count);
         let keep = s.keep.min(share / bytes);
         if keep == 0 {
-            return Err(Refused::TooMany);
+            return Err(Refused::Room);
         }
         out.push(match t {
             Rows::Members(t) => {
@@ -2000,11 +2119,230 @@ mod tests {
         assert_eq!(got[2], [at("Program Files/tool/node_modules")]);
     }
 
+    /// What lies in something that a set leaves out, or outside of the folder in question, isn't
+    /// counted: a disk full of packages can still be asked about (the security review, DC-66).
+    #[test]
+    fn only_what_is_left_counts() {
+        let package = || d([("package.json", f(1))]);
+        let site = || {
+            let all: Vec<(String, Spec)> = (0..600).map(|i| (format!("p{i}"), package())).collect();
+            let all = d(all.iter().map(|(n, s)| (n.as_str(), s.clone())));
+            d([("package.json", f(2)), ("node_modules", all)])
+        };
+        let sites: Vec<(String, Spec)> = (0..40).map(|i| (format!("s{i}"), site())).collect();
+        let store = build(&d(sites.iter().map(|(n, s)| (n.as_str(), s.clone()))));
+        let nodes = store.read();
+        let lists = [
+            Names::new(&["node_modules"], false),
+            Names::new(&["package.json"], false),
+        ];
+        let (made, mut project) = (set(&[0], None), set(&[], Some(1)));
+        let ask = |project: &Set, scope| {
+            let ask = Survey {
+                scope,
+                lists: lists.to_vec(),
+                sets: vec![made.clone(), project.clone()],
+                tables: vec![Rows::Members(Members {
+                    of: 1,
+                    ..Members::default()
+                })],
+                keep: 10,
+                ..Survey::default()
+            };
+            let t = run(&nodes, &ask, &FilterContext::current(), None);
+            t.map(|t| t[0].total)
+        };
+        assert_eq!(ask(&project, 0), Err(Refused::Members(1)));
+        // (one of them: 600 packages and itself)
+        assert_eq!(ask(&project, find(&nodes, "s7")), Ok(601));
+        project.not_in = 1;
+        assert_eq!(ask(&project, 0), Ok(40));
+        // every folder may be one until it is seen where it lies
+        let in_made = Set {
+            directly_in: 1,
+            ..set(&[], None)
+        };
+        assert_eq!(ask(&in_made, 0), Err(Refused::Members(1)));
+        let direct = Set {
+            not_in: 1,
+            ..set(&[], None)
+        };
+        // the drive, the sites and their node_modules, not what is in those
+        assert_eq!(ask(&direct, 0), Ok(1 + 40 + 40));
+    }
+
+    /// Below one folder only what can matter to it is looked at: what comes out is the same as of
+    /// that part of the whole.
+    #[test]
+    fn one_folder_as_part_of_the_whole() {
+        let (store, at) = scan(
+            "D:\\src",
+            d([(
+                "repo",
+                d([
+                    (".git", d([("HEAD", f(1))])),
+                    // a level more for each set that asks for another
+                    ("next", d([("mark", d([("deep", d([("sign", f(1))]))]))])),
+                    ("work", d([("a", d([("b", f(5))])), ("sign", f(3))])),
+                    ("other", d([("sign", f(3))])),
+                ]),
+            )]),
+        );
+        let lists = [
+            Names::new(&["sign"], false),
+            Names::new(&[".git"], false),
+            Names::new(&["a"], false),
+        ];
+        let any = |all: Is| Set {
+            folders: true,
+            all,
+            ..Set::default()
+        };
+        let sets = vec![
+            set(&[], Some(0)), // work, other, deep
+            any(Is {
+                has_set: 1,
+                ..Is::default()
+            }), // mark, repo
+            any(Is {
+                has_set: 1 << 1,
+                ..Is::default()
+            }), // next, the root
+            any(Is {
+                name: None,
+                beside_set: 1 << 2,
+                ..Is::default()
+            }), // what is next to `next`: work
+            set(&[], Some(1)), // repo
+            Set {
+                within: 1 << 3 | 1 << 4,
+                ..set(&[2], None)
+            }, // a
+        ];
+        let nodes = store.read();
+        let members = |of| {
+            Rows::Members(Members {
+                of,
+                owners: vec![1, 3, 4],
+                measures: vec![Measure::default()],
+                ..Members::default()
+            })
+        };
+        let ask = |scope| {
+            let ask = Survey {
+                scope,
+                lists: lists.to_vec(),
+                sets: sets.clone(),
+                tables: (0..6).map(members).collect(),
+                keep: 100,
+                ..Survey::default()
+            };
+            run(&nodes, &ask, &FilterContext::current(), None).unwrap()
+        };
+        let whole = ask(0);
+        for scope in ["repo", "repo/work", "repo/work/a", "repo/next/mark"].map(&at) {
+            let below = |i: NodeId| {
+                let mut up = i as i32;
+                while up > 0 && up != scope as i32 {
+                    up = nodes.parent(up as NodeId);
+                }
+                up == scope as i32
+            };
+            for (a, b) in whole.iter().zip(ask(scope)) {
+                let of = |rows: &[Row]| -> Vec<String> {
+                    let rows = rows.iter().filter(|r| below(r.node));
+                    let mut all: Vec<_> = rows.map(|r| format!("{r:?}")).collect();
+                    all.sort();
+                    all
+                };
+                assert_eq!(of(&a.rows), of(&b.rows));
+                assert_eq!(b.total, b.rows.len());
+            }
+        }
+        let a = &ask(at("repo/work"))[5].rows[0];
+        let owners = [Some(at("repo")), Some(at("repo/work")), Some(at("repo"))];
+        assert_eq!((a.node, &a.owners[..]), (at("repo/work/a"), &owners[..]));
+    }
+
+    /// A file can be a member as well: `.git` of a submodule or a work tree. Left out, it is not
+    /// counted; asked for, it is (the security review, DC-64).
+    #[test]
+    fn files_that_are_members() {
+        let store = build(&d([(
+            "app",
+            d([
+                ("main.c", f(10)),
+                ("sub", d([(".git", f(1)), ("x.c", f(20))])),
+                (".git", d([("pack", f(1000))])),
+            ]),
+        )]));
+        let nodes = store.read();
+        let at = |p: &str| find(&nodes, p);
+        let mut vcs = set(&[0], None);
+        vcs.files = true;
+        let measure = |without, within| Measure {
+            without,
+            within,
+            newest: 5,
+            ..Measure::default()
+        };
+        let table = |of, measures| {
+            Rows::Members(Members {
+                of,
+                measures,
+                sort: Sort::Name,
+                ..Members::default()
+            })
+        };
+        let by = |without, within| Rows::Groups {
+            by: vec![Key::Member(0)],
+            within: 0,
+            measure: measure(without, within),
+        };
+        let ask = Survey {
+            lists: vec![Names::new(&[".git"], false), Names::new(&["app"], false)],
+            sets: vec![vcs, set(&[1], None)],
+            keep: 100,
+            tables: vec![
+                table(1, vec![measure(0, 0), measure(1, 0), measure(0, 1)]),
+                table(0, vec![measure(0, 0), measure(1, 0)]),
+                by(0, 0),
+                by(1, 0),
+            ],
+            ..Survey::default()
+        };
+        let t = run(&nodes, &ask, &FilterContext::current(), None).unwrap();
+        let sums = |r: &Row| -> Vec<_> { r.sums.iter().map(|s| (s.files, s.size)).collect() };
+        assert_eq!(sums(&t[0].rows[0]), [(4, 1031), (2, 30), (2, 1001)]);
+        let newest: Vec<_> = t[0].rows[0].sums[1].newest.iter().map(|x| x.1).collect();
+        assert!(!newest.contains(&at("app/sub/.git")), "{newest:?}");
+        // of the set itself: each with what is its own
+        let own: Vec<_> = t[1].rows.iter().map(|r| (r.node, sums(r))).collect();
+        assert_eq!(own.len(), 2);
+        assert!(own.contains(&(at("app/sub/.git"), vec![(1, 1), (1, 1)])));
+        assert!(own.contains(&(at("app/.git"), vec![(1, 1000), (1, 1000)])));
+        let groups = |t: &Table| -> Vec<_> {
+            let rows = t.rows.iter().map(|r| (r.keys[0], r.sums[0].size));
+            rows.collect()
+        };
+        let (dir, file) = (at("app/.git").into(), at("app/sub/.git").into());
+        assert_eq!(groups(&t[2]), [(dir, 1000), (-1, 30), (file, 1)]);
+        assert_eq!(groups(&t[3]), [(-1, 30)]);
+        // of a question about that file alone
+        let only = Survey {
+            scope: at("app/sub/.git"),
+            ..ask
+        };
+        let t = run(&nodes, &only, &FilterContext::current(), None).unwrap();
+        assert_eq!(sums(&t[1].rows[0]), [(1, 1), (1, 1)]);
+        assert_eq!(groups(&t[2]), [(file, 1)]);
+    }
+
     #[test]
     fn one_purse_for_all() {
         let room = Room(1000.into());
         room.take(600).unwrap();
-        assert_eq!(room.take(500), Err(Refused::TooMany));
+        assert_eq!(room.take(500), Err(Refused::Room));
         room.give(200);
         room.take(500).unwrap();
         assert_eq!(room.left(), 100);

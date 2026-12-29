@@ -48,6 +48,7 @@ use crate::tools::Toolbox;
 
 /// Messages a page may send at once, and per second after that; more are dropped.
 const BURST: f64 = 100.0;
+const BYTES_PER_SECOND: f64 = 10_000_000.0;
 const PER_SECOND: f64 = 50.0;
 /// Messages waiting for a page; one that doesn't take them is closed.
 const WAITING: usize = 1024;
@@ -126,8 +127,12 @@ pub struct View {
     /// messages the page has not taken yet
     on_the_way: Mutex<OnTheWay>,
     taken: tokio::sync::Notify,
-    /// the page's messages: how many are still allowed, as of when
+    /// the page's calls: how many more now, as of when (below 0: those that wait for their turn)
     budget: Mutex<(f64, Instant)>,
+    /// its other messages: what it is at, what it prints
+    signs: Mutex<(f64, Instant)>,
+    /// till when the texts it sent keep the channel busy, at [`BYTES_PER_SECOND`]
+    sending: Mutex<Instant>,
     /// what it says it is at, and when the interface last heard of that
     work: Mutex<Work>,
     /// and which folders it looks at
@@ -355,9 +360,29 @@ impl View {
         self.verdicts.lock().get(scan).copied()
     }
 
-    /// Whether one more message fits into the page's quota.
-    fn within_budget(&self) -> bool {
+    /// How long a call has to wait for its turn; None: there are more than a page may have waiting.
+    /// The pace is kept here and not in the page, whose timers hardly run while nobody sees it: it
+    /// sends the next call when it has an answer.
+    fn turn(&self, bytes: usize) -> Option<Duration> {
         let mut b = self.budget.lock();
+        let now = Instant::now();
+        b.0 = (b.0 + now.duration_since(b.1).as_secs_f64() * PER_SECOND).min(BURST);
+        b.1 = now;
+        if b.0 <= -(api::AT_ONCE as f64) {
+            return None;
+        }
+        b.0 -= 1.0;
+        let turn = Duration::from_secs_f64((-b.0).max(0.0) / PER_SECOND);
+        // a long text goes in pieces, each sent when the one before was answered: slower than the
+        // shell takes for a flood
+        let mut till = self.sending.lock();
+        *till = (*till).max(now) + Duration::from_secs_f64(bytes as f64 / BYTES_PER_SECOND);
+        Some(turn.max(till.duration_since(now)))
+    }
+
+    /// Whether one more of the page's other messages is looked at.
+    fn may_say(&self) -> bool {
+        let mut b = self.signs.lock();
         let now = Instant::now();
         b.0 = (b.0 + now.duration_since(b.1).as_secs_f64() * PER_SECOND).min(BURST);
         b.1 = now;
@@ -582,6 +607,8 @@ struct BusySaid {
     stop: bool,
     #[serde(default)]
     bar: bool,
+    #[serde(default)]
+    typing: bool,
 }
 
 #[derive(Default)]
@@ -611,6 +638,7 @@ fn at_work(b: BusySaid) -> PluginBusy {
         total: b.total.filter(|t| *t > 0 && done.is_some_and(|d| d <= *t)),
         stop: b.stop,
         bar: b.bar,
+        typing: b.typing,
     }
 }
 
@@ -685,6 +713,8 @@ impl PluginHost {
             out: Mutex::new(Some(out)),
             ended: AtomicBool::new(false),
             budget: Mutex::new((BURST, Instant::now())),
+            signs: Mutex::new((BURST, Instant::now())),
+            sending: Mutex::new(Instant::now()),
             asked: Mutex::new(None),
             work: Mutex::default(),
             looks: Mutex::default(),
@@ -1046,27 +1076,26 @@ impl PluginHost {
             }
             return;
         }
-        let within = v.within_budget();
+        // more than any page has to send: read only when that is cheap, to say so to a call
+        let flood = v.budget.lock().0 <= -(api::AT_ONCE as f64);
         if text.len() > MAX_MESSAGE {
             // (one far beyond is not even looked at)
-            if within && text.len() <= 2 * MAX_MESSAGE {
+            if v.may_say() && text.len() <= 2 * MAX_MESSAGE {
                 refuse(&v, text, "TOO_LARGE", "a message is at most 1 MB");
             }
             return;
         }
-        // too many: read only when that is cheap, to say so to a call
-        if !within && text.len() > 4096 {
+        if flood && text.len() > 4096 {
+            v.turn(0); // (it recovers with time)
             return;
         }
         let m = match serde_json::from_str::<Message>(text) {
             Ok(m) => m,
-            Err(e) => return refuse(&v, text, "BAD_REQUEST", &e.to_string()),
+            Err(e) if v.may_say() => return refuse(&v, text, "BAD_REQUEST", &e.to_string()),
+            Err(_) => return,
         };
         if let (Some(id), Some(call)) = (m.id, m.call) {
-            return self.begin(server, &v, id, call, m.args, within);
-        }
-        if !within {
-            return;
+            return self.begin(server, &v, id, call, m.args, text.len());
         }
         if let Some(id) = m.cancel {
             let known = v.calls.lock().remove(&id).map(|c| c.stop.abort()).is_some();
@@ -1088,8 +1117,12 @@ impl PluginHost {
         if m.up.is_some() {
             self.tell(server, &v, PluginViewNews::Up, "");
         }
+        // (what it is at may be lost among too many; that it is over never is)
         if m.idle.is_some() {
             self.work(server, &v, None);
+        }
+        if !v.may_say() {
+            return;
         }
         if let Some(b) = m.busy {
             self.work(server, &v, Some(at_work(b)));
@@ -1123,14 +1156,17 @@ impl PluginHost {
         id: u64,
         call: String,
         args: Value,
-        within: bool,
+        bytes: usize,
     ) {
         let mut calls = v.calls.lock();
-        if !within || calls.len() >= api::AT_ONCE || calls.contains_key(&id) {
+        let free = calls.len() < api::AT_ONCE && !calls.contains_key(&id);
+        // (an answer to each of a flood would be one as well)
+        let turn = v.turn(if free { bytes } else { 0 });
+        let Some(turn) = turn.filter(|_| free) else {
             drop(calls);
             v.send(&answer(id, api::error("BUSY", "too many calls at once")));
             return;
-        }
+        };
         let need = api::needs(&call, &args);
         let to = args["endpoint"].as_str().filter(|_| call == "net.fetch");
         let to = to.map(|to| {
@@ -1143,6 +1179,7 @@ impl PluginHost {
                 && matches!(args["name"].as_str(), Some("scan" | "open_snapshot"));
             // (a tool's own work says for itself whether it stops half way: `Toolbox::run`)
             let caller = view.toolbox.caller();
+            tokio::time::sleep(turn).await;
             let work = api::call(&s, &view, id, &call, args);
             let done = crate::compute::on_behalf(caller, true, work).await;
             let scan = done.as_ref().ok().filter(|_| opens);

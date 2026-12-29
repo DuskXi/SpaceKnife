@@ -265,6 +265,7 @@ function registerIpc(): void {
   handle("sk:pluginPicture", () => plugins.picture());
   handle("sk:pluginInFront", () => win?.isFocused() ?? false);
   on("sk:pluginPrepare", () => void plugins.prepare());
+  on("sk:pluginWarm", (_e, place) => void plugins.warm(place as ViewPlace).catch((err: unknown) => console.warn(`[plugin] ${String(err)}`)));
   on("sk:pluginClose", (_e, view: unknown, hung: unknown) => plugins.close(view, hung));
   on("sk:pluginPlace", (_e, place: ViewPlace, visible: unknown) => plugins.place(place, visible));
   on("sk:pluginFocus", (_e, plugin: unknown) => plugins.focus(plugin));

@@ -1,0 +1,284 @@
+# Publishes the official plugins: signs their catalog and the advisories and puts them on the branch
+# `plugin-catalog`, where programs find them (docs/plugins.md, section 8.6). No release, no tag, nothing
+# of the program itself.
+#
+# Runs when something in plugins/ changed on main. Without a new version of a plugin, and with the
+# advisories as they were, it publishes nothing. A push that brings other changes along isn't signed
+# (after a release of the program: start it by hand, on main).
+#
+# Four jobs, so that what runs other people's code never comes near the key, and what a person approves
+# is read from the very bytes that are signed:
+#
+#   pack      builds the program and makes the texts and packages. No secret.
+#   explain   looks at those files itself, compares every new package with plugins/ at this commit, file
+#             by file, and says what is different from what is out (tools/plugins/explain.sh). Installs
+#             nothing: only curl, jq, openssl, unzip and the like of the runner.
+#   sign      in the environment plugin-signing, approved by the repository's owner each time. Signs
+#             exactly the bytes that `explain` summed up, with openssl.
+#   publish   in the environment plugin-publish: pushes one commit to `plugin-catalog`, never rewrites it,
+#             and then fetches everything as a program would.
+#
+# Set up once by the owner (plugins/README.md): the two environments, for main only, plugin-signing with a
+# required reviewer and without a way around it for administrators; the secret PLUGIN_SIGNING_KEY in it;
+# rulesets that keep workflows from pushing to main.
+name: Official plugins
+
+on:
+  push:
+    branches: [main]
+    paths: ["plugins/**"]
+  workflow_dispatch:
+    inputs:
+      first:
+        description: Nothing was ever published (fails when something is out)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: official-plugins
+  cancel-in-progress: false
+
+env:
+  # the official key in use, as the one line between the BEGIN and END of its public PEM; "" until there
+  # is one. The same as in crates/sk-core/src/plugins/signed.rs (tools/tests/plugin_catalog.test.mjs)
+  PUBLIC_KEY: ""
+  KEY_NAME: official-1
+  PLACES: https://dl.spaceknife.kaltsit.dev/plugins https://raw.githubusercontent.com/DuskXi/SpaceKnife/plugin-catalog
+
+jobs:
+  pack:
+    name: Pack
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      changed: ${{ steps.make.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Whether this is for plugins alone
+        id: alone
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          FIRST: ${{ inputs.first }}
+        run: |
+          set -euo pipefail
+          go=true
+          if [ -z "$PUBLIC_KEY" ]; then
+            echo "::notice::Nothing is signed: there is no official key yet (plugins/README.md)."
+            go=false
+          elif [ "$EVENT" = push ]; then
+            if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+              echo "::warning::Nothing is signed: it isn't known what this push changed. Start the workflow by hand."
+              go=false
+            else
+              other=$(git -c core.quotepath=off diff --name-only --no-renames "$BEFORE" HEAD | grep -vE '^(plugins/|tests/plugins/|docs/plugin-)' || true)
+              if [ -n "$other" ]; then
+                echo "::warning::Nothing is signed: this push changes other things than plugins as well. Start the workflow by hand when that is right."
+                { echo "### Not signed"; echo; echo "The push also changes:"; echo; echo '```'; head -50 <<< "$other"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+                go=false
+              fi
+            fi
+          fi
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Rust (rust-toolchain.toml)
+        if: steps.alone.outputs.go == 'true'
+        run: rustup toolchain install --no-self-update
+
+      # (without the cache: what is to be signed is made with nothing another job left)
+      - name: Build the command line
+        if: steps.alone.outputs.go == 'true'
+        run: cargo build --locked --release -p sk-server --bin spaceknife-cli
+
+      - name: Make what is to be signed
+        id: make
+        if: steps.alone.outputs.go == 'true'
+        env:
+          FIRST: ${{ inputs.first }}
+        run: |
+          set -euo pipefail
+          first=()
+          [ "$FIRST" != true ] || first=(--first)
+          node tools/plugins/catalog.mjs --cli target/release/spaceknife-cli --out to-sign --commit "$GITHUB_SHA" "${first[@]}"
+
+      - name: Hand it on
+        if: steps.make.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: to-sign
+          path: to-sign
+          retention-days: 7
+          if-no-files-found: error
+
+  explain:
+    name: Say what is new
+    needs: pack
+    if: needs.pack.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      sums: ${{ steps.explain.outputs.sums }}
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: to-sign
+          path: to-sign
+
+      # (GitHub's own copy: what the job before had is not to be believed, that is what is looked at)
+      - name: The plugins at this commit
+        env:
+          TOKEN: ${{ github.token }}
+          API: ${{ github.api_url }}
+        run: |
+          set -euo pipefail
+          mkdir repo
+          curl -sSL --fail --max-time 600 -H "Authorization: Bearer $TOKEN" "$API/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" |
+            tar -xzf - -C repo --strip-components=1 --wildcards --no-wildcards-match-slash '*/plugins' '*/tools/plugins'
+
+      - name: What is different from what is out
+        id: explain
+        env:
+          FIRST: ${{ inputs.first }}
+        run: bash repo/tools/plugins/explain.sh repo
+
+  sign:
+    name: Sign
+    needs: explain
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: plugin-signing
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: to-sign
+          path: to-sign
+
+      - name: Sign what was summed up, and nothing else
+        env:
+          SUMS: ${{ needs.explain.outputs.sums }}
+          TOKEN: ${{ github.token }}
+          API: ${{ github.api_url }}
+          SIGNING_KEY: ${{ secrets.PLUGIN_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          (cd to-sign && find sign $([ ! -d packages ] || echo packages) -type f -exec sha256sum {} + | sort -k 2) > are
+          diff <(printf '%s\n' "$SUMS") are || { echo "::error::these are not the files that were summed up"; exit 1; }
+          newest=$(curl -sS --fail -H "Authorization: Bearer $TOKEN" "$API/repos/$GITHUB_REPOSITORY/commits/main" | jq -r .sha)
+          [ "$newest" = "$GITHUB_SHA" ] || { echo "::error::main has gone on since: run it again there"; exit 1; }
+          umask 077
+          printf '%s\n' "$SIGNING_KEY" > key.pem
+          trap 'rm -f key.pem' EXIT
+          [ "$(openssl pkey -in key.pem -pubout | sed '/-----/d' | tr -d '\n')" = "$PUBLIC_KEY" ] || { echo "::error::the secret is not the key that programs know"; exit 1; }
+          mkdir signed
+          for f in to-sign/sign/*.txt; do
+            paper=$(basename "$f" .txt)
+            { printf 'SpaceKnife plugins\n%s\n' "$paper"; cat "$f"; } > message
+            openssl pkeyutl -sign -inkey key.pem -rawin -in message -out sig
+            jq -n --rawfile signed "$f" --arg key "$KEY_NAME" --arg sig "$(base64 -w 0 sig)" '{signed: $signed, signatures: [{key: $key, sig: $sig}]}' > "signed/$paper.json"
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed
+          path: signed
+          retention-days: 7
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: [explain, sign]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: plugin-publish
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: to-sign
+          path: to-sign
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: signed
+          path: signed
+
+      - name: Push it to the branch plugin-catalog
+        env:
+          SUMS: ${{ needs.explain.outputs.sums }}
+          TOKEN: ${{ github.token }}
+          FIRST: ${{ inputs.first }}
+          SERVER: ${{ github.server_url }}
+        run: |
+          set -euo pipefail
+          (cd to-sign && find sign $([ ! -d packages ] || echo packages) -type f -exec sha256sum {} + | sort -k 2) > are
+          diff <(printf '%s\n' "$SUMS") are || { echo "::error::these are not the files that were summed up"; exit 1; }
+          printf -- '-----BEGIN PUBLIC KEY-----\n%s\n-----END PUBLIC KEY-----\n' "$PUBLIC_KEY" > key.pem
+          for f in signed/*.json; do
+            paper=$(basename "$f" .json)
+            jq -je .signed "$f" > text
+            cmp text "to-sign/sign/$paper.txt"
+            { printf 'SpaceKnife plugins\n%s\n' "$paper"; cat text; } > message
+            jq -re '.signatures[0].sig' "$f" | base64 -d > sig
+            openssl pkeyutl -verify -pubin -inkey key.pem -rawin -in message -sigfile sig > /dev/null
+          done
+          [ "$(ls signed | wc -l)" = "$(ls to-sign/sign | wc -l)" ]
+          git init -q catalog
+          cd catalog
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add origin "$SERVER/$GITHUB_REPOSITORY"
+          [ -z "$TOKEN" ] || git config "http.$SERVER/.extraheader" "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w 0)"
+          if git ls-remote --exit-code origin refs/heads/plugin-catalog > /dev/null; then
+            [ "$FIRST" != true ] || { echo "::error::the branch is there: this is not the first time"; exit 1; }
+            git fetch -q --depth 1 origin refs/heads/plugin-catalog
+            git checkout -q -b plugin-catalog FETCH_HEAD
+          else
+            [ "$FIRST" = true ] || { echo "::error::there is no branch plugin-catalog"; exit 1; }
+            git checkout -q --orphan plugin-catalog
+          fi
+          # packages are never replaced: another content has another name
+          if [ -d ../to-sign/packages ]; then
+            (cd ../to-sign && find packages -type f) | while IFS= read -r p; do
+              [ ! -e "$p" ] || cmp "../to-sign/$p" "$p"
+              mkdir -p "$(dirname "$p")"
+              cp "../to-sign/$p" "$p"
+            done
+          fi
+          mkdir -p v1
+          [ ! -f ../signed/official.json ] || cp ../signed/official.json v1/official.json
+          [ ! -f ../signed/advisories.json ] || cp ../signed/advisories.json advisories.json
+          git add -A
+          git diff --cached --name-only --diff-filter=D | (! grep .) || { echo "::error::something would be taken away"; exit 1; }
+          git commit -q -m "Official plugins, from $GITHUB_SHA"
+          git push -q origin plugin-catalog # (never by force: whoever was faster wins)
+
+      - name: Fetch it as a program does
+        run: |
+          set -euo pipefail
+          check() { # <path> <the file it has to be>
+            for place in $PLACES; do
+              for try in $(seq 1 40); do # (the lists are kept for five minutes on the way)
+                curl -sS --max-time 60 --max-redirs 0 --fail -o got "$place/$1" && cmp -s got "$2" && { echo "$place/$1: as it was signed"; continue 2; }
+                sleep "${RETRY:-20}"
+              done
+              echo "::error::$place/$1 is not what was published"
+              return 1
+            done
+          }
+          [ ! -f signed/official.json ] || check v1/official.json signed/official.json
+          [ ! -f signed/advisories.json ] || check advisories.json signed/advisories.json
+          if [ -d to-sign/packages ]; then
+            (cd to-sign && find packages -type f) | while IFS= read -r p; do check "$p" "to-sign/$p" < /dev/null; done
+          fi

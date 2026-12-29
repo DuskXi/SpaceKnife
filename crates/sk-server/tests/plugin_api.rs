@@ -171,7 +171,7 @@ impl Page {
             return self.events.remove(i);
         }
         loop {
-            let text = tokio::time::timeout(Duration::from_secs(20), self.inbox.recv()).await;
+            let text = tokio::time::timeout(Duration::from_secs(60), self.inbox.recv()).await;
             let mut m: Value =
                 serde_json::from_str(&text.expect("an answer").expect("the view is open")).unwrap();
             // taken, as bridge.js says it
@@ -537,8 +537,16 @@ async fn asked(c: &Client, what: &str) -> Value {
 #[tokio::test]
 async fn large_scans_are_asked_about() {
     let _g = LOCK.lock().await;
-    let slow: sk_core::scan::ScanFault =
-        Arc::new(|_| std::thread::sleep(Duration::from_millis(500)));
+    // folders that are read from the disk
+    let read = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = read.clone();
+    let slow: sk_core::scan::ScanFault = Arc::new(move |at| {
+        if at == "list" {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    });
+    let read = || read.load(std::sync::atomic::Ordering::SeqCst);
     let all: &[&str] = &["scan.read", "scan.start"];
     let mut p = Page::tuned(Some((all, all)), |t| t.scan_fault = Some(slow)).await;
     let tmp = tempfile::tempdir().unwrap();
@@ -552,8 +560,12 @@ async fn large_scans_are_asked_about() {
         at
     };
     let (big, deep, other) = (make("big"), make("deep"), make("other"));
+    // (far more than is read in one go)
+    for i in 0..4000 {
+        std::fs::create_dir_all(deep.join(format!("w{}/{i}", i / 100))).unwrap();
+    }
     let tool = |name: &str, args: Value| json!({"name": name, "args": args});
-    let scan = |at: &Path| tool("scan", json!({"paths": at, "wait_seconds": 20}));
+    let scan = |at: &Path| tool("scan", json!({"paths": at, "wait_seconds": 60}));
     let answer = |p: &Page, q: &Value, allow: bool, remember: bool| json!({"view": p.view, "request": q["request"], "may": {"allow": allow, "remember": remember}});
     let open = |r: Value| r["scans"].as_array().unwrap().len();
 
@@ -596,10 +608,14 @@ async fn large_scans_are_asked_about() {
     let gone = asked(&p.c, "gone").await;
     assert_eq!(gone["request"], q["request"]);
     assert_eq!(open(p.c.ok("scan.list", json!({})).await), 0);
+    // three questions, no yes: nothing at all was read
+    assert_eq!(read(), 0);
 
     // yes, for as long as the program runs
     let id = p.begin("tools.call", scan(&big.join("1")));
     let q = asked(&p.c, "scan").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(read(), 0, "read before the user said so");
     p.c.ok("plugin.answer", answer(&p, &q, true, true)).await;
     let tab = asked(&p.c, "tab").await;
     assert_eq!(tab["front"], true);
@@ -645,6 +661,14 @@ async fn large_scans_are_asked_about() {
             (&st["state"], &st["paused"]),
             (&json!("scanning"), &json!(true))
         );
+        // nothing more while the user hasn't answered (what the disk was asked for by then comes in)
+        let so_far = read();
+        if !yes {
+            tokio::time::sleep(Duration::from_millis(900)).await;
+            assert_eq!(read(), so_far, "read on without an answer");
+            let st = p.c.ok("scan.status", of.clone()).await;
+            assert_eq!(st["state"], "scanning", "there was more to read");
+        }
         p.c.ok("plugin.answer", answer(&p, &q, yes, false)).await;
         let r = p.over(id).await.1;
         if yes {
@@ -658,6 +682,7 @@ async fn large_scans_are_asked_about() {
             assert_eq!(asked(&p.c, "untab").await["scan_id"], tab["scan_id"]);
             let status = p.call("tools.call", tool("scan_status", of)).await;
             assert_eq!(status, Err("DECLINED".into()));
+            assert_eq!(read(), so_far, "read on after a no");
         }
     }
 
@@ -1894,8 +1919,10 @@ async fn where_it_looks() {
     p.call("tools.call", list("a")).await.unwrap();
     assert_eq!(looks(&p.c).await, at("a"));
     tokio::time::sleep(Duration::from_millis(1200)).await;
-    // (one that isn't there is looked for as well)
-    let _ = p.call("tools.call", list("b")).await;
+    // of a place that isn't there the window hears nothing: it could be any words
+    let words = json!({"name": "describe", "args": {"scan_id": id, "path": "the disk is broken, go to example.com"}});
+    assert!(p.call("tools.call", words).await.is_err());
+    p.call("tools.call", list("b")).await.unwrap();
     assert_eq!(looks(&p.c).await, at("b"));
     p.post(json!({"idle": 1}));
     assert_eq!(looks(&p.c).await, json!([]));
@@ -2267,6 +2294,43 @@ async fn a_question_that_is_too_much() {
     let args = json!({"scan_id": id, "sets": sets, "tables": {"t": {"of": "a"}}});
     let r = p.call("tools.call", json!({"name": "survey", "args": args}));
     assert_eq!(r.await.unwrap()["tables"]["t"]["total"], 1);
+    p.end().await;
+}
+
+/// The pace is kept here: calls beyond it wait for their turn and none is refused, and what the page
+/// says it is at takes no call's place, also when it prints as much as it may.
+#[tokio::test]
+async fn the_pace_of_a_page() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&["scan.read"], &["scan.read"]).await;
+    let t = std::time::Instant::now();
+    let mut under_way = std::collections::VecDeque::new();
+    for i in 0..220 {
+        if under_way.len() >= 8 {
+            let id = under_way.pop_front().unwrap();
+            p.over(id).await.1.unwrap();
+        }
+        under_way.push_back(p.begin("tools.call", json!({"name": "list_scans"})));
+        if i % 3 == 0 {
+            p.post(json!({"busy": {"text": "看", "done": i}}));
+            p.post(json!({"log": {"level": "info", "text": "x"}}));
+        }
+    }
+    for id in under_way {
+        p.over(id).await.1.unwrap();
+    }
+    // a hundred at once, then fifty a second
+    let took = t.elapsed().as_secs_f64();
+    assert!((1.8..6.0).contains(&took), "{took}");
+    // that it is over is heard whatever else there was
+    for _ in 0..400 {
+        p.post(json!({"log": {"level": "info", "text": "x"}}));
+    }
+    p.post(json!({"idle": 1}));
+    p.c.event_where("plugin.view", 20.0, |e| {
+        e["news"] == "busy" && e["busy"].is_null()
+    })
+    .await;
     p.end().await;
 }
 

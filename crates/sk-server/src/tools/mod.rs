@@ -9,6 +9,8 @@
 
 mod place;
 mod survey;
+#[cfg(test)]
+pub(crate) use survey::too_much;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};

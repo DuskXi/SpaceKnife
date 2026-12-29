@@ -69,8 +69,14 @@ pub fn denied<T>(p: Permission) -> Result<T, CallError> {
 
 impl From<RpcError> for CallError {
     fn from(e: RpcError) -> CallError {
+        // what a page can do something about has a code of its own
+        let code = e.data.as_ref().and_then(|d| d["code"].as_str());
         CallError {
-            code: "FAILED",
+            code: if code == Some("TOO_MANY") {
+                "TOO_MANY"
+            } else {
+                "FAILED"
+            },
             message: e.message,
         }
     }
@@ -921,6 +927,23 @@ pub fn hopeless(a: &sk_core::plugins::address::Address) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a page can do something about it knows by a code, not by the words.
+    #[test]
+    fn too_much_has_a_code_of_its_own() {
+        let code = |e: RpcError| CallError::from(e).code;
+        let e = RpcError::invalid_params("x");
+        assert_eq!(code(e.clone()), "FAILED");
+        assert_eq!(
+            code(e.clone().with_data(json!({"code": "TOO_MANY"}))),
+            "TOO_MANY"
+        );
+        assert_eq!(code(e.with_data(json!({"code": "OTHER"}))), "FAILED");
+        let sets = ["made".to_owned(), "project".to_owned()];
+        let e = crate::tools::too_much(&sk_core::survey::Refused::Members(1), &sets);
+        assert!(e.message.contains("\"project\""), "{}", e.message);
+        assert_eq!(code(e), "TOO_MANY");
+    }
 
     #[test]
     fn the_users_folder_is_hidden_where_it_is_whole() {

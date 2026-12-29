@@ -150,6 +150,7 @@ export function electronApi(bridge: ElectronBridge, target: Pick<Window, "addEve
     },
     plugins: {
       prepare: () => bridge.send("sk:pluginPrepare"),
+      warm: async (place) => (bridge.send("sk:pluginWarm", place), ""),
       open: async (id, place, background) => {
         // the main process answers with the view or with why not (an error thrown there would come
         // with Electron's own words around it)

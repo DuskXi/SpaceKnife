@@ -9,7 +9,8 @@ import { marksOf, unread, works } from "@/lib/plugins";
 import type { PluginAdvisory, PluginAskEvent, PluginBusy, PluginInfo, PluginScanAsk, PluginStageAsk, PluginViewEvent } from "@/protocol/generated";
 import { activate, call, dropPluginScan, dropTab, openPluginScan, openSettingsTab, viewCall } from "@/state/actions";
 import { hoverForPlugin, noteForHover } from "@/state/pluginHover";
-import { holdOff, noteUser, showForPlugin, turnToPlugin } from "@/state/pluginShow";
+import { holdOff, noteUser, pageGone, showForPlugin, turnToPlugin } from "@/state/pluginShow";
+import { noteForWarm, warmWhenQuiet } from "@/state/pluginWarm";
 import { activeTab, type AppState, focusedViewId, get, newTabId, set, subscribe, type Tab, toast } from "@/state/store";
 
 export type Where = PluginInfo["opens"][number];
@@ -31,6 +32,10 @@ export interface OpenPlugin {
   waits?: boolean;
   /** what the page says it is at */
   busy?: PluginBusy | null;
+  /** since when it is */
+  busySince?: number;
+  /** a line at the foot of the panel is kept for that, so that the page never moves for it */
+  foot?: boolean;
   /** where its page can be, and is */
   opens: Where[];
   at: Where;
@@ -67,7 +72,8 @@ export interface PluginOffer {
   quotes: boolean;
 }
 /** What goes on with a plugin's view once its page is up. */
-export type Then = (view: string) => Promise<unknown>;
+/** `pointed`: the user pointed to something in the picture, and their hand is there still. */
+export type Then = ((view: string) => Promise<unknown>) & { pointed?: true };
 export interface PluginSwitch {
   from: string;
   to: Known;
@@ -181,7 +187,7 @@ export function openPlugin(p: Known): void {
   if (!canShowPlugins()) return;
   const now = get().plugin;
   if (now?.id === p.id && now.phase !== "ended") return bringBack();
-  turnToPlugin();
+  if (waiting?.plugin !== p.id || !waiting.then.pointed) turnToPlugin();
   if (get().pluginNew === p.id) set({ pluginNew: "" });
   const last = kept(p.id);
   const at = last.at && p.opens.includes(last.at) ? last.at : (p.opens[0] ?? "right");
@@ -256,6 +262,11 @@ export function closePlugin(hung = false): void {
 
 export const reopenPlugin = (): void => patch({ view: "", phase: "opening", message: "", save: null, question: null, declined: false, loading: true, busy: null });
 
+/** A place below the page for what it says it is at; or no more. */
+export function keepFoot(foot = true): void {
+  if (!!get().plugin?.foot !== foot) patch({ foot });
+}
+
 /** The page as it is, though it hasn't said that it is ready. */
 export const showAnyway = (): void => patch({ loading: false });
 /** The user wants it to stop what it says it is at. */
@@ -291,7 +302,11 @@ export function onPluginView(ev: PluginViewEvent): void {
   if (ev.news === "show") return void openPluginById(ev.plugin).catch(() => undefined);
   const p = get().plugin;
   if (!p || p.id !== ev.plugin || (p.view && p.view !== ev.view)) return;
-  if (ev.news === "busy") return patch({ busy: ev.busy ?? null });
+  if (ev.news === "busy") {
+    patch({ busy: ev.busy ?? null, busySince: ev.busy ? ((p.busy && p.busySince) ?? Date.now()) : undefined });
+    if (ev.busy?.bar && p.loading) keepFoot(); // before the page is there to be moved
+    return;
+  }
   if (ev.news === "looks") return set({ looking: ev.looks.length ? { view: ev.view, name: p.name, places: ev.looks } : null });
   if (ev.news === "drawn" || ev.news === "up") {
     if (ev.news === "up" || !p.waits) patch({ loading: false });
@@ -322,6 +337,7 @@ export function onPluginView(ev: PluginViewEvent): void {
     else if ((ev.detail === "next" || ev.detail === "previous") && p.at === "tab" && pluginInSight()) stepTab(ev.detail === "next" ? 1 : -1);
   } else if (ev.news === "ended") {
     if (!p.view && ev.detail === "closed") return; // an earlier view of it, while the next is made
+    pageGone();
     const message = ending(ev.detail);
     if (!message) {
       set({ plugin: null });
@@ -391,6 +407,7 @@ export async function loadPluginCommands(): Promise<void> {
       quotes: p.quotes && p.permissions.some((x) => x.name === "scan.read" && x.allowed),
     })),
   });
+  if (on.length) warmWhenQuiet();
 }
 
 /** The user has read what the panel says of its plugin; or they rather switch it off. */
@@ -432,6 +449,7 @@ onThemeChange(() => void tellWhere());
  *  something. A scan that a plugin opened is theirs from the first thing they do in its tab: that
  *  it is on the screen is not enough, the plugin may have put it there. */
 export function userActs(e: Event): void {
+  noteForWarm();
   noteForHover(e);
   if (noteUser(e)) {
     e.preventDefault();

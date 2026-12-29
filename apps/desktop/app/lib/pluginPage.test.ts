@@ -1,5 +1,5 @@
 // The script a plugin's page uses (crates/sk-core/src/plugins/page/v1.js): how its calls are lined
-// up before the program, which takes 8 at a time and 50 messages a second.
+// up before the program, which takes 8 at a time and keeps the pace itself.
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -25,14 +25,20 @@ function page() {
     JSON.stringify(m); // as the bridge does
     sent.push(m);
   };
-  const window = { __sk: { post, listen: (f: typeof receive) => (receive = f) } } as Record<string, unknown>;
-  const document = { readyState: "complete", documentElement: { dataset: {} as Record<string, string>, lang: "" } };
+  const heard: [string, () => void][] = [];
+  const window = { __sk: { post, listen: (f: typeof receive) => (receive = f) }, addEventListener: (e: string, f: () => void) => heard.push([e, f]) } as Record<string, unknown>;
+  // the keyboard: in the page, and in which field
+  const document = { readyState: "complete", documentElement: { dataset: {} as Record<string, string>, lang: "" }, front: false, activeElement: null as object | null, hasFocus: () => document.front };
+  const field = (tag: string | null, front = true) => {
+    Object.assign(document, { front, activeElement: tag && { isContentEditable: tag === "div", matches: (s: string) => s.split(",")[0] === tag } });
+    for (const [e, f] of heard) if (e === (tag ? "focus" : "blur")) f();
+  };
   new Function("window", "document", "requestAnimationFrame", source)(window, document, (f: () => void) => setTimeout(f, 16));
   const sk = window.sk as { busy: { set: (b?: object) => void; done: () => void }; ready: () => void; on: (e: string, f: (d: unknown) => void) => void; tools: { call: Call }; context: () => Promise<unknown>; net: { fetch: (o: object) => Promise<{ text: () => Promise<string> }> } };
   const calls = () => sent.filter((m) => m.call === "tools.call");
   // its own first calls (context, settings)
   for (const m of sent.filter((x) => x.id)) receive({ id: m.id, ok: { theme: "dark", language: "en" } });
-  return { sk, sent, calls, document, event: (event: string, data: unknown) => receive({ event, data }), answer: (id: number) => receive({ id, ok: id }) };
+  return { sk, sent, calls, document, field, event: (event: string, data: unknown) => receive({ event, data }), answer: (id: number) => receive({ id, ok: id }) };
 }
 
 beforeEach(() => void vi.useFakeTimers());
@@ -46,20 +52,42 @@ describe("what a page is at", () => {
     const p = page();
     const said = () => p.sent.filter((m) => "busy" in m || "idle" in m);
     for (let i = 0; i <= 20; i++) p.sk.busy.set({ text: "a", done: i, total: 20 });
-    expect(said()).toEqual([{ busy: { text: "a", detail: "", done: 0, total: 20, stop: false, bar: true } }]);
+    expect(said()).toEqual([{ busy: { text: "a", detail: "", done: 0, total: 20, stop: false, bar: true, typing: false } }]);
     vi.advanceTimersByTime(100);
     expect(said().at(-1)).toMatchObject({ busy: { done: 20 } });
     p.sk.busy.set({ text: "b", done: Number.NaN, show: "icon", stop: true });
-    p.sk.busy.done();
-    vi.advanceTimersByTime(100);
+    p.sk.busy.done(); // (at once, and what it was at just before is not said any more)
     expect(said()).toHaveLength(3);
     expect(said().at(-1)).toEqual({ idle: 1 });
+    p.sk.busy.done();
     vi.advanceTimersByTime(500);
     expect(said()).toHaveLength(3);
     expect(() => p.sk.busy.set({ text: " " })).toThrow(TypeError);
     expect(p.sent).toContainEqual({ drawn: 1 });
     p.sk.ready();
     expect(p.sent.at(-1)).toEqual({ up: 1 });
+  });
+
+  it("comes with whether the user can be typing in the page, and again when that changes", async () => {
+    const p = page();
+    const said = () => (p.sent.filter((m) => "busy" in m) as { busy: { typing: boolean; text: string } }[]).map((m) => m.busy.typing);
+    p.field("textarea"); // (at nothing: nothing to say)
+    await vi.advanceTimersByTimeAsync(200);
+    expect(said()).toEqual([]);
+    p.sk.busy.set({ text: "a" });
+    expect(said()).toEqual([true]);
+    p.field(null);
+    await vi.advanceTimersByTimeAsync(200);
+    p.field("div");
+    await vi.advanceTimersByTimeAsync(200);
+    expect(said()).toEqual([true, false, true]);
+    p.field("div", false); // the program's own window has the keyboard, this only remembers its field
+    await vi.advanceTimersByTimeAsync(200);
+    expect(said()).toEqual([true, false, true, false]);
+    p.sk.busy.done();
+    p.field("textarea");
+    await vi.advanceTimersByTimeAsync(200);
+    expect(p.sent.at(-1)).toEqual({ idle: 1 });
   });
 });
 
@@ -101,27 +129,19 @@ describe("a plugin's calls", () => {
     expect(at).toBe(p.sent.length - 2);
   });
 
-  it("stay below the program's quota", async () => {
+  it("need no timer, which hardly runs while nobody sees the page: an answer brings the next", async () => {
     const p = page();
     let done = 0;
     for (let i = 0; i < 200; i++) void p.sk.tools.call("t").then(() => done++);
-    const answerAll = async () => {
-      for (let n = -1; n !== done; ) {
-        n = done;
-        for (const m of p.calls().slice(done, done + 8)) p.answer(m.id!);
-        await settle();
-      }
-    };
-    await answerAll();
-    expect(p.sent.length).toBeLessThanOrEqual(63); // 60, the script's own two calls and `ready`
-    vi.advanceTimersByTime(1000);
-    await answerAll();
-    expect(p.sent.length).toBeLessThanOrEqual(93);
-    for (let i = 0; i < 10 && done < 200; i++) {
-      vi.advanceTimersByTime(1000);
-      await answerAll();
+    for (let n = 0; n < 200; n++) {
+      p.sk.busy.set({ text: "a", done: n, total: 200 }); // (what it is at takes no call's place)
+      p.answer(p.calls()[n]!.id!);
+      await settle();
     }
-    expect(done).toBe(200);
+    expect([done, p.calls().length]).toEqual([200, 200]);
+    // that it is over is said without a timer as well
+    p.sk.busy.done();
+    expect(p.sent.at(-1)).toEqual({ idle: 1 });
   });
 
   it("fail alone when they can't be said in JSON", async () => {

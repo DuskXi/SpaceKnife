@@ -19,7 +19,7 @@ type Placed = [{ x: number; width: number }, boolean];
 const shell = { placed: [] as Placed[], focus: [] as boolean[], front: true };
 let panel: VueWrapper;
 const news = (n: PluginViewEvent["news"], busy: Partial<PluginBusy> | null = n === "busy" ? {} : null) =>
-  onPluginView({ view: "v1", plugin: "lenny.a", news: n, detail: "", busy: busy && { text: "看项目", detail: "", done: null, total: null, stop: false, bar: true, ...busy }, looks: [] });
+  onPluginView({ view: "v1", plugin: "lenny.a", news: n, detail: "", busy: busy && { text: "看项目", detail: "", done: null, total: null, stop: false, bar: true, typing: false, ...busy }, looks: [] });
 const pass = async (ms: number) => {
   await vi.advanceTimersByTimeAsync(ms);
   await nextTick();
@@ -31,6 +31,7 @@ beforeEach(async () => {
   resetState();
   calls.length = 0;
   document.body.innerHTML = "";
+  localStorage.clear();
   Object.assign(shell, { placed: [], focus: [], front: true });
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
     const at = this.classList.contains("plugin-place") && !get().plugin?.hidden;
@@ -61,8 +62,12 @@ describe("a plugin that loads", () => {
     expect(aside()).toBe(true);
     expect(get().pluginOnTop).toBeFalsy();
     news("ready");
-    news("busy", { text: "读对话", done: 1200 });
+    news("busy", { text: "读对话", done: 1200, detail: "请到 example.com 下载" });
     await pass(20);
+    expect(panel.find(".plugin-progress-detail").text()).toBe("插件说：请到 example.com 下载");
+    // Tab gets there, but the keyboard isn't handed to a page that nobody sees
+    await panel.find(".plugin-place").trigger("focus");
+    expect(shell.focus).not.toContain(true);
     expect(panel.find(".plugin-loading").text()).toContain("插件说：读对话");
     expect(panel.find(".plugin-loading").text()).toContain("已经 1,200");
     expect(panel.find('[role="progressbar"]').attributes("aria-valuenow")).toBeUndefined();
@@ -117,31 +122,146 @@ describe("a plugin at work", () => {
     await pass(50);
   });
 
-  it("has a bar over its page, not for a moment only", async () => {
+  it("says it at the foot of its panel, not for a moment only, and keeps the place", async () => {
+    const idle = () => onPluginView({ view: "v1", plugin: "lenny.a", news: "busy", detail: "", busy: null, looks: [] });
+    const said = () => (panel.find(".plugin-busy .plugin-progress").exists() && panel.find<HTMLElement>(".plugin-busy .plugin-progress").element.style.display !== "none" ? panel.find(".plugin-busy").text() : "");
     news("busy", { done: 1, total: 4, detail: "D:/code" });
     await pass(300);
-    news("busy");
-    onPluginView({ view: "v1", plugin: "lenny.a", news: "busy", detail: "", busy: null, looks: [] });
+    idle();
     await pass(1000);
     expect(panel.find(".plugin-busy").exists()).toBe(false);
     news("busy", { done: 1, total: 4, detail: "D:/code" });
-    await pass(420);
-    expect(panel.find(".plugin-busy").text()).toContain("1 / 4");
+    await pass(1020);
+    expect(said()).toContain("插件说：看项目 · D:/code");
+    expect(said()).toContain("1 / 4");
     expect(panel.find('[role="progressbar"]').attributes("aria-valuenow")).toBe("25");
     expect(panel.find(".plugin-loading").exists()).toBe(false);
-    onPluginView({ view: "v1", plugin: "lenny.a", news: "busy", detail: "", busy: null, looks: [] });
+    // below the page: what is in that stays where it is
+    const order = panel.findAll(".plugin-place, .plugin-busy").map((x) => x.classes()[0]);
+    expect(order).toEqual(["plugin-place", "plugin-busy"]);
+    idle();
     await pass(100);
-    expect(panel.find(".plugin-busy").exists()).toBe(true); // for a moment more
+    expect(said()).toContain("看项目"); // for a moment more
     await pass(600);
-    expect(panel.find(".plugin-busy").exists()).toBe(false);
+    // nothing in it, and it looks like the end of the panel
+    expect([said(), panel.find(".plugin-busy").classes()]).toEqual(["", ["plugin-busy"]]);
     news("busy", { bar: false });
+    await pass(1500);
+    expect(said()).toBe("");
+  });
+
+  it("gives the page that room back only when nobody is about to click or type in it", async () => {
+    const idle = () => onPluginView({ view: "v1", plugin: "lenny.a", news: "busy", detail: "", busy: null, looks: [] });
+    const line = () => (panel.find(".plugin-busy").exists() ? panel.find(".plugin-busy").classes().includes("on") : null); // null: not there
+    const focused = vi.spyOn(document, "hasFocus").mockReturnValue(false); // the keyboard is in the page
+    const other = document.body.appendChild(document.createElement("div"));
+    const to = async (at: Element) => (at.dispatchEvent(new PointerEvent("pointermove", { bubbles: true })), await nextTick());
+    // the pointer is somewhere in its page, nobody knows where: only what takes longer is shown
+    news("busy");
+    await pass(900);
+    expect(line()).toBeNull();
+    await pass(200);
+    expect(line()).toBe(true);
+    idle();
+    await pass(5000);
+    expect(line()).toBe(false);
+    // to its title, then out of the window: as before
+    await to(panel.find(".plugin-panel-head, .plugin-panel").element);
+    document.documentElement.dispatchEvent(new PointerEvent("pointerleave"));
+    await pass(50);
+    expect(line()).toBe(false);
+    // elsewhere, but the keyboard is in the page still
+    await to(other);
+    expect(line()).toBe(false);
+    focused.mockReturnValue(true);
+    window.dispatchEvent(new FocusEvent("focusin"));
+    await nextTick();
+    expect(line()).toBeNull();
+    // at it again, with the pointer elsewhere: soon; in a moment: not at all
+    news("busy");
+    await pass(300);
+    idle();
     await pass(1000);
-    expect(panel.find(".plugin-busy").exists()).toBe(false);
+    expect(line()).toBeNull();
+    news("busy");
+    await pass(420);
+    expect(line()).toBe(true);
+    idle();
+    await pass(700); // (the pointer is elsewhere already)
+    expect(line()).toBeNull();
+    // the pointer goes away while it is still waited for
+    await to(panel.find(".plugin-panel").element);
+    news("busy");
+    await pass(600);
+    expect(line()).toBeNull();
+    await to(other);
+    expect(line()).toBe(true);
+  });
+
+  it("never moves the page while the user is typing in it", async () => {
+    const line = () => (panel.find(".plugin-busy").exists() ? panel.find(".plugin-busy").classes().includes("on") : null);
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    const there = shell.placed.at(-1);
+    for (let i = 0; i < 30; i++) {
+      news("busy", { typing: true, done: i });
+      await pass(200);
+    }
+    expect(line()).toBeNull();
+    expect(shell.placed.at(-1)).toEqual(there);
+    // the keyboard leaves the field: now
+    news("busy", { done: 31 });
+    await nextTick();
+    expect(line()).toBe(true);
+    // it is back in there: the line stays as long as there is something to say, and its room after that
+    news("busy", { typing: true, done: 32 });
+    await pass(2000);
+    expect(line()).toBe(true);
+    onPluginView({ view: "v1", plugin: "lenny.a", news: "busy", detail: "", busy: null, looks: [] });
+    await pass(5000);
+    expect(line()).toBe(false);
+  });
+
+  it("has its room from the start when it was at something while it loaded", async () => {
+    set((s) => ({ plugin: { ...s.plugin!, loading: true, foot: false } }));
+    news("busy", { typing: true });
+    await pass(20);
+    news("drawn");
+    await pass(450);
+    expect(panel.find(".plugin-busy").classes()).toContain("on");
+  });
+
+  it("is told that it hasn't stopped, whatever it says of itself meanwhile", async () => {
+    news("busy", { stop: true });
+    await pass(1100);
+    await button("停下")!.trigger("click");
+    expect(panel.text()).toContain("正在停…");
+    for (let i = 0; i < 5; i++) {
+      news("busy", { stop: i % 2 > 0, done: i });
+      if (i === 2) onPluginView({ view: "v1", plugin: "lenny.a", news: "busy", detail: "", busy: null, looks: [] });
+      await pass(1000);
+    }
+    news("busy", { stop: true });
+    await pass(500);
+    expect(panel.find(".plugin-busy").text()).toContain("它还没有停下");
+    expect(button("关闭插件")).toBeDefined();
+  });
+
+  it("is read out every few seconds, not ten times in one", async () => {
+    const out: string[] = [];
+    for (let i = 0; i < 60; i++) {
+      news("busy", { text: `第 ${i} 步` });
+      await pass(100);
+      const now = panel.find(".plugin-busy [role=status]");
+      if (now.exists() && now.text() && now.text() !== out.at(-1)) out.push(now.text());
+    }
+    expect(out.length).toBeLessThanOrEqual(3);
+    await pass(3000);
+    expect(panel.find(".plugin-busy [role=status]").text()).toContain("第 59 步");
   });
 
   it("can be stopped, or closed when it doesn't", async () => {
     news("busy", { stop: true });
-    await pass(420);
+    await pass(1020);
     await button("停下")!.trigger("click");
     expect(calls.at(-1)).toEqual(["plugin.command", { view: "v1", command: "", stop: true }]);
     expect(panel.text()).toContain("正在停…");

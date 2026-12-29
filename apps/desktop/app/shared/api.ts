@@ -104,6 +104,10 @@ export interface SkApi {
     /** The plugins page is open: the shell tells the backend whether the system has a sandbox for the
      *  pages (PluginList.no_sandbox). */
     prepare(): void;
+    /** nobody is waiting: tries now whether a plugin's page is kept in, out of sight in `place`, so that
+     * the first one opened doesn't have to wait for that. `ended`: not tried here, and the last time a
+     * plugin was opened the program ended */
+    warm(place: { x: number; y: number; width: number; height: number }): Promise<string>;
     /** Makes the view of an installed plugin and loads its page; its id. Rejects with why not. */
     open(id: string, place: ViewPlace, background: string): Promise<string>;
     /** Closes a view; `hung`: the user stopped it because it did not answer. */

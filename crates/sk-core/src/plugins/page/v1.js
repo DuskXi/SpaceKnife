@@ -32,34 +32,23 @@
     }
   };
 
-  // The program takes 50 messages a second (a few more at once; what is printed counts too) and
-  // works on 8 calls at a time: what is more waits here instead of failing there.
+  // The program works on 8 calls at a time and keeps the pace itself, 50 a second: what is more waits
+  // here for an answer, and no timer, which hardly runs while nobody sees the page.
   const AT_ONCE = 8;
-  let room = 60;
   let open = 0; // calls sent, their answers not here yet
-  const soon = []; // what frees a place: never behind the calls that wait for one
-  const later = []; // calls
+  const later = [];
   const flush = () => {
-    while (room > 0) {
-      const c = soon.length ? null : open < AT_ONCE ? later.shift() : undefined;
-      if (c === undefined) return;
-      room--;
-      if (!c) channel.post(soon.shift());
-      else {
-        try {
-          c.sent = true;
-          open++;
-          channel.post(c.message);
-        } catch (e) {
-          c.failed(e instanceof RangeError ? new SkError("TOO_LARGE", e.message) : e); // or nothing JSON can say
-        }
+    while (open < AT_ONCE && later.length) {
+      const c = later.shift();
+      try {
+        c.sent = true;
+        open++;
+        channel.post(c.message);
+      } catch (e) {
+        c.failed(e instanceof RangeError ? new SkError("TOO_LARGE", e.message) : e); // or nothing JSON can say
       }
     }
   };
-  setInterval(() => {
-    room = Math.min(60, room + 3);
-    flush();
-  }, 100);
 
   let ids = 0;
   const calls = new Map();
@@ -77,7 +66,7 @@
       };
       const c = { message: { id, call: name, args }, sent: false, done: over(done), failed: over(failed), onPart };
       const stop = () => {
-        if (c.sent) soon.push({ cancel: id });
+        if (c.sent) channel.post({ cancel: id });
         else later.splice(later.indexOf(c), 1);
         c.failed(signal.reason);
       };
@@ -97,17 +86,16 @@
   });
 
   const PIECE = 170_000; // six bytes each at worst: \u0000
-  /** Sends a text in pieces that fit a message, no character cut in two; 10 MB a second, as the
-   *  window closes a page that sends more than 16. */
+  /** Sends a text in pieces that fit a message, no character cut in two, each when the program has
+   *  answered the one before: it answers at 10 MB a second, as the window closes a page that sends
+   *  more than 16. */
   const inPieces = async (text, send) => {
     for (let i = 0, end; ; i = end) {
       end = Math.min(text.length, i + PIECE);
       const last = text.charCodeAt(end - 1);
       if (end < text.length && last >= 0xd800 && last < 0xdc00) end--;
-      const piece = text.slice(i, end);
-      await send(piece);
+      await send(text.slice(i, end));
       if (end >= text.length) return;
-      await new Promise((r) => setTimeout(r, new TextEncoder().encode(JSON.stringify(piece)).length / 10_000));
     }
   };
 
@@ -213,20 +201,30 @@
 
   let news; // what the program doesn't know yet
   let pause = 0;
+  let said = "null"; // what it was told last
   /** Ten times a second at most, the last of it. */
   const tell = () => {
     pause = 0;
     if (news === undefined) return;
-    soon.push(news ? { busy: news } : { idle: 1 });
-    news = undefined;
-    flush();
+    const now = JSON.stringify(news);
+    if (now !== said) channel.post(news ? { busy: news } : { idle: 1 });
+    [news, said] = [undefined, now];
     pause = setTimeout(tell, 100);
   };
   const report = (b) => {
     news = b;
-    if (!pause) tell();
+    // (that it is over doesn't wait: a timer may take a minute)
+    if (!pause || !b) (clearTimeout(pause), tell());
   };
   const count = (n) => (Number.isFinite(n) && n >= 0 ? Math.round(n) : null);
+  /** Whether the user can be typing here: the program lets the page stay where it is then. */
+  const typing = () => {
+    let at = document.hasFocus() ? document.activeElement : null;
+    while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;
+    return !!at && (at.isContentEditable || at.matches("textarea, input:not([type=button], [type=submit], [type=reset], [type=checkbox], [type=radio], [type=range], [type=color], [type=file])"));
+  };
+  let at = null; // what it is at
+  for (const e of ["focus", "blur"]) window.addEventListener(e, () => at && setTimeout(() => at && report({ ...at, typing: typing() })), true);
   const busy = {
     /** Says what the page is at: `{ text, detail, done, total, stop, show }`. The program shows it,
      *  over the page's place while that has nothing to show yet, else in a bar; with `show: "icon"`
@@ -234,10 +232,11 @@
      *  it: that comes as the event `stop`. */
     set({ text, detail = "", done, total, stop = false, show = "bar" } = {}) {
       if (typeof text !== "string" || !text.trim()) throw new TypeError("sk.busy.set needs a text: what the page is at");
-      report({ text: text.slice(0, 400), detail: String(detail ?? "").slice(0, 1200), done: count(done), total: count(total), stop: !!stop, bar: show !== "icon" });
+      at = { text: text.slice(0, 400), detail: String(detail ?? "").slice(0, 1200), done: count(done), total: count(total), stop: !!stop, bar: show !== "icon" };
+      report({ ...at, typing: typing() });
     },
     /** It is over, however it ended. */
-    done: () => report(null),
+    done: () => report((at = null)),
   };
 
   const sk = {
@@ -288,8 +287,7 @@
     busy,
     /** There is something to see: for a page whose manifest says `waits = true`. */
     ready: () => {
-      soon.push({ up: 1 });
-      flush();
+      channel.post({ up: 1 });
     },
   };
   for (const v of Object.values(sk)) if (typeof v === "object") Object.freeze(v);

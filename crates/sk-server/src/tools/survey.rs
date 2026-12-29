@@ -12,8 +12,8 @@ use serde_json::{Map, Value, json};
 use sk_core::filter::FilterContext;
 use sk_core::insights::Word;
 use sk_core::survey::{
-    Is, Key, MAX_LISTS, MAX_SETS, MAX_VIEWS, Measure, Members, Names, Path, Refused, Rows, Set,
-    Sort, Sum, Survey, Table, row_bytes,
+    Is, Key, MAX_BYTES, MAX_LISTS, MAX_MEMBERS, MAX_SETS, MAX_VIEWS, Measure, Members, Names, Path,
+    Refused, Rows, Set, Sort, Sum, Survey, Table, row_bytes,
 };
 use sk_protocol::filter::FilterSyntax;
 use sk_protocol::filter_expr::Query;
@@ -55,23 +55,24 @@ const SHOWN: usize = 100;
 // ------------------------------------------------------------------ what is asked
 
 /// Conditions on a file or folder; all that are given have to hold. In names, `*` is any text and
-/// `?` a character, and `build/` is a folder's only. Case matters where paths start with `/`.
+/// `?` a character, and one with a `/` at its end is a folder's only. Case matters where paths start
+/// with `/`.
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 struct IsArgs {
     /// In `any` only: a name for this way to be one, given with each row as `as`.
     #[serde(rename = "as")]
     label: Option<String>,
-    /// It is called one of these: `["node_modules"]`, `["*.sln", "*.csproj"]`.
+    /// It is called one of these.
     name: Vec<String>,
     /// It is called none of these.
     name_none: Vec<String>,
-    /// Its path ends with one of these: `["AppData/Local/npm-cache"]`. With `/` in front: all of
-    /// the path below the drive is so: `["/Users/*"]`.
+    /// Its path ends with one of these: folders with `/` between them, and its own name last. With a
+    /// `/` in front as well: that is all of its path below the drive.
     path: Vec<String>,
     /// Its path ends with none of these.
     path_none: Vec<String>,
-    /// One of these lies directly in it: `["Cargo.toml"]` makes a set of Rust projects.
+    /// One of these lies directly in it (a kind of folder is often told best by a file in it).
     has: Vec<String>,
     /// Each of these lies directly in it.
     has_all: Vec<String>,
@@ -173,10 +174,10 @@ impl<'de> Deserialize<'de> for SetArgs {
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 struct MeasureArgs {
-    /// Leave out what lies in members of these sets. The table's own set: what lies in another of
-    /// its members counts for that one only.
+    /// Leave out what lies in members of these sets, and files that are members themselves. The
+    /// table's own set: what lies in another of its members counts for that one only.
     without: Vec<String>,
-    /// Only files that lie in members of one of these sets.
+    /// Only files that lie in members of one of these sets, or are one.
     #[serde(rename = "in")]
     within: Vec<String>,
     /// Only files that this filter matches, as `find` takes it.
@@ -205,7 +206,7 @@ struct TableArgs {
     holding: Vec<String>,
     /// With `of`: how much is in each, under names of your choice, with different things left out.
     measures: BTreeMap<String, MeasureArgs>,
-    /// With `of`: which of these names lie directly in each (`["*"]`: any, 40 at most).
+    /// With `of`: which of these names lie directly in each (`*`: any; 40 are shown at most).
     inside: Vec<String>,
     /// With `of`: the names directly in each that are none of these.
     inside_except: Vec<String>,
@@ -819,6 +820,24 @@ impl Look<'_> {
     }
 }
 
+/// Asked for more than one question may take: a code of its own, for whoever asks to know it by
+/// whatever the words are.
+pub(crate) fn too_much(e: &Refused, sets: &[String]) -> RpcError {
+    let below = "narrow it, or look below one folder with `path`";
+    let why = match e {
+        Refused::Members(k) => format!(
+            "more than {MAX_MEMBERS} files and folders are in these sets, most of them in {:?}: {below}",
+            sets.get(*k).map_or("", String::as_str)
+        ),
+        Refused::Groups => format!("a table of groups has too many of them: {below}"),
+        Refused::Room => format!(
+            "it takes more than {} MB to find and add up all of this at once: ask for less in one question, or look below one folder with `path`",
+            MAX_BYTES >> 20
+        ),
+    };
+    RpcError::invalid_params(why).with_data(json!({"code": "TOO_MANY"}))
+}
+
 impl Tools {
     pub(super) async fn survey(&self, a: SurveyArgs) -> RpcResult<Value> {
         let kept = &self.toolbox.inner.surveys;
@@ -851,6 +870,7 @@ impl Tools {
         let exact = sk_core::survey::is_exact(&h.store.read());
         let mut survey = build(&a, class_ids.clone(), exact).map_err(RpcError::invalid_params)?;
         survey.scope = scope;
+        let names: Vec<String> = a.sets.keys().cloned().collect();
         let token = crate::util::random_hex(8);
         let t = Instant::now();
         let done = crate::compute::compute(move || {
@@ -893,11 +913,7 @@ impl Tools {
             let page = answer.page();
             Ok::<_, Refused>((page, answer))
         });
-        let (page, answer) = done.await?.map_err(|Refused::TooMany| {
-            RpcError::invalid_params(
-                "too many items are of these sets: narrow the names, or look below one folder",
-            )
-        })?;
+        let (page, answer) = done.await?.map_err(|e| too_much(&e, &names))?;
         let mut page = page.map_err(RpcError::invalid_params)?;
         self.keep(answer, &page);
         page["under"] = json!(under);

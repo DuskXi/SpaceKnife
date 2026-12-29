@@ -317,6 +317,11 @@ impl Advisories {
         })
     }
 
+    /// How many of its entries this program understood, of those that weren't withdrawn.
+    pub fn count(&self) -> usize {
+        self.all.len()
+    }
+
     /// The entries about this plugin, those about harm first.
     pub fn about(&self, p: &What<'_>) -> Vec<&Advisory> {
         let mut out: Vec<&Advisory> = self.all.iter().filter(|a| a.hits(p)).collect();

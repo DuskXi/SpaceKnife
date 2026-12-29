@@ -83,6 +83,7 @@ export async function tauriApi(): Promise<SkApi> {
     },
     plugins: {
       prepare: () => send("plugin_prepare"),
+      warm: (place) => invoke<string>("plugin_warm", { place }),
       open: (id, place, background) => invoke<string>("plugin_open", { id, place, background }),
       close: (view, hung) => send("plugin_close", { view, hung }),
       place: (place, visible) => send("plugin_place", { place, visible }),

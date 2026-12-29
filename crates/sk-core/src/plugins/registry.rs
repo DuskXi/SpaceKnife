@@ -296,6 +296,25 @@ fn unsupported(e: &io::Error) -> bool {
     e.kind() == io::ErrorKind::Unsupported || e.raw_os_error().is_some_and(|c| code.contains(&c))
 }
 
+/// On Windows a file that was just written is often open in another program for a moment, a virus
+/// scanner or an index: it can't be replaced or taken away meanwhile. That is waited for, half a
+/// second at most.
+pub(super) fn patiently<T>(mut f: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    // denied (to be deleted, but still open), a sharing or lock violation, the file exists
+    let held = |e: &io::Error| {
+        cfg!(windows)
+            && e.raw_os_error()
+                .is_some_and(|c| [5, 32, 33, 80].contains(&c))
+    };
+    for wait in [5, 15, 50, 130, 300] {
+        match f() {
+            Err(e) if held(&e) => std::thread::sleep(std::time::Duration::from_millis(wait)),
+            done => return done,
+        }
+    }
+    f()
+}
+
 /// Writes a small file in one go: whole and on the drive before it takes the old one's place, for
 /// a USB drive that is pulled out right after.
 pub(super) fn write(file: &Path, text: &str) -> io::Result<()> {
@@ -311,15 +330,42 @@ pub(super) fn write_into(file: &Path, text: &str) -> io::Result<()> {
     let mut name = file.file_name().unwrap_or_default().to_os_string();
     name.push(".tmp");
     let tmp = file.with_file_name(name);
-    let mut f = std::fs::File::create(&tmp)?;
+    let mut f = patiently(|| std::fs::File::create(&tmp))?;
     f.write_all(text.as_bytes())?;
     f.sync_all()?;
     drop(f);
-    std::fs::rename(&tmp, file)
+    patiently(|| std::fs::rename(&tmp, file))
 }
 
 #[cfg(test)]
 mod tests {
+    /// Another program has the file open, and lets go of it a moment later.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_that_is_open_elsewhere_is_waited_for() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.json");
+        super::write(&file, "1").unwrap();
+        // (nobody else may delete or replace it)
+        let mut only = std::fs::OpenOptions::new();
+        let open = only.read(true).share_mode(1).open(&file).unwrap();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            drop(open);
+        });
+        super::write(&file, "2").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "2");
+        t.join().unwrap();
+        // one that stays so is an error, soon enough
+        let open = only.open(&file).unwrap();
+        let at = std::time::Instant::now();
+        assert!(super::write(&file, "3").is_err());
+        assert!(at.elapsed() < std::time::Duration::from_secs(5));
+        drop(open);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "2");
+    }
+
     use super::*;
 
     fn record(version: &str) -> Record {

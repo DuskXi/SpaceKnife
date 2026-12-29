@@ -13,9 +13,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
-use sk_core::plugins::page::{Addresses, BRIDGE, CHECK, CHECK_HOST, CHECK_ID};
+use sk_core::plugins::page::{Addresses, BRIDGE, CHECK, CHECK_HOST, CHECK_ID, Page};
 use sk_server::app::Server;
-use sk_server::plugins::{End, View as Plugin};
+use sk_server::plugins::End;
 use tauri::{AppHandle, Manager, WebviewWindow};
 use wry::dpi::{LogicalPosition, LogicalSize};
 
@@ -138,6 +138,55 @@ async fn system_sandbox(server: &Arc<Server>) -> bool {
     there
 }
 
+/// The view that only tries the walls, ahead of the first plugin's ([`plugin_warm`]). No plugin's view
+/// is called so.
+const TRIAL: &str = "trial";
+
+/// Nobody is waiting: tries the walls in a view made as a plugin's is, so that the first plugin the
+/// user opens doesn't have to wait for that. When it fails, or a plugin is opened meanwhile, nothing
+/// is lost: it is looked at then, as if this had not been. `ended`: it wasn't tried, and the last time
+/// a plugin was opened the program ended.
+#[tauri::command]
+pub async fn plugin_warm(app: AppHandle, window: WebviewWindow, place: Place) -> &'static str {
+    if let Some(news) = platform::unasked() {
+        return news;
+    }
+    let held = || CHECKED.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+    let Some(server) = app.state::<crate::backend::Backend>().server() else {
+        return "";
+    };
+    if held() || unsupported().is_some() {
+        return "";
+    }
+    let sandbox = system_sandbox(&server).await;
+    let page = Page::new(TRIAL, "", Default::default(), Addresses::tauri());
+    let whose = Whose {
+        id: TRIAL.into(),
+        plugin: TRIAL.into(),
+        page,
+    };
+    let made = on_main(&app, move || {
+        if SHOWN.with(|v| v.borrow().is_some()) {
+            return Ok(());
+        }
+        make(&window, &server, &whose, place, "#ffffff", sandbox).map_err(|e| e.to_string())
+    });
+    if let Err(e) = made.await.and_then(|r| r) {
+        tracing::warn!("plugin view: the check ahead: {e}");
+        let _ = on_main(&app, end_trial).await;
+    }
+    ""
+}
+
+fn end_trial() {
+    SHOWN.with(|v| {
+        let mut v = v.borrow_mut();
+        if v.as_ref().is_some_and(|v| v.id == TRIAL) {
+            close(v.take());
+        }
+    });
+}
+
 /// The plugins page is open: what it says of this computer has to be known.
 #[tauri::command]
 pub async fn plugin_prepare(app: AppHandle) {
@@ -182,7 +231,12 @@ pub async fn plugin_open(
     let (plugin, mut inbox) = (opened.view, opened.inbox);
     let sandbox = system_sandbox(&server).await;
     let view = plugin.id.clone();
-    let (s, p) = (server.clone(), plugin.clone());
+    let s = server.clone();
+    let p = Whose {
+        id: plugin.id.clone(),
+        plugin: plugin.plugin.clone(),
+        page: plugin.page.clone(),
+    };
     let made = on_main(&app, move || {
         SHOWN.with(|v| close(v.borrow_mut().take()));
         make(&window, &s, &p, place, &background, sandbox).map_err(|e| e.to_string())
@@ -342,10 +396,17 @@ fn ended(server: &Arc<Server>, view: &str, how: End) {
         .spawn(async move { server.plugin_host.end(&server, &view, how) });
 }
 
+/// Whose view it is, and what it may load.
+struct Whose {
+    id: String,
+    plugin: String,
+    page: Page,
+}
+
 fn make(
     window: &WebviewWindow,
     server: &Arc<Server>,
-    plugin: &Arc<Plugin>,
+    plugin: &Whose,
     place: Place,
     background: &str,
     sandbox: bool,
@@ -489,6 +550,9 @@ fn make(
     server.rt.spawn(async move {
         tokio::time::sleep(READY_WITHIN).await;
         let _ = app.run_on_main_thread(move || {
+            if id == TRIAL {
+                return end_trial(); // over long ago, if it went well
+            }
             with(&id, |v| {
                 if !v.loaded.load(Ordering::Relaxed) {
                     tracing::error!("plugin view: not closed off within {READY_WITHIN:?}");
@@ -574,12 +638,18 @@ fn after_check(app: &AppHandle, server: &Arc<Server>, id: &str) {
                     return;
                 }
                 *CHECKED.lock().unwrap_or_else(|e| e.into_inner()) = Some(platform::version(v));
+                if id == TRIAL {
+                    return;
+                }
                 v.loaded.store(true, Ordering::Relaxed);
                 if let Err(e) = v.view.load_url(&url) {
                     tracing::error!("plugin view: {e}");
                     ended(&server, &id, End::Failed);
                 }
             });
+            if id == TRIAL {
+                end_trial();
+            }
         });
     });
 }
