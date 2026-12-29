@@ -762,19 +762,23 @@ pub fn groups_in(
     let each = |id, owner, m| in_tree.add(id, owner, m);
     let (mut out, by) = sorted(nodes, node, most, found, each)?;
     let tree = &classes.kinds.tree;
-    let mut sums = vec![vec![(0, 0); tree.details()]; PURPOSES];
+    let mut sums = vec![vec![[(0, 0); 2]; tree.details()]; PURPOSES];
     let went = by.all();
     let went = |owner: u32, m: Material| Some(went.get(owner as usize)?.as_ref()?[m as usize]);
-    for (&(owner, m, detail), &sum) in in_tree.sums() {
+    for (&(owner, m, detail, own), &sum) in in_tree.sums() {
         if let Some(p) = went(owner, m) {
-            in_tree::more(&mut sums[p as usize][detail as usize], sum);
+            in_tree::more(
+                &mut sums[p as usize][detail as usize][usize::from(own)],
+                sum,
+            );
         }
     }
     for (&id, &(purpose, owner, m)) in &by.single {
-        let (detail, (bytes, files)) = in_tree.of(id);
+        let (detail, own, (bytes, files)) = in_tree.of(id);
+        let at = (detail as usize, usize::from(own));
         if let Some(p) = went(owner, m) {
-            in_tree::more(&mut sums[p as usize][detail as usize], (-bytes, -files));
-            in_tree::more(&mut sums[purpose as usize][detail as usize], (bytes, files));
+            in_tree::more(&mut sums[p as usize][at.0][at.1], (-bytes, -files));
+            in_tree::more(&mut sums[purpose as usize][at.0][at.1], (bytes, files));
         }
     }
     for g in &mut out.list {

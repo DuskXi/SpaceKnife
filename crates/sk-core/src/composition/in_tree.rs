@@ -15,8 +15,15 @@ use crate::layout::Classes;
 
 /// Allocated bytes, and files.
 pub(super) type Sum = (i64, i64);
-/// The profile the files count in, what they are, and their place in the tree's third level.
-pub(super) type Key = (u32, Material, u8);
+/// The profile the files count in, what they are, their place in the tree's third level, and whether
+/// they are in the class they have by themselves (no folder has taken them over).
+pub(super) type Key = (u32, Material, u8, bool);
+/// Per place in the tree's third level what was taken over, and what is in its own class.
+pub(super) type Sums = Vec<[Sum; 2]>;
+
+/// So much of it in its own class is enough: on a whole drive the films in games may be a little more
+/// than those that are just films, and yet films aren't the game's.
+const OWN: i64 = 4;
 
 pub(super) struct InTree<'a> {
     nodes: &'a Nodes,
@@ -36,14 +43,17 @@ impl<'a> InTree<'a> {
         }
     }
 
-    pub fn of(&self, id: NodeId) -> (u8, Sum) {
-        let detail = self.classes.detail_of(self.nodes, id);
-        (detail, (self.nodes.alloc(id), 1))
+    /// Where in [`Sums`] a file counts, and as what.
+    pub fn of(&self, id: NodeId) -> (u8, bool, Sum) {
+        let class = self.classes.cls_of(self.nodes, id);
+        let own = class == self.classes.ext_cls_of(self.nodes, id);
+        let detail = self.classes.detail_as(self.nodes, id, class);
+        (detail, own, (self.nodes.alloc(id), 1))
     }
 
     pub fn add(&mut self, id: NodeId, owner: u32, m: Material) {
-        let (detail, one) = self.of(id);
-        let key = (owner, m, detail);
+        let (detail, own, one) = self.of(id);
+        let key = (owner, m, detail, own);
         match &mut self.run {
             Some((k, sum)) if *k == key => more(sum, one),
             run => {
@@ -68,15 +78,30 @@ pub(super) fn more(sum: &mut Sum, by: Sum) {
 
 /// What most of it is, from the class down: the largest class, in that the largest group, in that
 /// the largest kind. (A game's only kind may be larger than any one of what the most is.)
-pub(super) fn mostly(tree: &Tree, sums: &[Sum]) -> Option<u8> {
-    let details = || (0..tree.details().min(sums.len()) as u8).filter(|&d| sums[d as usize].1 > 0);
+pub(super) fn mostly(tree: &Tree, sums: &Sums) -> Option<u8> {
+    let all = |own: usize| {
+        let mut all = (0, 0);
+        sums.iter().for_each(|s| more(&mut all, s[own]));
+        all
+    };
+    let (taken, own) = (all(0), all(1));
+    let part = |own: i64, taken: i64| own > 0 && own * OWN >= own + taken;
+    let by_own = part(own.0, taken.0) || own.0 + taken.0 == 0 && part(own.1, taken.1);
+    let sum = |d: u8| {
+        let [taken, own] = sums[d as usize];
+        if by_own {
+            own
+        } else {
+            (taken.0 + own.0, taken.1 + own.1)
+        }
+    };
+    let details = || (0..tree.details().min(sums.len()) as u8).filter(|&d| sum(d).1 > 0);
     let largest = |of: &mut dyn Iterator<Item = (usize, Sum)>| -> Option<usize> {
         let mut all: HashMap<usize, Sum> = HashMap::new();
         of.for_each(|(i, sum)| more(all.entry(i).or_default(), sum));
         let most = all.into_iter().max_by_key(|&(i, sum)| (sum, Reverse(i)));
         most.map(|(i, _)| i)
     };
-    let sum = |d: u8| sums[d as usize];
     let top = largest(&mut details().map(|d| (tree.top_of(d), sum(d))))?;
     let in_top = || details().filter(|&d| tree.top_of(d) == top);
     let mid = largest(&mut in_top().map(|d| (tree.mid_of(d), sum(d))))?;

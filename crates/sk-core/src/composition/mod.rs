@@ -41,10 +41,10 @@ pub fn look_in(nodes: &Nodes, node: NodeId, classes: &Classes) -> Result<Look, S
     let mut out = look_and(nodes, node, found, |id, owner, m| in_tree.add(id, owner, m))?;
     let tree = &classes.kinds.tree;
     for p in &mut out.parts {
-        let mut sums = vec![(0, 0); tree.details()];
-        for (&(_, m, detail), &sum) in in_tree.sums() {
+        let mut sums = vec![[(0, 0); 2]; tree.details()];
+        for (&(_, m, detail, own), &sum) in in_tree.sums() {
             if m == p.material {
-                in_tree::more(&mut sums[detail as usize], sum);
+                in_tree::more(&mut sums[detail as usize][usize::from(own)], sum);
             }
         }
         p.detail = in_tree::mostly(tree, &sums);
