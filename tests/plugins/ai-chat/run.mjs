@@ -10,7 +10,7 @@
 //
 // 还有一组只在 Linux、macOS 上跑、要写明才跑的 --group names：名字里有换行、反斜杠、引号，或者不是 UTF-8。
 // --group view：切换用户正在看的视图。
-// --group busy：程序画的加载画面、进度条和「停下」，面板收起来以后回答不变慢（plugins.md 第 5.7 节）。
+// --group busy：程序画的加载画面、进度条和「停下」，面板收起来以后回答不变慢（plugins.md 第 5.7 节）；AI 正在看哪里，图上描哪里（第 5.8 节）。
 // 几组互不依赖，各起一份程序、一份数据、一个假服务；不写 --group 时一组接一组。要同时跑就各用一个桌面：
 // 同一个桌面上的两个窗口会抢焦点、互相遮住（被遮住的不出帧）。
 //
@@ -1009,6 +1009,40 @@ const GROUPS = { openai: {
     const text = await ui.eval(`[...document.querySelectorAll(".answer")].at(-1)?.innerText ?? ""`);
     check(text.includes("你停下了它") && !text.includes("不该看到"), `按进度条上的「停下」，回答停住（断开了 ${(fake.dropped ?? 0) - sent} 个请求）`);
     await until(async () => !(await bar()), "停下以后收起来");
+  },
+  /** AI 正在看哪里，图上就描哪里（plugins.md 第 5.8 节，程序自己描的）：只在模型还在工作时亮，换一处就跟着换，答完、停下就灭。 */
+  async 正在看哪里() {
+    // 50 毫秒看一次：描着没有、状态栏写着什么、图标说不说在忙
+    await app.main.eval(`(window.looks = [], window.looking = setInterval(() => window.looks.push([Date.now(), [...document.querySelectorAll(".look-tag")].map((e) => e.textContent).join("｜"), document.querySelector(".status-look")?.textContent ?? "", !!document.querySelector(".title-btn.working")]), 50), 1)`);
+    const looks = async () => JSON.parse(await app.main.eval(`JSON.stringify(window.looks)`));
+    const list = async (path) => ({ calls: [{ name: "list_children", args: { scan_id: (await context()).scan.scan_id, path } }] });
+    const places = [under("photos"), under("web-app")];
+    // 最后说一个文件夹能删：答完以后插件会去核对，那也不算「正在看」
+    fake.answer = async ({ turn }) => (await sleep(1800), turn < 2 ? list(places[turn]) : { pause: 40, text: `照片最多。\`${under("tool")}\` 可以删掉。`.repeat(6) });
+    await ask("帮我看看哪些能删", 60, async () => {
+      await until(async () => (await looks()).at(-1)[2].includes("photos"), "状态栏写着正在看 photos");
+      await app.main.shot("62-正在看哪里");
+      await until(async () => (await looks()).at(-1)[2].includes("web-app"), "换到 web-app");
+    });
+    const done = Date.now();
+    await sleep(4000);
+    const all = await looks();
+    const lit = all.filter((x) => x[1] || x[2]);
+    check(all.some((x) => x[1].includes("AI 助手") && x[2].includes("photos")) && all.some((x) => x[1] && x[2].includes("web-app")), `查哪个文件夹，图上就描哪个：${[...new Set(lit.map((x) => x[1]))].join("；")}`);
+    // （程序一秒最多换两次多一点：图标歇了以后，描着的最多晚半秒灭）
+    const late = lit.filter((x) => !x[3] && !all.some((y) => y[3] && x[0] - y[0] >= 0 && x[0] - y[0] < 500));
+    if (late.length) console.log(`  （变化：${all.filter((x, i) => !i || x.slice(1).join() !== all[i - 1].slice(1).join()).map((x) => `${x[0] - done} ${x[2] || "没在看"}${x[1] ? "＋描着" : ""} ${x[3] ? "忙" : "闲"}`).join("；")}）`);
+    check(!late.length, `只在忙的时候描着（描着 ${lit.length} 次，不该描的 ${late.length} 次${late.length ? `：${JSON.stringify(late[0])}` : ""}）`);
+    check(lit.every((x) => x[0] < done + 2500), `答完、核对完就灭：最后一次描着在答完${lit.at(-1)[0] <= done ? "以前" : `以后 ${lit.at(-1)[0] - done} 毫秒`}`);
+    // 停下也马上灭
+    fake.answer = async ({ turn }) => (await sleep(turn ? 20_000 : 500), turn ? { text: "不该看到这句。" } : list(places[0]));
+    await ask("再看一眼照片", 15, async () => {
+      await until(async () => (await looks()).at(-1)[2].includes("photos"), "又在看 photos");
+      await ui.eval(`(document.querySelector(".send.stop").click(), 1)`);
+    });
+    await until(async () => !(await looks()).at(-1)[2], "停下以后灭", 3);
+    check(!(await looks()).at(-1)[1], "按「停下」，描的马上没了");
+    await app.main.eval(`(clearInterval(window.looking), 1)`);
   },
   /** 面板收起来接着答：页面不变慢，图标上看得出在忙；答完了才歇着。 */
   async 收起来() {

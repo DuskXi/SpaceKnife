@@ -110,11 +110,46 @@ export async function compared(now, before, sides) {
   const whole = lists.map((l) => (l.folder ? size(l.folder) : (l.items ?? []).reduce((n, i) => n + size(i), 0)));
   return { rows, now: whole[0] - left[0], was: whole[1] - left[1], unseen: unseen.sort((x, y) => y.bytes - x.bytes).map(({ bytes: _, ...x }) => x) };
 }
-/** How many folders each of two scans couldn't read, when that isn't the same: some of a change may be only that. */
-export async function unevenly(sides) {
-  const [now, was] = await Promise.all(sides.map((s) => stateOf(s.ask, s.scan_id)));
-  return now.unread === was.unread ? null : { now: now.unread, was: was.unread };
+/** With more files than this in it, a folder isn't gone through in both scans only to say this. */
+const COMPARED = 1_000_000;
+/** Which folders below `path` only one of two scans read: `[{ why, path, older }]`; null: that can't be found out. */
+async function apart(sides, path) {
+  try {
+    const both = await Promise.all(sides.map((s) => s.ask("describe", { path, top: 1 })));
+    if (both.some((x) => (x.files ?? 0) > COMPARED)) return null;
+    const said = await sides[0].ask("compare_folders", { left_scan_id: sides[0].scan_id, left_path: path, right_scan_id: sides[1].scan_id, right_path: path, moves: "off", limit: 100 });
+    if (typeof said?.identical !== "boolean") return null;
+    const list = said.not_compared ?? [];
+    if (list.length >= 100) return null;
+    const sep = onWindows(path) ? "\\" : "/";
+    const at = (x) => (x.path === "." ? path : `${path.replace(/[\\/]+$/, "")}${sep}${x.path}`);
+    return list.filter((x) => !list.some((y) => y.path === x.path && y.side !== x.side)).map((x) => ({ why: x.why === "not read yet" ? "unfinished" : "denied", path: at(x), older: x.side === "right" }));
+  } catch (e) {
+    if (e?.name === "AbortError" || e?.gone || e?.spent) throw e;
+    return isLost(e) ? [] : null; // (in only one of them: then nothing in it was compared)
+  }
 }
-export const unevenSays = (x) => t("没能读的文件夹，以前那次 {was} 个，这次 {now} 个：变了的，有一部分可能只是没读到。", { was: x.was, now: x.now });
+/**
+ * What of a change between two scans may be only that one of them couldn't read a folder: `{ where }`, which; or, where
+ * that would take too long to find out, `{ now, was }`, how many each couldn't read; null when nothing is.
+ * @param known those that are left out of the change already, and said
+ */
+export async function unevenly(sides, path = null, known = []) {
+  const [now, was] = await Promise.all(sides.map((s) => stateOf(s.ask, s.scan_id)));
+  if (!now.unread && !was.unread) return null;
+  const which = path && (await apart(sides, path));
+  if (!which) return { now: now.unread, was: was.unread };
+  const where = which.filter((x) => !known.some((k) => samePath(x.path, k.path) || within(x.path, k.path)));
+  return where.length ? { where: where.slice(0, 8) } : null;
+}
+export function unevenSays(x) {
+  if (Array.isArray(x.where)) return t("{what}：变了的，有一部分可能只是没读到。", { what: x.where.filter(isUnseen).slice(0, 4).map(unseenSays).join(t("；")) + (x.where.length > 4 ? t("（还有 {n} 处）", { n: x.where.length - 4 }) : "") });
+  if (x.was === x.now) return t("两次扫描各有 {n} 个文件夹没能读，不一定是同样几个：变了的，有一部分可能只是没读到。", { n: x.now });
+  return t("没能读的文件夹，以前那次 {was} 个，这次 {now} 个：变了的，有一部分可能只是没读到。", { was: x.was, now: x.now });
+}
+/** The same for a model. */
+export const unevenTold = (x) => (x.where ? `only one of the two scans could read ${x.where.map((y) => `${JSON.stringify(y.path)} (not ${y.older ? "the earlier" : "this"} one)`).join(", ")}` : `each scan couldn't read some folders (${x.was} then, ${x.now} now), maybe not the same`) + ": some of the change may be only that";
+/** What of a listing couldn't be read, as `unseen`: it looks empty, and isn't. */
+export const unreadIn = (items) => (items ?? []).filter((i) => closed(i) && !i.size_on_disk && i.path).map((i) => ({ why: closed(i), path: i.path }));
 /** What is missing from a chart because a scan didn't see it, for the user; "" when nothing is. */
 export const missingSays = (list) => (list?.length ? t("{what}：有多大不知道，没有画，也没有算进去。", { what: list.slice(0, 4).map(unseenSays).join(t("；")) + (list.length > 4 ? t("（还有 {n} 处）", { n: list.length - 4 }) : "") }) : "");

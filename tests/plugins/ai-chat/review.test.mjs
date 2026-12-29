@@ -48,8 +48,8 @@ async function drawn(panel, title = "看看", more = {}) {
   if (p.all(".question").length) p.click("新对话");
   const n = fake.chats().length;
   p.ask("画一张图"); // （开放式的问题，插件会先退回一次、再补一次）
-  await until(() => fake.chats().length >= n + 2 && !p.busy(), "答完");
-  await sleep(400);
+  await until(() => fake.chats().length >= n + 2 && !p.busy(), "答完", 20_000);
+  await p.settled();
   // 不点开就看得到的字
   const seen = p.all(".chart.design").map((c) => {
     const copy = c.cloneNode(true);
@@ -963,7 +963,7 @@ const CASES = {
     const p = await open("claude", { tools: { ...tools(), ...disk } });
     p.ask("画一张图");
     await until(() => fake.chats().length >= 3 && !p.busy(), "答完");
-    await sleep(400);
+    await p.settled();
     for (const [where, e] of [["正文", p.all(".answer .md").at(-1)], ["图", p.all(".chart.design")[0]]]) if (/918/.test(e?.textContent ?? "")) assert.ok(e.querySelector(".unsure.number"), `${where}里的 918 GB 没有记号：${e.textContent.slice(0, 160)}`);
   },
   async "AI-60 同一处算了两遍，用户也要看得到"() {
@@ -971,7 +971,7 @@ const CASES = {
     const p = await open("claude", { tools: { ...tools(), ...disk } });
     p.ask("画一张图");
     await until(() => fake.chats().length >= 2 && !p.busy(), "答完");
-    await sleep(400);
+    await p.settled();
     const text = p.text(".chart.design");
     assert.ok(!/785 GB/.test(text) || /重复|两遍|两次/.test(text), `整个扫描才 537 GB，图上写着：${text.slice(0, 200)}`);
   },
@@ -1068,7 +1068,7 @@ const CASES = {
     const p = await open("claude", { tools: { ...tools(), show: { run: () => Object.assign(new Error("the user is using the window"), { code: "NOT_NOW" }) } } });
     p.ask("切到火焰图看看");
     await until(() => fake.chats().length >= 2 && !p.busy(), "答完");
-    await sleep(300);
+    await p.settled();
     const n = p.all("button").filter((b) => /切过去/.test(b.textContent)).length;
     assert.ok(n >= 1 && n <= 4, `有 ${n} 个按钮`);
   },
@@ -1181,6 +1181,49 @@ const CASES = {
     }
   },
 
+  async "AI-79 数字紧挨着汉字，中间没有空格，也要核对：正文"() {
+    const { sourcesOf, doubtful } = await core("numbers.js");
+    const from = sourcesOf([{ role: "tool", ok: true, text: '{"size_on_disk":12}' }]);
+    for (const [text, said] of [["能腾出900GB。", "900GB"], ["能腾出900 GB空间。", "900 GB"], ["缓存占了95%。", "95%"], ["有5000个重复文件。", "5000"], ["envs有900GB，约剩50GB。", "900GB"]]) assert.ok(Object.keys(doubtful(text, from)).some((x) => x === said), `「${text}」没有记号`);
+  },
+  async "AI-79 数字紧挨着汉字，中间没有空格，也要核对：标题、行的名字、估的数"() {
+    const total = (path, name) => ({ from: "total", path: `${HOME}\\${path}`, ...(name && { name }) });
+    const a = await drawn({ mark: "bars", data: [total("envs", "能腾出900GB的缓存"), total("datasets")] }, "能腾出900GB");
+    assert.doesNotMatch(a.seen, /900\s*GB/);
+    const b = await drawn({ mark: "bars", data: [total("envs"), total("datasets")] }, "垃圾占了95%");
+    assert.doesNotMatch(b.seen, /95%/);
+    const c = await drawn({ mark: "waterfall", data: [{ from: "total", name: "现在" }, { from: "calc", name: "缓存", formula: "-400 GB" }] }, "清理后剩137GB");
+    assert.ok(!/137\s*GB/.test(c.whole) || /约|≈/.test(c.whole), c.whole);
+  },
+  async "AI-80 英文标题里的 most of，也要和说的那一项对"() {
+    globalThis.sk = { tools: { call: async (name, a) => disk[name].run(a ?? {}) } };
+    const { design } = await core("design.js");
+    for (const title of ["envs is most of it", "envs takes up most of the space"]) {
+      const c = await design({ scan_id: "s1", title, panels: [{ mark: "bars", data: [{ from: "children" }] }] }, { missing: [] });
+      assert.ok(c.title !== title || c.off, `envs 只占 6%：${c.title}`);
+    }
+  },
+  async "AI-81 两次扫描读不了的文件夹不一样多，写成百分比也要说一声"() {
+    const G = 2 ** 30;
+    const size = { now: 40, old: 100 };
+    globalThis.sk = { tools: { call: async (name, a) => {
+      if (name === "list_scans") return { scans: [{ scan_id: "now", state: "done", roots: ["D:\\ml"], unreadable_folders: 2 }, { scan_id: "old", state: "done", roots: ["D:\\ml"] }] };
+      return { path: a.path ?? "D:\\ml", kind: "dir", files: 1, size_on_disk: size[a.scan_id] * G };
+    } } };
+    const { calculate } = await core("calc.js");
+    const of = async (formula) => (await calculate({ scan_id: "now", formulas: [`x = ${formula}`] }, {})).calc[0];
+    assert.match(String((await of("size('D:\\ml') - size('old::D:\\ml')")).said), /没能读/);
+    assert.match(String((await of("growth(size('D:\\ml'), size('old::D:\\ml'))")).said), /没能读/, "增长 −60% 没有写");
+  },
+  async "AI-82 里面有读不了的文件夹，图上要写明"() {
+    const G = 2 ** 30;
+    const items = [{ path: "D:\\ml\\a", name: "a", kind: "dir", files: 1, size_on_disk: 5 * G }, { path: "D:\\ml\\b", name: "b", kind: "dir", files: 1, size_on_disk: 3 * G }, { path: "D:\\ml\\secret", name: "secret", kind: "dir", files: 0, size_on_disk: 0, flags: ["access_denied"] }];
+    globalThis.sk = { tools: { call: async (name, a) => (name === "list_scans" ? { scans: [{ scan_id: "s1", state: "done", roots: ["D:\\ml"], unreadable_folders: 1 }] } : name === "list_children" ? { folder: { path: "D:\\ml", size_on_disk: 8 * G }, total: 3, items } : { path: a.path ?? "D:\\ml", kind: "dir", files: 2, size_on_disk: 8 * G }) } };
+    const { design, cutOf, linesOfPanel } = await core("design.js");
+    const { panels: [p] } = await design({ scan_id: "s1", title: "看看", panels: [{ mark: "bars", data: [{ from: "children" }] }] }, { missing: [] });
+    assert.match(`${cutOf(p)}${linesOfPanel(p).map((l) => l.name)}`, /secret/, "secret 有多大不知道，图上一个字没有");
+  },
+
   // ------------------------------------------------------------------ 查过没有问题的
   async "好的：算式只认写死的几个函数，没有 eval，也不顺着原型往上找"() {
     globalThis.sk = { tools: { call: async (name, a) => disk[name].run(a) } };
@@ -1199,7 +1242,7 @@ const CASES = {
     const p = await open("claude", { tools: { ...tools(), ...disk } });
     p.ask("画一张图");
     await until(() => fake.chats().length >= 2 && !p.busy(), "答完");
-    await sleep(300);
+    await p.settled();
     assert.equal(p.all("img, iframe, object").length, 0);
     assert.equal(p.all(".answer .md .chart.design").length, 1);
     assert.ok(!asked.some((u) => u.includes("a.example")), asked.join("、"));

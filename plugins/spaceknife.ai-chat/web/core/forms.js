@@ -1,7 +1,9 @@
 // Panels of a design that aren't rows of sizes (design.js): all drives side by side, and folders on several
 // levels at once. The program is asked for every number; what can't be told is said and not drawn.
 
-import { flat, nameOf } from "./paths.js";
+import { whereHomeIs } from "./design.js";
+import { flat, nameOf, onWindows, samePath } from "./paths.js";
+import { largeIn } from "./survey.js";
 import { compared, unevenly } from "./seen.js";
 
 /** How many levels there may be, and how much of the whole a folder has to be to get a place of its own, and
@@ -28,13 +30,33 @@ export async function drivesOf(ask) {
  * @param worth `(item)` → its size, or how many files
  * @returns `{ rows, total, path, hidden }`; `hidden`: folders that would be large enough but were not looked into
  */
-export async function levelsOf(ask, path, levels, worth) {
+/** The largest first; as large as each other, by name: always the same picture. */
+const bySize = (a, b) => b.value - a.value || (a.path < b.path ? -1 : 1);
+export async function levelsOf(ask, path, levels, worth, files = false) {
   const top = await ask("describe", { path, top: 1 });
   if (top.kind !== "dir") throw new Error(`${top.path} is not a folder`);
   const total = worth(top);
   if (!(total > 0)) throw new Error("there is nothing in it");
   const root = { name: nameOf(top.path) || top.path, path: top.path, value: total, level: 0, from: 0, branch: -1, dir: true, kids: [] };
   let [now, left, hidden] = [[root], LOOKED, 0];
+  // (all of them in one go, where the program can, and what kind of files each is; by size only)
+  const large = files ? null : await largeIn(ask, top.path, SEEN * total);
+  // (the user's folder is `~` wherever it is: what is above it has to be known)
+  if (large && (await whereHomeIs([...large, { path: top.path }], ask))) {
+    const key = (p) => flat(p).replace(onWindows(p) ? /[\\/]$/ : /\/$/, "");
+    const full = (x) => x.full ?? x.path;
+    const above = (x) => key(full(x).slice(0, full(x).length - nameOf(full(x)).length));
+    const at = new Map([[key(full(large.find((x) => samePath(x.path, top.path)) ?? top)), root]]);
+    for (const x of large.filter((y) => !samePath(y.path, top.path)).sort((a, b) => full(a).length - full(b).length)) {
+      const around = at.get(above(x));
+      if (!around || around.level >= levels) continue;
+      const k = { name: nameOf(x.path), path: x.path, value: x.size, level: around.level + 1, dir: x.dir, class: x.class, modified: x.modified, kids: [] };
+      around.kids.push(k);
+      at.set(key(full(x)), k);
+    }
+    for (const x of at.values()) x.kids.sort(bySize);
+    now = [];
+  }
   for (let level = 1; level <= levels && now.length; level++) {
     const into = now.filter((x) => x.dir && x.value >= INTO * total).sort((a, b) => b.value - a.value);
     hidden += Math.max(0, into.length - left);
@@ -47,7 +69,7 @@ export async function levelsOf(ask, path, levels, worth) {
           x.kids = items
             .map((i) => ({ name: i.name ?? nameOf(i.path), path: i.path, value: worth(i), level, dir: i.kind === "dir", class: i.class, modified: i.modified, kids: [] }))
             .filter((i) => i.value >= SEEN * total)
-            .sort((a, b) => b.value - a.value);
+            .sort(bySize);
           return x.kids;
         }),
       )
@@ -119,5 +141,5 @@ export async function whereChanged(ask, path, older, scan_id) {
   }
   const from = at.replace(/[\\/]+$/, "").length + 1;
   const rows = [...done, ...now].filter((r) => r.value).map(({ path: p, was, now, value, gone }) => ({ name: p.length > from && flat(p).startsWith(flat(at.replace(/[\\/]+$/, ""))) ? p.slice(from) : p, ...(!gone && { path: p }), was, now, value })).sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
-  return { rows, was, total: is - was, path: at, unseen, uneven: await unevenly(sides) };
+  return { rows, was, total: is - was, path: at, unseen, uneven: await unevenly(sides, at, unseen) };
 }

@@ -210,6 +210,23 @@ const CASES = {
     await until(() => fake.chats().length === 2 && !p.busy(), "改了再问");
     assert.ok(JSON.stringify(fake.chats()[1].body).includes("b.iso"));
   },
+  async "程序答得很慢时：估的记号和图一起出来，「说能删的」的记号晚一点也一定来，这段时间一直说在忙"() {
+    const slow = Object.fromEntries(Object.entries({ ...tools(), ...disk.tools }).map(([k, x]) => [k, { ...x, run: async (a) => (await sleep(250), x.run(a)) }]));
+    const p = await open("claude", { tools: slow });
+    const HOME = disk.HOME;
+    // （「≈」是估的，和图一起来；「?」是核对出来的）
+    const marks = () => p.all(".chart.design .unsure").map((e) => e.textContent.trim()[0]).sort().join("");
+    fake.answer = ({ turn }) => (turn ? { text: "看图。" } : { calls: [{ name: "design_chart", args: { scan_id: "s1", title: "整理以后剩 103 GB", panels: [{ mark: "waterfall", data: [{ from: "total", name: "现在" }, { from: "total", path: `${HOME}\\envs`, name: "旧东西" }, { from: "calc", name: "估的", formula: "-400 GB" }] }] } }] });
+    p.ask("画一张图");
+    await until(() => p.all(".chart.design").length && !p.busy(), "答完", 20_000);
+    assert.match(p.text(".chart.design figcaption"), /约 103 GB/);
+    assert.match(p.all(".chart.design [role=row]").at(-1).textContent, /约 103 GB/);
+    assert.equal(marks().replaceAll("≈", ""), ""); // （还在核对）
+    assert.equal(p.doing?.text, "在核对");
+    await p.settled();
+    assert.match(marks(), /[?!]/, "核对完了还没有记号");
+    assert.equal(p.doing, null);
+  },
   async "模型设计的图：每种图形都画得出来，数字都在表里，名字只是文字，点了能定位"() {
     const p = await open("claude", { tools: { ...tools(), ...disk.tools } });
     const evil = "<img src=x onerror=alert()>";

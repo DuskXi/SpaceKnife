@@ -14,7 +14,7 @@
 import { MARKS } from "./reading.js";
 import { designText, designToModel, sound } from "./design.js";
 import { size, t } from "./i18n.js";
-import { compared, isUnseen, missingSays, unevenly, unevenSays } from "./seen.js";
+import { compared, isUnseen, missingSays, unevenly, unevenSays, unreadIn } from "./seen.js";
 import { flat, nameOf as lastOf, onWindows, within } from "./paths.js";
 
 export const CHART = "chart";
@@ -70,6 +70,7 @@ export function chartOf(name, args, said) {
     c = { kind: "ranking", of: "query", query: said.query, path: said.under, scan, total: said.matching_size_on_disk, count: said.matching_files, rows };
   }
   const done = finish(c);
+  if (done && name === "list_children" && unreadIn(said.items).length) done.unseen = unreadIn(said.items);
   if (done && !args.path) done.whole = true;
   return done;
 }
@@ -93,7 +94,7 @@ function finish(c) {
 export async function collect(args, { signal } = {}) {
   const { kind, scan_id } = args;
   const path = args.path || undefined;
-  const ask = (name, more) => sk.tools.call(name, { scan_id, ...more }, { signal });
+  const ask = (name, more) => sk.tools.call(name, name === "compare_folders" ? more : { scan_id, ...more }, { signal });
   let c;
   if (kind === "share") c = chartOf("list_children", args, await ask("list_children", { path, limit: 50 }));
   else if (kind === "ranking" && args.query) c = chartOf("find", { scan_id }, await ask("find", { path, query: args.query, limit: ROWS }));
@@ -123,7 +124,7 @@ export async function collect(args, { signal } = {}) {
     const sides = [{ ask, scan_id }, { ask: (name, a) => sk.tools.call(name, name === "list_scans" ? {} : { ...a, scan_id: older }, { signal }), scan_id: older }];
     const x = await compared(now, await sides[1].ask("list_children", { path: now.folder?.path ?? path, limit: 500 }), sides);
     c = changes(x, now.folder?.path ?? "", scan_id);
-    const uneven = await unevenly(sides);
+    const uneven = await unevenly(sides, c?.path || null, x.unseen);
     if (c && x.unseen.length) c.unseen = x.unseen;
     if (c && uneven) c.uneven = uneven;
     if (!c) throw new Error("nothing in this folder changed its size between the two scans");

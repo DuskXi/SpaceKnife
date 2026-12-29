@@ -31,25 +31,38 @@ function spokenOf(text, r) {
 
 /** Of the few largest together, not of one. */
 const FEW = /几(?:个|项|处|类|家|样)|少数|前\s*[\d一二三四五六七八九十]+\s*(?:个|项|名|大)?|这(?:几|两|三|四|五)|\b(?:a few|few|handful|top \w+|these)\b/i;
+/** Words that name nothing in a sentence about more than half. */
+const NOTHING = /最大|最多|头号|大头|单独|总共|全部|整个|一共|文件夹|文件|目录|东西|空间|地方|磁盘|硬盘|其中|里面|这里|超过|已经|几乎|差不多|[的占了就一两二三四五六七八九十几个项处类它有是都只光仅掉去被用这那里中上下和与在盘前]|\b(?:the|an?|one|two|three|four|five|top|few|folders?|files?|items?|things?|it|its|is|are|was|takes?|took|makes?|up|has|have|of|space|disk|drive|storage|all|this|that|these|those|here|in|on|just|only|single|alone|and|with|by|used?|largest|biggest|together|for|almost|already)\b/gi;
+/** What a text says it of, or null when that is nothing with a name: `{ rows }`, those it may be; none: something that the
+ *  chart doesn't have. */
+function saidOf(text, p, rows) {
+  const named = rows.filter((r) => spokenOf(text, r) >= 0);
+  if (named.length) return { rows: named };
+  const clause = text.split(/[，。；,;:：!！?？\n]/).find((x) => x.search(HALF) >= 0) ?? text;
+  const around = new Set((p.from ?? []).map((f) => f.path && nameOf(f.path).toLowerCase()).filter(Boolean));
+  const left = clause.replace(HALF, " ").replace(NOTHING, " ").toLowerCase().split(/[^\p{L}\p{N}_.-]+/u).filter((x) => /\p{L}/u.test(x) && !around.has(x));
+  return left.length ? { rows: rows.filter((r) => left.some((x) => x.length > 1 && calls(r).some((n) => n.toLowerCase().includes(x)))) } : null;
+}
 /** Whether more than half is right: of the row that is spoken of, of those together when there are several; of the
- *  largest one when none is named, or of the five largest when it is said of a few. */
+ *  largest one when nothing is named, or of the five largest when it is said of a few. Of something that isn't in the
+ *  chart it can't be told, so it isn't. */
 function overHalf(text, p) {
   if (!(p.total > 0) || p.measure === "change") return false;
   const rows = p.rows.filter((r) => !r.stand && (r.level === undefined || r.level === 1));
-  const named = rows.filter((r) => spokenOf(text, r) >= 0);
-  const some = named.length ? named : [...rows].sort((a, b) => Math.abs(b.value) - Math.abs(a.value)).slice(0, FEW.test(text) ? 5 : 1);
+  const of = saidOf(text, p, rows);
+  const some = of ? of.rows : [...rows].sort((a, b) => Math.abs(b.value) - Math.abs(a.value)).slice(0, FEW.test(text) ? 5 : 1);
   return sum(some.map((r) => Math.abs(r.value))) > p.total / 2;
 }
 
 /** A text without the words for "more than half" that are true of these panels. */
 export function withoutTrueHalves(text, panels) {
   // (another chart on the card says nothing for a folder that isn't in it)
-  const about = panels.filter((p) => p.rows.some((r) => !r.stand && spokenOf(text, r) >= 0));
+  const about = panels.filter((p) => saidOf(text, p, p.rows.filter((r) => !r.stand))?.rows.length);
   return (about.length ? about : panels).some((p) => overHalf(text, p)) ? text.replace(HALF, "") : text;
 }
 
 /** (tens of gigabytes are no number of things) */
-const NO_UNIT = /(?!\s*(?:来|多|个|of\b)?\s*(?:[TGMKP]i?B|[TGMK]\b|字节|%|成|倍|折|天|年|个?月|周|小时|percent|gigabytes?|terabytes?))/.source;
+const NO_UNIT = /(?!\s*(?:来|多|个|of\b)?\s*(?:[TGMKP]i?B|[TGMK]\b|兆|字节|%|成|倍|折|天|年|个?月|周|小时|percent|gigabytes?|terabytes?))/.source;
 const rough = (text) => new RegExp(`(?:${text.source})${NO_UNIT}`, "gi");
 const ROUGH = [
   [rough(/(?:好)?几十(?:\s*来)?(?:\s*(?:个(?!月)|项|份|次))?|\bdozens?(?: of)?\b/), 20, 100],
