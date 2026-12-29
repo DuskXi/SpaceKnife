@@ -22,6 +22,7 @@ import { activeTab, set, useApp } from "@/state/store";
 
 const plugin = useApp((s) => s.plugin);
 const passphrase = ref("");
+const dragged = useApp((s) => s.quoteDrag);
 watch(
   () => plugin.value?.unlock,
   (u) => u || (passphrase.value = ""),
@@ -236,6 +237,7 @@ function focusView(): void {
       <div v-else ref="place" class="plugin-place" tabindex="0" :aria-label="t('插件的界面')" @focus="focusView">
         <PluginLoading v-if="plugin.loading" :key="plugin.id" />
         <img v-if="still && !plugin.question?.dialog" class="plugin-still" :src="still" alt="" />
+        <div v-if="dragged" :class="['quote-zone', { on: dragged.over }]" role="status">{{ dragged.over ? t("松手，引用到「{name}」", { name: plugin.name }) : t("拖到这里，引用到「{name}」", { name: plugin.name }) }}</div>
       </div>
     </aside>
   </div>

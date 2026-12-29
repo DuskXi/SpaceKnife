@@ -12,6 +12,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const heard = [];
 sk.on("command", ({ id }) => heard.push(id));
+globalThis.quoted = [];
+sk.on("quote", (q) => globalThis.quoted.push(q));
 await step("context", async () => {
   const c = await sk.context();
   return { language: c.language, theme: c.theme, dressed: document.documentElement.dataset.theme === c.theme, app: !!c.app.version };

@@ -22,7 +22,7 @@ import PluginCards from "./PluginCards.vue";
 import PluginLaunchers from "./PluginLaunchers.vue";
 
 const at = (place: PluginPlace["place"], title = ""): PluginPlace => ({ place, command: title && "go", title, shown: true, new: false });
-const offer = (n: number, places: PluginPlace[]): PluginOffer => ({ id: `lenny.p${n}`, name: `插件${n}`, description: "看看", icon: "", source: "repository", commands: [], places });
+const offer = (n: number, places: PluginPlace[]): PluginOffer => ({ id: `lenny.p${n}`, name: `插件${n}`, description: "看看", icon: "", source: "repository", commands: [], places, quotes: false });
 
 beforeEach(() => {
   resetState();

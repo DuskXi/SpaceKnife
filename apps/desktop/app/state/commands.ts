@@ -32,6 +32,7 @@ import {
 import { cycleDirection, enterCompare, refreshCompareSources } from "./compare";
 import { openHelp } from "./help";
 import { runPluginCommand } from "./plugins";
+import { quoteTo } from "./quote";
 import { type AppState, activeTab, basketCount, focusedViewId, get, set, toast, toggleLog } from "./store";
 import { type ColorModeName, nextColor, nextVisual, offered } from "./visuals";
 
@@ -132,6 +133,15 @@ export async function runCommand(id: string): Promise<void> {
   // a plugin's: plugin:<id> opens it, plugin:<id>/<command>
   const plugin = /^plugin:([^/]+)(?:\/(.+))?$/.exec(id);
   if (plugin) return runPluginCommand(plugin[1]!, plugin[2] ?? null);
+  // pointed out to a plugin: quote:<id> what is selected, quote-view:<id> the picture as a whole
+  const quote = /^quote(-view)?:(.+)$/.exec(id);
+  if (quote) {
+    const generation = viewId ? s.views[viewId]?.info?.generation : undefined;
+    if (!viewId || generation == null) return;
+    if (quote[1]) return quoteTo(quote[2]!, { viewId, generation, from: "view" });
+    if (!st?.selected) return toast(t("先选中一项"));
+    return quoteTo(quote[2]!, { viewId, generation, from: "items", keys: [st.selected] });
+  }
   switch (id) {
     case "scan.rescan_all":
       if (scan) await startScan({ roots: scan.roots.map((r) => r.path) }, tab.id);

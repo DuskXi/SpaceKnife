@@ -189,7 +189,7 @@ type Ranked<'a> = (
 /// The commands of the plugins that are on, and opening each, where the query matches
 /// (docs/plugins.md, section 4). They come after the program's own and say whose they are.
 fn plugin_rows(server: &Server, q: &str, has_scan: bool) -> Vec<PaletteCommand> {
-    use sk_core::plugins::manifest::When;
+    use sk_core::plugins::manifest::{Permission, When};
     if !server.plugins.on() || server.plugins.code.is_err() {
         return Vec::new();
     }
@@ -228,6 +228,13 @@ fn plugin_rows(server: &Server, q: &str, has_scan: bool) -> Vec<PaletteCommand> 
         for c in &m.commands {
             let id = format!("plugin:{}/{}", p.id, c.id);
             row(id, c.title.shown(), c.when == When::Always || has_scan);
+        }
+        let quotes = m.page.as_ref().is_some_and(|x| x.quotes);
+        if quotes && crate::plugins::api::allows(p, Permission::ScanRead) {
+            let title = tr!("把选中的引用到「{name}」", name = name.as_str());
+            row(format!("quote:{}", p.id), title, has_scan);
+            let title = tr!("把整个画面引用到「{name}」", name = name.as_str());
+            row(format!("quote-view:{}", p.id), title, has_scan);
         }
     }
     out

@@ -58,6 +58,7 @@ const plugin = (p: Partial<PluginInfo> = {}): PluginInfo => ({
   width: 0,
   height: 0,
   waits: false,
+  quotes: false,
   busy: false,
   cpu_ms: 0,
   hide_home: true,
