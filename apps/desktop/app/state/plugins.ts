@@ -10,6 +10,7 @@ import type { PluginAdvisory, PluginAskEvent, PluginBusy, PluginInfo, PluginScan
 import { activate, call, dropPluginScan, dropTab, openPluginScan, openSettingsTab, viewCall } from "@/state/actions";
 import { hoverForPlugin, noteForHover } from "@/state/pluginHover";
 import { holdOff, noteUser, showForPlugin, turnToPlugin } from "@/state/pluginShow";
+import { noteForWarm, warmWhenQuiet } from "@/state/pluginWarm";
 import { activeTab, type AppState, focusedViewId, get, newTabId, set, subscribe, type Tab, toast } from "@/state/store";
 
 export type Where = PluginInfo["opens"][number];
@@ -408,6 +409,7 @@ export async function loadPluginCommands(): Promise<void> {
       quotes: p.quotes && p.permissions.some((x) => x.name === "scan.read" && x.allowed),
     })),
   });
+  if (on.length) warmWhenQuiet();
 }
 
 /** The user has read what the panel says of its plugin; or they rather switch it off. */
@@ -449,6 +451,7 @@ onThemeChange(() => void tellWhere());
  *  something. A scan that a plugin opened is theirs from the first thing they do in its tab: that
  *  it is on the screen is not enough, the plugin may have put it there. */
 export function userActs(e: Event): void {
+  noteForWarm();
   noteForHover(e);
   if (noteUser(e)) {
     e.preventDefault();

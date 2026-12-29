@@ -12,6 +12,7 @@
 //   small    A3：不停发很短的消息和空消息，要被停掉
 //   blob     A3：把内存占在 Blob 里（不在网页进程里），超过 1 GB 要被停掉
 //   layout   A3：一直改布局，主界面照常
+//   warm     没人用的时候先把自检做掉：等一会儿再开第一个插件，比马上开快；warmwalls：防线拆掉时，等过一会儿再开照样拦下来。
 //   walls    A8：把断网的防线拆掉（只有测试用的程序认这个开关），开插件之前的自检要拦下来
 //   files    A6：点文件框、拖文件进来，在页面里和子框架里：不弹对话框，读不到内容
 //   reopen   A6：页面用 document.open() 清掉监听器以后，再拖文件进来，用各种办法取
@@ -48,7 +49,7 @@ const { values: o } = parseArgs({
     app: { type: "string" },
     cli: { type: "string" },
     ui: { type: "string" },
-    only: { type: "string", default: "sdk,walls,sandbox,probes,gesture,files,reopen,focus,typed,floats,loading,cover,hover,quote,hang,mem,blob,flood,small,empty,layout" },
+    only: { type: "string", default: "sdk,walls,warmwalls,warm,sandbox,probes,gesture,files,reopen,focus,typed,floats,loading,cover,hover,quote,hang,mem,blob,flood,small,empty,layout" },
     out: { type: "string" },
     /** Tauri 的主界面的调试口：只有本机改过的测试程序才有 */
     "debug-port": { type: "string" },
@@ -1045,16 +1046,39 @@ async function quote(app, work) {
   return out;
 }
 
+/** 界面 5 秒没人动就先做自检，它自己要一两秒。 */
+const QUIET = 10_000;
+
+/** 第一个插件：等过空闲再开，不用再等自检。 */
+async function warm(app, work) {
+  const b = app.backend;
+  const dir = join(work, "slow");
+  cpSync(join(here, "slow"), dir, { recursive: true });
+  const seen = await b.call("plugin.inspect", { path: dir });
+  await b.call("settings.update", { values: { "plugins.enabled": true } });
+  await b.call("plugin.install", { preview_id: seen.preview_id, permissions: {} });
+  await sleep(QUIET);
+  const at = Date.now();
+  await b.call("plugin.show", { id: "lenny.slow" });
+  const up = await b.news(["ready", "ended"], 30);
+  const took = Date.now() - at;
+  // （自检里光是等晚到的就要 0.2 秒，页面自己还要试一秒多）
+  if (up?.news === "ready" && took < 1200) fine(`warm：空闲时已经试过，第一次打开 ${took} 毫秒`);
+  else wrong(`warm：第一次打开还是要等（${took} 毫秒，${JSON.stringify(up)}）`);
+  return { took };
+}
+
 /** 防线拆掉以后，插件一句话都不该说得出来。 */
-async function walls(app, dir) {
+async function walls(app, dir, wait = 0) {
   const b = app.backend;
   const seen = await b.call("plugin.inspect", { path: dir });
   await b.call("settings.update", { values: { "plugins.enabled": true } });
   await b.call("plugin.install", { preview_id: seen.preview_id });
+  await sleep(wait);
   await b.call("plugin.show", { id: "lenny.probes" });
   const up = await b.news(["ready", "ended"], 20);
   const { lines } = await b.call("plugin.log", { id: "lenny.probes" });
-  if (up?.news === "ended" && up.detail === "exposed" && !lines.length) fine("walls：防线拆掉以后，自检拦下来了，插件没有打开");
+  if (up?.news === "ended" && up.detail === "exposed" && !lines.length) fine(`walls：防线拆掉以后，${wait ? "空闲时先试过，再打开" : ""}自检拦下来了，插件没有打开`);
   else wrong(`walls：防线拆掉了，插件照样打开：${JSON.stringify(up)}，说了 ${lines.length} 句话`);
   return up;
 }
@@ -1154,7 +1178,7 @@ for (const test of o.only.split(",")) {
   let app = null;
   const t = Date.now();
   try {
-    app = await start(work, { clicks: ["gesture", "files", "floats"].includes(test), leak: test === "walls" });
+    app = await start(work, { clicks: ["gesture", "files", "floats"].includes(test), leak: test === "walls" || test === "warmwalls" });
     if (test === "sdk") {
       results.sdk = await sdk(app, work);
       continue;
@@ -1175,8 +1199,12 @@ for (const test of o.only.split(",")) {
       results.quote = await quote(app, work);
       continue;
     }
-    if (test === "walls") {
-      results.walls = await walls(app, plugin(work, config(canary, "hang", run)));
+    if (test === "walls" || test === "warmwalls") {
+      results[test] = await walls(app, plugin(work, config(canary, "hang", run)), test === "warmwalls" ? QUIET : 0);
+      continue;
+    }
+    if (test === "warm") {
+      results.warm = await warm(app, work);
       continue;
     }
     if (test === "sandbox") {
