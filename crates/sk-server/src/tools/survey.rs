@@ -13,7 +13,7 @@ use sk_core::filter::FilterContext;
 use sk_core::insights::Word;
 use sk_core::survey::{
     Is, Key, MAX_LISTS, MAX_SETS, MAX_VIEWS, Measure, Members, Names, Path, Refused, Rows, Set,
-    Sort, Sum, Survey, Table,
+    Sort, Sum, Survey, Table, row_bytes,
 };
 use sk_protocol::filter::FilterSyntax;
 use sk_protocol::filter_expr::Query;
@@ -23,11 +23,18 @@ use super::{Tools, insight_json, place, unix_time};
 use crate::rpc::{RpcError, RpcResult};
 use crate::scans::ScanHandle;
 
-/// Names in all lists together; alternatives of a set; filters; tables and measures in one.
+/// Names in all lists together; ways to be of a set, in all sets; filters; tables, measures in one.
 const NAMES: usize = 2000;
-const ALTERNATIVES: usize = 200;
-/// Patterns for paths, in all conditions together.
+const ALTERNATIVES: usize = 300;
+/// Patterns for paths, in all conditions together; folders in one.
 const PATHS: usize = 500;
+const DEPTH: usize = 32;
+/// Bytes of the name of a set, a measure and the like: each row says them again.
+const CALLED: usize = 64;
+/// Bytes that answers with more rows may take while they wait, all of a caller's together.
+const WAITING_BYTES: usize = 128 << 20;
+/// How long they wait.
+const WAITS: Duration = Duration::from_secs(300);
 const FILTERS: usize = 3;
 const TABLES: usize = 16;
 const MEASURES: usize = 6;
@@ -48,23 +55,24 @@ const SHOWN: usize = 100;
 // ------------------------------------------------------------------ what is asked
 
 /// Conditions on a file or folder; all that are given have to hold. In names, `*` is any text and
-/// `?` a character, and `build/` is a folder's only. Case matters where paths start with `/`.
+/// `?` a character, and one with a `/` at its end is a folder's only. Case matters where paths start
+/// with `/`.
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 struct IsArgs {
     /// In `any` only: a name for this way to be one, given with each row as `as`.
     #[serde(rename = "as")]
     label: Option<String>,
-    /// It is called one of these: `["node_modules"]`, `["*.sln", "*.csproj"]`.
+    /// It is called one of these.
     name: Vec<String>,
     /// It is called none of these.
     name_none: Vec<String>,
-    /// Its path ends with one of these: `["AppData/Local/npm-cache"]`. With `/` in front: all of
-    /// the path below the drive is so: `["/Users/*"]`.
+    /// Its path ends with one of these: folders with `/` between them, and its own name last. With a
+    /// `/` in front as well: that is all of its path below the drive.
     path: Vec<String>,
     /// Its path ends with none of these.
     path_none: Vec<String>,
-    /// One of these lies directly in it: `["Cargo.toml"]` makes a set of Rust projects.
+    /// One of these lies directly in it (a kind of folder is often told best by a file in it).
     has: Vec<String>,
     /// Each of these lies directly in it.
     has_all: Vec<String>,
@@ -198,7 +206,7 @@ struct TableArgs {
     holding: Vec<String>,
     /// With `of`: how much is in each, under names of your choice, with different things left out.
     measures: BTreeMap<String, MeasureArgs>,
-    /// With `of`: which of these names lie directly in each (`["*"]`: any, 40 at most).
+    /// With `of`: which of these names lie directly in each (`*`: any; 40 are shown at most).
     inside: Vec<String>,
     /// With `of`: the names directly in each that are none of these.
     inside_except: Vec<String>,
@@ -254,6 +262,17 @@ struct Build<'a> {
     /// the case of letters matters
     exact: bool,
     paths: usize,
+    ways: usize,
+}
+
+/// A name that the question gives to something.
+fn called(name: &str) -> Checked<()> {
+    if name.is_empty() || name.len() > CALLED {
+        return Err(format!(
+            "names of sets, tables and measures have 1 to {CALLED} bytes"
+        ));
+    }
+    Ok(())
 }
 
 impl<'a> Build<'a> {
@@ -309,7 +328,23 @@ impl<'a> Build<'a> {
     fn each(&mut self, names: &[String]) -> Checked<Vec<usize>> {
         let one = |n: &String| self.list(std::slice::from_ref(n));
         let all: Checked<Vec<Option<usize>>> = names.iter().map(one).collect();
-        Ok(all?.into_iter().flatten().collect())
+        let mut all: Vec<usize> = all?.into_iter().flatten().collect();
+        all.sort_unstable();
+        all.dedup();
+        Ok(all)
+    }
+
+    /// These sets, each once.
+    fn once(&self, names: &[String], what: &str) -> Checked<Vec<usize>> {
+        let mut out = Vec::new();
+        for n in names {
+            let set = self.set(n)?;
+            if out.contains(&set) {
+                return Err(format!("{what}: {n:?} is there twice"));
+            }
+            out.push(set);
+        }
+        Ok(out)
     }
 
     fn paths(&mut self, all: &[String]) -> Checked<Vec<Path>> {
@@ -319,7 +354,7 @@ impl<'a> Build<'a> {
         }
         let path = |text: &String| {
             let parts: Vec<&str> = text.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
-            if parts.is_empty() || text.len() > 1000 {
+            if parts.is_empty() || parts.len() > DEPTH || text.len() > 1000 {
                 return Err(format!("{text:?} is not a path to look for"));
             }
             Ok(Path {
@@ -331,7 +366,8 @@ impl<'a> Build<'a> {
     }
 
     fn is(&mut self, a: &IsArgs) -> Checked<Is> {
-        let days = |d: Option<f64>| d.map(|d| self.now - (d * 86_400.0) as i64);
+        let days = |d: Option<f64>| d.map(|d| self.now.saturating_sub((d * 86_400.0) as i64));
+        a.label.as_deref().map_or(Ok(()), called)?;
         let class = match &a.class {
             Some(c) => {
                 let at = self.class_ids.iter().position(|x| x == c);
@@ -403,8 +439,9 @@ impl<'a> Build<'a> {
         if a.all.label.is_some() {
             return Err("`as` goes into one of `any`".into());
         }
-        if a.any.len() > ALTERNATIVES {
-            return Err(format!("at most {ALTERNATIVES} alternatives"));
+        self.ways += a.any.len();
+        if self.ways > ALTERNATIVES {
+            return Err(format!("at most {ALTERNATIVES} alternatives in all sets"));
         }
         let all = self.is(&a.all)?;
         let any: Checked<Vec<Is>> = a.any.iter().map(|x| self.is(x)).collect();
@@ -446,14 +483,12 @@ impl<'a> Build<'a> {
                 if a.measures.len() > MEASURES {
                     return Err(format!("at most {MEASURES} measures"));
                 }
-                let sets = |names: &[String]| -> Checked<Vec<usize>> {
-                    names.iter().map(|o| self.set(o)).collect()
-                };
+                a.measures.keys().try_for_each(|n| called(n))?;
                 let one = |name: &Option<String>| name.as_ref().map(|o| self.set(o)).transpose();
                 let mut t = Members {
                     of: self.set(of)?,
-                    owners: sets(&a.owner)?,
-                    holding: sets(&a.holding)?,
+                    owners: self.once(&a.owner, "owner")?,
+                    holding: self.once(&a.holding, "holding")?,
                     owning: one(&a.owning)?,
                     owning_none: one(&a.owning_none)?,
                     measures: Vec::new(),
@@ -515,6 +550,10 @@ fn build(a: &SurveyArgs, class_ids: Vec<String>, exact: bool) -> Checked<Survey>
             "give 1 to {TABLES} tables, and at most {MAX_SETS} sets"
         ));
     }
+    a.sets
+        .keys()
+        .chain(a.tables.keys())
+        .try_for_each(|n| called(n))?;
     let mut b = Build {
         names: a.sets.keys().map(String::as_str).collect(),
         survey: Survey {
@@ -527,6 +566,7 @@ fn build(a: &SurveyArgs, class_ids: Vec<String>, exact: bool) -> Checked<Survey>
         now: chrono::Utc::now().timestamp(),
         exact,
         paths: 0,
+        ways: 0,
     };
     for (i, (name, s)) in a.sets.iter().enumerate() {
         b.put_set(i, s).map_err(|e| format!("set {name:?}: {e}"))?;
@@ -563,6 +603,8 @@ pub(super) struct Answer {
     given: Vec<usize>,
     scan_id: String,
     items: usize,
+    /// what its rows take
+    bytes: usize,
     at: Instant,
 }
 
@@ -579,6 +621,7 @@ impl Answer {
         for ((name, args, table), given) in self.tables.iter().zip(&mut self.given) {
             let names = |n: &[String]| Names::new(n, self.exact);
             let look = Look {
+                stop: &stop,
                 scan: &scan,
                 nodes: &nodes,
                 args,
@@ -621,6 +664,7 @@ impl Answer {
 }
 
 struct Look<'a> {
+    stop: &'a sk_core::aside::Stop,
     scan: &'a ScanHandle,
     nodes: &'a Nodes,
     args: &'a TableArgs,
@@ -681,7 +725,12 @@ impl Look<'_> {
     /// more there are.
     fn names_in(&self, v: &mut Value, key: &str, folder: NodeId, is: impl Fn(NodeId) -> bool) {
         let n = self.nodes;
-        let mut all = n.children(folder).filter(|c| is(*c));
+        let mut seen = 0;
+        let mut all = n.children(folder).filter(|c| {
+            seen += 1;
+            self.stop.check_at(seen * SHOWN);
+            is(*c)
+        });
         let first: Vec<_> = all.by_ref().take(NEIGHBOURS).map(|c| n.name(c)).collect();
         v[key] = json!(first);
         let more = all.count();
@@ -818,6 +867,9 @@ impl Tools {
                 names: Some(h.ctx.names.clone()),
             };
             let tables = sk_core::survey::run(&nodes, &survey, &ctx, Some(&classes))?;
+            let kinds = survey.tables.iter().zip(&tables);
+            let bytes = kinds.map(|(t, made)| row_bytes(t, class_ids.len()) * made.rows.len());
+            let bytes = bytes.sum();
             let items = nodes.len();
             drop(classes);
             drop(nodes);
@@ -836,6 +888,7 @@ impl Tools {
                 class_ids,
                 scan_id: a.scan_id,
                 items,
+                bytes,
                 at: Instant::now(),
             };
             let page = answer.page();
@@ -860,11 +913,21 @@ impl Tools {
             return;
         }
         let mut all = self.toolbox.inner.surveys.lock();
-        // (each keeps its scan in memory)
-        all.retain(|a| a.at.elapsed() < Duration::from_secs(300));
-        if all.len() >= WAITING {
+        let too_many = |all: &[Answer]| {
+            let bytes: usize = all.iter().map(|a| a.bytes).sum();
+            all.len() >= WAITING || bytes + answer.bytes > WAITING_BYTES
+        };
+        while !all.is_empty() && too_many(&all) {
             all.remove(0);
         }
+        // (nobody may come for the rest)
+        let theirs = Arc::downgrade(&self.toolbox.inner);
+        self.server().rt.spawn(async move {
+            tokio::time::sleep(WAITS).await;
+            if let Some(t) = theirs.upgrade() {
+                t.surveys.lock().retain(|a| a.at.elapsed() < WAITS);
+            }
+        });
         all.push(answer);
     }
 }
