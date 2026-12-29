@@ -346,6 +346,7 @@ async function start(where = null, which = null) {
     void readDrive(scan, ended);
     tell(t("正在看这次扫描里有什么…"));
     const [out] = await Promise.all([look({ tools: sk.tools, scan, under, signal }), basket.read()]);
+    await new Promise((ok) => setTimeout(ok)); // (to draw it is work enough for one go, with thousands of projects)
     signal.throwIfAborted();
     [result, about] = [out, aboutProjects({ tools: sk.tools, scan, out, ended })];
   } catch (e) {
@@ -372,7 +373,11 @@ async function readDrive(of, signal) {
   charts.selection();
 }
 
-const sayFailed = (e) => say(t(e.code === "PERMISSION_DENIED" ? "没有看扫描的权限：在设置的「插件」页里打开它。" : "没有查完：{why}", { why: e.message }), h("button", { type: "button", class: "ghost", onclick: () => start(under, scan?.scan_id) }, t("再试一次")));
+function sayFailed(e) {
+  // (more than the program works out at once: that is so the next time, too)
+  if (/^too many items/.test(e.message)) return say(t("这次扫描里的东西太多，程序一次算不完。请单独扫描一个小一点的文件夹，比如只放代码的那个，再在这里找。"));
+  say(t(e.code === "PERMISSION_DENIED" ? "没有看扫描的权限：在设置的「插件」页里打开它。" : "没有查完：{why}", { why: e.message }), h("button", { type: "button", class: "ghost", onclick: () => start(under, scan?.scan_id) }, t("再试一次")));
+}
 
 /** What to know about the result, below it. */
 const notes = () =>

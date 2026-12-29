@@ -124,6 +124,7 @@ export const en = {
   "停下来了。": "Stopped.",
   "没有看扫描的权限：在设置的「插件」页里打开它。": "It may not read scans: allow that on the Plugins page of the settings.",
   "没有查完：{why}": "It could not finish: {why}",
+  "这次扫描里的东西太多，程序一次算不完。请单独扫描一个小一点的文件夹，比如只放代码的那个，再在这里找。": "There is too much in this scan for the program to work out at once. Scan a smaller folder on its own, the one with your code, say, and look there.",
   "再试一次": "Try again",
   "还没有打开的扫描": "No scan is open",
   "先在 SpaceKnife 里扫描你放代码的盘或文件夹，扫完这里会自己开始找。": "First scan the drive or folder where you keep your code in SpaceKnife; the search starts here by itself once that is finished.",

@@ -28,6 +28,13 @@ export const relative = (path, folder) => (isInside(path, folder) ? path.slice(u
 /** The same with `/` between folders, to be read: `apps/web`. */
 export const way = (path, folder) => relative(path, folder).split(separator(path)).join("/");
 
+/** Whether the first of two folders, both around a third, is the outer one. (The user's own folder, `~`, lies in
+ *  what isn't written with it.) */
+export function isOuter(a, b) {
+  const [inHome, other] = [a, b].map((path) => path.split(separator(path))[0] === "~");
+  return inHome === other ? a.length < b.length : other;
+}
+
 /** Whether two names are the same to the tools that use them, in a place: where `/` separates folders,
  *  `Obj` is not `obj`. */
 export const isSame = (a, b, path) => a === b || (separator(path) === "\\" && a.toLowerCase() === b.toLowerCase());

@@ -215,6 +215,77 @@ test("用户文件夹写成 ~（默认就是）：范围在它外面、就是它
   }
 });
 
+/** 一个项目写出来的样子，不含找到的东西。 */
+const aboutIt = ({ items, size, ...p }) => p;
+
+test("从哪一层看进去都一样：项目和仓库在范围外面时，名字、日期、是不是工作树，和看整个扫描时相同", async () => {
+  let seen = 0;
+  const same = async (of, home) => {
+    const { hide } = asHome(home);
+    const hidden = { call: async (name, args, o) => hide(await tools.call(name, asHome(home).show(args), o)) };
+    const all = await look({ tools: hidden, scan: hide(of.scan) });
+    const folders = new Set();
+    for (const i of [...all.projects.flatMap((p) => p.items), ...all.unsure]) for (let at = i.path; at && at !== hide(of.disk) && at !== "~"; at = paths.parentOf(at)) folders.add(at);
+    for (const under of folders) {
+      const r = await look({ tools: hidden, scan: hide(of.scan), under });
+      for (const p of r.projects) assert.deepEqual(aboutIt(p), aboutIt(all.projects.find((x) => x.path === p.path)), `${under} 里的 ${p.path}`), seen++;
+      for (const i of r.unsure) assert.equal(i.project, all.unsure.find((x) => x.path === i.path).project, `${under} 里的 ${i.path}`);
+    }
+  };
+  await same({ scan, disk }, join(work.dir, "nobody"));
+  await same({ scan, disk }, join(disk, "code"));
+  await same({ scan, disk }, join(disk, "mono", "packages")); // 仓库在用户文件夹外面，项目在里面
+  assert.ok(seen > 100, `只比了 ${seen} 个`);
+});
+
+test("工具写了 *.sln 的文件夹，不是它自己的项目", async () => {
+  const loose = join(work.dir, "loose");
+  const f = writer(loose);
+  f("app/build.gradle", 10, 1);
+  f("app/build/classes/a.class", 10, 300);
+  f("app/build/App.sln", 10, 300);
+  f("app/build/a.jar", 1_200_000, 300);
+  f("app/dist/App.sln", 10, 300);
+  f("app/dist/a.zip", 1_200_000, 300);
+  f("nobody/build/App.sln", 10, 300); // 哪个项目也不在
+  f("nobody/build/a.bin", 1_200_000, 300);
+  f("nuke/.git/HEAD", 10, 300);
+  f("nuke/build/_build.csproj", 10, 300); // 真的项目，也叫 build
+  f("nuke/build/obj/project.assets.json", 10, 300);
+  f("nuke/build/obj/Debug/a.dll", 1_200_000, 300);
+  const { scan_id } = await tools.call("scan", { paths: [loose] });
+  const its = (await tools.call("list_scans")).scans.find((x) => x.scan_id === scan_id);
+  const name = (path) => path.slice(loose.length + 1).replaceAll("\\", "/");
+  for (const under of [null, join(loose, "app"), join(loose, "app", "build")]) {
+    const app = (await look({ tools, scan: its, under })).projects.find((p) => name(p.path) === "app");
+    assert.deepEqual(app?.items.map((i) => name(i.path)), ["app/build"], `范围：${under}`);
+    assert.equal(days(app.last), 1, `范围：${under}`);
+  }
+  const r = await look({ tools, scan: its });
+  assert.deepEqual(r.projects.map((p) => name(p.path)).sort(), ["app", "nuke/build"]);
+  assert.deepEqual(r.unsure.map((i) => [name(i.path), name(i.project)]), [["app/dist", "app"]]);
+  assert.equal(name((await look({ tools, scan: its, under: join(loose, "app", "dist") })).unsure[0].project), "app");
+});
+
+test("范围外面的项目问不成时，日期写不知道，不拿生成的东西的日期顶替", async () => {
+  const under = join(disk, "mono", "packages", "a", "node_modules");
+  const failing = { call: async (name, args, o) => {
+    if (name === "survey" && args.path !== under) throw new Error("the question is too large");
+    return tools.call(name, args, o);
+  } };
+  const r = await look({ tools: failing, scan, under });
+  assert.deepEqual(r.projects.map((p) => [rel(p.path), p.blind, isIdle(p, 0)]), [["mono/packages/a", true, false]]);
+  assert.equal((await look({ tools, scan, under })).projects[0].blind, false, "对照：问得成");
+  // 停下来的不算问不成
+  const stop = new AbortController();
+  const stopped = { call: async (name, args, o) => {
+    if (args.path !== under) stop.abort(new Error("停"));
+    o.signal.throwIfAborted();
+    return tools.call(name, args, o);
+  } };
+  await assert.rejects(look({ tools: stopped, scan, under, signal: stop.signal }), /停/);
+});
+
 test("不管有多少项目，都只问一次；答复分几页时取全", async () => {
   const lots = join(work.dir, "count");
   const f = writer(lots);
@@ -314,6 +385,10 @@ test("盘、用户文件夹本身不算项目；装好的程序里的不看", ()
 });
 
 test("路径：上级、相对；名字怎么比", () => {
+  // 两个都包着同一个文件夹的，谁在外面
+  for (const [out, inner] of [["C:\\src", "C:\\src\\app"], ["C:\\Users", "~"], ["C:\\Users\\lenny", "~\\a"], ["~", "~\\a"], ["/", "~/a"], ["/srv", "/srv/a"]]) {
+    assert.deepEqual([paths.isOuter(out, inner), paths.isOuter(inner, out)], [true, false], `${out} 和 ${inner}`);
+  }
   assert.equal(paths.parentOf("C:\\a\\b"), "C:\\a");
   assert.equal(paths.parentOf("C:\\a"), "C:\\");
   assert.equal(paths.parentOf("C:\\"), null);
