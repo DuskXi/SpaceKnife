@@ -259,7 +259,8 @@ test("没给全：每一栏写着没有查全，没查到的不说成没有，�
   assert.match(await text(page, ".list"), /没有查到，但是没有查全/);
   assert.doesNotMatch(await text(page, ".list"), /没有找到共用的缓存/);
   await page.press("项目");
-  await page.until(`[...document.querySelectorAll(".list button")].some((b) => b.innerText.startsWith("cloud"))`);
+  await page.eval(`document.querySelector(".narrower summary").click()`);
+  await page.until(`[...document.querySelectorAll(".narrower button")].some((b) => b.innerText.startsWith("cloud"))`);
   await page.press("cloud");
   await page.ready();
   assert.deepEqual(await listed(page), ["notes"]);
@@ -272,6 +273,7 @@ test("只有日期没查全：上面说一次、给得出小一点的文件夹�
     if (name === "survey" && !args.path) r.tables.linked.cut = true;
     return r;
   });
+  await page.eval(`document.querySelector(".narrower summary").click()`);
   await page.until(`[...document.querySelectorAll(".list .off button")].some((b) => b.innerText.startsWith("here"))`);
   assert.match(await text(page, ".list"), /有的项目日期没有查全/);
   assert.match(await text(page, ".project .when"), /东西太多，日期没有查全/);

@@ -108,7 +108,8 @@ main { flex: 1 1 0; min-height: 0; overflow: auto; }
 .scans .text { min-width: 0; overflow-wrap: anywhere; }
 .empty h2 { color: var(--text); font-size: 15px; font-weight: 600; }
 .off { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.warn + .off { margin: 8px 0 12px; }
+.narrower { margin: 6px 0 12px; }
+.narrower > .off { min-height: 30px; margin-top: 6px; }
 .off > button { max-width: 100%; overflow-wrap: anywhere; white-space: normal; text-align: start; }
 .chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 6px 3px 10px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 14%, var(--bg)); font-size: 12px; }
 .chip:hover { background: color-mix(in srgb, var(--accent) 24%, var(--bg)); }
