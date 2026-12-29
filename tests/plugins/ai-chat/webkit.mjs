@@ -70,12 +70,14 @@ export class WebKit {
   async call(method, p = {}) {
     if (method === "Runtime.evaluate") return this.evaluate(p.expression);
     if (method === "Input.dispatchMouseEvent") {
-      if (p.type === "mousePressed") return {};
       const [a, b] = [origin(), await this.place()];
-      x("mousemove", Math.round(a[0] + b[0] + p.x), Math.round(a[1] + b[1] + p.y), ...(p.type === "mouseReleased" ? ["click", 1] : []));
+      const button = p.button === "right" ? 3 : 1;
+      x("mousemove", Math.round(a[0] + b[0] + p.x), Math.round(a[1] + b[1] + p.y), ...({ mousePressed: ["mousedown", button], mouseReleased: ["mouseup", button] }[p.type] ?? []));
       return {};
     }
     if (method === "Input.dispatchKeyEvent") {
+      // （按住不放的：框选时的 Ctrl）
+      if (p.key === "Control") return x(p.type === "keyUp" ? "keyup" : "keydown", "Control_L"), {};
       if (p.type !== "keyUp") x("key", `${p.modifiers & 2 ? "ctrl+" : ""}${{ Enter: "Return" }[p.key] ?? p.key}`);
       return {};
     }

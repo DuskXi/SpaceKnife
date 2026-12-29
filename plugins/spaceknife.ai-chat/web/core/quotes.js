@@ -69,6 +69,10 @@ export function added(quotes, event) {
   return { items: all.slice(0, MOST), total: all.length + unnamed };
 }
 
+/** The same without what says where the user is: the filter, and the folder they were in when they pointed at free or
+ *  unknown space. For when they said not to send that: what they pointed at goes along, no more. */
+export const unplaced = (quotes) => ({ ...quotes, items: quotes.items.map(({ filter: _f, filter_syntax: _s, ...q }) => { if (q.kind === "special") delete q.in; return q; }) });
+
 export const without = (quotes, q) => {
   const items = quotes.items.filter((x) => x !== q);
   // the last one named goes: the rest can't be shown any more, so they don't go along unseen
@@ -87,8 +91,11 @@ export function nameFor(q) {
   const at = placeOf(q) ? nameOf(placeOf(q)) : "";
   if (q.kind === "view") return t("整个画面：{folder}", { folder: at });
   if (q.kind === "rest") return q.count == null ? t("{folder} 里零碎的", { folder: at }) : t("{folder} 里零碎的 {n} 项", { folder: at, n: count(q.count) });
-  if (q.kind === "class") return t("{folder} 里的{kind}", { folder: at, kind: CLASS_NAMES[q.class]?.() ?? q.class });
-  if (q.kind === "special") return q.name === "free" ? t("可用空间") : t("未知空间");
+  if (q.kind === "class") return t("{folder} 里的{kind}", { folder: at, kind: Object.hasOwn(CLASS_NAMES, q.class) ? CLASS_NAMES[q.class]() : q.class });
+  if (q.kind === "special") {
+    const what = q.name === "free" ? t("可用空间") : t("未知空间");
+    return at ? t("{what}（在看 {folder}）", { what, folder: at }) : what;
+  }
   return at;
 }
 

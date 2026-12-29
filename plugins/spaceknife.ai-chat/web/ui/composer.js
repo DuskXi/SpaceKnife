@@ -4,7 +4,7 @@
 import { short, t } from "../core/i18n.js";
 import { NEARLY } from "../core/context.js";
 import { Menu } from "./menu.js";
-import { added, NONE, without } from "../core/quotes.js";
+import { added, NONE, unplaced, without } from "../core/quotes.js";
 import { fill, h, icon, ring, visible } from "./dom.js";
 import { quoteTags } from "./quotes.js";
 import { toolName } from "./tools.js";
@@ -48,6 +48,7 @@ export class Composer {
     this.element = h("form", { class: "composer", onsubmit: (e) => e.preventDefault() }, this.notices, this.made, this.card, this.menu.element);
     this.view = null;
     this.quotes = NONE;
+    this.open = null;
     this.listed = false;
     this.without = !!without;
   }
@@ -60,7 +61,7 @@ export class Composer {
   send() {
     const text = this.box.value.trim();
     if (!text || this.busy) return;
-    this.on.send(text, this.place, this.quotes);
+    this.on.send(text, this.place, this.going);
   }
 
   clear() {
@@ -81,9 +82,21 @@ export class Composer {
     this.tags();
   }
 
+  /** What of them goes along: not where the user is, when they said so. It is what the tags show, too. */
+  get going() {
+    return this.without ? unplaced(this.quotes) : this.quotes;
+  }
+
+  /** Which scans are open: what was quoted from another one can't be looked up any more, and it says so. */
+  still(open) {
+    this.open = open;
+    this.tags();
+  }
+
   tags() {
+    const shown = this.going;
     const remove = (q) => {
-      this.quotes = q ? without(this.quotes, q) : NONE;
+      this.quotes = q ? without(this.quotes, this.quotes.items[shown.items.indexOf(q)]) : NONE;
       this.tags();
       this.box.focus();
     };
@@ -92,7 +105,7 @@ export class Composer {
       this.tags();
       this.quoted.querySelector("[aria-expanded]")?.focus();
     };
-    fill(this.quoted, quoteTags(this.quotes, { reveal: this.on.reveal, remove }, { open: this.listed, toggle }));
+    fill(this.quoted, quoteTags(shown, { reveal: this.on.reveal, remove }, { open: this.listed, toggle, scans: this.open }));
     this.box.placeholder = this.quotes.items.length ? t("问问引用的这些…") : t("问问这些空间…");
   }
 
@@ -110,6 +123,7 @@ export class Composer {
     const all = [place, view.filter && t("过滤：{filter}", { filter: view.filter })].filter(Boolean).map(visible);
     const turn = (off) => () => {
       this.without = off;
+      this.tags();
       this.where();
       this.on.placed(off);
       this.spot.querySelector("button").focus();

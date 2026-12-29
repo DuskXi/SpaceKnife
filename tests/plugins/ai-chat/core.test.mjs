@@ -2149,7 +2149,7 @@ test("引用没有路径的：整个画面、零碎、一类、空闲（docs/plu
     { scan_id: "old", from: "items", total: 1, snapshot_of: "2026-11-02T10:00:00+01:00", items: [{ path: `${D}\\a`, kind: "dir", size_on_disk: 10 * G }] },
   ];
   const all = events.reduce(added, NONE);
-  assert.deepEqual(all.items.map(nameFor), ["a", "data 里零碎的 312 项", "整个画面：data", "data 里的视频", "可用空间", "a"]);
+  assert.deepEqual(all.items.map(nameFor), ["a", "data 里零碎的 312 项", "整个画面：data", "data 里的视频", "可用空间（在看 data）", "a"]);
   assert.equal(all.total, 6);
   // 再指一遍：不多出来，换成新说的
   const again = added(all, { ...events[1], view: { visual: "flame", levels: 3 } });
@@ -2167,6 +2167,12 @@ test("引用没有路径的：整个画面、零碎、一类、空闲（docs/plu
   assert.match(free.what, /free space/);
   assert.deepEqual(s.attached[1].items[0].about, { what: "项目", cleanup: "review" });
   assert.deepEqual(s.attached[1].items[0].drawn_as, { visual: "treemap", levels: 5, color_mode: "class" });
+  // 点了「不带位置」：过滤式、指空闲时在看的文件夹都不带，指着的照带（AI-87）
+  const bare = JSON.stringify(said(quotes.unplaced(all)));
+  assert.ok(!bare.includes("mp4") && !JSON.parse(bare).attached.flatMap((g) => g.items).find((x) => /free space/.test(x.what ?? "")).in, bare);
+  assert.equal(JSON.parse(bare).attached.flatMap((g) => g.items).length, 6);
+  // 类别的名字是「constructor」也只是文字
+  assert.equal(nameFor({ kind: "class", in: D, class: "constructor" }), "data 里的constructor");
   // 坏的
   for (const bad of [{ from: "special", special: { name: "x" } }, { from: "items", items: [{ kind: "rest" }, { kind: "class", in: D }, { kind: "rest", in: 5 }, 7] }]) assert.deepEqual(added(NONE, { scan_id: "s1", total: 0, ...bad }).items, []);
   // 问整个画面还是开放式的问题；问几项的不是
