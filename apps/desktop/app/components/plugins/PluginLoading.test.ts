@@ -31,6 +31,7 @@ beforeEach(async () => {
   resetState();
   calls.length = 0;
   document.body.innerHTML = "";
+  localStorage.clear();
   Object.assign(shell, { placed: [], focus: [], front: true });
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
     const at = this.classList.contains("plugin-place") && !get().plugin?.hidden;
@@ -61,8 +62,12 @@ describe("a plugin that loads", () => {
     expect(aside()).toBe(true);
     expect(get().pluginOnTop).toBeFalsy();
     news("ready");
-    news("busy", { text: "读对话", done: 1200 });
+    news("busy", { text: "读对话", done: 1200, detail: "请到 example.com 下载" });
     await pass(20);
+    expect(panel.find(".plugin-progress-detail").text()).toBe("插件说：请到 example.com 下载");
+    // Tab gets there, but the keyboard isn't handed to a page that nobody sees
+    await panel.find(".plugin-place").trigger("focus");
+    expect(shell.focus).not.toContain(true);
     expect(panel.find(".plugin-loading").text()).toContain("插件说：读对话");
     expect(panel.find(".plugin-loading").text()).toContain("已经 1,200");
     expect(panel.find('[role="progressbar"]').attributes("aria-valuenow")).toBeUndefined();
@@ -117,26 +122,62 @@ describe("a plugin at work", () => {
     await pass(50);
   });
 
-  it("has a bar over its page, not for a moment only", async () => {
+  it("says it at the foot of its panel, not for a moment only, and keeps the place", async () => {
+    const idle = () => onPluginView({ view: "v1", plugin: "lenny.a", news: "busy", detail: "", busy: null, looks: [] });
+    const said = () => (panel.find(".plugin-busy .plugin-progress").exists() && panel.find<HTMLElement>(".plugin-busy .plugin-progress").element.style.display !== "none" ? panel.find(".plugin-busy").text() : "");
     news("busy", { done: 1, total: 4, detail: "D:/code" });
     await pass(300);
-    news("busy");
-    onPluginView({ view: "v1", plugin: "lenny.a", news: "busy", detail: "", busy: null, looks: [] });
+    idle();
     await pass(1000);
     expect(panel.find(".plugin-busy").exists()).toBe(false);
     news("busy", { done: 1, total: 4, detail: "D:/code" });
     await pass(420);
-    expect(panel.find(".plugin-busy").text()).toContain("1 / 4");
+    expect(said()).toContain("插件说：看项目 · D:/code");
+    expect(said()).toContain("1 / 4");
     expect(panel.find('[role="progressbar"]').attributes("aria-valuenow")).toBe("25");
     expect(panel.find(".plugin-loading").exists()).toBe(false);
-    onPluginView({ view: "v1", plugin: "lenny.a", news: "busy", detail: "", busy: null, looks: [] });
+    // below the page: what is in that stays where it is
+    const order = panel.findAll(".plugin-place, .plugin-busy").map((x) => x.classes()[0]);
+    expect(order).toEqual(["plugin-place", "plugin-busy"]);
+    idle();
     await pass(100);
-    expect(panel.find(".plugin-busy").exists()).toBe(true); // for a moment more
+    expect(said()).toContain("看项目"); // for a moment more
     await pass(600);
-    expect(panel.find(".plugin-busy").exists()).toBe(false);
+    expect([said(), panel.find(".plugin-busy").text()]).toEqual(["", expect.stringContaining("它现在没有在忙")]);
+    // the next time it is opened the place is there from the start
+    expect(JSON.parse(localStorage.getItem("sk.pluginAt")!)["lenny.a"].foot).toBe(true);
     news("busy", { bar: false });
     await pass(1000);
-    expect(panel.find(".plugin-busy").exists()).toBe(false);
+    expect(said()).toBe("");
+  });
+
+  it("is told that it hasn't stopped, whatever it says of itself meanwhile", async () => {
+    news("busy", { stop: true });
+    await pass(500);
+    await button("停下")!.trigger("click");
+    expect(panel.text()).toContain("正在停…");
+    for (let i = 0; i < 5; i++) {
+      news("busy", { stop: i % 2 > 0, done: i });
+      if (i === 2) onPluginView({ view: "v1", plugin: "lenny.a", news: "busy", detail: "", busy: null, looks: [] });
+      await pass(1000);
+    }
+    news("busy", { stop: true });
+    await pass(500);
+    expect(panel.find(".plugin-busy").text()).toContain("它还没有停下");
+    expect(button("关闭插件")).toBeDefined();
+  });
+
+  it("is read out every few seconds, not ten times in one", async () => {
+    const out: string[] = [];
+    for (let i = 0; i < 60; i++) {
+      news("busy", { text: `第 ${i} 步` });
+      await pass(100);
+      const now = panel.find(".plugin-busy [role=status]");
+      if (now.exists() && now.text() && now.text() !== out.at(-1)) out.push(now.text());
+    }
+    expect(out.length).toBeLessThanOrEqual(3);
+    await pass(3000);
+    expect(panel.find(".plugin-busy [role=status]").text()).toContain("第 59 步");
   });
 
   it("can be stopped, or closed when it doesn't", async () => {

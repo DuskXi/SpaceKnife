@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Which CI jobs a change needs. Reads the changed paths (one per line) on stdin and prints
-# rust=true|false, desktop=true|false and electron=true|false, the format of $GITHUB_OUTPUT.
+# rust=true|false, desktop=true|false, electron=true|false and plugins=true|false, the format of
+# $GITHUB_OUTPUT.
 # A path not listed here runs the Rust job: running a spare job is cheaper than skipping a needed one.
 set -euo pipefail
 
 rust=false
 desktop=false
 electron=false
+plugins=false
 while IFS= read -r path; do
   [ -n "$path" ] || continue
   case "$path" in
@@ -18,6 +20,18 @@ while IFS= read -r path; do
       rust=true
       desktop=true
       electron=true
+      plugins=true
+      ;;
+    # its own workflow runs it (plugin-isolation.yml)
+    tests/plugins/isolation/*) ;;
+    # the official plugins: their manifests and their own tests; nothing of the program changes with them
+    plugins/* | tests/plugins/* | .github/workflows/plugins.yml)
+      plugins=true
+      ;;
+    # what a manifest may say, what is packed, and what the plugins are given
+    crates/sk-core/src/plugins/* | crates/sk-server/src/cli/plugin.rs)
+      rust=true
+      plugins=true
       ;;
     # the Tauri shell is a crate of the workspace (cargo test / clippy); its interface is the desktop job's
     apps/desktop/src-tauri/*)
@@ -63,3 +77,4 @@ done
 echo "rust=$rust"
 echo "desktop=$desktop"
 echo "electron=$electron"
+echo "plugins=$plugins"

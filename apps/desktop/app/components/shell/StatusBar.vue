@@ -43,7 +43,7 @@ const pluginSeen = useApp((s) => pluginInSight(s));
 const look = useApp((s) => (setting(s, "plugins.show_looking", true) ? s.looking : null));
 const looking = computed(() => {
   const paths = look.value?.places.map((p) => p.path || t("整个扫描"));
-  return paths?.length ? { short: paths.length > 1 ? t("{path} 等 {n} 处", { path: endOf(paths[0]!), n: paths.length }) : endOf(paths[0]!), all: paths.join("\n") } : null;
+  return paths?.length ? { name: look.value!.name, short: paths.length > 1 ? t("{path} 等 {n} 处", { path: endOf(paths[0]!), n: paths.length }) : endOf(paths[0]!), all: paths.join("\n") } : null;
 });
 const cap = computed(() => {
   const x = io.value;
@@ -134,7 +134,7 @@ function toggleMonitor(): void {
         <Icon name="plugin" :size="14" />
         <span :class="{ strong: pluginSeen }">{{ plugin.name }}</span>
         <span v-if="plugin.phase === 'silent'" class="warn-text">{{ t("没有响应") }}</span>
-        <span v-else-if="looking" class="status-look" :title="looking.all">{{ t("正在看 {what}", { what: looking.short }) }}</span>
+        <span v-else-if="looking" class="status-look" :title="looking.all">{{ t("插件「{name}」正在看 {what}", { name: looking.name, what: looking.short }) }}</span>
       </button>
     </template>
     <span class="flex" />

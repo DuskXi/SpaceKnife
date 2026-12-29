@@ -76,23 +76,30 @@ type End = "closed" | "crashed" | "memory" | "flood" | "hung" | "failed" | "expo
 /** The web view here did not keep a page off the network. */
 class Exposed extends Error {}
 
-interface Shown extends Opened {
-  http: string;
+/** A view in which the program's own page can try the walls. */
+interface Tried {
   web: WebContentsView;
+  /** while it does: called when it has */
+  checked: (() => void) | null;
+}
+
+interface Shown extends Opened, Tried {
+  http: string;
   channel: WebSocket;
   rate: Rate;
   /** the main process before the view, KB: what a page keeps in blobs is there */
   before: number;
   watch: NodeJS.Timeout;
   over: boolean;
-  /** while the program's own page tries the walls: called when it has */
-  checked: (() => void) | null;
 }
 
 export class PluginViews {
   private shown: Shown | null = null;
   /** the walls were tried, and held: once is enough, the engine is this program's */
   private held = false;
+  /** the view that tries them ahead, while nobody waits for it */
+  private trial: Tried | null = null;
+  private trials = 0;
 
   constructor(
     private readonly window: () => BrowserWindow | null,
@@ -129,38 +136,86 @@ export class PluginViews {
     }
   }
 
+  /** Tries the walls while the user is at something else, in a view made as a plugin's is, so that the
+   *  first plugin they open doesn't have to wait for it. Nothing is lost when it fails, or a plugin is
+   *  opened meanwhile: that is looked at then, as if this had not been. */
+  async warm(place: ViewPlace): Promise<void> {
+    const win = this.window();
+    if (this.held || this.shown || this.trial || !win) return;
+    const ses = session.fromPartition(`plugin-check-${this.trials++}`);
+    const { web, state } = await this.view(ses, null);
+    this.trial = state;
+    try {
+      win.contentView.addChildView(web);
+      web.setBounds(placeOf(place));
+      await within(READY_WITHIN, async () => {
+        await this.takeFiles(web);
+        await this.tryWalls(state);
+      });
+    } catch (err) {
+      console.warn(`[plugin] the check ahead: ${String(err)}`);
+    } finally {
+      this.trial = null;
+      this.window()?.contentView.removeChildView(web);
+      if (!web.webContents.isDestroyed()) web.webContents.close({ waitForBeforeUnload: false });
+    }
+  }
+
+  /** A view with everything that keeps a page in; `base`: where a plugin's own files are, null for none.
+   *  The same for a plugin and for the check ahead of one. */
+  private async view(ses: Session, base: string | null): Promise<{ web: WebContentsView; state: Tried }> {
+    const tried: { state?: Tried } = {};
+    await this.lock(ses, base, () => !!tried.state?.checked);
+    const web = new WebContentsView({
+      webPreferences: { session: ses, preload: this.preload, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: true, spellcheck: false, devTools: false, focusOnNavigation: false },
+    });
+    const wc = web.webContents;
+    const elsewhere = (url: string) => base === null || !url.startsWith(base);
+    wc.setWindowOpenHandler(() => ({ action: "deny" }));
+    wc.on("will-navigate", (e) => elsewhere(e.url) && e.preventDefault());
+    wc.on("will-frame-navigate", (e) => elsewhere(e.url) && e.preventDefault());
+    wc.on("will-attach-webview", (e) => e.preventDefault());
+    wc.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
+    // Ctrl +/-, 0 and the like are the window's
+    wc.setIgnoreMenuShortcuts(true);
+    if (base === null) ses.protocol.handle(PLUGIN_SCHEME, (request) => checkAnswer(request.url, tried.state) ?? new Response(null, { status: 403 }));
+    const state = (tried.state = { web, checked: null });
+    return { web, state };
+  }
+
+  /** A plugin doesn't read files: file dialogs are taken from the page first (which takes a page to be
+   *  there, and the domain switched on), and only then it is loaded. */
+  private async takeFiles(web: WebContentsView): Promise<void> {
+    const wc = web.webContents;
+    await wc.loadURL("about:blank");
+    wc.debugger.attach("1.3");
+    await wc.debugger.sendCommand("Page.enable");
+    await wc.debugger.sendCommand("Page.setInterceptFileChooserDialog", { enabled: true });
+  }
+
   private async make(win: BrowserWindow, http: string, o: Opened, place: ViewPlace, background: string): Promise<void> {
     const auth = { authorization: `Bearer ${o.token}` };
     const ses = session.fromPartition(`plugin-${o.view}`); // no "persist:": in memory only
-    await this.lock(ses, o.base);
+    const { web, state } = await this.view(ses, o.base);
     ses.protocol.handle(PLUGIN_SCHEME, async (request) => {
-      if (request.url.startsWith(CHECK_URL) && this.shown?.checked) return new Response(checkPage, { headers: { "content-type": "text/html; charset=utf-8" } });
+      const own = checkAnswer(request.url, state);
+      if (own) return own;
       if (!request.url.startsWith(o.base)) return new Response(null, { status: 403 });
       const path = new URL(request.url).pathname;
       // status, headers (the policy) and body are the backend's
       const r = await fetch(`${http}/sk/plugins/${o.view}/files${path}`, { method: request.method === "HEAD" ? "HEAD" : request.method === "GET" ? "GET" : "OPTIONS", headers: auth });
       return new Response(r.body, { status: r.status, headers: r.headers });
     });
-    const web = new WebContentsView({
-      webPreferences: { session: ses, preload: this.preload, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: true, spellcheck: false, devTools: false, focusOnNavigation: false },
-    });
     const wc = web.webContents;
-    wc.setWindowOpenHandler(() => ({ action: "deny" }));
-    wc.on("will-navigate", (e) => !e.url.startsWith(o.base) && e.preventDefault());
-    wc.on("will-frame-navigate", (e) => !e.url.startsWith(o.base) && e.preventDefault());
-    wc.on("will-attach-webview", (e) => e.preventDefault());
-    wc.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
     wc.on("render-process-gone", () => {
       const told = this.shown?.view === o.view && !this.shown.over ? this.end(o, http, "crashed") : undefined;
       this.remove(o.view, told);
     });
     wc.on("preload-error", (_e, _path, err) => console.error(`[plugin] ${o.url}: preload: ${String(err)}`));
     wc.on("did-fail-load", (_e, code, what, url) => console.warn(`[plugin] ${url}: ${what} (${code})`));
-    // Ctrl +/-, 0 and the like are the window's
-    wc.setIgnoreMenuShortcuts(true);
     // undici's WebSocket takes headers, which the DOM's type doesn't know
     const channel = new WebSocket(`${http.replace(/^http/, "ws")}/sk/plugins/${o.view}/channel`, { headers: auth } as unknown as string[]);
-    const shown: Shown = { ...o, http, web, channel, rate: new Rate(), before: memoryOf(process.pid), over: false, checked: null, watch: setInterval(() => this.look(), LOOK_EVERY) };
+    const shown: Shown = Object.assign(state, { ...o, http, channel, rate: new Rate(), before: memoryOf(process.pid), over: false, watch: setInterval(() => this.look(), LOOK_EVERY) });
     this.shown = shown;
     await new Promise<void>((done, fail) => {
       channel.addEventListener("open", () => done(), { once: true });
@@ -171,13 +226,8 @@ export class PluginViews {
     win.contentView.addChildView(web);
     web.setBackgroundColor(background);
     web.setBounds(placeOf(place));
-    // a plugin doesn't read files: file dialogs are taken from the page first (which takes a page to
-    // be there, and the domain switched on), and only then it is loaded
     await within(READY_WITHIN, async () => {
-      await wc.loadURL("about:blank");
-      wc.debugger.attach("1.3");
-      await wc.debugger.sendCommand("Page.enable");
-      await wc.debugger.sendCommand("Page.setInterceptFileChooserDialog", { enabled: true });
+      await this.takeFiles(web);
       if (!this.held) await this.tryWalls(shown);
     });
     // the page's own process, not what was asked for
@@ -187,7 +237,7 @@ export class PluginViews {
 
   /** Shows the program's own page first, which tries to reach two ports of this computer: nothing
    *  may arrive there. */
-  private async tryWalls(s: Shown): Promise<void> {
+  private async tryWalls(s: Tried): Promise<void> {
     let touched = false;
     const tcp = createServer((c) => ((touched = true), c.destroy()));
     const udp = createSocket("udp4", () => (touched = true));
@@ -208,20 +258,26 @@ export class PluginViews {
     this.held = true;
   }
 
-  /** What the session of a plugin may do: ask for its own files. */
-  private async lock(ses: Session, base: string): Promise<void> {
+  /** What the session of a plugin may do: ask for its own files; and, while the walls are tried, for
+   *  the page that does it. */
+  private async lock(ses: Session, base: string | null, checks: () => boolean): Promise<void> {
     ses.setPermissionRequestHandler((_wc, _permission, done) => done(false));
     ses.setPermissionCheckHandler(() => false);
     ses.setDevicePermissionHandler(() => false);
     ses.on("will-download", (e) => e.preventDefault());
     // (a build that isn't packaged can be told to leave the walls out, to see that tryWalls says so)
     if (!app.isPackaged && process.env.SPACEKNIFE_PROBE_LEAK) return;
-    ses.webRequest.onBeforeRequest((d, done) => done({ cancel: !mayRequest(d.url, base) && !(d.url.startsWith(CHECK_URL) && this.shown?.checked) }));
+    ses.webRequest.onBeforeRequest((d, done) => done({ cancel: !(base !== null && mayRequest(d.url, base)) && !(d.url.startsWith(CHECK_URL) && checks()) }));
     await ses.setProxy({ proxyRules: "127.0.0.1:1", proxyBypassRules: "<-loopback>" });
   }
 
   /** A text the page posted (ipcMain): from the open view's own page only. */
   posted(e: IpcMainEvent, text: unknown): void {
+    const t = this.trial;
+    if (t && e.sender === t.web.webContents) {
+      if (e.senderFrame === t.web.webContents.mainFrame && text === "checked") t.checked?.();
+      return;
+    }
     const s = this.shown;
     if (!s || s.over || typeof text !== "string" || e.sender !== s.web.webContents || e.senderFrame !== s.web.webContents.mainFrame) return;
     if (s.checked) return text === "checked" ? s.checked() : undefined;
@@ -295,6 +351,9 @@ export class PluginViews {
     if (memoryOf(s.web.webContents.getOSProcessId()) + grown > MEMORY_KB) this.stop(s, "memory");
   }
 }
+
+/** The program's own page, while it tries the walls. */
+const checkAnswer = (url: string, s: Tried | undefined): Response | null => (url.startsWith(CHECK_URL) && s?.checked ? new Response(checkPage, { headers: { "content-type": "text/html; charset=utf-8" } }) : null);
 
 /** What a process of the app takes, KB; 0 when there is no such one. */
 function memoryOf(pid: number): number {
