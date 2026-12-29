@@ -782,7 +782,7 @@ pub fn groups_in(
         }
     }
     for g in &mut out.list {
-        g.detail = in_tree::mostly(tree, &sums[g.purpose as usize]);
+        g.detail = in_tree::mostly(tree, &sums[g.purpose as usize], false);
     }
     out.tree = tree.version;
     Ok(out)

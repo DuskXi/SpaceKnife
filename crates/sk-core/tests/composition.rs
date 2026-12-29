@@ -700,23 +700,13 @@ fn check_sums(nodes: &Nodes, node: u32) -> c::Groups {
     assert_eq!(told.tree, tree.version);
     for (x, y) in g.list.iter().zip(&told.list) {
         assert_eq!((x.purpose, x.bytes, x.files), (y.purpose, y.bytes, y.files));
-        // (what is in its own class, where that is a quarter or more; else all)
-        let mut tops = vec![[(0, 0); 2]; tree.tops()];
-        let mut sums = [0; 2];
+        let mut tops = vec![(0, 0); tree.tops()];
         for (i, _) in (of.iter().enumerate()).filter(|(_, p)| **p == x.purpose as u8 + 1) {
-            let (i, bytes) = (i as u32, nodes.alloc(i as u32));
-            let own = usize::from(classes.cls_of(nodes, i) == classes.ext_cls_of(nodes, i));
-            let top = &mut tops[tree.top_of(classes.detail_of(nodes, i))][own];
-            *top = (top.0 + bytes, top.1 + 1);
-            sums[own] += bytes;
+            let top = &mut tops[tree.top_of(classes.detail_of(nodes, i as u32))];
+            *top = (top.0 + nodes.alloc(i as u32), top.1 + 1);
         }
-        let by_own = sums[1] > 0 && sums[1] * 4 >= sums[0] + sums[1];
-        let sum = |t: &[(i64, i64); 2]| match by_own {
-            true => t[1],
-            false => (t[0].0 + t[1].0, t[0].1 + t[1].1),
-        };
-        let own = sum(&tops[tree.top_of(y.detail.unwrap())]);
-        assert_eq!(Some(own), tops.iter().map(sum).max(), "{:?}", x.purpose);
+        let own = tops[tree.top_of(y.detail.unwrap())];
+        assert_eq!(Some(&own), tops.iter().max(), "{:?}", x.purpose);
     }
     for x in &g.list {
         let named: i64 = x.places.iter().map(|p| p.bytes).sum();

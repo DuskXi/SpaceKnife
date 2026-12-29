@@ -47,7 +47,7 @@ pub fn look_in(nodes: &Nodes, node: NodeId, classes: &Classes) -> Result<Look, S
                 in_tree::more(&mut sums[detail as usize][usize::from(own)], sum);
             }
         }
-        p.detail = in_tree::mostly(tree, &sums);
+        p.detail = in_tree::mostly(tree, &sums, true);
     }
     out.tree = tree.version;
     Ok(out)

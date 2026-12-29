@@ -78,21 +78,23 @@ pub(super) fn more(sum: &mut Sum, by: Sum) {
 
 /// What most of it is, from the class down: the largest class, in that the largest group, in that
 /// the largest kind. (A game's only kind may be larger than any one of what the most is.)
-pub(super) fn mostly(tree: &Tree, sums: &Sums) -> Option<u8> {
+/// `own`: only among what is in its own class, where that is enough ([`OWN`]). For a kind of file;
+/// a purpose is that of whole places, such as projects, whatever lies in them.
+pub(super) fn mostly(tree: &Tree, sums: &Sums, own: bool) -> Option<u8> {
     let all = |own: usize| {
         let mut all = (0, 0);
         sums.iter().for_each(|s| more(&mut all, s[own]));
         all
     };
-    let (taken, own) = (all(0), all(1));
-    let part = |own: i64, taken: i64| own > 0 && own * OWN >= own + taken;
-    let by_own = part(own.0, taken.0) || own.0 + taken.0 == 0 && part(own.1, taken.1);
+    let (taken, kept) = (all(0), all(1));
+    let part = |kept: i64, taken: i64| kept > 0 && kept * OWN >= kept + taken;
+    let enough = part(kept.0, taken.0) || kept.0 + taken.0 == 0 && part(kept.1, taken.1);
     let sum = |d: u8| {
-        let [taken, own] = sums[d as usize];
-        if by_own {
-            own
+        let [taken, kept] = sums[d as usize];
+        if own && enough {
+            kept
         } else {
-            (taken.0 + own.0, taken.1 + own.1)
+            (taken.0 + kept.0, taken.1 + kept.1)
         }
     };
     let details = || (0..tree.details().min(sums.len()) as u8).filter(|&d| sum(d).1 > 0);
