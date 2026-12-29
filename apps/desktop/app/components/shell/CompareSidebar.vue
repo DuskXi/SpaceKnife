@@ -312,7 +312,7 @@ const pointName = (spec: string, at: string) => (spec === NOW ? t("现在") : sp
           v-for="p in line.points"
           :key="p.spec"
           :class="['cmp-dot', { base: p.spec === c.base, target: p.spec === c.target }]"
-          :style="{ left: `${line.pos(p.at)}%` }"
+          :style="{ left: `${line.pos(p.at)}%`, '--at': line.pos(p.at) }"
           :aria-label="pointName(p.spec, p.at)"
           :aria-pressed="p.spec === c.base || p.spec === c.target"
           :title="t('{name}（单击设为基准，Shift+单击设为对比目标）', { name: p.spec === NOW ? t('现在') : stamp(p.at) })"

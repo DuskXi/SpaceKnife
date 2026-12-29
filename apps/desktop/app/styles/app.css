@@ -1422,13 +1422,14 @@ body.row-resizing .col-resizer::after { background: var(--sk-color-accent-defaul
 .cmp-bar { height: 3px; border-radius: 2px; min-width: 2px; }
 .cmp-row-delta { flex: none; width: 70px; text-align: right; color: var(--sk-color-text-primary); }
 .cmp-timeline { flex: none; padding: 8px 16px 12px; border-top: 1px solid var(--sk-color-line-subtle); }
-.cmp-track { position: relative; height: 40px; margin: 4px 8px 0; }
+.cmp-track { position: relative; height: 40px; margin: 4px 8px 0; container-type: inline-size; }
 .cmp-rail { position: absolute; left: 0; right: 0; top: 9px; height: 2px; border-radius: 1px; background: var(--sk-color-line-strong); }
 .cmp-span { position: absolute; top: 9px; height: 2px; background: var(--sk-color-accent-default); }
 .cmp-dot { position: absolute; top: 4px; width: 12px; height: 12px; margin-left: -6px; padding: 0; border: 2px solid var(--sk-color-text-tertiary); border-radius: 50%; background: var(--sk-color-bg-panel); }
 .cmp-dot.base { top: 2px; width: 16px; height: 16px; margin-left: -8px; border: 3px solid var(--sk-color-accent-default); }
 .cmp-dot.target { border-color: var(--sk-color-accent-default); background: var(--sk-color-accent-default); }
-.cmp-dot-label { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); font-size: 10px; white-space: nowrap; color: var(--sk-color-text-tertiary); }
+/* below the middle of its dot; at the ends no further out than 8px from the panel's edge (--at: %) */
+.cmp-dot-label { position: absolute; top: 18px; left: 50%; transform: translateX(clamp(-16px - var(--at) * 1cqw, -50%, (100 - var(--at)) * 1cqw + 16px - 100%)); font-size: 10px; white-space: nowrap; color: var(--sk-color-text-tertiary); }
 .cmp-dot-label.strong { font-weight: 700; color: var(--sk-color-text-primary); }
 .cmp-dot-label.accent { font-weight: 700; color: var(--sk-color-accent-default); }
 .cmp-card { display: flex; flex-direction: column; gap: 6px; width: 256px; padding: 12px; }

@@ -136,6 +136,8 @@ export function timeline(sources: CompareSourcesResult | null, base: string, tar
   const hi = a && b ? Math.max(pos(a), pos(b)) : 0;
   const labelled = new Set<string>();
   const order = [...points].sort((p, q) => Number(q.spec === base || q.spec === target) - Number(p.spec === base || p.spec === target));
-  for (const p of order) if ([...labelled].every((l) => Math.abs(pos(at(l)!) - pos(p.at)) >= 12)) labelled.add(p.spec);
+  // the base's label has a word more, and at the end of the line it lies further in
+  const room = (spec: string) => (spec === base ? 28 : 12);
+  for (const p of order) if ([...labelled].every((l) => Math.abs(pos(at(l)!) - pos(p.at)) >= (room(l) + room(p.spec)) / 2)) labelled.add(p.spec);
   return { points, pos, lo, hi, labelled };
 }
