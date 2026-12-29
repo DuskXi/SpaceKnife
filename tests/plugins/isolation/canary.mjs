@@ -6,6 +6,8 @@ import { createHash } from "node:crypto";
 import dgram from "node:dgram";
 import http from "node:http";
 
+import { listen } from "../../../tools/ports.mjs";
+
 const PNG = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64");
 
 const TYPES = {
@@ -55,7 +57,7 @@ export async function startCanary({ bind = "127.0.0.1", dnsPort = 0, answerDns =
       s.on("error", () => {});
       s.once("close", () => s.bytesRead || add("lantcp", "connect-only"));
     });
-    await new Promise((ok) => outer.listen(0, lan, ok));
+    await listen(outer, lan);
   }
   // 连上来但一个请求都没发（preconnect）也算
   server.on("connection", (s) => {
@@ -72,7 +74,7 @@ export async function startCanary({ bind = "127.0.0.1", dnsPort = 0, answerDns =
     socket.on("error", () => {});
     socket.end(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
   });
-  await new Promise((ok) => server.listen(0, bind, ok));
+  await listen(server, bind); // （浏览器自己就不肯连的端口不算：什么都收不到，会以为挡住了）
 
   const stun = dgram.createSocket("udp4");
   stun.on("message", (msg, from) => add("udp", "webrtc", { bytes: msg.length, from: from.port }));

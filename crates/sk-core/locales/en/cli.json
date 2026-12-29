@@ -350,5 +350,9 @@
  "程序提供的盘": "drive another program provides",
  "不在这台电脑上：{what}": "Not on this computer: {what}",
  "由 {service} 同步：在这里删掉，云端和其他设备上也会删掉": "Synced by {service}: what you delete here is deleted online and on your other devices too",
- "{n} 个文件在云端，{size} 不占本机空间": "{n|# file is|# files are} online, {size} takes no space here"
+ "{n} 个文件在云端，{size} 不占本机空间": "{n|# file is|# files are} online, {size} takes no space here",
+ "{path}：{text}（把握 {percent}%）": "{path}: {text} ({percent}% sure)",
+ "{path}：{text}": "{path}: {text}",
+ "    {label}：{value}": "    {label}: {value}",
+ "    {label}：“{text}”": "    {label}: “{text}”"
 }

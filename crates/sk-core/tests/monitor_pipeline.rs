@@ -1146,3 +1146,57 @@ fn overflow_replays_the_usn_journal() {
     );
     assert!(messages.contains(&replay), "{messages:?}");
 }
+
+/// A scan of two roots, one read from elsewhere: what changes there meanwhile is not in the tree
+/// that comes in, so it waits for it; the other root's changes don't wait.
+#[test]
+fn changes_in_a_root_read_elsewhere_wait_for_its_tree() {
+    struct Away(Arc<Scanner>);
+    impl MonitorHooks for Away {
+        fn scan_running(&self) -> bool {
+            !self.0.taken_roots().is_empty()
+        }
+        fn roots_read_elsewhere(&self) -> Vec<usize> {
+            self.0.taken_roots()
+        }
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let roots: Vec<PathBuf> = ["one", "two"]
+        .iter()
+        .map(|n| {
+            let r = tmp.path().join(n);
+            std::fs::create_dir_all(r.join("sub")).unwrap();
+            std::fs::write(r.join("sub/first.bin"), vec![1u8; 9000]).unwrap();
+            r
+        })
+        .collect();
+    let read_early = scanned(&[&roots[1]]).store().clone();
+    let names: Vec<String> = roots
+        .iter()
+        .map(|r| r.to_string_lossy().into_owned())
+        .collect();
+    let s = Arc::new(Scanner::new(&names, ScanOptions::default()).unwrap());
+    assert!(s.take_root(1));
+    let mut mon = monitor(&s, true, None);
+    let mut hooks = Away(s.clone());
+    let s2 = s.clone();
+    let running = std::thread::spawn(move || s2.run(None, Duration::from_millis(50)));
+    until(&mut mon, &mut hooks, 20, || s.root_progress()[0].done);
+    for r in &roots {
+        std::fs::write(r.join("sub/second.bin"), vec![2u8; 50_000]).unwrap();
+    }
+    let has = |r: &Path| {
+        s.store()
+            .read()
+            .find_path(&r.join("sub/second.bin"))
+            .is_some()
+    };
+    until(&mut mon, &mut hooks, 20, || has(&roots[0]));
+    assert!(!has(&roots[1]));
+    s.graft_root(1, read_early).unwrap();
+    running.join().unwrap();
+    until(&mut mon, &mut hooks, 20, || has(&roots[1]));
+    let all: Vec<&Path> = roots.iter().map(PathBuf::as_path).collect();
+    assert!(same_as_disk(s.store(), &all));
+    mon.stop();
+}

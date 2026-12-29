@@ -175,6 +175,11 @@ jobs:
           cargo run --locked -q -p sk-protocol --bin gen-ts -- --check
           cargo run --locked -q -p sk-protocol --bin gen-ts -- --check apps/desktop/app/protocol/generated.ts
 
+      # the tools' answers and the manifest, for those who write plugins (packages/plugin-sdk)
+      - name: The plugins' types are up to date
+        if: runner.os == 'Linux'
+        run: cargo run --locked -q -p sk-server --example gen_plugin_sdk -- --check
+
       # The parity replay's Linux goldens (tests/parity/README.md, "Directory order") were recorded
       # on an ext4, which lists each folder by a hash of the names with its own seed; 0.3.4 keeps
       # that order for entries of equal size, so the replay compares exactly only where folders are
@@ -234,6 +239,13 @@ jobs:
           node tools/gen_design.mjs --check
           node tools/gen_pinyin.mjs --check
           node tools/i18n_check.mjs --area core
+
+      # what `plugin new` writes: installed, tested, built and packed as its author would
+      - name: The templates for plugins
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --locked -q -p sk-server --bin spaceknife-cli
+          node packages/check.mjs target/debug/spaceknife-cli "$RUNNER_TEMP"
 
   # Moving to the trash and deleting permanently on every file system people keep files on
   # (docs/manage.md §2.3.2 「各文件系统」): sk-core's ops tests (ops_trash, ops_basket, ops_case_twins,

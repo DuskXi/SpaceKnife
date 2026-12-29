@@ -1,4 +1,4 @@
-<!-- Title bar (UI-MAIN-02…09): brand, tabs, new tab, update badge, settings, window buttons; the empty
+<!-- Title bar (UI-MAIN-02…09): brand, tabs, new tab, update badge, settings; the empty
      space drags the window (data-tauri-drag-region; a double click there maximizes, Tauri's own). In a
      browser tab (headless mode) no window buttons: the computer's chip instead. -->
 <script setup lang="ts">
@@ -28,9 +28,6 @@ const scans = useApp((s) => s.scans);
 const plugin = useApp((s) => s.plugin);
 const native = sk.host === "app";
 const mac = native && sk.platform === "darwin"; // the traffic lights' room
-const maximized = ref(false);
-void sk.window.isMaximized().then((m) => (maximized.value = m));
-onScopeDispose(sk.window.onMaximized((m) => (maximized.value = m)));
 
 /** What the tab says after its title: the scan's state (a stopped or failed scan keeps its partial
  * results, W2 待定 16), and its tooltip. */
@@ -106,7 +103,7 @@ function endDrag(): void {
 </script>
 
 <template>
-  <header :class="['titlebar', { mac }]" data-tauri-drag-region>
+  <header :class="['titlebar', { mac, own: native && !mac }]" data-tauri-drag-region>
     <div class="brand" data-tauri-drag-region>
       <span class="logo"><Icon name="logo" /></span>
       <span data-tauri-drag-region>SpaceKnife</span>
@@ -162,16 +159,5 @@ function endDrag(): void {
     <button :class="['title-btn', { marked: toRead }]" :aria-label="settingsName" :title="settingsName" @click="openSettingsTab()">
       <Icon name="settings" />
     </button>
-    <div v-if="native && !mac" class="window-btns">
-      <button :aria-label="t('最小化')" :title="t('最小化')" @click="sk.window.minimize()">
-        <Icon name="windowMinimize" :stroke-width="1.25" />
-      </button>
-      <button :aria-label="maximized ? t('还原') : t('最大化')" :title="maximized ? t('还原') : t('最大化')" @click="sk.window.toggleMaximize()">
-        <Icon name="windowMaximize" :stroke-width="1.25" />
-      </button>
-      <button class="close" :aria-label="t('关闭')" :title="t('关闭')" @click="sk.window.close()">
-        <Icon name="windowClose" :stroke-width="1.25" />
-      </button>
-    </div>
   </header>
 </template>

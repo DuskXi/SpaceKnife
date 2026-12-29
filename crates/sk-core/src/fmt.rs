@@ -110,6 +110,20 @@ mod tests {
         assert_eq!(size_in(-1536.0, 1024), "-1.5 KB");
         assert_eq!(size_in(150.0 * 1024.0 * 1024.0, 1024), "150 MB");
         assert_eq!(size_in(836_000_000_000.0, 1000), "836 GB");
+        // the plugins' size() (packages/plugin-sdk/index.js) has the same table in its test
+        let mb = 1024.0 * 1024.0;
+        for (n, text) in [
+            (1.25 * mb, "1.2 MB"),
+            (1.75 * mb, "1.8 MB"),
+            (99.96 * mb, "100.0 MB"),
+            (100.5 * mb, "100 MB"),
+            (101.5 * mb, "102 MB"),
+            (-2048.0, "-2.0 KB"),
+            (574.0 * 1024.0 * mb, "574 GB"),
+            (3000.0 * 1024f64.powi(5), "3000 PB"),
+        ] {
+            assert_eq!(size_in(n, 1024), text);
+        }
         assert_eq!(count(1234567), "1,234,567");
         assert_eq!(count(-1000), "-1,000");
         assert_eq!(count(12), "12");

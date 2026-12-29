@@ -9,6 +9,7 @@ import { call } from "@/state/actions";
 import { lightUp } from "@/state/marks";
 import { pluginInSight } from "@/state/plugins";
 import { activeTab, focusedViewId, get, type Hint, subscribe } from "@/state/store";
+import { partLabel } from "@/visual/inside";
 
 /** Not heard of again for so long: whatever the page was about is over. */
 const LASTS_MS = 10_000;
@@ -122,17 +123,10 @@ function words(h: PluginHover, name: string): string {
   return h.inside.length ? t("{all}。条纹铺多少，就占那一块多少", { all }) : all;
 }
 
-/** Which one it is, in a block that isn't it: with how deep, when that is why it has none itself. */
-function label(i: PluginHover["inside"][number], levels: number): string | undefined {
-  if (!i.name) return undefined;
-  const it = `${i.name} · ${fmtSize(i.size)}`; // (the name gives way where there is little room)
-  return i.level > levels ? t("{it}（在第 {level} 层，现在显示 {levels} 层）", { it, level: i.level, levels }) : it;
-}
-
 /** What is lit is of a tree that has changed since: other numbers for all of it, or for some of that. */
 function outdated(viewId: string): boolean {
   const { hint, info, frame } = get().views[viewId] ?? {};
-  return !!hint && "nodes" in hint && (hint.generation !== info?.generation || hint.nodes.some((k) => frame?.rowOf(k) === -1));
+  return !!hint && (hint.generation !== info?.generation || hint.nodes.some((k) => frame?.rowOf(k) === -1));
 }
 
 /** `sk.view.hover` of a plugin's page. What is lit stays through a file change: an answer for the
@@ -149,7 +143,7 @@ export async function hoverForPlugin(ev: PluginAskEvent, name: string): Promise<
   // of a new picture, by the program itself: only what is lit still, and for no longer than it would be
   let ok = may(h) && (!h.again || lit === h.view_id);
   if (ok && h.finding && lit === h.view_id && outdated(h.view_id)) return;
-  const inside = h.inside.map((i) => ({ node: i.key, part: i.part, label: label(i, h.levels) }));
+  const inside = h.inside.map((i) => ({ node: i.key, part: i.part, label: i.name ? partLabel(i, h.levels) : undefined }));
   const what: Hint = { generation: h.generation, nodes: h.nodes, inside, special: (h.special || undefined) as "free" | undefined, color: h.color || undefined, by: name, says: words(h, name) };
   if (!ok || (lit && lit !== h.view_id)) endHover(); // (or it was another picture)
   if (ok && (h.finding || !flickers(blocks(h)))) light(h.view_id, what, h.again);

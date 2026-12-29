@@ -14,6 +14,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 
+import { listen } from "../ports.mjs";
+
 const here = dirname(fileURLToPath(import.meta.url));
 if (!isMainThread) {
   // the places and GitHub's two answers: in a thread of its own, the scripts are waited for in the other
@@ -38,8 +40,7 @@ if (!isMainThread) {
   const ports = {};
   for (const place of ["one", "two", "github"]) {
     const s = serve(place);
-    await new Promise((ok) => s.listen(0, "127.0.0.1", ok));
-    ports[place] = s.address().port;
+    ports[place] = await listen(s);
   }
   parentPort.postMessage(ports);
 } else await rehearse(resolve(process.argv[2] ?? ""));
@@ -87,6 +88,9 @@ async function rehearse(cli) {
   let runs = 0;
   /** The four jobs, as far as they get: what was said, by the job. `between`: what somebody does to the
    *  files on the way before a job. */
+  // (its own: `plugin check` stops a plugin that names the user's folder, and a name here has tmp in it)
+  const home = join(tmp, "home");
+  mkdirSync(home);
   const run = (more = {}, between = {}) => {
     const main = createHash("sha1").update(`${runs++}`).digest("hex");
     set({ main: more.main ?? main, one: more.one, two: more.two });
@@ -101,7 +105,7 @@ async function rehearse(cli) {
       if (!step.startsWith("The plugins")) between[name]?.(cwd);
       const output = join(at, `${name}.out`);
       writeFileSync(output, "", { flag: "a" });
-      const all = { PATH: process.env.PATH, HOME: tmp, TMPDIR: tmp, LANG: "C.UTF-8", GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: join(at, "summary.md"), GITHUB_ACTIONS: "true", GITHUB_SHA: main, GITHUB_REPOSITORY: "lenny/SpaceKnife", FIRST: String(!!more.first), PUBLIC_KEY: createPublicKey(key).export({ format: "der", type: "spki" }).toString("base64"), KEY_NAME: "tryout-1", PLACES: `http://127.0.0.1:${ports.one} http://127.0.0.1:${ports.two}`, ...env };
+      const all = { PATH: process.env.PATH, HOME: home, TMPDIR: tmp, LANG: "C.UTF-8", GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: join(at, "summary.md"), GITHUB_ACTIONS: "true", GITHUB_SHA: main, GITHUB_REPOSITORY: "lenny/SpaceKnife", FIRST: String(!!more.first), PUBLIC_KEY: createPublicKey(key).export({ format: "der", type: "spki" }).toString("base64"), KEY_NAME: "tryout-1", PLACES: `http://127.0.0.1:${ports.one} http://127.0.0.1:${ports.two}`, ...env };
       const r = spawnSync("bash", ["-e", "-c", script(step)], { cwd, env: all, encoding: "utf8" });
       out.said += `${r.stdout}${r.stderr}`;
       return r.status === 0;

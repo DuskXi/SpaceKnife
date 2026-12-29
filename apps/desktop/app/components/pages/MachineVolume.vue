@@ -8,6 +8,7 @@ import Sparkline from "@/components/ui/charts/Sparkline.vue";
 import StackBar from "@/components/ui/charts/StackBar.vue";
 import Icon from "@/components/ui/Icon.vue";
 import PlaceMark from "@/components/ui/PlaceMark.vue";
+import { useAlike } from "@/lib/alike";
 import { classHexNow } from "@/lib/classes";
 import { fmtAgo, fmtDelta, fmtInt, fmtShare, fmtSize, fmtSizeAs } from "@/lib/format";
 import { byLang, t } from "@/lib/i18n";
@@ -19,6 +20,7 @@ import { growth } from "@/state/machine";
 import { get, patchStartForm, useApp } from "@/state/store";
 
 const props = defineProps<{ v: VolumeOverview }>();
+const sameClass = useAlike();
 
 const tabs = useApp((s) => s.tabs);
 const vocab = useApp((s) => s.vocab); // class names and colours follow the vocabulary
@@ -94,9 +96,9 @@ function scanVolume(mount: string): void {
         <template v-else>
           <span>{{ scanSummary(v.scan) }}</span>
           <template v-if="v.scan.classes.length > 0 && v.scan.bytes_alloc > 0">
-            <StackBar :height="6" :title="t('文件类别')" :segments="segments" />
+            <StackBar :height="6" :title="t('文件类别')" :segments="segments" :alike="sameClass" />
             <span class="mc-classes">
-              <span v-for="c in classes" :key="c.class_id" class="mc-class" :title="`${c.name} · ${t('{n} 个文件', { n: fmtInt(c.files) })}`">
+              <span v-for="c in classes" :key="c.class_id" v-bind="sameClass.of(c.class_id)" class="mc-class" :title="`${c.name} · ${t('{n} 个文件', { n: fmtInt(c.files) })}`">
                 <span class="chip-swatch" :style="{ background: c.color }" />
                 {{ c.name }} {{ fmtSize(c.bytes, true) }}
               </span>
@@ -109,7 +111,7 @@ function scanVolume(mount: string): void {
         </template>
         <span v-if="g && history" class="mc-growth">
           <Sparkline :values="history.values" :title="history.title" />
-          <span class="small muted">{{ t("比 {when} 的快照 {delta}", { when: fmtAgo(seconds(g.since)), delta: fmtDelta(g.delta) }) }}</span>
+          <span class="small muted">{{ t("比 {when}的快照 {delta}", { when: fmtAgo(seconds(g.since)), delta: fmtDelta(g.delta) }) }}</span>
         </span>
       </div>
     </div>

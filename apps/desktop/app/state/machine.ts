@@ -400,7 +400,7 @@ export function findings(data: MachineDisks, now = Date.now() / 1000): Finding[]
     const g = growth(v.history);
     if (g && Math.abs(g.delta) >= Math.max(5 * 2 ** 30, v.volume.total * 0.02)) {
       const args = { mount, size: fmtSize(Math.abs(g.delta), true), when: fmtAgo(seconds(g.since), now) };
-      out.push({ level: "info", text: g.delta > 0 ? t("{mount} 比 {when} 的快照多了 {size}", args) : t("{mount} 比 {when} 的快照少了 {size}", args) });
+      out.push({ level: "info", text: g.delta > 0 ? t("{mount} 比 {when}的快照多了 {size}", args) : t("{mount} 比 {when}的快照少了 {size}", args) });
     }
   }
   for (const d of data.disks) {

@@ -4,6 +4,7 @@
 // off it: `room`. floats.test.ts holds the list against the style sheets.
 
 export const FLOATS = [
+  ".edge-hint", // (within a list of ours: never over a plugin's view)
   ".pal-layer",
   ".modal-back",
   ".ctxmenu",
@@ -21,6 +22,7 @@ export const FLOATS = [
   ".quote-zone",
   ".quote-chip",
   ".fatal",
+  ".window-btns", // (in the corner of the title bar: never over a plugin's view)
 ] as const;
 
 export interface Box {

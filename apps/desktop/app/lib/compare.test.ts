@@ -47,6 +47,9 @@ describe("compare helpers", () => {
     expect(line.pos(iso(2025, 1, 6))).toBe(50);
     expect(line.lo).toBe(5);
     expect(line.hi).toBe(100);
+    // the label of the base is longer: 15 % beside it is too near, between two others it isn't
+    const near = timeline({ ...sources, snapshots: [...sources.snapshots, { path: "d", created_at: iso(2025, 1, 3), bytes_alloc: 1 }, { path: "e", created_at: iso(2025, 1, 4, 12), bytes_alloc: 1 }] } as CompareSourcesResult, "b", NOW);
+    expect([...near.labelled].sort()).toEqual(["b", "e", "c", NOW].sort());
     // a is 5 % from the base b: unlabelled; the base keeps its label
     expect([...line.labelled].sort()).toEqual(["b", "c", NOW].sort());
   });

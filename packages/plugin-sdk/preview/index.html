@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en" data-key="{{key}}">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Plugin preview</title>
+    <link rel="stylesheet" href="/_sk/v1.css" />
+    <link rel="stylesheet" href="/__sk/frame.css" />
+    <script type="module" src="/__sk/frame.js"></script>
+  </head>
+  <body class="sk-page">
+    <header id="bar">
+      <b id="name"></b>
+      <select id="scan" class="sk-input sk-small"></select>
+      <div id="wide" class="sk-tabs"></div>
+      <div id="theme" class="sk-tabs"></div>
+      <div id="language" class="sk-tabs"></div>
+      <span id="commands"></span>
+    </header>
+    <main>
+      <div id="place">
+        <div id="busy" hidden><span id="busy-text"></span><button id="stop" class="sk-button sk-small"></button><div class="sk-progress"><i></i></div></div>
+        <iframe id="page" src="/"></iframe>
+      </div>
+      <aside>
+        <div id="may"></div>
+        <h2 id="log-title"></h2>
+        <ol id="log"></ol>
+      </aside>
+    </main>
+  </body>
+</html>

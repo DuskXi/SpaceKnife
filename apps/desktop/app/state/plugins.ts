@@ -9,12 +9,12 @@ import { marksOf, unread, works } from "@/lib/plugins";
 import type { PluginAdvisory, PluginAskEvent, PluginBusy, PluginInfo, PluginScanAsk, PluginStageAsk, PluginViewEvent } from "@/protocol/generated";
 import { activate, call, dropPluginScan, dropTab, openPluginScan, openSettingsTab, viewCall } from "@/state/actions";
 import { hoverForPlugin, noteForHover } from "@/state/pluginHover";
-import { holdOff, keysBack, noteUser, pageGone, showForPlugin, takeKeys, turnToPlugin } from "@/state/pluginShow";
+import { holdOff, keysAfterQuestion, keysBack, noteUser, pageGone, showForPlugin, takeKeys, turnToPlugin } from "@/state/pluginShow";
 import { noteForWarm, warmWhenQuiet } from "@/state/pluginWarm";
 import { activeTab, type AppState, focusedViewId, get, newTabId, set, subscribe, type Tab, toast } from "@/state/store";
 
 export type Where = PluginInfo["opens"][number];
-type Known = Pick<PluginInfo, "id" | "name" | "icon" | "source" | "advisories" | "opens" | "width" | "height"> & { waits?: boolean };
+type Known = Pick<PluginInfo, "id" | "name" | "icon" | "source" | "advisories" | "opens" | "width" | "height"> & { waits?: boolean; following?: string };
 
 export interface OpenPlugin {
   id: string;
@@ -30,6 +30,10 @@ export interface OpenPlugin {
   loading?: boolean;
   /** the page itself says when there is something to see */
   waits?: boolean;
+  /** it runs what its author built last, which nobody has looked at (section 8.9) */
+  developing?: boolean;
+  /** the first thing that went wrong in the page */
+  trouble?: string;
   /** what the page says it is at */
   busy?: PluginBusy | null;
   /** since when it is */
@@ -196,7 +200,7 @@ export function openPlugin(p: Known): void {
   besideAt = null;
   if (now?.at === "tab" && (at !== "tab" || now.id !== p.id)) dropPluginTab();
   // the shell closes the one that is open when it makes the next
-  set({ plugin: { id: p.id, name: p.name, icon: p.icon, source: p.source.kind, opens: p.opens, at, width, height, view: "", phase: "opening", message: "", hidden: false, advisories: p.advisories, loading: true, waits: !!p.waits, busy: null } });
+  set({ plugin: { id: p.id, name: p.name, icon: p.icon, source: p.source.kind, opens: p.opens, at, width, height, view: "", phase: "opening", message: "", hidden: false, advisories: p.advisories, loading: true, waits: !!p.waits, developing: !!p.following, busy: null } });
   if (at === "tab") showInTab(p.name);
 }
 
@@ -261,7 +265,7 @@ export function closePlugin(hung = false): void {
   dropPluginTab();
 }
 
-export const reopenPlugin = (): void => patch({ view: "", phase: "opening", message: "", save: null, question: null, declined: false, loading: true, busy: null });
+export const reopenPlugin = (): void => patch({ view: "", phase: "opening", message: "", save: null, question: null, declined: false, loading: true, busy: null, trouble: undefined });
 
 /** A place below the page for what it says it is at; or no more. */
 export function keepFoot(foot = true): void {
@@ -288,6 +292,7 @@ const ending = (how: string): string =>
     flood: t("它收发的数据太多，已经停掉"),
     hung: t("已经停掉"),
     failed: t("它的界面打不开"),
+    refused: t("不再跟着文件夹了：plugin.toml 里除了版本和说明，还有别的变了，要重新安装一次。再打开就是原来装好的那一份"),
     exposed: t("这台电脑上的网页组件没能挡住插件自己联网，所以没有打开它。更新系统或 SpaceKnife 以后再试"),
   })[how] ?? "";
 
@@ -309,6 +314,7 @@ export function onPluginView(ev: PluginViewEvent): void {
     return;
   }
   if (ev.news === "looks") return set({ looking: ev.looks.length ? { view: ev.view, name: p.name, places: ev.looks } : null });
+  if (ev.news === "trouble") return patch({ trouble: ev.detail });
   if (ev.news === "drawn" || ev.news === "up") {
     if (ev.news === "up" || !p.waits) patch({ loading: false });
     return;
@@ -340,6 +346,9 @@ export function onPluginView(ev: PluginViewEvent): void {
     if (!p.view && ev.detail === "closed") return; // an earlier view of it, while the next is made
     pageGone();
     keysBack();
+    // its author has built it anew: the same place, and nothing of the page before stays open. The
+    // window isn't brought to the front
+    if (ev.detail === "changed") return reopenPlugin();
     const message = ending(ev.detail);
     if (!message) {
       set({ plugin: null });
@@ -395,7 +404,8 @@ export async function loadPluginCommands(): Promise<void> {
   if (!canShowPlugins()) return;
   // what became known of the open one meanwhile
   const open = l.plugins.find((p) => p.id === get().plugin?.id);
-  if (open) patch({ advisories: open.advisories });
+  // (its name says whether it is being written: docs/plugins.md, section 8.9)
+  if (open) patch({ advisories: open.advisories, name: open.name, developing: !!open.following });
   const on = l.enabled ? l.plugins.filter((p) => p.code && works(p)) : [];
   set({
     pluginOffers: on.map((p) => ({
@@ -537,7 +547,7 @@ export async function answerPlugin(allow: boolean, remember = false): Promise<vo
   if (!p?.question) return;
   patch({ question: null });
   // back to where they were, unless a scan's tab comes up
-  if (pluginInSight() && !(allow && p.question.scan)) window.sk.plugins?.focus(true);
+  if (pluginInSight() && !(allow && p.question.scan)) void keysAfterQuestion();
   await call("plugin.answer", { view: p.view, request: p.question.request, path: null, may: { allow, remember } }).catch(() => undefined);
 }
 

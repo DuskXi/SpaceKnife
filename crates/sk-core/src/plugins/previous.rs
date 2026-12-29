@@ -226,7 +226,7 @@ impl Plugins {
         for secret in gone {
             self.vault.forget(&secret).ok();
         }
-        self.load(self.on());
+        self.reload();
         Ok(())
     }
 }

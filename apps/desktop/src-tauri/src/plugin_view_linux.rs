@@ -277,7 +277,7 @@ fn session(
     let own = WebContext::new_ephemeral();
     own.set_sandbox_enabled(sandbox);
     own.set_automation_allowed(false);
-    if !super::leaky() {
+    if !super::leaks(super::Wall::Requests) {
         // what slips past the policy goes to a proxy where nobody listens
         let mut nowhere = NetworkProxySettings::new(Some("http://127.0.0.1:1"), &[]);
         own.website_data_manager()

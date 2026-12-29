@@ -222,6 +222,41 @@ fn version_survives_a_closed_stdout() {
     assert!(!err.contains("panicked"), "{err}");
 }
 
+/// A port that browsers refuse to connect to is replaced when the system picked it, not when the user
+/// did.
+#[test]
+fn headless_and_the_ports_that_browsers_refuse() {
+    let root = scratch();
+    let ui = ui_in(&root.path().join("ui"));
+    let free = |port: &u16| std::net::TcpListener::bind(("127.0.0.1", *port)).is_ok();
+    let refused = (sk_server::ports::REFUSED.into_iter()).find(free).unwrap();
+    let start = |port: u16| {
+        let mut c = cli(root.path(), "en");
+        c.args(["headless", "--listen", &format!("127.0.0.1:{port}"), "--ui"])
+            .arg(&ui)
+            .env("SPACEKNIFE_PROBE_PORTS", refused.to_string());
+        Headless::start(c)
+    };
+    let note = |h: &Headless| {
+        h.lines
+            .find(|l| l.contains("refuse to connect").then_some(()))
+    };
+    // the system picks one of them: another is taken, and there is nothing to say
+    let h = start(0);
+    assert!(!sk_server::ports::refused(h.port));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(note(&h).is_none(), "{}", h.lines.all().join("\n"));
+    drop(h);
+    // the user says so: it is theirs, and they are told
+    let h = start(refused);
+    assert_eq!(h.port, refused);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while note(&h).is_none() {
+        assert!(Instant::now() < deadline, "{}", h.lines.all().join("\n"));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// Headless mode with its stdout closed keeps serving (it used to panic on its first line).
 #[test]
 fn headless_survives_a_closed_stdout() {

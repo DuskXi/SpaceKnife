@@ -695,7 +695,7 @@ mod tests {
             for e in &c.extensions {
                 assert!(
                     e.chars()
-                        .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit()),
+                        .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-'),
                     "{e}"
                 );
             }

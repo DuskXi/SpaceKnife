@@ -2,9 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({ app: {}, session: {}, WebContentsView: class {} }));
 
+import { createSocket, Socket } from "node:dgram";
 import { EventEmitter } from "node:events";
+import { connect, createServer } from "node:net";
 
-import { httpOf, Keys, keptIn, mayRequest, placeOf, resolverRules } from "./pluginView";
+import { Bait, httpOf, Keys, keptIn, mayRequest, placeOf, resolverRules } from "./pluginView";
+import { picked, REFUSED } from "../shared/ports";
 import { Rate } from "../shared/rate";
 
 /** A window with its own page and a plugin's, as Chromium has them: one of the two has the keyboard, or
@@ -12,21 +15,46 @@ import { Rate } from "../shared/rate";
 function bench() {
   let has: unknown = null;
   let active = true;
+  let minimized = false;
+  let asked = 0;
   const page = () => {
     const p = Object.assign(new EventEmitter(), { isFocused: () => has === p, isDestroyed: () => false, focus: vi.fn(() => ((has = p), p.emit("focus"))) });
     return p;
   };
   const [main, plugin] = [page(), page()];
   let there: ReturnType<typeof page> | null = plugin;
-  const win = Object.assign(new EventEmitter(), { webContents: main, isDestroyed: () => false, isFocused: () => active });
-  const keys = new Keys(() => win as never, () => there as never);
+  const win = Object.assign(new EventEmitter(), { webContents: main, isDestroyed: () => false, isFocused: () => active, isMinimized: () => minimized });
+  let inSight = true;
+  const keys = new Keys(() => win as never, () => (there ? { page: there as never, inSight } : null));
   keys.watch(win as never, plugin as never);
   return {
     main, plugin, keys,
     who: () => (has === main ? "main" : has === plugin ? "plugin" : "nobody"),
-    leave: () => ((active = false), (has = null)),
+    leave: () => ((active = false), (has = null), win.emit("blur")),
+    /** as Chromium does it: whoever had it loses it before the window says so; `stray`: the window's own
+     *  page gets it for a moment */
+    minimize: (stray = false) => {
+      minimized = true;
+      has = null;
+      if (stray) main.focus();
+      active = false;
+      win.emit("minimize");
+      win.emit("blur");
+      asked = plugin.focus.mock.calls.length + main.focus.mock.calls.length;
+    },
+    restore: (stray = false) => {
+      minimized = false;
+      win.emit("restore");
+      win.emit("focus"); // it isn't active yet
+      expect(plugin.focus.mock.calls.length + main.focus.mock.calls.length).toBe(asked);
+      active = true;
+      if (stray) main.focus();
+      win.emit("focus");
+      win.emit("focus");
+    },
     /** `gives`: whom Chromium gives it by itself */
     back: (gives?: typeof main) => ((active = true), gives && ((has = gives), gives.emit("focus")), win.emit("focus")),
+    sight: (now: boolean) => ((inSight = now), now && keys.inSight()),
     gone: () => ((there = null), has === plugin && (has = null)),
   };
 }
@@ -39,8 +67,26 @@ describe("the keyboard in a window with a plugin", () => {
       b.leave();
       b.back(b[p]);
       expect(b.who()).toBe(p);
+      b.minimize();
+      b.restore(); // Chromium gives it nobody
+      expect(b.who()).toBe(p);
+      for (const [going, coming] of [[true, false], [false, true], [true, true]]) {
+        b.minimize(going);
+        b.restore(coming);
+        expect(b.who(), `${p} ${going} ${coming}`).toBe(p);
+      }
+    }
+  });
+
+  it("is with the page that is clicked, though the window says meanwhile that it was left", () => {
+    for (const p of ["plugin", "main"] as const) {
+      const b = bench();
+      b[p === "main" ? "plugin" : "main"].focus();
+      b.leave(); // (X11)
+      b.back(b[p]);
+      expect(b.who()).toBe(p);
       b.leave();
-      b.back(); // minimized: Chromium gives it nobody
+      b.back();
       expect(b.who()).toBe(p);
     }
   });
@@ -61,6 +107,50 @@ describe("the keyboard in a window with a plugin", () => {
     expect(c.who()).toBe("main");
   });
 
+  it("goes to the plugin's page when that is in sight, though the user went there a moment before", () => {
+    const b = bench();
+    b.main.focus();
+    b.sight(false); // (hidden while a password is typed)
+    b.main.focus.mockClear();
+    b.keys.give(true);
+    expect(b.main.focus).not.toHaveBeenCalled();
+    b.sight(true);
+    expect(b.who()).toBe("plugin");
+    // the user is at something of the window's meanwhile: it stays there
+    b.sight(false);
+    b.main.focus();
+    b.sight(true);
+    expect(b.who()).toBe("main");
+    // so it does where it had the keyboard all the time: nothing says then that it gets it
+    const c = bench();
+    c.plugin.focus();
+    c.minimize();
+    c.sight(false);
+    c.restore(true);
+    expect(c.who()).toBe("main");
+    c.sight(true);
+    expect(c.who()).toBe("main");
+    c.leave();
+    c.back();
+    expect(c.who()).toBe("main");
+    // a page that comes into sight long after the user wanted to go there
+    const d = bench();
+    d.main.focus();
+    d.sight(false);
+    vi.useFakeTimers();
+    d.keys.give(true);
+    vi.advanceTimersByTime(1500);
+    d.sight(true);
+    vi.useRealTimers();
+    expect(d.who()).toBe("main");
+    // put away while they are elsewhere
+    b.plugin.focus();
+    b.leave();
+    b.sight(false);
+    b.back();
+    expect(b.who()).toBe("main");
+  });
+
   it("goes to a question that came meanwhile, whoever Chromium gives it", () => {
     const b = bench();
     b.plugin.focus();
@@ -74,6 +164,58 @@ describe("the keyboard in a window with a plugin", () => {
     b.leave();
     b.back();
     expect(b.who()).toBe("plugin");
+  });
+});
+
+/** Those of `ports` that nobody listens at. */
+async function free(ports: number[]): Promise<number[]> {
+  const is = (port: number) => new Promise<boolean>((ok) => { const s = createServer().once("error", () => ok(false)).listen(port, "127.0.0.1", () => s.close(() => ok(true))); });
+  const out: number[] = [];
+  for (const port of ports) if (await is(port)) out.push(port);
+  return out;
+}
+
+describe("what the walls are tried with", () => {
+  it("isn't at a port that Chromium refuses by itself", async () => {
+    const closed: number[] = [];
+    const asked: number[] = [];
+    const open = async (port: number) => (asked.push(port), port || 40000);
+    const got = await picked([6000, 6666], open, (p) => p, (p) => void closed.push(p));
+    expect([got, asked, closed]).toEqual([40000, [6000, 6666, 0], [6000, 6666]]);
+    // there is an end to it, and all are given back then
+    closed.length = 0;
+    await expect(picked([], async () => 6667, (p) => p, (p) => void closed.push(p))).rejects.toThrow("refuse");
+    expect(closed.length).toBe(32);
+    // with real ones: the first that isn't refused, for both
+    const spare = await Bait.open([]);
+    const good = Number(spare.ports.split("-")[0]);
+    spare.close();
+    const bait = await Bait.open([...(await free(REFUSED)).slice(0, 2), good]);
+    const ports = bait.ports.split("-").map(Number);
+    expect(ports).toEqual([good, good]);
+    // the program itself has reached it, which doesn't count: a plugin is opened then
+    expect(bait.touched).toBe(false);
+    bait.close();
+  });
+
+  it("sees either of the two that a page reaches, and not the program that tried them", async () => {
+    for (const which of ["tcp", "udp"]) {
+      const bait = await Bait.open([]);
+      const [tcp, udp] = bait.ports.split("-").map(Number) as [number, number];
+      expect(bait.touched).toBe(false);
+      const s = createSocket("udp4");
+      if (which === "tcp") connect(tcp, "127.0.0.1").on("error", () => undefined);
+      else s.send("1", udp, "127.0.0.1");
+      await vi.waitFor(() => expect(bait.touched, which).toBe(true));
+      s.close();
+      bait.close();
+    }
+  });
+
+  it("is something that arrives when there are no walls, or they were not tried", async () => {
+    const deaf = vi.spyOn(Socket.prototype, "send").mockImplementation(() => undefined as never);
+    await expect(Bait.open([])).rejects.toThrow("can't be tried");
+    deaf.mockRestore();
   });
 });
 

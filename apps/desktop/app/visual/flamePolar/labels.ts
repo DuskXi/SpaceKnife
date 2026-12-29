@@ -12,6 +12,7 @@ import { fit } from "@/treemap/text";
 
 import { center } from "../colors";
 import { Flag, Kind, Label } from "../frame";
+import { alsoText } from "../known";
 import { drawLabelIcon, ICON_ROOM, ICON_SIZE, type LabelIcon, placeColor, rowPlace } from "../places";
 import { rowTitle } from "../rowTitle";
 import { HIT_ROOT, type Hit, type PaintSettings, type PolarFrame, type Shade } from "../types";
@@ -143,6 +144,12 @@ export function centreLabel(f: PolarFrame, s: PaintSettings, hovered: Hit): Labe
     const size = Number(f.size[hovered]);
     if (title.line1) rows.push({ text: title.line1, font: nameFont, color: CENTER.text, px: 13 });
     rows.push({ text: title.line2 ?? sizeText(s, size, f.delta ? Number(f.delta[hovered]) : null, f.dstat?.[hovered]), font: sizeFont, color: CENTER.sub, px: 11.5 });
+    // what a known place is (UI-VZ-36): its sector has no room to say it
+    const at = f.known?.get(hovered);
+    if (at?.part === "whole") {
+      const also = alsoText(at.name, `500 ${10.5 * fsc * dpr}px ${FONT_UI}`, CENTER.bg, CENTER.text);
+      rows.push({ text: also.text, font: also.font, color: also.inks?.[1] ?? also.color, px: 10.5 });
+    }
     rows.push({ text: t("占 {pct}", { pct: fmtShare(size, root.size) }), font: shareFont, color: CENTER.sub, px: 10.5 });
   } else {
     const title = rowTitle(f, HIT_ROOT, s);

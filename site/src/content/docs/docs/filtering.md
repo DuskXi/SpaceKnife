@@ -160,7 +160,17 @@ Write `[prefix] operator number unit`, for example `m<7d` or `c>1y`. A date cond
 | Data | `data`, `数据/模型`, `数据`, `模型`, `Datasets`, `Models`, `Databases` |
 | Other | `other`, `其他`, `Others`, `Unclassified` |
 
-- A class matches by extension: the part of the name after the last dot. A leading dot does not count, so `.bashrc` has no extension. For `ts` and `mts` the size also counts, splitting them into Video and Code: see [the built-in classes](../tags-classes/#the-built-in-classes). In a game, a project and other recognised folders, the folder decides: `:class:games` finds the videos inside games, `:class:video` doesn't. See [Classes by folder](../tags-classes/#classes-by-folder).
+For one group, language or format of a class, add `/` and its name (as in the legend and on the **Classes** page, see [Class detail](../visualizations/#class-detail)):
+
+| Condition | Matches |
+|---|---|
+| `:class:code/source` | Source code, without build output and packages |
+| `:class:code/rust` | Rust source files |
+| `:class:image/png;>5mb` | PNG files over 5 MB |
+
+Click a row on the **Classes** page and the filter box is filled in like this.
+
+- A class matches by extension: the part of the name after the last dot. A leading dot does not count, so `.bashrc` has no extension. For `ts` and `mts` the size also counts, splitting them into Video and Code: see [the built-in classes](../tags-classes/#the-built-in-classes). In a game and other recognised folders, the folder decides, and in a project what is built and the packages it downloads count as code: `:class:games` finds the videos inside games, `:class:video` doesn't. See [Classes by folder](../tags-classes/#classes-by-folder).
 - `:class:other` matches every file whose extension is in no class, including files without an extension.
 - An unknown class name is an error, and the completion list offers the class names.
 - Classes and their extensions are yours to edit. See [Tags and file classes](../tags-classes/).

@@ -113,6 +113,18 @@
       "data": { "$value": "#4CD39F", "$description": "同色相，亮度 0.853→0.780、彩度 0.122→0.140：浅薄荷在白框上会化掉，并且在绿色盲下和浅灰「其他」重合；压一点、加一点彩度后，正常、红色盲、绿色盲下类别两两最小色差 ≥ 9.5" },
       "other": { "$value": "#C7D1E5", "$description": "其他 / 扁平配色的文件：退到背景里的冷灰（暗色是比框底亮一点的深灰，浅色是比框底暗一点的浅灰，同为「最不显眼的类别」）。带 0.03 的冷色（接近常见的 slate 灰），色盲下与薄荷「数据」靠冷暖分开" }
     },
+    "classShade": {
+      "video": { "1": { "$value": "#FAB074" }, "2": { "$value": "#864200" }, "3": { "$value": "#E38D73" }, "4": { "$value": "#A0806B" } },
+      "image": { "1": { "$value": "#004B94" }, "2": { "$value": "#7FC8E2" }, "3": { "$value": "#7B99B1" }, "4": { "$value": "#2D677A" } },
+      "audio": { "1": { "$value": "#E683C9" }, "2": { "$value": "#D358A2" }, "3": { "$value": "#6A2374" }, "4": { "$value": "#E0BBCF" } },
+      "archive": { "1": { "$value": "#B38A47" }, "2": { "$value": "#646930" }, "3": { "$value": "#D8DE98" }, "4": { "$value": "#C0B18D" } },
+      "exec": { "1": { "$value": "#007652" }, "2": { "$value": "#8BC2B7" }, "3": { "$value": "#589283" }, "4": { "$value": "#2B4B44" } },
+      "doc": { "1": { "$value": "#C198F5" }, "2": { "$value": "#867EC1" }, "3": { "$value": "#4222AE" }, "4": { "$value": "#C8C1FF" } },
+      "game": { "1": { "$value": "#E75065" }, "2": { "$value": "#FCBAB2" }, "3": { "$value": "#76292D" }, "4": { "$value": "#CD8C91" } },
+      "code": { "1": { "$value": "#977CAB" }, "2": { "$value": "#5D6693" }, "3": { "$value": "#373A57" }, "4": { "$value": "#B2DEFD" } },
+      "data": { "1": { "$value": "#9EB550" }, "2": { "$value": "#00B0C4" }, "3": { "$value": "#009592" }, "4": { "$value": "#90AB9F" } },
+      "other": { "1": { "$value": "#BAA49A" }, "2": { "$value": "#624D41" }, "3": { "$value": "#E5CEC1" }, "4": { "$value": "#8F8777" } }
+    },
     "label": {
       "light": { "$value": "#FFFFFF", "$description": "同 carbon（UI-TM-19 的白字）" },
       "lightSub": { "$value": "#FFFFFFDB", "$description": "同 carbon" },
@@ -140,10 +152,6 @@
       "sweep": { "$value": "#FFFFFF8C", "$description": "流光：白光（暗色是淡珊瑚光）。蒙层把块洗淡后，白光在中等亮度的块上看得见" },
       "badgeBg": { "$value": "#CC483D", "$description": "「清空可释放」角标：与轮廓同色，白字" },
       "badgeText": { "$value": "#FFFFFF" }
-    },
-    "classFocus": {
-      "veil": { "$value": "#FFFFFFD9", "$description": "= 树图底的 85%（同暗色）" },
-      "outline": { "$value": "#0A0B0D8C", "$description": "类别高亮细边：深色 55%（暗色是白色 55%）" }
     },
     "pointed": {
       "veil": { "$value": "#FFFFFF99", "$description": "插件指出几块时其余部分的蒙层：白 60%，洗淡（同类别高亮的做法；压灰的话字和底一起变暗，更难读）" },
@@ -258,7 +266,11 @@
       "3": { "$value": "#ABB1C0" },
       "4": { "$value": "#B4BBC9" }
     },
-    "haloOverlay": { "$value": "#0A0B0D1A", "$description": "分区布局的祖先光晕：深色 10%（暗色是白色 10%）" }
+    "haloOverlay": { "$value": "#0A0B0D1A", "$description": "分区布局的祖先光晕：深色 10%（暗色是白色 10%）" },
+    "known": {
+      "light": { "1": { "$value": "#0AA6CF", "$description": "白底上光看不出亮，改用更深更艳的同一段颜色染上去" }, "2": { "$value": "#9258E8" }, "3": { "$value": "#E2508F" } },
+      "ink": { "1": { "$value": "#054E63" }, "2": { "$value": "#53279A" }, "3": { "$value": "#861A4E" } }
+    }
   },
   "shadow": {
     "$type": "shadow",

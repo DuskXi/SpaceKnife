@@ -132,6 +132,8 @@ pub struct Summary {
     /// folders the scan met and did not go into (another file system mounted there, or only
     /// online), the first [`SKIPPED_MAX`]
     pub skipped: Vec<NodeId>,
+    /// (files, allocated bytes) per finer class, for who tells them apart in `cls_of`; empty here
+    pub details: Vec<(i64, i64)>,
 }
 
 /// Folders not gone into that a summary names, at most.
@@ -217,5 +219,6 @@ pub fn summarize(
         online_files,
         online_bytes,
         skipped,
+        details: Vec::new(),
     })
 }

@@ -34,6 +34,9 @@ export function collapse(level: number): Collapse {
  * this much of itself (all of it when it is shorter) before the toolbar folds groups away. */
 export const FIT_MIN_ATTR = "data-fit-min";
 
+/** A part that has cut itself short (ui/KnownPath.vue): how wide it is when it is whole. */
+const FIT_WIDTH_ATTR = "data-fit-width";
+
 /** The width the toolbar needs to show what it shows now without cutting anything off: the parts that
  * don't shrink at their width, the ones that do at their minimum (CSS min-width, or `data-fit-min`). */
 export function neededWidth(bar: HTMLElement): number {
@@ -46,7 +49,7 @@ export function neededWidth(bar: HTMLElement): number {
     if (s.display === "none" || s.position === "absolute" || s.position === "fixed") continue;
     parts++;
     const fitMin = el.getAttribute(FIT_MIN_ATTR);
-    if (fitMin != null) width += Math.min(naturalWidth(el), Number(fitMin));
+    if (fitMin != null) width += Math.min(Number(el.getAttribute(FIT_WIDTH_ATTR)) || naturalWidth(el), Number(fitMin));
     else if (s.flexShrink !== "0") width += parseFloat(s.minWidth) || 0;
     else width += el.getBoundingClientRect().width;
     // the right-hand group's auto margin is free space, not room it needs

@@ -79,6 +79,29 @@ describe("the open plugin", () => {
     expect(get().plugin).toBeNull();
   });
 
+  // docs/plugins.md, section 8.9
+  it("opens again by itself where it was when its author has built it anew, with nothing it was asking", async () => {
+    open();
+    void make();
+    await settle();
+    shell.answer!("v1");
+    await settle();
+    tell({});
+    set({ plugin: { ...get().plugin!, question: { request: 1, dialog: true }, save: { request: 2, name: "a.txt" } } });
+    tell({ news: "ended", detail: "changed" });
+    expect(get().plugin).toMatchObject({ id: "lenny.a", view: "", phase: "opening", message: "", question: null, save: null, hidden: false });
+    void make();
+    await settle();
+    expect(shell.opened).toHaveLength(2);
+    shell.answer!("v2");
+    await settle();
+    expect(get().plugin?.view).toBe("v2");
+    // what it built asks for more: the panel stays, and says so
+    tell({ view: "v2", news: "ended", detail: "refused" });
+    expect(get().plugin).toMatchObject({ phase: "ended", view: "" });
+    expect(get().plugin?.message).toContain("要重新安装一次");
+  });
+
   it("says why it stopped, and opens again", async () => {
     open();
     void make();

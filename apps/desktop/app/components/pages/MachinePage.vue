@@ -13,6 +13,7 @@ import Ring from "@/components/ui/charts/Ring.vue";
 import StackBar from "@/components/ui/charts/StackBar.vue";
 import Icon from "@/components/ui/Icon.vue";
 import PlaceMark from "@/components/ui/PlaceMark.vue";
+import { alike, provideAlike } from "@/lib/alike";
 import { classHexNow } from "@/lib/classes";
 import { fmtDateTime, fmtInt, fmtShare, fmtSize } from "@/lib/format";
 import { byLang, t } from "@/lib/i18n";
@@ -72,6 +73,10 @@ const onlineMark = (total: ClassTotal): PlaceMarkOf | null =>
 const classes = computed(() => ({ ...mixOf(data.value?.classes), gaps: data.value ? classGaps(data.value) : [] }));
 /** The same of the volumes on servers and in the cloud, on its own: none of it is on this computer. */
 const awayClasses = computed(() => mixOf(data.value?.away_classes));
+// a row of a legend and its piece of the bar; a class on every volume's as well
+const sameClass = alike(computed(() => new Set((data.value?.classes?.classes ?? []).slice(classes.value.rows.filter((x) => x.classId).length).map((c) => c.class_id))));
+provideAlike(sameClass);
+const sameMedia = alike();
 const list = (xs: string[]) => xs.join(byLang("、", ", "));
 
 const found = computed(() => (data.value ? findings(data.value) : []));
@@ -152,10 +157,11 @@ const warnCount = computed(() => found.value.filter((f) => f.level === "warn").l
             <StackBar
               :height="14"
               :title="t('文件类别')"
+              :alike="sameClass"
               :segments="classes.rows.map((r) => ({ key: r.key, share: r.share, color: r.color, title: `${r.name} · ${fmtSize(r.bytes, true)}` }))"
             />
             <ul class="mc-class-legend">
-              <li v-for="r in classes.rows" :key="r.key" :title="`${r.name} · ${fmtSize(r.bytes, true)} · ${fmtShare(r.bytes, classes.sumBytes)}`">
+              <li v-for="r in classes.rows" :key="r.key" v-bind="sameClass.of(r.key)" :title="`${r.name} · ${fmtSize(r.bytes, true)} · ${fmtShare(r.bytes, classes.sumBytes)}`">
                 <span class="chip-swatch" :style="{ background: r.color }" />
                 <span class="mc-class-name">{{ r.name }}</span>
                 <span class="mono">{{ fmtSize(r.bytes, true) }}</span>
@@ -173,6 +179,7 @@ const warnCount = computed(() => found.value.filter((f) => f.level === "warn").l
             <StackBar
               :height="8"
               :title="t('不在这台电脑上的文件类别')"
+              :alike="sameClass"
               :segments="awayClasses.rows.map((r) => ({ key: r.key, share: r.share, color: r.color, title: `${r.name} · ${fmtSize(r.bytes, true)}` }))"
             />
           </div>
@@ -182,10 +189,10 @@ const warnCount = computed(() => found.value.filter((f) => f.level === "warn").l
             <h2>{{ t("容量构成") }}</h2>
             <p class="muted small">{{ t("按存储类型，越亮越快") }}</p>
             <template v-if="media.total > 0">
-              <StackBar :height="12" :title="t('容量构成')" :segments="media.segments" />
+              <StackBar :height="12" :title="t('容量构成')" :segments="media.segments" :alike="sameMedia" />
               <table class="mc-legend">
                 <tbody>
-                  <tr v-for="m in media.rows" :key="m.tier">
+                  <tr v-for="m in media.rows" :key="m.tier" v-bind="sameMedia.of(m.tier)">
                     <td>
                       <span class="chip-swatch" :style="{ background: m.color }" />
                       {{ m.label }}

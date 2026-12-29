@@ -1544,3 +1544,90 @@ fn what_the_user_fills_in() {
     b.p.uninstall(&id, true).unwrap();
     assert_eq!(key_of(&b.p, &id), None);
 }
+
+/// Holds the first change that gets to `place` there until `meanwhile` is done, or for as long as that
+/// waits for it.
+fn held_at<T: Send>(
+    p: &Plugins,
+    place: &'static str,
+    change: impl FnOnce(&Plugins) -> T + Send,
+    meanwhile: impl FnOnce(&Plugins) + Send,
+) -> T {
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
+    let long = Duration::from_secs(10);
+    let ((there, is_there), (go, may_go)) = (channel::<()>(), channel::<()>());
+    let first = std::sync::Mutex::new(Some((there, may_go)));
+    *p.at.lock() = Some(Arc::new(move |at| {
+        if at != place {
+            return;
+        }
+        let first = first.lock().unwrap().take();
+        if let Some((there, may_go)) = first {
+            there.send(()).unwrap();
+            may_go.recv_timeout(long).unwrap();
+        }
+    }));
+    let (done, is_done) = channel::<()>();
+    std::thread::scope(|s| {
+        let changed = s.spawn(|| change(p));
+        is_there.recv_timeout(long).unwrap();
+        s.spawn(move || {
+            meanwhile(p);
+            done.send(()).ok();
+        });
+        // (what has to wait for the one that is held gets its turn after it)
+        is_done.recv_timeout(Duration::from_millis(500)).ok();
+        go.send(()).unwrap();
+        changed.join().unwrap()
+    })
+}
+
+/// What the user switched off is off, whatever else is changed at the same time (review 44-01).
+#[test]
+fn what_is_switched_off_stays_off() {
+    let b = bench();
+    let id = b.add(&page_files(PAGE), &yes(&["scan.read", "net"]));
+    let allows = |x| b.p.get(&id).unwrap().record.allows(x);
+    assert!(b.p.on() && allows(Permission::ScanRead));
+    // the switch over all of them, while the plugins are read again for something else
+    let hide = |p: &Plugins| p.hide_home(&id, false).unwrap();
+    held_at(&b.p, "load", hide, |p| {
+        p.load(false);
+    });
+    assert!(!b.p.on(), "it switched itself on again");
+    held_at(&b.p, "load", hide, |p| {
+        p.load(true);
+    });
+    assert!(b.p.on());
+
+    // switched on and off again before all was read: what the settings say then holds, wherever the
+    // first of the two is by then
+    let wanted = std::sync::atomic::AtomicBool::new(false);
+    let says = || wanted.load(Ordering::SeqCst);
+    for place in ["load", "reading"] {
+        for on in [false, true] {
+            b.p.load(on);
+            wanted.store(!on, Ordering::SeqCst);
+            held_at(
+                &b.p,
+                place,
+                |p| p.follow(says),
+                |p| {
+                    wanted.store(on, Ordering::SeqCst);
+                    p.follow(says);
+                },
+            );
+            assert_eq!(b.p.on(), on, "{place}");
+        }
+    }
+    b.p.load(true);
+
+    // a permission, while the plugin is switched on; its files were changed, so it isn't
+    std::fs::write(b.p.dirs.files(&id).join("index.html"), "other").unwrap();
+    let on = |p: &Plugins| p.enable(&id, true).unwrap_err().code;
+    let taken = |p: &Plugins| p.allow(&id, Permission::ScanRead, false).unwrap();
+    assert_eq!(held_at(&b.p, "enable", on, taken), "changed");
+    assert!(!allows(Permission::ScanRead), "it may again");
+    assert!(allows(Permission::Net));
+}

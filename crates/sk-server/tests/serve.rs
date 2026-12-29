@@ -49,6 +49,53 @@ async fn generated_token_and_app_shutdown() {
         .expect("stopped");
 }
 
+/// Whether nobody listens at a port of this computer.
+fn free(port: &u16) -> bool {
+    std::net::TcpListener::bind(("127.0.0.1", *port)).is_ok()
+}
+
+#[tokio::test]
+async fn the_system_may_pick_a_port_that_browsers_refuse() {
+    // as on a Windows that was set to pick from 1024 on: two of those come first, then one that
+    // browsers connect to, and that is the one the interface is told
+    let good = server().await.port;
+    let mut first: Vec<u16> = (sk_server::ports::REFUSED.into_iter())
+        .filter(free)
+        .take(2)
+        .collect();
+    assert_eq!(first.len(), 2);
+    let spare = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let good = match good {
+        port if free(&port) => port,
+        _ => spare.local_addr().unwrap().port(),
+    };
+    drop(spare);
+    first.push(good);
+    let opts = || ServeOptions {
+        token: TOKEN.to_owned(),
+        ..ServeOptions::default()
+    };
+    let all = first.clone();
+    let srv = server_tuned(opts(), move |t| t.first_ports = all).await;
+    assert_eq!(srv.port, good);
+    let c = Client::open(&srv.url).await;
+    c.ok("system.ping", json!({})).await;
+
+    // there are only those: it says so instead of being out of reach
+    let refused = first[0];
+    let mut tuning = sk_server::app::Tuning::for_tests();
+    tuning.first_ports = vec![refused; 64];
+    let err = sk_server::start_with(opts(), tuning).await.err().unwrap();
+    assert!(err.downcast_ref::<std::io::Error>().is_some(), "{err:#}");
+
+    // the one that the user says is theirs
+    let own = ServeOptions {
+        port: refused,
+        ..opts()
+    };
+    assert_eq!(server_with(own, |_| {}).await.port, refused);
+}
+
 #[tokio::test]
 async fn the_launchers_locale_is_a_value_not_the_environment() {
     // the server may run inside the window program, whose toolkit threads read the environment:

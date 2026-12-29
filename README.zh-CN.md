@@ -240,6 +240,7 @@ cd apps/electron-shell && pnpm typecheck && pnpm test
 | `crates/sk-protocol` | 协议 v1：消息类型、二进制帧编解码、JSON Schema 与生成的 TypeScript（`cargo run -p sk-protocol --bin gen-ts`） |
 | `crates/sk-native` | 原生扫描：并行目录遍历、MFT 解析 |
 | `crates/sk-store` | 列式文件树存储与快照 |
+| `crates/sk-identify` | 从开头和结尾的字节判断文件是什么：格式签名与 Google Magika 的模型（Apache-2.0） |
 | `crates/sk-core` | 扫描、过滤引擎、布局、视图、监控、导出、文件操作、设置、更新 |
 | `crates/sk-server` | WebSocket 服务与命令行 `spaceknife-cli`（scan、run、snapshot、serve、headless、mcp）、MCP 服务器 |
 | `design/tokens`、`design/icons` | 设计 token 与图标源文件；`design/build` 是生成物 |

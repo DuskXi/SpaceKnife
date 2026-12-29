@@ -1,0 +1,5 @@
+node_modules/
+dist/
+*.skplugin
+# where SpaceKnife is on this computer, and the made-up disk of the preview
+.sk/

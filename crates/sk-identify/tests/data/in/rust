@@ -1,0 +1,18 @@
+use std::collections::HashMap;
+
+/// Counts the words of a text.
+pub fn count(text: &str) -> HashMap<&str, usize> {
+    let mut out = HashMap::new();
+    for w in text.split_whitespace() {
+        *out.entry(w).or_insert(0) += 1;
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn counts() {
+        assert_eq!(super::count("a b a")["a"], 2);
+    }
+}

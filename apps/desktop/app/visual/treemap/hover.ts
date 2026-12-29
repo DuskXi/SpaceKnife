@@ -2,11 +2,12 @@
 // headers of the folders it is in, lit. A lit header is drawn again as a whole, name and size too.
 
 import { palette } from "@/lib/theme";
-import { blockRadius, headerBand, headerLabel, levelGround, type PaintOptions, rgba } from "@/treemap/paint";
+import { blockRadius, headerBand, headerLabel, headerLight, levelGround, type PaintOptions, rgba } from "@/treemap/paint";
 import { drawTags, drawTexts, prepareTexts } from "@/treemap/text";
 
 import { Flag } from "../frame";
 import { cssOf, type HoverLook, type HoverPatch, NO_HOVER } from "../hoverLook";
+import { paintGlow } from "../known";
 import type { Hit, RectFrame } from "../types";
 
 /** Rows around `row` that are lit for it, nearest first. */
@@ -53,6 +54,8 @@ export function treemapHover(f: RectFrame, o: PaintOptions, hit: Hit): HoverLook
               ctx.fillStyle = fill;
               ctx.fill();
             }
+            const light = headerLight(f, i, o, true);
+            if (light) paintGlow(ctx, light, f.known!.get(i)!, dpr);
             const { text, tags } = headerLabel(f, i, o, true);
             drawTexts(ctx, prepareTexts(ctx, [text]));
             drawTags(ctx, tags, dpr);

@@ -22,6 +22,8 @@ const POINTING_MS = 1500;
  *  for what was there before. */
 const SHIELD_MS = 500;
 const BACK_MS = 300;
+/** How long a view takes at most to be in sight, when nothing lies over it. */
+const THERE_MS = 500;
 
 /** The user went on in the window with the keyboard still in the plugin (the wheel): theirs for a while. */
 const ELSEWHERE_MS = 30_000;
@@ -50,17 +52,54 @@ export function pageGone(): void {
  *  they type is still meant for that page: no key gets anywhere until they stop. */
 let lent = false;
 function lost(): void {
+  promised = 0;
   const view = get().plugin?.view;
   // (or it went to another window: that one is in front)
   if (view) void window.sk.plugins?.inFront().then((front) => front && !document.hasFocus() && get().plugin?.view === view && (lent = true));
 }
+/** When it was said that the plugin's page is to have the keyboard, which it hasn't yet; 0: it wasn't. A
+ *  page that isn't in sight never gets it (it may be hidden, or go on out of the window): when it is. */
+let promised = 0;
+export function giveKeys(): void {
+  promised = Date.now();
+  if (get().pluginOnTop) window.sk.plugins?.focus(true);
+}
+/** The page is in sight now. */
+export const inSight = (): void => void (promised && window.sk.plugins?.focus(true));
+/** It is put away: it isn't going to be in sight for that. */
+export function putAway(): void {
+  if (promised) takeKeys();
+  else keysBack();
+}
+/** Something here is used, or gets the focus, before it is there: it stays here. (This page has the
+ *  keyboard all the time then, so that the shell is told nothing.) */
+function stays(at: EventTarget | null): void {
+  if (promised && !(at instanceof Element && at.closest(".plugin-place"))) takeKeys();
+}
+
 /** The user wants the keyboard here, or something here needs it. */
 export function takeKeys(): void {
   lent = false;
+  promised = 0;
   window.sk.plugins?.focus(false);
 }
+/** Whether the user was with the plugin's page, or on the way there, when the program asked them
+ *  something: only then they go back to it. A question mustn't bring them there: where the keyboard is
+ *  tells whether they are with the plugin (docs/plugins.md, section 5.2; review 47-01). */
+let wereThere: Promise<boolean> = Promise.resolve(false);
+export function keysForQuestion(): void {
+  const [there, before] = [promised > 0 || !document.hasFocus(), lent];
+  // (another window is in front: it is where it was when they went there)
+  const look = async () => (((await window.sk.plugins?.inFront()) ?? true) ? there : before);
+  wereThere = look().catch(() => false);
+  takeKeys();
+}
+export const keysAfterQuestion = async (): Promise<void> => void ((await wereThere) && giveKeys());
 /** Nobody asks for it, but the page that has it is not in sight any more. */
-export const keysBack = (): void => void (document.hasFocus() || window.sk.plugins?.focus(false));
+export function keysBack(): void {
+  promised = 0; // (nor does the next page get it)
+  if (!document.hasFocus()) window.sk.plugins?.focus(false);
+}
 
 let pointerAt = 0;
 let pressed = false;
@@ -82,14 +121,19 @@ const PRESSES = ["mousedown", "click", "dblclick", "contextmenu"];
 /** The part of the window that a plugin may change. Keys belong to it from wherever nothing else
  *  takes them: the picture itself can't have the keyboard. */
 const inPicture = (at: Element, type: string): boolean =>
-  !at.closest(".plugin-column, .plugin-moved, .modal-back") && (type === "keydown" ? !at.closest(".titlebar") : !!at.closest(".app-main, .toolbar"));
+  !at.closest(".plugin-column, .plugin-moved, .modal-back") && (type === "keydown" ? !at.closest(".titlebar, .window-btns") : !!at.closest(".app-main, .toolbar"));
 
 /** What the user does themselves; true: it must not get through. */
 export function noteUser(e: Event): boolean {
   if (!e.isTrusted) return false;
+  // (not the key that they went there with, nor what they type before it is there)
+  if (e.type === "keydown" && promised && Date.now() - promised > THERE_MS) stays(null);
   if (e.type === "keydown" && Date.now() < keysTill) return (holdOff(), (keysTill = shield), true);
   if (e.type === "pointerup" || e.type === "pointercancel") pressed = false;
-  if (e.type === "pointerdown") keysTill = 0; // they are here now
+  if (e.type === "pointerdown") {
+    keysTill = 0; // they are here now
+    stays(e.target);
+  }
   if (e.type === "pointerdown" && get().pointing) set({ pointing: null });
   const at = e.target instanceof Element ? e.target : null;
   if (!at) return false;
@@ -97,7 +141,7 @@ export function noteUser(e: Event): boolean {
   // the plugin's title or edge held: they are just putting it somewhere
   if (e.type === "pointerdown" && at.closest(".plugin-placer, .col-resizer")) pressed = true;
   // the way back, another tab: theirs as well, but nothing of the picture
-  if (press && at.closest(".plugin-moved, .titlebar")) theirs = { at: Date.now(), keyboard: document.hasFocus() };
+  if (press && at.closest(".plugin-moved, .titlebar, .window-btns")) theirs = { at: Date.now(), keyboard: document.hasFocus() };
   if (!inPicture(at, e.type)) return false;
   const held = changing || Date.now() < shield;
   // somebody who clicks on and on hasn't seen yet that it is another picture: till they stop
@@ -130,6 +174,7 @@ if (typeof window !== "undefined") {
     lent = false;
   });
   window.addEventListener("blur", lost);
+  window.addEventListener("focusin", (e) => stays(e.target));
 }
 
 /** The user turned to a plugin (chose one of its commands, opened it): it may show things. */

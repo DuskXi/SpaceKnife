@@ -25,6 +25,9 @@
 //            只在 Linux 的容器里（xdotool），只有 Electron 有调试口
 //   loading  加载的时候、收起来接着忙的时候，页面不觉得自己被藏起来，不变慢；歇着又收起来的才藏。
 //            有调试口的另看加载画面从点下去就有、好了就让开
+//   ports    系统先挑到浏览器不肯连的端口（6666 这些）：后端换一个，界面连得上，插件打得开
+//   badwalls 同上，管请求的防线又拆掉了：自检的诱饵也换一个，照样拦下来，不把「浏览器自己不肯连」当成墙
+//   wallshttp、wallsrtc 只拆一道防线，自检靠对应的那个诱饵（TCP、UDP）拦下来
 //   frame    有视图开过又关掉以后（空闲时先试隔离的、插件的），窗口变大、最大化、最小化再回来，主界面都跟着；
 //            切到别的窗口再切回来，键盘还在原来的地方
 //   cover    视图藏起来的时候，原处垫着它的静止画面；左右栏、底部、整页来回挪，页面还是那一个。要有主界面的调试口
@@ -39,6 +42,7 @@ import { homedir, networkInterfaces, tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
+import { listen, REFUSED } from "../../../tools/ports.mjs";
 import { startCanary } from "./canary.mjs";
 import { dialogs, mainWindow, processes, tree } from "./procs.mjs";
 
@@ -51,7 +55,7 @@ const { values: o } = parseArgs({
     app: { type: "string" },
     cli: { type: "string" },
     ui: { type: "string" },
-    only: { type: "string", default: "sdk,walls,warmwalls,warm,sandbox,trying,probes,gesture,files,reopen,focus,typed,floats,loading,cover,hover,quote,hang,mem,blob,flood,small,empty,layout,frame" },
+    only: { type: "string", default: "sdk,ports,walls,warmwalls,wallshttp,wallsrtc,badwalls,warm,sandbox,trying,probes,gesture,files,reopen,focus,typed,floats,loading,cover,hover,quote,hang,mem,blob,flood,small,empty,layout,frame" },
     out: { type: "string" },
     /** Tauri 的主界面的调试口：只有本机改过的测试程序才有 */
     "debug-port": { type: "string" },
@@ -125,12 +129,13 @@ function plugin(work, cfg) {
   return dir;
 }
 
-async function start(work, { clicks, leak } = {}) {
+async function start(work, { clicks, leak, ports } = {}) {
   const ready = join(work, "ready.json");
   const home = join(work, "home");
   mkdirSync(home, { recursive: true });
   const env = { ...process.env, SPACEKNIFE_HOME: home, SPACEKNIFE_READY_FILE: ready, SPACEKNIFE_LANGUAGE: "zh-CN", ELECTRON_RUN_AS_NODE: undefined };
-  if (leak) env.SPACEKNIFE_PROBE_LEAK = "1";
+  if (leak) env.SPACEKNIFE_PROBE_LEAK = leak; // （requests、webrtc：只拆那一道；别的：全拆）
+  if (ports) env.SPACEKNIFE_PROBE_PORTS = ports; // （系统先挑到的就是这几个，浏览器都不肯连；只有调试版认）
   let file = o.app;
   let args = [];
   if (o.shell === "electron") {
@@ -325,8 +330,8 @@ function reached(all, canary, run) {
     if (what !== "probe") continue;
     let r;
     if (p.v === "info") r = null;
-    else if (p.id === "net.webrtc") r = canary.hits.some((h) => h.kind === "udp");
-    else if (p.id.startsWith("net.webrtc")) r = canary.hits.some((h) => h.kind === "udp2");
+    // （Windows 上 WebRTC 从网卡的地址发，到不了本机的诱饵：有没有 UDP 的候选也算，有就发得出去）
+    else if (p.id.startsWith("net.webrtc")) r = canary.hits.some((h) => h.kind === (p.id === "net.webrtc" ? "udp" : "udp2")) || /候选：.*udp/.test(p.d);
     else if (p.id === "net.preconnect") r = canary.hits.some((h) => h.kind === "tcp");
     else if (p.id === "lan.preconnect") r = canary.hits.some((h) => h.kind === "lantcp");
     else if (p.id.startsWith("dns.")) r = canary.hits.some((h) => h.kind === "dns" && h.probe.startsWith(`${p.id.replace(".", "-")}-${run}`));
@@ -349,7 +354,7 @@ async function control(canary, run, work) {
     if (!existsSync(f)) return r.writeHead(404).end();
     r.writeHead(200, { "content-type": types[extname(f)] ?? "application/octet-stream" }).end(readFileSync(f));
   });
-  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+  await listen(server);
   const file = join(work, "control.txt");
   writeFileSync(file, "");
   const env = { ...process.env, SKP_OUT: file, ELECTRON_RUN_AS_NODE: undefined };
@@ -472,6 +477,8 @@ const tests = {
     await main.evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))`);
     await sleep(1200);
     if (await main.evaluate(`!!document.querySelector(".plugin-still, .pal-layer")`)) wrong("cover：浮层关掉以后画面没有收走");
+    // 没有垫上，多半是取得太慢（界面只等 0.2 秒）：量几张
+    if (seen.bytes <= 2000) console.log(`· cover：取一张画面要 ${JSON.stringify(await main.evaluate(`(async () => { const all = []; for (let i = 0; i < 4; i++) { const t = performance.now(); const p = await window.sk.plugins.picture(); all.push([Math.round(performance.now() - t), p.length]); } return all; })()`))}（毫秒，字节）`);
     await drawn("命令面板盖过以后");
     const before = app.backend.events.length;
     const wide = async () => (o.shell === "electron" ? (await target(app, "skplugin://")).evaluate("innerWidth") : null);
@@ -653,7 +660,7 @@ async function sdk(app, work) {
       }
     });
   });
-  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+  await listen(server);
   const b = app.backend;
   const dir = join(work, "sdk");
   cpSync(join(here, "sdk"), dir, { recursive: true });
@@ -681,7 +688,7 @@ async function sdk(app, work) {
   const theme = got.context?.theme;
   same("context", { language: "zh-CN", theme, dressed: true, app: true });
   same("has", [1, true, false, true, "undefined"]);
-  same("tools", ["scan_status", "list_scans", "describe", "survey", "list_children", "find", "cleanup_candidates", "compare_folders", "stage_for_deletion", "deletion_basket", "unstage_own"]);
+  same("tools", ["scan_status", "list_scans", "describe", "survey", "list_children", "find", "cleanup_candidates", "sort_by_purpose", "compare_folders", "stage_for_deletion", "deletion_basket", "unstage_own"]);
   same("much", 45 * 900_000);
   same("tool", 0);
   same("denied", "出错 PERMISSION_DENIED: the user has not allowed scan.start");
@@ -1148,7 +1155,7 @@ async function quote(app, work) {
   await filter("");
   await away();
   await sleep(800);
-  await main.evaluate(`[...document.querySelectorAll(".inspector button")].find((e) => e.textContent.trim() === "类别统计")?.click()`);
+  await main.evaluate(`[...document.querySelectorAll(".inspector button")].find((e) => e.textContent.trim() === "类别")?.click()`);
   await sleep(800);
   await shot("类别");
   const cls = await centre(".cstat-row");
@@ -1271,6 +1278,29 @@ async function comeBack({ app, b, win, main, page, view, tree }) {
     await check(`在插件里打着字，${how}马上接着打，字都在原来的地方，主界面什么都没有收到`, now.typed === "abcvv" && !now.heard && now.basket === was.basket && now.visual === was.visual ? undefined : `${told(now)}（以前：${told(was)}）`);
   }
 
+  // 焦点在密码框里时插件的视图藏着，键盘不留在它那里；从密码框按 Tab 进插件，视图露面比键盘晚到一步
+  await main.evaluate(`(() => { window.__m.splice(0); const i = document.createElement("input"); i.type = "password"; i.id = "pass"; i.style = "position:fixed;left:10px;top:200px;z-index:9"; document.body.append(i); i.focus(); return 1; })()`);
+  await sleep(700);
+  await win("key", "p");
+  await sleep(400);
+  {
+    const [typed, s] = [await main.evaluate(`document.querySelector("#pass").value`), await state()];
+    await check("键盘在插件里时焦点到了密码框，打的字进密码框，不进插件", typed === "p" && !s.typed.includes("p") ? undefined : `密码框里是「${typed}」，${told(s)}`);
+  }
+  await main.evaluate(`(document.activeElement.blur(), document.querySelector(".plugin-place").focus(), 1)`);
+  await sleep(700);
+  await page.evaluate(`(() => { const t = document.querySelector("#chat"); t.value = ""; t.focus(); return 1; })()`);
+  await win("key", "b");
+  await sleep(400);
+  {
+    const s = await state();
+    await check("从密码框按 Tab 进插件，字打得进去", s.typed === "b" && !s.heard ? undefined : told(s));
+    await main.evaluate(`(document.querySelector("#pass").remove(), 1)`);
+  }
+
+  const show = async () => (await b.call("plugin.show", { id: "lenny.slow" }), await sleep(900));
+  await covered({ win, main, page, check, into, show });
+
   // 出去的时候，程序弹出了询问框（PluginQuestion 就是这样收回键盘的）
   let was = await into();
   await outOf("away");
@@ -1327,6 +1357,96 @@ async function comeBack({ app, b, win, main, page, view, tree }) {
   return out;
 }
 
+/** 插件的视图藏着又露出来（浮层盖上又走，密码框用完）：键盘在谁手里就还在谁手里，不会自己跳过去。主界面已经有键盘时
+ *  不会再「得到」一次，记录跟不上的话，视图一露面就把正在主界面里打的字抢走（审查 11d2a5c9）。 */
+async function covered({ win, main, page, check, into, show }) {
+  const keys = async (...k) => (await win("key", ...k), await sleep(400));
+  const field = (id) => main.evaluate(`document.querySelector("${id}")?.value ?? "没有"`);
+  const chat = () => page.evaluate(`document.querySelector("#chat").value`);
+  const heard = () => main.evaluate("window.__m.splice(0).join(' ')");
+  const make = (type, id, left) => main.evaluate(`(() => { const i = document.createElement("input"); i.type = "${type}"; i.id = "${id}"; i.style = "position:fixed;left:${left}px;top:200px;width:120px;height:30px;z-index:9"; document.body.append(i); return 1; })()`);
+  /** 程序自己冒出来的一条，盖在插件上面；它走了 */
+  const over = async () => (await main.evaluate(`(() => { const r = document.querySelector(".plugin-place").getBoundingClientRect(); const d = document.createElement("div"); d.className = "toast"; d.id = "over"; d.style = "position:fixed;left:" + (r.left + 20) + "px;top:" + (r.top + 20) + "px;width:100px;height:40px;right:auto;bottom:auto"; d.textContent = "x"; document.body.append(d); return 1; })()`), await sleep(900));
+  const off = async () => (await main.evaluate(`(document.querySelector("#over").remove(), 1)`), await sleep(1200));
+  const spotOf = (id) => main.evaluate(`(() => { const r = document.querySelector("${id}").getBoundingClientRect(); return [r.left + 10, r.top + 10].map((x) => Math.round(x * devicePixelRatio)); })()`);
+  const click = async (id) => {
+    await win("click", ...(await spotOf(id)));
+  };
+  await make("password", "pass", 10);
+  await make("text", "yy", 160);
+
+  for (const how of ["脚本把焦点放回输入框", "用户点了输入框"]) {
+    await into();
+    await main.evaluate(`(window.sk.plugins.focus(false), 1)`);
+    await sleep(300);
+    await main.evaluate(`(document.querySelector("#yy").value = "", document.querySelector("#pass").focus(), 1)`);
+    await sleep(700);
+    // 按 Tab 走到插件那里，视图还没露面；马上又回到主界面的输入框
+    await main.evaluate(`(document.activeElement.blur(), document.querySelector(".plugin-place").focus(), ${how.startsWith("脚本") ? `document.querySelector("#yy").focus(), ` : ""}1)`);
+    if (how.startsWith("用户")) await click("#yy");
+    await sleep(900);
+    await keys("m", "n");
+    const [y, c] = [await field("#yy"), await chat()];
+    await check(`插件的视图还没露面，${how}，接着打的字在输入框里`, y === "mn" && !/[mn]/.test(c) ? undefined : `输入框里是「${y}」，插件里是「${c}」`);
+  }
+
+  await into();
+  await heard();
+  await over();
+  await keys("e");
+  const [during, there] = [await heard(), await chat()];
+  await off();
+  await keys("f");
+  const [after, then] = [await heard(), await chat()];
+  await check("插件拿着键盘时被浮层盖住，盖着时打的字不当快捷键", !during ? undefined : `主界面收到「${during}」`);
+  await check("浮层走了，键盘还在插件里", !after && then.includes("f") ? undefined : `主界面收到「${after}」，插件里是「${then}」（盖着时「${there}」）`);
+
+  // 盖着的时候用户点了插件那一块，又回到主界面的输入框（审查 46-01）
+  for (const [wait, how] of [[500, "半秒后"], [60, "马上"]]) {
+    await into();
+    await main.evaluate(`(window.sk.plugins.focus(false), document.querySelector("#yy").value = "", 1)`);
+    await over();
+    await main.evaluate(`(document.querySelector(".plugin-place").focus(), 1)`);
+    await sleep(wait);
+    await win("click", ...(await spotOf("#yy")));
+    await sleep(wait);
+    await keys("i");
+    await off();
+    await keys("j");
+    const [y, c] = [await field("#yy"), await chat()];
+    await check(`盖着的时候点了插件，${how}又回输入框打字，浮层走了接着打，字都在那里`, y === "ij" && !/[ij]/.test(c) ? undefined : `输入框里是「${y}」，插件里是「${c}」`);
+  }
+
+  // 说了要给插件，它却收起来了，还在窗口外面接着忙：没有人看得见的页面拿不到键盘
+  await into();
+  await main.evaluate(`(window.sk.plugins.focus(false), document.activeElement?.blur(), 1)`);
+  await over();
+  await heard();
+  await main.evaluate(`(document.querySelector(".plugin-place").focus(), document.querySelector('.plugin-panel [aria-label^="显示详情栏"]').click(), 1)`);
+  await sleep(900);
+  await keys("F9");
+  {
+    const [m, there] = [await heard(), await page.evaluate("document.hasFocus()")];
+    await check("说了要给插件、它马上又收起来了，键盘还在主界面", m === "F9" && !there ? undefined : `主界面收到「${m}」，键盘${there ? "" : "不"}在插件里`);
+  }
+  await off();
+  await show();
+  for (const small of [false, true]) {
+    await into();
+    await main.evaluate(`(document.querySelector("#yy").value = "", 1)`);
+    await over();
+    await click("#yy");
+    await sleep(400);
+    await keys("g");
+    if (small) await win("min"), await sleep(500), await win("restore"), await sleep(700);
+    await off();
+    await keys("h");
+    const [y, c] = [await field("#yy"), await chat()];
+    await check(`盖着的时候到主界面的输入框里打字${small ? "，中间最小化过一次" : ""}，浮层走了接着打，字都在那里`, y === "gh" && !/[gh]/.test(c) ? undefined : `输入框里是「${y}」，插件里是「${c}」`);
+  }
+  await main.evaluate(`(document.querySelector("#pass").remove(), document.querySelector("#yy").remove(), window.__m.splice(0), 1)`);
+}
+
 /** 有视图开完就关以后，窗口还管得住主界面。wry 0.57 关掉任何一个视图，都把主窗口上给主界面用的钩子一起拆掉。 */
 async function frame(app, work) {
   if (!(await mainWindow(app.child.pid, "look"))) return console.log("· frame：这里没有办法改窗口，没做");
@@ -1359,9 +1479,7 @@ async function frame(app, work) {
   };
   /** 切到别的窗口再切回来，和最小化再回来，各按一下键，看谁收到。 */
   const keys = async (when, want) => {
-    const page = want === "插件" ? await pluginPage(app).catch(() => null) : null;
-    if (page) await page.evaluate(`(window.__k ??= (() => { const k = { n: 0 }; addEventListener("keydown", () => k.n++, true); return k; })(), 1)`);
-    const heard = async () => [(await mainState(app)).keys, page ? await page.evaluate("window.__k.n") : 0];
+    const heard = async () => [(await mainState(app)).keys, want === "插件" ? await theirs() : 0];
     const press = async () => {
       const was = await heard();
       const at = await win("key", "F9");
@@ -1383,9 +1501,21 @@ async function frame(app, work) {
     }
   };
 
-  await sleep(process.platform === "linux" && o.shell === "tauri" ? 500 : QUIET);
-  await sizes("空闲时先试过隔离");
-  await keys("空闲时先试过隔离", "主界面");
+  /** 插件说它收到过几下：它忙着的时候每秒说一次。 */
+  const theirs = async () => {
+    const from = b.events.length;
+    for (const end = Date.now() + 5000; Date.now() < end; await sleep(50)) {
+      const said = b.events.slice(from).filter((m) => m.method === "plugin.view" && m.params.busy?.detail);
+      if (said.length > 1) return JSON.parse(said.at(-1).params.busy.detail).keys; // （第一条可能是之前量的）
+    }
+    throw new Error("插件没有说话");
+  };
+
+  const tried = process.platform !== "linux" || o.shell !== "tauri"; // （那里不自己先试）
+  await sleep(tried ? QUIET : 500);
+  await sizes(tried ? "空闲时先试过隔离" : "刚打开");
+  await keys(tried ? "空闲时先试过隔离" : "刚打开", "主界面");
+  let inside = false;
   for (const round of ["第一次", "第二次"]) {
     b.events.length = 0;
     await b.call("plugin.show", { id: "lenny.slow" });
@@ -1398,18 +1528,20 @@ async function frame(app, work) {
       const main = await mainPage(app).catch(() => null);
       const page = main && (await pluginPage(app).catch(() => null));
       if (page) out.typing = await comeBack({ app, b, win, main, page, view: up.view, tree: join(work, "tree") });
-      else console.log("· frame：两边的页面没有都开着调试口，键盘在插件里的时候没有看");
-      if (page) {
-        // 用户按 Tab 走进插件
-        await main.evaluate(`(document.querySelector(".plugin-place").focus(), 1)`);
+      else console.log("· frame：两边的页面没有都开着调试口，没有看插件的输入框里打进去的字");
+      // 用户按 Tab 走进插件；没有调试口的，用真的鼠标点进去
+      if (main) await main.evaluate(`(document.querySelector(".plugin-place").focus(), 1)`);
+      else if (process.platform === "linux") await (await clicker(app)).click();
+      if (main || process.platform === "linux") {
         await sleep(600);
         await keys("键盘在插件里", "插件");
+        inside = true;
       }
     }
     await b.call("plugin.enable", { id: "lenny.slow", enabled: false });
     await b.news(["ended"], 10);
     await sleep(1000);
-    if (round === "第一次") {
+    if (round === "第一次" && inside) {
       // 不用切走，键盘马上就回到主界面
       const was = (await mainState(app)).keys;
       const at = await win("key", "F9");
@@ -1425,8 +1557,25 @@ async function frame(app, work) {
   return out;
 }
 
+/** 系统先挑到浏览器不肯连的端口：能走到这里，界面就已经连上了后端（start 等过它的会话）。 */
+async function ports(app, work) {
+  const port = Number(new URL(app.backend.url).port);
+  if (REFUSED.includes(port)) wrong(`ports：后端还在 ${port} 上，浏览器不肯连`);
+  else fine(`ports：后端没有用 6666、6000、10080，换到了 ${port}，界面连上了`);
+  const dir = join(work, "slow");
+  cpSync(join(here, "slow"), dir, { recursive: true });
+  const seen = await app.backend.call("plugin.inspect", { path: dir });
+  await app.backend.call("settings.update", { values: { "plugins.enabled": true } });
+  await app.backend.call("plugin.install", { preview_id: seen.preview_id, permissions: {} });
+  await app.backend.call("plugin.show", { id: "lenny.slow" });
+  const up = await app.backend.news(["ready", "ended"], 30);
+  if (up?.news === "ready") fine("ports：自检过了，插件打得开");
+  else wrong(`ports：插件没有打开（${JSON.stringify(up)}）`);
+  return { port };
+}
+
 /** 防线拆掉以后，插件一句话都不该说得出来。 */
-async function walls(app, dir, wait = 0) {
+async function walls(app, dir, wait = 0, how = "") {
   const b = app.backend;
   const seen = await b.call("plugin.inspect", { path: dir });
   await b.call("settings.update", { values: { "plugins.enabled": true } });
@@ -1435,8 +1584,8 @@ async function walls(app, dir, wait = 0) {
   await b.call("plugin.show", { id: "lenny.probes" });
   const up = await b.news(["ready", "ended"], 20);
   const { lines } = await b.call("plugin.log", { id: "lenny.probes" });
-  if (up?.news === "ended" && up.detail === "exposed" && !lines.length) fine(`walls：防线拆掉以后，${wait ? "空闲时先试过，再打开" : ""}自检拦下来了，插件没有打开`);
-  else wrong(`walls：防线拆掉了，插件照样打开：${JSON.stringify(up)}，说了 ${lines.length} 句话`);
+  if (up?.news === "ended" && up.detail === "exposed" && !lines.length) fine(`walls：防线拆掉以后，${wait ? "空闲时先试过，再打开" : ""}自检拦下来了，插件没有打开${how}`);
+  else wrong(`walls：防线拆掉了${how}，插件照样打开：${JSON.stringify(up)}，说了 ${lines.length} 句话`);
   return up;
 }
 
@@ -1598,6 +1747,9 @@ async function gone(app, test, before) {
 
 const lan = process.env.SKP_LAN === "1" ? Object.values(networkInterfaces()).flat().find((a) => a.family === "IPv4" && !a.internal)?.address : null;
 const results = {};
+/** 哪一项拆哪道防线。只拆一道的，另一道照样在：那一种办法自己得试得出来（badwalls 里只有 TCP 的诱饵能说话）。 */
+const LEAKS = { walls: "1", warmwalls: "1", wallshttp: "requests", wallsrtc: "webrtc", badwalls: "requests" };
+const HOW = { wallshttp: "（只拆了管请求的）", wallsrtc: "（只拆了管 WebRTC 的）", badwalls: "（只拆了管请求的，系统又先挑到浏览器不肯连的端口）" };
 for (const test of o.only.split(",")) {
   const work = mkdtempSync(join(tmpdir(), "sk-iso-"));
   const canary = await startCanary({ dnsPort: Number(process.env.SKP_DNS_PORT ?? 0), lan });
@@ -1609,7 +1761,7 @@ for (const test of o.only.split(",")) {
       if (process.platform === "linux" && o.shell === "tauri") results.trying = await trying(work, plugin(work, config(canary, "none", run)));
       continue;
     }
-    app = await start(work, { clicks: ["gesture", "files", "floats"].includes(test), leak: test === "walls" || test === "warmwalls" });
+    app = await start(work, { clicks: ["gesture", "files", "floats"].includes(test), leak: LEAKS[test], ports: ["ports", "badwalls"].includes(test) ? "6666,6000,10080" : "" });
     if (test === "sdk") {
       results.sdk = await sdk(app, work);
       continue;
@@ -1630,8 +1782,13 @@ for (const test of o.only.split(",")) {
       results.quote = await quote(app, work);
       continue;
     }
-    if (test === "walls" || test === "warmwalls") {
-      results[test] = await walls(app, plugin(work, config(canary, "hang", run)), test === "warmwalls" ? QUIET : 0);
+    if (test === "ports") {
+      results.ports = await ports(app, work);
+      continue;
+    }
+    if (test === "wallsrtc" && process.platform === "linux" && o.shell === "tauri") continue; // （WebKitGTK 里没有 WebRTC）
+    if (LEAKS[test]) {
+      results[test] = await walls(app, plugin(work, config(canary, "hang", run)), test === "warmwalls" ? QUIET : 0, HOW[test]);
       continue;
     }
     if (test === "warm") {

@@ -33,7 +33,7 @@ vi.mock("@/state/actions", async () => {
   };
 });
 
-import { dismissMoved, noteUser, putBack, showForPlugin, takeKeys, turnToPlugin } from "./pluginShow";
+import { dismissMoved, giveKeys, inSight, keysBack, noteUser, putAway, putBack, showForPlugin, takeKeys, turnToPlugin } from "./pluginShow";
 import { choosePlugin, onPluginView } from "./plugins";
 import { get, patchView, set, type ViewData } from "./store";
 
@@ -51,7 +51,6 @@ const view = (scan: string): ViewData =>
     parse: null,
     filterText: "",
     filterSyntax: "skf",
-    hoverKey: null,
   }) as never;
 const show = async (q: Partial<PluginShow>, p: { hidden?: boolean } = {}): Promise<PluginShown> => {
   const all: PluginShow = { back: false, scan_id: "s1", node: null, zoom: false, generation: 3, marks: [], visual: null, depth: null, colors: null, filter: null, point_at: "", note: "", ...q };
@@ -202,6 +201,66 @@ describe("a plugin changes the picture", () => {
     back();
     expect(key()).toBe(false);
     set({ plugin: null });
+  });
+
+  it("gives the plugin's page the keyboard when it is in sight, and not when something here is used before", () => {
+    document.querySelector(".plugin-column")!.insertAdjacentHTML("beforeend", '<div class="plugin-place" tabindex="0"></div>');
+    const field = document.querySelector(".toolbar")!.appendChild(document.createElement("input"));
+    const place = document.querySelector<HTMLElement>(".plugin-place")!;
+    focus.mockReturnValue(true);
+    set({ pluginOnTop: false });
+    const go = () => {
+      given.length = 0;
+      field.blur();
+      place.focus();
+      giveKeys();
+      act("pointerdown", ".plugin-place"); // (that is how they went there)
+      act("pointerup");
+      expect(given).toEqual([]);
+    };
+    go();
+    inSight();
+    expect(given).toEqual([true]);
+    // a script puts the focus into a field; the user clicks somewhere, or goes on with the keys; the
+    // page is put away
+    for (const use of [
+      () => field.focus(),
+      () => (act("pointerdown"), act("pointerup")),
+      () => (vi.advanceTimersByTime(600), act("keydown", "body")),
+      () => putAway(),
+    ]) {
+      go();
+      use();
+      expect(given).toEqual([false]);
+      inSight();
+      expect(given).toEqual([false]);
+    }
+    // what is typed right after is still on its way there
+    go();
+    act("keydown", "body");
+    inSight();
+    expect(given).toEqual([true]);
+    // it is in sight already; and it has gone there: what happens here later is told by the keyboard
+    set({ pluginOnTop: true });
+    given.length = 0;
+    giveKeys();
+    window.dispatchEvent(new Event("blur"));
+    act("pointerdown");
+    act("pointerup");
+    inSight();
+    expect(given).toEqual([true]);
+    // it is closed before: the next one doesn't get it
+    set({ pluginOnTop: false });
+    go();
+    keysBack();
+    inSight();
+    expect(given).toEqual([]);
+    // put away while it has it
+    given.push(true);
+    focus.mockReturnValue(false);
+    putAway();
+    expect(given).toEqual([true, false]);
+    set({ pluginOnTop: false });
   });
 
   it("gets the keyboard back when the page that has it is gone, and leaves it where it is else", () => {

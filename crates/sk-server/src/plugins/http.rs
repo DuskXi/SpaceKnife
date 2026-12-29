@@ -98,6 +98,9 @@ async fn file(
     };
     // axum decoded the path once; the page's own rules decode what is left of an odd one
     let a = v.page.answer(method.as_str(), &path);
+    if a.status == 404 {
+        server.plugin_host.missing(&server, &view, &path);
+    }
     let mut r = Response::builder().status(a.status);
     for (k, val) in &a.headers {
         r = r.header(*k, val);

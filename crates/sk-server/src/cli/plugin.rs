@@ -1,20 +1,35 @@
 //! `plugin`: for those who write plugins (docs/plugins.md): `check` says what is wrong with one,
-//! `pack` makes its `.skplugin`. Neither installs nor runs anything.
+//! `pack` makes its `.skplugin`, `new` writes one to begin with. None installs or runs anything.
 
 use std::path::{Path, PathBuf};
 
 use clap::Subcommand;
 use sk_core::plugins::manifest::{Host, Manifest};
+use sk_core::plugins::traces::{Kind, Trace, Who, traces};
 use sk_core::plugins::{self, NoCode, Plugins, explain};
 use sk_core::tr;
 
+use super::new_plugin::{Template, new_plugin};
 use super::{eprint_line, print_line};
 
 #[derive(Debug, Subcommand)]
 pub enum PluginCommand {
-    /// Check a plugin (a folder or a .skplugin file): its manifest, files and content.
+    /// Write a new plugin into a new folder: TypeScript, with Vue, React or nothing.
+    New {
+        path: PathBuf,
+        #[arg(long, short, value_enum, default_value = "vue")]
+        template: Template,
+        /// `yourname.plugin-name`; made of the folder's name when left out.
+        #[arg(long)]
+        id: Option<String>,
+    },
+    /// Check a plugin (a folder or a .skplugin file): its manifest, files and content, and that no
+    /// path of this computer or user name is in it.
     Check {
         path: PathBuf,
+        /// A path or name that was found and is meant to be there, as it was shown. Can be repeated.
+        #[arg(long, value_name = "TEXT")]
+        allow: Vec<String>,
         /// As the next version of this program would: the official plugins are written along with
         /// it, before its number goes up (.github/workflows/ci.yml). What is published isn't
         /// checked this way: [`PluginCommand::Pack`] goes by the version this is.
@@ -30,7 +45,13 @@ pub enum PluginCommand {
         /// Print what a catalog says of it, as JSON, instead of words.
         #[arg(long)]
         json: bool,
+        /// As for `check`.
+        #[arg(long, value_name = "TEXT")]
+        allow: Vec<String>,
     },
+    /// Write two snapshots of a made-up disk, for a plugin's preview, into a data folder of its own.
+    #[command(hide = true)]
+    Sample { home: PathBuf },
     /// For the workflow that publishes the official plugins (docs/plugins.md, section 8.6): one of
     /// its files as this program reads it, as JSON. An error when the program would not take it.
     #[command(hide = true)]
@@ -50,12 +71,30 @@ pub enum PluginCommand {
 pub fn plugin(cmd: PluginCommand) -> i32 {
     super::apply_language();
     match cmd {
-        PluginCommand::Check { path, next } => {
+        PluginCommand::New { path, template, id } => new_plugin(&path, id.as_deref(), template),
+        PluginCommand::Sample { home } => match super::sample::write(&home) {
+            Ok(paths) => {
+                for p in paths {
+                    print_line(&p.display().to_string());
+                }
+                0
+            }
+            Err(e) => {
+                eprint_line(&format!("✗ {e}"));
+                1
+            }
+        },
+        PluginCommand::Check { path, allow, next } => {
             let mut host = this_program();
             host.version.patch += u64::from(next);
-            check(&path, &host, false).map_or(1, |_| 0)
+            check(&path, &host, &allow, false).map_or(1, |_| 0)
         }
-        PluginCommand::Pack { path, out, json } => pack(&path, out, json),
+        PluginCommand::Pack {
+            path,
+            out,
+            json,
+            allow,
+        } => pack(&path, out, json, &allow),
         PluginCommand::Paper { paper, file, text } => done(paper_of(&paper, &file, text)),
         PluginCommand::Toml { file } => done(toml_of(&file)),
     }
@@ -124,8 +163,13 @@ fn this_program() -> Host {
     Host::new(env!("CARGO_PKG_VERSION"))
 }
 
-/// What [`sk_core::plugins::check`] found, printed; None when something is wrong.
-fn check(path: &Path, host: &Host, quiet: bool) -> Option<(Manifest, plugins::package::Files)> {
+/// What [`sk_core::plugins::check`] and [`traces`] found, printed; None when something is wrong.
+fn check(
+    path: &Path,
+    host: &Host,
+    allow: &[String],
+    quiet: bool,
+) -> Option<(Manifest, plugins::package::Files)> {
     let (found, problems) = plugins::check(path, host);
     if let Some((m, content, files)) = found.as_ref().filter(|_| !quiet) {
         let kind = match m.has_code() {
@@ -152,7 +196,11 @@ fn check(path: &Path, host: &Host, quiet: bool) -> Option<(Manifest, plugins::pa
             fingerprint = files.fingerprint()
         ));
     }
-    if problems.is_empty() {
+    let told = match &found {
+        Some((m, _, files)) => traces(m, files, &Who::here(), allow),
+        None => Vec::new(),
+    };
+    if problems.is_empty() && told.is_empty() {
         if !quiet {
             print_line(&tr!("没有发现问题"));
         }
@@ -161,11 +209,37 @@ fn check(path: &Path, host: &Host, quiet: bool) -> Option<(Manifest, plugins::pa
     for p in &problems {
         eprint_line(&format!("✗ {p}"));
     }
+    print_traces(&told);
     None
 }
 
-fn pack(path: &Path, out: Option<PathBuf>, json: bool) -> i32 {
-    let Some((m, files)) = check(path, &this_program(), json) else {
+fn print_traces(told: &[Trace]) {
+    const SHOWN: usize = 10;
+    for t in &told[..told.len().min(SHOWN)] {
+        let what = match t.kind {
+            Kind::Home => tr!("你的用户文件夹"),
+            Kind::Name => tr!("你的用户名"),
+            Kind::Folder => tr!("某个用户的文件夹"),
+        };
+        let place = match t.line {
+            0 => tr!("{file} 的文件名", file = t.file.as_str()),
+            line => format!("{}:{line}:{}", t.file, t.column),
+        };
+        eprint_line(&format!("✗ {place}  {}（{what}）", t.text));
+    }
+    if told.len() > SHOWN {
+        eprint_line(&tr!("  还有 {n} 处", n = told.len() - SHOWN));
+    }
+    if let Some(first) = told.first() {
+        eprint_line(&tr!(
+            "装插件的人都看得到这些。请从文件里去掉；是有意写的，就加上 --allow 再来一次，例如 --allow \"{text}\"",
+            text = first.text.as_str()
+        ));
+    }
+}
+
+fn pack(path: &Path, out: Option<PathBuf>, json: bool, allow: &[String]) -> i32 {
+    let Some((m, files)) = check(path, &this_program(), allow, json) else {
         return 1;
     };
     let name = format!("{}-{}.skplugin", m.id, m.version);

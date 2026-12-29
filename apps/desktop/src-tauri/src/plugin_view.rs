@@ -16,6 +16,7 @@ use serde::Deserialize;
 use sk_core::plugins::page::{Addresses, BRIDGE, CHECK, CHECK_HOST, CHECK_ID, Page};
 use sk_server::app::Server;
 use sk_server::plugins::End;
+use sk_server::ports;
 use tauri::{AppHandle, Manager, WebviewWindow};
 use wry::dpi::{LogicalPosition, LogicalSize};
 
@@ -74,15 +75,63 @@ struct Bait {
     udp: std::net::UdpSocket,
 }
 
+/// How long what is sent within this computer takes at most.
+const ARRIVES: Duration = Duration::from_secs(1);
+
 impl Bait {
+    /// Both at ports that the web view would connect to if it could: one that it refuses by itself would
+    /// say nothing about the walls. And what is sent there arrives, which the program tries first.
     fn new() -> std::io::Result<Bait> {
+        Bait::at(&ports::first())
+    }
+
+    /// `first`: [`ports::first`].
+    fn at(first: &[u16]) -> std::io::Result<Bait> {
+        use std::net::{TcpListener, UdpSocket};
+        let (tcp, udp) = (
+            |port| TcpListener::bind(("127.0.0.1", port)),
+            |port| UdpSocket::bind(("127.0.0.1", port)),
+        );
         let b = Bait {
-            tcp: std::net::TcpListener::bind(("127.0.0.1", 0))?,
-            udp: std::net::UdpSocket::bind(("127.0.0.1", 0))?,
+            tcp: ports::picked(first, tcp, |l| Ok(l.local_addr()?.port()))?,
+            udp: ports::picked(first, udp, |s| Ok(s.local_addr()?.port()))?,
         };
         b.tcp.set_nonblocking(true)?;
         b.udp.set_nonblocking(true)?;
+        b.prove()?;
         Ok(b)
+    }
+
+    /// Something from outside the walls arrives at both; else nothing could be told from what doesn't.
+    fn prove(&self) -> std::io::Result<()> {
+        use std::io::{ErrorKind, Read as _, Write as _};
+        /// What `look` takes from the queue once it is from `me`.
+        fn arrives<T>(
+            me: std::net::SocketAddr,
+            look: impl Fn() -> std::io::Result<(T, std::net::SocketAddr)>,
+        ) -> std::io::Result<T> {
+            let begun = Instant::now();
+            loop {
+                match look() {
+                    Ok((got, from)) if from == me => return Ok(got),
+                    Ok(_) => {} // (another program's: the page isn't there yet)
+                    Err(e) if e.kind() == ErrorKind::WouldBlock && begun.elapsed() < ARRIVES => {
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        let mut s = std::net::TcpStream::connect_timeout(&self.tcp.local_addr()?, ARRIVES)?;
+        s.write_all(&[1])?;
+        let mut c = arrives(s.local_addr()?, || self.tcp.accept())?;
+        c.set_nonblocking(false)?;
+        c.set_read_timeout(Some(ARRIVES))?;
+        c.read_exact(&mut [0; 1])?;
+        let s = std::net::UdpSocket::bind(("127.0.0.1", 0))?;
+        s.send_to(&[1], self.udp.local_addr()?)?;
+        arrives(s.local_addr()?, || self.udp.recv_from(&mut [0; 16]))?;
+        Ok(())
     }
 
     /// `tcp-udp`, for the page that tries them.
@@ -108,9 +157,27 @@ impl Bait {
     }
 }
 
-/// A build for the tests can be told to leave the walls out, to see that the check says so.
-fn leaky() -> bool {
-    cfg!(feature = "probe") && std::env::var_os("SPACEKNIFE_PROBE_LEAK").is_some()
+/// What keeps a page off the network besides its content policy; the check tries both.
+#[derive(Clone, Copy, PartialEq)]
+enum Wall {
+    Requests,
+    /// (WebKitGTK has none)
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    WebRtc,
+}
+
+/// A build for the tests can be told to leave one of the walls out (`requests`, `webrtc`), or all of
+/// them, to see that the check says so.
+fn leaks(wall: Wall) -> bool {
+    if !cfg!(feature = "probe") {
+        return false;
+    }
+    match std::env::var("SPACEKNIFE_PROBE_LEAK").as_deref() {
+        Ok("requests") => wall == Wall::Requests,
+        Ok("webrtc") => wall == Wall::WebRtc,
+        Ok(_) => true,
+        Err(_) => false,
+    }
 }
 
 thread_local! {
@@ -287,10 +354,14 @@ pub async fn plugin_close(app: AppHandle, view: String, hung: bool) {
 
 /// Moves the open view, and shows or hides it.
 #[tauri::command]
-pub fn plugin_place(place: Place, visible: bool) {
+#[cfg_attr(not(windows), allow(unused_variables))]
+pub fn plugin_place(window: WebviewWindow, place: Place, visible: bool) {
     SHOWN.with(|v| {
         if let Some(v) = v.borrow().as_ref() {
             platform::place(&v.view, place);
+            #[cfg(windows)]
+            platform::show(&window, &v.view, visible);
+            #[cfg(not(windows))]
             let _ = v.view.set_visible(visible);
         }
     });
@@ -430,14 +501,19 @@ fn make(
     let second = RefCell::new((Instant::now(), 0usize, 0usize));
     let loaded = Arc::new(AtomicBool::new(false));
     let (let_in, app) = (loaded.clone(), window.app_handle().clone());
+    let past = Arc::new(AtomicBool::new(false));
     let ipc = move |request: http::Request<String>| {
         if flooded.load(Ordering::Relaxed) {
             return;
         }
         let text = request.into_body();
         if !let_in.load(Ordering::Relaxed) {
-            if text == "checked" {
-                after_check(&app, &s, &id);
+            // (the program's own page, check.html)
+            match text.as_str() {
+                "webrtc" => past.store(true, Ordering::Relaxed),
+                "checked" => after_check(&app, &s, &id, &past, true),
+                "unsure" => after_check(&app, &s, &id, &past, false),
+                _ => {}
             }
             return;
         }
@@ -467,6 +543,7 @@ fn make(
     let check = Addresses::tauri().base(CHECK_ID);
     let check_own = Addresses::Scheme.base(CHECK_ID);
     let (in1, in2) = (loaded.clone(), loaded.clone());
+    let (host, mine) = (server.clone(), plugin.id.clone());
     // the program's own page and the plugin's files
     let serve = move |method: &str, uri: &http::Uri| -> Answer {
         if uri.host() == Some(CHECK_HOST) {
@@ -478,6 +555,9 @@ fn make(
                 .unwrap_or_default();
         }
         let a = page.answer(method, uri.path());
+        if a.status == 404 {
+            host.plugin_host.missing(&host, &mine, uri.path());
+        }
         let mut r = http::Response::builder().status(a.status);
         for (k, v) in a.headers {
             r = r.header(k, v);
@@ -623,9 +703,17 @@ fn try_walls(v: &Shown, url: &str) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// The program's page has tried everything: a moment later, for what is still on its way, either
-/// the plugin's is loaded or, when anything arrived, the view goes.
-fn after_check(app: &AppHandle, server: &Arc<Server>, id: &str) {
+/// the plugin's is loaded or, when anything arrived or WebRTC found a way out (`past`), the view goes.
+/// Where the page couldn't try all (not `sure`), the next plugin has it tried again.
+fn after_check(
+    app: &AppHandle,
+    server: &Arc<Server>,
+    id: &str,
+    past: &Arc<AtomicBool>,
+    sure: bool,
+) {
     let (app, server, id) = (app.clone(), server.clone(), id.to_owned());
+    let past = past.clone();
     server.rt.clone().spawn(async move {
         tokio::time::sleep(Duration::from_millis(200)).await;
         let _ = app.run_on_main_thread(move || {
@@ -633,14 +721,22 @@ fn after_check(app: &AppHandle, server: &Arc<Server>, id: &str) {
                 let Some((bait, url)) = v.check.borrow_mut().take() else {
                     return;
                 };
-                if bait.touched() {
-                    tracing::error!(
-                        "plugin view: a page reached this computer's ports: not opened"
-                    );
+                let how = match (bait.touched(), past.load(Ordering::Relaxed)) {
+                    (false, false) => None,
+                    (true, _) => Some("reached this computer's ports"),
+                    (_, true) => Some("could send by WebRTC"),
+                };
+                if let Some(how) = how {
+                    tracing::error!("plugin view: a page {how}: not opened");
                     ended(&server, &id, End::Exposed);
                     return;
                 }
-                *CHECKED.lock().unwrap_or_else(|e| e.into_inner()) = Some(platform::version(v));
+                if sure {
+                    let held = Some(platform::version(v));
+                    *CHECKED.lock().unwrap_or_else(|e| e.into_inner()) = held;
+                } else {
+                    tracing::warn!("plugin view: WebRTC could not be tried without a network");
+                }
                 if id == TRIAL {
                     return;
                 }
@@ -666,3 +762,60 @@ mod platform;
 #[cfg(target_os = "macos")]
 #[path = "plugin_view_macos.rs"]
 mod platform;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What nobody could reach says nothing about the walls: then they were not tried.
+    #[test]
+    fn a_bait_is_only_one_when_something_arrives() {
+        let b = Bait::at(&[]).unwrap();
+        assert!(!b.touched(), "the program's own doesn't count");
+        // (it hears one other socket only)
+        let other = std::net::UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+        b.udp.connect(other.local_addr().unwrap()).unwrap();
+        assert!(b.prove().is_err());
+    }
+
+    /// The web view refuses some ports by itself, with or without walls.
+    #[test]
+    fn a_bait_is_not_at_a_port_that_browsers_refuse() {
+        let free = |port: &u16| std::net::TcpListener::bind(("127.0.0.1", *port)).is_ok();
+        let mut first: Vec<u16> = ports::REFUSED.into_iter().filter(free).take(2).collect();
+        assert_eq!(first.len(), 2);
+        let good = Bait::at(&[]).unwrap().tcp.local_addr().unwrap().port();
+        first.push(good);
+        let b = Bait::at(&first).unwrap();
+        assert_eq!(b.ports().unwrap(), format!("{good}-{good}"));
+        assert!(!b.touched());
+    }
+
+    /// What was there before the program tried it is another program's, what comes later a page's:
+    /// each of the two is enough.
+    #[test]
+    fn a_page_is_told_from_the_program_that_tried_it() {
+        use std::io::Write as _;
+        let b = Bait::at(&[]).unwrap();
+        let (tcp, udp) = (b.tcp.local_addr().unwrap(), b.udp.local_addr().unwrap());
+        let s = std::net::UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+        let _before = std::net::TcpStream::connect(tcp).unwrap();
+        s.send_to(&[1], udp).unwrap();
+        b.prove().unwrap();
+        assert!(!b.touched());
+        let seen = || {
+            let begun = Instant::now();
+            while !b.touched() {
+                assert!(begun.elapsed() < ARRIVES, "nothing was seen");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        s.send_to(&[1], udp).unwrap();
+        seen();
+        let mut page = std::net::TcpStream::connect(tcp).unwrap();
+        page.write_all(&[1]).unwrap();
+        // (on macOS, one without anything in it doesn't count: then a second comes)
+        std::thread::sleep(Duration::from_millis(20));
+        seen();
+    }
+}

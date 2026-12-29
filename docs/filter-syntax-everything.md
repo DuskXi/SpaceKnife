@@ -137,7 +137,7 @@ value      = 由所在的函数决定：文字、列表、数字、日期 ;
 | `child:文字` | 直接含有名称匹配的项的文件夹；文字的写法同第 4 节，不能是路径 |
 | `childcount:` `childfilecount:` `childfoldercount:` | 直接子项、文件、文件夹的个数。没列出来的文件夹（无权访问、还没扫到、挂载点）不满足 |
 | `audio:` `zip:` `doc:` `exe:` `pic:` `image:` `video:` | Everything 1.4.1 默认的扩展名表（`words.rs`） |
-| `class:视频;音频` | SpaceKnife 的文件类别，名称、别名、id 都行；有空格时加引号。规则见 SKF 3.7 |
+| `class:视频;音频` | SpaceKnife 的文件类别，名称、别名、id 都行，下级也行（`class:code/rust`）；有空格时加引号。规则见 SKF 3.7 |
 | `tag:red;blue`、`tag:all` | SpaceKnife 的颜色标签，颜色可以缩写 |
 
 列表用 `;` 分隔，表示「或者」：`ext:`、`class:`、`tag:`、数字和日期函数都可以。
