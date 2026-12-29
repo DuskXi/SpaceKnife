@@ -3,6 +3,7 @@
 
 import { winding } from "../core/paths.js";
 import { blocks, inlines } from "../core/markdown.js";
+import { lineOf, numbersOf, placesIn } from "../core/numbers.js";
 import { t } from "../core/i18n.js";
 import { h, pathLink, straight, visible } from "./dom.js";
 import { traced } from "./trace.js";
@@ -36,6 +37,7 @@ export class Markdown {
     this.unsure = new Map();
     /** number as it is written → why it gets one (numbers.js) */
     this.numbers = {};
+    this.signs = new Map();
     this.element = h("div", { class: "md" });
     this.shown = [];
   }
@@ -99,20 +101,40 @@ export class Markdown {
   }
 
   line(text) {
-    return this.kids(inlines(text, this.links.at));
+    const list = inlines(text, this.links.at);
+    this.signs = this.signsOf(list);
+    return this.kids(list);
+  }
+
+  /** Where the numbers of a line that need a sign stand: inline → `[[from, to, why]]`. One that goes over several
+   *  (`**900** GB`) has it at its end. They are found as in doubtful (core/numbers.js), which gave the marks. */
+  signsOf(list) {
+    const out = new Map();
+    if (!Object.keys(this.numbers).length) return out;
+    const { text, parts } = lineOf(list, this.links.resolve);
+    let [i, places] = [0, null];
+    for (const n of numbersOf(text)) {
+      if (!Object.hasOwn(this.numbers, n.said)) continue;
+      const end = n.at + n.said.length;
+      while (parts[i + 1]?.at < end) i++;
+      const { x, at } = parts[i];
+      if (!out.has(x)) out.set(x, ((places = placesIn(x.text)), []));
+      out.get(x).push([places[Math.max(0, n.at - at)], places[end - at], this.numbers[n.said]]);
+    }
+    return out;
   }
 
   kids(list) {
     return list.map((x) => {
       switch (x.type) {
         case "text":
-          return this.counted(x.text);
+          return this.counted(x);
         case "br":
           return h("br");
         case "path":
           return this.path(x.text);
         case "code":
-          return this.links.resolve(x.text) ? this.path(x.text) : h("code", null, this.counted(x.text));
+          return this.links.resolve(x.text) ? this.path(x.text) : h("code", null, this.counted(x));
         case "link": {
           // the program opens no addresses for a plugin: it is there to read and copy
           const kids = this.kids(x.kids);
@@ -125,11 +147,14 @@ export class Markdown {
   }
 
   /** A text with a sign beside every number in it that needs one. */
-  counted(text) {
-    const all = Object.keys(this.numbers).filter((n) => text.includes(n));
-    if (!all.length) return straight(text);
-    const any = all.sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
-    return text.split(new RegExp(`(?<![\\d.,])(${any})(?!\\d)`)).map((x, i) => (i % 2 ? h("span", { class: "nowrap" }, straight(x), numberSign(this.numbers[x])) : straight(x)));
+  counted(x) {
+    const out = [];
+    let done = 0;
+    for (const [from, to, why] of this.signs.get(x) ?? []) {
+      out.push(straight(x.text.slice(done, from)), h("span", { class: "nowrap" }, straight(x.text.slice(from, to)), numberSign(why)));
+      done = to;
+    }
+    return [...out, straight(x.text.slice(done))].filter((k) => k !== "");
   }
 
   path(text) {

@@ -19,6 +19,21 @@ const flat = (kids) => kids.flat(Infinity).filter((k) => k != null && k !== fals
 /** Puts `kids` in the place of what is in an element. */
 export const fill = (e, ...kids) => (e.replaceChildren(...flat(kids)), e);
 
+/** As [fill], with elements only: those that stay are not taken out for it. A button that is, or that another just like
+ *  it is put in the place of, while somebody presses it, never hears of the click. */
+export function stay(e, kids) {
+  for (const c of [...e.childNodes]) if (!kids.includes(c)) c.remove();
+  kids.forEach((k, i) => k !== e.childNodes[i] && e.insertBefore(k, e.childNodes[i] ?? null));
+}
+
+const made = new WeakMap();
+/** As [fill], but only when it is to say something else than the last time (`key`). */
+export function refill(e, key, make) {
+  if (made.get(e) === key) return;
+  made.set(e, key);
+  fill(e, make());
+}
+
 const PATHS = {
   plus: "M8 3.5v9M3.5 8h9",
   close: "m4 4 8 8M12 4l-8 8",
