@@ -599,5 +599,6 @@
  "仍然跟着它": "Follow it anyway",
  "开发：跟着文件夹…": "Develop: follow a folder…",
  "给写插件的人用。选你打包出来的文件夹，以后它一变，插件就重新载入，不再给你看改了什么。新的代码能用的，只有你给过它的权限。": "For people who write plugins. Choose the folder you build into: whenever it changes, the plugin is loaded again without showing you what changed. The new code has only the permissions you have given.",
- "不再跟着文件夹了：plugin.toml 里除了版本和说明，还有别的变了，要重新安装一次。再打开就是原来装好的那一份": "No longer following the folder: more than the version and the description has changed in plugin.toml, so it has to be installed again. If you open it now, it is the installed one"
+ "不再跟着文件夹了：plugin.toml 里除了版本和说明，还有别的变了，要重新安装一次。再打开就是原来装好的那一份": "No longer following the folder: more than the version and the description has changed in plugin.toml, so it has to be installed again. If you open it now, it is the installed one",
+ "开发中，未经审核": "In development, not reviewed"
 }

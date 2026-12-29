@@ -189,7 +189,7 @@ function focusView(): void {
         <div class="plugin-title">
           <PluginIcon :icon="plugin.icon" />
           <span class="plugin-name">{{ plugin.name }}</span>
-          <span :class="['set-badge', { warn: plugin.source !== 'official' }]">{{ t("插件 · {source}", { source: sourceBadge(plugin.source) }) }}</span>
+          <span :class="['set-badge', { warn: plugin.source !== 'official' }]">{{ t("插件 · {source}", { source: plugin.developing ? t("开发中，未经审核") : sourceBadge(plugin.source) }) }}</span>
         </div>
         <div class="inspector-tools">
           <PluginWhere />

@@ -3042,3 +3042,81 @@ async fn the_folder_it_is_built_into() {
         }
     }
 }
+
+/// Section 8.9: a large scan that was allowed for good was allowed to the code that asked. What its
+/// author builds next asks again; the same code doesn't, whatever else changes.
+#[tokio::test(flavor = "multi_thread")]
+async fn allowed_for_good_is_for_that_code() {
+    let _g = LOCK.lock().await;
+    let all: &[&str] = &["scan.read", "scan.start"];
+    let mut p = Page::open(all, all).await;
+    let toml = manifest(all);
+    let tmp = tempfile::tempdir().unwrap();
+    let big = tmp.path().join("big");
+    make_tree(&big, &[("a/f.txt", 1000)]);
+    // known to be large, from the last scan that was kept
+    let kept = sk_server::scans::auto_path(&[&big]);
+    std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+    let empty = sk_store::testing::d([]);
+    let tree = sk_store::testing::build_with(&empty, &big.to_string_lossy(), 4096, &[]);
+    let stats = json!({"state": "done", "bytes_alloc": 200i64 << 30, "elapsed_s": 72.5});
+    let opts = sk_store::snapshot::SaveOptions {
+        roots: vec![big.to_string_lossy().into_owned()],
+        stats: stats.as_object().unwrap().clone(),
+        ..Default::default()
+    };
+    sk_store::snapshot::save(&tree.read(), &kept, &opts).unwrap();
+
+    /// Scans it, and says yes for good if it is asked about, which it has to be when `asks`.
+    async fn scans(p: &mut Page, big: &Path, asks: bool) {
+        let args = json!({"paths": big, "wait_seconds": 20});
+        let id = p.begin("tools.call", json!({"name": "scan", "args": args}));
+        if asks {
+            let q = asked(&p.c, "scan").await;
+            let may = json!({"allow": true, "remember": true});
+            let yes = json!({"view": p.view, "request": q["request"], "may": may});
+            p.c.ok("plugin.answer", yes).await;
+        }
+        let r = p.over(id).await.1.unwrap();
+        assert_eq!(r["state"], "done", "{r}");
+        p.c.ok("scan.close", json!({"scan_id": r["scan_id"]})).await;
+    }
+    scans(&mut p, &big, true).await;
+    scans(&mut p, &big, false).await;
+
+    let dist = tempfile::tempdir().unwrap();
+    let build = |page: &str| {
+        std::fs::write(dist.path().join("plugin.toml"), &toml).unwrap();
+        std::fs::write(dist.path().join("index.html"), page).unwrap();
+    };
+    async fn loaded(p: &mut Page) {
+        let of = |e: &Value| e["news"] == "ended" && e["detail"] == "changed";
+        p.c.event_where("plugin.view", 20.0, of).await;
+        let host = &p.srv.server.plugin_host;
+        let o = host.open(&p.srv.server, "lenny.page", Addresses::Scheme);
+        let o = o.unwrap_or_else(|e| panic!("{}", e.message));
+        (p.view, p.inbox) = (o.view.id.clone(), o.inbox);
+        p.events.clear();
+    }
+    build("<p>one");
+    let follow = json!({"id": "lenny.page", "folder": dist.path()});
+    p.c.ok("plugin.follow", follow).await;
+    loaded(&mut p).await;
+    scans(&mut p, &big, true).await;
+    scans(&mut p, &big, false).await;
+    // the plugins are looked over again: this code still runs
+    let hide = json!({"id": "lenny.page", "hide_home": true});
+    p.c.ok("plugin.hide_home", hide).await;
+    scans(&mut p, &big, false).await;
+    build("<p>two");
+    loaded(&mut p).await;
+    scans(&mut p, &big, true).await;
+    // and the installed one asks, too, when this is over
+    let stop = json!({"id": "lenny.page", "folder": ""});
+    p.c.ok("plugin.follow", stop).await;
+    let host = &p.srv.server.plugin_host;
+    let o = host.open(&p.srv.server, "lenny.page", Addresses::Scheme);
+    let o = o.unwrap_or_else(|e| panic!("{}", e.message));
+    (p.view, p.inbox) = (o.view.id.clone(), o.inbox);
+    scans(&mut p, &big, true).await;
+}

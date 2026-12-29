@@ -13,7 +13,7 @@ import { holdOff, noteUser, showForPlugin, turnToPlugin } from "@/state/pluginSh
 import { activeTab, type AppState, focusedViewId, get, newTabId, set, subscribe, type Tab, toast } from "@/state/store";
 
 export type Where = PluginInfo["opens"][number];
-type Known = Pick<PluginInfo, "id" | "name" | "icon" | "source" | "advisories" | "opens" | "width" | "height"> & { waits?: boolean };
+type Known = Pick<PluginInfo, "id" | "name" | "icon" | "source" | "advisories" | "opens" | "width" | "height"> & { waits?: boolean; following?: string };
 
 export interface OpenPlugin {
   id: string;
@@ -29,6 +29,8 @@ export interface OpenPlugin {
   loading?: boolean;
   /** the page itself says when there is something to see */
   waits?: boolean;
+  /** it runs what its author built last, which nobody has looked at (section 8.9) */
+  developing?: boolean;
   /** what the page says it is at */
   busy?: PluginBusy | null;
   /** where its page can be, and is */
@@ -190,7 +192,7 @@ export function openPlugin(p: Known): void {
   besideAt = null;
   if (now?.at === "tab" && (at !== "tab" || now.id !== p.id)) dropPluginTab();
   // the shell closes the one that is open when it makes the next
-  set({ plugin: { id: p.id, name: p.name, icon: p.icon, source: p.source.kind, opens: p.opens, at, width, height, view: "", phase: "opening", message: "", hidden: false, advisories: p.advisories, loading: true, waits: !!p.waits, busy: null } });
+  set({ plugin: { id: p.id, name: p.name, icon: p.icon, source: p.source.kind, opens: p.opens, at, width, height, view: "", phase: "opening", message: "", hidden: false, advisories: p.advisories, loading: true, waits: !!p.waits, developing: !!p.following, busy: null } });
   if (at === "tab") showInTab(p.name);
 }
 
@@ -382,7 +384,7 @@ export async function loadPluginCommands(): Promise<void> {
   // what became known of the open one meanwhile
   const open = l.plugins.find((p) => p.id === get().plugin?.id);
   // (its name says whether it is being written: docs/plugins.md, section 8.9)
-  if (open) patch({ advisories: open.advisories, name: open.name });
+  if (open) patch({ advisories: open.advisories, name: open.name, developing: !!open.following });
   const on = l.enabled ? l.plugins.filter((p) => p.code && works(p)) : [];
   set({
     pluginOffers: on.map((p) => ({
