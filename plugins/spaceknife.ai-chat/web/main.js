@@ -58,6 +58,10 @@ let noteTimer = 0;
 let place = null;
 /** Since when the user can read that a conversation would go to a new place: "<id> <place>" → when. */
 const shown = new Map();
+/** The one that says so right now; "": none does. */
+let notice = "";
+/** Counted from when it is drawn: a page that hangs, or is hidden, shows nothing yet. And only if it is still there then. */
+const drawn = (key) => requestAnimationFrame(() => setTimeout(() => notice === key && !shown.has(key) && shown.set(key, Date.now())));
 /** How long that has to have stood there before a question counts as asked with it in mind. */
 const READ = 700;
 /** Conversations the user deleted: whatever is still under way with one, it is not stored again. */
@@ -188,9 +192,11 @@ function state() {
     if (id === chat.id) continue;
     notices.push({ key: id, text: t("另一个对话「{title}」还在问模型", { title: g.chat.title || t("对话") }), actions: [[t("去看"), () => void show(id).then(() => open("chat"))], [t("停下"), () => going.get(id)?.stop.abort()]] });
   }
+  notice = "";
   if (!busy && model && newTo(chat, place)) {
     const key = `${chat.id} ${place.id}`;
-    if (page === "chat" && !shown.has(key)) shown.set(key, Date.now());
+    if (page === "chat") notice = key;
+    if (notice && !shown.has(key)) drawn(key);
     notices.push({ text: t("这个对话前面的内容，连同查到的文件名和路径，也会发给 {name}。", { name: placeName(config.by, place) }), actions: [[t("开新对话"), () => (fresh(), composer.focus())]] });
   }
   if (settings.pulling) notices.push({ text: t("在下载 {name}", { name: settings.pulling }), actions: [[t("去看"), () => open("settings")]] });
