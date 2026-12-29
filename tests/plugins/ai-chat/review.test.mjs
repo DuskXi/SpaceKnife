@@ -1319,6 +1319,29 @@ const CASES = {
     assert.ok(!JSON.stringify(other.chats().map((r) => r.body)).includes("只给第一家看的话"), "没有说，就把前面的话发到了新地址");
   },
 
+  async "AI-92 「900+ GB」也是大小，标题里的「15+ TB」不是编号"() {
+    const { sourcesOf, doubtful } = await core("numbers.js");
+    const from = sourcesOf([{ role: "tool", ok: true, text: '{"size_on_disk":12}' }]);
+    for (const text of ["能腾出 900+ GB。", "能腾出900+GB。", "It frees 900+ GB."]) assert.ok(Object.keys(doubtful(text, from)).length, `「${text}」没有记号`);
+    globalThis.sk = { tools: { call: async (name, a) => disk[name].run(a ?? {}) } };
+    const { design } = await core("design.js");
+    for (const title of ["能腾出15+ TB", "能腾出15+TB"]) {
+      const c = await design({ scan_id: "s1", title, panels: [{ mark: "bars", data: [{ from: "total", path: `${HOME}\\envs` }, { from: "total", path: `${HOME}\\datasets` }] }] }, { missing: [] });
+      assert.notEqual(c.title, title);
+    }
+  },
+
+  async "AI-93 磁盘慢的时候，写着答完了，就要已经存好了（或者还说在忙）"() {
+    fake.answer = () => ({ text: "又连上了。" });
+    const p = await open("openai");
+    const real = globalThis.sk.store.set.bind(globalThis.sk.store);
+    let [line, kept] = [Promise.resolve(), ""];
+    globalThis.sk.store.set = (k, v) => (line = line.then(() => sleep(250)).then(() => (k.startsWith("chat/") && (kept = JSON.stringify(v)), real(k, v))));
+    p.ask("在吗");
+    await until(() => fake.chats().length && !p.busy() && p.text(".log").includes("又连上了。"), "答完");
+    assert.ok(kept.includes("又连上了") || p.doing, "写着答完了，也没有说在忙，这时关掉面板，这一句就没了");
+  },
+
   // ------------------------------------------------------------------ 查过没有问题的
   async "好的：算式只认写死的几个函数，没有 eval，也不顺着原型往上找"() {
     globalThis.sk = { tools: { call: async (name, a) => disk[name].run(a) } };
