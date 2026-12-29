@@ -250,12 +250,34 @@ async function rehearse(cli) {
     ends(run({}, version((v) => (v.commit = "a".repeat(40)))), "explain", /1\.0\.0 is from another commit/);
     const twice = (cwd) => paper(cwd, "official", (t) => t.replace('"permissions":["scan.read"]', '"permissions":["net","scan.read"],"permissions":["scan.read"]'));
     ends(run({}, { explain: twice }), "explain", /not written as it should be/);
-    // what an author may write is shown as it is, sign by sign
-    const r = run({ main: "f".repeat(40) }, version((v, c) => (c.plugins[1].description = `ok\r<!--\u202e\u200b${" ".repeat(250)}bad`)));
+    // what the repository says is shown as it is, sign by sign
+    list("advisories", entry(1) + entry(3).replace("坏了", `ok\\r<!--\\u202e\\u200b${" ".repeat(250)}bad`));
+    const r = run({ main: "f".repeat(40) });
+    list("advisories", entry(1));
     assert.equal(r.stopped, "sign", r.said);
     assert.ok(r.summary.includes("ok\\r<!--\\u{202e}\\u{200b}") && r.summary.includes("bad") && !/[\r\u202e\u200b]/.test(r.summary), r.summary);
     assert.ok(r.summary.split("\n").every((l) => l.length < 300));
     assert.ok(r.summary.split("\n").filter((l) => l.includes("<!--")).every((l) => l.startsWith("    ")));
+  });
+  step("not a word that the repository doesn't say", () => {
+    const whole = (what, f) => ({ explain: (cwd) => paper(cwd, what, (t) => ((t = JSON.parse(t)), f(t), JSON.stringify(t))) });
+    const [other, b] = [/isn't what the repository says/, (c) => c.plugins[1]];
+    for (const f of [
+      (c) => (b(c).name = "名字 6"),
+      (c) => (b(c).i18n = { en: { name: "b" } }),
+      (c) => (b(c).versions[0].permissions = []),
+      (c) => (b(c).versions[0].hosts = ["evil.example"]),
+      (c) => (b(c).versions[0].platforms = ["linux"]),
+      (c) => (b(c).versions[0].host = ">=0.3.9"),
+      (c) => (c.plugins[0].description = "x"), // (nothing of it is new)
+      (c) => c.plugins[0].versions.pop(),
+    ]) ends(run({}, whole("official", f)), "explain", other);
+    list("advisories", entry(1) + entry(2).replace('kind = "official"\nid = "spaceknife.a"\nbelow = "1.1.0"', 'kind = "repository"\nrepository = "https://github.com/lenny/tools"'));
+    for (const f of [(a) => (a[1].repository = "https://github.com/lenny/tool"), (a) => (a[1].why = "harmful"), (a) => a.pop(), (a) => a.reverse()]) ends(run({}, whole("advisories", (c) => f(c.advisories))), "explain", other);
+    // an advisory that the first job keeps quiet about, a version too
+    ends(run({}, { explain: (cwd) => rmSync(join(cwd, "to-sign/sign/advisories.txt")) }), "explain", other);
+    ends(run({}, { explain: (cwd) => (rmSync(join(cwd, "to-sign/sign/official.txt")), rmSync(join(cwd, "to-sign/packages"), { recursive: true })) }), "explain", /left out[^]*spaceknife\.b 1\.0\.0/);
+    list("advisories", entry(1));
   });
   step("nothing but what was summed up is signed, or published", () => {
     ends(run({}, { sign: (cwd) => text(cwd, (c) => (c.plugins[0].name = "x")) }), "sign", /not the files that were summed up/);
