@@ -459,6 +459,11 @@ test("数字挨着汉字、不空格也认（AI-79）：有空格、没空格，
     assert.match(await kept(f("清理后剩 137 GB"), { mark: "waterfall", data: [{ from: "total", name: "现在" }, { from: "calc", name: "缓存", formula: "-400 GB" }] }), /约 137 ?GB/);
     // 日期、第几个照样能写
     for (const fine of ["11 月 30 日以来变了什么", "2026 年攒下的", "第 2 大的是谁", "第 3 季度"]) assert.equal(await kept(f(fine)), f(fine));
+    // 编号不是「多少」：「方案2」「图3」照样能叫；后面数着东西的、大的、带单位的还是要核对
+    for (const fine of ["省事的是方案2", "方案2：先清缓存", "方案3的结果", "清掉第一批（批次1）"]) assert.equal(await kept(fine), fine);
+    for (const bad of ["腾出90", "剩下9GB", "清掉3个", "放了5年", "多出12%", "能删12万文件", "减少10万", "多出3亿文件", "清掉5千文件", "共20文件夹", "能删15文件", "剩3T", "占9成", "快了12倍", "省12块钱", "剩下 9 GB", "清掉3 个"]) assert.notEqual(await kept(bad), bad, bad);
+    const named = await draw({ mark: "bars", data: [{ from: "total", path: `${D}\\envs`, name: "方案2" }, { from: "total", path: `${D}\\datasets`, name: "算0" }] });
+    assert.deepEqual(named.rows.map((r) => r.name).sort(), ["方案2", "算0"].sort());
     // 过了多久是「多少」
     assert.notEqual(await kept(f("放了 18 个月没动")), f("放了 18 个月没动"));
   }

@@ -15,7 +15,7 @@ const COUNTED = /^\s*(?:个|项|张|份|files?\b|items?\b|folders?\b|directories
 
 /** Every number in a text: `{ said, at, value, half, kind }`, `half` of the last place that is written, `kind`
  *  one of size, share, plain, other (times and tenths, which nothing here gives); `date`: a year, a month or a day of
- *  one. Which one in a row something is (`第2`) says nothing of how much. */
+ *  one; `label`: which one of several something is. Which one in a row it is (`第2`) says nothing of how much. */
 export function numbersOf(text) {
   const out = [];
   const all = text.normalize("NFKC");
@@ -26,7 +26,7 @@ export function numbersOf(text) {
     const unit = /^(?:[兆吉太千]|[tgmk]$|[tgmk]i?b(?:s|ytes?)?$|tera|giga|mega|kilo|gigs?$|megs?$)/i.test(written ?? "") ? ["KB", "MB", "GB", "TB"][OUT.findIndex((re) => re.test(written))] : written?.toUpperCase();
     const one = UNITS[unit] ?? 1;
     const kind = UNITS[unit] ? "size" : unit === "%" ? "share" : unit ? "other" : "plain";
-    out.push({ said: m[0].trim(), at: m.index, ...sized(digits, one, !!m[2]), kind, digits, counts: kind === "plain" && COUNTED.test(all.slice(m.index + m[0].length)), ...(kind === "plain" && isDate(digits, all.slice(m.index + m[0].length)) && { date: true }) });
+    out.push({ said: m[0].trim(), at: m.index, ...sized(digits, one, !!m[2]), kind, digits, ...(kind === "plain" && isLabel(digits, all.slice(0, m.index), all.slice(m.index + m[0].length)) && { label: true }), counts: kind === "plain" && COUNTED.test(all.slice(m.index + m[0].length)), ...(kind === "plain" && isDate(digits, all.slice(m.index + m[0].length)) && { date: true }) });
   }
   return out;
 }
@@ -37,6 +37,9 @@ function sized(digits, one, more) {
   const half = 0.5 * last * one * (1 + 1e-9);
   return { value: Number(digits) * one + (more ? half : 0), half };
 }
+/** `方案2`, `图3`: which one it is, not how much. A small one right after a word, at the end of what is said of it: what goes
+ *  on behind it may be what is counted (`12万文件`, `15文件`), and there is no list of all that. */
+const isLabel = (digits, before, after) => /^\d\d?$/.test(digits) && Number(digits) <= 20 && /[\u3400-\u9fff]$/.test(before) && /^(?:$|的|\s*[^\p{L}\p{N}\s%])/u.test(after);
 const isDate = (digits, after) => (/^(?:19|20)\d\d$/.test(digits) && /^\s*年/.test(after)) || (/^\d\d?$/.test(digits) && ((digits >= 1 && digits <= 12 && /^\s*月/.test(after)) || (digits >= 1 && digits <= 31 && /^\s*[日号]/.test(after))));
 
 /** Whether one of `list` is meant: numbers, or `{ value, half }` where they are rounded themselves. Rounded as it is

@@ -1300,6 +1300,25 @@ const CASES = {
     for (const text of ["It frees 900 GBs.", "There is a 900-GB cache.", "能腾出900多个G。", "It frees 900 Gbytes."]) assert.ok(Object.keys(doubtful(text, from)).length, `「${text}」没有记号`);
   },
 
+  async "AI-91 用 Ollama 时先问载没载入，等的那一会儿换了地址，发之前还要再核对"() {
+    const other = await startFake(() => ({ text: "好" }));
+    const asked = () => fake.requests.filter((r) => r.path === "/api/ps").length;
+    fake.answer = () => ({ text: "好" });
+    fake.psLate = 250;
+    const p = await open("ollama");
+    p.ask("只给第一家看的话");
+    await until(() => fake.chats().length && !p.busy(), "第一句答完");
+    const n = asked();
+    p.ask("第二句");
+    await until(() => asked() > n, "在等 /api/ps");
+    await sleep(50);
+    p.host.at.ollama = `http://127.0.0.1:${other.port}/`;
+    p.emit("settings", {});
+    await p.idle();
+    await sleep(200);
+    assert.ok(!JSON.stringify(other.chats().map((r) => r.body)).includes("只给第一家看的话"), "没有说，就把前面的话发到了新地址");
+  },
+
   // ------------------------------------------------------------------ 查过没有问题的
   async "好的：算式只认写死的几个函数，没有 eval，也不顺着原型往上找"() {
     globalThis.sk = { tools: { call: async (name, a) => disk[name].run(a) } };

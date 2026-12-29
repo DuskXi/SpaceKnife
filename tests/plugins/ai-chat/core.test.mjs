@@ -388,6 +388,32 @@ test("先问模型载入了没有，再提问：答得慢一点也说得出「�
   delete fake.psLate;
 });
 
+test("等 /api/ps 的那一会儿里换了地址、点了停下：什么都不发，账上也不记（AI-91）", async () => {
+  await use("ollama", MODELS.ollama);
+  Object.assign(fake, { loaded: [], psLate: 0 });
+  fake.answer = () => ({ text: "好" });
+  const chat = talk("在吗");
+  await go(chat);
+  for (const what of ["换地址", "停下"]) {
+    Object.assign(fake, { loaded: [], psLate: 250 });
+    const n = fake.chats().length;
+    chat.messages.push(userMessage("第二句，不该发给别处"));
+    const stop = new AbortController();
+    const spent = JSON.stringify(chat.spent ?? null);
+    const asked = [];
+    const was = host.places.ollama;
+    setTimeout(() => (what === "停下" ? stop.abort() : (host.places.ollama = { host: "other.test", reach: "public" })), 100);
+    await run(chat, { signal: stop.signal, changed() {}, mayGo: (place) => (asked.push(place?.host), place?.host !== "other.test") }).catch(() => {});
+    assert.equal(fake.chats().length, n, `${what}：还是发出去了`);
+    if (what === "换地址") assert.equal(asked.at(-1), "other.test");
+    assert.equal(JSON.stringify(chat.spent ?? null), spent, `${what}：账上多记了`);
+    if (was === undefined) delete host.places.ollama;
+    else host.places.ollama = was;
+    chat.messages.splice(chat.messages.findLastIndex((m) => m.role === "user"));
+  }
+  delete fake.psLate;
+});
+
 test("Ollama：现在按多长载入，和模型最多多长，是两回事；别家也不混", async () => {
   fake.models.push({ name: "fake:long", size: 34.4 * 2 ** 30, params: "35B", serving: 32768, most: 1048576, capabilities: ["completion", "tools", "thinking"] });
   await use("ollama", "fake:long");

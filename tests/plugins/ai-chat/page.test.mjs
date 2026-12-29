@@ -629,7 +629,7 @@ const CASES = {
     assert.deepEqual(texts.filter((x) => /压缩/.test(x)), []);
     assert.ok(texts.some((x) => /^在读 ≈[\d,]+ token$/.test(x)), texts.join("、"));
     assert.deepEqual(texts.slice(-2), ["在回答", null]);
-    assert.ok(!texts.some((x) => /只在图标上/.test(x ?? "")), "只在图标上说的，程序那一行会写「它现在没有在忙」");
+    assert.ok(!texts.some((x) => /只在图标上/.test(x ?? "")), "只在图标上说的，面板最下面那一行不会出来");
     assert.ok(said.filter(Boolean).every((x) => x.stop && (x.detail === "claude-test-5" || x.text === "在连模型服务") && x.text.length <= 80), JSON.stringify(said));
     assert.ok(texts.every((x, i) => !i || x !== texts[i - 1]), texts.join("、")); // 没变的不重复说
     // 按程序那条上的「停下」
