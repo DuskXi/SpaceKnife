@@ -49,7 +49,7 @@ const { values: o } = parseArgs({
     app: { type: "string" },
     cli: { type: "string" },
     ui: { type: "string" },
-    only: { type: "string", default: "sdk,walls,warmwalls,warm,sandbox,probes,gesture,files,reopen,focus,typed,floats,loading,cover,hover,quote,hang,mem,blob,flood,small,empty,layout" },
+    only: { type: "string", default: "sdk,walls,warmwalls,warm,sandbox,trying,probes,gesture,files,reopen,focus,typed,floats,loading,cover,hover,quote,hang,mem,blob,flood,small,empty,layout" },
     out: { type: "string" },
     /** Tauri 的主界面的调试口：只有本机改过的测试程序才有 */
     "debug-port": { type: "string" },
@@ -1166,8 +1166,9 @@ async function quote(app, work) {
 /** 界面 5 秒没人动就先做自检，它自己要一两秒。 */
 const QUIET = 10_000;
 
-/** 第一个插件：等过空闲再开，不用再等自检。 */
+/** 第一个插件：等过空闲再开，不用再等自检。（Linux 的 Tauri 不先试：见 trying。） */
 async function warm(app, work) {
+  if (process.platform === "linux" && o.shell === "tauri") return console.log("· warm：Linux 的 Tauri 不自己先试（安全审查 33-04），没做");
   const b = app.backend;
   const dir = join(work, "slow");
   cpSync(join(here, "slow"), dir, { recursive: true });
@@ -1330,6 +1331,7 @@ async function trying(work, dir) {
     }
   } else {
     let r = await once();
+    if (r.answers && r.said && !r.mark) return console.log("· trying：这台机器开不了系统的沙箱，后面的没做"), all;
     say("在沙箱里，记号马上就清了", r.answers && r.kept && !r.said && !r.mark && r.gone !== null, r);
     r = await once(5000);
     say("刚打开就被强行结束，记号还在", r.left && r.mark, r);
