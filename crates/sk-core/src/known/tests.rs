@@ -188,7 +188,7 @@ fn a_name_alone_is_not_enough() {
 #[test]
 fn the_rules_are_in_order() {
     let lib = rules::builtin();
-    assert_eq!(lib.rules.len(), 158);
+    assert_eq!(lib.rules.len(), 161);
     let table = crate::classes::ClassTable::builtin();
     for r in &lib.rules {
         for class in [&r.takes, &r.rest].into_iter().flatten() {
@@ -404,6 +404,31 @@ fn what_only_seems_to_be_something() {
         "Program Files/Unity/Hub/Editor/6/Editor/Data/player",
         &["[1-1] program-files", "[2-4] unity-editors"],
     );
+}
+
+#[test]
+fn known_by_what_they_hold() {
+    let data = "Users/lenny/AppData/Local/Google/Chrome/User Data";
+    let store = scan(
+        C,
+        &[
+            "srv/docker/registry/v2/blobs/sha256/aa/data",
+            "srv/docker/registry/v2/repositories/app/link",
+            "Users/lenny/other-browser/Local State",
+            "Users/lenny/other-browser/Default/Preferences",
+            // (a program built on it has no profiles)
+            "Users/lenny/program/Local State",
+            &format!("{data}/Local State"),
+            &format!("{data}/Default/Preferences"),
+        ],
+    );
+    let is = |p: &str, want: &[&str]| assert_eq!(told(&store, p), want, "{p}");
+    is("srv/docker/registry/v2", &["[2-4] docker-registry"]);
+    let other = "Users/lenny/other-browser";
+    is(other, &["[2-2] home", "[3-3] browser-data"]);
+    is("Users/lenny/program", &["[2-2] home"]);
+    // once, by its name
+    is(data, &["[2-2] home", "[3-4] appdata", "[5-7] chrome"]);
 }
 
 #[test]
@@ -654,7 +679,7 @@ enabled = false
     let (lib, wrong) = rules::library(&file(mine));
     assert_eq!(wrong, Vec::<String>::new());
     assert!(lib.find("docker-desktop").is_none());
-    assert_eq!(lib.rules.len(), 158);
+    assert_eq!(lib.rules.len(), 161);
     let store = scan(C, &["Steam/steam.exe", "pictures/greece.holiday"]);
     let nodes = store.read();
     let found = Places::with(Arc::new(lib)).now(&nodes);

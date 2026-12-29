@@ -112,7 +112,7 @@ const BUILTIN: &[(&str, &str, &str, &str)] = &[
             // known by now, and until 0.3.8 in 「其他」
             " inl ipp csproj mlx html htm astro rmd ml mli lisp glsl hlsl shader cginc usf ush wgsl metal",
             " vert frag comp cu cuh cl sv svh vhdl vh proto sln vcxproj thrift bazel mk asm s f90 f95 nim",
-            " zig sol tcl v obj rlib rmeta exp dwo iobj ipdb gcda gcno tsbuildinfo crate",
+            " zig sol tcl v diff patch obj rlib rmeta exp dwo iobj ipdb gcda gcno tsbuildinfo crate",
         ),
     ),
     (

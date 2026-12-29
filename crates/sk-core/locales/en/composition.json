@@ -109,5 +109,6 @@
  "多数是没有扩展名的文件": "Mostly files without an extension",
  "多数是 {ext} 文件，不认识这种扩展名": "Mostly {ext}, an unknown extension",
  "游戏自己的数据": "Games' own data",
- "{what}较多，其余很杂": "Much {what}, the rest all sorts"
+ "{what}较多，其余很杂": "Much {what}, the rest all sorts",
+ "{most}；另有{what}": "{most}; also {what}"
 }

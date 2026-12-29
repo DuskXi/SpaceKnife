@@ -606,6 +606,7 @@ impl Sorting<'_> {
         }
         let total = rest.sum().0;
         let mut other = Rest::of(&self.profiles.list[i].all, self.logical);
+        let small_data = self.profiles.list[i].all.small_data();
         let mut any = false;
         for (m, &material) in Material::ALL.iter().enumerate() {
             let p = Purpose::of(material);
@@ -617,7 +618,7 @@ impl Sorting<'_> {
                     | Purpose::Software
                     | Purpose::Documents
                     | Purpose::Other
-            );
+            ) || material == Material::Dataset && small_data;
             if !part_of_it && rest.weight[m] as f64 >= CARVE * total as f64 {
                 (other.weight[m], other.bytes[m], other.files[m]) =
                     (rest.weight[m], rest.bytes[m], rest.files[m]);

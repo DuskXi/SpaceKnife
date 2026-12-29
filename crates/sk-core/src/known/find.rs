@@ -455,8 +455,11 @@ impl Found {
             if at.is_top() || rule.project && !may_be_project(at) {
                 continue;
             }
-            // (known by its place already)
-            if out.hits.iter().any(|h| h.rule == r && h.sure) {
+            // (known by its place already, by this rule or as the same kind of thing)
+            let same = |h: &Hit| {
+                h.rule == r || !rule.project && lib.rules[h.rule as usize].kind == rule.kind
+            };
+            if out.hits.iter().any(|h| h.sure && same(h)) {
                 continue;
             }
             let mut signs = rule.holds.iter().enumerate();

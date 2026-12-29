@@ -26,7 +26,7 @@
 
 ### 1.2 以前算「其他」、其实认得的，收进来
 
-有 121 个扩展名 0.3.8 以前算「其他」，现在都收进各自的大类，表里标着**收进来**，每个只归一处。大头是源代码：着色器（`.glsl`、`.hlsl`、`.shader`）、网页（`.html`）、汇编、Fortran、Zig 等，收进「代码」；还有一些归别的大类，比如 `.xisf` 归「数据」、`.fsb` 归「音频」。
+有 123 个扩展名 0.3.8 以前算「其他」，现在都收进各自的大类，表里标着**收进来**，每个只归一处。大头是源代码：着色器（`.glsl`、`.hlsl`、`.shader`）、网页（`.html`）、汇编、Fortran、Zig 等，收进「代码」；还有一些归别的大类，比如 `.xisf` 归「数据」、`.fsb` 归「音频」。
 
 大类的编号和意思都不变，但「其他」会变小，别的大类会变大一点。用户自己改过的类别表不受影响。
 
@@ -272,7 +272,7 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 
 | | 1268 万项、132.5 万个文件夹 | 322 万项、32.5 万个文件夹 |
 |---|---|---|
-| 认一遍所有文件夹（158 条规则） | 0.22 秒，认得约 1.8 万处 | 0.07 秒 |
+| 认一遍所有文件夹（161 条规则） | 0.22 秒，认得约 1.8 万处 | 0.07 秒 |
 | 连归类一起 | 0.26 秒 | 0.08 秒 |
 | 打开后第一幅画面，连上面这些 | 0.30 秒 | 0.09 秒 |
 | 之后每一幅（1080p / 4K） | 0.7 / 3.6 毫秒 | 0.5 / 1.6 毫秒 |
@@ -437,7 +437,7 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 |  | `shader` 着色器和 GPU 代码 | **收进来**：glsl hlsl shader cginc usf ush wgsl metal vert frag comp cu cuh cl | `.fs`：旁边有 `.vs`、`.vert`、`.frag` |
 |  | `hardware` 硬件描述 | **收进来**：sv svh vhdl vh | `.v`：旁边有 `.sv`、`.vh` |
 |  | `build-script` 构建脚本和接口定义 | cmake；**收进来**：proto sln vcxproj thrift bazel mk |  |
-|  | `other-code` 其他代码 | vb；**收进来**：asm s f90 f95 nim zig sol tcl v | 旁边定不了的 `.m` `.pl` `.fs` `.v` `.cl` |
+|  | `other-code` 其他代码 | vb；**收进来**：asm s f90 f95 nim zig sol tcl v diff patch | 旁边定不了的 `.m` `.pl` `.fs` `.v` `.cl` |
 | `build` 编译产物和开发缓存 | `native` 目标文件和库 | o lib a；**收进来**：obj rlib rmeta exp | 旁边有 `.mtl`、`.fbx`、`.stl` 的 `.obj` 不算，那是三维模型 |
 |  | `symbols` 调试符号 | pdb；**收进来**：dwo |  |
 |  | `bytecode` 字节码 | pyc pyo class |  |
@@ -479,13 +479,13 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 |  | `rom` 游戏镜像 | nes sfc smc gba gbc gb nds 3ds cia nsp nsz xci wbfs rvz z64 n64 v64 chd cso pbp gdi wux wua |  |
 | `config` 设置和标记文本 | `config` 设置和标记文本 | xml yaml yml toml cfg conf plist properties srt ass ssa vtt lrc nfo reg lock editorconfig xmp |  |
 | `temp` 备份和名字像临时的 | `backup` 备份文件 | bak old vbk vib vrb tib tibx gho ghs mrimg mrbak bkf hbk |  |
-|  | `temporary` 名字像临时文件的 | tmp temp crdownload part partial download opdownload aria2 !qb !ut swp incomplete |  |
+|  | `temporary` 名字像临时文件的 | tmp temp crdownload part partial download opdownload aria2 !qb !ut xltd swp incomplete |  |
 | `unrecognised` 认不出的 | `no-extension` 没有扩展名 |  | 没有扩展名 |
 |  | `unknown` 认不出扩展名 |  | 不在表里的扩展名 |
 
 ## 附二：路径识别库的第一批清单
 
-共 158 条。格式见第 3.1 节。Steam 之外的几家启动器、macOS 和部分 Linux 的规则，手头的扫描里没有出现，是按它们通常的样子写的，还没有真的核对过。
+共 161 条。格式见第 3.1 节。Steam 之外的几家启动器、macOS 和部分 Linux 的规则，手头的扫描里没有出现，是按它们通常的样子写的，还没有真的核对过。
 
 ### 游戏（`game`，28 条）
 
@@ -564,7 +564,7 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 | `visual-studio` | Visual Studio | `Microsoft Visual Studio` | `Installer/`、`20??/` |
 | `windows-sdk` | Windows SDK | `Windows Kits` | `1?/`、`8.1/` |
 
-### 缓存（`cache`，25 条）
+### 缓存（`cache`，26 条）
 
 | 编号 | 叫什么 | 认哪几段 | 旁证（一条成立就行） |
 |---|---|---|---|
@@ -587,6 +587,7 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 | `gradle-home` | Gradle 缓存 | `(~)/.gradle` | `caches/`、`wrapper/` |
 | `nuget` | NuGet 包缓存 | `.nuget` | `packages/` |
 | `compiler-cache` | 编译器缓存（ccache、sccache） | `{ccache,.ccache,sccache}` | `ccache.conf`、`CACHEDIR.TAG`、`0/ + 1/ + a/` |
+| `triton-cache` | Triton 编译缓存 | `(~)/.triton` | `cache/`、`dump/` |
 | `lightroom-previews` | Lightroom 预览缓存 | `*Previews.lrdata` | `previews.db`、`root-pixels.db` |
 | `adobe-media-cache` | Adobe 媒体缓存 | `(Adobe/Common)/{Media Cache Files,Media Cache}` | `*.cfa`、`*.pek`、`*.mcdb` |
 | `user-cache` | 应用的缓存 | 在 `home` 里：`.cache`、`Library/Caches` | 在认得的里面 |
@@ -594,13 +595,14 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 | `d3d-shader-cache` | 显卡着色器缓存 | `(AppData/Local)/D3DSCache` | 位置本身 |
 | `driver-unpacked` | 解开的显卡驱动安装包 | `^/{NVIDIA,AMD}` | `DisplayDriver/`、`*/setup.exe`、`*/Setup.exe` |
 
-### 虚拟机和容器（`vm`，12 条）
+### 虚拟机和容器（`vm`，13 条）
 
 | 编号 | 叫什么 | 认哪几段 | 旁证（一条成立就行） |
 |---|---|---|---|
 | `android-avd` | Android 模拟器 | `(.android)/avd` | `*.avd/` |
 | `docker-desktop` | Docker Desktop 的数据 | `(AppData/Local)/Docker`、`(Library/Containers)/com.docker.docker` | `wsl/`、`log/`、`run/`、`Data/vms/` |
 | `docker-engine` | Docker 引擎的数据 | `(/var/lib)/docker` | `overlay2/`、`image/`、`containers/` |
+| `docker-registry` | Docker 镜像仓库 | `docker/registry/v2` | `blobs/ + repositories/` |
 | `containerd` | containerd 的数据 | `containerd` | `io.containerd.content.v1.content/`、`io.containerd.metadata.v1.bolt/` |
 | `podman` | Podman 容器 | `containers` | `storage/overlay/`、`storage/overlay-layers/`、`storage/libpod/` |
 | `wsl-distro` | WSL 的磁盘 | 名字不限 | `ext4.vhdx` |
@@ -625,7 +627,7 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 | `sd-webui` | Stable Diffusion WebUI | 名字不限 | `webui.py + models/ + extensions/` |
 | `comfyui` | ComfyUI | 名字不限 | `comfy/ + custom_nodes/ + models/` |
 
-### 浏览器（`browser`，5 条）
+### 浏览器（`browser`，6 条）
 
 | 编号 | 叫什么 | 认哪几段 | 旁证（一条成立就行） |
 |---|---|---|---|
@@ -633,6 +635,7 @@ holds = ["Assets/ + ProjectSettings/"]  # 名字不限，里面有这些就是
 | `edge` | Edge 的用户数据 | `Microsoft/Edge/User Data`、`(.config)/microsoft-edge`、`(Application Support)/Microsoft Edge` | `Local State` |
 | `brave` | Brave 的用户数据 | `BraveSoftware/Brave-Browser/User Data`、`BraveSoftware/Brave-Browser` | `Local State` |
 | `chromium` | Chromium 的用户数据 | `Chromium/User Data`、`(.config)/chromium`、`(Application Support)/Chromium` | `Local State` |
+| `browser-data` | 浏览器的用户数据 | 名字不限 | `Local State + Default/Preferences` |
 | `firefox` | Firefox 的用户数据 | `Mozilla/Firefox`、`.mozilla/firefox`、`(Application Support)/Firefox` | `profiles.ini`、`Profiles/` |
 
 ### 聊天（`chat`，7 条）

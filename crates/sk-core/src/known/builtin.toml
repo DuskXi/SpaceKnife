@@ -912,6 +912,15 @@ paths = ["(/var/lib)/docker"]
 signs = ["overlay2/", "image/", "containers/"]
 
 [[place]]
+id = "docker-registry"
+name = "Docker 镜像仓库"
+i18n.en.name = "Docker registry"
+kind = "vm"
+paths = ["docker/registry/v2"]
+signs = ["blobs/ + repositories/"]
+unknown = "archives"
+
+[[place]]
 id = "containerd"
 name = "containerd 的数据"
 i18n.en.name = "containerd data"
@@ -1035,6 +1044,16 @@ quiet = true
 unknown = "data_files"
 
 [[place]]
+id = "triton-cache"
+name = "Triton 编译缓存"
+i18n.en.name = "Triton compile cache"
+kind = "cache"
+paths = ["(~)/.triton"]
+signs = ["cache/", "dump/"]
+leaf = "dev-cache"
+unknown = "cache_data"
+
+[[place]]
 id = "torch-cache"
 name = "PyTorch 缓存"
 i18n.en.name = "PyTorch cache"
@@ -1098,6 +1117,15 @@ i18n.en.name = "Chromium user data"
 kind = "browser"
 paths = ["Chromium/User Data", "(.config)/chromium", "(Application Support)/Chromium"]
 signs = ["Local State"]
+closed = "projects"
+unknown = "app_data"
+
+[[place]]
+id = "browser-data"
+name = "浏览器的用户数据"
+i18n.en.name = "Browser user data"
+kind = "browser"
+holds = ["Local State + Default/Preferences"]
 closed = "projects"
 unknown = "app_data"
 

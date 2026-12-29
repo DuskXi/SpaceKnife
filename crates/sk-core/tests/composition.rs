@@ -996,4 +996,25 @@ fn a_mix_says_what_of() {
         "视频、压缩包较多，其余很杂"
     );
     assert_eq!(mix(&[("mp4", 95), ("zip", 5)]), "视频");
+    // most of it is nothing known, and yet some of it is
+    assert_eq!(
+        mix(&[("layer", 40), ("sdr", 38), ("png", 22)]),
+        "多数是 .layer、.sdr 文件，不认识这种扩展名；另有图片"
+    );
+}
+
+/// Settings and lists are part of a project; what somebody collected is not.
+#[test]
+fn small_data_files_belong_to_a_project() {
+    let with = |data: Vec<(String, Spec)>| {
+        let own = vec![
+            at(".git", dir([at("HEAD", f(20))])),
+            many("a", 4, "py", 9 * KB),
+        ];
+        dir(own.into_iter().chain([data, many("r", 90, "qzx", 40 * MB)]))
+    };
+    let l = look(with(many("scene", 60, "json", 40 * KB)));
+    assert_eq!(l.kind, Kind::SourceProject, "{}", told(&l));
+    let l = look(with(many("part", 60, "parquet", 40 * MB)));
+    assert_ne!(l.kind, Kind::SourceProject, "{}", told(&l));
 }

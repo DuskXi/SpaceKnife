@@ -108,6 +108,12 @@ impl Tally {
     pub fn all_files(&self) -> u32 {
         self.files.iter().sum()
     }
+    /// Whether the data files are small ones: settings, lists and test data, as every project has
+    /// them, not what somebody collected.
+    pub fn small_data(&self) -> bool {
+        let m = Material::Dataset as usize;
+        self.sizes[m] < i64::from(self.files[m]) << 20
+    }
     /// The part of the weight these take, 0 to 1.
     pub fn share(&self, of: Set) -> f64 {
         let total = self.total();

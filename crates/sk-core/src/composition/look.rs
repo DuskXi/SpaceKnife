@@ -330,6 +330,7 @@ const IN_GAME: Set = Set::of(&[
     Material::Unknown,
     Material::NoExtension,
     Material::Text,
+    Material::Dataset,
 ]);
 const CODE: Set = Set::of(&[
     Material::Source,
@@ -603,7 +604,12 @@ impl Tally {
 
         if !project.is_empty() && files(Material::Source) >= 3 {
             let all = f64::from(self.all_files());
-            let code = f64::from(self.count(CODE)) / all;
+            let notes = if self.small_data() {
+                files(Material::Dataset)
+            } else {
+                0
+            };
+            let code = f64::from(self.count(CODE) + notes) / all;
             // a folder with everything in it may have a repository at its top as well
             let sure = if code >= 0.5 {
                 Sure::High
@@ -760,17 +766,26 @@ impl Look {
                 tr!("{what}较多，其余很杂", what = list.join(t("、")))
             }
             (Kind::Mixed, list) => tr!("{what}混在一起", what = list.join(t("、"))),
-            (Kind::Unrecognised, _) if self.untold.is_empty() => {
-                if share(one(Material::NoExtension)) >= MOST {
+            (Kind::Unrecognised, known) => {
+                let most = if !self.untold.is_empty() {
+                    tr!(
+                        "多数是 {ext} 文件，不认识这种扩展名",
+                        ext = self.untold.join(t("、"))
+                    )
+                } else if share(one(Material::NoExtension)) >= MOST {
                     t("多数是没有扩展名的文件").into()
                 } else {
                     self.kind.label().into()
+                };
+                if known.is_empty() {
+                    return most;
                 }
+                tr!(
+                    "{most}；另有{what}",
+                    most = most,
+                    what = known.join(t("、"))
+                )
             }
-            (Kind::Unrecognised, _) => tr!(
-                "多数是 {ext} 文件，不认识这种扩展名",
-                ext = self.untold.join(t("、"))
-            ),
             _ => self.kind.label().into(),
         }
     }
