@@ -6,7 +6,7 @@
      A legend with rows that light their blocks (all but 「扁平」) stays while the pointer is on it. From
      the keyboard ↓ on the mode goes into it, Esc and leaving it with Tab close it. -->
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 
 import ClassCells from "@/components/classes/ClassCells.vue";
 import Icon from "@/components/ui/Icon.vue";
@@ -46,6 +46,23 @@ function hide(now = false): void {
   if (now || !legendMode.value) legendMode.value = null;
   else if (!focusIn()) timer = setTimeout(() => (legendMode.value = null), HIDE_DELAY);
 }
+
+/** From the mode to the right, as far as the window goes: what is pointed at in it lights blocks of the
+ * picture, and there it lies mostly over the side panel instead. */
+const EDGE = 8;
+const place = ref<{ left: string; right: string } | undefined>();
+watch(
+  legendMode,
+  (m) => {
+    const a = anchor.value;
+    const tip = a?.querySelector<HTMLElement>(".legend-tip");
+    const from = a?.querySelector<HTMLElement>(`[data-mode="${m}"]`);
+    if (!a || !tip || !from) return void (place.value = undefined);
+    const left = Math.max(EDGE, Math.min(from.getBoundingClientRect().left, window.innerWidth - EDGE - tip.offsetWidth));
+    place.value = { left: `${left - a.getBoundingClientRect().left}px`, right: "auto" };
+  },
+  { flush: "post" },
+);
 
 function colorSettings(m: ColorModeName): void {
   hide(true);
@@ -95,6 +112,6 @@ onBeforeUnmount(() => clearTimeout(timer));
         <ClassCells v-if="cells && m === 'class'" @mouseenter="show('class')" @mouseleave="hide()" />
       </template>
     </div>
-    <ColorLegendTip v-if="legendMode" id="sk-color-legend" :mode="legendMode" :view-id="viewId" @mouseenter="legendMode !== 'flat' && show(legendMode)" @mouseleave="hide()" @focusin="show(legendMode, true)" @focusout="hide()" @keydown="keys = true" @pointerdown="keys = false" @keydown.esc.stop="leave" />
+    <ColorLegendTip v-if="legendMode" id="sk-color-legend" :style="place" :mode="legendMode" :view-id="viewId" @mouseenter="legendMode !== 'flat' && show(legendMode)" @mouseleave="hide()" @focusin="show(legendMode, true)" @focusout="hide()" @keydown="keys = true" @pointerdown="keys = false" @keydown.esc.stop="leave" />
   </div>
 </template>

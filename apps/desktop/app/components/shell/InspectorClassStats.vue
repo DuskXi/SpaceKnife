@@ -61,7 +61,7 @@ const all = ref(readFlag(ALL_KEY, false));
 /** the class, group or kind the pointer or the keyboard is on */
 const hot = ref<string | null>(null);
 /** What a row stands for in the picture (UI-VZ-38): only within this folder. */
-const inPicture = (id: string, color: string): Point => ({ view: props.viewId, cls: id, nodes: [props.s.node.id], generation: props.s.generation, color });
+const inPicture = (id: string, color: string, name?: string): Point => ({ view: props.viewId, name, cls: id, nodes: [props.s.node.id], generation: props.s.generation, color });
 
 const total = computed(() => props.s.classes.reduce((a, c) => a + c.bytes, 0));
 const files = computed(() => props.s.classes.reduce((a, c) => a + c.files, 0));
@@ -183,7 +183,7 @@ function toggle(): void {
           <Icon :name="r.open ? 'chevronDown' : 'chevronRight'" :size="12" />
         </button>
         <button
-          v-point="filters(r) ? inPicture(r.id, r.color) : null"
+          v-point="filters(r) ? inPicture(r.id, r.color, r.name) : null"
           :class="['cstat-row', { hot: hot === r.key, minor: r.minor }]"
           :title="filters(r) ? t('{about}。点击按这一类过滤', { about: r.about }) : r.about"
           @click="filters(r) && filterByClass(viewId, r.depth === 0 ? r.name : r.id)"

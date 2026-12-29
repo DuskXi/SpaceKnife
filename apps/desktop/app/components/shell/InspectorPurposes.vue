@@ -82,7 +82,7 @@ function because(p: PurposePlace): string {
     <template v-else>
       <div class="cstat-stack" aria-hidden="true"><span v-for="g in groups" :key="g.purpose" :style="{ flexGrow: g.share, background: g.color }" /></div>
       <ul class="purposes-list">
-        <li v-for="g in listed" :key="g.purpose" :data-purpose="g.purpose">
+        <li v-for="g in listed" :key="g.purpose" v-point="{ view: viewId, purpose: g.purpose, nodes: [s.node.id], generation: result.generation, color: g.color }" :data-purpose="g.purpose">
           <button class="purpose-row" :aria-expanded="g.open ?? undefined" :disabled="g.open === null" @click="opened.set(g.purpose, !g.open)">
             <Icon :name="g.open ? 'chevronDown' : 'chevronRight'" :size="12" />
             <span class="swatch" :style="{ background: g.color }" />
@@ -92,7 +92,7 @@ function because(p: PurposePlace): string {
           </button>
           <ul v-if="g.open" class="purpose-places">
             <li v-for="p in g.places" :key="p.node" :data-node="p.node">
-              <button v-point="{ view: viewId, nodes: [p.node], generation: result.generation, color: g.color }" :title="t('在图上定位')" @click="reveal(viewId, p.node)">
+              <button v-point="{ view: viewId, name: splitPath(p.path).at(-1), nodes: [p.node], generation: result.generation, color: g.color }" :title="t('在图上定位')" @click="reveal(viewId, p.node)">
                 <KnownPath class="purpose-path" :parts="splitPath(p.path)" fit tail :title="p.path" />
                 <span class="mono">{{ fmtSize(p.bytes) }}</span>
                 <span class="purpose-why">{{ p.partly ? t("{what} · 只是里面的一部分", { what: because(p) }) : because(p) }}</span>

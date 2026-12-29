@@ -383,7 +383,7 @@ const syntheticView = computed(() => {
             <span class="muted small mono">{{ summary.skipped.length }}</span>
           </div>
           <div class="top-list">
-            <button v-for="k in summary.skipped" :key="k.node" v-point="{ view: viewId, nodes: [k.node], generation: summary.generation }" class="ins-skipped" :title="t('大小不算在上面。点一处，单独扫描它')" @click="scanOther(k.path)">
+            <button v-for="k in summary.skipped" :key="k.node" v-point="{ view: viewId, name: k.path, nodes: [k.node], generation: summary.generation }" class="ins-skipped" :title="t('大小不算在上面。点一处，单独扫描它')" @click="scanOther(k.path)">
               <span class="mono">{{ k.path }}</span>
               <PlaceMark :mark="skippedMark(k.place)" />
             </button>
@@ -398,7 +398,7 @@ const syntheticView = computed(() => {
             <button
               v-for="tg in tags"
               :key="tg.color"
-              v-point="{ view: viewId, tag: tg.color, color: tg.hex }"
+              v-point="{ view: viewId, name: tg.name, tag: tg.color, color: tg.hex }"
               :aria-label="tg.name"
               :title="tg.name"
               :aria-pressed="summary.tag === tg.color"

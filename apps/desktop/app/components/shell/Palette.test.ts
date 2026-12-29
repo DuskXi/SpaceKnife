@@ -11,6 +11,7 @@ import { get, resetState, set } from "@/state/store";
 
 const query = vi.fn<(text: string) => PaletteResult>();
 const runCommand = vi.fn(async (_id: string) => {});
+const lit = vi.fn(async (_p: object) => ({ generation: 1, nodes: [3], inside: [], levels: 3, outside: 0, missing: 0, total: 1, seen: 1 }));
 
 vi.mock("@/state/actions", async (orig) => ({
   ...(await orig<typeof import("@/state/actions")>()),
@@ -18,7 +19,7 @@ vi.mock("@/state/actions", async (orig) => ({
     promise: method === "palette.query" ? Promise.resolve(query(params.text)) : Promise.resolve(null),
     cancel: () => {},
   }),
-  call: vi.fn(async () => ({})),
+  call: (method: string, params: object) => (method === "view.lit" ? lit(params) : Promise.resolve({})),
 }));
 vi.mock("@/state/commands", async (orig) => ({
   ...(await orig<typeof import("@/state/commands")>()),
@@ -90,6 +91,36 @@ describe("Palette", () => {
     await flushPromises();
     vi.runAllTimers();
     expect(runCommand).toHaveBeenCalledWith("g");
+    w.unmount();
+  });
+
+  it("shows in the picture what a filter would leave and where a place is, once the typing rests, and lets go when it closes", async () => {
+    vi.useFakeTimers();
+    const frame = { info: { seq: 1, generation: 1 } };
+    set({ tabs: [{ id: "t", kind: "scan", scanId: "s1", viewIds: ["v1"], focusedPane: 0, title: "" }] as never, active: "t", views: { v1: { state: { scan_id: "s1" }, frame, info: frame.info } } as never, settings: { values: {} } as never });
+    const direct = (text: string, valid = true) => ({ kind: "filter", text, syntax: "skf", valid, diagnostics: [], tokens: [], node: null, state: null, alloc: null, complete: null, is_dir: false });
+    const recent = { kind: "jump", text: "C:\\a", exists: true, node: 7, syntax: "skf", hits: [], tokens: [], alloc: 1, is_dir: true };
+    query.mockImplementation((text) => ({ ...answer(text, []), direct: text ? [direct(text, text !== ">")] : [], recent: [recent] }) as never);
+    const w = await open();
+    const input = w.find("input");
+    const hint = () => get().views.v1!.hint;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(lit).not.toHaveBeenCalled(); // only opened: the first row is nobody's choice yet
+    for (const text of [">", ">1", ">1gb"]) {
+      (input.element as HTMLInputElement).value = text;
+      await input.trigger("input");
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(lit).not.toHaveBeenCalled(); // still typing
+    await vi.advanceTimersByTimeAsync(400);
+    expect(lit.mock.calls).toEqual([[expect.objectContaining({ filter: ">1gb", syntax: "skf" })]]);
+    expect([hint()?.nodes, w.find(".scrim").classes()]).toEqual([[3], ["scrim", "thin"]]);
+    await input.trigger("keydown", { key: "ArrowDown" });
+    await vi.advanceTimersByTimeAsync(400);
+    expect(lit).toHaveBeenLastCalledWith(expect.objectContaining({ nodes: [7], filter: null }));
+    await input.trigger("keydown", { key: "Escape" });
+    await flushPromises();
+    expect(hint()).toBeUndefined();
     w.unmount();
   });
 

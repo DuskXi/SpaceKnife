@@ -545,6 +545,14 @@ button.pane-crumb:hover { background: var(--sk-color-bg-hover); color: var(--sk-
 .class-slider-names .on, .class-slider-names .on b { color: var(--sk-color-text-primary); }
 .class-slider-names .on b { font-weight: 600; }
 /* the legend of 「类别」: it can be used */
+/* the row that stands for the block under the pointer (state/under.ts), and which way it is */
+[data-under] { background: var(--sk-color-bg-hover); box-shadow: inset 2px 0 0 var(--sk-color-accent-default); }
+.top-row[data-under] { box-shadow: 0 0 0 5px var(--sk-color-bg-hover), -7px 0 0 -0px var(--sk-color-accent-default); border-radius: 1px; }
+.tag-btn[data-under] { box-shadow: inset 0 0 0 1px var(--sk-color-accent-default); }
+.edge-hint { position: fixed; z-index: 25; display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px; transform: translate(-50%, var(--up)); border-radius: var(--sk-radius-pill); background: var(--sk-color-bg-raised); box-shadow: var(--sk-shadow-popover); color: var(--sk-color-text-secondary); font-size: 11px; white-space: nowrap; pointer-events: none; }
+.edge-hint .over { transform: rotate(180deg); }
+.edge-hint .swatch { flex: none; width: 8px; height: 8px; }
+.edge-name { overflow: hidden; text-overflow: ellipsis; }
 .legend-tip.points { pointer-events: auto; }
 .lt-row.points { margin: -3px -6px; padding: 3px 6px; border-radius: var(--sk-radius-sm); }
 .lt-row.points:hover { background: var(--sk-color-bg-hover); }
@@ -1192,7 +1200,8 @@ body.row-resizing .col-resizer::after { background: var(--sk-color-accent-defaul
    brightness(0.8) was) and the dialog carries a strong edge and shadow. The light theme's scrim is a
    light graphite over the background as it is: desaturated under it, orange and yellow blocks turn
    khaki and brown */
-.scrim { position: absolute; inset: 0; background: var(--sk-color-bg-scrim); }
+.scrim { position: absolute; inset: 0; background: var(--sk-color-bg-scrim); transition: opacity 120ms; }
+.scrim.thin { opacity: 0.35; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .scrim { backdrop-filter: grayscale(0.6); } }
 :root[data-theme="dark"] .scrim { backdrop-filter: grayscale(0.6); }
 .palette {
@@ -1664,6 +1673,10 @@ body.row-resizing .col-resizer::after { background: var(--sk-color-accent-defaul
 .meter { display: block; height: 6px; border-radius: 3px; background: var(--sk-color-line-subtle); overflow: hidden; }
 .meter span { display: block; height: 100%; border-radius: 3px; }
 .stackbar { display: flex; gap: 2px; width: 100%; border-radius: 4px; background: var(--sk-color-line-subtle); overflow: hidden; }
+/* the pointer on one thing: the others fade, after a moment (passing over them changes nothing) */
+.stackbar > span, .mc-class-legend li, .mc-legend tr, .mc-class { transition: opacity 120ms 80ms; }
+.stackbar > span.dim { opacity: 0.2; }
+.mc-class-legend li.dim, .mc-legend tr.dim, .mc-class.dim { opacity: 0.45; }
 .stackbar span { flex: 0 1 auto; min-width: 2px; height: 100%; box-shadow: inset 0 0 0 1px var(--sk-color-line-swatch); }
 .sparkline { display: block; flex: none; }
 

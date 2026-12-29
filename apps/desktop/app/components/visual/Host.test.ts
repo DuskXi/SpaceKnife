@@ -80,7 +80,7 @@ function fakeFrame(): VisualFrame {
 }
 
 function putView(frame: VisualFrame, patch: Partial<ViewData> = {}): void {
-  const view = { state: { scan_id: "s1", color_mode: "class", visual: "treemap", zoom_key: null }, info: null, frame, filter: null, parse: null, filterText: "", hoverKey: null, ...patch } as unknown as ViewData;
+  const view = { state: { scan_id: "s1", color_mode: "class", visual: "treemap", zoom_key: null }, info: null, frame, filter: null, parse: null, filterText: "", ...patch } as unknown as ViewData;
   set({ views: { ...get().views, [VIEW]: view } });
 }
 
@@ -177,20 +177,6 @@ describe("Host", () => {
     // empty space has no menu
     await el.trigger("contextmenu", at(80, 50));
     expect(host.emitted("menu")).toHaveLength(1);
-    host.unmount();
-  });
-
-  it("highlights the row the result list hovers", async () => {
-    const frame = fakeFrame();
-    putView(frame);
-    const host = mount(Host, { props: { viewId: VIEW } });
-    instance.hover.mockClear();
-    putView(frame, { hoverKey: 7 });
-    await nextTick();
-    expect(instance.hover).toHaveBeenLastCalledWith(0);
-    putView(frame, { hoverKey: 99 });
-    await nextTick();
-    expect(instance.hover).toHaveBeenLastCalledWith(HIT_ROOT);
     host.unmount();
   });
 

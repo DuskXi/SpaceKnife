@@ -7,8 +7,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CompareSummary, MoveItem } from "@/protocol/generated";
 
 const sent = vi.hoisted(() => ({ views: [] as [string, string, unknown][], summary: null as unknown }));
+const lit = vi.hoisted(() => vi.fn(async (_p: unknown): Promise<unknown> => null));
 vi.mock("@/state/actions", () => ({
-  call: vi.fn(async () => sent.summary),
+  call: (method: string, params: unknown) => (method === "view.lit" ? lit(params) : Promise.resolve(sent.summary)),
   setViewSettings: vi.fn(),
   viewCall: vi.fn(async (view: string, method: string, params: unknown) => void sent.views.push([view, method, params])),
 }));
@@ -68,9 +69,13 @@ describe("the moves in the side panel", () => {
       ["v1", "view.reveal", { key: 9 }],
       ["v1", "view.reveal", { key: 4 }],
     ]);
-    // hovering either lights its block
+    // pointed at: lit where it is now, only outlined where it was
+    lit.mockResolvedValue({ generation: 1, nodes: [9, 4], inside: [], levels: 3, outside: 0, missing: 0, total: 700, seen: 700 });
     await l.find(".cmp-row").trigger("mouseenter");
-    expect(get().views.v1!.hoverKey).toBe(9);
+    await vi.waitFor(() => expect(get().views.v1!.hint).toBeDefined());
+    expect(lit).toHaveBeenCalledWith(expect.objectContaining({ nodes: [9, 4] }));
+    expect(get().views.v1!.hint).toMatchObject({ nodes: [9], inside: [{ node: 4, part: null }] });
+    await l.find(".cmp-row").trigger("mouseleave");
     expect(w.text()).toContain("只换了位置，不算增长和减少");
   });
 

@@ -9,6 +9,7 @@ import Kbd from "@/components/ui/Kbd.vue";
 import { fmtInt } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import type { FilterSyntax } from "@/lib/filterSyntax";
+import { type Point, usePoint } from "@/lib/vPoint";
 import { firstRunnable, type PaletteGroup, type PaletteLine, paletteLines, previewKey, withSep } from "@/lib/palette";
 import type { PalettePaths, PalettePreview, PaletteResult } from "@/protocol/generated";
 import { call, cancellable, editFilter, startScan, viewCall } from "@/state/actions";
@@ -116,6 +117,35 @@ const current = computed(() => {
 });
 
 watch(current, (k) => document.getElementById(`pal-${k}`)?.scrollIntoView({ block: "nearest" }), { flush: "post" });
+
+// ------------------------------------------------------------------ what the current row stands for
+
+/** Not while it is still being typed or walked through. */
+const REST_MS = 250;
+const point = usePoint();
+/** Its blocks (UI-VZ-38): a place in this scan, or what a filter would leave. Nothing for the row that
+ * is only the first one before anything was typed. */
+const inPicture = computed<Point>(() => {
+  const line = lines.value[current.value];
+  const view = viewId.value;
+  if (!line?.enabled || !view || !scanTab.value || (!text.value.trim() && active.value < 0)) return null;
+  const row = line.row;
+  const node = (n: number | null): Point => (n == null ? null : { view, nodes: [n] });
+  const filter = (x: { text: string; syntax: FilterSyntax }): Point => ({ view, filter: x.text, syntax: x.syntax });
+  if (row.kind === "filter") return filter(row.d);
+  if (row.kind === "goto") return row.d.state === "in_scan" ? node(row.d.node) : null;
+  if (row.kind === "recent") return row.r.kind === "filter" ? filter(row.r) : node(row.r.node);
+  return row.kind === "path" ? node(row.p.node) : null;
+});
+watch(
+  () => JSON.stringify(inPicture.value),
+  (_now, _was, onCleanup) => {
+    const timer = setTimeout(() => point.at(inPicture.value), REST_MS);
+    onCleanup(() => clearTimeout(timer));
+  },
+);
+/** The picture has something to show then: less of a scrim over it. */
+const showing = useApp((s) => !!(viewId.value && s.views[viewId.value]?.hint));
 
 // ------------------------------------------------------------------ running rows
 
@@ -238,7 +268,7 @@ const setComposing = (on: boolean) => (composing = on);
 
 <template>
   <div class="pal-layer">
-    <div class="scrim" @mousedown="close" />
+    <div :class="['scrim', { thin: showing }]" @mousedown="close" />
     <div class="palette" role="dialog" aria-modal="true" :aria-label="t('命令面板')" @mousedown="keepFocus">
       <div class="pal-input">
         <Icon name="search" :size="20" />
