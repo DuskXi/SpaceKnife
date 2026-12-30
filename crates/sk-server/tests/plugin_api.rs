@@ -561,10 +561,11 @@ async fn large_scans_are_asked_about() {
         std::fs::write(at.join("1/2/f.txt"), "x").unwrap();
         at
     };
-    let (big, deep, other) = (make("big"), make("deep"), make("other"));
+    let (big, deep, little) = (make("big"), make("deep"), make("little"));
     // (far more than is read in one go: 256 folders on each thread, and there are more threads for
     // more cores; elsewhere than on Windows they are made in no time)
-    for i in 0..if cfg!(windows) { 4000 } else { 20_000 } {
+    let many = if cfg!(windows) { 4000 } else { 20_000 };
+    for i in 0..many {
         std::fs::create_dir_all(deep.join(format!("w{}/{i}", i / 100))).unwrap();
     }
     let tool = |name: &str, args: Value| json!({"name": name, "args": args});
@@ -645,15 +646,17 @@ async fn large_scans_are_asked_about() {
     );
     p.c.ok("scan.close", json!({"scan_id": r["scan_id"]})).await;
 
-    // nobody knows its size: it stands still once enough was read
+    // nobody knows its size: it stands still once enough was read (of a small folder nothing is left by
+    // then, and a slow computer finds it at its end: the large one both times, for which one yes that
+    // isn't remembered is for once)
     let server = p.server().clone();
     let limit = |n: i64| {
         let free = &server.plugin_host.said.free_items;
         free.store(n, std::sync::atomic::Ordering::Relaxed);
     };
     limit(1);
-    for (at, yes) in [(&other, true), (&deep, false)] {
-        let id = p.begin("tools.call", scan(at));
+    for yes in [true, false] {
+        let id = p.begin("tools.call", scan(&deep));
         let tab = asked(&p.c, "tab").await;
         assert_eq!(tab["front"], false);
         let q = asked(&p.c, "scan").await;
@@ -678,8 +681,24 @@ async fn large_scans_are_asked_about() {
             // the user is taken there, and it goes on to its end
             assert_eq!(asked(&p.c, "tab").await["front"], true);
             let r = r.unwrap();
-            assert_eq!((&r["state"], &r["folders"]), (&json!("done"), &json!(25)));
+            let folders = 25 + many / 100 + many;
+            assert_eq!(
+                (&r["state"], &r["folders"]),
+                (&json!("done"), &json!(folders))
+            );
             p.c.ok("scan.close", of).await;
+            // (what came in while the user thought about it counts for the next one, and may be all
+            // that is free: after a yes to something that nothing was read of, it is all there again)
+            limit(0);
+            let id = p.begin("tools.call", scan(&little));
+            let q = asked(&p.c, "scan").await;
+            assert_eq!(q["scan"]["items"], Value::Null, "{q}");
+            p.c.ok("plugin.answer", answer(&p, &q, true, false)).await;
+            let tab = asked(&p.c, "tab").await;
+            assert_eq!(p.over(id).await.1.unwrap()["state"], "done");
+            p.c.ok("scan.close", json!({"scan_id": tab["scan_id"]}))
+                .await;
+            limit(1);
         } else {
             assert_eq!(r, Err("DECLINED".into()));
             assert_eq!(asked(&p.c, "untab").await["scan_id"], tab["scan_id"]);
