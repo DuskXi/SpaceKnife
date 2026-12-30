@@ -1512,6 +1512,30 @@ const CASES = {
     assert.deepEqual(asks.filter((q) => !claimed("`D:\\old`", q, paths).size), []);
   },
 
+  async "AI-104 模型把反斜杠写成两个（程序照收），放到一半停下：放进去了就不能说没有放，也还取得出来"() {
+    const single = (x) => x.replace(/(?!^)\\+/g, "\\");
+    for (const [real, shown] of [["C:\\Users\\lenny\\Downloads\\old", "~\\Downloads\\old"], ["D:\\stuff\\old", "D:\\stuff\\old"]]) {
+      let basket = [];
+      const inside = () => ({ items: basket.map((i) => ({ ...i, path: shown })) });
+      const p = globalThis.P104 ?? (globalThis.P104 = await open("claude"));
+      if (p.all(".question").length) p.click("新对话");
+      Object.assign(p.host.tools, {
+        describe: { run: ({ path }) => ({ path: single(path) === real ? shown : path, kind: "dir", size_on_disk: 5 }) },
+        deletion_basket: { run: inside },
+        stage_for_deletion: { run: (_, signal) => ((basket = [{ mine: true }]), new Promise((_ok, no) => signal?.addEventListener("abort", () => no(signal.reason)))) },
+      });
+      fake.answer = ({ turn }) => (turn ? { text: "好。" } : { calls: [{ name: "stage_for_deletion", args: { scan_id: "s1", paths: [real.replaceAll("\\", "\\\\")] } }] });
+      p.ask("放进去");
+      await until(() => basket.length && p.button("停下"), "在放");
+      p.click("停下");
+      await p.idle();
+      await sleep(2500); // （两秒后再看一眼删除篮才下结论）
+      const card = p.all(".card").at(-1).textContent;
+      assert.match(card, /可能已经放进删除篮/, `${shown} 在篮里，卡片却写：${card.slice(0, 40)}`);
+      assert.ok(p.button("取出来"), "没有「取出来」了");
+    }
+  },
+
   // ------------------------------------------------------------------ 查过没有问题的
 
   async "好的：几千个没核对上的数，加粗的、夹着路径的、在表格里的，画「?」时页面也不停住（AI-98）"() {
