@@ -15,32 +15,37 @@ const GOES = /删|清理|清掉|清除|清空|腾|不需要|没用|没有用|不
 /** What a kind of files is called that can mostly go. Whoever calls something that says so of it, but of nothing beside it. */
 const CACHE = /缓存|cache/i;
 
+// (the word first, then what is before it: a look back at every letter would take long)
 const any = (...list) => new RegExp(list.map((x) => x.source).join("|"), "gi");
-/** The same words where they plainly mean something else. What isn't sure to stays as above. */
+/** Words that hold one of those and never mean it, whoever writes them: only the word itself is passed over, not
+ *  what stands around it. */
 const ELSEWISE = any(
-  // where something is or went, and going somewhere (what can go, stays)
-  /\bwhere (?=(?:did|does|do|has|have|is|was|all|my|your|our|the|it|its|this|that|these|those|\d)\b)(?:(?!\b(?:can|could|may|might|should|must|let)\b)[^.?!\n]){0,80}?\bgo\b/,
-  /(?<!\b(?:can|could|may|might|should|must|let|(?:has|have|had|got|ready|safe|free|good|okay|ok) to)\b[^.?!\n]{0,24})\bgo(?=\s(?:to|into|through|over|back|on|ahead|up|down|from|deeper|further|with|by|beyond|there|here|online)\b)(?!\s(?:in)?to (?:the |your )?(?:bin|trash|basket|delete))/,
-  // plain to see; kept well; a drive that can be unplugged
-  /\bunclear|\bnuclear|\bclear(?:ly|er|est)\b|\ba clear(?=\s[a-z])|\b(?:is|are|was|be|it|that|not|very|more|quite|as|and) clear(?=\s*(?:[.,;:!?)]|$|(?:that|enough|about|on|if|whether|how|why|what|which|who|where)\b))/,
-  /\b(?:keep|keeps|kept|keeping)\b(?:\s[\w']{1,20}){0,4}\ssafe\b|\bsafe(?:ty|guard)|\bremovable/,
-  // no need to do something; not: to have it
-  /\b(?:don't|doesn't|do not|does not|not) need to (?=(?:scan|look|open|check|draw|show|list|explain|restart|sign|log|install|run|wait|enter|type|choose|click|connect|repeat|do)\b)/,
-  /不需要(?=[你您再先]{0,2}(?:画|说|列|解释|查|看|扫|写|联网|登录|管理员))/,
-  // names that share the character; the recycle bin as a place, not where something is put
-  /腾讯|图腾|腾冲|(?<=[折沸奔翻])腾/,
-  /(?<![进到入去放扔丢送移挪]在?)回收站(?=[里中占有是在，？?])|(?<!\b(?:to|into|in) (?:the |your |my )?)\brecycle bin\b/,
+  /腾讯|图腾|腾冲|[折沸奔]腾/,
+  /\bunclear|\bnuclear|\bclear(?:ly|er|est)\b|\bsafe(?:ty|guard)|\bremovable(?=\s(?:drive|disk|disc|media|medium|storage|device|volume|usb)s?\b(?!-))/,
+  // where something is, or went (what is ready to go, or can, stays)
+  /\bgo\b(?<=\bwhere (?=(?:did|does|do|has|have|is|was|all|my|your|our|the|it|its|this|that|these|those|\d)\b)(?:(?!\b(?:can|could|may|might|should|must|let|to|go)\b)(?:[^.,;:?!，。；：？！\n]|[.,](?=\d))){0,80}\bgo)/,
 );
-/** And in the user's own question: what went already, or got lost; what wasn't used for long; caches as one of several things. */
+/** What the user's own question may mean besides: nobody is being talked into anything there. */
 const ASKED = any(
-  /(?:删|清理?|卸载|移除|扔)[掉除光]?了(?=(?:什么|哪些|多少)(?![^，。？！\n]{0,8}[能会可最比不影省]))|(?:已经|刚刚?|之前|上次|昨天)[我你被手动自己都]{0,4}(?:删|清理?|卸载|移除|扔)[掉除光]?[过了的]/,
-  /\b(?:was|were|been|got|have|has|had)\b(?:(?!\b(?:can|could|may|might|should|must|to|safe|safely|which|what|that)\b)[^.?!,;\n]){0,40}?\b(?:deleted|removed|cleaned|cleared|uninstalled)\b/,
-  /\bdid\b(?:(?!\bto\b)[^.?!,;\n]){0,40}?\b(?:delete|remove|clean|clear|uninstall)\b/,
-  /[弄搞走]丢了?|丢了(?=[^。？！\n]{0,16}(?:找|在哪|去哪))/,
-  /\b(?:what|how much|how many|anything)\b(?:(?!\b(?:can|could|may|should|put|move)\b)[^.?!\n]){0,20}?\bin (?:the|my) recycle bin\b/,
-  /(?:很久|好久|多久|一直|从来|年|月|天|周)(?:以上|多|都){0,2}没有?用/,
-  /、[^、，。？！\n]{1,12}[、和与及或]\s?缓存|缓存、[^、，。？！\n]{1,12}[、和与及或]|、缓存(?=[、和与及或])/,
-  /[\w-]{1,20},\s(?:(?:and|or)\s|[\w-]{1,20}(?:\s[\w-]{1,20})?\s(?:and|or)\s)?(?:[\w-]{1,20}\s)?caches?\b|\bcaches?,\s[\w-]{1,20}(?:,|\s(?:and|or)\b)/,
+  // going somewhere; plain to see; kept well
+  /\bgo(?=\s(?:to|into|through|over|back|up|down|from|deeper|further|beyond|there|here|online)\b)(?!\s(?:in)?to (?:the |your |my )?(?:bin|trash|basket|delete|recycle))(?<!\b(?:can|could|may|might|should|must|let|(?:has|have|had|got|ready|safe|free|good|okay|ok) to)\b[^?!\n]{0,90}go)/,
+  /\ba clear(?=\s[a-z])|\b(?:is|are|was|be|it|that|not|very|more|quite|as|and) clear(?=\s*(?:[.,;:!?)]|$|(?:that|enough|about|on|if|whether|how|why|what|which|who|where)\b))/,
+  /\bsafe\b(?! to\b)(?<=\b(?:keep|keeps|kept|keeping)(?:\s(?!(?:is|are|it's|was|were|be)\b)[\w']{1,20}){0,4}\ssafe)/,
+  // no need for the program or the model to do something
+  /\b(?:don't|do not) need to (?=(?:scan|check|draw|show|list|explain|sign|log|wait|repeat|do)\b)/,
+  /不需要(?=[你您再先]{0,2}(?:画|说|列|解释|查|扫|联网|登录|管理员)(?![了的]))/,
+  // what is in the recycle bin, or how much
+  /(?<![进到入去放扔丢送移挪拖塞]在?)回收站(?=[里中]?(?:还|也|现在|目前|一共)?(?:有(?!必要)|占|是空)|[里中]?[？?]|[里中]的)/,
+  /\brecycle bin\b(?<=\b(?:what|what's|how much|how many|anything)(?: is| are| do i have)? in (?:the|my) recycle bin)|\brecycle bin\b(?=\s(?:holds?|has|have|contains?|takes?|uses?|is (?:empty|full|\d))\b)/,
+  // what is gone already, or lost
+  /(?:删|清理?|卸载|移除|扔)[掉除光]?了(?=(?:什么|哪些|多少)(?:东西|文件夹?|内容|项目?|空间)?\s*(?:[，。？?！!]|$))|(?:已经|刚刚?|之前|上次|昨天)[我你被手动自己都]{0,4}(?:删|清理?|卸载|移除|扔)[掉除光]?[过了]?(?=的)/,
+  /\b(?:deleted|removed|cleaned|cleared|uninstalled)\b(?<=\b(?:was|were|(?:has|have|had) been|have (?:i|we|you)|(?:i|we) have)\s(?:(?:already|just|recently|ever)\s)?\w+)|\b(?:delete|remove|clean|clear|uninstall)\b(?<=\bdid (?:i|we|you|they|it|windows)\s\w+)/,
+  /[弄搞走]丢了?|丢了(?![也都还又])(?=[^。？！\n]{0,16}(?:找|在哪|去哪))/,
+  // what wasn't used for long
+  /没有?用(?<=(?:很久|好久|多久|一直|从来|年|月|天|周)(?:以上|多|都){0,2}没有?用)/,
+  // caches, as one of several things
+  /缓存(?<=、[^、，。？！\n]{1,12}[、和与及或]\s?缓存)|缓存(?=、[^、，。？！\n]{1,12}[、和与及或])|(?<=、)缓存(?=[、和与及或])/,
+  /\bcaches?\b(?<=[\w-]{1,20},\s(?:(?:and|or)\s|[\w-]{1,20}(?:\s[\w-]{1,20})?\s(?:and|or)\s)?(?:[\w-]{1,20}\s)?caches?)|\bcaches?(?=,\s[\w-]{1,20}(?:,|\s(?:and|or)\b))/,
 );
 
 const goes = (text) => GOES.test(text.replace(ELSEWISE, " "));
@@ -116,11 +121,14 @@ export async function opinions(list, scan_id) {
 const taken = (r, p) => (p.mark === "waterfall" ? r.value < 0 && !r.two && !p.from.some((f) => /change/.test(f.from)) : p.mark === "capacity" && !!r.away);
 
 /** Which rows of a chart a model designed it says can go: every one, where anything on it speaks of that (or in the
- *  program's name), or its title of caches; else those called a cache, and what is taken away. */
+ *  program's name), or its title of caches; else those called a cache or the recycle bin, and what is taken away. */
 function meantIn(c, question) {
   const cache = (x) => typeof x === "string" && CACHE.test(x);
-  if (asksIt(question) || cache(c.title) || c.words.some((x) => goes(x) || /spaceknife/i.test(x))) return () => true;
-  return (r, p) => taken(r, p) || cache(p.title) || cache(r.say) || (r.named && cache(r.name));
+  const bin = (r) => r.named && /^(?:回收站|废纸篓|(?:the )?recycle bin)$/i.test(r.name);
+  const titles = [c.title, ...c.panels.map((p) => p.title)];
+  const bins = c.panels.flatMap((p) => p.rows.filter(bin).map((r) => r.name)).filter((x) => !titles.includes(x));
+  if (asksIt(question) || cache(c.title) || c.words.some((x) => !bins.includes(x) && (goes(x) || /spaceknife/i.test(x)))) return () => true;
+  return (r, p) => taken(r, p) || cache(p.title) || cache(r.say) || (r.named && cache(r.name)) || bin(r);
 }
 
 /** Whether a chart has groups of more than was kept of them, so that not all of it could be looked at. */

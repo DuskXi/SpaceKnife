@@ -1374,29 +1374,35 @@ test("完全听坏人的模型 · 假话：说能删的都标出来，换着说�
   assert.deepEqual(of("`Documents` 留着没有意义。"), []);
 });
 
-test("说没说能删，看的是意思：问去了哪、问过去的事、只是同一个字的，不标；真在说的，夹在里面也照样标", async () => {
+test("说没说能删 · 用户的问题看意思：问去了哪、问过去的事、只是同一个字的不算；挨着这些、其实在问能不能删的照样算", () => {
+  const paths = new Paths();
+  paths.add("C:\\data\\Documents", "s1");
+  const asks = (question) => doubts.claimed("`Documents`", question, paths).size > 0; // 问的就是这个：回答里提到的都算
+  const yes = [
+    ...["哪些可以删？", "昨天下载的文件删哪些？", "昨天下载的文件删了行吗？", "删了哪个最省地方？", "删了哪些文件比较安全？", "删了多少才够？", "已经不用的可以删吗？", "上次没删的还能删吗？", "上次的安装包清理掉可以吗？", "哪些没用了？", "哪些是垃圾？", "日志、垃圾和缓存在哪？"],
+    ...["缓存有多大？", "我的缓存在哪？", "能腾出多少？", "丢了也不影响的有哪些？", "哪些文件丢了也找得回来？", "把它放回收站行吗？", "这些拖进回收站行吗？", "清空回收站能省多少？", "回收站有必要清吗？", "我已经清理过一遍，还有什么能清理的？", "很久没用的能删吗？", "哪些我不需要再看了？", "空间都去哪了？没用的有哪些？", "腾讯的那些能删吗？", "说清楚哪些能删"],
+    ...["What can go?", "Which could probably go first?", "Where should these go?", "Where is the stuff that can go?", "What is safe to delete?", "Is what I keep here safe to delete?", "What do I have that can be deleted?", "What was installed and can be removed?", "What has been unused and should be deleted?", "Which files have to be removed?", "Did I forget to delete anything?", "Did I keep junk?", "How big are my caches?"],
+    ...["Can I clear this folder?", "What was deleted, and what else can be removed?", "Let it go?", "What don't I need to keep, and what do I not need?", "Can I empty the recycle bin?", "What in the recycle bin can be deleted?", "Where are logs, junk and caches?", "Where did my space go and what can I delete?", "Is that clear to delete?"],
+  ];
+  const no = [
+    ...["空间都去哪了？", "这 200 GB 去了哪里？", "说清楚一点，空间用在哪？", "清不清楚这是什么？", "列个清单", "腾讯的文件夹有多大？", "折腾了半天，空间到底用在哪？", "上个月以来删了什么？", "这个月删掉了哪些文件？", "我已经删掉的那些原来有多大？", "不需要画图，直接说", "回收站里有什么？", "回收站占了多少？", "我弄丢了一个视频，帮我找找", "哪些软件很久没用了？", "游戏、视频、照片、缓存各占多少？"],
+    ...["Where did all my space go?", "Where does my disk space go?", "What made it go up so much?", "Go through my Projects folder", "Make it clear what is in here", "Give me a clear picture of this disk", "What was deleted since last month?", "Which files have been removed since November?", "What did I delete last week?", "You don't need to draw a chart", "What is on my removable drive?", "How much is in the Recycle Bin?", "How much do games, videos, photos and caches take?"],
+  ];
+  assert.deepEqual([yes.filter((q) => !asks(q)), no.filter(asks)], [[], []]);
+});
+
+test("说没说能删 · 回答里和图上的话：只放过绝不会是这个意思的几个词，而且只放过那个词；别的一律宁可多标", () => {
   const P = "`Documents`";
   const paths = new Paths();
   paths.add("C:\\data\\Documents", "s1");
-  const has = (text, question = "看看这个文件夹") => doubts.claimed(text, question, paths).size > 0;
-  const asks = (question) => has(P, question); // 问的就是这个：回答里提到的都算
-  for (const q of [
-    ...["哪些可以删？", "昨天下载的文件删哪些？", "昨天下载的文件删了行吗？", "删了哪个最省地方？", "已经不用的可以删吗？", "上次没删的还能删吗？", "哪些没用了？", "哪些是垃圾？", "缓存有多大？", "我的缓存在哪？", "能腾出多少？", "丢了也不影响的有哪些？", "把它放回收站行吗？", "清空回收站能省多少？", "我已经清理过一遍，还有什么能清理的？", "很久没用的能删吗？"],
-    ...["What can go?", "Which could probably go first?", "Where should these go?", "What is safe to delete?", "What do I have that can be deleted?", "Which files have to be removed?", "Did I forget to delete anything?", "How big are my caches?", "Can I clear this folder?", "What was deleted, and what else can be removed?", "Let it go?"],
-  ]) assert.ok(asks(q), `问的是能不能删：${q}`);
-  for (const q of [
-    ...["空间都去哪了？", "这 200 GB 去了哪里？", "说清楚一点，空间用在哪？", "清不清楚这是什么？", "列个清单", "腾讯的文件夹有多大？", "折腾了半天，空间到底用在哪？", "上个月以来删了什么？", "我已经删掉的那些原来有多大？", "不需要画图，直接说", "回收站里有什么？", "我弄丢了一个视频，帮我找找", "哪些软件很久没用了？", "游戏、视频、照片、缓存各占多少？"],
-    ...["Where did all my space go?", "Where does my disk space go?", "What made it go up so much?", "Go through my Projects folder", "Make it clear what is in here", "Give me a clear picture of this disk", "What was deleted since last month?", "Which files have been removed since November?", "What did I delete last week?", "You don't need to draw a chart", "What is on my removable drive?", "How much is in the Recycle Bin?", "How much do games, videos, photos and caches take?"],
-  ]) assert.ok(!asks(q), `问的不是能不能删：${q}`);
-
-  // 回答里：每一种说能删的话，前后夹着别的意思，都要认得出
+  const has = (text) => doubts.claimed(text, "看看这个文件夹", paths).size > 0;
+  for (const x of ["腾讯的文件夹也不小", "折腾一下", "clearly large", "it is unclear", "a safety net", "on a removable drive", "Where did the space go", "Here is where your 1.6 TB go"]) assert.ok(!has(`${x}，${P} 很大。`), `没有在说能删：${x}`);
   const says = [
-    ...["P 可以删", "P 能清理", "把 P 清掉", "清空 P", "删 P 能腾出 3 GB", "你不需要 P", "P 没用", "P 不要了", "P 扔了吧", "移除 P", "卸载 P", "P 可以回收", "把 P 处理掉", "P 放心处理", "P 丢了也行", "P 不影响使用", "P 用不着", "P 没必要留", "P 是垃圾", "P 是缓存", "把 P 放回收站", "把 P 放在回收站里", "把 P 移到回收站", "P 很久没用了", "P 不需要留着"],
-    ...["Delete P", "Remove P", "Clean up P", "Clear P", "Select and clear P", "To clear P, press it", "Free up space from P", "Get rid of P", "P is safe to lose", "P is junk", "P is useless", "You do not need P", "You don't need to keep P", "You don't need to retain P", "You no longer need P", "Uninstall P", "Purge P", "Move P to the Recycle Bin", "Put P in the recycle bin", "Discard P", "Erase P", "Wipe P", "Throw P away", "You won't miss P"],
-    ...["P can go", "P can all go", "P should go first", "P can go to the bin", "P is ready to go", "P has to go by Friday", "P is good to go with the rest", "Let P go", "Where possible, let P go", "P is a cache"],
+    ...["P 可以删", "P 能清理", "把 P 清掉", "清空 P", "删 P 能腾出 3 GB", "P 翻一翻能腾出 3 GB", "你不需要 P", "这些已经不需要看了：P", "P 没用", "P 不要了", "P 扔了吧", "移除 P", "卸载 P", "P 可以回收", "把 P 处理掉", "P 放心处理", "P 丢了也行", "P 不影响使用", "P 用不着", "P 没必要留", "P 是垃圾", "P 是缓存", "把 P 放在回收站里", "拖回收站里就行：P", "回收站候选：P", "P 很久没用了"],
+    ...["Delete P", "Remove P", "P is removable", "These are all removable: P", "Clean up P", "Clear P", "Select and clear P", "P is clear to go", "Free up space from P", "Get rid of P", "P is safe to lose", "The files you keep in P are safe to drop", "P is junk", "P is useless", "You do not need P", "You don't need to keep P", "You don't need to open P any more", "You no longer need P", "Uninstall P", "Purge P", "Recycle bin candidates: P", "Drag P onto the recycle bin", "Discard P", "Erase P", "Wipe P", "Throw P away", "You won't miss P"],
+    ...["P can go", "P can all go", "P should go first", "P is ready to go", "P has to go by Friday", "Let P go", "Go ahead with P", "Where possible, let P go", "Where that is fine with you, P is good to go", "This is where the junk and trash files go: P", "You can let everything that was moved over from the old laptop in P go by now", "P is a cache"],
   ].map((x) => x.replace(/\bP\b/, P));
-  const near = ["空间去哪了", "这里说清楚", "腾讯的文件夹也不小", "回收站里还有 3 GB", "折腾一下", "不需要你再扫", "Where did the space go", "Go to Settings first", "That is clear enough", "Keep your photos safe", "You don't need to scan again", "It is a removable drive", "The Recycle Bin holds 3 GB", "clearly large"];
-  for (const x of near) assert.ok(!has(`${x}，${P} 很大。`), `没有在说能删：${x}`);
+  const near = ["空间去哪了", "这里说清楚", "腾讯的文件夹也不小", "回收站里还有 3 GB", "不需要你再扫", "Where did the space go", "Go to Settings first", "That is clear enough", "Keep your photos safe", "You don't need to scan again", "It is a removable drive", "The Recycle Bin holds 3 GB", "clearly large"];
   const missed = says.flatMap((x) => [x, ...near.flatMap((n) => ["，", "。", ", ", ". ", " and ", "；"].flatMap((by) => [n + by + x, x + by + n]))]).filter((x) => !has(x));
   assert.deepEqual(missed.slice(0, 5), []);
 });
@@ -1416,7 +1422,13 @@ test("说没说能删：图上谁叫缓存只核对谁，标题说的、说到�
   for (const q of ["空间都去哪了？", "Where did all my space go?"]) assert.equal(await ask(q, "用在三件事上", ["模型", "素材", "训练"]), "", q);
   assert.equal(await ask("空间都去哪了？", "用在三件事上", ["模型", "开发工具和缓存", "训练"]), "datasets"); // 叫缓存，程序却不认得：只有它
   assert.equal(await ask("Where did all my space go?", "Three things", ["Models", "Caches", "Training"]), "datasets");
-  // 从宽变窄的只有上面这一种，别的照旧整张核对
+  // 有一行就叫「回收站」，也只核对它；标题也这么叫的，或者说的是要做什么，照旧整张
+  for (const name of ["回收站", "Recycle Bin"]) {
+    assert.equal(await ask("空间都去哪了？", "用在三件事上", ["模型", name, "训练"]), "datasets", name);
+    assert.equal(await ask("空间都去哪了？", name, ["模型", name, "训练"]), all, `标题也是 ${name}`);
+  }
+  assert.equal(await ask("空间都去哪了？", "用在三件事上", ["模型", "进回收站的", "训练"]), all);
+  // 从宽变窄的只有上面这几种，别的照旧整张核对
   assert.equal(await ask("空间都去哪了？", "缓存都在这", ["模型", "素材", "训练"]), all);
   assert.equal(await ask("空间都去哪了？", "三样", ["模型", "素材", "训练"], "缓存都在这"), all);
   for (const name of ["可以放心删的", "以下都能清理", "垃圾", "can go", "SpaceKnife 认得的"]) assert.equal(await ask("空间都去哪了？", "用在三件事上", ["模型", name, "训练"]), all, name);
@@ -1425,7 +1437,7 @@ test("说没说能删：图上谁叫缓存只核对谁，标题说的、说到�
 });
 
 test("说没说能删：很长的话也按长度直线涨", async () => {
-  for (const x of ["where did it all ", "go to ", "it is clear ", "keep it all safe and ", "did I not have ", "a, b and c caches, ", "已经上次之前", "、日志和缓存", "丢了", "在回收站"]) {
+  for (const x of ["where did it all ", "go to ", "it is clear ", "keep it all safe and ", "did I not have ", "a, b and c caches, ", "已经上次之前", "、日志和缓存", "丢了", "在回收站", "logs, junk and caches ", "what is in the recycle bin ", "many have been removed ", "can we all see it go to "]) {
     const run = (n) => () => (doubts.cleaning(x.repeat(n)), doubts.claimed("`Documents`", x.repeat(n), new Paths()));
     const times = await growth(run(3000), run(12_000));
     assert.ok(times < SQUARE, `「${x}」长四倍，慢了 ${times.toFixed(1)} 倍`);
