@@ -64,7 +64,7 @@ const report = new Report(
     ? {}
     : {
         // （看机器：给不出显卡画面的虚拟机上，程序自己写着画不出图）
-        ...(process.platform === "darwin" && { "tour：指着图表的一行，图上亮": { why: "这台机器给不出画图要的显卡画面", sometimes: true } }),
+        ...(process.platform === "darwin" && Object.fromEntries(["tour：指着图表的一行，图上亮", "view：在主图上选中一项，图表里亮", "view：用户在图上点了，它就不动", "quote：右键、拖过去、按住 Ctrl 框"].map((what) => [what, { why: "这台机器给不出画图要的显卡画面", sometimes: true }]))),
         "ollama：点「扫描」去扫用户文件夹": "用户真的文件夹在这台电脑上，不拿它来试；容器里的是空的，在那里走",
         "view：点「切过去」": "调试口点过主界面以后，它一直自称有焦点，点了会怎样看不准：在 Linux 的容器里用真的鼠标看",
       },
@@ -72,6 +72,18 @@ const report = new Report(
 const { problems } = report;
 const skip = (what) => report.skip(`${o.group}：${what}`, "只在 Linux 的容器里做");
 const check = (ok, text) => (ok ? report.fine(text) : report.wrong(text));
+/** 有的机器给不出画图要的显卡画面，程序自己写着画不出来：要用到图的那几项做不了，照实跳过，不算过。 */
+async function undrawn(what) {
+  const no = await app.main.eval(`document.querySelector(".no-picture, .no-marks")?.innerText ?? ""`);
+  if (no) report.skip(`${o.group}：${what}`, `这台机器画不出图：${no.replace(/\s+/g, " ").slice(0, 160)}`);
+  return !!no;
+}
+/** 等一件要用到图的事；等不到，是因为图正好断了的话，也算做不了：答 null。 */
+const onPicture = (what, f, words) =>
+  until(f, words).catch(async (e) => {
+    if (await undrawn(what)) return null;
+    throw e;
+  });
 /** 测试自己停过的时候：每 50 毫秒记一次，隔了 0.3 秒以上才轮到的，是整个机器（或容器）停住了，不能算程序慢。 */
 const stalls = [];
 let beat = Date.now();
@@ -1152,11 +1164,14 @@ const GROUPS = { openai: {
     check(icon, "收起来的时候，标题栏的图标上看得出在忙");
     // （定时器半秒补画一次：最后几个字比「答完」晚一点到）
     const answered = Date.now();
-    const words = () => ui.eval(`[...document.querySelectorAll(".answer")].at(-1).innerText.split("慢慢地").length - 1`);
-    await until(async () => (await words()) === 60, "全写出来", 5).catch(() => null);
-    console.log(`  （收着的时候画出了 ${await words()} 句，等了 ${Date.now() - answered} 毫秒）`);
+    // （Mac 上收着的网页，innerText 数出过 0 句，重新打开又是全的：收着的时候看 textContent，两样都记下来）
+    const words = async (of = "innerText") => (await ui.eval(`[...document.querySelectorAll(".answer")].at(-1).${of}`)).split("慢慢地").length - 1;
+    const seen = async () => `${await ui.eval("document.visibilityState")}，textContent ${await words("textContent")} 句，innerText ${await words()} 句`;
+    await until(async () => (await words("textContent")) === 60, "全写出来", 5).catch(() => null);
+    console.log(`  （收着的时候：等了 ${Date.now() - answered} 毫秒，${await seen()}）`);
     await ui.eval(`(window.requestAnimationFrame = window.frames0, 1)`);
     await until(() => ui.eval(`document.visibilityState === "hidden"`), "答完歇着，页面藏起来", 15);
+    console.log(`  （歇着的时候：${await seen()}）`);
     check(!(await app.main.eval(`!!document.querySelector(".title-btn.working")`)), "答完以后，图标上的记号没了，页面也歇着");
     await app.backend.call("plugin.show", { id: ID });
     await until(() => ui.eval(`document.visibilityState === "visible"`), "重新打开");
@@ -1360,10 +1375,13 @@ async 不带位置() {
     check(third[1].rows.at(-1)[0] === "剩下", `瀑布图算到剩下多少（${third[1].rows.map((r) => r.join(" ")).join("；")}）`);
     await lights(scan_id);
     // 用户在主图上点一下：图表里装着它的那一行亮，别的不亮
+    const PICK = "在主图上选中一项，图表里亮";
+    if (await undrawn(PICK)) return;
     const spot = await app.main.eval(`(() => { const r = [...document.querySelectorAll(".treemap canvas")].map((c) => c.getBoundingClientRect()).find((r) => r.width > 200); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
     if (process.platform === "linux") mouse(...spot);
     else for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await app.main.call("Input.dispatchMouseEvent", { type, x: spot[0], y: spot[1], button: type === "mouseMoved" ? "none" : "left", clickCount: 1 });
-    const chosen = await until(async () => (await context()).scan?.selected, "在主图上选中一项");
+    const chosen = await onPicture(PICK, async () => (await context()).scan?.selected, "在主图上选中一项");
+    if (!chosen) return;
     const mine = await until(() => ui.eval(`(() => { const x = [...document.querySelectorAll(".chart.design .heat tr.mine th")].map((e) => e.title); return x.length && x; })()`).then((x) => x && x.map(full)), "图表里它那一行亮");
     check(new Set(mine).size === 1 && chosen.startsWith(mine[0]), `主图上选中 ${chosen.slice(data.length + 1)}，每张表格里只有 ${mine[0].slice(data.length + 1)} 那一行亮`);
     for (let i = 0; i < 4; i++) {
@@ -1374,6 +1392,7 @@ async 不带位置() {
   },
 
   async 用户自己动了就停() {
+    if (await undrawn("用户在图上点了，它就不动")) return process.platform !== "linux" && skip("点「切过去」");
     const before = (await context()).scan.folder;
     fake.answer = async ({ turn, last }) => {
       if (turn) return { text: `没有动：${JSON.parse(last.content).shown}` };
@@ -1431,12 +1450,16 @@ async 不带位置() {
     await sleep(400);
     await measure();
     const menu = () => app.main.eval(`document.querySelector(".ctxmenu")?.innerText ?? ""`);
+    const PICK = "右键、拖过去、按住 Ctrl 框";
+    if (await undrawn(PICK)) return;
     let photo;
     for (const [x, y] of [[0.9, 0.3], [0.6, 0.3], [0.5, 0.5], [0.6, 0.8], [0.9, 0.8]]) {
       photo = at(x, y);
       await mouse("mousePressed", photo, { button: "right", buttons: 2 });
       await mouse("mouseReleased", photo, { button: "right" });
-      if (/trip (?:one|two)\.jpg/.test(await until(menu, "右键菜单"))) break;
+      const said = await onPicture(PICK, menu, "右键菜单");
+      if (!said) return;
+      if (/trip (?:one|two)\.jpg/.test(said)) break;
       await app.main.key("Escape", { vk: 27 });
       await until(async () => !(await menu()), "菜单收起来");
     }
@@ -1805,9 +1828,7 @@ async 不带位置() {
 
   async 指着就亮() {
     const says = () => app.main.eval(`document.querySelector(".mark-from")?.textContent ?? ""`);
-    // 有的机器给不出画图要的显卡画面：程序自己写着画不出来，就不算没过
-    const no = await app.main.eval(`document.querySelector(".no-picture, .no-marks")?.innerText ?? ""`);
-    if (no) return report.skip(`${o.group}：指着图表的一行，图上亮`, `这台机器画不出图：${no.replace(/\s+/g, " ").slice(0, 160)}`);
+    if (await undrawn("指着图表的一行，图上亮")) return;
     await app.main.eval(`document.documentElement.dispatchEvent(new PointerEvent("pointerleave"))`); // （鼠标不在主界面里）
     const row = `[...document.querySelectorAll('.chart.design [role="row"]')].find((r) => r.innerText.trim().startsWith("相册"))`;
     await ui.point(`document.querySelector(".composer textarea")`);

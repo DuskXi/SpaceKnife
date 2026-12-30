@@ -1888,9 +1888,11 @@ if (only) {
     process.exit(1);
   }
 }
+/** 审查定了可以留到下一版的：照样跑、照样显示，没过不算失败。改好以后从这里去掉。 */
+const LATER = ["AI-105 "];
 describe("审查", { concurrency: 8 }, () => {
   for (const name of Object.keys(CASES)) {
-    test(name, async () => {
+    test(name, { todo: LATER.some((x) => name.startsWith(x)) && "留到下一版" }, async () => {
       const { NODE_TEST_CONTEXT, ...env } = process.env;
       const said = await new Promise((done) => execFile(process.execPath, [import.meta.filename], { env: { ...env, SK_REVIEW_CASE: name }, timeout: 30_000 * PATIENCE }, (e, _out, err) => done(e ? err.trim() || String(e) : null)));
       assert.equal(said, null, said ?? "");

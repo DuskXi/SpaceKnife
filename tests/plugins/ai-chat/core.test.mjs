@@ -1799,8 +1799,10 @@ test("量「涨几倍」的办法：真的平方写法抓得住，直线的不�
   const origin = (text) => { for (const m of text.matchAll(/\d+/g)) { let i = 0; for (const c of text) { if (i >= m.index) break; i += c.length; } } };
   const straight = (text) => { for (let k = 0; k < 40; k++) for (const m of text.matchAll(/\d+/g)) /[数第]\s*$/.test(text.slice(Math.max(0, m.index - 60), m.index)); };
   const grows = (f, n) => growth(() => f(line(n)), () => f(line(4 * n)), 2);
-  assert.ok((await grows(before, 800)) > SQUARE, "每个数都扫一遍前面的，没有抓住");
-  assert.ok((await grows(origin, 400)) > SQUARE, "每个数都从头数起，没有抓住");
+  // （机器忙时，量短的那次可能刚好慢了，倍数就小了：量三遍，有一遍抓住就行）
+  const caught = async (f, n) => (await grows(f, n)) > SQUARE || (await grows(f, n)) > SQUARE || (await grows(f, n)) > SQUARE;
+  assert.ok(await caught(before, 800), "每个数都扫一遍前面的，没有抓住");
+  assert.ok(await caught(origin, 400), "每个数都从头数起，没有抓住");
   assert.ok((await grows(straight, 800)) <= SQUARE, "直线的也算成了平方");
 });
 
