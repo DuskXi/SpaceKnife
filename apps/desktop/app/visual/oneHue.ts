@@ -49,6 +49,11 @@ interface Sizes {
 export const BLOCK: Sizes = { own: 2600, back: 800, fold: 5000, grey: 2200 };
 export const BAR: Sizes = { own: 1000, back: 320, fold: 1500, grey: 600 };
 
+/** What a block's colour can be: a file's, that stepping back; a folded folder's, half of it among
+ * others, and what goes with its own around it (`more`: 「+N 项」, a little less). */
+const HOW = ["file", "faded", "fold", "half", "among", "more"] as const;
+type How = (typeof HOW)[number];
+
 /** How much of a class's colour a small folded folder among its own has, and a folder's ground. */
 const calm = () => (themeName() === "dark" ? 0.55 : 0.6);
 const tinge = () => (themeName() === "dark" ? 0.22 : 0.3);
@@ -103,42 +108,53 @@ export function oneHue(f: VisualFrame, k: RowKinds, o: OneHueInput): OneHue {
   const [quiet, tint] = [calm(), tinge()];
   const isOther = (top: number) => tree.at(top)!.id === "other";
   const around = (i: number) => (f.parent[i]! >= 0 ? uniform[f.parent[i]!]! : NONE);
-  const mix = (a: string, b: string, t: number) => readable(mixHex(a, b, t));
+  /** of each node its class, and which of the class's five colours it has */
+  const topOf = tree.nodes.map((_, n) => tree.up(n, 1));
+  const slots = new Int8Array(tree.nodes.length).fill(-1);
+  const slotOf = (n: number) => (slots[n]! >= 0 ? slots[n]! : (slots[n] = Math.max(0, o.family(topOf[n]!).indexOf(o.hex(n)))));
 
-  function work(i: number, ground: RGBA): string | null {
+  const mix = (a: string, b: string, t: number) => readable(mixHex(a, b, t));
+  type Make = (family: readonly string[], folds: readonly string[], slot: number, grey: string) => string;
+  const make: Readonly<Record<How, Make>> = {
+    file: (family, _, slot) => family[slot]!,
+    faded: (family, folds) => mix(family[0]!, folds[0]!, 0.5),
+    fold: (_, folds, slot) => folds[slot]!,
+    half: (_, folds, slot, grey) => mix(grey, folds[slot]!, 0.5),
+    among: (_, folds, _slot, grey) => mix(grey, folds[0]!, quiet),
+    more: (_, folds, _slot, grey) => mix(grey, folds[0]!, quiet * 0.55),
+  };
+  // thousands of blocks, a few dozen colours: each is worked out once per grey (a new picture comes
+  // several times a second while a scan runs)
+  const made = new Map<RGBA, Map<number, RGBA>>();
+  function colour(how: How, top: number, slot: number, ground: RGBA): RGBA {
+    let of = made.get(ground);
+    if (!of) made.set(ground, (of = new Map()));
+    const key = (top * 8 + slot) * HOW.length + HOW.indexOf(how);
+    let c = of.get(key);
+    if (!c) of.set(key, (c = rgba(make[how](o.family(top), o.folds(top), slot, hexOfRgb(ground)))));
+    return c;
+  }
+  function work(i: number, ground: RGBA): RGBA | null {
     const kind = f.kind[i]!;
-    const grey = hexOfRgb(ground);
     if (kind === Kind.MORE) {
       const up = around(i);
-      return up === NONE || isOther(up) ? null : mix(grey, o.folds(up)[0]!, quiet * 0.55);
+      return up === NONE || isOther(up) ? null : colour("more", up, 0, ground);
     }
     const n = at[i]!;
     if (n === NONE) return null;
     const px = area(i);
-    const top = tree.up(n, 1);
-    const [family, folds] = [o.family(top), o.folds(top)];
-    const slot = px < size.own ? 0 : Math.max(0, family.indexOf(o.hex(n)));
-    if (kind !== Kind.COLLAPSED) return px < size.back ? mix(family[0]!, folds[0]!, 0.5) : family[slot]!;
+    const top = topOf[n]!;
+    const slot = px < size.own ? 0 : slotOf(n);
+    if (kind !== Kind.COLLAPSED) return px < size.back ? colour("faded", top, 0, ground) : colour("file", top, slot, ground);
     if (isOther(top)) return null;
-    if (px >= size.fold) return folds[slot]!;
-    if (around(i) === top) return mix(grey, folds[0]!, quiet);
-    return px < size.grey ? null : mix(grey, folds[slot]!, 0.5);
+    if (px >= size.fold) return colour("fold", top, slot, ground);
+    if (around(i) === top) return colour("among", top, 0, ground);
+    return px < size.grey ? null : colour("half", top, slot, ground);
   }
 
-  // asked for again at every paint and by the hover card: worked out once per row and grey
-  const done: (RGBA | null | undefined)[] = new Array(f.count);
-  const over: (RGBA | undefined)[] = new Array(f.count);
   return {
     uniform: (i) => uniform[i] ?? NONE,
-    fill(i, ground) {
-      if (!(i >= 0 && i < f.count)) return null;
-      if (over[i] !== ground) {
-        const hex = work(i, ground);
-        done[i] = hex === null ? null : rgba(hex);
-        over[i] = ground;
-      }
-      return done[i]!;
-    },
+    fill: (i, ground) => (i >= 0 && i < f.count ? work(i, ground) : null),
     ground(i, c, part = 1) {
       const top = uniform[i] ?? NONE;
       if (top === NONE || isOther(top)) return c;
