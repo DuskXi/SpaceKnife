@@ -1,0 +1,14 @@
+# 用手试隔离：点一下试一件不该成的事，页面上写成没成（docs/plugins.md 第 12 节 A 组）。给没有工具能替人点的地方
+# 用，先是 macOS。它不要任何权限，不联网，读到的东西也只写在自己的页面上。
+manifest = 1
+id = "lenny.by-hand"
+version = "1.0.0"
+name = "用手试隔离"
+license = "MIT"
+
+[requires]
+api = 1
+
+[page]
+opens = ["right"]
+entry = "index.html"
