@@ -417,6 +417,18 @@ pub fn plugin_in_front(window: WebviewWindow) -> bool {
     #[cfg(windows)]
     let front = platform::active(&window);
     #[cfg(not(windows))]
+/// What a script gives in the open view's page, or without one the page as it is drawn (tests, probe.rs).
+#[cfg(all(feature = "probe", target_os = "macos"))]
+pub fn look(js: Option<String>, said: impl Fn(String) + Send + 'static) {
+    SHOWN.with(|v| match (js, v.borrow().as_ref()) {
+        (Some(js), Some(v)) => drop(v.view.evaluate_script_with_callback(&js, said)),
+        (None, Some(v)) => platform::picture(&v.view, said),
+        (_, None) => said(String::new()),
+    });
+}
+#[cfg(all(feature = "probe", target_os = "macos"))]
+pub use platform::draw;
+
     let front = window.is_focused().unwrap_or(false);
     front
 }

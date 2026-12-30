@@ -283,10 +283,7 @@ pub fn picture(view: &wry::WebView, then: impl FnOnce(String) + 'static) {
         }
     });
     // SAFETY: on the main thread; the block is kept by the view until it is called
-    unsafe {
-        view.webview()
-            .takeSnapshotWithConfiguration_completionHandler(None, &done)
-    };
+    unsafe { view.takeSnapshotWithConfiguration_completionHandler(None, &done) };
 }
 
 fn process(shown: &Shown) -> i32 {
@@ -303,6 +300,21 @@ pub fn end_process(shown: &Shown) {
 }
 
 thread_local! {
+    picture_of(&view.webview(), then);
+}
+
+/// The same of the window's own page (tests, probe.rs).
+#[cfg(feature = "probe")]
+pub fn draw(main: tauri::webview::PlatformWebview, then: impl FnOnce(String) + 'static) {
+    // SAFETY: the main web view, on the main thread
+    let view: Option<&WKWebView> = unsafe { main.inner().cast::<WKWebView>().as_ref() };
+    match view {
+        Some(view) => picture_of(view, then),
+        None => then(String::new()),
+    }
+}
+
+fn picture_of(view: &WKWebView, then: impl FnOnce(String) + 'static) {
     /// The process below, and what it took when the open view was made.
     static BEFORE: std::cell::Cell<(i32, u64)> = const { std::cell::Cell::new((0, 0)) };
 }
