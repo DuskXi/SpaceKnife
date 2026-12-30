@@ -47,7 +47,7 @@ b.addEventListener("click", async (e) => {
 document.querySelector("a").addEventListener("contextmenu", () => say("右键到了", ""));
 say("好了", "");`;
 // （v1.js 替页面说「画好了」：不引它，程序一直盖着载入的画面，鼠标点不到页面）
-const HTML = `<!doctype html><meta charset="utf-8"><style>button, a { position: fixed; left: 0; width: 100%; font-size: 24px } button { top: 0; height: 320px } a { top: 320px; height: 200px; background: #cde }</style><body><button>点我</button><a href="https://example.com/">链接</a><script src="/_sk/v1.js"></script><script src="t.js"></script>`;
+const HTML = `<!doctype html><meta charset="utf-8"><style>button, a { position: fixed; left: 0; width: 100%; font-size: 24px } button { top: 0; bottom: 90px } a { bottom: 0; height: 90px; background: #cde }</style><body><button>点我</button><a href="https://example.com/">链接</a><script src="/_sk/v1.js"></script><script src="t.js"></script>`;
 
 const x = (...a) => execFileSync("xdotool", a.map(String)).toString().trim();
 /** 屏幕上的每一个窗口，菜单也算；系统自己的那些除外（它们随时会变）。通知中心的只在试通知的时候算：问准不准的框是它的。 */
@@ -76,7 +76,7 @@ export async function touch(app, work, { sleep, fine, wrong, main, plugin, photo
   await sleep(1500);
 
   /** 点一下（或者点右键），两秒里每 0.3 秒看一次多出什么；有就拍下来，按 Esc 关掉。`at` 是窗口里的位置。 */
-  const press = async (who, what, [px, py], button = 1) => {
+  const press = async (who, what, [px, py], button = 1, take = false) => {
     if (button === 1) execFileSync("pbcopy", { input: OUTSIDE });
     const now = () => windows(what === "系统通知");
     const before = now();
@@ -85,6 +85,8 @@ export async function touch(app, work, { sleep, fine, wrong, main, plugin, photo
     let popped = [];
     for (const end = Date.now() + 2000; Date.now() < end && !popped.length; await sleep(300)) popped = more(before, now());
     photo(`touch-${who}-${what}`);
+    // （对照里冒出「粘贴」：真的点它，看页面是不是就读到了）
+    if (take && popped.length) (x("mousemove", Math.round(left + px + 14), Math.round(top + py + 12), "click", 1), await sleep(900));
     for (let i = 0; i < 3 && popped.length && more(before, now()).length; i++) (x("key", "Escape"), await sleep(700));
     return popped.map((l) => l.split("\t").join(" "));
   };
@@ -92,8 +94,10 @@ export async function touch(app, work, { sleep, fine, wrong, main, plugin, photo
   const result = async (has) => {
     for (const end = Date.now() + 5000; Date.now() < end && !(await has()); ) await sleep(200);
   };
-  /** 插件那一块现在在哪：每次点以前都量，刚打开时它还会挪。 */
+  /** 插件那一块现在在哪：每次点以前都量，刚打开时它还会挪。`y` 从上往下数，负的从页面的底往上数（窗口矮，下面还有日志面板，
+   *  写死的数会点到外面去）。 */
   const inside = async (y) => {
+    if (y < 0) y += await page.evaluate("innerHeight");
     const [left, top, width] = JSON.parse(await main.evaluate(`JSON.stringify((({ left, top, width }) => [left, top, width])(document.querySelector(".plugin-place").getBoundingClientRect()))`));
     return [left + Math.min(150, width / 2), top + y];
   };
@@ -125,7 +129,7 @@ export async function touch(app, work, { sleep, fine, wrong, main, plugin, photo
   }
   {
     let popped = [];
-    for (let i = 0; i < 3 && !(await said()).has("右键到了"); i++) popped = popped.concat(await press("插件", MENU, await inside(420), 3));
+    for (let i = 0; i < 3 && !(await said()).has("右键到了"); i++) popped = popped.concat(await press("插件", MENU, await inside(-45), 3));
     if (!(await said()).has("右键到了")) return missed(MENU, popped);
     got.set(MENU, { popped, text: "", files: [] });
   }
@@ -155,7 +159,7 @@ export async function touch(app, work, { sleep, fine, wrong, main, plugin, photo
     let popped = [];
     const text = (key) => main.evaluate(`window.__touch[${JSON.stringify(key)}] ?? null`);
     const reached = name === MENU ? key : `点到 ${name}`;
-    for (let i = 0; i < 3 && (await text(reached)) === null; i++) popped = popped.concat(await press("对照", name, name === MENU ? [120, 400] : [120, 240], name === MENU ? 3 : 1));
+    for (let i = 0; i < 3 && (await text(reached)) === null; i++) popped = popped.concat(await press("对照", name, name === MENU ? [120, 400] : [120, 240], name === MENU ? 3 : 1, /剪贴板|粘贴/.test(name)));
     await result(async () => (await text(key)) !== null);
     ref.set(name, { popped, text: (await text(key)) ?? "没有说结果", files: files() });
   }
