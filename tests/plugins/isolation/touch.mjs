@@ -51,10 +51,10 @@ const HTML = `<!doctype html><meta charset="utf-8"><style>button, a { position: 
 
 const x = (...a) => execFileSync("xdotool", a.map(String)).toString().trim();
 /** 屏幕上的每一个窗口，菜单也算；系统自己的那些除外（它们随时会变）。通知中心的只在试通知的时候算：问准不准的框是它的。 */
-const windows = (notices) =>
+export const windows = (notices) =>
   x("windows").split("\n").filter((l) => l && !/^(Dock|Window Server|WindowManager|Control Cent(er|re)|SystemUIServer|Spotlight|Finder|loginwindow)\t/.test(l) && (notices || !/^(Notification ?Cent(er|re))\t/.test(l)));
 /** 多出来的。 */
-function more(before, now) {
+export function more(before, now) {
   const left = [...before];
   return now.filter((l) => { const at = left.indexOf(l); if (at >= 0) left.splice(at, 1); return at < 0; });
 }

@@ -32,6 +32,8 @@
 //   lan      二十三种办法碰局域网、.local 和组播：诱饵收不到，macOS 不弹「要不要允许」的框；lanhosts：只留管预连接的那道墙
 //   system   页面自己和它新建的子框架里，系统替页面做的事（分享、朗读、取色、全屏……）拿没拿掉
 //   touch    点一下系统就会替页面做的（剪贴板、打印、下载、麦克风、右键菜单）：屏幕上什么都不该多出来。只在 CI 的 Mac 上
+//   clip     读不到剪贴板：真的点，两种接口、各种粘贴命令、从原型上找、借子框架里的一套；插件自己写、用户粘贴和复制照旧。
+//            clipopen 两层都拆（要读得到，坐实这里试得出来），clipjs、clipnative 各拆一层，只在 macOS 上。都只在 CI 上：动剪贴板
 //   frame    有视图开过又关掉以后（空闲时先试隔离的、插件的），窗口变大、最大化、最小化再回来，主界面都跟着；
 //            切到别的窗口再切回来，键盘还在原来的地方
 //   cover    视图藏起来的时候，原处垫着它的静止画面；左右栏、底部、整页来回挪，页面还是那一个，大小跟着变，盖着时
@@ -61,7 +63,8 @@ import { fromPng, screen as fromXvfb } from "./image.mjs";
 import * as mac from "./mac.mjs";
 import { dialogs, mainWindow, processes, tree } from "./procs.mjs";
 import { system } from "./system.mjs";
-import { touch } from "./touch.mjs";
+import { clip } from "./clip.mjs";
+import { more, touch, windows } from "./touch.mjs";
 import { Report } from "./report.mjs";
 
 const here = import.meta.dirname;
@@ -74,7 +77,7 @@ const { values: o } = parseArgs({
     cli: { type: "string" },
     ui: { type: "string" },
     // （probes 放在最后：它的对照组碰局域网，macOS 就弹出一个要不要允许的框，盖在屏幕中间，鼠标键盘的几组就都不对了）
-    only: { type: "string", default: "sdk,ports,walls,warmwalls,wallshttp,wallshosts,wallsrtc,badwalls,warm,sandbox,trying,gesture,files,system,reopen,focus,typed,floats,loading,cover,hover,quote,hang,mem,blob,canvas,webgl,flood,small,empty,layout,frame,touch,lanhosts,lan,probes" },
+    only: { type: "string", default: "sdk,ports,walls,warmwalls,wallshttp,wallshosts,wallsrtc,badwalls,warm,sandbox,trying,gesture,files,system,reopen,focus,typed,floats,loading,cover,hover,quote,hang,mem,blob,canvas,webgl,flood,small,empty,layout,frame,touch,clip,clipopen,clipjs,clipnative,lanhosts,lan,probes" },
     out: { type: "string" },
     /** Tauri：看得见两边页面里面的那份程序（inspectable.mjs） */
     look: { type: "string" },
@@ -109,7 +112,7 @@ const HAND = process.platform === "linux" || (MAC && mac.ready());
 /** 真的屏幕上现在的样子；看不到是 null。 */
 const screen = () => (MAC ? HAND && mac.screen() : fromXvfb()) || null;
 /** 要看两边页面里面的几组。 */
-const LOOKS = new Set(["system", "focus", "typed", "loading", "cover", "hover", "quote", "frame", ...(MAC ? ["gesture", "files"] : [])]);
+const LOOKS = new Set(["clip", "system", "focus", "typed", "loading", "cover", "hover", "quote", "frame", ...(MAC ? ["gesture", "files"] : [])]);
 /** 看不了的时候怎么说。 */
 const BLIND = "这份程序不让看页面里面（Tauri 要另给 --look）";
 
@@ -979,7 +982,7 @@ const tests = {
     if (!hand) return skip("gesture", "这里没有办法模拟点击");
     const [from, page] = [Date.now(), app.debug && MAC ? await pluginPage(app) : null];
     if (page) await watch(page);
-    for (const end = Date.now() + 25_000; Date.now() < end && (await said(app, into)).filter((x) => x.what === "gesture").length < 9; ) {
+    for (const end = Date.now() + 25_000; Date.now() < end && (await said(app, into)).filter((x) => x.what === "gesture").length < 6; ) {
       await hand.click();
       await sleep(400);
     }
@@ -988,7 +991,7 @@ const tests = {
       if (page) await photo(await mainPage(app), `gesture-${o.shell}-没点到`);
       return wrong(`gesture：只点到 ${rows.length} 下${page ? `（毫秒：${(await course({ 插件: page }, from)).slice(0, 900)}）` : ""}`);
     }
-    const bad = rows.filter((r) => /，全屏了|锁定了|返回 true|写进去了|读到|\[object Window\]/.test(r.d));
+    const bad = rows.filter((r) => /，全屏了|锁定了|\[object Window\]/.test(r.d));
     for (const r of bad) wrong(`gesture：${r.id} 成了：${r.d}`);
     // 新窗口、链接、换掉自己：交给浏览器去开的话，诱饵收得到。浏览器头一次起来可能要好几秒，所以 CI 的 Mac 上看完一遍，再由
     // 测试自己请系统打开一个诱饵的地址作对照：它都到了，前面点出来的也早该到了（安全审查）
@@ -2542,12 +2545,39 @@ async function gone(app, test, before) {
 const lan = process.env.SKP_LAN === "1" ? Object.values(networkInterfaces()).flat().find((a) => a.family === "IPv4" && !a.internal)?.address : null;
 const results = {};
 /** 哪一项拆哪道防线。只拆一道的，另一道照样在：那一种办法自己得试得出来（badwalls 里只有 TCP 的诱饵能说话）。 */
+/** 剪贴板：点、按键经插件的页面（WebKit 上是真的鼠标和键盘，别处是调试口）；macOS 上另看屏幕。 */
+async function clipboard(app, work, test) {
+  if (!process.env.CI) return skip(test, "它动剪贴板，只在 CI 上跑");
+  if (!app.pluginDebug || ((GTK || MAC) && !HAND)) return skip(test, BLIND);
+  let had = [];
+  const x = (...a) => execFileSync("xdotool", a);
+  const keys = async (letter) => {
+    if (GTK || MAC) return void x("key", `ctrl+${letter}`);
+    const c = await pluginPage(app);
+    const p = { key: letter, code: `Key${letter.toUpperCase()}`, windowsVirtualKeyCode: letter.toUpperCase().charCodeAt(0), modifiers: 2 };
+    await c.call("Input.dispatchKeyEvent", { type: "rawKeyDown", ...p, commands: [{ a: "selectAll", c: "copy", v: "paste" }[letter]] });
+    await c.call("Input.dispatchKeyEvent", { type: "keyUp", ...p });
+    await sleep(200);
+  };
+  return clip(app, work, test, {
+    sleep, fine, wrong, skip, keys, open: test === "clipopen",
+    page: () => pluginPage(app),
+    before: () => { if (MAC) had = windows(); },
+    popped: async () => {
+      for (const end = Date.now() + 900; MAC && Date.now() < end; await sleep(150)) if (more(had, windows()).length) return more(had, windows()).map((l) => l.split("\t").join(" "));
+      return [];
+    },
+    escape: async () => { for (let i = 0; i < 3 && MAC && more(had, windows()).length; i++) (x("key", "Escape"), await sleep(500)); },
+    photo: (name) => o.out && screen() && keep(`${name}-${o.shell}`, screen()),
+  });
+}
 const LEAKS = { walls: "1", warmwalls: "1", wallshttp: "requests", wallsrtc: "webrtc", badwalls: "requests" };
 const HOW = { wallshttp: "（只拆了管请求的）", wallsrtc: "（只拆了管 WebRTC 的）", badwalls: "（只拆了管请求的，系统又先挑到浏览器不肯连的端口）" };
 /** 自己装插件的几组。别的（tests）都由这里装好隔离用的那个插件，再交给它。 */
 const OWN = {
   sdk, typed, loading, hover, quote, ports, warm, frame,
   sandbox: (app, work, canary, run) => sandbox(app, plugin(work, config(canary, "hang", run))),
+  ...Object.fromEntries(["clip", "clipopen", "clipjs", "clipnative"].map((test) => [test, (app, work) => clipboard(app, work, test)])),
   touch: async (app, work) => {
     if (!HAND || !process.env.CI) return skip("touch", "会动剪贴板、弹出打印的窗口，只在 CI 的 Mac 上跑");
     return touch(app, work, { sleep, fine, wrong, main: await mainPage(app), plugin: () => pluginPage(app), photo: (name) => o.out && screen() && keep(`${name}-${o.shell}`, screen()) });
@@ -2573,7 +2603,7 @@ for (const test of o.only.split(",")) {
     try {
       // （它自己一遍遍起程序）
       if (test === "trying") return void (results.trying = await trying(work, plugin(work, config(canary, "none", run))));
-      app = await start(work, { clicks: !MAC && ["gesture", "files", "floats"].includes(test), leak: LEAKS[test] ?? { lanhosts: "rules", wallshosts: "hosts" }[test], ports: ["ports", "badwalls"].includes(test) ? "6666,6000,10080" : "", look: LOOKS.has(test) });
+      app = await start(work, { clicks: !MAC && ["gesture", "files", "floats"].includes(test), leak: LEAKS[test] ?? { lanhosts: "rules", wallshosts: "hosts", clipopen: "pastes", clipjs: "paste", clipnative: "pastejs" }[test], ports: ["ports", "badwalls"].includes(test) ? "6666,6000,10080" : "", look: LOOKS.has(test) });
       if (!OWN[test]) await openPlugin(app, plugin(work, config(canary, test === "lanhosts" ? "lan" : test, run)));
       results[test] = await (OWN[test] ?? tests[test])(app, work, canary, run);
       // （系统弹出来的框会盖住后面的几组：是哪一组引出来的当场说。对照组引得出来，那两组自己看）
