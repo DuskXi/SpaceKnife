@@ -48,6 +48,9 @@ export function useQuoting(o: { viewId: () => string; host: Ref<HTMLElement | nu
   let frame: Box | null = null;
   /** where the button went down, and on what; `drag`: towards a plugin */
   let down: { x: number; y: number; id: number; key: number; drag: boolean; moved: boolean } | null = null;
+  /** The key was let go while the button is down. The button's own event can still say it is held: when
+   *  both are let go at once, WebKitGTK sends the key's first. */
+  let letGo = false;
   let last = { x: 0, y: 0 };
   /** the click that comes after the button is up is part of it */
   let took = false;
@@ -95,7 +98,7 @@ export function useQuoting(o: { viewId: () => string; host: Ref<HTMLElement | nu
   }
 
   function onDown(e: PointerEvent): void {
-    took = ours = false;
+    took = ours = letGo = false;
     if (e.button !== 0 || !e.isTrusted || !takers(get(), o.viewId()).length) return;
     const p = o.picture();
     if (!p) return;
@@ -154,7 +157,7 @@ export function useQuoting(o: { viewId: () => string; host: Ref<HTMLElement | nu
     if (d.moved) o.host.value?.releasePointerCapture?.(d.id);
     [down, frame] = [null, null];
     draw();
-    if (!held(e)) give(); // let go of the key first
+    if (letGo || !held(e)) give(); // let go of the key first
   }
   const mine = (all: number[]): Quote => ({ viewId: o.viewId(), generation, from: "items", keys: all });
   function give(): void {
@@ -164,9 +167,12 @@ export function useQuoting(o: { viewId: () => string; host: Ref<HTMLElement | nu
   }
 
   function onKeyUp(e: KeyboardEvent): void {
-    if (isKey(e) && !down) give();
+    if (!isKey(e)) return;
+    if (down) letGo = true;
+    else give();
   }
   function onKeyDown(e: KeyboardEvent): void {
+    if (isKey(e)) letGo = false;
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();

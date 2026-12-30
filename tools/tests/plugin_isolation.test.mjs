@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { CANNOT } from "../../tests/plugins/isolation/cannot.mjs";
+import { CANNOT, MUTE } from "../../tests/plugins/isolation/cannot.mjs";
 import { fromPng, Picture, screen } from "../../tests/plugins/isolation/image.mjs";
 import { EDITS, edited, keep, putBack } from "../../tests/plugins/isolation/inspectable.mjs";
 import { Report } from "../../tests/plugins/isolation/report.mjs";
@@ -61,6 +61,32 @@ test("every entry of the list has a reason and names a group there is", async ()
       // (an item that no code leaves out would never be missed)
       if (what.includes("：")) assert.ok(run.includes(`skip("${what}"`), what);
     }
+});
+
+test("what is only done on CI isn't let off there", async () => {
+  const kept = { CI: process.env.CI, SKP_LAN: process.env.SKP_LAN };
+  const lists = async (CI, SKP_LAN) => {
+    Object.assign(process.env, { CI, SKP_LAN });
+    return (await import(`../../tests/plugins/isolation/cannot.mjs?on=${CI}${SKP_LAN}`)).CANNOT;
+  };
+  try {
+    for (const [on, all] of [[false, await lists("", "")], [true, await lists("1", "1")]])
+      for (const [shell, list] of Object.entries(all)) {
+        const groups = ["clip", "lan", ...(shell === "tauri-darwin" ? ["touch", "clipopen", "clipjs", "clipnative", "lanhosts"] : [])];
+        assert.deepEqual(groups.map((g) => g in list), groups.map(() => !on), `${shell}, on CI: ${on}`);
+      }
+  } finally {
+    for (const [k, v] of Object.entries(kept)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+});
+
+test("what makes no sound without walls either is a probe there is, and named once", () => {
+  const probes = ["probe.js", "nav.js"].map((f) => readFileSync(new URL(`../../tests/plugins/isolation/plugin/${f}`, import.meta.url), "utf8")).join("\n");
+  for (const [system, more] of Object.entries(MUTE)) {
+    const all = system === "all" ? more : [...MUTE.all, ...more];
+    assert.equal(new Set(all).size, all.length, system);
+    for (const id of more) assert.ok(probes.includes(`"${id}"`), id);
+  }
 });
 
 test("the program that lets the pages be looked into can be made of the sources as they are", () => {

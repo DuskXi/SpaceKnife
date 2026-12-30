@@ -257,6 +257,7 @@ fn describe(
         installed_at: 0,
         update: None,
         previous: String::new(),
+        previous_apart: false,
         advisories: Vec::new(),
         previous_advisories: Vec::new(),
     }
@@ -426,6 +427,7 @@ fn installed(plugins: &Plugins, p: &Installed) -> PluginInfo {
             installed_at: 0,
             update: None,
             previous: String::new(),
+            previous_apart: false,
             advisories: Vec::new(),
             previous_advisories: Vec::new(),
         },
@@ -634,6 +636,7 @@ fn preview(p: &Preview) -> PluginPreview {
                 .collect(),
             same_version: r.same_version,
             same_files: r.same_files,
+            loses: r.loses.clone(),
         }),
         problems: p.problems.clone(),
         versions: Vec::new(),
@@ -692,10 +695,9 @@ fn list(server: &Arc<Server>) -> PluginList {
                 }
                 let spent = crate::tools::caller_of(server, &p.id).spent();
                 out.cpu_ms = i64::try_from(spent.as_millis()).unwrap_or(i64::MAX);
-                out.previous = server
-                    .plugins
-                    .previous(&p.id)
-                    .map_or_else(String::new, |r| r.version);
+                if let Some(r) = server.plugins.previous(&p.id) {
+                    (out.previous, out.previous_apart) = (r.version, r.apart);
+                }
                 out.previous_advisories = told(&server.plugins.told_of_previous(&p.id));
                 let news = server.plugin_host.updates.of(&p.id, &p.record);
                 let news = news.or_else(|| shelf::news(&Outside::of(server), p));

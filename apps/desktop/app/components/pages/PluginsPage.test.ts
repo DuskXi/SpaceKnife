@@ -28,6 +28,7 @@ vi.mock("@/state/actions", () => ({
   onPluginsChanged: () => () => undefined,
 }));
 
+import { setLang } from "@/lib/i18n";
 import { set } from "@/state/store";
 
 import PluginsPage from "./PluginsPage.vue";
@@ -73,6 +74,7 @@ const plugin = (p: Partial<PluginInfo> = {}): PluginInfo => ({
   installed_at: 0,
   update: null,
   previous: "",
+  previous_apart: false,
   advisories: [],
   previous_advisories: [],
   ...p,
@@ -90,6 +92,8 @@ const button = (w: Awaited<ReturnType<typeof page>>, text: string) => w.findAll(
 const last = () => sent.calls.at(-1)!;
 
 beforeEach(() => {
+  setLang("zh-CN");
+  set({ lang: "zh-CN" });
   sent.calls = [];
   sent.updates = [];
   sent.answers = {};
@@ -153,7 +157,7 @@ describe("PluginsPage", () => {
   it("asks about the data of one that may be another author's, and not to hand it over by default", async () => {
     const w = await page(list([plugin()]));
     const source = plugin().source;
-    sent.answers["plugin.inspect"] = preview({ replaces: { version: "0.9.0", source, left: false, same_source: false, ask_data: true, changes: [], same_version: false, same_files: false } });
+    sent.answers["plugin.inspect"] = preview({ replaces: { version: "0.9.0", source, left: false, same_source: false, ask_data: true, changes: [], same_version: false, same_files: false, loses: "" } });
     await button(w, "选文件").trigger("click");
     await flushPromises();
     const boxes = w.find('[role="dialog"]').findAll('input[type="checkbox"]');
@@ -203,7 +207,7 @@ describe("PluginsPage", () => {
     expect(last()).toEqual(["plugin.uninstall", { id: "lenny.page", keep_data: false }]);
 
     const source = plugin().source;
-    sent.answers["plugin.inspect"] = preview({ replaces: { version: "0.9.0", source, left: true, same_source: false, ask_data: true, changes: [], same_version: false, same_files: false } });
+    sent.answers["plugin.inspect"] = preview({ replaces: { version: "0.9.0", source, left: true, same_source: false, ask_data: true, changes: [], same_version: false, same_files: false, loses: "" } });
     await button(w, "选文件").trigger("click");
     await flushPromises();
     const dialog = w.find('[role="dialog"]').text();
@@ -311,7 +315,7 @@ describe("PluginsPage", () => {
     expect(sent.calls.some(([m]) => m === "plugin.inspect")).toBe(false);
 
     const asks = plugin().permissions.map((x) => ({ ...x, allowed: x.name === "net" }));
-    const replaces = { version: "1.0.0", source: old.source, left: false, same_source: true, ask_data: false, changes: [{ text: "多要了权限：联网", more: true }, { text: "导出模板改了", more: false }], same_version: false, same_files: false };
+    const replaces = { version: "1.0.0", source: old.source, left: false, same_source: true, ask_data: false, changes: [{ text: "多要了权限：联网", more: true }, { text: "导出模板改了", more: false }], same_version: false, same_files: false, loses: "" };
     sent.answers["plugin.inspect"] = preview({ plugin: plugin({ version: "1.1.0", source: repo("v1.1.0", "bb"), permissions: asks, hide_home: false }), replaces });
     await button(w, "看看有什么不同").trigger("click");
     await flushPromises();
@@ -334,6 +338,38 @@ describe("PluginsPage", () => {
     expect(last()).toEqual(["plugin.rollback", { id: "lenny.page" }]);
   });
 
+  it("warns before the data of a version that the user went back from is gone", async () => {
+    const said = async (more: Partial<NonNullable<PluginPreview["replaces"]>>, p: Partial<PluginInfo> = {}) => {
+      const replaces = { version: "1.0.0", source: repo("v1.0.0", "aa"), left: false, same_source: true, ask_data: false, changes: [], same_version: false, same_files: false, loses: "", ...more };
+      sent.answers["plugin.inspect"] = preview({ plugin: plugin({ version: "1.1.0", ...p }), replaces });
+      const w = await page(list([plugin()]));
+      await button(w, "选文件").trigger("click");
+      await flushPromises();
+      const all = w.find('[role="dialog"]').findAll(".plugin-loses");
+      return all.map((x) => [x.text(), x.element.closest(".plugin-changes") === null]);
+    };
+    // from one to the next: nothing
+    expect(await said({})).toEqual([]);
+    // the version that is kept, by all three ways; and another one
+    for (const from of [{ same_source: true }, { same_source: false, ask_data: true }, { same_source: false }]) {
+      expect(await said({ loses: "1.1.0", ...from })).toEqual([["上次用 1.1.0 时存的数据还留着，这样装就没有了。想要那时的数据，先取消，点「退回 1.1.0…」。", true]]);
+      expect(await said({ loses: "1.2.0", ...from })).toEqual([["上次用 1.2.0 时存的数据会没有：以前的版本只留一份。想留着，先取消。", true]]);
+    }
+    // (rules only: there is no data)
+    expect(await said({ loses: "1.1.0" }, { code: false })).toEqual([]);
+  });
+
+  it("says before the plugin goes and its data stays, what doesn't", async () => {
+    const asked = async (more: Partial<PluginInfo>) => {
+      const w = await page(list([plugin({ previous: "1.2.0", ...more })]));
+      await button(w, "详情").trigger("click");
+      await button(w, "卸载，留着数据…").trigger("click");
+      return w.text();
+    };
+    expect(await asked({})).not.toContain("1.2.0 时存的不留");
+    expect(await asked({ previous_apart: true })).toContain("删掉插件，留着它存的数据？上次用 1.2.0 时存的不留。");
+  });
+
   it("says why there is nothing newer to use, and that the author changed a released version", async () => {
     const old = plugin({ source: repo("v1.0.0", "aa"), update: { version: "2.0.0", commits: false, retagged: true, problem: "" } });
     const w = await page(list([old]));
@@ -353,6 +389,21 @@ describe("PluginsPage", () => {
 
   const offer: PluginOffer = { id: "spaceknife.helper", name: "助手", description: "回答问题", icon: "", listed: false, code: true, version: "1.0.0", size: 2048, permissions: ["读扫描结果", "联网"], problem: "", installed: "", by_name: false };
   const catalog: PluginCatalog = { offers: [offer], nowhere: false, tryout: "", catalog_at: Date.now() / 1000, advisories_at: Date.now() / 1000, advisories_made: "2026-12-28T00:00:00Z", old: false, due: false, problem: "" };
+
+  it("says them, the listed ones and what is installed again in another interface language", async () => {
+    const said = (official: string, listed: string, installed: string) => ({
+      ...list([plugin({ name: installed })]),
+      catalog: { ...catalog, offers: [{ ...offer, name: official, description: official }, { ...offer, id: "lenny.helper", listed: true, name: listed, description: listed }] },
+    });
+    const w = await page(said("官方的", "收录的", "装着的"));
+    for (const x of ["官方的", "收录的", "装着的"]) expect(w.text()).toContain(x);
+    sent.answers["plugin.list"] = said("An official one", "A listed one", "An installed one");
+    setLang("en");
+    set({ lang: "en" });
+    await flushPromises();
+    for (const x of ["An official one", "A listed one", "An installed one"]) expect(w.text()).toContain(x);
+    for (const x of ["官方的", "收录的", "装着的"]) expect(w.text()).not.toContain(x);
+  });
 
   it("fetches the catalogs only when it is time to, and installs one of them through the dialog", async () => {
     sent.answers["plugin.catalog"] = { ...list([]), catalog };

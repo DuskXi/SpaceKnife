@@ -46,7 +46,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use parking_lot::Mutex;
 
-use crate::i18n::t;
+use crate::i18n::{Language, language, t};
 use crate::tr;
 use address::{Address, Reach};
 use advisories::{Told, What};
@@ -55,6 +55,7 @@ use explain::{Change, Notice};
 use manifest::{Host, Manifest, Permission, Place};
 pub use package::PackageError as Error;
 use package::{Digests, Files};
+use previous::changed_since;
 use registry::{Bound, Filled, Left, Record, Registry, Source, Stamp};
 use shelf::{Checked, Shelf};
 use vault::Vault;
@@ -296,6 +297,9 @@ pub struct Replaces {
     pub new_places: Vec<Place>,
     /// what is otherwise than in the installed one
     pub changes: Vec<Change>,
+    /// the version there is to go back to, when that goes with data that is nowhere else; "": it
+    /// doesn't
+    pub loses: String,
 }
 
 /// A plugin that was looked at and may be installed: exactly these bytes.
@@ -334,8 +338,9 @@ pub struct Consent {
 struct Inner {
     /// the switch over all plugins
     on: bool,
-    /// what is installed was read
-    read: bool,
+    /// what is installed was read; and in which interface language, as what is said of it is kept
+    /// with it
+    read: Option<Language>,
     stamp: Stamp,
     /// why the registry can't be read; "" when it can
     problem: String,
@@ -445,9 +450,10 @@ impl Plugins {
     }
 
     /// The same, with the switch as `on` says when it is this one's turn; nothing when that is so
-    /// already. Whoever comes last has asked last: what the user said last holds.
+    /// already, and the interface language the same. Whoever comes last has asked last: what the
+    /// user said last holds.
     pub fn follow(&self, on: impl Fn() -> bool) -> bool {
-        self.read(|g| Some(on()).filter(|on| g.on != *on || !g.read))
+        self.read(|g| Some(on()).filter(|on| g.on != *on || g.read != Some(language())))
     }
 
     fn read(&self, switch: impl Fn(&Inner) -> Option<bool>) -> bool {
@@ -463,6 +469,8 @@ impl Plugins {
         };
         #[cfg(test)]
         self.now_at("reading");
+        // (before anything is said: a change after this is another one)
+        let said_in = language();
         self.shelf.load();
         // before the file: a change after this is another stamp
         let stamp = registry::stamp(&self.dirs.registry);
@@ -518,7 +526,7 @@ impl Plugins {
                     && a.checked == b.checked
             });
         g.on = on;
-        g.read = true;
+        g.read = Some(said_in);
         g.stamp = stamp;
         g.problem = problem;
         g.installed = installed;
@@ -729,8 +737,10 @@ impl Plugins {
                 hidden: BTreeSet::new(),
                 new_places: Vec::new(),
                 changes: Vec::new(),
+                loses: String::new(),
             }
         };
+        let fingerprint = files.fingerprint();
         let replaces = match self.get(&manifest.id) {
             Some(old) => {
                 let new = manifest.permissions.iter().map(|a| a.permission);
@@ -740,11 +750,14 @@ impl Plugins {
                 let changes =
                     was.map(|m| explain::changes((m, &old.content), (&manifest, &content)));
                 let r = old.record;
+                let kept = self.inner.lock().previous.get(&manifest.id).cloned();
+                let loses = self.loses(&manifest.id, (&r, kept.as_ref()), &fingerprint);
                 let mut out = replaces(r.version, r.source, false, new);
+                out.loses = loses;
                 (out.allowed, out.hide_home) = (r.permissions, r.hide_home);
                 out.ask_basket = r.ask_basket;
                 out.same_version = out.version == manifest.version.to_string();
-                out.same_files = r.fingerprint == files.fingerprint();
+                out.same_files = r.fingerprint == fingerprint;
                 out.hidden = r.hidden;
                 let was = was.map(|m| m.places()).unwrap_or_default();
                 let now = manifest.places().into_iter().map(|p| p.0);
@@ -758,7 +771,6 @@ impl Plugins {
                 .remove(&manifest.id)
                 .map(|l| replaces(l.version, l.source, true, Vec::new())),
         };
-        let fingerprint = files.fingerprint();
         let told = {
             let what = What {
                 source: &source,
@@ -833,7 +845,10 @@ impl Plugins {
             )
         });
         remove(&new).ok();
-        if done.is_err() {
+        if let Err(e) = &done {
+            if e.kind() == io::ErrorKind::Interrupted {
+                return Err(changed_since()); // (before anything was touched)
+            }
             // the data as it was may have been copied there already
             let keep = self.inner.lock().previous.get(&id).cloned();
             let keep = keep.map(|p| self.dirs.previous(&id, &p));
@@ -879,6 +894,13 @@ impl Plugins {
             Some(b) if keep => Before::Kept(Box::new(b.clone())),
             _ => Before::Other,
         };
+        // nothing goes that the dialog didn't say: the user may have gone back since, elsewhere
+        let loses = before.map_or_else(String::new, |b| {
+            self.loses(id, (b, r.previous.get(id)), &p.fingerprint)
+        });
+        if !loses.is_empty() && p.replaces.as_ref().is_none_or(|r| r.loses != loses) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
         if let Before::Kept(b) = &was {
             self.keep_data(id, b)?;
         }
@@ -954,6 +976,7 @@ impl Plugins {
                 secrets,
                 settings,
                 seen: known(&p.told, &consent.seen),
+                apart: false,
                 extra: Default::default(),
             },
         );

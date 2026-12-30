@@ -215,6 +215,72 @@ describe("a request with a long body", () => {
   });
 });
 
+describe("what the system would do for a page", () => {
+  it("is taken away, and can't be put back: its menu for sharing, voices, floating pictures, the screen's colors", () => {
+    class Navigator { share() {} canShare() {} }
+    class SpeechSynthesis { speak() {} }
+    class Element { requestFullscreen() {} webkitRequestFullscreen() {} webkitRequestFullScreen() {} }
+    class HTMLMediaElement { get remote() { return 1; } webkitShowPlaybackTargetPicker() {} play() {} }
+    class HTMLVideoElement extends HTMLMediaElement { requestPictureInPicture() {} webkitSetPresentationMode() {} webkitEnterFullscreen() {} webkitEnterFullScreen() {} }
+    const names = ["speechSynthesis", "SpeechSynthesisUtterance", "SpeechRecognition", "webkitSpeechRecognition", "documentPictureInPicture", "EyeDropper"];
+    const window: Record<string, unknown> = { Navigator, SpeechSynthesis, Element, HTMLMediaElement, HTMLVideoElement, ...Object.fromEntries(names.map((n) => [n, class {}])) };
+    window.top = {}; // (a frame inside: there as well)
+    const document = { createElement: () => ({ files: [] }) };
+    new Function("window", "document", "location", "addEventListener", read("bridge.js"))(window, document, { href: "http://skplugin.x.localhost/" }, () => 0);
+    const video = new HTMLVideoElement() as unknown as Record<string, unknown>;
+    const gone = [
+      ...names.map((n) => [window, n] as const),
+      ...["share", "canShare"].map((n) => [new Navigator() as unknown as Record<string, unknown>, n] as const),
+      [new SpeechSynthesis() as unknown as Record<string, unknown>, "speak"] as const,
+      ...["requestFullscreen", "webkitRequestFullscreen", "webkitRequestFullScreen"].map((n) => [new Element() as unknown as Record<string, unknown>, n] as const),
+      ...["requestPictureInPicture", "webkitSetPresentationMode", "webkitEnterFullscreen", "webkitEnterFullScreen", "remote", "webkitShowPlaybackTargetPicker"].map((n) => [video, n] as const),
+    ];
+    for (const [of, name] of gone) {
+      expect([name, of[name]]).toEqual([name, undefined]);
+      expect(() => void (of[name] = 1), name).toThrow(TypeError);
+    }
+    for (const of of [Navigator.prototype, HTMLVideoElement.prototype]) for (const name of ["share", "requestPictureInPicture"]) if (Object.hasOwn(of, name)) expect(() => Object.defineProperty(of, name, { value: 1 }), name).toThrow(TypeError);
+    expect(typeof video.play).toBe("function"); // a page can play what it brings
+    expect(window.__sk).toBeUndefined();
+  });
+});
+
+describe("the clipboard", () => {
+  it("can't be read by a page, in no way that asks the user to paste; it can still copy", () => {
+    const done: unknown[][] = [];
+    class Clipboard { read() {} readText() {} writeText() {} }
+    class Document { execCommand(...all: unknown[]) { return done.push([this, ...all]) > 0; } }
+    const window: Record<string, unknown> = { Clipboard, Document };
+    window.top = {}; // (a frame inside: there as well)
+    new Function("window", "document", "location", "addEventListener", read("bridge.js"))(window, { createElement: () => ({ files: [] }) }, { href: "http://skplugin.x.localhost/" }, () => 0);
+    const clipboard = new Clipboard() as unknown as Record<string, unknown>;
+    expect([clipboard.read, clipboard.readText, typeof clipboard.writeText]).toEqual([undefined, undefined, "function"]);
+    expect(() => void (clipboard.readText = 1)).toThrow(TypeError);
+    const page = new Document();
+    // one that says another name each time it is asked
+    let n = 0;
+    const sly = { toString: () => (n++ ? "paste" : "copy") };
+    for (const name of ["paste", "Paste", "PASTE", "pasteAndMatchStyle", "PasteAsPlainText"]) expect(page.execCommand(name), name).toBe(false);
+    expect(done).toEqual([]);
+    expect(page.execCommand("insertText", false, "x")).toBe(true);
+    expect(page.execCommand(sly)).toBe(true);
+    expect(done).toEqual([[page, "insertText", false, "x"], [page, "copy"]]);
+    // what the page changes later is not what is used
+    const { startsWith, toLowerCase } = String.prototype;
+    const { apply } = Reflect;
+    try {
+      String.prototype.startsWith = () => false;
+      String.prototype.toLowerCase = () => "copy";
+      Reflect.apply = () => true;
+      expect(page.execCommand("paste")).toBe(false);
+    } finally {
+      Object.assign(String.prototype, { startsWith, toLowerCase });
+      Reflect.apply = apply;
+    }
+    expect(() => void Object.defineProperty(Document.prototype, "execCommand", { value: 1 })).toThrow(TypeError);
+  });
+});
+
 describe("the page's channel", () => {
   it("counts in bytes and never sends half a character", () => {
     const sent: string[] = [];

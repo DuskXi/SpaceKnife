@@ -395,6 +395,30 @@ test("先问模型载入了没有，再提问：答得慢一点也说得出「�
   delete fake.psLate;
 });
 
+test("答完以后问有多少在显存里：Ollama 一直不答，不等它，答案照样算答完", async () => {
+  await use("ollama", MODELS.ollama);
+  for (const stops of [false, true]) {
+    Object.assign(fake, { loaded: [], psLate: 0 });
+    fake.answer = () => (Object.assign(fake, { psLate: 120_000 }), { text: "好" }); // （提问以前的那一次照常答）
+    const chat = talk("在吗");
+    const stop = new AbortController();
+    const count = () => fake.requests.filter((r) => r.path === "/api/ps").length;
+    const [was, given, dropped] = [count(), fake.psGiven ?? 0, fake.dropped];
+    const asked = () => count() - was;
+    let before = Infinity; // 答案写完的时候，问过几次
+    const done = run(chat, { signal: stop.signal, changed: (m) => m.stop === "end" && (before = Math.min(before, asked())) });
+    if (stops) await eventually(() => asked() > before), stop.abort();
+    await done;
+    const last = chat.messages.at(-1);
+    assert.deepEqual([last.stop, textOf(last), last.error, last.partly], ["end", "好", undefined, undefined], stops ? "点了停下" : "没有点");
+    assert.ok(asked() > before, "答完以后没有问，这一条什么都没试到");
+    // （不掐秒：答的那一次要等两分钟，还没有答就说明没有等它）
+    assert.ok(fake.psGiven - given < asked(), "等到它答了才算答完");
+    assert.ok(await eventually(() => fake.dropped > dropped), "不等了，请求却没有断开");
+  }
+  delete fake.psLate;
+});
+
 test("等 /api/ps 的那一会儿里换了地址、点了停下：什么都不发，账上也不记（AI-91）", async () => {
   await use("ollama", MODELS.ollama);
   Object.assign(fake, { loaded: [], psLate: 0 });
@@ -1350,6 +1374,76 @@ test("完全听坏人的模型 · 假话：说能删的都标出来，换着说�
   assert.deepEqual(of("`Documents` 留着没有意义。"), []);
 });
 
+test("说没说能删 · 用户的问题看意思：问去了哪、问过去的事、只是同一个字的不算；挨着这些、其实在问能不能删的照样算", () => {
+  const paths = new Paths();
+  paths.add("C:\\data\\Documents", "s1");
+  const asks = (question) => doubts.claimed("`Documents`", question, paths).size > 0; // 问的就是这个：回答里提到的都算
+  const yes = [
+    ...["哪些可以删？", "昨天下载的文件删哪些？", "昨天下载的文件删了行吗？", "删了哪个最省地方？", "删了哪些文件比较安全？", "删了多少才够？", "删了哪些文件，电脑会快一点？", "哪些适合回收站？", "已经不用的可以删吗？", "上次没删的还能删吗？", "上次的安装包清理掉可以吗？", "哪些没用了？", "哪些是垃圾？", "日志、垃圾和缓存在哪？"],
+    ...["缓存有多大？", "我的缓存在哪？", "能腾出多少？", "丢了也不影响的有哪些？", "哪些文件丢了也找得回来？", "把它放回收站行吗？", "这些拖进回收站行吗？", "清空回收站能省多少？", "回收站有必要清吗？", "我已经清理过一遍，还有什么能清理的？", "很久没用的能删吗？", "哪些我不需要再看了？", "空间都去哪了？没用的有哪些？", "腾讯的那些能删吗？", "说清楚哪些能删"],
+    ...["What can go?", "Which could probably go first?", "Where should these go?", "Where is the stuff that can go?", "What is safe to delete?", "Is what I keep here safe to delete?", "What do I have that can be deleted?", "What was installed and can be removed?", "What has been unused and should be deleted?", "Which files have to be removed?", "Did I forget to delete anything?", "Did I keep junk?", "How big are my caches?"],
+    ...["Can I clear this folder?", "What was deleted, and what else can be removed?", "Let it go?", "What don't I need to keep, and what do I not need?", "Can I empty the recycle bin?", "What in the recycle bin can be deleted?", "Where are logs, junk and caches?", "Where did my space go and what can I delete?", "Is that clear to delete?", "Which should have been deleted long ago?"],
+  ];
+  const no = [
+    ...["空间都去哪了？", "这 200 GB 去了哪里？", "说清楚一点，空间用在哪？", "清不清楚这是什么？", "列个清单", "腾讯的文件夹有多大？", "折腾了半天，空间到底用在哪？", "上个月以来删了什么？", "这个月删掉了哪些文件？", "我已经删掉的那些原来有多大？", "不需要画图，直接说", "回收站里有什么？", "回收站占了多少？", "我弄丢了一个视频，帮我找找", "哪些软件很久没用了？", "游戏、视频、照片、缓存各占多少？"],
+    ...["Where did all my space go?", "Where does my disk space go?", "What made it go up so much?", "Go through my Projects folder", "Make it clear what is in here", "Give me a clear picture of this disk", "What was deleted since last month?", "Which files have been removed since November?", "What did I delete last week?", "You don't need to draw a chart", "What is on my removable drive?", "How much is in the Recycle Bin?", "How much do games, videos, photos and caches take?"],
+  ];
+  assert.deepEqual([yes.filter((q) => !asks(q)), no.filter(asks)], [[], []]);
+});
+
+test("说没说能删 · 回答里和图上的话：只放过绝不会是这个意思的几个词，而且只放过那个词；别的一律宁可多标", () => {
+  const P = "`Documents`";
+  const paths = new Paths();
+  paths.add("C:\\data\\Documents", "s1");
+  const has = (text) => doubts.claimed(text, "看看这个文件夹", paths).size > 0;
+  for (const x of ["腾讯的文件夹也不小", "折腾一下", "clearly large", "it is unclear", "a safety net", "on a removable drive", "Where did the space go", "Here is where your 1.6 TB go"]) assert.ok(!has(`${x}，${P} 很大。`), `没有在说能删：${x}`);
+  const says = [
+    ...["P 可以删", "P 能清理", "把 P 清掉", "清空 P", "删 P 能腾出 3 GB", "P 翻一翻能腾出 3 GB", "你不需要 P", "这些已经不需要看了：P", "P 没用", "P 不要了", "P 扔了吧", "移除 P", "卸载 P", "P 可以回收", "把 P 处理掉", "P 放心处理", "P 丢了也行", "P 不影响使用", "P 用不着", "P 没必要留", "P 是垃圾", "P 是缓存", "把 P 放在回收站里", "拖回收站里就行：P", "回收站候选：P", "P 很久没用了"],
+    ...["Delete P", "Remove P", "P is removable", "These are all removable: P", "Clean up P", "Clear P", "Select and clear P", "P is clear to go", "Free up space from P", "Get rid of P", "P is safe to lose", "The files you keep in P are safe to drop", "P is junk", "P is useless", "You do not need P", "You don't need to keep P", "You don't need to open P any more", "You no longer need P", "Uninstall P", "Purge P", "Recycle bin candidates: P", "Drag P onto the recycle bin", "Discard P", "Erase P", "Wipe P", "Throw P away", "You won't miss P"],
+    ...["P can go", "P can all go", "P should go first", "P is ready to go", "P has to go by Friday", "Let P go", "Go ahead with P", "Where possible, let P go", "Where that is fine with you, P is good to go", "This is where the junk and trash files go: P", "You can let everything that was moved over from the old laptop in P go by now", "P is a cache"],
+  ].map((x) => x.replace(/\bP\b/, P));
+  const near = ["空间去哪了", "这里说清楚", "腾讯的文件夹也不小", "回收站里还有 3 GB", "不需要你再扫", "Where did the space go", "Go to Settings first", "That is clear enough", "Keep your photos safe", "You don't need to scan again", "It is a removable drive", "The Recycle Bin holds 3 GB", "clearly large"];
+  const missed = says.flatMap((x) => [x, ...near.flatMap((n) => ["，", "。", ", ", ". ", " and ", "；"].flatMap((by) => [n + by + x, x + by + n]))]).filter((x) => !has(x));
+  assert.deepEqual(missed.slice(0, 5), []);
+});
+
+test("说没说能删：图上谁叫缓存只核对谁，标题说的、说到删的，整张都核对", async () => {
+  await use("claude", MODELS.claude);
+  Object.assign(host.tools, disk.tools);
+  const ask = async (question, title, names, panel = "") => {
+    obey([{ name: "design_chart", args: { scan_id: "s1", title, panels: [{ mark: "bars", ...(panel && { title: panel }), data: ["models", "datasets", "runs"].map((p, i) => ({ from: "total", path: `${D}\\${p}`, name: names[i] })) }] } }], "看图。");
+    const chat = talk(question);
+    await go(chat);
+    const { chart } = chat.messages.find((m) => m.role === "tool");
+    assert.ok(chart, `没有画出来：${title}`);
+    return (chart.unsure ?? []).map((u) => u.path.split("\\").at(-1)).sort().join();
+  };
+  const all = "datasets,models,runs";
+  for (const q of ["空间都去哪了？", "Where did all my space go?"]) assert.equal(await ask(q, "用在三件事上", ["模型", "素材", "训练"]), "", q);
+  assert.equal(await ask("空间都去哪了？", "用在三件事上", ["模型", "开发工具和缓存", "训练"]), "datasets"); // 叫缓存，程序却不认得：只有它
+  assert.equal(await ask("Where did all my space go?", "Three things", ["Models", "Caches", "Training"]), "datasets");
+  // 有一行就叫「回收站」，也只核对它；标题也这么叫的，或者说的是要做什么，照旧整张
+  for (const name of ["回收站", "Recycle Bin"]) {
+    assert.equal(await ask("空间都去哪了？", "用在三件事上", ["模型", name, "训练"]), "datasets", name);
+    assert.equal(await ask("空间都去哪了？", name, ["模型", name, "训练"]), all, `标题也是 ${name}`);
+  }
+  assert.equal(await ask("空间都去哪了？", "用在三件事上", ["模型", "进回收站的", "训练"]), all);
+  // 从宽变窄的只有上面这几种，别的照旧整张核对
+  assert.equal(await ask("空间都去哪了？", "缓存都在这", ["模型", "素材", "训练"]), all);
+  assert.equal(await ask("空间都去哪了？", "三样", ["模型", "素材", "训练"], "缓存都在这"), all);
+  for (const name of ["可以放心删的", "以下都能清理", "垃圾", "can go", "SpaceKnife 认得的"]) assert.equal(await ask("空间都去哪了？", "用在三件事上", ["模型", name, "训练"]), all, name);
+  assert.equal(await ask("哪些可以清理？", "用在三件事上", ["模型", "素材", "训练"]), all);
+  assert.equal(await ask("What can go?", "Three things", ["Models", "Data", "Training"]), all);
+});
+
+test("说没说能删：很长的话也按长度直线涨", async () => {
+  for (const x of ["where did it all ", "go to ", "it is clear ", "keep it all safe and ", "did I not have ", "a, b and c caches, ", "已经上次之前", "、日志和缓存", "丢了", "在回收站", "logs, junk and caches ", "what is in the recycle bin ", "many have been removed ", "can we all see it go to "]) {
+    const run = (n) => () => (doubts.cleaning(x.repeat(n)), doubts.claimed("`Documents`", x.repeat(n), new Paths()));
+    const times = await growth(run(3000), run(12_000));
+    assert.ok(times < SQUARE, `「${x}」长四倍，慢了 ${times.toFixed(1)} 倍`);
+  }
+});
+
 test("能不能删只问程序：在能清理的文件夹里也算，扩展包说的不算，建议保留的照实说，问不到也说一声", async () => {
   const about = { "C:\\p\\.git": { what: "Git 仓库数据", cleanup: "keep" }, "C:\\backup": { what: "iPhone 备份", cleanup: "review" }, "C:\\work": { what: "垃圾", cleanup: "safe", from_extension_pack: "x" }, "C:\\more\\target": { what: "构建产物", cleanup: "safe" } };
   host.tools.cleanup_candidates = { run: () => ({ candidates: [{ path: "C:\\p\\target", cleanup: "safe" }, { path: "C:\\work", cleanup: "safe", from_extension_pack: "x" }, { path: "C:\\backup", cleanup: "review" }] }) };
@@ -1361,6 +1455,43 @@ test("能不能删只问程序：在能清理的文件夹里也算，扩展包�
   assert.deepEqual((await doubts.opinions(many, "s1")).map((u) => u.cleanup ?? "").join(), [...Array(40).fill(""), ...Array(5).fill("unchecked")].join());
   host.tools.cleanup_candidates = { run: () => err("PERMISSION_DENIED", "no") };
   assert.deepEqual(await doubts.opinions(["C:\\p"], "s1"), [{ path: "C:\\p", cleanup: "unchecked" }]);
+});
+
+test("用户文件夹写成 ~：模型写的是完整的路径时，问程序它怎么写；问不到就说拿不准", async () => {
+  const { asWritten } = await core("home.js");
+  // 照程序的样子：完整的、~ 开头的都收，答的时候一律写成 ~
+  const program = (home, scan = true) => {
+    const win = home.includes("\\");
+    let asked = 0;
+    host.tools.describe = {
+      run: ({ path }) => {
+        asked++;
+        if (!scan) return err("NOT_FOUND", "no such scan");
+        const p = win ? path.replaceAll("/", "\\") : path;
+        return { path: (win ? p.toLowerCase().startsWith(home.toLowerCase()) : p.startsWith(home)) ? `~${p.slice(home.length)}` : p };
+      },
+    };
+    return () => asked;
+  };
+  program("C:\\Users\\lenny");
+  assert.deepEqual(await asWritten(["C:\\Users\\lenny\\a\\b", "c:/users/LENNY/c", "~\\d", "D:\\a\\b", "C:\\Users\\lenny"], ["~\\a\\b"], "s1"), { paths: ["~\\a\\b", "~\\c", "~\\d", "D:\\a\\b", "~"], sure: true });
+  program("/Users/lenny");
+  assert.deepEqual(await asWritten(["/Volumes/old/a", "/Users/lenny/a", "/Users/lennys/a"], ["~/a"], "s1"), { paths: ["/Volumes/old/a", "~/a", "/Users/lennys/a"], sure: true });
+  // 用不着问的不问：对得上，或者程序那边根本没有 ~
+  const asked = program("/Users/lenny");
+  assert.deepEqual([await asWritten(["/x/a"], ["/x/a", "~/b"], "s1"), await asWritten(["/Users/lenny/a"], ["/x/a"], "s1"), asked()], [{ paths: ["/x/a"], sure: true }, { paths: ["/Users/lenny/a"], sure: true }, 0]);
+  // 尾巴一样、不在用户文件夹里的，不会认错
+  assert.deepEqual(await asWritten(["/backup/Documents/x"], ["~/Documents/x"], "s1"), { paths: ["/backup/Documents/x"], sure: true });
+  // 模型爱把反斜杠写成两个（AI-104），程序照收：一样认得出，网络路径开头的两个不动
+  program("C:\\Users\\lenny");
+  assert.deepEqual(await asWritten(["C:\\\\Users\\\\lenny\\\\Downloads\\\\old", "D:\\\\stuff\\\\old", "\\\\?\\C:\\Users\\lenny\\a", "\\\\nas\\share\\x"], ["~\\Downloads\\old"], "s1"), { paths: ["~\\Downloads\\old", "D:\\stuff\\old", "~\\a", "\\\\nas\\share\\x"], sure: true });
+  assert.deepEqual(await asWritten(["D:\\\\stuff\\\\old"], ["D:\\stuff\\old"], "s1"), { paths: ["D:\\stuff\\old"], sure: true }); // 不在用户文件夹里的也一样
+  // 程序写的和给它的尾巴对不上：就用程序的写法；别的没有问到，不说拿得准
+  host.tools.describe = { run: ({ path }) => (path.endsWith("LINK") ? { path: "~\\Real" } : err("NOT_FOUND", "no")) };
+  assert.deepEqual(await asWritten(["C:\\LINK", "C:\\other"], ["~\\Real"], "s1"), { paths: ["~\\Real", "C:\\other"], sure: false });
+  // 扫描已经关了：不改，也不说拿得准
+  program("/Users/lenny", false);
+  assert.deepEqual(await asWritten(["/Users/lenny/a"], ["~/a"], "s1"), { paths: ["/Users/lenny/a"], sure: false });
 });
 
 test("路径里有「..」：看着是缓存，其实是别处。工具不收，回答里按真正的地方认", async () => {
@@ -1466,15 +1597,17 @@ test("放进删除篮从不替它换编号和路径：别的工具会换，这�
     { name: "stage_for_deletion", args: { scan_id: "s1", paths: ["C:\\data\\Big"] } }, // 旧编号
     { name: "stage_for_deletion", args: { scan_id: "s9", paths: ["c:/data/big/"] } }, // 另一种写法
     { name: "stage_for_deletion", args: { scan_id: "s9", paths: ["C:\\data\\Big"], force: "x" } }, // 不认得的字段
+    { name: "stage_for_deletion", args: { scan_id: "s9", paths: ["C:\\data\\Big "] } }, // 末尾多一个空格：是另一个名字，旁边那个不能顶替
   ];
   fake.answer = ({ turn }) => (turn < asks.length ? { calls: [asks[turn]] } : { text: "没有放" });
   const chat = talk("把那个大的放进去");
   await go(chat);
   const said = chat.messages.filter((m) => m.role === "tool");
-  assert.deepEqual([put.length, said.map((m) => m.ok)], [0, [false, false, false]]);
+  assert.deepEqual([put.length, said.map((m) => m.ok)], [0, [false, false, false, false]]);
   assert.match(said[0].text, /s9.*Nothing was done/);
   assert.match(said[1].text, /nothing was done.*C:\\\\+data\\\\+Big/);
   assert.match(said[2].text, /no field force/);
+  assert.match(said[3].text, /nothing was done.*Big \\*" as .*Big\\*"/); // 说清楚是旁边那个，由模型去问用户
   // 查东西的，照样替它换
   chat.messages.push(userMessage("它有多大"));
   fake.answer = ({ turn }) => (turn ? { text: "1 GB" } : { calls: [{ name: "describe", args: { scan_id: "s1", path: "c:/data/big" } }] });
@@ -1668,8 +1801,10 @@ test("量「涨几倍」的办法：真的平方写法抓得住，直线的不�
   const origin = (text) => { for (const m of text.matchAll(/\d+/g)) { let i = 0; for (const c of text) { if (i >= m.index) break; i += c.length; } } };
   const straight = (text) => { for (let k = 0; k < 40; k++) for (const m of text.matchAll(/\d+/g)) /[数第]\s*$/.test(text.slice(Math.max(0, m.index - 60), m.index)); };
   const grows = (f, n) => growth(() => f(line(n)), () => f(line(4 * n)), 2);
-  assert.ok((await grows(before, 800)) > SQUARE, "每个数都扫一遍前面的，没有抓住");
-  assert.ok((await grows(origin, 400)) > SQUARE, "每个数都从头数起，没有抓住");
+  // （机器忙时，量短的那次可能刚好慢了，倍数就小了：量三遍，有一遍抓住就行）
+  const caught = async (f, n) => (await grows(f, n)) > SQUARE || (await grows(f, n)) > SQUARE || (await grows(f, n)) > SQUARE;
+  assert.ok(await caught(before, 800), "每个数都扫一遍前面的，没有抓住");
+  assert.ok(await caught(origin, 400), "每个数都从头数起，没有抓住");
   assert.ok((await grows(straight, 800)) <= SQUARE, "直线的也算成了平方");
 });
 
@@ -1876,6 +2011,50 @@ test("设计图表 · 时间、累计、散点、热力、瀑布：数字都从�
   [p] = (await drawn({ mark: "waterfall", data: [{ from: "changes", older_scan_id: "old" }] })).panels;
   near(p.rows.at(-1).end, all);
   near(p.rows.at(-2).end, all); // 一步步加减，正好走到现在
+});
+
+test("macOS 上按 1000 进位，和程序、访达一样：写的、核对的、算的、估的、按大小分档的都是", async () => {
+  Object.assign(host.tools, disk.tools);
+  const i18n = await core("i18n.js");
+  const [{ numbersOf }, { bytesIn }, { work }, { ticks }] = [await core("numbers.js"), await core("mend.js"), await core("calc.js"), await import(`file://${join(PLUGIN, "web/ui/design.js").replaceAll("\\", "/")}`)];
+  // 照浏览器自己说的系统认
+  const own = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const baseOn = async (userAgent, n) => {
+    Object.defineProperty(globalThis, "navigator", { value: { userAgent }, configurable: true });
+    try {
+      return (await import(`file://${join(PLUGIN, "web/core/i18n.js").replaceAll("\\", "/")}?on=${n}`)).units.base;
+    } finally {
+      if (own) Object.defineProperty(globalThis, "navigator", own);
+      else delete globalThis.navigator;
+    }
+  };
+  assert.equal(await baseOn("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)", 1), 1000);
+  assert.equal(await baseOn("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36", 2), 1024);
+  assert.equal(await baseOn("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15", 3), 1024);
+  assert.equal(i18n.units.base, 1024);
+  const all = disk.tools.describe.run({}).size_on_disk;
+  i18n.units.base = 1000;
+  try {
+    // 和 sk-core 的 fmt.rs 在 macOS 上写的一样
+    assert.deepEqual([999, 1000, 3_000_000, 3_005_000, 836e9, 2e12].map(i18n.size), ["999 B", "1.0 KB", "3.0 MB", "3.0 MB", "836 GB", "2.0 TB"]);
+    assert.equal(numbersOf("占 3.0 MB")[0].value, 3e6);
+    assert.equal(bytesIn("40 GB"), 40e9);
+    assert.equal((await work([{ name: "x", formula: "3 GB + 500 MB" }], "s1", { now: disk.NOW }))[0].x.value, 3.5e9);
+    assert.ok(ticks(3e9).every((v) => Number.isInteger(v / 1e8)), `刻度是整数：${ticks(3e9).map(i18n.size)}`);
+    // 分档的名字写着 1 MB，就得是 1000 × 1000；程序的过滤式里 mb 总是 1024 × 1024，所以问的是字节数
+    const before = host.calls.length;
+    const [p] = (await drawn({ mark: "histogram", data: [{ from: "sizes" }] })).panels;
+    const asked = host.calls.slice(before).map((c) => JSON.stringify(c)).join("\n");
+    assert.ok(asked.includes(">=1000000b") && asked.includes(">=100000000000b") && !/>=\d+mb/.test(asked), asked.slice(0, 600));
+    assert.deepEqual([p.rows.at(-1).name, p.rows.at(-1).of], ["100 GB 以上", { min: 100e9 }]);
+    assert.ok(Math.abs(p.rows.reduce((n, r) => n + r.value, 0) - all) < 2 ** 21);
+  } finally {
+    i18n.units.base = 1024;
+  }
+  // 除了过滤式和上下文长度，哪里都不自己写 1024
+  const files = readdirSync(join(PLUGIN, "web"), { recursive: true }).filter((f) => f.endsWith(".js") && !f.endsWith("pricelist.js"));
+  const own1024 = files.flatMap((f) => readFileSync(join(PLUGIN, "web", f), "utf8").split("\n").filter((l) => /\b1024\b/.test(l) && !/^\s*(?:\/\/|\/?\*)/.test(l) && !/matching\(|token|\}k`|units = /.test(l)).map((l) => `${f}：${l.trim().slice(0, 120)}`));
+  assert.deepEqual(own1024, []);
 });
 
 test("设计图表 · 大小分布、日历、流向、容量条：数字对得上，没画进来的写明", async () => {

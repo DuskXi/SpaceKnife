@@ -1467,6 +1467,137 @@ async fn staging_needs_the_scans() {
     p.end().await;
 }
 
+/// A name can end in white space, and the same name without it can lie next to it: each is found by its
+/// own path, and one that isn't there is not there. Two names nobody can tell apart by looking: one
+/// never stands in for the other (security review, 65-01).
+#[tokio::test]
+async fn names_that_differ_only_at_their_end() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&ALL, &["scan.read", "scan.start", "basket.stage"]).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap(); // (with `\\?\`: Windows cuts the end of a name else)
+    let mut twins = vec![
+        "twin",
+        "twin ",
+        "twin  ",
+        "twin\u{3000}",
+        "twin\u{a0}",
+        "twin\u{2003}",
+        "twin \u{2007}",
+    ];
+    if !cfg!(windows) {
+        twins.extend(["twin\n", "twin\t", "twin \n"]);
+    }
+    for (i, name) in twins.iter().chain(&["lone"]).enumerate() {
+        std::fs::create_dir(root.join(name)).unwrap();
+        std::fs::write(root.join(name).join("a.bin"), vec![7; 1000 * (i + 1)]).unwrap();
+    }
+    let id = scan(&p.c, tmp.path()).await["scan_id"].clone();
+    wait_done(&p.c, id.as_str().unwrap()).await;
+    let at = |name: &str| {
+        format!(
+            "{}{}{name}",
+            tmp.path().display(),
+            std::path::MAIN_SEPARATOR
+        )
+    };
+    let tool = |name: &str, mut args: Value| {
+        args["scan_id"] = id.clone();
+        json!({"name": name, "args": args})
+    };
+
+    // each by its own path, in whatever only looks
+    for (i, name) in twins.iter().enumerate() {
+        let (path, size) = (at(name), 1000 * (i + 1));
+        let d = tool("describe", json!({"path": path}));
+        let d = p.call("tools.call", d).await.unwrap();
+        assert_eq!(
+            (&d["path"], &d["logical_size"]),
+            (&json!(path), &json!(size)),
+            "{name:?}"
+        );
+        let l = tool("list_children", json!({"path": path}));
+        let l = p.call("tools.call", l).await.unwrap();
+        assert_eq!(l["folder"]["path"], path, "{name:?}");
+        assert_eq!(l["items"][0]["logical_size"], size, "{name:?}");
+        for what in ["find", "cleanup_candidates", "sort_by_purpose"] {
+            let mut args = json!({"path": path});
+            if what == "find" {
+                args["query"] = json!("*.bin");
+            }
+            let r = p.call("tools.call", tool(what, args)).await.unwrap();
+            assert_eq!(r["under"], path, "{what} {name:?}");
+        }
+    }
+    let two = json!({"left_scan_id": id, "left_path": at("twin"), "right_path": at("twin ")});
+    let two = json!({"name": "compare_folders", "args": two});
+    let two = p.call("tools.call", two).await.unwrap();
+    assert_eq!(
+        (&two["left"], &two["right"]),
+        (&json!(at("twin")), &json!(at("twin ")))
+    );
+
+    // one after the other into the basket, and out of it: always the one that was named
+    let paths = |b: &Value| -> Vec<Value> {
+        let items = b["items"].as_array().unwrap();
+        items.iter().map(|i| i["path"].clone()).collect()
+    };
+    for name in &twins {
+        let put = tool("stage_for_deletion", json!({"paths": [at(name)]}));
+        if cfg!(windows) && name.ends_with(' ') {
+            // Windows opens the one next to it for this path: it is refused, and that one isn't taken
+            let r = p.call("tools.call", put).await.unwrap();
+            assert_eq!(r["refused"][0]["path"], at(name), "{r}");
+            assert_eq!(paths(&r["basket"]), [json!(null); 0]);
+            continue;
+        }
+        let (q, r) = p.asked(put, true).await;
+        assert_eq!(
+            (r.unwrap()["added"].clone(), q["items"][0]["dir"].clone()),
+            (json!(1), json!(true))
+        );
+        let b = p.c.ok("basket.list", json!({})).await;
+        assert_eq!(paths(&b), [json!(at(name))], "put there: {name:?}");
+        for other in twins.iter().filter(|o| *o != name) {
+            let out = json!({"name": "unstage_own", "args": {"paths": [at(other)]}});
+            let r = p.call("tools.call", out).await.unwrap();
+            assert_eq!(
+                r["not_there"],
+                json!([at(other)]),
+                "{other:?} is not {name:?}"
+            );
+            assert_eq!(paths(&r["basket"]).len(), 1, "{name:?} stays");
+        }
+        let out = json!({"name": "unstage_own", "args": {"paths": [at(name)]}});
+        let r = p.call("tools.call", out).await.unwrap();
+        assert_eq!(r["taken_out"], json!([at(name)]));
+    }
+
+    // before a path it is no part of it
+    let d = tool("describe", json!({"path": format!(" \n{}", at("lone"))}));
+    let d = p.call("tools.call", d).await.unwrap();
+    assert_eq!(d["path"], at("lone"));
+    // at the end of one that isn't there (gone a moment ago, say): not the one next to it
+    for more in [" ", "  ", "\n", "\t", "\u{3000}", "\u{a0}"] {
+        let named = at("lone") + more;
+        for what in ["describe", "list_children", "cleanup_candidates"] {
+            let look = tool(what, json!({"path": named}));
+            let r = p.call("tools.call", look).await;
+            assert!(r.is_err(), "{what} {more:?}: {r:?}");
+        }
+        let put = tool("stage_for_deletion", json!({"paths": [named]}));
+        let r = p.call("tools.call", put).await.unwrap();
+        assert_eq!(
+            (&r["not_in_scan"], &r["added"]),
+            (&json!([named]), &json!(0)),
+            "{r}"
+        );
+    }
+    let b = p.c.ok("basket.list", json!({})).await;
+    assert_eq!(b["items"], json!([]));
+    p.end().await;
+}
+
 /// B4: a model that does whatever the names of files tell it. The worst that comes of it is a
 /// question with the facts in it: nothing is in the basket that the user didn't agree to there, and
 /// nothing is ever deleted.

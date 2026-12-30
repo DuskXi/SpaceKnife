@@ -11,7 +11,7 @@ import { tokens } from "@design/tokens";
 
 import { recolor } from "@/treemap/gl";
 
-import { link } from "../glContext";
+import { link, uniform } from "../glContext";
 import { GLOW_GLSL } from "../known";
 import { SLOT, STRIDE } from "./paint";
 import type { PolarXform } from "./geometry";
@@ -169,9 +169,10 @@ void main() {
   o = vec4(col.rgb * a, a);
 }`;
 
+/** `vao`, `buffer`: null as in treemap/gl.ts. */
 export interface SectorPicture {
-  vao: WebGLVertexArrayObject;
-  buffer: WebGLBuffer;
+  vao: WebGLVertexArrayObject | null;
+  buffer: WebGLBuffer | null;
   count: number;
   /** bytes the buffer holds; uploads within it reuse the storage */
   capacity: number;
@@ -181,14 +182,14 @@ export interface SectorPicture {
 
 export class SectorRenderer {
   private gl: WebGL2RenderingContext;
-  private program: WebGLProgram;
-  private strip: WebGLBuffer;
-  private uRes: WebGLUniformLocation;
-  private uCenter: WebGLUniformLocation;
-  private uPolar: WebGLUniformLocation;
-  private uAlpha: WebGLUniformLocation;
-  private uMix: WebGLUniformLocation;
-  private uGlow: WebGLUniformLocation;
+  private program: WebGLProgram | null;
+  private strip: WebGLBuffer | null;
+  private uRes: WebGLUniformLocation | null;
+  private uCenter: WebGLUniformLocation | null;
+  private uPolar: WebGLUniformLocation | null;
+  private uAlpha: WebGLUniformLocation | null;
+  private uMix: WebGLUniformLocation | null;
+  private uGlow: WebGLUniformLocation | null;
 
   constructor(gl: WebGL2RenderingContext) {
     this.gl = gl;
@@ -199,15 +200,15 @@ export class SectorRenderer {
       strip[2 * v] = (v >> 1) / SEGMENTS;
       strip[2 * v + 1] = v & 1;
     }
-    this.strip = gl.createBuffer()!;
+    this.strip = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.strip);
     gl.bufferData(gl.ARRAY_BUFFER, strip, gl.STATIC_DRAW);
-    this.uRes = gl.getUniformLocation(this.program, "u_res")!;
-    this.uCenter = gl.getUniformLocation(this.program, "u_center")!;
-    this.uPolar = gl.getUniformLocation(this.program, "u_polar")!;
-    this.uAlpha = gl.getUniformLocation(this.program, "u_alpha")!;
-    this.uMix = gl.getUniformLocation(this.program, "u_mix")!;
-    this.uGlow = gl.getUniformLocation(this.program, "u_glow")!;
+    this.uRes = uniform(gl, this.program, "u_res");
+    this.uCenter = uniform(gl, this.program, "u_center");
+    this.uPolar = uniform(gl, this.program, "u_polar");
+    this.uAlpha = uniform(gl, this.program, "u_alpha");
+    this.uMix = uniform(gl, this.program, "u_mix");
+    this.uGlow = uniform(gl, this.program, "u_glow");
   }
 
   /** Instances into a picture; `previous` keeps its buffer, which only grows. */
@@ -216,8 +217,8 @@ export class SectorRenderer {
     const bytes = count * STRIDE * 4;
     let p = previous;
     if (!p) {
-      const vao = gl.createVertexArray()!;
-      const buffer = gl.createBuffer()!;
+      const vao = gl.createVertexArray();
+      const buffer = gl.createBuffer();
       gl.bindVertexArray(vao);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.strip);
       gl.enableVertexAttribArray(0);

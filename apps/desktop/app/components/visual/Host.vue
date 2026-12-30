@@ -397,7 +397,8 @@ function drawMain(now: number): boolean {
   const { glc, cur } = st;
   const canvas = glCanvas.value;
   const tc = textCanvas.value;
-  if (!glc || !cur || !canvas || !tc || glc.lost) return false;
+  if (!glc || !cur || !canvas || !tc) return false;
+  if (glc.lost) return lookAtContext?.(), false; // (drawn when it is back)
   const W = cur.frame.info.width;
   const H = cur.frame.info.height;
   fit(canvas, W, H);
@@ -512,10 +513,10 @@ const loops = {
 /** There is no picture, or nothing can be lit in it, and why: said in its place (NoPicture.vue). */
 const trouble = shallowRef<{ what: "picture" | "marks"; how: Trouble; detail: string; tried: boolean } | null>(null);
 let trying = false;
-function failed(what: "picture" | "marks", err: GlError): void {
+function failed(what: "picture" | "marks", err: GlError, tried = trying): void {
   console.error(err);
   if (what === "marks" && trouble.value?.what === "picture") return;
-  trouble.value = { what, how: err.how, detail: err.message, tried: trying };
+  trouble.value = { what, how: err.how, detail: err.message, tried };
   if (what === "marks") return queueMicrotask(remark); // no veil over what can't be lit
   loops.main.stop();
   onLeave(); // nothing of the picture is under the pointer
@@ -552,6 +553,8 @@ async function again(): Promise<void> {
 }
 
 let releaseContext: (() => void) | null = null;
+/** A context that is lost without having said so is waited for as well (watchContext). */
+let lookAtContext: (() => void) | null = null;
 /** Has the marks' layer made ready while nothing else is to be done, before something is pointed at. */
 let warm: (() => void) | null = null;
 
@@ -605,17 +608,25 @@ function acquire(): boolean {
         if (st.settings) st.cur.instance.setFrame(st.cur.frame, st.settings);
       }
     });
-    if (trouble.value?.what !== "picture") loops.main.run();
+    // (a context that is about to go gives nothing before it says so: that looked like a driver that
+    // doesn't take the program, and there is no picture left to go on from)
+    if (!st.cur) applyFrame();
+    else if (trouble.value?.what !== "picture") loops.main.run();
     syncHover("picture"); // a transition cut short never reaches its end
     remark();
   };
-  const unwatch = watchContext(canvas, {
+  const second = trying;
+  const watch = watchContext(canvas, {
+    isLost: () => glc.lost,
     lost: () => loops.main.stop(),
     back: restored,
-    gone: () => failed("picture", new GlError("lost", "")),
+    gone: () => failed("picture", new GlError("lost", ""), second),
   });
+  lookAtContext = watch.look;
+  watch.look();
   releaseContext = () => {
-    unwatch();
+    watch.stop();
+    lookAtContext = null;
     loops.main.stop();
     loops.breath.stop();
     loops.marks.stop();
@@ -987,7 +998,8 @@ function onMenu(ev: MouseEvent): void {
   emit("menu", p.hit, p.f, ev);
 }
 
-const quoteSays = (n: number): string => (window.sk?.platform === "darwin" ? t("选了 {n} 项，松开 ⌘ 就引用给插件，Esc 不引用", { n: fmtInt(n) }) : t("选了 {n} 项，松开 Ctrl 就引用给插件，Esc 不引用", { n: fmtInt(n) }));
+// (⌘Esc is the system's on macOS 26: the page never hears of it. ⌘. is how a Mac cancels)
+const quoteSays = (n: number): string => (window.sk?.platform === "darwin" ? t("选了 {n} 项，松开 ⌘ 就引用给插件，⌘. 不引用", { n: fmtInt(n) }) : t("选了 {n} 项，松开 Ctrl 就引用给插件，Esc 不引用", { n: fmtInt(n) }));
 
 const empty = computed(() => {
   const f = frame.value;

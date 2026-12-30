@@ -1,7 +1,7 @@
 // Put into every frame of a plugin's page by the web view before anything of the plugin's runs
 // (sk_core::plugins::page BRIDGE). It takes away the interfaces that reach the network (what really
-// stops them is the content policy and the web view's settings) and the files dropped on the page,
-// and makes the page's one channel to the program, window.__sk.
+// stops them is the content policy and the web view's settings), the files dropped on the page and
+// what the system would do for it, and makes the page's one channel to the program, window.__sk.
 "use strict";
 (() => {
   // the program's own page that tries the walls (check.html) keeps everything
@@ -47,6 +47,39 @@
     try {
       lock(window, name, undefined);
     } catch {}
+  }
+
+  // What the system does for a page, past the page's own walls: its menu for sharing; voices, some of
+  // which are somebody's server; a picture that floats over other programs, or on another screen; all of
+  // the screen (each web view has it switched off as well); the color of any point of it
+  for (const [of, names] of [
+    [window, ["speechSynthesis", "SpeechSynthesisUtterance", "SpeechRecognition", "webkitSpeechRecognition", "documentPictureInPicture", "EyeDropper"]],
+    [window.Navigator?.prototype, ["share", "canShare"]],
+    [window.SpeechSynthesis?.prototype, ["speak"]],
+    [window.Element?.prototype, ["requestFullscreen", "webkitRequestFullscreen", "webkitRequestFullScreen"]],
+    [window.HTMLVideoElement?.prototype, ["requestPictureInPicture", "webkitSetPresentationMode", "webkitEnterFullscreen", "webkitEnterFullScreen"]],
+    [window.HTMLMediaElement?.prototype, ["remote", "webkitShowPlaybackTargetPicker"]],
+    [window.Clipboard?.prototype, ["read", "readText"]],
+  ]) {
+    for (const name of of ? names : []) {
+      try {
+        lock(of, name, undefined);
+      } catch {}
+    }
+  }
+
+  // The clipboard has what the user copied elsewhere, a password too. When a page wants to read it after
+  // a click, WebKit puts a button "Paste" right under the pointer: one more click, of a double click say,
+  // and the page has it. Above is the interface for that, this the old way. (What the user pastes by
+  // themselves comes all the same, and a page can still copy.)
+  const { apply } = Reflect; // (kept: the page can change its own later)
+  const [lower, begins] = ["".toLowerCase, "".startsWith];
+  const command = window.Document?.prototype.execCommand;
+  if (command) {
+    lock(window.Document.prototype, "execCommand", function execCommand(name, ...more) {
+      const text = `${name}`; // (once: an object could be another name the second time)
+      return !apply(begins, apply(lower, text, []), ["paste"]) && apply(command, this, [text, ...more]);
+    });
   }
 
   // from here on the page's own frame only: no other one gets a channel

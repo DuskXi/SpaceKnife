@@ -173,9 +173,9 @@ const CSS: &str = "text/css; charset=utf-8";
 const NO_FEATURES: &str = "accelerometer=(), autoplay=(), bluetooth=(), camera=(), \
     clipboard-read=(), clipboard-write=(), display-capture=(), fullscreen=(), geolocation=(), \
     gyroscope=(), hid=(), identity-credentials-get=(), idle-detection=(), local-fonts=(), \
-    magnetometer=(), microphone=(), midi=(), payment=(), publickey-credentials-get=(), \
-    screen-wake-lock=(), serial=(), storage-access=(), usb=(), window-management=(), \
-    xr-spatial-tracking=()";
+    magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), \
+    publickey-credentials-get=(), screen-wake-lock=(), serial=(), storage-access=(), usb=(), \
+    web-share=(), window-management=(), xr-spatial-tracking=()";
 
 fn no_body() -> Arc<[u8]> {
     Arc::from(&[][..])

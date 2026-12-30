@@ -500,6 +500,82 @@ async fn a_folder_and_no_release() {
     srv.shutdown();
 }
 
+/// What a plugin from a repository says of itself, in the interface's language: written in Chinese
+/// with English, in English with Chinese, in one language only. (The other sources, and the user
+/// choosing another language: `plugin_languages.rs`.)
+#[tokio::test]
+async fn in_the_interface_language() {
+    use sk_core::i18n::{Language, set_language};
+    /// Back to the language of the other tests, however this one ends.
+    struct Back;
+    impl Drop for Back {
+        fn drop(&mut self) {
+            set_language(Language::ZhCn);
+        }
+    }
+    let _g = LOCK.lock().await;
+    let (srv, c, git) = start().await;
+    let _back = Back;
+    let (zh, en) = (("空间报告", "看文件"), ("Space report", "Sees files"));
+    for (repo, own, other) in [
+        ("a", zh, Some(("en-US", en))),
+        ("b", en, Some(("zh-Hans", zh))),
+        ("c", zh, None),
+    ] {
+        let more = |key: &str, of: fn((&'static str, &'static str)) -> &'static str| {
+            other.map_or_else(String::new, |(tag, w)| {
+                format!("i18n.{tag}.{key} = \"{}\"\n", of(w))
+            })
+        };
+        let text = format!(
+            "manifest = 1\nid = \"lenny.{repo}\"\nversion = \"1.0.0\"\nname = \"{}\"\n{}[requires]\napi = 1\n[page]\nentry = \"index.html\"\n[[permissions]]\nuse = \"scan.read\"\nwhy = \"{}\"\n{}",
+            own.0,
+            more("name", |w| w.0),
+            own.1,
+            more("why", |w| w.1),
+        );
+        let path = format!("/lenny/{repo}");
+        git.put(
+            &path,
+            "v1.0.0",
+            &[("plugin.toml", &text), ("index.html", "<p>")],
+        );
+        let said = |p: &Value| {
+            let word = |v: &Value| v.as_str().unwrap().to_owned();
+            (word(&p["name"]), word(&p["permissions"][0]["why"]))
+        };
+        let wanted = |lang| {
+            let w = match (other, lang) {
+                (None, _) => own,
+                (_, Language::En) => en,
+                _ => zh,
+            };
+            (w.0.to_owned(), w.1.to_owned())
+        };
+        let mut looked = Value::Null;
+        for lang in [Language::En, Language::ZhCn] {
+            set_language(lang);
+            looked = look(&c, &format!("{}{path}", git.base), "").await.unwrap();
+            assert_eq!(said(&looked["plugin"]), wanted(lang), "{repo}");
+        }
+        c.ok(
+            "plugin.install",
+            json!({"preview_id": looked["preview_id"], "permissions": {"scan.read": true}}),
+        )
+        .await;
+        for lang in [Language::En, Language::ZhCn] {
+            set_language(lang);
+            let l = c.ok("plugin.list", json!({})).await;
+            let mut all = l["plugins"].as_array().unwrap().iter();
+            let p = all.find(|p| p["id"] == format!("lenny.{repo}")).unwrap();
+            assert_eq!(said(p), wanted(lang), "{repo}");
+        }
+        c.ok("plugin.uninstall", json!({"id": format!("lenny.{repo}")}))
+            .await;
+    }
+    srv.shutdown();
+}
+
 /// The source of a plugin has its manifest and its page as well, and shows nothing (docs/plugins.md,
 /// section 8.4): it isn't installed, and who chose it hears where the built one is.
 #[tokio::test]

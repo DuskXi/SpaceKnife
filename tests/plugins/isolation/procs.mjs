@@ -3,6 +3,8 @@ import { execFile, spawn } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { promisify } from "node:util";
 
+import * as mac from "./mac.mjs";
+
 const run = promisify(execFile);
 
 /** Windows：一个常驻的 PowerShell，问一次答一次。整套验收要问几百次，每次新起一个太重。它和窗口在同一个
@@ -120,7 +122,7 @@ export async function mainWindow(pid, what, ...more) {
     const [w, h, ...focus] = (await ask(`window ${pid} ${show ?? [what, ...more].join(" ")}`))[0].trim().split(" ");
     return { width: +w, height: +h, focus: focus.join(" ") };
   }
-  if (process.platform !== "linux") return null;
+  if (process.platform !== "linux" && !mac.ready()) return null;
   const x = async (...a) => (await run("xdotool", a.map(String))).stdout.trim();
   // （刚起来的还没露出来：等一等；最小化了的搜不到，用上一次找到的）
   const last = mainWindow.last?.pid === pid ? mainWindow.last.win : null;
@@ -134,19 +136,19 @@ export async function mainWindow(pid, what, ...more) {
   if (what === "restore") await x("windowmap", win, "windowactivate", win);
   if (what === "min") await x("windowminimize", win);
   if (what === "away") {
-    mainWindow.other ??= spawn("xev", ["-geometry", "80x80+0+0", "-name", "other"], { stdio: "ignore" });
+    mainWindow.other ??= process.platform === "darwin" ? mac.other() : spawn("xev", ["-geometry", "80x80+0+0", "-name", "other"], { stdio: "ignore" });
     for (const end = Date.now() + 5000; Date.now() < end; ) {
       const other = await x("search", "--onlyvisible", "--name", "^other$").catch(() => "");
       if (other) { await x("windowactivate", other.split("\n")[0]); break; }
       await new Promise((r) => setTimeout(r, 200));
     }
   }
-  if (what === "back") await x("windowactivate", win);
+  if (what === "back") await x("windowactivate", win, ...(more.length ? ["key", "--delay", 40, ...more] : []));
   if (what === "key") await x("key", "--delay", 40, ...more);
   const at = Object.fromEntries((await x("getwindowgeometry", "--shell", win)).split("\n").map((l) => l.split("=")));
   if (what === "click") await x("mousemove", +at.X + more[0], +at.Y + more[1], "click", 1);
   if (what === "clicked") await x("mousemove", +at.X + more[0], +at.Y + more[1], "click", 1);
-  return { width: +at.WIDTH, height: +at.HEIGHT, focus: "" };
+  return { width: +at.WIDTH, height: +at.HEIGHT, focus: process.platform === "darwin" ? await x("infront") : "" };
 }
 
 /** root 和它的全部子孙；macOS 的 WebKit 进程由 launchd 拉起，按名字算进来。 */

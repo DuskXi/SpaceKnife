@@ -1,8 +1,9 @@
 //! Only in builds of the isolation tests (feature `probe`, never in a release;
 //! tests/plugins/isolation/run.mjs): asks the window's page every 100 ms for an answer and writes
 //! how long each took, in ms, to the file `SPACEKNIFE_PROBE` names, with how large the page is, whether
-//! it has the keyboard and how many keys it has heard; and on Windows, with `SPACEKNIFE_PROBE_CLICK`,
-//! clicks into the open plugin's view now and then, as a user would.
+//! it has the keyboard and how many keys it has heard; on Windows, with `SPACEKNIFE_PROBE_CLICK`,
+//! clicks into the open plugin's view now and then, as a user would; and on macOS, where Safari alone can
+//! look into a page, lets the tests do so through the socket `SPACEKNIFE_PROBE_PAGES` names ([`pages`]).
 
 use std::collections::HashMap;
 use std::io::Write as _;
@@ -29,7 +30,57 @@ pub fn probe_pong(n: u64, page: String) {
     }
 }
 
+/// Each line that comes, `{"page": "main" | "plugin", "js": "…"}`, is answered with a line: what the script
+/// gives, as JSON, or nothing. With `"shot": true` in the place of the script: the page as it is drawn, a
+/// JPEG in base 64.
+#[cfg(target_os = "macos")]
+fn pages(app: &AppHandle) {
+    use std::io::{BufRead as _, BufReader};
+    let Some(path) = std::env::var_os("SPACEKNIFE_PROBE_PAGES") else {
+        return;
+    };
+    let Ok(listener) = std::os::unix::net::UnixListener::bind(path) else {
+        return;
+    };
+    let app = app.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let app = app.clone();
+            std::thread::spawn(move || {
+                let Ok(mut out) = stream.try_clone() else {
+                    return;
+                };
+                for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                    let ask: serde_json::Value = serde_json::from_str(&line).unwrap_or_default();
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    let a = app.clone();
+                    let _ = app.run_on_main_thread(move || {
+                        let said = move |text: String| drop(tx.send(text));
+                        let plugin = ask["page"] == "plugin";
+                        let js = ask["js"].as_str().map(str::to_owned);
+                        let main = a.get_webview_window(crate::window::MAIN);
+                        match (js, main) {
+                            (js, _) if plugin => crate::plugin_view::look(js, said),
+                            (Some(js), Some(w)) => drop(w.eval_with_callback(js, said)),
+                            (None, Some(w)) => {
+                                let _ = w.with_webview(|w| crate::plugin_view::draw(w, said));
+                            }
+                            _ => said(String::new()),
+                        }
+                    });
+                    let text = rx.recv_timeout(Duration::from_secs(10)).unwrap_or_default();
+                    if writeln!(out, "{}", text.replace('\n', " ")).is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+}
+
 pub fn start(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    pages(app);
     let Some(path) = std::env::var_os("SPACEKNIFE_PROBE") else {
         return;
     };

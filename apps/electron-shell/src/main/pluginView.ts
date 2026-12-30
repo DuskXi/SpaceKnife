@@ -88,8 +88,8 @@ interface Shown extends Opened, Tried {
   http: string;
   channel: WebSocket;
   rate: Rate;
-  /** the main process before the view, KB: what a page keeps in blobs is there */
-  before: number;
+  /** what isn't in the page's own process, before the view */
+  before: Beside;
   watch: NodeJS.Timeout;
   over: boolean;
   inSight: boolean;
@@ -380,7 +380,7 @@ export class PluginViews {
     wc.on("did-fail-load", (_e, code, what, url) => console.warn(`[plugin] ${url}: ${what} (${code})`));
     // undici's WebSocket takes headers, which the DOM's type doesn't know
     const channel = new WebSocket(`${http.replace(/^http/, "ws")}/sk/plugins/${o.view}/channel`, { headers: auth } as unknown as string[]);
-    const shown: Shown = Object.assign(state, { ...o, http, channel, rate: new Rate(), before: memoryOf(process.pid), over: false, inSight: true, watch: setInterval(() => this.look(), LOOK_EVERY) });
+    const shown: Shown = Object.assign(state, { ...o, http, channel, rate: new Rate(), before: beside(), over: false, inSight: true, watch: setInterval(() => this.look(), LOOK_EVERY) });
     this.shown = shown;
     await new Promise<void>((done, fail) => {
       channel.addEventListener("open", () => done(), { once: true });
@@ -515,13 +515,32 @@ export class PluginViews {
   private look(): void {
     const s = this.shown;
     if (!s || s.over || s.web.webContents.isDestroyed()) return;
-    const grown = Math.max(0, memoryOf(process.pid) - s.before);
-    if (memoryOf(s.web.webContents.getOSProcessId()) + grown > MEMORY_KB) this.stop(s, "memory");
+    const now = beside();
+    s.before = leastOf(s.before, now);
+    if (memoryOf(s.web.webContents.getOSProcessId()) + grownBy(s.before, now) > MEMORY_KB) this.stop(s, "memory");
   }
 }
 
 /** The program's own page, while it tries the walls. */
 const checkAnswer = (url: string, s: Tried | undefined): Response | null => (url.startsWith(CHECK_URL) && s?.checked ? new Response(checkPage, { headers: { "content-type": "text/html; charset=utf-8" } }) : null);
+
+/** What other processes hold for a page, KB: the main one its blobs, the one that draws (its id as well, it
+ *  may be started anew) its canvases and WebGL's textures. The window's own page has some in there too. */
+export interface Beside {
+  main: number;
+  gpu: { pid: number; kb: number };
+}
+const beside = (): Beside => {
+  const pid = app.getAppMetrics().find((p) => p.type === "GPU")?.pid ?? 0;
+  return { main: memoryOf(process.pid), gpu: { pid, kb: memoryOf(pid) } };
+};
+/** The least it was: what a view before this one had left goes only now and then. */
+export const leastOf = (was: Beside, now: Beside): Beside => ({
+  main: Math.min(was.main, now.main),
+  // (another process than then: all of it is since)
+  gpu: { pid: now.gpu.pid, kb: was.gpu.pid === now.gpu.pid ? Math.min(was.gpu.kb, now.gpu.kb) : 0 },
+});
+export const grownBy = (was: Beside, now: Beside): number => now.main - was.main + (now.gpu.kb - was.gpu.kb);
 
 /** What a process of the app takes, KB; 0 when there is no such one. */
 function memoryOf(pid: number): number {

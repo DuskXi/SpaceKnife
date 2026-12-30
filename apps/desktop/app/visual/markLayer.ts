@@ -12,7 +12,7 @@ import { palette } from "@/lib/theme";
 import { rgba } from "@/treemap/paint";
 
 import type { Space } from "./cells";
-import { GlError, link, watchContext, webgl2 } from "./glContext";
+import { type ContextWatch, GlError, link, uniform, watchContext, webgl2 } from "./glContext";
 import { Shape, Shapes, STRIDE } from "./lit";
 import type { Box } from "./types";
 
@@ -186,11 +186,12 @@ export class MarkLayer {
   private fence: WebGLSync | null = null;
   private last: Sheet | null = null;
 
-  private readonly unwatch: () => void;
+  private readonly watch: ContextWatch;
 
   /** `failed`: nothing can be lit, and why (once); null: it can again. */
   constructor(private readonly canvas: HTMLCanvasElement, private readonly failed: (why: GlError | null) => void) {
-    this.unwatch = watchContext(canvas, {
+    this.watch = watchContext(canvas, {
+      isLost: () => !!this.gl?.isContextLost(),
       lost: this.lost,
       back: this.restored,
       gone: () => this.fail(new GlError("lost", "the context was lost")),
@@ -230,15 +231,17 @@ export class MarkLayer {
         if (this.canvas.width !== 1) this.canvas.width = this.canvas.height = 1;
         this.gl = webgl2(this.canvas, { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false });
       }
-      if (this.gl.isContextLost()) return false;
-      this.rect ??= this.make(RECT_VS, RECT_FS);
-      if (polar) this.polar ??= this.make(POLAR_VS, POLAR_FS);
+      if (!this.gl.isContextLost()) {
+        this.rect ??= this.make(RECT_VS, RECT_FS);
+        if (polar) this.polar ??= this.make(POLAR_VS, POLAR_FS);
+      }
     } catch (err) {
       if (!(err instanceof GlError)) throw err;
       this.fail(err);
       return false;
     }
-    return true;
+    this.watch.look(); // (it is drawn when it is back)
+    return !this.gl.isContextLost();
   }
 
   /** The GPU is still at the last one. */
@@ -314,11 +317,11 @@ export class MarkLayer {
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, shapes.data, 0, n);
   }
 
-  private make(vs: string, fs: string): Program {
+  private make(vs: string, fs: string): Program | null {
     const gl = this.gl!;
     const program = link(gl, vs, fs);
-    const at = (name: string) => gl.getUniformLocation(program, name);
-    return { program, view: at("u_view"), bands: at("u_bands"), origin: at("u_origin"), center: at("u_center") };
+    const at = (name: string) => uniform(gl, program, name);
+    return program && { program, view:at("u_view"), bands: at("u_bands"), origin: at("u_origin"), center: at("u_center") };
   }
 
   private readonly lost = (): void => {
@@ -347,7 +350,7 @@ export class MarkLayer {
   }
 
   drop(): void {
-    this.unwatch();
+    this.watch.stop();
     this.rest();
     this.gl?.getExtension("WEBGL_lose_context")?.loseContext();
     this.gl = this.rect = this.polar = this.fence = null;

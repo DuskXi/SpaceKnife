@@ -91,6 +91,8 @@ export function createProgram({ tool, send, needs: NEEDS, plugin = { id: "lenny.
 
   return {
     answers,
+    /** The tools that are answered here and don't come to `tool`. */
+    own: Object.keys(own),
     /** A message of the page. */
     receive(m) {
       if (m.call) return void answer(m);

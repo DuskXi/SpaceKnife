@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "5b7ecaaeabd8bb9a";
+export const SCHEMA_HASH = "75e41860cbb4bf9e";
 
 export interface AgeCond {
   end: number;
@@ -2004,6 +2004,11 @@ export interface PluginInfo {
   previous: string;
   /** The same of the version `plugin.rollback` goes back to */
   previous_advisories: PluginAdvisory[];
+  /**
+   * The user went back from it: what it stored is nowhere else, and goes when this is uninstalled,
+   * also with `keep_data`
+   */
+  previous_apart: boolean;
   /** Why it can't be used; "" when it can */
   problem: string;
   /**
@@ -2265,6 +2270,11 @@ export interface PluginReplaces {
   changes: PluginChange[];
   /** It was uninstalled before; only its data is still there */
   left: boolean;
+  /**
+   * The user went back from this version; its data as it was then is kept, and gone after this.
+   * It can be the very version that is installed. Empty: none
+   */
+  loses: string;
   same_files: boolean;
   /** The same source: its data and keys go on */
   same_source: boolean;

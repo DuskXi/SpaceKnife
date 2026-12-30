@@ -44,3 +44,6 @@ Thumbs.db
 # Profiler output
 /prof*.out
 *.pdb
+
+# examples/plugins: what npm install writes there; the versions are in package.json
+/examples/plugins/*/package-lock.json

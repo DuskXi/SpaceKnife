@@ -1488,7 +1488,83 @@ const CASES = {
     await until(() => other.chats().length, "看过以后照样能发", 5000);
   },
 
+  async "AI-102 换几种自然的说法说能删，照样要标：removable、Recycle bin candidates、go ahead with、have … cleaned"() {
+    const { claimed, cleaning } = await core("doubt.js");
+    const P = "`D:\\old`";
+    const paths = { at: () => null, resolve: (x) => (/^[A-Z]:\\/.test(x) ? x : null) };
+    const says = [
+      ...["P is removable.", "These are all removable: P", "Recycle bin candidates: P", "Drag P onto the recycle bin.", "The recycle bin is the right place for P.", "Go ahead with P.", "Go ahead: P is not worth keeping.", "The files you keep in P are safe to drop."],
+      ...["You can let `D:\\Backups\\2019\\old-phone-backup` go by now.", "Where that is fine with you, P is good to go.", "This is where the junk and trash files go: P", "You don't need to open P any more."],
+      ...["P 里不需要看的电影占了 20 GB。", "这些已经不需要看了：P", "直接回收站，P", "拖回收站里就行：P", "回收站是它们该去的地方：P"],
+    ].map((x) => x.replace(/\bP\b/, P));
+    assert.deepEqual(says.filter((x) => !cleaning(x)), [], "回答里说能删，没有记号");
+    const asks = [
+      ...["I need to have this drive cleaned up", "I'd like to have my disk cleaned", "Can I have some of it deleted?", "What did you recommend I delete?", "Which ones did you say we remove?", "What's removable here?", "Where is the old junk that has to go?"],
+      ...["删了哪些好？", "删了什么没事？", "删了哪些没关系？", "扔了哪些合适？", "上次清理了还是不够，再找一些"],
+    ];
+    assert.deepEqual(asks.filter((q) => !claimed(P, q, paths).size), [], "用户问的就是删什么，没有记号");
+  },
+
+  async "AI-103 问的是删了什么才好，后面还有半句的，也算在问能不能删"() {
+    const { claimed } = await core("doubt.js");
+    const paths = { at: () => null, resolve: (x) => (/^[A-Z]:\\/.test(x) ? x : null) };
+    const asks = ["删了哪些文件，电脑会快一点？", "删了哪些东西，C 盘能多出 20 GB？", "清理了什么，空间最多？", "哪些适合回收站？", "Which should have been deleted long ago?", "What should have been removed by now?"];
+    assert.deepEqual(asks.filter((q) => !claimed("`D:\\old`", q, paths).size), []);
+  },
+
+  async "AI-104 模型把反斜杠写成两个（程序照收），放到一半停下：放进去了就不能说没有放，也还取得出来"() {
+    const single = (x) => x.replace(/(?!^)\\+/g, "\\");
+    for (const [real, shown] of [["C:\\Users\\lenny\\Downloads\\old", "~\\Downloads\\old"], ["D:\\stuff\\old", "D:\\stuff\\old"]]) {
+      let basket = [];
+      const inside = () => ({ items: basket.map((i) => ({ ...i, path: shown })) });
+      const p = globalThis.P104 ?? (globalThis.P104 = await open("claude"));
+      if (p.all(".question").length) p.click("新对话");
+      Object.assign(p.host.tools, {
+        describe: { run: ({ path }) => ({ path: single(path) === real ? shown : path, kind: "dir", size_on_disk: 5 }) },
+        deletion_basket: { run: inside },
+        stage_for_deletion: { run: (_, signal) => ((basket = [{ mine: true }]), new Promise((_ok, no) => signal?.addEventListener("abort", () => no(signal.reason)))) },
+      });
+      fake.answer = ({ turn }) => (turn ? { text: "好。" } : { calls: [{ name: "stage_for_deletion", args: { scan_id: "s1", paths: [real.replaceAll("\\", "\\\\")] } }] });
+      p.ask("放进去");
+      await until(() => basket.length && p.button("停下"), "在放");
+      p.click("停下");
+      await p.idle();
+      await sleep(2500); // （两秒后再看一眼删除篮才下结论）
+      const card = p.all(".card").at(-1).textContent;
+      assert.match(card, /可能已经放进删除篮/, `${shown} 在篮里，卡片却写：${card.slice(0, 40)}`);
+      assert.ok(p.button("取出来"), "没有「取出来」了");
+    }
+  },
+
+  async "AI-105 macOS 上 GB 按 1000，GiB 还是 1024：真的 900 GiB 不冤枉，多说的 966 GiB 要标"() {
+    const [{ units, size }, { sourcesOf, doubtful }] = [await core("i18n.js"), await core("numbers.js")];
+    units.base = 1000;
+    try {
+      const b = 900 * 2 ** 30;
+      const from = sourcesOf([{ role: "tool", ok: true, text: JSON.stringify({ size_on_disk: b, size_on_disk_text: size(b) }) }]);
+      const marked = (x) => Object.keys(doubtful(`占 ${x}。`, from)).length > 0;
+      assert.deepEqual(["966 GB", "900 GiB", "900 GB", "966 GiB"].map(marked), [false, false, true, true]);
+    } finally {
+      units.base = 1024;
+    }
+  },
+
   // ------------------------------------------------------------------ 查过没有问题的
+
+  async "好的：macOS 的进位下，图和正文都照 1000 写，和程序答的一样；没有的数照样标"() {
+    const [{ units, size }, { sourcesOf, doubtful }] = [await core("i18n.js"), await core("numbers.js")];
+    units.base = 1000;
+    try {
+      const bytes = [3_000_000, 836_250_000_000, 1_005_000_000];
+      assert.deepEqual(bytes.map(size), ["3.0 MB", "836 GB", "1.0 GB"]);
+      const from = sourcesOf([{ role: "tool", ok: true, text: JSON.stringify({ items: bytes.map((b) => ({ size_on_disk: b, size_on_disk_text: size(b) })) }) }]);
+      for (const x of ["3.0 MB", "836 GB", "1.0 GB", "0.8 TB"]) assert.deepEqual(doubtful(`占 ${x}。`, from), {}, x);
+      for (const x of ["2.7 MB", "779 GB", "900 GB", "3.0 GB"]) assert.equal(Object.keys(doubtful(`占 ${x}。`, from)).length, 1, x); // （779 GB 是照 1024 算出来的）
+    } finally {
+      units.base = 1024;
+    }
+  },
+
 
   async "好的：几千个没核对上的数，加粗的、夹着路径的、在表格里的，画「?」时页面也不停住（AI-98）"() {
     const forms = {
@@ -1812,9 +1888,11 @@ if (only) {
     process.exit(1);
   }
 }
+/** 审查定了可以留到下一版的：照样跑、照样显示，没过不算失败。改好以后从这里去掉。 */
+const LATER = ["AI-105 "];
 describe("审查", { concurrency: 8 }, () => {
   for (const name of Object.keys(CASES)) {
-    test(name, async () => {
+    test(name, { todo: LATER.some((x) => name.startsWith(x)) && "留到下一版" }, async () => {
       const { NODE_TEST_CONTEXT, ...env } = process.env;
       const said = await new Promise((done) => execFile(process.execPath, [import.meta.filename], { env: { ...env, SK_REVIEW_CASE: name }, timeout: 30_000 * PATIENCE }, (e, _out, err) => done(e ? err.trim() || String(e) : null)));
       assert.equal(said, null, said ?? "");

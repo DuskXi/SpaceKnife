@@ -977,7 +977,6 @@ mod tests {
 
     #[test]
     fn meta_is_translated_and_keeps_the_chinese_name_searchable() {
-        let _g = i18n::TEST_LOCK.lock();
         let tmp = tempfile::tempdir().unwrap();
         let st = SettingsStore::new(Some(tmp.path().join("s.json")));
         let state = st.state();
@@ -988,9 +987,9 @@ mod tests {
             .find(|m| m.key == "general.language")
             .unwrap();
         assert_eq!(lang.name, "界面语言");
-        i18n::set_language(i18n::Language::En);
+        let english = i18n::speaking(i18n::Language::En);
         let meta = meta();
-        i18n::set_language(i18n::Language::ZhCn);
+        drop(english);
         let lang = meta.iter().find(|m| m.key == "general.language").unwrap();
         assert_ne!(lang.name, "界面语言");
         assert!(lang.synonyms.iter().any(|s| s == "界面语言"));

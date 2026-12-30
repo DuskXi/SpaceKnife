@@ -1174,7 +1174,7 @@ fn clean_updates_folder() {
 
 #[test]
 fn the_note_of_an_undone_update() {
-    let _g = crate::i18n::TEST_LOCK.lock();
+    use crate::i18n::{Language, speaking};
     let tmp = tempfile::tempdir().unwrap();
     let folder = tmp.path().join("updates");
     std::fs::create_dir(&folder).unwrap();
@@ -1204,7 +1204,7 @@ fn the_note_of_an_undone_update() {
         "the latest first"
     );
     assert_eq!(all[1].1, note);
-    crate::i18n::set_language(crate::i18n::Language::En);
+    let english = speaking(Language::En);
     assert_eq!(
         all[1].1.reason(),
         "0.3.6 was put in place but didn't start; the previous version is back"
@@ -1213,7 +1213,7 @@ fn the_note_of_an_undone_update() {
         all[0].1.reason(),
         "The update to 0.3.7 didn't complete; the previous version is back"
     );
-    crate::i18n::set_language(crate::i18n::Language::ZhCn);
+    drop(english);
     assert_eq!(
         all[1].1.reason(),
         "0.3.6 换上之后没能启动，已换回原来的版本"
@@ -1225,9 +1225,9 @@ fn the_note_of_an_undone_update() {
         rollback::WHY_PLACE,
     ] {
         let r = rollback::Rollback::new("0.3.6", why, "", None);
-        crate::i18n::set_language(crate::i18n::Language::En);
+        let english = speaking(Language::En);
         let en = r.reason();
-        crate::i18n::set_language(crate::i18n::Language::ZhCn);
+        drop(english);
         assert!(en.contains("0.3.6") && en != r.reason(), "{why}: {en}");
     }
     // once that version runs (or a newer one), its note goes with the rest of its update

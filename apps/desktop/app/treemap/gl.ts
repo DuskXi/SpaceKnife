@@ -6,7 +6,7 @@
 // can be drawn under an affine transform and an opacity, which is all the zoom animation needs, and
 // with its fills on their way from other ones (another class level).
 
-import { link, webgl2 } from "@/visual/glContext";
+import { link, uniform, webgl2 } from "@/visual/glContext";
 import { GLOW_GLSL } from "@/visual/known";
 
 import { STRIDE } from "./paint";
@@ -121,9 +121,10 @@ void main() {
   o = vec4(col.rgb * a, a);
 }`;
 
+/** `vao`, `buffer`: null when the context was lost (visual/glContext.ts), and nothing is drawn. */
 export interface Picture {
-  vao: WebGLVertexArrayObject;
-  buffer: WebGLBuffer;
+  vao: WebGLVertexArrayObject | null;
+  buffer: WebGLBuffer | null;
   count: number;
   capacity: number; // bytes the buffer holds: it only grows, and is updated in place
   /** the fills it had, only while they change to the ones it has */
@@ -132,28 +133,28 @@ export interface Picture {
 
 export class GlRenderer {
   private gl: WebGL2RenderingContext;
-  private program: WebGLProgram;
-  private quad: WebGLBuffer;
-  private uRes: WebGLUniformLocation;
-  private uXform: WebGLUniformLocation;
-  private uAlpha: WebGLUniformLocation;
-  private uScale: WebGLUniformLocation;
-  private uMix: WebGLUniformLocation;
-  private uGlow: WebGLUniformLocation;
+  private program: WebGLProgram | null;
+  private quad: WebGLBuffer | null;
+  private uRes: WebGLUniformLocation | null;
+  private uXform: WebGLUniformLocation | null;
+  private uAlpha: WebGLUniformLocation | null;
+  private uScale: WebGLUniformLocation | null;
+  private uMix: WebGLUniformLocation | null;
+  private uGlow: WebGLUniformLocation | null;
 
   constructor(canvas: HTMLCanvasElement) {
     const gl = webgl2(canvas); // the host's context (visual/glContext.ts)
     this.gl = gl;
     this.program = link(gl, VS, FS);
-    this.quad = gl.createBuffer()!;
+    this.quad = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
-    this.uRes = gl.getUniformLocation(this.program, "u_res")!;
-    this.uXform = gl.getUniformLocation(this.program, "u_xform")!;
-    this.uAlpha = gl.getUniformLocation(this.program, "u_alpha")!;
-    this.uScale = gl.getUniformLocation(this.program, "u_scale")!;
-    this.uMix = gl.getUniformLocation(this.program, "u_mix")!;
-    this.uGlow = gl.getUniformLocation(this.program, "u_glow")!;
+    this.uRes = uniform(gl, this.program, "u_res");
+    this.uXform = uniform(gl, this.program, "u_xform");
+    this.uAlpha = uniform(gl, this.program, "u_alpha");
+    this.uScale = uniform(gl, this.program, "u_scale");
+    this.uMix = uniform(gl, this.program, "u_mix");
+    this.uGlow = uniform(gl, this.program, "u_glow");
   }
 
   /** Instances into a picture. `previous` keeps its vertex array and its buffer, which only grows
@@ -172,8 +173,8 @@ export class GlRenderer {
       previous.count = count;
       return previous;
     }
-    const vao = gl.createVertexArray()!;
-    const buffer = gl.createBuffer()!;
+    const vao = gl.createVertexArray();
+    const buffer = gl.createBuffer();
     gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
     gl.enableVertexAttribArray(0);
@@ -255,11 +256,11 @@ export function fillsOf(data: Float32Array, count: number, stride: number = STRI
 
 /** Attribute 7 of a picture: the fills it had, to be drawn on their way to the ones it has; null:
  * they have arrived, the buffer goes. */
-export function recolor(gl: WebGL2RenderingContext, p: { vao: WebGLVertexArrayObject; from?: WebGLBuffer | null }, fills: Float32Array | null): void {
+export function recolor(gl: WebGL2RenderingContext, p: { vao: WebGLVertexArrayObject | null; from?: WebGLBuffer | null }, fills: Float32Array | null): void {
   if (!fills && !p.from) return;
   gl.bindVertexArray(p.vao);
   if (fills) {
-    p.from ??= gl.createBuffer()!;
+    p.from ??= gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, p.from);
     gl.bufferData(gl.ARRAY_BUFFER, fills, gl.STREAM_DRAW);
     gl.enableVertexAttribArray(7);

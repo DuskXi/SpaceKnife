@@ -1,11 +1,16 @@
 // 起一份真的 SpaceKnife（Electron 或 Tauri 外壳），像用户那样操作它的窗口和插件的面板。
-// 窗口经浏览器的远程调试口操作。Windows 本机要在隐藏桌面里跑（packaging/hidden-desktop.ps1）。
+// 窗口经浏览器的远程调试口操作。Windows 本机要在隐藏桌面里跑（packaging/hidden-desktop.ps1）。Tauri 在 Linux 上走 WebKit
+// 的检查器（程序是 ../isolation/inspectable.mjs 编的那份），在 macOS 上走测试用的程序自己的口子（带 probe 特性的那份）。
 
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import net from "node:net";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+
+import { targets, WebKit } from "../ai-chat/webkit.mjs";
+import { forget, MacPage } from "../isolation/mac.mjs";
 
 const ROOT = resolve(import.meta.dirname, "../../..");
 const SHELL_DIR = join(ROOT, "apps", "electron-shell");
@@ -106,6 +111,22 @@ export class Page {
     writeFileSync(file, Buffer.from(data, "base64"));
   }
   close = () => this.ws.close();
+  /** 同样的一个页面，在 WebKit 里：Tauri 在 Linux（`port` 是检查器的）、macOS（是套接字的路径）上。 */
+  static async webkit(port, start, place) {
+    let w;
+    if (process.platform === "darwin") {
+      w = await until(() => new MacPage(start.startsWith("skplugin") ? "plugin" : "main", place).open(port), "测试程序的口子", 60);
+      // （一个套接字问得到两边；插件的页面换了，答的就是新的那个）
+      await until(async () => String((await w.evaluate("location.href")).result?.value).startsWith(start), `页面 ${start}`, 60);
+    } else {
+      const { socket } = await until(async () => (await targets(port)).find((x) => x.url.startsWith(start)), `页面 ${start}`, 60);
+      w = await new WebKit(place).open(socket);
+    }
+    const p = new Page();
+    p.call = (method, params) => w.call(method, params);
+    p.close = () => (w.ws ? w.ws.close() : w.socket.end());
+    return p;
+  }
 }
 
 const freePort = () => new Promise((ok) => {
@@ -122,12 +143,15 @@ const more = (name) => process.env[name]?.split(" ").filter(Boolean) ?? [];
 /** @param o `shell`: electron / tauri；`cli`：后端（electron）；`app`：带调试口的 Tauri 程序；`home`：它的数据放哪；`env`：另外的环境变量 */
 export async function startProgram({ shell, cli, app: file, home, env: extra = {} }) {
   const tauri = shell === "tauri";
+  const webkit = tauri && process.platform !== "win32";
   const ready = join(home, "ready.json");
   rmSync(ready, { force: true });
   mkdirSync(home, { recursive: true });
   const env = { ...process.env, ...extra, SPACEKNIFE_HOME: home, SPACEKNIFE_READY_FILE: ready, SPACEKNIFE_SYSTEM_LOCALE: "zh-CN", SPACEKNIFE_LANGUAGE: undefined, ELECTRON_RUN_AS_NODE: undefined };
   const ports = tauri ? [await freePort(), await freePort()] : [];
-  if (tauri) Object.assign(env, Object.fromEntries(["SK_TEST_WEBVIEW_ARGS", "SK_TEST_PLUGIN_ARGS"].map((name, i) => [name, [`--remote-debugging-port=${ports[i]}`, ...more("SK_GPU_ARGS")].join(" ")])));
+  if (webkit && process.platform === "darwin") env.SPACEKNIFE_PROBE_PAGES = ports[0] = ports[1] = join(tmpdir(), `sk-dc-${process.pid}`); // （路径最长 103 个字符）
+  else if (webkit) env.WEBKIT_INSPECTOR_HTTP_SERVER = `127.0.0.1:${(ports[1] = ports[0])}`;
+  else if (tauri) Object.assign(env, Object.fromEntries(["SK_TEST_WEBVIEW_ARGS", "SK_TEST_PLUGIN_ARGS"].map((name, i) => [name, [`--remote-debugging-port=${ports[i]}`, ...more("SK_GPU_ARGS")].join(" ")])));
   else Object.assign(env, { SPACEKNIFE_UI: join(ROOT, "apps", "desktop", ".output", "public"), ...(cli && { SPACEKNIFE_CLI: resolve(cli) }) });
   const exe = tauri ? resolve(file) : createRequire(join(SHELL_DIR, "package.json"))("electron");
   const child = spawn(exe, tauri ? [] : [SHELL_DIR, "--remote-debugging-port=0", ...more("SKP_ELECTRON_ARGS")], { env, stdio: ["ignore", "pipe", "pipe"] });
@@ -141,14 +165,21 @@ export async function startProgram({ shell, cli, app: file, home, env: extra = {
   }, "程序起来", 60);
   app.backend = await new Backend().open(info.url, info.token);
   const mainPort = tauri ? ports[0] : await until(() => /DevTools listening on ws:\/\/[^:]+:(\d+)/.exec(lines.find((l) => l.startsWith("DevTools listening")) ?? "")?.[1], "调试口");
-  app.main = await Page.find(mainPort, tauri ? "http://tauri.localhost" : "app://");
+  app.main = webkit ? await Page.webkit(mainPort, "tauri://") : await Page.find(mainPort, tauri ? "http://tauri.localhost" : "app://");
   app.panel = async (id) => {
-    const p = await Page.find(tauri ? ports[1] : mainPort, tauri ? `http://skplugin.${id}.localhost/` : `skplugin://${id}`);
+    // （真的鼠标要知道插件的视图在窗口里的哪里）
+    const place = () => app.main.eval(`(() => { const r = document.querySelector(".plugin-place").getBoundingClientRect(); return [r.left, r.top]; })()`);
+    const p = webkit ? await Page.webkit(mainPort, `skplugin://${id}`, place) : await Page.find(tauri ? ports[1] : mainPort, tauri ? `http://skplugin.${id}.localhost/` : `skplugin://${id}`);
     await until(() => p.eval(`document.readyState === "complete" && !!document.querySelector(".top select")`), "插件的页面");
     p.before = () => app.main.eval(`document.hasFocus() && (document.activeElement?.blur(), document.querySelector(".plugin-place")?.focus())`);
     return p;
   };
   await until(async () => (await app.backend.call("system.info")).sessions >= 2, "界面连上后端", 60);
+  if (process.platform === "darwin") {
+    // 没有「完全磁盘访问权限」时，开始扫描先问一句
+    await app.backend.call("settings.update", { values: { "scan.protected_places": "allow" } });
+    await forget(app.main.eval.bind(app.main));
+  }
   await sleep(1000);
   app.stop = async () => {
     await Promise.race([app.backend.call("app.shutdown").catch(() => {}), sleep(3000)]);

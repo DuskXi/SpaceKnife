@@ -14,6 +14,7 @@ import { answerMessage, callsOf, cutShort, markOf, moreMessage, newId, parseArgs
 import { CALC, calcTool, calculate, earlier } from "./calc.js";
 import { derived, summed } from "./derive.js";
 import { instead, isGone } from "./gone.js";
+import { asWritten } from "./home.js";
 import { Live, madeOf } from "./live.js";
 import { isLost, lookFor, OWN } from "./lost.js";
 import { exact, mend, notesOf, READS } from "./mend.js";
@@ -34,6 +35,8 @@ export const ROUNDS = 24;
 const ROOMY = 30_000;
 /** The longest a service's "try again later" is waited for, seconds. */
 const PATIENCE = 30;
+/** The longest an answer that is there waits for what is only nice to know beside it, milliseconds. */
+const SOON = 2000;
 
 const sleep = (ms, signal) =>
   new Promise((done, failed) => {
@@ -42,6 +45,12 @@ const sleep = (ms, signal) =>
     const timer = setTimeout(() => (signal?.removeEventListener("abort", stop), done()), ms);
     signal?.addEventListener("abort", stop, { once: true });
   });
+/** What `ask(signal)` says within SOON, else nothing; what it still waits for then is called off.
+ *  (The web view of the first macOS 14 can't join two signals into one.) */
+const soon = (ask, signal) => {
+  const stop = new AbortController();
+  return Promise.race([ask(stop.signal), sleep(SOON, signal)]).catch(() => null).finally(() => stop.abort());
+};
 
 /**
  * Goes on with a conversation that ends in a question or in tool results.
@@ -217,8 +226,8 @@ async function answering(chat, { signal, changed, mayGo = () => true }) {
           changed(answer);
         }
         if (service.onGpu && !facts.remote) {
-          const [part, mine] = [await service.onGpu(by.model, { signal }).catch(() => null), answer];
-          if (part !== null && part < 0.99) (mine.partly = part), changed(mine);
+          const [part, mine] = [await soon((signal) => service.onGpu(by.model, { signal }), signal), answer];
+          if (part != null && part < 0.99) (mine.partly = part), changed(mine);
         }
         if (charts !== "eager" || answer.stop !== "end" || round + 1 >= ROUNDS || !askMore(chat, question)) return;
         const asks = moreMessage(more(question.text));
@@ -309,6 +318,12 @@ async function patiently(answer, signal, changed, ask) {
       changed(answer);
     }
   }
+}
+
+/** The same for the call as the model made it, whichever way it wrote the paths. */
+async function putIn({ paths, scan_id }, said) {
+  const theirs = [...(said.basket?.items ?? []), ...(said.refused ?? [])].map((x) => x.path).concat(said.not_in_scan ?? []);
+  return stagedOf((await asWritten([paths].flat().filter((p) => typeof p === "string"), theirs, scan_id)).paths, said);
 }
 
 /** What the program said about putting `asked` into the Delete basket, for the user: from its whole
@@ -501,7 +516,7 @@ async function carryOut(call, { tools, asked, declined, room, ratio, signal, pic
     const { text: short, cut } = fit(derived(said, { whole }), room, ratio);
     const special = open ? await specials(call, said, { asked, signal }) : [];
     const text = withMore(short, { ...summed(said, short), ...(special.length && { stands_out: special }) });
-    return { ok: true, text, ...(cut && { cut }), ...(call.name === STAGE && { staged: stagedOf([call.args.paths].flat().filter((p) => typeof p === "string"), said) }) };
+    return { ok: true, text, ...(cut && { cut }), ...(call.name === STAGE && { staged: await putIn(call.args, said) }) };
   } catch (e) {
     signal?.throwIfAborted();
     if (isGone(e) || isLost(e)) throw e;

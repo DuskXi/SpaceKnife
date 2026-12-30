@@ -527,6 +527,75 @@ fn back_to_the_version_before() {
     );
 }
 
+/// One version is kept. When the user went back from it, what they did in it last is nowhere else:
+/// that it goes is said before.
+#[test]
+fn what_is_lost_with_the_version_that_is_kept() {
+    let b = bench();
+    let id = "lenny.page";
+    let look = |version: &str, source: Source| {
+        let files = page_files(&PAGE.replace("1.0.0", version));
+        let files = Files::read(&b.folder(&files)).unwrap();
+        b.p.inspect(files, source).unwrap()
+    };
+    let repo = |version: &str| look(version, from_repository(version, ""));
+    let loses = |p: &Preview| p.replaces.as_ref().unwrap().loses.clone();
+    let install = |p: &Preview| b.p.install(&p.id, &yes(&["net"])).map(|_| ());
+    let note = b.p.dirs.storage(id).join("chat.json");
+    let write = |text: &str| {
+        std::fs::create_dir_all(note.parent().unwrap()).unwrap();
+        std::fs::write(&note, text).unwrap();
+    };
+    let is = |version: &str, data: &str| {
+        assert_eq!(b.p.get(id).unwrap().record.version, version);
+        assert_eq!(std::fs::read_to_string(&note).unwrap(), data);
+    };
+    // from one to the next, and to an older one from there: the data goes on
+    install(&repo("1.0.0")).unwrap();
+    write("one");
+    for (version, next) in [("1.1.0", "1.2.0"), ("1.2.0", "1.1.0")] {
+        let p = repo(version);
+        assert_eq!(loses(&p), "");
+        install(&p).unwrap();
+        assert_eq!((loses(&repo(next)), loses(&repo(version))), <_>::default());
+    }
+    write("two");
+    let before = repo("1.3.0");
+    assert_eq!(loses(&before), "");
+
+    // gone back: that very version, another one, and one from elsewhere all take its place
+    b.p.rollback(id).unwrap();
+    is("1.1.0", "one");
+    write("one, later");
+    // a dialog from before that didn't say it: nothing is done
+    assert_eq!(install(&before).unwrap_err().code, "changed");
+    is("1.1.0", "one, later");
+    for version in ["1.2.0", "1.3.0"] {
+        assert_eq!(loses(&repo(version)), "1.2.0");
+        assert_eq!(loses(&look(version, Source::File)), "1.2.0");
+    }
+    assert_eq!(loses(&repo("1.1.0")), "", "the same files once more");
+    // another process says so too
+    let again = plugins(b.tmp.path(), "0.3.8");
+    let files = Files::read(&b.folder(&page_files(&PAGE.replace("1.0.0", "1.2.0")))).unwrap();
+    let p = again.inspect(files, from_repository("1.2.0", "")).unwrap();
+    assert_eq!(loses(&p), "1.2.0");
+
+    // what the dialog points to: nothing is lost that way, however often
+    for (version, data) in [("1.2.0", "two"), ("1.1.0", "one, later"), ("1.2.0", "two")] {
+        b.p.rollback(id).unwrap();
+        is(version, data);
+    }
+    // forward again, 1.1.0 has what was done after going back to it
+    assert_eq!(loses(&repo("1.3.0")), "1.1.0");
+    b.p.rollback(id).unwrap();
+
+    // the user goes on all the same: with the data of now, as it said; and it is said once
+    install(&repo("1.2.0")).unwrap();
+    is("1.2.0", "one, later");
+    assert_eq!(loses(&repo("1.3.0")), "");
+}
+
 /// What the user took away or changed since the update holds when they go back.
 #[test]
 fn going_back_gives_nothing_back() {
@@ -1263,6 +1332,29 @@ fn another_program_version() {
     let p = plugins(b.tmp.path(), "0.3.10");
     assert!(p.get(&id).unwrap().works());
     assert!(known(cache_path()).is_some());
+}
+
+/// Why one doesn't work is kept with it: read again, once, when the interface language is another.
+#[test]
+fn why_it_does_not_work_in_the_language_there_is() {
+    use crate::i18n::speaking;
+    let _chinese = speaking(Language::ZhCn);
+    let b = bench();
+    let id = b.add(&pack_files("1.0.0", RULES), &Consent::default());
+    let p = plugins(b.tmp.path(), "0.3.7");
+    let why = || match p.get(&id).unwrap().state {
+        State::Unfit(why) => why,
+        other => panic!("{other:?}"),
+    };
+    let chinese = why();
+    assert!(!p.follow(|| true), "that was read already");
+    let english = speaking(Language::En);
+    assert!(p.follow(|| true));
+    assert!(why().is_ascii() && !chinese.is_ascii(), "{}", why());
+    assert!(!p.follow(|| true));
+    drop(english);
+    assert!(p.follow(|| true));
+    assert_eq!(why(), chinese);
 }
 
 #[test]

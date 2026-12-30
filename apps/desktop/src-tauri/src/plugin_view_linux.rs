@@ -416,15 +416,23 @@ pub fn let_go(shown: Shown) {
         unsafe {
             let name = c"script-message-received".as_ptr();
             let signal = g::g_signal_lookup(name, m.type_().into_glib());
-            g::g_signal_handlers_disconnect_matched(
-                m.as_ptr(),
-                g::G_SIGNAL_MATCH_ID,
-                signal,
-                0,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            );
+            // One by one: there is a call for all of them, but GLib before 2.78 (Ubuntu 22.04, Debian 12,
+            // RHEL 9) lets none go that is asked for by its signal alone, without a word
+            loop {
+                let one = g::g_signal_handler_find(
+                    m.as_ptr(),
+                    g::G_SIGNAL_MATCH_ID,
+                    signal,
+                    0,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                );
+                if one == 0 {
+                    break;
+                }
+                g::g_signal_handler_disconnect(m.as_ptr(), one);
+            }
         }
     }
 }

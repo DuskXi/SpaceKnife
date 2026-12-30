@@ -375,6 +375,74 @@ describe("a plugin changes the picture", () => {
     act("pointerup");
   });
 
+  it("lets no key through that was pressed before the keyboard was here", () => {
+    const press = (type: string, timeStamp: number, isTrusted = true) => noteUser({ type, key: "Delete", timeStamp, isTrusted, target: document.querySelector(".picture") } as unknown as Event);
+    set({ plugin: { id: "a", name: "A", view: "p" } as never });
+    focus.mockReturnValue(true);
+    window.dispatchEvent(new Event("focus"));
+    vi.advanceTimersByTime(5000); // (what else holds keys off is over)
+    const came = performance.now();
+    // the plugin's page had it, and gave it back now
+    expect(press("keydown", came - 2500)).toBe(true);
+    expect(press("keydown", came + 1)).toBe(false);
+    // brought by a press: what was typed right after that is meant for here, though the page heard of the
+    // keyboard only later
+    window.dispatchEvent(new Event("focus"));
+    press("pointerdown", came - 100);
+    press("pointerup", came - 90);
+    expect(press("keydown", came - 50)).toBe(false);
+    expect(press("keydown", came - 150)).toBe(true);
+    // it went to the plugin: what comes before it is back wasn't meant for here, however new
+    focus.mockReturnValue(false);
+    window.dispatchEvent(new Event("blur"));
+    expect(press("keydown", performance.now())).toBe(true);
+    // here, though nobody said so: one key is lost at most
+    focus.mockReturnValue(true);
+    press("keydown", performance.now() - 5);
+    expect(press("keydown", performance.now() + 1)).toBe(false);
+    // a clock that has nothing to do with this one; no plugin
+    expect(press("keydown", came - 3_600_000)).toBe(false);
+    set({ plugin: null });
+    expect(press("keydown", came - 150)).toBe(false);
+  });
+
+  it("holds the next keys off when the user is back, not when this page got the keyboard behind another window", async () => {
+    const press = () => noteUser({ type: "keydown", key: "Delete", timeStamp: performance.now() + 1, isTrusted: true, target: document.querySelector(".picture") } as unknown as Event);
+    set({ plugin: { id: "a", name: "A", view: "p" } as never });
+    // they type to the plugin, and go to another window
+    focus.mockReturnValue(false);
+    window.dispatchEvent(new Event("blur"));
+    await Promise.resolve();
+    front = false;
+    // its page is put away meanwhile: this one is told that it has the keyboard, in a window that isn't in front
+    window.dispatchEvent(new Event("focus"));
+    vi.advanceTimersByTime(60_000);
+    // back, and they type on
+    front = true;
+    focus.mockReturnValue(true);
+    window.dispatchEvent(new Event("focus"));
+    vi.advanceTimersByTime(200);
+    expect([press(), press()]).toEqual([true, true]);
+    vi.advanceTimersByTime(600); // they stopped, and saw where they are
+    expect(press()).toBe(false);
+    set({ plugin: null });
+  });
+
+  it("leaves the keys alone where the events are on another clock", async () => {
+    vi.resetModules();
+    const [fresh, store] = [await import("./pluginShow"), await import("./store")];
+    const press = (type: string, ago: number) => fresh.noteUser({ type, key: "a", timeStamp: performance.now() - ago, isTrusted: true, target: document.querySelector(".picture") } as unknown as Event);
+    store.set({ plugin: { id: "a", name: "A", view: "p" } as never });
+    // (what listens here for the focus is the first one's as well)
+    press("pointermove", 45_000);
+    window.dispatchEvent(new Event("blur"));
+    expect(press("keydown", 45_000)).toBe(false);
+    press("pointermove", 45_300); // a slow one says nothing
+    expect(press("keydown", 45_000)).toBe(false);
+    press("pointermove", 3); // the same clock, and it was busy before
+    expect(press("keydown", 45_000)).toBe(true);
+  });
+
   it("takes a filter that can't be read away again", async () => {
     expect(await show({ filter: "((" })).toMatchObject({ not_done: [{ what: "filter", why: "" }] });
     expect(get().views.v1).toMatchObject({ filterText: "", filterBy: undefined });

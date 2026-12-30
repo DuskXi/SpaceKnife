@@ -19,6 +19,9 @@ pub mod plugin_view;
 pub mod portable;
 #[cfg(feature = "probe")]
 pub mod probe;
+// it lets scripts into the pages and leaves walls out: no optimized build has it, whatever a workflow says
+#[cfg(all(feature = "probe", not(debug_assertions)))]
+compile_error!("the feature `probe` is for the isolation tests alone, in a debug build");
 pub mod startup_check;
 pub mod terminal;
 pub mod text;
