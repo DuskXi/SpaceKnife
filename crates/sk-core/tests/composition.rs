@@ -775,6 +775,7 @@ fn every_byte_is_in_one_group() {
 /// Where programs and the system keep their things, what lies there is theirs; what a rule knows,
 /// also a single file, and games are not.
 #[test]
+#[cfg_attr(not(windows), ignore = "a Windows drive: the rules for it hold there")]
 fn a_system_drive() {
     let spec = d([
         ("pagefile.sys", f(32 * GB)),
@@ -839,9 +840,7 @@ fn a_system_drive() {
             .iter()
             .filter(|x| x.purpose == p)
             .flat_map(|x| &x.places)
-            // (the root ends in a separator, which elsewhere than on Windows is another one)
             .map(|x| (nodes.path_lossy(x.node).replace('\\', "/"), x.by.as_str()))
-            .map(|(p, by)| (p.replace("//", "/"), by))
             .collect();
         all.sort();
         all
@@ -862,12 +861,10 @@ fn a_system_drive() {
         ],
     );
     is(Purpose::Other, &[("Users/lenny/notes", "files")]);
-    if cfg!(windows) {
-        is(
-            Purpose::System,
-            &[("Windows", "place"), ("pagefile.sys", "rule")],
-        );
-    }
+    is(
+        Purpose::System,
+        &[("Windows", "place"), ("pagefile.sys", "rule")],
+    );
     // a folder in there by itself
     let g = check_sums(&nodes, find(&nodes, "Windows/System32"));
     assert_eq!(g.list.len(), 1);

@@ -1892,7 +1892,12 @@ async fn a_plugin_takes_only_its_share() {
     assert!(r.is_ok(), "{r:?}");
     for n in 0..12 {
         let call = scan_of(&plugins, ["a", "b"][n % 2]);
-        let _ = tokio::time::timeout(Duration::from_micros(300 * n as u64), call).await;
+        let out = tokio::time::timeout(Duration::from_micros(300 * n as u64), call).await;
+        // (one that was quick enough is this test's, with its place)
+        if let Ok(Ok(st)) = out {
+            let args = json!({"scan_id": st["scan_id"]});
+            let _ = plugins.run("close_scan".into(), args).await;
+        }
     }
     // nobody took what those opened: it is closed, and both places are free again
     for rel in ["a", "b"] {
