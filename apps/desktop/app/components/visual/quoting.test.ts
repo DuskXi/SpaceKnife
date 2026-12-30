@@ -70,6 +70,25 @@ it("a folder that is all in the frame is one, and the free space is none", () =>
   return vi.waitFor(() => expect(told()).toEqual([["v-a", [1, 4]]]));
 });
 
+it("is given when the key's end comes before the button's, whatever that says of the key", async () => {
+  const q = make();
+  const frame = () => (q.onDown(at(3, 2)), q.onMove(at(196, 97)));
+  frame();
+  key("keyup", "Control");
+  expect(told()).toEqual([]); // (what is in the frame is known when the button is up)
+  q.onUp(at(196, 97)); // (it says that Ctrl is held: WebKitGTK, when both are let go at once)
+  expect(q.picked.value).toBeNull();
+  await vi.waitFor(() => expect(told()).toEqual([["v-a", [1, 4]]]));
+  // let go and pressed once more before the button is up: held
+  frame();
+  key("keyup", "Control");
+  key("keydown", "Control");
+  q.onUp(at(196, 97));
+  expect([q.picked.value!.n, told().length]).toEqual([2, 1]);
+  key("keyup", "Control");
+  await vi.waitFor(() => expect(told()).toHaveLength(2));
+});
+
 it("is over with Esc, another key, the window left, or another picture; a file's change alone isn't one", () => {
   const q = make();
   const pick = () => (q.onDown(at(20, 50)), q.onUp(at(20, 50)));
