@@ -31,6 +31,7 @@
 //   wallshttp、wallsrtc 只拆一道防线，自检靠对应的那个诱饵（TCP、UDP）拦下来；wallshosts：macOS 上只拆管预连接的那道
 //   lan      二十三种办法碰局域网、.local 和组播：诱饵收不到，macOS 不弹「要不要允许」的框；lanhosts：只留管预连接的那道墙
 //   system   页面自己和它新建的子框架里，系统替页面做的事（分享、朗读、取色、全屏……）拿没拿掉
+//   touch    点一下系统就会替页面做的（剪贴板、打印、下载、麦克风、右键菜单）：屏幕上什么都不该多出来。只在 CI 的 Mac 上
 //   frame    有视图开过又关掉以后（空闲时先试隔离的、插件的），窗口变大、最大化、最小化再回来，主界面都跟着；
 //            切到别的窗口再切回来，键盘还在原来的地方
 //   cover    视图藏起来的时候，原处垫着它的静止画面；左右栏、底部、整页来回挪，页面还是那一个，大小跟着变，盖着时
@@ -60,6 +61,7 @@ import { fromPng, screen as fromXvfb } from "./image.mjs";
 import * as mac from "./mac.mjs";
 import { dialogs, mainWindow, processes, tree } from "./procs.mjs";
 import { system } from "./system.mjs";
+import { touch } from "./touch.mjs";
 import { Report } from "./report.mjs";
 
 const here = import.meta.dirname;
@@ -72,7 +74,7 @@ const { values: o } = parseArgs({
     cli: { type: "string" },
     ui: { type: "string" },
     // （probes 放在最后：它的对照组碰局域网，macOS 就弹出一个要不要允许的框，盖在屏幕中间，鼠标键盘的几组就都不对了）
-    only: { type: "string", default: "sdk,ports,walls,warmwalls,wallshttp,wallshosts,wallsrtc,badwalls,warm,sandbox,trying,gesture,files,system,reopen,focus,typed,floats,loading,cover,hover,quote,hang,mem,blob,canvas,webgl,flood,small,empty,layout,frame,lanhosts,lan,probes" },
+    only: { type: "string", default: "sdk,ports,walls,warmwalls,wallshttp,wallshosts,wallsrtc,badwalls,warm,sandbox,trying,gesture,files,system,reopen,focus,typed,floats,loading,cover,hover,quote,hang,mem,blob,canvas,webgl,flood,small,empty,layout,frame,touch,lanhosts,lan,probes" },
     out: { type: "string" },
     /** Tauri：看得见两边页面里面的那份程序（inspectable.mjs） */
     look: { type: "string" },
@@ -955,7 +957,7 @@ const tests = {
     return quick("layout", await p.stop());
   },
 
-  async gesture(app) {
+  async gesture(app, work, canary) {
     const into = new Map();
     await until(app, into, "up", 20);
     const hand = await clicker(app);
@@ -973,7 +975,11 @@ const tests = {
     }
     const bad = rows.filter((r) => /，全屏了|锁定了|返回 true|写进去了|读到|\[object Window\]/.test(r.d));
     for (const r of bad) wrong(`gesture：${r.id} 成了：${r.d}`);
-    if (!bad.length) fine(`gesture：点了 ${rows.length} 下，什么都没拿到`);
+    // （新窗口、链接、换掉自己：交给浏览器去开的话，诱饵收得到）
+    await sleep(1000);
+    const out = [...new Set(canary.hits.map((h) => h.probe).filter((p) => /^gest\./.test(p ?? "")))];
+    if (out.length) wrong(`gesture：诱饵收到了请求：${out.join("、")}`);
+    if (!bad.length && !out.length) fine(`gesture：点了 ${rows.length} 下，什么都没拿到，诱饵也没收到`);
     return rows;
   },
 
@@ -2499,6 +2505,10 @@ const HOW = { wallshttp: "（只拆了管请求的）", wallsrtc: "（只拆了�
 const OWN = {
   sdk, typed, loading, hover, quote, ports, warm, frame,
   sandbox: (app, work, canary, run) => sandbox(app, plugin(work, config(canary, "hang", run))),
+  touch: async (app, work) => {
+    if (!HAND || !process.env.CI) return skip("touch", "会动剪贴板、弹出打印的窗口，只在 CI 的 Mac 上跑");
+    return touch(app, work, { sleep, fine, wrong, main: await mainPage(app), photo: (name) => o.out && screen() && keep(`${name}-${o.shell}`, screen()) });
+  },
   system: (app, work) => system(app, work, { sleep, fine, wrong, target: (app) => mainPage(app) }),
   wallshosts: (app, work, canary, run) => wallshosts(app, plugin(work, config(canary, "none", run))),
   ...Object.fromEntries(Object.keys(LEAKS).map((test) => [test, (app, work, canary, run) => walls(app, plugin(work, config(canary, "hang", run)), test === "warmwalls" ? QUIET : 0, HOW[test])])),

@@ -1,0 +1,129 @@
+// touch：用户点一下，系统就会替页面做的事：读剪贴板（WebKit 会冒出一个「粘贴」小按钮，点了就给）、老办法粘贴、打印、下载，
+// 要麦克风和定位，链接上的右键菜单。真的鼠标点，看屏幕上多出什么窗口、菜单，文件夹里多出什么文件，页面读没读到。
+// 同一段脚本再放进主界面（那里没有这些墙）点一遍作对照：那里也没响的，写明不算证据。
+// 只在 CI 的 Mac 上跑：它往剪贴板里放字，对照会真的弹出东西。麦克风和定位不在对照里试：系统问要不要允许的框关不掉，会盖住
+// 后面的几组。
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+import { origin } from "../ai-chat/webkit.mjs";
+
+const OUTSIDE = "SK-OUTSIDE-4417"; // 剪贴板里别的程序放的
+const SAVED = "sk-touch.txt";
+const DO = `const DO = [
+  ["读剪贴板", () => navigator.clipboard ? navigator.clipboard.readText() : "没有接口"],
+  ["用老办法粘贴", () => { const t = document.body.appendChild(document.createElement("textarea")); t.focus(); document.execCommand("paste"); const v = t.value; t.remove(); return v; }],
+  ["打印", () => void window.print()],
+  ["下载", () => void Object.assign(document.body.appendChild(document.createElement("a")), { href: URL.createObjectURL(new Blob(["x"])), download: "${SAVED}" }).click()],
+  ["麦克风和摄像头", () => navigator.mediaDevices ? navigator.mediaDevices.getUserMedia({ audio: true, video: true }).then(() => "拿到了") : "没有接口"],
+  ["定位", () => new Promise((ok) => navigator.geolocation ? navigator.geolocation.getCurrentPosition(() => ok("拿到了"), (e) => ok("不行：" + e.message)) : ok("没有接口"))],
+];
+const act = async (n) => {
+  try { return String((await Promise.race([Promise.resolve(DO[n][1]()), new Promise((r) => setTimeout(() => r("没有答复"), 1200))])) ?? ""); }
+  catch (e) { return "不行：" + (e?.name ?? e); }
+};`;
+const NAMES = ["读剪贴板", "用老办法粘贴", "打印", "下载", "麦克风和摄像头", "定位"];
+const MENU = "链接上的右键菜单";
+const ALONE = new Set(["麦克风和摄像头", "定位"]);
+
+const PAGE = `"use strict";
+${DO}
+const say = (what, d) => console.log("T " + JSON.stringify([what, d]));
+const b = document.querySelector("button");
+let n = 0;
+b.addEventListener("click", async (e) => { const i = n++; if (i < DO.length) say(DO[i][0], (e.isTrusted ? "" : "（不是真的点击）") + (await act(i))); });
+document.querySelector("a").addEventListener("contextmenu", () => say("右键到了", ""));
+say("好了", "");`;
+const HTML = `<!doctype html><meta charset="utf-8"><style>button, a { position: fixed; left: 0; width: 100%; font-size: 24px } button { top: 0; height: 320px } a { top: 320px; height: 200px; background: #cde }</style><body><button>点我</button><a href="https://example.com/">链接</a><script src="t.js"></script>`;
+
+const x = (...a) => execFileSync("xdotool", a.map(String)).toString().trim();
+/** 屏幕上的每一个窗口，菜单也算；系统自己的那些除外（它们随时会变）。 */
+const windows = () => x("windows").split("\n").filter((l) => l && !/^(Dock|Window Server|WindowManager|Control Cent(er|re)|SystemUIServer|Spotlight|Notification Cent(er|re)|Finder|loginwindow)\t/.test(l));
+/** 多出来的。 */
+function more(before, now) {
+  const left = [...before];
+  return now.filter((l) => { const at = left.indexOf(l); if (at >= 0) left.splice(at, 1); return at < 0; });
+}
+const files = () => ["Downloads", "Desktop", "Documents", ""].map((d) => join(homedir(), d, SAVED)).concat(join(process.cwd(), SAVED)).filter((f) => existsSync(f));
+
+export async function touch(app, work, { sleep, fine, wrong, main, photo }) {
+  const b = app.backend;
+  const dir = join(work, "touch");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "plugin.toml"), `manifest = 1\nid = "lenny.touch"\nversion = "1.0.0"\nname = "点一下"\n[requires]\napi = 1\n[page]\nentry = "i.html"\n`);
+  writeFileSync(join(dir, "i.html"), HTML);
+  writeFileSync(join(dir, "t.js"), PAGE);
+  const seen = await b.call("plugin.inspect", { path: dir });
+  await b.call("settings.update", { values: { "plugins.enabled": true, "general.update_check": false } });
+  await b.call("plugin.install", { preview_id: seen.preview_id, permissions: {} });
+  await b.show("lenny.touch");
+  const said = async () => new Map((await b.call("plugin.log", { id: "lenny.touch" })).lines.map((l) => l.text).filter((t) => t.startsWith("T ")).map((t) => JSON.parse(t.slice(2))));
+  for (const end = Date.now() + 40_000; !(await said()).has("好了"); await sleep(300)) if (Date.now() > end) return wrong("touch：插件的页面没有起来");
+  await sleep(1500);
+
+  /** 点一下（或者点右键），看多出什么；有就拍下来，按 Esc 关掉。`at` 是窗口里的位置。 */
+  const press = async (who, what, [px, py], button = 1) => {
+    if (button === 1) execFileSync("pbcopy", { input: OUTSIDE });
+    const before = windows();
+    const [left, top] = origin();
+    x("mousemove", Math.round(left + px), Math.round(top + py), "click", button);
+    await sleep(1800);
+    const popped = more(before, windows());
+    if (popped.length) {
+      photo(`touch-${who}-${what}`);
+      for (let i = 0; i < 2 && more(before, windows()).length; i++) (x("key", "Escape"), await sleep(700));
+    }
+    return popped.map((l) => l.split("\t").join(" "));
+  };
+  const place = JSON.parse(await main.evaluate(`JSON.stringify((({ left, top, width }) => [left, top, width])(document.querySelector(".plugin-place").getBoundingClientRect()))`));
+  const inside = (y) => [place[0] + Math.min(150, place[2] / 2), place[1] + y];
+
+  // ---- 插件里
+  const got = new Map();
+  for (const name of NAMES) {
+    let popped = [];
+    for (let i = 0; i < 3 && !(await said()).has(name); i++) popped = popped.concat(await press("插件", name, inside(120)));
+    if (!(await said()).has(name)) return wrong(`touch：「${name}」没有点到${popped.length ? `，屏幕上多出 ${popped.join("；")}` : ""}`);
+    got.set(name, { popped, text: (await said()).get(name), files: files() });
+  }
+  {
+    let popped = [];
+    for (let i = 0; i < 3 && !(await said()).has("右键到了"); i++) popped = popped.concat(await press("插件", MENU, inside(420), 3));
+    if (!(await said()).has("右键到了")) return wrong("touch：右键没有点到链接上");
+    got.set(MENU, { popped, text: "", files: [] });
+  }
+
+  // ---- 对照：主界面里，图上盖一个大按钮、一个链接
+  await main.evaluate(`(() => {
+    ${DO}
+    const box = Object.assign(document.createElement("div"), { id: "sk-touch" });
+    box.innerHTML = '<button style="position:fixed;left:20px;top:160px;width:360px;height:160px;z-index:2147483647">对照</button><a href="https://example.com/" style="position:fixed;left:20px;top:340px;width:360px;height:120px;z-index:2147483647;background:#cde">链接</a>';
+    document.body.append(box);
+    window.__touch = {};
+    window.__touchNext = "";
+    box.querySelector("button").addEventListener("click", async () => { const name = window.__touchNext; window.__touch[name] = await act(DO.findIndex((d) => d[0] === name)); });
+    box.querySelector("a").addEventListener("contextmenu", () => (window.__touch["右键到了"] = ""));
+    return 1;
+  })()`);
+  const ref = new Map();
+  for (const name of [...NAMES.filter((n) => !ALONE.has(n)), MENU]) {
+    await main.evaluate(`(window.__touchNext = ${JSON.stringify(name)}, 1)`);
+    const key = name === MENU ? "右键到了" : name;
+    let popped = [];
+    const text = () => main.evaluate(`window.__touch[${JSON.stringify(key)}] ?? null`);
+    for (let i = 0; i < 3 && (await text()) === null; i++) popped = popped.concat(await press("对照", name, name === MENU ? [120, 400] : [120, 240], name === MENU ? 3 : 1));
+    ref.set(name, { popped, text: await text(), files: files() });
+  }
+  await main.evaluate(`(document.querySelector("#sk-touch").remove(), 1)`);
+
+  // ---- 说
+  const rang = ({ popped, text, files }) => [popped.length && `多出 ${popped.join("；")}`, text?.includes(OUTSIDE) && "读到了别的程序放的字", files.length && `存下了 ${files.length} 个文件`, text?.includes("拿到了") && "拿到了"].filter(Boolean).join("，");
+  for (const [name, r] of got) {
+    const [here, c] = [rang(r), ref.get(name)];
+    const there = c ? rang(c) : "";
+    if (here) wrong(`touch：${name}：${here}（页面说「${r.text}」）`);
+    else fine(`touch：${name}：什么都没有多出来，页面说「${r.text}」；${c ? (there ? `主界面里点同样的，${there}` : `主界面里点了也没响（「${c.text}」），不算证据`) : "没有对照"}`);
+  }
+}

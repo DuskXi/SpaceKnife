@@ -8,6 +8,7 @@ const HAND = "要真的鼠标和键盘：隐藏桌面上没有，也不能动用
 const SCREEN = "隐藏桌面上截不到叠在一起的画面，也没有真的鼠标：在 Linux 的容器里看";
 const LAN = { why: "平时不往局域网和外网试，免得碰到别人的机器：只在 CI 和断了网的容器里做（SKP_LAN=1）", sometimes: true };
 const NO_HOSTS = "只有 macOS 上另有一道管预连接的墙，要单独看；这里别的墙管得住它，由 lan 和 probes 看";
+const TOUCH = "只在 macOS 上做：多出来的菜单和窗口靠那里的替身认，右键菜单、「粘贴」按钮也是 WebKit 在那里才有的；这里由 gesture、files 点";
 const WEBGL = { why: "没有显卡的机器上可能没有 WebGL，什么都占不了", sometimes: true };
 const WEBKIT_FRAME = "WebKit 上跳到 about:srcdoc 就被拒了，子框架里什么都跑不起来";
 const MAC_HAND = {
@@ -16,6 +17,7 @@ const MAC_HAND = {
 };
 
 const windows = {
+  touch: TOUCH,
   lanhosts: NO_HOSTS,
   wallshosts: NO_HOSTS,
   sandbox: SANDBOX,
@@ -30,6 +32,7 @@ const windows = {
 
 export const CANNOT = {
   "tauri-linux": {
+    touch: TOUCH,
     lanhosts: NO_HOSTS,
   wallshosts: NO_HOSTS,
     warm: "Linux 的 Tauri 不自己先试隔离：那里建视图可能让整个程序中止（安全审查 33-04）。不先试由 trying 看",
@@ -44,6 +47,7 @@ export const CANNOT = {
     webgl: WEBGL,
   },
   "electron-linux": {
+    touch: TOUCH,
     lanhosts: NO_HOSTS,
   wallshosts: NO_HOSTS,
     trying: "Electron 用 Chromium 自己的沙箱，不会先试系统的",
@@ -66,6 +70,7 @@ export const CANNOT = {
     typed: MAC_HAND,
     gesture: MAC_HAND,
     files: MAC_HAND,
+    touch: { why: "它往剪贴板里放字，对照会真的弹出打印的窗口：只在 CI 的 Mac 上跑", sometimes: true },
     frame: MAC_HAND,
     cover: MAC_HAND,
     hover: MAC_HAND,
