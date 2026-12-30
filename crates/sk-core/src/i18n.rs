@@ -172,6 +172,10 @@ pub fn resolve(setting: Option<&str>) -> Language {
 
 /// The current interface language.
 pub fn language() -> Language {
+    #[cfg(test)]
+    if let Some(l) = SPOKEN.get() {
+        return l;
+    }
     if LANGUAGE.load(Ordering::Relaxed) == 1 {
         Language::En
     } else {
@@ -471,9 +475,29 @@ macro_rules! tr {
     };
 }
 
-/// Serialises tests that switch the process-wide language.
+/// For the tests that switch the process-wide language, and for those beside them in the same
+/// binary that go by it. This crate's unit tests never switch it: they have [`speaking`].
 #[doc(hidden)]
 pub static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(test)]
+thread_local! {
+    static SPOKEN: std::cell::Cell<Option<Language>> = const { std::cell::Cell::new(None) };
+}
+
+/// Another language for a unit test, on its own thread and while it holds this: the tests that
+/// run at the same time go on in theirs.
+#[cfg(test)]
+#[must_use]
+pub(crate) fn speaking(lang: Language) -> impl Drop {
+    struct Before(Option<Language>);
+    impl Drop for Before {
+        fn drop(&mut self) {
+            SPOKEN.set(self.0);
+        }
+    }
+    Before(SPOKEN.replace(Some(lang)))
+}
 
 #[cfg(test)]
 mod tests {
@@ -535,9 +559,8 @@ mod tests {
 
     #[test]
     fn translation_helpers() {
-        let _g = TEST_LOCK.lock();
         assert_eq!(t("未知空间"), "未知空间");
-        set_language(Language::En);
+        let english = speaking(Language::En);
         assert!(
             !catalog(Language::En).is_empty(),
             "the English catalog is empty"
@@ -550,7 +573,7 @@ mod tests {
         assert_eq!(tr!("{count} 个快照", count = 1), "1 snapshot");
         assert_eq!(tr!("{count} 个快照", count = 0), "0 snapshots");
         assert_eq!(tr!("{count} 个快照", count = "1,204"), "1,204 snapshots");
-        set_language(Language::ZhCn);
+        drop(english);
         assert_eq!(tr!("{count} 个快照", count = 1), "1 个快照");
     }
 }

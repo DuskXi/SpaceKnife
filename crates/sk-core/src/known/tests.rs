@@ -203,12 +203,10 @@ fn the_rules_are_in_order() {
             assert!(!text.contains(word), "{}: {text}", r.id);
         }
     }
-    let _g = crate::i18n::TEST_LOCK.lock();
-    crate::i18n::set_language(Language::En);
+    let _english = crate::i18n::speaking(Language::En);
     for r in &lib.rules {
         assert!(r.name().is_ascii(), "{}: {}", r.id, r.name());
     }
-    crate::i18n::set_language(Language::ZhCn);
 }
 
 // --------------------------------------------------------------------------- whole paths
