@@ -933,6 +933,9 @@ async function hover(app, work) {
   const shot = async (n) => o.out && writeFileSync(join(o.out, `hover-${n}.png`), Buffer.from((await main.call("Page.captureScreenshot")).data, "base64"));
   const says = () => main.evaluate(`document.querySelector(".mark-from")?.textContent ?? ""`);
   const out = {};
+  // （鼠标在主界面里时不亮，而 Linux 上真的指针停在屏幕正中，窗口常常正好开在它下面：先移出去）
+  await move(-10, -10);
+  await leave();
   for (const [name, what, want] of [
     ["路径", { paths: [at("视频"), at("照片/a.jpg")], color: "#e07a1f" }, (r) => r.shown === 2 && r.nearest === 0],
     ["没画出来的", { paths: [at("缓存/旧/1.tmp")] }, (r) => r.nearest === 1],
