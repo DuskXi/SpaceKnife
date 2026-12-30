@@ -4,6 +4,8 @@
 // is never guessed nor quietly dropped: that is `odd`, and up to whoever runs the call. By the tool's
 // schema alone: nothing here knows a model.
 
+import { units } from "./i18n.js";
+
 /** Fields that say how something looks or is called, or why it is asked: without them the same data is
  *  shown. */
 const LOOKS = new Set(
@@ -81,7 +83,7 @@ function unpacked(v) {
 /** Bytes in a text like `40 GB`; null when it is none. */
 export function bytesIn(text) {
   const [, n, unit] = /^\s*(\d+(?:\.\d+)?)\s*([kmgt]i?b?|b|bytes?)?\s*$/i.exec(String(text)) ?? [];
-  return n === undefined ? null : Math.round(Number(n) * 1024 ** Math.max(0, " kmgt".indexOf(unit && !/^b/i.test(unit) ? unit[0].toLowerCase() : " ")));
+  return n === undefined ? null : Math.round(Number(n) * units.base ** Math.max(0, " kmgt".indexOf(unit && !/^b/i.test(unit) ? unit[0].toLowerCase() : " ")));
 }
 
 /** Every value one may choose from in a schema. */

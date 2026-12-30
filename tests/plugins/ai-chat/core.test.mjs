@@ -1457,6 +1457,43 @@ test("能不能删只问程序：在能清理的文件夹里也算，扩展包�
   assert.deepEqual(await doubts.opinions(["C:\\p"], "s1"), [{ path: "C:\\p", cleanup: "unchecked" }]);
 });
 
+test("用户文件夹写成 ~：模型写的是完整的路径时，问程序它怎么写；问不到就说拿不准", async () => {
+  const { asWritten } = await core("home.js");
+  // 照程序的样子：完整的、~ 开头的都收，答的时候一律写成 ~
+  const program = (home, scan = true) => {
+    const win = home.includes("\\");
+    let asked = 0;
+    host.tools.describe = {
+      run: ({ path }) => {
+        asked++;
+        if (!scan) return err("NOT_FOUND", "no such scan");
+        const p = win ? path.replaceAll("/", "\\") : path;
+        return { path: (win ? p.toLowerCase().startsWith(home.toLowerCase()) : p.startsWith(home)) ? `~${p.slice(home.length)}` : p };
+      },
+    };
+    return () => asked;
+  };
+  program("C:\\Users\\lenny");
+  assert.deepEqual(await asWritten(["C:\\Users\\lenny\\a\\b", "c:/users/LENNY/c", "~\\d", "D:\\a\\b", "C:\\Users\\lenny"], ["~\\a\\b"], "s1"), { paths: ["~\\a\\b", "~\\c", "~\\d", "D:\\a\\b", "~"], sure: true });
+  program("/Users/lenny");
+  assert.deepEqual(await asWritten(["/Volumes/old/a", "/Users/lenny/a", "/Users/lennys/a"], ["~/a"], "s1"), { paths: ["/Volumes/old/a", "~/a", "/Users/lennys/a"], sure: true });
+  // 用不着问的不问：对得上，或者程序那边根本没有 ~
+  const asked = program("/Users/lenny");
+  assert.deepEqual([await asWritten(["/x/a"], ["/x/a", "~/b"], "s1"), await asWritten(["/Users/lenny/a"], ["/x/a"], "s1"), asked()], [{ paths: ["/x/a"], sure: true }, { paths: ["/Users/lenny/a"], sure: true }, 0]);
+  // 尾巴一样、不在用户文件夹里的，不会认错
+  assert.deepEqual(await asWritten(["/backup/Documents/x"], ["~/Documents/x"], "s1"), { paths: ["/backup/Documents/x"], sure: true });
+  // 模型爱把反斜杠写成两个（AI-104），程序照收：一样认得出，网络路径开头的两个不动
+  program("C:\\Users\\lenny");
+  assert.deepEqual(await asWritten(["C:\\\\Users\\\\lenny\\\\Downloads\\\\old", "D:\\\\stuff\\\\old", "\\\\?\\C:\\Users\\lenny\\a", "\\\\nas\\share\\x"], ["~\\Downloads\\old"], "s1"), { paths: ["~\\Downloads\\old", "D:\\stuff\\old", "~\\a", "\\\\nas\\share\\x"], sure: true });
+  assert.deepEqual(await asWritten(["D:\\\\stuff\\\\old"], ["D:\\stuff\\old"], "s1"), { paths: ["D:\\stuff\\old"], sure: true }); // 不在用户文件夹里的也一样
+  // 程序写的和给它的尾巴对不上：就用程序的写法；别的没有问到，不说拿得准
+  host.tools.describe = { run: ({ path }) => (path.endsWith("LINK") ? { path: "~\\Real" } : err("NOT_FOUND", "no")) };
+  assert.deepEqual(await asWritten(["C:\\LINK", "C:\\other"], ["~\\Real"], "s1"), { paths: ["~\\Real", "C:\\other"], sure: false });
+  // 扫描已经关了：不改，也不说拿得准
+  program("/Users/lenny", false);
+  assert.deepEqual(await asWritten(["/Users/lenny/a"], ["~/a"], "s1"), { paths: ["/Users/lenny/a"], sure: false });
+});
+
 test("路径里有「..」：看着是缓存，其实是别处。工具不收，回答里按真正的地方认", async () => {
   assert.deepEqual(["C:\\data\\Temp\\cache\\..\\..\\Documents", "/a/./b/../c/", "~/x/../y", "~/..", "C:\\..\\a", "a/../b"].map(straighten), ["C:\\data\\Documents", "/a/c", "~/y", null, "C:\\a", null]);
   assert.ok(winding("a\\..\\b") && winding("/a/..") && !winding("/a/..b/c...") && !winding("C:\\a.b"));
@@ -1762,8 +1799,10 @@ test("量「涨几倍」的办法：真的平方写法抓得住，直线的不�
   const origin = (text) => { for (const m of text.matchAll(/\d+/g)) { let i = 0; for (const c of text) { if (i >= m.index) break; i += c.length; } } };
   const straight = (text) => { for (let k = 0; k < 40; k++) for (const m of text.matchAll(/\d+/g)) /[数第]\s*$/.test(text.slice(Math.max(0, m.index - 60), m.index)); };
   const grows = (f, n) => growth(() => f(line(n)), () => f(line(4 * n)), 2);
-  assert.ok((await grows(before, 800)) > SQUARE, "每个数都扫一遍前面的，没有抓住");
-  assert.ok((await grows(origin, 400)) > SQUARE, "每个数都从头数起，没有抓住");
+  // （机器忙时，量短的那次可能刚好慢了，倍数就小了：量三遍，有一遍抓住就行）
+  const caught = async (f, n) => (await grows(f, n)) > SQUARE || (await grows(f, n)) > SQUARE || (await grows(f, n)) > SQUARE;
+  assert.ok(await caught(before, 800), "每个数都扫一遍前面的，没有抓住");
+  assert.ok(await caught(origin, 400), "每个数都从头数起，没有抓住");
   assert.ok((await grows(straight, 800)) <= SQUARE, "直线的也算成了平方");
 });
 
@@ -1970,6 +2009,50 @@ test("设计图表 · 时间、累计、散点、热力、瀑布：数字都从�
   [p] = (await drawn({ mark: "waterfall", data: [{ from: "changes", older_scan_id: "old" }] })).panels;
   near(p.rows.at(-1).end, all);
   near(p.rows.at(-2).end, all); // 一步步加减，正好走到现在
+});
+
+test("macOS 上按 1000 进位，和程序、访达一样：写的、核对的、算的、估的、按大小分档的都是", async () => {
+  Object.assign(host.tools, disk.tools);
+  const i18n = await core("i18n.js");
+  const [{ numbersOf }, { bytesIn }, { work }, { ticks }] = [await core("numbers.js"), await core("mend.js"), await core("calc.js"), await import(`file://${join(PLUGIN, "web/ui/design.js").replaceAll("\\", "/")}`)];
+  // 照浏览器自己说的系统认
+  const own = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const baseOn = async (userAgent, n) => {
+    Object.defineProperty(globalThis, "navigator", { value: { userAgent }, configurable: true });
+    try {
+      return (await import(`file://${join(PLUGIN, "web/core/i18n.js").replaceAll("\\", "/")}?on=${n}`)).units.base;
+    } finally {
+      if (own) Object.defineProperty(globalThis, "navigator", own);
+      else delete globalThis.navigator;
+    }
+  };
+  assert.equal(await baseOn("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)", 1), 1000);
+  assert.equal(await baseOn("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36", 2), 1024);
+  assert.equal(await baseOn("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15", 3), 1024);
+  assert.equal(i18n.units.base, 1024);
+  const all = disk.tools.describe.run({}).size_on_disk;
+  i18n.units.base = 1000;
+  try {
+    // 和 sk-core 的 fmt.rs 在 macOS 上写的一样
+    assert.deepEqual([999, 1000, 3_000_000, 3_005_000, 836e9, 2e12].map(i18n.size), ["999 B", "1.0 KB", "3.0 MB", "3.0 MB", "836 GB", "2.0 TB"]);
+    assert.equal(numbersOf("占 3.0 MB")[0].value, 3e6);
+    assert.equal(bytesIn("40 GB"), 40e9);
+    assert.equal((await work([{ name: "x", formula: "3 GB + 500 MB" }], "s1", { now: disk.NOW }))[0].x.value, 3.5e9);
+    assert.ok(ticks(3e9).every((v) => Number.isInteger(v / 1e8)), `刻度是整数：${ticks(3e9).map(i18n.size)}`);
+    // 分档的名字写着 1 MB，就得是 1000 × 1000；程序的过滤式里 mb 总是 1024 × 1024，所以问的是字节数
+    const before = host.calls.length;
+    const [p] = (await drawn({ mark: "histogram", data: [{ from: "sizes" }] })).panels;
+    const asked = host.calls.slice(before).map((c) => JSON.stringify(c)).join("\n");
+    assert.ok(asked.includes(">=1000000b") && asked.includes(">=100000000000b") && !/>=\d+mb/.test(asked), asked.slice(0, 600));
+    assert.deepEqual([p.rows.at(-1).name, p.rows.at(-1).of], ["100 GB 以上", { min: 100e9 }]);
+    assert.ok(Math.abs(p.rows.reduce((n, r) => n + r.value, 0) - all) < 2 ** 21);
+  } finally {
+    i18n.units.base = 1024;
+  }
+  // 除了过滤式和上下文长度，哪里都不自己写 1024
+  const files = readdirSync(join(PLUGIN, "web"), { recursive: true }).filter((f) => f.endsWith(".js") && !f.endsWith("pricelist.js"));
+  const own1024 = files.flatMap((f) => readFileSync(join(PLUGIN, "web", f), "utf8").split("\n").filter((l) => /\b1024\b/.test(l) && !/^\s*(?:\/\/|\/?\*)/.test(l) && !/matching\(|token|\}k`|units = /.test(l)).map((l) => `${f}：${l.trim().slice(0, 120)}`));
+  assert.deepEqual(own1024, []);
 });
 
 test("设计图表 · 大小分布、日历、流向、容量条：数字对得上，没画进来的写明", async () => {

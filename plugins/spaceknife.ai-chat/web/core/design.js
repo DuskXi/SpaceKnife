@@ -32,7 +32,7 @@
 import { monthsOf } from "./survey.js";
 import { madeFrom, parse, steps, work, written as writtenOut } from "./calc.js";
 import { closed, compared, isUnseen, missingSays, unevenly, unevenSays, unreadIn, unseenError } from "./seen.js";
-import { size, t } from "./i18n.js";
+import { size, t, units } from "./i18n.js";
 import { near, numbersOf, plainly } from "./numbers.js";
 import { flat, nameOf as lastOf, onWindows, samePath, within } from "./paths.js";
 import { drivesOf, LEVELS, levelsOf, whereChanged } from "./forms.js";
@@ -56,7 +56,7 @@ const KEPT = 100;
 const LOOKED = 40;
 const COLUMNS = 6;
 /** Where one size of files ends and the next begins. */
-const STEPS = [1, 10, 100, 1024, 10 * 1024, 100 * 1024].map((mb) => mb * 1024 ** 2);
+const binEdges = () => [2, 3].flatMap((power) => [1, 10, 100].map((n) => n * units.base ** power)); // MB, then GB
 const STEP_NAMES = [() => t("不到 1 MB"), () => "1–10 MB", () => "10–100 MB", () => "100 MB–1 GB", () => "1–10 GB", () => "10–100 GB", () => t("100 GB 以上")];
 
 /** A list; some models write one as a text that holds it. */
@@ -337,8 +337,9 @@ export async function source(d, ask, { mark, measure, scan_id, now, known, signa
   if (d.from === "sizes") {
     const said = await ask("find", { path, query: query || "*", limit: 1 });
     const all = (files ? said.matching_files : said.matching_size_on_disk) ?? 0;
-    // (how much is in files at least so large)
-    const large = [all, ...(await each(STEPS, (b) => matching(`>=${b / 1024 ** 2}mb`)))];
+    const STEPS = binEdges();
+    // (how much is in files at least so large; a MB of a filter is always 1024 times 1024)
+    const large = [all, ...(await each(STEPS, (b) => matching(b % 1024 ** 2 ? `>=${b}b` : `>=${b / 1024 ** 2}mb`)))];
     const rows = large.map((n, i) => ({ name: STEP_NAMES[i](), id: String(i), of: { ...(path && { in: said.under }), ...(query && { query }), ...(i && { min: STEPS[i - 1] }), ...(i < STEPS.length && { max: STEPS[i] }) }, value: Math.max(0, n - (large[i + 1] ?? 0)) }));
     // (no empty ones at the ends)
     const [first, last] = [rows.findIndex((r) => r.value), rows.findLastIndex((r) => r.value)];

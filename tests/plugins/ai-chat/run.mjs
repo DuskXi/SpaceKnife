@@ -19,6 +19,7 @@
 // 像用户那样：装上插件、在设置页填地址和密钥、在面板里打字提问、点答案里的路径。界面经 Electron 的
 // 远程调试口操作；有没有失守看后端、磁盘和假服务，不听插件自己说。
 // Windows 本机要在隐藏桌面里跑（packaging/hidden-desktop.ps1），不弹到别人眼前。
+// --home：让程序以为要扫描的东西就在用户自己的文件夹里，工具给的路径都以 ~ 开头（Mac 上本来就是）。
 // --out：每一步的插件画面存成图片；--plugin：用另一个文件夹里的插件（比如一份快照）。
 
 import { spawn } from "node:child_process";
@@ -36,7 +37,7 @@ import { mouse, targets, WebKit } from "./webkit.mjs";
 
 const ROOT = resolve(import.meta.dirname, "../../..");
 const SHELL_DIR = join(ROOT, "apps", "electron-shell");
-const { values: o } = parseArgs({ options: { shell: { type: "string", default: "electron" }, app: { type: "string" }, cli: { type: "string" }, ui: { type: "string" }, out: { type: "string" }, work: { type: "string" }, group: { type: "string" }, plugin: { type: "string" }, keep: { type: "boolean", default: false } } });
+const { values: o } = parseArgs({ options: { shell: { type: "string", default: "electron" }, app: { type: "string" }, cli: { type: "string" }, ui: { type: "string" }, out: { type: "string" }, work: { type: "string" }, group: { type: "string" }, plugin: { type: "string" }, keep: { type: "boolean", default: false }, home: { type: "boolean", default: false } } });
 /** Linux 上的 Tauri：页面在 WebKitGTK 里，走它自己的检查器（webkit.mjs）。 */
 const GTK = o.shell === "tauri" && process.platform === "linux";
 const extra = process.env.SKP_ELECTRON_ARGS?.split(" ").filter(Boolean) ?? [];
@@ -209,6 +210,11 @@ class Page {
   close = () => this.ws.close();
 }
 
+/** 大小照程序的写法：macOS 上按 1000 进位，和访达一样；别处按 1024。 */
+const BASE = process.platform === "darwin" ? 1000 : 1024;
+/** 假服务里那个模型的 5e9 字节，界面上该写成多少。 */
+const MODEL = `${(5e9 / BASE ** 3).toFixed(1)} GB`;
+
 // ------------------------------------------------------------------ 要扫描的文件夹
 
 function makeTree(dir) {
@@ -293,6 +299,7 @@ async function start(work) {
   mkdirSync(home, { recursive: true });
   const env = { ...process.env, SPACEKNIFE_HOME: home, SPACEKNIFE_READY_FILE: ready, SPACEKNIFE_SYSTEM_LOCALE: "zh-CN", SPACEKNIFE_LANGUAGE: undefined, ELECTRON_RUN_AS_NODE: undefined, SPACEKNIFE_UI: resolve(o.ui ?? join(ROOT, "apps", "desktop", ".output", "public")) };
   if (o.cli) env.SPACEKNIFE_CLI = resolve(o.cli);
+  if (o.home) env[process.platform === "win32" ? "USERPROFILE" : "HOME"] = work;
   const tauri = o.shell === "tauri";
   const ports = tauri ? [await freePort(), await freePort()] : [await freePort()];
   if (GTK) env.WEBKIT_INSPECTOR_HTTP_SERVER = `127.0.0.1:${(ports[1] = ports[0])}`;
@@ -425,7 +432,14 @@ async function lights(scan_id) {
   check((await now()) === before, "移开就灭；没有换画面，也没有动选中的");
 }
 const viewId = async () => app.backend.events.findLast((e) => e.method === "plugin.view" && e.params.news === "ready").params.view;
-const context = () => ui.eval(`sk.context()`);
+/** 用户自己的文件夹：程序给插件的路径里写成 ~（plugins.md 第 15 节），要扫描的在它里面时，拿来比之前先换回来。 */
+const HOME = o.home ? work : process.env[process.platform === "win32" ? "USERPROFILE" : "HOME"] || "?";
+const full = (p) => (typeof p === "string" ? p.replace(/^~(?=[\\/]|$)/, () => HOME) : p);
+const told = (p) => (p === HOME || p.startsWith(join(HOME, "/")) ? `~${p.slice(HOME.length)}` : p);
+const context = async () => {
+  const c = await ui.eval(`sk.context()`);
+  return c?.scan ? { ...c, scan: { ...c.scan, folder: full(c.scan.folder), selected: full(c.scan.selected) } } : c;
+};
 const requests = async () => (await app.backend.call("plugin.requests", { id: ID })).requests;
 /** 假模型切换一次视图，返回程序的答复。一秒只许一次。 */
 async function shows(args) {
@@ -566,7 +580,7 @@ const GROUPS = { openai: {
       const scan_id = (await context()).scan.scan_id;
       if (turn === 0) return { thinking: "用户想知道有哪些缓存。先找能清理的。", text: "我先找一下。", calls: [{ name: "cleanup_candidates", args: { scan_id } }] };
       if (turn === 1) return { calls: [{ name: "describe", args: { scan_id, path: JSON.parse(last.content).candidates[0].path } }] };
-      return { text: `有两处可以清理：\n\n| 文件夹 | 大小 | 怎么清理 |\n|---|--:|---|\n| \`${cache}\` | 3 MB | 重新 \`npm install\` 就有 |\n| \`${under("tool", "__pycache__")}\` | 1.5 MB | 会自己重新生成 |\n\n![x](${elsewhere}/pixel) [看这里](${elsewhere}/link)\n\n1. **先清** ${under("tool", "__pycache__")}，它会自己重新生成。\n2. 别的没有了。`, pause: 25 };
+      return { text: `有两处可以清理：\n\n| 文件夹 | 大小 | 怎么清理 |\n|---|--:|---|\n| \`${cache}\` | 3 MB | 重新 \`npm install\` 就有 |\n| \`${under("tool", "__pycache__")}\` | 1.5 MB | 会自己重新生成 |\n\n![x](${elsewhere}/pixel) [看这里](${elsewhere}/link)\n\n1. **先清** ${told(under("tool", "__pycache__"))}，它会自己重新生成。\n2. 别的没有了。`, pause: 25 };
     };
     await ui.click(".composer textarea");
     await ui.type("哪些缓存可以清理");
@@ -818,7 +832,7 @@ const GROUPS = { openai: {
     await ui.eval(`[...document.querySelectorAll(".models button")].find((e) => e.innerText.includes("fake:tools")).click()`);
     await until(() => ui.has("「fake:tools」怎么问"), "模型的选项");
     const page = await ui.text(".page");
-    check(/4\.7 GB/.test(page) && page.includes("ollama rm") === false && page.includes("Ollama 0.99.0"), "列出模型和大小、版本");
+    check(page.includes(MODEL) && page.includes("ollama rm") === false && page.includes("Ollama 0.99.0"), "列出模型和大小、版本");
     check(page.includes("自动：够放工具查到的东西") && page.includes("显存"), "上下文的默认值写明为什么、要多少显存");
     await ui.click("回到对话");
     fake.answer = ({ turn }) => (turn === 0 ? { thinking: "看看有哪些扫描", calls: [{ name: "list_scans", args: {} }] } : { text: "现在没有打开的扫描。要我扫描一个文件夹吗？" });
@@ -841,11 +855,11 @@ const GROUPS = { openai: {
     await ui.eval(`document.querySelector('input[placeholder="qwen3:8b"]').focus()`);
     await ui.type("some:8b");
     await ui.click("下载…");
-    await until(() => ui.has("要下载 4.7 GB"), "下载前先写明多大");
-    check(fake.pulls === 0, "下载前写明要占 4.7 GB，没点「开始下载」就不下载");
+    await until(() => ui.has(`要下载 ${MODEL}`), "下载前先写明多大");
+    check(fake.pulls === 0, `下载前写明要占 ${MODEL}，没点「开始下载」就不下载`);
     await ui.shot("15-下载前");
     await ui.click("开始下载");
-    await until(() => ui.has("/ 4.7 GB"), "下载的进度");
+    await until(() => ui.has(`/ ${MODEL}`), "下载的进度");
     await ui.click("停下");
     await until(() => ui.has("停下了。下载了一部分的"), "能停下");
     await ui.eval(`document.querySelector('input[placeholder="qwen3:8b"]').value = "nothing:8b"`);
@@ -1127,6 +1141,8 @@ const GROUPS = { openai: {
     await ask("说长一点", 60, async () => {
       await until(() => ui.eval(`[...document.querySelectorAll(".answer")].at(-1)?.innerText.includes("慢慢地")`), "在写");
       await press("显示详情栏");
+      // （macOS 不给收着的网页帧：别的系统上也当作没有，字全靠定时器补画）
+      await ui.eval(`(window.frames0 = window.requestAnimationFrame, window.requestAnimationFrame = () => 0, 1)`);
       await sleep(1000);
       [closed, state, icon] = [await speed(), await ui.eval("document.visibilityState"), await app.main.eval(`!!document.querySelector(".title-btn.working")`)];
       await app.main.shot("61-收起来接着答");
@@ -1134,9 +1150,18 @@ const GROUPS = { openai: {
     // （容器里的 Electron 有时按 75 毫秒的步子走，一秒 13 次而不是 20 次，开着、闲着的时候也会。当成藏起来的页面是一秒一次）
     check(state === "visible" && closed >= open * 0.6, `收起来接着答：定时器一秒 ${closed} 次（开着时 ${open} 次），页面不觉得自己被藏起来`);
     check(icon, "收起来的时候，标题栏的图标上看得出在忙");
-    check((await ui.eval(`[...document.querySelectorAll(".answer")].at(-1).innerText.split("慢慢地").length - 1`)) === 60, "收着也答完整了");
+    // （定时器半秒补画一次：最后几个字比「答完」晚一点到）
+    const answered = Date.now();
+    const words = () => ui.eval(`[...document.querySelectorAll(".answer")].at(-1).innerText.split("慢慢地").length - 1`);
+    await until(async () => (await words()) === 60, "全写出来", 5).catch(() => null);
+    console.log(`  （收着的时候画出了 ${await words()} 句，等了 ${Date.now() - answered} 毫秒）`);
+    await ui.eval(`(window.requestAnimationFrame = window.frames0, 1)`);
     await until(() => ui.eval(`document.visibilityState === "hidden"`), "答完歇着，页面藏起来", 15);
     check(!(await app.main.eval(`!!document.querySelector(".title-btn.working")`)), "答完以后，图标上的记号没了，页面也歇着");
+    await app.backend.call("plugin.show", { id: ID });
+    await until(() => ui.eval(`document.visibilityState === "visible"`), "重新打开");
+    await until(async () => (await words()) === 60, "全写出来", 3).catch(() => null);
+    check((await words()) === 60, `重新打开，答案是完整的（${await words()} 句）`);
     await ui.eval(`(clearInterval(window.ticking), 1)`);
   },
 }, view: {
@@ -1169,7 +1194,10 @@ const GROUPS = { openai: {
     await app.main.shot("41-标出来");
     const p = await shows({ point_at: "colors", note: "颜色表示文件的类别" });
     const bubble = await app.main.text(".plugin-bubble");
-    check(p.done?.includes("point_at") && bubble.includes("插件「AI 助手」说：") && bubble.includes("颜色表示文件的类别"), `指着配色说明（${bubble}）`);
+    // （窗口窄的时候，工具栏把配色收进「…」里：没有东西可指，程序要照实说）
+    const there = await app.main.eval(`(document.querySelector('[data-point="colors"]')?.getBoundingClientRect().width ?? 0) > 0`);
+    if (there) check(p.done?.includes("point_at") && bubble.includes("插件「AI 助手」说：") && bubble.includes("颜色表示文件的类别"), `指着配色说明（${bubble}）`);
+    else check(!p.done?.includes("point_at") && !bubble && p.not_done?.some((x) => /not on the screen/.test(x.why)), `配色收起来了，指不到，照实说（${JSON.stringify(p.not_done)}）`);
     await app.main.shot("42-指着说");
     const f = await shows({ filter: "*.jpg" });
     check(f.done?.includes("filter") && (await app.main.text(".filter-by")).includes("插件「AI 助手」填的"), "填的过滤式标着是插件填的");
@@ -1322,9 +1350,10 @@ async 不带位置() {
     await ask("画给我看", 40);
     check(said.length === 4 && said.every((x) => JSON.parse(x).shown), `四张设计的图都画出来了${said.filter((x) => !JSON.parse(x).shown).join("；")}`);
     const marks = await ui.eval(`[".strip", ".bar-of", ".plot-over .line", ".plot-tree", ".heat td", ".bar-of.float", ".plot-dots .spot", ".plot-flow .band", ".plot-columns .column", ".strip > .free", ".calendar td[data-i]"].map((x) => document.querySelectorAll(".chart.design " + x).length)`);
-    // （容器里最外层不是一个盘，列不出来：容量条照实说画不了，别的照画）
-    const known = await ui.eval(`(async () => { const [d, { drives }] = [await sk.tools.call("describe", { scan_id: ${JSON.stringify(scan_id)}, top: 1 }), await sk.tools.call("list_drives", {})]; return d.path.startsWith("~") ? drives.some((x) => x.path === "/" || x.path === "/home") : drives.some((x) => d.path.startsWith(x.path)); })()`);
+    // （扫描的最外层不在列得出的盘里，或者写成了 ~，插件就不知道是哪个盘：容量条不画，照实告诉模型和用户，别的照画）
+    const known = await ui.eval(`(async () => { const [d, { drives }] = [await sk.tools.call("describe", { scan_id: ${JSON.stringify(scan_id)}, top: 1 }), await sk.tools.call("list_drives", {})]; return !d.path.startsWith("~") && drives.some((x) => d.path.startsWith(x.path)); })()`);
     check(marks.every((n, i) => n > 0 || (i === 9 && !known)), `每种图形都在（${marks.join("、")}）${known ? "" : "；不知道在哪个盘上，没有画容量条"}`);
+    if (!known) check(said.some((x) => x.includes("isn't known which drive")) && (await ui.has("还有 1 块没能画出来")), "没有画的那一块：告诉了模型为什么，图下面也写着");
     const [first, , third] = said.map((x) => JSON.parse(x).panels);
     const photos = first[0].rows.find(([name]) => name === "照片");
     check(photos?.[1] === (await ui.eval(`(async () => (await sk.tools.call("describe", { scan_id: ${JSON.stringify(scan_id)}, path: ${JSON.stringify(under("photos"))} })).size_on_disk_text)()`)), `分组的数字和程序自己说的一样（${photos}）`);
@@ -1335,7 +1364,7 @@ async 不带位置() {
     if (process.platform === "linux") mouse(...spot);
     else for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await app.main.call("Input.dispatchMouseEvent", { type, x: spot[0], y: spot[1], button: type === "mouseMoved" ? "none" : "left", clickCount: 1 });
     const chosen = await until(async () => (await context()).scan?.selected, "在主图上选中一项");
-    const mine = await until(() => ui.eval(`(() => { const x = [...document.querySelectorAll(".chart.design .heat tr.mine th")].map((e) => e.title); return x.length && x; })()`), "图表里它那一行亮");
+    const mine = await until(() => ui.eval(`(() => { const x = [...document.querySelectorAll(".chart.design .heat tr.mine th")].map((e) => e.title); return x.length && x; })()`).then((x) => x && x.map(full)), "图表里它那一行亮");
     check(new Set(mine).size === 1 && chosen.startsWith(mine[0]), `主图上选中 ${chosen.slice(data.length + 1)}，每张表格里只有 ${mine[0].slice(data.length + 1)} 那一行亮`);
     for (let i = 0; i < 4; i++) {
       await ui.eval(`document.querySelectorAll(".chart.design")[${i}].scrollIntoView({ block: "center" })`);
@@ -1396,16 +1425,28 @@ async 不带位置() {
       await mouse("mouseReleased", to, { modifiers });
     };
     const tags = () => ui.eval(`[...document.querySelectorAll(".composer .quoted .tag .name")].map((e) => e.textContent)`);
-    // 右键一张照片
-    await mouse("mousePressed", at(0.9, 0.3), { button: "right", buttons: 2 });
-    await mouse("mouseReleased", at(0.9, 0.3), { button: "right" });
+    // 右键一张照片（窗口多大，图就怎么排：几处里找一处是照片的。「扫完了」那一条先点「知道了」收掉：不然一点图它就收，图往上挪，点到的是别的）
+    await app.main.eval(`(document.querySelector('.scan-done [aria-label="知道了"]')?.click(), 1)`);
+    await until(() => app.main.eval(`!document.querySelector(".scan-done")`), "「扫完了」那一条收起来");
+    await sleep(400);
+    await measure();
+    const menu = () => app.main.eval(`document.querySelector(".ctxmenu")?.innerText ?? ""`);
+    let photo;
+    for (const [x, y] of [[0.9, 0.3], [0.6, 0.3], [0.5, 0.5], [0.6, 0.8], [0.9, 0.8]]) {
+      photo = at(x, y);
+      await mouse("mousePressed", photo, { button: "right", buttons: 2 });
+      await mouse("mouseReleased", photo, { button: "right" });
+      if (/trip (?:one|two)\.jpg/.test(await until(menu, "右键菜单"))) break;
+      await app.main.key("Escape", { vk: 27 });
+      await until(async () => !(await menu()), "菜单收起来");
+    }
     await until(() => app.main.eval(`!![...document.querySelectorAll(".ctxmenu .cm-item")].find((e) => e.textContent.includes("引用到「AI 助手」"))`), "右键菜单里有「引用到」");
     await app.main.shot("70-右键引用");
     await app.main.eval(`([...document.querySelectorAll(".ctxmenu .cm-item")].find((e) => e.textContent.includes("引用到「AI 助手」")).click(), 1)`);
     const [first] = await until(async () => ((await tags()).length === 1 ? tags() : null), "右键的成了一个标签");
     check(/^trip (?:one|two)\.jpg$/.test(first), `右键一项，引用进输入框：${first}`);
     // 再引用一次同样的：不多出来
-    await drag(at(0.9, 0.3), await app.main.eval(`(({ left, top, width, height }) => ({ x: left + width / 2, y: top + height / 2 }))(document.querySelector(".plugin-place").getBoundingClientRect())`), 0, "71-拖过去");
+    await drag(photo, await app.main.eval(`(({ left, top, width, height }) => ({ x: left + width / 2, y: top + height / 2 }))(document.querySelector(".plugin-place").getBoundingClientRect())`), 0, "71-拖过去");
     await sleep(800);
     check((await tags()).join() === first, `拖过去同一项，不会多出一个：${(await tags()).join("、")}`);
     // 按住 Ctrl 把整幅图框起来
@@ -1574,6 +1615,8 @@ async 不带位置() {
     check(!(await on()).length && !sent.length, `勾掉了，从头到尾一个请求都没有发（${sent.length}）`);
     await closePanel();
     await app.backend.call("plugin.uninstall", { id: ID, keep_data: false });
+    // （开过的标签关掉：窗口只有 1024 宽时，标签一多整个界面比窗口还宽，面板右上角的按钮就在窗口外面，真的鼠标点不到）
+    await app.main.eval(`(async () => { for (const b of [...document.querySelectorAll(".tab .tab-close")].slice(1)) b.click(), await new Promise((r) => setTimeout(r, 100)); })()`);
   },
   async 用Claude() {
     await install();
@@ -1752,7 +1795,7 @@ async 不带位置() {
     check((await ui.eval(`document.querySelectorAll(".chart.design").length`)) === 1 && chart.includes("web-app、tool") && chart.includes("photos"), "画出了一张图，起了名字的一类写着真的是哪几个文件夹");
     const bars = await ui.eval(`[...document.querySelectorAll(".chart.design .strip > span")].map((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height), getComputedStyle(e).backgroundColor]; })`);
     check(bars.length >= 2 && bars.slice(0, 2).every(([w, h, ink]) => w > 4 && h > 4 && !/^(transparent|rgba\(0, 0, 0, 0\))$/.test(ink)), `分段条真的有宽有高有颜色（${bars.map((x) => x.join("×")).join("；")}）`);
-    const [code, album] = [4.7, 3].map((mb) => (mb * 1e6) / 2 ** 20);
+    const [code, album] = [4.7, 3].map((mb) => (mb * 1e6) / BASE ** 2);
     const shown = [...chart.matchAll(/([\d.]+) MB/g)].map((m) => Number(m[1]));
     check([code, album].every((n) => shown.some((x) => Math.abs(x - n) < 0.11)), `图上的数就是扫描的数（${shown.join("、")} MB）`);
     check(!(await ui.eval(`document.querySelectorAll(".chart.design .unsure").length`)), "问的是去了哪，没有在说能删：图上没有「?」");
@@ -1791,6 +1834,10 @@ async 不带位置() {
     check((await ui.text(".card")).includes("还没有删除任何东西"), "面板上写明还没有删除");
     check(JSON.stringify(listing(data)) === JSON.stringify(before), "硬盘上什么都没少");
     await ui.shot("83-放进删除篮");
+    // （模型给的是完整的路径，程序在用户文件夹里的写成 ~：照样要真的取得出来）
+    await ui.click("取出来", { last: true });
+    await until(() => ui.has("不在删除篮里了"), "卡片写明取出来了");
+    check(!(await basket()).length, "点「取出来」：删除篮里真的没有了");
   },
 
   async 关掉重开() {
