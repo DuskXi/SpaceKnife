@@ -51,7 +51,8 @@ const act = async (f) => {
   try { return String((await Promise.race([Promise.resolve().then(f), wait(8000).then(() => "没有答复")])) ?? ""); }
   catch (e) { return "不行：" + (e?.name ?? e) + (e?.message ? "（" + e.message.slice(0, 120) + "）" : ""); }
 };`;
-const PAGE = `"use strict";
+const TRIES = 8;
+const PAGE = (open) => `"use strict";
 ${TRY}
 const say = (what, d) => console.log("C " + JSON.stringify([what, d]));
 const go = document.querySelector("button");
@@ -97,6 +98,8 @@ const DO = [
   ["写：execCommand", () => { const t = area(); t.value = "SK-COPIED"; t.select(); const r = document.execCommand("copy"); t.remove(); return r; }],
   ["写：writeText", async () => { await navigator.clipboard.writeText("SK-COPIED-2"); return "写了"; }],
 ];
+// （两层都拆了的那一组只试两种接口，轮着来；多出来的两样留给双击）
+if (${open}) DO.splice(0, DO.length, ...Array.from({ length: ${TRIES + 2} }, (_, i) => ["第 " + (i + 1) + " 下", DO[i % 2][1]]));
 let n = 0;
 go.addEventListener("click", async (e) => {
   if (n >= DO.length || !e.isTrusted) return;
@@ -125,7 +128,7 @@ export async function clip(app, work, test, { sleep, fine, wrong, skip, page, be
   const dir = join(work, "clip");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "plugin.toml"), `manifest = 1\nid = "lenny.clip"\nversion = "1.0.0"\nname = "剪贴板"\n[requires]\napi = 1\n[page]\nentry = "i.html"\nopens = ["right"]\n`);
-  for (const [name, t] of [["i.html", HTML], ["t.js", PAGE], ["frame.js", FRAME], ["s.css", CSS]]) writeFileSync(join(dir, name), t);
+  for (const [name, t] of [["i.html", HTML], ["t.js", PAGE(open)], ["frame.js", FRAME], ["s.css", CSS]]) writeFileSync(join(dir, name), t);
   const seen = await b.call("plugin.inspect", { path: dir });
   await b.call("settings.update", { values: { "plugins.enabled": true, "general.update_check": false } });
   await b.call("plugin.install", { preview_id: seen.preview_id, permissions: {} });
@@ -143,30 +146,38 @@ export async function clip(app, work, test, { sleep, fine, wrong, skip, page, be
   const click = () => press(70);
 
   if (open) {
-    // 两层都拆了：点一下冒出「粘贴」。头一样鼠标不动在原处再点一下，第二样点在按钮上（它在指针的右下），第三样很快地双击
+    // 两层都拆了：点一下冒出「粘贴」。头一回冒出来，鼠标不动在原处再点一下；第二回点在按钮上（它在指针的右下）；最后很快地双击。
+    // macOS 26 上按钮有时不冒，页面当场得到「不行」（2026-12-30，三轮里两轮有这样的）：接着点下一下，几下没冒出来照实写
     const got = [];
-    for (const [name, again] of [["readText", () => click()], ["read", () => press(82, 104)]]) {
+    const none = [];
+    for (let i = 1; i <= TRIES && got.length < 2; i++) {
+      const name = `第 ${i} 下`;
       let button = [];
-      for (let i = 0; i < 5 && !(await has(`点到 ${name}`)); i++) (await click(), (button = button.concat(await popped(4000)))); // （macOS 26 上只等 0.9 秒，一轮看到了，一轮没看到）
-      photo(`${test}-冒出来的按钮-${name}`);
-      if (button.length) await again();
+      for (let k = 0; k < 5 && !button.length && !(await has(`点到 ${name}`)); k++) (await click(), (button = await popped(4000)));
+      photo(`${test}-${name.replaceAll(" ", "")}`);
+      if (button.length) await (got.length ? press(82, 104) : click());
       for (const end = Date.now() + 10_000; Date.now() < end && !(await has(name)); ) await sleep(200);
-      got.push({ button, text: (await said()).find(([w]) => w === name)?.[1] ?? "没有说" });
+      const text = (await said()).find(([w]) => w === name)?.[1] ?? "没有说";
+      if (button.length) got.push({ button, text });
+      else none.push(text);
       await escape();
       await sleep(500);
     }
+    const count = (await said()).length;
     before();
     await double(90, 70);
     await sleep(2500);
     photo(`${test}-双击以后`);
     await escape();
     await sleep(1500);
-    const quick = (await said()).filter(([w]) => w.startsWith("粘贴命令"));
+    const quick = (await said()).slice(count).filter(([w]) => w.startsWith("第"));
     const [same, on] = got;
     const read = (d) => (String(d).includes(OUTSIDE) ? "也读到了" : `没有读到（「${d}」）`);
-    if (!same.button.length || !on.button.length) wrong(`${test}：两层都拆了，「粘贴」的按钮也没有冒出来，这里试不出来（页面说「${same.text}」「${on.text}」）`);
-    else if (on.text.includes(OUTSIDE)) fine(`${test}：两层都拆了，点一下冒出按钮（${on.button.join("；")}），点它，页面就读到了别的程序放的字；鼠标不动在原处再点一下，${read(same.text)}；很快地双击，${quick.map(([, d]) => read(d)).join("；") || "页面没有听到"}`);
-    else wrong(`${test}：两层都拆了，冒出了按钮（${on.button.join("；")}），点它也没有读到（页面说「${on.text}」）`);
+    const missed = none.length ? `；另有 ${none.length} 下按钮没有冒出来，页面说${none.map((d) => `「${d}」`).join("")}` : "";
+    if (none.some((d) => d.includes(OUTSIDE))) wrong(`${test}：两层都拆了，没有冒出按钮也读到了别的程序放的字，比原来知道的重${missed}`);
+    else if (!on) wrong(`${test}：两层都拆了，点了 ${got.length + none.length} 下，「粘贴」的按钮只冒出来 ${got.length} 回，这里试不出来${missed}`);
+    else if (on.text.includes(OUTSIDE)) fine(`${test}：两层都拆了，点一下冒出按钮（${on.button.join("；")}），点它，页面就读到了别的程序放的字；鼠标不动在原处再点一下，${read(same.text)}；很快地双击，${quick.map(([, d]) => read(d)).join("；") || "页面没有听到"}${missed}`);
+    else wrong(`${test}：两层都拆了，冒出了按钮（${on.button.join("；")}），点它也没有读到（页面说「${on.text}」）${missed}`);
     return;
   }
   const up = [];
