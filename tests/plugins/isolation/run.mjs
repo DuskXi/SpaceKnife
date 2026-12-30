@@ -2498,6 +2498,8 @@ if (MAC) {
   const of = (key, file) => execFileSync("defaults", ["read", file, key]).toString().trim();
   console.log(`· macOS ${execFileSync("sw_vers", ["-productVersion"]).toString().trim()}，WebKit ${of("CFBundleVersion", "/System/Library/Frameworks/WebKit.framework/Versions/A/Resources/Info")}`);
 }
+// CI 的 Mac 给了这些权限。哪天收回了，或者替身没编过，七组就一起跳过、照样是绿的：那里动不了就算没过（安全审查 60-02）
+if (MAC && !HAND && process.env.CI) wrong("CI 的 Mac 上动不了鼠标和键盘，截不了屏：要它们的几组都没有做");
 for (const test of o.only.split(",")) {
   if (report.given(test)) continue;
   const t = Date.now();

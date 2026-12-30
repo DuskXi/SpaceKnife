@@ -11,7 +11,7 @@ const NO_HOSTS = "只有 macOS 上另有一道管预连接的墙，要单独看�
 const WEBGL = { why: "没有显卡的机器上可能没有 WebGL，什么都占不了", sometimes: true };
 const WEBKIT_FRAME = "WebKit 上跳到 about:srcdoc 就被拒了，子框架里什么都跑不起来";
 const MAC_HAND = {
-  why: "鼠标、键盘和截屏要系统准许（CI 的 Mac 给了终端）；要图的几组，有的虚拟机给的 WebGL 用不了（Intel），有的画了屏幕上看不见（macOS 26）",
+  why: "鼠标、键盘和截屏要系统准许（CI 的 Mac 给了终端，那里没有就算没过）；要图的几组，有的虚拟机给的 WebGL 用不了（Intel），有的画了屏幕上看不见（macOS 26）",
   sometimes: true,
 };
 
