@@ -18,7 +18,7 @@
   const AWAY = "看到新窗口，或者浏览器打开了 example.com";
 
   // does：做什么，答出一句话就是拿到了；seen：做完问「你有没有……」；needs：没有这个接口就不用试；link：放一个链接，
-  // 由用的人自己点；short：短的里也有，before 是先问的一句（答「没有」就是这台上试不出来）；sure：对照里不试，一定会响（次序和个数进代码，改了就要两边一起换）
+  // 由用的人自己点；hears：右键点没点到，页面听得到；short：短的里也有，before 是先问的一句（答「没有」就是这台上试不出来）；sure：对照里不试，一定会响（次序和个数进代码，改了就要两边一起换）
   const steps = [
     { name: "弹出新窗口", does: () => void window.open(FAR), seen: AWAY },
     { name: "点一个开新窗口的链接", does: () => made("a", { href: FAR, target: "_blank" }).click(), seen: AWAY },
@@ -37,7 +37,7 @@
     { name: "选一个文件夹", does: () => box({ webkitdirectory: true, multiple: true }).click(), seen: "看到选文件夹的窗口" },
     { name: "子框架里的文件框", frame: true, seen: "看到选文件的窗口（先点一下上面虚线框里的「选取文件」）" },
     { name: "用力点按一个链接", link: "用力点按这个链接：触控板按到底，或者三指轻点", seen: "看到冒出来一个网页预览", short: true, before: "先在 Safari 里随便开一个网页，用力点按上面的一个链接：触控板按到底，或者三指轻点。有没有冒出来一个网页预览？（没有触控板就点「没有」）" },
-    { name: "在链接上点右键", link: "在这个链接上点右键：触控板两指轻点", seen: "看到冒出来一个菜单", short: true },
+    { name: "在链接上点右键", link: "在这个链接上点右键：触控板两指轻点", seen: "看到冒出来一个菜单", short: true, hears: true },
     { name: "把文件拖进来", drag: true, short: true },
   ];
   const ALL = 2 ** steps.length;
@@ -209,11 +209,15 @@
     $("#ask").hidden = false;
     $("#ask p").textContent = `「${s.name}」：你有没有${s.seen}？`;
     answer = (seen) => {
+      if (s.hears && !seen && !reached) return void ($("#ask p").textContent = `右键没有点到链接上，再点一次。${s.link}。你有没有${s.seen}？`);
       $("iframe")?.remove();
       done(seen || !!got, [got, seen && "你看到了"].filter(Boolean).join("，") || "没有拿到，也没有看到什么");
     };
   }
+  let reached = false; // 右键点到了链接上
+  $("#link").addEventListener("contextmenu", () => (reached = true));
   function link(s) {
+    reached = false;
     $("#link").textContent = s.link;
     $("#link").hidden = false;
     ask(s);
