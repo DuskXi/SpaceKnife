@@ -1733,7 +1733,24 @@ async function quote(app, work) {
   };
   const middle = { x: box.x + box.w / 2, y: box.y + box.h / 2 };
   const out = {};
-  const say = (what, ok, r) => (ok ? fine(`quote：${what}（${JSON.stringify(r)}）`) : wrong(`quote：${what}不对（${JSON.stringify(r)}）`));
+  // 主界面这边听到、写出过什么：没收到的时候，要分得清是界面上取消了，还是后端拒了（提示只停 1.8 秒，截图多半赶不上）
+  await main.evaluate(`(() => {
+    const [q, from] = [(window.__q = []), performance.now()];
+    const note = (x) => q.push(Math.round(performance.now() - from) + " " + x);
+    for (const k of ["keydown", "keyup", "pointerdown", "pointerup", "pointercancel"]) addEventListener(k, (e) => note(k + (e.key ? " " + e.key : "") + (e.ctrlKey || e.metaKey ? "（按着）" : "")), true);
+    for (const k of ["blur", "focus"]) addEventListener(k, (e) => e.target === window && note(k), true);
+    let was = "";
+    new MutationObserver(() => {
+      const now = [...document.querySelectorAll(".toast, .quote-menu, .quote-count")].map((e) => e.innerText.replaceAll("\\n", " ")).join("｜");
+      if (now !== was) note("写着「" + (was = now) + "」");
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+    return 1;
+  })()`);
+  const say = async (what, ok, r) => {
+    const heard = await main.evaluate("window.__q.splice(0).join('；')");
+    if (ok) fine(`quote：${what}（${JSON.stringify(r)}）`);
+    else wrong(`quote：${what}不对（${JSON.stringify(r)}）；主界面（毫秒）：${heard}`);
+  };
   const next = async () => {
     // （V 轮换三种图；键要落在主界面里）
     await mouse("mouseMoved", middle.x, middle.y, { buttons: 0 });
@@ -1748,7 +1765,7 @@ async function quote(app, work) {
     await drag({ x: box.x + 6, y: box.y + 6 }, { x: box.x + box.w - 6, y: box.y + box.h - 6 }, CTRL, visual);
     await ctrl(false);
     const all = (out[visual] = await got());
-    say(`${visual} 上框住整幅图`, all.length === 1 && all[0].from === "items" && all[0].total >= 4 && ["照片", "视频"].every((n) => all[0].names.includes(n)), all.map((q) => [q.total, q.names]));
+    await say(`${visual} 上框住整幅图`, all.length === 1 && all[0].from === "items" && all[0].total >= 4 && ["照片", "视频"].every((n) => all[0].names.includes(n)), all.map((q) => [q.total, q.names]));
   }
   await next();
   // 按住 Ctrl 单击两下再点回一个；松开才交
@@ -1758,7 +1775,7 @@ async function quote(app, work) {
   const early = await got();
   await ctrl(false);
   const one = await got();
-  say("Ctrl 单击：松开才交，点回去的不算", !early.length && one.length === 1 && one[0].total === 1, one);
+  await say("Ctrl 单击：松开才交，点回去的不算", !early.length && one.length === 1 && one[0].total === 1, one);
   // Esc 不交。macOS 上 ⌘ 还按着，发出去的是 ⌘Esc，macOS 26 把它留给了自己（59-01）：那里提示的是 ⌘.，Esc 只记下来
   await main.evaluate(`(window.__downs = [], addEventListener("keydown", (e) => window.__downs.push((e.metaKey ? "⌘" : "") + e.key), true), 1)`);
   for (const [key, code, vk] of [["Escape", "Escape", 27], ...(MAC ? [[".", "Period", 190]] : [])]) {
@@ -1772,7 +1789,7 @@ async function quote(app, work) {
     await ctrl(false);
     const none = await got();
     if (MAC && key === "Escape") console.log(`  ⌘Esc：主界面收到「${downs}」，插件收到 ${none.length} 个引用`);
-    else say(`${MAC ? "⌘." : "Esc"} 不交`, !none.length, none.length ? [downs, none] : "");
+    else await say(`${MAC ? "⌘." : "Esc"} 不交`, !none.length, none.length ? [downs, none] : "");
   }
   // 右键
   await mouse("mousePressed", spots[0].x, spots[0].y, { button: "right", buttons: 2 });
@@ -1781,14 +1798,14 @@ async function quote(app, work) {
   await shot("右键");
   await main.evaluate(`[...document.querySelectorAll(".ctxmenu .cm-item")].find((e) => e.textContent.includes("引用到「接口测试」"))?.click()`);
   const menu = await got();
-  say("右键引用", menu.length === 1 && menu[0].total === 1 && !!menu[0].first.path && menu[0].first.size_on_disk > 0, menu);
+  await say("右键引用", menu.length === 1 && menu[0].total === 1 && !!menu[0].first.path && menu[0].first.size_on_disk > 0, menu);
   // 拖到插件的页面上
   const to = JSON.parse(await main.evaluate(`JSON.stringify((({ left, top, width, height }) => ({ x: left + width / 2, y: top + height / 2 }))(document.querySelector(".plugin-place").getBoundingClientRect()))`));
   await drag(middle, to, 0, "拖");
   const dropped = await got();
-  say("拖过去", dropped.length === 1 && dropped[0].total === 1, dropped);
+  await say("拖过去", dropped.length === 1 && dropped[0].total === 1, dropped);
   await drag(middle, spots[1], 0);
-  say("拖到别处不算", !(await got()).length, "");
+  await say("拖到别处不算", !(await got()).length, "");
   // 命令面板：选中的、整个画面
   const press = async (key, code, vk, modifiers = 0, text) => {
     for (const type of ["keyDown", "keyUp"]) await main.call("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: vk, modifiers, ...(type === "keyDown" && text && { text }) });
@@ -1806,9 +1823,9 @@ async function quote(app, work) {
   await click(spots[0]);
   await sleep(500);
   const picked = await palette("把选中的引用到");
-  say("命令面板：选中的", picked.length === 1 && picked[0].from === "items" && picked[0].names[0] === "一.mp4", picked);
+  await say("命令面板：选中的", picked.length === 1 && picked[0].from === "items" && picked[0].names[0] === "一.mp4", picked);
   const whole = await palette("把整个画面引用到");
-  say("命令面板：整个画面", whole.length === 1 && whole[0].from === "view" && whole[0].names[0] === "tree", whole);
+  await say("命令面板：整个画面", whole.length === 1 && whole[0].from === "view" && whole[0].names[0] === "tree", whole);
   // 匹配结果里的一行
   const filter = async (text) => {
     await main.evaluate(`(() => { const i = document.querySelector(".filter-input, .toolbar input"); i.focus(); i.select(); })()`);
@@ -1831,7 +1848,7 @@ async function quote(app, work) {
   await shot("结果");
   await right(await centre(".res-row", "jpg"));
   const row = await choose();
-  say("匹配结果里的一行，收着的插件回来了", (await back()) && row.length === 1 && row[0].names[0].endsWith(".jpg") && row[0].first.size_on_disk > 0, row);
+  await say("匹配结果里的一行，收着的插件回来了", (await back()) && row.length === 1 && row[0].names[0].endsWith(".jpg") && row[0].first.size_on_disk > 0, row);
   // 类别统计里的一类
   await filter("");
   await away();
@@ -1843,7 +1860,7 @@ async function quote(app, work) {
   if (cls) {
     await right(cls);
     const of = await choose();
-    say("类别统计里的一类，收着的插件回来了", (await back()) && of.length === 1 && of[0].from === "class" && of[0].first?.files > 0, of);
+    await say("类别统计里的一类，收着的插件回来了", (await back()) && of.length === 1 && of[0].from === "class" && of[0].first?.files > 0, of);
   } else wrong("quote：没有找到类别统计的行");
   // 没有能收引用的：按着 Ctrl 点一下、点两下，和没有插件时一样
   await b.call("plugin.permission", { id: "lenny.probes", permission: "scan.read", allowed: false });
@@ -1862,7 +1879,7 @@ async function quote(app, work) {
   await sleep(1500);
   await shot("没有插件");
   const inside = await crumbs();
-  say("没有能收引用的插件：Ctrl 点什么都不多出来，双击照样放大", !drawn && inside !== top && inside.includes("视频"), { drawn, inside: inside.slice(0, 60) });
+  await say("没有能收引用的插件：Ctrl 点什么都不多出来，双击照样放大", !drawn && inside !== top && inside.includes("视频"), { drawn, inside: inside.slice(0, 60) });
   return out;
 }
 
