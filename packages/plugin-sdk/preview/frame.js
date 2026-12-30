@@ -59,7 +59,9 @@ function happened(h) {
     a.download = h.file.name;
     a.textContent = h.file.name;
     log("sk.files.save").append(a);
-  } else if (!h.tool) for (const [what, how] of Object.entries(h)) log(what, JSON.stringify(how));
+  } else if (h.tool) {
+    if (program.own.includes(h.tool)) log(h.tool, JSON.stringify(h.args)); // (`tool` tells of the others)
+  } else for (const [what, how] of Object.entries(h)) log(what, JSON.stringify(how));
 }
 
 // ------------------------------------------------------------------ the page
@@ -85,6 +87,8 @@ addEventListener("message", (e) => {
   }
   program.receive(e.data.message);
 });
+// only now: a small page is there at once, and what it asks before anybody listens is lost for good
+frame.src = "/";
 $("stop").onclick = () => program?.emit("stop");
 
 const change = (more) => {
