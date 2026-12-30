@@ -1,7 +1,8 @@
 //! A plugin's view on macOS: a WKWebView with a store of its own. The proxy doesn't cover this
 //! computer's and the local network's addresses there, nor WebRTC: a content rule list stops every
 //! request but the page's own before it is sent, and WebRTC is switched off in WebKit's
-//! preferences. Without both the page is not loaded.
+//! preferences. Neither the rules nor the page's policy cover all connections made ahead of a request:
+//! the view is told that it may reach no host at all. Without all of it the page is not loaded.
 
 use std::sync::Arc;
 
@@ -10,12 +11,12 @@ use objc2::runtime::{AnyClass, AnyObject, Imp, NSObject, NSObjectProtocol, Proto
 use objc2::{ClassType as _, MainThreadMarker, MainThreadOnly, class, define_class, msg_send, sel};
 use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage};
 use objc2_foundation::{
-    NSArray, NSDataBase64EncodingOptions, NSDictionary, NSError, NSString, NSURL,
+    NSArray, NSDataBase64EncodingOptions, NSDictionary, NSError, NSSet, NSString, NSURL,
 };
 use objc2_web_kit::{
     WKContentRuleList, WKContentRuleListStore, WKFrameInfo, WKMediaCaptureType, WKNavigationAction,
     WKOpenPanelParameters, WKPermissionDecision, WKSecurityOrigin, WKUIDelegate, WKWebView,
-    WKWebViewConfiguration, WKWindowFeatures,
+    WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
 };
 use sk_server::app::Server;
 use sk_server::plugins::End;
@@ -101,19 +102,23 @@ pub fn kept_in(_shown: &Shown) -> Option<bool> {
     None
 }
 
-/// WebRTC can be switched off, the keyboard kept from a page that wants it, the web process ended, and
-/// what a page puts into the network's process seen: all by private methods (as wry sets other
-/// switches), so asked for first. A plugin is not run with one of them missing.
+/// The view can be kept from every host, WebRTC be switched off, the keyboard kept from a page that wants
+/// it, the web process ended, and what a page puts into the network's process seen: all by private methods
+/// (as wry sets other switches), so asked for first. A plugin is not run with one of them missing.
 pub fn can_isolate() -> bool {
     let has = |class: &AnyClass, sel| class.instance_method(sel).is_some();
     let view = class!(WKWebView);
     has(class!(WKPreferences), sel!(_setPeerConnectionEnabled:))
-        && has(view, sel!(_setShouldSuppressFirstResponderChanges:))
         && has(
             class!(WKPreferences),
             sel!(_setAllowsPictureInPictureMediaPlayback:),
         )
+        && has(view, sel!(_setShouldSuppressFirstResponderChanges:))
         && has(view, sel!(_webProcessIdentifier))
+        && has(
+            class!(WKWebViewConfiguration),
+            sel!(_setAllowedNetworkHosts:),
+        )
         && has(class!(WKWebsiteDataStore), sel!(_networkProcessIdentifier))
 }
 
@@ -123,13 +128,35 @@ pub fn build(
     server: &Arc<Server>,
     id: &str,
 ) -> Result<wry::WebView> {
-    use wry::WebViewBuilderExtDarwin as _;
+    use wry::{WebViewBuilderExtDarwin as _, WebViewBuilderExtMacos as _};
+    let mtm = MainThreadMarker::new().ok_or("not on the main thread")?;
     let (s, id) = (server.clone(), id.to_owned());
+    // SAFETY: on the main thread; can_isolate found the method, which copies the set
+    let configuration = unsafe {
+        let c = WKWebViewConfiguration::new(mtm);
+        // (wry leaves the session of a configuration that it is given as it is)
+        c.setWebsiteDataStore(&WKWebsiteDataStore::nonPersistentDataStore(mtm));
+        if !super::leaks(super::Wall::Hosts) {
+            // A connection made ahead of a request (<link rel=preconnect>, and to where a link leads as
+            // soon as it is clicked, by a script too) carries nothing. But the name it looks for does, to
+            // all of the local network where that ends in .local; and macOS asks the user, in this
+            // program's name, whether it may go there.
+            let nowhere = NSSet::<NSString>::new();
+            let _: () = msg_send![&*c, _setAllowedNetworkHosts: &*nowhere];
+        }
+        c
+    };
+    let nowhere = wry::ProxyConfig::Http(wry::ProxyEndpoint {
+        host: "127.0.0.1".into(),
+        port: "1".into(),
+    });
+    let builder = if super::leaks(super::Wall::Requests) {
+        builder
+    } else {
+        builder.with_proxy_config(nowhere)
+    };
     let view = builder
-        .with_proxy_config(wry::ProxyConfig::Http(wry::ProxyEndpoint {
-            host: "127.0.0.1".into(),
-            port: "1".into(),
-        }))
+        .with_webview_configuration(configuration)
         // (the system fetches the page of a link that is pressed hard, past the rules and the proxy)
         .with_allow_link_preview(false)
         .with_on_web_content_process_terminate_handler(move || {
@@ -141,6 +168,10 @@ pub fn build(
         let preferences = view.webview().configuration().preferences();
         let on = super::leaks(super::Wall::WebRtc);
         let _: () = msg_send![&*preferences, _setPeerConnectionEnabled: on];
+        // wry lets every view fill the screen and float a video over other programs: after one click a page
+        // could draw a window of the program there, or one that asks for a password
+        preferences.setElementFullscreenEnabled(false);
+        let _: () = msg_send![&*preferences, _setAllowsPictureInPictureMediaPlayback: false];
         // As soon as a field of a page has the focus, also by its script, WebKit gives the view the
         // keyboard of the window, from wherever the user is typing. Not this one: it has it when the user
         // clicks into it, and when the program gives it (AppKit's own ways, which this leaves alone)
@@ -148,7 +179,6 @@ pub fn build(
     }
     let network = network(&view.webview());
     BEFORE.set((network, footprint(network)));
-    let mtm = MainThreadMarker::new().ok_or("not on the main thread")?;
     DENY.with(|d| {
         let deny = d.get_or_init(|| {
             // SAFETY: NSObject's init on a new object without fields
@@ -168,10 +198,6 @@ thread_local! {
     /// The window's own view: the only one with a menu.
     static MAIN: std::cell::Cell<*const AnyObject> = const { std::cell::Cell::new(std::ptr::null()) };
 }
-        // wry lets every view fill the screen and float a video over other programs: after one click a page
-        // could draw a window of the program there, or one that asks for a password
-        preferences.setElementFullscreenEnabled(false);
-        let _: () = msg_send![&*preferences, _setAllowsPictureInPictureMediaPlayback: false];
 
 /// No menu for a right click: WebKit's downloads and shares links and searches the web for what is
 /// selected. WebKit asks the view itself before it opens one, and wry's class of views doesn't answer
@@ -187,10 +213,13 @@ fn no_menu(window: &WebviewWindow, view: &WKWebView) -> Result<()> {
         unsafe {
             if std::ptr::eq(this, MAIN.get()) {
                 let _: () = msg_send![super(this, WKWebView::class()), willOpenMenu: menu, withEvent: event];
+            } else {
+                let _: () = msg_send![menu, removeAllItems]; // (one without items isn't opened)
             }
         }
     }
     type Open = unsafe extern "C-unwind" fn(&AnyObject, Sel, &AnyObject, *mut AnyObject);
+    window.with_webview(|main| MAIN.set(main.inner().cast_const().cast()))?;
     let view: &AnyObject = view;
     // the class right below WebKit's (what watches a view's properties may have put another over it)
     let mut class = view.class();
@@ -218,13 +247,10 @@ fn no_menu(window: &WebviewWindow, view: &WKWebView) -> Result<()> {
 }
 
 /// Compiles the rules, puts them in place, then loads the page: compiling is asynchronous.
-            } else {
-                let _: () = msg_send![menu, removeAllItems]; // (one without items isn't opened)
 pub fn load(server: &Arc<Server>, id: &str, url: String) -> Result<()> {
     let mtm = MainThreadMarker::new().ok_or("not on the main thread")?;
     let (server, id) = (server.clone(), id.to_owned());
     let done = block2::RcBlock::new(move |list: *mut WKContentRuleList, error: *mut NSError| {
-    window.with_webview(|main| MAIN.set(main.inner().cast_const().cast()))?;
         // SAFETY: WebKit hands over a list or an error, valid during the call
         let list = unsafe { list.as_ref() };
         let Some(list) = list else {
@@ -277,6 +303,21 @@ pub fn focus_main(main: tauri::webview::PlatformWebview) {
 
 /// The page as it is drawn, as a JPEG in base 64; "" for none.
 pub fn picture(view: &wry::WebView, then: impl FnOnce(String) + 'static) {
+    picture_of(&view.webview(), then);
+}
+
+/// The same of the window's own page (tests, probe.rs).
+#[cfg(feature = "probe")]
+pub fn draw(main: tauri::webview::PlatformWebview, then: impl FnOnce(String) + 'static) {
+    // SAFETY: the main web view, on the main thread
+    let view: Option<&WKWebView> = unsafe { main.inner().cast::<WKWebView>().as_ref() };
+    match view {
+        Some(view) => picture_of(view, then),
+        None => then(String::new()),
+    }
+}
+
+fn picture_of(view: &WKWebView, then: impl FnOnce(String) + 'static) {
     let then = std::cell::Cell::new(Some(then));
     let done = block2::RcBlock::new(move |image: *mut NSImage, _: *mut NSError| {
         // SAFETY: null, or an image that lives through this call
@@ -300,21 +341,6 @@ pub fn picture(view: &wry::WebView, then: impl FnOnce(String) + 'static) {
     unsafe { view.takeSnapshotWithConfiguration_completionHandler(None, &done) };
 }
 
-    picture_of(&view.webview(), then);
-}
-
-/// The same of the window's own page (tests, probe.rs).
-#[cfg(feature = "probe")]
-pub fn draw(main: tauri::webview::PlatformWebview, then: impl FnOnce(String) + 'static) {
-    // SAFETY: the main web view, on the main thread
-    let view: Option<&WKWebView> = unsafe { main.inner().cast::<WKWebView>().as_ref() };
-    match view {
-        Some(view) => picture_of(view, then),
-        None => then(String::new()),
-    }
-}
-
-fn picture_of(view: &WKWebView, then: impl FnOnce(String) + 'static) {
 fn process(shown: &Shown) -> i32 {
     // SAFETY: can_isolate found the method; it returns a pid_t
     unsafe { msg_send![&*shown.view.webview(), _webProcessIdentifier] }
