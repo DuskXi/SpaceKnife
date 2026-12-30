@@ -1,6 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { themes } from "@design/tokens";
+
+import { familyOf, foldsOf } from "@/lib/classShades";
 import { testTree } from "@/lib/testing/classTree";
+import { applyClassScheme, palette } from "@/lib/theme";
 import type { FilterVocab, SettingsState } from "@/protocol/generated";
 import { type AppState, get, resetState, set } from "@/state/store";
 import { encodeFrame, TREEMAP_ROWS } from "@/visual/testing/fixtures";
@@ -16,7 +20,7 @@ const saveAll = async () => {
 };
 const setViewSettings = vi.fn((_v: string, _p: object) => Promise.resolve());
 vi.mock("@/state/actions", async (orig) => ({ ...(await orig<typeof import("@/state/actions")>()), updateSettings: (p: Record<string, string>) => updateSettings(p), setViewSettings: (v: string, p: object) => setViewSettings(v, p) }));
-const { classLevel, cycleClassLevel, forgetColors, lookOnlyAt, shadesFor, stepClassLevel } = await import("./classLevel");
+const { classLevel, colorsOf, cycleClassLevel, forgetColors, lookOnlyAt, shadesFor, stepClassLevel } = await import("./classLevel");
 
 const tree = testTree(7);
 const frame = () => {
@@ -93,5 +97,49 @@ describe("shadesFor", () => {
     expect(shadesFor("v1", f)).toBe(null);
     set({ classTree: tree, views: { v1: { state: { color_mode: "flat", scan_id: "s1" } } } as unknown as AppState["views"] });
     expect(shadesFor("v1", f)).toBe(null);
+  });
+});
+
+describe("「类别的配色」", () => {
+  afterEach(() => void applyClassScheme("several"));
+
+  it("is used at once, in the picture and beside it", () => {
+    const f = frame();
+    set({ views: { v1: { frame: f, state: { color_mode: "class", scan_id: "s1" } } } as unknown as AppState["views"] });
+    const [shades, colors] = [shadesFor("v1", f)!, colorsOf("v1")];
+    const exec = tree.index("exec", 1);
+    expect(colorsOf("v1")).toBe(colors); // nothing to do over
+    applyClassScheme("single_teal");
+    expect(shadesFor("v1", f)).not.toBe(shades);
+    expect(shadesFor("v1", f)!.one).not.toBeNull();
+    expect(colorsOf("v1")).not.toBe(colors);
+    expect(colorsOf("v1").hex(exec)).toBe(palette().treemap.classTeal.file.exec);
+    expect(colorsOf("v1").hues("exec")).toEqual(familyOf("exec", palette().treemap.classTeal.file.exec, false, "single_teal"));
+    // back again: what there was, not worked out once more
+    applyClassScheme("several");
+    expect(shadesFor("v1", f)).toBe(shades);
+    expect(colorsOf("v1").hex(exec)).toBe(themes.dark.treemap.class.exec);
+  });
+
+  it("has colours of its own at 「粗」 too, where beside the picture there are the ten classes", () => {
+    const f = frame();
+    set({ views: { v1: { frame: f, state: { color_mode: "class", scan_id: "s1" } } } as unknown as AppState["views"], settings: { values: { "appearance.class_level": "coarse" } } as unknown as SettingsState });
+    applyClassScheme("single");
+    expect(shadesFor("v1", f)?.level).toBe(1);
+    expect(colorsOf("v1").plain).toBe(true);
+    // one class alone is looked at as before
+    lookOnlyAt("v1", "video");
+    expect(shadesFor("v1", f)).toMatchObject({ level: 2, one: null });
+  });
+
+  it("keeps the user's colour of a class, and folds that", () => {
+    const f = frame();
+    set({ vocab: { classes: [{ id: "video", name: "", color: "#3366AA", color_light: "" }] } as unknown as FilterVocab });
+    applyClassScheme("single");
+    const s = shadesFor("v1", f)!;
+    const video = tree.index("video", 1);
+    expect(s.family(video)[0]).toBe("#3366AA");
+    expect(s.fold(video)).toBe(foldsOf("video", "#3366AA", true)[0]);
+    expect(s.fold(video)).not.toBe(palette().treemap.classFold.video);
   });
 });

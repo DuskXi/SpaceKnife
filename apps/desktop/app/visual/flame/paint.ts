@@ -5,13 +5,13 @@
 import { badgeOf, type ChangeBadge, changeText, isMoved, rowBadge } from "@/lib/diff";
 import { FONT_MONO, FONT_UI } from "@/lib/fonts";
 import { palette } from "@/lib/theme";
-import { fillOf, fillStripes, labelColors, type Painted, Pattern, placeEdge, type RGBA, rgba, STRIDE, type TagItem, type TextItem, withIcon } from "@/treemap/paint";
+import { fillOf, fillStripes, labelColors, type Painted, Pattern, placeEdge, type RGBA, rgba, STRIDE, type TagItem, type TextItem, withBar, withIcon } from "@/treemap/paint";
 import type { PreparedText } from "@/treemap/text";
 
 import { badgeInBlock } from "../changeBadge";
 import { branchFill, center, folderFill, haloOverlay } from "../colors";
 import { Flag, Kind, Label } from "../frame";
-import { alsoText, DEPTH, glowOf, type KnownRow, LINE, LINE_ALPHA, REACH, SHED, shedRoom, strength } from "../known";
+import { alsoText, barColor, DEPTH, glowOf, type KnownRow, LINE, LINE_ALPHA, REACH, SHED, shedRoom, strength } from "../known";
 import { placeColor, rowPlace } from "../places";
 import { rowTitle } from "../rowTitle";
 import { type DrawPass, HIT_ROOT, type Hit, type PaintSettings, type RectFrame, type VisualFrame } from "../types";
@@ -270,7 +270,7 @@ export function paintFlame(f: RectFrame, s: PaintSettings, out: Instances = new 
       const y1 = short ? y + h / 2 + fs * 0.36 : y + (big ? 6 : 4) * fsc * dpr + fs * 0.92;
       const place = rowPlace(kind, flags);
       const at = known?.get(i);
-      const also = at?.part === "whole" ? alsoText(at.name, `500 ${10.5 * fsc * dpr}px ${FONT_UI}`, r.fill, r.text) : undefined;
+      const also = at?.part === "whole" ? alsoText(at.name, `500 ${10.5 * fsc * dpr}px ${FONT_UI}`, r.fill, r.text, at.mark) : undefined;
       const sizeLine = !short && !!(lbl & Label.SIZE);
       const name: TextItem = {
         x: x + 6 * dpr,
@@ -280,10 +280,12 @@ export function paintFlame(f: RectFrame, s: PaintSettings, out: Instances = new 
         font: `${weight} ${fs}px ${FONT_UI}`,
         color: r.text,
         maxWidth: w - 6 * dpr - (f.tag[i] ? 22 : 5) * dpr,
+        least: s.colorMode === "class" && f.shades?.one ? 3 : undefined,
         alpha,
         row: i,
       };
-      texts.push(place ? withIcon(name, place.icon, place.hollow ? placeColor(place.tone) : r.text, fsc * dpr) : name);
+      const named = place ? withIcon(name, place.icon, place.hollow ? placeColor(place.tone) : r.text, fsc * dpr) : name;
+      texts.push(withBar(named, barColor(at, r.fill, r.text), fsc * dpr));
       // a lit row's size line takes the name's colour: the halo takes the contrast the size line's
       // lighter ink has to spare (UI-TM-29)
       if (sizeLine)
@@ -301,7 +303,7 @@ export function paintFlame(f: RectFrame, s: PaintSettings, out: Instances = new 
     }
     marks(i, f.tag[i]!, rowBadge(f.dstat, i, f.parent[i]!), alpha, texts.slice(first));
   }
-  for (const [i, k] of known ?? []) pushLight(b, f, i, k, s);
+  for (const [i, k] of known ?? []) if (!k.mark) pushLight(b, f, i, k, s);
   return { instances: b.data, count: b.count, texts, tags };
 }
 

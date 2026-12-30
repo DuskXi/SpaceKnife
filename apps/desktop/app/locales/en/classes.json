@@ -9,6 +9,8 @@
  "类别粗细（Shift+C）": "Class detail (Shift+C)",
  "粗细": "Class detail",
  "「{page}」设置": "“{page}” settings",
+ "一类只有一种颜色，用深浅分；空心的和别的合用。": "Each class has one color, lighter and darker; the ones with an empty swatch share one. ",
+ "小块用大类的颜色：在同一类的文件夹里跟着周围走，在别处退成灰的。": "Small blocks have the color of their class: in a folder of the same class they go with what is around them, elsewhere they step back to gray.",
  "占得多的先有自己的颜色；空心的没有，和别的合用。折叠的文件夹里八成以上是同一种或同一大类时，带一点那种颜色。": "The largest get a color of their own; the ones with an empty swatch share one. A folded folder that is 80% or more of one kind or one class is tinted in its color.",
  "点一个大类只看它。": "Click a class to look at it alone.",
  "只看「{name}」": "Only “{name}”",

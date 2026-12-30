@@ -47,7 +47,7 @@ export function prepareTexts(ctx: CanvasRenderingContext2D, items: TextItem[]): 
       const subX = it.x + (name ? nw + gap : 0);
       out.push({ ...it, shown: name, subShown: showSub ? it.sub.text : "", subX, alsoX: showSub && name === it.text ? roomAfter(ctx, it, subX + subW) : null });
     } else {
-      const shown = fit(ctx, it.text, it.maxWidth);
+      const shown = fit(ctx, it.text, it.maxWidth, it.least);
       out.push({ ...it, shown, subShown: "", subX: 0, alsoX: shown === it.text ? roomAfter(ctx, it, it.x + (shown ? ctx.measureText(shown).width : 0)) : null });
     }
   }
@@ -63,7 +63,8 @@ function roomAfter(ctx: CanvasRenderingContext2D, it: TextItem, end: number): nu
   return x + ctx.measureText(it.also.text).width <= it.x + it.maxWidth ? x : null;
 }
 
-export function fit(ctx: CanvasRenderingContext2D, text: string, max: number): string {
+/** As much of the text as there is room for; nothing where that is fewer than `least` letters. */
+export function fit(ctx: CanvasRenderingContext2D, text: string, max: number, least = 1): string {
   if (max <= 0) return "";
   if (ctx.measureText(text).width <= max) return text;
   let lo = 0;
@@ -73,7 +74,7 @@ export function fit(ctx: CanvasRenderingContext2D, text: string, max: number): s
     if (ctx.measureText(text.slice(0, mid) + "…").width <= max) lo = mid;
     else hi = mid - 1;
   }
-  return lo ? text.slice(0, lo) + "…" : "";
+  return lo >= least ? text.slice(0, lo) + "…" : "";
 }
 
 const TAG_NAMES = [null, "red", "yellow", "green", "blue"] as const;
@@ -84,6 +85,7 @@ export function drawTexts(ctx: CanvasRenderingContext2D, items: PreparedText[], 
     if (!it.shown && !it.subShown && it.alsoX === null) continue;
     ctx.globalAlpha = it.alpha * alpha * (shade?.(it.row ?? HIT_ROOT) ?? 1);
     if (it.icon) drawLabelIcon(ctx, it.icon.icon, it.x + it.icon.dx, it.y + it.icon.dy, it.icon.size, it.icon.color);
+    if (it.bar) drawBar(ctx, it.bar.color, it.x + it.bar.dx, it.y + it.bar.dy, it.bar.w, it.bar.h);
     if (it.shown) {
       ctx.font = it.font;
       ctx.fillStyle = it.color;
@@ -99,7 +101,15 @@ export function drawTexts(ctx: CanvasRenderingContext2D, items: PreparedText[], 
   ctx.globalAlpha = 1;
 }
 
-/** What a known place is, in the colours of its light. */
+/** The short bar on a known place (visual/known.ts), its top-left corner at x, y. */
+export function drawBar(ctx: CanvasRenderingContext2D, color: string, x: number, y: number, w: number, h: number): void {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, w / 2);
+  ctx.fill();
+}
+
+/** What a known place is, in the colours of its light, or in one. */
 function drawAlso(ctx: CanvasRenderingContext2D, a: AlsoText, x: number, y: number): void {
   ctx.font = a.font;
   if (a.inks) {

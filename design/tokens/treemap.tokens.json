@@ -276,6 +276,40 @@
         }
       }
     },
+    "classFold": {
+      "$type": "color",
+      "$description": "「一类一色」（appearance.class_colors）的折叠文件夹：每个大类一个专门的颜色，不是往折叠色里掺。脚本求出：色相跟着大类走，名字和大小两行字都 ≥ 4.5:1；常见八类两两的 OKLab 距离平常 ≥ 0.095、红色盲和绿色盲下 ≥ 0.065（掺灰的那套最近的一对只有 0.060 和 0.024）。大块看着要安静：彩度不超过明度的 0.31 倍，红和靛蓝最容易超；红不能只变灰，留一点暖，绿色弱的人才不把它看成程序的深绿",
+      "video": { "$value": "#7C4100" },
+      "image": { "$value": "#12457D" },
+      "audio": { "$value": "#743E5A" },
+      "archive": { "$value": "#796703" },
+      "exec": { "$value": "#0F483B" },
+      "doc": { "$value": "#2B305E" },
+      "game": { "$value": "#501609" },
+      "code": { "$value": "#496083" },
+      "data": { "$value": "#197553" },
+      "other": { "$value": "{treemap.collapsed}" }
+    },
+    "classOne": {
+      "$type": "color",
+      "$description": "「一类一色」两种里文件的颜色和「一类多色」不同的两类：深色主题里大片的纯红、靛蓝刺眼，压到和蓝、绿差不多的彩度。浅色主题不变",
+      "file": {
+        "game": { "$value": "#993A33" },
+        "doc": { "$value": "#535EB8" }
+      }
+    },
+    "classTeal": {
+      "$type": "color",
+      "$description": "「一类一色，程序偏青」里和上面不同的两类：程序和数据都是绿的，色相只差几度；程序往青挪、数据往绿挪，亮度和彩度不变。file 是文件的颜色，fold 是折叠的文件夹",
+      "file": {
+        "exec": { "$value": "#06AD9E" },
+        "data": { "$value": "#8BE6AA" }
+      },
+      "fold": {
+        "exec": { "$value": "#07453C" },
+        "data": { "$value": "#327352" }
+      }
+    },
     "flat": {
       "$type": "color",
       "$description": "「扁平」配色（UI-W7-31 ⑤）的默认色：卷、文件夹、文件、可用空间、未知空间。都是别名，每个主题各自解析",

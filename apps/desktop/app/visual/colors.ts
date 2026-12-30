@@ -8,6 +8,7 @@ import type { ThemeName } from "@design/tokens";
 import { palette, themeName } from "@/lib/theme";
 import { foldedTint, type RGBA } from "@/treemap/paint";
 
+import { Kind } from "./frame";
 import type { PaintSettings, VisualFrame } from "./types";
 
 function parse(hex: string): RGBA {
@@ -64,10 +65,13 @@ export function ringFill(depth: number): RGBA {
 }
 
 /** Fill of a folder's bar or sector: its level's grey, a folded one nearly all of one kind or class
- * with some of that colour in it (UI-VZ-35). */
+ * with some of that colour in it (UI-VZ-35); in 「一类一色」 an open one of one class too. */
 export function folderFill(f: VisualFrame, i: number, s: Pick<PaintSettings, "colorMode" | "classIds" | "classColors">): RGBA {
   const ring = ringFill(f.depth[i]!);
-  return (s.colorMode === "class" && (f.shades?.fill(i, ring) || foldedTint(f, i, ring, s.classIds, s.classColors))) || ring;
+  if (s.colorMode !== "class") return ring;
+  const one = f.shades?.one;
+  if (one && f.kind[i] === Kind.FOLDER) return one.ground(i, ring);
+  return f.shades?.fill(i, ring) || foldedTint(f, i, ring, s.classIds, s.classColors) || ring;
 }
 
 /** The zoom root's bar and centre disc: GL fill, label colours. */

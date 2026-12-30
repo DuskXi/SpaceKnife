@@ -148,15 +148,28 @@ With the **Classes** coloring, three small squares follow the **Classes** button
 - The colors in one class are shades of the same family. A picture has about a dozen: the largest groups get one of their own, the others stay in their class's color. A color once given stays for the rest of the scan, however you zoom.
 - A folded folder that is 80% or more of one kind is tinted in its color. One with several kinds, but 80% or more of one class, is tinted in the color of the class. Anything more mixed is gray.
 
+### Class colors
+
+**Settings › Appearance › Class colors** decides how each class is colored. Every choice has a sample next to it, and a change shows at once:
+
+| Choice | Look |
+|---|---|
+| Several colors per class (the default) | A class has several colors: tells its groups and languages apart best |
+| One color per class | A class has one color, lighter and darker. A folder that is nearly all of one class has some of that color as its background, and small blocks in it go with it; small blocks elsewhere are gray. Easier to read with many levels |
+| One color per class, teal programs | The same, with Programs moved from green to teal, further from Data, which is green too |
+
+In the last two a small block only has the color of its class: point at it to see what it is. A class you gave a color of your own in **File classes** keeps it in all three.
+
 **The legend**: rest the pointer on **Classes** and the legend lists how much each class in the picture takes and which groups or languages are in it. A filled swatch has a color of its own, an empty one shares it. Move the pointer into the legend and click a class to **look at it alone**: what is in it gets clearly different colors, everything else turns gray. Click it again or press <kbd>Esc</kbd> to see all classes. With the keyboard, press <kbd>↓</kbd> on **Classes** to go into the legend.
 
 ### Known places
 
-SpaceKnife knows some folders: a Steam library, Docker's data, a Git repository, a browser's user data and others. They have a light along their edge, from cyan to pink, and say what they are. In the breadcrumb, the details panel, the hover card and the results, the parts of a path that belong to one are bracketed (not those of your own projects).
+SpaceKnife knows some folders: a Steam library, Docker's data, a Git repository, a browser's user data and others. They are marked in the picture and say what they are. In the breadcrumb, the details panel, the hover card and the results, the parts of a path that belong to one are bracketed (not those of your own projects).
 
-- Knowing takes evidence, such as install records in the folder. A folder that is only named like one has no light; in paths it has a gray dashed bracket and says "Named like …". The hover card and the details panel say what it was known by.
-- A picture lights at most eight of them, the largest first. The name is written after the size where it fits; a very large one without the room has only the light: point at it and read the hover card.
-- A folder that is mostly several of one kind gets one light for all of them. Your own projects are not lit one by one: a folder with several of them says "Where projects are kept". Places that aren't lit are still named in the hover card and the details panel.
+- Knowing takes evidence, such as install records in the folder. A folder that is only named like one has no mark; in paths it has a gray dashed bracket and says "Named like …". The hover card and the details panel say what it was known by.
+- **Settings › Appearance › Mark style** decides what the mark looks like: a **short bar** in front of the name (the default), a **light** along the edge, from cyan to pink, or the **words only**.
+- A picture marks at most eight of them, the largest first. What they are is written after the size where it fits; a very large one without the room has only the mark: point at it and read the hover card.
+- A folder that is mostly several of one kind gets one mark for all of them. Your own projects are not marked one by one: a folder with several of them says "Where projects are kept". Places that aren't marked are still named in the hover card and the details panel.
 - It only says what the folder is, **not that it can be deleted**. For that see [Free up space](../cleanup/).
 - To do without, turn off **Settings › Appearance › Point out known places**.
 
@@ -287,6 +300,9 @@ The defaults, the initial detail level and the "in new views" switches only affe
 | Default visualization for new views | Appearance › Visualization | Treemap, flame graph or polar flame graph |
 | Default treemap coloring | Appearance › Coloring | Classes by default |
 | Default coloring for flame graphs and polar flame graphs | Appearance › Visualization | Branch by default |
+| Class detail | Appearance › Coloring | Medium by default |
+| Class colors | Appearance › Coloring | Several colors per class by default |
+| Point out known places, Mark style | Appearance › Treemap visuals | On by default, marked with a short bar |
 | Reduce motion | Appearance › Animation | Instant zoom and switching, badges instead of flashes, still outlines |
 | Level contrast, Border contrast | Appearance › Treemap visuals | How much folder levels and block edges stand out |
 | Highlight halo levels | Appearance › Treemap visuals | How many ancestors light up on hover or selection (0 to 10) |

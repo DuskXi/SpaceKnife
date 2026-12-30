@@ -1213,6 +1213,25 @@ body.row-resizing .col-resizer::after { background: var(--sk-color-accent-defaul
 .set-swatches { display: flex; gap: 8px; }
 .set-swatch { width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.3); }
 .set-swatch.on { box-shadow: 0 0 0 2px var(--sk-color-bg-panel), 0 0 0 4px var(--sk-color-text-primary); }
+/* a setting chosen by its look (SettingLook): a row for each choice, with a sample in the picture's colours */
+.set-looks { display: flex; flex-direction: column; gap: 6px; }
+.set-look { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 5px 8px 5px 12px; border: 0; border-radius: var(--sk-radius-md); background: var(--sk-color-bg-field); box-shadow: inset 0 0 0 1px var(--sk-color-line-subtle); color: var(--sk-color-text-secondary); font-size: 12px; text-align: left; }
+.set-look:hover:not(:disabled) { background: var(--sk-color-bg-hover); }
+.set-look.on { box-shadow: inset 0 0 0 1px var(--sk-color-accent-default); color: var(--sk-color-text-primary); }
+.sl-dot { flex: none; width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--sk-color-line-strong); }
+.set-look.on .sl-dot { box-shadow: inset 0 0 0 4px var(--sk-color-accent-default); }
+.sl-name { flex: 1 1 auto; min-width: 0; }
+.sl-map { flex: none; display: flex; gap: 3px; }
+.sl-part { display: grid; grid-template-columns: 26px repeat(3, 7px); grid-template-rows: repeat(2, 7px) 14px; gap: 2px; padding: 2px; border-radius: 4px; }
+.sl-part > span { border-radius: 2px; }
+.sl-part .file { grid-area: 1 / 1 / 3 / 2; }
+.sl-part .file.two { grid-area: 3 / 1 / 4 / 2; }
+.sl-part .fold { grid-area: 3 / 2 / 4 / 5; }
+.sl-header { position: relative; flex: none; display: flex; align-items: center; gap: 6px; width: 236px; height: 24px; padding: 0 8px; border: 1px solid; border-radius: 5px 5px 0 0; overflow: hidden; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.sl-header .mono { font-size: 10.5px; font-weight: 400; }
+.sl-header .words { font-size: 10.5px; font-weight: 500; }
+.sl-header .bar { flex: none; width: 3px; height: 11px; margin-right: -1px; border-radius: 1.5px; }
+.sl-header .light { position: absolute; left: 0; right: 0; bottom: 0; height: 1.5px; }
 .class-chip { flex: none; width: 16px; height: 16px; border-radius: 4px; }
 .keys-table { max-height: 520px; overflow-y: auto; }
 .key-row { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 16px; font-size: 13px; color: var(--sk-color-text-primary); }

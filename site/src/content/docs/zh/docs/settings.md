@@ -176,7 +176,8 @@ SpaceKnife 的设置都在一个「设置」标签页里。改动立即保存，
 | 在图上亮出指着的那一行 | 开 | 开 `true` · 关 `false` | 鼠标或键盘停在类别、图例、最大文件、标签这样的一行上时，图上对应的块盖上条纹，其余变暗；移开就恢复。不改过滤和选中。见[指着一行，图上就亮](../navigation/#指着一行图上就亮)。 | `appearance.point_lights` |
 | 鼠标拖尾 | 关 | 开 `true` · 关 `false` | 鼠标划过的元素渐隐。 | `appearance.mouse_trail` |
 | 回收站特效 | 动态 | 动态 `"animated"` · 静态 `"static"` · 关 `"off"` | 回收站 / 废纸篓里的东西蒙上一层暗纹、围上虚线，回收站本身标出清空后能释放多少；「动态」时虚线流动、偶尔扫过一道光（「减少动画」时不动）。 | `appearance.trash_effect` |
-| 标出认得的地方 | 开 | 开 `true` · 关 `false` | Steam 游戏库、Docker 数据、Git 仓库这类认得的文件夹边上有一道光，写明它是什么；路径里也括出来。只说明是什么，不表示可以删。见[认得的地方](../visualizations/#认得的地方)。 | `appearance.known_places` |
+| 标出认得的地方 | 开 | 开 `true` · 关 `false` | Steam 游戏库、Docker 数据、Git 仓库这类认得的文件夹，在图上标出来，写明它是什么；路径里也括出来。只说明是什么，不表示可以删。见[认得的地方](../visualizations/#认得的地方)。 | `appearance.known_places` |
+| 标记的样子 | 短竖条 | 一道光 `"light"` · 短竖条 `"bar"` · 只写名字 `"name"` | 认得的地方在图上怎么标：边上一道光，名字前面一根短竖条，或者只写它是什么。「标出认得的地方」打开时才能修改。 | `appearance.known_mark` |
 | 选中投影 | 开 | 开 `true` · 关 `false` | 选中元素带投影，更容易追踪。 | `appearance.selection_shadow` |
 
 #### 配色样式
@@ -185,6 +186,7 @@ SpaceKnife 的设置都在一个「设置」标签页里。改动立即保存，
 | --- | --- | --- | --- | --- |
 | 树图默认配色 | 文件类别 | 文件类别 `"class"` · 扁平 `"flat"` · 修改时间 `"time"` · 顶层分支 `"branch"` | 与工具栏的「类别｜扁平｜时间｜分支」对应。只影响之后新开的视图。 | `appearance.default_color_mode` |
 | 类别粗细 | 中 | 粗 `"coarse"` · 中 `"medium"` · 细 `"fine"` | 按「类别」配色时分到多细：粗是大类，中把每一类分成几组（源代码、编译产物、依赖包……），细到语言和格式。工具栏的滑块和 <kbd>Shift</kbd>+<kbd>C</kbd> 改的是同一项。见[类别粗细](../visualizations/#类别粗细)。 | `appearance.class_level` |
+| 类别的配色 | 一类多色 | 一类多色 `"several"` · 一类一色 `"single"` · 一类一色，程序偏青 `"single_teal"` | 按「类别」配色时，每一类怎么上色。「一类多色」：一类里有好几种颜色，分得最细。「一类一色」：一类只有一种颜色，用深浅分，小块跟着周围走，层数多了也不乱。最后一种把「程序」从绿挪到青，离同样是绿的「数据」远一点。见[类别的配色](../visualizations/#类别的配色)。 | `appearance.class_colors` |
 
 #### 可视化
 

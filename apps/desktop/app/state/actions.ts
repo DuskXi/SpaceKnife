@@ -38,7 +38,7 @@ import { announced, downloading, downloadOf, hasUpdate, rolledBack, seriesName, 
 import type { InstallHow } from "@/shared/install";
 import { isThemeSetting, type ThemeSetting } from "@/shared/theme";
 import { getLang, setLang, t } from "@/lib/i18n";
-import { applyAccent, applyTheme } from "@/lib/theme";
+import { applyAccent, applyClassScheme, applyTheme, SCHEME_KEY } from "@/lib/theme";
 import { closePlugin, loadPluginCommands, onPluginAsk, onPluginView } from "@/state/plugins";
 
 let rpc: Rpc | null = null;
@@ -781,6 +781,8 @@ export function applySettings(state: SettingsState): void {
   }
   // a preset follows the theme through its slot, a colour of the user's stays as it is (lib/theme.ts)
   applyAccent(String(state.values["appearance.accent"] ?? ""));
+  // 「类别配色」: before the settings are in the store, what reads those paints with it
+  applyClassScheme(state.values[SCHEME_KEY]);
   const motion = state.values["appearance.reduce_motion"];
   document.documentElement.dataset.motion = motion === "on" ? "reduce" : motion === "off" ? "full" : "";
   // 「界面语言」 (M7.5): every t() follows at the next render; texts the backend made (volume notes,

@@ -125,6 +125,24 @@
       "data": { "1": { "$value": "#9EB550" }, "2": { "$value": "#00B0C4" }, "3": { "$value": "#009592" }, "4": { "$value": "#90AB9F" } },
       "other": { "1": { "$value": "#BAA49A" }, "2": { "$value": "#624D41" }, "3": { "$value": "#E5CEC1" }, "4": { "$value": "#8F8777" } }
     },
+    "classFold": {
+      "video": { "$value": "#EEA46B", "$description": "浅色里折叠的比文件淡，深色里比文件深：都是往底色那边退" },
+      "image": { "$value": "#71AFE7" },
+      "audio": { "$value": "#C38CAF" },
+      "archive": { "$value": "#F7E489" },
+      "exec": { "$value": "#6EC09F" },
+      "doc": { "$value": "#8F95CE" },
+      "game": { "$value": "#D07977" },
+      "code": { "$value": "#B3BDD1" },
+      "data": { "$value": "#A1DEA9" }
+    },
+    "classOne": {
+      "file": { "game": { "$value": "#BE1022", "$description": "同 treemap.class：浅底上不刺眼" }, "doc": { "$value": "#505DC6" } }
+    },
+    "classTeal": {
+      "file": { "exec": { "$value": "#06AD9E" }, "data": { "$value": "#65D18E" } },
+      "fold": { "exec": { "$value": "#46A49A" }, "data": { "$value": "#98D6A3" } }
+    },
     "label": {
       "light": { "$value": "#FFFFFF", "$description": "同 carbon（UI-TM-19 的白字）" },
       "lightSub": { "$value": "#FFFFFFDB", "$description": "同 carbon" },

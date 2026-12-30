@@ -12,7 +12,7 @@ import { apart, tintOf } from "@/lib/classShades";
 import { classColors } from "@/lib/classes";
 import type { LevelNo } from "@/lib/classTree";
 import { testTree } from "@/lib/testing/classTree";
-import { applyTheme, palette } from "@/lib/theme";
+import { applyClassScheme, applyTheme, CLASS_SCHEMES, palette } from "@/lib/theme";
 import type { FilterVocab, FolderLook, SettingsState, TopFile, TreePurposesResult, TreeSummaryResult } from "@/protocol/generated";
 import { type AppState, get, resetState, set } from "@/state/store";
 import { fillOf } from "@/treemap/paint";
@@ -129,6 +129,7 @@ afterEach(() => {
   mounted = [];
   vi.useRealTimers();
   applyTheme("dark");
+  applyClassScheme("several");
 });
 
 /** What is the same thing: the file in the picture, its class per level, its material, its purpose. */
@@ -140,8 +141,9 @@ const THINGS = [
 ] as const;
 
 describe.each(["dark", "light"] as ThemeName[])("in the %s theme", (theme) => {
-  it.each(["coarse", "medium", "fine"])("at %s every place shows a thing in one colour", async (level) => {
+  it.each(CLASS_SCHEMES.flatMap((s) => ["coarse", "medium", "fine"].map((l) => [s, l] as const)))("%s at %s: every place shows a thing in one colour", async (scheme, level) => {
     applyTheme(theme);
+    applyClassScheme(scheme);
     set({ settings: { values: { "appearance.class_level": level } } as unknown as SettingsState });
     const at = { coarse: 1, medium: 2, fine: 3 }[level] as LevelNo;
     f.shades = shadesFor("v1", f);

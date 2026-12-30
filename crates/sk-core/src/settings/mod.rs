@@ -23,7 +23,7 @@ use sk_protocol::settings::{
     UnitBase,
 };
 
-pub use registry::{ACCENTS, Kind, LOAD_LEVELS, Spec};
+pub use registry::{ACCENTS, CLASS_COLORS, Kind, LOAD_LEVELS, SINGLE, Spec, TEAL};
 
 use crate::i18n::{self, t};
 use crate::{paths, tr};
@@ -361,6 +361,14 @@ impl SettingsStore {
             .and_then(|doc| {
                 let mut merged = defaults().clone();
                 merged.extend(doc.values);
+                for spec in registry().iter().filter(|s| s.lenient) {
+                    if merged
+                        .get(spec.key)
+                        .is_some_and(|v| check_value(spec, v).is_err())
+                    {
+                        merged.insert(spec.key.to_owned(), spec.default.clone());
+                    }
+                }
                 validate(&merged).map_err(|e| e.to_string())
             });
         let mut g = self.inner.lock();
@@ -881,6 +889,51 @@ mod tests {
         assert_eq!(st.get_str("scan.unit_base"), "1000"); // other pages untouched
         st.reset(None).unwrap();
         assert_eq!(st.values(), *defaults());
+    }
+
+    /// How the classes are coloured and the known places are marked: the choices may be others in
+    /// the next version, and who had one that is gone keeps all their other settings.
+    #[test]
+    fn a_look_that_is_gone_is_the_default_and_takes_nothing_with_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("settings.json");
+        let of = |text: &str| {
+            std::fs::write(&file, text).unwrap();
+            SettingsStore::new(Some(file.clone()))
+        };
+        let looks =
+            |st: &SettingsStore| [CLASS_COLORS, "appearance.known_mark"].map(|k| st.get_str(k));
+        // a file from before these two
+        let st = of(r#"{"version": 1, "values": {"treemap.min_element": 16}}"#);
+        assert_eq!(looks(&st), ["several", "bar"]);
+        for (bad, mark) in [(r#""rainbow""#, r#""sparkles""#), ("true", "7")] {
+            let st = of(&format!(
+                r#"{{"values": {{"appearance.class_colors": {bad}, "appearance.known_mark": {mark}, "treemap.min_element": 16}}}}"#
+            ));
+            assert_eq!(st.error(), "", "{bad} {mark}");
+            assert_eq!(st.get_int("treemap.min_element"), 16);
+            assert_eq!(looks(&st), ["several", "bar"]);
+        }
+        // what is chosen stays, and nothing else can be asked for
+        let st = of(r#"{"values": {}}"#);
+        st.update(
+            &vals(&[
+                (CLASS_COLORS, TEAL.into()),
+                ("appearance.known_mark", "light".into()),
+            ]),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            looks(&SettingsStore::new(Some(file.clone()))),
+            [TEAL, "light"]
+        );
+        for key in [CLASS_COLORS, "appearance.known_mark"] {
+            assert!(matches!(
+                st.update(&vals(&[(key, "rainbow".into())]), None),
+                Err(SettingsError::Invalid(_))
+            ));
+        }
     }
 
     #[test]

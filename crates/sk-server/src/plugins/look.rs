@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
-use sk_core::settings::ACCENTS;
+use sk_core::settings::{ACCENTS, CLASS_COLORS, SINGLE, TEAL};
 
 use crate::app::Server;
 
@@ -17,6 +17,17 @@ const SLOTS: [&str; 4] = ["", "lime", "teal", "orange"];
 const CLASSES: [&str; 10] = [
     "video", "image", "audio", "archive", "exec", "doc", "game", "code", "data", "other",
 ];
+/// The classes that have another colour where a class has one hue (`appearance.class_colors`), in
+/// the light and in the dark theme (design/tokens, `treemap.classOne.file`), and those that have
+/// where the programs are teal on top of that (`treemap.classTeal.file`).
+const ONES: [(&str, &str, &str); 2] = [
+    ("game", "#BE1022", "#993A33"),
+    ("doc", "#505DC6", "#535EB8"),
+];
+const TEALS: [(&str, &str, &str); 2] = [
+    ("exec", "#06AD9E", "#06AD9E"),
+    ("data", "#65D18E", "#8BE6AA"),
+];
 /// The text on an accent: as the interface chooses it (`inkOnAccent`, apps/desktop/app/lib/theme.ts).
 const INKS: [&str; 2] = ["#FFFFFF", "#0B0C10"];
 
@@ -25,9 +36,31 @@ const INKS: [&str; 2] = ["#FFFFFF", "#0B0C10"];
 pub fn message(server: &Arc<Server>) -> Value {
     let settings = &server.settings;
     let table = sk_core::classes::active();
-    let of = |id: &str| table.by_id(id).map(|c| (&*c.color_light, &*c.color));
+    let scheme = settings.get_str(CLASS_COLORS);
+    let of = |id: &str| {
+        table
+            .by_id(id)
+            .map(|c| in_scheme(&scheme, id, (&c.color_light, &c.color)))
+    };
     let calm = settings.get_str("appearance.reduce_motion") == "on";
     look(&settings.get_str("appearance.accent"), of, calm)
+}
+
+/// A class's colours in the light and in the dark theme: what the user picked, else the scheme's
+/// where it has another than `v1.css`.
+fn in_scheme<'a>(scheme: &str, id: &str, user: (&'a str, &'a str)) -> (&'a str, &'a str) {
+    let others = match scheme {
+        SINGLE => [&ONES[..], &[]],
+        TEAL => [&ONES[..], &TEALS[..]],
+        _ => [&[][..], &[]],
+    };
+    let (_, light, dark) = *others
+        .iter()
+        .flat_map(|of| of.iter())
+        .find(|(t, ..)| *t == id)
+        .unwrap_or(&("", "", ""));
+    let or = |own: &'a str, scheme: &'static str| if own.is_empty() { scheme } else { own };
+    (or(user.0, light), or(user.1, dark))
 }
 
 fn look<'a>(accent: &str, class: impl Fn(&str) -> Option<(&'a str, &'a str)>, calm: bool) -> Value {
@@ -110,6 +143,47 @@ mod tests {
         let some = &look(ACCENTS[0], class, false)["look"];
         assert_eq!(some["light"], json!({"class-video": "#112233"}));
         assert_eq!(some["dark"], json!({"class-code": "#445566"}));
+    }
+
+    #[test]
+    fn a_schemes_colours_reach_the_page_and_are_the_tokens() {
+        for id in CLASSES {
+            assert_eq!(in_scheme("several", id, ("", "")), ("", ""));
+        }
+        // what the user picked stays, in the theme it was picked for
+        assert_eq!(
+            in_scheme(TEAL, "exec", ("", "#112233")),
+            ("#06AD9E", "#112233")
+        );
+        let read = |file: &str| -> Value {
+            let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../design/tokens/");
+            serde_json::from_str(&std::fs::read_to_string(format!("{path}{file}")).unwrap())
+                .unwrap()
+        };
+        for (scheme, groups) in [
+            (SINGLE, &["classOne"][..]),
+            (TEAL, &["classOne", "classTeal"]),
+        ] {
+            let all = &look(
+                ACCENTS[0],
+                |id| Some(in_scheme(scheme, id, ("", ""))),
+                false,
+            )["look"];
+            for (theme, file) in [
+                ("light", "themes/light.tokens.json"),
+                ("dark", "treemap.tokens.json"),
+            ] {
+                let tokens = &read(file)["treemap"];
+                let mut want = Map::new();
+                for group in groups {
+                    let of = tokens[group]["file"].as_object().unwrap();
+                    for (id, t) in of.iter().filter(|(id, _)| !id.starts_with('$')) {
+                        want.insert(format!("class-{id}"), t["$value"].clone());
+                    }
+                }
+                assert_eq!(all[theme], Value::Object(want), "{scheme} {theme}");
+            }
+        }
     }
 
     #[test]
