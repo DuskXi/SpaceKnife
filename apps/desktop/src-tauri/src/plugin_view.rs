@@ -783,10 +783,15 @@ mod tests {
     /// The web view refuses some ports by itself, with or without walls.
     #[test]
     fn a_bait_is_not_at_a_port_that_browsers_refuse() {
-        let free = |port: &u16| std::net::TcpListener::bind(("127.0.0.1", *port)).is_ok();
+        // (for both: Windows keeps ranges of ports for itself, others for TCP than for UDP)
+        let free = |port: &u16| {
+            std::net::TcpListener::bind(("127.0.0.1", *port)).is_ok()
+                && std::net::UdpSocket::bind(("127.0.0.1", *port)).is_ok()
+        };
         let mut first: Vec<u16> = ports::REFUSED.into_iter().filter(free).take(2).collect();
         assert_eq!(first.len(), 2);
-        let good = Bait::at(&[]).unwrap().tcp.local_addr().unwrap().port();
+        let any = || Bait::at(&[]).unwrap().tcp.local_addr().unwrap().port();
+        let good = (0..50).map(|_| any()).find(free).unwrap();
         first.push(good);
         let b = Bait::at(&first).unwrap();
         assert_eq!(b.ports().unwrap(), format!("{good}-{good}"));
