@@ -10,12 +10,11 @@
 //!
 //! `cargo run --release -p sk-store --example mock_dev_pc -- --tree DIR`
 //!
-//! makes Lenny's projects and the caches next to them as real files instead, to be scanned: DIR
-//! becomes the user folder. For what a snapshot is no good for, such as how long ago something was
-//! or the Delete basket. The files have sizes and dates and hold nothing, but on NTFS they take the
-//! space all the same (some 60 GB): look whether the drive has it to spare, and delete DIR afterwards.
-//! They are fewer than in the snapshot and smaller, dated back from today; training data, checkpoints
-//! and what could be run are left out.
+//! makes a few of Lenny's projects as real files instead, to be scanned: DIR becomes the user folder.
+//! For what a snapshot is no good for: nothing in one can go into the Delete basket. The files have
+//! their sizes and dates and hold nothing, but on NTFS they take the space all the same (some 8 GB):
+//! look whether the drive has it to spare, and delete DIR afterwards. They are fewer than in the
+//! snapshot, dated back from today.
 //!
 //! The names of tools and of their folders are the real ones, or nothing would be recognised. All
 //! others are made up: projects, packages, games, models, people.
@@ -36,15 +35,17 @@ const MONTH_AGO: At = At(2026, 11, 25, 21, 40);
 const NOW: At = At(2026, 12, 28, 21, 40);
 
 const LENNY: &str = "Users/lenny";
-/// Of Lenny's folder, what `--tree` makes.
-const ON_DISK: [&str; 4] = ["Projects", ".cargo", ".gradle", "AppData/Local/npm-cache"];
-/// Folders in it that are left out: a training's.
-const NOT_ON_DISK: [&str; 2] = ["data", "checkpoints"];
-/// So many times fewer files there, and so much of their size.
+/// Of Lenny's projects, those that `--tree` makes.
+const ON_DISK: [&str; 4] = [
+    "rust/tiny-raytracer",
+    "web/maple-booking",
+    "web/glacier-admin",
+    "python/ledger-scripts",
+];
+/// So many times fewer files there.
 const THIN: usize = 16;
-const SCALE: f64 = 0.4;
 /// It takes the space of a real drive: never more than this.
-const MOST_ON_DISK: i64 = 70 << 30;
+const MOST_ON_DISK: i64 = 10 << 30;
 
 // ------------------------------------------------------------------ names
 
@@ -178,7 +179,6 @@ struct Computer {
     /// Days since 1970
     today: i64,
     thin: usize,
-    scale: f64,
 }
 
 impl Computer {
@@ -210,7 +210,7 @@ impl Computer {
     /// One file, of a day so many days ago.
     fn one(&mut self, path: &str, bytes: f64, days: i64) {
         let when = self.at(days, &mut seeded(path));
-        self.put(path, Node::File((bytes * self.scale) as i64, when));
+        self.put(path, Node::File(bytes as i64, when));
     }
 
     /// Some files right in a folder.
@@ -239,10 +239,7 @@ impl Computer {
             let to = format!("{folder}/{}", path(&mut g, i));
             let ago = g.randint(days.0, days.1);
             let when = self.at(ago, &mut g);
-            self.put(
-                &to,
-                Node::File((bytes * self.scale * w / all) as i64 + 97, when),
-            );
+            self.put(&to, Node::File((bytes * w / all) as i64 + 97, when));
         }
     }
 
@@ -260,8 +257,7 @@ impl Computer {
             let to = format!("{folder}/{}", path(&mut g, i));
             let ago = g.randint(days.0, days.1);
             let when = self.at(ago, &mut g);
-            let size = g.size(each.0, each.1) as f64 * self.scale;
-            self.put(&to, Node::File(size as i64, when));
+            self.put(&to, Node::File(g.size(each.0, each.1), when));
         }
     }
 
@@ -861,12 +857,11 @@ fn seeded(name: &str) -> Gen {
     Gen::new(name.bytes().fold(0xcbf2_9ce4_8422_2325, fnv))
 }
 
-fn computer(today: i64, thin: usize, scale: f64) -> Computer {
+fn computer(today: i64, thin: usize) -> Computer {
     let mut c = Computer {
         tree: BTreeMap::new(),
         today,
         thin,
-        scale,
     };
     PROJECTS.iter().for_each(|p| c.project(p));
     c.caches();
@@ -875,7 +870,7 @@ fn computer(today: i64, thin: usize, scale: f64) -> Computer {
 
 /// The whole drive on the last day, or a month before it.
 fn drive(now: bool) -> Tree {
-    let mut c = computer(days_from_civil(NOW.0, NOW.1, NOW.2), 1, 1.0);
+    let mut c = computer(days_from_civil(NOW.0, NOW.1, NOW.2), 1);
     c.games();
     c.media();
     c.papers();
@@ -923,20 +918,12 @@ fn prune(t: &mut Tree, newest: u32) {
 
 // ------------------------------------------------------------------ real files
 
-/// What could be run: files full of nothing with such names make virus scanners look twice.
-const RUNS: [&str; 6] = [".exe", ".dll", ".node", ".jar", ".apk", ".dex"];
-
-/// Takes out what isn't made as a file.
-fn thin_out(t: &mut Tree) {
-    t.retain(|name, item| match item {
-        Node::Dir(_) if NOT_ON_DISK.contains(&name.as_str()) => false,
-        Node::Dir(sub) => {
-            thin_out(sub);
-            true
-        }
-        Node::File(..) => !RUNS.iter().any(|end| name.ends_with(end)),
-        Node::Online(..) => false,
-    });
+/// What could be run, with an ending that says that it can't: virus scanners look twice at files full
+/// of nothing with such names.
+fn harmless(name: &str) -> String {
+    const RUNS: [&str; 6] = [".exe", ".dll", ".node", ".jar", ".apk", ".dex"];
+    let runs = RUNS.iter().any(|end| name.ends_with(end));
+    format!("{name}{}", if runs { ".txt" } else { "" })
 }
 
 /// How many files there are, and their bytes.
@@ -951,40 +938,65 @@ fn count(t: &Tree) -> (usize, i64) {
     })
 }
 
-/// What `--tree` makes, by folder of Lenny's.
-fn for_disk(today: i64) -> Vec<(&'static str, Tree)> {
-    let c = computer(today, THIN, SCALE);
-    let take = |part: &'static str| {
-        let mut from = &c.tree;
-        for name in LENNY.split('/').chain(part.split('/')) {
-            let Some(Node::Dir(sub)) = from.get(name) else {
-                panic!("no folder {name} of {part}")
-            };
-            from = sub;
-        }
-        let mut t = from.clone();
-        thin_out(&mut t);
-        (part, t)
+/// What `--tree` makes, in Lenny's folder.
+fn for_disk(today: i64) -> Tree {
+    let mut c = Computer {
+        tree: Tree::new(),
+        today,
+        thin: THIN,
     };
-    ON_DISK.into_iter().map(take).collect()
+    let wanted = PROJECTS.iter().filter(|p| ON_DISK.contains(&p.0));
+    wanted.for_each(|p| c.project(p));
+    let Some(Node::Dir(mut users)) = c.tree.remove("Users") else {
+        panic!("no users")
+    };
+    match users.remove("lenny") {
+        Some(Node::Dir(home)) => home,
+        _ => panic!("no Lenny"),
+    }
 }
 
-/// Makes a folder's files in `at`, with their sizes and dates and nothing in them.
-fn make(at: &Path, t: &Tree) -> std::io::Result<()> {
+/// A date as files have it.
+fn date(when: u32) -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(u64::from(when))
+}
+
+/// A folder, opened to change its date.
+fn folder(at: &Path) -> std::io::Result<std::fs::File> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const WRITE_ATTRIBUTES: u32 = 0x100;
+        const BACKUP_SEMANTICS: u32 = 0x0200_0000; // (needed for a folder)
+        std::fs::File::options()
+            .access_mode(WRITE_ATTRIBUTES)
+            .custom_flags(BACKUP_SEMANTICS)
+            .open(at)
+    }
+    #[cfg(not(windows))]
+    std::fs::File::open(at)
+}
+
+/// Makes a folder's files in `at`, with their sizes and dates and nothing in them. → the newest date,
+/// the folder's own from then on
+fn make(at: &Path, t: &Tree) -> std::io::Result<u32> {
     std::fs::create_dir_all(at)?;
+    let mut newest = 0;
     for (name, item) in t {
-        let to = at.join(name);
-        match item {
+        let to = at.join(harmless(name));
+        newest = newest.max(match item {
             Node::Dir(sub) => make(&to, sub)?,
             Node::File(size, when) => {
                 let file = std::fs::File::create_new(&to)?;
                 file.set_len(*size as u64)?;
-                file.set_modified(UNIX_EPOCH + Duration::from_secs(u64::from(*when)))?;
+                file.set_modified(date(*when))?;
+                *when
             }
-            Node::Online(..) => {}
-        }
+            Node::Online(..) => 0,
+        });
     }
-    Ok(())
+    folder(at)?.set_modified(date(newest))?;
+    Ok(newest)
 }
 
 fn on_disk(dir: &Path) -> std::io::Result<()> {
@@ -995,9 +1007,8 @@ fn on_disk(dir: &Path) -> std::io::Result<()> {
     let since = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(std::io::Error::other)?;
-    let parts = for_disk((since.as_secs() / 86400) as i64);
-    let all = parts.iter().map(|(_, t)| count(t));
-    let (files, bytes) = all.fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+    let home = for_disk((since.as_secs() / 86400) as i64);
+    let (files, bytes) = count(&home);
     let what = format!(
         "{} files, {:.0} GB",
         mock::thousands(files as i64),
@@ -1007,10 +1018,7 @@ fn on_disk(dir: &Path) -> std::io::Result<()> {
         return Err(std::io::Error::other(format!("{what}: too much")));
     }
     println!("{}  {what}", dir.display());
-    for (part, t) in &parts {
-        make(&dir.join(part), t)?;
-    }
-    Ok(())
+    make(dir, &home).map(|_| ())
 }
 
 fn main() {
@@ -1026,7 +1034,7 @@ fn main() {
             eprintln!(
                 "usage: cargo run --release -p sk-store --example mock_dev_pc -- --home DIR | --tree DIR\n\n\
                  --home  writes two snapshots of a made-up developer's drive S:\\ into DIR/data/snapshots\n\
-                 --tree  makes the projects on it as real, empty files in DIR (a new folder; some 60 GB on NTFS)"
+                 --tree  makes four of the projects on it as real, empty files in DIR (a new folder; some 8 GB on NTFS)"
             );
             std::process::exit(2)
         }
@@ -1055,12 +1063,12 @@ mod tests {
     /// On somebody's real drive.
     #[test]
     fn what_is_made_as_files_stays_small() {
-        let all = for_disk(20_000);
-        let bytes: i64 = all.iter().map(|(_, t)| count(t).1).sum();
+        let (files, bytes) = count(&for_disk(20_000));
         assert!(
-            (40 << 30..MOST_ON_DISK).contains(&bytes),
+            (5 << 30..MOST_ON_DISK).contains(&bytes),
             "{} GB",
             bytes >> 30
         );
+        assert!(files < 10_000, "{files} files");
     }
 }
