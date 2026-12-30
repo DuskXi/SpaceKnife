@@ -86,7 +86,7 @@ test("没有旁证、但在项目里的，放在「拿不准」里并说明原�
 
 test("不该认的哪里都不出现", () => {
   const all = [...sure(), ...result.unsure.map((i) => rel(i.path))];
-  for (const no of ["资料/build", "资料/target", "code/in-place", "code/venv-in-place", "code/scripts/build", "code/stuff", "code/library", "code/small", "somewhere", "code/ue/Saved", "code/cmake-vs/out/build/x64-Debug/", "Users"]) {
+  for (const no of ["资料/build", "资料/target", "code/in-place", "code/venv-in-place", "code/scripts/build", "code/stuff", "code/library", "code/small", "somewhere", "code/ue/Saved", "code/cmake-vs/out/build/x64-Debug/", "Users", "Downloads"]) {
     assert.deepEqual(all.filter((p) => (no.endsWith("/") ? p.startsWith(no) : p === no || (p.startsWith(`${no}/`) && p !== "资料/build/inner-app/node_modules"))), [], no);
   }
   // 认出来的里面的，不另外列
@@ -408,8 +408,8 @@ test("命令：只写看得出来的；别人起的名字不平常就不写进�
 test("盘、用户文件夹本身不算项目；装好的程序里的不看", () => {
   for (const p of ["C:\\", "~", "C:\\Users", "C:\\Users\\lenny", "/", "/home", "/home/lenny", "/Users/lenny", "/root"]) assert.ok(paths.isTooHigh(p), p);
   for (const p of ["C:\\src", "~\\app", "~/app", "C:\\Users\\lenny\\app", "/home/lenny/app", "/srv"]) assert.ok(!paths.isTooHigh(p), p);
-  for (const p of ["C:\\Program Files\\nodejs\\node_modules", "~\\AppData\\Local\\Programs\\x\\node_modules", "/usr/lib/node_modules", "/opt/x/vendor", "~\\.pyenv\\versions\\x", "/home/lenny/.oh-my-zsh/x", "/Users/lenny/Library/Application Support/x/y"]) assert.ok(paths.isInstalled(p), p);
-  for (const p of ["D:\\Program Files Backup\\x", "~\\src\\app", "/home/lenny/usr/x", "/home/lenny/app/.claude/worktrees/x"]) assert.ok(!paths.isInstalled(p), p);
+  for (const p of ["C:\\Program Files\\nodejs\\node_modules", "~\\AppData\\Local\\Programs\\x\\node_modules", "/usr/lib/node_modules", "/opt/x/vendor", "~\\.pyenv\\versions\\x", "/home/lenny/.oh-my-zsh/x", "/Users/lenny/Library/Application Support/x/y", "/Applications/X.app/Contents/x", "~/Applications/X.app/Contents/x", "/Volumes/disk/X.app/Contents/x"]) assert.ok(paths.isInstalled(p), p);
+  for (const p of ["D:\\Program Files Backup\\x", "~\\src\\app", "/home/lenny/usr/x", "/home/lenny/app/.claude/worktrees/x", "~/code/my.app/node_modules", "~/code/my.app/ios/Contents/x"]) assert.ok(!paths.isInstalled(p), p);
 });
 
 test("路径：上级、相对；名字怎么比", () => {

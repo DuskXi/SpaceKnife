@@ -70,7 +70,7 @@
 1. **它自己不是一个项目。** 名字普通的（`target`、`build`、`vendor`、任何名字的那几类……），里面直接有 `.git`、`package.json`、`Cargo.toml`、`CMakeLists.txt`、`requirements.txt` 这些标志，就不列。直接在源码文件夹里跑 `cmake .` 时，证据和源码在同一个文件夹里，靠的就是这一条。
 2. **里面没有别的东西。** Rust、虚拟环境、.NET 的第一层该有什么是固定的，多出来的（`main.py`、`照片`）写出名字，放到「拿不准」。`target` 里不认识的文件夹再往里看一层：里面有 cargo 自己的标记（`.cargo-lock`、`.fingerprint`、`CACHEDIR.TAG`、`.rustc_info.json`）就算 cargo 的，自定义的 profile、给别的系统编的都有。别的几类第一层什么都可能有，管不了这么严，只查第 3 条。
 3. **里面没有别人的项目。** 有 `.git`、`.hg`、`.svn`、`.jj`，或者下一层的文件夹自己有项目标志，放到「拿不准」，写明是哪一个。CMake 的 `_deps`、Swift 的 `checkouts`、`repositories`、Kotlin/JS 的 `build/js`、Nuxt 的 `.output/server` 是工具自己放的，不算，但只限直接在产物下面的那一个：再往里叫 `js` 的是谁的都可能；所以 CMake 和 Swift 的「会丢什么」写着直接改过的依赖。
-4. **不在装好的程序里。** `Program Files`、`ProgramData`、`Windows`、`/usr`、`/opt`、`/Applications`，和每个用户的 `AppData`、`Library/Application Support`、`~/.local/share`、`~/.config`、`~/.<程序>`、`.<程序>/extensions`，都不看。
+4. **不在装好的程序里。** `Program Files`、`ProgramData`、`Windows`、`/usr`、`/opt`、`/Applications`，和每个用户的 `AppData`、`Library/Application Support`、`~/.local/share`、`~/.config`、`~/.<程序>`、`.<程序>/extensions`，都不看。Mac 的程序是一个文件夹（`某某.app/Contents/…`），放在哪都能用，所以不管在哪，里面的都不看。
 5. **内置规则说不是的就不是。** 先取 `cleanup_candidates`：落在某个程序、游戏、缓存的整个文件夹里的不列（Steam、Unreal 引擎、临时文件夹、`.cargo/registry`……）；名字是规则认得的、规则却没有给出来的也不列（npm 全局、Electron 应用解包的 `node_modules`，或者用户自己写了规则要留着的）。
 6. **查得到装过什么。** 虚拟环境旁边没有依赖清单的，放到「拿不准」：删了就生不回来。`node_modules` 没有锁文件但有 `package.json` 的照列，写上提醒。
 7. **在一个项目里。** 不在项目里的，Rust、CMake 照列（用户常把产物放到别的盘），虚拟环境和 `node_modules` 放到「拿不准」（可能是 pipx、`uv tool` 装的工具），其余不列。
