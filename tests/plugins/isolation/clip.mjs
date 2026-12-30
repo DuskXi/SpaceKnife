@@ -48,7 +48,7 @@ const commands = (tag, run = (name) => document.execCommand(name)) => COMMANDS.m
 const text = async () => (navigator.clipboard ? (navigator.clipboard.readText ? await navigator.clipboard.readText() : "没有接口") : "没有剪贴板");
 const act = async (f) => {
   try { return String((await Promise.race([Promise.resolve().then(f), wait(1500).then(() => "没有答复")])) ?? ""); }
-  catch (e) { return "不行：" + (e?.name ?? e); }
+  catch (e) { return "不行：" + (e?.name ?? e) + (e?.message ? "（" + e.message.slice(0, 120) + "）" : ""); }
 };`;
 const PAGE = `"use strict";
 ${TRY}

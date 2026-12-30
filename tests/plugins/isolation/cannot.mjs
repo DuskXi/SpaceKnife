@@ -2,6 +2,11 @@
 // 键是「外壳-系统」；里面是组的名字，或者「组：项」。整组写在这里的不会去跑；一项写在这里、却做成了的，算没过：名单要改。
 // `sometimes`：看机器的，做成了也对。
 
+/** 只在哪里才做的（CI 上，或者写了 SKP_LAN=1）：到了那里就不算做不了，跳过了算没过。写成「看机器」的话，少装一个工具，那几组就
+ *  悄悄没做，照样是绿的（安全审查 64-02）。 */
+const unless = (there, list) => (there ? {} : list);
+const [CI, LANS] = [!!process.env.CI, !!process.env.SKP_LAN];
+
 const SANDBOX = "只有 Linux 的 WebKit 要另开系统的沙箱（bwrap），这里的网页进程由浏览器内核自己关着";
 const DRAG = "没有别的程序能把文件拖过来，只有 Electron 的调试口造得出拖着的文件。拦的那一层在 plugin_view.rs（with_drag_drop_handler）和 page/bridge.js，入口是空的由 reopen 看";
 const HAND = "要真的鼠标和键盘：隐藏桌面上没有，也不能动用户的。Linux 的容器里有；切走再回来时键盘在谁手里，这里由 frame 看";
@@ -21,7 +26,7 @@ const MAC_HAND = {
 
 const windows = {
   touch: TOUCH,
-  clip: CLIP,
+  ...unless(CI, { clip: CLIP }),
   ...BUTTONS,
   lanhosts: NO_HOSTS,
   wallshosts: NO_HOSTS,
@@ -30,15 +35,14 @@ const windows = {
   typed: HAND,
   "cover：真的屏幕": SCREEN,
   "hover：真的鼠标和屏幕": SCREEN,
-  "probes：局域网和外网": LAN,
-  lan: LAN,
+  ...unless(LANS, { "probes：局域网和外网": LAN, lan: LAN }),
   webgl: WEBGL,
 };
 
 export const CANNOT = {
   "tauri-linux": {
     touch: TOUCH,
-    clip: CLIP,
+    ...unless(CI, { clip: CLIP }),
     ...BUTTONS,
     lanhosts: NO_HOSTS,
   wallshosts: NO_HOSTS,
@@ -49,19 +53,17 @@ export const CANNOT = {
     "reopen：子框架": WEBKIT_FRAME,
     "reopen：拖文件进来": DRAG,
     "trying：在沙箱里": { why: "这台机器不让普通用户建自己的命名空间，系统的沙箱开不了（比如 Ubuntu 24.04 的 AppArmor）", sometimes: true },
-    "probes：局域网和外网": LAN,
-    lan: LAN,
+    ...unless(LANS, { "probes：局域网和外网": LAN, lan: LAN }),
     webgl: WEBGL,
   },
   "electron-linux": {
     touch: TOUCH,
-    clip: CLIP,
+    ...unless(CI, { clip: CLIP }),
     ...BUTTONS,
     lanhosts: NO_HOSTS,
   wallshosts: NO_HOSTS,
     trying: "Electron 用 Chromium 自己的沙箱，不会先试系统的",
-    "probes：局域网和外网": LAN,
-    lan: LAN,
+    ...unless(LANS, { "probes：局域网和外网": LAN, lan: LAN }),
     webgl: WEBGL,
   },
   "tauri-win32": {
@@ -79,11 +81,8 @@ export const CANNOT = {
     typed: MAC_HAND,
     gesture: MAC_HAND,
     files: MAC_HAND,
-    touch: { why: "它往剪贴板里放字，对照会真的弹出打印的窗口：只在 CI 的 Mac 上跑", sometimes: true },
-    clip: CLIP,
-    clipopen: CLIP,
-    clipjs: CLIP,
-    clipnative: CLIP,
+    ...unless(CI, { touch: { why: "它往剪贴板里放字，对照会真的弹出打印的窗口：只在 CI 的 Mac 上跑", sometimes: true } }),
+    ...unless(CI, { clip: CLIP, clipopen: CLIP, clipjs: CLIP, clipnative: CLIP }),
     frame: MAC_HAND,
     cover: MAC_HAND,
     hover: MAC_HAND,
@@ -94,9 +93,7 @@ export const CANNOT = {
     "files：拖文件进来": DRAG,
     "reopen：子框架": WEBKIT_FRAME,
     "reopen：拖文件进来": DRAG,
-    "probes：局域网和外网": LAN,
-    lan: LAN,
-    lanhosts: LAN,
+    ...unless(LANS, { "probes：局域网和外网": LAN, lan: LAN, lanhosts: LAN }),
     webgl: WEBGL,
   },
 };

@@ -2544,7 +2544,6 @@ async function gone(app, test, before) {
 
 const lan = process.env.SKP_LAN === "1" ? Object.values(networkInterfaces()).flat().find((a) => a.family === "IPv4" && !a.internal)?.address : null;
 const results = {};
-/** 哪一项拆哪道防线。只拆一道的，另一道照样在：那一种办法自己得试得出来（badwalls 里只有 TCP 的诱饵能说话）。 */
 /** 剪贴板：点、按键经插件的页面（WebKit 上是真的鼠标和键盘，别处是调试口）；macOS 上另看屏幕。 */
 async function clipboard(app, work, test) {
   if (!process.env.CI) return skip(test, "它动剪贴板，只在 CI 上跑");
@@ -2571,6 +2570,7 @@ async function clipboard(app, work, test) {
     photo: (name) => o.out && screen() && keep(`${name}-${o.shell}`, screen()),
   });
 }
+/** 哪一项拆哪道防线。只拆一道的，另一道照样在：那一种办法自己得试得出来（badwalls 里只有 TCP 的诱饵能说话）。 */
 const LEAKS = { walls: "1", warmwalls: "1", wallshttp: "requests", wallsrtc: "webrtc", badwalls: "requests" };
 const HOW = { wallshttp: "（只拆了管请求的）", wallsrtc: "（只拆了管 WebRTC 的）", badwalls: "（只拆了管请求的，系统又先挑到浏览器不肯连的端口）" };
 /** 自己装插件的几组。别的（tests）都由这里装好隔离用的那个插件，再交给它。 */
