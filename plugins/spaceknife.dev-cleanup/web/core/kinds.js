@@ -217,6 +217,7 @@ export const DOUBTS = {
   unchecked: "东西太多，没有查完里面有没有别人的项目或版本库。只看它所在的文件夹再查一次。",
   repository: "里面还有版本库（{name}）：没有提交、没有推送的改动会跟着没有。",
   project: "里面还有一个项目（{name}），看不出是不是工具放的。",
+  program: "它在一个像是程序的文件夹里（{name}，里面直接放着程序的文件）：可能是那个程序自带的，删了那个程序就不能用了。",
   synced: "里面有 {names} 的整个同步文件夹：删了它，云端和你的其他设备上的也可能会删。",
   list: "旁边没有依赖清单（requirements.txt、pyproject.toml 等）：删了就查不到装过什么。",
 };
@@ -243,6 +244,10 @@ export const REPOSITORY = [".git", ".hg", ".svn", ".jj"];
 export const PROJECT = [...REPOSITORY, "Cargo.toml", "package.json", "pyproject.toml", "setup.py", "requirements.txt", "go.mod", "pom.xml", "build.sbt", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "CMakeLists.txt", "composer.json", "Podfile", "Package.swift", "pubspec.yaml", "build.zig", "ProjectSettings", "*.sln", "*.slnx", "*.csproj", "*.fsproj", "*.vbproj", "*.uproject"];
 /** Of these, what a build never writes into its own output (CMake makes *.sln and *.csproj there). */
 export const SOURCE = PROJECT.filter((name) => !name.startsWith("*") && name !== "ProjectSettings");
+
+/** What lies right in the folder of a program that somebody put wherever they liked; all of a line. Many bring
+ *  their own node_modules or Python along, with a package.json next to it, and don't run without. */
+export const PROGRAM = [["*.exe", "*.dll"], ["*.exe", "package.json"], ["unins*.exe"], ["icudtl.dat"], ["AppRun"]];
 
 /** What a dependency can be installed from exactly as it was, and what a Python environment can. */
 export const LOCKS = ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"];

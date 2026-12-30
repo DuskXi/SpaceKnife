@@ -104,6 +104,9 @@ export async function look({ tools, scan, under = null, signal }) {
   const doubtsOf = (row, kind, proof, lacks, project) => {
     const { path } = row;
     const doubts = [];
+    // (with a repository right there or in it, somebody works on it)
+    const { program, repository: ours } = row.owner;
+    if (program && program !== path && !isTooHigh(program) && !(ours && (ours === program || isInside(ours, program)))) doubts.push([DOUBTS.program, { name: nameOf(program) }]);
     const [folders, files] = [row.inside, row.inside_except];
     if (kind.only && !lacks) {
       const mine = (nested.get(kind)?.get(path) ?? []).map((r) => nameOf(r.path));
