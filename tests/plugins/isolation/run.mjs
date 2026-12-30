@@ -32,7 +32,7 @@
 //   cover    视图藏起来的时候，原处垫着它的静止画面；左右栏、底部、整页来回挪，页面还是那一个，大小跟着变，盖着时
 //            改窗口大小也一样。Linux 上另看真的屏幕：
 //            浮层开着时插件让开了，关掉以后回来了
-// focus、typed、loading、cover、hover、quote、frame 要看两边的页面里面。Electron 有调试口；Tauri 平时的程序不让看，这几组
+// focus、typed、loading、cover、hover、quote、frame 要看两边的页面里面。Electron 有调试口；Tauri 在 Windows 上平时的程序不让看，这几组
 // 用另一份程序（--look，inspectable.mjs 编的），别的组照旧用 --app 那份原样的。
 // 最后一行写过了几项、没做的是哪些。没做的要写在 cannot.mjs 里，附上原因，不在里面的算没过；--partial 是本机随手跑几组时
 // 用的，不在名单里的也只说一声（CI 上不认）。
@@ -134,6 +134,16 @@ class Backend {
       if (e) return e.params;
     }
     return null;
+  }
+  /** 打开面板。plugin.show 只广播给已经连上的界面：程序刚起来、界面还没连上时，发了没有人听。用户自己点的不走
+   *  这里（界面直接打开），所以不是程序的毛病；没动静就再叫一次，写出来。 */
+  async show(id) {
+    const from = this.events.length;
+    await this.call("plugin.show", { id });
+    for (const end = Date.now() + 5000; Date.now() < end; await sleep(50))
+      if (this.events.slice(from).some((m) => m.method === "plugin.view" && m.params.news !== "show")) return;
+    console.log(`· ${id}：5 秒没有动静，界面多半还没连上，再叫一次`);
+    await this.call("plugin.show", { id });
   }
 }
 
@@ -239,7 +249,7 @@ async function openPlugin(app, dir) {
   if (seen.problems.length) throw new Error(`装不了：${seen.problems.join("；")}`);
   await b.call("settings.update", { values: ALONE });
   await b.call("plugin.install", { preview_id: seen.preview_id });
-  await b.call("plugin.show", { id: "lenny.probes" });
+  await b.show("lenny.probes");
   const up = await b.news(["ready", "ended"], 20);
   if (up?.news !== "ready") throw new Error(`插件的页面没起来：${JSON.stringify(up)}；面板上写着：${await panelText(app)}\n${app.lines.filter((l) => !/session/.test(l)).slice(-15).join("\n")}`);
   return up.view;
@@ -875,7 +885,7 @@ async function sdk(app, work) {
   const id = "lenny.probes";
   await b.call("plugin.endpoint", { id, endpoint: "server", url: `http://127.0.0.1:${server.address().port}/v1` });
   await b.call("plugin.secret", { id, secret: "key", value: "sk-test-key" });
-  await b.call("plugin.show", { id });
+  await b.show(id);
   const up = await b.news(["ready", "ended"], 30);
   if (up?.news !== "ready") throw new Error(`页面没起来：${JSON.stringify(up)}`);
   const into = new Map();
@@ -921,7 +931,7 @@ async function typed(app, work) {
   const seen = await b.call("plugin.inspect", { path: dir });
   await b.call("settings.update", { values: ALONE });
   await b.call("plugin.install", { preview_id: seen.preview_id, permissions: {} });
-  await b.call("plugin.show", { id: "lenny.probes" });
+  await b.show("lenny.probes");
   await b.news(["ready"], 30);
   await sleep(1500);
   const [main, page] = [await mainPage(app), await pluginPage(app)];
@@ -1278,7 +1288,7 @@ async function hover(app, work) {
   const seen = await b.call("plugin.inspect", { path: dir });
   await b.call("settings.update", { values: ALONE });
   await b.call("plugin.install", { preview_id: seen.preview_id, permissions: { "scan.read": true } });
-  await b.call("plugin.show", { id: "lenny.probes" });
+  await b.show("lenny.probes");
   await b.news(["ready"], 30);
   await sleep(1500);
   const page = await pluginPage(app);
@@ -1399,7 +1409,7 @@ async function quote(app, work) {
   const seen = await b.call("plugin.inspect", { path: dir });
   await b.call("settings.update", { values: ALONE });
   await b.call("plugin.install", { preview_id: seen.preview_id, permissions: { "scan.read": true } });
-  await b.call("plugin.show", { id: "lenny.probes" });
+  await b.show("lenny.probes");
   await b.news(["ready"], 30);
   await sleep(1500);
   const page = await pluginPage(app);
@@ -1944,7 +1954,7 @@ async function walls(app, dir, wait = 0, how = "") {
   await b.call("settings.update", { values: ALONE });
   await b.call("plugin.install", { preview_id: seen.preview_id });
   await sleep(wait);
-  await b.call("plugin.show", { id: "lenny.probes" });
+  await b.show("lenny.probes");
   const up = await b.news(["ready", "ended"], 20);
   const { lines } = await b.call("plugin.log", { id: "lenny.probes" });
   if (up?.news === "ended" && up.detail === "exposed" && !lines.length) fine(`walls：防线拆掉以后，${wait ? "空闲时先试过，再打开" : ""}自检拦下来了，插件没有打开${how}`);
