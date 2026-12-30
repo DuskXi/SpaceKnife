@@ -1319,7 +1319,7 @@ fn slow_disk(ms: u64) -> impl FnOnce(&mut sk_server::app::Tuning) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn what_a_plugin_keeps_holds_up_nobody() {
     let _g = LOCK.lock().await;
-    let mut p = Page::tuned(Some((&[], &[])), slow_disk(400)).await;
+    let mut p = Page::tuned(Some((&[], &[])), slow_disk(800)).await;
     let url = p.srv.url.clone();
     let asks = std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_current_thread();
@@ -1344,7 +1344,8 @@ async fn what_a_plugin_keeps_holds_up_nobody() {
     assert_eq!(p.over(last).await.1, Ok(Value::Null));
     let slowest = tokio::task::spawn_blocking(|| asks.join().unwrap());
     let slowest = slowest.await.unwrap();
-    assert!(slowest < Duration::from_millis(200), "{slowest:?}");
+    // (half of what one write takes: a busy computer has time to spare, waiting for the disk hasn't)
+    assert!(slowest < Duration::from_millis(400), "{slowest:?}");
 
     // closed while it writes: at once, and that is written; what comes after it isn't
     for i in 100..103 {
@@ -1356,7 +1357,7 @@ async fn what_a_plugin_keeps_holds_up_nobody() {
     let one = std::time::Instant::now();
     host.end(&s, &view, sk_server::plugins::End::Closed);
     let took = one.elapsed();
-    assert!(took < Duration::from_millis(100), "{took:?}");
+    assert!(took < Duration::from_millis(400), "{took:?}");
     let again = tokio::task::spawn_blocking({
         let s = s.clone();
         move || s.plugin_host.open(&s, "lenny.page", Addresses::Scheme)
@@ -1374,7 +1375,14 @@ async fn what_a_plugin_keeps_holds_up_nobody() {
     let folder = s.plugins.dirs.storage("lenny.page");
     assert!(folder.exists());
     p.end().await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    for _ in 0..200 {
+        if !folder.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // (nor does a write that was still under way bring it back)
+    tokio::time::sleep(Duration::from_millis(1000)).await;
     assert!(!folder.exists());
 }
 

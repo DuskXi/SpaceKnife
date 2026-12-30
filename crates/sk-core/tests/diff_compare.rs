@@ -1253,6 +1253,27 @@ fn change_tree_keeps_what_changed() {
     assert_eq!(short_label(&s, 3, 0), "y");
 }
 
+/// Folders that went or came with blocks of their own (POSIX): the picture's total is what the
+/// summary says went and came. 0.3.4's picture left these blocks out (tests/parity, `compare`).
+#[test]
+fn a_deleted_folders_own_blocks_are_in_the_pictures_total() {
+    let folder = |files: i64, own| {
+        let files = (0..files).map(|i| (format!("f{i}"), f(4096)));
+        S::D(files.collect(), own)
+    };
+    let base = build(&d(vec![("c.txt", f(4096)), ("many", folder(300, 12288))]));
+    let target = build(&d(vec![("c.txt", f(8192)), ("new", folder(2, 4096))]));
+    let tree = check(&base, &target, false);
+    let (grow, shrink) = (tree.grow[top(&tree)], tree.shrink[top(&tree)]);
+    assert_eq!(grow, 4096 + 2 * 4096 + 4096);
+    assert_eq!(shrink, 300 * 4096 + 12288);
+    let ct = ChangeTree::of(&tree, StoreOptions::default()).unwrap();
+    let s = ct.store().read();
+    assert_eq!(s.tot_alloc(s.roots().next().unwrap()), grow + shrink);
+    assert_eq!(s.alloc(find(&s, "many", None)), 12288);
+    assert_eq!(s.alloc(find(&s, "new", None)), 4096);
+}
+
 #[test]
 fn short_labels() {
     let spec = d(vec![(

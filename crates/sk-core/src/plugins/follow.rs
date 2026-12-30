@@ -206,7 +206,16 @@ i18n.zh.title = "走"
         ("i18n", "\"页面\"", "\"页\""),
         ("requires.api", "[requires]\napi = 1\n", "[requires]\n"),
         ("requires.host", ">=0.3.0", ">=0.3.1"),
-        ("requires.platforms", ", \"macos\"]", "]"),
+        // (another system than this one: without its own the plugin can't run here at all)
+        (
+            "requires.platforms",
+            if cfg!(target_os = "macos") {
+                "\"windows\", "
+            } else {
+                ", \"macos\""
+            },
+            "",
+        ),
         ("page.entry", "\"index.html\"", "\"other.html\""),
         ("page.icon", "\"icon.svg\"", "\"icon2.svg\""),
         ("page.opens", "\"right\", \"tab\"", "\"tab\", \"right\""),

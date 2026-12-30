@@ -194,7 +194,10 @@ and its volume (a basket's mount point) could not pass anywhere but there; none 
 ## Known differences
 
 `known_diffs.json` (every scenario) and a scenario's `known_diffs` list path patterns of the
-comparison (`steps/<step index>/…`; `*` within a segment, `**` any segments) with why. One with
+comparison (`steps/<step index>/…`; `*` within a segment, `**` any segments) with why. A number that
+changed by design names both values too (`"expected"`, `"actual"`): any other value is a difference
+again. The Linux goldens only compare on an ext4 like the recording's (above), so a field added to
+`compare`'s lists may pass on Windows and in a container and fail in CI. One with
 `"bug"` is a product bug found by the gate, kept visible in the status line until it is fixed.
 None is open. Those found so far are fixed, each with a test in the normal suites:
 

@@ -347,10 +347,17 @@ def glob_match(pattern: str, path: str) -> bool:
 
 
 def split_known(diffs: list[dict[str, Any]], known: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """(unexpected, known) differences."""
+    """(unexpected, known) differences. An entry that names values (`expected`, `actual`) is about
+    those only."""
+
+    def about(k: dict[str, Any], d: dict[str, Any]) -> bool:
+        return glob_match(k["path"], d["path"]) and all(
+            k[side] == d[side] for side in ("expected", "actual") if side in k
+        )
+
     bad, ok = [], []
     for d in diffs:
-        hit = next((k for k in known if glob_match(k["path"], d["path"])), None)
+        hit = next((k for k in known if about(k, d)), None)
         if hit is None:
             bad.append(d)
         else:

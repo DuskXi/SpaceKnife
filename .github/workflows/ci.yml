@@ -212,7 +212,8 @@ jobs:
           echo "SPACEKNIFE_PARITY_TMP=/tmp/sk-parity" >> "$GITHUB_ENV"
 
       - name: Tests
-        run: cargo test --workspace --locked
+        # (every package, also after one that failed: one run shows all there is to repair)
+        run: cargo test --workspace --locked --no-fail-fast
 
       # SpaceKnife.com, the Windows console launcher (its own small workspace, not a member of the
       # repository's): formatted, lint-free, and its tests (the routing; on Windows, run as a
@@ -222,7 +223,7 @@ jobs:
           m=packaging/console-launcher/Cargo.toml
           if [ "$RUNNER_OS" = Linux ]; then cargo fmt --manifest-path "$m" --check; fi
           cargo clippy --manifest-path "$m" --all-targets --locked -- -D warnings
-          cargo test --manifest-path "$m" --locked
+          cargo test --manifest-path "$m" --locked --no-fail-fast
 
       # The developer tools (tools/*.mjs) read crates/ and design/; Node only, no install. The same on
       # every OS: once.
