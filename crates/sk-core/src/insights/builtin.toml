@@ -214,8 +214,10 @@ names = ["node_modules"]
 exclude = [
   "?:/{Program Files,Program Files (x86),ProgramData,Windows}/**", "AppData/**",
   "{.nvm,.npm-global,.volta,.fnm}/**", "pnpm/global/**", "{.npm,npm-cache}/**",
-  # Node.js itself, unpacked or kept by a version manager: its own npm
-  "node-v[0-9]*/**", "{nvm,nvm4w}/**", "nodejs/node_modules", "nodejs/node_modules/**",
+  # Node.js itself, unpacked or kept by a version manager: its own npm. (A project can be called
+  # `node-v2-api` or `nodejs`, as in a layer for AWS Lambda)
+  "node-v[0-9]*-{win,linux,darwin}-*/**", "{nvm,nvm4w}/**",
+  "?:/nodejs/node_modules", "?:/nodejs/node_modules/**",
   # installed apps that carry their own: Electron's unpacked resources, NW.js, bundles, unpacked
   # AppImages, what is installed for one user
   "*.asar.unpacked/**", "resources/app/**", "{package,app}.nw/**",

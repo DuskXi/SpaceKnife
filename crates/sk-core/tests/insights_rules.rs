@@ -647,16 +647,35 @@ const CASES: &[(&str, &str, &str, Option<&str>)] = &[
         None,
     ),
     (
-        "windows",
-        r"D:\code\nodejs\shop\node_modules",
-        "dir",
-        Some("node-modules"),
-    ),
-    (
         "linux",
         "/home/a/node-v22.12.0-linux-x64/lib/node_modules",
         "dir",
         None,
+    ),
+    (
+        "macos",
+        "/Users/a/node-v22.12.0-darwin-arm64/lib/node_modules",
+        "dir",
+        None,
+    ),
+    // projects that are called nearly so
+    (
+        "windows",
+        r"D:\nodejs\shop\node_modules",
+        "dir",
+        Some("node-modules"),
+    ),
+    (
+        "windows",
+        r"D:\code\layer\nodejs\node_modules",
+        "dir",
+        Some("node-modules"),
+    ),
+    (
+        "windows",
+        r"D:\code\node-v2-api\node_modules",
+        "dir",
+        Some("node-modules"),
     ),
     // programs that carry node_modules or a Python environment, where the place says so
     (
