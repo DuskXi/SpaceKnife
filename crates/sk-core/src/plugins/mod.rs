@@ -46,7 +46,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use parking_lot::Mutex;
 
-use crate::i18n::t;
+use crate::i18n::{Language, language, t};
 use crate::tr;
 use address::{Address, Reach};
 use advisories::{Told, What};
@@ -334,8 +334,9 @@ pub struct Consent {
 struct Inner {
     /// the switch over all plugins
     on: bool,
-    /// what is installed was read
-    read: bool,
+    /// what is installed was read; and in which interface language, as what is said of it is kept
+    /// with it
+    read: Option<Language>,
     stamp: Stamp,
     /// why the registry can't be read; "" when it can
     problem: String,
@@ -445,9 +446,10 @@ impl Plugins {
     }
 
     /// The same, with the switch as `on` says when it is this one's turn; nothing when that is so
-    /// already. Whoever comes last has asked last: what the user said last holds.
+    /// already, and the interface language the same. Whoever comes last has asked last: what the
+    /// user said last holds.
     pub fn follow(&self, on: impl Fn() -> bool) -> bool {
-        self.read(|g| Some(on()).filter(|on| g.on != *on || !g.read))
+        self.read(|g| Some(on()).filter(|on| g.on != *on || g.read != Some(language())))
     }
 
     fn read(&self, switch: impl Fn(&Inner) -> Option<bool>) -> bool {
@@ -463,6 +465,8 @@ impl Plugins {
         };
         #[cfg(test)]
         self.now_at("reading");
+        // (before anything is said: a change after this is another one)
+        let said_in = language();
         self.shelf.load();
         // before the file: a change after this is another stamp
         let stamp = registry::stamp(&self.dirs.registry);
@@ -518,7 +522,7 @@ impl Plugins {
                     && a.checked == b.checked
             });
         g.on = on;
-        g.read = true;
+        g.read = Some(said_in);
         g.stamp = stamp;
         g.problem = problem;
         g.installed = installed;

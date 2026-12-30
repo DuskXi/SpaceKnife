@@ -124,6 +124,25 @@ for (const row of tables.found.rows) console.log(row.owner?.project, size(row.si
 
 少要一些。用户随时能关掉任何一个，那时调用会失败，`error.code` 是 `"PERMISSION_DENIED"`：告诉用户哪一样做不了，别的照常。在预览里关一下试试。
 
+## 中文和英文
+
+SpaceKnife 的界面有简体中文和英文。`plugin.toml` 里给用户看的字，一种语言直接写，另一种写在旁边的 `i18n` 里：
+
+```toml
+name = "Space report"
+description = "Where the space went."
+i18n.zh.name = "空间报告"
+i18n.zh.description = "看空间用在哪里。"
+```
+
+名字、介绍、每个 `why`，还有地址、密钥、设置项和命令的标题都可以这样写。原文是中文的，就反过来写 `i18n.en`。
+
+- 语言代码用 `zh` 和 `en` 最省事。写成 `zh-Hans`、`zh-TW`、`en-US`、`en-GB` 也认得；同一种语言写了好几份时，先用 `zh`、`en`，没有再先用简体和美式英语。
+- 原文是中文、译文只有繁体时，中文界面仍显示原文。
+- 只写一种语言也行，两种界面里显示的都是它。
+
+页面里的字由你自己翻译：`context.language` 是 `"zh-CN"` 或 `"en"`，用户换语言时 `context` 会再来一次。
+
 ## 样子
 
 SpaceKnife 给每个页面一份样式。它跟着用户的设置变，改了马上生效：深色浅色、强调色、用户给文件类别选的颜色、减少动态效果。颜色和尺寸是变量：`var(--sk-text)`、`var(--sk-surface)`、`var(--sk-accent)`；常用的控件是类：

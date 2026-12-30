@@ -149,7 +149,7 @@ i18n.en.reason = "A game installed through Steam. …"
 i18n.zh-tw.title = "Steam 遊戲"
 ```
 
-- 查询时传 `lang`（`en`、`en-US`、`zh_TW` 均可，不区分大小写）：先找完整代码，再找主语言（`en-US` → `en`），都没有就用默认文案。
+- 查询时传 `lang`（`en`、`en-US`、`zh_TW` 均可，不区分大小写）：先找完整代码，再找主语言（`en-US` → `en`），再找主语言相同的另一种（要 `en`、只写了 `en-US`），都没有就用默认文案。有几种时的次序、繁体不顶替中文默认文案，见 [plugins.md](plugins.md) 第 4 节「界面语言」。
 - 逐字段回退：某语言缺 `reason` 时用默认的 `reason`；缺 `note` 时用该语言的 `title`（也没有就用默认的 `note`）。
 - 内置规则的默认文案是简体中文，并全部带 `i18n.en`（测试保证）。
 

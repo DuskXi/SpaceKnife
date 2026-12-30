@@ -28,6 +28,7 @@ vi.mock("@/state/actions", () => ({
   onPluginsChanged: () => () => undefined,
 }));
 
+import { setLang } from "@/lib/i18n";
 import { set } from "@/state/store";
 
 import PluginsPage from "./PluginsPage.vue";
@@ -90,6 +91,8 @@ const button = (w: Awaited<ReturnType<typeof page>>, text: string) => w.findAll(
 const last = () => sent.calls.at(-1)!;
 
 beforeEach(() => {
+  setLang("zh-CN");
+  set({ lang: "zh-CN" });
   sent.calls = [];
   sent.updates = [];
   sent.answers = {};
@@ -353,6 +356,21 @@ describe("PluginsPage", () => {
 
   const offer: PluginOffer = { id: "spaceknife.helper", name: "助手", description: "回答问题", icon: "", listed: false, code: true, version: "1.0.0", size: 2048, permissions: ["读扫描结果", "联网"], problem: "", installed: "", by_name: false };
   const catalog: PluginCatalog = { offers: [offer], nowhere: false, tryout: "", catalog_at: Date.now() / 1000, advisories_at: Date.now() / 1000, advisories_made: "2026-12-28T00:00:00Z", old: false, due: false, problem: "" };
+
+  it("says them, the listed ones and what is installed again in another interface language", async () => {
+    const said = (official: string, listed: string, installed: string) => ({
+      ...list([plugin({ name: installed })]),
+      catalog: { ...catalog, offers: [{ ...offer, name: official, description: official }, { ...offer, id: "lenny.helper", listed: true, name: listed, description: listed }] },
+    });
+    const w = await page(said("官方的", "收录的", "装着的"));
+    for (const x of ["官方的", "收录的", "装着的"]) expect(w.text()).toContain(x);
+    sent.answers["plugin.list"] = said("An official one", "A listed one", "An installed one");
+    setLang("en");
+    set({ lang: "en" });
+    await flushPromises();
+    for (const x of ["An official one", "A listed one", "An installed one"]) expect(w.text()).toContain(x);
+    for (const x of ["官方的", "收录的", "装着的"]) expect(w.text()).not.toContain(x);
+  });
 
   it("fetches the catalogs only when it is time to, and installs one of them through the dialog", async () => {
     sent.answers["plugin.catalog"] = { ...list([]), catalog };

@@ -54,6 +54,8 @@ watch(
   { immediate: true },
 );
 onScopeDispose(onPluginsChanged(load));
+// (the backend says it all in the interface language, the plugins' own words too)
+watch(useApp((s) => s.lang), load);
 
 const plugins = computed(() => list.value?.plugins ?? []);
 

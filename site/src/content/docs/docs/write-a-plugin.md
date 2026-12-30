@@ -124,6 +124,25 @@ There is no permission to delete, to run a program or to read what is in a file.
 
 Ask for little. The user can switch off any of them at any time. The call then fails with `error.code` `"PERMISSION_DENIED"`: say what can't be done, and go on with the rest. Switch one off in the preview to try it.
 
+## English and Chinese
+
+SpaceKnife's interface comes in English and Simplified Chinese. Write what the user reads in `plugin.toml` in one of them, and put the other next to it, under `i18n`:
+
+```toml
+name = "Space report"
+description = "Where the space went."
+i18n.zh.name = "空间报告"
+i18n.zh.description = "看空间用在哪里。"
+```
+
+This works for the name, the description, every `why`, and the titles of addresses, keys, settings and commands. If you write in Chinese first, use `i18n.en`.
+
+- The language codes `en` and `zh` are all you need. `en-US`, `en-GB`, `zh-Hans` and `zh-TW` work too. If there are several for one language, `en` or `zh` comes first, then US English or Simplified Chinese.
+- When your own text is in Chinese and the only Chinese translation is in Traditional characters, the Chinese interface shows your own text.
+- One language is fine too: both interfaces then show that one.
+
+What your page says is yours to translate. `context.language` is `"en"` or `"zh-CN"`, and `context` comes again when the user switches.
+
 ## The look
 
 SpaceKnife gives every page a style sheet. It follows the user's settings, at once when they change: the light or dark theme, the accent colour, the colours they chose for types of files, and reduced motion. Colours and sizes are variables: `var(--sk-text)`, `var(--sk-surface)`, `var(--sk-accent)`. The usual controls are classes:
