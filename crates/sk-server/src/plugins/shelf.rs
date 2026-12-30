@@ -62,7 +62,7 @@ pub struct Fetching {
     tried_at: Mutex<i64>,
     /// why the last try came to nothing; "" else
     problem: Mutex<String>,
-    unpublished: AtomicBool,
+    nowhere: AtomicBool,
 }
 
 impl Fetching {
@@ -70,17 +70,17 @@ impl Fetching {
         self.problem.lock().clone()
     }
 
-    /// The last try found that nothing was ever published.
-    pub fn unpublished(&self) -> bool {
-        self.unpublished.load(Ordering::Relaxed)
+    /// In the last try every place said that it has none, as far as this computer knows from the start.
+    pub fn nowhere(&self) -> bool {
+        self.nowhere.load(Ordering::Relaxed)
     }
 }
 
 /// Why one of the files wasn't got.
 enum No {
-    /// each of the places says that it has none, and none was ever seen here: there is none yet, and
-    /// nothing is wrong
-    Yet,
+    /// each of the places says that it has none, and none was ever seen here. So it is before the first
+    /// is published; that it is so can't be told from here
+    Nowhere,
     Because(String),
 }
 
@@ -182,16 +182,16 @@ pub async fn refresh(out: &Outside) {
         return;
     };
     *f.tried_at.lock() = chrono::Utc::now().timestamp();
-    let (mut problem, mut unpublished) = (String::new(), false);
+    let (mut problem, mut nowhere) = (String::new(), false);
     for paper in [Paper::Advisories, Paper::Official, Paper::Listed] {
         if out.shelf().keys.of(paper).is_none() {
             continue;
         }
         match one(out, paper).await {
             Ok(()) => continue,
-            Err(No::Yet) => {
-                tracing::info!("plugin catalog: nothing was published yet");
-                unpublished = true;
+            Err(No::Nowhere) => {
+                tracing::info!("plugin catalog: none of the places has any");
+                nowhere = true;
             }
             Err(No::Because(e)) => {
                 tracing::warn!("plugin catalog: {}: {e}", paper.name());
@@ -203,11 +203,12 @@ pub async fn refresh(out: &Outside) {
         }
     }
     *f.problem.lock() = problem;
-    f.unpublished.store(unpublished, Ordering::Relaxed);
+    f.nowhere.store(nowhere, Ordering::Relaxed);
     out.show().await;
 }
 
-async fn one(out: &Outside, paper: Paper) -> Result<(), No> {
+/// One of the files, from each place that has it; and why, when a place didn't say.
+async fn ask(out: &Outside, paper: Paper) -> (Vec<Vec<u8>>, String) {
     let places = places(out);
     let all = join_all(places.iter().map(|p| async move {
         let got = get(out, p, paper.path(), MAX_BYTES);
@@ -224,14 +225,32 @@ async fn one(out: &Outside, paper: Paper) -> Result<(), No> {
             Err(e) => why = e,
         }
     }
+    (got, why)
+}
+
+async fn one(out: &Outside, paper: Paper) -> Result<(), No> {
+    let (got, why) = ask(out, paper).await;
     if got.is_empty() {
-        // there need not be one of these
-        return match paper {
-            Paper::Listed => Ok(()),
-            _ if !why.is_empty() => Err(No::Because(why)),
-            _ if out.shelf().fetched_at() == (0, 0) => Err(No::Yet),
-            _ => Err(No::Because(tr!("一处都没有取到"))),
-        };
+        if paper == Paper::Listed {
+            return Ok(()); // there need not be one of these
+        }
+        if !why.is_empty() {
+            return Err(No::Because(why));
+        }
+        if out.shelf().fetched_at() != (0, 0) {
+            return Err(No::Because(tr!("一处都没有取到")));
+        }
+        // the advisories, and no word of the catalog: to take a file away there needs no key
+        let (catalog, why) = ask(out, Paper::Official).await;
+        if !catalog.is_empty() {
+            let why = tr!("有官方插件的名单，却没有风险提示，所以没有用它");
+            return Err(No::Because(why));
+        }
+        return Err(if why.is_empty() {
+            No::Nowhere
+        } else {
+            No::Because(why)
+        });
     }
     let o = out.clone();
     let taken = crate::compute::blocking(move || o.shelf().take(paper, &got));

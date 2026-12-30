@@ -6444,6 +6444,10 @@
           "description": "It is time to look again: the plugins page does with `plugin.catalog`",
           "type": "boolean"
         },
+        "nowhere": {
+          "description": "Every place says that it has none, and none was ever fetched",
+          "type": "boolean"
+        },
         "offers": {
           "items": {
             "$ref": "#/$defs/PluginOffer"
@@ -6461,15 +6465,11 @@
         "tryout": {
           "description": "For trying out only: the folder the catalog comes from, which anybody could have signed",
           "type": "string"
-        },
-        "unpublished": {
-          "description": "Nothing was published yet, as every place it would be in says",
-          "type": "boolean"
         }
       },
       "required": [
         "offers",
-        "unpublished",
+        "nowhere",
         "tryout",
         "catalog_at",
         "advisories_at",

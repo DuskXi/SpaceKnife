@@ -152,7 +152,7 @@ watch(catalog, (c) => {
 const advisoriesText = computed(() => {
   const c = catalog.value;
   if (!c) return "";
-  const out = [c.advisories_at ? t("{ago}取到的，是 {date} 的那一份。", { ago: fmtAgo(c.advisories_at), date: c.advisories_made.slice(0, 10) }) : c.unpublished ? t("还没有发布过。") : t("还没有取到过。")];
+  const out = [c.advisories_at ? t("{ago}取到的，是 {date} 的那一份。", { ago: fmtAgo(c.advisories_at), date: c.advisories_made.slice(0, 10) }) : c.nowhere ? t("两处都没有找到。") : t("还没有取到过。")];
   if (!updateCheck.value) out.push(t("「检查更新」关着，不会自己去取。"));
   return out.join("");
 });
@@ -291,7 +291,7 @@ const newerOf = (o: PluginOffer): string => (o.installed && mine(o)?.update?.ver
 const stateOf = computed(() => {
   const c = catalog.value;
   if (!c || checking.value) return "";
-  if (c.unpublished) return t("官方插件还没有发布。下面是这份程序自带的名单，发布以后才能装");
+  if (c.nowhere) return t("两处都没有找到官方插件的名单。下面是这份程序自带的，取到以后才能装");
   if (list.value?.no_code && offers.value.official.some((o) => o.code)) return list.value.no_code;
   if (c.problem) return t("没有取到：{why}", { why: c.problem });
   if (!c.catalog_at) return updateCheck.value ? t("还没有取到。下面是这份程序自带的名单，取到以后才能装") : t("「检查更新」关着，不会自己去取。下面是这份程序自带的名单，点「现在取」以后才能装");

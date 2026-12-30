@@ -352,7 +352,7 @@ describe("PluginsPage", () => {
   });
 
   const offer: PluginOffer = { id: "spaceknife.helper", name: "助手", description: "回答问题", icon: "", listed: false, code: true, version: "1.0.0", size: 2048, permissions: ["读扫描结果", "联网"], problem: "", installed: "", by_name: false };
-  const catalog: PluginCatalog = { offers: [offer], unpublished: false, tryout: "", catalog_at: Date.now() / 1000, advisories_at: Date.now() / 1000, advisories_made: "2026-12-28T00:00:00Z", old: false, due: false, problem: "" };
+  const catalog: PluginCatalog = { offers: [offer], nowhere: false, tryout: "", catalog_at: Date.now() / 1000, advisories_at: Date.now() / 1000, advisories_made: "2026-12-28T00:00:00Z", old: false, due: false, problem: "" };
 
   it("fetches the catalogs only when it is time to, and installs one of them through the dialog", async () => {
     sent.answers["plugin.catalog"] = { ...list([]), catalog };
@@ -380,7 +380,7 @@ describe("PluginsPage", () => {
     const cases: [Partial<PluginList>, string, boolean][] = [
       [{ catalog: never }, "还没有取到。下面是这份程序自带的名单", true],
       [{ catalog: { ...never, problem: "没有回应" } }, "没有取到：没有回应", true],
-      [{ catalog: { ...never, unpublished: true } }, "官方插件还没有发布。下面是这份程序自带的名单", true],
+      [{ catalog: { ...never, nowhere: true } }, "两处都没有找到官方插件的名单。下面是这份程序自带的", true],
       [{ catalog, no_code: "从微软商店装的只能用扩展包" }, "从微软商店装的只能用扩展包", true],
       [{ catalog: { ...catalog, old: true } }, "超过 14 天没有取到新的", true],
     ];

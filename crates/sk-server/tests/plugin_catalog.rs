@@ -241,7 +241,7 @@ async fn when_it_is_asked_for() {
             &k["due"],
             &k["advisories_at"],
             &k["catalog_at"],
-            &k["unpublished"]
+            &k["nowhere"]
         ),
         (&json!(true), &json!(0), &json!(0), &json!(false))
     );
@@ -360,23 +360,33 @@ async fn before_there_is_any() {
         let version = offers.iter().find(|o| o["id"] == ID);
         assert_eq!((&k["old"], &k["due"]), (&json!(false), &json!(false)));
         (
-            k["unpublished"].as_bool().unwrap(),
+            k["nowhere"].as_bool().unwrap(),
             k["problem"].as_str().unwrap().to_owned(),
             version.map(|o| o["version"].as_str().unwrap().to_owned()),
         )
     };
-    let (unpublished, problem, _) = state(false).await;
-    assert!(unpublished && problem.is_empty(), "{problem}");
-    // (without advisories the catalogs aren't looked at)
-    let one = ["advisories.json"];
-    assert_eq!(shop.log(), [one, one]);
+    let (nowhere, problem, _) = state(false).await;
+    assert!(nowhere && problem.is_empty(), "{problem}");
+    let both = ["advisories.json", "v1/official.json"];
+    assert_eq!(shop.log(), [both, both]);
     assert!(state(false).await.0);
     assert_eq!(shop.log(), none, "not again at once");
     // one of the places doesn't say: then nobody knows
-    *shop.places[1].s.silent.lock() = Some(one[0].to_owned());
-    let (unpublished, problem, _) = state(true).await;
-    assert!(!unpublished && !problem.is_empty());
+    for file in both {
+        *shop.places[1].s.silent.lock() = Some(file.to_owned());
+        let (nowhere, problem, _) = state(true).await;
+        assert!(!nowhere && !problem.is_empty(), "{file}");
+    }
     *shop.places[1].s.silent.lock() = None;
+    assert!(state(true).await.0);
+    // the catalog is there, in one place at least, and only the advisories are gone
+    shop.catalog(Paper::Official, 1, ID, &["1.0.0"]);
+    for p in &shop.places {
+        let (nowhere, problem, version) = state(true).await;
+        assert!(!nowhere && problem.contains("没有风险提示"), "{problem}");
+        assert_eq!(version, None, "it isn't used");
+        p.s.files.lock().clear();
+    }
     assert!(state(true).await.0);
 
     shop.say(1, json!([]));
@@ -387,8 +397,8 @@ async fn before_there_is_any() {
     for p in &shop.places {
         p.s.files.lock().clear();
     }
-    let (unpublished, problem, version) = state(true).await;
-    assert!(!unpublished && !problem.is_empty());
+    let (nowhere, problem, version) = state(true).await;
+    assert!(!nowhere && !problem.is_empty());
     assert_eq!(version, there.2);
     srv.shutdown();
 }

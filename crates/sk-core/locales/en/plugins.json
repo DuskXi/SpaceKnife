@@ -97,6 +97,7 @@
  "「{page}」用到的「{file}」不在插件里，页面显示不出来。要是这是还没编译的源码，请先 npm run build，或者装发布标签上的成品": "“{page}” uses “{file}”, which is not in the plugin, so the page can't be shown. If this is source code that has not been built, run npm run build first, or install the built version from a release tag",
  "一个插件最多往删除篮里放 {n} 项": "A plugin can put at most {n} items into the Delete basket",
  "一处都没有取到": "None of the places gave it",
+ "有官方插件的名单，却没有风险提示，所以没有用它": "There is a list of official plugins but no advisories, so it wasn’t used",
  "上面这些都可能被发过去。": " All of the above may be sent there.",
  "下载的插件和目录写的不一样（{what}），没有用": "The downloaded plugin is not what the catalog says ({what}); it was not used",
  "下载超过了 10 分钟，停下了": "The download took more than 10 minutes and was stopped",
