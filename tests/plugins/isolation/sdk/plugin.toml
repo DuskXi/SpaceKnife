@@ -9,6 +9,7 @@ api = 1
 
 [page]
 entry = "index.html"
+opens = ["right", "bottom"]
 takes = ["quote"]
 
 [[permissions]]

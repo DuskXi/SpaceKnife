@@ -28,6 +28,7 @@ import { tmpdir } from "node:os";
 import { join, parse, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
+import { Report } from "../isolation/report.mjs";
 import { startFake } from "./fake.mjs";
 import { mouse, targets, WebKit } from "./webkit.mjs";
 
@@ -41,16 +42,31 @@ const extra = process.env.SKP_ELECTRON_ARGS?.split(" ").filter(Boolean) ?? [];
 const ID = "lenny.ai-chat";
 const KEY = "sk-test-0123456789abcdef";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** 有哪些组，不写 --group 时跑哪几组。 */
+const ALL = ["openai", "ollama", "places", "busy", "view", "quote", "names", "claude"];
 if (!o.group) {
-  let bad = false;
-  for (const group of ["openai", "ollama", "claude", "view"]) {
+  const [now, bad] = [["openai", "ollama", "claude", "view"], []];
+  for (const group of now) {
     const c = spawn(process.execPath, [import.meta.filename, ...process.argv.slice(2), "--group", group], { stdio: "inherit" });
-    bad = (await new Promise((done) => c.once("exit", done))) !== 0 || bad;
+    if ((await new Promise((done) => c.once("exit", done))) !== 0) bad.push(group);
   }
-  process.exit(bad ? 1 : 0);
+  // （各组自己的最后一行写着那一组过了几项、跳过了什么）
+  const rest = ALL.filter((group) => !now.includes(group));
+  console.log(`\n跑了 ${now.length} 组：${now.join("、")}${bad.length ? `，没过的是 ${bad.join("、")}` : "，都过了"}；没有跑的 ${rest.length} 组：${rest.join("、")}（要写明 --group）`);
+  process.exit(bad.length ? 1 : 0);
 }
-const problems = [];
-const check = (ok, text) => (ok ? console.log(`✓ ${text}`) : (problems.push(text), console.log(`✗ ${text}`)));
+/** 这里真做不了的，和为什么；别的没做就算没过（../isolation/report.mjs）。 */
+const report = new Report(
+  process.platform === "linux"
+    ? {}
+    : {
+        "openai：点「扫描」去扫用户文件夹": "用户真的文件夹在这台电脑上，不拿它来试；容器里的是空的，在那里走",
+        "view：点「切过去」": "调试口点过主界面以后，它一直自称有焦点，点了会怎样看不准：在 Linux 的容器里用真的鼠标看",
+      },
+);
+const { problems } = report;
+const skip = (what) => report.skip(`${o.group}：${what}`, "只在 Linux 的容器里做");
+const check = (ok, text) => (ok ? report.fine(text) : report.wrong(text));
 /** 测试自己停过的时候：每 50 毫秒记一次，隔了 0.3 秒以上才轮到的，是整个机器（或容器）停住了，不能算程序慢。 */
 const stalls = [];
 let beat = Date.now();
@@ -437,7 +453,7 @@ async function install() {
   const b = app.backend;
   const seen = await b.call("plugin.inspect", { path: dir });
   check(!seen.problems.length, `清单没有问题${seen.problems.length ? `：${seen.problems.join("；")}` : ""}`);
-  await b.call("settings.update", { values: { "plugins.enabled": true } });
+  await b.call("settings.update", { values: { "plugins.enabled": true, "general.update_check": false } });
   const permissions = Object.fromEntries(["scan.read", "scan.start", "view.control", "snapshots.read", "basket.stage", "net", "files.save"].map((p) => [p, true]));
   await b.call("plugin.install", { preview_id: seen.preview_id, permissions, hide_home: true });
 }
@@ -852,7 +868,8 @@ const GROUPS = { openai: {
     });
     check(!(await question()) && (await scans()) === n, "点了「不扫」：没有扫，也没有再问");
     check(told.length > 0 && told.every((t) => t.includes("error")), `模型每次都听到不行（${told.length} 次）`);
-    if (GTK || process.platform === "linux") {
+    if (process.platform !== "linux") skip("点「扫描」去扫用户文件夹");
+    else {
       // 容器里的家目录很小：点「扫描」也走一遍
       fake.answer = ({ turn }) => (turn ? { text: "扫好了。" } : { calls: [{ name: "scan", args: { paths: [process.env.HOME] } }] });
       await ask("扫一下我的文件夹", 30, async () => {
@@ -1338,7 +1355,7 @@ async 不带位置() {
     check(text.includes("没有动：false") && (await ui.has("切过去")), "用户正在图上点：没有动它，对话里留了「切过去」");
     check(!(await moved()) && (await context()).scan.folder === before, "图还在用户手里");
     await ui.shot("44-切过去");
-    if (process.platform !== "linux") return console.log("  （调试口点过主界面以后，它一直自称有焦点：「切过去」点了会怎样，只在 Linux 上用真鼠标验）");
+    if (process.platform !== "linux") return skip("点「切过去」");
     await sleep(1800); // （鼠标刚在图上动过）
     await ui.click("切过去");
     await until(async () => (await context()).scan.folder === under("photos"), "点了才切");
@@ -1719,5 +1736,8 @@ try {
   await fake.close();
   if (!o.keep) try { rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch {}
 }
-console.log(problems.length ? `\n${problems.length} 项没过` : "\n全部通过");
-process.exit(problems.length ? 1 : 0);
+// （半路出错的，后面的本来就没轮到，不用说名单不对）
+if (!failed) report.ran.add(o.group);
+const { ok, text } = report.finish();
+console.log(`\n${text}`);
+process.exit(ok ? 0 : 1);

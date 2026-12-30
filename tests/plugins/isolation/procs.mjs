@@ -122,8 +122,12 @@ export async function mainWindow(pid, what, ...more) {
   }
   if (process.platform !== "linux") return null;
   const x = async (...a) => (await run("xdotool", a.map(String))).stdout.trim();
-  const win = (await x("search", "--onlyvisible", "--name", "SpaceKnife").catch(() => "")).split("\n").filter(Boolean).at(-1) ?? mainWindow.last;
-  mainWindow.last = win;
+  // （刚起来的还没露出来：等一等；最小化了的搜不到，用上一次找到的）
+  const last = mainWindow.last?.pid === pid ? mainWindow.last.win : null;
+  let win = null;
+  for (const end = Date.now() + 10_000; !win && Date.now() < end; win || (await new Promise((r) => setTimeout(r, 200))))
+    win = (await x("search", "--onlyvisible", "--name", "SpaceKnife").catch(() => "")).split("\n").filter(Boolean).at(-1) ?? last;
+  mainWindow.last = { pid, win };
   if (what === "size") await x("windowsize", win, ...more);
   // （容器里的 xdotool 不会最大化：拉到整个屏幕那么大）
   if (what === "max") await x("windowmove", win, 0, 0, "windowsize", win, ...(await x("getdisplaygeometry")).split(" "));

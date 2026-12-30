@@ -21,6 +21,8 @@ mkdir -p /work && tar -C /src --exclude=node_modules --exclude=./target --exclud
 cd /work
 export CARGO_TARGET_DIR=/target CARGO_BUILD_JOBS=${JOBS:-8}
 if [ "$1" = build ]; then
+  # 看得见页面里面的那一份先编：它和原样的程序用同一个文件名，后编的那份留在原处
+  node tests/plugins/isolation/inspectable.mjs /target/debug/spaceknife-look
   cargo build --locked -p spaceknife-desktop --features probe,tauri/custom-protocol
   cargo build --locked -p sk-server --bin spaceknife-cli
   exit
@@ -42,13 +44,15 @@ export SKP_ELECTRON_ARGS="--enable-unsafe-swiftshader $SKP_ELECTRON_ARGS"
 [ -n "$SKP_USER" ] || SKP_ELECTRON_ARGS="--no-sandbox $SKP_ELECTRON_ARGS"
 [ -z "$SKP_NO_BWRAP" ] || mv /usr/bin/bwrap /usr/bin/bwrap.away
 [ -z "$SKP_LATE" ] || { mv /usr/bin/bwrap /usr/bin/bwrap.real && install -m 755 tests/plugins/isolation/docker/late.sh /usr/bin/bwrap; }
-Xvfb :99 -ac -screen 0 1500x950x24 >/dev/null 2>&1 &
-export DISPLAY=:99 GDK_BACKEND=x11 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1 NO_AT_BRIDGE=1
+# 屏幕的画面放在文件里，验收拿它看真的屏幕是什么样
+export SKP_SCREEN=/tmp/screen && mkdir -p $SKP_SCREEN && chmod 755 $SKP_SCREEN
+Xvfb :99 -ac -screen 0 1500x950x24 -fbdir $SKP_SCREEN >/dev/null 2>&1 &
+export DISPLAY=:99 GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 NO_AT_BRIDGE=1
 sleep 1
 openbox >/dev/null 2>&1 &
 code=0
 mkdir -p /tmp/out && chmod 777 /tmp/out
-all=(dbus-run-session -- node tests/plugins/isolation/run.mjs --app /target/debug/spaceknife --cli /target/debug/spaceknife-cli --out /tmp/out "$@")
+all=(dbus-run-session -- node tests/plugins/isolation/run.mjs --app /target/debug/spaceknife --look /target/debug/spaceknife-look --cli /target/debug/spaceknife-cli --out /tmp/out "$@")
 if [ -n "$SKP_USER" ]; then
   # 53 端口也要给普通用户用
   sysctl -qw net.ipv4.ip_unprivileged_port_start=0 2>/dev/null || true
