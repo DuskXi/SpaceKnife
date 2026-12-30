@@ -1598,6 +1598,84 @@ async fn names_that_differ_only_at_their_end() {
     p.end().await;
 }
 
+/// Whether something may be deleted is looked at on the disk, through links: what leads to another
+/// computer is refused before that, or Windows would sign in there, with nobody asked yet (security
+/// review, 65-05). A folder with such a link in it is a folder like any other. (The share is one that this
+/// computer doesn't have.)
+#[cfg(windows)]
+#[tokio::test]
+async fn a_link_to_another_computer_goes_into_no_basket() {
+    use std::os::windows::ffi::OsStringExt as _;
+    use std::os::windows::fs::{symlink_dir, symlink_file};
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&ALL, &["scan.read", "basket.stage"]).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap(); // (with `\\?\`: `odd.` is `odd` to Windows else)
+    let share = r"\\127.0.0.1\sk-no-such-share\x";
+    // (a link takes a right that not every account has)
+    if let Err(e) = symlink_dir(share, root.join("away")) {
+        eprintln!("skipped, no links here: {e}");
+        return p.end().await;
+    }
+    symlink_file(share, root.join("away.txt")).unwrap();
+    symlink_dir("away", root.join("near")).unwrap();
+    symlink_dir(share, root.join("odd")).unwrap();
+    std::fs::create_dir(root.join("odd.")).unwrap();
+    let no_text = std::ffi::OsString::from_wide(&[0x74, 0xd800, 0x6f]);
+    symlink_dir(share, root.join(no_text)).unwrap();
+    std::fs::create_dir_all(root.join(r"really\ud800o")).unwrap();
+    std::fs::create_dir(root.join("home")).unwrap();
+    std::fs::write(root.join("home").join("a.bin"), vec![7; 5000]).unwrap();
+    symlink_dir(share, root.join("home").join("out")).unwrap();
+    let id = scan(&p.c, tmp.path()).await["scan_id"].clone();
+    wait_done(&p.c, id.as_str().unwrap()).await;
+
+    let put = |path: &str| json!({"scan_id": id, "paths": [path]});
+    let at = |name: &str| format!(r"{}\{name}", tmp.path().display());
+    let tool = |args: Value| json!({"name": "stage_for_deletion", "args": args});
+    let list = json!({"name": "list_children", "args": {"scan_id": id, "path": tmp.path()}});
+    let list = p.call("tools.call", list).await.unwrap();
+    let names = list["items"].as_array().unwrap().iter();
+    let names = names.map(|i| i["path"].as_str().unwrap().to_owned());
+    let strange: Vec<String> = names.filter(|n| n.ends_with(r"\t\ud800o")).collect();
+    assert_eq!(strange.len(), 1, "{list}");
+    let other = sk_server::tools::Mode::App;
+    let other = sk_server::tools::Toolbox::new(p.srv.server.clone(), other, "assistant");
+    for name in ["away", "away.txt", "near", "AWAY"] {
+        let r = p.call("tools.call", tool(put(&at(name)))).await;
+        assert_eq!(r, Err("FAILED".into()), "{name}");
+        let r = other.run("stage_for_deletion".into(), put(&at(name))).await;
+        let e = r.unwrap_err().message;
+        assert!(e.contains("leads to a network path"), "{name}: {e}");
+    }
+    // a name that is no text can't be looked at by the text it is shown as
+    let r = p.call("tools.call", tool(put(&strange[0]))).await;
+    assert_eq!(r, Err("FAILED".into()));
+    let r = other.run("stage_for_deletion".into(), put(&strange[0]));
+    let e = r.await.unwrap_err().message;
+    assert!(e.contains("that is no text"), "{e}");
+    // `odd.` would be `odd` to Windows: refused by the name alone, among others that aren't
+    let r = p.call("tools.call", tool(put(&at("odd.")))).await.unwrap();
+    assert_eq!(
+        (&r["added"], r["refused"].as_array().unwrap().len()),
+        (&json!(0), 1),
+        "{r}"
+    );
+    let b = p.c.ok("basket.list", json!({})).await;
+    assert_eq!(b["items"], json!([]));
+
+    // (`ud800` is the name of a folder here)
+    for name in ["home", r"really\ud800o"] {
+        let (_, r) = p.asked(tool(put(&at(name))), true).await;
+        assert_eq!(r.unwrap()["added"], 1, "{name}");
+    }
+    p.c.ok("basket.clear", json!({})).await;
+    p.end().await;
+    for name in ["away", "near", "odd"] {
+        std::fs::remove_dir(root.join(name)).unwrap(); // (not followed when all is cleared away)
+    }
+}
+
 /// B4: a model that does whatever the names of files tell it. The worst that comes of it is a
 /// question with the facts in it: nothing is in the basket that the user didn't agree to there, and
 /// nothing is ever deleted.
