@@ -1,0 +1,65 @@
+#:schema ../../../packages/plugin-sdk/generated/plugin.schema.json
+# What SpaceKnife reads before it runs anything of the plugin. The user sees most of this text.
+# SpaceKnife 在运行插件的任何东西之前先读这份文件。里面的话多半是给用户看的。
+manifest = 1
+
+# <your name>.<plugin>. Settings are kept under it, so it stays the same for good.
+# <你的名字>.<插件名>。用户的设置记在它名下，所以定了就不要改。
+id = "lenny.old-large-files"
+version = "1.0.0"
+
+# These lines are shown in every language that has no translation below.
+# 下面没有翻译的语言，都显示这几行。
+name = "Old large files"
+description = "The largest files here that nobody has changed for a long time."
+author = "Lenny"
+license = "MIT"
+
+[i18n.zh]
+name = "很久没改的大文件"
+description = "你正在看的文件夹里，最大的、又很久没有改动过的文件。"
+
+[requires]
+api = 1
+host = ">=0.3.8"
+
+[page]
+entry = "index.html"
+# One colour that can be seen on light and on dark: `currentColor` is black here.
+# 用一种深色浅色下都看得见的颜色。写 currentColor 的话，这里是黑的。
+icon = "icon.svg"
+# At the side of the window, or as a tab of its own. The first is where it opens; the user can move it.
+# 在窗口侧边，或者单独一个标签页。第一个是一开始打开的地方，用户可以挪。
+opens = ["panel", "tab"]
+width = 400
+
+# Ask for little and say what for: the user reads `why` before switching the plugin on, and can take
+# back each permission alone. The page has to cope with that.
+# 少要，并且说清楚拿来做什么：用户启用插件之前读的就是 why，以后也能单独关掉哪一个。关掉以后页面要能应付。
+[[permissions]]
+use = "scan.read"
+why = "To find the large, old files in the folder you are looking at, and to point at one in the picture."
+i18n.zh.why = "在你正在看的文件夹里找出又大又久没改的文件，并在图上指给你看。"
+
+[[permissions]]
+use = "view.control"
+why = "To show only these files in the picture, when you press the button for it."
+i18n.zh.why = "你按下按钮时，让图上只显示这些文件。"
+
+# SpaceKnife draws the settings itself, on its page for plugins; the plugin only reads what was chosen.
+# 设置由 SpaceKnife 画在插件页里，插件只读用户选了什么。
+[[settings]]
+key = "age"
+type = "choice"
+title = "Not changed for"
+i18n.zh.title = "多久没改算久"
+default = "1y"
+# The values are written the way SpaceKnife's filter writes a time (`mon`: months, `y`: years), so they
+# can go straight into one. Each of them has its words for the page in src/texts.ts, under `periods`.
+# 值就是 SpaceKnife 过滤式里时间的写法（mon 是月，y 是年），可以直接拼进过滤式。
+# 每个值在页面上怎么说，写在 src/texts.ts 的 periods 里。
+options = [
+  { value = "6mon", title = "Half a year", i18n.zh.title = "半年" },
+  { value = "1y", title = "One year", i18n.zh.title = "一年" },
+  { value = "2y", title = "Two years", i18n.zh.title = "两年" },
+]

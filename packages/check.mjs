@@ -1,9 +1,10 @@
 // The way of somebody who begins a plugin, for each template: `plugin new`, npm install, the tests, the
 // types, the build, SpaceKnife's own check and the .skplugin, all of it in the home folder of a user whose
-// name must not get into what is built. Before that, the tests of plugin-sdk.
+// name must not get into what is built. Before that, the tests of plugin-sdk. After it, the examples
+// (examples/plugins): where they are, and taken out into a plugin of one's own as their READMEs say.
 //   node packages/check.mjs path/to/spaceknife-cli [folder to work in]
 import { execFileSync, execSync, spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 
@@ -67,6 +68,21 @@ try {
     }
     run(folder, `npx sk-plugin check --allow "${home}"`, mary);
     if (template === "vue") released(folder);
+  }
+  const examples = join(import.meta.dirname, "..", "examples", "plugins");
+  for (const name of readdirSync(examples)) {
+    const example = join(examples, name);
+    run(example, install);
+    run(example, "npm test");
+    run(example, "npm run pack", { SPACEKNIFE_CLI: cli });
+    const mine = join(home, `my-${name}`);
+    run(home, `"${cli}" plugin new my-${name} --template vanilla-ts`);
+    for (const what of ["src", "tests"]) rmSync(join(mine, what), { recursive: true });
+    for (const what of ["src", "tests", "index.html", "icon.svg", "plugin.toml"]) cpSync(join(example, what), join(mine, what), { recursive: true });
+    run(mine, install);
+    run(mine, "npm test");
+    run(mine, "npm run pack", mary);
+    clean(join(mine, "dist"));
   }
 } finally {
   rmSync(work, { recursive: true, force: true });

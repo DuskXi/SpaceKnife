@@ -242,8 +242,9 @@ jobs:
           node tools/gen_pinyin.mjs --check
           node tools/i18n_check.mjs --area core
 
-      # what `plugin new` writes: installed, tested, built and packed as its author would
-      - name: The templates for plugins
+      # what `plugin new` writes, and examples/plugins: installed, tested, built and packed as an
+      # author would
+      - name: The templates and examples for plugins
         if: runner.os == 'Linux'
         run: |
           cargo build --locked -q -p sk-server --bin spaceknife-cli

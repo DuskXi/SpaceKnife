@@ -1,0 +1,16 @@
+/* Only what SpaceKnife's own style (classes `sk-…`, colours `--sk-…`) doesn't have. Use its colours, not
+   your own, and the page is right in light and dark without another word here.
+   这里只写 SpaceKnife 自带的样式（sk- 开头的类、--sk- 开头的颜色）里没有的。用它的颜色，不用自己的，深色浅色就都对。 */
+
+main { padding: var(--sk-space-m); }
+ol { padding-top: var(--sk-space-s); }
+
+.file { display: grid; gap: var(--sk-space-xs); width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.line { display: flex; justify-content: space-between; gap: var(--sk-space-s); }
+.line b { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.line :last-child { flex: none; }
+
+/* Most answers are there at once: words that only flash would be in the way.
+   多数时候马上就有答复，一闪而过的字反而碍眼。 */
+.looking { animation: appear 0.2s 0.4s both; }
+@keyframes appear { from { opacity: 0; } }
