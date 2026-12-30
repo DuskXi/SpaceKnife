@@ -75,6 +75,26 @@ struct For {
 
 tokio::task_local! {
     static FOR: For;
+    static CAME: u64;
+}
+
+/// A place in the order requests come in, later ones higher. Given out where they are read, one
+/// after the other: each is answered in a task of its own, and those start in any order. Two that
+/// come in the same moment, such as a question and the one that replaces it, are often the wrong way
+/// round there.
+pub fn next_in_line() -> u64 {
+    static COMING: AtomicU64 = AtomicU64::new(1);
+    COMING.fetch_add(1, Relaxed)
+}
+
+/// Answers a request that came in at this place ([`came`]).
+pub async fn in_order<W: Future>(place: u64, work: W) -> W::Output {
+    CAME.scope(place, work).await
+}
+
+/// When the request being answered came in; outside of one, now.
+pub fn came() -> u64 {
+    CAME.try_with(|n| *n).unwrap_or_else(|_| next_in_line())
 }
 
 static TURN: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(1)));
@@ -201,7 +221,8 @@ where
 }
 
 /// Latest-wins slots: a call still waiting when a newer one with the same key arrives is dropped
-/// (answered with REQUEST_CANCELLED "superseded").
+/// (answered with REQUEST_CANCELLED "superseded"). The newer one is the one whose request came in
+/// later ([`came`]), whichever gets here first.
 pub struct Latest<K> {
     gens: Mutex<HashMap<K, u64>>,
 }
@@ -224,12 +245,12 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> Latest<K> {
         F: FnOnce() -> T + Send + 'static,
         T: Send + 'static,
     {
-        let generation = {
+        let generation = came();
+        {
             let mut g = self.gens.lock();
-            let e = g.entry(key.clone()).or_insert(0);
-            *e += 1;
-            *e
-        };
+            let newest = g.entry(key.clone()).or_insert(generation);
+            *newest = (*newest).max(generation);
+        }
         // forget the slot when done, also when the request is cancelled meanwhile
         struct Slot<'a, K: Hash + Eq> {
             gens: &'a Mutex<HashMap<K, u64>>,
@@ -346,6 +367,46 @@ mod tests {
         }
         let at = order.lock().iter().position(|n| *n == "other").unwrap();
         assert!(at <= 2, "{:?}", order.lock());
+    }
+
+    /// The tasks of two requests start in any order: the one that came in last is answered.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_newest_is_the_one_that_came_in_last() {
+        let latest: Arc<Latest<&str>> = Arc::default();
+        let ask = |place| {
+            let latest = latest.clone();
+            tokio::spawn(in_order(place, async move {
+                latest.run("k", move || place).await
+            }))
+        };
+        let a_while = || tokio::time::sleep(Duration::from_millis(30));
+        let (older, newer) = (next_in_line(), next_in_line());
+        let busy = PERMITS.acquire_many(workers() as u32).await.unwrap();
+        let second = ask(newer);
+        a_while().await;
+        let first = ask(older);
+        a_while().await;
+        drop(busy);
+        assert_eq!(second.await.unwrap().ok(), Some(newer));
+        assert_eq!(first.await.unwrap().unwrap_err().code, -32800);
+        assert!(latest.is_empty());
+
+        // one that is given up late takes nothing with it that isn't its own
+        let busy = PERMITS.acquire_many(workers() as u32).await.unwrap();
+        let (old, gone) = (ask(next_in_line()), next_in_line());
+        a_while().await;
+        let gone = ask(gone);
+        a_while().await;
+        gone.abort();
+        a_while().await;
+        let last = next_in_line();
+        let wanted = ask(last);
+        a_while().await;
+        old.abort();
+        a_while().await;
+        drop(busy);
+        assert_eq!(wanted.await.unwrap().ok(), Some(last));
+        assert!(latest.is_empty());
     }
 
     #[tokio::test(flavor = "multi_thread")]

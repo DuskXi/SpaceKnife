@@ -154,7 +154,8 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
 
     r.add::<ViewFilter, _, _>(|call, p| async move {
         let host = call.server.views.get(&call.session, &p.view_id)?;
-        let generation = host.filter_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let generation = crate::compute::came();
+        host.filter_gen.fetch_max(generation, Ordering::SeqCst);
         let h = host.clone();
         call.server
             .views
@@ -232,11 +233,8 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
             ));
         }
         // a newer one of this view ends it
-        let mut mine = 0;
-        host.lights.newest.send_modify(|n| {
-            *n += 1;
-            mine = *n;
-        });
+        let mine = crate::compute::came();
+        host.lights.newest.send_modify(|n| *n = (*n).max(mine));
         let mut newer = host.lights.newest.subscribe();
         let ask = Ask {
             places,

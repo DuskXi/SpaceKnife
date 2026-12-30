@@ -82,6 +82,88 @@ async fn node(c: &Client, scan: &Value, at: &str) -> Value {
         .clone()
 }
 
+/// The window asks for several things about a scan at once: the details for a file, the legend of the
+/// classes for the folder on the screen, the card under the pointer for another folder. While every
+/// worker is busy they wait, and then each of them is answered: one that isn't leaves the details
+/// with what was selected before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_asks_at_the_same_moment_is_all_answered() {
+    let srv = server().await;
+    let c = Client::open(&srv.url).await;
+    let scan = open(&c, &tree("tmp")).await;
+    let (llm, web) = (
+        node(&c, &scan, &path(&["llm"])).await,
+        node(&c, &scan, &path(&["web"])).await,
+    );
+    let (free, wait) = std::sync::mpsc::channel::<()>();
+    let wait = std::sync::Arc::new(std::sync::Mutex::new(wait));
+    let busy: Vec<_> = (0..sk_server::compute::workers())
+        .map(|_| {
+            let wait = wait.clone();
+            tokio::spawn(sk_server::compute::compute(move || {
+                let _ = wait
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(std::time::Duration::from_secs(20));
+            }))
+        })
+        .collect();
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let ask = |method: &'static str, params: Value| (method, c.send(method, params));
+    let given_up = ask("tree.look", json!({"scan_id": scan, "node": web}));
+    let all = [
+        ask(
+            "tree.summary",
+            json!({"scan_id": scan, "node": llm, "top": 5}),
+        ),
+        ask(
+            "tree.summary",
+            json!({"scan_id": scan, "node": web, "top": 0}),
+        ),
+        ask("tree.look", json!({"scan_id": scan, "node": llm})),
+        ask("tree.look", json!({"scan_id": scan, "node": web})),
+        ask("tree.look", json!({"scan_id": scan, "node": web})),
+    ];
+    c.notify("$/cancel", json!({"id": given_up.1.0}));
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    drop(free); // (every worker's wait ends)
+    for (method, (_, answer)) in all {
+        let answer = tokio::time::timeout(std::time::Duration::from_secs(20), answer).await;
+        let answer = answer.expect(method).unwrap();
+        assert!(answer.is_ok(), "{method}: {answer:?}");
+    }
+    let code = given_up.1.1.await.unwrap().unwrap_err().code;
+    assert_eq!(code, -32800, "what was cancelled isn't worked out");
+    for b in busy {
+        b.await.unwrap().unwrap();
+    }
+}
+
+/// As the details ask when something is selected: for it, then not, then for it again, all in one
+/// moment. The last question is answered, every time; or the details stay with what was selected before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_last_question_of_a_moment_is_answered() {
+    let srv = server().await;
+    let c = Client::open(&srv.url).await;
+    let scan = open(&c, &tree("tmp")).await;
+    let id = node(&c, &scan, &path(&["llm"])).await;
+    let ask = || {
+        c.send(
+            "tree.summary",
+            json!({"scan_id": scan, "node": id, "top": 5}),
+        )
+    };
+    let mut lost = 0;
+    for _ in 0..200 {
+        let (first, given_up) = ask();
+        c.notify("$/cancel", json!({"id": first}));
+        let (_, wanted) = ask();
+        lost += i32::from(wanted.await.unwrap().is_err());
+        let _ = given_up.await;
+    }
+    assert_eq!(lost, 0, "of 200");
+}
+
 #[tokio::test]
 async fn a_look_and_the_purposes_over_the_protocol() {
     let srv = server().await;

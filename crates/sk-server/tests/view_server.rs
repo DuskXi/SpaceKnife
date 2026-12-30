@@ -217,6 +217,30 @@ async fn open_navigate_and_back() {
     srv.shutdown();
 }
 
+/// Two filters sent in the same moment, each answered in a task of its own: the view keeps the one
+/// that was sent last.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_last_filter_of_a_moment_stays() {
+    let _g = SERIAL.lock().await;
+    let srv = server().await;
+    let c = Client::open(&srv.url).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let (scan_id, _) = scanned(&c, tmp.path()).await;
+    let open = json!({"scan_id": scan_id, "viewport": viewport(600.0, 400.0)});
+    let (update, _) = vok(&c, "view.open", open).await;
+    let view_id = update["state"]["view_id"].as_str().unwrap().to_owned();
+    let set = |text: &str| c.send("view.filter", json!({"view_id": view_id, "text": text}));
+    for i in 0..60 {
+        // one file, or nothing
+        let texts = ["*.mp4", "*.none"];
+        let (one, other) = (set(texts[i % 2]), set(texts[(i + 1) % 2]));
+        let _ = (one.1.await, other.1.await);
+        let res = c.ok("view.results", json!({"view_id": view_id})).await;
+        assert_eq!(res["files"], json!(i % 2), "round {i}: {res}");
+    }
+    srv.shutdown();
+}
+
 #[tokio::test]
 async fn filter_dim_errors_and_hide() {
     let _g = SERIAL.lock().await;
