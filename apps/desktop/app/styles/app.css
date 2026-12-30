@@ -39,7 +39,8 @@ button:disabled { cursor: default; }
 .flex { flex: 1 1 auto; }
 .row-between { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 
-.app { display: grid; grid-template-rows: var(--sk-layout-titlebar) var(--sk-layout-toolbar) minmax(0, 1fr) auto var(--sk-layout-statusbar); height: 100%; }
+/* (no wider than the window, whatever is in a row: many tabs pushed the settings button out of it) */
+.app { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--sk-layout-titlebar) var(--sk-layout-toolbar) minmax(0, 1fr) auto var(--sk-layout-statusbar); height: 100%; }
 
 /* ---------------------------------------------------------------- shared controls */
 .kbd {
@@ -100,7 +101,7 @@ button:disabled { cursor: default; }
 .brand .logo { display: flex; color: var(--sk-color-accent-default); }
 .tabs { flex: 0 1 auto; display: flex; align-items: flex-end; gap: 4px; padding-left: 4px; min-width: 0; overflow: hidden; }
 .tab {
-  display: flex; align-items: center; gap: 8px; width: 168px; min-width: 120px; height: 32px; padding: 0 6px 0 12px;
+  display: flex; align-items: center; gap: 8px; width: 168px; min-width: 68px; height: 32px; padding: 0 6px 0 12px;
   border-radius: 8px 8px 0 0; color: var(--sk-color-text-secondary); font-weight: 500; cursor: default;
 }
 .tab:hover:not(.on) { background: var(--sk-color-bg-hover); }
@@ -126,7 +127,8 @@ button:disabled { cursor: default; }
 /* UI-MAIN-04: the tab being dragged lifts a little and follows the pointer slot by slot */
 .tabs.reordering .tab { cursor: grabbing; }
 .tab.dragging { background: var(--sk-color-bg-active); color: var(--sk-color-text-primary); box-shadow: var(--sk-shadow-popover); z-index: 1; }
-.tab-new { flex: none; display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; margin-bottom: 2px; border: 0; border-radius: var(--sk-radius-md); background: transparent; color: var(--sk-color-text-secondary); }
+/* (stays in sight over tabs that have no room) */
+.tab-new { position: sticky; right: 0; flex: none; display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; margin-bottom: 2px; border: 0; border-radius: var(--sk-radius-md); background: var(--sk-color-bg-window); color: var(--sk-color-text-secondary); }
 .tab-new:hover { background: var(--sk-color-bg-hover); }
 .drag { flex: 1 1 auto; }
 .title-btn { flex: none; width: 40px; height: 40px; border: 0; background: transparent; color: var(--sk-color-text-secondary); display: flex; align-items: center; justify-content: center; }
