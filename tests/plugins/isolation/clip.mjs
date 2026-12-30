@@ -147,7 +147,7 @@ export async function clip(app, work, test, { sleep, fine, wrong, skip, page, be
     const got = [];
     for (const [name, again] of [["readText", () => click()], ["read", () => press(82, 104)]]) {
       let button = [];
-      for (let i = 0; i < 5 && !(await has(`点到 ${name}`)); i++) (await click(), (button = button.concat(await popped(4000)))); // （macOS 26 上按钮要一秒多才出来）
+      for (let i = 0; i < 5 && !(await has(`点到 ${name}`)); i++) (await click(), (button = button.concat(await popped(4000)))); // （macOS 26 上只等 0.9 秒，一轮看到了，一轮没看到）
       photo(`${test}-冒出来的按钮-${name}`);
       if (button.length) await again();
       for (const end = Date.now() + 10_000; Date.now() < end && !(await has(name)); ) await sleep(200);
