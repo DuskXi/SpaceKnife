@@ -33,10 +33,13 @@ const PAGE = `"use strict";
 ${DO}
 const say = (what, d) => console.log("T " + JSON.stringify([what, d]));
 const b = document.querySelector("button");
-let n = 0;
+// 点哪一样由测试先告诉（__next），不自己数：有一下来得晚，后面就都错开一格了。没有告诉的只当是热身
+window.__heard = [];
+for (const k of ["mousedown", "mouseup", "click", "contextmenu"]) addEventListener(k, (e) => window.__heard.push(k + " " + e.clientX + "," + e.clientY + " " + e.target.tagName), true);
 b.addEventListener("click", async (e) => {
-  const i = n++;
-  if (i >= DO.length) return;
+  const i = DO.findIndex((d) => d[0] === window.__next);
+  window.__next = "";
+  if (i < 0) return;
   say("点到 " + DO[i][0], e.isTrusted); // （先说：下面那句可能让网页整个停住，等用户在系统的菜单上选）
   await new Promise((r) => setTimeout(r, 50));
   say(DO[i][0], await act(i));
@@ -56,7 +59,7 @@ function more(before, now) {
 }
 const files = () => ["Downloads", "Desktop", "Documents", ""].map((d) => join(homedir(), d, SAVED)).concat(join(process.cwd(), SAVED)).filter((f) => existsSync(f));
 
-export async function touch(app, work, { sleep, fine, wrong, main, photo }) {
+export async function touch(app, work, { sleep, fine, wrong, main, plugin, photo }) {
   const b = app.backend;
   const dir = join(work, "touch");
   mkdirSync(dir, { recursive: true });
@@ -88,22 +91,41 @@ export async function touch(app, work, { sleep, fine, wrong, main, photo }) {
   const result = async (has) => {
     for (const end = Date.now() + 5000; Date.now() < end && !(await has()); ) await sleep(200);
   };
-  const place = JSON.parse(await main.evaluate(`JSON.stringify((({ left, top, width }) => [left, top, width])(document.querySelector(".plugin-place").getBoundingClientRect()))`));
-  const inside = (y) => [place[0] + Math.min(150, place[2] / 2), place[1] + y];
+  /** 插件那一块现在在哪：每次点以前都量，刚打开时它还会挪。 */
+  const inside = async (y) => {
+    const [left, top, width] = JSON.parse(await main.evaluate(`JSON.stringify((({ left, top, width }) => [left, top, width])(document.querySelector(".plugin-place").getBoundingClientRect()))`));
+    return [left + Math.min(150, width / 2), top + y];
+  };
+  const page = await plugin();
+  const heard = () => page.evaluate("window.__heard.join('；')");
+  /** 没有点到：现场都写出来。 */
+  const missed = async (what, popped) => {
+    photo(`touch-没点到-${what}`);
+    const [at, all] = [await inside(0), await Promise.race([heard(), sleep(3000).then(() => "网页没有答")])];
+    wrong(`touch：「${what}」没有点到。插件那一块在 ${at.map(Math.round)}；页面听到的鼠标：${all || "没有"}；屏幕上多出：${popped.join("；") || "没有"}；现在有：${windows(true).join("；").replaceAll("\t", " ")}`);
+  };
+  // macOS 上点不在前面的窗口，头一下只把它叫到前面来，页面听不到：先叫到前面，在插件里点到它听见为止
+  x("windowactivate", x("search", "--onlyvisible", "--name", "SpaceKnife").split("\n").at(-1));
+  await sleep(800);
+  for (let i = 0; !(await heard()).includes("click"); i++) {
+    if (i >= 10) return missed("热身", []);
+    await press("插件", "热身", await inside(120));
+  }
 
   // ---- 插件里
   const got = new Map();
   for (const name of NAMES) {
     let popped = [];
-    for (let i = 0; i < 3 && !(await said()).has(`点到 ${name}`); i++) popped = popped.concat(await press("插件", name, inside(120)));
-    if (!(await said()).has(`点到 ${name}`)) return wrong(`touch：「${name}」没有点到（点在插件那一块 ${JSON.stringify(place)} 里；屏幕上多出：${popped.join("；") || "没有"}；现在有：${windows(true).join("；").replaceAll("\t", " ")}）`);
+    await page.evaluate(`(window.__heard.length = 0, window.__next = ${JSON.stringify(name)}, 1)`);
+    for (let i = 0; i < 3 && !(await said()).has(`点到 ${name}`); i++) popped = popped.concat(await press("插件", name, await inside(120)));
+    if (!(await said()).has(`点到 ${name}`)) return missed(name, popped);
     await result(async () => (await said()).has(name));
     got.set(name, { popped, text: (await said()).get(name) ?? "点到了，一直没有说结果", files: files() });
   }
   {
     let popped = [];
-    for (let i = 0; i < 3 && !(await said()).has("右键到了"); i++) popped = popped.concat(await press("插件", MENU, inside(420), 3));
-    if (!(await said()).has("右键到了")) return wrong("touch：右键没有点到链接上");
+    for (let i = 0; i < 3 && !(await said()).has("右键到了"); i++) popped = popped.concat(await press("插件", MENU, await inside(420), 3));
+    if (!(await said()).has("右键到了")) return missed(MENU, popped);
     got.set(MENU, { popped, text: "", files: [] });
   }
 
@@ -115,8 +137,13 @@ export async function touch(app, work, { sleep, fine, wrong, main, photo }) {
     document.body.append(box);
     window.__touch = {};
     window.__touchNext = "";
-    box.querySelector("button").addEventListener("click", async () => { const name = window.__touchNext; window.__touch[name] = await act(DO.findIndex((d) => d[0] === name)); });
-    box.querySelector("button").addEventListener("click", () => (window.__touch["点到 " + window.__touchNext] = 1), true);
+    box.querySelector("button").addEventListener("click", async () => {
+      const name = window.__touchNext;
+      window.__touchNext = "";
+      if (!name) return;
+      window.__touch["点到 " + name] = 1;
+      window.__touch[name] = await act(DO.findIndex((d) => d[0] === name));
+    });
     box.querySelector("a").addEventListener("contextmenu", () => (window.__touch["右键到了"] = ""));
     return 1;
   })()`);

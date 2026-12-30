@@ -2550,7 +2550,7 @@ const OWN = {
   sandbox: (app, work, canary, run) => sandbox(app, plugin(work, config(canary, "hang", run))),
   touch: async (app, work) => {
     if (!HAND || !process.env.CI) return skip("touch", "会动剪贴板、弹出打印的窗口，只在 CI 的 Mac 上跑");
-    return touch(app, work, { sleep, fine, wrong, main: await mainPage(app), photo: (name) => o.out && screen() && keep(`${name}-${o.shell}`, screen()) });
+    return touch(app, work, { sleep, fine, wrong, main: await mainPage(app), plugin: () => pluginPage(app), photo: (name) => o.out && screen() && keep(`${name}-${o.shell}`, screen()) });
   },
   system: (app, work) => system(app, work, { sleep, fine, wrong, target: (app) => mainPage(app) }),
   wallshosts: (app, work, canary, run) => wallshosts(app, plugin(work, config(canary, "none", run))),
