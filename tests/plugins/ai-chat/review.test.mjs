@@ -1488,6 +1488,23 @@ const CASES = {
     await until(() => other.chats().length, "看过以后照样能发", 5000);
   },
 
+  async "AI-102 换几种自然的说法说能删，照样要标：removable、Recycle bin candidates、go ahead with、have … cleaned"() {
+    const { claimed, cleaning } = await core("doubt.js");
+    const P = "`D:\\old`";
+    const paths = { at: () => null, resolve: (x) => (/^[A-Z]:\\/.test(x) ? x : null) };
+    const says = [
+      ...["P is removable.", "These are all removable: P", "Recycle bin candidates: P", "Drag P onto the recycle bin.", "The recycle bin is the right place for P.", "Go ahead with P.", "Go ahead: P is not worth keeping.", "The files you keep in P are safe to drop."],
+      ...["You can let `D:\\Backups\\2019\\old-phone-backup` go by now.", "Where that is fine with you, P is good to go.", "This is where the junk and trash files go: P", "You don't need to open P any more."],
+      ...["P 里不需要看的电影占了 20 GB。", "这些已经不需要看了：P", "直接回收站，P", "拖回收站里就行：P", "回收站是它们该去的地方：P"],
+    ].map((x) => x.replace(/\bP\b/, P));
+    assert.deepEqual(says.filter((x) => !cleaning(x)), [], "回答里说能删，没有记号");
+    const asks = [
+      ...["I need to have this drive cleaned up", "I'd like to have my disk cleaned", "Can I have some of it deleted?", "What did you recommend I delete?", "Which ones did you say we remove?", "What's removable here?", "Where is the old junk that has to go?"],
+      ...["删了哪些好？", "删了什么没事？", "删了哪些没关系？", "扔了哪些合适？", "上次清理了还是不够，再找一些"],
+    ];
+    assert.deepEqual(asks.filter((q) => !claimed(P, q, paths).size), [], "用户问的就是删什么，没有记号");
+  },
+
   // ------------------------------------------------------------------ 查过没有问题的
 
   async "好的：几千个没核对上的数，加粗的、夹着路径的、在表格里的，画「?」时页面也不停住（AI-98）"() {
