@@ -47,12 +47,34 @@ export function pageGone(): void {
   keysTill = shield;
 }
 
+/** The same on the clock of the events (`timeStamp`), and no later than the press that brought it; Infinity:
+ *  it isn't here. */
+let cameAt = 0;
+/** A key that a page has no use for, WebKit gives to whoever has the keyboard once the page has said so, and
+ *  the page takes as long over it as it likes: a plugin could keep what the user types to it until they are
+ *  back in the window (Delete puts what is selected into the basket). What was pressed before the keyboard
+ *  came here wasn't meant for here. */
+const LATE_MS = 600_000;
+/** How long the pointer's moves take to get here, at the least. Where that is a second, the events are on
+ *  another clock (an X server's elsewhere): what they say of when a key was pressed is worth nothing, and the
+ *  user would wait that long for their own keys. So is a key of more than LATE_MS ago, should none have moved. */
+let behind = Infinity;
+const OTHER_CLOCK_MS = 1000;
+function handedOn(e: Event): boolean {
+  if (e.type !== "keydown" || !get().plugin || (behind < Infinity && behind > OTHER_CLOCK_MS)) return false;
+  // (a key can be here before this page has heard that the keyboard is. That it has gone it heard, but not
+  // that it is back: from now on)
+  if (cameAt === Infinity && document.hasFocus()) cameAt = performance.now();
+  return e.timeStamp < cameAt && performance.now() - e.timeStamp < LATE_MS;
+}
+
 /** The keyboard went from here to the plugin's page. When it is here again though nobody asked for it
  *  (the user comes back from another window, and the plugin's page is gone or put away by now), what
  *  they type is still meant for that page: no key gets anywhere until they stop. */
 let lent = false;
 function lost(): void {
   promised = 0;
+  cameAt = Infinity;
   const view = get().plugin?.view;
   // (or it went to another window: that one is in front)
   if (view) void window.sk.plugins?.inFront().then((front) => front && !document.hasFocus() && get().plugin?.view === view && (lent = true));
@@ -126,12 +148,15 @@ const inPicture = (at: Element, type: string): boolean =>
 /** What the user does themselves; true: it must not get through. */
 export function noteUser(e: Event): boolean {
   if (!e.isTrusted) return false;
+  if (e.type === "pointermove") behind = Math.min(behind, performance.now() - e.timeStamp || 0);
+  if (handedOn(e)) return true;
   // (not the key that they went there with, nor what they type before it is there)
   if (e.type === "keydown" && promised && Date.now() - promised > THERE_MS) stays(null);
   if (e.type === "keydown" && Date.now() < keysTill) return (holdOff(), (keysTill = shield), true);
   if (e.type === "pointerup" || e.type === "pointercancel") pressed = false;
   if (e.type === "pointerdown") {
     keysTill = 0; // they are here now
+    cameAt = Math.min(cameAt, e.timeStamp);
     stays(e.target);
   }
   if (e.type === "pointerdown" && get().pointing) set({ pointing: null });
@@ -168,6 +193,7 @@ export function noteUser(e: Event): boolean {
 if (typeof window !== "undefined") {
   window.addEventListener("focus", () => {
     backAt = Date.now();
+    cameAt = Math.min(cameAt || Infinity, performance.now());
     if (theirs) theirs.keyboard = true;
     // (not the pointer: who clicks here from the page means what is here)
     if (lent) keysTill = Date.now() + SHIELD_MS;
