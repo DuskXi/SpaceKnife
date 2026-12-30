@@ -33,6 +33,13 @@ export function ready() {
   return made;
 }
 
+/** 主界面记在 localStorage 里的（插件上次放在哪）不跟着数据文件夹走，会带到下一组：清掉。只在 CI 上：在谁的 Mac 上跑，清掉的
+ *  可能就是他平时用的。 */
+export async function forget(evaluate) {
+  if (process.env.CI) await evaluate("(localStorage.clear(), 1)");
+  else if (!forget.said) console.log("  （不在 CI 上：主界面以前记着的没有清，结果可能受它影响）"), (forget.said = true);
+}
+
 /** 别的程序的一个小窗口，顶替 xev。 */
 export const other = () => spawn("xdotool", ["other", "other"], { stdio: "ignore" });
 
@@ -111,6 +118,7 @@ export class MacPage extends WebKit {
     if (method !== "Page.snapshotRect") throw new Error(`Mac 上没有 ${method}`);
     const jpeg = Buffer.from(await this.tell({ shot: true }), "base64");
     if (!jpeg.length) throw new Error("没有截到网页");
+    mkdirSync(dir, { recursive: true }); // （不动鼠标的测试没有叫过 ready）
     const [from, to] = ["jpg", "png"].map((e) => join(dir, `page-${process.pid}.${e}`));
     writeFileSync(from, jpeg);
     run("sips", "-s", "format", "png", from, "--out", to);

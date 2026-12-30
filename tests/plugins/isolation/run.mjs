@@ -248,10 +248,9 @@ async function start(work, { clicks, leak, ports, look } = {}) {
     if (Date.now() > end) throw new Error("界面没有连上后端");
   }
   // （没有「完全磁盘访问权限」时，开始扫描先问一句：对话框会盖着插件）
-  // 主界面记在 localStorage 里的（插件上次放在哪）不跟着家目录走，会带到下一组
   if (MAC) {
     await app.backend.call("settings.update", { values: { "scan.protected_places": "allow" } });
-    await (await mainPage(app)).evaluate("(localStorage.clear(), 1)");
+    await mac.forget((await mainPage(app)).evaluate);
   }
   await sleep(1500);
   return app;
