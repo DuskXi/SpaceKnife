@@ -16,7 +16,7 @@ SpaceKnife 的大部分操作都能只用键盘完成。这一页按场景列出
 - **单键不会在输入框里触发。** <kbd>/</kbd>、<kbd>F</kbd>、<kbd>U</kbd>、<kbd>R</kbd>、<kbd>H</kbd>、<kbd>C</kbd>、<kbd>V</kbd>、数字键、<kbd>Enter</kbd>、<kbd>Delete</kbd>、<kbd>Backspace</kbd>、<kbd>Esc</kbd> 只在焦点不在文本框里时作用于视图。在过滤框里输入 `f` 不会关掉可用空间，<kbd>Ctrl</kbd>+<kbd>C</kbd> 在输入框里也是普通的复制。
 - **全局键在过滤框里也有效。** <kbd>Ctrl</kbd>+<kbd>K</kbd>、<kbd>Ctrl</kbd>+<kbd>J</kbd>、<kbd>Ctrl</kbd>+<kbd>T</kbd>、<kbd>Ctrl</kbd>+<kbd>W</kbd>、<kbd>Ctrl</kbd>+<kbd>,</kbd>、<kbd>Ctrl</kbd>+<kbd>Tab</kbd>，以及 0.3.2 起的 <kbd>F5</kbd>、<kbd>Shift</kbd>+<kbd>F5</kbd>、<kbd>Ctrl</kbd>+<kbd>S</kbd> 不用先离开过滤框。有些输入框把按键全部留给输入，全局键在里面不起作用：启动页的路径框、编辑路径的输入框（<kbd>Ctrl</kbd>+<kbd>L</kbd>），以及设置里的搜索框、数字框和标签名称框。
 - **视图键作用于焦点窗格。** 分屏时，带强调边框的那一侧是焦点窗格；点一下另一侧就把焦点移过去。
-- **控件自己的键优先。** 焦点在按钮、单选、菜单项这类控件上时，<kbd>Enter</kbd>、<kbd>Delete</kbd>、<kbd>Esc</kbd> 和 <kbd>Shift</kbd>+<kbd>F10</kbd> 交给控件（例如按钮上的 <kbd>Enter</kbd> 就是按下按钮）；焦点在下拉框上时，<kbd>C</kbd> 和 <kbd>V</kbd> 用来按首字母选项。
+- **控件自己的键优先。** 焦点在按钮、单选、菜单项这类控件上时，<kbd>Enter</kbd>、<kbd>Esc</kbd> 和 <kbd>Shift</kbd>+<kbd>F10</kbd> 交给控件（例如按钮上的 <kbd>Enter</kbd> 就是按下按钮）；焦点在下拉框上时，<kbd>C</kbd> 和 <kbd>V</kbd> 用来按首字母选项。<kbd>Delete</kbd> 在按钮和列表的行上照样管用，只有菜单项、确认框和删除篮里不管用。
 - **对话框打开时，背后的界面不响应按键。** 命令面板打开时只有 <kbd>Ctrl</kbd>+<kbd>K</kbd>（关闭面板）和 0.3.2 起的 <kbd>F1</kbd>（打开命令面板的帮助页）还在窗口层面起作用；大版本更新的对话框打开时，所有快捷键都不生效。
 
 ## 全局
@@ -54,6 +54,7 @@ SpaceKnife 的大部分操作都能只用键盘完成。这一页按场景列出
 | 按键 | 作用 |
 | --- | --- |
 | <kbd>C</kbd> | 切换配色：文件类别 → 扁平 → 修改时间 → 顶层分支 → 文件类别。在快照对比里改为切换显示「全部 → 增长 → 减少」 |
+| <kbd>Shift</kbd>+<kbd>C</kbd> | 类别粗细：粗 → 中 → 细 → 粗。用的是别的配色时，先换成「类别」 |
 | <kbd>V</kbd> | 下一种可视化：树图、火焰图、火焰-极坐标图。快照对比里只在支持对比的可视化之间切换 |
 | <kbd>Shift</kbd>+<kbd>V</kbd> | 上一种可视化 |
 | <kbd>F</kbd> | 显示或隐藏可用空间块（快照对比里不起作用） |
@@ -97,7 +98,7 @@ SpaceKnife 的大部分操作都能只用键盘完成。这一页按场景列出
 | <kbd>←</kbd> | 从子菜单回到上一层 |
 | <kbd>Esc</kbd> | 关闭子菜单；不在子菜单里时关闭菜单 |
 
-菜单项依次是：打开、在资源管理器中显示、在此打开终端、复制路径 ▸、加标签 ▸、只看这里（放大）、归类 ▸（仅文件夹）、重新扫描此文件夹、加入删除篮、系统菜单…（还没有接入）。「复制路径」子菜单有四种写法：原样（<kbd>Ctrl</kbd>+<kbd>C</kbd> 复制的就是这一种）、带引号、POSIX 路径、`file://` URI，每一种都先预览出来。在菜单外点一下、改变窗口大小或切到别的窗口，菜单就关闭。
+菜单项依次是：打开、在资源管理器中显示、在此打开终端、复制路径 ▸、加标签 ▸、只看这里（放大）、归类 ▸（仅文件夹）、在画面中隐藏这个文件夹（仅文件夹；已在列表里的是「不再隐藏这个文件夹」）、重新扫描此文件夹、加入删除篮、系统菜单…（还没有接入）。「复制路径」子菜单有四种写法：原样（<kbd>Ctrl</kbd>+<kbd>C</kbd> 复制的就是这一种）、带引号、POSIX 路径、`file://` URI，每一种都先预览出来。在菜单外点一下、改变窗口大小或切到别的窗口，菜单就关闭。
 
 ## 匹配结果列表
 
@@ -258,6 +259,7 @@ SpaceKnife 的大部分操作都能只用键盘完成。这一页按场景列出
 | 根 | <kbd>Ctrl</kbd>+<kbd>Home</kbd> | `home` · `root` | — |
 | 提高细节层级 | <kbd>Ctrl</kbd>+<kbd>=</kbd> | `more detail` · `deeper` | — |
 | 降低细节层级 | <kbd>Ctrl</kbd>+<kbd>-</kbd> | `less detail` | — |
+| 切换类别粗细 | <kbd>Shift</kbd>+<kbd>C</kbd> | `class level` · `class detail` · `language` · `format` | — |
 | 切换可视化 | <kbd>V</kbd> | `visualization` · `chart` · `treemap` · `flame` · `icicle` · `flame_polar` · `radial` · `rings` | — |
 | 聚焦过滤 | <kbd>/</kbd> · <kbd>Ctrl</kbd>+<kbd>F</kbd> | `filter` · `find` | — |
 | 切换过滤语法 | — | `filter syntax` · `search syntax` · `everything` · `spacesniffer` | — |
@@ -280,6 +282,8 @@ SpaceKnife 的大部分操作都能只用键盘完成。这一页按场景列出
 | 显示/隐藏未知空间 | <kbd>U</kbd> | `unknown space` | — |
 | 显示/隐藏回收站 | <kbd>R</kbd> | `trash` · `recycle bin` | — |
 | 显示/隐藏设置里列出的文件夹 | <kbd>H</kbd> | `hidden folders` · `hide folders` · `exclude` · `ignore` · `隐藏文件夹` · `忽略` | — |
+| 在画面中隐藏这个文件夹 | — | `hide folder` · `hide this folder` · `exclude folder` · `ignore folder` · `隐藏文件夹` | — |
+| 不再隐藏这个文件夹 | — | `unhide folder` · `show folder again` · `取消隐藏` | — |
 | 分屏 | — | `split` · `side by side` | — |
 | 暂停扫描 | — | `pause` | — |
 | 继续扫描 | — | `resume` · `continue` | — |

@@ -39,7 +39,7 @@ function put(name, paper, content) {
 /** What the program itself says of a plugin's folder, with its package at `to`. */
 function pack(folder, to) {
   mkdirSync(to, { recursive: true });
-  return JSON.parse(execFileSync(resolve(o.cli), ["plugin", "pack", "--json", "--out", to, folder], { encoding: "utf8" }));
+  return JSON.parse(execFileSync(resolve(o.cli), ["plugin", "pack", "--official", "--json", "--out", to, folder], { encoding: "utf8" }));
 }
 
 const here = /\d+\.\d+\.\d+/.exec(execFileSync(resolve(o.cli), ["--version"], { encoding: "utf8" }))[0];

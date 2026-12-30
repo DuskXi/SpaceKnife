@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 use sk_core::filter::classes::ClassMap;
 use sk_core::layout::registry;
-use sk_core::settings::{SettingsStore, folder_list};
+use sk_core::settings::SettingsStore;
 use sk_core::tr;
 use sk_core::view::state::BASELINE;
 use sk_core::view::{
@@ -136,7 +136,7 @@ impl LiveSettings {
             font_scale: st.get_int("treemap.font_scale") as f64 / 100.0,
             aspect: aspect_of(st.get_int("treemap.aspect")),
             origin: st.get_str("treemap.flame_origin"),
-            hidden: folder_list(&st.get_str("treemap.hidden_folders")),
+            hidden: crate::handlers::view::hidden_list(st),
         }
     }
 
@@ -190,6 +190,7 @@ pub fn current_vocab() -> Arc<CompiledVocab> {
         &sk_core::classes::painted(map.classes()),
         sk_core::classes::version(),
         sk_core::i18n::language().as_str(),
+        &sk_core::classtree::of(&map.full_table()),
     )
 }
 
@@ -805,7 +806,7 @@ pub fn new_view_settings(st: &SettingsStore, caps: &[String], compare: bool) -> 
         show_free: st.get_bool("treemap.show_free"),
         show_unknown: st.get_bool("treemap.show_unknown"),
         show_trash: st.get_bool("treemap.show_trash"),
-        hidden_folders: folder_list(&st.get_str("treemap.hidden_folders")),
+        hidden_folders: crate::handlers::view::hidden_list(st),
         visual,
         color_mode,
         colors,

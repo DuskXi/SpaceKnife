@@ -3,6 +3,7 @@
   "description": "Scan a known tree in-process, read it back (status, list, node, children, find, summary, path forms), save and load a snapshot, rescan a folder after a change, close, and the errors of unknown scans, nodes and paths.",
   "fixtures": {"tree": "standard", "small": "small"},
   "known_diffs": [
+    {"path": "steps/*/result/disks", "why": "0.3.8 by design (docs/native.md 4.3): the load of every physical disk a scan reads, a new field of ScanStatus (here, not for every scenario: machine.disks in `system` answers with a field of that name)"},
     {"path": "steps/12/result/items/**", "why": "tree.children sort=name: Rust sorts A→Z, 0.3.4 Z→A (store.sorted_children descending by default). The interface does not call tree.children."},
     {"path": "steps/15/result/items/**", "why": "the same name order, one page"},
     {"path": "steps/48/wait_scan/io", "why": "not compared since `io` is dropped (normalize.json); seen live: a pooled scan's final status keeps the I/O governor state in Rust, 0.3.4 clears it (the details panel can then show the load section of a finished scan)"},

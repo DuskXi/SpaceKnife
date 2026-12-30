@@ -79,6 +79,29 @@ describe("the open plugin", () => {
     expect(get().plugin).toBeNull();
   });
 
+  // docs/plugins.md, section 8.9
+  it("opens again by itself where it was when its author has built it anew, with nothing it was asking", async () => {
+    open();
+    void make();
+    await settle();
+    shell.answer!("v1");
+    await settle();
+    tell({});
+    set({ plugin: { ...get().plugin!, question: { request: 1, dialog: true }, save: { request: 2, name: "a.txt" } } });
+    tell({ news: "ended", detail: "changed" });
+    expect(get().plugin).toMatchObject({ id: "lenny.a", view: "", phase: "opening", message: "", question: null, save: null, hidden: false });
+    void make();
+    await settle();
+    expect(shell.opened).toHaveLength(2);
+    shell.answer!("v2");
+    await settle();
+    expect(get().plugin?.view).toBe("v2");
+    // what it built asks for more: the panel stays, and says so
+    tell({ view: "v2", news: "ended", detail: "refused" });
+    expect(get().plugin).toMatchObject({ phase: "ended", view: "" });
+    expect(get().plugin?.message).toContain("要重新安装一次");
+  });
+
   it("says why it stopped, and opens again", async () => {
     open();
     void make();
@@ -205,6 +228,22 @@ describe("what the open plugin asks of the window", () => {
     await settle();
     expect(get().tabs[0]!.mine).toBe(true);
     expect(asked.calls.filter(([m, a]) => m === "plugin.context" && a.touched)).toHaveLength(1);
+  });
+
+  it("says where the user is once what it said before has arrived", async () => {
+    await up();
+    await settle();
+    asked.calls.length = 0;
+    let arrived!: () => void;
+    asked.answers["plugin.context"] = new Promise<object>((ok) => (arrived = () => ok({})));
+    const said = () => asked.calls.filter(([m]) => m === "plugin.context").length;
+    tell({ news: "answers" });
+    tell({ news: "answers" });
+    await settle();
+    expect(said()).toBe(1);
+    arrived();
+    await settle();
+    expect(said()).toBe(2);
   });
 
   it("opens the settings at the field it needs", async () => {

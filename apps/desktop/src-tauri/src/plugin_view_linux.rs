@@ -277,7 +277,7 @@ fn session(
     let own = WebContext::new_ephemeral();
     own.set_sandbox_enabled(sandbox);
     own.set_automation_allowed(false);
-    if !super::leaky() {
+    if !super::leaks(super::Wall::Requests) {
         // what slips past the policy goes to a proxy where nobody listens
         let mut nowhere = NetworkProxySettings::new(Some("http://127.0.0.1:1"), &[]);
         own.website_data_manager()
@@ -367,6 +367,15 @@ pub fn place(view: &wry::WebView, place: Place) {
             l.move_(&web, place.x as i32, place.y as i32);
         }
     });
+}
+
+/// Shows or hides it. A size it was given while it was hidden (from the menu that says where it goes, or
+/// with the window) is forgotten by GTK when it is shown again: it has to be asked for once more.
+pub fn show(view: &wry::WebView, visible: bool) {
+    let _ = view.set_visible(visible);
+    if visible {
+        view.webview().queue_resize();
+    }
 }
 
 pub fn focus_main(main: tauri::webview::PlatformWebview) {

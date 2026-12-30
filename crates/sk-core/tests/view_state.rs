@@ -1987,6 +1987,178 @@ fn hidden_folders_are_taken_out_of_the_picture() {
     assert_eq!(v.hidden_folder_count(), 0);
 }
 
+/// What a closed folder is mostly of is said of what is drawn of it: its colour is no hidden
+/// folder's.
+#[test]
+fn a_closed_folder_is_not_what_is_hidden_in_it() {
+    let s = dir([(
+        "Users",
+        dir([
+            // of one size and as many files: only which of them is out tells the two apart
+            ("Films", dir([("a.mp4", S::F(400 * MB))])),
+            ("Tools", dir([("b.exe", S::F(400 * MB))])),
+            ("note.txt", S::F(MB)),
+        ]),
+    )]);
+    let mut v = volume_view(900 * MB, &s, None);
+    v.detail = 1;
+    let class = |v: &View, path: &str| {
+        let r = v.store().read();
+        let classes = Basis::for_scan().classes(&r);
+        let detail = classes.detail_of(&r, find(&r, path));
+        (classes.kinds.tree.top_of(detail) as u8, detail)
+    };
+    let (film, tool) = (
+        class(&v, "Users/Films/a.mp4"),
+        class(&v, "Users/Tools/b.exe"),
+    );
+    assert_ne!(film.0, tool.0);
+    let mostly = |v: &mut View, hidden: &[&str]| {
+        let paths = hidden.iter().map(|p| path_of(v, p)).collect();
+        v.set_hidden_folders(paths);
+        v.render();
+        let i = row_of(v, "Users");
+        let f = v.last.as_ref().unwrap();
+        assert_eq!(f.draw.kind[i], kind::COLLAPSED);
+        let k = &f.kinds;
+        ((k.top[i], k.detail[i]), k.top_share[i])
+    };
+    assert_eq!(mostly(&mut v, &[]).1, 50);
+    assert_eq!(mostly(&mut v, &["Users/Films"]), (tool, 99));
+    assert_eq!(mostly(&mut v, &["Users/Tools"]), (film, 99));
+    assert_eq!(mostly(&mut v, &["Users/Films", "Users/Tools"]).1, 100);
+    // shown again: as a whole
+    v.hide_folders = false;
+    assert_eq!(mostly(&mut v, &["Users/Films"]).1, 50);
+}
+
+#[test]
+fn a_folder_of_the_picture_goes_in_and_out_of_the_hidden_list() {
+    use sk_core::view::FolderHide;
+    let _g = sk_core::i18n::TEST_LOCK.lock();
+    let s = dir([
+        (
+            "Users",
+            dir([(
+                "lenny",
+                dir([
+                    ("Music", dir([("a.flac", S::F(600 * MB))])),
+                    ("notes.txt", S::F(MB)),
+                ]),
+            )]),
+        ),
+        ("$NTFS 元数据", dir([("$MFT", S::F(50 * MB))])),
+    ]);
+    let v = volume_view(1300 * MB, &s, None);
+    let music = node(&v, "Users/lenny/Music");
+    let none: Vec<String> = Vec::new();
+    // not listed: hiding it adds its path, and that path finds it again (what the list needs)
+    let FolderHide::Hide(path) = v.folder_hide(music, v.store().generation(), &none) else {
+        panic!("Music can be hidden")
+    };
+    assert_eq!(path, path_of(&v, "Users/lenny/Music"));
+    let mut w = volume_view(1300 * MB, &s, None);
+    assert!(w.set_hidden_folders(vec![path.clone()]));
+    assert_eq!(w.hidden_folder_count(), 1);
+    // listed: the entries that name it, as written, also in another case where the system
+    // ignores it; others stay out
+    let other = format!("{}-elsewhere", path_of(&v, "Users"));
+    let list = vec![other.clone(), path.clone()];
+    assert_eq!(
+        v.folder_hide(music, v.store().generation(), &list),
+        FolderHide::Listed(vec![path.clone()])
+    );
+    if cfg!(any(windows, target_os = "macos")) {
+        let upper = path.to_uppercase();
+        assert_eq!(
+            v.folder_hide(
+                music,
+                v.store().generation(),
+                &[upper.clone(), path.clone()]
+            ),
+            FolderHide::Listed(vec![upper, path.clone()])
+        );
+    }
+    // a folder inside a listed one is not listed itself: it can be hidden on its own
+    let lenny = node(&v, "Users/lenny");
+    assert!(matches!(
+        v.folder_hide(music, v.store().generation(), &[path_of(&v, "Users/lenny")]),
+        FolderHide::Hide(_)
+    ));
+    assert_eq!(
+        v.folder_hide(lenny, v.store().generation(), &[path_of(&v, "Users/lenny")]),
+        FolderHide::Listed(vec![path_of(&v, "Users/lenny")])
+    );
+    // never the scan's root (nor the top of the store), a file, or a pseudo folder of the MFT scan
+    let no = |n: NodeId| match v.folder_hide(n, v.store().generation(), &none) {
+        FolderHide::No(why) => why,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(no(1), "扫描的根不能隐藏");
+    assert_eq!(no(0), "扫描的根不能隐藏");
+    assert_eq!(no(node(&v, "Users/lenny/notes.txt")), "只有文件夹可以隐藏");
+    let meta = node(&v, "$NTFS 元数据");
+    v.store().write().mark(meta, Flags::VIRTUAL);
+    assert!(no(meta).contains("MFT"));
+    let away = "这个块已经不在视图里了，请再试一次";
+    assert_eq!(no(v.store().len() as NodeId), away);
+    // its number is of another numbering, or its folder was read again and it has another one now
+    let other = v.store().generation() + 1;
+    let hide = v.folder_hide(music, other, &none);
+    assert_eq!(hide, FolderHide::No(away.into()));
+    v.store().write().mark(music, Flags::GONE);
+    assert_eq!(no(music), away);
+    // nothing in a comparison: its folders are the comparison's
+    let mut cmp = volume_view(1300 * MB, &s, None);
+    let n = cmp.store().len();
+    cmp.compare = Some(Arc::new(ArrayChanges::new(
+        vec![0; n],
+        vec![0; n],
+        move |_, _| vec![0; n],
+    )));
+    assert_eq!(
+        cmp.folder_hide(music, 0, std::slice::from_ref(&path)),
+        FolderHide::No("对比时不可用，先退出对比".into())
+    );
+}
+
+/// The list has one path per line, without the spaces around it: a folder whose path isn't the same
+/// after that would hide another one, and is refused.
+#[test]
+fn a_folder_the_hidden_list_would_take_for_another_is_refused() {
+    use sk_core::settings::folder_list;
+    use sk_core::view::FolderHide;
+    let _g = sk_core::i18n::TEST_LOCK.lock();
+    let film = || dir([("a.mp4", S::F(100 * MB))]);
+    let s = dir([(
+        "Users",
+        dir([
+            ("Films", film()),
+            ("Films ", film()),
+            ("up\nC:", dir([("Users", dir([("Films", film())]))])),
+            ("two  words", film()),
+        ]),
+    )]);
+    let mut v = volume_view(1300 * MB, &s, None);
+    let films = node(&v, "Users/Films");
+    let odd = ["Users/Films ", "Users/up\nC:", "Users/up\nC:/Users/Films"];
+    for path in odd {
+        let hide = v.folder_hide(node(&v, path), v.store().generation(), &[]);
+        let FolderHide::No(why) = hide else {
+            panic!("{path:?}: {hide:?}");
+        };
+        assert!(why.contains("会指向别处"), "{path:?}: {why}");
+    }
+    // (what the list would have made of the first: the folder beside it)
+    v.set_hidden_folders(folder_list(&path_of(&v, odd[0])));
+    assert_eq!(v.hidden_nodes(&v.store().read()), [films]);
+    // the one with the plain name goes in, and so do spaces inside a name
+    for path in ["Users/Films", "Users/two  words"] {
+        let hide = v.folder_hide(node(&v, path), v.store().generation(), &[]);
+        assert_eq!(hide, FolderHide::Hide(path_of(&v, path)));
+    }
+}
+
 // --------------------------------------------------------------------------- the wire
 
 #[test]

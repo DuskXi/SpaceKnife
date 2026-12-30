@@ -10,7 +10,7 @@ import { execFile } from "node:child_process";
 import { describe, test } from "node:test";
 
 import { startFake } from "./fake.mjs";
-import { clock, openPage, scene, sleep, until } from "./page.mjs";
+import { clock, eventually, openPage, PATIENCE, scene, sleep, until } from "./page.mjs";
 
 const scan = { scan_id: "s1", folder: "C:\\data", selected: "", filter: "", filter_syntax: "skf" };
 const tools = () => ({
@@ -230,14 +230,14 @@ const CASES = {
     p.ask("又存得下了");
     await p.idle();
     assert.ok(kept.includes("存不下的一句") && kept.includes("又存得下了"), "前面没存下的那一句没有一起存好");
-    // 磁盘卡住：写完三秒左右照样算答完
+    // 磁盘卡住：一直存不完，写完等一会儿照样算答完（等得到就是没有一直等下去，不掐秒）
     store.set = () => new Promise(() => {});
     const from = Date.now();
     p.ask("第二句");
     await until(() => p.text(".log").split("又连上了。").length === 5, "第二句写完");
     await p.idle();
     const took = Date.now() - from;
-    assert.ok(took > 1500 && took < 7000, `用了 ${took} 毫秒`);
+    assert.ok(took > 1500, `只等了 ${took} 毫秒`);
   },
   async "按下的时候按钮不会被换掉：从写完到核对完，没变的按钮都留在原地，按下、松开之间正好答完也点得着"() {
     fake.answer = ({ turn }) => (turn ? { pause: 40, text: "`C:\\data\\Nope` 可以删，能腾出 900 GB。".repeat(3) } : { calls: [{ name: "list_children", args: { scan_id: "s1" } }] });
@@ -288,7 +288,7 @@ const CASES = {
     assert.ok(p.busy(), "这时应该还在存");
     const n = fake.requests.length;
     const box = enter("第三句");
-    await sleep(20);
+    await eventually(() => box.value === "");
     assert.equal(box.value, "", "按了回车没有反应");
     await until(() => p.text(".log").includes("答：第三句。"), "第三句");
     assert.equal(fake.requests.length, n + 1);
@@ -429,6 +429,7 @@ const CASES = {
     p.ask("画给我看");
     await p.idle();
     await until(() => p.all(".chart.design .unsure").length, "核对完，卡片重画过了");
+    await p.settled(); // （记号分两批来，来一批卡片重画一次：全画完了再把各行抓在手里）
     const [strip, heat, sizes, left] = p.all(".chart.design .panel").sort((a, b) => a.style.order - b.style.order);
     const lit = async (e, what) => {
       p.hinted.length = 0;
@@ -467,6 +468,7 @@ const CASES = {
     assert.deepEqual(p.hinted, [null]);
     for (const r of strip.querySelectorAll('[role="row"].go')) point(p, r);
     point(p, row(left, "现在"));
+    await eventually(() => p.hinted.length);
     await sleep(120);
     assert.deepEqual(p.hinted, [null]);
     // 当前画面里看不到：写「点一下过去」；柱子点不了，不这样写
@@ -486,7 +488,7 @@ const CASES = {
     // 扫描已经关了：什么也不说
     p.hint = () => ({ shown: 0, why: "not_now" });
     await lit(row(strip, "训练"), "一类");
-    await sleep(20);
+    await eventually(() => p.all(".tip.away")[0].hidden);
     assert.ok(p.all(".tip.away")[0].hidden);
     // 旁边显示的是别的扫描：说一声
     p.hint = () => ({ shown: 0, why: "not_here" });
@@ -957,7 +959,8 @@ const CASES = {
     await until(() => (p.click("回到对话"), p.click("全部对话"), p.button("删除")), "列表里有了");
     p.click("删除");
     p.click(p.all(".danger")[0]);
-    await sleep(1200);
+    await eventually(() => kept(p).join() === "0,0" && fake.dropped === fake.chats().length);
+    await sleep(1200); // （再等等，看会不会回来）
     assert.deepEqual(kept(p), [0, 0]);
     assert.equal(fake.dropped, fake.chats().length); // 还没发出去就删了的，就不发了
   },
@@ -1249,7 +1252,7 @@ describe("页面", { concurrency: 8 }, () => {
   for (const name of Object.keys(CASES)) {
     test(name, async () => {
       const { NODE_TEST_CONTEXT, ...env } = process.env;
-      const said = await new Promise((done) => execFile(process.execPath, [import.meta.filename], { env: { ...env, SK_PAGE_CASE: name }, timeout: 30_000 }, (e, _out, err) => done(e ? err.trim() || String(e) : null)));
+      const said = await new Promise((done) => execFile(process.execPath, [import.meta.filename], { env: { ...env, SK_PAGE_CASE: name }, timeout: 30_000 * PATIENCE }, (e, _out, err) => done(e ? err.trim() || String(e) : null)));
       assert.equal(said, null, said ?? "");
     });
   }

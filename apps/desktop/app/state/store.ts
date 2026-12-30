@@ -37,6 +37,7 @@ import type {
   VolumeInfo,
 } from "@/protocol/generated";
 import type { VisualFrame } from "@/visual/types";
+import type { ClassLevel, ClassTree } from "@/lib/classTree";
 import type { FilterSyntax } from "@/lib/filterSyntax";
 import { getLang, type Lang, t } from "@/lib/i18n";
 import type { OpenPlugin, PluginOffer, PluginSwitch } from "@/state/plugins";
@@ -93,11 +94,8 @@ export interface ViewData {
   filterSyntax: FilterSyntax;
   /** what was in the box in the other language when it was switched (none: nothing, or cleared) */
   otherFilterText?: string;
-  /** block highlighted from outside the treemap (W3 result list hover, UI-W3-33) */
-  hoverKey: number | null;
-  /** class lit in the picture from 「类别统计」 (UI-MAIN-65), within the node whose make-up the
-   * panel shows; the filter stays as it is */
-  hoverClass?: { id: string; node: number } | null;
+  /** 「只看这一类」: the class (its id) told apart in eight hues, the others grey (UI-VZ-35) */
+  onlyClass?: string | null;
   /** a plugin changed this picture, and the user has not gone on in it themselves since; it filled
    * in the filter; it marked these nodes (of this numbering) (docs/plugins.md, section 5.2) */
   by?: { id: string; name: string };
@@ -133,19 +131,24 @@ export interface Pointed {
 export interface HintPart {
   /** the block's key */
   node: number;
-  part: number;
+  /** null: not known */
+  part: number | null;
   label?: string | null;
 }
 
-/** What is lit lightly: nodes of this numbering, or a class within a node (0: everything); `color`:
- * of its bands, `#rrggbb` (the accent without one). `inside`: blocks that what is meant is somewhere
- * in, without a block of its own (visual/inside.ts); a number alone is only the block. */
-export type Hint = ({ generation: number; nodes: readonly number[]; inside?: readonly (number | HintPart)[]; special?: "free" | "unknown" } | { cls: string; node: number }) & {
+/** What is lit lightly: nodes of this numbering. `inside`: blocks that what is meant is somewhere in,
+ * without a block of its own (visual/inside.ts); a number alone is only the block. */
+export interface Hint {
+  generation: number;
+  nodes: readonly number[];
+  inside?: readonly (number | HintPart)[];
+  special?: "free" | "unknown";
+  /** of its bands, `#rrggbb`; the accent without one */
   color?: string;
   /** whose pointer it is, and what is said of it in a corner */
   by?: string;
   says?: string;
-};
+}
 
 export type ConnState = "starting" | "ready" | "lost" | "failed";
 
@@ -198,6 +201,10 @@ export interface AppState {
   connMessage: string;
   serverVersion: string;
   vocab: FilterVocab | null;
+  /** the classes with the groups and kinds in them; null until known (or from a backend without) */
+  classTree: ClassTree | null;
+  /** 「类别粗细」 as just chosen, until the settings have it (state/classLevel.ts) */
+  levelAsked: ClassLevel | null;
   volumes: VolumeInfo[];
   /** an MFT scan needs no administrator prompt now (rights already, or the helper is running) */
   volumesElevated: boolean;
@@ -327,6 +334,8 @@ function initialState(): AppState {
     connMessage: "",
     serverVersion: "",
     vocab: null,
+    classTree: null,
+    levelAsked: null,
     volumes: [],
     volumesElevated: false,
     snapshots: [],

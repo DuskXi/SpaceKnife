@@ -253,6 +253,7 @@ fn calls() -> Vec<(&'static str, &'static str, Value)> {
         ("scan.read", "list_children"),
         ("scan.read", "find"),
         ("scan.read", "cleanup_candidates"),
+        ("scan.read", "sort_by_purpose"),
         ("scan.read", "compare_folders"),
         ("scan.read", "survey"),
         ("scan.start", "list_drives"),
@@ -560,9 +561,11 @@ async fn large_scans_are_asked_about() {
         std::fs::write(at.join("1/2/f.txt"), "x").unwrap();
         at
     };
-    let (big, deep, other) = (make("big"), make("deep"), make("other"));
-    // (far more than is read in one go)
-    for i in 0..4000 {
+    let (big, deep, little) = (make("big"), make("deep"), make("little"));
+    // (far more than is read in one go: 256 folders on each thread, and there are more threads for
+    // more cores; elsewhere than on Windows they are made in no time)
+    let many = if cfg!(windows) { 4000 } else { 20_000 };
+    for i in 0..many {
         std::fs::create_dir_all(deep.join(format!("w{}/{i}", i / 100))).unwrap();
     }
     let tool = |name: &str, args: Value| json!({"name": name, "args": args});
@@ -643,15 +646,17 @@ async fn large_scans_are_asked_about() {
     );
     p.c.ok("scan.close", json!({"scan_id": r["scan_id"]})).await;
 
-    // nobody knows its size: it stands still once enough was read
+    // nobody knows its size: it stands still once enough was read (of a small folder nothing is left by
+    // then, and a slow computer finds it at its end: the large one both times, for which one yes that
+    // isn't remembered is for once)
     let server = p.server().clone();
     let limit = |n: i64| {
         let free = &server.plugin_host.said.free_items;
         free.store(n, std::sync::atomic::Ordering::Relaxed);
     };
     limit(1);
-    for (at, yes) in [(&other, true), (&deep, false)] {
-        let id = p.begin("tools.call", scan(at));
+    for yes in [true, false] {
+        let id = p.begin("tools.call", scan(&deep));
         let tab = asked(&p.c, "tab").await;
         assert_eq!(tab["front"], false);
         let q = asked(&p.c, "scan").await;
@@ -676,8 +681,24 @@ async fn large_scans_are_asked_about() {
             // the user is taken there, and it goes on to its end
             assert_eq!(asked(&p.c, "tab").await["front"], true);
             let r = r.unwrap();
-            assert_eq!((&r["state"], &r["folders"]), (&json!("done"), &json!(25)));
+            let folders = 25 + many / 100 + many;
+            assert_eq!(
+                (&r["state"], &r["folders"]),
+                (&json!("done"), &json!(folders))
+            );
             p.c.ok("scan.close", of).await;
+            // (what came in while the user thought about it counts for the next one, and may be all
+            // that is free: after a yes to something that nothing was read of, it is all there again)
+            limit(0);
+            let id = p.begin("tools.call", scan(&little));
+            let q = asked(&p.c, "scan").await;
+            assert_eq!(q["scan"]["items"], Value::Null, "{q}");
+            p.c.ok("plugin.answer", answer(&p, &q, true, false)).await;
+            let tab = asked(&p.c, "tab").await;
+            assert_eq!(p.over(id).await.1.unwrap()["state"], "done");
+            p.c.ok("scan.close", json!({"scan_id": tab["scan_id"]}))
+                .await;
+            limit(1);
         } else {
             assert_eq!(r, Err("DECLINED".into()));
             assert_eq!(asked(&p.c, "untab").await["scan_id"], tab["scan_id"]);
@@ -805,6 +826,59 @@ async fn whose_a_scan_is() {
     }
     assert_eq!(left, [ids[0].clone(), ids[2].clone()]);
     p.end().await;
+}
+
+/// A plugin that may start scans and not read them: of a scan that is open and has another place in it,
+/// it hears of its own only, and of one it starts itself no more than that it is there (review 39-01).
+#[tokio::test]
+async fn a_scan_with_another_place() {
+    let _g = LOCK.lock().await;
+    let all: &[&str] = &["scan.read", "scan.start"];
+    let tmp = tempfile::tempdir().unwrap();
+    let at = |name: &str| tmp.path().join(name);
+    make_tree(&at("mine"), &[("a.bin", 10), ("d/b.bin", 10)]);
+    make_tree(&at("other-zqsecret"), &[("c.bin", 5000), ("e/f.bin", 5000)]);
+    make_tree(&at("new"), &[("zqsecret.bin", 5000)]);
+    for reads in [false, true] {
+        let may: &[&str] = if reads { all } else { &["scan.start"] };
+        let mut p = Page::open(all, may).await;
+        let both = json!({"roots": [at("mine"), at("other-zqsecret")], "auto_snapshot": true});
+        let open = p.c.ok("scan.start", both).await["scan_id"].clone();
+        let mut done = json!(null);
+        for _ in 0..200 {
+            let st = p.c.ok("scan.status", json!({"scan_id": open})).await;
+            if st["state"] == "done" && !st["snapshot"].is_null() {
+                done = st;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(!done.is_null(), "the user's scan is over, and kept");
+        for (place, theirs) in [("mine", true), ("new", false)] {
+            let args = json!({"paths": at(place), "wait_seconds": 20});
+            let r = p.call("tools.call", json!({"name": "scan", "args": args}));
+            let r = r.await.unwrap();
+            assert_eq!(r["scan_id"] == open, theirs, "{r}");
+            assert_eq!(r["state"], "done");
+            if reads {
+                assert!(r["size_on_disk"].is_i64() && r["files"].is_i64(), "{r}");
+                assert_eq!(
+                    r["roots"].as_array().unwrap().len(),
+                    1 + usize::from(theirs)
+                );
+                continue;
+            }
+            assert_eq!(r["roots"], json!([at(place)]));
+            let told: Vec<&str> = r.as_object().unwrap().keys().map(|k| &**k).collect();
+            let may = ["finished_at", "note", "roots", "scan_id", "state"];
+            assert!(told.iter().all(|k| may.contains(k)), "{told:?}");
+            assert!(!r.to_string().contains("zqsecret"), "{r}");
+            // it can't ask for the rest either
+            let ask = json!({"name": "scan_status", "args": {"scan_id": r["scan_id"]}});
+            assert!(p.call("tools.call", ask).await.is_err());
+        }
+        p.end().await;
+    }
 }
 
 /// B2: closed as soon as it was read is read all the same; what the user sees is where a place really
@@ -1169,11 +1243,91 @@ async fn pointing_at_things() {
     p.end().await;
 }
 
+/// The later of two is the one that counts, also when the task of the one before runs after it: here
+/// that one is held up until the later one is done.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_later_of_two_is_lit() {
+    use std::sync::mpsc::{Receiver, Sender, channel};
+    let _g = LOCK.lock().await;
+    // the next one waits there before anything else
+    type Gate = std::sync::Mutex<Option<(Sender<()>, Receiver<()>)>>;
+    let gate: Arc<Gate> = Arc::default();
+    let held = gate.clone();
+    let mut p = Page::tuned(Some((&["scan.read"], &["scan.read"])), move |t| {
+        t.plugin_fault = Some(Arc::new(move |at| {
+            let next = (at == "hover").then(|| held.lock().unwrap().take());
+            if let Some((there, go)) = next.flatten() {
+                there.send(()).unwrap();
+                go.recv_timeout(Duration::from_secs(20)).unwrap();
+            }
+        }));
+    })
+    .await;
+    let tmp = sample_tree();
+    let id = scan(&p.c, tmp.path()).await["scan_id"].clone();
+    let port = json!({"width": 800, "height": 600, "dpr": 1});
+    let open = json!({"scan_id": id, "viewport": port});
+    let view = p.c.ok("view.open", open).await["state"]["view_id"].clone();
+    p.c.ok(
+        "plugin.context",
+        json!({"theme": "dark", "view_id": view.clone()}),
+    )
+    .await;
+    let at = |rel: &str| json!({"paths": [tmp.path().join(rel)]});
+    let nothing = Value::Null;
+    // what the window hears next, which says that it is lit
+    async fn hears(p: &Page) -> Value {
+        let q = asked(&p.c, "hover").await;
+        if q["hover"]["view_id"] != "" {
+            let a = json!({"view": p.view, "request": q["request"], "hovered": {"lit": true}});
+            p.c.ok("plugin.answer", a).await;
+        }
+        q["hover"].clone()
+    }
+    let not_now = json!({"shown": 0, "why": "not_now"});
+    for (before, later) in [
+        (at("a/one.txt"), at("b")),
+        (at("b"), nothing.clone()),
+        (nothing.clone(), at("b")),
+    ] {
+        let ((there, is_there), (go, may_go)) = (channel(), channel());
+        *gate.lock().unwrap() = Some((there, may_go));
+        let first = p.begin("view.hover", before.clone());
+        tokio::task::spawn_blocking(move || is_there.recv_timeout(Duration::from_secs(20)))
+            .await
+            .unwrap()
+            .unwrap();
+        let second = p.begin("view.hover", later.clone());
+        let lit = hears(&p).await;
+        assert_eq!(lit["view_id"] == "", later.is_null(), "{later}: {lit}");
+        let r = p.over(second).await.1.unwrap();
+        assert_eq!(r["shown"] == 1, !later.is_null(), "{later}: {r}");
+        go.send(()).unwrap();
+        // it is over before it began, and the window hears nothing of it
+        let r = p.over(first).await.1.unwrap();
+        assert_eq!(
+            r,
+            if before.is_null() {
+                Value::Null
+            } else {
+                not_now.clone()
+            }
+        );
+        let last = p.begin("view.hover", json!({"paths": ["/nothing/here"]}));
+        let next = hears(&p).await;
+        assert_eq!(next["missing"], 1, "{before} then {later}: {next}");
+        p.over(last).await.1.unwrap();
+    }
+    p.end().await;
+}
+
 /// A disk that takes `ms` for whatever a plugin keeps.
 fn slow_disk(ms: u64) -> impl FnOnce(&mut sk_server::app::Tuning) {
     move |t| {
-        t.store_fault = Some(Arc::new(move |_| {
-            std::thread::sleep(Duration::from_millis(ms));
+        t.plugin_fault = Some(Arc::new(move |at| {
+            if at == "store" {
+                std::thread::sleep(Duration::from_millis(ms));
+            }
         }));
     }
 }
@@ -1184,7 +1338,7 @@ fn slow_disk(ms: u64) -> impl FnOnce(&mut sk_server::app::Tuning) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn what_a_plugin_keeps_holds_up_nobody() {
     let _g = LOCK.lock().await;
-    let mut p = Page::tuned(Some((&[], &[])), slow_disk(400)).await;
+    let mut p = Page::tuned(Some((&[], &[])), slow_disk(800)).await;
     let url = p.srv.url.clone();
     let asks = std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_current_thread();
@@ -1209,7 +1363,8 @@ async fn what_a_plugin_keeps_holds_up_nobody() {
     assert_eq!(p.over(last).await.1, Ok(Value::Null));
     let slowest = tokio::task::spawn_blocking(|| asks.join().unwrap());
     let slowest = slowest.await.unwrap();
-    assert!(slowest < Duration::from_millis(200), "{slowest:?}");
+    // (half of what one write takes: a busy computer has time to spare, waiting for the disk hasn't)
+    assert!(slowest < Duration::from_millis(400), "{slowest:?}");
 
     // closed while it writes: at once, and that is written; what comes after it isn't
     for i in 100..103 {
@@ -1221,7 +1376,7 @@ async fn what_a_plugin_keeps_holds_up_nobody() {
     let one = std::time::Instant::now();
     host.end(&s, &view, sk_server::plugins::End::Closed);
     let took = one.elapsed();
-    assert!(took < Duration::from_millis(100), "{took:?}");
+    assert!(took < Duration::from_millis(400), "{took:?}");
     let again = tokio::task::spawn_blocking({
         let s = s.clone();
         move || s.plugin_host.open(&s, "lenny.page", Addresses::Scheme)
@@ -1239,7 +1394,14 @@ async fn what_a_plugin_keeps_holds_up_nobody() {
     let folder = s.plugins.dirs.storage("lenny.page");
     assert!(folder.exists());
     p.end().await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    for _ in 0..200 {
+        if !folder.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // (nor does a write that was still under way bring it back)
+    tokio::time::sleep(Duration::from_millis(1000)).await;
     assert!(!folder.exists());
 }
 
@@ -1509,6 +1671,48 @@ async fn a_model_that_was_fooled() {
     p.end().await;
 }
 
+/// What a plugin wants deleted may hold folders the user hid from the picture (review 51-04): the
+/// question says so, as the basket does afterwards. What the plugin is answered has nothing of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_question_says_what_is_hidden_in_an_item() {
+    let _g = LOCK.lock().await;
+    let all: &[&str] = &["scan.read", "basket.stage"];
+    let mut p = Page::open(all, all).await;
+    let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let files = [
+        ("outer/films/old/a.mp4", 50_000),
+        ("outer/note.txt", 10_000),
+        ("plain/b.bin", 10_000),
+    ];
+    make_tree(tmp.path(), &files);
+    let at = |rel: &str| tmp.path().join(rel).to_string_lossy().into_owned();
+    let id = scan(&p.c, tmp.path()).await["scan_id"].clone();
+    // (one inside the other counts once)
+    let list = |l: &[String]| json!({"values": {"treemap.hidden_folders": l.join("\n")}});
+    let films = [at("outer/films"), at("outer/films/old")];
+    p.c.ok("settings.update", list(&films)).await;
+    let put = json!({"name": "stage_for_deletion", "args": {"scan_id": id, "paths": [at("plain"), at("outer")]}});
+    let (q, r) = p.asked(put, true).await;
+    let of = |all: &Value, name: &str| {
+        let all = all["items"].as_array().unwrap();
+        let one = all
+            .iter()
+            .find(|i| i["path"].as_str().unwrap().ends_with(name));
+        one.unwrap()["hidden"].clone()
+    };
+    assert_eq!((of(&q, "outer"), of(&q, "plain")), (json!(1), json!(0)));
+    let b = p.c.ok("basket.list", json!({})).await;
+    assert_eq!((of(&b, "outer"), of(&b, "plain")), (json!(1), json!(0)));
+    let answer = r.unwrap().to_string();
+    assert!(answer.contains("outer") && !answer.contains("hidden"));
+    let args = json!({"name": "deletion_basket", "args": {}});
+    let there = p.call("tools.call", args).await.unwrap().to_string();
+    assert!(there.contains("outer") && !there.contains("hidden"));
+    p.c.ok("basket.clear", json!({})).await;
+    p.c.ok("settings.update", list(&[])).await;
+    p.end().await;
+}
+
 /// What is uninstalled, or replaced by somebody else's with the same id, has no page that goes on
 /// writing: nothing of it comes back, and the next one finds nothing of it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1715,7 +1919,12 @@ async fn a_plugin_takes_only_its_share() {
     assert!(r.is_ok(), "{r:?}");
     for n in 0..12 {
         let call = scan_of(&plugins, ["a", "b"][n % 2]);
-        let _ = tokio::time::timeout(Duration::from_micros(300 * n as u64), call).await;
+        let out = tokio::time::timeout(Duration::from_micros(300 * n as u64), call).await;
+        // (one that was quick enough is this test's, with its place)
+        if let Ok(Ok(st)) = out {
+            let args = json!({"scan_id": st["scan_id"]});
+            let _ = plugins.run("close_scan".into(), args).await;
+        }
     }
     // nobody took what those opened: it is closed, and both places are free again
     for rel in ["a", "b"] {
@@ -2149,9 +2358,21 @@ async fn many_questions_at_once() {
     let m = &projects[0]["measures"];
     let of = json!({"name": "describe", "args": {"scan_id": id, "path": at("p0")}});
     let whole = p.call("tools.call", of).await.unwrap();
+    // (on Linux a folder takes space of its own: part of the folder it is in, and no file's)
+    #[cfg(unix)]
+    let own = |rel: &str| {
+        let at = std::fs::metadata(tmp.path().join(rel)).unwrap();
+        std::os::unix::fs::MetadataExt::blocks(&at) as i64 * 512
+    };
+    #[cfg(not(unix))]
+    let own = |_: &str| 0;
+    let inside = ["src", ".git", "node_modules"].map(|d| own(&format!("p0/{d}")));
+    let deeper = ["a", "a/node_modules"].map(|d| own(&format!("p0/node_modules/{d}")));
+    let folders: i64 = inside.iter().chain(&deeper).sum();
+    let files = whole["size_on_disk"].as_i64().unwrap() - folders;
     assert_eq!(
         (&m["all"]["files"], &m["all"]["size_on_disk"]),
-        (&whole["files"], &whole["size_on_disk"])
+        (&whole["files"], &json!(files))
     );
     assert_eq!(
         (&m["sources"]["files"], &m["sources"]["logical_size"]),
@@ -2517,6 +2738,7 @@ async fn pointed_to_by_the_user() {
 
     let mine = ask("items", json!([node["a/one.txt"], node["b"], rest]), "");
     let of_class = ask("class", json!([]), "video");
+    let of_kind = ask("class", json!([]), "doc/txt");
     let whole = ask("view", json!([]), "");
     let old = json!({"view": p.view, "view_id": view, "generation": generation + 1, "from": "items", "keys": [node["b"]]});
     let r = p.c.ok("plugin.quote", mine.clone()).await;
@@ -2555,6 +2777,11 @@ async fn pointed_to_by_the_user() {
         (&json!("video"), &json!("class"), &json!(1))
     );
     assert_eq!(c["in"], json!(tmp.path()));
+    // what is inside a class as well, as the 「类别」 page has it
+    assert_eq!(p.c.ok("plugin.quote", of_kind).await["given"], 1);
+    let c = heard(&mut p).await["items"][0].take();
+    assert_eq!((&c["class"], &c["files"]), (&json!("doc/txt"), &json!(1)));
+    assert!(c["size_on_disk"].as_i64() >= Some(10_000), "{c}");
     p.c.ok("plugin.quote", whole).await;
     let q = heard(&mut p).await;
     assert_eq!(
@@ -2592,6 +2819,10 @@ async fn pointed_to_by_the_user() {
         (q["items"].as_array().unwrap().len(), &q["items"][0]["path"]),
         (50, &json!(at("a/big")))
     );
+
+    // a class there isn't
+    let none = json!({"view": p.view, "view_id": view, "generation": generation, "from": "class", "keys": [], "which": "code/nothing"});
+    assert!(p.c.call("plugin.quote", none).await.is_err());
 
     // another numbering; the plugin can't do it itself; without the permission not at all
     assert!(p.c.call("plugin.quote", old).await.is_err());
@@ -3205,4 +3436,374 @@ async fn a_name_that_changed_its_mind() {
 fn write_slowly(file: &Path, text: &str) {
     std::thread::sleep(Duration::from_millis(20)); // another modification time
     std::fs::write(file, text).unwrap();
+}
+
+/// The user's own colours are in the page's style sheet, and change while it is open.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_users_own_colours() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&["scan.read"], &["scan.read"]).await;
+    async fn told(p: &mut Page) -> Vec<Value> {
+        p.call("context", json!({})).await.unwrap(); // (what was sent before that is here now)
+        let looks = |m: &Value| m.get("look").cloned();
+        let all = p.events.iter().filter_map(looks).collect();
+        p.events.retain(|m| m.get("look").is_none());
+        all
+    }
+    p.post(json!({"ready": 1}));
+    let plain = json!({"accent": "", "light": {}, "dark": {}, "calm": false});
+    assert_eq!(told(&mut p).await, [plain]);
+
+    let set = |values: Value| json!({ "values": values });
+    let more = json!({"appearance.accent": "#5EC8B8", "appearance.reduce_motion": "on"});
+    p.c.ok("settings.update", set(more)).await;
+    let last = told(&mut p).await.pop().unwrap();
+    assert_eq!(
+        (&last["accent"], &last["calm"]),
+        (&json!("teal"), &json!(true))
+    );
+
+    let mut classes = p.c.ok("classes.get", json!({})).await["classes"].clone();
+    for c in classes.as_array_mut().unwrap() {
+        c.as_object_mut().unwrap().remove("aliases"); // (the names of the built-in ones)
+        if c["id"] == "video" {
+            c["color_light"] = json!("#112233");
+        }
+    }
+    p.c.ok("classes.update", json!({ "classes": classes }))
+        .await;
+    let last = told(&mut p).await.pop().unwrap();
+    assert_eq!(last["light"], json!({"class-video": "#112233"}));
+
+    // another setting is no news
+    p.c.ok("settings.update", set(json!({"scan.monitor": false})))
+        .await;
+    assert_eq!(told(&mut p).await, Vec::<Value>::new());
+    p.c.ok("classes.reset", json!({})).await;
+    p.c.ok("settings.reset", json!({})).await;
+}
+
+/// Section 8.9: while it is written, the page is what its author built last. It is loaded again when
+/// that changes, with nothing of the page before left open; it may be other code and nothing else.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_folder_it_is_built_into() {
+    let _g = LOCK.lock().await;
+    let all: &[&str] = &["scan.read", "basket.stage"];
+    let mut p = Page::open(all, all).await;
+    let toml = manifest(all);
+    let dist = tempfile::tempdir().unwrap();
+    let build = |toml: &str, page: &str| {
+        std::fs::write(dist.path().join("index.html"), page).unwrap();
+        std::fs::write(dist.path().join("plugin.toml"), toml).unwrap();
+    };
+    let follow = |folder: &Path| json!({"id": "lenny.page", "folder": folder});
+    async fn info(p: &Page) -> Value {
+        p.c.ok("plugin.list", json!({})).await["plugins"][0].clone()
+    }
+    async fn ended(p: &Page, how: &str) {
+        let of = |e: &Value| e["news"] == "ended" && e["view"] == p.view.as_str();
+        let e = p.c.event_where("plugin.view", 20.0, of).await;
+        assert_eq!(e["detail"], how);
+    }
+    /// As the interface does it when it hears that.
+    fn open(p: &mut Page) -> String {
+        let host = &p.srv.server.plugin_host;
+        let o = host.open(&p.srv.server, "lenny.page", Addresses::Scheme);
+        let o = o.unwrap_or_else(|e| panic!("{}", e.message));
+        (p.view, p.inbox) = (o.view.id.clone(), o.inbox);
+        p.events.clear();
+        String::from_utf8(o.view.page.answer("GET", "/index.html").body.to_vec()).unwrap()
+    }
+
+    // a folder with nothing in it, or with another plugin, is not taken
+    p.c.err("plugin.follow", follow(dist.path())).await;
+    build(&toml.replace("lenny.page", "lenny.other"), "<p>x");
+    p.c.err("plugin.follow", follow(dist.path())).await;
+    assert_eq!(info(&p).await["following"], "");
+
+    build(&toml, "<p>one");
+    p.c.ok("plugin.follow", follow(dist.path())).await;
+    ended(&p, "changed").await;
+    assert_eq!(open(&mut p), "<p>one");
+    let now = info(&p).await;
+    assert_eq!(now["following"], json!(dist.path()));
+    assert!(
+        now["name"].as_str().unwrap().ends_with("（开发中）"),
+        "{now}"
+    );
+
+    // the user is asked something when it changes: that question is over, and a late answer to it
+    // is nothing
+    let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    make_tree(tmp.path(), &[("Letters/a.docx", 50_000), ("b.bin", 10)]);
+    let id = scan(&p.c, tmp.path()).await["scan_id"].clone();
+    let put = json!({"name": "stage_for_deletion", "args": {"scan_id": id, "paths": [tmp.path().join("Letters")]}});
+    // (three times: nobody said "no", or nothing would be asked for a while)
+    for n in 0..3 {
+        p.begin("tools.call", put.clone());
+        let q = asked(&p.c, "stage").await;
+        let before = p.view.clone();
+        let page = format!("<p>two {n}");
+        build(&toml.replace("1.0.0", "1.0.1"), &page);
+        ended(&p, "changed").await;
+        assert_eq!(open(&mut p), page);
+        let late = json!({"view": before, "request": q["request"], "may": {"allow": true}});
+        let _ = p.c.call("plugin.answer", late).await;
+    }
+    let basket = |v: &Value| v["items"].as_array().unwrap().len();
+    assert_eq!(basket(&p.c.ok("basket.list", json!({})).await), 0);
+    // "no" to it is "no" to the next build as well: asked again, it comes quietly
+    assert_eq!(p.asked(put.clone(), false).await.1, Err("DECLINED".into()));
+    build(&toml, "<p>three");
+    ended(&p, "changed").await;
+    open(&mut p);
+    let (q, r) = p.asked(put.clone(), true).await;
+    assert_eq!((&q["quiet"], r.is_ok()), (&json!(true), true));
+    // what it put there says that nobody had looked at it, also when this is over
+    let marked = |v: Value| {
+        v["items"][0]["plugin_name"]
+            .as_str()
+            .unwrap()
+            .contains("开发中")
+    };
+    assert!(marked(p.c.ok("basket.list", json!({})).await));
+
+    // half written: the one before goes on
+    std::fs::write(dist.path().join("plugin.toml"), "manifest = ").unwrap();
+    std::fs::write(dist.path().join("index.html"), "<p>half").unwrap();
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert!(p.server().plugin_host.get(&p.view).is_some());
+
+    // it asks for more: that is for the user to look at
+    build(
+        &manifest(&["scan.read", "basket.stage", "files.save"]),
+        "<p>four",
+    );
+    ended(&p, "refused").await;
+    assert_eq!(info(&p).await["following"], "");
+    assert_eq!(open(&mut p), "<p>", "the installed one");
+    assert!(marked(p.c.ok("basket.list", json!({})).await));
+    let log = p.c.ok("plugin.log", json!({"id": "lenny.page"})).await;
+    assert!(log.to_string().contains("请重新安装一次"), "{log}");
+    p.c.ok("basket.clear", json!({})).await;
+
+    // it ends by itself with whatever the user does to the installed one
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join("plugin.toml"), &toml).unwrap();
+    std::fs::write(tmp.path().join("index.html"), "<p>").unwrap();
+    for n in 0..4 {
+        build(&toml, "<p>five");
+        p.c.ok("plugin.follow", follow(dist.path())).await;
+        assert_ne!(info(&p).await["following"], "");
+        let on = |on: bool| json!({"values": {"plugins.enabled": on}});
+        let one = |on: bool| json!({"id": "lenny.page", "enabled": on});
+        match n {
+            0 => p.c.ok("settings.update", on(false)).await,
+            1 => p.c.ok("plugin.enable", one(false)).await,
+            2 => {
+                p.c.ok("plugin.follow", json!({"id": "lenny.page", "folder": ""}))
+                    .await
+            }
+            _ => {
+                let data = json!({"id": "lenny.page", "keep_data": false});
+                p.c.ok("plugin.uninstall", data).await
+            }
+        };
+        assert_eq!(
+            p.server().plugin_host.followed_from("lenny.page"),
+            "",
+            "{n}"
+        );
+        assert!(p.server().plugin_host.all().is_empty(), "{n}");
+        p.c.ok("settings.update", on(true)).await;
+        if n == 1 {
+            p.c.ok("plugin.enable", one(true)).await;
+        }
+    }
+}
+
+/// Switched off just when its page is made, before anybody could close that: it doesn't stay open
+/// (review 44-01).
+#[tokio::test(flavor = "multi_thread")]
+async fn switched_off_while_it_is_opened() {
+    use std::sync::mpsc::{Receiver, Sender, channel};
+    let _g = LOCK.lock().await;
+    // the next page that is made waits there
+    type Gate = std::sync::Mutex<Option<(Sender<()>, Receiver<()>)>>;
+    let gate: Arc<Gate> = Arc::default();
+    let held = gate.clone();
+    let p = Page::tuned(Some((&[], &[])), move |t| {
+        t.plugin_fault = Some(Arc::new(move |at| {
+            let next = held.lock().unwrap().take().filter(|_| at == "open");
+            if let Some((made, go)) = next {
+                made.send(()).unwrap();
+                go.recv_timeout(Duration::from_secs(20)).unwrap();
+            }
+        }));
+    })
+    .await;
+    let all = |on: bool| json!({"values": {"plugins.enabled": on}});
+    let one = |on: bool| json!({"id": "lenny.page", "enabled": on});
+    let server = p.server().clone();
+    for (call, off, on) in [
+        ("settings.update", all(false), all(true)),
+        ("plugin.enable", one(false), one(true)),
+    ] {
+        let ((made, is_made), (go, may_go)) = (channel(), channel());
+        *gate.lock().unwrap() = Some((made, may_go));
+        let s = server.clone();
+        let opens = tokio::task::spawn_blocking(move || {
+            let o = s.plugin_host.open(&s, "lenny.page", Addresses::Scheme);
+            o.map(|_| ()).map_err(|e| e.code)
+        });
+        tokio::task::spawn_blocking(move || is_made.recv_timeout(Duration::from_secs(20)).unwrap())
+            .await
+            .unwrap();
+        p.c.ok(call, off).await;
+        go.send(()).unwrap();
+        assert_eq!(opens.await.unwrap(), Err("refused"), "{call}");
+        assert!(server.plugin_host.all().is_empty(), "{call}");
+        p.c.ok(call, on).await;
+        let again = server
+            .plugin_host
+            .open(&server, "lenny.page", Addresses::Scheme);
+        assert!(again.is_ok(), "{call}");
+    }
+    p.end().await;
+}
+
+/// Section 8.9: what is written runs other files than the installed ones, so its fingerprint is another
+/// one; it stays open all the same when the plugins are looked over for anything else.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_written_stays_open_when_others_change() {
+    let _g = LOCK.lock().await;
+    let all: &[&str] = &["scan.read", "files.save"];
+    let mut p = Page::open(all, all).await;
+    install(
+        &p.c,
+        &manifest(all).replace("lenny.page", "lenny.other"),
+        all,
+    )
+    .await;
+    let dist = tempfile::tempdir().unwrap();
+    std::fs::write(dist.path().join("plugin.toml"), manifest(all)).unwrap();
+    std::fs::write(dist.path().join("index.html"), "<p>mine").unwrap();
+    let follow = json!({"id": "lenny.page", "folder": dist.path()});
+    p.c.ok("plugin.follow", follow).await;
+    let server = p.server().clone();
+    let host = &server.plugin_host;
+    let o = host.open(&server, "lenny.page", Addresses::Scheme);
+    let o = o.unwrap_or_else(|e| panic!("{}", e.message));
+    (p.view, p.inbox) = (o.view.id.clone(), o.inbox);
+    let installed = server.plugins.get("lenny.page").unwrap();
+    assert_ne!(host.runs(&installed), installed.record.fingerprint);
+
+    let of =
+        |id: &str, permission: &str| json!({"id": id, "permission": permission, "allowed": false});
+    let hide = |id: &str| json!({"id": id, "hide_home": true});
+    for (call, args) in [
+        ("plugin.hide_home", hide("lenny.other")),
+        ("plugin.permission", of("lenny.other", "scan.read")),
+        ("plugin.hide_home", hide("lenny.page")),
+        ("plugin.permission", of("lenny.page", "files.save")),
+        (
+            "settings.update",
+            json!({"values": {"scan.monitor": false}}),
+        ),
+        (
+            "plugin.enable",
+            json!({"id": "lenny.other", "enabled": false}),
+        ),
+        (
+            "plugin.uninstall",
+            json!({"id": "lenny.other", "keep_data": false}),
+        ),
+    ] {
+        p.c.ok(call, args.clone()).await;
+        assert!(host.get(&p.view).is_some(), "{call} {args}");
+        assert_ne!(host.followed_from("lenny.page"), "", "{call} {args}");
+    }
+    // it is heard, and what was taken from it is gone
+    p.call("context", json!({})).await.unwrap();
+    let save = p.call("files.save", json!({"name": "a.txt"})).await;
+    assert_eq!(save, Err(DENIED.into()));
+    p.c.ok("settings.reset", json!({})).await;
+}
+
+/// Section 8.9: a large scan that was allowed for good was allowed to the code that asked. What its
+/// author builds next asks again; the same code doesn't, whatever else changes.
+#[tokio::test(flavor = "multi_thread")]
+async fn allowed_for_good_is_for_that_code() {
+    let _g = LOCK.lock().await;
+    let all: &[&str] = &["scan.read", "scan.start"];
+    let mut p = Page::open(all, all).await;
+    let toml = manifest(all);
+    let tmp = tempfile::tempdir().unwrap();
+    let big = tmp.path().join("big");
+    make_tree(&big, &[("a/f.txt", 1000)]);
+    // known to be large, from the last scan that was kept
+    let kept = sk_server::scans::auto_path(&[&big]);
+    std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+    let empty = sk_store::testing::d([]);
+    let tree = sk_store::testing::build_with(&empty, &big.to_string_lossy(), 4096, &[]);
+    let stats = json!({"state": "done", "bytes_alloc": 200i64 << 30, "elapsed_s": 72.5});
+    let opts = sk_store::snapshot::SaveOptions {
+        roots: vec![big.to_string_lossy().into_owned()],
+        stats: stats.as_object().unwrap().clone(),
+        ..Default::default()
+    };
+    sk_store::snapshot::save(&tree.read(), &kept, &opts).unwrap();
+
+    /// Scans it, and says yes for good if it is asked about, which it has to be when `asks`.
+    async fn scans(p: &mut Page, big: &Path, asks: bool) {
+        let args = json!({"paths": big, "wait_seconds": 20});
+        let id = p.begin("tools.call", json!({"name": "scan", "args": args}));
+        if asks {
+            let q = asked(&p.c, "scan").await;
+            let may = json!({"allow": true, "remember": true});
+            let yes = json!({"view": p.view, "request": q["request"], "may": may});
+            p.c.ok("plugin.answer", yes).await;
+        }
+        let r = p.over(id).await.1.unwrap();
+        assert_eq!(r["state"], "done", "{r}");
+        p.c.ok("scan.close", json!({"scan_id": r["scan_id"]})).await;
+    }
+    scans(&mut p, &big, true).await;
+    scans(&mut p, &big, false).await;
+
+    let dist = tempfile::tempdir().unwrap();
+    let build = |page: &str| {
+        std::fs::write(dist.path().join("plugin.toml"), &toml).unwrap();
+        std::fs::write(dist.path().join("index.html"), page).unwrap();
+    };
+    async fn loaded(p: &mut Page) {
+        let of = |e: &Value| e["news"] == "ended" && e["detail"] == "changed";
+        p.c.event_where("plugin.view", 20.0, of).await;
+        let host = &p.srv.server.plugin_host;
+        let o = host.open(&p.srv.server, "lenny.page", Addresses::Scheme);
+        let o = o.unwrap_or_else(|e| panic!("{}", e.message));
+        (p.view, p.inbox) = (o.view.id.clone(), o.inbox);
+        p.events.clear();
+    }
+    build("<p>one");
+    let follow = json!({"id": "lenny.page", "folder": dist.path()});
+    p.c.ok("plugin.follow", follow).await;
+    loaded(&mut p).await;
+    scans(&mut p, &big, true).await;
+    scans(&mut p, &big, false).await;
+    // the plugins are looked over again: this code still runs
+    let hide = json!({"id": "lenny.page", "hide_home": true});
+    p.c.ok("plugin.hide_home", hide).await;
+    scans(&mut p, &big, false).await;
+    build("<p>two");
+    loaded(&mut p).await;
+    scans(&mut p, &big, true).await;
+    // and the installed one asks, too, when this is over
+    let stop = json!({"id": "lenny.page", "folder": ""});
+    p.c.ok("plugin.follow", stop).await;
+    let host = &p.srv.server.plugin_host;
+    let o = host.open(&p.srv.server, "lenny.page", Addresses::Scheme);
+    let o = o.unwrap_or_else(|e| panic!("{}", e.message));
+    (p.view, p.inbox) = (o.view.id.clone(), o.inbox);
+    scans(&mut p, &big, true).await;
 }

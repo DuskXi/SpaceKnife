@@ -2,6 +2,9 @@
 # plugin that goes for everything it must not reach, on every platform and in both shells. Where it
 # does not pass, plugins with code are not offered.
 #
+# Its last line says how much passed and what was left out. What can't be done somewhere is on a list with
+# its reason (tests/plugins/isolation/cannot.mjs); anything else that is left out fails.
+#
 # Runs when something that takes part in it changes (the views, the backend's side of them, the web
 # view libraries and Electron), before a release by hand, and once a week: WebView2 updates itself.
 name: Plugin isolation
@@ -12,18 +15,24 @@ on:
     paths: &paths
       - .github/workflows/plugin-isolation.yml
       - tests/plugins/isolation/**
+      - tests/plugins/ai-chat/webkit.mjs
+      - tools/ports.mjs
       - crates/sk-core/src/plugins/**
       - crates/sk-server/src/plugins.rs
       - crates/sk-server/src/plugins/**
+      - crates/sk-server/src/ports.rs
       - apps/desktop/src-tauri/Cargo.toml
       - apps/desktop/src-tauri/src/plugin_view*.rs
       - apps/desktop/app/components/plugins/**
       - apps/desktop/app/state/plugins.ts
+      - apps/desktop/app/state/pluginShow.ts
+      - apps/desktop/app/state/pluginHover.ts
       - apps/desktop/app/lib/floats.ts
       - apps/electron-shell/package.json
       - apps/electron-shell/src/main/index.ts
       - apps/electron-shell/src/main/pluginView.ts
       - apps/electron-shell/src/preload/**
+      - apps/electron-shell/src/shared/**
       - Cargo.lock
   pull_request:
     paths: *paths
@@ -46,7 +55,7 @@ jobs:
   isolation:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -68,7 +77,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libssl-dev xvfb openbox dbus-x11
+          # (xdotool: the real mouse and keyboard; x11-utils: another window to go to)
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libssl-dev xvfb openbox dbus-x11 xdotool x11-utils
 
       - name: Set up pnpm
         uses: pnpm/action-setup@v6
@@ -88,23 +98,32 @@ jobs:
         working-directory: apps/electron-shell
         run: pnpm install --frozen-lockfile && pnpm build
 
+      # Some of the tests have to look into the pages, which no build lets anybody do: they have a program of
+      # their own (inspectable.mjs changes a few lines while it builds; there is none for macOS). First,
+      # since both have the same name, and the one as it is stays there.
       - name: The programs
         run: |
+          [ "$RUNNER_OS" = macOS ] || node tests/plugins/isolation/inspectable.mjs "$RUNNER_TEMP/spaceknife-look.exe"
           cargo build --locked -p spaceknife-desktop --features probe,tauri/custom-protocol
           cargo build --locked -p sk-server --bin spaceknife-cli
 
+      # Linux: a screen of its own with a window manager, whose picture is in a file ($SKP_SCREEN)
       - name: Tauri
         run: |
           exe=target/debug/spaceknife; [ "$RUNNER_OS" = Windows ] && exe=$exe.exe
           run=(node tests/plugins/isolation/run.mjs --shell tauri --app "$PWD/$exe" --out out)
+          [ "$RUNNER_OS" = macOS ] || run+=(--look "$RUNNER_TEMP/spaceknife-look.exe")
           if [ "$RUNNER_OS" = Linux ]; then
-            export GDK_BACKEND=x11 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1 SKP_ELECTRON_ARGS=--no-sandbox
-            xvfb-run -a -s "-screen 0 1500x950x24" dbus-run-session -- "${run[@]}"
+            export GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 SKP_ELECTRON_ARGS=--no-sandbox
+            export SKP_SCREEN="$RUNNER_TEMP/screen"; mkdir -p "$SKP_SCREEN"
+            xvfb-run -a -s "-screen 0 1500x950x24 -fbdir $SKP_SCREEN" dbus-run-session -- bash -c 'openbox & exec "$@"' - "${run[@]}"
           else
             "${run[@]}"
           fi
         env:
           SKP_LAN: "1"
+          # (as below; Windows: for both web views of the program that is looked into)
+          SKP_ELECTRON_ARGS: --enable-unsafe-swiftshader
 
       # the shell of the rpm and the AppImage; macOS has the Tauri one only
       - name: Electron
@@ -113,13 +132,18 @@ jobs:
           cli=target/debug/spaceknife-cli; [ "$RUNNER_OS" = Windows ] && cli=$cli.exe
           run=(node tests/plugins/isolation/run.mjs --shell electron --cli "$PWD/$cli" --out out)
           if [ "$RUNNER_OS" = Linux ]; then
-            export SKP_ELECTRON_ARGS=--no-sandbox
-            xvfb-run -a -s "-screen 0 1500x950x24" dbus-run-session -- "${run[@]}"
+            export SKP_ELECTRON_ARGS="--no-sandbox $SKP_ELECTRON_ARGS"
+            export SKP_SCREEN="$RUNNER_TEMP/screen"; mkdir -p "$SKP_SCREEN"
+            xvfb-run -a -s "-screen 0 1500x950x24 -fbdir $SKP_SCREEN" dbus-run-session -- bash -c 'openbox & exec "$@"' - "${run[@]}"
           else
             "${run[@]}"
           fi
         env:
           SKP_LAN: "1"
+          # the runners have no graphics card: without this there is no WebGL, and no picture. For these
+          # tests only, on the command line of the shell as it is built here: no release has it, neither
+          # for its window nor for a plugin's page
+          SKP_ELECTRON_ARGS: --enable-unsafe-swiftshader
 
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}

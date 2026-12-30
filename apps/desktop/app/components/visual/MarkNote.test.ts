@@ -94,8 +94,6 @@ it("names a block that is too small for its name", async () => {
 it("lights a chart's row for as long as it is asked to", () => {
   lightUp("v1", { generation: 1, nodes: [3, 4] });
   expect(get().views.v1!.hint).toEqual({ generation: 1, nodes: [3, 4] });
-  lightUp("v1", { cls: "video", node: 0 });
-  expect(get().views.v1!.hint).toEqual({ cls: "video", node: 0 });
   lightUp("v1", null);
   expect(get().views.v1!.hint).toBeUndefined();
   const before = get().views;

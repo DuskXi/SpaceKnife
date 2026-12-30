@@ -20,7 +20,7 @@ The top of the page is a dashboard:
 - **Volumes**: how many local volumes there are, and how many SpaceKnife knows from a scan or a snapshot.
 - **Fastest link**: the fastest connection of any disk, what it carries and which disk it is.
 - **File classes**: one big bar that adds up the [file classes](../tags-classes/) of every volume whose mix is known (an open scan, or what was kept of the last one), with each class's size and share below, and a thinner bar for the drives that are not on this computer; the line under the title names the volumes it covers and the local volumes with no complete scan yet.
-- **Capacity by type**: a bar of the capacity by storage type, from the fastest (NVMe SSD, brightest) to the slowest (external drives and cards); the table under it gives each type's disks, size and share.
+- **Capacity by type**: a bar of the capacity by storage type, from the fastest (NVMe SSD, brightest) to the slowest (external drives and cards); the table under it gives each type's disks, size and share. Rest the pointer on a row of the legend or a piece of the bar and the others fade; the file classes do the same, on the bar of every volume below as well, so pointing at **Video** shows which disks it is on.
 - **Findings**: what is worth knowing, the ones to look at first:
 
 | Finding | When |

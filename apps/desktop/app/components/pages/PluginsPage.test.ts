@@ -58,6 +58,7 @@ const plugin = (p: Partial<PluginInfo> = {}): PluginInfo => ({
   width: 0,
   height: 0,
   waits: false,
+  following: "",
   quotes: false,
   busy: false,
   cpu_ms: 0,
@@ -158,6 +159,38 @@ describe("PluginsPage", () => {
     const boxes = w.find('[role="dialog"]').findAll('input[type="checkbox"]');
     expect((boxes.at(-1)!.element as HTMLInputElement).checked).toBe(false);
     expect(w.find('[role="dialog"]').text()).toContain("0.9.0");
+  });
+
+  // docs/plugins.md, section 8.9
+  it("follows the folder that its author builds into, asks first about one that is synced, and stops", async () => {
+    window.sk.dialog.openFolders = async () => ["/home/lenny/page/dist"];
+    const w = await page(list([plugin()]));
+    await w.find("button[aria-expanded]").trigger("click");
+    sent.answers["plugin.follow"] = { synced_by: "OneDrive", list: list([plugin()]) };
+    await button(w, "开发：跟着文件夹…").trigger("click");
+    expect(w.text()).toContain("不再给你看改了什么");
+    await button(w, "确定").trigger("click");
+    await flushPromises();
+    expect(last()).toEqual(["plugin.follow", { id: "lenny.page", folder: "/home/lenny/page/dist", sure: false }]);
+    expect(w.text()).toContain("由 OneDrive 同步");
+    sent.answers["plugin.follow"] = { synced_by: "", list: list([plugin({ following: "/home/lenny/page/dist" })]) };
+    await button(w, "仍然跟着它").trigger("click");
+    await flushPromises();
+    expect(last()).toEqual(["plugin.follow", { id: "lenny.page", folder: "/home/lenny/page/dist", sure: true }]);
+    expect(w.text()).toContain("没有人看过新的代码");
+    expect(w.findAll("button").some((b) => b.text().includes("开发：跟着文件夹"))).toBe(false);
+    await button(w, "停下").trigger("click");
+    await flushPromises();
+    expect(last()).toEqual(["plugin.follow", { id: "lenny.page", folder: "", sure: false }]);
+  });
+
+  it("offers that only for what came from a file, has a page and is on", async () => {
+    const source = { ...plugin().source, kind: "official" as const };
+    for (const p of [{ source }, { code: false }, { enabled: false }]) {
+      const w = await page(list([plugin(p)]));
+      await w.find("button[aria-expanded]").trigger("click");
+      expect(w.findAll("button").some((b) => b.text().includes("开发：跟着文件夹"))).toBe(false);
+    }
   });
 
   it("says that data was left by one uninstalled before, and deletes it", async () => {
@@ -319,7 +352,7 @@ describe("PluginsPage", () => {
   });
 
   const offer: PluginOffer = { id: "spaceknife.helper", name: "助手", description: "回答问题", icon: "", listed: false, code: true, version: "1.0.0", size: 2048, permissions: ["读扫描结果", "联网"], problem: "", installed: "", by_name: false };
-  const catalog: PluginCatalog = { offers: [offer], no_keys: false, tryout: "", catalog_at: Date.now() / 1000, advisories_at: Date.now() / 1000, advisories_made: "2026-12-28T00:00:00Z", old: false, due: false, problem: "" };
+  const catalog: PluginCatalog = { offers: [offer], nowhere: false, tryout: "", catalog_at: Date.now() / 1000, advisories_at: Date.now() / 1000, advisories_made: "2026-12-28T00:00:00Z", old: false, due: false, problem: "" };
 
   it("fetches the catalogs only when it is time to, and installs one of them through the dialog", async () => {
     sent.answers["plugin.catalog"] = { ...list([]), catalog };
@@ -347,7 +380,7 @@ describe("PluginsPage", () => {
     const cases: [Partial<PluginList>, string, boolean][] = [
       [{ catalog: never }, "还没有取到。下面是这份程序自带的名单", true],
       [{ catalog: { ...never, problem: "没有回应" } }, "没有取到：没有回应", true],
-      [{ catalog: { ...never, no_keys: true } }, "还不能核对官方插件", false],
+      [{ catalog: { ...never, nowhere: true } }, "两处都没有找到官方插件的名单。下面是这份程序自带的", true],
       [{ catalog, no_code: "从微软商店装的只能用扩展包" }, "从微软商店装的只能用扩展包", true],
       [{ catalog: { ...catalog, old: true } }, "超过 14 天没有取到新的", true],
     ];

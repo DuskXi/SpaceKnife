@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import type { IoStatus, ScanStatus } from "@/protocol/generated";
+import type { IoStatus, ScanRootInfo, ScanStatus } from "@/protocol/generated";
 
-import { curveSummary, fmtMs, loadCurve, targetName } from "./scanProgress";
+import { curveSummary, fmtMs, loadCurve, methodText, rootState, targetName } from "./scanProgress";
 
 const io = (patch: Partial<IoStatus> = {}): IoStatus =>
   ({
@@ -46,5 +46,34 @@ describe("scan progress helpers", () => {
     expect(targetName(scan("C:\\Users\\me\\", false), "x")).toBe("me");
     expect(targetName({ roots: [] } as unknown as ScanStatus, "title")).toBe("title");
     expect([fmtMs(0.123), fmtMs(4.56), fmtMs(12.4)]).toEqual(["0.12", "4.6", "12"]);
+  });
+});
+
+describe("a scan of several places", () => {
+  const root = (path: string, more: Partial<ScanRootInfo>): ScanRootInfo =>
+    ({ path, node: 1, whole_volume: true, volume: null, synced_by: "", method: "hard", phase: "", fallback: "", done: false, items: 0, bytes_alloc: 0, elapsed_s: 0, disk: "", ...more }) as ScanRootInfo;
+  const scan = (roots: ScanRootInfo[], method = "hard") => ({ source: "scan", method, roots }) as unknown as ScanStatus;
+
+  it("says how many are read which way", () => {
+    const [c, w] = [root("C:\\", { method: "mft" }), root("W:\\", {})];
+    expect(methodText(scan([c, w]))).toBe("MFT 快速扫描 1 个 · 硬扫描 1 个");
+    expect(methodText(scan([c], "mft"))).toBe("MFT 快速扫描");
+    expect(methodText(scan([w]))).toBe("硬扫描");
+  });
+
+  it("names them, up to three", () => {
+    const [c, w] = [root("C:\\", {}), root("/srv/data", { whole_volume: false })];
+    expect(targetName(scan([c]), "x")).toBe("C:");
+    expect(targetName(scan([c, w]), "x")).toBe("C:、data");
+    expect(targetName(scan([c, w, c, w]), "x")).toBe("4 个位置");
+    expect(targetName(scan([]), "x")).toBe("x");
+    expect(targetName(scan([root("/", {})]), "x")).toBe("/");
+  });
+
+  it("says how far each one is", () => {
+    expect(rootState(root("C:\\", { phase: "waiting", method: "mft" }))).toBe("等待读取");
+    expect(rootState(root("C:\\", { phase: "mft", method: "mft" }))).toBe("正在读取 MFT 主文件表…");
+    expect(rootState(root("W:\\", { items: 1200 }))).toBe("1,200 项");
+    expect(rootState(root("W:\\", { items: 1200, done: true, elapsed_s: 3.31 }))).toBe("1,200 项 · 3.3 秒");
   });
 });

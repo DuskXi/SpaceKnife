@@ -21,6 +21,7 @@ pub mod advisories;
 pub mod catalog;
 pub mod content;
 pub mod explain;
+pub mod follow;
 pub mod git;
 pub mod icon;
 pub mod keys;
@@ -33,6 +34,7 @@ pub mod registry;
 pub mod shelf;
 pub mod signed;
 pub mod storage;
+pub mod traces;
 pub mod vault;
 mod zip;
 
@@ -50,7 +52,7 @@ use address::{Address, Reach};
 use advisories::{Told, What};
 use content::Content;
 use explain::{Change, Notice};
-use manifest::{Host, Manifest, OFFICIAL_PREFIX, Permission, Place};
+use manifest::{Host, Manifest, Permission, Place};
 pub use package::PackageError as Error;
 use package::{Digests, Files};
 use registry::{Bound, Filled, Left, Record, Registry, Source, Stamp};
@@ -332,6 +334,8 @@ pub struct Consent {
 struct Inner {
     /// the switch over all plugins
     on: bool,
+    /// what is installed was read
+    read: bool,
     stamp: Stamp,
     /// why the registry can't be read; "" when it can
     problem: String,
@@ -354,7 +358,13 @@ pub struct Plugins {
     /// never held while the disk is read: every call of a plugin's page looks here first, on the
     /// threads that carry everybody's messages
     inner: Mutex<Inner>,
+    /// told where a change is now: a test holds it there while something else is done
+    #[cfg(test)]
+    at: Mutex<Option<NowAt>>,
 }
+
+#[cfg(test)]
+type NowAt = Arc<dyn Fn(&str) + Send + Sync>;
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -384,6 +394,16 @@ impl Plugins {
             recovered: false.into(),
             loading: Mutex::default(),
             inner: Mutex::default(),
+            #[cfg(test)]
+            at: Mutex::default(),
+        }
+    }
+
+    #[cfg(test)]
+    fn now_at(&self, place: &str) {
+        let at = self.at.lock().clone();
+        if let Some(f) = at {
+            f(place);
         }
     }
 
@@ -416,11 +436,34 @@ impl Plugins {
     /// takes it out of use). What was read before and agreed to since is not read again; true
     /// when anything about the plugins changed.
     pub fn load(&self, on: bool) -> bool {
+        self.read(|_| Some(on))
+    }
+
+    /// The same, with the switch as it is: also when it is changed while this waits for its turn.
+    pub fn reload(&self) -> bool {
+        self.read(|g| Some(g.on))
+    }
+
+    /// The same, with the switch as `on` says when it is this one's turn; nothing when that is so
+    /// already. Whoever comes last has asked last: what the user said last holds.
+    pub fn follow(&self, on: impl Fn() -> bool) -> bool {
+        self.read(|g| Some(on()).filter(|on| g.on != *on || !g.read))
+    }
+
+    fn read(&self, switch: impl Fn(&Inner) -> Option<bool>) -> bool {
         if !self.recovered.swap(true, Ordering::Relaxed) {
             self.recover();
         }
-        self.shelf.load();
+        #[cfg(test)]
+        self.now_at("load");
         let _one = self.loading.lock();
+        // (only who holds `loading` changes the switch)
+        let Some(on) = switch(&self.inner.lock()) else {
+            return false;
+        };
+        #[cfg(test)]
+        self.now_at("reading");
+        self.shelf.load();
         // before the file: a change after this is another stamp
         let stamp = registry::stamp(&self.dirs.registry);
         let (registry, problem) = match registry::read(&self.dirs.registry) {
@@ -475,6 +518,7 @@ impl Plugins {
                     && a.checked == b.checked
             });
         g.on = on;
+        g.read = true;
         g.stamp = stamp;
         g.problem = problem;
         g.installed = installed;
@@ -484,11 +528,6 @@ impl Plugins {
             use_content(on, &g.installed);
         }
         !same
-    }
-
-    /// Whether what is installed was read at all yet.
-    pub fn was_read(&self) -> bool {
-        self.recovered.load(Ordering::Relaxed)
     }
 
     /// Whether another process changed the registry since it was read.
@@ -668,6 +707,7 @@ impl Plugins {
             message: shown(r.problems).join("\n"),
         })?;
         let (content, mut problems) = Content::read(&manifest, &files);
+        problems.extend(page::unbuilt(&manifest, &files));
         problems.extend(self.objections(&manifest, &content, &source));
         let problems = shown(problems);
         let replaces = |version: String, old: Source, left: bool, new_permissions| {
@@ -750,28 +790,7 @@ impl Plugins {
 
     /// Why a plugin from `source` can't be installed here.
     fn objections(&self, m: &Manifest, content: &Content, source: &Source) -> Vec<String> {
-        let mut out = Vec::new();
-        let official = *source == Source::Official;
-        let rules = || {
-            content.rules.iter().any(|r| {
-                let own = [&r.text.title, &r.text.note, &r.text.app];
-                let translated = r.i18n.values().flatten().filter(|(k, _)| *k != "reason");
-                own.into_iter()
-                    .chain(translated.map(|(_, v)| v))
-                    .any(|v| manifest::names_us(v))
-            })
-        };
-        if !official && (m.names_us() || rules()) {
-            out.push(tr!(
-                "插件、作者和各种标题的名字里不能有 SpaceKnife：会让人以为是我们做的"
-            ));
-        }
-        if (*source == Source::Official) != m.id.starts_with(OFFICIAL_PREFIX) {
-            out.push(tr!(
-                "{prefix} 开头的 id 只给官方插件用",
-                prefix = OFFICIAL_PREFIX
-            ));
-        }
+        let mut out = passed_off(m, content, *source == Source::Official);
         out.extend(m.unfit(&self.host));
         if m.has_code()
             && let Err(no) = self.code
@@ -833,7 +852,7 @@ impl Plugins {
             self.vault.forget(&secret).ok();
         }
         self.inner.lock().previews.retain(|q| q.id != preview);
-        self.load(self.on());
+        self.reload();
         Ok(id)
     }
 
@@ -1042,7 +1061,7 @@ impl Plugins {
     fn edit(&self, id: &str, f: impl FnOnce(&mut Record) -> bool) -> Result<(), Error> {
         let done = registry::change(&self.dirs.registry, |r| Ok(r.plugins.get_mut(id).map(f)));
         let (done, _) = done.map_err(|e| io_error(&e))?;
-        self.load(self.on());
+        self.reload();
         match done {
             None => not_installed(id),
             Some(false) => error("refused", tr!("清单里没有要这个权限")),
@@ -1060,18 +1079,21 @@ impl Plugins {
     /// Switches a plugin on or off. On: its files are read and compared again first.
     pub fn enable(&self, id: &str, on: bool) -> Result<(), Error> {
         if on {
+            // from here on: the record goes back with what was read, and it may be changed meanwhile
+            let one = self.loading.lock();
             let Some(p) = self.get(id) else {
                 return not_installed(id);
             };
             let fresh = self.read_installed(id, &p.record);
             let state = fresh.state.clone();
-            {
-                let _one = self.loading.lock();
-                let mut g = self.inner.lock();
-                if let Some(slot) = g.installed.iter_mut().find(|q| q.id == id) {
-                    *slot = fresh;
-                }
+            #[cfg(test)]
+            self.now_at("enable");
+            let mut g = self.inner.lock();
+            if let Some(slot) = g.installed.iter_mut().find(|q| q.id == id) {
+                *slot = fresh;
             }
+            drop(g);
+            drop(one);
             match state {
                 State::Good => {}
                 State::Unfit(why) | State::Broken(why) => return error("refused", why),
@@ -1142,7 +1164,7 @@ impl Plugins {
             Ok(())
         });
         done.map_err(|e| io_error(&e))?;
-        self.load(self.on());
+        self.reload();
         Ok(())
     }
 
@@ -1303,7 +1325,7 @@ impl Plugins {
         for (secret, b) in gone.iter().flat_map(|g| &g.secrets) {
             left = left.and(self.vault.forget(&vault::name_of(id, secret, b)));
         }
-        self.load(self.on());
+        self.reload();
         if gone.is_some() || forgot {
             keys::still_there(left)
         } else {
@@ -1515,9 +1537,35 @@ fn rename(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
+/// What only the official plugins may call themselves, in one that isn't (or the other way round).
+fn passed_off(m: &Manifest, content: &Content, official: bool) -> Vec<String> {
+    let mut out = Vec::new();
+    let rules = || {
+        content.rules.iter().any(|r| {
+            let own = [&r.text.title, &r.text.note, &r.text.app];
+            let translated = r.i18n.values().flatten().filter(|(k, _)| *k != "reason");
+            own.into_iter()
+                .chain(translated.map(|(_, v)| v))
+                .any(|v| manifest::names_us(v))
+        })
+    };
+    if !official && (m.names_us() || rules()) {
+        out.push(tr!(
+            "插件、作者和各种标题的名字里不能有 SpaceKnife：会让人以为是我们做的"
+        ));
+    }
+    out.extend(manifest::id_for(&m.id, official).err());
+    out
+}
+
 /// `plugin check`: what is wrong with a plugin (a folder or a `.skplugin`), without installing or
-/// running anything. The manifest when it could be read, and the problems.
-pub fn check(path: &Path, host: &Host) -> (Option<(Manifest, Content, Files)>, Vec<String>) {
+/// running anything. The manifest when it could be read, and the problems. `official`: it is one of
+/// this program's own.
+pub fn check(
+    path: &Path,
+    host: &Host,
+    official: bool,
+) -> (Option<(Manifest, Content, Files)>, Vec<String>) {
     let files = match Files::read(path) {
         Ok(f) => f,
         Err(e) => return (None, vec![e.message]),
@@ -1527,6 +1575,8 @@ pub fn check(path: &Path, host: &Host) -> (Option<(Manifest, Content, Files)>, V
         Err(r) => return (None, shown(r.problems)),
     };
     let (content, mut problems) = Content::read(&m, &files);
+    problems.extend(page::unbuilt(&m, &files));
+    problems.extend(passed_off(&m, &content, official));
     problems.extend(m.unfit(host));
     (Some((m, content, files)), shown(problems))
 }

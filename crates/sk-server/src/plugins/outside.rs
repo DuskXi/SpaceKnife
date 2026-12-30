@@ -81,7 +81,7 @@ impl Outside {
     /// Reads again what is shown of the plugins, and tells the windows.
     pub async fn show(&self) {
         let s = self.0.clone();
-        let read = crate::compute::blocking(move || s.plugins.load(s.plugins.on()));
+        let read = crate::compute::blocking(move || s.plugins.reload());
         read.await.ok();
         crate::handlers::plugins::changed(&self.0);
     }

@@ -38,6 +38,9 @@ pub struct Spec {
     pub depends: Option<&'static str>,
     pub group_note: &'static str,
     pub kind: Kind,
+    /// Its options may change from version to version: a value of another one in the file is the
+    /// default then, and the rest of the file counts (else one bad value makes all of it invalid)
+    pub lenient: bool,
 }
 
 impl Spec {
@@ -74,6 +77,7 @@ impl Spec {
             depends: None,
             group_note: "",
             kind,
+            lenient: false,
         }
     }
     fn opts(mut self, o: &[(&'static str, &'static str)]) -> Spec {
@@ -112,6 +116,10 @@ impl Spec {
         self.group_note = n;
         self
     }
+    fn lenient(mut self) -> Spec {
+        self.lenient = true;
+        self
+    }
 }
 
 /// The load levels (message ids: translated when shown).
@@ -126,6 +134,12 @@ pub const LOAD_LEVELS: &[(&str, &str)] = &[
 /// The dark theme's presets, which also name the slot: the light theme has its own colour for each
 /// (design/tokens color.accent.*), so the stored value stays the same when the theme changes.
 pub const ACCENTS: [&str; 4] = ["#8B9CFF", "#D4FF3A", "#5EC8B8", "#F2A65A"];
+
+/// How the file classes are coloured, and the value where the programs are teal: plugins are told
+/// the colours of that one, the others have those of `v1.css` (sk-server, plugins/look.rs).
+pub const CLASS_COLORS: &str = "appearance.class_colors";
+pub const SINGLE: &str = "single";
+pub const TEAL: &str = "single_teal";
 
 const COLOR_MODES: &[(&str, &str)] = &[
     ("class", "文件类别"),
@@ -379,7 +393,7 @@ pub(crate) fn registry() -> Vec<Spec> {
         // ------------------------------------------------------------ 可视化 · 隐藏的文件夹
         // last, so the settings already numbered keep their place (the meta list's order)
         Spec::new("treemap.hidden_folders", C::Treemap, "隐藏的文件夹", "要隐藏的文件夹", "扫描视图里这些文件夹整个不占画面，其余的块放大填满；工具栏的「隐藏文件夹」（H）随时可以让它们回来。默认一个也没有", Folders, s(""))
-            .note("只影响画面：扫描到的数据、详情面板和各个列表都不变")
+            .note("只是不画出来：扫描到的数据、详情面板、列表和搜索都不变，插件和 AI 助手也照样看得到")
             .syn(&["hide", "hidden", "exclude", "ignore", "skip", "whitelist", "blacklist", "忽略", "排除", "白名单", "黑名单", "不扫描"]),
         // ------------------------------------------------------------ 插件
         Spec::new("plugins.enabled", C::Plugins, "插件", "使用插件", "总开关。关上以后所有插件都停用，它们的文件、数据和各自的开关都留着", Switch, b(false))
@@ -403,5 +417,32 @@ pub(crate) fn registry() -> Vec<Spec> {
         Spec::new("plugins.show_looking", C::Plugins, "插件", "标出插件正在看的文件夹", "AI 助手这类插件查一个文件夹时，在图上描出那一块，查完就灭；状态栏也写着在看哪里", Switch, b(true))
             .depends("plugins.enabled")
             .syn(&["plugin", "ai", "focus", "looking", "highlight", "高亮", "焦点", "助手"]),
+        // ------------------------------------------------------------ 文件类别 · 项目
+        Spec::new("classes.projects", C::Classes, "项目文件夹", "项目文件夹里的文件算什么", "项目是带着 .git、Cargo.toml、package.json 这类标志的文件夹。影响颜色、类别统计和 :class: 过滤", Segmented, s("files_and_output"))
+            .opts(&[
+                ("files_and_output", "文件本身，产物算代码"),
+                ("files", "文件本身"),
+                ("all", "都算代码"),
+            ])
+            .note("产物：编译出来的、下载的依赖包、版本库和开发缓存。没有类别的文件总是跟着项目算代码")
+            .syn(&["project", "code", "class", "dataset", "weights", "node_modules", "项目", "代码", "数据集", "权重", "类别"]),
+        // ------------------------------------------------------------ 外观 · 类别粗细、认得的地方、指着就亮
+        Spec::new("appearance.point_lights", C::Appearance, "树图视觉", "在图上亮出指着的那一行", "鼠标或键盘停在类别、图例、最大文件、标签这样的一行上时，图上对应的块盖上条纹，其余变暗；移开就恢复。不改过滤和选中", Switch, b(true))
+            .syn(&["point", "highlight", "legend", "list", "图例", "高亮", "条纹"]),
+        Spec::new("appearance.class_level", C::Appearance, "配色样式", "类别粗细", "按「类别」配色时分到多细：粗是大类，中把每一类分成几组（源代码、编译产物、依赖包……），细到语言和格式。工具栏的滑块和 Shift+C 改的是同一项", Segmented, s("medium"))
+            .opts(&[("coarse", "粗"), ("medium", "中"), ("fine", "细")])
+            .syn(&["class", "level", "detail", "language", "format", "slider", "颜色", "滑块"]),
+        Spec::new("appearance.known_places", C::Appearance, "树图视觉", "标出认得的地方", "Steam 游戏库、Docker 数据、Git 仓库这类认得的文件夹，在图上标出来，写明它是什么；路径里也括出来。只说明是什么，不表示可以删", Switch, b(true))
+            .syn(&["known", "places", "glow", "light", "steam", "docker", "git", "发光"]),
+        // the page shows each choice with a sample in its colours (apps/desktop SettingLook.vue)
+        Spec::new(CLASS_COLORS, C::Appearance, "配色样式", "类别的配色", "按「类别」配色时，每一类怎么上色。「一类多色」：一类里有好几种颜色，分得最细。「一类一色」：一类只有一种颜色，用深浅分，小块跟着周围走，层数多了也不乱。最后一种把「程序」从绿挪到青，离同样是绿的「数据」远一点", Segmented, s("several"))
+            .opts(&[("several", "一类多色"), (SINGLE, "一类一色"), (TEAL, "一类一色，程序偏青")])
+            .lenient()
+            .syn(&["class", "color", "colour", "palette", "scheme", "hue", "contrast", "颜色", "对比", "花", "色弱"]),
+        Spec::new("appearance.known_mark", C::Appearance, "树图视觉", "标记的样子", "认得的地方在图上怎么标：边上一道光，名字前面一根短竖条，或者只写它是什么", Segmented, s("bar"))
+            .opts(&[("light", "一道光"), ("bar", "短竖条"), ("name", "只写名字")])
+            .depends("appearance.known_places")
+            .lenient()
+            .syn(&["known", "places", "glow", "light", "bar", "mark", "发光", "竖条"]),
     ]
 }

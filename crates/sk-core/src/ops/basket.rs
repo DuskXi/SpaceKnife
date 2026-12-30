@@ -130,6 +130,7 @@ impl BasketItem {
             during_name: String::new(),
             facts: None,
             place: None, // the server knows this too
+            hidden: 0,
         }
     }
 }
@@ -634,6 +635,24 @@ impl Basket {
     pub fn get(&self, id: &str) -> Option<BasketItem> {
         let g = self.inner.lock();
         g.entries.iter().find(|e| e.item.id == id).map(Entry::out)
+    }
+
+    /// How many of the folders `inside` go with each item, by the item's id. One that is an item
+    /// itself is not in it; one that is a member of a group is.
+    pub fn holding(&self, nodes: &Nodes, inside: &[NodeId]) -> HashMap<String, i64> {
+        let mut g = self.inner.lock();
+        let mut out = HashMap::new();
+        for &id in inside {
+            let key = g.node_key(nodes, id);
+            let Some(item) = g.covering(&key) else {
+                continue;
+            };
+            if !g.entries.iter().any(|e| !e.group() && e.key == key) {
+                *out.entry(item).or_insert(0) += 1;
+            }
+        }
+        g.twins.clear();
+        out
     }
 
     /// Id of the item that covers `path` (it or an ancestor is in the basket), else None. By the

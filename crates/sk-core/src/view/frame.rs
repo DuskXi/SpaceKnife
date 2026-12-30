@@ -45,7 +45,15 @@ pub fn encode_frame_into(
         .column(col::TAG.0, &frame.tag)
         .column(col::TONE.0, &frame.tone)
         .column(col::BRANCH.0, &frame.branch)
-        .column(col::NAME_LEN.0, &d.name_len);
+        .column(col::NAME_LEN.0, &d.name_len)
+        .column(col::TOP.0, &frame.kinds.top)
+        .column(col::TOP_SHARE.0, &frame.kinds.top_share)
+        .column(col::MID.0, &frame.kinds.mid)
+        .column(col::MID_SHARE.0, &frame.kinds.mid_share)
+        .column(col::DETAIL.0, &frame.kinds.detail)
+        .column(col::DETAIL_SHARE.0, &frame.kinds.detail_share)
+        .column(col::PLACE.0, &frame.place)
+        .column(col::PLACE_PART.0, &frame.place_part);
     if let (Some(delta), Some(dstat)) = (&frame.delta, &frame.dstat) {
         b = b.column(col::DELTA.0, delta).column(col::DSTAT.0, dstat);
     }
@@ -143,9 +151,13 @@ pub fn frame_info(view: &View, frame: &Frame, seq: u64, reason: &str) -> FrameIn
             branch: r.branch,
             delta: r.delta,
             dstat: r.dstat,
+            place: r.place,
+            place_part: r.place_part,
         }),
         generation: frame.generation,
         hidden_folders: frame.hidden_folders,
+        class_tree: frame.class_tree,
+        known: frame.known.clone(),
     }
 }
 

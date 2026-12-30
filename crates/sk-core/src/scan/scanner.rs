@@ -60,6 +60,14 @@ impl RootInfo {
             whole_volume: self.whole_volume,
             volume: self.volume.as_ref().map(VolumeInfo::to_protocol),
             synced_by: crate::cloud::sync_folders().service_of(&self.path.to_string_lossy()),
+            method: Default::default(),
+            phase: String::new(),
+            fallback: String::new(),
+            done: false,
+            items: 0,
+            bytes_alloc: 0,
+            elapsed_s: 0.0,
+            disk: String::new(),
         }
     }
 }
@@ -82,7 +90,8 @@ pub struct ScanOptions {
     /// Folders to leave out as not accessible (macOS privacy-protected places; the caller passes
     /// `privacy::protected_folders()` when the user chose so). Only those inside a root apply.
     pub protect: Vec<PathBuf>,
-    /// The disk-load limit (io governor), if any.
+    /// The disk-load limit (io governor), if any, for every root ([`Scanner::set_disks`]: one per
+    /// disk).
     pub gate: Option<Arc<dyn IoGate>>,
     /// Test seam: called with `"list"` on a listing thread before each batch is listed and with
     /// `"fold"` on the scan's thread before each fold into the tree; a panic there stands for a
@@ -374,7 +383,9 @@ impl ScanProfile {
 
 struct Shared {
     state: ScanState,
-    queue: VecDeque<Task>,
+    /// folders to list, one queue per disk ([`Disks`])
+    queues: Vec<VecDeque<Task>>,
+    roots: Vec<RootState>,
     errors: i64,
     denied: Vec<String>,
     denied_reasons: Vec<String>,
@@ -411,7 +422,64 @@ struct Shared {
     lanes: Option<LaneProfile>,
 }
 
+/// How far one root is.
+#[derive(Clone, Copy, Debug, Default)]
+struct RootState {
+    /// its folders still to list, those being listed included
+    pending: usize,
+    /// read elsewhere ([`Scanner::take_root`]), and how far (0..1)
+    external: Option<f64>,
+    /// the scan's time when its last folder was listed, or its tree came in
+    done_after: Option<f64>,
+}
+
+/// One root's part of a scan of several ([`Scanner::root_progress`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RootProgress {
+    /// files and folders so far
+    pub items: i64,
+    pub bytes_alloc: i64,
+    pub done: bool,
+    /// seconds: until it was done, else the scan's so far
+    pub elapsed_s: f64,
+}
+
+/// The roots on one disk (their places in [`Scanner::roots`]) and its disk-load limit.
+pub type DiskRoots = (Vec<usize>, Option<Arc<dyn IoGate>>);
+
+/// The disks a scan reads: which one each root is on, and the disk-load limit of each.
+struct Disks {
+    of_root: Vec<usize>,
+    gates: Vec<Option<Arc<dyn IoGate>>>,
+}
+
 impl Shared {
+    /// Folders waiting to be listed.
+    fn queued(&self) -> usize {
+        self.queues.iter().map(VecDeque::len).sum()
+    }
+
+    fn queue_up(&mut self, disks: &Disks, tasks: impl IntoIterator<Item = Task>) {
+        for t in tasks {
+            let root = t.root as usize;
+            self.roots[root].pending += 1;
+            self.queues[disks.of_root[root]].push_back(t);
+        }
+    }
+
+    /// Folders of these roots were listed (`counts`: root, how many), and what was in them is
+    /// queued up.
+    fn listed(&mut self, counts: &[(u32, usize)]) {
+        let now = (self.before + Shared::run_time(self)).as_secs_f64();
+        for &(root, n) in counts {
+            let r = &mut self.roots[root as usize];
+            r.pending = r.pending.saturating_sub(n);
+            if r.pending == 0 && r.external.is_none() {
+                r.done_after = Some(now);
+            }
+        }
+    }
+
     /// This run so far, the time it was paused included (`elapsed_s`; the profile leaves it out).
     fn run_time_at(st: &Shared, now: Instant) -> Duration {
         st.started.map_or(Duration::ZERO, |s| {
@@ -438,14 +506,41 @@ impl Shared {
 
 enum Msg {
     /// a listed batch, or why it failed (an error of the listing, or the panic that stopped it)
-    Done(Box<Result<SliceResult, String>>, Option<Permit>),
+    Done(Box<Result<SliceResult, String>>, Option<Permit>, Batch),
     Wake,
+}
+
+/// How the batches of one disk are listed: with the time a batch has, and with little of it when
+/// few folders are left to share out.
+struct DiskOptions {
+    full: Arc<SliceOptions>,
+    short: Arc<SliceOptions>,
 }
 
 struct Job {
     tasks: Vec<Task>,
     opts: Arc<SliceOptions>,
     permit: Option<Permit>,
+    batch: Batch,
+}
+
+/// Where a batch came from: its disk, and how many folders of which roots it lists.
+struct Batch {
+    disk: usize,
+    counts: Vec<(u32, usize)>,
+}
+
+impl Batch {
+    fn of(disk: usize, tasks: &[Task]) -> Batch {
+        let mut counts: Vec<(u32, usize)> = Vec::new();
+        for t in tasks {
+            match counts.iter_mut().find(|c| c.0 == t.root) {
+                Some(c) => c.1 += 1,
+                None => counts.push((t.root, 1)),
+            }
+        }
+        Batch { disk, counts }
+    }
 }
 
 /// A hard scan of one or more roots into a [`Store`].
@@ -457,6 +552,7 @@ pub struct Scanner {
     store: Store,
     roots: RwLock<Vec<RootInfo>>,
     root_opts: Arc<Vec<RootOptions>>,
+    disks: RwLock<Arc<Disks>>,
     opts: ScanOptions,
     /// Calls in flight at most; `dynamic`: as many as the walker wants up to that.
     concurrency: usize,
@@ -534,7 +630,7 @@ impl Scanner {
         let store = Store::new();
         let mut infos = Vec::new();
         let mut root_opts = Vec::new();
-        let mut queue = VecDeque::new();
+        let mut queue: Vec<Task> = Vec::new();
         {
             let mut app = store.appender();
             for path in normalised {
@@ -591,7 +687,7 @@ impl Scanner {
                     btrfs_ids: super::winopts::env_switch("SPACEKNIFE_WIN_BTRFS_LINKS", false),
                     device: device_hint(vol.as_ref()),
                 });
-                queue.push_back(Task {
+                queue.push(Task {
                     target: Ref::Node(node as u64),
                     path: path.clone(),
                     root: (root_opts.len() - 1) as u32,
@@ -611,10 +707,20 @@ impl Scanner {
             0 => native_threads(),
             n => n,
         };
+        let n = root_opts.len();
+        let disks = Disks {
+            of_root: vec![0; n],
+            gates: vec![opts.gate.clone()],
+        };
+        let one = RootState {
+            pending: 1,
+            ..RootState::default()
+        };
         Ok(Scanner {
             store,
             roots: RwLock::new(infos),
             root_opts: Arc::new(root_opts),
+            disks: RwLock::new(Arc::new(disks)),
             concurrency,
             dynamic,
             opts,
@@ -622,7 +728,8 @@ impl Scanner {
             paused: AtomicBool::new(false),
             st: Mutex::new(Shared {
                 state: ScanState::Queued,
-                queue,
+                queues: vec![queue.into()],
+                roots: vec![one; n],
                 errors: 0,
                 denied: Vec::new(),
                 denied_reasons: Vec::new(),
@@ -653,6 +760,120 @@ impl Scanner {
             links: Mutex::new(LinkSet::new()),
             wake: Mutex::new(None),
         })
+    }
+
+    fn disks(&self) -> Arc<Disks> {
+        self.disks.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn gates(&self) -> Vec<Arc<dyn IoGate>> {
+        self.disks().gates.iter().flatten().cloned().collect()
+    }
+
+    /// The disks the roots are on, before the scan runs: the roots of each (their places in
+    /// [`Scanner::roots`], every root once) and its disk-load limit. The disks are read at the
+    /// same time, each within its own limit.
+    pub fn set_disks(&self, disks: Vec<DiskRoots>) {
+        let mut of_root = vec![0; self.root_opts.len()];
+        let mut gates = Vec::with_capacity(disks.len());
+        for (i, (roots, gate)) in disks.into_iter().enumerate() {
+            for r in roots {
+                of_root[r] = i;
+            }
+            gates.push(gate);
+        }
+        let disks = Arc::new(Disks { of_root, gates });
+        let mut st = self.st();
+        let tasks: Vec<Task> = st.queues.drain(..).flatten().collect();
+        st.queues
+            .resize_with(disks.gates.len().max(1), VecDeque::new);
+        for r in &mut st.roots {
+            r.pending = 0;
+        }
+        st.queue_up(&disks, tasks);
+        *self.disks.write().unwrap_or_else(|e| e.into_inner()) = disks;
+    }
+
+    // one root's tree comes from elsewhere (an MFT read) while the others are listed
+
+    /// This root is read elsewhere: nothing of it is listed, and [`Scanner::run`] waits for
+    /// [`Scanner::graft_root`] or [`Scanner::return_root`]. Only a root of which nothing was
+    /// listed yet.
+    pub fn take_root(&self, root: usize) -> bool {
+        let listed = self.store.read().child_count(self.roots()[root].node) != 0;
+        let mut st = self.st();
+        if listed || st.roots[root].pending == 0 {
+            return false;
+        }
+        for q in &mut st.queues {
+            q.retain(|t| t.root as usize != root);
+        }
+        st.roots[root] = RootState {
+            external: Some(0.0),
+            ..RootState::default()
+        };
+        true
+    }
+
+    /// The roots taken whose tree is not here yet.
+    pub fn taken_roots(&self) -> Vec<usize> {
+        let st = self.st();
+        let roots = st.roots.iter().enumerate();
+        let taken = roots.filter(|(_, r)| r.external.is_some());
+        taken.map(|(i, _)| i).collect()
+    }
+
+    /// How far the reading of a root taken is (0..1).
+    pub fn root_read(&self, root: usize, done: f64) {
+        if let Some(e) = &mut self.st().roots[root].external {
+            *e = done.clamp(0.0, 1.0);
+        }
+    }
+
+    /// The tree of a root taken: everything below it comes in at once.
+    pub fn graft_root(&self, root: usize, tree: Store) -> Result<(), sk_store::StoreError> {
+        let node = self.roots()[root].node;
+        self.store.appender().graft(&[(1, node)], tree)?;
+        let mut st = self.st();
+        st.roots[root].external = None;
+        st.listed(&[(root as u32, 0)]);
+        drop(st);
+        self.wake();
+        Ok(())
+    }
+
+    /// A root taken could not be read there (or not to its end): it is listed after all.
+    pub fn return_root(&self, root: usize) {
+        let mut st = self.st();
+        st.roots[root].external = None;
+        let task = Task {
+            target: Ref::Node(self.roots()[root].node as u64),
+            path: self.roots()[root].path.clone(),
+            root: root as u32,
+            prior: Prior::UNKNOWN,
+        };
+        st.queue_up(&self.disks(), [task]);
+        drop(st);
+        self.wake();
+    }
+
+    /// How far each root is, in the order of [`Scanner::roots`].
+    pub fn root_progress(&self) -> Vec<RootProgress> {
+        let roots = self.roots();
+        let nodes = self.store.read();
+        let st = self.st();
+        let now = (st.before + Shared::run_time(&st)).as_secs_f64();
+        let ended = st.state == ScanState::Done;
+        roots
+            .iter()
+            .zip(&st.roots)
+            .map(|(r, s)| RootProgress {
+                items: nodes.tot_files(r.node) as i64 + nodes.tot_dirs(r.node) as i64,
+                bytes_alloc: nodes.tot_alloc(r.node),
+                done: s.done_after.is_some() || ended,
+                elapsed_s: s.done_after.unwrap_or(now),
+            })
+            .collect()
     }
 
     fn st(&self) -> MutexGuard<'_, Shared> {
@@ -739,7 +960,7 @@ impl Scanner {
 
     /// Folders are left to read (a stopped scan can go on with them).
     pub fn has_queue(&self) -> bool {
-        !self.st().queue.is_empty()
+        self.st().queued() > 0
     }
 
     /// Items of the last scan of the same roots: progress by items, and the store reserves
@@ -774,10 +995,8 @@ impl Scanner {
         }
         // the gate is the disk's, not the scan's: left paused, a scan that is continued later (or
         // another one of the same disk) would wait for ever
-        if self.paused.swap(false, Ordering::SeqCst)
-            && let Some(g) = &self.opts.gate
-        {
-            g.resume();
+        if self.paused.swap(false, Ordering::SeqCst) {
+            self.gates().iter().for_each(|g| g.resume());
         }
         self.wake();
     }
@@ -802,9 +1021,7 @@ impl Scanner {
             self.paused.store(true, Ordering::SeqCst);
             st.paused_since = Some(Instant::now());
             drop(st);
-            if let Some(g) = &self.opts.gate {
-                g.pause();
-            }
+            self.gates().iter().for_each(|g| g.pause());
         }
     }
 
@@ -818,9 +1035,7 @@ impl Scanner {
         if self.paused() {
             Self::unpaused(&mut self.st());
             self.paused.store(false, Ordering::SeqCst);
-            if let Some(g) = &self.opts.gate {
-                g.resume();
-            }
+            self.gates().iter().for_each(|g| g.resume());
             self.wake();
         }
     }
@@ -845,9 +1060,7 @@ impl Scanner {
     pub fn fail(&self, message: &str) {
         if self.paused() {
             self.paused.store(false, Ordering::SeqCst);
-            if let Some(g) = &self.opts.gate {
-                g.resume();
-            }
+            self.gates().iter().for_each(|g| g.resume());
         }
         let mut st = self.st();
         Self::unpaused(&mut st);
@@ -863,7 +1076,7 @@ impl Scanner {
         st.state = state;
         st.finished = Some(Instant::now());
         st.finished_at = Some(chrono::Utc::now());
-        st.queue.clear();
+        st.queues.iter_mut().for_each(VecDeque::clear);
         st.current.clear();
     }
 
@@ -913,29 +1126,34 @@ impl Scanner {
         // once; the disk's gate holds them to the governor's concurrency (counted in listings) and
         // stops new ones while paused. Else a pool owned by each calling thread.
         let shared = super::shared_listing();
-        let listing_gate = if shared {
-            self.opts.gate.as_ref().and_then(|g| g.listing_gate())
-        } else {
-            None
-        };
+        let disks = self.disks();
         if shared {
             hardscan::listing_threads(true);
             hardscan::pace_report(true);
         }
-        let base = |budget: Duration| {
+        let base = |gate: Option<&Arc<dyn IoGate>>, budget: Duration| {
             let mut o = SliceOptions {
                 roots: self.root_opts.as_ref().clone(),
                 budget,
                 threads: if shared { 0 } else { 1 },
-                gate: listing_gate.clone(),
+                gate: gate.filter(|_| shared).and_then(|g| g.listing_gate()),
                 cancel: Some(self.cancel.clone()),
                 ..SliceOptions::default()
             };
             super::winopts::apply_env(&mut o); // skip_final, dot_check, keep_where_updated
             Arc::new(o)
         };
-        let full = base(self.opts.budget);
-        let short = base(self.opts.budget.min(Duration::from_millis(10)));
+        let fixed = super::fixed_budget();
+        let budget = fixed.unwrap_or(self.opts.budget);
+        let quick = fixed.unwrap_or(budget.min(Duration::from_millis(10)));
+        let opts: Vec<DiskOptions> = disks
+            .gates
+            .iter()
+            .map(|g| DiskOptions {
+                full: base(g.as_ref(), budget),
+                short: base(g.as_ref(), quick),
+            })
+            .collect();
         let failure: Option<String> = std::thread::scope(|scope| {
             let (job_tx, job_rx) = mpsc::channel::<Job>();
             let job_rx = Arc::new(Mutex::new(job_rx));
@@ -954,7 +1172,8 @@ impl Scanner {
                             };
                             let Ok(job) = job else { return };
                             let res = list_batch(job.tasks, &job.opts, self.opts.fault.as_ref());
-                            if tx.send(Msg::Done(Box::new(res), job.permit)).is_err() {
+                            let done = Msg::Done(Box::new(res), job.permit, job.batch);
+                            if tx.send(done).is_err() {
                                 return;
                             }
                         }
@@ -965,8 +1184,8 @@ impl Scanner {
                 &rx,
                 &job_tx,
                 &start,
-                &full,
-                &short,
+                &disks,
+                &opts,
                 &mut on_progress,
                 interval,
             );
@@ -990,9 +1209,7 @@ impl Scanner {
             };
             if self.paused() {
                 self.paused.store(false, Ordering::SeqCst);
-                if let Some(g) = &self.opts.gate {
-                    g.resume();
-                }
+                self.gates().iter().for_each(|g| g.resume());
             }
             Self::unpaused(&mut st);
             st.finished = Some(Instant::now());
@@ -1030,13 +1247,16 @@ impl Scanner {
         rx: &mpsc::Receiver<Msg>,
         jobs: &mpsc::Sender<Job>,
         start: &dyn Fn(usize) -> bool,
-        full: &Arc<SliceOptions>,
-        short: &Arc<SliceOptions>,
+        disks: &Disks,
+        options: &[DiskOptions],
         on_progress: &mut Option<&mut dyn FnMut(&ScanProgress)>,
         interval: Duration,
     ) -> Option<String> {
-        let gate = self.opts.gate.clone();
+        let gates = &disks.gates;
         let mut inflight = 0usize;
+        // of these, each disk's
+        let mut on_disk = vec![0usize; gates.len()];
+        let mut turn = 0usize;
         let mut started = 0usize;
         let mut last_report = Instant::now();
         let mut fail: Option<String> = None;
@@ -1046,112 +1266,141 @@ impl Scanner {
             if self.cancelled() || fail.is_some() {
                 break;
             }
-            if inflight == 0 && self.st().queue.is_empty() {
-                break;
+            if inflight == 0 {
+                let st = self.st();
+                if st.queued() == 0 && st.roots.iter().all(|r| r.external.is_none()) {
+                    break;
+                }
             }
             // the calls allowed and the disk-load limit's concurrency, time-weighted (profile)
             let allowed = self.allowed();
-            let limit = gate.as_ref().map(|g| g.concurrency());
+            let limits: Vec<Option<usize>> = gates
+                .iter()
+                .map(|g| g.as_ref().map(|g| g.concurrency()))
+                .collect();
             {
                 let now = Instant::now();
                 let dt = now.duration_since(last_tick).as_secs_f64();
                 last_tick = now;
                 let mut st = self.st();
                 if !self.paused() {
-                    st.calls_area += dt * limit.map_or(allowed, |l| l.clamp(1, allowed)) as f64;
-                    st.gate_area += dt * limit.unwrap_or(0) as f64;
+                    let calls = limits.iter().map(|l| l.map_or(allowed, |l| l.max(1)));
+                    st.calls_area += dt * calls.sum::<usize>().min(allowed) as f64;
+                    st.gate_area += dt * limits.iter().flatten().sum::<usize>() as f64;
                 }
             }
-            // dispatch
-            if !self.paused() {
-                loop {
-                    let allowed = self.allowed();
-                    let parallel = gate
-                        .as_ref()
-                        .map_or(allowed, |g| g.concurrency().clamp(1, allowed));
-                    if inflight >= parallel || self.st().queue.is_empty() {
-                        break;
-                    }
-                    let permit = match &gate {
-                        None => None,
-                        Some(g) => {
-                            let asked = Instant::now();
-                            let wait = if inflight == 0 { tick } else { Duration::ZERO };
-                            let p = g.permit(wait);
-                            if inflight == 0 {
-                                self.st().limited += asked.elapsed();
-                            }
-                            match p {
-                                Some(p) => Some(p),
-                                None => break,
-                            }
-                        }
-                    };
-                    if self.cancelled() || self.paused() {
-                        break; // the permit drops: given back
-                    }
-                    let (tasks, opts) = {
-                        let mut st = self.st();
-                        let n = st.queue.len();
-                        let share = (n / parallel.max(1)).clamp(1, self.opts.batch_tasks.max(1));
-                        let tasks: Vec<Task> = st.queue.drain(..share.min(n)).collect();
-                        let opts = if st.queue.len() < parallel {
-                            short.clone()
+            // dispatch: the disks take turns, each within its own limit, until none has a batch
+            // to give (or may start one)
+            let mut refused = 0;
+            while !self.paused() && refused < gates.len() {
+                let disk = turn % gates.len();
+                turn += 1;
+                let allowed = self.allowed();
+                let parallel = gates[disk]
+                    .as_ref()
+                    .map_or(allowed, |g| g.concurrency().clamp(1, allowed));
+                let (waiting, others) = {
+                    let st = self.st();
+                    let waiting = st.queues[disk].len();
+                    (waiting, st.queued() > waiting)
+                };
+                if inflight >= allowed || on_disk[disk] >= parallel || waiting == 0 {
+                    refused += 1;
+                    continue;
+                }
+                let permit = match &gates[disk] {
+                    None => None,
+                    Some(g) => {
+                        let asked = Instant::now();
+                        // nothing else to do meanwhile: wait for it here
+                        let idle = inflight == 0;
+                        let wait = if idle && !others {
+                            tick
                         } else {
-                            full.clone()
+                            Duration::ZERO
                         };
-                        st.inflight += 1;
-                        (tasks, opts)
-                    };
-                    if tasks.is_empty() {
-                        self.st().inflight -= 1;
-                        break;
-                    }
-                    if inflight >= started && started < self.concurrency.max(1) {
-                        if start(started) {
-                            started += 1;
-                        } else if started == 0 {
-                            return Some("cannot start a listing thread".into());
+                        let p = g.permit(wait);
+                        if idle {
+                            self.st().limited += asked.elapsed();
                         }
+                        if p.is_none() {
+                            refused += 1;
+                            continue;
+                        }
+                        p
                     }
-                    inflight += 1;
-                    {
-                        let mut st = self.st();
-                        st.calls_peak = st.calls_peak.max(inflight);
+                };
+                if self.cancelled() || self.paused() {
+                    break; // the permit drops: given back
+                }
+                let (tasks, opts) = {
+                    let mut st = self.st();
+                    let queue = &mut st.queues[disk];
+                    let n = queue.len();
+                    let share = (n / parallel.max(1)).clamp(1, self.opts.batch_tasks.max(1));
+                    let tasks: Vec<Task> = queue.drain(..share.min(n)).collect();
+                    let opts = if queue.len() < parallel {
+                        options[disk].short.clone()
+                    } else {
+                        options[disk].full.clone()
+                    };
+                    (tasks, opts)
+                };
+                if tasks.is_empty() {
+                    refused += 1; // the root was taken meanwhile
+                    continue;
+                }
+                refused = 0;
+                if inflight >= started && started < self.concurrency.max(1) {
+                    if start(started) {
+                        started += 1;
+                    } else if started == 0 {
+                        return Some("cannot start a listing thread".into());
                     }
-                    if jobs
-                        .send(Job {
-                            tasks,
-                            opts,
-                            permit,
-                        })
-                        .is_err()
-                    {
-                        return Some("the listing threads stopped".into());
-                    }
+                }
+                inflight += 1;
+                on_disk[disk] += 1;
+                {
+                    let mut st = self.st();
+                    st.inflight += 1;
+                    st.calls_peak = st.calls_peak.max(inflight);
+                }
+                let batch = Batch::of(disk, &tasks);
+                let job = Job {
+                    tasks,
+                    opts,
+                    permit,
+                    batch,
+                };
+                if jobs.send(job).is_err() {
+                    return Some("the listing threads stopped".into());
                 }
             }
             // collect what landed
-            let wait = if inflight == 0 && (self.paused() || gate.is_none()) {
-                tick
-            } else if inflight == 0 {
-                Duration::from_millis(1) // the gate held the batch (it waited a tick already)
+            let wait = if inflight == 0 {
+                let held = !self.paused() && self.st().queued() > 0;
+                if held && gates.len() == 1 {
+                    Duration::from_millis(1) // the gate held the batch (it waited a tick already)
+                } else {
+                    tick // paused, every disk's gate held its batch, or roots read elsewhere
+                }
             } else {
                 interval
                     .saturating_sub(last_report.elapsed())
                     .max(Duration::from_millis(1))
             };
-            let mut landed: Vec<SliceResult> = Vec::new();
-            let take = |msg: Msg,
-                        inflight: &mut usize,
-                        landed: &mut Vec<SliceResult>,
-                        fail: &mut Option<String>| {
-                if let Msg::Done(res, permit) = msg {
+            let mut landed: Vec<(SliceResult, Batch)> = Vec::new();
+            let mut take = |msg: Msg,
+                            inflight: &mut usize,
+                            landed: &mut Vec<(SliceResult, Batch)>,
+                            fail: &mut Option<String>| {
+                if let Msg::Done(res, permit, batch) = msg {
                     drop(permit);
                     *inflight -= 1;
+                    on_disk[batch.disk] -= 1;
                     self.st().inflight -= 1;
                     match *res {
-                        Ok(r) => landed.push(r),
+                        Ok(r) => landed.push((r, batch)),
                         Err(e) => *fail = Some(e),
                     }
                 }
@@ -1183,13 +1432,13 @@ impl Scanner {
         // cancelled (or failed): let the slices in flight land so the partial tree stays consistent
         while inflight > 0 {
             match rx.recv() {
-                Ok(Msg::Done(res, permit)) => {
+                Ok(Msg::Done(res, permit, batch)) => {
                     drop(permit);
                     inflight -= 1;
                     self.st().inflight -= 1;
                     if let Ok(r) = *res
                         && fail.is_none()
-                        && let Err(e) = self.apply(vec![r])
+                        && let Err(e) = self.apply(vec![(r, batch)])
                     {
                         fail = Some(e);
                     }
@@ -1202,17 +1451,23 @@ impl Scanner {
     }
 
     /// Folds results that came in together as one slice (fewer, larger calls into the store).
-    fn apply(&self, mut results: Vec<SliceResult>) -> Result<(), String> {
+    fn apply(&self, results: Vec<(SliceResult, Batch)>) -> Result<(), String> {
         if let Some(f) = &self.opts.fault {
             f("fold");
         }
         let t0 = Instant::now();
         let n = results.len() as u64;
-        let busy: Duration = results.iter().map(|r| r.elapsed).sum();
-        let mut res = results.swap_remove(0);
-        for r in results {
-            res.append(r);
+        let busy: Duration = results.iter().map(|(r, _)| r.elapsed).sum();
+        let mut counts: Vec<(u32, usize)> = Vec::new();
+        let mut res: Option<SliceResult> = None;
+        for (r, batch) in results {
+            counts.extend(batch.counts);
+            match &mut res {
+                Some(all) => all.append(r),
+                None => res = Some(r),
+            }
         }
+        let Some(res) = res else { return Ok(()) };
         let folded = {
             let mut app = self.store.appender();
             let mut links = self.links.lock().unwrap_or_else(|e| e.into_inner());
@@ -1226,7 +1481,8 @@ impl Scanner {
             );
         }
         let mut st = self.st();
-        st.queue.extend(folded.frontier);
+        st.queue_up(&self.disks(), folded.frontier);
+        st.listed(&counts);
         for (_, path, msg) in folded.denied {
             st.errors += 1;
             if st.denied.len() < MAX_RECORDED_DENIED {
@@ -1271,7 +1527,7 @@ impl Scanner {
             } else {
                 0.0
             },
-            gate_mean: (self.opts.gate.is_some() && wall_s > 0.0).then(|| st.gate_area / wall_s),
+            gate_mean: (!self.gates().is_empty() && wall_s > 0.0).then(|| st.gate_area / wall_s),
             busy_s: st.busy.as_secs_f64(),
             ingest_s: st.ingest.as_secs_f64(),
             limited_s: st.limited.as_secs_f64(),
@@ -1313,8 +1569,16 @@ impl Scanner {
         // By items when the last scan of these roots says how many there are; else by bytes against
         // the volume's used space, up to BYTES_CEILING (used space is no exact total).
         let expected = st.expected_items.unwrap_or(0);
-        let by_items = (expected > 0).then(|| items as f64 / expected as f64);
-        let by_bytes = (used > 0).then(|| alloc as f64 / used as f64);
+        // A root read elsewhere comes in all at once: until then it is as far as its read is.
+        let read: f64 = roots
+            .iter()
+            .zip(&st.roots)
+            .filter_map(|(r, s)| Some(r.volume.as_ref()?.used() as f64 * s.external?))
+            .sum();
+        let elsewhere = st.roots.iter().any(|r| r.external.is_some());
+        let by_items =
+            (expected > 0 && !(elsewhere && used > 0)).then(|| items as f64 / expected as f64);
+        let by_bytes = (used > 0).then(|| (alloc as f64 + read) / used as f64);
         let mut fraction = None;
         if st.state == ScanState::Done {
             fraction = (by_items.is_some() || by_bytes.is_some()).then_some(1.0);
@@ -1327,6 +1591,8 @@ impl Scanner {
         if running && elapsed >= ESTIMATE_AFTER_S {
             if by_items.is_some_and(|b| b < 1.0) && rate > 0.0 {
                 remaining = Some((expected - items) as f64 / rate);
+            } else if let Some(b) = by_bytes.filter(|b| elsewhere && *b > 0.02) {
+                remaining = (b < BYTES_CEILING).then(|| elapsed * (1.0 - b) / b);
             } else if by_bytes.is_some_and(|b| b < BYTES_CEILING) && byte_rate > 0.0 {
                 remaining = Some((used - alloc) as f64 / byte_rate);
             }
@@ -1339,7 +1605,7 @@ impl Scanner {
             bytes_alloc: alloc,
             bytes_size: size,
             errors: st.errors,
-            pending_dirs: st.queue.len() as i64,
+            pending_dirs: st.queued() as i64,
             current_path: st.current.clone(),
             elapsed_s: elapsed,
             rate,

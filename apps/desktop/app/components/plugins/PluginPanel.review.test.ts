@@ -14,6 +14,7 @@ it("the keyboard goes to the plugin when the user tabs into it, not each time th
   set({ plugin: { id: "a", name: "A", icon: "", source: "file", opens: ["right"], at: "right", width: 320, height: 280, view: "v1", phase: "ready", message: "", hidden: false, advisories: [] } });
   const w = mount(PluginPanel, { attachTo: document.body });
   const place = w.find<HTMLElement>(".plugin-place").element;
+  place.getBoundingClientRect = () => new DOMRect(700, 100, 300, 600); // (without a size it isn't there)
   place.focus(); // Tab
   expect(handed).toEqual([true]);
   // the user clicks into the filter box: the window's page gets the keyboard back, and a browser tells

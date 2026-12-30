@@ -14,7 +14,7 @@ export async function targets(port) {
 }
 
 /** 窗口里网页的左上角在屏幕的哪里。 */
-function origin() {
+export function origin() {
   // （一边列一边有窗口关掉，xdotool 就报错：再找一次）
   let win;
   for (let i = 0; !win; i++)

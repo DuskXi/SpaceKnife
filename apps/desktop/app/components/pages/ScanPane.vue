@@ -3,6 +3,7 @@
 <script setup lang="ts">
 import { onMounted, onScopeDispose, ref, shallowRef } from "vue";
 
+import ClassOnly from "@/components/classes/ClassOnly.vue";
 import ScanFilterFloater from "@/components/pages/ScanFilterFloater.vue";
 import ScanPaneHead from "@/components/pages/ScanPaneHead.vue";
 import CompareHoverCard from "@/components/shell/CompareHoverCard.vue";
@@ -50,6 +51,7 @@ const onMenu = (row: Hit, frame: VisualFrame, ev: MouseEvent) => openMenu(props.
     <div ref="map" class="pane-map">
       <Host :view-id="viewId" @hover="hover = $event" @menu="onMenu" />
       <ScanFilterFloater :view-id="viewId" />
+      <ClassOnly :view-id="viewId" />
       <HoverCard :hover="hover" :bounds="bounds" />
     </div>
   </section>

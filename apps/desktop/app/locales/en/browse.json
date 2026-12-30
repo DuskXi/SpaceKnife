@@ -267,9 +267,10 @@
  "1 个月 – 1 年": "1 month – 1 year",
  "1 年以上": "Over 1 year",
  "折叠的文件夹、「+N 项」": "Folded folders and “+N more”",
+ "混得更杂的文件夹、「+N 项」": "More mixed folders and “+N more”",
  "类别配色": "Class coloring",
  "按文件类别着色，类别和颜色在「文件类别」设置里改": "Colored by file class; the classes and their colors are set in File classes settings",
- "「N 个小项」取占一半及以上空间的类别，都不到一半的算「其他」": "“N small items” take the class holding at least half their space, Other when none does",
+ "「N 个小项」取占一半及以上空间的类别，都不到一半的算「其他」。折叠的文件夹里八成以上是同一类时，带一点那一类的颜色。": "“N small items” take the class holding at least half their space, Other when none does. A folded folder that is 80% or more of one class is tinted in its color.",
  "扁平配色": "Flat coloring",
  "所有文件同一种颜色，只比较大小": "Every file in one color: only the sizes compare",
  "文件和「N 个小项」": "Files and “N small items”",
@@ -284,6 +285,7 @@
  "距上次修改：{band}": "Since last modified: {band}",
  "距上次修改：{band}（占空间最多的一档）": "Since last modified: {band} (where most of the space is)",
  "大部分是「{cls}」": "Mostly {cls}",
+ "几种混着，八成以上是「{cls}」": "Several kinds, 80% or more {cls}",
  "多种类别混合，没有一类达到一半": "Mixed classes, none at half",
  "还有 {n} 个分支": "{n|# more branch|# more branches}",
  "右键打开「{page}」设置": "Right-click: {page} settings",
@@ -359,5 +361,12 @@
  "这个范围里不可能有结果": "Nothing can be in this range",
  "重解析点": "Reparse point",
  "音频文件": "Audio files",
- "* 和 ? 当普通字符": "* and ? as ordinary characters"
+ "* 和 ? 当普通字符": "* and ? as ordinary characters",
+ "在画面中隐藏这个文件夹": "Hide this folder from the picture",
+ "不再隐藏这个文件夹": "Stop hiding this folder",
+ "扫描的根不能隐藏": "The scan's root can't be hidden",
+ "这个设置现在不能修改": "This setting can't be changed right now",
+ "已隐藏「{name}」，只是不画出来：列表、插件和 AI 助手照样看得到。工具栏的「隐藏文件夹」（H）可以让它回来": "{name} is hidden from the picture only: lists, plugins and AI assistants still see it. Hide folders (H) in the toolbar brings it back",
+ "已隐藏「{name}」：放大在它里面时照常显示，回到外面就不占画面了": "{name} is hidden: zoomed into it, it shows as usual; outside it takes no room",
+ "「{name}」不再隐藏": "{name} is no longer hidden"
 }

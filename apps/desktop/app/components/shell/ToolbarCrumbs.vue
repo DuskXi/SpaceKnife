@@ -3,8 +3,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onScopeDispose, ref, watch } from "vue";
 
-import Icon from "@/components/ui/Icon.vue";
+import KnownPath from "@/components/ui/KnownPath.vue";
+import { usePathMarks } from "@/composables/usePathMarks";
 import { t } from "@/lib/i18n";
+import { crumbSpans } from "@/lib/knownPath";
 import { rootMark } from "@/lib/places";
 import { type Crumb, crumbLabel, CRUMBS_MIN, fullPath } from "@/lib/toolbar";
 import { call, viewCall } from "@/state/actions";
@@ -66,7 +68,11 @@ const onBlur = () => setTimeout(() => (editing.value = false), 150);
 async function jumpUp(steps: number): Promise<void> {
   for (let s = 0; s < steps; s++) await viewCall(props.viewId, "view.up");
 }
-const label = (c: Crumb, i: number) => crumbLabel(c, i, !!whole.value, tab.value.title);
+const names = computed(() => crumbs.value.map((c, i) => crumbLabel(c, i, !!whole.value, tab.value.title)));
+// the known places it leads through; what stands for several items (「N 个小项」) is no part of a path
+const marks = usePathMarks(() => ({ scanId: view.value?.state.scan_id, generation: view.value?.info?.generation ?? 0, nodes: crumbs.value.length ? [view.value!.state.zoom_node] : [] }));
+const folders = computed(() => crumbs.value.filter((c) => !/^(small|more):/.test(c.label)).length);
+const spans = computed(() => crumbSpans(marks.value[0], folders.value));
 function onCrumb(i: number): void {
   if (i === crumbs.value.length - 1) editing.value = true;
   else void jumpUp(crumbs.value.length - 1 - i);
@@ -78,18 +84,22 @@ function onCrumb(i: number): void {
     <input ref="input" spellcheck="false" :aria-label="t('路径')" :aria-invalid="!!error" @keydown="onKey" @blur="onBlur" />
     <span v-if="error" class="crumb-error">{{ error }}</span>
   </div>
-  <nav v-else class="crumbs" data-point="breadcrumbs" :aria-label="t('当前位置')" :data-fit-min="CRUMBS_MIN">
-    <span v-for="(c, i) in crumbs" :key="`${c.key}-${i}`" class="crumb-seg">
-      <span v-if="i > 0" class="crumb-arrow"><Icon name="chevronRight" :size="12" /></span>
-      <button
-        :class="i === crumbs.length - 1 ? 'crumb-cur' : 'crumb'"
-        :aria-label="i === crumbs.length - 1 ? t('{name}，编辑路径（Ctrl+L）', { name: label(c, i) }) : label(c, i)"
-        @click="onCrumb(i)"
-      >
-        <Icon v-if="i === 0" :class="place && ['tab-place', place.tone]" :name="place?.icon ?? 'drive'" />
-        {{ label(c, i) }}
-      </button>
-    </span>
+  <KnownPath
+    v-else-if="names.length"
+    look="crumbs"
+    data-point="breadcrumbs"
+    :aria-label="t('当前位置')"
+    :data-fit-min="CRUMBS_MIN"
+    :parts="names"
+    :spans="spans"
+    fit
+    :root-short="/^[A-Za-z]:/.exec(names[0]!)?.[0]"
+    :icon="place?.icon ?? 'drive'"
+    :icon-class="place ? ['tab-place', place.tone] : undefined"
+    :last-label="t('{name}，编辑路径（Ctrl+L）', { name: names[names.length - 1]! })"
+    @pick="onCrumb"
+  >
     <span v-if="atRoot && whole" class="crumb-note">{{ t("整个卷") }}</span>
-  </nav>
+  </KnownPath>
+  <nav v-else class="crumbs" data-point="breadcrumbs" :aria-label="t('当前位置')" :data-fit-min="CRUMBS_MIN" />
 </template>

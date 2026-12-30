@@ -272,6 +272,9 @@ pub fn serve(args: ServeArgs) -> i32 {
                 return 1;
             }
         };
+        if crate::ports::refused(handle.port) {
+            tracing::warn!("browsers refuse to connect to port {}", handle.port);
+        }
         let mut ready: Vec<(&str, Value)> = vec![
             ("event", "ready".into()),
             ("url", handle.url.clone().into()),

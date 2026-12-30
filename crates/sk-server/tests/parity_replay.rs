@@ -1428,6 +1428,9 @@ impl<'a> Run<'a> {
             ("SPACEKNIFE_UPDATE_FEED".to_owned(), self.feed.clone()),
             ("SPACEKNIFE_APP_VERSION".to_owned(), "0.3.4".to_owned()),
             ("SPACEKNIFE_INSTALL_KIND".to_owned(), "portable".to_owned()),
+            // a fixture in one slice: cut by the clock (10 ms), a busy machine gets its rows in
+            // another order, and with them entries of equal size (README.md, "Directory order")
+            ("SPACEKNIFE_SCAN_BUDGET_MS".to_owned(), "60000".to_owned()),
         ];
         if let Some(o) = self.sc["env"].as_object() {
             for (k, v) in o {
@@ -2267,18 +2270,21 @@ async fn replay_in(
     let moved = |e: &Value, a: &Value| cfg!(windows) && e == "C:\\" && a == drive.as_str();
     let bad: Vec<_> = diffs
         .into_iter()
-        .filter(|(p, e, a)| {
-            !moved(e, a)
-                && !known
-                    .iter()
-                    .any(|k| glob_match(k["path"].as_str().unwrap(), p))
-        })
+        .filter(|(p, e, a)| !moved(e, a) && !known.iter().any(|k| is_known(k, p, e, a)))
         .collect();
     Replayed {
         bad,
         other_order,
         places,
     }
+}
+
+/// Whether an entry of `known_diffs` is about this difference: its path, and where it says which
+/// values (`expected`, `actual`), those.
+fn is_known(k: &Value, path: &str, expected: &Value, actual: &Value) -> bool {
+    glob_match(k["path"].as_str().unwrap(), path)
+        && k.get("expected").is_none_or(|v| v == expected)
+        && k.get("actual").is_none_or(|v| v == actual)
 }
 
 fn report(name: &str, bad: &[(String, Value, Value)]) -> String {
@@ -2447,6 +2453,14 @@ fn normalizer_helpers_follow_the_python_rules() {
         "steps/*/wait_scan/monitor",
         "steps/12/wait_scan/io"
     ));
+    // split_known: an entry that names the values is about those only
+    let named = json!({"path": "**/scanned", "expected": 5, "actual": 7});
+    let any = json!({"path": "**/scanned"});
+    for (k, actual, known) in [(&named, 7, true), (&named, 8, false), (&any, 8, true)] {
+        let path = "steps/1/result/frame/scanned";
+        assert_eq!(is_known(k, path, &json!(5), &json!(actual)), known);
+    }
+    assert!(!is_known(&any, "steps/1/result/rows", &json!(5), &json!(7)));
     assert_eq!(replace_stamps("a/20261108-030158.sks"), "a/<stamp>.sks");
     assert_eq!(replace_stamps("120261108-030158"), "120261108-030158");
     assert_eq!(

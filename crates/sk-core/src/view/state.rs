@@ -20,16 +20,19 @@ use sk_protocol::compare::{CompareDirection, DSTAT_CHANGED, DSTAT_MOSTLY_MOVED, 
 use sk_protocol::filter::{FilterDiagnostic, FilterSyntax, TagColor};
 use sk_protocol::filter_expr::Query;
 use sk_protocol::filter_syntax::CompiledVocab;
+use sk_protocol::known::KnownPlace;
 use sk_protocol::view::{ColorModeName, DRAWLIST_LAYOUT, FilterModeName, ResultsSortName};
 use sk_store::{Flags, NodeId, Nodes, Store};
 
 use super::branch::BranchHues;
 use super::compare::CompareSource;
+use super::kinds::{KindCache, KindColumns};
 use super::places::PlaceCache;
 use super::tags::{TagStore, tag_index};
 use super::trash::{TrashCache, WithoutBins};
 use crate::filter::vocab::platform_vocab;
 use crate::filter::{FilterContext, FilterResult, NameIndex, evaluate_query, unix_now};
+use crate::i18n::t;
 use crate::layout::api::{ArraySizes, LayoutParams, OptValue, RootSpec, SizeSource, StoreSizes};
 use crate::layout::registry;
 use crate::layout::rows::{DrawList, KEY_MORE, KEY_NODE_MASK, KEY_SMALL, KEY_TAG_BITS, kind};
@@ -120,6 +123,8 @@ pub struct ViewContext {
     pub tags: Arc<Mutex<TagStore>>,
     pub trash: Arc<TrashCache>,
     pub places: Arc<PlaceCache>,
+    /// what takes the most of a folder
+    pub kinds: KindCache,
     /// the filter parser's vocabulary (the server replaces it when classes or language change)
     pub vocab: RwLock<Arc<CompiledVocab>>,
 }
@@ -150,7 +155,9 @@ impl ViewContext {
         tags: TagStore,
         basis: Arc<Basis>,
     ) -> Arc<ViewContext> {
-        let vocab = CompiledVocab::new(platform_vocab(basis.class_map().classes(), "zh"));
+        let map = basis.class_map();
+        let tree = crate::classtree::of(&map.full_table());
+        let vocab = CompiledVocab::new(platform_vocab(map.classes(), "zh", &tree));
         Arc::new(ViewContext {
             store,
             roots: RwLock::new(roots),
@@ -159,6 +166,7 @@ impl ViewContext {
             tags: Arc::new(Mutex::new(tags)),
             trash: Arc::new(TrashCache::new()),
             places: Arc::new(PlaceCache::new()),
+            kinds: KindCache::default(),
             vocab: RwLock::new(Arc::new(vocab)),
         })
     }
@@ -261,6 +269,8 @@ pub struct RootRow {
     pub branch: u8,
     pub delta: Option<i64>,
     pub dstat: Option<u8>,
+    pub place: u16,
+    pub place_part: u8,
 }
 
 /// The filter of a view.
@@ -295,6 +305,14 @@ pub struct Frame {
     pub tone: Vec<u8>,
     /// top-level branch colour slot per row (0 neutral, 1–8)
     pub branch: Vec<u8>,
+    /// the class that takes the most of a row, per level
+    pub kinds: KindColumns,
+    /// the tree the numbers in `kinds` are of
+    pub class_tree: u64,
+    /// known places: 1 + the place in `known` a row is a folder of, 0 none; and which folder of it
+    pub place: Vec<u16>,
+    pub place_part: Vec<u8>,
+    pub known: Vec<KnownPlace>,
     pub root: RootRow,
     pub selected_row: Option<usize>,
     /// (key, label) from the home root to the zoom root
@@ -317,6 +335,8 @@ pub struct Frame {
     pub generation: u64,
     /// [`View::hidden_folder_count`] when it was drawn (a scan reaching a listed folder)
     pub hidden_folders: u32,
+    /// the subtrees that were taken out of it ([`View::taken_out`]): in the scan, but nowhere here
+    pub taken: Vec<NodeId>,
 }
 
 /// Python's `searchsorted(TONE_LIMITS, age, side="right")`; unknown times are the oldest.
@@ -406,6 +426,8 @@ pub struct View {
     pub scanning: bool,
     /// node -> allocation change, shown with the next frame
     flashes: Mutex<HashMap<NodeId, i64>>,
+    /// what takes the most of a folder, of what the filter leaves in the picture
+    matched_kinds: KindCache,
     serial: u64,
     scratch: Vec<bool>,
 }
@@ -442,6 +464,7 @@ impl View {
             hide_folders: s.hide_folders,
             hidden_paths: s.hidden_folders,
             hidden_found: Mutex::new(None),
+            matched_kinds: KindCache::default(),
             font_scale: s.font_scale,
             aspect: s.aspect,
             filter_mode: s.filter_mode,
@@ -1017,6 +1040,7 @@ impl View {
         );
         frame.draw.visual = vis.id.clone();
         self.annotate(&nodes, &mut frame, res.as_deref(), sizes);
+        self.classify(&nodes, &mut frame, res.as_deref().filter(|_| hide), &out);
         if self.scanning {
             let (rows, root) = self.scanning_rows(&nodes, &frame.draw);
             for r in rows {
@@ -1032,6 +1056,7 @@ impl View {
         // read under the reader: no renumbering in between
         frame.generation = ctx.store.generation();
         frame.hidden_folders = self.hidden_nodes(&nodes).len() as u32;
+        frame.taken = out;
         drop(nodes);
         self.spare = self.last.replace(frame);
         self.last.as_ref().expect("just rendered")
@@ -1094,23 +1119,7 @@ impl View {
         {
             return ids.clone();
         }
-        let roots = nodes.roots();
-        let mut ids: Vec<NodeId> = self
-            .hidden_paths
-            .iter()
-            .filter_map(|p| {
-                let p = std::path::Path::new(p);
-                // macOS ignores case by default: a folder typed in another case is still it
-                if cfg!(target_os = "macos") {
-                    nodes.find_caseless(p)
-                } else {
-                    nodes.find_shown(p)
-                }
-            })
-            .filter(|&id| id != 0 && !roots.contains(&id))
-            .collect();
-        ids.sort_unstable();
-        ids.dedup();
+        let ids = all_listed(nodes, &self.hidden_paths);
         *found = Some((version, ids.clone()));
         ids
     }
@@ -1128,6 +1137,58 @@ impl View {
         self.hidden_paths = paths;
         *self.hidden_found.get_mut() = None;
         true
+    }
+
+    /// What 「在画面中隐藏这个文件夹」 can do with `node` (UI-W5-53), with `list` the folders of
+    /// treemap.hidden_folders as they are now: show it again when the list names it, else hide
+    /// it, or say why neither. Not the scan's root (it is never hidden), a file, a folder of the
+    /// MFT scan's pseudo folders (no place on disk), nor anything of a comparison. `generation`: the
+    /// numbering the node was read in; in another one it is something else by now.
+    pub fn folder_hide(&self, node: NodeId, generation: u64, list: &[String]) -> FolderHide {
+        if self.compare.is_some() {
+            return FolderHide::No(t("对比时不可用，先退出对比").to_owned());
+        }
+        let nodes = self.ctx.store.read();
+        // (gone: its folder was read again since, and it has another number now, or is deleted)
+        if generation != self.ctx.store.generation()
+            || node as usize >= nodes.len()
+            || nodes.flags(node).intersects(Flags::GONE)
+        {
+            return FolderHide::No(t("这个块已经不在视图里了，请再试一次").to_owned());
+        }
+        if node == 0 || nodes.roots().contains(&node) {
+            return FolderHide::No(t("扫描的根不能隐藏").to_owned());
+        }
+        let listed: Vec<String> = list
+            .iter()
+            .filter(|p| find_listed(&nodes, p) == Some(node))
+            .cloned()
+            .collect();
+        if !listed.is_empty() {
+            return FolderHide::Listed(listed);
+        }
+        if !nodes.is_dir(node) {
+            return FolderHide::No(t("只有文件夹可以隐藏").to_owned());
+        }
+        let pseudo = std::iter::once(node)
+            .chain(nodes.ancestors(node))
+            .any(|n| n > 0 && nodes.flags(n).intersects(Flags::VIRTUAL));
+        if pseudo {
+            return FolderHide::No(
+                t("NTFS 元数据与孤立文件只在 MFT 快速扫描里可见，没有对应的位置").to_owned(),
+            );
+        }
+        // the path as the protocol shows it: what the list holds must find this folder again. The
+        // list has one path per line, without the spaces around it: "a " would be the "a" beside it,
+        // and a name with a line break two entries, each maybe another folder's
+        let path = nodes.path_printable(node);
+        let kept = crate::settings::folder_list(&path);
+        if kept != [path.as_str()] || find_listed(&nodes, &path) != Some(node) {
+            return FolderHide::No(
+                t("这个文件夹的路径写成文字会指向别处，不能加进列表").to_owned(),
+            );
+        }
+        FolderHide::Hide(path)
     }
 
     fn in_bin(&self, nodes: &Nodes, bins: &[NodeId]) -> bool {
@@ -1291,6 +1352,48 @@ impl View {
         frame.dstat = dstat;
     }
 
+    /// The class of every row on each level, and the known places drawn. `res`: only what it
+    /// matches is in the picture.
+    fn classify(
+        &self,
+        nodes: &Nodes,
+        frame: &mut Frame,
+        res: Option<&FilterResult>,
+        taken: &[NodeId],
+    ) {
+        let classes = self.ctx.basis.classes(nodes);
+        let cache = if res.is_some() {
+            &self.matched_kinds
+        } else {
+            &self.ctx.kinds
+        };
+        cache.columns(nodes, &classes, &frame.draw, res, taken, &mut frame.kinds);
+        frame.class_tree = classes.kinds.tree.version;
+        let n = frame.draw.len();
+        frame.place.clear();
+        frame.place_part.clear();
+        frame.known.clear();
+        let Some(found) = classes.found() else {
+            frame.place.resize(n, 0);
+            frame.place_part.resize(n, 0);
+            return;
+        };
+        let draw = &frame.draw;
+        let folder = |i: usize| {
+            let is = matches!(draw.kind[i], kind::FOLDER | kind::COLLAPSED | kind::PENDING)
+                && draw.node[i] >= 0;
+            is.then_some(draw.node[i] as NodeId)
+        };
+        let whole = self.zoom.members.is_none() && self.zoom.node > 0;
+        let root = whole.then_some(self.zoom.node);
+        let rows = std::iter::once(root).chain((0..n).map(folder));
+        let (cells, known) = found.picture(nodes, rows);
+        (frame.root.place, frame.root.place_part) = cells[0];
+        frame.place.extend(cells[1..].iter().map(|c| c.0));
+        frame.place_part.extend(cells[1..].iter().map(|c| c.1));
+        frame.known = known;
+    }
+
     fn root_row(
         &self,
         nodes: &Nodes,
@@ -1390,6 +1493,8 @@ impl View {
             branch: 0,
             delta,
             dstat,
+            place: 0,
+            place_part: 0,
         }
     }
 
@@ -1646,6 +1751,48 @@ impl View {
         self.last = None;
         self.spare = None;
         self.refilter(None);
+    }
+}
+
+/// What 「在画面中隐藏这个文件夹」 / 「不再隐藏这个文件夹」 can do with a node
+/// ([`View::folder_hide`], UI-W5-53).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FolderHide {
+    /// Not listed, and it can be: the path the list gets (as the protocol shows it).
+    Hide(String),
+    /// The list names it: those entries, as written (taking them out shows it again).
+    Listed(Vec<String>),
+    /// Neither: why, in the interface language.
+    No(String),
+}
+
+/// The folders of `list` (treemap.hidden_folders) the store holds, sorted, none inside another; not
+/// a scan's root, which is never hidden.
+pub fn hidden_folders(nodes: &Nodes, list: &[String]) -> Vec<NodeId> {
+    outermost(nodes, all_listed(nodes, list))
+}
+
+/// The same with those inside another listed one.
+fn all_listed(nodes: &Nodes, list: &[String]) -> Vec<NodeId> {
+    let roots = nodes.roots();
+    let mut ids: Vec<NodeId> = list
+        .iter()
+        .filter_map(|p| find_listed(nodes, p))
+        .filter(|&id| id != 0 && !roots.contains(&id))
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+/// The node a folder of treemap.hidden_folders names in the scan, if it holds it.
+fn find_listed(nodes: &Nodes, path: &str) -> Option<NodeId> {
+    let p = std::path::Path::new(path);
+    // macOS ignores case by default: a folder typed in another case is still it
+    if cfg!(target_os = "macos") {
+        nodes.find_caseless(p)
+    } else {
+        nodes.find_shown(p)
     }
 }
 

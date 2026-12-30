@@ -89,6 +89,39 @@ fn listing(id: &str, versions: Value) -> Value {
     json!({"id": id, "name": "助手", "i18n": {"en": {"name": "Helper"}}, "repository": "https://github.com/lenny/tools", "versions": versions})
 }
 
+/// One day the files are signed twice, with a key of another kind as well (TODO.md, after quantum
+/// computers). The programs that are out by then don't know it: they pass it over, wherever it stands,
+/// and go by the one they know. It alone is no signature.
+#[test]
+fn a_signature_of_a_kind_nobody_knows_yet() {
+    let tmp = tempfile::tempdir().unwrap();
+    let s = shelf(tmp.path());
+    let base64 = base64::engine::general_purpose::STANDARD;
+    // (as long as those of ML-DSA-65, and with a word that isn't there today)
+    let later =
+        json!({"key": "official-pq-1", "alg": "ml-dsa-65", "sig": base64.encode([7u8; 3309])});
+    let odd = json!({"key": "official-pq-2", "sig": "not base64 at all"});
+    let mut serial = 0;
+    let mut take = |by: &[(&str, u8)], before: &[&Value], after: &[&Value]| {
+        serial += 1;
+        let listed = json!([listing("spaceknife.helper", json!([]))]);
+        let bytes = sign(Paper::Official, &catalog(serial, listed), by);
+        let mut file: Value = serde_json::from_slice(&bytes).unwrap();
+        let known = file["signatures"].as_array().unwrap().clone();
+        let all = before.iter().copied().chain(&known);
+        file["signatures"] = all.chain(after.iter().copied()).cloned().collect();
+        s.take(Paper::Official, &[file.to_string().into_bytes()])
+    };
+    take(&[O1], &[], &[&later]).unwrap();
+    take(&[O1], &[&later], &[]).unwrap();
+    take(&[O1], &[&later, &odd], &[&odd]).unwrap();
+    assert!(take(&[], &[&later], &[]).is_err());
+    assert!(
+        take(&[("official-1", 3)], &[&later], &[]).is_err(),
+        "nor does it make a wrong one good"
+    );
+}
+
 #[test]
 fn only_what_the_right_key_signed() {
     let tmp = tempfile::tempdir().unwrap();

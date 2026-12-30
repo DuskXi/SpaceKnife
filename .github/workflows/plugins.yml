@@ -43,9 +43,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # the official key in use, as the one line between the BEGIN and END of its public PEM; "" until there
-  # is one. The same as in crates/sk-core/src/plugins/signed.rs (tools/tests/plugin_catalog.test.mjs)
-  PUBLIC_KEY: ""
+  # the official key in use, as the one line between the BEGIN and END of its public PEM. The same as in
+  # crates/sk-core/src/plugins/signed.rs (tools/tests/plugin_catalog.test.mjs)
+  PUBLIC_KEY: "MCowBQYDK2VwAyEA6MO1ykZzr9fpbU/1WuO3ng9vXNESlPmJao89ocQ5ilE="
   KEY_NAME: official-1
   PLACES: https://dl.spaceknife.kaltsit.dev/plugins https://raw.githubusercontent.com/DuskXi/SpaceKnife/plugin-catalog
 

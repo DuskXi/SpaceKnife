@@ -135,6 +135,10 @@ pub struct BasketItem {
     /// say to keep
     #[serde(default)]
     pub facts: Option<ItemFacts>,
+    /// How many folders in it the user has hidden from the picture (treemap.hidden_folders): they
+    /// can't be seen there, and go with it
+    #[serde(default)]
+    pub hidden: i64,
 }
 
 /// What SpaceKnife itself knows of a file or folder, for the user who decides about it. Nothing in

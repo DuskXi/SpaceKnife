@@ -6,6 +6,7 @@
 //! The files are in two places. Both are asked for the lists, so that whoever has one of them can't
 //! hide a newer one; a package comes from the first that gives the right one.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use futures_util::future::join_all;
@@ -26,8 +27,7 @@ use super::repo::{Found, told};
 use super::updates::News;
 
 /// Where the files are, the one to ask first first: SpaceKnife's download host, which passes on what
-/// is in a branch of the main repository, and that branch itself. (Two ways to the same files.
-/// Without keys, [`Keys::OURS`], neither is asked.)
+/// is in a branch of the main repository, and that branch itself. (Two ways to the same files.)
 const PLACES: [&str; 2] = [
     "https://dl.spaceknife.kaltsit.dev/plugins",
     "https://raw.githubusercontent.com/DuskXi/SpaceKnife/plugin-catalog",
@@ -62,12 +62,26 @@ pub struct Fetching {
     tried_at: Mutex<i64>,
     /// why the last try came to nothing; "" else
     problem: Mutex<String>,
+    nowhere: AtomicBool,
 }
 
 impl Fetching {
     pub fn problem(&self) -> String {
         self.problem.lock().clone()
     }
+
+    /// In the last try every place said that it has none, as far as this computer knows from the start.
+    pub fn nowhere(&self) -> bool {
+        self.nowhere.load(Ordering::Relaxed)
+    }
+}
+
+/// Why one of the files wasn't got.
+enum No {
+    /// each of the places says that it has none, and none was ever seen here. So it is before the first
+    /// is published; that it is so can't be told from here
+    Nowhere,
+    Because(String),
 }
 
 fn places(out: &Outside) -> Vec<String> {
@@ -153,7 +167,7 @@ pub fn due(out: &Outside) -> bool {
 /// Whether the advisories are so old that something may be missing.
 pub fn old(out: &Outside) -> bool {
     let (advisories_at, _) = out.shelf().fetched_at();
-    chrono::Utc::now().timestamp() - advisories_at > OLD
+    advisories_at > 0 && chrono::Utc::now().timestamp() - advisories_at > OLD
 }
 
 /// Fetches the lists: first the advisories, which also say which keys still count, then the
@@ -168,24 +182,33 @@ pub async fn refresh(out: &Outside) {
         return;
     };
     *f.tried_at.lock() = chrono::Utc::now().timestamp();
-    let mut problem = String::new();
+    let (mut problem, mut nowhere) = (String::new(), false);
     for paper in [Paper::Advisories, Paper::Official, Paper::Listed] {
         if out.shelf().keys.of(paper).is_none() {
             continue;
         }
-        if let Err(e) = one(out, paper).await {
-            tracing::warn!("plugin catalog: {}: {e}", paper.name());
-            problem = e;
-            if paper == Paper::Advisories {
-                break;
+        match one(out, paper).await {
+            Ok(()) => continue,
+            Err(No::Nowhere) => {
+                tracing::info!("plugin catalog: none of the places has any");
+                nowhere = true;
             }
+            Err(No::Because(e)) => {
+                tracing::warn!("plugin catalog: {}: {e}", paper.name());
+                problem = e;
+            }
+        }
+        if paper == Paper::Advisories {
+            break;
         }
     }
     *f.problem.lock() = problem;
+    f.nowhere.store(nowhere, Ordering::Relaxed);
     out.show().await;
 }
 
-async fn one(out: &Outside, paper: Paper) -> Result<(), String> {
+/// One of the files, from each place that has it; and why, when a place didn't say.
+async fn ask(out: &Outside, paper: Paper) -> (Vec<Vec<u8>>, String) {
     let places = places(out);
     let all = join_all(places.iter().map(|p| async move {
         let got = get(out, p, paper.path(), MAX_BYTES);
@@ -202,17 +225,37 @@ async fn one(out: &Outside, paper: Paper) -> Result<(), String> {
             Err(e) => why = e,
         }
     }
+    (got, why)
+}
+
+async fn one(out: &Outside, paper: Paper) -> Result<(), No> {
+    let (got, why) = ask(out, paper).await;
     if got.is_empty() {
-        // there need not be one of these
-        return match paper {
-            Paper::Listed => Ok(()),
-            _ if why.is_empty() => Err(tr!("一处都没有取到")),
-            _ => Err(why),
-        };
+        if paper == Paper::Listed {
+            return Ok(()); // there need not be one of these
+        }
+        if !why.is_empty() {
+            return Err(No::Because(why));
+        }
+        if out.shelf().fetched_at() != (0, 0) {
+            return Err(No::Because(tr!("一处都没有取到")));
+        }
+        // the advisories, and no word of the catalog: to take a file away there needs no key
+        let (catalog, why) = ask(out, Paper::Official).await;
+        if !catalog.is_empty() {
+            let why = tr!("有官方插件的名单，却没有风险提示，所以没有用它");
+            return Err(No::Because(why));
+        }
+        return Err(if why.is_empty() {
+            No::Nowhere
+        } else {
+            No::Because(why)
+        });
     }
     let o = out.clone();
     let taken = crate::compute::blocking(move || o.shelf().take(paper, &got));
-    taken.await.unwrap_or_else(|e| Err(e.message))
+    let taken = taken.await.unwrap_or_else(|e| Err(e.message));
+    taken.map_err(No::Because)
 }
 
 /// Which catalog an id is in.
@@ -331,5 +374,6 @@ pub async fn find(out: &Outside, id: &str, version: &str) -> Result<Found, Error
         source,
         versions: versions.map(|r| r.version.to_string()).collect(),
         skipped,
+        built: None,
     })
 }

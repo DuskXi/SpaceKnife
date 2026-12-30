@@ -30,7 +30,7 @@ node tools/plugins/rehearse.mjs target/debug/spaceknife-cli
    openssl pkey -in official-2.pem -pubout
    ```
 
-   `official-2` 是备用的，离线保存，不放上网。两个**公钥**写进 `crates/sk-core/src/plugins/signed.rs`；`official-1` 的公钥（BEGIN 和 END 中间那一行）再写进 `.github/workflows/plugins.yml` 的 `PUBLIC_KEY`。两处不一致时测试会失败。
+   `official-2` 是备用的，离线保存，不放上网。两个**公钥**写在 `crates/sk-core/src/plugins/signed.rs`；`official-1` 的公钥（BEGIN 和 END 中间那一行）也写在 `.github/workflows/plugins.yml` 的 `PUBLIC_KEY`。两处不一致时测试会失败。这一步 2026-12-30 做好了，以后换钥匙时照样改这两处。
 2. **环境 `plugin-signing`**：只许 `main`，要你批准（Required reviewers），关掉管理员绕过；里面放机密 `PLUGIN_SIGNING_KEY`，内容是 `official-1.pem` 的全文。
 3. **环境 `plugin-publish`**：只许 `main`，不用批准，不放机密。
 4. **规则集**：发布的作业拿的是能写仓库内容的令牌，GitHub 没法只给一个分支。给 `main`、`dev` 和标签加上保护，不让工作流的令牌推；`plugin-catalog` 不许强推、不许删除。

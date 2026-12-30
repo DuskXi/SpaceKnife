@@ -48,7 +48,6 @@ const view = (scan: string): ViewData =>
     parse: null,
     filterText: "",
     filterSyntax: "skf",
-    hoverKey: null,
   }) as never;
 const show = async (q: Partial<PluginShow>, p: { hidden?: boolean } = {}): Promise<PluginShown> => {
   const all: PluginShow = { back: false, scan_id: "s1", node: null, zoom: false, generation: 3, marks: [], visual: null, depth: null, colors: null, filter: null, point_at: "", note: "", ...q };

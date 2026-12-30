@@ -2,10 +2,11 @@
 // instances and labels, treemap/gl.ts draws them; a zoom grows one block to the whole canvas.
 
 import { GlRenderer, type Picture } from "@/treemap/gl";
-import { paint, type PaintOptions, type TagItem } from "@/treemap/paint";
+import { paint, type PaintOptions, STRIDE, type TagItem } from "@/treemap/paint";
 import { drawTags, drawTexts, type PreparedText, prepareTexts } from "@/treemap/text";
 
 import { type HoverLook, NO_HOVER } from "../hoverLook";
+import { Fade } from "../recolor";
 import { type DrawPass, type Hit, type PaintSettings, type RectFrame, VISUAL_API, type VisualComponent, type VisualContext, type VisualInstance } from "../types";
 import { treemapGeometry } from "./geometry";
 import { treemapHover } from "./hover";
@@ -32,17 +33,21 @@ class TreemapInstance implements VisualInstance<RectFrame> {
   private tags: TagItem[] = [];
   private frame: RectFrame | null = null;
   private settings: PaintSettings | null = null;
+  private readonly fade = new Fade<PreparedText>(STRIDE);
 
   constructor(private readonly ctx: VisualContext) {
     this.renderer = rendererOf(ctx);
   }
 
-  setFrame(f: RectFrame, s: PaintSettings): void {
+  setFrame(f: RectFrame, s: PaintSettings, recolor = false): void {
+    this.fade.start(recolor && f === this.frame ? this.scratch : undefined, this.picture?.count ?? 0, this.texts);
     this.frame = f;
     this.settings = s;
     const painted = paint(f, this.options(f, s), this.scratch);
     this.scratch = painted.instances;
     this.picture = this.renderer.upload(painted.instances, painted.count, this.picture);
+    const from = this.fade.fills(painted.instances, painted.count);
+    if (from || this.picture.from) this.renderer.recolor(this.picture, from);
     this.texts = prepareTexts(this.ctx.text, painted.texts);
     this.tags = painted.tags;
   }
@@ -76,8 +81,9 @@ class TreemapInstance implements VisualInstance<RectFrame> {
     const f = this.frame;
     if (!f || !this.picture) return false;
     const m = p.zoom ? zoomTransform(f, p.zoom.row, p.zoom.t) : { sx: 1, sy: 1, tx: 0, ty: 0 };
+    if (this.fade.over(p.mix)) this.renderer.recolor(this.picture, null);
     this.renderer.use(f.info.width, f.info.height);
-    this.renderer.draw(this.picture, m.sx, m.sy, m.tx, m.ty, p.alpha);
+    this.renderer.draw(this.picture, m.sx, m.sy, m.tx, m.ty, p.alpha, p.mix, p.glow);
     this.drawLabels(p);
     return false;
   }
@@ -89,7 +95,7 @@ class TreemapInstance implements VisualInstance<RectFrame> {
     const m = p.zoom ? zoomTransform(f, p.zoom.row, p.zoom.t) : { sx: 1, sy: 1, tx: 0, ty: 0 };
     const ctx = this.ctx.text;
     ctx.setTransform(m.sx, 0, 0, m.sy, m.tx, m.ty);
-    drawTexts(ctx, this.texts, p.alpha, p.shade);
+    drawTexts(ctx, this.fade.texts(p.mix) ?? this.texts, p.alpha, p.shade);
     drawTags(ctx, this.tags, f.info.dpr, p.alpha, p.shade);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
   }

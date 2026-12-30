@@ -152,7 +152,7 @@ watch(catalog, (c) => {
 const advisoriesText = computed(() => {
   const c = catalog.value;
   if (!c) return "";
-  const out = [c.advisories_at ? t("{ago}取到的，是 {date} 的那一份。", { ago: fmtAgo(c.advisories_at), date: c.advisories_made.slice(0, 10) }) : t("还没有取到过。")];
+  const out = [c.advisories_at ? t("{ago}取到的，是 {date} 的那一份。", { ago: fmtAgo(c.advisories_at), date: c.advisories_made.slice(0, 10) }) : c.nowhere ? t("两处都没有找到。") : t("还没有取到过。")];
   if (!updateCheck.value) out.push(t("「检查更新」关着，不会自己去取。"));
   return out.join("");
 });
@@ -257,6 +257,20 @@ function move(p: PluginInfo, step: 1 | -1): void {
   void change(() => call("plugin.order", { ids }));
 }
 const hideHome = (p: PluginInfo, hide_home: boolean) => void change(() => call("plugin.hide_home", { id: p.id, hide_home }));
+/** For whoever writes one: it runs from the folder they build into (docs/plugins.md, section 8.9). */
+const synced = ref<{ id: string; folder: string; by: string } | null>(null);
+async function follow(id: string, folder: string, sure = false): Promise<void> {
+  synced.value = null;
+  await change(async () => {
+    const r = await call("plugin.follow", { id, folder, sure });
+    if (r.synced_by) synced.value = { id, folder, by: r.synced_by };
+    return r.list;
+  });
+}
+async function pickFollowed(p: PluginInfo): Promise<void> {
+  const [folder] = await window.sk.dialog.openFolders(t("选择插件打包出来的文件夹"));
+  if (folder) await follow(p.id, folder);
+}
 const uninstall = (p: { id: string }, keep_data: boolean) => void change(() => call("plugin.uninstall", { id: p.id, keep_data }));
 
 function toggle(id: string): void {
@@ -277,7 +291,7 @@ const newerOf = (o: PluginOffer): string => (o.installed && mine(o)?.update?.ver
 const stateOf = computed(() => {
   const c = catalog.value;
   if (!c || checking.value) return "";
-  if (c.no_keys) return t("这个版本还不能核对官方插件，所以不能从这里装。下面是它知道的名单");
+  if (c.nowhere) return t("两处都没有找到官方插件的名单。下面是这份程序自带的，取到以后才能装");
   if (list.value?.no_code && offers.value.official.some((o) => o.code)) return list.value.no_code;
   if (c.problem) return t("没有取到：{why}", { why: c.problem });
   if (!c.catalog_at) return updateCheck.value ? t("还没有取到。下面是这份程序自带的名单，取到以后才能装") : t("「检查更新」关着，不会自己去取。下面是这份程序自带的名单，点「现在取」以后才能装");
@@ -287,7 +301,7 @@ const stateOf = computed(() => {
 
 /** What this computer lacks to keep a plugin's page in; "" for nothing. */
 const less = computed(() => (list.value?.no_sandbox ? t("系统的沙箱在这里用不了。插件的页面仍然碰不到网络和你的文件，少的是网页组件自己有漏洞时的最后一层。用不用带代码的插件由你决定") : ""));
-const sideKeys = computed(() => !!list.value?.keys || !!less.value || !!list.value?.no_code || !!(catalog.value && !catalog.value.no_keys));
+const sideKeys = computed(() => !!list.value?.keys || !!less.value || !!list.value?.no_code || !!catalog.value);
 const seesPaths = (p: PluginInfo) => p.permissions.some((x) => x.shows);
 const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), changed: t("改了") }) as Record<string, string>)[c] ?? c;
 </script>
@@ -298,7 +312,7 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
       <h2>{{ t("官方插件") }}</h2>
       <span v-if="checking" class="muted small" role="status">{{ t("正在取…") }}</span>
       <span v-else-if="catalog.catalog_at" class="muted small">{{ t("{ago}取到的", { ago: fmtAgo(catalog.catalog_at) }) }}</span>
-      <button v-if="!catalog.no_keys" class="ghost small" :disabled="busy || checking" @click="fetchCatalog(true)">{{ catalog.catalog_at ? t("重新取") : t("现在取") }}</button>
+      <button class="ghost small" :disabled="busy || checking" @click="fetchCatalog(true)">{{ catalog.catalog_at ? t("重新取") : t("现在取") }}</button>
     </div>
     <div v-if="catalog.tryout" class="settings-banner warn">{{ t("试用版：官方插件来自 {folder}，用的是谁都有的测试钥匙，只用来试装", { folder: catalog.tryout }) }}</div>
     <p v-if="stateOf" class="plugins-state small" role="status">{{ stateOf }}</p>
@@ -430,6 +444,15 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
             <p v-if="p.code && works(p)" class="muted small plugin-cost">
               {{ p.cpu_ms ? t("这次启动以来，SpaceKnife 替它查询用了 {time} 处理器时间。", { time: fmtDuration(p.cpu_ms / 1000) }) : t("这次启动以来，SpaceKnife 还没有替它算过什么。") }}{{ t("这些查询最多占大约四分之一的核，让着你自己的操作") }}
             </p>
+            <div v-if="p.following" class="plugin-notice warn plugin-follow">
+              <span>{{ t("开发中：它跟着 {path} 的改动重新载入，没有人看过新的代码。关掉 SpaceKnife 就停", { path: p.following }) }}</span>
+              <button class="ghost small" :disabled="busy" @click="follow(p.id, '')">{{ t("停下") }}</button>
+            </div>
+            <div v-else-if="synced?.id === p.id" class="plugin-notice warn plugin-follow">
+              <span>{{ t("这个文件夹由 {service} 同步：能改你网盘的人和别的电脑，也能换掉这里运行的代码", { service: synced.by }) }}</span>
+              <button class="ghost small" :disabled="busy" @click="follow(p.id, synced.folder, true)">{{ t("仍然跟着它") }}</button>
+              <button class="ghost small" @click="synced = null">{{ t("取消") }}</button>
+            </div>
             <p class="muted small plugin-facts">
               {{ [authorText(p), p.license, t("{n} 个文件", { n: p.files }), fmtSize(p.bytes), p.installed_at ? t("{when} 装的", { when: fmtWhen(new Date(p.installed_at * 1000).toISOString()) }) : "", p.id].filter(Boolean).join(" · ") }}
             </p>
@@ -443,6 +466,13 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
             </div>
             <div class="plugin-buttons">
               <button v-if="p.previous && goingBack !== p.id" class="ghost small" :disabled="busy" @click="goingBack = p.id">{{ t("退回 {version}…", { version: p.previous }) }}</button>
+              <ConfirmButton
+                v-if="p.code && p.source.kind === 'file' && works(p) && !p.following && !list?.no_code"
+                :label="t('开发：跟着文件夹…')"
+                :ask="t('给写插件的人用。选你打包出来的文件夹，以后它一变，插件就重新载入，不再给你看改了什么。新的代码能用的，只有你给过它的权限。')"
+                :disabled="busy"
+                @yes="pickFollowed(p)"
+              />
               <ConfirmButton v-if="p.code" :label="t('卸载，留着数据…')" :ask="t('删掉插件，留着它存的数据？')" :disabled="busy" @yes="uninstall(p, true)" />
               <ConfirmButton :label="t('卸载…')" :ask="p.code ? t('删掉插件和它存的数据、密钥？') : t('删掉这个扩展包？')" :disabled="busy" @yes="uninstall(p, false)" />
             </div>
@@ -498,7 +528,7 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
           <h2>{{ t("密钥和风险提示") }}</h2>
         </div>
         <div class="set-card">
-          <SetRow v-if="catalog && !catalog.no_keys" :name="t('风险提示')" :desc="t('SpaceKnife 知道哪个插件有问题，会在它旁边写明原因和建议。程序不会替你停用它，用不用由你决定。{state}', { state: advisoriesText })">
+          <SetRow v-if="catalog" :name="t('风险提示')" :desc="t('SpaceKnife 知道哪个插件有问题，会在它旁边写明原因和建议。程序不会替你停用它，用不用由你决定。{state}', { state: advisoriesText })">
             <span v-if="catalog.old" class="set-error">{{ t("超过 14 天没有取到新的，可能漏掉了什么") }}</span>
             <button class="ghost small" :disabled="busy || checking" @click="fetchCatalog(true)">{{ checking ? t("正在取…") : t("现在核对") }}</button>
           </SetRow>

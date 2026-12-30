@@ -4,6 +4,8 @@ let ticks = 0;
 let seconds = 0;
 let busy = true;
 let stopped = 0;
+let keys = 0; // 收到几下按键
+addEventListener("keydown", () => keys++, true);
 const g = document.querySelector("canvas").getContext("2d");
 const draw = () => {
   frames++;
@@ -19,7 +21,7 @@ setInterval(() => {
   const s = (now - last) / 1000;
   last = now;
   seconds++;
-  const said = { visible: document.visibilityState === "visible", fps: Math.round(frames / s), ticks: Math.round(ticks / s), width: innerWidth, stopped };
+  const said = { visible: document.visibilityState === "visible", fps: Math.round(frames / s), ticks: Math.round(ticks / s), width: innerWidth, stopped, keys };
   frames = ticks = 0;
   if (busy) sk.busy.set({ text: "数着帧", detail: JSON.stringify(said), done: seconds, stop: true });
   else sk.store.set("said", said); // 不忙的时候没有别处可说

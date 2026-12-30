@@ -12,6 +12,7 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
   - Every view keeps its own syntax, and switching brings back what you wrote in the other one. New views start with your last choice (Settings › General › Filter syntax); at first that is the SpaceSniffer style, whose filters work as before.
   - Also in the command palette, on the command line (`run … search "…"`), and for AI assistants (`find` with `syntax`).
 - **AI assistants can compare two folders.** The new MCP tool `compare_folders` matches two folders item by item, by their path inside each, for example a copy and its original or a backup: what is only on one side (a whole folder counts once, with its files), the files whose size differs (or also their modified time), and how many are the same. It looks at names, sizes and times only, never at the files' contents.
+- **Hide a folder right from the picture** ([#26](https://github.com/DuskXi/SpaceKnife/issues/26)). Right-click a folder's block, bar or sector and choose **Hide this folder from the picture**: it goes on the list in Settings › Visualization › Hidden folders and leaves the picture at once, with no path to type. For a folder on the list the item reads **Stop hiding this folder** (it is drawn while Hide folders is off, or while you are zoomed into it). The command palette has both for the selected folder. They aren't offered for the scan's root, the MFT quick scan's `$NTFS metadata` and `$Orphaned files`, or in snapshot comparisons: the item is grayed out and says why. If a folder you put in the delete basket has hidden folders in it, the basket says that they are deleted too.
 
 - **A comparison recognizes what only moved.** A folder you moved or a file you renamed used to be a decrease in one place and growth in another. It is now a **Moved** entry of its own, with where it was and where it is, and no longer part of the growth and decrease totals. The net change stays the same.
   - A folder that moved as a whole is one entry, however many files are in it. What was changed in it after the move still counts as growth or decrease.
@@ -24,6 +25,18 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
   - Drives and online-only folders a scan doesn't go into are listed in the details panel; click one to scan it.
   - The Delete basket says when deleting an item also deletes it online and on your other devices, or on a server, and mentions OneDrive's **Free up space** for when you only want the space here. It doesn't stop you or ask twice.
   - AI assistants and the JSON export get the same facts.
+- **File classes go deeper, and the colors with them.** Three small squares follow **Classes** in the toolbar: coarse is the classes as before, medium their groups (source code, build output, virtual disks…), fine the languages and formats (Rust, Python, MP4…). Click one or press `Shift+C`: no block moves, only the colors change.
+  - The colors in one class are shades of the same family, about a dozen in a picture. A color once given stays for the rest of the scan.
+  - **Choose how the classes are colored.** Settings › Appearance › **Class colors**: several colors per class; one color per class, only lighter and darker, which stays calm with many levels; or that with Programs in teal, further from the green of Data. Each choice has a sample next to it.
+  - The legend of **Classes** can be clicked: look at one class alone, with clearly different colors in it and everything else gray.
+  - The **Classes** page of the details panel opens to groups and languages. Filters know them too: `:class:code/rust`.
+  - Files in a project count as what they are: weights as data, pictures as pictures; build output, downloaded packages and version control as code. Settings › File classes changes that.
+- **Point at a row, see it in the picture.** Rest the pointer on a class, a color in the legend, one of the largest files, a tag, a search result, a change in a comparison or an item in the delete basket, and its blocks are striped while the rest dims. Where only part of a block is it, that much of the block is striped. In the command palette a filter shows what it would leave before you press Enter. The other way round, pointing at a block marks its row in the list. The filter and the selection stay as they are; Settings › Appearance › **Light up what you point at in a list** switches it off.
+- **Known places are marked.** Folders such as a Steam library, Docker's data or a Git repository have a short bar in front of their name and say what they are, and the parts of a path that belong to one are bracketed. Only the largest few in a picture are marked, and several of a kind side by side share one mark. Settings › Appearance › **Mark style** changes the bar to a light along the edge, or to the words alone. One that is only named like that has no mark and says "Named like …". It only says what a folder is, not that it can be deleted. Settings › Appearance › Point out known places turns it off.
+- **See what is mostly in a folder.** The hover card and the details panel have a bar and a line such as "Looks like: Model training (4 of them)", and the details say why. The **Classes** page can sort **By purpose** instead: how much goes to models and training, photos, code and projects, and where the largest places are. All of it is worked out from names, extensions and sizes; no file is read.
+- **Scanning several drives at once is much faster on Windows.** As soon as you picked more than one place, SpaceKnife listed every folder of all of them, even of drives it could have read in seconds. Now each one is read the fastest way there is for it, all at the same time: whole NTFS drives with the MFT quick scan, the rest folder by folder. Two drives with 14 million items together took 13 seconds instead of 27 on the test computer.
+  - **Scan details**, the status bar and the log say how each place was read and how long it took. If the quick scan doesn't work for one drive, only that one is listed instead, and you see why.
+  - The disk load limit now applies to each physical disk on its own. It used to follow the first one only.
 
 ### Fixes
 
@@ -41,7 +54,13 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
 - **Your own insight rules are used.** Rule files in the `insights` folder of the settings folder (what a folder is and whether it can be cleaned up) were documented but never read; they are now, when the app starts.
 - **Tags without a display name no longer show "true"** in Settings › Tags. The names themselves were not affected.
 - **A scan that was stopped while it was paused can be continued.** It stayed at "Scanning" and never moved again; resuming it before stopping was the way around it.
+- **Badges in a comparison no longer cover names and sizes.** In the flame graph, the polar flame graph and on low blocks, **New**, **Deleted** and the others lay on the words. They now go beside them, and where there is no room for the word there is a small mark.
+- **Delete works after a click in a list.** Click one of the largest files, a place under **By purpose** or a change in a comparison, press Delete, and it goes into the delete basket. Nothing happened before, because the row kept the key to itself.
+- **The details panel follows what you select.** Now and then it stayed with the item selected before, although the picture already showed the new one, until something else changed. When the window asked twice in the same moment, SpaceKnife could take the newer question for the older one and drop it. The same could keep an older filter, or what an earlier row had lit in the picture.
 - **"1 item", not "1 items"**, everywhere in the English interface and the command line ([#1](https://github.com/DuskXi/SpaceKnife/issues/1)).
+- **The window can be closed while a dialog is open.** The dimmed background of dialogs and of the command palette lay over the minimize, maximize and close buttons too: the first click only closed the dialog, and with some of them nothing happened at all. The three buttons now always work.
+- **The window no longer opens to "Lost connection to the backend" on some Windows computers.** The interface talks to the rest of SpaceKnife over a port of this computer that Windows picks. If Windows was set to pick from low numbers too (some network tools do that), it could be one of the few that browser engines refuse to connect to, such as 6666 or 10080, and SpaceKnife couldn't be used until it was started again. It now takes another one. With Windows' own settings this never happened. If you choose the port yourself in headless mode, it stays yours, and SpaceKnife tells you when browsers won't open it.
+- **No more blank picture without a word.** The pictures are drawn by the graphics card. Where SpaceKnife can't use one, as on Linux in a virtual machine without 3D acceleration, there was only an empty area. It now says there that the picture can't be drawn, why, and what you can do, and has a button to try again. The same when the graphics driver stops and doesn't come back. The largest files, filters, the command palette and the Delete basket work without the picture.
 
 ---
 
@@ -57,6 +76,7 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
   - 每个视图各记各的语法，切换时换回你在那种语法里写过的内容。新视图用你最后一次的选择（设置「常规 › 过滤框的语法」）；一开始仍是 SpaceSniffer 式，原来的过滤照常能用。
   - 命令面板、命令行（`run … search "…"`）和 AI 助手（`find` 的 `syntax`）也能用。
 - **AI 助手可以比较两个文件夹。** 新的 MCP 工具 `compare_folders` 把两个文件夹按各自下面的相对路径逐项比，比如一份拷贝和它的原件、一个备份：只在一边的项（整个文件夹只在一边时算一项，带上它的文件数）、大小不同（也可以比修改时间）的文件、相同的有多少。只看名称、大小和时间，不读文件内容。
+- **在画面里直接隐藏文件夹**（[#26](https://github.com/DuskXi/SpaceKnife/issues/26)）。右键单击文件夹的块、条或扇区，选「在画面中隐藏这个文件夹」：它加进「设置 › 可视化 › 隐藏的文件夹」，立即离开画面，不用再输入路径。已经在列表里的文件夹，这一项是「不再隐藏这个文件夹」（「隐藏文件夹」关着时，或放大在它里面时，画面里能看到它）。命令面板对选中的文件夹也有这两条命令。扫描的根、MFT 快速扫描的 `$NTFS 元数据` 和 `$孤立文件`、快照对比里不能用：这一项是灰色的，并说明原因。放进删除篮的文件夹里有隐藏掉的文件夹时，篮里会写明它们也一起删。
 
 - **对比认得出只是搬了地方的东西。** 搬走一个文件夹、给文件改个名，以前在对比里是一处减少、另一处增长。现在单独算作「移动」，写明原来在哪、现在在哪，不再算进增长和减少的合计；净变化不变。
   - 整个文件夹搬走只算一处，不管里面有多少文件。搬走以后又改过的部分，照样算增长或减少。
@@ -69,6 +89,18 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
   - 扫描没有进去的盘和只在云端的文件夹，列在详情面板里，点一处就能单独扫描。
   - 删除篮会说明哪些项删了以后云端和其他设备上也会删掉、哪些删的是服务器上的文件；只想腾出本机空间时，提示可以用 OneDrive 的「释放空间」。不拦，也不多问一次。
   - AI 助手和 JSON 导出也带上这些信息。
+- **类别可以分得更细，颜色跟着分。** 工具栏的「类别」后面多了三个小方块：粗是原来的大类，中分到组（源代码、编译产物、虚拟磁盘……），细到语言和格式（Rust、Python、MP4……）。点一下或按 `Shift+C` 就换，方块不动，只换颜色。
+  - 同一大类的几种颜色是一个色系，一幅图大约十来种。一次扫描里给过的颜色一直不变。
+  - **类别怎么上色可以选。** 「设置 › 外观 › 类别的配色」：一类多色；一类一色，只分深浅，层数开得多也不乱；或者再把程序挪到青，离数据的绿远一点。每种旁边都有样子。
+  - 「类别」的图例现在能点：点一个大类就只看它，里面的按不同颜色分开，别的变灰。
+  - 详情面板的「类别」页能展开到组和语言。过滤也认：`:class:代码/Rust`。
+  - 项目里的文件按文件本身算：权重归数据，图片归图片；编译出来的、下载的依赖包和版本库归代码。设置「文件类别」里可以换。
+- **指着一行，图上就亮。** 鼠标停在一个类别、图例里的一种颜色、一个最大文件、一种标签、一条匹配结果、对比里的一项变化或删除篮里的一项上，它在图上的块就盖上条纹，其余变暗。一块里只有一部分是它时，占多少铺多少。在命令面板里写过滤式，不用按回车就看得到会剩下哪些。反过来，指着图上的一块，列表里代表它的那一行会标出来。过滤和选中都不变；不想要就关掉「设置 › 外观 › 在图上亮出指着的那一行」。
+- **认得的地方标出来了。** Steam 游戏库、Docker 的数据、Git 仓库这类文件夹，名字前面有一根短竖条，写着它是什么；路径里属于它的几段也括起来。一幅图里只标最大的几处，挨在一起的同类只标一次。「外观 › 标记的样子」里可以换成边上的一道光，或者只写名字。只是名字像的不标，写「像是…」。它只说明这是什么，不表示可以删。设置「外观 › 标出认得的地方」可以关掉。
+- **文件夹里主要是什么，一眼看得到。** 悬停卡和详情面板多了一条占比和一句话，比如「看起来是模型训练，有 4 个」，详情里写着凭什么。「类别」页可以换成「按用途」：模型和训练、照片和图片、代码和项目各占多少，最大的几处在哪。都按名字、扩展名和大小推断，不读文件内容。
+- **Windows 上一次扫几个盘快多了。** 以前只要选了不止一个位置，就全部逐个文件夹地列，连几秒就能读完的盘也一样。现在每个位置各用最快的办法，同时进行：整个 NTFS 盘用 MFT 快速扫描，其余的逐个文件夹列出。在测试用的电脑上，两个盘共 1400 万项从 27 秒降到 13 秒。
+  - 「扫描详情」、状态栏和日志写明每个位置用的是哪种、花了多久。某个盘用不了快速扫描时，只有它改用硬扫描，并写明原因。
+  - 磁盘负载上限现在对每块物理磁盘分别起作用，以前只看第一块。
 
 ### 修复
 
@@ -86,4 +118,10 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
 - **自己写的洞察规则起作用了。** 设置文件夹里 `insights` 下的规则文件（说明某个文件夹是什么、能不能清理），文档里写了，程序却一直没有读；现在启动时会读。
 - **没有起显示名的标签不再显示成「true」**（设置 › 标签）。标签本身没有受影响。
 - **暂停着停下的扫描可以继续了。** 以前会一直停在「正在扫描」不动，要先恢复再停止才没事。
+- **对比里的小标签不再压住名字和大小。** 火焰图、火焰-极坐标图和比较矮的块里，「新增」「已删除」这些标签以前盖在字上，现在放在旁边；放不下字时换成小记号。
+- **在列表里点一行，再按 Delete 就管用了。** 最大的文件、「按用途」里的一处、对比里的一条变化，点中再按 Delete，就放进删除篮。以前没有反应，因为这个键被那一行自己留下了。
+- **详情面板总是跟着选中的走。** 以前偶尔会停在上一次选中的那一项，图上已经是新的了，要等别的地方变一下才换过来。原因是界面在同一刻问了两次，SpaceKnife 有时把新的当成旧的丢掉了。过滤和「指着一行，图上就亮」也可能因此停在前一次。
 - **英文界面和命令行里不再出现「1 items」**，数目是 1 时用单数（[#1](https://github.com/DuskXi/SpaceKnife/issues/1)）。
+- **对话框开着时也能关窗口。** 对话框和命令面板变暗的背景把右上角的最小化、最大化、关闭也盖住了：点第一下只关掉对话框，有的怎么点都没反应。现在这三个按钮一直管用。
+- **个别 Windows 电脑上，窗口打开后不再一直是「后端连接中断」。** 界面通过本机的一个端口和 SpaceKnife 的其他部分通信，端口由 Windows 挑。如果 Windows 被设成从很小的号码挑起（有的网络工具会这样改），就可能挑到 6666、10080 这类浏览器内核不肯连的端口，这一次就用不了，要重新启动才行。现在会换一个。Windows 自己的默认设置下碰不到这个问题。无头模式里你自己指定的端口不会被换掉，浏览器连不上时会提示你。
+- **画不出图时会说明原因，不再是一片空白。** 图是用显卡画的。程序用不上显卡时，比如 Linux 虚拟机没有打开 3D 加速，图的位置以前只有一片空白。现在那里写着画不出来、为什么、可以怎么办，还能点「再试一次」。显卡驱动中途停了又没有恢复的，也一样。没有图，最大的文件、过滤、命令面板和删除篮都照常能用。

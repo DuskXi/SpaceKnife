@@ -121,6 +121,9 @@ token 是这次启动生成的，放在打印出的链接的片段里（`#token=
 | `scan.status`、`scan.list` | 扫描状态：项数、文件/文件夹数、占用与逻辑大小、近几秒的项速率与字节速率、百分比（整卷按已用空间，文件夹按同一目标上次扫描的项数）、剩余时间估计、无法访问的目录、可用/未知空间、快照路径 |
 | `scan.cancel`、`scan.close` | 停止扫描（保留已扫部分）；关闭并释放内存 |
 | `tree.node`、`tree.children`、`tree.find` | 节点详情与完整路径；按大小或名称排序、分页的子项；按绝对路径查找 |
+| `tree.look`、`tree.purposes` | 文件夹按里面的文件看起来是什么；它的空间按用途分类（[composition.md](composition.md)）。要看时才算，按扫描的版本记住；取值是固定的词，不说能不能删 |
+| `path.marks`、`classes.tree` | 路径里哪几段是认得的地方；类别的三级（[class-tree-and-places.md](class-tree-and-places.md) 第 4 节） |
+| `identify.files` | 按内容识别文件类型（[identify.md](identify.md)）：扫描里的节点或绝对路径，最多 500 个；每个读头尾各 4 KB，少数格式的细节最多再读 64 KB；只回结论（类型、类别、依据、把握、和扩展名对不对得上，固定取值的细节 `details`），从不回内容。文件里写的文字单独在 `texts` 里，只给界面显示，不许转给插件和 AI。只在用户要了才调；`$/cancel` 取消 |
 | `snapshot.list`、`snapshot.save`、`snapshot.load` | 自动保存的快照列表；保存；以「已完成的扫描」打开快照 |
 | `filter.parse` | 解析过滤式。`syntax` 说明是哪种语法：`skf`（[filter-syntax.md](filter-syntax.md)，不写时）或 `everything`（[filter-syntax-everything.md](filter-syntax-everything.md)）。返回语法着色 token、诊断（UTF-16 区间 + 错误码 + 可用值）、光标处未完成的条件、补全上下文，以及表达式的含义：`skf` 给规范化条件树与规范形式（`normal`），`everything` 给条件块（`chips`） |
 | `filter.vocab` | 过滤用的文件类别表，以及本平台不记录的属性和时间 |
@@ -133,13 +136,15 @@ token 是这次启动生成的，放在打印出的链接的片段里（`#token=
 | `view.tag` | 给选中项打红 / 黄 / 绿 / 蓝标签，或清除它及其下所有标签（Ctrl+0）；标签按扫描根持久保存 |
 | `view.reveal` | 定位一个块或节点（匹配结果单击、详情面板的子项）：已画出的块直接选中；在小项聚合块里的就选中聚合块；被细节层级折叠或在当前根之外的，视图导航（记入后退历史）到能把它画出来的最高祖先，仍太小时退到它的父文件夹 |
 | `view.results` | 匹配结果列表的一页（`offset` / `limit` ≤ 500）。行按当前帧里的可见块分组：单独画出的匹配文件一行；折叠文件夹、小项聚合块、+N 块里的匹配各合并成一行；画不出的零字节等项归入最近的已画祖先（在缩放根下则为一行 `rest`）。各行项数之和 = 匹配项数，字节之和 = 匹配大小。`everything` 语法里整个匹配的文件夹是一行，没有文件的匹配（`empty:`）各占一行、项数为 0。`sort`（size / name / count）按视图记住；返回 `seq` 标明分组依据的帧，`max_alloc` 用于相对大小条 |
-| `view.lit` | 主界面的列表、图例里指着的东西，在这幅画面上是哪几块（只查，不改视图）。给 `nodes`（带读到它们时的 `generation`）或 `paths`；加上 `class_id`、`filter`（`syntax`）、`tag` 是条件，一起给就要都符合，只给条件是在整次扫描里找；`special`（`free` / `unknown`）单独给。返回 `nodes`（整块都是）、`inside`（只是一部分：`key`、`part` 占多少、`level`，只有一项时带 `name`、`size`）、`levels`、`outside`、`missing`、`total`、`seen`。一次最多 500 块。同一个视图里后来的顶掉前面的，前面的从中间停；请求取消也停 |
+| `view.lit` | 主界面的列表、图例里指着的东西，在这幅画面上是哪几块（只查，不改视图）。给 `nodes`（带读到它们时的 `generation`）或 `paths`；加上 `class_id`、`filter`（`syntax`）、`purpose`（`tree.purposes` 里一组的 `purpose`：给了 `nodes` 就按那几个文件夹各自分的组，没给按整个扫描；和那一组的字节数相同）、`tag` 是条件，一起给就要都符合，只给条件是在整次扫描里找；`special`（`free` / `unknown`）单独给。返回 `nodes`（整块都是）、`inside`（只是一部分：`key`、`part` 占多少、`level`，只有一项时带 `name`、`size`）、`levels`、`outside`、`missing`、`total`、`seen`、`hidden`（其中多少字节这幅图没有画出：在隐藏的文件夹里，或回收站没有显示；它们不算成上级那一块的一部分，占比也按画出来的算）。一次最多 500 块。同一个视图里后来的顶掉前面的，前面的从中间停；请求取消也停 |
+| `view.hidden_folder` | 右键菜单和命令面板问一个文件夹和设置「要隐藏的文件夹」（`treemap.hidden_folders`）的关系（UI-W5-53）：`listed` 是列表里指向它的各行（照原样，有就是已经隐藏），`path` 是隐藏它时加进列表的路径，`reason` 是两样都不行的原因（扫描的根、文件、MFT 扫描的伪文件夹、对比视图）。编号要带上读到它时的 `generation`：树重新编号以后，或那个文件夹又重读过，原来的编号可能是别的文件夹，这时 `reason` 说「已经不在视图里了」，什么也不隐藏（下面的 `view.hide_folder` 一样）。按设置现在的值判断，查找规则和视图隐藏时一样（Windows、macOS 不分大小写） |
+| `view.hide_folder` | 把这个文件夹加进 `treemap.hidden_folders`（`hide: true`），或去掉列表里指向它的各行（`false`）；已经如此时什么也不改。和 `settings.update` 一样保存、广播 `settings.changed`，打开的视图随即重绘；返回新的设置。不能隐藏时返回 INVALID_PARAMS，消息是原因；版本冲突时在新值上重做 |
 | `settings.get` / `settings.update` / `settings.reset` | 设置（W7）：值 + 元数据（名称、说明、控件、选项、范围、生效时机、是否可改及原因）一次下发，三端按元数据渲染同一页面；`update` 带版本号，冲突返回 −32013；按页恢复默认 |
 | `mcp.status` / `mcp.token` | 应用内的 MCP 服务器（[mcp.md](mcp.md)）：开没开、在不在监听、地址、端口被占用等原因、旁边的 `spaceknife-cli`；AI 助手要带的令牌（`regenerate` 换新的）。`mcp.token` 不给 MCP 自己的内部会话 |
 | `plugin.list` | 装着的插件（[plugins.md](plugins.md)）：名字、版本、来源、能不能用和原因、变过的文件、权限、按权限生成的说明；总开关；这里不能运行带代码的插件时的原因 |
 | `plugin.inspect` / `plugin.install` | 查看一个插件（`path`：文件夹或 `.skplugin`；`id`：装着的、文件变过的那个；`repository`：仓库的 `https://` 地址，可以带 `#文件夹`；`catalog`：官方或收录目录里的 id；后两种 `version` 空是最新的能用的），不安装。从仓库取要联网，可能很久，可以用 `$/cancel` 停下；答复里另有 `versions`（有哪些版本）和 `skipped`（跳过了哪些、为什么）；`replaces` 说明会换掉哪一个，`changes` 是和它的不同，`more` 的是多要的；安装看过的那一份（`preview_id`），带上用户同意的权限和写死的地址（`addresses`，没有名字的不算同意），并启用。能装的就是看过的那些字节 |
 | `plugin.enable` / `plugin.permission` / `plugin.hide_home` / `plugin.ask_basket` / `plugin.uninstall` | 开关一个插件（打开前重新核对文件）、它的一个权限、路径里的用户文件夹换不换成 `~`、往删除篮里放东西之前问不问用户；卸载（对已经卸载、只剩数据的也能用：删掉 `plugin.list` 的 `left` 里那一份；`keep_data` 留着它存的数据）。都返回新的 `plugin.list`。`plugin.*` 一律不给 MCP 自己的内部会话 |
-| `plugin.catalog` | 取一次 SpaceKnife 签过名的目录和风险提示（`force`，否则只在过了一天时取）；结果在 `plugin.list` 的 `catalog` 里：没装的有哪些（`offers`）、风险提示是什么时候的。插件页打开时才调用。没有编进公钥的版本 `catalog` 是 `null`，什么都不取 |
+| `plugin.catalog` | 取一次 SpaceKnife 签过名的目录和风险提示（`force`，否则只在过了一天时取）；结果在 `plugin.list` 的 `catalog` 里：没装的有哪些（`offers`）、风险提示是什么时候的。插件页打开时才调用。两处都答没有、本机也从来没取到过时 `nowhere` 是 true，不算出错 |
 | `plugin.seen` | 用户看过一个插件的这几条提示（`marks`），以后不再醒目标出，内容变了才再提。提示在每一项的 `advisories` 里，只是给用户看的，插件照常能用 |
 | `plugin.updates` / `plugin.rollback` | 问一遍从仓库装的插件有没有新版本（只列标签，不下载；结果在 `plugin.list` 每一项的 `update` 和 `checked_at` 里；要联网，可能很久）；退回留着的上一版（`previous`），连同它当时的数据，不联网。都返回新的 `plugin.list` |
 | `plugin.endpoint` / `plugin.secret` / `plugin.setting` | 用户给插件填的：地址（作者写死的用 `allowed` 勾上或勾掉；内网的先答 `ask_lan`，带 `lan` 再来一次才算数；不能用时答 `problem`）、密钥（只进不出，`value` 空是忘掉、`null` 是「也发给新地址」）、它自己的设置 |
@@ -229,6 +234,10 @@ token 是这次启动生成的，放在打印出的链接的片段里（`#token=
 | `tone` | `<u1` | 修改时间档位（时间配色）：0 一天内 … 4 一年以上或未知 |
 | `branch` | `<u1` | 顶层分支的色板槽位（分支配色）：0 中性，1–8 为槽位，深浅档取 min(depth, 4)。后端按缩放根下第 1 层的 key 记住槽位，子孙沿用祖先的槽位；第 1 层的聚合块、可用空间、未知空间为 0。这一列总是发送 |
 | `name_len` | `<u4` | 本行名称在 `names` blob 中的字节数（0 表示不画文字） |
+| `top` `mid` `detail` | `<u1` | 占得最多的一类，粗、中、细三级各一个：`classes.tree` 对应列表里的下标，255 是没有。文件就是它自己的类别（[class-tree-and-places.md](class-tree-and-places.md) 第 4 节） |
+| `top_share` `mid_share` `detail_share` | `<u1` | 那一类占本行的百分之几（1–100，0 是没有）。没有画出来的（隐藏的文件夹、关掉的回收站）不算在内 |
+| `place` | `<u2` | 本行是哪个认得的地方里的文件夹：`FrameInfo.known` 的下标加 1，0 是没有 |
+| `place_part` | `<u1` | 1 起头那一层，2 最里一层（可以同时是），0 中间的 |
 | `delta` | `<i8` | 只在对比视图里有：占用的净变化 |
 | `dstat` | `<u1` | 只在对比视图里有：0 未变 · 1 新增 · 2 已删除 · 3 有变化 · 4 从这里搬走 · 5 搬到了这里 · 6 文件夹或聚合块，里面一半以上的变化只是移动（4–6 从 0.3.8 起，不认识的当 3 处理即可；`compare.node` 的 `status` 仍是 `deleted` / `new`，另有 `moved`） |
 

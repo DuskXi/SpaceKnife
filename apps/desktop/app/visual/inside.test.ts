@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 
+import { piecesOf } from "./cells";
 import { flameGeometry } from "./flame/geometry";
 import { polarGeometry } from "./flamePolar/geometry";
 import { Kind } from "./frame";
@@ -87,6 +88,22 @@ describe("the marks of blocks that something is in", () => {
     const s = make(treemapGeometry, f, [one(1), one(4), one(77)], [2, 3])!;
     expect([s.rows, s.nested, s.within]).toEqual([[0], [1], [0]]);
     expect(make(treemapGeometry, f, [one(4), one(77)], [3])).toBeNull();
+  });
+
+  it("take a folder's contents along where they are drawn beyond it, when all of it is meant", () => {
+    for (const [g, f] of [[flameGeometry, rectScene({ layout: "flame.v1" }).frame], [polarGeometry, polarScene().frame]] as [VisualGeometry<VisualFrame>, VisualFrame][]) {
+      const under = (r: number) => [...f.key.keys()].filter((i) => { let p = f.parent[i]!; while (p > r) p = f.parent[p]!; return p === r; });
+      const r = [...f.key.keys()].findIndex((i) => under(i).length > 2);
+      const [a, b] = [make(g, f, [one(f.key[r]!, null)])!, make(g, f, [one(f.key[r]!, 0.5)])!];
+      expect([a.rows, a.beyond, a.nested]).toEqual([[r], under(r), []]);
+      expect([a.cells.length, a.part.every((p) => p === null), new Set(a.of)]).toEqual([1 + under(r).length, true, new Set([0])]);
+      // one line around all of it
+      expect(piecesOf(g.space(f), a.cells, a.of).count).toBe(1);
+      // where only a part is meant, the part is on the folder's own
+      expect([b.beyond, b.cells.length]).toEqual([[], 1]);
+      // the picture as a whole has no such place
+      expect(make(g, f, [one(f.info.root!.key, null)])!.beyond).toEqual([]);
+    }
   });
 
   it("say what it is in the block, not over its name nor over a thin strip", () => {

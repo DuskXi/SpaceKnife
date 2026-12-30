@@ -90,7 +90,7 @@ pnpm -C site install
 pnpm -C site dev
 ```
 
-官网在 `site/`（Astro 加 Starlight），从 `main` 分支发布到 GitHub Pages。这些文档页都是 Markdown 文件：英文在 `site/src/content/docs/docs/<id>.md`，中文在 `site/src/content/docs/zh/docs/<id>.md`，顺序由 `site/src/docs-nav.json` 决定。0.3.2 起，软件内的帮助页用的也是这些文件。修改之前请先读 [docs/docs-writing.md](https://github.com/DuskXi/SpaceKnife/blob/main/docs/docs-writing.md)，里面列出了两边都能显示的 Markdown 写法。`<!-- generated:… -->` 标记之间的快捷键表和设置表对应命令列表（`crates/sk-core/src/palette/commands.rs`）和设置注册表（`crates/sk-core/src/settings/registry.rs`）；在有从 Rust 代码生成它们的工具之前，这两张表手工维护：改命令或设置时一起改。`pnpm -C site build` 会检查每个链接指向的页面是否存在。
+官网在 `site/`（Astro 加 Starlight）。它在新版本发布时从 `main` 发布到 GitHub Pages，不是每次改动都更新；两次发布之间，维护者可以手动更新（`gh workflow run pages.yml --ref main`）。这些文档页都是 Markdown 文件：英文在 `site/src/content/docs/docs/<id>.md`，中文在 `site/src/content/docs/zh/docs/<id>.md`，顺序由 `site/src/docs-nav.json` 决定。0.3.2 起，软件内的帮助页用的也是这些文件。修改之前请先读 [docs/docs-writing.md](https://github.com/DuskXi/SpaceKnife/blob/main/docs/docs-writing.md)，里面列出了两边都能显示的 Markdown 写法。`<!-- generated:… -->` 标记之间的快捷键表和设置表对应命令列表（`crates/sk-core/src/palette/commands.rs`）和设置注册表（`crates/sk-core/src/settings/registry.rs`）；在有从 Rust 代码生成它们的工具之前，这两张表手工维护：改命令或设置时一起改。`pnpm -C site build` 会检查每个链接指向的页面是否存在，之后再运行 `pnpm -C site check-links`，会检查指向的标题也在；CI 两样都做。
 
 ## 仓库结构
 

@@ -118,13 +118,23 @@ pub struct Tuning {
     pub settings_file: Option<PathBuf>,
     /// the log bus the `log` topic reads (None: [`LogBus::global`])
     pub log_bus: Option<Arc<LogBus>>,
+    /// Test seam: the ports that are taken first, as if the system had picked them
+    /// ([`crate::ports::picked`]).
+    #[doc(hidden)]
+    pub first_ports: Vec<u16>,
     /// Test seam: every scan's [`sk_core::scan::ScanOptions::fault`] (a panic in a step of the
     /// scan, to see the server go on).
     #[doc(hidden)]
     pub scan_fault: Option<sk_core::scan::ScanFault>,
-    /// Test seam: called before what a plugin keeps is read or written; a slow one is a slow disk.
+    /// Test seam: gives the tree of a root instead of the helper reading its $MFT, and every root
+    /// of a scan of several counts as a drive that has one.
     #[doc(hidden)]
-    pub store_fault: Option<sk_core::scan::ScanFault>,
+    pub fast_read: Option<crate::scans::FastRead>,
+    /// Test seam: called before what a plugin keeps is read or written ("store": a slow one is a slow
+    /// disk), when a plugin's page is made and nobody knows of it yet ("open"), and as the task of a
+    /// `view.hover` begins ("hover").
+    #[doc(hidden)]
+    pub plugin_fault: Option<sk_core::scan::ScanFault>,
     /// Test seam: the disk-load sampler (None: the platform's,
     /// [`sk_core::io::default_sampler`]); a slow one shows what waits for its start.
     #[doc(hidden)]
@@ -150,10 +160,12 @@ impl Default for Tuning {
             update_checks: true,
             io_sampling: true,
             routes: None,
+            first_ports: crate::ports::first(),
             settings_file: None,
             log_bus: None,
             scan_fault: None,
-            store_fault: None,
+            fast_read: None,
+            plugin_fault: None,
             io_sampler: None,
             limits: crate::http::Limits::default(),
             on_socket: None,
@@ -197,8 +209,10 @@ pub struct Config {
     pub secure: bool,
     /// [`Tuning::scan_fault`]
     pub scan_fault: Option<sk_core::scan::ScanFault>,
-    /// [`Tuning::store_fault`]
-    pub store_fault: Option<sk_core::scan::ScanFault>,
+    /// [`Tuning::fast_read`]
+    pub fast_read: Option<crate::scans::FastRead>,
+    /// [`Tuning::plugin_fault`]
+    pub plugin_fault: Option<sk_core::scan::ScanFault>,
     /// [`Tuning::io_sampler`]
     pub io_sampler: Option<IoSamplerFactory>,
     pub on_socket: Option<crate::http::SocketHook>,
@@ -408,7 +422,17 @@ pub async fn start_with(opts: ServeOptions, tuning: Tuning) -> anyhow::Result<Se
         Some((cert, key)) => Some(crate::http::tls_acceptor(cert, key)?),
         None => None,
     };
-    let listener = tokio::net::TcpListener::bind(SocketAddr::new(opts.host, opts.port)).await?;
+    let at = |port| std::net::TcpListener::bind(SocketAddr::new(opts.host, port));
+    let listener = match opts.port {
+        0 => {
+            let port = |l: &std::net::TcpListener| Ok(l.local_addr()?.port());
+            crate::ports::picked(&tuning.first_ports, at, port)?
+        }
+        // (the user's own choice, whatever browsers say to it)
+        port => at(port)?,
+    };
+    listener.set_nonblocking(true)?;
+    let listener = tokio::net::TcpListener::from_std(listener)?;
     let port = listener.local_addr()?.port();
 
     let origins = allowed_origins(opts.host, &opts.allow_origins);
@@ -431,7 +455,8 @@ pub async fn start_with(opts: ServeOptions, tuning: Tuning) -> anyhow::Result<Se
         static_dir: opts.static_dir.clone(),
         secure: tls.is_some(),
         scan_fault: tuning.scan_fault,
-        store_fault: tuning.store_fault,
+        fast_read: tuning.fast_read,
+        plugin_fault: tuning.plugin_fault,
         io_sampler: tuning.io_sampler,
         on_socket: tuning.on_socket,
         no_plugin_code: opts.no_plugin_code,
@@ -556,6 +581,7 @@ fn after_start(server: &Arc<Server>) {
         let state = st.state();
         server.broadcast::<SettingsChanged>(&SettingsChangedEvent { state }, None);
         crate::handlers::settings::apply_live(&server, st);
+        crate::ops_service::OpsService::follow_hidden(&server);
     });
     crate::handlers::settings::apply_live(server, &server.settings);
     // external edits of the settings file

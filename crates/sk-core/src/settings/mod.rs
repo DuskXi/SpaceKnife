@@ -16,14 +16,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::SystemTime;
 
-use parking_lot::Mutex;
+use parking_lot::{Mutex, ReentrantMutex};
 use serde::{Deserialize, Serialize};
 use sk_protocol::settings::{
     SettingCategory, SettingControl, SettingMeta, SettingOption, SettingValue, SettingsState,
     UnitBase,
 };
 
-pub use registry::{ACCENTS, Kind, LOAD_LEVELS, Spec};
+pub use registry::{ACCENTS, CLASS_COLORS, Kind, LOAD_LEVELS, SINGLE, Spec, TEAL};
 
 use crate::i18n::{self, t};
 use crate::{paths, tr};
@@ -301,6 +301,10 @@ pub struct SettingsStore {
     /// all of them would wait for a slow disk
     inner: Mutex<Inner>,
     listeners: Mutex<Vec<(String, Listener)>>,
+    /// one change is told after the other, or who listens could end with a value that is no more: each
+    /// of them asks what the settings are when it is told (one that changes a setting is told of that
+    /// in between)
+    telling: ReentrantMutex<()>,
     /// called while the file is being written
     #[cfg(test)]
     on_save: Mutex<Option<Box<dyn Fn() + Send>>>,
@@ -324,6 +328,7 @@ impl SettingsStore {
                 mtime: None,
             }),
             listeners: Mutex::new(Vec::new()),
+            telling: ReentrantMutex::new(()),
             #[cfg(test)]
             on_save: Mutex::new(None),
         };
@@ -356,6 +361,14 @@ impl SettingsStore {
             .and_then(|doc| {
                 let mut merged = defaults().clone();
                 merged.extend(doc.values);
+                for spec in registry().iter().filter(|s| s.lenient) {
+                    if merged
+                        .get(spec.key)
+                        .is_some_and(|v| check_value(spec, v).is_err())
+                    {
+                        merged.insert(spec.key.to_owned(), spec.default.clone());
+                    }
+                }
                 validate(&merged).map_err(|e| e.to_string())
             });
         let mut g = self.inner.lock();
@@ -606,6 +619,7 @@ impl SettingsStore {
     }
 
     fn notify(&self) {
+        let _one = self.telling.lock();
         let listeners: Vec<Listener> = self
             .listeners
             .lock()
@@ -759,6 +773,48 @@ mod tests {
         assert_eq!(again.get_bool(key), now);
     }
 
+    /// Two changes at once: whoever listens ends with what the settings are, not with what they were
+    /// when the slower of the two was told (review 44-01).
+    #[test]
+    fn who_listens_ends_with_the_last_value() {
+        use std::sync::mpsc::channel;
+        let long = std::time::Duration::from_secs(10);
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Arc::new(SettingsStore::new(Some(tmp.path().join("settings.json"))));
+        let key = "general.flash_on_done";
+        let was = store.get_bool(key);
+        let does = Arc::new(Mutex::new(was)); // what the listener goes by
+        let ((there, is_there), (go, may_go)) = (channel(), channel());
+        let first = Mutex::new(Some((there, may_go)));
+        let d = does.clone();
+        store.add_listener("t", move |s| {
+            let now = s.get_bool(key);
+            let first = first.lock().take();
+            if let Some((there, may_go)) = first {
+                there.send(()).unwrap();
+                may_go.recv_timeout(long).unwrap();
+            }
+            *d.lock() = now;
+        });
+        let set = |to: bool| {
+            let s = store.clone();
+            let patch = Values::from([(key.to_owned(), to.into())]);
+            std::thread::spawn(move || s.update(&patch, None).unwrap())
+        };
+        let one = set(!was);
+        is_there.recv_timeout(long).unwrap();
+        let two = set(was);
+        let begun = std::time::Instant::now();
+        while store.version() < 2 && begun.elapsed() < long {
+            std::thread::yield_now();
+        }
+        // (it has been told by now, or waits for the first)
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        go.send(()).unwrap();
+        assert!(one.join().unwrap() && two.join().unwrap());
+        assert_eq!((store.get_bool(key), *does.lock()), (was, was));
+    }
+
     #[test]
     fn update_validates_and_persists() {
         let tmp = tempfile::tempdir().unwrap();
@@ -833,6 +889,51 @@ mod tests {
         assert_eq!(st.get_str("scan.unit_base"), "1000"); // other pages untouched
         st.reset(None).unwrap();
         assert_eq!(st.values(), *defaults());
+    }
+
+    /// How the classes are coloured and the known places are marked: the choices may be others in
+    /// the next version, and who had one that is gone keeps all their other settings.
+    #[test]
+    fn a_look_that_is_gone_is_the_default_and_takes_nothing_with_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("settings.json");
+        let of = |text: &str| {
+            std::fs::write(&file, text).unwrap();
+            SettingsStore::new(Some(file.clone()))
+        };
+        let looks =
+            |st: &SettingsStore| [CLASS_COLORS, "appearance.known_mark"].map(|k| st.get_str(k));
+        // a file from before these two
+        let st = of(r#"{"version": 1, "values": {"treemap.min_element": 16}}"#);
+        assert_eq!(looks(&st), ["several", "bar"]);
+        for (bad, mark) in [(r#""rainbow""#, r#""sparkles""#), ("true", "7")] {
+            let st = of(&format!(
+                r#"{{"values": {{"appearance.class_colors": {bad}, "appearance.known_mark": {mark}, "treemap.min_element": 16}}}}"#
+            ));
+            assert_eq!(st.error(), "", "{bad} {mark}");
+            assert_eq!(st.get_int("treemap.min_element"), 16);
+            assert_eq!(looks(&st), ["several", "bar"]);
+        }
+        // what is chosen stays, and nothing else can be asked for
+        let st = of(r#"{"values": {}}"#);
+        st.update(
+            &vals(&[
+                (CLASS_COLORS, TEAL.into()),
+                ("appearance.known_mark", "light".into()),
+            ]),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            looks(&SettingsStore::new(Some(file.clone()))),
+            [TEAL, "light"]
+        );
+        for key in [CLASS_COLORS, "appearance.known_mark"] {
+            assert!(matches!(
+                st.update(&vals(&[(key, "rainbow".into())]), None),
+                Err(SettingsError::Invalid(_))
+            ));
+        }
     }
 
     #[test]

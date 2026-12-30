@@ -4,6 +4,7 @@
 // dashed line around all of it, for the block itself is not it. One or a few say in the block what is
 // in there; of many (a filter over the whole picture) the shares alone tell. Pure; lit.ts makes shapes of it.
 
+import { fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import type { HintPart } from "@/state/store";
 
@@ -35,13 +36,24 @@ export interface Unsaid {
 /** The blocks, as cells. */
 export interface Parts {
   rows: Hit[];
+  /** in the flame graphs, where a folder's contents are drawn beyond it: those of a block of which
+   *  all is meant (`part` null). One line goes around it and them */
+  beyond: Hit[];
+  /** of `rows` and then `beyond`, and which of `rows` each belongs to */
   cells: Cell[];
-  /** the part of each that is it; null: not known */
+  of: number[];
+  /** the part of each cell that is it; null: not known */
   part: (Cell | null)[];
   labels: string[];
   /** what lies in them (the treemap's nested blocks), and in which */
   nested: Hit[];
   within: number[];
+}
+
+/** Which one it is, in a block that isn't it (`view.lit`); how deep, when that is why it has none. */
+export function partLabel(i: { name: string; size: number; level: number }, levels: number): string {
+  const it = `${i.name} · ${fmtSize(i.size)}`; // (the name gives way where there is little room)
+  return i.level > levels ? t("{it}（在第 {level} 层，现在显示 {levels} 层）", { it, level: i.level, levels }) : it;
 }
 
 /** More than this many are a picture of shares. */
@@ -67,7 +79,7 @@ const plain = (text: string): string => {
 export function withinOf(list: readonly (number | HintPart)[] | undefined): Within[] {
   const by = new Map<number, Within>();
   for (const x of list ?? []) {
-    const one = typeof x === "number" ? { node: x, part: null, label: "" } : { node: x.node, part: Number.isFinite(x.part) ? Math.max(0, Math.min(1, x.part)) : null, label: plain(x.label ?? "") };
+    const one = typeof x === "number" ? { node: x, part: null, label: "" } : { node: x.node, part: x.part !== null && Number.isFinite(x.part) ? Math.max(0, Math.min(1, x.part)) : null, label: plain(x.label ?? "") };
     const was = by.get(one.node);
     if (!was) by.set(one.node, one);
     else {
@@ -112,21 +124,24 @@ export function partsOf<F extends VisualFrame>(g: VisualGeometry<F>, f: F, items
   const all = rows.map((r) => picked.get(r)!);
   const out: Parts = {
     rows,
+    beyond: [],
+    of: rows.map((_, i) => i),
     cells: rows.map((r) => g.cell(f, r)!),
     part: rows.map((r, i) => (all[i]!.part === null ? null : g.cell(f, r, all[i]!.part!, STRIP * dpr))), // (without one the dashes alone say it)
     labels: all.map((x) => x.label),
     nested: [],
     within: [],
   };
-  if (f.layout === "drawlist.v1") {
-    const of = new Map<Hit, number>(rows.map((r, i) => [r, i]));
-    for (let i = 0; i < f.count; i++) {
-      const at = of.get(f.parent[i]!);
-      if (at === undefined || skip.has(i) || of.has(i) || !g.cell(f, i)) continue;
-      of.set(i, at);
-      out.nested.push(i);
-      out.within.push(at);
-    }
+  const nested = f.layout === "drawlist.v1";
+  const of = new Map<Hit, number>(rows.map((r, i) => [r, i]));
+  for (let i = 0; i < f.count; i++) {
+    const at = of.get(f.parent[i]!);
+    if (at === undefined || skip.has(i) || of.has(i) || (!nested && all[at]!.part !== null)) continue;
+    const cell = g.cell(f, i);
+    if (!cell) continue;
+    of.set(i, at);
+    if (nested) (out.nested.push(i), out.within.push(at));
+    else (out.beyond.push(i), out.cells.push(cell), out.part.push(null), out.of.push(at));
   }
   return out;
 }

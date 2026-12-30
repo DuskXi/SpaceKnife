@@ -1,0 +1,6 @@
+{
+  "name": "sample",
+  "version": "1.2.3",
+  "sizes": [1, 20, 300],
+  "nested": { "on": true, "none": null }
+}

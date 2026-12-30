@@ -82,7 +82,7 @@ pub struct Visualization {
 | `flame.v1` | `x y w h` | `FlameGeometry{kind:"flame", origin, row_h, rows, gap, root}` | 根条 | 已展开的实心条，子条在下一带 |
 | `polar.v1` | `a0 a1 r0 r1` | `PolarGeometry{kind:"polar", cx, cy, radius, hole, ring_w, rings, gap, unit}` | 中心圆 | 已展开的实心扇区，子扇区在下一环 |
 
-通用列（`key node parent kind depth cls label size count flags tag tone branch name_len`，对比视图另有 `delta dstat`）和每个字段的含义见 protocol.md 4.1–4.4。`FrameRoot` 是缩放根本身（它不是一行），字段与同名列相同。`flash[].row = −1` 表示缩放根，只在分区布局里出现。
+通用列（`key node parent kind depth cls label size count flags tag tone branch name_len top top_share mid mid_share detail detail_share place place_part`，对比视图另有 `delta dstat`）和每个字段的含义见 protocol.md 4.1–4.4。`FrameRoot` 是缩放根本身（它不是一行），字段与同名列相同。`flash[].row = −1` 表示缩放根，只在分区布局里出现。
 
 ## 5. 分区引擎（`layout/partition.rs`）
 
@@ -177,12 +177,48 @@ function sectorDistance(px, py, s /* cx cy t0 t1 r0 r1 */, gap) {
 | 分支 | `visual.branch.{槽位}.{min(depth,4)}`，槽位 0 用 `visual.branch.neutral` | 同左 | 树图：层级色框；分区布局：同左 |
 | 对比视图 | 色阶优先于以上配色（没有变化的为折叠色） | 同左 | 树图：层级色框；分区布局：同左（`filled()` 全为真，色阶也按它们分档） |
 
+- **类别怎么上色**（设置 `appearance.class_colors`）：「一类一色」时，类别配色的折叠文件夹、展开的文件夹和小块按 UI-VZ-39 取色，树图和两种分区布局同一套（`visual/oneHue.ts`）。
 - **分支槽位的分配**（`crates/sk-core/src/view/branch.rs`）：按缩放根下第 1 层的 key 记住槽位，首次出现时分配：取在视野内用得最少、且与左右已分配的邻居都不同的槽位，平局取编号小的。缩放根一变就清空；最多记 4096 项，超出时淘汰最久未画的；节点 id 重映射时迁移，换 store 时清空。第 1 层的聚合块、可用 / 未知空间为 0（中性）。
 - **往下传**：`branch[i] = branch[parent[i]]`，深浅档取 min(depth, 4)：第 1 档淡色，第 2 档最饱和，第 3–4 档逐级变暗。`branch` 列总是发送。
 - 分支色板 8 色 × 4 档，每档配白字或深字对比度都 ≥ 4.5:1，避开闪烁黄和强调色；**待设计评审与色盲检查**。
 - **每种可视化各自记住配色**：火焰图和火焰-极坐标图默认「分支」（设置 `appearance.partition_color_mode`），树图默认「类别」（`appearance.default_color_mode`）；切回某种可视化时恢复它上次的配色。
 - 选中项的光晕、环和投影画在图里；悬停的不画在图里，由实例的 `hover(hit)` 给出要摆的几样小东西，宿主放在图和文字之间（描边、光晕）或文字上面（亮起来的标题栏、圆心的名字）。
 - 分区布局的祖先光晕是在祖先段上叠一层 `visual.haloOverlay`；悬停描边、选中环、选中投影、暗化（`dimOpacity` / 0.45 / 0.55）、文件夹掩码命中加粗、条纹（等待扫描 / 可用 / 未知空间）与树图相同。选中项在自己的投影之上再画一遍，层叠最高。
+
+### 9.1 「类别的配色」量过的数（2026-12-30）
+
+**清楚程度**：同一块真的系统盘（1267 万项），树图、中档，1600×960。「换色相」是沿横线、竖线走一千像素换几次色相；「难分」是相邻的两类里 OKLab 距离太近的占多少。
+
+| 主题 | 层数 | 一类多色 | 一类一色 | 一类一色，程序偏青 |
+|---|---|---|---|---|
+| 深 | 5 | 3.4 次，62% | 2.4 次，4% | 2.3 次，5% |
+| 深 | 7 | 3.6 次，38% | 1.9 次，9% | 1.8 次，11% |
+| 深 | 9 | 3.7 次，38% | 1.9 次，9% | 1.9 次，10% |
+| 浅 | 5 | 3.4 次，62% | 2.2 次，0% | 2.2 次，0% |
+| 浅 | 7 | 3.6 次，41% | 1.8 次，0% | 1.9 次，0% |
+| 浅 | 9 | 3.7 次，41% | 2.0 次，12% | 2.0 次，12% |
+
+**色弱**：折叠色里常见的八类（不算音频和文档）两两之间最近的一对的 OKLab 距离，越大越好分。色弱按 Machado 等人 2009 年的矩阵、最重的一档算。前三列由 `lib/classSchemes.test.ts` 守着（平常 0.09，红、绿 0.065）。
+
+| 主题 | 配色 | 平常 | 红色弱 | 绿色弱 | 蓝色弱 |
+|---|---|---|---|---|---|
+| 深 | 一类多色 | 0.060 | 0.024 | 0.037 | 0.022 |
+| 深 | 一类一色 | 0.103 | 0.066 | 0.074 | 0.043 |
+| 深 | 程序偏青 | 0.100 | 0.066 | 0.074 | 0.037 |
+| 浅 | 一类多色 | 0.059 | 0.049 | 0.046 | 0.022 |
+| 浅 | 一类一色 | 0.096 | 0.066 | 0.068 | 0.031 |
+| 浅 | 程序偏青 | 0.096 | 0.072 | 0.068 | 0.056 |
+
+蓝色弱很少见，没有当作条件：比「一类多色」好，但图片和程序（偏青时是代码和数据）仍然挨得近，要靠名字和悬停卡。深色的红正好在线上，再淡就会和「程序」的深绿混，要动得两个一起动。
+
+**安静程度**：深色主题、5 层，图里红的部分平均彩度（OKLCH）0.085，蓝和绿都是 0.078；压之前红是 0.118。7 层是 0.069，绿 0.069，蓝 0.049；压之前红是 0.090。
+
+**花费**：核显（UHD 770），3840×2160。
+
+- 换一种配色，从设置到画完：三四千块的树图 47 到 62 ms，火焰图和火焰-极坐标图 14 到 17 ms，三种之间互换都一样。
+- 给一张图算颜色：四千多块 1.3 ms 以内，新的两种不比「一类多色」多。
+- 平时每帧、重新铺一张图：三种配色之间、三种标记之间看不出差别。和加这两项设置之前的提交轮流量四轮，没有量出变慢；同一份程序几轮之间自己就能差一倍以上，更小的差别这样量不出来。
+- 静止时不重画（只有回收站特效开着、画面里有回收站时，那个动画照常走）。
 
 ## 10. 能力与版本
 
@@ -218,9 +254,9 @@ interface VisualGeometry<F> {                 // 纯函数，物理像素
   touches(f, frame): Uint8Array;              // 图上的一个框碰到哪些行：0 没碰到，1 一部分，2 整个在里面（引用，plugins.md 5.5）
 }
 interface VisualInstance<F> {
-  setFrame(f, s: PaintSettings): void;        // 新帧对象 = 新帧；同一帧对象 = 只改了绘制设置
+  setFrame(f, s: PaintSettings, recolor?): void; // 新帧对象 = 新帧；同一帧对象 = 只改了绘制设置；recolor：同一帧换了颜色，随 draw 的 mix 过渡（visual/recolor.ts）
   hover(hit): HoverLook;                      // 指着这一行时，图上面要摆的几样小东西（visual/hoverLook.ts）；图本身不重画
-  draw(p: { now, alpha, zoom: { row, t } | null, shade? }): boolean;  // 不清屏；shade(行)：别的亮着时这一行的文字还剩几成
+  draw(p: { now, alpha, zoom: { row, t } | null, shade?, mix?, glow? }): boolean;  // 不清屏；shade(行)：别的亮着时这一行的文字还剩几成；mix：换颜色走了多少；glow：新出现的「认得的地方」多亮
   drawLabels(p): void;                        // 只画文字层，图本身没变
   dispose(): void;
   contextRestored(): void;
@@ -230,7 +266,7 @@ interface VisualInstance<F> {
 - **帧类型**：外壳代码只看到不含几何的 `VisualFrame`（通用列、`names`、`rowOf(key)`）；`RectFrame` 带 `x y w h`，`PolarFrame` 带 `a0 a1 r0 r1`。`decodeVisualFrame` 按二进制帧头的布局解码，不认识的布局返回 null。
 - **锚点**：`label` 是标签中心；`tag` 是组件自己画标签标记的位置（树图和火焰图为标记左上角，极坐标为标记中心）；`badge` 是角标的中心，宿主画「减少动画」下的静态变化角标时以它为中心、再收进 `bounds`（树图的锚点是块的右下角，角标因此落在右下角）。
 - **注册**（`visual/registry.ts`）：`registerVisual(c)` 遇到 API 版本不同、没有解码器的布局、重复的布局时抛错；`componentFor(layout)`、`registeredLayouts()`、`visualCapabilities()`。内置组件在 `visual/builtins.ts` 登记，连接之前 import。
-- **宿主**（`apps/desktop/app/components/visual/Host.vue`）：一个视图一个 WebGL2 上下文和三层画布（GL、文字、呼吸），程序经 `ctx.shared(key, make)` 缓存，上下文丢失后重建并用最后一帧重画，卸载时 `WEBGL_lose_context`。每个显示帧宿主先清屏、设好混合，再依次调用实例的 `draw`：
+- **宿主**（`apps/desktop/app/components/visual/Host.vue`）：一个视图一个 WebGL2 上下文和三层画布（GL、文字、呼吸），程序经 `ctx.shared(key, make)` 缓存，上下文丢失后重建并用最后一帧重画，卸载时 `WEBGL_lose_context`。上下文和着色器程序都只从 `visual/glContext.ts` 拿（`webgl2`、`link`、`watchContext`）：拿不到（没有显卡的 Linux 上，Chromium 不再改用软件画）、丢了 5 秒没有恢复、驱动不接受着色器，都抛 `GlError`，由宿主在图的位置说明原因和办法（`components/visual/NoPicture.vue`），三种图一个样；只有标记层（`markLayer.ts`）拿不到时，图照常，下边一行说明。每个显示帧宿主先清屏、设好混合，再依次调用实例的 `draw`：
   - 放大：旧实例 `draw({zoom: {row, t: 缓出}, alpha: 1 − 淡出})`，新实例 `draw({alpha: 淡入})`；返回时反过来，新实例从被点的行收回。
   - 切换可视化（reason 为 `visual`，或前后帧的 visual / layout 不同）：交叉淡入，时长 `motion.duration.swap` = 200 ms；「减少动画」时直接换。旧实例在动画结束后释放。
   - 每个组件自己定义「把这一行展开到满屏」：树图是矩形仿射；火焰图 sx = root.w/w、sy = 1，平移到根条所在的带，文字只移动锚点；火焰-极坐标图是极坐标仿射 [sθ, tθ, sr, tr] = [1 + (1/Δ − 1)t, −(t0/Δ)t, 1, −k·ring_w·t]（Δ、t0 以圈计，k 为环号），被点的扇区展开到满圈并收进中心圆。

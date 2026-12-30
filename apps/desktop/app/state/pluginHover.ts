@@ -6,9 +6,11 @@ import type { PluginAskEvent, PluginHover } from "@/protocol/generated";
 import { fmtPct, fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { call } from "@/state/actions";
+import { leftOut } from "@/state/leftOut";
 import { lightUp } from "@/state/marks";
 import { pluginInSight } from "@/state/plugins";
 import { activeTab, focusedViewId, get, type Hint, subscribe } from "@/state/store";
+import { partLabel } from "@/visual/inside";
 
 /** Not heard of again for so long: whatever the page was about is over. */
 const LASTS_MS = 10_000;
@@ -63,9 +65,26 @@ function light(viewId: string, what: Hint, again: boolean): void {
   });
 }
 
+/** WebKitGTK says nothing when the pointer goes over to the plugin's page, which is a view of its own: the
+ *  last that the window hears of it is a move to a point where that page lies, and that up to a frame later
+ *  than the plugin. Elsewhere the pointer leaves the window's page (`pointerleave`), and nothing of this
+ *  applies. */
+const saysNothing = (): boolean => window.sk?.platform === "linux";
+/** That last move. Where it was is what counts, not what of the window's is there: the edge that makes the
+ *  column wider lies over the first pixels. Not while the page is covered or put away: its place is the
+ *  window's own then. Nor with a button held: what is dragged is the window's, till it is let go. */
+function wentOver(e: Event): boolean {
+  if (!saysNothing() || !get().pluginOnTop || (e.type !== "pointermove" && e.type !== "pointerup")) return false;
+  const { clientX: x, clientY: y, buttons } = e as PointerEvent;
+  const r = document.querySelector(".plugin-place")?.getBoundingClientRect();
+  // (in whole pixels, as the shell was told where to put the view)
+  return !buttons && !!r && x >= Math.round(r.left) && x < Math.round(r.right) && y >= Math.round(r.top) && y < Math.round(r.bottom);
+}
+
 /** Whatever happens in the window's own page; the pointer moving into it is enough. */
 export function noteForHover(e: Event): void {
   if (!e.isTrusted) return;
+  if (wentOver(e)) return pointerAway();
   if (e.type.startsWith("pointer") || e.type === "wheel") pointerHere = true;
   if (e.type === "pointerdown" || e.type === "wheel" || e.type === "keydown") theirs = true;
   if (lit) endHover();
@@ -115,6 +134,7 @@ function words(h: PluginHover, name: string): string {
   if (!h.nodes.length && !h.inside.length && !(h.special && h.total)) {
     if (h.outside) return t("插件「{name}」指着的不在现在放大的这个文件夹里", { name });
     if (h.missing) return t("插件「{name}」指着的不在这次扫描里", { name });
+    if (h.hidden) return t("插件「{name}」指着的：{where}", { name, where: leftOut(h.view_id) });
     return t("插件「{name}」指着的一共 {size}，在每一块里都太少，没有标出来", { name, size });
   }
   const share = h.total > 0 ? h.seen / h.total : 1;
@@ -122,24 +142,31 @@ function words(h: PluginHover, name: string): string {
   return h.inside.length ? t("{all}。条纹铺多少，就占那一块多少", { all }) : all;
 }
 
-/** Which one it is, in a block that isn't it: with how deep, when that is why it has none itself. */
-function label(i: PluginHover["inside"][number], levels: number): string | undefined {
-  if (!i.name) return undefined;
-  const it = `${i.name} · ${fmtSize(i.size)}`; // (the name gives way where there is little room)
-  return i.level > levels ? t("{it}（在第 {level} 层，现在显示 {levels} 层）", { it, level: i.level, levels }) : it;
-}
-
 /** What is lit is of a tree that has changed since: other numbers for all of it, or for some of that. */
 function outdated(viewId: string): boolean {
   const { hint, info, frame } = get().views[viewId] ?? {};
-  return !!hint && "nodes" in hint && (hint.generation !== info?.generation || hint.nodes.some((k) => frame?.rowOf(k) === -1));
+  return !!hint && (hint.generation !== info?.generation || hint.nodes.some((k) => frame?.rowOf(k) === -1));
 }
+
+/** So long for word that the pointer isn't here any more, before the plugin is told no. Whatever the no is
+ *  for: from how soon it comes a page could tell what the user has just done here. */
+const LATE_MS = 40;
+/** how often a page asked so far */
+let asked = 0;
 
 /** `sk.view.hover` of a plugin's page. What is lit stays through a file change: an answer for the
  *  numbering before is drawn where that picture had it (components/visual/Host.vue), and while the
  *  same is looked for again in the tree numbered anew, it isn't taken back. */
 export async function hoverForPlugin(ev: PluginAskEvent, name: string): Promise<void> {
   const h = ev.hover;
+  const mine = ++asked;
+  const answer = async (lit: boolean): Promise<void> => {
+    if (!h!.finding) await call("plugin.answer", { view: ev.view, request: ev.request, path: null, hovered: { lit } }).catch(() => undefined);
+  };
+  if (h?.view_id && !may(h) && saysNothing()) {
+    await new Promise((r) => setTimeout(r, LATE_MS));
+    if (mine !== asked) return answer(false); // it asked for something else since
+  }
   clearTimeout(after);
   if (!h?.view_id) {
     if (lit && flickers(new Set())) after = setTimeout(endHover, held - Date.now()); // out all the same, later
@@ -149,12 +176,12 @@ export async function hoverForPlugin(ev: PluginAskEvent, name: string): Promise<
   // of a new picture, by the program itself: only what is lit still, and for no longer than it would be
   let ok = may(h) && (!h.again || lit === h.view_id);
   if (ok && h.finding && lit === h.view_id && outdated(h.view_id)) return;
-  const inside = h.inside.map((i) => ({ node: i.key, part: i.part, label: label(i, h.levels) }));
+  const inside = h.inside.map((i) => ({ node: i.key, part: i.part, label: i.name ? partLabel(i, h.levels) : undefined }));
   const what: Hint = { generation: h.generation, nodes: h.nodes, inside, special: (h.special || undefined) as "free" | undefined, color: h.color || undefined, by: name, says: words(h, name) };
   if (!ok || (lit && lit !== h.view_id)) endHover(); // (or it was another picture)
   if (ok && (h.finding || !flickers(blocks(h)))) light(h.view_id, what, h.again);
   else if (!lit) ok = false; // (it went on and out too often: not again for a moment)
-  if (!h.finding) await call("plugin.answer", { view: ev.view, request: ev.request, path: null, hovered: { lit: ok } }).catch(() => undefined);
+  await answer(ok);
 }
 
 // put away, closed, or another tab

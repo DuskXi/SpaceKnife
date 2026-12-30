@@ -8,7 +8,8 @@ import Icon from "@/components/ui/Icon.vue";
 import { deleteNotes, shortNotes } from "@/lib/placeNotes";
 import type { BasketItem } from "@/protocol/generated";
 
-const props = defineProps<{ items: readonly Pick<BasketItem, "alloc" | "files" | "kind" | "place">[]; short?: boolean }>();
+type Item = Pick<BasketItem, "alloc" | "files" | "kind" | "place"> & Partial<Pick<BasketItem, "hidden">>;
+const props = defineProps<{ items: readonly Item[]; short?: boolean }>();
 const notes = computed(() => (props.short ? shortNotes(props.items) : deleteNotes(props.items)));
 </script>
 

@@ -338,6 +338,8 @@ class Run:
             "SPACEKNIFE_UPDATE_FEED": self.feed,
             "SPACEKNIFE_APP_VERSION": "0.3.4",
             "SPACEKNIFE_INSTALL_KIND": "portable",
+            # a fixture in one slice, whatever the clock says (README.md, "Directory order")
+            "SPACEKNIFE_SCAN_BUDGET_MS": "60000",
         }
         env.update(self.scenario.get("env", {}))
         return env

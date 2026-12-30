@@ -747,6 +747,7 @@ impl Runner<'_> {
             &sk_core::classes::shown(&table),
             sk_core::classes::version(),
             lang,
+            &sk_core::classtree::of(&table),
         );
         let parsed = vocab.parse_as(syntax, expr, None);
         let lines: Vec<String> = parsed

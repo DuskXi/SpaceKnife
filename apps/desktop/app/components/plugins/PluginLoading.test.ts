@@ -54,6 +54,19 @@ const aside = () => {
 };
 
 describe("a plugin that loads", () => {
+  it("says what went wrong first, when its page doesn't come up", async () => {
+    await pass(100);
+    onPluginView({ view: "v1", plugin: "lenny.a", news: "trouble", detail: "页面要的文件「src/main.ts」不在插件里", busy: null, looks: [] });
+    await pass(1000);
+    expect(panel.text()).not.toContain("src/main.ts"); // it may come up all the same
+    await pass(4500);
+    expect(panel.find("[role=alert]").text()).toBe("它一直没有说好了。页面要的文件「src/main.ts」不在插件里");
+    news("ready");
+    news("drawn");
+    await pass(100);
+    expect(panel.text()).not.toContain("src/main.ts");
+  });
+
   it("is shown to load from the start, without being hidden, until its page is drawn", async () => {
     expect(panel.find(".plugin-loading").text()).toContain("正在准备网页组件");
     await pass(100);

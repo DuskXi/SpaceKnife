@@ -242,6 +242,7 @@ cd apps/electron-shell && pnpm typecheck && pnpm test
 | `crates/sk-protocol` | Protocol v1: message types, binary frame codec, JSON Schema and the generated TypeScript (`cargo run -p sk-protocol --bin gen-ts`) |
 | `crates/sk-native` | Native scanning: parallel directory walking, MFT parsing |
 | `crates/sk-store` | Columnar file tree store and snapshots |
+| `crates/sk-identify` | What a file is, from its first and last bytes: format signatures and Google Magika's model (Apache-2.0) |
 | `crates/sk-core` | Scanning, filter engine, layouts, views, monitoring, export, file operations, settings, updates |
 | `crates/sk-server` | WebSocket server and the command line `spaceknife-cli` (scan, run, snapshot, serve, headless, mcp), the MCP server |
 | `design/tokens`, `design/icons` | Design tokens and icon sources; `design/build` is generated |

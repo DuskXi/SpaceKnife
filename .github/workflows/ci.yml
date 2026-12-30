@@ -27,6 +27,7 @@ jobs:
       desktop: ${{ steps.areas.outputs.desktop }}
       electron: ${{ steps.areas.outputs.electron }}
       plugins: ${{ steps.areas.outputs.plugins }}
+      site: ${{ steps.areas.outputs.site }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -52,7 +53,7 @@ jobs:
             areas=$(bash .github/scripts/ci-areas.sh < changed.txt)
           else
             echo "(everything)" > changed.txt
-            areas=$'rust=true\ndesktop=true\nelectron=true\nplugins=true'
+            areas=$'rust=true\ndesktop=true\nelectron=true\nplugins=true\nsite=true'
           fi
           echo "$areas" | tee -a "$GITHUB_OUTPUT"
           { echo "### Jobs to run"; echo; echo "$areas" | sed 's/^/- /'; echo; echo "Changed files:"; echo; echo '```'; cat changed.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
@@ -96,7 +97,7 @@ jobs:
         run: |
           shopt -s nullglob
           for m in plugins/*/plugin.toml; do
-            target/debug/spaceknife-cli plugin check --next "$(dirname "$m")"
+            target/debug/spaceknife-cli plugin check --official --next "$(dirname "$m")"
           done
 
       # Tests of a plugin's page run it in happy-dom, which they take from the interface's packages.
@@ -122,7 +123,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45 # a cold build and the suite take a while; a hang must not hold a runner for hours
+    timeout-minutes: 75 # a cold build and the suite take a while (27 minutes on Windows for 0.3.7, more tests since); a hang must not hold a runner for hours
     strategy:
       fail-fast: false
       matrix:
@@ -175,6 +176,11 @@ jobs:
           cargo run --locked -q -p sk-protocol --bin gen-ts -- --check
           cargo run --locked -q -p sk-protocol --bin gen-ts -- --check apps/desktop/app/protocol/generated.ts
 
+      # the tools' answers and the manifest, for those who write plugins (packages/plugin-sdk)
+      - name: The plugins' types are up to date
+        if: runner.os == 'Linux'
+        run: cargo run --locked -q -p sk-server --example gen_plugin_sdk -- --check
+
       # The parity replay's Linux goldens (tests/parity/README.md, "Directory order") were recorded
       # on an ext4, which lists each folder by a hash of the names with its own seed; 0.3.4 keeps
       # that order for entries of equal size, so the replay compares exactly only where folders are
@@ -206,7 +212,8 @@ jobs:
           echo "SPACEKNIFE_PARITY_TMP=/tmp/sk-parity" >> "$GITHUB_ENV"
 
       - name: Tests
-        run: cargo test --workspace --locked
+        # (every package, also after one that failed: one run shows all there is to repair)
+        run: cargo test --workspace --locked --no-fail-fast
 
       # SpaceKnife.com, the Windows console launcher (its own small workspace, not a member of the
       # repository's): formatted, lint-free, and its tests (the routing; on Windows, run as a
@@ -216,7 +223,7 @@ jobs:
           m=packaging/console-launcher/Cargo.toml
           if [ "$RUNNER_OS" = Linux ]; then cargo fmt --manifest-path "$m" --check; fi
           cargo clippy --manifest-path "$m" --all-targets --locked -- -D warnings
-          cargo test --manifest-path "$m" --locked
+          cargo test --manifest-path "$m" --locked --no-fail-fast
 
       # The developer tools (tools/*.mjs) read crates/ and design/; Node only, no install. The same on
       # every OS: once.
@@ -234,6 +241,13 @@ jobs:
           node tools/gen_design.mjs --check
           node tools/gen_pinyin.mjs --check
           node tools/i18n_check.mjs --area core
+
+      # what `plugin new` writes: installed, tested, built and packed as its author would
+      - name: The templates for plugins
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --locked -q -p sk-server --bin spaceknife-cli
+          node packages/check.mjs target/debug/spaceknife-cli "$RUNNER_TEMP"
 
   # Moving to the trash and deleting permanently on every file system people keep files on
   # (docs/manage.md §2.3.2 「各文件系统」): sk-core's ops tests (ops_trash, ops_basket, ops_case_twins,
@@ -390,11 +404,52 @@ jobs:
 
       - name: Build the main process and preload
         run: pnpm build
+
+  # The website, built as for its deployment and not deployed: that happens with a release only
+  # (pages.yml), so what breaks it has to show here.
+  site:
+    name: Website
+    needs: changes
+    if: needs.changes.outputs.site == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ASTRO_TELEMETRY_DISABLED: "1"
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          package_json_file: site/package.json
+
+      - name: Set up Node 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: site/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # (the token: more questions an hour for the newest release; without an answer it builds as well)
+      - name: Build
+        run: pnpm build
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Links between its pages
+        run: pnpm check-links
+
   # The one check branch protection requires: skipped jobs report under their unexpanded matrix
   # name, so requiring each job would leave a pull request waiting forever.
   result:
     name: CI passed
-    needs: [changes, plugins, rust, fs-matrix, desktop, electron]
+    needs: [changes, plugins, rust, fs-matrix, desktop, electron, site]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

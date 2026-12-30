@@ -206,6 +206,7 @@ struct Look {
 }
 
 fn look(server: &Server, h: &ScanHandle, plugin: &str, paths: Vec<String>) -> Look {
+    let hidden = crate::handlers::view::hidden_list(&server.settings);
     let nodes = h.store.read();
     let mut found: Vec<(String, NodeId)> = Vec::new();
     let mut missing = Vec::new();
@@ -244,7 +245,16 @@ fn look(server: &Server, h: &ScanHandle, plugin: &str, paths: Vec<String>) -> Lo
         .map(|&n| (nodes.path(n), (nodes.is_dir(n), alloc_of(n))))
         .unzip();
     let around = folder.map(|f| (nodes.path(f), nodes.tot_alloc(f)));
-    let places: Vec<_> = top.iter().map(|&n| h.place_of(&nodes, n, None)).collect();
+    // where it is, and what the picture doesn't show of it: they aren't in the basket yet
+    let hidden = sk_core::view::hidden_folders(&nodes, &hidden);
+    let holds = |n: NodeId| {
+        let inside = |x: &&NodeId| nodes.ancestors(**x).any(|a| a == n);
+        hidden.iter().filter(inside).count() as i64
+    };
+    let places: Vec<_> = top
+        .iter()
+        .map(|&n| (h.place_of(&nodes, n, None), holds(n)))
+        .collect();
     drop(nodes); // the summaries read it themselves
     let text = |p: &Path| p.to_string_lossy().into_owned();
     // (a name that is no text can't be asked for by it)
@@ -256,7 +266,7 @@ fn look(server: &Server, h: &ScanHandle, plugin: &str, paths: Vec<String>) -> Lo
         .zip(path_of)
         .zip(sizes)
         .zip(places)
-        .map(|(((&n, path), (dir, alloc)), place)| {
+        .map(|(((&n, path), (dir, alloc)), (place, hidden))| {
             let now = now.remove(&text(&path));
             let (facts, alloc) = now.unwrap_or_else(|| (facts(h, n), alloc));
             server.ops.seen(&path, &facts);
@@ -266,6 +276,7 @@ fn look(server: &Server, h: &ScanHandle, plugin: &str, paths: Vec<String>) -> Lo
                 alloc,
                 facts,
                 place,
+                hidden,
             }
         })
         .collect();

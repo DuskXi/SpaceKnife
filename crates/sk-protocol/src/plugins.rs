@@ -327,6 +327,9 @@ pub struct PluginInfo {
     /// scans
     #[serde(default)]
     pub quotes: bool,
+    /// The folder it runs from while it is written (plugin.follow); "" for the installed files
+    #[serde(default)]
+    pub following: String,
     /// Its page is doing something now: to open another plugin ends that
     #[serde(default)]
     pub busy: bool,
@@ -410,8 +413,8 @@ pub struct PluginOffer {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PluginCatalog {
     pub offers: Vec<PluginOffer>,
-    /// This program can't check what is signed: nothing is fetched, and nothing installed from here
-    pub no_keys: bool,
+    /// Every place says that it has none, and none was ever fetched
+    pub nowhere: bool,
     /// For trying out only: the folder the catalog comes from, which anybody could have signed
     pub tryout: String,
     /// When the official plugins' catalog was last fetched, Unix seconds; 0: never
@@ -677,6 +680,33 @@ impl Validate for PluginHideHomeParams {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct PluginFollowParams {
+    pub id: String,
+    /// The folder with the built plugin, chosen by the user; "" ends it
+    pub folder: String,
+    /// The user has been told that other computers can write into it
+    #[serde(default)]
+    pub sure: bool,
+}
+
+impl Validate for PluginFollowParams {
+    fn validate(&self) -> ValidationResult {
+        v::str_len("id", &self.id, 1, 60)?;
+        v::str_len("folder", &self.folder, 0, 4096)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginFollowed {
+    /// Not begun: the cloud service that keeps the folder the same on other computers. Ask the user,
+    /// and say `sure`
+    #[serde(default)]
+    pub synced_by: String,
+    pub list: PluginList,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct PluginUninstallParams {
     pub id: String,
     /// Leave what it stored
@@ -734,10 +764,12 @@ str_enum! {
         Busy = "busy",
         /// which folders it is looking at: `looks`, empty for none any more
         Looks = "looks",
+        /// the first thing that went wrong in it: `detail` says it, for who waits for the page
+        Trouble = "trouble",
         /// a key of the window's pressed in it: `palette` (Ctrl+K), `leave` (F6, Escape), and for
         /// its own tab `close` (Ctrl+W), `next` and `previous` (Ctrl+Tab)
         Key = "key",
-        /// it is gone: `closed`, `crashed`, `memory`, `flood`, `hung`, `failed`
+        /// it is gone: `closed`, `changed` (open it again: its files were built anew), `refused` (what was built asks for more: it isn't followed any more), `crashed`, `memory`, `flood`, `hung`, `failed`
         Ended = "ended",
     }
 }
@@ -827,6 +859,10 @@ pub struct PluginHover {
     pub total: i64,
     #[serde(default)]
     pub seen: i64,
+    /// And of what the picture leaves out: in a hidden folder, or in a recycle bin that isn't shown.
+    /// (For the user: what the plugin is answered doesn't name it, though its sizes tell.)
+    #[serde(default)]
+    pub hidden: i64,
     /// So many of the places are not in the folder that the picture shows, or not in the scan
     #[serde(default)]
     pub outside: u32,
@@ -930,6 +966,10 @@ pub struct PluginStageItem {
     /// What is known of it when it is not only on this computer; None: nothing to tell
     #[serde(default)]
     pub place: Option<crate::place::NodePlace>,
+    /// As in the basket ([`crate::ops::BasketItem`]): how many folders in it the user has hidden
+    /// from the picture. For the question; the plugin isn't answered with it
+    #[serde(default)]
+    pub hidden: i64,
 }
 
 /// What a plugin wants to change of the picture (docs/plugins.md, section 5.2). The user comes
@@ -1082,7 +1122,7 @@ pub struct PluginQuoteParams {
     /// The keys of the blocks, or nodes
     #[serde(default)]
     pub keys: Vec<u32>,
-    /// A class's id; `free` or `unknown`
+    /// The id of a class or of what is inside one (`code`, `code/rust`); `free` or `unknown`
     #[serde(default)]
     pub which: String,
 }

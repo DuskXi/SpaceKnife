@@ -8,10 +8,11 @@ import { changeText } from "@/lib/diff";
 import { FONT_MONO, FONT_UI } from "@/lib/fonts";
 import { fmtShare } from "@/lib/format";
 import { t } from "@/lib/i18n";
-import { fit } from "@/treemap/text";
+import { drawBar, fit } from "@/treemap/text";
 
 import { center } from "../colors";
 import { Flag, Kind, Label } from "../frame";
+import { alsoText } from "../known";
 import { drawLabelIcon, ICON_ROOM, ICON_SIZE, type LabelIcon, placeColor, rowPlace } from "../places";
 import { rowTitle } from "../rowTitle";
 import { HIT_ROOT, type Hit, type PaintSettings, type PolarFrame, type Shade } from "../types";
@@ -40,6 +41,8 @@ export interface LabelSpec {
   alpha: number;
   /** in front of the first line */
   icon?: { icon: LabelIcon; color: string; size: number; room: number };
+  /** in front of that: the short bar on a known place (visual/known.ts) */
+  bar?: { color: string; w: number; h: number; room: number };
   /** the row it names (none: the centre disc's text) */
   row?: number;
 }
@@ -143,6 +146,12 @@ export function centreLabel(f: PolarFrame, s: PaintSettings, hovered: Hit): Labe
     const size = Number(f.size[hovered]);
     if (title.line1) rows.push({ text: title.line1, font: nameFont, color: CENTER.text, px: 13 });
     rows.push({ text: title.line2 ?? sizeText(s, size, f.delta ? Number(f.delta[hovered]) : null, f.dstat?.[hovered]), font: sizeFont, color: CENTER.sub, px: 11.5 });
+    // what a known place is (UI-VZ-36): its sector has no room to say it
+    const at = f.known?.get(hovered);
+    if (at?.part === "whole") {
+      const also = alsoText(at.name, `500 ${10.5 * fsc * dpr}px ${FONT_UI}`, CENTER.bg, CENTER.text, at.mark);
+      rows.push({ text: also.text, font: also.font, color: also.inks?.[1] ?? also.color, px: 10.5 });
+    }
     rows.push({ text: t("占 {pct}", { pct: fmtShare(size, root.size) }), font: shareFont, color: CENTER.sub, px: 10.5 });
   } else {
     const title = rowTitle(f, HIT_ROOT, s);
@@ -167,11 +176,12 @@ export function prepareLabels(ctx: CanvasRenderingContext2D, specs: LabelSpec[])
   for (const spec of specs) {
     if (spec.maxWidth <= 4) continue;
     const icon = spec.icon && spec.maxWidth > 2 * spec.icon.room ? spec.icon : undefined;
+    const bar = spec.bar && spec.maxWidth > 3 * spec.bar.room ? spec.bar : undefined;
     const shown = spec.lines.map((line, k) => {
       ctx.font = line.font;
-      return fit(ctx, line.text, spec.maxWidth - (k === 0 && icon ? icon.room : 0));
+      return fit(ctx, line.text, spec.maxWidth - (k === 0 ? (icon?.room ?? 0) + (bar?.room ?? 0) : 0));
     });
-    if (shown.some(Boolean)) out.push({ ...spec, icon, shown });
+    if (shown.some(Boolean)) out.push({ ...spec, icon, bar, shown });
   }
   return out;
 }
@@ -195,14 +205,17 @@ export function drawLabels(ctx: CanvasRenderingContext2D, items: PreparedLabel[]
       ctx.font = line.font;
       ctx.fillStyle = on && line.lit ? line.lit : line.color;
       const icon = k === 0 ? it.icon : undefined;
-      if (!icon) return void ctx.fillText(text, 0, line.dy);
-      // the icon and the name as one: centred, or from the edge the label is aligned to
+      const bar = k === 0 ? it.bar : undefined;
+      if (!icon && !bar) return void ctx.fillText(text, 0, line.dy);
+      // the bar, the icon and the name as one: centred, or from the edge the label is aligned to
       const w = ctx.measureText(text).width;
-      const left = it.align === "center" ? -(w + icon.room) / 2 : it.align === "left" ? 0 : -(w + icon.room);
+      const room = (bar?.room ?? 0) + (icon?.room ?? 0);
+      const left = it.align === "center" ? -(w + room) / 2 : it.align === "left" ? 0 : -(w + room);
       const px = parseFloat(line.font.split(" ")[1] ?? "11");
-      drawLabelIcon(ctx, icon.icon, left, line.dy - 0.36 * px - icon.size / 2, icon.size, icon.color);
+      if (icon) drawLabelIcon(ctx, icon.icon, left + room - icon.room, line.dy - 0.36 * px - icon.size / 2, icon.size, icon.color);
       ctx.textAlign = "left";
-      ctx.fillText(text, left + icon.room, line.dy);
+      ctx.fillText(text, left + room, line.dy);
+      if (bar) drawBar(ctx, bar.color, left, line.dy - 0.36 * px - bar.h / 2, bar.w, bar.h);
       ctx.textAlign = it.align;
     });
     ctx.restore();

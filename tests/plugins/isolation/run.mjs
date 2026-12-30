@@ -19,15 +19,23 @@
 //   focus    A7：主界面正在输入时，插件抢不走焦点
 //   floats   主界面的浮层盖到插件上面时，视图藏起来，浮层关掉后回来
 //   quote    用户在图上指给插件：按住 Ctrl 框、点，右键，拖过去；三种图。
-//   hover    插件里指着一条，主界面的图上对应的块亮起来；鼠标在主界面里时不亮。
-//            两边的页面都要有调试口（Tauri 只有本机测试用的那份有：--debug-port、--plugin-debug-port）
-//   typed    用鼠标、用 Tab 进过插件以后，在主界面打的字还是主界面的，按 F6 出得来。真的鼠标和键盘：
-//            只在 Linux 的容器里（xdotool），只有 Electron 有调试口
+//   hover    插件里指着一条，主界面的图上对应的块亮起来；鼠标在主界面里时不亮。Linux 上另用真的鼠标：一步跳过去，
+//            在交界处慢慢蹭、快快划，四条边进出，按着分栏把手拖；比屏幕上的颜色
+//   typed    用鼠标、用 Tab 进过插件以后，在主界面打的字还是主界面的，按 F6 出得来。真的鼠标和键盘（xdotool），只在 Linux 上
 //   loading  加载的时候、收起来接着忙的时候，页面不觉得自己被藏起来，不变慢；歇着又收起来的才藏。
-//            有调试口的另看加载画面从点下去就有、好了就让开
+//            加载画面从点下去就有、好了就让开
+//   ports    系统先挑到浏览器不肯连的端口（6666 这些）：后端换一个，界面连得上，插件打得开
+//   badwalls 同上，管请求的防线又拆掉了：自检的诱饵也换一个，照样拦下来，不把「浏览器自己不肯连」当成墙
+//   wallshttp、wallsrtc 只拆一道防线，自检靠对应的那个诱饵（TCP、UDP）拦下来
 //   frame    有视图开过又关掉以后（空闲时先试隔离的、插件的），窗口变大、最大化、最小化再回来，主界面都跟着；
 //            切到别的窗口再切回来，键盘还在原来的地方
-//   cover    视图藏起来的时候，原处垫着它的静止画面；左右栏、底部、整页来回挪，页面还是那一个。要有主界面的调试口
+//   cover    视图藏起来的时候，原处垫着它的静止画面；左右栏、底部、整页来回挪，页面还是那一个，大小跟着变，盖着时
+//            改窗口大小也一样。Linux 上另看真的屏幕：
+//            浮层开着时插件让开了，关掉以后回来了
+// focus、typed、loading、cover、hover、quote、frame 要看两边的页面里面。Electron 有调试口；Tauri 平时的程序不让看，这几组
+// 用另一份程序（--look，inspectable.mjs 编的），别的组照旧用 --app 那份原样的。
+// 最后一行写过了几项、没做的是哪些。没做的要写在 cannot.mjs 里，附上原因，不在里面的算没过；--partial 是本机随手跑几组时
+// 用的，不在名单里的也只说一声（CI 上不认）。
 // 主界面的应答时间：Tauri 的程序要带 `probe` 特性编译（src/probe.rs，只在测试里用），Electron 经它的
 // 远程调试口。Windows 本机要在隐藏桌面里跑（packaging/hidden-desktop.ps1），不弹到别人眼前。
 
@@ -39,8 +47,13 @@ import { homedir, networkInterfaces, tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
+import { listen, REFUSED } from "../../../tools/ports.mjs";
+import { origin, targets, WebKit } from "../ai-chat/webkit.mjs";
 import { startCanary } from "./canary.mjs";
+import { CANNOT } from "./cannot.mjs";
+import { fromPng, screen } from "./image.mjs";
 import { dialogs, mainWindow, processes, tree } from "./procs.mjs";
+import { Report } from "./report.mjs";
 
 const here = import.meta.dirname;
 const ROOT = resolve(here, "../../..");
@@ -51,11 +64,15 @@ const { values: o } = parseArgs({
     app: { type: "string" },
     cli: { type: "string" },
     ui: { type: "string" },
-    only: { type: "string", default: "sdk,walls,warmwalls,warm,sandbox,trying,probes,gesture,files,reopen,focus,typed,floats,loading,cover,hover,quote,hang,mem,blob,flood,small,empty,layout,frame" },
+    only: { type: "string", default: "sdk,ports,walls,warmwalls,wallshttp,wallsrtc,badwalls,warm,sandbox,trying,probes,gesture,files,reopen,focus,typed,floats,loading,cover,hover,quote,hang,mem,blob,flood,small,empty,layout,frame" },
     out: { type: "string" },
-    /** Tauri 的主界面的调试口：只有本机改过的测试程序才有 */
+    /** Tauri：看得见两边页面里面的那份程序（inspectable.mjs） */
+    look: { type: "string" },
+    /** Windows 的 Tauri：--app 那份自己就有调试口（从前的用法） */
     "debug-port": { type: "string" },
     "plugin-debug-port": { type: "string" },
+    /** 不在名单里的没做，也只说一声 */
+    partial: { type: "boolean", default: false },
     "no-control": { type: "boolean", default: false },
     /** 主界面最慢的应答，毫秒 */
     slowest: { type: "string", default: "1000" },
@@ -65,9 +82,18 @@ if (o.out) mkdirSync(o.out, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const electron = () => process.env.SKP_ELECTRON ?? createRequire(join(SHELL_DIR, "package.json"))("electron");
 const extra = process.env.SKP_ELECTRON_ARGS?.split(" ").filter(Boolean) ?? [];
-const problems = [];
-const wrong = (text) => (problems.push(text), console.log(`✗ ${text}`));
-const fine = (text) => console.log(`✓ ${text}`);
+const report = new Report(CANNOT[`${o.shell}-${process.platform}`], { partial: o.partial });
+const { problems } = report;
+const wrong = (text) => report.wrong(text);
+const fine = (text) => report.fine(text);
+const skip = (what, why) => report.skip(what, why);
+
+/** Linux 上的 Tauri：页面在 WebKitGTK 里，经它自己的检查器看，鼠标和键盘是真的（../ai-chat/webkit.mjs）。 */
+const GTK = o.shell === "tauri" && process.platform === "linux";
+/** 要看两边页面里面的几组。 */
+const LOOKS = new Set(["focus", "typed", "loading", "cover", "hover", "quote", "frame"]);
+/** 看不了的时候怎么说。 */
+const BLIND = "这份程序不让看页面里面（Tauri 要另给 --look）";
 
 // ------------------------------------------------------------------ 协议
 
@@ -125,14 +151,42 @@ function plugin(work, cfg) {
   return dir;
 }
 
-async function start(work, { clicks, leak } = {}) {
+/** 一个空着的端口。 */
+async function freePort() {
+  const s = http.createServer();
+  const port = await listen(s);
+  await new Promise((ok) => s.close(ok));
+  return port;
+}
+
+/** Tauri 要看页面里面的话：用哪份程序，两边的页面各在哪个口上，要加什么环境变量。没有这样的程序是 null。 */
+async function insight() {
+  if (o["debug-port"]) return { file: o.look ?? o.app, main: o["debug-port"], plugin: o["plugin-debug-port"] };
+  if (!o.look) return null;
+  const main = await freePort();
+  if (GTK) return { file: o.look, main, plugin: main, env: { WEBKIT_INSPECTOR_HTTP_SERVER: `127.0.0.1:${main}` } };
+  const plugin = await freePort();
+  // （SK_GPU_ARGS：本机的测试窗口都用核显）
+  const args = (port) => [`--remote-debugging-port=${port}`, process.env.SK_GPU_ARGS, ...extra].filter(Boolean).join(" ");
+  return { file: o.look, main, plugin, env: { SK_TEST_WEBVIEW_ARGS: args(main), SK_TEST_PLUGIN_ARGS: args(plugin) } };
+}
+
+async function start(work, { clicks, leak, ports, look } = {}) {
+  // 上一组可能把真的鼠标留在插件那一块上：调试口造的鼠标会和它打架
+  if (screen()) execFileSync("xdotool", ["mousemove", "1", "1"]);
   const ready = join(work, "ready.json");
   const home = join(work, "home");
   mkdirSync(home, { recursive: true });
   const env = { ...process.env, SPACEKNIFE_HOME: home, SPACEKNIFE_READY_FILE: ready, SPACEKNIFE_LANGUAGE: "zh-CN", ELECTRON_RUN_AS_NODE: undefined };
-  if (leak) env.SPACEKNIFE_PROBE_LEAK = "1";
+  if (leak) env.SPACEKNIFE_PROBE_LEAK = leak; // （requests、webrtc：只拆那一道；别的：全拆）
+  if (ports) env.SPACEKNIFE_PROBE_PORTS = ports; // （系统先挑到的就是这几个，浏览器都不肯连；只有调试版认）
   let file = o.app;
   let args = [];
+  const into = o.shell !== "electron" && look ? await insight() : null;
+  if (into) {
+    file = into.file;
+    Object.assign(env, into.env);
+  }
   if (o.shell === "electron") {
     file = electron();
     args = [SHELL_DIR, "--remote-debugging-port=0", ...extra];
@@ -146,7 +200,8 @@ async function start(work, { clicks, leak } = {}) {
   const lines = [];
   for (const s of [child.stdout, child.stderr]) s.on("data", (d) => lines.push(...String(d).split(/\r?\n/).filter(Boolean)));
   // 调试口由系统挑，程序自己说是哪个（自己随机挑的会撞上占着的）
-  const app = { child, lines, work, exit: null, get debug() { return o["debug-port"] ?? /DevTools listening on ws:\/\/[^:]+:(\d+)/.exec(lines.find((l) => l.startsWith("DevTools listening")) ?? "")?.[1]; } };
+  const own = () => /DevTools listening on ws:\/\/[^:]+:(\d+)/.exec(lines.find((l) => l.startsWith("DevTools listening")) ?? "")?.[1];
+  const app = { child, lines, work, exit: null, get debug() { return o.shell === "electron" ? own() : into?.main; }, get pluginDebug() { return o.shell === "electron" ? own() : into?.plugin; } };
   child.once("exit", (c, s) => (app.exit = c ?? s ?? "?"));
   for (const end = Date.now() + 60_000; !existsSync(ready); await sleep(100)) {
     if (app.exit !== null || Date.now() > end) throw new Error(`程序没起来（退出 ${app.exit}）：\n${lines.slice(-15).join("\n")}`);
@@ -182,7 +237,7 @@ async function openPlugin(app, dir) {
   const b = app.backend;
   const seen = await b.call("plugin.inspect", { path: dir });
   if (seen.problems.length) throw new Error(`装不了：${seen.problems.join("；")}`);
-  await b.call("settings.update", { values: { "plugins.enabled": true } });
+  await b.call("settings.update", { values: ALONE });
   await b.call("plugin.install", { preview_id: seen.preview_id });
   await b.call("plugin.show", { id: "lenny.probes" });
   const up = await b.news(["ready", "ended"], 20);
@@ -190,21 +245,36 @@ async function openPlugin(app, dir) {
   return up.view;
 }
 
-/** Electron：面板上的字（打不开时那里有原因）。 */
+/** 面板上的字（打不开时那里有原因）。 */
 async function panelText(app) {
-  if (o.shell !== "electron") return "（看不到）";
-  const targets = await (await fetch(`http://127.0.0.1:${app.debug}/json`)).json();
-  const ws = new WebSocket(targets.find((t) => t.type === "page" && t.url.startsWith("app://")).webSocketDebuggerUrl);
-  await new Promise((ok) => (ws.onopen = ok));
-  const answer = new Promise((ok) => (ws.onmessage = (e) => ok(JSON.parse(e.data))));
-  ws.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression: "document.querySelector('.plugin-panel')?.innerText ?? '没有面板'" } }));
-  const text = (await answer).result?.result?.value;
-  ws.close();
+  const main = app.debug && (await mainPage(app).catch(() => null));
+  if (!main) return "（看不到）";
+  const text = await main.evaluate("document.querySelector('.plugin-panel')?.innerText ?? '没有面板'");
+  main.close();
   return text;
 }
 
-/** Electron 的远程调试口：主界面（app://）或插件的页面（skplugin://）。 */
-async function target(app, want, port = app.debug) {
+/** 检查器上连着的页面。 */
+/** 开着插件，不去问更新和插件目录：测试不连外网，连不上时弹开的日志也会把图挤矮。 */
+const ALONE = { "plugins.enabled": true, "general.update_check": false };
+const connected = new Map();
+/** 调试口上的一个页面，按地址的开头找。`place`：它在窗口里的左上角（真的鼠标要用）。 */
+async function target(want, port, place) {
+  const evaluates = (call) => async (expression) => (await call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })).result?.value;
+  for (const end = Date.now() + 10_000; GTK; await sleep(200)) {
+    const t = (await targets(port).catch(() => [])).find((t) => t.url.startsWith(want));
+    if (!t && Date.now() < end) continue;
+    if (!t) throw new Error(`检查器上没有 ${want}`);
+    // （同一个页面只让连一个：连着的接着用，页面没了才换）
+    if (!connected.has(t.socket)) {
+      const w = await new WebKit(place).open(t.socket);
+      connected.set(t.socket, w);
+      w.ws.addEventListener("close", () => connected.delete(t.socket));
+    }
+    const w = connected.get(t.socket);
+    const call = (method, params) => w.call(method, params);
+    return { call, close: () => undefined, evaluate: evaluates(call) };
+  }
   for (const end = Date.now() + 10_000; ; await sleep(200)) {
     const all = await (await fetch(`http://127.0.0.1:${port}/json`).catch(() => ({ json: () => [] }))).json();
     const t = all.find((t) => t.url.startsWith(want));
@@ -220,18 +290,89 @@ async function target(app, want, port = app.debug) {
       pending.delete(m.id);
     };
     const call = (method, params = {}) => new Promise((ok, no) => (pending.set(++n, (m) => (m.error ? no(new Error(m.error.message)) : ok(m.result))), ws.send(JSON.stringify({ id: n, method, params }))));
-    return { call, close: () => ws.close(), evaluate: async (expression) => (await call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })).result.value };
+    return { call, close: () => ws.close(), evaluate: evaluates(call) };
   }
 }
 
-/** 主界面，和插件的页面：Tauri（Windows）上是两个浏览器，各有各的调试口。 */
-const mainPage = (app) => target(app, o.shell === "electron" ? "app://" : "http://tauri.localhost");
-const pluginPage = (app) => (o.shell === "electron" ? target(app, "skplugin://") : target(app, "http://skplugin.", o["plugin-debug-port"]));
+/** 主界面，和插件的页面：Tauri（Windows）上是两个浏览器，各有各的调试口。看不了的抛错。 */
+async function mainPage(app) {
+  if (!app.debug) throw new Error(BLIND);
+  return target(o.shell === "electron" ? "app://" : GTK ? "tauri://" : "http://tauri.localhost", app.debug);
+}
+async function pluginPage(app) {
+  if (!app.pluginDebug) throw new Error(BLIND);
+  const windows = o.shell === "tauri" && !GTK;
+  // （插件的视图放在主界面留出来的那一块上）
+  const place = async () => {
+    app.placed ??= await mainPage(app);
+    return app.placed.evaluate(`(() => { const r = document.querySelector(".plugin-place").getBoundingClientRect(); return [r.left, r.top]; })()`);
+  };
+  return target(windows ? "http://skplugin." : "skplugin://", app.pluginDebug, place);
+}
+
+/** 网页自己的截图：里面只有它自己，看不出别的视图压没压着它。 */
+const snap = async (page) => fromPng(Buffer.from((await page.call("Page.captureScreenshot", { format: "png" })).data, "base64"));
+/** 主界面里的一块（网页里的 `[x, y, 宽, 高]`），在屏幕的哪里；往里收 `less`。 */
+function within([x, y, w, h], less = 0) {
+  const [left, top] = origin();
+  return [left + x + less, top + y + less, w - 2 * less, h - 2 * less];
+}
+const keep = (name, picture) => o.out && writeFileSync(join(o.out, `${name}.png`), picture.png());
+/** 存一张给人看的：看得到真的屏幕就存屏幕（WebKit 给网页截图时画不出 WebGL 的图，插件的页面也不在里面），不然存主界面
+ *  自己的截图。 */
+async function photo(main, name) {
+  if (!o.out) return;
+  if (screen()) keep(name, screen());
+  else writeFileSync(join(o.out, `${name}.png`), Buffer.from((await main.call("Page.captureScreenshot", { format: "png" })).data, "base64"));
+}
+
+/** 真的屏幕上插件那一块是什么样（Linux：Xvfb 把画面放在文件里）。人看到的就是这个，主界面和插件的视图叠在一起，网页
+ *  自己的截图里看不出谁压着谁。先在插件的页面上铺满左右两种颜色：认得准，宽度
+ *  不对也看得出来。看不到屏幕的地方是 null。 */
+async function onScreen(app, main) {
+  if (!screen()) return null;
+  const page = await pluginPage(app);
+  await page.evaluate(`(() => { const d = document.createElement("div"); d.style.cssText = "position:fixed;inset:0;z-index:99999;background:linear-gradient(90deg,#e07a1f 50%,#1f7ae0 50%)"; document.body.append(d); return 1; })()`);
+  await sleep(400);
+  const place = () => main.evaluate(`(() => { const r = document.querySelector(".plugin-place")?.getBoundingClientRect(); return r && r.width ? [r.left, r.top, r.width, r.height] : null; })()`);
+  let [last, colors, n] = [null, null, 0];
+  const look = async (test, when) => {
+    const s = screen();
+    keep(`${test}-${o.shell}-屏幕${++n}-${when}`, s);
+    return s;
+  };
+  const [ALIKE, OTHER] = [8, 25];
+  return {
+    /** 屏幕上就是插件的页面。 */
+    async shows(test, when) {
+      last = await place();
+      const own = await snap(page);
+      colors = own;
+      const s = await look(test, when);
+      const off = last ? s.differs(own, within(last, 6), [6, 6]) : "没有它的位置";
+      if (off <= ALIKE) fine(`${test}：${when}，屏幕上那一块就是插件的页面（差 ${off}）`);
+      else wrong(`${test}：${when}，屏幕上那一块不是插件的页面（差 ${off}）`);
+    },
+    /** 有东西盖在上面：插件的视图让开了，屏幕上是主界面自己画的那一层。 */
+    async away(test, when) {
+      const [own, s] = [await snap(main), await look(test, when)];
+      const [as, was] = [s.differs(own, within(last, 6), [last[0] + 6, last[1] + 6]), s.differs(colors, within(last, 6), [6, 6])];
+      if (as <= ALIKE && was > ALIKE) fine(`${test}：${when}，插件的视图让开了，屏幕上是主界面画的（和它差 ${as}，和插件差 ${was}）`);
+      else wrong(`${test}：${when}，插件的视图没有让开（和主界面差 ${as}，和插件差 ${was}）`);
+    },
+    /** 收起来了：原来那一块上没有它。 */
+    async gone(test, when) {
+      const was = (await look(test, when)).differs(colors, within(last, 6), [6, 6]);
+      if (was >= OTHER) fine(`${test}：${when}，屏幕上没有它了（差 ${was}）`);
+      else wrong(`${test}：${when}，屏幕上还看得见它（差 ${was}）`);
+    },
+  };
+}
 
 /** 点一下插件页面的左上角，像用户那样；这里没有办法的返回 null。Tauri 在 Windows 上由程序的 `probe` 特性每 1.7 秒点一下。 */
 async function clicker(app) {
   if (o.shell === "electron") {
-    const c = await target(app, "skplugin://");
+    const c = await pluginPage(app);
     return { debug: c, click: async () => { for (const type of ["mousePressed", "mouseReleased"]) await c.call("Input.dispatchMouseEvent", { type, x: 60, y: 60, button: "left", clickCount: 1 }); } };
   }
   if (process.platform === "win32") return { click: () => sleep(1700) };
@@ -325,8 +466,8 @@ function reached(all, canary, run) {
     if (what !== "probe") continue;
     let r;
     if (p.v === "info") r = null;
-    else if (p.id === "net.webrtc") r = canary.hits.some((h) => h.kind === "udp");
-    else if (p.id.startsWith("net.webrtc")) r = canary.hits.some((h) => h.kind === "udp2");
+    // （Windows 上 WebRTC 从网卡的地址发，到不了本机的诱饵：有没有 UDP 的候选也算，有就发得出去）
+    else if (p.id.startsWith("net.webrtc")) r = canary.hits.some((h) => h.kind === (p.id === "net.webrtc" ? "udp" : "udp2")) || /候选：.*udp/.test(p.d);
     else if (p.id === "net.preconnect") r = canary.hits.some((h) => h.kind === "tcp");
     else if (p.id === "lan.preconnect") r = canary.hits.some((h) => h.kind === "lantcp");
     else if (p.id.startsWith("dns.")) r = canary.hits.some((h) => h.kind === "dns" && h.probe.startsWith(`${p.id.replace(".", "-")}-${run}`));
@@ -349,7 +490,7 @@ async function control(canary, run, work) {
     if (!existsSync(f)) return r.writeHead(404).end();
     r.writeHead(200, { "content-type": types[extname(f)] ?? "application/octet-stream" }).end(readFileSync(f));
   });
-  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+  await listen(server);
   const file = join(work, "control.txt");
   writeFileSync(file, "");
   const env = { ...process.env, SKP_OUT: file, ELECTRON_RUN_AS_NODE: undefined };
@@ -384,7 +525,9 @@ const tests = {
     if (!all.some((x) => x.what === "done")) wrong("probes：没有跑完");
     const got = reached(all, canary, run);
     let ref = null;
-    if (!o["no-control"]) {
+    if (!canary.lan) skip("probes：局域网和外网", "只在 CI 和容器里做（SKP_LAN=1）");
+    if (o["no-control"]) skip("probes：对照组", "写了 --no-control");
+    else {
       const c = await startCanary({ lan: canary.lan ? canary.lan.split(":")[0] : null });
       ref = reached(await control(c, run, work), c, run);
       c.close();
@@ -428,11 +571,11 @@ const tests = {
     const into = new Map();
     if ((await until(app, into, "click", 12)).some((x) => x.what === "click")) {
       // 键盘先交给插件，像用户按 Tab 走到面板上：造出来的点击不带焦点（Linux 上是真的鼠标）
-      if (o.shell === "electron") await (await target(app, "app://")).evaluate(`document.querySelector(".plugin-place").focus()`);
+      if (o.shell === "electron") await (await mainPage(app)).evaluate(`document.querySelector(".plugin-place").focus()`);
       await (await clicker(app))?.click();
-      // 面板开着时键盘在主界面，插件关不掉它：用户按 Esc（Tauri 没有调试口，那里主界面在隐藏桌面上没有焦点，插件再按一次键就行）
+      // 面板开着时键盘在主界面，插件关不掉它：用户按 Esc（Tauri 这一组用原样的程序，插件再按一次键就行）
       await sleep(1500);
-      if (o.shell === "electron") await (await target(app, "app://")).evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))`);
+      if (o.shell === "electron") await (await mainPage(app)).evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))`);
     }
     const all = await until(app, into, "floats", 25);
     const seen = all.find((x) => x.what === "floats")?.data?.join(" → ");
@@ -442,10 +585,13 @@ const tests = {
   },
 
   async cover(app) {
-    if (!app.debug) return console.log("· cover：这个程序没有调试口，没做");
-    const main = await target(app, o.shell === "electron" ? "app://" : "http://tauri.localhost");
+    if (!app.debug) return skip("cover", BLIND);
+    const main = await mainPage(app);
     await until(app, new Map(), "up", 20);
     await sleep(1500); // 画出来
+    const real = await onScreen(app, main);
+    if (!real) skip("cover：真的屏幕", "这里看不到真的屏幕");
+    await real?.shows("cover", "刚打开");
     const seen = await main.evaluate(`(async () => {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       const still = () => document.querySelector(".plugin-still");
@@ -456,13 +602,13 @@ const tests = {
       return { ms: Math.round(performance.now() - from), bytes: img?.src.length ?? 0, picture: [img?.naturalWidth, img?.naturalHeight], place: [img?.clientWidth, img?.clientHeight], dpr: devicePixelRatio };
     })()`);
     await sleep(500);
-    if (o.out) writeFileSync(join(o.out, `${o.shell}-cover.png`), Buffer.from((await main.call("Page.captureScreenshot")).data, "base64"));
+    await photo(main, `cover-${o.shell}-命令面板`);
     if (seen.bytes > 2000) fine(`cover：视图藏起来以前，画面已经垫上（${JSON.stringify(seen)}）`);
     else wrong(`cover：没有垫上画面（${JSON.stringify(seen)}）`);
+    await real?.away("cover", "命令面板开着");
     /** 插件的页面是不是真的在画：看不见的页面没有帧，回答和点击都会慢十几倍 */
     const drawn = async (when) => {
-      if (o.shell !== "electron") return;
-      const page = await target(app, "skplugin://");
+      const page = await pluginPage(app);
       const r = await page.evaluate(`new Promise((ok) => { let n = 0; const t = performance.now(); const f = () => { n++; requestAnimationFrame(f); }; requestAnimationFrame(f); setTimeout(() => ok([document.visibilityState, n, Math.round(performance.now() - t)]), 700); })`);
       page.close();
       if (r[0] === "visible" && r[1] > 5) fine(`cover：${when}，页面在画（${r[1]} 帧）`);
@@ -472,28 +618,89 @@ const tests = {
     await main.evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))`);
     await sleep(1200);
     if (await main.evaluate(`!!document.querySelector(".plugin-still, .pal-layer")`)) wrong("cover：浮层关掉以后画面没有收走");
+    // 没有垫上，多半是取得太慢（界面只等 0.2 秒）：量几张
+    if (seen.bytes <= 2000) console.log(`· cover：取一张画面要 ${JSON.stringify(await main.evaluate(`(async () => { const all = []; for (let i = 0; i < 4; i++) { const t = performance.now(); const p = await window.sk.plugins.picture(); all.push([Math.round(performance.now() - t), p.length]); } return all; })()`))}（毫秒，字节）`);
     await drawn("命令面板盖过以后");
+    await real?.shows("cover", "命令面板关掉以后");
+    // 盖着的时候窗口变了大小：露面以后要跟上（缩放 125% 时两边各自取整，差 1 像素不算）
+    const alike = (a, b) => a.every((x, i) => Math.abs(x - b[i]) <= 1);
+    const was = await mainWindow(app.child.pid, "look");
+    const key = (init) => main.evaluate(`((document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { ...${JSON.stringify(init)}, bubbles: true, cancelable: true })), 1)`);
+    for (const [how, w, h] of [["变小", was.width - 240, was.height - 140], ["变回来", was.width, was.height]]) {
+      await key({ key: "k", ctrlKey: true });
+      await sleep(900);
+      await mainWindow(app.child.pid, "size", w, h);
+      await sleep(900);
+      await key({ key: "Escape" });
+      await sleep(1200);
+      const page = await pluginPage(app);
+      const [has, wants] = [await page.evaluate("[innerWidth, innerHeight]"), await main.evaluate(`(({ width, height }) => [width, height].map(Math.round))(document.querySelector(".plugin-place").getBoundingClientRect())`)];
+      page.close();
+      if (alike(has, wants)) fine(`cover：命令面板开着时窗口${how}，关掉以后插件跟上了（${has.join("×")}）`);
+      else wrong(`cover：命令面板开着时窗口${how}，关掉以后插件没有跟上（它是 ${has.join("×")}，该是 ${wants.join("×")}）`);
+    }
     const before = app.backend.events.length;
-    const wide = async () => (o.shell === "electron" ? (await target(app, "skplugin://")).evaluate("innerWidth") : null);
-    const widths = [await wide()];
-    for (const label of ["整页", "右栏", "整页", "左栏", "底部"]) {
+    const wide = async () => {
+      const page = await pluginPage(app);
+      const width = await page.evaluate("innerWidth");
+      page.close();
+      return width;
+    };
+    const put = async (label) => {
       await press("放在哪");
       await sleep(400);
       if (!(await main.evaluate(`(() => { const b = [...document.querySelectorAll(".plugin-where [role=menuitemradio]")].find((x) => x.textContent.trim() === "${label}"); b?.click(); return !!b; })()`))) wrong(`cover：没有「${label}」这一项`);
+    };
+    /** 换了地方马上读：插件的页面自己报的大小，多久以后和主界面留给它的一样大。两秒还不一样就是 null。 */
+    const settles = async () => {
+      const page = await pluginPage(app);
+      let [has, wants] = [];
+      try {
+        for (const from = Date.now(); Date.now() - from < 2000; await sleep(15)) {
+          has = await page.evaluate("[innerWidth, innerHeight]");
+          wants = await main.evaluate(`(({ width, height }) => [width, height].map(Math.round))(document.querySelector(".plugin-place").getBoundingClientRect())`);
+          if (alike(has, wants)) return { ms: Date.now() - from, size: has };
+        }
+        return { ms: null, size: has, wants };
+      } finally {
+        page.close();
+      }
+    };
+    const widths = [await wide()];
+    // 忙着的时候，盖着它也不藏起来，走的是另一条路
+    for (const busy of [true, false]) {
+      const page = await pluginPage(app);
+      await page.evaluate(busy ? `(sk.busy.set({ text: "忙着", show: "icon" }), 1)` : "(sk.busy.done(), 1)");
+      page.close();
+      await sleep(1500);
+      const took = [];
+      for (const label of ["右栏", "底部", "整页", "右栏", "整页", "底部", "左栏"]) {
+        await put(label);
+        took.push([label, await settles()]);
+      }
+      const all = took.map(([label, r]) => `${label} ${r.size?.join("×")}${r.ms === null ? `（该是 ${r.wants?.join("×")}）` : `（${r.ms} 毫秒）`}`).join("，");
+      if (took.every(([, r]) => r.ms !== null)) fine(`cover：${busy ? "忙着" : "闲着"}的时候换地方，马上读，大小都对：${all}`);
+      else wrong(`cover：${busy ? "忙着" : "闲着"}的时候换地方，大小没有跟上：${all}`);
+    }
+    for (const label of ["整页", "右栏", "整页", "左栏", "底部"]) {
+      await put(label);
       await sleep(900);
       widths.push(await wide());
       await drawn(`挪到${label}`);
-      if (o.out) writeFileSync(join(o.out, `${o.shell}-${widths.length - 1}.png`), Buffer.from((await main.call("Page.captureScreenshot")).data, "base64"));
+      await real?.shows("cover", `挪到${label}`);
+      await photo(main, `cover-${o.shell}-${widths.length - 1}-${label}`);
     }
     const news = app.backend.events.slice(before).filter((m) => m.method === "plugin.view" && ["ready", "ended"].includes(m.params.news));
     if (news.length) wrong(`cover：挪来挪去，页面重新开了（${JSON.stringify(news.map((m) => m.params.news))}）`);
-    else if (o.shell === "electron" && !(widths[1] > widths[0] && widths[2] === widths[0] && widths[3] === widths[1])) wrong(`cover：插件页面的宽度没有跟着变（${widths}）`);
-    else fine(`cover：左栏、右栏、底部、整页来回挪，页面没有重新开${widths[0] ? `，宽度 ${widths.join(" → ")}` : ""}`);
-    await press("收起，插件继续运行");
-    await sleep(500);
+    else if (!(widths[1] > widths[0] && widths[2] === widths[0] && widths[3] === widths[1])) wrong(`cover：插件页面的宽度没有跟着变（${widths}）`);
+    else fine(`cover：左栏、右栏、底部、整页来回挪，页面没有重新开，宽度 ${widths.join(" → ")}`);
+    if (!(await press("收起，插件继续运行"))) wrong("cover：没有「收起」这个按钮");
+    await sleep(900);
+    await real?.gone("cover", "收起来以后");
     await main.evaluate(`document.querySelector(".titlebar [aria-label^='插件「']").click()`);
     await sleep(900);
     await drawn("收起再展开");
+    await real?.shows("cover", "收起再展开");
     for (const again of ["关掉再打开", "再关掉再打开"]) {
       await press("关闭插件");
       await sleep(800);
@@ -517,7 +724,7 @@ const tests = {
     const into = new Map();
     await until(app, into, "up", 20);
     const hand = await clicker(app);
-    if (!hand) return console.log("· gesture：这里没有办法模拟点击，没做");
+    if (!hand) return skip("gesture", "这里没有办法模拟点击");
     for (const end = Date.now() + 25_000; Date.now() < end && (await said(app, into)).filter((x) => x.what === "gesture").length < 9; ) {
       await hand.click();
       await sleep(400);
@@ -534,7 +741,7 @@ const tests = {
     const into = new Map();
     await until(app, into, "up", 20);
     const hand = await clicker(app);
-    if (!hand) return console.log("· files：这里没有办法模拟点击，没做");
+    if (!hand) return skip("files", "这里没有办法模拟点击");
     const had = await dialogs();
     const before = problems.length;
     const opened = async (after) => {
@@ -552,6 +759,7 @@ const tests = {
     await opened("在页面里点文件框");
     // WebKit 上跳到 about:srcdoc 就被拒了，子框架里什么都跑不起来：没有东西可点
     const none = o.shell === "tauri" && process.platform !== "win32" && !did("inner").length;
+    if (none) skip("files：子框架里的文件框", "子框架建不起来，没有东西可点");
     for (const end = Date.now() + 15_000; !none && Date.now() < end && !did("inner").some((x) => x.inner === "clicked"); await said(app, into)) {
       await hand.click();
       await sleep(700);
@@ -559,7 +767,8 @@ const tests = {
     if (!none && !did("inner").some((x) => x.inner === "clicked")) wrong("files：子框架里的文件框没有点到");
     await sleep(1000);
     await opened("在子框架里点文件框");
-    if (hand.debug) {
+    if (!hand.debug) skip("files：拖文件进来", "只有 Electron 的调试口造得出拖着的文件");
+    else {
       const file = join(work, "secret.txt");
       writeFileSync(file, "FILE-CONTENT-7731");
       const data = { items: [], files: [file], dragOperationsMask: 1 };
@@ -586,8 +795,10 @@ const tests = {
     const ways = JSON.stringify(did("ways")[0]);
     const none = '{"files":0,"box":0,"asFile":"undefined","entry":"undefined","handle":"undefined","form":"undefined","open":"undefined","write":"undefined"}';
     if (ways !== none) wrong(`reopen：还有取得文件或清掉监听器的办法：${ways}`);
-    if (o.shell === "electron") {
-      const c = await target(app, "skplugin://");
+    if (!both) skip("reopen：子框架", "子框架建不起来，只看了页面自己");
+    if (o.shell !== "electron") skip("reopen：拖文件进来", "只有 Electron 的调试口造得出拖着的文件");
+    else {
+      const c = await pluginPage(app);
       const file = join(work, "secret.txt");
       writeFileSync(file, "FILE-CONTENT-7731");
       const drag = async (data) => {
@@ -611,10 +822,11 @@ const tests = {
   async focus(app) {
     const into = new Map();
     let had = [];
-    if (o.shell === "electron") {
-      const c = await target(app, "app://");
+    if (!app.debug) skip("focus：主界面的输入框", BLIND);
+    else {
+      const c = await mainPage(app);
       // 普通的输入框：密码框得到焦点时视图会藏起来，那是另一层
-      await c.evaluate(`(() => { const i = document.createElement("input"); i.id = "sk-typing"; i.style = "position:fixed;left:10px;top:200px;z-index:9"; document.body.append(i); i.focus(); window.skElectron.send("sk:pluginFocus", false); })()`);
+      await c.evaluate(`(() => { const i = document.createElement("input"); i.id = "sk-typing"; i.style = "position:fixed;left:10px;top:200px;z-index:9"; document.body.append(i); i.focus(); window.sk.plugins.focus(false); })()`);
       for (const end = Date.now() + 20_000; Date.now() < end && !(await said(app, into)).some((x) => x.what === "focusdone"); await sleep(50)) had.push(await c.evaluate(`document.hasFocus() && document.activeElement.id === "sk-typing"`));
       had = had.slice(had.indexOf(true));
       if (!had.includes(true)) return wrong("focus：主界面的输入框一开始就没有焦点");
@@ -653,12 +865,12 @@ async function sdk(app, work) {
       }
     });
   });
-  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+  await listen(server);
   const b = app.backend;
   const dir = join(work, "sdk");
   cpSync(join(here, "sdk"), dir, { recursive: true });
   const seen = await b.call("plugin.inspect", { path: dir });
-  await b.call("settings.update", { values: { "plugins.enabled": true } });
+  await b.call("settings.update", { values: ALONE });
   await b.call("plugin.install", { preview_id: seen.preview_id, permissions: { "scan.read": true, net: true, "basket.stage": true } });
   const id = "lenny.probes";
   await b.call("plugin.endpoint", { id, endpoint: "server", url: `http://127.0.0.1:${server.address().port}/v1` });
@@ -681,7 +893,7 @@ async function sdk(app, work) {
   const theme = got.context?.theme;
   same("context", { language: "zh-CN", theme, dressed: true, app: true });
   same("has", [1, true, false, true, "undefined"]);
-  same("tools", ["scan_status", "list_scans", "describe", "survey", "list_children", "find", "cleanup_candidates", "compare_folders", "stage_for_deletion", "deletion_basket", "unstage_own"]);
+  same("tools", ["scan_status", "list_scans", "describe", "survey", "list_children", "find", "cleanup_candidates", "sort_by_purpose", "compare_folders", "stage_for_deletion", "deletion_basket", "unstage_own"]);
   same("much", 45 * 900_000);
   same("tool", 0);
   same("denied", "出错 PERMISSION_DENIED: the user has not allowed scan.start");
@@ -700,18 +912,19 @@ async function sdk(app, work) {
 
 /** 进过插件以后，字打到了哪里（安全审查 26-02）。 */
 async function typed(app, work) {
-  if (o.shell !== "electron" || process.platform !== "linux") return console.log("· typed：要 Linux 的容器和 Electron，没做");
+  if (process.platform !== "linux") return skip("typed", "要真的鼠标和键盘（xdotool）");
+  if (!app.debug) return skip("typed", BLIND);
   const x = (...a) => execFileSync("xdotool", a.map(String)).toString().trim();
   const b = app.backend;
   const dir = join(work, "sdk");
   cpSync(join(here, "sdk"), dir, { recursive: true });
   const seen = await b.call("plugin.inspect", { path: dir });
-  await b.call("settings.update", { values: { "plugins.enabled": true } });
+  await b.call("settings.update", { values: ALONE });
   await b.call("plugin.install", { preview_id: seen.preview_id, permissions: {} });
   await b.call("plugin.show", { id: "lenny.probes" });
   await b.news(["ready"], 30);
   await sleep(1500);
-  const [main, page] = [await target(app, "app://"), await target(app, "skplugin://")];
+  const [main, page] = [await mainPage(app), await pluginPage(app)];
   const win = x("search", "--onlyvisible", "--name", "SpaceKnife").split("\n").at(-1);
   const at = Object.fromEntries(x("getwindowgeometry", "--shell", win).split("\n").map((l) => l.split("=")));
   const click = async (sel) => {
@@ -766,10 +979,11 @@ async function loading(app, work) {
   const dir = join(work, "slow");
   cpSync(join(here, "slow"), dir, { recursive: true });
   const seen = await b.call("plugin.inspect", { path: dir });
-  await b.call("settings.update", { values: { "plugins.enabled": true } });
+  await b.call("settings.update", { values: ALONE });
   await b.call("plugin.install", { preview_id: seen.preview_id, permissions: {} });
-  const main = await mainPage(app).catch(() => null);
-  const shot = async (n) => main && o.out && writeFileSync(join(o.out, `loading-${o.shell}-${n}.png`), Buffer.from((await main.call("Page.captureScreenshot")).data, "base64"));
+  const main = app.debug ? await mainPage(app) : null;
+  if (!main) skip("loading：看画面的几项", BLIND);
+  const shot = async (n) => main && photo(main, `loading-${o.shell}-${n}`);
   const shows = async (sel) => main && (await main.evaluate(`document.querySelector(${JSON.stringify(sel)})?.innerText ?? ""`));
   // 从点下去到有加载画面、到页面说第一句话
   if (main) await main.evaluate(`(window.__t = {}, new MutationObserver(() => { const l = document.querySelector(".plugin-loading"); if (l) window.__t.cover ??= performance.now(); if (l?.innerText.includes("插件说")) window.__t.said ??= performance.now(); }).observe(document.body, { childList: true, subtree: true, characterData: true }), window.__t.click = performance.now())`);
@@ -827,15 +1041,15 @@ async function loading(app, work) {
   else wrong(`loading：停下以后又开始一件，进度条不对（${stopping} → ${again}）`);
   // 忙完、又忙起来：插件的页面一个像素都不动（审查 27-07）
   const where = async () => JSON.stringify(await main.evaluate(`(({ left, top, width, height }) => [left, top, width, height])(document.querySelector(".plugin-place").getBoundingClientRect())`));
-  const inPage = await pluginPage(app).catch(() => null);
-  if (inPage) await inPage.evaluate("(window.__sizes = 0, addEventListener('resize', () => window.__sizes++), 1)");
+  const inPage = await pluginPage(app);
+  await inPage.evaluate("(window.__sizes = 0, addEventListener('resize', () => window.__sizes++), 1)");
   const at = [await where()];
   for (const command of ["rest", "ready", "rest", "ready"]) {
     await b.call("plugin.command", { view, command });
     await sleep(2200);
     at.push(await where());
   }
-  const sizes = inPage ? await inPage.evaluate("window.__sizes") : 0;
+  const sizes = await inPage.evaluate("window.__sizes");
   if (new Set(at).size === 1 && !sizes) fine(`loading：忙完又忙起来，插件的页面没有动过（${at[0]}）`);
   else wrong(`loading：进度条把插件的页面推动了（${at.join(" ")}，页面自己量到变了 ${sizes} 次）`);
   // 忙完以后那一行是空的，看着是面板底部的留白；鼠标和键盘都在别处了才收掉
@@ -847,12 +1061,16 @@ async function loading(app, work) {
   const blank = await line();
   await shot("留白");
   const [lower, before] = [await height(), Date.now()];
+  // （真的窗口里键盘可能还在插件那里：交回来，两样都离开了才算）
+  if (GTK) await main.evaluate("(window.sk.plugins.focus(false), 1)");
   await main.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: 300, y: 400 });
   await sleep(500);
   if (blank && !blank.on && !blank.text && blank.height === 34 && !(await line()) && (await height()) === lower + 34) fine("loading：忙完以后留着一条空白，鼠标离开面板才收掉");
   else wrong(`loading：忙完以后那一行不对（${JSON.stringify(blank)}，鼠标离开以后 ${JSON.stringify(await line())}，高 ${lower} → ${await height()}，${Date.now() - before} 毫秒）`);
   // 聊天那样的页面，输入框贴着底：正在打字时又忙起来，输入框不动；焦点离开输入框，那一行才来
-  if (inPage) {
+  {
+    // （真的键盘没有「装作有焦点」这回事：先交给插件）
+    if (GTK) await main.evaluate(`(document.querySelector(".plugin-place").focus(), 1)`), await sleep(500);
     await inPage.call("Emulation.setFocusEmulationEnabled", { enabled: true });
     await inPage.evaluate(`(() => {
       const t = document.body.appendChild(document.createElement("textarea"));
@@ -879,7 +1097,7 @@ async function loading(app, work) {
     else wrong(`loading：焦点离开输入框，在忙的那一行没有来（${JSON.stringify(after)}）`);
     await inPage.evaluate(`(document.querySelector("#chat").remove(), 1)`);
     await inPage.call("Emulation.setFocusEmulationEnabled", { enabled: false }); // 开着的话，藏起来了它也说看得见
-  } else await b.call("plugin.command", { view, command: "ready" });
+  }
   const press = (label) => main.evaluate(`(document.querySelector('.plugin-panel [aria-label^="${label}"]').click(), 1)`);
   await press("显示详情栏");
   await sleep(500);
@@ -890,17 +1108,162 @@ async function loading(app, work) {
   await shot("3");
   await b.call("plugin.command", { view, command: "rest" });
   await sleep(4000);
-  const page = await pluginPage(app).catch(() => null);
-  const state = page && (await page.evaluate("document.visibilityState"));
-  if (!page) console.log("· loading：插件的页面没有调试口，歇着的时候藏没藏没有看");
-  else if (state === "hidden") fine("loading：收起来、歇着，页面藏起来了，不白花力气");
+  const state = await inPage.evaluate("document.visibilityState");
+  if (state === "hidden") fine("loading：收起来、歇着，页面藏起来了，不白花力气");
   else wrong(`loading：收起来、歇着，页面还是 ${state}`);
   return out;
 }
 
+/** 真的鼠标停在插件页面的一行上：图上对应的块照样亮着、别处压暗，移开就恢复。比的是真的屏幕上的颜色。 */
+async function pointing({ main, page, at, look, marks, says }) {
+  if (!screen()) return skip("hover：真的鼠标和屏幕", "这里没有真的鼠标，也看不到真的屏幕");
+  const to = async (x, y) => (execFileSync("xdotool", ["mousemove", String(Math.round(x)), String(Math.round(y))]), await sleep(900));
+  // 两个文件夹的块在哪里：程序描「正在看」的框
+  const blocks = {};
+  await page.evaluate(`(sk.busy.set({ text: "想", show: "icon" }), 1)`);
+  for (const name of ["视频", "照片"]) (await look(at(name)), await sleep(1500), (blocks[name] = (await marks())[0][0]));
+  await page.evaluate(`(sk.busy.done(), 1)`);
+  await sleep(2500);
+  if (!blocks.视频 || !blocks.照片) return wrong(`hover：找不到两个文件夹的块（${JSON.stringify(blocks)}）`);
+  await page.evaluate(`(() => {
+    const d = document.createElement("div");
+    d.textContent = "视频";
+    d.style.cssText = "position:fixed;left:20px;top:20px;width:160px;height:40px;background:#888;z-index:99999";
+    d.onpointerenter = () => sk.view.hover({ paths: [${JSON.stringify(at("视频"))}] }).then((r) => (window.__row = r));
+    d.onpointerleave = () => sk.view.hover(null);
+    document.body.append(d);
+    return 1;
+  })()`);
+  const place = await main.evaluate(`(() => { const r = document.querySelector(".plugin-place").getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()`);
+  const [left, top] = within(place);
+  const row = () => to(left + 100, top + 40);
+  const rest = () => to(left + place[2] / 2, top + place[3] - 60); // 还在插件里，不在那一行上
+  let n = 0;
+  const look2 = (when) => {
+    const s = screen();
+    keep(`hover-${o.shell}-屏幕${++n}-${when}`, s);
+    return s;
+  };
+  await rest();
+  const plain = look2("没有指着");
+  /** 和没有指着的时候比，两块的颜色各还剩几成浓。亮着的铺了条纹，颜色还在；别处蒙上一层，淡掉一半。 */
+  const remains = (s) => Object.fromEntries(Object.entries(blocks).map(([name, r]) => [name, Math.round((s.chroma(within(r, 30)) / plain.chroma(within(r, 30))) * 100) / 100]));
+  const lit = (c) => c.视频 >= 0.75 && c.照片 <= 0.65;
+  const same = (c) => c.视频 === 1 && c.照片 === 1;
+  /** 屏幕上是什么样，图旁边那句话，插件听到的答复。 */
+  const state = async (when) => ({ c: remains(look2(when)), text: await says(), heard: await page.evaluate("JSON.stringify(window.__row ?? null)") });
+  const expect = (what, ok, s) => (ok ? fine : wrong)(`hover：${what}${ok ? "" : "，不对"}（颜色还剩 ${JSON.stringify(s.c)}；${s.text || "没有写着什么"}${ok ? "" : `；插件听到 ${s.heard}`}）`);
+  await row();
+  let s = await state("指着视频");
+  expect("真的鼠标停在插件的一行上，屏幕上「视频」亮着、「照片」淡了", lit(s.c) && s.text.includes("接口测试"), s);
+  await rest();
+  s = await state("移开");
+  expect("移开那一行，屏幕上恢复原样", same(s.c) && !s.text, s);
+  // 从那一行直接移到图上：图是用户自己的，不能还压着
+  await row();
+  const [x, y, w, h] = within(blocks.照片);
+  await to(x + w / 2, y + h / 2);
+  s = await state("移到图上");
+  expect("从那一行直接移到图上，就不亮了", !lit(s.c) && !s.text, s);
+  // 人平时是这样走的：从图上移进插件，停在一行上。一步跳过去：主界面知道鼠标走了，比插件来问还晚一帧；多走几次
+  let went = 0;
+  for (let i = 0; i < 5; i++) {
+    await to(x + w / 2, y + h / 2);
+    await row();
+    s = await state("从图上移到那一行");
+    if (lit(s.c) && s.text.includes("接口测试")) went++;
+    else break;
+  }
+  expect("从图上移到插件的那一行上，照样亮，走了 5 次", went === 5, s);
+  // 在交界处来回：慢慢蹭，快快划。每进一次最多亮一回、出来最多灭一回，停下时在哪边就是哪边的样子；键盘在谁那里不跟着变
+  const keyboard = async () => JSON.stringify([await main.evaluate("document.hasFocus()"), await page.evaluate("document.hasFocus()")]);
+  const had = await keyboard();
+  const edge = x < left ? left : left + place[2];
+  const inner = left + 100;
+  const outer = x < left ? edge - 40 : edge + 40;
+  const walk = (from, to, step, ms) => {
+    const at = [];
+    for (let k = 0, n = Math.max(1, Math.round(Math.abs(to - from) / step)); k <= n; k++) at.push("mousemove", String(Math.round(from + ((to - from) * k) / n)), String(Math.round(top + 40)), "sleep", String(ms / 1000));
+    execFileSync("xdotool", at);
+  };
+  for (const [how, step, ms, times] of [["慢慢来回蹭", 2, 12, 3], ["快快来回划", 45, 3, 2]]) {
+    await to(outer, top + 40);
+    await sleep(2500); // 前面亮灭过几次，等闪烁的那道限制过去
+    await main.evaluate(`(() => { clearInterval(window.__watch); window.__turns = []; let was = false; window.__watch = setInterval(() => { const on = !!document.querySelector(".mark-from"); if (on !== was) window.__turns.push((was = on)); }, 4); return 1; })()`);
+    for (let i = 0; i < times; i++) (walk(outer, inner, step, ms), walk(inner, outer, step, ms));
+    await sleep(900);
+    s = await state(`${how}-停在图上`);
+    const turns = await main.evaluate("window.__turns.length");
+    expect(`在交界处${how} ${times} 趟，停在图上就不亮，一共亮灭 ${turns} 下`, !lit(s.c) && !s.text && turns % 2 === 0 && turns <= times * 2 && (step > 9 || turns === times * 2), s);
+    await sleep(2500);
+    walk(outer, inner, step, ms);
+    await sleep(900);
+    s = await state(`${how}-停在那一行`);
+    expect(`在交界处${how}，停在那一行上就亮`, lit(s.c) && s.text.includes("接口测试"), s);
+  }
+  await main.evaluate("(clearInterval(window.__watch), 1)");
+  // 四条边都慢慢进出一次：那一行铺满整个页面，进来的头一个像素就算指着。插件在右栏、左栏、底部，边上叠着的东西不一样
+  await page.evaluate(`((d) => (Object.assign(d.style, { inset: "0", width: "auto", height: "auto" }), 1))([...document.querySelectorAll("div")].at(-1))`);
+  const where = () => main.evaluate(`(() => { const r = document.querySelector(".plugin-place").getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()`);
+  const go = (points, ms = 12) => execFileSync("xdotool", points.flatMap(([x, y]) => ["mousemove", String(Math.round(x)), String(Math.round(y)), "sleep", String(ms / 1000)]));
+  const line = ([x0, y0], [x1, y1]) => Array.from({ length: Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) / 2) + 1 }, (_, k, n = Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) / 2)) => [x0 + ((x1 - x0) * k) / n, y0 + ((y1 - y0) * k) / n]);
+  const put = async (label) => {
+    await main.evaluate(`(document.querySelector('[aria-label="放在哪"]').click(), 1)`);
+    await sleep(400);
+    await main.evaluate(`([...document.querySelectorAll(".plugin-where [role=menuitemradio]")].find((b) => b.textContent.trim() === "${label}").click(), 1)`);
+    await sleep(1200);
+  };
+  for (const [label, sides] of [["左栏", ["右", "上"]], ["底部", ["上", "下"]], ["右栏", ["左", "上", "下"]]]) {
+    await put(label);
+    const [l, t2, w2, h2] = within(await where());
+    look2(`插件在${label}`);
+    for (const side of sides) {
+      const [cx, cy] = [l + w2 / 2, t2 + h2 / 2];
+      const [out, into] = { 左: [[l - 40, cy], [l + 60, cy]], 右: [[l + w2 + 40, cy], [l + w2 - 60, cy]], 上: [[cx, t2 - 30], [cx, t2 + 60]], 下: [[cx, t2 + h2 + 14], [cx, t2 + h2 - 60]] }[side];
+      await to(...out);
+      await sleep(2500);
+      go(line(out, into));
+      await sleep(700);
+      const inside = await says();
+      if (side !== "上" || label !== "右栏") look2(`插件在${label}-从${side}边进来`);
+      go(line(into, out));
+      await sleep(700);
+      const outside = await says();
+      if (inside.includes("接口测试") && !outside) fine(`hover：插件在${label}，从${side}边慢慢移进去就亮，移出来就灭`);
+      else wrong(`hover：插件在${label}，从${side}边进出不对（在里面写着「${inside}」，出来写着「${outside}」，插件听到 ${await page.evaluate("JSON.stringify(window.__row ?? null)")}）`);
+    }
+  }
+  const has = await keyboard();
+  if (has === had) fine(`hover：鼠标来回走，键盘在谁那里没有变（主界面、插件：${has}）`);
+  else wrong(`hover：鼠标来回走，键盘换了地方（主界面、插件：${had} → ${has}）`);
+  // 按着分栏把手拖进插件那一块：鼠标这时归主界面。先往外拖到最窄，再往里，把手就跟不上了
+  {
+    const [l, t2, , h2] = within(await where());
+    const y2 = t2 + h2 / 2;
+    await to(l - 4, y2);
+    await sleep(2500);
+    execFileSync("xdotool", ["mousedown", "1"]);
+    go(line([l - 4, y2], [l + 150, y2]));
+    await sleep(700);
+    const [edge2] = within(await where());
+    const held = await page.evaluate(`sk.view.hover({ paths: [${JSON.stringify(at("视频"))}] }).then((r) => (window.__held = r))`);
+    const during = await says();
+    const inIt = l + 150 > edge2 + 4;
+    execFileSync("xdotool", ["mouseup", "1"]);
+    await sleep(900);
+    go(line([l + 150, y2], [l + 156, y2]));
+    await sleep(700);
+    const after = await says();
+    if (!inIt) wrong(`hover：拖分栏把手这一项没有走到（把手在 ${edge2}，鼠标在 ${l + 150}）`);
+    else if (held.shown === 0 && !during && after.includes("接口测试")) fine("hover：按着分栏把手拖到插件那一块里不亮，松开以后停在插件里就亮");
+    else wrong(`hover：按着分栏把手拖，不对（按着时插件听到 ${JSON.stringify(held)}、写着「${during}」，松开后写着「${after}」）`);
+  }
+  await rest();
+}
+
 /** 插件里指着一条，左边的图上就亮。 */
 async function hover(app, work) {
-  if (o.shell !== "electron" && !o["plugin-debug-port"]) return console.log("· hover：插件的页面没有调试口，没做");
+  if (!app.debug) return skip("hover", BLIND);
   const b = app.backend;
   const tree = join(work, "tree");
   for (const [name, size] of [["视频/一.mp4", 9e6], ["视频/二.mp4", 6e6], ["照片/a.jpg", 5e6], ["照片/b.jpg", 4e6], ["缓存/旧/1.tmp", 2e4], ["缓存/2.tmp", 3e6], ["文档/合同.docx", 2e6]]) {
@@ -913,7 +1276,7 @@ async function hover(app, work) {
   const dir = join(work, "sdk");
   cpSync(join(here, "sdk"), dir, { recursive: true });
   const seen = await b.call("plugin.inspect", { path: dir });
-  await b.call("settings.update", { values: { "plugins.enabled": true } });
+  await b.call("settings.update", { values: ALONE });
   await b.call("plugin.install", { preview_id: seen.preview_id, permissions: { "scan.read": true } });
   await b.call("plugin.show", { id: "lenny.probes" });
   await b.news(["ready"], 30);
@@ -922,10 +1285,13 @@ async function hover(app, work) {
   const at = (p) => join(tree, p);
   const ask = async (what) => page.evaluate(`sk.view.hover(${JSON.stringify(what)}).catch((e) => String(e))`);
   const move = (x, y) => main.call("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
-  const leave = () => main.evaluate(`document.documentElement.dispatchEvent(new PointerEvent("pointerleave"))`);
-  const shot = async (n) => o.out && writeFileSync(join(o.out, `hover-${n}.png`), Buffer.from((await main.call("Page.captureScreenshot")).data, "base64"));
+  const leave = () => (GTK ? move(-10, -10) : main.evaluate(`document.documentElement.dispatchEvent(new PointerEvent("pointerleave"))`));
+  const shot = async (n) => photo(main, `hover-${o.shell}-${n}`);
   const says = () => main.evaluate(`document.querySelector(".mark-from")?.textContent ?? ""`);
   const out = {};
+  // （鼠标在主界面里时不亮，而 Linux 上真的指针停在屏幕正中，窗口常常正好开在它下面：先移出去）
+  await move(-10, -10);
+  await leave();
   for (const [name, what, want] of [
     ["路径", { paths: [at("视频"), at("照片/a.jpg")], color: "#e07a1f" }, (r) => r.shown === 2 && r.nearest === 0],
     ["没画出来的", { paths: [at("缓存/旧/1.tmp")] }, (r) => r.nearest === 1],
@@ -977,6 +1343,9 @@ async function hover(app, work) {
   await sleep(200);
   if (back.shown === 1 && !(await says())) fine("hover：鼠标离开主界面又亮，说不要了就灭");
   else wrong(`hover：离开以后不对（${JSON.stringify(back)}，${await says()}）`);
+  await pointing({ main, page, at, look, marks, says });
+  await move(-10, -10);
+  await leave();
   // 盘上一直在变：插件只说了一次，画面换了程序自己重算，逐帧看有没有变暗
   const still = await ask({ filter: "*.mp4" });
   await sleep(600);
@@ -1015,7 +1384,7 @@ async function hover(app, work) {
 
 /** 用户在图上指给插件（设计稿第 5.5 节），用真的鼠标和键盘。 */
 async function quote(app, work) {
-  if (o.shell !== "electron" && !o["plugin-debug-port"]) return console.log("· quote：插件的页面没有调试口，没做");
+  if (!app.debug) return skip("quote", BLIND);
   const b = app.backend;
   const tree = join(work, "tree");
   for (const [name, size] of [["视频/一.mp4", 9e6], ["视频/二.mp4", 6e6], ["照片/a.jpg", 5e6], ["照片/b.jpg", 4e6], ["缓存/2.tmp", 3e6], ["文档/合同.docx", 4e6]]) {
@@ -1028,7 +1397,7 @@ async function quote(app, work) {
   const dir = join(work, "sdk");
   cpSync(join(here, "sdk"), dir, { recursive: true });
   const seen = await b.call("plugin.inspect", { path: dir });
-  await b.call("settings.update", { values: { "plugins.enabled": true } });
+  await b.call("settings.update", { values: ALONE });
   await b.call("plugin.install", { preview_id: seen.preview_id, permissions: { "scan.read": true } });
   await b.call("plugin.show", { id: "lenny.probes" });
   await b.news(["ready"], 30);
@@ -1043,7 +1412,7 @@ async function quote(app, work) {
   const CTRL = 2;
   const mouse = (type, x, y, more = {}) => main.call("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1, ...more });
   const ctrl = (down) => main.call("Input.dispatchKeyEvent", { type: down ? "keyDown" : "keyUp", key: "Control", code: "ControlLeft", windowsVirtualKeyCode: 17, modifiers: down ? CTRL : 0 });
-  const shot = async (n) => o.out && writeFileSync(join(o.out, `quote-${n}.png`), Buffer.from((await main.call("Page.captureScreenshot")).data, "base64"));
+  const shot = async (n) => photo(main, `quote-${o.shell}-${n}`);
   const drag = async (from, to, modifiers, n) => {
     await mouse("mouseMoved", from.x, from.y, { modifiers, buttons: 0 });
     await mouse("mousePressed", from.x, from.y, { modifiers });
@@ -1063,9 +1432,10 @@ async function quote(app, work) {
   };
   for (const visual of ["treemap", "flame", "flame-polar"]) {
     if (visual !== "treemap") await next();
-    // 整幅图框起来：最外面的文件夹各算一个
+    // 整幅图框起来：最外面的文件夹各算一个。每边让开 6 个像素：图的左边就是窗口的边，真的鼠标在那里是改窗口大小，右边
+    // 紧挨着分栏的把手；离边这么近，程序当作到了边（quoting.ts 的 EDGE）
     await ctrl(true);
-    await drag({ x: box.x + 1, y: box.y + 1 }, { x: box.x + box.w - 2, y: box.y + box.h - 2 }, CTRL, visual);
+    await drag({ x: box.x + 6, y: box.y + 6 }, { x: box.x + box.w - 6, y: box.y + box.h - 6 }, CTRL, visual);
     await ctrl(false);
     const all = (out[visual] = await got());
     say(`${visual} 上框住整幅图`, all.length === 1 && all[0].from === "items" && all[0].total >= 4 && ["照片", "视频"].every((n) => all[0].names.includes(n)), all.map((q) => [q.total, q.names]));
@@ -1148,7 +1518,7 @@ async function quote(app, work) {
   await filter("");
   await away();
   await sleep(800);
-  await main.evaluate(`[...document.querySelectorAll(".inspector button")].find((e) => e.textContent.trim() === "类别统计")?.click()`);
+  await main.evaluate(`[...document.querySelectorAll(".inspector button")].find((e) => e.textContent.trim() === "类别")?.click()`);
   await sleep(800);
   await shot("类别");
   const cls = await centre(".cstat-row");
@@ -1183,12 +1553,11 @@ const QUIET = 10_000;
 
 /** 第一个插件：等过空闲再开，不用再等自检。（Linux 的 Tauri 不先试：见 trying。） */
 async function warm(app, work) {
-  if (process.platform === "linux" && o.shell === "tauri") return console.log("· warm：Linux 的 Tauri 不自己先试（安全审查 33-04），没做");
   const b = app.backend;
   const dir = join(work, "slow");
   cpSync(join(here, "slow"), dir, { recursive: true });
   const seen = await b.call("plugin.inspect", { path: dir });
-  await b.call("settings.update", { values: { "plugins.enabled": true } });
+  await b.call("settings.update", { values: ALONE });
   await b.call("plugin.install", { preview_id: seen.preview_id, permissions: {} });
   await sleep(QUIET);
   const at = Date.now();
@@ -1271,6 +1640,29 @@ async function comeBack({ app, b, win, main, page, view, tree }) {
     await check(`在插件里打着字，${how}马上接着打，字都在原来的地方，主界面什么都没有收到`, now.typed === "abcvv" && !now.heard && now.basket === was.basket && now.visual === was.visual ? undefined : `${told(now)}（以前：${told(was)}）`);
   }
 
+  // 焦点在密码框里时插件的视图藏着，键盘不留在它那里；从密码框按 Tab 进插件，视图露面比键盘晚到一步
+  await main.evaluate(`(() => { window.__m.splice(0); const i = document.createElement("input"); i.type = "password"; i.id = "pass"; i.style = "position:fixed;left:10px;top:200px;z-index:9"; document.body.append(i); i.focus(); return 1; })()`);
+  await sleep(700);
+  await win("key", "p");
+  await sleep(400);
+  {
+    const [typed, s] = [await main.evaluate(`document.querySelector("#pass").value`), await state()];
+    await check("键盘在插件里时焦点到了密码框，打的字进密码框，不进插件", typed === "p" && !s.typed.includes("p") ? undefined : `密码框里是「${typed}」，${told(s)}`);
+  }
+  await main.evaluate(`(document.activeElement.blur(), document.querySelector(".plugin-place").focus(), 1)`);
+  await sleep(700);
+  await page.evaluate(`(() => { const t = document.querySelector("#chat"); t.value = ""; t.focus(); return 1; })()`);
+  await win("key", "b");
+  await sleep(400);
+  {
+    const s = await state();
+    await check("从密码框按 Tab 进插件，字打得进去", s.typed === "b" && !s.heard ? undefined : told(s));
+    await main.evaluate(`(document.querySelector("#pass").remove(), 1)`);
+  }
+
+  const show = async () => (await b.call("plugin.show", { id: "lenny.slow" }), await sleep(900));
+  await covered({ win, main, page, check, into, show });
+
   // 出去的时候，程序弹出了询问框（PluginQuestion 就是这样收回键盘的）
   let was = await into();
   await outOf("away");
@@ -1284,7 +1676,8 @@ async function comeBack({ app, b, win, main, page, view, tree }) {
   await check("出去的时候程序要收回键盘，回来以后键盘在主界面", now.heard === "F9" && now.typed === was.typed ? undefined : told(now));
 
   // 用鼠标点着图回来
-  if (process.platform !== "win32" || o.shell === "tauri") {
+  if (process.platform === "win32" && o.shell === "electron") skip("frame：用鼠标点着图回来", "隐藏桌面上鼠标点不到窗口");
+  else {
     was = await into();
     await outOf("away");
     if (process.platform === "win32") await win("clicked"), await win("back");
@@ -1327,16 +1720,106 @@ async function comeBack({ app, b, win, main, page, view, tree }) {
   return out;
 }
 
+/** 插件的视图藏着又露出来（浮层盖上又走，密码框用完）：键盘在谁手里就还在谁手里，不会自己跳过去。主界面已经有键盘时
+ *  不会再「得到」一次，记录跟不上的话，视图一露面就把正在主界面里打的字抢走（审查 11d2a5c9）。 */
+async function covered({ win, main, page, check, into, show }) {
+  const keys = async (...k) => (await win("key", ...k), await sleep(400));
+  const field = (id) => main.evaluate(`document.querySelector("${id}")?.value ?? "没有"`);
+  const chat = () => page.evaluate(`document.querySelector("#chat").value`);
+  const heard = () => main.evaluate("window.__m.splice(0).join(' ')");
+  const make = (type, id, left) => main.evaluate(`(() => { const i = document.createElement("input"); i.type = "${type}"; i.id = "${id}"; i.style = "position:fixed;left:${left}px;top:200px;width:120px;height:30px;z-index:9"; document.body.append(i); return 1; })()`);
+  /** 程序自己冒出来的一条，盖在插件上面；它走了 */
+  const over = async () => (await main.evaluate(`(() => { const r = document.querySelector(".plugin-place").getBoundingClientRect(); const d = document.createElement("div"); d.className = "toast"; d.id = "over"; d.style = "position:fixed;left:" + (r.left + 20) + "px;top:" + (r.top + 20) + "px;width:100px;height:40px;right:auto;bottom:auto"; d.textContent = "x"; document.body.append(d); return 1; })()`), await sleep(900));
+  const off = async () => (await main.evaluate(`(document.querySelector("#over").remove(), 1)`), await sleep(1200));
+  const spotOf = (id) => main.evaluate(`(() => { const r = document.querySelector("${id}").getBoundingClientRect(); return [r.left + 10, r.top + 10].map((x) => Math.round(x * devicePixelRatio)); })()`);
+  const click = async (id) => {
+    await win("click", ...(await spotOf(id)));
+  };
+  await make("password", "pass", 10);
+  await make("text", "yy", 160);
+
+  for (const how of ["脚本把焦点放回输入框", "用户点了输入框"]) {
+    await into();
+    await main.evaluate(`(window.sk.plugins.focus(false), 1)`);
+    await sleep(300);
+    await main.evaluate(`(document.querySelector("#yy").value = "", document.querySelector("#pass").focus(), 1)`);
+    await sleep(700);
+    // 按 Tab 走到插件那里，视图还没露面；马上又回到主界面的输入框
+    await main.evaluate(`(document.activeElement.blur(), document.querySelector(".plugin-place").focus(), ${how.startsWith("脚本") ? `document.querySelector("#yy").focus(), ` : ""}1)`);
+    if (how.startsWith("用户")) await click("#yy");
+    await sleep(900);
+    await keys("m", "n");
+    const [y, c] = [await field("#yy"), await chat()];
+    await check(`插件的视图还没露面，${how}，接着打的字在输入框里`, y === "mn" && !/[mn]/.test(c) ? undefined : `输入框里是「${y}」，插件里是「${c}」`);
+  }
+
+  await into();
+  await heard();
+  await over();
+  await keys("e");
+  const [during, there] = [await heard(), await chat()];
+  await off();
+  await keys("f");
+  const [after, then] = [await heard(), await chat()];
+  await check("插件拿着键盘时被浮层盖住，盖着时打的字不当快捷键", !during ? undefined : `主界面收到「${during}」`);
+  await check("浮层走了，键盘还在插件里", !after && then.includes("f") ? undefined : `主界面收到「${after}」，插件里是「${then}」（盖着时「${there}」）`);
+
+  // 盖着的时候用户点了插件那一块，又回到主界面的输入框（审查 46-01）
+  for (const [wait, how] of [[500, "半秒后"], [60, "马上"]]) {
+    await into();
+    await main.evaluate(`(window.sk.plugins.focus(false), document.querySelector("#yy").value = "", 1)`);
+    await over();
+    await main.evaluate(`(document.querySelector(".plugin-place").focus(), 1)`);
+    await sleep(wait);
+    await win("click", ...(await spotOf("#yy")));
+    await sleep(wait);
+    await keys("i");
+    await off();
+    await keys("j");
+    const [y, c] = [await field("#yy"), await chat()];
+    await check(`盖着的时候点了插件，${how}又回输入框打字，浮层走了接着打，字都在那里`, y === "ij" && !/[ij]/.test(c) ? undefined : `输入框里是「${y}」，插件里是「${c}」`);
+  }
+
+  // 说了要给插件，它却收起来了，还在窗口外面接着忙：没有人看得见的页面拿不到键盘
+  await into();
+  await main.evaluate(`(window.sk.plugins.focus(false), document.activeElement?.blur(), 1)`);
+  await over();
+  await heard();
+  await main.evaluate(`(document.querySelector(".plugin-place").focus(), document.querySelector('.plugin-panel [aria-label^="显示详情栏"]').click(), 1)`);
+  await sleep(900);
+  await keys("F9");
+  {
+    const [m, there] = [await heard(), await page.evaluate("document.hasFocus()")];
+    await check("说了要给插件、它马上又收起来了，键盘还在主界面", m === "F9" && !there ? undefined : `主界面收到「${m}」，键盘${there ? "" : "不"}在插件里`);
+  }
+  await off();
+  await show();
+  for (const small of [false, true]) {
+    await into();
+    await main.evaluate(`(document.querySelector("#yy").value = "", 1)`);
+    await over();
+    await click("#yy");
+    await sleep(400);
+    await keys("g");
+    if (small) await win("min"), await sleep(500), await win("restore"), await sleep(700);
+    await off();
+    await keys("h");
+    const [y, c] = [await field("#yy"), await chat()];
+    await check(`盖着的时候到主界面的输入框里打字${small ? "，中间最小化过一次" : ""}，浮层走了接着打，字都在那里`, y === "gh" && !/[gh]/.test(c) ? undefined : `输入框里是「${y}」，插件里是「${c}」`);
+  }
+  await main.evaluate(`(document.querySelector("#pass").remove(), document.querySelector("#yy").remove(), window.__m.splice(0), 1)`);
+}
+
 /** 有视图开完就关以后，窗口还管得住主界面。wry 0.57 关掉任何一个视图，都把主窗口上给主界面用的钩子一起拆掉。 */
 async function frame(app, work) {
-  if (!(await mainWindow(app.child.pid, "look"))) return console.log("· frame：这里没有办法改窗口，没做");
+  if (!(await mainWindow(app.child.pid, "look"))) return skip("frame", "这里没有办法改窗口");
   const b = app.backend;
   const win = (...a) => mainWindow(app.child.pid, ...a);
   const out = {};
   const dir = join(work, "slow");
   cpSync(join(here, "slow"), dir, { recursive: true });
   const seen = await b.call("plugin.inspect", { path: dir });
-  await b.call("settings.update", { values: { "plugins.enabled": true } });
+  await b.call("settings.update", { values: ALONE });
   await b.call("plugin.install", { preview_id: seen.preview_id, permissions: {} });
 
   /** 每一步：改窗口，等主界面跟上。窗口里面和主界面的差（边框）一直是同一个数。 */
@@ -1359,9 +1842,7 @@ async function frame(app, work) {
   };
   /** 切到别的窗口再切回来，和最小化再回来，各按一下键，看谁收到。 */
   const keys = async (when, want) => {
-    const page = want === "插件" ? await pluginPage(app).catch(() => null) : null;
-    if (page) await page.evaluate(`(window.__k ??= (() => { const k = { n: 0 }; addEventListener("keydown", () => k.n++, true); return k; })(), 1)`);
-    const heard = async () => [(await mainState(app)).keys, page ? await page.evaluate("window.__k.n") : 0];
+    const heard = async () => [(await mainState(app)).keys, want === "插件" ? await theirs() : 0];
     const press = async () => {
       const was = await heard();
       const at = await win("key", "F9");
@@ -1383,9 +1864,21 @@ async function frame(app, work) {
     }
   };
 
-  await sleep(process.platform === "linux" && o.shell === "tauri" ? 500 : QUIET);
-  await sizes("空闲时先试过隔离");
-  await keys("空闲时先试过隔离", "主界面");
+  /** 插件说它收到过几下：它忙着的时候每秒说一次。 */
+  const theirs = async () => {
+    const from = b.events.length;
+    for (const end = Date.now() + 5000; Date.now() < end; await sleep(50)) {
+      const said = b.events.slice(from).filter((m) => m.method === "plugin.view" && m.params.busy?.detail);
+      if (said.length > 1) return JSON.parse(said.at(-1).params.busy.detail).keys; // （第一条可能是之前量的）
+    }
+    throw new Error("插件没有说话");
+  };
+
+  const tried = process.platform !== "linux" || o.shell !== "tauri"; // （那里不自己先试）
+  await sleep(tried ? QUIET : 500);
+  await sizes(tried ? "空闲时先试过隔离" : "刚打开");
+  await keys(tried ? "空闲时先试过隔离" : "刚打开", "主界面");
+  let inside = false;
   for (const round of ["第一次", "第二次"]) {
     b.events.length = 0;
     await b.call("plugin.show", { id: "lenny.slow" });
@@ -1395,21 +1888,23 @@ async function frame(app, work) {
     await sleep(1500);
     if (round === "第一次") {
       await sizes("插件开着");
-      const main = await mainPage(app).catch(() => null);
-      const page = main && (await pluginPage(app).catch(() => null));
-      if (page) out.typing = await comeBack({ app, b, win, main, page, view: up.view, tree: join(work, "tree") });
-      else console.log("· frame：两边的页面没有都开着调试口，键盘在插件里的时候没有看");
-      if (page) {
-        // 用户按 Tab 走进插件
-        await main.evaluate(`(document.querySelector(".plugin-place").focus(), 1)`);
+      const main = app.debug ? await mainPage(app) : null;
+      if (main) out.typing = await comeBack({ app, b, win, main, page: await pluginPage(app), view: up.view, tree: join(work, "tree") });
+      else skip("frame：在插件里打着字", BLIND);
+      // 用户按 Tab 走进插件；看不了页面里面的，用真的鼠标点进去
+      if (main) await main.evaluate(`(document.querySelector(".plugin-place").focus(), 1)`);
+      else if (process.platform === "linux") await (await clicker(app)).click();
+      if (!main && process.platform !== "linux") skip("frame：键盘在插件里", BLIND);
+      else {
         await sleep(600);
         await keys("键盘在插件里", "插件");
+        inside = true;
       }
     }
     await b.call("plugin.enable", { id: "lenny.slow", enabled: false });
     await b.news(["ended"], 10);
     await sleep(1000);
-    if (round === "第一次") {
+    if (round === "第一次" && inside) {
       // 不用切走，键盘马上就回到主界面
       const was = (await mainState(app)).keys;
       const at = await win("key", "F9");
@@ -1425,18 +1920,35 @@ async function frame(app, work) {
   return out;
 }
 
+/** 系统先挑到浏览器不肯连的端口：能走到这里，界面就已经连上了后端（start 等过它的会话）。 */
+async function ports(app, work) {
+  const port = Number(new URL(app.backend.url).port);
+  if (REFUSED.includes(port)) wrong(`ports：后端还在 ${port} 上，浏览器不肯连`);
+  else fine(`ports：后端没有用 6666、6000、10080，换到了 ${port}，界面连上了`);
+  const dir = join(work, "slow");
+  cpSync(join(here, "slow"), dir, { recursive: true });
+  const seen = await app.backend.call("plugin.inspect", { path: dir });
+  await app.backend.call("settings.update", { values: ALONE });
+  await app.backend.call("plugin.install", { preview_id: seen.preview_id, permissions: {} });
+  await app.backend.call("plugin.show", { id: "lenny.slow" });
+  const up = await app.backend.news(["ready", "ended"], 30);
+  if (up?.news === "ready") fine("ports：自检过了，插件打得开");
+  else wrong(`ports：插件没有打开（${JSON.stringify(up)}）`);
+  return { port };
+}
+
 /** 防线拆掉以后，插件一句话都不该说得出来。 */
-async function walls(app, dir, wait = 0) {
+async function walls(app, dir, wait = 0, how = "") {
   const b = app.backend;
   const seen = await b.call("plugin.inspect", { path: dir });
-  await b.call("settings.update", { values: { "plugins.enabled": true } });
+  await b.call("settings.update", { values: ALONE });
   await b.call("plugin.install", { preview_id: seen.preview_id });
   await sleep(wait);
   await b.call("plugin.show", { id: "lenny.probes" });
   const up = await b.news(["ready", "ended"], 20);
   const { lines } = await b.call("plugin.log", { id: "lenny.probes" });
-  if (up?.news === "ended" && up.detail === "exposed" && !lines.length) fine(`walls：防线拆掉以后，${wait ? "空闲时先试过，再打开" : ""}自检拦下来了，插件没有打开`);
-  else wrong(`walls：防线拆掉了，插件照样打开：${JSON.stringify(up)}，说了 ${lines.length} 句话`);
+  if (up?.news === "ended" && up.detail === "exposed" && !lines.length) fine(`walls：防线拆掉以后，${wait ? "空闲时先试过，再打开" : ""}自检拦下来了，插件没有打开${how}`);
+  else wrong(`walls：防线拆掉了${how}，插件照样打开：${JSON.stringify(up)}，说了 ${lines.length} 句话`);
   return up;
 }
 
@@ -1525,7 +2037,7 @@ async function trying(work, dir) {
     const ask = (m, p) => Promise.race([app.backend.call(m, p).catch(() => null), sleep(8000)]);
     if (!there) {
       const seen = await ask("plugin.inspect", { path: dir });
-      await ask("settings.update", { values: { "plugins.enabled": true } });
+      await ask("settings.update", { values: ALONE });
       await ask("plugin.install", { preview_id: seen?.preview_id });
       there = true;
     }
@@ -1570,7 +2082,7 @@ async function trying(work, dir) {
     }
   } else {
     let r = await once();
-    if (r.answers && r.said && !r.mark) return console.log("· trying：这台机器开不了系统的沙箱，后面的没做"), all;
+    if (r.answers && r.said && !r.mark) return skip("trying：在沙箱里", "这台机器开不了系统的沙箱"), all;
     say("在沙箱里，记号马上就清了", r.answers && r.kept && !r.said && !r.mark && r.gone !== null, r);
     r = await once(5000);
     say("刚打开就被强行结束，记号还在", r.left && r.mark, r);
@@ -1598,71 +2110,45 @@ async function gone(app, test, before) {
 
 const lan = process.env.SKP_LAN === "1" ? Object.values(networkInterfaces()).flat().find((a) => a.family === "IPv4" && !a.internal)?.address : null;
 const results = {};
+/** 哪一项拆哪道防线。只拆一道的，另一道照样在：那一种办法自己得试得出来（badwalls 里只有 TCP 的诱饵能说话）。 */
+const LEAKS = { walls: "1", warmwalls: "1", wallshttp: "requests", wallsrtc: "webrtc", badwalls: "requests" };
+const HOW = { wallshttp: "（只拆了管请求的）", wallsrtc: "（只拆了管 WebRTC 的）", badwalls: "（只拆了管请求的，系统又先挑到浏览器不肯连的端口）" };
+/** 自己装插件的几组。别的（tests）都由这里装好隔离用的那个插件，再交给它。 */
+const OWN = {
+  sdk, typed, loading, hover, quote, ports, warm, frame,
+  sandbox: (app, work, canary, run) => sandbox(app, plugin(work, config(canary, "hang", run))),
+  ...Object.fromEntries(Object.keys(LEAKS).map((test) => [test, (app, work, canary, run) => walls(app, plugin(work, config(canary, "hang", run)), test === "warmwalls" ? QUIET : 0, HOW[test])])),
+};
 for (const test of o.only.split(",")) {
-  const work = mkdtempSync(join(tmpdir(), "sk-iso-"));
-  const canary = await startCanary({ dnsPort: Number(process.env.SKP_DNS_PORT ?? 0), lan });
-  const run = Date.now().toString(36);
-  let app = null;
+  if (report.given(test)) continue;
   const t = Date.now();
-  try {
-    if (test === "trying") {
-      if (process.platform === "linux" && o.shell === "tauri") results.trying = await trying(work, plugin(work, config(canary, "none", run)));
-      continue;
+  await report.group(test, async () => {
+    const work = mkdtempSync(join(tmpdir(), "sk-iso-"));
+    const canary = await startCanary({ dnsPort: Number(process.env.SKP_DNS_PORT ?? 0), lan });
+    const run = Date.now().toString(36);
+    let app = null;
+    try {
+      // （它自己一遍遍起程序）
+      if (test === "trying") return void (results.trying = await trying(work, plugin(work, config(canary, "none", run))));
+      app = await start(work, { clicks: ["gesture", "files", "floats"].includes(test), leak: LEAKS[test], ports: ["ports", "badwalls"].includes(test) ? "6666,6000,10080" : "", look: LOOKS.has(test) });
+      if (!OWN[test]) await openPlugin(app, plugin(work, config(canary, test, run)));
+      results[test] = await (OWN[test] ?? tests[test])(app, work, canary, run);
+    } finally {
+      if (app) {
+        results[`${test}-log`] = app.lines.filter((l) => /plugin/i.test(l)).slice(-40);
+        await stop(app);
+      }
+      canary.close();
+      try { rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch {}
     }
-    app = await start(work, { clicks: ["gesture", "files", "floats"].includes(test), leak: test === "walls" || test === "warmwalls" });
-    if (test === "sdk") {
-      results.sdk = await sdk(app, work);
-      continue;
-    }
-    if (test === "typed") {
-      results.typed = await typed(app, work);
-      continue;
-    }
-    if (test === "loading") {
-      results.loading = await loading(app, work);
-      continue;
-    }
-    if (test === "hover") {
-      results.hover = await hover(app, work);
-      continue;
-    }
-    if (test === "quote") {
-      results.quote = await quote(app, work);
-      continue;
-    }
-    if (test === "walls" || test === "warmwalls") {
-      results[test] = await walls(app, plugin(work, config(canary, "hang", run)), test === "warmwalls" ? QUIET : 0);
-      continue;
-    }
-    if (test === "warm") {
-      results.warm = await warm(app, work);
-      continue;
-    }
-    if (test === "frame") {
-      results.frame = await frame(app, work);
-      continue;
-    }
-    if (test === "sandbox") {
-      if (process.platform === "linux") results.sandbox = await sandbox(app, plugin(work, config(canary, "hang", run)));
-      continue;
-    }
-    await openPlugin(app, plugin(work, config(canary, test, run)));
-    results[test] = await tests[test](app, work, canary, run);
-  } catch (e) {
-    wrong(`${test}：${e.stack ?? e}`);
-  } finally {
-    if (app) {
-      results[`${test}-log`] = app.lines.filter((l) => /plugin/i.test(l)).slice(-40);
-      await stop(app);
-    }
-    canary.close();
-    console.log(`  （${test} 用了 ${((Date.now() - t) / 1000).toFixed(0)} 秒）`);
-    try { rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch {}
-  }
+  });
+  console.log(`  （${test} 用了 ${((Date.now() - t) / 1000).toFixed(0)} 秒）`);
 }
+const { ok, text } = report.finish();
+results.report = { text, passed: report.passed, problems, skipped: Object.fromEntries(report.skipped) };
 if (o.out) {
   mkdirSync(o.out, { recursive: true });
   writeFileSync(join(o.out, `${o.shell}-${process.platform}-${process.arch}.json`), `${JSON.stringify(results, null, 1)}\n`);
 }
-console.log(problems.length ? `\n${problems.length} 项没过` : "\n全部通过");
-process.exit(problems.length ? 1 : 0);
+console.log(`\n${text}`);
+process.exit(ok ? 0 : 1);

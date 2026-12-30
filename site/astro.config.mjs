@@ -26,6 +26,8 @@ export default defineConfig({
       },
       logo: { src: "./public/favicon.svg", alt: "SpaceKnife" },
       favicon: "/favicon.svg",
+      // the site a visitor came from, for the download counts (public/from.js)
+      head: [{ tag: "script", attrs: { src: "/from.js", defer: true } }],
       social: [{ icon: "github", label: "GitHub", href: "https://github.com/DuskXi/SpaceKnife" }],
       editLink: { baseUrl: "https://github.com/DuskXi/SpaceKnife/edit/dev/site/" },
       sidebar: nav.groups.map((g) => ({

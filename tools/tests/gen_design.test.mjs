@@ -146,6 +146,8 @@ test("the light theme sets every colour itself", () => {
 const range = (a, b) => Array.from({ length: b - a }, (_, i) => a + i);
 const SAME_AS_DARK = new Set([
   ...["audio", "doc", "exec", "game", "image", "video"].map((c) => `treemap.class.${c}`),
+  // teal programs: a mid-tone as the green they have else
+  "treemap.classTeal.file.exec",
   "treemap.diff.stripe.onDark",
   "treemap.diff.stripe.onLight",
   "treemap.dot.onDark",
@@ -360,6 +362,10 @@ function treemapPairs(T) {
 
 const LABELLED = [
   ...CLASSES.map((c) => `treemap.class.${c}`),
+  ...CLASSES.flatMap((c) => range(1, 5).map((i) => `treemap.classShade.${c}.${i}`)),
+  ...CLASSES.map((c) => `treemap.classFold.${c}`),
+  ...["file", "fold"].flatMap((k) => ["exec", "data"].map((c) => `treemap.classTeal.${k}.${c}`)),
+  ...["game", "doc"].map((c) => `treemap.classOne.file.${c}`),
   "treemap.collapsed",
   ...range(0, 4).map((i) => `treemap.diff.grow.${i}`),
   ...range(0, 3).map((i) => `treemap.diff.shrink.${i}`),
@@ -447,6 +453,9 @@ for (const theme of g.THEMES) {
       const fills = ids.map((id) => T[`treemap.class.${id}`]);
       assert.ok(fills.every(Boolean));
       assert.equal(new Set(fills).size, fills.length);
+      const shades = ids.flatMap((id) => range(1, 5).map((i) => T[`treemap.classShade.${id}.${i}`]));
+      assert.ok(shades.every(Boolean));
+      assert.equal(new Set([...fills, ...shades]).size, 50);
       const branch = new Set(range(1, 9).flatMap((slot) => range(1, 5).map((tier) => T[`visual.branch.${slot}.${tier}`])));
       assert.equal(branch.size, 32);
       assert.equal(T["visual.center.bg"], T["treemap.level.0.headerBg"]);
@@ -458,4 +467,55 @@ test("visualization icons", () => {
   const [, icons] = g.loadIcons();
   for (const name of ["vizTreemap", "vizFlame", "vizFlamePolar"]) assert.ok(icons.has(name), name);
   assert.ok(existsSync(join(g.BUILD, "icons", "viz-flame-polar.svg")));
+});
+
+// --------------------------------------------------------------------------- the plugins' style sheet
+
+/** Its variables, for a theme. */
+function pluginVariables(css, theme) {
+  const block = (start) => css.slice(css.indexOf(start) + start.length, css.indexOf("}", css.indexOf(start)));
+  const read = (text) => [...text.matchAll(/^\s*(--sk-[a-z0-9-]+): (.+);$/gm)].map(([, name, v]) => [name.slice(5), v]);
+  const all = Object.fromEntries([...read(block(":where(:root) {")), ...(theme === "dark" ? read(block(':where([data-theme="dark"]) {')) : [])]);
+  return { ...all, focus: all.accent };
+}
+
+describe("design/plugin.css", () => {
+  const css = g.emitPluginCss(g.loadThemes());
+
+  test("no name goes away: plugins that people have use them", () => {
+    const variables = `bg canvas surface sunken hover active selected text text-muted text-off line border accent on-accent focus danger warning success increase decrease moved
+      chart-1 chart-2 chart-3 chart-4 chart-5 chart-6 chart-rest class-video class-image class-audio class-archive class-exec class-doc class-game class-code class-data class-other
+      age-0 age-1 age-2 age-3 age-4 font font-mono size-small size-label size-body size-title size-heading space-xs space-s space-m space-l space-xl radius radius-small radius-large shadow`.split(/\s+/);
+    assert.deepEqual(variables.filter((v) => !(v in pluginVariables(css, "light"))), []);
+    const classes = `page button primary plain small link icon-button input switch tabs card list table number tag note warning danger progress bar swatch path empty muted mono`.split(" ");
+    assert.deepEqual(classes.filter((c) => !new RegExp(`\\.sk-${c}(?![a-z-])`).test(css)), []);
+    // what one element is told, and what v1.js says on the root
+    for (const name of ["--sk-value", "--sk-color"]) assert.match(css, new RegExp(`@property ${name} \\{[^}]*inherits: false`));
+    for (const name of ['data-motion="less"', 'data-accent="lime"', 'data-theme="dark"']) assert.ok(css.includes(name), name);
+  });
+
+  test("nothing without a class, and nothing that is hard to override", () => {
+    const rules = css.replace(/@property[^}]*\}/g, "").replace(/\/\*[\s\S]*?\*\//g, "").replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, "");
+    const selectors = [...rules.matchAll(/(?:^|[{}])\s*([^{}@]+?)\s*\{/g)].map((m) => m[1]);
+    assert.ok(selectors.length > 40, String(selectors.length));
+    for (const s of selectors) assert.match(s, /^:where\(.*\)(::after|::placeholder)?(, :where\(.*\)(::after)?)*$/, s);
+  });
+
+  for (const theme of ["light", "dark"])
+    test(`can be read, ${theme}`, () => {
+      const v = pluginVariables(css, theme);
+      const rows = ["bg", "surface"].flatMap((bg) => [
+        ...["text", "text-muted", "danger", "warning", "success"].map((c) => pair(`${c} on ${bg}`, v[c], v[bg], 4.5)),
+        ...["increase", "decrease", "moved", "focus", ...[1, 2, 3, 4, 5, 6].map((n) => `chart-${n}`)].map((c) => pair(`${c} on ${bg}`, v[c], v[bg], 3)),
+      ]);
+      rows.push(pair("a primary button", v["on-accent"], v.accent, 4.5));
+      assert.deepEqual(rows.filter(([, is, need]) => !(is >= need)), []);
+    });
+
+  test("a token that isn't there is an error", () => {
+    const wrong = (line) => g.emitPluginCss(g.loadThemes(), `@variables {\n${line}\n}\n:where(.a) { color: var(--sk-bg); }\n`);
+    assert.throws(() => wrong("  bg: {color.nope};"), /no token/);
+    assert.throws(() => wrong("  other: #112233;"), /not in @variables/);
+    assert.throws(() => wrong("  bg: #112233;\n  bg: #112233;"), /twice/);
+  });
 });

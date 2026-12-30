@@ -5,6 +5,7 @@
 
 use std::cell::Cell;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use sk_server::app::Server;
 use sk_server::plugins::End;
@@ -25,7 +26,7 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, PROCESS_VM_READ,
     TerminateProcess,
 };
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, GetFocus};
 use windows_sys::Win32::UI::Shell::{
     DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass,
 };
@@ -37,15 +38,25 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 use wry::{WebViewBuilderExtWindows as _, WebViewExtWindows as _};
 
-use super::{Place, Shown};
+use super::{Place, Shown, Wall};
 
-/// wry's own (giving any replaces them), then: every name but the page's own is not found, a proxy
-/// where nobody listens, for this computer's addresses too, and no WebRTC past the proxy.
-const ARGUMENTS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
-    --host-resolver-rules=\"MAP * ~NOTFOUND , EXCLUDE *.localhost\" \
-    --proxy-server=127.0.0.1:1 --proxy-bypass-list=<-loopback> \
-    --force-webrtc-ip-handling-policy=disable_non_proxied_udp \
+/// wry's own arguments: giving any replaces them.
+const WRY: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
+/// Every name but the page's own is not found, and a proxy where nobody listens, for this computer's
+/// addresses too.
+const REQUESTS: &str = "--host-resolver-rules=\"MAP * ~NOTFOUND , EXCLUDE *.localhost\" \
+    --proxy-server=127.0.0.1:1 --proxy-bypass-list=<-loopback>";
+/// No WebRTC past the proxy.
+const WEBRTC: &str = "--force-webrtc-ip-handling-policy=disable_non_proxied_udp \
     --webrtc-ip-handling-policy=disable_non_proxied_udp";
+
+/// What the web view is started with.
+fn arguments() -> String {
+    let walls = [(Wall::Requests, REQUESTS), (Wall::WebRtc, WEBRTC)];
+    let up = walls.into_iter().filter(|(w, _)| !super::leaks(*w));
+    let all: Vec<&str> = [WRY].into_iter().chain(up.map(|(_, a)| a)).collect();
+    all.join(" ")
+}
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -75,11 +86,7 @@ pub fn build(
     id: &str,
 ) -> Result<wry::WebView> {
     let view = builder
-        .with_additional_browser_args(if super::leaky() {
-            ARGUMENTS.split(" --").next().unwrap_or("")
-        } else {
-            ARGUMENTS
-        })
+        .with_additional_browser_args(arguments())
         .with_browser_accelerator_keys(false)
         .with_default_context_menus(false)
         .with_browser_extensions_enabled(false)
@@ -162,11 +169,46 @@ pub fn place(view: &wry::WebView, place: Place) {
     let _ = view.set_bounds(place.rect());
 }
 
+/// Shows the view, or hides it. In sight again it gets the keyboard, when the user went there a moment
+/// ago, while it wasn't yet (out of a password field, for which it is hidden). But where the interface
+/// has the keyboard it keeps it: it had it already when that was used, so that nothing said so here.
+pub fn show(window: &WebviewWindow, view: &wry::WebView, visible: bool) {
+    // SAFETY: a plain question about a window
+    let was = unsafe { around(&view.controller()).is_some_and(|w| IsWindowVisible(w) != 0) };
+    let _ = view.set_visible(visible);
+    if !visible || was {
+        return;
+    }
+    let now = PROMISED.take().is_some_and(|t| t.elapsed() < PROMISE);
+    let Ok(at) = window.hwnd() else { return };
+    let at = at.0 as isize;
+    if PLUGIN.get() && active(window) {
+        let _ = window.with_webview(move |main| {
+            let main = main.controller();
+            if now || !has_keys(&main) {
+                give_keys(at as HWND, main);
+            } else {
+                PLUGIN.set(false);
+            }
+        });
+    }
+}
+
+/// Whether the keyboard is in a web view, of the window that is active here.
+fn has_keys(controller: &ICoreWebView2Controller) -> bool {
+    // SAFETY: on the view's thread; plain questions about windows
+    unsafe { around(controller).is_some_and(|w| IsChild(w, GetFocus()) != 0) }
+}
+
 thread_local! {
     /// Whose the keyboard is: the plugin's, or the interface's. Also while the user is in another
     /// window: that is where it goes when they come back.
     static PLUGIN: Cell<bool> = const { Cell::new(false) };
+    /// When it was said that the plugin gets it, while its view wasn't in sight.
+    static PROMISED: Cell<Option<Instant>> = const { Cell::new(None) };
 }
+/// How long it takes at most until a view that is no longer hidden is there.
+const PROMISE: Duration = Duration::from_secs(1);
 
 /// Notes when a web view gets the keyboard; `plugin`: it is the plugin's.
 ///
@@ -196,11 +238,14 @@ pub fn active(window: &WebviewWindow) -> bool {
 /// in another window now.
 pub fn focus(window: &WebviewWindow, plugin: bool) {
     PLUGIN.set(plugin);
-    if !active(window) {
-        return;
-    }
     let Ok(at) = window.hwnd() else { return };
     let at = at.0 as isize;
+    // it isn't in sight yet: when it is (`show`)
+    let later = plugin && plugin_in(at as HWND).is_none();
+    PROMISED.set(later.then(Instant::now));
+    if later || !active(window) {
+        return;
+    }
     let _ = window.with_webview(move |main| give_keys(at as HWND, main.controller()));
 }
 

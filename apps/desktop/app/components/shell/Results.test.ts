@@ -17,6 +17,7 @@ const api = vi.hoisted(() => ({
   requests: [] as ViewResultsParams[],
   cancels: 0,
 }));
+const lit = vi.hoisted(() => vi.fn(async (_p: object) => ({ generation: 42, nodes: [1001], inside: [], levels: 3, outside: 0, missing: 0, total: 9, seen: 9 })));
 vi.mock("@/state/actions", () => ({
   cancellable: (_method: string, params: ViewResultsParams) => {
     api.requests.push(params);
@@ -27,6 +28,7 @@ vi.mock("@/state/actions", () => ({
   viewCall: vi.fn(async () => undefined),
   basketAdd: vi.fn(async () => undefined),
   clearFilter: vi.fn(),
+  call: (_method: string, params: object) => lit(params),
 }));
 
 import { basketAdd, viewCall } from "@/state/actions";
@@ -43,7 +45,6 @@ function putView(seq = 1, sort = "size"): void {
     filter: { active: true, files: TOTAL, alloc: 5000 },
     parse: null,
     filterText: "",
-    hoverKey: null,
   } as unknown as ViewData;
   set({ views: { ...get().views, [VIEW]: view } });
 }
@@ -109,9 +110,10 @@ describe("Results", () => {
     const box = list.find(".res-list");
     await box.trigger("keydown", { key: "ArrowDown" });
     expect(box.attributes("aria-activedescendant")).toBe(`${VIEW}-res-0`);
-    expect(get().views[VIEW]!.hoverKey).toBe(1000);
+    expect(get().views[VIEW]!.hint).toBeUndefined(); // on its way down the list nothing is lit
     await box.trigger("keydown", { key: "ArrowDown" });
-    expect(get().views[VIEW]!.hoverKey).toBe(1001);
+    await vi.waitFor(() => expect(get().views[VIEW]!.hint).toBeDefined());
+    expect(lit.mock.calls).toEqual([[expect.objectContaining({ nodes: [501], generation: 42 })]]);
     await box.trigger("keydown", { key: "Enter" });
     expect(viewCall).toHaveBeenLastCalledWith(VIEW, "view.zoom", { key: 1001 });
     await box.trigger("keydown", { key: "Delete" });
@@ -128,7 +130,7 @@ describe("Results", () => {
     await nextTick();
     expect(box.attributes("aria-activedescendant")).toBe(`${VIEW}-res-${TOTAL - 1}`);
     list.unmount();
-    // leaving takes the highlight away and drops what is still on its way
-    expect(get().views[VIEW]!.hoverKey).toBeNull();
+    // leaving takes the light away and drops what is still on its way
+    expect(get().views[VIEW]!.hint).toBeUndefined();
   });
 });

@@ -24,7 +24,7 @@ use super::net::{self, Counts, Part, Target};
 use super::{Answer, NetLine, View};
 use crate::app::Server;
 use crate::rpc::RpcError;
-use crate::tools::{Need, need_of};
+use crate::tools::{Need, answers, need_of};
 
 /// Calls of one page under way at once.
 pub const AT_ONCE: usize = 8;
@@ -115,7 +115,8 @@ pub fn allows(p: &Installed, permission: Permission) -> bool {
     p.manifest.as_ref().is_some_and(|m| m.asks(permission)) && p.record.allows(permission)
 }
 
-/// One call of a page. A request's answer goes out in pieces before the call's own.
+/// One call of a page. A request's answer goes out in pieces before the call's own. `place`, `hover`:
+/// where it stands among those for the store, and among the hovers ([`super::hover::Hovers::line_up`]).
 pub async fn call(
     server: &Arc<Server>,
     view: &Arc<View>,
@@ -123,12 +124,14 @@ pub async fn call(
     name: &str,
     a: Value,
     place: Option<super::Place>,
+    hover: u64,
 ) -> CallResult {
     let p = plugin_of(server, view)?;
     if let Some(no) = needs(name, &a).and_then(|n| n.missing(|x| allows(&p, x))) {
         return denied(no);
     }
     let hide = Home::of(&p);
+    let tool_name = (name == "tools.call").then(|| a["name"].as_str().unwrap_or("").to_owned());
     let answer = match name {
         "context" => Ok(context(server, view, &p)),
         "tools.list" => Ok(tools(view, &p)),
@@ -217,7 +220,7 @@ pub async fn call(
             Ok(Value::Null)
         }
         "files.save" => save(server, view, a).await,
-        "view.hover" => super::hover::hover(server, view, a, &hide).await,
+        "view.hover" => super::hover::hover(server, view, a, &hide, hover).await,
         "toast" => {
             let a: TextArg = args(a)?;
             view.not_again(&view.toast, TOAST_EVERY)?;
@@ -228,6 +231,12 @@ pub async fn call(
         }
         _ => error("UNKNOWN", format!("there is no {name:?}")),
     }?;
+    // what plugins are written against is made from these types: in every test they are held together
+    if cfg!(debug_assertions)
+        && let Err(e) = answers::check_call(name, tool_name.as_deref(), &answer)
+    {
+        panic!("the answer is not what its type says (tools/answers.rs): {e}");
+    }
     if answer.to_string().len() > MAX_ANSWER {
         return error("TOO_LARGE", "the answer is larger than 1 MB: ask for less");
     }
@@ -279,7 +288,8 @@ pub fn context(server: &Server, view: &View, p: &Installed) -> Value {
     let c = server.plugin_host.context.lock().clone();
     let mut out = json!({
         "language": sk_core::i18n::language().as_str(),
-        "theme": c.theme,
+        // ("" until the window has said what it shows)
+        "theme": if c.theme == "dark" { "dark" } else { "light" },
         "plugin": { "id": view.plugin, "version": view.manifest.version.to_string() },
         "app": { "version": server.plugins.host.version.to_string() },
         "scan": null,

@@ -9,6 +9,10 @@
 
 import { tokens } from "@design/tokens";
 
+import { recolor } from "@/treemap/gl";
+
+import { link } from "../glContext";
+import { GLOW_GLSL } from "../known";
 import { SLOT, STRIDE } from "./paint";
 import type { PolarXform } from "./geometry";
 
@@ -35,7 +39,9 @@ layout(location=2) in vec4 a_fill;
 layout(location=3) in vec4 a_border;
 layout(location=4) in vec4 a_pcolor;
 layout(location=5) in vec4 a_shape;   // borderWidth, pattern, patternSize, dashed
-layout(location=6) in vec4 a_extra;   // alpha, gap, inset (negative: grown), -
+layout(location=6) in vec4 a_extra;   // alpha, gap, inset (negative: grown), fresh
+layout(location=7) in vec4 a_from;    // the fill before, while the fills change
+uniform float u_mix;                  // how far they have, 0..1
 uniform vec2 u_res;
 uniform vec2 u_center;
 uniform vec4 u_polar;                 // angles t' = t * x + y (turns), radii r' = r * z + w (px)
@@ -54,7 +60,7 @@ void main() {
   vec2 r = a_sector.zw * u_polar.z + u_polar.w;
   r.x = max(r.x, 0.0);
   v_sector = vec4(t, r);
-  v_fill = a_fill; v_border = a_border; v_pcolor = a_pcolor; v_shape = a_shape; v_extra = a_extra;
+  v_fill = mix(a_from, a_fill, u_mix); v_border = a_border; v_pcolor = a_pcolor; v_shape = a_shape; v_extra = a_extra;
   if (t.y <= t.x || r.y <= r.x) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     v_p = vec2(0.0);
@@ -97,6 +103,7 @@ flat in vec4 v_shape;
 flat in vec4 v_extra;
 uniform vec2 u_center;
 uniform float u_alpha;
+uniform float u_glow;                 // how bright a known place that is new in the picture is
 out vec4 o;
 const float TURN = 6.28318530718;
 const float PI = 3.14159265359;
@@ -115,7 +122,7 @@ float sectorDistance(vec2 p, vec4 s, float gap) {
   float seam = min(gap * 0.5, max(0.0, (span * s.z - 1.0) * 0.5));
   return max(d, edge + seam);
 }
-vec4 over(vec4 top, vec4 under) { return top + under * (1.0 - top.a); }
+vec4 over(vec4 top, vec4 under) { return top + under * (1.0 - top.a); }${GLOW_GLSL}
 void main() {
   float d = sectorDistance(v_p, v_sector, v_extra.y) + v_extra.z;
   float pattern = v_shape.y;
@@ -128,6 +135,14 @@ void main() {
   }
   float inside = clamp(0.5 - d, 0.0, 1.0);                     // 0.5 px anti-aliasing
   if (inside <= 0.0) discard;
+  if (pattern == 5.0) {                                        // light along the outer arc, from where the sector starts
+    float turn = fract(atan(v_p.x, -v_p.y) / TURN + 1.0);
+    float along = fract(turn - v_sector.x + 1.0) * TURN * v_sector.w;
+    // patternSize its reach, dashed slot how deep it sheds (of the ring); the colours' alphas as in treemap/gl.ts
+    vec4 g = glow(along / v_shape.z, v_sector.w - length(v_p), v_shape.x, v_shape.w * (v_sector.w - v_sector.z), vec2(v_fill.a, v_border.a), v_fill.rgb, v_border.rgb, v_pcolor.rgb);
+    o = g * min(inside * alpha * mix(1.0, u_glow, v_extra.w), 1.0 / max(g.a, 1e-3));
+    return;
+  }
   vec2 p = u_center + v_p;                                     // patterns follow the screen
   vec4 col = v_fill;
   float ps = v_shape.z;
@@ -160,6 +175,8 @@ export interface SectorPicture {
   count: number;
   /** bytes the buffer holds; uploads within it reuse the storage */
   capacity: number;
+  /** the fills it had, only while they change to the ones it has */
+  from?: WebGLBuffer | null;
 }
 
 export class SectorRenderer {
@@ -170,6 +187,8 @@ export class SectorRenderer {
   private uCenter: WebGLUniformLocation;
   private uPolar: WebGLUniformLocation;
   private uAlpha: WebGLUniformLocation;
+  private uMix: WebGLUniformLocation;
+  private uGlow: WebGLUniformLocation;
 
   constructor(gl: WebGL2RenderingContext) {
     this.gl = gl;
@@ -187,6 +206,8 @@ export class SectorRenderer {
     this.uCenter = gl.getUniformLocation(this.program, "u_center")!;
     this.uPolar = gl.getUniformLocation(this.program, "u_polar")!;
     this.uAlpha = gl.getUniformLocation(this.program, "u_alpha")!;
+    this.uMix = gl.getUniformLocation(this.program, "u_mix")!;
+    this.uGlow = gl.getUniformLocation(this.program, "u_glow")!;
   }
 
   /** Instances into a picture; `previous` keeps its buffer, which only grows. */
@@ -231,11 +252,14 @@ export class SectorRenderer {
     gl.uniform2f(this.uCenter, cx, cy);
   }
 
-  draw(p: SectorPicture, xf: PolarXform, alpha = 1): void {
+  /** `mix`, `glow`: as in treemap/gl.ts. */
+  draw(p: SectorPicture, xf: PolarXform, alpha = 1, mix = 1, glow = 1): void {
     if (!p.count || alpha <= 0) return;
     const gl = this.gl;
     gl.uniform4f(this.uPolar, xf[0], xf[1], xf[2], xf[3]);
     gl.uniform1f(this.uAlpha, alpha);
+    gl.uniform1f(this.uMix, p.from ? mix : 1);
+    gl.uniform1f(this.uGlow, glow);
     gl.bindVertexArray(p.vao);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, STRIP_VERTICES, p.count);
     gl.bindVertexArray(null);
@@ -245,21 +269,10 @@ export class SectorRenderer {
     if (!p) return;
     this.gl.deleteVertexArray(p.vao);
     this.gl.deleteBuffer(p.buffer);
+    if (p.from) this.gl.deleteBuffer(p.from);
   }
-}
 
-function link(gl: WebGL2RenderingContext, vs: string, fs: string): WebGLProgram {
-  const compile = (type: number, src: string) => {
-    const s = gl.createShader(type)!;
-    gl.shaderSource(s, src);
-    gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) ?? "shader error");
-    return s;
-  };
-  const p = gl.createProgram()!;
-  gl.attachShader(p, compile(gl.VERTEX_SHADER, vs));
-  gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
-  gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) ?? "link error");
-  return p;
+  recolor(p: SectorPicture, fills: Float32Array | null): void {
+    recolor(this.gl, p, fills);
+  }
 }

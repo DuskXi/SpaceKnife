@@ -7,9 +7,9 @@
 // backend (crates/sk-server/src/plugins/http.rs), places the view, and ends its process. One view
 // at a time.
 
-import { createSocket } from "node:dgram";
+import { createSocket, type Socket } from "node:dgram";
 import { readFileSync } from "node:fs";
-import { createServer } from "node:net";
+import { connect, createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 
@@ -17,6 +17,7 @@ import { app, session, WebContentsView, type BrowserWindow, type IpcMainEvent, t
 
 import type { BackendInfo, ViewPlace } from "../../../desktop/app/shared/api";
 import checkPage from "../../../../crates/sk-core/src/plugins/page/check.html?raw";
+import { firstPorts, picked } from "../shared/ports";
 import { Rate } from "../shared/rate";
 
 export const PLUGIN_SCHEME = "skplugin";
@@ -79,8 +80,8 @@ class Exposed extends Error {}
 /** A view in which the program's own page can try the walls. */
 interface Tried {
   web: WebContentsView;
-  /** while it does: called when it has */
-  checked: (() => void) | null;
+  /** while it does: called with what it says (check.html) */
+  checked: ((what: unknown) => void) | null;
 }
 
 interface Shown extends Opened, Tried {
@@ -94,20 +95,28 @@ interface Shown extends Opened, Tried {
   inSight: boolean;
 }
 
+/** How long it takes at most until a view that is no longer hidden is there. */
+const PROMISE_MS = 1000;
+
 /** Whose the keyboard is in the window: the plugin's page's, or the window's own. Chromium gives it back
- *  itself when the user comes from another window, but not when the window was minimized meanwhile, and
- *  nobody has it once the view that had it is gone: what the user typed went nowhere until they
- *  clicked. */
+ *  itself when the user comes from another window, but when the window was minimized meanwhile it gives
+ *  it nobody, or the window's own page (review 43-02); and nobody has it once the view that had it is
+ *  gone. */
 export class Keys {
   private theirs = false;
+  /** when it was said that the plugin's page gets it, while that wasn't in sight */
+  private promised = 0;
   /** said while the user was in another window: it holds when they are back, whoever Chromium gives it */
   private owed = false;
+  /** minimized, and not used again yet: the window's own page may get it on the way, and nobody meant
+   *  that */
+  private small = false;
   private readonly seen = new WeakSet<BrowserWindow>();
 
   constructor(
     private readonly window: () => BrowserWindow | null,
-    /** the plugin's page, where it is in sight */
-    private readonly plugin: () => WebContents | null,
+    /** the plugin's page, and whether it is in sight */
+    private readonly plugin: () => { page: WebContents; inSight: boolean } | null,
   ) {}
 
   /** A plugin's page is made in the window. */
@@ -117,7 +126,10 @@ export class Keys {
     if (this.seen.has(win)) return;
     this.seen.add(win);
     win.webContents.on("focus", () => this.got(false));
+    win.on("minimize", () => (this.small = true));
     win.on("focus", () => this.back());
+    // (that comes with it, a moment later; were it not to, this would go on as if minimized)
+    win.on("restore", () => setTimeout(() => this.small && this.back(), 100));
   }
 
   /** At once, or when the user comes back to the window: never brings that to the front. */
@@ -125,25 +137,117 @@ export class Keys {
     this.theirs = plugin;
     const win = this.window();
     if (!win || win.isDestroyed()) return;
-    this.owed = !win.isFocused();
-    if (!this.owed) this.hand(win);
+    this.owed = !win.isFocused() || win.isMinimized();
+    const later = plugin && !this.plugin()?.inSight;
+    this.promised = later ? Date.now() : 0;
+    if (!this.owed && !later) this.hand(win);
+  }
+
+  /** The plugin's page is in sight again: the user may have gone there a moment ago, while it wasn't yet
+   *  (out of a password field, for which it is hidden). But where the window's own page has the keyboard
+   *  it keeps it: it had it already when that was used, so that nothing said so here. */
+  inSight(): void {
+    const win = this.window();
+    const now = Date.now() - this.promised < PROMISE_MS;
+    this.promised = 0;
+    if (!this.theirs || this.owed || this.small || !win || win.isDestroyed() || !win.isFocused()) return;
+    if (now || !win.webContents.isFocused()) this.hand(win);
+    else this.theirs = false;
   }
 
   private got(plugin: boolean): void {
-    if (!this.owed) this.theirs = plugin;
+    if (this.owed || (!plugin && (this.small || this.window()?.isMinimized()))) return;
+    this.theirs = plugin;
   }
 
   private back(): void {
     const win = this.window();
-    if (!win || win.isDestroyed()) return;
-    const nobody = !win.webContents.isFocused() && !this.plugin()?.isFocused();
-    if (this.owed || nobody) this.hand(win);
-    this.owed = false;
+    // (a window that is restored says so before it is active, and says it again then: a view that gets
+    // the keyboard before that doesn't keep it)
+    if (!win || win.isDestroyed() || !win.isFocused()) return;
+    const nobody = !win.webContents.isFocused() && !this.plugin()?.page.isFocused();
+    if (this.owed || this.small || nobody) this.hand(win);
+    this.owed = this.small = false;
   }
 
   private hand(win: BrowserWindow): void {
-    const to = (this.theirs && this.plugin()) || win.webContents;
+    const p = this.theirs ? this.plugin() : null;
+    const to = p?.inSight ? p.page : win.webContents;
     if (!to.isDestroyed() && !to.isFocused()) to.focus();
+  }
+}
+
+/** A build that isn't packaged can be told to leave one of the walls out, or all of them, to see that
+ *  tryWalls says so. */
+function leaks(wall: "requests" | "webrtc"): boolean {
+  const out = app.isPackaged ? undefined : process.env.SPACEKNIFE_PROBE_LEAK;
+  return !!out && (out === wall || !["requests", "webrtc"].includes(out));
+}
+
+/** How long what is sent within this computer takes at most. */
+const ARRIVES_MS = 1000;
+
+/** Two ports of this computer where nothing may arrive from a plugin's page. Both are ones that Chromium
+ *  would connect to if it could: one that it refuses by itself would say nothing about the walls. And
+ *  what is sent there arrives, which the program tries first. */
+export class Bait {
+  /** The ports that something came from. */
+  private from = { tcp: [] as (number | undefined)[], udp: [] as number[] };
+  private constructor(
+    private readonly tcp: Server,
+    private readonly udp: Socket,
+  ) {}
+
+  static async open(first = firstPorts(app.isPackaged)): Promise<Bait> {
+    const close = (s: { close(): unknown }) => void s.close();
+    const at = (s: { address(): unknown }) => (s.address() as { port: number }).port;
+    const listens = <S extends Server | Socket>(s: S, go: (done: () => void) => void) => new Promise<S>((ok, no) => (s.once("error", no), go(() => ok(s))));
+    const tcp = await picked<Server>(first, (port) => { const s = createServer(); return listens(s, (ok) => s.listen(port, "127.0.0.1", ok)); }, at, close);
+    const udp = await picked<Socket>(first, (port) => { const s = createSocket("udp4"); return listens(s, (ok) => s.bind(port, "127.0.0.1", ok)); }, at, close).catch((err: unknown) => (tcp.close(), Promise.reject(err)));
+    const bait = new Bait(tcp, udp);
+    tcp.on("connection", (c) => (bait.from.tcp.push(c.remotePort), c.on("error", () => undefined), c.destroy()));
+    udp.on("message", (_m, from) => bait.from.udp.push(from.port));
+    try {
+      await bait.prove();
+    } catch (err) {
+      bait.close();
+      throw err;
+    }
+    return bait;
+  }
+
+  /** Something from outside the walls arrives at both; else nothing could be told from what doesn't. */
+  private async prove(): Promise<void> {
+    const [tcp, udp] = this.ports.split("-").map(Number) as [number, number];
+    let own: number | undefined; // (gone from the socket once the other end closes it)
+    const c = connect(tcp, "127.0.0.1", () => (own = c.localPort)).on("error", () => undefined);
+    const s = createSocket("udp4").on("error", () => undefined);
+    let bound = false;
+    s.bind(0, "127.0.0.1", () => ((bound = true), s.send("1", udp, "127.0.0.1")));
+    try {
+      const arrived = () => own !== undefined && this.from.tcp.includes(own) && bound && this.from.udp.includes(s.address().port);
+      for (const end = Date.now() + ARRIVES_MS; !arrived(); await new Promise((ok) => setTimeout(ok, 5))) {
+        if (Date.now() > end) throw new Error("what is sent within this computer doesn't arrive: the walls can't be tried");
+      }
+    } finally {
+      c.destroy();
+      s.close();
+    }
+    this.from = { tcp: [], udp: [] }; // (another program's as well: the page isn't there yet)
+  }
+
+  /** `tcp-udp`, for the page that tries them. */
+  get ports(): string {
+    return `${(this.tcp.address() as { port: number }).port}-${this.udp.address().port}`;
+  }
+
+  get touched(): boolean {
+    return this.from.tcp.length + this.from.udp.length > 0;
+  }
+
+  close(): void {
+    this.tcp.close();
+    this.udp.close();
   }
 }
 
@@ -153,7 +257,7 @@ export class PluginViews {
     () => this.window(),
     () => {
       const s = this.shown;
-      return s?.inSight && !s.web.webContents.isDestroyed() ? s.web.webContents : null;
+      return s && !s.web.webContents.isDestroyed() ? { page: s.web.webContents, inSight: s.inSight } : null;
     },
   );
   /** the walls were tried, and held: once is enough, the engine is this program's */
@@ -193,7 +297,7 @@ export class PluginViews {
       const how = err instanceof Exposed ? "exposed" : "failed";
       await this.end(o, http, how); // before the channel goes, which says "closed"
       this.remove(o.view);
-      return { error: how === "exposed" ? how : err instanceof Error ? err.message : String(err) };
+      return { error: how }; // (the window has words for both)
     }
   }
 
@@ -236,7 +340,7 @@ export class PluginViews {
     wc.on("will-navigate", (e) => elsewhere(e.url) && e.preventDefault());
     wc.on("will-frame-navigate", (e) => elsewhere(e.url) && e.preventDefault());
     wc.on("will-attach-webview", (e) => e.preventDefault());
-    wc.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
+    if (!leaks("webrtc")) wc.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
     // Ctrl +/-, 0 and the like are the window's
     wc.setIgnoreMenuShortcuts(true);
     if (base === null) ses.protocol.handle(PLUGIN_SCHEME, (request) => checkAnswer(request.url, tried.state) ?? new Response(null, { status: 403 }));
@@ -298,26 +402,25 @@ export class PluginViews {
   }
 
   /** Shows the program's own page first, which tries to reach two ports of this computer: nothing
-   *  may arrive there. */
+   *  may arrive there, nor may it find a way out by WebRTC. */
   private async tryWalls(s: Tried): Promise<void> {
-    let touched = false;
-    const tcp = createServer((c) => ((touched = true), c.destroy()));
-    const udp = createSocket("udp4", () => (touched = true));
+    const bait = await Bait.open();
+    let past = false;
+    let sure = false;
     try {
-      await new Promise<void>((ok, no) => tcp.once("error", no).listen(0, "127.0.0.1", ok));
-      await new Promise<void>((ok, no) => udp.once("error", no).bind(0, "127.0.0.1", ok));
-      const ports = `${(tcp.address() as { port: number }).port}-${udp.address().port}`;
-      const done = new Promise<void>((ok) => (s.checked = ok));
-      void s.web.webContents.loadURL(`${CHECK_URL}#${ports}`).catch(() => undefined);
-      await done;
+      const done = new Promise<unknown>((ok) => (s.checked = (what) => (what === "webrtc" ? (past = true) : (what === "checked" || what === "unsure") && ok(what))));
+      void s.web.webContents.loadURL(`${CHECK_URL}#${bait.ports}`).catch(() => undefined);
+      sure = (await done) === "checked";
       await new Promise((ok) => setTimeout(ok, 200)); // what is still on its way
     } finally {
       s.checked = null;
-      tcp.close();
-      udp.close();
+      bait.close();
     }
-    if (touched) throw new Exposed("a page reached this computer's ports");
-    this.held = true;
+    if (bait.touched) throw new Exposed("a page reached this computer's ports");
+    if (past) throw new Exposed("a page could send by WebRTC");
+    // (without a network there is nothing to try WebRTC with: the next plugin has it tried again)
+    if (sure) this.held = true;
+    else console.warn("[plugin] WebRTC could not be tried without a network");
   }
 
   /** What the session of a plugin may do: ask for its own files; and, while the walls are tried, for
@@ -327,8 +430,7 @@ export class PluginViews {
     ses.setPermissionCheckHandler(() => false);
     ses.setDevicePermissionHandler(() => false);
     ses.on("will-download", (e) => e.preventDefault());
-    // (a build that isn't packaged can be told to leave the walls out, to see that tryWalls says so)
-    if (!app.isPackaged && process.env.SPACEKNIFE_PROBE_LEAK) return;
+    if (leaks("requests")) return;
     ses.webRequest.onBeforeRequest((d, done) => done({ cancel: !(base !== null && mayRequest(d.url, base)) && !(d.url.startsWith(CHECK_URL) && checks()) }));
     await ses.setProxy({ proxyRules: "127.0.0.1:1", proxyBypassRules: "<-loopback>" });
   }
@@ -337,12 +439,12 @@ export class PluginViews {
   posted(e: IpcMainEvent, text: unknown): void {
     const t = this.trial;
     if (t && e.sender === t.web.webContents) {
-      if (e.senderFrame === t.web.webContents.mainFrame && text === "checked") t.checked?.();
+      if (e.senderFrame === t.web.webContents.mainFrame) t.checked?.(text);
       return;
     }
     const s = this.shown;
     if (!s || s.over || typeof text !== "string" || e.sender !== s.web.webContents || e.senderFrame !== s.web.webContents.mainFrame) return;
-    if (s.checked) return text === "checked" ? s.checked() : undefined;
+    if (s.checked) return s.checked(text);
     if (s.rate.over(text.length) || s.channel.bufferedAmount > WAITING_BYTES) return this.stop(s, "flood");
     if (s.channel.readyState === WebSocket.OPEN) s.channel.send(text);
   }
@@ -368,9 +470,11 @@ export class PluginViews {
 
   place(place: ViewPlace, visible: unknown): void {
     if (!this.shown) return;
+    const again = visible === true && !this.shown.inSight;
     this.shown.inSight = visible === true;
     this.shown.web.setBounds(placeOf(place));
     this.shown.web.setVisible(visible === true);
+    if (again) this.keys.inSight();
   }
 
   /** What the view shows, for the window's own page to put in its place while something lies over

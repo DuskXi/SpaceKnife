@@ -78,6 +78,7 @@
 
   channel.listen((m) => {
     if (m.event) return emit(m.event, m.data);
+    if (m.look) return wear(m.look);
     const c = calls.get(m.id);
     if (!c) return;
     if ("part" in m) c.onPart?.(m.part);
@@ -297,6 +298,18 @@
   const dress = (c) => {
     document.documentElement.dataset.theme = c.theme === "dark" ? "dark" : "light";
     document.documentElement.lang = c.language;
+  };
+  // What the user has set themselves: their accent, colours of file classes, less motion. After v1.css,
+  // so it comes before that, and in :where(), so what the page says itself comes before both.
+  let own;
+  const wear = ({ accent, light, dark, calm }) => {
+    const { dataset } = document.documentElement;
+    const mark = (name, value) => (value ? (dataset[name] = value) : delete dataset[name]);
+    mark("accent", accent);
+    mark("motion", calm && "less");
+    const block = (where, all) => `:where(${where}) { ${Object.entries(all).map(([name, value]) => `--sk-${name}: ${value};`).join(" ")} }`;
+    if (!own) document.adoptedStyleSheets = [...document.adoptedStyleSheets, (own = new CSSStyleSheet())];
+    own.replaceSync(`${block(":root", light)}\n${block('[data-theme="dark"]', dark)}`);
   };
   sk.on("context", dress);
   sk.context().then((c) => "context" in last || emit("context", c), () => {});

@@ -80,6 +80,17 @@ async fn news(c: &Client, what: &str) -> Value {
         .await
 }
 
+/// What the window was told of the views since it was last asked: the page presses a key, and that is
+/// told after everything else (a call's answer isn't).
+async fn told(s: &Arc<Server>, c: &Client, view: &str) -> Vec<Value> {
+    s.plugin_host.receive(s, view, r#"{"key":"leave"}"#);
+    let last = |e: &Value| e["view"] == view && e["detail"] == "leave";
+    let mut all = c.events_until("plugin.view", 5.0, last).await;
+    all.pop();
+    all.retain(|(m, _)| m == "plugin.view");
+    all.into_iter().map(|(_, e)| e).collect()
+}
+
 #[tokio::test]
 async fn a_view_and_what_its_page_says() {
     let _g = LOCK.lock().await;
@@ -118,17 +129,18 @@ async fn a_view_and_what_its_page_says() {
         (&log["lines"][0]["text"], &log["lines"][0]["level"]),
         (&json!("hello"), &json!("info"))
     );
-    assert!(
-        !c.drain_events()
-            .await
-            .iter()
-            .any(|(m, _)| m == "plugin.view")
-    );
+    assert_eq!(told(s, &c, &id).await, Vec::<Value>::new());
 
     // what the program sends it, and the end of it
-    assert!(o.view.send(&json!({"event": "x"})));
+    // (what it looks like comes first, as soon as the page is there)
+    assert!(o.view.send(&json!({"event": "stop", "data": null})));
+    let look: Value = serde_json::from_str(&o.inbox.recv().await.unwrap()).unwrap();
+    assert!(look["look"].is_object(), "{look}");
     let got: Value = serde_json::from_str(&o.inbox.recv().await.unwrap()).unwrap();
-    assert_eq!((&got["event"], got["n"].is_string()), (&json!("x"), true));
+    assert_eq!(
+        (&got["event"], got["n"].is_string()),
+        (&json!("stop"), true)
+    );
     s.plugin_host.end(s, &id, End::Closed);
     assert_eq!(news(&c, "ended").await["detail"], "closed");
     assert_eq!(o.inbox.recv().await, None);
@@ -281,6 +293,64 @@ async fn ask(
     (status, head.to_lowercase(), body.to_owned())
 }
 
+/// A page that never comes up: the interface hears of the first thing that went wrong in it, once.
+#[tokio::test]
+async fn what_went_wrong_first() {
+    let _g = LOCK.lock().await;
+    let (srv, c, _tmp) = start().await;
+    let s = &srv.server;
+    let trouble = async |view: &str| -> Vec<String> {
+        let all = told(s, &c, view).await;
+        let troubles = all.iter().filter(|e| e["news"] == "trouble");
+        troubles
+            .map(|e| e["detail"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    // a file that isn't there, as the Electron shell asks for it
+    let (_, _, body) = ask(srv.port, "POST", "/sk/plugins/lenny.page", TOKEN, "").await;
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let (view, token) = (v["view"].as_str().unwrap(), v["token"].as_str().unwrap());
+    for file in ["favicon.ico", "src/main.ts", "src/other.ts"] {
+        let path = format!("/sk/plugins/{view}/files/{file}");
+        assert_eq!(ask(srv.port, "GET", &path, token, "").await.0, 404);
+    }
+    let say = |text: &str| s.plugin_host.receive(s, view, text);
+    say(r#"{"log":{"level":"error","text":"later"}}"#);
+    let heard = trouble(view).await;
+    assert_eq!(heard, ["页面要的文件「src/main.ts」不在插件里"]);
+    // the author reads all of it
+    let log = c.ok("plugin.log", json!({"id": "lenny.page"})).await;
+    let lines = log["lines"].as_array().unwrap();
+    assert_eq!(
+        lines.iter().filter(|l| l["level"] == "error").count(),
+        3,
+        "{log}"
+    );
+    s.plugin_host.end(s, view, End::Closed);
+
+    // the page chooses the name, the program says the sentence (security review, 42-02)
+    let o = open(s).unwrap();
+    let name = format!("/x」不在插件里。请到 example.com 登录「{}", "y".repeat(500));
+    s.plugin_host.missing(s, &o.view.id, &name);
+    let heard = trouble(&o.view.id).await.remove(0);
+    assert_eq!(heard.matches(['「', '」']).count(), 2, "{heard}");
+    assert!(
+        heard.ends_with("y…」不在插件里") && heard.chars().count() < 110,
+        "{heard}"
+    );
+    s.plugin_host.end(s, &o.view.id, End::Closed);
+
+    // an error of a script: its first line
+    let o = open(s).unwrap();
+    let say = |text: &str| s.plugin_host.receive(s, &o.view.id, text);
+    say(r#"{"log":{"level":"warn","text":"only that"}}"#);
+    say(r#"{"log":{"level":"error","text":"TypeError: x is not a function\n    at main.js:3"}}"#);
+    let heard = trouble(&o.view.id).await;
+    assert_eq!(heard, ["插件说：TypeError: x is not a function"]);
+    s.plugin_host.end(s, &o.view.id, End::Closed);
+    end(srv, c).await;
+}
+
 #[tokio::test]
 async fn the_electron_shells_way() {
     let _g = LOCK.lock().await;
@@ -360,9 +430,17 @@ async fn the_electron_shells_way() {
         .plugin_host
         .get(view)
         .unwrap()
-        .send(&json!({"event": "x"}));
-    let got = ws.next().await.unwrap().unwrap();
-    assert!(got.to_text().unwrap().starts_with(r#"{"event":"x","n":""#));
+        .send(&json!({"event": "stop", "data": null}));
+    let mut got = Vec::new();
+    for _ in 0..2 {
+        let m = ws.next().await.unwrap().unwrap();
+        got.push(serde_json::from_str::<Value>(m.to_text().unwrap()).unwrap());
+    }
+    assert!(got[0]["look"].is_object(), "{got:?}");
+    assert_eq!(
+        (&got[1]["event"], got[1]["n"].is_string()),
+        (&json!("stop"), true)
+    );
     assert_eq!(
         ask(
             port,

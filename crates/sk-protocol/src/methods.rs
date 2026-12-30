@@ -18,11 +18,15 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::base::{Empty, EmptyResult};
+use crate::class_tree::*;
 use crate::classes::*;
 use crate::compare::*;
+use crate::composition::*;
 use crate::export::*;
 use crate::filter::*;
+use crate::identify::*;
 use crate::io::*;
+use crate::known::*;
 use crate::machine::*;
 use crate::ops::*;
 use crate::palette::*;
@@ -212,6 +216,14 @@ methods! {
         "Look up a node by absolute path.";
     TREE_SUMMARY / TreeSummary = "tree.summary"(TreeSummaryParams) -> TreeSummaryResult;
         "Details-panel data of a node: parent, largest files, per-class totals, newest change, tag, volume.";
+    TREE_LOOK / TreeLook = "tree.look"(TreeLookParams) -> TreeLookResult;
+        "What a folder looks like by the names, extensions and sizes of what is in it (never whether it may be deleted).";
+    TREE_PURPOSES / TreePurposes = "tree.purposes"(TreePurposesParams) -> TreePurposesResult;
+        "A folder's space sorted by what it is for, with the folders in each group.";
+    PATH_MARKS / PathMarksMethod = "path.marks"(PathMarksParams) -> PathMarksResult;
+        "The known places paths lead through (Steam's library, a Docker store): which parts, what it is, and what it was known by.";
+    IDENTIFY_FILES / IdentifyFiles = "identify.files"(IdentifyParams) -> IdentifyResult;
+        "What files are, from their first and last bytes (docs/identify.md): at most 4 KB are read from each end and 64 KB more for the details of some formats, only when the user asks. $/cancel stops it.";
     SNAPSHOT_LIST / SnapshotList = "snapshot.list"(Empty) -> SnapshotListResult;
         "Auto-saved snapshots, newest first (W1).";
     SNAPSHOT_SAVE / SnapshotSave = "snapshot.save"(SnapshotSaveParams) -> SnapshotInfo;
@@ -254,6 +266,10 @@ methods! {
         "A page of the filter result list, grouped by visible block.";
     VIEW_LIT / ViewLitMethod = "view.lit"(ViewLitParams) -> ViewLit;
         "Which blocks of a view's picture are something named elsewhere, whole or in part. Nothing changes; a newer one for the same view ends it.";
+    VIEW_HIDDEN_FOLDER / ViewHiddenFolder = "view.hidden_folder"(ViewNodeParams) -> HiddenFolderInfo;
+        "Whether a folder of the view's scan is listed in treemap.hidden_folders, can be added, or why not (UI-W5-53).";
+    VIEW_HIDE_FOLDER / ViewHideFolder = "view.hide_folder"(ViewHideFolderParams) -> SettingsState;
+        "Add a folder of the view's scan to treemap.hidden_folders, or take out the entries that name it; open views follow at once (UI-W5-53).";
     VISUAL_LIST / VisualList = "visual.list"(Empty) -> VisualListResult;
         "Visualizations this server offers and whether this session can show each.";
     SETTINGS_GET / SettingsGet = "settings.get"(Empty) -> SettingsState;
@@ -306,6 +322,8 @@ methods! {
         "One block of a compare view with both sizes and its children that changed most (hover card).";
     CLASSES_GET / ClassesGet = "classes.get"(Empty) -> ClassesState;
         "The file class table (W7 文件类别).";
+    CLASSES_TREE / ClassesTree = "classes.tree"(Empty) -> ClassTree;
+        "The file classes in three levels, and what the numbers in frames and summaries stand for.";
     CLASSES_UPDATE / ClassesUpdate = "classes.update"(ClassesUpdateParams) -> ClassesState;
         "Replace the file class table (order = colour precedence); views recolour and filters re-run.";
     CLASSES_RESET / ClassesReset = "classes.reset"(Empty) -> ClassesState;
@@ -330,6 +348,8 @@ methods! {
         "Allow or refuse a permission the plugin asks for.";
     PLUGIN_HIDE_HOME / PluginHideHome = "plugin.hide_home"(PluginHideHomeParams) -> PluginList;
         "Give a plugin paths with the user's folder as ~, or as they are.";
+    PLUGIN_FOLLOW / PluginFollow = "plugin.follow"(PluginFollowParams) -> PluginFollowed;
+        "Run a plugin from the folder its author builds into, and again when that changes; until the program ends.";
     PLUGIN_ASK_BASKET / PluginAskBasket = "plugin.ask_basket"(PluginAskBasketParams) -> PluginList;
         "Ask the user before a plugin puts something into the Delete basket, or don't.";
     PLUGIN_PLACE / PluginPlaceMethod = "plugin.place"(PluginPlaceParams) -> PluginList;
@@ -463,7 +483,7 @@ mod tests {
     fn names_are_unique() {
         let names: HashSet<_> = METHODS.iter().map(|m| m.name).collect();
         assert_eq!(names.len(), METHODS.len());
-        assert_eq!(METHODS.len(), 121);
+        assert_eq!(METHODS.len(), 129);
         let events: HashSet<_> = EVENTS.iter().map(|e| e.name).collect();
         assert_eq!(events.len(), EVENTS.len());
         assert_eq!(EVENTS.len(), 14);
