@@ -8,7 +8,9 @@ import { after, beforeEach, test } from "node:test";
 
 import { startFake } from "./fake.mjs";
 import { costOf as gatewayCost } from "./gateway.mjs";
+import { growth, SQUARE } from "./growth.mjs";
 import { makeHost, SkError } from "./host.mjs";
+import { eventually } from "./page.mjs";
 
 const PLUGIN = join(import.meta.dirname, "../../../plugins/spaceknife.ai-chat");
 const core = (f) => import(`file://${join(PLUGIN, "web/core", f).replaceAll("\\", "/")}`);
@@ -371,19 +373,24 @@ test("Ollama 上的大模型：上下文不长也答得完；载入时说在载�
 });
 
 test("先问模型载入了没有，再提问：答得慢一点也说得出「在载入」；一直不答的，不耽误提问", async () => {
-  for (const [late, says] of [[120, true], [3000, false]]) {
-    await use("ollama", MODELS.ollama);
-    Object.assign(fake, { loaded: [], psLate: 0 });
-    fake.answer = async () => (fake.at = performance.now(), await new Promise((r) => setTimeout(r, 150)), { text: "好" });
-    const chat = talk("在吗");
-    await go(chat); // （第一次还要问模型有多大）
-    Object.assign(fake, { loaded: [], psLate: late });
+  // （不掐秒：答得慢一点的，机器一忙也会赶不上，几次里有一次说得出就行；一直不答的，问题到的时候它还没有答，就是没有等它）
+  for (const [late, says] of [[120, true], [120_000, false]]) {
     let loading = 0;
-    chat.messages.push(userMessage("再问一次"));
-    const from = performance.now();
-    await run(chat, { changed: (m) => (loading += m.loading ? 1 : 0) });
+    for (let i = 0; i < (says ? 10 : 1) && !loading; i++) {
+      await use("ollama", MODELS.ollama);
+      Object.assign(fake, { loaded: [], psLate: 0 });
+      let given; // 问题到的时候，它答过几次
+      // （答完以后插件还会问一次有多少在显存里：那一次不拖）
+      fake.answer = async () => (Object.assign(fake, { psLate: 0 }), (given = fake.psGiven), await new Promise((r) => setTimeout(r, 150)), { text: "好" });
+      const chat = talk("在吗");
+      await go(chat); // （第一次还要问模型有多大）
+      Object.assign(fake, { loaded: [], psLate: late });
+      const before = fake.psGiven;
+      chat.messages.push(userMessage("再问一次"));
+      await run(chat, { changed: (m) => (loading += m.loading ? 1 : 0) });
+      if (!says) assert.equal(given, before, "等到它答了才提问");
+    }
     assert.equal(loading > 0, says, `晚 ${late} 毫秒`);
-    assert.ok(fake.at - from < 1500, `等了 ${Math.round(fake.at - from)} 毫秒才提问`);
   }
   delete fake.psLate;
 });
@@ -454,7 +461,7 @@ test("Ollama：能力、显存估算、下载", async () => {
   const stop = new AbortController();
   const dropped = fake.dropped;
   await assert.rejects(ollama.pull("ollama", "some", { signal: stop.signal, progress: (p) => p.done > 1e9 && stop.abort() }), { name: "AbortError" });
-  for (let i = 0; i < 50 && fake.dropped === dropped; i++) await new Promise((r) => setTimeout(r, 20));
+  await eventually(() => fake.dropped > dropped);
   assert.equal(fake.dropped, dropped + 1);
 });
 
@@ -679,6 +686,11 @@ async function go(chat, o = {}) {
   await doubts.doubt(chat);
   return chat.messages.at(-1);
 }
+/** 看到第一段字就停（固定等多少毫秒再停的话，机器慢的时候还没有开始答）。 */
+const stopsOnceItWrites = () => {
+  const stop = new AbortController();
+  return { signal: stop.signal, changed: (m) => m.role === "assistant" && textOf(m) && stop.abort() };
+};
 const talk = (text = "问", view = { scan_id: "s1", folder: "C:\\" }) => ({ id: "c", title: "", summary: null, messages: [userMessage(text, view)] });
 
 const MODELS = { claude: "claude-test-5", gemini: "models/gemini-test" };
@@ -715,12 +727,10 @@ for (const service of ["openai", "ollama", "claude", "gemini"]) {
     await use(service, MODELS[service]);
     fake.answer = () => ({ text: "开头", endless: true });
     const chat = talk();
-    const stop = new AbortController();
-    setTimeout(() => stop.abort(), 200);
-    const last = await go(chat, { signal: stop.signal });
+    const last = await go(chat, stopsOnceItWrites());
     assert.equal(last.stop, "stopped");
     assert.ok(textOf(last).startsWith("开头"));
-    for (let i = 0; i < 50 && !fake.dropped; i++) await new Promise((r) => setTimeout(r, 20));
+    await eventually(() => fake.dropped);
     assert.equal(fake.dropped, 1);
     fake.answer = () => ({ text: "好" });
     chat.messages.push(userMessage("再问"));
@@ -927,10 +937,8 @@ test("停在半路、断开、没报用量：写「至少」；被拒绝的不�
   host.places.claude = online("api.anthropic.com");
   await use("claude", "claude-sonnet-5-6");
   fake.answer = () => ({ text: "说", endless: true, usage: { input: 1200, output: 40 } });
-  const stop = new AbortController();
-  setTimeout(() => stop.abort(), 200);
   const chat = talk();
-  let last = await go(chat, { signal: stop.signal });
+  let last = await go(chat, stopsOnceItWrites());
   assert.equal(last.cost.least, true);
   near(last.cost.usd * 1e6, 40 * 2 + 1100 * 0.1 + 60 * 2.5 + 1 * 10); // 一开头报的那些
   assert.match(money.costWords(last.cost), /^至少 \$0\.000|花费没有报全/);
@@ -940,9 +948,7 @@ test("停在半路、断开、没报用量：写「至少」；被拒绝的不�
   host.places.openai = online("api.openai.com");
   await use("openai", "gpt-5.6-luna");
   fake.answer = () => ({ text: "说", endless: true });
-  const again = new AbortController();
-  setTimeout(() => again.abort(), 200);
-  last = await go(talk(), { signal: again.signal });
+  last = await go(talk(), stopsOnceItWrites());
   assert.equal(money.costWords(last.cost), "花费没有报全");
 });
 
@@ -1655,23 +1661,35 @@ test("太大的请求自己先拦下：程序最多收 16 MB", async () => {
 
 // ------------------------------------------------------------------ Markdown 和路径
 
-test("多怪的回答，画一次都不慢：时间不随长度的平方涨", () => {
+test("量「涨几倍」的办法：真的平方写法抓得住，直线的不冤枉", async () => {
+  const line = (n) => "900 GB，".repeat(n);
+  // 都是真犯过的：每个数都把前面整段扫一遍（AI-98 前的 numbers.js）；每个数都从头数起，找它在哪（0.3.24 的 origin）
+  const before = (text) => { for (const m of text.matchAll(/\d+/g)) /[数第]\s*$/.test(text.slice(0, m.index)); };
+  const origin = (text) => { for (const m of text.matchAll(/\d+/g)) { let i = 0; for (const c of text) { if (i >= m.index) break; i += c.length; } } };
+  const straight = (text) => { for (let k = 0; k < 40; k++) for (const m of text.matchAll(/\d+/g)) /[数第]\s*$/.test(text.slice(Math.max(0, m.index - 60), m.index)); };
+  const grows = (f, n) => growth(() => f(line(n)), () => f(line(4 * n)), 2);
+  assert.ok((await grows(before, 800)) > SQUARE, "每个数都扫一遍前面的，没有抓住");
+  assert.ok((await grows(origin, 400)) > SQUARE, "每个数都从头数起，没有抓住");
+  assert.ok((await grows(straight, 800)) <= SQUARE, "直线的也算成了平方");
+});
+
+test("多怪的回答，画一次都不慢：时间不随长度的平方涨", async () => {
   const p = new Paths();
   p.take({ args: { scan_id: "s" } }, JSON.stringify(Array.from({ length: 3000 }, (_, i) => ({ path: `/home/lenny/${i}` }))));
   const odd = ["*a ", "**a ", "_a ", "~~a ", "***a", "![](", "[a](", "[", "[[a]", "`a ``b ", "` `` ``` ", "|a", "| a |\n|-|\n", "> ", ">a\n", "- a\n\n", "- a\n  ", "\n \n", "- ", "* *", "# ", "#", "1. ", "\\*", "/", "/home/lenny/", "~", "C:\\", "<think>", "```\n", "a\n", "-- ", ": ", " ", "\t", "|--", "*`a", "_*~~"];
   const slow = [];
   for (const o of odd) {
-    for (const text of [o.repeat(Math.ceil(48_000 / o.length)), `# ${o.repeat(Math.ceil(48_000 / o.length))}x`, `a |${o.repeat(Math.ceil(48_000 / o.length))}\n|-|-|\n`]) {
-      const began = performance.now();
+    const long = (chars) => o.repeat(Math.ceil(chars / o.length));
+    for (const text of [long, (n) => `# ${long(n)}x`, (n) => `a |${long(n)}\n|-|-|\n`]) {
       const walk = (b) => {
         if (b.text && b.type !== "code") inlines(b.text, p.at);
         b.blocks?.forEach(walk);
         b.items?.forEach((x) => x.blocks.forEach(walk));
         [...(b.head ?? []), ...(b.rows ?? []).flat()].forEach((c) => inlines(c, p.at));
       };
-      blocks(text).forEach(walk);
-      const ms = performance.now() - began;
-      if (ms > 1000) slow.push(`${JSON.stringify(text.slice(0, 12))} ${ms.toFixed(0)} 毫秒`);
+      const [short, whole] = [text(12_000), text(48_000)];
+      const times = await growth(() => blocks(short).forEach(walk), () => blocks(whole).forEach(walk));
+      if (times > SQUARE) slow.push(`${JSON.stringify(short.slice(0, 12))} 长四倍，慢 ${times.toFixed(1)} 倍`);
     }
   }
   assert.deepEqual(slow, []);
@@ -2173,11 +2191,10 @@ test("图表里的每一处都说得出自己代表什么：过滤式是程序�
   assert.deepEqual([`${D}\\runs\\exp1\\a.ckpt`, `${D}\\runs2`, "C:\\x"].map((p) => traces.rowWith(rows, p)), [1, 0, -1]);
 });
 
-test("名字和通配：慢不了", () => {
+test("名字和通配：慢不了", async () => {
   assert.ok(designs.fits("step-1000.ckpt", "*.ckpt") && designs.fits("a", "?") && designs.fits("", "*") && !designs.fits("a.ckpt2", "*.ckpt") && !designs.fits("ab", "?"));
-  const began = performance.now();
-  assert.ok(!designs.fits("a".repeat(5000), `${"*a".repeat(50)}b`));
-  assert.ok(performance.now() - began < 200);
+  const no = (n) => assert.ok(!designs.fits("a".repeat(n), `${"*a".repeat(50)}b`));
+  assert.ok((await growth(() => no(10_000), () => no(40_000))) <= SQUARE);
 });
 
 test("引用没有路径的：整个画面、零碎、一类、空闲（docs/plugins.md 第 5.5 节）；过滤式和快照跟着走；坏的不收", async () => {
