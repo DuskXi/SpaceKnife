@@ -2,7 +2,7 @@
 // answer says where the user is, which is theirs to send or not (ui/composer.js); and the note a model
 // gives is shown over the map, away from the marks that say what SpaceKnife itself thinks (doubt.js).
 
-import { CLEANING } from "./doubt.js";
+import { cleaning } from "./doubt.js";
 import { t } from "./i18n.js";
 import { samePath } from "./paths.js";
 
@@ -11,7 +11,7 @@ export const VIEWS_PER_ANSWER = 4;
 
 /** The arguments as the program gets them. A note about what can go says nothing of the kind there: that
  *  belongs in the answer, where SpaceKnife's own opinion stands beside it. */
-export const spoken = (args) => (typeof args.note === "string" && CLEANING.test(args.note) ? { ...args, note: t("看对话里的说明") } : args);
+export const spoken = (args) => (typeof args.note === "string" && cleaning(args.note) ? { ...args, note: t("看对话里的说明") } : args);
 
 /** What the model hears of the program's answer. Of where the user is, only what went along with the
  *  question anyway (`view`), and what the model itself just asked for; nothing that is new here. */
