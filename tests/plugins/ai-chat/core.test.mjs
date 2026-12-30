@@ -1597,15 +1597,17 @@ test("放进删除篮从不替它换编号和路径：别的工具会换，这�
     { name: "stage_for_deletion", args: { scan_id: "s1", paths: ["C:\\data\\Big"] } }, // 旧编号
     { name: "stage_for_deletion", args: { scan_id: "s9", paths: ["c:/data/big/"] } }, // 另一种写法
     { name: "stage_for_deletion", args: { scan_id: "s9", paths: ["C:\\data\\Big"], force: "x" } }, // 不认得的字段
+    { name: "stage_for_deletion", args: { scan_id: "s9", paths: ["C:\\data\\Big "] } }, // 末尾多一个空格：是另一个名字，旁边那个不能顶替
   ];
   fake.answer = ({ turn }) => (turn < asks.length ? { calls: [asks[turn]] } : { text: "没有放" });
   const chat = talk("把那个大的放进去");
   await go(chat);
   const said = chat.messages.filter((m) => m.role === "tool");
-  assert.deepEqual([put.length, said.map((m) => m.ok)], [0, [false, false, false]]);
+  assert.deepEqual([put.length, said.map((m) => m.ok)], [0, [false, false, false, false]]);
   assert.match(said[0].text, /s9.*Nothing was done/);
   assert.match(said[1].text, /nothing was done.*C:\\\\+data\\\\+Big/);
   assert.match(said[2].text, /no field force/);
+  assert.match(said[3].text, /nothing was done.*Big \\*" as .*Big\\*"/); // 说清楚是旁边那个，由模型去问用户
   // 查东西的，照样替它换
   chat.messages.push(userMessage("它有多大"));
   fake.answer = ({ turn }) => (turn ? { text: "1 GB" } : { calls: [{ name: "describe", args: { scan_id: "s1", path: "c:/data/big" } }] });
