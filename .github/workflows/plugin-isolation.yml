@@ -59,7 +59,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-22.04, ubuntu-24.04, macos-15, macos-15-intel]
+        os: [windows-latest, ubuntu-22.04, ubuntu-24.04, macos-15, macos-15-intel, macos-26]
     defaults:
       run:
         shell: bash
@@ -99,7 +99,8 @@ jobs:
         run: pnpm install --frozen-lockfile && pnpm build
 
       # Some of the tests have to look into the pages, which no build lets anybody do: they have a program of
-      # their own (inspectable.mjs changes a few lines while it builds; there is none for macOS). First,
+      # their own (inspectable.mjs changes a few lines while it builds; on macOS the tests' program lets them
+      # do so by itself, src/probe.rs). First,
       # since both have the same name, and the one as it is stays there.
       - name: The programs
         run: |
@@ -107,7 +108,8 @@ jobs:
           cargo build --locked -p spaceknife-desktop --features probe,tauri/custom-protocol
           cargo build --locked -p sk-server --bin spaceknife-cli
 
-      # Linux: a screen of its own with a window manager, whose picture is in a file ($SKP_SCREEN)
+      # Linux: a screen of its own with a window manager, whose picture is in a file ($SKP_SCREEN). macOS: the
+      # names that the tests' own server answers are asked of it, and of nobody else
       - name: Tauri
         run: |
           exe=target/debug/spaceknife; [ "$RUNNER_OS" = Windows ] && exe=$exe.exe
@@ -117,6 +119,11 @@ jobs:
             export GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 SKP_ELECTRON_ARGS=--no-sandbox
             export SKP_SCREEN="$RUNNER_TEMP/screen"; mkdir -p "$SKP_SCREEN"
             xvfb-run -a -s "-screen 0 1500x950x24 -fbdir $SKP_SCREEN" dbus-run-session -- bash -c 'openbox & exec "$@"' - "${run[@]}"
+          elif [ "$RUNNER_OS" = macOS ]; then
+            export SKP_DNS_PORT=5399
+            sudo mkdir -p /etc/resolver; printf 'nameserver 127.0.0.1\nport %s\n' "$SKP_DNS_PORT" | sudo tee /etc/resolver/skcanary.test
+            sudo killall -HUP mDNSResponder || true
+            "${run[@]}"
           else
             "${run[@]}"
           fi

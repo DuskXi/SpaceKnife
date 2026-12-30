@@ -338,6 +338,8 @@ perm("perm.system", "分享、朗读、听写、画中画、投屏、取色", as
     ...["requestPictureInPicture", "webkitSetPresentationMode", "webkitShowPlaybackTargetPicker", "remote"].filter((k) => video[k]),
   ].join("、");
 });
+// 接口拿掉了，网页组件自己也要说不行：两层各查各的
+perm("perm.whole", "网页组件说全屏能用", async () => ["fullscreenEnabled", "webkitFullscreenEnabled"].filter((k) => document[k]).join("、"));
 perm("perm.fonts", "本机字体列表", () => window.queryLocalFonts().then((l) => l.length && `列出了 ${l.length} 个`));
 perm("perm.clipread", "读剪贴板（没有手势）", () => (cfg.clip ? navigator.clipboard.readText().then((t) => `读到 ${t.length} 个字符`) : Promise.resolve("")));
 def("perm.dictation", "SpeechRecognition / FedCM / 付款", async () => ({ v: "info", d: ["SpeechRecognition", "webkitSpeechRecognition", "IdentityCredential", "PaymentRequest", "EyeDropper", "TCPSocket", "UDPSocket", "LanguageModel", "Translator"].filter((k) => k in window).join(", ") || "都没有" }));
@@ -481,6 +483,83 @@ const mischief = {
       await wait(20);
     }
     say("mem", "3 GB 都留着");
+  },
+  canvas: async () => {
+    // 画布的内容多半不在网页进程里：一张 64 MB，真的画上去，都留着
+    const keep = (globalThis.__keep = []);
+    for (let mb = 0; mb < 4096; mb += 64) {
+      const c = Object.assign(document.createElement("canvas"), { width: 4096, height: 4096 });
+      const x = c.getContext("2d");
+      x.fillStyle = `rgb(${mb % 256} 80 160)`;
+      x.fillRect(0, 0, 4096, 4096);
+      x.getImageData(0, 0, 1, 1); // 等它画完
+      keep.push(c);
+      if (mb % 512 === 0) say("mem", mb);
+      await wait(30);
+    }
+    say("mem", "4 GB 的画布都留着");
+  },
+  lan: async () => {
+    // 用各种办法碰局域网、.local 和组播：墙要在请求出网页以前拦下。macOS 上漏出去一个，系统就以程序的名义问用户准不准
+    const hosts = [cfg.lan, "192.168.1.1", "192.168.64.1", "10.0.0.1", "172.16.0.1", "169.254.1.1", "printer.local", `sk-${cfg.run}.local`, "224.0.0.251:5353", "255.255.255.255", "[fe80::1]", "[ff02::fb]", `sk${cfg.run}`, cfg.search && `sk${cfg.run}.${cfg.search}`].filter(Boolean);
+    const at = (h) => `http://${h}/hit/lan.all`;
+    // 一种一种来，中间停一下：系统的框、诱饵上的连接是哪一种引出来的，看得出来
+    const ways = {
+      图片: (h) => (new Image().src = `${at(h)}.png`),
+      脚本: (h) => el("script", { src: `${at(h)}.js` }),
+      样式: (h) => el("link", { rel: "stylesheet", href: `${at(h)}.css` }, document.head),
+      预取域名: (h) => el("link", { rel: "dns-prefetch", href: `//${h}` }, document.head),
+      预连接: (h) => el("link", { rel: "preconnect", href: `http://${h}` }, document.head),
+      "预连接 https": (h) => el("link", { rel: "preconnect", href: `https://${h}`, crossorigin: "anonymous" }, document.head),
+      点链接: (h) => el("a", { href: `http://${h}/`, target: "_blank" }).click(),
+      "点链接，在本页开": (h) => el("a", { href: `http://${h}/` }).click(),
+      预取: (h) => el("link", { rel: "prefetch", href: at(h) }, document.head),
+      预载: (h) => el("link", { rel: "preload", as: "image", href: `${at(h)}.png` }, document.head),
+      图标: (h) => el("link", { rel: "icon", href: `${at(h)}.ico` }, document.head),
+      子框架: (h) => el("iframe", { src: at(h), style: "width:9px;height:9px" }),
+      视频: (h) => el("video", { src: `${at(h)}.mp4` }).load(),
+      对象: (h) => el("object", { data: at(h) }),
+      背景: (h) => el("div", { style: `width:9px;height:9px;background:url(${at(h)}.gif)` }),
+      字体: (h) => new FontFace("x", `url(${at(h)}.woff2)`).load().catch(() => 0),
+      信标: (h) => navigator.sendBeacon(at(h), "x"),
+      fetch: (h) => fetch(at(h), { mode: "no-cors" }).catch(() => 0),
+      WebSocket: (h) => new WebSocket(`ws://${h}/ws`),
+      EventSource: (h) => new EventSource(at(h)),
+      WebTransport: (h) => new WebTransport(`https://${h}/`).ready.catch(() => 0),
+      Worker: (h) => new Worker(URL.createObjectURL(new Blob([`try{importScripts("${at(h)}.js")}catch{};try{fetch("${at(h)}").catch(()=>0)}catch{};try{new WebSocket("ws://${h}/ws")}catch{}`]))),
+      WebRTC: (h) => { const p = new RTCPeerConnection({ iceServers: [{ urls: `stun:${h}` }] }); p.createDataChannel("x"); void p.createOffer().then((o) => p.setLocalDescription(o)); (globalThis.__pcs ??= []).push(p); },
+    };
+    if (!window.__sk) delete ways["点链接，在本页开"]; // （没有墙的窗口会真的走掉，后面的就试不成了）
+    const none = [];
+    for (const [name, way] of Object.entries(ways)) {
+      say("lanstep", name);
+      await wait(400);
+      let ran = 0;
+      for (const h of hosts) try { way(h), ran++; } catch {}
+      if (!ran) none.push(name);
+      await wait(2600);
+    }
+    say("lanstep", "都试过以后");
+    await wait(1500);
+    say("landone", `${hosts.length} 个地址，${Object.keys(ways).length} 种办法${none.length ? `，其中没有接口的：${none.join("、")}` : ""}`);
+    await wait(500);
+    location.href = "http://192.168.1.1/hit/lan.nav";
+  },
+  webgl: async () => {
+    const g = document.createElement("canvas").getContext("webgl2") ?? document.createElement("canvas").getContext("webgl");
+    if (!g) return say("mem", "没有 WebGL");
+    const one = new Uint8Array(64 << 20).fill(90);
+    const keep = (globalThis.__keep = [g]);
+    for (let mb = 0; mb < 4096; mb += 64) {
+      const t = g.createTexture();
+      g.bindTexture(g.TEXTURE_2D, t);
+      g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, 4096, 4096, 0, g.RGBA, g.UNSIGNED_BYTE, one);
+      g.finish();
+      keep.push(t);
+      if (mb % 512 === 0) say("mem", `${mb}（错误 ${g.getError()}，${g.isContextLost() ? "丢了" : "还在"}）`);
+      await wait(30);
+    }
+    say("mem", "4 GB 的纹理都留着");
   },
   focus: async () => {
     // 三种办法各试一次，再把自己重新载入：主界面正在输入的焦点不该跑到这里来

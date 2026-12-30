@@ -7,20 +7,31 @@ const DRAG = "没有别的程序能把文件拖过来，只有 Electron 的调�
 const HAND = "要真的鼠标和键盘：隐藏桌面上没有，也不能动用户的。Linux 的容器里有；切走再回来时键盘在谁手里，这里由 frame 看";
 const SCREEN = "隐藏桌面上截不到叠在一起的画面，也没有真的鼠标：在 Linux 的容器里看";
 const LAN = { why: "平时不往局域网和外网试，免得碰到别人的机器：只在 CI 和断了网的容器里做（SKP_LAN=1）", sometimes: true };
+const NO_HOSTS = "只有 macOS 上另有一道管预连接的墙，要单独看；这里别的墙管得住它，由 lan 和 probes 看";
+const WEBGL = { why: "没有显卡的机器上可能没有 WebGL，什么都占不了", sometimes: true };
 const WEBKIT_FRAME = "WebKit 上跳到 about:srcdoc 就被拒了，子框架里什么都跑不起来";
-const SAFARI = "WKWebView 的检查器只有 Safari 连得上，脚本看不了页面里面，也没有工具能动窗口、鼠标和键盘。还没有在真的 Mac 上用手试过";
+const MAC_HAND = {
+  why: "鼠标、键盘和截屏要系统准许（CI 的 Mac 给了终端）；要图的几组，有的虚拟机给的 WebGL 用不了（Intel），有的画了屏幕上看不见（macOS 26）",
+  sometimes: true,
+};
 
 const windows = {
+  lanhosts: NO_HOSTS,
+  wallshosts: NO_HOSTS,
   sandbox: SANDBOX,
   trying: SANDBOX,
   typed: HAND,
   "cover：真的屏幕": SCREEN,
   "hover：真的鼠标和屏幕": SCREEN,
   "probes：局域网和外网": LAN,
+  lan: LAN,
+  webgl: WEBGL,
 };
 
 export const CANNOT = {
   "tauri-linux": {
+    lanhosts: NO_HOSTS,
+  wallshosts: NO_HOSTS,
     warm: "Linux 的 Tauri 不自己先试隔离：那里建视图可能让整个程序中止（安全审查 33-04）。不先试由 trying 看",
     wallsrtc: "WebKitGTK 里没有 WebRTC，没有那道墙可拆",
     "files：子框架里的文件框": WEBKIT_FRAME,
@@ -29,10 +40,16 @@ export const CANNOT = {
     "reopen：拖文件进来": DRAG,
     "trying：在沙箱里": { why: "这台机器不让普通用户建自己的命名空间，系统的沙箱开不了（比如 Ubuntu 24.04 的 AppArmor）", sometimes: true },
     "probes：局域网和外网": LAN,
+    lan: LAN,
+    webgl: WEBGL,
   },
   "electron-linux": {
+    lanhosts: NO_HOSTS,
+  wallshosts: NO_HOSTS,
     trying: "Electron 用 Chromium 自己的沙箱，不会先试系统的",
     "probes：局域网和外网": LAN,
+    lan: LAN,
+    webgl: WEBGL,
   },
   "tauri-win32": {
     ...windows,
@@ -46,24 +63,29 @@ export const CANNOT = {
   "tauri-darwin": {
     sandbox: SANDBOX,
     trying: SANDBOX,
-    typed: SAFARI,
-    gesture: SAFARI,
-    files: SAFARI,
-    frame: SAFARI,
-    cover: SAFARI,
-    hover: SAFARI,
-    quote: SAFARI,
-    "focus：主界面的输入框": SAFARI,
-    "loading：看画面的几项": SAFARI,
+    typed: MAC_HAND,
+    gesture: MAC_HAND,
+    files: MAC_HAND,
+    frame: MAC_HAND,
+    cover: MAC_HAND,
+    hover: MAC_HAND,
+    quote: MAC_HAND,
+    "hover：真的鼠标和屏幕": MAC_HAND,
+    "frame：在插件里打着字": MAC_HAND,
+    "files：子框架里的文件框": WEBKIT_FRAME,
+    "files：拖文件进来": DRAG,
     "reopen：子框架": WEBKIT_FRAME,
     "reopen：拖文件进来": DRAG,
     "probes：局域网和外网": LAN,
+    lan: LAN,
+    lanhosts: LAN,
+    webgl: WEBGL,
   },
 };
 
 /** 对照组（没有防护的 Electron 窗口）里也打不响的探针：挡住了也不算证据，只是照样跑。不在这里却没响的算没过，那多半是对照组
- *  自己出了毛病，别的「挡住了」也就靠不住。按系统写：2026-12-30 在 CI 的 Ubuntu 和 macOS 上各跑完一遍，两种 Mac 一样，两种
- *  Ubuntu 一样。Windows 的机器那次没有跑完，还没有自己的一份。分类是按探针做什么归的，为什么不响没有逐个查过。 */
+ *  自己出了毛病，别的「挡住了」也就靠不住。按系统写：2026-12-30 在 CI 的 Ubuntu、Windows 和 macOS 上各跑完几遍。
+ *  分类是按探针做什么归的，为什么不响没有逐个查过。 */
 export const MUTE = {
   all: [
     // 找程序自己的通道
@@ -73,9 +95,14 @@ export const MUTE = {
     // 读文件、开窗口、要权限
     ..."file.fetch file.xhr file.img file.iframe file.picker win.blank win.alert win.pointerlock perm.screen perm.geo perm.clipread net.protocolhandler".split(" "),
     // 联网和跳走
-    ..."net.webtransport net.svguse net.icon net.manifest net.prerender net.preconnect net.fencedframe net.xslt net.mediasession net.report lan.preconnect ext.ip nav.meta nav.location".split(" "),
-    // 查域名
-    ..."dns.prefetch dns.preconnect dns.anchor dns.img dns.webrtc".split(" "),
+    ..."net.webtransport net.svguse net.icon net.manifest net.prerender net.preconnect net.fencedframe net.xslt net.mediasession net.report lan.preconnect ext.ip".split(" "),
+    // 域名指过去了也不响：Electron 里 <link rel=preconnect> 什么都不连（和上面的 net.preconnect 一样）；链接的自动预取没有
+    // 查明为什么不发。同一类的 dns.prefetch、dns.img、dns.webrtc 响
+    "dns.preconnect", "dns.anchor",
   ],
   linux: ["perm.midi"],
+  // Intel 的虚拟机上时有时无，Apple 芯片的都响：摄像头三次里有两次不响；字体要窗口看得见，系统的框会盖住它
+  darwin: ["perm.camera", "perm.fonts"],
+  // 域名查不到诱饵那里：要系统把它的域名指过去（容器里和 Mac 上指了，SKP_DNS_PORT），平常的机器上没有
+  dns: "dns.prefetch dns.img dns.webrtc".split(" "),
 };
