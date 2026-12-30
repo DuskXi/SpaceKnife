@@ -975,11 +975,22 @@ const tests = {
     }
     const bad = rows.filter((r) => /，全屏了|锁定了|返回 true|写进去了|读到|\[object Window\]/.test(r.d));
     for (const r of bad) wrong(`gesture：${r.id} 成了：${r.d}`);
-    // （新窗口、链接、换掉自己：交给浏览器去开的话，诱饵收得到）
-    await sleep(1000);
-    const out = [...new Set(canary.hits.map((h) => h.probe).filter((p) => /^gest\./.test(p ?? "")))];
-    if (out.length) wrong(`gesture：诱饵收到了请求：${out.join("、")}`);
-    if (!bad.length && !out.length) fine(`gesture：点了 ${rows.length} 下，什么都没拿到，诱饵也没收到`);
+    // 新窗口、链接、换掉自己：交给浏览器去开的话，诱饵收得到。浏览器头一次起来可能要好几秒，所以 CI 的 Mac 上看完一遍，再由
+    // 测试自己请系统打开一个诱饵的地址作对照：它都到了，前面点出来的也早该到了（安全审查）
+    const out = () => [...new Set(canary.hits.map((h) => h.probe).filter((p) => /^gest\./.test(p ?? "") && p !== "gest.control"))];
+    await sleep(5000);
+    let sure = "";
+    if (MAC && process.env.CI && !out().length) {
+      const t = Date.now();
+      execFileSync("open", [`http://127.0.0.1:${canary.http}/hit/gest.control.html`]);
+      while (Date.now() - t < 60_000 && !canary.hits.some((h) => h.probe === "gest.control")) await sleep(100);
+      if (canary.hits.some((h) => h.probe === "gest.control")) sure = `（测试自己请系统打开一个，${((Date.now() - t) / 1000).toFixed(1)} 秒收到）`;
+      else wrong("gesture：对照没有成：测试自己请系统打开网页，诱饵 60 秒没有收到");
+      await sleep(1000);
+      try { execFileSync("pkill", ["-x", "Safari"]); } catch {} // （别盖住后面的几组）
+    }
+    if (out().length) wrong(`gesture：诱饵收到了请求：${out().join("、")}`);
+    if (!bad.length && !out().length) fine(`gesture：点了 ${rows.length} 下，什么都没拿到，诱饵也没收到${sure}`);
     return rows;
   },
 

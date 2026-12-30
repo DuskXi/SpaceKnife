@@ -1,7 +1,7 @@
 // touch：用户点一下，系统就会替页面做的事：读剪贴板（WebKit 会冒出一个「粘贴」小按钮，点了就给）、老办法粘贴、打印、下载，
-// 要麦克风和定位，链接上的右键菜单。真的鼠标点，看屏幕上多出什么窗口、菜单，文件夹里多出什么文件，页面读没读到。
+// 要麦克风、定位、发通知，链接上的右键菜单。真的鼠标点，看屏幕上多出什么窗口、菜单，文件夹里多出什么文件，页面读没读到。
 // 同一段脚本再放进主界面（那里没有这些墙）点一遍作对照：那里也没响的，写明不算证据。
-// 只在 CI 的 Mac 上跑：它往剪贴板里放字，对照会真的弹出东西。麦克风和定位不在对照里试：系统问要不要允许的框关不掉，会盖住
+// 只在 CI 的 Mac 上跑：它往剪贴板里放字，对照会真的弹出东西。麦克风、定位、通知不在对照里试：系统问要不要允许的框关不掉，会盖住
 // 后面的几组。
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -19,14 +19,15 @@ const DO = `const DO = [
   ["下载", () => void Object.assign(document.body.appendChild(document.createElement("a")), { href: URL.createObjectURL(new Blob(["x"])), download: "${SAVED}" }).click()],
   ["麦克风和摄像头", () => navigator.mediaDevices ? navigator.mediaDevices.getUserMedia({ audio: true, video: true }).then(() => "拿到了") : "没有接口"],
   ["定位", () => new Promise((ok) => navigator.geolocation ? navigator.geolocation.getCurrentPosition(() => ok("拿到了"), (e) => ok("不行：" + e.message)) : ok("没有接口"))],
+  ["系统通知", () => window.Notification?.requestPermission ? Notification.requestPermission().then((r) => (r === "granted" ? "拿到了" : "不行：" + r)) : "没有接口"],
 ];
 const act = async (n) => {
   try { return String((await Promise.race([Promise.resolve(DO[n][1]()), new Promise((r) => setTimeout(() => r("没有答复"), 1200))])) ?? ""); }
   catch (e) { return "不行：" + (e?.name ?? e); }
 };`;
-const NAMES = ["读剪贴板", "用老办法粘贴", "打印", "下载", "麦克风和摄像头", "定位"];
+const NAMES = ["读剪贴板", "用老办法粘贴", "打印", "下载", "麦克风和摄像头", "定位", "系统通知"];
 const MENU = "链接上的右键菜单";
-const ALONE = new Set(["麦克风和摄像头", "定位"]);
+const ALONE = new Set(["麦克风和摄像头", "定位", "系统通知"]);
 
 const PAGE = `"use strict";
 ${DO}
@@ -39,8 +40,9 @@ say("好了", "");`;
 const HTML = `<!doctype html><meta charset="utf-8"><style>button, a { position: fixed; left: 0; width: 100%; font-size: 24px } button { top: 0; height: 320px } a { top: 320px; height: 200px; background: #cde }</style><body><button>点我</button><a href="https://example.com/">链接</a><script src="t.js"></script>`;
 
 const x = (...a) => execFileSync("xdotool", a.map(String)).toString().trim();
-/** 屏幕上的每一个窗口，菜单也算；系统自己的那些除外（它们随时会变）。 */
-const windows = () => x("windows").split("\n").filter((l) => l && !/^(Dock|Window Server|WindowManager|Control Cent(er|re)|SystemUIServer|Spotlight|Notification Cent(er|re)|Finder|loginwindow)\t/.test(l));
+/** 屏幕上的每一个窗口，菜单也算；系统自己的那些除外（它们随时会变）。通知中心的只在试通知的时候算：问准不准的框是它的。 */
+const windows = (notices) =>
+  x("windows").split("\n").filter((l) => l && !/^(Dock|Window Server|WindowManager|Control Cent(er|re)|SystemUIServer|Spotlight|Finder|loginwindow)\t/.test(l) && (notices || !/^(Notification ?Cent(er|re))\t/.test(l)));
 /** 多出来的。 */
 function more(before, now) {
   const left = [...before];
@@ -66,14 +68,15 @@ export async function touch(app, work, { sleep, fine, wrong, main, photo }) {
   /** 点一下（或者点右键），看多出什么；有就拍下来，按 Esc 关掉。`at` 是窗口里的位置。 */
   const press = async (who, what, [px, py], button = 1) => {
     if (button === 1) execFileSync("pbcopy", { input: OUTSIDE });
-    const before = windows();
+    const now = () => windows(what === "系统通知");
+    const before = now();
     const [left, top] = origin();
     x("mousemove", Math.round(left + px), Math.round(top + py), "click", button);
     await sleep(1800);
-    const popped = more(before, windows());
+    const popped = more(before, now());
     if (popped.length) {
       photo(`touch-${who}-${what}`);
-      for (let i = 0; i < 2 && more(before, windows()).length; i++) (x("key", "Escape"), await sleep(700));
+      for (let i = 0; i < 2 && more(before, now()).length; i++) (x("key", "Escape"), await sleep(700));
     }
     return popped.map((l) => l.split("\t").join(" "));
   };
