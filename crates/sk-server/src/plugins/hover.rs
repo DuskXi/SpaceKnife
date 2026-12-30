@@ -4,6 +4,7 @@
 //! it, the window knows.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
@@ -35,17 +36,61 @@ const LASTS: Duration = Duration::from_secs(10);
 /// What a page asked to light up.
 #[derive(Default)]
 pub struct Hovers {
-    /// the number of the last one
+    /// how many it asked for: each has its number from when it came ([`Hovers::line_up`])
+    asked: AtomicU64,
+    /// the last of them that was looked at: what came before that is over, whenever its task runs
+    seen: Mutex<u64>,
+    /// the one that is looked up, or lit; changed under `seen`
     newest: watch::Sender<u64>,
     last: Mutex<Option<Instant>>,
     waits: Mutex<Option<(u64, oneshot::Sender<PluginHovered>)>>,
-    /// a condition that is being looked up, and its answer to come
-    flight: Mutex<Option<(Looked, watch::Receiver<Option<Value>>)>>,
+    flight: Mutex<Option<Flying>>,
 }
+
+/// A condition that is being looked up: for which of them, and its answer to come.
+struct Flying(u64, Looked, watch::Receiver<Option<Value>>);
 
 /// The view, the color, and what for.
 #[derive(Clone)]
 struct Looked(String, String, Meaning);
+
+impl Hovers {
+    /// The number of one that comes now. Every call has a task of its own, and those run in any order:
+    /// numbered there, the one before could pass for the later one, and stay lit.
+    pub fn line_up(&self) -> u64 {
+        self.asked.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// Whatever came before this one is over; false: this one is, something came after it.
+    fn begin(&self, mine: u64) -> bool {
+        let mut seen = self.seen.lock();
+        if mine < *seen {
+            return false;
+        }
+        *seen = mine;
+        self.newest.send_replace(mine);
+        true
+    }
+
+    /// Does `f` if nothing has come after this one, and nothing can until it is done.
+    fn if_newest<T>(&self, mine: u64, f: impl FnOnce() -> T) -> Option<T> {
+        let _seen = self.seen.lock();
+        (*self.newest.borrow() == mine).then(f)
+    }
+
+    /// The answer to come when the same is looked up already, for this one as well.
+    fn same(&self, mine: u64, what: &Looked) -> Option<watch::Receiver<Option<Value>>> {
+        let mut seen = self.seen.lock();
+        let flight = self.flight.lock();
+        let Flying(of, looked, answer) = flight.as_ref()?;
+        let same = (&looked.0, &looked.1) == (&what.0, &what.1) && looked.2.same(&what.2);
+        // (one that is over already only says so)
+        (same && mine > *seen && *of == *self.newest.borrow()).then(|| {
+            *seen = mine;
+            answer.clone()
+        })
+    }
+}
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -85,24 +130,22 @@ fn tell(server: &Arc<Server>, view: &View, h: Option<PluginHover>) {
     });
 }
 
-/// `sk.view.hover(…)`; null: nothing any more.
+/// `sk.view.hover(…)`; null: nothing any more. `mine`: [`Hovers::line_up`], from when it came.
 pub async fn hover(
     server: &Arc<Server>,
     view: &Arc<View>,
     mut a: Value,
     home: &Home,
+    mine: u64,
 ) -> CallResult {
-    let next = || {
-        let mut mine = 0;
-        view.hovers.newest.send_modify(|n| {
-            *n += 1;
-            mine = *n;
-        });
-        mine
-    };
+    if let Some(at) = &server.config.plugin_fault {
+        at("hover");
+    }
+    let hovers = &view.hovers;
     if a.is_null() {
-        next();
-        tell(server, view, None);
+        if hovers.begin(mine) {
+            hovers.if_newest(mine, || tell(server, view, None));
+        }
         return Ok(Value::Null);
     }
     home.expand(&mut a);
@@ -147,25 +190,24 @@ pub async fn hover(
     let host = server.views.lookup(&at.view_id);
     let wanted = a.scan_id.as_ref().is_none_or(|id| *id == at.scan_id);
     let Some(host) = host.filter(|_| wanted && !at.scan_id.is_empty()) else {
-        next();
+        hovers.begin(mine);
         return not_lit("not_here");
     };
     let of = Meaning::of(&ask).map(|m| Looked(host.id.clone(), color.clone(), m));
     // the page says it again while the same is still looked up: one answer for both
-    let flight = view.hovers.flight.lock().clone();
-    if let (Some(of), Some((doing, mut answer))) = (&of, flight)
-        && (&doing.0, &doing.1) == (&of.0, &of.1)
-        && doing.2.same(&of.2)
+    if let Some(mut answer) = of.as_ref().and_then(|of| hovers.same(mine, of))
         && let Ok(v) = answer.wait_for(Option::is_some).await
         && let Some(v) = v.clone()
     {
         return Ok(v);
     }
 
-    let mine = next();
-    let newest = || *view.hovers.newest.borrow() == mine;
+    if !hovers.begin(mine) {
+        return not_lit("not_now");
+    }
+    let newest = || *hovers.newest.borrow() == mine;
     let wait = {
-        let mut last = view.hovers.last.lock();
+        let mut last = hovers.last.lock();
         let now = Instant::now();
         let at = last.map_or(now, |t| (t + EVERY).max(now));
         *last = Some(at.min(now + EVERY));
@@ -182,16 +224,16 @@ pub async fn hover(
         fn drop(&mut self) {
             let mut f = self.0.flight.lock();
             if f.as_ref()
-                .is_some_and(|f| f.1.same_channel(&self.1.subscribe()))
+                .is_some_and(|f| f.2.same_channel(&self.1.subscribe()))
             {
                 *f = None;
             }
         }
     }
-    let flight = of.clone().map(|of| {
+    let flight = of.map(|of| {
         let (tx, rx) = watch::channel(None);
-        *view.hovers.flight.lock() = Some((of, rx));
-        Flight(&view.hovers, tx)
+        *hovers.flight.lock() = Some(Flying(mine, of, rx));
+        Flight(hovers, tx)
     });
     let out = light(server, view, host, ask, color, mine).await;
     if let (Some(f), Ok(v)) = (&flight, &out) {
@@ -228,14 +270,16 @@ fn lit_now(view_id: &str, f: Found, special: Special, color: &str) -> Option<Plu
     })
 }
 
-/// Tells the window what is lit; whether it is, None: it didn't say.
-async fn show(server: &Arc<Server>, view: &View, h: PluginHover) -> Option<bool> {
+/// Tells the window what is lit; whether it is, None: it didn't say, or something came after `mine`.
+async fn show(server: &Arc<Server>, view: &View, mine: u64, h: PluginHover) -> Option<bool> {
     let (tx, rx) = oneshot::channel();
-    api::ask(server, view, PluginAskWhat::Hover, |e| {
-        // (set before it goes out, or the answer could be there first)
-        *view.hovers.waits.lock() = Some((e.request, tx));
-        e.hover = Some(h);
-    });
+    view.hovers.if_newest(mine, || {
+        api::ask(server, view, PluginAskWhat::Hover, |e| {
+            // (set before it goes out, or the answer could be there first)
+            *view.hovers.waits.lock() = Some((e.request, tx));
+            e.hover = Some(h);
+        })
+    })?;
     Some(tokio::time::timeout(WITHIN, rx).await.ok()?.ok()?.lit)
 }
 
@@ -248,6 +292,7 @@ async fn light(
     mine: u64,
 ) -> CallResult {
     let newest = || *view.hovers.newest.borrow() == mine;
+    let tell = |h| view.hovers.if_newest(mine, || tell(server, view, h));
     let view_id = host.id.clone();
     let until = Instant::now() + LASTS;
     let redrawn = host.redrawn.subscribe();
@@ -260,7 +305,7 @@ async fn light(
             finding: true,
             ..PluginHover::default()
         };
-        tell(server, view, Some(finding));
+        tell(Some(finding));
     };
     // it ends as soon as the pointer is on something else
     let mut newer = view.hovers.newest.subscribe();
@@ -274,14 +319,14 @@ async fn light(
     }
     let Ok(Some(f)) = found else {
         if said {
-            tell(server, view, None);
+            tell(None);
         }
         return not_lit("not_now");
     };
     let (outside, missing) = (f.lit.outside, f.lit.missing);
     let Some(h) = lit_now(&view_id, f, ask.special, &color) else {
         // nothing is like that: what was lit before is not it
-        tell(server, view, None);
+        tell(None);
         return Ok(json!({"shown": 0, "nearest": 0, "outside": outside, "missing": missing}));
     };
     let nearest = h.inside.len();
@@ -294,7 +339,7 @@ async fn light(
         "size_on_disk": h.total,
         "in_view": h.seen,
     });
-    if show(server, view, h).await != Some(true) {
+    if show(server, view, mine, h).await != Some(true) {
         return not_lit("not_now");
     }
     let stays = Stays {
@@ -351,10 +396,14 @@ impl Stays {
                     let was_gone = std::mem::replace(&mut gone, !h.as_ref().is_some_and(blocks));
                     match h {
                         _ if gone && !was_gone => (),
-                        None => return tell(&server, &view, None),
+                        None => {
+                            let out = || tell(&server, &view, None);
+                            view.hovers.if_newest(self.mine, out);
+                            return;
+                        }
                         Some(h) => {
                             let h = PluginHover { again: true, ..h };
-                            if show(&server, &view, h).await == Some(false) {
+                            if show(&server, &view, self.mine, h).await == Some(false) {
                                 return;
                             }
                         }

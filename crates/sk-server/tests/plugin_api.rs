@@ -1223,6 +1223,84 @@ async fn pointing_at_things() {
     p.end().await;
 }
 
+/// The later of two is the one that counts, also when the task of the one before runs after it: here
+/// that one is held up until the later one is done.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_later_of_two_is_lit() {
+    use std::sync::mpsc::{Receiver, Sender, channel};
+    let _g = LOCK.lock().await;
+    // the next one waits there before anything else
+    type Gate = std::sync::Mutex<Option<(Sender<()>, Receiver<()>)>>;
+    let gate: Arc<Gate> = Arc::default();
+    let held = gate.clone();
+    let mut p = Page::tuned(Some((&["scan.read"], &["scan.read"])), move |t| {
+        t.plugin_fault = Some(Arc::new(move |at| {
+            let next = (at == "hover").then(|| held.lock().unwrap().take());
+            if let Some((there, go)) = next.flatten() {
+                there.send(()).unwrap();
+                go.recv_timeout(Duration::from_secs(20)).unwrap();
+            }
+        }));
+    })
+    .await;
+    let tmp = sample_tree();
+    let id = scan(&p.c, tmp.path()).await["scan_id"].clone();
+    let port = json!({"width": 800, "height": 600, "dpr": 1});
+    let open = json!({"scan_id": id, "viewport": port});
+    let view = p.c.ok("view.open", open).await["state"]["view_id"].clone();
+    p.c.ok(
+        "plugin.context",
+        json!({"theme": "dark", "view_id": view.clone()}),
+    )
+    .await;
+    let at = |rel: &str| json!({"paths": [tmp.path().join(rel)]});
+    let nothing = Value::Null;
+    // what the window hears next, which says that it is lit
+    async fn hears(p: &Page) -> Value {
+        let q = asked(&p.c, "hover").await;
+        if q["hover"]["view_id"] != "" {
+            let a = json!({"view": p.view, "request": q["request"], "hovered": {"lit": true}});
+            p.c.ok("plugin.answer", a).await;
+        }
+        q["hover"].clone()
+    }
+    let not_now = json!({"shown": 0, "why": "not_now"});
+    for (before, later) in [
+        (at("a/one.txt"), at("b")),
+        (at("b"), nothing.clone()),
+        (nothing.clone(), at("b")),
+    ] {
+        let ((there, is_there), (go, may_go)) = (channel(), channel());
+        *gate.lock().unwrap() = Some((there, may_go));
+        let first = p.begin("view.hover", before.clone());
+        tokio::task::spawn_blocking(move || is_there.recv_timeout(Duration::from_secs(20)))
+            .await
+            .unwrap()
+            .unwrap();
+        let second = p.begin("view.hover", later.clone());
+        let lit = hears(&p).await;
+        assert_eq!(lit["view_id"] == "", later.is_null(), "{later}: {lit}");
+        let r = p.over(second).await.1.unwrap();
+        assert_eq!(r["shown"] == 1, !later.is_null(), "{later}: {r}");
+        go.send(()).unwrap();
+        // it is over before it began, and the window hears nothing of it
+        let r = p.over(first).await.1.unwrap();
+        assert_eq!(
+            r,
+            if before.is_null() {
+                Value::Null
+            } else {
+                not_now.clone()
+            }
+        );
+        let last = p.begin("view.hover", json!({"paths": ["/nothing/here"]}));
+        let next = hears(&p).await;
+        assert_eq!(next["missing"], 1, "{before} then {later}: {next}");
+        p.over(last).await.1.unwrap();
+    }
+    p.end().await;
+}
+
 /// A disk that takes `ms` for whatever a plugin keeps.
 fn slow_disk(ms: u64) -> impl FnOnce(&mut sk_server::app::Tuning) {
     move |t| {

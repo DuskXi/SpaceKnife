@@ -115,7 +115,8 @@ pub fn allows(p: &Installed, permission: Permission) -> bool {
     p.manifest.as_ref().is_some_and(|m| m.asks(permission)) && p.record.allows(permission)
 }
 
-/// One call of a page. A request's answer goes out in pieces before the call's own.
+/// One call of a page. A request's answer goes out in pieces before the call's own. `place`, `hover`:
+/// where it stands among those for the store, and among the hovers ([`super::hover::Hovers::line_up`]).
 pub async fn call(
     server: &Arc<Server>,
     view: &Arc<View>,
@@ -123,6 +124,7 @@ pub async fn call(
     name: &str,
     a: Value,
     place: Option<super::Place>,
+    hover: u64,
 ) -> CallResult {
     let p = plugin_of(server, view)?;
     if let Some(no) = needs(name, &a).and_then(|n| n.missing(|x| allows(&p, x))) {
@@ -218,7 +220,7 @@ pub async fn call(
             Ok(Value::Null)
         }
         "files.save" => save(server, view, a).await,
-        "view.hover" => super::hover::hover(server, view, a, &hide).await,
+        "view.hover" => super::hover::hover(server, view, a, &hide, hover).await,
         "toast" => {
             let a: TextArg = args(a)?;
             view.not_again(&view.toast, TOAST_EVERY)?;
