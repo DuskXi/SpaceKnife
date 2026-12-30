@@ -11,8 +11,9 @@ import { nextTick } from "vue";
 import type { SkApi } from "@/shared/api";
 import { get, resetState, set, type ViewData } from "@/state/store";
 import "@/visual/builtins";
-import { BACK_WITHIN_MS } from "@/visual/glContext";
+import { BACK_WITHIN_MS, GlError } from "@/visual/glContext";
 import { polarScene, rectScene } from "@/visual/testing/fixtures";
+import { type Losable, losable } from "@/visual/testing/losable";
 import type { VisualFrame } from "@/visual/types";
 
 const calls = vi.hoisted(() => ({ viewCall: vi.fn(async () => undefined), setViewSettings: vi.fn(async () => undefined), call: vi.fn(async () => ({ node: null })) }));
@@ -32,27 +33,24 @@ function putView(frame: VisualFrame, patch: Partial<ViewData> = {}): void {
   set({ views: { ...get().views, [VIEW]: view } });
 }
 
-/** What the graphics do: per canvas whether it gets a context, per program whether it is taken. */
+/** What the graphics do: per canvas whether it gets a context, and what becomes of that; per program
+ *  whether it is taken. */
 let gives: (canvas: HTMLCanvasElement) => boolean;
+let becomes: (canvas: HTMLCanvasElement, c: Losable) => void;
 let takes: (shader: string) => boolean;
 const SAYS = "Could not create a WebGL context, VENDOR = 0xffff";
 
-function context(): WebGL2RenderingContext {
+function context(): Losable {
   let source = "";
-  const own: Record<string, unknown> = {
+  return losable({
     shaderSource: (_s: unknown, text: string) => (source = text),
     getProgramParameter: () => takes(source),
-    getShaderInfoLog: () => "",
     getProgramInfoLog: () => "0:1: not supported",
-    isContextLost: () => false,
-    getExtension: () => ({ loseContext: () => undefined, restoreContext: () => undefined }),
-    getSyncParameter: () => 1,
-  };
-  return new Proxy({}, { get: (_t, k) => own[k as string] ?? (typeof k === "string" && k === k.toUpperCase() ? 1 : () => ({})) }) as WebGL2RenderingContext;
+  });
 }
 
 const text2d = new Proxy({}, { get: (_t, k) => (k === "measureText" ? () => ({ width: 10 }) : () => ({ addColorStop: () => undefined })), set: () => true });
-const made = new WeakMap<HTMLCanvasElement, WebGL2RenderingContext>();
+const made = new WeakMap<HTMLCanvasElement, Losable>();
 
 const said = (host: ReturnType<typeof mount>) => (host.find(".no-picture").exists() ? host.find(".no-picture").text() : null);
 
@@ -62,7 +60,7 @@ describe("a picture that can't be drawn", () => {
     resetState();
     vi.clearAllMocks();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    [gives, takes] = [() => true, () => true];
+    [gives, takes, becomes] = [() => true, () => true, () => undefined];
     window.sk = { platform: "linux" } as unknown as SkApi;
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 800, height: 600, right: 800, bottom: 600, x: 0, y: 0, toJSON: () => ({}) });
@@ -71,8 +69,9 @@ describe("a picture that can't be drawn", () => {
       if (!made.has(this)) {
         if (!gives(this)) return this.dispatchEvent(Object.assign(new Event("webglcontextcreationerror"), { statusMessage: SAYS })), null;
         made.set(this, context());
+        becomes(this, made.get(this)!);
       }
-      return made.get(this) as never;
+      return made.get(this)!.gl as never;
     });
     vi.stubGlobal("requestAnimationFrame", () => 0);
     vi.stubGlobal("Path2D", class {
@@ -172,6 +171,128 @@ describe("a picture that can't be drawn", () => {
     await nextTick();
     expect(said(host)).toBeNull();
     host.unmount();
+  });
+
+  describe("a context that is lost while the picture is made", () => {
+    const picture = (canvas: HTMLCanvasElement) => !canvas.classList.contains("mark-canvas");
+    const mounted = async (visual = "treemap") => {
+      putView(FRAMES[visual]!());
+      const host = mount(Host, { props: { viewId: VIEW } });
+      await nextTick();
+      const canvas = host.find("canvas").element;
+      const c = made.get(canvas)!;
+      const back = async () => {
+        c.lost = false;
+        canvas.dispatchEvent(new Event("webglcontextrestored"));
+        await nextTick();
+      };
+      const pass = async (ms: number) => {
+        vi.advanceTimersByTime(ms);
+        await nextTick();
+      };
+      return { host, canvas, c, back, pass, drawn: () => c.done.includes("drawArraysInstanced") };
+    };
+    /** What the interface would have been taken away for. */
+    const mistakes = () => vi.mocked(console.error).mock.calls.filter(([e]) => !(e instanceof GlError));
+
+    it.each(Object.keys(FRAMES))("from the start, and back in time: %s is drawn, and nothing said", async (visual) => {
+      becomes = (canvas, c) => (c.lost = picture(canvas));
+      const { host, back, pass, drawn } = await mounted(visual);
+      expect([said(host), drawn()]).toEqual([null, false]);
+      await pass(BACK_WITHIN_MS - 1);
+      await back();
+      expect([said(host), drawn()]).toEqual([null, true]);
+      await pass(9 * BACK_WITHIN_MS);
+      expect(said(host)).toBeNull();
+      expect(mistakes()).toEqual([]);
+      host.unmount();
+    });
+
+    // (its event was there before anybody listened, or never comes)
+    it.each(Object.keys(FRAMES))("from the start, and not back: it is said in the place of %s, and the rest goes on", async (visual) => {
+      becomes = (canvas, c) => (c.lost = picture(canvas));
+      const { host, back, pass, drawn } = await mounted(visual);
+      await pass(BACK_WITHIN_MS);
+      expect(said(host)).toContain("没有恢复");
+      watched!();
+      expect(calls.setViewSettings).toHaveBeenCalledWith(VIEW, { viewport: { width: 800, height: 600, dpr: 1 } });
+      for (const other of Object.keys(FRAMES)) {
+        putView(FRAMES[other]!());
+        await nextTick();
+        expect(said(host)).toContain("没有恢复");
+      }
+      await back(); // later after all
+      expect([said(host), drawn()]).toEqual([null, true]);
+      expect(mistakes()).toEqual([]);
+      host.unmount();
+    });
+
+    it.each(Object.keys(FRAMES))("at any moment: %s", async (visual) => {
+      for (let after = 0; ; after++) {
+        becomes = (canvas, c) => void (picture(canvas) && (c.after = after));
+        const { host, canvas, c, back, drawn } = await mounted(visual);
+        if (!c.lost) {
+          expect(after).toBeGreaterThan(20);
+          host.unmount();
+          break;
+        }
+        canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
+        [c.after, c.done] = [Infinity, []];
+        await back();
+        expect([after, said(host), drawn()]).toEqual([after, null, true]);
+        host.unmount();
+      }
+      expect(mistakes()).toEqual([]);
+    });
+
+    it("back, and gone again while everything is made anew: the wait goes on", async () => {
+      const { host, canvas, c, pass, drawn } = await mounted();
+      const lose = () => {
+        c.lost = true;
+        canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
+      };
+      lose();
+      for (let i = 1; i < 5; i++) {
+        await pass(BACK_WITHIN_MS / 5);
+        [c.lost, c.after, c.done] = [false, i, []];
+        canvas.dispatchEvent(new Event("webglcontextrestored"));
+        c.after = Infinity;
+        expect([c.lost, drawn()]).toEqual([true, false]);
+        lose(); // (told a moment later)
+        await nextTick();
+        expect(said(host)).toBeNull();
+      }
+      await pass(BACK_WITHIN_MS / 5);
+      expect(said(host)).toContain("没有恢复");
+      expect(mistakes()).toEqual([]);
+      host.unmount();
+    });
+
+    it("nothing to be had just before it goes, which looks like the driver's fault: drawn when it is back", async () => {
+      takes = () => false;
+      const { host, canvas, c, back, drawn } = await mounted();
+      expect(said(host)).toContain("显卡驱动不接受");
+      c.lost = true;
+      canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
+      takes = () => true;
+      await back();
+      expect([said(host), drawn()]).toEqual([null, true]);
+      expect(mistakes()).toEqual([]);
+      host.unmount();
+    });
+
+    it("the new canvas's too: it is said that it was tried again", async () => {
+      becomes = (canvas, c) => (c.lost = picture(canvas));
+      const { host, pass } = await mounted();
+      await pass(BACK_WITHIN_MS);
+      expect(said(host)).not.toContain("还是画不出来");
+      await host.find(".no-picture button").trigger("click");
+      await nextTick();
+      await pass(BACK_WITHIN_MS);
+      expect(said(host)).toContain("没有恢复");
+      expect(said(host)).toContain("还是画不出来");
+      host.unmount();
+    });
   });
 
   it.each([

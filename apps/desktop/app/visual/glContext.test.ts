@@ -49,23 +49,77 @@ describe("watchContext", () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
-  const on = () => ({ lost: vi.fn(), back: vi.fn(), gone: vi.fn() });
+  let isLost = false;
+  const on = () => ({ isLost: () => isLost, lost: vi.fn(), back: vi.fn(), gone: vi.fn() });
+  const goes = (c: HTMLCanvasElement): Event => {
+    isLost = true;
+    const e = new Event("webglcontextlost", { cancelable: true });
+    c.dispatchEvent(e);
+    return e;
+  };
+  const comes = (c: HTMLCanvasElement): void => {
+    isLost = false;
+    c.dispatchEvent(new Event("webglcontextrestored"));
+  };
+  beforeEach(() => void (isLost = false));
 
   it("asks for it back, and says when it hasn't come", () => {
     const [c, h] = [canvas(), on()];
-    const stop = watchContext(c, h);
-    const e = new Event("webglcontextlost", { cancelable: true });
-    c.dispatchEvent(e);
+    const watch = watchContext(c, h);
+    watch.look(); // it is there
+    expect(h.lost).not.toHaveBeenCalled();
+    const e = goes(c);
     expect([e.defaultPrevented, h.lost.mock.calls.length]).toEqual([true, 1]);
     vi.advanceTimersByTime(BACK_WITHIN_MS - 1);
     expect(h.gone).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
     expect(h.gone).toHaveBeenCalledTimes(1);
-    c.dispatchEvent(new Event("webglcontextrestored")); // later after all
+    comes(c); // later after all
     expect(h.back).toHaveBeenCalledTimes(1);
-    c.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
-    stop();
+    goes(c);
+    watch.stop();
     vi.advanceTimersByTime(2 * BACK_WITHIN_MS);
+    expect(h.gone).toHaveBeenCalledTimes(1);
+  });
+
+  it("nothing is said of one that is back in time", () => {
+    const [c, h] = [canvas(), on()];
+    watchContext(c, h);
+    goes(c);
+    vi.advanceTimersByTime(BACK_WITHIN_MS - 1);
+    comes(c);
+    vi.advanceTimersByTime(9 * BACK_WITHIN_MS);
+    expect([h.back.mock.calls.length, h.gone.mock.calls.length]).toEqual([1, 0]);
+  });
+
+  it("waits for one that was lost before anybody listened; when that is told after all, it is asked back", () => {
+    const [c, h] = [canvas(), on()];
+    isLost = true;
+    const watch = watchContext(c, h);
+    watch.look();
+    watch.look();
+    vi.advanceTimersByTime(BACK_WITHIN_MS / 2);
+    expect(goes(c).defaultPrevented).toBe(true);
+    expect(h.lost).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(BACK_WITHIN_MS / 2);
+    expect(h.gone).toHaveBeenCalledTimes(1);
+  });
+
+  it("one that comes and goes is waited for since the first time it went", () => {
+    const [c, h] = [canvas(), on()];
+    watchContext(c, h);
+    goes(c);
+    vi.advanceTimersByTime(BACK_WITHIN_MS / 4);
+    c.dispatchEvent(new Event("webglcontextrestored")); // gone again before that was told
+    expect(h.back).not.toHaveBeenCalled();
+    goes(c);
+    vi.advanceTimersByTime(BACK_WITHIN_MS / 4);
+    h.back.mockImplementationOnce(() => void (isLost = true)); // while everything was made anew
+    comes(c);
+    expect([h.back.mock.calls.length, h.lost.mock.calls.length]).toEqual([1, 2]);
+    vi.advanceTimersByTime(BACK_WITHIN_MS / 2 - 1);
+    expect(h.gone).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
     expect(h.gone).toHaveBeenCalledTimes(1);
   });
 
@@ -73,7 +127,7 @@ describe("watchContext", () => {
     const [c, h] = [canvas(), on()];
     watchContext(c, h);
     hidden = true;
-    c.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
+    goes(c);
     vi.advanceTimersByTime(10 * BACK_WITHIN_MS);
     expect(h.gone).not.toHaveBeenCalled();
     hidden = false;
