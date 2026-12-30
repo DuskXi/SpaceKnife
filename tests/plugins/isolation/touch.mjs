@@ -46,7 +46,8 @@ b.addEventListener("click", async (e) => {
 });
 document.querySelector("a").addEventListener("contextmenu", () => say("右键到了", ""));
 say("好了", "");`;
-const HTML = `<!doctype html><meta charset="utf-8"><style>button, a { position: fixed; left: 0; width: 100%; font-size: 24px } button { top: 0; height: 320px } a { top: 320px; height: 200px; background: #cde }</style><body><button>点我</button><a href="https://example.com/">链接</a><script src="t.js"></script>`;
+// （v1.js 替页面说「画好了」：不引它，程序一直盖着载入的画面，鼠标点不到页面）
+const HTML = `<!doctype html><meta charset="utf-8"><style>button, a { position: fixed; left: 0; width: 100%; font-size: 24px } button { top: 0; height: 320px } a { top: 320px; height: 200px; background: #cde }</style><body><button>点我</button><a href="https://example.com/">链接</a><script src="/_sk/v1.js"></script><script src="t.js"></script>`;
 
 const x = (...a) => execFileSync("xdotool", a.map(String)).toString().trim();
 /** 屏幕上的每一个窗口，菜单也算；系统自己的那些除外（它们随时会变）。通知中心的只在试通知的时候算：问准不准的框是它的。 */
