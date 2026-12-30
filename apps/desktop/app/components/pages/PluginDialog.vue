@@ -40,6 +40,8 @@ const same = computed(() => {
   if (!r || r.left || !r.same_version || !(r.same_source || r.ask_data)) return "";
   return r.same_files ? "files" : "version";
 });
+/** the version the user went back from: its data of then is only there, and gone after this */
+const loses = computed(() => (p.value.code && props.preview.replaces?.loses) || "");
 /** where it will be offered: for another version, only what is new */
 const places = computed(() => p.value.places.filter((x) => (update.value || changes.value.length ? x.new : true)));
 const goText = computed(() => {
@@ -84,6 +86,11 @@ const install = () => emit("install", { permissions: { ...allowed }, addresses: 
           <li v-for="x in preview.problems" :key="x">{{ x }}</li>
         </ul>
         <template v-else>
+          <p v-if="loses" class="plugin-loses" role="note">
+            {{ loses === p.version
+              ? t("上次用 {version} 时存的数据还留着，这样装就没有了。想要那时的数据，先取消，点「退回 {version}…」。", { version: loses })
+              : t("上次用 {version} 时存的数据会没有：以前的版本只留一份。想留着，先取消。", { version: loses }) }}
+          </p>
           <p v-if="same === 'version'" class="plugin-notice"><strong>{{ t("版本号一样，内容不同：和装着的都是 {version}，文件却不一样。", { version: p.version }) }}</strong></p>
           <div v-if="update || changes.length" class="plugin-changes">
             <h4>{{ t("和装着的 {version} 有什么不同", { version: preview.replaces!.version }) }}</h4>

@@ -1077,6 +1077,8 @@ body.row-resizing .col-resizer::after { background: var(--sk-color-accent-defaul
 .plugin-notice { font-size: 12px; line-height: 1.6; color: var(--sk-color-text-primary); }
 .plugin-notice.risk, .plugin-notice.source { color: var(--sk-color-text-secondary); }
 .plugin-notice strong { color: var(--sk-color-status-warning); font-weight: 600; }
+/* what the user loses by going on: before everything else that the dialog says of the version */
+.plugin-loses { margin: 8px 0 4px; padding: 10px 12px; border-radius: var(--sk-radius-md); background: color-mix(in srgb, var(--sk-color-status-warning-fill) 14%, transparent); font-size: 12px; line-height: 1.6; }
 .plugin-follow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .plugin-follow > span { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
 .plugin-permission { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; color: var(--sk-color-text-primary); }

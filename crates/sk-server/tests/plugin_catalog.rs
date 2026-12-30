@@ -541,6 +541,13 @@ async fn told_from_afar() {
         (&find(&l)["version"], &find(&l)["enabled"]),
         (&json!("1.0.0"), &json!(true))
     );
+    // to the same version again: its data of then would go
+    let p = c.ok("plugin.inspect", json!({"catalog": ID})).await;
+    let r = &p["replaces"];
+    assert_eq!(
+        (&r["version"], &r["loses"]),
+        (&json!("1.0.0"), &json!("1.1.0"))
+    );
     for id in [ID, "lenny.helper"] {
         c.ok("plugin.uninstall", json!({"id": id})).await;
     }

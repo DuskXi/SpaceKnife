@@ -634,6 +634,7 @@ fn preview(p: &Preview) -> PluginPreview {
                 .collect(),
             same_version: r.same_version,
             same_files: r.same_files,
+            loses: r.loses.clone(),
         }),
         problems: p.problems.clone(),
         versions: Vec::new(),

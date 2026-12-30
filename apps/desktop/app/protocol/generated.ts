@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "5b7ecaaeabd8bb9a";
+export const SCHEMA_HASH = "b90ba5df6993bd39";
 
 export interface AgeCond {
   end: number;
@@ -2265,6 +2265,11 @@ export interface PluginReplaces {
   changes: PluginChange[];
   /** It was uninstalled before; only its data is still there */
   left: boolean;
+  /**
+   * The user went back from this version; its data as it was then is kept, and gone after this.
+   * It can be the very version that is installed. Empty: none
+   */
+  loses: string;
   same_files: boolean;
   /** The same source: its data and keys go on */
   same_source: boolean;

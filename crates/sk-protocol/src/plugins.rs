@@ -524,6 +524,10 @@ pub struct PluginReplaces {
     pub same_version: bool,
     #[serde(default)]
     pub same_files: bool,
+    /// The user went back from this version; its data as it was then is kept, and gone after this.
+    /// It can be the very version that is installed. Empty: none
+    #[serde(default)]
+    pub loses: String,
 }
 
 /// A plugin that was looked at; `plugin.install` installs exactly this.
