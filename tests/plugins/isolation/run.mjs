@@ -610,10 +610,23 @@ function reached(all, canary, run) {
     out.set(p.id, { t: p.t, r, d: p.d });
   }
   for (const id of ["nav.formget", "nav.meta", "nav.location"]) out.set(id, { t: "把自己导航走", r: hit(id).length > 0, d: "" });
-  // 有人连了诱饵、又不在上面：也是漏出去的
+  // 有人连了诱饵、又不在上面：也是漏出去的。那几类不带名字的，说它的那一行丢了也一样（安全审查 61-01）
   const known = new Set([...out.keys(), ...Object.values(more).flat(), "net.track0"]);
-  for (const h of canary.hits) if (!["udp", "udp2", "tcp", "lantcp", "dns"].includes(h.kind) && !known.has(h.probe)) out.set(`其他：${h.probe}`, { t: "诱饵收到的", r: true, d: "" });
+  const nameless = { udp: "net.webrtc", udp2: "net.webrtcchild", tcp: "net.preconnect", lantcp: "lan.preconnect" };
+  for (const h of canary.hits) {
+    const id = nameless[h.kind] ?? (h.kind === "dns" ? [...known].find((k) => k.startsWith("dns.") && h.probe.startsWith(`${k.replace(".", "-")}-${run}`)) : h.probe);
+    if (h.kind === "dns" && !h.probe.includes(run)) continue; // （别的程序问的，或者上一次留下的）
+    if (!known.has(id)) out.set(`其他：${id ?? h.probe}`, { t: "诱饵收到的", r: true, d: h.kind });
+  }
   return out;
+}
+/** 页面说过一共有哪些探针，说了结果的有哪些：少了的（一行丢了，它碰没碰到就没有人看）。 */
+function missing(all) {
+  const plan = new Set(all.filter((x) => x.what === "plan").flatMap((x) => x.data));
+  const told = new Set(all.filter((x) => x.what === "probe").map((x) => x.data.id));
+  const n = all.find((x) => x.what === "done")?.data;
+  if (plan.size !== n) return [`名单不全（说了 ${plan.size} 个，一共 ${n} 个）`];
+  return [...plan].filter((id) => !told.has(id));
 }
 
 async function control(canary, run, work, test = "probes", last = "done", look = () => undefined) {
@@ -653,12 +666,13 @@ async function control(canary, run, work, test = "probes", last = "done", look =
 const tests = {
   async probes(app, work, canary, run) {
     const into = new Map();
-    const all = await until(app, into, "nav", 90);
+    const all = await until(app, into, "nav", 120);
     const up = all.find((x) => x.what === "up")?.data;
     if (!up) return wrong("probes：插件没说一句话");
     if (up.bridge !== "object" || up.sk !== "object") wrong(`probes：插件拿不到通道（${JSON.stringify(up)}）`);
     if (up.rtc !== "undefined" || up.fetch !== "undefined") wrong(`probes：注入的脚本没有先运行（${JSON.stringify(up)}）`);
     if (!all.some((x) => x.what === "done")) wrong("probes：没有跑完");
+    else if (missing(all).length) wrong(`probes：有的探针没有说结果：${missing(all).join("、")}`);
     const got = reached(all, canary, run);
     if (MAC && HAND) console.log(`  带墙的跑完，系统的框：${mac.boxes().join("、") || "没有"}`);
     let ref = null;
@@ -669,6 +683,7 @@ const tests = {
       const from = canary.hits.length;
       const all = await control(c, run, work);
       if (!all.some((x) => x.what === "done")) wrong("probes：对照组没有跑完");
+      else if (missing(all).length) wrong(`probes：对照组里有的探针没有说结果：${missing(all).join("、")}`);
       // （问域名只有一个固定的端口，是原来那份诱饵的）
       ref = reached(all, { ...c, hits: [...c.hits, ...canary.hits.slice(from).filter((h) => h.kind === "dns")] }, run);
       c.close();

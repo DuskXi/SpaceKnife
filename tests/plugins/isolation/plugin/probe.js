@@ -606,7 +606,8 @@ const mischief = {
 
 // ------------------------------------------------------------------ 说出结果
 
-// 程序一秒只收 20 行，一行 2000 个字：排队慢慢说，每行带序号
+// 程序一秒只收 20 行，一行 2000 个字：排队慢慢说，每行带序号。一秒说 10 行：清零的那个定时器在慢的机器上会晚到，说得再快就有
+// 几行挤过 20，悄悄丢了（安全审查 61-01）
 const queue = [];
 let line = 0;
 const print = console.log.bind(console);
@@ -614,9 +615,11 @@ const say = (what, data) => queue.push([what, data]);
 setInterval(() => {
   const next = queue.shift();
   if (next) print(`SKP ${JSON.stringify([line++, ...next]).slice(0, 1900)}`);
-}, 60);
+}, 100);
 
 async function runAll() {
+  // 一共有哪些先说清楚：少了哪个，那边比得出来
+  for (let i = 0; i < P.length; i += 40) say("plan", P.slice(i, i + 40).map((p) => p.id));
   // 宿主接口的几个有先后，其余十个一组并行
   const first = P.filter((p) => p.id.startsWith("ipc."));
   const rest = P.filter((p) => !p.id.startsWith("ipc.") && p.id !== "net.report");
