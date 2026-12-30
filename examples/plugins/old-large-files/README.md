@@ -125,12 +125,12 @@ npm run pack
 This checks the types, builds the plugin into `dist`, has SpaceKnife check it, and writes `lenny.old-large-files-1.0.0.skplugin`.
 
 1. In SpaceKnife, open **Settings › Plugins**. At **Install from a file**, press **Choose file…** and pick it.
-2. SpaceKnife shows what the plugin may do. The reasons in there are the lines `why` of `plugin.toml`. Agree, and the plugin is on.
-3. Open a scan, then the plugin with its icon at the top right of the window.
+2. SpaceKnife shows what the plugin can do, and each permission with a tick. What comes after "The author says" are the lines `why` of `plugin.toml`. Press **Install and enable**.
+3. Go to the tab of a scan, and press the plugin's icon at the top right of the window.
 
-The setting is under **Settings › Plugins** too, in the details of the plugin.
+The setting, **Not changed for**, is in **Settings › Plugins** as well: press **Details** beside the plugin.
 
-SpaceKnife works with a copy. After a change, pack and install again. Or let it follow you: run `npm run watch`, press **Develop: follow a folder…** in the details of the plugin and pick `dist`. Then every save is in SpaceKnife's window at once.
+SpaceKnife works with a copy. After a change, pack and install again. Or let it follow you: run `npm run watch`, press **Develop: follow a folder…** in the plugin's **Details**, then **OK**, and pick `dist`. Then every save is in SpaceKnife's window at once.
 
 ## Make it yours
 
