@@ -5,7 +5,10 @@
 main { padding: var(--sk-space-m); }
 ol { padding-top: var(--sk-space-s); }
 
-.file { display: grid; gap: var(--sk-space-xs); width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+/* `minmax(0, 1fr)` and `min-width: 0` let a long name be cut short. Without them it makes the row wider than
+   the page.
+   有了 minmax(0, 1fr) 和 min-width: 0，太长的名字才会截短；没有的话，它会把这一行撑得比页面还宽。 */
+.file { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sk-space-xs); width: 100%; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .line { display: flex; justify-content: space-between; gap: var(--sk-space-s); }
 .line b { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .line :last-child { flex: none; }
