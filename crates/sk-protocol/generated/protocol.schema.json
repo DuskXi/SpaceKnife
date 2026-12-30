@@ -8516,6 +8516,12 @@
         "facts": {
           "$ref": "#/$defs/ItemFacts"
         },
+        "hidden": {
+          "default": 0,
+          "description": "As in the basket ([`crate::ops::BasketItem`]): how many folders in it the user has hidden\nfrom the picture. For the question; the plugin isn't answered with it",
+          "format": "int64",
+          "type": "integer"
+        },
         "path": {
           "description": "What nobody sees in it is written out",
           "type": "string"

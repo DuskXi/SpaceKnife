@@ -11,12 +11,14 @@ import { driveMark, kindLabel, PLACE_ICON, type PlaceMark, serviceName, syncedMa
 
 type Item = Pick<BasketItem, "alloc" | "files" | "kind" | "place"> & Partial<Pick<BasketItem, "hidden">>;
 
+/** Of an item with `n` folders in it that the user hid: the picture doesn't show that they go too. */
+export const hiddenMark = (n: number): PlaceMark => ({ tone: "other", icon: "eyeOff", text: t("里面有 {n} 个隐藏的文件夹，会一起删", { n: fmtInt(n) }) });
+
 /** The marks of one item in a list: short, the note below the list says what they mean. */
 export function itemMarks(it: Item): PlaceMark[] {
   const p = it.place;
   const out: PlaceMark[] = [];
-  // (the picture doesn't show that they go too)
-  if (it.hidden) out.push({ tone: "other", icon: "eyeOff", text: t("里面有 {n} 个隐藏的文件夹，会一起删", { n: fmtInt(it.hidden) }) });
+  if (it.hidden) out.push(hiddenMark(it.hidden));
   if (!p) return out;
   const drive = driveMark({ place: p.drive, service: p.service, server: p.server });
   if (drive) out.push(drive);

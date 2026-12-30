@@ -16,9 +16,9 @@ const wanted = computed(() => {
   const q = plugin.value?.question;
   return q?.dialog && q.stage ? { request: q.request, ask: q.stage } : null;
 });
-/** as the basket has them, for what deleting them does elsewhere */
+/** as the basket has them, for what deleting them does elsewhere and to what the picture doesn't show */
 const placed = computed(() =>
-  wanted.value!.ask.items.map((i) => ({ alloc: i.alloc, files: i.facts.files, kind: i.dir ? ("dir" as const) : ("file" as const), place: i.place })),
+  wanted.value!.ask.items.map((i) => ({ alloc: i.alloc, files: i.facts.files, kind: i.dir ? ("dir" as const) : ("file" as const), place: i.place, hidden: i.hidden })),
 );
 const share = computed(() => {
   const a = wanted.value!.ask;

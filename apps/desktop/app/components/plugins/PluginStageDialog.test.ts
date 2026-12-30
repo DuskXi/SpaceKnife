@@ -12,7 +12,7 @@ import PluginStageDialog from "./PluginStageDialog.vue";
 
 const now = Date.now() / 1000;
 const facts = (f: Partial<ItemFacts>): ItemFacts => ({ files: 12, latest_mtime: now - 400 * 86400, classes: [], personal: false, known: null, as_of: now, ...f });
-const item = (path: string, f: Partial<ItemFacts>): PluginStageItem => ({ path, dir: true, alloc: 5e9, facts: facts(f), place: null });
+const item = (path: string, f: Partial<ItemFacts>): PluginStageItem => ({ path, dir: true, alloc: 5e9, facts: facts(f), place: null, hidden: 0 });
 
 beforeEach(() => {
   answers.length = 0;
@@ -42,6 +42,21 @@ describe("what a plugin wants to put into the basket", () => {
     set({ plugin: { id: "a", name: "A", icon: "", source: "file", view: "v", phase: "ready", message: "", hidden: false, opens: ["right"], at: "right", width: 320, height: 280, advisories: [], question: { request: 1, dialog: true, stage: { items: items as PluginStageItem[], alloc: 1, folder: "", folder_alloc: 0, there: 0, there_alloc: 0, quiet: false } } } });
     await flushPromises();
     expect(w.findAll(".place-notes li").map((x) => x.text())).toEqual([expect.stringContaining("1 项由 OneDrive 同步")]);
+    w.unmount();
+  });
+
+  it("says that folders the user hid go too, and which item they are in", async () => {
+    const w = mount(PluginStageDialog);
+    const cache = { known: { title: "npm 缓存", reason: "下次会重新下载。", keep: false, care: false, doubtful: false, inside: "" } };
+    const items = [item("/a", cache), { ...item("/b", cache), hidden: 2 }, item("/c", cache), item("/d", cache)];
+    set({ plugin: { id: "a", name: "A", icon: "", source: "file", view: "v", phase: "ready", message: "", hidden: false, opens: ["right"], at: "right", width: 320, height: 280, advisories: [], question: { request: 1, dialog: true, stage: { items, alloc: 1, folder: "", folder_alloc: 0, there: 0, there_alloc: 0, quiet: false } } } });
+    await flushPromises();
+    expect(w.findAll(".place-notes li").map((x) => x.text())).toEqual(["1 项里有你在画面中隐藏的文件夹：会一起删掉。"]);
+    // not folded with the others of its kind
+    const [open, folded] = [w.findAll(".plugin-question-list")[0]!, w.find("details")];
+    expect(open.text()).toMatch(/^\/b.*里面有 2 个隐藏的文件夹，会一起删/);
+    expect(folded.text()).not.toContain("隐藏");
+    expect(folded.findAll("li")).toHaveLength(3);
     w.unmount();
   });
 

@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "6e73b51b7f1b5b53";
+export const SCHEMA_HASH = "ce071608c9546c73";
 
 export interface AgeCond {
   end: number;
@@ -2461,6 +2461,11 @@ export interface PluginStageItem {
   alloc: number;
   dir: boolean;
   facts: ItemFacts;
+  /**
+   * As in the basket ([`crate::ops::BasketItem`]): how many folders in it the user has hidden
+   * from the picture. For the question; the plugin isn't answered with it
+   */
+  hidden: number;
   /** What nobody sees in it is written out */
   path: string;
   /** What is known of it when it is not only on this computer; None: nothing to tell */

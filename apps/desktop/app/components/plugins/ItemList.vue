@@ -5,20 +5,25 @@
 import { computed } from "vue";
 
 import ItemFacts from "@/components/plugins/ItemFacts.vue";
+import PlaceMark from "@/components/ui/PlaceMark.vue";
 import { fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
+import { hiddenMark } from "@/lib/placeNotes";
 import type { ItemFacts as Facts } from "@/protocol/generated";
 
 interface Item {
   path: string;
   alloc: number;
   facts: Facts | null;
+  /** folders in it that the user hid from the picture */
+  hidden?: number;
 }
 const props = defineProps<{ items: readonly Item[] }>();
 
-/** Seen just now, and the rule for it says that it can simply go: nothing the user has to read. */
+/** Seen just now, the rule for it says that it can simply go, and all of it is in the picture: nothing
+ *  the user has to read. */
 const now = Date.now() / 1000;
-const fine = ({ facts: f }: Item) => !!f?.known && !f.known.keep && !f.known.care && !f.known.doubtful && now - f.as_of < 600;
+const fine = ({ facts: f, hidden }: Item) => !hidden && !!f?.known && !f.known.keep && !f.known.care && !f.known.doubtful && now - f.as_of < 600;
 const rank = ({ facts: f }: Item): number => (f?.known?.keep ? 0 : !f?.known && f?.personal ? 1 : f?.known?.care ? 2 : f?.known?.doubtful ? 3 : f?.known ? 5 : 4);
 const doubtful = computed(() => props.items.filter((i) => !fine(i)).sort((a, b) => rank(a) - rank(b) || b.alloc - a.alloc));
 const groups = computed(() => {
@@ -48,6 +53,7 @@ const summary = computed(() => {
         <span class="mono">{{ i.path }}</span>
         <span class="mono">{{ fmtSize(i.alloc) }}</span>
       </span>
+      <PlaceMark v-if="i.hidden" :mark="hiddenMark(i.hidden)" :size="12" />
       <slot :item="i" />
       <ItemFacts v-if="i.facts" :facts="i.facts" of-plugin />
     </li>

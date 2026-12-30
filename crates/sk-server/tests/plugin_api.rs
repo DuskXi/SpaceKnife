@@ -1643,6 +1643,48 @@ async fn a_model_that_was_fooled() {
     p.end().await;
 }
 
+/// What a plugin wants deleted may hold folders the user hid from the picture (review 51-04): the
+/// question says so, as the basket does afterwards. What the plugin is answered has nothing of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_question_says_what_is_hidden_in_an_item() {
+    let _g = LOCK.lock().await;
+    let all: &[&str] = &["scan.read", "basket.stage"];
+    let mut p = Page::open(all, all).await;
+    let tmp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let files = [
+        ("outer/films/old/a.mp4", 50_000),
+        ("outer/note.txt", 10_000),
+        ("plain/b.bin", 10_000),
+    ];
+    make_tree(tmp.path(), &files);
+    let at = |rel: &str| tmp.path().join(rel).to_string_lossy().into_owned();
+    let id = scan(&p.c, tmp.path()).await["scan_id"].clone();
+    // (one inside the other counts once)
+    let list = |l: &[String]| json!({"values": {"treemap.hidden_folders": l.join("\n")}});
+    let films = [at("outer/films"), at("outer/films/old")];
+    p.c.ok("settings.update", list(&films)).await;
+    let put = json!({"name": "stage_for_deletion", "args": {"scan_id": id, "paths": [at("plain"), at("outer")]}});
+    let (q, r) = p.asked(put, true).await;
+    let of = |all: &Value, name: &str| {
+        let all = all["items"].as_array().unwrap();
+        let one = all
+            .iter()
+            .find(|i| i["path"].as_str().unwrap().ends_with(name));
+        one.unwrap()["hidden"].clone()
+    };
+    assert_eq!((of(&q, "outer"), of(&q, "plain")), (json!(1), json!(0)));
+    let b = p.c.ok("basket.list", json!({})).await;
+    assert_eq!((of(&b, "outer"), of(&b, "plain")), (json!(1), json!(0)));
+    let answer = r.unwrap().to_string();
+    assert!(answer.contains("outer") && !answer.contains("hidden"));
+    let args = json!({"name": "deletion_basket", "args": {}});
+    let there = p.call("tools.call", args).await.unwrap().to_string();
+    assert!(there.contains("outer") && !there.contains("hidden"));
+    p.c.ok("basket.clear", json!({})).await;
+    p.c.ok("settings.update", list(&[])).await;
+    p.end().await;
+}
+
 /// What is uninstalled, or replaced by somebody else's with the same id, has no page that goes on
 /// writing: nothing of it comes back, and the next one finds nothing of it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

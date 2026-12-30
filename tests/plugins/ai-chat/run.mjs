@@ -590,12 +590,18 @@ const GROUPS = { openai: {
       told = last.content;
       return { text: "放进去了两项，照片没有放。" };
     };
+    // 其中一项里有用户在画面中隐藏的文件夹：图上看不到，框里要说；答给模型的里没有
+    const hide = (list) => b.call("settings.update", { values: { "treemap.hidden_folders": list } });
+    await hide(under("web-app", "node_modules", "big-lib"));
     await ask("把这些放进删除篮", 20, async () => {
       await until(question, "程序先问用户");
       check(!(await basket()).some((i) => i.plugin), "默认先问：没点之前，篮里没有插件放的");
       const text = await answerAs("放进删除篮");
       check(text.includes("node_modules") && text.includes("按名字和位置看，像是") && !text.includes("把这些放进删除篮"), "框里写的是程序查到的");
+      check(text.includes("里面有 1 个隐藏的文件夹，会一起删") && text.includes("1 项里有你在画面中隐藏的文件夹"), "框里写着里面有隐藏的文件夹");
     });
+    await hide("");
+    check(!told.includes("hidden") && !told.includes("隐藏"), "答给模型的里没有说藏了什么");
     const items = await basket();
     const mine = items.filter((i) => i.plugin === ID).map((i) => i.path).sort();
     check(JSON.stringify(mine) === JSON.stringify([under("tool", "__pycache__"), under("web-app", "node_modules")].sort()), `篮里有这两项，标着来源（${mine.length} 项）`);

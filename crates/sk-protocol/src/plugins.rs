@@ -966,6 +966,10 @@ pub struct PluginStageItem {
     /// What is known of it when it is not only on this computer; None: nothing to tell
     #[serde(default)]
     pub place: Option<crate::place::NodePlace>,
+    /// As in the basket ([`crate::ops::BasketItem`]): how many folders in it the user has hidden
+    /// from the picture. For the question; the plugin isn't answered with it
+    #[serde(default)]
+    pub hidden: i64,
 }
 
 /// What a plugin wants to change of the picture (docs/plugins.md, section 5.2). The user comes
