@@ -13,7 +13,9 @@ Plugins are off at first, and none comes installed. To use them, open **Settings
 
 ### AI assistant
 
-Ask about your scans in your own words, with a model you choose: where the space went, what a folder is, what hasn't been touched for a long time. It looks things up as it answers and draws charts. You can click the paths in its answers, and when you point at an item in a chart, its blocks light up in the picture. It can also put items into the Delete basket, and asks you first every time.
+Ask about your scans in your own words, with a model you choose: where the space went, what a folder is, what hasn't been touched for a long time. It looks things up as it answers and draws charts. You can click the paths in its answers, and when you point at an item in a chart, its blocks light up in the picture. It can also put items into the Delete basket; unless you switch that off, you are asked first every time.
+
+![The AI assistant next to a made-up 1.8 TB drive: a chart on the right lists games, videos, AI models, virtual machines and photos with their sizes, the mouse is on the virtual machines, and their blocks are lit in the treemap on the left](../../../assets/plugins/ai-chat-en.webp)
 
 - **You choose whose model it is**: Ollama on your own computer, or Claude, Gemini or a service compatible with OpenAI's. All but Ollama need a key of your own, and that service charges you for it.
 - **Only the service you choose gets anything**: your question, where you are looking, and names, paths, sizes and dates from the scan. Never the contents of files. Your user folder is written as `~` in paths unless you switch that off.
@@ -24,6 +26,8 @@ To use SpaceKnife from another AI tool (Claude, Cursor, VS Code and others) you 
 ### Developer cleanup
 
 Lists, by project, the folders that development tools made and can usually make again: `node_modules`, `target`, virtual environments, build output and more. For each one it says how large it is, when the sources last changed, how it was recognized, and what making it again costs, such as a download or a new build.
+
+![Developer cleanup with made-up data: projects in the middle, the largest first, with what is in them and when their sources last changed; sizes and kinds to choose from on the left, a chart by kind on the right](../../../assets/plugins/dev-cleanup-en.webp)
 
 Tick what may go, and it goes into the Delete basket. This plugin never goes online.
 
@@ -51,11 +55,15 @@ Each permission has a switch of its own. What isn't switched on fails when the p
 | **Start scans** | Scan folders on this computer, asking you first about large ones; see which drives there are |
 | **Read earlier scans** | See saved [snapshots](../snapshots-compare/) |
 | **Change the view you are looking at** | Open tabs, zoom, change the picture and its colors, enter a filter, mark items. It always says that the plugin did it, and one click takes you back |
-| **Put items in the Delete basket** | You are asked first, with what SpaceKnife itself found out about them. It can't delete |
+| **Put items in the Delete basket** | You are asked first (you can switch that off on the plugins page), with what SpaceKnife itself found out about them. It can't delete |
 | **Use the network** | Reach only the addresses you ticked |
 | **Save files** | Save results as a file; you choose where every time |
 
 There is no permission to delete, to run programs or to read what is in files. No plugin has it.
+
+This is how SpaceKnife asks when a plugin wants to put items into the Delete basket:
+
+![SpaceKnife's question, with made-up data: the plugin “AI assistant” wants to put 5 items into the Delete basket, 4.7 GB, listed as node_modules, npm cache, pip cache and crash dumps with their sizes; the buttons below are “Don't” and “Put into the Delete basket”](../../../assets/plugins/ai-chat-basket-en.webp)
 
 ## What a plugin can't reach
 
