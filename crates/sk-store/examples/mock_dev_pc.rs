@@ -12,10 +12,10 @@
 //!
 //! makes Lenny's projects and the caches next to them as real files instead, to be scanned: DIR
 //! becomes the user folder. For what a snapshot is no good for, such as how long ago something was
-//! or the Delete basket. The files have their sizes and dates and hold nothing: on NTFS the space is
-//! taken without being written (some 140 GB), elsewhere it isn't. They are fewer and larger than in the
-//! snapshot, dated back from today; what has 2 GB or more or could be run is left out. Delete DIR
-//! afterwards.
+//! or the Delete basket. The files have sizes and dates and hold nothing, but on NTFS they take the
+//! space all the same (some 60 GB): look whether the drive has it to spare, and delete DIR afterwards.
+//! They are fewer than in the snapshot and smaller, dated back from today; training data, checkpoints
+//! and what could be run are left out.
 //!
 //! The names of tools and of their folders are the real ones, or nothing would be recognised. All
 //! others are made up: projects, packages, games, models, people.
@@ -37,16 +37,14 @@ const NOW: At = At(2026, 12, 28, 21, 40);
 
 const LENNY: &str = "Users/lenny";
 /// Of Lenny's folder, what `--tree` makes.
-const ON_DISK: [&str; 6] = [
-    "Projects",
-    ".cargo",
-    ".gradle",
-    "AppData/Local/npm-cache",
-    "AppData/Local/pnpm",
-    "AppData/Local/uv",
-];
-/// So many times fewer files there.
+const ON_DISK: [&str; 4] = ["Projects", ".cargo", ".gradle", "AppData/Local/npm-cache"];
+/// Folders in it that are left out: a training's.
+const NOT_ON_DISK: [&str; 2] = ["data", "checkpoints"];
+/// So many times fewer files there, and so much of their size.
 const THIN: usize = 16;
+const SCALE: f64 = 0.4;
+/// It takes the space of a real drive: never more than this.
+const MOST_ON_DISK: i64 = 70 << 30;
 
 // ------------------------------------------------------------------ names
 
@@ -180,6 +178,7 @@ struct Computer {
     /// Days since 1970
     today: i64,
     thin: usize,
+    scale: f64,
 }
 
 impl Computer {
@@ -211,7 +210,7 @@ impl Computer {
     /// One file, of a day so many days ago.
     fn one(&mut self, path: &str, bytes: f64, days: i64) {
         let when = self.at(days, &mut seeded(path));
-        self.put(path, Node::File(bytes as i64, when));
+        self.put(path, Node::File((bytes * self.scale) as i64, when));
     }
 
     /// Some files right in a folder.
@@ -240,7 +239,10 @@ impl Computer {
             let to = format!("{folder}/{}", path(&mut g, i));
             let ago = g.randint(days.0, days.1);
             let when = self.at(ago, &mut g);
-            self.put(&to, Node::File((bytes * w / all) as i64 + 97, when));
+            self.put(
+                &to,
+                Node::File((bytes * self.scale * w / all) as i64 + 97, when),
+            );
         }
     }
 
@@ -258,7 +260,8 @@ impl Computer {
             let to = format!("{folder}/{}", path(&mut g, i));
             let ago = g.randint(days.0, days.1);
             let when = self.at(ago, &mut g);
-            self.put(&to, Node::File(g.size(each.0, each.1), when));
+            let size = g.size(each.0, each.1) as f64 * self.scale;
+            self.put(&to, Node::File(size as i64, when));
         }
     }
 
@@ -858,11 +861,12 @@ fn seeded(name: &str) -> Gen {
     Gen::new(name.bytes().fold(0xcbf2_9ce4_8422_2325, fnv))
 }
 
-fn computer(today: i64, thin: usize) -> Computer {
+fn computer(today: i64, thin: usize, scale: f64) -> Computer {
     let mut c = Computer {
         tree: BTreeMap::new(),
         today,
         thin,
+        scale,
     };
     PROJECTS.iter().for_each(|p| c.project(p));
     c.caches();
@@ -871,7 +875,7 @@ fn computer(today: i64, thin: usize) -> Computer {
 
 /// The whole drive on the last day, or a month before it.
 fn drive(now: bool) -> Tree {
-    let mut c = computer(days_from_civil(NOW.0, NOW.1, NOW.2), 1);
+    let mut c = computer(days_from_civil(NOW.0, NOW.1, NOW.2), 1, 1.0);
     c.games();
     c.media();
     c.papers();
@@ -922,30 +926,65 @@ fn prune(t: &mut Tree, newest: u32) {
 /// What could be run: files full of nothing with such names make virus scanners look twice.
 const RUNS: [&str; 6] = [".exe", ".dll", ".node", ".jar", ".apk", ".dex"];
 
-/// Makes a folder's files in `at`, with their sizes and dates and nothing in them. → how many files, and
-/// their bytes
-fn make(at: &Path, t: &Tree) -> std::io::Result<(usize, i64)> {
+/// Takes out what isn't made as a file.
+fn thin_out(t: &mut Tree) {
+    t.retain(|name, item| match item {
+        Node::Dir(_) if NOT_ON_DISK.contains(&name.as_str()) => false,
+        Node::Dir(sub) => {
+            thin_out(sub);
+            true
+        }
+        Node::File(..) => !RUNS.iter().any(|end| name.ends_with(end)),
+        Node::Online(..) => false,
+    });
+}
+
+/// How many files there are, and their bytes.
+fn count(t: &Tree) -> (usize, i64) {
+    t.values().fold((0, 0), |(n, bytes), item| match item {
+        Node::File(size, _) => (n + 1, bytes + size),
+        Node::Online(..) => (n, bytes),
+        Node::Dir(sub) => {
+            let more = count(sub);
+            (n + more.0, bytes + more.1)
+        }
+    })
+}
+
+/// What `--tree` makes, by folder of Lenny's.
+fn for_disk(today: i64) -> Vec<(&'static str, Tree)> {
+    let c = computer(today, THIN, SCALE);
+    let take = |part: &'static str| {
+        let mut from = &c.tree;
+        for name in LENNY.split('/').chain(part.split('/')) {
+            let Some(Node::Dir(sub)) = from.get(name) else {
+                panic!("no folder {name} of {part}")
+            };
+            from = sub;
+        }
+        let mut t = from.clone();
+        thin_out(&mut t);
+        (part, t)
+    };
+    ON_DISK.into_iter().map(take).collect()
+}
+
+/// Makes a folder's files in `at`, with their sizes and dates and nothing in them.
+fn make(at: &Path, t: &Tree) -> std::io::Result<()> {
     std::fs::create_dir_all(at)?;
-    let mut made = (0, 0);
     for (name, item) in t {
         let to = at.join(name);
         match item {
-            Node::Dir(sub) => {
-                let (files, bytes) = make(&to, sub)?;
-                made = (made.0 + files, made.1 + bytes);
-            }
-            Node::File(size, when)
-                if (*size as f64) < 2.0 * GB && !RUNS.iter().any(|end| name.ends_with(end)) =>
-            {
+            Node::Dir(sub) => make(&to, sub)?,
+            Node::File(size, when) => {
                 let file = std::fs::File::create_new(&to)?;
                 file.set_len(*size as u64)?;
                 file.set_modified(UNIX_EPOCH + Duration::from_secs(u64::from(*when)))?;
-                made = (made.0 + 1, made.1 + size);
             }
-            _ => {}
+            Node::Online(..) => {}
         }
     }
-    Ok(made)
+    Ok(())
 }
 
 fn on_disk(dir: &Path) -> std::io::Result<()> {
@@ -956,21 +995,21 @@ fn on_disk(dir: &Path) -> std::io::Result<()> {
     let since = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(std::io::Error::other)?;
-    let c = computer((since.as_secs() / 86400) as i64, THIN);
-    let mut all = (0, 0);
-    for part in ON_DISK {
-        let mut from = &c.tree;
-        for name in LENNY.split('/').chain(part.split('/')) {
-            let Some(Node::Dir(sub)) = from.get(name) else {
-                panic!("no folder {name} of {part}")
-            };
-            from = sub;
-        }
-        let (files, bytes) = make(&dir.join(part), from)?;
-        all = (all.0 + files, all.1 + bytes);
+    let parts = for_disk((since.as_secs() / 86400) as i64);
+    let all = parts.iter().map(|(_, t)| count(t));
+    let (files, bytes) = all.fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+    let what = format!(
+        "{} files, {:.0} GB",
+        mock::thousands(files as i64),
+        bytes as f64 / GB
+    );
+    if bytes > MOST_ON_DISK {
+        return Err(std::io::Error::other(format!("{what}: too much")));
     }
-    let (files, gb) = (mock::thousands(all.0 as i64), all.1 as f64 / GB);
-    println!("{}  {files} files, {gb:.0} GB", dir.display());
+    println!("{}  {what}", dir.display());
+    for (part, t) in &parts {
+        make(&dir.join(part), t)?;
+    }
     Ok(())
 }
 
@@ -987,7 +1026,7 @@ fn main() {
             eprintln!(
                 "usage: cargo run --release -p sk-store --example mock_dev_pc -- --home DIR | --tree DIR\n\n\
                  --home  writes two snapshots of a made-up developer's drive S:\\ into DIR/data/snapshots\n\
-                 --tree  makes the projects on it as real, empty files in DIR (a new folder; some 140 GB on NTFS)"
+                 --tree  makes the projects on it as real, empty files in DIR (a new folder; some 60 GB on NTFS)"
             );
             std::process::exit(2)
         }
@@ -1011,5 +1050,17 @@ mod tests {
         let (before, after) = (sizes(false), sizes(true));
         assert_eq!(after, sizes(true));
         assert!(before.1 < after.1 && after.1 < DRIVE.total);
+    }
+
+    /// On somebody's real drive.
+    #[test]
+    fn what_is_made_as_files_stays_small() {
+        let all = for_disk(20_000);
+        let bytes: i64 = all.iter().map(|(_, t)| count(t).1).sum();
+        assert!(
+            (40 << 30..MOST_ON_DISK).contains(&bytes),
+            "{} GB",
+            bytes >> 30
+        );
     }
 }
