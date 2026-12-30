@@ -101,12 +101,16 @@ pub fn kept_in(_shown: &Shown) -> Option<bool> {
     None
 }
 
-/// WebRTC can be switched off, and the web process ended: both by private methods (as wry sets
-/// other switches), so asked for first. A plugin is not run with one of them missing.
+/// WebRTC can be switched off, the keyboard kept from a page that wants it, the web process ended, and
+/// what a page puts into the network's process seen: all by private methods (as wry sets other
+/// switches), so asked for first. A plugin is not run with one of them missing.
 pub fn can_isolate() -> bool {
     let has = |class: &AnyClass, sel| class.instance_method(sel).is_some();
+    let view = class!(WKWebView);
     has(class!(WKPreferences), sel!(_setPeerConnectionEnabled:))
-        && has(class!(WKWebView), sel!(_webProcessIdentifier))
+        && has(view, sel!(_setShouldSuppressFirstResponderChanges:))
+        && has(view, sel!(_webProcessIdentifier))
+        && has(class!(WKWebsiteDataStore), sel!(_networkProcessIdentifier))
 }
 
 pub fn build(
@@ -133,7 +137,13 @@ pub fn build(
         let preferences = view.webview().configuration().preferences();
         let on = super::leaks(super::Wall::WebRtc);
         let _: () = msg_send![&*preferences, _setPeerConnectionEnabled: on];
+        // As soon as a field of a page has the focus, also by its script, WebKit gives the view the
+        // keyboard of the window, from wherever the user is typing. Not this one: it has it when the user
+        // clicks into it, and when the program gives it (AppKit's own ways, which this leaves alone)
+        let _: () = msg_send![&*view.webview(), _setShouldSuppressFirstResponderChanges: true];
     }
+    let network = network(&view.webview());
+    BEFORE.set((network, footprint(network)));
     let mtm = MainThreadMarker::new().ok_or("not on the main thread")?;
     DENY.with(|d| {
         let deny = d.get_or_init(|| {
@@ -292,8 +302,31 @@ pub fn end_process(shown: &Shown) {
     }
 }
 
+thread_local! {
+    /// The process below, and what it took when the open view was made.
+    static BEFORE: std::cell::Cell<(i32, u64)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// WebKit's one process for the network's part of every view: what a page puts into blobs is in the
+/// memory of that, not in the page's own (nor in files: the view's session leaves nothing behind).
+fn network(view: &WKWebView) -> i32 {
+    // SAFETY: on the main thread; can_isolate found the method, which returns a pid_t
+    unsafe {
+        let store = view.configuration().websiteDataStore();
+        msg_send![&*store, _networkProcessIdentifier]
+    }
+}
+
+/// Of the open view's own process, and what the network's grew by since.
 pub fn memory(shown: &Shown) -> u64 {
-    let pid = process(shown);
+    let (pid, before) = BEFORE.get();
+    let now = network(&shown.view.webview());
+    // (another one than then: WebKit started it anew, and all of it is since)
+    let before = if now == pid { before } else { 0 };
+    footprint(process(shown)) + footprint(now).saturating_sub(before)
+}
+
+fn footprint(pid: i32) -> u64 {
     if pid <= 1 {
         return 0;
     }
