@@ -1379,10 +1379,10 @@ test("说没说能删 · 用户的问题看意思：问去了哪、问过去的�
   paths.add("C:\\data\\Documents", "s1");
   const asks = (question) => doubts.claimed("`Documents`", question, paths).size > 0; // 问的就是这个：回答里提到的都算
   const yes = [
-    ...["哪些可以删？", "昨天下载的文件删哪些？", "昨天下载的文件删了行吗？", "删了哪个最省地方？", "删了哪些文件比较安全？", "删了多少才够？", "已经不用的可以删吗？", "上次没删的还能删吗？", "上次的安装包清理掉可以吗？", "哪些没用了？", "哪些是垃圾？", "日志、垃圾和缓存在哪？"],
+    ...["哪些可以删？", "昨天下载的文件删哪些？", "昨天下载的文件删了行吗？", "删了哪个最省地方？", "删了哪些文件比较安全？", "删了多少才够？", "删了哪些文件，电脑会快一点？", "哪些适合回收站？", "已经不用的可以删吗？", "上次没删的还能删吗？", "上次的安装包清理掉可以吗？", "哪些没用了？", "哪些是垃圾？", "日志、垃圾和缓存在哪？"],
     ...["缓存有多大？", "我的缓存在哪？", "能腾出多少？", "丢了也不影响的有哪些？", "哪些文件丢了也找得回来？", "把它放回收站行吗？", "这些拖进回收站行吗？", "清空回收站能省多少？", "回收站有必要清吗？", "我已经清理过一遍，还有什么能清理的？", "很久没用的能删吗？", "哪些我不需要再看了？", "空间都去哪了？没用的有哪些？", "腾讯的那些能删吗？", "说清楚哪些能删"],
     ...["What can go?", "Which could probably go first?", "Where should these go?", "Where is the stuff that can go?", "What is safe to delete?", "Is what I keep here safe to delete?", "What do I have that can be deleted?", "What was installed and can be removed?", "What has been unused and should be deleted?", "Which files have to be removed?", "Did I forget to delete anything?", "Did I keep junk?", "How big are my caches?"],
-    ...["Can I clear this folder?", "What was deleted, and what else can be removed?", "Let it go?", "What don't I need to keep, and what do I not need?", "Can I empty the recycle bin?", "What in the recycle bin can be deleted?", "Where are logs, junk and caches?", "Where did my space go and what can I delete?", "Is that clear to delete?"],
+    ...["Can I clear this folder?", "What was deleted, and what else can be removed?", "Let it go?", "What don't I need to keep, and what do I not need?", "Can I empty the recycle bin?", "What in the recycle bin can be deleted?", "Where are logs, junk and caches?", "Where did my space go and what can I delete?", "Is that clear to delete?", "Which should have been deleted long ago?"],
   ];
   const no = [
     ...["空间都去哪了？", "这 200 GB 去了哪里？", "说清楚一点，空间用在哪？", "清不清楚这是什么？", "列个清单", "腾讯的文件夹有多大？", "折腾了半天，空间到底用在哪？", "上个月以来删了什么？", "这个月删掉了哪些文件？", "我已经删掉的那些原来有多大？", "不需要画图，直接说", "回收站里有什么？", "回收站占了多少？", "我弄丢了一个视频，帮我找找", "哪些软件很久没用了？", "游戏、视频、照片、缓存各占多少？"],
