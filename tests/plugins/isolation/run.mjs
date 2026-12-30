@@ -1898,7 +1898,8 @@ async function comeBack({ app, b, win, main, page, view, tree }) {
   await sleep(2500);
   const why = await undrawn(main, "frame");
   if (why) return skip("frame：在插件里打着字", why), null;
-  await page.evaluate(`(() => { const t = document.createElement("textarea"); t.id = "chat"; t.style.cssText = "position:fixed;left:0;right:0;bottom:0;height:60px"; document.body.append(t); return 1; })()`);
+  const chat = () => page.evaluate(`(() => { const t = document.createElement("textarea"); t.id = "chat"; t.style.cssText = "position:fixed;left:0;right:0;bottom:0;height:60px"; document.body.append(t); return 1; })()`);
+  await chat();
   await main.evaluate(`(new MutationObserver(() => { for (const i of document.querySelectorAll("input, textarea")) for (const no of ["autocorrect", "autocapitalize"]) if (i.getAttribute(no) !== "off") i.setAttribute(no, "off"); }).observe(document.body, { childList: true, subtree: true }), 1)`); // （macOS 会把第一个字改成大写）
   await main.evaluate(`(window.__m ??= (() => { const l = []; addEventListener("keydown", (e) => l.push(e.key), true); return l; })(), 1)`);
   const spot = await main.evaluate(`(() => { const r = document.querySelector(".treemap").getBoundingClientRect(); return [r.left + r.width * 0.62, r.top + r.height / 2].map(Math.round); })()`);
@@ -1906,8 +1907,9 @@ async function comeBack({ app, b, win, main, page, view, tree }) {
     typed: await page.evaluate(`document.querySelector("#chat")?.value ?? ""`),
     heard: await main.evaluate("window.__m.splice(0).join(' ')"),
     basket: (await b.call("basket.list")).items.length,
-    visual: await main.evaluate(`[...document.querySelectorAll(".toolbar [aria-checked=true], .toolbar [aria-pressed=true], .toolbar .active")].map((x) => x.getAttribute("aria-label") || x.title || x.innerText).join(" ")`),
+    visual: await state.main(),
   });
+  state.main = () => main.evaluate(`[...document.querySelectorAll(".toolbar [aria-checked=true], .toolbar [aria-pressed=true], .toolbar .active")].map((x) => x.getAttribute("aria-label") || x.title || x.innerText).join(" ")`);
   /** 键盘交给插件的输入框，光标在两个字中间。 */
   const into = async () => {
     await b.call("plugin.command", { view, command: "ready" });
@@ -2001,9 +2003,12 @@ async function comeBack({ app, b, win, main, page, view, tree }) {
   await main.evaluate(`(document.querySelector('.plugin-panel [aria-label^="显示详情栏"]').click(), 1)`);
   await sleep(500);
   // 这几下是接着打给插件的。Mac 上每一条命令要零点几秒，分开做就过了程序等的那半秒：连着做
-  if (MAC) await win("back", "v", "Delete");
-  else await win("back"), await win("key", "v", "Delete");
-  await sleep(300);
+  const typeOn = async () => {
+    if (MAC) await win("back", "v", "Delete");
+    else await win("back"), await win("key", "v", "Delete");
+    await sleep(300);
+  };
+  await typeOn();
   now = await state();
   // （字还进得去插件，也对：是接着打给它的）
   const goesOn = [was.typed, was.typed.replace("ab", "abv"), "abv"];
@@ -2013,19 +2018,53 @@ async function comeBack({ app, b, win, main, page, view, tree }) {
   await sleep(500);
   now = await state();
   await check("停一下以后，键盘在主界面", now.heard.endsWith("F9") ? undefined : told(now));
+  // 出去的时候插件没了：面板关掉的，或者它自己没了（崩了、超了内存、停用，界面听到的是同一句话）。拿着键盘的视图从窗口里
+  // 移走，键盘要回得到主界面，头几下照样不算（安全审查 60-01）
+  const ours = async () => ({ typed: "", heard: await main.evaluate("window.__m.splice(0).join(' ')"), basket: (await b.call("basket.list")).items.length, visual: (await state.main()) });
+  for (const [how, end] of [
+    ["关掉了", () => main.evaluate(`(document.querySelector('.plugin-panel [aria-label="关闭插件"]').click(), 1)`)],
+    ["自己没了", () => b.call("plugin.enable", { id: "lenny.slow", enabled: false })],
+  ]) {
+    b.events.length = 0;
+    await b.call("plugin.show", { id: "lenny.slow" });
+    if (how === "关掉了") await sleep(800); // （上一步只是收着，还是那一个）
+    else {
+      const up = await b.news(["ready", "ended"], 30);
+      if (up?.news !== "ready") { wrong(`frame：再打开没有起来（${JSON.stringify(up)}）`); break; }
+      [view, page] = [up.view, await pluginPage(app)];
+      await sleep(800);
+      await chat();
+    }
+    await into();
+    was = await ours();
+    await outOf("away");
+    await end();
+    await sleep(800);
+    await typeOn();
+    now = await ours();
+    await check(`出去的时候插件${how}，一回来打的字不当快捷键`, !now.heard && now.basket === was.basket && now.visual === was.visual ? undefined : `${told(now)}（以前：${told(was)}）`);
+    await sleep(900);
+    await win("key", "F9");
+    await sleep(500);
+    now = await ours();
+    await check(`出去的时候插件${how}，停一下以后，键盘在主界面`, now.heard.endsWith("F9") ? undefined : told(now));
+  }
   // 对照：同样的键，键盘真在主界面时就是快捷键
-  was = now;
+  was = await ours();
   await win("key", "Delete");
   await sleep(700);
   await win("key", "v");
   await sleep(700);
-  now = await state();
+  now = await ours();
   await check("对照：键盘在主界面时，V 换图，Delete 放进删除篮", now.basket > was.basket && now.visual !== was.visual ? undefined : `${told(now)}（以前：${told(was)}）`);
   await b.call("basket.clear");
+  await b.call("plugin.enable", { id: "lenny.slow", enabled: true });
+  b.events.length = 0;
   await b.call("plugin.show", { id: "lenny.slow" });
+  const up = await b.news(["ready", "ended"], 30);
+  await b.call("plugin.command", { view: up.view, command: "ready" });
   await sleep(800);
   await main.evaluate(`(document.activeElement?.blur(), 1)`);
-  await page.evaluate(`(document.querySelector("#chat").remove(), 1)`);
   return out;
 }
 
