@@ -26,6 +26,7 @@ on:
       - apps/desktop/app/components/plugins/**
       - apps/desktop/app/state/plugins.ts
       - apps/desktop/app/state/pluginShow.ts
+      - apps/desktop/app/state/pluginHover.ts
       - apps/desktop/app/lib/floats.ts
       - apps/electron-shell/package.json
       - apps/electron-shell/src/main/index.ts
