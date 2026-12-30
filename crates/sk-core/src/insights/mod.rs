@@ -176,18 +176,13 @@ pub struct Rule {
 }
 
 impl Rule {
-    /// Texts in `lang` (`en`, `en-US`, `zh-TW` …), falling back field by field to the primary
-    /// language subtag and then to the rule's own texts.
+    /// Texts in `lang` (`en`, `en-US`, `zh-TW` …): of the translation for it
+    /// ([`crate::i18n::pick`]), falling back field by field to the rule's own texts.
     pub fn texts(&self, lang: Option<&str>) -> RuleText {
         let Some(lang) = lang.filter(|l| !l.is_empty()) else {
             return self.text.clone();
         };
-        if self.i18n.is_empty() {
-            return self.text.clone();
-        }
-        let tag = lang.replace('_', "-").to_lowercase();
-        let primary = tag.split('-').next().unwrap_or("").to_string();
-        let Some(tr) = self.i18n.get(&tag).or_else(|| self.i18n.get(&primary)) else {
+        let Some(tr) = crate::i18n::pick(&self.i18n, lang, &self.text.title) else {
             return self.text.clone();
         };
         if tr.is_empty() {

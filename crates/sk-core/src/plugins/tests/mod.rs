@@ -1265,6 +1265,29 @@ fn another_program_version() {
     assert!(known(cache_path()).is_some());
 }
 
+/// Why one doesn't work is kept with it: read again, once, when the interface language is another.
+#[test]
+fn why_it_does_not_work_in_the_language_there_is() {
+    use crate::i18n::speaking;
+    let _chinese = speaking(Language::ZhCn);
+    let b = bench();
+    let id = b.add(&pack_files("1.0.0", RULES), &Consent::default());
+    let p = plugins(b.tmp.path(), "0.3.7");
+    let why = || match p.get(&id).unwrap().state {
+        State::Unfit(why) => why,
+        other => panic!("{other:?}"),
+    };
+    let chinese = why();
+    assert!(!p.follow(|| true), "that was read already");
+    let english = speaking(Language::En);
+    assert!(p.follow(|| true));
+    assert!(why().is_ascii() && !chinese.is_ascii(), "{}", why());
+    assert!(!p.follow(|| true));
+    drop(english);
+    assert!(p.follow(|| true));
+    assert_eq!(why(), chinese);
+}
+
 #[test]
 fn permissions_are_what_was_agreed_to() {
     let b = bench();

@@ -67,7 +67,7 @@ fn read(manifest: &str, icon: Option<&'static str>) -> Option<Known> {
         i18n: raw
             .i18n
             .iter()
-            .filter_map(|(lang, w)| Some((lang.to_lowercase(), of(w).clone()?)))
+            .filter_map(|(lang, w)| Some((crate::i18n::tag(lang), of(w).clone()?)))
             .collect(),
     };
     Some(Known {

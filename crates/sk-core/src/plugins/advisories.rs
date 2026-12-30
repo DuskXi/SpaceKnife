@@ -289,7 +289,10 @@ fn entry(v: &Value, local: bool) -> Option<Advisory> {
         let own = all.get("zh").or_else(|| all.get("en"));
         Text {
             own: own.cloned().unwrap_or_default(),
-            i18n: all,
+            i18n: all
+                .into_iter()
+                .map(|(lang, x)| (crate::i18n::tag(&lang), x))
+                .collect(),
         }
     };
     let said = serde_json::json!([c.why, c.reason]).to_string();

@@ -20,7 +20,9 @@ vi.mock("@/state/actions", () => ({
   openSettingsTab: vi.fn((page: string) => void asked.went.push(["settings", page])),
 }));
 
-import { answerPlugin, closePlugin, lookAtQuestion, makeView, onPluginAsk, onPluginView, openPlugin, reopenPlugin, runPluginCommand, savePluginFile, userActs } from "./plugins";
+import { setLang } from "@/lib/i18n";
+
+import { answerPlugin, closePlugin, lookAtQuestion, makeView, onPluginAsk, onPluginView, openPlugin, reopenPlugin, runPluginCommand, savePluginFile, sayPluginsAgain, userActs } from "./plugins";
 import { get, set } from "./store";
 
 const source = { kind: "file" as const, url: "", path: "", tag: "", commit: "", verified: false, via: "" };
@@ -43,7 +45,8 @@ beforeEach(() => {
       },
     },
   }));
-  set({ plugin: null, paletteOpen: false, pluginFill: null, toast: null });
+  set({ plugin: null, paletteOpen: false, pluginFill: null, toast: null, looking: null });
+  setLang("zh-CN");
   vi.spyOn(document, "hasFocus").mockReturnValue(false); // the keyboard is with the plugin
 });
 afterEach(() => {
@@ -137,6 +140,37 @@ describe("the open plugin", () => {
     window.sk.plugins = null;
     open();
     expect(get().plugin).toBeNull();
+  });
+
+  it("is called by its name in the interface language, wherever the window says it", async () => {
+    const list = (zh: boolean) => {
+      const one = (id: string, name: string) => ({ id, name, description: "", icon: "", source, advisories: [], opens: ["tab"], commands: [{ id: "ask", title: zh ? "问" : "Ask", when: "always" }], places: [], permissions: [], quotes: false, code: true, enabled: true, state: "good", following: "", update: null });
+      return { enabled: true, plugins: zh ? [one("lenny.a", "甲"), one("lenny.b", "乙")] : [one("lenny.a", "First"), one("lenny.b", "Second")] };
+    };
+    const [a] = list(true).plugins as unknown as Parameters<typeof openPlugin>[0][];
+    openPlugin(a!);
+    tell({ news: "ended", detail: "memory" });
+    set({ looking: { view: "", name: "甲", places: [] } });
+    expect(get().plugin!.message).toContain("内存");
+    asked.answers["plugin.list"] = list(false);
+    setLang("en");
+    sayPluginsAgain();
+    await settle();
+    const s = get();
+    expect(s.plugin).toMatchObject({ name: "First", phase: "ended" });
+    expect(s.plugin!.message).toMatch(/^[\x20-\x7e]+$/);
+    expect(s.tabs.find((x) => x.kind === "plugin")!.title).toBe("First");
+    expect(s.looking!.name).toBe("First");
+    expect(s.pluginOffers.map((p) => [p.name, p.commands[0]!.title])).toEqual([["First", "Ask"], ["Second", "Ask"]]);
+    // what isn't one of the program's words stays as it was said
+    reopenPlugin();
+    void make();
+    await settle();
+    shell.fail!(new Error("不行"));
+    await settle();
+    sayPluginsAgain();
+    await settle();
+    expect(get().plugin!.message).toBe("不行");
   });
 });
 

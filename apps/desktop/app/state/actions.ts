@@ -39,7 +39,7 @@ import type { InstallHow } from "@/shared/install";
 import { isThemeSetting, type ThemeSetting } from "@/shared/theme";
 import { getLang, setLang, t } from "@/lib/i18n";
 import { applyAccent, applyClassScheme, applyTheme, SCHEME_KEY } from "@/lib/theme";
-import { closePlugin, loadPluginCommands, onPluginAsk, onPluginView } from "@/state/plugins";
+import { closePlugin, loadPluginCommands, onPluginAsk, onPluginView, sayPluginsAgain } from "@/state/plugins";
 
 let rpc: Rpc | null = null;
 let backendInfo: BackendInfo | null = null;
@@ -811,6 +811,7 @@ export function applySettings(state: SettingsState): void {
     void call("visual.list", {})
       .then((r) => set({ visuals: r.visuals }))
       .catch(() => undefined);
+    sayPluginsAgain();
   }
 }
 
