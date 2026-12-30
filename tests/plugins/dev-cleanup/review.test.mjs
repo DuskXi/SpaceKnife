@@ -558,3 +558,25 @@ test("DC-76 Mac 上的程序（.app）不管放在哪，里面带着的 node_mod
   // 对照：自己写的项目照样要列，名字里有 .app 也一样
   for (const mine of ["~/code/web/node_modules", "~/code/my.app/node_modules", "~/code/my.app/ios/Pods"]) assert.ok(!isInstalled(mine), mine);
 });
+
+test("DC-77 外面像个程序的文件夹：程序不会自带的那几类照样列；版本库里的包旁边放着一个工具，也照样列", async () => {
+  const at = join(work.dir, "besides");
+  const f = writer(at);
+  const put = (path, ...names) => names.forEach((n) => f(`${path}/${n}`, 10, 200));
+  // 放项目的文件夹里直接放着程序文件，下面的项目没有版本库
+  put("code", "ffmpeg.exe", "avcodec.dll", "tool/Cargo.toml", "tool/target/CACHEDIR.TAG", "game/CMakeLists.txt", "game/build/CMakeCache.txt", "game/build/CMakeFiles/x");
+  f("code/tool/target/debug/a.rlib", BIG, 200);
+  f("code/game/build/a.obj", BIG, 200);
+  // 一个仓库里的一个包，旁边放着用到的小工具；版本库在仓库的根
+  put("mono", ".git/HEAD", "package.json", "apps/server/package.json", "apps/server/nssm.exe");
+  f("mono/apps/server/node_modules/x/x.js", BIG, 200);
+  // 对照：程序自带的，照旧拿不准
+  put("Apps/Foo", "Foo.exe", "Foo.dll", "server/package.json");
+  f("Apps/Foo/server/node_modules/x/x.js", BIG, 200);
+  const { scan_id } = await tools.call("scan", { paths: [at] });
+  const r = await look({ tools, scan: (await tools.call("list_scans")).scans.find((s) => s.scan_id === scan_id) });
+  await tools.call("close_scan", { scan_id });
+  const way = (i) => i.path.slice(at.length + 1).replaceAll("\\", "/");
+  assert.ok(r.unsure.some((i) => way(i) === "Apps/Foo/server/node_modules"), "对照");
+  assert.deepEqual(r.projects.flatMap((p) => p.items.map(way)).sort(), ["code/game/build", "code/tool/target", "mono/apps/server/node_modules"]);
+});
