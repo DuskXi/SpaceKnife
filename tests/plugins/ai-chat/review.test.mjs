@@ -1536,7 +1536,35 @@ const CASES = {
     }
   },
 
+  async "AI-105 macOS 上 GB 按 1000，GiB 还是 1024：真的 900 GiB 不冤枉，多说的 966 GiB 要标"() {
+    const [{ units, size }, { sourcesOf, doubtful }] = [await core("i18n.js"), await core("numbers.js")];
+    units.base = 1000;
+    try {
+      const b = 900 * 2 ** 30;
+      const from = sourcesOf([{ role: "tool", ok: true, text: JSON.stringify({ size_on_disk: b, size_on_disk_text: size(b) }) }]);
+      const marked = (x) => Object.keys(doubtful(`占 ${x}。`, from)).length > 0;
+      assert.deepEqual(["966 GB", "900 GiB", "900 GB", "966 GiB"].map(marked), [false, false, true, true]);
+    } finally {
+      units.base = 1024;
+    }
+  },
+
   // ------------------------------------------------------------------ 查过没有问题的
+
+  async "好的：macOS 的进位下，图和正文都照 1000 写，和程序答的一样；没有的数照样标"() {
+    const [{ units, size }, { sourcesOf, doubtful }] = [await core("i18n.js"), await core("numbers.js")];
+    units.base = 1000;
+    try {
+      const bytes = [3_000_000, 836_250_000_000, 1_005_000_000];
+      assert.deepEqual(bytes.map(size), ["3.0 MB", "836 GB", "1.0 GB"]);
+      const from = sourcesOf([{ role: "tool", ok: true, text: JSON.stringify({ items: bytes.map((b) => ({ size_on_disk: b, size_on_disk_text: size(b) })) }) }]);
+      for (const x of ["3.0 MB", "836 GB", "1.0 GB", "0.8 TB"]) assert.deepEqual(doubtful(`占 ${x}。`, from), {}, x);
+      for (const x of ["2.7 MB", "779 GB", "900 GB", "3.0 GB"]) assert.equal(Object.keys(doubtful(`占 ${x}。`, from)).length, 1, x); // （779 GB 是照 1024 算出来的）
+    } finally {
+      units.base = 1024;
+    }
+  },
+
 
   async "好的：几千个没核对上的数，加粗的、夹着路径的、在表格里的，画「?」时页面也不停住（AI-98）"() {
     const forms = {
