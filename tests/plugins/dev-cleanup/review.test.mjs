@@ -19,7 +19,7 @@ const { KINDS } = await import(`${WEB}/core/kinds.js`);
 const { choose, isIdle, NO_FILTER, DAY } = await import(`${WEB}/core/choose.js`);
 const { listAsCsv } = await import(`${WEB}/core/csv.js`);
 const { visible } = await import(`${WEB}/ui/dom.js`);
-const { fits, nameOf, parentOf } = await import(`${WEB}/core/paths.js`);
+const { fits, isInstalled, nameOf, parentOf } = await import(`${WEB}/core/paths.js`);
 
 const BIG = 1_200_000;
 const HALF_A_YEAR = 180;
@@ -548,4 +548,13 @@ test("DC-73 README 里说会写出清理命令的缓存，真的有命令；种�
   const none = named[0].filter((n) => CACHES.filter((c) => c.title.toLowerCase().startsWith(n.toLowerCase())).every((c) => !c.commands.length));
   assert.deepEqual(none, [], "这几个没有自己的清理命令");
   assert.deepEqual([en.match(/: (\d+) kinds/)?.[1], zh.match(/等 (\d+) 种/)?.[1]].map(Number), [KINDS.length, KINDS.length]);
+});
+
+test("DC-76 Mac 上的程序（.app）不管放在哪，里面带着的 node_modules、虚拟环境都是它的一部分", () => {
+  // 在 /Applications 里的一直挡得住；放在用户自己的「应用程序」、「下载」、外接盘上的也要挡
+  for (const at of ["/Applications", "~/Applications", "~/Downloads", "/Volumes/disk/tools"]) {
+    for (const inside of ["Helper.app/Contents/Resources/server/node_modules", "Lab.app/Contents/Resources/venv", "Player.app/Contents/Resources/app.nw/node_modules"]) assert.ok(isInstalled(`${at}/${inside}`), `${at}/${inside}`);
+  }
+  // 对照：自己写的项目照样要列，名字里有 .app 也一样
+  for (const mine of ["~/code/web/node_modules", "~/code/my.app/node_modules", "~/code/my.app/ios/Pods"]) assert.ok(!isInstalled(mine), mine);
 });
