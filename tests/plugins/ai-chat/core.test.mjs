@@ -395,6 +395,30 @@ test("先问模型载入了没有，再提问：答得慢一点也说得出「�
   delete fake.psLate;
 });
 
+test("答完以后问有多少在显存里：Ollama 一直不答，不等它，答案照样算答完", async () => {
+  await use("ollama", MODELS.ollama);
+  for (const stops of [false, true]) {
+    Object.assign(fake, { loaded: [], psLate: 0 });
+    fake.answer = () => (Object.assign(fake, { psLate: 120_000 }), { text: "好" }); // （提问以前的那一次照常答）
+    const chat = talk("在吗");
+    const stop = new AbortController();
+    const count = () => fake.requests.filter((r) => r.path === "/api/ps").length;
+    const [was, given, dropped] = [count(), fake.psGiven ?? 0, fake.dropped];
+    const asked = () => count() - was;
+    let before = Infinity; // 答案写完的时候，问过几次
+    const done = run(chat, { signal: stop.signal, changed: (m) => m.stop === "end" && (before = Math.min(before, asked())) });
+    if (stops) await eventually(() => asked() > before), stop.abort();
+    await done;
+    const last = chat.messages.at(-1);
+    assert.deepEqual([last.stop, textOf(last), last.error, last.partly], ["end", "好", undefined, undefined], stops ? "点了停下" : "没有点");
+    assert.ok(asked() > before, "答完以后没有问，这一条什么都没试到");
+    // （不掐秒：答的那一次要等两分钟，还没有答就说明没有等它）
+    assert.ok(fake.psGiven - given < asked(), "等到它答了才算答完");
+    assert.ok(await eventually(() => fake.dropped > dropped), "不等了，请求却没有断开");
+  }
+  delete fake.psLate;
+});
+
 test("等 /api/ps 的那一会儿里换了地址、点了停下：什么都不发，账上也不记（AI-91）", async () => {
   await use("ollama", MODELS.ollama);
   Object.assign(fake, { loaded: [], psLate: 0 });
