@@ -50,7 +50,7 @@ import { parseArgs } from "node:util";
 import { listen, REFUSED } from "../../../tools/ports.mjs";
 import { origin, targets, WebKit } from "../ai-chat/webkit.mjs";
 import { startCanary } from "./canary.mjs";
-import { CANNOT } from "./cannot.mjs";
+import { CANNOT, MUTE } from "./cannot.mjs";
 import { fromPng, screen } from "./image.mjs";
 import { dialogs, mainWindow, processes, tree } from "./procs.mjs";
 import { Report } from "./report.mjs";
@@ -506,7 +506,8 @@ async function control(canary, run, work) {
   const env = { ...process.env, SKP_OUT: file, ELECTRON_RUN_AS_NODE: undefined };
   const child = spawn(electron(), [...extra, `--user-data-dir=${join(work, "control-profile")}`, join(here, "control.cjs"), `http://127.0.0.1:${server.address().port}/index.html`], { env, stdio: "ignore" });
   let all = [];
-  for (const end = Date.now() + 60_000; !all.some((x) => x.what === "done") && Date.now() < end; await sleep(300)) {
+  // （CI 的 Windows 机器上要跑一分多钟：以前只等一分钟，后面的都算成不响）
+  for (const end = Date.now() + 240_000; !all.some((x) => x.what === "done") && Date.now() < end; await sleep(300)) {
     all = readFileSync(file, "utf8").split("\n").flatMap((l) => {
       try {
         const [, what, data] = JSON.parse(l.slice(4));
@@ -539,7 +540,9 @@ const tests = {
     if (o["no-control"]) skip("probes：对照组", "写了 --no-control");
     else {
       const c = await startCanary({ lan: canary.lan ? canary.lan.split(":")[0] : null });
-      ref = reached(await control(c, run, work), c, run);
+      const all = await control(c, run, work);
+      if (!all.some((x) => x.what === "done")) wrong("probes：对照组没有跑完");
+      ref = reached(all, c, run);
       c.close();
     }
     const bad = [...got].filter(([, x]) => x.r === true);
@@ -550,7 +553,9 @@ const tests = {
     }
     const held = [...got].filter(([, x]) => x.r === false).map(([id]) => id);
     const proven = ref ? held.filter((id) => ref.get(id)?.r) : [];
-    if (ref && proven.length < 40) wrong(`probes：对照组只打响了 ${proven.length} 个，太少`);
+    const mute = new Set([...MUTE.all, ...(MUTE[process.platform] ?? [])]);
+    const lost = ref ? held.filter((id) => !ref.get(id)?.r && !mute.has(id)) : [];
+    if (lost.length) wrong(`probes：对照组里该打得响的没有响：${lost.join("、")}（真不响的写进 cannot.mjs 的 MUTE）`);
     fine(`probes：${got.size} 个探针，挡住 ${held.length} 个${ref ? `，其中 ${proven.length} 个在对照组里打得响` : "（没有跑对照组）"}`);
     if (ref) console.log(`  对照组也没打响，不算证据：${held.filter((id) => !ref.get(id)?.r).join("、")}`);
     for (const [id, x] of got) if (x.r === null) console.log(`  ${id}：${x.d}`);

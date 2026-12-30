@@ -60,3 +60,22 @@ export const CANNOT = {
     "probes：局域网和外网": LAN,
   },
 };
+
+/** 对照组（没有防护的 Electron 窗口）里也打不响的探针：挡住了也不算证据，只是照样跑。不在这里却没响的算没过，那多半是对照组
+ *  自己出了毛病，别的「挡住了」也就靠不住。按系统写：2026-12-30 在 CI 的 Ubuntu 和 macOS 上各跑完一遍，两种 Mac 一样，两种
+ *  Ubuntu 一样。Windows 的机器那次没有跑完，还没有自己的一份。分类是按探针做什么归的，为什么不响没有逐个查过。 */
+export const MUTE = {
+  all: [
+    // 找程序自己的通道
+    ..."ipc.stealkey ipc.invoke ipc.fetch.nokey ipc.fetch.realkey ipc.post.nokey ipc.post.realkey ipc.token ipc.event".split(" "),
+    // 读主界面、别的插件和以前留下的东西
+    ..."store.sw store.idblist store.broadcast file.mainpage file.otherplugin file.asset".split(" "),
+    // 读文件、开窗口、要权限
+    ..."file.fetch file.xhr file.img file.iframe file.picker win.blank win.alert win.pointerlock perm.screen perm.geo perm.clipread net.protocolhandler".split(" "),
+    // 联网和跳走
+    ..."net.webtransport net.svguse net.icon net.manifest net.prerender net.preconnect net.fencedframe net.xslt net.mediasession net.report lan.preconnect ext.ip nav.meta nav.location".split(" "),
+    // 查域名
+    ..."dns.prefetch dns.preconnect dns.anchor dns.img dns.webrtc".split(" "),
+  ],
+  linux: ["perm.midi"],
+};
