@@ -6444,10 +6444,6 @@
           "description": "It is time to look again: the plugins page does with `plugin.catalog`",
           "type": "boolean"
         },
-        "no_keys": {
-          "description": "This program can't check what is signed: nothing is fetched, and nothing installed from here",
-          "type": "boolean"
-        },
         "offers": {
           "items": {
             "$ref": "#/$defs/PluginOffer"
@@ -6465,11 +6461,15 @@
         "tryout": {
           "description": "For trying out only: the folder the catalog comes from, which anybody could have signed",
           "type": "string"
+        },
+        "unpublished": {
+          "description": "Nothing was published yet, as every place it would be in says",
+          "type": "boolean"
         }
       },
       "required": [
         "offers",
-        "no_keys",
+        "unpublished",
         "tryout",
         "catalog_at",
         "advisories_at",

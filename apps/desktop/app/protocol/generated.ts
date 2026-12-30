@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "ce071608c9546c73";
+export const SCHEMA_HASH = "56c17ede7ed1f5a3";
 
 export interface AgeCond {
   end: number;
@@ -1780,8 +1780,6 @@ export interface PluginCatalog {
   catalog_at: number;
   /** It is time to look again: the plugins page does with `plugin.catalog` */
   due: boolean;
-  /** This program can't check what is signed: nothing is fetched, and nothing installed from here */
-  no_keys: boolean;
   offers: PluginOffer[];
   /** They are so old that something may be missing */
   old: boolean;
@@ -1789,6 +1787,8 @@ export interface PluginCatalog {
   problem: string;
   /** For trying out only: the folder the catalog comes from, which anybody could have signed */
   tryout: string;
+  /** Nothing was published yet, as every place it would be in says */
+  unpublished: boolean;
 }
 
 export interface PluginCatalogParams {

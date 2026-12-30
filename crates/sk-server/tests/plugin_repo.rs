@@ -13,6 +13,8 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 use sk_core::plugins::git::Oid;
 use sk_core::plugins::git::pack::{Kind, hash, id_of};
+use sk_core::plugins::signed::Keys;
+use sk_server::plugins::shelf::LocalCatalog;
 use sk_server::{ServeOptions, ServerHandle};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
@@ -309,6 +311,12 @@ async fn start_with(local_proxy: Option<String>) -> (ServerHandle, Client, Git) 
             no_plugin_code: None,
             local_repositories: true,
             local_proxy,
+            local_catalog: Some(LocalCatalog {
+                keys: Keys::default(), // (none: nothing is asked for)
+                places: Vec::new(),
+                folder: None,
+                start: Duration::from_secs(1),
+            }),
             ..ServeOptions::default()
         },
         |_| {},
